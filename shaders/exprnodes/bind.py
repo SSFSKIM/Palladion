@@ -1,21 +1,16 @@
-"""Build the expression pre-pass's interpreter and seam as modules of the GPU layer (C12 N4's 2D nodes, D17).
+"""Build the expression pre-pass's interpreter and seam as a module of the GPU layer (C12 N4's 2D nodes, D17, D21, D23).
 
 The arithmetic stays in shaders/expr, the oracle until N7: only the binding and the ids change. The ParameterBlock of
-five storage buffers becomes one pushed block of 56 bytes: the five addresses (job, leaves, aux, uv, out), then D21's
-three chunk bases (sample, step, group). Every entry's invocation id is rebased by the sample and step bases, and the
-seam decision's group id by the group and step bases, so a chunk's dispatch reads and writes the words of the uncut
-dispatch. Every replacement must match exactly once, so the port cannot drift from the oracle: a change there fails
-this build.
+five storage buffers becomes one pushed block of 56 bytes (kernels.h ExprPush): the five addresses, then the units of the
+dispatch and the records they belong to. The oracle's entries become functions whose bodies are unchanged (exprInterpret,
+exprFixup and exprFlags as interpretAt, fixupAt and flagsAt; the seam's two inside namespace seam, as decideAt and
+copyAt, its own constants and helpers kept there), reading gExpr, which here is the surface a workgroup found. Three
+entries derive each workgroup's unit uniformly, id = base + y * kFold + x, returning past the end, find the record of the
+surface it belongs to by halving, and from the unit within it the step, id / n, and the group, id % n: the main body for a
+group below g, the seam's at group - g. A workgroup is one unit throughout, so the decision's barrier stays in control
+flow uniform across its workgroup.
 
   bind.py <shaders/expr> <out> [--perturb A|F|I|S]
-
-It also writes the fused module (D17, D21; exprnodes_fused.slang), where one dispatch is one chunk of a pass: the
-oracle's entries become functions whose bodies are unchanged (exprInterpret, exprFixup and exprFlags as interpretAt,
-fixupAt and flagsAt; the seam's two inside namespace seam, as decideAt and copyAt, its own constants and helpers kept
-there), and three entries derive each workgroup's unit uniformly from the pushed block (unit base, end, units a step,
-main units a step): id = base + y * kFold + x; past the end it returns; else step = id / n, group = id % n, the main
-body for group < g, the seam's at group - g. A workgroup is one unit throughout, so the decision's barrier stays in
-control flow uniform across its workgroup.
 
 --perturb writes the harness's negative controls (the plan's Acceptance), each one bounded perturbation made by the last
 pass that writes its region, after every read of it inside the pre-pass, its product read by the comparison only:
@@ -52,49 +47,66 @@ PUSH = """struct ExprParams {
     uint* aux;
     float* uv;
     uint* outw;
-    uint sampleBase;  // D21: the chunk's first sample, its first group times 64
-    uint stepBase;    // its first step
-    uint groupBase;   // its first group
 };
-[[vk::push_constant]] ConstantBuffer<ExprParams> gExpr;"""
-
-PUSH_FUSED = """struct ExprParams {
-    uint* job;
-    float* leaves;
-    uint* aux;
-    float* uv;
-    uint* outw;
-    uint unitBase;    // D21: the chunk's first unit on its pass's step-major axis
-    uint unitEnd;     // one past its last
-    uint unitsAStep;  // n: a step's units (main groups, then for fix-up and flags the seam words)
-    uint mainUnits;   // g: a step's main groups
+struct ExprChunk {
+    ExprParams at;
+    uint unitBase;  // the dispatch's first unit on its pass's axis
+    uint unitEnd;   // one past its last
+    uint first;     // the first of the records that they belong to
+    uint count;
 };
-[[vk::push_constant]] ConstantBuffer<ExprParams> gExpr;"""
+[[vk::push_constant]] ConstantBuffer<ExprChunk> gPush;
+static ExprParams gExpr;  // the surface that the workgroup evaluates"""
 
 # kernels.h kFold: the dispatch's width in workgroups past which a chunk folds into rows.
 FOLD = 32768
 
 WRAPPERS = """
-// D21's chunk, one dispatch (bind.py): workgroup (x, y) is unit unitBase + y * kFold + x of the pass's step-major axis.
+// One dispatch of a chunk (bind.py): workgroup (x, y) is unit unitBase + y * kFold + x of the pass's axis.
 static const uint kFold = %du;
+// frame_data.h Record, in words: a surface's job, the places of its inputs, its first unit on the evaluate pass's axis and
+// on the others', and a step's main and seam units.
+static const uint kRecord = 24, kLeaves = 16, kAux = 17, kUv = 18, kFirst = 19, kMain = 21, kSeam = 22;
 struct ChunkUnit {
     bool live;
     uint step;
     uint group;
+    uint main;
 };
-ChunkUnit chunkUnit(uint3 grp) {
-    ChunkUnit c;
-    uint id = gExpr.unitBase + grp.y * kFold + grp.x;
-    c.live = id < gExpr.unitEnd;
-    c.step = id / gExpr.unitsAStep;
-    c.group = id %% gExpr.unitsAStep;
+ChunkUnit chunkUnit(uint3 grp, uint axis) {
+    ChunkUnit c = {};
+    uint id = gPush.unitBase + grp.y * kFold + grp.x;
+    c.live = id < gPush.unitEnd;
+    if (!c.live) return c;
+    uint* records = gPush.at.job;
+    uint at = gPush.first;
+    for (uint n = gPush.count; n > 1u;) {
+        uint step = n / 2u;
+        if (records[(at + step) * kRecord + kFirst + axis] <= id) {
+            at += step;
+            n -= step;
+        } else {
+            n = step;
+        }
+    }
+    uint* record = records + at * kRecord;
+    gExpr.job = record;
+    gExpr.leaves = gPush.at.leaves + record[kLeaves];
+    gExpr.aux = gPush.at.aux + record[kAux];
+    gExpr.uv = gPush.at.uv + record[kUv];
+    gExpr.outw = gPush.at.outw;
+    c.main = record[kMain];
+    uint units = c.main + axis * record[kSeam];
+    id -= record[kFirst + axis];
+    c.step = id / units;
+    c.group = id %% units;
     return c;
 }
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void exprInterpretFused(uint3 grp : SV_GroupID, uint3 lt : SV_GroupThreadID) {
-    ChunkUnit c = chunkUnit(grp);
+    ChunkUnit c = chunkUnit(grp, 0u);
     if (!c.live) return;
     interpretAt(uint3(c.group * 64u + lt.x, c.step, 0u));
 }
@@ -102,12 +114,12 @@ void exprInterpretFused(uint3 grp : SV_GroupID, uint3 lt : SV_GroupThreadID) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void exprFixupFused(uint3 grp : SV_GroupID, uint3 lt : SV_GroupThreadID) {
-    ChunkUnit c = chunkUnit(grp);
+    ChunkUnit c = chunkUnit(grp, 1u);
     if (!c.live) return;
-    if (c.group < gExpr.mainUnits) {
+    if (c.group < c.main) {
         fixupAt(uint3(c.group * 64u + lt.x, c.step, 0u));
     } else {
-        uint w = c.group - gExpr.mainUnits;
+        uint w = c.group - c.main;
         seam::decideAt(uint3(w * 64u + lt.x, c.step, 0u), uint3(w, c.step, 0u), lt);
     }
 }
@@ -115,12 +127,12 @@ void exprFixupFused(uint3 grp : SV_GroupID, uint3 lt : SV_GroupThreadID) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void exprFlagsFused(uint3 grp : SV_GroupID, uint3 lt : SV_GroupThreadID) {
-    ChunkUnit c = chunkUnit(grp);
+    ChunkUnit c = chunkUnit(grp, 1u);
     if (!c.live) return;
-    if (c.group < gExpr.mainUnits) {
+    if (c.group < c.main) {
         flagsAt(uint3(c.group * 64u + lt.x, c.step, 0u));
     } else {
-        uint w = c.group - gExpr.mainUnits;
+        uint w = c.group - c.main;
         seam::copyAt(uint3(w * 64u + lt.x, c.step, 0u));
     }
 }
@@ -136,7 +148,7 @@ def as_function(text, entry, signature, function, parameters):
 
 def fused(interp_old, seam_old):
     """The fused module from the oracle's two texts (each already perturbed where a control asks)."""
-    interp = replace(interp_old, BLOCK, PUSH_FUSED)
+    interp = replace(interp_old, BLOCK, PUSH)
     for entry, function in (("exprInterpret", "interpretAt"), ("exprFixup", "fixupAt"), ("exprFlags", "flagsAt")):
         interp = as_function(interp, entry, "uint3 gid : SV_DispatchThreadID", function, "uint3 gid")
     seam = replace(seam_old, BLOCK + "\n", "")
@@ -149,7 +161,7 @@ def fused(interp_old, seam_old):
 
 
 def perturbed(interp, seam, perturb):
-    """The oracle's texts with the control's one perturbation (none for production); bodies only, so both forms carry it."""
+    """The oracle's texts with the control's one perturbation (none for production)."""
     if perturb == "A":
         interp = replace(interp, "        flags |= kFlagNormalUndetermined;\n    gExpr.outw[f + i] = flags;\n",
                          "        flags |= kFlagNormalUndetermined;\n    gExpr.outw[f + i] = flags;\n"
@@ -175,38 +187,13 @@ def perturbed(interp, seam, perturb):
     return interp, seam
 
 
-REBASE = "    uint3 gid = uint3(gidChunk.x + gExpr.sampleBase, gidChunk.y + gExpr.stepBase, gidChunk.z);\n"
-
-
-def entry(text, name):
-    return replace(text, f"void {name}(uint3 gid : SV_DispatchThreadID) {{\n",
-                   f"void {name}(uint3 gidChunk : SV_DispatchThreadID) {{\n" + REBASE)
-
-
 def generate(old, out, perturb=None):
     out.mkdir(parents=True, exist_ok=True)
-
-    def emit(name, text):
-        path = out / name
-        if not path.exists() or path.read_text() != text:
-            path.write_text(text)
-
-    interp_old, seam_old = perturbed((old / "expr_interp.slang").read_text(), (old / "expr_seam.slang").read_text(), perturb)
-    # The separate form (today's four fix-up and flags pipelines, the comparison arm): each entry rebased by the bases.
-    interp = replace(interp_old, BLOCK, PUSH)
-    for name in ("exprInterpret", "exprFixup", "exprFlags"):
-        interp = entry(interp, name)
-    seam = replace(seam_old, BLOCK, PUSH)
-    seam = entry(seam, "exprSeamCopy")
-    seam = replace(seam,
-                   "void exprSeamDecide(uint3 gid : SV_DispatchThreadID, uint3 grp : SV_GroupID, uint3 lt : SV_GroupThreadID) {\n",
-                   "void exprSeamDecide(uint3 gidChunk : SV_DispatchThreadID, uint3 grpChunk : SV_GroupID, "
-                   "uint3 lt : SV_GroupThreadID) {\n" + REBASE +
-                   "    uint3 grp = uint3(grpChunk.x + gExpr.groupBase, grpChunk.y + gExpr.stepBase, grpChunk.z);\n")
-    prefix = "exprnodes_" if perturb is None else f"exprnodes_{perturb.lower()}_"
-    emit(prefix + "interp.slang", interp)
-    emit(prefix + "seam.slang", seam)
-    emit(prefix + "fused.slang", fused(interp_old, seam_old))
+    interp, seam = perturbed((old / "expr_interp.slang").read_text(), (old / "expr_seam.slang").read_text(), perturb)
+    path = out / ("exprnodes_fused.slang" if perturb is None else f"exprnodes_{perturb.lower()}_fused.slang")
+    text = fused(interp, seam)
+    if not path.exists() or path.read_text() != text:
+        path.write_text(text)
 
 
 if __name__ == "__main__":

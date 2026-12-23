@@ -9,6 +9,8 @@ from fractions import Fraction
 import pytest
 
 import palladion as P
+from palladion.core import Camera
+from palladion.expr import time
 from palladion.mobject.typeset import using_measure_provider
 from palladion.runner import DaemonMeasure
 
@@ -145,10 +147,24 @@ def _reads_a_moment_ago(s):
     s.wait(1)
 
 
+def _coloured_by_height(s):
+    """A surface's colours run over the range that its height has in every frame that shows it."""
+    camera, grown = Camera(), P.ValueTracker(0.)
+    camera.translation = (.5, .5, 5.)
+    sheet = P.ParametricSurface(lambda u, v: (u, v, grown.live.get_value() * u * v), resolution=4)
+    other = P.ParametricSurface(lambda u, v: (u + 1, v, time() * u), resolution=4)
+    s.add(P.Mobject(camera), grown, sheet)
+    s.play(grown.animate.set_value(1))
+    s.play(P.FadeIn(other), sheet.animate.shift(.2 * P.RIGHT))
+    s.play(P.FadeOut(sheet))
+    s.play(grown.animate(run_time=0).set_value(0), P.Add(sheet))
+    s.play(grown.animate.set_value(3), P.FadeOut(other))
+
+
 @pytest.mark.usefixtures("needs_solver", "daemon")
 @pytest.mark.parametrize("make", [_folded, _moved_binding, _traced, _zoomed, _letters, _updaters, _captured, _morphs,
                                   _camera, _warp_of_a_moved_shape, _starts_from_anothers,
-                                  _morph_into_what_a_spring_moves, _reads_a_moment_ago])
+                                  _morph_into_what_a_spring_moves, _reads_a_moment_ago, _coloured_by_height])
 def test_one_frame_alone_is_the_whole_scenes(tmp_path, make) -> None:
     s = P.Scene(fps=10)
     builder = Builder(tmp_path.resolve())

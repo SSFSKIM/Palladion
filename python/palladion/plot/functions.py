@@ -76,7 +76,7 @@ class _ZRefused(NotImplementedError):
 
 
 def _z_refused(name: str) -> _ZRefused:
-    return _ZRefused(f"{name}: a 3D curve (z set) needs Curve3D, which is not evaluated yet")
+    return _ZRefused(f"{name}: a curve that leaves the plane (its z is not 0) is a P.Curve3D(function, t_range=...), or ax.plot_parametric_curve of a P.ThreeDAxes")
 
 
 def _planar(p, name: str) -> tuple:

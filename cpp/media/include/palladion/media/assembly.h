@@ -22,10 +22,13 @@ struct Stem {
     double gainDb = 0;                // on top of what the whole mix gets
     int64_t fadeIn = 0, fadeOut = 0;  // Flicks, linear
     std::string name;                 // for messages; `file` when empty
+    bool effect = false;              // a sound effect: heard in the mix, and no part of what its gain is worked out from
 };
 
-// The whole mix takes one gain to `loudness`, then a true-peak limiter: nothing in it moves against the rest. A mix
-// with no measurable loudness takes none, and none takes more than `mostGainDb`, so a near-silent track is not raised into noise.
+// The whole mix takes one gain, then a true-peak limiter: nothing in it moves against the rest. The gain is the one that
+// brings all but the effects to `loudness`, so a sound effect added or taken away leaves the speech at its level. Without a
+// measurable loudness there (effects alone, silence) there is none, and none takes more than `mostGainDb`, so a near-silent
+// track is not raised into noise.
 struct MixOptions {
     double loudness = -14;     // LUFS, integrated
     double truePeakDb = -1;    // dBTP, before the audio codec
@@ -35,7 +38,8 @@ struct MixOptions {
 struct Mix {
     std::vector<float> samples;  // interleaved, 48 kHz
     uint32_t channels = 1;       // 2 when a stem has more than one
-    double loudnessIn = -1e9, loudness = -1e9;  // LUFS before and after; -1e9 for silence
+    double loudnessIn = -1e9;    // LUFS of all but the effects before the gain; -1e9 for silence
+    double loudness = -1e9;      // LUFS of the whole mix
     double gainDb = 0;           // the one gain
     double limitedDb = 0;        // the most the limiter took, <= 0
     std::vector<double> played;  // seconds each stem's file had for its place

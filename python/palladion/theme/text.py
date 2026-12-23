@@ -19,19 +19,31 @@ WEIGHTS = {THIN: 100, ULTRALIGHT: 200, LIGHT: 300, SEMILIGHT: 350, BOOK: 380, NO
            SEMIBOLD: 600, BOLD: 700, ULTRABOLD: 800, HEAVY: 900, ULTRAHEAVY: 1000}
 SLANTS = (NORMAL, ITALIC, OBLIQUE)
 
-# The families linked into the typesetting library (`FACES`, rust/palladion_typeset/src/world.rs), and the
-# weights each is drawn in; the text families are upright and italic in both.
-FAMILIES = {"Noto Serif": (NORMAL, BOLD), "Palladion Text": (NORMAL, BOLD), "Palladion Math": (NORMAL,)}
+# The families linked into the typesetting library (`FACES`, rust/palladion_typeset/src/world.rs), and the weights each is
+# drawn in. Those of `ITALICS` are upright and italic in both.
+FAMILIES = {"Noto Serif": (NORMAL, BOLD), "Noto Sans": (NORMAL, BOLD), "Noto Sans Mono": (NORMAL, BOLD),
+            "Palladion Text": (NORMAL, BOLD), "Palladion Math": (NORMAL,), "Noto Sans Math": (NORMAL,),
+            "Noto Sans Symbols 2": (NORMAL,)}
+ITALICS = frozenset(("Noto Serif", "Noto Sans", "Palladion Text"))
+GENERIC = {"serif": "Noto Serif", "sans-serif": "Noto Sans", "sans": "Noto Sans", "monospace": "Noto Sans Mono"}
+
+
+def family_of(font: str) -> str:
+    """The linked family the name `font` stands for, by any case; one there is not is refused, with those there are."""
+    name = font.casefold()
+    for family in FAMILIES:
+        if family.casefold() == name:
+            return family
+    if name in GENERIC:
+        return GENERIC[name]
+    raise ValueError(f'no bundled font family "{font}": there are "Noto Serif", which a text has when it names none, '
+                     '"Noto Sans", "Noto Sans Mono" (every letter as wide as the next: code) and "Palladion Text" (the look '
+                     "of LaTeX), each in NORMAL and BOLD")
 
 
 def weights_of(font: str) -> tuple[str, ...]:
-    """The weights the family `font` is drawn in; one there is not is refused, with those there are."""
-    for family, weights in FAMILIES.items():
-        if family.casefold() == font.casefold():
-            return weights
-    raise ValueError(f'no bundled font family "{font}": there are "Noto Serif", which a text has when it names none, and '
-                     '"Palladion Text" (the look of LaTeX), each in NORMAL and BOLD, upright and ITALIC. Both have serifs: '
-                     r"""a sans is `MathTex(r"\mathsf{your\ words}")`, a typewriter's face `Tex(r"\texttt{your words}")`""")
+    """The weights the family `font` is drawn in."""
+    return FAMILIES[family_of(font)]
 
 
 def drawn_weight(font: str, weight: str) -> str:

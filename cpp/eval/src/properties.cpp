@@ -15,8 +15,9 @@ using P = schema::PropertyId;
 // (Manim's frame), clip planes at 0.1 and 1000 m, exposure 0 EV; a tracker at 0, no
 // stroke scaling, a path's whole visible range, no dash offset, a morph at its
 // source. Geometry has no components: only a warp clip writes it (C3 AD8). A glyph
-// draws its own item, choice 0 (C3 AD9). A paint rank of 0: node order decides. No skew, and the node's own
-// place in the paint order. Visible, Choice and Order are discrete (C3 AD13).
+// draws its own item, choice 0 (C3 AD9). A paint rank of 0: node order decides. A lamp of one
+// lumen, a sky white at the horizon and below it. No skew, and the node's own place in the paint
+// order. Visible, Choice and Order are discrete (C3 AD13).
 constexpr PropertyInfo kRows[] = {
     {P::Translation, "translation", 3, {0, 0, 0, 0}},
     {P::Rotation, "rotation", 4, {0, 0, 0, 1}},
@@ -53,6 +54,12 @@ constexpr PropertyInfo kRows[] = {
     {P::StopOffset, "stop_offset", 1, {0}},
     {P::GradientFrom, "gradient_from", 3, {0, 0, 0}},
     {P::GradientTo, "gradient_to", 3, {1, 0, 0}},
+    {P::ColorByShare, "color_by_share", 1, {1}},
+    {P::Power, "power", 1, {1}},
+    {P::HorizonColor, "horizon_color", 3, {1, 1, 1}},
+    {P::GroundColor, "ground_color", 3, {1, 1, 1}},
+    {P::LayerOpacity, "layer_opacity", 1, {1}},
+    {P::BlurSigma, "blur_sigma", 2, {0, 0}},
     {P::Skew, "skew", 3, {0, 0, 0}},
     {P::Order, "order", 1, {0}, true},
 };

@@ -9,7 +9,7 @@ if(APPLE)
 else()
   list(APPEND _tier1_sources src/tile_none.cpp)
 endif()
-pld_library(pld_render_tier1 SOURCES ${_tier1_sources} DEPS pld_tier1_shaders PUBLIC_DEPS pld_render_expr_gpu pld_rhi_preset pld_rhi pld_ir)
+pld_library(pld_render_tier1 SOURCES ${_tier1_sources} DEPS pld_tier1_shaders pld_scene PUBLIC_DEPS pld_render_expr_gpu pld_rhi_preset pld_rhi pld_ir)
 
 # Tier 1's CPU arithmetic, no device: the node pool's cap at 2^32 words (src/internal.h, most_nodes).
 pld_test(pld_render_tier1_test SOURCES tests/tier1_test.cpp DEPS pld_render_tier1)

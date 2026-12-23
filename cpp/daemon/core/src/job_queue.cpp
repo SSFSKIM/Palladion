@@ -289,7 +289,7 @@ Lane JobQueue::lane_locked(const QueuedJob& job) const {
 
 bool JobQueue::may_edit_locked(std::uint64_t conn) const {
   const auto it = clients_.find(conn);
-  return it != clients_.end() && !it->second.patient;
+  return it != clients_.end() && !it->second.patient && !it->second.no_edit;
 }
 
 SteadyClock::time_point JobQueue::edits_until_locked() const {
@@ -381,8 +381,9 @@ std::uint32_t JobQueue::push(QueuedJob job) {
   {
     std::lock_guard lock(m_);
     const bool patient = is_patient(job);
-    if (patient) clients_[job.conn].patient = true;
-    else clients_.try_emplace(job.conn);
+    Client& client = clients_[job.conn];
+    client.patient |= patient;
+    client.no_edit = job.no_edit;
     const Lane lane = lane_locked(job);
     const auto counts = [&](Lane other) { return lane == Lane::Alone || other == Lane::Alone || other == lane; };
     for (const Worker& w : workers_) ahead += counts(w.lane) && !w.free() && w.state != State::Stopped;

@@ -1,6 +1,6 @@
 # An outline that is a sum
 
-> **Parent:** [Phase 1](2026-12-05-phase1-studio-visual-core.md), child `C2` (rigs), and step 5 of [`C3`'s core](2026-12-23-c3-core-design.md). Status: **built** 2026-12-24 on `c2/linear-outline` (schema 47), by `C2-rigs`: the package, the evaluator, the frame description and the core's nodes `LinearPath` and `PathSwitch`; marks, `Transform` and the mesh stand on it and follow. Read by `C3-Manim-Advisor` (who holds `cpp/eval`) the same day, with the changes folded in here. An independent reviewer read it too; its eight findings are folded in, and three of them changed the package's form (real matrices, terms, the count of pieces).
+> **Parent:** [Phase 1](2026-12-05-phase1-studio-visual-core.md), child `C2` (rigs), and step 5 of [`C3`'s core](2026-12-23-c3-core-design.md). Status: **built** 2026-12-24 on `c2/linear-outline` (schema 48), by `C2-rigs`: the package, the evaluator, the frame description and the core's nodes `LinearPath` and `PathSwitch`; marks, `Transform` and the mesh stand on it and follow. Read by `C3-Manim-Advisor` (who holds `cpp/eval`) the same day, with the changes folded in here. An independent reviewer read it too; its eight findings are folded in, and three of them changed the package's form (real matrices, terms, the count of pieces).
 
 ## Purpose
 
@@ -68,7 +68,7 @@ The corners of a bent picture (needs 5) are the same product. `light-transport`'
 3. **Curves.** For random drawings and marks moved by up to a third of their spacing, the drawn curve stays within 0.1 px at 4K of the true map of the curve, and smooth joints turn by less than 0.01 rad more than the map turns them.
 4. **Speed, measured in one run and recorded:** script, wire, build, the product, and *the flattening and the renderer's front passes after it*, for 4,000 points on 30 marks and for 32,000 points of mixed outlines. If flattening is the larger part, the record says so and to whom it goes.
 5. **`Transform` on it** (`C3`'s step 5): the same picture on every frame of the scenes that have one, exactly at both ends, and in between within a tolerance registered beforehand (an arc is computed another way today). Scenes without one keep their bytes.
-6. **The scholar's head** from the cinematic study, by its own marks and drawings, matches the study's own frames in outline within a pixel at 1080p. This is a development scene and closes nothing on taste.
+6. **The scholar's head** from the cinematic study, on his own drawings and marks, turns through its drawings in the engine without a tear or a fold. A development scene; it closes nothing on taste. *(First written as "matches the study's frames within a pixel". The study bent him about the jaw and by marks the drawings don't show, which the SDK does better by leaving them out, so equal frames would be the wrong aim.)*
 
 ## What it measures
 
@@ -81,7 +81,9 @@ On `palladion-cpu` (EPYC, load 30 of 64), one run, 4,000 points on 30 moving mar
 
 Describing includes narrowing and hashing the points. Flattening and the renderer's front passes after it are not measured yet (acceptance 4).
 
-**A real drawing.** A traced head that fills the frame's height (36 shapes, 415 curves) becomes 917 pieces on 12 marks: made ready once in 40 ms, drawn within a tenth of a pixel at 4K of the true bend. Five such heads that turn into one another are a package of 1.3 MB for five seconds (`perf/tools/rigs/heads.py`). As five groups of which one is visible, the four hidden ones are still bent on every frame (0.18 ms a frame in all); shapes that share a node through a `PathSwitch` are not, which is how the SDK's drawings should be written.
+**A real drawing.** The scholar of the cinematic study, five traced drawings of his head with his own 40 marks (`perf/tools/rigs/scholar.py`): 209 shapes, 3,220 curves that become 7,600 pieces, drawn within a tenth of a pixel at 4K of the true bend. He lifts his head, turns, and sinks back in six seconds, with beard and hair late on springs: 1.6 s of script on the MacBook, starting Python included, a package of 3.9 MB, 0.20 ms to describe a frame.
+
+**Several drawings, one shown.** A drawing's outline is its rest plus one weight for each of the other drawings (`rig/drawings.py`), so it takes two columns for each of them however many marks there are, and at weight 1 it is the drawing to the last bit. Each drawing keeps a group of its own, and so its layers, clips and names; the group's `visible` asks which one a held step clip has chosen, the one with the largest weight at that frame. The engine reads from the clip's baked samples when that changes and leaves the hidden groups alone: 50 steps a frame are run where the five drawings together have 446. *(Corrected 2026-12-24. This page said that hidden groups are bent on every frame, and that drawings should share nodes through a `PathSwitch`. They were, because my scene chose the drawing by an eased value, which the engine can only take as "anything". Shared nodes would have cost a drawing its layers.)* The same reading of samples makes a spring at rest, or a callback whose value stays, a still frame, which is drawn once.
 
 ## Who builds what
 

@@ -62,15 +62,15 @@ float tileSampleDepth(float centre, float2 slope, uint s) { return sampleDepthAt
 // tileTranslucentL<n> is compiled for n lights; tile_mtl.mm's fragment picks one by a function
 // constant, so each pipeline holds one.
 [ForceInline]
-uint3 translucent<let NL : int>(float4 pos, float4 clip, float3 world, float3 nrm, uint draw, bool front) {
+uint3 translucent<let NL : int>(float4 pos, float4 clip, float3 world, float3 nrm, float value, uint draw, bool front) {
     VSOut i;
-    i.pos = pos; i.clip = clip; i.world = world; i.nrm = nrm; i.draw = draw;
+    i.pos = pos; i.clip = clip; i.world = world; i.nrm = nrm; i.value = value; i.draw = draw;
     float4 c = shade<NL>(i, front);
     return uint3(draw << 16, packHalf2(c.r, c.g), packHalf2(c.b, c.a));
 }
 #define T1_TILE_TRANSLUCENT(NAME, NL) \
-    uint3 NAME(float4 pos, float4 clip, float3 world, float3 nrm, uint draw, bool front) { \
-        return translucent<NL>(pos, clip, world, nrm, draw, front); \
+    uint3 NAME(float4 pos, float4 clip, float3 world, float3 nrm, float value, uint draw, bool front) { \
+        return translucent<NL>(pos, clip, world, nrm, value, draw, front); \
     }
 T1_TILE_TRANSLUCENT(tileTranslucent, kLightsDynamic)
 T1_TILE_TRANSLUCENT(tileTranslucentL0, 0)
@@ -138,13 +138,14 @@ uint4 tileCard(uint gi, int2 p, float4 xa, float4 xb, float4 ya, float4 yb, floa
 // it (tier1_opaque.slang's fsOpaque) in three halves, and its draw + 1: (r | g << 16, b | (draw + 1) << 16).
 // Per light count, as tileTranslucent.
 [ForceInline]
-uint2 opaqueHeader<let NL : int>(float3 world, float3 nrm, uint draw, bool front) {
+uint2 opaqueHeader<let NL : int>(float3 world, float3 nrm, float value, uint draw, bool front) {
     DrawRec d = gScene.draws[draw];
+    d.base.rgb = surfaceColour(d, value);
     float3 c = (d.meta.x & kFlagDisplay) != 0 ? d.base.rgb : sceneRadiance<NL>(d, world, nrm, front);
     return uint2(packHalf2(c.r, c.g), f2h(c.b) | ((draw + 1u) << 16));
 }
 #define T1_TILE_OPAQUE(NAME, NL) \
-    uint2 NAME(float3 world, float3 nrm, uint draw, bool front) { return opaqueHeader<NL>(world, nrm, draw, front); }
+    uint2 NAME(float3 world, float3 nrm, float value, uint draw, bool front) { return opaqueHeader<NL>(world, nrm, value, draw, front); }
 T1_TILE_OPAQUE(tileOpaque, kLightsDynamic)
 T1_TILE_OPAQUE(tileOpaqueL0, 0)
 T1_TILE_OPAQUE(tileOpaqueL1, 1)
@@ -196,10 +197,10 @@ float4 fsTileExports(VSOut i, bool front : SV_IsFrontFace, uint s : SV_SampleInd
     float nz = tileNdcZ(i.clip);
     float2 slope = float2(ddx(nz), ddy(nz));
     float zc = tileCentreDepth(i.clip, slope, int2(i.pos.xy));
-    uint3 t = tileTranslucent(i.pos, i.clip, i.world, i.nrm, i.draw, front) + tileTranslucentL0(i.pos, i.clip, i.world, i.nrm, i.draw, front) +
-              tileTranslucentL1(i.pos, i.clip, i.world, i.nrm, i.draw, front) + tileTranslucentL2(i.pos, i.clip, i.world, i.nrm, i.draw, front);
-    uint2 o = tileOpaque(i.world, i.nrm, i.draw, front) + tileOpaqueL0(i.world, i.nrm, i.draw, front) +
-              tileOpaqueL1(i.world, i.nrm, i.draw, front) + tileOpaqueL2(i.world, i.nrm, i.draw, front);
+    uint3 t = tileTranslucent(i.pos, i.clip, i.world, i.nrm, i.value, i.draw, front) + tileTranslucentL0(i.pos, i.clip, i.world, i.nrm, i.value, i.draw, front) +
+              tileTranslucentL1(i.pos, i.clip, i.world, i.nrm, i.value, i.draw, front) + tileTranslucentL2(i.pos, i.clip, i.world, i.nrm, i.value, i.draw, front);
+    uint2 o = tileOpaque(i.world, i.nrm, i.value, i.draw, front) + tileOpaqueL0(i.world, i.nrm, i.value, i.draw, front) +
+              tileOpaqueL1(i.world, i.nrm, i.value, i.draw, front) + tileOpaqueL2(i.world, i.nrm, i.value, i.draw, front);
     float z = tileSampleDepth(zc, slope, s);
     float4 ow = float4(0), st = float4(0, 0, 0, 1);
     uint fr = kNoDraw;

@@ -16,8 +16,10 @@
 #include "palladion/render/loop/fused_outputs.h"
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/node.h"
+#include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/raster_outputs.h"
 #include "palladion/render/view3d/shutter.h"
+#include "palladion/render/view3d/surfaces.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/math_identity.h"
 
@@ -50,6 +52,10 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
   graph::register_graph_tuning(r);
   view3d::register_view3d(r, parts.reads == regions::ViewReads::ActiveTiles ? view3d::ViewStorage::Recyclable
                                                                             : view3d::ViewStorage::Stored);
+  if (parts.lit) {
+    view3d::register_surfaces_kind(r), view3d::register_surfaces(r);
+    view3d::register_lit_kind(r), view3d::register_lit(r);
+  }
   if (parts.folds) {
     parts.folds(r);
   } else {
@@ -74,6 +80,12 @@ std::shared_ptr<const graph::RegistrySnapshot> add_kernels(const graph::Registry
                                                            std::shared_ptr<const exprnodes::Package> formulas) {
   graph::Registry r(base);
   exprnodes::add_kernel_evaluator(r, std::move(formulas));
+  return r.freeze();
+}
+
+std::shared_ptr<const graph::RegistrySnapshot> add_two_views(const graph::RegistrySnapshot& base) {
+  graph::Registry r(base);
+  view3d::register_shutter(r);
   return r.freeze();
 }
 

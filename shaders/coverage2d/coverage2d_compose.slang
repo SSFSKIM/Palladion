@@ -32,6 +32,9 @@ struct Compose {
     uint columns;    // groups in a row of the dispatch
     uint base;       // 1 + the row that the draws lie on; 0: on nothing. With PAINTS, whose kernels write the ids or not as
                      // this says and are made once, the highest bit is that they do
+    uint ends;       // the groups' ends' first word in `paints`
+    uint one;        // of the levels' kernels, not 0: the list's tiles have one value each, which goes to `records`, 256 tiles
+                     // a group; and this is the word of `tiles` that says how many
     DescriptorHandle<WTexture2D<uint>> ids;
 };
 [[vk::push_constant]] ConstantBuffer<Compose> g;
@@ -280,24 +283,18 @@ uint nthSetBit(uint w, uint k) {
     return at;
 }
 
-// The tile's complex pixels, compacted: a lane takes every 32nd.
-void complexTile<let IDS : bool>(uint3 group, uint lane) {
-    const uint slot = slotOf(group);
-    if (slot >= g.count) return;
-    let pair = g.tiles + g.list + 2u * (g.begin + slot);
-    const uint tile = pair[0];
-    let record = g.words + pair[1];
-    uint rows[8], before[8], total = 0u;
-    [ForceUnroll] for (uint k = 0u; k < 8u; ++k) {
-        rows[k] = record[2u + k];
-        before[k] = total;
-        total += countbits(rows[k]);
+// The record's complex pixels, compacted.
+struct ComplexPixels {
+    uint rows[8], before[8], total;
+    __init(uint* record) {
+        total = 0u;
+        [ForceUnroll] for (uint k = 0u; k < 8u; ++k) {
+            rows[k] = record[2u + k];
+            before[k] = total;
+            total += countbits(rows[k]);
+        }
     }
-#ifdef COVERAGE2D_FOUND
-    foundStart(lane);
-    uint read = 0u, most = 0u, trips = 0u, batches = 0u;
-#endif
-    for (uint n = lane; n < total; n += 32u) {
+    uint at(uint n) {
         uint r = 0u, in_ = rows[0], start = 0u;
         [ForceUnroll] for (uint k = 1u; k < 8u; ++k)
             if (n >= before[k]) {
@@ -305,7 +302,31 @@ void complexTile<let IDS : bool>(uint3 group, uint lane) {
                 in_ = rows[k];
                 start = before[k];
             }
-        const uint q = 32u * r + nthSetBit(in_, n - start);
+        return 32u * r + nthSetBit(in_, n - start);
+    }
+};
+uint pointBits(uint2 m) {
+    uint bits = 0u;
+    [ForceUnroll] for (uint k = 0u; k < 4u; ++k) {
+        const uint s = (g.points >> (8u * k)) & 0xFFu;
+        bits |= (((s >= 32u ? m.y : m.x) >> (s & 31u)) & 1u) << k;
+    }
+    return bits;
+}
+
+// A lane takes every 32nd of the tile's complex pixels.
+void complexTile<let IDS : bool>(uint3 group, uint lane) {
+    const uint slot = slotOf(group);
+    if (slot >= g.count) return;
+    let pair = g.tiles + g.list + 2u * (g.begin + slot);
+    const uint tile = pair[0];
+    const ComplexPixels pixels = ComplexPixels(g.words + pair[1]);
+#ifdef COVERAGE2D_FOUND
+    foundStart(lane);
+    uint read = 0u, most = 0u, trips = 0u, batches = 0u;
+#endif
+    for (uint n = lane; n < pixels.total; n += 32u) {
+        const uint q = pixels.at(n);
         const uint2 p = pixelOf(tile, q);
         if (!kCheck && !inside(p)) continue;
 #ifdef COVERAGE2D_FAULT_COMPLEX_SKIPPED
@@ -341,12 +362,7 @@ void complexTile<let IDS : bool>(uint3 group, uint lane) {
                 const uint2 m = uint2(w.record[hit], w.record[hit + 1u]);
                 f.apply(m, d);
 #endif
-                uint bits = 0u;
-                [ForceUnroll] for (uint k = 0u; k < 4u; ++k) {
-                    const uint s = (g.points >> (8u * k)) & 0xFFu;
-                    bits |= (((s >= 32u ? m.y : m.x) >> (s & 31u)) & 1u) << k;
-                }
-                at.cover(bits, d.keep, row);
+                at.cover(pointBits(m), d.keep, row);
 #ifdef COVERAGE2D_FOUND
                 here += hit == 1u ? 0u : 2u;
 #endif
@@ -372,3 +388,6 @@ void complexTile<let IDS : bool>(uint3 group, uint lane) {
 
 COVERAGE2D_ENTRY(coverage_edged, 256, edgedTile)
 COVERAGE2D_ENTRY(coverage_complex, 32, complexTile)
+#if PAINTS
+#include "coverage2d_levels.slang"
+#endif

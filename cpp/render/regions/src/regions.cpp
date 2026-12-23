@@ -201,6 +201,9 @@ bool visit_backdrop(const scene::FrameDescription& f, const schema::PresetSettin
   auto posed = [&](const auto& poses) { return held(poses) || poses.size() == settings.shutter_steps; };
   if (!f.view || !posed(f.view->steps)) return false;
   if (!f.scene3) return true;
+  const auto& s = *f.scene3;
+  if (!s.sky.steps.empty() || !s.fill.steps.empty() || std::ranges::any_of(s.lamps, [](const auto& l) { return !l.value.steps.empty(); }))
+    return false;  // light that changes changes what it falls on, wherever that is
   const bool camera = !held(f.view->steps);
   const auto& draws = f.scene3->draws;
   const auto& cards = f.scene3->cards;

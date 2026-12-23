@@ -71,14 +71,6 @@ from palladion.timeline.animation import Animation
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
 
-def camera_of(scene) -> Camera:
-    """The scene's 2D camera (`scene.camera`), made on first call."""
-    c = scene.__dict__.get("_camera_handle")
-    if c is None:
-        c = scene._camera_handle = Camera(scene)
-    return c
-
-
 def _is_expr(v) -> bool:
     return isinstance(v, X.Expr)
 
@@ -718,4 +710,4 @@ class Camera:
         return target.set(height=h + margin)
 
 
-__all__ = ["Camera", "CameraFrame", "FrameAnimation", "camera_of"]
+__all__ = ["Camera", "CameraFrame", "FrameAnimation"]

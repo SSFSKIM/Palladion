@@ -2,9 +2,9 @@
 // instants of the shutter is looked up in the view nearest in time, at the place the surface seen there comes from
 // (shaders/regions/shutter.slang; perf/tools/motionblur has the method's study).
 //
-//   engine.shutter   the background and frame size, as engine.composite has them; the view's and the scene's hashes, as
+//   engine.shutter   the background, frame size and look, as engine.composite has them; the view's and the scene's hashes, as
 //                    engine.view3d; the steps that the description has. It reads the scene's surfaces given as a formula
-//                    and one overlay that holds through the shutter, or none.
+//                    and one overlay that holds through the shutter, or none, or one for each step.
 //
 // The two views are the node's own: it draws each in the middle of its half of the shutter, with a margin round the frame
 // for what comes into it, and beside the light keeps each pixel's motion and depth. A tile in which nothing moves is the
@@ -14,6 +14,11 @@
 // One case stays wrong: what comes out from behind something still and shows only before the first view's instant or after
 // the second's, where both have the background. No pixel there knows of it, and that much of it, at most as wide as a
 // quarter of its motion, is missing for one frame.
+//
+// An overlay that moves or changes has as many steps as the description, and at a pixel where they differ each lies over the
+// light looked up for its own part of the shutter, steps in a row that are alike as one run (regions/compose_step.slang's
+// classes). Over what stands still that is the picture of plain steps, sample for sample. Over what moves, the light of a
+// step is one value a pixel.
 //
 // Transparent surfaces and cards are each view's layer of their own (glass_step.h): their light, what they take of the light
 // behind them, and the nearest one's motion and nearness, by which the whole layer goes at a pixel. So behind a thin leg of
@@ -51,8 +56,8 @@ struct ShutterData {
   std::vector<DrawEnds> ends[2];        // theirs
 };
 
-/// Whether the node draws the frame at this size: no more draws and cards than kCodedDraws, and a picture of no more tiles
-/// than one dispatch takes.
+/// Whether the node draws the frame at this size: no more draws and cards than kCodedDraws, a picture of no more tiles than
+/// one dispatch takes, and under overlays that differ one of at most about 8,000 px a side.
 bool shutter_draws(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height);
 
 /// The kind and its implementation. After regions::register_composite, whose picture and overlay forms it uses. On

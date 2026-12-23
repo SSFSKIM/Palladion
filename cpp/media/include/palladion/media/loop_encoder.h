@@ -75,7 +75,7 @@ struct LoopEncoderOptions {
     // Off: every frame of a run is encoded, one after another from the run's one surface, which is slow for a long run.
     bool repeats = true;
     // Encode only the strips of a picture whose rows changed, in the parts of a stream where that is worth it
-    // (docs/doperpowers/plans/2026-12-22-c12-n4-strips.md): for a picture of 2,112 lines or more, from commits that say
+    // (docs/doperpowers/plans/2026-12-22-c12-n4-strips.md): for a picture of 1,080 lines or more, from commits that say
     // what is in their rows (Output::rows). A stream without them is the whole pictures' with one more picture parameter
     // set. It wants a ring of 32 or more: the choice looks at a quarter of it, up to eight pictures.
     // NVENC only: VideoToolbox encodes whole pictures and says so in stripsRefused.
@@ -101,8 +101,6 @@ public:
     virtual LoopEncoderOpening opening() const = 0;
     virtual const VideoFormat& format() const = 0;
     virtual uint32_t ring() const = 0;
-    // Whether it encodes strips: only then is what is in a picture's rows (Output::rows) worth a source's time.
-    virtual bool takesRows() const = 0;
 };
 // Null, with the reason in *error, where the device hands no surface to an encoder or the ring's do not fit. What the
 // host's encoder refuses is known only at opened(): ask there before choosing between this and another sink. (VideoToolbox

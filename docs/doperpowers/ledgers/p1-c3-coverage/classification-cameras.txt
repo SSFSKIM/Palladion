@@ -5,7 +5,7 @@
 # Every own method of every camera and scene class is in exactly one family; render.py fails otherwise.
 
 ## cameras
-Camera | general | C3 | camera | the 2D camera is a node of the scene with an orthographic frame; what Manim's `Camera` adds to that is its Cairo rasteriser
+Camera | better | C5 | Camera | what a scene is seen by, `scene.camera`: its `frame` is the 2D view, and its place, angles and lens are for 3D content; what Manim's `Camera` holds beside that is its Cairo rasteriser
 Camera: background | same | C3 | Scene(background=) | the scene's one opaque background colour (root I4) | background_color background_opacity
 Camera: background-image | general | C2 | embed | a background image or a background computed per pixel is an image layer behind the scene's content | set_background init_background make_background_from_func set_background_from_func
 Camera: frame | general | C3 | camera | the frame's size is the camera node's; pixel sizes belong to the render preset | resize_frame_shape reset_pixel_shape is_in_frame
@@ -39,7 +39,7 @@ Scene: layers | same | C3 | same name | paint order as `z_index` | bring_to_back
 Scene: plays | same | C3 | same name | at build: each call appends a play to the timeline in script order (the root `Sequential`'s children), and a plain read after a play answers the state the plays leave, as Manim's does (root I1 as narrowed for build-time `play`); a scene plays or sets `scene.timeline`, never both | play wait
 Scene: timeline | general | C3 | timeline | the timeline's groups and leaves, anchored to narration cues, or `play` and `wait` in script order (root I1) | wait_until pause play_internal time get_run_time get_time_progression compile_animation_data compile_animations begin_animations add_mobjects_from_animations is_current_animation_frozen_frame validate_run_time
 Scene: marks | same | C3 | same name | sections and subcaptions as marks on the timeline, which change no frame: a section is a named point the dump lists with its solved time, a subcaption a cue the assembly's caption writer reads (C7) | next_section add_subcaption
-Scene: sound | better | C3 | same name | a named difference, a deficit in Phase 1: the sound is bound in the asset lock and carried as a mark on the timeline, and it is not played, since Phase 1's one mux is the narration's; lint warns of each unplayed sound; it is mixed in the phase that mixes voice, music and effects | add_sound
+Scene: sound | better | C3 | same name | heard in the finished video at its sample; `at=` places it on an action's edge or a spoken word, and an edit moves it with that; the speech keeps its level under it | add_sound
 Scene: updaters | general | C3 | expr | scene-level per-frame Python: an expression of time | add_updater remove_updater update_mobjects update_self update_to_time update_meshes should_update_mobjects
 Scene: camera | general | C3 | camera | the scene's camera node | camera
 Scene: body | general | C3 | timeline | the script itself, ending in `palladion.run(scene)` | construct setup tear_down render

@@ -468,6 +468,15 @@ class Change:
     # It says what the property is to be (the turn and the size of a line whose ends are set), not by how much it
     # changes: a value it followed is let go, as a place is by a placement (`timeline.mapped`).
     places: bool = False
+    # A turn written on `rotation` that is about OUT, of a node that lies untilted in untilted owners: it leaves the node
+    # untilted, so what a tilt would refuse may come after it.
+    level: bool = False
+
+    def of(self, value: Callable) -> Change:
+        """This change with another `value`: `dataclasses.replace`, for one of every member."""
+        new = object.__new__(type(self))
+        new.__dict__.update(self.__dict__, value=value)
+        return new
 
 
 TRANSFORM = frozenset(("translation", "angle", "rotation", "scale"))
@@ -921,11 +930,12 @@ def held(item) -> list:
     return out
 
 
-def played_again(item, seen: set | None = None):
+def played_again(item, seen: set | None = None, *, played: bool = True):
     """`item`, with a copy in the place of whatever in it has a place on the timeline already: an animation played a second
-    time plays again. One held to a moment of the scene can't."""
+    time plays again. One held to a moment of the scene can't. `played` False: of a tree given as a whole, where what
+    another scene played, which is given up for this one, has no place yet."""
     seen = set() if seen is None else seen
-    if "_play_site" in item.__dict__ or id(item) in seen:
+    if played and "_play_site" in item.__dict__ or id(item) in seen:
         if getattr(item, "placed_twice", None) is not None:  # a generated video, which says so itself
             return item
         new = item.copy()
@@ -942,7 +952,7 @@ def played_again(item, seen: set | None = None):
     for name in _SCORE_LISTS:
         values = item.__dict__.get(name)
         for k, it in enumerate(values if isinstance(values, list) else ()):
-            if isinstance(it, Item) and (new := played_again(it, seen)) is not it:
+            if isinstance(it, Item) and (new := played_again(it, seen, played=played)) is not it:
                 list.__setitem__(values, k, new)
     return item
 
