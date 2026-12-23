@@ -498,16 +498,17 @@ class DecimalNumber(SingleStringMathTex):
     def _even_cells(self, follow: _Follow) -> tuple[dict, dict]:
         return CHOICE.cells(follow.fmt, follow.composition, self._structure, self.node.style.font_size)
 
-    def _slots_room(self) -> tuple:
+    def _slots_room(self, at: float | None = None) -> tuple:
         """The box (left, bottom, right, top), in its own coordinates, of all that an evenly set number can
-        show over its `value_range`, each digit as large as its slot, and how wide the least of it is."""
-        follow, start, (low, high) = self._follow, self._start_value(self.get_value()), self.value_range
+        show over its `value_range` and at the value `at`, each digit as large as its slot, and how wide the
+        least of it is."""
+        follow, (low, high) = self._follow, self.value_range
         cells, set_at = self._even_cells(follow)
         cells.update(dict.fromkeys(map(str, range(10)), digit_cell(cells)))
         fmt, places = CHOICE.layout_format(follow.fmt, follow.composition, self._structure), self._even_places(follow)
         l, r, b, t = (np.array(side) for side in zip(*(
             lay_even(NUMBERS, v, fmt, cells, set_at, **places).box
-            for v in (low, high, min(max(low, 0.0), high), *(() if start is None else (start,)))), strict=True))
+            for v in (low, high, min(max(low, 0.0), high), *(() if at is None else (at,)))), strict=True))
         return (float(l.min()), float(b.min()), float(r.max()), float(t.max())), float((r - l).min())
 
     def _taken_with(self) -> list:
@@ -777,7 +778,7 @@ class DecimalNumber(SingleStringMathTex):
                 f"{type(self).__name__} following {self._describe()}: it is placed by a rule that reads its own box at "
                 "each instant (`.always`, or against what moves), and a line of words places its numbers itself: give the "
                 "line a number that nothing has placed yet, and place the line")
-        room, least = self._slots_room()
+        room, least = self._slots_room(self._start_value(self.get_value()))
         self._follow.read = True  # of its registers, which a rebuild would replace
         return room, EXPRESSIONS.sub(self._follow.layout.span[1], self._follow.layout.span[0]), least
 

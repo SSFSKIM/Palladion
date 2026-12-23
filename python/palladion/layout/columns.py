@@ -682,11 +682,12 @@ def _growths(number, dim: int) -> tuple[float, float]:
     from palladion.tex.following import CHOICE
 
     number._declare()
+    at, wide = float(at_base(number.get_value(), "LabelColumn")), float(at_base(number.length_over_dim(dim), "LabelColumn"))
     follow, (own, sign) = number._follow, _reading(number, dim)
-    length = float(at_base(number.length_over_dim(dim), "LabelColumn"))
     if follow.even:
-        now, room = at_base(follow.layout.box, "LabelColumn")[2 * own:2 * own + 2], number._slots_room()[0]
-        before, after = (float(v) * length / (now[1] - now[0]) for v in (now[0] - room[own], room[own + 2] - now[1]))
+        low, high = at_base(follow.layout.box, "LabelColumn")[2 * own:2 * own + 2]
+        room, _ = number._slots_room(at)
+        before, after = (float(v) * wide / (high - low) for v in (low - room[own], room[own + 2] - high))
         return (before, after) if sign > 0 else (after, before)
     typeset = follow.fmt, follow.composition, number._structure
     boxes, fmt = CHOICE.boxes(*typeset, number.node.style.font_size), CHOICE.layout_format(*typeset)
@@ -698,11 +699,10 @@ def _growths(number, dim: int) -> tuple[float, float]:
 
     widths, heights = zip(*(boxes[str(d)] for d in range(10)))
     largest = {**boxes, **dict.fromkeys(map(str, range(10)), (max(widths), max(heights)))}
-    start = float(at_base(number.get_value(), "LabelColumn"))
-    now, most = size(start, boxes), max(size(v, largest) for v in (start, *number.value_range))
-    if own and min(start, *number.value_range) < 0:  # a minus hangs lower after a short digit
+    now, most = size(at, boxes), max(size(v, largest) for v in (at, *number.value_range))
+    if own and min(at, *number.value_range) < 0:  # a minus hangs lower after a short digit
         most += (max(heights) - min(heights)) / 2
-    more, edge = (most / now - 1.) * length, number.edge_to_fix[own] * sign
+    more, edge = (most / now - 1.) * wide, number.edge_to_fix[own] * sign
     before = 0. if edge < 0 else 1. if edge > 0 else .5
     return before * more, (1. - before) * more
 
