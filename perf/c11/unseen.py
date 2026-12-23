@@ -259,6 +259,19 @@ def table(record):
     return out
 
 
+def compared(record, seen):
+    """The page's table of flat pictures against their exact area. Shots with 3D in them have none."""
+    out = ["| Against the exact area | Shots, pictures | the 2D pass before | **2D pass** | pixels more than 8 codes off, in a million | finished file, luma | the same with 8 bits |",
+           "|---|---:|---:|---:|---:|---:|---:|"]
+    for size, label in (("1920x1080", "1080p"), ("3840x2160", "4K")):
+        for family, q in accuracy(record, seen, size).items():
+            new = q["coverage2d"]
+            eight = f"{q['eight_bits']['luma']:.1f} dB" if "eight_bits" in q else "–"
+            out.append(f"| {family}, {label} | {q['shots']}, {q['moments']} | {q['tier0']['psnr']:.1f} dB | **{new['psnr']:.1f} dB** | {q['tier0']['over_ppm']:.0f} → {new['over_ppm']:.0f} | "
+                       f"{new['luma']:.1f} dB | {eight} |")
+    return out
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -291,6 +304,6 @@ if __name__ == "__main__":
     else:
         record, seen = json.loads((args.directory/"reading.json").read_text()), args.directory/"pictures.json"
         if len(record["sizes"]) == 2:
-            print(*families(record), "", *table(record), sep="\n")
+            print(*families(record), "", *table(record), "", *(compared(record, json.loads(seen.read_text())) if seen.exists() else ()), sep="\n")
         print(json.dumps({size: dict(speed=score(record, size), **(dict(pictures=accuracy(record, json.loads(seen.read_text()), size)) if seen.exists() else {}))
                           for size in record["sizes"]}, indent=1))

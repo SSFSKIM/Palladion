@@ -47,3 +47,11 @@ def test_flat_pictures_are_pooled_by_family_and_the_two_files_told_apart():
     found = unseen.accuracy(about, seen, "1920x1080")
     assert list(found) == ["science"] and found["science"]["shots"] == found["science"]["better"] == 2
     assert found["science"]["coverage2d"]["luma"] == pytest.approx(10*log10(255**2/2)) and found["science"]["eight_bits"]["luma"] == pytest.approx(10*log10(255**2/8))
+
+
+def test_a_shots_script_is_told_from_its_renderer_and_a_missing_video_from_a_slow_one():
+    whole = dict(wall_s=10., plan_s=1., draw_s=5., join_s=.5)
+    made = dict(nothing=whole, changed=dict(whole, wall_s=8.), masters=[dict(seconds=3., frames=1800, rendered=900, fps=60., renderer="loop")]*2)
+    record = dict(shots=dict(a=dict(family="science"), b=dict(family="science")), sizes={"1920x1080": dict(a=made, b=dict(failed="no video")), "3840x2160": dict(a=made, b={})})
+    assert unseen.table(record)[-2:] == ["| `a` | 30 | 50% | 30.0 | 30.0 | 10.0 | 3.5 | 8.0 | 1.5 |", "| `b` | – | – | – | – | – | – | – | – |"]
+    assert unseen.held(record, "science") == pytest.approx(30*13900/9000)
