@@ -20,7 +20,7 @@ groupshared uint groupId[kLinks * kPixels], groupRg[kLinks * kPixels], groupBa[k
 groupshared uint groupOrder[kLinks * kPixels];       // from the front: one more than a fragment's place, 0 past the end
 groupshared uint groupCount[kPixels];
 groupshared uint groupWrong[kPixels];                // the samples that a pixel's order is wrong for
-groupshared float groupSolid[4 * 32];                // a thread's, by sample: the nearest depth of what lets nothing through
+groupshared uint groupSolid[4 * kPixels];            // by sample: the nearest depth of what lets nothing through, or 0
 groupshared uint groupKept[kPixels * kLinks / 32];   // the fragments that something is seen of
 #include "resolve_pixel.slang"
 #include "resolve_store.slang"
@@ -66,22 +66,20 @@ void csTail(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
         }
         groupCount[local] = n;
         groupWrong[local] = 0;
+        for (uint s = 0; s < 4; ++s) groupSolid[4 * local + s] = 0;
         for (uint k = 0; k < kLinks / 32; ++k) groupKept[kLinks / 32 * local + k] = 0;
     }
     GroupMemoryBarrierWithGroupSync();
     uint count = groupCount[local], extent = extentOf();
     float4 solid = float4(0.0);
     for (uint i = thread; i < extent; i += kThreads) solid = max(solid, takeFragment(start, i, count));
-    [ForceUnroll] for (uint s = 0; s < 4; ++s) groupSolid[4 * lane + s] = solid[s];
+    for (uint s = 0; s < 4; ++s) if (solid[s] > 0.0) InterlockedMax(groupSolid[4 * local + s], asuint(solid[s]));
     GroupMemoryBarrierWithGroupSync();
     // What lies behind something that lets nothing through adds nothing, so it is not sorted either.
-    float most = 0.0;
-    [ForceUnroll] for (uint k = 0; k < 32; ++k)
-        [ForceUnroll] for (uint s = 0; s < 4; ++s) {
-            most = max(most, groupSolid[4 * k + s]);
-            if (k / kThreads == local) solid[s] = max(solid[s], groupSolid[4 * k + s]);
-        }
-    if (most > 0.0) {
+    uint some = 0;
+    [ForceUnroll] for (uint k = 0; k < 4 * kPixels; ++k) some |= groupSolid[k];
+    if (some != 0) {
+        for (uint s = 0; s < 4; ++s) solid[s] = asfloat(groupSolid[4 * local + s]);
         for (uint i = thread; i < count; i += kThreads) {
             if (seenBefore(start + i, solid)) InterlockedOr(groupKept[kLinks / 32 * local + i / 32], 1u << (i % 32));
             groupOrder[start + i] = 0;
