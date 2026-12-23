@@ -420,7 +420,10 @@ fn shared(items: &[Item]) -> Option<Shared> {
         let own = whole(items[graphic.clone()].to_vec());
         let shape = whole(recolored(&items[graphic.clone()], BLACK, false));
         let shows = |&i: &usize| {
-            !graphic.contains(&i) && soft(i).is_some_and(|s| s.content == *if s.tint.is_some() { &shape } else { &own })
+            let strength = if let Item::Draw(d) = &items[i] { d.opacity } else { 0.0 };
+            !graphic.contains(&i)
+                && strength <= opacity
+                && soft(i).is_some_and(|s| s.content == *if s.tint.is_some() { &shape } else { &own })
         };
         let pictures: Vec<usize> = softs.iter().copied().filter(shows).collect();
         (!pictures.is_empty()).then_some(Shared { graphic, opacity, pictures })
