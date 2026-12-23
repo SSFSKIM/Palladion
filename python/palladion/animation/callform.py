@@ -331,6 +331,15 @@ class Call:
 
         self.view(h)._values["value"] = tuple(fold(c) for c in components)
 
+    def number(self, h, name: str):
+        r = self.view(h)
+        return r._values[name][0] if name in r._values else self.read(h.node, name)[0]
+
+    def set_number(self, h, name: str, value) -> None:
+        from palladion.mobject.values import fold
+
+        self.view(h)._values[name] = (fold(value),)
+
     def z_index(self, h):
         self._require_drawing(h, "z_index")
         if h.node is None:

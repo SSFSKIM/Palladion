@@ -478,6 +478,23 @@ class Mobject(Placement, StyleMixin):
     def _hand_over(self) -> None:
         """Settles, before the scene is compiled, what this handle left until needed."""
 
+    # A number of its node's that is neither paint nor place (a layer's opacity), through one pair of names whichever way
+    # it is read or set: as the script stands, in a view (`animate._View`), and in a baked call.
+    def _get_number(self, name: str):
+        if _IN_CALL and (call := CALL.get()) is not None:
+            return call.number(self, name)
+        return self.node.base(name)
+
+    def _set_number(self, name: str, value) -> None:
+        from .style import _one_value
+
+        value = _one_value(value, name)
+        if _IN_CALL and (call := CALL.get()) is not None:
+            call.set_number(self, name, value)
+            return
+        _guard_edit(self)
+        setattr(self.node, name, value)
+
     def _own_depths(self) -> np.ndarray:
         """The depths of the points this handle's node draws, in the node's coordinates
         (none of its own here): what `embed.refuse_off_plane` checks on an in-world plane."""

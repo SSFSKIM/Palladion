@@ -1794,6 +1794,14 @@ class _View:
     def _set_tracked(self, components: tuple) -> None:
         self._values["value"] = tuple(fold(c) for c in components)
 
+    def _get_number(self, name: str):
+        if name in self._values:
+            return self._values[name][0]
+        return self._real.node.read(name, 0, captured=self._vs.captured)
+
+    def _set_number(self, name: str, value) -> None:
+        self._values[name] = (fold(_one_value(value, name)),)
+
     # -- the clips ----------------------------------------------------------------------------
     def _changes(self, builder: AnimationBuilder, index: int, count: int) -> list[Change]:
         out = []
@@ -2044,7 +2052,7 @@ class _LiveView(_View):
         raise TypeError(f"{_caller_name()} edits {self!r}, which is a read of the engine's state: edit "
                         f"{self._real!r} itself (before the timeline), or write its `.animate` form on the timeline")
 
-    _shift_own = _affine_own = _frame_edit = _set_members = _lower_to_node = _set_tracked = _refuse_points = _refuse
+    _shift_own = _affine_own = _frame_edit = _set_members = _lower_to_node = _set_tracked = _set_number = _refuse_points = _refuse
     put_start_and_end_on = place_in = set_angle = _kernel_put_start_and_end_on = _kernel_set_angle = _refuse
 
     # `.live`'s reads of the engine, refused in a stepped bake's call when they run: a view made
@@ -2072,6 +2080,10 @@ class _LiveView(_View):
     def _get_tracked(self, *args, **kwargs):
         self._in_call()
         return _View._get_tracked(self, *args, **kwargs)
+
+    def _get_number(self, *args, **kwargs):
+        self._in_call()
+        return _View._get_number(self, *args, **kwargs)
 
     def _set_paint(self, name: str, value) -> None:
         self._refuse()
