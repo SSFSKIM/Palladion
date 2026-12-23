@@ -118,11 +118,49 @@ def scene_affine(handle):
     return _affine(a, off)
 
 
+def scene_edits(handle) -> list:
+    """`scene_affine` as edits `(L, shift)` to make one after another on what leaves its owners: one, or where an owner
+    turns or sizes what it draws by a value, that owner's size and turn each on its own, as another node can take
+    them in."""
+    from .frame import parts
+
+    A, b = scene_affine(handle)
+    if A.dtype != object:
+        return [(A, b)]
+    out, h, still = [], handle, [0.0, 0.0, 0.0]
+    while (o := owner_of(h)) is not None:
+        (a, off), = o._member_groups(h, [(_PROBE.copy(), (None, None, None))])
+        A, b = _affine(a, off)
+        out += [(L, still) for L in (parts(o.node) if A.dtype == object else [A])] + [(np.identity(3), b)]
+        h = o
+    return out
+
+
+def undone(edits: list) -> list:
+    """The edits that take back `edits`."""
+    from .frame import affine_vector, inverse
+    from .values import fold
+
+    return [(Li, affine_vector(Li, [fold(-c) for c in b], np.zeros(3))) for L, b in reversed(edits) for Li in [inverse(L)]]
+
+
 def _affine(a, off):
     """`(A, b)` from the probe (`_PROBE`) mapped to `a`, with offset `off`."""
-    from .frame import add
+    from .frame import Placed, add
 
-    return (a[1:] - a[0]).T, [a[0][i] if off[i] is None else add(off[i], a[0][i]) for i in range(3)]
+    A = a.M if isinstance(a, Placed) else (a[1:] - a[0]).T
+    return A, [a[0][i] if off[i] is None else add(off[i], a[0][i]) for i in range(3)]
+
+
+def keeps_shape(handle) -> bool:
+    """Whether every owner above `handle` turns, sizes and moves what it draws, and stretches none of it."""
+    from .frame import even
+
+    h = handle
+    while (h := owner_of(h)) is not None:
+        if not even(h.node):
+            return False
+    return True
 
 
 def embedding_affine(handle):
@@ -131,7 +169,6 @@ def embedding_affine(handle):
     `embedding_frame`): the scene's (`scene_affine`); on an in-world card, the card's own,
     through the owners below the card alone. None when no owner maps it."""
     from .embed import _card_above
-    from .frame import add
 
     card = None if handle.node is None else _card_above(handle.node)
     if card is None:
@@ -147,17 +184,19 @@ def embedding_affine(handle):
     if h is handle:
         return None
     (a, off), = groups
-    return (a[1:] - a[0]).T, [a[0][i] if off[i] is None else add(off[i], a[0][i]) for i in range(3)]
+    return _affine(a, off)
 
 
 def scene_linear(handle):
     """The linear part of the chain above `handle` (each owner's `_member_linear`), or
     None when no owner holds it: what a vector needs, so a shift of a member of a layout
     still open moves it from its slot."""
+    from .frame import matmul3
+
     A, h = None, handle
     while (o := owner_of(h)) is not None:
         M = o._member_linear(h)
-        A = M if A is None else M @ A
+        A = M if A is None else matmul3(M, A)
         h = o
     return A
 
@@ -373,16 +412,17 @@ def add_as_drawn(collection, *mobjects):
                     raise new_err
             S, s = old if old is not None else (np.identity(3), [0.0, 0.0, 0.0])
             D, d = new if new is not None else (np.identity(3), [0.0, 0.0, 0.0])
-            off = [fold(v) for v in (*s, *d)]
+            off = [fold(v) for v in (*s, *d, *S.flat, *D.flat)]
             if any(is_expr(v) for v in off):
-                raise ValueError(f"add_as_drawn: the owners above {h!r} place it by a value that varies; its place "
-                                 "in their frame has no number: build it in their frame and add it with add()")
+                raise ValueError(f"add_as_drawn: the owners above {h!r} place, turn or size it by a value that varies; its "
+                                 "place in their frame has no number: make it before the value is given to them "
+                                 "(`rotate(value)`, `shift(value)`), or build it in their frame and add it with add()")
             sv = np.linalg.svd(D, compute_uv=False)
             if not sv[0] > 0 or sv[-1] <= 1e-12 * sv[0]:
                 raise ValueError(f"add_as_drawn: an owner above {h!r} is collapsed (a zero scale): nothing maps back "
                                  "into its frame")
             Di = np.linalg.inv(D)
-            edits.append((h, Di @ S, Di @ (np.array(off[:3], float) - np.array(off[3:], float))))
+            edits.append((h, Di @ S, Di @ (np.array(off[:3], float) - np.array(off[3:6], float))))
         for h, L, t in edits:
             if not np.array_equal(L, np.identity(3)):
                 h._affine_own(lambda p, L=L: p @ L.T, L, np.zeros(3))
@@ -440,10 +480,11 @@ class _Undo:
             n = stack.pop()
             nodes.append(n)
             stack.extend(n.children)
-        self.nodes = [(n, list(n.children), dict(n._props), dict(vars(n))) for n in nodes]
+        self.nodes = [(n, type(n), list(n.children), dict(n._props), dict(vars(n))) for n in nodes]
 
     def restore(self) -> None:
-        for n, children, props, state in self.nodes:
+        for n, kind, children, props, state in self.nodes:
+            n.__class__ = kind  # a path given points that follow values is another (`VMobject._follow_values`)
             n.__dict__.update(state)  # its parent, and what was reassigned since
             n.children[:] = children  # what was edited in place
             n._props.clear()

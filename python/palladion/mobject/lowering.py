@@ -564,8 +564,9 @@ def _ends_changes(v, node, r_of) -> list[Change]:
         k = X.sqrt(add(qr * qr, qi * qi))
         return (cur[0] * k, cur[1] * k, cur[2])
 
-    return [Change(node, "translation", translation, chain=chain),
-            Change(node, "angle", angle, from_scene=True, chain=chain), Change(node, "scale", scale, chain=chain)]
+    return [Change(node, "translation", translation, chain=chain, places=True),
+            Change(node, "angle", angle, from_scene=True, chain=chain, places=True),
+            Change(node, "scale", scale, chain=chain, places=True)]
 
 
 def _chain(node) -> list:

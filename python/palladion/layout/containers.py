@@ -737,6 +737,9 @@ class _Container(LayoutOwner):
 
     def add(self, *mobjects) -> _Container:
         """Manim's `add`: the items go to the end, in the flow."""
+        if not (parts := self._own_values(mobjects)) and mobjects:
+            return self
+        mobjects = parts
         self._assert_valid_submobjects(mobjects)
         _relayout.check_held(self, "add", f"{_members.var(self)}.add(...)", mobjects)
         flow = _relayout.Flow.base(self)
@@ -746,6 +749,7 @@ class _Container(LayoutOwner):
 
     def add_to_back(self, *mobjects) -> _Container:
         """Manim's `add_to_back`: the items go to the front, in the flow."""
+        mobjects = self._own_values(mobjects)
         self._assert_valid_submobjects(mobjects)
         _relayout.check_held(self, "add_to_back", f"{_members.var(self)}.add_to_back(...)", mobjects)
         flow = _relayout.Flow.base(self)

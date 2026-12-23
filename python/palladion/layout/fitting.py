@@ -27,7 +27,7 @@ import numpy as np
 
 from palladion.expr import call_site
 from palladion.mobject.collection import Group
-from palladion.mobject.frame import authored, frame_of, mul
+from palladion.mobject.frame import authored, frame_of, matmul3, mul
 from palladion.mobject.handle import Mobject, _guard_edit, is_view
 from palladion.mobject.membership import item_group, members_now, owner_of, reachable, scene_linear, to_scene
 from palladion.mobject.placement import put
@@ -106,7 +106,7 @@ def label(mob) -> str:
 def _scene_scale(mob) -> float | None:
     """How large a unit of `mob`'s own coordinates is drawn; None where it is turned or stretched."""
     above, M = scene_linear(mob), frame_of(mob).M
-    return measure.uniform_scale(M if above is None else above @ M)
+    return measure.uniform_scale(M if above is None else matmul3(above, M))
 
 
 # -- what fitting changes ------------------------------------------------------------------

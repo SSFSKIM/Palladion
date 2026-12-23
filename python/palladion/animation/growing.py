@@ -183,10 +183,9 @@ class GrowArrow(GrowFromPoint):
             if _moves(arrow) else {}
 
     def _plan(self, compiler) -> None:
-        """Whether the arrow's updating is suspended while it grows, by this or by a group it is in (Manim's
-        frame clock suspends it unless told not to): then it grows as it stood when the play started."""
-        asked = [vars(x).get("suspend_mobject_updating") if compiler.frame_clock != "manim" else
-                 getattr(x, "suspend_mobject_updating", False) for x in (self, *compiler._ancestors(self))]
+        """Whether the arrow's updating is suspended while it grows, by this or by a group it is in: then it
+        grows as it stood when the play started."""
+        asked = [vars(x).get("suspend_mobject_updating") for x in (self, *compiler._ancestors(self))]
         self.__dict__["_held"] = any(asked)
         super()._plan(compiler)
 

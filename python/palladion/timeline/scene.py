@@ -255,11 +255,12 @@ class Scene:
             raise TypeError(f"scene.timeline is a Sequential, Parallel or animation, not {type(item).__name__}")
         if self._plays:
             _refuse_both(self._plays[0]._play_site, call_site(), played_first=True)
-        self._timeline = item
         if item is not None:
-            from .animation import _take_tree
+            from .animation import _take_tree, played_again
 
+            item = played_again(item)
             _take_tree(item)
+        self._timeline = item
 
     @property
     def root(self) -> Node:
@@ -275,11 +276,11 @@ class Scene:
         make a `Parallel`; `run_time` and `rate_func` override each animation's own.
         A scene plays or sets `timeline`, never both (PLAY_AND_TIMELINE). An edit to
         an object already in the timeline is refused (BASE_EDIT_AFTER_TIMELINE),
-        naming the zero-length play of the same edit."""
+        naming the zero-length play of the same edit. An animation that has been played plays again."""
         _guard_score("Scene.play")  # before overriding even the first argument's length or rate
         from palladion.mobject.handle import Mobject
 
-        from .animation import Animation, Parallel, Sequential, _length
+        from .animation import Animation, Parallel, Sequential, _length, played_again
 
         self._require_active_script("play")  # before applying overrides to the arguments
         site = call_site()
@@ -297,6 +298,9 @@ class Scene:
                 raise TypeError(f"s.play({a!r}): play takes animations; to change {a!r}, write `{a!r}.animate.<method>(...)`")
             if not isinstance(a, Item):
                 raise TypeError(f"s.play takes animations, Sequential and Parallel, not {type(a).__name__}")
+        seen: set = set()
+        animations = [played_again(a, seen) for a in animations]
+        for a in animations:
             if (run_time is not None or rate_func is not None) and not isinstance(a, Animation):
                 given = "run_time=" if run_time is not None else "rate_func="
                 inner = ", ".join(type(x).__name__ + "(...)" for x in getattr(a, "items", ()))

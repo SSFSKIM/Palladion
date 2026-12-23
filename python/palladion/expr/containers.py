@@ -6,10 +6,10 @@ from palladion import expr as X
 
 
 def expressions(v, out: list) -> list:
-    """The expressions in `v`, through tuples, lists, dicts and object arrays."""
+    """The expressions in `v`, through tuples, lists, sets that don't change, dicts and object arrays."""
     if isinstance(v, X.Expr):
         out.append(v)
-    elif isinstance(v, (tuple, list)):
+    elif isinstance(v, (tuple, list, frozenset)):
         for x in v:
             expressions(x, out)
     elif isinstance(v, dict):
@@ -41,6 +41,9 @@ def _mapped(v, new, memo):
         if all(a is b for a, b in zip(xs, v, strict=True)):
             return v
         return type(v)(xs) if type(v) in (tuple, list) else type(v)(*xs)
+    if isinstance(v, frozenset):
+        out = frozenset(mapped(x, new, memo) for x in v)
+        return v if out == v else out
     if isinstance(v, dict):
         out = {k: mapped(x, new, memo) for k, x in v.items()}
         return v if all(out[k] is v[k] for k in v) else out
