@@ -11,7 +11,7 @@
 # C2 read (schema 42): a step's groups (eval groups.h, which both use), the place of a clip and a mask among their
 # siblings (paint_key), a clip's one draw whatever is left of it (writer.cpp draws), and the base a group's blend needs.
 # A box read waits for its group's content, no clip or mask of it (varies.cpp takes the same nodes).
-frame_snapshot.cpp	d8efc252b8acfb065d0a7e8e9ebdef03
+frame_snapshot.cpp	08b27c7487901594f8ce4168f7d60058
 static_path.cpp	42a6ccc89bc1304e8cc1370d8419e1dd
 read_dependencies	88555a6e1f2b6186be1a965f3ca0149b
 progress_clip_varies	5bcc5ed5579282b70a74feb53d830ae9
