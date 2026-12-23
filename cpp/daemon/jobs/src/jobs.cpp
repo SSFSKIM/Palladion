@@ -554,16 +554,20 @@ JobReply beside_the_video(const JobRequest& q, JobReply (*job)(const JobRequest&
   }
 }
 
-// A picture that somebody waits for, with who draws it: the present renderer, but the loop while it makes a video
-// (loop_draws_pictures), and always in a daemon of its own. What the loop does not draw beside a video the present renderer
-// does: the job begins again, and writes over what it had written.
-template <JobReply (*Job)(const JobRequest&, Painter)>
+// A picture that somebody waits for, with who draws it (ipc/frame_path.h): whom the request names, and else the loop, but on
+// a Mac only while it makes a video (loop_draws_pictures). What the loop refuses then the present renderer draws: the job
+// begins again, and writes over what it had written.
+template <class Request, JobReply (*Job)(const JobRequest&, Painter)>
 JobReply painted(const JobRequest& q) {
-  if (loop_alone()) return Job(q, Painter::Loop);
-  if (loop_draws_pictures()) try {
+  const Request& r = request<Request>(q);
+  const std::string_view by = r.renderer() ? r.renderer()->string_view() : std::string_view();
+  if (!by.empty() && by != name(Painter::Loop) && by != name(Painter::Present))
+    throw JobError("renderer " + std::string(by.substr(0, 40)) + " is not \"loop\" or \"present\"");
+  if (loop_alone() || by == name(Painter::Loop)) return Job(q, Painter::Loop);
+  if (by.empty() && (ipc::kLoopByDefault || loop_draws_pictures())) try {
       return Job(q, Painter::Loop);
     } catch (const LoopRefusal& e) {
-      std::fprintf(stderr, "palladiond: the present renderer draws beside the frame loop's video: %s\n", e.what());
+      std::fprintf(stderr, "palladiond: FRAME_LOOP_REFUSED: the present renderer draws this picture: %s\n", e.what());
     }
   return beside_the_video(q, [](const JobRequest& r) { return Job(r, Painter::Present); });
 }
@@ -956,8 +960,10 @@ JobReply sheet_job(const JobRequest& q, Painter by) {
   const auto oc = outcome(fbb, true, d);
   const auto o = fbb.CreateString(out.string());
   const auto fv = fbb.CreateVector(frames);
+  const auto painter = fbb.CreateString(name(by));
   W::SheetReplyBuilder b(fbb);
   b.add_outcome(oc);
+  b.add_renderer(painter);
   b.add_job_seconds(seconds_since(job_start));
   b.add_out(o);
   b.add_frames(fv);
@@ -1532,7 +1538,7 @@ void register_jobs(JobRegistry& registry) {
   registry.add_flatbuffer<W::BuildRequest>("build", Replay::Yes, build_job, Lane::Processor);
   registry.pictures_beside(loop_beside);
   registry.add_flatbuffer<W::RenderRequest>("render", Replay::Yes, render_job, Calls::No, Patient::Yes);
-  registry.add_flatbuffer<W::SheetRequest>("sheet", Replay::Yes, painted<sheet_job>, Lane::Picture);
+  registry.add_flatbuffer<W::SheetRequest>("sheet", Replay::Yes, painted<W::SheetRequest, sheet_job>, Lane::Picture);
   registry.add_flatbuffer<W::KeysRequest>("keys", Replay::Yes, keys_job, Lane::Picture);
   registry.add_flatbuffer<W::LintRequest>("lint", Replay::Yes, lint_job, Lane::Processor);
   // No: a dump writes each node's provenance (file, line), which the package hash leaves out,
@@ -1545,7 +1551,7 @@ void register_jobs(JobRegistry& registry) {
   // No: a hardware encoder's bytes are not fixed by the request.
   registry.add_flatbuffer<W::EncodeRequest>("encode", Replay::No, encode_job, Calls::No, Patient::Yes);
   detail::register_chunk_jobs(registry);
-  registry.add_flatbuffer<W::FrameRequest>("frame", Replay::Yes, painted<frame_job>, Lane::Picture);
+  registry.add_flatbuffer<W::FrameRequest>("frame", Replay::Yes, painted<W::FrameRequest, frame_job>, Lane::Picture);
 }
 
 PALLADION_DAEMON_JOBS(register_k9_jobs);

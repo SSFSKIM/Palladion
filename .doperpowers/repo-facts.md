@@ -67,15 +67,16 @@ requirements and never relaxes a plan.
     whatever starts it. So a command run outside `tools/env`, which never reads this file,
     gets the default.
   - `PALLADION_FRAME_PATH` says who draws a video (`palladion master`, `palladion chunks`,
-    `scene.py --encode`). Unset: on Linux the frame loop (C12), and the present renderer for
-    what the loop refuses, which `--json`'s `renderer` and `loop_refused`, standard error and
-    a line with `FRAME_LOOP_REFUSED` in the daemon's log all say; on a Mac the present
-    renderer. `present`: the present renderer. `loop`: the loop alone, whose refusal is an
-    error, and `render`, `sheet`, `frame` and `keys` draw through it too, while `pick`, `encode`
-    and `render --entity` are refused there so far. Every other command draws with the present
-    renderer where the variable isn't `loop`, but for a preview, a frame or a sheet asked for
-    while the loop makes a video: the loop draws it beside that, and its render key is the
-    loop's. One daemon serves unset and
+    `scene.py --encode`) and a picture (`palladion frame`, `sheet`, `storyboard` and `preview`,
+    a script's own frame and sheets). Unset: on Linux the frame loop (C12), and the present
+    renderer for what the loop refuses, which a line with `FRAME_LOOP_REFUSED` in the daemon's
+    log says, and of a video standard error and `--json`'s `loop_refused` too; on a Mac the
+    present renderer, but for a picture asked for while the loop makes a video. `present`: the
+    present renderer. `loop`: the loop alone, whose refusal is an error, and `render` and `keys`
+    are the loop's too, while `pick`, `encode` and `render --entity` are refused there so far:
+    these five are the present renderer's where the variable isn't `loop`. So on Linux the
+    render key that `frame` prints isn't the one `keys` gives; its `renderer` says who drew.
+    The loop keeps no frame cache. One daemon serves unset and
     `present`; `loop` has its own, by its socket's name, and `palladion daemon status` and
     `stop` reach it only with the variable set. `PALLADION_2D` picks the loop's 2D function:
     `coverage2d` (N5's, also when unset) or `tier0` (today's). `PALLADION_LOOP_FRAMES_MB`

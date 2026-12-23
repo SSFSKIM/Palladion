@@ -57,6 +57,8 @@
 // The frame loop draws master's video, or the present renderer where the loop does not (FRAME_LOOP_REFUSED says why, and
 // --json's "renderer" who drew); $PALLADION_FRAME_PATH=loop or =present names one, and chunks goes by the same rule
 // (ipc/frame_path.h). --cache-write asks for the present one, whose frame cache it fills.
+// frame, sheet and storyboard go by that rule too, and leave the present renderer's keys and cache to render and keys: on
+// Linux the render_key that frame prints is the loop's, and keys gives the same with PALLADION_FRAME_PATH=loop alone.
 // chunks is a worker's half of master: it encodes into DIR the chunks of the video that start in
 // frames A to B - 1 (default: all), so ranges that meet cover every chunk once wherever they are
 // cut, and prints {"chunks", "made", "frames", "drawn", "seconds", "package_hash", "renderer", "bits"}. It keeps no
@@ -65,8 +67,8 @@
 // another backend, shader pack or colour configuration is refused, and one of another engine build
 // unless --accept-build names it, which says that build's shaders are this one's (nothing else tells).
 // frame renders one frame, by its index, to a PNG and prints {"frame", "index", "png",
-// "frame_key", "render_key", "render_epoch", "preset_key", "source", "tier1"}; DESCRIPTOR is an
-// index or a descriptor of the index form {"v": 1, "frame": N} (an anchor is resolved by keys,
+// "frame_key", "render_key", "render_epoch", "preset_key", "source", "tier1", "renderer"};
+// DESCRIPTOR is an index or a descriptor of the index form {"v": 1, "frame": N} (an anchor is resolved by keys,
 // whose row gives its index; no command renders by anchor).
 // LOOK is [--look NAME]: 3D light by this look, whatever the package or its film states: film, vivid or soft
 // (palladion/ir/look.h). Flat 2D colours are the same bytes in all of them.
@@ -414,7 +416,8 @@ int sheet(cli::Client& c, const Args& a) {
   b.Finish(W::CreateSheetRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(), settings(b, a),
                                        out.c_str(), a.cells, 4, 480, package_hash(a).c_str(), a.cache,
                                        run || frames.empty() ? nullptr : &frames, !frames.empty(), 1,
-                                       run ? frames.front() : 0, run ? frames.back() : -1));
+                                       run ? frames.front() : 0, run ? frames.back() : -1, nullptr,
+                                       palladion::daemon::ipc::renderer_from_env().c_str()));
   const cli::Reply reply = c.call("sheet", bytes(b));
   const auto* r = reply_as<W::SheetReply>(reply);
   const bool ok = print_outcome(r->outcome());
@@ -555,7 +558,8 @@ int frame(cli::Client& c, const Args& a) {
   const fs::path out = fs::absolute(a.png);
   flatbuffers::FlatBufferBuilder b;
   b.Finish(W::CreateFrameRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(),
-                                       package_hash(a).c_str(), settings(b, a), a.frame, out.c_str(), a.cache));
+                                       package_hash(a).c_str(), settings(b, a), a.frame, out.c_str(), a.cache,
+                                       palladion::daemon::ipc::renderer_from_env().c_str()));
   const cli::Reply reply = c.call("frame", bytes(b));
   const auto* r = reply_as<W::FrameReply>(reply);
   if (!print_outcome(r->outcome())) return kError;
@@ -571,10 +575,10 @@ int frame(cli::Client& c, const Args& a) {
     asked = v ? write_json(*v) : "null";
   }
   std::printf("{\"frame\": %s, \"index\": %lld, \"png\": %s, \"frame_key\": %s, \"render_key\": %s, "
-              "\"render_epoch\": %s, \"preset_key\": %s, \"source\": %s, \"tier1\": %s}\n",
+              "\"render_epoch\": %s, \"preset_key\": %s, \"source\": %s, \"tier1\": %s, \"renderer\": %s}\n",
               asked.c_str(), (long long)r->frame(), str(r->out()).c_str(), str(r->frame_key()).c_str(),
               str(r->render_key()).c_str(), str(r->render_epoch()).c_str(), str(r->preset_key()).c_str(),
-              str(r->source()).c_str(), r->tier1() ? "true" : "false");
+              str(r->source()).c_str(), r->tier1() ? "true" : "false", str(r->renderer()).c_str());
   return r->backend_errors() == 0 ? kOk : kError;
 }
 
@@ -619,7 +623,8 @@ int storyboard(cli::Client& c, const Args& a) {
     const fs::path page = dir / (stem + std::to_string(at / page_cells + 1) + ".png");
     flatbuffers::FlatBufferBuilder p;
     p.Finish(W::CreateSheetRequestDirect(p, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(), settings(p, a),
-                                         page.c_str(), page_cells, 4, 480, hash.c_str(), a.cache, &frames, true, at + 1));
+                                         page.c_str(), page_cells, 4, 480, hash.c_str(), a.cache, &frames, true, at + 1, 0, -1,
+                                         nullptr, palladion::daemon::ipc::renderer_from_env().c_str()));
     const cli::Reply sheet = c.call("sheet", bytes(p));
     const auto* s = reply_as<W::SheetReply>(sheet);
     if (!print_outcome(s->outcome()) || s->backend_errors()) return kError;
