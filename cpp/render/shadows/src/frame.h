@@ -32,12 +32,11 @@ static_assert(sizeof(Frame) == 64 + 32 + 64 * 24 + 32 * 512);
 /// A lamp as it stands at a shutter step.
 CastLamp cast_lamp(const scene::Lamp&, std::size_t step);
 
-/// What a node of `lamps` (places in the frame's list) reads but for its rooms; and what the lamps' part of its key covers.
+/// What a node asks: of `lamps`, by their places in the frame's list, at a step or, `whole`, over all of them.
 struct Asked {
   std::vector<std::uint32_t> lamps;
   std::uint32_t step = 0;
   bool whole = false;
-  Rays rays;
 };
 void put_lamps(const scene::FrameDescription&, const Asked&, Frame&);
 void put_points(std::uint32_t shared, Frame&);

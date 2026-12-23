@@ -184,6 +184,7 @@ struct Oracle {
     int draw = -1;
     U triangle = 0;  // of the draw
     V at{}, flat{}, normal{};
+    bool behind = false;    // seen from the side that its normals leave
     double inside = 0;      // px to the nearest edge of the triangle
   };
   U width, height;
@@ -246,7 +247,7 @@ struct Oracle {
               for (int c = 0; c < 3; ++c) b[c] /= clip[c][2], sum += b[c];
               for (double& each : b) each /= sum;
               Hit hit;
-              hit.w = 1 / sum, hit.draw = int(draw), hit.triangle = t / 3, hit.flat = flat, hit.inside = inside;
+              hit.w = 1 / sum, hit.draw = int(draw), hit.triangle = t / 3, hit.flat = flat, hit.inside = inside, hit.behind = front == (r.meta[1] != 0);
               hit.at = world[0] * b[0] + world[1] * b[1] + world[2] * b[2];
               hit.normal = unit(n[0] * b[0] + n[1] * b[1] + n[2] * b[2]) * (front == (r.meta[1] != 0) ? -1. : 1.);
               Hit& have = pixels[std::size_t(py) * w + px][s];
@@ -268,7 +269,7 @@ TEST(SurfacesGpu, APixelHasTheSurfacesThatItsSamplesSee) {
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   const Meshes meshes;
   Reader read(*dev);
-  for (const auto& [scene, width, height, ns] : {std::tuple{Scene{}, 128u, 72u, A(0)}, {Scene{.hills = true}, 250u, 141u, A(0)}, {Scene{.hills = true, .camera = .3f}, 128u, 72u, A(300'000)}}) {
+  for (const auto& [scene, width, height, ns] : {std::tuple{Scene{.back = true}, 128u, 72u, A(0)}, {Scene{.hills = true}, 250u, 141u, A(0)}, {Scene{.hills = true, .camera = .3f}, 128u, 72u, A(300'000)}}) {
     SCOPED_TRACE(::testing::Message() << width << "x" << height << " hills " << scene.hills);
     std::vector<Pixel> got;
     ASSERT_NO_FATAL_FAILURE(read(describe(meshes, scene, width, height), meshes, width, height, got, ns));
@@ -276,7 +277,7 @@ TEST(SurfacesGpu, APixelHasTheSurfacesThatItsSamplesSee) {
     const double pixel = surface_camera(read.data->source->view->steps[0], width, height).pixel;
     std::array<U, 5> counts{};
     std::set<U> indices;
-    U checked = 0, wrong = 0, named = 0, unlit = 0, skipped = 0, parted = 0, joined = 0, rest = 0;
+    U checked = 0, wrong = 0, named = 0, unlit = 0, skipped = 0, parted = 0, joined = 0, rest = 0, behind = 0;
     const auto fail = [&](U px, U py, const std::string& what) {
       if (++wrong <= 8) ADD_FAILURE() << "at " << px << "," << py << ": " << what;
     };
@@ -284,6 +285,7 @@ TEST(SurfacesGpu, APixelHasTheSurfacesThatItsSamplesSee) {
       for (U px = 0; px < width; ++px) {
         const Pixel& p = got[std::size_t(py) * width + px];
         const auto& hits = oracle.pixels[std::size_t(py) * width + px];
+        for (const auto& hit : hits) behind += hit.behind;
         ASSERT_LE(p.count, 4u);
         ++counts[p.count];
         U covered = 0, expected = 0;
@@ -357,6 +359,7 @@ TEST(SurfacesGpu, APixelHasTheSurfacesThatItsSamplesSee) {
     EXPECT_GT(counts[1], 100u);
     EXPECT_GT(counts[2], 100u);
     EXPECT_GT(unlit, 100u);
+    if (scene.back) EXPECT_GT(behind, 100u);
     if (scene.hills) EXPECT_GT(joined, 100u);
     if (!indices.empty()) EXPECT_EQ(*indices.rbegin() + 1, indices.size()) << "the list has holes";
   }

@@ -121,7 +121,7 @@ TEST(ShadowsGpu, TheSameBytesWhateverCameBefore) {
       World w(*dev);
       w.ask->width = 960, w.ask->height = 540, w.ask->step = steps / 2;
       ASSERT_NO_FATAL_FAILURE(w.open(steps));
-      for (const char* room : {"own", "rest"}) w.capacities.learn({kLampSharesKind, "shared_rays", room, w.preset->key}, 64);
+      for (const char* room : {"own", "rest"}) w.capacities.learn({kLampSharesKind, group_of(w.ask->rays), room, w.preset->key}, 64);
       ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
       retried += w.attempts > 1;
       alone.push_back(told(w));

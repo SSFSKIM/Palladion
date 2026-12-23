@@ -6,7 +6,7 @@
 #include "light/lamps.slang"
 #include "shadows/arrives.slang"
 
-// Lies before the view's Shaded, and is written with it (addresses.slang; lit.cpp's put_head).
+// Lies before the view's Shaded, and is written with it (addresses.slang; lit_step::head).
 struct Lit {
     SurfaceCamera* camera;  // the lamps follow it, with what light comes from all sides in the step's `env`
     uint lamps;

@@ -73,12 +73,5 @@ TEST(Shadows, ThePointsOfABlockCoverTheLamp) {
   }
 }
 
-TEST(Shadows, WhatAPresetMayAskFor) {
-  EXPECT_EQ(refusal({}), "");
-  EXPECT_NE(refusal({3, 16}), "");
-  EXPECT_NE(refusal({4, 0}), "");
-  EXPECT_NE(refusal({4, 65}), "");
-}
-
 }  // namespace
 }  // namespace palladion::render::shadows::test

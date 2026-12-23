@@ -69,6 +69,8 @@ Sizes sizes(const SizeContext& c) {
   s.counts.push_back({"rows", c.height, 1});
   if (rest_records(c) > (UINT32_MAX - Bytes(gpu::kBumpInFlight) * 3 * kRecordWords) / kRecordWords)
     s.error = "a view's surfaces exceed guarded pool addressing";
+  if (c.slot_bytes_limit && rest_records(c) * kRecordWords * 4 > c.slot_bytes_limit)
+    s.error = "a view's surfaces need banding: a slot exceeds the contiguous byte limit";
   return s;
 }
 

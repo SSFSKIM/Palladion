@@ -10,14 +10,15 @@
 // receives. What stands in this way of a lamp is in the graph only where a lamp and a surface cast (casts), so any other
 // frame has nothing of it.
 //
-// One group of implementations, by rays that neighbours share (shaders/shadows/shared_rays.slang), for devices with rays:
-// a registry for one without holds none (register_shadows is not called), and whoever builds its graphs refuses such a frame
-// by name. Its place is kept for maps where rays are slow.
+// Its implementations trace rays that neighbours share (shaders/shadows/shared_rays.slang) and need a device with rays: a
+// registry for one without holds none (register_shadows is not called), and whoever builds its graphs refuses such a frame
+// by name. Maps, where rays are slow, will be groups beside them.
 //
 // The product is the same bytes wherever and beside whatever it is made: it reads this frame alone, and no answer hangs on
 // the order of threads. The records of `rest` lie where the surfaces' own do, which is any order; read them by the index.
 #pragma once
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "palladion/graph/graph.h"
@@ -37,20 +38,20 @@ bool shadowed(const scene::FrameDescription&);
 /// Whether anything of a frame is in shadow: a lamp that casts gives light, and a surface casts.
 bool casts(const scene::FrameDescription&);
 
-/// What a preset says of the rays: of each surface for each lamp, that it shares with neighbours (2 or 4), and where it
-/// has none to share with (1 to 64).
+/// How many rays a surface asks for each lamp: those that it shares with neighbours (2 or 4), and those of its own where it
+/// has none to share with. It is the preset's choice, by the group that it names for the kind: kRays, the first where a
+/// preset names none.
 struct Rays {
-  std::uint32_t shared = 4, own = 16;
-  bool operator==(const Rays&) const = default;
+  std::uint32_t shared, own;
 };
-/// Why these cannot be drawn with, or "".
-std::string refusal(const Rays&);
+inline constexpr Rays kRays[] = {{4, 16}, {4, 32}, {2, 16}};
+std::string group_of(const Rays&);  // "shared_rays.4.16"
 
 /// Adds the nodes of a frame that casts(), for the view at 3D step `step`; or, where nothing but lamps changes in the
 /// shutter and one view shows all of it, with `whole`: each lamp then casts from where it is at each moment. In order,
 /// kNodeLamps casting lamps each: engine.lit3d's list. Throws std::invalid_argument where that cannot be drawn.
 std::vector<graph::NodeRef> add_shares(graph::GraphBuilder&, const scene::FrameDescription&, graph::NodeRef surfaces,
-                                       graph::NodeRef scene, std::uint32_t step, bool whole, const Rays&);
+                                       graph::NodeRef scene, std::uint32_t step, bool whole);
 
 /// The kind and its implementations. After view3d::register_lit_kind and rays::register_rays.
 void register_shadows(graph::Registry&);

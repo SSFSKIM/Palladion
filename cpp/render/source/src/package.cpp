@@ -157,7 +157,7 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
     if (casters)
       roots.shares = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole) {
         if (!scene) scene = rays::add_scene(b, *casters);
-        return shadows::add_shares(b, *description, surfaces, *scene, step, whole, {});
+        return shadows::add_shares(b, *description, surfaces, *scene, step, whole);
       };
   }
   graph::BuildResult built;

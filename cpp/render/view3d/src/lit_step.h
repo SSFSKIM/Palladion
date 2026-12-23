@@ -1,6 +1,7 @@
 // What engine.lit3d's kernels read beside engine.view3d's (shaders/view3d/lit.slang), for view.cpp, whose passes they are.
 #pragma once
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "palladion/graph/exec.h"
@@ -11,6 +12,9 @@ namespace palladion::render::view3d::lit_step {
 enum Port : std::uint32_t { Formulas, Seen, Shares };
 /// What a pass that shades reads of the ports Seen and Shares.
 void uses(graph::PassTemplate&, const graph::NodeShape&);
+
+/// Why its list of shares is not the frame's, or "".
+std::string refusal(const graph::SizeContext&, const FrameData&);
 
 /// The camera and the lamps of one step, `bytes` in all, in memory that the CPU fills.
 std::uint64_t bytes(const FrameData&);

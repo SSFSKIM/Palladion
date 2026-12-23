@@ -54,6 +54,12 @@ void uses(PassTemplate& pass, const NodeShape& node) {
     for (const U component : {LampSharesLight, LampSharesRest}) read(Shares, e, component);
 }
 
+std::string refusal(const SizeContext& c, const FrameData& f) {
+  const std::size_t have = c.nodes.front()->inputs.at(Shares).size(), want = (casting_lamps(*f.source->scene3).size() + kNodeLamps - 1) / kNodeLamps;
+  if (!have || (have == want && have <= kMostNodes)) return "";
+  return "a lit view has " + std::to_string(have) + " products of its lamps' shares, not " + std::to_string(want) + " of at most " + std::to_string(kMostNodes);
+}
+
 Bytes bytes(const FrameData& f) { return sizeof(SurfaceCamera) + f.view3d.lights * sizeof(light::LampRecord); }
 
 void put(const FrameData& f, U k, std::byte* to) {
@@ -81,12 +87,10 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
   lit.camera = camera, lit.lamps = f.view3d.lights;
   const auto& cameras = f.source->view->steps;
   const auto& eye = cameras[std::min<std::size_t>(c.nodes.front()->params[2].u, cameras.size() - 1)];
-  const double n = eye.near, far = eye.far;  // prepare.cpp's projection, of a depth that is positive ahead
-  const bool perspective = eye.projection == schema::Projection::Perspective;
-  lit.depth[0] = float((perspective ? -n : far) / (far - n)), lit.depth[1] = float((perspective ? n * far : -1) / (far - n));
+  std::ranges::copy(raster_depth(eye), lit.depth);
   lit.surfaces = {e.address(use(Seen, 0, SurfacesRest)), e.handle(use(Seen, 0, SurfacesK)), e.handle(use(Seen, 0, SurfacesS)),
                   e.handle(use(Seen, 0, SurfacesMore))};
-  const U nodes = U(c.nodes.front()->inputs.at(Shares).size());
+  const U nodes = U(c.nodes.front()->inputs.at(Shares).size());  // no more than `refusal` lets by
   lit.shares.room = nodes ? std::numeric_limits<U>::max() : 0;
   if (nodes) lit.shares.where = shares_where(*f.source->scene3);
   for (U k = 0; k < nodes; ++k) {

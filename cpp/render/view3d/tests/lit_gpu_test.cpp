@@ -223,7 +223,7 @@ struct Reader {
 // What csShares gives the surface at a place of the light texture or of the list, of lamp `lamp`.
 double share(U at, U lamp) { return double((at * (37 + 10 * lamp) + 101 * lamp) % 1024) / 1023; }
 
-const std::array<std::tuple<const char*, Scene, Case>, 5> kCases{{{"opaque", {}, {}},
+const std::array<std::tuple<const char*, Scene, Case>, 5> kCases{{{"opaque", {.back = true}, {}},
                                                                   {"hills", {.hills = true}, {.width = 250, .height = 141}},
                                                                   {"cut", {.hills = true, .camera = .3f}, {.dispatch_ns = 300'000}},
                                                                   {"formula", {.formula = true}, {}},
@@ -283,6 +283,7 @@ TEST(LitGpu, EachLampIsTakenByItsShareAtEachSurface) {
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
   const Meshes meshes;
   Reader read(*dev);
+  double red[2]{}, blue[2]{};
   for (const auto& [name, scene, ask] : kCases) {
     if (scene.translucent) continue;  // what lies over it keeps its own light
     SCOPED_TRACE(name);
@@ -305,6 +306,7 @@ TEST(LitGpu, EachLampIsTakenByItsShareAtEachSurface) {
         ASSERT_EQ(surface > 0, none[i].surface[j] > 0);
         const U at = surface > 1 ? U(surface) - 2 + 5 : U(i);
         ++checked, listed += surface > 1;
+        for (U k = 0; k < 2; ++k) red[k] += lamps[k][i].samples[j][4] - none[i].samples[j][4], blue[k] += lamps[k][i].samples[j][6] - none[i].samples[j][6];
         for (U c = 0; c < 7; ++c) {
           const double base = none[i].samples[j][c];
           const double a = lamps[0][i].samples[j][c] - base, b = lamps[1][i].samples[j][c] - base;
@@ -321,6 +323,7 @@ TEST(LitGpu, EachLampIsTakenByItsShareAtEachSurface) {
     EXPECT_GT(listed, 500u);
     EXPECT_GT(dimmed, 2000u);
   }
+  EXPECT_GT(red[0] * blue[1], 2 * blue[0] * red[1]) << "the first lamp is the warm one: " << red[0] << " " << blue[0] << ", " << red[1] << " " << blue[1];
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

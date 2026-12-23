@@ -52,11 +52,7 @@ bool casts(const scene::FrameDescription& d) {
   });
 }
 
-std::string refusal(const Rays& r) {
-  if (r.shared != 2 && r.shared != 4) return "a preset's shadow rays that neighbours share: 2 or 4 a surface, not " + std::to_string(r.shared);
-  if (r.own < 1 || r.own > 64) return "a preset's shadow rays of a surface's own: 1 to 64, not " + std::to_string(r.own);
-  return "";
-}
+std::string group_of(const Rays& r) { return "shared_rays." + std::to_string(r.shared) + "." + std::to_string(r.own); }
 
 CastLamp cast_lamp(const scene::Lamp& l, std::size_t step) {
   // One that is out at a step is nowhere then: where it is at the first that it shines at.
@@ -90,7 +86,6 @@ CastLamp cast_lamp(const scene::Lamp& l, std::size_t step) {
 void put_lamps(const scene::FrameDescription& d, const Asked& a, Frame& f) {
   const std::uint32_t steps = std::uint32_t(scene::scene3_steps(d));
   f.lamps = std::uint32_t(a.lamps.size());
-  f.rays = a.rays.shared, f.own = a.rays.own;
   f.mask = 0;
   for (std::uint32_t m = 0; m < kMoments; ++m) {
     const std::uint32_t shown = rays::moment_step(m, steps);
