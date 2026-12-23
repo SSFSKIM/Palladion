@@ -5,6 +5,7 @@
 //
 //   pld-n5-layers OUT HEIGHT FRAMES pan|zoom LAYER.wire...
 //   pld-n5-layers count HEIGHT FRAMES pan|zoom LAYER.wire...    what the pictures at 2 cells a pixel hold, and a frame reads
+//   pld-n5-layers keep:FILE HEIGHT FRAMES pan|zoom LAYER.wire...  and that frame's pictures, for pld-n5-layers-gpu
 //
 // A picture's grid has `f` cells a pixel (at its coarsest use, in a zoom), and a pixel takes the mean over itself of what
 // the cells are read as: flat; straight between their middles (`tent`); or a slope or a parabola in each that keeps its
@@ -25,6 +26,7 @@
 
 #include "palladion/render/coverage2d/soft.h"
 #include "palladion/scene/pictures.h"
+#include "layers_file.h"
 #include "wire_file.h"
 
 namespace {
@@ -215,7 +217,8 @@ int main(int argc, char** argv) try {
     Way way;
     bool eight = false, written = false;
   };
-  const std::vector<Variant> variants = {{"1x tent", 1, Way::Tent},      {"1x slope", 1, Way::Slope},  {"1x parabola", 1, Way::Parabola, false, true},
+  const bool one = out == "count" || out.starts_with("keep:");
+  const std::vector<Variant> variants = one ? std::vector<Variant>{{"2x slope", 2, Way::Slope}} : std::vector<Variant>{{"1x tent", 1, Way::Tent},      {"1x slope", 1, Way::Slope},  {"1x parabola", 1, Way::Parabola, false, true},
                                          {"1.5x flat", 1.5, Way::Flat},   {"1.5x slope", 1.5, Way::Slope}, {"1.5x parabola", 1.5, Way::Parabola},
                                          {"2x flat", 2, Way::Flat},       {"2x tent", 2, Way::Tent},    {"2x slope", 2, Way::Slope, false, true},
                                          {"2x parabola", 2, Way::Parabola}, {"2x slope, 8 bits", 2, Way::Slope, true}};
@@ -261,88 +264,121 @@ int main(int argc, char** argv) try {
   });
   for (const auto& [key, k] : kept) std::printf("%-14s %.3f cells a pixel: %u x %u\n", layers[key.first].name.c_str(), double(key.second) / 1000, k.cells.width, k.cells.height);
 
-  if (out == "count") {
-    // Tiles of 16 x 16 cells. Each is of one value, or straight between every eighth, fourth or second cell to a quarter
-    // of a 10-bit step, or none of that.
-    enum Kind { Empty, One, Eighth, Fourth, Second, Full, kKinds };
+  if (out == "count" || out.starts_with("keep:")) {
+    // Tiles of 16 x 16 cells (layers_file.h). What a tile is said to be holds for the kBorder cells around it too, so a
+    // pixel whose middle is in it reads no other. A tile is of one value, or straight between every eighth, fourth or
+    // second cell to a quarter of a 10-bit step, or none of that.
+    using namespace testing;
     static constexpr const char* names[] = {"empty", "one value", "an 8th", "a 4th", "a half", "full"};
-    static constexpr double held[] = {0, 8, 9 * 8, 25 * 8, 81 * 8, 256 * 8};  // bytes, borders shared by none
-    constexpr uint32_t T = 16;
+    constexpr int T = kTile, B = kBorder;
     struct Tiles {
       uint32_t across = 0, down = 0;
-      std::vector<uint8_t> kind, opaque;
+      std::vector<uint32_t> words;  // as in the file, their cells from the layer's own first
+      std::vector<std::array<uint16_t, 4>> cells;
     };
+    const int shown = zoom ? frames / 2 : frames - 1;
     std::vector<Tiles> all(layers.size());
-    const auto of = [&](size_t k) -> const Kept& { return kept.at({k, std::lround(1000 * density(2, view(k, 0).scale / unit))}); };
+    const auto of = [&](size_t k) -> const Kept& { return kept.at({k, std::lround(1000 * density(2, view(k, shown).scale / unit))}); };
     parallel(layers.size(), [&](size_t k) {
       const Cells& c = of(k).cells;
       Tiles& t = all[k];
       t.across = (c.width + T - 1) / T, t.down = (c.height + T - 1) / T;
-      const auto at = [&](uint32_t x, uint32_t y, uint32_t i) { return x < c.width && y < c.height ? float(c.at(x, y, i)) : 0.f; };
-      for (uint32_t ty = 0; ty < t.down; ++ty)
-        for (uint32_t tx = 0; tx < t.across; ++tx) {
+      const auto at = [&](int x, int y, uint32_t i) { return x >= 0 && y >= 0 && x < int(c.width) && y < int(c.height) ? float(c.at(uint32_t(x), uint32_t(y), i)) : 0.f; };
+      for (int ty = 0; ty < int(t.down); ++ty)
+        for (int tx = 0; tx < int(t.across); ++tx) {
           float lo[4] = {1e9f, 1e9f, 1e9f, 1e9f}, hi[4] = {};
-          for (uint32_t y = 0; y < T; ++y)
-            for (uint32_t x = 0; x < T; ++x)
+          for (int y = -B; y < T + B; ++y)
+            for (int x = -B; x < T + B; ++x)
               for (uint32_t i = 0; i < 4; ++i) lo[i] = std::min(lo[i], at(tx * T + x, ty * T + y, i)), hi[i] = std::max(hi[i], at(tx * T + x, ty * T + y, i));
           const float near = 65535.f / 4092;
-          int kind = Full;
-          const auto apart = [&](uint32_t h) {
-            float most = 0;
+          uint32_t kind = kFull;
+          const auto fits = [&](int h) {
             for (uint32_t i = 0; i < 4; ++i)
-              for (uint32_t y = 0; y < T; ++y)
-                for (uint32_t x = 0; x < T; ++x) {
-                  const uint32_t xa = x / h * h, ya = y / h * h;
+              for (int y = -B; y < T + B; ++y)
+                for (int x = -B; x < T + B; ++x) {
+                  const int xa = std::clamp(x / h * h, 0, T - h), ya = std::clamp(y / h * h, 0, T - h);
                   const float u = float(x - xa) / float(h), v = float(y - ya) / float(h);
-                  const auto p = [&](uint32_t a, uint32_t b) { return at(tx * T + a, ty * T + b, i); };
-                  most = std::max(most, std::fabs((1 - v) * ((1 - u) * p(xa, ya) + u * p(xa + h, ya)) + v * ((1 - u) * p(xa, ya + h) + u * p(xa + h, ya + h)) - p(x, y)));
+                  const auto p = [&](int a, int b) { return at(tx * T + a, ty * T + b, i); };
+                  if (std::fabs((1 - v) * ((1 - u) * p(xa, ya) + u * p(xa + h, ya)) + v * ((1 - u) * p(xa, ya + h) + u * p(xa + h, ya + h)) - p(x, y)) > near) return false;
                 }
-            return most;
+            return true;
           };
-          if (hi[3] == 0 && hi[0] == 0 && hi[1] == 0 && hi[2] == 0) kind = Empty;
-          else if (hi[0] - lo[0] <= near && hi[1] - lo[1] <= near && hi[2] - lo[2] <= near && hi[3] - lo[3] <= near) kind = One;
-          else if (apart(8) <= near) kind = Eighth;
-          else if (apart(4) <= near) kind = Fourth;
-          else if (apart(2) <= near) kind = Second;
-          t.kind.push_back(uint8_t(kind)), t.opaque.push_back(lo[3] == 65535.f);
+          if (hi[3] == 0 && hi[0] == 0 && hi[1] == 0 && hi[2] == 0) kind = kEmpty;
+          else if (hi[0] - lo[0] <= near && hi[1] - lo[1] <= near && hi[2] - lo[2] <= near && hi[3] - lo[3] <= near) kind = kOne;
+          else if (fits(8)) kind = kEighth;
+          else if (fits(4)) kind = kFourth;
+          else if (fits(2)) kind = kSecond;
+          t.words.push_back(kind | (lo[3] == 65535.f ? 8u : 0u) | uint32_t(t.cells.size()) << 4);
+          const auto keep = [&](int x, int y) {
+            std::array<uint16_t, 4> v;
+            for (uint32_t i = 0; i < 4; ++i) v[i] = uint16_t(at(tx * T + x, ty * T + y, i));
+            t.cells.push_back(v);
+          };
+          if (kind == kOne) keep(T / 2, T / 2);
+          else if (kind == kFull) { for (int y = -B; y < T + B; ++y) for (int x = -B; x < T + B; ++x) keep(x, y); }
+          else if (kind != kEmpty) { const int h = 16 >> (kind - 1); for (int y = 0; y <= T; y += h) for (int x = 0; x <= T; x += h) keep(x, y); }
         }
     });
-    std::printf("\ntiles of 16 x 16 cells at 2 cells a pixel, over all that %d frames see; MB whole and by kind; and in frame 0 the pixels that read each kind, of all\n%-14s", frames, "");
+    std::printf("\ntiles of 16 x 16 cells at 2 cells a pixel, over all that %d frames see; MB whole and by kind; and in frame %d the pixels that read each kind, of all\n%-14s", frames, shown, "");
     for (const char* n : names) std::printf(" %9s", n);
     std::printf("    opaque     whole   by kind\n");
     // What a pixel reads, down to the first tile that is opaque.
-    std::vector<std::array<uint64_t, kKinds>> reads(layers.size());
+    std::vector<std::array<uint64_t, 6>> reads(layers.size());
+    std::vector<LayerRow> rows;
+    for (size_t k = 0; k < layers.size(); ++k) {
+      const Kept& from = of(k);
+      const View v = view(k, shown);
+      const double r = from.scale / v.scale;
+      rows.push_back({{float(-v.x * r - from.x0), float(-v.y * r - from.y0)}, float(r), all[k].across, all[k].down, 0, {}});
+    }
     uint64_t looked = 0;
     for (int y = 0; y < H; ++y)
       for (int x = 0; x < W; ++x)
         for (size_t k = layers.size(); k-- > 0;) {
-          const Kept& from = of(k);
-          const View v = view(k, 0);
-          const double r = from.scale / v.scale, cx = (x + .5 - v.x) * r - from.x0, cy = (y + .5 - v.y) * r - from.y0;
-          if (cx < 0 || cy < 0 || cx >= from.cells.width || cy >= from.cells.height) continue;
+          const LayerRow& l = rows[k];
+          const float cx = (float(x) + .5f) * l.r + l.at[0], cy = (float(y) + .5f) * l.r + l.at[1];
+          if (cx < 0 || cy < 0 || cx >= float(T * l.across) || cy >= float(T * l.down)) continue;
           ++looked;
-          const size_t t = size_t(uint32_t(cy) / T) * all[k].across + uint32_t(cx) / T;
-          ++reads[k][all[k].kind[t]];
-          if (all[k].opaque[t]) break;
+          const uint32_t w = all[k].words[size_t(uint32_t(cy) / T) * l.across + uint32_t(cx) / T];
+          ++reads[k][w & 7];
+          if (w & 8) break;
         }
     double whole = 0, sparse = 0;
-    std::array<uint64_t, kKinds> sum{};
+    std::array<uint64_t, 6> sum{};
     for (size_t k = 0; k < layers.size(); ++k) {
-      std::array<uint64_t, kKinds> n{};
+      std::array<uint64_t, 6> n{};
       uint64_t opaque = 0;
-      for (size_t t = 0; t < all[k].kind.size(); ++t) ++n[all[k].kind[t]], opaque += all[k].opaque[t];
+      for (const uint32_t w : all[k].words) ++n[w & 7], opaque += w >> 3 & 1;
       const Cells& c = of(k).cells;
-      double mine = 0;
-      for (size_t i = 0; i < kKinds; ++i) mine += double(n[i]) * held[i], sum[i] += reads[k][i];
+      const double mine = 8e-6 * double(all[k].cells.size()) + 4e-6 * double(all[k].words.size());
+      for (size_t i = 0; i < 6; ++i) sum[i] += reads[k][i];
       std::printf("%-14s", layers[k].name.c_str());
       for (const uint64_t v : n) std::printf(" %9llu", (unsigned long long)v);
-      std::printf(" %9llu %9.1f %9.1f\n%-14s", (unsigned long long)opaque, double(c.width) * c.height * 8e-6, mine * 1e-6, "");
+      std::printf(" %9llu %9.1f %9.1f\n%-14s", (unsigned long long)opaque, double(c.width) * c.height * 8e-6, mine, "");
       for (const uint64_t v : reads[k]) std::printf("  %7.4f", double(v) / (double(W) * H)), std::printf(" ");
       std::printf("\n");
-      whole += double(c.width) * c.height * 8e-6, sparse += mine * 1e-6;
+      whole += double(c.width) * c.height * 8e-6, sparse += mine;
     }
     std::printf("all: %.1f MB whole, %.1f by kind; a pixel looks at %.2f layers and reads", whole, sparse, double(looked) / (double(W) * H));
-    for (size_t i = 1; i < kKinds; ++i) std::printf(" %.3f of %s%s", double(sum[i]) / (double(W) * H), names[i], i + 1 < kKinds ? "," : "\n");
+    for (size_t i = 1; i < 6; ++i) std::printf(" %.3f of %s%s", double(sum[i]) / (double(W) * H), names[i], i < 5 ? "," : "\n");
+    if (out == "count") return 0;
+    LayersFile file;
+    file.width = uint32_t(W), file.height = uint32_t(H);
+    for (size_t k = 0; k < layers.size(); ++k) {
+      rows[k].tiles = uint32_t(file.words.size());
+      const auto first = uint32_t(file.cells.size());
+      for (const uint32_t w : all[k].words) file.words.push_back(w + (first << 4));
+      file.cells.insert(file.cells.end(), all[k].cells.begin(), all[k].cells.end());
+    }
+    file.rows = rows;
+    Pixels to(size_t(W) * size_t(H));
+    for (size_t k = 0; k < layers.size(); ++k)
+      if (of(k).cells.width) lay(to, W, H, of(k), view(k, shown), Way::Slope, false);
+    for (const auto& p : to) {
+      auto& v = file.expected.emplace_back();
+      for (size_t i = 0; i < 4; ++i) v[i] = uint16_t(std::lround(p[i] * 65535));
+    }
+    file.write(out.substr(5));
     return 0;
   }
   // By frame: the exact one, the layers exact and laid over one another, and the variants.
