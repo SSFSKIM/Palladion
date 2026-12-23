@@ -25,11 +25,11 @@ struct Drawer {
     std::vector<std::uint8_t> out;
     Frame f;
     Ask ask{.width = kWidth, .height = kHeight, .steps = s.only < 0 ? s.steps : 1, .two_views = two_views};
-    if (s.deep || s.glass || s.edges || s.shapes || s.covered_shape)  // more than a cold view's pools take
+    if (s.deep || s.glass || s.edges || s.beside || s.shapes || s.covered_shape)  // more than a cold view's pools take
       ask.pools = {{"nodes", A(kWidth) * kHeight * 16}, {"tail32", 60'000}, {"tail128", 60'000}, {"tail512", 20'000}, {"lists", A(kWidth) * kHeight}};
     [&] {
       ASSERT_NO_FATAL_FAILURE(instantiate_frame(d, reg, pl, shutter_frame(meshes, s, kWidth, kHeight), meshes, store, ask, f));
-      ASSERT_EQ(f.ran().contains(s.glass || s.edges || s.cards || s.shapes || s.covered_shape || s.deep ? "shutter.lookup" : "shutter.lookup.opaque"), two_views && !s.dims);
+      ASSERT_EQ(f.ran().contains(s.glass || s.edges || s.beside || s.cards || s.shapes || s.covered_shape || s.deep ? "shutter.lookup" : "shutter.lookup.opaque"), two_views && !s.dims);
       ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, out));
     }();
     EXPECT_EQ(out.size(), std::size_t(kWidth) * kHeight * 4);
@@ -222,6 +222,28 @@ TEST(ShutterGpu, TheEdgeOfASolidThingBeforeGlassHasNoRim) {
     std::printf("[shutter] still edges before a pane: %zu values differ by more than one code, of %zu kinds\n", differ, values.size());
     EXPECT_EQ(differ, 0u);
     EXPECT_GT(values.size(), 8u);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// What was behind a pane when a view was drawn, and is beside it by now, has none of the pane's colour: not where bars had
+// hidden it in the view either, nor under an overlay for each step.
+TEST(ShutterGpu, WhatComesOutFromBehindAPaneLeavesItsColour) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  for (const Shutter& s : {Shutter{.beside = true}, {.moving_overlay = true, .beside = true}}) {
+    const Shutter many{.steps = 64, .moving_overlay = s.moving_overlay, .beside = true};
+    const auto two = draw(s, true), eight = draw(s), exposure = draw(many);
+    // In the two tiles beside the pane, which goes no farther than the pixel before them.
+    double ours = 0, steps = 0;
+    for (U y = 0; y < kHeight; ++y)
+      for (U i = (y * kWidth + 352) * 4; i < (y * kWidth + 384) * 4; ++i)
+        ours += std::pow(double(two[i]) - exposure[i], 2), steps += std::pow(double(eight[i]) - exposure[i], 2);
+    ours = std::sqrt(ours / (128. * kHeight)), steps = std::sqrt(steps / (128. * kHeight));
+    std::printf("[shutter] beside a pane, overlay %d: rms %.3f, eight steps %.3f\n", int(s.moving_overlay), ours, steps);
+    EXPECT_LT(ours, 2);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

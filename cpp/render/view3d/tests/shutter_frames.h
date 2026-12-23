@@ -25,6 +25,7 @@ struct Shutter {
   bool dims = false;      // another light, from the front, that goes out over the shutter and changes its colour
   bool close = false;     // a slow wall, and right behind it a fast cube
   bool edges = false;     // nothing but solid things that creep past panes: a dark pane over a bright ground, a bright one over a dark
+  bool beside = false;    // a bright wall that goes right, from behind a dark still pane to beside it, and bars before both that go up
 };
 
 inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes& meshes, const Shutter& s, U width, U height) {
@@ -83,7 +84,7 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
         b.overlay_step({d});
       }
   };
-  if (s.edges) {
+  if (s.edges || s.beside) {
     // A box from its middle and half its sides, which goes up by `up` and right by `right` during the shutter.
     const auto box = [&](scene::Vec3 at, scene::Vec3 half, scene::Vec4 colour, float right = 0, float up = 0, bool glass = false) {
       scene::Draw3 d;
@@ -95,6 +96,13 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
       d.translucent = glass;
       b.draw3(d);
     };
+    if (s.beside) {
+      box({.6f, 0, 0}, {2.4f, 3, .1f}, {.95f, .95f, .9f, 1}, .6f);
+      box({-1.325f, 0, 1}, {2, 3, .05f}, {.05f, .1f, .3f, .85f}, 0, 0, true);  // to 351.6 px across, just before a tile's end
+      for (int k = 0; k < 9; ++k) box({0, -3.2f + .7f * float(k), 1.6f}, {4, .1f, .05f}, {.9f, .4f, .1f, 1}, 0, .7f);
+      overlays();
+      return b.finish();
+    }
     for (const float side : {-1.f, 1.f}) {
       const bool bright = side < 0;
       box({side * 3.2f, 0, -1}, {2.8f, 3, .1f}, bright ? scene::Vec4{.95f, .95f, .9f, 1} : scene::Vec4{.02f, .02f, .03f, 1});
