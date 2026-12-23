@@ -73,7 +73,7 @@ float4 triangleColour(uint id, int2 p) {
     const Chunk chunk = chunkOf(SHADED, id);
 #ifdef VIEW_CARDS
     if (chunk.mesh == kCardChunk) {  // an opaque tile, or a pixel beside one: its alpha is one but for rounding
-        const float4 c = cardPictures(SHADED)[0].pad == 4u ? float4(0.5) : cardPicture(SHADED, chunk.vertices, uint2(p));
+        const float4 c = (cardPictures(SHADED)[0].pad & 4u) != 0u ? float4(0.5) : cardPicture(SHADED, chunk.vertices, uint2(p));
         return float4(roundHalf3(c.rgb / max(c.a, 1.0 / 65536.0)), 0.0);
     }
 #endif

@@ -262,6 +262,7 @@ Cost raster_cost(bool apple, const char* triangles) {
           {{"pixels", Price::fs(pixel_fs(apple))}, {triangles, Price::fs(apple ? 20'000'000 : 9'000'000)}}};
 }
 
+const U trial = std::getenv("CARD_TRIAL") ? U(std::atoi(std::getenv("CARD_TRIAL"))) : 0;
 constexpr U kGroupTickets = 64 * 2;  // the words of one group's tickets for short lists
 
 constexpr U kMostSorts = 4096;  // dispatches of the pass that sorts the tiles of cards: one for each part in view
@@ -518,7 +519,6 @@ void put_chunks(const FrameData& f, U step, std::byte* to) {
     const abi::Chunk chunk{draws + f.pictures->cards[i].card, abi::kCardChunk, i, 0};
     std::memcpy(to, &chunk, sizeof chunk);
   }
-  static const U trial = std::getenv("CARD_TRIAL") ? U(std::atoi(std::getenv("CARD_TRIAL"))) : 0;
   for (const auto& c : f.pictures->cards) {
     abi::CardPicture p{{c.plane[0], c.plane[1], c.plane[2], c.plane[3]}, draws + c.card, ids.first[draws + c.card],
                        cards * U(sizeof p / 4) + c.table, U(own_addresses(f)), {}, {float(c.pixels[4]), float(c.pixels[5])},
@@ -915,7 +915,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
       }
       if (counts && !none) counts->view_resolve_pixels += Bytes(x1 - x0) * 8 * (y1 - y0);
       if (threads == Threads::Pixels && !limited) push.width = std::min(8 * x1, c.width) | y1 << 16;
-      const U pipeline = pictures ? U(CardResolve + limited) : lists ? U(limited ? LimitedResolve : ResolveLists) : (limited ? 2u : 1u);
+      const U pipeline = pictures && !(trial & 32) ? U(CardResolve + limited) : lists ? U(limited ? LimitedResolve : ResolveLists) : (limited ? 2u : 1u);
       e->dispatch(c.pipelines[pipeline], &push, sizeof push,
                   std::min(x1 - x0, limit), std::min((y1 - y0 + high - 1) / high, limit));
     }
@@ -954,7 +954,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
     e->draw(c.pipelines[BuildCards], &push, sizeof push, U(v.glyphs.size() * 6));
     count_draw(U(v.glyphs.size() * 6));
   }
-  if (pictures && opaque) {
+  if (pictures && opaque && !(trial & 16)) {
     const U shaded_use = U(c.uses.size()) - 1;
     push.vertices = addr(shaded_use - 1) + runs_offset(f);
     push.glyphs = addr(1) + numbered_records(f) - picture_bytes(f);
