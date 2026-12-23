@@ -88,20 +88,20 @@ struct Scene {
                                                plan.render_epoch()->c_str(), &v, out.c_str(), nullptr, false, false, renderer));
     return daemon.call<W::ChunkEncodeReply>("chunk_encode", b);
   }
-  const W::KeysReply* keys(std::vector<std::int64_t> frames) {
+  const W::KeysReply* keys(std::vector<std::int64_t> frames, const char* renderer = nullptr) {
     return keys_of([&](flatbuffers::FlatBufferBuilder& b) {
       std::vector<flatbuffers::Offset<W::FrameDescriptor>> d;
       for (std::int64_t f : frames) d.push_back(at_index(b, f));
       return d;
-    });
+    }, renderer);
   }
   // `make` gives the request's descriptors, made in the request's builder.
   template <class F>
-  const W::KeysReply* keys_of(F make) {
+  const W::KeysReply* keys_of(F make, const char* renderer = nullptr) {
     flatbuffers::FlatBufferBuilder b;
     const std::vector<flatbuffers::Offset<W::FrameDescriptor>> frames = make(b);
     b.Finish(W::CreateKeysRequestDirect(b, schema_id(), pkg.c_str(), W::CreateRenderSettingsDirect(b, "preview", kW, kH),
-                                        &frames, hash.c_str()));
+                                        &frames, hash.c_str(), renderer));
     return daemon.call<W::KeysReply>("keys", b);
   }
   std::size_t entries() const {
@@ -552,6 +552,7 @@ TEST(CacheJobsGpu, PicturesBesideTheLoopsVideoAreTheLoops) {
     if (!p->outcome()->ok()) break;
     EXPECT_EQ(p->source()->str(), "rendered");
     EXPECT_EQ(p->render_epoch()->str(), plan->render_epoch()->str()) << "today's renderer drew it";
+    EXPECT_EQ(p->renderer()->str(), "loop");
     EXPECT_EQ(p->backend_errors(), 0u);
     if (!over) ++during;
     if (const auto [at, fresh] = pictures.emplace(f, bytes_of(out)); !fresh) {
@@ -563,10 +564,16 @@ TEST(CacheJobsGpu, PicturesBesideTheLoopsVideoAreTheLoops) {
   ASSERT_TRUE(made->outcome()->ok()) << diagnostics(made->outcome());
   EXPECT_GT(during, 1);
   std::printf("%d pictures beside %u frames\n", during, unsigned(made->rendered()));
-  // Entity ids are what the loop does not give: today's renderer draws those beside the video.
-  const auto* ids = edit.render(edit.daemon.dir / "ids", false, true, nullptr, true);
-  ASSERT_TRUE(ids->outcome()->ok()) << diagnostics(ids->outcome());
-  EXPECT_NE(ids->render_epoch()->str(), plan->render_epoch()->str());
+  // A picture is compared by the keys of who drew it (`palladion preview`), also once the video is over. The rest of the
+  // daemon's work stays today's renderer's, whose frames and keys are asked for apart.
+  const auto* last = edit.frame(2, edit.daemon.dir / "picture.png");
+  ASSERT_EQ(last->renderer()->str(), "loop") << "just after the video";
+  EXPECT_EQ(edit.keys({2}, "loop")->render_keys()->Get(0)->str(), last->render_key()->str());
+  const auto* range = edit.render(edit.daemon.dir / "range", false, true);
+  ASSERT_TRUE(range->outcome()->ok()) << diagnostics(range->outcome());
+  EXPECT_NE(range->render_epoch()->str(), plan->render_epoch()->str());
+  EXPECT_EQ(edit.keys({2})->render_epoch()->str(), range->render_epoch()->str());
+  EXPECT_THROW(edit.keys({2}, "another"), std::exception);
   film.chunk_encode(*plan, alone, "loop");
   // The frames of a chunk's file, each as its hash: a Matroska file has an id of its own.
   const auto shown = [&](const fs::path& file) {

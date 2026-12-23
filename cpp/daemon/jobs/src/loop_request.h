@@ -44,13 +44,16 @@ struct Drawing {
 };
 
 // Who is in the loop: requests, side by side, or one thread alone, which may then empty or replace what they share. Nobody
-// comes in while a thread waits to be alone.
+// comes in while a thread waits to be alone. It counts the requests that make a video apart: those may be long.
 class Presence {
  public:
-  void enter();
-  void leave();
+  void enter(bool video);
+  void leave(bool video);
+  std::uint32_t videos() const { return videos_; }
   // Alone at once, or not at all: from outside, or from a request (`inside`), which stays in.
   bool try_alone(bool inside);
+  // From outside: alone once those in it have left, or not at all where one of them makes a video.
+  bool alone_but_for_videos();
   void over();
   // From a request: runs `f` alone once the others have left. The request is out until then, and holds nothing of theirs.
   template <class F>
@@ -58,14 +61,16 @@ class Presence {
     step_out();
     f();
     over();
-    enter();
+    step_in();
   }
 
  private:
   void step_out();
+  void step_in();
   std::mutex m_;
   std::condition_variable cv_;
   std::uint32_t in_ = 0, wanted_ = 0;
+  std::atomic<std::uint32_t> videos_{0};  // one that is out for a moment is one still
   bool alone_ = false;
 };
 
@@ -73,9 +78,7 @@ struct LoopGpu {
   std::unique_ptr<gpu::Device> device;
   std::string kept_in;  // where the device's pipelines wait for the next daemon; empty: nowhere
   Presence presence;  // each request is in for its whole life
-  // The videos that the loop makes now, and when it last made one (loop_makes_a_video).
-  std::atomic<std::uint32_t> videos{0};
-  std::atomic<std::chrono::steady_clock::duration> last_video{};
+  std::atomic<std::chrono::steady_clock::duration> last_video{};  // when it had made one (loop_beside)
   std::atomic<const char*> held{nullptr};  // the job that the load guard may hold back, which the log then names
 
   std::mutex m;  // what is below: each of it is stable once made, but for a thread that is alone
@@ -97,16 +100,18 @@ struct LoopGpu {
 
 class LoopRequest {
  public:
+  enum class For : bool { Pictures, Video };
   // `job` opens the messages. What is given outlives the request.
-  LoopRequest(const JobRequest&, const char* job, const dl::PackageFrames&, const W::RenderSettings*, Laps* = nullptr);
+  LoopRequest(const JobRequest&, const char* job, const dl::PackageFrames&, const W::RenderSettings*, For, Laps* = nullptr);
 
   const JobRequest& q;
   const char* const job;
   LoopGpu& g;
   struct In {
-    explicit In(Presence& p) : of(p) { of.enter(); }
-    ~In() { of.leave(); }
+    In(Presence& p, For f) : of(p), video(f == For::Video) { of.enter(video); }
+    ~In() { of.leave(video); }
     Presence& of;
+    const bool video;
   } const in;
   Drawing& drawing;  // of the 2D function asked for
   std::shared_ptr<const graph::ResolvedPreset> preset;

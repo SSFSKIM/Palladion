@@ -223,16 +223,18 @@ Drawing::Pipelines pipelines_for(LoopGpu& g, Drawing& by, const std::shared_ptr<
 
 }  // namespace
 
-void Presence::enter() {
+void Presence::enter(bool video) {
   std::unique_lock l(m_);
   cv_.wait(l, [&] { return !alone_ && !wanted_; });
   ++in_;
+  if (video) ++videos_;
 }
 
-void Presence::leave() {
+void Presence::leave(bool video) {
   {
     const std::lock_guard l(m_);
     --in_;
+    if (video) --videos_;
   }
   cv_.notify_all();
 }
@@ -241,6 +243,18 @@ bool Presence::try_alone(bool inside) {
   const std::lock_guard l(m_);
   if (alone_ || wanted_ || in_ != (inside ? 1u : 0u)) return false;
   return alone_ = true;
+}
+
+bool Presence::alone_but_for_videos() {
+  std::unique_lock l(m_);
+  ++wanted_;
+  cv_.wait(l, [&] { return videos_ || (!alone_ && !in_); });
+  --wanted_;
+  const bool got = !videos_;
+  if (got) alone_ = true;
+  l.unlock();
+  cv_.notify_all();  // where a video is in the way, for those who waited to come in
+  return got;
 }
 
 void Presence::over() {
@@ -257,6 +271,12 @@ void Presence::step_out() {
   cv_.notify_all();
   cv_.wait(l, [&] { return !alone_ && !in_; });
   --wanted_, alone_ = true;
+}
+
+void Presence::step_in() {
+  std::unique_lock l(m_);
+  cv_.wait(l, [&] { return !alone_ && !wanted_; });
+  ++in_;
 }
 
 Running::~Running() {
@@ -315,8 +335,8 @@ void Running::refuse_failure(loop::JobId id) const {
 }
 
 LoopRequest::LoopRequest(const JobRequest& request, const char* name, const dl::PackageFrames& package,
-                         const W::RenderSettings* settings, Laps* laps)
-    : q(request), job(name), g(loop_gpu(q.roots.cache)), in(g.presence), drawing(drawing_of(g, overlay_of(settings))),
+                         const W::RenderSettings* settings, For what, Laps* laps)
+    : q(request), job(name), g(loop_gpu(q.roots.cache)), in(g.presence, what), drawing(drawing_of(g, overlay_of(settings))),
       package_(package), settings_(settings), laps_(laps), errors_(g.device->errorCount()) {
   preset = preset_on(*drawing.plain);
   if (const std::string overlay = overlay_of(settings); preset->group("engine.overlay2d") != overlay)
@@ -412,7 +432,7 @@ LoopRequest::~LoopRequest() {
   const std::lock_guard l(g.m);
   bool keeps = g.engine != nullptr;
 #ifdef PLD_LOOP_ENCODER
-  keeps |= g.encoders[0] != nullptr;
+  keeps |= in.video && g.encoders[0] != nullptr;  // which a video's request alone may touch
 #endif
   if (keeps) g.last_request = std::chrono::steady_clock::now();
 }
@@ -452,7 +472,7 @@ void LoopRequest::refuse(const std::runtime_error& e) const {
 
 void drop_loop_memory() {
   LoopGpu& g = loop_state();
-  if (!g.presence.try_alone(false)) return;  // it draws, and needs what it holds
+  if (!g.presence.alone_but_for_videos()) return;  // it draws, and needs what it holds
   if (g.last_request != std::chrono::steady_clock::time_point{}) {
     drop_encoders(g);
     if (empty(g)) g.last_request = {};
@@ -460,13 +480,15 @@ void drop_loop_memory() {
   g.presence.over();
 }
 
-bool loop_makes_a_video() {
+Beside loop_beside() {
   // One command asks for its video in several requests, with work of its own between them.
   constexpr auto kBetween = 5s;
   const LoopGpu& g = loop_state();
+  if (g.presence.videos()) return Beside::Now;
   const auto last = g.last_video.load();
-  return g.videos || (last != std::chrono::steady_clock::duration{} &&
-                      std::chrono::steady_clock::now().time_since_epoch() - last < kBetween);
+  return last != std::chrono::steady_clock::duration{} && std::chrono::steady_clock::now().time_since_epoch() - last < kBetween
+             ? Beside::Soon
+             : Beside::No;
 }
 
 }  // namespace palladion::daemon::jobs::detail

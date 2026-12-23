@@ -272,7 +272,7 @@ bool SessionChannel::holds_turn() const {
 // ------------------------------------------------------------------ the queue
 
 JobQueue::JobQueue(std::string build_id, std::function<void()> wake, std::size_t processors, Turns turns,
-                   std::function<bool()> pictures_beside)
+                   std::function<Beside()> pictures_beside)
     : build_id_(std::move(build_id)), wake_(std::move(wake)), turns_(turns), pictures_beside_(std::move(pictures_beside)) {
   workers_.emplace_back(Lane::Device);
   workers_.emplace_back(Lane::Picture);
@@ -284,7 +284,7 @@ std::size_t JobQueue::processors_here() {
 }
 
 Lane JobQueue::lane_locked(const QueuedJob& job) const {
-  return job.job->lane == Lane::Picture && !pictures_beside() ? Lane::Device : job.job->lane;
+  return job.job->lane == Lane::Picture && pictures_beside() != Beside::Now ? Lane::Device : job.job->lane;
 }
 
 bool JobQueue::may_edit_locked(std::uint64_t conn) const {
@@ -324,7 +324,7 @@ std::deque<QueuedJob>::iterator JobQueue::next_locked(const Worker& worker, Stea
   const auto due = patient->since + turns_.bound;
   if (now >= due) return patient;
   if (other != queue_.end()) return other;
-  if (pictures_beside()) return patient;
+  if (pictures_beside() != Beside::No) return patient;
   const auto held = edits_until_locked();
   if (now >= held) return patient;
   again = std::min(held, due);
@@ -333,7 +333,7 @@ std::deque<QueuedJob>::iterator JobQueue::next_locked(const Worker& worker, Stea
 
 Waiting JobQueue::waiting(const Worker& worker) {
   std::lock_guard lock(m_);
-  if (!pictures_beside() && SteadyClock::now() < edits_until_locked()) return Waiting::Edit;
+  if (pictures_beside() != Beside::Now && SteadyClock::now() < edits_until_locked()) return Waiting::Edit;
   Waiting who = Waiting::Nobody;
   for (const QueuedJob& j : queue_) {
     const Lane lane = lane_locked(j);

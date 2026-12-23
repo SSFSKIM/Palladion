@@ -69,7 +69,7 @@ class PartFiles {
 
 class LoopChunks final : public ChunkPath {
  public:
-  explicit LoopChunks(const ChunkAsk& a) : a_(a), by_(a.q, a.job, a.package, a.settings), g_(by_.g) {
+  explicit LoopChunks(const ChunkAsk& a) : a_(a), by_(a.q, a.job, a.package, a.settings, LoopRequest::For::Video), g_(by_.g) {
     m_.format = video_format(a.package, *by_.preset->table.settings, a.job);
     m_.stream = a.sink == "hardware" ? hardware_stream() : readback_stream();
     m_.render_epoch = by_.render_epoch;
@@ -366,15 +366,9 @@ class LoopChunks final : public ChunkPath {
   void hardware(const ChunkOrder&, const LoopRequest::Making&, ChunkCounts&) {}  // hardware_stream() refused it
 #endif
 
-  struct Video {
-    explicit Video(LoopGpu& g) : of(g.videos) { ++of; }
-    ~Video() { --of; }
-    std::atomic<std::uint32_t>& of;
-  };
   const ChunkAsk a_;
   LoopRequest by_;
   LoopGpu& g_;
-  const Video video_{g_};
   ChunkMaker m_;
 };
 

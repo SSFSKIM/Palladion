@@ -48,7 +48,8 @@
 //     long lint is no edit);
 //   - from the end of its job until it hangs up or has asked for nothing for `quiet`.
 // A master that runs hears of both (JobRequest::waiting) and makes room at its next cut. While pictures go
-// beside the device's job none of this holds: a master then gives way to no edit, only to another patient job.
+// beside the device's job (Beside) none of this holds: a master then gives way to no edit, only to another patient
+// job. Just after such a job the next patient one still starts at once, a picture that waits alone going before it.
 #pragma once
 #include <chrono>
 #include <condition_variable>
@@ -198,7 +199,7 @@ class JobQueue {
   // session threads. `processors`: how many jobs of Lane::Processor run at once.
   // `pictures_beside`: JobRegistry's.
   JobQueue(std::string build_id, std::function<void()> wake, std::size_t processors, Turns turns = {},
-           std::function<bool()> pictures_beside = {});
+           std::function<Beside()> pictures_beside = {});
   ~JobQueue();
 
   // Loop thread.
@@ -240,7 +241,7 @@ class JobQueue {
     SteadyClock::time_point since{};  // and when it took it
     bool free() const { return state == State::Idle && !finishing; }
   };
-  bool pictures_beside() const { return pictures_beside_ && pictures_beside_(); }
+  Beside pictures_beside() const { return pictures_beside_ ? pictures_beside_() : Beside::No; }
   // The admission rule, whole, in three questions. Which lane a queued job waits in now: asked again
   // whenever a worker is free, so an answer may depend on what runs.
   Lane lane_locked(const QueuedJob& job) const;
@@ -266,7 +267,7 @@ class JobQueue {
   const std::string build_id_;
   const std::function<void()> wake_;
   const Turns turns_;
-  const std::function<bool()> pictures_beside_;
+  const std::function<Beside()> pictures_beside_;
   std::mutex m_;
   std::condition_variable cv_;
   std::deque<QueuedJob> queue_;

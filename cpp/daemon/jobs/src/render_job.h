@@ -59,11 +59,12 @@ Gpu& gpu();
 /// Lets go of the memory the present renderer keeps between jobs, for the frame loop's device beside it, once it draws
 /// nothing. False where it keeps none.
 bool drop_present_renderers();
-/// The other way round (loop_request.cpp): before the present renderer draws. Not while the loop does.
+/// The other way round (loop_request.cpp): before the present renderer draws. Waits for a picture that the loop draws; while
+/// it makes a video it keeps all.
 void drop_loop_memory();
-/// Whether the loop makes a video now, or did a moment ago. Then it draws the pictures too, ahead of the video's frames: the
-/// present renderer would have them wait for a part of the video, or empty the loop's memory. From any thread.
-bool loop_makes_a_video();
+/// Now while the loop makes a video, and Soon for a moment after. Then it draws the pictures too, ahead of the video's
+/// frames: the present renderer would have them wait for a part of the video, or empty the loop's memory. From any thread.
+Beside loop_beside();
 std::uint32_t backend_errors(Gpu& g);
 /// Whether the backend reported an error since `before`; then every renderer is dropped (jobs.cpp says why).
 bool drop_renderers_on_backend_errors(Gpu& g, std::uint32_t before);

@@ -104,7 +104,7 @@ class Queue {
     return (*waiting_)();
   }
   pd::JobQueue& queue() { return queue_; }
-  std::atomic<bool> beside{false};  // whether pictures go beside the device's job
+  std::atomic<pd::Beside> beside{pd::Beside::No};
 
  private:
   static std::string name_of(const pd::JobRequest& q) { return {q.payload.begin(), q.payload.end()}; }
@@ -398,7 +398,7 @@ TEST(Turns, PicturesGoBesideAMasterThatAllowsThem) {
   EXPECT_EQ(q.waiting(), pd::Waiting::Edit);
   std::this_thread::sleep_for(50ms);
   EXPECT_FALSE(q.started("p1"));
-  q.beside = true;
+  q.beside = pd::Beside::Now;
   q.wait_started("p1");
   EXPECT_EQ(q.waiting(), pd::Waiting::Nobody);
   EXPECT_EQ(q.ask(kOther, "picture", "p2"), 1u);  // one after another among themselves
@@ -410,7 +410,7 @@ TEST(Turns, PicturesGoBesideAMasterThatAllowsThem) {
   q.end("a1");
   q.wait_started("b1");  // with an edit under way, and its picture not done
   EXPECT_EQ(q.waiting(), pd::Waiting::Nobody);
-  q.beside = false;  // the next master's renderer lets none beside it
+  q.beside = pd::Beside::No;  // the next master's renderer lets none beside it
   EXPECT_EQ(q.waiting(), pd::Waiting::Edit);
   q.ask(kEditor, "picture", "p3");
   q.end("p2");
@@ -422,6 +422,38 @@ TEST(Turns, PicturesGoBesideAMasterThatAllowsThem) {
   q.end("p3");
   q.wait_done("p3");
   EXPECT_EQ(q.order(), (Order{"a1", "p1", "p2", "b1", "p3"}));
+}
+
+// Between two parts of such a master its next one starts at once. What runs meanwhile lets no picture beside it.
+TEST(Turns, TheNextPartOfAMasterThatAllowsPicturesWaitsForNoEdit) {
+  Queue q({.quiet = kNever, .grace = 0ms, .bound = kNever});
+  q.beside = pd::Beside::Now;
+  q.ask(kMaster, "chunk", "a1");
+  q.wait_started("a1");
+  q.do_at_once(kEditor, "picture", "p1");  // and is in the middle of an edit from here on
+  q.beside = pd::Beside::Soon;
+  q.end("a1");
+  q.wait_done("a1");
+  q.ask(kMaster, "chunk", "a2");
+  q.wait_started("a2");
+  EXPECT_EQ(q.waiting(), pd::Waiting::Edit);
+  EXPECT_EQ(q.ask(kEditor, "picture", "p2"), 1u);
+  std::this_thread::sleep_for(50ms);
+  EXPECT_FALSE(q.started("p2"));
+  q.ask(kMaster, "chunk", "a3");
+  q.end("a2");
+  q.wait_started("p2");  // before a3: it takes the device's own turn
+  q.end("p2");
+  q.wait_started("a3");
+  q.beside = pd::Beside::No;
+  q.end("a3");
+  q.wait_done("a3");
+  q.ask(kMaster, "chunk", "a4");
+  std::this_thread::sleep_for(50ms);
+  EXPECT_FALSE(q.started("a4"));
+  q.hang_up(kEditor);
+  q.wait_started("a4");
+  q.end("a4");
 }
 
 TEST(Turns, AStopDoesNotWaitForAChunksTurn) {

@@ -20,7 +20,7 @@ using namespace std::chrono_literals;
 
 class LoopPictures final : public PicturePath {
  public:
-  explicit LoopPictures(const PictureAsk& a) : by_(a.q, a.job, a.package, a.settings, a.laps) {
+  explicit LoopPictures(const PictureAsk& a) : by_(a.q, a.job, a.package, a.settings, LoopRequest::For::Pictures, a.laps) {
     if (a.entity) refuse_elsewhere(std::string(a.job) + ": the frame loop gives no entity ids yet");
     m_ = {by_.render_epoch, by_.preset->key, by_.device, by_.preset->table.settings->output_width,
           by_.preset->table.settings->output_height};
@@ -37,14 +37,14 @@ class LoopPictures final : public PicturePath {
     return out;
   }
 
-  void ready(ir::Diagnostics&) override { making(); }
-
-  render::tier0::ThreadPool& threads() override {
-    // One call at a time, and another request may draw a picture too.
+  void ready(ir::Diagnostics&) override {
+    making();
+    // The request's own thread takes the workers, and gives them back at its end: a delivery is on another.
     if (!threads_.owns_lock()) threads_.lock();
     if (!by_.g.threads) by_.g.threads = std::make_unique<render::tier0::ThreadPool>(int(loop::usableCpus()));
-    return *by_.g.threads;
   }
+
+  render::tier0::ThreadPool& threads() override { return *by_.g.threads; }
 
   dl::RenderStats draw(std::span<const std::int64_t> frames, const PictureOrder& order,
                        const std::function<void(const Picture&)>& deliver, ir::Diagnostics& d) override {

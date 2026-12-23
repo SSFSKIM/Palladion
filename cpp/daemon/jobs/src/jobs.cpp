@@ -525,18 +525,37 @@ std::unique_ptr<PicturePath> pictures(Painter by, const PictureAsk& a) {
 
 bool loop_alone() { return ipc::frame_path_from_env() == ipc::FramePath::Loop; }
 
-// A job that draws pictures, with who draws them: the present renderer, but the loop while it makes a video
-// (loop_makes_a_video), and always in a daemon of its own. What the loop does not draw beside a video the present renderer
+Painter daemons_own() { return loop_alone() ? Painter::Loop : Painter::Present; }
+
+const char* name(Painter by) { return by == Painter::Loop ? "loop" : "present"; }
+
+// The present renderer's picture, drawn beside the frame loop's video: its memory is the video's again once it is over.
+JobReply beside_the_video(const JobRequest& q, JobReply (*job)(const JobRequest&)) {
+  const auto leave = [] {
+    if (loop_beside() == Beside::Now) drop_present_renderers();
+  };
+  try {
+    JobReply reply = job(q);
+    leave();
+    return reply;
+  } catch (...) {
+    leave();
+    throw;
+  }
+}
+
+// A picture that somebody waits for, with who draws it: the present renderer, but the loop while it makes a video
+// (loop_beside), and always in a daemon of its own. What the loop does not draw beside a video the present renderer
 // does: the job begins again, and writes over what it had written.
 template <JobReply (*Job)(const JobRequest&, Painter)>
 JobReply painted(const JobRequest& q) {
   if (loop_alone()) return Job(q, Painter::Loop);
-  if (loop_makes_a_video()) try {
+  if (loop_beside() != Beside::No) try {
       return Job(q, Painter::Loop);
     } catch (const LoopRefusal& e) {
       std::fprintf(stderr, "palladiond: the present renderer draws beside the frame loop's video: %s\n", e.what());
     }
-  return Job(q, Painter::Present);
+  return beside_the_video(q, [](const JobRequest& r) { return Job(r, Painter::Present); });
 }
 
 std::string source_name(dl::FrameSource source, std::int64_t repeats) {
@@ -624,7 +643,9 @@ JobReply build_job(const JobRequest& q) {
 
 // ------------------------------------------------------------------ render
 
-JobReply render_job(const JobRequest& q, Painter by) {
+// By the daemon's own renderer, whatever runs beside it: the frames are named by the keys that `keys` gives.
+JobReply render_job(const JobRequest& q) {
+  const Painter by = daemons_own();
   const auto job_start = std::chrono::steady_clock::now();
   const W::RenderRequest& r = request<W::RenderRequest>(q);
   const std::uint64_t calls = typeset_calls_on_this_thread();
@@ -1075,7 +1096,7 @@ JobReply frame_job(const JobRequest& q, Painter by) {
   const auto rk = fbb.CreateString(render_key.hex());
   const auto ep = fbb.CreateString(maker.render_epoch.hex());
   const auto pk = fbb.CreateString(maker.preset_key.hex());
-  const auto src = fbb.CreateString(source);
+  const auto src = fbb.CreateString(source), painter = fbb.CreateString(name(by));
   W::FrameReplyBuilder b(fbb);
   b.add_outcome(oc);
   b.add_job_seconds(seconds_since(job_start));
@@ -1091,6 +1112,7 @@ JobReply frame_job(const JobRequest& q, Painter by) {
   b.add_height(maker.height);
   b.add_typeset_calls(typeset_calls_on_this_thread() - calls);
   b.add_backend_errors(path->errors());
+  b.add_renderer(painter);
   JobReply reply = reply_of(fbb, b.Finish());
   reply.after = std::move(later);
   return reply;
@@ -1118,10 +1140,13 @@ JobReply keys_job(const JobRequest& q) {
     return reply_of(fbb, b.Finish());
   }
   const std::vector<std::int64_t>& frames = *resolved;
-  require_drawable(r.settings(), *pkg);
+  const std::string asked = r.renderer() ? r.renderer()->str() : "";
+  if (!asked.empty() && asked != name(Painter::Loop) && asked != name(Painter::Present))
+    throw JobError("keys: renderer " + asked.substr(0, 40) + " is not \"loop\" or \"present\"");
+  const Painter by = asked == name(Painter::Loop) ? Painter::Loop : daemons_own();
+  require_drawable(r.settings(), *pkg, by == Painter::Loop);
   // Keys draw nothing, so path->ready() is not asked.
-  const std::unique_ptr<PicturePath> path =
-      pictures(loop_alone() ? Painter::Loop : Painter::Present, {q, "keys", *pkg, r.settings()});
+  const std::unique_ptr<PicturePath> path = pictures(by, {q, "keys", *pkg, r.settings()});
   const PictureMaker& maker = path->maker();
   const std::optional<std::vector<ir::Hash>> keys = path->keys(frames, d);
   if (!keys) {
@@ -1394,8 +1419,8 @@ void register_k9_jobs(JobRegistry& registry) { register_jobs(registry); }
 // video, so they take turns with the masters.
 void register_jobs(JobRegistry& registry) {
   registry.add_flatbuffer<W::BuildRequest>("build", Replay::Yes, build_job, Lane::Processor);
-  registry.pictures_beside(loop_makes_a_video);
-  registry.add_flatbuffer<W::RenderRequest>("render", Replay::Yes, painted<render_job>, Calls::No, Patient::Yes);
+  registry.pictures_beside(loop_beside);
+  registry.add_flatbuffer<W::RenderRequest>("render", Replay::Yes, render_job, Calls::No, Patient::Yes);
   registry.add_flatbuffer<W::SheetRequest>("sheet", Replay::Yes, painted<sheet_job>, Lane::Picture);
   registry.add_flatbuffer<W::KeysRequest>("keys", Replay::Yes, keys_job, Lane::Picture);
   registry.add_flatbuffer<W::LintRequest>("lint", Replay::Yes, lint_job, Lane::Processor);
@@ -1404,7 +1429,8 @@ void register_jobs(JobRegistry& registry) {
   registry.add_flatbuffer<W::DumpRequest>("dump", Replay::No, dump_job, Lane::Processor);
   registry.add_flatbuffer<W::StoryboardRequest>("storyboard", Replay::No, storyboard_job, Lane::Processor);  // as a dump
   registry.add_flatbuffer<W::BlobsRequest>("blobs", Replay::Yes, blobs_job, Lane::Processor);
-  registry.add_flatbuffer<W::PickRequest>("pick", Replay::Yes, pick_job, Lane::Picture);
+  registry.add_flatbuffer<W::PickRequest>("pick", Replay::Yes,
+                                             [](const JobRequest& q) { return beside_the_video(q, pick_job); }, Lane::Picture);
   // No: a hardware encoder's bytes are not fixed by the request.
   registry.add_flatbuffer<W::EncodeRequest>("encode", Replay::No, encode_job, Calls::No, Patient::Yes);
   detail::register_chunk_jobs(registry);

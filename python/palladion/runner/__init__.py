@@ -680,16 +680,19 @@ class Runner:
         self._record("frame", dt, oc, {
             "out": (r.Out() or b"").decode(), "at": float(at), "frame": index, "size": [r.Width(), r.Height()],
             "source": (r.Source() or b"").decode(), "render_key": (r.RenderKey() or b"").decode(),
+            "renderer": (r.Renderer() or b"").decode(),
             "backend_errors": r.BackendErrors(), "job_seconds": round(r.JobSeconds(), 6)})
         ok = bool(oc and oc.Ok()) and r.BackendErrors() == 0
         if ok:  # said now: the run may go on to longer work
             print(f"palladion: frame {index} ({float(index / rate):.6g} s): {out}", file=sys.stderr, flush=True)
         return ok
 
-    def render_key(self, package: Path, preset: str, size: tuple[int, int], index: int) -> str:
-        """Frame `index`'s render key in the package built last: a hash of what it draws and how."""
+    def render_key(self, package: Path, preset: str, size: tuple[int, int], index: int, renderer: str = "") -> str:
+        """Frame `index`'s render key in the package built last: a hash of what it draws and how, by the
+        `renderer` that drew the picture to compare with (its `frame` record says which)."""
         b = flatbuffers.Builder(256)
         sid, pkg = b.CreateString(_schema_id()), b.CreateString(str(package))
+        by = b.CreateString(renderer)
         ph = b.CreateString(self.package_hash)
         st = self._settings(b, preset, size)
         J.FrameDescriptorStart(b)
@@ -704,6 +707,7 @@ class Runner:
         J.KeysRequestAddSettings(b, st)
         J.KeysRequestAddFrames(b, frames)
         J.KeysRequestAddPackageHash(b, ph)
+        J.KeysRequestAddRenderer(b, by)
         b.Finish(J.KeysRequestEnd(b))
         payload, dt = self._job("keys", bytes(b.Output()), (), "KeysReply")
         r = J.KeysReply.GetRootAs(payload, 0)
@@ -741,7 +745,8 @@ class Runner:
         if drawn is not None:
             self.report["jobs"] = first["jobs"]
             try:
-                first["same"] = self.render_key(package, preset, size, drawn["frame"]) == drawn["render_key"]
+                key = self.render_key(package, preset, size, drawn["frame"], drawn.get("renderer", ""))
+                first["same"] = key == drawn["render_key"]
             finally:
                 self.report["jobs"] = jobs
             if first["same"]:
