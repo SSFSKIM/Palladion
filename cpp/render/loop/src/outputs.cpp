@@ -364,7 +364,6 @@ void register_output_forms(Registry& r) {
   auto require = [&](bool ok) {
     if (!ok) throw std::logic_error("register_output_forms: " + error);
   };
-  r.add_form(regions::package_picture_form());  // which the kinds of a package's shaders have added where they are
   Component rgba8;
   rgba8.name = "rgba8";
   rgba8.kind = gpu::SlotKind::Bytes;

@@ -1,10 +1,9 @@
 // C12 N4: the per-frame data and executable for engine.composite. No cached image or
 // previous frame participates. Set InstanceContext::frame to this frame's CompositeFrame.
 #pragma once
-#include "palladion/graph/exec.h"
 #include "palladion/render/regions/regions.h"
 
-namespace palladion::graph { class Registry; }
+namespace palladion::graph { struct Form; class Registry; }
 
 namespace palladion::render::regions {
 
@@ -40,14 +39,6 @@ graph::Form overlay_tiled_form();
 inline constexpr char kPicture[] = "motion.display-linear.v1";  // RGBA32Float
 // What a package's effect makes of the picture (cpp/render/package), RGBA16Float: whoever reads the picture reads either.
 inline constexpr char kPackagePicture[] = "package.picture.v1";
-/// The form as the package's kinds add it, and as a registry without them has it, since the readers name it.
-inline graph::Form package_picture_form() {
-  graph::Component colour;
-  colour.name = "colour";
-  colour.format = gpu::Format::RGBA16Float;
-  colour.usage = gpu::kTexStorage | gpu::kTexSampled | gpu::kTexCopySrc;
-  return {kPackagePicture, {colour}, "roundHalf"};
-}
 inline constexpr char kPicking[] = "motion.picking.v1";         // uint32 Readback
 
 // Only a Tier 0 resolve with the same settings across the shutter may
