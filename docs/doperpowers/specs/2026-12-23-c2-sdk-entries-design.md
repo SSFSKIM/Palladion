@@ -112,6 +112,22 @@ poses = [P.trace("art/heads.png", crop=(x, 0, 300, 864), height=4) for x in rang
 - How it works is in `rust/palladion_vector/src/trace/`: colours in OKLab with hue counted double, lines found as what is darker than both sides close by, the borders of the areas as one planar map with each border fitted once.
 - A line has one width, its middle one. When the engine draws a width that varies along a line, the tracer has it for each point.
 
+### Paper, cloth, a brush's own texture
+
+```python
+coat = P.Square(3, fill_color=P.ImagePaint("art/tweed.png", width=.8), fill_opacity=1)
+line = P.Arc(1, stroke_width=40, stroke_color=P.ImagePaint("art/brush.png", width=4, color=INK))
+scene.play(coat.animate.set_fill(P.ImagePaint("art/tweed.png", width=.8, angle=45*P.DEGREES)))
+```
+
+- **A picture is a colour**, as a gradient is: it goes where one goes, a getter gives it back, and `.animate` moves it. One class for flat shapes and 3D surfaces (`C5`'s `Textures`); the words that place one on a surface's own square place it on a flat shape in the scene.
+- **Without a size it covers its shape** in its own proportions: a photograph on a disc. **With one it repeats**: a texture has a size in the scene, whatever wears it. Its place is counted from the shape's middle, not from the scene's, so a photograph given a width stays centred; one sheet over many shapes is asked for by `across=`.
+- **It is laid where the shape stands before the timeline** and goes with the shape. A box that is followed at each instant, as a gradient's is, would stretch the picture when the shape's outline changes.
+- `offset` counts whole pictures, so that 1 is a loop without a jump at any size.
+- **In one colour** (`color=`) it is as opaque as the picture is dark: what a scanned brush stroke is, on white.
+- Past its edges the 2D function repeats or mirrors it exactly (`cpp/render/coverage2d/src/image.cpp`): copies made of the endless picture, and coordinates in whole numbers, so that no seam shows at any size or turn and both executors agree.
+- Not yet: from one picture to another or from a colour to one within one shape (the renderer has one paint for each fill), `Transform` between shapes that wear one, and a picture on letters.
+
 ## What holds for all of them
 
 - Any frame drawn alone is the frame of the film (`Scene.to_wire(at=)`).
@@ -123,7 +139,7 @@ poses = [P.trace("art/heads.png", crop=(x, 0, 300, 864), height=4) for x in rang
 1. Gradients, `blend=`, a list of colours.
 2. `SVGMobject` and its parts, `Layer`, `ImageMobject`; shadows, glows, blur; `Union` and its kin, `Outset`, `round_corners`: one branch.
 3. `trace(picture)`: a painted or drawn picture as shapes, its areas closed and its lines as strokes along their middle, in a `Layer` of parts (asked for by `cinematic-2d` and `C2-rigs`).
-4. Groups that show one drawing by a number; moving operands; `fill_color=P.ImagePaint("paper.png", width=3)`; a picture of an artwork with its parts named, for choosing them (`fox.parts()` prints the tree).
+4. `fill_color=P.ImagePaint("paper.png", width=3)`; moving operands; a picture of an artwork with its parts named, for choosing them (`fox.parts()` prints the tree).
 
 ## Open, for the owner, with pictures from the engine
 

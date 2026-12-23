@@ -86,7 +86,7 @@ def test_it_moves_turns_and_grows_where_it_is_and_a_getter_says_so() -> None:
     for got in scene.got:
         assert np.allclose(got.offset, (1, .5)) and np.allclose((got.angle, *got.scale), (math.pi / 2, 3, 1.5))
         assert got.color == P.BLUE
-    assert np.allclose(corners(scene.copy), [[-1.5, -.75], [1.5, -.75], [-1.5, .75]])
+    assert np.allclose(corners(scene.copy), np.array([[-1.5, -.75], [1.5, -.75], [-1.5, .75]]) + scene.copy.node.points.reshape(-1, 2)[:-1].mean(0), atol=1e-6)
     assert scene.plain.get_fill_color() == P.GREEN and scene.plain.node.fill_paint is None
     scene.to_wire()
 

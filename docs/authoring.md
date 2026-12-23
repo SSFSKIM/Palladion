@@ -367,6 +367,32 @@ P.run(scene)
 - A linear gradient does not turn into a radial one: lay a second shape over the first and fade it in. Letters take one colour each: `text.set_color_by_gradient(a, b)`.
 - **`blend=`**, or `.set_blend(...)`, says how a thing meets what lies below: `"plus"` and `"screen"` add light, `"multiply"` darkens as a shadow does, `"overlay"` and `"soft-light"` tint. It holds for the whole scene.
 
+### Paper, cloth, a photograph on a shape
+
+`P.ImagePaint` is a picture where a colour goes, on a fill or a stroke:
+
+```python
+import palladion as P
+
+scene = P.Scene()
+wall = P.FullScreenRectangle(fill_color="#e9b98a", fill_opacity=1, stroke_width=0)
+coat = P.Square(3, fill_color=P.ImagePaint("art/tweed.png", width=.8), fill_opacity=1, stroke_width=0).shift(3*P.LEFT)
+face = P.Circle(1.2, fill_color=P.ImagePaint("art/face.jpg"), fill_opacity=1).shift(3*P.RIGHT)
+swash = P.Arc(1, stroke_width=40, stroke_color=P.ImagePaint("art/brush.png", width=4, color="#22304a"))
+paper = P.FullScreenRectangle(fill_color=P.ImagePaint("art/paper.jpg", width=5, spread="reflect"), fill_opacity=1,
+                              stroke_width=0, blend="multiply")
+scene.add(wall, coat, face, swash, paper)
+scene.play(coat.animate(run_time=2).set_fill(P.ImagePaint("art/tweed.png", width=.8, angle=45*P.DEGREES)))
+P.run(scene)
+```
+
+- **It covers the shape** from its middle, in the picture's own proportions. **`width=.8`**, or `height=`, makes one picture that large and repeats it: paper, cloth, a wall. `spread="reflect"` mirrors every other one, so that a photograph of paper shows no seam.
+- **`color=`** paints in one colour where the picture is dark, or where it is opaque if it has transparency: a brush, a pencil, a stamp.
+- **Paper over a whole picture** is a rectangle above all else that multiplies, as here. Over one figure, put it in the figure's layer: `P.Layer(fox, sheet, clip=body)`.
+- It lies where the shape stands before the first play, and goes with it from there. One picture over several shapes is the same paint `across=` their group; `at=` a point says where its middle is.
+- `offset=(1, 0)` slides it by a whole picture and `angle=` turns it. `.animate.set_fill(...)` with the same picture moves it there; `offset=(.1*X.time(), 0)` (`from palladion import expr as X`) lets it drift.
+- For another picture, or from a colour to one, fade in a copy over it: `P.FadeIn(shape.copy().set_fill(P.ImagePaint(...)))`. Through letters it is seen by `P.Layer(panel, mask=words)`.
+
 ## Build a picture from layers
 
 A `P.Layer` is a group drawn as one picture. It has a place, a turn, a size and an opacity of its own, and what moves it carries its parts:
@@ -523,6 +549,7 @@ P.run(scene)
 | draw a grid | `P.NumberPlane()` |
 | bend a grid | `plane = P.NumberPlane(...).prepare_for_nonlinear_transform()`, `P.ApplyPointwiseFunction(f, plane)`; back: `P.Transform(plane, flat)` with `flat = plane.copy()` made before |
 | fill or stroke with a gradient, light a scene | `fill_color=P.LinearGradient(a, b)`, `P.RadialGradient(a, (a, 0))`, `blend="screen"`: [above](#paint-with-light) |
+| give a shape paper, cloth, a photograph, a brush's texture | `fill_color=P.ImagePaint("paper.png", width=3)`: [above](#paper-cloth-a-photograph-on-a-shape) |
 | lift a thing off the page, let it glow, blur it | `shadow=True`, `glow=True`, `.set_blur(.2)`: [above](#shadows-glows-focus) |
 | bring in drawn artwork and move its parts | `fox = P.SVGMobject("fox.svg", height=3)`, `fox["arm"]`: [above](#artwork-from-an-svg-file) |
 | take a drawn or painted picture apart and move its parts | `fox = P.trace("fox.png", height=4)`, `fox.select(inside=shape)`: [above](#a-drawn-picture-as-shapes) |

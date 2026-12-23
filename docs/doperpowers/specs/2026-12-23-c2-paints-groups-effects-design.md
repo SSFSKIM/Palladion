@@ -210,7 +210,7 @@ Refused by name, each with the place where it attaches:
 - **Turbulence** (`feTurbulence`): SVG defines it exactly, and the grain here is not it.
 - **A filter on a clip's own shapes.** A filtered group inside a clipped one is in the first version.
 - **`screen` and `multiply` over 3D,** until the overlay stores three passes and the resolve has a rule for them; every other blend mode over 3D, unless a pass with the scene's samples applies it.
-- **Grain, the conic gradient, and patterns** (a picture paint with repeat, once an author's images are in).
+- **Grain, the conic gradient, and patterns** of drawn things. An image repeats and is mirrored since `P.ImagePaint` (2026-12-24).
 - **The blend modes** not named in section 4 (`color-dodge`, `color-burn`, `hard-light`, `difference`, `exclusion`, and the four of hue and saturation): each is one more line when a scene asks.
 
 ## Children
