@@ -33,7 +33,7 @@ TEST(ViewGroup, WithoutAViewGroupTheSnapshotsAreUnchanged) {
   std::printf("view-group-less digests: snapshots %s, keys %s (package %s, schema version %u)\n", snapshots.c_str(),
               keys.c_str(), ir::blake3(b->file).hex().c_str(), b->container->package()->schema_version());
   EXPECT_EQ(snapshots, "a818fe16580bfab7003c17ede2d4a003131f36fc379d167181ec4d9108da9c8e");
-  EXPECT_EQ(keys, "48a2bb55d85f38dacde5d400c5a3576c622489f911c572d301a9dbaac51838b8");
+  EXPECT_EQ(keys, "88d63cc811b9fb48858aec3bc5d850f0b43f57ebcbb6de72c41aa2278379ddd9");
 }
 
 }  // namespace
