@@ -28,25 +28,25 @@ Landed:
 - [x] In landing #736 (the forty-third and forty-fourth): the reader's region grant ("What is needed of a view" in `L4`) #672; `N5`'s `A`, a fused form that needs an input absent #676; its `C`, an executable that says whether it fits a frame #688; a form that names its member, and the preset's evaluator picking the expression group #695; views recycled several at a time #699. The last lets the 8-view fold be the default above one step.
 - [x] In landing #750 (the forty-fifth): `M3` part 2, the reuse and other-frames arms on the GPUs, whose comparison is a library that `N4` and `N5` run on their own forms (`pld_graph_reuse_check`) #717; a component defined only where another says so #743. The whole `graph-check` passes on the L4, on Metal and on KosmicKrisp.
 - [x] In landing #790 (the forty-sixth): `graph-check` on `linux`, with the software Vulkan driver patched, #765; the check-only fill over every frame-local texture, #776. The whole `graph-check` passes on the L4, on Metal and on KosmicKrisp.
+- [x] In landing #827 (the forty-seventh): a unit may write several products #796, whose `graph-check` passes on the L4, on Metal and on KosmicKrisp; a timed sample is taken once #782. The first run of #782's rule on a GPU, one timed `graph-cost` on the L4, is still owed.
 
 Built, not on `main`:
 
-- [ ] In the forty-seventh landing's tree: timed samples are never re-taken (#782), whose first run on a GPU is one timed `graph-cost` on the L4, still to come; a unit may write several products (#796), the mechanism of "Publishing inside the frame's unit" and what `D` builds on, whose `graph-check` passes on Metal and KosmicKrisp in that tree (db7af3b68), with the L4 to come.
+- [ ] In the forty-eighth landing's tree: the instance chooses which published products the frame's unit writes, #835, which ends "Publishing inside the frame's unit" on the graph's side; a retry grows by what placing it takes, its stream regions included, #882. No GPU but the software Vulkan driver has run either; the landing's `graph-check` rounds do.
 
 Open, in this order:
 
 - [ ] `D`, kept entries ("Kept entries"): on hold, no code: its one client measured that the CPU can make the still pictures, and the resident store will keep them. The form is accepted and its first measurement confirms it. If it is needed: the `Resolver` signature first, settled with the client (light-transport, which then builds the loop's half) and the frame loop's plan author; then its mechanism in the graph (`c12/n3-kept-entries`), the frames across a cut and the gathering frame. It serves the blurred pictures of `C2`'s paint and effects design; `N5`'s kept coverage is not in the first version.
-- [ ] The rest of "Publishing inside the frame's unit", whose tests use part 2's comparison.
 - [ ] Two scenes in one frame ("Smaller open rows"), for the forty-ninth: edit-preview writes it, N3 reviews the graph's part.
 - [ ] A table a pass writes as it is recorded ("Smaller open rows"), for the forty-ninth; three clients wait. Built on `c12/n3-pass-table`; its evidence is running.
 - [ ] `N5`'s `B`, when `N5`'s child `O` nears steps (`O.steps`).
 
 Open, each waiting for what it names:
 
-- [ ] `M4`: GPU-sized work, the output stage, the rows and the report. It waits for `N2`'s `M5`.
+- [ ] `M4`: GPU-sized work, the output stage, the rows and the report. Its executor first takes a row of the frame loop's, on what a frame of many separate 3D objects costs the CPU to prepare and record (`C12`'s writer, 2026-12-23).
 - [ ] `M5`: the run term, the version-4 artifact, a count's prefix sums, the sittings owed.
 - [ ] `M6`: the split rule; `graph::prepare`'s `OnRefusal`, only on its condition.
-- [ ] "Smaller open rows": a deep chain, rings, the transient attachment on `vulkan_core`, growth by the frame's own shortfall, the encoder rule.
+- [ ] "Smaller open rows": a deep chain, rings, the transient attachment on `vulkan_core`, the encoder rule.
 - [ ] "Design note: declared carry identity": not ruled, no code.
 
 ## Constraints (binding on the executor)
@@ -464,7 +464,7 @@ Item 1, the Readback-root rule (`L4`), and item 4, the row quantum (`L8`), are b
 
 ### Publishing inside the frame's unit
 
-Agreed with the frame loop's plan author and `C12`'s writer. The loop's half is in its plan (Progress, *Products published inside the frame's own unit*). The mechanism is a row of its own, #796, for the forty-seventh landing: `Resolution::own_unit`, false where the resolver permits hosting, and `Unit::products`, every product a unit writes. It hosts what the resolver permits and refuses by name what it cannot. Open is the choice: the rules below, which turn those refusals into separate units.
+Agreed with the frame loop's plan author and `C12`'s writer. The loop's half is in its plan (Progress, *Products published inside the frame's own unit*). The mechanism is #796, on `main`: `Resolution::own_unit`, false where the resolver permits hosting, and `Unit::products`, every product a unit writes. It hosts what the resolver permits and refuses by name what it cannot. The choice, the rules below, which turn those refusals into separate units, is #835, in the forty-eighth landing.
 
 **The problem.** `L4` gives every published product a unit of its own (`D10`), and units share no scratch. An edit publishes its 3D views, so a frame of 8 shutter steps is 9 units and pays for the views' scratch many times over. A master that keeps its views is one unit already. A separate unit is worth its memory only where another frame needs the product before this frame is done.
 
@@ -583,7 +583,6 @@ Each row names what decides it, or says that it is on `main`. Among themselves t
 - **A deep chain** of 12 to 20 passes through the real lowering, in `graph-cost`, sweeping `band_bytes` and `dispatch_ns` together. The question: runs of 4 to 6 passes gain nothing in time on the L4 (−5.9% to +6.0%) where a bandwidth-bound chain of 20 passes ran 3.9 times faster in strips at 4K, so if the lowering does not come near that, something in it loses it. It sets the per-class defaults of both fields. One-row bands cost 3 to 8 times the whole frame, the floor a budget stays above.
 - **Rings.** An elided intermediate only a run reads need not exist at full size: band-plus-reach rings would need 10 to 19 MiB where full size takes 56 to 380 MiB. No byte changes, one writer per product component, bytes equal to the full-size lowering under the oracle and the poison arm. It changes addressing, so its residue is written here before it is built.
 - **A transient attachment on `vulkan_core`** lowered as an ordinary frame-local Write-first texture, so that scratch reuse shares it and a unit keeps one declaration for both classes.
-- **Growth by the frame's own shortfall** (written on `c12/n3-growth-forward`, not landed): `graph::growth` forwards to `Frame::shortfall(graph)` and a retry grows by `Frame::grow(graph)`, since placement and not the reservation's total decides what fits.
 - **Fewer encoders on Apple** (counted, not built): a segment that starts at the next change of encoder kind, and thread cuts that count the lists segment boundaries already make, would give the eight-step 3D frame 25 compute encoders against 33, at the price that a verdict waits for the next step's clears. The change is `instance.cpp`'s; the loop's plan holds the case for it, and `N2`'s cost of an encoder and the wait decide it.
 - **The encoder rule** in `instance.cpp` restates which passes share an encoder; it calls the layer's own function (`pass_graph.h`) instead, so the two cannot drift.
 - **`graph-check` on `linux`, on demand** (#765, on `main`). It runs on lavapipe, from the lock's `cpu-vulkan` extra. The script requires the extra only where `$PALLADION_GATE_HOST` is `linux`, takes lavapipe's manifest from the environment `tools/env` gives it, and fails by name where either is absent; it names no system path of its own.
