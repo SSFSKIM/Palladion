@@ -37,6 +37,9 @@
 #ifndef UP
 #define UP 4
 #endif
+#ifndef PART  // the half sphere in two: 1: what stands nearer than a sixth of the reach, asked at every pixel by rays no longer; 2: the light of the rays that get past it, which is smooth, asked coarsely; 0: all at once
+#define PART 0
+#endif
 #ifndef COARSE  // the passes run on one pixel in COARSE x COARSE of the picture; P.size is then the coarse size
 #define COARSE 1
 #endif
@@ -132,9 +135,19 @@ Pat point(Lamp L, Surf s, uint k) {
 #endif
 void askSky(Surf s, uint g, float3 t, float3 b, Pat a, inout float3 o, inout float3 wide, inout float3 met) {  // o.z: hits so near that a coarse pixel cannot tell their edge
     float3 p = s.p + (s.dx * a.px.x + s.dy * a.px.y) / COARSE; uint m = uint(a.more.x * 8); if (g != 0) p = carry(p, g, P.moment, m); float2 u = a.lamp * .5 + .5; float r = sqrt(u.x), f = 2 * kPi * u.y;
-    RayDesc q; q.Origin = p + s.g * (5e-4 + s.z * 1e-4); q.Direction = normalize(t * (r * cos(f)) + b * (r * sin(f)) + s.n * sqrt(1 - u.x)); q.TMin = 0; q.TMax = SHORT ? P.fill.w : 1e4;
-    RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES | RAY_FLAG_FORCE_OPAQUE> c; c.TraceRayInline(tlas, RAY_FLAG_NONE, 1u << m, q); c.Proceed(); if (c.CommittedStatus() != COMMITTED_TRIANGLE_HIT) { o += float3(1, 1, 0); return; }
-    float h = c.CommittedRayT(); bool in_ = h < P.fill.w; o.z += h < NEARPX * length(s.dx) ? 1 : 0; o.y += in_ ? h / P.fill.w * .5 : 1; wide += float3(h, in_ ? h : 0, 0); met += float3(1, in_ ? 1 : 0, 0);
+    RayDesc q; q.Origin = p + s.g * (5e-4 + s.z * 1e-4); q.Direction = normalize(t * (r * cos(f)) + b * (r * sin(f)) + s.n * sqrt(1 - u.x)); q.TMin = 0; q.TMax = PART == 1 ? P.fill.w / 6 : SHORT ? P.fill.w : 1e4;
+    RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES | RAY_FLAG_FORCE_OPAQUE> c; c.TraceRayInline(tlas, RAY_FLAG_NONE, 1u << m, q); c.Proceed(); if (c.CommittedStatus() != COMMITTED_TRIANGLE_HIT) { o += PART == 1 ? float3(1, 0, 0) : PART == 2 ? float3(1, 1, 1) : float3(1, 1, 0); return; }
+    float h = c.CommittedRayT();
+#if PART == 1  // x: got past; y: the fill of those that did not, in sixths
+    o.y += h / P.fill.w * 6; wide += float3(h, h, 0); met += float3(1, 1, 0); return;
+#elif PART == 2  // z: got past
+    if (h < P.fill.w / 6) return; o.z += 1;
+#endif
+     bool in_ = h < P.fill.w; 
+#if PART == 0
+    o.z += h < NEARPX * length(s.dx) ? 1 : 0;
+#endif
+    o.y += in_ ? h / P.fill.w * .5 : 1; wide += float3(h, in_ ? h : 0, 0); met += float3(1, in_ ? 1 : 0, 0);
 }
 uint2 tileOf(uint3 id, uint3 group, uint3 lane) {
 #if TILED
@@ -308,6 +321,11 @@ void csUp(uint3 i : SV_DispatchThreadID) {
     for (uint k = 0; k < n; ++k) {
         if (k > 0) a = tK[uint3(i.xy, k)]; float2 side; Near m = near(i.xy, a, side); m.tol /= UP * .5; float3 sum = 0; float W = 0;
         for (int c = 0; c < 4; ++c) { int2 q = clamp(b + int2(c & 1, c >> 1), 0, size - 1); uint2 o = loK[uint3(q, 0)]; if (o.y == 0) continue; float w = saturate(1 - abs(dot(viewRay((float2(q) + .5) * UP), m.g) * asfloat(o.x) - m.d) * m.tol); float d = dot(unoct(o.y & 0xfffffff, 14), m.g); w *= saturate(d * 5 - 4) * (((c & 1) != 0 ? f.x : 1 - f.x) * ((c >> 1) != 0 ? f.y : 1 - f.y) + .02); if (w <= 0) continue; sum += loV[uint3(q, 0)].xyz * w; W += w; }
-        sum /= max(W, 1e-6); outV[uint3(i.xy, k)] = float4(sum.xy, 0, 0); if (W < .1 || sum.z > CONTACT) listOwn(i.xy, k, 7, 3);
+        sum /= max(W, 1e-6);
+#if PART == 2
+        float2 near_ = inV[uint3(i.xy, k)].xy, far_ = sum.xy / max(sum.z, 1e-3); outV[uint3(i.xy, k)] = float4(near_.x * far_.x, near_.x * far_.y + near_.y / 12, 0, 0); if (W < .1) listOwn(i.xy, k, 7, 3);
+#else
+        outV[uint3(i.xy, k)] = float4(sum.xy, 0, 0); if (W < .1 || sum.z > CONTACT) listOwn(i.xy, k, 7, 3);
+#endif
     }
 }
