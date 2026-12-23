@@ -264,6 +264,8 @@ void read_targets(const schema::Composition& comp, const schema::Read& read,
 /// transform, paint and geometry (`property` counts for Kind::Property only).
 /// What a node's Gradient step reads of the gradient it uses, and of each stop of that one's list.
 inline constexpr schema::PropertyId kGradientProps[] = {schema::PropertyId::GradientFrom, schema::PropertyId::GradientTo};
+/// An ImagePaint's, which move it before a use's place.
+inline constexpr schema::PropertyId kImageProps[] = {schema::PropertyId::Translation, schema::PropertyId::Angle, schema::PropertyId::Scale};
 inline constexpr schema::PropertyId kStopProps[] = {schema::PropertyId::StopOffset, schema::PropertyId::FillColor,
                                                     schema::PropertyId::Opacity};
 /// A node that only what uses it sees (package.fbs LinearGradient).

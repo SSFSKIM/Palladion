@@ -373,6 +373,7 @@ struct NodePrep {
     std::vector<std::uint32_t> stops;  // its GradientStop nodes
     bool radial = false, box = false, premultiplied = false;
     S::Spread spread = S::Spread::Pad;
+    S::Spread wrap_u = S::Spread::Pad, wrap_v = S::Spread::Pad;  // an ImagePaint's
     S::Interpolation interpolation = S::Interpolation::Encoded;
     std::array<double, 6> place{1, 0, 0, 1, 0, 0};
   };
@@ -427,7 +428,7 @@ bool gradient_follows(const NodePrep& p, bool geometry, Any&& any) {
   for (const auto& use : {p.fill_paint, p.stroke_paint}) {
     if (!use) continue;
     if (use->box && geometry) return true;
-    if (any(use->node, std::span<const S::PropertyId>(kGradientProps))) return true;
+    if (any(use->node, use->image ? std::span<const S::PropertyId>(kImageProps) : std::span<const S::PropertyId>(kGradientProps))) return true;
     for (std::uint32_t s : use->stops)
       if (any(s, std::span<const S::PropertyId>(kStopProps))) return true;
   }

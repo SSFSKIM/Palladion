@@ -1068,12 +1068,15 @@ class SoftPicture(_Paint):
 
 class ImagePaint(_Paint):
     """An image as a paint, from (0, 0) to (1, 1) of its own space, upright: `pixels` is height by width by 4, 8 bits
-    of encoded sRGB and straight alpha, the first row the top one."""
+    of encoded sRGB and straight alpha, the first row the top one. `wrap`: what lies past its edges across and along, two
+    of SPREADS; its translation, angle and scale move it before a use's place."""
 
     KIND = fb.NodeKind.ImagePaint
 
-    def __init__(self, pixels, *children: Node, pixelated: bool = False, tinted: bool = False, **kw):
+    def __init__(self, pixels, *children: Node, pixelated: bool = False, tinted: bool = False,
+                 wrap: tuple[str, str] = ("pad", "pad"), **kw):
         super().__init__(*children, **kw)
+        self.wrap = tuple(SPREADS[w] for w in wrap)
         pixels = np.asarray(pixels)
         if pixels.dtype != np.uint8 or pixels.ndim != 3 or pixels.shape[2] != 4 or not pixels.size:
             raise ValueError(f"an image is height by width by 4 bytes, not {pixels.shape} of {pixels.dtype}")

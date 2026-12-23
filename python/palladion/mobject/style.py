@@ -30,7 +30,7 @@ glyphs of a typeset node (one node until V2's glyph nodes), sheen, a background 
 a cap style (with V1's stroke fields), and a surface's mesh lines (Manim's `Surface`
 strokes its faces).
 
-A gradient (`palladion.paint`) goes where a colour goes, and a getter gives it back. Manim's
+A gradient or a picture (`palladion.paint`) goes where a colour goes, and a getter gives it back. Manim's
 list of colours is one along the sheen's direction, mixed in OKLab. A path alone draws one
 (`paint.node`): what else has paint refuses it by name.
 """
@@ -45,7 +45,7 @@ from palladion.ir import schema_fb as fb
 from palladion.theme.colors import BLACK, Color, ManimColor, _computed, _live, linear_to_srgb, srgb_to_linear
 from palladion.theme.colors import color as _color
 from palladion.paint import node as _gradients
-from palladion.paint.gradients import Gradient, faded, from_list
+from palladion.paint.gradients import Gradient, Paint, faded, from_list
 
 from . import manim_math as mm
 from . import plain_reads
@@ -91,9 +91,9 @@ def apply_style(node, *, color=None, fill_color=None, fill_opacity=None, stroke_
 
 
 def _paint_color(c, handle=None, along=None):
-    """What an author gives for a colour of `handle`: a colour, or a gradient, which a list of colours is, `along` its
-    sheen's direction unless said."""
-    if isinstance(c, Gradient):
+    """What an author gives for a colour of `handle`: a colour, a picture, or a gradient, which a list of colours is,
+    `along` its sheen's direction unless said."""
+    if isinstance(c, Paint):
         return _drawn_gradient(c, handle)
     if type(c) is ManimColor:
         return c
@@ -116,9 +116,11 @@ def _drawn_gradient(gradient, handle):
         return gradient
     who = "this" if handle is None else repr(handle)
     raise NotImplementedError(
-        f"{gradient!r} given to {who}, which is painted with one colour: shapes made of paths take a gradient. " + (
-            "To colour the letters one by one, `set_color_by_gradient(a, b)`" if hasattr(handle, "_glyphs") else
-            "Give this one colour, or lay a shape with the gradient over it"))
+        f"{gradient!r} given to {who}, which is painted with one colour: shapes made of paths take a gradient or a picture. " + (
+            "Lay it on a rectangle and see that through the letters, `P.Layer(panel, mask=words)`" + (
+                "; to colour them one by one, `set_color_by_gradient(a, b)`" if isinstance(gradient, Gradient) else "")
+            if hasattr(handle, "_glyphs") else
+            "Give this one colour, or lay a shape with it over it"))
 
 
 def _one_value(v, name: str):
@@ -147,7 +149,7 @@ def _is_zero(v) -> bool:
 def _or_none(color: Color, opacity):
     """Manim's `ManimColor(rgba[:3]) if rgba.any() else None`: black that is fully
     transparent reads as no colour."""
-    if isinstance(color, Gradient):
+    if isinstance(color, Paint):
         return color
     opacity = plain_reads.for_decision(opacity)
     if isinstance(opacity, (int, float)) and opacity == 0 and not any(tuple(color)):
@@ -251,7 +253,7 @@ class StyleMixin:
         elif self._paints():
             if name.endswith("color") and isinstance(self.node, _Path2D):
                 _gradients.put(self.node, _gradients.part_of(name), value)
-                value = _gradients.middle(value) if isinstance(value, Gradient) else value
+                value = _gradients.middle(value) if isinstance(value, Paint) else value
             apply_style(self.node, **{name: value})
             self._paint_written([name])
         elif self._material():
@@ -490,6 +492,9 @@ class StyleMixin:
         _guard_family(self, family)
         if self._has_own_points():
             now = self.get_color()
+            if isinstance(now, Paint) and not isinstance(now, Gradient):
+                raise NotImplementedError(f"fade_to on {self!r}, which is painted with {now!r}: lay a shape of the colour over "
+                                          "it, as transparent as the picture is to stay")
             self.set_color(faded(now, _color(color), alpha) if isinstance(now, Gradient) else
                            _computed(mm.interpolate_color(now, _color(color), alpha)), family=False)
         if family:

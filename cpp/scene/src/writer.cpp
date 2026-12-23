@@ -798,6 +798,7 @@ bool Writer::painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color,
     use->place = {place[0] * w, place[1] * w, -place[2] * h, -place[3] * h, place[2] + place[4], place[3] + place[5]};
     use->tinted = g.tinted;
     use->pixelated = g.pixelated;
+    use->wrap_u = g.wrap_u, use->wrap_v = g.wrap_v;
     const auto& c = n[color];
     d.paint = PaintKind::Picture;
     d.color = g.tinted ? Vec4{f32(c[0]), f32(c[1]), f32(c[2]), alpha} : Vec4{0, 0, 0, alpha};

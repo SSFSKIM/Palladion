@@ -501,11 +501,15 @@ table SoftPicture {
 }
 
 /// An image as a paint: it fills (0, 0) to (1, 1) of its own space upright, its first row along y = 1. PaintUse.place and
-/// unit act as on a gradient. Past its edge its outermost pixels go on.
+/// unit act as on a gradient. Before them its own Translation, turn about z (Angle) and Scale act, x and y alone, so that
+/// it slides, turns and grows as anything else does; the other transform properties are not read.
 table ImagePaint {
   data:ResourceRef (id: 0);  // an ImageData
   pixelated:bool (id: 1);    // its pixels are squares, not smoothed
   tinted:bool (id: 2);       // the user's own colour, times the image's alpha
+  /// What lies past its edges across and along: its outermost pixels (Pad), itself again, or itself mirrored.
+  wrap_u:Spread (id: 3);
+  wrap_v:Spread (id: 4);
 }
 
 /// What a definition's own coordinates are to its user.

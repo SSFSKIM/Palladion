@@ -22,5 +22,7 @@
 # 43: pictures as paint: SoftPicture (the blurred picture of a node, by BlurSigma), ImagePaint with its ImageData, a node
 #     that only pictures show (Part.Source), and a Path2D without a source.
 # 44: Composition.sounds (SoundClip): sound effects placed at events of the timeline.
-version = 44
-fingerprint = "ee53a7d8dc68374bd8f2f8b5afc183249cece3136e6cbfdfc713c7ff96f7a3a9"
+# 47: images on surfaces: Surface.maps (SurfaceMap, SurfaceMapKind) and cut, a mesh's second u, v and its tangents, what
+#     lies past an ImagePaint's edges, and an ImagePaint's own Translation, Angle and Scale.
+version = 47
+fingerprint = "02efca78b56ee7ecae694b997845411b422d3c8a92d1dd90e3cb6ee54a6f0fca"

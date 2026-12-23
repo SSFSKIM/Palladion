@@ -296,12 +296,12 @@ class Call:
                                        "declared, whose own paint the bake does not record yet."))
 
     def _refuse_gradient(self, h, name: str, verb: str, value=None) -> None:
-        from palladion.paint.gradients import Gradient
+        from palladion.paint.gradients import Paint
         from palladion.paint.node import paint_of, part_of
 
         if name.endswith("color") and h._paints() and (
-                isinstance(value, Gradient) or paint_of(h.node, part_of(name)) is not None):
-            self.refuse(UpdaterRefused(f"{self.who()} {verb} the {name} of {h!r}, which is a gradient. A gradient's own "
+                isinstance(value, Paint) or paint_of(h.node, part_of(name)) is not None):
+            self.refuse(UpdaterRefused(f"{self.who()} {verb} the {name} of {h!r}, which is a gradient or a picture. A gradient's own "
                                        "numbers may follow a value: give the shape one once, as "
                                        "`P.LinearGradient(interpolate_color(a, b, tracker.value), c)`."))
 

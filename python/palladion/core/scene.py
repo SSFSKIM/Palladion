@@ -1303,6 +1303,8 @@ class _Emitter:
         fb.ImagePaintAddData(b, fb.CreateResourceRef(b, r))
         fb.ImagePaintAddPixelated(b, n.pixelated)
         fb.ImagePaintAddTinted(b, n.tinted)
+        fb.ImagePaintAddWrapU(b, n.wrap[0])
+        fb.ImagePaintAddWrapV(b, n.wrap[1])
         return n.KIND, fb.ImagePaintEnd(b)
 
     def layout_table(self, table: str, members: dict) -> int:

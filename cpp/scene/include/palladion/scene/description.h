@@ -144,8 +144,8 @@ struct SoftPicture {
 
 /// A picture as a draw is painted with it: a blurred one, or an image of the package by its resource's hash, whose space
 /// is its pixels, x to the right and y down from its first corner. `place` takes the picture's space to the draw's
-/// geometry, whose transform follows. A blurred picture is clear past its reach; an image goes on as its outermost
-/// pixels.
+/// geometry, whose transform follows. A blurred picture is clear past its reach; past an image's edges, across and along,
+/// its outermost pixels go on, or it is there again or mirrored.
 struct PictureUse {
   std::shared_ptr<const SoftPicture> soft;  // null: an image
   Hash image;                               // zero for a blurred one
@@ -153,6 +153,7 @@ struct PictureUse {
   bool tinted = false;     // the draw's colour, times the picture's alpha; else the picture's own colours
   bool inverse = false;    // of a tinted one: one less the alpha
   bool pixelated = false;  // of an image: its pixels are squares, not smoothed
+  schema::Spread wrap_u = schema::Spread::Pad, wrap_v = schema::Spread::Pad;  // of an image
 };
 
 /// How a 2D draw places its points (D18), chosen by structure and never by what varies:

@@ -24,6 +24,7 @@ from palladion.core.nodes import Prop
 from palladion.expr import call_site
 from palladion.ir import schema_fb as fb
 from palladion.paint import node as _gradients
+from palladion.paint.gradients import Paint
 
 from .handle import Mobject
 from .layer import Layer
@@ -64,7 +65,7 @@ class PaintedShape(VMobject):
 
     def _set_paint(self, name: str, value) -> None:
         use = getattr(self.node, name.replace("_color", "_paint"), None) if name.endswith("_color") else None
-        if use is None or not isinstance(use.node, ImagePaint):
+        if use is None or not isinstance(use.node, ImagePaint) or hasattr(use.node, "said") or isinstance(value, Paint):
             super()._set_paint(name, value)
 
 

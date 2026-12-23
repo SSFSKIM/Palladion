@@ -846,6 +846,7 @@ bool Preparer::paints(std::uint32_t i) {
       out->size = {data->width(), data->height()};
       out->tinted = g->tinted();
       out->pixelated = g->pixelated();
+      out->wrap_u = g->wrap_u(), out->wrap_v = g->wrap_v();
     }
     e_.pictures = e_.pictures || out->soft || out->image;
     return out;
@@ -2254,6 +2255,17 @@ EvaluatedPaint gradient_of(const NodePrep::PaintPrep& use, const EvaluatedNode& 
   EvaluatedPaint g;
   if (use.stops.empty() && !use.image) return g;
   g.place = use.place;
+  if (use.image) {  // T R S of its own, before the place
+    const EvaluatedNode& own = scene.node(use.node);
+    const auto &t = own[S::PropertyId::Translation], &s = own[S::PropertyId::Scale];
+    const double a = own[S::PropertyId::Angle][0];
+    if (t[0] != 0 || t[1] != 0 || s[0] != 1 || s[1] != 1 || a != 0) {
+      const double c = std::cos(a), n = std::sin(a);
+      const std::array<double, 6> m{c * s[0], n * s[0], -n * s[1], c * s[1], t[0], t[1]}, q = g.place;
+      for (std::size_t k = 0; k < 6; k += 2)
+        for (std::size_t r = 0; r < 2; ++r) g.place[k + r] = q[r] * m[k] + q[2 + r] * m[k + 1] + (k == 4 ? q[4 + r] : 0);
+    }
+  }
   if (use.box) {
     auto b = user.paint_box;
     double w = b[2] - b[0], h = b[3] - b[1];
@@ -2273,6 +2285,7 @@ EvaluatedPaint gradient_of(const NodePrep::PaintPrep& use, const EvaluatedNode& 
     g.size = use.size;
     g.tinted = use.tinted;
     g.pixelated = use.pixelated;
+    g.wrap_u = use.wrap_u, g.wrap_v = use.wrap_v;
     return g;
   }
   double last = 0;

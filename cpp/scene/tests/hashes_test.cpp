@@ -300,10 +300,10 @@ Pre draw2_pre(const Draw2& d) {
     for (double v : g.place) p.f64(v);
     p.f64(g.from[0]).f64(g.from[1]).f64(g.to[0]).f64(g.to[1]).f64(g.from_radius).f64(g.to_radius);
   }
-  if (d.picture) {  // blurred 1, tinted 2, inverse 4, pixelated 8
+  if (d.picture) {  // blurred 1, tinted 2, inverse 4, pixelated 8, past its edges 16 across and 64 along
     const PictureUse& u = *d.picture;
     p.hash(u.soft ? ir::blake3(soft_picture_pre(*u.soft).bytes()) : u.image);
-    p.u8(std::uint8_t((u.soft ? 1 : 0) + 2 * u.tinted + 4 * u.inverse + 8 * u.pixelated));
+    p.u8(std::uint8_t((u.soft ? 1 : 0) + 2 * u.tinted + 4 * u.inverse + 8 * u.pixelated + 16 * int(u.wrap_u) + 64 * int(u.wrap_v)));
     for (double v : u.place) p.f64(v);
   }
   return p;

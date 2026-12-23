@@ -494,7 +494,10 @@ void Varies::index_presence(const EvaluatedScene& resident) {
         for (const auto& use : {p.fill_paint, p.stroke_paint}) {
           if (!use) continue;
           const auto of = [&](std::uint32_t node, P q) { at(prop_step[std::size_t(node) * K + std::size_t(q)]); };
-          for (P q : eval::kGradientProps) of(use->node, q);
+          for (P q : eval::kGradientProps)
+            if (!use->image) of(use->node, q);
+          for (P q : eval::kImageProps)
+            if (use->image) of(use->node, q);
           for (std::uint32_t stop : use->stops)
             for (P q : eval::kStopProps) of(stop, q);
         }

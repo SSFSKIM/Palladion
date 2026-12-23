@@ -33,7 +33,8 @@ std::uint64_t mix(std::uint64_t h, const eval::EvaluatedPaint& g) {
     for (double v : values) h = mix(h, v);
   };
   all(g.color), all(g.place), all(g.from), all(g.to), all(g.sigma);
-  h = mix(mix(h, g.alpha), std::uint64_t(g.tinted) | std::uint64_t(g.inverse) << 1 | std::uint64_t(g.pixelated) << 2);
+  h = mix(mix(h, g.alpha), std::uint64_t(g.tinted) | std::uint64_t(g.inverse) << 1 | std::uint64_t(g.pixelated) << 2 |
+                             std::uint64_t(g.wrap_u) << 3 | std::uint64_t(g.wrap_v) << 5);
   for (const std::uint8_t b : g.image.bytes) h = mix(h, std::uint64_t(b));
   for (const auto& stop : g.stops) h = mix(h, stop.place), all(stop.color);
   return h;

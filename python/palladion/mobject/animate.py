@@ -63,7 +63,8 @@ from palladion.core.nodes import ReadTarget
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import PropertyId
 from palladion.paint import node as _gradients
-from palladion.paint.gradients import Gradient
+from palladion.paint.gradients import Paint
+from palladion.paint.images import ImagePaint
 from palladion.theme import constants as C
 from palladion.theme.colors import _computed, srgb_to_linear
 from palladion.theme.colors import color as _color
@@ -1672,7 +1673,7 @@ class _View:
             target = [float(c) for c in _color(color)]
             node = self._real.node
             if any(_gradients.paint_of(node, part) is not None for part in _gradients.PARTS):
-                raise NotImplementedError(f"`.animate.fade_to` on {self._real!r}, which is painted with a gradient: say "
+                raise NotImplementedError(f"`.animate.fade_to` on {self._real!r}, which is painted with a gradient or a picture: say "
                                           "what it becomes, `.animate.set_fill(P.LinearGradient(...))` or a colour")
 
             def now(name, i):
@@ -1741,7 +1742,8 @@ class _View:
             # this one draws, if the timeline plays this one first (`_own_paint_read_before`)
             real.__dict__["_own_cleared"] = frozenset((*real.__dict__.get("_own_cleared", ()), name))
         value = _paint_color(value, real, self.sheen_direction) if name.endswith("color") else _one_value(value, name)
-        if isinstance(value, Gradient) and self._paints():
+        if name.endswith("color") and self._paints() and (
+                isinstance(value, Paint) or isinstance(_gradients.given(real.node, _gradients.part_of(name)), ImagePaint)):
             _gradients.expect(real.node, _gradients.part_of(name), value, self._vs.builder._made_seq)
         if self._paints() or (self._material() and name in MATERIAL_PAINT):
             self._paint[name] = value * STROKE_WIDTH_UNIT if name == "stroke_width" else value
@@ -1826,7 +1828,12 @@ class _View:
             out += _toward_changes(builder, index, count, cast, [(prop, target)])
         for name, paint in self._paint.items():  # and the colours of its gradient, where it has one
             if name.endswith("color") and not self._material():
-                for stop, prop, target in _gradients.targets(node, _gradients.part_of(name), paint):
+                part = _gradients.part_of(name)
+                turning = _gradients.turning(node, part, paint, r_of)
+                for stop, prop, target in _gradients.targets(node, part, paint):
+                    if prop == "translation" and turning is not None:
+                        out.append(Change(stop, prop, turning, destination=target))
+                        continue
                     out += _toward_changes(builder, index, count, stop, [(prop, tuple(map(fold, target)))])
         return out
 
@@ -1836,7 +1843,7 @@ class _View:
         material = self._material()
         out = []
         for name, v in self._paint.items():
-            if isinstance(v, Gradient):
+            if isinstance(v, Paint):
                 v = _gradients.middle(v)
             target = tuple(fold(c) for c in v) if name.endswith("color") else (fold(v),)
             if material:

@@ -2790,7 +2790,8 @@ def SoftPictureEnd(builder):
 
 
 # An image as a paint: it fills (0, 0) to (1, 1) of its own space upright, its first row along y = 1. PaintUse.place and
-# unit act as on a gradient. Past its edge its outermost pixels go on.
+# unit act as on a gradient. Before them its own Translation, turn about z (Angle) and Scale act, x and y alone, so that
+# it slides, turns and grows as anything else does; the other transform properties are not read.
 class ImagePaint(object):
     __slots__ = ['_tab']
 
@@ -2837,8 +2838,23 @@ class ImagePaint(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
+    # What lies past its edges across and along: its outermost pixels (Pad), itself again, or itself mirrored.
+    # ImagePaint
+    def WrapU(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # ImagePaint
+    def WrapV(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
 def ImagePaintStart(builder):
-    builder.StartObject(3)
+    builder.StartObject(5)
 
 def ImagePaintAddData(builder, data):
     builder.PrependStructSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(data), 0)
@@ -2848,6 +2864,12 @@ def ImagePaintAddPixelated(builder, pixelated):
 
 def ImagePaintAddTinted(builder, tinted):
     builder.PrependBoolSlot(2, tinted, 0)
+
+def ImagePaintAddWrapU(builder, wrapU):
+    builder.PrependUint8Slot(3, wrapU, 0)
+
+def ImagePaintAddWrapV(builder, wrapV):
+    builder.PrependUint8Slot(4, wrapV, 0)
 
 def ImagePaintEnd(builder):
     return builder.EndObject()

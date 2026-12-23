@@ -292,9 +292,10 @@ class Integrity {
       fail(at + ".place", "holds a number that is not finite");
     if (!u.soft) {
       if (u.image.is_zero()) fail(at, "neither a blurred picture nor an image");
+      if (u.wrap_u > schema::Spread::MAX || u.wrap_v > schema::Spread::MAX) fail(at, "goes on past its edges in no way there is");
       return;
     }
-    if (!u.image.is_zero() || u.pixelated) fail(at, "a blurred picture with what an image alone has");
+    if (!u.image.is_zero() || u.pixelated || u.wrap_u != schema::Spread::Pad || u.wrap_v != schema::Spread::Pad) fail(at, "a blurred picture with what an image alone has");
     const SoftPicture& p = *u.soft;
     if (p.alpha != u.tinted) fail(at + ".tinted", "is not what the blurred picture was made for");
     for (const double s : p.sigma)
