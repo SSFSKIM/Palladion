@@ -22,9 +22,15 @@ uint fsId(IdOut i, bool front : SV_IsFrontFace) : SV_Target0 {
     return i.id;
 }
 // Of a draw that an image cuts holes into.
+struct IdCut {
+    uint id : SV_Target0;
+    uint cover : SV_Coverage;
+};
 [shader("fragment")]
-uint fsIdCut(IdOut i, bool front : SV_IsFrontFace, out uint cover : SV_Coverage) : SV_Target0 {
-    cover = culled(gScene.draw, front) ? 0u : coverAt(i.id - gScene.firstId, i.pos);
-    if (cover == 0u) discard;
-    return i.id;
+IdCut fsIdCut(IdOut i, bool front : SV_IsFrontFace) {
+    IdCut o;
+    o.id = i.id;
+    o.cover = culled(gScene.draw, front) ? 0u : coverAt(i.id - gScene.firstId, i.pos);
+    if (o.cover == 0u) discard;
+    return o;
 }

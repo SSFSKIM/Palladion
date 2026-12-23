@@ -103,17 +103,27 @@ uint coverAt(uint triangle, float4 pos) {
         emit(name, (here / f"{name}.slang").read_text())
     opaque = replace(read("opaque"), "    d.base.rgb = surfaceColour(d, i.value);\n", "    d.base.rgb = surfaceColour(d, i.value);\n    wearAt(d, i);\n")
     opaque = opaque.replace("i.draw", "gScene.draw") + """
+struct CutOut {
+    float4 color : SV_Target0;
+    uint draw : SV_Target1;
+    uint cover : SV_Coverage;
+};
 [shader("fragment")]
-OpaqueOut fsCut(VSOut i, bool front : SV_IsFrontFace, out uint cover : SV_Coverage) {
-    cover = coverAt(i.triangle, i.pos);
-    if (cover == 0u) discard;
-    return opaque<kLightsDynamic>(i, front);
+CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
+    CutOut o;
+    o.cover = coverAt(i.triangle, i.pos);
+    if (o.cover == 0u) discard;
+    const OpaqueOut c = opaque<kLightsDynamic>(i, front);
+    o.color = c.color;
+    o.draw = c.draw;
+    return o;
 }
 """
     emit("view_opaque", replace(opaque, "    OpaqueOut o;", "    if (culled(gScene.draw, front)) discard;\n    OpaqueOut o;"))
     # The views of engine.shutter: one target, the draw's number in its alpha.
     coded = replace(opaque, "    OpaqueOut o;", "    if (culled(gScene.draw, front)) discard;\n    OpaqueOut o;")
     coded = replace(coded, "    uint draw : SV_Target1;     // r32uint\n", "")
+    coded = replace(replace(coded, "    uint draw : SV_Target1;\n", ""), "    o.draw = c.draw;\n", "")
     coded = replace(coded, "    o.draw = gScene.draw + 1u;\n", "    o.color.a = drawCode(gScene.draw, (d.meta.x & kFlagDisplay) != 0);\n")
     emit("view_coded", coded + '\n#include "draw_code.slang"\n')
     # The surfaces under each pixel's nearest one.
