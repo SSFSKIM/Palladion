@@ -183,6 +183,48 @@ TEST(SceneStill, ACurveIsSampledByTheScaleItStandsAt) {
   holds(times, shown);
 }
 
+/// D19 leaves a node under a view group without a step of its own where only the group moves.
+TEST(SceneStill, AViewGroupMovesWhatStandsUnderIt) {
+  Package s;
+  Spans span{s, {}};
+  const auto view = s.group();
+  s.pkg->composition->view_group = view;
+  s.tween(view, P::Translation, span(10, 5), constant({0, 0, 0}), constant({1, 0, 0}));
+  s.tween(view, P::StrokeScale, span(20, 5), constant({1}), constant({2}));
+  const auto inner = s.group(view);
+  const auto label = s.path(inner, unit_square()), other = s.path(inner, unit_square());
+  styled(s, label), styled(s, other);
+  s.tween(other, P::Angle, span(30, 5), constant({0}), constant({1}));
+  const Opened o = opened(s, span);
+  ASSERT_TRUE(o.scene);
+  const std::vector<Stretch> wide = each(20, 25), moved = each(10, 15), turned = each(30, 35);
+  EXPECT_EQ(stretches(o.find({label}, view)), (std::vector<Stretch>{{0, 20}} + wide + std::vector<Stretch>{{25, kFrames}}));
+  EXPECT_EQ(stretches(o.find({label}, eval::kWorldFrame)), (std::vector<Stretch>{{0, 10}} + moved + std::vector<Stretch>{{15, 20}} + wide + std::vector<Stretch>{{25, kFrames}}));
+  EXPECT_EQ(stretches(o.find({label, other}, eval::kWorldFrame)),
+            (std::vector<Stretch>{{0, 10}} + moved + std::vector<Stretch>{{15, 20}} + wide + std::vector<Stretch>{{25, 30}} + turned + std::vector<Stretch>{{35, kFrames}}));
+}
+
+/// A mask that is shown and draws nothing hides its group: its coming counts, and not its shape's alone.
+TEST(SceneStill, AMaskThatIsShownHidesItsGroup) {
+  Package s;
+  Spans span{s, {}};
+  const auto picture = s.group();
+  const auto shape = s.path(picture, unit_square());
+  styled(s, shape);
+  const auto mask = s.group(picture);
+  s.pkg->composition->nodes[mask]->part = S::Part::Mask;
+  const auto hole = s.path(mask, unit_square());
+  styled(s, hole);
+  const auto from = [&](std::uint32_t n, std::int64_t at) {
+    s.base(n, P::Visible, constant({0}));
+    s.tween(n, P::Visible, span(at, 0), constant({1}), constant({1}));
+  };
+  from(mask, 10), from(hole, 15);
+  const Opened o = opened(s, span);
+  ASSERT_TRUE(o.scene);
+  EXPECT_EQ(stretches(o.find({shape, hole}, picture)), (std::vector<Stretch>{{0, 10}, {10, 15}, {15, kFrames}}));
+}
+
 TEST(SceneStill, WhatIsHiddenDoesNotMove) {
   // One that reads the clock over frames [0, 10) only, and one that is there from frame 20 on and moves before.
   Card c;

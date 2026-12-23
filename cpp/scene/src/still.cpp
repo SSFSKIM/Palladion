@@ -29,19 +29,21 @@ StillFinder::StillFinder(const EvalImpl& e, const Varies& varies) : e_(e), v_(va
   of_node_.resize(v_.ever_.size());
   std::vector<std::uint32_t> next(at_node_.begin(), at_node_.end() - 1);
   for (std::uint32_t slot = 0; slot < v_.ever_.size(); ++slot) of_node_[next[e.order[v_.ever_[slot]].node]++] = slot;
-  seen_.assign(2 * v_.ever_.size(), 0);
+  seen_.assign(v_.ever_.size(), 0);
 }
 
-void StillFinder::take(std::uint32_t slot, bool scene) {
-  const Item item = 2 * slot + (scene ? 1 : 0);
-  if (seen_[item] == search_) return;
-  seen_[item] = search_;
-  stack_.push_back(item);
+void StillFinder::take(std::uint32_t slot) {
+  if (seen_[slot] == search_) return;
+  seen_[slot] = search_;
+  stack_.push_back(slot);
 }
 
-void StillFinder::take_step(std::int32_t step, bool scene) {
-  const auto it = std::lower_bound(v_.ever_.begin(), v_.ever_.end(), std::uint32_t(step));
-  if (step >= 0 && it != v_.ever_.end() && *it == std::uint32_t(step)) take(std::uint32_t(it - v_.ever_.begin()), scene);
+void StillFinder::take_step(std::uint32_t step) {
+  const EvalStep& s = e_.order[step];
+  if (s.kind == Kind::Transform) return take_place(s.node, true);
+  if (s.kind == Kind::Paint) return take_paint(s.node);
+  if (const auto it = std::lower_bound(v_.ever_.begin(), v_.ever_.end(), step); it != v_.ever_.end() && *it == step)
+    take(std::uint32_t(it - v_.ever_.begin()));
 }
 
 template <class Of>
@@ -54,30 +56,35 @@ void StillFinder::take_properties(std::uint32_t node, std::span<const P> ids) {
   take_of(node, [&](const EvalStep& s) { return s.kind == Kind::Property && among(s.property, ids); });
 }
 
-void StillFinder::follow(std::uint32_t slot, bool scene) {
+void StillFinder::take_place(std::uint32_t node, bool scene) {
+  for (std::int32_t m = std::int32_t(node); m >= 0 && (scene || std::uint32_t(m) != space_); m = e_.nodes[std::size_t(m)].parent)
+    take_of(std::uint32_t(m), [](const EvalStep& s) {
+      return s.kind == Kind::Transform || (s.kind == Kind::Property && among(s.property, kTransformProps));
+    });
+}
+
+void StillFinder::take_paint(std::uint32_t node) {
+  for (std::int32_t m = std::int32_t(node); m >= 0; m = e_.nodes[std::size_t(m)].parent)
+    take_of(std::uint32_t(m), [](const EvalStep& s) {
+      return s.kind == Kind::Paint || (s.kind == Kind::Property && among(s.property, kPaintProps));
+    });
+}
+
+void StillFinder::follow(std::uint32_t slot) {
   const EvalStep& step = e_.order[v_.ever_[slot]];
   const std::uint32_t n = step.node;
   const eval::NodePrep& p = e_.nodes[n];
-  const auto kind = [](Kind k) { return [k](const EvalStep& s) { return s.kind == k; }; };
   // A read's value is what it is wherever its reader stands: what it is taken from is followed into the scene.
   for (std::uint32_t r : step.reads)
-    for (std::uint32_t s : v_.reads_[r].steps) take_step(std::int32_t(s));
-  if (const auto* f = v_.follows(slot))
-    for (std::uint32_t s : f->slots) take(s);
+    for (std::uint32_t s : v_.reads_[r].steps) take_step(s);
+  if (const eval::PictureWaits* w = e_.waits_for_picture(v_.ever_[slot]))
+    for (std::uint32_t s : w->steps) take_step(s);
   switch (step.kind) {
     case Kind::Property:
       if (p.morph && eval::is_morph_style(step.property)) take_properties(n, std::span<const P>({P::MorphProgress}));
       break;
-    case Kind::Transform:
-      take_properties(n, kTransformProps);
-      if (p.parent < 0 || (!scene && std::uint32_t(p.parent) == space_)) break;
-      for (std::uint32_t k = at_node_[std::size_t(p.parent)]; k < at_node_[std::size_t(p.parent) + 1]; ++k)
-        if (e_.order[v_.ever_[of_node_[k]]].kind == Kind::Transform) take(of_node_[k], scene);
-      break;
-    case Kind::Paint:
-      take_properties(n, kPaintProps);
-      if (p.parent >= 0) take_of(std::uint32_t(p.parent), kind(Kind::Paint));
-      break;
+    case Kind::Transform: break;  // what else places it: take_place, whoever takes it
+    case Kind::Paint: break;      // likewise
     case Kind::Geometry:
       take_properties(n, kGeometryProps);
       if (p.curve)
@@ -87,7 +94,7 @@ void StillFinder::follow(std::uint32_t slot, bool scene) {
     case Kind::Gradient:
       for (const auto& use : {p.fill_paint, p.stroke_paint}) {
         if (!use) continue;
-        if (use->box) take_of(n, kind(Kind::Geometry));
+        if (use->box) take_of(n, [](const EvalStep& s) { return s.kind == Kind::Geometry; });
         take_properties(use->node, eval::kGradientProps);
         for (std::uint32_t stop : use->stops) take_properties(stop, eval::kStopProps);
       }
@@ -102,23 +109,22 @@ void StillFinder::changes_of(std::span<const std::uint32_t> nodes, const Varies:
   always_ = v_.every_step_ && !v_.ever_.empty();
   for (std::uint32_t n : nodes) {
     const eval::NodePrep& p = e_.nodes[n];
-    // A curve cut to the view and a lattice are made for where they stand in the scene.
-    const bool scene = p.clipped_curve || p.lattice;
-    for (std::uint32_t k = at_node_[n]; k < at_node_[n + 1]; ++k) {
-      const EvalStep& s = e_.order[v_.ever_[of_node_[k]]];
-      const bool placed = s.kind == Kind::Transform || (s.kind == Kind::Property && among(s.property, kTransformProps));
-      if (scene || !placed) take(of_node_[k]);
-      else if (s.kind == Kind::Transform && n != space_) take(of_node_[k], false);
-    }
-    for (std::int32_t m = std::int32_t(n); m >= 0 && std::uint32_t(m) != space_; m = e_.nodes[std::size_t(m)].parent)
+    // Everything of its own but its place, and that by itself.
+    take_of(n, [](const EvalStep& s) {
+      return s.kind != Kind::Transform && !(s.kind == Kind::Property && among(s.property, kTransformProps));
+    });
+    take_place(n, p.clipped_curve || p.lattice);  // one cut to the view and a lattice are made for where they stand in the scene
+    take_paint(n);
+    for (std::int32_t m = std::int32_t(n); m >= 0 && std::uint32_t(m) != space_; m = e_.nodes[std::size_t(m)].parent) {
       take_properties(std::uint32_t(m), kOrderProps);
+      if (const std::int32_t mask = e_.nodes[std::size_t(m)].mask; mask >= 0) take_paint(std::uint32_t(mask));
+    }
   }
   while (!stack_.empty() && !always_) {
-    const Item item = stack_.back();
+    const std::uint32_t slot = stack_.back();
     stack_.pop_back();
-    placed_.clear();
-    always_ = v_.own_changes(item / 2, found_, placed_);
-    if (!always_) follow(item / 2, item & 1);
+    always_ = v_.own_changes(slot, found_, placed_);
+    if (!always_) follow(slot);
   }
   stack_.clear();
   if (always_) found_.assign(1, {kMin, kMax});

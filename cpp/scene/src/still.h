@@ -44,33 +44,40 @@ class StillFinder {
  public:
   StillFinder(const EvalImpl& e, const Varies& varies);
 
-  /// `nodes`: whose draws the content is, each its own and not its subtree's. `space`: the node the content is drawn in the
+  /// `nodes`: whose draws the content is, each its own and not its subtree's, those of its groups' clips and masks among
+  /// them. `space`: the node the content is drawn in the
   /// space of, above them all or one of them (eval::kWorldFrame: the scene's). Where `space` stands and what is above it
   /// counts as no change, but where something of the content is computed from it (a read of a place in the scene, a curve
   /// sampled by its scale there). What does count, of a node and of every one from it up to below `space`: its place, its
-  /// place in the paint order, its group's fading; of the draws, their shape, paint, width and visibility, and the
+  /// place in the paint order, its group's fading, whether its group's mask is shown; of the draws, their shape, paint, width and visibility, and the
   /// opacity, stroke scale and visibility they inherit, `space`'s and what is above it included. A node changes nothing
   /// while it is hidden.
+  ///
+  /// It is the content as it lies in the space's coordinates (Place::Direct and Place::InView). A draw that K5.d's switch
+  /// writes re-based (Place::Own) is cut to what the frame shows of it, so it is not one picture for several frames.
   StillTimes find(std::span<const std::uint32_t> nodes, std::uint32_t space);
 
  private:
-  // A slot of Varies::ever(), and for a Transform step whether it is asked for the place in the scene or below the space.
-  using Item = std::uint32_t;
-  void take(std::uint32_t slot, bool scene = true);
-  void take_step(std::int32_t step, bool scene = true);
+  void take(std::uint32_t slot);
+  void take_step(std::uint32_t step);  // of Impl::order
+  /// What places a node and what it inherits to be painted by, from it up: a step under the view group need have no slot
+  /// of its own though the group moves (D19), so the nodes over it are walked and not its parent's step. `scene`: up to
+  /// the root, else to below the space.
+  void take_place(std::uint32_t node, bool scene);
+  void take_paint(std::uint32_t node);
   template <class Of>
   void take_of(std::uint32_t node, Of&& of);  // the node's steps that `of` picks
   void take_properties(std::uint32_t node, std::span<const S::PropertyId> ids);
-  void follow(std::uint32_t slot, bool scene);
+  void follow(std::uint32_t slot);
   void changes_of(std::span<const std::uint32_t> nodes, const Varies::Frames* present);
 
   const EvalImpl& e_;
   const Varies& v_;
   std::uint32_t space_ = eval::kWorldFrame;
   std::vector<std::uint32_t> of_node_, at_node_;  // node n's slots are of_node_[at_node_[n], at_node_[n + 1])
-  std::vector<std::uint32_t> seen_;               // per item, the last search that took it
+  std::vector<std::uint32_t> seen_;               // per slot, the last search that took it
   std::uint32_t search_ = 0;
-  std::vector<Item> stack_;
+  std::vector<std::uint32_t> stack_;
   std::vector<TimeChange> found_, out_;
   std::vector<std::uint32_t> placed_;
   bool always_ = false;
