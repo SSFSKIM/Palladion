@@ -788,8 +788,8 @@ std::unique_ptr<Built> stepped(bool discrete, bool strip_bakes = false) {
   });
 }
 
-/// Many step clips of a discrete property on one track (1,000 of 1 to 5 frames, with gaps): every
-/// span's answer, indexed at open, equals the clips taken one by one (a clip's start or end inside
+/// Many step clips of a discrete property on one track (1,000 of 1 to 5 frames, with gaps, each sample another value than
+/// the one before): every span's answer, indexed at open, equals the clips taken one by one (a clip's start or end inside
 /// the span, or its sample index differing at the span's two ends), over spans inside a frame, of
 /// one frame, of a few, of many, and all time; and the frames equal production's. Prints what a
 /// query costs (untimed).
@@ -801,7 +801,7 @@ TEST(SceneCorpus, ManyStepClipsOnOneTrackAnswerAsEachClipAlone) {
   std::int64_t at = 1;
   for (int k = 0; k < 1000; ++k) {
     const std::int64_t length = 1 + (k * 7) % 5, gap = (k * 3) % 4;
-    s.step(node, P::Visible, span(at, length), {s.b.param(1).id});
+    s.step(node, P::Visible, span(at, length), {(1.0 - s.b.param(1)).id});
     at += length + gap;
   }
   span.finish(at + 2);
