@@ -21,6 +21,7 @@ from dataclasses import replace
 
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.lag import lag_units
+from palladion.mobject.values import is_expr
 from palladion.timeline.animation import Change, _handles_only
 
 from ._base import ScoreValue
@@ -99,12 +100,16 @@ class _Fade(Recorded):
                 out.append(Change(n, "opacity", lambda p, cur, base=base, i=i, count=count:
                                   (base * self.alpha(p, i, count),), tween=tween))
             else:
-                out.append(Change(n, "opacity", lambda p, cur, i=i, count=count:
-                                  (cur[0] * (1.0 - self.alpha(p, i, count)),)))
+                # An opacity that follows a value (a mark's, on a range that moves) goes on following it.
+                live = n.base("opacity") if is_expr(n.base("opacity")) else None
+                out.append(Change(n, "opacity", lambda p, cur, live=live, i=i, count=count:
+                                  ((cur[0] if live is None else live) * (1.0 - self.alpha(p, i, count)),)))
+        follows = {id(n) for n, _, _ in faded if is_expr(n.base("opacity"))}
         out.extend(super().changes())
         if not self.fade_in:  # off screen, as `interpolate(0)` leaves it
             whole = all(_is_zero(self.alpha(0.0, i, count)) for _, i, count in faded)
-            out = [replace(c, tween=None, finish=_as_it_was if whole else _at_start(c.value)) for c in out]
+            out = [replace(c, tween=None, finish=_as_it_was if whole and not (c.prop == "opacity" and id(c.node) in follows)
+                           else _at_start(c.value)) for c in out]
         return out
 
 
