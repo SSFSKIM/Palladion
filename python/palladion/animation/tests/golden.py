@@ -262,7 +262,11 @@ class Evaluated:
 
     def style(self, key: str, frame: int) -> np.ndarray:
         """Fill RGBA, stroke RGBA and the stroke's width in Manim's units, as drawn."""
-        n = self.node(key, frame)
+        return self.style_of(self.node(key, frame))
+
+    @staticmethod
+    def style_of(n: dict) -> np.ndarray:
+        """`style` of a node as a frame has it."""
         p = {k: _hex(v) for k, v in n["properties"].items()}
         opacity = float.fromhex(n["opacity"])
         return np.array([*p["fill_color"], p["fill_opacity"][0] * opacity, *p["stroke_color"],
