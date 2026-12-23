@@ -1,0 +1,92 @@
+// The surfaces of a view's pixels, as engine.surfaces leaves them (view3d/surfaces.h): what a pass that asks for light at
+// a surface, and the shading after it, read instead of triangles. A pixel's four samples lie on up to four surfaces:
+// samples of one draw whose normals and planes agree are on one. No sample is on two, and one that sees nothing opaque is
+// on none.
+//
+// The first surface of a pixel is a texel of `k` and of `s`. The others lie in `rest`, one after another from where `more`
+// says, which is written, and may be read, only where `k` counts more than one. So a pass that looks for a surface among
+// neighbours pays one load a neighbour, and more only where there is more to see. A pass that keeps something for each
+// surface does the same: a texel for the first, and a list under Surface::index for the others.
+#pragma once
+struct Surfaces {
+    DescriptorHandle<Texture2D<uint2>> k;
+    DescriptorHandle<Texture2D<uint2>> s;
+    DescriptorHandle<Texture2D<uint>> more;
+    uint4* rest;  // k and s together
+};
+struct Surface {
+    float depth;    // along the view's axis, of the surface's point
+    float3 flat;    // the triangle's own normal and
+    float3 normal;  // the shading normal, both towards the camera, of unit length
+    float2 place;   // of the point, in the pixel
+    uint samples;   // which of the four are on it
+    uint triangle;  // its number (shade.slang), at the point or at the first sample: with that, the draw
+    uint index;     // in `rest`; kFirstSurface for a pixel's first
+};
+static const uint kFirstSurface = 0xffffffffu;
+// Where the raster's four samples lie: the standard places.
+static const float2 kSurfaceSamples[4] = { float2(.375, .125), float2(.875, .375), float2(.125, .625), float2(.625, .875) };
+
+// Of a view, for a surface's point: view3d::surface_camera fills it.
+struct SurfaceCamera {
+    float3 origin;       // where a line of sight is at depth 0: the camera, or an orthographic one's upper left corner
+    float perspective;   // 1, or 0
+    float3 ahead;        // a line's way for each unit of depth, at the upper left corner of the picture
+    uint width;
+    float3 across;       // and what a pixel to the right adds: to that way, or for an orthographic camera to the origin
+    uint height;
+    float3 down;         // a pixel down
+    float pixel;         // a pixel's side in the world, at depth 1 or anywhere
+};
+
+uint octahedral(float3 n, uint bits) {
+    n /= abs(n.x) + abs(n.y) + abs(n.z);
+    const float2 e = n.z >= 0.0 ? n.xy : (1.0 - abs(n.yx)) * select(n.xy >= 0.0, 1.0, -1.0);
+    const uint2 u = uint2(saturate(e * 0.5 + 0.5) * float((1u << bits) - 1u) + 0.5);
+    return u.x | u.y << bits;
+}
+float3 fromOctahedral(uint p, uint bits) {
+    const uint m = (1u << bits) - 1u;
+    const float2 e = float2(p & m, p >> bits & m) / float(m) * 2.0 - 1.0;
+    float3 n = float3(e, 1.0 - abs(e.x) - abs(e.y));
+    if (n.z < 0.0) n.xy = (1.0 - abs(n.yx)) * select(n.xy >= 0.0, 1.0, -1.0);
+    return normalize(n);
+}
+
+// x of k: the depth; y: the flat normal in 28 bits, and the pixel's number of surfaces, 0 to 4, in the upper 4.
+// x of s: the shading normal in 22 bits, the samples in 4, and in 3 whose place the point is: 0 the mean of the samples',
+// else 1 + a sample's. y: the triangle.
+uint2 packK(float depth, float3 flat, uint count) { return uint2(asuint(depth), octahedral(flat, 14) | count << 28); }
+uint2 packS(float3 normal, uint samples, uint at, uint triangle) { return uint2(octahedral(normal, 11) | samples << 22 | at << 26, triangle); }
+Surface unpackSurface(uint2 k, uint2 s, uint index) {
+    Surface o;
+    o.depth = asfloat(k.x);
+    o.flat = fromOctahedral(k.y, 14);
+    o.normal = fromOctahedral(s.x, 11);
+    o.samples = s.x >> 22 & 15u;
+    const uint at = s.x >> 26 & 7u;
+    float2 sum = 0.0;
+    [ForceUnroll] for (uint i = 0; i < 4; ++i)
+        if (at != 0u ? i == at - 1u : (o.samples >> i & 1u) != 0u) sum += kSurfaceSamples[i];
+    o.place = sum / float(at != 0u ? 1u : max(countbits(o.samples), 1u));
+    o.triangle = s.y;
+    o.index = index;
+    return o;
+}
+
+uint surfaceCount(Surfaces v, int2 p) { return v.k.Load(int3(p, 0)).y >> 28; }
+// Surface `k` of a pixel that has more than `k`.
+Surface surfaceAt(Surfaces v, int2 p, uint k) {
+    if (k == 0u) return unpackSurface(v.k.Load(int3(p, 0)), v.s.Load(int3(p, 0)), kFirstSurface);
+    const uint index = v.more.Load(int3(p, 0)) + k - 1u;
+    const uint4 r = v.rest[index];
+    return unpackSurface(r.xy, r.zw, index);
+}
+// The surface's point, in the scene's space; and any other point of its plane, for a line of sight a little aside.
+float3 surfacePoint(SurfaceCamera* c, int2 p, Surface s) {
+    const float2 at = float2(p) + s.place;
+    const float3 aside = c->across * at.x + c->down * at.y;
+    return c->origin + c->ahead * s.depth + aside * (c->perspective != 0.0 ? s.depth : 1.0);
+}
+// A pixel's side at the surface's distance.
+float surfacePixel(SurfaceCamera* c, Surface s) { return c->perspective != 0.0 ? c->pixel * s.depth : c->pixel; }

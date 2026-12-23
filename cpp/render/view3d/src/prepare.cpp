@@ -599,4 +599,24 @@ PreparedView prepare_view(const scene::FrameDescription& desc, const schema::Pre
   return prepare(desc, settings, resources, shapes);
 }
 
+// Depth is the camera's own: along its axis, of its units where the view scales.
+SurfaceCamera surface_camera(const scene::CameraStep& c, uint32_t width, uint32_t height) {
+  const M4 inv = inverse(of(c.view_from_world));
+  const double aspect = double(width) / height;
+  const bool perspective = c.projection == schema::Projection::Perspective;
+  const double half = perspective ? std::tan(double(c.vertical_fov) / 2.0) : double(c.ortho_height) / 2.0;  // of the picture's height
+  SurfaceCamera out{};
+  out.perspective = perspective ? 1.f : 0.f;
+  out.width = width, out.height = height;
+  out.pixel = float(2 * half / height);
+  for (int a = 0; a < 3; ++a) {
+    const double corner = half * (inv.at(a, 1) - aspect * inv.at(a, 0));
+    out.origin[a] = float(inv.at(a, 3) + (perspective ? 0 : corner));
+    out.ahead[a] = float((perspective ? corner : 0) - inv.at(a, 2));
+    out.across[a] = float(2 * half * aspect / width * inv.at(a, 0));
+    out.down[a] = float(-2 * half / height * inv.at(a, 1));
+  }
+  return out;
+}
+
 }  // namespace palladion::render::view3d
