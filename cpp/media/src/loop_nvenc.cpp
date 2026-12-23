@@ -246,7 +246,7 @@ constexpr uint32_t kStripBlock = 32;
 std::vector<uint32_t> stripRows(const LoopEncoderOptions& o) {
     std::vector<uint32_t> rows;
     const uint32_t n = stripCut(o.format.height).count;
-    if (!o.strips || !n) return rows;
+    if (!o.strips || !n || !trial("PLD_STRIPS", 1) || trial("PLD_LOSSLESS", 0)) return rows;
     const uint32_t blocks = (o.format.height + kStripBlock - 1) / kStripBlock;
     for (uint32_t i = 0; i < n; ++i) rows.push_back((blocks / n + (i < blocks % n)) * kStripBlock);
     rows.back() -= blocks * kStripBlock - o.format.height;
