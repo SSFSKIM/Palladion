@@ -166,9 +166,8 @@ inline Seen check_streams(const CpuStep& step) {
     const uint32_t t = take(edged[kind], i, 2);
     const uint32_t levels = step.counts()[t].levels;
     const auto r = v.tile(t);
-    const bool rare = std::ranges::any_of(r.subspan(r[1] & kHasComplex ? 10 : 2, r[0]), [&](uint32_t e) {
-      return e < kBorder ? PAINT_RARE(draws[e & kIndexMask].what) : ((e >> kBorderShift) & 3) == 2 && draws.groups->ends[e & kEndMask].blend > BLEND_MULTIPLY;
-    });
+    const bool rare = std::ranges::any_of(r.subspan(r[1] & kHasComplex ? 10 : 2, r[0]),
+                                          [&](uint32_t e) { return e < kBorder && (draws[e & kIndexMask].what & PAINT_RARE); });
     hold(kind == (rare || levels > 2 ? 2 : levels - 1), "a tile in the list of other levels");
     const auto w = plain_work(v.tile(t));
     const auto entries = v.tile(t).subspan(2, w.any_edged ? 0 : v.tile(t)[0]);

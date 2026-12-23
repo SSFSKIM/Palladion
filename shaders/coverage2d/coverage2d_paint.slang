@@ -233,17 +233,18 @@ struct Weights {
         cross = spread.z;
     }
 };
-// The mean of the cells that `cellsOfRow(m, c0, c1, c2)` gives.
-#define SPLINE(T, W, ROW)                                                                                   \
-    T along[3], slope[3];                                                                                   \
-    [ForceUnroll] for (uint m = 0u; m < 3u; ++m) {                                                          \
-        T c0, c1, c2;                                                                                       \
-        ROW                                                                                                 \
-        along[m] = (W.p.x * c0 + W.p.y * c1) + W.p.z * c2;                                                  \
-        slope[m] = (W.a * c2 - W.e * c0) + (W.e - W.a) * c1;                                                \
-    }                                                                                                       \
-    T mean = (W.q.x * along[0] + W.q.y * along[1]) + W.q.z * along[2];                                      \
-    if (W.cross != 0.0f) mean = mean + W.cross * ((W.b * slope[2] - W.f * slope[0]) + (W.f - W.b) * slope[1]); \
+// The mean of the cells that ROW gives, a row at a time so that few are held.
+#define SPLINE(T, W, ROW)                                                                       \
+    T mean = T(0.0f);                                                                           \
+    [ForceUnroll] for (uint m = 0u; m < 3u; ++m) {                                              \
+        T c0, c1, c2;                                                                           \
+        ROW                                                                                     \
+        mean = mean + W.q[m] * ((W.p.x * c0 + W.p.y * c1) + W.p.z * c2);                        \
+        if (W.cross != 0.0f) {                                                                  \
+            const float across = m == 0u ? -W.f : m == 1u ? W.f - W.b : W.b;                    \
+            mean = mean + (W.cross * across) * ((W.a * c2 - W.e * c0) + (W.e - W.a) * c1);      \
+        }                                                                                       \
+    }                                                                                           \
     return mean;
 
 float alphaMean(uint* table, uint4 cells, uint2 at, Weights w) {
@@ -315,26 +316,28 @@ struct Kept {
     }
 };
 
-// A blurred picture as the draw's paint, whose tint and opacity are in the place.
-uint4 pictureAt(uint* table, uint first, uint2 pixel) {
+// A blurred picture as the draw's paint, whose tint and opacity are in the place. Without RARE (PAINT_RARE) not in linear light.
+uint4 pictureAt<let RARE : bool>(uint* table, uint first, uint2 pixel) {
     uint4* place = (uint4*)(table + first);
     const uint4 head = place[0];
     const uint flags = head.x, reads = head.y;
     const float share = asfloat(head.z);
     const bool colour = (flags & PICTURE_COLOUR) != 0u;
     float4 c = float4(0.0f);
-    const Kept kept = Kept(place, flags);
-    if (share != 0.0f && kept.cells.x != 0u) {
-        const uint4 rest = place[PICTURE_STEP / 4];
-        int64_t2 at = kept.at(pixel);
-        [loop] for (uint k = 0u; k < reads; ++k) {
-            const uint2 cell = kept.cell(at);
-            const Weights w = kept.weights(at);
-            if (colour) c += colourMean(table, kept.cells, cell, w);
-            else c.w += alphaMean(table, kept.cells, cell, w);
-            at += int64_t2(int64_t(int(rest.x)), int64_t(int(rest.y)));
+    if (share != 0.0f) {
+        const Kept kept = Kept(place, flags);
+        if (kept.cells.x != 0u) {
+            int64_t2 at = kept.at(pixel);
+            [loop] for (uint k = 0u; k < reads; ++k) {
+                const uint2 cell = kept.cell(at);
+                const Weights w = kept.weights(at);
+                if (colour) c += colourMean(table, kept.cells, cell, w);
+                else c.w += alphaMean(table, kept.cells, cell, w);
+                const uint2 step = place[PICTURE_STEP / 4].xy;
+                at += int64_t2(int64_t(int(step.x)), int64_t(int(step.y)));
+            }
+            if (reads != 1u) c *= asfloat(table[first + PICTURE_PER]);
         }
-        if (reads != 1u) c *= asfloat(table[first + PICTURE_PER]);
     }
     if (share != 1.0f) {
         const uint4 narrow = place[PICTURE_NARROW / 4];
@@ -351,7 +354,7 @@ uint4 pictureAt(uint* table, uint first, uint2 pixel) {
         c = float4((flags & PICTURE_INVERSE) != 0u ? 1.0f - alpha : alpha);
     } else {
         c = clamp(c * kWhole, float4(0.0f), float4(1.0f));
-        if ((flags & PICTURE_LINEAR) != 0u) {
+        if (RARE && (flags & PICTURE_LINEAR) != 0u) {
             const uint4 e = toEncoded(table + head.w, fixed4Of(c));
             return mulFixed4(e, fixedOf(tint.w));  // it is not tinted
         }
@@ -403,61 +406,32 @@ uint4 blend(uint mode, uint4 d, uint4 s) {
     return r;
 }
 
-// `v` and `what`: the draw's own words of its row; `keep` holds for a solid, normal draw.
-Drawn drawn(uint* table, uint4 v, float keep, uint what, uint2 pixel) {
-    Drawn r;
-    r.color = v;
-    r.keep = keep;
-    r.mode = PAINT_BLEND(what);
-    if ((what & 15u) != PAINT_SOLID) {
-        if ((what & 15u) == PAINT_PICTURE) r.color = pictureAt(table, v.x, pixel);
-        else if ((what & 15u) == PAINT_IMAGE) r.color = imageAt(table, v.x, pixel);
-        else r.color = gradientAt(table, v, what, pixel);
-    }
-    if ((what & 255u) != 0u) r.keep = r.mode == BLEND_PLUS ? 1.0f : float(kOne - r.color.w) * asfloat(0x33800000u);
-    return r;
-}
-
-// The same where no paint and no blend is rare (PAINT_RARE).
-uint4 commonColour(uint* table, uint4 v, uint what, uint2 pixel) {
-    const uint kind = what & 15u;
-    if (kind == PAINT_SOLID) return v;
-    if (kind == PAINT_PICTURE) {  // one read of one alpha
-        uint4* place = (uint4*)(table + v.x);
-        const uint flags = place[0].x;
-        const Kept kept = Kept(place, flags);
-        const int64_t2 at = kept.at(pixel);
-        const float alpha = clamp(alphaMean(table, kept.cells, kept.cell(at), kept.weights(at)) * kWhole, 0.0f, 1.0f);
-        return fixed4Of(((flags & PICTURE_INVERSE) != 0u ? 1.0f - alpha : alpha) * asfloat(place[PICTURE_TINT / 4]));
-    }
-    const Place place = Place(table, v, what);
+// The colour of a gradient that is not rare.
+uint4 centreOf(uint* table, uint4 row, uint what, uint2 pixel) {
+    const Place place = Place(table, row, what);
     float t;
     float3 at;
     float4 c;
     place.coordinate(pixel, t, at);
-    List.of(table, v, place.flags, what).plain(t, c);
-    return shown(c, what, asfloat(v.w));
+    List.of(table, row, place.flags, what).plain(t, c);
+    return shown(c, what, asfloat(row.w));
 }
-uint4 commonBlend(uint mode, uint4 d, uint4 s) {
-    if (mode == BLEND_NORMAL) return s.w == kOne ? s : min(over(d, s), kOne);
-    if (mode == BLEND_PLUS) return uint4(min(d.xyz + s.xyz, kOne), d.w);
-    const uint3 both = uint3(mulFixed(s.x, d.x), mulFixed(s.y, d.y), mulFixed(s.z, d.z));
-    const uint alpha = s.w + mulFixed(kOne - s.w, d.w);
-    const uint4 below = mulFixed4(d, s.w), above = mulFixed4(s, d.w);
-    const uint3 t = mode == BLEND_SCREEN ? above.xyz + below.xyz - min(both, below.xyz) : both;
-    const uint4 rest = mulFixed4(s, kOne - d.w) + mulFixed4(d, kOne - s.w);
-    return uint4(min(t + rest.xyz, kOne), alpha);
-}
+
+// `v` and `what`: the draw's own words of its row; `keep` holds for a solid, normal draw. Without RARE for draws that are
+// not PAINT_RARE.
 Drawn drawnBy<let RARE : bool>(uint* table, uint4 v, float keep, uint what, uint2 pixel) {
-    if (RARE) return drawn(table, v, keep, what, pixel);
     Drawn r;
-    r.color = commonColour(table, v, what, pixel);
+    r.color = v;
     r.keep = keep;
     r.mode = PAINT_BLEND(what);
+    const uint kind = what & 15u;
+    if (kind == PAINT_PICTURE) r.color = pictureAt<RARE>(table, v.x, pixel);
+    else if (RARE && kind == PAINT_IMAGE) r.color = imageAt(table, v.x, pixel);
+    else if (kind != PAINT_SOLID) r.color = RARE ? gradientAt(table, v, what, pixel) : centreOf(table, v, what, pixel);
     if ((what & 255u) != 0u) r.keep = r.mode == BLEND_PLUS ? 1.0f : float(kOne - r.color.w) * asfloat(0x33800000u);
     return r;
 }
-uint4 blendBy<let RARE : bool>(uint mode, uint4 d, uint4 s) { return RARE ? blend(mode, d, s) : commonBlend(mode, d, s); }
+Drawn drawn(uint* table, uint4 v, float keep, uint what, uint2 pixel) { return drawnBy<true>(table, v, keep, what, pixel); }
 #else
 uint4 blend(uint mode, uint4 d, uint4 s) { return over(d, s); }
 Drawn drawn(uint* table, uint4 v, float keep, uint what, uint2 pixel) {
@@ -465,7 +439,6 @@ Drawn drawn(uint* table, uint4 v, float keep, uint what, uint2 pixel) {
     return r;
 }
 Drawn drawnBy<let RARE : bool>(uint* table, uint4 v, float keep, uint what, uint2 pixel) { return drawn(table, v, keep, what, pixel); }
-uint4 blendBy<let RARE : bool>(uint mode, uint4 d, uint4 s) { return blend(mode, d, s); }
 #endif
 
 // A complex pixel: 64 samples in at most six fragments. Loops over the
@@ -519,7 +492,7 @@ struct Fragments {
             }
     }
 
-    [mutating] void translucent<let RARE : bool>(uint2 m, Drawn d) {
+    [mutating] void translucent(uint2 m, Drawn d) {
         uint taken = 0u;
         [ForceUnroll] for (uint f = 0u; f < kFragments; ++f)
             if (any2(mask[f])) taken |= 1u << f;
@@ -534,7 +507,7 @@ struct Fragments {
                     below = color[f];
                     met = any2(mask[f] & m);
                 }
-            if (met) below = blendBy<RARE>(d.mode, below, d.color);
+            if (met) below = blend(d.mode, below, d.color);
             [ForceUnroll] for (uint f = 0u; f < kFragments; ++f) if (f == i) all_[f] = below;
         }
 #endif
@@ -566,12 +539,11 @@ struct Fragments {
         }
     }
 
-    [mutating] void applyBy<let RARE : bool>(uint2 m, Drawn d) {
+    [mutating] void apply(uint2 m, Drawn d) {
         if (!any2(m)) return;
         if (d.replaces()) opaque(m, d.color);
-        else translucent<RARE>(m, d);
+        else translucent(m, d);
     }
-    [mutating] void apply(uint2 m, Drawn d) { applyBy<true>(m, d); }
 
 #if PAINTS
     [mutating] void applyAll(Drawn d) { apply(uint2(0xFFFFFFFFu, 0xFFFFFFFFu), d); }

@@ -74,12 +74,8 @@ TileLists tile_lists(const CpuStep& step) {
   std::array<std::vector<uint32_t>, 3> with_edges, with_complex;  // without levels, a few, many
   std::vector<FlatValue> values;
   Record last;  // the entries behind the last value
-  const auto rare = [&](uint32_t entry) {
-    if (entry < kBorder) return PAINT_RARE(paints[entry & kIndexMask].what);
-    return (entry & ~kBorder) >> kBorderShift == 2 && paints.groups->ends[entry & kEndMask].blend > BLEND_MULTIPLY;
-  };
-  const bool some = std::ranges::any_of(paints.draws, [](const Paint& p) { return PAINT_RARE(p.what); }) ||
-                    (paints.groups && std::ranges::any_of(paints.groups->ends, [](const LevelEnd& e) { return e.blend > BLEND_MULTIPLY; }));
+  const auto rare = [&](uint32_t entry) { return entry < kBorder && (paints[entry & kIndexMask].what & PAINT_RARE); };
+  const bool some = std::ranges::any_of(paints.draws, [](const Paint& p) { return p.what & PAINT_RARE; });
   out.tiles.reserve(v.index.size() + 64);
   for (size_t t = 0; t < v.index.size(); ++t) {
     const Index& ix = v.index[t];

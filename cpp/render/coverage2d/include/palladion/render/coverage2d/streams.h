@@ -18,7 +18,7 @@
 //   few     such a tile whose groups hold levels: two at most, so one below
 //           the one that is drawn into
 //   many    the same of more, up to kMostLevels, and any edged tile with a
-//           rare paint or a group's rare blend (PAINT_RARE)
+//           rare paint (PAINT_RARE)
 //   complex, few_complex, many_complex
 //           those of the three with a complex pixel, again: the same pair. The
 //           record's kHasComplex alone does not put a tile here, since two

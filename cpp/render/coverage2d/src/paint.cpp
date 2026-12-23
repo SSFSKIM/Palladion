@@ -600,7 +600,7 @@ Paint paint_of(const scene::Draw2& d, const scene::Affine2d& px, int width, int 
   const float reach = std::bit_cast<float>(placed.place[PLACE_REACH]);
   placed.place[PLACE_FLAGS] |= list->bits << 8;
   if (reach <= list->fine && (!list->hard || reach * float(1u << list->bits) <= 1)) placed.place[PLACE_FLAGS] |= PLACE_PLAIN;
-  if (!list->plain || (placed.place[PLACE_FLAGS] & (PLACE_PLAIN | PLACE_OUTSIDE)) != PLACE_PLAIN) p.what |= PAINT_LONG;
+  if (!list->plain || (placed.place[PLACE_FLAGS] & (PLACE_PLAIN | PLACE_OUTSIDE)) != PLACE_PLAIN) p.what |= PAINT_RARE;
   if (list->opaque && a == 1 && p.blend() == BLEND_NORMAL && !(placed.place[PLACE_FLAGS] & PLACE_OUTSIDE)) p.what |= PAINT_OPAQUE;
   p.gradient = uint32_t(gradients.size());
   placed.list = list;
@@ -656,14 +656,14 @@ float spline(const Cells& cells, uint32_t x, uint32_t y, float a, float b, std::
   const float e = 1.f - a, f = 1.f - b;
   const float p0 = .5f * (e * e) + spread[0], p2 = .5f * (a * a) + spread[0], p1 = (1.f - p0) - p2;
   const float q0 = .5f * (f * f) + spread[1], q2 = .5f * (b * b) + spread[1], q1 = (1.f - q0) - q2;
-  std::array<float, 3> along, slope;
+  const std::array q{q0, q1, q2}, across{-f, f - b, b};
+  float mean = 0;
   for (uint32_t m = 0; m < 3; ++m) {
     const float c0 = cell(cells.at(x, y + m, channel)), c1 = cell(cells.at(x + 1, y + m, channel)), c2 = cell(cells.at(x + 2, y + m, channel));
-    along[m] = (p0 * c0 + p1 * c1) + p2 * c2;
-    slope[m] = (a * c2 - e * c0) + (e - a) * c1;
+    mean = mean + q[m] * ((p0 * c0 + p1 * c1) + p2 * c2);
+    if (spread[2] != 0) mean = mean + (spread[2] * across[m]) * ((a * c2 - e * c0) + (e - a) * c1);
   }
-  const float mean = (q0 * along[0] + q1 * along[1]) + q2 * along[2];
-  return spread[2] == 0 ? mean : mean + spread[2] * ((b * slope[2] - f * slope[0]) + (f - b) * slope[1]);
+  return mean;
 }
 
 // What a picture holds at a pixel, in its own light; an alpha alone in the fourth.

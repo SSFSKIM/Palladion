@@ -227,16 +227,12 @@ void put_steps(uint tile, uint first, Folding f) {
     if (kind == S_END) now = sMaskAt[OPEN(--deep)];
     levels = max(levels,now);
     if (kind == S_MASK) sampled = sampled || (group_of(k)[GF_FLAGS]&GROUP_LUMINANCE) != 0u;
-    if (kind == S_END) {
-      const uint blend = gDraws[cU(C_ENDS)+4u*(group_of(k)[GF_END]+(more>>16))+2u]&15u;
-      sampled = sampled || !linear(blend);
-      rare = rare || blend > BLEND_MULTIPLY;
-    }
+    if (kind == S_END) sampled = sampled || !linear(gDraws[cU(C_ENDS)+4u*(group_of(k)[GF_END]+(more>>16))+2u]&15u);
     if (kind != S_DRAW) continue;
     const uint flags = gDraws[G2_DRAW_WORDS*row_of(sDraw[ENT(k)],more>>16)+10u];
     sampled = sampled || !linear(PAINT_BLEND(flags>>8));
     graded_ = graded_ || (flags&G2_GRADIENT) != 0u;
-    rare = rare || PAINT_RARE(flags>>8);
+    rare = rare || ((flags>>8)&PAINT_RARE) != 0u;
     held = held || (flags&G2_PAINTED) != 0u;
     if ((sWhat[ENT(k)]&E_EDGED) != 0u) ++own;
     if ((sWhat[ENT(k)]&E_EDGED) != 0u || (more&0xffffu) != 0u) ++edged;

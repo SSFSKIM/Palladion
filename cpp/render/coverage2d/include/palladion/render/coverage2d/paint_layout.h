@@ -16,11 +16,10 @@
 #define PAINT_BLEND(what) (((what) >> 4) & 15u)
 #define PAINT_SPREAD(what) (((what) >> 8) & 3u)
 #define PAINT_OPAQUE 1024u
-// Its colour takes what few draws need: a gradient a pixel's mean or no colour somewhere, a picture more than one read of
-// one alpha. A kernel that knew how would hold registers for it at every pixel, and take 1.6 times as long (L4), so tiles
-// with such a paint, or one of the blends that few draws use, are drawn by a kernel of their own.
-#define PAINT_LONG 2048u
-#define PAINT_RARE(what) (((what) & PAINT_LONG) != 0u || PAINT_BLEND(what) > BLEND_MULTIPLY)
+// Its colour takes what few draws need: a gradient a pixel's mean or no colour somewhere, a blurred picture colours in
+// linear light. A kernel that knew how would hold registers for it at every pixel and draw all others slowly,
+// so tiles with such a paint are drawn by a kernel of their own.
+#define PAINT_RARE 2048u
 
 // schema::BlendMode and schema::Spread.
 #define BLEND_NORMAL 0u
@@ -41,7 +40,7 @@
 #define PLACE_T 0
 #define PLACE_FLAGS 3
 #define PLACE_BITS(flags) (((flags) >> 8) & 15u)  // the list has 1 << that many cells
-#define PLACE_PLAIN 1u       // a pixel is its centre's colour, in every cell that has one; without PAINT_LONG all have
+#define PLACE_PLAIN 1u       // a pixel is its centre's colour, in every cell that has one; without PAINT_RARE all have
 #define PLACE_MINUS 2u       // the root is taken from T
 #define PLACE_OUTSIDE 4u     // U^2 - V^2; nothing is painted where it is negative
 #define PLACE_BELOW 8u       // nor where t > limit

@@ -160,7 +160,7 @@ int main(int argc, char** argv) try {
             else {
               const Paint& p = draws[e[j] & 0x3fffffffu];
               seen[0] = seen[0] || p.blend() > BLEND_MULTIPLY;
-              if (p.what & PAINT_LONG) seen[p.kind() == PAINT_IMAGE ? 3 : p.kind() == PAINT_PICTURE ? 2 : 1] = true;
+              if (p.what & PAINT_RARE) seen[p.kind() == PAINT_IMAGE ? 3 : p.kind() == PAINT_PICTURE ? 2 : 1] = true;
             }
           for (size_t k = 0; k < 4; ++k) rare[k] += seen[k], seen[4] = seen[4] || seen[k];
           rare[4] += seen[4];

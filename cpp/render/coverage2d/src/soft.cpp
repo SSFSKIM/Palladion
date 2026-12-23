@@ -557,7 +557,7 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
   at.reach = {int(std::clamp(std::floor(reach[0]), 0., frame[2])), int(std::clamp(std::floor(reach[1]), 0., frame[3])),
               int(std::clamp(std::ceil(reach[2]), 0., frame[2])), int(std::clamp(std::ceil(reach[3]), 0., frame[3]))};
   if (!use.inverse && (at.reach[0] >= at.reach[2] || at.reach[1] >= at.reach[3])) return nothing();
-  if (colour || share != 1 || w[PICTURE_READS] != 1) p.what |= PAINT_LONG;
+  if (linear) p.what |= PAINT_RARE;
   p.gradient = uint32_t(pictures.size());
   pictures.push_back(std::move(at));
   return p;

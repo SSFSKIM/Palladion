@@ -109,7 +109,7 @@ void levelsTile<let N : uint, let RARE : bool>(uint3 group, uint lane) {
                 mode = d.mode;
                 top.at.cover(bits, d.keep, row);
             }
-            if (any(c != 0u)) top.color = blendBy<RARE>(mode, top.color, c);
+            if (any(c != 0u)) top.color = blend(mode, top.color, c);
         }
         const uint4 y5 = packY5(top.color, top.at.keep);
         if (value) g.records[tile] = y5;
@@ -216,7 +216,7 @@ void levelsComplexTile<let N : uint, let RARE : bool>(uint3 group, uint lane) {
                     }
                     top = below[--depth];
                 }
-                top.f.applyBy<RARE>(m[k % 6u], d[k % 6u]);
+                top.f.apply(m[k % 6u], d[k % 6u]);
             }
         }
         if (inside(p)) store<true>(tile, q, p, packY5(top.f.mean(), top.at.keep), top.at.entity, opaqueTile(w.record));
