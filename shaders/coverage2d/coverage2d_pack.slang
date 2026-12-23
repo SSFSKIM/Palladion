@@ -13,15 +13,11 @@ import palladion.gpu.bump;
 #include "overlay_record.slang"
 #include "../../cpp/render/coverage2d/include/palladion/render/coverage2d/layer_layout.h"
 
-struct Report {  // LAYER_REPORT_WORDS
-    BumpCounter words;
-    uint kinds[4];
-};
 struct Pack {
     uint4* pixels;  // motion.overlay.v2 of the cells drawn
     uint4* tiles;
     uint* out;
-    Report* report;
+    uint* report;  // LAYER_REPORT_WORDS: a bump counter, then the tiles of each kind
     uint drawn_across, drawn_down;  // tiles
     uint across, down;              // tiles kept
     uint skip_x, skip_y;            // tiles drawn before the first of those
@@ -92,8 +88,8 @@ void packLayer(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     if (lane == 0u) {
         const uint kind = all(most == 0u) ? LAYER_EMPTY : one ? LAYER_ONE : sBent == 0u ? LAYER_EIGHTH : LAYER_FULL;
         uint at = 0u;
-        if (kind != LAYER_EMPTY) at = bumpTake(&g.report->words, kind == LAYER_ONE ? LAYER_ONE_WORDS : kind == LAYER_EIGHTH ? LAYER_EIGHTH_WORDS : LAYER_FULL_WORDS);
-        InterlockedAdd(g.report->kinds[kind], 1u);
+        if (kind != LAYER_EMPTY) at = bumpTake((BumpCounter*)g.report, kind == LAYER_ONE ? LAYER_ONE_WORDS : kind == LAYER_EIGHTH ? LAYER_EIGHTH_WORDS : LAYER_FULL_WORDS);
+        InterlockedAdd(g.report[4u + kind], 1u);
         sKind = bumpRefused(at) ? LAYER_EMPTY : kind;
         sAt = at + g.first;
         g.out[tile.y * g.across + tile.x] = sKind == LAYER_EMPTY ? 0u : kind | (least.w == 0xFFFFu ? LAYER_OPAQUE : 0u) | (sAt << 4);
