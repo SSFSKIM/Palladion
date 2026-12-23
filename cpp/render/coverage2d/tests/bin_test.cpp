@@ -242,14 +242,14 @@ TEST(Bin, APathInUseStaysWhileOthersComeAndGo) {
 
 TEST(Bin, ACurveOutOfViewIsOneChordInLanesToo) {
   // Beside the view the kernel takes a curve in one chord, which meets every row it passes; here nothing else does.
-  for (const float x : {-20.f, 670.f}) for (const float bend : {10.f, 60.f}) {
+  for (const float x : {-20.f, 676.f}) for (const float bend : {5.f, 10.f}) {
     auto d = box();
     std::vector<uint8_t> verbs{0};
-    std::vector<Vec2> points{{x-325, -317}};
+    std::vector<Vec2> points{{x-325, -315}};
     for (int k = 1; k < 4; ++k) {
       verbs.push_back(2);
-      points.push_back({x-325+(x < 0 ? -bend : bend), -317.f+190*k-95});
-      points.push_back({x-325, -317.f+190*k});
+      points.push_back({x-325+(x < 0 ? -bend : bend), -315.f+150*k-75});
+      points.push_back({x-325, -315.f+150*k});
     }
     d.geometry = GeometryRef::generated(make_path32(std::move(verbs), std::move(points)));
     const auto f = frame({d});

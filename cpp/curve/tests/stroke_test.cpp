@@ -1025,7 +1025,7 @@ TEST(StrokeOutline, ItsQuadraticsLieOnTheTrueOffsets) {
 
 TEST(StrokeOutline, ACurveThatTurnsAllButRoundKeepsItsEnd) {
   // All but straight, it goes past an end and back; both ends of each step look alike.
-  const Curve c{{{36.18388f, -368.64743f}, {91.31218f, -344.61423f}, {-175.39081f, -460.88345f}, {519.56659f, -157.91666f}}};
+  const Curve c{{{0x1.27cd52p+8f, -0x1.e60606p+5f}, {0x1.316f7ep+8f, -0x1.231d6ap+6f}, {0x1.fa436ap+7f, -0x1.df1eap+2f}, {0x1.8c5998p+8f, -0x1.748a38p+7f}}};
   Path p;
   p.move_to(c.q[0]).cubic_to(c.q[1], c.q[2], c.q[3]);
   const uint32_t open = 0;

@@ -406,6 +406,8 @@ constexpr double kCurveTolerance = 0.2;
 // curve that is straight, stops, or turns nearly as tight as `r`: what the inner side sweeps
 // there takes the lines of CurveFlattener. IEEE operations and sqrt only, and the same ones
 // whatever the processor's lanes.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wpsabi"  // every function that takes lanes is inlined
 #define PLD_INLINE __attribute__((always_inline))
 typedef double D4 __attribute__((vector_size(32)));
 typedef int64_t L4 __attribute__((vector_size(32)));
@@ -503,6 +505,7 @@ double steps_plain(Fit& f) { return steps_lanes(f); }
 __attribute__((target("avx2"))) double steps_avx2(Fit& f) { return steps_lanes(f); }
 #endif
 #undef PLD_INLINE
+#pragma GCC diagnostic pop
 
 class Fitter {
  public:

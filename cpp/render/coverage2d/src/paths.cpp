@@ -58,6 +58,8 @@ void put_points(const P* from, size_t count, U* to, U* box) {
 
 // The groups of a path's `verbs`, whose words are written, and how far it goes (PathWords): the
 // same sums in the same order whatever the processor's lanes.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wpsabi"  // every function that takes lanes is inlined
 #define PLD_INLINE __attribute__((always_inline))
 typedef float F8 __attribute__((vector_size(32)));
 typedef int32_t I8 __attribute__((vector_size(32)));
@@ -139,6 +141,7 @@ __attribute__((target("avx2"))) void group_avx2(const U* words, size_t verbs, Pa
 }
 #endif
 #undef PLD_INLINE
+#pragma GCC diagnostic pop
 GroupCurves group_curves() {
 #if defined(__x86_64__)
   static const bool found = __builtin_cpu_supports("avx2");
