@@ -5,8 +5,8 @@
 // of its words, counted from the tiles' own first. What a tile is said to be holds for the LAYER_BORDER cells around it
 // too, so that a pixel whose middle is in it reads no other.
 //   LAYER_ONE     two words: the value, 16 bits a channel
-//   LAYER_EIGHTH  nine such values, of the cells 0, 8 and 16 both ways: it is straight between them, to a quarter of a
-//                 10-bit step
+//   LAYER_EIGHTH  nine such values, of the cells 0, 8 and 16 both ways: along each axis it is the parabola through them,
+//                 to a quarter of a 10-bit step
 //   LAYER_FULL    the least and the span of its values, then a word a cell, borders and all: 8 bits a channel of the span
 // The tiles take their words in no fixed order; whoever reads one finds the same in it.
 import palladion.gpu.bump;
@@ -47,6 +47,8 @@ uint2 cellOf(uint i) {  // of the kSide x kSide around the tile
     const uint q = in.y * uint(LAYER_TILE) + in.x;
     return cellIn(r.x == OVERLAY_OPAQUE ? ((uint2*)(g.pixels + r.y))[q] : g.pixels[r.y + q].xy);
 }
+// What the values at 0, 1 and 2 count at x.
+float3 parabola(float x) { return float3(0.5f * (x - 1.0f) * (x - 2.0f), x * (2.0f - x), 0.5f * x * (x - 1.0f)); }
 uint2 inside(int2 c) { return sCells[uint((c.y + LAYER_BORDER) * kSide + c.x + LAYER_BORDER)]; }
 
 [shader("compute")]
@@ -81,10 +83,10 @@ void packLayer(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     if (!one) {
         bool bent = false;
         for (uint i = lane; i < kCells && !bent; i += kLanes) {
-            const int2 at = int2(int(i) % kSide, int(i) / kSide) - LAYER_BORDER, a = int2(at.x < 8 ? 0 : 8, at.y < 8 ? 0 : 8);
-            const float2 f = float2(at - a) / 8.0f;
-            const float4 v = lerp(lerp(float4(wide(inside(a))), float4(wide(inside(a + int2(8, 0)))), f.x),
-                                  lerp(float4(wide(inside(a + int2(0, 8)))), float4(wide(inside(a + int2(8, 8)))), f.x), f.y);
+            const int2 at = int2(int(i) % kSide, int(i) / kSide) - LAYER_BORDER;
+            const float3 x = parabola(float(at.x) / 8.0f), y = parabola(float(at.y) / 8.0f);
+            float4 v = float4(0.0f);
+            [ForceUnroll] for (int b = 0; b < 3; ++b) [ForceUnroll] for (int a = 0; a < 3; ++a) v += x[a] * y[b] * float4(wide(inside(8 * int2(a, b))));
             bent = any(abs(v - float4(wide(sCells[i]))) > float(LAYER_NEAR));
         }
         if (bent) InterlockedOr(sBent, 1u);

@@ -752,6 +752,14 @@ struct Summary {
       add(b.rank_pairs,times(n,n),"P4 rank pairs");
     }
     b.max_path_segments = std::min(b.max_path_segments,b.max_tile_segments);
+    if (std::ranges::any_of(paints,&Paint::pictured)) {  // and what a picture paints, which can be as fine as an edge
+      std::vector<int64_t> of;
+      Difference pictures(frame.r,frame.b,of);
+      for (size_t d=0; d<extents.size(); ++d) if (paints[d].pictured()) pictures.insert(extents[d].box,1);
+      pictures.sum();
+      for (int y=0; y<frame.b; ++y) for (int x=0; x<frame.r; ++x)
+        b.edge_tiles += pictures.at(x,y) && !plus(segments.at(x,y),single[size_t(y)*frame.r+x]);
+    }
     if (b.max_tile_segments > kMostTileSegments) throw Refused{"P6 tile segments"};
     if (out.folds) grouped(table,paints,extents);
     // One group per scan, at most G2_MAX_BLOCKS steps.

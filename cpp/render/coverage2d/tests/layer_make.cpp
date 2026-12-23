@@ -88,6 +88,7 @@ struct Run {
   std::vector<std::vector<uint32_t>> words;  // by part
   std::map<std::string, uint64_t> ns;        // by pass
   uint64_t all = 0;
+  gpu::BumpCounterWords pack;
 };
 
 struct World {
@@ -118,7 +119,7 @@ struct World {
     if (!preset) throw std::runtime_error(error);
   }
 
-  Run run(const std::vector<LayerName>& names, std::shared_ptr<const LayerData> data, const CpuResources& resources, bool each) {
+  Run run(const std::vector<LayerName>& names, std::shared_ptr<const LayerData> data, const CpuResources& resources, bool each, uint64_t demand = 0) {
     const auto must = [](bool ok, const std::string& why) {
       if (!ok) throw std::runtime_error(why);
     };
@@ -137,7 +138,7 @@ struct World {
     for (const LayerName& n : names) {
       const LayerInput* in = data->build(n, resources);
       must(in && in->error.empty(), in ? in->error : "no such layer");
-      bytes.push_back(4ull * (in->place.first() + in->words));
+      bytes.push_back(4ull * (in->place.first() + std::max<uint64_t>(in->words, demand)));
       const auto made = b.add(kLayerKind, n.params());
       list.push_back(graph::Input::of(b.add(kCapture, {graph::Value::u32(uint32_t(bytes.back()))}, {{graph::Input::of(made)}})));
     }
@@ -153,6 +154,8 @@ struct World {
     ic.graph = &*built.graph, ic.canonical = &canonical, ic.plan = lowered.plan.get(), ic.registry = reg, ic.preset = &*preset;
     ic.resolver = &resolver, ic.pipelines = pipelines, ic.device = &device, ic.frame = context.context();
     ic.time_each_pass = each;
+    if (demand)
+      for (const char* member : {"coverage2d.layer", "coverage2d.layer.groups"}) ic.demands[{kLayerKind, member, "words", preset->key}] = demand;
     const auto in = graph::instantiate(ic);
     must(bool(in.instance), in.error);
     Run out;
@@ -173,6 +176,7 @@ struct World {
           if (got.empty()) continue;
           taken[s] = 1;
           const std::string& label = u.labels.slots[s];
+          if (label.find("pack found") != std::string::npos && got.size() >= sizeof out.pack) std::memcpy(&out.pack, got.data(), sizeof out.pack);
           if (label.find(kCapture) != std::string::npos) {
             // Captures are listed as the canonical graph numbers them: told apart by size and, where two are equal, order.
             std::vector<uint32_t> w(got.size() / 4);
@@ -235,10 +239,9 @@ void compare(const std::vector<uint32_t>& words, const LayerPlace& at, const Cel
           float got = 0;
           if (kind == LAYER_ONE) got = wide(v, i);
           else if (kind == LAYER_EIGHTH) {
-            const int ax = x < 8 ? 0 : 1, ay = y < 8 ? 0 : 1;
-            const float fx = float(x - 8 * ax) / 8, fy = float(y - 8 * ay) / 8;
-            const auto p = [&](int a, int b) { return wide(v + 2 * (3 * b + a), i); };
-            got = (1 - fy) * ((1 - fx) * p(ax, ay) + fx * p(ax + 1, ay)) + fy * ((1 - fx) * p(ax, ay + 1) + fx * p(ax + 1, ay + 1));
+            const auto of = [](float x) { return std::array{.5f * (x - 1) * (x - 2), x * (2 - x), .5f * x * (x - 1)}; };
+            const auto wx = of(float(x) / 8), wy = of(float(y) / 8);
+            for (size_t b = 0; b < 3; ++b) for (size_t a = 0; a < 3; ++a) got += wx[a] * wy[b] * wide(v + 2 * (3 * b + a), i);
           } else if (kind == LAYER_FULL)
             got = wide(v, i) + wide(v + 2, i) * float(v[4 + (y + LAYER_BORDER) * LAYER_PITCH + x + LAYER_BORDER] >> (8 * i) & 255) / 255;
           const double d = std::fabs(got - (in ? float(cells.at(uint32_t(cx), uint32_t(cy), uint32_t(i))) : 0.f)) / 257;
@@ -261,7 +264,7 @@ int main(int argc, char** argv) try {
   for (int a = 3; a < argc; ++a) layers.push_back(render::coverage2d::testing::read_layer(argv[a]));
   std::map<std::string, double> passes;
   double sum = 0, bytes = 0, room = 0;
-  std::printf("%-14s parts   tiles  empty    one  eighth   full opaque   MB  room  | off by, of 255: mean most | ms, host ms\n", "");
+  std::printf("%-14s parts   tiles  empty    one  eighth   full opaque   MB  room  again | off by, of 255: mean most | ms, host ms\n", "");
   for (const auto& l : layers) {
     const double rest = H / double(l.wire.frame->view->frame_size[1]);
     const auto content = scene::make_picture_content(l.draws, l.groups);
@@ -273,6 +276,7 @@ int main(int argc, char** argv) try {
     for (const auto& [x, y] : layer_parts(*box, cells)) names.push_back({content->hash, cells, x, y});
     Off off;
     std::array<uint64_t, 4> kinds{};
+    int again = 0;
     uint64_t used = 0, opaque = 0, tiles = 0, given = 0;
     double ms = 0, host = 0;
     SoftStore store;
@@ -283,19 +287,26 @@ int main(int argc, char** argv) try {
       host += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
       if (!in->error.empty()) throw std::runtime_error(l.name + ": " + in->error);
       double least = 1e30;
+      uint64_t demand = 0;
       for (int lap = 0; lap < std::max(1, laps); ++lap) {
-        const Run r = world.run({name}, data, resources, false);
+        const Run r = world.run({name}, data, resources, false, demand);
+        if (r.pack.overflowed(gpu::BumpForm::Unguarded)) {
+          if (demand) throw std::runtime_error("a layer that did not fit the size it asked for");
+          demand = r.pack.demand(gpu::BumpForm::Unguarded), ++again;
+          --lap;
+          continue;
+        }
         least = std::min(least, double(r.all) * 1e-6);
         if (lap) continue;
         const auto expected = draw_cells(layer_job(content, cells, in->place), resources, store);
         compare(r.words.at(0), in->place, expected, off, kinds, used, opaque);
-        for (const auto& [pass, ns] : world.run({name}, data, resources, true).ns) passes[pass] += double(ns) * 1e-6;
+        for (const auto& [pass, ns] : world.run({name}, data, resources, true, demand).ns) passes[pass] += double(ns) * 1e-6;
       }
-      ms += least, tiles += in->place.tiles(), given += in->words;
+      ms += least, tiles += in->place.tiles(), given += std::max<uint64_t>(in->words, demand);
     }
-    std::printf("%-14s %5zu %7llu %6llu %6llu %7llu %6llu %6llu %5.1f %5.2f | %7.4f %6.3f | %6.2f %6.1f\n", l.name.c_str(), names.size(), (unsigned long long)tiles,
+    std::printf("%-14s %5zu %7llu %6llu %6llu %7llu %6llu %6llu %5.1f %5.2f %5d | %7.4f %6.3f | %6.2f %6.1f\n", l.name.c_str(), names.size(), (unsigned long long)tiles,
                 (unsigned long long)kinds[0], (unsigned long long)kinds[1], (unsigned long long)kinds[2], (unsigned long long)kinds[3], (unsigned long long)opaque,
-                4e-6 * double(used + tiles), double(given) / double(std::max<uint64_t>(used, 1)), off.sum / double(off.n), off.most, ms, host);
+                4e-6 * double(used + tiles), double(given) / double(std::max<uint64_t>(used, 1)), again, off.sum / double(off.n), off.most, ms, host);
     std::fflush(stdout);
     sum += ms, bytes += 4e-6 * double(used + tiles), room += 4e-6 * double(given + tiles);
   }
