@@ -49,7 +49,7 @@ float3 rasterStep(uint2 xy, uint4 overlay) {
     float4 c[4];
 #ifdef FUSED_SHADED
     uint id[4];
-    [ForceUnroll] for (uint j = 0; j < 4; ++j) id[j] = loadMS(g.ow, int2(xy), int(j));
+    [ForceUnroll] for (uint j = 0; j < 4; ++j) id[j] = loadMS(g.ow, int2(xy), PQ_LOAD_ONE ? 0 : int(j));
     sampleColours(id, int2(xy), SHADED->step[0].background.rgb, c);
 #else
     [ForceUnroll] for (uint j = 0; j < 4; ++j) c[j] = loadMS(g.ow, int2(xy), int(j));

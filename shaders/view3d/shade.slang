@@ -8,6 +8,8 @@
 #pragma once
 #define PQ_PROBE 0
 #define PQ_LIGHT 0
+#define PQ_LOAD_ONE false
+#define PQ_BLOCKS 0
 struct Chunk {
     uint draw;
     uint mesh;      // whose address: Shaded's list
