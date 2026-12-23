@@ -78,7 +78,8 @@ type Failure = (i32, String);
 fn held(made: Result<Vec<Vec<u8>>, Failure>) -> *mut PldVecAnswer {
     let (status, message, bytes) = match made {
         Ok(bytes) => (PLD_VEC_OK, String::new(), bytes),
-        Err((status, message)) => (status, message, Vec::new()),
+        // One line, which is how `pld-measure` says it; a panic's has two.
+        Err((status, message)) => (status, message.split_whitespace().collect::<Vec<_>>().join(" "), Vec::new()),
     };
     let parts: Vec<PldVecBytes> = bytes.iter().map(|b| PldVecBytes { ptr: b.as_ptr(), len: b.len() }).collect();
     let answer = PldVecAnswer {

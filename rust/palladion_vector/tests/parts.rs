@@ -104,7 +104,8 @@ fn a_hidden_part_never_costs_the_picture() {
     assert!(nodes(&told).iter().any(|n| id(&told, n) == Some("a")));
 }
 
-/// Noise that a refused filter would make is never drawn: here it would be over a hundred million pixels of nine octaves.
+/// Noise that a refused filter would make is never drawn, nor counted against what may be: here it would be over a
+/// hundred million pixels of nine octaves.
 #[test]
 fn noise_of_a_refused_filter_costs_nothing() {
     let filters: String = (0..30)
@@ -116,7 +117,50 @@ fn noise_of_a_refused_filter_costs_nothing() {
         })
         .collect();
     let since = std::time::Instant::now();
-    let file = format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="2000" height="2000">{filters}</svg>"##);
+    let made = noisy(&format!(r#"{filters}{GRAIN}"#));
+    assert!(made.images.len() == 1 && since.elapsed().as_secs() < 10, "{:?}", since.elapsed());
+}
+
+const GRAIN: &str = r##"<filter id="g"><feTurbulence baseFrequency="0.5"/></filter>
+<rect id="seen" width="50" height="50" filter="url(#g)"/>"##;
+
+fn noisy(body: &str) -> Parts {
+    let file = format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="9000" height="9000">{body}</svg>"##);
+    parts(file.as_bytes(), &Fonts::new([]), Size::Any).unwrap()
+}
+
+/// What a file may hold in all is not used up by what it hides.
+#[test]
+fn hidden_parts_give_way_to_what_is_seen() {
+    let hidden: String = (1..10)
+        .map(|i| {
+            format!(
+                r##"<filter id="n{i}"><feTurbulence baseFrequency="0.{i}"/></filter>
+                <rect width="9000" height="9000" filter="url(#n{i})" display="none"/>"##
+            )
+        })
+        .collect();
+    let made = noisy(&(hidden + GRAIN));
+    let told: Value = serde_json::from_str(&made.json).unwrap();
+    assert_eq!(made.images.len(), 1);
+    assert_eq!(told["remarks"].as_array().unwrap().iter().filter(|r| r["code"] == "refused").count(), 0);
+    assert!(made.json.contains("hidden parts left out"));
+}
+
+#[test]
+fn a_pattern_of_hidden_parts_only_is_none() {
+    let (_, told) = read(
+        r##"<pattern id="p" width="9" height="9"><g><rect width="9" height="9" display="none"/></g></pattern>
+        <rect id="a" width="9" height="9" fill="url(#p) red"/>"##,
+    );
+    let a = nodes(&told).iter().find(|n| id(&told, n) == Some("a")).unwrap();
+    assert_eq!(a["properties"]["FillColor"], serde_json::json!([1.0, 0.0, 0.0]));
+}
+
+#[test]
+fn a_file_that_hides_all_of_itself_has_its_parts() {
+    let file = HEAD.replace("<svg", r#"<svg display="none""#) + r#"<rect id="a" width="9" height="9"/></svg>"#;
     let made = parts(file.as_bytes(), &Fonts::new([]), Size::Any).unwrap();
-    assert!(made.images.is_empty() && since.elapsed().as_secs() < 10, "{:?}", since.elapsed());
+    let told = serde_json::from_str(&made.json).unwrap();
+    assert_eq!(hidden(&told).1, ["a"]);
 }

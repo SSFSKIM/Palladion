@@ -323,6 +323,7 @@ pub(crate) fn convert_doc(
 
     let background_color = svg
         .attribute::<&str>(AId::BackgroundColor)
+        .filter(|_| svg.is_visible_element(opt))
         .and_then(|s| svgtypes::Paint::from_str(s).ok())
         .and_then(|paint| match paint {
             svgtypes::Paint::Color(c) => Some(c),
@@ -347,7 +348,7 @@ pub(crate) fn convert_doc(
         size_is_guessed: false,
     };
 
-    if !svg.is_visible_element(opt) {
+    if !svg.is_visible_element(opt) && !(opt.keep_hidden && svg.can_be_visible(opt)) {
         tree.notes = svg_doc.notes.take();
         return Ok(tree);
     }

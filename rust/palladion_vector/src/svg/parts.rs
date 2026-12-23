@@ -144,13 +144,26 @@ struct Remarked {
 
 /// The parts of an SVG file.
 pub fn parts(data: &[u8], fonts: &Fonts, size: Size) -> Result<Parts, Unreadable> {
+    let made = |import: &Import, all: bool| {
+        let mut lowered = import.document.lower();
+        if !all {
+            let what = "hidden parts left out: with them the file holds more than an import may".into();
+            lowered.altered.push(Remark { what, node: import.document.root });
+        }
+        super::deep(|| import.parts(&lowered, size))
+    };
     let import = import_parts(data, fonts)?;
-    let lowered = import.document.lower();
-    super::deep(|| import.parts(&lowered, size))
+    let (parts, limited) = made(&import, true)?;
+    // What is seen comes before what is hidden.
+    if limited && import.document.nodes.iter().any(|n| n.hidden.is_some()) {
+        return Ok(made(&super::import(data, fonts)?, false)?.0);
+    }
+    Ok(parts)
 }
 
 impl Import {
-    fn parts(&self, lowered: &Lowered, size: Size) -> Result<Parts, Unreadable> {
+    /// And whether something isn't there only for how much the whole holds.
+    fn parts(&self, lowered: &Lowered, size: Size) -> Result<(Parts, bool), Unreadable> {
         let doc = &self.document;
         let page = Rect::new(0.0, 0.0, lowered.size[0], lowered.size[1]);
         let seen = drawn(doc, &lowered.items).or_else(|| extent(&lowered.items));
@@ -226,7 +239,7 @@ impl Import {
         let picture =
             Picture { page: boxed(page), drawing: boxed(seen), nodes, elements, outlines, images: sizes, remarks };
         let json = serde_json::to_string(&picture).map_err(|e| Unreadable(e.to_string()))?;
-        Ok(Parts { json, verbs, points, images })
+        Ok((Parts { json, verbs, points, images }, lowered.limited || out.limited))
     }
 
     /// Each kind of thing once, with every line it stands on.

@@ -22,6 +22,8 @@ pub struct Lowered {
     pub refused: Vec<Remark>,
     /// Drawn, but not quite as the file says.
     pub altered: Vec<Remark>,
+    /// Something was refused only because the document as a whole asks for too much.
+    pub(super) limited: bool,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -148,10 +150,13 @@ impl Document {
     pub fn lower(&self) -> Lowered {
         super::deep(|| {
             let (refused, altered) = (Vec::new(), Vec::new());
-            let mut l = Lower { doc: self, refused, altered, made: 0, noises: HashMap::new(), noise: 0 };
+            let mut l = Lower { doc: self, refused, altered, made: 0, noises: HashMap::new(), noise: 0, limited: false };
             let mut items = l.node(self.root, Affine::IDENTITY);
-            l.draw_noises(&mut items);
-            Lowered { size: self.size, items, refused: l.refused, altered: l.altered }
+            // Else it is lowered again without what it hides (parts.rs).
+            if !(l.limited && hides(&items)) {
+                l.draw_noises(&mut items);
+            }
+            Lowered { size: self.size, items, refused: l.refused, altered: l.altered, limited: l.limited }
         })
     }
 }
@@ -163,9 +168,16 @@ struct Lower<'a> {
     /// Counted against [`MOST`].
     made: usize,
     /// By the names their pictures have so far.
-    noises: HashMap<Vec<u8>, noise::Plan>,
+    noises: HashMap<Vec<u8>, Noise>,
     /// Counted against [`GRAINS`].
     noise: u64,
+    limited: bool,
+}
+
+struct Noise {
+    plan: noise::Plan,
+    /// [`Lower::noise`] when it was first asked for.
+    before: u64,
 }
 
 /// What of a primitive's result the later ones read.
@@ -204,8 +216,8 @@ impl Lower<'_> {
         }
         let mut asked = BTreeMap::new();
         each_pixels(items, &mut |p| {
-            if let Some((name, plan)) = self.noises.get_key_value(&*p.data) {
-                asked.insert(name, plan);
+            if let Some((name, noise)) = self.noises.get_key_value(&*p.data) {
+                asked.insert(name, &noise.plan);
             }
         });
         let asked: Vec<(&Vec<u8>, &noise::Plan)> = asked.into_iter().collect();
@@ -243,9 +255,14 @@ impl Lower<'_> {
             _ => node.children.iter().flat_map(|&c| self.node(c, to)).collect(),
         };
         for f in node.filters.iter().filter_map(|u| doc.filter_in(u, id)) {
+            let before = self.noise;
             items = match self.filtered(id, items, &f, to) {
                 Ok(items) => items,
-                Err(what) => return self.refuse(what, id),
+                Err(what) => {
+                    self.noises.retain(|_, n| n.before < before);
+                    self.noise = before;
+                    return self.refuse(what, id);
+                }
             };
         }
         if items.is_empty() {
@@ -528,11 +545,13 @@ impl Lower<'_> {
                     let (scale, side) = ([a.hypot(b), c.hypot(d)], self.doc.size[0].max(self.doc.size[1]));
                     let (noise, plan, soft) = noise::picture(v, linear, region, scale, side, read[i] == Read::Alpha);
                     if let Entry::Vacant(new) = self.noises.entry(noise.data.to_vec()) {
+                        let before = self.noise;
                         self.noise += u64::from(plan.width) * u64::from(plan.height);
                         if self.noise > GRAINS {
+                            self.limited = true;
                             return Err("noise of too many pixels".into());
                         }
-                        new.insert(plan);
+                        new.insert(Noise { plan, before });
                     }
                     if let Some(by) = soft {
                         let what = format!("noise made for the file at {by:.1} times its size, and soft when drawn larger");
@@ -545,6 +564,7 @@ impl Lower<'_> {
             };
             self.made += weight(&items);
             if self.made > MOST {
+                self.limited = true;
                 return Err("a filter of too many layers".into());
             }
             made.push(cut(id, items, region));

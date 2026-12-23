@@ -5,6 +5,7 @@
 #include <signal.h>
 #include <spawn.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -13,7 +14,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <exception>
 #include <iterator>
 #include <string_view>
 #include <utility>
@@ -37,7 +37,28 @@ namespace palladion::daemon {
 namespace {
 
 constexpr unsigned kSeconds = 60;  // the largest of 880 real files takes under one
-[[maybe_unused]] constexpr rlim_t kMemory = rlim_t(12) << 30;
+[[maybe_unused]] constexpr rlim_t kMemory = rlim_t(12) << 30;  // on Linux
+#if defined(__APPLE__)
+// The image as this process began.
+struct stat image_now() {
+  struct stat st{};
+  if (const std::string path = own_image(); path.empty() || ::stat(path.c_str(), &st) != 0) st = {};
+  return st;
+}
+const struct stat kImage = image_now();
+#endif
+
+// Whether own_image() is still what this process runs: on macOS another build, or nothing, may have its path by now.
+bool image_stays() {
+#if defined(__APPLE__)
+  const struct stat now = image_now();
+  return now.st_ino != 0 && now.st_ino == kImage.st_ino && now.st_dev == kImage.st_dev && now.st_size == kImage.st_size &&
+         now.st_mtimespec.tv_sec == kImage.st_mtimespec.tv_sec && now.st_mtimespec.tv_nsec == kImage.st_mtimespec.tv_nsec;
+#else
+  return true;
+#endif
+}
+
 constexpr int kRefused = 3;  // the job's own error, whose message is on stdout
 
 std::uint64_t little(const std::uint8_t* p, int bytes) {
@@ -115,15 +136,16 @@ std::string own_image() {
 #endif
 }
 
-JobReply ask_alone(const std::string& job, const std::string& code, std::span<const std::uint8_t> payload,
-                   std::span<const Bytes> resources) {
+JobReply ask_alone(const JobRequest& q, const std::string& code, JobReply (*work)(const JobRequest&)) {
+  if (!image_stays()) return work(q);
+  const std::string job(q.job);
   Pipe ask, answer;
   const pid_t pid = start(job, ask.from, answer.to);
   Pipe::shut(ask.from);
   Pipe::shut(answer.to);
   // It reads all of the request before it writes, so neither waits for the other. Where it ends sooner, its status says why.
-  bool sent = write_all(ask.to, ask_head(payload, resources)) && write_all(ask.to, payload);
-  for (const Bytes& r : resources) sent = sent && write_all(ask.to, r);
+  bool sent = write_all(ask.to, ask_head(q.payload, q.resources)) && write_all(ask.to, q.payload);
+  for (const Bytes& r : q.resources) sent = sent && write_all(ask.to, r);
   Pipe::shut(ask.to);
   Bytes out;
   const bool heard = read_all(answer.from, out);
@@ -149,7 +171,7 @@ JobReply ask_alone(const std::string& job, const std::string& code, std::span<co
 int run_alone(const char* job, JobReply (*work)(const JobRequest&)) {
   const rlimit no_core{0, 0};
   ::setrlimit(RLIMIT_CORE, &no_core);
-#if !defined(PLD_ALONE_SANITIZED)  // whose shadow memory is more than any limit
+#if defined(__linux__) && !defined(PLD_ALONE_SANITIZED)  // whose shadow memory is more than any limit
   const rlimit memory{kMemory, kMemory};
   ::setrlimit(RLIMIT_AS, &memory);
 #endif
@@ -164,7 +186,7 @@ int run_alone(const char* job, JobReply (*work)(const JobRequest&)) {
     bool written = write_all(STDOUT_FILENO, ask_head(reply.payload, reply.resources)) && write_all(STDOUT_FILENO, reply.payload);
     for (const Bytes& r : reply.resources) written = written && write_all(STDOUT_FILENO, r);
     return written ? 0 : 1;
-  } catch (const std::exception& e) {
+  } catch (const JobError& e) {  // another, as where memory runs out, ends the process by a signal
     const std::string_view why = e.what();
     write_all(STDOUT_FILENO, {reinterpret_cast<const std::uint8_t*>(why.data()), why.size()});
     return kRefused;
