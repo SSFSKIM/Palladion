@@ -1810,7 +1810,7 @@ class _View:
             if material:
                 name = MATERIAL_PAINT[name]
                 if name == "base_color":
-                    if self.node.color_by is not None:  # its colours give way to the one
+                    if getattr(self.node, "color_by", None) is not None:  # its colours give way to the one
                         out.append(("color_by_share", (0.0,)))
                     target = tuple(srgb_to_linear(target))
             out.append((name, target))
