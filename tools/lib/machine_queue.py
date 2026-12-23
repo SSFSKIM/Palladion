@@ -187,8 +187,11 @@ class Queue:
     @contextlib.contextmanager
     def ticket(self, who: Who, first: bool = False):
         """A place in line. `first` puts it ahead of every other but a landing's: a short job's, whose
-        name then sorts so for every waiter, those that know no short jobs included."""
-        name = (f"{0 if who.landing else 1}-{0 if first else int((who.arrived - 3600 * who.ahead_h) * 1000):015d}-"
+        name then sorts so for every waiter, those that know no short jobs included. Its number is in
+        seconds and the others' in milliseconds, so it is the smaller, and the earlier short job's
+        smaller still."""
+        name = (f"{0 if who.landing else 1}-"
+                f"{int(who.arrived) if first else int((who.arrived - 3600 * who.ahead_h) * 1000):015d}-"
                 f"{os.getpid()}-{secrets.token_hex(4)}")
         tmp = self.q / f".{name}.tmp"
         with open(tmp, "w") as f:
