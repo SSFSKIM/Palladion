@@ -1101,7 +1101,6 @@ TEST(SceneGenerators, ThePerNodeGateKeysNoPathThatNeverRepeatsAndKeepsOneThatDoe
   ASSERT_TRUE(o) << messages(d);
   auto worker = [&](bool gate, std::size_t entries) {
     WorkerOptions w;
-    w.formulas = false;  // the curve's points from the step, through the memo: what the gate decides
     w.memo_gate = gate;
     w.memo_entries = entries;
     return Worker(o, w);
@@ -1140,10 +1139,10 @@ TEST(SceneGenerators, ThePerNodeGateKeysNoPathThatNeverRepeatsAndKeepsOneThatDoe
 
 
 TEST(SceneGenerators, APathThatStopsMovingKeepsItsNarrowingWhileItsPaintChanges) {
-  // Drawn while a tracker it reads moves over 30 frames, then held while its stroke fades over 200: a path the
-  // memo's gate ran past (the formulas off) or the formula table gave (on) while it moved, then rewritten at every
-  // frame of the fade for its paint alone. Its held path is keyed where it is drawn, so its narrowing hits as it
-  // does with the memo always asked and no table, filled (drawn whole) or not (cut to the view).
+  // An ExprPath drawn while a tracker it reads moves over 30 frames, then held while its stroke fades over 200: a
+  // path the memo's gate ran past (the formulas off) or the formula table gave (on) while it moved, then rewritten at
+  // every frame of the fade for its paint alone. Its held path is keyed where it is drawn, so its narrowing hits as
+  // it does with the memo always asked and no table, filled (drawn whole) or not (cut to the view).
   for (const bool formulas : {false, true})
     for (const double fill : {1.0, 0.0}) {
       Package s;
@@ -1151,8 +1150,9 @@ TEST(SceneGenerators, APathThatStopsMovingKeepsItsNarrowingWhileItsPaintChanges)
       const auto t = tracker(s);
       s.base(t, P::Value, constant({1, 0}));
       s.tween(t, P::Value, span(0, 30), from_current(), constant({2, 0}));
-      const E x = s.b.param(0);
-      const auto c = s.curve(0, x, sin(x * 3.0) * read(s, t, C::Property, 0, P::Value), -2, 2);
+      const E v = read(s, t, C::Property, 0, P::Value), zero = s.b.constant(0), one = s.b.constant(1);
+      const auto c = s.expr_path(0, eval::test::path_verbs({V::MoveTo, V::LineTo, V::LineTo, V::Close}),
+                                 {zero, zero, cos(v) * 2.0, zero, one, sin(v) * 1.5});
       styled(s, c, 0.03, fill);
       s.tween(c, P::StrokeOpacity, span(30, 230), constant({1}), constant({0.2}));
       span.finish(230);
@@ -1182,8 +1182,7 @@ TEST(SceneGenerators, APathThatStopsMovingKeepsItsNarrowingWhileItsPaintChanges)
       EXPECT_EQ(always, want);
       const WorkerCounts g = gated.counts(), w = asked.counts();
       if (formulas)
-        EXPECT_LT(g.geometry.hits + g.geometry.misses + 20, w.geometry.hits + w.geometry.misses)
-            << "the table never held the moving path: the case does not test it";
+        EXPECT_EQ(g.geometry.hits + g.geometry.misses, 0u) << "the table did not hold the moving path";
       else
         EXPECT_GT(g.memo_gated, 0u) << "the tracker never shut the gate: the case does not test the hold";
       EXPECT_GT(w.narrow.hits, 150u);
