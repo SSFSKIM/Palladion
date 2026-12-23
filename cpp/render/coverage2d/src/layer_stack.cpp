@@ -136,7 +136,7 @@ void lay(const LayerStack& stack, int width, int height, Overlay& out) {
       }
       for (float& c : color) c = std::clamp(c, 0.f, 1.f);
       for (float& p : points) p *= open;
-      pixel = pack({color[0], color[1], color[2], 1.f - left}, points);  // the same where no layer shows
+      pixel = pack_units({color[0], color[1], color[2], 1.f - left}, points);  // the same where no layer shows
       out.entity[y * W + x] = entity == kNobody ? 0 : entity;
     }
 }
