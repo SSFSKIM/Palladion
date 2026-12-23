@@ -26,12 +26,15 @@ table WorldLayer {
 Node.world:WorldLayer                      // absent: flat
 PropertyId.Distance                        // 1: how far it stands now; not stated: WorldLayer.distance
 PropertyId.FocusDistance, .Aperture        // 1 each, of the Camera node, in units
+PropertyId.Brightness                      // 1: multiplies the light of the node and its subtree, inherited as Opacity is; 1
 ```
 
 - **The camera is the scene's `Camera` node,** whose pose, `VerticalFov` and clip planes exist, and the view group's transform on top of it, which is `camera.frame`. A package with a `WorldLayer` and no perspective `Camera` is refused. The SDK writes one for a 2D scene that uses distances: 20 units before the frame's plane, looking straight at it.
 - **Focus is a number for the engine,** the distance ahead of the camera. The SDK writes a point or a drawing as an expression, as it does for `camera.project`.
 - **`Aperture` is the diameter of the lens in units.** That is the same number as the page's "how large a far point becomes when the frame's plane is in focus", because the frame's plane is 20 away and seen at true size there.
 - **Refused by name:** a `WorldLayer` inside another; on content that is not `Screen` and `DisplayReferred`, or not under the view group; under a clip, a mask, or anything else that makes one picture of several (`isolate`, a `LayerOpacity`, a blend); a blend of the layer itself other than `Normal`, `Plus` and `Multiply`; with 3D content in the scene, until step 2. The layer node itself may have a clip, a mask and a `LayerOpacity`.
+- **What acts on the finished picture:** `Opacity`, `LayerOpacity` and `Brightness` on the layer's node, and `Opacity` and `Brightness` above it. There a brightness multiplies the light. What is inside the layer acts on its draws. So a layer that fades or flickers as a whole is still one kept picture.
+- **`Brightness`** is how an author says that something is brighter than white (`brightness=70` on a flame). On a draw inside a layer it is a factor on the encoded, premultiplied colour, sRGB's curve taken at the brightness: exact for white, somewhat deeper in the darks, and one multiplication for a colour, a gradient and a picture alike (agreed with `C2-shapes-svg`, who builds it in the paints). A shadow takes none. Above 1 on a flat drawing it is refused by name.
 - **Reads are unchanged:** what lies in a layer is measured in the layout's coordinates.
 - **Shutter:** the SDK states it. By the owner's choice drawn figures stay sharp, so its default is true for a layer in which nothing moves by itself over the film, else false.
 
@@ -61,7 +64,7 @@ struct SeenLayer {
   shared_ptr<const OverlayStep> content;    // its draws in view, their groups; no header, no base
   vector<OverlayHeader> seen;               // layout → frame, per shutter step; one where they are equal or it isn't shuttered
   float blur;                               // the disc's diameter in units of the frame, in the middle of the shutter; 0: sharp
-  float opacity; BlendMode blend;
+  float opacity, brightness; BlendMode blend;   // of the picture; its content is evaluated with both at 1
 };
 FrameDescription.world: vector<SeenLayer>    // back to front; hashed; empty for every scene of today
 ```
@@ -79,7 +82,7 @@ engine.world2d   (the maps, blurs, opacities, blends)      ← both, as lists; t
 engine.composite                                           ← world2d on a port of its own, in the background's place
 ```
 
-**A changing layer** goes through `engine.layer2d` too, under a name that holds its own frame's content and the exact map to the frame's pixels, with one cell a pixel. It is read cell for pixel. So it costs what drawing it flat costs, reaches past the frame's edge as far as blur and shutter need, and a scene at rest shows each layer exactly as drawn. *(This needs `render-research`'s word: a second way to count cells in the layer's name.)*
+**A changing layer** goes through `engine.layer2d` too, as a content made for its frame: its draws' transforms are composed with the exact map to the frame's pixels, its cells are those pixels, and a field in the layer's name keeps them as half floats, as the overlay does. It is read cell for pixel. So it costs what drawing it flat costs, reaches past the frame's edge as far as blur and shutter need, and a scene at rest shows each layer exactly as drawn. `render-research` builds the exact form, and after it several contents in one run, since a run for each costs twice as much for 14 layers at 4K.
 
 **`engine.lens2d`** reads the picture's cells, turns them into light, averages them down and gathers over a disc whose edge is weighted by how much of a cell it covers. The averaging happens in light and from cells near a pixel's size: dark and bright detail averaged as encoded values would come out too dark. The width goes in steps of `2^(1/4)` in the layer's own units, and `world2d` mixes the two steps around the wanted one, so a camera move or a focus pull makes a new copy only every few frames.
 
@@ -114,8 +117,4 @@ engine.composite                                           ← world2d on a port
 
 ## Open
 
-| | who |
-|---|---|
-| How an author says that a drawing is brighter than white. Proposal: a property `Brightness`, 1 by default, inherited as `Opacity` is, that multiplies the light of whatever a node and its subtree paint: colours, gradients and images alike, and it can flicker | `C2-shapes-svg`, `C3` for the word |
-| One cell a pixel under an exact map in the layer's name | `render-research` |
-| Several contents in one `engine.layer2d` run where many small figures change in one frame | by time, in step 2 |
+Whether several small changing figures need more than one run a frame: by time, in step 2.
