@@ -34,8 +34,10 @@ struct PathWords {
   };
   std::span<const uint32_t> words;
   std::span<const Groups> groups;
-  // How far its curves can go along each axis, summed, both ways: a step with groups bounds its edges' pixels by it.
+  // How far its curves can go along each axis, summed, both ways, and how many lines without a break they make: a step
+  // with groups bounds its edges' pixels by it.
   float across = 0, down = 0;
+  uint32_t lines = 0;
   uint32_t blocks() const { return (words[0]+kLanes-1)/kLanes; }
   bool curves(size_t block, Curves&) const;  // whether they are all lines
 };

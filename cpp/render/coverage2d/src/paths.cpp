@@ -207,6 +207,11 @@ const PathEntry* Chunks::finish(Layout& l, size_t verbs) {
   PathWords& p = l.entry->path;
   p.words = {l.words,l.points};
   p.groups = {over,groups};
+  U end = UINT32_MAX;  // the last verb's
+  for (const U* v = l.words+G2_HEADER; v != l.words+G2_HEADER+G2_VERB_WORDS*verbs; v+=G2_VERB_WORDS) {
+    p.lines += v[1] != end;
+    end = v[2]+v[0]-2;
+  }
   for (size_t g=0; g<blocks; ++g) {
     if (g%N == 0) new (over+g/N) PathWords::Groups;
     PathWords::Curves c;

@@ -465,17 +465,20 @@ struct Summary {
   }
 
   void draw(const Draw& d, const PathWords& path) {
-    const U before = b.incidences;
+    const U before = b.incidences, cut = pieces;
     last = {};
     bin(d,path);
     if (!last.box.size()) return;
     const U met = b.incidences-before, all = last.box.size();
-    // A segment w by h px meets 2 (w + h) + 4 closed pixels at most: in each row of pixels as many as it goes across there
-    // and two more, and along a line of the grid those of both sides. The snap moves it by far less than one.
+    // A line without a break that goes less than a pixel, both axes together, meets no two lines of the grid one way, so
+    // four closed pixels at most; so one that goes `way` meets 4 (way + 1), and of tiles likewise. The snap adds less
+    // than 2^-9 a piece.
     const LastMap& m = d.map;
-    const float way = (std::abs(m.a)+std::abs(m.b))*path.across+(std::abs(m.c)+std::abs(m.d))*path.down;
-    last.edges = std::min(all,met);
-    last.pixels = std::min(times(256,last.edges),plus(sat(Wide(std::min(2*(1+0x1p-10f)*way,4e9f))),times(5,met)));
+    const float way = (1+0x1p-10f)*((std::abs(m.a)+std::abs(m.b))*path.across+(std::abs(m.c)+std::abs(m.d))*path.down)
+                    + 0x1p-9f*float(pieces-cut);
+    const auto most = [&](float size) { return times(4,plus(sat(Wide(std::min(way/size,4e9f))),plus(path.lines,1))); };
+    last.edges = std::min({all,met,most(16)});
+    last.pixels = std::min(times(256,last.edges),most(1));
   }
   void bin(const Draw& d, const PathWords& path) {
     const std::span<const U> w = path.words;
