@@ -10,6 +10,7 @@
 #include <optional>
 #include <stdexcept>
 
+#include "palladion/render/coverage2d/image.h"
 #include "palladion/render/tier0/fixed.h"
 #include "palladion/scene/compose.h"
 #include "palladion/scene/stop_colours.h"
@@ -715,6 +716,7 @@ C4 colour_at(const Paint& p, const Paints& of, int x, int y) {
     for (size_t k = 0; k < 4; ++k) c[k] = fixed(v[flags & PICTURE_COLOUR ? k : 3] * tint(k));
     return c;
   }
+  if (p.kind() == PAINT_IMAGE) return image_at(of.pictures[p.gradient], x, y);
   const auto gradients = of.gradients;
   if (p.kind() == PAINT_SOLID) {
     for (size_t k = 0; k < 4; ++k) c[k] = tier0::to_fixed(p.color[k]);
@@ -799,9 +801,25 @@ PaintTable paint_table(const Paints& paints, size_t row_words) {
     t.at.push_back({at, it->second});
   }
   std::map<const Cells*, uint32_t> cells;
+  std::map<const ImageCopy*, uint32_t> copies;
   uint32_t encode = 0;
   for (const auto& p : paints.pictures) {
     auto w = p.place;
+    if (p.copies[0]) {
+      for (size_t k = 0; k < 2; ++k) {
+        const ImageCopy* c = p.copies[k].get();
+        if (!c) continue;
+        auto [it, fresh] = copies.try_emplace(c, 0);
+        if (fresh) {
+          it->second = place(c->words.size());
+          std::ranges::copy(c->words, t.words.begin() + ptrdiff_t(it->second - row_words));
+        }
+        w[IMAGE_COPIES + 2 * k] = it->second, w[IMAGE_COPIES + 2 * k + 1] = c->pitch();
+      }
+      t.pictures.push_back(place(PICTURE_WORDS));
+      std::ranges::copy(w, t.words.begin() + ptrdiff_t(t.pictures.back() - row_words));
+      continue;
+    }
     const auto put = [&](const std::shared_ptr<const Cells>& c, size_t to) {
       if (!c) return;
       auto [it, fresh] = cells.try_emplace(c.get(), 0);
@@ -831,7 +849,7 @@ std::array<uint32_t, PAINT_WORDS> paint_row(const Paint& p, const Paints& of, co
   if (p.kind() == PAINT_SOLID) {
     for (size_t k = 0; k < 4; ++k) r[k] = tier0::to_fixed(p.color[k]);
     r[PAINT_KEEP] = std::bit_cast<uint32_t>(1.f - p.color[3]);
-  } else if (p.kind() == PAINT_PICTURE)
+  } else if (p.kind() == PAINT_PICTURE || p.kind() == PAINT_IMAGE)
     r = {t.pictures[p.gradient], 0, 0, kOne};
   else
     r = {t.at[p.gradient][0], t.at[p.gradient][1], of.gradients[p.gradient].list->entries(), std::bit_cast<uint32_t>(p.color[3])};

@@ -1,0 +1,355 @@
+#include "palladion/render/coverage2d/image.h"
+
+#include <algorithm>
+#include <atomic>
+#include <bit>
+#include <cmath>
+#include <cstring>
+#include <list>
+#include <mutex>
+#include <stdexcept>
+#include <unordered_map>
+
+#include "maps.h"
+#include "palladion/render/tier0/fixed.h"
+#include "path_input.h"
+
+namespace palladion::render::coverage2d {
+namespace {
+
+using namespace maps;
+static_assert(PICTURE_WORDS == 32 && IMAGE_SHARP + 4 == PICTURE_WORDS);
+
+constexpr double kLongest = 15;  // sides of a pixel's parallelogram, one to the other, before it is read blurred
+
+// Sixteen bits a channel, premultiplied: what the next copy is made from.
+struct Deep {
+  uint32_t width = 0, height = 0;
+  std::vector<uint16_t> values;
+};
+
+std::shared_ptr<const ImageCopy> pack(uint32_t width, uint32_t height, const ir::Hash& name, auto&& pixel) {
+  auto c = std::make_shared<ImageCopy>();
+  c->width = width, c->height = height, c->name = name;
+  const size_t pitch = c->pitch();
+  c->words.resize(pitch * (size_t(height) + IMAGE_BEFORE + IMAGE_AFTER));
+  for (uint32_t y = 0; y < height; ++y) {
+    uint32_t* row = c->words.data() + (size_t(y) + IMAGE_BEFORE) * pitch;
+    for (uint32_t x = 0; x < width; ++x) row[x + IMAGE_BEFORE] = pixel(x, y);
+    std::fill_n(row, IMAGE_BEFORE, row[IMAGE_BEFORE]);
+    std::fill_n(row + IMAGE_BEFORE + width, IMAGE_AFTER, row[IMAGE_BEFORE + width - 1]);
+  }
+  const auto row = [&](size_t y) { return c->words.begin() + ptrdiff_t(y * pitch); };
+  for (size_t y = 0; y < IMAGE_BEFORE; ++y) std::copy_n(row(IMAGE_BEFORE), pitch, row(y));
+  for (size_t y = 0; y < IMAGE_AFTER; ++y) std::copy_n(row(IMAGE_BEFORE + height - 1), pitch, row(IMAGE_BEFORE + height + y));
+  return c;
+}
+
+Deep deepened(const uint8_t* rgba, uint32_t width, uint32_t height) {
+  Deep d{width, height, std::vector<uint16_t>(size_t(width) * height * 4)};
+  for (size_t i = 0; i < d.values.size(); i += 4) {
+    const uint32_t a = rgba[i + 3];
+    for (size_t k = 0; k < 3; ++k) d.values[i + k] = uint16_t((rgba[i + k] * a * 257 + 127) / 255);
+    d.values[i + 3] = uint16_t(a * 257);
+  }
+  return d;
+}
+
+// The sum over eight neighbours, `step` apart, whose fourth and fifth are the pixel's own two.
+int32_t eight(const auto* v, size_t step) {
+  const auto pair = [&](size_t i) { return int32_t(v[i * step]) + int32_t(v[(7 - i) * step]); };
+  return (222 * pair(3) + 58 * pair(2) - 18 * pair(1) - 6 * pair(0) + 256) >> 9;
+}
+
+Deep halved(const Deep& from) {
+  const uint32_t W = (from.width + 1) / 2, H = (from.height + 1) / 2;
+  Deep to{W, H, std::vector<uint16_t>(size_t(W) * H * 4)};
+  const size_t n = size_t(W) * 4;
+  std::vector<int32_t> wide((size_t(from.width) + 9) * 4), rows(n * 8), column(n * 8);
+  std::array<int64_t, 8> held;
+  held.fill(-1);
+  const auto along = [&](int64_t y) {  // row y of the image, halved
+    const int64_t at = std::clamp<int64_t>(y, 0, from.height - 1);
+    int32_t* out = rows.data() + size_t(at & 7) * n;
+    if (std::exchange(held[size_t(at & 7)], at) == at) return out;
+    const uint16_t* row = from.values.data() + size_t(at) * from.width * 4;
+    for (int64_t x = 0; x < int64_t(from.width) + 9; ++x)
+      for (int64_t k = 0; k < 4; ++k) wide[size_t(4 * x + k)] = row[4 * std::clamp<int64_t>(x - 3, 0, from.width - 1) + k];
+    for (size_t x = 0; x < W; ++x)
+      for (size_t k = 0; k < 4; ++k) out[4 * x + k] = eight(wide.data() + 8 * x + k, 4);
+    return out;
+  };
+  for (uint32_t y = 0; y < H; ++y) {
+    for (int64_t k = 0; k < 8; ++k) std::copy_n(along(2 * int64_t(y) - 3 + k), n, column.data() + size_t(k) * n);
+    uint16_t* out = to.values.data() + size_t(y) * n;
+    for (size_t x = 0; x < n; x += 4) {
+      const int32_t a = std::clamp(eight(column.data() + x + 3, n), 0, 65535);
+      for (size_t k = 0; k < 3; ++k) out[x + k] = uint16_t(std::clamp(eight(column.data() + x + k, n), 0, a));
+      out[x + 3] = uint16_t(a);
+    }
+  }
+  return to;
+}
+
+std::shared_ptr<const ImageCopy> pack(const Deep& d, const ir::Hash& name) {
+  return pack(d.width, d.height, name, [&](uint32_t x, uint32_t y) {
+    const uint16_t* v = d.values.data() + (size_t(y) * d.width + x) * 4;
+    const auto code = [&](size_t k) { return (uint32_t(v[k]) + 128) / 257; };
+    return code(0) | code(1) << 8 | code(2) << 16 | code(3) << 24;
+  });
+}
+
+// Whether a draw's geometry can show in the frame.
+bool seen(const scene::Draw2& d, const Affine2d& px, int width, int height, const CpuResources& resources) {
+  if (d.stroke) return true;
+  Box b{INFINITY, INFINITY, -INFINITY, -INFINITY};
+  const auto over = [&](double x, double y) {
+    const double u = px[0] * x + px[2] * y + px[4], v = px[1] * x + px[3] * y + px[5];
+    b = {std::min(b[0], u), std::min(b[1], v), std::max(b[2], u), std::max(b[3], v)};
+  };
+  if (d.geometry.path) {
+    for (const auto& p : d.geometry.path->points) over(p[0], p[1]);
+  } else if (const auto* data = resource_data(resources, d.geometry.hash); data && data->points()) {
+    for (uint32_t k = 0; k + 1 < data->points()->size(); k += 2) over(double(data->points()->Get(k)), double(data->points()->Get(k + 1)));
+  } else return true;  // whose fault is found where it is drawn
+  return b[0] < width + 1 && b[1] < height + 1 && b[2] > -1 && b[3] > -1;
+}
+
+}  // namespace
+
+struct ImageStore::Impl {
+  struct Entry {
+    std::mutex mutex;
+    Extent extent{};
+    std::vector<std::shared_ptr<const ImageCopy>> copies;
+    Deep deep;  // the last of them, where there is one past the first
+    std::list<ir::Hash>::iterator used;
+    size_t bytes = 0, counted = 0;  // of so many copies
+  };
+  struct Hashed {
+    size_t operator()(const ir::Hash& h) const {
+      size_t v;
+      std::memcpy(&v, h.bytes.data(), sizeof v);
+      return v;
+    }
+  };
+  size_t limit;
+  mutable std::mutex mutex;
+  std::unordered_map<ir::Hash, std::shared_ptr<Entry>, Hashed> entries;
+  std::list<ir::Hash> order;  // the last used first
+  size_t held = 0;
+  std::atomic<uint64_t> made{0};
+
+  std::shared_ptr<Entry> find(const ir::Hash& image) {
+    std::lock_guard lock(mutex);
+    auto [it, fresh] = entries.try_emplace(image);
+    if (fresh) it->second = std::make_shared<Entry>(), order.push_front(image), it->second->used = order.begin();
+    else order.splice(order.begin(), order, it->second->used);
+    return it->second;
+  }
+  static const schema::ImageData* open(const ir::Hash& image, const CpuResources& resources) {
+    const auto bytes = resources ? resources(image) : std::span<const uint8_t>{};
+    flatbuffers::Verifier verifier(bytes.data(), bytes.size());
+    if (bytes.empty() || !verifier.VerifyBuffer<schema::ImageData>(nullptr)) throw std::invalid_argument("coverage2d: missing or invalid ImageData " + image.hex());
+    const auto* data = flatbuffers::GetRoot<schema::ImageData>(bytes.data());
+    const uint64_t w = data->width(), h = data->height();
+    if (!w || !h || w > 65535 || h > 65535 || !data->pixels() || data->pixels()->size() != 4 * w * h)
+      throw std::invalid_argument("coverage2d: an image of another size than its pixels, " + image.hex());
+    return data;
+  }
+  static void read(Entry& e, const ir::Hash& image, const CpuResources& resources) {  // under its lock
+    if (e.extent.width) return;
+    const auto* data = open(image, resources);
+    const uint8_t* p = data->pixels()->data();
+    uint8_t all = 255;
+    for (size_t i = 3; i < data->pixels()->size(); i += 4) all &= p[i];
+    e.extent = {data->width(), data->height(), 1 + uint32_t(std::bit_width(std::max(data->width(), data->height()) - 1)), all == 255};
+  }
+};
+
+ImageStore::ImageStore(size_t bytes) : impl_(std::make_unique<Impl>()) { impl_->limit = bytes; }
+ImageStore::~ImageStore() = default;
+uint64_t ImageStore::made() const { return impl_->made; }
+size_t ImageStore::bytes() const {
+  std::lock_guard lock(impl_->mutex);
+  return impl_->held;
+}
+
+ImageStore::Extent ImageStore::extent(const ir::Hash& image, const CpuResources& resources) {
+  const auto e = impl_->find(image);
+  std::lock_guard lock(e->mutex);
+  Impl::read(*e, image, resources);
+  return e->extent;
+}
+
+std::shared_ptr<const ImageCopy> ImageStore::copy(const ir::Hash& image, uint32_t k, const CpuResources& resources) {
+  Impl& s = *impl_;
+  const auto e = s.find(image);
+  std::shared_ptr<const ImageCopy> out;
+  size_t bytes = 0, counted = 0;
+  {
+    std::lock_guard lock(e->mutex);
+    Impl::read(*e, image, resources);
+    if (k >= e->extent.copies) throw std::out_of_range("coverage2d: an image's copy past its last");
+    if (k < e->copies.size()) return e->copies[k];
+    if (e->copies.empty()) {
+      const uint8_t* p = Impl::open(image, resources)->pixels()->data();
+      const size_t width = e->extent.width;
+      e->copies.push_back(pack(e->extent.width, e->extent.height, image, [&](uint32_t x, uint32_t y) {
+        const uint8_t* v = p + (y * width + x) * 4;
+        const uint32_t a = v[3];
+        const auto of = [&](size_t c) { return (v[c] * a * 257 + 32768) >> 16; };  // v a / 255, to the nearest
+        return of(0) | of(1) << 8 | of(2) << 16 | a << 24;
+      }));
+      ++s.made;
+    }
+    while (e->copies.size() <= k) {
+      const bool first = e->copies.size() == 1;
+      e->deep = halved(first ? deepened(Impl::open(image, resources)->pixels()->data(), e->extent.width, e->extent.height) : e->deep);
+      e->copies.push_back(pack(e->deep, image));
+      ++s.made;
+    }
+    out = e->copies[k];
+    for (const auto& c : e->copies) bytes += c->words.size() * 4;
+    bytes += e->deep.values.size() * 2, counted = e->copies.size();
+  }
+  std::vector<std::shared_ptr<Impl::Entry>> gone;  // freed outside the lock
+  std::lock_guard lock(s.mutex);
+  const auto it = s.entries.find(image);
+  if (it == s.entries.end() || it->second != e || counted <= e->counted) return out;
+  s.held = s.held - e->bytes + bytes, e->bytes = bytes, e->counted = counted;
+  while (s.held > s.limit && s.order.back() != image) {
+    const auto old = s.entries.find(s.order.back());
+    s.held -= old->second->bytes;
+    gone.push_back(std::move(old->second));
+    s.entries.erase(old), s.order.pop_back();
+  }
+  return out;
+}
+
+Paint paint_image(const scene::Draw2& d, const Affine2d& px, int width, int height, const CpuResources& resources,
+                  ImageStore& store, std::vector<PlacedPicture>& pictures) {
+  const scene::PictureUse& use = *d.picture;
+  const float a = d.color[3] * d.opacity;
+  Paint p{{0, 0, 0, a}, d.entity, uint32_t(d.blend) << 4 | PAINT_IMAGE};
+  const auto nothing = [&] {  // it stays in the records, and paints nothing
+    p.color = {}, p.what = BLEND_PLUS << 4;
+    return p;
+  };
+  if (a == 0 || !seen(d, px, width, height, resources)) return nothing();
+  const auto back = inverse(after(px, use.place));  // pixels to the image's space
+  if (!back) return nothing();
+  const auto [W, H, copies, opaque] = store.extent(use.image, resources);
+  if (use.tinted && opaque) {
+    if (use.inverse) return nothing();
+    p.color = {d.color[0] * a, d.color[1] * a, d.color[2] * a, a}, p.what = uint32_t(d.blend) << 4;
+    return p;
+  }
+
+  PlacedPicture at;
+  auto& w = at.place;
+  const auto real = [](double v) { return std::bit_cast<uint32_t>(float(v)); };
+  const auto fine = [](double v) { return std::round(v * 0x1p20) * 0x1p-20; };  // a map's rounding asks for no copy and no read
+  const Affine2d& t = *back;
+  // The pixel's parallelogram as an ellipse: its longer side, `most`, and its shorter.
+  const double A = t[0] * t[0] + t[2] * t[2], B = t[0] * t[1] + t[2] * t[3], C = t[1] * t[1] + t[3] * t[3];
+  const double most = std::sqrt((A + C) / 2 + std::hypot((A - C) / 2, B)), turn = .5 * std::atan2(2 * B, A - C);
+  const double least = std::fabs(t[0] * t[3] - t[1] * t[2]) / most, side = std::max({1., least, most / kLongest});
+  const uint32_t k = std::min(copies - 1, uint32_t(std::ilogb(side)));
+  const double unit = std::ldexp(1, -int(k)), own = side * unit;  // of copy k
+  const double share = k + 1 < copies ? fine((own * own - 1) / 3) : 0;
+  const double long_ = std::max(1., fine(most / side)), beside = std::ceil((long_ - 1) / 2), reads = 2 * beside + 1;
+  // A pixel's extent is below 2^(30 - bits) of the copy's. One of more than 2^14 is of a copy of one pixel.
+  const int bits = std::clamp(30 - std::max(0, std::ilogb(most * unit) + 1), 16, 30);
+  const auto put = [&](size_t to, double v) { w[to] = uint32_t(int32_t(std::llround(std::clamp(std::ldexp(v * unit, bits), -0x1p31, 0x1p31 - 1)))); };
+  const auto put64 = [&](size_t to, double v) {  // past 2^29 all is the image's edge
+    const auto of = uint64_t(std::llround(std::ldexp(std::clamp(v * unit, -0x1p29, 0x1p29), bits)));
+    w[to] = uint32_t(of), w[to + 1] = uint32_t(of >> 32);
+  };
+  w[IMAGE_FLAGS] = (use.tinted ? IMAGE_TINTED : 0) | (use.inverse ? IMAGE_INVERSE : 0) | (use.pixelated ? IMAGE_SQUARE : 0) |
+                   (opaque ? IMAGE_OPAQUE : 0) | uint32_t(bits) << 8;
+  w[IMAGE_READS] = uint32_t(reads), w[IMAGE_SHARE] = real(share), w[IMAGE_PER] = real(1 / long_);
+  w[IMAGE_LAST] = real((long_ + 1) / 2 - beside);
+  for (size_t i = 0; i < 2; ++i) {
+    const double step = (i ? std::sin(turn) : std::cos(turn)) * side;
+    put(IMAGE_TURN + i, t[i]), put(IMAGE_TURN + 2 + i, t[i + 2]), put(IMAGE_STEP + i, reads > 1 ? step : 0);
+    put64(IMAGE_FROM + 2 * i, .5 * (t[i] + t[i + 2]) + t[i + 4] - beside * step);
+    put64(IMAGE_END + 2 * i, i ? H : W);
+    const double across = (std::fabs(t[i]) + std::fabs(t[i + 2])) * unit;
+    w[IMAGE_SHARP + i] = real(std::max(1., 1 / across)), w[IMAGE_SHARP + 2 + i] = real(std::max(1., 2 / across));
+  }
+  for (size_t i = 0; i < 4; ++i) w[IMAGE_TINT + i] = std::bit_cast<uint32_t>(use.tinted && i < 3 ? d.color[i] * a : a);
+  at.copies[0] = store.copy(use.image, k, resources);
+  if (share > 0) at.copies[1] = store.copy(use.image, k + 1, resources);
+  at.reach = {0, 0, width, height};
+  if (opaque && a == 1 && p.blend() == BLEND_NORMAL) p.what |= PAINT_OPAQUE;
+  p.gradient = uint32_t(pictures.size());
+  pictures.push_back(std::move(at));
+  return p;
+}
+
+// ------------------------------------------------------------------ a pixel: coverage2d_image.slang has the same operations, in the same order
+namespace {
+using F4 = std::array<float, 4>;
+
+F4 weights(float t, bool square, float sharp) {
+  if (square) {
+    const float to = std::clamp((t - .5f) * sharp + .5f, 0.f, 1.f);
+    return {0, 1.f - to, to, 0};
+  }
+  return {((-.5f * t + 1.f) * t - .5f) * t, ((1.5f * t - 2.5f) * t) * t + 1.f, ((-1.5f * t + 2.f) * t + .5f) * t, ((.5f * t - .5f) * t) * t};
+}
+
+F4 read(const ImageCopy& c, int64_t u, int64_t v, uint32_t bits, int64_t far_u, int64_t far_v, bool square, float sharp_u, float sharp_v) {
+  const int64_t half = int64_t(1) << (bits - 1);
+  const int64_t x = std::clamp(u, -half, far_u + half) - half, y = std::clamp(v, -half, far_v + half) - half;
+  const auto part = [&](int64_t at) { return std::bit_cast<float>(uint32_t(at) << (32 - bits) >> 9 | 0x3f800000u) - 1.f; };
+  const F4 p = weights(part(x), square, sharp_u), q = weights(part(y), square, sharp_v);
+  const int i = int(x >> bits) - 1, j = int(y >> bits) - 1;
+  F4 out{};
+  for (int m = 0; m < 4; ++m)
+    for (size_t k = 0; k < 4; ++k) {
+      const auto at = [&](int n) { return float(c.at(i + n, j + m) >> (8 * k) & 255u); };
+      const float along = ((p[0] * at(0) + p[1] * at(1)) + p[2] * at(2)) + p[3] * at(3);
+      out[k] = m ? out[k] + q[size_t(m)] * along : q[0] * along;
+    }
+  return out;
+}
+
+uint32_t fixed(float v) { return (std::bit_cast<uint32_t>(v + 1.f) - 0x3f800000u) << 1; }  // [0, 1] to 2^-24
+
+}  // namespace
+
+C4 image_at(const PlacedPicture& p, int x, int y) {
+  const auto& w = p.place;
+  const auto real = [&](size_t at) { return std::bit_cast<float>(w[at]); };
+  const auto wide = [&](size_t at) { return int64_t(uint64_t(w[at + 1]) << 32 | w[at]); };
+  const auto gain = [&](size_t at, int by) { return int64_t(int32_t(w[at])) * by; };
+  const uint32_t flags = w[IMAGE_FLAGS], bits = IMAGE_BITS(flags), reads = w[IMAGE_READS];
+  const bool square = flags & IMAGE_SQUARE;
+  const float share = real(IMAGE_SHARE);
+  int64_t u = gain(IMAGE_TURN, x) + gain(IMAGE_TURN + 2, y) + wide(IMAGE_FROM);
+  int64_t v = gain(IMAGE_TURN + 1, x) + gain(IMAGE_TURN + 3, y) + wide(IMAGE_FROM + 2);
+  const int64_t far_u = wide(IMAGE_END), far_v = wide(IMAGE_END + 2);
+  F4 sum{};
+  for (uint32_t k = 0; k < reads; ++k, u += int32_t(w[IMAGE_STEP]), v += int32_t(w[IMAGE_STEP + 1])) {
+    F4 c = read(*p.copies[0], u, v, bits, far_u, far_v, square, real(IMAGE_SHARP), real(IMAGE_SHARP + 1));
+    if (share != 0) {  // half as large, so its coordinates have a bit more below a pixel
+      const F4 b = read(*p.copies[1], u, v, bits + 1, far_u, far_v, square, real(IMAGE_SHARP + 2), real(IMAGE_SHARP + 3));
+      for (size_t i = 0; i < 4; ++i) c[i] = (1.f - share) * c[i] + share * b[i];
+    }
+    const float counts = k == 0 || k + 1 == reads ? real(IMAGE_LAST) : 1.f;
+    for (size_t i = 0; i < 4; ++i) sum[i] = reads == 1 ? c[i] : sum[i] + counts * c[i];
+  }
+  constexpr float kCode = 1.f / 255;
+  for (float& c : sum) c = (reads == 1 ? c : c * real(IMAGE_PER)) * kCode;
+  float alpha = flags & IMAGE_OPAQUE ? 1.f : std::clamp(sum[3], 0.f, 1.f);
+  C4 out;
+  for (size_t i = 0; i < 4; ++i) {
+    const float c = flags & IMAGE_TINTED ? (flags & IMAGE_INVERSE ? 1.f - alpha : alpha) : i == 3 ? alpha : std::clamp(sum[i], 0.f, alpha);
+    out[i] = fixed(c * real(IMAGE_TINT + i));
+  }
+  return out;
+}
+
+}  // namespace palladion::render::coverage2d

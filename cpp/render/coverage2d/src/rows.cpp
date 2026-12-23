@@ -7,6 +7,7 @@
 #include <numbers>
 #include <stdexcept>
 
+#include "palladion/render/coverage2d/image.h"
 #include "palladion/render/coverage2d/key.h"
 #include "palladion/render/coverage2d/soft.h"
 #include "palladion/scene/compose.h"
@@ -223,9 +224,10 @@ std::vector<std::array<uint64_t, 2>> row_hashes(const TileLists& lists, const Cp
         for (const float c : p.color) words.push_back(std::bit_cast<uint32_t>(c));
         words.push_back(p.what);
         if (p.kind() == PAINT_SOLID) continue;
-        if (p.kind() == PAINT_PICTURE) {
+        if (p.kind() == PAINT_PICTURE || p.kind() == PAINT_IMAGE) {
           const PlacedPicture& at = paints.pictures[p.gradient];
           words.insert(words.end(), at.place.begin(), at.place.end());
+          for (const auto& copy : at.copies) if (copy) Words{words}.add(copy->name);
           for (const auto& cells : {at.kept, at.narrow}) Words{words}.add(cells ? cells->name : ir::Hash{});
           continue;
         }

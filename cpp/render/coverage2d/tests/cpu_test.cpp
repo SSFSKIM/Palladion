@@ -113,10 +113,10 @@ TEST(CoverageCpu, GradientsAndBlendsAreTheModels) {
     const float px = float(scene.width) / scene.frame->view->frame_size[0];
     for (const auto* d : from.draws) {
       const auto map = to_pixels(*d, from.header, px, scene.width, scene.height);
-      draws.push_back(d->picture ? paint_picture(*d, map, scene.width, scene.height, {}, soft, seen) : paint_of(*d, map, scene.width, scene.height, placed));
+      draws.push_back(d->picture ? paint_picture(*d, map, scene.width, scene.height, testing::scene_images, soft, seen) : paint_of(*d, map, scene.width, scene.height, placed));
       if (draws.back().kind() == PAINT_PICTURE) {
         const auto& at = seen[draws.back().gradient].reach;
-        const auto box = picture_box(*d, map, {});
+        const auto box = picture_box(*d, map, testing::scene_images);
         ASSERT_TRUE(box);
         for (size_t k = 0; k < 2; ++k)
           EXPECT_TRUE(at[k] >= at[k + 2] || ((*box)[k] <= at[k] && at[k + 2] <= (*box)[k + 2])) << at[k] << " " << at[k + 2] << " " << (*box)[k] << " " << (*box)[k + 2];
@@ -144,7 +144,7 @@ TEST(CoverageCpu, GradientsAndBlendsAreTheModels) {
     Model(pool).render(lists.steps.at(0), expected, {}, .05f, maps.at(0), &paints);
 
     CpuExecutor worker(2);
-    CpuFrame frame(scene.frame, scene.width, scene.height);
+    CpuFrame frame(scene.frame, scene.width, scene.height, testing::scene_images);
     const auto& step = frame.sizes(0, worker);
     for (size_t t = 0; t < step.view().index.size(); ++t) {
       ASSERT_EQ(step.view().index[t].key, expected.index[t].key) << t;

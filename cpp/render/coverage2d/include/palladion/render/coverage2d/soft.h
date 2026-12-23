@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "palladion/render/coverage2d/cpu.h"
+#include "palladion/render/coverage2d/image.h"
 #include "palladion/render/coverage2d/paint.h"
 
 namespace palladion::render::coverage2d {
@@ -50,6 +51,7 @@ class SoftStore {
   std::shared_ptr<const Cells> get(const CellsJob& job, const CpuResources& resources);
   size_t bytes() const;    // held now
   uint64_t made() const;   // pictures drawn and blurred
+  ImageStore& images();    // the package's, kept beside them under a bound of their own
 
  private:
   friend Cells draw_cells(const CellsJob&, const CpuResources&, SoftStore&);
@@ -73,7 +75,7 @@ std::optional<std::array<double, 4>> content_box(const scene::PictureContent& co
 // The pixels that the blurred picture of `draw` can show in, x0, y0, x1, y1, of its content alone; nullopt: none.
 std::optional<std::array<double, 4>> picture_box(const scene::Draw2& draw, const scene::Affine2d& px, const CpuResources& resources);
 
-// A draw painted by a blurred picture, as paint_of's others. `px` takes the draw's geometry to pixels, y down. Where the
+// A draw painted by a blurred picture or an image (paint_image), as paint_of's others. `px` takes the draw's geometry to pixels, y down. Where the
 // picture shows nothing, or no part of it is in the frame, the paint is clear.
 Paint paint_picture(const scene::Draw2& draw, const scene::Affine2d& px, int width, int height, const CpuResources& resources,
                     SoftStore& store, std::vector<PlacedPicture>& pictures);
