@@ -23,7 +23,9 @@ call reaches one of `view.py`'s three sites:
   and the height are linear in the rated progress.
 - **A read** (`view.frame_of`): `width`, `height`, `get_width`, `get_height`, `get_center`,
   `get_x`, `get_y`, and the camera's `frame_width`, `frame_height`, `frame_center`: the frame
-  before the timeline. `frame.live.width` and `frame.live.height` are expressions of the zoom at
+  before the timeline, or, in a script of `scene.play`, as the plays so far leave it, as every
+  object's reads (`timeline/script_state.py`). `frame.copy()` keeps those values, and
+  `Transform(frame, saved)` plays the frame back to them. `frame.live.width` and `frame.live.height` are expressions of the zoom at
   each instant (`view.zoom_of`), for a value that keeps its size on screen.
 
 **Refused at the author's line.** A turn (`rotate`, `rotate_about_origin`, `flip`): the pinned
@@ -46,8 +48,8 @@ so the camera stays where the dot was (Manim's calls it every frame and follows)
 frame over the span in which the value changes. `scene.add(frame)` and `scene.remove(frame)`
 do nothing: Manim's frame draws nothing (`MovingCamera.default_frame_stroke_width` is 0).
 
-**A trap, named.** `frame.width` and `frame.height` are numbers, the frame before the
-timeline: a size written from them (Manim's `base * frame.width / config.frame_width` inside
+**A trap, named.** `frame.width` and `frame.height` are numbers, the frame where the line is
+read: a size written from them (Manim's `base * frame.width / config.frame_width` inside
 an updater) holds that number however the camera zooms. Write it from `frame.live.width`.
 """
 
@@ -60,9 +62,13 @@ import numpy as np
 from palladion import expr as X
 from palladion.compat import idioms
 from palladion.compat.table import SAVE_STATE_FRAME
+from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject import stepping as _stepping
 from palladion.timeline import view as V
 from palladion.timeline.animation import Animation
 
+_IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
+_stepping.register(globals())
 
 def camera_of(scene) -> Camera:
     """The scene's 2D camera (`scene.camera`), made on first call."""
@@ -149,7 +155,57 @@ class _Live:
         return V.frame_height(self._scene) / V.zoom_of(self._scene)
 
 
-class CameraFrame:
+class _FrameReads:
+    """The reads of a frame: its centre `(x, y)` and height (`_now`), its width by the scene's
+    aspect."""
+
+    def _aspect(self) -> float:
+        w, h = self._scene.core.frame_size
+        return float(w) / float(h)
+
+    def get_center(self) -> np.ndarray:
+        (x, y), _ = self._now()
+        return np.array([x, y, 0.0], dtype=object if _is_expr(x) or _is_expr(y) else float)
+
+    def get_x(self):
+        return self.get_center()[0]
+
+    def get_y(self):
+        return self.get_center()[1]
+
+    def get_height(self) -> float:
+        return self._now()[1]
+
+    def get_width(self) -> float:
+        return self.get_height() * self._aspect()
+
+    @property
+    def height(self) -> float:
+        return self.get_height()
+
+    @property
+    def width(self) -> float:
+        return self.get_width()
+
+
+class SavedFrame(_FrameReads):
+    """`frame.copy()`: the frame's centre and size where the copy was made. `Transform(frame,
+    saved)` plays the frame back to them."""
+
+    def __init__(self, scene, center, height):
+        self._scene, self._at = scene, (center, height)
+
+    def __repr__(self) -> str:
+        return "camera.frame.copy()"
+
+    def _now(self) -> tuple:
+        return self._at
+
+    def copy(self) -> SavedFrame:
+        return SavedFrame(self._scene, *self._at)
+
+
+class CameraFrame(_FrameReads):
     """Manim's `camera.frame`: the 2D camera's frame, its centre and height (the module's
     docstring). Not drawn, and not content of the scene."""
 
@@ -162,25 +218,24 @@ class CameraFrame:
         return "camera.frame"
 
     # -- reads --------------------------------------------------------------------------
-    def _aspect(self) -> float:
-        w, h = self._scene.core.frame_size
-        return float(w) / float(h)
+    def _now(self) -> tuple:
+        """The centre and height as authored, or as the script's plays so far leave them."""
+        from palladion.timeline.script_state import current
 
-    def get_center(self) -> np.ndarray:
-        (x, y), _ = V.frame_of(self._scene)
-        return np.array([x, y, 0.0], dtype=object if _is_expr(x) or _is_expr(y) else float)
+        state = self._scene.__dict__.get("_script")
+        if state is None or state is not current() or _IN_CALL and _stepping.CALL.get() is not None:
+            return V.frame_of(self._scene)
+        if state.frame_unknown is not None:
+            item, why = state.frame_unknown
+            raise DiagnosticError(
+                "PLAY_READ_UNKNOWN", f"where the camera's frame is here is not known: its animation at "
+                f"{item.site[0]}:{item.site[1]} {why}. Write the centre and the size wanted as numbers", *X.call_site())
+        return state.frame or V.frame_of(self._scene)
 
-    def get_x(self):
-        return self.get_center()[0]
-
-    def get_y(self):
-        return self.get_center()[1]
-
-    def get_height(self) -> float:
-        return V.frame_of(self._scene)[1]
-
-    def get_width(self) -> float:
-        return self.get_height() * self._aspect()
+    def copy(self) -> SavedFrame:
+        """The frame's place and size now, to come back to: `saved = frame.copy()`, then
+        `Transform(frame, saved)`."""
+        return SavedFrame(self._scene, *self._now())
 
     @property
     def height(self) -> float:
@@ -205,6 +260,14 @@ class CameraFrame:
 
     # -- stated values --------------------------------------------------------------------
     def _place(self, center=None, height=None) -> CameraFrame:
+        state = self._scene.__dict__.get("_script")
+        if state is not None and state.plays:
+            raise DiagnosticError(
+                "BASE_EDIT_AFTER_TIMELINE",
+                "this sets the camera's frame after a play, and a stated frame is where the film starts, so it would "
+                "change the picture from the first frame, where Manim changes it at this line. To cut to it here, "
+                "play it in no time: `s.play(frame.animate(run_time=0).move_to(c).set(width=w))`; to move there, "
+                "`s.play(frame.animate.move_to(c).set(width=w))`", *X.call_site())
         V.set_frame(self._scene, center=center, height=height)
         if center is not None and not (_is_expr(center[0]) or _is_expr(center[1])):
             self._updater_follows = False  # a centre of numbers ends what an updater followed
@@ -262,7 +325,7 @@ class CameraFrame:
             raise NotImplementedError("camera.frame.scale about an edge moves the frame's centre: scale it, then "
                                       "move_to the centre wanted")
         k = _number(scale_factor, "height")
-        (cx, cy), h = V.frame_of(self._scene)
+        (cx, cy), h = self._now()
         center = None
         if about_point is not None:
             px, py = about_point[0], about_point[1]
@@ -541,6 +604,25 @@ class FrameAnimation(Animation):
         raise _NotAFrameMethod(
             f"camera.frame.animate.{name}: the frame's animation moves its centre and its size: write it with "
             "move_to, shift, scale, set(width=...), set(height=...)")
+
+    def back_to(self, saved: SavedFrame) -> FrameAnimation:
+        """The frame as `frame.copy()` found it (`Transform(frame, saved)`)."""
+        (x, y), h = saved._now()
+        if _is_expr(x) or _is_expr(y):  # the camera follows a value, and does through the play
+            return self.set_height(h)
+        return self.move_to((x, y)).set_height(h)
+
+    def ends_at(self, center, height, r) -> tuple:
+        """The centre and height this leaves, from those it starts at, where its rate function
+        ends at `r` (`view.frame_changes`: both linear in it)."""
+        to = height
+        if self._height is not None:
+            to = self._height[1] if self._height[0] == "height" else self._height[1] * height
+        x, y = center
+        if self._center is not None:
+            kind, (a, b) = self._center
+            x, y = (x + r * (a - x), y + r * (b - y)) if kind == "center" else (x + r * a, y + r * b)
+        return (x, y), height + r * (to - height)
 
     # -- the compile ----------------------------------------------------------------------
     def changes(self):

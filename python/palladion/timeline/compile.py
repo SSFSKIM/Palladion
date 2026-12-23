@@ -57,7 +57,7 @@ from . import late_cues
 from . import mapped
 from . import owners
 from . import solve
-from . import trails
+from . import moments, trails
 from .presence import PresenceMixin, _Event, _name
 from .presence import _site as _item_site
 
@@ -182,6 +182,7 @@ def wire(scene, arm=None, *, for_build: bool = False) -> bytes:
                 compiler.lens.bind_live_boxes()
             if compiler.traces():  # after the camera and the lens have settled every read's node and frame
                 trails.bind_boxes(core.root)
+            moments.settle(compiler)  # last: every clip, and the frames each plays over
             out = core.to_wire()
             compiler.check_solve(out)  # after presence and every other writer (the solve page's B3)
             compiler.__dict__["_compiled"] = True  # the table is rolled back from here: no solve to read

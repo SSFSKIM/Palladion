@@ -121,6 +121,13 @@ def _mark(scene, *values) -> None:
         m[id(v)] = v
 
 
+def carry_marks(scene, old, new) -> None:
+    """`new`, the values `old` rewritten by the compile, are the camera's where `old` were."""
+    marks = scene.__dict__.get("_view_marks")
+    if marks:
+        _mark(scene, *(n for o, n in zip(old, new, strict=True) if _marked(scene, o)))
+
+
 def _marked(scene, v) -> bool:
     return _marks(scene).get(id(v)) is v
 

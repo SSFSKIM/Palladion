@@ -64,6 +64,9 @@ class _ValueChange(ManimAnimation):
     """What the two classes share: a change of the number's value tracker, and the
     compile hooks that keep its slots following it while the change plays."""
 
+    _NO_LAG = ("the number shows one value as it changes, all its digits together, so a lag starts nothing later; give "
+               "it none, and change several numbers one after another with a `LaggedStart` of their changes")
+
     def _plan(self, compiler) -> None:
         """The slots' `Choice` and `Translation` are how the number shows its value, not an
         author's updater: no animation that may play while the value changes holds them

@@ -39,16 +39,12 @@ class Recorded(ManimAnimation):
     def _record(self, target) -> None:
         """Manim's edits of its target, called on the chain `target`."""
 
-    def _chain_lag(self) -> float:
-        """The lag the chain orders the drawn members by: this animation's."""
-        return self.lag_ratio
-
     def _set_up(self):
         # The chain is this animation's own description of its change, never an item of
         # the timeline. Its lag is given before its first method, where the chain orders
-        # the drawn members; its rate function is this animation's, set when the changes
+        # what it goes over; its rate function is this animation's, set when the changes
         # are asked (`changes`).
-        vars(self)["target"] = self.mobjects[0].animate(lag_ratio=self._chain_lag())
+        vars(self)["target"] = self.mobjects[0].animate(lag_ratio=self.lag_ratio)
         self.target.site = self.site
         self._record(self.target)
         return None

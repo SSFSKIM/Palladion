@@ -323,7 +323,8 @@ class Create(ShowPartial):
     dash, each dash a member of the lag as in Manim (`dashed_reveal.py`); in a group with
     a `lag_ratio` below 1 each dashed path is one member, `lag_ratio=0` drawing all of them
     together. One whose dashes move with a live value is drawn along its path, dashes and
-    gaps, by one visible range."""
+    gaps, by one visible range. A text is drawn letter by letter, in a group too, where
+    `FadeIn(group, lag_ratio=...)` takes each text whole."""
 
     _by_dash = True
 
@@ -634,7 +635,9 @@ class SpiralIn(_Prepared):
 
     Named difference: Manim moves the shapes to their starting places at the author's
     line, so a shape already on screen before the animation shows there until it
-    starts; here it stays where it is until then."""
+    starts; here it stays where it is until then.
+
+    A `lag_ratio` starts the shapes one after another (Manim's takes one and ignores it)."""
 
     def __init__(self, shapes, scale_factor: float = 8, fade_in_fraction=0.3, *, run_time=1.0, rate_func=smooth,
                  lag_ratio: float = 0.0, reverse_rate_function: bool = False, name: str | None = None,
@@ -648,13 +651,14 @@ class SpiralIn(_Prepared):
         whole = self.mobjects[0]
         refuse_typeset_items(whole, type(self).__name__)
         c = at_start(whole).get_center()  # reads of the state when the animation starts
-        out: list[Change] = []
-        for shape in list(whole):
+        out, shapes = [], list(whole)
+        for i, shape in enumerate(shapes):
             view = at_start(shape)
             f, m = view.get_center(), _center_of_mass(shape)
-            out.extend(self._spiral(shape, m - c, (f - c) * self.scale_factor))
-            out.extend(self._fade(shape, view.get_fill_opacity(), view.get_stroke_opacity()))
-        return [(_rated, out)]
+            out.append((_rated(i, len(shapes)),
+                        [*self._spiral(shape, m - c, (f - c) * self.scale_factor),
+                         *self._fade(shape, view.get_fill_opacity(), view.get_stroke_opacity())]))
+        return out
 
     def _spiral(self, shape, mc, fc) -> list[Change]:
         def offset(a):
@@ -679,10 +683,13 @@ class SpiralIn(_Prepared):
                 for prop, o in (("fill_opacity", fill), ("stroke_opacity", stroke))]
 
 
-def _rated(anim, p):
-    """The rate function of progress alone: Manim's `SpiralIn.interpolate_mobject` applies
-    it itself (no lag, no reversal)."""
-    return anim.rate_func(p)
+def _rated(index: int, count: int):
+    """Shape `index`'s progress: the rate function of the animation's, at the shape's place in
+    the lag. No reversal, which Manim's `SpiralIn.interpolate_mobject` does not apply."""
+    def progress(anim, p):
+        lag = anim.lag_ratio
+        return anim.rate_func(p * ((count - 1) * lag + 1) - index * lag if lag and count > 1 else p)
+    return progress
 
 
 def _center_of_mass(shape):
@@ -723,6 +730,9 @@ class ShowIncreasingSubsets(_Prepared):
     is untouched (the subject is on screen throughout, as in Manim). A typeset subject
     (a `Text`, an equation), whose submobjects in Manim are its letters or glyphs, is
     refused until those are members here."""
+
+    _NO_LAG = ("it shows the members one after another already, by count, so a lag changes nothing; `run_time` sets how "
+               "fast they come, `rate_func` how evenly")
 
     def __init__(self, group, suspend_mobject_updating: bool = False, int_func=np.floor,
                  reverse_rate_function: bool = False, *, run_time=1.0, rate_func=smooth, lag_ratio: float = 0.0,

@@ -485,6 +485,8 @@ class ScriptState:
         self.replaced: dict[int, _Unknown] = {}  # datasets invalidated by a drawing replacement
         self.worn: dict[int, int] = {}  # id(source) whose shadow is a copy of its target -> the play that made it one
         self.plays = 0  # the plays applied
+        self.frame = None  # the camera's frame after them, `((x, y), height)`; None: as authored
+        self.frame_unknown = None  # `(the animation, why)` where that is not known
         self._answers: dict[int, tuple] = {}  # id(handle) -> (weakref, version, what a read of it answers)
         self._temps: dict[int, weakref.ref] = {}  # copies made for one read, read as shadows (`_temporary`)
 
@@ -719,6 +721,7 @@ class ScriptState:
         self._play = item
         leaves: list[_Leaf] = []
         self._leaves(item, leaves, end=None)
+        self._framed(item, leaves)
         acting = []
         for leaf in leaves:
             # Follow the same handles the timeline takes. A replacement
@@ -778,6 +781,31 @@ class ScriptState:
                     if cut is not None:
                         cut.publish()
         self._answers.clear()
+
+    def _framed(self, play, leaves) -> None:
+        """The camera's frame at the end of `play`: each of its animations in time order."""
+        from palladion.plot.camera import FrameAnimation
+
+        from .order import Order
+        from .view import frame_of
+
+        moves = [leaf for leaf in leaves if isinstance(leaf.item, FrameAnimation)]
+        if not moves or self.frame_unknown is not None:
+            return
+        order = Order(play, self._scene().core) if len(moves) > 1 else None
+        left, (centre, height) = moves, self.frame or frame_of(self._scene())
+        while left:
+            first = [a for a in left if all(a is b or order.before(a.item, b.item) for b in left)]
+            if len(first) != 1:
+                self.frame_unknown = left[1].item, "plays beside another animation of the frame, in no known order"
+                return
+            (leaf,), left = first, [a for a in left if a is not first[0]]
+            r = _ends(leaf.item, 1.0, leaf.end)
+            if r is None:
+                self.frame_unknown = leaf.item, _NO_NUMBER
+                return
+            centre, height = leaf.item.ends_at(centre, height, r)
+        self.frame = centre, height
 
     def _refilled(self, leaf):
         """`leaf` on what now stands in its groups' slots."""
