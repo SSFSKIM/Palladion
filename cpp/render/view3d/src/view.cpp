@@ -1,6 +1,7 @@
 #include "palladion/render/view3d/view.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -1161,6 +1162,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   }
   auto p = raster_step::pipeline("view3d.opaque");
   p.colors.push_back({gpu::Format::R32Uint});
+  if (std::getenv("PLD_TRIAL_NO_DRAW_NUMBERS")) p.colors.back().writeMask = 0;  // what the second target costs
   x.pipelines.push_back(p);
   p.colors.clear();
   p.depthCompare = gpu::CompareOp::Always;
