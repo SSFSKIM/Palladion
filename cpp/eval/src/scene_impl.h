@@ -400,12 +400,15 @@ bool place_shows(const std::vector<NodePrep>& nodes, const Ordered& o, const Nod
   return true;
 }
 
-/// Whether that follows something that varies: `order(node)`, the node's Order; `paint(node)`, its paint step.
-template <class OrderVaries, class PaintVaries>
-bool place_follows(const std::vector<NodePrep>& nodes, const Ordered& o, OrderVaries&& order, PaintVaries&& paint) {
+/// Whether that follows something that varies: `order(node)`, the node's Order; `shows(node)`, of its paint step, whether
+/// it is visible.
+template <class OrderVaries, class ShowsVaries>
+bool place_follows(const std::vector<NodePrep>& nodes, const Ordered& o, OrderVaries&& order, ShowsVaries&& shows) {
   if (order(o.node)) return true;
-  for (std::uint32_t by : o.reach)
-    if ((nodes[by].ordered && order(by)) || (nodes[by].parent >= 0 && paint(std::uint32_t(nodes[by].parent)))) return true;
+  for (std::uint32_t by : o.reach) {
+    if (nodes[by].ordered && order(by)) return true;
+    if (nodes[by].parent >= 0 && shows(std::uint32_t(nodes[by].parent))) return true;
+  }
   return false;
 }
 

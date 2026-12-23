@@ -1676,6 +1676,38 @@ TEST(SceneCorpus, AnOrderIsPlacedWhereItChanges) {
   }
 }
 
+/// What stands beside a node in a group that fades is not written again as the group fades: only whether the group
+/// shows is in its place, and the fade in the group's own.
+TEST(SceneCorpus, AFadeOfTheNamedNodesGroupWritesNothingOfWhatStandsBesideIt) {
+  Package s;
+  Spans span{s, {}};
+  const auto hand = s.group();
+  const auto thumb = s.path(hand, unit_square());
+  const auto sword = s.group();
+  styled(s, thumb);
+  for (int k = 0; k < 3; ++k) styled(s, s.path(sword, unit_square()));
+  s.pkg->composition->nodes[sword]->order_by.emplace_back(thumb, S::OrderSide::InFront);
+  s.base(sword, P::Order, constant({1}));
+  s.tween(hand, P::Opacity, span(2, 8), constant({1}), constant({0.25}));
+  s.tween(hand, P::Visible, span(14, 1), constant({1}), constant({0}));  // and hides the sword with it
+  span.finish(18);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("a-fade-beside-an-order", *built);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  for (std::int64_t f = 0; f < 18; ++f) {
+    const std::uint64_t made = w.counts().records_made;
+    ir::Diagnostics x;
+    const auto desc = w.describe(f, {1}, x);
+    ASSERT_TRUE(desc) << messages(x);
+    if (f > 2 && f < 10) EXPECT_EQ(w.counts().records_made - made, 2u) << "frame " << f << ": the thumb's fill and stroke";
+    EXPECT_EQ(desc->overlay[0]->draws.empty(), f >= 15) << "frame " << f;
+  }
+}
+
 TEST(SceneCorpus, AnOrderAnExpressionChangesInsideAFrame) {
   Package s;
   Spans span{s, {}};

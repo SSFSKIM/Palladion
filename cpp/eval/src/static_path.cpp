@@ -41,6 +41,7 @@ static_assert(kPropertyCount <= 64, "NodeVaries holds a property per bit");
 struct NodeVaries {
   std::uint64_t properties = 0;  // by PropertyId bit
   bool transform = false, paint = false, geometry = false;
+  bool shows = false;  // of its paint, whether it is visible
   bool has(S::PropertyId p) const { return properties >> std::uint32_t(p) & 1u; }
   bool any(std::span<const S::PropertyId> ids) const {
     for (S::PropertyId p : ids)
@@ -147,10 +148,12 @@ bool varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span span, std:
       v.transform = out;
       return out;
     case Kind::Paint:
-      out = out || v.any(kPaintProps) || (parent && parent->paint) ||
-            (p.ordered && place_follows(
-                              e.nodes, *p.ordered, [&](std::uint32_t i) { return varies[i].has(S::PropertyId::Order); },
-                              [&](std::uint32_t i) { return varies[i].paint; }));
+      v.shows = out || v.has(S::PropertyId::Visible) || (parent && parent->shows) ||
+                (p.ordered && place_follows(
+                                  e.nodes, *p.ordered,
+                                  [&](std::uint32_t i) { return varies[i].has(S::PropertyId::Order); },
+                                  [&](std::uint32_t i) { return varies[i].shows; }));
+      out = v.shows || v.any(kPaintProps) || (parent && parent->paint);
       v.paint = out;
       return out;
     case Kind::Geometry:

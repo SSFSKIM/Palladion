@@ -658,6 +658,8 @@ bool Preparer::run() {
           e_.snapshot_nodes.insert(e_.snapshot_nodes.end(), use->stops.begin(), use->stops.end());
         }
     }
+    for (const Ordered& o : e_.ordered)  // where it is painted, and whether what holds that place shows
+      e_.snapshot_nodes.insert(e_.snapshot_nodes.end(), o.reach.begin(), o.reach.end());
     if (three_d) {
       e_.snapshot_nodes.push_back(std::uint32_t(e_.camera));
       for (std::uint32_t i = 0; i < count; ++i)

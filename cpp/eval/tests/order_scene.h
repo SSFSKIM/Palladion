@@ -168,6 +168,8 @@ inline OrderScene order_scene(std::uint32_t seed, std::uint32_t count, std::int6
     value(i, P::ZIndex, n.z, 0, [&] { return double(pick(3)) - 1; });
     value(i, P::PaintRank, n.rank, 0, [&] { return double(pick(2)); });
     value(i, P::Visible, n.visible, 1, [&] { return pick(4) ? 1.0 : 0.0; });
+    std::vector<double> faded;  // moves nothing in the order
+    value(i, P::Opacity, faded, 1, [&] { return pick(2) ? 0.5 : 0.75; });
     n.order.assign(std::size_t(frames), 0);
     if (!n.by.empty())
       value(i, P::Order, n.order, 0, [&] { return double(pick(std::uint32_t(n.by.size()) + 1)); });

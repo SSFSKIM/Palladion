@@ -29,7 +29,8 @@ namespace {
 using Kind = EvalStep::Kind;
 using P = S::PropertyId;
 
-static_assert(eval::kPropertyCount <= 64, "Scratch::properties holds a property per bit");
+constexpr unsigned kShowsBit = 63;  // Scratch::properties
+static_assert(eval::kPropertyCount <= kShowsBit, "Scratch::properties holds a property per bit, and one more");
 
 bool any_of(std::uint64_t bits, std::span<const P> ids) {
   for (P p : ids)
@@ -480,18 +481,18 @@ bool Varies::step_varies(std::uint32_t slot, Span span, Scratch& sc, bool forced
       out = out || (sc.transform_carried[at] && read_node_[i]);
       break;
     case Kind::Paint: {
-      // Its reads, and where it may be ordered by others, whose parents' visibility is in its own
-      // (static_path.cpp): under D19 the Visible and Opacity part of theirs.
+      // Its reads, and where it may be ordered by others, whether their parents show (static_path.cpp): a parent that
+      // fades leaves it as it is.
+      const auto varies_at = [&](std::uint32_t n, unsigned bit) {
+        return node_slot_[n] >= 0 && (sc.properties[std::size_t(node_slot_[n])] >> bit & 1u);
+      };
       const bool own = out || (p.ordered && eval::place_follows(
                                                 e_.nodes, *p.ordered,
-                                                [&](std::uint32_t n) {
-                                                  const std::int32_t k = node_slot_[n];
-                                                  return k >= 0 && (sc.properties[std::size_t(k)] >> std::uint32_t(P::Order) & 1u);
-                                                },
-                                                [&](std::uint32_t n) {
-                                                  const std::int32_t k = node_slot_[n];
-                                                  return k >= 0 && (C && !under_[n] ? sc.paint_vo : sc.paint)[std::size_t(k)];
-                                                }));
+                                                [&](std::uint32_t n) { return varies_at(n, unsigned(P::Order)); },
+                                                [&](std::uint32_t n) { return varies_at(n, kShowsBit); }));
+      if (!e_.ordered.empty() && (own || (props >> std::uint32_t(P::Visible) & 1u) ||
+                                  (p.parent >= 0 && varies_at(std::uint32_t(p.parent), kShowsBit))))
+        props |= std::uint64_t(1) << kShowsBit;
       out = own || any_of(props, kPaintProps);
       if (!C || !under_[i]) {
         out = out || (up >= 0 && sc.paint[std::size_t(up)]);
