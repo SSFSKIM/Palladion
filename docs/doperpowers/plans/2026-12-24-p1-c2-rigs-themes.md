@@ -51,6 +51,13 @@ Not measured: what drawing him costs a GPU.
 
 **M2. Face and hands.** Brows, lids, eyes that look, mouths and hands as parts of a pose; a blink that hides a change of drawing; expressions mixed from others. Accepted when one head carries eight expressions an onlooker names without being told, and goes between any two of them without a fold.
 
+**M2b. Light that lies on a figure.** It comes before themes and creatures, since the owner chose painterly light as the look to finish first and, among four stills of it, "Drawn light" (2026-12-24): clean shapes with lamplight over them as a few large shapes, hard in one place and soft in another. A light shape is an outline like any other here, a constant matrix times a few values, and the lamp's place is among the values:
+- *on a round limb* the light ends where the limb turns from the lamp: one place across it a bone, from the bone's direction and the lamp's, carried along the bend (`rigmath.py`'s `terminator`);
+- *on a head* it ends on an ellipse of its `Form`: for a lamp anywhere, the lit part is bounded by half that ellipse and half the outline, both sums of three values;
+- *drawn by hand* for a few directions of the lamp, as outlines that share their curves (`Alike`), and mixed as it goes round: for a nose's shadow and a cheek that no ellipsoid has.
+
+Each is clipped to the part it lies on, and its soft edge is `C2-shapes-svg`'s edge paint when that is there. Accepted when a lamp goes round a figure that turns its head and lifts an arm, and no light shape jumps, leaves its part or lags behind it.
+
 **M3. Themes.** Scripts 5 and 6's tokens: colour, line, corner, type; and a film's own shadow and glow (strength, softness, direction, colour), so that `shadow=True` and `glow=True` give the film's and an object may still set its own (the names agreed with `C2-shapes-svg`). *Begins* with M1, and needs `C2-shapes-svg`'s gradients for tuples of colours. Accepted when one scene is drawn in three themes with no line of it changed, a dusk falls over it as an animation, and a constant theme costs a frame nothing.
 
 **M4. Painted layers on the same rig.** An image that bends, by the weights of D2. *Begins* when `light-transport`'s paint through a mesh is there (need 5 of the ledger).
