@@ -133,6 +133,7 @@ void csSharesRest(uint3 t : SV_DispatchThreadID) {
     if (t.x < gShares.room) gShares.rest[t.x] = sharesOf(t.x + 5u);
 }
 
+#include "../tier1/half16.slang"
 // A stored view's samples, eight floats each (its O, W and S), then of each the surface's place in the list plus two, one
 // for a pixel's first, or none; then the depth, the entity and how many surfaces the pixel has.
 struct ViewArgs {
@@ -160,8 +161,8 @@ void csView(uint3 t : SV_DispatchThreadID) {
         float4 ow = gView.ow.Load(int3(p, 0)), s = gView.light.Load(int3(p, 0));
         if (edge != 0u) {
             uint* w = gView.store + 16u * (edge - 1u) + 4u * j;
-            ow = float4(f16tof32(w[0] & 0xffffu), f16tof32(w[0] >> 16), f16tof32(w[1] & 0xffffu), f16tof32(w[1] >> 16));
-            s = float4(f16tof32(w[2] & 0xffffu), f16tof32(w[2] >> 16), f16tof32(w[3] & 0xffffu), 0.0);
+            ow = float4(unpackHalf2(w[0]), unpackHalf2(w[1]));
+            s = float4(unpackHalf2(w[2]), unpackHalf2(w[3]));
         }
         [ForceUnroll] for (uint c = 0; c < 4; ++c) { to[8u * j + c] = ow[c]; to[8u * j + 4u + c] = s[c]; }
         to[32u + j] = 0.0;
