@@ -78,12 +78,12 @@ void register_today_kinds(Registry& r) {
   composite.inputs = {port_of("view3d", triple(), true, true), port_of("overlay", overlay(), true, true)};
   // The entity buffer is composited at the shutter's first step only (cpp/render/frame's step_kind).
   composite.inputs[0].ids_reads = composite.inputs[1].ids_reads = IdsRead::First;
-  composite.params = {param("background", ParamType::F32, 3), param("frame_size", ParamType::F32, 2)};
+  composite.params = {param("background", ParamType::F32, 3), param("frame_size", ParamType::F32, 2), param("look", ParamType::U32)};
   composite.output = fixed(picture());
   composite.ids = true;
   r.add_kind(std::move(composite));
 
-  for (OutputKind o : {OutputKind::Rgba8, OutputKind::Nv12, OutputKind::Surface}) {
+  for (OutputKind o : {OutputKind::Rgba8, OutputKind::Nv12, OutputKind::Surface, OutputKind::Surface10}) {
     NodeKind out;
     out.id = output_kind_id(o);
     out.stage = Stage::Output;
@@ -100,6 +100,7 @@ const char* output_kind_id(OutputKind k) {
     case OutputKind::Rgba8: return "engine.out.rgba8";
     case OutputKind::Nv12: return "engine.out.nv12";
     case OutputKind::Surface: return "engine.out.surface";
+    case OutputKind::Surface10: return "engine.out.surface10";
   }
   return "?";
 }
@@ -121,18 +122,23 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   const scene::Scene3& s3 = *d.scene3;
 
   // The 3D view: one node, or one per step when anything 3D varies inside the shutter.
-  const bool has3d = !s3.draws.empty() || !s3.cards.empty() || !s3.lights.empty() ||
-                     s3.environment != scene::Vec3{0, 0, 0};
-  const std::size_t steps3 = has3d ? scene::scene3_steps(d) : 1;
+  const bool has3d = !s3.draws.empty() || !s3.cards.empty() || scene::lit(s3);
+  const std::size_t all = has3d ? scene::scene3_steps(d) : 1;
+  // A caller that takes two views for a shutter takes one where only light changes in it: under the mean of its steps,
+  // which is what their pictures would add up to, or as it is in the middle where a lamp turns or moves.
+  const bool lamps_alone = roots.two_views && !roots.ids && all > 1 && scene::moving_steps(d) == 1;
+  const std::size_t light = scene::only_dims(s3) ? all : all / 2;
+  const std::size_t steps3 = lamps_alone ? 1 : all;
   std::vector<std::optional<NodeRef>> v3(steps3);
   std::vector<Input> surfaces;
   for (const scene::Draw3& draw : s3.draws)
     if (draw.kind == scene::Draw3::Kind::Kernel && draw.kernel.u_samples && draw.kernel.v_samples)
       surfaces.push_back(Input::of(b.add(kExprSurface, expr_surface_params(draw.kernel))));
-  if (has3d)
+  const bool pair = roots.two_views && !roots.ids && steps3 >= 4 && steps3 % 4 == 0 && d.overlay.size() <= 1;
+  if (has3d && !pair)
     for (std::size_t k = 0; k < steps3; ++k)
       v3[k] = b.add("engine.view3d",
-                    {Value::of(view.hash), Value::of(s3.hash), Value::u32(std::uint32_t(steps3 == 1 ? 0 : k))},
+                    {Value::of(view.hash), Value::of(s3.hash), Value::u32(std::uint32_t(lamps_alone ? light : steps3 == 1 ? 0 : k))},
                     {surfaces});
 
   // The overlay: one node per step with draws (equal hashes become one node).
@@ -160,8 +166,16 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     view_in.push_back(at(v3, k));
     overlay_in.push_back(d.overlay.empty() ? Input::absent() : at(ov, k));
   }
-  const NodeRef comp = b.add("engine.composite", {Value::f32s(view.background), Value::f32s(view.frame_size)},
-                             {std::move(view_in), std::move(overlay_in)});
+  const Value look = Value::u32(std::uint32_t(view.look));
+  NodeRef comp;
+  if (pair) {
+    comp = b.add("engine.shutter", {Value::f32s(view.background), Value::f32s(view.frame_size), look, Value::of(view.hash),
+                                    Value::of(s3.hash), Value::u32(std::uint32_t(steps3))},
+                 {surfaces, {ov.empty() ? Input::absent() : at(ov, 0)}});
+  } else {
+    comp = b.add("engine.composite", {Value::f32s(view.background), Value::f32s(view.frame_size), look},
+                 {std::move(view_in), std::move(overlay_in)});
+  }
   b.picture(comp);
   // One node per output asked for, each reading the picture; the cache write roots the rgba8 node, the frames output's
   // when both are asked (one node: equal hashes merge).

@@ -179,7 +179,7 @@ inline std::shared_ptr<const graph::RegistrySnapshot> registry(const Options& o 
 // the overlay alone. The frame context keeps the description itself.
 inline Frame overlay_only(const Frame& d) {
   const scene::Scene3& s3 = *d->scene3;
-  if (s3.draws.empty() && s3.cards.empty() && s3.lights.empty() && s3.environment == scene::Vec3{0, 0, 0}) return d;
+  if (s3.draws.empty() && s3.cards.empty() && !scene::lit(s3)) return d;
   auto p = std::make_shared<scene::FrameDescription>(*d);
   auto empty = std::make_shared<scene::Scene3>();
   empty->hash = scene::scene3_hash(*empty);
@@ -215,7 +215,8 @@ struct NodeFrame {
 
   NodeFrame(gpu::Device& dev, std::shared_ptr<const graph::RegistrySnapshot> reg, Frame frame,
             regions::ResourceFn paths, Size size = {}, uint32_t steps = 1, const Tuning& tuning = {},
-            graph::Chooser* chooser = nullptr, std::shared_ptr<const graph::Pipelines> warmed = {}, bool with_ids = true)
+            graph::Chooser* chooser = nullptr, std::shared_ptr<const graph::Pipelines> warmed = {}, bool with_ids = true,
+            LightSteps light = LightSteps::Cpu)
       : device(dev), d(std::move(frame)), pipelines(std::move(warmed)), ids(with_ids) {
     if (!pipelines) pipelines = graph::Pipelines::warm(*reg, device, nullptr, &error);
     if (!pipelines) return;
@@ -236,7 +237,7 @@ struct NodeFrame {
     settings = *p->settings;
     preset = graph::resolve_preset(*p, *reg, device.deviceClass(), device.facts(), &error);
     if (!preset) return;
-    data = FrameData::make(d);
+    data = FrameData::make(d, nullptr, nullptr, nullptr, light);
     regions::Producers producers;
     if (preset->group(kKind) == kGroup) producers.coverage = data;
     else producers.overlay = overlay2d::FrameData::make(*d);

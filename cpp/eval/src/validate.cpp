@@ -18,6 +18,7 @@
 
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/glyph_nodes.h"
+#include "palladion/eval/lights.h"
 #include "palladion/eval/morph_bake.h"
 #include "palladion/eval/path_ops.h"
 #include "palladion/eval/properties.h"
@@ -50,9 +51,11 @@ struct DirectRef {
   bool last_optional;  // a 2D curve's z, a linear tween's rate: `none` when absent
 };
 const std::vector<DirectRef>& direct_refs() {
-  static const std::vector<DirectRef> refs = {
+  // Never destroyed, as the set below: a daemon may be opening a package on a thread at its process's end.
+  static const auto& refs = *new std::vector<DirectRef>{
       {"ParametricCurve", {"x", "y", "z"}, 1, true},
       {"ParametricSurface", {"x", "y", "z"}, 2, false},
+      {"ColorBy", {"formula"}, 2, true},
       {"Tween", {"rate"}, 1, true},
       {"LayoutPose", {"rate"}, 1, true},
       {"LayoutTravel", {"rate"}, 1, true},
@@ -427,7 +430,25 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     case schema::PropertyId::GradientFrom:
     case schema::PropertyId::GradientTo:
       return kind != schema::NodeKind::LinearGradient && kind != schema::NodeKind::RadialGradient;
+    case schema::PropertyId::ColorByShare: {
+      const schema::Surface* s = n.kind_as_Surface();
+      return !s || !s->color_by();
+    }
+    case schema::PropertyId::Power: {
+      const schema::Light* l = n.kind_as_Light();
+      return !l || l->kind() != schema::LightKind::Rectangle;
+    }
+    case schema::PropertyId::Illuminance: {
+      const schema::Light* l = n.kind_as_Light();
+      return l && l->kind() == schema::LightKind::Rectangle;
+    }
+    case schema::PropertyId::HorizonColor:
+    case schema::PropertyId::GroundColor: {
+      const schema::Light* l = n.kind_as_Light();
+      return !l || l->kind() != schema::LightKind::Sky;
+    }
     case schema::PropertyId::LayerOpacity: return !shows_in_2d(kind);
+    case schema::PropertyId::BlurSigma: return kind != schema::NodeKind::SoftPicture;
     default: return false;
   }
 }
@@ -463,6 +484,22 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   auto kind_name = [&](std::uint32_t i) { return std::string(schema::EnumNameNodeKind(nodes->Get(i)->kind_type())); };
   for (const auto& [i, id] : wrong) {
     const schema::NodeKind kind = nodes->Get(i)->kind_type();
+    if (id == P::ColorByShare) {
+      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): color_by_share", " is a surface's that is coloured by value", "");
+      continue;
+    }
+    if (id == P::Power || id == P::Illuminance || id == P::HorizonColor || id == P::GroundColor) {
+      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name),
+             id == P::Power         ? " is a Rectangle light's strength, in lumens"
+             : id == P::Illuminance ? " is not a Rectangle light's strength; its Power is, in lumens"
+                                    : " is a Sky's",
+             "");
+      continue;
+    }
+    if (id == P::BlurSigma) {
+      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): blur_sigma", " is a SoftPicture's", "");
+      continue;
+    }
     if (id == P::StopOffset || id == P::GradientFrom || id == P::GradientTo) {
       refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name),
              id == P::StopOffset ? " is a GradientStop's place" : " is an end of a LinearGradient or a RadialGradient", "");
@@ -496,10 +533,11 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   return ok;
 }
 
-// ------------------------------------------------------------------ gradients, blend modes, clips and masks (C2)
+// ------------------------------------------------------------------ paints, blend modes, clips and masks (C2)
 
-/// What a use, a gradient and a stop may name and lie under (package.fbs), where a clip and a mask may be, and where a
-/// gradient, a blend mode or a group that shows as one can be drawn. A cycle cannot be written: a use names a gradient, a gradient a list, and neither holds a use.
+/// What a use, a definition and a stop may name and lie under (package.fbs), where a clip and a mask may be, and where a
+/// definition, a blend mode or a group that shows as one can be drawn. Of all these only a SoftPicture can lead back to
+/// what uses it.
 bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   using K = schema::NodeKind;
   const schema::Composition* comp = pkg.composition();
@@ -563,6 +601,18 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       refuse(ir::code("GROUP_INVALID"), i, name(i) + " has a mask_kind of None; a group without a mask has no Mask child");
     if (n.part() == schema::Part::Content) continue;
     const std::int32_t up = parent(i);
+    if (n.part() == schema::Part::Source) {
+      if (!shows_in_2d(kind(i)))
+        refuse(ir::code("GROUP_INVALID"), i, name(i) + ", a source for pictures, draws nothing in 2D");
+      else if (up >= 0 && kind(std::uint32_t(up)) != K::Group && kind(std::uint32_t(up)) != K::FlexContainer &&
+               kind(std::uint32_t(up)) != K::GridContainer)
+        refuse(ir::code("GROUP_INVALID"), i, name(i) + ", a source for pictures, lies under " + name(std::uint32_t(up)) +
+                                                 "; it is a root, or a child of a Group, FlexContainer or GridContainer");
+      else if (solid_in[i] >= 0)
+        refuse(ir::code("GROUP_UNSUPPORTED"), i, name(i) + ", a source for pictures, holds 3D content, " +
+                                                     name(std::uint32_t(solid_in[i])) + ", which no 2D picture can hold");
+      continue;
+    }
     const bool clips = n.part() == schema::Part::Clip;
     const std::string what = name(i) + (clips ? ", a clip," : ", a mask,");
     if (up < 0 || (kind(std::uint32_t(up)) != K::Group && kind(std::uint32_t(up)) != K::FlexContainer &&
@@ -581,7 +631,8 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     held = i;
     if (!shows_in_2d(kind(i)))
       refuse(ir::code("GROUP_INVALID"), i, what + " draws nothing in 2D");
-    else if (clips && (kind(i) != K::Path2D || n.kind_as_Path2D()->source_type() == schema::PathSource::LatticeLines))
+    else if (clips && (kind(i) != K::Path2D || n.kind_as_Path2D()->source_type() == schema::PathSource::LatticeLines ||
+                       n.kind_as_Path2D()->source_type() == schema::PathSource::NONE))
       refuse(ir::code("GROUP_INVALID"), i, what + " is no one path; make several shapes, or a text, the group's mask");
     if (n.blend() != schema::BlendMode::Normal || (clips && (n.isolate() || layered[i])))
       refuse(ir::code("GROUP_INVALID"), i,
@@ -594,8 +645,9 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     if (up >= 0 && nodes->Get(std::uint32_t(up))->part() == schema::Part::Clip && !is_definition(kind(i)))
       refuse(ir::code("GROUP_INVALID"), i, name(i) + " lies under a clip, which holds nothing");
     alone[i] = n.isolate() || layered[i] || mask[i] >= 0;
-    inside[i] = up >= 0 && (alone[std::size_t(up)] || inside[std::size_t(up)] ||
-                            nodes->Get(std::uint32_t(up))->blend() != schema::BlendMode::Normal);
+    // What only pictures show lies on nothing of the frame's.
+    inside[i] = n.part() == schema::Part::Source || (up >= 0 && (alone[std::size_t(up)] || inside[std::size_t(up)] ||
+                            nodes->Get(std::uint32_t(up))->blend() != schema::BlendMode::Normal));
     if (!alone[i] && clip[i] < 0) continue;
     const std::string what = name(i) + " shows as one (" +
                              (clip[i] >= 0   ? "it has a clip"
@@ -610,9 +662,86 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       refuse(ir::code("GROUP_UNSUPPORTED"), i,
              what + "and holds 3D content, " + name(std::uint32_t(solid_in[i])) + ", which no 2D picture can hold");
   }
+  // What the picture of a source shows: per source in use, the sources its nodes paint with, and its first lattice.
+  std::map<std::uint32_t, std::vector<std::uint32_t>> leads;
+  std::map<std::uint32_t, std::int64_t> lattice;
+  const auto source_of = [&](const schema::PaintUse* use) -> std::int64_t {  // of a SoftPicture with a source; else -1
+    if (!use || use->node() >= count) return -1;
+    const schema::SoftPicture* soft = nodes->Get(use->node())->kind_as_SoftPicture();
+    return soft && soft->source() < count ? std::int64_t(soft->source()) : -1;
+  };
+  std::vector<std::vector<std::uint32_t>> below;
+  const std::function<void(std::uint32_t)> look_into = [&](std::uint32_t source) {
+    if (leads.count(source)) return;
+    if (below.empty()) {
+      below.resize(count);
+      for (std::uint32_t i = 0; i < count; ++i)
+        if (const std::int32_t up = parent(i); up >= 0) below[std::size_t(up)].push_back(i);
+    }
+    auto& out = leads[source];
+    std::int64_t& lines = lattice[source] = -1;
+    std::vector<std::uint32_t> stack{source};
+    while (!stack.empty()) {
+      const std::uint32_t m = stack.back();
+      stack.pop_back();
+      if (const schema::Path2D* path = nodes->Get(m)->kind_as_Path2D()) {
+        for (const schema::PaintUse* use : {path->fill_paint(), path->stroke_paint()})
+          if (const std::int64_t s = source_of(use); s >= 0) out.push_back(std::uint32_t(s));
+        if (lines < 0 && path->source_type() == schema::PathSource::LatticeLines) lines = m;
+      }
+      for (std::uint32_t c : below[m])
+        if (nodes->Get(c)->part() != schema::Part::Source) stack.push_back(c);
+    }
+    for (std::size_t k = 0; k < out.size(); ++k) look_into(out[k]);  // by index: `out` stays, a map moves nothing
+  };
+  // Whether the picture of `source` leads back to it.
+  const auto circular = [&](std::uint32_t source) {
+    std::vector<std::uint32_t> stack = leads[source];
+    std::set<std::uint32_t> seen;
+    while (!stack.empty()) {
+      const std::uint32_t s = stack.back();
+      stack.pop_back();
+      if (s == source) return true;
+      if (seen.insert(s).second) stack.insert(stack.end(), leads[s].begin(), leads[s].end());
+    }
+    return false;
+  };
   for (std::uint32_t i = 0; i < count; ++i) {
     const schema::Node& n = *nodes->Get(i);
     const std::int32_t up = parent(i);
+    if (const schema::SoftPicture* soft = n.kind_as_SoftPicture()) {
+      const std::uint32_t source = soft->source();
+      if (source >= count || !shows_in_2d(kind(source)) || nodes->Get(source)->part() == schema::Part::Clip) {
+        refuse(ir::code("PAINT_INVALID"), i,
+               name(i) + " is the picture of " + named(source) +
+                   (source < count && nodes->Get(source)->part() == schema::Part::Clip ? ", a clip, which shows nowhere"
+                                                                                       : ", which draws nothing in 2D"));
+      } else {
+        look_into(source);
+        if (solid_in[source] >= 0)
+          refuse(ir::code("PAINT_UNSUPPORTED"), i, name(i) + " is the picture of " + name(source) + ", which holds 3D content, " +
+                                                       name(std::uint32_t(solid_in[source])) + "; no 2D picture can hold it");
+        else if (lattice[source] >= 0)
+          refuse(ir::code("PAINT_UNSUPPORTED"), i,
+                 name(i) + " is the picture of " + name(source) + ", which holds LatticeLines, " +
+                     name(std::uint32_t(lattice[source])) + ", whose lines are drawn for the frame's view");
+        else if (circular(source))
+          refuse(ir::code("PAINT_INVALID"), i, name(i) + " is the picture of " + name(source) +
+                                                   ", which holds a path painted with it, directly or through other pictures");
+      }
+      if (soft->inverse() && !soft->tinted())
+        refuse(ir::code("PAINT_INVALID"), i, name(i) + " is an inverse that is not tinted; the inverse of a picture has no colours of its own");
+      if (soft->interpolation() != schema::Interpolation::Encoded && soft->interpolation() != schema::Interpolation::Linear)
+        refuse(ir::code("PAINT_UNSUPPORTED"), i, name(i) + " is blurred in OkLab; a blur takes its means in Encoded or Linear");
+      if (const auto* props = n.properties())
+        for (const schema::Property* p : *props)
+          if (const schema::Constant* c = p->id() == schema::PropertyId::BlurSigma ? p->value_as_Constant() : nullptr; c && c->values())
+            for (const double v : *c->values())
+              if (!(v >= 0)) {
+                refuse(ir::code("PAINT_INVALID"), i, name(i) + " has a blur_sigma below 0");
+                break;
+              }
+    }
     const bool stop = kind(i) == K::GradientStop, in_list = up >= 0 && kind(std::uint32_t(up)) == K::StopList;
     if (stop != in_list)
       refuse(ir::code("PAINT_INVALID"), i,
@@ -622,13 +751,23 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     if (const std::uint32_t list = stops_of(n); list != 0xFFFFFFFFu && (list >= count || kind(list) != K::StopList))
       refuse(ir::code("PAINT_INVALID"), i, name(i) + " takes its stops from " + named(list) + "; a gradient's stops are a StopList");
     const schema::Path2D* path = n.kind_as_Path2D();
+    if (path && path->source_type() == schema::PathSource::NONE) {
+      const schema::PaintUse* use = path->fill_paint();
+      const schema::SoftPicture* soft = use && use->node() < count ? nodes->Get(use->node())->kind_as_SoftPicture() : nullptr;
+      if (!soft || soft->inverse())
+        refuse(ir::code("PACKAGE_INVALID"), i,
+               name(i) + " is a Path2D with no source; only one whose fill is a SoftPicture that is not inverse has none");
+      else if (path->stroke_paint())
+        refuse(ir::code("PAINT_INVALID"), i, name(i) + "'s stroke paint has no path to paint: the node has no source");
+    }
     for (const bool fill : {true, false}) {
       const schema::PaintUse* use = !path ? nullptr : fill ? path->fill_paint() : path->stroke_paint();
       if (!use) continue;
       const std::string what = name(i) + "'s " + (fill ? "fill" : "stroke") + " paint";
       const std::uint32_t of = use->node();
-      if (of >= count || (kind(of) != K::LinearGradient && kind(of) != K::RadialGradient)) {
-        refuse(ir::code("PAINT_INVALID"), i, what + " uses " + named(of) + ", which is no gradient");
+      const bool soft = of < count && kind(of) == K::SoftPicture, image = of < count && kind(of) == K::ImagePaint;
+      if (of >= count || (kind(of) != K::LinearGradient && kind(of) != K::RadialGradient && !soft && !image)) {
+        refuse(ir::code("PAINT_INVALID"), i, what + " uses " + named(of) + ", which is no gradient, SoftPicture or ImagePaint");
         continue;
       }
       if (use->place())
@@ -637,10 +776,13 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
             refuse(ir::code("PAINT_INVALID"), i, what + "'s place holds a number that is not finite");
             break;
           }
+      const std::string a = soft ? " is a picture" : image ? " is an image" : " is a gradient";
+      if (soft && use->unit() != schema::PaintUnit::User)
+        refuse(ir::code("PAINT_INVALID"), i, what + a + ", which lies where its source lies, in no box; its unit is User");
       if (card[i])
-        refuse(ir::code("PAINT_UNSUPPORTED"), i, what + " is a gradient on an in-world card, which is not drawn yet");
+        refuse(ir::code("PAINT_UNSUPPORTED"), i, what + a + " on an in-world card, which is not drawn yet");
       else if (path->source_type() == schema::PathSource::LatticeLines)
-        refuse(ir::code("PAINT_UNSUPPORTED"), i, what + " is a gradient on LatticeLines, whose lines have a colour alone");
+        refuse(ir::code("PAINT_UNSUPPORTED"), i, what + a + " on LatticeLines, whose lines have a colour alone");
     }
     if (n.blend() == schema::BlendMode::Normal) continue;
     const std::string what = name(i) + " blends by " + schema::EnumNameBlendMode(n.blend()) + ", ";
@@ -655,6 +797,46 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       refuse(ir::code("BLEND_UNSUPPORTED"), i,
              what + "in a scene with 3D content, " + name(*solid) +
                  ", over which only Normal and Plus can be drawn yet. Isolate a group around it and what it is to blend with");
+  }
+  return ok;
+}
+
+// ------------------------------------------------------------------ surfaces coloured by value (C5)
+
+/// What a ColorBy holds (package.fbs). Its formula, an expression, is checked with the others.
+bool check_colors(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
+  using V = schema::SurfaceValue;
+  const auto* nodes = pkg.composition() ? pkg.composition()->nodes() : nullptr;
+  bool ok = true;
+  for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
+    const schema::Surface* s = nodes->Get(i)->kind_as_Surface();
+    const schema::ColorBy* c = s ? s->color_by() : nullptr;
+    if (!c) continue;
+    const auto refuse = [&](const std::string& what) {
+      Context ctx;
+      ctx.node = i;
+      locate(d.add(ir::code("SURFACE_COLOR_INVALID"), "node " + std::to_string(i) + "'s colour by value " + what), pkg, ctx);
+      ok = false;
+    };
+    const bool formula = c->value() == V::Formula, vertex = c->value() == V::Vertex;
+    if (c->value() > V::MAX || c->interpolation() > schema::Interpolation::MAX) refuse("names no value or no way to mix");
+    if (formula != (c->formula() != 0xFFFFFFFFu)) refuse(formula ? "has no formula" : "has a formula that nothing reads");
+    if ((formula && !s->source_as_ParametricSurface()) || (vertex && !s->source_as_MeshResource()))
+      refuse("reads " + std::string(schema::EnumNameSurfaceValue(c->value())) + ", which a surface of this kind has not");
+    if (!std::isfinite(c->low()) || !std::isfinite(c->high()) || (c->automatic() && (c->low() != 0 || c->high() != 0)))
+      refuse("has a range that is not finite, or one beside the build's");
+    const auto* palette = c->palette();
+    if (!palette || palette->size() == 0) refuse("has no colours");
+    double last = 0;
+    for (std::uint32_t k = 0; palette && k < palette->size(); ++k) {
+      const schema::PaletteStop& p = *palette->Get(k);
+      const auto unit = [](double v) { return v >= 0 && v <= 1; };
+      if (!(p.place() >= last && p.place() <= 1) || !unit(p.color().x()) || !unit(p.color().y()) || !unit(p.color().z())) {
+        refuse("has a place or a colour outside [0, 1], or a place before the one it follows (colour " + std::to_string(k) + ")");
+        break;
+      }
+      last = p.place();
+    }
   }
   return ok;
 }
@@ -1483,6 +1665,8 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       case schema::NodeKind::StopList:
       case schema::NodeKind::LinearGradient:
       case schema::NodeKind::RadialGradient:
+      case schema::NodeKind::SoftPicture:
+      case schema::NodeKind::ImagePaint:
       case schema::NodeKind::FlexContainer:
       case schema::NodeKind::GridContainer:
         break;
@@ -1580,7 +1764,7 @@ std::optional<PathPointsMemo> hashed_points_memo(const ir::Container& container)
     std::mutex mutex;
     std::set<ir::Hash> finite;
   };
-  static Set set;
+  static Set& set = *new Set;
   const ir::Container* c = &container;
   return PathPointsMemo{
       [c](std::uint32_t r) {
@@ -1972,6 +2156,8 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   bool members = check_path_attributes(pkg, diagnostics);
   members = check_property_kinds(pkg, diagnostics) && members;
   members = check_paints(pkg, diagnostics) && members;
+  members = check_colors(pkg, diagnostics) && members;
+  members = check_lights(pkg, diagnostics) && members;
   members = check_path_ops(pkg, diagnostics) && members;
   members = check_morphs(pkg, diagnostics) && members;
   members = check_trails(pkg, diagnostics) && members;  // C3 V7 (trail.h)

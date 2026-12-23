@@ -98,7 +98,9 @@ std::vector<Section> sections(const FrameDescription& d) {
   return out;
 }
 
-std::size_t scene3_steps(const FrameDescription& d) {
+bool lit(const Scene3& s) { return !s.lamps.empty() || !s.sky.dark() || !s.fill.dark(); }
+
+std::size_t moving_steps(const FrameDescription& d) {
   std::size_t n = d.view ? std::max<std::size_t>(d.view->steps.size(), 1) : 1;
   if (d.scene3) {
     for (const Draw3& x : d.scene3->draws) {
@@ -112,6 +114,37 @@ std::size_t scene3_steps(const FrameDescription& d) {
   return n;
 }
 
+std::size_t scene3_steps(const FrameDescription& d) {
+  return std::max(moving_steps(d), d.scene3 ? light_steps(*d.scene3).value_or(1) : 1);
+}
+
+std::optional<std::size_t> light_steps(const Scene3& s) {
+  std::size_t n = 0;  // none names its steps yet
+  const auto add = [&](const auto& light) {
+    const auto& at = light.steps;
+    if (light.values.empty()) return false;
+    if (at.empty()) return true;
+    if (n && n != at.size()) return false;
+    n = at.size();
+    return std::all_of(at.begin(), at.end(), [&](std::uint16_t k) { return k < light.values.size(); });
+  };
+  bool whole = add(s.sky) && add(s.fill);
+  for (const Lamp& l : s.lamps) whole = whole && add(l.value);
+  return whole ? std::optional(std::max<std::size_t>(n, 1)) : std::nullopt;
+}
+
+bool only_dims(const Scene3& s) {
+  return std::all_of(s.lamps.begin(), s.lamps.end(), [](const Lamp& l) {
+    const LampValue* first = nullptr;
+    for (const LampValue& v : l.value.values) {
+      if (ir::same_light(v, LampValue{})) continue;
+      if (!first) first = &v;
+      if (v.direction != first->direction || v.place != first->place) return false;
+    }
+    return true;
+  });
+}
+
 // ---- DescriptionBuilder ------------------------------------------------------------------------
 
 void DescriptionBuilder::view(View v) {
@@ -119,9 +152,19 @@ void DescriptionBuilder::view(View v) {
   view_ = std::make_shared<View>(std::move(v));
 }
 
-void DescriptionBuilder::light(const Light& l) { scene3_->lights.push_back(l); }
+void DescriptionBuilder::lamp(Lamp l) { scene3_->lamps.push_back(std::move(l)); }
 
-void DescriptionBuilder::environment(const Vec3& e) { scene3_->environment = e; }
+void DescriptionBuilder::light(const Light& l) {
+  Lamp lamp;
+  lamp.value.values = {{l.direction, {}, l.color, l.illuminance}};
+  scene3_->lamps.push_back(std::move(lamp));
+}
+
+void DescriptionBuilder::sky(Within<SkyValue> s) { scene3_->sky = std::move(s); }
+
+void DescriptionBuilder::environment(const Vec3& e) { scene3_->sky = {{{e, e, e}}, {}}; }
+
+void DescriptionBuilder::fill(Within<Vec3> f) { scene3_->fill = std::move(f); }
 
 void DescriptionBuilder::draw3(Draw3 d) {
   seal(d);
@@ -166,7 +209,7 @@ std::shared_ptr<const FrameDescription> DescriptionBuilder::finish() {
   std::vector<Hash> steps;
   steps.reserve(d->overlay.size());
   for (const auto& s : d->overlay) steps.push_back(s->hash);
-  d->digest = sections_digest(d->view->hash, d->scene3->hash, steps);
+  d->digest = sections_digest(d->view->hash, d->scene3->hash, steps, nullptr, d->view->look);
   *this = DescriptionBuilder{};
   return d;
 }
@@ -353,6 +396,10 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
         in.fail(at + ".geometry", "kind " + std::to_string(unsigned(t.draws[k].kind)) + " is not a Draw3 kind");
       in.check(at, t.draws[k].leaf, draw3_leaf(t.draws[k]), "leaf");
     }
+    for (std::size_t k = 0; k < t.lamps.size(); ++k)  // which a snapshot has no place for
+      for (const LampValue& v : t.lamps[k].value.values)
+        if (t.lamps[k].kind != schema::LightKind::Rectangle && v.place != Mat4{})
+          in.fail("tier1.lamps[" + std::to_string(k) + "].values", "a place on a lamp that is no Rectangle");
     for (std::size_t k = 0; k < t.cards.size(); ++k) {
       const Card& c = t.cards[k];
       const std::string at = "tier1.cards[" + std::to_string(k) + "]";
@@ -370,7 +417,10 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       in.check(at + ".draws", c.content->hash, card_content_hash(c.content->draws), "content hash");
       in.check(at, c.leaf, card_leaf(c), "leaf");
     }
-    in.check("tier1", t.hash, scene3_hash(t), "hash");
+    if (light_steps(t))
+      in.check("tier1", t.hash, scene3_hash(t), "hash");
+    else
+      in.fail("tier1", "its lights do not name their values at the same shutter steps");
   }
   std::vector<Hash> steps;
   bool steps_whole = true;
@@ -423,7 +473,7 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
   else if (n > 1 && steps_whole && std::all_of(steps.begin() + 1, steps.end(), [&](const Hash& h) { return h == steps[0]; }))
     count.fail("overlay.steps", std::to_string(n) + " bit-identical entries; store them once (one frame has one encoding)");
   if (d.view && d.scene3 && steps_whole)
-    in.check("digest", d.digest, sections_digest(d.view->hash, d.scene3->hash, steps), "sections digest");
+    in.check("digest", d.digest, sections_digest(d.view->hash, d.scene3->hash, steps, nullptr, d.view->look), "sections digest");
   if (out.items().empty()) {  // else the snapshot would read what is absent or misnamed
     FrameDescription bare = d;  // a snapshot has no pictures yet: a colour of each one's own stands for it
     for (auto& step : bare.overlay) {

@@ -179,7 +179,7 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
   auto subtree = [&](std::uint32_t root) {
     std::vector<std::uint32_t> out{root};
     for (std::size_t k = 0; k < out.size(); ++k)
-      for (std::uint32_t c : e.nodes[out[k]].children) out.push_back(c);
+      for (std::uint32_t c : e.content[out[k]]) out.push_back(c);
     return out;
   };
   // From `m` up to just below `frame` (kWorldFrame: to the root).
@@ -316,8 +316,12 @@ bool Varies::own_changes(std::uint32_t slot, std::vector<Change>& out, std::vect
       take_track(p.track[std::size_t(step.property)]);
       break;
     case Kind::Transform: take_placement(step.node); break;
-    case Kind::Paint:
-    case Kind::Gradient: break;
+    case Kind::Paint: break;
+    case Kind::Gradient:
+    case Kind::Content:
+      if (const Follows* f = follows(slot))
+        for (std::uint32_t m : f->placed) take_placement(m);
+      break;
     case Kind::Geometry:
       if (geometry_time_[step.node]) return true;
       take_track(p.trail ? std::int32_t(p.trail->track) : p.track[std::size_t(P::Geometry)]);
@@ -338,6 +342,22 @@ void Varies::index_nodes() {
   node_slots_ = 0;
   for (std::uint32_t s : ever_)
     if (std::int32_t& k = node_slot_[e_.order[s].node]; k < 0) k = std::int32_t(node_slots_++);
+  follows_.clear();
+  follows_at_.clear();
+  if (e_.picture_waits.empty()) return;
+  std::vector<std::int32_t> slot_of(e_.order.size(), -1);
+  for (std::uint32_t slot = 0; slot < ever_.size(); ++slot) slot_of[ever_[slot]] = std::int32_t(slot);
+  follows_at_.assign(ever_.size(), -1);
+  for (std::uint32_t slot = 0; slot < ever_.size(); ++slot) {
+    const eval::PictureWaits* w = e_.waits_for_picture(ever_[slot]);
+    if (!w) continue;
+    follows_at_[slot] = std::int32_t(follows_.size());
+    Follows& f = follows_.emplace_back();
+    for (std::uint32_t s : w->steps)
+      if (slot_of[s] >= 0) f.slots.push_back(std::uint32_t(slot_of[s]));
+    for (std::uint32_t m : w->placed)
+      if (e_.nodes[m].layout.size() > 1 || !e_.nodes[m].travels.empty()) f.placed.push_back(m);
+  }
 }
 
 Varies::Scratch Varies::scratch() const {
@@ -418,6 +438,7 @@ bool Varies::own_varies(const EvalStep& step, Span span) const {
       return placement_varies(step.node, span);
     case Kind::Paint:
     case Kind::Gradient:
+    case Kind::Content:
       return false;
     case Kind::Geometry: {
       if (geometry_time_[step.node]) return true;
@@ -457,6 +478,9 @@ bool Varies::step_varies(std::uint32_t slot, Span span, Scratch& sc, bool forced
   const std::size_t at = std::size_t(node_slot_[i]);
   const std::int32_t up = p.parent >= 0 ? node_slot_[std::size_t(p.parent)] : -1;
   std::uint64_t& props = sc.properties[at];
+  if (const Follows* f = follows(slot))
+    out = out || std::any_of(f->slots.begin(), f->slots.end(), [&](std::uint32_t x) { return sc.step[x] != 0; }) ||
+          std::any_of(f->placed.begin(), f->placed.end(), [&](std::uint32_t m) { return placement_varies(m, span); });
   switch (step.kind) {
     case Kind::Property:
       // A morph's style steps also follow its progress (static_path.cpp's header).
@@ -512,6 +536,7 @@ bool Varies::step_varies(std::uint32_t slot, Span span, Scratch& sc, bool forced
               return node_slot_[node] >= 0 && any_of(sc.properties[std::size_t(node_slot_[node])], ids);
             });
       break;
+    case Kind::Content: break;
   }
   sc.step[slot] = out;
   return out;

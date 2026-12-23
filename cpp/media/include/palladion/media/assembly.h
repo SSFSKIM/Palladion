@@ -12,7 +12,7 @@
 
 namespace palladion::media {
 
-// A piece of recorded sound: any file the pinned ffmpeg decodes. Its first sample plays at `start` (`from` 0), rounded to the
+// A piece of recorded sound: any file the pinned ffmpeg decodes (decodeSound's is read without it). Its first sample plays at `start` (`from` 0), rounded to the
 // mix's 48 kHz sample; every whole frame at 24, 25, 30, 50 and 60 fps is one exactly.
 struct Stem {
     std::string file;
@@ -38,6 +38,7 @@ struct Mix {
     double loudnessIn = -1e9, loudness = -1e9;  // LUFS before and after; -1e9 for silence
     double gainDb = 0;           // the one gain
     double limitedDb = 0;        // the most the limiter took, <= 0
+    std::vector<double> played;  // seconds each stem's file had for its place
     uint64_t frames() const { return samples.size() / channels; }
 };
 
@@ -46,15 +47,19 @@ struct Mix {
 bool mix(const std::vector<Stem>& stems, int64_t length, const MixOptions&, Mix* out, std::string* error,
          const std::string& ffmpeg = pinnedTool("ffmpeg"));
 
-// Encodes a mix as the sound track assemble() copies: `output` ends in .m4a (AAC, for an .mp4) or .mka (FLAC, for an
-// .mkv). Always two channels.
+// Decodes a sound into the form mix() reads in place, a WAV of 32-bit floats at the mix's rate: for a file used again.
+bool decodeSound(const std::string& file, const std::string& wav, std::string* error,
+                 const std::string& ffmpeg = pinnedTool("ffmpeg"));
+
+// Encodes a mix as the sound track assemble() copies: `output` ends in .aac (AAC in ADTS, for an .mp4) or .mka (FLAC, for
+// an .mkv). Always two channels.
 bool encodeSound(const Mix&, const std::string& output, std::string* error,
                  const std::string& ffmpeg = pinnedTool("ffmpeg"));
 
 struct AssemblyRequest {
     // The encoded chunks in order, each closed (its first frame a key frame, nothing in it referring outside it, its
-    // frames in presentation order) and of one codec, size and set of codec parameters: MP4, Matroska, or an HEVC
-    // elementary stream (.hevc), which gets kVideoTags.
+    // frames in presentation order) and of one codec, size and set of codec parameters. For an .mp4 HEVC elementary
+    // streams (Annex B), which get kVideoTags; for an .mkv files that ffmpeg reads.
     std::vector<std::string> chunks;
     uint64_t frames = 0;          // of all of them together
     Rate rate;
@@ -65,8 +70,8 @@ struct AssemblyRequest {
 };
 
 // Joins the chunks and the sound into `output`. Frame n is stamped n / rate, whatever the chunks' own clocks say (in
-// Matroska to its 1 ms). The file is read back before it takes its name: the frame count, every timestamp and the
-// audio's length must be what was asked. False, with the reason and `output` as it was, otherwise.
+// Matroska to its 1 ms), and the frames and the sound are as many as was asked: an .mp4's index is written here, and an
+// .mkv, ffmpeg's, is read back before it takes its name. False, with the reason and `output` as it was, otherwise.
 bool assemble(const AssemblyRequest&, std::string* error);
 
 }  // namespace palladion::media

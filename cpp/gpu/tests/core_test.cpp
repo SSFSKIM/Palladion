@@ -12917,6 +12917,137 @@ TEST(FramePool, TheReclaimThreadReadsTheSystemsBudgetAgainWhileItsBoundIsLowered
     EXPECT_EQ(f.t->framePool().bound, 64 * MiB);
 }
 
+// A device opened on a card that others fill gets the limits of one opened on an empty card, and its frame pool a bound:
+// the share of what the system leaves that its limit is of the whole. Both move with the readings, none is for good.
+TEST(FramePool, ADeviceOpenedOnAFullCardHasAnEmptyOnesLimitsAndABoundThatLifts) {
+    const DeviceFacts facts = trace::factsFor(DeviceClass::VulkanCore);
+    const uint64_t heap = facts.limits.memoryBudget;
+    DeviceOptions o;
+    o.reclaimThread = false;
+    for (bool thread : {false, true}) {
+        SCOPED_TRACE(thread ? "the reclaim thread reads" : "the owner's steps read");
+        o.reclaimThread = thread;
+        std::atomic<int> called{0};  // before the device, whose end calls a waiter still registered
+        const auto empty = TraceDevice::create(DeviceClass::VulkanCore, facts, o);
+        const Unsaid unsaid;
+        const auto t = TraceDevice::create(DeviceClass::VulkanCore, facts, o, 68 * MiB);
+        Device& d = t->device();
+        Budget* const mine[] = {&d.residentBudget(), &d.derivedBudget(), &d.frameBudget(), &d.surfaceBudget()};
+        Budget* const theirs[] = {&empty->device().residentBudget(), &empty->device().derivedBudget(),
+                                  &empty->device().frameBudget(), &empty->device().surfaceBudget()};
+        for (int i = 0; i < 4; ++i) EXPECT_EQ(mine[i]->limit(), theirs[i]->limit()) << mine[i]->name();
+        EXPECT_EQ(t->framePool().bound, 34 * MiB) << "no reading before the first frame";
+        EXPECT_EQ(empty->framePool().bound, heap / 2);
+        const auto ask = [&](uint64_t bytes) {
+            Reservation r;
+            r.scratch = bytes;
+            return d.admit(d.frameBudget(), r);
+        };
+        const Admission one = ask(24 * MiB);
+        ASSERT_TRUE(one.frame) << one.what;
+        // Past the bound beside the first, within the limit: a wait, which the reading's rise ends with nothing else.
+        const Admission two = ask(100 * MiB);
+        ASSERT_FALSE(two.frame) << "admitted past what the system leaves";
+        ASSERT_TRUE(two.refused.waits()) << two.what;
+        EXPECT_EQ(two.refused.obstacle(), RoomObstacle::Bound);
+        ASSERT_TRUE(d.frameBudget().whenRoom(two.refused.ticket(), [&] { ++called; }));
+        EXPECT_FALSE(called.load());
+        const Admission never = ask(d.frameBudget().limit() + 1);
+        EXPECT_TRUE(never.refused.never()) << "a frame larger than the limit";
+        t->memoryBudget(heap - heap / 40);  // an empty card's: the driver keeps some
+        if (thread) EXPECT_TRUE(within10s([&] { return called.load() != 0; })) << "the memory came back and no one looked";
+        else EXPECT_TRUE(d.reclaim());
+        EXPECT_EQ(called.load(), 1);
+        EXPECT_EQ(t->framePool().bound, heap / 2);
+        const Admission again = ask(100 * MiB);
+        ASSERT_TRUE(again.frame) << again.what;
+        one.frame->release(), again.frame->release();
+    }
+}
+
+// The bound is a share of each reading, not all of it: on a partly full card the frames in flight together are held to
+// a half of what there is, as they were when the limit was that half.
+TEST(FramePool, FramesOnAPartlyFullCardShareTheHalfOfWhatItHasThatTheirLimitIsOfAll) {
+    const DeviceFacts facts = trace::factsFor(DeviceClass::VulkanCore);
+    const uint64_t heap = facts.limits.memoryBudget, half = heap / 16;
+    DeviceOptions o;
+    o.reclaimThread = false;
+    int called = 0;
+    const Unsaid unsaid;
+    const auto t = TraceDevice::create(DeviceClass::VulkanCore, facts, o, heap / 8);
+    Device& d = t->device();
+    const auto ask = [&](uint64_t bytes) {
+        Reservation r;
+        r.scratch = bytes;
+        return d.admit(d.frameBudget(), r);
+    };
+    EXPECT_EQ(t->framePool().bound, half);
+    const Admission one = ask(half / 2), two = ask(half / 2);
+    ASSERT_TRUE(one.frame && two.frame) << two.what;
+    const Admission three = ask(half / 2);
+    ASSERT_FALSE(three.frame) << "frames took what is the other budgets'";
+    ASSERT_TRUE(three.refused.waits()) << three.what;
+    ASSERT_TRUE(d.frameBudget().whenRoom(three.refused.ticket(), [&] { ++called; }));
+    // Half the heap: a share of it, up, and down again when others take some back.
+    t->memoryBudget(heap / 2);
+    EXPECT_TRUE(d.reclaim());
+    EXPECT_EQ(t->framePool().bound, heap / 4);
+    EXPECT_EQ(called, 1);
+    t->memoryBudget(heap / 4);
+    EXPECT_TRUE(d.reclaim());
+    EXPECT_EQ(t->framePool().bound, half * 2);
+    // An owner that empties the pool by its limit, as the daemon does, does not lose the bound with it.
+    const uint64_t limit = d.frameBudget().limit();
+    d.frameBudget().setLimit(1);
+    EXPECT_TRUE(d.reclaim());
+    d.frameBudget().setLimit(limit);
+    EXPECT_EQ(t->framePool().bound, half * 2);
+    t->memoryBudget(heap);
+    EXPECT_TRUE(d.reclaim());
+    EXPECT_EQ(t->framePool().bound, limit);
+    // From then the other way too, with a frame in flight.
+    t->memoryBudget(heap / 8);
+    EXPECT_TRUE(d.reclaim());
+    EXPECT_EQ(t->framePool().bound, half);
+    one.frame->release(), two.frame->release();
+}
+
+// A limit an owner set is its owner's: a reading that leaves less than it, and no less than is held, moves nothing.
+TEST(FramePool, AnOwnersFrameLimitIsNotSharedWithTheReading) {
+    DeviceOptions o;
+    o.reclaimThread = false;
+    o.budgets.frame = 256 * MiB;
+    const auto t = TraceDevice::create(DeviceClass::VulkanCore, trace::factsFor(DeviceClass::VulkanCore), o, 68 * MiB);
+    EXPECT_EQ(t->device().frameBudget().limit(), 256 * MiB);
+    EXPECT_EQ(t->framePool().bound, 256 * MiB);
+    EXPECT_TRUE(t->device().reclaim());
+    EXPECT_EQ(t->framePool().bound, 256 * MiB);
+}
+
+// On a full card the resident and derived limits are larger than what is free, so it is the device that refuses: within
+// its limit an allocation waits on the device, as it does on any card, and never answers that no budget could hold it.
+TEST(Device, AFullCardsRefusalWithinTheLimitIsTheDevices) {
+    DeviceOptions o;
+    o.reclaimThread = false;
+    const Unsaid unsaid;
+    const auto t = TraceDevice::create(DeviceClass::VulkanCore, trace::factsFor(DeviceClass::VulkanCore), o, 68 * MiB);
+    Device& d = t->device();
+    t->capMemory(68 * MiB);
+    const auto held = d.allocate(d.residentBudget(), 40 * MiB, "held");
+    ASSERT_EQ(held->state(), RangeState::Allocated) << held->refusal();
+    const auto r = d.allocate(d.residentBudget(), 100 * MiB, "mesh");
+    ASSERT_EQ(r->state(), RangeState::Refused);
+    EXPECT_TRUE(r->refused().waits()) << r->refusal();
+    EXPECT_EQ(r->refused().obstacle(), RoomObstacle::Device);
+    const auto p = d.product(d.derivedBudget(), {{SlotKind::Bytes, 100 * MiB, {}, "p"}}, "p");
+    ASSERT_EQ(p->state(), ProductState::Refused);
+    EXPECT_TRUE(p->refused().waits()) << p->refusal();
+    EXPECT_EQ(p->refused().obstacle(), RoomObstacle::Device);
+    const auto never = d.allocate(d.residentBudget(), d.residentBudget().limit() + 1, "larger");
+    EXPECT_TRUE(never->refused().never()) << never->refusal();
+    t->capMemory(~uint64_t(0));
+}
+
 // Device::reclaim gives back what was let go and what a need sent to its free. A wait on another budget gains nothing
 // from the frame pool, so the call an owner makes for it takes nothing from the pool.
 TEST(FramePool, AReclaimForAWaitOnAnotherBudgetKeepsTheFramePool) {

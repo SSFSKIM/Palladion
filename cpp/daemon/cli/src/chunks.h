@@ -21,6 +21,8 @@ struct PictureOptions {
   std::int64_t first = 0, end = 0;  // the package's frames that are the video, [first, end); 0 and 0: all
   std::string preset, sink;  // the sink "hardware" or "readback"
   std::uint32_t width = 0, height = 0;
+  std::string look;  // --look; empty: the package's own
+  std::uint32_t bits = 0;  // of the video's samples: 8, 10 (drawn so, by the frame loop alone), or 0 for the daemon's choice
   std::uint32_t shutter_angle = 0, shutter_steps = 0;  // as given; 0: not
   bool cache = true, cache_write = false;  // the frame cache, which is the present renderer's
   std::filesystem::path store;  // <cache root>/chunks; empty: neither looked in nor written
@@ -51,6 +53,8 @@ struct Picture {
   std::string render_epoch, preset_key, device;
   std::string renderer;      // who drew it: "loop" or "present" (ipc/frame_path.h)
   std::string loop_refused;  // why the frame loop did not, where it was asked first
+  std::uint32_t bits = 8;    // of its samples; the present renderer's pictures have 8 in a stream of 10 too
+  std::string bits_refused;  // why they are not the 10 that the daemon chose first
   std::uint32_t width = 0, height = 0;
   media::Rate rate;
   std::vector<std::uint8_t> frame_keys;  // 32 bytes each
@@ -67,13 +71,12 @@ struct Picture {
   int jobs = 0;  // chunk_encode jobs
 };
 
-/// Nothing, the reason printed on standard error, when the package is refused. DaemonError as Client::call throws it; the
-/// chunks made until then stay in the store.
-std::optional<Picture> make_picture(Client& client, const PictureOptions& options);
-
-/// The pictures of a film's shots, in order: make_picture for each, with `options` but for the package and its frames.
-/// `options.range` is the film's: a shot outside it has a picture of no chunks. A package that is the whole video may be
-/// a shot from 0 to 0. Nothing as make_picture, and when two shots' pictures are not of one size and rate.
+/// The pictures of a film's shots, in order, with `options` but for the package and its frames. `options.range` is the
+/// film's: a shot outside it has a picture of no chunks. A package that is the whole video may be a shot from 0 to 0.
+/// All shots are planned first, and what is missing of those that the frame loop draws is one job; the present renderer
+/// has one for each of its shots. Nothing, the reason printed on standard error, when a package is refused, or two
+/// shots' pictures are not of one size and rate. DaemonError as Client::call throws it; the chunks made until then stay
+/// in the store.
 std::optional<std::vector<Picture>> make_pictures(Client& client, const PictureOptions& options,
                                                   const std::vector<Film::Shot>& shots);
 

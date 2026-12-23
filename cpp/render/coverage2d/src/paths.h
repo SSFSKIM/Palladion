@@ -17,6 +17,7 @@ struct Refused { const char* why; };
 // many frames at once has few of them in its caches: most of its time
 // would be waiting for one after the other.
 inline void soon(const void* at, size_t bytes) {
+  if (!at) return;  // an empty slot of the store's table
   for (size_t i=0; i<bytes; i+=64) __builtin_prefetch(static_cast<const char*>(at)+i);
 }
 

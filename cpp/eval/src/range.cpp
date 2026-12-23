@@ -829,6 +829,8 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
     case S::NodeKind::StopList:
     case S::NodeKind::LinearGradient:
     case S::NodeKind::RadialGradient:
+    case S::NodeKind::SoftPicture:
+    case S::NodeKind::ImagePaint:
     case S::NodeKind::Camera:
     case S::NodeKind::Light:
       p.geo = Geo::None;
@@ -959,7 +961,9 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
                          "a redraw slot (PathChoice) draws the alternate its Choice selects at each instant, a "
                          "StepClip's sample, which the bake stage makes after layout; its points are not enclosed");
         case S::PathSource::NONE:
-          return refused(ir::code("PACKAGE_INVALID"), "a Path2D with no source");
+          if (!path.fill_paint()) return refused(ir::code("PACKAGE_INVALID"), "a Path2D with no source");
+          p.geo = Geo::None;  // filled with a whole SoftPicture: no geometry
+          return;
       }
       static_assert(S::PathSource::MAX == S::PathSource::PathChoice, "Impl::geometry: a new PathSource member");
       return refused(ir::code("LAYOUT_UNSUPPORTED"), "a path source this file does not know");
@@ -1090,7 +1094,7 @@ bool RangeEvaluator::Impl::prepare(ir::Diagnostics& d) {
   for (std::uint32_t i = 0; i < count; ++i) nodes[i].children = children[i];
   content = children;
   for (auto& below : content)
-    std::erase_if(below, [&](std::uint32_t c) { return nodes[c].part != S::Part::Content; });
+    std::erase_if(below, [&](std::uint32_t c) { return !takes_room(nodes[c].part); });
   // The view group (validation's check_view_group holds what it may name), and the nodes
   // strictly below it (parents precede children).
   view_group = comp->view_group();
@@ -1611,7 +1615,12 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
     case S::PropertyId::StopOffset:
     case S::PropertyId::GradientFrom:
     case S::PropertyId::GradientTo:
+    case S::PropertyId::ColorByShare:
+    case S::PropertyId::Power:
+    case S::PropertyId::HorizonColor:
+    case S::PropertyId::GroundColor:
     case S::PropertyId::LayerOpacity:
+    case S::PropertyId::BlurSigma:
     case S::PropertyId::FillColor:
     case S::PropertyId::FillOpacity:
     case S::PropertyId::StrokeColor:
@@ -1913,7 +1922,12 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
     case S::PropertyId::StopOffset:
     case S::PropertyId::GradientFrom:
     case S::PropertyId::GradientTo:
+    case S::PropertyId::ColorByShare:
+    case S::PropertyId::Power:
+    case S::PropertyId::HorizonColor:
+    case S::PropertyId::GroundColor:
     case S::PropertyId::LayerOpacity:
+    case S::PropertyId::BlurSigma:
     case S::PropertyId::FillColor:
     case S::PropertyId::FillOpacity:
     case S::PropertyId::StrokeColor:

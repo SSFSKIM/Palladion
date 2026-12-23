@@ -38,7 +38,7 @@ OpenedScene::~OpenedScene() = default;
 
 const eval::SceneEvaluator& OpenedScene::evaluator() const { return *impl_->evaluator; }
 std::int64_t OpenedScene::duration() const { return impl_->evaluator->duration(); }
-const ir::Hash& OpenedScene::package_hash() const { return impl_->container.package_hash; }
+const ir::Hash& OpenedScene::package_hash() const { return impl_->package->container().package_hash; }
 const OpenStages& OpenedScene::stages() const { return impl_->stages; }
 const OpenCounts& OpenedScene::counts() const { return impl_->counts; }
 
@@ -62,6 +62,26 @@ std::vector<OpenedScene::Formula> OpenedScene::formulas() const {
   return out;
 }
 
+OpenedScene::FormulaCounts OpenedScene::formula_counts() const {
+  FormulaCounts out;
+  auto t = Clock::now();
+  const eval::Formulas& f = *impl_->formulas();
+  out.index_ms = ms_since(t);
+  t = Clock::now();
+  const eval::Formulas::Counts c = f.counts();
+  out.make_ms = ms_since(t);
+  out.programs = c.groups, out.formulas = c.formulas, out.refused = c.refused, out.nodes = c.nodes;
+  out.ops = c.ops, out.runs = c.runs, out.bytes = c.bytes;
+  return out;
+}
+
+const std::shared_ptr<const eval::Formulas>& OpenedScene::Impl::formulas() const {
+  std::call_once(formulas_once, [&] {
+    formulas_made = std::make_shared<const eval::Formulas>(*e, resident.nodes, varies->labels());
+  });
+  return formulas_made;
+}
+
 std::shared_ptr<const OpenedScene> OpenedScene::open_file(const std::filesystem::path& path,
                                                           ir::Diagnostics& diagnostics, const OpenOptions& options) {
   const auto t0 = Clock::now();
@@ -79,7 +99,13 @@ std::shared_ptr<const OpenedScene> OpenedScene::open_file(const std::filesystem:
 
 std::shared_ptr<const OpenedScene> OpenedScene::open(std::vector<std::uint8_t> bytes, ir::Diagnostics& diagnostics,
                                                      const OpenOptions& options) {
-  return open_bytes(std::move(bytes), false, diagnostics, options);
+  const auto t = Clock::now();
+  auto package = eval::OpenedPackage::open(std::move(bytes), diagnostics);
+  if (!package) return nullptr;
+  const double verify_ms = ms_since(t);
+  auto out = open(std::move(package), diagnostics, options);
+  if (out) const_cast<OpenStages&>(out->impl_->stages).verify_ms = verify_ms;  // before anyone shares it
+  return out;
 }
 
 namespace detail {
@@ -104,22 +130,14 @@ void check_place(std::span<const std::int32_t> place, std::size_t owned) {
 
 }  // namespace detail
 
-std::shared_ptr<const OpenedScene> OpenedScene::open_bytes(std::vector<std::uint8_t> bytes, bool verified,
-                                                           ir::Diagnostics& diagnostics, const OpenOptions& options) {
+std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval::OpenedPackage> package,
+                                                     ir::Diagnostics& diagnostics, const OpenOptions& options) {
   std::shared_ptr<OpenedScene> out(new OpenedScene());
   Impl& o = *out->impl_;
-  o.bytes = std::move(bytes);
+  o.package = std::move(package);
 
   auto t = Clock::now();
-  auto container = ir::parse_container(o.bytes, verified ? ir::Verify::Structure : ir::Verify::Full, diagnostics);
-  if (!container) return nullptr;
-  o.container = std::move(*container);
-  // The same bytes a full verification accepted: the evaluator need not verify them again.
-  if (verified && o.container.built()) o.container.verified = ir::Verify::Full;
-  o.stages.verify_ms = ms_since(t);
-
-  t = Clock::now();
-  o.evaluator = eval::SceneEvaluator::create(o.container, diagnostics);
+  o.evaluator = o.package->evaluator(diagnostics);
   if (!o.evaluator) return nullptr;
   o.stages.create_ms = ms_since(t);
   o.e = &eval::impl_of(*o.evaluator);
@@ -177,6 +195,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open_bytes(std::vector<std::uint
       std::vector<std::uint32_t> constant;  // places in `list`
       const std::size_t first_mover = o.movers.size();
       for (std::uint32_t k = 0; k < list.size(); ++k) {
+        if (e.nodes[list[k]].part == schema::Part::Source) continue;  // no frame paints it
         if (!rank_varies[list[k]]) {
           constant.push_back(k);
           continue;
@@ -246,6 +265,9 @@ std::shared_ptr<const OpenedScene> OpenedScene::open_bytes(std::vector<std::uint
   o.draw_slot.assign(count, -1);
   o.geometry_slot.assign(count, -1);
   o.constant_geometry.assign(count, 0);
+  if (e.pictures) o.picture_slot.assign(count, -1);
+  for (std::uint32_t i = 0; e.pictures && i < count; ++i)
+    if (e.nodes[i].pictured) o.picture_slot[i] = std::int32_t(o.picture_slots++);
   o.scene_map_at.assign(count, -1);
   bool overlay_resident = o.order_static;
   for (std::uint32_t i = 0; i < count; ++i) {
@@ -261,7 +283,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open_bytes(std::vector<std::uint
     if (geometry_varies && !warped && !p.surface && e.masked.empty() && !(p.curve && p.in_framed_box) &&
         (p.curve || p.expr_path.per_instant || p.morph || p.ops.any))
       o.geometry_slot[i] = std::int32_t(o.geometry_slots++);
-    if (p.embedding != schema::Embedding::Screen) continue;
+    if (p.embedding != schema::Embedding::Screen || p.sourced) continue;
     o.record_resident[i] = !o.varies->node_varies(i) && !(p.lattice && view_moves);
     overlay_resident = overlay_resident && o.record_resident[i];
     if (o.record_resident[i]) {

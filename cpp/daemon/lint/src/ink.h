@@ -53,6 +53,9 @@ inline double half_stroke(const eval::EvaluatedNode& n) {
   return eval::stroke_shows(width, n[schema::PropertyId::StrokeOpacity][0]) ? width / 2 : 0;
 }
 
+/// The scene at an instant as a viewer has it: each node's opacity with the LayerOpacity of the groups it shows in.
+eval::EvaluatedScene seen_at(const eval::SceneEvaluator& evaluator, const schema::Composition& c, std::int64_t flicks);
+
 /// Flattens resources once each. One per thread.
 class Ink {
  public:

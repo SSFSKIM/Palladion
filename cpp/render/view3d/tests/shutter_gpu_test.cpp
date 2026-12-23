@@ -1,0 +1,183 @@
+// engine.shutter's pictures on a GPU.
+#include "palladion/gpu/testkit.h"
+#include "shutter_frames.h"
+
+namespace palladion::render::view3d::raster_test {
+namespace {
+namespace tk = gpu::testkit;
+constexpr U kWidth = 640, kHeight = 360;
+
+struct Drawer {
+  gpu::Device& d;
+  std::shared_ptr<const RegistrySnapshot> reg;
+  std::shared_ptr<const Pipelines> pl;
+  const Meshes& meshes;
+  TestStore store;
+  Drawer(gpu::Device& device, const Meshes& m, U fits = 64, bool tiled = false, bool under = true)
+      : d(device), reg(registry(false, true, tiled, fits, under)), meshes(m), store(device) {
+    std::string why;
+    pl = Pipelines::warm(*reg, d, nullptr, &why);
+    EXPECT_TRUE(pl) << why;
+  }
+  std::vector<std::uint8_t> operator()(const Shutter& s, bool two_views = false) {
+    std::vector<std::uint8_t> out;
+    Frame f;
+    Ask ask{.width = kWidth, .height = kHeight, .steps = s.only < 0 ? s.steps : 1, .two_views = two_views};
+    if (s.deep || s.glass || s.shapes || s.covered_shape)  // more than a cold view's pools take
+      ask.pools = {{"nodes", A(kWidth) * kHeight * 16}, {"tail32", 60'000}, {"tail128", 60'000}, {"tail512", 20'000}, {"lists", A(kWidth) * kHeight}};
+    [&] {
+      ASSERT_NO_FATAL_FAILURE(instantiate_frame(d, reg, pl, shutter_frame(meshes, s, kWidth, kHeight), meshes, store, ask, f));
+      ASSERT_EQ(f.ran().contains(s.glass || s.cards || s.shapes || s.covered_shape || s.deep ? "shutter.lookup" : "shutter.lookup.opaque"), two_views && !s.dims);
+      ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, out));
+    }();
+    EXPECT_EQ(out.size(), std::size_t(kWidth) * kHeight * 4);
+    out.resize(std::size_t(kWidth) * kHeight * 4);
+    return out;
+  }
+};
+double rms(const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b) {
+  double sum = 0;
+  for (std::size_t i = 0; i < a.size(); ++i) sum += (double(a[i]) - b[i]) * (double(a[i]) - b[i]);
+  return std::sqrt(sum / double(a.size()));
+}
+
+TEST(ShutterGpu, WhatStandsStillIsAsInAFrameOfOneStep) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer plain(*dev, meshes), tiled(*dev, meshes, 64, true);
+  for (bool overlay : {false, true})
+    for (bool display : {false, true}) {
+      SCOPED_TRACE(::testing::Message() << "overlay " << overlay << " display " << display);
+      Drawer& draw = display ? tiled : plain;
+      const auto two = draw({.display = display, .overlay = overlay}, true);
+      const auto held = draw({.only = 2, .display = display, .overlay = overlay});
+      // Left of the crossing cube and its reach: a third of the frame.
+      std::size_t differ = 0;
+      std::set<std::uint8_t> values;
+      for (U y = 0; y < kHeight; ++y)
+        for (U x = 0; x < kWidth / 3 * 4; ++x) {
+          const std::size_t i = (std::size_t(y) * kWidth) * 4 + x;
+          differ += two[i] != held[i];
+          values.insert(two[i]);
+        }
+      // The views' textures are larger than the frame, and there a corner may be put a rounding of its place away: a pixel
+      // or two may have a sample more or less of a surface.
+      EXPECT_LE(differ, 2 * 3u);
+      EXPECT_GT(values.size(), 16u);
+    }
+  // Transparent surfaces and cards over them, whose light is rounded once less: a code here or there.
+  for (bool overlay : {false, true})
+    for (const Shutter& s : {Shutter{.glass = true}, {.display = true, .glass = true}, {.glass = true, .display_glass = true}, {.cards = true}, {.glass = true, .cards = true}, {.shapes = true}}) {
+      SCOPED_TRACE(::testing::Message() << "overlay " << overlay << " display " << s.display << " glass " << s.glass << s.display_glass << " cards " << s.cards << " shapes " << s.shapes);
+      Shutter moving = s, one = s;
+      moving.overlay = one.overlay = overlay;
+      one.only = 2;
+      const auto two = plain(moving, true), held = plain(one);
+      std::size_t differ = 0;
+      int most = 0;
+      for (U y = 0; y < kHeight; ++y)
+        for (U x = 0; x < kWidth / 3 * 4; ++x) {
+          const std::size_t i = (std::size_t(y) * kWidth) * 4 + x;
+          const int by = std::abs(int(two[i]) - held[i]);
+          differ += by > 1, most = std::max(most, by);
+        }
+      std::printf("[shutter] still glass: %zu values differ by more than one code, at most by %d\n", differ, most);
+      EXPECT_LE(differ, 2 * 3u);
+    }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+TEST(ShutterGpu, AStillSceneUnderALightThatDimsIsOneViewUnderItsMean) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  for (const Shutter& s : {Shutter{.way = 0, .dims = true}, {.way = 0, .display = true, .overlay = true, .dims = true}, {.way = 0, .glass = true, .dims = true}}) {
+    SCOPED_TRACE(::testing::Message() << "display " << s.display << " glass " << s.glass);
+    const auto one = draw(s, true), eight = draw(s);
+    Shutter held = s;
+    held.dims = false;
+    std::size_t differ = 0;
+    int most = 0;
+    for (std::size_t i = 0; i < one.size(); ++i) {
+      const int by = std::abs(int(one[i]) - eight[i]);
+      differ += by > 0, most = std::max(most, by);
+    }
+    std::printf("[shutter] dimming light: %zu of %zu values differ, at most by %d\n", differ, one.size(), most);
+    EXPECT_LE(most, 1);  // the steps' radiances are each rounded once
+    EXPECT_GT(rms(one, draw(held)), 5.);  // the light shows
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+TEST(ShutterGpu, WhatMovesIsNearerALongExposureThanEightSteps) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  for (const Shutter& s : {Shutter{}, {.display = true}, {.way = 2}, {.pan = true}, {.overlay = true}, {.glass = true}, {.way = 2, .glass = true, .display_glass = true},
+                           {.cards = true}, {.pan = true, .glass = true, .cards = true}, {.way = 2, .overlay = true, .glass = true, .cards = true}, {.deep = 24}, {.deep = 120}, {.way = 2, .shapes = true}, {.way = 2, .pan = true, .glass = true, .shapes = true},
+                           {.ortho = true}, {.way = 2, .ortho = true, .close = true}, {.glass = true, .ortho = true}, {.way = 2, .pan = true, .glass = true, .cards = true, .ortho = true}}) {
+    SCOPED_TRACE(::testing::Message() << "display " << s.display << " way " << s.way << " pan " << s.pan << " overlay " << s.overlay << " glass " << s.glass << s.display_glass
+                                      << " cards " << s.cards << " deep " << s.deep << " shapes " << s.shapes << " ortho " << s.ortho << " close " << s.close);
+    const auto two = draw(s, true), eight = draw(s);
+    Shutter many = s;
+    many.steps = 64;
+    const auto exposure = draw(many);
+    const double ours = rms(two, exposure), steps = rms(eight, exposure);
+    std::printf("[shutter] rms from 64 steps: two views %.3f, eight steps %.3f\n", ours, steps);
+    EXPECT_LT(ours, s.close ? .8 * steps : steps);  // the cube never before the wall
+    EXPECT_GT(steps, .4);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+TEST(ShutterGpu, WhatBothViewsHideIsFoundUnderWhatHidesIt) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes), bare(*dev, meshes, 64, false, false);
+  const Shutter empty{.way = 2, .turn = 0};
+  for (const Shutter& s : {Shutter{.way = 2, .turn = 0, .covered = true}, {.way = 2, .turn = 0, .covered_shape = true}}) {
+  Shutter many = s, many_empty = empty;
+  many.steps = many_empty.steps = 64;
+  // How much of the small cube's own light, over the pixels it lights in a long exposure, each picture has.
+  const auto lit = draw(many), unlit = draw(many_empty);
+  double away = 0;  // and how far each value is from the exposure's there
+  const auto has = [&](Drawer& d) {
+    const auto with = d(s, true), without = d(empty, true);
+    double got = 0, whole = 0, squares = 0;
+    std::size_t n = 0;
+    for (std::size_t i = 0; i < lit.size(); ++i)
+      if (std::abs(int(lit[i]) - unlit[i]) > 3) got += std::abs(int(with[i]) - without[i]), whole += std::abs(int(lit[i]) - unlit[i]), squares += (int(with[i]) - lit[i]) * (int(with[i]) - lit[i]), ++n;
+    away = std::sqrt(squares / double(n));
+    EXPECT_GT(whole, 1000);
+    return got / whole;
+  };
+  const double without = has(bare), bare_away = away, ours = has(draw);
+  std::printf("[shutter] of a hidden object's light: %.3f, without the layer %.3f; rms there %.2f and %.2f\n", ours, without, away, bare_away);
+  EXPECT_GT(ours, s.covered ? .9 : .6);
+  EXPECT_LT(away, .7 * bare_away);
+  EXPECT_LT(ours, 1.1);
+  EXPECT_LT(without, .8);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Tiles that are given more motions than there is room for take them again: another picture, perhaps, but always the same.
+TEST(ShutterGpu, WhatATileKeepsDoesNotDependOnTiming) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer full(*dev, meshes, 1);
+  const Shutter s{.way = 2, .pan = true};
+  const auto first = full(s, true);
+  for (int k = 0; k < 4; ++k) EXPECT_EQ(full(s, true), first);
+  Drawer draw(*dev, meshes);
+  EXPECT_LT(rms(draw(s, true), first), 1.);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+}  // namespace
+}  // namespace palladion::render::view3d::raster_test

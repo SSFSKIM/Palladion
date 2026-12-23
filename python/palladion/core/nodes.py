@@ -28,9 +28,10 @@ from types import FunctionType, MappingProxyType
 
 import numpy as np
 
+from palladion.core import meshes
 from palladion.core.properties import UNSET
 from palladion.core.timing import site_of
-from palladion.expr import Expr, Op, call_site, lift, param, read, trace
+from palladion.expr import Expr, Op, call_site, lift, maximum, param, read, trace
 from palladion.ir import schema_fb as fb
 
 P = fb.PropertyId
@@ -116,7 +117,56 @@ class Prop:
     def __set__(self, node, value):
         if _ANY and (call := _STEPPING.get()) is not None:
             call.reached(node, self.name, "writes")
-        node._props[self.pid] = coerce(value, self.components, f"{type(node).__name__}.{self.name}")
+        node._props[self.pid] = self.taken(value, f"{type(node).__name__}.{self.name}")
+
+    def taken(self, value, what: str):
+        """`value`, as an author writes it, as it is stored."""
+        return coerce(value, self.components, what)
+
+    def traced(self, fn: Callable) -> Callable:
+        """`fn`, which gives an author's values, giving stored ones."""
+        return fn
+
+
+class LightColor(Prop):
+    """A light's colour, stored linear. A colour as the rest of the SDK takes one (`P.BLUE`, "#58C4DD", a mix of
+    two) is converted; three plain numbers are linear already, and may go beyond 1."""
+
+    @staticmethod
+    def _linear(value):
+        from palladion.expr import where
+        from palladion.theme.colors import Color, LiveColor, color, srgb_to_linear
+
+        if isinstance(value, LiveColor):
+            return tuple(where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4) if isinstance(c, Expr) else
+                         srgb_to_linear((c,))[0] for c in value)
+        return tuple(srgb_to_linear(color(value))) if isinstance(value, (str, Color)) else value
+
+    def taken(self, value, what: str):
+        return super().taken(self._linear(value), what)
+
+    def traced(self, fn: Callable) -> Callable:
+        return functools.wraps(fn)(lambda *a: self._linear(fn(*a)))
+
+
+class SkySide(LightColor):
+    """The horizon's or the ground's colour of a sky: the one stated, else the one `of` makes of the colour overhead,
+    which it follows."""
+
+    def __init__(self, pid: int, of: Callable):
+        super().__init__(pid, 3)
+        self.of = of
+
+    def __get__(self, node, owner=None):
+        if node is None or node.light_kind != fb.LightKind.Sky or self.pid in node._props or any(
+                c.prop is self for c in node._clips):
+            return super().__get__(node, owner)
+        return Components(self.followed(node))
+
+    def followed(self, node) -> tuple:
+        over = node.color
+        return coerce(tuple(self.of(over if isinstance(over, Components) else [node.read("color", k) for k in range(3)])),
+                      3, f"Light.{self.name}")
 
 
 class Components(tuple):
@@ -556,7 +606,7 @@ class Node:
             start = p.neutral if additive else FROM_CURRENT
         elif additive and isinstance(start, FromCurrent):
             raise ValueError(f"{what}: an additive tween starts from an offset, not FROM_CURRENT")
-        ends = coerce(start, p.components, what), coerce(to, p.components, what)
+        ends = p.taken(start, what), p.taken(to, what)
         kw = {"additive": additive, "release": bool(release), "site": site_of(site)}
         if _DEFER[0]:
             made = None if rate is None else lambda first=None: trace(rate, first=first)[0]
@@ -570,7 +620,7 @@ class Node:
                site=None) -> Clip:
         """Drives `prop` over `during` by `fn(t)`, t being clip-local seconds, traced."""
         p = self._prop(prop)
-        out = trace(fn)
+        out = trace(p.traced(fn))
         if len(out) != p.components:
             raise ValueError(f"{prop}: expected {p.components} component(s), got {len(out)}")
         clip = Clip(p, during, "expr", expr=out, additive=additive, release=bool(release), site=site_of(site))
@@ -709,7 +759,7 @@ class Node:
         arity = 1 + p.components + (1 if _takes_one_more(fn, 1 + p.components) else 0)
 
         def made(first=None):
-            out = trace(fn, arity, first=first)
+            out = trace(p.traced(fn), arity, first=first)
             if len(out) != p.components:
                 raise ValueError(f"{prop}: expected {p.components} component(s), got {len(out)}")
             return out
@@ -766,7 +816,7 @@ class Node:
         value = tuple(param(1 + j) for j in range(n))
         progress, elapsed, dt = param(0), param(n + 1), param(n + 2)
         for f in fns:
-            out = f(StepState(Components(value), dt, elapsed, progress))
+            out = p.traced(f)(StepState(Components(value), dt, elapsed, progress))
             out = tuple(lift(o) for o in out) if isinstance(out, (tuple, list, np.ndarray)) else (lift(out),)
             if len(out) != n:
                 raise ValueError(f"{prop}: expected {n} component(s), got {len(out)}")
@@ -783,7 +833,7 @@ class Node:
         """Follows `target` with spring dynamics over `during`: a stateful domain,
         baked at build. `target` may vary with time."""
         p = self._prop(prop)
-        clip = Clip(p, during, "spring", end=coerce(target, p.components, f"{type(self).__name__}.{prop}"),
+        clip = Clip(p, during, "spring", end=p.taken(target, f"{type(self).__name__}.{prop}"),
                     spring=(float(stiffness), float(damping), float(mass)), release=bool(release),
                     site=site_of(site))
         self._clips.append(clip)
@@ -1449,22 +1499,55 @@ class LayoutPose:
     site: tuple
 
 
+@dataclass(frozen=True)
+class ColorBy:
+    """A surface's colour by the number at each of its points (package.fbs `ColorBy`), in place of `base_color`."""
+
+    value: str | Expr  # "x", "y", "z" (its own, before its transform), or an expression of param(0) = u, param(1) = v
+    stops: tuple[tuple[tuple[float, float, float], float], ...]  # (sRGB-encoded colour, place 0 to 1), places rising
+    range: tuple[float, float] | None = None  # what places 0 and 1 mean; None: the build's, one for the scene
+
+
+@dataclass(frozen=True)
+class SurfaceLines:
+    """Thin lines on a function's surface (package.fbs `SurfaceLines`): `u` lines of constant u and `v` of constant v,
+    evenly spaced with the ends of the range among them."""
+
+    u: int
+    v: int
+    color: tuple[float, float, float] = (1.0, 1.0, 1.0)  # sRGB-encoded
+    opacity: float = 1.0
+    width: float = 0.01  # frame units, as a stroke's
+
+
 class Surface(Node):
     """A lit surface: `fn(u, v) -> (x, y, z)` traced to ExprIR over a grid of `samples`
     (grid vertices along u and along v, at least 2 each way: `samples - 1` faces, which is
     what Manim's `Surface(resolution=)` and the SDK's `ParametricSurface(resolution=)`
     count), or a mesh (positions n x 3, indices m x 3) as a resource. `resolution=` is
     taken as `samples=` with a warning (SURFACE_RESOLUTION_KEYWORD): that name counts faces
-    everywhere else."""
+    everywhere else.
+
+    A function's surface is shaded by the derivatives of its function. A mesh is shaded flat, a
+    normal for each triangle, unless it brings `normals=` (one for each position, as an imported
+    model has them) or `normals="smooth"`, which has them computed: an edge is shaded as round where its
+    two sides turn by at most `crease` radians, 30 degrees unless stated, and stays sharp beyond
+    ("flat" is what a mesh without any is). A mesh keeps its shape: what should bend or grow over time is a
+    function that reads time() or a tracker.
+
+    `casts_shadows` False: it throws no shadow."""
 
     KIND = fb.NodeKind.Surface
     base_color = Prop(P.BaseColor, 3)
     metalness = Prop(P.Metalness, 1)
     roughness = Prop(P.Roughness, 1)
     emission = Prop(P.Emission, 3)
+    color_by_share = Prop(P.ColorByShare, 1)  # of its colour, what `color_by` gives; the rest is `base_color`
 
     def __init__(self, fn: Callable | None = None, *children: Node, u_range=(0.0, 1.0), v_range=(0.0, 1.0),
-                 samples=None, positions=None, indices=None, double_sided: bool = False, resolution=None, **kw):
+                 samples=None, positions=None, indices=None, normals=None, crease: float | None = None, double_sided: bool = False,
+                 color_by: ColorBy | None = None, lines: SurfaceLines | None = None, casts_shadows: bool = True,
+                 resolution=None, **kw):
         if resolution is not None:
             if samples is not None:
                 raise TypeError("Surface: give samples= (grid vertices along u and v) alone; resolution= is its "
@@ -1473,7 +1556,13 @@ class Surface(Node):
             _warn_resolution_keyword(f"Surface(resolution={resolution!r})")
         super().__init__(*children, **kw)
         self.double_sided = bool(double_sided)
+        self.color_by = color_by
+        self.lines = lines
+        self.casts_shadows = bool(casts_shadows)
         if fn is not None:
+            if normals is not None or crease is not None or positions is not None or indices is not None:
+                raise TypeError("Surface: normals= and crease= belong to a mesh (positions=, indices=); a function's "
+                                "surface is shaded by its derivatives, and is one or the other")
             self.components = trace(fn, 2)
             if len(self.components) != 3:
                 raise ValueError("a surface has 3 components")
@@ -1482,8 +1571,21 @@ class Surface(Node):
             self.samples = surface_counts((32, 32) if samples is None else samples, 2, "samples")
             self.mesh = None
         else:
-            self.mesh = (_array(positions, np.float64, "positions").reshape(-1),
-                         _array(indices, np.uint32, "indices").reshape(-1))
+            if positions is None or indices is None:
+                raise TypeError("Surface: a function fn(u, v), or a mesh as positions= and indices=")
+            if isinstance(normals, str) and normals not in ("smooth", "flat"):
+                raise ValueError(f'Surface(normals={normals!r}): "smooth", "flat", or one normal for each position')
+            smooth = isinstance(normals, str) and normals == "smooth"
+            if crease is not None and not smooth:
+                raise TypeError('Surface: crease= is how sharp an edge normals="smooth" still shades as round: write both')
+            points = meshes.numbers(positions, "positions", 3, "x, y, z for each position")
+            corners = meshes.triangles(indices, len(points))
+            n = np.zeros(0)  # none: flat
+            if normals is not None and not isinstance(normals, str):
+                n = meshes.author_normals(normals, points, corners)
+            elif smooth:
+                points, corners, n, _ = meshes.smoothed(points, corners, meshes.crease_angle(crease))
+            self.mesh = (points.reshape(-1), corners.reshape(-1), n.reshape(-1))
 
     @property
     def resolution(self) -> tuple[int, int]:
@@ -1563,14 +1665,90 @@ class Camera(Node):
         self.projection = fb.Projection.Orthographic if orthographic else fb.Projection.Perspective
 
 
-class Light(Node):
-    KIND = fb.NodeKind.Light
-    color = Prop(P.LightColor, 3)
-    illuminance = Prop(P.Illuminance, 1)
+# What an author calls each kind of light.
+LIGHT_KINDS = {"directional": fb.LightKind.Directional, "environment": fb.LightKind.Environment,
+               "rectangle": fb.LightKind.Rectangle, "sky": fb.LightKind.Sky, "fill": fb.LightKind.Fill}
+SUN_SIZE = 0.0093  # the real sun's, radians across (package.fbs Light.angular_size)
 
-    def __init__(self, *children: Node, kind: str = "directional", **kw):
+
+def _horizon(over) -> list:
+    most = functools.reduce(maximum, over) if any(isinstance(c, Expr) for c in over) else max(over)
+    return [c + (most - c) * 2 / 3 for c in over]
+
+
+class Light(Node):
+    """A light, by its `kind`. Its colours are taken as the rest of the SDK's are, `P.BLUE` or "#58C4DD"; three plain
+    numbers are linear, and may go beyond 1.
+
+    - "directional": a sun, shining along its local -Z, `illuminance` in lux. `angular_size` is how wide it looks, in
+      radians, the real sun's unless stated.
+    - "rectangle": an evenly bright panel of `size=(width, height)` metres, shining along its local -Z, and along +Z too
+      with `two_sided=True`; `power` in lumens, the whole panel's. `aim` turns it and finds the power.
+    - "environment": the same light from every side, `color` times `illuminance`.
+    - "sky": `color` overhead, `horizon` at the horizon and `ground` from below it, times `illuminance`. Of a blue
+      alone it makes a day's sky: not stated, the horizon is two thirds of the way from `color` to a grey as bright as
+      its strongest part, so paler and brighter, and the ground is what a grey floor sends back, three tenths of the
+      mean of the two. Both follow `color`.
+    - "fill": an artist's light, the same from every side, which only what is near darkens. Without a `color` it is what
+      the scene's surfaces send on of its lamps' light.
+
+    A scene has one sky or environments, and one fill. `casts_shadows` False: what a sun or a rectangle lights has no
+    shadows of it."""
+
+    KIND = fb.NodeKind.Light
+    color = LightColor(P.LightColor, 3)
+    illuminance = Prop(P.Illuminance, 1)
+    power = Prop(P.Power, 1)
+    horizon = SkySide(P.HorizonColor, _horizon)
+    ground = SkySide(P.GroundColor, lambda over: [0.15 * (c + h) for c, h in zip(over, _horizon(over), strict=True)])
+
+    def __init__(self, *children: Node, kind: str = "directional", color=None, size=None, two_sided: bool = False,
+                 angular_size: float | None = None, horizon=None, ground=None, casts_shadows: bool = True, **kw):
+        if kind not in LIGHT_KINDS:
+            raise ValueError(f"Light(kind={kind!r}): a light is one of {', '.join(map(repr, LIGHT_KINDS))}")
+        only = (("size", size is not None, ("rectangle",)), ("two_sided", two_sided, ("rectangle",)),
+                ("angular_size", angular_size is not None, ("directional",)), ("horizon", horizon is not None, ("sky",)),
+                ("ground", ground is not None, ("sky",)), ("casts_shadows=False", not casts_shadows, ("directional", "rectangle")))
+        for what, stated, kinds in only:
+            if stated and kind not in kinds:
+                raise TypeError(f"Light(kind={kind!r}): {what} is of a {' or '.join(kinds)} light")
+        if kind == "rectangle":
+            try:
+                size = tuple(float(v) for v in size)
+            except TypeError:
+                size = ()
+            if len(size) != 2 or not all(math.isfinite(v) and v > 0 for v in size):
+                raise ValueError('Light(kind="rectangle"): size=(width, height), two finite lengths above 0, in metres')
+        if angular_size is not None and not 0 <= angular_size <= math.pi:
+            raise ValueError(f"Light(angular_size={angular_size!r}): how wide the sun looks, from 0 to pi radians")
         super().__init__(*children, **kw)
-        self.light_kind = {"directional": fb.LightKind.Directional, "environment": fb.LightKind.Environment}[kind]
+        self.light_kind = LIGHT_KINDS[kind]
+        self.angular_size = SUN_SIZE if angular_size is None else float(angular_size)
+        self.size = size
+        self.two_sided, self.casts_shadows = bool(two_sided), bool(casts_shadows)
+        if color is not None:
+            self.color = color
+        if horizon is not None:
+            self.horizon = horizon
+        if ground is not None:
+            self.ground = ground
+
+    @property
+    def automatic(self) -> bool:
+        """A fill nobody gave a colour."""
+        pid = Light.color.pid
+        return self.light_kind == fb.LightKind.Fill and pid not in self._props and not any(
+            c.prop.pid == pid for c in self._clips)
+
+    def aim(self, point, *, illuminance: float | None = None) -> Light:
+        """Turns a rectangle or a sun to shine at `point`, given as the light's own position is, a rectangle's width
+        level. With `illuminance`, a surface at that point which faces the light gets as many lux: a sun's own, or the
+        `power` a rectangle needs for it, also in a group that is scaled. Both are worked out for where the light and the
+        point stand at this call."""
+        from .lighting import aim
+
+        aim(self, point, illuminance)
+        return self
 
 
 def _array(values, dtype, what: str) -> np.ndarray:
@@ -1600,4 +1778,4 @@ def _markers(markers) -> tuple[int, ...]:
 __all__ = ["Updater", "Node", "Group", "Path", "ExprPath", "Morph", "Dash", "ParametricCurve", "SampledCurve", "Text",
            "Equation", "TextStyle", "Glyph", "Tracker", "Flex", "Grid", "GridTrack", "LayoutPose", "Surface",
            "SurfaceKeywordWarning", "Camera",
-           "Light", "FROM_CURRENT", "Clip", "Prop", "ReadTarget"]
+           "Light", "SurfaceLines", "FROM_CURRENT", "Clip", "Prop", "ReadTarget"]

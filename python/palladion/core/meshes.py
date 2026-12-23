@@ -1,0 +1,235 @@
+"""What a mesh `Surface` is given, checked where the author wrote it, and normals for a mesh that brings none."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+from palladion.expr import call_site
+
+SMOOTH = math.radians(30)  # `normals="smooth"`: what a modeller's "shade smooth by angle" starts from
+
+
+def refuse(message: str):
+    from palladion.ir.diagnostics import DiagnosticError
+
+    file, line = call_site()
+    raise DiagnosticError("SURFACE_MESH_INVALID", message, file, line)
+
+
+def numbers(values, what: str, each: int, of: str) -> np.ndarray:
+    """`values` as float64 rows of `each`, finite."""
+    a = np.asarray(values)
+    if a.dtype == object or not np.issubdtype(a.dtype, np.number) or np.issubdtype(a.dtype, np.complexfloating):
+        raise TypeError(f"{what}: a numeric array (the package stores numbers, never objects)")
+    if a.size % each or (a.ndim > 1 and a.shape[-1] != each):
+        refuse(f"Surface({what}=...) has the shape {a.shape}: give {of}")
+    a = np.array(a, np.float64, order="C").reshape(-1, each)
+    bad = np.flatnonzero(~np.isfinite(a).all(1))
+    if bad.size:
+        refuse(f"Surface({what}=...)[{bad[0]}] is {tuple(a[bad[0]].tolist())}, which is not finite")
+    return a
+
+
+def triangles(indices, vertices: int) -> np.ndarray:
+    a = np.asarray(indices)
+    if a.dtype == object or not (np.issubdtype(a.dtype, np.integer) or a.size == 0):
+        raise TypeError("indices: an array of whole numbers, three vertices a triangle")
+    if a.size % 3 or (a.ndim > 1 and a.shape[-1] != 3):
+        refuse(f"Surface(indices=...) has the shape {a.shape}: give three vertices a triangle "
+               "(cut a face of more corners into triangles)")
+    if not a.size:
+        refuse("Surface(indices=...) is empty, so the mesh has no triangle to draw")
+    a = a.reshape(-1, 3)
+    bad = np.argwhere((a < 0) | (a >= vertices))
+    if bad.size:
+        i, k = bad[0].tolist()
+        refuse(f"Surface(indices=...)[{i}] names vertex {a[i, k]}, and there are {vertices} positions (0 to {vertices - 1})")
+    return np.array(a, np.uint32, order="C")
+
+
+def _unit(v: np.ndarray) -> np.ndarray:
+    """Rows of length 1; a zero row stays zero. Scaled first, so that no square overflows or vanishes."""
+    top = np.abs(v).max(1, initial=0.0, keepdims=True)
+    v = np.divide(v, top, out=np.zeros_like(v), where=top > 0)
+    length = np.sqrt((v * v).sum(1, keepdims=True))
+    return np.divide(v, length, out=v, where=length > 0)
+
+
+def _faces(positions: np.ndarray, tri: np.ndarray) -> np.ndarray:
+    """Each triangle's normal, twice its area long; zero for one without area."""
+    a, b, c = (positions[tri[:, k]] for k in range(3))
+    return np.cross(b - a, c - a)
+
+
+def author_normals(normals, positions: np.ndarray, tri: np.ndarray) -> np.ndarray:
+    n = numbers(normals, "normals", 3, "x, y, z for each position")
+    if len(n) != len(positions):
+        refuse(f"Surface(normals=...) has {len(n)} normals for {len(positions)} positions: give one for each. A corner "
+               "that needs a normal on each side of a crease is a position written twice, or give "
+               'normals="smooth" and have them computed')
+    n = _unit(n)
+    face = _faces(positions, tri)
+    used = np.unique(tri[face.any(1)])  # a vertex of triangles without area alone lights nothing
+    zero = used[~n[used].any(1)]
+    if zero.size:
+        refuse(f"Surface(normals=...)[{zero[0]}] is zero, and a normal has a direction: leave normals= out, or give "
+               'normals="smooth" to have them computed')
+    # A triangle's front is the side it runs counter-clockwise on, and shading turns a normal over on the back.
+    # Clearly most: a shell given with both its sides has as many on either.
+    agree = np.einsum("ij,ij->i", face, n[tri].sum(1))
+    if -agree.sum() > 0.01 * np.abs(agree).sum():
+        refuse("Surface(normals=...) point to the back of most triangles, whose front is the side they run "
+               "counter-clockwise on, so the light would fall on the wrong side: reverse each triangle "
+               "(np.asarray(indices)[:, ::-1]) or turn the normals (-np.asarray(normals))")
+    return n
+
+
+def crease_angle(crease) -> float:
+    angle = SMOOTH if crease is None else float(crease)
+    if not 0 < angle <= math.pi:
+        refuse(f"Surface(crease={crease!r}): the sharpest crease drawn smooth, in radians, above 0 and up to pi "
+               "(30 degrees unless stated)")
+    return angle
+
+
+def _partners(start, end, triangle, face, points: int) -> np.ndarray:
+    """For each directed edge the one that runs back along it, or -1. An edge that two triangles share pairs them; one
+    of four, two each way, as where a shell is drawn from both its sides, pairs those whose normals agree best. Any
+    other has no pair: one side of it is open, or a triangle is turned over, or more sheets than one meet there."""
+    count = len(start)
+    lo, hi = np.minimum(start, end).astype(np.int64), np.maximum(start, end).astype(np.int64)
+    order = np.lexsort((start > end, hi, lo))
+    edge = lo[order] * (points + 1) + hi[order]
+    first = np.flatnonzero(np.r_[True, edge[1:] != edge[:-1]])
+    size = np.diff(np.r_[first, count])
+    back = np.add.reduceat((start > end)[order].astype(np.int64), first)
+    out = np.full(count, -1, np.int64)
+
+    def join(e, f) -> None:
+        out[e], out[f] = f, e
+
+    two = first[(size == 2) & (back == 1)]
+    join(order[two], order[two + 1])
+    four = first[(size == 4) & (back == 2)]
+    a, b, c, d = (order[four + k] for k in range(4))
+    agree = lambda e, f: np.einsum("ij,ij->i", face[triangle[e]], face[triangle[f]])
+    crossed = agree(a, d) + agree(b, c) > agree(a, c) + agree(b, d)
+    c, d = np.where(crossed, d, c), np.where(crossed, c, d)
+    join(a, c)
+    join(b, d)
+    return out
+
+
+def _joined(one: np.ndarray, other: np.ndarray, count: int) -> np.ndarray:
+    """The least member of the group of each of `count` things, `one[k]` and `other[k]` being in one group."""
+    group = np.arange(count)
+    while True:
+        low = np.minimum(group[one], group[other])
+        new = group.copy()
+        np.minimum.at(new, group[one], low)
+        np.minimum.at(new, group[other], low)
+        while not np.array_equal(new, new[new]):
+            new = new[new]
+        if np.array_equal(new, group):
+            return group
+        group = new
+
+
+def _near(positions: np.ndarray) -> float:
+    """How far apart two of these are at one place all the same: about what a coordinate of 32 bits tells apart."""
+    return 2.0**-22 * float(max(np.ptp(positions, 0).max(), np.abs(positions).max()))
+
+
+def _places(points: np.ndarray, near: float) -> np.ndarray:
+    """A number for the place of each point, one for those no further than `near` apart on every axis. They are looked
+    for in cells four times as wide, on eight grids each moved half a cell on some axes: wherever two such points lie,
+    on one of the grids no border runs between them."""
+    points, given = np.unique(points + 0.0, axis=0, return_inverse=True)  # + 0.0: -0 and 0 are one place
+    given = given.reshape(-1)
+    if not near > 0 or len(points) < 2:
+        return given
+    at = (points - points.min(0)) / (4 * near)
+    one, other = [], []
+    for move in np.ndindex(2, 2, 2):
+        x, y, z = np.floor(at + np.array(move) / 2).astype(np.int64).T
+        cell = (x << 42) | (y << 21) | z  # each below 2^21, as `near` has it
+        order = np.argsort(cell, kind="stable")
+        same = np.flatnonzero(cell[order[1:]] == cell[order[:-1]])
+        one.append(order[same])
+        other.append(order[same + 1])
+    return _joined(np.concatenate(one), np.concatenate(other), len(points))[given]
+
+
+def smoothed(positions: np.ndarray, tri: np.ndarray, angle: float) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Normals across every edge whose two triangles turn by at most `angle`: (positions, triangles, normals, source),
+    `source` the given vertex each new one came from. Corners that smooth edges join share a normal, the
+    mean of their faces' weighted by the corner's angle, which does not depend on how a flat face was cut; a sharper
+    edge splits it, and one that has no pair (`_partners`). An edge joins two triangles that name the same vertices, or
+    else, where a seam gives vertices twice, that lie at the same places as nearly as 32 bits say."""
+    near = _near(positions)
+    side = positions[np.roll(tri, -1, 1)] - positions[tri]
+    tri = tri[(np.abs(side).max(2) > near).all(1)]  # one with two corners in one place is an edge
+    face = _faces(positions, tri)
+    if not face.any():
+        refuse('Surface(normals="smooth"): no triangle of the mesh has an area, so none has a normal')
+    count = 3 * len(tri)
+    start, end = tri.reshape(-1), np.roll(tri, -1, 1).reshape(-1)
+    of, flat = np.repeat(np.arange(len(tri)), 3), _unit(face)
+    partner = _partners(start, end, of, flat, len(positions))
+    left = np.flatnonzero(partner < 0)
+    if left.size:
+        ends = _places(positions[np.r_[start[left], end[left]]], near)
+        seam = _partners(*np.split(ends, 2), of[left], flat, len(ends))
+        partner[left] = np.where(seam >= 0, left[seam], -1)
+
+    # A sliver, three corners on a line as far as its numbers say, has a normal made of rounding. It lies in its longest
+    # edge, so it takes the normal of the triangle across that one, and no part in any mean.
+    side = positions[np.roll(tri, -1, 1)] - positions[tri]
+    long = np.sqrt((side * side).sum(2))
+    longest = long.argmax(1)
+    height = np.sqrt((face * face).sum(1)) / long.max(1)
+    sliver = height <= np.maximum(1e-6 * long.max(1), near)
+    face = np.where(sliver[:, None], 0.0, flat)
+    across = partner[3 * np.arange(len(tri)) + longest]
+    todo = np.flatnonzero(sliver & (across >= 0))
+    while todo.size:  # one of a run of them in its turn
+        face[todo] = face[across[todo] // 3]
+        still = ~face[todo].any(1)
+        if still.all():
+            break
+        todo = todo[still]
+
+    corner = np.arange(count).reshape(-1, 3)
+    last = np.roll(corner, -1, 1).reshape(-1)
+    e = np.flatnonzero(partner > np.arange(count))
+    f = partner[e]
+    level = np.einsum("ij,ij->i", face[e // 3], face[f // 3]) >= math.cos(angle) - 1e-12
+    e, f = e[level], f[level]
+
+    # The corners joined over those edges, each group named by its lowest corner.
+    one, other = np.r_[e, last[e]], np.r_[last[f], f]
+    group = _joined(one, other, count)
+
+    p = positions[tri]
+    into, out = np.roll(p, 1, 1) - p, np.roll(p, -1, 1) - p
+    into, out = _unit(into.reshape(-1, 3)), _unit(out.reshape(-1, 3))
+    wide = np.arctan2(np.sqrt((np.cross(out, into) ** 2).sum(1)), np.einsum("ij,ij->i", out, into))
+    wide[np.repeat(sliver, 3)] = 0
+    total = np.zeros((count, 3))
+    np.add.at(total, group, np.repeat(face, 3, 0) * wide[:, None])
+
+    # A new vertex for each group and vertex given, in the order the triangles first name them.
+    given = tri.reshape(-1).astype(np.int64)
+    _, seen, name = np.unique(group * (len(positions) + 1) + given, return_index=True, return_inverse=True)
+    rank = np.empty(len(seen), np.int64)
+    rank[np.argsort(seen)] = np.arange(len(seen))
+    seen = np.sort(seen)
+    source = given[seen]
+    normal = _unit(total)[group[seen]]
+    # Faces that fold back on each other can cancel, and a sliver may stand alone; there the corner keeps its face's.
+    lost = ~normal.any(1)
+    normal[lost] = face[seen[lost] // 3]
+    normal[~normal.any(1)] = (0.0, 0.0, 1.0)  # of a sliver with nothing beside it, which shows nothing
+    return positions[source], rank[name.reshape(-1)].astype(np.uint32).reshape(-1, 3), normal, source.astype(np.uint32)

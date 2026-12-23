@@ -159,6 +159,8 @@ struct KernelInfo {
 inline constexpr std::uint32_t kTimeLeaf = 0xFFFFFFFFu;
 inline constexpr std::uint32_t kReadLeaf = 0x80000000u;
 
+class FormulaTable;  // formulas.h
+
 struct NodePrep {
   std::int32_t parent = -1;
   std::vector<std::uint32_t> children;  // in node order
@@ -246,6 +248,14 @@ struct NodePrep {
   bool surface_varies = false;
   bool surface_time = false;  // it reads time, itself or through a read (K1.e)
   KernelInfo kernel;
+  /// A Surface coloured by value (package.fbs ColorBy), its range found where the build found it.
+  struct ColorByPrep {
+    S::SurfaceValue value = S::SurfaceValue::Z;
+    float low = 0, high = 0;
+    std::vector<std::pair<float, std::array<float, 3>>> stops;  // place, sRGB-encoded colour
+    S::Interpolation interpolation = S::Interpolation::OkLab;
+  };
+  std::shared_ptr<const ColorByPrep> color_by;
 
   // C3 V2's path operations (path_ops.h), morph (morph_bake.h) and glyph item
   // (glyph_nodes.h); `glyph` is set for a Glyph node.
@@ -329,9 +339,15 @@ struct NodePrep {
   /// of the polyline at each instant (run_geometry), its local bounds the whole polyline's.
   std::shared_ptr<const TrailPrep> trail;
 
-  /// The gradients its fill and stroke use (package.fbs PaintUse), and whether one lies in the node's box.
+  /// The definitions its fill and stroke use (package.fbs PaintUse), and whether one lies in the node's box.
   struct PaintPrep {
-    std::uint32_t node = 0;            // the gradient
+    std::uint32_t node = 0;            // the definition
+    bool soft = false, image = false;  // a SoftPicture, an ImagePaint; else a gradient
+    std::uint32_t source = 0;          // a SoftPicture's
+    std::int32_t common = -1;          // the nearest node above both, or the user where it holds the source; -1 for none
+    bool tinted = false, inverse = false, pixelated = false;
+    ir::Hash data;                     // an ImagePaint's
+    std::array<std::uint32_t, 2> size{};
     std::vector<std::uint32_t> stops;  // its GradientStop nodes
     bool radial = false, box = false, premultiplied = false;
     S::Spread spread = S::Spread::Pad;
@@ -340,6 +356,9 @@ struct NodePrep {
   };
   std::shared_ptr<const PaintPrep> fill_paint, stroke_paint;
   bool uses_paint() const { return fill_paint || stroke_paint; }
+  /// A SoftPicture names it; it is a Source or lies under one, so no frame paints it; it is a path without a source,
+  /// filled with a whole SoftPicture.
+  bool pictured = false, sourced = false, whole = false;
   bool in_paint_box() const { return (fill_paint && fill_paint->box) || (stroke_paint && stroke_paint->box); }
   S::BlendMode blend = S::BlendMode::Normal;
   /// The groups (package.fbs Node.part, isolate, blend, mask_kind; groups.h). `picture`: what the node and its subtree
@@ -360,6 +379,14 @@ struct NodePrep {
   bool double_sided = false;
   S::Projection projection = S::Projection::Perspective;
   S::LightKind light = S::LightKind::Directional;
+  bool casts_shadows = false;  // a Surface or a Light: package.fbs
+  float angular_size = 0, width = 0, height = 0;
+  bool two_sided = false;
+  struct {
+    bool automatic = false;
+    std::array<double, 3> color{};
+    double area = 0;
+  } surfaces;  // a Fill's
 
   bool draws_2d() const {
     return kind == S::NodeKind::Path2D || kind == S::NodeKind::Text || kind == S::NodeKind::Equation ||
@@ -380,6 +407,12 @@ bool gradient_follows(const NodePrep& p, bool geometry, Any&& any) {
   }
   return false;
 }
+
+/// What a Content step, or a Gradient step whose node paints with a SoftPicture, waits for: the steps (places in
+/// Impl::order), and the nodes whose place a layout pose or a travel may move, which no step holds.
+struct PictureWaits {
+  std::vector<std::uint32_t> steps, placed;
+};
 
 /// The scene the step functions run in (run_step, run_geometry, both take_reads, relative,
 /// base_value, subtree_box, and track_value, take_in_force and warp_at, which pass it on): a
@@ -565,6 +598,7 @@ struct SceneEvaluator::Impl {
   std::int32_t camera = -1;  // the first Camera node
   std::uint32_t view_group = kWorldFrame;  // Composition.view_group: the 2D camera's, or none
   std::array<double, 3> background{};
+  S::Look look = S::Look::Film;
   std::array<double, 2> frame_size{};
   double curve_tolerance = 0;                             // frame units (scene.cpp)
   std::map<ir::Hash, std::vector<std::uint8_t>> derived;  // kernels
@@ -668,6 +702,14 @@ struct SceneEvaluator::Impl {
   // the package has reads or a Geometry track.
   std::optional<ClipGraph> clip_graph;
   std::vector<std::int32_t> order_of;
+  /// Per step of `order`, its place in `picture_waits`, or -1; empty in a package without a SoftPicture in use.
+  std::vector<std::int32_t> picture_waits_at;
+  std::vector<PictureWaits> picture_waits;
+  const PictureWaits* waits_for_picture(std::size_t s) const {
+    return picture_waits_at.empty() || picture_waits_at[s] < 0 ? nullptr : &picture_waits[std::size_t(picture_waits_at[s])];
+  }
+  /// A node paints with a SoftPicture or an ImagePaint, which no FrameSnapshot holds.
+  bool pictures = false;
   // Scenes the computations of captures.h run their steps in, reused: a free one
   // has every node blank and no read taken.
   struct Scratch {
@@ -782,7 +824,10 @@ struct SceneEvaluator::Impl {
   /// `scene` made blank_scene(t) in place, its storage reused.
   void blank_into(std::int64_t t, EvaluatedScene& scene) const;
   /// Runs step `s` of `order` at `t` in `scene`, the clips `activation` leaves out left out.
-  void run_step(const StepScene& scene, std::size_t s, std::int64_t t, const Activation& activation) const;
+  /// `formulas`: a worker's table of formula values (formulas.h), which gives the step's value where it
+  /// holds it, the same bits; null: every value is evaluated here.
+  void run_step(const StepScene& scene, std::size_t s, std::int64_t t, const Activation& activation,
+                FormulaTable* formulas = nullptr) const;
   /// Node i's transform in its parent's frame at `t` (EvaluatedNode::local) from its
   /// evaluated properties `n`: T * R * Rz(angle) * S, a Glyph's item placement and the
   /// layout origin in force. The one list of the factors the world transform and a read in
@@ -798,8 +843,10 @@ struct SceneEvaluator::Impl {
   const Mat4& relative(const StepScene& scene, std::uint32_t n, std::uint32_t frame,
                        const Activation& activation) const;
   /// Node i's geometry and bounds at `t`; its trim and dash only when `ops` is set.
+  /// `points`, `box`: an ExprPath's points at `t` where the caller has them (run_step), else null.
   void run_geometry(const StepScene& scene, std::uint32_t i, std::int64_t t, const Activation& activation,
-                    bool ops) const;
+                    bool ops, const std::shared_ptr<EvaluatedPath>* points = nullptr,
+                    const Bounds* box = nullptr) const;
   /// Takes the values of the reads `step` waits for into `scene`, in the state
   /// `activation` evaluates (a layout pose in a read in a frame follows it).
   void take_reads(const EvalStep& step, const StepScene& scene, const Activation& activation) const;

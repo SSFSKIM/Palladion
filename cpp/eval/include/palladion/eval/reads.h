@@ -144,8 +144,12 @@ struct ReadSource {
 /// For any read by what it names (in range: read_entry_invalid).
 std::vector<ReadSource> read_sources(const schema::Composition& composition, const ReadAt& read);
 
-/// The Read leaves an expression reaches, by Composition.reads index (sorted, unique).
-std::vector<std::uint32_t> reads_of(const Graph& graph, std::span<const std::uint32_t> roots);
+/// The Read leaves an expression reaches, by Composition.reads index (sorted, unique). With `reading`, reading_nodes of
+/// the graph, only what holds one is walked: for a caller that asks of every expression of a package.
+std::vector<std::uint32_t> reads_of(const Graph& graph, std::span<const std::uint32_t> roots,
+                                    std::span<const char> reading = {});
+/// Per node of the graph, whether it is a Read or reaches one.
+std::vector<char> reading_nodes(const Graph& graph);
 
 /// The binding time of a ProgressClip's value over its span, for the static path
 /// (K1.e): Time when its expression (`outputs`, on a property of `components`)
@@ -159,14 +163,28 @@ bool progress_clip_varies(const schema::ScenePackage& package, const Graph& grap
 /// A step of evaluation at an instant (the header).
 struct EvalStep {
   /// Gradient: the gradients a node's fill and stroke use (scene.h NodePaints), which follow their definitions'
-  /// properties and the node's geometry; nothing waits for it. Evaluation drops it on a node that uses none.
-  enum class Kind : std::uint8_t { Property, Transform, Paint, Geometry, Gradient };
+  /// properties and the node's geometry; nothing but a Content step waits for it. Evaluation drops it on a node that uses
+  /// none. One that uses a SoftPicture follows the Content step of its source too, and what places the source to it.
+  /// Content: what the picture of a node and its subtree shows, in the node's own space. It computes nothing: it varies
+  /// where that does. Evaluation drops it on a node no SoftPicture names.
+  enum class Kind : std::uint8_t { Property, Transform, Paint, Geometry, Gradient, Content };
   Kind kind = Kind::Property;
   std::uint32_t node = 0;
   schema::PropertyId property = schema::PropertyId::Translation;  // Kind::Property only
   /// The live reads its expressions read: their values are taken before it runs.
   std::vector<std::uint32_t> reads;
   bool operator==(const EvalStep&) const = default;
+};
+
+/// Lists of steps in one table, for the thousands of steps of a scene.
+struct StepLists {
+  std::vector<std::uint32_t> starts, steps;  // list i is steps[starts[i]] up to steps[starts[i + 1]]
+  std::size_t size() const { return starts.empty() ? 0 : starts.size() - 1; }
+  bool empty() const { return size() == 0; }
+  std::span<const std::uint32_t> operator[](std::size_t i) const {
+    return {steps.data() + starts[i], steps.data() + starts[i + 1]};
+  }
+  bool operator==(const StepLists&) const = default;
 };
 
 struct ReadGraph {
@@ -179,7 +197,7 @@ struct ReadGraph {
   /// position by step_index. Empty when the package has no read, no Geometry
   /// track, no Morph path and no external StepClip (the steps then run node by node,
   /// and nothing runs part of a scene: captures.h).
-  std::vector<std::vector<std::uint32_t>> waits;
+  StepLists waits;
   std::vector<std::vector<std::uint32_t>> read_steps;
   std::vector<std::uint32_t> position;
   /// Per node, whether its geometry step does not wait for its transform step: a node
@@ -246,7 +264,16 @@ inline constexpr schema::PropertyId kStopProps[] = {schema::PropertyId::StopOffs
 /// A node that only what uses it sees (package.fbs LinearGradient).
 inline bool is_definition(schema::NodeKind k) {
   return k == schema::NodeKind::GradientStop || k == schema::NodeKind::StopList || k == schema::NodeKind::LinearGradient ||
-         k == schema::NodeKind::RadialGradient;
+         k == schema::NodeKind::RadialGradient || k == schema::NodeKind::SoftPicture || k == schema::NodeKind::ImagePaint;
+}
+/// Whether a node counts in its parent's box and layout (package.fbs Part).
+inline bool takes_room(schema::Part part) { return part == schema::Part::Content || part == schema::Part::Source; }
+/// The nearest node that is `user` or above it and also `source` or above it (each parent before its children), or -1.
+template <class Parent>
+std::int32_t common_above(std::uint32_t user, std::uint32_t source, Parent&& parent) {
+  std::int32_t a = std::int32_t(user), b = std::int32_t(source);
+  while (a != b) (a > b ? a : b) = parent(std::uint32_t(a > b ? a : b));
+  return a;
 }
 /// A sibling's key in the 2D paint order (its ZIndex, then its PaintRank, a NaN as 0; ties by node order): a clip below
 /// its siblings and a mask above them, whatever they hold (package.fbs Part).

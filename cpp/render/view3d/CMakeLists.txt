@@ -7,8 +7,12 @@ pld_library(pld_view3d_prepare SOURCES src/prepare.cpp src/card.cpp ../tier1/src
 target_include_directories(pld_view3d_prepare PRIVATE ../tier1/src)
 pld_test(pld_view3d_prepare_test SOURCES tests/prepare_test.cpp DEPS pld_view3d_prepare pld_perf_w3d)
 
-pld_library(pld_view3d SOURCES src/view.cpp PUBLIC_DEPS pld_motion_composite pld_view3d_prepare pld_view3d_mesh
-  DEPS pld_view3d_shaders pld_view3d_exact_shaders)
+# The light that a step is given, against what Tier 1 gives it for the same frame.
+pld_test(pld_view3d_lights_test SOURCES tests/lights_test.cpp DEPS pld_view3d_prepare pld_render_tier1)
+target_include_directories(pld_view3d_lights_test PRIVATE ../tier1/src)
+
+pld_library(pld_view3d SOURCES src/view.cpp src/shutter.cpp PUBLIC_DEPS pld_motion_composite pld_view3d_prepare pld_view3d_mesh
+  DEPS pld_view3d_shaders pld_view3d_exact_shaders pld_shutter_shaders)
 pld_test(pld_view3d_record_test SOURCES tests/record_test.cpp DEPS pld_view3d pld_perf_w3d pld_gpu_trace)
 
 # A one-step frame of an opaque view, composed and coded from its raster (raster_outputs.h). On the trace device, which
@@ -19,10 +23,15 @@ set(_raster_deps pld_view3d_raster_outputs pld_loop_outputs pld_loop_output_refe
   pld_motion_composite pld_exprnodes pld_gpu_testkit pld_gpu_trace)
 pld_test(pld_view3d_raster_test SOURCES tests/raster_test.cpp DEPS ${_raster_deps})
 pld_test(pld_view3d_raster_gpu_test SOURCES tests/raster_gpu_test.cpp DEPS ${_raster_deps} pld_graph_reuse_check LABELS gpu)
-foreach(test pld_view3d_raster_test pld_view3d_raster_gpu_test)
+# A moving shutter from two views (shutter.h): which frames take it, and its picture.
+pld_test(pld_view3d_shutter_test SOURCES tests/shutter_test.cpp DEPS ${_raster_deps})
+pld_test(pld_view3d_shutter_gpu_test SOURCES tests/shutter_gpu_test.cpp DEPS ${_raster_deps} LABELS gpu)
+# What the two views keep of their transparent surfaces and cards, against the same composed on the CPU.
+pld_test(pld_view3d_glass_gpu_test SOURCES tests/glass_gpu_test.cpp DEPS ${_raster_deps} pld_view3d_control_shaders LABELS gpu)
+foreach(test pld_view3d_raster_test pld_view3d_raster_gpu_test pld_view3d_shutter_test pld_view3d_shutter_gpu_test pld_view3d_glass_gpu_test)
   target_include_directories(${test} PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render/loop/tests")
 endforeach()
-set_tests_properties(pld_view3d_raster_gpu_test PROPERTIES TIMEOUT 600)
+set_tests_properties(pld_view3d_raster_gpu_test pld_view3d_shutter_gpu_test PROPERTIES TIMEOUT 600)
 if(APPLE)  # Metal reads its validation switches when the process starts
   set_tests_properties(pld_view3d_raster_gpu_test PROPERTIES ENVIRONMENT
     "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")

@@ -70,9 +70,11 @@ The axes take new ranges and steps, and a third point gets its mark, its colour,
 
 Start with a `ValueTracker` even where `Rotating` or `MoveAlongPath` would do. The next request is usually an arc, a number or a label that depends on the same motion. What else there is, by what you want to do, is [listed at the end](#what-there-is).
 
-**Run it.** From a checkout with the release tools built, `tools/env python3 scene.py --encode --lint --out preview` writes `preview/scene.mp4`, and with a narration its captions, `scene.vtt`. While you are changing a scene, `tools/env build/release/bin/palladion preview scene.py --at 1.5` writes the full-size frame at 1.5 s, `scene.out/scene.frame.png`, before it builds the rest of the scene, then a contact sheet (`--no-sheet` leaves it out). An error elsewhere in the scene comes after the picture.
+**Run it.** From a checkout with the release tools built, `tools/env python3 scene.py --encode --lint --out preview` writes `preview/scene.mp4`, and with a narration its captions, `scene.vtt`. For the finished video add `--preset master-1080p` or `--preset master-4k`: its samples have 10 bits, so slow gradients show no bands. `--bits 8` makes one for a player that can't show HEVC Main 10. While you are changing a scene, `tools/env build/release/bin/palladion preview scene.py --at 1.5` writes the full-size frame at 1.5 s, `scene.out/scene.frame.png`, before it builds the rest of the scene, then a contact sheet (`--no-sheet` leaves it out). An error elsewhere in the scene comes after the picture.
 
 `--shutter-angle 180` gives any of these commands motion blur of that shutter length, in degrees: 180 is a film camera's, 360 the whole frame. Without it there is none. `--shutter-steps N` is for a certain number of plain steps instead.
+
+`P.Scene(look="vivid")` says how the light on 3D surfaces becomes colour: `film`, the default, has contrast; `vivid` keeps a surface close to the colour you gave it; `soft` is low in contrast, as 3D was drawn before there were looks. Flat 2D colours are the same in all three. `P.Film(..., look=)` is for every scene of a film that states none, and `--look` on any of these commands shows them all in one look, whatever they state.
 
 ## Small scenes too
 
@@ -376,6 +378,48 @@ In `Graph`, `DiGraph` and `Flowchart` (`from palladion.chart import Flowchart`),
 There is no picture from a file or an array yet, no gradient fill and no magnifier.
 
 Whole films to read: [a narrated proof](../examples/circle_area/scene.py), [a tangent that follows its curve](../examples/live_tangent/scene.py), [ranks of dice totals that cross](../examples/ranked_dice/scene.py).
+
+## A longer film is a list of scenes
+
+One scene for one idea, up to a minute or two; a film joins its scenes with cuts. Each is a function that returns its scene, so shots come from the data as everything else does:
+
+```python
+import functools
+import palladion as P
+
+COUNTS = (1, 4, 12)                      # how many times a year the interest is added
+
+def question():
+    scene = P.Scene(fps=30)
+    page = P.Grid(width=11, height=6, areas=["ask"])
+    ask = P.Text("One dollar earns 100% in a year. What if the interest comes in parts?", font_size=48)
+    scene.play(P.Write(page.area("ask").place(ask, align=P.ORIGIN)))
+    scene.wait(1)
+    return scene
+
+def growth(n):
+    money = [(1 + 1/n)**k for k in range(n + 1)]
+    scene = P.Scene(fps=30)
+    page = P.Grid(width=13, height=6, columns=("1fr", 4.5), column_gap=.6, areas=["plot sum"])
+    ax = P.Axes(x_range=(0, 1), y_range=(0, 3), within=page.area("plot"), names=("year", "dollars"), numbers=True)
+    line = ax.plot_line_graph([k/n for k in range(n + 1)], money, line_color=P.YELLOW, add_vertex_dots=n < 50)
+    total = page.area("sum").place(P.MathTex(rf"\left(1+\frac{{1}}{{{n}}}\right)^{{{n}}} = {money[-1]:.3f}"))
+    scene.play(P.FadeIn(ax, total), P.Create(line))
+    scene.wait(1)
+    return scene
+
+film = P.Film(question, *(P.Shot(functools.partial(growth, n), name=f"growth{n}") for n in COUNTS))
+
+if __name__ == "__main__":
+    P.run(film)
+```
+
+Now try `COUNTS = (1, 2, 12, 365)`: another shot, and the others stay as they were.
+
+- **Work on one scene:** `python3 interest.py --scene growth4 --storyboard`, or `palladion preview interest.py --scene growth4 --at 1.5`. After an edit only that scene is built and drawn again. Without `--scene` the script makes the whole film: `--encode` its video with its sound, `--sheet` a picture of every shot.
+- **A scene in a file of its own** is `P.Shot("shots/area.py")`. `until=41.5` ends its picture there while its last sentence runs on under the next shot; `picture_from=.8` lets its voice begin under the one before.
+- **Music under the whole film:** `P.Film(..., music=P.Music("theme.mp3", gain_db=-18, fade_out=2))`. It starts and ends where you say, in seconds of the film or at a shot, `P.Music("theme.mp3", start=ask.start + 1)` with `ask = P.Shot(question)`, and goes on under the cuts.
+- **What must be seen across the change belongs in one scene:** a morph, a cross-fade, an object that travels on. Scenes know nothing of each other. What they share, colours, data, a function that draws the same axes, stands above them in the file or in a module, and an object that both put in the same place seems to stay through the cut. Give such axes a typed range, as here, or each scene takes its own.
 
 ## Review the whole film
 

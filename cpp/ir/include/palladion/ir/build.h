@@ -96,6 +96,9 @@ class PackageBuild {
   /// (the nodes, tracks, reads and expressions). A build under the self-check makes it again and compares.
   std::shared_ptr<eval::ReadGraph> read_order;
 
+  /// Tests only: validate_stage lets through what the format holds and no renderer draws yet (eval::check_drawn).
+  bool allow_undrawn = false;
+
   /// Whether the layout stage (jobs::layout_stage) has placed the scene: set by that stage when it
   /// succeeds, whether or not it found anything to place; a test that writes Baked.layout by hand
   /// in its place sets it. ir runs no layout stage (it does not link the typesetting library).
@@ -163,6 +166,7 @@ struct BuildOptions {
   unsigned threads = 0;
   eval::StepCallout* step_callout = nullptr;      // bake_stage's
   eval::ExternalOutcome* step_outcome = nullptr;  // bake_stage's
+  bool allow_undrawn = false;                      // PackageBuild::allow_undrawn
 };
 
 /// K1's stages in order, from the wire to the package.

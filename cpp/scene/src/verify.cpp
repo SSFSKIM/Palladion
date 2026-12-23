@@ -59,6 +59,8 @@ std::vector<VerifyMode> all_modes() {
       VerifyMode m;
       m.shutter = {steps};
       m.order = order;
+      if (steps == 1) m.expect = order == O::InOrder ? 5 : order == O::Shuffled ? 9 : 0;
+      else if (order == O::Random) m.expect = 2;
       m.name = std::string(order == O::InOrder ? "in-order" : order == O::Shuffled ? "shuffled" : "random") + "-s" +
                std::to_string(steps);
       out.push_back(m);
@@ -119,6 +121,7 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
   WorkerOptions worker_options;
   if (!mode.memos) worker_options.memo_entries = 0;
   else if (mode.memo_cap) worker_options.memo_entries = mode.memo_cap;
+  worker_options.formulas = mode.formulas;
   const std::uint32_t lanes = std::max<std::uint32_t>(1, mode.threads);
   struct Lane {
     VerifyResult r;
@@ -135,8 +138,14 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
     Worker worker(opened, worker_options);
     std::shared_ptr<const FrameDescription> previous;
     std::int64_t previous_frame = -1;
+    std::uint64_t taken = 0;
     auto take = [&](std::size_t pos) {
       const std::int64_t f = frames[pos];
+      if (mode.expect && taken++ % mode.expect == 0) {  // a hint: dealt otherwise, it names frames never asked
+        std::vector<std::int64_t> ahead;
+        for (std::size_t k = pos; k < frames.size() && ahead.size() < mode.expect; k += lanes) ahead.push_back(frames[k]);
+        worker.expect(ahead, mode.shutter);
+      }
       ++r.frames;
       ir::Diagnostics got_d, want_d;
       std::shared_ptr<const FrameDescription> got;
@@ -149,9 +158,15 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
       }
       previous = got;
       previous_frame = f;
-      const auto want = oracle->snapshot(f, mode.shutter, want_d);
-      ++r.oracle_frames;
       const std::string at = "frame " + std::to_string(f) + " at " + std::to_string(mode.shutter.steps) + " steps";
+      ++r.oracle_frames;
+      if (opened->impl().e->pictures) {  // no snapshot holds them: the same writer over full evaluations, nothing kept
+        const auto whole = got ? worker.describe_oracle(f, mode.shutter) : nullptr;
+        const std::string d = !got ? "refused\n" + messages(got_d) : !whole ? "refused by the oracle only" : detail::compare_with_oracle(*got, *whole);
+        if (!d.empty()) ++r.differing, example(at + ": " + d);
+        return;
+      }
+      const auto want = oracle->snapshot(f, mode.shutter, want_d);
       if (!got || !want) {
         if (!got != !want) {
           ++r.refused_one_side;
@@ -194,7 +209,7 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
         std::vector<ir::Hash> lists;
         for (const auto& st : got->overlay) lists.push_back(st->list);
         if (std::all_of(lists.begin(), lists.end(), [&](const ir::Hash& h) { return h == lists[0]; })) lists.resize(1);
-        contents[pos] = sections_digest(got->view->hash, got->scene3->hash, lists);
+        contents[pos] = sections_digest(got->view->hash, got->scene3->hash, lists, nullptr, got->view->look);
       }
       keys[pos] = ir::frame_key(*flatbuffers::GetRoot<schema::FrameSnapshot>(want->data()));
       described[pos] = 1;

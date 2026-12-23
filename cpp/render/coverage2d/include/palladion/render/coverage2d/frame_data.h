@@ -42,6 +42,12 @@ struct FrontData {
   bin::Upload upload;
 };
 
+// Who draws a step of fewer path points than CostRow::front_from, where the
+// front passes could. The pixels are the same. Cpu: where the frame's 3D view
+// is what the GPU is busy with, or where the rows that changed are asked for,
+// which the CPU's tiles name closer than the draws do.
+enum class LightSteps : uint8_t { Cpu, Gpu };
+
 class FrameData {
  public:
   // Any store may be missing: strokes are then expanded, tiles drawn, paths
@@ -50,6 +56,7 @@ class FrameData {
                                                std::shared_ptr<OutlineStore> outlines = nullptr,
                                                std::shared_ptr<CpuReuse> reuse = nullptr,
                                                std::shared_ptr<bin::PathStore> paths = nullptr,
+                                               LightSteps light = LightSteps::Cpu,
                                                std::shared_ptr<SoftStore> soft = nullptr);
   ~FrameData();
 
@@ -70,6 +77,7 @@ class FrameData {
   // coverage. Made on the first call. Null: not built, or built with an error.
   const Overlay* finished(const ir::Hash& step) const;
 
+  LightSteps light_steps() const { return light_; }
   size_t steps() const;
   size_t bytes() const;  // host memory held now
 
@@ -83,6 +91,7 @@ class FrameData {
   std::shared_ptr<CpuReuse> reuse_;
   std::shared_ptr<bin::PathStore> paths_;
   std::shared_ptr<SoftStore> soft_;
+  LightSteps light_ = LightSteps::Cpu;
   mutable std::once_flag once_;
   mutable std::unique_ptr<const CpuFrame> drawn_;  // needs the context's extent
   std::vector<std::unique_ptr<Slot>> slots_;

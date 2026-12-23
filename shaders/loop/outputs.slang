@@ -6,7 +6,9 @@
 //              engine.out.nv12: NV12 of the even extent, luma rows `width` bytes apart, then interleaved CbCr rows, in
 //              whole words (a zero tail where the bytes are not a multiple of 4).
 //              csPack32 also writes engine.out.surface's linear form: the same bytes with rows `pitch` bytes apart.
+//   csPack10   engine.out.surface10's linear form: 10-bit samples in 16 bits, laid out like csPack32's.
 //   csPlanes   engine.out.surface: the same NV12 into an encoder surface's two planes (R8 luma, RG8 CbCr at half size).
+//   csPlanes10 engine.out.surface10: 10-bit samples at the top of 16 bits in two such planes (R16, RG16).
 // The arithmetic is the present path's, with every rounding pinned so that each byte equals the CPU reference's on every
 // device (the coordinator's gate, 2026-12-22: exact equality, both GPUs): writeFinal's code (shaders/frame/
 // composite_common.slang: floor(srgbEncode(saturate(lin)) * 255 + 0.5)), decided by thresholds rather than pow; then
@@ -100,6 +102,17 @@ void csPack32(uint3 t : SV_DispatchThreadID) {
               gNv12.height * stride, gNv12.pair0 + t.y, t.x);
 }
 
+// csPack32 for 10-bit samples.
+[shader("compute")]
+[numthreads(32, 2, 1)]
+void csPack10(uint3 t : SV_DispatchThreadID) {
+    if ((gNv12.pitch & 7u) != 0u || t.y >= gNv12.pairs || t.x >= (gNv12.width + 3u) / 4u) return;
+    const uint stride = gNv12.pitch / 4u;
+    const Stored picture = { gNv12.picture };
+    p010Block(picture, uint2(gNv12.srcWidth, gNv12.srcHeight), gNv12.rows, gNv12.bytes, stride,
+              gNv12.height * stride, gNv12.pair0 + t.y, t.x);
+}
+
 // ---- NV12 into an encoder surface's planes ------------------------------------------------------------------------
 
 struct PlanesPush {
@@ -113,8 +126,8 @@ struct PlanesPush {
     uint pad0;
     uint pad1;
     DescriptorHandle<Texture2D<float4>> picture;
-    DescriptorHandle<RWTexture2D<float>> luma;     // R8Unorm, the even extent
-    DescriptorHandle<RWTexture2D<float2>> chroma;  // RG8Unorm (Cb, Cr), half of it
+    DescriptorHandle<RWTexture2D<float>> luma;     // R8Unorm (csPlanes10: R16Unorm), the even extent
+    DescriptorHandle<RWTexture2D<float2>> chroma;  // RG8Unorm (csPlanes10: RG16Unorm), Cb and Cr, half of it
 };
 [[vk::push_constant]] ConstantBuffer<PlanesPush> gPlanes;
 
@@ -127,4 +140,14 @@ void csPlanes(uint3 t : SV_DispatchThreadID) {
     const Stored picture = { gPlanes.picture };
     planesBlock(picture, uint2(gPlanes.srcWidth, gPlanes.srcHeight), gPlanes.rows, gPlanes.luma, gPlanes.chroma,
                 uint2(t.x, gPlanes.pair0 + t.y));
+}
+
+// csPlanes for 10-bit samples.
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csPlanes10(uint3 t : SV_DispatchThreadID) {
+    if (t.y >= gPlanes.pairs || t.x * 2u >= gPlanes.width) return;
+    const Stored picture = { gPlanes.picture };
+    planes10Block(picture, uint2(gPlanes.srcWidth, gPlanes.srcHeight), gPlanes.rows, gPlanes.luma, gPlanes.chroma,
+                  uint2(t.x, gPlanes.pair0 + t.y));
 }

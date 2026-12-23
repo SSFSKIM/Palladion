@@ -47,7 +47,7 @@ BindGroupEntry entry(uint32_t binding) {
 }  // namespace
 
 Converter::Converter(Device& dev, const VideoFormat& format, uint32_t pitch) : dev_(dev), format_(format) {
-    if (std::string why = validate(format); !why.empty()) {
+    if (std::string why = validateEightBits(format); !why.empty()) {
         error = why;
         return;
     }
