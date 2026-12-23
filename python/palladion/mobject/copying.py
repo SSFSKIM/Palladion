@@ -12,10 +12,11 @@ from __future__ import annotations
 
 import contextlib
 import weakref
+from dataclasses import replace
 
 import numpy as np
 
-from palladion.core import Node
+from palladion.core import Node, PaintUse
 
 from . import stepping as _stepping
 from .stepping import CALL
@@ -42,6 +43,7 @@ def copy_node(node: Node, memo: dict) -> Node:
         if got is not None:  # copied before (a member first, in one deep copy): that copy goes here
             b.parent.children[b.parent.children.index(b)] = got
             got.parent = b.parent
+            memo[id(b)], memo["dropped", id(b)] = got, b  # what the copy names is that one too (`_name`)
             continue
         memo[id(a)] = b
         b.__dict__.pop("_palladion_owner", None)
@@ -86,7 +88,20 @@ def shadowing():
 
 def copy_handle(handle, memo: dict):
     _prepare(handle, memo)
-    return _copy_handle(handle, memo)
+    new = _copy_handle(handle, memo)
+    _name(memo)
+    return new
+
+
+def _name(memo: dict) -> None:
+    """The copied nodes that name others (a shadow its object, a path its paint) name the copies of those."""
+    for n in list(memo.values()):
+        if isinstance(n, Node):
+            for name in n.NAMES:
+                use = getattr(n, name)
+                at = use.node if isinstance(use, PaintUse) else use
+                if at is not None and (new := memo.get(id(at))) is not None and new is not at:
+                    setattr(n, name, replace(use, node=new) if isinstance(use, PaintUse) else new)
 
 
 def _prepare(handle, memo: dict, family=None):
@@ -224,6 +239,7 @@ def copy_placed(handle, memo: dict | None = None, *, family=None):
         if item:  # a container the copy joins places it anew
             copy_slot(new_item, None, affine_vector(A, shifted(orig), np.zeros(3)))
         memo[("placed", id(orig))] = (A, b)
+    _name(memo)
     return new
 
 

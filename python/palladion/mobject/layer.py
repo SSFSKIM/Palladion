@@ -56,6 +56,21 @@ class Layer(Owner):
         if is_expr(fold(opacity)) or opacity != 1:
             self.set_opacity(opacity)
 
+    @classmethod
+    def _of(cls, node) -> Layer:
+        """A layer whose node is `node`, a group that says itself whether it isolates (an imported one)."""
+        layer = object.__new__(Layer)
+        layer._clip = layer._mask = None
+        Owner.__init__(layer, node)
+        return layer
+
+    def _fill(self, parts: list, clip, mask) -> None:
+        """What the import finds in the layer, its nodes saying already which is the clip and which the mask."""
+        self._clip, self._mask = clip, mask
+        for p in self._parts():
+            p._parents[id(self)] = weakref.ref(self)
+        self.add(*parts)
+
     def _made(self, key) -> GroupNode:
         node = GroupNode(key=key, type_name="Layer")
         node.isolate = True
@@ -141,6 +156,27 @@ class Layer(Owner):
         super()._copied()
         for p in self._parts():
             p._parents[id(self)] = weakref.ref(self)
+
+    # -- its parts by name ---------------------------------------------------------------
+    def __getitem__(self, name):
+        """`fox["arm"]`, the part of that id, else of that name; a number counts parts, as on any group."""
+        if not isinstance(name, str):
+            return super().__getitem__(name)
+        from .names import named
+
+        return named(self, name)
+
+    def select(self, css: str):
+        """A group of the parts a selector fits: `fox.select(".fur")`, `"#arm path"`, `"g.leg > path"`, `"circle, ellipse"`."""
+        from .names import selected
+
+        return selected(self, css)
+
+    def parts(self):
+        """The tree of its parts, to print: what each is, its id, name and classes, its size."""
+        from .names import Parts
+
+        return Parts(self)
 
     # -- its own opacity -----------------------------------------------------------------
     def set_opacity(self, opacity, family: bool = True) -> Layer:
