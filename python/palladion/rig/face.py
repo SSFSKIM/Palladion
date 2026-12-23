@@ -26,7 +26,7 @@ from palladion.core import Group, LinearPath
 from palladion.ir import schema_fb as fb
 
 from .bend import Marks
-from .form import Alike, Form, Turn
+from .form import Alike, Form, Turn, _none
 from .skeleton import SIDES
 
 _V = fb.PathVerb
@@ -260,6 +260,7 @@ class Face:
         self.form, self.ink, more = form, ink, shapes or {}
         self.pieces: list[Piece] = []
         self._size: dict[str, np.ndarray] = {}
+        self._shrink: dict[str, dict] = {}
         for side in SIDES[::-1]:
             self._eye(f"{side} eye", form.front(eyes[side]), EYES | dict(more.get("eyes", {})))
         self._mouth(form.front(mouth), MOUTHS | dict(more.get("mouth", {})))
@@ -291,7 +292,8 @@ class Face:
         self._add(f"{part} crease", part, lambda s: line(on(np.array([(-1.0, .55), (-.62, 1.02), (0, 1.22), (.62, 1.05), (.98, .62)])),
                                                         np.array([.0, .35, .4, .35, .0]) * thick * s[2].get("crease", 0.0)), lids, ink.line)
         self._add(f"{part} lashes", part, lambda s: line(s[0], np.array([.12, .72, 1.0, .85, .12]) * thick * s[2].get("lash", 1.0), side=out), lids, ink.line)
-        self._shrink = getattr(self, "_shrink", {}) | {part: {n: s.get("iris", 1.0) for n, s in shapes.items()}}
+        self._shrink[part] = {n: s.get("iris", 1.0) for n, s in shapes.items()}
+        self._closed = {n for n, s in shapes.items() if [*s["upper"][1:4]] == [*s["lower"]]}
 
     def _iris(self, part, middle, half, inside) -> None:
         w, h = .52 * half[0], .82 * half[1]
@@ -343,7 +345,7 @@ class Face:
 
         made = {n: lips(s) for n, s in shapes.items()}
         self._jaw = {n: float(max(0.0, -.55 - np.array(s.get("lower", s["upper"]))[:, 1].min()) * .36 * size) for n, s in shapes.items()}
-        part = "mouth"
+        part, self._open = "mouth", {n for n, s in shapes.items() if "lower" in s}
         self._size[part] = np.array([size, size])
         self._add("mouth inside", part, lambda s: between(s["upper"], s["lower"]), made, ink.mouth)
         self._add("tongue", part, lambda s: between(s["tongue"], s["lower"]), made, ink.tongue, "mouth inside")
@@ -373,8 +375,12 @@ class Face:
                 # The lids go with the look, and a blink over all they do.
                 w["low"] = w.get("low", 0.0) + .55 * m.maximum(0.0 - look[1], 0.0)
                 w["wide"] = w.get("wide", 0.0) + .35 * m.maximum(0.0 + look[1], 0.0)
-                w = {n: v * (1.0 - blink) for n, v in w.items()}
+                # An act goes a little past its poses, and lids that meet can't.
+                shut = m.maximum(sum((w[n] for n in self._closed if n in w), 0.0), 1.0)
+                w = {n: v * (1.0 - blink) / shut for n, v in w.items() if not _none(v)} | {n: 0.0 for n, v in w.items() if _none(v)}
                 w["shut"] = w["shut"] + blink
+            elif part == "mouth":  # nor lips
+                w = {n: v if _none(v) or n not in self._open else m.maximum(v, 0.0) for n, v in w.items()}
             out[part] = draws.values(w, frame)
         return out
 

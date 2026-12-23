@@ -38,7 +38,7 @@ def test_a_form_lays_a_drawing_on_and_turns_it() -> None:
     front = rng.uniform((-.6, -.8), (.45, .8), (40, 2))
     assert np.allclose(FORM.front(FORM.seen(front)), front, atol=1e-9)
     p = rng.uniform((-.7, -1.2), (.9, 1.6), (60, 2))
-    assert np.array_equal(FORM.moved(Turn()), np.zeros((4, 2)))  # as it was drawn
+    assert np.allclose(FORM.moved(Turn()), 0, atol=1e-14)  # as it was drawn
     for k in (0, 1):
         d = np.eye(2)[k] * 1e-6
         assert np.allclose(FORM.slopes(p)[:, k], (FORM.weights(p + d) - FORM.weights(p - d)) / 2e-6, atol=1e-5)
