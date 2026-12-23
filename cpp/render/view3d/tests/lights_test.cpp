@@ -27,7 +27,10 @@ TEST(View3dLights, EveryStepsLightIsTierOnes) {
   b.lamp({.value = {{{{0, 0.6f, 0.8f}, {}, {0.2f, 0.4f, 1}, 41}, {{0, 1, 0}, {}, {0.2f, 0.4f, 1}, 41}}, {0, 0, 1, 1}}});
   b.light({{0, 0, 1}, {1, 1, 1}, 7});  // one that holds still
   b.sky({{{{1, 2, 3}, {1, 2, 3}, {1, 2, 3}}, {{4, 5, 6}, {4, 5, 6}, {4, 5, 6}}}, {0, 1, 1, 1}});
-  b.draw3(scene::Draw3{.model = {{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}}});
+  scene::Draw3 d;
+  d.domain = schema::RadiometricDomain::SceneReferred;  // else no light shows
+  d.model = {{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}};
+  b.draw3(d);
   b.overlay_step({});
   const auto desc = b.finish();
   ASSERT_FALSE(scene::validate_description(*desc, 4).has_errors());

@@ -9,6 +9,7 @@ from palladion.core import Camera, Light
 from palladion.core.lighting import KEY
 from palladion.core.tests.test_default_lights import wired
 from palladion.ir import schema_fb as fb
+from palladion.timeline import Animation
 
 
 @pytest.mark.parametrize("late, lamps", [("a lamp", 0), ("the surface", 4)])
@@ -27,6 +28,11 @@ def test_a_script_s_first_picture_is_lit_as_its_film_is(late, lamps, needs_solve
     assert ours[0] == ours[1] and len(ours[0]) == lamps
 
 
+class Reddens(Animation):
+    def _write_clips(self, compiler, interval) -> None:
+        compiler.tween(self.mobject.node, "color", to=(1.0, 0.0, 0.0), during=interval)
+
+
 @pytest.mark.parametrize("colour_later", [False, True])
 def test_a_fill_is_automatic_in_the_first_picture_where_it_is_in_the_film(colour_later, needs_solver):
     def scene():
@@ -34,11 +40,10 @@ def test_a_fill_is_automatic_in_the_first_picture_where_it_is_in_the_film(colour
         ball = P.ParametricSurface(lambda u, v: (u, v, u * v), key="ball")
         late = [P.ParametricSurface(lambda u, v, k=k: (u, v, k), key=f"late{k}") for k in range(20)]
         fill = Light(kind="fill", key="fill")
-        s.add(P.Mobject(Camera()), ball, P.Mobject(fill))
+        holder = P.Mobject(fill)
+        s.add(P.Mobject(Camera()), ball, holder)
         s.play(P.Wait(1))
-        s.play(*(P.Add(x) for x in late), then := P.Wait(1))
-        if colour_later:
-            fill.tween("color", to=P.RED, during=then.interval)
+        s.play(*(P.Add(x) for x in late), Reddens(holder) if colour_later else P.Wait(1))
         return s
 
     def fill(wire):

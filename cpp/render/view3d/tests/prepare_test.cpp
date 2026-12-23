@@ -216,7 +216,10 @@ TEST(View3dPrepare, ALampsStepsAreItsOwnAndTheirMeanFollowsWhereItOnlyDims) {
     b.sky({{{{6, 6, 6}, {6, 6, 6}, {6, 6, 6}}, {}}, {0, 0, 0, 1}});
     auto aside = identity;
     aside[12] = 1;
-    b.draw3(scene::Draw3{.model = moves ? std::vector{identity, aside, identity, aside} : std::vector{identity}});
+    scene::Draw3 d;
+    d.domain = RadiometricDomain::SceneReferred;
+    d.model = moves ? std::vector{identity, aside, identity, aside} : std::vector{identity};
+    b.draw3(d);
     b.overlay_step({});
     const auto desc = b.finish();
     EXPECT_FALSE(scene::validate_description(*desc, 4).has_errors());
