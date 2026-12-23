@@ -60,7 +60,8 @@ TEST(Layers, OneIsNearItsContentWhereverItLies) {
       for (const double x : {0., .37, .5, 17.81}) {
         const auto m = KeptScenes::even(zoom, turn, x == .5, x, -.6 * x);
         const Drawn got = draw(KeptScenes::frame({KeptScenes::layer(c, m, 1, 1)}, W, H), W, H);
-        EXPECT_EQ(got.views, 1u), EXPECT_GE(got.parts, 1u);
+        EXPECT_EQ(got.views, 1u);
+        EXPECT_GE(got.parts, 1u);
         const Off off = apart(got.overlay, draw(KeptScenes::frame({KeptScenes::layer(c, m, 1, 1, 1, false)}, W, H), W, H).overlay);
         std::printf("turned %.2f zoom %.1f at %.2f: rms %.3f most %.1f mean %.4f\n", turn, zoom, x, off.rms, off.most, off.mean);
         worst = {std::max(worst.rms, off.rms), std::max(worst.most, off.most), std::max(worst.mean, std::fabs(off.mean))};
