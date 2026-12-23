@@ -169,12 +169,12 @@ class _Moments:
         return done[id(e)]
 
     def _then(self, e, when, params, clip) -> _When:
-        """The instant an `ago` names, its own time read at `when`."""
+        """The instant an `ago` names, its own time read at `when`: the scene's start where it lies before it."""
         t = self.at(e, when, params, clip)
         if not (t.has_time or t.has_param or t.has_loop):
-            t = float(t)
+            t = max(float(t), 0.0)
             return _When(t, round(t * FLICKS_PER_SECOND))
-        return _When(t)
+        return _When(X.maximum(t, 0.0))
 
     def _leaf(self, x, when, params, clip):
         if x.op == Op.Param and params is not None and x.index in params:
@@ -191,7 +191,7 @@ class _Moments:
             when = _When(start / FLICKS_PER_SECOND, start, "capture")
         if o.channel == "property":
             return self.property(o.node, o.node.property_names()[o.property], o.component, when, clip)
-        return self.place(replace(o, captured=False), when)
+        return self.place(replace(o, captured=False), when, clip)
 
     # -- when things play ---------------------------------------------------------------------
     def _solve(self):
@@ -284,8 +284,8 @@ class _Moments:
         if when.flicks is not None:
             t = min(when.flicks, end)
             p = 1.0 if end == start else (t - start) / (end - start)
-            if live and when.flicks >= end > start:
-                when = _When(end / FLICKS_PER_SECOND, end, "left")
+            if live and when.flicks >= end:  # held from its end; a cut reads its own instant
+                when = _When(end / FLICKS_PER_SECOND, end, "left" if end > start else "now")
             return self._shape(node, clip, k, p, (t - start) / FLICKS_PER_SECOND, when)
         length = (end - start) / FLICKS_PER_SECOND
         since = when.time - start / FLICKS_PER_SECOND
@@ -321,8 +321,9 @@ class _Moments:
         return a + (b - a) * r
 
     # -- a place at an instant ---------------------------------------------------------------------
-    def place(self, o, when: _When):
-        """A world transform's or a box's component at `when`, where moves alone change it."""
+    def place(self, o, when: _When, asking=None):
+        """A world transform's or a box's component at `when`, where moves alone change it, `asking` (a clip
+        that captures it) not counted."""
         axis = o.component % (4 if o.channel == "world" else 3)
         now = X.read(o)
         chain, n = [], o.node
@@ -348,7 +349,7 @@ class _Moments:
                 continue
             upright = all(_plain(a) for a in chain[chain.index(m) + 1:])
             for j in range(3) if not upright else (axis,):
-                step = self.property(m, "translation", j, when) - m.read("translation", j)
+                step = self.property(m, "translation", j, when, asking) - m.read("translation", j)
                 out = out + (step if upright else step * X.read(replace(
                     o, node=m.parent, channel="world", component=4 * j + axis)))
         return out
