@@ -26,11 +26,11 @@ U number(std::size_t k, U otherwise) { return k < args.size() ? U(std::stoul(arg
 
 struct Opened {
   std::shared_ptr<source::SceneWorkers> workers;
-  eval::Shutter shutter;
+  source::Blur blur;
   regions::ResourceFn resources;
   std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame) const {
     ir::Diagnostics diagnostics;
-    auto d = workers->describe(frame, shutter, diagnostics);
+    auto d = workers->describe(frame, blur, diagnostics);
     for (const auto& item : diagnostics.items()) std::cerr << item.to_json() << '\n';
     return d;
   }
@@ -41,7 +41,7 @@ void opened(const World& w, const std::string& package, Opened& o) {
   for (const auto& item : diagnostics.items()) std::cerr << item.to_json() << '\n';
   ASSERT_TRUE(scene);
   o.workers = std::make_shared<source::SceneWorkers>(scene);
-  o.shutter = eval::Shutter::of(*w.settings);
+  o.blur.shutter = eval::Shutter::of(*w.settings);
   o.resources = [scene](const ir::Hash& id) { return scene->evaluator().resource(id).value_or(std::span<const std::uint8_t>{}); };
 }
 /// A frame of 8 n steps as one of 9, whose moments show the j-th of each n steps, and whose step 4, which none does, is
