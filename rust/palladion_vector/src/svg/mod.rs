@@ -8,11 +8,14 @@ mod clip;
 pub mod document;
 mod import;
 pub mod lower;
+pub mod nodes;
 mod noise;
+mod pixels;
 mod print;
 mod raise;
 mod source;
 mod sweep;
+mod wire;
 mod write;
 
 use std::collections::HashSet;
