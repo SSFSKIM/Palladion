@@ -754,8 +754,10 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
       ASSERT_EQ(split->span(), u.passes.size() - 1);
       const bool outer = focus == 0 || focus == steps - 1;
       for (auto stage : {breakdown::Opaque, breakdown::Build, breakdown::Report}) {
-        ASSERT_EQ(split->outer.ns[stage], focus ? 2 * U(outer) : 4u);
-        ASSERT_EQ(split->middle.ns[stage], focus ? 2 * U(!outer) : 2 * (steps - 2));
+        // A pass and its boundary; two passes where the opaque raster's addresses are written first.
+        const U each = 2 + (stage == breakdown::Opaque && d.deviceClass() == gpu::DeviceClass::VulkanCore);
+        ASSERT_EQ(split->outer.ns[stage], each * (focus ? U(outer) : 2u));
+        ASSERT_EQ(split->middle.ns[stage], each * (focus ? U(!outer) : steps - 2));
       }
     }
   }
