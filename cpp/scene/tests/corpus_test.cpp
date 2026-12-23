@@ -88,7 +88,7 @@ TEST(SceneCorpus, GradientsWhoseEveryNumberMoves) {
     ASSERT_TRUE(o) << messages(d);
     Worker w(o);
     const auto lists = [&](std::int64_t f) {
-      const auto desc = w.describe(f, 1, d);
+      const auto desc = w.describe(f, {1}, d);
       EXPECT_TRUE(desc) << messages(d);
       std::vector<std::shared_ptr<const StopList>> out;
       if (desc)
@@ -146,7 +146,7 @@ TEST(SceneCorpus, BlendModes) {
     ASSERT_TRUE(o) << messages(d);
     Worker w(o);
     for (const std::int64_t f : {0, 5, 11, 12, 15}) {
-      const auto desc = w.describe(f, 1, d);
+      const auto desc = w.describe(f, {1}, d);
       ASSERT_TRUE(desc) << messages(d);
       EXPECT_EQ(desc->overlay[0]->base.has_value(), !solid && f < 12) << "frame " << f;
     }
