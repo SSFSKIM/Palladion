@@ -44,7 +44,7 @@ Two things decide whether that is true for an author. **The rules they must know
 | The 8 s film of `examples/print` at 1080p and 30 a second, encoded, whole job: without / with its shaders | 0.19 / 0.47 s, so about 1.2 ms a frame | an L4 beside palladion-l4, load 30, not quiet |
 | The film without shaders, 12 times, while another request draws with shaders the daemon knows / with six it has never seen, one after another | at most 0.22 / 0.33 s; alone at most 0.19 | same |
 
-| A picture's operations, 14 shaders: each operation as the builder counts it, L4 / M2 Pro | 45 to 90 / 240 to 580 fs | an L4 beside palladion-l4 (load 27, the GPU to itself, at its power limit) and the mini |
+| A picture's operations, 17 shaders: each operation as the builder counts it, L4 / M2 Pro | 45 to 90 / 240 to 580 fs | an L4 beside palladion-l4 (load 27, the GPU to itself, at its power limit) and the mini |
 | A texel read beside the last one / far from it | 2 to 5 / 60 to 70 ps, on both | same |
 | Values read from memory against pushed ones, two light effects | 2 us at 1080p on the L4, nothing on the M2 Pro | same |
 
