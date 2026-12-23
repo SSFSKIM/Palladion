@@ -68,7 +68,7 @@ std::string answer(Compiler& compiler, const std::string& body) {
   // The tests' way to a fault no shader is known to cause.
   if (const char* f = std::getenv("PLD_SHADERC_FAULT")) {
     if (std::string_view(f) == "crash") std::abort();
-    if (std::string_view(f) == "hang") for (volatile int k = 0;; k = k + 1) {}
+    if (std::string_view(f) == "hang") for (volatile unsigned k = 0;; k = k + 1) {}
   }
   wire::ReplyT r;
   const auto q = std::unique_ptr<wire::RequestT>(flatbuffers::GetRoot<wire::Request>(body.data())->UnPack());
