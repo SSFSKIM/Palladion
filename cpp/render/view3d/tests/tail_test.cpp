@@ -41,7 +41,7 @@ uint tailKeys[5 * 4096 * 2];
 #include "tail_order.slang"
 #include "tail_route.slang"
 namespace fours {
-constexpr uint kLinks = 32, kPixels = 4;
+constexpr uint kLinks = 128, kPixels = 4;
 uint groupNode[kLinks * kPixels], groupDepth[4 * kLinks * kPixels], groupOrder[kLinks * kPixels];
 uint groupId[kLinks * kPixels], groupRg[kLinks * kPixels], groupBa[kLinks * kPixels];
 #include "fours_order.slang"
@@ -164,10 +164,10 @@ void check(uint n, uint limit, uint seed, bool coincident, bool four = false) {
 }
 
 TEST(ViewTail, OneOrderServesTheSamplesItIsRightForAndTheOthersAreSortedAgain) {
-  for (uint n = 9; n <= 32; ++n) {
+  for (uint n = 9; n <= 128; ++n) {
     SCOPED_TRACE(n);
-    ASSERT_NO_FATAL_FAILURE(check(n, 32, n, false, true));
-    ASSERT_NO_FATAL_FAILURE(check(n, 32, n + 100, true, true));
+    ASSERT_NO_FATAL_FAILURE(check(n, 128, n, false, true));
+    ASSERT_NO_FATAL_FAILURE(check(n, 128, n + 200, true, true));
   }
 }
 

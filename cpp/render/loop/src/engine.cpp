@@ -343,6 +343,15 @@ class Engine::FixedCapacities final : public graph::CapacityTable {
   Sized at() const { return at_; }
   bool older() const { return older_; }  // whether an earlier request made anything that was read larger
   bool may_shrink() const { return spared_ || older_; }
+  // Whether frames have since shown a need that half the room to spare doesn't hold, or that a first frame's guess
+  // doesn't. The other half is for what this one needs beyond them. Read once its walk has ended.
+  bool outgrown() const {
+    return std::ranges::any_of(read_, [&](const auto& r) {
+      const auto& [id, was] = r;
+      const auto now = at_.own ? of_.own(id) : of_.get(id);
+      return now && (!was || *now > *was + (at_.bare ? 0 : *was / 200 * spare_ + *was % 200 * spare_ / 200));
+    });
+  }
   void shrink() {
     if (spared_) at_.bare = true, spared_ = false;
     else use_own();
@@ -483,6 +492,7 @@ struct Engine::AttRt {
   };
   std::unique_ptr<Replacement> replacement;
   std::vector<std::shared_ptr<const graph::Instance>> rounds;
+  std::shared_ptr<const FixedCapacities> sizes;  // what the first round's instance was sized with
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::shared_ptr<UnitTrack>> tracks;  // (round, unit)
   std::map<std::pair<std::uint32_t, std::uint32_t>, FrameId> frames;                    // (round, unit)
   std::set<FrameId> noLoan;  // of those, the ones admitted without a loan
@@ -2077,14 +2087,26 @@ void Engine::execSched(const Effect& e) {
     }
     case Effect::Kind::Admit: {
       gpu::Reservation res;
+      std::shared_ptr<const FixedCapacities> sizes;
       const auto unitKey = std::make_tuple(e.att, e.round, e.unit);
       {
         std::lock_guard l(eM_);
         auto it = atts_.find(e.att);
         if (it == atts_.end() || e.round >= it->second->rounds.size()) return;
+        if (e.mayOutgrow) sizes = it->second->sizes;
         res = it->second->rounds[e.round]->units[e.unit].reservation;
         // A re-ask after a Wait presents that refusal's lineage (a replay with noLoan has another shape: an arrival).
         if (auto lin = admitLineage_.find(unitKey); lin != admitLineage_.end()) res.retryOf = lin->second;
+      }
+      // Its sizes were read when the window reached it, which can be a whole window of frames ago.
+      if (sizes && sizes->outgrown()) {
+        Event o;
+        o.kind = Event::Kind::Admitted;
+        o.req = e.req;
+        o.att = e.att;
+        o.outgrown = true;
+        post(o);
+        return;
       }
       // A replay after an unwind its sibling's refusal caused takes no loan (Reservation::noLoan; the core's mark).
       res.noLoan = e.noLoan;
@@ -2762,7 +2784,8 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
     if (e.lastAsk) of = {.own = true, .bare = true};  // a refusal of this one ends the job
     sized = of;
   }
-  FixedCapacities fixed(*capacities_, options_.capacityMargin, sized);
+  const auto sizes = std::make_shared<FixedCapacities>(*capacities_, options_.capacityMargin, sized);
+  FixedCapacities& fixed = *sizes;
   ctx.capacities = &fixed;
   {
     Builders& own = builders();
@@ -2846,6 +2869,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
         a.rounds.push_back(inst);
       } else {
         a.rounds.assign(1, inst);  // a fresh instantiation (a re-resolution starts it again)
+        a.sizes = sizes;
         a.tracks.clear();
         a.frames.clear();
       }
