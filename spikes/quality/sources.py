@@ -37,7 +37,7 @@ def hashes(video):
 def package(name, at, env):
     if name in UNSEEN:
         run(sys.executable, ROOT / "perf/c11/unseen/1" / name / "scene.py", "--build", "--out", at / "out", env=env, cwd=ROOT)
-        return next((at / "out").rglob("*.pldn")).parent
+        return next(p for p in (at / "out/scene.film.json", at / "out/scene.pldn") if p.exists())
     sys.path[:0] = [str(ROOT / "python"), str(ROOT / "cpp/render/source/tests"), str(ROOT / "perf/c11")]
     import video
     return video.build_packages([name], at)[name]["path"]
@@ -53,7 +53,8 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     runtime = tempfile.mkdtemp(prefix="pld-q-", dir="/tmp")
     env = {**os.environ, "PALLADION_RUNTIME_DIR": runtime, "PALLADION_CACHE_DIR": runtime + "/cache", "PALLADION_FRAME_PATH": "loop",
-           "PALLADION_DAEMON": str(BIN / "palladiond"), "PLD_LOSSLESS": "1"}
+           "PALLADION_DAEMON": str(BIN / "palladiond"), "PLD_LOSSLESS": "1",
+           "PYTHONPATH": str(ROOT / "python")}
     try:
         for name in a.shots:
             if (out / f"{name}.json").exists():
@@ -63,7 +64,7 @@ def main():
                 made, first, fps = package(name, at, env), None, None
                 for bits in (10, 8):
                     whole = at / f"{bits}.mp4"
-                    said = json.loads(run(BIN / "palladion", "master", made, "--size", a.size, "--no-cache", "--json", "--bits", bits,
+                    said = json.loads(run(BIN / "palladion", "master", made, "--preset", "master-1080p", "--size", a.size, "--no-cache", "--json", "--bits", bits,
                                           "--out", whole, env=env))["encode"]
                     if said["renderer"] != "loop" or said["bits"] != bits:
                         raise RuntimeError(f"not the frame loop's {bits} bits: {said}")
