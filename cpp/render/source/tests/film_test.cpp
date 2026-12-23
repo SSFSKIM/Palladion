@@ -185,7 +185,7 @@ TEST_F(FilmTest, TheFormulasOfSeveralShotsAreOnePackage) {
     if (second) p.surface(0, u, v, u + v * v);
     auto package = eval::test::build(p);
     ir::Diagnostics diag;
-    return SceneWorkers(scene::OpenedScene::open(std::move(package->file), diag)).formulas;
+    return SceneWorkers(scene::OpenedScene::open(std::move(package->file), diag)).brought.formulas;
   };
   const auto one = surfaces(false), both = surfaces(true);
   ASSERT_EQ(one->surfaces().size(), 1u);

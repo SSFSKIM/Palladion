@@ -661,6 +661,21 @@ class Camera:
     def frame_center(self, point) -> None:
         self.frame.move_to(point)
 
+    def add_effects(self, *effects) -> Camera:
+        """Does each `ShaderEffect` to the whole picture, in the order they are added: before the first play from the
+        first frame on, after one from that moment. One put back on after a play takes its old place."""
+        from palladion.shader.effects import turn
+
+        turn(self._scene, effects, True)
+        return self
+
+    def remove_effects(self, *effects) -> Camera:
+        """Leaves each out from here on, as `add_effects` puts it in."""
+        from palladion.shader.effects import turn
+
+        turn(self._scene, effects, False)
+        return self
+
     def auto_zoom(self, mobjects, margin: float = 0, only_mobjects_in_frame: bool = False, animate: bool = True):
         """Manim's: the frame centred on the mobjects' box and sized to it (plus `margin`) along
         the side that fills it first; `animate=False` places the frame, else the animation."""

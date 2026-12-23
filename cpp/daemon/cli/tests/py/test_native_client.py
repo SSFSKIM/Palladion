@@ -428,10 +428,14 @@ def test_a_job_that_loses_a_second_daemon_is_not_run_a_third_time(rt):
         k3.wait_for(marker.exists, "the job to start")
         marker.unlink()
         victims.append(the_daemon(rt))
+        for log in rt.dir.rglob("*.log"):
+            with open(log, "a") as f:
+                f.write("palladiond: drawing with the package's shaders Grade, Paper\n[gpu] device lost: vulkan x (y/-4)\n")
         os.kill(victims[-1], signal.SIGKILL)
         k3.wait_dead(victims[-1])
     r = c.result()
     assert r["kind"] == "DaemonDied", r
+    assert "; it lost the GPU while it drew with the shaders Grade, Paper ([gpu] device lost: vulkan x (y/-4))" in r["error"]
     assert f"palladiond pid {victims[1]} went away while running job test.hold" in r["error"]
     assert f"palladiond pid {victims[0]} went away running" in r["error"]
     assert not marker.exists()  # not run a third time

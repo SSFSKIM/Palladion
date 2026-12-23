@@ -1957,6 +1957,23 @@ TEST(Classes, EditBehindStagedMaster) {
   EXPECT_GT(r.witness.revocations, 0u);
 }
 
+// edit-behind-staged-textures: the same with a mapped range before the staged one, as a set of meshes and textures is on a
+// device that maps its memory; what the master holds is five, which with the edit's four passes a limit of eight.
+WorldConfig editBehindStagedTextures() {
+  WorldConfig w = editBehindStagedMaster();
+  w.name = "edit-behind-staged-textures";
+  w.core.residentLimit = 8;
+  w.jobs[0].positions[0].ranges = {RangeNeed{3, 1, false, 1}, RangeNeed{1, 2, true, 1}};
+  return w;
+}
+TEST(Classes, EditBehindStagedTextures) {
+  const Result r = run(editBehindStagedTextures());
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;none;"});
+  EXPECT_GT(r.witness.revocations, 0u);
+}
+
 // staging-returned-at-completion (the second review): a master's first position publishes a staged range of two (its
 // staging returned at its carrier's completion), its second holds a range of one and its staging, gated; an edit's
 // range of four waits to stage four under a limit of eleven. Revoking the gated master covers it only in a view where
