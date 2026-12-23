@@ -46,7 +46,7 @@ TEST(ShadowsGpu, ASunsEdgeIsAsWideAsTheSunIsSeen) {
   for (const auto& [angle, height] : {std::pair{.0093f, .5f}, {.0093f, 3.f}, {.05f, 1.f}, {.1f, 2.f}}) {
     const Box plate{{-8, 0, height}, {8, 8, 1e-4f}};
     const double r = height * std::tan(angle / 2);
-    const float tall = 8 * float(r);  // the camera sees the floor from where the plate ends, on half the picture
+    const float tall = 24 * float(r);  // the camera sees the floor from where the plate ends, on half the picture
     const auto d = above({box(kFloor), box(plate)}, {sun({0, 0, 1}, angle)}, tall);
     w.capacities = {};
     ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
@@ -57,8 +57,8 @@ TEST(ShadowsGpu, ASunsEdgeIsAsWideAsTheSunIsSeen) {
     std::printf("[shadows] a sun of %.4f, a plate %.1f m up, an edge of %.1f mm: %.4f off in the middle, %.3f at most, of %u, %u in part shadow\n", angle,
                 height, 2000 * r, o.mean, o.worst, o.pixels, o.half);
     EXPECT_LT(o.mean, .002);
-    EXPECT_LT(o.worst, .15);
-    EXPECT_GT(o.half, 1000u);
+    EXPECT_LT(o.worst, .1);
+    EXPECT_GT(o.half, 150u);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
@@ -121,6 +121,7 @@ TEST(ShadowsGpu, TheSameBytesWhateverCameBefore) {
       World w(*dev);
       w.ask->width = 960, w.ask->height = 540, w.ask->step = steps / 2;
       ASSERT_NO_FATAL_FAILURE(w.open(steps));
+      for (const char* room : {"own", "rest"}) w.capacities.learn({kLampSharesKind, "shared_rays", room, w.preset->key}, 64);
       ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
       retried += w.attempts > 1;
       alone.push_back(told(w));
@@ -132,7 +133,7 @@ TEST(ShadowsGpu, TheSameBytesWhateverCameBefore) {
       ASSERT_NO_FATAL_FAILURE(w.frame(frames[k], resources(), formulas(frames[k])));
       EXPECT_TRUE(told(w) == alone[k]) << "frame " << k << " of " << steps << " steps";
     }
-    std::printf("[shadows] %u steps: %u of %zu frames were made again\n", steps, retried, frames.size());
+    EXPECT_EQ(retried, frames.size()) << "none had more to say than fits in the room it was given";
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
