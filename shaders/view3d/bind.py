@@ -84,7 +84,7 @@ void wearAt(inout DrawRec d, inout VSOut i) {
 uint coverAt(uint triangle, float4 pos) {
     const DrawRec d = gScene.draws[gScene.draw];
     uint* at = gScene.indices + 3u * triangle;
-    return cutCover(d, gScene.draws, cornersAt((uint*)gScene.vertices, uint3(at[0], at[1], at[2]), d), uint2(pos.xy), float2(gScene.step.size.xy), triangle);
+    return cutCover(d, gScene.draws, cornersAt((uint*)gScene.vertices, uint3(at[0], at[1], at[2]), d), uint2(pos.xy), float2(gScene.step.size.xy), gScene.draw, triangle);
 }
 
 // A fragment's premultiplied colour:""")

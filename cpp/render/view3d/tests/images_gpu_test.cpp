@@ -347,12 +347,22 @@ TEST(ImagesGpu, AnImageCutsHoles) {
     far.maps.push_back(m);
     scene::Draw3 black = sheet(mesh, false);
     black.model[0][14] = -1, black.material.base_color = {0, 0, 0, 1};
-    const Bytes got = films.picture(s, {far, black}, path.how);
-    ASSERT_FALSE(got.empty());
-    double light = 0;
-    for (int y = 12; y < 52; ++y)
-      for (int x = 28; x < 68; ++x) light += linear_of(got[(std::size_t(y) * kWidth + std::size_t(x)) * 4] / 255.) / (40 * 40);
-    EXPECT_NEAR(light, .25, .02);
+    const auto light = [&](std::vector<scene::Draw3> draws) {
+      const Bytes got = films.picture(s, std::move(draws), path.how);
+      double sum = 0;
+      for (std::size_t y = 12; y < 52 && !got.empty(); ++y)
+        for (std::size_t x = 28; x < 68; ++x) sum += linear_of(got[(y * kWidth + x) * 4] / 255.) / (40 * 40);
+      return sum;
+    };
+    EXPECT_NEAR(light({far, black}), .25, .02);
+    scene::Draw3 farther = far, third = far;  // each layer lets as much through of what is behind it
+    farther.model[0][14] = -.3f, third.model[0][14] = -.6f;
+    EXPECT_NEAR(light({far, farther, black}), 1 - .75 * .75, .03);
+    EXPECT_NEAR(light({far, farther, third, black}), 1 - .75 * .75 * .75, .03);
+    // Of two surfaces at one depth the later one is in front, whichever has holes.
+    scene::Draw3 over = behind;
+    over.model = a.model;
+    EXPECT_LE(most(films.picture(s, {a, over}, path.how), films.picture(s, {over}, path.how)), 1);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

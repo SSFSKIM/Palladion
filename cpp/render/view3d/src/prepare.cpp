@@ -492,8 +492,6 @@ PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSe
     }
     (d.translucent ? p.translucent : p.opaque).push_back(i);
   }
-  // What an image cuts holes into is drawn last, by a pipeline of its own.
-  std::ranges::stable_partition(p.opaque, [&](uint32_t i) { return !s.draws[i].cut; });
   for (const exprnodes::Group& group : exprnodes::groups_of(s)) {
     for (const exprnodes::Member& m : group.members) p.surfaces.push_back({m.draw, m.layout, p.surface_groups, m.offset});
     ++p.surface_groups;

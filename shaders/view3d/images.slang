@@ -63,9 +63,10 @@ float2 texelsOf(SurfaceImage m) { return float2((m.bits >> 2 & 16383u) + 1u, (m.
 
 // Which of a pixel's four samples see the triangle, where an image cuts holes into its surface. Seen from near, a sample
 // sees it where the image's alpha is over the threshold; where a sample covers many texels, the image also says how much of
-// them is no hole (pictures.h, Kind::Cut), and so large a share of the samples sees it. Which ones differs from pixel to pixel in a block of four and from
-// triangle to triangle, so that what lies behind shows through several layers by as much as it should.
-uint cutCover(DrawRec d, DrawRec* draws, Corners t, uint2 pixel, float2 size, uint triangle) {
+// them is no hole (pictures.h, Kind::Cut), and so large a share of the samples sees it. Of the sixteen
+// samples of a block of four pixels exactly that share, and which ones another draw, triangle and block has at random, so
+// that what lies behind shows through several layers by as much as it should.
+uint cutCover(DrawRec d, DrawRec* draws, Corners t, uint2 pixel, float2 size, uint draw, uint triangle) {
     static const float2 kSamples[4] = {float2(0.375, 0.125), float2(0.875, 0.375), float2(0.125, 0.625), float2(0.625, 0.875)};
     SurfaceImage* entry = (SurfaceImage*)draws + (d.meta.x >> 8);
     const ImageHead head = *(ImageHead*)entry;
@@ -79,7 +80,11 @@ uint cutCover(DrawRec d, DrawRec* draws, Corners t, uint2 pixel, float2 size, ui
     const float2 dx = imageBy(m, b * wx.y + c * wx.z) * 0.5, dy = imageBy(m, b * wy.y + c * wy.z) * 0.5;
     const float2 texels = texelsOf(m);
     const float far = saturate(log2(max(max(length(dx * texels), length(dy * texels)), 1.0)));
-    const uint turn = triangle * 2654435769u >> 28, block = ((pixel.x ^ pixel.y) & 1u) * 2u + (pixel.y & 1u);
+    uint turn = draw * 0x9e3779b9u + triangle;
+    turn = (turn ^ turn >> 15) * 0x85ebca6bu + (pixel.x >> 1);
+    turn = (turn ^ turn >> 13) * 0xc2b2ae35u + (pixel.y >> 1);
+    turn = (turn ^ turn >> 16) * 0x9e3779b1u >> 28;
+    const uint block = ((pixel.x ^ pixel.y) & 1u) * 2u + (pixel.y & 1u);
     uint cover = 0u;
     for (uint s = 0u; s < 4u; ++s) {
         const float3 w = t.shares(float2(pixel) + kSamples[s], size);

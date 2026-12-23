@@ -93,8 +93,9 @@ struct PreparedView {
 
   // Geometry and entity indices never depend on sorting, batching or skipping empty outlines.
   std::vector<ir::Hash> meshes;                // one per 3D draw, including repeated hashes; none (zero) for a surface
-  // Original 3D draw indices, those with triangles; of the opaque ones those with holes (a Cut image) come last.
-  std::vector<std::uint32_t> opaque, translucent;
+  std::vector<std::uint32_t> opaque, translucent;  // original 3D draw indices, those with triangles
+  // Whether an image cuts holes into it, which takes another pipeline. In its place among the others: of two surfaces at
+  // one depth the later one is in front.
   bool cut(std::uint32_t draw) const { return (records[draw].meta[0] >> 2 >> std::uint32_t(schema::SurfaceMapKind::Cut) & 1u) != 0; }
   // The draws of surfaces given as a formula, but not those with an empty grid: element `group` of the view's list of
   // engine.expr_surface products holds its streams, from `offset` on, as this layout describes. Ascending by draw.
