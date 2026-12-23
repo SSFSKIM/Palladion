@@ -145,7 +145,7 @@ scene.wait(1)
 P.run(scene)
 ```
 
-Rewrite either sentence and every action moves with its word. Watch the scene with `--rehearse --encode` before buying the speech, and again after rewriting a sentence: words get estimated times, to about an eighth of the narration's length, and the video is silent. A sentence already recorded keeps its real times. Without the flag, a scene whose speech is not bound stops before building.
+Rewrite either sentence and every action moves with its word. Watch the scene with `--rehearse --encode` before buying the speech, and again after rewriting a sentence: words get estimated times, to about an eighth of the narration's length, and the video is silent. A sentence already recorded keeps its real times. Without the flag, a scene whose speech is not bound stops before building. Then `palladion-materializer run scene.py` buys the sentences that have no recording yet and keeps them in `scene.lock/` beside the script; a sentence you leave as it is is never bought twice.
 
 - **Late.** If an earlier action still plays, `.at(cue)` waits for it, up to half a second, and warns at the line that slipped. `late=0` asks for the word exactly, `late=1` allows a second. Nothing goes early.
 - **Between two words.** `x.animate(run_time=(2, 12)).set_value(1).at(cue).until(later_cue)` lasts as long as the voice takes. In a `Sequential`, `.at` waits by itself; an action with only `.until(cue)` needs a `P.Hold()` before it.
