@@ -887,6 +887,7 @@ TEST(SceneEvaluation, ABoxReadOfATurnedSurfaceIsTheBoxOfItsPoints) {
     s.base(g, P::Rotation, constant({0, 0, h, c}));
     return g;
   };
+  s.camera();
   const auto flat = turned(), formula = turned(), plain = s.group();
   s.mesh(flat);
   s.mesh(plain);

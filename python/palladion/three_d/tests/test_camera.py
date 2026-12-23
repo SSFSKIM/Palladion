@@ -93,4 +93,5 @@ def test_manim_s_camera_calls_are_told_in_their_own_numbers():
     turned = P.ValueTracker(0)
     assert "azimuth=theta" in said(lambda: scene.set_camera_orientation(theta=turned.get_value()))
     assert "elevation=15*DEGREES" in (text := said(lambda: P.Scene().set_camera_orientation(phi=75 * P.DEGREES))) and "azimuth=-90*" in text
-    remedy(said(lambda: scene.stop_ambient_camera_rotation()), "scene.camera.azimuth", scene=scene, theta=1, rate=0.1, expr=P.expr)
+    fresh = P.Scene()
+    remedy(said(lambda: fresh.stop_ambient_camera_rotation()), "scene.camera.azimuth", scene=fresh, theta=1, rate=0.1, expr=P.expr)

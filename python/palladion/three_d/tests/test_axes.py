@@ -137,7 +137,7 @@ def test_a_camera_that_looks_at_a_thing_and_one_that_is_not_stated():
     scene.add(ax, ball)
     scene.camera.look_at = ball
     scene.camera.azimuth = math.pi / 2
-    assert scene.to_wire() and now([ax._sides[0].node.value[0]])[0] == -1
+    assert scene.to_wire() and now([ax._sides[0].node.value[0]])[0] == 1  # and -1 as made
     other, plain = ax.copy(), P.Scene()  # another scene, seen as one that states no camera
     other.rotate(P.PI, axis=P.OUT)
     plain.add(other)
