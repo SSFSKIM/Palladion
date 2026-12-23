@@ -150,7 +150,7 @@ TEST(Casters, ASurfaceHasAStructureForEveryStepShown) {
   auto bending = surface({0, 1, 2, 3, 4, 5, 6, 7}), still = surface({0});
   std::vector<scene::Mat4> moving;
   for (U s = 0; s < 8; ++s) moving.push_back(at(float(s)));
-  still.model = moving;
+  still.model.assign(moving.begin(), moving.end());
   const auto c = Casters::of(frame({draw(1, {at(0)}), bending, still}), 8);
   ASSERT_EQ(c->parts.size(), 3u);
   EXPECT_EQ(c->parts[1].structures, 8u);

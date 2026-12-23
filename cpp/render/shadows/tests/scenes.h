@@ -30,7 +30,7 @@ inline scene::Draw3 box(const Box& b, U steps = 1) {
   scene::Draw3 d;
   d.mesh = meshes().cube;
   for (U k = 0; k < (b.speed != 0 ? steps : 1); ++k)
-    d.model.push_back({b.half[0], 0, 0, 0, 0, b.half[1], 0, 0, 0, 0, b.half[2], 0, b.at[0] + b.speed * (float(k) + .5f) / float(steps), b.at[1], b.at[2], 1});
+    d.model.push_back(scene::Mat4{b.half[0], 0, 0, 0, 0, b.half[1], 0, 0, 0, 0, b.half[2], 0, b.at[0] + b.speed * (float(k) + .5f) / float(steps), b.at[1], b.at[2], 1});
   d.domain = schema::RadiometricDomain::SceneReferred;
   d.material.base_color = {.5f, .5f, .5f, b.alpha};
   d.translucent = b.alpha < 1;

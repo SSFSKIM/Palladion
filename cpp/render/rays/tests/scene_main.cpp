@@ -41,7 +41,7 @@ struct Opened {
   regions::ResourceFn resources;
   std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame) const {
     ir::Diagnostics diagnostics;
-    auto d = workers->describe(frame, shutter, diagnostics);
+    auto d = workers->describe(frame, {shutter}, diagnostics);
     EXPECT_FALSE(diagnostics.has_errors());
     return d;
   }
@@ -175,7 +175,7 @@ TEST(Package, Rays) {
     const eval::Shutter shutter = eval::Shutter::of(settings);
     std::vector<double> first, again;
     for (U k = 0; k < asked.frames; ++k) {
-      const auto d = workers.describe(scene->duration() / 2 + k, shutter, diagnostics);
+      const auto d = workers.describe(scene->duration() / 2 + k, {shutter}, diagnostics);
       for (auto* to : {&first, &again}) {
         const auto t0 = Clock::now();
         const auto c = Casters::of(d, asked.steps, asked.moments);

@@ -27,7 +27,7 @@ struct Opened {
   regions::ResourceFn resources;
   std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame) const {
     ir::Diagnostics diagnostics;
-    auto d = workers->describe(frame, shutter, diagnostics);
+    auto d = workers->describe(frame, {shutter}, diagnostics);
     for (const auto& item : diagnostics.items()) std::cerr << item.to_json() << '\n';
     return d;
   }

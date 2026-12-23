@@ -30,7 +30,7 @@ const Box kFloor{{0, 0, -.5f}, {60, 60, .5f}};
 scene::Draw3 draw_of(const Box& b) {
   scene::Draw3 w;
   w.mesh = meshes().cube;
-  w.model = {{b.half[0], 0, 0, 0, 0, b.half[1], 0, 0, 0, 0, b.half[2], 0, b.at[0], b.at[1], b.at[2], 1}};
+  w.model = {scene::Mat4{b.half[0], 0, 0, 0, 0, b.half[1], 0, 0, 0, 0, b.half[2], 0, b.at[0], b.at[1], b.at[2], 1}};
   w.domain = schema::RadiometricDomain::SceneReferred;
   w.material.base_color = {.5f, .5f, .5f, 1};
   return w;
