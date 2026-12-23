@@ -826,7 +826,8 @@ struct SurfaceAnswer {
 // used() before a frame and after its finish are equal.
 //
 // A steady frame frees nothing and creates nothing: no thread that records, commits, submits or delivers frees device
-// memory or destroys a driver object, and a frame of a shape and sizes the device has served makes none. Nor does a
+// memory or destroys a driver object, and a frame of a shape and sizes the device has served lately makes none (one
+// that uploads makes again what more frames at once used longer ago than DeviceOptions::reclaimKeptMs). Nor does a
 // thread that lets go of what it owns (a range, a texture, a product, a surface, a frame), whether a frame is in flight
 // or not: everything let go goes to a retire list, and the letting-go thread pays for no driver call. The memory of a
 // plain resident range, or of a product's byte component, is the exception to the list, not to the rule, unless a wait
