@@ -147,25 +147,28 @@ class Reader {
     return r;
   }
 
+  std::shared_ptr<const StopList> stop_list(const S::GradientStops& stops, const std::string& path) {
+    const std::size_t n = stops.places() ? stops.places()->size() : 0;
+    if ((stops.colors() ? stops.colors()->size() : 0) != n) {
+      fail(path + ": not a colour a place");
+      return nullptr;
+    }
+    std::vector<GradientStop> list(n);
+    for (std::size_t k = 0; k < n; ++k) list[k] = {stops.places()->Get(unsigned(k)), vec(*stops.colors()->Get(unsigned(k)))};
+    auto made = make_stop_list(std::move(list), stops.interpolation(), stops.premultiplied());
+    auto& kept = lists_[made->hash];  // each distinct list once
+    if (!kept) kept = std::move(made);
+    return kept;
+  }
+
   bool gradient(const S::GradientPaint& g, const std::string& path, Draw2& r) {
     const S::GradientStops* stops = need(g.stops(), path + ".stops");
     const S::Affine2d* place = need(g.place(), path + ".place");
     const S::Vec2* from = need(g.from(), path + ".from");
     const S::Vec2* to = need(g.to(), path + ".to");
     if (!stops || !place || !from || !to) return false;
-    const std::size_t n = stops->places() ? stops->places()->size() : 0;
-    if ((stops->colors() ? stops->colors()->size() : 0) != n) {
-      fail(path + ".stops: not a colour a place");
-      return false;
-    }
-    std::vector<GradientStop> list(n);
-    for (std::size_t k = 0; k < n; ++k)
-      list[k] = {stops->places()->Get(unsigned(k)), vec(*stops->colors()->Get(unsigned(k)))};
-    auto made = make_stop_list(std::move(list), stops->interpolation(), stops->premultiplied());
-    auto& kept = lists_[made->hash];  // each distinct list once
-    if (!kept) kept = std::move(made);
     auto out = std::make_shared<Gradient>();
-    out->stops = kept;
+    if (!(out->stops = stop_list(*stops, path + ".stops"))) return false;
     out->spread = g.spread();
     std::copy_n(place->m()->data(), 6, out->place.begin());
     out->from = {from->x(), from->y()};
@@ -198,6 +201,7 @@ class Reader {
     r.background = vec(*background);
     r.frame_size = vec(*frame_size);
     r.exposure_ev100 = v.exposure_ev100();
+    r.look = v.look();
     if (const auto* steps = v.steps())
       for (flatbuffers::uoffset_t k = 0; k < steps->size(); ++k) {
         const S::CameraStep& c = *steps->Get(k);
@@ -205,6 +209,49 @@ class Reader {
         if (!m) return std::nullopt;
         r.steps.push_back({mat(*m), c.projection(), c.vertical_fov(), c.ortho_height(), c.near(), c.far()});
       }
+    return r;
+  }
+
+  std::optional<Lamp> lamp(const S::Lamp& l, const std::string& path) {
+    Lamp r;
+    r.kind = l.kind();
+    r.angular_size = l.angular_size(), r.width = l.width(), r.height = l.height();
+    const auto& table = reinterpret_cast<const flatbuffers::Table&>(l);
+    const auto two_sided = flag(table, S::Lamp::VT_TWO_SIDED, path + ".two_sided");
+    const auto casts_shadows = flag(table, S::Lamp::VT_CASTS_SHADOWS, path + ".casts_shadows");
+    if (!two_sided || !casts_shadows) return std::nullopt;
+    r.two_sided = *two_sided, r.casts_shadows = *casts_shadows;
+    r.value.values.clear();
+    if (const auto* values = l.values())
+      for (flatbuffers::uoffset_t k = 0; k < values->size(); ++k) {
+        const S::LampValue& v = *values->Get(k);
+        const std::string at = path + ".values[" + std::to_string(k) + "]";
+        const S::Vec3f* direction = need(v.direction(), at + ".direction");
+        const S::Vec3f* color = need(v.color(), at + ".color");
+        const bool panel = r.kind == S::LightKind::Rectangle;
+        if (!direction || !color || (panel && !need(v.place(), at + ".place"))) return std::nullopt;
+        if (!panel && v.place()) return fail(at + ".place: present on a lamp that is no Rectangle"), std::nullopt;
+        r.value.values.push_back({vec(*direction), panel ? mat(*v.place()) : Mat4{}, vec(*color), v.strength()});
+      }
+    if (!within(r.value, l.steps(), path)) return std::nullopt;
+    return r;
+  }
+
+  std::optional<Within<SkyValue>> sky(const S::SkyLight& s) {
+    Within<SkyValue> r;
+    r.values.clear();
+    if (s.values())
+      for (const S::SkyValue* v : *s.values()) r.values.push_back({vec(v->overhead()), vec(v->horizon()), vec(v->ground())});
+    if (!within(r, s.steps(), "tier1.sky")) return std::nullopt;
+    return r;
+  }
+
+  std::optional<Within<Vec3>> fill(const S::FillLight& f) {
+    Within<Vec3> r;
+    r.values.clear();
+    if (f.values())
+      for (const S::Vec3f* v : *f.values()) r.values.push_back(vec(*v));
+    if (!within(r, f.steps(), "tier1.fill")) return std::nullopt;
     return r;
   }
 
@@ -245,10 +292,18 @@ class Reader {
     const S::Vec3f* emission = m ? need(m->emission(), path + ".material.emission") : nullptr;
     if (!base || !emission) return std::nullopt;
     r.material = {vec(*base), m->metalness(), m->roughness(), vec(*emission)};
+    if (const S::ValueColor* c = m->color_by()) {
+      const S::GradientStops* stops = need(c->stops(), path + ".material.color_by.stops");
+      auto list = stops ? stop_list(*stops, path + ".material.color_by.stops") : nullptr;
+      if (!list) return std::nullopt;
+      r.color_by = ValueColor{c->value(), c->low(), c->high(), std::move(list), c->share()};
+    }
     const auto& table = reinterpret_cast<const flatbuffers::Table&>(d);  // a table's private base
     const auto translucent = flag(table, S::Tier1Draw::VT_TRANSLUCENT, path + ".translucent");
     const auto double_sided = flag(table, S::Tier1Draw::VT_DOUBLE_SIDED, path + ".double_sided");
-    if (!translucent || !double_sided) return std::nullopt;
+    const auto casts_shadows = flag(table, S::Tier1Draw::VT_CASTS_SHADOWS, path + ".casts_shadows");
+    if (!translucent || !double_sided || !casts_shadows) return std::nullopt;
+    r.casts_shadows = *casts_shadows;
     r.translucent = *translucent;
     r.domain = d.domain();
     r.double_sided = *double_sided;
@@ -258,6 +313,17 @@ class Reader {
   }
 
  private:
+  /// `steps` into `r`, whose values it names: what a record cannot read is refused here, the rest by validation.
+  template <class V>
+  bool within(Within<V>& r, const flatbuffers::Vector<std::uint16_t>* steps, const std::string& path) {
+    if (steps) r.steps.assign(steps->begin(), steps->end());
+    if (r.values.empty())
+      fail(path + ".values: none; what gives no light is not in the frame");
+    else if (std::any_of(r.steps.begin(), r.steps.end(), [&](std::uint16_t s) { return s >= r.values.size(); }))
+      fail(path + ".steps: a place past the values");
+    return !failed_;
+  }
+
   ir::Diagnostics& diagnostics_;
   bool failed_ = false;
 };
@@ -275,6 +341,17 @@ std::vector<S::Mat4f> mat4fs(const std::vector<Mat4>& v) {
   std::vector<S::Mat4f> out;
   out.reserve(v.size());
   for (const Mat4& m : v) out.push_back(mat4f(m));
+  return out;
+}
+
+std::unique_ptr<S::GradientStopsT> gradient_stops(const StopList& list) {
+  auto out = std::make_unique<S::GradientStopsT>();
+  for (const GradientStop& s : list.stops) {
+    out->places.push_back(s.place);
+    out->colors.push_back(*vec4f(s.color));
+  }
+  out->interpolation = list.interpolation;
+  out->premultiplied = list.premultiplied;
   return out;
 }
 
@@ -304,15 +381,7 @@ std::unique_ptr<S::Draw2DT> draw2d(const Draw2& r) {
   if (r.gradient && r.paint != PaintKind::Solid) {
     const Gradient& g = *r.gradient;
     auto paint = std::make_unique<S::GradientPaintT>();
-    paint->stops = std::make_unique<S::GradientStopsT>();
-    if (g.stops) {
-      for (const GradientStop& s : g.stops->stops) {
-        paint->stops->places.push_back(s.place);
-        paint->stops->colors.push_back(*vec4f(s.color));
-      }
-      paint->stops->interpolation = g.stops->interpolation;
-      paint->stops->premultiplied = g.stops->premultiplied;
-    }
+    paint->stops = g.stops ? gradient_stops(*g.stops) : std::make_unique<S::GradientStopsT>();
     paint->spread = g.spread;
     paint->place = std::make_unique<S::Affine2d>(flatbuffers::span<const double, 6>(g.place));
     paint->from = std::make_unique<S::Vec2>(g.from[0], g.from[1]);
@@ -355,18 +424,22 @@ std::shared_ptr<const FrameDescription> describe_snapshot(const S::FrameSnapshot
   if (!v) return nullptr;
   out.view(std::move(*v));
 
-  if (const auto* lights = tier1->lights())
-    for (flatbuffers::uoffset_t k = 0; k < lights->size(); ++k) {
-      const S::DirectionalLight& l = *lights->Get(k);
-      const std::string at = "tier1.lights[" + std::to_string(k) + "]";
-      const S::Vec3f* direction = in.need(l.direction(), at + ".direction");
-      const S::Vec3f* color = in.need(l.color(), at + ".color");
-      if (!direction || !color) return nullptr;
-      out.light({vec(*direction), vec(*color), l.illuminance()});
+  if (const auto* lamps = tier1->lamps())
+    for (flatbuffers::uoffset_t k = 0; k < lamps->size(); ++k) {
+      auto l = in.lamp(*lamps->Get(k), "tier1.lamps[" + std::to_string(k) + "]");
+      if (!l) return nullptr;
+      out.lamp(std::move(*l));
     }
-  const S::Vec3f* environment = in.need(tier1->environment(), "tier1.environment");
-  if (!environment) return nullptr;
-  out.environment(vec(*environment));
+  if (const S::SkyLight* s = tier1->sky()) {
+    auto sky = in.sky(*s);
+    if (!sky) return nullptr;
+    out.sky(std::move(*sky));
+  }
+  if (const S::FillLight* f = tier1->fill()) {
+    auto fill = in.fill(*f);
+    if (!fill) return nullptr;
+    out.fill(std::move(*fill));
+  }
   if (const auto* draws = tier1->draws())
     for (flatbuffers::uoffset_t k = 0; k < draws->size(); ++k) {
       auto d = in.draw3(*draws->Get(k), "tier1.draws[" + std::to_string(k) + "]");
@@ -416,6 +489,7 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
     s.view->background = vec3f(v->background);
     s.view->frame_size = std::make_unique<S::Vec2f>(v->frame_size[0], v->frame_size[1]);
     s.view->exposure_ev100 = v->exposure_ev100;
+    s.view->look = v->look;
     for (const CameraStep& c : v->steps) {
       auto step = std::make_unique<S::CameraStepT>();
       step->view_from_world = std::make_unique<S::Mat4f>(mat4f(c.view_from_world));
@@ -429,14 +503,33 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
   }
   if (const Scene3* t = d.scene3.get()) {
     s.tier1 = std::make_unique<S::Tier1SectionT>();
-    for (const Light& l : t->lights) {
-      auto light = std::make_unique<S::DirectionalLightT>();
-      light->direction = vec3f(l.direction);
-      light->color = vec3f(l.color);
-      light->illuminance = l.illuminance;
-      s.tier1->lights.push_back(std::move(light));
+    for (const Lamp& l : t->lamps) {
+      auto lamp = std::make_unique<S::LampT>();
+      lamp->kind = l.kind;
+      lamp->angular_size = l.angular_size, lamp->width = l.width, lamp->height = l.height;
+      lamp->two_sided = l.two_sided, lamp->casts_shadows = l.casts_shadows;
+      for (const LampValue& v : l.value.values) {
+        auto value = std::make_unique<S::LampValueT>();
+        value->direction = vec3f(v.direction);
+        if (l.kind == S::LightKind::Rectangle) value->place = std::make_unique<S::Mat4f>(mat4f(v.place));
+        value->color = vec3f(v.color);
+        value->strength = v.strength;
+        lamp->values.push_back(std::move(value));
+      }
+      lamp->steps = l.value.steps;
+      s.tier1->lamps.push_back(std::move(lamp));
     }
-    s.tier1->environment = vec3f(t->environment);
+    if (!t->sky.dark()) {
+      s.tier1->sky = std::make_unique<S::SkyLightT>();
+      for (const SkyValue& v : t->sky.values)
+        s.tier1->sky->values.push_back(S::SkyValue(*vec3f(v.overhead), *vec3f(v.horizon), *vec3f(v.ground)));
+      s.tier1->sky->steps = t->sky.steps;
+    }
+    if (!t->fill.dark()) {
+      s.tier1->fill = std::make_unique<S::FillLightT>();
+      for (const Vec3& v : t->fill.values) s.tier1->fill->values.push_back(*vec3f(v));
+      s.tier1->fill->steps = t->fill.steps;
+    }
     for (const Draw3& r : t->draws) {
       auto draw = std::make_unique<S::Tier1DrawT>();
       draw->entity = r.entity;
@@ -462,9 +555,19 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
       draw->material->metalness = r.material.metalness;
       draw->material->roughness = r.material.roughness;
       draw->material->emission = vec3f(r.material.emission);
+      if (r.color_by) {
+        auto c = std::make_unique<S::ValueColorT>();
+        c->value = r.color_by->value;
+        c->low = r.color_by->low;
+        c->high = r.color_by->high;
+        c->share = r.color_by->share;
+        c->stops = gradient_stops(*r.color_by->stops);
+        draw->material->color_by = std::move(c);
+      }
       draw->translucent = r.translucent;
       draw->domain = r.domain;
       draw->double_sided = r.double_sided;
+      draw->casts_shadows = r.casts_shadows;
       s.tier1->draws.push_back(std::move(draw));
     }
     for (const Card& c : t->cards) {

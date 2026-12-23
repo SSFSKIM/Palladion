@@ -45,7 +45,7 @@ std::uint64_t look(const eval::EvaluatedNode& n) {
   if (!solid && !eval::fill_shows(n[P::FillOpacity][0]) && !eval::stroke_shows(width, n[P::StrokeOpacity][0])) return 0;
   std::uint64_t h = mix(mix(std::uint64_t(n.geometry.kind), n.opacity), width);
   for (double v : n.world) h = mix(h, v);
-  for (P p : solid ? std::initializer_list<P>{P::BaseColor, P::Emission, P::Metalness, P::Roughness}
+  for (P p : solid ? std::initializer_list<P>{P::BaseColor, P::ColorByShare, P::Emission, P::Metalness, P::Roughness}
                    : std::initializer_list<P>{P::FillColor, P::FillOpacity, P::StrokeColor, P::StrokeOpacity})
     for (double v : n[p]) h = mix(h, v);
   if (n.paints)
@@ -126,7 +126,7 @@ void each_look(const S::Composition& c, const eval::SceneEvaluator& evaluator, s
         continue;
       }
       for (double v : s.nodes[i].world) seen_from = mix(seen_from, v);
-      for (P p : {P::VerticalFov, P::OrthoHeight, P::ExposureEv100, P::LightColor, P::Illuminance})
+      for (P p : {P::VerticalFov, P::OrthoHeight, P::ExposureEv100, P::LightColor, P::Illuminance, P::Power, P::HorizonColor, P::GroundColor})
         for (double v : s.nodes[i][p]) seen_from = mix(seen_from, v);
     }
     // What a clip, a mask or a fade does to the picture of everything in its group.

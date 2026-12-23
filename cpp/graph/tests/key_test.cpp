@@ -111,7 +111,6 @@ Bytes blank(float bg, float width) {
   sentinel->view_from_world = std::make_unique<S::Mat4f>(flatbuffers::span<const float, 16>(identity));
   s.view->steps.push_back(std::move(sentinel));
   s.tier1 = std::make_unique<S::Tier1SectionT>();
-  s.tier1->environment = std::make_unique<S::Vec3f>();
   s.overlay = std::make_unique<S::OverlaySectionT>();
   s.overlay->steps.push_back(std::make_unique<S::OverlayStepT>());
   return pack(s);
@@ -236,7 +235,7 @@ Graph golden_graph() {
   const NodeRef v = b.add("engine.view3d", {Value::of(literal(0x22)), Value::of(literal(0x33)), Value::u32(0)}, {{}});
   const NodeRef o = b.add("engine.overlay2d", {Value::of(literal(0x11)), Value::f32s(frame_size)});
   const NodeRef c = b.add("engine.composite",
-                          {Value::f32s(std::array<float, 3>{0.125f, 0.25f, 0.5f}), Value::f32s(frame_size)},
+                          {Value::f32s(std::array<float, 3>{0.125f, 0.25f, 0.5f}), Value::f32s(frame_size), Value::u32(0)},
                           {{Input::of(v)}, {Input::of(o)}});
   b.picture(c);
   const NodeRef out = b.add("engine.out.rgba8", {}, {{Input::of(c)}});
@@ -248,7 +247,8 @@ Graph golden_graph() {
   return std::move(*r.graph);
 }
 
-// Re-pinned when engine.view3d gained its list of surfaces: the hashes of a view, and of what reads one, moved.
+// Re-pinned when engine.view3d gained its list of surfaces, and when engine.composite gained the frame's look: the
+// hashes of the kind, and of what reads one, moved.
 TEST(TodaysGraph, GoldenNodeHashesAndFrameKey) {
   const Graph g = golden_graph();
   std::map<std::string, std::string> by_kind;
@@ -331,7 +331,7 @@ Graph eight_step_graph(const RegistrySnapshot& r) {
     overlays.push_back(Input::of(o));
   }
   const NodeRef c = b.add("engine.composite",
-                          {Value::f32s(std::array<float, 3>{0.125f, 0.25f, 0.5f}), Value::f32s(frame_size)},
+                          {Value::f32s(std::array<float, 3>{0.125f, 0.25f, 0.5f}), Value::f32s(frame_size), Value::u32(0)},
                           {std::move(views), std::move(overlays)});
   b.picture(c);
   const NodeRef out = b.add("engine.out.rgba8", {}, {{Input::of(c)}});

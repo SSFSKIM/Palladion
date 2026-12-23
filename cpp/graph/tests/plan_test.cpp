@@ -642,7 +642,7 @@ Graph frame_of(const RegistrySnapshot& r, const std::vector<std::optional<std::u
       view.emplace(*k, b.add("engine.view3d", {Value::of(section("view")), Value::of(section("scene3")), Value::u32(*k)}, {{}}));
   for (const auto& k : views) vs.push_back(k ? Input::of(view.at(*k)) : Input::absent());
   for (const auto& k : overlays) os.push_back(k ? Input::of(overlay.at(*k)) : Input::absent());
-  const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size)},
+  const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size), Value::u32(0)},
                              {std::move(vs), std::move(os)});
   b.picture(comp);
   b.root(RootKind::Output, b.add("engine.out.rgba8", {}, {{Input::of(comp)}}));
@@ -1537,7 +1537,7 @@ Graph wired(const RegistrySnapshot& r, const std::vector<std::uint32_t>& view_of
     vs.push_back(Input::of(views.at(v)));
     os.push_back(o == kNone ? Input::absent() : Input::of(overlays.at(o)));
   }
-  const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size)},
+  const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size), Value::u32(0)},
                              {std::move(vs), std::move(os)});
   b.picture(comp);
   b.root(RootKind::Output, b.add("engine.out.rgba8", {}, {{Input::of(comp)}}));
@@ -1568,6 +1568,7 @@ std::vector<FirstSameCase> first_same_cases() {
 /// the registry's content changed in both worlds (the memo key's registry part).
 /// Re-pinned when engine.view3d gained its list of surfaces: the hashes of a view, and of what reads one, moved.
 /// Schema 39 moved the preset part.
+/// Re-pinned with the look film as the presets' own view transform: the memo key's preset part moved, nothing else.
 TEST(FirstSame, TheShapeHashMemoKeyAndPlanHashAreAsBefore) {
   std::vector<std::string> got;
   for (const FirstSameCase& c : first_same_cases()) {
@@ -1586,10 +1587,10 @@ TEST(FirstSame, TheShapeHashMemoKeyAndPlanHashAreAsBefore) {
   // `dispatch_ns` joined the tuning and the registry's tuning names (the memo key's tuning and registry parts moved);
   // the plan hash is taken without it and without the passes' estimates, and holds, as do the shape and preset parts.
   EXPECT_EQ(got, (std::vector<std::string>{
-                     "moving overlay, one view f9958bcb2df149b3 key f9958bcbea6d1e657aa385d365c1d428 3ae8b6ff456cf85f",
-                     "today 3d at eight steps 9f4b515706746dd8 key 9f4b5157ea6d1e657aa385d365c1d428 95c19720f42c4ccc",
-                     "partial repeat 73fe4598f5680e6f key 73fe4598ea6d1e657aa385d365c1d428 f3b9f62c1e5c797c",
-                     "other frames, still 373907566b37022b key 373907567d7694d47aa385d35691c4dc 839c7032862f8dd7",
+                     "moving overlay, one view f9958bcb2df149b3 key f9958bcbd2ac18717aa385d365c1d428 3ae8b6ff456cf85f",
+                     "today 3d at eight steps 9f4b515706746dd8 key 9f4b5157d2ac18717aa385d365c1d428 95c19720f42c4ccc",
+                     "partial repeat 73fe4598f5680e6f key 73fe4598d2ac18717aa385d365c1d428 f3b9f62c1e5c797c",
+                     "other frames, still 373907566b37022b key 373907562e0c9e477aa385d35691c4dc 839c7032862f8dd7",
                  }));
 }
 
@@ -1909,7 +1910,7 @@ TEST(OrderKey, AShapeParameterChangesIt) {
     GraphBuilder b(*s.snapshot());
     const std::array<float, 2> size{64, 64};
     const NodeRef ov = b.add("engine.overlay2d", {Value::of(ir::blake3({})), Value::f32s(size)});
-    const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size)},
+    const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size), Value::u32(0)},
                                {{Input::absent()}, {Input::of(ov)}});
     const NodeRef pic = b.add("t.shaped", {Value::u32(m)}, {{Input::of(comp)}});
     b.picture(pic);

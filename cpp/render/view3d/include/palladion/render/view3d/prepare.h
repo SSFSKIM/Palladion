@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <vector>
 
 #include "palladion/render/exprnodes/layout.h"
@@ -52,8 +53,10 @@ static_assert(sizeof(CardGlyph) == 112);
 struct PreparedView {
   std::uint32_t draw_count = 0, steps3d = 1, lights = 0;
   std::vector<StepUniforms> steps;
-  // Per step: every mesh and card draw, every card's depth plane, then each visible glyph's map.
+  // Per step: every mesh and card draw, every card's depth plane, each visible glyph's map, then the colours of the
+  // surfaces coloured by value, each list once.
   std::uint32_t record_count = 0;
+  std::vector<std::uint32_t> colours;  // per 3D draw, its list's first record, or 0
   std::vector<DrawRecord> records;
 
   // Geometry and entity indices never depend on sorting, batching or skipping empty outlines.
@@ -82,6 +85,25 @@ struct PreparedView {
   std::vector<float> curves;
   std::vector<std::uint32_t> words;
 };
+
+// Where a mesh draw's surface is at the two ends of a part of the shutter, from where step `at` shows it:
+// motion.slang's DrawMotion. Rows of what is added to x, y and 1 (its End); all zero for one that stands still.
+struct DrawMotion {
+  float end[2][3][4]{};
+};
+static_assert(sizeof(DrawMotion) == 96);
+// One for each of the scene's draws and then of its cards, in px of the frame. `from` and `to` are steps.
+std::vector<DrawMotion> prepare_motion(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height,
+                                       std::uint32_t at, std::uint32_t from, std::uint32_t to);
+
+// Where the points of a draw are at the two ends, for one whose points themselves change: shape.slang's Ends, rows of
+// (x px, y px, 1) times w.
+struct DrawEnds {
+  float end[2][3][4]{};
+};
+static_assert(sizeof(DrawEnds) == 96);
+std::vector<DrawEnds> prepare_ends(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height, std::span<const std::uint32_t> draws,
+                                   std::uint32_t from, std::uint32_t to);
 
 // A validated N1 description and its preset. Resources are read only for card paths.
 // Throws std::invalid_argument on a surface whose leaves disagree with the shutter, a bad path,

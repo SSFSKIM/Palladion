@@ -46,8 +46,8 @@ enum PropertyId : ushort {
   Metalness = 13,     // 1
   Roughness = 14,     // 1
   Emission = 15,      // 3: scene-linear radiance
-  LightColor = 16,    // 3: linear
-  Illuminance = 17,   // 1: lux (directional), or radiance scale (environment)
+  LightColor = 16,    // 3: linear; a Sky's overhead
+  Illuminance = 17,   // 1: lux of a Directional light; of an Environment, a Sky and a Fill, what multiplies their colours
   VerticalFov = 18,   // 1: radians (perspective camera)
   OrthoHeight = 19,   // 1: metres (orthographic camera)
   NearClip = 20,      // 1: metres
@@ -83,7 +83,11 @@ enum PropertyId : ushort {
   GradientFrom = 33,  // 3: x, y and radius of a gradient's coordinate 0, in the gradient's own space: a
                       // LinearGradient's first end (its radius is not read), a RadialGradient's focal circle
   GradientTo = 34,    // 3: the same of coordinate 1: the second end, or the end circle
-  LayerOpacity = 35,  // 1: fades the picture of what the node and its subtree draw, as one, where Opacity fades every
+  ColorByShare = 35,  // 1: of a Surface with a ColorBy, how much of its colour is that and not BaseColor. Base 1
+  Power = 36,         // 1: lumens of a Rectangle light, all of it whatever its size, both sides' together if it has two
+  HorizonColor = 37,  // 3: linear, a Sky's at the horizon
+  GroundColor = 38,   // 3: linear, a Sky's from below it
+  LayerOpacity = 39,  // 1: fades the picture of what the node and its subtree draw, as one, where Opacity fades every
                       // draw by itself and lets what they cover through. Inherited by nothing. Base 1, clamped to [0, 1].
 }
 
@@ -652,10 +656,42 @@ table MeshResource { data:ResourceRef (id: 0); }
 
 union SurfaceSource { ParametricSurface, MeshResource }
 
+/// A colour of a palette at a place from 0 to 1: sRGB-encoded, opaque (the surface's Opacity is its alpha).
+struct PaletteStop { place:double; color:Vec3; }
+
+/// A surface's colour by a number at each of its points, in place of BaseColor as far as ColorByShare says: `palette`'s colour at that number's
+/// place between `low` (place 0) and `high` (place 1), the end colours beyond them. Places never fall, and two at one
+/// place are a hard edge.
+table ColorBy {
+  value:SurfaceValue (id: 0);
+  formula:uint = 4294967295 (id: 1);  // SurfaceValue.Formula of a ParametricSurface: a node of the scene's graph, of
+                                      // Param 0 = u and Param 1 = v; else 0xFFFFFFFF
+  palette:[PaletteStop] (id: 2);      // one at least
+  interpolation:Interpolation = OkLab (id: 3);
+  /// The build finds the range (Baked.color_ranges), and low and high hold zero.
+  automatic:bool (id: 4);
+  low:double (id: 5);
+  high:double (id: 6);
+}
+
+/// Thin lines of constant u and v on a ParametricSurface, evenly spaced over its domain with both ends: `u` of the
+/// first and `v` of the second, 0 for none.
+table SurfaceLines {
+  u:uint (id: 0);
+  v:uint (id: 1);
+  color:Vec3 (id: 2);      // sRGB-encoded
+  opacity:double (id: 3);
+  width:double (id: 4);    // frame units, as StrokeWidth
+}
+
 /// A lit 3D surface; its material is its properties (BaseColor, Metalness, ...).
 table Surface {
   source:SurfaceSource (id: 1);
   double_sided:bool (id: 2);
+  color_by:ColorBy (id: 3);           // refused beside a mesh's colours per vertex, which replace BaseColor
+  lines:SurfaceLines (id: 4);
+  /// Throws a shadow. Display-referred content neither throws nor takes one, whatever it says.
+  casts_shadows:bool = true (id: 5);
 }
 
 enum Projection : ubyte { Perspective = 0, Orthographic = 1 }
@@ -705,10 +741,22 @@ struct GlyphAlt { source_start:uint; source_end:uint; ordinal:uint; item:uint; }
 /// Camera node in node order.
 table Camera { projection:Projection (id: 0); }
 
-enum LightKind : ubyte { Directional = 0, Environment = 1 }
-
-/// A directional light shines along its local -Z; an environment light is constant.
-table Light { kind:LightKind (id: 0); }
+/// A field of another kind than the light's holds its default.
+table Light {
+  kind:LightKind (id: 0);
+  /// Directional: the whole width of its disc, in radians; the real sun's unless stated.
+  angular_size:double = 0.0093 (id: 1);
+  width:double (id: 2);                 // Rectangle: metres
+  height:double (id: 3);
+  two_sided:bool (id: 4);               // Rectangle: it shines along its local +Z too, with half of Power each way
+  casts_shadows:bool = true (id: 5);    // Directional, Rectangle: what it lights has shadows
+  /// Fill: its light is what the composition's surfaces send on of what its suns and rectangles give at that instant,
+  /// from the surfaces' two constants below, times its Illuminance; its LightColor counts for nothing.
+  automatic:bool (id: 6);
+  /// The surfaces as the composition starts: the mean of their BaseColor by area, and their area in square metres.
+  mean_color:Vec3 (id: 7);
+  area:double (id: 8);
+}
 
 // Reserved for Phases 2-5 (root I2): tagged slots, empty until their phase.
 table SubdivMesh {}
@@ -1209,6 +1257,8 @@ table Composition {
   /// such a read would carry the camera. So is an AnchorBox or PointsBox read of a node
   /// that holds it, whatever its frame: the box takes in the camera's content.
   view_group:uint = 4294967295 (id: 11);
+  /// How the scene's light becomes colour, unless the render asks for another look.
+  look:Look (id: 12);
 }
 
 /// A resource of the package. Its bytes live in the container; `hash` is their
@@ -1391,6 +1441,10 @@ table LayoutTravel {
   rate:uint = 4294967295 (id: 6, baked_sink);
 }
 
+/// The range of an automatic ColorBy, one for the whole scene, so that a moving surface keeps its colours: 3% of
+/// the surface's area, over the frames that show it, has a lower number and 3% a higher one.
+struct ColorRange { node:uint; low:double; high:double; }
+
 /// What the build bakes (FD3): absent in the wire form.
 table Baked {
   solved:[SolvedInterval] (id: 0);   // parallel to Timing.intervals
@@ -1401,6 +1455,7 @@ table Baked {
   morphs:[MorphBake] (id: 5);        // by node
   layout_travel:[LayoutTravel] (id: 6);  // by node, then start
   trails:[BakedTrail] (id: 7);           // by node, unique, as morphs
+  color_ranges:[ColorRange] (id: 8);     // by node, unique
 }
 
 table BuildInfo {
