@@ -19,7 +19,7 @@ from palladion.core import Group as _CoreGroup
 from palladion.core import Tracker
 from palladion.expr import Expr
 from palladion.mobject.copying import SHADOW
-from palladion.mobject.frame import frame_of
+from palladion.mobject.frame import Placed, frame_of
 from palladion.mobject.handle import Mobject, is_taken, is_view
 from palladion.mobject.membership import held, owner_of
 from palladion.mobject.owner import Owner
@@ -195,6 +195,8 @@ class Readout(Owner):
 
     def _base_box(self, which: str):
         (at, moving), = self._point_groups(which == "anchor")
+        if isinstance(at, Placed):  # turned or sized by a value: only that it has a box is asked of this
+            at = at.points
         by = np.array([_at_start(v) for v in moving])
         return (at.min(axis=0) + by).tolist(), (at.max(axis=0) + by).tolist()
 

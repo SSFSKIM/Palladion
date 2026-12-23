@@ -1264,11 +1264,6 @@ class Compiler(PresenceMixin):
         moves = by is not None and any(mapped.maps(w, prop) for w in writers)
         maps = moves and len(writers) == 1
 
-        def together():
-            raise NotImplementedError(
-                f"{', '.join(_written(w) for w in writers)} finish on one frame of a Succession, and each moves "
-                f"{_name(node)}'s live {prop}: one step cannot be made of them. Write them in a Sequential")
-
         if id(interval) in self.brief:
             # A hold gives the binding back at its end, which is where an instant is.
             # A Succession's members each hold for their own time.
@@ -1276,16 +1271,16 @@ class Compiler(PresenceMixin):
                        if isinstance(x, Animation) and not isinstance(x, Succession))
             if held or not moves:
                 return _Write.SKIP
-            return _Write.MAP if maps else together()
+            return _Write.MAP if maps else self._one_step(node, prop, writers)
         if self._held_for_write(node, prop, interval, absolute=absolute):
             return _Write.OVERRIDE
         if moves:
-            return _Write.MAP if maps else together()
+            return _Write.MAP if maps else self._one_step(node, prop, writers)
 
         def intent(writer):
             if by is not None and prop == "translation" and writer._local_translation(node):
                 return _Write.OFFSET
-            return _Write.OVERRIDE if writer.suspend_mobject_updating else _Write.SKIP
+            return _Write.OVERRIDE if writer.suspend_mobject_updating or writer._takes_over else _Write.SKIP
 
         modes = {intent(a) for a in by or (item,)}
         if len(modes) != 1:
@@ -1294,6 +1289,12 @@ class Compiler(PresenceMixin):
                 "one clip cannot mix offsets, overrides or a writer that leaves the binding live. "
                 "Play the writers in a Sequential")
         return modes.pop()
+
+    @staticmethod
+    def _one_step(node: Node, prop: str, writers: tuple) -> None:
+        raise NotImplementedError(
+            f"{', '.join(_written(w) for w in writers)} finish on one frame of a Succession, and each moves "
+            f"{_name(node)}'s live {prop}: one step cannot be made of them. Write them in a Sequential")
 
     def released(self, node: Node, prop: str, interval, *, additive: bool = False) -> bool | None:
         """A direct clip may be skipped, released or persistent, never an offset."""
@@ -1369,6 +1370,8 @@ class Compiler(PresenceMixin):
         if "leaves" not in self.__dict__:
             raise RuntimeError("internal: on_lists is asked before the timeline's intervals are made (ask from "
                                "Animation._plan on)")
+        if id(handle) in (belongs := self.__dict__.get("_belongs") or {}):  # a value is there while what it belongs to is
+            handle = belongs[id(handle)][1]
         run = self.__dict__.get("_on_lists_run")
         if run is None:
             from . import listpresence as LP
@@ -1893,6 +1896,13 @@ class Compiler(PresenceMixin):
         # from the captured pose to the live binding. Do this after group
         # composition so a lagged member's offset, not its position, is clamped.
         mode = self._write_mode(node, c.prop, interval, by=c.by)
+        writers = c.by or (self.current,)
+        if mode is _Write.PERSIST and self.current is not None and any(
+                mapped.moves_what_swings(w, c) for w in writers):
+            mode = _Write.MAP if len(writers) == 1 else self._one_step(node, c.prop, writers)
+        elif mode is _Write.PERSIST and c.prop == "translation" and mapped.swings(node) and \
+                mapped.ends_as_it_starts(c):
+            mode = _Write.OVERRIDE  # an entrance, an accent: it leaves the place to what moves it by its middle later
         if c.prop == "translation":
             mode = self._pivot_mode(c, interval, mode)
         if c.prop in _PAINT and (
@@ -1943,25 +1953,30 @@ class Compiler(PresenceMixin):
     def _comes_back(self, c: Change) -> None:
         """Notes that a paint which follows a value shows it again when `c` ends (`_say_what_comes_back`), where
         `c` does not end as it started, or never shows, where `c` takes no time."""
-        n = getattr(type(c.node), c.prop).components
-        try:
-            if all(_numbers(c.value(1.0, cur), n) == cur for cur in ((.25,) * n, (.75,) * n)):
-                return
-        except (TypeError, ValueError, AttributeError, ArithmeticError):
-            pass  # an end that reads more than where it started
+        if mapped.ends_as_it_starts(c):
+            return
         for item in c.by or (self.current,):
             if getattr(item, "suspend_mobject_updating", True):  # else it says that the value wins
-                self.__dict__.setdefault("_back", {}).setdefault((id(item), id(c.node)), (item, c.node, []))[2].append(c.prop)
+                self._note_back(item, c.node, c.prop)
+
+    def _note_back(self, item, node, what) -> None:
+        self.__dict__.setdefault("_back", {}).setdefault((id(item), id(node)), (item, node, []))[2].append(what)
 
     def _say_what_comes_back(self) -> None:
         import warnings
 
-        for item, node, props in self.__dict__.get("_back", {}).values():
+        said = {}  # one warning for an animation, naming the first of what it changes alike
+        for item, node, noted in self.__dict__.get("_back", {}).values():
+            props = [p if isinstance(p, str) else "outline" for p in noted if isinstance(p, str) or _bends_at_its_end(p)]
+            if props:
+                said.setdefault((id(item), *props), (item, props, []))[2].append(node)
+        for item, props, nodes in said.values():
             what = " and the ".join(p.replace("_", " ") for p in props)
             lasts = "takes no time, so what it sets never shows" if id(self.intervals.get(id(item))) in self.brief else \
                 "holds only while it plays: at its end the drawing goes back, at once, to what the value then gives"
+            who = _name(nodes[0]) + (f" and {len(nodes) - 1} more" if len(nodes) > 1 else "")
             warnings.warn_explicit(PaintComesBackWarning(
-                f"{_name(node)}: the {what} {'follows' if len(props) == 1 else 'follow'} a value, and {_written(item)} at "
+                f"{who}: the {what} {'follows' if len(props) == 1 else 'follow'} a value, and {_written(item)} at "
                 f"{_line(item)} {lasts}. To change the drawing for good, animate the value: "
                 "`scene.play(tracker.animate.set_value(...))`"),
                 PaintComesBackWarning, *_item_site(item))
@@ -2158,6 +2173,8 @@ class Compiler(PresenceMixin):
         if clock is not None:
             self._on_clock(clock, node, "geometry", clip)
         self._clip_written(node, "geometry", (), None)
+        if release:
+            self._note_back(self.current, node, clip)
         return clip
 
     def _on_clock(self, clock: Clock, node: Node, prop: str, clip, additive: bool = False) -> None:
@@ -2247,7 +2264,7 @@ class Compiler(PresenceMixin):
     def _updaters(self, name: str) -> None:
         """Hands the updater emitter every handle the scene and its timeline reach, in
         Manim's update order (`reachable`: the scene's handles in `scene.mobjects` order,
-        each before its members), once per compile per phase, through the handle class's
+        each after the values that belong to it and before its members), once per compile per phase, through the handle class's
         hook `name` (`Mobject._plan_updaters`, before the leaves' clips are written, where
         `stepped` and `live` are declared; `Mobject._emit_updaters`, after them, where
         `writers` is known). The SDK's hooks do nothing; the emitter fills them, so the
@@ -2257,7 +2274,12 @@ class Compiler(PresenceMixin):
 
         handles = self.__dict__.get("_reached")
         if handles is None:
-            handles = self.__dict__["_reached"] = reachable(list(self.s._handles) + self.s._timeline_handles())
+            handles = reachable(list(self.s._handles) + self.s._timeline_handles())
+            known = {id(h) for h in handles}
+            belongs = {id(t): (t, h) for h in reversed(handles) for t in h.trackers if id(t) not in known}
+            if belongs:
+                handles = list({id(m): m for h in handles for m in (*(t for t in h.trackers if id(t) in belongs), h)}.values())
+            self.__dict__.update(_reached=handles, _belongs=belongs)
         getattr(Mobject, name)(self, list(handles))
 
     def _settle_forms(self) -> None:
@@ -3256,8 +3278,15 @@ def _function_reads(node: Node) -> list[str]:
     return out or ["what it reads"]
 
 
+def _bends_at_its_end(warp) -> bool:
+    """Whether a warp leaves points elsewhere than it found them."""
+    some = mapped._Some(0)
+    end = mapped._numbers(warp.expr, lambda e: 1. if e.op == X.Op.Param and e.index == 0 else some.leaf(e))
+    return bool(mapped._apart(end, [some.leaf(X.param(i)) for i in (1, 2)]).any())
+
+
 class PaintComesBackWarning(UserWarning):
-    """An animation sets a paint that follows a value, which shows again when the animation ends."""
+    """An animation sets a paint, or bends an outline, that follows a value, which shows again when the animation ends."""
 
 
 class PointsNotHeldWarning(UserWarning):

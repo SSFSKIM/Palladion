@@ -563,6 +563,8 @@ class NumberLine(Line):
         if np.ndim(point) == 2 and (contains_expr(point) or self._moved_by_expr()):
             # Manim's shape, a number per point, each converted alone.
             return expr_batch([self.point_to_number(as_point(row, "p2n")) for row in point])
+        if np.shape(point) == (2,):
+            point = as_point(point, "p2n")
         if not has_expr(point):
             point = np.asarray(point)
         start, end = self.get_start_and_end()

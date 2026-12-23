@@ -925,7 +925,7 @@ class Path(_Path2D):
             raise ValueError("points are (x, y) pairs")
 
 
-_CONSUMES = {fb.PathVerb.MoveTo: 1, fb.PathVerb.LineTo: 1, fb.PathVerb.QuadTo: 2, fb.PathVerb.CubicTo: 3,
+POINTS_TAKEN = {fb.PathVerb.MoveTo: 1, fb.PathVerb.LineTo: 1, fb.PathVerb.QuadTo: 2, fb.PathVerb.CubicTo: 3,
              fb.PathVerb.Close: 0}
 
 
@@ -940,7 +940,7 @@ def _path_verbs(verbs) -> np.ndarray:
     flat = raw.reshape(-1)
     if raw.dtype.kind == "f" and not bool(np.all(np.isfinite(flat) & (flat == np.floor(flat)))):
         raise ValueError("verbs are PathVerb values")
-    if any(int(v) not in _CONSUMES for v in flat):
+    if any(int(v) not in POINTS_TAKEN for v in flat):
         raise ValueError("verbs are PathVerb values")
     out = _array(raw, np.uint8, "verbs").reshape(-1)  # a scalar is a stream of one
     if out.size and out[0] != fb.PathVerb.MoveTo:
@@ -949,7 +949,7 @@ def _path_verbs(verbs) -> np.ndarray:
 
 
 def _points_used(verbs: np.ndarray) -> int:
-    return sum(_CONSUMES[int(v)] for v in verbs)
+    return sum(POINTS_TAKEN[int(v)] for v in verbs)
 
 
 class ExprPath(_Path2D):

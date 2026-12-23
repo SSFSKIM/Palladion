@@ -43,15 +43,21 @@ to the target.
 
 The family, the frames and the centre are set up at the hand-over (`_base.HandOver`),
 not when the spring is written: a family is live.
+
+A node that follows a value in place, or that one turns or sizes about another point, has no
+number to spring from: it is sprung as a collection, whose move is added to what the value does,
+then and later, as a group's `.animate.move_to` is.
 """
 
 from __future__ import annotations
 
 import numbers
 
+from palladion.mobject.frame import is_live
 from palladion.mobject.handle import family_nodes
 from palladion.theme import constants as C
-from palladion.timeline.animation import Animation, Change
+from palladion.timeline.animation import Animation, Change, moved
+from palladion.timeline.mapped import swings
 
 from . import _direct as D
 from ._base import HandOver
@@ -59,6 +65,8 @@ from .indication import child_key
 
 
 class SpringTo(HandOver, Animation):
+    _mapped_props = ("translation",)
+
     def __init__(self, mobject, target, *, stiffness: float, damping: float, mass: float = 1.0,
                  run_time=(1.0, None), key: str | None = None):
         super().__init__(mobject, run_time=run_time, key=key)
@@ -77,10 +85,15 @@ class SpringTo(HandOver, Animation):
         where = "" if self.site is None else f" (the SpringTo at {self.site[0]}:{self.site[1]})"
         if h.node is not None and len(family_nodes([h], "SpringTo")) == 1:
             ((node, _, _, frame),) = D.placed(h, "SpringTo")
-            if frame is not D.ROOT:
-                from palladion.mobject.vmobject import VMobject
+            from palladion.mobject.vmobject import VMobject
 
-                group = "VGroup" if isinstance(h, VMobject) else "Group"
+            group = "VGroup" if isinstance(h, VMobject) else "Group"
+            if is_live(*node.base("translation")) or swings(node):
+                raise NotImplementedError(
+                    f"SpringTo of {h!r}{where}, whose place follows a value, and a spring on one node starts from "
+                    f"a number. Spring the collection of it, `SpringTo({group}(x), target)`, which brings its centre to "
+                    "the target and goes on with the value from there")
+            if frame is not D.ROOT:
                 raise NotImplementedError(
                     f"SpringTo of {h!r}{where}, a node drawn inside an owner: its translation is in the owner's "
                     "coordinates, and a spring's target is baked without reads, so a target in the scene's cannot be "
@@ -152,7 +165,8 @@ class SpringTo(HandOver, Animation):
         compiler.spring(share, "value", target=(1.0, 0.0), during=interval, **spring)
         s = share.read("value", 0)
         d = [t - c for t, c in zip(self.target, made["centre"], strict=True)]
-        for node, frame in made["nodes"]:
-            local = frame.vector(d)
-            compiler.change(Change(node, "translation", lambda p, cur, local=local: tuple(
-                c + x * s for c, x in zip(cur, local, strict=True))), interval)
+        changes = [Change(node, "translation", lambda p, cur, local=frame.vector(d): tuple(
+            c + x * s for c, x in zip(cur, local, strict=True))) for node, frame in made["nodes"]]
+        self._moved = moved(changes)
+        for c in changes:
+            compiler.change(c, interval)

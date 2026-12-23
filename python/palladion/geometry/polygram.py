@@ -105,7 +105,7 @@ class Polygram(VMobject):
                 if evenly_distribute_anchors:
                     line.insert_n_curves(ceil(line.get_length() / average_arc_length))
                 new_points.extend(line.points)
-        self._set_points(np.array(new_points))
+        self.set_points(np.array(new_points))
         return self
 
 
