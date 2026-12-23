@@ -1,6 +1,7 @@
 #include "palladion/graph/today.h"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <functional>
 #include <span>
@@ -157,16 +158,36 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   const bool pair = looked_up(d, roots) && (!roots.lit || roots.wide[0]);
   // What says how much of the light arrives at a view's surfaces. Of a pair's, each lamp is asked at every moment of the
   // shutter; the light from all round as the view's own step has it.
-  std::optional<TodayRoots::FirstView> taken;
-  const auto arriving = [&](NodeRef seen, std::uint32_t step, bool whole, float opacity = 1, bool second = false) {
+  // `taken`: where a pair's first view leaves what its second one takes from.
+  using First = std::optional<TodayRoots::FirstView>;
+  const auto arriving = [&](NodeRef seen, std::uint32_t step, bool whole, float opacity = 1, First* taken = nullptr) {
     std::pair<std::vector<Input>, std::vector<Input>> out;
     if (roots.shares) {
-      auto shares = roots.shares(b, seen, step, whole, opacity, second ? &*taken : nullptr);
+      auto shares = roots.shares(b, seen, step, whole, opacity, taken && *taken ? &**taken : nullptr);
       for (const NodeRef n : shares) out.first.push_back(Input::of(n));
-      if (!taken) taken = {seen, std::move(shares), step};
+      if (taken && !*taken) *taken = {seen, std::move(shares), step};
     }
     if (roots.around)
       if (const auto n = roots.around(b, seen, step, whole && !pair, opacity)) out.second.push_back(Input::of(*n));
+    return out;
+  };
+  // The same of the nearest transparent surfaces of the view `what`, of those that fade and of glass: the products for
+  // engine.lit3d's last three ports.
+  using Fronts = std::array<First, 2>;
+  const auto fronts = [&](const char* kind, const Params& what, std::uint32_t step, bool whole, Fronts* taken = nullptr) {
+    std::array<std::vector<Input>, 3> out;
+    for (const bool glass : {false, true}) {
+      float opacity = 0;
+      for (const scene::Draw3& d : s3.draws)
+        if (d.translucent && d.glass == glass && d.domain == schema::RadiometricDomain::SceneReferred) opacity = std::max(opacity, d.material.base_color[3]);
+      if (!(opacity > 0)) continue;
+      Params of = what;
+      of.push_back(Value::u32(glass));
+      out[0].push_back(Input::of(b.add(kind, std::move(of), {surfaces})));
+      const auto [shares, around] = arriving(out[0].back().node, step, whole, opacity, taken ? &(*taken)[glass] : nullptr);
+      out[1].insert(out[1].end(), shares.begin(), shares.end());
+      out[2].insert(out[2].end(), around.begin(), around.end());
+    }
     return out;
   };
   if (has3d && !pair)
@@ -179,20 +200,9 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       const NodeRef seen = b.add("engine.surfaces", what, {surfaces});
       const std::uint32_t step = steps3 == 1 ? 0 : std::uint32_t(k);
       auto [shares, around] = arriving(seen, step, lamps_alone);
-      std::vector<Input> front, front_shares, front_around;
-      for (const bool glass : {false, true}) {
-        float opacity = 0;
-        for (const scene::Draw3& d : s3.draws)
-          if (d.translucent && d.glass == glass && d.domain == schema::RadiometricDomain::SceneReferred) opacity = std::max(opacity, d.material.base_color[3]);
-        if ((shares.empty() && around.empty()) || !(opacity > 0)) continue;
-        Params of = what;
-        of.push_back(Value::u32(glass));
-        front.push_back(Input::of(b.add("engine.surfaces.front", std::move(of), {surfaces})));
-        auto [of_shares, of_around] = arriving(front.back().node, step, lamps_alone, opacity);
-        front_shares.insert(front_shares.end(), of_shares.begin(), of_shares.end());
-        front_around.insert(front_around.end(), of_around.begin(), of_around.end());
-      }
-      v3[k] = b.add("engine.lit3d", what, {surfaces, {Input::of(seen)}, std::move(shares), std::move(around), std::move(front), std::move(front_shares), std::move(front_around)});
+      std::array<std::vector<Input>, 3> front;
+      if (!shares.empty() || !around.empty()) front = fronts("engine.surfaces.front", what, step, lamps_alone);
+      v3[k] = b.add("engine.lit3d", what, {surfaces, {Input::of(seen)}, std::move(shares), std::move(around), std::move(front[0]), std::move(front[1]), std::move(front[2])});
     }
 
   // The overlay: one node per step with draws (equal hashes become one node).
@@ -227,8 +237,12 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     // middle of the whole, or a thing that takes from both would stand out where a lamp dims.
     const std::uint32_t steps = std::uint32_t(steps3), first = steps / 4, second = steps / 2 + steps / 4;
     const auto what = [&](std::uint32_t step) { return Params{Value::of(view.hash), Value::of(s3.hash), Value::u32(step), Value::u32(roots.wide[0]), Value::u32(roots.wide[1])}; };
-    const auto lit = [&](NodeRef seen, std::uint32_t step, bool second = false) {
-      auto [shares, around] = arriving(seen, step, true, 1, second && taken);
+    First taken;
+    Fronts taken_fronts;
+    bool shaded = false;
+    const auto lit = [&](NodeRef seen, std::uint32_t step, First* taken = nullptr) {
+      auto [shares, around] = arriving(seen, step, true, 1, taken);
+      shaded = shaded || !shares.empty() || !around.empty();
       return Input::of(b.add("engine.lit3d.wide", {Value::of(view.hash), Value::of(s3.hash), Value::u32(step), Value::u32(steps / 2)},
                              {surfaces, {Input::of(seen)}, std::move(shares), std::move(around)}));
     };
@@ -237,12 +251,15 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     all.push_back(Value::u32(ov.size() > 1 ? steps : 0));
     const Input motion = Input::of(b.add("engine.shutter.motion", std::move(all), {surfaces, {Input::of(one), Input::of(two)}}));
     const NodeRef under = b.add("engine.surfaces.under.wide", what(first), {surfaces, {motion}});
-    const Input light = lit(one, first), later = lit(two, second, true), below = lit(under, first);
-    // The transparent layer of each view by itself, which nothing says yet how much light arrives at.
+    const Input light = lit(one, first, &taken), later = lit(two, second, &taken), below = lit(under, first);
+    // The transparent layer of each view by itself.
     std::vector<Input> glass;
     if (!s3.cards.empty() || std::ranges::any_of(s3.draws, [](const scene::Draw3& draw) { return draw.translucent; }))
-      for (const auto& [at, step] : {std::pair{light, first}, std::pair{later, second}})
-        glass.push_back(Input::of(b.add("engine.shutter.glass", {Value::of(view.hash), Value::of(s3.hash), Value::u32(step), Value::u32(steps / 2)}, {surfaces, {}, {}, {}, {}, {}, {}, {at}})));
+      for (const auto& [at, step] : {std::pair{light, first}, std::pair{later, second}}) {
+        std::array<std::vector<Input>, 3> front;
+        if (shaded) front = fronts("engine.surfaces.front.wide", what(step), step, true, &taken_fronts);
+        glass.push_back(Input::of(b.add("engine.shutter.glass", {Value::of(view.hash), Value::of(s3.hash), Value::u32(step), Value::u32(steps / 2)}, {surfaces, {}, {}, {}, std::move(front[0]), std::move(front[1]), std::move(front[2]), {at}})));
+      }
     comp = b.add("engine.shutter.lookup", {Value::f32s(view.background), Value::f32s(view.frame_size), look, Value::of(view.hash), Value::of(s3.hash), Value::u32(steps)},
                  {surfaces, {motion}, {light, later, below}, {Input::of(under)}, ov.size() > 1 ? overlay_in : std::vector<Input>{overlay_in[0]}, std::move(glass)});
   } else if (pair) {

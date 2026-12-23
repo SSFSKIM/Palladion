@@ -74,9 +74,8 @@ struct ShutterData {
 ///   then for the lookup alone: the second view's `near`, each view's motions, and the lists and kinds of the tiles
 ///
 /// With transparent surfaces or cards there is an engine.shutter.glass over each of the two lit views: their layer by itself,
-/// lit as engine.lit3d lights what is transparent. Its ports and parameters are engine.lit3d.wide's, its list of surfaces
-/// empty as long as nothing says how much light arrives at a pane, and one port more, that view. Its product, in form
-/// kGlassForm, of the views' size:
+/// lit as engine.lit3d lights what is transparent. Its ports are engine.lit3d's, of which it reads the formulas and the last
+/// three, and one more, the lit view; its parameters engine.lit3d.wide's. Its product, in form kGlassForm, of the views' size:
 ///   light, display  the layer's radiance with the coverage of what has it, and its display-linear light with all that it
 ///                   takes of the light behind it (`display` holds nothing where all of the layer is lit)
 ///   near            the nearest surface's depth, as draw_code.slang keeps it, and its draw's code; 0 where there is none;
@@ -86,7 +85,8 @@ struct ShutterData {
 ///
 /// engine.shutter.lookup: engine.shutter's parameters. Inputs: the formulas; engine.shutter.motion's product; the two views'
 /// light and then, or not at all, the light of the layer under the first; that layer's surfaces; the overlays, as
-/// engine.shutter has them; and the two views' engine.shutter.glass, or none. What stands still is the mean of the two views, which differ there only by a shadow that moves.
+/// engine.shutter has them; and the two views' engine.shutter.glass, or none. What stands still is the mean of the two views,
+/// which differ there only by a shadow that moves.
 inline constexpr const char *kShutterMotion = "engine.shutter.motion", *kShutterLookup = "engine.shutter.lookup", *kShutterGlass = "engine.shutter.glass";
 inline constexpr char kGlassForm[] = "shutter_glass.v1";
 enum ShutterGlassComponent : std::uint32_t { GlassLight, GlassDisplay, GlassNear, GlassTiles, GlassOw, GlassS, GlassEdge, GlassStore };

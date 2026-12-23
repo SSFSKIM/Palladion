@@ -1,11 +1,14 @@
 // pld-sky-times: what a package's frames cost on the GPU, pass by pass, one frame at a time and nothing read back.
 //
 //   pld-sky-times PACKAGE FRAMES [WIDTH HEIGHT [STEPS [GROUP]]]
-//       FRAMES: first-last. GROUP: one of sky.h's qualities. A line of JSON on standard output: of the frames in which
+//       FRAMES: first-last. STEPS: past 1, blurred as a film's
+//       frames are. GROUP: one of sky.h's qualities. A line of JSON on standard output: of the frames in which
 //       no key view was lit, each node's milliseconds, the middle of theirs, and each pass's of this module's nodes; and
-//       the middle of what the key views cost, where one was.
+//       the middle of what the key views cost, where one was; the mean of all frames; and how many of each kind of
+//       structure and of key views were built in one.
 #include <iostream>
 #include <map>
+#include <numeric>
 
 #include "palladion/ir/container.h"
 #include "palladion/render/source/package.h"
@@ -34,20 +37,22 @@ TEST(Package, Times) {
   const auto number = [&](std::size_t k, U otherwise) { return k < args.size() ? U(std::stoul(args[k])) : otherwise; };
   const std::string group = args.size() > 5 ? args[5] : group_of(kQualities[0]);
   source::Parts parts;
-  parts.lit = true;
+  const U steps = number(4, 1);
+  parts.lit = true, parts.two_views = steps > 1;
   loop::EngineJob job = source::make_job(*dev, ir::Hash{}, "preview", [&](schema::PresetT& preset) {
     auto& s = *preset.settings;
-    s.output_width = number(2, 1920), s.output_height = number(3, 1080), s.shutter_steps = number(4, 1);
+    s.output_width = number(2, 1920), s.output_height = number(3, 1080), s.shutter_steps = steps, s.shutter_angle = steps > 1 ? 180 : s.shutter_angle;
     for (auto& line : preset.class_preferences)
       if (line->node == kSkyLight || line->node == kKeyLight) line->implementations = {group};
   }, parts);
   const auto store = std::make_shared<view3d::TestStore>(*dev);
   source::PackageSource source(std::make_shared<source::SceneWorkers>(scene), frames, job.registry, job.preset, store,
-                               graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false}, source::ViewBounds::Whole, source::Positions::Frames);
+                               graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false, steps > 1}, source::ViewBounds::Whole, source::Positions::Frames);
   LocalResolver resolver(*dev, dev->derivedBudget());
   LocalCapacityTable capacities;
   std::map<std::string, std::vector<double>> nodes, passes, keys;  // by frame
-  std::vector<double> all;
+  std::vector<double> all, every;
+  std::map<std::string, U> built;  // what is kept from frame to frame, made in all of them
   for (U k = 0; k < frames.size(); ++k) {
     const auto f = source.describe(0, k);
     ASSERT_TRUE(f->refusal.empty()) << f->refusal;
@@ -68,6 +73,10 @@ TEST(Package, Times) {
       std::vector<std::uint8_t> bytes;
       std::vector<std::pair<std::string, A>> times;
       bool again = false;
+      for (const Unit& u : made.instance->units)
+        for (const U w : u.works)
+          if (const auto& of = made.instance->works[w].nodes; k && !of.empty())
+            if (const std::string& kind = of[0]->kind->id; kind == rays::kMeshRays || kind == rays::kSurfaceRays || kind == rays::kSceneRays || kind == kKeyLight) ++built[kind];
       ASSERT_NO_FATAL_FAILURE(run(*dev, *made.instance, ctx, capacities, bytes, again, &times));
       if (again) continue;
       if (!k) break;  // the first builds what the others find
@@ -80,6 +89,7 @@ TEST(Package, Times) {
       }
       const bool lit = std::ranges::any_of(times, [](const auto& t) { return t.first.starts_with(kKeyLight); });
       for (const auto& [name, ms] : of) (lit ? keys : nodes)[name].push_back(ms);
+      every.push_back(sum);
       if (!lit) all.push_back(sum);
       for (const auto& [name, ms] : one)
         if (!lit || name.starts_with(kKeyLight)) passes[name].push_back(ms);
@@ -92,7 +102,9 @@ TEST(Package, Times) {
     for (const auto& [name, ms] : of) std::printf("%s\"%s\":[%.3f,%zu]", std::exchange(first, false) ? "" : ",", name.c_str(), middle(ms), ms.size());
     std::printf("}");
   };
-  std::printf("{\"frames\":%zu,\"without_a_key_view\":%zu,\"ms\":%.3f", frames.size() - 1, all.size(), middle(all));
+  std::printf("{\"frames\":%zu,\"without_a_key_view\":%zu,\"ms\":%.3f,\"mean_of_all\":%.3f", frames.size() - 1, all.size(), middle(all),
+              std::accumulate(every.begin(), every.end(), 0.0) / double(every.size()));
+  for (const auto& [kind, n] : built) std::printf(",\"%s a frame\":%.3f", kind.c_str(), double(n) / double(frames.size() - 1));
   say("nodes", nodes), say("with_a_key_view", keys), say("passes", passes);
   std::printf("}\n");
 }

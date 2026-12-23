@@ -59,8 +59,8 @@ std::shared_ptr<const scene::FrameDescription> thinned(const scene::FrameDescrip
   auto out = std::make_shared<scene::FrameDescription>(d);
   auto v = std::make_shared<scene::View>(*d.view);
   auto s = std::make_shared<scene::Scene3>(*d.scene3);
-  pick(v->steps), pick(s->sky.values), pick(s->fill.values);
-  for (auto& l : s->lamps) pick(l.value.values);
+  pick(v->steps), pick(s->sky.steps), pick(s->fill.steps);
+  for (auto& l : s->lamps) pick(l.value.steps);
   for (auto& w : s->draws) {
     pick(w.model);
     if (w.kernel.leaf_count) pick(w.kernel.params, w.kernel.leaf_count);

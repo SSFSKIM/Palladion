@@ -71,11 +71,12 @@ TEST(SkyFrames, TheSameBytesWhoeverDraws) {
   auto workers = std::make_shared<source::SceneWorkers>(scene);
   const auto all = run_of(0, 60);
   std::vector<ir::Hash> want;
+  bool film = false;
   const auto draw = [&](gpu::DeviceOptions options, const std::vector<std::int64_t>& frames, std::uint32_t threads, std::uint32_t window, FramesMade& out) {
     options.rays = true;
     PLD_GPU_OPEN(dev, options);
     if (!dev->facts().rays.enabled) GTEST_SKIP() << gpu::rayRefusal(dev->facts());
-    out = make_frames(*dev, workers, frames, {640, 360, 1, group_of(kQualities[0]), threads, window, {}});
+    out = make_frames(*dev, workers, frames, {640, 360, film ? 8u : 1u, group_of(kQualities[0]), threads, window, film, {}});
     ASSERT_EQ(out.failure, "");
     EXPECT_TRUE(tk::noErrors(*dev));
   };
@@ -126,6 +127,17 @@ TEST(SkyFrames, TheSameBytesWhoeverDraws) {
   poisoned.poison = true, poisoned.poisonPattern = 0x7f7fffffu;
   ASSERT_NO_FATAL_FAILURE(draw(poisoned, all, 0, 0, made));
   same("poisoned", all, made);
+  // And blurred, where a frame that moves is two views of its own, over the same key views.
+  film = true;
+  const std::vector<ir::Hash> sharp = want;
+  ASSERT_NO_FATAL_FAILURE(draw(plain, all, 0, 0, made));
+  want = made.bytes;
+  EXPECT_NE(want[25], sharp[25]) << "nothing is blurred";
+  EXPECT_EQ(want[55], sharp[55]) << "a rest is another picture";
+  ASSERT_NO_FATAL_FAILURE(draw(plain, back, 1, 1, made));
+  same("blurred, backwards, one thread", back, made);
+  ASSERT_NO_FATAL_FAILURE(draw(poisoned, run_of(17, 43), 0, 0, made));
+  same("blurred, a shard, poisoned", run_of(17, 43), made);
 }
 
 }  // namespace
