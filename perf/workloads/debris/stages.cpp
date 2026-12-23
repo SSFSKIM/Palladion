@@ -102,7 +102,7 @@ loop::EngineJob job_of(gpu::Device& device, const Given& g, const source::SceneW
   const auto build = ir::blake3(ir::read_file("/proc/self/exe", why).value_or(std::vector<std::uint8_t>{1}));
   const auto base = source::make_registry(device.deviceClass(), parts);
   loop::EngineJob job;
-  job.registry = source::add_kernels(*base, workers.formulas);
+  job.registry = source::add_kernels(*base, workers.brought.formulas);
   job.preset = source::make_preset("master-1080p", *job.registry, device, [&](schema::PresetT& preset) {
     preset.settings->output_width = g.width, preset.settings->output_height = g.height;
     preset.settings->shutter_steps = g.steps, preset.settings->shutter_angle = g.steps > 1 ? 180 : 360;
@@ -434,7 +434,7 @@ void drawn(const Given& g, const std::shared_ptr<const scene::OpenedScene>& scen
   loop::Engine engine(*device, options);
   threads.engine_made(engine.poolThreads());
   const media::VideoFormat format{g.width, g.height, {30, 1}};
-  const bool stays = device->facts().backend != gpu::Backend::Metal;  // DeviceSink's surfaces are Vulkan's: elsewhere the host reads them
+  const bool stays = device->facts().backend != gpu::Backend::Metal && g.mode != "dump";  // DeviceSink's surfaces are Vulkan's: elsewhere the host reads them
   const U window = g.window ? g.window : loop::defaultWindow(engine.poolThreads(), 1);
   source::rate::Used used;
   const auto run = [&](U id, U n, bool measured) {
@@ -455,7 +455,13 @@ void drawn(const Given& g, const std::shared_ptr<const scene::OpenedScene>& scen
       job.sinks.push_back(std::make_shared<Stays>(*device, format, window + 4, delivered));
     } else {
       media::LoopRawSinkOptions raw;
-      raw.format = format, raw.deliver = [&](U, std::span<const std::uint8_t>) { return delivered.tick(), true; };
+      raw.format = format, raw.deliver = [&](U, std::span<const std::uint8_t> bytes) {
+        delivered.tick();
+        // Trial (scratch/old-bytes): the pictures themselves, one after another, RGBA, into PLD_DUMP.
+        if (measured && g.mode == "dump")
+          if (static FILE* f = std::fopen(std::getenv("PLD_DUMP"), "wb")) std::fwrite(bytes.data(), 1, bytes.size(), f), std::fflush(f);
+        return true;
+      };
       job.sinks.push_back(media::createLoopRawSink(raw, &why));
       require(job.sinks.back() != nullptr, why);
     }
@@ -558,7 +564,7 @@ int main(int argc, char** argv) try {
   const std::string steps = argv[7];
   Given g{argv[1], argv[2], number(argv[3]), number(argv[4]), number(argv[5]), number(argv[6]), number(argv[7]), steps.ends_with('v')};
   if (argc == 10) g.pool = number(argv[8]), g.window = number(argv[9]);
-  require(g.mode == "cpu" || g.mode == "rate" || g.mode == "held" || g.mode == "passes" || g.mode == "cards" || g.mode == "plan", "no mode " + g.mode);
+  require(g.mode == "cpu" || g.mode == "rate" || g.mode == "held" || g.mode == "passes" || g.mode == "cards" || g.mode == "plan" || g.mode == "dump", "no mode " + g.mode);
   Row row;
   row.add("mode", g.mode), row.add("steps", steps), row.add("width", g.width);
   ir::Diagnostics diagnostics;
