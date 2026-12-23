@@ -28,7 +28,8 @@ class Loose:
     `weight`: how far it hangs by its own weight, whatever way its root is turned: 0 not at all, 1 altogether. `air`: how
     much it streams behind when carried along, 1 as a spring in still air; `inertia` how much a jolt throws it. `limit`: how far
     (radians) either may turn a bone from where it would lie. `bend`: how far from the bone before it a bone turns freely; it
-    never turns twice as far, so a chain that is thrown about does not roll itself up. `flutter`: how far it waves (radians) when carried fast, `beat` times a second.
+    never turns twice as far, so a chain that is thrown about does not roll itself up. `flutter`: how far it waves (radians) when
+    carried fast, `beat` times a second.
 
     Fast is said against the bones' own size and spring, so a chain does the same on a figure twice as large."""
 
@@ -43,6 +44,11 @@ class Loose:
     flutter: float = 0.0
     beat: float = 3.0
 
+    def __post_init__(self):
+        for n in ("frequency", "slower", "limit", "bend"):
+            if not getattr(self, n) > 0:
+                raise ValueError(f"{n}: what hangs loose has one above 0, not {getattr(self, n)!r}" + ("; a stiff piece has a high frequency" if n != "slower" else ""))
+
 
 def hanging(bones: Sequence, root: Sequence, turn, how: Loose = Loose(), *, during, dt: float, keep: Callable[[Tracker], object],
             key: str = "loose") -> tuple[list[tuple], list]:
@@ -50,6 +56,8 @@ def hanging(bones: Sequence, root: Sequence, turn, how: Loose = Loose(), *, duri
     has turned by `turn`. Gives the joints, the root first, and each bone's turn. Its trackers are handed to `keep`, which
     puts them into the scene; `dt` is the scene's frame in seconds."""
     bones = [(float(x), float(y)) for x, y in (tuple(b)[:2] for b in bones)]
+    if (0, 0) in bones:
+        raise ValueError(f"bone {bones.index((0, 0))} of what hangs loose has no length")
     base, carrier = tuple(X.lift(c) for c in root), X.lift(turn)
     joints, turns = [base], []
     for i, (bx, by) in enumerate(bones):

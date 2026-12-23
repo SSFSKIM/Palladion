@@ -15,7 +15,7 @@ are a function of that frame's values."""
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable, Iterable, Mapping, NamedTuple, Sequence
 
 import numpy as np
@@ -38,9 +38,13 @@ class Reach:
     """The joint `end` goes to `to`, a point; `weight` 0 leaves the pose as it is and 1 is there. `bend` is the side the
     middle joint goes to, 1 left of the way from the first joint to the end and -1 right, or between them for a limb seen
     turned about that way, its bones foreshortened, so that the side can change without a jump; left out, the side it has at
-    rest. Within the share `soft` of its length before straight the limb falls behind the point, so that the middle joint
+    rest, and for a limb drawn straight outwards and down. Within the share `soft` of its length before straight the limb falls behind the point, so that the middle joint
     never snaps; of what it then misses, `stretch` is made up by longer bones (1: the end always arrives). `turn`: how far
-    what hangs from the end is turned from its rest, whatever the limb does: a foot flat on the ground."""
+    what hangs from the end is turned from its rest, whatever the limb does: a foot flat on the ground.
+
+    `cut` is the one direction the limb never passes through, since it goes round to it from both sides: a limb that went on
+    past it would have to turn about by a whole circle at once. It is an angle of the figure's from where the limb lay at rest,
+    and turns with what carries the limb; for an arm, unless given, behind the back and up."""
 
     end: str
     to: Sequence
@@ -49,6 +53,37 @@ class Reach:
     soft: float = .06
     stretch: float = 0.0
     turn: object = None
+    cut: float = -.75 * math.pi
+
+
+@dataclass(frozen=True)
+class Moves:
+    """All that `Skeleton.solve` is told of a pose. Two of them add up, a walk and a wave."""
+
+    turn: Mapping[str, object] = field(default_factory=dict)
+    swing: Mapping[str, object] = field(default_factory=dict)
+    stretch: Mapping[str, object] = field(default_factory=dict)
+    shift: Mapping[str, tuple] = field(default_factory=dict)
+    reaches: tuple[Reach, ...] = ()
+    at: tuple = (0.0, 0.0)
+
+    @staticmethod
+    def said(controls: Mapping[tuple, object]) -> "Moves":
+        """The joints' part of what a pose says, `{(joint, "turn" | "swing" | "stretch"): value}`."""
+        out = {"turn": {}, "swing": {}, "stretch": {}}
+        for (joint, what), v in controls.items():
+            if what in out:
+                out[what][joint] = v
+        return Moves(**out)
+
+    def __add__(self, other: "Moves") -> "Moves":
+        def both(a, b, how):
+            return {**a, **{j: how(a[j], v) if j in a else v for j, v in b.items()}}
+
+        plus = lambda a, b: a + b  # noqa: E731
+        return Moves(both(self.turn, other.turn, plus), both(self.swing, other.swing, plus), both(self.stretch, other.stretch, lambda a, b: a * b),
+                     both(self.shift, other.shift, lambda a, b: (a[0] + b[0], a[1] + b[1])), self.reaches + other.reaches,
+                     (self.at[0] + other.at[0], self.at[1] + other.at[1]))
 
 
 class Skeleton:
@@ -57,12 +92,15 @@ class Skeleton:
     side of positive x from the root is its left one; the other side is its mirror picture, and the names are "left arm" and
     "right arm", "left hand" and "right hand" from then on. A chain's first joint is what it hangs from and stays one.
 
-    `profile=True` is a figure seen from the side: its left and right joints lie one behind the other, and an angle turns both
-    the same way. In any view a joint of a side may be typed by its own name, "right hand" beside "hand", where the two sides are
+    `profile="right"` or `"left"` is a figure seen from the side, looking that way: its left and right joints lie one behind the
+    other, and an angle turns both the same way. In any view a joint of a side may be typed by its own name, "right hand" beside "hand", where the two sides are
     not one picture."""
 
     def __init__(self, joints: Mapping[str, Sequence[float]], chains: Mapping[str, str | Sequence[str]] | None = None,
-                 sides: Iterable[str] = (), *, profile: bool = False):
+                 sides: Iterable[str] = (), *, profile: str | None = None):
+        if profile not in (None, *SIDES):
+            raise ValueError(f'profile: a figure seen from the side looks to the "left" or to the "right", not {profile!r}')
+        self.profile = {None: 0, "right": 1, "left": -1}[profile]  # the sign of x where it looks
         rest = {n: (float(p[0]), float(p[1])) for n, p in joints.items()}
         along = {c: tuple(js.split() if isinstance(js, str) else js) for c, js in (chains or {}).items()}
         sides = (sides,) if isinstance(sides, str) else tuple(sides)
@@ -107,6 +145,8 @@ class Skeleton:
         self.parent, self.root = self._parents(self.rest, self.chains)
         #: Every joint after the one it hangs from.
         self.order = tuple(self._down(self.root))
+        if lost := [n for n in self.rest if n not in self.order]:
+            raise ValueError(f"the chains go round in a circle: {_list(lost)} hang from one another and not from {self.root!r}")
         #: The joints a chain moves: those no chain before it has.
         self.own: dict[str, tuple[str, ...]] = {}
         taken: set[str] = set()
@@ -141,6 +181,23 @@ class Skeleton:
         (x, y), (a, b) = self.rest[joint], self.rest[self.parent[joint]]
         return x - a, y - b
 
+    def limb(self, chain: str) -> tuple[str, str, str]:
+        """The three joints by which a chain bends: hip, knee and foot, or shoulder, elbow and hand. They are the first three
+        of its own, the last of what carries it where it has two; or those about the joint called knee or elbow. What comes
+        after them, toes or fingers, hangs from the third."""
+        js, own = self.chains[chain], [j for j in self.own[chain] if self.parent[j]]
+        middle = next((j for j in own if j.split()[-1] in ("knee", "elbow")), own[-2 if len(own) == 2 else 1] if len(own) > 1 else None)
+        k = js.index(middle) if middle else 0
+        if not 0 < k < len(js) - 1:
+            raise ValueError(f"the chain {chain!r} is no limb: it takes two bones to bend, and its own joints are {_list(own)}")
+        return js[k - 1], middle, js[k + 1]
+
+    def bends(self, end: str) -> int:
+        """The side the joint before `end` lies on at rest, 1 left of the way to `end`; 0 where the two bones are in a line."""
+        (ax, ay), (bx, by) = self.bone(self.parent[end]), self.bone(end)
+        turned = bx * ay - by * ax
+        return (turned > 0) - (turned < 0) if abs(turned) > 1e-6 * (ax * ax + ay * ay + bx * bx + by * by) else 0
+
     def find(self, name: str) -> tuple[str, ...]:
         """The joints a name stands for: a joint, or those a chain moves."""
         if name in self.rest:
@@ -172,6 +229,9 @@ class Skeleton:
                 raise ValueError(f"{r.end!r} can't reach: it takes two bones to bend, and it has fewer above it")
             if r.end in by_end:
                 raise ValueError(f"{r.end!r} reaches for two points at once")
+            for n in (self.parent[r.end], r.end):
+                if self.bone(n) == (0, 0):
+                    raise ValueError(f"{r.end!r} can't reach: {n!r} and {self.parent[n]!r} stand on one place, with no bone between them")
             by_end[r.end] = r
         first: dict[str, list[str]] = {}
         for e in by_end:
@@ -186,8 +246,8 @@ class Skeleton:
             v = given.get(j, 0.0)
             return v if self.side[j] > 0 else -v
 
-        def over(free, to, weight):
-            return free + weight * _wrap(to - free, m)  # by the shorter way
+        def over(free, to, weight):  # both are told from the same rest, so there is one way from the one to the other
+            return to if _plain(weight) and weight == 1 else free + weight * (to - free)
 
         for j in self.order:
             p = self.parent[j]
@@ -208,24 +268,27 @@ class Skeleton:
                 total = over(total, *aim)
             for e in first.get(j, ()):
                 r, q = by_end[e], self.parent[e]
-                (to_q, k_q), (to_e, k_e) = self._two(r, place, stretch, m)
+                (to_q, k_q), (to_e, k_e) = self._two(r, place, base, stretch, m)
                 if kids[j] == [q]:  # the limb is all that hangs from it, and turns with it
                     total = over(total, to_q - angle(q, swing), r.weight)
                 else:
                     aimed[q] = over(total + angle(q, swing), to_q, r.weight)
                 turned[q] = to_e - angle(e, swing), r.weight
                 for n, k in ((q, k_q), (e, k_e)):
-                    was = stretch.get(n, 1.0)
-                    length[n] = was + r.weight * (k - was)
+                    length[n] = over(stretch.get(n, 1.0), k, r.weight)
             if (r := by_end.get(j)) and r.turn is not None:
-                total = over(total, r.turn * self.side[j], r.weight)
+                total = total + r.weight * _wrap(r.turn * self.side[j] - total, m)  # no ankle turns by half a circle
             (total,) = keep("turn", j, (total,))
             out[j] = Placed(*place, total)
         return out
 
-    def _two(self, r: Reach, at, stretch, m) -> tuple[tuple, tuple]:
+    def placed(self, moves: Moves, m=X, **keep) -> dict[str, Placed]:
+        """Where every joint is, all that makes the pose in one value."""
+        return self.solve(moves.turn, swing=moves.swing, stretch=moves.stretch, shift=moves.shift, reaches=moves.reaches, at=moves.at, m=m, **keep)
+
+    def _two(self, r: Reach, at, base, stretch, m) -> tuple[tuple, tuple]:
         """The two bones that lead from `at` to the point: for each, how far it is turned from its rest and how long it is
-        against it."""
+        against it. `base`: how far what carries them has turned."""
         q = self.parent[r.end]
         (ax, ay), (bx, by) = self.bone(q), self.bone(r.end)
         l1, l2 = math.hypot(ax, ay) * stretch.get(q, 1.0), math.hypot(bx, by) * stretch.get(r.end, 1.0)
@@ -239,13 +302,21 @@ class Skeleton:
             k = 1 + r.stretch * (m.maximum(d / near, 1.0) - 1)
             l1, l2, near = l1 * k, l2 * k, near * k
         along = (l1 * l1 - l2 * l2 + near * near) / (2 * near)
+        first, second, whole = math.atan2(ay, ax), math.atan2(by, bx), math.atan2(ay + by, ax + bx)
+        out = self.profile or self.side[r.end]
         bend = r.bend
         if bend is None:
-            bend = 1.0 if (ax + bx) * ay - (ay + by) * ax >= 0 else -1.0
+            bend = float(self.bends(r.end) or (1 if -out * math.sin(whole) - 1.3 * math.cos(whole) >= 0 else -1))
         across = bend * m.sqrt(m.maximum(l1 * l1 - along * along, 0.0))
-        way, rest = m.arctan2(vy, vx), near - along
-        return ((way + m.arctan2(across, along) - math.atan2(ay, ax), m.sqrt(along * along + across * across) / math.hypot(ax, ay)),
-                (way - m.arctan2(across, rest) - math.atan2(by, bx), m.sqrt(rest * rest + across * across) / math.hypot(bx, by)))
+        rest = near - along
+        # The direction, counted from across from the cut: the limb's turn then goes on evenly wherever the point goes.
+        middle = first + math.remainder(whole - first, 2 * math.pi) + base + out * (r.cut + math.pi)
+        c, s = _cos(middle, m), _sin(middle, m)
+        way = middle + m.arctan2(c * vy - s * vx, c * vx + s * vy)
+        a, b = m.arctan2(across, along), m.arctan2(across, rest)
+        turned = way + a - first
+        return ((turned, m.sqrt(along * along + across * across) / math.hypot(ax, ay)),
+                (turned - a - b - math.remainder(second - first, 2 * math.pi), m.sqrt(rest * rest + across * across) / math.hypot(bx, by)))
 
 
 def _list(names) -> str:

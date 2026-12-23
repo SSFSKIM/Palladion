@@ -14,6 +14,8 @@ import numpy as np
 
 from palladion import expr as X
 
+from .bend import Marks
+
 
 class OnJoint:
     """The frame of a joint that stands at `rest`. Its pose is a `skeleton.Placed`: a place and a turn."""
@@ -79,8 +81,12 @@ class Between:
 
 
 def _moves(way, pose, m):
+    if isinstance(way, Marks):  # their pose is how far each has moved
+        return list(pose)
     return way.moves(*pose, m=m) if isinstance(way, Between) else way.moves(pose, m=m)
 
 
 def _moved(way, pose):
+    if isinstance(way, Marks):
+        return np.asarray(pose, dtype=float)
     return way.moved(*pose) if isinstance(way, Between) else way.moved(pose)

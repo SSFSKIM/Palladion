@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 
 import numpy as np
+import pytest
 
 from palladion.core import Scene, Tracker
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
@@ -44,3 +45,13 @@ def test_it_hangs_by_its_weight_from_what_turns(pld_ir, tmp_path) -> None:  # no
     _, turns = hanging(BONES[:2], (0, 0), 1.0, Loose(weight=.75), during=s.timeline, dt=1 / 24, keep=s.add, key="tail")
     f = evaluated(s, tmp_path, pld_ir, "0:23")
     assert math.isclose(number(f[0]["tail 0"], "value"), .25) and math.isclose(number(f[-1]["tail 1"], "value"), .0625)
+
+
+def test_what_hangs_from_nothing_is_named() -> None:
+    for given in ({"limit": 0}, {"bend": 0}, {"frequency": 0}):
+        with pytest.raises(ValueError, match=next(iter(given))):
+            Loose(**given)
+    s = Scene(fps=24)
+    s.timeline = s.seq(s.beat(1.0))
+    with pytest.raises(ValueError, match="bone 1 .* no length"):
+        hanging([(0, 1), (0, 0)], (0, 0), 0.0, during=s.timeline, dt=1 / 24, keep=s.add)

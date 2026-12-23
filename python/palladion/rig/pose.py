@@ -44,7 +44,7 @@ class Controls:
                 out.update({(name, k): _number(name, x) for k, x in v.items()})
                 continue
             self._known(name)
-            bones = self.skeleton.chains[name][1:]
+            bones = [j for j in self.skeleton.own[name] if self.skeleton.parent[j]]
             if "turn" in v:
                 out.update({(j, "swing"): _number(name, v["turn"]) / len(bones) for j in bones})
             if "stretch" in v:
@@ -61,7 +61,9 @@ class Controls:
 
     def _drawing(self, part: str, v) -> dict:
         names = self.drawings[part]
-        given = {v: 1.0} if isinstance(v, str) else {k: _number(part, x) for k, x in dict(v).items()}
+        if not isinstance(v, (str, _Mapping)):
+            raise TypeError(f"{part!r} is made of drawings, and a pose names one of {_list(names)}, or some with how much of each, not {v!r}")
+        given = {v: 1.0} if isinstance(v, str) else {k: _number(part, x) for k, x in v.items()}
         if odd := [d for d in given if d not in names]:
             raise KeyError(f"{part!r} has no drawing {odd[0]!r}; there are {_list(names)}")
         weights = dict.fromkeys(names, 0.0) | given
@@ -123,7 +125,8 @@ class Pose(_Mapping):
         return Pose({c: v for c, v in self._says.items() if c[0] in keep}, self.of)
 
     def mirrored(self) -> "Pose":
-        """Left for right: the same gesture on the other side, and what is in the middle turned the other way."""
+        """Left for right: the same gesture on the other side, and what is in the middle turned the other way. A figure seen from
+        the side goes on looking to that side, so its back stays and only its limbs are changed."""
         def swapped(name: str) -> str:
             for a, b in (SIDES, SIDES[::-1]):
                 if name.startswith(a + " "):
@@ -135,7 +138,7 @@ class Pose(_Mapping):
         out = {}
         for (name, what), v in self._says.items():
             to = swapped(name)
-            out[to, what] = -v if to == name and what in ("turn", "swing") else v
+            out[to, what] = -v if to == name and what in ("turn", "swing") and not self.of.skeleton.profile else v
         return Pose(out, self.of)
 
     def __repr__(self) -> str:
@@ -198,7 +201,7 @@ class Way:
 def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str, float] = 0.06) -> dict:
     """Each control's `Way` through the poses at their seconds, from `start`, which says at 0 all that the keys speak of. A
     control goes through the poses that name it. What stands further out on a limb comes later, by `overlap` seconds a joint:
-    a wave runs through the arm, and the act ends when its last joint has come."""
+    a wave runs through the arm, and the act ends when its last joint has come. A pose at 0 is how the act begins, whole."""
     if not keys:
         raise ValueError("an act has at least one pose at a moment")
     moments = sorted(keys)
@@ -218,7 +221,7 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
             behind = k * by
         for t in moments:
             if c in keys[t]:
-                if t + behind == 0:
+                if t == 0:
                     y[0] = keys[t][c]
                 else:
                     x.append(t + behind), y.append(keys[t][c])
@@ -228,8 +231,8 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
 
 
 def depth(skeleton: Skeleton) -> dict[str, tuple[str, int]]:
-    """How far out on its chain each joint stands, 0 for the first that the chain moves; the root moves with nothing."""
-    return {j: (c, k) for c, js in skeleton.own.items() for k, j in enumerate(js)}
+    """How far out on its chain each joint stands, 0 for the first that the chain moves."""
+    return {j: (c, k) for c, js in skeleton.own.items() for k, j in enumerate(j for j in js if skeleton.parent[j])}
 
 
 def _slopes(x: np.ndarray, y: np.ndarray) -> np.ndarray:

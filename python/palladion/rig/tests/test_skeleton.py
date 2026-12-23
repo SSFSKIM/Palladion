@@ -103,12 +103,35 @@ def test_a_foot_stays_flat_and_a_bend_changes_sides_without_a_jump() -> None:
     assert np.allclose(at(p["left foot"]), (.5, .3)) and np.allclose(at(p["right foot"]), (-.3, .3))
 
 
+def test_a_reach_goes_past_half_a_turn_without_a_jump() -> None:
+    s = girl()
+    top, long = np.array(s.rest["left shoulder"]), .9 * sum(math.hypot(*s.bone(j)) for j in ("left elbow", "left hand"))
+    for w in (.5, 1.0):
+        for chest in (0.0, 7.0):  # up past the head and to the other side; and on a figure that has turned over
+            held = s.solve({"chest": chest}, m=np)["left shoulder"]
+            at_ = [s.solve({"chest": chest}, reaches=[Reach("left hand", (held.x + long * math.cos(a + chest), held.y + long * math.sin(a + chest)), weight=w)], m=np)
+                   for a in np.linspace(-math.pi / 2, .7 * math.pi, 300)]
+            for j in ("left shoulder", "left elbow"):
+                assert np.abs(np.diff([p[j].turn for p in at_])).max() < .05, (w, chest, j)
+    assert np.allclose(top, s.rest["left shoulder"])
+
+
+def test_arms_drawn_straight_bend_alike_on_both_sides() -> None:
+    s = Skeleton({"hips": (0, 0), "chest": (0, 1), "shoulder": (.2, 1), "elbow": (.6, 1), "hand": (1, 1), "knee": (.1, -.5), "foot": (.1, -1)},
+                 {"back": "hips chest", "arm": "chest shoulder elbow hand", "leg": "hips knee foot"}, sides=("arm", "leg"))
+    p = s.solve(reaches=[Reach("left hand", (.7, .95)), Reach("right hand", (-.7, .95)), Reach("left foot", (.1, -.8)), Reach("right foot", (-.1, -.8))], m=np)
+    for j in ("elbow", "knee"):
+        assert np.allclose(at(p[f"left {j}"]) * (-1, 1), at(p[f"right {j}"]))
+    assert p["left elbow"].y < .9 and p["left knee"].x > .2
+
+
 def test_what_a_skeleton_refuses() -> None:
     for joints, chains, sides, words in (
             ({"a": (0, 0), "b": (0, 1)}, {"x": "a c"}, (), "names a joint 'c', which has no place"),
             ({"a": (0, 0), "b": (0, 1), "c": (1, 1)}, {"x": "a b"}, (), "the joint 'c' is in no chain"),
             ({"a": (0, 0), "b": (0, 1), "c": (1, 1)}, {"x": "a b", "y": "c b"}, (), "'b' hangs from 'a' and, in the chain 'y', from 'c'"),
             ({"a": (0, 0), "b": (0, 1)}, {"b": "a b"}, (), "'b' is a joint and a chain"),
+            ({"a": (0, 0), "b": (0, 1), "c": (1, 1), "d": (2, 1)}, {"x": "a b", "y": "c d", "z": "d c"}, (), "round in a circle: 'c', 'd'"),
             ({"a": (0, 0), "b": (0, 1)}, {"x": "a b"}, ("y",), "there is no chain 'y'"),
             ({"a": (0, 0), "b": (0, 1), "c": (1, 1)}, {"x": "a b", "y": "b c"}, ("x",), "holds 'b', which there are two of")):
         with pytest.raises(ValueError, match=words):
@@ -118,6 +141,8 @@ def test_what_a_skeleton_refuses() -> None:
         s.solve({"elbow": 1}, m=np)
     with pytest.raises(ValueError, match="it takes two bones to bend"):
         s.solve(reaches=[Reach("chest", (0, 0))], m=np)
+    with pytest.raises(ValueError, match="'c' and 'b' stand on one place"):
+        Skeleton({"a": (0, 0), "b": (0, 1), "c": (0, 1)}, {"x": "a b c"}).solve(reaches=[Reach("c", (0, 0))], m=np)
 
 
 def test_poses_are_values() -> None:
@@ -135,7 +160,8 @@ def test_poses_are_values() -> None:
     assert of.pose({"body": {"stretch": .7}})["neck", "stretch"] == .7 and of.rest["left knee", "stretch"] == 1
     assert "right elbow 50 deg" in repr(up)
     for says, error, words in (({"right elbo": 1}, KeyError, "did you mean 'right elbow'"), ({"right hand drawing": "thumb"}, KeyError, "no drawing 'thumb'"),
-                               ({"neck": {"length": 2}}, ValueError, "its turn"), ({"neck": "left"}, TypeError, "plain numbers")):
+                               ({"neck": {"length": 2}}, ValueError, "its turn"), ({"neck": "left"}, TypeError, "plain numbers"),
+                               ({"right hand drawing": .5}, TypeError, "made of drawings")):
         with pytest.raises(error, match=words):
             of.pose(says)
     with pytest.raises(ValueError, match="two rigs"):
@@ -159,6 +185,8 @@ def test_an_act_goes_through_its_poses_and_a_wave_runs_out_along_the_arm() -> No
             got = np.where(t >= a, value + (to - value) * (((r * u + q) * u + p) * u), got)
             value = to
         assert np.allclose(got, way(t), atol=1e-12)
+    # What stands at 0 is how it begins, out to the last joint.
+    assert act({0: up, 1: of.rest.only("right arm")}, of.rest, overlap=.2)["right hand", "turn"](0) == .2
     with pytest.raises(ValueError, match="before it begins"):
         act({-1: up}, of.rest)
 
@@ -191,10 +219,12 @@ def test_the_engine_places_the_joints_as_python_does(pld_ir, tmp_path) -> None: 
 
 
 def test_a_figure_from_the_side_and_one_drawn_in_three_quarters() -> None:
-    s = Skeleton(JOINTS, CHAINS, sides=("arm", "leg"), profile=True)
+    s = Skeleton(JOINTS, CHAINS, sides=("arm", "leg"), profile="right")
     assert s.rest["left hand"] == s.rest["right hand"] == JOINTS["hand"]
     p = s.solve({"left shoulder": .4, "right shoulder": .4}, m=np)
     assert np.allclose(at(p["left hand"]), at(p["right hand"]))
+    bow = Controls(s).pose({"body": .3, "left elbow": .5}).mirrored()  # its back goes on bowing the way it looks
+    assert bow["chest", "swing"] == pytest.approx(.1) and bow["right elbow", "turn"] == .5
     s = Skeleton({**JOINTS, "right shoulder": (.7, 2.9), "right hand": (.6, 1.7)}, CHAINS, sides=("arm", "leg"))
     assert s.rest["right shoulder"] == (.7, 2.9) and s.rest["left shoulder"] == (1.4, 3.0) and s.rest["right elbow"] == (2 - 1.8, 2.4)
     with pytest.raises(ValueError, match="right head"):

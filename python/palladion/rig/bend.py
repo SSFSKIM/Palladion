@@ -210,7 +210,11 @@ def bendable(verbs, points, marks: Marks, *, reach: float | None = None, moves: 
     """The outline ready to bend by `marks`: no curve of it misses the true bent one by more than `tolerance` while no mark
     has moved farther than `reach` (a quarter of the marks' spread unless given: about as far as a drawing bends well, and a
     longer reach costs little, the pieces growing with its fourth root); or, where it is known how the marks move, under
-    each of `moves` (marks x 2), which takes fewer pieces."""
+    each of `moves` (marks x 2), which takes fewer pieces. A chain, and what goes from one way of bending to another, have
+    no such distance and need `moves`."""
+    if reach is None and moves is None and not hasattr(marks, "spread"):
+        raise ValueError(f"bendable: a {type(marks).__name__} is cut for the poses it will take: give some of them as `moves`, "
+                         f"each from its `moved(...)`" + (", or `chain.poses()`" if hasattr(marks, "poses") else ""))
     if reach is None:
         reach = marks.spread / 4 if moves is None else 0.0
     out_verbs, out_points, pieces, weights = [], [], [], []

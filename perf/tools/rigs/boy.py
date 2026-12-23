@@ -75,7 +75,7 @@ SASH2 = [TAIL2(*p) for p in ((53, 16), (48, 90), (40, 160), (35, 228))]
 
 
 def figure() -> Skeleton:
-    return Skeleton(JOINTS, {"body": "hips chest neck head", "arm": "chest shoulder elbow hand", "leg": "hips hip knee foot"}, sides=("arm", "leg"), profile=True)
+    return Skeleton(JOINTS, {"body": "hips chest neck head", "arm": "chest shoulder elbow hand", "leg": "hips hip knee foot"}, sides=("arm", "leg"), profile="right")
 
 
 class Boy:
