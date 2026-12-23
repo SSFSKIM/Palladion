@@ -12957,7 +12957,93 @@ TEST(Device, RangesWhoseBytesComeToTheLimitAreAllServed) {
     frame->release();
 }
 
-// The size a resident byte range takes: aligned, at most an eighth more than asked, few sizes a doubling.
+// A product let go with a frame in flight gives its byte components' memory to the next product of their size classes,
+// with no allocation and no free: each component its own, two of one size too, for a resize as well. It is charged what
+// it asked for. A texture component's memory goes back to the device, and a product with one is made whole.
+TEST(Device, ADroppedProductsMemoryServesTheNextOfItsSizes) {
+    Fixture f(DeviceClass::VulkanCore);
+    Budget& b = f.d().derivedBudget();
+    const auto bytes = [](uint64_t n) { return ComponentDesc{SlotKind::Bytes, n, {}, "bytes"}; };
+    const auto made = [] { return detail::instruments().backendAllocs[size_t(detail::MemKind::Product)]; };
+    const auto freed = [] { return detail::instruments().backendFrees[size_t(detail::MemKind::Product)]; };
+    auto frame = f.admit(256);
+    detail::resetInstruments();
+    auto p = f.d().product(b, {bytes(100'000), bytes(100'000), bytes(40'000)}, "first");
+    ASSERT_EQ(p->state(), ProductState::Empty) << p->refusal();
+    const std::set<uint64_t> first{p->location(0).buffer, p->location(1).buffer, p->location(2).buffer};
+    ASSERT_EQ(first.size(), 3u);
+    p.reset();
+    EXPECT_EQ(b.used(), 0u);
+    EXPECT_EQ(f.d().outstanding().spareRanges, 3u);
+    // Two of the three in a larger product: not enough of the one size, so it is made whole and the three stay.
+    p = f.d().product(b, {bytes(100'000), bytes(99'000), bytes(98'500)}, "three of one size");
+    EXPECT_EQ(made(), 6u);
+    EXPECT_EQ(f.d().outstanding().spareRanges, 3u);
+    auto q = f.d().product(b, {bytes(39'000), bytes(98'500), bytes(99'999)}, "second");
+    ASSERT_EQ(q->state(), ProductState::Empty) << q->refusal();
+    EXPECT_EQ(made(), 6u);
+    EXPECT_EQ((std::set<uint64_t>{q->location(0).buffer, q->location(1).buffer, q->location(2).buffer}), first);
+    p.reset();
+    EXPECT_EQ(b.used(), detail::alignUp(39'000) + detail::alignUp(98'500) + detail::alignUp(99'999));
+    // Its smallest component grown to the others' size: from what is kept, and its old memory is kept in turn.
+    const uint64_t small = q->location(0).buffer;
+    ASSERT_FALSE(q->resize(0, 100'000));
+    EXPECT_NE(q->location(0).buffer, small);
+    EXPECT_EQ(q->component(0).bytes, 100'000u);
+    EXPECT_EQ(b.used(), detail::alignUp(100'000) + detail::alignUp(98'500) + detail::alignUp(99'999));
+    ASSERT_FALSE(q->resize(0, 40'000));
+    EXPECT_EQ(q->location(0).buffer, small);
+    EXPECT_EQ(made(), 6u);
+    EXPECT_EQ(freed(), 0u);
+    q.reset();
+    // Beside a texture nothing is reused, and only the bytes are kept.
+    const uint64_t kept = f.d().outstanding().spareRanges;
+    TextureDesc t;
+    t.format = Format::RGBA8Unorm, t.width = t.height = 64;
+    auto mixed = f.d().product(b, {bytes(100'000), ComponentDesc{SlotKind::Texture, 0, t, "picture"}}, "mixed");
+    ASSERT_EQ(mixed->state(), ProductState::Empty) << mixed->refusal();
+    EXPECT_EQ(made(), 8u);
+    mixed.reset();
+    EXPECT_EQ(f.d().outstanding().spareRanges, kept + 1);
+    EXPECT_EQ(b.used(), 0u);
+    ASSERT_TRUE(f.d().reclaim());
+    EXPECT_EQ(freed(), 1u);
+    frame->release();
+}
+
+// A full budget from which products are dropped by their bytes has room for a new one of as many: at the limit exactly,
+// whatever the sizes, and the device never holds more than the size classes' eighth beyond the limit after a step.
+TEST(Device, ProductsDroppedByTheirBytesLeaveRoomForAsMany) {
+    DeviceOptions o;
+    o.budgets.derived = 16 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget& b = f.d().derivedBudget();
+    auto frame = f.admit(256);
+    const uint64_t before = f.t->liveBytes();
+    std::deque<std::shared_ptr<Product>> live;
+    uint32_t x = 7;
+    uint64_t least = ~0ull;
+    for (int i = 0; i < 600; ++i) {
+        x = x * 1664525u + 1013904223u;
+        uint64_t bytes = 256 * KiB + (x >> 8) % (2 * MiB);
+        while (b.used() + detail::alignUp(bytes) > b.limit()) {  // the oldest go, by what was asked for
+            const uint64_t gap = b.limit() - b.used();
+            if (gap >= 256 * KiB) bytes = gap;  // which is filled to the byte
+            else live.pop_front();
+        }
+        auto p = f.d().product(b, {{SlotKind::Bytes, bytes, {}, "page"}}, "page");
+        ASSERT_EQ(p->state(), ProductState::Empty) << "product " << i << ": " << p->refusal();
+        live.push_back(std::move(p));
+        if (i > 50) least = std::min(least, b.used());
+        ASSERT_TRUE(f.d().reclaim());
+        ASSERT_LE(f.t->liveBytes() - before, b.limit() / 8 * 9) << "product " << i;
+    }
+    EXPECT_GT(least, 12 * MiB) << "the budget was never full: the case says nothing";
+    frame->release();
+}
+
+// The size a resident byte range or a product's component takes: aligned, at most an eighth more than asked, few sizes
+// a doubling.
 TEST(Device, AResidentRangesSizeClassIsAtMostAnEighthMore) {
     std::set<uint64_t> classes;
     for (uint64_t n = 1; n < 64 * MiB; n += 1 + n / 97) {
@@ -14196,10 +14282,12 @@ TEST(Frame, PoisonFillsWhatIsNeitherCarriedNorStream) {
 }
 
 // A producer that leaves part of a product unwritten leaves the pattern there, not what the memory held before: here
-// the bytes an earlier product, made whole, left in the same memory.
+// the bytes an earlier product, made whole, left in the same memory, whether the device made that again or the layer
+// kept it.
 TEST(Frame, PoisonFillsAProductAsItsFirstProducerBindsIt) {
-    for (bool poison : {true, false}) {
-        SCOPED_TRACE(poison ? "poison" : "no poison");
+    for (int c = 0; c < 4; ++c) {
+        const bool poison = c & 1, kept = c & 2;
+        SCOPED_TRACE(std::string(poison ? "poison" : "no poison") + (kept ? ", kept memory" : ""));
         DeviceOptions o;
         o.poison = poison, o.poisonPattern = 0xA5A5A5A5u;
         Fixture f(DeviceClass::VulkanCore, o);
@@ -14217,9 +14305,12 @@ TEST(Frame, PoisonFillsAProductAsItsFirstProducerBindsIt) {
         };
         auto whole = make(256, 0x11);
         const uint64_t was = whole->location(0).buffer;
+        auto open = kept ? f.admit(1 * KiB) : std::shared_ptr<Frame>();
         whole.reset();
         EXPECT_TRUE(f.d().reclaim());
+        EXPECT_EQ(f.d().outstanding().spareRanges, kept ? 1u : 0u);
         auto half = make(128, 0x22);
+        open.reset();
         ASSERT_EQ(half->location(0).buffer, was) << "the case is not over the first product's memory";
         for (int reader = 0; reader < 2; ++reader) {
             Builder b;

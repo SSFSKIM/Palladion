@@ -587,8 +587,8 @@ private:
 // divided into child budgets, which is how N4 gives a job or a priority class its share (NX7). Staging memory counts
 // against the resident budget until its copy has completed.
 // A budget counts the bytes its owners asked for, 256-byte aligned, so what an owner adds up is what used() says and
-// what the limit is compared with. The device can hold more: byte ranges take size classes (Device::allocate), so what
-// they and their kept memory (Release) hold is at most an eighth over the limit.
+// what the limit is compared with. The device can hold more: byte ranges and products' byte components take size
+// classes (Device::allocate), so what they and their kept memory (Release) hold is at most an eighth over the limit.
 class Budget {
 public:
     virtual ~Budget() = default;
@@ -828,18 +828,20 @@ struct SurfaceAnswer {
 // A steady frame frees nothing and creates nothing: no thread that records, commits, submits or delivers frees device
 // memory or destroys a driver object, and a frame of a shape and sizes the device has served makes none. Nor does a
 // thread that lets go of what it owns (a range, a texture, a product, a surface, a frame), whether a frame is in flight
-// or not: everything let go goes to a retire list, and the letting-go thread pays for no driver call. A plain resident
-// range is the exception to the list, not to the rule, unless a wait on the device stands or an owner's thread lets it
-// go at an idle point (a thread that is not admitting, recording, committing, submitting or delivering, with no frame
-// in flight): then it is retired like the rest and its memory returns to the device. Otherwise, let go with a frame in
-// flight, or on one of those threads whether a frame is in flight or not (a completion callback's drop, say), it is
-// kept for the next allocation of its size class and kind (Device::allocate; reused, never freed on the thread either),
-// and counts among the kept ranges the reasons below reach; a device's refusal gives them all up at the next step
-// (Room: a kept range is memory that can come back). Only the reclaim step frees, and what it frees depends on what
-// it is. What is retired is asked of the backend at the reclaim thread's next step, with frames in flight or not
-// (nothing reuses it, so waiting gains nothing). The backend frees it then unless a submission still uses it; then
-// it answers with that submission's serial, the entry is asked again once that serial is delivered, and the backend
-// may answer with a later serial still: a delivery makes an entry due to be asked, it does not promise the release.
+// or not: everything let go goes to a retire list, and the letting-go thread pays for no driver call. The memory of a
+// plain resident range, or of a product's byte component, is the exception to the list, not to the rule, unless a wait
+// on the device stands or an owner's thread lets it go at an idle point (a thread that is not admitting, recording,
+// committing, submitting or delivering, with no frame in flight): then it is retired like the rest and its memory
+// returns to the device. Otherwise, let go with a frame in flight, or on one of those threads whether a frame is in
+// flight or not (a completion callback's drop, say), it is kept for the next allocation of its size class and kind
+// (Device::allocate, Device::product, Product::resize; reused, never freed on the thread either), a range's for a range
+// and a component's for a component, and counts among the kept ranges the reasons below reach; a device's refusal gives
+// them all up at the next step (Room: a kept range is memory that can come back). Only the reclaim step frees, and what
+// it frees depends on what it is. A texture component's memory is retired, not kept: its image is made with it. What is
+// retired is asked of the backend at the reclaim thread's next step, with frames in flight or not (nothing reuses it,
+// so waiting gains nothing). The backend frees it then unless a submission still uses it; then it answers with that
+// submission's serial, the entry is asked again once that serial is delivered, and the backend may answer with a later
+// serial still: a delivery makes an entry due to be asked, it does not promise the release.
 // Idle memory (every pool's idle chunks, the idle staging and the kept ranges) is another matter: work that pauses
 // and resumes finds it again, so a step frees it for these reasons only, whether the reclaim thread runs the step or
 // an owner's Device::reclaim does:
@@ -1817,7 +1819,7 @@ struct Reclaimed {
     uint64_t frameChunks = 0;                  // how many (speculative ones among them)
     uint64_t deferredBytes[kFrameKinds] = {};  // frame-pool chunks whose release waits for a serial, by FrameKind
     uint64_t stagingBytes = 0;              // idle staging memory released
-    uint64_t keptBytes = 0;     // resident ranges kept for reuse, released (a kept image owns no memory: it counts none)
+    uint64_t keptBytes = 0;     // ranges' and products' memory kept for reuse, released (a kept image owns none)
     uint64_t retiredBytes = 0;  // memory on the retire list (let go on a frame's path or held by the backend) released
     uint64_t speculativeBytes = 0;  // released: memory a refused or undone call made and never published
     // `freed()`: the non-speculative bytes of device memory whose release this reclaim step completed on the calling
@@ -1852,7 +1854,7 @@ struct Outstanding {
     uint64_t makersInFlight = 0;  // fresh-making calls between their reservation and their exit
     uint64_t idleBytes = 0;       // every root's frame-pool chunks held by no frame
     uint64_t stagingBytes = 0;    // staging memory held, by copies in flight and idle
-    uint64_t spareRanges = 0;     // kept resident ranges and idle staging buffers, which a pressure step frees
+    uint64_t spareRanges = 0;     // memories kept for the next range or product, idle staging: a pressure step frees them
     uint64_t spareBytes = 0;      // their bytes
 };
 
@@ -1997,7 +1999,10 @@ public:
     // with no frame to ride, and a close, call it.
     virtual Serial flushUploads() = 0;
 
-    // A product of these components under `budget` (normally the derived budget or a child of it).
+    // A product of these components under `budget` (normally the derived budget or a child of it). Its byte components
+    // take their size classes and are charged their aligned bytes, as a byte range is (allocate). A new product's
+    // memory holds what was there before, an earlier product's bytes among them: a producer writes all that a reader
+    // reads, and the poison mode shows one that does not (DeviceOptions::poison).
     virtual std::shared_ptr<Product> product(Budget&, std::vector<ComponentDesc>, std::string label,
                                              Lineage retryOf = {}) = 0;
     // Encoder surfaces are made by the encoder's session (Metal: imported from its pool; Vulkan: an exportable
