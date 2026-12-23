@@ -94,13 +94,13 @@ class _File:
         version = str(asset.get("version"))
         if version.split(".")[0] != "2" or str(asset.get("minVersion", "2.0")) not in ("2.0", "2"):
             raise GltfError(f"asset.version is {asset.get('version')!r}: glTF 2.0 is read")
-        required = self._list(self.doc, "extensionsRequired")
-        if unknown := [str(x) for x in required if x not in _READ]:
+        required, used = ([str(x)[:80] for x in self._list(self.doc, k)] for k in ("extensionsRequired", "extensionsUsed"))
+        if unknown := [x for x in required if x not in _READ]:
             raise GltfError(f"the file cannot be read without {', '.join(unknown)}: write it again without "
                             "compression or that extension")
-        for x in self._list(self.doc, "extensionsUsed"):
+        for x in used:
             if x not in _READ:
-                self._note(self.left, str(x), None)
+                self._note(self.left, x, None)
 
     # -- the file and its tables ------------------------------------------------------------------------------------
     def _document(self, data: bytes) -> dict:
@@ -260,7 +260,8 @@ class _File:
                                        f"{at}.sparse.values")
         if whole:
             return rows.astype(np.int64)
-        out = rows.astype(np.float64)
+        with np.errstate(invalid="ignore"):  # a NaN that signals: refused below
+            out = rows.astype(np.float64)
         if a.get("normalized") and kind is not np.float32:
             out = np.maximum(out / np.iinfo(kind).max, -1.0)
         if not np.isfinite(out).all():

@@ -307,6 +307,7 @@ def test_a_mutated_file_is_read_or_refused_in_words():
     m.add("skins", joints=[0, 2], inverseBindMatrices=m.rows(np.tile(np.identity(4), (2, 1, 1)).reshape(2, 16)))
     m.add("scenes", nodes=[0])
     m.add("animations", name="go", channels=[], samplers=[])
+    m.doc |= {"extensionsUsed": ["EXT_mesh_gpu_instancing", "OTHER"], "extensionsRequired": ["EXT_mesh_gpu_instancing"]}
     read(m)
     rng, whole = np.random.default_rng(20261223), m.glb()
     good, start = 0, time.perf_counter()
