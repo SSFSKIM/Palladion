@@ -189,16 +189,26 @@ Drawing::Pipelines pipelines_for(LoopGpu& g, Drawing& by, const std::shared_ptr<
   if (const auto it = by.pipelines.find(groups);
       it != by.pipelines.end() && (it->second.wait_for(0s) != std::future_status::ready || made_by(it->second)))
     return it->second;
-  std::shared_ptr<const graph::Pipelines> base;  // another preset's, for what both use
-  for (const auto& [_, other] : by.pipelines)
+  // Another preset's, for what both use. One that is under way is waited for: most of a preset's pipelines are the others' too.
+  std::shared_ptr<const graph::Pipelines> base;
+  Drawing::Pipelines under_way;
+  for (const auto& [_, other] : by.pipelines) {
     if (!base) base = made_by(other);
-  return by.pipelines[groups] = std::async(std::launch::async, [&g, plain = by.plain, preset, base] {
+    if (other.wait_for(0s) != std::future_status::ready) under_way = other;
+  }
+  if (base) under_way = {};
+  return by.pipelines[groups] = std::async(std::launch::async, [&g, plain = by.plain, preset, base, under_way]() mutable {
+    if (under_way.valid()) try {
+        base = under_way.get();
+      } catch (const std::exception&) {  // which is its own request's to meet
+      }
     const auto start = std::chrono::steady_clock::now();
     const std::uint64_t before = g.device->errorCount();
     try {
       auto made = source::warm_pipelines(*plain, *preset, *g.device, base.get());
-      std::fprintf(stderr, "palladiond: the frame loop's %zu pipelines were ready in %.2f s, %zu of them made\n", made->size(),
-                   seconds_since(start), made->created());
+      std::fprintf(stderr, "palladiond: the frame loop's %zu pipelines were ready in %.2f s, %zu of them made: %s, formulas by %s\n",
+                   made->size(), seconds_since(start), made->created(), std::string(preset->group("engine.overlay2d")).c_str(),
+                   schema::EnumNameExprEvaluator(preset->table.settings->expr_evaluator));
       tell_errors(*g.device, before);
       if (!g.kept_in.empty() && !g.device->savePipelines())
         std::fprintf(stderr, "palladiond: the pipelines could not be kept in %s\n", g.kept_in.c_str());
