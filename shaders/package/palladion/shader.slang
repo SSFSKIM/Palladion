@@ -114,11 +114,16 @@ public interface IFrameFilter {
 public struct PaintPoint {
     public float2 position, positionX, positionY;  // in the shape's own coordinates, y up
     public float2 box, boxX, boxY;                 // (0, 0) to (1, 1) is its box, from its lowest x and y
-    // kReadsStroke: on a stroke, how far along the path the point lies, the path's length, and how far from the stroke's
-    // middle, as a share of its width: -0.5 to 0.5, to the left of the path positive. The steps are per pixel to the
-    // right and below. All 0 on a fill.
-    public float along, length, across;
+    // kReadsStroke: on a stroke, how far along the path the point lies, the path's length and the stroke's width there, in
+    // the shape's units, and how far from the stroke's middle: -1 at its right edge, 1 at its left. The steps are per
+    // pixel to the right and below. All 0 on a fill.
+    public float along, length, width, across;
     public float2 alongStep, acrossStep;
+
+    // A picture that fills the box upright, filtered to what the pixel covers.
+    public float4 sample(Tex2D texture, Sampler sampler) {
+        return texture.SampleGrad(sampler, float2(box.x, 1.0 - box.y), float2(boxX.x, -boxX.y), float2(boxY.x, -boxY.y));
+    }
 }
 public static const uint kReadsStroke = 16u;
 

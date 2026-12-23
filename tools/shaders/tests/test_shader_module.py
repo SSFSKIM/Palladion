@@ -135,16 +135,17 @@ def test_a_material_compiles_for_both_targets(tmp_path, name, text):
 
 PAINT = """
 import palladion.shader;
-struct HatchParams { float4 ink; float period; };
+struct HatchParams { float4 ink; float period; Tex2D day, night; Sampler smp; };
 struct Hatch : IPaint {
     typealias Params = HatchParams;
     static const uint reads = kReadsStroke;
     static float4 eval(HatchParams p, PaintPoint at, uint seed) {
         const float wave = 0.5 + 0.5 * sin(6.2831853 * (at.position.x + at.along) / p.period);
-        return p.ink * lerp(0.5, wave, resolved(p.period, length(float2(at.positionX.x, at.positionY.x))));
+        const float4 room = lerp(at.sample(p.day, p.smp), at.sample(p.night, p.smp), saturate(length(at.position)));
+        return room * p.ink * lerp(0.5, wave, resolved(p.period, length(float2(at.positionX.x, at.positionY.x))));
     }
 }
-struct PaintPush { HatchParams params; float4 at; uint seed; DescriptorHandle<RWTexture2D<float4>> picture; };
+struct PaintPush { float4 ink; float4 at; float period; uint seed; Tex2D day, night; Sampler smp; DescriptorHandle<RWTexture2D<float4>> picture; };
 [[vk::push_constant]] ConstantBuffer<PaintPush> g;
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -154,7 +155,10 @@ void csPaint(uint3 t : SV_DispatchThreadID) {
     at.positionX = float2(g.at.z, 0.0);
     at.positionY = float2(0.0, -g.at.z);
     if (Hatch::reads == kReadsStroke) at.along = g.at.w;
-    g.picture[t.xy] = Hatch::eval(g.params, at, g.seed);
+    at.box = at.position;
+    at.boxX = at.positionX;
+    at.boxY = at.positionY;
+    g.picture[t.xy] = Hatch::eval({ g.ink, g.period, g.day, g.night, g.smp }, at, g.seed);
 }
 """
 
