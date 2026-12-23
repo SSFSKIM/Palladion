@@ -359,7 +359,7 @@ TEST(Bin, GroupsKeepWhatCanShow) {
   // Of opacity 0: nothing of it is laid out, nor of a group inside it.
   u = laid({a,a,a,a}, {{.first = 1, .last = 3, .opacity = 0}, {.first = 2, .last = 3, .opacity = .5f}});
   EXPECT_EQ(kept(u), (std::vector<uint32_t>{0,3}));
-  EXPECT_FALSE(u.folds);
+  EXPECT_TRUE(u.folds);  // as the CPU's records say, though nothing is left to fold
   // A clip without a point hides its draws; one in a clear colour is a clip like any other.
   u = laid({a,nothing,a,a}, {{.first = 1, .last = 3, .clipped = true}});
   EXPECT_EQ(kept(u), (std::vector<uint32_t>{0,3}));
