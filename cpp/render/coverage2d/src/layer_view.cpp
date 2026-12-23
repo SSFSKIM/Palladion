@@ -207,6 +207,76 @@ std::shared_ptr<const LayerView> StepLayers::of(const scene::Draw2& d) const {
   return nullptr;
 }
 
+std::shared_ptr<const LayerView> StepLayers::lay(const std::shared_ptr<const scene::PictureContent>& content, const scene::Affine2d& m, double rest,
+                                                 int width, int height, const CpuResources& resources, const std::shared_ptr<LayerCells>& cells) {
+  using namespace maps;
+  const auto box = cells->box(*content, resources);
+  if (!box) return std::make_shared<LayerView>(size_t(0));
+  const auto back = inverse(m);
+  const double scale = std::hypot(m[0], m[1]), other = std::hypot(m[2], m[3]);
+  constexpr double kEven = 1e-3;
+  if (!back || std::fabs(m[0] * m[2] + m[1] * m[3]) > kEven * scale * other) return nullptr;
+  const bool even = std::fabs(scale - other) <= kEven * scale;
+  const double both = std::sqrt(scale * other);
+  const std::array<double, 2> size{even ? both : scale, even ? both : other};
+  const std::array<float, 2> k{layer_cells(rest, size[0] / rest), layer_cells(rest, size[1] / rest)};
+  const Affine2d to_cells = after({k[0], 0, 0, -double(k[1]), 0, 0}, *back);  // a pixel's place in cells
+  // Turned: more than .003 of a cell at a pixel's corner.
+  const bool turned = std::min(std::fabs(m[0]), std::fabs(m[1])) > 1e-3 * scale;
+  if (turned && !even) return nullptr;
+  const Box seen = mapped(to_cells, {0, 0, double(width), double(height)});
+  constexpr double kPart = LAYER_TILE * LAYER_PART;
+  // The parts that a pixel's middle can lie in and that show anything.
+  PartRange range{INT64_MAX, INT64_MAX, INT64_MIN, INT64_MIN};
+  if (!std::ranges::all_of(seen, [](double v) { return std::fabs(v) < 0x1p40; })) return nullptr;
+  const PartRange in{int64_t(std::floor(seen[0] / kPart)), int64_t(std::floor(seen[1] / kPart)), int64_t(std::floor(seen[2] / kPart)), int64_t(std::floor(seen[3] / kPart))};
+  std::vector<std::array<int32_t, 2>> shown;
+  const Box at = widened(mapped(m, *box), 2, 2);
+  // Whole tiles of the frame, at whose edges nothing shows: so a tile that shows it is covered by it alone.
+  const auto whole = [](double v, bool up, int size) { return kTile * int(std::clamp(up ? std::ceil(v / kTile) : std::floor(v / kTile), 0., std::ceil(double(size) / kTile))); };
+  const std::array<int, 4> reach{whole(at[0], false, width), whole(at[1], false, height), whole(at[2], true, width), whole(at[3], true, height)};
+  try {
+    if (reach[0] < reach[2] && reach[1] < reach[3]) shown = layer_parts(*box, k, in);
+  } catch (const std::invalid_argument&) {
+    return nullptr;  // past its grid: only what the frame shows of it is drawn
+  }
+  for (const auto& p : shown)
+    range = {std::min<int64_t>(range[0], p[0]), std::min<int64_t>(range[1], p[1]), std::max<int64_t>(range[2], p[0]), std::max<int64_t>(range[3], p[1])};
+  const uint32_t across = shown.empty() ? 0 : uint32_t(range[2] - range[0] + 1), down = shown.empty() ? 0 : uint32_t(range[3] - range[1] + 1);
+  auto view = std::make_shared<LayerView>(size_t(across) * down);
+  view->cells = k;
+  if (!shown.empty()) {
+    view->first = {int32_t(range[0]), int32_t(range[1])};
+    for (const auto& [x, y] : shown) {
+      const LayerName name{content->hash, k, x, y};
+      const auto at = std::ranges::find(names, name);
+      LayerView::Part& part = view->parts[size_t(y - range[1]) * across + size_t(x - range[0])];
+      part.product = uint32_t(at - names.begin());
+      if (at == names.end()) names.push_back(name);
+      part.at = *layer_place(*box, k, x, y);
+      part.x = int32_t(part.at.x - range[0] * LAYER_PART), part.y = int32_t(part.at.y - range[1] * LAYER_PART);
+    }
+    auto& w = view->place;
+    const auto put = [&](size_t at, double v) { w[at] = std::bit_cast<uint32_t>(float(std::fabs(v) < 0x1p-60 ? 0 : v)); };
+    const Affine2d& t = to_cells;
+    const std::array<double, 2> r{std::max(2., double(k[0]) / size[0]), std::max(2., double(k[1]) / size[1])};
+    for (size_t i = 0; i < 2; ++i) {
+      put(LAYER_TURN + i, t[i]), put(LAYER_TURN + 2 + i, t[i + 2]);
+      put(LAYER_FROM + i, .5 * (t[i] + t[i + 2]) + t[i + 4] - double(range[i]) * kPart);
+    }
+    const double c = t[0] / r[0], n = t[1] / r[0], wide = (.5 * r[0] + 1.5) * (std::fabs(c) + std::fabs(n));
+    put(LAYER_WIDE, r[0]), put(LAYER_PER, 1 / r[0]), put(LAYER_AXES, c), put(LAYER_AXES + 1, n);
+    put(LAYER_REACH, turned ? wide : r[1]), put(LAYER_REACH + 1, turned ? wide : 1 / r[1]);
+    w[LAYER_ACROSS] = across, w[LAYER_ACROSS + 1] = down, w[LAYER_TURNED] = turned;
+    view->reach = reach;
+    view->words = [cells, content, k, resources, across, x0 = int32_t(range[0]), y0 = int32_t(range[1])](uint32_t part) {
+      return cells->words({content->hash, k, x0 + int32_t(part % across), y0 + int32_t(part / across)}, content, resources);
+    };
+    if (std::ranges::none_of(contents, [&](const auto& have) { return have->hash == content->hash; })) contents.push_back(content);
+  }
+  return view;
+}
+
 StepLayers step_layers(const scene::FrameDescription& frame, size_t step, int width, int height, const CpuResources& resources,
                        const std::shared_ptr<LayerCells>& cells) {
   using namespace maps;
@@ -218,70 +288,9 @@ StepLayers step_layers(const scene::FrameDescription& frame, size_t step, int wi
     if (!d->picture || !d->picture->soft || !(d->picture->kept > 0) || !(d->color[3] * d->opacity > 0) || !scene::composed_shows(*d, s.header)) continue;
     const scene::PictureUse& use = *d->picture;
     const auto& content = use.soft->content;
-    const auto box = cells->box(*content, resources);
-    if (!box) continue;
     const Affine2d m = after(to_pixels(*d, s.header, unit, width, height), use.place);  // the content's space, y up, to pixels
-    const auto back = inverse(m);
-    const double scale = std::hypot(m[0], m[1]), other = std::hypot(m[2], m[3]);
-    constexpr double kEven = 1e-3;
-    if (!back || std::fabs(m[0] * m[2] + m[1] * m[3]) > kEven * scale * other) continue;
-    const bool even = std::fabs(scale - other) <= kEven * scale;
-    const double rest = double(use.kept) * double(unit), both = std::sqrt(scale * other);
-    const std::array<double, 2> size{even ? both : scale, even ? both : other};
-    const std::array<float, 2> k{layer_cells(rest, size[0] / rest), layer_cells(rest, size[1] / rest)};
-    const Affine2d to_cells = after({k[0], 0, 0, -double(k[1]), 0, 0}, *back);  // a pixel's place in cells
-    // Turned: more than .003 of a cell at a pixel's corner.
-    const bool turned = std::min(std::fabs(m[0]), std::fabs(m[1])) > 1e-3 * scale;
-    if (turned && !even) continue;
-    const Box seen = mapped(to_cells, {0, 0, double(width), double(height)});
-    constexpr double kPart = LAYER_TILE * LAYER_PART;
-    // The parts that a pixel's middle can lie in and that show anything.
-    PartRange range{INT64_MAX, INT64_MAX, INT64_MIN, INT64_MIN};
-    if (!std::ranges::all_of(seen, [](double v) { return std::fabs(v) < 0x1p40; })) continue;
-    const PartRange in{int64_t(std::floor(seen[0] / kPart)), int64_t(std::floor(seen[1] / kPart)), int64_t(std::floor(seen[2] / kPart)), int64_t(std::floor(seen[3] / kPart))};
-    std::vector<std::array<int32_t, 2>> shown;
-    const Box at = widened(mapped(m, *box), 2, 2);
-    // Whole tiles of the frame, at whose edges nothing shows: so a tile that shows it is covered by it alone.
-    const auto whole = [](double v, bool up, int size) { return kTile * int(std::clamp(up ? std::ceil(v / kTile) : std::floor(v / kTile), 0., std::ceil(double(size) / kTile))); };
-    const std::array<int, 4> reach{whole(at[0], false, width), whole(at[1], false, height), whole(at[2], true, width), whole(at[3], true, height)};
-    try {
-      if (reach[0] < reach[2] && reach[1] < reach[3]) shown = layer_parts(*box, k, in);
-    } catch (const std::invalid_argument&) {
-      continue;  // past its grid: only what the frame shows of it is drawn
-    }
-    for (const auto& p : shown)
-      range = {std::min<int64_t>(range[0], p[0]), std::min<int64_t>(range[1], p[1]), std::max<int64_t>(range[2], p[0]), std::max<int64_t>(range[3], p[1])};
-    const uint32_t across = shown.empty() ? 0 : uint32_t(range[2] - range[0] + 1), down = shown.empty() ? 0 : uint32_t(range[3] - range[1] + 1);
-    auto view = std::make_shared<LayerView>(size_t(across) * down);
-    if (!shown.empty()) {
-      for (const auto& [x, y] : shown) {
-        const LayerName name{content->hash, k, x, y};
-        const auto at = std::ranges::find(out.names, name);
-        LayerView::Part& part = view->parts[size_t(y - range[1]) * across + size_t(x - range[0])];
-        part.product = uint32_t(at - out.names.begin());
-        if (at == out.names.end()) out.names.push_back(name);
-        part.at = *layer_place(*box, k, x, y);
-        part.x = int32_t(part.at.x - range[0] * LAYER_PART), part.y = int32_t(part.at.y - range[1] * LAYER_PART);
-      }
-      auto& w = view->place;
-      const auto put = [&](size_t at, double v) { w[at] = std::bit_cast<uint32_t>(float(std::fabs(v) < 0x1p-60 ? 0 : v)); };
-      const Affine2d& t = to_cells;
-      const std::array<double, 2> r{std::max(2., double(k[0]) / size[0]), std::max(2., double(k[1]) / size[1])};
-      for (size_t i = 0; i < 2; ++i) {
-        put(LAYER_TURN + i, t[i]), put(LAYER_TURN + 2 + i, t[i + 2]);
-        put(LAYER_FROM + i, .5 * (t[i] + t[i + 2]) + t[i + 4] - double(range[i]) * kPart);
-      }
-      const double c = t[0] / r[0], n = t[1] / r[0], wide = (.5 * r[0] + 1.5) * (std::fabs(c) + std::fabs(n));
-      put(LAYER_WIDE, r[0]), put(LAYER_PER, 1 / r[0]), put(LAYER_AXES, c), put(LAYER_AXES + 1, n);
-      put(LAYER_REACH, turned ? wide : r[1]), put(LAYER_REACH + 1, turned ? wide : 1 / r[1]);
-      w[LAYER_ACROSS] = across, w[LAYER_ACROSS + 1] = down, w[LAYER_TURNED] = turned;
-      view->reach = reach;
-      view->words = [cells, content, k, resources, across, x0 = int32_t(range[0]), y0 = int32_t(range[1])](uint32_t part) {
-        return cells->words({content->hash, k, x0 + int32_t(part % across), y0 + int32_t(part / across)}, content, resources);
-      };
-      if (std::ranges::none_of(out.contents, [&](const auto& have) { return have->hash == content->hash; })) out.contents.push_back(content);
-    }
-    out.views.push_back({d, std::move(view)});
+    auto view = out.lay(content, m, double(use.kept) * double(unit), width, height, resources, cells);
+    if (view && !(view->parts.empty() && !cells->box(*content, resources))) out.views.push_back({d, std::move(view)});
   }
   out.stack = layer_stack(frame.overlay[step], out);
   return out;

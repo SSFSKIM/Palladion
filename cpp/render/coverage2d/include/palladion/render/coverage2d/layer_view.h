@@ -87,6 +87,10 @@ struct StepLayers {
   std::vector<std::pair<const scene::Draw2*, std::shared_ptr<const LayerView>>> views;
   std::shared_ptr<const LayerStack> stack;  // null: the step has none that lie so
   std::shared_ptr<const LayerView> of(const scene::Draw2&) const;
+  // The view of a content that `m` takes to pixels, and its parts among the names; `rest`: layer_cells. Null: the map is
+  // none that a layer is read through.
+  std::shared_ptr<const LayerView> lay(const std::shared_ptr<const scene::PictureContent>& content, const std::array<double, 6>& m, double rest,
+                                       int width, int height, const CpuResources& resources, const std::shared_ptr<LayerCells>& cells);
 };
 // A function of the package, the frame and its size alone. `cells` and what `resources` captures must outlive the views.
 StepLayers step_layers(const scene::FrameDescription& frame, size_t step, int width, int height, const CpuResources& resources,

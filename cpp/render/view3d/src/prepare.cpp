@@ -230,7 +230,7 @@ SlugShape outline(const scene::GeometryRef& ref, const ResourceFn& resources) {
 
 // Append only nonempty quads but keep every entity and original ordinal: a fragment's key is
 // (draw, sub-element), not a pair of indices into the compacted card and glyph vectors.
-std::vector<uint32_t> pack_cards(PreparedView& p, const scene::Scene3& s, const ResourceFn& resources, SlugCache& shapes) {
+std::vector<uint32_t> pack_cards(PreparedView& p, const scene::Scene3& s, const ResourceFn& resources, SlugCache& shapes, const Pictured& pictured) {
   std::map<const SlugShape*, std::pair<uint32_t, uint32_t>> placed;
   std::vector<uint32_t> slots;
   for (uint32_t c = 0; c < s.cards.size(); ++c) {
@@ -238,6 +238,10 @@ std::vector<uint32_t> pack_cards(PreparedView& p, const scene::Scene3& s, const 
     const auto& draws = card.content->draws;
     if (draws.size() > 65535) throw std::invalid_argument("tier1.cards[" + std::to_string(c) + "]: more than 65535 draws");
     slots.push_back(uint32_t(p.entities.size()));
+    if (pictured && pictured(c)) {
+      p.entities.push_back(card.entity);
+      continue;
+    }
     PreparedView::Card pc{uint32_t(s.draws.size()) + c, uint32_t(p.glyphs.size()), 0};
     for (uint32_t j = 0; j < draws.size(); ++j) {
       const auto& d = draws[j];
@@ -431,7 +435,7 @@ void add_mean_light(PreparedView& p) {
 }
 
 PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSettingsT& settings,
-                     const ResourceFn& resources, SlugCache& shapes) {
+                     const ResourceFn& resources, SlugCache& shapes, const Pictured& pictured) {
   const auto& s = *desc.scene3;
   if (s.lamps.size() > kMaxLights) throw std::invalid_argument("tier1.lamps: more than 8 lamps");
   for (const auto& l : s.lamps)
@@ -473,7 +477,7 @@ PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSe
     ++p.surface_groups;
   }
   std::ranges::sort(p.surfaces, {}, &PreparedView::Surface::draw);
-  const auto slots = pack_cards(p, s, resources, shapes);
+  const auto slots = pack_cards(p, s, resources, shapes, pictured);
   write_records(p, s, *desc.view, slots, width, height);
   if (p.steps3d > 1 && scene::moving_steps(desc) == 1 && scene::only_dims(s)) add_mean_light(p);
   return p;
@@ -521,6 +525,11 @@ M4 raster_of(uint32_t width, uint32_t height) {  // clip to pixels
   return m;
 }
 }  // namespace
+
+std::array<double, 16> card_clip(const scene::FrameDescription& d, size_t card, uint32_t width, uint32_t height) {
+  const auto& cam = d.view->steps.front();
+  return mul(mul(projection(cam, double(width) / height), of(cam.view_from_world)), of(d.scene3->cards.at(card).plane.front())).m;
+}
 
 std::vector<DrawEnds> prepare_ends(const scene::FrameDescription& d, uint32_t width, uint32_t height, std::span<const uint32_t> draws,
                                    uint32_t from, uint32_t to) {
@@ -590,18 +599,19 @@ struct ShapeCache::Impl {
 ShapeCache::ShapeCache(std::uint64_t keep_frames) : impl_(std::make_unique<Impl>(keep_frames)) {}
 ShapeCache::~ShapeCache() = default;
 
-PreparedView prepare_view(const scene::FrameDescription& desc, const schema::PresetSettingsT& settings, const ResourceFn& resources) {
+PreparedView prepare_view(const scene::FrameDescription& desc, const schema::PresetSettingsT& settings, const ResourceFn& resources,
+                          const Pictured& pictured) {
   SlugCache shapes(0);
-  return prepare(desc, settings, resources, shapes);
+  return prepare(desc, settings, resources, shapes, pictured);
 }
 
 PreparedView prepare_view(const scene::FrameDescription& desc, const schema::PresetSettingsT& settings,
-                          const ResourceFn& resources, ShapeCache& cache) {
+                          const ResourceFn& resources, ShapeCache& cache, const Pictured& pictured) {
   auto& shapes = cache.impl_->shapes;
   // Retire the previous frame's cold entries here, even if that preparation threw.
   shapes.evict();
   shapes.next_frame();
-  return prepare(desc, settings, resources, shapes);
+  return prepare(desc, settings, resources, shapes, pictured);
 }
 
 // Depth is the camera's own: along its axis, of its units where the view scales.

@@ -67,7 +67,7 @@ void register_today_kinds(Registry& r) {
   view3d.id = "engine.view3d";
   view3d.stage = Stage::Scene;
   view3d.conversion = Conversion::View3d;
-  view3d.inputs = {port_of("surfaces", table(), true, false)};
+  view3d.inputs = {port_of("surfaces", table(), true, false), port_of("pictures", table(), true, true)};
   view3d.params = {param("view", ParamType::Hash), param("scene3", ParamType::Hash), param("step", ParamType::U32)};
   view3d.output = fixed(triple());
   view3d.ids = true;
@@ -132,7 +132,7 @@ Params package_params(const scene::ShaderCall& c) {
 }
 
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots,
-                        std::span<const std::vector<Params>> layers) {
+                        std::span<const std::vector<Params>> layers, std::span<const Params> pictures, const Params* drawn) {
   GraphBuilder b(registry);
   const scene::View& view = *d.view;
   const scene::Scene3& s3 = *d.scene3;
@@ -149,11 +149,14 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   const std::size_t steps3 = lamps_alone ? 1 : all;
   std::vector<std::optional<NodeRef>> v3(steps3);
   const std::vector<Input> surfaces = formula_surfaces(b, s3);
+  std::vector<Input> cards;
+  for (const Params& p : pictures) cards.push_back(Input::of(b.add("engine.layer2d", p)));
+  if (drawn) cards.push_back(Input::of(b.add("engine.cards2d", *drawn)));
   const bool pair = roots.two_views && !roots.ids && steps3 >= 4 && steps3 % 4 == 0 && (one_overlay || (!still && d.overlay.size() == steps3 && steps3 <= 8));
   if (has3d && !pair)
     for (std::size_t k = 0; k < steps3; ++k) {
       const Params what{Value::of(view.hash), Value::of(s3.hash), Value::u32(std::uint32_t(lamps_alone ? light : steps3 == 1 ? 0 : k))};
-      if (!roots.lit) v3[k] = b.add("engine.view3d", what, {surfaces});
+      if (!roots.lit) v3[k] = b.add("engine.view3d", what, {surfaces, cards});
       else v3[k] = b.add("engine.lit3d", what, {surfaces, {Input::of(b.add("engine.surfaces", what, {surfaces}))}, {}});
     }
 

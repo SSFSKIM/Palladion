@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cstdlib>
 #include <iterator>
 #include <optional>
 #include <stdexcept>
@@ -220,7 +221,18 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   } catch (const std::exception& e) {
     return refuse(std::string("frame preparation failed: ") + e.what());
   }
-  auto built = graph::build_today(*description, *registry_, roots, read);
+  std::shared_ptr<const view3d::CardPictures> pictures;
+  std::vector<graph::Params> card_parts;
+  std::optional<graph::Params> drawn;
+  try {
+    if (roots.cards && layers_ && !roots.lit && !roots.ids)
+      pictures = view3d::card_pictures(*description, settings.output_width, settings.output_height, resources, layers_->cells(), paths_, soft_);
+    if (pictures) std::ranges::transform(pictures->layers.names, std::back_inserter(card_parts), coverage2d::layer_params);
+    if (pictures && pictures->drawn) drawn = pictures->drawn->params();
+  } catch (const std::exception& e) {
+    return refuse(std::string("frame preparation failed: ") + e.what());
+  }
+  auto built = graph::build_today(*description, *registry_, roots, read, card_parts, drawn ? &*drawn : nullptr);
   if (!built.graph) {
     std::string why = "graph construction failed";
     for (const auto& error : built.errors) why += "\n" + error.to_string();
@@ -253,11 +265,16 @@ std::shared_ptr<loop::Described> FrameMaker::make(
           data.overlay = overlay2d::FrameData::make(*description);
         }
       }
-      if (node.kind->id == coverage2d::kLayerKind && !data.layers) data.layers = coverage2d::LayerData::make(coverage2d::contents_of(*layers), layers_, paths_, soft_);
+      if (node.kind->id == coverage2d::kLayerKind && !data.layers) {
+        std::vector<coverage2d::StepLayers> all = layers ? *layers : std::vector<coverage2d::StepLayers>{};
+        if (pictures) all.push_back(pictures->layers);
+        data.layers = coverage2d::LayerData::make(coverage2d::contents_of(all), layers_, paths_, soft_);
+      }
+      if (node.kind->id == coverage2d::kCardsKind) data.drawn = pictures->drawn;
       if (node.kind->id == graph::kExprSurface && !data.expressions)
         data.expressions = exprnodes::FrameData::make(*description, brought.formulas);
       if (view3d::reads_view(node.kind->id) && !data.view)
-        data.view = std::make_shared<const view3d::FrameData>(description, settings, resources, *store_, also);
+        data.view = std::make_shared<const view3d::FrameData>(description, settings, resources, *store_, also, pictures);
       if (node.kind->id == view3d::kShutter) data.shutter = std::make_shared<const view3d::ShutterData>(data.view);
     }
     // The view and the shaders read one set, the overlay its own, and the loop the two as one.
