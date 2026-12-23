@@ -77,7 +77,7 @@ TEST(Package, LampShares) {
         std::printf("{\"frame\":%s,\"casts\":false}\n", f.c_str());
         continue;
       }
-      ASSERT_NO_FATAL_FAILURE(w.frame(d, o.resources, o.workers->formulas));
+      ASSERT_NO_FATAL_FAILURE(w.frame(d, o.resources, o.workers->brought.formulas));
       std::ofstream out(args.at(2) + "-" + f + ".f32", std::ios::binary);
       out.write(reinterpret_cast<const char*>(w.seen.data()), std::streamsize(w.seen.size() * sizeof(Seen)));
       double off = 0;
@@ -95,7 +95,7 @@ TEST(Package, LampShares) {
     for (U k = 0; k < frames + 2; ++k) {
       const auto d = o.describe(from + k);
       ASSERT_TRUE(d && casts(*d)) << from + k;
-      ASSERT_NO_FATAL_FAILURE(w.frame(d, o.resources, o.workers->formulas));
+      ASSERT_NO_FATAL_FAILURE(w.frame(d, o.resources, o.workers->brought.formulas));
       if (k < 2) continue;  // meshes and capacities
       std::map<std::string, double> of;
       double all = 0;

@@ -84,7 +84,7 @@ void check(World& w, const Opened& o) {
     Rays rays(U(frame) + 1);
     const auto first = rays.from_camera(*d->view, 1500);
     w.ask->rays = first;
-    ASSERT_NO_FATAL_FAILURE(w.frame(d, o.resources, o.workers->formulas, 0, true));
+    ASSERT_NO_FATAL_FAILURE(w.frame(d, o.resources, o.workers->brought.formulas, 0, true));
     const Oracle oracle(d, o.resources, w.ask->streams, asked.steps);
     const auto met = oracle.ask(first);
     const auto take = [&](const std::vector<Ray>& r, const std::vector<Answer3>& a) {
@@ -95,7 +95,7 @@ void check(World& w, const Opened& o) {
     take(first, met);
     w.ask->rays = rays.onward(first, met, light_of(*d->scene3));
     if (!w.ask->rays.empty()) {
-      ASSERT_NO_FATAL_FAILURE(w.frame(d, o.resources, o.workers->formulas, 1, true));
+      ASSERT_NO_FATAL_FAILURE(w.frame(d, o.resources, o.workers->brought.formulas, 1, true));
       take(w.ask->rays, oracle.ask(w.ask->rays));
     }
     triangles = std::max(triangles, oracle.triangles()), placed = std::max(placed, casters->placed.size());
@@ -143,7 +143,7 @@ void time(World& w, const Opened& o) {
         w.ask->light[i] = float(light[i] / n);
       }
     }
-    ASSERT_NO_FATAL_FAILURE(w.frame(d, o.resources, o.workers->formulas, k, false, asked.moments));
+    ASSERT_NO_FATAL_FAILURE(w.frame(d, o.resources, o.workers->brought.formulas, k, false, asked.moments));
     if (k < 2) continue;  // the first builds the meshes, the second meets memory still cold
     cast.push_back(ms(t1 - t0)), key.push_back(ms(t2 - t1)), prepared.push_back(w.prepared), recorded.push_back(w.recorded);
 std::map<std::string, double> frame;
