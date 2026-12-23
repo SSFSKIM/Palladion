@@ -23,6 +23,7 @@ The diagnostic names the row's form to write, at the author's line
 
 from __future__ import annotations
 
+import functools
 import importlib
 
 from palladion.expr import call_site
@@ -40,8 +41,13 @@ class IdiomError(DiagnosticError, AttributeError):
     probe of the name sees it absent."""
 
 
-def rows_at(receiver: str, check: str = "raise") -> dict[str, Row]:
+@functools.cache  # the table is a constant; every animation made asks it
+def _rows_at(receiver: str, check: str) -> dict[str, Row]:
     return {r.name: r for r in ROWS if r.receiver == receiver and r.check == check}
+
+
+def rows_at(receiver: str, check: str = "raise") -> dict[str, Row]:
+    return _rows_at(receiver, check).copy()
 
 
 def row(receiver: str, name: str) -> Row:
@@ -125,7 +131,7 @@ def hook_in_use(obj, receiver: str, *, unless=None) -> None:
     (an animation that writes its clips, a scene with a timeline)."""
     if unless is not None and unless(type(obj)):
         return
-    for name, r in rows_at(f"subclass:{receiver}", "hook").items():
+    for name, r in _rows_at(f"subclass:{receiver}", "hook").items():
         if hasattr(type(obj), name):
             raise_idiom(r)
 

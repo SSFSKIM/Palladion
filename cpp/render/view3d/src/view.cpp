@@ -535,6 +535,7 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, bool lit, TileResolve 
   const auto& f = *data;
   const auto& v = f.view3d;
   s.error = mismatch(c, f);
+  if (s.error.empty() && lit) s.error = lit_step::refusal(c, f);
   if (!s.error.empty()) return s;
   const Bytes pixels = Bytes(c.width) * c.height;
   const Bytes edges = edge_records(c, lists);

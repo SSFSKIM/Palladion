@@ -173,6 +173,7 @@ void print_fragment(std::string& o, const Fragment& f, const std::string& indent
       o += " cut " + p.cut->extent + "/" + std::to_string(p.cut->finest);
       if (p.cut->combine) o += " combine " + std::to_string(*p.cut->combine);
     }
+    if (p.table) o += " table own" + std::to_string(*p.table);
     o += "\n";
   }
   for (const JudgedPoint& j : f.judged) {
@@ -284,6 +285,40 @@ std::string undefined_read(const PassTemplate& pt, std::span<const NodeShape> sh
   return {};
 }
 
+/// What a fragment's tables break of their declaration (exec.h, PassTemplate::table), or "": each is an own Stream slot,
+/// read by the passes that name it, each with one use of it, and by no other pass.
+std::string check_tables(const Fragment& f) {
+  std::vector<std::uint8_t> table(f.slots.size());
+  for (std::size_t p = 0; p < f.passes.size(); ++p) {
+    const PassTemplate& pt = f.passes[p];
+    if (!pt.table) continue;
+    const std::string where = "pass " + std::to_string(p) + " '" + pt.name + "' names own slot " + std::to_string(*pt.table) +
+                              " as its table";
+    if (*pt.table >= f.slots.size()) return where + ", and the fragment has " + std::to_string(f.slots.size());
+    const SlotTemplate& s = f.slots[*pt.table];
+    if (s.kind != gpu::SlotKind::Bytes || s.memory != gpu::Memory::Stream) return where + ", which is no Stream slot";
+    if (pt.kind == gpu::PassKind::Copy || pt.kind == gpu::PassKind::Fill)
+      return where + ", and a " + pass_kind_name(pt.kind) + " pass has no kernel to read it";
+    if (pt.flags & gpu::kPassNoAddress) return where + ", and the pass is handed no address (kPassNoAddress)";
+    table[*pt.table] = 1;
+  }
+  for (std::size_t p = 0; p < f.passes.size(); ++p) {
+    const PassTemplate& pt = f.passes[p];
+    const std::string where = "pass " + std::to_string(p) + " '" + pt.name + "'";
+    std::size_t reads = 0;
+    for (const UseTemplate& u : pt.uses) {
+      if (u.slot.space != SlotRef::Space::Own || u.slot.index >= table.size() || !table[u.slot.index]) continue;
+      if (pt.table != u.slot.index)
+        return where + " uses own slot " + std::to_string(u.slot.index) + ", a table it does not name as its own";
+      if (u.access != gpu::Access::Read) return where + " writes its table, which only its record callback does";
+      ++reads;
+    }
+    if (pt.table && reads != 1)
+      return where + " has " + std::to_string(reads) + " uses of its table, own slot " + std::to_string(*pt.table) + ", not one Read";
+  }
+  return {};
+}
+
 /// What a fragment names that it has not, or, of a fused form's, a present input it does not read; or "".
 std::string check_fragment(const Fragment& f, std::span<const NodeShape> shapes, std::span<const NodeKind* const> kinds,
                            std::span<const PortForms* const> forms, const RegistrySnapshot& reg, const FusedForm* fusion) {
@@ -347,6 +382,7 @@ std::string check_fragment(const Fragment& f, std::span<const NodeShape> shapes,
     }
     if (std::string e = undefined_read(pt, shapes, kinds, reg); !e.empty()) return where + " " + e;
   }
+  if (std::string e = check_tables(f); !e.empty()) return e;
   for (const JudgedPoint& j : f.judged) {
     if (j.readbacks.empty()) return "judged point '" + j.name + "' reads no readback slot";
     if (j.readbacks.size() > kMaxReadbacksPerPoint)

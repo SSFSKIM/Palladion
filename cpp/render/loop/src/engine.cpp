@@ -395,7 +395,7 @@ struct Engine::UnitTrack {
   // the engine (kept_), or the commit or DiscardHold takes them.
   std::vector<OutputSlot> outputs;
   std::vector<Held> holds;
-  std::shared_ptr<const RowHashes> rows;  // of the surface it wrote, where its pass said them (outputs.h, kRowCellsPoint)
+  std::shared_ptr<const RowHashes> rows;  // of the surface it wrote, where its pass said them (outputs.h, RowCells)
   FrameId frame = 0;
   bool noLoan = false;               // its frame was admitted without a loan
   bool frameReleased = false;        // no hook takes a hold from then: nothing would account it
@@ -409,10 +409,11 @@ std::shared_ptr<const RowHashes> rowsOf(const graph::Instance& inst, std::uint32
                                         const gpu::Recording& rec) {
   for (const graph::JudgedSegment& j : inst.units[unit].judged) {
     const graph::Work& w = inst.works[j.work];
-    if (j.segment != segment || w.fragment->judged[j.point].name != kRowCellsPoint) continue;
+    const auto* of = std::ranges::find_if(kRowCells, [&](const RowCells& c) { return w.fragment->judged[j.point].name == c.point; });
+    if (j.segment != segment || of == std::end(kRowCells)) continue;
     const auto cells = rec.readback(j.readbacks.at(0));  // none where the layer has a reason; a hook may not throw
-    if (cells.size() < row_cells_bytes(w.width, w.height)) return nullptr;
-    return std::make_shared<const RowHashes>(fold_row_cells(cells, w.width, w.height));
+    if (cells.size() < row_cells_bytes(*of, w.width, w.height)) return nullptr;
+    return std::make_shared<const RowHashes>(fold_row_cells(*of, cells, w.width, w.height));
   }
   return nullptr;
 }
@@ -1068,10 +1069,10 @@ bool Engine::reclaimFreed(const gpu::Reclaimed& r) {
   return r.freed() > 0;
 }
 
-// The growth seam: what a continuing unit asks its frame to grow by, judged on the graph (graph::growth; N2's
-// Frame::shortfall when its row lands, with Frame::grow(graph)). The placement token's span opens here, at the dry run;
-// today the core's order alone keeps it (one unit per frame, a retry round's placement after the previous round's),
-// which the model checks ("placement"), so the engine counts a contention at the placement call rather than waiting.
+// The growth seam: what a continuing unit asks its frame to grow by, judged on the graph (graph::growth, which counts
+// the stream regions the frame lacks, too). The placement token's span opens here, at the dry run; today the core's
+// order alone keeps it (one unit per frame, a retry round's placement after the previous round's), which the model
+// checks ("placement"), so the engine counts a contention at the placement call rather than waiting.
 std::uint64_t Engine::growthFor(const graph::Unit& unit, gpu::Frame& frame) { return graph::growth(unit, frame); }
 
 void Engine::learnCapacity(const graph::CapacityId& id, std::uint64_t demand) { capacities_->learn(id, demand); }
@@ -1730,7 +1731,7 @@ bool Engine::keeps(const AttRt& a, Key key, const graph::ProductRequest& r, bool
     keep = false;
   } else if (pick != picks.keep.end()) {
     keep = pick->second;
-  } else if (j.job.spec.cls == Class::Master) {
+  } else if (j.job.spec.cls == Class::Master || j.job.spec.streams[a.stream - j.firstStream].positions > 1) {
     const auto [first, last] = wants_.equal_range(key);
     keep = !again && std::all_of(first, last, [&](const auto& w) { return w.second == at; });
   }
@@ -1911,11 +1912,13 @@ void Engine::reapDue() {
 
 void Engine::reapLoop() {
   for (;;) {
+    bool room = false;
     {
       std::unique_lock l(rM_);
-      rCv_.wait(l, [&] { return reapStop_ || reapDue_; });
+      rCv_.wait(l, [&] { return reapStop_ || reapDue_ || roomDue_; });
       if (reapStop_) return;
       reapDue_ = false;
+      room = std::exchange(roomDue_, false);
     }
     std::vector<JobId> ended;
     {
@@ -1924,6 +1927,7 @@ void Engine::reapLoop() {
         if (jobs_.at(id)->ended) ended.push_back(id);
     }
     for (JobId id : ended) reapJob(id);
+    if (room) makeRoomAhead();
   }
 }
 
@@ -1977,12 +1981,13 @@ void Engine::reapJob(JobId job) {
   std::erase(accepted_, job);
 }
 
-Engine::Room Engine::makeRoom(std::uint64_t bytes, const Where& at) {
+Engine::Room Engine::makeRoom(std::uint64_t bytes, const Where& at, bool ahead) {
   std::vector<std::tuple<bool, std::uint64_t, std::pair<Key, std::uint64_t>>> order;  // wanted, last used, which
   std::uint64_t now = 0, later = 0;
   for (const auto& [which, p] : products_) {
     const auto [first, last] = wants_.equal_range(which.first);
     if (std::any_of(first, last, [&](const auto& w) { return w.second == at; })) continue;  // its own
+    if (ahead && first != last) continue;
     later += p.charge;
     if (p.product.use_count() != 1) continue;
     now += p.charge;
@@ -1990,7 +1995,7 @@ Engine::Room Engine::makeRoom(std::uint64_t bytes, const Where& at) {
   }
   Room room;
   room.later = later >= bytes;
-  if (now < bytes) return room;
+  if (now < bytes && !ahead) return room;
   std::ranges::sort(order);
   for (const auto& [wanted, used, which] : order) {
     if (!bytes) break;
@@ -2003,7 +2008,34 @@ Engine::Room Engine::makeRoom(std::uint64_t bytes, const Where& at) {
   return room;
 }
 
-void Engine::requestEnded(bool keep) { capacities_->requestEnded(keep); }
+void Engine::makeRoomAhead() {
+  constexpr std::uint64_t kAtOnce = 64u << 20;  // an ask that finds no room waits for no more than this
+  for (;;) {
+    {
+      std::lock_guard l(rM_);
+      if (reapStop_) return;
+    }
+    Over over;
+    {
+      std::lock_guard coreLock(coreM_);
+      std::lock_guard storeLock(eM_);
+      const gpu::Budget& store = dev_.derivedBudget();
+      const std::uint64_t keep = store.limit() - store.limit() / 4, used = store.used();
+      if (used > keep) over = std::move(makeRoom(std::min(used - keep, kAtOnce), {}, true).out);
+    }
+    if (!over.size()) return;
+    destroy(std::move(over));
+  }
+}
+
+void Engine::requestEnded(bool keep) {
+  capacities_->requestEnded(keep);
+  {
+    std::lock_guard l(rM_);
+    roomDue_ = true;
+  }
+  rCv_.notify_one();
+}
 
 void Engine::letGoIdle() {
   letGoResidents();
@@ -2035,6 +2067,7 @@ void Engine::evictProducts() {
     }
   }
   if (over.size()) destroy(std::move(over));
+  settleOver();  // the reaper may have taken some out since (makeRoomAhead): the caller counts on all of it being back
 }
 
 // ---- Scheduler-lane effects -----------------------------------------------------------------------------------------

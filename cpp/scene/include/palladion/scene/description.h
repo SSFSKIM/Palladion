@@ -16,11 +16,14 @@
 // per shutter step. A boundary is semantic, never a grouping the engine chose.
 //
 // Ownership (the pin of the plan's D7): a description is immutable and holds shared ownership
-// of everything it references: its sections, the record blocks its overlay steps point into,
-// every generated Path32, and whatever its producer pins (`pins`: the opened scene, and the
-// resident records a worker's steps point into, held by the pin and not by each step). Holding
-// the description is the pin; a consumer holds it until its frame completes, and reads a section
-// only while it holds the description.
+// of everything it references: its sections, and whatever its producer pins (`pins`: the opened
+// scene, the resident records a worker's steps point into, and the frame's block, which holds the
+// records written for the frame with their generated paths and paints and the steps' orders:
+// frame_block.h). Holding the description is the pin; a consumer holds it until its frame
+// completes, and reads a section, a record or a path only while it holds the description. A
+// record's own pointers hold nothing where what they name lives in the frame's block, so a copy of
+// a record, or of its `geometry.path`, `gradient` or `picture`, keeps nothing alive either; a copy
+// of what they name (the Path32 owns its arrays) does.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -34,6 +37,7 @@
 #include "palladion/ir/hash.h"
 #include "palladion/ir/light.h"
 #include "palladion/ir/schema.h"
+#include "palladion/scene/frame_block.h"
 
 namespace palladion::scene {
 
@@ -49,15 +53,24 @@ using Affine2d = std::array<double, 6>;
 using Mat4 = std::array<float, 16>;
 
 /// Path data in local float32 coordinates: a generated output (a plot, a trimmed resource),
-/// named by `hash` (path32_hash of its verbs and points).
+/// named by `hash` (path32_hash of its verbs and points). Its arrays are vectors, on the heap or in
+/// the block of the frame it was made for.
 struct Path32 {
-  std::vector<std::uint8_t> verbs;  // schema::PathVerb
-  std::vector<Vec2> points;
+  PathArray<std::uint8_t> verbs;  // schema::PathVerb
+  PathArray<Vec2> points;
   Hash hash;
 };
 
 /// A Path32 with its hash.
-std::shared_ptr<const Path32> make_path32(std::vector<std::uint8_t> verbs, std::vector<Vec2> points);
+std::shared_ptr<const Path32> make_path32(const std::vector<std::uint8_t>& verbs, const std::vector<Vec2>& points);
+/// An inline path's in `block`, which holds all of it. Its hash is still to be made: the writer makes a step's together.
+Path32* place_path32(FrameBlock& block, const schema::InlinePathT& path);
+/// Whether `p` names something and holds nothing: what it names lives in a frame's block.
+template <class T>
+bool holds_nothing(const std::shared_ptr<T>& p) {
+  const std::shared_ptr<T> none;
+  return p && !p.owner_before(none) && !none.owner_before(p);
+}
 
 /// A 2D draw's geometry: a PathData resource of the package by its package hash, or a
 /// generated Path32 by its hash (`path` then holds it; a resource holds no path). Or the whole of the
@@ -321,9 +334,9 @@ struct PictureContent {
 /// One shutter step's overlay section: its header, present exactly when the composition has a
 /// view group and the step holds a draw in view (a step the camera cannot change keys without
 /// one), and its draws in resolved paint order. The draws, and the order that lists them,
-/// live in blocks the step holds (`blocks`), which may be shared with other steps and frames, or in
-/// what its description pins (a worker's resident records): steps that differ only by the camera
-/// share one order. `list` is the draws' list hash and `hash` the
+/// live in blocks the step holds (`blocks`: a worker's records kept from earlier frames, shared with
+/// them), or in what its description pins (a worker's resident records, and the frame's own block):
+/// steps that differ only by the camera share one order. `list` is the draws' list hash and `hash` the
 /// step's (over the header and `list`), so steps that differ only by the camera have equal lists.
 ///
 /// `base`, the sRGB-encoded background, is there exactly when the frame has no 3D draw and no card and a draw of the step
@@ -427,8 +440,9 @@ std::shared_ptr<const OverlayStep> make_overlay_step(std::vector<const Draw2*> d
                                                      std::vector<std::shared_ptr<const void>> blocks,
                                                      std::optional<OverlayHeader> header);
 /// The same with its list hash already made (a worker's writer, which rehashes only the groups
-/// that changed): `list` is overlay_list_hash(draws).
-std::shared_ptr<const OverlayStep> make_overlay_step(std::vector<const Draw2*> draws,
+/// that changed): `list` is overlay_list_hash(draws). `draws` is an order that `blocks` or the
+/// description's pins hold.
+std::shared_ptr<const OverlayStep> make_overlay_step(std::span<const Draw2* const> draws,
                                                      std::vector<std::shared_ptr<const void>> blocks,
                                                      std::optional<OverlayHeader> header, const Hash& list);
 

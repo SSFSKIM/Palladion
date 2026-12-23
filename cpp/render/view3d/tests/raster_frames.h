@@ -129,6 +129,7 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool ras
 
 struct Scene {
   bool overlay = false, translucent = false, empty = false, hills = false;
+  bool back = false;     // a lit surface with two sides, seen from behind
   bool formula = false;  // three rings, two of them the same surface in two places
   float camera = 0;  // where the camera is on its way
   U steps = 1;
@@ -167,6 +168,16 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
     put(meshes.fan, 0, 0, 1.2f, 3.1f, .2f, false, {.95f, .85f, .1f, 1});
     put(meshes.fan, .3f, .2f, .9f, 2.7f, .5f, true, {.4f, .5f, .9f, 1});
     put(meshes.cube, 4.6f, 1.9f, .2f, 1.1f, .8f, false, {.15f, .35f, .75f, 1});
+  }
+  if (scene.back) {
+    scene::Draw3 d;
+    d.mesh = meshes.fan;
+    d.model = {{-1.5f, 0, .4f, 0, 0, 1.6f, 0, 0, -.4f, 0, -1.5f, 0, -2.6f, -1.4f, -2, 1}};  // turned about, not mirrored
+    d.domain = schema::RadiometricDomain::SceneReferred;
+    d.material = {{.6f, .6f, .3f, 1}, 0, .5f, {}};
+    d.double_sided = true;
+    d.entity = 77;
+    b.draw3(d);
   }
   if (scene.hills) put(meshes.hills, .2f, -.3f, -1, 4.4f, .15f, true, {.7f, .65f, .5f, 1});
   if (scene.formula)
@@ -309,7 +320,8 @@ inline void instantiate_frame(gpu::Device& d, const std::shared_ptr<const Regist
 /// Records and submits every unit; `out` gets the last Readback slot that a pass of the output kind or its form wrote.
 /// The pools must hold what they are asked for, or `demands` gets those that did not, and nothing after them is run.
 inline void run(gpu::Device& d, gpu::trace::TraceDevice* trace, Frame& f, std::vector<std::uint8_t>& out,
-                regions::ProducerCounts* counts = nullptr, std::vector<std::pair<std::string, A>>* demands = nullptr) {
+                regions::ProducerCounts* counts = nullptr, std::vector<std::pair<std::string, A>>* demands = nullptr,
+                loop::RowHashes* rows = nullptr) {  // what the frame's linear plane told of its rows
   const regions::CounterScope scope(counts);
   std::string why;
   for (U n = 0; n < f.inst.instance->units.size(); ++n) {
@@ -330,6 +342,10 @@ inline void run(gpu::Device& d, gpu::trace::TraceDevice* trace, Frame& f, std::v
           EXPECT_FALSE(verdict.reject);
           for (const auto& [i, demand] : std::span(verdict.demands).first(verdict.count))
             if (demands) demands->emplace_back(f.inst.instance->capacities.at(i).role, demand);
+          const Work& w = f.inst.instance->works[j.work];
+          for (const loop::RowCells& of : loop::kRowCells)
+            if (rows && w.fragment->judged[j.point].name == of.point)
+              *rows = loop::fold_row_cells(of, raw->readback(j.readbacks.at(0)), w.width, w.height);
         }
       for (U i = 0; i < unit.slots.size(); ++i) {
         if (unit.graph.slots[i].memory != gpu::Memory::Readback || unit.slots[i].role != SlotSite::Role::Product) continue;

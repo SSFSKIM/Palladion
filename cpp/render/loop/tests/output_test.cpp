@@ -23,6 +23,7 @@
 
 #include "exec_kinds.h"
 #include "frame_context.h"
+#include "output_planes.h"
 #include "output_reference.h"
 #include "no_load_guard.h"
 #include "output_world.h"
@@ -186,10 +187,10 @@ TEST(OutputKinds, ModuleIsPinned) {
 // A band's hash is the sum of its cells': a cell that changes changes its band's and no other, and the last band is short.
 TEST(OutputKinds, BandsAreTheSumsOfTheirCells) {
   constexpr U width = 1366, height = 41;  // 11 cells across, 42 even rows: 11 down in bands of 4, 4 and 3
-  ASSERT_EQ(row_cells_bytes(width, height), 8u * 11 * 11);
+  ASSERT_EQ(row_cells_bytes(kWideCells, width, height), 8u * 11 * 11);
   std::vector<std::uint64_t> cells(121);
   for (std::size_t i = 0; i < cells.size(); ++i) cells[i] = 0x9E3779B97F4A7C15ull * (i + 1);
-  const auto fold = [&] { return fold_row_cells(std::as_bytes(std::span(cells)), width, height); };
+  const auto fold = [&] { return fold_row_cells(kWideCells, std::as_bytes(std::span(cells)), width, height); };
   const RowHashes before = fold();
   ASSERT_EQ(before.size(), 3u);
   for (const std::size_t cell : {0u, 43u, 44u, 87u, 88u, 120u}) {
@@ -198,7 +199,21 @@ TEST(OutputKinds, BandsAreTheSumsOfTheirCells) {
     for (std::size_t b = 0; b < 3; ++b) EXPECT_EQ(after[b] != before[b], b == cell / 44) << cell << " band " << b;
     cells[cell] -= 1ull << 40;
   }
-  EXPECT_THROW(fold_row_cells(std::as_bytes(std::span(cells).first(120)), width, height), std::invalid_argument);
+  EXPECT_THROW(fold_row_cells(kWideCells, std::as_bytes(std::span(cells).first(120)), width, height), std::invalid_argument);
+}
+
+// Two passes with groups of other shapes give a picture one hash: a band's is the sum of its blocks' parts.
+TEST(OutputKinds, ABandsHashIsTheSameInEveryShapeOfCells) {
+  constexpr U width = 1366, height = 41;
+  for (const U bits : {8u, 10u}) {
+    std::vector<std::uint8_t> plane(linear_surface_bytes(width, height, bits));
+    for (std::size_t i = 0; i < plane.size(); ++i) plane[i] = std::uint8_t(i * 2654435761u >> 24);
+    const auto hashes = [&](const RowCells& of) {
+      const auto cells = test::cells_of(plane, width, height, bits, of);
+      return fold_row_cells(of, std::as_bytes(std::span(cells)), width, height);
+    };
+    EXPECT_EQ(hashes(kWideCells), hashes(kSquareCells)) << bits;
+  }
 }
 
 // The record callbacks size their groups from abi's constants: each kernel's own (the module's reflection) must be them,
@@ -298,6 +313,7 @@ class CaptureEncoder final : public gpu::PassEncoder {
   std::uint64_t address(std::uint32_t use) const override { return 0x10000 + use; }
   std::uint64_t handle(std::uint32_t use) const override { return 0x20000 + use; }
   gpu::Location location(std::uint32_t) const override { return {}; }
+  std::span<std::byte> stream(std::uint32_t) const override { return {}; }
   void dispatch(gpu::Pipeline* pipeline, const void* push, std::uint32_t bytes, U x, U y, U z) override {
     Dispatch d;
     d.pipeline = pipeline;
@@ -401,7 +417,7 @@ void drift(gpu::DeviceClass cls, const Case& c) {
   EXPECT_EQ(*tmpl.cost, declared);
   ASSERT_TRUE(tmpl.cut);
   EXPECT_EQ(tmpl.cut->extent, output_axis(c.kind));
-  const U finest = linear ? kRowCellPairs : 1;  // a cell has one writer
+  const U finest = linear ? kWideCells.pairs() : 1;  // a cell has one writer
   EXPECT_EQ(tmpl.cut->finest, finest);
   ASSERT_EQ(work->cuts.size(), 1u);
   const graph::PassCut& cut = work->cuts[0];

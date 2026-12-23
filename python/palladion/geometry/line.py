@@ -32,6 +32,7 @@ from palladion.core import Dash
 from palladion.mobject import Mobject, VGroup, VMobject
 from palladion.mobject import manim_math as mm
 from palladion.mobject.handle import is_view
+from palladion.mobject.in_frame import goes_with
 from palladion.mobject.plain_reads import for_decision
 from palladion.mobject import stepping as _stepping
 from palladion.mobject.stepping import CALL
@@ -83,6 +84,7 @@ class Line(TipableVMobject):
         self.path_arc = path_arc
         self._set_start_and_end_attrs(start, end)
         super().__init__(**kwargs)
+        goes_with(self, *(m for m in (start, end) if isinstance(m, Mobject)), both=True)
 
     def generate_points(self) -> None:
         self.set_points_by_ends(start=self.start, end=self.end, buff=self.buff, path_arc=self.path_arc)
@@ -281,7 +283,10 @@ class DashedLine(_Dashed, Line):
 
 
 class TangentLine(Line):
-    """A line of `length` tangent to `vmob` at proportion `alpha`, from a chord of `2 · d_alpha`."""
+    """A line of `length` tangent to `vmob` at proportion `alpha`, from a chord of `2 · d_alpha`: at one
+    place. On a plot, `ax.get_tangent_line(x.value, graph)` slides along it."""
+
+    _INSTEAD = ". The tangent of a plot that slides along it is ax.get_tangent_line(x.value, graph)"
 
     @classified(
         expression=("length",),

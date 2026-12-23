@@ -1032,8 +1032,15 @@ class SheetRequest(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(32))
         return o == 0
 
+    # SheetRequest
+    def Renderer(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(34))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
 def SheetRequestStart(builder):
-    builder.StartObject(15)
+    builder.StartObject(16)
 
 def SheetRequestAddJobsSchema(builder, jobsSchema):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(jobsSchema), 0)
@@ -1085,6 +1092,9 @@ def SheetRequestAddParts(builder, parts):
 
 def SheetRequestStartPartsVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
+
+def SheetRequestAddRenderer(builder, renderer):
+    builder.PrependUOffsetTRelativeSlot(15, flatbuffers.number_types.UOffsetTFlags.py_type(renderer), 0)
 
 def SheetRequestEnd(builder):
     return builder.EndObject()
@@ -1188,8 +1198,15 @@ class SheetReply(object):
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
         return 0.0
 
+    # SheetReply
+    def Renderer(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
 def SheetReplyStart(builder):
-    builder.StartObject(8)
+    builder.StartObject(9)
 
 def SheetReplyAddOutcome(builder, outcome):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(outcome), 0)
@@ -1217,6 +1234,9 @@ def SheetReplyAddCached(builder, cached):
 
 def SheetReplyAddJobSeconds(builder, jobSeconds):
     builder.PrependFloat64Slot(7, jobSeconds, 0.0)
+
+def SheetReplyAddRenderer(builder, renderer):
+    builder.PrependUOffsetTRelativeSlot(8, flatbuffers.number_types.UOffsetTFlags.py_type(renderer), 0)
 
 def SheetReplyEnd(builder):
     return builder.EndObject()
@@ -2969,8 +2989,15 @@ class FrameRequest(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return True
 
+    # FrameRequest
+    def Renderer(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
 def FrameRequestStart(builder):
-    builder.StartObject(7)
+    builder.StartObject(8)
 
 def FrameRequestAddJobsSchema(builder, jobsSchema):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(jobsSchema), 0)
@@ -2992,6 +3019,9 @@ def FrameRequestAddOut(builder, out):
 
 def FrameRequestAddCache(builder, cache):
     builder.PrependBoolSlot(6, cache, 1)
+
+def FrameRequestAddRenderer(builder, renderer):
+    builder.PrependUOffsetTRelativeSlot(7, flatbuffers.number_types.UOffsetTFlags.py_type(renderer), 0)
 
 def FrameRequestEnd(builder):
     return builder.EndObject()

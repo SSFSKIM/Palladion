@@ -48,7 +48,8 @@ Hash128 shapeOf(const PassGraph& g) {
     for (const SlotDecl& s : g.slots) {
         // One word per slot: ownership, kind and memory in bytes 0 to 2, then the flags.
         const uint32_t flags = uint32_t(s.carried) | uint32_t(s.kept) << 1 | uint32_t(s.produced) << 2 |
-                               uint32_t(s.kind == SlotKind::Texture && (s.texture.usage & kTexTransient)) << 3;
+                               uint32_t(s.kind == SlotKind::Texture && (s.texture.usage & kTexTransient)) << 3 |
+                               uint32_t(s.recorded) << 4;
         w.word(uint32_t(s.own) | uint32_t(s.kind) << 8 | uint32_t(s.memory) << 16);
         w.word(flags);
     }
@@ -167,6 +168,8 @@ private:
                 return fail(0, slot(s) + " is an encoder surface that holds acceleration structures");
             if (d.memory != Memory::Scratch && !(d.own == Ownership::FrameLocal && d.kind == SlotKind::Bytes))
                 return fail(0, slot(s) + " names a memory, which only a frame-local byte slot has");
+            if (d.recorded && d.memory != Memory::Stream)
+                return fail(0, slot(s) + " is written as it is recorded, which only a frame-local stream slot is");
         }
         return true;
     }

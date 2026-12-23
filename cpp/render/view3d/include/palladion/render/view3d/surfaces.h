@@ -1,5 +1,5 @@
 // engine.surfaces: what a view's pixels show of opaque things, for whatever asks for light there before it is shaded: the
-// shadow passes, and engine.view3d's member that shades from it. The scene is drawn as triangle numbers, and one pass reads
+// shadow passes, and engine.lit3d (lit.h), which shades from it. The scene is drawn as triangle numbers, and one pass reads
 // each triangle once.
 //
 // Kind: inputs and parameters are engine.view3d's own (the scene's surfaces given as a formula; the view's hash, the 3D
