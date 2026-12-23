@@ -35,7 +35,6 @@ import threading
 import time
 import types
 import warnings
-import weakref
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -247,7 +246,6 @@ def _store(f):
 
 _active: list[_Recording] = []  # in every thread
 _mine = threading.local()  # .all: this thread's; .quiet: `_hushed`
-_started = weakref.WeakKeyDictionary()  # a thread that a kept function started -> the recordings then
 _lock = threading.Lock()
 _listening = False
 _REACHES = {"open": "it reads {}: read it outside and pass what it holds", "os.listdir": "it lists the directory {}",
@@ -258,11 +256,9 @@ _REACHES = {"open": "it reads {}: read it outside and pass what it holds", "os.l
 
 
 def _hearing() -> list[_Recording]:
-    """The recordings that what this thread does belongs to: its own, or those of the function that started it."""
-    own = getattr(_mine, "all", None)
-    if own is not None or not _started:
-        return own or []
-    return next((heard for t, heard in list(_started.items()) if t.ident == threading.get_ident()), [])
+    """The recordings that what this thread does belongs to: its own, and those of the function that started it."""
+    thread = threading._active.get(threading.get_ident())  # `current_thread` makes one where there is none
+    return [*getattr(thread, "_palladion_heard_by", ()), *getattr(_mine, "all", ())]
 
 
 @contextlib.contextmanager
@@ -282,7 +278,7 @@ def _listen(event: str, args: tuple) -> None:
     what = args[0] if args else ""
     if event == "_thread.start_new_thread":
         if isinstance(thread := getattr(what, "__self__", None), threading.Thread) and (heard := _hearing()):
-            _started[thread] = list(heard)
+            thread._palladion_heard_by = heard
         return
     if event in ("open", "os.listdir", "os.scandir", "os.mkdir", "os.remove"):
         if not isinstance(what, (str, bytes, os.PathLike)):  # a descriptor

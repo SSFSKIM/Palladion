@@ -246,7 +246,7 @@ def shared() -> tuple:
     """What the whole process shares and a function may change without giving it: name and value. First the generators
     that everybody draws from."""
     found = [("NumPy's shared generator", _spread(np.random.get_state(legacy=False)))]
-    found += [("random's shared generator", random.getstate()), ("the recursion limit", sys.getrecursionlimit()), ("the filters of warnings", list(warnings.filters))]
+    found += [("random's shared generator", random.getstate()), ("the filters of warnings", list(warnings.filters))]
     return tuple(found)
 
 
@@ -434,6 +434,9 @@ class Inputs:
             self._put("shared generator")  # its state is the process's, and `shared` sees whether it is drawn from
         elif t is np.vectorize:  # but for the ufunc that it makes at its first call
             self.value([v.pyfunc, v.otypes, v.signature, v.excluded, v.cache])
+        elif t.__name__ in ("KDTree", "cKDTree") and t.__module__.startswith("scipy.spatial"):  # its pickle has addresses
+            self._put(t.__name__)
+            self.value([v.data, v.leafsize, v.boxsize, v.indices])
         elif isinstance(v, functools._lru_cache_wrapper):
             self._put("cached", v.cache_parameters())
             self.value(v.__wrapped__)
@@ -475,8 +478,8 @@ class Inputs:
         self.value(made[0])
         self.value(made[1])
         if own is not None:
-            settled = self._settled(v, t, own)
-            if isinstance(made[2] if len(made) > 2 else None, dict) and made[2].keys() == own.keys():
+            settled, state = self._settled(v, t, own), made[2] if len(made) > 2 else None
+            if state is None or isinstance(state, dict) and state.keys() == own.keys():
                 self.value(list(settled.items()))
                 made, own = (*made[:2], None, *made[3:]), None
             else:
@@ -491,16 +494,18 @@ class Inputs:
             self.value(list(own.items()))
 
     def _settled(self, v, t: type, own: dict) -> dict:
-        """What the object holds, without what it has kept for itself since the function ran."""
+        """What the object holds, without what it has kept for itself since the function ran: under a `cached_property`,
+        or a private name of an installed package's object."""
         self.held[id(v)] = {k: x is None for k, x in own.items()}
         was = self.before.held.get(id(v)) if self.before is not None else None
         if was is None:
             return own
-        library, settled = _by_name(t), {}
+        settled, library = {}, (home := _by_name(t)) and home.partition(".")[0] not in sys.stdlib_module_names
         for k, x in own.items():
-            if library and was.get(k):  # nothing before
+            private = library and k.startswith("_")
+            if private and was.get(k):  # nothing before
                 settled[k] = None
-            elif k in was or not (library or isinstance(getattr(t, k, None), functools.cached_property)):
+            elif k in was or not (private or isinstance(getattr(t, k, None), functools.cached_property)):
                 settled[k] = x
         return settled
 

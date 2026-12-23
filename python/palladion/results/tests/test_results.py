@@ -315,6 +315,10 @@ def test_a_function_of_many_names_is_read_as_any_other(bench):
      "it gives a Field, of which a pickle leaves out a part"),
     ("@P.cached\ndef heavy():\n    sys.setrecursionlimit(5000)\n    return 1\nout = heavy()\n", "the process (sys.setrecursionlimit)"),
     ("@P.cached\ndef heavy():\n    warnings.filterwarnings('ignore', 'x')\n    return 1\nout = heavy()\n", "it changes the filters of warnings"),
+    ("import types\nS = types.SimpleNamespace(peak=None, _n=None)\n@P.cached\ndef heavy():\n    S.peak = 1\nheavy()\nout = S.peak\n", "it changes S"),
+    ("import types\nS = types.SimpleNamespace()\n@P.cached\ndef heavy():\n    S._n = 1\nheavy()\nout = S._n\n", "it changes S"),
+    ("from scipy.spatial import Delaunay\nD = Delaunay([(0, 0), (1, 0), (0, 1)])\n@P.cached\ndef heavy():\n    D.mine = 1\nheavy()\nout = D.mine\n",
+     "it changes D"),
     ("@P.cached\ndef heavy():\n    class Coarse(UserWarning):\n        pass\n    warnings.warn('x', Coarse)\n    return 1\nout = heavy()\n",
      "what it warns of can't be written down"),
     ("@P.cached\ndef heavy():\n    try:\n        from nowhere.fast import go\n    except ImportError:\n        return 1\nout = heavy()\n", ""),
@@ -332,14 +336,16 @@ def test_what_a_copy_would_not_be_or_a_skip_would_leave_undone_is_refused(bench,
     ("return V.find_simplex([(.2, .2)]).tolist()", "Delaunay([(0, 0), (1, 0), (0, 1), (1, 1)])", "heavy()"),
     ("return v.normals", "Mesh(3)", "heavy(V)"), ("return V.exists(2)", "Mesh(3)", "heavy()"),
     ("return [Atom(float(i)) for i in range(3)] == V", "[Atom(float(i)) for i in range(3)]", "heavy()"),
-    ("return v.k", "chain(3000)", "heavy(V)"), ("return np.trapz(np.ones(3))", "setattr(np, 'trapz', lambda y: float(y.sum()))", "heavy()"),
+    ("return v.k", "chain(3000)", "heavy(V)"), ("return V.sines", "Table()", "heavy()"),
+    ("return float(V.query([.1, .2])[0])", "KDTree(np.random.default_rng(1).random((500, 2)))", "heavy()"), ("return np.trapz(np.ones(3))", "setattr(np, 'trapz', lambda y: float(y.sum()))", "heavy()"),
 ])
 def test_what_a_library_or_a_property_keeps_for_itself_is_no_change(bench, body, value, call):
     text = START + ("from scipy.stats import norm\nfrom scipy.sparse import csr_matrix\nfrom scipy.sparse.linalg import spsolve\n"
-                    "from scipy.interpolate import LinearNDInterpolator\nfrom scipy.spatial import Delaunay\n"
+                    "from scipy.interpolate import LinearNDInterpolator\nfrom scipy.spatial import Delaunay, KDTree\n"
                     "SHADE = np.vectorize(lambda x: x * 2, otypes=[float])\n"
                     "class Mesh:\n    def __init__(self, k):\n        self.k = k\n    @functools.cached_property\n    def normals(self):\n"
                     "        return self.k + 1\n    def exists(self, i):\n        return i < self.k\n"
+                    "class Table:\n    N = 9\n    @functools.cached_property\n    def sines(self):\n        return self.N\n"
                     "@dataclasses.dataclass(frozen=True, slots=True)\nclass Atom:\n    x: float\n"
                     "def chain(n):\n    last = None\n    for i in range(n):\n        m = Mesh(i)\n        m.next, last = last, m\n    return last\n"
                     f"V = {value}\n@P.cached\ndef heavy(v=None):\n    {body}\nout = {call}\n")
@@ -388,6 +394,41 @@ def test_a_thread_is_heard_by_the_function_that_started_it_alone(bench, capfd):
         assert main.out == [1, 3, 5] and bench.why() == []
         said.append(sorted(capfd.readouterr().out.split("\n")))
     assert said[0] == said[1] == ["", "after 1", "after 3", "after 5", "inner 1", "inner 3", "inner 5", "main"]
+
+
+def test_what_a_functions_threads_read_is_its_own_whatever_else_they_call(bench):
+    """After an inner marked call, in an inner marked function, and in threads that take a finished one's place."""
+    text = START + ("from concurrent.futures import ThreadPoolExecutor\n@P.cached\ndef base(k):\n    return k * 2.\n"
+                    "def after(k):\n    base(k)\n    return float(np.load('gain.npy'))\n@P.cached\ndef inner(k):\n    return float(np.load('gain.npy'))\n"
+                    "@P.cached\ndef one():\n    with ThreadPoolExecutor(2) as ex:\n        return list(ex.map(after, range(3)))\n"
+                    "@P.cached\ndef two():\n    with ThreadPoolExecutor(2) as ex:\n        return list(ex.map(inner, range(3)))\n"
+                    "@P.cached\ndef three():\n    with ThreadPoolExecutor(2) as ex:\n        list(ex.map(np.sin, range(4)))\n    return one()\n"
+                    "out = one(), two(), three()\n")
+    bench.patch.chdir(bench.home)
+    for gain in (1., 100.):
+        np.save("gain.npy", gain)
+        assert bench.run(text).out == ([gain] * 3,) * 3
+        assert sorted(set(bench.why())) == ["it reads gain.npy: read it outside and pass what it holds"]
+
+
+def test_many_threads_at_once(bench, capfd):
+    text = START + ("import threading\n@P.cached\ndef heavy(n):\n    done = []\n    def one(k):\n        for i in range(20):\n            print(end=f't {k} {i}\\n')\n"
+                    "        done.append(k)\n    ts = [threading.Thread(target=one, args=(k,)) for k in range(n)]\n    for t in ts: t.start()\n    for t in ts: t.join()\n"
+                    "    return len(done)\nout = heavy(150)\n")
+    for entered in (1, 0):
+        main = bench.run(text)
+        assert (main.out, main.entered["heavy"], capfd.readouterr().out.count("\n")) == (150, entered, 3000)
+
+
+def test_a_marked_function_in_a_pool_is_kept(bench):
+    """A key is made under a higher recursion limit, which is no function's change."""
+    text = START + ("from concurrent.futures import ThreadPoolExecutor\n@P.cached\ndef heavy(a):\n    return float(np.sin(a).sum())\n"
+                    "with ThreadPoolExecutor(4) as ex:\n    out = list(ex.map(heavy, [np.full(10**5 * (i % 3 + 1), i) for i in range(24)]))\n")
+    limit = sys.getrecursionlimit()
+    for computed in (24, 0):
+        bench.run(text)
+        row, = results.end()["cached"]
+        assert (row["computed"], row["refused"], sys.getrecursionlimit()) == (computed, [], limit)
 
 
 def test_threads_that_call_a_marked_function_hear_only_themselves(bench, capfd):
