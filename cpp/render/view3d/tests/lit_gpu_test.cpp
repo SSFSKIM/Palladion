@@ -2,6 +2,7 @@
 // the test knows, against the sum of the lamps' own light times them.
 #include <array>
 #include <cmath>
+#include <iostream>
 #include <numbers>
 
 #include "palladion/gpu/testkit.h"
@@ -274,6 +275,53 @@ TEST(LitGpu, WithAllLightArrivingItIsTheViewWithoutShadow) {
     EXPECT_GT(edges, 1000u);
     EXPECT_LT(far, edges / 8);
     EXPECT_LT(depths, lit.size() / 50);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A small panel far off is the sun it stands in for: on what is opaque, and on what is transparent over it.
+TEST(LitGpu, APanelFarOffIsASun) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Reader read(*dev);
+  for (const auto& [name, scene, ask] : kCases) {
+    SCOPED_TRACE(name);
+    const auto suns = describe(meshes, scene, ask.width, ask.height);
+    auto panels = std::make_shared<scene::FrameDescription>(*suns);
+    auto lamps = std::make_shared<scene::Scene3>(*suns->scene3);
+    for (scene::Lamp& l : lamps->lamps) {
+      constexpr double kFar = 3000;
+      const double side = 2 * kFar * std::tan(double(l.angular_size) / 2) * std::sqrt(std::numbers::pi) / 2;  // as large to see
+      l.kind = schema::LightKind::Rectangle, l.width = l.height = float(side), l.angular_size = 0;
+      for (scene::LampValue& v : l.value.values) {
+        const auto& to = v.direction;
+        const double flat = std::hypot(to[0], to[1]);
+        const std::array<double, 3> x = flat > 1e-6 ? std::array{-to[1] / flat, to[0] / flat, 0.} : std::array{1., 0., 0.};
+        const std::array<double, 3> y{to[1] * x[2] - to[2] * x[1], to[2] * x[0] - to[0] * x[2], to[0] * x[1] - to[1] * x[0]};
+        for (U a = 0; a < 3; ++a) v.place[a] = float(x[a]), v.place[4 + a] = float(y[a]), v.place[8 + a] = to[a], v.place[12 + a] = float(to[a] * kFar);
+        v.place[15] = 1;
+        v.strength = float(v.strength * std::numbers::pi * kFar * kFar);
+        v.direction = {};
+      }
+    }
+    panels->scene3 = lamps;
+    std::vector<Pixel> want, got;
+    ASSERT_NO_FATAL_FAILURE(read(suns, meshes, ask, want));
+    ASSERT_NO_FATAL_FAILURE(read(panels, meshes, ask, got));
+    U wrong = 0;
+    double most = 0, light = 0;
+    for (std::size_t i = 0; i < got.size(); ++i)
+      for (U j = 0; j < 4; ++j)
+        for (U c = 0; c < 7; ++c) {
+          const double a = want[i].samples[j][c], off = std::abs(got[i].samples[j][c] - a);
+          most = std::max(most, off / std::max(a, .05)), light += a;
+          // The lobe over a panel is a fit of the highlight's shape: near by where it shines.
+          if (off > .1 * a + .05 && ++wrong <= 3) std::cout << "pixel " << i % ask.width << "," << i / ask.width << " part " << c << ": " << got[i].samples[j][c] << " for " << a << std::endl;
+        }
+    std::printf("[lit] %s: a panel for each sun, %.3f off at most\n", name, most);
+    EXPECT_LT(wrong, got.size() / 200);
+    EXPECT_GT(light, 100.);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
