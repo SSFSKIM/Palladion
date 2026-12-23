@@ -245,11 +245,11 @@ def _between(film: Film, after: int, p: Passage) -> str:
 
 def cuts(film: Film, built: list[Built]) -> tuple[Reel, list[str]]:
     """Which frames the film shows, and what is wrong with them, a line for each."""
-    shown, wrong, start, first_built = [], [], 0, built[0]
+    shown, wrong, early, start, first_built = [], [], [], 0, built[0]
     dissolves = {after: frame_of(p.run_time, first_built.rate) for after, p in film.passages if isinstance(p, Dissolve)}
 
-    def refuse(place: str, shot: Shot, what: str) -> None:
-        wrong.append(f"{shot.site[0]}:{shot.site[1]}: {place}: {what}")
+    def refuse(place: str, shot: Shot, what: str, to: list[str] = wrong) -> None:
+        to.append(f"{shot.site[0]}:{shot.site[1]}: {place}: {what}")
 
     for i, (shot, place, b) in enumerate(zip(film.shots, film.places, built)):
         length = f"{float(b.frames / b.rate):g} s"
@@ -273,12 +273,11 @@ def cuts(film: Film, built: list[Built]) -> tuple[Reel, list[str]]:
             for key, at in b.speech if not wrong else ():
                 if start - first + at < 0:
                     refuse(place, shot, f"picture_from={shot.picture_from}: its speech {key!r} would start "
-                                        f"{float((first - at - start) / b.rate):.3g} s before the film does")
+                                        f"{float((first - at - start) / b.rate):.3g} s before the film does", early)
             start += end - first - dissolves.get(i, 0)
     reel = Reel(film, shown, first_built.rate)
-    if not wrong:
-        wrong = _passages_that_fit(film, reel)
-    return reel, wrong
+    unfit = [] if wrong else _passages_that_fit(film, reel)
+    return reel, unfit or wrong + early  # a passage that is too long would have speech start too early, too
 
 
 def _passages_that_fit(film: Film, reel: Reel) -> list[str]:

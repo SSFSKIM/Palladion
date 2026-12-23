@@ -143,7 +143,7 @@ class LoopChunks final : public ChunkPath {
         if (!again) freed = drop_present_renderers(), freed |= by_.let_go();
         if (!freed) {
           LoopRefusal said(by_.in_job(e), e.package, e.of_bits);
-          said.of_mixed = e.of_mixed;
+          said.file = e.file;
           throw said;
         }
         std::fprintf(stderr, "palladiond: the frame loop tries again without what earlier jobs left: %s\n", e.what());
@@ -242,6 +242,7 @@ class LoopChunks final : public ChunkPath {
   struct Film {
     std::shared_ptr<source::FilmSource> source;
     std::vector<std::uint32_t> packages;  // of each of its shots
+    std::vector<std::size_t> file;        // by position, which of the order's files its first frame is in
     // As Running's; a refusal is about the package of the position that met it.
     void refuse_failure(const Running& run, loop::JobId id) const {
       try {
@@ -250,7 +251,7 @@ class LoopChunks final : public ChunkPath {
         const std::optional<std::uint32_t> at = run.engine.failedAt(id);
         const std::size_t shot = at ? source->shot_at(*at) : 0;
         LoopRefusal said(e.what(), shot < packages.size() ? packages[shot] : 0, e.of_bits);  // a colour alone is of none
-        said.of_mixed = at && source->in_passage(*at);
+        if (at) said.file = file.at(*at);
         throw said;
       }
     }
@@ -298,11 +299,13 @@ class LoopChunks final : public ChunkPath {
     out.source = std::make_shared<source::FilmSource>(std::move(shots), std::move(with), std::move(passages));
     // Where each file's frames came from: a run of equal frames is drawn at its first.
     std::size_t file = 0;
-    for (std::uint32_t pos = 0; pos < out.source->positions(); ++pos)
+    for (std::uint32_t pos = 0; pos < out.source->positions(); ++pos) {
       for (std::uint32_t k = 0; k < out.source->frames(0, pos); ++k) {
         while (std::int64_t(files[file].sources.size()) == files[file].count) ++file;
+        if (!k) out.file.push_back(std::size_t(&files[file] - order.files.data()));
         files[file].sources.push_back(k ? W::ChunkFrameSource::Reused : W::ChunkFrameSource::Rendered);
       }
+    }
     return out;
   }
 

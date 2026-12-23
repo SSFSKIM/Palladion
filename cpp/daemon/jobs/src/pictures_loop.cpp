@@ -68,7 +68,9 @@ class LoopPictures final : public PicturePath {
   // The daemon of the loop alone has no other renderer: it says who has.
   [[noreturn]] void refuse_elsewhere(const std::string& why) const {
     const bool alone = mixed_.empty() && ipc::frame_path_from_env() == ipc::FramePath::Loop;
-    throw LoopRefusal(why + (alone ? "; without PALLADION_FRAME_PATH=loop the present renderer draws it" : ""));
+    LoopRefusal said(why + (alone ? "; without PALLADION_FRAME_PATH=loop the present renderer draws it" : ""));
+    said.of_mixed = !mixed_.empty();
+    throw said;
   }
 
   // Opened at the first call.

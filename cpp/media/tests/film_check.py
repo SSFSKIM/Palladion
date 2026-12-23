@@ -63,10 +63,26 @@ def package_hash(package: Path) -> str:
     return read(package.read_bytes()).package_hash.hex()
 
 
+SHEET = """import json, sys
+from fractions import Fraction
+from pathlib import Path
+root, out, preset, size, parts = sys.argv[1:]
+sys.path.insert(0, root)
+from palladion.runner import Mixed, Runner
+def part(p):
+    if len(p) == 1:
+        return Path(p[0][0]), p[0][1], [p[0][2]], [p[0][3]]
+    return Mixed((Path(p[0][0]), *p[0][1:3]), (Path(p[1][0]), *p[1][1:3]), Fraction(1, 2)), p[0][3] + " > " + p[1][3]
+r = Runner(out=Path(out).parent, stem="sheet", project=Path(out).parent)
+r.sheet_of_parts([part(p) for p in json.loads(parts)], Path(out), preset, tuple(map(int, size.split("x"))))
+print(json.dumps(r.report["jobs"][-1]))
+"""
+
+
 def pixels(video: Path, size: str) -> np.ndarray:
-    """Its frames, 8 bits a channel, as [frame, y, x, rgb]."""
-    w, h = map(int, size.split("x"))
-    raw = out_of([tool("ffmpeg"), "-v", "error", "-i", video, "-map", "0:v:0", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]).stdout
+    """Its frames, 8 bits a channel, as [frame, y, x, rgb]: the middle of larger ones, for the host's memory."""
+    w, h = map(min, map(int, size.split("x")), (1920, 1080))
+    raw = out_of([tool("ffmpeg"), "-v", "error", "-i", video, "-map", "0:v:0", "-vf", f"crop={w}:{h}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]).stdout
     return np.frombuffer(raw, np.uint8).reshape(-1, h, w, 3)
 
 
@@ -289,6 +305,24 @@ def main() -> int:
                      ('the present renderer draws shot "curved": the frame loop refuses it' in p.stderr or
                       '"curved" cannot be made: the frame loop refuses it' in p.stderr),
                      f"with a dissolve into that shot the film is refused: {p.stderr.strip().splitlines()[-1][:300]}")
+                # And one elsewhere in the film leaves that shot to the present renderer, on the film's sheet too.
+                around = film("around", [dense, quiet, curved], passages=[{"after": 0, "kind": "dissolve", "frames": 20}])
+                cells = [[str(scratch / x["package"]), x["package_hash"], 50, x["name"]] for x in (dense, quiet, curved)]
+                for more in (mb, 1.25 * mb, 1.5 * mb, 2 * mb):
+                    shutil.rmtree(scratch / "tight", ignore_errors=True)
+                    tight["PALLADION_LOOP_FRAMES_MB"] = str(int(more))
+                    try:
+                        p = subprocess.run(bench.command(around, mixed), env=tight, capture_output=True, text=True)
+                        drawn = [s["renderer"] for s in json.loads(Path(f"{mixed}.json").read_text())["shots"]] if p.returncode == 0 else p.stderr[-300:]
+                        s = subprocess.run([sys.executable, "-c", SHEET, ROOT / "python", scratch / "around.png", preset, "1280x720",
+                                            json.dumps([cells[:1], cells[:2], cells[1:2], cells[2:]])], env=tight, capture_output=True, text=True)
+                    finally:
+                        subprocess.run([str(BIN / "palladion"), "daemon", "stop"], env=tight, capture_output=True)
+                    if p.returncode == 0:
+                        break
+                sheet = json.loads(s.stdout) if s.returncode == 0 else {}
+                hold(drawn == ["loop", "loop", "present"] and sheet.get("ok") and sheet["renderer"] == "both",
+                     f"with one elsewhere, in {int(more)} MB, the shots are drawn by {drawn}, and the sheet by {sheet.get('renderer') or s.stderr[-300:]}")
 
         # Sound effects, each a second of noise of its own, over shots that are silent.
         (scratch / "struck").mkdir()
@@ -413,7 +447,7 @@ def main() -> int:
         refused("a dissolve as long as its shot", ['"dense" shows 450 frames', "its passages take 450"], [dense, quiet], passages=[dissolve(0, 450)])
         refused("two passages at one place", ["passage 2", "the same place"], [quiet, dense], passages=[dissolve(0, 9), fade(0, 9, 9)])
         if "PALLADION_FRAME_PATH" not in os.environ:
-            refused("a passage and the present renderer", ['the dissolve from "quiet" to "dense" cannot be made', 'draws shot "quiet"', "PALLADION_FRAME_PATH"],
+            refused("a passage and the present renderer", ['the dissolve from "quiet" to "dense" cannot be made', 'draws shot "quiet"', "PALLADION_FRAME_PATH=present asks for it"],
                     [quiet, dense], passages=[dissolve(0, 30)], env=env | {"PALLADION_FRAME_PATH": "present"})
         refused("speech before the film", ['shot "area"', "before the film"], [area])
         refused("speech past the film's end", ['shot "question"', "the film ends"], [quiet, seams | {"end": 600}])

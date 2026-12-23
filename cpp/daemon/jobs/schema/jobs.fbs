@@ -577,6 +577,7 @@ table ChunkEncodeReply {
   refused_package: uint;
   // It refuses only the 10 bits, which were the daemon's choice: the client asks for the plan of 8.
   refused_bits: bool;
-  // It refuses a frame made of two pictures, which nobody else draws, and nothing of either package's own frames.
-  refused_mixed: bool;
+  // The key of the chunk with the frame it refuses, where it is one frame's. Of a chunk whose frames are made of two
+  // pictures, which nobody else draws, `refused` is about that one, and nothing of either package's own frames.
+  refused_chunk: string;
 }

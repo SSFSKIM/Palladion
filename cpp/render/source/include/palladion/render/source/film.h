@@ -78,7 +78,6 @@ class FilmSource final : public loop::JobSource {
   std::uint32_t positions() const { return ends_.empty() ? 0 : ends_.back(); }
   // The index of the shot that a position shows, of two the first; of a colour alone, the one it leads to.
   std::size_t shot_at(std::uint32_t pos) const;
-  bool in_passage(std::uint32_t pos) const { return at(pos).part.passage; }
 
  private:
   struct Opened {

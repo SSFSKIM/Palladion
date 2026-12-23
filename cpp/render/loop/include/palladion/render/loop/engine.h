@@ -41,8 +41,9 @@
 //
 // What is stored (S3). A frame publishes a product only where another frame is known to want it: an edit job's, since
 // the next edit of the same frame reads it; a master job's when another described position not yet committed asks for
-// the same key, or a position kept that key not long ago. Everything else is kept: drawn into the frame's own slots,
-// where views are recycled and scratch is shared, and gone with the frame. What a position chose holds for its later
+// the same key, or a position kept that key not long ago. Not what lies under another stored product alone, wherever it is
+// wanted, unless it was last kept under a different one. Everything else is kept: drawn into the frame's own slots, where
+// views are recycled and scratch is shared, and gone with the frame. What a position chose holds for its later
 // attempts, so a replay has the units it had, unless the store has the key by then. A key the store holds or an attempt
 // is making is read, whatever the job. A product the store has no room for takes the place of those nothing pins,
 // before it is asked for and no more of them than it needs: first what no described position wants, then the rest, each
@@ -518,7 +519,12 @@ class Engine {
   // for, whichever is more, so a product held across frames is found again when its next position asks. Not as long as a
   // shot: a second render of it would then publish every view.
   static constexpr std::size_t kKeptBefore = 64;
-  std::list<std::pair<Key, Where>> keptBefore_;
+  struct KeptBefore {
+    Key key = 0;
+    Where at;
+    Key over = 0;  // Want's, there
+  };
+  std::list<KeptBefore> keptBefore_;
   std::unordered_map<Key, decltype(keptBefore_)::iterator> keptAt_;  // each one's place there: every product of every frame is looked up
   std::shared_ptr<Residents> residents_;
   // Lineages (gpu.h, Lineage): what a refused admission or creation handed back, presented by its retry so that the

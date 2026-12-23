@@ -628,15 +628,12 @@ Packages open_mixed(const JobRequest& q, const std::string& what, const flatbuff
 
 // A picture that somebody waits for, with who draws it (ipc/frame_path.h): whom the request names, and else each package's
 // usual_painter. What the loop refuses by default the present renderer draws: the job begins again, and writes over what it
-// had written.
+// had written. Of a sheet with a film's passages on it, every cell but theirs.
 template <class Request, JobReply (*Job)(const JobRequest&, std::optional<Painter>)>
 JobReply painted(const JobRequest& q) {
   const Request& r = request<Request>(q);
-  if (mixes(r)) {  // the loop's or nobody's
-    if (r.renderer() && r.renderer()->string_view() == name(Painter::Present))
-      throw JobError("only the frame loop makes a frame of two pictures, as a film's passage has them");
-    return Job(q, Painter::Loop);
-  }
+  if (mixes(r) && r.renderer() && r.renderer()->string_view() == name(Painter::Present))
+    throw JobError("only the frame loop makes a frame of two pictures, as a film's passage has them");
   const std::string_view by = r.renderer() ? r.renderer()->string_view() : std::string_view();
   if (!by.empty() && by != name(Painter::Loop) && by != name(Painter::Present))
     throw JobError("renderer " + std::string(by.substr(0, 40)) + " is not \"loop\" or \"present\"");
@@ -645,13 +642,16 @@ JobReply painted(const JobRequest& q) {
   if (by.empty()) try {
       return Job(q, std::nullopt);
     } catch (const LoopRefusal& e) {
-      // A 2D function that was asked for by name is the loop's or nobody's.
+      // A frame made of two pictures is the loop's or nobody's, and so is a 2D function that was asked for by name.
+      if (e.of_mixed) throw;
       if (const std::string overlay = overlay_name(r.settings()); !overlay.empty() && overlay != ipc::kTodaysOverlay) throw;
       refused = e.what();
       std::fprintf(stderr, "palladiond: FRAME_LOOP_REFUSED: the present renderer draws this picture: %s\n", refused.c_str());
     }
   try {
     return beside_the_video(q, [](const JobRequest& r) { return Job(r, Painter::Present); });
+  } catch (const LoopRefusal&) {  // of a passage's cell, now that the others are drawn
+    throw;
   } catch (const JobError& e) {
     if (refused.empty()) throw;
     throw JobError(std::string(e.what()) + "; and the frame loop: " + refused);
@@ -1001,7 +1001,8 @@ JobReply sheet_job(const JobRequest& q, std::optional<Painter> asked_for) {
     // Each cell's frame, or the first picture's of one that is made of two, and the path's name for it.
     std::vector<std::int64_t> shown, by_path;
     for (const W::MixedFrame& m : ask.mixed) by_path.push_back(std::int64_t(shown.size())), shown.push_back(m.frame());
-    if (ask.mixed.empty())
+    if (!ask.mixed.empty()) by = Painter::Loop;
+    else
       by_path = shown = naming(part, [&] {
         std::vector<std::int64_t> f = part    ? frames_of(part->frames(), pkg)
                                       : named ? frames_of(r.frames(), pkg)
@@ -1281,7 +1282,7 @@ JobReply frame_job(const JobRequest& q, std::optional<Painter> asked_for) {
   }
   const std::int64_t shown = mixes(r) ? r.mixed()->frame() : r.frame();
   const fs::path out = resolve(q, r.out(), "PNG");
-  const Painter by = asked_for.value_or(usual_painter(*packages[0], r.settings()));
+  const Painter by = mixes(r) ? Painter::Loop : asked_for.value_or(usual_painter(*packages[0], r.settings()));
   if (!mixes(r)) require_drawable(r.settings(), *packages[0], by == Painter::Loop);
   laps("package");
   PictureAsk ask{.q = q, .job = "frame", .package = *packages[0], .settings = r.settings(), .laps = &laps};

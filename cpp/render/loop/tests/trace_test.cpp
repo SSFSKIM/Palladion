@@ -3057,6 +3057,34 @@ TEST(TraceLoop, ASurfaceUnderAStoredViewIsNot) {
   }
 }
 
+// Under a passage's stored picture the view is not stored, and what lies under that view alone isn't either.
+TEST(TraceLoop, ASurfaceUnderAViewUnderAStoredPictureIsNotStored) {
+  constexpr std::uint32_t kPositions = 12;
+  ShotRig w;
+  registerOver(w.r.w.r);
+  registerSurface(w.r.w.r);
+  const auto sink = w.add(1, Class::Master, 1, kPositions, 1, kStill, kStill, 64, {}, kMoving, named("surface"));
+  w.delivered(1, *sink, kPositions);
+  EXPECT_EQ(w.stored(1), (std::map<std::string, std::uint32_t>{{"standin.composite", 1}}));
+}
+
+// A shot drawn again after its camera was edited: the surface was last kept under another view, so now it is stored, and a
+// further camera's views read it.
+TEST(TraceLoop, ASurfaceIsStoredWhenTheViewOverItIsEdited) {
+  constexpr std::uint32_t kPositions = 12;
+  using Stored = std::map<std::string, std::uint32_t>;
+  ShotRig w;
+  registerSurface(w.r.w.r);
+  std::uint32_t drawn = 0;
+  for (JobId job = 1; job <= 3; ++job) {
+    const auto sink = w.add(job, Class::Master, 1, kPositions, 1, named("camera " + std::to_string(job)), kMoving, 64, {}, {}, named("surface"));
+    w.delivered(job, *sink, kPositions);
+    EXPECT_EQ(w.stored(job), (job == 2 ? Stored{{"check.surface", 1}, {"standin.abuf", 1}} : Stored{{"standin.abuf", 1}})) << "camera " << job;
+    if (job == 2) drawn = w.draws("check.surface");
+  }
+  EXPECT_EQ(w.draws("check.surface"), drawn) << "the third camera's views evaluated it anew";
+}
+
 // Nor where a position publishes the view though a later one had begun to, whose claim it takes over.
 TEST(TraceLoop, ASurfaceUnderAViewTakenOverIsNotStored) {
   constexpr std::uint32_t kPositions = 12;

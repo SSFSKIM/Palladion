@@ -509,7 +509,12 @@ struct Engine::JobRt {
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::shared_ptr<const Described>> described;
   // What each described position chose for its products, and which keys it put in wants_; both go with its description.
   struct Picks {
-    std::map<Key, bool> keep;
+    struct Pick {
+      bool keep = false;
+      bool under = false;  // its nearest one above is stored: so is this one, as good as
+      bool stored() const { return !keep || under; }
+    };
+    std::map<Key, Pick> keep;
     bool all = false;  // publish everything that fits the store, whatever was chosen
     Sized sized;
     std::uint32_t views = 0;  // of its last instance (Views::views)
@@ -703,7 +708,7 @@ class Engine::Resolver final : public graph::Resolver {
       made.insert(k);
       // Also where another position had begun it and no one asked whether to keep it: what lies under it goes by this.
       const AttRt& a = *e_.atts_.at(att_);
-      e_.jobs_.at(a.job)->picks[{a.stream, a.pos}].keep[k] = false;
+      e_.jobs_.at(a.job)->picks[{a.stream, a.pos}].keep[k].keep = false;
       return reply({graph::Answer::Publish, p, {}});
     }
     return reply({graph::Answer::Read, p, split});
@@ -1708,31 +1713,33 @@ bool Engine::keeps(const AttRt& a, Key key, const graph::ProductRequest& r, bool
   JobRt::Picks& picks = j.picks[{a.stream, a.pos}];
   const auto pick = picks.keep.find(key);
   const auto before = keptAt_.find(key);
-  const bool again = before != keptAt_.end() && before->second->second != at;
+  const bool again = before != keptAt_.end() && before->second->at != at;
   if (again && pick == picks.keep.end()) {
-    const auto& [job, stream, pos] = before->second->second;
+    const auto& [job, stream, pos] = before->second->at;
     ++(jobs_.at(job)->described.contains({stream, pos}) ? j.keptAsks.live : j.keptAsks.gone);
   }
-  bool keep = false;
+  const auto [first, last] = wants_.equal_range(key);
+  const auto own = std::find_if(first, last, [&](const auto& w) { return w.second.at == at; });
+  const Key over = own != last ? own->second.over : 0;
+  bool keep = false, under = pick != picks.keep.end() && pick->second.under;
   if (!fits) {
     keep = true;
   } else if (picks.all || r.offset_read) {
     keep = false;
   } else if (pick != picks.keep.end()) {
-    keep = pick->second;
+    keep = pick->second.keep;
   } else if (j.job.spec.cls == Class::Master || j.job.spec.streams[a.stream - j.firstStream].positions > 1) {
-    const auto [first, last] = wants_.equal_range(key);
-    const auto own = std::find_if(first, last, [&](const auto& w) { return w.second.at == at; });
-    const Key over = own != last ? own->second.over : 0;  // asked for before this one
+    // Whoever wants it finds the one above it, which was asked for before it. Not where it was last kept under another
+    // one, or under none: then what is above it changes, as when an edit moves the camera, and it is found again itself.
     const auto above = picks.keep.find(over);
-    keep = (over && above != picks.keep.end() && !above->second &&
-            std::all_of(first, last, [&](const auto& w) { return w.second.over == over; })) ||
-           (!again && std::all_of(first, last, [&](const auto& w) { return w.second.at == at; }));
+    under = over && above != picks.keep.end() && above->second.stored() && (!again || before->second->over == over) &&
+            std::all_of(first, last, [&](const auto& w) { return w.second.over == over; });
+    keep = under || (!again && std::all_of(first, last, [&](const auto& w) { return w.second.at == at; }));
   }
-  picks.keep[key] = keep;
+  picks.keep[key] = {keep, under};
   if (keep) {
     if (before != keptAt_.end()) keptBefore_.erase(before->second);
-    keptAt_[key] = keptBefore_.emplace(keptBefore_.end(), key, at);
+    keptAt_[key] = keptBefore_.insert(keptBefore_.end(), KeptBefore{key, at, over});
     trimKept();
   }
   return keep;
@@ -1740,7 +1747,7 @@ bool Engine::keeps(const AttRt& a, Key key, const graph::ProductRequest& r, bool
 
 void Engine::trimKept() {
   while (keptBefore_.size() > std::max(kKeptBefore, 2 * wants_.size())) {
-    keptAt_.erase(keptBefore_.front().first);
+    keptAt_.erase(keptBefore_.front().key);
     keptBefore_.pop_front();
   }
 }
