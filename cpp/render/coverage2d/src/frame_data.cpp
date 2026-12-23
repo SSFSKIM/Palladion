@@ -24,7 +24,7 @@ struct Run {
   uint64_t bytes = 0;
   ir::Hash name;
 };
-constexpr uint64_t kLongRun = 2 << 20, kAlone = 1 << 20, kMostResident = uint64_t(1) << 30;
+constexpr uint64_t kLongRun = 1 << 20, kAlone = 1 << 19, kMostResident = uint64_t(1) << 30;
 uint64_t bytes_of(const PictureWords& p) { return (uint64_t(p.words) * 4 + 15) / 16 * 16; }
 
 // Where a run ends hangs on its own pictures, so a changed one changes its own run and leaves the others.

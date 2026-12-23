@@ -60,6 +60,8 @@ class SoftStore {
   std::shared_ptr<const Cells> get(const CellsJob& job, const CpuResources& resources);
   // The same, when they are asked for.
   std::shared_ptr<const Later<Cells>> later(CellsJob job, const CpuResources& resources);
+  // content_box, kept by the content's hash.
+  std::optional<std::array<double, 4>> box(const scene::PictureContent& content, const CpuResources& resources);
   size_t bytes() const;    // held now
   uint64_t made() const;   // pictures drawn and blurred
   ImageStore& images();    // the package's, kept beside them under a bound of their own
