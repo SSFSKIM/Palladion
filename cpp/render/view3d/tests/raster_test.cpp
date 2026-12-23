@@ -43,7 +43,7 @@ TEST_P(RasterOutputs, AnOpaqueFrameOfOneStepIsOneWork) {
     EXPECT_EQ(ran({}, {.form = o, .output = output}), (Ran{raster(o)}));
     EXPECT_EQ(ran({.overlay = true}, {.form = o, .output = output}), (Ran{raster(o), kOverlay}));
     EXPECT_EQ(ran({.empty = true}, {.form = o, .output = output}), (Ran{raster(o)}));
-    EXPECT_EQ(ran({.formula = true}, {.form = o, .output = output}), (Ran{exprnodes::kTapeImplementation, exprnodes::kTapeImplementation, raster(o)}));
+    EXPECT_EQ(ran({.formula = true}, {.form = o, .output = output}), (Ran{exprnodes::kTapeImplementation, raster(o)}));
     EXPECT_EQ(ran({}, {.form = o, .width = 1366, .height = 11, .dispatch_ns = 20'000, .output = output}), (Ran{raster(o)}));
   }
 }

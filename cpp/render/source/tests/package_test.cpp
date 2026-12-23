@@ -343,8 +343,9 @@ TEST_F(PackageTest, RefusesBadPositionOrMeshInsteadOfDroppingTheDraw) {
   EXPECT_TRUE(refusal.contains("is torn") && refusal.contains("entity")) << refusal;
 }
 
-// Surfaces given as a formula: one node per distinct evaluation, however many draws and shutter steps read it, and the
-// scene's formulas lowered once. The trace device runs no shader, but the loop records every pass of the job.
+// Surfaces given as a formula: one node for those that hold still and one for those that change, however many draws and
+// shutter steps read them, and the scene's formulas lowered once. The trace device runs no shader, but the loop records
+// every pass of the job.
 TEST_F(PackageTest, SurfacesGivenAsAFormulaAreEvaluatedOnceAndDrawn) {
   using eval::test::constant;
   eval::test::Package p;
@@ -353,7 +354,7 @@ TEST_F(PackageTest, SurfacesGivenAsAFormulaAreEvaluatedOnceAndDrawn) {
   p.camera();
   const auto u = p.b.param(0), v = p.b.param(1), t = p.b.time();
   const auto moving = p.surface(0, u, v, u * v);
-  p.surface(0, u, v, u * v);       // the same evaluation at another place
+  p.surface(0, u, v, u * v);      // the same surface at another place
   p.surface(0, u, v, u * v * t);  // changes inside the shutter
   p.tween(moving, schema::PropertyId::Translation, span, constant({0, 0, 0}), constant({3, 0, 0}));
   auto package = eval::test::build(p);
@@ -387,15 +388,15 @@ TEST_F(PackageTest, SurfacesGivenAsAFormulaAreEvaluatedOnceAndDrawn) {
     evaluated += node.kind->id == exprnodes::kKind;
     if (node.kind->id != "engine.view3d") continue;
     ++views;
-    ASSERT_EQ(node.inputs.at(0).size(), 3u);
-    EXPECT_EQ(node.inputs[0][0].node, node.inputs[0][1].node);
-    EXPECT_NE(node.inputs[0][0].node, node.inputs[0][2].node);
+    ASSERT_EQ(node.inputs.at(0).size(), 2u);
+    EXPECT_NE(node.inputs[0][0].node, node.inputs[0][1].node);
   }
   EXPECT_EQ(evaluated, 2u);
   EXPECT_EQ(views, 8u);
   ASSERT_TRUE(frame->context->producers.expressions);
-  EXPECT_EQ(frame->context->producers.expressions->nodes().size(), 2u);
+  EXPECT_EQ(frame->context->producers.expressions->groups().size(), 2u);
   EXPECT_EQ(frame->context->producers.view->view3d.surfaces.size(), 3u);
+  EXPECT_EQ(frame->context->producers.view->view3d.surface_groups, 2u);
 
   graph::InstanceContext ctx;
   ctx.device = device.get();
