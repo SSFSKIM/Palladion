@@ -638,7 +638,7 @@ Layer layerOf(float4 light, float4 display) {
     return to;
 }
 // What lies over a view's solid surfaces about a place.
-//   Layer: the transparent layer that was found there, over those no nearer than `near`.
+//   Found: the transparent layer that was found there, over those no nearer than `near`.
 //   Own: each pixel's own layer, where nothing was found there or nothing that can be read. It may be that something solid
 //   hides the layer there, and beside that thing's edge it goes on. `near`: the nearness of what is seen at the pixel
 //   itself, or more than any where the layer is known to be there.
@@ -688,7 +688,9 @@ bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, fl
     moved = moved || from != k || any(abs(hit.motion) > kStill);
     if (!again && from == 2u) return false;
     Hit on = {at, kNone, float2(0)};
-    if (kind == GLASS && (g.kinds[tile] & kSees) != 0u) {  // csHiddenGlass and csOverGlass come to other tiles too
+    // csHiddenGlass and csOverGlass come to tiles that no transparent layer reaches too: those have the solid light alone.
+    const bool sees = kind == GLASS && (g.kinds[tile] & kSees) != 0u;
+    if (sees) {
         on = place<1, again>(k, tile, at, t, starts.ownGlass, starts.glassy, starts.hereGlass, fromGlass);
         moved = moved || fromGlass != k || any(abs(on.motion) > kStill);
     }
@@ -697,7 +699,7 @@ bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, fl
     Over over = Over.Nothing;
     Layer layer = {float4(0), float3(0), 1.0};
     float near = on.near;
-    if (kind == GLASS && near != kNone) {
+    if (sees && near != kNone) {
         bool none = false;
         [loop] for (uint v = 0; v < g.p->views; ++v) {
             if (v != fromGlass) continue;
@@ -710,7 +712,7 @@ bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, fl
         }
         over = none && from != 2u ? Over.Own : Over.Found;
         if (over == Over.Own) near = 1e30;
-    } else if (kind == GLASS && from != 2u) {
+    } else if (sees && from != 2u) {
         over = Over.Own;
         near = nearAt<0>(r, at);
     }
