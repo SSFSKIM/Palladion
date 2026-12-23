@@ -405,8 +405,8 @@ impl Lower<'_> {
                     let ends = [0.0, 1.0].map(|a| transferred(&v.alpha, a));
                     let within = ends.iter().all(|v| (0.0..=1.0).contains(v));
                     let ends = ends.map(|v| f64::from(v.clamp(0.0, 1.0)));
-                    // Where nothing is, the colour is black.
-                    let black = read[i] == Read::Alpha || items.is_empty() || one_color(&items) == Some(BLACK);
+                    // Where nothing is, the colour is black, and of a shape without half-covered parts nothing is left.
+                    let black = read[i] == Read::Alpha || hard(&items) || one_color(&items) == Some(BLACK);
                     match ends {
                         _ if !(line && within || hard(&items)) => return Err("feComponentTransfer".into()),
                         [0.0, by] => faded(id, items, by),
