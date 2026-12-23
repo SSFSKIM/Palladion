@@ -288,16 +288,20 @@ def settle(record, size, passes):
             record.setdefault("passes", {})[name] = found
 
 
-def pack(which, directories):
-    """Readings of the same tree and host, a size each, as the set's record: reading.json and pictures.json."""
+def pack(which, directories, name="reading"):
+    """Readings of the same tree and host, a size or some of its shots each, as the set's record: NAME.json, and pictures.json."""
     found = [json.loads((d/"reading.json").read_text()) for d in directories]
-    same = lambda r: {k: r.get(k) for k in ("set", "shots", "gpu", "flags")}
+    same = lambda r: {k: r.get(k) for k in ("set", "gpu", "flags")}
     require(all(r["complete"] and same(r) == same(found[0]) for r in found), "not one set's readings")
-    record = dict(found[0], sizes={size: rows for r in found for size, rows in r["sizes"].items()})
-    record["commits"] = {size: r["commit"] for r in found for size in r["sizes"]}
+    read_ = {n: a for r in found for n, a in r["shots"].items()}
+    record = dict(found[0], shots={n: a for n, a in json.loads((SETS/which/"set.json").read_text())["shots"].items() if n in read_}, sizes={}, commits={})
     del record["commit"]
+    for r in found:
+        for size, rows in r["sizes"].items():
+            require(record["commits"].setdefault(size, r["commit"]) == r["commit"], f"{size}: two trees")
+            record["sizes"].setdefault(size, {}).update(rows)
     settle(record, WHOLE[0], [json.loads(p.read_text()) for d in directories for p in sorted(d.glob("again-*.json"))])
-    (SETS/which/"reading.json").write_text(json.dumps(record, indent=1) + "\n")
+    (SETS/which/f"{name}.json").write_text(json.dumps(record, indent=1) + "\n")
     seen = [json.loads(p.read_text()) for d in directories for p in sorted(d.glob("pictures-*.json"))]
     if seen:
         rows = [dict(shot=n, rows=[r for part in seen for s in part if s["shot"] == n for r in s["rows"]],
@@ -341,6 +345,28 @@ def table(record):
             waits = [f(row.get(k)) for k in ("nothing", "changed") for f in (lambda r: r and r["wall_s"], lambda r: r and r["wall_s"]-r["plan_s"]-r["draw_s"]-r["join_s"])]
             out.append(f"| `{name}` | {cell(first and first['frames']/first['fps'], '.0f')} | {cell(first and first['rendered']/first['frames'], '.0%')} | "
                        f"{cell(five_minutes(row), '.1f')} | {cell(five_minutes(large[name]), '.1f')} | " + " | ".join(cell(w, '.1f') for w in waits) + " |")
+    return out
+
+
+def again(judged, later, sharp):
+    """A later landing's page: five minutes of each family, then a video of each shot, as `judged` had them, as a user of the `later`
+    one gets them, and without the blur that it gives 3D. Shots without 3D are the same `sharp`."""
+    small, large = WHOLE[0], "3840x2160"
+    bare = {n: dict(r, masters=r["masters"][-1:]*2) for n, r in sharp["sizes"][small].items()}  # the first of the two made its pipelines too
+    without = dict(later, sizes={small: {**later["sizes"][small], **bare}})
+    out = ["| Seconds for five minutes | Aim | the forty-seventh | **the forty-eighth** | without blur | 4K, the forty-seventh | 4K |", "|---|---:|---:|---:|---:|---:|---:|"]
+    old, new, still, wide, wider = score(judged, small), score(later, small), score(without, small), score(judged, large), score(later, large)
+    blurred = {later["shots"][n]["family"] for n in sharp["shots"] if n != "orbits"}
+    for family, about in AIMS.items():
+        out.append(f"| {family} | {about['aim']} | {old[family]['seconds']:.1f} | **{new[family]['seconds']:.1f}** | {format(still[family]['seconds'], '.1f') if family in blurred else 'has none'} | "
+                   f"{wide[family]['seconds']:.0f} | {wider[family]['seconds']:.0f} |")
+    took = lambda r: mean(m["seconds"] for m in r["masters"]) if len(r.get("masters", ())) == 2 else None
+    cell = lambda v: "–" if v is None else f"{v:.1f}"
+    out += ["", "| Seconds a video | the forty-seventh | **the forty-eighth** | without blur | blur costs | 4K, the forty-seventh | 4K |", "|---|---:|---:|---:|---:|---:|---:|"]
+    for name, row in later["sizes"][small].items():
+        one = took(bare[name]) if name in bare and name != "orbits" else None
+        out.append(f"| `{name}` | {cell(took(judged['sizes'][small][name]))} | **{cell(took(row))}** | {cell(one)} | {f'{took(row)/one:.1f} times' if one else '–'} | "
+                   f"{cell(took(judged['sizes'][large][name]))} | {cell(took(later['sizes'][large][name]))} |")
     return out
 
 
@@ -391,6 +417,7 @@ if __name__ == "__main__":
     p = sub.add_parser("pack", help="readings of one tree as the set's record")
     p.add_argument("set")
     p.add_argument("directories", type=Path, nargs="+")
+    p.add_argument("--name", default="reading", help="another reading of the set, beside the one it was judged by")
     p = sub.add_parser("score", help="a reading's figures by family")
     p.add_argument("directory", type=Path)
     args = parser.parse_args()
@@ -402,7 +429,7 @@ if __name__ == "__main__":
     elif args.command == "pictures":
         pictures(args.directory.resolve(), args.jobs, args.shots)
     elif args.command == "pack":
-        pack(args.set, args.directories)
+        pack(args.set, args.directories, args.name)
     else:
         record, seen = json.loads((args.directory/"reading.json").read_text()), args.directory/"pictures.json"
         if len(record["sizes"]) == 2:

@@ -71,6 +71,25 @@ def test_a_shot_whose_passes_disagree_stands_with_the_second_quickest_of_four():
         unseen.settle(reading(a=10.), "x", [reading(a=12.)])
 
 
+def test_a_reading_in_parts_is_packed_whole_and_one_of_two_trees_refused(tmp_path, monkeypatch):
+    about = dict(a=dict(family="science"), b=dict(family="science"), c=dict(family="3D with light"))
+    (tmp_path/"sets/9").mkdir(parents=True)
+    (tmp_path/"sets/9/set.json").write_text(json.dumps(dict(shots=about)))
+    monkeypatch.setattr(unseen, "SETS", tmp_path/"sets")
+    row = lambda s: dict(masters=[dict(seconds=s, frames=600)]*2)
+    def part(name, commit, size, **rows):
+        (tmp_path/name).mkdir()
+        (tmp_path/name/"reading.json").write_text(json.dumps(dict(set="9", gpu="g", flags=[], complete=True, commit=commit, shots={n: about[n] for n in rows}, sizes={size: {n: row(s) for n, s in rows.items()}})))
+        return tmp_path/name
+    small, large = "1920x1080", "3840x2160"
+    unseen.pack("9", [part("small", "one", small, a=1., b=2., c=3.), part("deep", "two", large, c=30.), part("flat", "two", large, a=10., b=20.)], "later")
+    found = json.loads((tmp_path/"sets/9/later.json").read_text())
+    assert list(found["shots"]) == ["a", "b", "c"] and found["commits"] == {small: "one", large: "two"}
+    assert {n: r["masters"][0]["seconds"] for n, r in found["sizes"][large].items()} == dict(a=10., b=20., c=30.)
+    with pytest.raises(ValueError, match="two trees"):
+        unseen.pack("9", [part("more", "one", large, a=1.), tmp_path/"deep"], "later")
+
+
 def test_a_shot_that_the_ones_before_it_slow_is_named():
     row = lambda seconds, used: dict(masters=[dict(seconds=seconds)]*2, used=dict(seconds=used))
     found = unseen.slowed(dict(sizes={"1920x1080": dict(orbits=row(5.3, 9.7), rotation=row(1.75, 1.85), quicker=row(3., 2.), ivt=dict(failed="no video")), "3840x2160": dict(orbits=dict(masters=[]))}))
