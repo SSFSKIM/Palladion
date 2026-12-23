@@ -232,6 +232,8 @@ std::vector<std::array<uint64_t, 2>> row_hashes(const TileLists& lists, const Cp
           continue;
         }
         const PlacedGradient& g = paints.gradients[p.gradient];
+        for (const float f : g.form) words.push_back(std::bit_cast<uint32_t>(f));
+        words.push_back(std::bit_cast<uint32_t>(g.reach));
         words.insert(words.end(), g.place.begin(), g.place.end());
         Words{words}.add(g.list->stops);
       }

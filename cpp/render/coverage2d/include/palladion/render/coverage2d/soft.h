@@ -4,11 +4,12 @@
 //
 //  * Kept: the content on its own coarse grid, cells of a third of the blur's width along each axis of its space, under
 //    one kernel of 23 taps along the rows and one down the columns. It is read through the frame's map as a quadratic
-//    spline's mean over the pixel (picture_at). Nothing of the frame is in it.
+//    spline's mean over the pixel (colour_at). Nothing of the frame is in it.
 //  * Narrow: the content on the frame's own pixels under a few taps, for a blur of about a pixel or less.
 //  * Which: by the blur's wide side in pixels, the kept one from 1.25 on, the narrow one up to 1, a mixture between. A
 //    blur more than kUneven times as wide as it is narrow (0 along one axis) has no grid of its own and is always narrow.
-//  * In linear light the narrow one's mean goes back to the frame's own as the blur goes to nothing.
+//  * A blur in linear light is done there; its cells are then encoded, so they are read as all others are. The narrow
+//    one's mean goes back to the frame's own as the blur goes to nothing.
 //  * A picture inside another content lies in that one's cells as in a frame's pixels.
 #pragma once
 #include <memory>
@@ -39,6 +40,7 @@ struct CellsJob {
   uint32_t width = 0, height = 0;
   CellMean mean;
   std::vector<Tap> along, across;  // the two passes; none: no blur
+  bool kept = false;               // to be read through the spline
   ir::Hash name() const;
 };
 
@@ -68,6 +70,8 @@ struct SoftTimes {
 // A content's cells, unblurred, then blurred.
 Cells draw_cells(const CellsJob& job, const CpuResources& resources, SoftStore& inner);
 Cells blurred(Cells cells, std::span<const Tap> along, std::span<const Tap> across);
+// Colours in linear light to encoded ones; of a kept picture so that its spline has what the cells had.
+Cells encoded(Cells cells, bool kept);
 
 // The box of all a content shows, in its own space (y up): x0, y0, x1, y1. Nullopt: nothing.
 std::optional<std::array<double, 4>> content_box(const scene::PictureContent& content, const CpuResources& resources);

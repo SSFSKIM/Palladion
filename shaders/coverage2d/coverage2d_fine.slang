@@ -326,7 +326,7 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
   bool touched=false;
   for (uint s=cut; s<n; ++s) {
     const uint db=sDraw[s]*G2_DRAW_WORDS, flags=gDraws[db+10u], rule=flags&1u;
-    const Drawn one = drawn(gDraws,paintWords(db),1.0f-asfloat(gDraws[db+14u]),whatOf(db),p);
+    const Drawn one = solidOf(fixedColor(db),1.0f-asfloat(gDraws[db+14u]),whatOf(db));
     const float om = one.keep;
     const uint cnt=sCnt[s];
     uint cov = 65536u, bits = 15u;

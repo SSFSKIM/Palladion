@@ -81,18 +81,11 @@ float baseKeep() { return FOLDS != 0 && cU(C_BASE+3) != 0u ? 0.0f : 1.0f; }
 bool opaqueTile(uint draw, bool solid) {
   return FOLDS != 0 && (cU(C_BASE+3) != 0u || (solid && (gDraws[draw*G2_DRAW_WORDS+10u]&2u) != 0u));
 }
-// The paint table's word of a draw's row, and whether it is a gradient.
-uint whatOf(uint db) { return PAINTS != 0 ? gDraws[db+10u]>>8 : 0u; }
-bool graded(uint db) { return PAINTS != 0 && (whatOf(db)&15u) != PAINT_SOLID; }
+uint whatOf(uint db) { return PAINTS != 0 ? gDraws[db+10u]>>8 : 0u; }  // PAINT_WHAT's word
 // Four raw premultiplied channels. Add the rounding bit only after
 // conversion: adding .5 to a float above 2^23 can change an exact integer.
 uint4 fixedColor(uint db) {
   float4 f = asfloat(uint4(gDraws[db+11],gDraws[db+12],gDraws[db+13],gDraws[db+14])) * 16777216.0f;
   uint4 q = uint4(f);
   return q + uint4(f-float4(q)>=.5f);
-}
-// The words of its row that `drawn` takes: a gradient's as they are.
-uint4 paintWords(uint db) {
-  if (graded(db)) return uint4(gDraws[db+11],gDraws[db+12],gDraws[db+13],gDraws[db+14]);
-  return fixedColor(db);
 }

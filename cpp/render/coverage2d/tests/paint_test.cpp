@@ -273,6 +273,7 @@ TEST(CoveragePaint, AtOnceFarAndNear) {
     for (int k = 0; k < 40; ++k) {
       const C4 got = colour_at(p, placed, int(rng() % 3856), int(rng() % 2176));
       std::string words;
+      if (!placed.empty()) for (const float f : placed[0].form) words += std::to_string(f) + " ";
       if (!placed.empty()) for (const uint32_t w : placed[0].place) words += std::to_string(w) + " ";
       ASSERT_LE(std::max({got[0], got[1], got[2]}), got[3]) << i << " kind " << p.kind() << " place " << words << " size " << size << " far " << far;
       ASSERT_LE(got[3], 1u << 24) << i;

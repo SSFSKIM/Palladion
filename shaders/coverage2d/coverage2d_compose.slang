@@ -87,18 +87,11 @@ void store<let IDS : bool>(uint tile, uint q, uint2 p, uint4 y5, uint entity, bo
     if (IDS && (PAINTS == 0 || (g.base >> 31) != 0u)) storeId(p, entity);
 }
 
-struct Row {
-    uint4 color;
-    uint4 rest;
-    float keep() { return asfloat(rest[PAINT_KEEP - 4]); }
-    uint entity() { return rest[PAINT_ENTITY - 4]; }
-    uint what() { return PAINTS != 0 ? rest[PAINT_WHAT - 4] : 0u; }
-};
 Row rowOf(uint entry) {
     uint4* at = (uint4*)g.paints + PAINT_WORDS / 4 * (entry & 0x3FFFFFFFu);
     return Row(at[0], at[1]);
 }
-Drawn drawnAt<let RARE : bool>(Row row, uint2 pixel) { return drawnBy<RARE>(g.paints, row.color, row.keep(), row.what(), pixel); }
+Drawn drawnAt<let RARE : bool>(Row row, uint2 pixel) { return drawnBy<RARE>(g.paints, row, pixel); }
 bool based() { return PAINTS != 0 && (g.base & 0x7FFFFFFFu) != 0u; }
 uint4 baseColor() {
     if (!based()) return uint4(0u);

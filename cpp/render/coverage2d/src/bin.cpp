@@ -828,9 +828,7 @@ void put_groups(Upload& u, const GroupTable& t, std::span<const Paint> paints, c
     for (U i=t.paint[d]; i<end; ++i) {
       Draw more = draw;
       more.flags = (draw.flags&(1u|G2_GROUPED)) | paints[i].what<<8;
-      const auto row = paint_row(paints[i],placed,table);
-      for (size_t k=0; k<4; ++k)
-        more.paint.color[k] = more.flags&G2_GRADIENT ? std::bit_cast<float>(row[k]) : paints[i].color[k];
+      std::ranges::copy(paints[i].color,more.paint.color.begin());
       const auto words = std::bit_cast<std::array<U,G2_DRAW_WORDS>>(more);
       to.insert(to.end(),words.begin(),words.end());
     }
@@ -956,6 +954,12 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
   U hidden = 0;  // draws before this one lie in a group that lets nothing through
   bool plain = !s.base;
   if (s.base) std::ranges::copy(base_colour(*s.base),u.constants.begin()+C_BASE);
+  const auto solids = [&](size_t end) {  // the draws up to `end` before the first of a step that has another paint
+    while (members.size() < end) {
+      const Draw& d = shown[members.size()];
+      members.push_back({U(members.size()),0,{d.paint.color,d.paint.entity,d.flags>>8}});
+    }
+  };
   U index = 0;
   shown.reserve(s.draws.size());
   names.reserve(s.draws.size());
@@ -1007,14 +1011,11 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
       *v = flush_denormal(*v);
     U flags = U(!d->stroke && d->fill_rule == schema::FillRule::EvenOdd) | (U(paint.opaque())<<1) | paint.what<<8;
     shown.push_back({original,path,map,flags,{paint.color,paint.entity}});
-    if (flags&G2_GRADIENT) shown.back().paint.color[0] = std::bit_cast<float>(paint.gradient);
-    if (!s.groups.empty()) members.push_back({U(at),clips,paint});
+    if (s.groups.empty() && plain) continue;
+    solids(shown.size()-1);
+    members.push_back({s.groups.empty() ? U(members.size()) : U(at),clips,paint});
   }
-  if (members.empty() && !plain) for (const Draw& d : shown) {
-    Paint paint{d.paint.color,d.paint.entity,d.flags>>8};
-    if (d.flags&G2_GRADIENT) paint.gradient = std::bit_cast<U>(d.paint.color[0]), paint.color[0] = 0;
-    members.push_back({U(members.size()),0,paint});
-  }
+  if (!plain) solids(shown.size());
 
   for (size_t i=0; i<names.size(); ++i)
     names[i].words = std::span(bits).subspan(starts[i],(i+1 < starts.size() ? starts[i+1] : bits.size())-starts[i]);
@@ -1092,11 +1093,6 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
   const Paints placed({},gradients,{},nullptr,pictures);
   if (!gradients.empty() || !pictures.empty()) {
     table = paint_table(placed,rows);
-    for (Draw& d : u.draws) if (d.flags&G2_GRADIENT) {
-      const Paint p{{0,0,0,d.paint.color[3]},d.paint.entity,d.flags>>8,std::bit_cast<U>(d.paint.color[0])};
-      const auto row = paint_row(p,placed,table);
-      for (size_t k=0; k<4; ++k) d.paint.color[k] = std::bit_cast<float>(row[k]);
-    }
   }
   if (u.folds) put_groups(u,groups,paints,placed,table,s.base ? std::optional(base_colour(*s.base)) : std::nullopt);
   summary.finish(groups,paints,extents);

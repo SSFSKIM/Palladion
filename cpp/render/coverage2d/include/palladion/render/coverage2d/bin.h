@@ -87,7 +87,7 @@ struct Draw {
   uint32_t original, path;  // its path's first word
   LastMap map;
   uint32_t flags;
-  // A solid's colour, premultiplied; or the bits of a gradient's words.
+  // Paint::color, which is read of a solid.
   struct {
     std::array<float, 4> color;
     uint32_t entity;

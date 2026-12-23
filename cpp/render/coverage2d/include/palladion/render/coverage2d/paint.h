@@ -33,7 +33,7 @@ struct ColourList {
   schema::Spread spread;
   bool opaque = false, hard = false;  // has it a hard stop?
   bool plain = false;                 // every cell holds its colours
-  uint32_t bits = 0;                  // PLACE_BITS
+  uint32_t bits = 0;                  // PAINT_BITS
   float fine = 0;                     // with a reach past this a pixel needs the mean at every corner, else at hard stops alone
   C4 first, last, mean;               // before the first stop, after the last, and over the whole period
   uint32_t entries() const { return words[LIST_ENTRIES]; }
@@ -43,7 +43,9 @@ struct ColourList {
 std::shared_ptr<const ColourList> colour_list(const scene::StopList& stops, schema::Spread spread);
 
 struct PlacedGradient {
-  std::array<uint32_t, PLACE_WORDS> place{};
+  std::array<float, 3> form{};              // T
+  float reach = 0;                          // PLACE_REACH
+  std::array<uint32_t, PLACE_WORDS> place{};  // a radial one's
   std::shared_ptr<const ColourList> list;
 };
 
@@ -61,14 +63,14 @@ struct Cells {
 };
 struct ImageCopy;  // image.h
 struct PlacedPicture {
-  std::array<uint32_t, PICTURE_WORDS> place{};  // the words of the table in it are the table's to fill
+  std::array<uint32_t, IMAGE_WORDS> place{};    // PICTURE_WORDS of them, or an image's; the words of the table in it are the table's to fill
   std::shared_ptr<const Cells> kept, narrow;    // either may be missing
   std::array<std::shared_ptr<const ImageCopy>, 2> copies;  // of an image, whose place it then is
   std::array<int, 4> reach{};                   // the pixels it can show in: from, up to
 };
 
 struct Paint {
-  std::array<float, 4> color{};  // solid: premultiplied, encoded. A gradient: its opacity in [3]
+  std::array<float, 4> color{};  // solid: premultiplied, encoded. A gradient: its opacity in [3]. A picture: its tint
   uint32_t entity = 0;
   uint32_t what = PAINT_SOLID;   // PAINT_WHAT's word
   uint32_t gradient = 0;         // of Paints::gradients, or of its pictures, images among them
@@ -113,13 +115,10 @@ C4 colour_at(const Paint& paint, const Paints& of, int x, int y);
 inline C4 colour_at(const Paint& paint, std::span<const PlacedGradient> gradients, int x, int y) {
   return colour_at(paint, Paints({}, gradients), x, y);
 }
-// What a blurred picture holds at pixel (x, y), encoded and premultiplied, before the draw's tint or opacity.
-C4 picture_at(const PlacedPicture& picture, int x, int y);
 
 // sRGB-encoded and linear light, premultiplied; what a colour has beyond its alpha is light added to it.
 C4 to_linear(const C4& encoded);
 C4 to_encoded(const C4& linear);
-std::span<const uint32_t> encode_table();
 C4 blend(uint32_t mode, const C4& below, const C4& colour);
 inline bool replaces(uint32_t mode, const C4& colour) { return mode == BLEND_NORMAL && colour[3] == 1u << 24; }
 // What it lets through of the 3D scene where it covers.

@@ -42,13 +42,13 @@ Draw2 soft(std::vector<Draw2> content, std::array<double, 2> sigma, const scene:
   return d;
 }
 // A frame whose units are pixels, the origin in its middle, y up.
-Overlay draw(std::vector<Draw2> draws, int W, int H, SoftStore* store = nullptr) {
+Overlay draw(std::vector<Draw2> draws, int W, int H, SoftStore* store = nullptr, std::vector<scene::DrawGroup> groups = {}) {
   scene::DescriptionBuilder b;
   scene::View v;
   v.frame_size = {float(W), float(H)};
   v.steps.emplace_back();
   b.view(std::move(v));
-  b.overlay_step(std::move(draws));
+  b.overlay_step(std::move(draws), std::nullopt, std::nullopt, std::move(groups));
   const CpuFrame frame(b.finish(), W, H, {}, .05f, Keys::Write, nullptr, nullptr, store);
   CpuExecutor by;
   return frame.sizes(0, by).finish();
@@ -158,6 +158,31 @@ TEST(Soft, LinearLightIsMixedBeforeTheMean) {
   const auto middle = [&](S::Interpolation light) { return pixel(draw({soft(stripes, {4, 4}, {1, 0, 0, 1, 0, 0}, {}, light)}, 64, 64), 64, 32, 32); };
   EXPECT_NEAR(middle(S::Interpolation::Linear)[0] * 255, 187.5, 1);
   EXPECT_NEAR(middle(S::Interpolation::Encoded)[0] * 255, 127.5, 1);
+}
+
+TEST(Soft, LinearLightIsTheGaussianOfLight) {
+  // White beside black, whose code is steepest where there is least light.
+  const auto code = [](double v) { return v <= .0031308 ? v * 12.92 : 1.055 * std::pow(v, 1 / 2.4) - .055; };
+  for (const double px : {1.3, 2., 6.}) {
+    const Overlay got = draw({soft({box(-90, -90, 90, 90), box(0, -90, 90, 90, {1, 1, 1, 1})}, {1, 1}, {px, 0, 0, px, .3, 0}, {}, S::Interpolation::Linear)}, 128, 32);
+    double most = 0;
+    for (int x = 0; x < 128; ++x) {
+      double mean = 0;
+      for (int k = 0; k < 16; ++k) mean += code(cdf((x + (k + .5) / 16 - 64.3) / px)) / 16;
+      most = std::max(most, std::fabs(pixel(got, 128, x, 16)[0] - mean) * 255);
+    }
+    EXPECT_LT(most, 1) << px;
+  }
+}
+
+TEST(Soft, AGroupsOpacityReachesThePicture) {
+  Draw2 half = soft({box(-10, -10, 10, 10)}, {2, 2}, {1, 0, 0, 1, 0, 0}, Vec4{1, .5f, 0, 1}), whole = half;
+  half.opacity = .5f;
+  scene::DrawGroup g;
+  g.last = 1, g.opacity = .5f, g.isolate = true;
+  const Overlay a = draw({half}, 64, 64), b = draw({whole}, 64, 64, nullptr, {g});
+  EXPECT_GT(pixel(a, 64, 32, 32)[3], .49);
+  EXPECT_EQ(a.pixels, b.pixels);
 }
 
 TEST(Soft, TheInverseTheTintAndTheDrawsOpacity) {

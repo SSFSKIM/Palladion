@@ -31,8 +31,8 @@ float4 imageRead(uint* table, uint2 copy, int64_t2 at, uint bits, int64_t2 far_,
     return sum;
 }
 
-uint4 imageAt(uint* table, uint first, uint2 pixel) {
-    uint4* place = (uint4*)(table + first);
+uint4 imageAt(uint* table, Row row, uint2 pixel) {
+    uint4* place = (uint4*)(table + row.at());
     const uint4 head = place[0], copies = place[IMAGE_COPIES / 4], from = place[IMAGE_FROM / 4], end = place[IMAGE_END / 4], step = place[IMAGE_STEP / 4];
     const int4 turn = int4(place[IMAGE_TURN / 4]);
     const uint flags = head.x, bits = IMAGE_BITS(flags), reads = head.y;
@@ -64,6 +64,6 @@ uint4 imageAt(uint* table, uint first, uint2 pixel) {
     const float alpha = (flags & IMAGE_OPAQUE) != 0u ? 1.0f : clamp(sum.w, 0.0f, 1.0f);
     float4 c = float4(clamp(sum.x, 0.0f, alpha), clamp(sum.y, 0.0f, alpha), clamp(sum.z, 0.0f, alpha), alpha);
     if ((flags & IMAGE_TINTED) != 0u) c = float4((flags & IMAGE_INVERSE) != 0u ? 1.0f - alpha : alpha);
-    c = c * asfloat(place[IMAGE_TINT / 4]);
+    c = c * asfloat(row.color);
     return uint4(fixedOf(c.x), fixedOf(c.y), fixedOf(c.z), fixedOf(c.w));
 }
