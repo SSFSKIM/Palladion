@@ -40,6 +40,7 @@
 #include "palladion/graph/key.h"
 #include "palladion/ir/container.h"
 #include "palladion/media/loop_sinks.h"
+#include "palladion/render/coverage2d/bin.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
 #include "palladion/render/view3d/shutter.h"
@@ -186,6 +187,37 @@ void cpu(const Given& g, const std::shared_ptr<const scene::OpenedScene>& scene,
   row.add("open_ms", open_ms), row.add("description_mb", description_mb), row.add("records_mb", records_mb);
   row.add("worker_mb", worker_mb), row.add("opened_mb", before);
   require(engine.settle(std::chrono::seconds(30)), "the engine did not settle");
+}
+
+// Trial (scratch/old-bytes): what the 2D front passes are given at several tolerances: chords, segments in tiles, and one
+// thread's least time of three to lay a frame out with nothing kept. No GPU.
+void curves(const Given& g, const std::shared_ptr<const scene::OpenedScene>& scene) {
+  const coverage2d::CpuResources resources = [&](const ir::Hash& id) { return scene->evaluator().resource(id).value_or(std::span<const std::uint8_t>{}); };
+  scene::Worker worker(scene);
+  std::vector<std::shared_ptr<const scene::FrameDescription>> frames;
+  for (U f = 0; f < g.count; ++f) {
+    ir::Diagnostics diagnostics;
+    frames.push_back(worker.describe(g.first + f, eval::Shutter{}, diagnostics));
+    require(frames.back() && !diagnostics.has_errors(), "a frame is not described");
+  }
+  for (const float tolerance : {.2f, .1f, .05f, .025f, .0125f, .00625f, .003f}) {
+    double chords = 0, tile = 0, words = 0, took = 0, drawn = 0;
+    for (const auto& d : frames) {
+      if (d->overlay.empty() || !d->overlay[0]) continue;
+      double least = 1e9;
+      for (int k = 0; k < 3; ++k) {
+        const auto t0 = Clock::now();
+        const auto u = coverage2d::bin::build(*d, 0, int(g.width), int(g.height), resources, tolerance);
+        least = std::min(least, ms(Clock::now() - t0));
+        if (k) continue;
+        require(u.refusal.empty(), u.refusal);
+        const auto close = coverage2d::bin::build(*d, 0, int(g.width), int(g.height), resources, tolerance, nullptr, false);
+        chords += close.bounds.chords, tile += close.bounds.incidences, words += close.path_words, ++drawn;
+      }
+      took += least;
+    }
+    std::printf("tolerance %.5f frames %g chords %.0f incidences %.0f path_kb %.0f build_ms %.3f\n", tolerance, drawn, chords / drawn, tile / drawn, words * 4 / 1024 / drawn, took / drawn);
+  }
 }
 
 // The times of a job's deliveries, in milliseconds: a job begins one frame at a time and each thread of the pool makes a
@@ -567,7 +599,7 @@ int main(int argc, char** argv) try {
   const std::string steps = argv[7];
   Given g{argv[1], argv[2], number(argv[3]), number(argv[4]), number(argv[5]), number(argv[6]), number(argv[7]), steps.ends_with('v')};
   if (argc == 10) g.pool = number(argv[8]), g.window = number(argv[9]);
-  require(g.mode == "cpu" || g.mode == "rate" || g.mode == "held" || g.mode == "passes" || g.mode == "cards" || g.mode == "plan" || g.mode == "dump", "no mode " + g.mode);
+  require(g.mode == "cpu" || g.mode == "rate" || g.mode == "held" || g.mode == "passes" || g.mode == "cards" || g.mode == "plan" || g.mode == "dump" || g.mode == "curves", "no mode " + g.mode);
   Row row;
   row.add("mode", g.mode), row.add("steps", steps), row.add("width", g.width);
   ir::Diagnostics diagnostics;
@@ -577,6 +609,7 @@ int main(int argc, char** argv) try {
   for (const auto& item : diagnostics.items()) std::cerr << item.to_json() << '\n';
   require(scene && !diagnostics.has_errors() && g.first + g.count < scene->duration(), "no such package or frames");
   if (g.mode == "cpu") cpu(g, scene, open_ms, row);
+  else if (g.mode == "curves") { curves(g, scene); return 0; }
   else if (g.mode == "cards") cards(g, scene, row);
   else if (g.mode == "plan") described(g, scene, open_ms, row);
   else drawn(g, scene, row);
