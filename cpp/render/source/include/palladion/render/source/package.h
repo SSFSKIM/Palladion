@@ -38,7 +38,10 @@ enum class Rows { None, Hashed };
 
 // Share one of these between jobs using the same opened scene. Workers
 // are exclusive during N1 evaluation, not tied to an OS thread. At most
-// the high-water mark of concurrent evaluations survives for reuse.
+// the high-water mark of concurrent evaluations survives for reuse. A frame
+// goes to the idle worker whose last frame is nearest at or below it (else
+// nearest above): a worker keeps what held since its last instant, so the
+// nearer that instant, the fewer steps it runs and records it writes.
 class SceneWorkers final {
  public:
   explicit SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened);
@@ -50,8 +53,12 @@ class SceneWorkers final {
                                                           ir::Diagnostics& diagnostics);
 
  private:
+  struct Idle {
+    std::int64_t last;  // the frame it described last
+    scene::Worker worker;
+  };
   std::mutex mutex_;
-  std::vector<scene::Worker> idle_;
+  std::vector<Idle> idle_;
 };
 
 // The strokes' outlines and the packed paths that N5's overlay has made, named by content alone: a program that lives on

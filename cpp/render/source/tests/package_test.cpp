@@ -1,9 +1,12 @@
 #include <stdlib.h>
 
+#include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <future>
 #include <mutex>
 #include <numeric>
+#include <random>
 #include <set>
 #include <gtest/gtest.h>
 #include <string>
@@ -778,6 +781,50 @@ TEST_F(PackageTest, AnAppleJobKeepsTheFoldOfOneView) {
     ASSERT_TRUE(engine.settle(std::chrono::seconds(30)));
     EXPECT_EQ(folds, std::set<std::string>{fold}) << engine.failureText(1);
   }
+}
+
+TEST(SceneWorkersPick, EachFrameHasItsBytesWhicheverIdleWorkerTakesIt) {
+  // Four threads describe a film's frames twice over in a shuffled order. Each frame goes to the idle worker nearest
+  // at or below it, else nearest above, so workers jump forward and back by any distance, and one is taken from the
+  // middle of the idle list as often as from its end: every frame's digest is the one a fresh worker gives it.
+  using eval::test::constant;
+  eval::test::Package p;
+  const auto span = p.frames(48);
+  p.t().root = span;
+  p.camera();
+  p.tween(p.mesh(0), schema::PropertyId::Translation, span, constant({0, 0, 0}), constant({3, 0, 0}));
+  p.tween(p.mesh(0), schema::PropertyId::Scale, span, constant({1, 1, 1}), constant({2, 1, 1}));
+  auto package = eval::test::build(p);
+  ASSERT_TRUE(package);
+  ir::Diagnostics diag;
+  const auto opened = scene::OpenedScene::open(std::move(package->file), diag);
+  ASSERT_TRUE(opened) << eval::test::messages(diag);
+  const eval::Shutter shutter{2};
+  const std::int64_t frames = opened->duration();
+  std::vector<ir::Hash> want(static_cast<std::size_t>(frames));
+  for (std::int64_t f = 0; f < frames; ++f) {
+    const auto d = scene::Worker(opened).describe(f, shutter, diag);
+    ASSERT_TRUE(d) << eval::test::messages(diag);
+    want[std::size_t(f)] = d->digest;
+  }
+  std::vector<std::int64_t> order;
+  for (int lap = 0; lap < 2; ++lap)
+    for (std::int64_t f = 0; f < frames; ++f) order.push_back(f);
+  std::shuffle(order.begin(), order.end(), std::mt19937(7));
+  SceneWorkers workers(opened);
+  std::vector<ir::Hash> got(order.size());
+  std::atomic<std::size_t> next{0};
+  std::vector<std::future<void>> threads;
+  for (int k = 0; k < 4; ++k)
+    threads.push_back(std::async(std::launch::async, [&] {
+      for (std::size_t at; (at = next.fetch_add(1)) < order.size();) {
+        ir::Diagnostics x;
+        if (const auto d = workers.describe(order[at], shutter, x)) got[at] = d->digest;
+      }
+    }));
+  for (auto& t : threads) t.get();
+  for (std::size_t at = 0; at < order.size(); ++at)
+    EXPECT_EQ(got[at], want[std::size_t(order[at])]) << "frame " << order[at];
 }
 
 }  // namespace
