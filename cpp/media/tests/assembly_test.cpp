@@ -1,4 +1,5 @@
 // Whole files (C7): chunks made with the pinned ffmpeg, joined with a mix, and read back.
+#include "../src/hevc_syntax.h"
 #include "palladion/media/assembly.h"
 
 #include <gtest/gtest.h>
@@ -301,6 +302,60 @@ TEST_F(Assembly, AnMp4IsOfHevcStreamsOfOneKind) {
     std::ofstream(at("s.aac")) << "not a sound";
     q.sound = at("s.aac"), q.soundSamples = 38400;
     refused({a}, 24, "is not AAC in ADTS");
+}
+
+// As an M1 Max's chunks and an M4's do: the same stream, but for how many pictures it has a decoder keep.
+TEST_F(Assembly, ChunksThatDifferInTheDecodersBufferAloneAreJoined) {
+    const std::string few = hevc("vt-360p.hevc");
+    std::ifstream in(few, std::ios::binary);
+    const std::vector<uint8_t> all(std::istreambuf_iterator<char>(in), {});
+    std::vector<uint8_t> more;
+    uint32_t stated = 0;
+    for (size_t at = hevc::nextUnit(all, 0); at < all.size();) {
+        const size_t next = hevc::nextUnit(all, at);
+        size_t end = next < all.size() ? next - 3 : all.size();
+        while (end > at && all[end - 1] == 0) --end;
+        const std::span<const uint8_t> unit(all.data() + at, end - at);
+        more.insert(more.end(), {0, 0, 0, 1});
+        const uint32_t had = hevc::withPictureBuffer(unit, 11, more);
+        if (!had) more.insert(more.end(), unit.begin(), unit.end());
+        stated = std::max(stated, had);
+        at = next;
+    }
+    ASSERT_GT(stated, 0u);
+    ASSERT_LT(stated, 11u);
+    // Cut short anywhere, a set is refused or read to its end.
+    for (size_t at = hevc::nextUnit(all, 0), n = 0; n < 2; ++n, at = hevc::nextUnit(all, at))
+        for (size_t length = 0; length < 40; ++length) {
+            std::vector<uint8_t> out;
+            const uint32_t had = hevc::withPictureBuffer(std::span(all).subspan(at, length), 11, out);
+            EXPECT_EQ(had == 0, out.empty());
+            EXPECT_LE(out.size(), length + 3);
+        }
+    std::ofstream(at("more.hevc"), std::ios::binary).write(reinterpret_cast<const char*>(more.data()), std::streamsize(more.size()));
+    AssemblyRequest q;
+    q.rate = {30, 1};
+    q.chunks = {few, at("more.hevc"), few};
+    q.frames = 36;
+    std::vector<std::string> want = frameHashes(few);
+    ASSERT_EQ(want.size(), 12u);
+    ASSERT_EQ(frameHashes(at("more.hevc")), want);
+    std::string error;
+    q.output = at("both.mp4");
+    ASSERT_TRUE(assemble(q, &error)) << error;
+    const std::vector<std::string> got = frameHashes(q.output);
+    ASSERT_EQ(got.size(), 36u);
+    for (size_t i = 0; i < 36; ++i) EXPECT_EQ(got[i], want[i % 12]) << i;
+    // The file states the most, whichever chunk is first.
+    const RunResult r = run(pinnedTool("ffmpeg"), {"-hide_banner", "-loglevel", "error", "-i", q.output, "-map", "0:v:0", "-c",
+                                                   "copy", "-frames:v", "1", "-f", "hevc", "-"});
+    ASSERT_EQ(r.status, 0) << r.err;
+    const std::span<const uint8_t> out(reinterpret_cast<const uint8_t*>(r.out.data()), r.out.size());
+    std::vector<uint8_t> ignored;
+    uint32_t most = 0;
+    for (size_t at = hevc::nextUnit(out, 0); at < out.size(); at = hevc::nextUnit(out, at))
+        most = std::max(most, hevc::withPictureBuffer(out.subspan(at), 1, ignored));
+    EXPECT_EQ(most, 11u);
 }
 
 // A decoded sound is the same one to the mix.
