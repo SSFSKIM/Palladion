@@ -19,7 +19,7 @@ class Mesh(Mobject):
                  color_range=None, metalness: float = 0.0, roughness: float = 0.5, double_sided: bool = False, key: str | None = None):
         node = Surface(positions=vertices, indices=faces, normals=normals, smooth=smooth, double_sided=double_sided,
                        key=key, type_name="Mesh")
-        surface_color(node, None, type(self).__name__, color=color, default=BLUE, color_by=color_by, palette=palette,
+        surface_color(node, type(self).__name__, color=color, default=BLUE, color_by=color_by, palette=palette,
                       color_range=color_range)
         node.metalness = metalness
         node.roughness = roughness

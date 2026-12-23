@@ -227,6 +227,8 @@ class Reached:
                 self.need(n.parent, end)
         if isinstance(n, N.StepTrail):
             self.need(n.holder, ALL)
+        if isinstance(n, N.Surface) and n.color_by is not None and n.color_by.range is None:
+            self.need(n, ALL)  # the build finds the range over every frame that shows it
         if isinstance(n, (N._Container, *self.traced)):
             for c in n.children:
                 self.need(c, ALL, inside=True)

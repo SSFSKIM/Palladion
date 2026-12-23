@@ -24,7 +24,7 @@ class ParametricSurface(Mobject):
     """`fn(u, v)` over a grid, coloured by its height.
 
     `color=` gives it one colour. `color_by=` names the number a point is coloured by: "height" (its
-    own z), "x", "y", or a function of (u, v) or of (x, y, z), which may read time() and trackers as `fn` may.
+    own z), "x" or "y", before the surface is moved, turned or stretched.
     `palette=` is a name of `palladion.theme.palettes.PALETTES`, a list of colours spread evenly, or a
     list of (colour, value) pairs. `color_range=(low, high)` is what its ends mean; not given, the build
     takes the range that all but 3% of the surface lies below, and above, over the whole scene, so that colours stay
@@ -38,7 +38,7 @@ class ParametricSurface(Mobject):
                                 written=f"{type(self).__name__}(..., resolution={resolution!r})")
         node = Surface(fn, u_range=u_range, v_range=v_range, samples=(nu + 1, nv + 1), double_sided=double_sided, key=key,
                        type_name="ParametricSurface")
-        surface_color(node, fn, type(self).__name__, color=color, default="height", color_by=color_by, palette=palette,
+        surface_color(node, type(self).__name__, color=color, default="height", color_by=color_by, palette=palette,
                       color_range=color_range)
         node.metalness = metalness
         node.roughness = roughness

@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import inspect
 import math
 
 from palladion.core import ColorBy
-from palladion.expr import Expr, call_site, trace
+from palladion.expr import call_site
 from palladion.theme.colors import srgb_to_linear
 from palladion.theme.colors import color as _color
 from palladion.theme.palettes import DEFAULT_PALETTE, palette_stops
@@ -21,32 +20,18 @@ def _refuse(message: str):
     raise DiagnosticError("SURFACE_COLOR_INVALID", message, file, line)
 
 
-def _value(color_by, fn, what: str):
-    """`color_by` as a ColorBy's value: an axis, or a formula of (u, v), or of the point (x, y, z) `fn` puts there."""
-    if isinstance(color_by, str):
-        if color_by not in _AXES:
-            _refuse(f'{what}(color_by={color_by!r}): write "height", "x", "y", or a function of (u, v) or of (x, y, z)')
+def _value(color_by, what: str) -> str:
+    """`color_by` as a ColorBy's value."""
+    if isinstance(color_by, str) and color_by in _AXES:
         return _AXES[color_by]
-    if not callable(color_by) or isinstance(color_by, Expr):
-        _refuse(f'{what}(color_by={color_by!r}): write "height", "x", "y", or a function of (u, v) or of (x, y, z)')
-    if fn is None:
-        _refuse(f"{what}(color_by=<function>): a mesh has no function to colour by; write \"height\", \"x\" or \"y\"")
-    try:
-        count = sum(p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD) and p.default is p.empty
-                    for p in inspect.signature(color_by).parameters.values())
-    except (TypeError, ValueError):
-        count = 2
-    if count not in (2, 3):
-        _refuse(f"{what}(color_by=<function of {count}>): it takes the surface's (u, v), or the point's (x, y, z)")
-    out = trace(color_by if count == 2 else lambda u, v: color_by(*fn(u, v)), 2)
-    if len(out) != 1:
-        _refuse(f"{what}(color_by=<function>) gives {len(out)} numbers: it gives one, whose colour the palette has")
-    return out[0]
+    if callable(color_by):
+        _refuse(f'{what}(color_by=<function>): a surface is coloured by its "height", "x" or "y" so far, not by a '
+                "function: write one of those")
+    _refuse(f'{what}(color_by={color_by!r}): write "height", "x" or "y"')
 
 
-def surface_color(node, fn, what: str, *, color, default, color_by, palette, color_range) -> None:
-    """Colours `node`, whose function is `fn` (None for a mesh). With nothing stated `default` colours it: a colour,
-    or "height" by the default palette."""
+def surface_color(node, what: str, *, color, default, color_by, palette, color_range) -> None:
+    """Colours `node`. With nothing stated `default` colours it: a colour, or "height" by the default palette."""
     if color is not None and (color_by is not None or palette is not None or color_range is not None):
         _refuse(f"{what}(color=..., color_by=...): color= gives the surface one colour, and color_by=, palette= and "
                 "color_range= colour it by value: write one of the two")
@@ -58,7 +43,7 @@ def surface_color(node, fn, what: str, *, color, default, color_by, palette, col
     if color is not None:
         node.base_color = srgb_to_linear(_color(color))
         return
-    value = _value(color_by, fn, what)
+    value = _value(color_by, what)
     try:
         stops, pairs = palette_stops(DEFAULT_PALETTE if palette is None else palette)
     except (ValueError, TypeError) as e:

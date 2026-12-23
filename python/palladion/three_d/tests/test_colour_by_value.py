@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from palladion import BLUE, RED, Mesh, ParametricSurface, Scene, ValueTracker
+from palladion import BLUE, RED, Mesh, ParametricSurface, Scene
 from palladion.expr import time
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
@@ -48,13 +48,6 @@ def test_a_range_and_pairs_place_the_colours():
     assert [c.Palette(i).Place() for i in range(2)] == [0, 0.1]
 
 
-def test_a_formula_takes_the_parameters_or_the_point():
-    t = ValueTracker(1)
-    for f, *held in ((lambda u, v: u * t.live.get_value(), t), (lambda x, y, z: x + z,)):
-        c = color_by(ParametricSurface(dome, color_by=f), *held)
-        assert c.Value() == fb.SurfaceValue.Formula and c.Formula() != 0xFFFFFFFF
-
-
 def test_one_colour_set_later_replaces_the_values():
     s = ParametricSurface(dome)
     s.set_fill(RED)
@@ -76,8 +69,7 @@ def test_one_colour_set_later_replaces_the_values():
     (dict(color_range=(1, 1)), "not the same one"),
     (dict(color_range=3), "two numbers"),
     (dict(color_by="depth"), '"height"'),
-    (dict(color_by=lambda a: a), "(u, v)"),
-    (dict(color_by=lambda u, v: (u, v)), "gives 2 numbers"),
+    (dict(color_by=lambda u, v: u), "not by a function"),
 ])
 def test_what_cannot_be_read_is_refused_at_the_line(kw, says):
     with pytest.raises(DiagnosticError) as e:

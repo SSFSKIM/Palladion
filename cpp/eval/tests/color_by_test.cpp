@@ -116,6 +116,57 @@ TEST(ColorBy, ABumpOnAFlatSheetHasAColourOfItsOwn) {
   EXPECT_NEAR(range(*b->container)->high(), .02, 1e-9);
 }
 
+TEST(ColorBy, WhatRoundingLeavesOfAFlatSheetIsNoRange) {
+  // r cos(pi / 2), and cos^2 + sin^2 - 1: flat as written, not as computed.
+  const std::function<E(Builder&, E, E)> flat[] = {
+      [](Builder& b, E u, E) { return u * cos(b.constant(std::acos(-1.0) / 2)); },
+      [](Builder&, E u, E) { return cos(u * 6) * cos(u * 6) + sin(u * 6) * sin(u * 6) - 1; },
+      [](Builder&, E u, E) { return u * 1e-7; },
+  };
+  for (const auto& z : flat) {
+    Package s;
+    color(s, sheet(s, z), V::Z);
+    s.camera();
+    s.t().root = s.frames(1);
+    const auto b = build(s);
+    ASSERT_TRUE(b && range(*b->container));
+    EXPECT_EQ(range(*b->container)->low(), range(*b->container)->high());
+  }
+  Package s;  // a low one is still a range
+  color(s, sheet(s, [](Builder&, E u, E) { return u * 1e-4; }), V::Z);
+  s.camera();
+  s.t().root = s.frames(1);
+  const auto b = build(s);
+  ASSERT_TRUE(b && range(*b->container));
+  EXPECT_GT(range(*b->container)->high(), .9e-4);
+}
+
+TEST(ColorBy, ASnapshotOfAValueThatIsNotDrawnIsRefused) {
+  Package s;
+  color(s, sheet(s, [](Builder&, E u, E) { return u; }), V::Z);
+  s.camera();
+  s.t().root = s.frames(1);
+  const auto b = build(s);
+  ASSERT_TRUE(b && b->container);
+  const auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const auto bytes = snapshot_of(*e, 0);
+  const auto says = [&](const std::function<void(S::ValueColorT&)>& change) {
+    std::unique_ptr<S::FrameSnapshotT> t(root(bytes).UnPack());
+    change(*t->tier1->draws[0]->material->color_by);
+    flatbuffers::FlatBufferBuilder fbb;
+    fbb.ForceDefaults(true);
+    fbb.Finish(S::FrameSnapshot::Pack(fbb, t.get()));
+    return messages(ir::validate_snapshot(std::span<const std::uint8_t>(fbb.GetBufferPointer(), fbb.GetSize()), 1));
+  };
+  EXPECT_EQ(says([](S::ValueColorT&) {}), "");
+  EXPECT_NE(says([](S::ValueColorT& c) { c.value = V::Vertex; }).find("color_by.value"), std::string::npos);
+  EXPECT_NE(says([](S::ValueColorT& c) { c.low = std::nanf(""); }).find("color_by.low"), std::string::npos);
+  EXPECT_NE(says([](S::ValueColorT& c) { std::swap(c.stops->places[0], c.stops->places[1]); }).find("color_by.stops"),
+            std::string::npos);
+  EXPECT_NE(says([](S::ValueColorT& c) { c.stops->places[1] = 2; }).find("color_by.stops"), std::string::npos);
+}
+
 TEST(ColorBy, AMeshIsMeasuredByItsVerticesAndAStatedRangeIsKept) {
   Package s;
   const std::uint32_t a = s.mesh(0);

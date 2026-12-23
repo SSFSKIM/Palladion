@@ -354,9 +354,21 @@ struct Checker {
       const bool emission = present(material(".emission"), m->emission());
       if (const S::ValueColor* c = m->color_by()) {
         const At by = material(".color_by");
-        if (c->value() > S::SurfaceValue::MAX) fail(by(".value"), "is not a value of a surface");
+        if (c->value() > S::SurfaceValue::Z) fail(by(".value"), "is not drawn; X, Y or Z");
+        if (!std::isfinite(c->low())) fail(by(".low"), "is not finite");
+        if (!std::isfinite(c->high())) fail(by(".high"), "is not finite");
         if (const S::GradientStops* s = c->stops(); present(by(".stops"), s) && (!s->places() || !s->colors() || !s->places()->size() || s->places()->size() != s->colors()->size()))
           fail(by(".stops"), "not one colour a place, or none");
+        else if (s) {
+          float before = 0;
+          for (const float place : *s->places()) {
+            if (!(place >= before && place <= 1)) {
+              fail(by(".stops"), "its places fall, or lie outside 0 to 1");
+              break;
+            }
+            before = place;
+          }
+        }
         if (!(c->share() > 0 && c->share() <= 1)) fail(by(".share"), "over 0 and at most 1");
         if (c->share() == 1 && m->base_color() && !(zero_bits(m->base_color()->x()) && zero_bits(m->base_color()->y()) && zero_bits(m->base_color()->z())))
           fail(material(".base_color"), "a colour that color_by hides; it holds zero");

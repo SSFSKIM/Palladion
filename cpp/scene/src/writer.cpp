@@ -728,8 +728,6 @@ void Writer::lattice(const R& r, std::vector<Draw2>& out, const Scene* scene, st
   }
 }
 
-/// What `d` paints with, a draw of node `n` with this colour property and alpha, and how it blends; false where its
-/// gradient paints nothing. `q0`: the point its geometry is re-based about, as its maps are.
 /// The list as the draws of the frames before hold it, where one does: draws of one list hold one.
 std::shared_ptr<const StopList> Writer::kept_list(std::shared_ptr<const StopList> list) {
   if (stop_lists_.size() > 1024) stop_lists_.clear();
@@ -739,6 +737,8 @@ std::shared_ptr<const StopList> Writer::kept_list(std::shared_ptr<const StopList
   return list;
 }
 
+/// What `d` paints with, a draw of node `n` with this colour property and alpha, and how it blends; false where its
+/// gradient paints nothing. `q0`: the point its geometry is re-based about, as its maps are.
 bool Writer::painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color, float alpha,
                      const std::array<double, 2>* q0) {
   d.blend = prep(i).blend;

@@ -1,6 +1,7 @@
 #include "palladion/eval/color_range.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <map>
 
@@ -11,11 +12,13 @@ namespace palladion::eval {
 namespace {
 
 constexpr std::uint32_t kGrid = 33;
-constexpr std::int64_t kInstants = 61;    // of one surface
-constexpr std::int64_t kAllInstants = 400;  // of all of a scene's together, where that leaves each at least kFewest
-constexpr std::int64_t kFewest = 13;
+constexpr std::int64_t kInstants = 31;  // of one surface, whatever else the scene holds: a frame's own package holds less
+constexpr std::int64_t kCuts = 61;      // of the scene, where what shows a surface moves or is a formula
 
 constexpr double kTail = .03;  // of the surface's area, at either end
+
+/// Of the surface's size: a range no wider is what rounding left of one number, in 64 bits here and in 32 on a GPU.
+constexpr double kResidue = 8 * 0x1p-23;
 
 struct Sample {
   double value, area;
@@ -49,8 +52,8 @@ using Frames = std::vector<std::pair<std::int64_t, std::int64_t>>;  // [first, e
 Frames stretches(const SceneEvaluator::Impl& e, const FrameGrid& grid, std::int32_t i, std::int64_t frames) {
   std::vector<std::int64_t> cuts{0, frames};
   const auto finer = [&](std::int64_t from, std::int64_t until) {
-    for (std::int64_t n = 1; n < kInstants; ++n)
-      if (const std::int64_t at = n * frames / kInstants; at > from && at < until) cuts.push_back(at);
+    for (std::int64_t n = 1; n < kCuts; ++n)
+      if (const std::int64_t at = n * frames / kCuts; at > from && at < until) cuts.push_back(at);
   };
   for (; i >= 0; i = e.nodes[std::size_t(i)].parent)
     for (const auto property : {schema::PropertyId::Visible, schema::PropertyId::Opacity}) {
@@ -102,10 +105,9 @@ std::optional<std::vector<ColorRangeBaked>> bake_color_ranges(const ir::Containe
   if (!evaluator) return std::nullopt;
   const SceneEvaluator::Impl& e = impl_of(*evaluator);
   const std::int64_t frames = std::max<std::int64_t>(evaluator->duration(), 1);
-  std::vector<std::vector<Sample>> samples(nodes.size());
+  std::vector<std::array<std::vector<Sample>, 3>> samples(nodes.size());  // of each coordinate
 
-  const auto sample = [&](const NodePrep& p, const EvaluatedScene& scene, std::vector<Sample>& into) {
-    const std::size_t component = std::size_t(p.color_by->value);
+  const auto sample = [&](const NodePrep& p, const EvaluatedScene& scene, std::array<std::vector<Sample>, 3>& into) {
     const KernelInfo& k = p.kernel;
     const std::uint32_t nu = std::min(k.u_samples, kGrid), nv = std::min(k.v_samples, kGrid);
     for (std::uint32_t y = 0; y < nv; ++y)
@@ -116,7 +118,8 @@ std::optional<std::vector<ColorRangeBaked>> bake_color_ranges(const ir::Containe
         p.surface->evaluate(Point{FrameGrid::seconds(scene.time), uv, scene.reads}, std::span<Dual>(p3, 3));
         const auto cross = [&](int a, int b) { return p3[a].d[0] * p3[b].d[1] - p3[b].d[0] * p3[a].d[1]; };
         const double area = std::hypot(cross(1, 2), cross(2, 0), cross(0, 1));
-        if (std::isfinite(p3[component].v)) into.push_back({p3[component].v, std::isfinite(area) ? area : 0});
+        for (std::size_t c = 0; c < 3; ++c)
+          if (std::isfinite(p3[c].v)) into[c].push_back({p3[c].v, std::isfinite(area) ? area : 0});
       }
   };
   // Each frame is evaluated once for all the surfaces that look at it.
@@ -129,12 +132,10 @@ std::optional<std::vector<ColorRangeBaked>> bake_color_ranges(const ir::Containe
   };
   std::vector<Frames> shown(nodes.size());
   Looks probes, instants;
-  std::int64_t moving = 0;
   for (std::size_t j = 0; j < nodes.size(); ++j) {
     const NodePrep& p = e.nodes[nodes[j]];
     if (p.surface && !p.surface_varies) instants[0].push_back(j);
     if (!p.surface || !p.surface_varies) continue;
-    ++moving;
     shown[j] = stretches(e, evaluator->grid(), std::int32_t(nodes[j]), frames);
     for (const auto& [from, until] : shown[j]) probes[from + (until - from) / 2].push_back(j);
   }
@@ -146,21 +147,27 @@ std::optional<std::vector<ColorRangeBaked>> bake_color_ranges(const ir::Containe
   });
   for (std::size_t j = 0; j < nodes.size(); ++j)
     if (!shown[j].empty())
-      for (const std::int64_t frame : spread(seen[j].empty() ? shown[j] : seen[j], std::clamp(kAllInstants / moving, kFewest, kInstants)))
+      for (const std::int64_t frame : spread(seen[j].empty() ? shown[j] : seen[j], kInstants))
         instants[frame].push_back(j);
   look(instants, [&](std::size_t j, std::int64_t, const EvaluatedScene& scene) { sample(e.nodes[nodes[j]], scene, samples[j]); });
 
   std::vector<ColorRangeBaked> out;
   for (std::size_t j = 0; j < nodes.size(); ++j) {
     const NodePrep& p = e.nodes[nodes[j]];
-    std::vector<Sample>& values = samples[j];
     if (!p.surface) {
       const auto* source = package.package()->composition()->nodes()->Get(nodes[j])->kind_as_Surface()->source_as_MeshResource();
       const auto* mesh = flatbuffers::GetRoot<schema::MeshData>(package.resource(source->data()->index()).data());
-      for (std::uint32_t k = std::uint32_t(p.color_by->value); mesh->positions() && k < mesh->positions()->size(); k += 3)
-        values.push_back({mesh->positions()->Get(k), 1});
+      for (std::uint32_t k = 0; mesh->positions() && k < mesh->positions()->size(); ++k)
+        samples[j][k % 3].push_back({mesh->positions()->Get(k), 1});
     }
-    const auto [low, high] = ends(values);
+    std::array<std::pair<double, double>, 3> each;
+    double size = 0;
+    for (std::size_t c = 0; c < 3; ++c) {
+      each[c] = ends(samples[j][c]);
+      size = std::max({size, std::fabs(each[c].first), std::fabs(each[c].second)});
+    }
+    auto [low, high] = each[std::size_t(p.color_by->value)];
+    if (!(high - low > kResidue * size)) low = high = low + (high - low) / 2;
     out.push_back({nodes[j], low, high});
   }
   return out;
