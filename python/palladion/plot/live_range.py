@@ -170,14 +170,15 @@ class _Given:
     def _origin(self, numbers) -> Fraction:
         """The value the steps are counted from: one that each stop's would be counted from were it a range
         that stays (`_fit.Plan._stepped`), as numbers in multiples of a unit can write it; else 0."""
-        steps, bases = self.view.given, [0. if a <= 0 <= b else a for a, b in self.view.stops]
+        steps = [Fraction(repr(s)) for s in self.view.given]
+        bases = [Fraction(0) if a <= 0 <= b else Fraction(repr(a)) for a, b in self.view.stops]
         turns = min(1000, math.lcm(*self.at) // self.at[0])  # of the first step, until all meet again
-        for v in (0., *bases, *(bases[0] + k * steps[0] for k in range(1, turns))):
-            if not all(_whole((v - base) / step) for base, step in zip(bases, steps)):
+        for v in (Fraction(0), *bases, *(bases[0] + k * steps[0] for k in range(1, turns))):
+            if not all(_whole(float((v - base) / step)) for base, step in zip(bases, steps)):
                 continue
-            if isinstance(numbers, multiples_of) and not _whole(v / numbers.unit, 64 if numbers.fractions else 1000):
+            if isinstance(numbers, multiples_of) and not _whole(float(v) / numbers.unit, 64 if numbers.fractions else 1000):
                 continue
-            return Fraction(repr(v))
+            return v
         return Fraction(0)
 
     def values(self) -> dict:

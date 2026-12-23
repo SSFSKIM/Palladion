@@ -448,6 +448,7 @@ def test_a_stop_is_numbered_by_the_step_it_is_given():
     ([(1, 9, 2), (5, 13, 2)], ["1 3 5 7 9", "5 7 9 11 13"]),         # one grid, from another low end
     ([(1, 9, 2), (2, 11, 3)], ["1 3 5 7 9", "2 5 8 11"]),            # one that neither low end tells
     ([(-9, -1, 2), (-9, -5, 1)], ["-9 -7 -5 -3 -1", "-9 -8 -7 -6 -5"]),
+    ([(.1, .9, .2), (.2, 1.1, .3)], ["0.1 0.3 0.5 0.7 0.9", "0.2 0.5 0.8 1.1"]),
     ([(0, 8, 2), (3, 6, 1)], ["0 2 4 6 8", "3 4 5 6"])])
 def test_the_steps_of_a_live_range_are_those_of_a_still_one(stops, texts):
     from palladion.mobject import using_measure_provider
