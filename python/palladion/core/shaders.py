@@ -9,9 +9,10 @@ from typing import NamedTuple
 
 import numpy as np
 
-from palladion.core.nodes import Prop, Tracker
 from palladion.ir import schema_fb as fb
 from palladion.ir.builder import builder
+
+from .nodes import Prop, Tracker
 
 P = fb.PropertyId
 
