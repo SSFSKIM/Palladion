@@ -482,6 +482,13 @@ std::optional<NodeRef> Lit::add(GraphBuilder& b, NodeRef surfaces, U step, bool 
 Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::FrameData>& view, const regions::ResourceFn& resources, KeptViews& kept) const {
   Contexts out;
   const auto hash_of_node = [&](NodeRef n) { return g.nodes()[g.resolved(n)].hash; };
+  // The meshes' and the formulas' own structures too: no lamp of the frame need cast anything, or the same things.
+  const auto give = [&](NodeRef scene, const std::shared_ptr<const regions::FrameContext>& data) {
+    const Node& n = g.nodes()[g.resolved(scene)];
+    out.emplace(n.hash, data);
+    for (const auto& port : n.inputs)
+      for (const Input& part : port) out.emplace(g.nodes()[part.node].hash, data);
+  };
   const auto rays_of = [](const std::shared_ptr<const rays::Casters>& casters, const std::shared_ptr<const view3d::FrameData>& data) {
     return std::make_shared<const rays::FrameData>(casters, data->residents(), [&](U draw) {
       const auto& m = data->mesh(draw);
@@ -494,7 +501,7 @@ Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::
     for (const auto& [casters, node] : own) {
       regions::Producers data;
       data.view = view, data.rays = rays_of(casters, view);
-      out.emplace(hash_of_node(node), std::make_shared<const regions::FrameContext>(d_, settings_, resources, std::move(data)));
+      give(node, std::make_shared<const regions::FrameContext>(d_, settings_, resources, std::move(data)));
     }
   }
   for (const Key& k : keys_) {
@@ -514,7 +521,8 @@ Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::
       data.rays = rays_of(k.casters, data.view);
       return std::make_shared<const regions::FrameContext>(k.seen, small, resources, std::move(data));
     });
-    for (const NodeRef n : {*k.surfaces, *k.scene, *k.light}) out.emplace(hash_of_node(n), data);
+    for (const NodeRef n : {*k.surfaces, *k.light}) out.emplace(hash_of_node(n), data);
+    give(*k.scene, data);
   }
   return out;
 }

@@ -1,6 +1,7 @@
 // A small frame's light from all round through the graph, read back as numbers: its key views, its surfaces and what of a
 // sky and a fill arrives at each pixel's nearest, on a GPU with rays.
 #pragma once
+#include <cmath>
 #include <functional>
 
 #include "palladion/gpu/testkit.h"
