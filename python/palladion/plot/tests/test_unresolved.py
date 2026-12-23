@@ -141,20 +141,20 @@ s = P.Scene(fps=10)
 ax = P.Axes((-1, 1), (-2, 2))
 h = P.ValueTracker(1.)
 f = lambda x: x**2
-secant = ax.plot(lambda x: f(.5) + (f(.5 + h.value) - f(.5)) / h.value * (x - .5))
+secant = ax.plot(lambda x: f(.5) + (f(.5 + h.value) - f(.5)) / h.value * (x - .5))  # lint: ok PLOT_EMPTY it stands for a tangent
 s.add(h, ax, secant)
 s.play(h.animate.set_value(0.), run_time=1)
 s.wait(.5)
 s.play(h.animate.set_value(1.), run_time=.5)
 P.run(s)
 """)
-    p = subprocess.run([sys.executable, str(path), "--out", str(tmp_path / "out")], cwd=tmp_path, capture_output=True, text=True)
+    p = subprocess.run([sys.executable, str(path), "--strict", "--out", str(tmp_path / "out")], cwd=tmp_path,
+                       capture_output=True, text=True)
     assert p.returncode == 0, p.stderr
     report = json.loads((tmp_path / "out" / "scene.lint.json").read_text())
     (d,) = report["diagnostics"]
-    assert (d["code"], d["line"]) == ("PLOT_EMPTY", 7)
+    assert (d["code"], d["line"], d["accepted"]) == ("PLOT_EMPTY", 7, "it stands for a tangent")
     assert "frames 10 to 15," in d["message"], d
-    assert p.stderr.count("warning PLOT_EMPTY") == 1
 
 
 @needs_daemon
