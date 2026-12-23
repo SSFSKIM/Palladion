@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <utility>
@@ -21,7 +22,7 @@ struct PictureOptions {
   std::int64_t first = 0, end = 0;  // the package's frames that are the video, [first, end); 0 and 0: all
   std::string preset, sink;  // the sink "hardware" or "readback"
   std::uint32_t width = 0, height = 0;
-  std::string look;  // --look; empty: the preset's own
+  std::string look;  // --look; empty: the package's own
   std::uint32_t bits = 0;  // of the video's samples: 8, 10 (drawn so, by the frame loop alone), or 0 for the daemon's choice
   std::uint32_t shutter_angle = 0, shutter_steps = 0;  // as given; 0: not
   bool cache = true, cache_write = false;  // the frame cache, which is the present renderer's
@@ -38,6 +39,9 @@ struct PictureOptions {
   // its build id tells two sets of them apart: who names a build says its shaders are these.
   std::vector<std::filesystem::path> from;
   std::vector<std::string> builds;
+  // Told how many frames the encode job about to be asked for makes, and 0 when it has ended. The frame loop's shots are
+  // one job; the present renderer has one for each.
+  std::function<void(std::int64_t)> drawing;
 };
 
 struct Picture {

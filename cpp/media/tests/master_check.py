@@ -253,19 +253,30 @@ def main() -> int:
         hold(again["ok"] and again["encode"]["frames"] == frames and (alone / "again.vtt").read_bytes() == vtt.read_bytes(),
              "palladion master with no Python: the same captions, as many frames")
 
-        # Killed once the join is writing its file: the previous video, and still so when its ffmpeg has ended.
+        # Killed once the join is writing its file: the previous video, and still so when its ffmpeg has ended. The join of a
+        # short video takes about 30 ms, so a run can end before the signal reaches it: such a run says nothing and is
+        # started again.
         before, words_before = video.read_bytes(), vtt.read_bytes()
-        q = subprocess.Popen([str(BIN / "palladion"), "master", str(package), "--preset", a.preset, "--size", a.size,
-                              "--out", str(video)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        joining = False
-        while q.poll() is None and not joining:
-            joining = any(f.stat().st_size > 0 for f in out.glob(".*.finished.*.mp4"))
-            time.sleep(0.005)
-        q.send_signal(signal.SIGKILL)
-        killed = q.wait() == -signal.SIGKILL
+        tries, killed = 0, False
+        while not killed and tries < 20:
+            tries += 1
+            q = subprocess.Popen([str(BIN / "palladion"), "master", str(package), "--preset", a.preset, "--size", a.size,
+                                  "--out", str(video)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            joining = False
+            while q.poll() is None and not joining:
+                try:
+                    joining = any(f.stat().st_size > 0 for f in out.glob(".*.finished.*.mp4"))
+                except FileNotFoundError:  # it took the video's name meanwhile
+                    continue
+                time.sleep(0 if joining else 0.002)
+            q.send_signal(signal.SIGKILL)
+            killed = q.wait() == -signal.SIGKILL and joining
+            if not killed:  # it finished: what it wrote is the video the next try has to leave
+                before, words_before = video.read_bytes(), vtt.read_bytes()
+        hold(killed, f"a master killed while it joins, at try {tries}")
         time.sleep(3)
-        hold(joining and killed and video.read_bytes() == before and vtt.read_bytes() == words_before,
-             "a master killed while it joins leaves the previous video and captions")
+        hold(video.read_bytes() == before and vtt.read_bytes() == words_before,
+             "it leaves the previous video and captions")
 
         # One take; then the word its second caption opens with, a hundredth of a second later.
         short, short_out = scratch / "short", scratch / "short-out"

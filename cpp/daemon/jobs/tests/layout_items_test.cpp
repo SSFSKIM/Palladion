@@ -464,6 +464,21 @@ TEST(LayoutItems, GroupIsOneItemOverItsSubtree) {
 // 6 wide in all, so its box is [-3, 1] x [-2, 2] with the origin at its centre (-1, 0), and the
 // square beside it [1, 3]. Inside it the square's box is in the inner row's own coordinates,
 // [-1, 1]^2, and the evaluator, which applies the row's scale, draws it on the row's box.
+// The blur of an item, beside it in the row: it has no box and takes no place.
+TEST(LayoutItems, AWholePictureIsNoItem) {
+  et::Package p;
+  const auto row = jt::flex(p, 0, et::constant({0.5}));
+  const auto ink = p.path(row, rectangle(1, 1));
+  p.pkg->composition->nodes[ink]->part = S::Part::Source;
+  p.whole_picture(row, p.soft_picture(ink, {0.1, 0.1}));
+  const auto next = p.path(row, rectangle(1, 1));
+  p.t().root = p.seq({p.frames(1)});
+  ir::Diagnostics d;
+  const auto l = jt::build(p, d);
+  ASSERT_TRUE(l) << et::messages(d);
+  EXPECT_NEAR(l->of(next)[0]->min()->x() - l->of(ink)[0]->max()->x(), 0.5, kTol);
+}
+
 TEST(LayoutItems, NestedContainerTakesTheRoomOfItsScale) {
   et::Package p;
   const std::uint32_t row = jt::flex(p, 0, et::constant({0}));

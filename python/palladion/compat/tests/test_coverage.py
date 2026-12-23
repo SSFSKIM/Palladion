@@ -184,6 +184,7 @@ def _scene_replace(method):
 # its method with these; a parameter with a default is left out).
 _P, _Q = (2.0, 1.0, 0.0), (3.0, 2.0, 0.0)
 ARGUMENTS = {
+    "sound_file": lambda: "pop.wav",
     **dict.fromkeys(["mobject", "old_mobject", "new_mobject", "point_or_mobject", "mobject_or_point", "vmobject",
                      "vectorized_mobject", "new_submob"], _path),
     **dict.fromkeys(["value", "width", "height", "depth", "x", "y", "z", "factor", "scale_factor"], lambda: 2.0),

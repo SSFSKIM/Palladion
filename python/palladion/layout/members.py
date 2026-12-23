@@ -14,6 +14,7 @@ import math
 from numbers import Integral, Real
 
 from palladion.core import GridTrack
+from palladion.mobject.membership import is_item_group, members_now
 
 FLEX = ("direction", "wrap", "align", "justify", "gap", "padding", "width", "height")
 GRID = ("columns", "rows", "column_gap", "row_gap", "width", "height", "padding", "areas", "align", "justify")
@@ -27,8 +28,15 @@ def label(handle) -> str:
     n = handle.node
     if n is None:  # a collection: a keyed one (a table, a matrix, a brace label) by its class and key
         k = getattr(handle, "key", None)
-        return repr(handle) if k is None else f"{type(handle).__name__} {k!r}"
+        return collection(handle) if k is None else f"{type(handle).__name__} {k!r}"
     return n.type_name if n.key is None else f"{n.type_name} {n.key!r}"
+
+
+def collection(handle) -> str:
+    """A group by its class, how many it holds and the line that made it: `VGroup of 3 (scene.py:12)`."""
+    site = handle.__dict__.get("_made_at")
+    at = f" ({site[0].rsplit('/', 1)[-1]}:{site[1]})" if site is not None and site[1] > 0 else ""
+    return f"{type(handle).__name__} of {len(members_now(handle))}{at}"
 
 
 def _unknown(what: str, given, allowed, extra: str = "") -> ValueError:
@@ -123,6 +131,10 @@ def item_members(container, item, members: dict, call: str) -> dict:
         if name in ("width", "height") and is_container(item):
             raise ValueError(f"{call}: {label(item)} is itself a container, whose own {name} is its member: write "
                              f"`{var(item)}.layout({name}=...)`")
+        if name in ("grow", "shrink", "basis", "width", "height") and not (v is None or isinstance(v, Real) and v == 0) \
+                and getattr(container._group_of(item), "KEEPS_ROOM", False):
+            raise ValueError(f"{call}: {label(item)} changes with a value, and its room is that of its widest value: it "
+                             f"takes no {name}. Give the rest of the room to another item, to the tracks or to the gap")
         if name == "in_flow":
             _flag(v, f"{call}: in_flow of {label(item)}")
         if name == "area" and v == "":
@@ -144,4 +156,4 @@ def var(handle) -> str:
 
 def is_container(handle) -> bool:
     n = getattr(handle, "node", None)
-    return n is not None and getattr(n, "TABLE", "") in ("FlexContainer", "GridContainer")
+    return n is not None and getattr(n, "TABLE", "") in ("FlexContainer", "GridContainer") and not is_item_group(handle)

@@ -34,7 +34,12 @@ void draw(gpu::Device& d, const std::shared_ptr<const RegistrySnapshot>& reg, co
     Frame f;
     ASSERT_NO_FATAL_FAILURE(instantiate_frame(d, reg, pl, desc, meshes, store, ask, f));
     ASSERT_EQ(f.ran().contains(raster_output_id(ask.form, d.deviceClass())), on);
-    ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, on ? out.fused : out.chain));
+    loop::RowHashes rows;
+    auto& bytes = on ? out.fused : out.chain;
+    ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, bytes, nullptr, nullptr, &rows));
+    if (!linear(ask.form)) continue;
+    const auto cells = loop::test::cells_of(bytes, ask.width, ask.height, bits_of(ask.form));
+    EXPECT_EQ(rows, loop::fold_row_cells(loop::kWideCells, std::as_bytes(std::span(cells)), ask.width, ask.height)) << "fused " << on;
   }
   ASSERT_FALSE(out.chain.empty());
   if (linear(ask.form))

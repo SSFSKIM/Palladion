@@ -220,11 +220,14 @@ class Films:
         self.dir, self.pld_ir, self.made = tmp_path, pld_ir, 0
 
     def __call__(self, act, *shown) -> Film:
-        self.made += 1
-        out = self.dir / f"f{self.made}"
         s = P.Scene(fps=8)
         s.add(*shown)
         s.timeline = P.Sequential(P.Wait(.25), act, P.Wait(.25))
+        return self.of(s)
+
+    def of(self, s) -> Film:
+        self.made += 1
+        out = self.dir / f"f{self.made}"
         with contextlib.redirect_stdout(io.StringIO()):
             code = runner.run(s, ["--build", "--out", str(out)], script=out / "film.py")
         assert code == runner.EXIT_OK, json.loads((out / "report.json").read_text())
@@ -255,6 +258,7 @@ THINGS = {
     "equation": lambda: P.MathTex("a^2", "+b", "=c", font_size=48),
     "matrix": lambda: P.Matrix([[1, 2], [3, 4]]),
     "arrow": lambda: P.Arrow(P.LEFT, P.RIGHT, buff=0),
+    "group": lambda: P.VGroup(P.Text("a line", font_size=40), P.VGroup(P.Square(.5), P.MathTex("x"))).arrange(P.DOWN),
 }
 ACTS = {
     "scale": lambda m, o: m.animate.scale(1.5),

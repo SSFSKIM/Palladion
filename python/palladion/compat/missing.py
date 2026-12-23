@@ -21,6 +21,8 @@ _TYPING = "use `Write(text)`, or `LaggedStart(*(FadeIn(c) for c in text.chars), 
 _DOTS = "use a `VGroup` of `Dot`s"
 _REGION = ("shapes are not combined. For a hole, use `Cutout(shape, hole)`; for the area two curves bound, "
            "`axes.get_area(curve, bounded_graph=other)`; otherwise write the outline as a `Polygon` or a `VMobject`")
+_HELD = ("to hold an object where it stands on screen while the camera moves, write `mob.fix_in_frame()` where it is "
+         "made, and add or play it as any other")
 _INSET = ("there is no second view of a scene inside its frame. Zoom the whole view with "
           "`scene.camera.frame.animate.scale(.4).move_to(point)`, or draw the detail a second time, larger, beside the "
           "first; for a plot, a `LiveRange` zooms the axes and leaves the rest")
@@ -53,7 +55,8 @@ _SCENE = {
                      "get_zoomed_display_pop_out_animation"), _INSET),
     **dict.fromkeys(("set_camera_orientation", "move_camera", "begin_ambient_camera_rotation",
                      "stop_ambient_camera_rotation", "begin_3dillusion_camera_rotation",
-                     "add_fixed_in_frame_mobjects", "add_fixed_orientation_mobjects"), _THREE_D),
+                     "add_fixed_orientation_mobjects"), _THREE_D),
+    "add_fixed_in_frame_mobjects": _HELD,
 }
 
 

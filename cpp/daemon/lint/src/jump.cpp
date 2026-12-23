@@ -60,7 +60,7 @@ std::vector<Jump> jumps(const Elements& e, const S::Composition& c, const eval::
   auto look = [&](std::int64_t at) {
     Spots out(n);
     if (at < 0 || at >= frames) return out;
-    const eval::EvaluatedScene s = evaluator.evaluate(grid.frame_start(at));
+    const eval::EvaluatedScene s = seen_at(evaluator, c, grid.frame_start(at));
     // The camera's group in the plane, and its inverse.
     double xx = 1, xy = 0, yx = 0, yy = 1, x0 = 0, y0 = 0;
     if (view < n) {

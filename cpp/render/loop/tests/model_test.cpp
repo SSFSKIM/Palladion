@@ -204,8 +204,10 @@ void coverageBudget(WorldConfig& w) {
       {"queued-x-stage-y/early-room-retired", {0, 3'000}},
       {"resident/anothers", {0, 1'000}},
       {"shared-claim-two-classes/takeover", {0, 1'000}},
+      {"two-rejections-in-a-pack", {0, 1'000}},
       {"winner-on-producer-waiting-on-claim", {0, 3'000}},
       {"winner-on-two-neighbours", {0, 3'000}},
+      {"winner-reads-submitted-sibling/4", {0, 1'000}},
       {"winner-reads-submitted-sibling/three-jobs/keep-clean/from-window", {0, 1'000}},
   };
   const auto it = budgets.find(w.name.substr(0, w.name.find(" (")));
@@ -1249,6 +1251,84 @@ TEST(NamedCase, PackQuarantineRetry) {
   expectClosed(r, true);
   EXPECT_GT(r.witness.sharedRejections, 0u);
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+}
+
+// producer-rejected-alone: a frame's product overflows and is rejected. The retry answers it, and is not judged by the
+// submission its own rejection ended: the frame is drawn twice, never a third time.
+WorldConfig producerRejectedAlone() {
+  WorldConfig w = world("producer-rejected-alone", 4);
+  JobPlan j = job(1, 1);
+  j.positions[0].reads = {kK};
+  w.jobs.push_back(j);
+  w.products[kK] = UnitPlan{1, 1, 1, true, 2};
+  return w;
+}
+TEST(NamedCase, ProducerRejectedAlone) {
+  const Result r = run(producerRejectedAlone());
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_GT(r.witness.packRejections, 0u);
+  EXPECT_EQ(r.witness.colds, 0u);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+}
+
+// overflow-beside-rejection: a frame that overflows in private, in a pack with another frame's producer that is
+// rejected. What its retry would read of that pack is quarantined, so it goes cold, whatever it could have kept. Alone
+// from then on, it overflows again, and that retry is delivered.
+WorldConfig overflowBesideRejection() {
+  WorldConfig w = world("overflow-beside-rejection", 6);  // room for all of it: nothing waits
+  w.core.packMax = 3;
+  w.core.tq = 100;
+  JobPlan j = job(1, 2);
+  j.positions[0].frame = UnitPlan{1, 1, 1, true, 2};
+  j.positions[1].reads = {kK};
+  w.jobs.push_back(j);
+  w.products[kK] = UnitPlan{1, 1, 1, true, 2};
+  return w;
+}
+// two-rejections-in-a-pack: the same with both rejected. Each lay beside the other's.
+WorldConfig twoRejectionsInAPack() {
+  WorldConfig w = world("two-rejections-in-a-pack (bounded by design)", 6);
+  w.maxStates = std::min<std::uint64_t>(w.maxStates, longRun() ? kBoundedLong : 1'000'000);
+  w.core.packMax = 4;
+  w.core.tq = 100;
+  JobPlan j = job(1, 2);
+  j.positions[0].reads = {kK};
+  j.positions[1].reads = {kK + 1};
+  w.jobs.push_back(j);
+  w.products[kK] = UnitPlan{1, 1, 1, true, 2};
+  w.products[kK + 1] = UnitPlan{1, 1, 1, true, 2};
+  return w;
+}
+// rejection-under-a-copy: the frame's submission also carries the copy of its mesh. The rejection is about the product
+// alone, so the mesh stays and the retry stands.
+WorldConfig rejectionUnderACopy(Settlement s) {
+  WorldConfig w = producerRejectedAlone();
+  w.name = std::string("rejection-under-a-copy") + (s == Settlement::Final ? "/final" : "/interim");
+  w.core.settlement = s;
+  w.jobs[0].positions[0].ranges = {RangeNeed{1, 1, true, 1}};
+  return w;
+}
+TEST(NamedCase, RejectionUnderACopy) {
+  for (const Settlement s : {Settlement::Final, Settlement::Interim}) {
+    const Result r = run(rejectionUnderACopy(s));
+    ASSERT_TRUE(r.ok) << r.violation;
+    expectComplete(r);
+    EXPECT_GT(r.witness.packRejections, 0u);
+    EXPECT_EQ(r.witness.colds, 0u);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  }
+}
+TEST(NamedCase, RetryBesideAnothersRejection) {
+  for (const WorldConfig& w : {overflowBesideRejection(), twoRejectionsInAPack()}) {
+    SCOPED_TRACE(w.name);
+    const Result r = run(w);
+    ASSERT_TRUE(r.ok) << r.violation;
+    if (w.name.find("bounded") == std::string::npos) expectComplete(r);
+    EXPECT_GT(r.witness.sharedRejections, 0u);
+    EXPECT_GT(r.witness.colds, 0u);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  }
 }
 
 // staged-then-mapped (the review): a staged range and two mapped ones, with room for all three and one staging copy.
@@ -2994,6 +3074,13 @@ TEST(Mutant, WinnerWaitsOnSelf) { expectRed(winnerSelfWait(), Mutation::WinnerWa
 TEST(Mutant, CommitAfterPackRejection) {
   expectRed(mixedPackInnocentHead(), Mutation::CommitAfterPackRejection, "clean");
 }
+TEST(Mutant, RetryHidesRejection) { expectRed(overflowBesideRejection(), Mutation::RetryHidesRejection, "clean"); }
+TEST(Mutant, RetryHidesTheOtherRejection) { expectRed(twoRejectionsInAPack(), Mutation::RetryHidesRejection, "clean"); }
+TEST(Mutant, RetryLostToEarlierRound) { expectRed(producerRejectedAlone(), Mutation::RetryLostToEarlierRound, "lost"); }
+TEST(Mutant, CopyLostToRejection) {
+  expectRed(rejectionUnderACopy(Settlement::Final), Mutation::CopyLostToRejection, "lost");
+}
+TEST(Mutant, PackedAgain) { expectRed(twoRejectionsInAPack(), Mutation::PackedAgain, "progress"); }
 TEST(Mutant, RefundDebt) { expectRed(debtRide(Debt::Oversized), Mutation::RefundDebt, "credit"); }
 TEST(Mutant, DebtBlocksCarrier) { expectRed(debtRide(Debt::Oversized), Mutation::DebtBlocksCarrier, "progress"); }
 TEST(Mutant, IgnoreRetry) { expectRed(fitsOnlyCold(), Mutation::IgnoreRetry, "clean"); }

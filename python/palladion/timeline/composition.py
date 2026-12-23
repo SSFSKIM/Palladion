@@ -23,6 +23,7 @@ import math
 from fractions import Fraction
 
 from palladion import expr as X
+from palladion.core.nodes import one_frame
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.rate import linear
 
@@ -336,8 +337,9 @@ class AnimationGroup(Animation):
                     f"{_node_name(node)}.{prop} has two writers sharing one clip in {type(self).__name__}: "
                     f"{_written(a)} and {_written(b)}; use a Succession to play them in turn",
                     *(b.site or (None, None)))
-            for k, c in ws:
-                self._holds(k, c)
+            if not one_frame():  # a refusal: the whole compile's
+                for k, c in ws:
+                    self._holds(k, c)
             by = tuple(dict.fromkeys(m for k, c in ws for m in (c.by or (members[k],))))
             out.append(Change(node, prop, self._composed(ws), finish=_finish_of(ws[-1][1]),
                               stretches=any(c.stretches for _, c in ws), from_scene=any(c.from_scene for _, c in ws),
@@ -675,8 +677,11 @@ def _inside(rate) -> bool:
     """Whether a group's rate function keeps a member that spans the group inside its
     window until the end: it never turns back, starts at 0 and stays below 1 before
     progress 1 (where it reaches 1, Manim finishes the member and asks it no more)."""
-    ys = [float(rate(i / 1024)) for i in range(1025)]
-    return ys[0] >= 0 and all(y < 1 for y in ys[:-1]) and all(b >= a for a, b in zip(ys, ys[1:]))
+    def holds(step: int) -> bool:
+        ys = [float(rate(i / 1024)) for i in range(0, 1025, step)]
+        return ys[0] >= 0 and all(y < 1 for y in ys[:-1]) and all(b >= a for a, b in zip(ys, ys[1:]))
+
+    return holds(64) and holds(1)  # nearly every one that does not shows it at a few points
 
 
 def _live(c: Change) -> bool:

@@ -28,14 +28,6 @@ enum class ViewBounds { Whole, Swept };
 // caller has them, are one position, drawn once.
 // Frames: each frame is a position of its own (what a run is checked against).
 enum class Positions { Runs, Frames };
-// Hashed: with a picture goes what each of its rows shows (Described::rows), for a sink that can leave out the rows
-// that did not change. Only where N5's group draws the overlay, over a plain background in one step and without ids.
-// Of a step with fewer path points than its front passes take (coverage2d::CostRow::front_from) the coverage is then
-// drawn as the frame is described, also where its section is already published, and a row is named when a tile of it
-// changed. Of any other step the draws alone say it: a row is named when a draw that reaches into it changed. Which of
-// the two it is follows from the description, and the hashes of one never equal the other's.
-enum class Rows { None, Hashed };
-
 // The scene's surfaces given as a formula, lowered: what a registry for its frames takes the Kernel evaluator from.
 std::shared_ptr<const exprnodes::Package> formulas_of(const std::shared_ptr<const scene::OpenedScene>& scene);
 
@@ -83,7 +75,7 @@ class PackageSource final : public loop::JobSource {
                 std::shared_ptr<const graph::ResolvedPreset> preset, std::shared_ptr<loop::ResidentStore> store,
                 graph::TodayRoots roots = {{graph::OutputKind::Rgba8}, false, false},
                 ViewBounds bounds = ViewBounds::Whole, Positions positions = Positions::Runs,
-                std::span<const ir::Hash> keys = {}, Rows rows = Rows::None, OverlayStores kept = {},
+                std::span<const ir::Hash> keys = {}, OverlayStores kept = {},
                 std::shared_ptr<graph::PlanMemo> plans = {});
 
   // The positions of `frames` where their keys say which are equal, with nothing opened: `duration` is the scene's.
@@ -99,8 +91,6 @@ class PackageSource final : public loop::JobSource {
   const std::shared_ptr<coverage2d::OutlineStore>& outlines() const { return outlines_; }
 
  private:
-  std::shared_ptr<const loop::RowHashes> rows_of(const graph::Graph&, const regions::FrameContext&) const;
-
   const std::shared_ptr<SceneWorkers> workers_;
   std::vector<scene::OpenedScene::Run> runs_;
   const std::shared_ptr<const graph::RegistrySnapshot> registry_;
@@ -108,7 +98,6 @@ class PackageSource final : public loop::JobSource {
   const std::shared_ptr<loop::ResidentStore> store_;
   const graph::TodayRoots roots_;
   const ViewBounds bounds_;
-  const Rows rows_;
   const std::shared_ptr<graph::PlanMemo> plans_;  // the caller's for several sources, or its own
   // The caller's, or made with the source, because several workers describe at once. One reuse, since a source is one
   // stream.
