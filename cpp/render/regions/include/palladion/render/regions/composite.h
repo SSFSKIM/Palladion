@@ -1,9 +1,10 @@
 // C12 N4: the per-frame data and executable for engine.composite. No cached image or
 // previous frame participates. Set InstanceContext::frame to this frame's CompositeFrame.
 #pragma once
+#include "palladion/graph/exec.h"
 #include "palladion/render/regions/regions.h"
 
-namespace palladion::graph { struct Form; class Registry; }
+namespace palladion::graph { class Registry; }
 
 namespace palladion::render::regions {
 
