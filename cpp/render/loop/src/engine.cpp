@@ -1701,7 +1701,7 @@ bool Engine::keeps(const AttRt& a, Key key, const graph::ProductRequest& r, bool
     keep = false;
   } else if (pick != picks.keep.end()) {
     keep = pick->second;
-  } else if (j.job.spec.cls == Class::Master) {
+  } else if (j.job.spec.cls == Class::Master || j.job.spec.streams[a.stream - j.firstStream].positions > 1) {
     const auto [first, last] = wants_.equal_range(key);
     keep = !again && std::all_of(first, last, [&](const auto& w) { return w.second == at; });
   }
@@ -1882,11 +1882,13 @@ void Engine::reapDue() {
 
 void Engine::reapLoop() {
   for (;;) {
+    bool room = false;
     {
       std::unique_lock l(rM_);
-      rCv_.wait(l, [&] { return reapStop_ || reapDue_; });
+      rCv_.wait(l, [&] { return reapStop_ || reapDue_ || roomDue_; });
       if (reapStop_) return;
       reapDue_ = false;
+      room = std::exchange(roomDue_, false);
     }
     std::vector<JobId> ended;
     {
@@ -1895,6 +1897,7 @@ void Engine::reapLoop() {
         if (jobs_.at(id)->ended) ended.push_back(id);
     }
     for (JobId id : ended) reapJob(id);
+    if (room) makeRoomAhead();
   }
 }
 
@@ -1974,7 +1977,34 @@ Engine::Room Engine::makeRoom(std::uint64_t bytes, const Where& at) {
   return room;
 }
 
-void Engine::requestEnded(bool keep) { capacities_->requestEnded(keep); }
+void Engine::makeRoomAhead() {
+  constexpr std::uint64_t kAtOnce = 64u << 20;  // an ask that finds no room waits for no more than this
+  for (;;) {
+    {
+      std::lock_guard l(rM_);
+      if (reapStop_) return;
+    }
+    Over over;
+    {
+      std::lock_guard coreLock(coreM_);
+      std::lock_guard storeLock(eM_);
+      const gpu::Budget& store = dev_.derivedBudget();
+      const std::uint64_t keep = store.limit() - store.limit() / 4, used = store.used();
+      if (used > keep) over = std::move(makeRoom(std::min(used - keep, kAtOnce), {}).out);
+    }
+    if (!over.size()) return;
+    destroy(std::move(over));
+  }
+}
+
+void Engine::requestEnded(bool keep) {
+  capacities_->requestEnded(keep);
+  {
+    std::lock_guard l(rM_);
+    roomDue_ = true;
+  }
+  rCv_.notify_one();
+}
 
 void Engine::letGoIdle() {
   letGoResidents();

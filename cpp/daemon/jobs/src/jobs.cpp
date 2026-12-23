@@ -935,7 +935,11 @@ JobReply sheet_job(const JobRequest& q, Painter by) {
     const auto deliver = [&](const Picture& f) {
       const std::uint32_t cell = before + index;
       const Pixels p = f.pixels();
-      box_filter(p.rgba8, p.width, p.height, cw, grid->cell_h, sheet, grid->width, grid->x(cell), grid->y(cell));
+      constexpr std::uint32_t kBands = 8;
+      path->threads().parallel_for(kBands, [&](int i, int) {
+        box_filter(p.rgba8, p.width, p.height, cw, grid->cell_h, sheet, grid->width, grid->x(cell), grid->y(cell),
+                   grid->cell_h * i / kBands, grid->cell_h * (i + 1) / kBands);
+      });
       if (grid->strip)
         draw_caption(labels ? labels->Get(index)->str()
                             : caption_text(r.first_cell() + cell, shown[index], seconds(shown[index])),
