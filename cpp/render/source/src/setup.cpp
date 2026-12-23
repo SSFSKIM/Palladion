@@ -28,7 +28,7 @@
 namespace palladion::render::source {
 namespace {
 
-void register_overlay(graph::Registry& r, const std::string& name) {
+void register_overlay(graph::Registry& r, const std::string& name, bool layers) {
   overlay2d::Options today;
   today.line = name == overlay2d::kGroup;
   overlay2d::register_overlay2d(r, today);
@@ -38,11 +38,11 @@ void register_overlay(graph::Registry& r, const std::string& name) {
   else if (name == coverage2d::kFront) n5.front_from = 0;
   else if (name != coverage2d::kGroup) throw std::runtime_error("no 2D function \"" + name + "\"");
   coverage2d::register_coverage2d(r, n5);
-  coverage2d::register_layer2d(r, n5);
+  if (layers) coverage2d::register_layer2d(r, n5);
   std::string why;
   for (const gpu::DeviceClass c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
     if (!r.prefer(coverage2d::kKind, c, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
-  if (!r.prefer(coverage2d::kLayerKind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
+  if (layers && !r.prefer(coverage2d::kLayerKind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
 }
 
 }  // namespace
@@ -70,7 +70,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
     if (cls != gpu::DeviceClass::AppleTile) regions::register_composite_views(r, parts.reads);
   }
   if (parts.two_views) view3d::register_shutter(r, 64, parts.under);
-  register_overlay(r, parts.overlay);
+  register_overlay(r, parts.overlay, parts.layers);
   if (parts.outputs) {
     parts.outputs(r);
   } else {
