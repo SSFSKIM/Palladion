@@ -3,7 +3,8 @@ sleeve.
 
 `OnJoint` is one joint's own frame: a point keeps its place on it, turned and carried along. `Between` goes from one way of
 bending to another across a stretch of the drawing, so that one drawing of a whole leg may bend at the knee along its chain and
-turn at the ankle with the foot. `Pull` moves the drawing about one place, and `Added` is two ways at once. All have the `weights` and `slopes` of `bend.Marks` and `chain.Chain`, so
+turn at the ankle with the foot. `Pull` moves the drawing about one place, `Added` is two ways at
+once, and `Later` one of which a part comes after. All have the `weights` and `slopes` of `bend.Marks` and `chain.Chain`, so
 `bend.bendable` takes any of them, and a `Between` or an `Added` holds others of them."""
 
 from __future__ import annotations
@@ -129,13 +130,45 @@ class Added:
         return np.concatenate([self.first.slopes(points), self.second.slopes(points)], axis=2)
 
 
+class Later:
+    """A way of bending of which some of the drawing comes after the rest: hair on a head, its roots with it and its tips late.
+    `late`: how much of it does so by place, 0 to 1. Its pose is two of the way's: as it is, and as one on a spring has it."""
+
+    def __init__(self, way, late: Sequence[tuple]):
+        self.way, self.share = way, Marks({str(i): p for i, (p, _) in enumerate(late)})
+        self._late = np.array([s for _, s in late], dtype=float)
+
+    def __len__(self) -> int:
+        return 2 * len(self.way)
+
+    def moves(self, now, late, m=X) -> list[tuple]:
+        a, b = _moves(self.way, now, m), _moves(self.way, late, m)
+        return [*a, *((x - u, y - v) for (u, v), (x, y) in zip(a, b))]
+
+    def moved(self, now, late) -> np.ndarray:
+        a, b = _moved(self.way, now), _moved(self.way, late)
+        return np.concatenate([a, b - a])
+
+    def _shares(self, points) -> tuple[np.ndarray, np.ndarray]:
+        s, d = self.share.weights(points) @ self._late, self.share.slopes(points) @ self._late
+        return np.clip(s, 0, 1), d * ((s > 0) & (s < 1))[:, None]
+
+    def weights(self, points) -> np.ndarray:
+        w = self.way.weights(points)
+        return np.c_[w, w * self._shares(points)[0][:, None]]
+
+    def slopes(self, points) -> np.ndarray:
+        (s, d), w, k = self._shares(points), self.way.weights(points), self.way.slopes(points)
+        return np.concatenate([k, k * s[:, None, None] + d[:, :, None] * w[:, None]], axis=2)
+
+
 def _moves(way, pose, m):
     if isinstance(way, Marks):  # their pose is how far each has moved
         return list(pose)
-    return way.moves(*pose, m=m) if isinstance(way, (Between, Added)) else way.moves(pose, m=m)
+    return way.moves(*pose, m=m) if isinstance(way, (Between, Added, Later)) else way.moves(pose, m=m)
 
 
 def _moved(way, pose):
     if isinstance(way, Marks):
         return np.asarray(pose, dtype=float)
-    return way.moved(*pose) if isinstance(way, (Between, Added)) else way.moved(pose)
+    return way.moved(*pose) if isinstance(way, (Between, Added, Later)) else way.moved(pose)

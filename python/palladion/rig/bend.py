@@ -14,11 +14,11 @@ parameter as keep that error under a tolerance for marks moved as far as `reach`
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Mapping, Sequence
+from typing import Callable, Mapping, Sequence
 
 import numpy as np
 
-from palladion.core import LinearPath
+from palladion.core import LinearPath, Tracker
 from palladion.core.linear import AT_REST, outline_columns
 from palladion.ir import schema_fb as fb
 
@@ -110,6 +110,20 @@ class Bendable:
         """The core's node: `moves` one (x, y) a mark, numbers or expressions, 0 where it stands at rest."""
         return LinearPath(self.verbs, [(outline_columns(self.points), AT_REST), (self.weights.astype(np.float32), moves)],
                           pieces=self.pieces, **kw)
+
+
+def once(values: Sequence[tuple], keep: Callable[[Tracker], object], key: str) -> list[tuple]:
+    """The same values by way of trackers, which `keep` puts into the scene: what many outlines take is worked out once a frame.
+    A pair of plain numbers stays as it is."""
+    out = []
+    for i, (x, y) in enumerate(values):
+        if not isinstance(x, (int, float)) or not isinstance(y, (int, float)):
+            t = Tracker(key=f"{key} {i}")
+            t.value = (x, y)
+            keep(t)
+            x, y = t.read("value", 0), t.read("value", 1)
+        out.append((x, y))
+    return out
 
 
 def cubics(verbs, points) -> list[tuple[np.ndarray, bool]]:

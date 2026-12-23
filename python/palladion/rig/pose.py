@@ -224,7 +224,8 @@ class Way:
 def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str, float] = 0.06) -> dict:
     """Each control's `Way` through the poses at their seconds, from `start`, which says at 0 all that the keys speak of. A
     control goes through the poses that name it. What stands further out on a limb comes later, by `overlap` seconds a joint:
-    a wave runs through the arm, and the act ends when its last joint has come. A pose at 0 is how the act begins, whole."""
+    a wave runs through the arm, and the act ends when its last joint has come. As a dict `overlap` names chains, joints and
+    parts, `{"mouth": .06}` for a mouth that follows the eyes. A pose at 0 is how the act begins, whole."""
     if not keys:
         raise ValueError("an act has at least one pose at a moment")
     moments = sorted(keys)
@@ -242,6 +243,8 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
             chain, k = late[c[0]]
             by = overlap.get(chain, overlap.get(c[0], 0.0)) if isinstance(overlap, _Mapping) else overlap
             behind = k * by
+        elif isinstance(overlap, _Mapping):
+            behind = overlap.get(c[0], 0.0)
         for t in moments:
             if c in keys[t]:
                 if t == 0:

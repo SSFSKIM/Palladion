@@ -159,7 +159,8 @@ class Alike:
         the first; `frame`, the form's in a turn (`Form.frame`). The last is where all of it is."""
         r, at = frame or ([[1.0, 0.0], [0.0, 1.0]], (0.0, 0.0))
         axes = [(r[0][k], r[1][k]) for k in range(len(r[0]))]
-        return axes + [(weights[n] * a, weights[n] * b) for n in self.names[1:] for a, b in axes] + [tuple(at)]
+        none = lambda w: isinstance(w, (int, float)) and w == 0  # noqa: E731  a way that is never taken costs nothing
+        return axes + [(0.0, 0.0) if none(weights[n]) else (weights[n] * a, weights[n] * b) for n in self.names[1:] for a, b in axes] + [tuple(at)]
 
     def points(self, values) -> np.ndarray:
         """Its points in numbers."""
@@ -169,7 +170,7 @@ class Alike:
         """The core's node; `values` as `values` gives them, or a tracker's reads of them."""
         terms, live = [], []
         for c, column in enumerate(np.concatenate(self.columns, axis=1).T):
-            if np.any(column):
+            if np.any(column) and values[c] != (0.0, 0.0):
                 terms.append(column), live.append(values[c])
         out = [(np.stack(terms, axis=1).astype(np.float32), live)]
         if self.form is not None:

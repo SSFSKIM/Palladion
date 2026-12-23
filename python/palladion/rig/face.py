@@ -22,7 +22,7 @@ from typing import Mapping, NamedTuple, Sequence
 import numpy as np
 
 from palladion import expr as X
-from palladion.core import LinearPath
+from palladion.core import Group, LinearPath
 from palladion.ir import schema_fb as fb
 
 from .bend import Marks
@@ -70,12 +70,18 @@ MOUTHS: dict[str, dict] = {
                  lower=[(-1.85, .34), (-1.66, -.70), (-1.02, -1.66), (0, -2.10), (1.02, -1.66), (1.66, -.70), (1.85, .34)],
                  teeth=[(-1.62, .26), (-1.42, -.02), (-.80, -.24), (0, -.31), (.80, -.24), (1.42, -.02), (1.62, .26)],
                  tongue=[(-1.62, -1.10), (-1.05, -.84), (-.52, -.86), (0, -1.00), (.52, -1.24), (.86, -1.60), (.92, -1.80)]),
-    "laugh": dict(upper=[(-1.95, .62), (-1.38, .60), (-.70, .54), (0, .52), (.70, .54), (1.38, .60), (1.95, .62)],
-                  lower=[(-1.95, .62), (-1.84, -.86), (-1.16, -2.24), (0, -2.86), (1.16, -2.24), (1.84, -.86), (1.95, .62)],
-                  teeth=[(-1.70, .54), (-1.50, .18), (-.84, -.08), (0, -.16), (.84, -.08), (1.50, .18), (1.70, .54)],
-                  tongue=[(-1.82, -1.10), (-1.30, -.86), (-.70, -.88), (0, -1.08), (.66, -1.48), (1.04, -2.10), (1.06, -2.40)]),
+    "laugh": dict(upper=[(-1.86, .62), (-1.32, .60), (-.68, .54), (0, .52), (.68, .54), (1.32, .60), (1.86, .62)],
+                  lower=[(-1.86, .62), (-1.72, -.78), (-1.08, -1.98), (0, -2.48), (1.08, -1.98), (1.72, -.78), (1.86, .62)],
+                  teeth=[(-1.62, .54), (-1.44, .18), (-.80, -.08), (0, -.16), (.80, -.08), (1.44, .18), (1.62, .54)],
+                  tongue=[(-1.72, -1.00), (-1.22, -.74), (-.66, -.76), (0, -.94), (.62, -1.30), (.96, -1.84), (.98, -2.10)]),
     "frown": dict(upper=[(-1.16, -.60), (-.80, -.22), (-.40, .02), (0, .10), (.40, .02), (.80, -.22), (1.16, -.60)], chin=1.0),
     "smirk": dict(upper=[(-1.10, -.52), (-.74, -.18), (-.36, .02), (.04, .10), (.46, .10), (.88, .02), (1.24, -.12)]),
+    "sly": dict(upper=[(-.92, .02), (-.66, -.08), (-.32, -.12), (.08, -.10), (.52, .04), (.98, .30), (1.38, .62)]),
+    "pout": dict(upper=[(-.66, -.22), (-.50, .02), (-.28, .14), (0, .10), (.28, .14), (.50, .02), (.66, -.22)], chin=1.6),
+    "sneer": dict(upper=[(-1.30, -.44), (-.98, -.02), (-.50, .26), (.04, .42), (.62, .62), (1.12, .60), (1.44, .10)],
+                  lower=[(-1.30, -.44), (-1.02, -.48), (-.54, -.40), (.02, -.32), (.62, -.24), (1.16, -.14), (1.44, .10)],
+                  teeth=[(-1.30, -.44), (-1.02, -.48), (-.54, -.40), (.02, -.32), (.62, -.24), (1.16, -.14), (1.44, .10)],
+                  bite=[(-1.05, -.26), (-.52, -.08), (.04, .04), (.62, .18), (1.20, .20)]),
     "press": dict(upper=[(-1.05, -.02), (-.72, .0), (-.38, .02), (0, .03), (.38, .02), (.72, .0), (1.05, -.02)], chin=.6),
     "snarl": dict(upper=[(-1.62, -.40), (-1.42, .20), (-.70, .56), (0, .42), (.70, .56), (1.42, .20), (1.62, -.40)],
                   lower=[(-1.62, -.40), (-1.50, -.84), (-.74, -.62), (0, -.54), (.74, -.62), (1.50, -.84), (1.62, -.40)],
@@ -106,6 +112,20 @@ EXPRESSIONS: dict[str, dict] = {
     "suspicious": {"right brow": "low", "left brow": {"up": .75}, "eyes": "narrow", "mouth": "smirk"},
     "sleepy": {"brows": "lazy", "eyes": "low", "mouth": "yawn"},
     "determined": {"brows": {"low": .8}, "eyes": {"angry": .5}, "mouth": "press"},
+    "excited": {"brows": "up", "eyes": {"wide": .8}, "mouth": {"laugh": .85}},
+    "tender": {"brows": {"sad": .45}, "eyes": {"smile": .6, "low": .2}, "mouth": {"smile": .8}},
+    "proud": {"brows": {"lazy": .7}, "eyes": {"low": .55}, "mouth": "smile"},
+    "mischievous": {"brows": {"angry": .55}, "eyes": {"smile": .8}, "mouth": "sly"},
+    "winking": {"right brow": {"up": .5}, "left brow": {"low": .4}, "right eye": {"smile": .4}, "left eye": "glad", "mouth": {"grin": .75}},
+    "shy": {"brows": {"sad": .6}, "eyes": {"low": .45}, "mouth": {"smile": .5}},
+    "bored": {"brows": {"low": .25}, "eyes": {"low": .85}, "mouth": {"press": .5, "frown": .3}},
+    "confused": {"right brow": {"sad": .7}, "left brow": {"up": .7}, "eyes": {"wide": .15}, "mouth": {"smirk": .7}},
+    "worried": {"brows": {"afraid": .75}, "eyes": {"wide": .3}, "mouth": {"frown": .6}},
+    "sulking": {"brows": {"angry": .6}, "eyes": {"narrow": .5}, "mouth": "pout"},
+    "disgusted": {"brows": {"angry": .5, "low": .3}, "eyes": {"narrow": .9}, "mouth": "sneer"},
+    "in pain": {"brows": {"angry": .45, "sad": .45}, "eyes": "shut", "mouth": "snarl"},
+    "crying": {"brows": {"sad": 1.1}, "eyes": "shut", "mouth": {"wail": .85}},
+    "amazed": {"brows": {"up": .9}, "eyes": {"wide": .7}, "mouth": {"oh": .5, "grin": .35}},
 }
 
 
@@ -322,7 +342,7 @@ class Face:
                     "chin": low + np.array([(-.26, -.62), (.02, -.46), (.30, -.60)]) * size, "s": s}
 
         made = {n: lips(s) for n, s in shapes.items()}
-        self._jaw = {n: float(max(0.0, -.55 - np.array(s.get("lower", s["upper"]))[:, 1].min()) * .30 * size) for n, s in shapes.items()}
+        self._jaw = {n: float(max(0.0, -.55 - np.array(s.get("lower", s["upper"]))[:, 1].min()) * .36 * size) for n, s in shapes.items()}
         part = "mouth"
         self._size[part] = np.array([size, size])
         self._add("mouth inside", part, lambda s: between(s["upper"], s["lower"]), made, ink.mouth)
@@ -360,6 +380,28 @@ class Face:
 
     def iris(self, part: str) -> Iris:
         return next(p.draws for p in self.pieces if p.part == part and isinstance(p.draws, Iris))
+
+    def nodes(self, values: Mapping[str, list], *, key: str = "") -> Group:
+        """The face for a scene: a group to be laid on the head's drawing. `values` as `values` gives them, in expressions."""
+        out, ring, inner = Group(key=f"{key}face"), {}, {}
+
+        def path(p: Piece, name: str) -> LinearPath:
+            return p.draws.path(values[f"{p.part} look" if isinstance(p.draws, Iris) else p.part], key=f"{key}{name}")
+
+        for p in self.pieces:
+            n = path(p, p.name)
+            n.fill_color, n.fill_opacity, n.stroke_opacity = p.colour, 1, 0
+            if p.inside is None:
+                ring[p.name] = p
+                out.add(n)
+                continue
+            if p.inside not in inner:
+                clip = path(ring[p.inside], f"{p.inside} clip")
+                clip.group_part = fb.Part.Clip
+                inner[p.inside] = Group(clip, key=f"{key}inside {p.inside}")
+                out.add(inner[p.inside])
+            inner[p.inside].add(n)
+        return out
 
     def drawn(self, values: Mapping[str, list]) -> list[tuple[Piece, np.ndarray]]:
         """Every piece's points, back to front, in numbers."""

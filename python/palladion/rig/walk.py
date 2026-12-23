@@ -78,8 +78,12 @@ def mix(a: Gait, b: Gait, share: float) -> Gait:
 
 
 NATURAL = Gait()
-#: Ways of walking by name.
+#: What a figure walks like when nothing is said: past life, so that it reads at a glance, and short of a manner (the owner's
+#: choice among six, 2026-12-24).
+USUAL = NATURAL.pushed(1.3)
+#: Ways of walking by name. Each can be pushed further or held back (`pushed`), and any two mixed (`mix`).
 GAITS: dict[str, Gait] = {
+    "usual": USUAL,
     "natural": NATURAL,
     "proud": Gait(stride=.80, pace=1.7, lift=.17, toes_up=.5, bounce=.045, lean=-.03, rock=.03, curve=-.16, head=-.10, swing=.62,
                   elbow=.30, flex=.50, twist=.36),
@@ -89,6 +93,20 @@ GAITS: dict[str, Gait] = {
                    rock=.07, curve=.34, head=-.30, nod=.04, swing=.30, arms=.55, elbow=1.25, flex=.30, drag=.10, twist=.30),
     "happy": Gait(stride=.72, pace=2.1, double=.12, lift=.22, toes_up=.55, toes_off=1.1, bounce=.115, low=.24, lean=.02, rock=.05,
                   curve=-.08, head=-.06, nod=.07, swing=.78, elbow=.45, flex=.75, drag=.17, twist=.44),
+    "strut": Gait(stride=.76, pace=1.65, lift=.17, toes_up=.50, bounce=.075, lean=-.08, rock=.05, curve=-.12, head=-.02, nod=.06, swing=.68, arms=.04,
+                  elbow=.42, flex=.36, drag=.20, twist=.54),
+    "march": Gait(stride=.70, pace=2.0, double=.18, lift=.36, toes_up=.22, toes_off=.55, bounce=.03, lean=-.01, rock=.01, curve=-.15, head=-.05,
+                  nod=.01, swing=.80, elbow=.06, flex=.14, drag=.02, twist=.12),
+    "stomp": Gait(stride=.80, pace=2.3, double=.16, lift=.25, toes_up=.30, toes_off=.75, bounce=.10, low=.15, crouch=.03, lean=.20, rock=.05,
+                  curve=.14, head=-.02, nod=.08, swing=.60, arms=.05, elbow=1.05, flex=.22, drag=.04, twist=.44),
+    "shy": Gait(stride=.38, pace=1.6, double=.30, lift=.045, toes_up=.10, toes_off=.45, bounce=.025, lean=.03, rock=.015, curve=.26, head=.30,
+                nod=.03, swing=.08, arms=.16, elbow=.62, flex=.05, drag=.08, twist=.09),
+    "old": Gait(stride=.34, pace=1.25, double=.40, lift=.035, toes_up=.06, toes_off=.38, bounce=.03, crouch=.07, lean=.20, rock=.03, curve=.62,
+                head=-.30, nod=.05, swing=.12, arms=.18, elbow=.55, flex=.06, drag=.12, twist=.10),
+    "hurried": Gait(stride=.88, pace=2.7, double=.08, lift=.17, toes_up=.42, toes_off=1.0, bounce=.05, lean=.17, rock=.03, curve=.08, head=-.10,
+                    nod=.04, swing=.52, elbow=1.20, flex=.30, drag=.06, twist=.36),
+    "jog": Gait(stride=.98, pace=2.7, double=-.20, lift=.30, toes_up=.18, toes_off=1.0, bounce=.10, low=.30, crouch=.03, lean=.14, rock=.04,
+                curve=.02, head=-.04, nod=.05, swing=.58, arms=.04, elbow=1.35, flex=.28, drag=.07, twist=.38),
     "run": Gait(stride=1.35, pace=2.9, double=-.36, lift=.42, toes_up=.22, toes_off=1.15, bounce=.13, low=.32, crouch=.04, lean=.26,
                 rock=.05, curve=.05, head=-.10, nod=.05, swing=.85, arms=.05, elbow=1.45, flex=.35, drag=.06, twist=.50),
 }
@@ -349,7 +367,7 @@ class Walk:
     root. `facing`: the side the figure looks to, 1 or -1, when it isn't the way it goes; a figure drawn from the side looks to
     that side, and walks backwards to the other."""
 
-    def __init__(self, of: Skeleton, by: float | None = None, gait: Gait | str | Sequence[Gait | str] = NATURAL, *,
+    def __init__(self, of: Skeleton, by: float | None = None, gait: Gait | str | Sequence[Gait | str] = USUAL, *,
                  falls: Sequence[float] | None = None, stand: Stance | None = None, begins: Stance | None | type(...) = ...,
                  ground: Callable[[float], float] | None = None, sole: Sole | None = None, first: str | None = None,
                  legs: str | None = None, arms: str | None = None, back: str | None = None, facing: int | None = None):
@@ -360,7 +378,7 @@ class Walk:
         self.stance, self.parts = stand if begins is ... else begins, ()
         self._go(by, gait, falls, first, facing, stand)
 
-    def then(self, by: float | None = None, gait: Gait | str | Sequence[Gait | str] = NATURAL, *, falls: Sequence[float] | None = None,
+    def then(self, by: float | None = None, gait: Gait | str | Sequence[Gait | str] = USUAL, *, falls: Sequence[float] | None = None,
              stand: Stance | None | type(...) = ..., first: str | None = None, facing: int | None = None) -> "Walk":
         """This walk, and once it stands another one from there; `falls` are counted from there too."""
         out = self._more()
