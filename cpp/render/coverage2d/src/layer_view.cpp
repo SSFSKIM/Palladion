@@ -184,7 +184,7 @@ std::shared_ptr<const LayerView> StepLayers::of(const scene::Draw2& d) const {
   return nullptr;
 }
 
-std::shared_ptr<const LayerView> StepLayers::lay(const std::shared_ptr<const scene::PictureContent>& content, const Affine2d& m, double rest,
+std::shared_ptr<const LayerView> StepLayers::lay(const std::shared_ptr<const scene::PictureContent>& content, const scene::Affine2d& m, double rest,
                                                  int width, int height, const CpuResources& resources, const std::shared_ptr<LayerCells>& cells) {
   using namespace maps;
   const auto box = cells->box(*content, resources);

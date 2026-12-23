@@ -390,7 +390,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
       auto& draw = f.passes[Opaque].uses;
       draw.push_back(own(Runs, Read, gpu::kStageVertex)), draw.push_back(own(Shaded, Read, gpu::kStageIndirect));
       auto& build = f.passes[Build].uses;
-      build[kBuildUses].stage |= gpu::kStageIndirect;
+      build[kBuildUses].stages |= gpu::kStageIndirect;
       build.push_back(own(Runs, Read, gpu::kStageVertex));
       use_surfaces(f.passes[Build], nodes.front(), fr, kPicturePort);
       PassTemplate sort{"sort cards", Compute, 0, Axis::None, {own(Runs, Write, cs), own(Shaded, ReadWrite, cs), own(Draws, Read, cs)}, {}, {}};
