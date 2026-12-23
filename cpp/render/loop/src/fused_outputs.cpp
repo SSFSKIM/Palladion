@@ -109,7 +109,7 @@ std::vector<gpu::ComputePipelineDesc> pipelines(FusedOutput o, const std::shared
                                                 const std::string& id, Backdrop backdrop) {
   if (backdrop == Backdrop::Shaded) {
     if (o == FusedOutput::Rgba8) return {{module, "csFusedRgba32", id}};
-    if (planar(o)) return {{module, bits_of(o) == 10 ? "csShadedPlanes10" : "csShadedPlanes", id}};
+    if (planar(o)) return {{module, bits_of(o) == 10 ? "csFusedPlanes10" : "csFusedPlanes", id}};
     if (o == FusedOutput::Nv12) return {{module, "csFusedBlocks32", id}, {module, "csFusedWords", id + ".words"}};
     return {{module, bits_of(o) == 10 ? "csShadedBlocks10" : "csShadedBlocks", id}};
   }
@@ -183,8 +183,7 @@ void record(FusedOutput o, RecordContext& c, std::size_t first,
     check_bound_planes(c, luma, chroma);
     const abi::FusedPlanes p{in.tables, in.samples, rows, in.overlay, in.overlay_tiles, extent, chunk, in.flags,
                              in.records, in.ow, in.s, in.edge, e->handle(c.uses[luma][0]), e->handle(c.uses[chroma][0])};
-    const auto& group = shaded ? abi::kShadedPlanesGroup : abi::kFusedPlanesGroup;
-    e->dispatch(c.pipelines[first], &p, sizeof p, groups(x.width / 2, group[0]), groups(units, group[1]));
+    e->dispatch(c.pipelines[first], &p, sizeof p, groups(x.width / 2, abi::kFusedPlanesGroup[0]), groups(units, abi::kFusedPlanesGroup[1]));
   } else {
     const U stride = linear(o) ? surface_pitch(c.width, bits_of(o)) / 4 : x.width / 4;
     const abi::FusedBytes p{e->address(c.uses.back()[0]), in.tables, in.samples, in.overlay, rows, in.overlay_tiles, extent, chunk,

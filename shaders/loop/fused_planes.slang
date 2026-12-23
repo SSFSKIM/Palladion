@@ -1,6 +1,5 @@
 // engine.composite at one step and a surface kind's two planes, in one pass (fused_picture.slang): csFusedPlanes for
-// engine.out.surface, csFusedPlanes10 for engine.out.surface10; csShadedPlanes and csShadedPlanes10 where the kernel shades
-// too (FUSED_SHADED).
+// engine.out.surface, csFusedPlanes10 for engine.out.surface10.
 struct FusedPlanesPush {
     float* tables;
     uint4* samples;
@@ -22,7 +21,6 @@ struct FusedPlanesPush {
 [[vk::push_constant]] ConstantBuffer<FusedPlanesPush> g;
 #include "fused_picture.slang"
 
-#ifndef FUSED_SHADED
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csFusedPlanes(uint3 t : SV_DispatchThreadID) {
@@ -51,25 +49,3 @@ void csFusedPlanes10(uint3 t : SV_DispatchThreadID) {
     const Composed picture = {};
     planes10Block(picture, source(), rows, g.luma, g.chroma, block);
 }
-#else
-// The 2x2 block of a thread of a group, once the group has its square.
-bool blockOf(uint2 group, uint lane, out uint2 block) {
-    const uint2 t = SQUARE / 2u * group + uint2(lane % (SQUARE / 2u), lane / (SQUARE / 2u));
-    block = t + uint2(0u, low(g.chunk));
-    return lane < SQUARE * SQUARE / 4u && t.y < high(g.chunk) && t.x * 2u < even().x;
-}
-[shader("compute")]
-[numthreads(SQUARE, SQUARE, 1)]
-void csShadedPlanes(uint3 gid : SV_GroupID, uint3 at : SV_GroupThreadID, uint lane : SV_GroupIndex) {
-    const ShadedPicture picture = shadedSquare(gid.xy, at.xy);
-    uint2 block;
-    if (blockOf(gid.xy, lane, block)) planesBlock(picture, source(), videoRows(), g.luma, g.chroma, block);
-}
-[shader("compute")]
-[numthreads(SQUARE, SQUARE, 1)]
-void csShadedPlanes10(uint3 gid : SV_GroupID, uint3 at : SV_GroupThreadID, uint lane : SV_GroupIndex) {
-    const ShadedPicture picture = shadedSquare(gid.xy, at.xy);
-    uint2 block;
-    if (blockOf(gid.xy, lane, block)) planes10Block(picture, source(), videoRows(512.0), g.luma, g.chroma, block);
-}
-#endif
