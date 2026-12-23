@@ -106,16 +106,20 @@ public void dataTexelMain<K : IDataTexel, let Round : int>(uint2 t, PackagePush<
     p.output[xy] = K.eval(p.params, xy, p.size, p.seed).rounded(Round);
 }
 
+// The frame's height in its units: that of N3's test scenes. N6's builder writes a scene's own into the kernel's block.
+static const float kFrameHeight = 8.0;
+public FramePoint framePoint(uint2 xy, uint2 size) { return FramePoint(int2(xy), int2(size), kFrameHeight); }
+
 public void frameEffectMain<E : IFrameEffect, let Round : int>(uint2 t, PackagePush<E.Params, float4> p) {
     if (any(t >= p.extent)) return;
     const uint2 xy = p.origin + t;
     const float4 c = p.input.Load(int3(int2(xy), 0));
-    p.output[xy] = E.eval(p.params, float2(xy) + 0.5, c, p.seed).rounded(Round);
+    p.output[xy] = E.eval(p.params, framePoint(xy, p.size), c, p.seed).rounded(Round);
 }
 
 public void frameFilterMain<F : IFrameFilter, let Round : int>(uint2 t, PackagePush<F.Params, float4> p) {
     if (any(t >= p.extent)) return;
     const uint2 xy = p.origin + t;
     const FrameIn f = FrameIn(p.input, int2(xy), int2(p.size), int(p.reach));
-    p.output[xy] = F.eval(p.params, float2(xy) + 0.5, f, p.seed).rounded(Round);
+    p.output[xy] = F.eval(p.params, framePoint(xy, p.size), f, p.seed).rounded(Round);
 }

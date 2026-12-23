@@ -349,3 +349,29 @@ def test_a_normal_map_turns_the_normal_the_way_its_uv_lies(tmp_path):
         call((ctypes.c_float * 21)(*px, *py, *shown, *uv(px), *uv(py), *tangent, float(front), *m), out)
         assert math.dist(want, out[:3]) < 2e-3, (case, front, tangent, want, out[:3])
         assert out[3] == 0.0  # a map's texel of length 1 stands for one normal
+
+
+FRAME_POINT = """
+import palladion.shader;
+export __extern_cpp void framePoint(int* in, float* out) {
+    const FramePoint p = FramePoint(int2(in[0], in[1]), int2(in[2], in[3]), 9.0);
+    out[0] = p.position.x; out[1] = p.position.y; out[2] = p.step;
+}
+"""
+
+
+def test_a_frame_point_is_in_the_same_place_at_every_size(tmp_path):
+    call = on_the_cpu(tmp_path, FRAME_POINT, "framePoint")
+
+    def at(*v: int) -> list[float]:
+        out = (ctypes.c_float * 3)()
+        call((ctypes.c_int * 4)(*v), out)
+        return list(out)
+
+    small, large = at(0, 0, 1920, 1080), at(0, 0, 3840, 2160)
+    for size, p in ((1920, small), (3840, large)):
+        step = 16 / size  # a frame 16 by 9
+        assert p == pytest.approx([-8 + step / 2, 4.5 - step / 2, step], rel=1e-6)
+    # Four pixels of the master lie round the preview's one.
+    four = [at(x, y, 3840, 2160) for x in (1000, 1001) for y in (400, 401)]
+    assert [sum(p[k] for p in four) / 4 for k in (0, 1)] == pytest.approx(at(500, 200, 1920, 1080)[:2], abs=1e-6)

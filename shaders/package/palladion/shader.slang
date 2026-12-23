@@ -4,14 +4,16 @@
 // An author writes a type that implements one of the interfaces below; the engine calls it. For all of them:
 //  - `Params` is a struct of numbers, vectors, matrices, arrays of them, and Tex2D and Sampler handles, in any order. The
 //    scene gives each field its value, by its name; one that moves is animated there, so a shader never sees the time.
-//    [Color] marks a colour: an author gives it as any other colour, and it arrives as the point's own colours are.
+//    [Color] marks a colour: an author gives it as any other colour, and it arrives as the point's own colours are. On a
+//    Tex2D it says that the picture holds colours, which arrive likewise, and not numbers, which arrive as stored.
 //    [Range(low, high)] says what a number may be: the scene's values are held to it, and the shader is tried over it.
 //  - A function returns the same for the same arguments. It has no pointer, no global and no binding, and no derivative
 //    either (ddx, Sample): what a pixel covers is passed in.
-//  - `seed` is a random number's only source. It is the same in every frame that shows the same values: what should
-//    flicker takes a value that moves.
+//  - `seed` is a random number's only source. One shader has one seed, in every frame and at every size, whatever its values
+//    are: so a pattern made from it holds still while a colour fades. What should flicker takes a value that moves, and two
+//    uses that should differ take a number each.
 //  - A pattern finer than a pixel has to fade to its mean, or it shimmers when it moves:
-//        lerp(mean, pattern, resolved(period, length(at.positionX)))
+//        lerp(mean, pattern, resolved(period, max(length(at.positionX), length(at.positionY))))
 //  - Colours are linear light in the sRGB primaries, but for a paint's, which are sRGB-encoded.
 module shader;
 
@@ -44,13 +46,30 @@ public interface IDataTexel {
 // The frame's colours are linear light with white at 1. They can be brighter, and a colour outside sRGB has a negative
 // part, so an effect keeps what it does not mean to change.
 
-// From a pixel's own colour. `pos` is its centre, in pixels.
-public interface IFrameEffect {
-    associatedtype Params;
-    static float4 eval(Params p, float2 pos, float4 colour, uint seed);
+// A pixel of the frame. The same film is drawn at many sizes, a preview's and a master's: what should look the same in
+// all of them is measured in the frame's units, as everything in the scene is, and not in pixels.
+public struct FramePoint {
+    public float2 position;  // the pixel's centre in the frame's units, from the middle of the frame, y up
+    public float step;       // a pixel's side in those units
+    public int2 pixel;       // from the upper left
+    public int2 extent;      // the frame, in pixels
+
+    // For the engine: `height` is the frame's, in its units.
+    public __init(int2 pixel, int2 extent, float height) {
+        this.pixel = pixel;
+        this.extent = extent;
+        this.step = height / float(extent.y);
+        this.position = (float2(pixel) + 0.5 - 0.5 * float2(extent)) * float2(step, -step);
+    }
 }
 
-// From the pixels round it too, as far as the reach the scene declares.
+// From a pixel's own colour.
+public interface IFrameEffect {
+    associatedtype Params;
+    static float4 eval(Params p, FramePoint at, float4 colour, uint seed);
+}
+
+// From the pixels round it too, as far as the reach the scene declares, which may be measured in either.
 public struct FrameIn {
     internal Tex2D frame;
     internal int2 centre;
@@ -64,7 +83,7 @@ public struct FrameIn {
         this.last = extent - 1;
         this.reach = reach;
     }
-    // The colour at `offset` from the pixel; beyond the reach or the frame's edge, that of the nearest pixel within.
+    // The colour `offset` pixels away; beyond the reach or the frame's edge, that of the nearest pixel within.
     public float4 load(int2 offset) {
         const int2 d = clamp(offset, int2(-reach), int2(reach));
         return frame.Load(int3(clamp(centre + d, int2(0), last), 0));
@@ -72,7 +91,7 @@ public struct FrameIn {
 }
 public interface IFrameFilter {
     associatedtype Params;
-    static float4 eval(Params p, float2 pos, FrameIn frame, uint seed);
+    static float4 eval(Params p, FramePoint at, FrameIn frame, uint seed);
 }
 
 // ---- A 2D paint --------------------------------------------------------------------------------------------------------
@@ -125,7 +144,8 @@ public struct MaterialPoint {
     public float2 uv2, uv2X, uv2Y;                 // kReadsUv2
     public float4 color;                           // kReadsColor
     public float value;                            // kReadsValue
-    // For the engine: the mesh's tangent in the scene and its (u, v)'s hand, 1 or -1; a hand of 0 where it has none.
+    // For the engine: the mesh's tangent in the scene, and its (u, v)'s hand, 1 or -1, turned over by a transform that
+    // mirrors; a hand of 0 where the mesh has none.
     public float4 tangent;
 
     // A texture over (u, v), filtered to what the pixel covers.
@@ -255,17 +275,19 @@ public MaterialRecord unpackMaterial(uint4 w, float3 normal) {
     return o;
 }
 
+// Exact, as no backend's exp2 has to be.
+float powerOfTwo(int e) { return asfloat(uint(e + 127) << 23); }
 // Nine bits for each colour and five for their exponent, as the shared-exponent texture format has them.
 uint sharedExponent(float3 c) {
     c = min(c, 65408.0);
     const float top = max(max(c.r, c.g), c.b);
     int e = top > 0.0 ? max(int(asuint(top) >> 23) - 127, -16) + 1 : -15;
-    if (uint(top * exp2(float(9 - e)) + 0.5) == 512u) ++e;
-    const uint3 m = uint3(c * exp2(float(9 - e)) + 0.5);
+    if (uint(top * powerOfTwo(9 - e) + 0.5) == 512u) ++e;
+    const uint3 m = uint3(c * powerOfTwo(9 - e) + 0.5);
     return m.x | m.y << 9 | m.z << 18 | uint(e + 15) << 27;
 }
 float3 fromSharedExponent(uint w) {
-    return float3(uint3(w, w >> 9, w >> 18) & 511u) * exp2(float(int(w >> 27) - 24));
+    return float3(uint3(w, w >> 9, w >> 18) & 511u) * powerOfTwo(int(w >> 27) - 24);
 }
 uint octahedral(float3 n) {
     n /= abs(n.x) + abs(n.y) + abs(n.z);

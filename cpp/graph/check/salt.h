@@ -61,7 +61,7 @@ std::vector<std::vector<std::uint8_t>> read_metallibs(const std::string& dir,
 
 /// FNV-1a over the distinct modules the declarations name, in the order of their ids: each id, SPIR-V and Metal text.
 /// The unsalted warming lines print it beside kShippedText, the shipped modules' hash pinned when their text last moved
-/// (Slang 2026.23.1; the records kernels' 128 threads a group), so a line says whether its text is the pinned one, and a
+/// (Slang 2026.23.1; the frame points as a record of place and size, N6), so a line says whether its text is the pinned one, and a
 /// change of the kernels moves the pin in the open: figures before and after it are of different code.
 std::uint64_t text_hash(const std::vector<PipelineDecl>& decls);
 constexpr std::uint64_t kShippedText = 0xffd03dc4b727145full;
