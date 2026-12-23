@@ -1,0 +1,238 @@
+// Blurred pictures against closed forms: a rectangle under a Gaussian is a product of two differences of the error
+// function, in the rectangle's own axes, whatever the map; its mean over a pixel is taken from 8 x 8 points.
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+#include <random>
+
+#include "palladion/render/coverage2d/soft.h"
+#include "palladion/scene/pictures.h"
+
+namespace palladion::render::coverage2d {
+namespace {
+
+namespace S = palladion::schema;
+using scene::Draw2;
+using scene::Vec4;
+
+float half(uint32_t h) {
+  const uint32_t e = h >> 10 & 31, m = h & 1023;
+  return e ? std::ldexp(float(1024 + m), int(e) - 25) : std::ldexp(float(m), -24);
+}
+std::array<float, 4> pixel(const Overlay& o, int width, int x, int y) {
+  const Y5& p = o.pixels[size_t(y) * size_t(width) + size_t(x)];
+  return {half(p[0] & 0xffff), half(p[0] >> 16), half(p[1] & 0xffff), half(p[1] >> 16)};
+}
+
+Draw2 box(float x0, float y0, float x1, float y1, Vec4 color = {0, 0, 0, 1}) {
+  Draw2 d;
+  d.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 1, 4}, {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}}));
+  d.transform = {1, 0, 0, 1, 0, 0};
+  d.color = color;
+  d.opacity = 1;
+  return d;
+}
+Draw2 soft(std::vector<Draw2> content, std::array<double, 2> sigma, const scene::Affine2d& place, std::optional<Vec4> tint = {},
+           S::Interpolation light = S::Interpolation::Encoded, bool inverse = false) {
+  Draw2 d = box(0, 0, 1, 1);
+  if (!inverse) d.geometry = scene::GeometryRef::whole();
+  scene::paint_with(d, scene::make_soft_picture(scene::make_picture_content(std::move(content)), sigma, light, tint.has_value()), place, tint, 1, inverse);
+  return d;
+}
+// A frame whose units are pixels, the origin in its middle, y up.
+Overlay draw(std::vector<Draw2> draws, int W, int H, SoftStore* store = nullptr) {
+  scene::DescriptionBuilder b;
+  scene::View v;
+  v.frame_size = {float(W), float(H)};
+  v.steps.emplace_back();
+  b.view(std::move(v));
+  b.overlay_step(std::move(draws));
+  const CpuFrame frame(b.finish(), W, H, {}, .05f, Keys::Write, nullptr, nullptr, store);
+  CpuExecutor by;
+  return frame.sizes(0, by).finish();
+}
+
+double cdf(double x) { return .5 * std::erfc(-x / std::numbers::sqrt2); }
+struct Case {
+  std::array<double, 4> rect;
+  std::array<double, 2> sigma;
+  scene::Affine2d m;  // to the frame's units, y up
+  double at(double x, double y) const {  // of the frame
+    const double det = m[0] * m[3] - m[1] * m[2], X = x - m[4], Y = y - m[5];
+    const double u = (m[3] * X - m[2] * Y) / det, v = (m[0] * Y - m[1] * X) / det;
+    const auto one = [](double a, double b, double t, double s) { return s > 0 ? cdf((b - t) / s) - cdf((a - t) / s) : double(t >= a && t < b); };
+    return one(rect[0], rect[2], u, sigma[0]) * one(rect[1], rect[3], v, sigma[1]);
+  }
+  double mean(int W, int H, int x, int y) const {
+    double sum = 0;
+    for (int j = 0; j < 8; ++j)
+      for (int i = 0; i < 8; ++i) sum += at(x + (i + .5) / 8 - .5 * W, .5 * H - y - (j + .5) / 8);
+    return sum / 64;
+  }
+};
+scene::Affine2d turned(double degrees, double sx, double sy, double e, double f) {
+  const double t = degrees * std::numbers::pi / 180, c = std::cos(t), s = std::sin(t);
+  return {c * sx, s * sx, -s * sy, c * sy, e, f};
+}
+// The worst pixel, in codes of 255.
+double worst(const Case& c, int W, int H, SoftStore* store = nullptr) {
+  const auto& r = c.rect;
+  const Overlay got = draw({soft({box(float(r[0]), float(r[1]), float(r[2]), float(r[3]))}, c.sigma, c.m, Vec4{0, 0, 0, 1})}, W, H, store);
+  double most = 0;
+  for (int y = 0; y < H; ++y)
+    for (int x = 0; x < W; ++x) most = std::max(most, std::fabs(pixel(got, W, x, y)[3] - c.mean(W, H, x, y)) * 255);
+  return most;
+}
+
+TEST(Soft, AWideBlurIsTheGaussianWhateverTheMap) {
+  SoftStore store;
+  for (const double px : {1.25, 2., 5., 12.})
+    for (const double degrees : {0., 17., 45., 100.})
+      for (const double narrow : {1., .7, .3}) {
+        const Case c{{-3.1, -2.2, 4.3, 1.9}, {1, 1}, turned(degrees, px, px * narrow, .37, -1.21)};
+        EXPECT_LT(worst(c, 128, 96, &store), narrow * px < .7 ? 3 : 1.5) << px << " px, " << degrees << " degrees, by " << narrow;
+      }
+  EXPECT_EQ(store.made(), 1u);  // one picture, whatever the camera
+}
+
+TEST(Soft, CellsAreOblongWhereTheBlurIs) {
+  for (const double degrees : {0., 30.}) EXPECT_LT(worst({{-20, -9, 15, 11}, {6, 2.5}, turned(degrees, 1, 1, .2, .4)}, 128, 96), 1);
+}
+
+TEST(Soft, ANarrowBlurIsWithinWhatThePixelsAllow) {
+  for (const double degrees : {0., 25.})
+    for (const auto& [px, most] : {std::pair{1., 9.5}, {.6, 25.}, {.3, 37.}})
+      EXPECT_LT(worst({{-20.3, -9.1, 15.2, 11.4}, {1, 1}, turned(degrees, px, px, .37, .21)}, 96, 64), most) << px << " px, " << degrees << " degrees";
+  // Wide along one axis alone.
+  EXPECT_LT(worst({{-20, -8, 14, 11}, {9, 0}, turned(0, 1, 1, 0, 0)}, 128, 96), 1);
+}
+
+TEST(Soft, NoBlurIsTheContentItself) {
+  Draw2 red = box(-10.3f, -7.7f, 12.1f, 5.2f, {1, 0, 0, .5f}), green = box(-3, -3, 20.4f, 9.9f, {0, 1, 0, 1});
+  red.transform = {.9f, .3f, -.3f, .9f, 1, 2};
+  for (const auto light : {S::Interpolation::Encoded, S::Interpolation::Linear}) {
+    const Overlay plain = draw({red, green}, 64, 48), got = draw({soft({red, green}, {0, 0}, {1, 0, 0, 1, 0, 0}, {}, light)}, 64, 48);
+    double most = 0;
+    for (int y = 0; y < 48; ++y)
+      for (int x = 0; x < 64; ++x)
+        for (size_t k = 0; k < 4; ++k) most = std::max(most, double(std::fabs(pixel(plain, 64, x, y)[k] - pixel(got, 64, x, y)[k])));
+    EXPECT_LT(most * 1023, .6);
+  }
+}
+
+TEST(Soft, APushMovesNoPixelByTheChangeOfMethod) {
+  // From half a pixel to three, 1% a frame: against the ideal, the error may not step by more than 2 codes.
+  SoftStore store;
+  std::vector<double> before;
+  double step = 0;
+  for (double px = .5; px < 3; px *= 1.01) {
+    const Case c{{-9.1, -6.2, 8.3, 7.9}, {1, 1}, turned(20, px, px, .37, .21)};
+    const Overlay got = draw({soft({box(-9.1f, -6.2f, 8.3f, 7.9f)}, c.sigma, c.m, Vec4{0, 0, 0, 1})}, 80, 60, &store);
+    std::vector<double> off;
+    for (int y = 0; y < 60; ++y)
+      for (int x = 0; x < 80; ++x) off.push_back((pixel(got, 80, x, y)[3] - c.mean(80, 60, x, y)) * 255);
+    for (size_t i = 0; i < before.size(); ++i) step = std::max(step, px > 1.0 ? std::fabs(off[i] - before[i]) : 0.);
+    before = std::move(off);
+  }
+  EXPECT_LT(step, 2);
+}
+
+TEST(Soft, OneInsideAnotherIsOneWiderBlur) {
+  const auto inner = [](double s) { return soft({box(-15, -10, 11, 12)}, {s, s}, {1, 0, 0, 1, 0, 0}, Vec4{0, 0, 0, 1}); };
+  for (const double s : {3., 1.}) {
+    const Overlay got = draw({soft({inner(s)}, {4, 4}, turned(10, 1, 1, 0, 0), Vec4{0, 0, 0, 1})}, 128, 96);
+    const Case c{{-15, -10, 11, 12}, {std::hypot(s, 4.), std::hypot(s, 4.)}, turned(10, 1, 1, 0, 0)};
+    double most = 0;
+    for (int y = 0; y < 96; ++y)
+      for (int x = 0; x < 128; ++x) most = std::max(most, std::fabs(pixel(got, 128, x, y)[3] - c.mean(128, 96, x, y)) * 255);
+    EXPECT_LT(most, 1.2) << s;
+  }
+}
+
+TEST(Soft, LinearLightIsMixedBeforeTheMean) {
+  // Red and green stripes finer than a cell: their mean in linear light, not the mean of their codes.
+  std::vector<Draw2> stripes;
+  for (int k = -43; k < 43; ++k) stripes.push_back(box(float(k) * .47f, -20, float(k + 1) * .47f, 20, k & 1 ? Vec4{1, 0, 0, 1} : Vec4{0, 1, 0, 1}));
+  const auto middle = [&](S::Interpolation light) { return pixel(draw({soft(stripes, {4, 4}, {1, 0, 0, 1, 0, 0}, {}, light)}, 64, 64), 64, 32, 32); };
+  EXPECT_NEAR(middle(S::Interpolation::Linear)[0] * 255, 187.5, 1);
+  EXPECT_NEAR(middle(S::Interpolation::Encoded)[0] * 255, 127.5, 1);
+}
+
+TEST(Soft, TheInverseTheTintAndTheDrawsOpacity) {
+  const auto content = [] { return std::vector{box(-10, -10, 10, 10)}; };
+  Draw2 shadow = soft(content(), {2, 2}, {1, 0, 0, 1, 5, 0}, Vec4{1, .5f, 0, .5f});
+  shadow.opacity = .5f;
+  auto p = pixel(draw({shadow}, 64, 64), 64, 37, 32);  // well inside
+  EXPECT_NEAR(p[0], .25, 1e-3);
+  EXPECT_NEAR(p[1], .125, 1e-3);
+  EXPECT_NEAR(p[3], .25, 1e-3);
+  // An inner shadow: a square of 40 painted by the inverse.
+  Draw2 inner = soft(content(), {2, 2}, {1, 0, 0, 1, 0, 0}, Vec4{0, 0, 0, 1}, S::Interpolation::Encoded, true);
+  inner.geometry = box(-20, -20, 20, 20).geometry;
+  const Overlay o = draw({inner}, 64, 64);
+  EXPECT_NEAR(pixel(o, 64, 32, 32)[3], 0, 1e-3);
+  EXPECT_NEAR(pixel(o, 64, 13, 13)[3], 1, 1e-3);
+  EXPECT_EQ(pixel(o, 64, 5, 5)[3], 0);
+}
+
+TEST(Soft, AStrokeIsBentWithItsPicture) {
+  // A line of width 2 in a content that is drawn three times as wide as high is 6 wide where it runs down.
+  Draw2 line = box(0, 0, 0, 0);
+  line.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1}, {{0, -10}, {0, 10}}));
+  line.stroke = scene::Stroke{2, S::LineJoin::Miter, S::LineCap::Butt, 4};
+  const Overlay got = draw({soft({line}, {.01, .01}, {3, 0, 0, 1, 0, 0}, Vec4{0, 0, 0, 1})}, 64, 64);
+  double across = 0;
+  for (int x = 0; x < 64; ++x) across += pixel(got, 64, x, 32)[3];
+  EXPECT_NEAR(across, 6, .02);
+}
+
+TEST(Soft, APassIsTheMeanByItsWeights) {
+  std::mt19937 rng(7);
+  const auto upto = [&](uint32_t n) { return uint32_t(rng() % (n + 1)); };
+  for (int round = 0; round < 60; ++round) {
+    Cells from;
+    from.width = 1 + upto(150), from.height = 1 + upto(40), from.colour = round & 1;
+    from.words.resize(size_t(from.pitch()) * from.height);
+    const auto channel = [](auto& cells, int64_t x, int64_t y, int k) -> auto& {
+      auto* halves = reinterpret_cast<std::conditional_t<std::is_const_v<std::remove_reference_t<decltype(cells)>>, const uint16_t, uint16_t>*>(cells.words.data());
+      return halves[size_t(y) * cells.pitch() * 2 + size_t(cells.colour ? 4 * x + k : x)];
+    };
+    const int channels = from.colour ? 4 : 1;
+    const uint32_t empty = upto(3);  // of four rows
+    for (uint32_t y = 0; y < from.height; ++y)
+      for (uint32_t x = upto(3) < empty ? from.width : upto(9); x < from.width; ++x)
+        for (int k = 0; k < channels; ++k) channel(from, x, y, k) = uint16_t(upto(4) ? rng() : 65535);
+    const auto pass = [&] {
+      std::vector<Tap> taps;
+      uint32_t rest = 65536;
+      for (uint32_t k = 0, n = upto(24); k < n; ++k) {
+        taps.push_back({int32_t(upto(30)) - 15, int32_t(upto(30)) - 15, upto(rest / (k ? 4 : 1))});
+        rest -= taps.back().weight;
+      }
+      taps.push_back({0, 0, rest});
+      return taps;
+    };
+    const auto mean = [&](const Cells& of, const std::vector<Tap>& taps) {
+      Cells to = of;
+      for (int64_t y = 0; y < of.height; ++y)
+        for (int64_t x = 0; x < of.width; ++x)
+          for (int k = 0; k < channels; ++k) {
+            uint64_t sum = 32768;
+            for (const Tap& t : taps)
+              if (x + t.x >= 0 && x + t.x < of.width && y + t.y >= 0 && y + t.y < of.height)
+                sum += uint64_t(t.weight) * channel(of, x + t.x, y + t.y, k);
+            channel(to, x, y, k) = uint16_t(sum >> 16);
+          }
+      return to;
+    };
+    const auto along = pass(), across = pass();
+    const Cells ideal = mean(mean(from, along), across), to = blurred(from, along, across);
+    ASSERT_EQ(to.words, ideal.words) << round;
+    ASSERT_EQ(blurred(from, {}, across).words, mean(from, across).words) << round;
+  }
+}
+
+}  // namespace
+}  // namespace palladion::render::coverage2d

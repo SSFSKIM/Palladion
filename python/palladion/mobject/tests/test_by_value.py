@@ -163,6 +163,51 @@ def test_the_outline_is_edited_under_a_turn_and_a_size_by_a_value(pld_ir, name):
         np.testing.assert_allclose(ev.points("x0", frame)[:, :2], want.points("y0", 0)[:, :2], atol=1e-5, err_msg=f"at {v}")
 
 
+PART_EDITS = {"turn": lambda x, v: x.rotate(.2 + v), "turn about": lambda x, v: x.rotate(.2 + v, about_point=(.4, -.3, 0)),
+              "size": lambda x, v: x.scale(1.2 + .2 * v), "place": lambda x, v: x.shift((v / 2, .3, 0)),
+              "turn, then size and place": lambda x, v: x.rotate(v).scale(1.2 + .2 * v, about_point=(1, 0, 0)).shift((.2, v, 0)),
+              "turn, then turn": lambda x, v: x.rotate(v).rotate(.7, about_point=(1, 1, 0))}
+
+
+MIRRORS = {"turned over": (lambda x, v: x.flip(), None),
+           "turned over and round by a value": (lambda x, v: x.flip().rotate(v), None),
+           "sized by a value and turned over": (lambda x, v: x.scale(1.2 + .2 * v).flip().rotate(v), None),
+           "turned over after": (None, lambda x, v: x.flip(P.RIGHT, about_point=(0, .5, 0))),
+           "by its size": (lambda x, v: x.stretch(-1, 0), None),
+           "by its size, turned by a value": (lambda x, v: x.stretch(-1, 0).rotate(v), None),
+           "by its size, turned by a value after": (lambda x, v: x.stretch(-1, 1), lambda x, v: x.rotate(v, about_point=(1, 0, 0))),
+           "twice, turned by a value": (lambda x, v: x.stretch(-1, 0).stretch(-1, 1).rotate(v), None)}
+
+
+@pytest.mark.parametrize("mirror", MIRRORS)
+@pytest.mark.parametrize("edit", PART_EDITS)
+def test_a_part_of_a_mirrored_owner_is_turned_the_way_the_scene_says(pld_ir, edit, mirror):
+    """In a mirror a turn goes the other way round: the part's own node has to be given that one."""
+    def film(value):
+        x, (before, after) = owned(), MIRRORS[mirror]
+        if before is not None:
+            before(x, value)
+        PART_EDITS[edit](x[0], value)
+        return x if after is None else after(x, value)
+
+    k = P.ValueTracker(AT[0])
+    x, s = key(film(k.value), "x"), P.Scene(fps=10)
+    s.add(k, x)
+    for v in AT[1:]:
+        s.play(k.animate(run_time=.1).set_value(v))
+    s.play(P.Rotate(x[0], 1.), run_time=.2)
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    for frame, v in enumerate(AT):
+        want = film(v)
+        for a, b in zip(drawn(ev, x, frame), drawn(Evaluated(pld_ir.exe, still(want), pld_ir.tmp, "still"), want, 0), strict=True):
+            np.testing.assert_allclose(a[:, :2], b[:, :2], atol=1e-5, err_msg=f"at {v}")
+    last = film(AT[-1])
+    last[0].rotate(1.)
+    np.testing.assert_allclose(drawn(ev, x, 5)[0][:, :2], drawn(Evaluated(pld_ir.exe, still(last), pld_ir.tmp, "still"), last, 0)[0][:, :2],
+                               atol=1e-5)
+
+
 def test_an_arrow_meets_what_a_value_sizes(pld_ir):
     k = P.ValueTracker(1.)
     x = P.Square(1.).scale(k.value)

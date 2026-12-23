@@ -64,7 +64,7 @@ class FilmTest : public ::testing::Test {
     ir::Diagnostics said;
     for (std::int64_t f = first; f < end; ++f) {
       s.frames.push_back(f);
-      s.keys.push_back(scene::sections_digest(*workers.describe(f, eval::Shutter::of(*with.preset->table.settings), said)));
+      s.keys.push_back(scene::sections_digest(*workers.describe(f, {eval::Shutter::of(*with.preset->table.settings)}, said)));
     }
     s.open = [scene] { return std::make_shared<SceneWorkers>(scene); };
     return s;
@@ -196,7 +196,7 @@ TEST_F(FilmTest, TheFormulasOfSeveralShotsAreOnePackage) {
     EXPECT_EQ(joined->structures().size(), joined->surfaces().size());
     for (const auto& p : in)
       for (const auto& s : p->surfaces()) {
-        const auto* found = joined->find(s.key.kernel, s.outputs_hash);
+        const auto* found = joined->find(s.key.kernel, s.key.outputs);
         ASSERT_TRUE(found);
         EXPECT_EQ(found->structure, s.structure);
         EXPECT_EQ(found->constants, s.constants);

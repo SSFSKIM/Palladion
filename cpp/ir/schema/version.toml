@@ -13,9 +13,18 @@
 # 39: PresetSettings.shutter_angle: the share of the frame its shutter steps cover, the whole when absent.
 # 40: gradients as nodes (GradientStop, StopList, LinearGradient, RadialGradient and their three properties), their
 #     use as a Path2D's fill and stroke (PaintUse), and Node.blend.
+# 41: light on 3D scenes. Lamps with a size, skies and fills (LightKind, Light, Power, HorizonColor, GroundColor), what
+#     casts shadows (casts_shadows of a Light and a Surface) and the look (Composition.look); a surface's colour by value
+#     (ColorBy, SurfaceValue, PaletteStop, ColorByShare, Baked.color_ranges), its lines, and a mesh's values and colours
+#     per vertex. A frame's light holds its distinct values within the shutter (snapshot.fbs Lamp, SkyLight, FillLight).
+# 42: groups that show as one: Node.part (a clip or a mask), Node.isolate, Node.mask_kind and LayerOpacity, Node.blend
+#     on any 2D node, and a snapshot step's groups.
+# 43: pictures as paint: SoftPicture (the blurred picture of a node, by BlurSigma), ImagePaint with its ImageData, a node
+#     that only pictures show (Part.Source), and a Path2D without a source.
+# 44: Composition.sounds (SoundClip): sound effects placed at events of the timeline.
 # 46: Skew, the three numbers that make a node's transform any linear map, and a place in the paint order beside a named
 #     node (Node.order_by, OrderBy, Order).
-# 47: an outline that is a sum of constant columns times values (LinearPath, LinearTerm, LinearData), one source of
+# 48: an outline that is a sum of constant columns times values (LinearPath, LinearTerm, LinearData), one source of
 #     several by the node's Choice (PathSwitch, PathAlternate), and the pieces a curve was cut into (PathVerbs.pieces).
-version = 47
-fingerprint = "79d3b736b6bbaa89a8829d93b47f51a50c67ee599deb43f63c3f1643e3427673"
+version = 48
+fingerprint = "5a65d1a7cd510ec362dc778e6016afe51fc9836ce4b5eadd4fab1a86f504cf09"

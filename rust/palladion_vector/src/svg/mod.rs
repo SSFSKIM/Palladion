@@ -6,21 +6,22 @@
 //! another file or a site is reported.
 mod clip;
 pub mod document;
+mod fonts;
 mod import;
 pub mod lower;
+pub mod nodes;
 mod noise;
+mod pixels;
 mod print;
 mod raise;
 mod source;
 mod sweep;
+mod wire;
 mod write;
-
-use std::collections::HashSet;
-use std::sync::Arc;
 
 pub use clip::{ClipPart, Clips};
 pub use document::*;
-use usvg::fontdb;
+use usvg;
 
 /// Something in the file that the document doesn't carry, or carries otherwise. The codes are in
 /// `cpp/ir/diagnostics/c2.toml`.
@@ -52,27 +53,13 @@ pub struct Import {
     pub reports: Vec<Report>,
 }
 
-/// The fonts text is set in. Text in a family that isn't among them is set in the first one's.
+/// The fonts text is set in: Liberation's and Noto's stand in for a family that isn't among them (`fonts::Faces`).
 #[derive(Debug)]
-pub struct Fonts {
-    resolver: usvg::FontdbResolver,
-    families: HashSet<String>,
-}
+pub struct Fonts(fonts::Faces);
 
 impl Fonts {
     pub fn new(files: impl IntoIterator<Item = Vec<u8>>) -> Self {
-        let mut db = fontdb::Database::new();
-        files.into_iter().for_each(|f| db.load_font_data(f));
-        let families: Vec<String> = db.faces().flat_map(|f| f.families.iter().map(|(n, _)| n.clone())).collect();
-        if let Some(first) = families.first() {
-            db.set_serif_family(first);
-            db.set_sans_serif_family(first);
-            db.set_monospace_family(first);
-            db.set_cursive_family(first);
-            db.set_fantasy_family(first);
-        }
-        let db = Arc::new(db);
-        Fonts { resolver: usvg::FontdbResolver::new(move || db), families: families.into_iter().collect() }
+        Fonts(fonts::Faces::new(files))
     }
 }
 
@@ -121,7 +108,7 @@ fn read(data: &[u8], fonts: &Fonts) -> Result<Import, Unreadable> {
             resolve_data: usvg::ImageHrefResolver::default_data_resolver(),
             resolve_string: Box::new(|_, _, _| None),
         },
-        font: &fonts.resolver,
+        font: &fonts.0,
     };
     let tree = usvg::Tree::from_xmltree(&xml, &usvg::Options::default(), &resolvers).map_err(|e| unreadable(&e))?;
 
@@ -223,10 +210,9 @@ impl Fonts {
     /// no font has.
     fn missing(&self, t: &usvg::Text, line: u32, reports: &mut source::Reports) {
         for font in t.chunks().iter().flat_map(|c| c.spans()).map(|s| s.font()) {
-            let named = font.families().iter().map(|f| f.to_string().trim_matches('"').to_string());
-            let named: Vec<String> = named.collect();
-            if let Some(first) = named.first().filter(|_| !named.iter().any(|n| self.families.contains(n))) {
-                reports.add("SVG_FONT_SUBSTITUTED", first, "", line);
+            if let (Some(first), Some(name)) = (font.families().first(), self.0.instead(font.families())) {
+                let set_in = format!("set in {name}");
+                reports.add("SVG_FONT_SUBSTITUTED", first.to_string().trim_matches('"'), &set_in, line);
             }
         }
         let glyphs = t.layouted().iter().flat_map(|s| &s.positioned_glyphs);

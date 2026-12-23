@@ -128,6 +128,7 @@ const char* name(Mutation m) {
     case Mutation::HalfSetLoaded: return "half-set-loaded";
     case Mutation::LoadBesideRefused: return "load-beside-refused";
     case Mutation::WinnerMissingUncounted: return "winner-missing-uncounted";
+    case Mutation::UndescribedAheadUncounted: return "undescribed-ahead-uncounted";
     case Mutation::RefusedLoaderKeeps: return "refused-loader-keeps";
     case Mutation::UnpinAtDeath: return "unpin-at-death";
     case Mutation::PinSetUntilCommit: return "pin-set-until-commit";
@@ -193,6 +194,13 @@ const char* name(Mutation m) {
     case Mutation::SecondWaits: return "second-waits";
     case Mutation::WaitsBesideEdit: return "waits-beside-edit";
     case Mutation::WaitsInQuiet: return "waits-in-quiet";
+    case Mutation::RetryHidesRejection: return "retry-hides-rejection";
+    case Mutation::RetryLostToEarlierRound: return "retry-lost-to-earlier-round";
+    case Mutation::CopyLostToRejection: return "copy-lost-to-rejection";
+    case Mutation::ResizedEveryAsk: return "resized-every-ask";
+    case Mutation::LaterFrameFirst: return "later-frame-first";
+    case Mutation::FallbackBesideDead: return "fallback-beside-dead";
+    case Mutation::PackedAgain: return "packed-again";
   }
   return "?";
 }
@@ -1473,6 +1481,7 @@ void Core::onDescribed(const Event& e) {
   Position& p = streams_[e.stream].positions[e.pos];
   p.describing = false;
   p.described = true;
+  roomChanged();
   posRecords_[positionKey(streams_[e.stream].job, streams_[e.stream].index, e.pos)].stages.push_back(
       StageNote{StageNote::Stage::Describe, 0, 0, true, {}});
   if (!e.set || p.committed || p.stopped) return;
@@ -1696,6 +1705,18 @@ void Core::onAdmitted(const Event& e) {
   tally_.coverAnswered(e.req);
   const bool early = earlyRoom_.erase(e.req) > 0;
   Attempt* a = attempt(pd.att);
+  if (e.outgrown) {
+    // Nothing was asked for: its walk starts over (advance), and what it published is claimed anew at the new sizes.
+    if (!a || pd.round >= a->rounds.size()) return;
+    a->rounds[pd.round].units[pd.unit].wait = Unit::Wait::None;
+    if (a->death != Death::None) {
+      maybeGone(*a);
+      return;
+    }
+    tally_.add(&CoreCounters::resizes);
+    a->resized = a->reresolve = true;
+    return;
+  }
   if (a && pd.round < a->rounds.size())
     if (Unit& u = a->rounds[pd.round].units[pd.unit]; std::exchange(u.deviceAsk, false) && lead_.deviceTurn == a->id)
       lead_.deviceTurn = 0;  // the retry of an admission the device had refused is answered
@@ -1725,6 +1746,7 @@ void Core::onAdmitted(const Event& e) {
     Unit& u = a->rounds[pd.round].units[pd.unit];
     u.wait = Unit::Wait::None;
     u.admitted = true;
+    a->resized = false;
     u.frame = e.frame;
     u.postponed = {};
     streams_[a->stream].positions[a->pos].lostToWinner = false;  // readmitted: the cover rule's wait is over
@@ -1769,6 +1791,7 @@ void Core::onAdmitted(const Event& e) {
   }
   // Wait.
   tally_.staleOutcome(a->id, 2);
+  a->resized = false;  // it asks again in another turn
   u.req = e.req;
   if (early || u.roomSeen) {
     u.roomSeen = false;
@@ -2323,6 +2346,36 @@ Core::WinnerWait Core::winnerWait() const {
   return w;
 }
 
+// Whether the room `a` would take is needed by frames ahead of it that are still being described or made: work on the CPU
+// that ends by itself, and they then wait for `a` or revoke it. One that waits for something, a claim or a product's
+// room, holds nobody back: `a` may be what ends that wait. Nor does one whose size nothing has shown yet. What has been
+// asked for and not answered counts as taken: the answer may be that a frame ahead is to be made again.
+bool Core::neededAhead(const Attempt& a) const {
+  if (!config_.leaveRoomAhead || config_.mutation == Mutation::LaterFrameFirst) return false;
+  std::uint64_t ahead = 0;
+  bool asked = false;  // a frame ahead has its first ask out
+  const auto of = [](const Stream& st, const Position& p) { return std::max(p.learned, st.lastRound); };
+  for (AttemptId id : priority()) {
+    if (id == a.id) break;
+    const Attempt* o = attempt(id);
+    if (o->death == Death::None && o->phase == Phase::Instantiating && !o->productWait && (o->rounds.empty() || o->resized))
+      ahead += of(streams_[o->stream], streams_[o->stream].positions[o->pos]);
+    asked |= !o->rounds.empty() && o->rounds.back().units.front().wait == Unit::Wait::Admit;
+  }
+  const Stream& st = streams_[a.stream];
+  for (std::uint32_t p = st.head; p < a.pos; ++p)
+    if (const Position& q = st.positions[p]; q.describing && !q.current) ahead += of(st, q);
+  if (!ahead && !asked) return false;
+  std::uint64_t taken = heldBytes();
+  for (const Unit& u : a.rounds.back().units)
+    if (!u.admitted) taken += u.spec.bytes;
+  for (const auto& [id, o] : attempts_)
+    if (id != a.id && !o.rounds.empty())
+      for (const Unit& u : o.rounds.back().units)
+        if (u.wait == Unit::Wait::Admit) taken += u.spec.bytes;  // asked for, its answer on its way
+  return taken + ahead > config_.frameLimit;
+}
+
 bool Core::mayTake(const Attempt& a, Take t, std::uint64_t bytes) const {
   const WinnerWait w = winnerWait();
   switch (t) {
@@ -2342,7 +2395,7 @@ bool Core::mayTake(const Attempt& a, Take t, std::uint64_t bytes) const {
             std::ranges::any_of(o->rounds.back().units, [](const Unit& u) { return u.wait == Unit::Wait::Room; }))
           return false;
       }
-      return true;
+      return !neededAhead(a);
     }
     case Take::Grow: {  // only the winner waits to grow
       const std::uint64_t held = heldBytes();
@@ -2582,8 +2635,10 @@ void Core::poolFallback() {
   if (config_.mutation == Mutation::NoPoolFallback || config_.mutation == Mutation::CoverAtAnswerOnly ||
       !winnerRoomWait() || inFlight())
     return;
+  // A return is under way: also a dead attempt's, which may have to wait for an effect's lease first. One revoked by the
+  // winner's cover while it was prepared is such, and the next answer decides whether the others go too.
   for (const auto& [id, f] : frames_)
-    if (f.releasing) return;  // a return is under way
+    if (f.releasing || (attemptDead(f.att) && config_.mutation != Mutation::FallbackBesideDead)) return;
   if (holdReturning()) return;
   Attempt* w = attempt(winnerAttempt());
   std::vector<AttemptId> victims;
@@ -3387,7 +3442,8 @@ void Core::onSerialFinal(const Event& e) {
     if (r.state != Range::State::Carried || r.carrier != e.serial) continue;
     if (config_.mutation != Mutation::StagingKeptAfterCarrier) residentHeld_ -= std::exchange(r.staging, 0);
     roomChanged();
-    const bool clean = e.outcome == Outcome::Completed && !e.errors;
+    // As the layer settles a copy: by the errors counted, and never by a rejection, which is about a unit (gpu.h, Staged).
+    const bool clean = !e.errors && (e.outcome == Outcome::Completed || config_.mutation != Mutation::CopyLostToRejection);
     if (clean && config_.settlement != Settlement::Final) {
       rangeState(r, Range::State::Published, config_.mutation == Mutation::RangeTrustedEarly);
       Effect m;
@@ -3406,6 +3462,10 @@ void Core::onSerialFinal(const Event& e) {
     settleReaders(r);
   }
   const bool rejectedClean = e.outcome != Outcome::Completed && e.errors == 0;
+  std::set<AttemptId> rejecting;  // whose units were rejected in it: verdicts of dead attempts too
+  if (rejectedClean)
+    for (const Effect::Entry& en : s.entries)
+      if (const Attempt* a = attempt(en.att); a && a->rounds[en.round].units[en.unit].reject) rejecting.insert(en.att);
   std::set<AttemptId> seen;
   for (const Effect::Entry& en : s.entries) {
     if (!seen.insert(en.att).second) continue;
@@ -3421,15 +3481,17 @@ void Core::onSerialFinal(const Event& e) {
       continue;
     }
     if (rejectedClean) {
-      // A pack's rejection with no incident: every attempt with work in it but the rejecting unit's own is Affected
-      // (cold, without the pack); its outputs are quarantined (S7).
-      bool ownReject = false;
-      for (const Effect::Entry& x : s.entries)
-        if (x.att == a->id) {
-          const Unit& u = a->rounds[x.round].units[x.unit];
-          ownReject |= u.reject || u.retry;
-        }
+      // A pack's rejection with no incident: every attempt with work in it is Affected (cold, without the pack), and its
+      // outputs are quarantined (S7). Only the one attempt whose units alone were rejected keeps its frames for a retry.
+      // An overflow private to its frame rejects nothing, so with it alone something else ended the submission.
+      bool ownReject = rejecting.size() == 1 && rejecting.contains(a->id);
+      if (config_.mutation == Mutation::RetryHidesRejection)
+        for (const Effect::Entry& x : s.entries)
+          if (x.att == a->id) ownReject |= a->rounds[x.round].units[x.unit].reject || a->rounds[x.round].units[x.unit].retry;
       if (!ownReject && !config_.keepCleanPackSegments && config_.mutation != Mutation::CommitAfterPackRejection) {
+        // Alone from now on, so one that overflowed too does so again with nobody beside it, and may retry: only a retry
+        // teaches the engine a size, or ends the job of a frame no size helps.
+        streams_[a->stream].positions[a->pos].alone = config_.mutation != Mutation::PackedAgain;
         cause(*a, Cause::PackRejection);
         tally_.add(&CoreCounters::cold);
         kill(*a, Death::Affected);
@@ -3460,6 +3522,12 @@ void Core::judge(Attempt& a) {
     if (auto it = submissions_.find(s); it != submissions_.end()) {
       errors += it->second.errors;
       const bool rejection = it->second.outcome != Outcome::Completed && it->second.errors == 0;
+      // One of an earlier round was ended by this attempt's own rejection, which this round answers: any other sent the
+      // attempt cold as it ended (onSerialFinal). What this round reads of that one is what its frame kept, from segments
+      // that completed before the rejected one (graph::cutoff; a rejection doesn't reach back). A product it reads, its
+      // own or another's, is trusted before the commit (finalCheck).
+      const bool earlier = std::ranges::none_of(r.units, [&](const Unit& u) { return u.serial == s; });
+      if (rejection && earlier && config_.mutation != Mutation::RetryLostToEarlierRound) continue;
       if (!(rejection && (config_.keepCleanPackSegments || config_.mutation == Mutation::CommitAfterPackRejection)))
         failed |= it->second.outcome != Outcome::Completed && !(retry || reject);
     }
@@ -4235,14 +4303,27 @@ std::uint64_t Core::evict(AttemptId by, std::uint64_t bytes, const Set* keep, st
   return got;
 }
 
+// Descriptions end in any order, and one still being made may name the very ranges that are there. It is work on the CPU,
+// which ends by itself.
+std::uint64_t Core::undescribedAhead(const Attempt& a) const {
+  if (config_.mutation == Mutation::UndescribedAheadUncounted) return 0;
+  const Stream& st = streams_[a.stream];
+  std::uint64_t n = 0;
+  for (std::uint32_t p = st.head; p < a.pos; ++p) n += st.positions[p].describing;
+  return n;
+}
+
 // Room for `need` bytes. A loser takes what is free beyond what sets ahead of it still miss, and evicts only what is
-// needed after it. The winner evicts whatever no attempt holds, then revokes those that have submitted nothing; the
-// rest let their sets go as their work ends. A refusal stands until roomChanged(): it walks every set behind.
+// needed after it. While positions ahead are being described it evicts nothing, and leaves each as much again as it needs
+// itself. The winner evicts whatever no attempt holds, then revokes those that have submitted nothing; the rest let their
+// sets go as their work ends. A refusal stands until roomChanged(): it walks every set behind.
 bool Core::makeRoom(Attempt& a, bool winner, const Set& s, std::uint64_t need) {
-  const std::uint64_t taken = residentHeld_ + (winner ? 0 : claimed(a, s)) + need;
+  const std::uint64_t unknown = winner ? 0 : undescribedAhead(a);
+  const std::uint64_t taken = residentHeld_ + (winner ? 0 : claimed(a, s)) + need * (1 + unknown);
   if (taken <= config_.residentLimit) return true;
   if (config_.mutation == Mutation::HalfSetLoaded && !winner) return true;
-  if (evict(a.id, taken - config_.residentLimit, &s, winner ? std::nullopt : std::optional(rankOf(a.stream, a.pos)), false))
+  if (!unknown &&
+      evict(a.id, taken - config_.residentLimit, &s, winner ? std::nullopt : std::optional(rankOf(a.stream, a.pos)), false))
     return true;
   a.noRoomAt = roomEpoch_;
   a.noRoomNeed = need;
@@ -4252,7 +4333,9 @@ bool Core::makeRoom(Attempt& a, bool winner, const Set& s, std::uint64_t need) {
 
 // What makeRoom() refused `a` for, from nothing kept: the model's check that the refusal still holds.
 bool Core::couldHaveRoom(const Attempt& a, const Set& s, bool winner) const {
-  std::uint64_t taken = residentHeld_ + (winner ? 0 : claimed(a, s)) + roomNeed(s);
+  const std::uint64_t unknown = winner ? 0 : undescribedAhead(a);
+  std::uint64_t taken = residentHeld_ + (winner ? 0 : claimed(a, s)) + roomNeed(s) * (1 + unknown);
+  if (unknown) return taken <= config_.residentLimit;
   const Rank rank = rankOf(a.stream, a.pos);
   for (const auto& [id, r] : ranges_)
     if (r.settled() && std::ranges::all_of(r.sets, [&](SetId x) {
@@ -4263,7 +4346,7 @@ bool Core::couldHaveRoom(const Attempt& a, const Set& s, bool winner) const {
   return taken <= config_.residentLimit;
 }
 
-// Something that a refusal of room rests on is another: a range or a hold gone, a position committed or stopped.
+// Something that a refusal of room rests on is another: a range or a hold gone, a position described, committed or stopped.
 void Core::roomChanged() {
   if (config_.mutation != Mutation::RoomNotLookedAtAgain) ++roomEpoch_;
 }
@@ -4420,8 +4503,6 @@ void Core::askLoads(Attempt& a, const Set& s) {
     ++a.leases;
     ++a.loads;
     tally_.add(&CoreCounters::loadTasks);
-    tally_.add(&CoreCounters::rangeLoads, x.ranges.size());
-    tally_.add(&CoreCounters::loadBytes, bytes);
     emit(x);
     x = Effect{};
     bytes = 0;
@@ -4454,6 +4535,8 @@ void Core::onLoaded(const Event& e) {
   for (std::size_t i = 0; i < asked.size(); ++i) {
     Range& r = ranges_.at(asked[i]);
     if (i < e.value) {
+      tally_.add(&CoreCounters::rangeLoads);
+      tally_.add(&CoreCounters::loadBytes, r.need.bytes);
       if (r.need.staged) rangeState(r, Range::State::Staged);
       else rangeState(r, Range::State::Published, true);  // written by the CPU: nothing on the GPU produced it
     } else {
@@ -4812,6 +4895,9 @@ bool Core::admitUnits(Attempt& a, bool winner) {
       x.value = u.spec.bytes;
       x.flag = effClass(a) == Class::Master && config_.reserveForm != ReserveForm::None;  // on the master class's child
       u.onChild = x.flag;
+      // In the winner's turn on the device the room is its own only until this ask is answered: it asks.
+      x.mayOutgrow = i == 0 && a.rounds.size() == 1 && !u.deviceAsk && !a.lastAsk &&
+                     (!a.resized || config_.mutation == Mutation::ResizedEveryAsk);
       x.noLoan = noLoanRole(lp, unitRole(u)) && config_.mutation != Mutation::ClaimExactReplay;
       u.noLoanAsked = x.noLoan;
       if (x.noLoan) {
@@ -4966,12 +5052,13 @@ bool Core::mastersMayWait() const {
 // recorded rounds of other attempts join it.
 bool Core::submitUnits(Attempt& a) {
   Round& r = round(a);
-  const std::uint32_t packMax = config_.conservative ? 1 : config_.packMax;
+  const auto alone = [&](const Attempt& x) { return streams_[x.stream].positions[x.pos].alone; };
+  const std::uint32_t packMax = config_.conservative || alone(a) ? 1 : config_.packMax;
   if (packMax > 1) {
     // A pack forms from attempts recorded together: wait for one that has everything admitted and is only preparing
     // or recording (finite work that waits on nothing), while the pack has room for it.
     for (const auto& [id, o] : attempts_) {
-      if (id == a.id || o.death != Death::None || o.phase != Phase::Admitting || o.rounds.empty()) continue;
+      if (id == a.id || o.death != Death::None || o.phase != Phase::Admitting || o.rounds.empty() || alone(o)) continue;
       bool ready = true;
       for (const Unit& u : o.rounds.back().units) ready &= u.admitted && u.grownOk;
       if (ready && r.units.size() + o.rounds.back().units.size() <= packMax) return false;
@@ -5019,7 +5106,7 @@ bool Core::submitUnits(Attempt& a) {
     for (AttemptId id : priority()) {
       if (units >= packMax) break;
       Attempt* o = attempt(id);
-      if (o == &a || o->phase != Phase::Recorded || o->death != Death::None) continue;
+      if (o == &a || o->phase != Phase::Recorded || o->death != Death::None || alone(*o)) continue;
       const std::uint64_t oc = chargeOf(*o);
       if (units + round(*o).units.size() > packMax) continue;
       if (!ledger_.fits(effClass(*o), charged + oc)) continue;
@@ -5595,6 +5682,11 @@ bool Core::attemptDead(AttemptId id) const {
   return !a || a->death != Death::None;
 }
 
+std::uint64_t Core::lastRound(AttemptId id) const {
+  const Attempt* a = attempt(id);
+  return a ? streams_[a->stream].lastRound : 0;
+}
+
 Phase Core::phase(AttemptId id) const {
   const Attempt* a = attempt(id);
   return a ? a->phase : Phase::Gone;
@@ -5760,7 +5852,8 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
     h(st.drainReq);
     for (const Position& p : st.positions)
       h(std::uint64_t(p.current) << 8 | p.described | p.describing << 1 | p.committed << 2 | p.stopped << 3 |
-        std::uint64_t(p.learned) << 40 | std::uint64_t(p.refusals) << 4 | std::uint64_t(p.bindWait != 0) << 39 |
+        std::uint64_t(p.learned) << 40 | std::uint64_t(p.refusals) << 4 | std::uint64_t(p.alone) << 38 |
+        std::uint64_t(p.bindWait != 0) << 39 |
         std::uint64_t(p.unwindWait) << 36 |
         std::uint64_t(p.countedReplay) << 34 | std::uint64_t(p.reclaimWoke) << 32 | std::uint64_t(p.reclaimDeaf) << 33);
     for (const Position& p : st.positions) {
@@ -5781,6 +5874,7 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
   for (const auto& [id, a] : attempts_) {
     h(id);
     if (a.lastAsk) h(0x105b2000ull);
+    if (a.resized) h(0x105b3000ull);
     h(std::uint64_t(a.phase) | std::uint64_t(a.death) << 8 | std::uint64_t(a.leases) << 16 | std::uint64_t(a.cold) << 32 |
       std::uint64_t(a.reresolve) << 33 | std::uint64_t(a.holdsOutput) << 34 |
       std::uint64_t(a.sourcesLost) << 36 | std::uint64_t(a.coverDeferred) << 37 | std::uint64_t(bool(a.productWait)) << 38 |

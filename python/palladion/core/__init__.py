@@ -3,13 +3,16 @@ timing, and the wire form `pld-ir` builds. Vocabulary (MathTex, Axes, ...) is K9
 and C3's, built on these.
 """
 
-from .nodes import (FROM_CURRENT, Avoid, Camera, Dash, Equation, ExprPath, Flex, Glyph, Grid, GridTrack, Group,
-                    LatticeLines, LayoutPose, Light, LinearPath, Morph, Node, ParametricCurve, Path, PathSwitch, SampledCurve,
-                    StepTrail, Surface, SurfaceKeywordWarning, Text, TextStyle, Tracker, Updater)
+from .nodes import (FROM_CURRENT, Avoid, Camera, ColorBy, Dash, Equation, ExprPath, Flex, Glyph, GradientStop, Grid,
+                    GridTrack, Group, ImagePaint, LatticeLines, LayoutPose, Light, LinearGradient, LinearPath, Morph, Node,
+                    PaintUse, ParametricCurve, Path, PathSwitch, RadialGradient, SampledCurve, SoftPicture, StepTrail, StopList,
+                    Surface, SurfaceKeywordWarning, SurfaceLines, Text, TextStyle, Tracker, Updater, WholePicture)
 from .scene import Blob, Scene
 from .timing import SCENE_START, Flicks, to_flicks
 
 __all__ = ["Scene", "Blob", "Node", "Group", "Path", "ParametricCurve", "SampledCurve", "Text", "Equation", "TextStyle",
-           "Flex", "Grid", "Surface", "SurfaceKeywordWarning", "Camera", "Light", "FROM_CURRENT", "Flicks", "to_flicks", "SCENE_START",
+           "Flex", "Grid", "Surface", "SurfaceLines", "SurfaceKeywordWarning", "Camera", "Light", "FROM_CURRENT", "Flicks", "to_flicks",
+           "SCENE_START",
            "ExprPath", "LinearPath", "PathSwitch", "LatticeLines", "Morph", "Dash", "Glyph", "Tracker", "GridTrack", "LayoutPose", "Avoid", "Updater",
-           "StepTrail"]
+           "StepTrail", "ColorBy", "PaintUse", "GradientStop", "StopList", "LinearGradient", "RadialGradient", "SoftPicture",
+           "WholePicture", "ImagePaint"]

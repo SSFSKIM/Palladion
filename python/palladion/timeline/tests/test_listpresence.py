@@ -778,7 +778,7 @@ def test_a_fade_copys_members_paint_in_the_targets_order(name) -> None:
 def test_a_fade_copy_below_every_top_node_keeps_its_members_order() -> None:
     """A fade of a foreground source into a group of three: Manim's lists are
     `[Group(x0, t1'), x0]`, so the camera draws `t2', t3', t4', x0` (each object at its last
-    place): the copy below every top node (`_drawn_and_copies` gives it no node below), its
+    place): the copy below every top node (`_Tops.drawn` gives it no node below), its
     members in the target's order, the source above them."""
     from palladion.ir import schema_fb as fb
 

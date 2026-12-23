@@ -32,13 +32,17 @@ inline const char* schema_id() { return jobs_schema_id().data(); }
 
 /// A square that slides for `frames` frames (none: a scene that lasts no frame), in a frame of
 /// `frame` units (et::Package's 16:9 when not given).
-inline std::vector<std::uint8_t> sliding_square(std::int64_t frames, std::optional<std::array<double, 2>> frame = {}) {
+/// `gradient`: painted by one, which the present renderer does not draw.
+inline std::vector<std::uint8_t> sliding_square(std::int64_t frames, std::optional<std::array<double, 2>> frame = {},
+                                                bool gradient = false) {
   et::Package p;
   if (frame) p.pkg->composition->frame_size = std::make_unique<S::Vec2>((*frame)[0], (*frame)[1]);
   const std::uint32_t sq = p.path(0, et::unit_square());
   p.base(sq, S::PropertyId::FillColor, et::constant({0.2, 0.6, 1.0}));
   p.base(sq, S::PropertyId::FillOpacity, et::constant({1.0}));
   p.base(sq, S::PropertyId::Scale, et::constant({0.5, 0.5, 1.0}));
+  if (gradient)
+    p.paint_with(sq, true, p.gradient<S::LinearGradientT>(p.stop_list({{0, {1, 0, 0}}, {1, {0, 0, 1}}}), {-0.5, 0, 0}, {0.5, 0, 0}));
   const std::uint32_t slide = p.frames(frames, "slide");
   p.t().root = slide;
   if (frames > 0) p.tween(sq, S::PropertyId::Translation, slide, et::constant({-3, 0, 0}), et::constant({3, 0, 0}));

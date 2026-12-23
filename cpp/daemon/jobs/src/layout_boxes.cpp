@@ -27,7 +27,7 @@ void check_tree(const S::ScenePackage& pkg, std::uint32_t root) {
   for (std::uint32_t i = 0; pkg.blobs() && i < pkg.blobs()->size(); ++i)
     if (const auto* role = pkg.blobs()->Get(i)->role(); !role || role->string_view() != "font") fonts = false;
   if (!fonts || any(c.tracks()) || any(c.layout_poses()) ||
-      any(c.reads()) || any(c.narrations()) || any(c.generated()))
+      any(c.reads()) || any(c.narrations()) || any(c.generated()) || any(c.sounds()))
     throw JobError("layout_boxes takes a static layout tree without animation, reads or assets");
   if (c.expr() && c.expr()->nodes())
     for (const auto* e : *c.expr()->nodes())

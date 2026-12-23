@@ -1,5 +1,6 @@
 // The framing and message verification of palladiond's protocol (K3.c: malformed
 // frames are rejected without a crash; the sanitize build runs this under ASan).
+#include <algorithm>
 #include <gtest/gtest.h>
 
 #include <cstdlib>
@@ -55,6 +56,40 @@ TEST(FrameReader, SplitsAStreamFedOneByteAtATime) {
   EXPECT_EQ(frames[1].body, b);
   EXPECT_TRUE(frames[2].body.empty());
   EXPECT_EQ(reader.buffered(), 0u);
+}
+
+// A long body comes in many reads, the last of which may hold the start of the next frame.
+TEST(FrameReader, SplitsAStreamCutAnywhere) {
+  std::vector<std::uint8_t> stream;
+  std::vector<std::vector<std::uint8_t>> bodies;
+  for (const std::size_t size : {5u, 200'000u, 0u, 70'000u, 65'536u, 1u, 3u}) {
+    std::vector<std::uint8_t>& body = bodies.emplace_back(size);
+    for (std::size_t i = 0; i < size; ++i) body[i] = std::uint8_t(i * 31 + size);
+    const auto frame = ipc::encode_frame(ipc::FrameType::Resource, body);
+    stream.insert(stream.end(), frame.begin(), frame.end());
+  }
+  for (const std::size_t cut : {7u, 8u, 9u, 1000u, 65'536u, 200'016u, 1u << 20}) {
+    ipc::FrameReader reader;
+    std::size_t taken = 0, judged = 0, returned = 0;
+    std::string error;
+    const auto check = [&](ipc::FrameType, std::uint32_t length) {
+      EXPECT_EQ(length, bodies[judged].size()) << cut;
+      ++judged;
+      return std::string();
+    };
+    for (std::size_t at = 0; at < stream.size(); at += cut) {
+      reader.feed(std::span(stream).subspan(at, std::min(cut, stream.size() - at)));
+      ipc::Frame f;
+      while (reader.next(f, error, check) == ipc::FrameReader::Status::Frame) {
+        ASSERT_LT(taken, bodies.size());
+        EXPECT_TRUE(f.body == bodies[taken]) << cut << " " << taken;
+        returned += ipc::kHeaderSize + bodies[taken++].size();
+      }
+      EXPECT_EQ(reader.buffered(), std::min(at + cut, stream.size()) - returned) << cut;
+    }
+    EXPECT_EQ(taken, bodies.size()) << cut;
+    EXPECT_EQ(judged, bodies.size()) << cut << ": a header is judged once";
+  }
 }
 
 TEST(FrameReader, RejectsBadHeadersAndStaysBroken) {

@@ -34,7 +34,12 @@ void draw(gpu::Device& d, const std::shared_ptr<const RegistrySnapshot>& reg, co
     Frame f;
     ASSERT_NO_FATAL_FAILURE(instantiate_frame(d, reg, pl, desc, meshes, store, ask, f));
     ASSERT_EQ(f.ran().contains(raster_output_id(ask.form, d.deviceClass())), on);
-    ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, on ? out.fused : out.chain));
+    loop::RowHashes rows;
+    auto& bytes = on ? out.fused : out.chain;
+    ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, bytes, nullptr, nullptr, &rows));
+    if (!linear(ask.form)) continue;
+    const auto cells = loop::test::cells_of(bytes, ask.width, ask.height, bits_of(ask.form));
+    EXPECT_EQ(rows, loop::fold_row_cells(loop::kWideCells, std::as_bytes(std::span(cells)), ask.width, ask.height)) << "fused " << on;
   }
   ASSERT_FALSE(out.chain.empty());
   if (linear(ask.form))
@@ -168,6 +173,44 @@ TEST(RasterOutputsGpu, AMovingCameraOverTrianglesSmallerThanAPixel) {
       EXPECT_TRUE(same(p));
       EXPECT_GT(std::set<std::uint8_t>(p.chain.begin(), p.chain.end()).size(), 128u);
     }
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Whichever kernel sorts the lists of 9 to 128 links, the frame has the same bytes.
+TEST(TransparentListsGpu, EitherSortGivesOnePicture) {
+  PLD_GPU_OPEN(dev, tk::options());
+  std::printf("[lists] device %s\n", tk::validationTag(*dev).c_str());
+  const Meshes meshes;
+  TestStore store(*dev);
+  const auto reg = registry(false, false, false, 64, true, true);
+  std::string why;
+  const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
+  ASSERT_TRUE(pl) << why;
+  constexpr U width = 128, height = 72;
+  for (const U pile : {30u, 128u}) {
+    SCOPED_TRACE(pile);
+    const auto desc = describe(meshes, {.pile = pile}, width, height);
+    Pair p;
+    for (const TailSort sort : {TailSort::Serial, TailSort::Parallel}) {
+      Ask ask{.width = width, .height = height, .view = tail_implementation(dev->deviceClass(), CountLinks::Granted, sort)};
+      ask.pools = {{"nodes", A(width) * height * pile}, {"tail32", 1}, {"tail128", 1}};
+      auto& bytes = sort == TailSort::Serial ? p.chain : p.fused;
+      std::map<std::string, A> lists;
+      for (std::size_t known = 0; known != ask.pools.size();) {
+        known = ask.pools.size();
+        Frame f;
+        ASSERT_NO_FATAL_FAILURE(instantiate_frame(*dev, reg, pl, desc, meshes, store, ask, f));
+        ASSERT_TRUE(f.ran().contains(ask.view));
+        ASSERT_NO_FATAL_FAILURE(run(*dev, nullptr, f, bytes, nullptr, &ask.pools));
+      }
+      for (const auto& [name, records] : ask.pools) lists[name] = std::max(lists[name], records);
+      std::printf("[lists] %u cubes: %u lists of 9 to 32 links, %u of 33 to 128\n", pile, U(lists["tail32"]), U(lists["tail128"]));
+      EXPECT_GT(lists["tail32"], 500u);
+      if (pile > 32) EXPECT_GT(lists["tail128"], 500u);
+    }
+    EXPECT_TRUE(same(p));
+    EXPECT_GT(std::set<std::uint8_t>(p.chain.begin(), p.chain.end()).size(), 32u);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

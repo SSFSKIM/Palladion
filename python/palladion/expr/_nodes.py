@@ -6,16 +6,20 @@ made beside this very file (it carries the file's SHA-256), else this module, wi
 (`report()`). $PALLADION_EXPR_NODES overrides the choice: `python`, or `compiled`, which refuses to run without it.
 
 Both have `Node`, the base class of `Expr`, with the operators whose operands are numbers; the functions `const`, `lift`,
-`f64`, `boolean`, `unary`, `binary` and `compare`; `Graph`, the base class of `palladion.expr.Graph`; and `setup`, called
-with `Expr` once it is made. What needs numpy or the author's file stays in `palladion.expr`, for both: `slow_lift` and
-`slow_operator` below.
+`f64`, `boolean`, `unary`, `binary` and `compare`; `pairwise`, `folded`, `reads_in` and `packed`, over whole lists; `Graph`,
+the base class of `palladion.expr.Graph`; and `setup`, called with `Expr` once it is made. What needs numpy or the
+author's file stays in `palladion.expr`, for both: `slow_lift` and `slow_operator` below.
 """
 
 from __future__ import annotations
 
+import array
 import hashlib
 import importlib.machinery
 import importlib.util
+import itertools
+import math
+import operator
 import os
 import struct
 import sys
@@ -150,6 +154,9 @@ def setup(expr, ops, types, lift_, operator_) -> None:
     global Expr, Op, Type, slow_lift, slow_operator, _INTERN
     _INTERN = weakref.WeakValueDictionary()  # a class's own: no node of an Expr reloaded since
     Expr, Op, Type, slow_lift, slow_operator = expr, ops, types, lift_, operator_
+    _NUMBERS_OF.update({Op.Mul: operator.mul, Op.Add: operator.add, Op.Sub: operator.sub})
+    _FOLDING.update({Op.Mul: lambda a, b: _ZERO if a == 0 else b if a == 1 else _ZERO if b == 0 else a if b == 1 else a * b,
+                     Op.Add: lambda a, b: b if a == 0 else a if b == 0 else a + b})
 
 
 def const(v: float):
@@ -194,6 +201,90 @@ def binary(op: int, a, b):
 
 def compare(op: int, a, b):
     return Expr(op, Type.Bool, (f64(a), f64(b)))
+
+
+def pairwise(op: int, xs: list, ys: list, other, folding: bool) -> list:
+    """`x <op> y` for each pair, `op` a sum, a product or a difference: of two floats, their number; of an
+    expression that reads the time and such another or a float, the node, or what it comes to where a 0 or a 1 makes
+    the operation an identity. `other(x, y)` answers for every other pair. `folding`: a 0 and a 1 make an identity of a
+    sum or a product of two floats too (0 * inf is 0, 0 + -0.0 and 1 * -0.0 are -0.0). An identity gives the operand
+    itself, and a product by 0 the one 0: what a value is by identity does not hang on which of the two made it."""
+    if len(xs) != len(ys) or op not in (Op.Mul, Op.Add) and (op != Op.Sub or folding):
+        raise ValueError("pairwise: a sum, a product or a difference of two lists of one length")
+    plain = _FOLDING[op] if folding else _NUMBERS_OF[op]
+    # What an operation with an expression comes to for some numbers on its left and on its right, None standing for the
+    # expression.
+    left = {Op.Mul: {0.0: _ZERO, 1.0: None}, Op.Add: {0.0: None}, Op.Sub: {}}[op]
+    right = {0.0: None} if op != Op.Mul else left
+    out = []
+    for a, b in zip(xs, ys):
+        if type(a) is float and type(b) is float:
+            out.append(plain(a, b))
+        elif type(b) is float and type(a) is Expr and a.has_time:
+            known = right.get(b, out)
+            out.append(binary(op, a, b) if known is out else a if known is None else known)
+        elif type(a) is float and type(b) is Expr and b.has_time:
+            known = left.get(a, out)
+            out.append(binary(op, a, b) if known is out else b if known is None else known)
+        elif type(a) is Expr and type(b) is Expr and a.has_time and b.has_time:
+            out.append(binary(op, a, b))
+        else:
+            out.append(other(a, b))
+    return out
+
+
+_ZERO = 0.0
+_NUMBERS_OF: dict = {}  # by op, the operation on two floats, and the one that folds: `setup` fills them in
+_FOLDING: dict = {}
+
+
+def folded(values: list, other) -> tuple[list, bool, bool]:
+    """(`values` with a constant's node as its number and `other(v)` for each v that is neither a float nor an
+    expression that varies, whether an expression is among them, whether the rest are finite floats)."""
+    out, varies, plain = [], False, True
+    for v in values:
+        if isinstance(v, Expr) and v.op == Op.Const:
+            v = v.value
+        elif type(v) is not float and not (isinstance(v, Expr) and (v.has_time or v.has_param or v.has_loop)):
+            v = other(v)
+        if isinstance(v, Expr):
+            varies = True
+        elif type(v) is not float or not math.isfinite(v):
+            plain = False
+        out.append(v)
+    return out, varies, plain
+
+
+def reads_in(roots: list) -> list:
+    """The owners of the distinct Read leaves under `roots`, as a walk that takes the last put down first meets them."""
+    seen, stack, out = set(), list(roots), []
+    while stack:
+        e = stack.pop()
+        if not isinstance(e, Expr):
+            raise TypeError(f"{type(e).__name__} is not an expression")
+        if id(e) not in seen and e.has_time:
+            seen.add(id(e))
+            if e.op == Op.Read:
+                out.append(e.owner)
+            stack.extend(e.args)
+    return out
+
+
+def packed(rows: list, width: int):
+    """(a list of numbers, or of lists and tuples of `width` of them, as bytes in a row, whether all are ints, whether they
+    came in rows): 64-bit ints if all are, else doubles. None for anything numpy should look at: another sequence, a row
+    of another length, a value that is not exactly a float or an int of 64 bits."""
+    if type(rows) is not list or not rows or width < 1:
+        return None
+    in_rows = type(rows[0]) in (list, tuple)
+    if in_rows and not all([type(r) in (list, tuple) and len(r) == width for r in rows]):
+        return None
+    values = list(itertools.chain.from_iterable(rows)) if in_rows else rows
+    kinds = set(map(type, values))
+    if not kinds <= {int, float} or int in kinds and not all([-2**63 <= v < 2**63 for v in values if type(v) is int]):
+        return None
+    ints = float not in kinds
+    return bytearray(array.array("q" if ints else "d", values).tobytes()), ints, in_rows
 
 
 class Graph:

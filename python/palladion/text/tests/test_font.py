@@ -127,7 +127,7 @@ def test_a_weight_the_face_lacks_says_what_it_is_drawn_as(tool, weight) -> None:
         assert t.width == Text("Area", weight=drawn).width != Text("Area", weight={"NORMAL": BOLD}.get(drawn, "NORMAL")).width
 
 
-def test_the_sans_and_the_typewriter_face_the_refusal_names_are_drawn(tool) -> None:
+def test_the_sans_and_the_typewriter_face_of_latex_are_drawn(tool) -> None:
     sans, code = MathTex(r"\mathsf{your\ words}"), Tex(r"\texttt{iiwwii}")
     assert len(sans[0]) == 9 and sans.width != pytest.approx(MathTex(r"\mathrm{your\ words}").width, rel=.02)
     steps = [b.item.origin[0] - a.item.origin[0] for a, b in zip(code[0], code[0][1:])]

@@ -16,8 +16,6 @@ the handle was moved.
 
 from __future__ import annotations
 
-import operator
-
 import numpy as np
 
 from palladion import expr as X
@@ -106,10 +104,17 @@ class Vector(np.ndarray):
                 raise TypeError(f"numpy.{ufunc.__name__} is not traced for expressions")
             arrays = np.broadcast_arrays(*[np.asarray(i, dtype=object) if isinstance(i, np.ndarray) else
                                            np.array(i, dtype=object) for i in inputs])
-            flat, quick = [a.reshape(-1).tolist() for a in arrays], _QUICK.get(ufunc)
-            values = quick(fn, *flat) if quick else [_apply(ufunc, fn, args) for args in zip(*flat, strict=True)]
+            flat, paired = [a.reshape(-1).tolist() for a in arrays], _PAIRED.get(ufunc)
+            if paired is not None:
+                values = X.pairwise(paired, *flat, lambda a, b: _apply(ufunc, fn, (a, b)), False)
+            else:
+                values = [_apply(ufunc, fn, args) for args in zip(*flat, strict=True)]
             shape = arrays[0].shape
-            result = point(values) if len(shape) == 1 else np.array(values, dtype=object).reshape(shape).view(Vector)
+            if len(shape) == 1:
+                result = point(values)
+            else:
+                values = np.array(values, dtype=object) if paired is None else objects(values)
+                result = values.reshape(shape).view(Vector)
         if out is None:
             return result
         target = out[0] if isinstance(out, tuple) else out
@@ -200,37 +205,13 @@ def _apply(ufunc, fn, args):
     return fold(fn(*args))
 
 
-def _quick(ufunc, plain, left, right):
-    """`_apply` over the pairs of two lists, quicker for a varying expression with a plain number: `left` and `right`
-    are what `_apply` answers for some numbers on that side, None standing for the expression. `plain` is the operation on
-    two numbers."""
-
-    def over(fn, xs, ys):
-        out = []
-        for a, b in zip(xs, ys, strict=True):
-            if type(a) is float and type(b) is float:
-                out.append(plain(a, b))
-                continue
-            if type(b) is float and type(a) is Expr and a.has_time:
-                e, known = a, right.get(b, over)
-            elif type(a) is float and type(b) is Expr and b.has_time:
-                e, known = b, left.get(a, over)
-            else:
-                out.append(_apply(ufunc, fn, (a, b)))
-                continue
-            if known is over:
-                r = fn(a, b)
-                out.append(r if r.has_time else fold(r))
-            else:
-                out.append(e if known is None else known)
-        return out
-
-    return over
+# The operations `expr.pairwise` does a whole list at a time, `_apply` answering for the pairs it leaves.
+_PAIRED = {np.multiply: ExprOp.Mul, np.add: ExprOp.Add, np.subtract: ExprOp.Sub}
 
 
-_QUICK = {np.multiply: _quick(np.multiply, operator.mul, {0.0: 0.0, 1.0: None}, {0.0: 0.0, 1.0: None}),
-          np.add: _quick(np.add, operator.add, {0.0: None}, {0.0: None}),
-          np.subtract: _quick(np.subtract, operator.sub, {}, {0.0: None})}
+def objects(values: list) -> np.ndarray:
+    """`values` as an object array of one dimension, each as it is."""
+    return np.fromiter(values, dtype=object, count=len(values))
 
 
 def _matmul(a, b):

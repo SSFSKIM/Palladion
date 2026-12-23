@@ -38,11 +38,12 @@ struct Instants {
 };
 
 /// Runs `work(k, own)` once for each k in [0, count), on at most eight threads and half the
-/// machine's, `own` made by `make()` once per thread. The first exception is rethrown here.
+/// machine's and one for each `share` of them, `own` made by `make()` once per thread. The first
+/// exception is rethrown here.
 template <class Make, class Work>
-void in_parallel(std::size_t count, const Make& make, const Work& work) {
+void in_parallel(std::size_t count, const Make& make, const Work& work, std::size_t share = 16) {
   const std::size_t threads =
-      std::min<std::size_t>({std::max(1u, std::thread::hardware_concurrency() / 2), 8, count / 16 + 1});
+      std::min<std::size_t>({std::max(1u, std::thread::hardware_concurrency() / 2), 8, count / share + 1});
   std::atomic<std::size_t> next{0};
   std::exception_ptr failed;
   std::mutex mutex;
@@ -73,7 +74,8 @@ inline std::vector<std::uint32_t> paint_order(const std::vector<std::vector<std:
   const auto at = [&](std::uint32_t i) -> const eval::EvaluatedNode& { return s.nodes[i]; };
   eval::paint_in_order(roots, eval::Beside(ordered, at), at,
                        [&](std::uint32_t i) { return std::span<const std::uint32_t>(children[i]); },
-                       [&](std::uint32_t i) { order.push_back(i); });
+                       [](std::uint32_t) { return schema::Part::Content; },  // `children` and `roots` hold no other
+                       [&](std::uint32_t i) { return s.nodes[i].visible; }, [&](std::uint32_t i) { order.push_back(i); });
   return order;
 }
 

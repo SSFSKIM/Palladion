@@ -123,6 +123,10 @@ void unfiltered(std::span<const uint8_t> nal, const Pps&, uint32_t id, std::vect
 // Whether two SPS NAL units differ in nothing but the size and the level.
 bool sameButSize(std::span<const uint8_t> a, const Sps&, std::span<const uint8_t> b, const Sps&);
 
+// Appends the VPS or SPS NAL unit with room for `pictures` in the decoder's buffer, everything else as it was, and returns
+// the room it stated. 0, and nothing appended, for another unit, a damaged one, or one with temporal layers.
+uint32_t withPictureBuffer(std::span<const uint8_t> nal, uint32_t pictures, std::vector<uint8_t>& out);
+
 // The first NAL unit behind a start code at or after `from`; npos without one.
 size_t nextUnit(std::span<const uint8_t> annexB, size_t from);
 

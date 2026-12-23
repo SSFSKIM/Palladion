@@ -38,9 +38,9 @@ class FilmSource final : public loop::JobSource {
   struct With {
     std::shared_ptr<const graph::RegistrySnapshot> registry;
     std::shared_ptr<const graph::ResolvedPreset> preset;
+    std::shared_ptr<const graph::ResolvedPreset> flat = {};  // as PackageSource has it
     std::shared_ptr<loop::ResidentStore> store;
     graph::TodayRoots roots = {{graph::OutputKind::Rgba8}, false, false};
-    Rows rows = Rows::None;
     OverlayStores kept = {};
     // A shot is opened once a position at most so far before it is described: the job's window and what opening takes.
     std::uint32_t ahead = 64;
