@@ -65,7 +65,9 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <list>
 #include <map>
+#include <unordered_map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -511,7 +513,8 @@ class Engine {
   // for, whichever is more, so a product held across frames is found again when its next position asks. Not as long as a
   // shot: a second render of it would then publish every view.
   static constexpr std::size_t kKeptBefore = 64;
-  std::deque<std::pair<Key, Where>> keptBefore_;
+  std::list<std::pair<Key, Where>> keptBefore_;
+  std::unordered_map<Key, std::list<std::pair<Key, Where>>::iterator> keptIndex_;
   std::shared_ptr<Residents> residents_;
   // Lineages (gpu.h, Lineage): what a refused admission or creation handed back, presented by its retry so that the
   // layer tells a retry from an arrival (only a retry carrying its lineage can be answered Never). Kept from a Wait to
