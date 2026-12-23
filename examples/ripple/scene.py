@@ -18,9 +18,9 @@ sys.path[:0] = [str(Path(__file__).resolve().parents[2] / "python"), str(Path(__
 
 import palladion  # noqa: E402
 from palladion import UP, MathTex, Mobject, Scene, Text, Wait  # noqa: E402
-from palladion.core import Light, Surface  # noqa: E402
+from palladion.core import Surface  # noqa: E402
 from palladion.expr import cos, exp, sin, sqrt, time  # noqa: E402
-from solid import TAU, Orbit, ball, cone, facing, join, linear, solid, tube  # noqa: E402
+from solid import TAU, Orbit, ball, cone, join, linear, solid, tube  # noqa: E402
 
 LENGTH = 10.0
 AMPLITUDE, RADIUS, FLOOR = 0.75, 2.4, -1.15
@@ -32,13 +32,9 @@ INK = "#dfe6ee"
 scene = Scene(fps=60, background="#000000")
 view = Orbit(eye=(4.5, -5.6, 3.55), look=(0.10, 0.12, -0.30), fov_degrees=33, azimuth=-0.03 * time())
 
-# ---------------------------------------------------------------- lamps: all of them, in one place
-sun = Light(kind="directional", key="sun")  # becomes three large lamps: a warm key, a blue rim, a soft fill
-sun.rotation = facing((-0.4, -0.5, 0.77))
-sun.illuminance = 5.5
-ambient = Light(kind="environment", key="ambient")  # becomes the scene's fill, darkened where things are close
-ambient.color = (0.6, 0.68, 0.85)
-ambient.illuminance = 0.35
+# ---------------------------------------------------------------- lamps
+# None is stated, so the SDK lights the scene with its own default set, which shows the wave's slopes better
+# than one sun does. It is to state three large lamps once those exist: a warm key, a blue rim, a soft fill.
 STAGED = True  # a floor for the surface to stand over; without it the scene is clean, on black
 
 
@@ -128,7 +124,7 @@ def label(tex, tip, dx, dy):
     return m
 
 
-scene.add(*(Mobject(n) for n in (*stage, surface, curve, marble, drop, view.camera(), sun, ambient)), title, equation,
+scene.add(*(Mobject(n) for n in (*stage, surface, curve, marble, drop, view.camera())), title, equation,
           label("x", (3.75, 0, FLOOR + 0.012), 0.25, -0.12), label("z", (0, 0, FLOOR + 2.462), 0.26, 0.05))
 scene.timeline = Wait(LENGTH, key="length")
 

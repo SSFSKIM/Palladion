@@ -13,6 +13,7 @@ since moving it would re-key assets already paid for. An example that locks noth
 project file.
 
 `classroom`, `ripple`, `diorama` and `gearbox` are the four scenes 3D light is judged by: at time 0
-they stand where the study's pictures do. Each keeps its lamps in one place, near the top. They make
-their shapes and their moving camera with `solid.py`, which is numpy and the core SDK. `SUPPORTED`
-does not list them before each has run on a Mac.
+they stand where the study's pictures do. Each keeps its lamps in one place, near the top (`ripple`
+states none and takes the SDK's default set). They make their shapes and their moving camera with
+`solid.py`, which is numpy and the core SDK. `SUPPORTED` does not list them before each has run on a
+Mac.
