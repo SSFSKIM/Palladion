@@ -41,6 +41,9 @@ float3 clipOf(DrawRec d, float3 p) { return (d.mvp[0] * p.x + d.mvp[1] * p.y + d
 
 // Radiance with alpha 1, or display-linear light with alpha 0, rounded to halves as a target would keep them.
 float4 surfaceColour(uint id, int2 p) {
+#if PQ_PROBE == 5
+    return float4(roundHalf3(float3(float2(p) * 0.0001, 0.2)), 1.0);
+#endif
 #if PQ_PROBE == 1
     return float4(roundHalf3(float3(id & 255u, id >> 8 & 255u, id >> 16) * (0.3 / 255.0)), 1.0);
 #endif
