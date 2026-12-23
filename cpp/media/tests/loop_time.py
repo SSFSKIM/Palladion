@@ -1,12 +1,12 @@
-"""`palladion master` on both frame paths, timed in pairs from one build (C12): the present renderer's and the frame
-loop's (PALLADION_FRAME_PATH=loop), into a finished video through the hardware encoder.
+"""`palladion master` on both frame paths, timed in pairs from one build (C12): the renderer before the forty-sixth landing
+(PALLADION_FRAME_PATH=present) and the frame loop, into a finished video through the hardware encoder.
 
 Three packages: a 2D film (perf/c11/library/linearity), a 3D shot (its classroom), and the classroom under a title. For
 each, at each size, in blocks that alternate which path goes first: a daemon started for it makes the video (`first`), and
 then the same video again (`again`). No frame or chunk is kept between the two (--no-cache), and only one daemon is alive.
 
     tools/env python3 cpp/media/tests/loop_time.py --out DIR [--blocks 3] [--presets master-1080p,master-4k]
-        [--packages film,shot,titled] [--paths present,loop-8,loop-10] [--cold-driver] [--kept-pipelines]
+        [--packages film,shot,titled] [--paths today,default,default-8] [--cold-driver] [--kept-pipelines DIR]
 
 A package made beforehand goes in as NAME=FILE.pldn (perf/c11/film.py's eleven minutes: long=film.pldn).
 --cold-driver gives each daemon an empty NVIDIA shader cache, so that `first` compiles every pipeline. --kept-pipelines
@@ -32,6 +32,10 @@ from pathlib import Path
 from master_check import BIN, ROOT, out_of
 
 PRESETS = ("master-1080p", "master-4k")
+# What a daemon is told: the renderer before, by its name; the loop with that one's 2D pass; the loop with C12's; nothing, as a
+# user's is.
+PATHS = {"today": {"PALLADION_FRAME_PATH": "present"}, "loop": {"PALLADION_FRAME_PATH": "loop", "PALLADION_2D": "tier0"},
+         "n5": {"PALLADION_FRAME_PATH": "loop", "PALLADION_2D": "coverage2d"}, "default": {}}
 
 
 SHOT = '''
@@ -75,27 +79,27 @@ def main() -> int:
     ap.add_argument("--blocks", type=int, default=3)
     ap.add_argument("--presets", default=",".join(PRESETS))
     ap.add_argument("--packages", default="film,shot,titled")
-    ap.add_argument("--paths", default="present,loop", help="the renderers to time (default both), loop-8 and loop-10 for one with --bits")
     ap.add_argument("--cold-driver", action="store_true")
-    ap.add_argument("--kept-pipelines", action="store_true")
+    ap.add_argument("--kept-pipelines", type=Path, help="one cache directory for all daemons")
+    ap.add_argument("--paths", default="today,default", help=f"of {', '.join(PATHS)}, each with -8 or -10 behind it for --bits")
     a = ap.parse_args()
     paths = a.paths.split(",")
-    if not all(re.fullmatch(r"(present|loop)(-8|-10)?", p) for p in paths):
-        ap.error("--paths takes present and loop, each with -8 or -10 behind it for the bits of a sample")
+    if not all(re.fullmatch(rf"({'|'.join(PATHS)})(-8|-10)?", p) for p in paths):
+        ap.error("--paths: " + a.paths)
     a.out.mkdir(parents=True, exist_ok=True)
     scratch = Path(tempfile.mkdtemp(prefix="pld-loop-time-"))
-    base = {k: v for k, v in os.environ.items() if k != "PALLADION_FRAME_PATH"}
+    base = {k: v for k, v in os.environ.items() if k not in ("PALLADION_FRAME_PATH", "PALLADION_2D")}
     rows: list[dict] = []
     try:
         made = packages(a.packages.split(","), scratch, base)
         for preset in a.presets.split(","):
             for name, package in made.items():
                 for block in range(a.blocks):
-                    for path in paths if block % 2 == 0 else paths[::-1]:
+                    for path in paths[block % len(paths):] + paths[:block % len(paths)]:
                         runtime = Path(tempfile.mkdtemp(prefix="pld-run-", dir="/tmp"))
                         env = {**base, "PALLADION_RUNTIME_DIR": str(runtime), "PALLADION_DAEMON": str(BIN / "palladiond"),
-                               "PALLADION_CACHE_DIR": str((scratch if a.kept_pipelines else runtime) / "cache")}
-                        env["PALLADION_FRAME_PATH"] = "loop" if path.startswith("loop") else "present"  # unset is either
+                               "PALLADION_CACHE_DIR": str(a.kept_pipelines.resolve() if a.kept_pipelines else runtime / "cache"),
+                               **PATHS[path.split("-")[0]]}
                         if a.cold_driver:
                             (runtime / "driver").mkdir()
                             env["__GL_SHADER_DISK_CACHE_PATH"] = str(runtime / "driver")
@@ -116,7 +120,8 @@ def main() -> int:
                                              "wall": wall, "encode": e["seconds"], "plan": e["plan_seconds"],
                                              "jobs": e["job_seconds"], "frames": e["frames"], "bits": e["bits"], "drawn": e["rendered"],
                                              "reused": e["reused"], "chunks": e["chunks"], "device": e["device"],
-                                             "pipelines": [int(ready[1]), float(ready[2])] if ready else None})
+                                             "pipelines": [int(ready[1]), float(ready[2])] if ready else None,
+                                             "renderer": e.get("renderer"), "refused": log.count("FRAME_LOOP_REFUSED")})
                                 print(" ".join(f"{k}={v:.3f}" if isinstance(v, float) else f"{k}={v}"
                                                for k, v in rows[-1].items() if k != "device"), flush=True)
                         finally:
@@ -125,7 +130,7 @@ def main() -> int:
                             shutil.rmtree(runtime, ignore_errors=True)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
-        told = {"cold_driver": a.cold_driver, "kept_pipelines": a.kept_pipelines, "rows": rows}
+        told = {"cold_driver": a.cold_driver, "kept_pipelines": bool(a.kept_pipelines), "rows": rows}
         (a.out / "loop-time.json").write_text(json.dumps(told, indent=1) + "\n")
     print("\nmedian wall seconds (jobs' own), frames drawn of the video's")
     for key in dict.fromkeys((r["preset"], r["package"], r["turn"]) for r in rows):
