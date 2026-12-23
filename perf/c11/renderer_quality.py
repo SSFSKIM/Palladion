@@ -18,6 +18,7 @@ from . import renderer_transfer, suite
 from .evidence import require
 
 RECORD = Path(__file__).with_name("renderer-quality.json.gz")
+SOLIDS = Path(__file__).with_name("renderer-solids.json")
 HEIGHTS = (1080, 2160)
 PER_SHOT = 6
 PASSES = dict(tier0="the old one", coverage2d="the new one")
@@ -159,11 +160,10 @@ def alike(task, directory):
     today, new = (subprocess.Popen(["ffmpeg", "-nostdin", "-v", "error", "-i", directory/f"{name}-{h}-{p}.mkv", "-f", "rawvideo",
                                     "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE) for p in PASSES)
     while (a := today.stdout.read(size)) and (b := new.stdout.read(size)):
-        d = np.abs(np.frombuffer(a, "u1").astype("i2")-np.frombuffer(b, "u1")).reshape(-1, 3)
-        worst = d.max(1)
-        rows.append([round(float((d.astype("i4")**2).mean()), 6), int(worst.max()), int((worst > 1).sum()), int((worst > OVER).sum())])
+        d = np.abs(np.frombuffer(a, "u1").astype("i2")-np.frombuffer(b, "u1"))
+        rows.append([float((d.astype("i4")**2).mean()), int(d.max())])
     require(today.wait() == new.wait() == 0 and len(rows) == suite.SHOTS[name][3], f"{name}: not every frame was compared")
-    return rows  # squared error, the worst pixel's, pixels more than one code apart, and more than OVER
+    return rows  # squared error and the worst pixel's
 
 
 def study(directory, files, jobs):
@@ -210,7 +210,7 @@ if __name__ == "__main__":
     parser.add_argument("--films", type=Path, help="make both renderers' files of this directory's packages")
     parser.add_argument("--measure", type=Path, help="draw all moments of this directory's packages and write quality.json.gz there")
     parser.add_argument("--files", action="store_true", help="and compare each renderer's finished files, made beforehand")
-    parser.add_argument("--solids", type=Path, help="on a booked device: the shots with 3D from both renderers, compared, into solids.json.gz there")
+    parser.add_argument("--solids", type=Path, help="on a booked device: the shots with 3D from both renderers, compared, into solids.json there")
     parser.add_argument("--jobs", type=int, default=6)
     args = parser.parse_args()
     if args.packages:
@@ -225,11 +225,12 @@ if __name__ == "__main__":
             films(args.solids, [name], "--sink", "readback", suffix="mkv")
             with ProcessPoolExecutor(len(HEIGHTS)) as pool:
                 for h, rows in zip(HEIGHTS, pool.map(alike, [(name, h) for h in HEIGHTS], repeat(args.solids))):
-                    found[f"{name} {h}"] = rows
-                    print(name, h, "least", round(min(10*log10(255**2/max(r[0], 1e-9)) for r in rows), 1), "dB, worst pixel", max(r[1] for r in rows), flush=True)
+                    found.setdefault(name, dict(frames=len(rows)))[str(h)] = dict(
+                        least_db=round(min(10*log10(255**2/max(r[0], 1e-9)) for r in rows), 1), worst=max(r[1] for r in rows))
+            (args.solids/"solids.json").write_text(json.dumps(found, indent=1)+"\n")
+            print(name, found[name], flush=True)
             for file in args.solids.glob(f"{name}-*.mkv"):
                 file.unlink()
-        (args.solids/"solids.json.gz").write_bytes(gzip.compress(json.dumps(found, sort_keys=True).encode(), mtime=0))
     elif args.measure:
         rows = study(args.measure, args.files, args.jobs)
         (args.measure/"quality.json.gz").write_bytes(gzip.compress(json.dumps(rows, sort_keys=True).encode(), mtime=0))

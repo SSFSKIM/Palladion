@@ -54,6 +54,27 @@ made afterwards, among the untouched.
 
 ![Six of the worst places, 48 pixels wide: exact, the old one's, the new one's, and eight times each one's error](renderer-quality.png)
 
+## With 3D in them
+
+**The 3D in the new renderer is the old one's, to one code of 255. Where a
+shot has flat text or plots over it, the two differ by up to 16 codes in a
+pixel, as their 2D passes do.** 3D has no exact picture here, so this compares
+the two with each other: every frame of the library's five such shots, not
+held out, from lossless files.
+
+| Least PSNR of a frame, worst pixel | Frames | 1080p | 4K |
+|---|---:|---:|---:|
+| `cube_shell`, glass, nothing flat | 180 | 95.3 dB, 1 code | 95.1 dB, 1 code |
+| `classroom`, a furnished room, nothing flat | 300 | 105.1 dB, 1 code | 108.1 dB, 1 code |
+| `expr_surface`, a surface and formulas | 540 | 70.4 dB, 12 codes | 76.3 dB, 10 codes |
+| `foundation_seams`, a formula on a card in the scene | 1,696 | 69.5 dB, 12 codes | 74.4 dB, 9 codes |
+| `volume`, a see-through solid and equations | 1,103 | 68.5 dB, 11 codes | 75.1 dB, 16 codes |
+
+So nothing was lost by changing renderers. Whether the 3D itself is right, or
+good to look at, this can't say. [Record](renderer-solids.json): a tree of the
+forty-seventh landing (`e836f9172`), 2026-12-23, NVIDIA L4, 8 bits, one shutter
+step.
+
 ## In the finished files
 
 `palladion master` of each shot by each renderer: hardware HEVC on an NVIDIA
@@ -94,7 +115,7 @@ PALLADION_2D=coverage2d`), 2026-12-22.
 - Both renderers and the exact picture take a stroke's outline from the
   same stroker, here at a thousandth of a pixel for the exact one. An error
   of that stroker's own wouldn't show.
-- One shutter step, 8 bits, and no 3D: [`FD15`'s
+- One shutter step and 8 bits, and 3D only against the old renderer: [`FD15`'s
   rows](../../tests/reference/README.md#measures-and-profiles) hold that part.
 - Exact area is the usual meaning of a right pixel, not a preference. A
   sharper or softer edge might please more.
@@ -109,4 +130,5 @@ tools/env cmake --build --preset release --target palladion palladiond pld-ir pl
 mkdir "$NEW" && tools/env python3 -B -m perf.c11.renderer_quality --packages "$NEW"
 tools/env tools/measure python3 -B -m perf.c11.renderer_quality --films "$NEW"
 tools/env python3 -B -m perf.c11.renderer_quality --measure "$NEW" --files
+mkdir "$SOLIDS" && tools/env tools/measure python3 -B -m perf.c11.renderer_quality --solids "$SOLIDS"  # 45 minutes
 ```
