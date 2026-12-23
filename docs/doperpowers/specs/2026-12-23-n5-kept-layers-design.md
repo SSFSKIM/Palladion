@@ -87,6 +87,16 @@ A frame drawn alone, in a shard or in a preview takes the same path to the same 
 
 **9. In the scene a kept layer is a picture without a blur** (proposed). `scene::SoftPicture` already names a content in its own space, whatever its place, and a draw painted by one (`GeometryRef::Kind::Whole`) already lies in paint order with an opacity and a blend. With `sigma` 0 it is a layer; the same content with a `sigma` is that layer out of focus. So `C4`'s layers, and a camera over a still drawing, need no new kind of draw.
 
+## The draw in a frame, as it is to be built (provisional)
+
+- **Scene.** `PictureUse` gets a word that says this picture is kept, set by whoever knows for how long the content holds, and in the step's hash. Without it a picture with `sigma` 0 is drawn on the frame's own pixels, as today: that is the exact form of the same draw.
+- **Paint.** A kind of its own, `PAINT_LAYER`, one draw a layer. Its place in the paint table: what the cell's coordinates gain by a pixel along x and along y, where pixel 0 lies, and the grid of the parts in view; for each part its first tile, its size and which product it is. The parts split the plane, so a pixel's middle lies in one of them. Only a map that slides, turns, mirrors or scales evenly is read so; any other is drawn exactly.
+- **Addresses.** The overlay's kind gets a list port of `engine.layer2d` products. A small pass before the others writes their addresses into scratch, whose own address the kernels are pushed. When N3's `PassTemplate::table` is there, that replaces the pass.
+- **Who lists them.** The products' names depend on the output's size, so the caller of `build_today` gives them by step. `coverage2d` computes them from the step by the same function that lays out the paint.
+- **Kernels.** Tiles where every entry is a layer are a list of their own, drawn by the timed kernel: from the front, and no further than the first opaque tile. A layer in any other tile is a paint among the others.
+- **The CPU** packs its own cells into the same words, so that the test's oracle reads a layer by the same rule.
+- **Checked by** the 14 layers as one step: against `pld-n5-layers`' CPU frames, a frame drawn alone against the same one in a sequence byte by byte, and the time against the trial's 0.52 ms.
+
 ## Open, and what settles it
 
 | | |
