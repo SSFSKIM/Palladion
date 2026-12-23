@@ -16,7 +16,8 @@ namespace {
 
 // Up to 256 kbit/s, which speech does not use up: at 192 as FFmpeg's encoder was asked for, music has its noise 4 to 5 dB
 // nearer to what the ear can tell. No noise substitution: at this rate it saves nothing.
-constexpr uint32_t kBitRate = 256000, kBandwidth = 20000;
+// The band is as wide as FFmpeg's was; at 22 kHz cymbals have audible noise.
+constexpr uint32_t kBitRate = 256000, kBandwidth = 21000;
 
 struct Close {
     void operator()(faac_encoder* e) const { faac_encoder_close(&e); }

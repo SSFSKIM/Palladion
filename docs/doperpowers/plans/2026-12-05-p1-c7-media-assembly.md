@@ -59,7 +59,20 @@ The first consumer is `C10`'s first video: at least 8 minutes, narrated, finishe
   | FAAC, 256 kbit/s (now) | 0.16 s | -24.4 dB | 0.00% |
   | fdk-aac 2.0.3, 192 kbit/s, with and without its afterburner | 0.83, 0.36 s | -20.3, -18.3 dB | 0.01, 0.03% |
 
-  The order is the same for speech, electronic and orchestral music, and effects alone, but for one: on the orchestra FAAC at 192 has 1 dB more noise than FFmpeg's, and 4 dB less at 256. Apple's encoder is as good and takes three times FAAC's time on a Mac. Sweeps, clicks, noise, square waves, silence and samples over full scale come back as they should, the same from FFmpeg's decoder and Apple's. The measure is ours, not a listening test.
+  The order is the same for speech, electronic and orchestral music, and effects alone, but for one: on the orchestra FAAC at 192 has 1 dB more noise than FFmpeg's, and 4 dB less at 256. Apple's encoder is as good and takes three times FAAC's time on a Mac. Sweeps, clicks, noise, square waves, silence and samples over full scale come back as they should, the same from FFmpeg's decoder and Apple's. That measure is ours. Two public ones agree (peaqb-fast's PEAQ, where 0 is no audible difference and -1 one that does not annoy; visqol-python's audio score, 4.73 at most), what `D19` replaces first, FAAC at 256 kbit/s second:
+
+  | Passage | PEAQ | ViSQOL |
+  |---|---:|---:|
+  | narration | 0.04, 0.13 | 4.73, 4.73 |
+  | narration over music | -0.06, 0.12 | 4.72, 4.73 |
+  | orchestra | -0.17, 0.08 | 4.70, 4.72 |
+  | electronic music, hi-hats | -0.31, -0.24 | 4.71, 4.72 |
+  | applause | -0.07, 0.17 | 4.71, 4.72 |
+  | breaking glass | 0.07, -0.07 | 4.73, 4.73 |
+  | clicks over silence | 0.11, 0.12 | 4.73, 4.73 |
+  | synthetic cymbals | -0.35, -0.05 | 3.86, 4.37 |
+
+  Hi-hats, glass and cymbals are with the 21 kHz band it has now, the others with 20. With 22 kHz the cymbals fall to -2.1 by PEAQ. Nobody has listened to a comparison.
 - **D10 — Clips are not drawn on the present renderer.** `C2` adds the image draw as a node on `C12`'s graph. What survives is built here: which source frame an output frame shows, the decode by blob and frame index into the clip's own planes with their tags beside them, the reference colour conversion the GPU pass is tested against, and the clip's audio. A decoded frame's identity is the blob, the source frame and the conversion's settings, never a hash of its pixels.
   - Agreed with palladion-e4 (2026-12-22), who has the graph: the draw gets the decoder's planes, NV12 or P010, and does the upload, the conversion and any reduced levels; it is on the Screen only in Phase 1. Several readers may have one clip open, each with a decoder of its own, in order from one task; what is read is the caller's to hold, and can go straight into the caller's memory. The chroma filter is bilinear and named in the identity.
   - The package says what a clip's file is (schema 38, `ClipFile`), the lock's record being the only place where an untagged file is given a meaning. A file with uneven frames, a rotation, pixels that are not square or HDR colour is refused where the video is bound (`CLIP_NOT_READABLE`), and by the reader again.
