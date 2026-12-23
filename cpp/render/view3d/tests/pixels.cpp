@@ -754,8 +754,10 @@ void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const Instan
       ASSERT_EQ(split->span(), u.passes.size() - 1);
       const bool outer = focus == 0 || focus == steps - 1;
       for (auto stage : {breakdown::Opaque, breakdown::Build, breakdown::Report}) {
-        ASSERT_EQ(split->outer.ns[stage], focus ? 2 * U(outer) : 4u);
-        ASSERT_EQ(split->middle.ns[stage], focus ? 2 * U(!outer) : 2 * (steps - 2));
+        // A pass and its boundary; two passes where the opaque raster's addresses are written first.
+        const U each = 2 + (stage == breakdown::Opaque && d.deviceClass() == gpu::DeviceClass::VulkanCore);
+        ASSERT_EQ(split->outer.ns[stage], each * (focus ? U(outer) : 2u));
+        ASSERT_EQ(split->middle.ns[stage], each * (focus ? U(!outer) : steps - 2));
       }
     }
   }
@@ -2485,7 +2487,7 @@ void tail_pairs(gpu::Device& d, gpu::trace::TraceDevice* trace) {
         ASSERT_GT(r.demand[2], 0u);
         if (split) {
           ASSERT_EQ(r.attempts, 1u);
-          ASSERT_EQ(meter.stamps, 10 * meter.views);
+          ASSERT_EQ(meter.stamps, (d.deviceClass() == gpu::DeviceClass::VulkanCore ? 12 : 10) * meter.views);  // two a pass
           for (auto name : {"opaque", "build", "resolve", "tail args", "tail"})
             ASSERT_TRUE(meter.ns.contains(name)) << name;
         }

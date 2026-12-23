@@ -221,8 +221,7 @@ class SceneList:
         self._family: dict[int, frozenset] = {}
         self.writes: list[Write] = []
         self._members_key, self._members_ids, self._version = None, set(), 0
-        self._lists: dict[int, tuple] = {}  # families in Manim's order (`_family_list`), as of `_lists_version`
-        self._lists_version = 0
+        self._lists: dict[int, tuple] = {}  # families in Manim's order (`_family_list`)
         self._marks: dict | None = None  # (id(item), "start" | "cleanup") -> (writes so far, event) (`run`)
         self._event = -1  # the index of the event being applied in the order applied, while `run` marks
         self.write_events: list[int] = []  # per write of the order applied, the index of its event
@@ -285,9 +284,11 @@ class SceneList:
         of anything."""
         if owner is None:
             self._family.clear()
+            self._lists.clear()
         else:
             key = id(owner)
             self._family = {k: f for k, f in self._family.items() if key not in f}
+            self._lists = {k: f for k, f in self._lists.items() if k in self._family}  # what is known not to hold it
         self._version += 1
 
     def owner(self, key: int):
@@ -331,6 +332,10 @@ class SceneList:
             self._members_key, self._members_ids = key, self._families(self.mobjects)
         return set(self._members_ids)
 
+    def holds(self, m) -> bool:
+        """Whether `m` is among `get_mobject_family_members`."""
+        return any([id(m) in self.family(x) for x in self.mobjects])
+
     def has_points(self, m) -> bool:
         return self._points(m, tuple(self.submobjects(m)))
 
@@ -341,8 +346,6 @@ class SceneList:
 
     def _family_list(self, m) -> tuple:
         """`get_family`, kept until members change."""
-        if self._lists_version != self._version:
-            self._lists_version, self._lists = self._version, {}
         got = self._lists.get(id(m))
         if got is None:
             members = self.submobjects(m)
@@ -388,12 +391,10 @@ class SceneList:
         return self
 
     def add_mobjects_from_animations(self, animations) -> None:
-        curr = self.get_mobject_family_members()
-        for animation in animations:
-            if animation.is_introducer():
-                continue
-            mob = animation.mobject
-            if mob is not None and id(mob) not in curr:
+        mobs = [(a, a.mobject) for a in animations if not a.is_introducer() and a.mobject is not None]
+        curr = {id(m) for _, m in mobs if self.holds(m)}  # Manim's `get_mobject_family_members`, of these
+        for animation, mob in mobs:
+            if id(mob) not in curr:
                 self._doing = (animation, "start")
                 self.add(mob)
                 curr |= self.family(mob)
@@ -544,7 +545,7 @@ class Animation:
         return self.remover
 
     def _setup_scene(self, scene: SceneList) -> None:
-        if self.is_introducer() and id(self.mobject) not in scene.get_mobject_family_members():
+        if self.is_introducer() and not scene.holds(self.mobject):
             scene.add(self.mobject)
 
     def begin(self, scene: SceneList, plan) -> None:

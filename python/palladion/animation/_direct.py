@@ -24,6 +24,7 @@ import contextvars
 
 from palladion import expr as X
 from palladion.mobject.frame import add
+from palladion.mobject.lag import is_typeset, lag_units
 
 # The nodes drawn inside an owner that the hand-over being set up framed (`framing`).
 _FRAMING: contextvars.ContextVar = contextvars.ContextVar("framing", default=None)
@@ -213,13 +214,13 @@ def placed(handle, what: str, members=None, *, turns: bool = False, tilts: bool 
     node no other node of the family draws, at the scene's root (or still to be put
     there) or drawn inside an owner (its `Frame`, where the map can be written there:
     `turns` about OUT, `tilts` out of the plane); one drawn inside
-    another of the family moves with it. Under a lag, `members` are the drawn members in
-    Manim's order (`family_members_with_points()`, asked at the hand-over), and each node
-    is one of them, at its index."""
+    another of the family moves with it. Under a lag, `members` are what it goes over
+    (`drawn`, asked at the hand-over), and each node is one of them, at its index; one text's
+    letters move apart from the node that holds them."""
     from palladion.mobject.handle import family_nodes
     from palladion.mobject.membership import _is_root
 
-    nodes = family_nodes([handle], what)
+    nodes = family_nodes([handle] if members is None or not is_typeset(handle) else members, what)
     ids = {id(n) for n in nodes}
     top = []
     for n in nodes:
@@ -275,8 +276,8 @@ def scales_by_parts(handle) -> bool:
 
 
 def drawn(handle, lag_ratio) -> list | None:
-    """The drawn members a lag staggers, in Manim's order, or None without a lag."""
-    return handle.family_members_with_points() if lag_ratio else None
+    """The members a lag starts one after another (`mobject.lag`), or None without a lag."""
+    return lag_units(handle) if lag_ratio else None
 
 
 def captured_point(chain, handle, direction):

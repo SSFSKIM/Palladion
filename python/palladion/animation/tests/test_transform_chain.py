@@ -241,3 +241,23 @@ def test_a_remover_plays_manims_frames_and_takes_the_results_off_at_its_end(pld_
         compare_paint(ev.style("play0.morph", o + k), style[k, 0], at)
     for f in range(end, len(ev.frames)):
         assert not ev.visible("play0.morph", f) and not ev.visible("source", f), f
+
+
+def test_a_row_of_transforms_of_one_object_costs_in_proportion(monkeypatch) -> None:
+    """What stands for an object is asked as often as there are animations of it, not once more
+    for each other animation in the scene."""
+    from palladion import Circle, Scene, Sequential, Square, Transform
+    from palladion.timeline.lens import Lens
+
+    asked, at = [], Lens.at
+    monkeypatch.setattr(Lens, "at", lambda self, *a, **k: asked.append(1) or at(self, *a, **k))
+
+    def count(n):
+        s, m = Scene(fps=30), Square()
+        s.add(m)
+        s.timeline = Sequential(*(Transform(m, Circle() if i % 2 else Square(), run_time=.1) for i in range(n)))
+        asked.clear()
+        s.to_wire()
+        return len(asked)
+
+    assert count(40) < 2.2 * count(20)

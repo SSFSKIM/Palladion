@@ -5,6 +5,14 @@ struct ResolveReport {
     Atomic<uint> layers;
     Atomic<uint> truncated;
 };
+#ifdef VIEW_IDS
+#define SHADED gScene.shaded
+#include "shade.slang"
+// Its tail reads what the pixels' own pass has stored.
+#define Kept RWTexture2D
+#else
+#define Kept WTexture2D
+#endif
 #ifdef VIEW_GLASS
 // Of a view of engine.shutter: its transparent layer by itself (glass_pixel.slang), over the samples of its raster.
 struct GlassLayer {      // as regions/shutter.slang's csRefs stores it
@@ -46,12 +54,16 @@ struct Resolve {
     uint* store;
     uint firstRow;
     uint width;
+#ifdef VIEW_IDS
+    Shaded* shaded;
+#else
     DescriptorHandle<Texture2DMS<float4>> opaqueColor;
-    DescriptorHandle<Texture2DMS<uint>> opaqueDraw;
+#endif
+    DescriptorHandle<Texture2DMS<uint>> opaqueDraw;  // VIEW_IDS: the triangles' numbers
     DescriptorHandle<Texture2DMS<float>> opaqueDepth;
-    DescriptorHandle<WTexture2D<float4>> outOW;
-    DescriptorHandle<WTexture2D<float4>> outS;
-    DescriptorHandle<WTexture2D<uint>> outEdge;
+    DescriptorHandle<Kept<float4>> outOW;
+    DescriptorHandle<Kept<float4>> outS;
+    DescriptorHandle<Kept<uint>> outEdge;
     DescriptorHandle<WTexture2D<uint>> outEntity;
     DescriptorHandle<WTexture2D<float>> outDepth;
 };
