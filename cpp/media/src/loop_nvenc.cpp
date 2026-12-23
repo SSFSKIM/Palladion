@@ -55,6 +55,12 @@ uint32_t keyInterval(const LoopEncoderOptions& o) {
     return o.keyframeInterval ? o.keyframeInterval : std::max(1u, 2 * o.format.rate.num / o.format.rate.den);
 }
 
+// The surface's bytes from one row to the next, and its samples as NVENC names them.
+uint32_t pitchOf(const VideoFormat& f) { return render::loop::surface_pitch(f.width, f.bits); }
+NV_ENC_BUFFER_FORMAT samplesOf(const VideoFormat& f) {
+    return f.bits == 10 ? NV_ENC_BUFFER_FORMAT_YUV420_10BIT : NV_ENC_BUFFER_FORMAT_NV12;
+}
+
 // CUDA on the layer's card: the driver's functions and one context.
 class Cuda {
 public:
@@ -411,10 +417,10 @@ private:
         at.mapped = m.mappedResource;
         NV_ENC_PIC_PARAMS p{NV_ENC_PIC_PARAMS_VER};
         p.inputBuffer = m.mappedResource;
-        p.bufferFmt = NV_ENC_BUFFER_FORMAT_NV12;
+        p.bufferFmt = samplesOf(o_.format);
         p.inputWidth = o_.format.width;
         p.inputHeight = e.rows;
-        p.inputPitch = render::loop::surface_pitch(o_.format.width);
+        p.inputPitch = pitchOf(o_.format);
         p.outputBitstream = at.bitstream;
         p.pictureStruct = NV_ENC_PIC_STRUCT_FRAME;
         p.inputTimeStamp = frame;
@@ -557,7 +563,8 @@ private:
             return why;
         const uint32_t gop = keyInterval(o_);
         NV_ENC_CONFIG& c = e.config.presetCfg;
-        c.profileGUID = NV_ENC_HEVC_PROFILE_MAIN_GUID;
+        const bool ten = f.bits == 10;
+        c.profileGUID = ten ? NV_ENC_HEVC_PROFILE_MAIN10_GUID : NV_ENC_HEVC_PROFILE_MAIN_GUID;
         c.gopLength = gop;
         c.frameIntervalP = 1;  // I and P only: pictures leave in the order they came
         c.rcParams.rateControlMode = NV_ENC_PARAMS_RC_CONSTQP;
@@ -567,7 +574,7 @@ private:
         h.idrPeriod = gop;
         h.repeatSPSPPS = 1;  // parameter sets before every key frame: the stream stands alone
         h.chromaFormatIDC = 1;
-        h.inputBitDepth = h.outputBitDepth = NV_ENC_BIT_DEPTH_8;
+        h.inputBitDepth = h.outputBitDepth = ten ? NV_ENC_BIT_DEPTH_10 : NV_ENC_BIT_DEPTH_8;
         // No motion and no filter crosses a strip's edge; each picture asks for it too.
         if (e.strip) h.enableConstrainedEncoding = h.disableDeblockAcrossSliceBoundary = 1;
         auto& v = h.hevcVUIParameters;
@@ -605,7 +612,7 @@ private:
         return {};
     }
 
-    uint64_t surfaceBytes() const { return render::loop::linear_surface_bytes(o_.format.width, o_.format.height); }
+    uint64_t surfaceBytes() const { return render::loop::linear_surface_bytes(o_.format.width, o_.format.height, o_.format.bits); }
 
     std::string makeSurface(gpu::Device& d, Slot& s, size_t i) {
         gpu::PlaneDesc plane;
@@ -644,7 +651,7 @@ private:
     // A surface's place in a session: at its first picture there, since one thread submits.
     std::string openPlace(Session& e, Slot& s, Slot::Place& at) {
         if (std::string why = import(s); !why.empty()) return why;
-        const uint32_t pitch = render::loop::surface_pitch(o_.format.width);
+        const uint32_t pitch = pitchOf(o_.format);
         NV_ENC_REGISTER_RESOURCE r{NV_ENC_REGISTER_RESOURCE_VER};
         r.resourceType = NV_ENC_INPUT_RESOURCE_TYPE_CUDADEVICEPTR;
         // NVENC looks for a picture's colour rows as far below its first row as the registered height says. A strip that
@@ -653,7 +660,7 @@ private:
         r.width = o_.format.width;
         r.height = o_.format.height - e.top / 2;
         r.pitch = pitch;
-        r.bufferFormat = NV_ENC_BUFFER_FORMAT_NV12;
+        r.bufferFormat = samplesOf(o_.format);
         r.bufferUsage = NV_ENC_INPUT_IMAGE;
         if (std::string why = nv(e, "nvEncRegisterResource", fl_.nvEncRegisterResource(e.enc, &r)); !why.empty()) return why;
         at.registered = r.registeredResource;
@@ -716,7 +723,7 @@ public:
             // read it (export.h).
             else if (encoder_->slots[size_t(o.surface)].surface->state() != gpu::SurfaceState::ConsumerHeld)
                 failure_ = "position " + std::to_string(o.position) +
-                           " came with a surface its frame did not write (does its graph have an engine.out.surface root?)";
+                           " came with a surface its frame did not write (does its graph have an engine.out.surface root, or engine.out.surface10 for 10 bits?)";
             else if (!parts_.empty() && o.count > total_ - next_)
                 failure_ = "position " + std::to_string(o.position) + " runs past the last part's end, " + std::to_string(total_);
             next_ += o.count;
@@ -1085,7 +1092,7 @@ private:
 
 std::string streamSettings(const LoopEncoderOptions& o) {
     return "loop/2 nvenc hevc p1 hq qp " + std::to_string(o.qp) + " key " + std::to_string(keyInterval(o)) +
-           (o.repeats ? " repeats" : " every") + 
+           (o.format.bits == 10 ? " main10" : "") + (o.repeats ? " repeats" : " every") +
            (stripRows(o).empty() ? "" : " strips/1 " + std::to_string(kStrips) + " ahead " + std::to_string(ahead(std::max(o.ring, 1u))));
 }
 

@@ -421,7 +421,7 @@ def _pictures(film: Film, flags: argparse.Namespace, runner: Runner, built: list
                 runner.report["rehearsal"] = rehearsed
             cache = not flags.no_cache
             ok = runner.encode(file, _video(flags, runner.out, runner.stem, bool(rehearsed)), flags.preset, size,
-                               sink=flags.sink, cache=cache, cache_write=cache and flags.cache_write,
+                               sink=flags.sink, bits=flags.bits, cache=cache, cache_write=cache and flags.cache_write,
                                narrated=True) and ok  # `master` in the report is the join of a silent film too
     except (DaemonError, VerifyError) as e:
         _say(str(e))

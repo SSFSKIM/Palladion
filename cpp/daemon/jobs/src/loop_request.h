@@ -117,6 +117,9 @@ class LoopRequest {
   const std::uint64_t errors_;
 };
 
+// What the environment sets for the frame loop, or nothing.
+std::string setting(const char* name);
+
 // One request's jobs in the daemon's engine, one after another. However the request ends, no sink or source of it is called
 // afterwards: one that leaves a job running cancels it, and waits until the engine has let go of it.
 class Running {

@@ -97,7 +97,8 @@ std::unique_ptr<Shoot> planned(Client& client, const PictureOptions& options, co
   {
     flatbuffers::FlatBufferBuilder b;
     b.Finish(W::CreateChunkPlanRequestDirect(b, jobs::kJobsSchemaId, o.package.c_str(), o.package_hash.c_str(),
-                                             settings(b, o), o.sink.c_str(), renderer.c_str(), o.cache_write, o.first, o.end));
+                                             settings(b, o), o.sink.c_str(), renderer.c_str(), o.cache_write, o.first, o.end,
+                                             std::uint8_t(o.bits)));
     const Reply reply = client.call("chunk_plan", bytes(b));
     const auto* r = reply_as<W::ChunkPlanReply>(reply);
     collect(r->outcome(), p.diagnostics);
@@ -106,6 +107,8 @@ std::unique_ptr<Shoot> planned(Client& client, const PictureOptions& options, co
     p.render_epoch = text(r->render_epoch()), p.preset_key = text(r->preset_key()), p.device = text(r->device());
     p.renderer = text(r->renderer()), p.loop_refused = text(r->refused());
     if (p.renderer == "present") shoot.renderer = p.renderer;
+    p.bits = r->bits();
+    if (p.bits == 8) shoot.o.bits = 8;
     p.width = r->width(), p.height = r->height(), p.rate = {r->rate_num(), r->rate_den()};
     p.frame_keys.assign(r->frame_keys()->begin(), r->frame_keys()->end());
     p.plan_seconds = p.job_seconds = r->job_seconds();
@@ -170,16 +173,16 @@ std::unique_ptr<Shoot> planned(Client& client, const PictureOptions& options, co
     // chunks have other keys.
     if (!any && std::ranges::none_of(keys, [&](const std::string& k) { return theirs.find(k).has_value(); }))
       std::fprintf(stderr, "palladion: %s holds none of this video's chunks: a worker needs the same package, --preset, "
-                   "--size, --look, --shutter-angle, --shutter-steps and --sink\n", dir.c_str());
+                   "--size, --look, --shutter-angle, --shutter-steps, --sink and --bits\n", dir.c_str());
   }
   shoot.settle();
   return made;
 }
 
 // What came of asking for chunks. A refusal is the frame loop's, where it is the daemon's choice: nothing is wrong, and
-// `who` is then the present renderer's.
+// `who` is then the present renderer's. With `bits` it is an encoder's, of 10 bits that were the daemon's choice.
 struct Asked {
-  bool ok = false;
+  bool ok = false, bits = false;
   std::string refused;
   std::vector<Shoot*> who;
 };
@@ -206,11 +209,12 @@ Asked encode(Client& client, const std::vector<Shoot*>& shoots) {
   }
   b.Finish(W::CreateChunkEncodeRequestDirect(b, jobs::kJobsSchemaId, nullptr, nullptr, settings(b, first.o), first.o.sink.c_str(),
                                              first.p.render_epoch.c_str(), &specs, first.out.c_str(), first.o.store.c_str(),
-                                             first.o.cache, first.o.cache_write, first.renderer.c_str(), &refs));
+                                             first.o.cache, first.o.cache_write, first.renderer.c_str(), &refs,
+                                             std::uint8_t(first.o.bits)));
   const Reply reply = client.call("chunk_encode", bytes(b));
   const auto* r = reply_as<W::ChunkEncodeReply>(reply);
   Asked out;
-  out.refused = text(r->refused());
+  out.refused = text(r->refused()), out.bits = r->refused_bits();
   out.ok = print_outcome(r->outcome()) && !r->backend_errors();
   Picture& all = shoots.front()->p;  // what is the job's and no chunk's is told of the first
   collect(r->outcome(), all.diagnostics);
@@ -295,16 +299,10 @@ Picture finished(Shoot& s) {
   return std::move(s.p);
 }
 
-}  // namespace
-
-std::optional<std::vector<Picture>> make_pictures(Client& client, const PictureOptions& options,
-                                                  const std::vector<Film::Shot>& shots) {
-  std::string renderer;
-  try {
-    renderer = ipc::renderer_from_env();
-  } catch (const std::invalid_argument& e) {
-    throw DaemonError(e.what());
-  }
+// make_pictures with one choice of bits. Where a shot does not get the 10 that are the daemon's choice, `eight` says why
+// and `spent` has what the jobs cost until then: nothing is wrong, and every shot is asked for again with 8.
+std::optional<std::vector<Picture>> pictures_of(Client& client, const PictureOptions& options, const std::vector<Film::Shot>& shots,
+                                                const std::string& renderer, std::string& eight, Picture& spent) {
   std::vector<std::unique_ptr<Shoot>> shoots(shots.size());  // none for a shot outside the range
   // What it throws is said to be this shot's, in a film.
   const auto of_shot = [&](std::size_t i, const auto& make) {
@@ -326,11 +324,26 @@ std::optional<std::vector<Picture>> make_pictures(Client& client, const PictureO
     if (!shoots[i] && !s.name.empty()) std::fprintf(stderr, "palladion: that was shot \"%s\"\n", s.name.c_str());
     return shoots[i] != nullptr;
   };
+  const auto give_up = [&](const std::string& why) {
+    eight = why;
+    for (const auto& s : shoots) {
+      if (!s) continue;
+      add_costs(spent, s->p);
+      spent.diagnostics.insert(spent.diagnostics.end(), s->p.diagnostics.begin(), s->p.diagnostics.end());
+    }
+    return std::nullopt;
+  };
+  // The same where no job was refused its bits, so that no daemon has said it.
+  const auto too_few = [&](const std::string& why) {
+    std::fprintf(stderr, "palladion: TEN_BITS_REFUSED: this video's samples have 8 bits: %s\n", why.c_str());
+    return give_up(why);
+  };
   for (std::size_t i = 0; i < shots.size(); ++i) {
     if (!of_shot(i, [&] { return plan(i, renderer); })) return std::nullopt;
     if (!shoots[i]) continue;
     const Picture& p = shoots[i]->p;
     const Picture& first = (*std::ranges::find_if(shoots, [](const auto& s) { return s != nullptr; }))->p;
+    if (p.bits != first.bits) return too_few("shot \"" + shots[i].name + "\" and those before it do not get the same bits");
     if (p.width == first.width && p.height == first.height && p.rate.str() == first.rate.str()) continue;
     std::fprintf(stderr, "palladion: shot \"%s\" is %ux%u at %s, and the shots before it are %ux%u at %s\n", shots[i].name.c_str(),
                  p.width, p.height, p.rate.str().c_str(), first.width, first.height, first.rate.str().c_str());
@@ -349,6 +362,7 @@ std::optional<std::vector<Picture>> make_pictures(Client& client, const PictureO
     if (together.empty()) break;
     const Asked asked = encode_all(client, together);
     if (asked.ok) continue;
+    if (asked.bits) return give_up(asked.refused);
     if (asked.who.empty()) return std::nullopt;
     for (std::size_t i = 0; i < shots.size(); ++i) {
       if (std::ranges::find(asked.who, shoots[i].get()) == asked.who.end()) continue;
@@ -359,9 +373,11 @@ std::optional<std::vector<Picture>> make_pictures(Client& client, const PictureO
         throw DaemonError(e.kind, std::string(e.what()) + "; and the frame loop: " + asked.refused);
       }
       Picture& p = shoots[i]->p;
+      const bool shallower = p.bits != had.bits;
       p.loop_refused = asked.refused;
       add_costs(p, had);
       p.diagnostics.insert(p.diagnostics.begin(), had.diagnostics.begin(), had.diagnostics.end());
+      if (shallower) return too_few("the present renderer's stream has 8 bits here, and the frame loop refuses: " + asked.refused);
     }
   }
   // It takes one package a job.
@@ -370,7 +386,9 @@ std::optional<std::vector<Picture>> make_pictures(Client& client, const PictureO
     shoots[i]->settle();  // another shot may have made them
     if (shoots[i]->todo.empty()) continue;
     try {
-      if (!of_shot(i, [&] { return encode_all(client, {shoots[i].get()}).ok; })) {
+      const Asked asked = of_shot(i, [&] { return encode_all(client, {shoots[i].get()}); });
+      if (asked.bits) return give_up(asked.refused);
+      if (!asked.ok) {
         if (!shots[i].name.empty()) std::fprintf(stderr, "palladion: that was shot \"%s\"\n", shots[i].name.c_str());
         return std::nullopt;
       }
@@ -384,13 +402,46 @@ std::optional<std::vector<Picture>> make_pictures(Client& client, const PictureO
   return out;
 }
 
+}  // namespace
+
+std::optional<std::vector<Picture>> make_pictures(Client& client, const PictureOptions& options,
+                                                  const std::vector<Film::Shot>& shots) {
+  std::string renderer;
+  try {
+    renderer = ipc::renderer_from_env();
+  } catch (const std::invalid_argument& e) {
+    throw DaemonError(e.what());
+  }
+  std::string eight, again;
+  Picture spent;
+  std::optional<std::vector<Picture>> out = pictures_of(client, options, shots, renderer, eight, spent);
+  if (eight.empty()) return out;
+  // One video has one depth. The loop's job is the first, so as a rule no frame was made with 10 bits by then.
+  PictureOptions o = options;
+  o.bits = 8;
+  Picture none;
+  out = pictures_of(client, o, shots, renderer, again, none);
+  if (!again.empty()) throw DaemonError("the daemon refuses 8 bits a sample: " + again);
+  if (!out) return out;
+  bool first = true;
+  for (Picture& p : *out) {
+    if (!p.width) continue;
+    p.bits_refused = eight;
+    if (!std::exchange(first, false)) continue;
+    add_costs(p, spent);
+    p.diagnostics.insert(p.diagnostics.begin(), spent.diagnostics.begin(), spent.diagnostics.end());
+  }
+  return out;
+}
+
 Picture together(const std::vector<Picture>& pictures) {
   Picture t;
   for (const Picture& p : pictures) {
     if (!p.width) continue;  // outside the range
-    if (!t.width) t.device = p.device, t.renderer = p.renderer, t.width = p.width, t.height = p.height, t.rate = p.rate;
+    if (!t.width) t.device = p.device, t.renderer = p.renderer, t.width = p.width, t.height = p.height, t.rate = p.rate, t.bits = p.bits;
     if (p.renderer != t.renderer) t.renderer = "both";
     if (t.loop_refused.empty()) t.loop_refused = p.loop_refused;
+    if (t.bits_refused.empty()) t.bits_refused = p.bits_refused;
     t.rendered += p.rendered, t.reused += p.reused, t.cached += p.cached, t.kept += p.kept, t.taken += p.taken;
     add_costs(t, p);
     t.diagnostics.insert(t.diagnostics.end(), p.diagnostics.begin(), p.diagnostics.end());

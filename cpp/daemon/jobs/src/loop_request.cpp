@@ -25,11 +25,6 @@ using namespace std::chrono_literals;
 // An engine has nothing left to do once its jobs ended, so one that has not settled by then never will.
 constexpr auto kSettles = 60s;
 
-std::string setting(const char* name) {
-  const char* v = std::getenv(name);
-  return v ? v : "";
-}
-
 // The folder under the first request's cache root for the pipelines of the daemons to come, made here. Every build's are in
 // it, since most of one build's are the last one's too; past the bound all go, and the next daemon compiles once more.
 // They are saved with a preset's, once a daemon as a rule: a file rewritten for each formula edited is worth less.
@@ -219,6 +214,11 @@ Drawing::Pipelines pipelines_for(LoopGpu& g, Drawing& by, const std::shared_ptr<
 }
 
 }  // namespace
+
+std::string setting(const char* name) {
+  const char* v = std::getenv(name);
+  return v ? v : "";
+}
 
 LoopPartsEdit& loop_parts_edit() {
   static LoopPartsEdit edit;
