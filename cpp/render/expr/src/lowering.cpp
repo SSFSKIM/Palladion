@@ -267,6 +267,10 @@ std::optional<Lowered> lower(const eval::Graph& graph, std::span<const std::uint
       error = "expression node " + std::to_string(i) + " reads a table that its kernel does not have";
       return std::nullopt;
     }
+    if (t->second->count() > (1u << 24)) {  // f32 holds each place among them
+      error = "expression node " + std::to_string(i) + " reads a table of " + std::to_string(t->second->count()) + " samples along a surface; the most is 2^24";
+      return std::nullopt;
+    }
     Column c{t->second, nodes[i].index, static_cast<std::uint32_t>(out.columns.size())};
     for (std::uint32_t k = 0; k < c.domain; ++k)
       if (out.columns[k].table == c.table) c.domain = k;

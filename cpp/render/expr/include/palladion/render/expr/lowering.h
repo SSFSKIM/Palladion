@@ -137,7 +137,7 @@ struct Lowered {
 /// Lowers what `outputs` (three graph nodes, the position x, y, z) reach, with `params`
 /// domain parameters (1 or 2). Fails, naming the node, on an invalid graph, an output
 /// that is not F64 or depends on a loop variable outside its loop, a Param at or
-/// above `params`, or a Sampled node whose table is not bound.
+/// above `params`, or a Sampled node whose table is not bound or has more than 2^24 samples.
 std::optional<Lowered> lower(const eval::Graph& graph, std::span<const std::uint32_t> outputs, std::uint32_t params,
                              std::string& error);
 

@@ -23,7 +23,7 @@ std::string mesh_data_problem(std::span<const std::uint8_t> bytes);
 /// An image: at least a pixel, and four bytes for each.
 std::string image_data_problem(std::span<const std::uint8_t> bytes);
 /// A sampled function as a Sampled expression reads it (C3 B2), stricter than a
-/// SampledCurve's: any dims >= 1, at least 2 samples, a finite domain with min < max
+/// SampledCurve's: any dims >= 1, 2 to 2^24 samples (a surface finds its place in f32), a finite domain with min < max
 /// and a finite width, every sample finite and every difference of neighbouring samples
 /// of a component finite (so the value rule's arithmetic never overflows to NaN).
 std::string sampled_expression_problem(std::span<const std::uint8_t> bytes);

@@ -66,6 +66,7 @@ std::string sampled_expression_problem(std::span<const std::uint8_t> bytes) {
   const std::size_t values = f->values() ? f->values()->size() : 0;
   if (dims == 0 || values % dims != 0 || values / dims < 2)
     return "holds fewer than 2 samples, or a number of values that is not a multiple of its dims";
+  if (values / dims > (1u << 24)) return "holds more than 2^24 samples";
   if (!(f->domain_min() < f->domain_max() && std::isfinite(f->domain_max() - f->domain_min())))
     return "has a domain that is not finite with its minimum below its maximum and a finite width";
   const auto& v = *f->values();

@@ -163,6 +163,7 @@ TEST(Tape, TablesWithinS5Tolerance) {
     EXPECT_GT(c.pos_checked, 0) << e.id;
     EXPECT_EQ(c.unbounded, 0) << e.id;
     EXPECT_EQ(c.widened_pos, 0) << e.id << ": " << c.json();
+    if (e.id == "past its ends") EXPECT_EQ(c.excl_degenerate_dir, 0) << c.json();
     std::printf("%s %s\n", e.id.c_str(), c.json().c_str());
   }
 }

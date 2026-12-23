@@ -1154,14 +1154,18 @@ Err b_sampled(const Dual* x, const Err* e, const Dual& r, const OpContext& n) {
     steep = std::max(steep, std::fabs(segment_slope(t, k, n.index)));
     size = std::max({size, std::fabs(sample_at(t, k, n.index)), std::fabs(sample_at(t, k + 1, n.index))});
   }
+  const double scale = double(t.count() - 1) / (t.domain_max - t.domain_min);
+  constexpr double kF32Max = 0x1.fffffep127;
+  if (2 * size > kF32Max || scale > kF32Max || off * scale > kF32Max || std::fabs(t.domain_min) > kF32Max) return unbounded();
   const double here = slope_at(t, n.index, A.v);
-  // Past an end the slope is 0 or, within a rounding of the end, that end's segment's.
-  const bool ends = A.v - 8 * reach <= t.domain_min || A.v + 8 * reach >= t.domain_max;
+  // Past an end the slope is 0 or, within a few roundings of the end, that end's segment's.
+  const double margin = 8 * reach + 0x1p-19 * (t.domain_max - t.domain_min + std::fabs(A.v));
+  const bool outside = A.v < t.domain_min - margin || A.v > t.domain_max + margin;
+  const bool ends = A.v <= t.domain_min + margin || A.v >= t.domain_max - margin;
   double lo = ends ? std::min(here, 0.0) : here, hi = ends ? std::max(here, 0.0) : here;
   k0 -= k0 > 0, k1 += k1 < last;
   for (std::uint32_t k = k0; k <= k1; ++k) lo = std::min(lo, segment_slope(t, k, n.index)), hi = std::max(hi, segment_slope(t, k, n.index));
-  const double scale = double(t.count() - 1) / (t.domain_max - t.domain_min);
-  const double slope = std::max(hi - here, here - lo) + 4 * kU * (2 * size * scale + std::max(std::fabs(lo), std::fabs(hi)));
+  const double slope = outside ? 0 : std::max(hi - here, here - lo) + 4 * kU * (2 * size * scale + std::max(std::fabs(lo), std::fabs(hi)));
   Err o;
   o.v = steep * reach + 6 * kU * size;
   for (int i = 0; i < kTangents; ++i) {
