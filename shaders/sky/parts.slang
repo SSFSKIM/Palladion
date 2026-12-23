@@ -14,5 +14,8 @@ struct AroundShare {  // the product: x overhead, y the horizon, z the ground, w
     uint2* rest;      // of pixels' other surfaces, by Surface::index, four halves
     DescriptorHandle<Texture2D<float4>> first;
 };
-float4 aroundOf(uint2 r) { return float4(f16tof32(r.x), f16tof32(r.x >> 16), f16tof32(r.y), f16tof32(r.y >> 16)); }
-uint2 packAround(float4 v) { return uint2(f32tof16(v.x) | f32tof16(v.y) << 16, f32tof16(v.z) | f32tof16(v.w) << 16); }
+// Two halves in a word, with no type of 16 bits, which the device is not asked for.
+uint halves(float2 v) { return packHalf2x16(v); }
+float2 floats(uint w) { return unpackHalf2x16ToFloat(w); }
+float4 aroundOf(uint2 r) { return float4(floats(r.x), floats(r.y)); }
+uint2 packAround(float4 v) { return uint2(halves(v.xy), halves(v.zw)); }

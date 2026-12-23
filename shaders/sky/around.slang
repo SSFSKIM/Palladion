@@ -75,14 +75,14 @@ struct Found {
                    // column, 3 with nobody
 };
 uint4 packFound(Found v) {
-    return uint4(f32tof16(v.out.x) | f32tof16(v.out.y) << 16, f32tof16(v.out.z) | f32tof16(v.free) << 16,
-                 f32tof16(v.asked.x) | f32tof16(v.asked.y) << 16, f32tof16(v.asked.z) | uint(saturate(v.whole) * 16383.0 + .5) << 16 | v.goes << 30);
+    return uint4(halves(v.out.xy), halves(float2(v.out.z, v.free)), halves(v.asked.xy), halves(float2(v.asked.z, 0.0)) | uint(saturate(v.whole) * 16383.0 + .5) << 16 | v.goes << 30);
 }
 Found unpackFound(uint4 w) {
     Found o;
-    o.out = float3(f16tof32(w.x), f16tof32(w.x >> 16), f16tof32(w.y));
-    o.free = f16tof32(w.y >> 16);
-    o.asked = float3(f16tof32(w.z), f16tof32(w.z >> 16), f16tof32(w.w));
+    const float2 low = floats(w.y);
+    o.out = float3(floats(w.x), low.x);
+    o.free = low.y;
+    o.asked = float3(floats(w.z), floats(w.w).x);
     o.whole = float(w.w >> 16 & 0x3fffu) / 16383.0;
     o.goes = w.w >> 30;
     return o;
@@ -145,9 +145,9 @@ uint2 tileAt(uint which, uint group) {
 }
 float2 edgeAt(int2 b) {
     const uint w = g.edge[b.y * int(blocks().x) + b.x];
-    return float2(f16tof32(w), f16tof32(w >> 16));
+    return floats(w);
 }
-void setEdge(uint2 b, float2 v) { g.edge[b.y * blocks().x + b.x] = f32tof16(v.x) | f32tof16(v.y) << 16; }
+void setEdge(uint2 b, float2 v) { g.edge[b.y * blocks().x + b.x] = halves(v); }
 
 // ---- a pixel's surfaces -------------------------------------------------------------------------------------------
 
