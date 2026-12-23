@@ -85,7 +85,7 @@ struct GrainParams {
 template <class P>
 struct alignas(16) EffectEncodePush {
   std::uint64_t bytes;
-  std::uint32_t width, first, count, seed, pad0, pad1;
+  std::uint32_t width, first, count, seed, height, pad0;
   P params;
   std::uint64_t input;
 };

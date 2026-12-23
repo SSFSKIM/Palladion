@@ -158,7 +158,7 @@ void upload(const CpuContext& c, const Rays& rays) {
   const auto& views = d.view->steps;
   const auto* view = regions::FrameContext::from(c.frame).producers.view.get();
   if (!view) throw std::invalid_argument("shadows: the frame context holds no view");
-  f.camera = view3d::surface_camera(views[std::min<std::size_t>(a.step, views.size() - 1)], view->width, view->height);
+  f.camera = view3d::surface_camera(views[std::min<std::size_t>(a.step, views.size() - 1)], view->width, view->height, (c.width - view->width) / 2);
   put_lamps(d, a, f);
   put_points(rays.shared, f);
   f.rays = rays.shared, f.own = rays.own;

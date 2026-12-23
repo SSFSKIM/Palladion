@@ -58,7 +58,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from . import entropy, running
+from . import entropy, fill_spans, running
 from .schedule import BODY_RESUME, CALL_UPDATER
 from .updaters import UpdaterRefused, _where, made_at_the_line, pending_calls
 from .updaters import _updater_name as _named
@@ -732,6 +732,7 @@ class Builder:
         # id(handle) -> (handle, {name: value}): the undrawn SDK state calls left (`_UNDRAWN`),
         # a working value each later call starts from, as Manim's next call does
         self.carried: dict = {}
+        self.gives: dict = {}  # id(node) -> whether the last call gave it a fill or took it (`fill_spans`)
 
     def call(self, handle, steps, frame: int, place=None, at=None) -> dict:
         """Runs `steps`, each `(fn, dt)` (`dt` None for an updater that takes none), in order on
@@ -781,6 +782,7 @@ class Builder:
         written = _written(call, changes, self.origin, frame)
         call.check_unserved()
         _merge(self.carried, call.carry)  # once nothing more refuses the call
+        self.gives = call.gives
         return written
 
     def _key(self, frame: int, place, at) -> tuple:
@@ -1942,6 +1944,8 @@ class _Loop:
         self.sites: dict = {}  # (id(node), prop) -> the last writer's site
         self.overlaps: dict = {}  # (id(node), prop) -> (frame, refusal): another clip writes it there
         self.window_of: dict = {}  # (id(node), prop) -> the window of the run that last wrote it
+        self.fillers = fill_spans.Fillers(compiler, p.sched.clock)  # the runs among them as they fill something
+        self.filled: dict = {}  # (run index, id(node)) -> the run's own `fill_spans.Filler`
 
     def run(self) -> Samples:
         p, sched = self.p, self.p.sched
@@ -2040,9 +2044,11 @@ class _Loop:
             # two such calls at one place apart
             where = at(c)
             tag = "body" if isinstance(where, tuple) and where[0] == "body" else repr(where)
-            writes = self.builder.call(run.handle, steps, k, self.place[id(run)] + (tuple(repr(g.key) for g in group),
-                                                                                    tag),
-                                       k - self.frames[index[id(run)]][0])
+            with fill_spans.asking(fill_spans.Span(self.fillers, run.handle, run.place, run.start, run.end)):
+                writes = self.builder.call(run.handle, steps, k, self.place[id(run)] + (tuple(repr(g.key) for g in group),
+                                                                                        tag),
+                                           k - self.frames[index[id(run)]][0])
+            self._gives(run, index[id(run)])
             self._refuse_held(run, k)  # also where the call wrote nothing
             for key, (node, value) in writes.items():
                 fn = self.builder.origin(key)  # the updater whose step made the value
@@ -2060,6 +2066,17 @@ class _Loop:
                 self.working.write(node, key[1], value, k)
                 self.writers.setdefault(key, set()).add(index[id(run)])
                 self.sites[key] = _site(fn)
+
+    def _gives(self, run, i: int) -> None:
+        """Notes what the run's last call gave a fill, or took it from. A fill that is 0 at some frames is one."""
+        for n, filled in self.builder.gives.items():
+            got = self.filled.get((i, n))
+            if got is None:
+                by = self.builder.origin((n, "fill_opacity"))
+                fn, site = next(((fn, site) for _, fn, site in run.entries if fn is by), run.entries[0][1:])
+                got = self.filled[i, n] = fill_spans.Filler(run.start, run.end, filled, run.handle, run.place, fn, site)
+                self.fillers.add(n, got)
+            got.filled = got.filled or filled
 
     def _body_items(self, k: int) -> tuple:
         """The root child indices of the items that make calls at frame `k`'s instant (an
@@ -2286,12 +2303,16 @@ def _play(compiler, p: _Plan) -> None:
         pb = b.end if p.cuts is None else p.cuts[t.end][1]
         iv = _span(compiler, sched.clock, pa, pb, fn)
         if not _refuse_first_conflict(compiler, node, t, f0, a, own):  # an equal write there is the instant
-            own.add(id(_instant(compiler, node, t.prop, t.values[0], iv, site)))
+            clip = _instant(compiler, node, t.prop, t.values[0], iv, site)
+            own.add(id(clip))
+            compiler.stepped_over(clip, sched.clock, pa, pb, site)
         n = f1 - f0
         if n == 0:
             continue
         u = updaters_by_place.setdefault(t.place, Updater(key=(float(t.place),)))
-        own.add(id(node.step(t.prop, _playback(t.values), during=iv, updater=u, site=site)))
+        clip = node.step(t.prop, _playback(t.values), during=iv, updater=u, site=site)
+        own.add(id(clip))
+        compiler.stepped_over(clip, sched.clock, pa, pb, site)
 
 
 def _instant(compiler, node, prop: str, value: tuple, iv, site) -> None:
