@@ -13,13 +13,48 @@
 //   csKinds   sorts the tiles: nothing moves, all of it alike, several motions, those with a transparent layer
 //   csStill, csPlain, csGeneral, csGlass   the picture, tone-mapped
 //   csOver, csOverGlass   the pixels under an overlay that is another one at another step: each step's over its own light
+//   csSearch, csCount, csOpen   (MOTION, engine.shutter.motion's) which tiles want what lies under the nearest surfaces, before
+//             any light is asked for, and their list
+//
+// GIVEN: the views are products of other nodes (view3d/shutter.h's engine.shutter.lookup): their light in the stored view's
+// form, and each pixel's surfaces, from which their motion and nearness come. MOTION: the part that needs no light.
+#ifdef MOTION
+#define GIVEN
+#endif
 #include "compose_step.slang"
 #include "../common/palladion/msaa.slang"
 #include "distinct.slang"
 
-static const uint kTile = 16u, kGiven = 64u, kLayers = 2u, kKinds = 4u, kQueueHead = 4u * kKinds;
+static const uint kTile = 16u, kGiven = 64u, kKinds = 4u, kQueueHead = 4u * kKinds;
 static const float kStill = 0.02;  // px
 
+#ifdef GIVEN
+struct ViewRef {
+    float4 time;  // at, from, to
+    uint4* samples;  // View's, of the light
+    uint records;
+    uint index;      // which of Params' depths is its own
+    // Of its transparent layer, if it has one (engine.shutter.glass): the pixels that have some of it, whole, as a stored
+    // view has them.
+    uint wholeRecords;
+    uint layered;
+    uint4* wholeSamples;
+    uint4 pad;
+    DescriptorHandle<Texture2D<float4>> ow;
+    // `s` has the coverage beside the radiance, so that with one light only it is read
+    DescriptorHandle<Texture2D<float4>> s;
+    DescriptorHandle<Texture2D<uint>> edge;
+    DescriptorHandle<Texture2D<float2>> motion0;  // the rest as below
+    DescriptorHandle<Texture2D<uint2>> near0;     // one over the distance, and one more than the draw; 0 where nothing is
+    DescriptorHandle<Texture2D<float2>> motion1;
+    DescriptorHandle<Texture2D<float2>> near1;    // kNone at the edge of something solid before the layer, whose light is the whole pixel's
+    DescriptorHandle<Texture2D<float4>> glass;
+    DescriptorHandle<Texture2D<float4>> display;
+    DescriptorHandle<Texture2D<float4>> wholeOw;
+    DescriptorHandle<Texture2D<float4>> wholeS;
+    DescriptorHandle<Texture2D<uint>> wholeEdge;
+};
+#else
 struct ViewRef {
     float4 time;  // at, from, to
     uint2 pad;
@@ -37,6 +72,7 @@ struct ViewRef {
     DescriptorHandle<Texture2D<float4>> sharpOw;
     DescriptorHandle<Texture2D<float4>> sharpS;
 };
+#endif
 struct Params {
     uint2 size, tiles;  // of a view, its margin included
     float apart, tolerance;
@@ -46,7 +82,8 @@ struct Params {
     uint margin;  // px on each side, in whole tiles
     float close;  // px between a view's instants where they are few
     float far;    // what makes a kept depth (view3d/draw_code.slang) of the first view one over the distance, times something
-    uint pad0, pad1;
+    float range[2];   // with given views: draw_code.slang's, of each
+    float4 depth;     // and what makes its raster's depth of a distance (view3d::raster_depth)
 };
 // An overlay of one step (overlay_record.slang), or nulls.
 struct OverlayRef { uint4* pixels; uint4* tiles; };
@@ -54,28 +91,35 @@ struct LookupPush {
     float* tables;
     Params* p;
     ViewRef* views;
-    List* own;      // [view][layer][tile]
-    uint* counts;   // [view][layer][near, far][tile]
+    List* own;      // [layer][view][tile]
+    uint* counts;   // [layer][view][near, far][tile]
     uint* over;     // csClear's and csAgain's arguments: no groups while every tile's motions fit; where the picture is
                     // written, a tiled overlay's tiles (overlay_record.slang)
-    uint* given;    // the same with kGiven each
+    uint* given;    // the same with kGiven each; where given views' picture is written, the tiles' words of csSearch
     List* lists;    // the same
     uint* kinds;    // [tile]
     uint4* overlay; // the shutter's one overlay, or null; with several, `overlays`
     uint* queue;    // four words of arguments for each kind, then its tiles
     uint flags;
-    uint which;     // the lists' kernels: view * 2 + layer
+    uint which;     // the lists' kernels: layer * 2 + view
     OverlayRef* overlays;
     uint* varied;   // the pixels where the steps' overlays differ, as the hidden ones are listed
     DescriptorHandle<RWTexture2D<float4>> picture;
 };
 [[vk::push_constant]] ConstantBuffer<LookupPush> g;
 
+#ifdef GIVEN
+struct RefPush { uint4* to; uint2 pad; uint4 words[7]; };  // some of a record
+#else
 struct RefPush { uint4* to; uint2 first; uint4 a; uint4 b; uint4 c; uint4 d; uint4 e; uint4 time; };
+#endif
 [[vk::push_constant]] ConstantBuffer<RefPush> ref;
 [shader("compute")]
 [numthreads(1, 1, 1)]
 void csRefs() {
+#ifdef GIVEN
+    for (uint k = 0; k < 7u; ++k) ref.to[k] = ref.words[k];
+#else
     ref.to[0] = ref.time;
     ref.to[1] = uint4(0u, 0u, ref.first);
     ref.to[2] = ref.a;
@@ -83,6 +127,7 @@ void csRefs() {
     ref.to[4] = ref.c;
     ref.to[5] = ref.d;
     ref.to[6] = ref.e;
+#endif
 }
 
 struct OverlayPush { OverlayRef* to; uint4* pixels; uint4* tiles; };
@@ -95,7 +140,7 @@ void csOverlays() {
 }
 
 uint tileCount() { return g.p->tiles.x * g.p->tiles.y; }
-uint slotOf(uint view, uint layer, uint whole, uint tile) { return ((view * kLayers + layer) * 2u + whole) * tileCount() + tile; }
+uint slotOf(uint view, uint layer, uint whole, uint tile) { return ((layer * 2u + view) * 2u + whole) * tileCount() + tile; }
 
 void distinct(uint i, bool ours, List* to) { distinct(i, ours, g.p->most, g.p->tolerance, to); }
 
@@ -115,7 +160,7 @@ void sweep<let again : bool>(uint3 id) {
     const uint2 tiles = g.p->tiles;
     const uint tile = id.x, count = tiles.x * tiles.y;
     if (tile >= count) return;
-    const uint view = g.which / kLayers, layer = g.which % kLayers;
+    const uint view = g.which % 2u, layer = g.which / 2u;
     const float4 time = g.views[view].time;
     const List own = g.own[g.which * count + tile];
     const float2 at = float2(tile % tiles.x, tile / tiles.x);
@@ -162,7 +207,7 @@ void csAgain(uint3 id : SV_DispatchThreadID) { sweep<true>(id); }
 void csClear(uint3 id : SV_DispatchThreadID) {
     if (id.x >= tileCount()) return;
     for (uint whole = 0; whole < 2u; ++whole) {
-        const uint slot = slotOf(g.which / kLayers, g.which % kLayers, whole, id.x);
+        const uint slot = slotOf(g.which % 2u, g.which / 2u, whole, id.x);
         if (g.counts[slot] > g.p->fits)
             for (uint i = 0; i < kGiven; ++i) g.given[slot * kGiven + i] = 0u;
     }
@@ -171,7 +216,7 @@ void csClear(uint3 id : SV_DispatchThreadID) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csLists(uint3 gid : SV_GroupID, uint i : SV_GroupIndex) {
-    const uint slot = slotOf(g.which / kLayers, g.which % kLayers, gid.y, gid.x);
+    const uint slot = slotOf(g.which % 2u, g.which / 2u, gid.y, gid.x);
     const uint n = g.counts[slot], at = g.given[slot * kGiven + i];
     bool ours = i < min(n, kGiven);
     uint motion = at;
@@ -203,7 +248,7 @@ bool alike(uint view, uint layer, uint tile) {
         const int2 lo = max(int2(floor(p + 0.01)), int2(0)), hi = min(int2(floor(p + 0.99)), int2(tiles) - 1);
         for (int y = lo.y; y <= hi.y; ++y)
             for (int x = lo.x; x <= hi.x; ++x) {
-                const uint from = (view * kLayers + layer) * tileCount() + uint(y) * tiles.x + uint(x);
+                const uint from = (layer * 2u + view) * tileCount() + uint(y) * tiles.x + uint(x);
                 const uint n = min(g.own[from].n & 0xffu, kMost);
                 for (uint m = 0; m < n; ++m)
                     if (between(unpacked(g.own[from].v[m]), v) > g.p->tolerance) return false;
@@ -232,9 +277,18 @@ void csKinds(uint3 id : SV_DispatchThreadID) {
     // begins to move.
     const bool still = max(longest[0], longest[1]) < kStill;
     uint code = see ? kSees : 0u;
+#ifdef MOTION
+    // Where a transparent layer moves over it the lookup asks this of what stands still too.
+    for (uint k = 0; k < 2u && still && g.p->glass != 0u; ++k)
+        if (alike(k, 0, tile)) code |= 1u << (16u + 2u * k);
+#endif
     bool plain = !see;
     for (uint k = 0; k < g.p->views && !still; ++k) {
+#if defined(GIVEN) && !defined(MOTION)
+        if ((g.given[tile] >> (16u + 2u * k) & 1u) != 0u) code |= 1u << (16u + 2u * k);  // engine.shutter.motion has asked
+#else
         if (alike(k, 0, tile)) code |= 1u << (16u + 2u * k);
+#endif
         else plain = false;
         if (see && alike(k, 1, tile)) code |= 2u << (16u + 2u * k);
         const float reach = longest[k] * 0.5 + 1.0;
@@ -258,6 +312,9 @@ static const uint UNDER = 8u, kOpened = 1u << 31u, kOpenHead = 8u, kHiddenHead =
 void open(int2 at) {
     const uint2 p = uint2(clamp(at, int2(0), int2(g.p->size) - 1)) / kTile;
     const uint tile = p.y * g.p->tiles.x + p.x;
+#ifdef GIVEN
+    if ((g.kinds[tile] & kOpened) == 0u) InterlockedOr(g.kinds[tile], kOpened);  // csCount and csOpen list them
+#else
     uint had = g.kinds[tile], n;
     if ((had & kOpened) != 0u) return;
     InterlockedOr(g.kinds[tile], kOpened, had);
@@ -269,6 +326,7 @@ void open(int2 at) {
     g.given[5] = 1u;
     g.given[6] = 1u;
     g.given[kOpenHead + n] = tile;
+#endif
 }
 void openAround(float2 at) {
     const float reach = g.p->tolerance + 2.0;  // the read there takes four pixels across
@@ -302,6 +360,23 @@ void apart(inout float4 ow, inout float3 s) {
     s = ow.xyz;
     ow.xyz = (1.0 - ow.w) * float3(g.tables[0], g.tables[1], g.tables[2]);
 }
+#ifdef GIVEN
+// A given view's nearness, where a transparent layer is compared with it as that keeps its own (view3d/draw_code.slang).
+static const uint KEPT = 64u;
+float solidNear(ViewRef r, int3 p) {
+    const uint2 v = r.near0.Load(p);
+    if (v.y == 0u) return -1.0;
+    const float near = asfloat(v.x);
+    if ((g.flags & KEPT) == 0u) return near;
+    const float2 depth = r.index == 0u ? g.p->depth.xy : g.p->depth.zw;
+    const float range = g.p->range[r.index];
+    return roundHalf(range > 0.0 ? 1.0 / (1.0 + (1.0 - depth.x - depth.y / near) * range) : depth.x + depth.y * near);
+}
+float4 storedLight(ViewRef r, int3 p) { return oneLight() ? r.s.Load(p) : r.ow.Load(p); }
+#else
+float solidNear(ViewRef r, int3 p) { return r.near0.Load(p).x; }
+float4 storedLight(ViewRef r, int3 p) { return r.ow.Load(p); }
+#endif
 int3 clamped(float2 at) { return int3(clamp(int2(floor(at)), int2(0), int2(g.p->size) - 1), 0); }
 
 // The transparent layer's where it has something, else the solid surface's.
@@ -312,7 +387,7 @@ float2 motionAt<let layer : uint>(ViewRef r, float2 at) {
 static const float kNone = -2.0;  // farther than where nothing solid is; view3d/glass_pixel.slang's
 float nearAt<let layer : uint>(ViewRef r, float2 at) {
     const int3 p = clamped(at);
-    if (layer == 0u) return r.near0.Load(p).x;
+    if (layer == 0u) return solidNear(r, p);
     const float near = r.near1.Load(p).x;
     return near > 0.0 ? near : kNone;
 }
@@ -378,7 +453,7 @@ void lightOf(ViewRef r, float2 at, out float4 c, out float3 d) {
         const int3 on = texel(q, j);
         float3 s = float3(0);
         if (!oneLight()) s = r.s.Load(on).xyz;
-        add<kTwoLights>(sum, q, j, r.ow.Load(on), s);
+        add<kTwoLights>(sum, q, j, storedLight(r, on), s);
     }
     close<kTwoLights>(sum, c, d);
 }
@@ -392,7 +467,7 @@ Shares sharesOf(ViewRef r, Bilinear q, float near) {
         const bool2 far = bool2((j & 1u) != 0u, (j & 2u) != 0u);
         to.at[j] = int3(far.x ? q.b.x : q.a.x, far.y ? q.b.y : q.a.y, 0);
         to.share[j] = (far.x ? q.f.x : 1.0 - q.f.x) * (far.y ? q.f.y : 1.0 - q.f.y);
-        if (r.near1.Load(to.at[j]).x <= 0.0 && r.near0.Load(to.at[j]).x > near) to.share[j] = 0.0;
+        if (r.near1.Load(to.at[j]).x <= 0.0 && solidNear(r, to.at[j]) > near) to.share[j] = 0.0;
         sum += to.share[j];
     }
     to.none = sum <= 1e-3;
@@ -473,7 +548,11 @@ bool look<let layer : uint>(ViewRef r, float2 at, float f, uint slot, uint n, in
     }
     return found;
 }
+#ifdef GIVEN
+bool isOpen(int2 p) { return (g.given[uint(p.y) / kTile * g.p->tiles.x + uint(p.x) / kTile] & kOpened) != 0u; }
+#else
 bool isOpen(int2 p) { return (g.kinds[uint(p.y) / kTile * g.p->tiles.x + uint(p.x) / kTile] & kOpened) != 0u; }
+#endif
 // What lies under the nearest surfaces at `at`, found from the motion `v` of what is seen beside them.
 bool lookUnder(float2 at, float f, float2 v, inout Hit hit) {
     const ViewRef r = g.views[2];
@@ -486,7 +565,7 @@ bool lookUnder(float2 at, float f, float2 v, inout Hit hit) {
             const Cubic c = cubicAt(p);
             if (!inside(p) || !isOpen(texel(c, 0u).xy) || !isOpen(texel(c, 3u).xy) || !isOpen(texel(c, 12u).xy) || !isOpen(texel(c, 15u).xy)) return false;
             hit.at = p;
-            hit.near = r.near0.Load(on).x;
+            hit.near = solidNear(r, on);
             hit.motion = motion;
             return true;
         }
@@ -498,6 +577,11 @@ bool lookUnder(float2 at, float f, float2 v, inout Hit hit) {
 float nearnessOf(float kept) { return kept < 0.0 ? 0.0 : kept + g.p->far; }
 bool behind(float far, float near) { return nearnessOf(near) - nearnessOf(far) > 0.02 * nearnessOf(near); }
 
+#ifdef GIVEN
+bool underThere(bool again) { return (g.flags & UNDER) != 0u; }
+#else
+bool underThere(bool again) { return again || (g.flags & UNDER) != 0u; }
+#endif
 // The layer's place at `t` of the shutter: where view `k` shows it, else where the other one does, else beside what hides it.
 // Of a transparent one the place's nearness counts too, or kNone.
 Hit place<let layer : uint, let again : bool>(uint k, uint tile, float2 at, float t, uint n, inout Motions own, float2 here, out uint from) {
@@ -521,7 +605,7 @@ Hit place<let layer : uint, let again : bool>(uint k, uint tile, float2 at, floa
             // pane's edge is as near as the pane.)
             if (layer == 1u) {
                 const float2 q = at - f * hit.motion, before = r.near1.Load(clamped(q));
-                if (r.near0.Load(clamped(q)).x < hit.near && (before.x <= 0.0 || behind(before.x, hit.near))) hit.near = kNone;
+                if (solidNear(r, clamped(q)) < hit.near && (before.x <= 0.0 || behind(before.x, hit.near))) hit.near = kNone;
             }
             return hit;
         }
@@ -531,7 +615,7 @@ Hit place<let layer : uint, let again : bool>(uint k, uint tile, float2 at, floa
         // `here` is of something solid. If that is before the transparent surface that lies beside it, it hides the surface
         // here in both views; if not, no transparent surface is known of.
         hit.near = r.near1.Load(clamped(hit.at)).x;
-        if (hit.near <= 0.0 || hit.near >= r.near0.Load(clamped(at)).x) hit.near = kNone;
+        if (hit.near <= 0.0 || hit.near >= solidNear(r, clamped(at))) hit.near = kNone;
         return hit;
     }
     const float2 beside = motionAt<layer>(r, hit.at);
@@ -540,7 +624,7 @@ Hit place<let layer : uint, let again : bool>(uint k, uint tile, float2 at, floa
     // More of the object that hides it, which is turning; or what lies behind it, which the layer under it has at the place
     // itself, and which is as far from there as the two have moved apart.
     Hit under;
-    if (layer == 0u && (again || (g.flags & UNDER) != 0u) && abs(f) * distance(beside, here) > g.p->tolerance && behind(nearAt<layer>(r, hit.at), nearAt<layer>(r, at))) {
+    if (layer == 0u && underThere(again) && abs(f) * distance(beside, here) > g.p->tolerance && behind(nearAt<layer>(r, hit.at), nearAt<layer>(r, at))) {
         const float gone = past(g.views[0], t);
         if (!again) {
             openAround(at - gone * beside);
@@ -565,6 +649,40 @@ uint4 overlayOf(uint k, uint2 out, uint width) {
     return r.pixels == nullptr ? uint4(0u) : overlayRecord(r.pixels, r.tiles, out, width);
 }
 
+#ifdef GIVEN
+// What stands still, as a frame of one step has it: the mean of the two views, which show the same but where a shadow moves
+// over it.
+View storedOf(ViewRef r) { return {r.samples, r.records, 1u, r.ow, r.s, r.edge}; }
+View wholeOf(ViewRef r) { return {r.wholeSamples, r.wholeRecords, 1u, r.wholeOw, r.wholeS, r.wholeEdge}; }
+bool listed(ViewRef r, uint2 xy) { return r.layered != 0u && r.near1.Load(int3(xy, 0)).y != 0.0; }
+struct Samples { float4 ow[4]; float3 s[4]; };
+void addSamples(inout Samples to, View v, uint2 xy) {
+    const uint edge = v.edge.Load(int3(xy, 0));
+    const bool stored = edge - 1u < v.records;
+    float4 ow = float4(0);
+    float3 s = float3(0);
+    if (!stored) { ow = v.ow.Load(int3(xy, 0)); s = v.s.Load(int3(xy, 0)).xyz; }
+    for (uint j = 0; j < 4u; ++j) {
+        if (stored) {
+            const uint4 w = v.samples[(edge - 1u) * 4u + j];
+            ow = float4(unpackHalf2(w.x), unpackHalf2(w.y));
+            s = float3(unpackHalf2(w.z), unpackHalf2(w.w).x);
+        }
+        to.ow[j] += 0.5 * ow;
+        to.s[j] += 0.5 * s;
+    }
+}
+Samples samplesOf<let glass : bool>(uint2 xy) {
+    Samples to;
+    for (uint j = 0; j < 4u; ++j) { to.ow[j] = float4(0); to.s[j] = float3(0); }
+    [loop] for (uint k = 0; k < 2u; ++k) {
+        const ViewRef r = g.views[k];
+        if (glass && listed(r, xy)) addSamples(to, wholeOf(r), xy);
+        else addSamples(to, storedOf(r), xy);
+    }
+    return to;
+}
+#else
 // The first view's own pixel at each of its samples, as a frame of one step has it.
 struct Samples { float4 ow[4]; float3 s[4]; };
 Samples samplesOf<let glass : bool>(uint2 xy) {
@@ -587,6 +705,7 @@ Samples samplesOf<let glass : bool>(uint2 xy) {
     }
     return to;
 }
+#endif
 // What an overlay lets through of them, as compose_step.slang's contribution has it.
 void under(Samples c, OverlayRec ov, out float4 ow, out float3 s) {
     const float4 q = sampleShares(ov);
@@ -597,6 +716,21 @@ void under(Samples c, OverlayRec ov, out float4 ow, out float3 s) {
         s += q[j] * c.s[j];
     }
 }
+#ifdef GIVEN
+void sharp<let glass : bool>(uint2 xy, OverlayRec ov, out float4 ow, out float3 s) {
+    ow = float4(0);
+    s = float3(0);
+    [loop] for (uint k = 0; k < 2u; ++k) {
+        float4 a;
+        float3 b;
+        const ViewRef r = g.views[k];
+        if (glass && listed(r, xy)) contribution(wholeOf(r), xy, ov, a, b);
+        else contribution(storedOf(r), xy, ov, a, b);
+        ow += 0.5 * a;
+        s += 0.5 * b;
+    }
+}
+#else
 void sharp<let glass : bool>(uint2 xy, OverlayRec ov, out float4 ow, out float3 s) {
     const ViewRef r = g.views[0];
     const bool listed = glass && r.near1.Load(int3(xy, 0)).y != 0.0;
@@ -612,6 +746,7 @@ void sharp<let glass : bool>(uint2 xy, OverlayRec ov, out float4 ow, out float3 
         s = r.s.Load(int3(xy, 0)).xyz;
     }
 }
+#endif
 
 // The motions that a pixel's search in one view starts from.
 struct Starts { Motions solid, glassy; float2 here, hereGlass; uint own, ownGlass; };
@@ -647,15 +782,21 @@ enum Over { Nothing, Found, Own };
 void lightUnder(ViewRef r, float2 at, Over over, Layer layer, float near, out float4 c, out float3 d) {
     const Cubic q = cubicAt(at);
     if (over == Over.Own)
-        for (uint j = 0; j < 4u; ++j) near = max(near, r.near0.Load(texel(q, 5u + (j & 1u) + 4u * (j >> 1u))).x);
+        for (uint j = 0; j < 4u; ++j) near = max(near, solidNear(r, texel(q, 5u + (j & 1u) + 4u * (j >> 1u))));
     Read sum = reading();
     for (uint j = 0; j < 16u; ++j) {
         const int3 on = texel(q, j);
-        float4 a = r.ow.Load(on);
+        float4 a = storedLight(r, on);
         float3 b = float3(0);
         if (!oneLight()) b = r.s.Load(on).xyz;
+#ifdef GIVEN
+        if (r.layered != 0u && r.near1.Load(on).x == kNone) {
+            a = oneLight() ? r.wholeS.Load(on) : r.wholeOw.Load(on);
+            if (!oneLight()) b = r.wholeS.Load(on).xyz;
+        }
+#endif
         apart(a, b);
-        bool covered = over == Over.Found && r.near0.Load(on).x <= near;
+        bool covered = over == Over.Found && solidNear(r, on) <= near;
         if (over == Over.Own) {
             const float its = r.near1.Load(on).x;
             covered = its > 0.0 && its < near;
@@ -734,8 +875,11 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
         bool varies = false;
         for (uint k = 1; k < overlays(); ++k) varies = varies || any(overlayOf(k, out, extent.x) != raw);
         if (varies) {
+#ifndef GIVEN
             if (again) shadeOver<kind, true>(tile, xy);
-            else list(g.varied, xy);
+            else
+#endif
+                list(g.varied, xy);
             return;
         }
     } else if (g.overlay != nullptr) raw = overlayRecord(g.overlay, (uint4*)g.over, out, extent.x);
@@ -831,10 +975,16 @@ void shadeOver<let kind : uint, let again : bool>(uint tile, uint2 xy) {
     }
     g.picture[out] = float4(sum / float(steps), 1);
 }
+#ifdef GIVEN
+static const bool kAgain = true;  // the layer under the nearest surfaces is there already
+#else
+static const bool kAgain = false;
+#endif
 void shadeTile<let kind : uint>(uint3 gid, uint3 lid) {
     const uint tile = g.queue[kQueueHead + kind * tileCount() + gid.x];
-    shade<kind, false>(tile, uint2(tile % g.p->tiles.x, tile / g.p->tiles.x) * kTile + lid.xy);
+    shade<kind, kAgain>(tile, uint2(tile % g.p->tiles.x, tile / g.p->tiles.x) * kTile + lid.xy);
 }
+#ifndef MOTION
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void csStill(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { shadeTile<STILL>(gid, lid); }
@@ -852,17 +1002,94 @@ void shadeListed<let glass : bool, let again : bool>(uint* from, uint i) {
     const uint2 xy = uint2(from[kHiddenHead + i] & 0xffffu, from[kHiddenHead + i] >> 16u);
     const uint tile = xy.y / kTile * g.p->tiles.x + xy.x / kTile;
     if (again) shade<glass ? GLASS : GENERAL, true>(tile, xy);
-    else shadeOver<glass ? GLASS : GENERAL, false>(tile, xy);
+    else shadeOver<glass ? GLASS : GENERAL, kAgain>(tile, xy);
 }
+#ifndef GIVEN
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void csHidden(uint3 id : SV_DispatchThreadID) { shadeListed<false, true>(g.counts, id.x); }
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void csHiddenGlass(uint3 id : SV_DispatchThreadID) { shadeListed<true, true>(g.counts, id.x); }
+#endif
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void csOver(uint3 id : SV_DispatchThreadID) { shadeListed<false, false>(g.varied, id.x); }
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void csOverGlass(uint3 id : SV_DispatchThreadID) { shadeListed<true, false>(g.varied, id.x); }
+#else  // MOTION
+
+// The pixels of a tile with several motions, as csGeneral will look them up, but without their light: place() marks the
+// tiles that it wants the layer under the nearest surfaces in. Under an overlay for each step also at those instants.
+void search(uint k, uint tile, float2 at, uint2 xy, uint n, float from, float share) {
+    Starts starts = startsOf<GENERAL>(k, tile, xy);
+    for (uint i = 0; i < n; ++i) {
+        uint of;
+        place<0, false>(k, tile, at, from + share * (float(i) + 0.5) / float(n), starts.own, starts.solid, starts.here, of);
+    }
+}
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csSearch(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
+    const uint tile = g.queue[kQueueHead + GENERAL * tileCount() + gid.x];
+    const uint2 xy = uint2(tile % g.p->tiles.x, tile / g.p->tiles.x) * kTile + lid.xy;
+    if (any(xy < g.p->margin) || any(xy >= g.p->size - g.p->margin)) return;
+    const float2 at = float2(xy) + 0.5;
+    for (uint k = 0; k < 2u; ++k) {
+        const uint n = instants(k, tile), half = overlays() / 2u;
+        search(k, tile, at, xy, n, 0.5 * float(k), 0.5);
+        if (half != 0u && n % half != 0u) search(k, tile, at, xy, (n + half - 1u) / half * half, 0.5 * float(k), 0.5);
+    }
+}
+// Those tiles, in ascending order: how many are in each 1024, then each one's place.
+groupshared uint sharedCount, sharedBits[32];
+static const uint kSum = 1024u;
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void csCount(uint3 gid : SV_GroupID, uint i : SV_GroupIndex) {
+    if (i == 0u) sharedCount = 0u;
+    GroupMemoryBarrierWithGroupSync();
+    uint n = 0;
+    for (uint j = 0; j < 4u; ++j) {
+        const uint tile = gid.x * kSum + 4u * i + j;
+        if (tile < tileCount()) n += g.kinds[tile] >> 31u;
+    }
+    if (n != 0u) InterlockedAdd(sharedCount, n);
+    GroupMemoryBarrierWithGroupSync();
+    if (i == 0u) g.counts[gid.x] = sharedCount;
+}
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void csOpen(uint3 gid : SV_GroupID, uint i : SV_GroupIndex) {
+    if (i < 32u) sharedBits[i] = 0u;
+    if (i == 0u) {
+        uint before = 0, all = 0;
+        for (uint k = 0; k < (tileCount() + kSum - 1u) / kSum; ++k) {
+            if (k == gid.x) before = all;
+            all += g.counts[k];
+        }
+        sharedCount = before;
+        if (gid.x == 0u) {
+            const uint head[8] = {6u, all, 0u, 0u, all, 1u, 1u, 0u};
+            for (uint k = 0; k < 8u; ++k) g.given[k] = head[k];
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    uint mine = 0;
+    for (uint j = 0; j < 4u; ++j) {
+        const uint tile = gid.x * kSum + 4u * i + j;
+        if (tile < tileCount()) mine |= (g.kinds[tile] >> 31u) << j;
+    }
+    if (mine != 0u) InterlockedOr(sharedBits[i / 8u], mine << (4u * (i % 8u)));
+    GroupMemoryBarrierWithGroupSync();
+    if (mine == 0u) return;
+    uint at = sharedCount + countbits(sharedBits[i / 8u] & ((1u << (4u * (i % 8u))) - 1u));
+    for (uint k = 0; k < i / 8u; ++k) at += countbits(sharedBits[k]);
+    for (uint j = 0; j < 4u; ++j) {
+        if ((mine >> j & 1u) == 0u) continue;
+        const uint tile = gid.x * kSum + 4u * i + j;
+        g.given[kOpenHead + at++] = tile % g.p->tiles.x | tile / g.p->tiles.x << 16u;
+    }
+}
+#endif

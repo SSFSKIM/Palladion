@@ -1,7 +1,8 @@
 // pld-sky-times: what a package's frames cost on the GPU, pass by pass, one frame at a time and nothing read back.
 //
 //   pld-sky-times PACKAGE FRAMES [WIDTH HEIGHT [STEPS [GROUP]]]
-//       FRAMES: first-last. GROUP: one of sky.h's qualities. A line of JSON on standard output: of the frames in which
+//       FRAMES: first-last. STEPS: past 1, blurred as a film's
+//       frames are. GROUP: one of sky.h's qualities. A line of JSON on standard output: of the frames in which
 //       no key view was lit, each node's milliseconds, the middle of theirs, and each pass's of this module's nodes; and
 //       the middle of what the key views cost, where one was.
 #include <iostream>
@@ -34,16 +35,17 @@ TEST(Package, Times) {
   const auto number = [&](std::size_t k, U otherwise) { return k < args.size() ? U(std::stoul(args[k])) : otherwise; };
   const std::string group = args.size() > 5 ? args[5] : group_of(kQualities[0]);
   source::Parts parts;
-  parts.lit = true;
+  const U steps = number(4, 1);
+  parts.lit = true, parts.two_views = steps > 1;
   loop::EngineJob job = source::make_job(*dev, ir::Hash{}, "preview", [&](schema::PresetT& preset) {
     auto& s = *preset.settings;
-    s.output_width = number(2, 1920), s.output_height = number(3, 1080), s.shutter_steps = number(4, 1);
+    s.output_width = number(2, 1920), s.output_height = number(3, 1080), s.shutter_steps = steps, s.shutter_angle = steps > 1 ? 180 : s.shutter_angle;
     for (auto& line : preset.class_preferences)
       if (line->node == kSkyLight || line->node == kKeyLight) line->implementations = {group};
   }, parts);
   const auto store = std::make_shared<view3d::TestStore>(*dev);
   source::PackageSource source(std::make_shared<source::SceneWorkers>(scene), frames, job.registry, job.preset, store,
-                               graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false}, source::ViewBounds::Whole, source::Positions::Frames);
+                               graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false, steps > 1}, source::ViewBounds::Whole, source::Positions::Frames);
   LocalResolver resolver(*dev, dev->derivedBudget());
   LocalCapacityTable capacities;
   std::map<std::string, std::vector<double>> nodes, passes, keys;  // by frame

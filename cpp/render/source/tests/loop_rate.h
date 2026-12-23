@@ -421,7 +421,8 @@ inline void run(gpu::Device& device, loop::EngineJob base, const std::shared_ptr
     std::vector<std::int64_t> frames(n);
     std::iota(frames.begin(), frames.end(), std::int64_t(start));
     return std::make_shared<PackageSource>(workers, std::move(frames), base.registry, base.preset, engine.residents(),
-        graph::TodayRoots{{surface ? graph::OutputKind::Surface : graph::OutputKind::Rgba8}, false, false, arm.ends_with("views2") || arm.ends_with("views2-"), arm.ends_with("lit")}, arm == "regions" ? ViewBounds::Swept : ViewBounds::Whole,
+        graph::TodayRoots{{surface ? graph::OutputKind::Surface : graph::OutputKind::Rgba8}, false, false, arm.ends_with("2") || arm.ends_with("views2-"), arm.ends_with("lit"),
+                          {arm.ends_with("given2") ? 1u : 0u, 1}}, arm == "regions" ? ViewBounds::Swept : ViewBounds::Whole,
         Positions::Frames);
   };
   {

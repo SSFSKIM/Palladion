@@ -37,11 +37,11 @@ Asked asked;
 
 struct Opened {
   std::shared_ptr<source::SceneWorkers> workers;
-  eval::Shutter shutter;
+  source::Blur blur;
   regions::ResourceFn resources;
   std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame) const {
     ir::Diagnostics diagnostics;
-    auto d = workers->describe(frame, {shutter}, diagnostics);
+    auto d = workers->describe(frame, blur, diagnostics);
     EXPECT_FALSE(diagnostics.has_errors());
     return d;
   }
@@ -55,7 +55,7 @@ void opened(const World& w, Opened& o) {
   o.workers = std::make_shared<source::SceneWorkers>(scene);
   auto settings = *w.settings;
   settings.shutter_angle = asked.steps > 1 ? 180 : settings.shutter_angle;
-  o.shutter = eval::Shutter::of(settings);
+  o.blur.shutter = eval::Shutter::of(settings);
   o.resources = [scene](const ir::Hash& id) { return scene->evaluator().resource(id).value_or(std::span<const std::uint8_t>{}); };
 }
 
@@ -172,10 +172,10 @@ TEST(Package, Rays) {
     source::SceneWorkers workers(scene);
     schema::PresetSettingsT settings;
     settings.shutter_steps = asked.steps, settings.shutter_angle = 180;
-    const eval::Shutter shutter = eval::Shutter::of(settings);
+    const source::Blur blur{eval::Shutter::of(settings)};
     std::vector<double> first, again;
     for (U k = 0; k < asked.frames; ++k) {
-      const auto d = workers.describe(scene->duration() / 2 + k, {shutter}, diagnostics);
+      const auto d = workers.describe(scene->duration() / 2 + k, blur, diagnostics);
       for (auto* to : {&first, &again}) {
         const auto t0 = Clock::now();
         const auto c = Casters::of(d, asked.steps, asked.moments);
