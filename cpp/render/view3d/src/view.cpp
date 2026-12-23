@@ -5,6 +5,7 @@
 #include <bit>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
@@ -708,6 +709,11 @@ Judgement judge_pools(bool requested, bool apple, std::span<const std::span<cons
     return j;
   }
   constexpr auto form = gpu::BumpForm::Guarded;
+  if (std::getenv("SEGMENTS")) {
+    std::fprintf(stderr, "view: nodes %llu of %u, samples %llu of %u, lists %llu of %u", (unsigned long long)r.nodes.demand(form), r.nodes.capacity, (unsigned long long)r.samples.demand(form), r.samples.capacity, (unsigned long long)r.lists.demand(form), r.lists.capacity);
+    for (const auto& q : r.queues) std::fprintf(stderr, ", %llu of %u", (unsigned long long)q.demand(form), q.capacity);
+    std::fprintf(stderr, "%s\n", r.truncated ? " truncated" : "");
+  }
   if (r.nodes.overflowed(form)) j.overflowed(0, r.nodes.demand(form) / 8);
   else j.needed(0, r.nodes.demand(form) / 8);
   // A partial list can introduce or remove sample differences in either

@@ -16,6 +16,8 @@
 // (bin_layout.h, "Groups").
 //
 // engine.layer2d (layer.h) has the same two: they draw a part of a layer into scratch, and one pass more packs it.
+#include <cstdio>
+#include <cstdlib>
 #include <algorithm>
 #include <cstring>
 #include <iterator>
@@ -506,6 +508,7 @@ Judgement judge_layer(U point, std::span<const std::span<const std::byte>> words
     return j;
   }
   std::memcpy(&pack, words[1].data(), sizeof pack);
+  if (std::getenv("SEGMENTS") && (pack.overflowed(gpu::BumpForm::Unguarded) || j.count)) std::fprintf(stderr, "refused: layer pack %llu of %u; %u others\n", (unsigned long long)pack.demand(gpu::BumpForm::Unguarded), pack.capacity, j.count);
   if (pack.overflowed(gpu::BumpForm::Unguarded)) j.overflowed(0, pack.demand(gpu::BumpForm::Unguarded));
   return j;
 }
