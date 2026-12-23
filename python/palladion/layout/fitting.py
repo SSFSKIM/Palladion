@@ -31,6 +31,7 @@ from palladion.mobject.frame import authored, frame_of, mul
 from palladion.mobject.handle import Mobject, _guard_edit, is_view
 from palladion.mobject.membership import item_group, members_now, owner_of, reachable, scene_linear, to_scene
 from palladion.mobject.placement import put
+from palladion.mobject.plain_reads import placing
 from palladion.mobject.typeset import Typeset
 from palladion.mobject.values import is_expr
 from palladion.theme.constants import DL, UR
@@ -540,7 +541,7 @@ class _Stack:
                 elif over <= _SLACK and cell is not None and max(size, needs) > cell * k + _SLACK:
                     size, room = max(size, needs), cell * k
                     over = size - room
-                elif ink is not None and over <= _SLACK:
+                elif ink is not None and over <= _SLACK and not _changed_by_plays(item):
                     # Letters reach a little past the line they stand on, and below and above it.
                     size, room = ink[1][axis] - ink[0][axis], size
                     free = 0.0 if not _has_type(item) else breaking.TOUCH * _em(item) if axis == 0 else float("inf")
@@ -555,6 +556,12 @@ class _Stack:
                 if said is None:
                     said, high = inner, more
         return said, high
+
+
+def _changed_by_plays(item) -> bool:
+    """Whether a play has moved or scaled some of `item` since its layout gave it its slot, which then
+    says nothing of the room it has: only the area does."""
+    return any(h.node is not None and measure.changed_by_plays(h.node) for h in item.get_family())
 
 
 def _ink(item):
@@ -618,7 +625,8 @@ def _has_type(mob) -> bool:
 
 def _against(area, side, mob) -> np.ndarray:
     """The shift that puts `mob` against `side` of the area."""
-    at = mob.get_critical_point(side)
+    with placing(mob):
+        at = mob.get_critical_point(side)
     return np.array([(area.x0 + area.x1 + side[0] * area.width) / 2 - at[0],
                      (area.y0 + area.y1 + side[1] * area.height) / 2 - at[1], 0.0])
 
@@ -642,20 +650,19 @@ def _at_widest(mob) -> str:
 
 
 def _box(mob) -> np.ndarray:
-    return np.array([*mob.get_corner(DL)[:2], *mob.get_corner(UR)[:2]], dtype=float)
+    with placing(mob):
+        return np.array([*mob.get_corner(DL)[:2], *mob.get_corner(UR)[:2]], dtype=float)
 
 
 def _grown(number) -> np.ndarray:
     """The box of the widest value a number can show: it grows away from the edge it keeps."""
-    from .columns import _growth, _reading
+    from .columns import _growths
 
     box = _box(number)
     for k in (0, 1):
-        more, (own, sign) = _growth(number, k), _reading(number, k)
-        edge = number.edge_to_fix[own] * sign
-        before = 0.0 if edge < 0 else 1.0 if edge > 0 else 0.5
-        box[k] -= before * more
-        box[k + 2] += (1.0 - before) * more
+        before, after = _growths(number, k)
+        box[k] -= before
+        box[k + 2] += after
     return box
 
 
@@ -798,6 +805,7 @@ def place(area, mob, align, breaks):
     site = call_site()
     undo: list = []  # what puts back the placement before this one, if this one is refused
     try:
+        undo += [put_back for n in _live_numbers(mob) if (put_back := n._set_evenly()) is not None]
         _check_numbers(mob, site)
         if isinstance(mob, Typeset):
             misfit, nudge = _fit(area, _One(mob, area, undo, breaks), site)

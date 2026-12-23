@@ -40,6 +40,7 @@ from palladion.expr import Expr
 from palladion.geometry.arc import Circle
 from palladion.geometry.line import Arrow, Line
 from palladion.mobject import Mobject, VGroup, plain_reads
+from palladion.mobject.in_frame import keeping, keeps_with_it
 from palladion.mobject.owner import Owner
 from palladion.mobject.values import Vector, as_point, fold
 from palladion.mobject.values import point as make_point
@@ -106,6 +107,7 @@ def _shift_onto_screen(mob, **kwargs):
     return mob
 
 
+@keeps_with_it
 class CoordinateSystem(GraphMethods):
     """What every coordinate system has: conversions, its axes, labels and coordinates."""
 
@@ -249,6 +251,7 @@ class CoordinateSystem(GraphMethods):
         return 0
 
 
+@keeps_with_it
 class Axes(Owner, CoordinateSystem):
     """Two number lines and the map between axis coordinates and the scene (Manim's `Axes`).
 
@@ -648,6 +651,7 @@ class Axes(Owner, CoordinateSystem):
                                stroke_width=stroke_width, stroke_color=stroke_color, baseline=baseline, key=key))
 
 
+@keeps_with_it
 class PolarPlane(Axes):
     """Axes for the radius, with circles and rays behind them (Manim's `PolarPlane`)."""
 
@@ -738,6 +742,7 @@ class PolarPlane(Axes):
     def get_axes(self) -> VGroup:
         return self.axes
 
+    @keeping
     def get_vector(self, coords, **kwargs) -> Arrow:
         kwargs["buff"] = 0
         return Arrow(self.coords_to_point(0, 0), self.coords_to_point(*coords), **kwargs)

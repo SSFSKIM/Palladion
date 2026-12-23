@@ -804,11 +804,14 @@ class Scene:
         self._refuse_incomplete()
         self._run_construct()
         from palladion.layout.fitting import refuse_misfits
+        from palladion.layout.moving_in import check_timeline
         from palladion.mobject import plain_reads
 
         try:
             with plain_reads.Off():  # the hand-over and the compile read bases, never the script's state
                 refuse_misfits(lambda: [*self._handles, *self._timeline_handles()])
+                if self._timeline is not None:
+                    check_timeline(self)
                 return self._handed_over(arm, for_build=for_build, at=at)
         finally:  # the script is over: another scene's reads are its own
             self._let_script_go()

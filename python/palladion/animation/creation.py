@@ -721,10 +721,10 @@ def _trunc(x):
 class ShowIncreasingSubsets(_Prepared):
     """Shows the subject's submobjects by count: at each frame the first
     `int(int_func(rate(a) · n))` of the `n` submobjects at opacity 1 and the rest at
-    opacity 0, as `set_opacity` does (the stroke, and the fill of what has one, over each
-    one's family). As in Manim it sets the opacity outright: a submobject shown is opaque,
-    whatever its own opacity was, and so it stays after the animation. An unfilled shape
-    stays unfilled, where Manim fills it.
+    opacity 0, as `set_opacity` does (fill and stroke, over each one's family). As in Manim
+    it sets the opacity outright: a submobject shown is opaque, whatever its own opacity
+    was, and so it stays after the animation. A plain shape without a fill stays without
+    one, where Manim fills it in.
 
     The opacity is the paint of the nodes that draw each submobject's family; presence
     is untouched (the subject is on screen throughout, as in Manim). A typeset subject
@@ -767,11 +767,18 @@ class ShowIncreasingSubsets(_Prepared):
         return [(lambda anim, p, i=i: anim._opacity(p, i, n), s) for i, s in enumerate(subs)]
 
     def changes(self) -> list[Change]:
-        from palladion.mobject.animate import fills_now
+        from palladion.mobject.animate import fills
 
         return [replace(Change(node, prop, _shown), value=lambda p, cur, f=f: _shown(f(self, p), cur))
                 for f, s in self._ready() for m in s.family_members_with_points() for node in m._paint_nodes()
-                for prop in ("fill_opacity", "stroke_opacity") if prop != "fill_opacity" or fills_now(m)]
+                for prop in ("fill_opacity", "stroke_opacity") if prop != "fill_opacity" or fills(m, self._made_seq)]
+
+    def _check(self, compiler) -> None:
+        from palladion.mobject.animate import fills, refuse_filled_since
+
+        super()._check(compiler)
+        refuse_filled_since(compiler, self, [m for _, s in self._ready() for m in s.family_members_with_points()
+                                             if not fills(m, self._made_seq)], type(self).__name__)
 
 
 def _shown(opacity, cur):

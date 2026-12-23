@@ -38,14 +38,20 @@ def test_the_widest_value_is_inside_the_area(align, fixed):
     assert x1 - x0 >= wide - 1e-6
 
 
-def test_a_number_that_starts_against_the_left_is_where_it_was():
-    area = P.Area(1., -1., 5., .5)
-    _, n = live(0, 1000, 1.)
-    area.place(n, align=P.LEFT)
-    np.testing.assert_allclose(n.get_left(), (1., -.25, 0.), atol=1e-6)
-    _, right = live(0, 1000, 1., edge_to_fix=P.RIGHT)
-    area.place(right, align=P.RIGHT)
-    np.testing.assert_allclose(right.get_right(), (5., -.25, 0.), atol=1e-6)
+def test_the_slots_of_a_number_are_against_the_side_it_starts_at():
+    """The slot of its first digit has the area's edge, whatever digit is in it: a 1 stands a little in."""
+    from palladion.layout.fitting import _kept_room
+
+    area, em = P.Area(1., -1., 5., .5), P.DecimalNumber(1.).node.style.font_size
+    for value in (1., 4.):
+        _, n = live(0, 1000, value)
+        area.place(n, align=P.LEFT)
+        assert _kept_room(n)[0] == pytest.approx(1., abs=1e-6)
+        np.testing.assert_allclose(n.get_left(), (1. + (.061 * em if value == 1. else 0.), -.25, 0.), atol=1e-4)
+        _, right = live(0, 1000, value, edge_to_fix=P.RIGHT)
+        area.place(right, align=P.RIGHT)
+        assert _kept_room(right)[2] == pytest.approx(5., abs=1e-6)
+        np.testing.assert_allclose(right.get_right(), (5. - .025 * em, -.25, 0.), atol=1e-4)
 
 
 def test_a_number_too_wide_at_its_widest_is_smaller_or_stops_the_build():

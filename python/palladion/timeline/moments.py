@@ -109,6 +109,8 @@ def _tree(root) -> list:
 
 
 class _Moments:
+    KINDS = "tween", "progress", "expr"  # the clips that say their value at any instant
+
     def __init__(self, compiler):
         self.compiler, self.solved = compiler, None
         self.plain: dict[int, X.Expr] = {}  # expressions with no moment in them, kept so their ids stay theirs
@@ -193,10 +195,13 @@ class _Moments:
             self.solved = c.require_solve()
         return self.solved
 
+    def _frames_of(self, interval) -> tuple[int, int] | None:
+        return self.compiler._interval_frames(interval, self._solve())
+
     def _span(self, clip) -> tuple[int, int]:
         """The clip's solved start and end, in Flicks."""
         c = self.compiler
-        frames = c._interval_frames(clip.interval, self._solve())
+        frames = self._frames_of(clip.interval)
         if frames is None:
             raise RuntimeError(f"internal error: no solved frames for the clip of {clip.prop.name} written at "
                                f"{clip.site[0]}:{clip.site[1]}")
@@ -205,9 +210,8 @@ class _Moments:
     def _seconds_of(self, point) -> float:
         """A point of the timeline, in seconds from the scene's start."""
         c = self.compiler
-        solved = self._solve()
         anchor, offset = c.point(point)
-        start, end = c._interval_frames(anchor.target, solved)
+        start, end = self._frames_of(anchor.target)
         return ((start if anchor.kind == 1 else end) * c.core.frame + int(offset)) / FLICKS_PER_SECOND
 
     # -- a property at an instant -----------------------------------------------------------------
@@ -236,7 +240,7 @@ class _Moments:
         for c in node.clips(name):
             if c is asking and when.side == "capture":
                 continue
-            if c.additive or c.kind not in ("tween", "progress", "expr"):
+            if c.additive or c.kind not in self.KINDS:
                 self._refuse(f"{name} of {_label(node)} is moved by {_KINDS.get(c.kind, 'a change added to another')} "
                              f"(at {c.site[0]}:{c.site[1]})")
             if c.kind == "tween" and name in _MIXED:

@@ -114,7 +114,7 @@ def _copy_handle(handle, memo: dict):
     for name, v in list(vars(handle).items()):
         if name in ("_members_view", "_slot_owner", "_cut_view"):  # no cached views or external slot links
             continue
-        if name == "_fill_given":  # said by an animation of the original (`animate.fills_now`)
+        if name == "_fill_said":  # by the timeline's statements of the original (`animate.fills`)
             continue
         if name in ("_taken_by", "_read_only", "_named", "_edits"):  # a copy is a new handle: not taken, named
             # by no item, and the author's to write
@@ -249,11 +249,12 @@ def _share_declarations(family, memo: dict):
             _alias(glyph, copied, memo)
 
 
-def copy_at_poses(handle, family, poses: dict, memo: dict):
+def copy_at_poses(handle, family, poses: dict, memo: dict, line: int):
     """Copy the played parts of a graph first, then assemble the rest around them.
     Both names of a placed object (the authored handle and its shadow) designate
-    one copy, including its node. No copy ever imports the shadow itself."""
-    from .animate import fills_now
+    one copy, including its node. No copy ever imports the shadow itself. `line` is
+    where the plays stand in the order the script made things."""
+    from .animate import fills
     from .slots import copied_at_pose
 
     for real in family:
@@ -270,8 +271,7 @@ def copy_at_poses(handle, family, poses: dict, memo: dict):
         if id(real) not in memo and placed in poses:
             memo[placed] = poses[placed]
         _alias(real, new, memo)
-        if getattr(real, "_paints", None) is not None and real._paints() and fills_now(real):
-            new.__dict__["_filled"] = True  # one that an animation has hidden shows its fill again
+        new._unfilled = not fills(real, line)
 
     return copy_placed(handle, memo, family=family)
 

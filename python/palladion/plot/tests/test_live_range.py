@@ -1,4 +1,6 @@
 """Drawing, zooming and filling through the same moving map."""
+import os
+
 import numpy as np
 import pytest
 
@@ -440,6 +442,49 @@ def test_a_stop_is_numbered_by_the_step_it_is_given():
             assert view.to(stops[1]) and view.to(stops[1][:2])
 
 
+@pytest.mark.parametrize("stops, texts", [
+    ([(1, 9, 2), (1, 5, 1)], ["1 3 5 7 9", "1 2 3 4 5"]),            # the low end stands still
+    ([(.5, 4.5, 1), (.5, 8.5, 2)], ["0.5 1.5 2.5 3.5 4.5", "0.5 2.5 4.5 6.5 8.5"]),
+    ([(1, 9, 2), (5, 13, 2)], ["1 3 5 7 9", "5 7 9 11 13"]),         # one grid, from another low end
+    ([(1, 9, 2), (2, 11, 3)], ["1 3 5 7 9", "2 5 8 11"]),            # one that neither low end tells
+    ([(-9, -1, 2), (-9, -5, 1)], ["-9 -7 -5 -3 -1", "-9 -8 -7 -6 -5"]),
+    ([(.1, .9, .2), (.2, 1.1, .3)], ["0.1 0.3 0.5 0.7 0.9", "0.2 0.5 0.8 1.1"]),
+    ([(0, 8, 2), (3, 6, 1)], ["0 2 4 6 8", "3 4 5 6"])])
+def test_the_steps_of_a_live_range_are_those_of_a_still_one(stops, texts):
+    from palladion.mobject import using_measure_provider
+    from .test_fitted_axes import Letters
+
+    with using_measure_provider(Letters()):
+        view, how = P.LiveRange(*stops), dict(within=P.Area(-7, -1, 7, 1), include_numbers=True)
+        line = P.NumberLine(view, **how)
+        for i, (stop, text) in enumerate(zip(stops, texts)):
+            values = list(map(float, text.split()))
+            assert sorted(map(float, shown_on(line, view, i))) == values
+            assert [float(m.node.source) for m in P.NumberLine(stop, **how).numbers] == values
+
+
+def test_stops_with_no_grid_in_common_are_counted_from_0():
+    from palladion.mobject import using_measure_provider
+    from .test_fitted_axes import Letters
+
+    with using_measure_provider(Letters()):
+        for stops, texts in [([(1, 9, 2), (2, 10, 2)], ["2 4 6 8", "2 4 6 8 10"]), ([(-4, 4, 2), (1, 7, 2)], ["-4 -2 0 2 4", "2 4 6"])]:
+            view = P.LiveRange(*stops)
+            line = P.NumberLine(view, within=P.Area(-7, -1, 7, 1), include_numbers=True)
+            for i, text in enumerate(texts):
+                assert sorted(map(float, shown_on(line, view, i))) == list(map(float, text.split()))
+
+
+def test_a_live_range_in_fractions_of_a_constant_is_counted_from_0():
+    from palladion.mobject import using_measure_provider
+    from .test_fitted_axes import Letters
+
+    with using_measure_provider(Letters()):
+        view = P.LiveRange((.5, 2 * P.PI, P.PI / 2), (.5, 4 * P.PI, P.PI))
+        line = P.NumberLine(view, within=P.Area(-7, -1, 7, 1), include_numbers=P.multiples_of(P.PI, r"\pi"))
+        assert {*shown_on(line, view, 0)} == {r"$\pi/2$", r"$\pi$", r"$3\pi/2$", r"$2\pi$"}
+
+
 def test_a_live_axis_counts_in_multiples_of_a_unit():
     from palladion.mobject import using_measure_provider
     from .test_fitted_axes import Letters
@@ -467,6 +512,38 @@ def test_a_live_axis_counts_in_multiples_of_a_unit():
         ax = P.Axes(P.LiveRange((0, PI, PI / 2), (0, 4 * PI, PI)), (-1, 1), x_length=8, y_length=4,
                     numbers=(P.multiples_of(PI, r"\pi"), True))
     assert {m.node.source for m in ax.x_axis.labels} >= {r"$\pi/2$", r"$\pi$", r"$3\pi$"}
+
+
+@pytest.fixture
+def typeset():
+    """The engine's own typesetter (`pld-measure`)."""
+    from palladion.mobject import using_measure_provider
+    from palladion.tex.structure import TypesetToolProvider, typeset_tool
+
+    if (exe := typeset_tool()) is None:
+        if os.environ.get("PALLADION_REQUIRE_TYPESET_TOOL") == "1":
+            pytest.fail("PALLADION_REQUIRE_TYPESET_TOOL=1 and no pld-measure: build it or set PALLADION_TYPESET_TOOL")
+        pytest.skip("no pld-measure (build the release preset, or set PALLADION_TYPESET_TOOL)")
+    with using_measure_provider(TypesetToolProvider(exe)):
+        yield
+
+
+@pytest.mark.parametrize("symbol, after", [
+    ("%", r"\mathrm{\%}"), (r"\%", r"\mathrm{\%}"), ("$%$", r"\mathrm{\%}"), ("% of all", r"\mathrm{\%\ of\ all}"),
+    ("cm", r"\,\mathrm{cm}"), ("m^2", r"\,\mathrm{m^2}"), ("R&D", r"\,\mathrm{R\&D}"), (r"\#", r"\,\mathrm{\#}"),
+    ("sea miles", r"\,\mathrm{sea\ miles}"), ("°", r"^\circ")])
+def test_a_units_name_is_counted_in_decimals_and_written_as_it_reads(symbol, after):
+    how = P.multiples_of(.01, symbol)
+    assert [how(v) for v in (0, .01, .125, -.5)] == [f"${n}{after}$" for n in ("0", "1", "12.5", "-50")]
+    assert P.multiples_of(P.PI, r"$\pi$")(P.PI / 2) == r"$\pi/2$"
+
+
+def test_percent_is_typeset_on_a_still_axis_and_a_live_one(typeset):
+    for how in (P.multiples_of(.01, "%"), P.multiples_of(.01, r"\%")):
+        ax = P.Axes((0, 1), P.LiveRange((0, 1), (0, .1)), within=P.Area(-5, -3, 5, 3), numbers=(how, how))
+        still, live = ([m.node.source for m in axis.labels] for axis in ax.get_axes())
+        assert still[-1] == how(1.) and {how(.2), how(1.), how(.05)} <= set(live)
+        assert all(m.width > .1 for axis in ax.get_axes() for m in axis.labels)
 
 
 def line_values(line, how):

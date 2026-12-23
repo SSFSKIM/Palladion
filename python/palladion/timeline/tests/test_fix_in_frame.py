@@ -109,6 +109,139 @@ def test_what_is_made_about_it_is_held_with_it(about, first):
     assert [m.keys[i] for i, p in enumerate(m.parents) if p == view] == ["dot"]
 
 
+def in_picture(s) -> list:
+    """What the camera carries, by key or type."""
+    m = Model(s.to_wire())
+    view = m.types.index(V.VIEW_TYPE)
+    return [m.keys[i] or m.types[i] for i, p in enumerate(m.parents) if p == view and m.types[i] != "Tracker"]
+
+
+def square(x):
+    return x * x / 4
+
+
+def of_axes(*skip):
+    """What each public method of the axes that draws or labels something is given, after `(axes, a plot on them)`."""
+    given = {
+        "plot": lambda f, a, g: f(square), "plot_bars": lambda f, a, g: f([1, 2], at=[1, 2]),
+        "plot_line_graph": lambda f, a, g: f([0, 1, 2], [1, 2, 1]), "plot_implicit_curve": lambda f, a, g: f(lambda x, y: x - y),
+        "plot_parametric_curve": lambda f, a, g: f(lambda t: (t, t, 0), t_range=(0, 1)),
+        "plot_polar_graph": lambda f, a, g: f(lambda t: 1 + t / 9, [0, 1]),
+        "plot_derivative_graph": lambda f, a, g: f(g), "plot_antiderivative_graph": lambda f, a, g: f(g),
+        "get_area": lambda f, a, g: f(g, (0, 1)), "get_riemann_rectangles": lambda f, a, g: f(g, (0, 1), dx=.5),
+        "get_graph_label": lambda f, a, g: f(g, "f", x_val=1, dot=True), "get_T_label": lambda f, a, g: f(1, g, label="T"),
+        "get_tangent_line": lambda f, a, g: f(1, g), "get_secant_line": lambda f, a, g: f(1, 2, g),
+        "get_secant_slope_group": lambda f, a, g: f(1, g, dx=.5), "get_vertical_lines_to_graph": lambda f, a, g: f(g, (0, 1), 3),
+        "get_line_from_axis_to_point": lambda f, a, g: f(0, a.c2p(1, 1)), "get_lines_to_point": lambda f, a, g: f(a.c2p(1, 1)),
+        "get_horizontal_line": lambda f, a, g: f(a.c2p(1, 1)), "get_vertical_line": lambda f, a, g: f(a.c2p(1, 1)),
+        "get_axis_labels": lambda f, a, g: f(), "get_x_axis_label": lambda f, a, g: f("x"),
+        "get_y_axis_label": lambda f, a, g: f("y"), "get_vector": lambda f, a, g: f((1, 1)),
+        "get_coordinate_labels": lambda f, a, g: f(), "get_radian_label": lambda f, a, g: f(.25),
+    }
+    return {k: v for k, v in given.items() if k not in skip}
+
+
+LINE = {"get_tick": lambda f, a, g: f(1), "get_tick_marks": lambda f, a, g: f(), "get_labels": lambda f, a, g: f(),
+        "get_number_mobject": lambda f, a, g: f(1), "get_number_mobjects": lambda f, a, g: f(1, 2)}
+OF_ITSELF = {"get_axes", "get_axis", "get_x_axis", "get_y_axis", "get_z_axis"}  # its own parts
+NUMBERS = {"get_origin", "get_x_unit_size", "get_y_unit_size", "get_start", "get_end", "get_length", "get_unit_size",
+           "get_unit_vector", "get_tick_range"}  # points and lengths, no objects
+RANGES = (0, 4), (0, 4)
+MAKERS = {
+    "Axes": (lambda: P.Axes(*RANGES), of_axes("get_vector", "get_coordinate_labels", "get_radian_label")),
+    "NumberPlane": (lambda: P.NumberPlane(*RANGES, lines="manim"), of_axes("get_coordinate_labels", "get_radian_label")),
+    "ComplexPlane": (lambda: P.ComplexPlane(*RANGES, lines="manim"), of_axes("get_radian_label")),
+    "PolarPlane": (lambda: P.PolarPlane(4, 6), {**of_axes("plot_implicit_curve"),  # which it has never drawn
+                                                "get_coordinate_labels": lambda f, a, g: f()[1]}),  # the rest is on its axis
+    "NumberLine": (lambda: P.NumberLine((0, 4)), LINE),
+    "BarChart": (lambda: P.BarChart([1, 2, 3]), {"plot_bars": lambda f, a, g: f([3, 2, 1]), "get_bar_labels": lambda f, a, g: f()}),
+    "Bars": (lambda: P.Axes(*RANGES).plot_bars([1, 2], at=[1, 2]), {"get_bar_labels": lambda f, a, g: f()}),
+}
+
+
+@pytest.mark.parametrize("which", MAKERS)
+def test_what_held_axes_draw_and_label_is_held_with_them(which):
+    """Every public method that gives an object, so one that is new is asked for here."""
+    make, given = MAKERS[which]
+    cls = type(make())
+    found = {n for k in cls.__mro__ if k.__module__.startswith("palladion.plot") for n, f in vars(k).items()
+             if n.startswith(("plot", "get_")) and callable(f)}
+    if which == "NumberLine":
+        found.discard("get_vector")  # of a line it is a difference of points
+    elif which == "PolarPlane":
+        found.discard("plot_implicit_curve")
+    assert found - OF_ITSELF - NUMBERS == given.keys()
+    loose, held = [], []
+    for first in (True, False):
+        for name, ask in given.items():
+            s, _ = scene()
+            ax = make()
+            g = ax.plot(square) if "plot" in given else None
+            if first:
+                ax.fix_in_frame()
+            made = ask(getattr(ax, name), ax, g)
+            if not first:
+                ax.fix_in_frame()
+            assert isinstance(made, P.Mobject), name
+            s.add(made)
+            zoom(s)
+            if in_picture(s) != ["dot"]:
+                loose.append((name, first))
+            s, _ = scene()
+            s.add(ask(getattr(ax_free := make(), name), ax_free, ax_free.plot(square) if g is not None else None))
+            zoom(s)
+            if len(in_picture(s)) < 2:  # of axes that are not held it is the picture's
+                held.append(name)
+    assert not loose and not held
+
+
+def test_the_curve_and_its_area_stay_on_screen_with_their_axes(tmp_path, pld_ir):  # noqa: F811
+    s, _ = scene()
+    ax = P.Axes(*RANGES, within=P.Area(2, 0, 6, 3)).fix_in_frame()
+    curve = ax.plot(square, key="curve")
+    s.add(ax, curve, ax.get_area(curve, (0, 2)))
+    zoom(s)
+    ev = _run(s, tmp_path, pld_ir)
+    assert ev.node("curve", len(ev.frames) - 1)["world"] == ev.node("curve", 0)["world"]
+
+
+def lines():
+    return P.Line(P.LEFT, P.RIGHT), P.Line(P.DOWN, P.UP)
+
+
+@pytest.mark.parametrize("make", [
+    lambda m: P.DashedVMobject(m), lambda m: P.Cutout(m, P.Circle(.2)), lambda m: P.Cutout(P.Square(4), m),
+    lambda m: P.TangentLine(m, .3), lambda m: P.CurvesAsSubmobjects(m), lambda m: P.LabeledDot(m),
+    lambda m: P.Line(m, P.Dot(P.RIGHT).fix_in_frame()), lambda m: P.Arrow(m, P.Dot(3 * P.RIGHT).fix_in_frame()),
+    lambda m: P.SurroundingRectangle(P.DashedVMobject(m)), lambda m: P.LabelColumn([(m, P.Text("a"))]),
+    lambda m: P.CurveLabels([(m, P.Text("a"))], P.Area(-7, -4, 7, 4))],
+    ids="dashed cutout hole tangent curves labelled line arrow about-dashed column labels".split())
+def test_a_shape_made_of_another_is_held_with_it(make):
+    s, _ = scene()
+    s.add(make(P.Circle(1).fix_in_frame()))
+    zoom(s)
+    assert in_picture(s) == ["dot"]
+    s, _ = scene()
+    s.add(P.Angle(*(m.fix_in_frame() for m in lines())))
+    zoom(s)
+    assert in_picture(s) == ["dot"]
+
+
+def test_what_a_held_shape_is_given_is_held_with_it():
+    s, _ = scene()
+    line = P.Line(P.LEFT, P.RIGHT).fix_in_frame().add_tip()
+    s.add(line.add(P.Text("a", key="a")))
+    zoom(s)
+    assert in_picture(s) == ["dot"]
+
+
+def test_a_line_from_a_held_object_to_the_picture_is_of_the_picture():
+    s, dot = scene()
+    s.add(P.Line(plate().fix_in_frame(), dot, key="line"))
+    zoom(s)
+    assert in_picture(s) == ["dot", "line"]
+
+
 def test_two_that_are_held_turn_into_one_another():
     for change in (P.ReplacementTransform, P.FadeTransform, P.TransformFromCopy):
         s, _ = scene()

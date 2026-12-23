@@ -387,8 +387,9 @@ def _clear(places, i, curves, half, room, marks, buff, nearer) -> tuple[_Places,
 
 
 def choose(curves: list[Curve], sizes, room, marks: list[Mark], buff: float, wishes: list[Wish],
-           closest: int = 2) -> list[np.ndarray]:
-    """The middle of each label's box. Raises `NoPlace` where one has none, at `CLOSER[closest]`."""
+           closest: int = 2, more=None) -> list[np.ndarray]:
+    """The middle of each label's box. Raises `NoPlace` where one has none, at `CLOSER[closest]`.
+    `more` lists, for each label, the marks that it alone keeps off."""
     halves = [np.array(s, dtype=float) / 2 for s in sizes]
     lines = [_Line.of(c, room, window=max(.1, h.min())) for c, h in zip(curves, halves)]
     clear, levels = [None] * len(curves), [0] * len(curves)
@@ -417,7 +418,7 @@ def choose(curves: list[Curve], sizes, room, marks: list[Mark], buff: float, wis
             if goal is None:
                 raise NoPlace(i, [("crest", 0)])
             ok &= np.abs(places.along - goal) <= 2 * half.max()  # it may slide by its own length
-        *got, blocks = _clear(places.keep(ok), i, curves, half, room, marks, buff, nearer)
+        *got, blocks = _clear(places.keep(ok), i, curves, half, room, [*marks, *(more[i] if more else ())], buff, nearer)
         return got, [(n, k) for n, k in blocks.most_common() if k]
 
     for i in range(len(curves)):

@@ -520,6 +520,8 @@ class _SetOpacity(Recorded):
     """Manim's `UpdateFromFunc(mob, lambda m: m.set_opacity(v))` inside `Blink`: the
     opacity of the fill and the stroke set to `v` outright for the whole run."""
 
+    _SAID = "Blink"
+
     def __init__(self, mobject, opacity: float, run_time, key: str | None = None):
         super().__init__(mobject, run_time=run_time, suspend_mobject_updating=False, key=key)  # UpdateFromFunc's
         self.opacity = opacity
@@ -535,9 +537,9 @@ class _SetOpacity(Recorded):
 
 
 class Blink(ManimGroup, Succession):
-    """Shows `mobject` (what it draws at opacity 1) for `time_on` and hides it (at 0) for
+    """Shows `mobject` (its fill and stroke at opacity 1) for `time_on` and hides it (at 0) for
     `time_off`, `blinks` times, then shows it again unless `hide_at_end`. As in Manim, showing
-    sets the opacity outright, but a shape with no fill gets none (`set_opacity`). The
+    sets the opacity outright, but a plain shape without a fill gets none (`set_opacity`). The
     other keywords are the `Succession`'s."""
 
     def __init__(self, mobject, time_on: float = 0.5, time_off: float = 0.5, blinks: int = 1,
