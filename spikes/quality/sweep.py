@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 
 import numpy as np
 
@@ -46,7 +47,9 @@ def main():
     ap.add_argument("out", type=Path)
     ap.add_argument("settings", nargs="+")
     ap.add_argument("--shots", nargs="*")
+    ap.add_argument("--seconds", type=float, default=1e9, help="start nothing after so long; run again for the rest")
     a = ap.parse_args()
+    began = time.monotonic()
     had = {(r["shot"], r["setting"]) for r in map(json.loads, a.out.read_text().splitlines())} if a.out.exists() else set()
     for about in sorted(a.sources.glob("*.json")):
         shot = json.loads(about.read_text())
@@ -67,6 +70,8 @@ def main():
             counts = [b - a_ for a_, b in zip(fresh, [*fresh[1:], len(each)])]
             given = b"".join(each[i] for i in fresh)
             for s in settings:
+                if time.monotonic() - began > a.seconds:
+                    return print("more to do")
                 env = {**os.environ, **{f"PLD_{k}": v for k, v in (p.split("=") for p in s.split(",")[1:])}}
                 with tempfile.TemporaryDirectory(prefix="pld-quality-") as tmp:
                     file = Path(tmp) / "a.mp4"
@@ -90,6 +95,7 @@ def main():
                 with a.out.open("a") as f:
                     f.write(json.dumps(row) + "\n")
                 print(json.dumps({k: round(v, 3) if isinstance(v, float) else v for k, v in row.items()}), flush=True)
+    print("all done")
 
 
 if __name__ == "__main__":
