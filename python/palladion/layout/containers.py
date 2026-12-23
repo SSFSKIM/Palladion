@@ -450,6 +450,9 @@ class _Container(LayoutOwner):
             for o, g in released:  # the group's offset from its slot stays with the object, as a path's does
                 if not any(o is m for m in members) and (offset := g.off_slot()) != (0.0, 0.0, 0.0):
                     o._put(offset)
+            for m, g in made:
+                if isinstance(g, _ItemRoom):
+                    _rooms.set_evenly(m)
         except BaseException:
             self._item_groups = before
             for o, g in made:
@@ -540,6 +543,9 @@ class _Container(LayoutOwner):
                 changed = True
                 with settling():
                     c._set_members(list(c._submobjects))
+            for m in c._submobjects:  # a second number a group got
+                if isinstance(c._group_of(m), _ItemRoom):
+                    _rooms.set_evenly(m)
             stack += [m for m in c._submobjects if isinstance(m, _Container)]
         return changed
 

@@ -667,16 +667,27 @@ def _reading(number, dim: int) -> tuple[int, float]:
 
 
 def _growth(number, dim: int) -> float:
-    """How much larger a number that follows a value can become, by its own arrangement
-    (`tex.arrangement`) with each digit as large as the largest. A number between the ends of
-    its range has no more digits than one of them, and no other signs."""
+    """How much larger a number that follows a value can become."""
+    return sum(_growths(number, dim))
+
+
+def _growths(number, dim: int) -> tuple[float, float]:
+    """How far a number that follows a value can come to reach past what it shows, below and above it
+    along x (0) or y (1), by its own arrangement (`tex.arrangement`) with each digit as large as the
+    largest. A number between the ends of its range has no more digits than one of them, and no other
+    signs. It grows away from the edge it keeps."""
     from palladion.plot.regions import at_base
     from palladion.tex.arrangement import lay_out
     from palladion.tex.digits import NUMBERS
     from palladion.tex.following import CHOICE
 
     number._declare()
-    follow, own = number._follow, _reading(number, dim)[0]
+    follow, (own, sign) = number._follow, _reading(number, dim)
+    length = float(at_base(number.length_over_dim(dim), "LabelColumn"))
+    if follow.even:
+        now, room = at_base(follow.layout.box, "LabelColumn")[2 * own:2 * own + 2], number._slots_room()[0]
+        before, after = (float(v) * length / (now[1] - now[0]) for v in (now[0] - room[own], room[own + 2] - now[1]))
+        return (before, after) if sign > 0 else (after, before)
     typeset = follow.fmt, follow.composition, number._structure
     boxes, fmt = CHOICE.boxes(*typeset, number.node.style.font_size), CHOICE.layout_format(*typeset)
     buff, gap = number._buffs()
@@ -691,7 +702,9 @@ def _growth(number, dim: int) -> float:
     now, most = size(start, boxes), max(size(v, largest) for v in (start, *number.value_range))
     if own and min(start, *number.value_range) < 0:  # a minus hangs lower after a short digit
         most += (max(heights) - min(heights)) / 2
-    return (most / now - 1.) * float(at_base(number.length_over_dim(dim), "LabelColumn"))
+    more, edge = (most / now - 1.) * length, number.edge_to_fix[own] * sign
+    before = 0. if edge < 0 else 1. if edge > 0 else .5
+    return before * more, (1. - before) * more
 
 
 def _where(area) -> str:
