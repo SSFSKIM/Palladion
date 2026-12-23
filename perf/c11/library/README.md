@@ -180,7 +180,8 @@ validate the full productions. The other nine are development shots;
 count both determinant scenes together. All 13 are silent.
 Each `source.json` identifies the
 input translation before packaging (a native cut's, that of the script it
-replaced) and the reference source and movie by SHA-256. Compare by position: the video packet counts agree with
+replaced) and the reference source and movie by SHA-256.
+Compare by position: the video packet counts agree with
 the built frame counts, and the largest departure of sorted presentation
 timestamps from a 30 Hz grid starting at the first packet is under 0.07
 frames. Only unit_circle's reference is 720p; the rest are 1080p.
