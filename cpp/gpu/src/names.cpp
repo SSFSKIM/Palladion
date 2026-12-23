@@ -112,7 +112,6 @@ const char* layerRuleName(LayerRule r) {
         case LayerRule::BackendRefused: return "BackendRefused";
         case LayerRule::FeedbackLate: return "FeedbackLate";
         case LayerRule::TimestampsUnwritten: return "TimestampsUnwritten";
-        case LayerRule::Stream: return "Stream";
         case LayerRule::Injected: return "Injected";
     }
     return "unknown";

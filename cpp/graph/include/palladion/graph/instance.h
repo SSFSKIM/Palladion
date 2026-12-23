@@ -813,8 +813,7 @@ struct PrepareOptions {
 /// (a caller that waits for room retries the whole call). A pass's table (PassTemplate::table) is no region of the
 /// frame's, and none of this touches it.
 /// Precondition: no recording of `frame` has a submitted segment that has not completed. This call may write again a
-/// region that such a segment still reads, and the layer does not make it wait; the trace device counts an error
-/// (gpu::LayerRule::Stream).
+/// region that such a segment still reads, and the layer does not make it wait.
 bool prepare(const Instance& instance, std::uint32_t unit, gpu::Frame& frame, const InstanceContext& ctx,
              std::string* error = nullptr, const PrepareOptions& options = {});
 

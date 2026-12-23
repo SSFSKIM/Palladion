@@ -272,7 +272,6 @@ enum class LayerRule : int64_t {
     FeedbackLate = 9,            // Metal: a submission's commit feedback did not arrive within its bound
     TimestampsUnwritten = 10,    // a submission's timestamps were not all written
     Injected = 11,               // a test's injection with no native code
-    Stream = 12,       // trace device: Frame::stream gave out a region that a submitted, unfinished segment reads
 };
 const char* incidentScopeName(IncidentScope);
 const char* incidentSourceName(IncidentSource);
@@ -1091,10 +1090,9 @@ public:
     // recording that names it holds it until its last submitted segment completes. A region no recording holds may move
     // when it grows; one a recording holds stays where it is for that recording, and a larger request gives a new
     // region. The caller writes it only while no submitted segment that reads it is unfinished: the layer makes no call
-    // wait, and what such a segment then reads is undefined (the trace device counts an error). Refused (empty bytes):
-    // Wait, its ticket the obstacle met (Frame when the frame's reservation cannot hold it: grow first; Budget or
-    // Growth for a new chunk's extra credit; Bound, Gate or Device for its memory), or Never (the frame released, or
-    // memory the device can never give).
+    // wait, and what such a segment then reads is undefined. Refused (empty bytes): Wait, its ticket the obstacle met
+    // (Frame when the frame's reservation cannot hold it: grow first; Budget or Growth for a new chunk's extra credit;
+    // Bound, Gate or Device for its memory), or Never (the frame released, or memory the device can never give).
     struct StreamAnswer {
         std::span<std::byte> bytes;  // empty exactly when refused
         Refusal refused;

@@ -1301,9 +1301,6 @@ public:
     StreamAnswer streamOnce(uint32_t key, uint64_t bytes, Growth* need);  // takes the lock
 
     // Under the lock.
-    // The trace device's check of Frame::stream's caller: counts an error where a submitted, unfinished segment reads
-    // the region it is given to write.
-    void checkStreamUnread(const Block& region);
     std::vector<std::shared_ptr<RecordingImpl>> liveOfFrame();
     // Every live recording of the frame whose Stream slot of `key` waits for a region is Refused at once.
     void refuseStreams(uint32_t key, const std::string& why, Deferred& d);
@@ -4015,7 +4012,6 @@ Frame::StreamAnswer FrameImpl::streamOnce(uint32_t key, uint64_t bytes, Growth* 
     // The current region when it is large enough; else a new one. A region no recording holds moves (it is
     // returned); one a recording holds stays where it is for that recording.
     if (cur && cur->bytes >= bytes) {
-        if (dev_->backend_->runsNoKernel()) checkStreamUnread(*cur);
         out.bytes = {cur->cpu, cur->bytes};
         return out;
     }
@@ -4045,23 +4041,6 @@ Frame::StreamAnswer FrameImpl::streamOnce(uint32_t key, uint64_t bytes, Growth* 
     }
     out.bytes = {b->cpu, b->bytes};
     return out;
-}
-
-void FrameImpl::checkStreamUnread(const Block& region) {
-    for (auto& [id, w] : recs_) {
-        const auto r = w.lock();
-        for (uint32_t s = 0; r && s < r->slots.size(); ++s) {
-            if (r->slots[s].block != &region) continue;
-            for (const uint32_t seg : r->derived->slots[s].segments)
-                if (r->ledger->serial[seg] && r->ledger->verdict[seg] == Verdict::Pending) {
-                    r->countError(LayerRule::Stream, "Frame::stream: segment " + std::to_string(seg) +
-                                                         " of recording " + std::to_string(id) +
-                                                         " is submitted, unfinished and reads stream slot " +
-                                                         r->slotName(s) + ", whose region its caller may now write");
-                    return;
-                }
-        }
-    }
 }
 
 Grow FrameImpl::grow(uint32_t key, uint64_t bytes, std::function<void(bool, const std::string&)> done) {

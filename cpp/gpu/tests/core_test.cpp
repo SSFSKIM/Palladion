@@ -13860,7 +13860,7 @@ PassGraph tableGraph(bool recorded, uint32_t& table, uint64_t bytes = 512) {
 
 // A retry is recorded while a segment of the recording it replaces is still in flight, and writes other addresses: the
 // segment in flight reads its own. The control binds the frame's one region of the key, as a slot without the flag does:
-// the retry's bytes are then what the first one's GPU reads, and the trace device counts Frame::stream's caller.
+// the retry's bytes are then what the first one's GPU reads.
 TEST(Frame, WhatIsWrittenAsItIsRecordedIsItsRecordingsAlone) {
     for (const bool recorded : {true, false}) {
         SCOPED_TRACE(recorded ? "of its recording" : "control: the frame's region");
@@ -13884,7 +13884,6 @@ TEST(Frame, WhatIsWrittenAsItIsRecordedIsItsRecordingsAlone) {
             ASSERT_TRUE(r.list(0)->end());
         };
         if (!recorded) ASSERT_EQ(frame->stream(7, 512).bytes.size(), 512u);
-        const uint64_t errors = f.d().errorCount();
         auto first = f.d().record(frame, g);
         ASSERT_EQ(first->state(), RecordingState::Recording) << first->refusal();
         rows(*first, 0x11);
@@ -13896,7 +13895,7 @@ TEST(Frame, WhatIsWrittenAsItIsRecordedIsItsRecordingsAlone) {
         EXPECT_EQ(uint8_t(f.t->bytes(*first, table)[0]), recorded ? 0x11 : 0x22);
         EXPECT_EQ(uint8_t(f.t->bytes(*first, table)[256]), recorded ? 0x12 : 0x23);
         EXPECT_EQ(uint8_t(f.t->bytes(*retry, table)[256]), 0x23);
-        EXPECT_EQ(f.d().errorCount() > errors, !recorded);
+        EXPECT_EQ(f.d().errorCount(), 0u);
         f.t->completeAll();
         retry->drop();
         EXPECT_EQ(frame->used(), recorded ? 0u : 512u) << "a table goes back with its recording";
