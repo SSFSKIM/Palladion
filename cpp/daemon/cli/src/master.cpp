@@ -461,7 +461,8 @@ std::string listing_of(const Plan& plan, const std::vector<Picture>& pictures, c
 bool master(Client& client, const MasterOptions& o) {
   if (o.out.extension() != (o.sink == "readback" ? ".mkv" : ".mp4"))
     return say(o.out.string() + ": the " + (o.sink == "readback" ? "lossless video's name ends in .mkv" : "video's name ends in .mp4"));
-  // Everything the package can be refused for comes before the render.
+  // What the package can be refused for comes before the render, but for a sound that is not what its name says, which is
+  // read where it is mixed.
   const std::optional<Plan> plan = plan_of(o);
   if (!plan) return false;
   if (!o.build_id.empty() && client.build_id() != o.build_id)

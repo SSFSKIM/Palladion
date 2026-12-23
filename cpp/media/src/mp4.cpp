@@ -91,8 +91,10 @@ std::string read(const std::string& name, Chunk& c) {
         while (end > code + 3 && b[end - 1] == 0) --end;  // a unit never ends in a zero byte: those are the next code's
         const Bytes unit = b.subspan(code + 3, end - code - 3);
         const size_t at = std::exchange(code, next);
-        if (unit.size() < 3) return "chunk " + name + " cannot be read: a unit of " + std::to_string(unit.size()) + " bytes";
-        const uint8_t type = nalType(unit[0]);
+        const uint8_t type = unit.empty() ? 0 : nalType(unit[0]);
+        // The end of a sequence or a stream is a header alone.
+        if (unit.size() < (type == kEos || type == kEob ? 2 : 3))
+            return "chunk " + name + " cannot be read: a unit of " + std::to_string(unit.size()) + " bytes";
         // What comes before a picture's first slice is that picture's; a suffix message and an end are the last one's.
         const bool begins = isSlice(type) ? (unit[2] & 0x80) != 0 : type != kSuffixSei && type != kEos && type != kEob;
         if (begins) close(at);

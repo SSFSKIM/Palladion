@@ -254,6 +254,12 @@ TEST_F(Assembly, AnMp4IsOfHevcStreamsOfOneKind) {
     const std::string all(std::istreambuf_iterator<char>(in), {});
     std::ofstream(at("tail.hevc"), std::ios::binary) << all.substr(all.find(std::string("\0\0\1", 3), 3000));
     refused({a, at("tail.hevc")}, 47, "tail.hevc cannot be read: it does not open with");
+    std::string error;
+    std::ofstream(at("ended.hevc"), std::ios::binary) << all << std::string("\0\0\1\x48\1", 5);  // says that the sequence ends
+    q.chunks = {at("ended.hevc"), a}, q.frames = 48, q.output = at("ended.mp4");
+    EXPECT_TRUE(assemble(q, &error)) << error;
+    EXPECT_EQ(frameHashes(q.output).size(), 48u);
+    q.output = at("out.mp4");
     std::ofstream(at("s.aac")) << "not a sound";
     q.sound = at("s.aac"), q.soundSamples = 38400;
     refused({a}, 24, "is not AAC in ADTS");
