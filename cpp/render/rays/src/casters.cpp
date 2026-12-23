@@ -23,9 +23,23 @@ Vec cross(const Vec& a, const Vec& b) {
 }
 float dot(const Vec& a, const Vec& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 
+// Whether the matrix is finite and has a volume no thinner than instance_transform would leave it, told without a
+// division: nearly every caster's is, in frames of a hundred thousand of them. False decides nothing.
+bool plainly_solid(const scene::Mat4& m) {
+  const Vec a{m[0], m[1], m[2]}, b{m[4], m[5], m[6]}, c{m[8], m[9], m[10]};
+  const float volume = dot(cross(a, b), c), longest = std::max({dot(a, a), dot(b, b), dot(c, c)});
+  const float moved = (m[12] + m[13] + m[14]) * 0.f;  // not a number where one is without end
+  return volume * volume > 1e-12f * longest * longest * longest && moved == 0;
+}
+
 // The matrix as an instance takes it, which has to have an inverse. One that flattens a thing still casts: it keeps a
 // millionth of a thickness. One that leaves a line or a point does not: false.
 bool instance_transform(const scene::Mat4& m, float (&out)[12]) {
+  if (plainly_solid(m)) {
+    for (int r = 0; r < 3; ++r)
+      for (int k = 0; k < 4; ++k) out[4 * r + k] = m[4 * k + r];
+    return true;
+  }
   std::array<Vec, 3> c;
   float most = 0, sum = 0;
   for (int k = 0; k < 4; ++k)
@@ -104,6 +118,12 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
   out->placed.reserve(draws.size() + moving * (moment_steps(steps, moments).size() - 1));
   for (std::uint32_t i = 0; i < draws.size(); ++i) {
     const scene::Draw3& draw = draws[i];
+    // A description of many draws lies all over memory.
+    if (i + 8 < draws.size()) {
+      if (const scene::Draw3& soon = draws[i + 4]; !soon.model.empty())
+        for (std::size_t k = 0; k < soon.model.size(); ++k) __builtin_prefetch(&soon.model[k]);
+      for (std::size_t at = 0; at < sizeof draw; at += 64) __builtin_prefetch(reinterpret_cast<const char*>(&draws[i + 8]) + at);
+    }
     if (!draw.casts_shadows || draw.domain != schema::RadiometricDomain::SceneReferred || draw.model.empty()) continue;
     const bool mesh = draw.kind == scene::Draw3::Kind::Mesh, opaque = !draw.translucent;
     if (!mesh && (draw.kernel.u_samples < 2 || draw.kernel.v_samples < 2)) continue;  // no triangle
@@ -139,11 +159,10 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
       if (of_leaves > 1) ordinal = std::uint32_t(std::ranges::find(at, now.second) - at.begin());
       p.index = i | mask << 24;
       p.what = (first + ordinal) | gpu::instanceFlags(gpu::Instance::Opacity::AsBuilt) << 24;
-      // A place it already takes at another moment is one instance.
-      const auto same = std::find_if(out->placed.begin() + std::ptrdiff_t(from), out->placed.end(), [&](const Placed& q) {
-        return q.what == p.what && std::memcmp(q.transform, p.transform, sizeof p.transform) == 0;
-      });
-      if (same != out->placed.end()) same->index |= p.index;
+      // At rest from one step to the next, it is one instance.
+      if (Placed* last = out->placed.size() > from ? &out->placed.back() : nullptr;
+          last && last->what == p.what && std::memcmp(last->transform, p.transform, sizeof p.transform) == 0)
+        last->index |= p.index;
       else out->placed.push_back(p);
     }
   }
