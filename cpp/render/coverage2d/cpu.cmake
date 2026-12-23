@@ -1,6 +1,6 @@
 # The strokes' outlines, for both executors and the checks.
 pld_library(pld_coverage2d_outline SOURCES src/outline.cpp PUBLIC_DEPS pld_curve pld_scene)
-pld_library(pld_coverage2d_cpu SOURCES src/cpu.cpp src/fold.cpp src/cpu_flat.cpp src/cpu_lanes.cpp src/streams.cpp src/rows.cpp
+pld_library(pld_coverage2d_cpu SOURCES src/cpu.cpp src/fold.cpp src/cpu_flat.cpp src/cpu_lanes.cpp src/streams.cpp src/rows.cpp src/soft.cpp
   PUBLIC_DEPS pld_coverage2d pld_coverage2d_outline pld_scene)
 # The overlay node's CPU half: a frame's steps, drawn once each, as streams.
 pld_library(pld_coverage2d_frame SOURCES src/frame_data.cpp PUBLIC_DEPS pld_coverage2d_cpu pld_coverage2d_bin pld_render_context)

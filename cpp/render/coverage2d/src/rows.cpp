@@ -53,7 +53,7 @@ std::array<uint64_t, 2> digest(const scene::Draw2& draw, const std::optional<sce
   Words w{scratch};
   // Every field by name: one added to scene::Draw2 stops the build here. The entity is no pixel's.
   [[maybe_unused]] const auto& [geometry, place, transform, scene_map, placement, rule, stroke, width_in_view, paint, color,
-                                opacity, gradient, blend, entity] = draw;
+                                opacity, gradient, picture, blend, entity] = draw;
   w.add(uint32_t(geometry.kind) | uint32_t(place) << 4 | uint32_t(rule) << 8 | uint32_t(paint) << 12 |
         uint32_t(scene_map.has_value()) << 16 | uint32_t(stroke.has_value()) << 17 | uint32_t(header.has_value()) << 18 |
         uint32_t(blend) << 20);
@@ -74,6 +74,10 @@ std::array<uint64_t, 2> digest(const scene::Draw2& draw, const std::optional<sce
     w.add(stops->hash), w.add(uint32_t(spread));
     w.all(own), w.all(from), w.all(to), w.add(from_radius), w.add(to_radius);
   }
+  if (picture) {
+    const auto& [soft, image, own, tinted, inverse, pixelated] = *picture;
+    w.add(soft ? soft->hash : image), w.all(own), w.add(uint32_t(tinted) | uint32_t(inverse) << 1 | uint32_t(pixelated) << 2);
+  }
   return hash(scratch);
 }
 
@@ -83,6 +87,7 @@ std::array<double, 2> reach(const scene::Draw2& d, const std::optional<scene::Ov
   scene::Affine2d m;
   if (d.place == scene::Place::InView && header) m = scene::composed_affine(header->transform, d.placement);
   else std::ranges::copy(d.transform, m.begin());
+  if (d.geometry.kind == scene::GeometryRef::Kind::Whole) return {0, double(height)};
   const double b = -px * m[1], c = -px * m[3], at = .5 * height - px * m[5];
   std::array<double, 4> lows, highs, fars{};  // four points at once
   lows.fill(INFINITY), highs.fill(-INFINITY);
@@ -213,6 +218,12 @@ std::vector<std::array<uint64_t, 2>> row_hashes(const TileLists& lists, const Cp
         for (const float c : p.color) words.push_back(std::bit_cast<uint32_t>(c));
         words.push_back(p.what);
         if (p.kind() == PAINT_SOLID) continue;
+        if (p.kind() == PAINT_PICTURE) {
+          const PlacedPicture& at = paints.pictures[p.gradient];
+          words.insert(words.end(), at.place.begin(), at.place.end());
+          for (const auto& cells : {at.kept, at.narrow}) Words{words}.add(cells ? cells->name : ir::Hash{});
+          continue;
+        }
         const PlacedGradient& g = paints.gradients[p.gradient];
         words.insert(words.end(), g.place.begin(), g.place.end());
         Words{words}.add(g.list->stops);

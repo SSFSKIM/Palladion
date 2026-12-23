@@ -11,12 +11,14 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <deque>
 #include <map>
 #include <mutex>
 #include <stdexcept>
 
 #include "cpu_flat.h"
 #include "fold.h"
+#include "palladion/render/coverage2d/soft.h"
 #include "path_input.h"
 #include "cpu_lanes.h"
 #include "palladion/render/coverage2d/grid.h"
@@ -180,10 +182,11 @@ struct DrawName {
     // Every field by name: one added to either struct stops the build here
     // until it is in the name or known not to matter.
     [[maybe_unused]] const auto& [geometry, place, transform, scene_map, placement, fill_rule, stroke, width_in_view,
-                                  paint, color, opacity, gradient, blend, entity] = d;
+                                  paint, color, opacity, gradient, picture, blend, entity] = d;
     std::byte* at = reinterpret_cast<std::byte*>(words.data());
     auto put = [&](const auto& v) { std::memcpy(at, &v, sizeof v), at += sizeof v; };
-    put(geometry.hash.bytes);
+    // The whole of a picture reaches as far as that does.
+    put(geometry.kind == scene::GeometryRef::Kind::Whole ? scene::draw2_hash(d).bytes : geometry.hash.bytes);
     uint64_t bits = uint64_t(geometry.kind) | uint64_t(place) << 8 | uint64_t(fill_rule) << 16 |
                     uint64_t(scene_map.has_value()) << 24 | uint64_t(stroke.has_value()) << 25;
     std::array<float, 2> own{};
@@ -1310,7 +1313,7 @@ struct CpuExecutor::Impl {
 
   void build(const scene::OverlayStep& step, int W, int H, float fw, float tolerance,
              const CpuResources& resources, const CpuReuse::Held* from, CpuReuse::Held* keep, bool check,
-             OutlineStore* store,              CpuStep& out, CpuProfile* profile) {
+             OutlineStore* store, SoftStore* soft, CpuStep& out, CpuProfile* profile) {
     Clock::time_point start;
     if (profile) start = Clock::now();
     if (W <= 0 || H <= 0 || W > kGridLimit || H > kGridLimit ||
@@ -1377,13 +1380,14 @@ struct CpuExecutor::Impl {
           if (const auto* was = from->find(now.name, next)) now.again = true, now.kept = was->kept;
         held = now.kept != nullptr;
       }
-      if (clear || (held && !check)) path = nullptr;
+      const bool whole = ref.kind == scene::GeometryRef::Kind::Whole;  // its path comes with its paint
+      if (clear || whole || (held && !check)) path = nullptr;
       else if (ref.kind == scene::GeometryRef::Kind::Resource) {
         auto [it, inserted] = decoded.try_emplace(ref.hash);
         if (inserted) it->second = resource_path(resources, ref.hash);
         path = &it->second;
       }
-      if (!path && !clear && (!held || check)) throw std::invalid_argument("coverage2d: missing Path32");
+      if (!path && !clear && !whole && (!held || check)) throw std::invalid_argument("coverage2d: missing Path32");
       inputs.push_back({d, path});
     }
     const size_t ND = inputs.size();
@@ -1392,8 +1396,23 @@ struct CpuExecutor::Impl {
     if (heads.size() < ND) heads.resize(ND);
     out.paints_.resize(ND);
     out.base_ = step.base ? std::optional(base_colour(*step.base)) : std::nullopt;
-    for (size_t i = 0; i < ND; ++i)  // few, and they grow a list
-      if (const auto& d = *inputs[i].draw; d.gradient) out.paints_[i] = paint_of(d, to_pixels(d, step.header, scale, W, H), W, H, out.gradients_);
+    std::deque<scene::Path32> wholes;
+    std::unique_ptr<SoftStore> own;
+    for (size_t i = 0; i < ND; ++i) {  // few, and they grow a list
+      const auto& d = *inputs[i].draw;
+      if (!d.gradient && !d.picture) continue;
+      const auto px = to_pixels(d, step.header, scale, W, H);
+      if (d.gradient) {
+        out.paints_[i] = paint_of(d, px, W, H, out.gradients_);
+        continue;
+      }
+      if (!soft && !own) own = std::make_unique<SoftStore>();
+      out.paints_[i] = paint_picture(d, px, W, H, resources, soft ? *soft : *own, out.pictures_);
+      if (d.geometry.kind != scene::GeometryRef::Kind::Whole) continue;
+      auto& path = wholes.emplace_back();  // whole pixels, so it has no edge that shows
+      if (out.paints_[i].kind() == PAINT_PICTURE) path = whole_path(out.pictures_[out.paints_[i].gradient]);
+      inputs[i].path = &path;
+    }
     const int grain = ND >= size_t(pool.size()) * 64 ? 8 : 1;
     for (auto& s : scratch) s.entries = s.strokes = s.built = s.held = 0;
     pool.parallel_for(int((ND + grain - 1) / grain), [&](int ch, int tid) {
@@ -1402,7 +1421,7 @@ struct CpuExecutor::Impl {
         auto& w = draws[i];
         const auto& d = *inputs[i].draw;
         const auto* p = inputs[i].path;
-        if (!d.gradient) out.paints_[i] = paint_of(d, {}, W, H, out.gradients_);
+        if (!d.gradient && !d.picture) out.paints_[i] = paint_of(d, {}, W, H, out.gradients_);
         w.visible = false;
         w.opaque = out.paints_[i].opaque();
         auto& s = scratch[tid];
@@ -1438,7 +1457,8 @@ struct CpuExecutor::Impl {
             ++s.built;
             geometry(build_outline(s.plan.key, *p), s.plan.to_px, w, grid, TX, TY, tolerance, s);
           }
-        } else geometry(*p, fill_map(d, step.header, scale, W, H), w, grid, TX, TY, tolerance, s);
+        } else if (d.geometry.kind == scene::GeometryRef::Kind::Whole) geometry(*p, LastMap{}, w, grid, TX, TY, tolerance, s);
+        else geometry(*p, fill_map(d, step.header, scale, W, H), w, grid, TX, TY, tolerance, s);
         if (mine && mine->again) {
           auto made = std::make_shared<const Binned>(w);
           if (!mine->kept) mine->kept = std::move(made);
@@ -1715,13 +1735,14 @@ struct CpuFrame::Impl {
   CpuResources resources;
   std::shared_ptr<CpuReuse> reuse;
   std::shared_ptr<OutlineStore> outlines;
+  SoftStore* soft = nullptr;
   std::unique_ptr<Slot[]> steps;
   std::atomic<size_t> retained{0};
 };
 
 CpuFrame::CpuFrame(std::shared_ptr<const scene::FrameDescription> f, int width, int height,
                    CpuResources resources, float tolerance, Keys keys,
-                   std::shared_ptr<CpuReuse> reuse, std::shared_ptr<OutlineStore> outlines)
+                   std::shared_ptr<CpuReuse> reuse, std::shared_ptr<OutlineStore> outlines, SoftStore* soft)
     : impl_(std::make_unique<Impl>()) {
   if (!f || !f->view) throw std::invalid_argument("coverage2d: missing frame or view");
   impl_->steps = std::make_unique<Impl::Slot[]>(f->overlay.size());
@@ -1733,6 +1754,7 @@ CpuFrame::CpuFrame(std::shared_ptr<const scene::FrameDescription> f, int width, 
   impl_->resources = std::move(resources);
   if (keys == Keys::Write) impl_->reuse = std::move(reuse);
   impl_->outlines = std::move(outlines);
+  impl_->soft = soft;
 }
 
 CpuFrame::~CpuFrame() = default;
@@ -1750,7 +1772,7 @@ const CpuStep& CpuFrame::sizes(size_t step, CpuExecutor& worker, CpuProfile* pro
     if (f.reuse) turn = f.reuse->begin(), keep = std::make_shared<CpuReuse::Held>();
     worker.impl_->build(*overlay, f.width, f.height, f.frame->view->frame_size[0], f.tolerance, f.resources,
                         turn.from.get(), keep.get(), f.reuse && f.reuse->mode_ == CpuReuse::Mode::Check,
-                        f.outlines.get(), *value, profile);
+                        f.outlines.get(), f.soft, *value, profile);
     if (keep) {
       keep->step = value;
       keep->index();

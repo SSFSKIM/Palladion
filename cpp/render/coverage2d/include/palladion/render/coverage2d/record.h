@@ -103,4 +103,13 @@ FlatValue composite_solids(Record entries, const Paints& paints);
 // Coverage and paints must describe the same frame (rebase before replay).
 Overlay replay(Coverage coverage, const Paints& paints);
 
+// The same step as the cells a blur takes (soft.h). In linear light each fragment is converted before the mean, but for
+// `encoded` of it (2^-16), which is the frame's own mean, of encoded values.
+struct CellMean {
+  bool colour = false;  // else the alpha alone
+  bool linear = false;
+  uint32_t encoded = 0;
+};
+Cells cells_of(Coverage coverage, const Paints& paints, const CellMean& how);
+
 }  // namespace palladion::render::coverage2d

@@ -410,8 +410,8 @@ class Folder {
   const bool on_;
 };
 
-WalkPaint walk_paint(const Paint& paint, std::span<const PlacedGradient> gradients, int x, int y) {
-  const C4 color = colour_at(paint, gradients, x, y);
+WalkPaint walk_paint(const Paint& paint, const Paints& of, int x, int y) {
+  const C4 color = colour_at(paint, of, x, y);
   return {color, keep_of(paint, color), paint.blend(), paint.entity};
 }
 
@@ -458,7 +458,7 @@ void Model::run(const t0::DisplayList& dl, Output& out, std::span<const uint8_t>
   const int W = dl.width, H = dl.height;
   if (W <= 0 || H <= 0) throw std::invalid_argument("g2: empty frame");
   if (paints && paints->draws.size() != (groups.groups.empty() ? dl.draws.size() : groups.paints)) throw std::invalid_argument("coverage2d: a paint per draw");
-  const std::span<const PlacedGradient> gradients = paints ? paints->gradients : std::span<const PlacedGradient>{};
+  const Paints parts = paints ? *paints : Paints(std::span<const Paint>{});
   const std::optional<C4> based = paints ? paints->base : std::nullopt;
   if (!groups.groups.empty() && groups.of_draw.size() != dl.draws.size())
     throw std::invalid_argument("coverage2d: groups of another step");
@@ -943,7 +943,7 @@ void Model::run(const t0::DisplayList& dl, Output& out, std::span<const uint8_t>
             else kst[q] = 2, kval[q] = uint64_t(c.cov) | (uint64_t(c.bits) << 17);
           }
           if (!c.cov && !c.bits && !c.M) continue;
-          const WalkPaint paint = walk_paint(paint_of(st), gradients, px, py);
+          const WalkPaint paint = walk_paint(paint_of(st), parts, px, py);
           if (complex) walk.samples(paint, c.M);
           else walk.area(paint, c.cov, c.bits);
         }
@@ -1008,14 +1008,20 @@ FlatValue composite_solids(Record entries, const Paints& paints) {
     }
     const uint32_t at = e & kIndexMask;
     if (e & kEdged || at >= paints.size() || paints[at].kind() != PAINT_SOLID) throw std::invalid_argument("coverage2d: not a solid");
-    walk.area(walk_paint(paints[at], {}, 0, 0), 65536, 15);
+    walk.area(walk_paint(paints[at], paints, 0, 0), 65536, 15);
   }
   return {pack(walk.color(), walk.keep()), walk.entity()};
 }
 
-// Walk expanded rows, not geometry. This also checks that a stored
-// record is sufficient: no flatten, winding, cut or classification here.
-Overlay replay(Coverage coverage, const Paints& paints) {
+namespace {
+
+// Walks a record's pixels in paint order and hands each to `sink(x, y, walk, split)`; an empty tile's only where the
+// step lies on a base. This also checks that a stored record is sufficient: no flatten, winding, cut or classification
+// here. With `split`, a pixel that one edge meets is walked as two fragments, the samples of kInside inside it and the
+// others outside, which weigh by the edge's coverage (`split` of the sink, 2^-16) and not by their count.
+constexpr uint64_t kInside = 0xffffffffu;
+template <class Sink>
+void walk_record(Coverage coverage, const Paints& paints, bool split, Sink&& sink) {
   const GroupTable none;
   const GroupTable& groups = paints.groups ? *paints.groups : none;
   const int w = coverage.width, h = coverage.height;
@@ -1024,9 +1030,6 @@ Overlay replay(Coverage coverage, const Paints& paints) {
   const int cols = (w + 15) / 16;
   if (coverage.index.size() != size_t(cols) * ((h + 15) / 16))
     throw std::invalid_argument("coverage2d: incomplete directory");
-  Overlay out;
-  out.pixels.resize(size_t(w) * h);
-  out.entity.resize(out.pixels.size());
   const auto& pos = t0::standard_pattern().bits;
   PixelWalk walk({uint8_t(pos[0]), uint8_t(pos[1]), uint8_t(pos[2]), uint8_t(pos[3])});
   struct Cursor {
@@ -1034,19 +1037,20 @@ Overlay replay(Coverage coverage, const Paints& paints) {
     const uint32_t* data = nullptr;
     uint32_t entry = 0;
   };
-  const FlatValue nothing = composite_solids({}, paints);
+  std::vector<Cursor> list;
   for (size_t tile = 0; tile < coverage.index.size(); ++tile) {
     auto words = canonical(coverage.tile(tile));
     if (words.empty()) {
+      walk.start(false, paints.base);
       if (paints.base)
         for (int y = int(tile / cols) * 16; y < std::min(int(tile / cols) * 16 + 16, h); ++y)
-          for (int x = int(tile % cols) * 16; x < std::min(int(tile % cols) * 16 + 16, w); ++x) out.pixels[size_t(y) * w + x] = nothing.y5;
+          for (int x = int(tile % cols) * 16; x < std::min(int(tile % cols) * 16 + 16, w); ++x) sink(x, y, walk, 65536u);
       continue;
     }
     const auto* cx = words[1] & kHasComplex ? words.data() + 2 : nullptr;
     const auto* entry = words.data() + (cx ? 10 : 2);
     const auto* read = entry + words[0];
-    std::vector<Cursor> list(words[0]);
+    list.assign(words[0], {});
     for (auto& cmd : list) {
       const uint32_t e = cmd.entry = *entry++;
       if (e >= kBorder) continue;
@@ -1068,7 +1072,9 @@ Overlay replay(Coverage coverage, const Paints& paints) {
     for (int q = 0; q < 256; ++q) {
       const int x = int(tile % cols) * 16 + q%16, y = int(tile / cols) * 16 + q/16;
       const bool complex = cx && ((cx[q/32] >> (q%32)) & 1);
-      walk.start(complex, paints.base);
+      const bool two = split && !complex && std::ranges::any_of(list, [&](const Cursor& c) { return c.rows && c.rows[q/16] >> (16 + q%16) & 1; });
+      uint32_t inside = 65536;
+      walk.start(complex || two, paints.base);
       for (auto& cmd : list) {
         if (cmd.entry >= kBorder) {
           step(walk, cmd.entry, groups);
@@ -1077,22 +1083,69 @@ Overlay replay(Coverage coverage, const Paints& paints) {
         const uint32_t row = cmd.rows ? cmd.rows[q/16] : 0xffff, draw = cmd.entry & kIndexMask;
         const bool touched = row & (1u << (16 + q%16));
         if (!touched && !(row & (1u << (q%16)))) continue;
-        const WalkPaint paint = walk_paint(paints[draw], paints.gradients, x, y);
+        const WalkPaint paint = walk_paint(paints[draw], paints, x, y);
         if (touched && complex) {
           walk.samples(paint, cmd.data[0] | (uint64_t(cmd.data[1]) << 32));
           cmd.data += 2;
         } else if (touched) {
           const uint32_t v = *cmd.data++;
-          walk.area(paint, v & 0x1ffff, v >> 17);
-        } else if (complex) walk.samples(paint, ~0ull);
+          if (two) inside = v & 0x1ffff, walk.samples(paint, kInside);
+          else walk.area(paint, v & 0x1ffff, v >> 17);
+        } else if (complex || two) walk.samples(paint, ~0ull);
         else walk.area(paint, 65536, 15);
       }
-      if (x >= w || y >= h) continue;
-      const size_t pixel = size_t(y) * w + x;
-      out.pixels[pixel] = pack(walk.color(), walk.keep());
-      out.entity[pixel] = walk.entity();
+      if (x < w && y < h) sink(x, y, walk, two ? inside : 65536u);
     }
   }
+}
+
+}  // namespace
+
+Overlay replay(Coverage coverage, const Paints& paints) {
+  Overlay out;
+  if (coverage.width > 0 && coverage.height > 0) out.pixels.resize(size_t(coverage.width) * size_t(coverage.height));
+  out.entity.resize(out.pixels.size());
+  walk_record(coverage, paints, false, [&](int x, int y, const PixelWalk& walk, uint32_t) {
+    const size_t pixel = size_t(y) * size_t(coverage.width) + size_t(x);
+    out.pixels[pixel] = pack(walk.color(), walk.keep());
+    out.entity[pixel] = walk.entity();
+  });
+  return out;
+}
+
+Cells cells_of(Coverage coverage, const Paints& paints, const CellMean& how) {
+  Cells out;
+  out.width = uint32_t(coverage.width), out.height = uint32_t(coverage.height), out.colour = how.colour;
+  out.words.resize(size_t(out.pitch()) * out.height);
+  const auto sixteen = [](uint32_t v) { return uint32_t((uint64_t(v) * 65535 + (1u << 23)) >> 24); };
+  const bool linear = how.colour && how.linear;
+  walk_record(coverage, paints, linear, [&](int x, int y, const PixelWalk& walk, uint32_t inside) {
+    C4 c;
+    if (!linear) {
+      c = walk.color();
+      for (uint32_t& v : c) v = sixteen(v);
+    } else {
+      std::array<uint64_t, 4> lit{}, sum{};
+      const auto add = [&](const C4& of, uint32_t weight) {
+        const C4 l = to_linear(of);
+        for (size_t k = 0; k < 4; ++k) lit[k] += uint64_t(sixteen(l[k])) * weight, sum[k] += uint64_t(of[k]) * weight;
+      };
+      if (const Frags* f = walk.fragments()) {
+        for (int k = 0; k < kFragments; ++k)
+          if (const uint64_t m = f->fm[k]) add(f->fc[k], inside == 65536 ? uint32_t(std::popcount(m)) << 10 : m & kInside ? inside : 65536 - inside);
+      } else add(walk.color(), 65536);
+      for (size_t k = 0; k < 4; ++k) c[k] = uint32_t((lit[k] + 32768) >> 16);
+      if (how.encoded) {
+        C4 mean;
+        for (size_t k = 0; k < 4; ++k) mean[k] = uint32_t((sum[k] + 32768) >> 16);
+        mean = to_linear(mean);
+        for (size_t k = 0; k < 4; ++k) c[k] = uint32_t((uint64_t(sixteen(mean[k])) * how.encoded + uint64_t(c[k]) * (65536 - how.encoded) + 32768) >> 16);
+      }
+    }
+    uint32_t* row = out.words.data() + size_t(y) * out.pitch();
+    if (!out.colour) row[x / 2] |= c[3] << (16 * (x & 1));
+    else row[2 * x] = c[0] | c[1] << 16, row[2 * x + 1] = c[2] | c[3] << 16;
+  });
   return out;
 }
 

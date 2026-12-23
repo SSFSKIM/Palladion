@@ -662,6 +662,7 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     if (at+6 < s.draws.size()) __builtin_prefetch(s.draws[at+6]->geometry.path.get());
     const auto* d = s.draws[at];
     if (!scene::composed_shows(*d,s.header)) continue;
+    if (d->picture) throw Refused{"pictures"};
     U original = index++;
     const Paint paint = paint_of(*d,d->gradient ? to_pixels(*d,s.header,px,width,height) : scene::Affine2d{},width,height,gradients);
     if (d->color[3]*d->opacity == 0) continue;
@@ -745,10 +746,10 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     summary.draw(d,p);
   }
   if (!gradients.empty()) {
-    auto table = paint_table(gradients,u.draws.size()*G2_DRAW_WORDS);
+    auto table = paint_table(Paints({},gradients),u.draws.size()*G2_DRAW_WORDS);
     for (Draw& d : u.draws) if (d.flags&G2_GRADIENT) {
       const Paint p{{0,0,0,d.paint.color[3]},d.paint.entity,d.flags>>8,std::bit_cast<U>(d.paint.color[0])};
-      const auto row = paint_row(p,gradients,table);
+      const auto row = paint_row(p,Paints({},gradients),table);
       for (size_t k=0; k<4; ++k) d.paint.color[k] = std::bit_cast<float>(row[k]);
     }
     u.gradients = std::move(table.words);
