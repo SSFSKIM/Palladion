@@ -150,8 +150,16 @@ void PlanAhead::advance() {
       for (std::size_t k = 0; k < c.keys.size(); ++k) c.pictures += !k || c.keys[k] != c.keys[k - 1];
       Chunk& made = p.chunks.emplace_back(std::move(c));
       p.cut = r.first + r.count;
-      if (named_.emplace(made.key, &made).second) looks_.push_back(&made);
-      else settle(made, true);
+      if (const auto [it, fresh] = named_.emplace(made.key, &made); fresh) {
+        looks_.push_back(&made);
+      } else {  // the same pictures stand elsewhere in the film
+        const Chunk& other = *it->second;
+        const Part &here = p.of, &there = parts_[other.part].of;
+        made.there = true;
+        // Of the same frames, the descriptions are that one's to be drawn from.
+        if (here.package != there.package || here.first + made.first != there.first + other.first || !here.mixed.empty() || !there.mixed.empty())
+          let_go(p, made);
+      }
     }
     if (i == first_part_ && p.cut == p.of.count) ++first_part_;
   }

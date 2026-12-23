@@ -243,9 +243,8 @@ def main() -> int:
                  "neighbour's")
             measured[f"{name} finished"] = encode = json.loads(p.stdout)["encode"]
             listing = json.loads(Path(f"{finished}.json").read_text())
-            starts = listing["chunks"]  # two encoders, where the card has two engines: one cut more
-            hold(encode["jobs"] == 1 and encode["rendered"] in {rows(listing, [starts[0], c]) for c in starts},
-                 f"{name}: {encode['rendered']} drawn for the finished video: one for each row, over the cuts too")
+            hold(encode["jobs"] == 1 and encode["rendered"] == rows(listing, listing["chunks"]),
+                 f"{name}: {encode['rendered']} drawn for the finished video in one job: one for each row of one key in a chunk")
 
             deep = scratch / f"{name}-ten.mp4"
             p = run("master", package, "--size", a.size, "--out", deep, "--json", "--bits", "10")

@@ -1,0 +1,229 @@
+// A film's plan that is made while its first chunks are drawn (src/plan_ahead.h), against the whole plan of each part.
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <chrono>
+#include <map>
+#include <mutex>
+#include <numeric>
+#include <set>
+#include <thread>
+
+#include "jobs_fixture.h"
+#include "mixed.h"
+#include "palladion/media/chunks.h"
+#include "plan_ahead.h"
+
+namespace palladion::daemon::jobs::detail {
+namespace {
+
+using namespace palladion::daemon::jobs::test;
+namespace media = palladion::media;
+using namespace std::chrono_literals;
+
+// A square that moves for a beat of `length` frames, rests for the next, and so on. `to`: how far it is at the end of a
+// move. Past a float's range, the frames there have no description.
+std::vector<std::uint8_t> moves_and_rests(int beats, std::int64_t length, double to) {
+  et::Package p;
+  static int made = 0;  // each is another package: the plans of a process are remembered
+  const std::uint32_t sq = p.path(0, et::unit_square());
+  p.base(sq, S::PropertyId::FillColor, et::constant({0.2, 0.6, 1.0 / ++made}));
+  p.base(sq, S::PropertyId::FillOpacity, et::constant({1.0}));
+  std::vector<std::uint32_t> all;
+  for (int i = 0; i < beats; ++i) all.push_back(p.frames(length));
+  p.t().root = p.seq(all);
+  for (int i = 0; i < beats; i += 2) {
+    const double side = i % 4 ? -1 : 1;
+    p.tween(sq, S::PropertyId::Translation, all[std::size_t(i)], et::constant({-side, double(i), 0}),
+            et::constant({i + 2 < beats ? side : to, double(i), 0}));
+  }
+  ir::Diagnostics d;
+  std::optional<ir::BuiltPackage> built = ir::build_package(p.wire(), d);
+  if (!built) throw std::runtime_error("the test package does not build: " + et::messages(d));
+  return std::move(built->file);
+}
+
+struct Film : ::testing::Test {
+  Daemon files;  // for its directory
+  std::vector<ChunkPackage> packages;
+  std::mutex m;
+  std::map<std::string, int> looked;
+  std::set<std::string> kept;  // the store
+  std::atomic<bool> somebody_draws{false};
+
+  std::uint32_t add(const std::vector<std::uint8_t>& package) {
+    const fs::path at = files.dir / (std::to_string(packages.size()) + ".pldn");
+    const ir::Hash hash = *ir::Hash::from_hex(write_package(at, package));
+    ir::Diagnostics d;
+    const auto frames = dl::PackageFrames::open(opened_packages().open(at, d), d);
+    packages.push_back({{at, hash}, facts_of(*frames)});
+    return std::uint32_t(packages.size() - 1);
+  }
+  static std::string name(std::span<const ir::Hash> keys) { return media::chunkKey("a stream", {}, keys).hex(); }
+  static constexpr media::CutRule kRule{.window = 20, .longest = 60};
+  PlanAhead::With with(std::vector<PlanAhead::Part> parts) {
+    return {.packages = packages, .parts = std::move(parts), .blur = {}, .rule = kRule, .name = name,
+            .there = [this](const PlanAhead::Chunk& c) {
+              std::lock_guard l(m);
+              ++looked[c.key];
+              return kept.contains(c.key);
+            },
+            .give_way = [this] { return somebody_draws.load(); }};
+  }
+  PlanAhead::Part shot(std::uint32_t package, std::int64_t first = 0, std::int64_t end = 0) const {
+    return {package, first, (end ? end : packages[package].facts.frames) - first, {}};
+  }
+  // Every frame's key, each described for itself.
+  std::vector<ir::Hash> keys_of(std::uint32_t package) const {
+    std::vector<std::int64_t> frames(std::size_t(packages[package].facts.frames));
+    std::iota(frames.begin(), frames.end(), std::int64_t(0));
+    ir::Diagnostics d;
+    std::vector<ir::Hash> out;
+    for (const Shown& s : describe_frames(opened_scene(packages[package].file), frames, {}, d).value()) out.push_back(s.key);
+    return out;
+  }
+  std::vector<ir::Hash> keys_of(const PlanAhead::Part& p) const {
+    if (p.mixed.empty()) {
+      const auto all = keys_of(p.package);
+      return {all.begin() + p.first, all.begin() + p.first + p.count};
+    }
+    std::vector<ir::Hash> out;
+    for (const W::MixedFrame& x : p.mixed)
+      out.push_back(mixed_key(x, keys_of(x.package())[std::size_t(x.frame())],
+                              x.over() == W::Over::Picture ? keys_of(x.over_package())[std::size_t(x.over_frame())] : ir::Hash{}));
+    return out;
+  }
+  std::vector<media::ChunkRange> cut(const PlanAhead::Part& p) const {
+    std::vector<std::int64_t> beats;
+    if (p.mixed.empty())
+      for (const std::int64_t b : packages[p.package].facts.beats) beats.push_back(b - p.first);
+    return media::chunkRanges(keys_of(p), beats, kRule);
+  }
+  static std::vector<const PlanAhead::Chunk*> all_of(PlanAhead& plan) {
+    std::vector<const PlanAhead::Chunk*> out;
+    const auto end = std::chrono::steady_clock::now() + 60s;
+    while (!plan.over() && std::chrono::steady_clock::now() < end)
+      for (const PlanAhead::Chunk* c : plan.take(20ms)) out.push_back(c);
+    EXPECT_TRUE(plan.over());
+    return out;
+  }
+};
+
+// Whatever comes first: the chunks, their names and the frames' keys are those of the whole plan, each name is looked up
+// once, and what is there is nobody's to make. A frame that is to be drawn has the description it was named by, once.
+TEST_F(Film, TheChunksAreThoseOfTheWholePlan) {
+  const std::uint32_t a = add(moves_and_rests(9, 25, 2)), b = add(moves_and_rests(5, 31, 3));
+  using M = W::MixedFrame;
+  PlanAhead::Part passage;
+  for (int k = 0; k < 9; ++k) passage.mixed.push_back(M(180 + k, k, k + 1, 10, a, b, 0, W::Over::Picture));
+  passage.mixed.push_back(M(9, 0, 1, 2, b, 0, 0x102030, W::Over::Color));
+  passage.count = 10;
+  const std::vector<PlanAhead::Part> parts{shot(a, 0, 180), passage, shot(b, 9), shot(a, 0, 180), shot(a, 30, 90)};
+
+  const auto first = keys_of(a);
+  const std::string stored = name(std::span(first).subspan(0, std::size_t(cut(parts[0])[0].count)));
+  kept.insert(stored);
+  PlanAhead plan(with(parts));
+  const auto made = all_of(plan);
+  ir::Diagnostics d;
+  EXPECT_FALSE(plan.failed(d));
+
+  std::set<std::string> names, asked;
+  for (std::size_t i = 0; i < parts.size(); ++i) {
+    SCOPED_TRACE(i);
+    EXPECT_TRUE(plan.whole(i));
+    const std::vector<ir::Hash> keys = keys_of(parts[i]);
+    EXPECT_TRUE(std::ranges::equal(plan.keys(i), keys));
+    const auto ranges = cut(parts[i]);
+    const auto got = plan.chunks(i);
+    ASSERT_EQ(got.size(), ranges.size());
+    for (std::size_t k = 0; k < got.size(); ++k) {
+      EXPECT_EQ((media::ChunkRange{got[k]->first, got[k]->count}), ranges[k]);
+      EXPECT_EQ(got[k]->key, name(std::span(keys).subspan(std::size_t(ranges[k].first), std::size_t(ranges[k].count))));
+      names.insert(got[k]->key);
+    }
+  }
+  EXPECT_GT(cut(parts[0]).size(), 2u);
+  for (const PlanAhead::Chunk* c : made) EXPECT_TRUE(asked.insert(c->key).second) << "to be made twice";
+  EXPECT_FALSE(asked.contains(stored));
+  asked.insert(stored);
+  EXPECT_EQ(asked, names);
+  for (const auto& [key, times] : looked) EXPECT_EQ(times, 1) << key;
+  EXPECT_EQ(looked.size(), names.size());
+
+  for (const std::uint32_t part : {0u, 2u})
+    for (const PlanAhead::Chunk* c : made) {
+      if (c->part != part) continue;
+      const PlanAhead::Part& p = parts[part];
+      const auto keys = keys_of(p);
+      for (std::size_t k = std::size_t(c->first); k < std::size_t(c->first + c->count); ++k) {
+        if (k && keys[k] == keys[k - 1]) continue;  // of a hold, which is drawn at its first frame
+        const auto description = plan.description(p.package, p.first + std::int64_t(k));
+        ASSERT_TRUE(description) << part << ' ' << k;
+        EXPECT_EQ(shown_by(*opened_scene(packages[p.package].file), *description).key, keys[k]);
+        EXPECT_FALSE(plan.description(p.package, p.first + std::int64_t(k))) << "given twice";
+      }
+    }
+}
+
+// A frame that cannot be described ends the plan there: what stands before it is still to be made, in every part.
+TEST_F(Film, WhatComesBeforeAFrameWithoutADescriptionIsPlanned) {
+  const std::uint32_t good = add(moves_and_rests(7, 25, 2)), bad = add(moves_and_rests(9, 26, 1e39));
+  const std::vector<PlanAhead::Part> parts{shot(good), shot(bad), shot(good, 10)};
+  PlanAhead plan(with(parts));
+  const auto made = all_of(plan);
+  ir::Diagnostics d;
+  EXPECT_EQ(plan.failed(d), 1u);
+  EXPECT_TRUE(d.has_errors());
+  EXPECT_TRUE(plan.whole(0));
+  EXPECT_FALSE(plan.whole(1));
+  EXPECT_EQ(plan.chunks(0).size(), cut(parts[0]).size());
+  EXPECT_GE(plan.chunks(1).size(), 2u);  // of the 208 frames before the last move
+  std::size_t of_the_second = 0;
+  for (const PlanAhead::Chunk* c : made) of_the_second += c->part == 1;
+  EXPECT_EQ(of_the_second, plan.chunks(1).size());
+}
+
+// It leaves at once when it is no longer wanted, and what it knew by then is not described again.
+TEST_F(Film, APlanThatIsLeftGoesOnWhereItWas) {
+  const std::uint32_t a = add(moves_and_rests(9, 250, 2));
+  const std::vector<PlanAhead::Part> parts{shot(a)};
+  std::vector<std::string> before;
+  {
+    PlanAhead plan(with(parts));
+    while (before.empty())
+      for (const PlanAhead::Chunk* c : plan.take(20ms)) before.push_back(c->key);
+  }
+  PlanAhead plan(with(parts));
+  const auto made = all_of(plan);
+  std::set<std::string> names;
+  for (const PlanAhead::Chunk* c : plan.chunks(0)) names.insert(c->key);  // a long rest's are equal
+  EXPECT_EQ(plan.chunks(0).size(), cut(parts[0]).size());
+  EXPECT_EQ(made.size(), names.size());
+  EXPECT_TRUE(names.contains(before.at(0)));
+  EXPECT_TRUE(planned(packages[a].file.hash, {}));
+}
+
+TEST_F(Film, NothingIsDescribedWhileAnAuthorsPictureIsDrawn) {
+  const std::vector<PlanAhead::Part> parts{shot(add(moves_and_rests(7, 25, 2)))};
+  somebody_draws = true;
+  PlanAhead plan(with(parts));
+  EXPECT_TRUE(plan.take(200ms).empty());
+  EXPECT_TRUE(plan.keys(0).empty());
+  EXPECT_FALSE(plan.over());
+  somebody_draws = false;
+  EXPECT_EQ(all_of(plan).size(), cut(parts[0]).size());
+}
+
+// A package that is another one by now, or gone: nobody can plan it, and the message names it.
+TEST_F(Film, APackageThatDoesNotOpenIsSaid) {
+  const std::uint32_t a = add(moves_and_rests(7, 25, 2)), b = add(moves_and_rests(3, 26, 2));
+  write_package(packages[b].file.path, moves_and_rests(3, 27, 2));
+  PlanAhead plan(with({shot(a), shot(b)}));
+  all_of(plan);
+  ir::Diagnostics d;
+  expect_refused([&] { plan.failed(d); }, "1.pldn");
+}
+
+}  // namespace
+}  // namespace palladion::daemon::jobs::detail

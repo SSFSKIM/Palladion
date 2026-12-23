@@ -108,7 +108,7 @@ target_include_directories(pld_daemon_session_build_test PRIVATE "${CMAKE_SOURCE
 
 # The jobs in process: refusals that come before a device (jobs_test) and the render-side ones
 # (jobs_gpu_test, on this host's device).
-pld_test(pld_daemon_jobs_test SOURCES tests/jobs_test.cpp DEPS pld_daemon_jobs pld_ir_build pld_graph
+pld_test(pld_daemon_jobs_test SOURCES tests/jobs_test.cpp tests/plan_ahead_test.cpp DEPS pld_daemon_jobs pld_ir_build pld_graph
   pld_exprnodes_layout pld_package_source)  # as frame_keys.h includes it
 target_include_directories(pld_daemon_jobs_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests"
   "${CMAKE_CURRENT_SOURCE_DIR}/src")  # frame_files.h

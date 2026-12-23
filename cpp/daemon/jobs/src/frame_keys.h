@@ -78,7 +78,7 @@ std::string loop_only(const schema::ScenePackage&);
 bool sooner_by_present(const schema::ScenePackage&);
 
 // What the frames of a package show, by the shutter that they are drawn under: all of them, or as many as someone has
-// described so far (chunk_plan.h describes while others are drawn). A key once known stays.
+// described so far (plan_ahead.h describes while others are drawn). A key once known stays.
 class PlannedFrames {
  public:
   PlannedFrames(std::size_t frames, render::source::Brought by)
