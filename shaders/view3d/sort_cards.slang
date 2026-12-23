@@ -4,6 +4,7 @@
 #include "scene_types.slang"
 #include "shade.slang"
 #include "card_picture.slang"
+#include "flat_bins.slang"
 static const uint kRun = 16u;  // abi.h's kRunTiles
 struct SortCards {
     Shaded* shaded;
@@ -23,7 +24,7 @@ struct SortCards {
 void csSortCards(uint3 t : SV_DispatchThreadID) {
     CardPicture* cards = cardPictures(g.shaded);
     const CardPicture card = cards[g.card];
-    CardDraws* draws = cardDraws(g.shaded, card);
+    FlatDraws* draws = flatDraws(g.shaded);
     if (all(t == 0u)) draws->bins = g.bins;
     const uint first = g.shown.x + kRun * t.x, y = g.shown.y + t.y;
     if (y >= g.shown.w || first >= g.shown.z) return;

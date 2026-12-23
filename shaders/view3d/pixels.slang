@@ -12,7 +12,7 @@ void resolvePixel(int2 p, bool alone = false) {
 #ifdef VIEW_IDS
     opaqueSamples(p, words, front);
 #ifdef VIEW_CARDS
-    if (alone) flatsOver(p, words);
+    if (alone) flatsOver(p, words, front);
 #endif
 #else
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {

@@ -94,6 +94,12 @@ import palladion.gpu.bump;
     # SV_SampleIndex requires SampleRateShading for the entire SPIR-V module.
     # VulkanCore does not enable it. Keep the gated entries in Metal-only modules.
     build = replace(read("build"), "    int2 p =", "    if (culled(i.draw, front)) return;\n    int2 p =")
+    build = replace(build, "    uint m = buildMask(", """#ifdef VIEW_FILMS
+    const uint film = gScene.draws[i.draw].meta.x >> kFilmBits;  // one more than its record: the resolve has it where it covers 8 x 8 pixels
+    if (film != 0u && flatHas(flatDraws(gScene.shaded), gScene.step.size.x, uint2(p), film - 1u)) return;
+#endif
+    uint m = buildMask(""")
+    build = build.replace('#include "tier1_abuf.slang"', '#include "tier1_abuf.slang"\n#ifdef VIEW_FILMS\n#include "flat_bins.slang"\nstatic const uint kFilmBits = 8u;\n#endif')
     cards = read("card_build")
     def variants(name, text, ids=""):
         emit(f"view_{name}", text)
@@ -111,6 +117,7 @@ import palladion.gpu.bump;
         raise ValueError("sample-rate entry in a VulkanCore module")
     variants("build", build, ids)
     variants("card_build", cards, ids)
+    emit("view_films_build", ids + "#define VIEW_FILMS\n#define VIEW_COUNT_LINKS\n" + build)
     emit("view_glass_build", "#define VIEW_GLASS\n#define VIEW_COUNT_LINKS\n" + build)
     emit("view_glass_card_build", "#define VIEW_GLASS\n#define VIEW_COUNT_LINKS\n" + cards)
 
@@ -179,6 +186,8 @@ import palladion.gpu.bump;
     emit("coverage2d_layer", replace((here / "../coverage2d/coverage2d_layer.slang").read_text(),
                                      '"../../cpp/render/coverage2d/include/palladion/render/coverage2d/layer_layout.h"', '"layer_layout.slang"'))
     emit("card_picture", (here / "card_picture.slang").read_text())
+    emit("flat_bins", (here / "flat_bins.slang").read_text())
+    emit("film_bins", (here / "film_bins.slang").read_text())
     emit("flat_walk", (here / "flat_walk.slang").read_text())
     emit("sort_cards", (here / "sort_cards.slang").read_text())
     tiles = (here / "card_tiles.slang").read_text()

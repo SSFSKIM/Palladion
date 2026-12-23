@@ -34,9 +34,39 @@ struct CardPicture {
   std::uint32_t place;     // words from the first CardPicture
   std::uint32_t products;  // of the addresses after Shaded, the first picture's
   float across[4], from[2];  // cells to pixels
-  std::uint32_t rest, pad;  // of the addresses after Shaded, those that follow the pictures': an indirect draw's four words, the bins, their words
+  std::uint32_t pad[2];
 };
 static_assert(sizeof(CardPicture) == 64);
+// flat_walk.slang: of what is flat and see-through and read by the resolve, before Shaded.
+struct FlatDraws {
+  std::uint32_t draw[4];  // the indirect draw of the cards' opaque runs
+  std::uint64_t bins, films;
+  std::uint32_t words, ordered, cards, pad;
+};
+static_assert(sizeof(FlatDraws) == 48);
+// A film: a see-through mesh in one plane, whose inner 8 x 8 pixels the resolve reads. Before the first one, the lines of sight.
+struct FilmSight {
+  float across[4], down[4], ahead[4];  // away from the eye: times a pixel's place from the picture's middle
+};
+struct Film {
+  float depth[3];  // along x and y, and at the picture's middle
+  std::uint32_t draw;
+  float normal[3];  // in the scene, not of length one
+  std::uint32_t front;  // it winds as front faces do
+};
+static_assert(sizeof(FilmSight) == 48 && sizeof(Film) == 32);
+// film_bins.slang: a row of whole 8 x 8s that a film covers, at most kSpanBins.
+struct FilmSpan {
+  std::uint32_t at;    // the row in the high half
+  std::uint32_t film;  // its record in the high half, then the bins less one
+};
+inline constexpr std::uint32_t kSpanBins = 32;
+inline constexpr std::uint32_t kFilmBits = 8;  // of a draw's flags, below one more than its film's record
+struct FilmBins {
+  std::uint64_t flats, bins, spans;
+  std::uint32_t wide, count, first, pad;  // first: of the films' records among all
+};
+static_assert(sizeof(FilmBins) == 40);
 // sort_cards.slang: some tiles of one part of one card's picture.
 struct SortCards {
   std::uint64_t shaded, bins, runs;
@@ -46,7 +76,7 @@ struct SortCards {
 };
 static_assert(sizeof(SortCards) == 64);
 inline constexpr std::uint32_t kRunTiles = 16;  // the most tiles of one run
-inline constexpr std::uint32_t kRunBytes = 8, kCardDraws = 32;  // of a run, and of what follows the pictures' addresses
+inline constexpr std::uint32_t kRunBytes = 8;
 inline constexpr std::uint32_t kBin = 8;  // px
 inline constexpr std::uint32_t kFlatNodes = 8;  // the most nodes that flat things joining a list ask for at once
 inline constexpr std::uint32_t kAddresses = 14;  // addresses.slang's, a dispatch

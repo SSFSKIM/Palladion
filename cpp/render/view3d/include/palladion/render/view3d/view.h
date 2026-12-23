@@ -21,6 +21,8 @@ struct TriangleIds {
 // they are more than 32 bits can tell apart.
 TriangleIds number_triangles(std::span<const std::pair<std::uint32_t, std::uint32_t>> triangles, std::size_t draws);
 
+struct Films;  // src/films.h
+
 // Prepared by the owner only for candidates that need a view. The caller
 // supplies the same description and settings to the shared FrameContext.
 // The recording borrows no worker scratch or device address.
@@ -43,11 +45,14 @@ struct FrameData final {
     return s ? s->indices() : mesh(draw).index_count;
   }
   const TriangleIds& triangle_ids() const { return ids_; }
+  // The see-through meshes that a view of one step reads by their planes. Null: none.
+  const Films* films() const { return films_.get(); }
 
  private:
   std::shared_ptr<const loop::ResidentSet> residents_;
   std::vector<Mesh> meshes_;
   TriangleIds ids_;
+  std::shared_ptr<const Films> films_;
 };
 
 // Optional bounds for restricted composition. Same draws, every shutter step.
