@@ -18,7 +18,7 @@ things, both about handles and nodes, never about time:
 - *presence* (AD5): `introduces()` (on screen from its start), `introduces_at_end()`
   (on screen from its end, each with the handle whose paint rank it takes, or None),
   `removes()` (off screen from its end), `replaces()` (at its start, one handle off
-  screen and another on in its paint slot: a morph node in its source's) and
+  screen and another on in its paint slot: a replacement in its source's) and
   `places()` (to the front or back of the paint order at its start);
 - *change*: `changes()`, a list of `Change`: per node and property, the value as a
   function of the animation's linear progress `p` (an expression in [0, 1]) and of the
@@ -366,7 +366,7 @@ class Item:
             return made[id(self)]
         new = _copy.copy(self)
         new.__dict__.pop("_play_site", None)  # the copy has not played
-        new._copy_of = self  # its provenance: an owner's copy writes what the owner may (`read_only`)
+        new._copy_of = self  #  its provenance
         made[id(self)] = new
         held = self._stands_for()
         if held is not None:  # what a wrapper plays is copied with it, kept where it says (`_hold`)
@@ -570,7 +570,7 @@ class Animation(Item):
 
     def introduces_at_end(self):
         """`(handle, source)` pairs this animation puts on screen at its end, each taking
-        `source`'s paint rank (a morph's target), or the top when `source` is None."""
+        `source`'s paint rank, or the top when `source` is None."""
         return ()
 
     def removes(self):
@@ -579,8 +579,8 @@ class Animation(Item):
 
     def replaces(self):
         """`(handle, source)` pairs: at this animation's start `source` goes off screen and
-        `handle` comes on in its paint slot (a morph node, which draws its source from then
-        on: Manim's `Transform` animates the source in place). A source drawn inside an
+        `handle` comes on in its paint slot (`ReplacementTransform`'s target, which looks as
+        its source does then). A source drawn inside an
         owner (a part of an equation) leaves alone and the handle takes the outermost
         owner's slot, directly above it. Named difference: Manim's clean-up `scene.add`
         draws the target again on top of everything, while here a target drawn inside an
@@ -780,7 +780,7 @@ def _stand_in(item, held):
     function it gives (`Item._stand_in_rate`)."""
     stand = _copy.copy(held)
     stand.__dict__.pop("_play_site", None)  # a compile-local copy receives the wrapper's timing
-    stand._copy_of = held  # its provenance (`Compiler._owned_by`)
+    stand._copy_of = held
     if isinstance(item, Animation):  # a group of the timeline has no length or rate of its own
         stand.length = item.length
         stand.rate_func = item._stand_in_rate(item.rate_func)

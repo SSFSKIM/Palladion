@@ -184,12 +184,35 @@ def _hex(values) -> np.ndarray:
     return np.array([float.fromhex(v) for v in values])
 
 
+def written(scene: Scene) -> tuple[bytes, dict]:
+    """The scene's wire, and the index in it of each node, by `id(node)`."""
+    from palladion.core import scene as core
+
+    index: dict = {}
+
+    def keep(_, wire, node_index) -> None:
+        index.update(node_index)
+
+    core.WRITTEN_CHECKS.append(keep)
+    try:
+        return scene.to_wire(), index
+    finally:
+        core.WRITTEN_CHECKS.remove(keep)
+
+
+def drawers(anim) -> list:
+    """The node that draws each aligned pair of a change of shape, in Manim's order, once its scene was written."""
+    return [p.node for p in getattr(anim, "_morph", anim)._shape.pairs]
+
+
 class Evaluated:
-    """A scene built to a package and evaluated at each of its frames, in doubles."""
+    """A scene built to a package and evaluated at each of its frames, in doubles. A node is named by its key, or is
+    a core node itself."""
 
     def __init__(self, pld_ir: str, scene: Scene, tmp: Path, name: str = "scene"):
         wire, self.package = tmp / f"{name}.wire", tmp / f"{name}.pldn"
-        wire.write_bytes(scene.to_wire())
+        written_wire, self.index = written(scene)
+        wire.write_bytes(written_wire)
         built = subprocess.run([pld_ir, "build", str(wire), "-o", str(self.package)], capture_output=True, text=True)
         assert built.returncode == 0, built.stderr
         dump = json.loads(subprocess.run([pld_ir, "dump", str(self.package)], capture_output=True, text=True,
@@ -203,8 +226,8 @@ class Evaluated:
         assert out.returncode == 0, out.stderr
         self.frames = [json.loads(line)["nodes"] for line in out.stdout.splitlines()]
 
-    def node(self, key: str, frame: int) -> dict:
-        return self.frames[frame][self.ids[key]]
+    def node(self, key, frame: int) -> dict:
+        return self.frames[frame][self.ids[key] if isinstance(key, str) else str(self.nodes[self.index[id(key)]]["id"])]
 
     def visible(self, key: str, frame: int) -> bool:
         return bool(self.node(key, frame)["visible"])

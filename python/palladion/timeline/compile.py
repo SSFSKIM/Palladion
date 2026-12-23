@@ -63,7 +63,6 @@ from . import moments, trails
 from .presence import PresenceMixin, _at_line, _Event, _name
 from .presence import _site as _item_site
 from palladion.expr import Expr
-from palladion.mobject.handle import read_only_by, read_only_node, refuse_read_only
 
 INT64_MAX = T.INT64_MAX
 
@@ -1235,8 +1234,8 @@ class Compiler(PresenceMixin):
         """Index deliberate holds once. Different root plays are already ordered."""
         holds = {}
         for item, iv in self.suspending:
-            for nid, node in self._expression_holds(item).items():
-                if self._suspends(item, iv, node):
+            if self._suspends(iv):
+                for nid in self._expression_holds(item):
                     holds.setdefault((id(self.root_child(item)), nid), []).append((item, iv))
         return holds
 
@@ -1524,9 +1523,8 @@ class Compiler(PresenceMixin):
         declared `stepped` is not held: its freeze is the emitter's split around
         `suspension_spans`.
 
-        The plan: each suspending leaf of a frame or more that holds the node, unless the
-        node is read-only and the leaf is not its owner's (`_suspends`, the leaves
-        `suspension_spans` takes), freezes the followed properties (`_followed`; `z_index`
+        The plan: each suspending leaf of a frame or more that holds the node (the leaves
+        `suspension_spans` takes) freezes the followed properties (`_followed`; `z_index`
         never) unless a writer covers the hold (`_held_for_write`), or the emitter
         declared it `live` for that leaf. For a tracker's assignments, an unordered writer
         precludes the freeze. Leaves the tree does not order against one another are grouped (connected groups, after
@@ -1571,10 +1569,10 @@ class Compiler(PresenceMixin):
         stepped = self.__dict__.get("_stepped", set())
         live = self.__dict__.get("_live", set())
         for item, iv in self.suspending:
+            if not self._suspends(iv):
+                continue
             for n in self._expression_holds(item).values():
                 if not isinstance(n, (ParametricCurve, Surface)) or getattr(n, "components", None) is None:
-                    continue
-                if not self._suspends(item, iv, n):
                     continue
                 if (id(n), "geometry") in stepped or (live and self._is_live(n, "geometry", item)):
                     continue
@@ -1685,8 +1683,7 @@ class Compiler(PresenceMixin):
         object, or a value kept in Python).
 
         The leaves: every suspending leaf of a frame or more whose suspension holds the
-        node (`suspenders`), the leaves that write the property included, unless the node
-        is read-only and the leaf is not its owner's (`_suspends`), less those the emitter
+        node (`suspenders`), the leaves that write the property included, less those the emitter
         declared `live` for `node.prop` (with `prop` None, for any property of the node).
         They are clustered by the freeze's own code (`_clusters`, `_gap`): one leaf's span
         is its own interval; leaves the tree does not order against one another that
@@ -1702,8 +1699,8 @@ class Compiler(PresenceMixin):
             raise RuntimeError("internal: suspension_spans is asked before `live` is closed (ask it from "
                                "emit_leaves on: Animation.emit, Mobject._emit_updaters, Animation._check)")
         ids = self._suspender_ids(node)
-        holds = [(a, iv) for a, iv in self.suspending if id(a) in ids and self._suspends(a, iv, node)
-                 and not self._is_live(node, prop, a)]
+        holds = [(a, iv) for a, iv in self.suspending
+                 if id(a) in ids and self._suspends(iv) and not self._is_live(node, prop, a)]
         spans = list(self._clustered(("suspension", id(node), prop), holds))
         # `_clustered` gives the clusters as they close and `suspending` lists a remapped
         # Succession's members last: neither is the timeline's order, which a split needs.
@@ -1719,12 +1716,10 @@ class Compiler(PresenceMixin):
                 return [spans[k] for k in order]
         return sorted(spans, key=cmp_to_key(lambda x, y: -1 if self._before(x[0][0], y[0][0]) else 1))
 
-    def _suspends(self, item: Item, iv, node: Node) -> bool:
-        """Whether `item`, a suspending leaf over `iv` that holds `node` (`suspended`), takes
-        part in its suspension: an interval of a frame or more, and the node not read-only
-        unless the leaf writes as its owner (`_foreign_to`: its follow is the owner's to
-        hold). The leaves `suspension_spans` and the freeze both start from."""
-        return id(iv) not in self.brief and not self._foreign_to(node, item)
+    def _suspends(self, iv) -> bool:
+        """Whether a suspending leaf over `iv` takes part in its suspension: an interval of a frame or
+        more. The leaves `suspension_spans` and the freeze both start from."""
+        return id(iv) not in self.brief
 
     def _gaps(self, node: Node, prop: str, holds: list):
         """The freeze's gaps for one property's `[(item, interval)]` (`_clustered`), one
@@ -1754,9 +1749,9 @@ class Compiler(PresenceMixin):
         live = self.__dict__.get("_live", set())
         plan: dict[tuple, tuple] = {}
         for item, iv in self.suspending:
+            if not self._suspends(iv):
+                continue
             for n in self._expression_holds(item).values():
-                if not self._suspends(item, iv, n):  # brief, or a read-only node's follow (its owner's)
-                    continue
                 for prop in self.followed(n, item):
                     if prop == "z_index" or (live and self._is_live(n, prop, item)):
                         continue
@@ -2518,8 +2513,7 @@ class Compiler(PresenceMixin):
         `at`'s own clips (and a group's clip `at` alone writes) are not before it, nor are
         those of the leaves `alongside`, which the tree proves start with `at`, when they
         last (a warp's capture leaves those out; one of no length it takes).
-        A morph's terminal paint, not its node's authoring default, is the
-        starting value of a later paint clip. Its caller passes that base."""
+        A caller whose starting value is not the node's authoring default passes its `base`."""
         recs = self.written.get((id(node), prop), [])
         p = getattr(type(node), prop)
         clips = node.clips(prop)
@@ -2602,9 +2596,7 @@ class Compiler(PresenceMixin):
                additive: bool = False, rigid: bool = False) -> None:
         """Who writes a node's property, who turns a node and who stretches it: a stretch
         along the scene's axes of a node another animation turns is a shear, which its
-        transform cannot hold. A clip on a read-only handle's node by any item but its
-        owner is refused here (`handle.read_only`)."""
-        self._refuse_read_only(node, prop, by or (self.current,))
+        transform cannot hold."""
         self.leaf_writers.setdefault((id(node), prop), []).append(self.current)
         if not additive:
             self.absolute_writers.setdefault((id(node), prop), []).append(self.current)
@@ -2625,40 +2617,6 @@ class Compiler(PresenceMixin):
             self.space_turners.setdefault(id(node), []).append((self.current, chain))
         if deepens:
             self.deepeners.setdefault(id(node), []).append((self.current, chain))
-
-    def _refuse_read_only(self, node: Node, prop: str, writers: tuple) -> None:
-        """READ_ONLY_HANDLE, at the writer's line, when `node` is a read-only handle's
-        (`handle.read_only`, marked on the node however the write reaches it) and a writer
-        of its clip is not that handle's owner (`_owned_by`)."""
-        h = read_only_node(node)
-        if h is None:
-            return
-        owner = read_only_by(h)[0]
-        for w in writers:
-            if w is not None and not self._owned_by(w, owner):
-                refuse_read_only(h, f"{type(w).__name__}'s clip on {prop}", site=w.site)
-
-    def _foreign_to(self, node: Node, item: Item) -> bool:
-        """Whether `node` is read-only (`handle.read_only`) and `item` does not write as its owner."""
-        h = read_only_node(node)
-        return h is not None and not self._owned_by(item, read_only_by(h)[0])
-
-    def _owned_by(self, w: Item, owner) -> bool:
-        """Whether `w` writes as `owner`: it is the owner, a copy of it (`Item.copy`, the
-        stand-in a wrapper plays, followed back through `_copy_of`), the stand-in played in
-        the owner's place, or an item one of those holds."""
-        x = w
-        while x is not None:
-            if x is self.stood.get(id(owner)):
-                return True
-            y = x
-            while y is not None:
-                if y is owner:
-                    return True
-                y = y.__dict__.get("_copy_of")
-            place = self.places.get(id(x))
-            x = place.parent if place is not None else None
-        return False
 
     def _check_stretches(self) -> None:
         """Refuses an uneven stretch of a node another animation turns, unless the stretch
@@ -3360,12 +3318,11 @@ def _invertible_xy(m) -> bool:
 
 # What a read is computed from (cpp/eval/src/reads.cpp): a world transform its nodes' transform
 # properties, a curve's sampling their linear part, a box also each node's path operations
-# (`_moves_during`), and a morph's style its progress.
+# (`_moves_during`).
 _TRANSFORM_PROPS = ("translation", "rotation", "angle", "scale")
 _LINEAR_PROPS = ("rotation", "angle", "scale")
 _PAINT = ("fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width")
 _GEOMETRY_PROPS = ("trim_start", "trim_end", "dash_offset", "choice", "geometry")
-_MORPH_STYLE_PROPS = ("fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width")
 
 
 def _held_point(p, x, y):

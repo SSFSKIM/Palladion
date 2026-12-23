@@ -116,8 +116,8 @@ class ConcreteReads:
                 if isinstance(m, (N._Shape, N.Surface)):  # the build makes its geometry
                     raise BoxUnavailable(f"{m.type_name} node{_key(m)}, whose geometry the build makes")
                 continue
-            if any(c.prop.name in ("geometry", "trim_start", "trim_end", "dash_offset") for c in m.clips()):
-                return None  # a warp or a trim: its points vary
+            if any(c.prop.name in ("geometry", "trim_start", "trim_end", "dash_offset") for c in m.clips()) or N.redrawn(m):
+                return None  # a warp, a trim or a Transform: its points vary
             w = self.world(m, frame)
             if w is None:
                 return None

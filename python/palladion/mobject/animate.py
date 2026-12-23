@@ -104,7 +104,7 @@ POINTWISE_FORMS = {"apply_function": "ApplyPointwiseFunction", "apply_complex_fu
 # A handle's own bookkeeping, which a view sets itself or shares as it is (every other attribute
 # has its handles rebound to the chain's views, `_Views._make`). A typeset's own paint (`_own_paint`)
 # is copied once: the chain's own record, whose later edits the real one's does not follow.
-VIEW_BOOKKEEPING = frozenset(("_submobjects", "_parents", "_taken_by", "_read_only", "_style", "_background", "_pts",
+VIEW_BOOKKEEPING = frozenset(("_submobjects", "_parents", "_taken_by", "_style", "_background", "_pts",
                               "_unfilled", "_fill_said", "_stroke_forms",
                               "_points", "_z_index", "_visible", "node", "_vs", "_real", "_ops", "_paint", "_values",
                               "_turned", "_members_seen", "_made_from", "_on_demand", "_drawn_whole",
@@ -434,10 +434,6 @@ class AnimationBuilder(Animation):
         if name.startswith("_") and name not in IN_PLACE or "_views" not in self.__dict__:
             raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}", name=name, obj=self)
         real = self.mobjects[0]
-        if "_read_only" in real.__dict__ and callable(getattr(type(real), name, None)):  # a method, not a probe
-            from .handle import refuse_read_only
-
-            refuse_read_only(real, f"`.animate.{name}`")
         if name in POINTWISE_FORMS:  # a map of the points: an animation of its own (`_refuse_pointwise`)
             def pointwise(*args, **kwargs):
                 self._refuse_pointwise(name, args)
@@ -890,7 +886,6 @@ class _Views:
         v = object.__new__(cls)
         d = dict(real.__dict__)
         d.pop("_taken_by", None)
-        d.pop("_read_only", None)  # its edits are recorded: a clip on a read-only node is the compile's to refuse
         d.pop("_members_view", None)  # the real handle's bound list: the view binds its own when read
         d.pop("_unfilled", None)  # asked of the real one, at the chain's line (`_View._fills`)
         for k in ("_style", "_background"):

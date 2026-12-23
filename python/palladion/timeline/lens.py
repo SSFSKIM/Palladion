@@ -165,8 +165,9 @@ class Lens:
                 item._prepare()
 
     def check_live(self):
-        """A live read of a member a replacement took out of its list, or of the list's box, keeps reading the member:
-        refused where what reads it is seen after the replacement began."""
+        """A live read of a member a replacement took out of its list, or of the list's box, keeps reading the member,
+        and one of a point that Python worked out from the shape an object was made with keeps to that shape after a
+        `Transform` of it: refused where what reads it is seen after that began."""
         from palladion.ir.schema_fb import PropertyId
 
         from .owners import _desc
@@ -177,18 +178,19 @@ class Lens:
         affected = {}
         for edge in compiler.owners.edges:
             # A plain group's live box has already reduced to reads of its
-            # members. Manim morphs the source itself, so another group
-            # reading that same member would see it move too.
+            # members, and another group reading a member that changes would
+            # see it move too.
             if edge.index is not None:
                 for h in _family(edge.source):
                     if h.node is not None:
                         affected.setdefault(id(h.node), []).append(edge)
             if edge.owner.node is not None:  # e.g. the equation draws its parts
                 affected.setdefault(id(edge.owner.node), []).append(edge)
-        if not affected:
+        redrawn = compiler.shapes.redraws() if "shapes" in compiler.__dict__ else {}
+        if not affected and not redrawn:
             return
 
-        candidates, consumers = {}, {}
+        candidates, consumers, points = {}, {}, {}
         frames = compiler.model_frames() or {}
         paints = (PropertyId.FillOpacity, PropertyId.StrokeOpacity, PropertyId.StrokeWidth,
                   PropertyId.FillColor, PropertyId.StrokeColor)
@@ -207,6 +209,9 @@ class Lens:
                 if read.drawing is not None:
                     continue  # a change of shape's, taken once as it begins
                 consumers.setdefault(id(read.node), []).append((node, item))
+                if read.channel == "world" and node is not read.node and (
+                        play := redrawn.get(id(read.node))) is not None and item is not play and not before(item, play):
+                    points[id(node), id(play)] = node, read.node, play
                 paint = read.channel == "property" and read.property in paints
                 if not read.captured and (paint or read.channel in ("anchor_box", "points_box")):
                     for edge in affected.get(id(read.node), ()):
@@ -250,6 +255,14 @@ class Lens:
                 stack.extend(n for n, item in consumers.get(id(node), ()) if not before(item, play))
             return True
 
+        for node, of, play in points.values():
+            if not gone(node, play):
+                name = of.key or of.type_name
+                raise NotImplementedError(
+                    f"TRANSFORM_LIVE: {node.key or node.type_name} follows a point of {name} worked out from the shape it "
+                    f"was made with, and {_site(play)} gives it another. Follow its box, which is that of the shape it "
+                    f"has at each moment (`x.always.next_to({name}, UP)`, `{name}.live.get_right()`), or write "
+                    "`ReplacementTransform(a, b)` there and follow b.")
         for node, edge, paint in candidates.values():
             if gone(node, edge.item):
                 continue

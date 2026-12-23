@@ -441,6 +441,11 @@ class Shapes:
         """The animations that change what `node` draws."""
         return [p.shape.item for p in self._of.get(id(node), ())]
 
+    def redraws(self) -> dict:
+        """`node id -> the first change of shape that leaves it another outline than it was made with`."""
+        return {nid: next(p.shape.item for p in its if p.shape.stays) for nid, its in self._of.items()
+                if its[0].own and any(p.shape.stays for p in its)}
+
     def of_end(self, node):
         """An animation that changes the outline of `node`, or takes it as an end; None where there is none."""
         return next((s.item for s in self.all for p in s.pairs for n in (p.node, leaf_of(p.source), leaf_of(p.target))
@@ -463,6 +468,9 @@ class Shapes:
         self._shared()
         for shape in self.all:
             self._refuse_lost(shape)
+            for pair in shape.pairs if shape.stays else ():  # who asks for its points finds they are not as made
+                if pair.own:
+                    c.authors.setdefault((id(pair.node), "geometry"), []).append(shape.item)
         for shape in self.all:
             c.current = shape.item
             for pair in shape.pairs:

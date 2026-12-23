@@ -6,7 +6,7 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.core import Flex, Grid
-from palladion.core.nodes import outline_exprs
+from palladion.core.nodes import outline_exprs, redrawn
 
 LANE = .12
 _PLACEMENT = "translation", "rotation", "angle", "scale"
@@ -79,7 +79,7 @@ def _outline(body):
     """Fit the entire original outline, including handles. A change that
     isn't affine (even with the same point count) is a new shape."""
     p = body._pts[:, :2]
-    if len(p) != len(body._affine_rows) or body.node.clips("geometry"):
+    if len(p) != len(body._affine_rows) or body.node.clips("geometry") or redrawn(body.node):
         return None
     fit = body._fit @ p
     if not np.allclose(body._affine_rows @ fit, p, atol=1e-10, rtol=0):
@@ -192,10 +192,10 @@ def remember(graph, positions, layered):
 
 
 def _morphs(items):
-    from palladion.morph import FadeTransform
-    from palladion.timeline import replacements
+    from palladion.morph import FadeTransform, TransformMatchingShapes
+    from palladion.morph.morphing import Morphing
 
-    return {id(h) for item in items if isinstance(item, FadeTransform) or replacements.judge(item)[0] == "morph"
+    return {id(h) for item in items if isinstance(item, (Morphing, FadeTransform, TransformMatchingShapes))
             for group in (item.mobject, item.target_mobject) for h in group.get_family()}
 
 

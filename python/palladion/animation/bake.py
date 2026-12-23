@@ -1669,8 +1669,8 @@ class _Working:
         self._spans: dict = {}  # (id(node), prop) -> the frames of each clip other than the bake's
         self._instants: dict = {}  # (id(node), prop) -> those frames, each clip's root child and the clip
 
-        # A morph changes the drawing without writing any transform
-        # property on the old node, so _first_clip cannot see it.
+        # What takes an object's place writes no transform property of
+        # the object's node, so _first_clip cannot see it.
         self._roles: dict[int, list[tuple]] = {}
         if compiler is None:  # standalone calls have no timeline
             return

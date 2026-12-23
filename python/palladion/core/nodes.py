@@ -1127,6 +1127,14 @@ def draw(node: Node, captured: Captured) -> int:
     return own + len(node.drawings)
 
 
+def redrawn(node: Node) -> bool:
+    """Whether the node ends the film with another outline than the one it was made with."""
+    if not getattr(node, "drawings", ()):
+        return False
+    steps = [c.end for c in node._clips if c.prop.pid == P.Choice]
+    return bool(steps) and steps[-1] not in (own_drawing(node), (own_drawing(node),))
+
+
 def outline_exprs(node: Node) -> tuple:
     """The expressions the node's outline is computed from, whichever of its drawings they are for."""
     out = [x for v in (getattr(node, "points", None), getattr(node, "components", None)) if isinstance(v, tuple) for x in v]
@@ -1836,7 +1844,7 @@ def _markers(markers) -> tuple[int, ...]:
     return out
 
 
-__all__ = ["Updater", "Node", "Group", "Path", "ExprPath", "LinearPath", "PathSwitch", "OutlineEnd", "Captured", "DRAWS", "draw", "outline_exprs", "replace_outline_exprs", "Dash", "ParametricCurve", "SampledCurve", "Text",
+__all__ = ["Updater", "Node", "Group", "Path", "ExprPath", "LinearPath", "PathSwitch", "OutlineEnd", "Captured", "DRAWS", "draw", "redrawn", "outline_exprs", "replace_outline_exprs", "Dash", "ParametricCurve", "SampledCurve", "Text",
            "Equation", "TextStyle", "Glyph", "Tracker", "Flex", "Grid", "GridTrack", "LayoutPose", "Surface",
            "SurfaceKeywordWarning", "Camera",
            "Light", "FROM_CURRENT", "Clip", "Prop", "ReadTarget"]

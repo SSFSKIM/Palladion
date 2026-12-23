@@ -543,8 +543,8 @@ class _Written:
         return out
 
     def on_card(self, index: int) -> bool:
-        """Whether node `index` lies on an in-world card above it: the renderer's `card_of`
-        (morph_bake.cpp; scene.cpp's Preparer::node), the nearest node from `index` up that
+        """Whether node `index` lies on an in-world card above it: the renderer's
+        (scene.cpp's Preparer::node), the nearest node from `index` up that
         sets an embedding, is PlanarInWorld and is not `index` itself. The renderer draws
         what lies below a card by the product below it flattened to the card's plane, not
         by the world transform the read takes."""

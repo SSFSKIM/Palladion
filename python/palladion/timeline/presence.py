@@ -14,10 +14,10 @@ move it. An author's word moves it: to the front or the back of what it is drawn
 foreground stays above the rest of its z_index. One walk in time over all of this gives the
 ranks (`placement_ranks`); two events the tree does not order are asked of the solve.
 
-A morph takes the first source drawing's occupied slot; its target inherits
-that slot. For a part inside an owner this is the outermost owner's slot and
-band: the stand-in paints directly above it. Where the stand-in cannot carry
-the owner's opacity or plane the action refuses. A group that defers a
+An object changes its shape where it stands, so a `Transform` moves nothing here. What takes the
+place of another (`ReplacementTransform`) comes on in its slot when the change begins; for a part
+inside an owner this is the outermost owner's slot and band, directly above it, and where the
+owner's opacity or plane would not reach what comes on the action refuses. A group that defers a
 member's introduction until cleanup cannot replace it earlier.
 """
 
