@@ -8,6 +8,7 @@
 #include <pthread.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -5056,6 +5057,39 @@ TEST(ResidentStore, SetsTakeTurnsInAHalfBudget) {
     if (!staged) EXPECT_EQ(c.loadRefusals, 0u) << "the budget refused what the core counted as free";
     EXPECT_LE(c.rangeLoads, 2 * kFrames / 4);
     EXPECT_EQ(c.rangesUnused, 0u);
+  }
+}
+
+// Position 1 is described last, once a later one has written its set (or a time has passed in which it would have): what it
+// turns out to read is there once, and nobody was revoked for its room.
+TEST(ResidentStore, ALaterFrameLeavesRoomForOneBeingDescribed) {
+  struct Case {
+    const char* name;
+    std::uint64_t sets;  // that the budget holds
+    std::array<std::uint64_t, 4> reads;
+    std::uint64_t loads;
+  };
+  for (const Case& c : {Case{"free room", 2, {1, 2, 3, 4}, 4}, Case{"a full budget", 1, {1, 1, 2, 2}, 2}}) {
+    SCOPED_TRACE(c.name);
+    Reading reading;
+    std::promise<void> later;
+    std::once_flag once;
+    reading.loader->onWrite = [&](Made m) {
+      if (m.id >= 3 || (c.sets == 1 && m.id == 2)) std::call_once(once, [&] { later.set_value(); });
+    };
+    Rig r(0, 0, 3, 0, {}, false, budgetsOf(0, c.sets << 16), reading.options());
+    r.reopen([](EngineOptions&) {});
+    const auto sink = reading.add(r, 1, Class::Master, 4, 4, [&](std::uint32_t pos) {
+      if (pos == 1) later.get_future().wait_for(300ms);
+      return std::vector<Made>{{c.reads[pos], 1 << 16}};
+    });
+    ASSERT_TRUE(r.engine->wait(1, 30s));
+    ASSERT_EQ(r.engine->failure(1), Failure::None) << r.engine->failureText(1);
+    EXPECT_EQ(sink->committed().size(), 4u);
+    const CoreCounters n = countersOf(r);
+    EXPECT_EQ(n.rangeLoads, c.loads);
+    EXPECT_EQ(n.revocations, 0u);
+    EXPECT_EQ(n.rangesUnused, 0u);
   }
 }
 
