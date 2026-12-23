@@ -194,6 +194,7 @@ class PixelWalk {
     if (levels_.size() != 1) throw std::invalid_argument("coverage2d: a begin without its end");
     return complex_ ? levels_[0].fr.mean() : levels_[0].simple;
   }
+  const Frags* fragments() const { return complex_ ? &levels_[0].fr : nullptr; }
   const std::array<float, 4>& keep() const { return levels_[0].keep; }
   uint32_t entity() const { return levels_[0].entity; }
 

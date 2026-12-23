@@ -1,0 +1,81 @@
+// Blurred pictures as paint (docs/doperpowers/specs/2026-12-23-c2-paints-groups-effects-design.md, section 2): where one
+// lies in a frame, and the cells it is read from. Scalar, in integers from the content's coverage on, so that whoever
+// makes the cells makes these bytes.
+//
+//  * Kept: the content on its own coarse grid, cells of a third of the blur's width along each axis of its space, under
+//    one kernel of 23 taps along the rows and one down the columns. It is read through the frame's map as a quadratic
+//    spline's mean over the pixel (picture_at). Nothing of the frame is in it.
+//  * Narrow: the content on the frame's own pixels under a few taps, for a blur of about a pixel or less.
+//  * Which: by the blur's wide side in pixels, the kept one from 1.25 on, the narrow one up to 1, a mixture between. A
+//    blur more than kUneven times as wide as it is narrow (0 along one axis) has no grid of its own and is always narrow.
+//  * In linear light the narrow one's mean goes back to the frame's own as the blur goes to nothing.
+//  * A picture inside another content lies in that one's cells as in a frame's pixels.
+#pragma once
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <unordered_map>
+#include <vector>
+
+#include "palladion/render/coverage2d/cpu.h"
+#include "palladion/render/coverage2d/paint.h"
+
+namespace palladion::render::coverage2d {
+
+constexpr double kUneven = 16;
+constexpr double kKeptFrom = 1, kKeptAlone = 1.25;  // px of the blur's wide side
+
+struct Tap {
+  int32_t x, y;
+  uint32_t weight;  // 2^-16; a pass's add up to one
+  bool operator==(const Tap&) const = default;
+};
+
+// All that a picture's cells depend on.
+struct CellsJob {
+  std::shared_ptr<const scene::PictureContent> content;
+  scene::Affine2d to{};  // the content's space (y up) to cells, y down, from the first one's corner
+  uint32_t width = 0, height = 0;
+  CellMean mean;
+  std::vector<Tap> along, across;  // the two passes; none: no blur
+  ir::Hash name() const;
+};
+
+// Pictures kept across frames and shared by a render's workers, by all that their cells depend on, so keeping one
+// changes no byte. Bounded: what was used longest ago goes first. Two workers that want one at once make it once.
+class SoftStore {
+ public:
+  explicit SoftStore(size_t bytes = size_t(256) << 20);
+  ~SoftStore();
+  std::shared_ptr<const Cells> get(const CellsJob& job, const CpuResources& resources);
+  size_t bytes() const;    // held now
+  uint64_t made() const;   // pictures drawn and blurred
+
+ private:
+  friend Cells draw_cells(const CellsJob&, const CpuResources&, SoftStore&);
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
+
+// Milliseconds spent on this thread since `reset`: the coverage, the cells from its record, the two passes.
+struct SoftTimes {
+  static void reset();
+  static std::array<double, 3> read();
+};
+
+// A content's cells, unblurred, then blurred.
+Cells draw_cells(const CellsJob& job, const CpuResources& resources, SoftStore& inner);
+Cells blurred(const Cells& cells, std::span<const Tap> taps);
+
+// The box of all a content shows, in its own space (y up): x0, y0, x1, y1. Nullopt: nothing.
+std::optional<std::array<double, 4>> content_box(const scene::PictureContent& content, const CpuResources& resources);
+
+// A draw painted by a blurred picture, as paint_of's others. `px` takes the draw's geometry to pixels, y down. Where the
+// picture shows nothing, or no part of it is in the frame, the paint is clear.
+Paint paint_picture(const scene::Draw2& draw, const scene::Affine2d& px, int width, int height, const CpuResources& resources,
+                    SoftStore& store, std::vector<PlacedPicture>& pictures);
+
+// The pixels it can show in, as a path in pixels, y down: the geometry of a draw that is the whole of it.
+scene::Path32 whole_path(const PlacedPicture& picture);
+
+}  // namespace palladion::render::coverage2d

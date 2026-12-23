@@ -41,7 +41,7 @@ class CpuStep {
  public:
   Coverage view() const & { return {width_, height_, index_, {words_.get(), word_count_}}; }
   Coverage view() const && = delete;
-  Paints paints() const & { return {paints_, gradients_, base_, groups_.groups.empty() ? nullptr : &groups_}; }
+  Paints paints() const & { return {paints_, gradients_, base_, groups_.groups.empty() ? nullptr : &groups_, pictures_}; }
   Paints paints() const && = delete;
   // By tile. Those of an empty tile are not set.
   std::span<const TileCounts> counts() const & { return {counts_.get(), index_.size()}; }
@@ -71,6 +71,7 @@ class CpuStep {
   std::unique_ptr<uint32_t[]> words_;
   std::vector<Paint> paints_;
   std::vector<PlacedGradient> gradients_;
+  std::vector<PlacedPicture> pictures_;
   std::optional<C4> base_;
   GroupTable groups_;
   std::unique_ptr<TileCounts[]> counts_;
@@ -142,12 +143,15 @@ struct CpuProfile {
   std::vector<uint64_t> tile_ns;  // row-major, zero for empty tiles
 };
 
-// Workers can outlive a render, so the render's stores come with its frames.
+class SoftStore;  // soft.h
+
+// Workers can outlive a render, so the render's stores come with its frames. Without a store of blurred pictures a frame
+// that has them makes its own.
 class CpuFrame {
  public:
   CpuFrame(std::shared_ptr<const scene::FrameDescription>, int width, int height, CpuResources resources = {},
            float tolerance = .05f, Keys keys = Keys::Write, std::shared_ptr<CpuReuse> reuse = nullptr,
-           std::shared_ptr<OutlineStore> outlines = nullptr);
+           std::shared_ptr<OutlineStore> outlines = nullptr, SoftStore* soft = nullptr);
   ~CpuFrame();
   // Index into the description's overlay steps, not the expanded shutter.
   const CpuStep& sizes(size_t step, CpuExecutor& worker, CpuProfile* profile = nullptr) const &;
