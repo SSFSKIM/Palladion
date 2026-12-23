@@ -9,7 +9,9 @@ apart; the brackets are equations of the source Manim writes (`\\left[` over an 
 array one row taller than every 0.5977 units of the entries' height, closed by
 `\\right.`), typeset by the library as any equation is, stretched together to the
 entries' height plus `bracket_v_buff` above and below, and put `bracket_h_buff` beside
-them; then the whole is centred. Placement is Manim's arithmetic on the typeset boxes.
+them; then the whole is centred. Placement is Manim's arithmetic on the typeset boxes. An entry that
+changes and says how far (`value_range`) is placed by the room of its widest value (`layout/rooms.py`,
+`as_large`) and keeps the edge the entries are aligned by.
 
 A matrix, as every table, is a collection (AD2): it has no node, and `get_rows()` and
 `get_columns()` are collections over the same entries, so an entry is in a row and a
@@ -204,17 +206,37 @@ class Matrix(KeyedGroup):
         return self.element_to_mobject(item, **{**key_for(self.element_to_mobject, key, item, **config), **config})
 
     def _organize_mob_matrix(self, matrix: list[list]):
+        from palladion.layout.rooms import as_large
+
         frame = MembersFrame([m for row in matrix for m in row])
         corner = np.asarray(self.element_alignment_corner, dtype=float)
+        rooms = [[as_large(m, corner[0]) if frame.scene else m for m in row] for row in matrix]
+        columns = self._column_places(matrix, rooms, corner)
         for i, row in enumerate(matrix):
-            for j, _ in enumerate(row):
-                mob = matrix[i][j]
-                target = i * self.v_buff * DOWN + j * self.h_buff * RIGHT
-                if frame.scene:
+            for j, mob in enumerate(row):
+                target = i * self.v_buff * DOWN + columns[j] * RIGHT
+                if (room := rooms[i][j]) is not mob:
+                    mob.shift(target - room.get_critical_point(corner))
+                elif frame.scene:
                     mob.move_to(target, corner)
                 else:  # Manim's move_to, in the frame the entries share
                     mob.shift(frame.shift_in_scene(target - frame.critical(mob, corner)))
         return self
+
+    def _column_places(self, matrix, rooms, corner) -> list:
+        """Manim's columns, `h_buff` apart; further where an entry that changes needs it at its widest."""
+        n = max(map(len, matrix), default=0)
+        places = [j * self.h_buff for j in range(n)]
+        for j in range(1, n):
+            pairs = [(row[j - 1], row[j]) for row in rooms if len(row) > j]
+            if any(a is not m for row, own in zip(rooms, matrix, strict=True)
+                   for a, m in zip(row[j - 1:j + 1], own[j - 1:j + 1], strict=True)):
+                right = max(a.get_right()[0] - a.get_critical_point(corner)[0] for a, _ in pairs)
+                left = max(b.get_critical_point(corner)[0] - b.get_left()[0] for _, b in pairs)
+                more = right + left + MED_SMALL_BUFF - (places[j] - places[j - 1])
+                if more > 0:
+                    places[j:] = [x + more for x in places[j:]]
+        return places
 
     def _center(self) -> None:
         """Manim's `center()`, in the frame the entries share."""
@@ -227,8 +249,11 @@ class Matrix(KeyedGroup):
     def _add_brackets(self, left: str = "[", right: str = "]", **kwargs):
         """Manim's brackets: an equation each, of an empty array as many rows tall as the
         entries need, stretched together to their height and put beside them."""
+        from palladion.layout.rooms import rooms_of
+
         frame = MembersFrame([self.elements])  # the scene's unless the entries share an owner
-        height = frame.length(self, 1)
+        beside = rooms_of(self.elements) if frame.scene else self  # all that the entries can show
+        height = frame.length(beside, 1)
         n = int(height / BRACKET_HEIGHT) + 1
         empty_tex_array = "".join([r"\begin{array}{c}", *n * [r"\quad \\"], r"\end{array}"])
         tex_left = "".join([r"\left" + left, empty_tex_array, r"\right."])
@@ -239,8 +264,8 @@ class Matrix(KeyedGroup):
         if self.stretch_brackets:
             bracket_pair.stretch_to_fit_height(height + 2 * self.bracket_v_buff)
         if frame.scene:
-            l_bracket.next_to(self, LEFT, self.bracket_h_buff)
-            r_bracket.next_to(self, RIGHT, self.bracket_h_buff)
+            l_bracket.next_to(beside, LEFT, self.bracket_h_buff)
+            r_bracket.next_to(beside, RIGHT, self.bracket_h_buff)
         else:  # detached, the brackets' own coordinates are the frame's
             l_bracket.next_to(frame.critical(self, LEFT), LEFT, self.bracket_h_buff)
             r_bracket.next_to(frame.critical(self, RIGHT), RIGHT, self.bracket_h_buff)

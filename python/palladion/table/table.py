@@ -8,7 +8,8 @@ corner when there are both and no `top_left_entry`), everything is arranged with
 between neighbouring rows and columns (and outside them with `include_outer_lines`),
 reaching `h_buff / 2` and `v_buff / 2` beyond the entries. A cell (`get_cell`) is the
 row's and column's extent grown by the same halves. Placement is Manim's arithmetic on
-the typeset boxes.
+the typeset boxes; an entry that changes and says how far (`value_range`) counts as large as its
+widest value (`layout/rooms.py`, `as_large`).
 
 A table is a collection (AD2): it has no node, and its rows and columns
 (`get_rows()`, `get_columns()`) are collections over the same entries, so an entry is in
@@ -124,7 +125,8 @@ class Table(KeyedGroup):
         if self._placeholder is not None:
             self.elements.remove(self._placeholder)
         self.add(self.elements)
-        self.center()
+        entries = self._rooms(self.elements)
+        self.center() if entries is self.elements else self.shift(-entries.get_center())
         self.mob_table = mob_table
         self._add_horizontal_lines()
         self._add_vertical_lines()
@@ -154,13 +156,31 @@ class Table(KeyedGroup):
                                          "owner, then add the whole table to the owner: owner.add(table)")
 
     def _organize_mob_table(self, table) -> VGroup:
-        help_table = VGroup()
-        for i, row in enumerate(table):
-            for j, _ in enumerate(row):
-                help_table.add(table[i][j])
+        from palladion.layout.rooms import as_large
+
+        entries, sides = [m for row in table for m in row], self._sides()
+        rooms = [as_large(m, sides[k % len(sides)]) for k, m in enumerate(entries)]
+        at = [r.get_center() for r in rooms]
+        help_table = VGroup(*rooms)
         help_table.arrange_in_grid(rows=len(table), cols=len(table[0]), buff=(self.h_buff, self.v_buff),
                                    **self.arrange_in_grid_config)
+        for m, r, was in zip(entries, rooms, at, strict=True):
+            if r is not m:
+                m.shift(r.get_center() - was)
         return help_table
+
+    def _sides(self) -> list:
+        """The edge each column aligns its entries by, -1 to 1."""
+        config, n = self.arrange_in_grid_config, self.col_dim + (self.row_labels is not None)
+        if (named := config.get("col_alignments")) is not None:
+            return [{"l": -1.0, "r": 1.0}.get(a, 0.0) for a in named]
+        return [float(config.get("cell_alignment", (0.0,))[0])] * n
+
+    def _rooms(self, group: VGroup) -> VGroup:
+        """The entries `group` as large as they can be, where they stand in the scene."""
+        from palladion.layout.rooms import rooms_of
+
+        return rooms_of(group) if MembersFrame([self.elements]).scene else group
 
     def _add_labels(self, mob_table: list) -> list:
         if self.row_labels is not None:
@@ -191,9 +211,10 @@ class Table(KeyedGroup):
 
     def _add_horizontal_lines(self):
         frame = MembersFrame([self.elements])
-        anchor_left = frame.critical(self, LEFT)[0] - 0.5 * self.h_buff
-        anchor_right = frame.critical(self, RIGHT)[0] + 0.5 * self.h_buff
-        rows = self.get_rows()
+        entries = self._rooms(self.elements)
+        anchor_left = frame.critical(entries, LEFT)[0] - 0.5 * self.h_buff
+        anchor_right = frame.critical(entries, RIGHT)[0] + 0.5 * self.h_buff
+        rows = [self._rooms(row) for row in self.get_rows()]
         line_group = VGroup()
         if self.include_outer_lines:
             anchor = frame.critical(rows[0], UP)[1] + 0.5 * self.v_buff
@@ -211,7 +232,7 @@ class Table(KeyedGroup):
 
     def _add_vertical_lines(self):
         frame = MembersFrame([self.elements])
-        rows, columns = self.get_rows(), self.get_columns()
+        rows, columns = (VGroup(*map(self._rooms, lines)) for lines in (self.get_rows(), self.get_columns()))
         anchor_top = frame.critical(rows, UP)[1] + 0.5 * self.v_buff
         anchor_bottom = frame.critical(rows, DOWN)[1] - 0.5 * self.v_buff
         line_group = VGroup()
@@ -306,8 +327,7 @@ class Table(KeyedGroup):
         """The cell at `pos` (row, column, from 1, counting labels): a new rectangle,
         Manim's, built in the table's frame and drawn there."""
         frame = MembersFrame([self.elements])
-        row = self.get_rows()[pos[0] - 1]
-        col = self.get_columns()[pos[1] - 1]
+        row, col = self._rooms(self.get_rows()[pos[0] - 1]), self._rooms(self.get_columns()[pos[1] - 1])
         left, right = frame.critical(col, LEFT)[0], frame.critical(col, RIGHT)[0]
         top, bottom = frame.critical(row, UP)[1], frame.critical(row, DOWN)[1]
         edge_ul = [left - self.h_buff / 2, top + self.v_buff / 2, 0]

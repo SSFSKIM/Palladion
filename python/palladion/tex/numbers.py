@@ -84,6 +84,7 @@ from __future__ import annotations
 
 import math
 import numbers
+import re
 
 import numpy as np
 
@@ -115,6 +116,34 @@ _PLATE_REMEDY = ("make the number of a tracker's value, `t = ValueTracker(...)` 
 # A glyph node's paint, which a number's own paint sets on every glyph.
 _PAINT_KEYS = frozenset(("fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width",
                          "z_index", "sheen_factor", "sheen_direction"))
+
+
+_SPACES = {",": 1 / 6, "thinspace": 1 / 6, ":": 2 / 9, ">": 2 / 9, "medspace": 2 / 9, ";": 5 / 18, "thickspace": 5 / 18,
+           "!": -1 / 6, "negthinspace": -1 / 6, "enspace": .5, "quad": 1., "qquad": 2., " ": 1 / 3, "space": 1 / 3}
+_WORDS = 1 / 3  # of an em, the space between two words
+_LEADS = re.compile(r"\\hspace\*?\s*\{\s*(?P<em>-?[\d.]+)\s*em\s*\}|\\kern\s*(?P<kern>-?[\d.]+)\s*em"
+                    r"|\\(?P<text>text[a-z]*)\s*\{|\\math[a-z]+\s*\{|\\(?P<name>[a-zA-Z]+|.)|(?P<tie>~)|(?P<blank>\s+)|\{")
+
+
+def leading_space(tex: str) -> float:
+    """The space `tex` begins with, in ems. A number's glyphs are placed by their ink, which has none: `unit=r"\\,m"`
+    stands off by this. A blank before a unit is the space it has between words, which TeX's mathematics drops."""
+    wide, at, text = 0.0, 0, False
+    while (m := _LEADS.match(tex, at)) is not None:
+        if m["em"] or m["kern"]:
+            wide += float(m["em"] or m["kern"])
+        elif m["name"]:
+            if m["name"] not in _SPACES:
+                break
+            wide += _SPACES[m["name"]]
+        elif m["tie"]:
+            wide += _WORDS
+        elif m["blank"]:
+            wide += _WORDS if text else 0.0
+        else:
+            text = bool(m["text"])
+        at = m.end()
+    return wide or (_WORDS if tex[:1].isspace() else 0.0)
 
 
 def _constant(value):
@@ -465,11 +494,11 @@ class DecimalNumber(SingleStringMathTex):
         return {"spread": buff - DIGIT_BUFF * self._font_size, "unit_gap": gap - buff, "anchor": follow.anchor,
                 "edge": follow.edge[0]}
 
-    def _set_evenly(self, anchor=None):
+    def _set_evenly(self, anchor=None, side: float | None = None):
         """Gives the digits of a following number one width, as figures in a line of words have, so that
         nothing in it or after it moves but with the count of its digits. The slots have the edge it
-        keeps (`edge_to_fix`) and the foot of its digits, whichever digits show now; or their left end is
-        at `anchor`. It keeps Manim's spacing where a change would leave something behind: its box at each
+        keeps (`edge_to_fix`, or `side` of it: -1 left, 0 the middle, 1 right) and the foot of its digits,
+        whichever digits show now; or their left end is at `anchor`. It keeps Manim's spacing where a change would leave something behind: its box at each
         instant was read, or it is the timeline's. Returns what undoes it, None where nothing changed."""
         from palladion.plot.regions import at_base
 
@@ -478,12 +507,13 @@ class DecimalNumber(SingleStringMathTex):
             return None
         if follow.read or is_taken(self) or is_taken(follow.value):
             return None
-        side = -1.0
-        if anchor is None:
+        if anchor is not None:
+            side = -1.0
+        else:
             if follow.anchor is None or self._start_value(self.get_value()) is None:
                 return None
             # Its digits stand where they did at the value it was made at, which no play changes.
-            side, foot = follow.edge[0], next(p.y for p in follow.layout.placed if p.role == "digit")
+            side, foot = follow.edge[0] if side is None else side, next(p.y for p in follow.layout.placed if p.role == "digit")
             anchor = follow.anchor[0], float(at_base(foot, "DecimalNumber")) - digit_cell(self._even_cells(follow)[0]).bottom
         fresh = _Follow(follow.fmt, follow.value, anchor, (side, None, 0.0), even=True)
         saved = follow, self._arranged, [(g.node, g.node.stated_properties()) for g in self._glyphs]
@@ -659,9 +689,10 @@ class DecimalNumber(SingleStringMathTex):
         return self._format(need, True, unit)
 
     def _buffs(self) -> tuple[float, float]:
-        """Manim's: the digits' buff and the unit's gap, at the font size it was made at."""
-        f = self._font_size
-        return self.digit_buff_per_font_unit * f, (self.unit_buff_per_font_unit + self.digit_buff_per_font_unit) * f
+        """Manim's: the digits' buff and the unit's gap, at the font size it was made at; and the space the unit
+        begins with, which Manim drops."""
+        f, space = self._font_size, leading_space(self.unit) * self.node.style.font_size if self.unit else 0.0
+        return self.digit_buff_per_font_unit * f, (self.unit_buff_per_font_unit + self.digit_buff_per_font_unit) * f + space
 
     def _shown(self, value: float) -> list[tuple[str, str]]:
         """Each glyph Manim makes for `value`, in order, as its role and its TeX: each
