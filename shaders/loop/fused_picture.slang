@@ -24,6 +24,7 @@
 #include "scene_types.slang"
 #define SHADED ((Shaded*)g.samples)
 #include "shade.slang"
+#include "../common/palladion/square.slang"
 typedef Texture2DMS<uint> Backdrop;
 #else
 typedef Texture2DMS<float4> Backdrop;
@@ -100,7 +101,7 @@ struct Coded : IPicture {
         return groupCodes[SQUARE * at.y + at.x] >> 24;
     }
 };
-// The square of a group, counted from the chunk's first row; `at` is the thread's place in it, and `luma` the code of its
+// The square of a group, counted from the chunk's first row; `at` is the thread's place in it (inSquare), and `luma` the code of its
 // own texel, which past an odd edge is the edge's again.
 Coded codeSquare(uint2 group, uint2 at, VideoRows m, out uint luma) {
     const uint2 origin = uint2(SQUARE * group.x, 2u * low(g.chunk) + SQUARE * group.y);

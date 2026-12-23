@@ -37,11 +37,12 @@ void csFusedPlanes(uint3 t : SV_DispatchThreadID) {
 #ifdef FUSED_SHADED
 [shader("compute")]
 [numthreads(SQUARE, SQUARE, 1)]
-void csShadedPlanes(uint3 gid : SV_GroupID, uint3 at : SV_GroupThreadID, uint lane : SV_GroupIndex) {
+void csShadedPlanes(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
+    const uint2 at = inSquare(lane);
     const VideoRows rows = videoRows();
     uint luma;
-    const Coded picture = codeSquare(gid.xy, at.xy, rows, luma);
-    const uint2 own = SQUARE * gid.xy + at.xy;  // from the chunk's first row
+    const Coded picture = codeSquare(gid.xy, at, rows, luma);
+    const uint2 own = SQUARE * gid.xy + at;  // from the chunk's first row
     if (own.y < 2u * high(g.chunk) && own.x < even().x) g.luma[own + uint2(0u, 2u * low(g.chunk))] = unorm8Value(luma);
     const uint2 t = SQUARE / 2u * gid.xy + uint2(lane % (SQUARE / 2u), lane / (SQUARE / 2u));
     if (lane >= SQUARE * SQUARE / 4u || t.y >= high(g.chunk) || t.x * 2u >= even().x) return;

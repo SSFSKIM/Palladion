@@ -9,8 +9,11 @@ static const uint kTilesPerRow = 64u;  // abi.h's
 // whatever it does: 0.37 ms for a picture of 4K in groups of 8x8.
 #ifdef VIEW_IDS
 static const uint kSide = 16u;
+#include "square.slang"
+uint2 inGroup(uint lane) { return inSquare(lane); }
 #else
 static const uint kSide = 8u;
+uint2 inGroup(uint lane) { return uint2(lane % 8u, lane / 8u); }
 #endif
 
 void resolvePixel(int2 p) {
@@ -113,8 +116,8 @@ void visit<let SIDE : uint>(int2 p, bool ours, uint lane) {
 // From firstRow's origin, its columns in eights, to width's end, its rows in the high half.
 [shader("compute")]
 [numthreads(kSide, kSide, 1)]
-void csPixels(uint3 t : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
-    const uint2 p = t.xy + uint2(8u * (gRes.firstRow >> 16), gRes.firstRow & 0xffffu);
+void csPixels(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
+    const uint2 p = kSide * gid.xy + inGroup(lane) + uint2(8u * (gRes.firstRow >> 16), gRes.firstRow & 0xffffu);
     visit<kSide>(int2(p), p.x < (gRes.width & 0xffffu) && p.y < gRes.width >> 16, lane);
 }
 
@@ -133,11 +136,11 @@ void csTilePixels(uint3 gid : SV_GroupID, uint3 at : SV_GroupThreadID, uint lane
 // iteration.
 [shader("compute")]
 [numthreads(kSide, kSide, 1)]
-void csPixelsLimited(uint3 gid : SV_GroupID, uint3 at : SV_GroupThreadID, uint lane : SV_GroupIndex) {
+void csPixelsLimited(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     const uint width = gScene.step[0].size.x, stride = kSide * gScene.step[0].size.z;
     for (uint y = kSide * gid.y + gRes.firstRow; y < gRes.width; y += stride)
         for (uint x = kSide * gid.x; x < width; x += stride) {
-            const uint2 p = uint2(x, y) + at.xy;
+            const uint2 p = uint2(x, y) + inGroup(lane);
             visit<kSide>(int2(p), p.x < width && p.y < gRes.width, lane);
             GroupMemoryBarrierWithGroupSync();
         }

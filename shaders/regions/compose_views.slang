@@ -1,6 +1,7 @@
 // Adds several shutter steps in each pass, so that the open run stays in registers between them instead of going out to
 // memory and back after every step. The additions, their order and the run boundaries are compose.slang's.
 #include "compose_common.slang"
+#include "../common/palladion/square.slang"
 
 // One step's inputs, as csViews stores them. `overlay` is null where the frame has none.
 struct StepRef {
@@ -141,8 +142,8 @@ void csSingleRunViews(uint3 tid : SV_DispatchThreadID) { compose<true>(tid); }
 // whole picture starts a quarter as many.
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csCompositeViews16(uint3 tid : SV_DispatchThreadID) { compose<false>(tid); }
+void csCompositeViews16(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) { compose<false>(uint3(16u * gid.xy + inSquare(lane), 0u)); }
 
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csSingleRunViews16(uint3 tid : SV_DispatchThreadID) { compose<true>(tid); }
+void csSingleRunViews16(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) { compose<true>(uint3(16u * gid.xy + inSquare(lane), 0u)); }
