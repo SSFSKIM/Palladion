@@ -20,6 +20,7 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # it holds them (formulas.h), the same bits. A step the table holds never reaches the geometry memo (worker.cpp
 # State::run), and one it does not runs as it did, so the memo's key and value stand; the narrowing keys a held path
 # by that same key once it holds (Writer::identity_of).
-run_geometry	890c8b4418a7be14e0cba87f7356a497
-run_step's geometry case	b169a013664c7b2f7df059f06888d398
+# D2 read (#811, schema 40): both also give the box a gradient lies in, which the memo and the worker carry.
+run_geometry	b698ae2172d55e796616bcd3951994e6
+run_step's geometry case	5bc637ad3a3ace8c49d2ee3a082cc9d2
 warp	4f932bc16783ca59422dd96c69fcdee8
