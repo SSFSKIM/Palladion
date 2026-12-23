@@ -1139,20 +1139,29 @@ TEST(SceneGenerators, ThePerNodeGateKeysNoPathThatNeverRepeatsAndKeepsOneThatDoe
 
 
 TEST(SceneGenerators, APathThatStopsMovingKeepsItsNarrowingWhileItsPaintChanges) {
-  // An ExprPath drawn while a tracker it reads moves over 30 frames, then held while its stroke fades over 200: a
-  // path the memo's gate ran past (the formulas off) or the formula table gave (on) while it moved, then rewritten at
-  // every frame of the fade for its paint alone. Its held path is keyed where it is drawn, so its narrowing hits as
-  // it does with the memo always asked and no table, filled (drawn whole) or not (cut to the view).
+  // Drawn while a tracker it reads moves over 30 frames, then held while its stroke fades over 200: a path the memo's
+  // gate ran past (a curve, filled and drawn whole or not and cut to the view) or the formula table gave (an ExprPath,
+  // which the table holds and nothing cuts) while it moved, then rewritten at every frame of the fade for its paint
+  // alone. Its held path is keyed where it is drawn, so its narrowing hits as it does with the memo always asked and
+  // no table. One scene draws one of them: a curve beside the table's path would ask the geometry memo.
   for (const bool formulas : {false, true})
     for (const double fill : {1.0, 0.0}) {
+      if (formulas && fill == 0.0) continue;  // an ExprPath is not cut: the same route as filled
       Package s;
       Spans span{s, {}};
       const auto t = tracker(s);
       s.base(t, P::Value, constant({1, 0}));
       s.tween(t, P::Value, span(0, 30), from_current(), constant({2, 0}));
-      const E v = read(s, t, C::Property, 0, P::Value), zero = s.b.constant(0), one = s.b.constant(1);
-      const auto c = s.expr_path(0, eval::test::path_verbs({V::MoveTo, V::LineTo, V::LineTo, V::Close}),
-                                 {zero, zero, cos(v) * 2.0, zero, one, sin(v) * 1.5});
+      const E v = read(s, t, C::Property, 0, P::Value);
+      std::uint32_t c = 0;
+      if (formulas) {
+        const E zero = s.b.constant(0), one = s.b.constant(1);
+        c = s.expr_path(0, eval::test::path_verbs({V::MoveTo, V::LineTo, V::LineTo, V::Close}),
+                        {zero, zero, cos(v) * 2.0, zero, one, sin(v) * 1.5});
+      } else {
+        const E x = s.b.param(0);
+        c = s.curve(0, x, sin(x * 3.0) * v, -2, 2);
+      }
       styled(s, c, 0.03, fill);
       s.tween(c, P::StrokeOpacity, span(30, 230), constant({1}), constant({0.2}));
       span.finish(230);
