@@ -715,3 +715,8 @@ def test_a_label_that_follows_something_outside_is_told_so_when_it_is_placed_alo
     dot = P.Dot()
     with pytest.raises(ValueError, match=r"place\(Text 'here'\): it follows what the Path .* draws"):
         page().area("math").place(P.Text("here").always.next_to(dot, P.DOWN))
+
+
+def test_the_middle_of_an_area():
+    top, _ = P.Area(-1., 0., 3., 4.).rows(2)
+    assert top.get_center().tolist() == [1., 3., 0.]

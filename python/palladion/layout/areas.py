@@ -63,6 +63,10 @@ class Area:
     def height(self) -> float:
         return self.y1 - self.y0
 
+    def get_center(self) -> np.ndarray:
+        """The point in its middle, as an object's: `string.move_to(lane.get_center())`."""
+        return np.array([(self.x0 + self.x1) / 2, (self.y0 + self.y1) / 2, 0.0])
+
     def rows(self, rows, gap: float = 0.0) -> list[Area]:
         """The area divided into areas one under another, the first on top, `gap` apart: a count
         of equal ones, or their heights as a `P.Grid` takes them, lengths and shares of the rest.
