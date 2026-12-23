@@ -332,6 +332,13 @@ public:
         }
         return fd_ < 0 ? EBADF : 0;
     }
+    // Its place on the disk, before the first byte. ext4 otherwise writes a file out while it is renamed over another one,
+    // which took 0.3 s for 80 MB. Where it cannot be had the writes find that out.
+    void reserve([[maybe_unused]] uint64_t bytes) {
+#ifdef __linux__
+        if (fd_ >= 0) (void)::fallocate(fd_, 0, 0, off_t(bytes));
+#endif
+    }
     int close() { return ::close(std::exchange(fd_, -1)) == 0 ? 0 : errno; }
     bool open() const { return fd_ >= 0; }
 
@@ -424,6 +431,7 @@ bool writeMp4(const Mp4Request& q, std::string* error) {
 
     Output out(q.output);
     if (!out.open()) return fail(error, "cannot write " + q.output + ": " + std::strerror(errno));
+    out.reserve(base + bytes);
     std::atomic<int> failed{out.write(front.bytes, 0)};
     eachOf(runs.size(), [&](size_t i) {
         const Run& r = runs[i];
