@@ -4,7 +4,9 @@
 
 ## What this is for
 
-A film's colours are the ones its author wrote, whatever file it is delivered in; 2D meets 3D by one rule; and a film can show the same scene through a second camera, enlarged in a corner or side by side. The first two are felt only when they are wrong. The third is a shot authors cannot make today.
+**Aim** (the owner, 2026-12-23): a virtual camera and a finishing stage good enough for cinematic 2D and 3D. In the owner's order: one camera for everything; motion blur without ghosts; HDR as a better picture; bloom, halation, grain and grading over the whole frame, with clean edges where 2D meets glowing 3D. The Phase 1 list is the minimum. Where a rule caps the picture, the owner sees both versions with their cost and chooses.
+
+The camera has [its own page](../specs/2026-12-23-c4-one-camera-design.md), agreed with `C3`, `C5`, `render-research` and `cinematic-2d`.
 
 ## What is there
 
@@ -54,40 +56,33 @@ A film's colours are the ones its author wrote, whatever file it is delivered in
 
 An overlay that adds light saturates at white today, which on PQ would darken a highlight under a glow; there it stops at the brighter of white and what lies below.
 
-## A second camera
+## The finish
 
-**A view is a 2D node.** It has a shape, a place in the drawing order, an opacity and may move, as any drawing does, and shows the scene through a camera of its own: a window onto the 2D scene, a 3D camera, or both. Without a 3D camera it uses the scene's, cropped to its window, which is the zoomed inset. Two views side by side are a split screen. A view shows no views.
+Whole-frame effects of the engine's own, at stage 6 (display-linear, white at 1, not clamped): bloom, halation, a grade whose values may change over a scene, grain last. Up to white a flat colour passes the screen's step unchanged; above it light rolls off towards white and pales, on an ordinary screen at once and on a PQ one up to 1,000 nits.
 
-- **2D content is drawn again, not copied.** The view's draws are the scene's under another placement, in a clipped group (schema 42), so an enlarged formula is sharp. This is evaluation alone; the renderer has everything.
-- **3D content is a second `engine.view3d`** over the same 3D section, so meshes, shadows and formula surfaces are shared, on a raster of its own. A nested composite turns it into sRGB-encoded colour with coverage, with the same tone map and resolve, and the overlay reads that as a paint. The nested raster is laid on the frame's own pixels wherever the view is upright, so nothing is resampled; a turned view is read through a filter.
-- *What this fixes for others:* `NX1` gains a list of views beside the one there is, `engine.overlay2d` an input list, and stage 5 one kind.
-- *Alternative kept for measuring:* two halves of the 3D raster drawn with two cameras in one pass. It keeps the 3D samples under a caption and saves a pass, but cannot fade a view or put drawings under it. It becomes a fused form if a split screen costs more than its pixels.
-- *Left open on purpose:* a camera that moves through layers at different depths, with focus. The study `cinematic-2d` decides what it must do. A view's window is therefore a camera value and not a baked transform, so that a layer's depth can enter it later.
+**Clean edges where 2D meets glowing 3D** *(the rule `I4` leaves open; proposed)*. Bloom is split in two: `(1 − k)` of the sharp light and `k` of the spread light. The sharp part keeps `I4`'s rule sample by sample, so an edge along a bright outline has no fringe. The spread part is smooth across a pixel, so adding it once a pixel errs by no more than `k` times its own slope there. The shot shows it: a drawn ray over the sun in the well.
 
 ## 2D motion blur
 
-Measured before it is designed. Three forms compete, on a slow pan, a fast title and one small mover over a still page:
-
-1. as many steps as the fastest shape moves pixels, tile by tile, equal steps shared;
-2. one pass in which each of a pixel's 64 sample points has its own instant of the shutter, so that an edge costs what it sweeps and 64 instants replace 8;
-3. today's eight steps, the baseline.
-
-The second would also end the ghosts. It has to keep `b_s` correlated with moving 3D (root `I4`, "Correlated resolve across the shutter"). Finished 2D videos stay sharp by default, by the owner's ruling, so this comes last.
+For layers it is rule 7 of the camera's page: a layer is added up over as many instants as it moves pixels, so the cost follows the speed and fast things leave no ghosts. A kept layer makes each instant one read. For flat drawings, which change by themselves, two forms are measured before one is chosen: as many steps as the fastest shape moves pixels, tile by tile; and one pass in which each of a pixel's 64 sample points has its own instant.
 
 ## Milestones
 
 | | What | Judged by |
 |---|---|---|
-| `M1` | **The fixtures on the frame loop.** Every closed-form fixture as a frame description through the loop's own source, engine and outputs, one pass and unfused, on both GPUs; and each view against OpenColorIO on the patch set there. New: `PlanarInWorld` colour, a 12-layer stack over the swapped pair | within 1 code of the CPU's expectation, within 1 code across GPUs, the exact pixels exact. In the gate |
-| `M2` | **`Rec.709`, `Display P3`, `PQ` for 2D and display-referred content**, to the finished file on NVENC and VideoToolbox | the samples equal a CPU reference exactly on both GPUs, stored and fused. In the decoded file: ΔE2000 under 1 for flat colours, on 4,096 random ones and every palette colour, in `Screen` and `PlanarInWorld`; tags and mastering data read back by a parser that is not ours. sRGB kernels: same bytes, same time |
-| `M3` | **The looks on PQ** | the GPU within one 10-bit code of the curve's CPU definition; equal to the sRGB film's within 1 ΔE below the knee; the owner's choice, on two scenes seen before and, once frozen, one new |
-| `M4` | **A second camera**: 2D window, then 3D, then both; SDK names with `C3`; an example of each | a view at the scene's own camera and full size equals the frame without it, byte for byte in 2D and within 1 code in 3D; a view of a 2D scene equals a render through that camera, cropped; ids; reuse of a still view. Times beside pictures on an L4. Two unseen scenes, one zoomed inset and one split screen, written by a session that has not seen the examples |
-| `M5` | **2D motion blur** | against 256 steps, per pixel; time against speed in px a frame; the still parts' bytes unchanged |
-| later | the look hook, with `C12`'s `N6` | – |
+| `M0` | **The shot.** Shot 3 of the owner's set with `cinematic-2d` (Syene at noon, through palms and people to a well), drawn by a prototype outside the engine: all four parts, the Phase 1 list alone, and each part left out; mixing as light and as displayed values, per use; with and without the shutter; in HDR too | the owner |
+| `M1` | **The fixtures on the frame loop.** Every closed-form fixture through the loop's own source, engine and outputs, one pass and unfused, on both GPUs; each view against OpenColorIO there. New: `PlanarInWorld` colour, a 12-layer stack | within 1 code of the CPU's expectation and across GPUs, the exact pixels exact. In the gate |
+| `M2` | **The camera, first part:** standing layers with a distance, travel, focus, aperture, the shutter layer by layer | against a reference that adds up samples over lens and shutter; a scene without distances: same bytes, same time; the time of a layered frame on an L4 beside its picture |
+| `M3` | **The finish** | each effect against its definition on the CPU, on both GPUs; a frame that asks for none pays nothing; the edge rule on the closed-form fixtures with a glow added |
+| `M4` | **`Rec.709`, `Display P3`, `PQ`** to the finished file on NVENC and VideoToolbox | samples equal to a CPU reference on both GPUs, stored and fused; in the decoded file ΔE2000 under 1 for flat colours, on 4,096 random ones and every palette colour; tags and mastering data read back by a parser that is not ours |
+| `M5` | **The looks on PQ** | the GPU within one 10-bit code of the curve's CPU definition; the owner's choice |
+| `M6` | **The camera, second part:** leaning layers, 3D in the same space, views | a leaning layer against the reference; no line at a layer's plane; a view at the scene's own camera equals the frame without it; two unseen scenes, a zoomed inset and a split screen |
+| `M7` | **Blur of flat drawings** | against 256 steps; time against speed in pixels a frame |
+| later | the look hook, `static float3 eval(Params, float3 light, float peak)`, with `C12`'s `N6` | after `M5`'s picture is chosen |
 
-`M1` first, because it guards everything after it. `M2` and the schema half of `M4` then run side by side.
+For `M0`'s judgement to count as evidence of the built engine, one more shot, not seen before `M2`, `M3` and `M6` are frozen, is drawn by the engine itself.
 
-Colour is a property checked over an input space, so `M1` and `M2` need no unseen scenes. `M3` and `M4` are open-ended, and name theirs above.
+`M0` and `M1` run now. `M2` waits for the owner's word on the shot; `M4` does not, and goes beside it.
 
 ## Not built, and why
 
@@ -98,4 +93,4 @@ Colour is a property checked over an input space, so `M1` and `M2` need no unsee
 
 ## Progress
 
-- 2026-12-23: the list above, from the code and the gate's jobs. Nothing built.
+- 2026-12-23: the list above, from the code and the gate's jobs. The aim raised by the owner; the camera's page agreed after three drafts; `M0`'s prototype draws stand-ins (layers, a leaning floor, a traced well, shutter, lens, finish); `M1` under way on `c4/fixtures-on-loop`. Nothing is built in the engine.
