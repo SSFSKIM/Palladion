@@ -59,6 +59,9 @@
 #define GLASS 0
 #define GLASSALPHA 0
 #endif
+#ifndef KNOWN
+#define KNOWN 0
+#endif
 struct Pat { float2 lamp, px; float4 more; };
 StructuredBuffer<Pat> pat;
 RaytracingAccelerationStructure tlas;
@@ -213,9 +216,6 @@ void askSky(Surf s, uint g, float3 t, float3 b, Pat a, inout float3 o, inout flo
 }
 // How much of a surface's half sphere the moving things can cover at most: each one's box seen from there, and no more than its height over the horizon lets it.
 // Of each surface and lamp, 3 bits a lamp: the key views saw it and all about it lit; dark; something moving may stand between.
-#ifndef KNOWN
-#define KNOWN 0
-#endif
 Texture2DArray<uint> known; static uint sKnown = 0, sLamp = 0;
 bool3 decided(uint3 at) {
 #if KNOWN

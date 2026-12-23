@@ -18,7 +18,7 @@ class Many(Study):
     def fit(s): s.nl = len(s.S.L); s.sunmoves = False
     def lampdata(s, t): return np.array([night.record(L, t, 2**s.S.ev, s.eps) for L in s.S.lamps(t)], np.float32)
     def room(s):
-        r = s.fastroom(); tn = ((s.w + 7) // 8, (s.h + 7) // 8); us = U.unordered_access | U.shader_resource; r.update(active=s.d.create_buffer(size=8 * tn[0] * tn[1], struct_size=8, usage=us), seen=s.tex(FM.rgba32_uint, w=(s.w + 3) // 4, h=(s.h + 3) // 4), tile=s.tex(FM.rgba32_uint, w=tn[0], h=tn[1]), Sh=[s.tex(FM.rg16_float, 4), s.tex(FM.rg16_float, 4)], V=s.tex(FM.rgb10a2_unorm, 4), count=s.d.create_buffer(size=128, struct_size=4, usage=us)); return r
+        r = s.fastroom(); tn = ((s.w + 7) // 8, (s.h + 7) // 8); us = U.unordered_access | U.shader_resource; r.update(active=s.d.create_buffer(size=8 * tn[0] * tn[1], struct_size=8, usage=us), seen=s.tex(FM.rgba32_uint, w=(s.w + 3) // 4, h=(s.h + 3) // 4), tile=s.tex(FM.rgba32_uint, w=tn[0], h=tn[1]), Sh=[s.tex(FM.rg16_float, 4), s.tex(FM.rg16_float, 4)], V=s.tex(FM.rgba16_float, 4), V2=s.tex(FM.rgba16_float, 4), V3=s.tex(FM.rgb10a2_unorm, 4), count=s.d.create_buffer(size=128, struct_size=4, usage=us)); return r
     def open(s, t, shutter=0., moment=0):
         """The frame's own things: lamps, moved things, the ray structure, the surfaces seen."""
         s.frame(t, shutter); s.vm = moment; e = s.d.create_command_encoder(); s.rays(e); s.view(e, moment); s.submit(e)

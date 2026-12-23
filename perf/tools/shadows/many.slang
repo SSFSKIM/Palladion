@@ -13,6 +13,12 @@
 #ifndef ALLC   // 1: every lamp counts as contested everywhere: no first look
 #define ALLC 0
 #endif
+#ifndef FLAT   // first rays go by this power of what a lamp gives
+#define FLAT 1.0
+#endif
+#ifndef TRUST  // so many first rays that all missed a lamp in the ring about a tile are believed; fewer, and it is asked again if it could matter
+#define TRUST 0.0
+#endif
 #ifndef SPECULAR
 #define SPECULAR 1
 #endif
@@ -90,6 +96,7 @@ bool open(Lamp L, Surf s, uint g, Pat a, float3 matte, out float width, out floa
     float v = ray(p + s.g * (5e-4 + s.z * 1e-4), d, dist, 1u << m, hit); if (hit > 0) width = L.at.w == 1 ? hit * L.u.w * 2 : max(L.u.w, L.v.w) * 2 * hit / max(dist - hit, .05); return v > .5;
 }
 
+float firstWeight(Lamp L, float3 p, Skin s, float cd) { float w = gives(L, p, s, cd).weight; return w > 0 ? pow(w, FLAT) : 0; }
 groupshared uint gM[2], gN; groupshared int gBox[6]; groupshared uint gHit[4][2], gMiss[4][2];
 int order(float x) { int i = asint(x); return i < 0 ? i ^ 0x7fffffff : i; }
 float unorder(int i) { return asfloat(i < 0 ? i ^ 0x7fffffff : i); }
@@ -107,8 +114,8 @@ void csMFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 la
 #if !ALLC
     for (uint k = 0; k < n; ++k) {
         uint g = g0; Surf s = s0; if (k > 0) s = surf(i, k, tK[uint3(i, k)], g); Skin sk = skinOf(tS[uint3(i, k)].y, s.p, s.n); float cd = dot(sk.cd, kLum);
-        float W = 0, many = 0; Bits b = bits(all_); while (b.any_()) { float w = gives(lamps[b.next()], s.p, sk, cd).weight; W += w; many += w > 0 ? 1 : 0; } if (W <= 0) continue;
-        float to = frac(u + k * .618) * W, plus = MIXED * W / many, run = 0; uint pick = 0; b = bits(all_); while (b.any_()) { uint j = b.next(); float w = gives(lamps[j], s.p, sk, cd).weight; if (w <= 0) continue; run += w * (1 - MIXED) + plus; pick = j; if (run >= to) break; }
+        float W = 0, many = 0; Bits b = bits(all_); while (b.any_()) { float w = firstWeight(lamps[b.next()], s.p, sk, cd); W += w; many += w > 0 ? 1 : 0; } if (W <= 0) continue;
+        float to = frac(u + k * .618) * W, plus = MIXED * W / many, run = 0; uint pick = 0; b = bits(all_); while (b.any_()) { uint j = b.next(); float w = firstWeight(lamps[j], s.p, sk, cd); if (w <= 0) continue; run += w * (1 - MIXED) + plus; pick = j; if (run >= to) break; }
         float width, w; bool v = open(lamps[pick], s, g, pat[sh * SAMPLES + (turnOf(sh) & (SAMPLES - 1))], 1, width, w); if (w <= 0) continue; uint h = pick >> 5, o = 1u << (pick & 31); if (v) InterlockedOr(gHit[q][h], o); else InterlockedOr(gMiss[q][h], o);
     }
 #endif
@@ -138,7 +145,7 @@ struct Share { float3 matte; float shine, weight, width; uint4 seen; };
 Share shareBy(uint2 i, uint k, uint2 key, uint N, uint base, uint turn, float off, uint4 T) {
     uint g; Surf s = surf(i, k, key, g); Skin sk = skinOf(tS[uint3(i, k)].y, s.p, s.n); float cd = dot(sk.cd, kLum); uint2 on = tileActive[i.x / 8 + i.y / 8 * tilesX()]; Share o; o.width = 0; o.seen = 0;
     float3 sum = 0, lit = 0, con = 0; float sumS = 0, litS = 0, conS = 0, all_ = 0, C = 0; Bits b = bits(on);
-    while (b.any_()) { uint j = b.next(); Gives e = gives(lamps[j], s.p, sk, cd); if (e.weight <= 0) continue; uint2 q = bit(j); sum += e.matte; sumS += e.shine; all_ += e.weight; if (any((q & T.zw) != 0)) { con += e.matte; conS += e.shine; C += e.weight; } else if (any((q & T.xy) != 0)) { lit += e.matte; litS += e.shine; } }
+    while (b.any_()) { uint j = b.next(); Gives e = gives(lamps[j], s.p, sk, cd); if (e.weight <= 0) continue; uint2 q = bit(j); sum += e.matte; sumS += e.shine; if (any((q & T.zw) != 0)) { con += e.matte; conS += e.shine; C += e.weight; all_ += e.weight; } else if (any((q & T.xy) != 0)) { lit += e.matte; litS += e.shine; all_ += e.weight; } }
     float3 num = 0, den = 0; float numS = 0, denS = 0, wide = 0, met = 0;
     if (C > 0) {
         uint n = min(uint(float(N) * C / all_ + .999), N); uint4 pick = 0; float4 inv[4]; { float run = 0; uint t = 0, j = 0; b = bits(T.zw & on); while (b.any_() && t < n) { uint q = b.next(); float w = gives(lamps[q], s.p, sk, cd).weight; if (w <= 0) continue; run += w; j = q; while (t < n && (float(t) + off) / float(n) * C < run) { pick[t >> 2] |= j << 8 * (t & 3); t++; } } for (; t < n; ++t) pick[t >> 2] |= j << 8 * (t & 3); }
