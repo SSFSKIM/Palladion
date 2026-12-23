@@ -62,6 +62,14 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
     b.draw3(d);
   };
   using P = std::array<float, 5>;
+  const auto overlays = [&] {
+    if (s.overlay || s.moving_overlay)
+      for (std::size_t k = 0; k < (s.moving_overlay ? times.size() : 1); ++k) {
+        scene::Draw2 d;
+        d.opacity = 1 - .01f * float(s.moving_overlay ? 8 * k / times.size() : 0);
+        b.overlay_step({d});
+      }
+  };
   if (s.edges) {
     // A box from its middle and half its sides, which goes up by `up` and right by `right` during the shutter.
     const auto box = [&](scene::Vec3 at, scene::Vec3 half, scene::Vec4 colour, float right = 0, float up = 0, bool glass = false) {
@@ -82,6 +90,10 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
       for (int k = 0; k < 4; ++k)  // about a px wide, and at different places of it
         box({side * 2.6f, -.4f - .3307f * float(k), 1.2f}, {1.2f, .006f + .003f * float(k), .01f}, bright ? scene::Vec4{.1f, .04f, .02f, 1} : scene::Vec4{.95f, .8f, .5f, 1}, 0, .012f + .02f * float(k));
     }
+    // Still, and at 640x360 from 128.5 to 207.5 px across and from 80.5 to 111.5 down: tiles that it fills but for half of
+    // the pixels at their borders, so that these are all of the pane that the tiles see.
+    box({-3.09944f, 1.71285f, 1.4f}, {.80545f, .31606f, .002f}, {.1f, .04f, .02f, 1});
+    overlays();
     return b.finish();
   }
   put(meshes.cube, [](float) { return P{-3.2f, -1.6f, -.5f, .8f, .4f}; }, {.8f, .3f, .2f, 1});
@@ -143,12 +155,7 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
     card([](float) { return -3.2f; });
     card([](float t) { return .6f + 1.2f * t; });
   }
-  if (s.overlay || s.moving_overlay)
-    for (std::size_t k = 0; k < (s.moving_overlay ? times.size() : 1); ++k) {
-      scene::Draw2 d;
-      d.opacity = 1 - .01f * float(s.moving_overlay ? 8 * k / times.size() : 0);
-      b.overlay_step({d});
-    }
+  overlays();
   return b.finish();
 }
 

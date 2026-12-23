@@ -83,7 +83,7 @@ void register_today_kinds(Registry& r) {
   composite.ids = true;
   r.add_kind(std::move(composite));
 
-  for (OutputKind o : {OutputKind::Rgba8, OutputKind::Nv12, OutputKind::Surface}) {
+  for (OutputKind o : {OutputKind::Rgba8, OutputKind::Nv12, OutputKind::Surface, OutputKind::Surface10}) {
     NodeKind out;
     out.id = output_kind_id(o);
     out.stage = Stage::Output;
@@ -100,6 +100,7 @@ const char* output_kind_id(OutputKind k) {
     case OutputKind::Rgba8: return "engine.out.rgba8";
     case OutputKind::Nv12: return "engine.out.nv12";
     case OutputKind::Surface: return "engine.out.surface";
+    case OutputKind::Surface10: return "engine.out.surface10";
   }
   return "?";
 }

@@ -159,6 +159,8 @@ struct KernelInfo {
 inline constexpr std::uint32_t kTimeLeaf = 0xFFFFFFFFu;
 inline constexpr std::uint32_t kReadLeaf = 0x80000000u;
 
+class FormulaTable;  // formulas.h
+
 struct NodePrep {
   std::int32_t parent = -1;
   std::vector<std::uint32_t> children;  // in node order
@@ -329,6 +331,20 @@ struct NodePrep {
   /// of the polyline at each instant (run_geometry), its local bounds the whole polyline's.
   std::shared_ptr<const TrailPrep> trail;
 
+  /// The gradients its fill and stroke use (package.fbs PaintUse), and whether one lies in the node's box.
+  struct PaintPrep {
+    std::uint32_t node = 0;            // the gradient
+    std::vector<std::uint32_t> stops;  // its GradientStop nodes
+    bool radial = false, box = false, premultiplied = false;
+    S::Spread spread = S::Spread::Pad;
+    S::Interpolation interpolation = S::Interpolation::Encoded;
+    std::array<double, 6> place{1, 0, 0, 1, 0, 0};
+  };
+  std::shared_ptr<const PaintPrep> fill_paint, stroke_paint;
+  bool uses_paint() const { return fill_paint || stroke_paint; }
+  bool in_paint_box() const { return (fill_paint && fill_paint->box) || (stroke_paint && stroke_paint->box); }
+  S::BlendMode blend = S::BlendMode::Normal;
+
   S::FillRule fill_rule = S::FillRule::NonZero;
   // A Path2D's stroke style (package.fbs Path2D); every other 2D draw strokes with the defaults.
   S::LineJoin join = S::LineJoin::Miter;
@@ -343,6 +359,20 @@ struct NodePrep {
            kind == S::NodeKind::Glyph;
   }
 };
+
+/// Whether a node's Gradient step follows something that varies: its geometry where a use lies in its box, and the
+/// properties of what it uses. `any(node, ids)`: whether one of these properties of that node does.
+template <class Any>
+bool gradient_follows(const NodePrep& p, bool geometry, Any&& any) {
+  for (const auto& use : {p.fill_paint, p.stroke_paint}) {
+    if (!use) continue;
+    if (use->box && geometry) return true;
+    if (any(use->node, std::span<const S::PropertyId>(kGradientProps))) return true;
+    for (std::uint32_t s : use->stops)
+      if (any(s, std::span<const S::PropertyId>(kStopProps))) return true;
+  }
+  return false;
+}
 
 /// The scene the step functions run in (run_step, run_geometry, both take_reads, relative,
 /// base_value, subtree_box, and track_value, take_in_force and warp_at, which pass it on): a
@@ -532,6 +562,7 @@ struct SceneEvaluator::Impl {
   double curve_tolerance = 0;                             // frame units (scene.cpp)
   std::map<ir::Hash, std::vector<std::uint8_t>> derived;  // kernels
   std::array<bool, kPropertyCount> active{};               // properties evaluation computes (scene.cpp)
+  bool blends = false;  // some node's blend is not Normal
   EvaluatedNode blank;  // every property at its unset value: the start of each evaluated node
   /// The redraw slots' placed paths (PlacedMemo), under EvaluatorOptions::placed_bytes.
   PlacedMemo placed{kPlacedBytes};
@@ -738,7 +769,10 @@ struct SceneEvaluator::Impl {
   /// `scene` made blank_scene(t) in place, its storage reused.
   void blank_into(std::int64_t t, EvaluatedScene& scene) const;
   /// Runs step `s` of `order` at `t` in `scene`, the clips `activation` leaves out left out.
-  void run_step(const StepScene& scene, std::size_t s, std::int64_t t, const Activation& activation) const;
+  /// `formulas`: a worker's table of formula values (formulas.h), which gives the step's value where it
+  /// holds it, the same bits; null: every value is evaluated here.
+  void run_step(const StepScene& scene, std::size_t s, std::int64_t t, const Activation& activation,
+                FormulaTable* formulas = nullptr) const;
   /// Node i's transform in its parent's frame at `t` (EvaluatedNode::local) from its
   /// evaluated properties `n`: T * R * Rz(angle) * S, a Glyph's item placement and the
   /// layout origin in force. The one list of the factors the world transform and a read in
@@ -754,8 +788,10 @@ struct SceneEvaluator::Impl {
   const Mat4& relative(const StepScene& scene, std::uint32_t n, std::uint32_t frame,
                        const Activation& activation) const;
   /// Node i's geometry and bounds at `t`; its trim and dash only when `ops` is set.
+  /// `points`, `box`: an ExprPath's points at `t` where the caller has them (run_step), else null.
   void run_geometry(const StepScene& scene, std::uint32_t i, std::int64_t t, const Activation& activation,
-                    bool ops) const;
+                    bool ops, const std::shared_ptr<EvaluatedPath>* points = nullptr,
+                    const Bounds* box = nullptr) const;
   /// Takes the values of the reads `step` waits for into `scene`, in the state
   /// `activation` evaluates (a layout pose in a read in a frame follows it).
   void take_reads(const EvalStep& step, const StepScene& scene, const Activation& activation) const;

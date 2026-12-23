@@ -157,6 +157,7 @@ bool fits(const FitContext& c, uint64_t from) {
   try {
     const regions::FrameContext& ctx = regions::FrameContext::from(c.frame);
     const ir::Hash step = step_of(c.nodes);
+    if (from && frame_data(ctx).light_steps() == LightSteps::Gpu) from = 1;
     // Before the input is laid out, which a step left to the CPU does without.
     if (const uint64_t points = from ? frame_data(ctx).points(step, ctx) : 0; points < from)
       return c.within("path points short of what the front passes are for", from - points, 0);
@@ -187,7 +188,7 @@ Sizes sizes(const SizeContext& c) {
       s.error = "coverage2d: the step was not laid out at the node's size";
     if (!s.error.empty()) return s;
     const Upload& u = front->upload;
-    s.slots = {4 * kConstantWords, std::max<uint64_t>(u.draws.size() * sizeof(bin::Draw), 4), std::max<uint64_t>(4ull * u.path_words, 4),
+    s.slots = {4 * kConstantWords, std::max<uint64_t>(u.draws.size() * sizeof(bin::Draw) + 4 * u.gradients.size(), 4), std::max<uint64_t>(4ull * u.path_words, 4),
                4ull * u.bounds.work_words, 4ull * u.bounds.report_words, 4 * K_WORDS};
     s.counts = counts(u);
     const uint64_t limit = c.slot_bytes_limit ? c.slot_bytes_limit : UINT64_MAX;
@@ -207,8 +208,10 @@ void cpu(const CpuContext& c) {
   std::memcpy(c.stream[Constants].data(), u.constants.data(), sizeof u.constants);
   std::memcpy(c.stream[Constants].data() + sizeof u.constants, pattern.data(), sizeof pattern);
   if (!u.draws.empty()) std::memcpy(c.stream[Draws].data(), u.draws.data(), u.draws.size() * sizeof(bin::Draw));
+  if (!u.gradients.empty())
+    std::memcpy(c.stream[Draws].data() + u.draws.size() * sizeof(bin::Draw), u.gradients.data(), 4 * u.gradients.size());
   bin::write_paths(u, c.stream[Paths]);
-  count_stream(4 * kConstantWords + u.draws.size() * sizeof(bin::Draw) + 4ull * u.path_words);
+  count_stream(4 * kConstantWords + u.draws.size() * sizeof(bin::Draw) + 4 * u.gradients.size() + 4ull * u.path_words);
 }
 
 void record(RecordContext& c, const Options& o) {
@@ -227,7 +230,7 @@ void record(RecordContext& c, const Options& o) {
     use[role] = c.uses[k][0];
     at[role] = role == Ids ? e->handle(use[role]) : e->address(use[role]);
   }
-  gpu::Pipeline* pipeline = c.pipelines[s.kernel];
+  gpu::Pipeline* pipeline = c.pipelines[s.kernel + (u.plain || s.kernel < Records ? 0 : kKernels - Records)];
   if (s.kernel < Records) {
     bin::Push p{at[Constants], at[Draws], at[Paths], at[Work], at[Report]};
     U groups = 1;
@@ -295,7 +298,9 @@ Implementation front_member(const Options& o) {
   i.classes = {gpu::DeviceClass::VulkanCore};
   const auto front = bin::shaders::coverage2d_bin(), record_of = bin::shaders::coverage2d_record(), one = bin::shaders::coverage2d_tile(),
              batch = bin::shaders::coverage2d_batch(), any = bin::shaders::coverage2d_fine();
-  i.exec.modules = {front, record_of, one, batch, any};
+  const auto record_paint = bin::shaders::coverage2d_record_paint(), one_paint = bin::shaders::coverage2d_tile_paint(),
+             batch_paint = bin::shaders::coverage2d_batch_paint(), any_paint = bin::shaders::coverage2d_fine_paint();
+  i.exec.modules = {front, record_of, one, batch, any, record_paint, one_paint, batch_paint, any_paint};
   const std::pair<std::shared_ptr<const gpu::ShaderModule>, const char*> kernels[] = {
       {front, "binDraws"}, {front, "binPrep"}, {front, "binCurves"}, {front, "binCount"}, {front, "binRows"}, {front, "binScan"},
       {front, "binPlace"}, {record_of, "tileRecords"}, {one, "fineTiles"}, {batch, "fineTiles"}, {any, "fineTiles"}, {record_of, "flatIds"}};
@@ -304,6 +309,11 @@ Implementation front_member(const Options& o) {
     const auto& [module, entry] = kernels[stage.kernel];
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, stage.name});
   }
+  // From Records on, for steps with a gradient or a blend, in the same order.
+  const std::shared_ptr<const gpu::ShaderModule> paints[] = {record_paint, one_paint, batch_paint, any_paint, record_paint};
+  static_assert(std::size(paints) == kKernels - Records);
+  for (U k = Records; k < kKernels; ++k)
+    i.exec.pipelines.push_back(gpu::ComputePipelineDesc{paints[k - Records], kernels[k].second, std::string(stages()[k].name) + ".paint"});
   i.exec.plan = [o](auto shapes, const PlanContext& pc) { return plan(shapes, pc, o); };
   i.exec.fits = [from = front_from(o)](const FitContext& c) { return fits(c, from); };
   i.exec.sizes = sizes;

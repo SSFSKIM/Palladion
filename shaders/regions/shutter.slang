@@ -271,7 +271,8 @@ void open(int2 at) {
     g.given[kOpenHead + n] = tile;
 }
 void openAround(float2 at) {
-    const int2 lo = int2(floor(at - g.p->tolerance)), hi = int2(floor(at + g.p->tolerance));
+    const float reach = g.p->tolerance + 2.0;  // the read there takes four pixels across
+    const int2 lo = int2(floor(at - reach)), hi = int2(floor(at + reach));
     open(lo);
     open(int2(hi.x, lo.y));
     open(int2(lo.x, hi.y));
@@ -482,8 +483,8 @@ bool lookUnder(float2 at, float f, float2 v, inout Hit hit) {
         if (!isOpen(on.xy)) return false;
         const float2 motion = r.motion0.Load(on), p = at - f * motion;
         if (all(abs(p - q) < 0.75)) {
-            const Bilinear b = bilinear(p);
-            if (!inside(p) || !isOpen(b.a) || !isOpen(b.b) || !isOpen(int2(b.a.x, b.b.y)) || !isOpen(int2(b.b.x, b.a.y))) return false;
+            const Cubic c = cubicAt(p);
+            if (!inside(p) || !isOpen(texel(c, 0u).xy) || !isOpen(texel(c, 3u).xy) || !isOpen(texel(c, 12u).xy) || !isOpen(texel(c, 15u).xy)) return false;
             hit.at = p;
             hit.near = r.near0.Load(on).x;
             hit.motion = motion;

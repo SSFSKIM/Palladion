@@ -72,6 +72,11 @@ severity = "warning"
 summary = "The frame loop, which draws a finished video by default, does not draw this one: its device, its preset, its encoder or something in the scene. The present renderer drew it instead, whole. The video is right; making it took longer than the frame loop would have."
 fix = "Nothing has to change. The message says what the loop refused; PALLADION_FRAME_PATH=present asks for the present renderer without the attempt."
 
+[TEN_BITS_REFUSED]
+severity = "warning"
+summary = "A finished video's samples have 10 bits by default, and this device's encoder did not take them. The video was made with 8 bits instead, whole: slow gradients may show bands."
+fix = "Nothing has to change. The message says what was refused; --bits 8 asks for 8 bits without the attempt, and --bits 10 makes the refusal an error."
+
 [FRAME_UNRESOLVED]
 severity = "error"
 summary = "A frame descriptor names no frame of the scene: its anchor is no generated clip's key, or the index it reaches (an index as given, or a clip's solved start or end plus the offset) is outside the scene's frames. It is never clamped."

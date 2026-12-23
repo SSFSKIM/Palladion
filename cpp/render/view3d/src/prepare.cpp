@@ -243,6 +243,8 @@ std::vector<uint32_t> pack_cards(PreparedView& p, const scene::Scene3& s, const 
       p.entities.push_back(d.entity ? d.entity : card.entity);
       std::shared_ptr<const SlugShape> shape;
       try {
+        if (d.gradient) throw std::invalid_argument("a gradient on a card is not drawn yet");
+        if (d.blend != schema::BlendMode::Normal) throw std::invalid_argument("a blend mode on a card is not drawn yet");
         if (d.stroke || d.paint != scene::PaintKind::Solid) throw std::invalid_argument("cards require solid fills");
         for (float v : {d.color[0], d.color[1], d.color[2], d.color[3], d.opacity})
           if (!(v >= 0 && v <= 1)) throw std::invalid_argument("colour or opacity outside [0, 1]");

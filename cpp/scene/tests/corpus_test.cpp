@@ -47,6 +47,112 @@ TEST(SceneCorpus, FillAndStroke) {
   EXPECT_EQ(o->counts().inexact_nodes, 0u);  // the walk without D19 (Writer::overlay_step_exact)
 }
 
+// C2's gradients: one definition two draws use, its end, a stop's place, its colour and its alpha each animated over
+// its own frames; a still one; a box that follows a moving shape; under a view group that zooms past K5.d's switch.
+TEST(SceneCorpus, GradientsWhoseEveryNumberMoves) {
+  for (const bool zoom : {false, true}) {
+    Package s;
+    Spans span{s, {}};
+    const auto view = s.group();
+    if (zoom) {
+      s.pkg->composition->view_group = view;
+      s.tween(view, P::Scale, span(0, 20), constant({1, 1, 1}), constant({3000, 3000, 1}));
+    }
+    const auto stops = s.stop_list({{0, {1, 0, 0}}, {0.5, {0, 1, 0}, 0.5}, {1, {0, 0, 1}}});
+    const auto moving = s.gradient<S::LinearGradientT>(stops, {0, 0, 0}, {1, 0, 0}, S::Spread::Reflect);
+    const auto rings = s.gradient<S::RadialGradientT>(s.stop_list({{0, {1, 1, 0}}, {1, {0, 1, 1}}}), {0.5, 0.5, 0}, {0.5, 0.5, 0.5});
+    s.tween(moving, P::GradientTo, span(1, 4), constant({1, 0, 0}), constant({0.5, 0.5, 0}));
+    s.tween(stops + 2, P::StopOffset, span(6, 3), constant({0.5}), constant({0.9}));
+    s.tween(stops + 2, P::FillColor, span(10, 3), constant({0, 1, 0}), constant({1, 1, 1}));
+    s.tween(stops + 1, P::Opacity, span(14, 3), constant({1}), constant({0}));
+    const auto a = s.path(view, unit_square()), b = s.path(view, unit_square()), still = s.path(view, unit_square());
+    for (const auto n : {a, b, still}) styled(s, n);
+    s.paint_with(a, true, moving, S::PaintUnit::Box);
+    s.paint_with(b, false, moving);
+    s.paint_with(still, true, rings, S::PaintUnit::Box, std::array<double, 6>{1, 0.25, 0, 1, 0, 0});
+    const E grown = 1.0 + s.b.time(), zero = s.b.constant(0);
+    using V = S::PathVerb;
+    const auto shape = s.expr_path(view, path_verbs({V::MoveTo, V::LineTo, V::QuadTo, V::Close}),
+                                   {zero, zero, grown, zero, grown, grown, zero, s.b.constant(1)});
+    styled(s, shape);
+    s.paint_with(shape, true, rings, S::PaintUnit::Box);
+    s.tween(b, P::Translation, span(12, 5), constant({0, 0, 0}), constant({0.5, 0, 0}));
+    span.finish(20);
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    expect_same(zoom ? "gradients-zoomed" : "gradients", *built);
+    if (zoom) continue;
+    // Two draws of one definition hold one stop list; in the frames in which it stands still it has one hash.
+    ir::Diagnostics d;
+    const auto o = OpenedScene::open(built->file, d);
+    ASSERT_TRUE(o) << messages(d);
+    Worker w(o);
+    const auto lists = [&](std::int64_t f) {
+      const auto desc = w.describe(f, {1}, d);
+      EXPECT_TRUE(desc) << messages(d);
+      std::vector<std::shared_ptr<const StopList>> out;
+      if (desc)
+        for (const Draw2* r : desc->overlay[0]->draws)
+          if (r->gradient) out.push_back(r->gradient->stops);
+      return out;
+    };
+    const auto first = lists(3), second = lists(4), third = lists(8);
+    ASSERT_EQ(first.size(), 4u);
+    EXPECT_EQ(first[0], first[1]);
+    EXPECT_EQ(first[2], first[3]);
+    EXPECT_NE(first[0], first[2]);
+    EXPECT_EQ(first[0]->hash, second[0]->hash);
+    EXPECT_NE(first[0]->hash, third[0]->hash);
+    EXPECT_EQ(first[2]->hash, third[2]->hash);
+  }
+}
+
+// Every blend mode without 3D, on moving and on still draws, drawn or hidden; and Plus beside a mesh. A step lies on
+// the background exactly where a draw shown in the frame blends and the frame has no 3D.
+TEST(SceneCorpus, BlendModes) {
+  for (const std::string name : {"blends", "blends-3d", "blends-zoomed"}) {
+    const bool solid = name == "blends-3d";
+    Package s;
+    Spans span{s, {}};
+    s.pkg->composition->background = std::make_unique<S::Vec3>(0.1, 0.2, 0.3);
+    const auto view = s.group();
+    if (name == "blends-zoomed") {
+      s.pkg->composition->view_group = view;
+      s.tween(view, P::Scale, span(2, 12), constant({1, 1, 1}), constant({1.5, 1.5, 1}));
+    }
+    if (solid) {
+      s.mesh(0);
+      s.base(s.camera(), P::Translation, constant({0, -5, 0}));
+    }
+    styled(s, s.path(view, unit_square()));
+    const int last = solid ? 1 : int(S::BlendMode::MAX);
+    std::vector<std::uint32_t> nodes;
+    for (int m = 1; m <= last; ++m) {
+      const auto n = s.path(view, unit_square());
+      styled(s, n, 0, 1);
+      s.pkg->composition->nodes[n]->blend = S::BlendMode(m);
+      nodes.push_back(n);
+      if (m % 2) s.tween(n, P::Translation, span(m, 3), constant({0, 0, 0}), constant({0.5, 0.25, 0}));
+    }
+    // All hidden from frame 12 on: the frame no longer blends.
+    const E shown = select(lt(s.b.time(), s.b.constant(12.0 / 60)), s.b.constant(1.0), s.b.constant(0.0));
+    for (const auto n : nodes) s.base(n, P::Visible, expr({shown.id}));
+    span.finish(16);
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    expect_same(name, *built);
+    ir::Diagnostics d;
+    const auto o = OpenedScene::open(built->file, d);
+    ASSERT_TRUE(o) << messages(d);
+    Worker w(o);
+    for (const std::int64_t f : {0, 5, 11, 12, 15}) {
+      const auto desc = w.describe(f, {1}, d);
+      ASSERT_TRUE(desc) << messages(d);
+      EXPECT_EQ(desc->overlay[0]->base.has_value(), !solid && f < 12) << "frame " << f;
+    }
+  }
+}
+
 TEST(SceneCorpus, TrimAndDashIdentityAtOneShutterStepOnly) {
   // TrimEnd from 1 (the identity: the resource by its hash) to 0.5 over a span starting at frame
   // 10, so frame 10's first shutter step draws the resource and its later ones its cut: the frame

@@ -38,6 +38,9 @@ struct Assembly : ::testing::Test {
     }
     std::string at(const std::string& name) const { return (dir / name).string(); }
 
+    // A video of an encoder's, which a chunk is: its pictures, and how many times over make `frames` at least.
+    static std::string hevc(const char* name) { return std::string(PLD_HEVC_REPEATS_DATA) + "/" + name; }
+    static std::vector<std::string> hevc(const char* name, size_t count) { return std::vector<std::string>(count, hevc(name)); }
     // `frames` of a moving pattern from `first` on.
     std::string chunk(const std::string& name, int first, int frames, const std::string& rate,
                       std::vector<std::string> codec, const std::string& size = "64x48") {
@@ -81,6 +84,19 @@ struct Assembly : ::testing::Test {
         std::memcpy(s.data(), r.out.data(), s.size() * 4);
         return s;
     }
+    // encodeSound's own file, whose first packet is before the track.
+    std::vector<float> track(const std::string& file) {
+        std::vector<float> s = sound(file);
+        s.erase(s.begin(), s.begin() + std::min<long>(1024, long(s.size())));
+        return s;
+    }
+    // ffprobe's `entries` of one stream, a line each.
+    std::string probe(const std::string& file, const char* stream, const char* entries) {
+        const RunResult r = run(pinnedTool("ffprobe"), {"-v", "error", "-select_streams", stream, "-show_data_hash", "sha256", "-show_entries", entries, "-of", "csv=p=0", file});
+        EXPECT_EQ(r.status, 0) << r.err;
+        EXPECT_EQ(r.err, "");
+        return r.out;
+    }
     size_t filesLeft() const {
         size_t n = 0;
         for (const auto& e : fs::directory_iterator(dir)) n += e.path().filename().string()[0] == '.';
@@ -95,7 +111,7 @@ size_t loudest(const std::vector<float>& s, size_t from, size_t to) {
     return best;
 }
 
-const std::vector<std::string> kFfv1 = {"-c:v", "ffv1", "-pix_fmt", "bgra"}, kMpeg4 = {"-c:v", "mpeg4", "-bf", "0"};
+const std::vector<std::string> kFfv1 = {"-c:v", "ffv1", "-pix_fmt", "bgra"};
 
 }  // namespace
 
@@ -124,9 +140,11 @@ TEST_F(Assembly, AStemPlaysFromInsideItsFile) {
     std::string error;
     ASSERT_TRUE(mix({s}, 3 * kS, {}, &m, &error)) << error;
     EXPECT_EQ(loudest(m.samples, 0, 144000), 48000u + 14400 - 12000);
+    EXPECT_NEAR(m.played.at(0), 0.15, 1e-4) << "what the file had left";
     s.from = 100 * kS;
     ASSERT_TRUE(mix({s}, 3 * kS, {}, &m, &error)) << error;
     EXPECT_EQ(m.loudness, -1e9) << "nothing is left to play";
+    EXPECT_EQ(m.played.at(0), 0);
 }
 
 TEST_F(Assembly, SoundSitsOnItsSampleInBothContainers) {
@@ -143,10 +161,9 @@ TEST_F(Assembly, SoundSitsOnItsSampleInBothContainers) {
     for (const char* ext : {".mp4", ".mkv"}) {
         const bool mkv = std::string(ext) == ".mkv";
         AssemblyRequest q;
-        q.chunks = {chunk(std::string("a") + ext, 0, 100, "60", mkv ? kFfv1 : kMpeg4),
-                    chunk(std::string("b") + ext, 100, 80, "60", mkv ? kFfv1 : kMpeg4)};
-        q.frames = 180;
-        q.sound = at(mkv ? "s.mka" : "s.m4a");
+        q.chunks = mkv ? std::vector{chunk("a.mkv", 0, 100, "60", kFfv1), chunk("b.mkv", 100, 80, "60", kFfv1)} : hevc("nvenc-360p.hevc", 8);
+        q.frames = mkv ? 180 : 192;
+        q.sound = at(mkv ? "s.mka" : "s.aac");
         q.soundSamples = m.frames();
         ASSERT_TRUE(encodeSound(m, q.sound, &error)) << error;
         q.output = at(std::string("out") + ext);
@@ -157,6 +174,107 @@ TEST_F(Assembly, SoundSitsOnItsSampleInBothContainers) {
         EXPECT_NEAR(double(loudest(s, 72000, 144000)), 132000, 1) << ext;
         if (mkv) EXPECT_NEAR(s[24000], m.samples[24000], 1e-4) << "as loud as the mix";
     }
+}
+
+// The .mp4 is written here (mp4.h): a reader finds in it what ffmpeg's own join of the same chunks holds.
+TEST_F(Assembly, AnMp4IsWhatFfmpegsWouldBe) {
+    Mix m;
+    std::string error;
+    ASSERT_TRUE(mix({stem(click("one.wav", 48000, 2.1), kS / 7)}, 3 * kS, {}, &m, &error)) << error;
+    ASSERT_TRUE(encodeSound(m, at("s.aac"), &error)) << error;
+    ASSERT_EQ(run(pinnedTool("ffmpeg"), {"-v", "error", "-y", "-i", at("s.aac"), "-c", "copy", at("s.mp4")}).status, 0);
+    const std::string packets = probe(at("s.mp4"), "a:0", "packet=data_hash");  // without their ADTS headers
+    struct Case {
+        const char* file;
+        int frames;
+        Rate rate;
+    };
+    for (const Case& c : {Case{"nvenc-360p.hevc", 24, {60, 1}}, Case{"vt-360p.hevc", 12, {30000, 1001}}, Case{"nvenc-2160p.hevc", 8, {24, 1}}}) {
+        SCOPED_TRACE(c.file);
+        AssemblyRequest q;
+        q.chunks = hevc(c.file, 3);
+        q.frames = uint64_t(c.frames) * 3;
+        q.rate = c.rate;
+        q.output = at("out.mp4");
+        std::ofstream list(at("list"));
+        for (const std::string& f : q.chunks) list << "file 'file:" << f << "'\n";
+        list.close();
+        const std::string n = "round(N*" + std::to_string(c.rate.den) + "/" + std::to_string(c.rate.num) + "/TB)",
+                          next = "round((N+1)*" + std::to_string(c.rate.den) + "/" + std::to_string(c.rate.num) + "/TB)";
+        std::vector<std::string> args = {"-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", at("list"), "-map", "0:v:0", "-c:v", "copy", "-bsf:v",
+                                         "setts=pts='" + n + "':dts='" + n + "':duration='" + next + "-" + n + "'," + hevcMetadataFilter()};
+        for (const std::string& a : ffmpegTagArgs()) args.push_back(a);
+        for (const std::string& a : {std::string("-tag:v:0"), std::string("hvc1"), std::string("-video_track_timescale"), std::to_string(c.rate.num), at("theirs.mp4")}) args.push_back(a);
+        const RunResult r = run(pinnedTool("ffmpeg"), args);
+        ASSERT_EQ(r.status, 0) << r.err;
+        for (const bool heard : {false, true}) {
+            q.sound = heard ? at("s.aac") : "";
+            q.soundSamples = heard ? m.frames() : 0;
+            ASSERT_TRUE(assemble(q, &error)) << error;
+            for (const char* e : {"packet=pts,dts,duration,size,flags,data_hash",
+                                  "stream=codec_name,profile,codec_tag_string,width,height,pix_fmt,level,color_range,color_space,color_transfer,color_primaries,"
+                                  "chroma_location,r_frame_rate,avg_frame_rate,time_base,start_pts,duration_ts,nb_frames,extradata_hash"})
+                EXPECT_EQ(probe(q.output, "v:0", e), probe(at("theirs.mp4"), "v:0", e));
+            EXPECT_EQ(frameHashes(q.output), frameHashes(at("theirs.mp4")));
+        }
+        EXPECT_EQ(probe(q.output, "a:0", "stream=codec_name,profile,sample_rate,channels,start_time,duration_ts,nb_frames"),
+                  "aac,LC,48000,2,0.000000," + std::to_string(m.frames()) + ",142\n");
+        EXPECT_EQ(probe(q.output, "a:0", "packet=data_hash"), packets);
+        // The index is in front, and nothing is behind what it speaks of.
+        std::ifstream f(q.output, std::ios::binary);
+        std::string b(64, '\0');
+        f.read(b.data(), 64);
+        EXPECT_EQ(b.substr(4, 4) + b.substr(32, 4), "ftypmoov");
+        EXPECT_EQ(filesLeft(), 0u);
+    }
+}
+
+TEST_F(Assembly, AnMp4IsOfHevcStreamsOfOneKind) {
+    std::ofstream(at("out.mp4")) << "the old video";
+    AssemblyRequest q;
+    q.output = at("out.mp4");
+    const auto refused = [&](std::vector<std::string> chunks, uint64_t frames, const std::string& why) {
+        q.chunks = std::move(chunks), q.frames = frames;
+        std::string error;
+        EXPECT_FALSE(assemble(q, &error));
+        EXPECT_NE(error.find(why), std::string::npos) << error;
+        std::ifstream f(at("out.mp4"));
+        std::string s;
+        std::getline(f, s);
+        EXPECT_EQ(s, "the old video");
+        EXPECT_EQ(filesLeft(), 0u);
+    };
+    const std::string a = hevc("nvenc-360p.hevc");
+    refused({a, hevc("vt-360p.hevc")}, 36, "vt-360p.hevc was encoded with other parameters");
+    refused({a, at("gone.hevc")}, 48, "gone.hevc cannot be read");
+    refused({chunk("a.mkv", 0, 10, "30", kFfv1)}, 10, "a.mkv cannot be read");
+    refused({a, a}, 47, "has 48 frames, not 47");
+    // A stream cut off inside a picture is a whole one to this reader: a chunk is checked by its digest before.
+    std::ifstream in(a, std::ios::binary);
+    const std::string all(std::istreambuf_iterator<char>(in), {});
+    std::ofstream(at("tail.hevc"), std::ios::binary) << all.substr(all.find(std::string("\0\0\1", 3), 3000));
+    refused({a, at("tail.hevc")}, 47, "tail.hevc cannot be read: it does not open with");
+    std::string error;
+    std::ofstream(at("ended.hevc"), std::ios::binary) << all << std::string("\0\0\1\x48\1", 5);  // says that the sequence ends
+    q.chunks = {at("ended.hevc"), a}, q.frames = 48, q.output = at("ended.mp4");
+    EXPECT_TRUE(assemble(q, &error)) << error;
+    EXPECT_EQ(frameHashes(q.output).size(), 48u);
+    q.output = at("out.mp4");
+    std::ofstream(at("s.aac")) << "not a sound";
+    q.sound = at("s.aac"), q.soundSamples = 38400;
+    refused({a}, 24, "is not AAC in ADTS");
+}
+
+// A decoded sound is the same one to the mix.
+TEST_F(Assembly, ADecodedSoundIsReadInPlace) {
+    const std::string take = click("one.wav", 24000, 0.4, 5000);
+    std::string error;
+    ASSERT_TRUE(decodeSound(take, at("decoded.wav"), &error)) << error;
+    Mix a, b;
+    ASSERT_TRUE(mix({stem(take, kS / 3)}, kS, {}, &a, &error)) << error;
+    ASSERT_TRUE(mix({stem(at("decoded.wav"), kS / 3)}, kS, {}, &b, &error, at("no ffmpeg"))) << error;
+    EXPECT_EQ(a.samples, b.samples);
+    EXPECT_FALSE(decodeSound(at("gone.wav"), at("x.wav"), &error));
 }
 
 TEST_F(Assembly, TheMixIsTheSumAtOneGain) {
@@ -213,8 +331,9 @@ TEST_F(Assembly, AMixTooShortToMeasureIsStillHeldUnderTheCeiling) {
 TEST_F(Assembly, TheRateIsTheRequestsWhateverTheChunksSay) {
     for (const char* ext : {".mp4", ".mkv"}) {
         AssemblyRequest q;
-        q.chunks = {chunk(std::string("a") + ext, 0, 11, "30", std::string(ext) == ".mkv" ? kFfv1 : kMpeg4)};
-        q.frames = 11;
+        const bool mkv = std::string(ext) == ".mkv";
+        q.chunks = mkv ? std::vector{chunk("a.mkv", 0, 11, "30", kFfv1)} : hevc("vt-360p.hevc", 1);
+        q.frames = mkv ? 11 : 12;
         q.rate = {60, 1};
         q.output = at(std::string("out") + ext);
         std::string error;
@@ -254,6 +373,25 @@ TEST_F(Assembly, RefusalsNameTheirCauseAndLeaveTheOldFile) {
     EXPECT_FALSE(mix({stem(a, 0)}, kS, {}, &m, &error)) << "a file with no sound";
 }
 
+// Matroska rounds a packet's time and its length to a millisecond each, so the end of a sound may read a whole one off.
+TEST_F(Assembly, ALosslessVideoOfAnyLengthHasItsSound) {
+    const std::string take = click("take.wav", 48000, 8);
+    for (const int frames : {30, 60, 90, 120, 150, 151, 157, 211, 240}) {
+        Mix m;
+        std::string error;
+        ASSERT_TRUE(mix({stem(take, 0)}, frames * kS / 30, {}, &m, &error)) << error;
+        AssemblyRequest q;
+        q.chunks = {chunk("a.mkv", 0, frames, "30", kFfv1)};
+        q.frames = uint64_t(frames);
+        q.rate = {30, 1};
+        q.sound = at("s.mka");
+        q.soundSamples = m.frames();
+        ASSERT_TRUE(encodeSound(m, q.sound, &error)) << error;
+        q.output = at("out.mkv");
+        EXPECT_TRUE(assemble(q, &error)) << frames << " frames: " << error;
+    }
+}
+
 // 29.97 fps: a frame is 1601.6 samples, so neither a start nor the end falls on one.
 TEST_F(Assembly, FramesThatAreNotWholeSamplesRoundOnceEach) {
     const int64_t frame = kS * 1001 / 30000;
@@ -263,10 +401,10 @@ TEST_F(Assembly, FramesThatAreNotWholeSamplesRoundOnceEach) {
     EXPECT_EQ(m.frames(), 1640038u);  // 1024 x 1601.6 = 1640038.4
     EXPECT_EQ(loudest(m.samples, 0, m.frames()), 1606405u);  // 1003 x 1601.6 = 1606404.8
     AssemblyRequest q;
-    q.chunks = {chunk("a.mp4", 0, 1024, "30000/1001", kMpeg4)};
-    q.frames = 1024;
+    q.chunks = hevc("nvenc-360p.hevc", 43);
+    q.frames = 43 * 24;  // eight past the sound's end
     q.rate = {30000, 1001};
-    q.sound = at("s.m4a");
+    q.sound = at("s.aac");
     q.soundSamples = m.frames();
     ASSERT_TRUE(encodeSound(m, q.sound, &error)) << error;
     q.output = at("out.mp4");
@@ -299,12 +437,9 @@ TEST_F(Assembly, ALongSoundIsTheSameTrackThroughItsJoins) {
         }
         std::ofstream(at("calls"), std::ios::trunc);
         std::string error;
-        ASSERT_TRUE(encodeSound(m, at("s.m4a"), &error, at("ffmpeg"))) << error;
-        EXPECT_EQ(fs::file_size(at("calls")), 14u) << "thirteen pieces and their joining";
-        const RunResult p = run(pinnedTool("ffprobe"), {"-v", "error", "-show_entries", "stream=start_time,duration_ts", "-of",
-                                                        "csv=p=0", at("s.m4a")});
-        EXPECT_EQ(p.out, "0.000000," + std::to_string(n) + "\n") << p.err;
-        const std::vector<float> s = sound(at("s.m4a"));
+        ASSERT_TRUE(encodeSound(m, at("s.aac"), &error, at("ffmpeg"))) << error;
+        EXPECT_EQ(fs::file_size(at("calls")), 13u) << "pieces";
+        const std::vector<float> s = track(at("s.aac"));
         ASSERT_GE(s.size(), n);
         // The error against the mix, a sixteenth of a second at a time: near a join (every 234 packets) as elsewhere.
         double join = 0, elsewhere = 0;
@@ -332,9 +467,9 @@ TEST_F(Assembly, ALongSoundIsTheSameTrackThroughItsJoins) {
         }
         std::ofstream(at("calls"), std::ios::trunc);
         std::string error;
-        ASSERT_TRUE(encodeSound(m, at("one.m4a"), &error, at("ffmpeg"))) << error;
-        EXPECT_EQ(fs::file_size(at("calls")), 7u) << "five pieces, two of them again as one, and their joining";
-        const std::vector<float> s = sound(at("one.m4a"));
+        ASSERT_TRUE(encodeSound(m, at("one.aac"), &error, at("ffmpeg"))) << error;
+        EXPECT_EQ(fs::file_size(at("calls")), 6u) << "five pieces, and two of them again as one";
+        const std::vector<float> s = track(at("one.aac"));
         ASSERT_GE(s.size(), n);
         double e = 0;
         for (size_t i = cut - 48000; i < cut + 48000; ++i) e += std::pow(double(s[i]) - m.samples[i * 2], 2);
@@ -351,8 +486,8 @@ TEST_F(Assembly, ALongSoundIsTheSameTrackThroughItsJoins) {
     Mix m;
     m.samples.resize(65 * 48000);
     std::string error;
-    EXPECT_FALSE(encodeSound(m, at("t.m4a"), &error, at("short")));
+    EXPECT_FALSE(encodeSound(m, at("t.aac"), &error, at("short")));
     EXPECT_NE(error.find("200 packets of a piece of the sound in place of "), std::string::npos) << error;
-    EXPECT_FALSE(fs::exists(at("t.m4a")));
+    EXPECT_FALSE(fs::exists(at("t.aac")));
     EXPECT_EQ(filesLeft(), 0u);
 }
