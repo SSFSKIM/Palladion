@@ -4,7 +4,6 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
-#include <cstdlib>
 #include <numbers>
 #include <span>
 #include <vector>
@@ -23,7 +22,7 @@ inline bool square_sides(const Mat4& m) {
 
 /// An automatic fill's colour is chosen, not only found. Its amount is what surfaces of the scene's mean colour send on, but
 /// of at least this luminance: among dark things what no lamp reaches would be black.
-inline constexpr double kFillLeast = .18;
+inline constexpr double kFillLeast = .35;
 /// And of the hue which that light has, only so much: the rest is white, which reads as a cool shade under a warm sun, where
 /// the lamps' and the surfaces' own hue twice over would take every shade's colour away.
 inline constexpr double kFillHue = .25;
@@ -31,13 +30,11 @@ inline constexpr double kFillHue = .25;
 /// What surfaces of a mean colour send on of the light that falls on them, as an automatic fill has it.
 inline std::array<double, 3> sent_on(std::array<double, 3> color, const std::array<double, 3>& falls) {
   const auto luminance = [](const std::array<double, 3>& v) { return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]; };
-  static const double hue = std::getenv("PLD_FILL_HUE") ? std::atof(std::getenv("PLD_FILL_HUE")) : kFillHue;
-  static const double least = std::getenv("PLD_FILL_LEAST") ? std::atof(std::getenv("PLD_FILL_LEAST")) : kFillLeast;
   const double bright = luminance(color);
   std::array<double, 3> sent{};
-  for (std::size_t k = 0; k < 3; ++k) sent[k] = (bright <= 0 ? least : bright < least ? color[k] * (least / bright) : color[k]) * falls[k];
+  for (std::size_t k = 0; k < 3; ++k) sent[k] = (bright <= 0 ? kFillLeast : bright < kFillLeast ? color[k] * (kFillLeast / bright) : color[k]) * falls[k];
   const double all = luminance(sent);
-  for (double& v : sent) v = all + (v - all) * hue;
+  for (double& v : sent) v = all + (v - all) * kFillHue;
   return sent;
 }
 
