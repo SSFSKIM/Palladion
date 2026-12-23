@@ -13,7 +13,7 @@ Joints, inverse kinematics, limbs that bend without creasing and springs were wr
 | One without bent parts, for two minutes | 0.05 s | 0.16 s | 0.10 ms |
 | Frame-by-frame drawing at 24 a second: 240 drawings of 40 shapes | 0.9 s | 0.2 s | 0.07 ms |
 
-So the two engine members I had proposed for limbs, a bend on `Node` and a stroke whose width varies, are **withdrawn**: a limb comes out as a filled path of expressions. (The *drawn line* is another matter, need 6.) Not measured: what drawing such a frame costs the GPU.
+So the two engine members I had proposed for limbs, a bend on `Node` and a stroke whose width varies, are **withdrawn**: a limb comes out as a filled path of expressions. (The *drawn line* is another matter, need 6; and so is a whole *drawing*, need 11, which came up later that day.) Not measured: what drawing such a frame costs the GPU.
 
 ## Not ready: needed before rigs are built on it
 
@@ -39,6 +39,19 @@ So the two engine members I had proposed for limbs, a bend on `Node` and a strok
 | **7. A blur of something that bends** | Soft shade on a moving arm | Blurred again on every frame. Right, but its cost in a frame full of characters is not known |
 | **8. A held drawing under motion blur** | Motion on twos with a moving camera | The package can hold a value for a whole frame (`SampleMode.Hold`); the core's `step` doesn't offer it. Small |
 
+### 11. A drawing bent by marks (added the same evening; the first engine change rigs do need)
+
+`cinematic-2d` finished its shots, and what makes them film is drawings: made by an image model, cut or traced into shapes, bent for a short way, and exchanged for the next drawing on the fastest frame. Its scholar's body and head are bent by 22 and 40 named marks, and its splash is drawn keys that code bends; three splashes made of code alone looked like plants.
+
+Such a bend is linear in the marks: each point is a fixed weighted sum of their places. So are a cage, a lattice, a mix of drawings that pair up, and corrections at a pose. Written point by point as expressions (30 marks, `perf/tools/rigs/marks_cost.py`, palladion-cpu, the closed forty-seventh):
+
+| Points | Script | Wire | Build | Description of a frame | The same product in numpy |
+|---|---|---|---|---|---|
+| 1,000 | 1.9 s | 3.1 s, 5 MB | 0.2 s | 0.57 ms | 0.008 ms |
+| 4,000 | 8.1 s | 12.1 s, 22 MB | 1.0 s | 2.0 ms | 0.035 ms |
+
+A traced drawing has thousands of points and the storm 32,000. So the package needs a path whose points are **a constant matrix (a resource) times values that change**. The corners of need 5's mesh are the same product. One native member serves marks, cages, mixed drawings, corrections and painted meshes.
+
 ## What the research changed
 
 *Klaus* was "all hand-drawn frame by frame" (its director), and *Wolfwalkers* used rigs for crowds and props. A rig that only moves parts smoothly is what reads as a puppet. So a rig here makes one drawing for each exposure: its outline may be replaced by a drawn one at any moment, and corrections drawn at a pose stay on top when the motion is changed. The table above shows the core can carry a character drawn anew every other frame. Who makes such drawings (an agent in code, an image model whose pictures become shapes) is open, and belongs with `cinematic-2d`'s study.
@@ -49,3 +62,5 @@ So the two engine members I had proposed for limbs, a bend on `Node` and a strok
 2. When 1 and 2 stand: `P.Rig`, poses, limbs, `reach`, walks, springs, in Python alone.
 3. When 3 and 4 stand: light on form, imported characters.
 4. 5 and 6 need an owner and a design in the renderer; painted characters wait for 5.
+
+**Moved up on the evening's finding:** need 11, need 5 and tracing (`C2-shapes-svg`) come before procedural limbs, since the drawings are what a viewer misses most.

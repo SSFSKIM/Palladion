@@ -235,6 +235,40 @@ def terminator(normal, light, edge=0.0):
 # -- drawings of one part ----------------------------------------------------------------------
 
 
+class Marks:
+    """A whole drawing bent by named marks: the smoothest map that takes the marks where they are put (a thin-plate
+    spline). For marks at `rest` it is a constant matrix for the drawing's points, `weights(points)`, times the marks'
+    places, so what is computed in a frame is one product. `loose` above 0 lets the drawing miss a mark a little and
+    stay smoother. Good for a short way only: when a drawing starts to fold, it wants another drawing between."""
+
+    def __init__(self, rest, loose=.002):
+        self.rest = A(rest, float)
+        n = len(self.rest)
+        self.c, self.k = self.rest.mean(0), 1 / max(self.rest.std(), 1e-9)
+        q = (self.rest - self.c) * self.k
+        P = np.c_[np.ones(n), q]
+        M = np.block([[self._u(q, q) + loose * np.eye(n), P], [P.T, np.zeros((3, 3))]])
+        self.q, self.inv = q, np.linalg.inv(M)[:, :n]
+
+    @staticmethod
+    def _u(a, b):
+        r = ((a[:, None] - b[None]) ** 2).sum(-1)
+        return np.where(r > 0, r * np.log(np.maximum(r, 1e-300)), 0) / 2
+
+    def weights(self, points):
+        """One row a point, one column a mark; each row sums to 1."""
+        z = (A(points, float).reshape(-1, 2) - self.c) * self.k
+        return np.c_[self._u(z, self.q), np.ones(len(z)), z] @ self.inv
+
+
+def bake(step, frames, warm=24):
+    """What `step(frame)` gives for each frame, for things with memory: it is first run `warm` times at frame 0, so that
+    nothing begins by dropping into place."""
+    for _ in range(warm):
+        step(0)
+    return [step(f) for f in range(frames)]
+
+
 def blend(weights, drawings):
     """Drawings with the same points, mixed. Correctives: weights that sum to 1 with the resting drawing's."""
     return np.tensordot(A(weights, float), A(drawings, float), 1)

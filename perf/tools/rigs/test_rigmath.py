@@ -166,6 +166,16 @@ def test_lamp_keys_and_exposures():
     assert shown[:4] == [0, 0, 2, 2] and shown[24:33] == [24, 24, 24, 27, 27, 27, 30, 31, 32]
 
 
+def test_marks():
+    rest, pts = rng.uniform(-1, 1, (12, 2)), rng.uniform(-1.2, 1.2, (300, 2))
+    W = R.Marks(rest, loose=0).weights(pts)
+    assert np.abs(W.sum(1) - 1).max() < 1e-9 and np.abs(W @ rest - pts).max() < 1e-9  # at rest nothing moves
+    turn = R.turn(rest, .7) * 1.3 + [2, 1]
+    assert np.abs(W @ turn - (R.turn(pts, .7) * 1.3 + [2, 1])).max() < 1e-9  # a move, a turn, a size stay one
+    put = rest + rng.uniform(-.1, .1, (12, 2))
+    assert np.abs(R.Marks(rest, loose=0).weights(rest) @ put - put).max() < 1e-9  # each mark arrives
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"):

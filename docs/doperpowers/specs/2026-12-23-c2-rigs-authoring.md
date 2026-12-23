@@ -1,4 +1,4 @@
-# Characters that move: five scripts
+# Characters that move: six scripts
 
 What an author writes, agreed with `C3-Manim-Advisor` on 2026-12-23, before it is built. Child of `C2`'s Rigs and Themes in `2026-12-05-phase1-studio-visual-core.md`.
 
@@ -102,3 +102,20 @@ scene.play(scene.animate.set_theme(NIGHT), run_time=4)               # dusk fall
 - `P.Theme` is the class there is, with more tokens. `set_theme` changes what is made afterwards; `scene.animate.set_theme` what is there.
 
 `palladion preview scene.py --theme NIGHT` draws the whole scene in the other.
+
+## 6. Drawn keys that code bends: a splash, and the scholar's head
+
+```python
+splash = P.Drawings("art/splash/*.png", trace=True, height=2.4)      # nine drawings of one splash, as shapes
+splash.mark(foot="foot", left="tip-left", crown="crown", right="tip-right")    # places named in the drawings
+splash.set(frames_held=2)
+scene.play(splash.animate(run_time=.75, rate_func=P.linear).set(drawing=8),
+           splash["crown"].animate(run_time=.75).shift(wind.value * P.RIGHT))    # the wind bends whichever one shows
+
+head = P.Drawings({"reading": reading, "rising": rising, "front": front}, marks=HEAD_MARKS)    # the same names in each
+scene.play(P.Act(scholar, {0: READING, .5: LIFTED, .9: LOOKING}))      # the marks go smoothly, the drawing changes once
+```
+
+- A drawing is bent by its marks, and what lies between follows smoothly; it needs no bones. A mark is a named part like a joint: it moves, follows a value, is in a pose, springs.
+- Between two poses with different drawings the marks go from one to the other, and the drawing changes at the fastest frame; `P.Act(..., change="blink")` waits for the eyes.
+- `palladion parts` draws a sheet of the bends between two drawings and says where one folds. The answer to a fold is another drawing between them.
