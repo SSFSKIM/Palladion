@@ -1,0 +1,43 @@
+# What 3D light is, exactly
+
+> The definition that the exact renderer draws ([its plan](../plans/2026-12-24-p1-c9-exact-renderer.md)) and that the engine approximates. Root `I4` states the domains, the pixel, the overlays and the looks; [the 3D light design](2026-12-23-c5-3d-light-design.md) states what an author gets. This page states the integral between them, which until 2026-12-24 stood only in code. Written by `C9`, confirmed and corrected by `3d-light` on 2026-12-24, who owns its content. A line marked *(choice)* is Palladion's and has no outside authority; the rest is standard.
+
+At a point `x` of a surface with shading normal `n`, seen from the direction `v`, the radiance is
+
+`L(x, v) = emission + Σ lamps and the sky ∫ f(v, l) · light(x, l) · open(x, l) · max(n·l, 0) dl + the fill's part, below`
+
+Light arrives once: no surface lights another *(choice)*. All light is multiplied by the camera's `1 / (1.2 · 2^EV100)` before the look. Everything is in linear light over sRGB's primaries, channel by channel. Camera, surface, blocker and lamp are taken at one instant, and the picture is the mean over the shutter: a moving thing's shadow on a still floor is blurred over all of it.
+
+## The surface
+
+- Base colour `c`, metalness `m`, roughness `r`. `f0 = 0.04 (1 − m) + c m`, matte colour `d = c (1 − m)`, `α = max(r², 0.002)`.
+- `f = mirrored · B(v) + matte`.
+- `mirrored = F D V`: `D` is GGX of width `α`; `V` the height-correlated Smith visibility with `1/(4 n·v n·l)` in it; `F = f0 + (1 − f0)(1 − v·h)⁵`.
+- `B(v) = 1 + f0 (1/W − 1) √W / (1 − f0 (1 − √W))`, the light that bounces more than once between the slopes *(choice; within 0.008 of the light, rms, of rays that bounce until they leave)*. `W(v)` is what one bounce sends back of an even light with `F = 1`, the integral of `D V n·l` over the half sphere.
+- `matte = d/π · (1 − E(v))`, where `E(v)` is the integral of `mirrored` over the half sphere: the matte part gets what the first bounce leaves, for every kind of light *(choice, as OpenPBR layers a gloss over a matte base)*.
+- A surface that is not `double_sided` is not seen from behind.
+
+**Normals.** `g` is the normal of the true surface (a formula's own, or a triangle's), on the side that the viewer sees. `n` is `g` for a formula; for a mesh with normals, those mixed between corners and made unit length, on the same side as `g` by the corners' order. Where `n·v` is under 1e-4 it counts as 1e-4. A direction with `n·l > 0` but `g·l < 0`, which a coarse mesh with smooth normals has along its shadow line, is lit as `n` says, and what is in its way is looked for along the triangle: `l' = normalize(l − g (g·l))` *(choice)*.
+
+## The lights
+
+- **Directional:** illuminance `Illuminance` on what faces it, evenly spread over a disc of directions `angular_size` wide; with 0, one direction. It comes from its local +Z.
+- **Rectangle:** the same luminance everywhere on it and in every direction in front of it (its local −Z, and +Z too if two-sided), `Power / (π · area · sides)`, its size after its transform.
+- **Environment and Sky:** from a direction whose height above the horizon has the sine `u`: `ground` for `u < 0`, else `horizon + (overhead − horizon) u`, times its scale. An environment is three equal colours; several add up. The camera sees neither: behind everything is the scene's background.
+- **Fill** *(choice)*: the same radiance from every side, darkened by what is near alone. Along a direction in which the nearest opaque thing stands at a distance `s` under the reach `R`, `s / (2R)` of it arrives, and all of it where that thing is further off or there is none: what is near gives back part of what it takes. `R` is a parameter of the picture, 1.2 m today. See-through things on the way before that dim it by their opacity, at any distance. The surface answers it as it answers the sky.
+- **An automatic fill's colour** *(choice; the floor and the share are taste)*: `falls = Σ suns colour · lux / 4 + Σ rectangles colour · lumens / area`, with `Light.area`; `sent = falls · mean_color`, where a `mean_color` of a luminance under 0.35 is scaled up to 0.35 (a black one is 0.35 grey); of `sent`'s departure from its own luminance a quarter is kept; its radiance is that times `Illuminance / π`. Luminance weighs 0.2126, 0.7152, 0.0722.
+- No lamp is seen, and none is in the way of light.
+
+## What is in the way
+
+`open(x, l)` is the product, over every surface that the way from `x` to the light meets, of one less its opacity: from either side, and once for each surface crossed, so a receiver between two layers is dimmed only by what lies between it and the light.
+
+- Of a lamp's light: scene-referred surfaces with `casts_shadows`. A lamp without `casts_shadows` is open everywhere.
+- Of the sky's and the fill's: every opaque scene-referred surface, whatever its `casts_shadows` says, and see-through ones that cast.
+- Display-referred surfaces are in no light's way.
+
+## See-through surfaces
+
+Along a ray from the camera the surfaces are met in their true order. Each gives `opacity · L` and lets `1 − opacity` of what is behind it through, its highlight included in what its opacity scales *(choice; glass and water with a coat of their own come later, under "Water and glass" in the 3D light design)*. A display-referred surface gives its own colour in place of `L`, into `O` and not into `S`. Surfaces at the same depth lie in the order of `I4`'s `(depth, draw, sub-element)`. Behind all of them is the background, in `O`.
+
+A scene-referred card is paper: a surface with roughness 1, no metal, and its plane's +Z as `g`, whose drawings mix in linear light in paint order and give its colour and opacity at each point. What it looks like from behind and what it casts is `C12-cards`' to state before cards are judged.
