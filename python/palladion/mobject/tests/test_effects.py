@@ -154,3 +154,16 @@ def test_what_turns_into_another_casts_what_both_do() -> None:
 
     compiled(scene, seen)
     assert scene.to_wire(at=.5) and scene.to_wire(at=1.5)
+
+
+def test_an_inner_shadow_lies_over_the_object_and_is_cut_from_its_shape() -> None:
+    scene = P.Scene()
+    a = P.Square(fill_opacity=1, shadow=[P.Shadow(), P.Shadow(inner=True)])
+    scene.add(a)
+    (under,), (over,) = a._laid_under, a._laid_over
+    assert scene.core.root.children[-3:] == [under, a.node, over]
+    shape, sheet = over.children
+    assert not shape.fill_paint.node.inverse and sheet.fill_paint.node.inverse
+    assert sheet.group_part == fb.Part.Mask and {n.fill_paint.node.source for n in (shape, sheet)} == {a.node}
+    a.set_shadow(False)
+    assert not a._laid_over and scene.core.root.children[-1] is a.node

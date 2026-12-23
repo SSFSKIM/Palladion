@@ -30,7 +30,7 @@ from dataclasses import dataclass, fields, replace
 from typing import NamedTuple
 
 from palladion import expr as X
-from palladion.core import Group, PaintUse, SoftPicture, Tracker, WholePicture
+from palladion.core import ExprPath, Group, PaintUse, SoftPicture, Tracker, WholePicture
 from palladion.ir import schema_fb as fb
 from palladion.theme.colors import ManimColor
 
@@ -47,6 +47,7 @@ _SOLID = frozenset((fb.NodeKind.Surface, fb.NodeKind.SubdivMesh, fb.NodeKind.Vol
 _CONTAINERS = (fb.NodeKind.FlexContainer, fb.NodeKind.GridContainer)
 _LEAST = .02  # of an object's own size: under it a blur gets smaller with it, for a picture has some size
 _DRAWS = 8
+_FAR = 1000.0  # how far the sheet of an inner shadow reaches
 
 
 def _number(what: str, v, least: float | None = 0.0):
@@ -122,7 +123,9 @@ SHADOWS = (Shadow(), Shadow(opacity=.55, blur=.044, offset=(0.0, -.037)))
 
 class Cast(NamedTuple):
     """One of an object's pictures: its draws, first the one that holds the paint and the numbers; the tracker of its
-    lengths; the tracker of a shadow's offset; its place in GLOWS; and what about it can't change."""
+    lengths; the tracker of a shadow's offset; its place in GLOWS; what about it can't change; and of an inner shadow, whose
+    draw is the object's own shape in the shadow's colour, the group that lies over the object and the sheet that cuts it:
+    all of the plane but the blurred, moved shape."""
 
     kind: str
     draws: tuple
@@ -130,6 +133,16 @@ class Cast(NamedTuple):
     offset: Tracker | None = None
     share: int = 0
     fixed: tuple = ()
+    cut: tuple = ()
+
+    @property
+    def laid(self) -> tuple:
+        """What lies beside the object."""
+        return self.cut[:1] or self.draws
+
+    @property
+    def inner(self) -> bool:
+        return bool(self.cut)
 
 
 def _pair(v: tuple) -> tuple:
@@ -148,7 +161,7 @@ def _node(paint, blend) -> WholePicture:
 
 
 # -- making them -------------------------------------------------------------------------------------------------------
-def _made(source, kind: str, spec=None, share: int = 0, like: tuple | None = None) -> Cast:
+def _made(source, kind: str, spec=None, share: int = 0, like: tuple | None = None, inner: bool = False) -> Cast:
     """A picture of `source` that nobody sees yet, with the numbers `spec` says of it otherwise."""
     lengths = Tracker(label=kind)
     offset = Tracker(label="offset") if kind == "shadow" else None
@@ -159,8 +172,17 @@ def _made(source, kind: str, spec=None, share: int = 0, like: tuple | None = Non
         paint.tinted, paint.mix = like
     first = _node(paint, fb.BlendMode.Plus if kind == "glow" else fb.BlendMode.Normal)
     first.add(paint, lengths, *([offset] if offset is not None else ()))
-    first.casts = kind
-    cast = Cast(kind, (first,), lengths, offset, share, fixed)
+    cut = ()
+    if inner or getattr(spec, "inner", False):
+        sheet = ExprPath([fb.PathVerb.MoveTo, *[fb.PathVerb.LineTo] * 3, fb.PathVerb.Close], [(0.0, 0.0)] * 4, type_name="Cast",
+                         fill_rule="nonzero")
+        sheet.stroke_opacity, sheet.stroke_width, sheet.fill_opacity, sheet.group_part = 0.0, 0.0, 1.0, fb.Part.Mask
+        sheet.fill_paint = PaintUse(SoftPicture(source, tinted=True, inverse=True), (1.0, 0.0, 0.0, 1.0, 1.0, 0.0), "user")
+        sheet.add(sheet.fill_paint.node)
+        cut = (Group(first, sheet, type_name="Cast"), sheet)
+    for n in (first, *cut):
+        n.casts = kind
+    cast = Cast(kind, (first,), lengths, offset, share, fixed, cut)
     if spec is not None:
         for n, prop, v in _values(cast, replace(spec, **{"opacity" if kind == "shadow" else "strength": 0.0})):
             setattr(n, prop, v if len(v) > 1 else v[0])
@@ -218,13 +240,21 @@ def tie(h) -> None:
                 n.fill_opacity = X.minimum(X.maximum(cast.lengths.read("value", 1) * GLOWS[cast.share][1] - float(k), 0.0), 1.0)
         if blur is not None and cast is not blur:  # of what is seen, which is blurred already
             own = X.sqrt(own * own + blur.lengths.read("value", 0) * blur.lengths.read("value", 0))
-        first.fill_paint.node.blur_sigma = tuple(own / s for s in size)
+        moved = first
+        if cast.inner:
+            seen = blur.lengths.read("value", 0) if blur is not None else 0.0
+            first.fill_paint.node.blur_sigma = tuple(seen / s for s in size)
+            moved = cast.cut[1]
+        moved.fill_paint.node.blur_sigma = tuple(own / s for s in size)
         if cast.offset is not None:
             away = _above(src) if away is None else away
             x, y = _into(away, cast.offset.read("value", 0), cast.offset.read("value", 1))
             length = X.maximum(X.sqrt(x * x + y * y), 1e-4)
-            first.angle, first.scale = X.arctan2(y, x), (length, length, 1.0)
-            if first.fill_paint.place is None:
+            moved.angle, moved.scale = X.arctan2(y, x), (length, length, 1.0)
+            if cast.inner:
+                far = _FAR / length
+                moved.points = tuple(X.lift(v) for v in (-far, -far, far, -far, far, far, -far, far))
+            elif first.fill_paint.place is None:
                 first.fill_paint = PaintUse(first.fill_paint.node, (1.0, 0.0, 0.0, 1.0, 1.0, 0.0), "user")
 
 
@@ -247,13 +277,14 @@ def join(stand, source, target) -> None:
     for a, b in pairs:
         like, count = a or b, max(len(c.draws) for c in (a, b) if c is not None)
         of = like.draws[0].fill_paint.node
-        cast = _made(stand.node, like.kind, None, like.share, (of.tinted, of.mix))._replace(fixed=like.fixed)
+        cast = _made(stand.node, like.kind, None, like.share, (of.tinted, of.mix), like.inner)._replace(fixed=like.fixed)
         cast = _enough(cast, count) if count > 1 else cast
         casts.setdefault(like.kind, []).append(cast)
         made.append((cast, a, b))
     stand.__dict__["_casts"] = {k: v[0] if k == "blur" else tuple(v) for k, v in casts.items()}
     stand.__dict__["_joined"] = made
-    stand.__dict__["_laid_under"] = [n for c in _all(stand.__dict__["_casts"]) for n in c.draws]
+    for name, inner in (("_laid_under", False), ("_laid_over", True)):
+        stand.__dict__[name] = [n for c in _all(stand.__dict__["_casts"]) if c.inner is inner for n in c.laid]
 
 
 def joined(stand) -> list:
@@ -304,8 +335,9 @@ def gather(scene) -> None:
         at = {id(c): c for c in up.children}
         cast: dict[int, list] = {}  # by the node it is of
         for c in up.children:
-            if isinstance(c, WholePicture) and c.fill_paint is not None and isinstance(c.fill_paint.node, SoftPicture):
-                src = c.fill_paint.node.source
+            draw = c.children[0] if type(c) is Group and c.casts is not None else c
+            if isinstance(draw, WholePicture) and draw.fill_paint is not None and isinstance(draw.fill_paint.node, SoftPicture):
+                src = draw.fill_paint.node.source
                 if id(src) in at and src.group_part in (fb.Part.Content, fb.Part.Mask):
                     cast.setdefault(id(src), []).append(c)
         if not cast:
@@ -398,9 +430,10 @@ def _list(h) -> None:
     mine = {id(n) for n in h.__dict__.get("_cast_nodes", ())}
     beneath = [n for n in h.__dict__.get("_laid_under", ()) if id(n) not in mine]
     over = [n for n in h.__dict__.get("_laid_over", ()) if id(n) not in mine]
-    under = [n for c in _all(casts) for n in c.draws]
-    h.__dict__["_laid_under"], h.__dict__["_laid_over"], h.__dict__["_cast_nodes"] = [*under, *beneath], over, under
-    kept = {id(n) for n in under}
+    under, inside = ([n for c in _all(casts) if c.inner is inner for n in c.laid] for inner in (False, True))
+    h.__dict__["_laid_under"], h.__dict__["_laid_over"] = [*under, *beneath], [*inside, *over]
+    h.__dict__["_cast_nodes"] = [*under, *inside]
+    kept = {id(n) for n in h.__dict__["_cast_nodes"]}
     up = h.node.parent
     for n in [n for n in (up.children if up is not None else ()) if id(n) in mine - kept]:
         up.children.remove(n)

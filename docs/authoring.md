@@ -412,6 +412,40 @@ P.run(scene)
 - Gradients, clips, masks, shadows, blurs and images are the file's. What could not be carried is said once, by element and line; `strict=True` stops there.
 - `P.Transform` of one part into another is not there yet. Fade between two parts.
 
+### A picture from a file
+
+```python
+import palladion as P
+
+scene = P.Scene()
+lake = P.ImageMobject("art/lake.jpg", width=16)
+photo = P.Layer(P.ImageMobject("art/boat.png", height=3), clip=P.RoundedRectangle(corner_radius=.2, width=3.6, height=2.6), shadow=True)
+scene.add(lake)
+scene.play(P.FadeIn(photo), lake.animate(run_time=6).scale(1.2))
+P.run(scene)
+```
+
+- PNG, JPEG, WebP and GIF, or an array of numbers from 0 to 255, height by width, grey or with 3 or 4 colours. Transparent stays transparent. `height=` or `width=` sizes it; `pixelated=True` keeps its pixels square.
+- Give a picture you push in on more pixels than the frame has: at twice the size it needs twice as many.
+
+## Shapes from shapes
+
+```python
+import palladion as P
+
+scene = P.Scene()
+shield = P.Union(P.Circle(1.2), P.Square(2.4).shift(1.2*P.UP)).round_corners(.2)
+face = P.Difference(shield, P.Star(5, outer_radius=.7), fill_color=P.GOLD, fill_opacity=1, stroke_width=0)
+rim = P.Outset(shield, .15, color=P.WHITE)
+scene.play(P.Create(rim), P.FadeIn(face))
+P.run(scene)
+```
+
+- `P.Union(a, b, ...)`, `P.Difference(a, b, ...)` (the first without the rest), `P.Intersection(a, b, ...)` and `P.Exclusion(a, b)` make a new shape of what the shapes fill, with exact curves. `P.Union(..., inner_radius=.1)` rounds the corners where they meet and leaves the tips: limbs grow out of a body.
+- `P.Outset(shape, .15)` is the outline that far outside; a negative amount is inside.
+- `shape.round_corners(.2)` rounds any closed shape. A corner too tight for the radius takes what fits.
+- Each is made once, from the shapes as they stand on that line, and does not follow them after. To cut one moving thing by another, use a `P.Layer` with a `clip=`.
+
 ## Shadows, glows, focus
 
 ```python
@@ -433,7 +467,7 @@ P.run(scene)
 
 - **`shadow=True`** and **`glow=True`** go with what the object draws: they move, fade, morph and come on with it, and a curve that `P.Create` draws lights up as it is drawn. They count in no width, so `next_to` and layouts go by the shape.
 - `P.Shadow(color=, opacity=, blur=, offset=)` and `P.Glow(color=, size=, strength=)` say more, in units of the scene; `glow=P.RED` is a red one. `.set_shadow(blur=.5)` and `.set_glow(strength=2)` change what they name, and take the place of the keyword on anything made without it. `False` takes one away. Any number may follow a tracker: `strength=1 + .2*X.sin(9*X.time())` flickers.
-- The offset is the scene's: a card that turns keeps its shadow on the same side.
+- The offset is the scene's: a card that turns keeps its shadow on the same side. `P.Shadow(inner=True)` falls inside the shape, as if it were cut out of the page.
 - **`.set_blur(.2)`** draws a thing out of focus, `.animate.set_blur(0)` pulls it into focus. `P.Layer(..., blur=.2)` takes its parts together, and a mask with a blur has a soft edge.
 - A `P.VGroup` has no picture of its own: put its members in a `P.Layer` for one shadow or one blur, or give each its own.
 - A shape painted half transparent (`fill_opacity=.5`) shows its shadow through itself. Faded, it does not.
@@ -467,6 +501,8 @@ P.run(scene)
 | fill or stroke with a gradient, light a scene | `fill_color=P.LinearGradient(a, b)`, `P.RadialGradient(a, (a, 0))`, `blend="screen"`: [above](#paint-with-light) |
 | lift a thing off the page, let it glow, blur it | `shadow=True`, `glow=True`, `.set_blur(.2)`: [above](#shadows-glows-focus) |
 | bring in drawn artwork and move its parts | `fox = P.SVGMobject("fox.svg", height=3)`, `fox["arm"]`: [above](#artwork-from-an-svg-file) |
+| show a photograph or a painted picture | `P.ImageMobject("lake.jpg", width=16)`: [above](#a-picture-from-a-file) |
+| join, cut, grow or round shapes | `P.Union(a, b)`, `P.Difference(a, b)`, `P.Outset(a, .1)`, `a.round_corners(.2)`: [above](#shapes-from-shapes) |
 | **On screen** | |
 | lay one thing over another | `z_index=1` or `.set_z_index(-1)`; else what comes on later lies on top |
 | show something at once in a play | `P.Add(mob)`; `scene.add` is for before the first play |
