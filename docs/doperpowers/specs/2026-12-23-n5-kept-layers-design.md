@@ -116,6 +116,17 @@ The 14 layers as one step. A frame drawn alone has the same bytes, and a frame w
 
 With clocks that fell below their hold at times, a zoom took 0.46 to 0.70 and turning 0.92 at 1080p.
 
+## Next: layers between draws, by nodes (decided 2026-12-24, being built)
+
+The first real shot, `orbits` (a planet that zooms, turns and slides under a story), has its layers *between* other draws: `[stars] 16 twinkling lights [planet] [clouds] 28 draws`, from the back. Only those under or over *all* other draws are laid by the fast pass today, so there a frame took as long as without layers (GPU 1.5 ms for the overlay at 1080p either way).
+
+- **A step with kept layers is split into runs.** Each run of other draws is a step of its own (`scene::OverlayStep`, its draws, groups and header), with an `engine.overlay2d` node of its own; `engine.overlay2d` of the whole step then has two list ports, the layers' parts and the runs' overlays, and is one pass that lays both in paint order, from the front (`coverage2d_stack.slang`). The pass appended to the front and records members goes, and so does its work in place.
+- **A run that holds still costs nothing in later frames,** because its node has the same hash there and its overlay is found in the store: a fixed background or a caption, with the bits it is drawn with today.
+- **Where a draw blends by what lies below it** (any mode but normal and `plus`, in no group that is apart), it and everything below it are one run, whose layers are binned as today.
+- **At most four runs;** past that the lowest are joined, with their layers binned.
+- **Ids:** a frame that asks for ids reads no kept layer.
+- The same nodes give `C4` its `engine.layers2d` later: several such steps in one run of the passes, on pictures that reach past the frame.
+
 ## Open, and what settles it
 
 | | |
@@ -123,9 +134,9 @@ With clocks that fell below their hold at times, a zoom took 0.46 to 0.70 and tu
 | Does a kept layer look right in motion? | the advisor saw no difference in enlarged frames; the owner can overrule on the clips |
 | The host's count of the tiles that need room is 1.7 times what they take (1.0 to 4.0 by layer) | what makes it large: edges under opaque draws, and blurs that turn out smooth. The pack's own count comes back with the frame, so a layer that is made again after an eviction can ask for just that |
 | 9 cells of a spline at 1.5 cells a pixel, on a picture sharpened once (`cinematic-2d`'s test) | the same table; it would nearly halve memory and reads |
+| A zoom makes the layers again at each step of √2: `orbits` zooms 1 : 28 in 600 frames, about ten times | smaller parts, so that only what a frame sees is made; and leaving out what an opaque draw hides |
 | Many layers made in one run of the passes | worth doing if first frames prove slow: the whole frame at that size takes 7 ms in one run, 14 in fourteen |
 | Layers under a draw that multiplies or screens, as a film's shadows do | the other draws' overlay would have to hold a factor by channel, not one; until then those layers are binned, as before |
-| Layers between two other draws | a second such pass, if films need it: each run of other draws has its own colour |
 
 ## Order of building
 
