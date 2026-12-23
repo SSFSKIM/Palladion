@@ -29,6 +29,10 @@ from .panel import masters
 
 SETS = Path(__file__).with_name("unseen")
 WHOLE = ("1920x1080",)  # where the whole command is timed too, and the 8-bit video
+# The below-package spec's aims by subject, seconds for 18,000 frames at 1080p, and the library's shots on the forty-seventh as it
+# states them, with the pictures among those frames that are different (it gives them for these two).
+AIMS = {"mathematics": dict(aim=6, library="7.5", different=10500), "science": dict(aim=10, library="10.3", different=13900),
+        "3D with light": dict(aim="60 and 90", library="16 to 31, without light"), "illustrated film": dict(aim=30, library="28")}
 
 SPACE = dict(
     mathematics=("a Möbius strip made from a rectangle", "the cone and the sections planes cut from it", "stereographic projection of a globe",
@@ -106,9 +110,11 @@ def shot(source, directory, env, size):
     return row
 
 
-def read(which, directory, sizes):
+def read(which, directory, sizes, names=None):
     from . import executor, film
     chosen = json.loads((SETS/which/"set.json").read_text())
+    if names:
+        chosen["shots"] = {n: chosen["shots"][n] for n in names}
     directory.mkdir()
     record = dict(film.host(), set=which, shots=chosen["shots"], complete=False, sizes={})
     for size in sizes:
@@ -152,20 +158,23 @@ def against(task):
             return dict(frame=at, height=h, refused=Path(e.cmd[0]).name)
 
 
-def pictures(directory, jobs):
+def pictures(directory, jobs, names=None):
     """Six moments of each package at each size, drawn as renderer_quality.py draws them."""
     from . import renderer_quality as quality
     record, tasks = json.loads((directory/"reading.json").read_text()), []
+    names = names or list(record["shots"])
     for size, rows in record["sizes"].items():
         for name, row in rows.items():
-            if len(row.get("masters", ())) == 2:
+            if name in names and len(row.get("masters", ())) == 2:
                 for i, (package, first, end, start) in enumerate(parts(directory/size/name/"written", row["masters"][0]["frames"])):
                     tasks += [(name, (directory/size/name, package, first+m, start+m, row["masters"][0]["fps"], int(size.split("x")[1])))
                               for m in quality.moments(f"{name}/{i}", end-first)]
     with ProcessPoolExecutor(jobs) as pool:
         done = list(zip((n for n, _ in tasks), pool.map(against, [t for _, t in tasks])))
-    rows = [dict(shot=n, rows=[r for m, r in done if m == n]) for n in record["shots"]]
-    (directory/"pictures.json").write_text(json.dumps(rows, sort_keys=True) + "\n")
+    size = min(record["sizes"])
+    rows = [dict(shot=n, rows=[r for m, r in done if m == n],
+                 package_bytes=sum(p.stat().st_size for p in (directory/size/n/"written").rglob("*") if p.is_file())) for n in names]
+    (directory/f"pictures-{names[0]}.json").write_text(json.dumps(rows, sort_keys=True) + "\n")
 
 
 def accuracy(record, pictures, size):
@@ -197,6 +206,19 @@ def score(record, size):
     return out
 
 
+def settle(record, size, passes):
+    """Where two passes over a shot are more than a tenth apart it is read twice more, and stands with the second quickest of the four.
+    `passes` is every other reading of that size on the same host and tree; the record keeps the seconds of each."""
+    for name in record["shots"]:
+        rows = sorted((r["sizes"][size][name] for r in passes+[record] if len(r["sizes"][size].get(name, {}).get("masters", ())) == 2), key=five_minutes)
+        if rows:
+            found = [round(five_minutes(r), 1) for r in rows]
+            if max(found[0], found[-1]) > 1.1*min(found[0], found[-1]):
+                require(len(found) == 4, f"{name}: {found} don't agree")
+                record["sizes"][size][name] = rows[1]
+            record.setdefault("passes", {})[name] = found
+
+
 def pack(which, directories):
     """Readings of the same tree and host, a size each, as the set's record: reading.json and pictures.json."""
     found = [json.loads((d/"reading.json").read_text()) for d in directories]
@@ -204,10 +226,12 @@ def pack(which, directories):
     record = dict(found[0], sizes={size: rows for r in found for size, rows in r["sizes"].items()})
     record["commits"] = {size: r["commit"] for r in found for size in r["sizes"]}
     del record["commit"]
+    settle(record, WHOLE[0], [json.loads(p.read_text()) for d in directories for p in sorted(d.glob("again-*.json"))])
     (SETS/which/"reading.json").write_text(json.dumps(record, indent=1) + "\n")
-    seen = [json.loads((d/"pictures.json").read_text()) for d in directories if (d/"pictures.json").exists()]
+    seen = [json.loads(p.read_text()) for d in directories for p in sorted(d.glob("pictures-*.json"))]
     if seen:
-        rows = [dict(shot=n, rows=[r for part in seen for s in part if s["shot"] == n for r in s["rows"]]) for n in record["shots"]]
+        rows = [dict(shot=n, rows=[r for part in seen for s in part if s["shot"] == n for r in s["rows"]],
+                     package_bytes=max((s["package_bytes"] for part in seen for s in part if s["shot"] == n), default=0)) for n in record["shots"]]
         (SETS/which/"pictures.json").write_text(json.dumps(rows, sort_keys=True, separators=(",", ":")) + "\n")
 
 
@@ -216,18 +240,50 @@ def five_minutes(row):
     return 18000*mean(m["seconds"] for m in row["masters"])/row["masters"][0]["frames"] if len(row.get("masters", ())) == 2 else None
 
 
+def families(record):
+    """The page's first table: each family beside its aim and the library."""
+    small, large = (score(record, s) for s in ("1920x1080", "3840x2160"))
+    out = ["| Seconds for five minutes | Aim | The library | **Unseen** | 4K | for 1,000 different pictures: the library | unseen |", "|---|---:|---:|---:|---:|---:|---:|"]
+    for family, about in AIMS.items():
+        s = small[family]
+        thousand = f"{float(about['library'])*1000/about['different']:.2f}" if "different" in about else "–"
+        out.append(f"| {family} | {about['aim']} | {about['library']} | **{s['seconds']:.1f}** | {large[family]['seconds']:.0f} | {thousand} | {s['seconds']/18/s['distinct']:.2f} |")
+    return out
+
+
+def held(record, family):
+    """What a family's unseen shots would take at 1080p with as many repeated pictures as the library's, if a repeated one cost nothing."""
+    s = score(record, "1920x1080")[family]
+    return s["seconds"]*AIMS[family]["different"]/18000/s["distinct"]
+
+
 def table(record):
     """The page's row for each shot, by family."""
     small, large = (record["sizes"][s] for s in ("1920x1080", "3840x2160"))
-    out = ["| Shot | five minutes of it, 1080p | 4K | different pictures | the whole command, from nothing | after the change |", "|---|---:|---:|---:|---:|---:|"]
+    out = ["| Shot | Length, s | Different pictures | Five minutes of it, 1080p | 4K | Whole command, from nothing | of it script and package | After the change | of it script and package |",
+           "|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
     cell = lambda v, form: "–" if v is None else format(v, form)
     for family in dict.fromkeys(a["family"] for a in record["shots"].values()):
-        out.append(f"| *{family}* | | | | | |")
+        out.append(f"| *{family}* | | | | | | | | |")
         for name in (n for n, a in record["shots"].items() if a["family"] == family):
             row = small[name]
             first = row["masters"][0] if row.get("masters") else None
-            out.append(f"| `{name}` | {cell(five_minutes(row), '.1f')} | {cell(five_minutes(large[name]), '.1f')} | {cell(first and first['rendered']/first['frames'], '.0%')} | "
-                       f"{cell(row.get('nothing', {}).get('wall_s'), '.0f')} | {cell(row.get('changed', {}).get('wall_s'), '.0f')} |")
+            waits = [f(row.get(k)) for k in ("nothing", "changed") for f in (lambda r: r and r["wall_s"], lambda r: r and r["wall_s"]-r["plan_s"]-r["draw_s"]-r["join_s"])]
+            out.append(f"| `{name}` | {cell(first and first['frames']/first['fps'], '.0f')} | {cell(first and first['rendered']/first['frames'], '.0%')} | "
+                       f"{cell(five_minutes(row), '.1f')} | {cell(five_minutes(large[name]), '.1f')} | " + " | ".join(cell(w, '.1f') for w in waits) + " |")
+    return out
+
+
+def compared(record, seen):
+    """The page's table of flat pictures against their exact area. Shots with 3D in them have none."""
+    out = ["| Against the exact area | Shots, pictures | the 2D pass before | **2D pass** | pixels more than 8 codes off, in a million | finished file, luma | the same with 8 bits |",
+           "|---|---:|---:|---:|---:|---:|---:|"]
+    for size, label in (("1920x1080", "1080p"), ("3840x2160", "4K")):
+        for family, q in accuracy(record, seen, size).items():
+            new = q["coverage2d"]
+            eight = f"{q['eight_bits']['luma']:.1f} dB" if "eight_bits" in q else "–"
+            out.append(f"| {family}, {label} | {q['shots']}, {q['moments']} | {q['tier0']['psnr']:.1f} dB | **{new['psnr']:.1f} dB** | {q['tier0']['over_ppm']:.0f} → {new['over_ppm']:.0f} | "
+                       f"{new['luma']:.1f} dB | {eight} |")
     return out
 
 
@@ -241,9 +297,11 @@ if __name__ == "__main__":
     p.add_argument("set")
     p.add_argument("directory", type=Path)
     p.add_argument("--sizes", nargs="+", default=["1920x1080", "3840x2160"])
+    p.add_argument("--shots", nargs="+", help="only these: before and after a change, once the set is read")
     p = sub.add_parser("pictures", help="untimed: a reading's flat pictures against the exact area")
     p.add_argument("directory", type=Path)
     p.add_argument("--jobs", type=int, default=6)
+    p.add_argument("--shots", nargs="+", help="only these, where a reading's files are on two machines")
     p = sub.add_parser("pack", help="readings of one tree as the set's record")
     p.add_argument("set")
     p.add_argument("directories", type=Path, nargs="+")
@@ -254,12 +312,14 @@ if __name__ == "__main__":
         for family, topics in draw(args.tree, args.used).items():
             print(family, *topics, sep="\n  ")
     elif args.command == "read":
-        read(args.set, args.directory.resolve(), args.sizes)
+        read(args.set, args.directory.resolve(), args.sizes, args.shots)
     elif args.command == "pictures":
-        pictures(args.directory.resolve(), args.jobs)
+        pictures(args.directory.resolve(), args.jobs, args.shots)
     elif args.command == "pack":
         pack(args.set, args.directories)
     else:
         record, seen = json.loads((args.directory/"reading.json").read_text()), args.directory/"pictures.json"
+        if len(record["sizes"]) == 2:
+            print(*families(record), "", *table(record), "", *(compared(record, json.loads(seen.read_text())) if seen.exists() else ()), sep="\n")
         print(json.dumps({size: dict(speed=score(record, size), **(dict(pictures=accuracy(record, json.loads(seen.read_text()), size)) if seen.exists() else {}))
                           for size in record["sizes"]}, indent=1))

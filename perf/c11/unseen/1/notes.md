@@ -38,10 +38,15 @@ messages are quoted. Nothing here was checked against the code but what says so.
 - **`ivt` has no finished video:** `PLOT_UNRESOLVED` at frames 675 and 1158,
   in both its scripts. Its author saw stills and a clean check. Another form of
   it had failed in the contact sheet and was replaced for that. Checked: the
-  reading has the refusal.
+  reading has the refusal. Cause: a table read exactly at
+  one of its samples was taken to be a whole step wide, so the curve was cut far too
+  finely; fixed by C3 (`c3/table-knots`).
 - **"The first picture was not this frame's; drawing it again (please report
   the scene)":** `kirchhoff`, `palladion preview scene.py --at 4.8 --no-sheet`,
-  also at 2, 9.8, 24.6 and 37.6, not at 57.4. Checked: it does so each time.
+  also at 2, 9.8, 24.6 and 37.6, not at 57.4. Checked: it does so each time. Cause:
+  the first picture was right, and an identical one replaced it. A parametric surface's
+  function was hashed with the numbers its scene gives its nodes, which one frame's package
+  counts differently; fixed by edit-preview for the forty-eighth.
 - `TransformMatchingTex` with `term_pairs` broke Σ → ∫ into fragments.
 - `DecimalNumber` drops a leading `\,` in `unit=`.
 - Lines of no length still give `TEXT_STRUCK`. An outline copied behind text
@@ -51,6 +56,9 @@ messages are quoted. Nothing here was checked against the code but what says so.
   normals that carry baked light: a hidden triangle was added.
 - A surface with roughness 1 keeps a grey sheen (`saddle`, `reading_room`); the
   `film` look pales strong colours (`container_port`, `kirchhoff`).
+- `hub_gear` doesn't run on the forty-eighth, where `Surface(smooth=)` became
+  `normals="smooth", crease=`. The old name gives a bare `TypeError: Node.__init__()
+  got an unexpected keyword argument 'smooth'`.
 - `gearbox`'s comments describe looks that aren't drawn ("becomes glass").
 
 ## What shaped the shots besides their authors

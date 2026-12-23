@@ -44,9 +44,14 @@ std::vector<std::uint32_t> casting_lamps(const scene::Scene3&);
 /// LampShares::where, for products that hold casting_lamps in order, kNodeLamps each.
 std::uint32_t shares_where(const scene::Scene3&);
 
-/// The kind; after register_surfaces_kind.
+/// engine.lit3d's opaque part alone, of kWideSurfaces and of shares made from it, in the same form and on the
+/// surfaces' raster, as data that a reader looks up where it likes. Transparent surfaces and cards are not in it. It has
+/// one more parameter, last: the step whose lamps and sky light it, which may be another than the camera's.
+inline constexpr char kWideLit[] = "engine.lit3d.wide";
+
+/// The kinds; after register_surfaces_kind.
 void register_lit_kind(graph::Registry&);
-/// Its implementations, for Vulkan alone, as register_view3d's.
+/// Their implementations, for Vulkan alone, as register_view3d's.
 void register_lit(graph::Registry&, ViewStorage storage = ViewStorage::Stored, TileResolve tiles = TileResolve::PerFrame);
 
 }  // namespace palladion::render::view3d

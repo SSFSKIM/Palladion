@@ -203,6 +203,7 @@ void coverageBudget(WorldConfig& w) {
       {"producer-parks-under-waiting-winner", {0, 1'000}},
       {"queued-x-stage-y/early-room-retired", {0, 3'000}},
       {"resident/anothers", {0, 1'000}},
+      {"resident/undescribed/room", {100'000, 0}},
       {"shared-claim-two-classes/takeover", {0, 1'000}},
       {"two-rejections-in-a-pack", {0, 1'000}},
       {"winner-on-producer-waiting-on-claim", {0, 3'000}},
@@ -4774,6 +4775,16 @@ WorldConfig setsAhead() {
   w.jobs = {needs(job(1, 3, 1, 0, 3), {{kA}, {RangeNeed{2, 4}}, {RangeNeed{3, 1}}})};
   return w;
 }
+// The second position is described at any point: what the later ones take is neither the room its set turns out to need
+// nor a set it reads.
+WorldConfig setsUndescribed(bool room) {
+  WorldConfig w = resident(room ? "undescribed/room" : "undescribed/full", room ? 4 : 2);
+  w.jobs = {needs(job(1, 3, 1, 0, 3), room ? Sets{{kA}, {kB}, {kC}} : Sets{{kA}, {kA}, {kB}})};
+  w.jobs[0].positions[1].describedLate = true;
+  w.loadsAtMost = room ? 3 : 2;
+  w.noWaste = true;
+  return w;
+}
 // Two sets with a range in common: only the other goes.
 WorldConfig setsShare() {
   WorldConfig w = resident("shared", 4);
@@ -4884,6 +4895,8 @@ TEST(Resident, Worlds) {
   for (const auto& [w, ends] : std::vector<std::pair<WorldConfig, std::set<std::string>>>{
            {setsAlternate(), {"none;"}},
            {setsAhead(), {"none;"}},
+           {setsUndescribed(false), {"none;"}},
+           {setsUndescribed(true), {"none;"}},
            {setsShare(), {"none;"}},
            {editTakesRoom(false), {"none;none;"}},
            {editTakesRoom(true), {"none;none;"}},
@@ -4926,6 +4939,9 @@ TEST(Resident, EvictNearerSet) { expectRed(setsAhead(), Mutation::EvictNearerSet
 TEST(Resident, PinBesideShortWinner) { expectRed(editTakesRoom(false), Mutation::PinBesideShortWinner, "progress"); }
 TEST(Resident, HalfSetLoaded) { expectRed(setsAhead(), Mutation::HalfSetLoaded, "room: the budget refused"); }
 TEST(Resident, WinnerMissingUncounted) { expectRed(setsAhead(), Mutation::WinnerMissingUncounted, "evict: a load took"); }
+TEST(Resident, UndescribedAheadUncounted) {
+  for (const bool room : {false, true}) expectRed(setsUndescribed(room), Mutation::UndescribedAheadUncounted, "resident: ");
+}
 TEST(Resident, LoadBesideRefused) { expectRed(anothersMemory(), Mutation::LoadBesideRefused, "progress"); }
 TEST(Resident, RefusedLoaderKeeps) { expectRed(loserRefusedHalfway(), Mutation::RefusedLoaderKeeps, "wait-hold (ii)"); }
 TEST(Resident, UnpinAtDeath) { expectRed(endsInLoad("cancel"), Mutation::UnpinAtDeath, "lease: a range retired"); }

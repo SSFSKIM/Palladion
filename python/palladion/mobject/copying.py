@@ -146,6 +146,10 @@ def _copy_handle(handle, memo: dict):
         link(new)
     for m in new.__dict__.get("_submobjects", ()):
         m._parents[id(new)] = weakref.ref(new)
+    if new.node is not None and handle.node is not new.node:
+        from palladion.paint.node import copied
+
+        copied(handle.node, new.node, memo, SHADOW[0] > 0)
     if new.node is not None and new._owns_members():
         from .membership import register_owner
 

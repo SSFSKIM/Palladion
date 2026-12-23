@@ -128,6 +128,7 @@ const char* name(Mutation m) {
     case Mutation::HalfSetLoaded: return "half-set-loaded";
     case Mutation::LoadBesideRefused: return "load-beside-refused";
     case Mutation::WinnerMissingUncounted: return "winner-missing-uncounted";
+    case Mutation::UndescribedAheadUncounted: return "undescribed-ahead-uncounted";
     case Mutation::RefusedLoaderKeeps: return "refused-loader-keeps";
     case Mutation::UnpinAtDeath: return "unpin-at-death";
     case Mutation::PinSetUntilCommit: return "pin-set-until-commit";
@@ -1477,6 +1478,7 @@ void Core::onDescribed(const Event& e) {
   Position& p = streams_[e.stream].positions[e.pos];
   p.describing = false;
   p.described = true;
+  roomChanged();
   posRecords_[positionKey(streams_[e.stream].job, streams_[e.stream].index, e.pos)].stages.push_back(
       StageNote{StageNote::Stage::Describe, 0, 0, true, {}});
   if (!e.set || p.committed || p.stopped) return;
@@ -4252,14 +4254,27 @@ std::uint64_t Core::evict(AttemptId by, std::uint64_t bytes, const Set* keep, st
   return got;
 }
 
+// Descriptions end in any order, and one still being made may name the very ranges that are there. It is work on the CPU,
+// which ends by itself.
+std::uint64_t Core::undescribedAhead(const Attempt& a) const {
+  if (config_.mutation == Mutation::UndescribedAheadUncounted) return 0;
+  const Stream& st = streams_[a.stream];
+  std::uint64_t n = 0;
+  for (std::uint32_t p = st.head; p < a.pos; ++p) n += st.positions[p].describing;
+  return n;
+}
+
 // Room for `need` bytes. A loser takes what is free beyond what sets ahead of it still miss, and evicts only what is
-// needed after it. The winner evicts whatever no attempt holds, then revokes those that have submitted nothing; the
-// rest let their sets go as their work ends. A refusal stands until roomChanged(): it walks every set behind.
+// needed after it. While positions ahead are being described it evicts nothing, and leaves each as much again as it needs
+// itself. The winner evicts whatever no attempt holds, then revokes those that have submitted nothing; the rest let their
+// sets go as their work ends. A refusal stands until roomChanged(): it walks every set behind.
 bool Core::makeRoom(Attempt& a, bool winner, const Set& s, std::uint64_t need) {
-  const std::uint64_t taken = residentHeld_ + (winner ? 0 : claimed(a, s)) + need;
+  const std::uint64_t unknown = winner ? 0 : undescribedAhead(a);
+  const std::uint64_t taken = residentHeld_ + (winner ? 0 : claimed(a, s)) + need * (1 + unknown);
   if (taken <= config_.residentLimit) return true;
   if (config_.mutation == Mutation::HalfSetLoaded && !winner) return true;
-  if (evict(a.id, taken - config_.residentLimit, &s, winner ? std::nullopt : std::optional(rankOf(a.stream, a.pos)), false))
+  if (!unknown &&
+      evict(a.id, taken - config_.residentLimit, &s, winner ? std::nullopt : std::optional(rankOf(a.stream, a.pos)), false))
     return true;
   a.noRoomAt = roomEpoch_;
   a.noRoomNeed = need;
@@ -4269,7 +4284,9 @@ bool Core::makeRoom(Attempt& a, bool winner, const Set& s, std::uint64_t need) {
 
 // What makeRoom() refused `a` for, from nothing kept: the model's check that the refusal still holds.
 bool Core::couldHaveRoom(const Attempt& a, const Set& s, bool winner) const {
-  std::uint64_t taken = residentHeld_ + (winner ? 0 : claimed(a, s)) + roomNeed(s);
+  const std::uint64_t unknown = winner ? 0 : undescribedAhead(a);
+  std::uint64_t taken = residentHeld_ + (winner ? 0 : claimed(a, s)) + roomNeed(s) * (1 + unknown);
+  if (unknown) return taken <= config_.residentLimit;
   const Rank rank = rankOf(a.stream, a.pos);
   for (const auto& [id, r] : ranges_)
     if (r.settled() && std::ranges::all_of(r.sets, [&](SetId x) {
@@ -4280,7 +4297,7 @@ bool Core::couldHaveRoom(const Attempt& a, const Set& s, bool winner) const {
   return taken <= config_.residentLimit;
 }
 
-// Something that a refusal of room rests on is another: a range or a hold gone, a position committed or stopped.
+// Something that a refusal of room rests on is another: a range or a hold gone, a position described, committed or stopped.
 void Core::roomChanged() {
   if (config_.mutation != Mutation::RoomNotLookedAtAgain) ++roomEpoch_;
 }
@@ -4437,8 +4454,6 @@ void Core::askLoads(Attempt& a, const Set& s) {
     ++a.leases;
     ++a.loads;
     tally_.add(&CoreCounters::loadTasks);
-    tally_.add(&CoreCounters::rangeLoads, x.ranges.size());
-    tally_.add(&CoreCounters::loadBytes, bytes);
     emit(x);
     x = Effect{};
     bytes = 0;
@@ -4471,6 +4486,8 @@ void Core::onLoaded(const Event& e) {
   for (std::size_t i = 0; i < asked.size(); ++i) {
     Range& r = ranges_.at(asked[i]);
     if (i < e.value) {
+      tally_.add(&CoreCounters::rangeLoads);
+      tally_.add(&CoreCounters::loadBytes, r.need.bytes);
       if (r.need.staged) rangeState(r, Range::State::Staged);
       else rangeState(r, Range::State::Published, true);  // written by the CPU: nothing on the GPU produced it
     } else {

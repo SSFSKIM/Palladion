@@ -19,7 +19,7 @@ only, without those the library uses; 3D and the film from the lists in the
 script, one topic each from mathematics, an object, an interior and the
 outdoors.
 
-**Writers.** A fresh agent for each, with the [authoring guide](../../docs/authoring.md),
+**Writers.** A fresh agent for each ([the brief](unseen/brief.md)), with the [authoring guide](../../docs/authoring.md),
 the SDK's docstrings and the topic. It chooses what to show, how many parts it
 has and how it moves, looks at its pictures as any author would, and stops when
 it would publish it. It is told nothing of speed, of aims, of this page or of
@@ -52,3 +52,23 @@ large miss from a hit, not one within a tenth.
 
 **Afterwards** they join the library as development shots and close nothing
 again.
+
+## From the second set on
+
+Registered 2026-12-23, when the first set's 1080p figures were known and before
+a second was drawn.
+
+- **Mathematics, science and the film are narrated.** Our videos are, and a
+  picture waits for the voice: 58% of the library's mathematics frames are
+  different pictures, 84% of the first set's. Speech is bought for none: the
+  writer writes the words, and `--rehearse` gives them estimated times over silence.
+  3D stays without words.
+- **Each family's figure is also given for a thousand different pictures,** which
+  holds can't improve.
+- The first set keeps the rules it was read by.
+
+**The first set's four topics in 3D are written once more** when shadows and
+lamps are in the frozen tree, by new authors with the same brief: how long the
+script is, how large its package, how long the video takes, against the first
+films, which bake their light. That compares two ways to
+make a scene and meets no aim, since the light's builders know these topics.

@@ -261,7 +261,7 @@ class VMobject(VectorFamily, Mobject):
     expression_points = False  # a class whose points are expressions sets it (AD6)
 
     def __init__(self, fill_color=None, fill_opacity=None, stroke_color=None, stroke_opacity=None,
-                 stroke_width=None, *, color=None, z_index=0, key: str | None = None,
+                 stroke_width=None, *, color=None, z_index=0, blend: str = "normal", key: str | None = None,
                  expression_points: bool | None = None):
         """Paint not given is the current theme's (Manim's defaults in the default theme:
         white, no fill, strokes of width 4 at full opacity, mitred at a limit of 10 with
@@ -286,6 +286,8 @@ class VMobject(VectorFamily, Mobject):
                           stroke_opacity)
         if z_index:
             self.z_index = z_index
+        if blend != "normal":
+            self.set_blend(blend)
         self.generate_points()
         if self._submobjects:
             self._paint_members()

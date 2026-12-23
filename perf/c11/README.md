@@ -420,8 +420,9 @@ frame costs once its shot stands inside eleven minutes of others.
 at 1080p and 4K: whether its lead holds on shots nobody tuned it on.
 [Its pictures against the exact area](renderer-quality.md), before and
 after encoding.
-[Shots nobody here has seen](unseen.md): how the ones that decide the speed
-aims are drawn, written and read.
+[Thirteen shots by new authors](unseen-1.md): what the aims by subject come to on
+scenes that nobody here had seen, and what each author waits for.
+[How they are drawn, written and read](unseen.md).
 [Where a scene script's seconds go](script_time.py) before anything is drawn;
 [the first reading](../../docs/doperpowers/ledgers/2026-12-23-script-and-build-time.md).
 

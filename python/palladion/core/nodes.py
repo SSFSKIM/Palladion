@@ -403,7 +403,7 @@ def _copied_value(v):
     """`v` with its containers and arrays new, nested ones included; anything else
     (an Expr, a number, a frozen style, a node it names) shared."""
     if isinstance(v, np.ndarray):
-        return v.copy()
+        return v.copy() if v.flags.writeable else v  # a shared mesh's arrays stay shared
     if isinstance(v, list):
         return [_copied_value(x) for x in v]
     if isinstance(v, dict):
@@ -433,6 +433,16 @@ class Node:
     # presence pass (Manim's place in the scene list), not an authoring name.
     paint_rank = Prop(P.PaintRank, 1)
     stroke_scale = Prop(P.StrokeScale, 1)
+    layer_opacity = Prop(P.LayerOpacity, 1)  # of the picture the node and its subtree make, as one
+
+    # How that picture meets what lies below it, what the node is to its parent, whether what it draws blends
+    # among itself alone, and what of its mask counts (package.fbs Node). A node that states none writes none.
+    blend = fb.BlendMode.Normal
+    group_part = fb.Part.Content
+    isolate = False
+    mask_kind = fb.MaskKind.Alpha
+    # The attributes that name other nodes by a PaintUse or by themselves; a copy names the copies of those it copied.
+    NAMES: tuple[str, ...] = ()
 
     def __init__(self, *children: Node, key: str | None = None, type_name: str | None = None,
                  label: str = "", embedding: str = "inherit", domain: str = "inherit"):
@@ -482,6 +492,7 @@ class Node:
         and a scene that copies nothing emits what it did before."""
         site = call_site()
         stack, out = [(self, None)], None
+        made, naming = {}, []
         while stack:  # iterative: a deep tree copies without a frame per level
             n, parent = stack.pop()
             c = object.__new__(type(n))
@@ -495,8 +506,24 @@ class Node:
                 out = c
             else:
                 parent.children.append(c)
+            made[id(n)] = c
+            if c.NAMES:
+                naming.append(c)
             stack.extend((ch, c) for ch in reversed(n.children))
+        for c in naming:
+            for name in c.NAMES:
+                named = getattr(c, name)
+                if isinstance(named, PaintUse):
+                    if (new := made.get(id(named.node))) is not None:
+                        setattr(c, name, replace(named, node=new))
+                elif named is not None and (new := made.get(id(named))) is not None:
+                    setattr(c, name, new)
         return out
+
+    def named(self) -> list[Node]:
+        """The nodes this one names in `NAMES`."""
+        held = [getattr(self, name) for name in self.NAMES]
+        return [h.node if isinstance(h, PaintUse) else h for h in held if h is not None]
 
     def add(self, *children: Node) -> Node:
         """Appends children (in paint order); returns self. While a scene's `compiling()`
@@ -926,6 +953,119 @@ class Dash:
         object.__setattr__(self, "pattern", tuple(float(x) for x in self.pattern))
 
 
+SPREADS = {"pad": fb.Spread.Pad, "reflect": fb.Spread.Reflect, "repeat": fb.Spread.Repeat}
+MIXES = {"oklab": fb.Interpolation.OkLab, "srgb": fb.Interpolation.Encoded, "linear": fb.Interpolation.Linear}
+UNITS = {"user": fb.PaintUnit.User, "box": fb.PaintUnit.Box}
+
+
+@dataclass(frozen=True)
+class PaintUse:
+    """A use of a gradient, a SoftPicture or an ImagePaint as a path's fill or stroke (package.fbs PaintUse): `node`
+    lies in the user's box (`unit="box"`: (0, 0) to (1, 1), from its lowest x and y) or in its own coordinates, after
+    `place`, six numbers as `Affine2d` has them, or a function of the user that gives them as the package is written."""
+
+    node: Node
+    place: tuple[float, ...] | Callable | None = None
+    unit: str = "user"
+
+    def __post_init__(self):
+        if not isinstance(self.node, _Paint):
+            raise TypeError(f"a paint is a gradient, a SoftPicture or an ImagePaint, not {type(self.node).__name__}")
+        if self.unit not in UNITS:
+            raise ValueError(f'unit is "user" or "box", not {self.unit!r}')
+        if not (self.place is None or callable(self.place)):
+            object.__setattr__(self, "place", self._six(self.place))
+
+    @staticmethod
+    def _six(given) -> tuple[float, ...]:
+        place = tuple(float(v) for v in given)
+        if len(place) != 6 or not all(map(math.isfinite, place)):
+            raise ValueError(f"place is six finite numbers, not {given!r}")
+        return place
+
+    def placed(self, user: Node) -> tuple[float, ...] | None:
+        """`place` for the node it paints."""
+        return self._six(self.place(user)) if callable(self.place) else self.place
+
+
+class _Paint(Node):
+    """A definition: what paths are painted with. It paints nothing by itself, wherever it stands."""
+
+
+class GradientStop(Node):
+    """A colour at a place of a gradient, under a StopList: `offset`, `fill_color` (encoded sRGB) and `opacity`."""
+
+    KIND = fb.NodeKind.GradientStop
+    offset = Prop(P.StopOffset, 1)
+    fill_color = Prop(P.FillColor, 3)
+
+
+class StopList(Node):
+    """The colours of gradients: its GradientStop children, in order."""
+
+    KIND = fb.NodeKind.StopList
+
+
+class _Gradient(_Paint):
+    """Its colours are its StopList child's, or those of `stops`, another's. `ends`: x, y and radius of coordinate 0
+    and of coordinate 1."""
+
+    NAMES = ("stops",)
+    start = Prop(P.GradientFrom, 3)
+    end = Prop(P.GradientTo, 3)
+
+    def __init__(self, *children: Node, stops: StopList | None = None, spread: str = "pad", mix: str = "oklab",
+                 premultiplied: bool = False, **kw):
+        super().__init__(*children, **kw)
+        self.stops = stops
+        self.spread, self.mix, self.premultiplied = SPREADS[spread], MIXES[mix], bool(premultiplied)
+
+    def stop_list(self) -> StopList | None:
+        return self.stops if self.stops is not None else next(
+            (c for c in self.children if isinstance(c, StopList)), None)
+
+    def named(self) -> list[Node]:
+        stops = self.stop_list()
+        return [] if stops is None else [stops, *stops.children]
+
+
+class LinearGradient(_Gradient):
+    KIND = fb.NodeKind.LinearGradient
+
+
+class RadialGradient(_Gradient):
+    KIND = fb.NodeKind.RadialGradient
+
+
+class SoftPicture(_Paint):
+    """The picture of what `source` and its subtree draw, blurred by `blur_sigma`, as a paint (package.fbs SoftPicture)."""
+
+    KIND = fb.NodeKind.SoftPicture
+    NAMES = ("source",)
+    blur_sigma = Prop(P.BlurSigma, 2)
+
+    def __init__(self, source: Node, *children: Node, tinted: bool = False, inverse: bool = False, mix: str = "srgb",
+                 **kw):
+        super().__init__(*children, **kw)
+        if mix not in ("srgb", "linear"):
+            raise ValueError(f'a blur mixes in "srgb" or "linear", not {mix!r}')
+        self.source, self.tinted, self.inverse, self.mix = source, bool(tinted), bool(inverse), MIXES[mix]
+
+
+class ImagePaint(_Paint):
+    """An image as a paint, from (0, 0) to (1, 1) of its own space, upright: `pixels` is height by width by 4, 8 bits
+    of encoded sRGB and straight alpha, the first row the top one."""
+
+    KIND = fb.NodeKind.ImagePaint
+
+    def __init__(self, pixels, *children: Node, pixelated: bool = False, tinted: bool = False, **kw):
+        super().__init__(*children, **kw)
+        pixels = np.asarray(pixels)
+        if pixels.dtype != np.uint8 or pixels.ndim != 3 or pixels.shape[2] != 4 or not pixels.size:
+            raise ValueError(f"an image is height by width by 4 bytes, not {pixels.shape} of {pixels.dtype}")
+        self.pixels, self.pixelated, self.tinted = np.ascontiguousarray(pixels), bool(pixelated), bool(tinted)
+
+
 class _Path2D(_Shape):
     """What every Path2D source shares: the stroke's join, cap and miter limit, the
     visible range (TrimStart, TrimEnd, measured by `trim_mode`), a dash pattern,
@@ -935,6 +1075,10 @@ class _Path2D(_Shape):
     trim_start = Prop(P.TrimStart, 1)
     trim_end = Prop(P.TrimEnd, 1)
     dash_offset = Prop(P.DashOffset, 1)
+    NAMES = ("fill_paint", "stroke_paint")
+    # What paints it in place of its fill_color and its stroke_color.
+    fill_paint: PaintUse | None = None
+    stroke_paint: PaintUse | None = None
 
     def __init__(self, *children: Node, fill_rule: str = "nonzero", join: str = "miter", cap: str = "butt",
                  miter_limit: float = 4.0, trim_mode: str = "proportion", dash: Dash | None = None, **kw):
@@ -961,6 +1105,14 @@ class Path(_Path2D):
         self.points = _array(points, np.float64, "points").reshape(-1)
         if self.points.size % 2:
             raise ValueError("points are (x, y) pairs")
+
+
+class WholePicture(_Path2D):
+    """A SoftPicture painted whole, as far as it reaches: a path without a source of its own."""
+
+    def __init__(self, picture: SoftPicture, *children: Node, **kw):
+        super().__init__(*children, **kw)
+        self.fill_paint = PaintUse(picture)
 
 
 class ExprPath(_Path2D):
@@ -1573,9 +1725,9 @@ class Surface(Node):
     color_by_share = Prop(P.ColorByShare, 1)  # of its colour, what `color_by` gives; the rest is `base_color`
 
     def __init__(self, fn: Callable | None = None, *children: Node, u_range=(0.0, 1.0), v_range=(0.0, 1.0),
-                 samples=None, positions=None, indices=None, normals=None, crease: float | None = None, double_sided: bool = False,
-                 color_by: ColorBy | None = None, lines: SurfaceLines | None = None, casts_shadows: bool = True,
-                 resolution=None, **kw):
+                 samples=None, positions=None, indices=None, normals=None, crease: float | None = None,
+                 mesh: tuple | None = None, double_sided: bool = False, color_by: ColorBy | None = None,
+                 lines: SurfaceLines | None = None, casts_shadows: bool = True, resolution=None, **kw):
         if resolution is not None:
             if samples is not None:
                 raise TypeError("Surface: give samples= (grid vertices along u and v) alone; resolution= is its "
@@ -1587,7 +1739,9 @@ class Surface(Node):
         self.color_by = color_by
         self.lines = lines
         self.casts_shadows = bool(casts_shadows)
-        if fn is not None:
+        if mesh is not None:  # checked by its maker, and shared: many surfaces hold the same three arrays
+            self.mesh = mesh
+        elif fn is not None:
             if normals is not None or crease is not None or positions is not None or indices is not None:
                 raise TypeError("Surface: normals= and crease= belong to a mesh (positions=, indices=); a function's "
                                 "surface is shaded by its derivatives, and is one or the other")
