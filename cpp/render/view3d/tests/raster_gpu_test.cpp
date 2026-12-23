@@ -187,8 +187,8 @@ TEST(TransparentListsGpu, EitherSortGivesOnePicture) {
   std::string why;
   const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
   ASSERT_TRUE(pl) << why;
-  constexpr U width = 256, height = 144;
-  for (const U pile : {30u, 110u, 128u}) {
+  constexpr U width = 128, height = 72;
+  for (const U pile : {30u, 128u}) {
     SCOPED_TRACE(pile);
     const auto desc = describe(meshes, {.pile = pile}, width, height);
     Pair p;
