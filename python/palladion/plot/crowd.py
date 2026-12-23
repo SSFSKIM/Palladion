@@ -471,18 +471,7 @@ class Split(Parallel):
 class Regroup(Transform):
     """A group's marks to their new places, in the paint they have when it starts."""
 
-    def _set_up(self):
-        out = super()._set_up()
-        for pair in out:
-            s, t = pair.source_node, pair.target_node
-            for prop, size in (("fill_color", 3), ("fill_opacity", 1), ("stroke_color", 3), ("stroke_opacity", 1),
-                               ("stroke_width", 1)):
-                value = tuple(s.read(prop, i) for i in range(size))
-                setattr(t, prop, value if size > 1 else value[0])
-        return out
-
-    def _hold_still(self, compiler) -> None:
-        """Nothing but this animation has the target."""
+    _repaints = False
 
     def _points_at_end(self):
         """For a read after the play (`ScriptState`): the subject's own points, which this places one by one."""

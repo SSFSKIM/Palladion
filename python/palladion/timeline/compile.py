@@ -2104,7 +2104,7 @@ class Compiler(PresenceMixin):
         def drawing(node, frame) -> bool:
             curve = False
             for m in _subtree(node):
-                if any(value(m, k) for k in _GEOMETRY_PROPS) or (isinstance(m, (N.Glyph, N.PathSwitch)) and value(m, "choice")):
+                if any(value(m, k) for k in _GEOMETRY_PROPS):
                     return True
                 if geometry(m) or world(m, frame):
                     return True
@@ -3364,7 +3364,7 @@ def _invertible_xy(m) -> bool:
 _TRANSFORM_PROPS = ("translation", "rotation", "angle", "scale")
 _LINEAR_PROPS = ("rotation", "angle", "scale")
 _PAINT = ("fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width")
-_GEOMETRY_PROPS = ("trim_start", "trim_end", "dash_offset", "morph_progress", "geometry")
+_GEOMETRY_PROPS = ("trim_start", "trim_end", "dash_offset", "choice", "geometry")
 _MORPH_STYLE_PROPS = ("fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width")
 
 

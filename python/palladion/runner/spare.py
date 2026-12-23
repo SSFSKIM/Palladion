@@ -52,7 +52,7 @@ EACH: str
 # missing here is loaded from disk when it is asked for; one too many costs only memory.
 EXTRAS = ("palladion.runner.measure", "palladion.runner.first", "palladion.timeline.oneframe",
           "palladion.timeline.view", "palladion.plot.camera", "palladion.generation", "palladion.generation.lock",
-          "palladion.expr.containers", "palladion.narration", "palladion.timeline.lens",
+          "palladion.expr.containers", "palladion.narration", "palladion.timeline.lens", "palladion.timeline.shapes",
           "palladion.animation.running", "palladion.animation.entropy", "palladion.animation.bake",
           "palladion.mobject.copying", "palladion.graph", "palladion.chart",
           "palladion_materializer.formats", "palladion_materializer.blobstore")

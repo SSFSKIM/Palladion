@@ -1682,7 +1682,7 @@ class _Working:
             position = _root_index(compiler, item)
             for role, partner, span in drawn():
                 kept = {id(m) for m in partner.get_family()} if partner is not None and span == "play_and_after" \
-                    and getattr(item, "_result_source", None) is None else set()
+                    else set()
                 for member in role.get_family():
                     until = end if span == "play" or id(member) in kept else None
                     window = start, until, position

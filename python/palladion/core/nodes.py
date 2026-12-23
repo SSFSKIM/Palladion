@@ -336,7 +336,7 @@ class DeferredClip(Clip):
 
 
 def _copied_value(v):
-    """`v` with its containers and arrays new, nested ones included; anything else
+    """`v` with its containers and arrays new, nested ones included, and its captured outlines; anything else
     (an Expr, a number, a frozen style, a node it names) shared."""
     if isinstance(v, np.ndarray):
         return v.copy()
@@ -348,7 +348,7 @@ def _copied_value(v):
         return set(v)
     if isinstance(v, tuple) and type(v) is tuple:
         return tuple(_copied_value(x) for x in v)
-    return v
+    return replace(v) if isinstance(v, Captured) else v
 
 
 class Node:

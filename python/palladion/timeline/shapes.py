@@ -303,6 +303,7 @@ class Shapes:
             own = first and isinstance(leaf, N.DRAWS) and self.own(leaf) is not None
             if own:
                 node, leaves = leaf, ()
+                c._enroll(leaf)
             else:
                 under = leaf if leaf is not None and id(leaf) not in used and not arrives else last
                 leaves = tuple(used.values()) if arrives else () if under is None else (under,)
@@ -417,6 +418,15 @@ class Shapes:
             return None
         return tuple(look)
 
+    def changing(self, node) -> list:
+        """The animations that change what `node` draws."""
+        return [p.shape.item for p in self._of.get(id(node), ())]
+
+    def of_end(self, node):
+        """An animation that changes the outline of `node`, or takes it as an end; None where there is none."""
+        return next((s.item for s in self.all for p in s.pairs for n in (p.node, leaf_of(p.source), leaf_of(p.target))
+                     if n is node), None)
+
     def ends(self) -> list:
         """The nodes the build captures outlines from, which the scene keeps, off, where nothing puts them on it."""
         return [e.node for s in self.all for p in s.pairs for e in (p.captured.source, p.captured.target)
@@ -443,7 +453,8 @@ class Shapes:
             c.tween(shape.progress, "value", start=(0.0, 0.0), to=(1.0, 0.0), during=shape.clock)
             self._way(shape)
             for pair in shape.pairs:
-                self._paint(shape, pair)
+                if shape.by._repaints or not pair.own:
+                    self._paint(shape, pair)
         c.current = None
         self._choices()
 
@@ -707,10 +718,9 @@ class Shapes:
             if e.op != X.Op.Read or not isinstance(r, RoleBox) or not r.attachment or r.captured \
                     or r.drawing is not None or id(r.node) not in above:
                 return None
-            which, found = r.channel.removesuffix("_box"), r.then.found if r.then is not None else lambda play: True
+            which = r.channel.removesuffix("_box")
 
             def edge(node):
-                node = r.then.copies.get(id(node), node) if r.then is not None else node
                 return node.read_box(which, r.component, frame=r.frame)
 
             out, stack = [], [r.node]
@@ -721,8 +731,6 @@ class Shapes:
                     continue
                 bound = edge(n)
                 for p in self._of.get(id(n), ()):
-                    if not found(p.shape.item):
-                        continue
                     share = p.shape.at(p.shape.moving, p.index)
                     if p.in_place and p.beside is not None:
                         share = X.minimum(X.maximum(share if p.source.faded else 1.0 - share, 0.0), 1.0)

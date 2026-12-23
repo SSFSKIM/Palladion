@@ -374,9 +374,6 @@ _CONSTANT = ("Or pass the point it reads, taken at this line, instead of the obj
 _EARLIER = ("This is a read of state an earlier play left unknown: make that play's end known (a read right after it "
             "is refused, naming how) and this one answers again; the boundary-execution design will answer it as "
             "written. ")
-_COPIED_POINTS = ("This is a read of a TransformFromCopy's points: its box and paint answer as Manim's (get_center, width, "
-                  "get_color), so read those instead; a read of its points or a copy (whose points Manim aligns to the "
-                  "source's) is served when the boundary-execution design lands. ")
 _WHICH_SHAPE = ("a member is replaced on the frame where the other one starts, and nothing says which of the two "
                 "shapes that one finds")
 _ONE_FRAME = "Or give the first a run_time of a frame, or put a P.Wait of a frame between the two. "
@@ -1612,25 +1609,22 @@ class ScriptState:
             return _NOOP_DECISION if r in (0.0, 1.0) else _partway(r)
         if kind is TransformFromCopy:
             # Manim morphs the target from a copy of the source with its progress reversed
-            # (`interpolate(1 - alpha)`): both as they were where the rate gives 0 at 0, the
-            # target's points aligned to the source's (its box as it was). Cases
+            # (`interpolate(1 - alpha)`): both as they were where the rate gives 0 at 0. Cases
             # "transform_from_copy", "transform_from_copy_there_and_back"; refused
             # "transform_from_copy_reversed" (the target left at the source, the source as it was).
             r = _ends(item, 0.0, None)
-            if r != 0.0:
-                return _partway(r)
-            return _Decision.partial(_touched(item), _POINTS, "leaves its points aligned to another shape's, which "
-                                                              "this build does not follow at the script's line")
+            return _NOOP_DECISION if r == 0.0 else _partway(r)
         if hasattr(kind, "_points_at_end"):  # the subject's own points, each where the item says
             r = _ends(item, 1.0, end)
             if r == 0.0:
                 return _NOOP_DECISION
             return _Decision(_POINTS_MOVED, item.mobjects[0]) if r == 1.0 else _partway(r)
         if kind in (ReplacementTransform, Transform, TransformMatchingTex):
-            # 1: the source left wearing the target's state; 0: as it was. Either way its
-            # points are aligned to the target's (its box as it is). Cases
+            # 1: the source left as the target looks; 0: as it was. Cases
             # "replacement_transform", "replacement_transform_there_and_back".
             r = _ends(item, 1.0, end)
+            if r == 0.0 and kind is not ReplacementTransform:
+                return _NOOP_DECISION
             if r == 0.0:
                 return _Decision.partial([item.mobjects[0]], _POINTS, "leaves its points aligned to another "
                                                                       "shape's, which this build does not follow at "
@@ -1664,11 +1658,8 @@ class ScriptState:
                 self.mark_unknown(h, leaf.item, d.why)
             return False
         if d.kind == _PARTIAL:
-            from palladion.morph.kin import TransformFromCopy
-
-            copied = _COPIED_POINTS if type(leaf.item) is TransformFromCopy else ""
             for h in d.marks:
-                self.mark_unknown(h, leaf.item, d.why, reads=d.reads, remedy=copied)
+                self.mark_unknown(h, leaf.item, d.why, reads=d.reads)
             return False
         why, remedy = None, ""
         # A replacement takes its target's whole state, so its subject's own need not be known.
@@ -1726,9 +1717,12 @@ class ScriptState:
 
         d = leaf.decision
         if d.kind == _REPLACE and "_comes_out_as" in vars(leaf.item):
-            return self._edited(leaf.item)
+            return self._edited(leaf.item, leaf.item.target_mobject, leaf.item._comes_out_as)
         if d.kind == _REPLACE:
-            self._replaced(leaf.item)
+            if (pairs := _member_by_member(leaf.item, self._worn(leaf.item))) is not None:
+                self._edited(leaf.item, self._worn(leaf.item), pairs)
+            else:
+                self._replaced(leaf.item)
             target = d.operands[0] if d.operands else None
             placed = None if target is None else _placed(target)
             if placed is not None:
@@ -1783,8 +1777,10 @@ class ScriptState:
         why = reason or f"depends on a changing or unknown {', '.join(sorted(fields))} value at a timeline cut"
         self.unknown[id(h)] = _Unknown(item, why, reads, fields=fields)
 
-    def _edited(self, item) -> None:
-        """What a line drew as a new shape (`mobject.at_line`) is the object as the line edited it."""
+    def _edited(self, item, target, pairs) -> None:
+        """Each object of `pairs` is from here on as the one beside it, of the family of `target`: what a line drew as
+        a new shape (`mobject.at_line`), the object as the line edited it; what a `Transform` changed member by
+        member, the target's."""
         from palladion.mobject.copying import copy_placed, shadowing
         from palladion.mobject.plain_reads import Off
 
@@ -1792,8 +1788,8 @@ class ScriptState:
 
         made: dict = {}
         with Off(), shadowing():
-            copy_placed(item.target_mobject, made)
-        for h, now in item._comes_out_as:
+            copy_placed(target, made)
+        for h, now in pairs:
             was, new = self.memo.get(id(h)), made[id(now)]
             self.memo[id(h)] = new
             if h.node is not None:
@@ -1809,6 +1805,16 @@ class ScriptState:
                 self.unknown.pop(id(h), None)
             self.pinned.append(h)
 
+    def _worn(self, item):
+        """The target of `item` as it stands."""
+        from palladion.mobject.plain_reads import Off
+
+        with Off():
+            target = self.state(item.target_mobject)
+            if numbers := _following(target):
+                raise _ShadowUnavailable(numbers[0]._copy_refusal())
+        return target
+
     def _replaced(self, item) -> None:
         """Manim's source is left wearing the target's state, its points aligned to the
         target's: its shadow is a copy of the target as it stands, its box known and its
@@ -1820,10 +1826,7 @@ class ScriptState:
 
         source, target = item.mobjects[0], item.target_mobject
         with Off():
-            at_start = self.state(target)
-            if numbers := _following(at_start):
-                raise _ShadowUnavailable(numbers[0]._copy_refusal())
-            worn = copy_placed(at_start, {})
+            worn = copy_placed(self._worn(item), {})
         mark = _Unknown(item, f"leaves {source!r} wearing {target!r}'s points, whose members and owners are not as "
                               f"they were: read {target!r}")
         for real in reachable([source])[1:]:
@@ -2138,6 +2141,29 @@ class ScriptState:
             poses = {k: v for k, v in self.memo.items() if (k[-1] if type(k) is tuple else k) not in base} if base else \
                 self.memo
             return copy_at_poses(h, family if authored else _shadow_family(h), poses, memo, self.line)
+
+
+def _member_by_member(item, target) -> list | None:
+    """`(object, the target's)` for each of a `Transform`'s family where the two families are of one form, so that
+    each member goes to its own (`morph.family`); None where they are not, or a text's letters would be counted."""
+    from palladion.mobject.plain_reads import Off
+    from palladion.mobject.typeset import Typeset
+    from palladion.morph.transform import Transform
+
+    if type(item) is not Transform:
+        return None
+    out, seen, stack = [], set(), [(item.mobject, target)]
+    with Off():
+        while stack:
+            a, b = stack.pop()
+            if any(isinstance(h, Typeset) or h.__dict__.get("_lazy") or id(h) in seen for h in (a, b)) or (
+                    a.node is None) != (b.node is None) or a._has_own_points() != b._has_own_points() or len(
+                    a.submobjects) != len(b.submobjects):
+                return None
+            seen |= {id(a), id(b)}
+            out.append((a, b))
+            stack += zip(a.submobjects, b.submobjects, strict=True)
+    return out
 
 
 class _Moved:

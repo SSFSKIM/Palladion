@@ -40,7 +40,7 @@ serves no read of points.
   offset and any property not named count as changes. Its trim is whole, it has no dash;
 - no morph touches it: no animation of the timeline, a group included, whose
   replacements are not empty or cannot be read names a node whose drawn subtree meets the
-  node's own, and no `Morph` node of the tree has a source or target that does;
+  node's own, no node of the tree draws a captured outline from or to one that does, and it draws none itself;
 - every item's `replaces` is the SDK's own (`timeline.replacements.judge`), at indexing
   and wherever presence meets an item later.
 
@@ -48,7 +48,7 @@ serves no read of points.
 each served read's node: its path resource is the lowering of the points the read took;
 its trim is whole and it has no dash; it lies on no in-world card above it; every track on it or on a node above it writes a
 property in `KEEPS_GEOMETRY`; and
-no `Morph` node written draws from or to a node of its subtree.
+no captured outline written is drawn from or to a node of its subtree, or by one.
 
 `point_from_proportion` walks Manim's length table of the path's points under the
 linear part of the world transform at each instant (`movement._lengths_under`), so a
@@ -497,7 +497,7 @@ _KEEPS_IDS = frozenset(v for v, k in _PROP_NAMES.items() if k in KEEPS_GEOMETRY)
 
 class _Written:
     """The written composition's nodes, as the second stage reads them: parents, tracks by
-    node, and what each `Morph` node draws from and to."""
+    node, and what each captured outline is drawn by, from and to."""
 
     def __init__(self, comp):
         self.comp, self.graph = comp, comp.Expr()
@@ -511,20 +511,27 @@ class _Written:
         for k in range(comp.TracksLength()):
             t = comp.Tracks(k)
             self.tracks.setdefault(t.Node(), []).append(t.Property())
-        self.morphed: set[int] = set()  # every node a Morph written draws from or to, with its subtree
+        self.morphed: set[int] = set()  # every node that draws a captured outline, or that one is drawn from or to
         for i in range(n):
             node = comp.Nodes(i)
-            if node.KindType() != fb.NodeKind.Path2D:
-                continue
-            t = node.Kind()
-            path = fb.Path2D()
-            path.Init(t.Bytes, t.Pos)
-            if path.SourceType() == fb.PathSource.Morph:
-                src = path.Source()
-                m = fb.Morph()
-                m.Init(src.Bytes, src.Pos)
-                for x in (i, m.Source(), m.Target()):
-                    self.morphed |= self.subtree(x)
+            for alternate in self._alternates(node):
+                if alternate.SourceType() != fb.PathSource.LinearPath:
+                    continue
+                path = _as(fb.LinearPath, alternate.Source())
+                if (captured := path.Captured()) is not None:
+                    self.morphed |= {i, captured.Source().Node(), captured.Target().Node()}
+
+    @staticmethod
+    def _alternates(node) -> list:
+        if node.KindType() == fb.NodeKind.Glyph:
+            glyph = _as(fb.Glyph, node.Kind())
+            return [glyph.Outlines(i) for i in range(glyph.OutlinesLength())]
+        if node.KindType() == fb.NodeKind.Path2D:
+            path = _as(fb.Path2D, node.Kind())
+            if path.SourceType() == fb.PathSource.PathSwitch:
+                switch = _as(fb.PathSwitch, path.Source())
+                return [switch.Alternates(i) for i in range(switch.AlternatesLength())]
+        return []
 
     def subtree(self, i: int) -> set[int]:
         out, stack = set(), [i]
@@ -573,6 +580,12 @@ class _Written:
         if self.subtree(index) & self.morphed:
             return "a morph written draws from it or to it"
         return None
+
+
+def _as(kind, table):
+    out = kind()
+    out.Init(table.Bytes, table.Pos)
+    return out
 
 
 def _constants(node, graph) -> dict:
@@ -633,19 +646,16 @@ def _subtree(node) -> list:
 
 
 def _prove_tree(root, done) -> None:
-    from palladion.core.nodes import Morph
-
     if not _READS.keys():
         return
     tree = _subtree(root)
     served = [(n, r) for n in tree for r in _READS.get(n, ())]
     if not served:
         return
-    morphed = set()  # every node a Morph of the tree draws from or to, with its subtree
+    morphed = set()  # every node that draws a captured outline, or that one is drawn from or to
     for n in tree:
-        if isinstance(n, Morph):
-            for x in (n, n.source, n.target):
-                morphed |= {id(y) for y in _subtree(x)}
+        for d in getattr(n, "drawings", ()):
+            morphed |= {id(n), id(d.source.node), id(d.target.node)}
     for node, r in served:
         _prove(node, r, done, morphed)
 

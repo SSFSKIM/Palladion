@@ -49,7 +49,7 @@ import numpy as np
 
 from palladion.compat import idioms
 from palladion.core import Node
-from palladion.core.nodes import Morph, _Path2D
+from palladion.core.nodes import _Path2D
 
 from . import at_line, in_frame
 from . import manim_math as mm
@@ -103,7 +103,7 @@ class Mobject(Placement, StyleMixin):
             raise TypeError(f"Mobject(node) wraps a core node and takes nothing else, not {sorted(manim_kwargs)}")
         self.node = node
         self._init_family()
-        if isinstance(node, _Path2D) and not isinstance(node, Morph) and _is_zero(node.base("fill_opacity")):
+        if isinstance(node, _Path2D) and _is_zero(node.base("fill_opacity")):
             self._unfilled = True  # until a statement gives it a fill (`StyleMixin._unfilled`)
 
     def _init_family(self) -> None:

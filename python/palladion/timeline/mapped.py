@@ -88,8 +88,8 @@ class _Moved:
     component by an amount of its own. The poses are arbitrary, so a value that is the same before
     and after does not come from the move."""
 
-    def __init__(self, moves, base, drawings, clocks, seed):
-        self.moves, self.base, self.drawings, self.clocks = moves, base, drawings, clocks
+    def __init__(self, moves, base, clocks, seed):
+        self.moves, self.base, self.clocks = moves, base, clocks
         self.some = _Some(seed)
         self.props, self.worlds, self.shapes = {}, {}, {}
 
@@ -173,14 +173,13 @@ class _Moved:
 
     def box(self, r) -> tuple:
         out = [], []
-        for top in self.drawings(r):
-            for node in _subtree(top):
-                shape = self.shape(node)
-                if shape is None:
-                    continue
-                for k, world in enumerate(self.world(node, r.frame)):
-                    pts = np.array([[shape[k][i >> j & 1][j] for j in range(3)] for i in range(8)])
-                    out[k].append(pts @ world[:3, :3].T + world[:3, 3])
+        for node in _subtree(r.node):
+            shape = self.shape(node)
+            if shape is None:
+                continue
+            for k, world in enumerate(self.world(node, r.frame)):
+                pts = np.array([[shape[k][i >> j & 1][j] for j in range(3)] for i in range(8)])
+                out[k].append(pts @ world[:3, :3].T + world[:3, 3])
         if not out[0]:
             return np.zeros(6), np.zeros(6)
         return tuple(np.concatenate([np.concatenate(v).min(0), np.concatenate(v).max(0)]) for v in out)
@@ -188,16 +187,14 @@ class _Moved:
 
 # -- one move -------------------------------------------------------------------------------------
 class Move:
-    """One writer's move of live places. `base(node, property)` is a binding as the move finds it,
-    `drawings(read)` the nodes a box read may come from, and `clocks` the ids of the trackers whose
-    `base` is the value they hold."""
+    """One writer's move of live places. `base(node, property)` is a binding as the move finds it, and
+    `clocks` the ids of the trackers whose `base` is the value they hold."""
 
-    def __init__(self, writer, chain, base, drawings=None, clocks=()):
+    def __init__(self, writer, chain, base, clocks=()):
         from palladion.mobject.animate import AnimationBuilder
 
         self.writer, self.base, self.clocks = writer, base, clocks
         self.moves = (writer if isinstance(writer, AnimationBuilder) or chain is None else chain)._moved
-        self.drawings = drawings or (lambda r: [r.node])
         self.tries = None
 
     def expression(self, c, fn, progress) -> tuple:
@@ -241,7 +238,7 @@ class Move:
         if len(self.moves) < 2 or all(r.node is node for r in reads):
             return out
         if self.tries is None:
-            self.tries = [_Moved(self.moves, self.base, self.drawings, self.clocks, seed) for seed in range(4)]
+            self.tries = [_Moved(self.moves, self.base, self.clocks, seed) for seed in range(4)]
         for t in self.tries:
             out |= _apart(*t.both(base, but=node))
         return out
@@ -616,10 +613,9 @@ class _Before:
     scaled. Each capture that another step of the instant reaches is taken instead from a copy,
     kept off stage, of what it reads as the instant finds it."""
 
-    def __init__(self, compiler, cuts, now, interval, live, drawings):
+    def __init__(self, compiler, cuts, now, interval, live):
         self.compiler, self.cuts, self.now, self.interval = compiler, cuts, now, interval
         self.live = live  # {(id(node), property)}: the live places this instant edits, or a later one of its frame
-        self.drawings = drawings or (lambda r: [r.node])
         self.copies, self.earlier = {}, False  # whether it is what played before that reads the copies
 
     def take(self, clip) -> None:
@@ -639,21 +635,10 @@ class _Before:
         def leaf(e):
             if e.op == X.Op.Read and which(e.owner) and self._reached(e.owner, but, set()):
                 r = e.owner
-                if len(list(self.drawings(r))) > 1:  # what a Transform drew of it by then, and no later one
-                    if r.then is not None:
-                        return None
-                    r = replace(r, then=self)
-                    for n in self.drawings(r):
-                        if id(n) not in self.copies:
-                            self._keep(n)
                 node = self._copy(r)
                 return X.read(replace(r, node=node, frame=r.frame and self.copies[id(r.frame)]))
 
         return X.replace_leaves(exprs, leaf)
-
-    def found(self, play) -> bool:
-        """Whether `play` was over when the instant came."""
-        return self.compiler.before(play, self.compiler.item_of[id(self.interval)])
 
     # -- what the instant's steps reach
     def _late(self, iv) -> bool:
@@ -694,8 +679,7 @@ class _Before:
                 parts.append((n, _PLACE if box or r.component // 4 == 3 else _LINEAR))
                 n = n.parent
             if box:
-                for top in self.drawings(r):
-                    parts += [(m, (*(_PLACE if m is not r.node else ()), *_SHAPE)) for m in _subtree(top)]
+                parts += [(m, (*(_PLACE if m is not r.node else ()), *_SHAPE)) for m in _subtree(r.node)]
         for node, props in parts:
             names = node.property_names().values()
             for prop in props:
@@ -710,7 +694,7 @@ class _Before:
 
     def _sources(self, node, prop) -> list:
         values = [] if prop == "geometry" else [*_components(self._base(node, prop))]
-        if prop == "geometry":
+        if prop in ("geometry", "choice"):  # a glyph has the second alone
             values += N.outline_exprs(node)
         for c in node.clips(prop):
             for v in (c.start, c.end, c.expr):
@@ -947,8 +931,6 @@ class Maps:
                 return (1., 1.)
             return now[id(node), prop][1] if (id(node), prop) in now else node.base(prop)
 
-        lens = compiler.__dict__.get("lens")
-        drawings = lens.box_drawings if lens is not None else None
         self._check_order(compiler)
         self._check_seen(compiler)
         core = compiler.core
@@ -962,7 +944,7 @@ class Maps:
                 n = getattr(type(c.node), c.prop).components
                 if mode == "MAP":
                     if id(writer) not in moves:
-                        moves[id(writer)] = Move(writer, c.chain, base, drawings, clocks)
+                        moves[id(writer)] = Move(writer, c.chain, base, clocks)
                     expr, inputs = moves[id(writer)].expression(c, fn, X.param())
                 else:
                     expr = fn(X.param(), *(X.param(i + 1) for i in range(n)))
@@ -972,14 +954,14 @@ class Maps:
             if cuts.instant(iv):
                 live = {(id(c.node), c.prop) for x, es in self.edits.values()
                         if x is iv or cuts.follows(x, iv) for _, c, *_ in es}
-                before = _Before(compiler, cuts, now, iv, live, drawings)
+                before = _Before(compiler, cuts, now, iv, live)
                 made = [(node, prop, before.expr(expr), *rest) for node, prop, expr, *rest in made]
                 for _, clip in clips:
                     before.take(clip)
                 for node, clip in clips:
                     _compose(node, clip, cuts)
             if sets := {(id(node), prop) for node, prop, _, _, live in made if live}:
-                self._keep_earlier(_Before(compiler, cuts, now, iv, sets, drawings), held)
+                self._keep_earlier(_Before(compiler, cuts, now, iv, sets), held)
             if edits:
                 inputs = _Inputs(compiler, iv, edits[0][0].site)
                 clocks.add(id(inputs.clock))

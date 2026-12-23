@@ -808,17 +808,15 @@ class _StyleRead:
 class RoleBox(ReadTarget):
     """A handle's live box, distinct from a raw read of its authored node.
 
-    Until Transform publishes a result this reads as an ordinary box.
     The role participates in expression interning, never in the package.
     """
 
     role: object = None
     attachment: bool = False
     epoch: int = 0  # how often the script had changed the role's members (`timeline.regroup`) when it was read
-    then: object = None  # the instant whose finding it is (`timeline.mapped._Before`), where that is not now
 
     def _key(self):
-        return (*super()._key(), id(self.role), self.attachment, self.epoch, id(self.then))
+        return (*super()._key(), id(self.role), self.attachment, self.epoch)
 
     @property
     def group(self):
@@ -1887,8 +1885,6 @@ def _line_of(site) -> str:
 def refuse_filled_since(compiler, item, handles, what: str, *, chain: bool = False) -> None:
     """Refuses `item`, which gives `handles` an opacity and was written while they had no fill, where one of
     them has a fill when it plays: that fill would keep the opacity it has."""
-    from palladion.morph.results import Result
-
     both = "`.animate.set_stroke(opacity=...).set_fill(opacity=...)`"
     for h in handles:
         if not h._paints() or (steps := compiler.steps_about(h.node, "fill_opacity", item)) is None:
@@ -1897,8 +1893,7 @@ def refuse_filled_since(compiler, item, handles, what: str, *, chain: bool = Fal
         if met:
             held = compiler.held_since(h.node, "fill_opacity", met, at=item)
         else:
-            base = {"base": h.paint("fill_opacity")} if isinstance(h, Result) else {}
-            held = compiler.held(h.node, "fill_opacity", at=item, beyond=len(after), **base)
+            held = compiler.held(h.node, "fill_opacity", at=item, beyond=len(after))
         if met and held is None:
             of = "that shape" if chain and h is not item.mobjects[0] else "it"
             raise NotImplementedError(

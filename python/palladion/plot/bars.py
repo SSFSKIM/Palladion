@@ -615,9 +615,9 @@ class Bars(KeyedGroup):
         super()._copied()
         self._picked = []
 
-    def _draw_change(self, item):
-        """Draws `ReplacementTransform` into other bars in the item's group (`morph`), and gives its
-        changes; None where the item's own morph does it: the bars match one for one, or the target
+    def _draw_change(self, item, group):
+        """Draws `ReplacementTransform` into other bars in `group`, and gives its changes; None where the
+        target changes shape by itself: the bars match one for one, or the target
         is something else."""
         other = item.target_mobject
         if not isinstance(other, Bars) or item.path_arc or (
@@ -637,10 +637,6 @@ class Bars(KeyedGroup):
             tracker.value = 0., 0.
         us = [tracker.read("value") for tracker in progress]
         shapes = [_piece(*piece, us[i % len(us)], key(f"morph.{i}")) for i, piece in enumerate(pieces)]
-        group = item.morph.node
-        for old in list(group.children):
-            group.children.remove(old)
-            old.parent = None
         group.key, group.z_index = key("morph"), self.submobjects[0].node.base("z_index")
         group.add(*progress, *(m.node for m in shapes))
         return lambda: [Change(tracker, "value", lambda p, *now, i=i: (item.alpha(p, i, n), 0.))
