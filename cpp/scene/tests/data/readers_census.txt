@@ -2,6 +2,7 @@
 # stroke scale (readers_census_test.cpp). Edited only with the plan's D19 (the readers' table).
 cpp/eval/src/bake.cpp 0
 cpp/eval/src/captures.cpp 1
+cpp/eval/src/color_range.cpp 1
 cpp/eval/src/curve_clip.cpp 0
 cpp/eval/src/equal_steps.cpp 0
 cpp/eval/src/equal_steps.h 0

@@ -98,8 +98,7 @@ TEST(ColorBy, TheRangeIsOfTheFramesThatShowTheSurfaceHoweverFew) {
     ASSERT_TRUE(b && b->container);
     const S::ColorRange* r = range(*b->container);
     ASSERT_TRUE(r);
-    EXPECT_GE(r->low(), 0);
-    EXPECT_LT(r->low(), .05);
+    EXPECT_NEAR(r->low(), .01, .02);
     EXPECT_GT(r->high(), .6);
     EXPECT_LT(r->high(), 1);
   }
