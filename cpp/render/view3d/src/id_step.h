@@ -25,7 +25,8 @@ struct Own {
 };
 graph::PassTemplate addresses_pass(const graph::NodeShape& view, const Own& = {});
 gpu::ComputePipelineDesc addresses_pipeline();
-void record_addresses(graph::RecordContext&, gpu::Pipeline*);
+/// `lit`: lit_step's head comes first, for a pass that has its uses and a step's lamps after its records.
+void record_addresses(graph::RecordContext&, gpu::Pipeline*, bool lit = false);
 
 /// The pass that draws, and its pipeline.
 graph::PassTemplate pass(gpu::DeviceClass, const graph::NodeShape& view);

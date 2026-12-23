@@ -192,6 +192,7 @@ struct Meshes {
 
 struct Scene {
   bool overlay = false, translucent = false, empty = false, hills = false;
+  bool back = false;     // a lit surface with two sides, seen from behind
   bool formula = false;  // three rings, two of them the same surface in two places
   float camera = 0;  // where the camera is on its way
   U steps = 1;
@@ -230,6 +231,16 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
     put(meshes.fan, 0, 0, 1.2f, 3.1f, .2f, false, {.95f, .85f, .1f, 1});
     put(meshes.fan, .3f, .2f, .9f, 2.7f, .5f, true, {.4f, .5f, .9f, 1});
     put(meshes.cube, 4.6f, 1.9f, .2f, 1.1f, .8f, false, {.15f, .35f, .75f, 1});
+  }
+  if (scene.back) {
+    scene::Draw3 d;
+    d.mesh = meshes.fan;
+    d.model = {{-1.5f, 0, .4f, 0, 0, 1.6f, 0, 0, -.4f, 0, -1.5f, 0, -2.6f, -1.4f, -2, 1}};  // turned about, not mirrored
+    d.domain = schema::RadiometricDomain::SceneReferred;
+    d.material = {{.6f, .6f, .3f, 1}, 0, .5f, {}};
+    d.double_sided = true;
+    d.entity = 77;
+    b.draw3(d);
   }
   if (scene.hills) put(meshes.hills, .2f, -.3f, -1, 4.4f, .15f, true, {.7f, .65f, .5f, 1});
   if (scene.formula)
