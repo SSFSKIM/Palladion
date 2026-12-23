@@ -4,9 +4,12 @@
 #include <cstring>
 #include <functional>
 #include <numeric>
+#include <optional>
+#include <utility>
 
 #include "palladion/eval/bake.h"
 #include "palladion/eval/morph_bake.h"
+#include "palladion/eval/reads.h"
 #include "palladion/eval/resources.h"
 #include "palladion/eval/step_bake.h"
 #include "palladion/eval/time.h"
@@ -355,7 +358,10 @@ bool validate_stage(PackageBuild& build, Diagnostics& diagnostics) {
   const eval::PathPointsMemo points = redraw_points_memo(build);
   const eval::PackageResources bytes{[&](std::uint32_t i) { return build.resource(i); },
                                      std::uint32_t(build.resource_count()), &points};
-  const bool expressions = eval::validate_expressions(build.view(), diagnostics, bytes, &build.deferred_choices);
+  std::optional<eval::ReadGraph> order;
+  const bool expressions =
+      eval::validate_expressions(build.view(), diagnostics, bytes, &build.deferred_choices, &order);
+  build.read_order = order ? std::make_shared<eval::ReadGraph>(std::move(*order)) : nullptr;
   const bool tracks = eval::check_tracks(build.view(), diagnostics);
   const bool resources = eval::check_geometry_resources(
       build.view(), std::uint32_t(build.resource_count()), [&](std::uint32_t i) { return build.resource(i); },
@@ -378,7 +384,9 @@ bool solve_stage(PackageBuild& build, Diagnostics& diagnostics) {
 
 bool resolve_stage(PackageBuild& build, Diagnostics& diagnostics) {
   const schema::ScenePackage& pkg = build.view();
-  const auto from = eval::resolve_tracks(pkg, solved_of(pkg), diagnostics);
+  std::optional<eval::ReadGraph> order;
+  if (const auto made = std::exchange(build.read_order, nullptr)) order = std::move(*made);
+  const auto from = eval::resolve_tracks(pkg, solved_of(pkg), diagnostics, std::move(order));
   if (!from) return false;
   auto& out = baked(build).resolved_from;
   out.clear();

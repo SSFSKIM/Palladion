@@ -15,6 +15,7 @@ set(PALLADION_DIRECTORIES
   cpp/ir cpp/eval                                   # K1
   cpp/pywire                                        # the SDK's compiled wire writer (edit-preview)
   cpp/pyexpr                                        # its expression nodes (edit-preview)
+  cpp/pysolve                                       # its timing solve (edit-preview)
   cpp/scene                                         # N1 (C12)
   cpp/rhi                                           # K2
   cpp/gpu                                           # N2

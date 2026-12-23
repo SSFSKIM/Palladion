@@ -427,6 +427,9 @@ table ChunkPlanRequest {
   // choice (ipc/frame_path.h), which takes the present one where the loop refuses, or for cache_write.
   renderer: string;
   cache_write: bool = false;  // the encode request's
+  // The frames planned, [first, end), as a video of their own: a shot of a film may be cut. 0 and 0: all.
+  first: long;
+  end: long;
   // Of the video's samples: 8, or 10 (HEVC Main 10, from the frame loop's hardware sink). 0: the daemon's choice, 10 for
   // the hardware video of a finished preset, else 8. The present renderer's pictures have 8 bits in a stream of 10 too.
   bits: ubyte = 0;
@@ -440,8 +443,8 @@ table ChunkPlanReply {
   rate_num: uint;
   rate_den: uint;
   device: string;
-  frame_keys: [ubyte];   // 32 bytes for each frame, in order: its description's digest (cpp/scene)
-  chunks: [ChunkSpec];   // in order, covering every frame once
+  frame_keys: [ubyte];   // 32 bytes for each frame planned, in order: its description's digest (cpp/scene)
+  chunks: [ChunkSpec];   // in order, covering every frame planned once; `first` counts from the package's own frame 0
   job_seconds: double;
   // What a chunk made here records of its maker (media/store.h's facts): a chunk made elsewhere
   // joins with these only when the same (D8).

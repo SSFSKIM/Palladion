@@ -72,7 +72,7 @@ TEST(Jobs, TenBitVideoIsRefusedWhereNothingWritesIt) {
   const std::string hash = write_package(pkg, sliding_square(6));
   const auto plan = [&](const char* sink, std::uint8_t bits, const char* renderer) {
     flatbuffers::FlatBufferBuilder b;
-    b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), pkg.c_str(), hash.c_str(), 0, sink, renderer, false, bits));
+    b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), pkg.c_str(), hash.c_str(), 0, sink, renderer, false, 0, 0, bits));
     daemon.call<W::ChunkPlanReply>("chunk_plan", b);
   };
   expect_refused([&] { plan("hardware", 10, "present"); }, "the present renderer draws samples of 8 bits");

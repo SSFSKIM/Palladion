@@ -73,7 +73,7 @@ std::optional<Picture> picture_by(Client& client, const PictureOptions& o, std::
   {
     flatbuffers::FlatBufferBuilder b;
     b.Finish(W::CreateChunkPlanRequestDirect(b, jobs::kJobsSchemaId, o.package.c_str(), o.package_hash.c_str(),
-                                             settings(b, o), o.sink.c_str(), renderer.c_str(), o.cache_write,
+                                             settings(b, o), o.sink.c_str(), renderer.c_str(), o.cache_write, o.first, o.end,
                                              std::uint8_t(bits)));
     const Reply reply = client.call("chunk_plan", bytes(b));
     const auto* r = reply_as<W::ChunkPlanReply>(reply);
@@ -91,8 +91,8 @@ std::optional<Picture> picture_by(Client& client, const PictureOptions& o, std::
     maker = {{"backend", text(r->backend())}, {"shader_pack", text(r->shader_pack())}, {"colour_config", text(r->colour_config())}};
     std::int64_t at = 0;
     for (const W::ChunkSpec* c : *r->chunks()) {
-      if (c->first() != at || c->count() <= 0) throw DaemonError("the daemon's chunk plan leaves frames out");
-      p.chunks.push_back({c->first(), c->count(), text(c->key()), "", "", false, {}});
+      if (c->first() != o.first + at || c->count() <= 0) throw DaemonError("the daemon's chunk plan leaves frames out");
+      p.chunks.push_back({at, c->count(), text(c->key()), "", "", false, {}});
       at += c->count();
     }
     if (std::uint64_t(at) != p.frames()) throw DaemonError("the daemon's chunk plan leaves frames out");
@@ -100,7 +100,10 @@ std::optional<Picture> picture_by(Client& client, const PictureOptions& o, std::
 
   if (o.range) std::erase_if(p.chunks, [&](const Picture::Chunk& c) { return c.first < o.range->first || c.first >= o.range->second; });
 
-  const media::EntryDir mine(o.out, false);
+  const fs::path out = o.by_epoch ? o.out / p.render_epoch.substr(0, 16) : o.out;
+  if (std::error_code ec; o.by_epoch && (fs::create_directory(out, ec), ec))
+    throw DaemonError("cannot create " + out.string() + ": " + ec.message());
+  const media::EntryDir mine(out, false);
   std::optional<media::EntryDir> kept;
   if (!o.store.empty()) kept = media::chunkStore(o.store, p.render_epoch);
   // One of each key: a sequence of frames that comes twice is encoded once.
@@ -166,10 +169,10 @@ std::optional<Picture> picture_by(Client& client, const PictureOptions& o, std::
     flatbuffers::FlatBufferBuilder b;
     std::vector<flatbuffers::Offset<W::ChunkSpec>> specs;
     for (const std::string& k : todo)
-      specs.push_back(W::CreateChunkSpecDirect(b, wanted[k]->first, wanted[k]->count, k.c_str()));
+      specs.push_back(W::CreateChunkSpecDirect(b, o.first + wanted[k]->first, wanted[k]->count, k.c_str()));
     b.Finish(W::CreateChunkEncodeRequestDirect(
         b, jobs::kJobsSchemaId, o.package.c_str(), o.package_hash.c_str(),
-        settings(b, o), o.sink.c_str(), p.render_epoch.c_str(), &specs, o.out.c_str(), o.store.c_str(), o.cache, o.cache_write,
+        settings(b, o), o.sink.c_str(), p.render_epoch.c_str(), &specs, out.c_str(), o.store.c_str(), o.cache, o.cache_write,
         renderer.c_str(), std::uint8_t(bits)));
     const Reply reply = client.call("chunk_encode", bytes(b));
     const auto* r = reply_as<W::ChunkEncodeReply>(reply);
@@ -207,7 +210,7 @@ std::optional<Picture> picture_by(Client& client, const PictureOptions& o, std::
   }
   for (Picture::Chunk& c : p.chunks) {
     const std::optional<media::Entry> e = mine.find(c.key);
-    if (!e) throw DaemonError("chunk " + c.key + " went missing from " + o.out.string());
+    if (!e) throw DaemonError("chunk " + c.key + " went missing from " + out.string());
     c.file = e->file.string(), c.render_epoch = e->fact("render_epoch");
     if (!c.made) p.kept += std::uint64_t(c.count);
   }
@@ -245,6 +248,73 @@ std::optional<Picture> make_picture(Client& client, const PictureOptions& o) {
     else if (renderer != "present") loop = refused, renderer = "present", bits = o.bits, ten = {};  // whose encoder is asked anew
     else throw DaemonError("the daemon refuses the renderer that it chose: " + refused.why);
   }
+}
+
+std::optional<std::vector<Picture>> make_pictures(Client& client, const PictureOptions& options,
+                                                  const std::vector<Film::Shot>& shots) {
+  std::vector<Picture> out;
+  std::string bits_refused;
+  for (std::size_t i = 0; i < shots.size(); ++i) {
+    const Film::Shot& s = shots[i];
+    PictureOptions o = options;
+    if (!bits_refused.empty()) o.bits = 8;
+    o.package = s.package, o.package_hash = s.package_hash;
+    o.first = s.first, o.end = s.end;
+    if (options.range) {
+      o.range = {options.range->first - s.at, options.range->second - s.at};
+      if (o.range->second <= 0 || (s.end && o.range->first >= s.frames())) {
+        out.emplace_back();
+        continue;
+      }
+    }
+    std::optional<Picture> p;
+    try {
+      p = make_picture(client, o);
+    } catch (const DaemonError& e) {
+      if (s.name.empty()) throw;  // a package that is the whole video
+      throw DaemonError(e.kind, "shot \"" + s.name + "\": " + e.what());
+    }
+    if (!p) {
+      if (!s.name.empty()) std::fprintf(stderr, "palladion: that was shot \"%s\"\n", s.name.c_str());
+      return std::nullopt;
+    }
+    const auto drawn = std::ranges::find_if(out, [](const Picture& x) { return x.width != 0; });
+    // One film has one depth: where the encoder does not take the default 10 bits, every shot is made with 8. It is asked
+    // by the first shot that is encoded, so as a rule nothing is made twice.
+    if (!p->bits_refused.empty()) {
+      bits_refused = p->bits_refused;
+      if (drawn != out.end()) {
+        out.clear(), i = std::size_t(-1);
+        continue;
+      }
+    }
+    if (drawn != out.end() && (p->width != drawn->width || p->height != drawn->height || p->rate.str() != drawn->rate.str())) {
+      std::fprintf(stderr, "palladion: shot \"%s\" is %ux%u at %s, and the shots before it are %ux%u at %s\n", s.name.c_str(),
+                   p->width, p->height, p->rate.str().c_str(), drawn->width, drawn->height, drawn->rate.str().c_str());
+      return std::nullopt;
+    }
+    out.push_back(std::move(*p));
+  }
+  return out;
+}
+
+Picture together(const std::vector<Picture>& pictures) {
+  Picture t;
+  for (const Picture& p : pictures) {
+    if (!p.width) continue;  // outside the range
+    if (!t.width) t.device = p.device, t.renderer = p.renderer, t.width = p.width, t.height = p.height, t.rate = p.rate, t.bits = p.bits;
+    if (p.renderer != t.renderer) t.renderer = "both";
+    if (t.loop_refused.empty()) t.loop_refused = p.loop_refused;
+    if (t.bits_refused.empty()) t.bits_refused = p.bits_refused;
+    t.rendered += p.rendered, t.reused += p.reused, t.cached += p.cached, t.kept += p.kept, t.taken += p.taken;
+    t.bitstream_bytes += p.bitstream_bytes, t.frame_bytes_read_on_cpu += p.frame_bytes_read_on_cpu;
+    t.host_barriers += p.host_barriers, t.readbacks += p.readbacks, t.cache_readback_bytes += p.cache_readback_bytes;
+    t.typeset_calls += p.typeset_calls, t.backend_errors += p.backend_errors;
+    t.plan_seconds += p.plan_seconds, t.job_seconds += p.job_seconds, t.jobs += p.jobs;
+    t.diagnostics.insert(t.diagnostics.end(), p.diagnostics.begin(), p.diagnostics.end());
+    t.chunks.insert(t.chunks.end(), p.chunks.begin(), p.chunks.end());
+  }
+  return t;
 }
 
 }  // namespace palladion::daemon::cli

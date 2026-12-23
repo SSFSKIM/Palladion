@@ -8,6 +8,7 @@ if(NOT PALLADION_SANITIZE AND NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize")
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_python}")
   file(SHA256 "${_python}" _made_beside)
   target_compile_definitions(palladion_expr PRIVATE "PALLADION_MADE_BESIDE=\"${_made_beside}\"")
+  target_include_directories(palladion_expr PRIVATE "${CMAKE_SOURCE_DIR}/cpp/pywire/include")  # expr_record.h
   target_compile_options(palladion_expr PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
   set_target_properties(palladion_expr PROPERTIES
     OUTPUT_NAME _palladion_expr LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/python")

@@ -280,7 +280,7 @@ std::uint32_t JobQueue::push(QueuedJob job) {
   std::uint32_t ahead = 0;
   {
     std::lock_guard lock(m_);
-    ahead = static_cast<std::uint32_t>(queue_.size() + (state_ != State::Idle && state_ != State::Stopped));
+    ahead = static_cast<std::uint32_t>(queue_.size() + (finishing_ || (state_ != State::Idle && state_ != State::Stopped)));
     queue_.push_back(std::move(job));
   }
   cv_.notify_all();
@@ -327,7 +327,7 @@ std::deque<JobEvent> JobQueue::take_events() {
 bool JobQueue::idle() {
   std::lock_guard lock(m_);
   // A parked job's Result still in events_ is work not yet delivered: not idle.
-  return queue_.empty() && state_ == State::Idle && live_sessions_ == 0 && events_.empty();
+  return queue_.empty() && state_ == State::Idle && !finishing_ && live_sessions_ == 0 && events_.empty();
 }
 
 std::size_t JobQueue::parked() {
@@ -342,8 +342,8 @@ bool JobQueue::stop(std::chrono::milliseconds grace) {
     stop_ = true;
     cv_.notify_all();
     if (state_ == State::Running) return false;  // the worker's job cannot be interrupted: no grace
-    cv_.wait_for(lock, grace, [&] { return state_ == State::Running || live_sessions_ == 0; });
-    if (state_ == State::Running || live_sessions_ > 0) return false;
+    cv_.wait_for(lock, grace, [&] { return state_ == State::Running || (live_sessions_ == 0 && !finishing_); });
+    if (state_ == State::Running || live_sessions_ > 0 || finishing_) return false;
     threads.swap(sessions_);
   }
   for (SessionThread& s : threads) s.thread.join();  // each has returned: none waits on a client
@@ -384,6 +384,18 @@ JobEvent JobQueue::run_job(QueuedJob& job) {
     done.message = "job " + job.name + " threw something that is not a std::exception";
   }
   return done;
+}
+
+void JobQueue::run_after(const std::string& job, const std::function<void()>& after) {
+  std::string why = "something that is not a std::exception";
+  try {
+    after();
+    return;
+  } catch (const std::exception& e) {
+    why = e.what();
+  } catch (...) {
+  }
+  std::fprintf(stderr, "palladiond: job %s, after its reply: %s\n", job.c_str(), why.c_str());
 }
 
 void JobQueue::hung(std::uint64_t conn, std::uint64_t request, std::string message) {
@@ -429,6 +441,7 @@ void JobQueue::run_session(QueuedJob job) {
   std::thread thread([this, job = std::move(job), parked, done]() mutable {
     JobEvent event = run_job(job);
     event.reply.shutdown = false;  // only the worker's own shutdown job stops the daemon
+    if (event.reply.after) run_after(job.name, std::exchange(event.reply.after, nullptr));
     {
       std::lock_guard done_lock(m_);
       --live_sessions_;
@@ -486,13 +499,26 @@ void JobQueue::work() {
     }
     JobEvent done = run_job(job);
     const bool shutdown = done.status == wire::JobStatus::Ok && done.reply.shutdown;
+    std::function<void()> after = std::exchange(done.reply.after, nullptr);
     {
       std::lock_guard lock(m_);
-      if (!hung_) events_.push_back(std::move(done));
+      if (hung_) after = nullptr;
+      else events_.push_back(std::move(done));
       state_ = shutdown ? State::Stopped : State::HandingOff;
       if (shutdown) stop_ = true;
+      finishing_ = bool(after);
     }
     wake_();
+    if (after) {
+      run_after(job.name, after);
+      after = nullptr;  // with what it holds
+      {
+        std::lock_guard lock(m_);
+        finishing_ = false;
+      }
+      cv_.notify_all();
+      wake_();  // the loop may have found the queue at work when it asked whether it is idle
+    }
     if (shutdown) return;
   }
 }

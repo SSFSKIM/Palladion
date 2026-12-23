@@ -46,8 +46,11 @@ class TransformMatchingTex(Transform):
     Equal parts match in reading order, with repeated atoms splitting or
     merging. To disambiguate occurrences, supply pairs of zero-based part
     indices, e.g. term_pairs=[(0, 4)] sends the first part to the fifth.
+    None in place of an index keeps a part out of the match: (6, None) fades the
+    source's seventh part out where it is, (None, 4) fades the target's fifth in.
     Indices refer to the formulas displayed when this rewrite begins.
-    Unmatched glyphs fade in place. The target is a template, as in Transform.
+    A part with no equal goes whole into one part that holds all of it, and letters
+    of text pair only between texts that share most of them. Unmatched glyphs fade in place. The target is a template, as in Transform.
     """
 
     _positional_alignment = False  # expand preserves roles; new arms never displace them
@@ -63,9 +66,10 @@ class TransformMatchingTex(Transform):
         super().__init__(source, target, **options)
         pins = []
         for i, j in term_pairs:
-            if not (type(i) is int and i >= 0 and type(j) is int and j >= 0):
-                raise ValueError(f"term_pairs: {(i, j)} must index an existing part on each side")
-            if any(i == a or j == b for a, b in pins):
+            if i is None and j is None or not all(k is None or type(k) is int and k >= 0 for k in (i, j)):
+                raise ValueError(f"term_pairs: {(i, j)} must index an existing part on each side, or hold None for "
+                                 "one of them, which fades the other")
+            if any(i is not None and i == a or j is not None and j == b for a, b in pins):
                 raise ValueError("term_pairs cannot assign a part twice")
             pins.append((i, j))
         self.term_pairs = tuple(pins)
@@ -86,7 +90,8 @@ class TransformMatchingTex(Transform):
         left, glyphs = _current(source)
         right, targets = _current(target)
         self._destination = right, targets
-        if any(i >= len(left.parts) or j >= len(right.parts) for i, j in self.term_pairs):
+        if any(i is not None and i >= len(left.parts) or j is not None and j >= len(right.parts)
+               for i, j in self.term_pairs):
             raise ValueError("term_pairs: index outside the currently displayed equations")
         plan = match_tex(left, right, part_pairs=self.term_pairs, many=None,
                          trees=bool(left.structure.syntax and right.structure.syntax))

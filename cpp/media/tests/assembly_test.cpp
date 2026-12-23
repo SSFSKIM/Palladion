@@ -51,10 +51,10 @@ struct Assembly : ::testing::Test {
         EXPECT_EQ(r.status, 0) << r.err;
         return at(name);
     }
-    // A mono 16-bit WAV of `seconds` that is one click, at its first sample.
-    std::string click(const std::string& name, uint32_t rate, double seconds) {
+    // A mono 16-bit WAV of `seconds` that is one click, at sample `where`.
+    std::string click(const std::string& name, uint32_t rate, double seconds, size_t where = 0) {
         std::vector<int16_t> s(size_t(rate * seconds));
-        s[0] = 16000;
+        s[where] = 16000;
         std::ofstream f(at(name), std::ios::binary);
         const auto u32 = [&](uint32_t v) { f.write(reinterpret_cast<const char*>(&v), 4); };
         const auto u16 = [&](uint16_t v) { f.write(reinterpret_cast<const char*>(&v), 2); };
@@ -114,6 +114,19 @@ TEST_F(Assembly, LosslessChunksJoinToTheirOwnFramesAt29_97) {
     EXPECT_EQ(frameHashes(q.output), want);
     EXPECT_EQ(want.size(), 48u);
     EXPECT_EQ(filesLeft(), 0u);
+}
+
+TEST_F(Assembly, AStemPlaysFromInsideItsFile) {
+    // A click at 0.3 s of a take whose first quarter of a second is passed over; and then all of it.
+    Stem s = stem(click("one.wav", 48000, 0.4, 14400), kS);
+    s.from = kS / 4;
+    Mix m;
+    std::string error;
+    ASSERT_TRUE(mix({s}, 3 * kS, {}, &m, &error)) << error;
+    EXPECT_EQ(loudest(m.samples, 0, 144000), 48000u + 14400 - 12000);
+    s.from = 100 * kS;
+    ASSERT_TRUE(mix({s}, 3 * kS, {}, &m, &error)) << error;
+    EXPECT_EQ(m.loudness, -1e9) << "nothing is left to play";
 }
 
 TEST_F(Assembly, SoundSitsOnItsSampleInBothContainers) {
@@ -236,7 +249,7 @@ TEST_F(Assembly, RefusalsNameTheirCauseAndLeaveTheOldFile) {
     q.frames = 21;
     refused("has 20 frames, not 21");
     Mix m;
-    EXPECT_FALSE(mix({{at("gone.wav"), 0, 0, 0, 0, 0, "narration \"intro\""}}, kS, {}, &m, &error));
+    EXPECT_FALSE(mix({{.file = at("gone.wav"), .name = "narration \"intro\""}}, kS, {}, &m, &error));
     EXPECT_NE(error.find("narration \"intro\""), std::string::npos) << error;
     EXPECT_FALSE(mix({stem(a, 0)}, kS, {}, &m, &error)) << "a file with no sound";
 }

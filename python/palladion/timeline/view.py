@@ -59,6 +59,7 @@ emitted before the group existed.
 
 from __future__ import annotations
 
+import functools
 import math
 import sys
 from dataclasses import replace
@@ -152,16 +153,23 @@ class _View(Group):
         super().__setattr__(name, value)
 
 
+@functools.cache
+def _file(name: str) -> tuple[bool, bool]:
+    """Whether a code's file is the package's (its tests are not), and whether it is this one."""
+    path = Path(name).resolve()
+    return _PKG in path.parents and "tests" not in path.relative_to(_PKG).parts, path == Path(__file__).resolve()
+
+
 def _placement() -> str:
     """What stated a value on the view group and where: the SDK method the author called
     (the outermost frame inside the package, its tests counting as outside) at the author's
     line, or an assignment there."""
     f, who = sys._getframe(2), None
     while f is not None:
-        path = Path(f.f_code.co_filename).resolve()
-        if _PKG not in path.parents or "tests" in path.relative_to(_PKG).parts:
+        ours, here = _file(f.f_code.co_filename)
+        if not ours:
             break
-        if path != Path(__file__).resolve():
+        if not here:
             who = f.f_code.co_qualname
         f = f.f_back
     where = "<unknown>:0" if f is None else f"{f.f_code.co_filename}:{f.f_lineno}"

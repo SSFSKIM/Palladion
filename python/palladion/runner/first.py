@@ -24,9 +24,10 @@ import warnings
 
 
 class FirstFrame:
-    def __init__(self, runner, scene, at, clients, draw):
-        """Starts the copy, for the frame at `at` seconds. `clients` are the runners whose connections
-        it may not share, and `draw(package)` draws the frame of a package the copy has built."""
+    def __init__(self, runner, to_wire, at, clients, draw):
+        """Starts the copy, for the frame at `at` seconds, whose wire `to_wire(at=at)` gives. `clients`
+        are the runners whose connections it may not share, and `draw(package)` draws the frame of a
+        package the copy has built."""
         self.report, self._pid = {"jobs": []}, 0
         if threading.active_count() > 1:  # a copy has none of them, and the locks they held
             self.report["none"] = "the script has threads"
@@ -54,7 +55,7 @@ class FirstFrame:
         try:
             os.close(self._read)
             os.close(self._alive)
-            self._copy(runner, scene, at, clients, draw, alive)
+            self._copy(runner, to_wire, at, clients, draw, alive)
             with os.fdopen(write, "w") as f:
                 json.dump(self.report, f)
         finally:
@@ -64,7 +65,7 @@ class FirstFrame:
     def _path(runner, pid: int):
         return runner.out / f".{runner.stem}.{pid}.frame.pldn"
 
-    def _copy(self, runner, scene, at, clients, draw, alive: int) -> None:
+    def _copy(self, runner, to_wire, at, clients, draw, alive: int) -> None:
         package = self._path(runner, os.getpid())
 
         def leave_with_the_other() -> None:
@@ -88,7 +89,7 @@ class FirstFrame:
         warnings.simplefilter("ignore")
         t0 = time.perf_counter()
         try:
-            wire = scene.to_wire(for_build=True, at=at)
+            wire = to_wire(at=at)
             self.report["builder_seconds"] = round(time.perf_counter() - t0, 4)
             if runner.build(wire, package, show=False):
                 sys.stderr = os.fdopen(said, "w", buffering=1)
