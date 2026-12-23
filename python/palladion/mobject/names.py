@@ -115,7 +115,9 @@ def selected(part, css: str | None, inside=None):
         choices = _parsed(css)
         found = [m for m, above in walk(part) if any(_fits(m, above, steps) for steps in choices)]
         if not found:
-            raise KeyError(f"{part!r}: nothing in it fits {css!r}; `print(picture.parts())` shows its ids and classes")
+            classes = sorted({"." + c for m, _ in walk(part) if element(m) is not None for c in element(m).classes if not c.startswith("beside-")})
+            raise KeyError(f"{part!r}: nothing in it fits {css!r}; " + (f"it has {', '.join(classes[:20])}; " if classes else "")
+                           + "`print(picture.parts())` shows its ids and classes")
     if inside is not None:
         area = [_outline(m) for m in _drawn(inside)]
         if not area:

@@ -3,7 +3,7 @@ use std::collections::HashMap;
 
 use super::field::{Lab, dist, lab};
 
-const NAMES: [(&str, [u8; 3]); 44] = [
+const NAMES: [(&str, [u8; 3]); 45] = [
     ("black", [16, 16, 18]),
     ("charcoal", [58, 54, 54]),
     ("gray", [128, 128, 128]),
@@ -23,6 +23,7 @@ const NAMES: [(&str, [u8; 3]); 44] = [
     ("salmon", [244, 168, 146]),
     ("orange", [244, 136, 32]),
     ("copper", [206, 120, 70]),
+    ("ochre", [204, 144, 60]),
     ("gold", [222, 170, 48]),
     ("yellow", [250, 222, 50]),
     ("lemon", [252, 244, 150]),
