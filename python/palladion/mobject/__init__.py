@@ -21,6 +21,7 @@ from .animate import at_start
 from .collection import CurvesAsSubmobjects, Group, VDict, VGroup
 from .embed import InWorld
 from .layer import Layer
+from .svg import SVGMobject
 from .handle import Mobject, family_nodes
 from .helpers import __all__ as _helpers
 from .helpers import *  # noqa: F401,F403  (Manim's vector and curve helpers)
@@ -39,4 +40,4 @@ from .vmobject import VectorizedPoint, VMobject
 np = _np
 
 __all__ = ["Mobject", "VMobject", "VectorizedPoint", "Group", "VGroup", "VDict", "CurvesAsSubmobjects",
-           "InWorld", "Layer", "ValueTracker", "ComplexValueTracker", "np", *_helpers]
+           "InWorld", "Layer", "SVGMobject", "ValueTracker", "ComplexValueTracker", "np", *_helpers]

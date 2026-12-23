@@ -30,7 +30,6 @@ _INSET = ("there is no second view of a scene inside its frame. Zoom the whole v
 _TOP = {
     "ImageMobject": _IMAGE,
     "ImageMobjectFromCamera": _INSET,
-    "SVGMobject": _SVG,
     "VMobjectFromSVGPath": _SVG,
     "ZoomedScene": _INSET,
     "ThreeDScene": _THREE_D, "SpecialThreeDScene": _THREE_D, "ThreeDAxes": _THREE_D, "Surface": _THREE_D,

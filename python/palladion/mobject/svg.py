@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 import warnings
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -22,6 +23,7 @@ from palladion.core import Path as PathNode
 from palladion.core.nodes import Prop
 from palladion.expr import call_site
 from palladion.ir import schema_fb as fb
+from palladion.paint import node as _gradients
 
 from .handle import Mobject
 from .layer import Layer
@@ -44,13 +46,26 @@ class SvgWarning(UserWarning):
 
 
 class SVGShape(VMobject):
-    """A shape of an SVG file: a path like any other."""
+    """A shape of an SVG file: a path like any other. Its node keeps the file's own curves until an edit writes its points."""
 
-    def __init__(self, node, points, breaks, tolerance=None):
+    def __init__(self, node, points, breaks):
         Mobject.__init__(self, node)
         self.expression_points = False
         self._pts, self._breaks = points, breaks
         self._alias = self._alias_closed = frozenset()
+        self._drawn_points = points
+
+    def _lower_to_node(self) -> None:
+        """What the file paints it with lies in its own coordinates, and goes where its points go."""
+        old, new = self._drawn_points, self._pts
+        self._drawn_points = new
+        super()._lower_to_node()
+        uses = [(p, u) for p in ("fill_paint", "stroke_paint") if (u := getattr(self.node, p)) is not None
+                and u.unit == "user" and isinstance(u.place, tuple)]
+        if uses and len(old) == len(new) and len(new) and new.dtype != object:
+            m = np.linalg.lstsq(np.column_stack([old[:, :2], np.ones(len(old))]), new[:, :2], rcond=None)[0]
+            for p, u in uses:
+                setattr(self.node, p, replace(u, place=_gradients._through(tuple(m.reshape(-1).tolist()), u.place)))
 
 
 def cubics(verbs, points) -> tuple[np.ndarray, tuple]:
