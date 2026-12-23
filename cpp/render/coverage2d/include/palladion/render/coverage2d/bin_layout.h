@@ -81,14 +81,15 @@
 // `foldDeep` those with more than that has room for. What is left with no level,
 // no clip's edge and only solid draws of normal blending stays P6's: its entries
 // lie in paint order, cut, and G2_ORDERED says so; one that took over a group
-// names the row of its further paint, which follow the
-// draws' rows. Any other tile is HELD: its folded list goes to R_STEPS, and
-// three passes take over what the CPU does for the records member. `coverDraws`
-// takes the coverage of one path in one tile, by itself, so that nothing about
-// the tile bounds it, in three passes: of few segments the
-// pixels they touch, those pixels, and the draws of more segments. `layTiles` lays the clips over it and writes the tile's
-// record as record.h has it. The records member's own kernels composite those:
-// they alone know paints.
+// names the row of its further paint, which follow the draws' rows. Any other
+// tile is HELD: its folded list goes to R_STEPS, and the next passes take over
+// what the CPU does for the records member. Three take the coverage of one path
+// in one tile, by itself, so that nothing about the tile bounds it:
+// `coverDraws` finds the pixels that a path of few segments touches,
+// `coverPixels` takes those, and the deep `coverDraws` the paths of more
+// segments. `layTiles` lays the clips over it and writes the tile's record as
+// record.h has it. The records member's own kernels composite those: they alone
+// know paints.
 #define G2_ORDERED 0x40000000u    // in R_TCNT
 #define G2_HELD 0x20000000u
 #define G2_OPAQUE 0x10000000u     // held, and all of it opaque
