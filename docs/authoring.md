@@ -149,7 +149,7 @@ scene.wait(1)
 P.run(scene)
 ```
 
-Rewrite either sentence and every action moves with its word. Watch the scene with `--rehearse --encode` before buying the speech, and again after rewriting a sentence: words get estimated times, to about an eighth of the narration's length, and the video is silent. A sentence already recorded keeps its real times. Without the flag, a scene whose speech is not bound stops before building.
+Rewrite either sentence and every action moves with its word. Watch the scene with `--rehearse --encode` before buying the speech, and again after rewriting a sentence: words get estimated times, to about an eighth of the narration's length, and the video is silent. A sentence already recorded keeps its real times. Without the flag, a scene whose speech is not bound stops before building. Then `palladion-materializer run scene.py` buys the sentences that have no recording yet (of a film, one scene at a time: `run film.py --scene NAME`) and keeps them in `scene.lock/` beside the script; a sentence you leave as it is is never bought twice.
 
 - **Late.** If an earlier action still plays, `.at(cue)` waits for it, up to half a second, and warns at the line that slipped. `late=0` asks for the word exactly, `late=1` allows a second. Nothing goes early.
 - **Between two words.** `x.animate(run_time=(2, 12)).set_value(1).at(cue).until(later_cue)` lasts as long as the voice takes. In a `Sequential`, `.at` waits by itself; an action with only `.until(cue)` needs a `P.Hold()` before it.
@@ -313,7 +313,7 @@ rule = P.Underline(words)                       # under the text as it broke
 - An item is shown, morphed and animated by itself (`P.FadeIn(words)`, `P.Add(words)` in a play). It cannot be given to `scene.add` alone.
 - **The others stay where they are** when an item grows. Leave room in `gap`, or open it in the same play: `scene.play(words.animate.scale(1.5), card.animate.layout(gap=.8))`. After an item is morphed, `card` still moves, sizes and fades whole, but takes no new `layout`, so play that first.
 - Each thing given to it is one item, a `VGroup` too: what you arranged stays arranged, and the texts in it keep their lines. `P.Flex(*group)` gives the members one by one, each breaking in the width there is.
-- A `P.Readout`, and a changing number with a `value_range`, are items like any other, alone or in a group: each keeps the room of its widest value, so nothing moves as it counts. Anything else that follows a value goes beside the finished layout, placed by what is in it: `P.Dot(line.get_start() + x.value*P.RIGHT)`.
+- A `P.Readout`, and a changing number with a `value_range`, are items like any other, alone or in a group: each keeps the room of its widest value, so nothing moves as it counts. The room goes with the number when a play moves it. A layout's `padding` belongs to its box (`get_center()`, `P.SurroundingRectangle(card)`, `area.place(card)`), not to what `.live`, `.always` and `.animate` go by. Anything else that follows a value goes beside the finished layout, placed by what is in it: `P.Dot(line.get_start() + x.value*P.RIGHT)`.
 - Two forms of one thing may share a cell of a `Grid` (`grid.layout(a, area="x")`, and the same for `b`), so that the cell has room for both.
 
 ## Values that change
@@ -367,6 +367,7 @@ In `Graph`, `DiGraph` and `Flowchart` (`from palladion.chart import Flowchart`),
 | lay one thing over another | `z_index=1` or `.set_z_index(-1)`; else what comes on later lies on top |
 | show something at once in a play | `P.Add(mob)`; `scene.add` is for before the first play |
 | hide a thing, and show it or a part of it again | `eq.set_opacity(0)`, then `eq[0].animate.set_opacity(1)`; a shape made without a fill stays an outline, until `set_fill(opacity=1)` |
+| fade by a value | `dot.set_opacity(v.value)`, then animate `v`; a play that sets the opacity itself holds only while it plays |
 | bring on a copy and move it | `scene.play(P.Add(c), c.animate.shift(P.UP))`: an animation does not show its object |
 | draw a whole group at once | `P.Create(group, lag_ratio=0)` |
 | write at another pace | `P.Write(eq, run_time=1)`: it takes 1 s, and 2 s from 15 letters on |

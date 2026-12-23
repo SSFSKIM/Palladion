@@ -860,7 +860,7 @@ class GraphMethods:
         """A line from the projection of `point` on axis `index` to the point (Manim's
         default is a `DashedLine`)."""
         foot = self.get_axis(index).get_projection(point)
-        return self._projection_line(foot, point, line_func, line_config, color, stroke_width)
+        return self._drew(self._projection_line(foot, point, line_func, line_config, color, stroke_width))
 
     @staticmethod
     def _projection_line(foot, point, line_func=None, line_config=None, color=None, stroke_width=2):

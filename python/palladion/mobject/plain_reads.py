@@ -482,17 +482,17 @@ def _drawing(h) -> list:
 
 
 def _stays_in_its_room(item) -> bool:
-    """Whether what `item`, an item of a layout, draws is inside the room the layout keeps for it at
-    every value of the numbers in it, so that the room alone says how far the two reach."""
+    """Whether what `item`, a number in an item of a layout, draws is inside the room that goes with it
+    (`layout.rooms.NumberRoom`) at every value it takes, so that the room alone says how far the two reach."""
     from palladion.layout.fitting import _box, _kept_room
 
-    from .membership import is_item_group, owner_of
+    from .membership import owner_of
 
-    group = owner_of(item)
-    if group is None or not is_item_group(group) or not group.struts:
+    room = next((r for r in getattr(owner_of(item), "rooms", ()) if r.number is item), None)
+    if room is None:
         return False
-    needed, room = _kept_room(item), np.array([_box(s) for s in group.struts])
-    return bool(np.all(needed[:2] >= room[:, :2].min(axis=0) - 1e-6) and np.all(needed[2:] <= room[:, 2:].max(axis=0) + 1e-6))
+    needed, kept = _kept_room(item), _box(room)
+    return bool(np.all(needed[:2] >= kept[:2] - 1e-6) and np.all(needed[2:] <= kept[2:] + 1e-6))
 
 
 def _box_component(h, channel: str, component: int):

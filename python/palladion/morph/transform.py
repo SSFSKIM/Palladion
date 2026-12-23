@@ -45,18 +45,19 @@ class FollowsRefused(DiagnosticError, NotImplementedError):
 def _wears_its_fill(item) -> None:
     """The lines after `item` that name its source mean the target's look, its fill or none among it
     (`animate.fills`), unless the rate brings the source back."""
-    from palladion.mobject.animate import fills
+    from palladion.mobject.animate import fills, say_fill
     from palladion.mobject.making_order import SEQ
 
     source, filled = item.mobject, fills(item.target_mobject)
-    if fills(source) == filled:
-        return
+    if filled and source._made_filled() and not source.__dict__.get("_fill_said"):
+        return  # nothing it has said, or is made with, says otherwise
     try:
         back = float(item.alpha(1.0)) == 0
     except Exception:  # noqa: BLE001 - a rate that gives no number here: not known to come back
         back = False
     if not back:
-        source.__dict__["_fill_said"] = {**source.__dict__.get("_fill_said", {}), next(SEQ): filled}
+        vars(item)["_fill_line"] = line = next(SEQ)
+        say_fill(source, line, filled)
 
 
 class ReplacementTransform(Morphing):

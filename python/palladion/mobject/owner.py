@@ -181,6 +181,10 @@ class LayoutOwner(Owner):
         """A slot is a translation: a vector maps through the container's node alone."""
         return frame_of(self).M
 
+    def _placed_local_groups(self, anchors: bool) -> list:
+        """Its own box, padding and stated size in it, whatever its items give."""
+        return self._point_groups(anchors)
+
     def _has_own_points(self) -> bool:
         return bool(self._submobjects)
 

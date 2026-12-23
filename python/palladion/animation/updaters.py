@@ -365,6 +365,7 @@ from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.making_order import SEQ
 from palladion.mobject.stepping import TRACING as _STEPPING
 
+from . import fill_spans
 from ._base import ManimAnimation
 # The plan: the scene's one schedule (`schedule`), read here for every interval, order and split.
 from .schedule import (_PLANS, Schedule, Span, _Clock, _edge_text, _Lists, _Piece, _Planned, _Pt, _gaps, _meets,
@@ -482,7 +483,6 @@ _LOG = "_updaters"
 
 
 _CALLS = SEQ  # the order of the script's calls on handles, across handles and among its items
-_LINES = "_updater_lines"  # on a handle: `(fn, n)` for each line that attached an updater to it
 
 
 @dataclass(frozen=True, eq=False)
@@ -679,8 +679,8 @@ class _ScoreEdit(DiagnosticError):
 
 
 class _FilledLater(_ScoreEdit, UpdaterRefused):
-    """`set_opacity` in an updater, of a shape that a later line fills (`fills_for`): a bake would step the
-    same updater from the same line."""
+    """`set_opacity` in an updater, of a shape that something fills while the updater runs (`fill_spans`): a
+    bake would step the same updater over the same span."""
 
 
 def _refuse_edit(error: _ScoreEdit | Inadmissible) -> None:
@@ -732,7 +732,6 @@ def add_updater(handle, update_function, index=None, call_updater=False):
     _refuse_in_step(handle, "add_updater")
     index = _checked(update_function, index, "add_updater")
     n, site = next(_CALLS), call_site()
-    handle.__dict__.setdefault(_LINES, []).append((update_function, n))
     _record(handle, _Event("add", update_function, index, site, n=n, call=bool(call_updater)))
     if call_updater:
         left = _call_now(handle, update_function)
@@ -741,23 +740,6 @@ def add_updater(handle, update_function, index=None, call_updater=False):
         else:
             _made(handle, update_function, n)
     return handle
-
-
-def fills_for(real, carrier, fn) -> bool:
-    """Whether `real` has a fill for the updater `fn` of `carrier`: as the script had it where the updater was
-    attached (`animate.fills`). Refused where a later line fills it: the one step it is made into sets the
-    same properties at every frame."""
-    from palladion.mobject.animate import fills
-
-    line = min((n for f, n in getattr(carrier, "__dict__", {}).get(_LINES, ()) if f == fn), default=0)
-    filled = fills(real, line)
-    if not filled and any(given and n > line for n, given in real.__dict__.get("_fill_said", {}).items()):
-        _refuse_edit(_FilledLater(
-            "MANIM_FORM_UNSUPPORTED",
-            f"{_updater_name(fn)} calls set_opacity on {real!r}, which had no fill where the updater was attached, and a "
-            "later line of the script fills it: attach it after that line, with `AddUpdater(mob, fn)`, or call "
-            "`m.set_stroke(opacity=...)` and `m.set_fill(opacity=...)` in it.", *call_site()))
-    return filled
 
 
 def remove_updater(handle, update_function):
@@ -955,7 +937,6 @@ class _AddUpdater(_UpdaterItem):
         index = _checked(update_function, index, ITEMS["add"])
         super().__init__(mobject, update_function, index=index)
         self.call_updater = bool(call_updater)
-        mobject.__dict__.setdefault(_LINES, []).append((update_function, next(_CALLS)))
 
 
 class _RemoveUpdater(_UpdaterItem):
@@ -1153,9 +1134,14 @@ def _family_views():
             self.log: list = []  # (view, method, (file, line), the updater) the author's code reached
             self.current = None  # the updater running
             self.capture = None  # the trace's `_Capture`, where an attribute the author sets is state
+            self.gives: dict = {}  # id(node) -> whether the call gives it a fill or takes it (`fill_spans`)
 
         def fills(self, real) -> bool:
-            return fills_for(real, getattr(self.capture, "arg", None), self.current)
+            return fill_spans.fills(real, self.current)
+
+        def says_fill(self, real, filled: bool, *, shown: bool) -> None:
+            if not shown:
+                self.gives[id(real.node)] = filled
 
         def _held_handle(self, h) -> None:
             """The real handle behind `h` (itself, or the handle a view of any family is
@@ -1225,6 +1211,7 @@ class Trace:
 
     writes: dict  # (id(node), prop) -> Write
     log: list  # (path, method, (file, line), the updater) of every call the author's code made on a view
+    gives: dict = field(default_factory=dict)  # id(node) -> whether `set_fill` in it gives a fill or takes it
 
 
 def trace(fns, handle, *, dt: float, split: bool = False) -> Trace:
@@ -1639,7 +1626,7 @@ def _traced(arg_family, cap_family, capture, split) -> Trace:
                     writes[key].path = "both"  # refuses a captured write of any property, clause 1)
                     continue
                 writes[key] = w
-    return Trace(writes, log)
+    return Trace(writes, log, {**cap_family.gives, **arg_family.gives})
 
 
 def _credit(arg_family, cap_family, fn, credits: dict) -> None:
@@ -2723,6 +2710,7 @@ class _Updater:
     stateful: bool = False
     unclassified: str | None = None  # the first read the trace cannot classify, as clause 4 states it
     sources: list = field(default_factory=list)  # (label, getter, value after the trace): `_Capture.sources`
+    bare: set = field(default_factory=set)  # ids of the nodes without a fill that it calls `set_opacity` on
 
     def who(self) -> str:
         return f"{_updater_name(self.fn)}, attached to {self.h!r} at {_where(self.site)}"
@@ -2790,13 +2778,22 @@ def _admit(compiler, handles) -> _Admission | None:
     tops = _tops(compiler, handles)
     known = _known(compiler, handles)
     with _RealReads.watching():
-        for u in ups:
-            try:
-                _read_alone(u, dt, tops)
-            except _ScoreEdit:
-                raise
-            except Exception as e:  # noqa: BLE001  raised in update order, below
-                u.failed = e
+        fillable, left = fill_spans.Anywhen(), ups
+        while left:
+            for u in left:
+                fillable.bare = u.bare
+                try:
+                    with fill_spans.asking(fillable):
+                        _read_alone(u, dt, tops)
+                except _ScoreEdit:
+                    raise
+                except Exception as e:  # noqa: BLE001  raised in update order, below
+                    u.failed = e
+            given = {n for u in ups if u.trace is not None for n, filled in u.trace.gives.items() if filled}
+            left = [u for u in left if u.bare & given]  # it met a shape that another updater fills
+            for u in left:
+                u.trace, u.failed, u.unclassified, u.bare = None, None, None, set()
+            fillable = fill_spans.Anywhen(given)
     written = {id(w.node): w.node for u in ups if u.trace is not None for w in u.trace.writes.values()}
     follows, near = _zone(known, written, clips=False)
     pins = None
@@ -3591,6 +3588,7 @@ def _plan(compiler, handles, items: list, admission) -> Schedule:
     # every segment's updaters admitted together before the plan refuses anything else
     segmented = [(h, *_segments(compiler, out.clock, h, out.timed[id(h)])) for h in handles if out.timed.get(id(h))]
     together = _admit_together(compiler, out.clock, segmented, admission, dt)
+    turns: dict = {}  # id(handle) -> how many of its runs are planned
     windows = {id(h): w for h, segments, w in segmented if segments}
     blocked: set = set()
     lists_of: dict = {}
@@ -3599,9 +3597,9 @@ def _plan(compiler, handles, items: list, admission) -> Schedule:
             blocked.add(id(run.handle))
             _refuse_blocked(run.handle, handles, windows[id(run.handle)])
         lists_of[id(run.handle)] = run.lists
+        turn = turns[id(run.handle)] = turns.get(id(run.handle), -1) + 1
         _plan_segment(compiler, out.clock, run.handle, out.place(run), run.start, run.end, run.entries, dt,
-                      run.lists, out.planned, admission,
-                      together[(id(run.handle), tuple(id(e[1]) for e in run.entries))])
+                      run.lists, out.planned, admission, together[(id(run.handle), turn)])
     _refuse_seeded(out.clock, out.planned, lists_of)
     return out
 
@@ -3675,7 +3673,7 @@ class _Together:
 
 def _admit_together(compiler, clock: _Clock, segmented: list, admission, dt: float) -> dict:
     """Clauses 1 and 5 read over each segment's updaters of a handle together, as the plan
-    emits them (`(id(handle), ids of the updaters)` -> `_Together`), for every segment of the
+    emits them (`(id(handle), its place among the handle's segments)` -> `_Together`), for every segment of the
     scene before the plan refuses anything else. Clause 1: the trace the plan emits (the first
     parameter the object itself) does what the admitted trace did (apart from the captured
     names): the two traces do not part (`_parted`; under a live play `_plan_segment` refuses
@@ -3684,19 +3682,30 @@ def _admit_together(compiler, clock: _Clock, segmented: list, admission, dt: flo
     together read a property they write (`_reads_own`), they are stateful, so none of their
     family's suspenders may stand in the scene."""
     out: dict = {}
-    for h, segments, _ in segmented:
+    fillers = fill_spans.Fillers(compiler, clock)
+    for rank, (h, segments, _) in enumerate(segmented):
         for s0, s1, entries in segments:
+            for _, fn, site in entries:
+                for u in admission.updaters:
+                    if u.h is h and u.fn == fn:
+                        for n, filled in u.trace.gives.items():
+                            fillers.add(n, fill_spans.Filler(s0, s1, filled, h, rank, fn, site))
+    for rank, (h, segments, _) in enumerate(segmented):
+        made: dict = {}  # the same updaters over spans that differ in nothing are read once
+        varies = fillers.varies(h)
+        for turn, (s0, s1, entries) in enumerate(segments):
             fns = [e[1] for e in entries]
-            key = (id(h), tuple(map(id, fns)))
-            if key in out:
+            if not varies and tuple(map(id, fns)) in made:
+                out[(id(h), turn)] = made[tuple(map(id, fns))]
                 continue
 
             def who(fn, entries=entries):
                 site = next((e[2] for e in entries if e[1] is fn), entries[0][2])
                 return f"{_updater_name(fn)}, attached to {h!r} at {_where(site)}"
 
-            plain = _emitted(fns, h, dt, False, who)
-            split = _emitted(fns, h, dt, True, who)
+            with fill_spans.asking(fill_spans.Span(fillers, h, rank, s0, s1)):
+                plain = _emitted(fns, h, dt, False, who)
+                split = _emitted(fns, h, dt, True, who)
             live = any(_kind(compiler, it, h.node) == "live" for it, iv in suspenders(compiler, h.node)
                        if not clock.disjoint(it, iv, s0, s1))
             parted = _parted(plain, split)
@@ -3724,7 +3733,7 @@ def _admit_together(compiler, clock: _Clock, segmented: list, admission, dt: flo
                                         f"them together, it is stateful (together they read "
                                         f"{_node_name(w.node)}'s {w.prop}, which they write), and {_play(it)} at "
                                         f"{_where(it.site)} suspends {h!r}'s family")
-            out[key] = _Together(plain, split, stateful)
+            out[(id(h), turn)] = made[tuple(map(id, fns))] = _Together(plain, split, stateful)
     return out
 
 
@@ -3815,8 +3824,9 @@ def emit(compiler, handles) -> None:
             node = first.write.node
             u = updaters.setdefault(first.rank, Updater(key=(float(first.rank),)))
             iv = _span(compiler, clock, first.start, first.end, first.fns[0])
-            node.step(prop, [w.step for w in (p.write for p in group)], during=iv, updater=u,
-                      site=_site_of(first.fns[0]))
+            clip = node.step(prop, [w.step for w in (p.write for p in group)], during=iv, updater=u,
+                             site=_site_of(first.fns[0]))
+            compiler.stepped_over(clip, clock, first.start, first.end, _site_of(first.fns[0]))
 
 
 def _site_of(fn):
