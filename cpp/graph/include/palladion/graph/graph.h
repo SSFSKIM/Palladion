@@ -61,6 +61,11 @@ struct NodeRef {
   bool operator==(const NodeRef&) const = default;
 };
 
+/// A frame may show pictures of several contexts: two shots of a film at a dissolve, or an inset. Each is a set of frame
+/// data of its own (instance.h, InstanceContext::contexts). Context 0 is the frame's own: its picture and its roots are
+/// nodes of it, and a graph that uses no other is what it was before there were any, its hashes and keys included. A node
+/// reads nodes of its own context, and through a port that reads whole pictures (PortDecl::other_contexts) of any.
+
 /// The scene's own frames: the package's range, never a job's, so a frame's bytes do not depend on which frames were
 /// asked for.
 struct SceneFrames {
@@ -112,10 +117,12 @@ struct Node {
   ProductType type;
   std::uint32_t reach = 0;
   std::string place;
-  /// The frame whose values it holds, as an offset from the host frame (0: the host's own node). Of nodes of equal
-  /// hash, the one nearest the host (then the earlier frame).
+  /// The frame whose values it holds, as an offset from the host frame (0: the host's own node), and the context they
+  /// are of. Of nodes of equal hash, both are of the one nearest the host (then the earlier frame, then the lowest
+  /// context).
   std::int32_t frame = 0;
-  /// Its place (or the place of a node of equal hash) is read at an offset by an element of this graph: other frames'
+  std::uint32_t context = 0;
+  /// Its place (or the place of a node of equal hash) is read at an offset by an element of its context: other frames'
   /// graphs then likely read it too.
   bool place_read = false;
   ir::Hash hash;
@@ -144,7 +151,7 @@ class Graph {
   /// The graph's shape in the order it was built: H("palladion.graph.order.v1", ...) over what the canonical shape is
   /// made from (plan.h), in this graph's node order: each node's kind, shape parameters, type, inputs (a producer by
   /// index; another frame's node by offset, presence, index and place), place, frame and whether its place is read,
-  /// then the roots and the picture. Taken once the builder has hashed and merged the nodes. Equal keys give equal canonical shapes and the same mapping to nodes, so
+  /// then the roots and the picture, then the nodes of another context than 0, where there are any. Taken once the builder has hashed and merged the nodes. Equal keys give equal canonical shapes and the same mapping to nodes, so
   /// the plan's memo looks it up first and walks the shape only on a miss; graphs that are canonically equal but were
   /// built in other orders have other keys, and meet at the shape's hash.
   const ir::Hash& order_key() const { return order_key_; }
@@ -172,15 +179,18 @@ class GraphBuilder {
   explicit GraphBuilder(const RegistrySnapshot& registry) : registry_(&registry) {}
   /// A node of `kind`; nodes may read only nodes added before them, a node of their own frame through a port of this
   /// frame and another frame's node through a port that reads other frames. `place` names where in the scene the node
-  /// comes from, so another frame's graph can read it (T10); unique per frame in a graph when given. `frame` is the
-  /// frame whose values it holds, as an offset from the host frame: 0 for the host's nodes (the picture and the roots
-  /// are), the reader's frame plus the element's offset for another frame's node and its own inputs.
+  /// comes from, so another frame's graph can read it (T10); unique per frame and context in a graph when given. `frame` is
+  /// the frame whose values it holds, as an offset from the host frame: 0 for the host's nodes (the picture and the roots
+  /// are), the reader's frame plus the element's offset for another frame's node and its own inputs. `context`: whose
+  /// values (above).
   NodeRef add(std::string_view kind, Params params, std::vector<std::vector<Input>> inputs = {}, std::string place = {},
-              std::int32_t frame = 0);
-  /// Adds what the picture of `g` reads, and the picture itself, which it gives back for any node to read. `g` is a graph
-  /// of this builder's registry; its roots, and the outputs under them, are left out. One that holds a node of another
-  /// frame is refused when this graph is built: equal nodes are merged in it, and their places and frames are lost.
-  NodeRef graft(const Graph& g);
+              std::int32_t frame = 0, std::uint32_t context = 0);
+  /// Adds what the picture of `g` reads, and the picture itself, as nodes of `context`, and gives the picture back for any
+  /// port that reads whole pictures (or, in the reader's own context, any that reads its type). `g` is a graph of this
+  /// builder's registry; its roots, and the outputs under them, are left out. One that holds a node of another frame or
+  /// context is refused when this graph is built: equal nodes are merged in it, and their places, frames and contexts are
+  /// lost.
+  NodeRef graft(const Graph& g, std::uint32_t context = 0);
   void picture(NodeRef n) { picture_ = n; }
   void root(RootKind kind, NodeRef n) { roots_.push_back({kind, n.index}); }
   BuildResult build() const;
@@ -192,10 +202,11 @@ class GraphBuilder {
     std::vector<std::vector<Input>> inputs;
     std::string place;
     std::int32_t frame = 0;
+    std::uint32_t context = 0;
   };
   const RegistrySnapshot* registry_;
   std::vector<Added> added_;
-  bool grafted_neighbours_ = false;  // a graph given to graft held a node of another frame
+  bool grafted_others_ = false;  // a graph given to graft held a node of another frame or context
   std::optional<NodeRef> picture_;
   std::vector<Root> roots_;
 };

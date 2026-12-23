@@ -582,6 +582,7 @@ Canonical canonical(const Graph& g) {
       }
     }
     e.u32(std::uint32_t(x.frame)).u8(offset_read[i]).u8(x.place_read);
+    if (x.context) e.u32(x.context);
     reach[i] = e.done();
   }
 
@@ -665,6 +666,7 @@ Canonical canonical(const Graph& g) {
     sn.type = x.type;
     sn.ids = ids[v] && x.kind->ids;
     sn.frame = x.frame;
+    sn.context = x.context;
     sn.offset_read = offset_read[v];
     sn.place_read = x.place_read;
     for (const auto& port : x.inputs) {
@@ -710,6 +712,12 @@ Canonical canonical(const Graph& g) {
   e.u64(s.roots.size());
   for (const Root& r : s.roots) e.u8(std::uint8_t(r.kind)).u32(r.node);
   e.u32(s.picture);
+  // Only where there are any, so that every other shape has the hash it had.
+  if (const auto others = std::ranges::count_if(s.nodes, [](const ShapeNode& x) { return x.context != 0; })) {
+    e.u64(std::uint64_t(others));
+    for (std::uint32_t i = 0; i < s.nodes.size(); ++i)
+      if (s.nodes[i].context) e.u32(i).u32(s.nodes[i].context);
+  }
   s.hash = e.done();
   return c;
 }
@@ -730,7 +738,8 @@ std::string Plan::print() const {
     const PlanNode& n = nodes[i];
     o += "node " + std::to_string(i) + " " + n.shape.kind + " group " + n.group + " steps " +
          std::to_string(n.shape.steps) + (n.shape.ids ? " ids" : "") +
-         (n.frame ? " frame " + std::to_string(n.frame) : std::string()) + " type " + to_string(n.shape.type);
+         (n.frame ? " frame " + std::to_string(n.frame) : std::string()) +
+         (n.context ? " context " + std::to_string(n.context) : std::string()) + " type " + to_string(n.shape.type);
     for (const auto& [k, v] : n.shape.shape) o += " " + k + "=" + fmt_value(v);
     o += " inputs";
     for (std::size_t p = 0; p < n.wiring.size(); ++p) {
@@ -1089,6 +1098,7 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
     if (!kinds[i]) return fail(who(i) + ": the kind is not registered", i);
     pn.group = std::string(preset.group(sn.kind));
     pn.frame = sn.frame;
+    pn.context = sn.context;
     if (pn.group.empty())
       return fail(who(i) + ": the preset resolved no implementation of the kind on " + gpu::className(cls), i);
     for (const Implementation* impl : reg.members(sn.kind, pn.group)) {

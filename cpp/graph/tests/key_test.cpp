@@ -399,7 +399,7 @@ TEST(TodaysGraph, AGraftedPictureReadsNoOtherFrame) {
   b.picture(b.graft(*built.graph));
   const BuildResult refused = b.build();
   EXPECT_FALSE(refused.graph);
-  EXPECT_NE(all(refused).find("another frame's node"), std::string::npos) << all(refused);
+  EXPECT_NE(all(refused).find("a node of another frame or context"), std::string::npos) << all(refused);
 }
 
 // Which list elements' ids a kind reads (kind.h, PortDecl::ids_reads) enters no hash. A compatibility test, which passes
