@@ -87,7 +87,7 @@ PackageSource::PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<
                              OverlayStores kept, std::shared_ptr<graph::PlanMemo> plans)
     : workers_(std::move(workers)), registry_(std::move(registry)), preset_(std::move(preset)),
       store_(std::move(store)), roots_(std::move(roots)), bounds_(bounds),
-      plans_(plans ? std::move(plans) : std::make_shared<graph::PlanMemo>()), key_views_(std::make_shared<sky::Lit::Kept>()) {
+      plans_(plans ? std::move(plans) : std::make_shared<graph::PlanMemo>()), key_views_(std::make_shared<sky::KeptViews>()) {
   if (!workers_ || !registry_ || !preset_ || !preset_->table.settings || !store_)
     throw std::invalid_argument("package source requires an opened scene, registry, preset settings and resident store");
   if (preset_->group("engine.overlay2d") == coverage2d::kGroup) {

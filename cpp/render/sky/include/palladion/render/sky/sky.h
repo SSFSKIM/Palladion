@@ -61,6 +61,8 @@ std::string group_of(const Quality&);  // "half.4.16"
 /// The key views' divide under a preset.
 std::uint32_t divide_of(const graph::ResolvedPreset&);
 
+struct KeptViews;
+
 class Lit {
  public:
   /// Of a frame with an Around.
@@ -70,8 +72,7 @@ class Lit {
   /// The data of the nodes that are not made from the frame's own (loop::Described::others), once the graph is built.
   /// `kept`: the key views' data by what they are of, for frames near one another to share.
   using Contexts = std::map<ir::Hash, std::shared_ptr<const regions::FrameContext>>;
-  struct Kept;
-  Contexts contexts(const graph::Graph&, const std::shared_ptr<const view3d::FrameData>& view, const regions::ResourceFn&, Kept&) const;
+  Contexts contexts(const graph::Graph&, const std::shared_ptr<const view3d::FrameData>& view, const regions::ResourceFn&, KeptViews&) const;
 
  private:
   struct Key {
@@ -89,7 +90,7 @@ class Lit {
 };
 
 /// The last key views' data. Thread-safe.
-struct Lit::Kept {
+struct KeptViews {
   std::shared_ptr<const regions::FrameContext> get(const ir::Hash&, const std::function<std::shared_ptr<const regions::FrameContext>()>& make);
 
  private:

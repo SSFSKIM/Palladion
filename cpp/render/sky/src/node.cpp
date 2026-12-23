@@ -477,7 +477,7 @@ std::optional<NodeRef> Lit::add(GraphBuilder& b, NodeRef surfaces, U step, bool 
                {{Input::of(surfaces)}, scenes, keys});
 }
 
-Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::FrameData>& view, const regions::ResourceFn& resources, Kept& kept) const {
+Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::FrameData>& view, const regions::ResourceFn& resources, KeptViews& kept) const {
   Contexts out;
   const auto hash_of_node = [&](NodeRef n) { return g.nodes()[g.resolved(n)].hash; };
   const auto rays_of = [](const std::shared_ptr<const rays::Casters>& casters, const std::shared_ptr<const view3d::FrameData>& data) {
@@ -517,7 +517,7 @@ Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::
   return out;
 }
 
-std::shared_ptr<const regions::FrameContext> Lit::Kept::get(const ir::Hash& what, const std::function<std::shared_ptr<const regions::FrameContext>()>& make) {
+std::shared_ptr<const regions::FrameContext> KeptViews::get(const ir::Hash& what, const std::function<std::shared_ptr<const regions::FrameContext>()>& make) {
   constexpr std::size_t kKept = 6;
   const auto find = [&]() -> std::shared_ptr<const regions::FrameContext> {
     const auto it = std::ranges::find(last_, what, &Entry::what);

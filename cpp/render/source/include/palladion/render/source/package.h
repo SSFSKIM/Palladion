@@ -12,7 +12,6 @@
 #include "palladion/graph/today.h"
 #include "palladion/render/loop/engine.h"
 #include "palladion/render/loop/residency.h"
-#include "palladion/render/sky/sky.h"
 #include "palladion/scene/frame_program.h"
 
 namespace palladion::render::coverage2d {
@@ -21,6 +20,7 @@ class OutlineStore;
 namespace bin { class PathStore; }
 }  // namespace palladion::render::coverage2d
 namespace palladion::render::exprnodes { class Package; }
+namespace palladion::render::sky { struct KeptViews; }
 
 namespace palladion::render::source {
 
@@ -112,7 +112,7 @@ class PackageSource final : public loop::JobSource {
   std::shared_ptr<coverage2d::OutlineStore> outlines_;
   std::shared_ptr<coverage2d::CpuReuse> reuse_;
   std::shared_ptr<coverage2d::bin::PathStore> paths_;
-  const std::shared_ptr<sky::Lit::Kept> key_views_;  // the last ones' data
+  const std::shared_ptr<sky::KeptViews> key_views_;  // the last ones' data
 };
 
 }  // namespace palladion::render::source
