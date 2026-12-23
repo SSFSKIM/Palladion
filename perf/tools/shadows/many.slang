@@ -1,6 +1,6 @@
 // Many local lamps for the price of a few (LAMPS.md): a pixel's rays belong to the pixel, not to a lamp, and go to the lamps by what each gives there.
 // Every lamp's own light is worked out exactly; rays only find what share of the whole arrives, one for the matte light (red, green, blue) and one for the mirrored.
-// Passes: csMFirst, csMNeed, csMNear, csMRest, csEdges (fast.slang), csMAlone, csOwnArgs, csMOwn, csMGather twice; then csMShade.
+// Passes: csMFirst, csMNeed, csMNear, csMRest, csMKnow, csMPlain, csEdges (fast.slang), csMAlone, csOwnArgs, csMOwn, csMGather twice; then csMShade.
 #define TILED 0
 #include "fast.slang"
 #include "light.slang"
@@ -22,8 +22,8 @@
 #ifndef TOLD   // neighbours that differ by less than this part of the light are one
 #define TOLD 0.03
 #endif
-#ifndef TRUST  // a lamp that every first ray missed is believed to be dark where so many of the sixteen 4 x 4 about a tile asked it; else it is asked again
-#define TRUST 3
+#ifndef RISK   // rays that agree are believed where the light at stake is less than this part of what arrives
+#define RISK 0.02
 #endif
 #ifndef SPECULAR
 #define SPECULAR 1
@@ -70,12 +70,14 @@ Gives gives(Lamp L, float3 p, Skin s, float cd) {
 
 // The same, nearly and cheaply, luminance alone: matte and mirrored. Which lamp a ray asks hangs on it, and the pictures of shares are kept as multiples of its sum; how bright anything is does not.
 float2 roughly(Lamp L, float3 p, Skin s) {
-    float3 c = L.at.xyz - p; float r2 = dot(c, c), k, one, up = dot(s.n, c);
-    if (L.at.w > 1.5) { r2 = max(r2, L.u.w * L.u.w * 1.02); one = rsqrt(r2); up = up * one + L.u.w * one; k = rimOf(L, -dot(L.w.xyz, c) * one) * fadeOf(L, r2); }
-    else if (L.at.w > 0) { c = -L.w.xyz; r2 = 1; one = 1; up = dot(s.n, c) + L.u.w; k = 1; }
-    else { float A = 4 * L.u.w * L.v.w; k = max(-dot(L.w.xyz, c), 0) * A * fadeOf(L, r2); r2 += A / kPi; one = rsqrt(r2); k *= one; up = (up + abs(dot(s.n, L.u.xyz)) * L.u.w + abs(dot(s.n, L.v.xyz)) * L.v.w) * one; }
+    float3 c = L.at.xyz - p, x = c; float r2 = dot(c, c), k, one, up = dot(s.n, c);
+    if (L.at.w > 1.5) { r2 = max(r2, L.u.w * L.u.w * 1.02); one = rsqrt(r2); up = up * one + L.u.w * one; k = rimOf(L, -dot(L.w.xyz, c) * one) * fadeOf(L, r2); x *= one; }
+    else if (L.at.w > 0) { c = x = -L.w.xyz; r2 = 1; one = 1; up = dot(s.n, c) + L.u.w; k = 1; }
+    else { float A = 4 * L.u.w * L.v.w, z = -dot(L.w.xyz, c); if (z <= 0) return 0; k = z * A * fadeOf(L, r2); r2 += A / kPi; one = rsqrt(r2); k *= one; up = (up + abs(dot(s.n, L.u.xyz)) * L.u.w + abs(dot(s.n, L.v.xyz)) * L.v.w) * one;
+        float3 R = reflect(-s.v, s.n), h = R * (z / max(-dot(R, L.w.xyz), .05 * z * one + 1e-4)) - c; x = c + L.u.xyz * clamp(dot(h, L.u.xyz), -L.u.w, L.u.w) + L.v.xyz * clamp(dot(h, L.v.xyz), -L.v.w, L.v.w); x *= rsqrt(dot(x, x)); }
     if (up <= 0 || k <= 0) return 0; k *= dot(L.E.rgb, kLum) / r2; up = min(up, 1);
-    float3 h = normalize(c * one + s.v); float an = saturate(s.a + max(L.u.w, L.v.w) * .5 * one), nh = saturate(dot(s.n, h)), d = nh * nh * (an * an - 1) + 1; return float2(up / kPi, s.a * s.a / (kPi * d * d) * up * .25 / max(max(s.nv, .1) * max(up, .1), .05)) * k;
+    float3 h = normalize(x + s.v); float an = saturate(s.a + max(L.u.w, L.v.w) * .5 * one), nh = saturate(dot(s.n, h)), d = nh * nh * (an * an - 1) + 1, f = 1 - saturate(dot(s.v, h)), nl = saturate(dot(s.n, x)); f *= f * f * f * f; float f0 = max(max(s.f0.x, s.f0.y), s.f0.z);
+    return float2(up / kPi, s.a * s.a / (kPi * d * d) * nl * .5 / max(lerp(2 * nl * s.nv, nl + s.nv, s.a), .01) * (1 + (1 - f0) * f / f0)) * k;
 }
 float weigh(float2 r, float cd, float f0) { return r.x * cd + r.y * f0; }  // the mirrored one is before the surface's colour as well
 // ---- the sets of lamps: 64 bits
@@ -92,7 +94,7 @@ bool reaches(Lamp L, float3 lo, float3 hi) {
 }
 
 StructuredBuffer<uint2> tileActive; RWStructuredBuffer<uint2> outActive;  // by tile: the lamps that can give anything there
-Texture2D<uint4> inSeen; RWTexture2D<uint4> outSeen;                       // by 4 x 4: the lamps that some first ray missed (xy), and reached (zw)
+Texture2D<uint4> inSeen; RWTexture2D<uint4> outSeen, outSeen2;                       // by 4 x 4: the lamps that some first ray missed (xy), and reached (zw)
 Texture2D<uint4> inTile; RWTexture2D<uint4> outTile;                       // by tile: the lamps that all rays reached (xy), and those they disagree on (zw)
 Texture2DArray<float4> inS; RWTexture2DArray<float4> outS2;               // the mirrored light's share, and its weight for the filter
 uint tilesX() { return (P.size.x + 7) / 8; }
@@ -119,14 +121,14 @@ float flat_(float w) { return FLAT == .5 ? sqrt(w) : pow(w, FLAT); }
 Pat dealt(Lamp L, Surf s, uint sh, uint r, uint c) { return point(L, s, c <= 1 ? sh : c == 2 ? 64 + sh * 2 + r : 192 + sh * 4 + (r & 3)); }
 // A lamp that few pixels ask is asked by the same places of every 8 x 8, so these would always send to the same few points of it: tiles take turns, four by four.
 uint turnTile(uint2 t) { return (t.x & 1) | (t.y & 1) << 1 | (t.x >> 1 & 1) << 2 | (t.y >> 1 & 1) << 3; }
+#ifndef BLOCKS // 1: the rays of the 4 x 4 about a pixel tell which lamps are open or dark there
+#define BLOCKS 1
+#endif
 #ifndef HALF   // 1: first rays from every other pixel, as on a chessboard
 #define HALF 0
 #endif
 #ifndef TURN1
 #define TURN1 1
-#endif
-#ifndef TURN2
-#define TURN2 1
 #endif
 groupshared uint gM[2], gSome[2], gN; groupshared int gBox[6]; groupshared uint gHit[4][2], gMiss[4][2];
 int order(float x) { int i = asint(x); return i < 0 ? i ^ 0x7fffffff : i; }
@@ -153,19 +155,30 @@ void csMFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 la
     some_ = WaveActiveBitOr(some_); if (WaveIsFirstLane()) { InterlockedOr(gSome[0], some_.x); InterlockedOr(gSome[1], some_.y); }
     GroupMemoryBarrierWithGroupSync();
     if (at == 0) outActive[group.x + group.y * tilesX()] = uint2(gSome[0], gSome[1]);
-    if (at < 4) { uint2 b = group.xy * 2 + uint2(at & 1, at >> 1); if (all(b < (P.size + 3) / 4)) { outSeen[b] = uint4(gMiss[at][0], gMiss[at][1], gHit[at][0], gHit[at][1]); outW[b] = 0; } }
+    if (at < 4) { uint2 b = group.xy * 2 + uint2(at & 1, at >> 1); if (all(b < (P.size + 3) / 4)) { outSeen[b] = outSeen2[b] = uint4(gMiss[at][0], gMiss[at][1], gHit[at][0], gHit[at][1]); outW[b] = 0; } }
 }
-// What the first rays in a tile and the ring about it say of each lamp. A lamp that none of them asked is contested: it is weak there.
-[shader("compute")][numthreads(8, 8, 1)]
-void csMNeed(uint3 i : SV_DispatchThreadID) {
-    uint2 tn = (P.size + 7) / 8; if (any(i.xy >= tn)) return; uint2 on = tileActive[i.x + i.y * tn.x];
+// What the first rays in a tile and the ring about it say of each lamp. One that they all reached, or all missed, is believed to be open or dark if being wrong would not show:
+// what it gives, over the number of rays that asked it, beside the light that arrives. A thread a lamp.
+groupshared float gGive[64][4]; groupshared float2 gSum[4]; groupshared uint2 gLit, gCon; groupshared float gArrive;
+[shader("compute")][numthreads(64, 1, 1)]
+void csMNeed(uint3 group : SV_GroupID, uint j : SV_GroupIndex) {
+    uint2 tn = (P.size + 7) / 8, t = group.xy; if (any(t >= tn)) return; uint2 on = tileActive[t.x + t.y * tn.x]; if (j == 0) { gLit = gCon = 0; gArrive = 0; } if (j < 4) gSum[j] = 0; for (uint q = 0; q < 4; ++q) gGive[j][q] = 0; GroupMemoryBarrierWithGroupSync();
 #if ALLC
-    outTile[i.xy] = uint4(0, 0, on);
+    if (j == 0) outTile[t] = uint4(0, 0, on);
 #else
-    int2 b = int2(i.xy) * 2, lim = int2((P.size + 3) / 4) - 1; uint4 m = 0; uint2 one = 0, two = 0, four = 0;
-    for (int y = -1; y <= 2; ++y) for (int x = -1; x <= 2; ++x) { uint4 v = inSeen[clamp(b + int2(x, y), 0, lim)]; m |= v; uint2 a = v.xy | v.zw, c = one & a, d = two & c; one ^= a; two ^= c; four |= d; }  // in how many of the sixteen each lamp was asked, a bit column a lamp
-    uint2 both = m.xy & m.zw, none = on & ~(TRUST >= 4 ? four : TRUST == 3 ? four | (one & two) : TRUST == 2 ? four | two : four | two | one) & ~m.zw;  // asked too seldom to believe that it is dark
-    outTile[i.xy] = uint4(m.zw & ~m.xy & on, (both | none) & on);
+    int2 b = int2(t) * 2, lim = int2((P.size + 3) / 4) - 1; uint4 m = 0; for (int y = -1; y <= 2; ++y) for (int x = -1; x <= 2; ++x) m |= inSeen[clamp(b + int2(x, y), 0, lim)];
+    bool here = any((on & bit(j)) != 0); float most = 0; float4 give = 0;
+    if (here) for (uint q = 0; q < 4; ++q) { uint2 i = min(t * 8 + uint2(q & 1, q >> 1) * 4 + 2, P.size - 1); uint2 a = tK[uint3(i, 0)]; if (a.y >> 28 == 0) continue; uint g; Surf s = surf(i, 0, a, g); Skin sk = skinOf(tS[uint3(i, 0)].y, s.p, s.n); give[q] = weigh(roughly(lamps[j], s.p, sk), dot(sk.cd, kLum), dot(sk.f0, kLum)); }
+    bool hit = any((m.zw & bit(j)) != 0), miss = any((m.xy & bit(j)) != 0); most = max(max(give.x, give.y), max(give.z, give.w));
+    gGive[j][0] = give.x; gGive[j][1] = give.y; gGive[j][2] = give.z; gGive[j][3] = give.w; GroupMemoryBarrierWithGroupSync();
+    if (j < 4) { float2 c = 0; for (uint l = 0; l < P.lamps; ++l) { float w = gGive[l][j]; if (w > 0) c += float2(flat_(w), 1); } gSum[j] = c; }
+    if (j == 4) { float c = 0; for (uint l = 0; l < P.lamps; ++l) { bool h = any((m.zw & bit(l)) != 0), n = any((m.xy & bit(l)) != 0); if (h) c += max(max(gGive[l][0], gGive[l][1]), max(gGive[l][2], gGive[l][3])) * (n ? .5 : 1); } gArrive = c; }
+    GroupMemoryBarrierWithGroupSync();
+    if (here) {
+        float chance = 0; for (uint q = 0; q < 4; ++q) if (give[q] > 0) chance += ((1 - MIXED) * flat_(give[q]) / gSum[q].x + MIXED / gSum[q].y) * .25; bool believed = most <= RISK * (gArrive + .003 / P.bg.w) * (chance * (HALF ? 128 : 256) + 1);
+        if (hit != miss && believed) { if (hit) { InterlockedOr(gLit.x, bit(j).x); InterlockedOr(gLit.y, bit(j).y); } } else { InterlockedOr(gCon.x, bit(j).x); InterlockedOr(gCon.y, bit(j).y); }
+    }
+    GroupMemoryBarrierWithGroupSync(); if (j == 0) outTile[t] = uint4(gLit, gCon);
 #endif
 }
 // The tiles to work on: those with a contested lamp, and their neighbours, which the filter reads.
@@ -178,7 +191,7 @@ void csMNear(uint3 i : SV_DispatchThreadID) {
 // The light of a surface by the lamps' sets, and rays to the contested ones, at most N of them, by what each gives. Lamps known to be dark are not even worked out.
 // matte, shine: what arrives, in multiples of the rough sums of all lamps (inRef), which is the same measure for neighbours whose tiles know other sets.
 static const float kLeast = 1e-6;
-struct Share { float3 matte, shine; float weight, width; uint4 seen; };
+struct Share { float3 matte, shine; float2 weight; float width; uint4 seen; };
 Share shareOf(uint2 i, uint k, uint2 key, uint N, bool own_, uint base, uint turn, float off, uint2 on, uint4 T, float2 ref) {
     uint g; Surf s = surf(i, k, key, g); Skin sk = skinOf(tS[uint3(i, k)].y, s.p, s.n); float cd = dot(sk.cd, kLum), f0 = dot(sk.f0, kLum); Share o; o.width = 0; o.seen = 0;
     float3 lit = 0, con = 0, litS = 0, conS = 0; float C = 0, K = 0; Bits b = bits(on & T.xy);
@@ -195,17 +208,16 @@ Share shareOf(uint2 i, uint k, uint2 key, uint N, bool own_, uint base, uint tur
             if (asked <= 0) continue; float sure = min((weigh(roughly(L, s.p, sk), cd, f0) * (1 - EVEN) + plus) / step, 1), c = 1 / max(sure, 1e-4); den += e.matte * c; num += e.matte * (c * lit_ / asked); denS += e.shine * c; numS += e.shine * (c * evenLit / even);
         }
     }
-    float3 r = select(den > 0, num / max(den, 1e-20), 1); float3 rS = select(denS > 0, numS / max(denS, 1e-20), r); o.matte = (lit + con * r) / ref.x; o.weight = ref.y; o.shine = (litS + conS * rS) / (ref.y * sk.f0); o.width = met > 0 ? wide / met : 0; return o;
+    float3 r = select(den > 0, num / max(den, 1e-20), 1); float3 rS = select(denS > 0, numS / max(denS, 1e-20), r); o.matte = (lit + con * r) / ref.x; o.weight = float2(dot(lit + con, kLum), dot(litS + conS, kLum)); o.shine = (litS + conS * rS) / (ref.y * sk.f0); o.width = met > 0 ? wide / met : 0; return o;
 }
-Share shareBy(uint2 i, uint k, uint2 key, uint N, bool own_, uint base, uint turn, float off, uint4 T) { return shareOf(i, k, key, N, own_, base, turn, off, tileActive[i.x / 8 + i.y / 8 * tilesX()], T, inRef[uint3(i, k)] + kLeast); }
 // Tiles where nothing is asked: the lamps that all rays reached.
 [shader("compute")][numthreads(8, 8, 1)]
 void csMPlain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
     uint2 i = tileAt(id, group, lane); if (any(i >= P.size)) return; uint2 a = tK[uint3(i, 0)]; uint n = a.y >> 28; uint2 on = tileActive[i.x / 8 + i.y / 8 * tilesX()] & inTile[i / 8].xy;
     for (uint k = 0; k < n; ++k) {
-        if (k > 0) a = tK[uint3(i, k)]; float3 matte = 0, shine = 0; float2 ref = 1;
-        if (any(on != 0)) { uint g; Surf s = surf(i, k, a, g); Skin sk = skinOf(tS[uint3(i, k)].y, s.p, s.n); Bits b = bits(on); while (b.any_()) { Gives e = gives(lamps[b.next()], s.p, sk, 1); matte += e.matte; shine += e.shine; } ref = inRef[uint3(i, k)] + kLeast; matte /= ref.x; shine /= ref.y * sk.f0; }
-        outV[uint3(i, k)] = float4(matte, 0); outS2[uint3(i, k)] = float4(shine, ref.y);
+        if (k > 0) a = tK[uint3(i, k)]; float3 matte = 0, shine = 0; float2 ref = 1, w = 0;
+        if (any(on != 0)) { uint g; Surf s = surf(i, k, a, g); Skin sk = skinOf(tS[uint3(i, k)].y, s.p, s.n); Bits b = bits(on); while (b.any_()) { Gives e = gives(lamps[b.next()], s.p, sk, 1); matte += e.matte; shine += e.shine; } ref = inRef[uint3(i, k)] + kLeast; w = float2(dot(matte, kLum), dot(shine, kLum)); matte /= ref.x; shine /= ref.y * sk.f0; }
+        outV[uint3(i, k)] = float4(matte, w.x + 1e-6); outS2[uint3(i, k)] = float4(shine, w.y + 1e-6);
     }
 }
 // The second view of a blurred frame: the light of the first one's surfaces where they are seen again. What finds none asks for itself.
@@ -225,42 +237,92 @@ void csMAgain(uint3 i : SV_DispatchThreadID) {
 [shader("compute")][numthreads(64, 1, 1)]
 void csMOwnAll(uint3 id : SV_DispatchThreadID) {
     if (id.x >= args[8]) return; uint2 e = owns[id.x]; uint2 i = uint2(e.x & 0xffff, e.x >> 16); uint k = e.y & 3; uint3 q = uint3(i, k); uint2 a = tK[q]; uint g; Surf s = surf(i, k, a, g); Skin sk = skinOf(tS[q].y, s.p, s.n); float2 ref = 0; uint2 on = 0; for (uint j = 0; j < P.lamps; ++j) { float2 r = roughly(lamps[j], s.p, sk); if (r.x + r.y > 0) on |= bit(j); ref += r; }
-    outRef[q] = ref; Share o = shareOf(i, k, a, OWN, true, 0, 0, .5, on, uint4(0, 0, on), ref + kLeast); outV[q] = float4(o.matte, 0); outS2[q] = float4(o.shine, o.weight);
+    outRef[q] = ref; Share o = shareOf(i, k, a, OWN, true, 0, 0, .5, on, uint4(0, 0, on), ref + kLeast); outV[q] = float4(o.matte, 0); outS2[q] = float4(o.shine, 1);
 }
 groupshared uint4 gSeen[64]; groupshared float2 gW[64];
+Texture2DArray<uint2> inPick; RWTexture2DArray<uint2> outPick;  // a surface's rays, 16 bits each: the lamp, whether it was reached, whether there was a ray, and what that point of the lamp gives beside its mean
+// How the rays of a surface are dealt over the contested lamps: even steps along the lamps laid end to end, each as long as what it gives and a part that is the same for all.
+struct Deal { float step, plus, total, open_; uint n; };  // total: what the lamps known to be open and the contested ones give, by the rough measure; open_: the first of them
+float asks(Deal d, float w) { return min((w * (1 - EVEN) + d.plus) / d.step, 1); }  // the chance that this surface asks a lamp
+Deal deal(uint2 on, uint4 T, float3 p, Skin sk, float cd, float f0) {
+    float C = 0, K = 0; Deal d; d.open_ = 0; Bits b = bits(on & T.zw); while (b.any_()) { float w = weigh(roughly(lamps[b.next()], p, sk), cd, f0); C += w; K += w > 0 ? 1 : 0; } b = bits(on & T.xy); if (C > 0) while (b.any_()) d.open_ += weigh(roughly(lamps[b.next()], p, sk), cd, f0);
+    d.total = C + d.open_; d.n = C > 0 ? min(uint(float(SAMPLES) * C / d.total + .999), SAMPLES) : 0; d.step = C / max(d.n, 1); d.plus = C * EVEN / max(K, 1); return d;
+}
 [shader("compute")][numthreads(8, 8, 1)]
 void csMRest(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : SV_GroupIndex) {
-    uint2 i = tileAt(id, group, lane); uint4 seen_ = 0; float2 W = 0;
+    uint2 i = tileAt(id, group, lane); uint4 seen_ = 0; float2 W = 0; uint4 T = inTile[i / 8]; uint2 on = tileActive[i.x / 8 + i.y / 8 * tilesX()];
     if (all(i < P.size)) {
-        uint2 a = tK[uint3(i, 0)]; uint n = a.y >> 28, sh = share(i); uint4 T = inTile[i / 8]; float off = (float(sh & 15) + (float(sh >> 4) + .5) / 4) / 16; if (TURN2 != 0) off = frac(off + turnTile(i / 8) / 16.);  // 64 places in 8 x 8, so that a lamp of a small share is still somebody's
-        for (uint k = 0; k < n; ++k) { if (k > 0) a = tK[uint3(i, k)]; Share o = shareBy(i, k, a, SAMPLES, false, sh, 0, off, T); outV[uint3(i, k)] = float4(o.matte, 0); outS2[uint3(i, k)] = float4(o.shine, o.weight); seen_ |= o.seen; if (o.width > 0) W += float2(1, 1 / o.width); }
+        uint2 a = tK[uint3(i, 0)]; uint n = a.y >> 28, sh = share(i); float off = (float(sh & 15) + (float(sh >> 4) + .5) / 4) / 16; off = frac(off + turnTile(i / 8) / 16.);  // 64 places in 8 x 8, so that a lamp of a small share is still somebody's
+        for (uint k = 0; k < n; ++k) {
+            uint2 picks = 0;
+            if (any((T.zw & on) != 0)) {
+                if (k > 0) a = tK[uint3(i, k)]; uint g; Surf s = surf(i, k, a, g); Skin sk = skinOf(tS[uint3(i, k)].y, s.p, s.n); float cd = dot(sk.cd, kLum), f0 = dot(sk.f0, kLum); Deal d = deal(on, T, s.p, sk, cd, f0);
+                if (d.n > 0) {
+                    uint pick[4]; { float run = 0; uint t = 0, j = 0; Bits b = bits(T.zw & on); while (b.any_() && t < d.n) { uint q = b.next(); float w = weigh(roughly(lamps[q], s.p, sk), cd, f0); if (w <= 0) continue; run += w * (1 - EVEN) + d.plus; j = q; while (t < d.n && (float(t) + off) * d.step < run) pick[t++] = j; } while (t < d.n) pick[t++] = j; }
+                    uint t0 = 0; for (uint t = 0; t < d.n; ++t) {
+                        uint j = pick[t]; if (j != pick[t0]) t0 = t; uint c0 = t + 1; while (c0 < d.n && pick[c0] == j) ++c0; float width, w; bool v = open(lamps[j], s, g, dealt(lamps[j], s, sh, t - t0, c0 - t0), roughly(lamps[j], s.p, sk).x, width, w); if (w <= 0) continue;
+                        picks[t >> 1] |= (j | (v ? 64 : 0) | 128 | uint(clamp(w * 64, 1, 255)) << 8) << 16 * (t & 1); if (v) seen_.zw |= bit(j); else seen_.xy |= bit(j); if (width > 0) W += float2(1, 1 / width);
+                    }
+                }
+            }
+            outPick[uint3(i, k)] = picks;
+        }
     }
     gSeen[at] = seen_; gW[at] = W; GroupMemoryBarrierWithGroupSync();
-    if (at < 4) { uint4 m = 0; float2 w = 0; uint2 c = uint2(at & 1, at >> 1) * 4; for (uint y = 0; y < 4; ++y) for (uint x = 0; x < 4; ++x) { uint q = c.x + x + (c.y + y) * 8; m |= gSeen[q]; w += gW[q]; } uint2 b = i / 8 * 2 + uint2(at & 1, at >> 1); if (all(b < (P.size + 3) / 4)) outW[b] = float4(any((m.xy & m.zw) != 0) && w.y > 0 ? w.x / w.y : 0, 0, 0, 0); }
+    if (at < 4) { uint2 b = i / 8 * 2 + uint2(at & 1, at >> 1); if (all(b < (P.size + 3) / 4)) { uint4 m = inSeen[b]; float2 w = 0; uint2 c = uint2(at & 1, at >> 1) * 4; for (uint y = 0; y < 4; ++y) for (uint x = 0; x < 4; ++x) { uint q = c.x + x + (c.y + y) * 8; m |= gSeen[q]; w += gW[q]; } outSeen2[b] = m; outW[b] = float4(any((m.xy & m.zw) != 0) && w.y > 0 ? w.x / w.y : 0, 0, 0, 0); } }
+}
+// The lamps of a tile as the 4 x 4 about a pixel know them: those that every ray there reached need no guess, those that every ray missed give nothing; an edge is left of few lamps.
+Texture2D<uint4> inSeen2;
+uint4 seenAt(uint2 i) { int2 t = (int2(i) - 2) >> 2, lim = int2((P.size + 3) / 4) - 1; return inSeen2[clamp(t, 0, lim)] | inSeen2[clamp(t + int2(1, 0), 0, lim)] | inSeen2[clamp(t + int2(0, 1), 0, lim)] | inSeen2[clamp(t + 1, 0, lim)]; }
+uint4 split(uint2 on, uint4 T, uint4 m, Deal d, float3 p, Skin sk, float cd, float f0) {
+#if !BLOCKS
+    return T & uint4(on, on);
+#endif
+    uint2 lit = on & T.xy, con = 0; float there = d.open_; Bits b = bits(on & T.zw & m.zw); while (b.any_()) { uint j = b.next(); there += weigh(roughly(lamps[j], p, sk), cd, f0) * (any((m.xy & bit(j)) != 0) ? .5 : 1); }
+    b = bits(on & T.zw); while (b.any_()) { uint j = b.next(); float w = weigh(roughly(lamps[j], p, sk), cd, f0); if (w <= 0) continue; bool hit = any((m.zw & bit(j)) != 0), miss = any((m.xy & bit(j)) != 0); if (hit != miss && w <= RISK * (there + .003 / P.bg.w) * (asks(d, w) * 64 + 1)) { if (hit) lit |= bit(j); } else con |= bit(j); }
+    return uint4(lit, con);
+}
+// What arrives, now that the rays about are known.
+[shader("compute")][numthreads(8, 8, 1)]
+void csMKnow(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
+    uint2 i = tileAt(id, group, lane); if (any(i >= P.size)) return; uint4 T = inTile[i / 8], m = seenAt(i); uint2 on = tileActive[i.x / 8 + i.y / 8 * tilesX()], a = tK[uint3(i, 0)]; uint n = a.y >> 28;
+    for (uint k = 0; k < n; ++k) {
+        if (k > 0) a = tK[uint3(i, k)]; uint g; Surf s = surf(i, k, a, g); Skin sk = skinOf(tS[uint3(i, k)].y, s.p, s.n); float cd = dot(sk.cd, kLum), f0 = dot(sk.f0, kLum); Deal d = deal(on, T, s.p, sk, cd, f0); uint4 U = split(on, T, m, d, s.p, sk, cd, f0); uint2 picks = inPick[uint3(i, k)];
+        float3 lit = 0, litS = 0, con = 0, conS = 0, num = 0, den = 0, numS = 0, denS = 0; Bits b = bits(U.xy); while (b.any_()) { Gives e = gives(lamps[b.next()], s.p, sk, cd); lit += e.matte; litS += e.shine; }
+        b = bits(U.zw); while (b.any_()) {
+            uint j = b.next(); Gives e = gives(lamps[j], s.p, sk, cd); con += e.matte; conS += e.shine; float asked = 0, open_ = 0, even = 0, evenOpen = 0;
+            for (uint t = 0; t < 4; ++t) { uint q = picks[t >> 1] >> 16 * (t & 1) & 0xffff; if ((q & 191) != (j | 128)) continue; float w = float(q >> 8); asked += w; even++; if ((q & 64) != 0) { open_ += w; evenOpen++; } } if (even == 0) continue;
+            float c = 1 / asks(d, weigh(roughly(lamps[j], s.p, sk), cd, f0)); den += e.matte * c; num += e.matte * (c * open_ / asked); denS += e.shine * c; numS += e.shine * (c * evenOpen / even);
+        }
+        float2 ref = inRef[uint3(i, k)] + kLeast; float3 r = select(den > 0, num / max(den, 1e-20), 1), rS = select(denS > 0, numS / max(denS, 1e-20), r); float all_ = dot(lit + con, kLum), allS = dot(litS + conS, kLum), c = dot(con, kLum), cS = dot(conS, kLum);
+        // How much a neighbour may lean on it: as much light as its rays stood for.
+        float w = c > 0 ? all_ * min(dot(den, kLum) / c, 4) : all_, wS = cS > 0 ? allS * min(dot(denS, kLum) / cS, 4) : allS; outV[uint3(i, k)] = float4((lit + con * r) / ref.x, w + 1e-6); outS2[uint3(i, k)] = float4((litS + conS * rS) / (ref.y * sk.f0), wS + 1e-6);
+    }
 }
 [shader("compute")][numthreads(8, 8, 1)]
 void csMAlone(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
-    uint2 i = tileAt(id, group, lane); if (any(i >= P.size)) return; float3 wd = widthAt(i); if (wd.x <= 0 || all(inTile[i / 8].zw == 0)) return; uint2 a = tK[uint3(i, 0)]; uint n = a.y >> 28;
+    uint2 i = tileAt(id, group, lane); if (any(i >= P.size)) return; float3 wd = widthAt(i); if (wd.x <= 0 || all(inTile[i / 8].zw == 0)) return; uint4 seen_ = seenAt(i); if (BLOCKS && all((seen_.xy & seen_.zw) == 0)) return; uint2 a = tK[uint3(i, 0)]; uint n = a.y >> 28;
     for (uint k = 0; k < n; ++k) {
-        if (k > 0) a = tK[uint3(i, k)]; float2 side; Near m = near(i, a, side); float cover = 1, part[2]; float3 lo = inV[uint3(i, k)].xyz, hi = lo; uint many = 1;
+        if (k > 0) a = tK[uint3(i, k)]; float2 side; Near m = near(i, a, side); float cover = 1, part[2]; float4 v0 = inV[uint3(i, k)]; float3 lo = v0.xyz, hi = lo; uint many = 1;
         for (uint ax = 0; ax < 2; ++ax) { int2 dir = ax == 0 ? int2(1, 0) : int2(0, 1); float3 three, five, nine; reach(wd, side[ax], three, five, nine); float W = 2;
-            for (int x = -2; x <= 2; ++x) { if (x == 0) continue; int2 q = int2(i) + dir * x; if (any(q < 0) || any(q >= int2(P.size))) continue; float w; uint j = match(m, q, w); if (j == 4) continue; float3 v = inV[uint3(q, j)].xyz; lo = min(lo, v); hi = max(hi, v); many++; W += w * weight(abs(x), three, five, 0).x; } part[ax] = W / 8; cover *= part[ax]; }
+            for (int x = -2; x <= 2; ++x) { if (x == 0) continue; int2 q = int2(i) + dir * x; if (any(q < 0) || any(q >= int2(P.size))) continue; float w; uint j = match(m, q, w); if (j == 4) continue; float4 v = inV[uint3(q, j)]; if (v.w > .1 * v0.w) { lo = min(lo, v.xyz); hi = max(hi, v.xyz); many++; } W += w * weight(abs(x), three, five, 0).x; } part[ax] = W / 8; cover *= part[ax]; }
         if (cover >= LEAST) continue; if (many * SAMPLES >= CALM) { float most = max(hi.x, max(hi.y, hi.z)), apart = max(hi.x - lo.x, max(hi.y - lo.y, hi.z - lo.z)), light = inRef[uint3(i, k)].x * P.bg.w * .5; if (apart * light < TOLD * (most * light + .003)) continue; } listOwn(i, k, 1, ALONG && part[0] >= .9 ? 1 : ALONG && part[1] >= .9 ? 2 : 3);
     }
 }
 [shader("compute")][numthreads(64, 1, 1)]
 void csMOwn(uint3 id : SV_DispatchThreadID) {
     if (id.x >= args[8]) return; uint2 e = owns[id.x]; uint2 i = uint2(e.x & 0xffff, e.x >> 16); uint k = e.y & 3, along = e.y >> 5, set = along == 1 ? i.x & 3 : along == 2 ? i.y & 3 : 0;
-    Share o = shareBy(i, k, tK[uint3(i, k)], OWN, true, set, 0, along == 3 ? .5 : (set + .5) / 4, inTile[i / 8]); outV[uint3(i, k)] = float4(o.matte, along / 3.); outS2[uint3(i, k)] = float4(o.shine, o.weight);
+    uint2 on = tileActive[i.x / 8 + i.y / 8 * tilesX()], a = tK[uint3(i, k)]; uint4 T = inTile[i / 8]; float2 ref = inRef[uint3(i, k)] + kLeast; { uint g; Surf s = surf(i, k, a, g); Skin sk = skinOf(tS[uint3(i, k)].y, s.p, s.n); float cd = dot(sk.cd, kLum), f0 = dot(sk.f0, kLum); T = split(on, T, seenAt(i), deal(on, T, s.p, sk, cd, f0), s.p, sk, cd, f0); }
+    Share o = shareOf(i, k, a, OWN, true, set, 0, along == 3 ? .5 : (set + .5) / 4, on, T, ref); outV[uint3(i, k)] = float4(o.matte, (o.weight.x + 1e-6) * ((along & 1) != 0 ? -1 : 1)); outS2[uint3(i, k)] = float4(o.shine, (o.weight.y + 1e-6) * ((along & 2) != 0 ? -1 : 1));  // the signs: which way it may still be shared
 }
 [shader("compute")][numthreads(8, 8, 1)]
 void csMGather(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
     uint2 i = tileAt(id, group, lane); if (any(i >= P.size)) return; uint2 a = tK[uint3(i, 0)]; uint n = a.y >> 28; int2 dir = P.pass == 0 ? int2(1, 0) : int2(0, 1); float3 wd = widthAt(i); bool any_ = wd.x > 0;
     for (uint k = 0; k < n; ++k) {
-        float4 v0 = inV[uint3(i, k)]; float4 s0 = inS[uint3(i, k)]; uint along = uint(v0.w * 3 + .5); if (!any_ || (along != 0 && along != 1 + P.pass)) { outV[uint3(i, k)] = v0; outS2[uint3(i, k)] = s0; continue; }
-        if (k > 0) a = tK[uint3(i, k)]; float2 side; Near m = near(i, a, side); float3 three, five, nine; reach(wd, side[P.pass], three, five, nine); int far = nine.x > 0 ? 4 : five.x > 0 ? 2 : 1; float3 sum = v0.xyz * 2; float W = 2, WS = 2 * s0.w; float3 sumS = s0.xyz * WS;
-        for (int x = -far; x <= far; ++x) { if (x == 0) continue; int2 q = int2(i) + dir * x; if (any(q < 0) || any(q >= int2(P.size))) continue; float w; uint j = match(m, q, w); if (j == 4) continue; float f = w * weight(abs(x), three, five, nine).x; sum += inV[uint3(q, j)].xyz * f; W += f; float4 z = inS[uint3(q, j)]; sumS += z.xyz * (z.w * f); WS += z.w * f; }
-        outV[uint3(i, k)] = float4(sum / W, v0.w); outS2[uint3(i, k)] = float4(WS > 0 ? sumS / WS : s0.xyz, s0.w);
+        float4 v0 = inV[uint3(i, k)]; float4 s0 = inS[uint3(i, k)]; uint along = (v0.w < 0 ? 1 : 0) | (s0.w < 0 ? 2 : 0); if (!any_ || (along != 0 && along != 1 + P.pass)) { outV[uint3(i, k)] = v0; outS2[uint3(i, k)] = s0; continue; }
+        if (k > 0) a = tK[uint3(i, k)]; float2 side; Near m = near(i, a, side); float3 three, five, nine; reach(wd, side[P.pass], three, five, nine); int far = nine.x > 0 ? 4 : five.x > 0 ? 2 : 1; float W = 2 * abs(v0.w), WS = 2 * abs(s0.w), F = 2; float3 sum = v0.xyz * W, sumS = s0.xyz * WS;
+        for (int x = -far; x <= far; ++x) { if (x == 0) continue; int2 q = int2(i) + dir * x; if (any(q < 0) || any(q >= int2(P.size))) continue; float w; uint j = match(m, q, w); if (j == 4) continue; float f = w * weight(abs(x), three, five, nine).x; float4 y = inV[uint3(q, j)], z = inS[uint3(q, j)]; y.w = abs(y.w) * f; z.w = abs(z.w) * f; sum += y.xyz * y.w; W += y.w; sumS += z.xyz * z.w; WS += z.w; F += f; }
+        outV[uint3(i, k)] = float4(sum / W, W / F * (v0.w < 0 ? -1 : 1)); outS2[uint3(i, k)] = float4(sumS / WS, WS / F * (s0.w < 0 ? -1 : 1));
     }
 }
 
