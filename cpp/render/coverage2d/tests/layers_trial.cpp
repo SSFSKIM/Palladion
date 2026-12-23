@@ -3,7 +3,7 @@
 // twice: exactly, as one step of the 2D function, and from pictures of the layers that were drawn once, each on a grid of
 // its own space, and are only read. Says how far the two are apart, and writes frames to look at.
 //
-//   pld-n5-layers OUT HEIGHT FRAMES pan|zoom LAYER.wire...
+//   pld-n5-layers OUT HEIGHT FRAMES pan|zoom|turn LAYER.wire...     turn: 20 degrees each way, once a second
 //   pld-n5-layers count HEIGHT FRAMES pan|zoom LAYER.wire...    what the pictures at 2 cells a pixel hold, and a frame reads
 //   pld-n5-layers keep:FILE HEIGHT FRAMES pan|zoom LAYER.wire...  and that frame's pictures, for pld-n5-layers-gpu
 //
@@ -121,9 +121,68 @@ struct Kept {
   double scale = 1, x0 = 0, y0 = 0;  // cells a unit, y down, and the first cell's corner
 };
 
-struct View {  // where a layer lies: content units to pixels, y down
-  double scale, x, y;
+struct View {  // where a layer lies: content units to pixels, y down, turned by an angle about its origin first
+  double scale, x, y, c = 1, n = 0;
 };
+
+// What a turned pixel takes: every cell by the straight one's weight along both of the pixel's axes, over their sum. The
+// cells are the tile's that its middle lies in, and `border` more on each side. Or the mean of four values straight
+// between cells, at the middles of its quarters.
+enum class Turned { Slope, Flat, Quarters };
+void lay_turned(Pixels& to, int W, int H, const Kept& k, const View& v, Turned way, int border) {
+  const double r = k.scale / v.scale;  // cells a pixel
+  constexpr double kReach = 5;
+  constexpr int kTable = 8192;
+  static thread_local std::vector<float> weight;
+  weight.assign(kTable + 2, 0);
+  for (int i = 0; i <= kTable; ++i) {
+    const double u = kReach * i / kTable;
+    const Way w = way == Turned::Slope ? Way::Slope : Way::Flat;
+    weight[size_t(i)] = float(total(w, r / 2 - u) - total(w, -r / 2 - u));
+  }
+  const auto of = [&](float u) {
+    const float at = std::fabs(u) * float(kTable / kReach);
+    if (at >= kTable) return 0.f;
+    const int i = int(at);
+    return weight[size_t(i)] + (at - float(i)) * (weight[size_t(i) + 1] - weight[size_t(i)]);
+  };
+  const int cw = int(k.cells.width), ch = int(k.cells.height), T = 16;
+  const int reach = int(std::ceil(r / 2 * 1.4143 + (way == Turned::Slope ? 1.5 : .5) * 1.4143));
+  for (int y = 0; y < H; ++y)
+    for (int x = 0; x < W; ++x) {
+      const double dx = (x + .5 - v.x) / v.scale, dy = (v.y - y - .5) / v.scale;
+      const double cu = (v.c * dx + v.n * dy) * k.scale - k.x0, cv = (v.n * dx - v.c * dy) * k.scale - k.y0;
+      if (cu < -4 || cv < -4 || cu > cw + 4 || cv > ch + 4) continue;
+      const int tx = int(std::floor(cu / T)) * T, ty = int(std::floor(cv / T)) * T;
+      std::array<float, 4> c{};
+      const auto add = [&](int a, int b, float w) {
+        if (a < 0 || b < 0 || a >= cw || b >= ch) return;
+        for (uint32_t i = 0; i < 4; ++i) c[i] += w * float(k.cells.at(uint32_t(a), uint32_t(b), i)) / 65535.f;
+      };
+      if (way == Turned::Quarters) {
+        for (int q = 0; q < 4; ++q) {
+          const double px = r * (q & 1 ? .25 : -.25), py = r * (q & 2 ? .25 : -.25);
+          const double u = cu + v.c * px - v.n * py - .5, w = cv + v.n * px + v.c * py - .5;
+          const int a = int(std::floor(u)), b = int(std::floor(w));
+          const float fu = float(u - a), fw = float(w - b);
+          add(a, b, .25f * (1 - fu) * (1 - fw)), add(a + 1, b, .25f * fu * (1 - fw)), add(a, b + 1, .25f * (1 - fu) * fw), add(a + 1, b + 1, .25f * fu * fw);
+        }
+      } else {
+        float sum = 0;
+        for (int b = std::max(int(std::floor(cv)) - reach, ty - border); b <= std::min(int(std::floor(cv)) + reach, ty + T - 1 + border); ++b)
+          for (int a = std::max(int(std::floor(cu)) - reach, tx - border); a <= std::min(int(std::floor(cu)) + reach, tx + T - 1 + border); ++a) {
+            const float ou = float(a + .5 - cu), ov = float(b + .5 - cv);
+            const float w = of(float(v.c) * ou + float(v.n) * ov) * of(float(v.c) * ov - float(v.n) * ou);
+            if (w == 0) continue;
+            sum += w, add(a, b, w);
+          }
+        for (float& f : c) f /= sum;
+      }
+      c[3] = std::clamp(c[3], 0.f, 1.f);
+      auto& p = to[size_t(y) * size_t(W) + size_t(x)];
+      for (size_t i = 0; i < 4; ++i) p[i] = std::clamp(c[i], 0.f, c[3]) + p[i] * (1 - c[3]);
+    }
+}
 
 void lay(Pixels& to, int W, int H, const Kept& k, const View& v, Way way, bool eight) {
   const double r = k.scale / v.scale;  // cells a pixel
@@ -193,7 +252,7 @@ int main(int argc, char** argv) try {
   if (argc < 6) throw std::runtime_error("OUT HEIGHT FRAMES pan|zoom LAYER.wire...");
   const std::string out = argv[1];
   const int H = std::stoi(argv[2]), frames = std::stoi(argv[3]);
-  const bool zoom = std::string(argv[4]) == "zoom";
+  const bool zoom = std::string(argv[4]) == "zoom", turn = std::string(argv[4]) == "turn";
   std::vector<Layer> layers;
   for (int a = 5; a < argc; ++a) layers.push_back(read_layer(argv[a]));
   const int W = layers[0].wire.width(H);
@@ -207,6 +266,10 @@ int main(int argc, char** argv) try {
   for (size_t k = 0; k < layers.size(); ++k) layers[k].rate = -.12 * std::pow(.1, 1 - double(k + 1) / double(layers.size()));
   const auto view = [&](size_t k, int f) {
     const double t = double(f) / 60, z = zoom ? std::pow(1.6, double(f) / std::max(1, frames - 1)) : 1;
+    if (turn) {  // about a point a quarter of the height below the middle, each layer at its own time
+      const double a = 20 * M_PI / 180 * std::sin(2 * M_PI * (t + double(k) / double(layers.size())));
+      return View{unit, .5 * W - std::sin(a) * .25 * H, .5 * H + (1 - std::cos(a)) * .25 * H, std::cos(a), std::sin(a)};
+    }
     return View{unit * z, .5 * W + layers[k].rate * W * t * (zoom ? 0 : 1), .5 * H};
   };
   SoftStore store;
@@ -216,9 +279,16 @@ int main(int argc, char** argv) try {
     double f;
     Way way;
     bool eight = false, written = false;
+    Turned turned = Turned::Slope;
+    int border = 3;
   };
   const bool one = out == "count" || out.starts_with("keep:");
-  const std::vector<Variant> variants = one ? std::vector<Variant>{{"2x slope", 2, Way::Slope}} : std::vector<Variant>{{"1x tent", 1, Way::Tent},      {"1x slope", 1, Way::Slope},  {"1x parabola", 1, Way::Parabola, false, true},
+  const std::vector<Variant> variants = one ? std::vector<Variant>{{"2x slope", 2, Way::Slope}} : turn ? std::vector<Variant>{
+                                         {"2x slope, border 3", 2, Way::Slope, false, true}, {"2x slope, border 5", 2, Way::Slope, false, false, Turned::Slope, 5},
+                                         {"2.83x slope, border 3", 2.828, Way::Slope}, {"2.83x slope, border 4", 2.828, Way::Slope, false, false, Turned::Slope, 4},
+                                         {"2.83x slope, border 5", 2.828, Way::Slope, false, false, Turned::Slope, 5},
+                                         {"2x flat", 2, Way::Flat, false, false, Turned::Flat}, {"2x quarters", 2, Way::Tent, false, true, Turned::Quarters},
+                                         {"2.83x quarters", 2.828, Way::Tent, false, false, Turned::Quarters}, {"1.5x slope", 1.5, Way::Slope, false, false, Turned::Slope, 3}} : std::vector<Variant>{{"1x tent", 1, Way::Tent},      {"1x slope", 1, Way::Slope},  {"1x parabola", 1, Way::Parabola, false, true},
                                          {"1.5x flat", 1.5, Way::Flat},   {"1.5x slope", 1.5, Way::Slope}, {"1.5x parabola", 1.5, Way::Parabola},
                                          {"2x flat", 2, Way::Flat},       {"2x tent", 2, Way::Tent},    {"2x slope", 2, Way::Slope, false, true},
                                          {"2x parabola", 2, Way::Parabola}, {"2x slope, 8 bits", 2, Way::Slope, true}};
@@ -252,7 +322,10 @@ int main(int argc, char** argv) try {
     std::array<double, 4> b{INFINITY, INFINITY, -INFINITY, -INFINITY};
     for (int f = 0; f < frames; ++f) {
       const View v = view(k, f);
-      b = {std::min(b[0], -v.x / v.scale), std::min(b[1], -v.y / v.scale), std::max(b[2], (W - v.x) / v.scale), std::max(b[3], (H - v.y) / v.scale)};
+      for (int q = 0; q < 4; ++q) {
+        const double dx = ((q & 1 ? W : 0) - v.x) / v.scale, dy = (v.y - (q & 2 ? H : 0)) / v.scale, X = v.c * dx + v.n * dy, Y = v.n * dx - v.c * dy;
+        b = {std::min(b[0], X), std::min(b[1], Y), std::max(b[2], X), std::max(b[3], Y)};
+      }
     }
     const double x0 = std::floor(std::max(b[0], (*box)[0]) * to.scale) - 4, y0 = std::floor(std::max(b[1], -(*box)[3]) * to.scale) - 4;
     const double x1 = std::ceil(std::min(b[2], (*box)[2]) * to.scale) + 4, y1 = std::ceil(std::min(b[3], -(*box)[1]) * to.scale) + 4;
@@ -408,7 +481,8 @@ int main(int argc, char** argv) try {
     for (size_t c = 0; c < cases; ++c) to.push_back(&(seen[c] = Pixels(size_t(W) * size_t(H))));
     for (size_t k = 0; k < layers.size(); ++k) {
       const View v = view(k, int(f));
-      const Affine2d move{v.scale / unit, 0, 0, v.scale / unit, (v.x - .5 * W) / unit, 0};
+      const double z = v.scale / unit;
+      const Affine2d move{z * v.c, z * v.n, -z * v.n, z * v.c, (v.x - .5 * W) / unit, (.5 * H - v.y) / unit};
       std::vector<scene::Draw2> own = layers[k].draws;
       for (auto& d : own) {
         Affine2d t;
@@ -430,7 +504,8 @@ int main(int argc, char** argv) try {
       if (k + 1 == layers.size()) exact = draw(all, groups);
       for (size_t c = 1; c < cases; ++c) {
         const Kept& from = kept.at({k, std::lround(1000 * density(variants[c - 1].f, v.scale / unit))});
-        if (from.cells.width) lay(*to[c], W, H, from, v, variants[c - 1].way, variants[c - 1].eight);
+        if (from.cells.width && turn) lay_turned(*to[c], W, H, from, v, variants[c - 1].turned, variants[c - 1].border);
+        else if (from.cells.width) lay(*to[c], W, H, from, v, variants[c - 1].way, variants[c - 1].eight);
       }
     }
   };
@@ -471,7 +546,7 @@ int main(int argc, char** argv) try {
   std::printf("\nof 255, against the exact frames: the mean, the most, the share of pixels off by more than 1.5, 4 and 12; and the mean of what changes from frame to frame and shouldn't\n");
   for (size_t c = 0; c < cases; ++c) {
     const Error& e = errors[c];
-    std::printf("%-18s %7.4f %6.1f  %7.4f%% %7.4f%% %7.4f%%  %7.4f\n", c ? variants[c - 1].name : "layers, exact", e.sum / double(e.n), double(e.most), 100 * double(e.over[0]) / double(e.n),
+    std::printf("%-22s %7.4f %6.1f  %7.4f%% %7.4f%% %7.4f%%  %7.4f\n", c ? variants[c - 1].name : "layers, exact", e.sum / double(e.n), double(e.most), 100 * double(e.over[0]) / double(e.n),
                 100 * double(e.over[1]) / double(e.n), 100 * double(e.over[2]) / double(e.n), e.beat / double(e.n));
   }
   std::printf("%zu pictures, %.0f MB at 16 bits a channel, all densities together\n", kept.size(), double(bytes) / 1e6);
