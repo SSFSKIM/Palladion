@@ -75,7 +75,11 @@ inline std::vector<Group> groups_of(const scene::Scene3& s) {
     }
     std::size_t key = 0;
     std::memcpy(&key, k.kernel.bytes.data(), sizeof key);
-    key ^= std::hash<std::string_view>()({reinterpret_cast<const char*>(k.params.data()), k.params.size() * 4});
+    const auto mix = [&](const void* at, std::size_t bytes) {
+      key = key * 31 + std::hash<std::string_view>()({static_cast<const char*>(at), bytes});
+    };
+    const std::uint32_t grid[] = {k.u_samples, k.v_samples};
+    mix(k.params.data(), k.params.size() * 4), mix(&k.domain, sizeof k.domain), mix(grid, sizeof grid);
     const auto [first, last] = placed.equal_range(key);
     const auto same = std::find_if(first, last, [&](const auto& p) { return same_surface(s.draws[p.second.second.draw].kernel, k); });
     if (same != last) {
