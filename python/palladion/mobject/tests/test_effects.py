@@ -27,11 +27,11 @@ def test_one_word_gives_a_shadow_and_a_glow() -> None:
     assert a.width == 4 and a.get_family() == [a]
     assert scene.to_wire() and scene.to_wire(at=0)
     wide, near = casts(a, "shadow")
-    assert wide.draws[0].base("fill_opacity") == .75 and near.offset.base("value") == (0.0, -.037)
+    assert wide.draws[0].base("fill_opacity") == .34 and near.offset.base("value") == (0.0, -.037)
 
 
 def test_what_is_said_changes_and_the_rest_stays() -> None:
-    a = card(shadow=P.Shadow(blur=.3, color=P.RED))
+    a = card(shadow=[P.Shadow(blur=.3, color=P.RED)])
     a.set_shadow(opacity=.5)
     (one,), (cast,) = a._said_casts["shadow"][0], casts(a, "shadow")
     assert (one.blur, one.opacity, one.color) == (.3, .5, P.RED) and cast.lengths.base("value") == (.3, 0.0)
@@ -41,6 +41,34 @@ def test_what_is_said_changes_and_the_rest_stays() -> None:
     assert not a._laid_under
     a.set_glow(P.GREEN).set_glow(strength=.5)
     assert [len(c.draws) for c in casts(a, "glow")] == [2, 1] and all(c.fixed == (True, "srgb") for c in casts(a, "glow"))
+
+
+def test_one_number_makes_a_shadow_darker_or_lighter() -> None:
+    shown = lambda m: [round(c.draws[0].base("fill_opacity"), 4) for c in casts(m, "shadow")]  # noqa: E731
+    assert shown(card(shadow=P.Shadow(strength=2))) == shown(card(shadow=True).set_shadow(strength=2)) == [.68, .5]
+    assert shown(card(shadow=P.Shadow(strength=9))) == [1, 1] and shown(card(shadow=P.Shadow(opacity=.68))) == [.68, .5]
+    a = card(shadow=P.Shadow(blur=.44, offset=(.19, 0), color=P.RED))
+    wide, near = a._said_casts["shadow"][0]
+    assert near.blur == pytest.approx(.088) and near.offset == pytest.approx((.037, 0)) and near.color == P.RED
+    assert len(casts(card(shadow=[P.Shadow()]), "shadow")) == len(casts(card(shadow=P.Shadow(inner=True)), "shadow")) == 1
+    scene, t = P.Scene(), P.ValueTracker(1)
+    scene.add(a, t, card(shadow=P.Shadow(strength=t.value)))
+    scene.play(a.animate.set_shadow(strength=.5), t.animate.set_value(3))
+    assert [x.strength for x in a._said_casts["shadow"][0]] == [.5, .5] and scene.to_wire() and scene.to_wire(at=1)
+
+
+def test_a_neon_tubes_middle_is_nearly_white() -> None:
+    scene = P.Scene()
+    a, b = P.Circle(1, color=P.BLUE, glow=P.Glow(white=.65)), P.Square(glow=True)
+    scene.add(a, b)
+    *_, core = casts(a, "glow")
+    assert a._laid_over == [core.draws[0]] and core.draws[0].blend == fb.BlendMode.Normal and len(casts(b, "glow")) == 2
+    assert scene.core.root.children.index(core.draws[0]) == scene.core.root.children.index(a.node) + 1
+    scene.play(a.animate.set_glow(white=0), b.animate.set_glow(white=.5, strength=2))
+    scene.play(P.Transform(a, b.copy().shift(P.UP)), b.animate.set_glow(False))
+    assert scene.to_wire() and all(scene.to_wire(at=t) for t in (.5, 1.5, 2))
+    with pytest.raises(ValueError, match="from 0 to 1"):
+        P.Glow(white=2)
 
 
 def test_an_animation_brings_one_and_takes_it_away() -> None:
@@ -71,7 +99,7 @@ def test_copies_have_their_own() -> None:
     a = card(shadow=True, glow=True)
     b = a.copy().shift(P.RIGHT)
     b.set_shadow(opacity=.2)
-    assert casts(b, "shadow")[0].draws[0].fill_paint.node.source is b.node and casts(a, "shadow")[0].draws[0].base("fill_opacity") == .75
+    assert casts(b, "shadow")[0].draws[0].fill_paint.node.source is b.node and casts(a, "shadow")[0].draws[0].base("fill_opacity") == .34
     scene.add(a, b)
     assert scene.to_wire()
     assert casts(b, "glow")[0].draws[0].base("fill_opacity") is not casts(a, "glow")[0].draws[0].base("fill_opacity")
@@ -182,9 +210,9 @@ def test_what_an_animation_left_is_read_and_copied_after_it() -> None:
 
 
 def test_a_shadow_of_several_keeps_its_proportions() -> None:
-    a = P.Square(shadow=True).set_shadow(offset=(.3, -.3)).set_shadow(opacity=0).set_shadow(opacity=.75)
+    a = P.Square(shadow=True).set_shadow(offset=(.3, -.3)).set_shadow(opacity=0).set_shadow(opacity=.34)
     wide, narrow = a._said_casts["shadow"][0]
-    assert narrow.offset == pytest.approx((.3*.037/.19, -.3*.037/.19)) and (wide.opacity, narrow.opacity) == pytest.approx((.75, .55))
+    assert narrow.offset == pytest.approx((.3*.037/.19, -.3*.037/.19)) and (wide.opacity, narrow.opacity) == pytest.approx((.34, .25))
 
 
 def test_members_that_turn_into_one_shape_keep_their_shadows() -> None:
