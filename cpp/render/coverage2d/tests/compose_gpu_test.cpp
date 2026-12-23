@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <cstdio>
 #include <map>
+#include <set>
 #include <sstream>
 
 #include "cpu_corpus.h"
@@ -433,6 +434,9 @@ TEST(CoverageCompose, TheKernelsLoopAsOftenAsThePassWasPriced) {
         auto& c = counts.try_emplace(name, graph::Count{name, 0, 0}).first->second;
         c.total += n, c.worst = std::max(*c.worst, n);
       };
+      std::set<uint32_t> leveled;  // drawn by the kernels of levels: with some, or with a rare paint
+      for (const TileList* l : {&s.lists.few, &s.lists.many})
+        for (uint32_t k = 0; k < l->count; ++k) leveled.insert(s.lists.tiles[l->first + 2 * k]);
       const uint32_t* w = got.found[0].data();
       for (size_t t = 0; t < got.found[0].size() / kFoundWords; ++t, w += kFoundWords) {
         const TileWork e = edged_work(*s.drawn, t), x = complex_work(*s.drawn, t);
@@ -449,7 +453,7 @@ TEST(CoverageCompose, TheKernelsLoopAsOftenAsThePassWasPriced) {
         if (flat) continue;
         add(kEdgedTiles, 1);
         if (c.complex) add(kComplexTiles, 1);
-        if (c.levels > 1) add(kLevelEntries, c.levels * (e.entries + x.batch_entries));
+        if (leveled.contains(uint32_t(t))) add(kLevelEntries, std::max(uint32_t(c.levels), kFewLevels) * (e.entries + x.batch_entries));
         add(kEdgedEntries, c.complex == 256 ? e.entries : w[0]), add(kEdgedPayload, w[1]);
         if (w[7]) add(kComplexEntries, w[4]), add(kComplexMasks, w[5]);
       }
