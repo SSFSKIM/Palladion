@@ -447,6 +447,34 @@ std::vector<std::uint8_t> two_beats() {
   return std::move(built->file);
 }
 
+// A request's look reaches the preset of either renderer, and with it every key: film is the presets' own, the others
+// differ, and a name that is none is refused.
+TEST(CacheJobsGpu, TheLookAskedForIsInThePresetKey) {
+  if (!have_device()) GTEST_SKIP();
+  Scene s;
+  const auto plan = [&](const char* renderer, const char* look) {
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), s.pkg.c_str(), s.hash.c_str(),
+                                             W::CreateRenderSettingsDirect(b, "preview", kW, kH, nullptr, 0, 0, look),
+                                             "readback", renderer));
+    return s.daemon.call<W::ChunkPlanReply>("chunk_plan", b);
+  };
+  for (const char* renderer : {"present", "loop"}) {
+    SCOPED_TRACE(renderer);
+    std::map<std::string, std::string> keys;
+    for (const char* look : {"", "film", "vivid", "soft"}) {
+      const auto* r = plan(renderer, look);
+      ASSERT_TRUE(r->outcome()->ok()) << look << ": " << diagnostics(r->outcome());
+      keys[look] = r->preset_key()->str();
+    }
+    EXPECT_EQ(keys[""], keys["film"]);
+    EXPECT_NE(keys["film"], keys["vivid"]);
+    EXPECT_NE(keys["film"], keys["soft"]);
+    EXPECT_NE(keys["vivid"], keys["soft"]);
+    expect_refused([&] { plan(renderer, "nope"); }, "no look \"nope\"");
+  }
+}
+
 // The chunk jobs (C7): a chunk made before the sink failed is kept, here and in the store, and the next request makes
 // only the rest; a request that is not of this daemon's plan is refused and publishes nothing. By the present renderer,
 // whose sink the seam wraps.

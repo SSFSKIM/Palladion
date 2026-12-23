@@ -21,7 +21,7 @@ namespace {
 namespace S = palladion::schema;
 
 constexpr std::uint32_t kProps = std::uint32_t(kPropertyCount);
-constexpr std::uint32_t kStepsPerNode = kProps + 3;  // properties, transform, paint, geometry
+constexpr std::uint32_t kStepsPerNode = kProps + 4;  // properties, transform, paint, geometry, gradient
 
 /// What a node's world transform is made of (with its parent's world). A Glyph's also takes its
 /// Choice: the chosen item's placement is in it (glyph_nodes.h), and so is its outline's box.
@@ -257,6 +257,7 @@ std::size_t step_index(std::uint32_t node, EvalStep::Kind kind, S::PropertyId pr
     case EvalStep::Kind::Property: return base + std::size_t(property);
     case EvalStep::Kind::Transform: return base + kProps;
     case EvalStep::Kind::Paint: return base + kProps + 1;
+    case EvalStep::Kind::Gradient: return base + kProps + 3;
     default: return base + kProps + 2;
   }
 }
@@ -590,6 +591,8 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     natural[std::size_t(i) * kStepsPerNode + kProps + 1] = {EvalStep::Kind::Paint, i, S::PropertyId::Translation, {}};
     natural[std::size_t(i) * kStepsPerNode + kProps + 2] = {EvalStep::Kind::Geometry, i, S::PropertyId::Translation,
                                                             {}};
+    natural[std::size_t(i) * kStepsPerNode + kProps + 3] = {EvalStep::Kind::Gradient, i, S::PropertyId::Translation,
+                                                            {}};
   }
   const auto* reads = comp ? comp->reads() : nullptr;
   bool warps = false;  // a Geometry track: its warps capture a part of the scene (captures.h)
@@ -597,6 +600,8 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     for (const S::Track* tr : *tracks) warps = warps || tr->property() == S::PropertyId::Geometry;
   bool morphs = false;  // a Morph path: its style steps come after its progress's, a later property
   for (std::uint32_t i = 0; i < count && !morphs; ++i) morphs = is_morph(*comp->nodes()->Get(i));
+  bool gradients = false;  // a use of one: its step comes after its definition's, which may be later nodes
+  for (std::uint32_t i = 0; i < count && !gradients; ++i) gradients = uses_paint(*comp->nodes()->Get(i));
   // An external StepClip (step_bake.h): the stage asks for reads the package does not
   // declare, through the steps' dependencies (read_dependencies).
   bool external = false;
@@ -605,7 +610,7 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
       for (std::uint32_t c = 0; tr->clips() && c < tr->clips()->size() && !external; ++c)
         if (const auto* st = tr->clips()->Get(c)->content_as_StepClip())
           external = st->source() != S::StepSource::Traced;
-  if ((reads == nullptr || reads->size() == 0) && !warps && !morphs && !external) {  // node by node, as without reads
+  if ((reads == nullptr || reads->size() == 0) && !warps && !morphs && !gradients && !external) {  // node by node, as without reads
     out.order = std::move(natural);
     return out;
   }
@@ -635,6 +640,7 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
   auto transform = [](std::uint32_t node) { return std::size_t(node) * kStepsPerNode + kProps; };
   auto paint = [](std::uint32_t node) { return std::size_t(node) * kStepsPerNode + kProps + 1; };
   auto geometry = [](std::uint32_t node) { return std::size_t(node) * kStepsPerNode + kProps + 2; };
+  auto gradient = [](std::uint32_t node) { return std::size_t(node) * kStepsPerNode + kProps + 3; };
   std::vector<std::vector<std::size_t>> read_deps(read_count);
   // The nodes under a box read in a frame whose geometry steps need not wait for their
   // transforms: their points do not follow their current placement (not a curve; a
@@ -667,6 +673,18 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     // So is a redraw slot's: its Choice selects the alternate drawn.
     if (is_glyph(*comp->nodes()->Get(i)) || is_slot(*comp->nodes()->Get(i)))
       waits_for(geometry(i), prop(i, S::PropertyId::Choice));
+    if (uses_paint(*comp->nodes()->Get(i))) {
+      waits_for(gradient(i), geometry(i));
+      const S::Path2D& path = *comp->nodes()->Get(i)->kind_as_Path2D();
+      for (const S::PaintUse* use : {path.fill_paint(), path.stroke_paint()}) {
+        if (!use || use->node() >= count) continue;  // validation refuses it
+        for (S::PropertyId p : kGradientProps) waits_for(gradient(i), prop(use->node(), p));
+        const std::uint32_t list = stops_of(*comp->nodes()->Get(use->node()));
+        if (list >= count) continue;
+        for (std::uint32_t c : children[list])
+          for (S::PropertyId p : kStopProps) waits_for(gradient(i), prop(c, p));
+      }
+    }
     if (is_morph(*comp->nodes()->Get(i)))
       for (S::PropertyId p : kMorphStyleProps)
         waits_for(prop(i, p), prop(i, S::PropertyId::MorphProgress));

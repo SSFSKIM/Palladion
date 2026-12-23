@@ -10,6 +10,7 @@ namespace palladion::render::frame::detail {
 struct OcioViewRecord {
   const char* name;       // the preset's settings.view_transform
   std::uint32_t shader_id;
+  bool ocio;              // false: written by hand (a .slang file)
   const char* source;     // OpenColorIO version, config, display, view, input colour space
   const char* hash;       // BLAKE3 of the config as written, the generated code and its tables
 };

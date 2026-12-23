@@ -7,10 +7,13 @@
 // {segment count, end cursor, signed corner winding, first incidence}.
 // Count zero is solid. R_SEGT[first..first+count) is a multiset of directed
 // int4s (x0,y0,x1,y1) in absolute 2^-10 px units. The draw's word 0 is the
-// original composed index; flags bit 0 even/odd, bit 1 opaque. No P6 clears.
+// original composed index; flags bit 0 even/odd, bit 1 opaque, and from bit 8
+// the paint table's word of what it is (paint_layout.h). A gradient's four
+// colour words are its row's; what they name follows the draws. No P6 clears.
 #pragma once
 
-#define G2_DRAW_WORDS 16  // original, path, LastMap (8), flags, Paint (5)
+#define G2_DRAW_WORDS 16  // original, path, LastMap (8), flags, colour (4), entity
+#define G2_GRADIENT 0xf00u        // in its flags: not a solid
 #define G2_DX_WORDS 8     // tx0, ty0, bw, bh, verb base, path-tile base, row base, reserved
 #define G2_PT_WORDS 4
 #define G2_SEG_WORDS 4
@@ -57,7 +60,8 @@
 #define R_CHORD 8  // P2 -> P2 and P5: verb, draw, chord | chords << 13 | reversed << 26
 #define R_COUNT 9
 #define C_PROMISE (C_REG + 2 * R_COUNT)
-#define C_WORDS (C_PROMISE + B_COUNT)
+#define C_BASE (C_PROMISE + B_COUNT)  // the colour the draws lie on, 2^-24; alpha 0: nothing
+#define C_WORDS (C_BASE + 4)
 
 // Report. P0 writes the entire slot, then every pass keeps its own
 // (promised, found) pairs. Passes read only completed predecessors' errors.

@@ -57,7 +57,7 @@ std::vector<char> whole(const media::EntryDir& mine, const media::EntryDir* kept
 
 flatbuffers::Offset<W::RenderSettings> settings(flatbuffers::FlatBufferBuilder& b, const PictureOptions& o) {
   return W::CreateRenderSettingsDirect(b, o.preset.c_str(), o.width, o.height, ipc::overlay_from_env().c_str(),
-                                       o.shutter_angle, o.shutter_steps);
+                                       o.shutter_angle, o.shutter_steps, o.look.c_str());
 }
 
 // One shot's picture on its way: its plan, and the chunks that are still to be made. It stays where it is: `wanted` has
@@ -170,7 +170,7 @@ std::unique_ptr<Shoot> planned(Client& client, const PictureOptions& options, co
     // chunks have other keys.
     if (!any && std::ranges::none_of(keys, [&](const std::string& k) { return theirs.find(k).has_value(); }))
       std::fprintf(stderr, "palladion: %s holds none of this video's chunks: a worker needs the same package, --preset, "
-                   "--size, --shutter-angle, --shutter-steps and --sink\n", dir.c_str());
+                   "--size, --look, --shutter-angle, --shutter-steps and --sink\n", dir.c_str());
   }
   shoot.settle();
   return made;

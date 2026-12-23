@@ -17,12 +17,14 @@ inline constexpr char kOverlay[] = "motion.overlay.v1";
 //   tiles   one record for each kOverlayTile-square tile, row after row, ceil(width / kOverlayTile) a row, all of them
 //           written. Either v1's record of every pixel of the tile (zeros: nothing drawn), or a stored tile's
 //           {kOverlayStored, first, 0, 0}: its pixel (x, y) is pixels[first + kOverlayTile * y + x], x and y counted from
-//           its corner. No finite record begins with that word.
+//           its corner. Or, where every pixel of the tile is opaque, {kOverlayOpaque, first, 0, 0}: then only RG and BA
+//           are held, two pixels in a record, that pixel's from byte 16 first + 8 (kOverlayTile y + x) on. No finite
+//           record begins with either word.
 // Every other place of `pixels` is undefined (those of a stored tile past the picture's edge too), and the producer may
 // put stored tiles in any order at any places: a reader takes no address from anything but the tile's record, and names
 // both components. shaders/regions/overlay_record.slang is that read.
 inline constexpr char kOverlayTiled[] = "motion.overlay.v2";
-inline constexpr U kOverlayTile = 16, kOverlayStored = ~0u;
+inline constexpr U kOverlayTile = 16, kOverlayStored = ~0u, kOverlayOpaque = ~1u;
 enum OverlayComponent : U { OverlayPixels, OverlayTiles };
 constexpr std::uint64_t overlay_tiles(U width, U height) {
   return (std::uint64_t(width) + kOverlayTile - 1) / kOverlayTile * ((std::uint64_t(height) + kOverlayTile - 1) / kOverlayTile);

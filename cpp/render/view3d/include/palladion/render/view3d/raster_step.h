@@ -14,7 +14,7 @@ namespace palladion::render::view3d::raster_step {
 /// The form's own first slots, and the index of the raster among them: RGBA16Float at 4x, RGB the colour as halves,
 /// alpha 1 where it is radiance and 0 where it is display-linear, the background included.
 std::vector<graph::SlotTemplate> slots();
-inline constexpr std::uint32_t kSlots = 4, kColor = 2;
+inline constexpr std::uint32_t kSlots = 4, kColor = 2, kDepth = 3;
 /// The pass that draws it, for the first link's shape, and its pipeline.
 graph::PassTemplate pass(gpu::DeviceClass, const graph::NodeShape& view);
 gpu::RenderPipelineDesc pipeline(std::string label);
@@ -29,5 +29,23 @@ std::vector<graph::Count> counts(const void* frame, std::uint32_t width, std::ui
 graph::Sizes sizes(const graph::SizeContext&);
 void upload(const graph::CpuContext&);
 void record(graph::RecordContext&, gpu::Pipeline* pipeline);
+
+/// The same for a node that draws several views of a frame, each with slots like these, in passes whose first uses are
+/// pass()'s: the bytes of one view's two streams, and its drawing. `step` is the view's. The depth is kept for a later pass.
+struct Target {
+  std::uint32_t width, height;  // of the textures; what is past the view's own corner in them is not drawn
+  std::uint32_t margin;         // px that the view has on each side beyond the frame, whose place in it stays as it is
+};
+void upload(const void* frame, std::uint32_t step, const Target&, std::span<std::byte> uniforms, std::span<std::byte> records);
+void record(graph::RecordContext&, gpu::Pipeline* pipeline, std::uint32_t step, const Target&);
+/// The same once more in some of its tiles, over what is there: what a pixel shows without its nearest draw. Its pass's
+/// uses are the first one's, the colour ReadWrite, and these two. `nearest`: the texture of the draws' codes; `tiles`: a
+/// draw's four words, four others, and the tiles of 16 px, by their place in the view's rows.
+struct Under {
+  gpu::Pipeline* open;
+  std::uint32_t nearest, tiles;
+};
+gpu::RenderPipelineDesc open_pipeline(std::string label), under_pipeline(std::string label);
+void record_under(graph::RecordContext&, gpu::Pipeline* pipeline, std::uint32_t step, const Target&, const Under&);
 
 }  // namespace palladion::render::view3d::raster_step

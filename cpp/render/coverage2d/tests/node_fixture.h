@@ -454,8 +454,10 @@ inline Pixels finished(const NodeFrame& f) {
     const CpuStep& drawn = *f.data->find(step->hash)->drawn;
     for (uint32_t t = 0, n = uint32_t(tiles); t < n; ++t) {
       uint32_t* to = p.records.data() + 4 * (tiles * k + t);
-      if (drawn.view().index[t].length && drawn.counts()[t].edged) {
-        to[0] = regions::kOverlayStored, to[1] = 256 * t;
+      if (!one_value(drawn, t)) {
+        const auto r = drawn.view().tile(t);
+        const bool opaque = !drawn.paints().plain() && (drawn.paints().base || (r[r[1] & kHasComplex ? 10 : 2] & (kEdged | kOpaqueSolid)) == kOpaqueSolid);
+        to[0] = opaque ? regions::kOverlayOpaque : regions::kOverlayStored, to[1] = 256 * t;
       } else {
         const uint32_t across = (p.width + 15) / 16;
         std::memcpy(to, p.y5.data() + 4 * (plane * k + uint64_t(t / across * 16) * p.width + t % across * 16), 16);

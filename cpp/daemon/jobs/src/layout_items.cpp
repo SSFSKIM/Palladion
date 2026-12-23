@@ -348,6 +348,10 @@ bool Items::contribute(std::uint32_t item, std::uint32_t node, const Affine& to_
     case S::NodeKind::Group:
     case S::NodeKind::Glyph:  // accounted for with its typeset parent
     case S::NodeKind::Tracker:
+    case S::NodeKind::GradientStop:
+    case S::NodeKind::StopList:
+    case S::NodeKind::LinearGradient:
+    case S::NodeKind::RadialGradient:
     case S::NodeKind::AudioStemNode: break;  // nothing drawn of its own
     default: ok = false;
   }

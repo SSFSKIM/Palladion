@@ -35,13 +35,13 @@ namespace {
 using Kind = EvalStep::Kind;
 using StaticPlan = SceneEvaluator::Impl::StaticPlan;
 
-static_assert(kPropertyCount <= 32, "NodeVaries holds a property per bit");
+static_assert(kPropertyCount <= 64, "NodeVaries holds a property per bit");
 
 /// The steps of one node that vary over the interval, as the pass reaches them.
 struct NodeVaries {
-  std::uint32_t properties = 0;  // by PropertyId bit
-  bool transform = false, paint = false;
-  bool has(S::PropertyId p) const { return properties & (1u << std::uint32_t(p)); }
+  std::uint64_t properties = 0;  // by PropertyId bit
+  bool transform = false, paint = false, geometry = false;
+  bool has(S::PropertyId p) const { return properties >> std::uint32_t(p) & 1u; }
   bool any(std::span<const S::PropertyId> ids) const {
     for (S::PropertyId p : ids)
       if (has(p)) return true;
@@ -117,6 +117,7 @@ bool own_varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span span) 
       return false;
     }
     case Kind::Paint:
+    case Kind::Gradient:
       return false;
     case Kind::Geometry: {
       if ((p.curve && p.curve_time) || (p.surface && p.surface_time) || p.expr_path_time) return true;
@@ -144,7 +145,7 @@ bool varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span span, std:
       // A morph's style steps also follow its progress (the header).
       if (p.morph && is_morph_style(step.property))
         out = out || v.has(S::PropertyId::MorphProgress);
-      if (out) v.properties |= 1u << std::uint32_t(step.property);
+      if (out) v.properties |= std::uint64_t(1) << std::uint32_t(step.property);
       return out;
     case Kind::Transform:
       out = out || v.any(kTransformProps) || (parent && parent->transform);
@@ -162,7 +163,13 @@ bool varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span span, std:
       // and any other node's points hold while it moves, its world bounds following its
       // transform step (run_step). So a moving parent (a 2D camera's view group) reruns no
       // geometry but a curve's.
-      return out || (v.transform && p.curve) || v.any(kGeometryProps);
+      out = out || (v.transform && p.curve) || v.any(kGeometryProps);
+      v.geometry = out;
+      return out;
+    case Kind::Gradient:
+      return out || gradient_follows(p, v.geometry, [&](std::uint32_t node, std::span<const S::PropertyId> ids) {
+               return varies[node].any(ids);
+             });
   }
   return true;
 }
