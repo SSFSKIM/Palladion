@@ -41,7 +41,7 @@ from palladion.theme.colors import BLACK, Color, _computed, _live, linear_to_srg
 from palladion.theme.colors import color as _color
 
 from . import manim_math as mm
-from . import plain_reads
+from . import at_line, plain_reads
 from . import stepping as _stepping
 from .making_order import SEQ
 from .frame import authored
@@ -491,7 +491,8 @@ class StyleMixin:
         baked call, the frame's."""
         if _IN_CALL and (call := CALL.get()) is not None:
             return call.z_index(self)
-        return self._z_index if self.node is None else self.node.base("z_index")
+        now = at_line.now(self)
+        return now._z_index if self.node is None else now.node.base("z_index")
 
     @z_index.setter
     def z_index(self, value) -> None:
@@ -669,6 +670,7 @@ __all__ = ["STROKE_WIDTH_UNIT", "STYLE_KEYWORDS", "apply_style", "StyleMixin"]
 
 # The play form's script state answers the paint reads after a play (`plain_reads.SCRIPT_READS`).
 plain_reads.install(StyleMixin)
+at_line.install(StyleMixin)
 
 
 def _guard_family(handle, family: bool = True) -> None:

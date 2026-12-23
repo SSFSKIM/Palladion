@@ -1125,6 +1125,7 @@ def _refuse_unviewed(cap, real, name: str, val, site) -> None:
 
 def _family_views():
     from palladion.mobject.animate import _Views
+    from palladion.timeline.regroup import then
 
     class Family(_Views):
         """One family of views of one trace: the argument's, or the captured names'."""
@@ -1142,6 +1143,11 @@ def _family_views():
         def says_fill(self, real, filled: bool, *, shown: bool) -> None:
             if not shown:
                 self.gives[id(real.node)] = filled
+
+        def view(self, handle):
+            fn = self.current if self.capture is None else self.capture.current
+            goes_by = then(fn) if fn is not None else None
+            return super().view(goes_by[id(handle)][1] if goes_by and id(handle) in goes_by else handle)
 
         def _held_handle(self, h) -> None:
             """The real handle behind `h` (itself, or the handle a view of any family is

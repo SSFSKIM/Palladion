@@ -443,8 +443,9 @@ def _compose(node, clip, cuts) -> None:
                 end = first.end if isinstance(first.end, tuple) else (first.end,)
             else:
                 end = X.replace_leaves(first.expr, lambda e: 1. if e.op == X.Op.Param and e.index == 0 else None)
-            clip.expr = X.replace_leaves(clip.expr, lambda e, end=end: end[e.index - 1]
-                                         if e.op == X.Op.Param and e.index else None)
+            was, clip.expr = clip.expr, X.replace_leaves(clip.expr, lambda e, end=end: end[e.index - 1]
+                                                         if e.op == X.Op.Param and e.index else None)
+            carry_marks(cuts.compiler.s, was, clip.expr)
         node.drop_clip(first)
 
 
@@ -563,6 +564,7 @@ class _Before:
         pairs = list(zip(_subtree(top), _subtree(copy), strict=True))
         within = {id(old): new for old, new in pairs}
         self.copies.update(within)
+        self._kept_for(within.values())
         self._holder(top.parent).add(copy)
         for pose in list(core._layout_poses):
             if id(pose.container) in within and not self._late(pose.during):
@@ -610,6 +612,11 @@ class _Before:
                         v = X.replace_leaves(v, carried)
                     setattr(clip, name, before(v))
 
+    def _kept_for(self, nodes) -> None:
+        """Only the clips of this instant read `nodes`, as it finds them."""
+        kept = self.compiler.__dict__.setdefault("_kept_for", {})
+        kept.update((id(n), self.compiler.item_of.get(id(self.interval))) for n in nodes)
+
     def _holder(self, owner):
         """A group that stands as `owner` stood, for a copy of what it holds."""
         root = self.compiler.core.root
@@ -620,6 +627,7 @@ class _Before:
             held = N.Group()
             held.visible = False
             self.copies[key] = held
+            self._kept_for((held,))
             self._holder(owner.parent).add(held)
             for prop in _PLACE:
                 n = getattr(type(owner), prop).components

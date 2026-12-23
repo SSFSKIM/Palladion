@@ -22,8 +22,8 @@ fix = "Materialize the external TeX the build lists first, or pass the read itse
 
 [BASE_EDIT_AFTER_TIMELINE]
 severity = "error"
-summary = "A handle's base state was edited after the timeline took its node, as if the edit happened at that point in time; it would change the object from the first frame instead."
-fix = "Write the change on the timeline where it happens: mob.animate.<method>(...) to tween it, or its instant form; a change the message names another form for (visibility, z-order, avoidance) takes that form."
+summary = "An object was edited after scene.timeline took it: a line there has no moment of its own, so it would change the object from the first frame."
+fix = "Write the change into the timeline where it happens: Do(mob.<method>, ...) for at once, mob.animate.<method>(...) to tween it."
 
 [READ_ONLY_HANDLE]
 severity = "error"
@@ -221,8 +221,8 @@ fix = "The message names what to change for this read's class: separate plays, a
 
 [SCENE_EDIT_AFTER_PLAY]
 severity = "error"
-summary = "The scene's lists (add, remove, ...) were edited after a play: they are where the plays start from, so the edit would take effect from the first frame, where Manim's takes effect at that line."
-fix = "Write the zero-length play that does it at that line (s.play(Add(x)) for add, s.play(FadeOut(x, run_time=0)) for remove), or make the edit before the first play."
+summary = "An edit after a play that cannot be made at its line, where it would happen: it would change the film from its first frame instead."
+fix = "Make the edit before the first play, or write the form the message names."
 
 [BASE_EDIT_AFTER_ITEM]
 severity = "warning"

@@ -194,7 +194,7 @@ class Cut:
                 item._path_moves, item._as_built = False, None
             chain = getattr(item, "target", None)
 
-        family = reachable(item._handles())
+        family = reachable([*item._handles(), *([t] if (t := vars(item).get("tracker")) is not None else ())])
         self.handles = {id(h.node): h for h in _contributors(family) if h.node is not None}
         if chain is not None:
             for v in chain._views.views.values():

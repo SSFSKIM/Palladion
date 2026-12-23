@@ -69,6 +69,7 @@ from palladion.theme.colors import _computed, srgb_to_linear
 from palladion.theme.colors import color as _color
 from palladion.timeline.animation import Animation, Change, _length
 
+from .at_line import IN_PLACE
 from .frame import add, affine_vector
 from . import constant_points as CP
 from . import manim_math as mm
@@ -422,7 +423,7 @@ class AnimationBuilder(Animation):
         return self
 
     def __getattr__(self, name: str):
-        if name.startswith("_") or "_views" not in self.__dict__:
+        if name.startswith("_") and name not in IN_PLACE or "_views" not in self.__dict__:
             raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}", name=name, obj=self)
         real = self.mobjects[0]
         if "_read_only" in real.__dict__ and callable(getattr(type(real), name, None)):  # a method, not a probe
@@ -812,9 +813,16 @@ class RoleBox(ReadTarget):
 
     role: object = None
     attachment: bool = False
+    epoch: int = 0  # how often the script had changed the role's members (`timeline.regroup`) when it was read
 
     def _key(self):
-        return (*super()._key(), id(self.role), self.attachment)
+        return (*super()._key(), id(self.role), self.attachment, self.epoch)
+
+    @property
+    def group(self):
+        """The role, with the members it had when it was read."""
+        stood = vars(self.role).get("_stood", ())
+        return stood[self.epoch] if self.epoch < len(stood) else self.role
 
 
 class _Views:
@@ -1151,6 +1159,7 @@ class _View:
         if self._turned:
             return self._turned_box(which, ops)
         c = self._vs.captured
+        role = self._real if role is None else role
 
         def edge(d):
             # Running views can serve a concrete edge instead of a read.
@@ -1158,8 +1167,8 @@ class _View:
             value = node.read_box(which, d, captured=c)
             if not c and is_expr(value) and value.op == X.Op.Read:
                 value = X.read(RoleBox(node, which + "_box", PropertyId.Translation, d, False,
-                                       role=self._real if role is None else role,
-                                       attachment=getattr(self._vs, "attachment", False)))
+                                       role=role, attachment=getattr(self._vs, "attachment", False),
+                                       epoch=len(vars(role).get("_stood", ()))))
             return Lin.of(value)
 
         lo = [edge(d) for d in range(3)]
@@ -1761,6 +1770,10 @@ class _View:
             # A collection has no clip of its own, but a script can read
             # its paint record. Record actual writes, including resets.
             self.__dict__.setdefault("_undrawn_paint", set()).add(name)
+
+    @property
+    def become(self):
+        raise AttributeError("become")  # Manim's, whose row says what to write (`compat.idioms`)
 
     # What is no value of progress: it holds from the frame the chain starts in (`AnimationBuilder._said`).
     def _say(self, what: str, value) -> None:

@@ -141,6 +141,16 @@ class Lens:
         self._asked[key] = item, len(versions), found
         return found
 
+    def _stands(self, item, h) -> tuple:
+        """`(version, None)` for what last drew `h` before `item`; where its members changed at a line since,
+        `(version, the stand-in that was drawn)` (`timeline.regroup`)."""
+        if (version := self._version(item, h)) is not None:
+            return version, None
+        for then in reversed(vars(h).get("_stood", ())):
+            if (version := self._version(item, then)) is not None:
+                return version, then
+        return None, None
+
     def give(self, transform, tree, records, *, positional=True):
         """Publish an aligned tree atomically, in the same preorder as its pairs.
 
@@ -230,11 +240,17 @@ class Lens:
             if key in seen:
                 raise RuntimeError("a cycle in a substituted family")
             seen.add(key)
-            version = self._version(item, origin)
+            version, then = self._stands(item, origin)
             base = origin if version is None else version.view
             if version is not None:
                 via[id(version.play)] = version.play
                 retired.extend(version.retired)
+            if then is not None:
+                base, version = self._regrouped(item, origin, then, version, resolve), None
+                if base.node is not None:
+                    answers[key] = base
+                    seen.remove(key)
+                    return base
             if base is None:
                 # An independent selection can still contain the authored
                 # handle of an arm pruned from the held parent's children.
@@ -277,12 +293,27 @@ class Lens:
             tree = _group(root, ())
         members = []
         for h in _family(tree):
-            version = self._version(item, self._origin(h))
+            version = self._stands(item, self._origin(h))[0]
             members.append(Standing(h, h.node, None if version is None else version.result))
             if version is not None and version.result is not None and h.node is version.result.node:
                 self._readers.setdefault(id(version.play), set()).add(item)
                 self._permits.add((id(item), id(version.result.node)))
         return Stands(tree, tuple(members), tuple(tree.family_nodes()), tuple(via.values()), tuple(dict.fromkeys(retired)))
+
+    def _regrouped(self, item, origin, then, version, resolve):
+        """`origin`, whose members changed at a line after `version` drew it as they were (`then`)."""
+        if version.view is None or len(members_now(version.view)) != len(then._submobjects):
+            raise NotImplementedError(
+                f"TRANSFORM_MEMBER: the members of {origin!r} are changed at a line after {_site(version.play)}, which "
+                "drew it with another number of parts than it has. Use ReplacementTransform there, and change the "
+                "members of its target.")
+        drawn = version.result
+        if drawn is None or not drawn.contributes(drawn.final_progress):
+            return origin
+        view = _Drawable(drawn.node)
+        view._submobjects = [v for m in members_now(origin) if (v := resolve(m)) is not None]
+        self._origins[id(view)] = (view, origin)
+        return view
 
     def leaving(self, item, handle):
         """Remove the whole physical drawing, not just its surviving members.
@@ -371,7 +402,7 @@ class Lens:
 
         yield read.node
         if self._versions and isinstance(read, RoleBox):
-            for version in self._box_versions(read.role):
+            for version in self._box_versions(read.group):
                 if version.result is not None:
                     yield version.result.node
 
@@ -414,6 +445,13 @@ class Lens:
 
         @cache
         def authored_carriers(role):
+            for h in _family(role):
+                if h.node is not None and h.node.parent is not None and not self._versions.get(id(h)):
+                    for then in vars(h).get("_stood", ()):
+                        for version in self._versions.get(id(then), ()):
+                            raise NotImplementedError(
+                                f"TRANSFORM_LIVE: something follows the box of {h!r}, whose members changed at a line "
+                                f"after {_site(version.play)} drew it. Follow the animation's .morph handle instead.")
             if not any(self._box_versions(role)):
                 return None  # no substitutions: keep the original reads
             out, stack = set(), list(role._carriers())
@@ -511,7 +549,7 @@ class Lens:
             if e.op != X.Op.Read or not isinstance(e.owner, RoleBox):
                 return None
             r = e.owner
-            return projection(r.role, r.channel.removesuffix("_box"), r.component, r.frame, r.attachment)
+            return projection(r.group, r.channel.removesuffix("_box"), r.component, r.frame, r.attachment)
 
         _replace_reads(core.root, leaf)
         if starts:
@@ -581,7 +619,7 @@ class Lens:
             nodes += _subtree(view)
         # What a replacement draws itself shows while it plays, and reads its two ends for that.
         drawn_by = {id(n): it for it in compiler.items if getattr(it, "_own_changes", None) is not None
-                    for n in _subtree(it.morph.node)}
+                    for n in _subtree(it.morph.node)} | compiler.__dict__.get("_kept_for", {})
         for node in nodes:
             if node.parent is not None and node.parent.type_name == "MorphPoints":
                 continue  # an invisible point or a copy the bake samples

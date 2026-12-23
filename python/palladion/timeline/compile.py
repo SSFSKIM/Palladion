@@ -59,7 +59,7 @@ from . import mapped
 from . import owners
 from . import solve
 from . import moments, trails
-from .presence import PresenceMixin, _Event, _name
+from .presence import PresenceMixin, _at_line, _Event, _name
 from .presence import _site as _item_site
 from palladion.expr import Expr
 from palladion.mobject.handle import read_only_by, read_only_node, refuse_read_only
@@ -3885,7 +3885,8 @@ class Compiler(PresenceMixin):
         return out
 
     def _touch(self, node: Node) -> None:
-        self.touched.setdefault(id(node), (node, self.current))
+        if id(node) not in self.touched or _at_line(self.touched[id(node)][1]):
+            self.touched[id(node)] = node, self.current
         self._enroll(node)
 
     def _enroll(self, node: Node) -> None:

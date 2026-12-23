@@ -222,13 +222,13 @@ class _Event:
 class _Placement:
     """A place taken at an edge (None before the timeline). A transfer takes the
     source's place there, its foreground and any outer owner's band included;
-    a move to the front or the back (`move`) stays within that band."""
+    a move (`move`: "top", "back", or directly `("under", nodes)`, `("over", nodes)`) stays within that band."""
 
     node: Node
     edge: _Event | None = None
     source: Node | None = None
     inner: bool = False
-    move: str | None = None
+    move: str | tuple | None = None
     owner: Node | None = None  # whose paint band it borrows, and whether it is in the foreground
     front: bool = False
 
@@ -463,7 +463,7 @@ class PresenceMixin:
 
         placements = [_Placement(c) for c in self.core.root.children if id(c) in self.present]
 
-        def place_again(n: Node, how: str, item: Item, iv, which: str, order: int) -> None:
+        def place_again(n: Node, how, item: Item, iv, which: str, order: int) -> None:
             """Fold an explicit move into its own introduction. An existing drawing
             keeps the band it already occupies, not a new introduction's band."""
             ev = _Event(0.0, iv, which, item, order)
@@ -621,6 +621,13 @@ class PresenceMixin:
             nodes = self._nodes_at(ev.item, h)
             if what == "foreground":
                 fronts.extend((ev, n, value) for n in dict.fromkeys(map(top_of, nodes)))
+                return
+            if isinstance(value, tuple):  # ("under", another) or ("over", another)
+                tops = list(dict.fromkeys(map(top_of, nodes)))
+                where, by = value[0], [t for t in map(top_of, self._nodes_at(ev.item, value[1]))
+                                       if all(t is not n for n in tops)]
+                for n in tops if where == "under" else reversed(tops):
+                    place_again(n, (where, by), ev.item, ev.interval, "start", ev.order)
                 return
             for n in nodes:
                 if top_of(n) is not n:
@@ -784,6 +791,8 @@ class PresenceMixin:
         left: dict[int, list] = {}  # node id -> (a rewrite after which it is off, what it is of, what is on instead)
         leaving: dict[int, list] = {}  # node id -> the animations that take it off
         for item, *_ in self.presence_items:
+            if _at_line(item):
+                continue
             if isinstance(item, rewrites):
                 here, off = item.mobject, item.target_mobject
                 if not isinstance(item, Transform):
@@ -798,7 +807,7 @@ class PresenceMixin:
             return not self.before(x, y) and not self.before(y, x)
 
         for item, start_iv, _, order, _ in self.presence_items:
-            if not isinstance(item, Animation):
+            if not isinstance(item, Animation) or _at_line(item):
                 continue
             now = ("out", self.item_of[id(start_iv)], "start", order)
             for h in item.mobjects:
@@ -1464,6 +1473,10 @@ class PresenceMixin:
                         k = 0 if batch is None or batch.edge.order != edge.order else stack.index(batch) + 1
                         batch = p
                         put(p, k)
+                    elif isinstance(p.move, tuple):
+                        by = [stack.index(tail(writes[id(t)][-1])) for t in p.move[1] if id(t) in here and id(t) in writes]
+                        put(p, stack.index(seq[-1]) + 1 if not by and (seq := writes.get(id(n), ())) else None if not by
+                            else min(by) if p.move[0] == "under" else max(by) + 1)
                     elif prior is not None and p.move is None:
                         stands[id(n)] = stands.get(id(p.source), {id(p.source)}) | {id(n)}
                         put(p, stack.index(tail(prior)) + 1)
@@ -1478,9 +1491,11 @@ class PresenceMixin:
                         under = [stack.index(q) for q in under if level(q) == mine or
                                  q.front == p.front and None in (level(q)[0], mine[0])]
                         put(p, min(under, default=None))
-                    if p.move is not None and id(n) not in here:  # said of one that is away
-                        over[id(n)] = frozenset() if p.move == "top" else frozenset(
-                            x for y in here for x in stands.get(y, {y}))
+                    if p.move is None:
+                        here.add(id(n))  # those that come after it in this instant find it there
+                    elif id(n) not in here:  # said of one that is away
+                        lie = here if p.move == "back" else map(id, p.move[1]) if p.move[0] == "under" else ()
+                        over[id(n)] = frozenset(x for y in lie for x in stands.get(y, {y}))
                     if len(writes[id(n)]) > 1:
                         carried(p)
 
@@ -1964,7 +1979,7 @@ class PresenceMixin:
         from palladion.mobject.handle import family_nodes
 
         out = set()
-        for n in family_nodes(self.s.foreground_mobjects, "Scene.add_foreground_mobjects"):
+        for n in family_nodes(self.s._foreground, "Scene.add_foreground_mobjects"):
             while n.parent is not None and n.parent is not self.core.root:
                 n = n.parent
             out.add(id(n))
@@ -1974,8 +1989,8 @@ class PresenceMixin:
         from palladion.core import Tracker
 
         for node, item in self.touched.values():
-            if isinstance(node, Tracker):
-                continue  # no presence: put on the scene with what reads it (`trackers`)
+            if isinstance(node, Tracker) or _at_line(item):
+                continue  # no presence: put on the scene with what reads it (`trackers`), as what a line edits
             top = node
             while top.parent is not None:
                 top = top.parent
@@ -2451,6 +2466,11 @@ def _reads_in_scene(root: Node, extra) -> list:
             for v in (c.start, c.end, c.rate, *c.expr):
                 exprs.extend(x for x in (v if isinstance(v, tuple) else (v,)) if isinstance(x, Expr))
     return _read_targets(exprs)
+
+
+def _at_line(item) -> bool:
+    """Whether `item` is what a line after a play does (`mobject.at_line`), to an object on the stage or not."""
+    return item is not None and "_line" in vars(item)
 
 
 def _stated_exprs(n: Node) -> list:

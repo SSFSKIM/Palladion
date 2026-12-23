@@ -63,6 +63,7 @@ from palladion import expr as X
 from palladion.compat import idioms
 from palladion.compat.table import SAVE_STATE_FRAME
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject import at_line
 from palladion.mobject import stepping as _stepping
 from palladion.timeline import view as V
 from palladion.timeline.animation import Animation
@@ -259,15 +260,30 @@ class CameraFrame(_FrameReads):
         return _Live(self._scene)
 
     # -- stated values --------------------------------------------------------------------
-    def _place(self, center=None, height=None) -> CameraFrame:
+    def _cut(self, center=None, height=None) -> bool:
+        """After a play: cuts to it at this line. `center` and `height` as a `FrameAnimation` has them."""
         state = self._scene.__dict__.get("_script")
-        if state is not None and state.plays:
+        if state is None or not state.plays:
+            return False
+        if at_line.script() is not state:
             raise DiagnosticError(
-                "BASE_EDIT_AFTER_TIMELINE",
-                "this sets the camera's frame after a play, and a stated frame is where the film starts, so it would "
-                "change the picture from the first frame, where Manim changes it at this line. To cut to it here, "
-                "play it in no time: `s.play(frame.animate(run_time=0).move_to(c).set(width=w))`; to move there, "
-                "`s.play(frame.animate.move_to(c).set(width=w))`", *X.call_site())
+                "SCENE_EDIT_AFTER_PLAY", "the camera's frame is changed after the script handed its film over: change it "
+                "before `P.run(scene)`, at the line where it is to change", *X.call_site())
+        if center is not None and any(_is_expr(v) for v in center[1]):
+            raise DiagnosticError(
+                "SCENE_EDIT_AFTER_PLAY", "the camera's centre is to follow a value from after a play on, and it follows "
+                "one through the whole film or not at all: say it before the first play, of a value that stands still "
+                "until here, or move the frame along: `s.play(frame.animate.move_to(...))`", *X.call_site())
+        if center is not None:
+            V.refuse_pan(self._scene)
+        cut = self.animate(run_time=0)
+        cut._center, cut._height = center, height
+        self._scene._at_line(cut._chain())
+        return True
+
+    def _place(self, center=None, height=None) -> CameraFrame:
+        if self._cut(None if center is None else ("center", center), None if height is None else ("height", height)):
+            return self
         V.set_frame(self._scene, center=center, height=height)
         if center is not None and not (_is_expr(center[0]) or _is_expr(center[1])):
             self._updater_follows = False  # a centre of numbers ends what an updater followed
@@ -280,6 +296,8 @@ class CameraFrame(_FrameReads):
         return self._place(center=_center_of(point_or_mobject))
 
     def shift(self, *vectors) -> CameraFrame:
+        if vectors and self._cut(("by", tuple(sum(v[i] for v in vectors) for i in (0, 1)))):
+            return self
         x, y = self.get_center()[:2]
         for v in vectors:
             x, y = x + v[0], y + v[1]
@@ -325,6 +343,8 @@ class CameraFrame(_FrameReads):
             raise NotImplementedError("camera.frame.scale about an edge moves the frame's centre: scale it, then "
                                       "move_to the centre wanted")
         k = _number(scale_factor, "height")
+        if about_point is None and self._cut(height=("factor", k)):
+            return self
         (cx, cy), h = self._now()
         center = None
         if about_point is not None:

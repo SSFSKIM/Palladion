@@ -51,7 +51,7 @@ from palladion.compat import idioms
 from palladion.core import Node
 from palladion.core.nodes import Morph, _Path2D
 
-from . import in_frame
+from . import at_line, in_frame
 from . import manim_math as mm
 from .placement import Placement
 from . import stepping as _stepping
@@ -131,7 +131,11 @@ class Mobject(Placement, StyleMixin):
         call, the frame's (`stepping.CALL`)."""
         if _IN_CALL and (call := CALL.get()) is not None:
             return call.visible(self)
-        return self.__dict__.get("_visible", True)
+        from .style import drawn
+
+        if self.node is None and (parts := drawn(self)):
+            return next((v for m in parts if (v := m.visible) is not True), True)
+        return at_line.now(self).__dict__.get("_visible", True)
 
     @visible.setter
     def visible(self, value) -> None:
@@ -153,7 +157,7 @@ class Mobject(Placement, StyleMixin):
         for m in drawn(self):
             m._put_visible(value)
         if self.node is None:
-            self._visible = value
+            self._visible = value  # an empty one's
 
     def _put_visible(self, value) -> None:
         self._visible, self.node.visible = value, shown_base(value)
@@ -537,6 +541,7 @@ class Mobject(Placement, StyleMixin):
         before time runs; during the scene, `AddUpdater`). Returns this handle."""
         from palladion.animation import updaters
 
+        at_line.stop(self)
         _refuse_updater_after_play(self, "add_updater", "AddUpdater(mob, fn)")
         return updaters.add_updater(self, update_function, index, call_updater)
 
@@ -544,6 +549,7 @@ class Mobject(Placement, StyleMixin):
         """Manim's `remove_updater`, at the scene's start. Returns this handle."""
         from palladion.animation import updaters
 
+        at_line.stop(self)
         _refuse_updater_after_play(self, "remove_updater", "RemoveUpdater(mob, fn)")
         return updaters.remove_updater(self, update_function)
 
@@ -551,6 +557,7 @@ class Mobject(Placement, StyleMixin):
         """Manim's `clear_updaters`, at the scene's start. Returns this handle."""
         from palladion.animation import updaters
 
+        at_line.stop(self)
         _refuse_updater_after_play(self, "clear_updaters", "ClearUpdaters(mob)")
         return updaters.clear_updaters(self, recursive)
 
@@ -558,6 +565,7 @@ class Mobject(Placement, StyleMixin):
         """Manim's `suspend_updating`, at the scene's start. Returns this handle."""
         from palladion.animation import updaters
 
+        at_line.stop(self)
         _refuse_updater_after_play(self, "suspend_updating", "SuspendUpdating(mob)")
         return updaters.suspend_updating(self, recursive)
 
@@ -565,6 +573,7 @@ class Mobject(Placement, StyleMixin):
         """Manim's `resume_updating`, at the scene's start. Returns this handle."""
         from palladion.animation import updaters
 
+        at_line.stop(self)
         _refuse_updater_after_play(self, "resume_updating", "ResumeUpdating(mob)")
         return updaters.resume_updating(self, recursive)
 
@@ -626,6 +635,13 @@ class Mobject(Placement, StyleMixin):
 
     def deepcopy(self) -> Mobject:
         return self.copy()
+
+    def become(self, mobject, match_height: bool = False, match_width: bool = False, match_depth: bool = False,
+               match_center: bool = False, stretch: bool = False) -> Mobject:
+        """After a play, takes `mobject`'s shape, paint and place at that line, as `Transform(self,
+        mobject.copy(), run_time=0)` does; `mobject` stays what it is."""
+        at_line.stop(self)
+        idioms.idiom("Mobject", "become")
 
     def __copy__(self):
         # A second Python wrapper sharing a drawable is not an independent handle.
@@ -689,9 +705,10 @@ class _Members(list):
         self._handle = handle
 
     def _edit(self, change):
-        new = list(self)
-        result = change(new)
-        self._handle.submobjects = new  # raises before anything changes; else updates this list
+        with at_line.regrouping(self._handle):
+            new = list(self)
+            result = change(new)
+            self._handle.submobjects = new  # raises before anything changes; else updates this list
         return result
 
     def __setitem__(self, index, value) -> None:
@@ -939,6 +956,7 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
         call.refuse_edit(handle, "the members" if membership else f"the base ({_authored_method()})")
     if _QUIET[0]:
         return
+    at_line.stop(handle)
     ro, taken = _marked(handle, "_read_only", read_only_node), _marked(handle, "_taken_by", _taken_node)
     if ro is None and taken is None:
         _record_named(handle, membership)
@@ -956,6 +974,7 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
     what = f"`.{method} = ...`" if prop else f"{method}(...)"
     if ro is not None:
         refuse_read_only(ro, what)
+    at_line.stop()
     item = taken.__dict__["_taken_by"]
     from palladion.expr import call_site
     from palladion.ir.diagnostics import DiagnosticError
