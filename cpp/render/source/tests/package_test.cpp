@@ -420,7 +420,7 @@ std::pair<std::string, std::set<std::string>> graph_of(eval::test::Package& p, g
 }
 
 // A lamp that casts puts its shadows into the graph where the device has rays. A Vulkan device without refuses the frame by
-// name; a Mac's registry has no such nodes, and draws the lamp as it did before.
+// name; a Mac's registry has no such nodes then, and draws the lamp as it did before.
 TEST_F(PackageTest, ALampsShadowsAreInTheGraphOfADeviceWithRays) {
   eval::test::Package p;
   p.camera();
@@ -431,6 +431,9 @@ TEST_F(PackageTest, ALampsShadowsAreInTheGraphOfADeviceWithRays) {
   for (const char* kind : {"engine.surfaces", "engine.scene_rays", "engine.lamp_shares", "engine.lit3d"}) EXPECT_TRUE(nodes.contains(kind)) << kind;
   EXPECT_FALSE(nodes.contains("engine.sky_light") || nodes.contains("engine.key_light") || nodes.contains("engine.surfaces.front"));
   EXPECT_NE(graph_of(p, gpu::DeviceClass::VulkanCore, false).first.find(kNoShadows), std::string::npos);
+  const auto [too, same] = graph_of(p, gpu::DeviceClass::AppleTile, true);
+  EXPECT_EQ(too, "");
+  EXPECT_EQ(same, nodes);
   const auto [mac, there] = graph_of(p, gpu::DeviceClass::AppleTile, false);
   EXPECT_EQ(mac, "");
   EXPECT_TRUE(there.contains("engine.view3d") && !there.contains("engine.lit3d"));
@@ -448,6 +451,7 @@ TEST_F(PackageTest, TheLightFromAllRoundIsInTheGraphOfADeviceWithRays) {
     p.base(p.light(0, kind), schema::PropertyId::Illuminance, eval::test::constant({1}));
     const auto [with, nodes] = graph_of(p, gpu::DeviceClass::VulkanCore, true);
     EXPECT_EQ(with, "");
+    EXPECT_EQ(graph_of(p, gpu::DeviceClass::AppleTile, true).second, nodes);
     for (const char* one : {"engine.sky_light", "engine.key_light", "engine.surfaces.front", "engine.lit3d"}) EXPECT_TRUE(nodes.contains(one)) << one;
     EXPECT_FALSE(nodes.contains("engine.lamp_shares"));
     for (const auto c : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) {

@@ -23,6 +23,7 @@
 #include "palladion/graph/today.h"
 #include "palladion/render/exprnodes/frame_data.h"
 #include "palladion/render/exprnodes/node.h"
+#include "palladion/render/rays/parts.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/view3d/lit.h"
@@ -54,7 +55,7 @@ struct CheckPush {
 };
 static_assert(sizeof(CheckPush) <= 128 && sizeof(CheckPush) == check::push::check::gCheck::size);
 inline constexpr char kCheck[] = "check.lamp_shares";
-inline constexpr U kBand = 16;  // rows to a dispatch of many rays
+inline constexpr U kBand = 8;  // rows to a dispatch of many rays
 
 /// What a frame is asked for beside its shares.
 struct Ask {
@@ -90,11 +91,11 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
   ASSERT_TRUE(r.add_form({"check.seen", {c}, ""}, &why)) << why;
   Implementation i;
   i.kind = kCheck, i.id = "check";
-  i.classes = {gpu::DeviceClass::VulkanCore};
+  i.classes = {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile};
   i.forms = {"check.seen", "", {{view3d::kSurfacesForm}, {rays::kSceneForm}, {kLampSharesForm}}};
   i.exec.modules = {check::check(), check::check_glass()};
   i.exec.pipelines = {gpu::ComputePipelineDesc{i.exec.modules[0], "csCheck", "check"}, gpu::ComputePipelineDesc{i.exec.modules[1], "csCheck", "check.glass"}};
-  i.exec.plan = [](std::span<const NodeShape> n, const PlanContext&) {
+  i.exec.plan = [](std::span<const NodeShape> n, const PlanContext& pc) {
     using enum gpu::Access;
     constexpr U cs = gpu::kStageCompute, copy = gpu::kStageCopy;
     Fragment f;
@@ -106,6 +107,7 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
     for (U k = 0; k < 4; ++k) p.uses.push_back({SlotRef::input(0, 0, k), Read, cs});
     for (U e = 0; e < n[0].inputs[2].size(); ++e)
       for (U k = 0; k < 2; ++k) p.uses.push_back({SlotRef::input(2, std::int32_t(e), k), Read, cs});
+    if (rays::parts::held(pc.device_class)) p.cost = Cost{Cost::Fs::fs(20'000'000'000), {}, {}, 4096};  // not what it takes
     q.name = "back", q.kind = gpu::PassKind::Copy;
     q.uses = {{SlotRef::own(2), Read, copy}, {SlotRef::output(), Write, copy}};
     f.passes = {p, q};
@@ -170,7 +172,7 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
     e->end();
   };
   ASSERT_TRUE(r.add_implementation(std::move(i), &why)) << why;
-  ASSERT_TRUE(r.prefer(kCheck, gpu::DeviceClass::VulkanCore, {"check"}, &why)) << why;
+  for (const auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) ASSERT_TRUE(r.prefer(kCheck, cls, {"check"}, &why)) << why;
 }
 
 /// A device with what stays on it from frame to frame: the pipelines, the meshes and what is learned.

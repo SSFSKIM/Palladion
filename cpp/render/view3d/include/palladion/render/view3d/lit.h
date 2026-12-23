@@ -67,6 +67,8 @@ inline constexpr char kWideLit[] = "engine.lit3d.wide";
 /// The kinds; after register_surfaces_kind.
 void register_lit_kind(graph::Registry&);
 /// Their implementations, for Vulkan alone, as register_view3d's.
+/// engine.lit3d's implementation that draws any frame; ".opaque" after it is the one of a frame that nothing is transparent in.
+std::string lit_implementation(gpu::DeviceClass);
 void register_lit(graph::Registry&, ViewStorage storage = ViewStorage::Stored, TileResolve tiles = TileResolve::PerFrame);
 
 }  // namespace palladion::render::view3d

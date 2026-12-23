@@ -44,7 +44,7 @@ inline void register_reader(Registry& r) {
   ASSERT_TRUE(r.add_form({kRow, {words}, ""}, &why)) << why;
   Implementation i;
   i.kind = kRead, i.id = "read";
-  i.classes = {gpu::DeviceClass::VulkanCore};
+  i.classes = {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile};
   i.forms = {kRow, "", {{view3d::kAroundForm}}};
   i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
     Fragment f;
@@ -58,7 +58,7 @@ inline void register_reader(Registry& r) {
   i.exec.sizes = [](const SizeContext&) { return Sizes{}; };
   i.exec.record = [](RecordContext& c) { c.list.copy(c.pass, 0, 0, A(c.width) * c.height * 8, 0, c.width * 8); };
   ASSERT_TRUE(r.add_implementation(std::move(i), &why)) << why;
-  ASSERT_TRUE(r.prefer(kRead, gpu::DeviceClass::VulkanCore, {"read"}, &why)) << why;
+  for (const auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) ASSERT_TRUE(r.prefer(kRead, cls, {"read"}, &why)) << why;
 }
 
 /// Runs an instance's units one after another. `out` gets what its last output wrote for the CPU; `again`: something was
