@@ -2,7 +2,7 @@
 //
 //   pld-scene-rays check PACKAGE STEPS FRAMES
 //       Some frames spread over the package: rays from the camera and from what those meet, each held to the CPU's answer.
-//   pld-scene-rays time PACKAGE STEPS FRAMES [MOMENTS] [WIDTH HEIGHT]
+//   pld-scene-rays time PACKAGE STEPS FRAMES [MOMENTS] [WIDTH HEIGHT] [refitted|rebuilt]
 //       Consecutive frames from the middle: what each pass of the scene's nodes takes, meshes read and all else built for
 //       every frame, and the CPU's part: which draws cast and where, their key, and the stream's bytes. A picture of a ray to
 //       the scene and one on to a light follows each, timed too.
@@ -28,7 +28,7 @@ double median(std::vector<double> v) {
 }
 
 struct Asked {
-  std::string mode, package;
+  std::string mode, package, surfaces = kRefitted;
   U steps = 1, frames = 1, moments = kMoments, width = 1920, height = 1080;
 };
 Asked asked;
@@ -113,7 +113,7 @@ void time(World& w, const Opened& o) {
   w.resolver.policy = [](const ProductRequest& r) { return r.label.starts_with(kPartForm) ? Answer::Publish : Answer::Keep; };
   w.ask->width = asked.width, w.ask->height = asked.height;
   std::map<std::string, std::vector<double>> took;
-  std::vector<double> cast, key;
+  std::vector<double> cast, key, prepared, recorded;
   std::size_t placed = 0, structures = 0, draws = 0;
   std::uint64_t mesh_bytes = 0;
   for (U k = 0; k < asked.frames + 2; ++k) {
@@ -143,7 +143,7 @@ void time(World& w, const Opened& o) {
     }
     ASSERT_NO_FATAL_FAILURE(w.frame(d, o.resources, o.workers->formulas, k, false, asked.moments));
     if (k < 2) continue;  // the first builds the meshes, the second meets memory still cold
-    cast.push_back(ms(t1 - t0)), key.push_back(ms(t2 - t1));
+    cast.push_back(ms(t1 - t0)), key.push_back(ms(t2 - t1)), prepared.push_back(w.prepared), recorded.push_back(w.recorded);
     for (const auto& [name, ns] : w.spent()) took[name.substr(0, name.find('#')) + (name.find('/') == std::string::npos ? "" : name.substr(name.rfind('/')))].push_back(double(ns) / 1e6);
     placed = casters->placed.size(), structures = casters->structures.size(), draws = d->scene3->draws.size();
     mesh_bytes = 0;
@@ -153,8 +153,8 @@ void time(World& w, const Opened& o) {
           if (a.product->component(c).kind == gpu::SlotKind::Structure) mesh_bytes += a.product->component(c).bytes;
   }
   std::printf("{\"mode\":\"time\",\"steps\":%u,\"moments\":%u,\"frames\":%u,\"draws\":%zu,\"instances\":%zu,\"structures\":%zu,"
-              "\"kept_mib\":%.2f,\"cpu_casters_ms\":%.3f,\"cpu_key_ms\":%.3f",
-              asked.steps, asked.moments, asked.frames, draws, placed, structures, double(mesh_bytes) / 1048576, median(cast), median(key));
+              "\"kept_mib\":%.2f,\"cpu_casters_ms\":%.3f,\"cpu_key_ms\":%.3f,\"cpu_prepare_ms\":%.3f,\"cpu_record_ms\":%.3f",
+              asked.steps, asked.moments, asked.frames, draws, placed, structures, double(mesh_bytes) / 1048576, median(cast), median(key), median(prepared), median(recorded));
   for (const auto& [name, v] : took) std::printf(",\"%s_ms\":%.4f", name.c_str(), median(v));
   std::printf("}\n");
 }
@@ -168,6 +168,7 @@ TEST(Package, Rays) {
   ASSERT_NO_FATAL_FAILURE(w.open());
   Opened o;
   ASSERT_NO_FATAL_FAILURE(opened(w, o));
+  w.chooser.name = asked.surfaces;
   if (asked.mode == "check") check(w, o);
   else time(w, o);
   EXPECT_EQ(dev->errorCount(), 0u);
@@ -180,9 +181,10 @@ int main(int argc, char** argv) {
   using palladion::render::rays::test::asked;
   ::testing::InitGoogleTest(&argc, argv);
   const auto number = [&](int k) { return std::uint32_t(std::stoul(argv[k])); };
-  if (argc < 5) return std::fprintf(stderr, "usage: pld-scene-rays check|time PACKAGE STEPS FRAMES [MOMENTS] [WIDTH HEIGHT]\n"), 2;
+  if (argc < 5) return std::fprintf(stderr, "usage: pld-scene-rays check|time PACKAGE STEPS FRAMES [MOMENTS] [WIDTH HEIGHT] [refitted|rebuilt]\n"), 2;
   asked.mode = argv[1], asked.package = argv[2], asked.steps = number(3), asked.frames = number(4);
   if (argc > 5) asked.moments = number(5);
   if (argc > 7) asked.width = number(6), asked.height = number(7);
+  if (argc > 8) asked.surfaces = std::string("surface_rays.") + argv[8];
   return RUN_ALL_TESTS();
 }
