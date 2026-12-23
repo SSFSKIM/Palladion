@@ -492,6 +492,7 @@ TEST(Lint, NumbersAlongALineThatRunsOutOfTheFrameAreNoLoss) {
       n.parent = std::int32_t(grouped || x < 7 ? row : other);
       n.provenance = et::at_line(77);
       p.base(all.back().node, P::Translation, constant({x, 0, 0}));
+      p.base(all.back().node, P::Scale, constant({0.2, 0.2, 1}));
     }
     auto built = et::build_typeset(p, [&](ir::PackageBuild& pb) { for (const auto& h : all) h.typeset(pb); });
     if (!built) return std::string("does not build");
