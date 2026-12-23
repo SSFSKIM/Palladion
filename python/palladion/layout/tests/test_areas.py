@@ -114,6 +114,72 @@ def test_an_area_of_a_plot_whose_range_moves_is_where_the_axes_show_it_at_that_l
     assert np.allclose(P.Area(*ax.c2p(4, 0)[:2], *ax.c2p(edge.value, 3)[:2]).x1, left + 2 / 5 * (right - left))
 
 
+# -- an area divided further -----------------------------------------------------------------
+def test_an_area_is_divided_into_rows_and_columns_of_any_form_a_page_takes():
+    plot = page().area("plot")  # from -0.5 to 6.6, 7 high
+    top, middle, low = plot.rows(3, gap=.5)
+    assert np.allclose([a.height for a in (top, middle, low)], 2)
+    assert rect(top) == (-.5, 1.5, 6.6, 3.5) and rect(low) == (-.5, -3.5, 6.6, -1.5)
+    facts, side = plot.columns(("1fr", 4), gap=.6)
+    assert np.allclose(rect(facts), (-.5, -3.5, 2., 3.5)) and np.allclose(rect(side), (2.6, -3.5, 6.6, 3.5))
+    one, = plot.rows(1)
+    assert rect(one) == rect(plot)
+
+
+def test_a_part_of_an_area_is_an_area_to_divide_again_and_to_plan_as_a_page():
+    a, b = page().area("plot").rows((2, "1fr"), gap=.4)
+    left, right = b.columns(("1fr", "2fr"))
+    assert np.isclose(left.x1, right.x0) and np.isclose(right.width, 2 * left.width) and left.y1 == b.y1
+    inner = P.Grid(within=b, columns=(2, "1fr"), rows=(1, "1fr"), column_gap=.2, areas=["name name", "row  bars"])
+    assert np.allclose(rect(inner.area("name")), (b.x0, b.y1 - 1, b.x1, b.y1))
+    assert np.allclose(rect(inner.area("bars")), (b.x0 + 2.2, b.y0, b.x1, b.y1 - 1))
+    assert rect(P.Grid(within=inner.area("bars"), areas=["all"]).area("all")) == rect(inner.area("bars"))
+    eq = right.place(P.MathTex("a=b"))
+    assert inside(eq, right) and rect(P.Area(0, 0, 4, 2).columns(2)[1]) == (2, 0, 4, 2)
+
+
+def test_a_case_more_in_an_area_moves_nothing_beside_it():
+    def cells(n):
+        g = page()
+        return [rect(g.area("math")), *(rect(a) for a in g.area("plot").columns(n, gap=.3))]
+
+    two, three = cells(2), cells(3)
+    assert two[0] == three[0] and three[1][0] == two[1][0] and three[3][2] == two[2][2]
+
+
+def test_type_stated_for_an_area_holds_in_its_parts_and_a_misfit_there_names_the_whole():
+    small = page().area("math", type_scale=.9)
+    parts = small.rows(2)
+    assert [a.type_scale for a in (*parts, P.Grid(within=small, areas=["all"]).area("all"))] == [.9] * 3
+    eq = parts[0].place(P.MathTex("a=b", font_size=40))
+    assert np.isclose(eq.width, .9 * P.MathTex("a=b", font_size=40).width)
+    math = page().area("math")
+    math.place(P.MathTex("a=b"))  # settles the type of the whole, which is not stated for its parts
+    first, second = math.rows(2)
+    assert first.type_scale is None
+    first.place(P.MathTex("a=b"))
+    wide = first.place(P.MathTex("a=" + "b" * 22, font_size=48), breaks=False)
+    with pytest.raises(DiagnosticError, match=r"row 1 of area 'math'.*\n.*fits with `page.area\('math', type_scale=0.\d+\)`"):
+        scene(wide).to_wire()
+
+
+@pytest.mark.parametrize("make, said", [
+    (lambda a: a.rows((4, 5)), r"area 'plot'\.rows\(\(4, 5\)\): its rows and the gaps between them take 9.00 and it is 7.00 high"),
+    (lambda a: a.columns(3, gap=4), r"take 8.00 and it is 7.10 wide, 0.90 too little|the other tracks, the gaps"),
+    (lambda a: a.rows(0), "a count of equal rows, or the size of each"),
+    (lambda a: a.rows(("auto", 2)), "rows are sized by what they hold"),
+    (lambda a: a.columns(2, gap=-1), "the gap is what lies between"),
+    (lambda a: a.columns(2.5), "a count of tracks, or the tracks"),
+    (lambda a: P.Grid(P.Square(), within=a, columns=1), r"`area.place\(P.Grid\(a, b, columns=2\)\)`"),
+    (lambda a: P.Grid(within=a, width=3, areas=["x"]), "as large as the area: leave out"),
+    (lambda a: P.Grid(within="plot", areas=["x"]), r"an area, as `page.area\(\"plot\"\)`"),
+    (lambda a: P.Grid(within=a, rows=(4, 5), areas=["x", "y"]).area("x"), "rows and the gaps between them take 9.00"),
+])
+def test_a_division_that_leaves_the_area_or_has_no_size_is_refused(make, said):
+    with pytest.raises((TypeError, ValueError), match=said):
+        make(page().area("plot"))
+
+
 @pytest.mark.parametrize("edge", [lambda: P.expr.time(), lambda: P.ValueTracker(P.expr.time()).value])
 def test_an_edge_that_follows_the_time_is_refused_shortly(edge):
     with pytest.raises(ValueError, match="an edge follows a value that has no number known at this line") as said:

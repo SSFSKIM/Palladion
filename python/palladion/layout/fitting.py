@@ -888,7 +888,7 @@ def _fit(area, job, site) -> tuple[Misfit | None, object]:
     elif job.typed:
         lacks += f" at type scale {scale:g}"
     job.set(scale)
-    return Misfit(next(_PLACED), id(area), area._call(), site, f"{job.name} in {area._label()} is {lacks}{advice}",
+    return Misfit(next(_PLACED), id(area._whole()), area._call(), site, f"{job.name} in {area._label()} is {lacks}{advice}",
                   needs), job.nudge
 
 
