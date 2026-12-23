@@ -301,12 +301,12 @@ class Study:
             if k.get('atlas'):
                 side = round(n**.5); assert side * side == n
                 def cut(e, src, dst):
-                    for m in range(mips): z = size >> m; s.go(e, s.kernel('shadow', 'csAtlas', ATLAS=side, LAMPSN=s.nl, METHOD=9, MAPSIZE=size), (dst[m].width, dst[m].height), dict(n=m, a=[float(z), 0., 0., 0.]), stillM=[src.create_view(mip=q, mip_count=1) for q in range(5)], outAtlas=dst[m])
+                    for m in range(mips): z = size >> m; s.go(e, s.kernel('shadow', 'csAtlas', ATLAS=side, LAMPSN=s.nl, METHOD=9, MAPSIZE=size), (dst[m].width, dst[m].height, s.nl), dict(n=m, a=[float(z), 0., 0., 0.]), stillM=[src.create_view(mip=q, mip_count=1) for q in range(5)], outAtlas=dst[m])
                 def room(name): 
                     o = []
                     for m in range(mips):
                         key = (name, n, size, m); w = -(-(size >> m) // 126) * side * 128
-                        if key not in s.maps: s.maps[key] = s.d.create_texture(format=FM.r16_unorm, width=w, height=w * s.nl, usage=TU.unordered_access | TU.shader_resource)
+                        if key not in s.maps: s.maps[key] = s.tex(FM.r16_unorm, s.nl, w, w)  # a layer a lamp: one under another they pass the 16,384 texels Metal allows
                         o.append(s.maps[key])
                     return o
                 W.stillA = room('Da'); f = W.parts['still maps']; W.parts['still maps'] = lambda e, f=f: (f(e), cut(e, W.still, W.stillA))

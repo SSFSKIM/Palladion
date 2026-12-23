@@ -113,15 +113,15 @@ bool faces(Lamp L, Surf s) {
 SamplerComparisonState cmp;
 SamplerState pointS, linS;
 Texture2DArray<float> still, movers;
-Texture2D<float> stillA[5], moversA[5];  // the same maps cut into tiles of 126 texels with a border, all points of a place side by side: one page of memory serves a place
+Texture2DArray<float> stillA[5], moversA[5];  // the same maps cut into tiles of 126 texels with a border, all points of a place side by side: one page of memory serves a place
 #ifndef ATLAS
 #define ATLAS 0
 #endif
 #if ATLAS
 static const uint kSide = ATLAS;  // points a side of a place's block
-float4 tap(Texture2D<float> a, float2 b, uint layer, float size) {  // b: the lower corner texel of the four
-    float2 t = floor((b + .5) / 126); float2 q = b - t * 126 + 2; uint l = layer % (kSide * kSide), lamp = layer / (kSide * kSide); uint2 o = uint2(t) * (kSide * 128) + uint2(l % kSide, l / kSide) * 128; float2 dim; a.GetDimensions(dim.x, dim.y);
-    return a.Gather(pointS, (float2(o) + q + float2(0, lamp * dim.y / LAMPSN)) / dim);
+float4 tap(Texture2DArray<float> a, float2 b, uint layer, float size) {  // b: the lower corner texel of the four
+    float2 t = floor((b + .5) / 126); float2 q = b - t * 126 + 2; uint l = layer % (kSide * kSide), lamp = layer / (kSide * kSide); uint2 o = uint2(t) * (kSide * 128) + uint2(l % kSide, l / kSide) * 128; float3 dim; a.GetDimensions(dim.x, dim.y, dim.z);
+    return a.Gather(pointS, float3((float2(o) + q) / dim.xy, lamp));
 }
 #endif
 Texture2DArray<float> stillM[5], moversM[5];  // the levels one by one: a gather reads the first level of what it is given
@@ -549,11 +549,11 @@ Texture2DArray<float4> tAcc;
 [shader("compute")][numthreads(8, 8, 1)]
 void csMean(uint3 i : SV_DispatchThreadID) { float4 a = tAcc[i], w = tAcc[uint3(i.xy, i.z + 4)]; outV[i] = select(w > 0, a / max(w, 1e-30), 1); }
 
-RWTexture2D<float> outAtlas;
+RWTexture2DArray<float> outAtlas;
 #if ATLAS
 [shader("compute")][numthreads(8, 8, 1)]
 void csAtlas(uint3 i : SV_DispatchThreadID) {  // P.n: the level; P.a.x: its texels a side
-    uint2 dim; outAtlas.GetDimensions(dim.x, dim.y); uint h = dim.y / LAMPSN; uint lamp = i.y / h; uint2 p = uint2(i.x, i.y % h); uint2 t = p / (kSide * 128), r = p % (kSide * 128), l = r / 128; int2 q = int2(t * 126 + r % 128) - 1; int s = int(P.a.x); q = clamp(q, 0, s - 1);
-    outAtlas[i.xy] = stillM[P.n].Load(int4(q, int(lamp * kSide * kSide + l.y * kSide + l.x), 0));
+    uint lamp = i.z; uint2 p = i.xy; uint2 t = p / (kSide * 128), r = p % (kSide * 128), l = r / 128; int2 q = int2(t * 126 + r % 128) - 1; int s = int(P.a.x); q = clamp(q, 0, s - 1);
+    outAtlas[i] = stillM[P.n].Load(int4(q, int(lamp * kSide * kSide + l.y * kSide + l.x), 0));
 }
 #endif
