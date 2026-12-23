@@ -77,7 +77,10 @@ struct SurfacesArgs {
     uint* chunks;
     uint* words;
     uint2 size;
-    Surfaces surfaces;
+    uint4* rest;
+    DescriptorHandle<Texture2D<uint2>> k;
+    DescriptorHandle<Texture2D<uint2>> s;
+    DescriptorHandle<Texture2D<uint>> more;
 };
 [[vk::push_constant]] ConstantBuffer<SurfacesArgs> gSurfaces;
 
@@ -87,10 +90,11 @@ void csSurfaces(uint3 t : SV_DispatchThreadID) {
     if (any(t.xy >= gSurfaces.size)) return;
     const int2 p = int2(t.xy);
     uint* to = gSurfaces.words + 69u * (t.y * gSurfaces.size.x + t.x);
-    const uint n = surfaceCount(gSurfaces.surfaces, p);
+    const Surfaces surfaces = { gSurfaces.rest, gSurfaces.k, gSurfaces.s, gSurfaces.more };
+    const uint n = surfaceCount(surfaces, p);
     to[0] = n;
     for (uint k = 0; k < min(n, 4u); ++k) {
-        const Surface s = surfaceAt(gSurfaces.surfaces, p, k);
+        const Surface s = surfaceAt(surfaces, p, k);
         const float3 at = surfacePoint(gSurfaces.camera, p, s);
         const uint w[17] = { asuint(at.x), asuint(at.y), asuint(at.z), asuint(s.flat.x), asuint(s.flat.y), asuint(s.flat.z),
                              asuint(s.normal.x), asuint(s.normal.y), asuint(s.normal.z), asuint(s.place.x), asuint(s.place.y),

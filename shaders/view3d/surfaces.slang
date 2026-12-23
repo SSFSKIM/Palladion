@@ -8,7 +8,8 @@
 // neighbours pays one load a neighbour, and more only where there is more to see. A pass that keeps something for each
 // surface does the same: a texel for the first, and a list under Surface::index for the others.
 #pragma once
-// (Handles last, also of the push block that holds one.)
+// A push block holds these four one by one, the handles after everything else in it, and the kernel puts them together:
+// Metal's reflection has no true offset for a struct of both.
 struct Surfaces {
     uint4* rest;  // k and s together
     DescriptorHandle<Texture2D<uint2>> k;
