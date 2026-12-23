@@ -13,4 +13,4 @@ target_include_directories(pld_render_package_test PRIVATE "${CMAKE_SOURCE_DIR}/
 # shader-cost: what an author's shader takes of a GPU against what the builder counts for it. By hand, in no gate.
 add_executable(shader-cost tests/shader_cost.cpp)
 target_include_directories(shader-cost PRIVATE "${CMAKE_SOURCE_DIR}/cpp/graph/check")
-target_link_libraries(shader-cost PRIVATE pld_graph_check pld_shaderc pld_gpu_testkit)
+target_link_libraries(shader-cost PRIVATE pld_graph_check pld_shaderc pld_shaderc_code pld_gpu_testkit)

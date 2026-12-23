@@ -16,6 +16,7 @@
 
 #include "palladion/gpu/testkit.h"
 #include "palladion/shaderc/client.h"
+#include "palladion/shaderc/spirv.h"
 #include "timed_graph.h"
 
 namespace palladion::graph::check {
@@ -188,7 +189,7 @@ int time(const char* path) {
     for (std::size_t k = 0; k < cases().size(); ++k) {
       auto& v = got[k];
       std::sort(v.begin(), v.end());
-      const double ns = v.front(), all_of = double(all[k]->compiled->operations) + 32.0 * double(all[k]->compiled->texture_reads);
+      const double ns = v.front(), all_of = double(all[k]->compiled->operations) + shaderc::Work::kReadAsOperations * double(all[k]->compiled->texture_reads);
       if (!k) base = ns;
       std::printf("%-37s %10llu %6llu %8.1f %8.1f %10.0f\n", cases()[k].name, (unsigned long long)all[k]->compiled->operations, (unsigned long long)all[k]->compiled->texture_reads, ns / 1e3, v[v.size() / 2] / 1e3,
                   k ? (ns - base) / pixels / all_of * 1e6 : 0.0);
