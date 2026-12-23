@@ -83,7 +83,7 @@ class Way:
 
 class Study:
     def __init__(s, scene, w=1920, h=1080, mapsize=2048, mapfmt='d16_unorm', glass=float(os.environ.get('GLASSA', 0)), lamps=None):
-        s.d = spy.Device(type=spy.DeviceType.vulkan, enable_debug_layers=bool(os.environ.get('DBG')), compiler_options={'include_paths': [HERE], 'disable_warnings': ['30081', '41016']})
+        s.d = spy.Device(type=spy.DeviceType.metal if sys.platform == 'darwin' else spy.DeviceType.vulkan, enable_debug_layers=bool(os.environ.get('DBG')), compiler_options={'include_paths': [HERE], 'disable_warnings': ['30081', '41016']})
         s.S = S = Scene(scene); s.w, s.h, s.mapsize, s.mapfmt = w, h, mapsize, getattr(FM, mapfmt); d = s.d; sr = U.shader_resource; s.glassA = glass
         if lamps is not None: S.L = [S.L[i] for i in lamps]; S.lamps = lambda t: S.L
         s.nl = len(S.L); s.k, s.rp = {}, {}
