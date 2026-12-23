@@ -1,6 +1,7 @@
 #include "palladion/render/source/package.h"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <optional>
 #include <stdexcept>
@@ -167,7 +168,7 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
       if (node.kind->id == "engine.overlay2d" && !data.overlay && !data.coverage) {
         if (outlines_) {
           const coverage2d::KeepPictures keep{*store_, *pictures_, int(settings.output_width), int(settings.output_height), resources};
-          data.coverage = coverage2d::FrameData::make(description, outlines_, reuse_, paths_, light, soft_, in_3d ? nullptr : &keep);
+          data.coverage = coverage2d::FrameData::make(description, outlines_, reuse_, paths_, light, soft_, &keep);
         } else {
           data.overlay = overlay2d::FrameData::make(*description);
         }
@@ -178,8 +179,9 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
         data.view = std::make_shared<const view3d::FrameData>(description, settings, resources, *store_);
       if (node.kind->id == view3d::kShutter) data.shutter = std::make_shared<const view3d::ShutterData>(data.view);
     }
-    if (data.view) result->residents = data.view->residents();
-    else if (data.coverage) result->residents = data.coverage->residents();
+    // Each reads its own set, and the loop the two as one.
+    const std::array both{data.view ? data.view->residents() : nullptr, data.coverage ? data.coverage->residents() : nullptr};
+    result->residents = store_->join(both);
     // A held overlay folds with half the general fold's record per pixel. Without bounds a moving view folds whole.
     const auto bounds = data.view && bounds_ == ViewBounds::Swept ? view3d::footprint(data.view) : regions::Footprint{};
     result->context = std::make_shared<const regions::FrameContext>(description, settings, std::move(resources),

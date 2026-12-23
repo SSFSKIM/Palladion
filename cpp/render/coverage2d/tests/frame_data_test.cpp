@@ -161,7 +161,7 @@ TEST(CoverageFrameData, KeepsThePicturesThatStand) {
     for (int i = 0; i < 50; ++i) {
       Draw2 content = triangle(float(i), 1), d;
       content.color = {1, 1, 1, i ? 1.f : .5f + .01f * float(turn)};
-      d.geometry = GeometryRef::whole();
+      d.geometry = GeometryRef::whole(), d.transform = {1, 0, 0, 1, 0, 0};
       d.color = {.2f, .3f, .4f, 1}, d.opacity = 1, d.entity = uint32_t(i + 1);
       paint_with(d, make_soft_picture(make_picture_content({content}), {3., 3.}, schema::Interpolation::Encoded, true), {.5, 0, 0, .5, 0, 0}, Vec4{.2f, .3f, .4f, 1}, 1, false);
       draws.push_back(std::move(d));

@@ -7,6 +7,7 @@
 //   PLD_N5_VIDEOS  the directory of packages.py's packages: the frames of
 //                  video_frames.h at 1080p and 4K, and three at eight steps
 //   PLD_N5_DRAWS   lists of draws (draws_file.h), by ':', at 1080p
+//   PLD_N5_WIRES   packages that aren't built (wire_file.h), by ':', their first frames at 1080p and 4K
 //   PLD_N5_ONLY    of the made frames those with one of these, by '|', in their names
 //   PLD_N5_SCALES  of the captures: 1 is 1080p (default "1,2")
 //   PLD_N5_FRAMES  most frames of a capture, spread over it (default 2)
@@ -27,6 +28,7 @@
 #include "palladion/shaders/pld_coverage2d_control_shaders.h"
 #include "palladion/shaders/pld_overlay2d_control_shaders.h"
 #include "video_frames.h"
+#include "wire_file.h"
 
 namespace palladion::render::coverage2d::test {
 namespace {
@@ -223,6 +225,11 @@ template <class F>
 void each_real(F&& f) {
   each_capture(f);
   each_video_frame(f);
+  each_word("PLD_N5_WIRES", "", ':', [&](const std::string& file) {
+    const auto wire = testing::read_wire(file);
+    for (const int height : {1080, 2160})
+      f(Input{file.substr(file.rfind('/') + 1) + " x" + std::to_string(height), wire.frame, 1, {uint32_t(wire.width(height)), uint32_t(height)}, wire.resources()});
+  });
   each_word("PLD_N5_DRAWS", "", ':', [&](const std::string& file) {
     f(Input{file.substr(file.rfind('/') + 1), testing::read_draws(file, 1920, 1080), 1, {1920, 1080},
             [](const ir::Hash&) { return std::span<const uint8_t>{}; }});

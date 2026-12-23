@@ -19,7 +19,7 @@ pld_test(pld_coverage2d_node_test SOURCES tests/node_test.cpp
 add_executable(pld-n5-compose tests/compose_gpu_test.cpp)
 target_compile_options(pld-n5-compose PRIVATE -Wall -Wextra "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 target_link_libraries(pld-n5-compose PRIVATE pld_coverage2d_node pld_coverage2d_control_shaders pld_overlay2d
-  pld_overlay2d_control_shaders pld_gpu_testkit pld_gpu_test_guard pld_perf_pdl GTest::gtest_main)
+  pld_overlay2d_control_shaders pld_gpu_testkit pld_gpu_test_guard pld_perf_pdl pld_scene pld_ir_build GTest::gtest_main)
 set_target_properties(pld-n5-compose PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 # Its GPU time beside today's node, on demand.
 add_executable(pld-n5-compose-times tests/compose_times.cpp)

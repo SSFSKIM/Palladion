@@ -146,7 +146,7 @@ std::shared_ptr<const FrameData> FrameData::make(std::shared_ptr<const scene::Fr
       for (const Run& r : runs) ask.contents.push_back(r.name);
       ask.loader = std::make_shared<PictureLoader>(runs);
       out->residents_ = keep->store.request(ask);
-      for (size_t r = 0; r < runs.size(); ++r)
+      if (out->residents_) for (size_t r = 0; r < runs.size(); ++r)
         for (uint64_t at = 0; const auto& p : runs[r].pictures) out->resident_[p->name] = {out->residents_->place(r), at}, at += bytes_of(*p);
     }
   }

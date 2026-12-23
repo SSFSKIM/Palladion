@@ -17,12 +17,14 @@
 //
 // A line per file, scale and arm: least, median and p90 of LAPS, over the
 // whole node and over each of its passes, in microseconds; before them the frame's
-// own counts. No ids are asked for, as in a video.
+// own counts. No ids are asked for, as in a video. The pictures lie in resident
+// memory, or with PLD_N5_UPLOAD in the frame's own.
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <map>
 
+#include "../../view3d/tests/store.h"
 #include "blurs_file.h"
 #include "cpu_corpus.h"
 #include "draws_file.h"
@@ -62,6 +64,8 @@ int main(int argc, char** argv) try {
   const auto validation = device->validationState();
   std::printf("{\"validation\": %s}\n", validation.api || validation.shader ? "true" : "false");
 
+  palladion::render::view3d::TestStore resident(*device);
+  palladion::render::loop::ResidentStore* const store = std::getenv("PLD_N5_UPLOAD") ? nullptr : &resident;
   const std::vector<Arm> all_arms{{"records", kGroup}, {"front", kGroup, Options::Members::Both}, {"today", "tier0"}};
   struct Warm {
     std::shared_ptr<const graph::RegistrySnapshot> reg;
@@ -88,7 +92,7 @@ int main(int argc, char** argv) try {
       for (int each = 0; each < 2; ++each) {
         pair[size_t(each)] = std::make_unique<test::NodeFrame>(
             *device, warm[i].reg, frame, resources, size, 1,
-            test::Tuning{{"timed", 1}}, nullptr, warm[i].pipelines, false);
+            test::Tuning{{"timed", 1}}, nullptr, warm[i].pipelines, false, LightSteps::Cpu, store);
         pair[size_t(each)]->ic.time_each_pass = each == 1;
       }
     }
@@ -114,9 +118,14 @@ int main(int argc, char** argv) try {
       const auto outlines = std::make_shared<OutlineStore>();
       const auto paths = std::make_shared<bin::PathStore>();
       const auto soft = std::make_shared<SoftStore>();
-      double least = 1e30;
+      double least = 1e30, named = 1e30;
+      PictureHistory history;
       for (int k = 0; k < 8; ++k) {
-        const auto data = FrameData::make(frame, outlines, nullptr, paths, {}, soft);
+        std::optional<KeepPictures> keep;
+        if (store) keep.emplace(*store, history, int(size.width), int(size.height), resources);
+        const auto start = std::chrono::steady_clock::now();
+        const auto data = FrameData::make(frame, outlines, nullptr, paths, {}, soft, keep ? &*keep : nullptr);
+        named = std::min(named, std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count());
         const auto begin = std::chrono::steady_clock::now();
         const auto* front = data->front(frame->overlay[0]->hash, regions::FrameContext(frame, f.settings, resources));
         least = std::min(least, std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - begin).count());
@@ -127,7 +136,7 @@ int main(int argc, char** argv) try {
                     name.c_str(), size.height, u.refusal.c_str(), u.draws.size(), u.paths.size(), 4ull * u.path_words,
                     4ull * u.bounds.work_words, u.bounds.verbs, u.bounds.chords, u.bounds.max_tile_segments, 4 * u.table_words(), least);
       }
-      std::printf("{\"file\": \"%s\", \"height\": %u, \"front_host_us\": %.0f}\n", name.c_str(), size.height, least);
+      std::printf("{\"file\": \"%s\", \"height\": %u, \"front_host_us\": %.0f, \"describe_us\": %.0f}\n", name.c_str(), size.height, least, named);
     }
     const StepData* s = frames[0][0]->data->find(frame->overlay[0]->hash);
     const TileLists& l = s->lists;

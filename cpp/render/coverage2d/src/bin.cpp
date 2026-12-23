@@ -28,7 +28,7 @@ static_assert(G2_GRID == kGrid && (1 << G2_TILE_GRID_BITS) == kTile*kGrid);
 // 0.1 s for a whole frame of such tiles. The videos' fullest tile has 319 and
 // their largest frame 10 MB.
 constexpr U kMostTileSegments = 32768, kMostWorkWords = 1u<<25;
-constexpr U kMostCoverWords = 1u<<26;  // of the slot that groups add, which scratch memory backs only while a step has some
+constexpr U kMostCoverWords = 1u<<27;  // of the slot that groups add, which scratch memory backs only while a step has some
 static_assert(G2_MOST_LEVELS == kMostLevels);
 U bits(float v) { return std::bit_cast<U>(v); }
 float real(U v) { return std::bit_cast<float>(v); }

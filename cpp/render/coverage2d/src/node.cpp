@@ -114,6 +114,7 @@ Sizes sizes(const SizeContext& c, Fill&& fill) {
     else if (step->lists.width != c.width || step->lists.height != c.height)
       s.error = "coverage2d: the step was not drawn at the node's size";
     else fill(*step, s);
+    if (s.error.empty() && step->lists.paints.places.size() > kMostPlaces) s.error = "coverage2d: more than " + std::to_string(kMostPlaces) + " pictures in a step";
     if (!s.error.empty()) return s;
     const uint64_t limit = c.slot_bytes_limit ? c.slot_bytes_limit : UINT64_MAX;
     uint64_t largest = regions::overlay_pixel_bytes(c.width, c.height);
@@ -233,21 +234,25 @@ gpu::ComputePipelineDesc parts::places_kernel(std::vector<std::shared_ptr<const 
   modules.push_back(shaders::coverage2d_places());
   return {modules.back(), "picture_places", "coverage2d.places"};
 }
-// Guesses: a dispatch of four places writes half a kilobyte.
+// Guesses. How many dispatches it makes follows from the step's pictures, so it declares the most, and more are refused.
 PassTemplate parts::places_pass(gpu::DeviceClass device_class, uint32_t paints, uint32_t places) {
   const uint64_t scale = device_class == gpu::DeviceClass::AppleTile ? 20 : 1;
   PassTemplate p;
   p.name = kPlacesPass;
   Cost c;
-  c.fixed = Cost::Fs::fs(4'000'000'000 * scale);
+  c.fixed = Cost::Fs::fs(5'000'000 * scale);  // of each
   c.counts.push_back({kPictures, Cost::Fs::fs(200'000'000 * scale)});
+  c.dispatches = kMostPlaces / 4;
   p.cost = c;
   p.uses = {{SlotRef::own(paints), gpu::Access::Read, gpu::kStageCompute}, {SlotRef::own(places), gpu::Access::Write, gpu::kStageCompute}};
   return p;
 }
 void parts::record_places(RecordContext& c, const PaintTable& table, uint64_t at, gpu::Pipeline* pipeline) {
-  if (table.places.empty()) return;
   std::vector<uint64_t> resident;
+  if (table.places.empty()) {  // every pass is opened
+    if (gpu::PassEncoder* e = c.open()) e->end();
+    return;
+  }
   if (const auto& set = frame_data(regions::FrameContext::from(c.frame)).residents())
     for (const gpu::Pin& pin : set->pin(c)) {
       if (!pin.ok()) return;  // the recording is refused

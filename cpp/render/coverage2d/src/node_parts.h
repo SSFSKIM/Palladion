@@ -23,13 +23,14 @@ inline const FrameData& frame_data(const regions::FrameContext& ctx) {
 // The four 3D positions among a pixel's samples, a byte each.
 uint32_t point_samples();
 // The pass that writes the pictures' places with their addresses: the paints' stream, then the places. `at`: their byte in
-// the stream. A step without any records nothing.
+// the stream. A step without any dispatches nothing.
 struct PlacesPush {
   uint64_t from = 0, to = 0;
   uint32_t first = 0, count = 0;
   std::array<uint64_t, 4 * PLACE_ADDRESSES> at{};
 };
 static_assert(sizeof(PlacesPush) == 120);
+constexpr uint32_t kMostPlaces = 1 << 14;  // one pass writes: as many as thousands of blurred draws have
 graph::PassTemplate places_pass(gpu::DeviceClass, uint32_t paints, uint32_t places);
 gpu::ComputePipelineDesc places_kernel(std::vector<std::shared_ptr<const gpu::ShaderModule>>& modules);
 inline uint64_t places_bytes(const PaintTable& t) { return std::max<uint64_t>(t.places.size() * sizeof t.places[0], 16); }

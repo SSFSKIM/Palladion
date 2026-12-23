@@ -16,6 +16,7 @@
 #include "palladion/render/coverage2d/outline.h"
 #include "palladion/render/tier0/fixed.h"
 #include "palladion/render/tier0/strips.h"
+#include "palladion/scene/compose.h"
 #include "palladion/scene/encoder.h"
 #include "palladion/scene/hashes.h"
 #include "maps.h"
@@ -541,7 +542,7 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
   const bool colour = !soft.alpha, linear = colour && soft.light == schema::Interpolation::Linear;
   p.what |= (colour ? PICTURE_COLOUR : 0) | (use.inverse ? PICTURE_INVERSE : 0);
   w[PICTURE_SHARE] = real(share);
-  p.what |= (share > 0 ? PICTURE_KEPT : 0) | (share < 1 ? PICTURE_OWN : 0);
+  p.what |= share < 1 ? PICTURE_OWN : 0;
   w[PICTURE_READS] = 1;
   for (size_t k = 0; k < 3; ++k) p.color[k] = use.tinted ? d.color[k] * a : a;
   const Box frame{0, 0, double(width), double(height)};
@@ -569,7 +570,7 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
       if (W * H > 0x1p26 || W > 65535 || H > 65535) throw std::invalid_argument("coverage2d: a blurred picture of more than 2^26 cells in view");
       CellsJob job{soft.content, {1 / u, 0, 0, -1 / v, -cells[0], -cells[1]}, uint32_t(W), uint32_t(H), {colour, linear, 0}, kept_pass(false, linear), kept_pass(true, linear), true};
       w[PICTURE_SIZE] = job.width | job.height << 16;
-      at.kept = store.later(std::move(job), resources);
+      at.kept = store.later(std::move(job), resources), p.what |= PICTURE_KEPT;
       const Affine2d& t = to_cells;
       const double A = t[0] * t[0] + t[2] * t[2], B = t[0] * t[1] + t[2] * t[3], C = t[1] * t[1] + t[3] * t[3];
       const double most = (A + C) / 2 + std::hypot((A - C) / 2, B), turn = .5 * std::atan2(2 * B, A - C);
