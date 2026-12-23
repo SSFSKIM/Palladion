@@ -94,6 +94,7 @@ void csToday(uint3 t : SV_DispatchThreadID) {
     gScene.step.camPos = float4(c.eye, 1.0);
     gScene.step.env = float4(kAround, 0.0);
     gScene.step.lightDir[0] = float4(c.lamp.at, 0.0);
+    gScene.step.lightDir[1] = gScene.step.lightDir[2] = float4(0.0);  // even light: no slope by the normal (openLight)
     gScene.step.lightE[0] = float4(c.lamp.light, 0.0);
     gCases.results[t.x].total = float4(sceneRadiance<1>(d, c.position, c.normal, true), 0.0);
 }

@@ -100,6 +100,8 @@ struct Described {
   std::shared_ptr<const graph::Graph> graph;
   std::shared_ptr<const graph::Canonical> canonical;
   std::shared_ptr<const graph::Plan> plan;
+  // What it was lowered for, where that is not the job's: the same groups of implementations, and the same size.
+  std::shared_ptr<const graph::ResolvedPreset> preset;
   // What the position reads from resident memory: one set, of this engine's store (Engine::residents()); null: nothing.
   std::shared_ptr<const ResidentSet> residents;
   std::uint64_t frameKey = 0;     // the record's join key beside the position

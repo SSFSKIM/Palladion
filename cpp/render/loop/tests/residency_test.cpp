@@ -41,11 +41,14 @@ struct Set final : loop::ResidentSet {
   const loop::ResidentLayout& layout(std::uint32_t p) const override { return layouts.at(p); }
   std::vector<palladion::gpu::Pin> pin(const palladion::graph::RecordContext&) const override { return {}; }
   palladion::gpu::Pin pin(const palladion::graph::RecordContext&, std::uint32_t) const override { return {}; }
+  std::uint64_t handle(std::uint32_t) const override { return 0; }
 };
 struct Describing final : loop::ResidentStore {
-  std::shared_ptr<const loop::ResidentSet> request(const loop::ResidentRequest& r) override {
+  using loop::ResidentStore::request;
+  std::uint64_t sampler(const palladion::gpu::SamplerDesc&) const override { return 0; }
+  std::shared_ptr<const loop::ResidentSet> request(std::span<const loop::ResidentRequest> all) override {
     auto s = std::make_shared<Set>();
-    for (const auto& h : r.contents) {
+    for (const auto& r : all) for (const auto& h : r.contents) {
       const loop::ResidentKey k{h, r.layout, r.version, r.usage};
       const auto at = std::ranges::find(s->keys, k);
       s->places.push_back(std::uint32_t(at - s->keys.begin()));

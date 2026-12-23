@@ -46,7 +46,7 @@ Four videos. Three are remakes of chapters whose parts have been development sce
 | Video | Topic | Waits for |
 |---|---|---|
 | (a) | `precalc-unit-circle` | nothing: it is `M1`'s |
-| (b), illustrated, 3 minutes or more | `ap2-u15c01-blackbody-photoelectric`, in the look the owner chose (gradients, soft shadows, glows, grain) | C2's SDK entries on `main`: gradients, imported SVG art, groups and clips, shadows and glows |
+| (b), illustrated, 3 minutes or more | `ap2-u15c01-blackbody-photoelectric`, in the look the owner chose (gradients, soft shadows, glows, grain) | C2's SDK entries on `main`: gradients, imported SVG art, groups and clips, shadows and glows; and the owner's word on its style, which the `cinematic-2d` study asks for (they raised the bar for 2D on 2026-12-23) |
 | (c), mixed, 2 minutes or more | `calcab-u8c05-disc-method`, with a generated potter's-wheel shot | the 3D light design's entries; the draw of clips (C2's image node); the owner's go-ahead for the shot's final tier |
 
 C7's sound effects, once on `main`, are used in (b). A brief is written when its film can start, not before, so that it asks for what exists.
@@ -77,5 +77,8 @@ C7's sound effects, once on `main`, are used in (b). A brief is written when its
 ## Progress
 
 - [x] (2026-12-23) C11's film read against `M1`: it does not meet it.
-- [ ] (2026-12-23) The unit-circle film is written on C3's row for the 48th (a6b7d99b1: the closed 47th with C3's fixes to changing numbers, labels and `set_opacity`), so that its author does not find again what is already fixed. It is built again on `main` before it is judged.
-- [ ] (2026-12-23) Asked of the owner: up to 12,000 ElevenLabs credits, inside this month's plan, for the speech of (a), (b) and (c).
+- [x] (2026-12-23) The unit-circle film is finished on rehearsed speech: 10 min 19 s, 11 scenes, by one author with the public guide only. Its first complete draft was kept before any review tool ran (10 min 10 s). An editor who saw neither script nor notes watched that version: nine faults that had to change (a false sentence, a wrong equation, an arc whose meaning changed), all fixed. Branch `c10/unit-circle`.
+- [ ] Its speech: about 8,700 characters. Asked of the owner on 2026-12-23: up to 12,000 ElevenLabs credits, inside this month's plan, for (a), (b) and (c).
+- [ ] Then: the film on the real voice, a second viewing, the scheduling and sync records, the gate job `films` timed on both hosts, a landing, the 4K master, and the owner.
+- [x] (2026-12-24) `palladion-materializer run film.py` buys a whole film's speech (#878, for the 49th).
+- Findings so far, and where each stands: [the ledger](../ledgers/2026-12-23-p1-c10-findings.md).

@@ -111,8 +111,8 @@ def classroom():
     return scene(revised=False, move_seconds=4)
 
 
-def caption():
-    """Thin text that stands still, over bright and dark posts that go past behind it: an overlay's edge pixels have the
+def caption(moving=False):
+    """Thin text that stands still, or slides, rises and fades, over bright and dark posts that go past behind it: an overlay's edge pixels have the
     3D's moving edges under them. Text is typeset by the daemon: give the scene to palladion.run, not to pld-ir."""
     s = Scene(fps=30, key="caption", background=(.012, .016, .03))
     cube = boxes(((0, 0, 0), (1., .4, 9.)))
@@ -145,11 +145,19 @@ def caption():
     for mark, colour, y in marks:
         mark.fill_color, mark.fill_opacity, mark.stroke_width, mark.translation = colour, 1., 0., (-4.5, y, 0.)
         s.add(mark)
+    if moving:
+        first, second, small, yellow_line, formula = (mark for mark, _, _ in marks)
+        first.tween("translation", to=(1.5, 1.7, 0.), during=crossing)     # with the posts, at a quarter of their pace
+        second.tween("translation", to=(-9., 1.1, 0.), during=crossing)    # against them
+        small.tween("fill_opacity", to=0., during=crossing)
+        yellow_line.tween("translation", to=(-4.5, -.6, 0.), during=crossing)
+        formula.tween("translation", to=(9., -1.4, 0.), during=crossing)
     return s
 
 
 if __name__ == "__main__":
-    scene = {"flight": flight, "flight-solid": lambda: flight(glass=False), "classroom": classroom, "waves": waves, "caption": caption}[sys.argv[1]]()
+    scene = {"flight": flight, "flight-solid": lambda: flight(glass=False), "classroom": classroom, "waves": waves, "caption": caption,
+             "caption-moving": lambda: caption(moving=True)}[sys.argv[1]]()
     if len(sys.argv) > 3:
         scene._frame_rate = Fraction(int(sys.argv[3]))  # their beats are in seconds
     scene.write_wire(Path(sys.argv[2]))

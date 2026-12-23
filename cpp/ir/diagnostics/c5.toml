@@ -34,3 +34,23 @@ fix = "Judge the light on a picture from the Linux render host. A scene that is 
 severity = "error"
 summary = "A ready-made solid, or the 3D camera, was given a size, a direction or a value it cannot have: a length of 0 or less, a direction without a length, a line whose ends are one point, or a value that changes where only a number can stand. The message names it as it was written."
 fix = "Give the length, direction or number the message asks for; to change a size that has to be a number, animate the scale of the whole object."
+
+[MODEL_INVALID]
+severity = "error"
+summary = "A model's file cannot be read as glTF 2.0, or is not to be had: it is missing or outside the project, it ends early, or something in it is not what glTF has there. The message names the file and the place in it."
+fix = "Export the model again as glTF 2.0 (.glb), without compression, into the project; one from outside the project is brought in with `palladion-materializer import`."
+
+[MODEL_NOT_DRAWN_YET]
+severity = "error"
+summary = "A model's file holds something that decides how it looks and that no renderer draws yet, so the video would show another thing than the file."
+fix = "Name it in without=, to bring the model without it."
+
+[MODEL_PART_UNKNOWN]
+severity = "error"
+summary = "A model has no part of that name, or several. The message lists the nearest ones."
+fix = "Take a name that `print(model.parts())` lists."
+
+[MODEL_NOT_CARRIED]
+severity = "warning"
+summary = "What a model's file holds and a model does not bring: its cameras and lamps, since the scene has its own, a second scene, what moves a skeleton or a shape, and extensions that are not known."
+fix = "Nothing, where the picture does not need it."

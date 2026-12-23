@@ -9,6 +9,7 @@
 #include "frame.h"
 #include "palladion/graph/preset.h"
 #include "palladion/graph/today.h"
+#include "palladion/render/exprnodes/frame_data.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/surfaces.h"
@@ -457,13 +458,10 @@ std::optional<NodeRef> Lit::add(GraphBuilder& b, NodeRef surfaces, U step, bool 
     if (!k.light) {
       const auto twin = std::ranges::find_if(keys_, [&](const Key& o) { return o.light && o.seen->digest == k.seen->digest; });
       if (twin != keys_.end()) {
-        k.surfaces = twin->surfaces, k.scene = twin->scene, k.light = twin->light;
+        k.formulas = twin->formulas, k.surfaces = twin->surfaces, k.scene = twin->scene, k.light = twin->light;
       } else {
-        std::vector<Input> formulas;
-        for (const scene::Draw3& w : k.seen->scene3->draws)
-          if (w.kind == scene::Draw3::Kind::Kernel && w.kernel.u_samples && w.kernel.v_samples)
-            formulas.push_back(Input::of(b.add(kExprSurface, expr_surface_params(w.kernel))));
-        k.surfaces = b.add(view3d::key_surfaces(divide_), {Value::of(k.seen->view->hash), Value::of(k.seen->scene3->hash), Value::u32(0)}, {formulas});
+        k.formulas = formula_surfaces(b, *k.seen->scene3);
+        k.surfaces = b.add(view3d::key_surfaces(divide_), {Value::of(k.seen->view->hash), Value::of(k.seen->scene3->hash), Value::u32(0)}, {k.formulas});
         k.scene = rays::add_scene(b, *k.casters);
         k.light = b.add(kKeyLight, {Value::of(through_hash(*k.seen->scene3)), Value::f32(d_->around->reach)},
                         {{Input::of(*k.surfaces)}, {Input::of(*k.scene)}});
@@ -484,7 +482,8 @@ std::optional<NodeRef> Lit::add(GraphBuilder& b, NodeRef surfaces, U step, bool 
                {{Input::of(surfaces)}, scenes, keys});
 }
 
-Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::FrameData>& view, const regions::ResourceFn& resources, KeptViews& kept) const {
+Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::FrameData>& view, const regions::ResourceFn& resources,
+                            const std::shared_ptr<const exprnodes::Package>& formulas, KeptViews& kept) const {
   Contexts out;
   const auto hash_of_node = [&](NodeRef n) { return g.nodes()[g.resolved(n)].hash; };
   // The meshes' and the formulas' own structures too: no lamp of the frame need cast anything, or the same things.
@@ -514,9 +513,9 @@ Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::
     // Of the frame's set of meshes too, whose places it holds.
     struct {
       ir::Hash seen;
-      const void* residents;
+      const void *residents, *formulas;
       U width, height, divide, pad;
-    } what{k.seen->digest, view->residents().get(), settings_.output_width, settings_.output_height, divide_, 0};
+    } what{k.seen->digest, view->residents().get(), formulas.get(), settings_.output_width, settings_.output_height, divide_, 0};
     const auto data = kept.get(hash_of(&what, sizeof what), [&] {
       schema::PresetSettingsT small = settings_;
       small.output_width = (small.output_width + divide_ - 1) / divide_, small.output_height = (small.output_height + divide_ - 1) / divide_;
@@ -524,9 +523,11 @@ Lit::Contexts Lit::contexts(const Graph& g, const std::shared_ptr<const view3d::
       regions::Producers data;
       data.view = std::make_shared<const view3d::FrameData>(k.seen, small, resources, *view);
       data.rays = rays_of(k.casters, data.view);
+      if (!k.formulas.empty()) data.expressions = exprnodes::FrameData::make(*k.seen, formulas);
       return std::make_shared<const regions::FrameContext>(k.seen, small, resources, std::move(data));
     });
     for (const NodeRef n : {*k.surfaces, *k.light}) out.emplace(hash_of_node(n), data);
+    for (const Input& n : k.formulas) out.emplace(hash_of_node(n.node), data);
     give(*k.scene, data);
   }
   return out;
