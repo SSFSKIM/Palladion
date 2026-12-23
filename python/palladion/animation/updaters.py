@@ -1605,7 +1605,7 @@ def _bound(fn, capture, arg_family, split):
     parameter's path (Manim's copy rebinds it to the play's copy: the plan's path rule),
     a handle as its view in the argument's family, an author's object as a stand-in whose
     handles are views there."""
-    from palladion.mobject.handle import Mobject
+    from palladion.mobject.handle import Mobject, is_view
 
     name = getattr(fn, "__name__", "the updater")
     if not isinstance(fn, types.MethodType):
@@ -1613,7 +1613,7 @@ def _bound(fn, capture, arg_family, split):
     own = fn.__self__
     capture.check(own, "self", _site_of(fn))
     if isinstance(own, Mobject):
-        me = arg_family.view(own)
+        me = own if is_view(own) else arg_family.view(own)
     elif _author_object(own) or type(own) is types.SimpleNamespace:
         me = capture.made[id(own)][1] if id(own) in capture.made else _Stand(own, capture, "self", arg_family)
         capture.made[id(own)] = (own, me)

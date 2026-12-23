@@ -3304,17 +3304,26 @@ class Compiler(PresenceMixin):
             pass  # an end that reads more than where it started
         for item in c.by or (self.current,):
             if getattr(item, "suspend_mobject_updating", True):  # else it says that the value wins
-                self.__dict__.setdefault("_back", {}).setdefault((id(item), id(c.node)), (item, c.node, []))[2].append(c.prop)
+                self._note_back(item, c.node, c.prop)
+
+    def _note_back(self, item, node, what) -> None:
+        self.__dict__.setdefault("_back", {}).setdefault((id(item), id(node)), (item, node, []))[2].append(what)
 
     def _say_what_comes_back(self) -> None:
         import warnings
 
-        for item, node, props in self.__dict__.get("_back", {}).values():
+        said = {}  # one warning for an animation, naming the first of what it changes alike
+        for item, node, noted in self.__dict__.get("_back", {}).values():
+            props = [p if isinstance(p, str) else "outline" for p in noted if isinstance(p, str) or _bends_at_its_end(p)]
+            if props:
+                said.setdefault((id(item), *props), (item, props, []))[2].append(node)
+        for item, props, nodes in said.values():
             what = " and the ".join(p.replace("_", " ") for p in props)
             lasts = "takes no time, so what it sets never shows" if id(self.intervals.get(id(item))) in self.brief else \
                 "holds only while it plays: at its end the drawing goes back, at once, to what the value then gives"
+            who = _name(nodes[0]) + (f" and {len(nodes) - 1} more" if len(nodes) > 1 else "")
             warnings.warn_explicit(PaintComesBackWarning(
-                f"{_name(node)}: the {what} {'follows' if len(props) == 1 else 'follow'} a value, and {_written(item)} at "
+                f"{who}: the {what} {'follows' if len(props) == 1 else 'follow'} a value, and {_written(item)} at "
                 f"{_line(item)} {lasts}. To change the drawing for good, animate the value: "
                 "`scene.play(tracker.animate.set_value(...))`"),
                 PaintComesBackWarning, *_item_site(item))
@@ -3513,6 +3522,8 @@ class Compiler(PresenceMixin):
         if clock is not None:
             self._on_clock(clock, node, "geometry", clip)
         self._clip_written(node, "geometry", (), None)
+        if release and not self._manim_clock():
+            self._note_back(self.current, node, clip)
         return clip
 
     def _on_clock(self, clock: Clock, node: Node, prop: str, clip, additive: bool = False) -> None:
@@ -4628,8 +4639,15 @@ def _function_reads(node: Node) -> list[str]:
     return out or ["what it reads"]
 
 
+def _bends_at_its_end(warp) -> bool:
+    """Whether a warp leaves points elsewhere than it found them."""
+    some = mapped._Some(0)
+    end = mapped._numbers(warp.expr, lambda e: 1. if e.op == X.Op.Param and e.index == 0 else some.leaf(e))
+    return bool(mapped._apart(end, [some.leaf(X.param(i)) for i in (1, 2)]).any())
+
+
 class PaintComesBackWarning(UserWarning):
-    """An animation sets a paint that follows a value, which shows again when the animation ends."""
+    """An animation sets a paint, or bends an outline, that follows a value, which shows again when the animation ends."""
 
 
 class PointsNotHeldWarning(UserWarning):

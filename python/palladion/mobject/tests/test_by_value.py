@@ -138,14 +138,17 @@ PATH_EDITS = {
     "append": lambda x: (x.append_vectorized_mobject(P.Circle(.3)), x)[1], "repeat": lambda x: x.repeat(2),
     "smooth curve": lambda x: x.add_smooth_curve_to((2, 2, 0)), "corners": lambda x: x.add_points_as_corners([(2, 1), (0, 1)]),
     "a part": lambda x: x.get_subcurve(.2, .7), "anew": lambda x: x.set_points_as_corners([(0, 0), (1, 1), (0, 2)]),
+    "mapped": lambda x: x.apply_function(lambda p: p * (1 + .1 * p[0])),
+    "rounded": lambda x: x.round_corners(.1), "by ends": lambda x: (x.set_points_by_ends((0, 1, 0), (2, 1, 0), path_arc=.5), x)[1],
 }
+MADE = {"rounded": lambda: P.Polygon((0, 0), (1.2, .1), (1.1, .9), (.2, .7)), "by ends": lambda: P.Line((0, 0), (1, .4), path_arc=.5)}
 
 
 @pytest.mark.parametrize("name", PATH_EDITS)
 def test_the_outline_is_edited_under_a_turn_and_a_size_by_a_value(pld_ir, name):
     """Points are the scene's, so what the script adds stands where it says at every value."""
     def film(value):
-        x = path().rotate(value(.3, .4), about_point=(1, 0, 0)).scale(value(1.1, .2))
+        x = MADE.get(name, path)().rotate(value(.3, .4), about_point=(1, 0, 0)).scale(value(1.1, .2))
         return PATH_EDITS[name](x).shift((value(0, .5), 0, 0))
 
     k = P.ValueTracker(AT[0])
@@ -158,6 +161,16 @@ def test_the_outline_is_edited_under_a_turn_and_a_size_by_a_value(pld_ir, name):
     for frame, v in enumerate(AT):
         want = Evaluated(pld_ir.exe, still(film(lambda a, b: a + b * v)), pld_ir.tmp, "still")
         np.testing.assert_allclose(ev.points("x0", frame)[:, :2], want.points("y0", 0)[:, :2], atol=1e-5, err_msg=f"at {v}")
+
+
+def test_an_arrow_meets_what_a_value_sizes(pld_ir):
+    k = P.ValueTracker(1.)
+    x = P.Square(1.).scale(k.value)
+    s = P.Scene(fps=10)
+    s.add(k, x, key(P.Arrow((3, 0, 0), x, buff=0), "a"))
+    s.play(k.animate(run_time=.1).set_value(2.))
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    assert [ev.points("a1", i)[:, 0].min() for i in (0, 1)] == pytest.approx([.5, 1.])
 
 
 def still(x):

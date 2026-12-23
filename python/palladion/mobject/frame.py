@@ -663,7 +663,8 @@ def edit_live(node, L, about) -> None:
     elif along is not None:
         size = [_sized(k, s) for k, s in zip(_through(node, q, angle, along), size, strict=True)]
     else:
-        _lean(node, "this map of it")
+        raise TypeError(f"{node.type_name}: this map leans it (a shear), which a node's transform cannot hold, and its turn or "
+                        "size follows a value: map it before giving it that value")
     node.translation = tuple(moved_place(L, place, about))
     node.rotation, node.angle, node.scale = tuple(q), angle, tuple(size)
 
@@ -676,13 +677,9 @@ def _through(node, q, angle, along) -> list:
         U = quaternion_matrix(q) @ np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
         if np.all((np.abs(U) < 1e-9) | (np.abs(np.abs(U) - 1) < 1e-9)):
             return [along[int(np.argmax(np.abs(U[:, j])))] for j in range(3)]
-    _lean(node, "a stretch of it along the axes")
-
-
-def _lean(node, what: str):
     follows = "follows a value" if is_live(*node.current("rotation"), node.current("angle")) else "is not by quarters"
-    raise TypeError(f"{node.type_name}: {what} is a shear, a lean that a node's transform cannot hold, since its turn "
-                    f"{follows}: stretch it before turning it")
+    raise TypeError(f"{node.type_name}: a stretch of it along the axes is a shear, which a node's transform cannot hold, "
+                    f"since its turn {follows}: stretch it before turning it")
 
 
 def inverse(A) -> np.ndarray:

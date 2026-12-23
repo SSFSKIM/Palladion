@@ -346,7 +346,8 @@ class Placement:
                         best, best_score = cand, score
                     continue
                 take = score.value() > best_score.value()
-                best = [fold(X.where(take, cand[d], best[d])) for d in range(3)]
+                best = [b if isinstance(b, (int, float)) and b == c else fold(X.where(take, c, b))
+                        for c, b in zip(cand, best)]
                 best_score = Lin.of(X.where(take, score.value(), best_score.value()))
         return point(best)
 

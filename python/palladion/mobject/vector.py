@@ -88,12 +88,22 @@ class VectorFamily:
         `VMobject.apply_function` calls `Mobject.apply_function(function)`), so the
         function is applied about the origin."""
         paths, warped = self._warp_members("apply_function")
-        if any(m._live or m._T != (None, None, None) for m in paths):
-            raise TypeError("apply_function maps the points through a Python function, which cannot move a "
-                            "path whose place, turn or size follows a value: a warp does (C3 AD8)")
+        placed = [m for m in paths if m._live or m._T != (None, None, None)]  # by a value: the points are its scene's
+        if placed and warped:
+            raise TypeError(f"apply_function: {placed[0]!r} follows a value, and {warped[0]!r} beside it is bent at the "
+                            "scene's start, by numbers: map the two apart")
         factor = self.pre_function_handle_to_anchor_scale_factor
-        mapped = lambda points: np.apply_along_axis(function, 1, points)  # noqa: E731
-        if not warped:
+
+        def mapped(points):
+            return np.apply_along_axis(function, 1, points) if points.dtype != object else \
+                np.array([[*function(p)] for p in points], dtype=object)
+
+        if placed:
+            self.scale_handle_to_anchor_distances(factor)
+            for m in paths:
+                m.set_points(mapped(m.points))
+            self.scale_handle_to_anchor_distances(1.0 / factor)
+        elif not warped:
             self.scale_handle_to_anchor_distances(factor)
             self.apply_points_function_about_point(mapped, C.ORIGIN)
             self.scale_handle_to_anchor_distances(1.0 / factor)

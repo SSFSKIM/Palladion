@@ -385,6 +385,19 @@ def test_a_change_of_no_time_to_a_paint_that_follows_a_value_says_it_never_shows
         live(LIVE["opacity"][0], lambda m: m.animate(run_time=0).set_opacity(.2)).to_wire()
 
 
+@pytest.mark.parametrize("make", [lambda v: disc().set_points_as_corners([(0, 0), (v.value, 0), (1, 1)]),
+                                  lambda v: P.DoubleArrow().scale(v.value)], ids=["points", "an arrow's size"])
+def test_a_play_that_bends_an_outline_that_follows_a_value_says_it_goes_back(make):
+    from palladion.timeline.compile import PaintComesBackWarning
+
+    with pytest.warns(PaintComesBackWarning, match="the outline follows a value, and ApplyMatrix.* holds only while") as got:
+        live(make, lambda m: P.ApplyMatrix([[1, .3], [0, 1]], m)).to_wire()
+    assert sum(w.category is PaintComesBackWarning for w in got) == 1
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", PaintComesBackWarning)
+        live(make, P.ApplyWave).to_wire()
+
+
 @pytest.mark.parametrize("play", [lambda m: m.animate(rate_func=P.there_and_back).set_opacity(.2), P.Indicate, P.FadeOut,
                                   lambda m: m.animate.shift(P.UP), lambda m: m.animate(suspend_mobject_updating=False).set_opacity(.2)],
                          ids=["there and back", "Indicate", "FadeOut", "a move", "the value wins"])
