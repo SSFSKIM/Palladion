@@ -81,8 +81,8 @@ class Varies {
 
   /// Scratch for one thread's queries (a worker's): sized once, cleared after each query.
   struct Scratch {
-    std::vector<std::uint32_t> properties;  // per node with a step of ever() (node_slot_), by PropertyId bit
-    std::vector<char> transform, paint;     // per node with a step of ever() (D6: a worker's state follows them)
+    std::vector<std::uint64_t> properties;  // per node with a step of ever() (node_slot_), by PropertyId bit
+    std::vector<char> transform, paint, geometry;     // per node with a step of ever() (D6: a worker's state follows them)
     // D19: per such node, its transform and its paint carried only (what the header carries varies,
     // nothing else), and for a node outside the group the Visible or Opacity part of its paint.
     std::vector<char> transform_carried, paint_carried, paint_vo;

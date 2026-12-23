@@ -18,6 +18,9 @@
 // store none. No two write one place, so there is no barrier between them. The
 // pass is cut along the lists in a row, one tile at the finest.
 //
+// Every kernel that composites is there twice: for steps of solid, normal
+// draws alone, and for the others (coverage2d_paint.slang).
+//
 // The frame data is regions::Producers::coverage. `sizes` builds the step,
 // the CPU work fills the streams, `record` pushes one block a dispatch.
 #pragma once
@@ -56,7 +59,7 @@ struct ComposePush {
   uint32_t width = 0, height = 0;
   uint32_t begin = 0, count = 0;
   uint32_t list = 0, values = 0, empties = 0, flats = 0, edged = 0;
-  uint32_t points = 0, columns = 0, pad = 0;
+  uint32_t points = 0, columns = 0, base = 0;
   uint64_t ids = 0;
 };
 static_assert(sizeof(ComposePush) == 104);
@@ -91,6 +94,7 @@ struct Options {
   // is the check build, and every tile's own counts are left in a Readback
   // slot, kFoundWords a tile.
   std::shared_ptr<const gpu::ShaderModule> module;
+  std::shared_ptr<const gpu::ShaderModule> paint_module;  // the same of coverage2d_compose_paint
   bool found = false;
   // Test-only: fills the ids with a pattern in a pass of its own first.
   std::shared_ptr<const gpu::ShaderModule> prefill;

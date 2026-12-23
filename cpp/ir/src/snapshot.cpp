@@ -175,6 +175,40 @@ struct Checker {
     return field != nullptr;
   }
 
+  void gradient(const At& path, const S::GradientPaint* g, bool radial) {
+    if (!present(path, g)) return;
+    const auto numbers = [&](const At& at, std::initializer_list<double> v) {
+      for (const double x : v)
+        if (!std::isfinite(x)) return fail(at, "holds a number that is not finite");
+    };
+    one_of(path(".spread"), g->spread(), {S::Spread::Pad, S::Spread::Reflect, S::Spread::Repeat});
+    if (present(path(".place"), g->place())) {
+      const auto& m = *g->place()->m();
+      numbers(path(".place"), {m[0], m[1], m[2], m[3], m[4], m[5]});
+    }
+    if (present(path(".from"), g->from())) numbers(path(".from"), {g->from()->x(), g->from()->y()});
+    if (present(path(".to"), g->to())) numbers(path(".to"), {g->to()->x(), g->to()->y()});
+    if (!(g->from_radius() >= 0 && g->to_radius() >= 0 && std::isfinite(g->from_radius()) && std::isfinite(g->to_radius())))
+      fail(path, "a radius that is negative or not finite");
+    if (!radial && (g->from_radius() != 0 || g->to_radius() != 0)) fail(path, "a radius on a linear gradient");
+    const S::GradientStops* s = g->stops();
+    if (!present(path(".stops"), s)) return;
+    one_of(path(".stops")(".interpolation"), s->interpolation(),
+           {S::Interpolation::Encoded, S::Interpolation::Linear, S::Interpolation::OkLab});
+    boolean(path(".stops")(".premultiplied"), *s, S::GradientStops::VT_PREMULTIPLIED);
+    const std::size_t count = s->places() ? s->places()->size() : 0;
+    if (count == 0 || !s->colors() || s->colors()->size() != count) return fail(path(".stops"), "empty, or not a colour a place");
+    float last = 0;
+    for (const float p : *s->places()) {
+      if (!(p >= last && p <= 1)) return fail(path(".stops")(".places"), "outside [0, 1], or falling");
+      last = p;
+    }
+    for (const S::Vec4f* c : *s->colors())
+      for (const float v : {c->x(), c->y(), c->z(), c->w()})
+        if (!(v >= 0 && v <= 1)) return fail(path(".stops")(".colors"), "a colour outside [0, 1]");
+  }
+  bool blends = false;  // a draw read so far does
+
   void draw2d(const At& path, const S::Draw2D& d) {
     if (member(path(".geometry"), d.geometry_type(), d.geometry(),
                {S::Geometry2D::PathGeometry, S::Geometry2D::InlinePath}))
@@ -182,8 +216,17 @@ struct Checker {
     if (present(path(".transform"), d.transform())) finite(path(".transform"), d.transform()->m()->data(), 6);
     if (d.scene_map()) finite(path(".scene_map"), d.scene_map()->m()->data(), 6);
     one_of(path(".fill_rule"), d.fill_rule(), {S::FillRule::NonZero, S::FillRule::EvenOdd});
-    if (member(path(".paint"), d.paint_type(), d.paint(), {S::Paint2D::SolidPaint}))
-      present(path(".paint")(".color"), d.paint_as_SolidPaint()->color());
+    if (member(path(".paint"), d.paint_type(), d.paint(),
+               {S::Paint2D::SolidPaint, S::Paint2D::LinearPaint, S::Paint2D::RadialPaint})) {
+      if (const auto* s = d.paint_as_SolidPaint()) present(path(".paint")(".color"), s->color());
+      if (const auto* g = d.paint_as_LinearPaint()) gradient(path(".paint")(".gradient"), g->gradient(), false);
+      if (const auto* g = d.paint_as_RadialPaint()) gradient(path(".paint")(".gradient"), g->gradient(), true);
+    }
+    if (d.blend())
+      one_of(path(".blend"), *d.blend(),
+             {S::BlendMode::Plus, S::BlendMode::Screen, S::BlendMode::Multiply, S::BlendMode::Darken,
+              S::BlendMode::Lighten, S::BlendMode::Overlay, S::BlendMode::SoftLight});
+    blends = blends || d.blend().has_value();
     if (const S::Stroke* st = d.stroke()) {
       const At stroke = path(".stroke");
       one_of(stroke(".join"), st->join(), {S::LineJoin::Miter, S::LineJoin::Round, S::LineJoin::Bevel});
@@ -343,7 +386,21 @@ Diagnostics validate_snapshot(const S::FrameSnapshot& snapshot, std::uint32_t sh
   const At view{nullptr, "view"}, tier1{nullptr, "tier1"}, overlay{nullptr, "overlay"};
   if (c.present(view, snapshot.view())) c.view(view, *snapshot.view(), tier1_empty);
   if (c.present(tier1, t)) c.tier1(tier1, *t);
-  if (c.present(overlay, snapshot.overlay())) c.overlay(overlay, *snapshot.overlay());
+  if (c.present(overlay, snapshot.overlay())) {
+    c.blends = false;  // a card's draws are not the overlay's
+    c.overlay(overlay, *snapshot.overlay());
+    if (const auto* steps = snapshot.overlay()->steps())
+      for (flatbuffers::uoffset_t i = 0; i < steps->size(); ++i) {
+        const S::Vec3f* base = steps->Get(i)->base();
+        const bool based = c.blends && tier1_empty;
+        if ((base != nullptr) != based)
+          c.fail(overlay(".steps")[i](".base"),
+                 based ? "absent in a frame without 3D that blends" : "present in a frame that has 3D or does not blend");
+        else if (base && snapshot.view() && snapshot.view()->background() &&
+                 std::memcmp(base, snapshot.view()->background(), sizeof *base) != 0)
+          c.fail(overlay(".steps")[i](".base"), "is not the view's background");
+      }
+  }
   return out;
 }
 

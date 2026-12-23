@@ -109,6 +109,7 @@ void apply(const detail::GeometryEffect& g, const eval::NodePrep& p, eval::Evalu
   n.embedding = p.embedding;
   n.domain = p.domain;
   n.geometry = g.geometry;
+  if (p.in_paint_box()) n.paint_box = g.paint_box;
   if (g.empty_choice) {
     n.bounds = eval::Bounds{};
     n.local_bounds = eval::Bounds{};
@@ -128,6 +129,7 @@ std::size_t bytes_of(const detail::GeometryEffect& g) {
 std::string effect_difference(const eval::EvaluatedNode& a, const eval::EvaluatedNode& b) {
   auto same = [](const auto& x, const auto& y) { return std::memcmp(&x, &y, sizeof x) == 0; };
   if (a.embedding != b.embedding || a.domain != b.domain) return "embedding";
+  if (!same(a.paint_box, b.paint_box)) return "paint box";
   if (a.geometry.kind != b.geometry.kind || a.geometry.resource != b.geometry.resource || !a.geometry.path != !b.geometry.path)
     return "geometry";
   if (a.geometry.path && a.geometry.path != b.geometry.path &&
@@ -156,8 +158,8 @@ std::string effect_difference(const eval::EvaluatedNode& a, const eval::Evaluate
 /// properties whose steps are not needed (a bit per PropertyId) and whether its transform, paint and
 /// geometry steps are not; per read, whether a step not needed takes it and none needed does.
 struct Stale {
-  std::vector<std::uint32_t> properties;
-  std::vector<char> transform, paint, opacity, geometry, read;
+  std::vector<std::uint64_t> properties;
+  std::vector<char> transform, paint, opacity, geometry, gradient, read;
 };
 
 Stale stale_at(const OpenedScene::Impl& o, std::int64_t frame) {
@@ -168,6 +170,7 @@ Stale stale_at(const OpenedScene::Impl& o, std::int64_t frame) {
   st.paint.assign(count, 0);
   st.opacity.assign(count, 0);
   st.geometry.assign(count, 0);
+  st.gradient.assign(count, 0);
   st.read.assign(reads, 0);
   if (!o.varies->presence()) return st;
   std::vector<char> taken(reads, 0);
@@ -186,14 +189,26 @@ Stale stale_at(const OpenedScene::Impl& o, std::int64_t frame) {
       continue;
     }
     switch (step.kind) {
-      case eval::EvalStep::Kind::Property: st.properties[step.node] |= 1u << std::uint32_t(step.property); break;
+      case eval::EvalStep::Kind::Property: st.properties[step.node] |= std::uint64_t(1) << std::uint32_t(step.property); break;
       case eval::EvalStep::Kind::Transform: st.transform[step.node] = 1; break;
       case eval::EvalStep::Kind::Paint: st.paint[step.node] = 1; break;
       case eval::EvalStep::Kind::Geometry: st.geometry[step.node] = 1; break;
+      case eval::EvalStep::Kind::Gradient: st.gradient[step.node] = 1; break;
     }
   }
   for (std::size_t r = 0; r < reads; ++r) st.read[r] = st.read[r] && !taken[r];
   return st;
+}
+
+bool same_paint(const std::optional<eval::EvaluatedGradient>& a, const std::optional<eval::EvaluatedGradient>& b) {
+  if (!a || !b) return !a && !b;
+  const auto bits = [](const auto& x, const auto& y) {
+    return x.size() == y.size() && std::memcmp(x.data(), y.data(), sizeof(x[0]) * x.size()) == 0;
+  };
+  static_assert(sizeof(eval::EvaluatedGradient::Stop) == 5 * sizeof(double));
+  return a->kind == b->kind && bits(a->color, b->color) && bits(a->stops, b->stops) && a->spread == b->spread &&
+         a->interpolation == b->interpolation && a->premultiplied == b->premultiplied && bits(a->place, b->place) &&
+         bits(a->from, b->from) && bits(a->to, b->to);
 }
 
 /// The first difference between a scene a worker ran steps in (`a`) and the scene evaluated in
@@ -219,13 +234,19 @@ std::string scene_difference(const Scene& a, std::size_t count, const EvaluatedS
     const bool transform_stale = stale.transform[i] != 0, paint_stale = stale.paint[i] != 0,
                opacity_stale = paint_stale || stale.opacity[i] != 0, geometry_stale = stale.geometry[i] != 0;
     for (std::size_t k = 0; k < eval::kPropertyCount; ++k)
-      if (!(stale.properties[i] & (1u << k)) && !bits(x.properties[k], y.properties[k]))
+      if (!(stale.properties[i] >> k & 1u) && !bits(x.properties[k], y.properties[k]))
         return at + "property " + std::to_string(k);
     if (!transform_stale && ((!exempt && !bits(x.world, y.world)) || !bits(x.local, y.local))) return at + "transform";
     if ((!paint_stale && x.visible != y.visible) ||
         (!opacity_stale && (!same(x.opacity, y.opacity) || (!exempt && !same(x.stroke_scale, y.stroke_scale)))))
       return at + "paint";
+    if (!stale.gradient[i]) {
+      if (!x.paints != !y.paints) return at + "paints";
+      if (x.paints && !(same_paint(x.paints->fill, y.paints->fill) && same_paint(x.paints->stroke, y.paints->stroke)))
+        return at + "gradient";
+    }
     if (geometry_stale) continue;
+    if (!bits(x.paint_box, y.paint_box)) return at + "paint box";
     if (x.embedding != y.embedding || x.domain != y.domain) return at + "embedding";
     if ((!exempt && !transform_stale && !same_bounds(x.bounds, y.bounds)) || !same_bounds(x.local_bounds, y.local_bounds))
       return at + "bounds";
@@ -422,7 +443,7 @@ struct Worker::State {
     }
     o.e->run_step(sc, s, t, {});
     const eval::EvaluatedNode& n = node(sc, i);
-    detail::GeometryEffect effect{n.geometry, n.local_bounds, p.chooses && !p.chosen(n)};
+    detail::GeometryEffect effect{n.geometry, n.local_bounds, p.chooses && !p.chosen(n), n.paint_box};
     const std::size_t size = bytes_of(effect);
     memos.geometry.put(key, std::move(effect), size);
     return false;
@@ -631,7 +652,7 @@ Worker::StateParts Worker::state_parts() const {
   }
   kept_bytes(s_->none);
   const detail::Varies::Scratch& x = s_->scratch;
-  out.fixed += x.properties.capacity() * sizeof(std::uint32_t) + x.transform.capacity() + x.paint.capacity() +
+  out.fixed += x.properties.capacity() * sizeof(x.properties[0]) + x.geometry.capacity() * sizeof(x.geometry[0]) + x.transform.capacity() + x.paint.capacity() +
                x.transform_carried.capacity() + x.paint_carried.capacity() + x.paint_vo.capacity() + x.step.capacity() + x.read.capacity() + x.touched_reads.capacity() * sizeof(std::uint32_t) +
                (s_->rerun.capacity() + s_->fresh.capacity()) * sizeof(std::uint32_t) +
                s_->hops.capacity() * sizeof(State::Hop);

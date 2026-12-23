@@ -34,6 +34,8 @@ def row(fn: ast.FunctionDef):
             raise SystemExit(f"{fn.name}: an offset field with a default other than 0")
         return ("OffsetSlot" if name[7] == "U" else "StructSlot"), lit(args[0]), 0, 0
     if name.startswith("Prepend") and name.endswith("Slot") and name[7:-4] in SCALARS:
+        if lit(args[2]) is None:  # an optional scalar has no default to leave out: a snapshot's alone, which no SDK writes
+            return None
         return name[7:-4], lit(args[0]), lit(args[2]), 0
     raise SystemExit(f"{fn.name}: builder.{name} is not a call the compiled writer knows: teach fields.py and module.cpp")
 

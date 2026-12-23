@@ -37,8 +37,8 @@ class CpuStep {
  public:
   Coverage view() const & { return {width_, height_, index_, {words_.get(), word_count_}}; }
   Coverage view() const && = delete;
-  std::span<const Paint> paints() const & { return paints_; }
-  std::span<const Paint> paints() const && = delete;
+  Paints paints() const & { return {paints_, gradients_, base_}; }
+  Paints paints() const && = delete;
   // By tile. Those of an empty tile are not set.
   std::span<const TileCounts> counts() const & { return {counts_.get(), index_.size()}; }
   std::span<const TileCounts> counts() const && = delete;
@@ -65,6 +65,8 @@ class CpuStep {
   uint32_t word_count_ = 0;
   std::unique_ptr<uint32_t[]> words_;
   std::vector<Paint> paints_;
+  std::vector<PlacedGradient> gradients_;
+  std::optional<C4> base_;
   std::unique_ptr<TileCounts[]> counts_;
 };
 
