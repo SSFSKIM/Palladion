@@ -46,14 +46,24 @@
 - c1, c2: done with `rod`. c3 (the gap kept for a minus sign) is the library's, left as it is.
 - Left on purpose: at 0:57 the title goes dark before the triangle comes in. It is the end of the question and the start of the answer, and there is no object to carry across.
 
-## What still isn't good
-- 2:36 to 2:47 and 2:50 to 3:00: the point stands still while the values are read. The numbers are what the words are about, but the picture rests for ten seconds each time.
-- "up" beside a negative sine: the word names the direction, the sign says it is down. Said at 2:55, not shown.
-- 5:41: a second and a half of a bare circle at the start of "Now watch a single place".
-- 6:33 and 9:01: winding many turns shows as a moving tangent and a counter; laps lie on each other, because a drawn spiral would have a false length.
-- 9:01 to 9:12: up to 2 turns a second at 30 frames, so the point is seen in jumps.
-- `P.Indicate` on a length makes it longer for a moment (8 to 15 percent).
+# Third round, on the real voice
 
-## When the speech is bought
-- The words are final. On rehearsed speech the film is 10:19; "to about an eighth" of that is 9:02 to 11:37. If the voice is slow, the paragraph on two hundred and ten degrees and the one on degrees in `ruler` can go.
-- Three moves start on a word but keep their own length: `wrap/wind` (10 s), `below/all` (7 s), `hund/run` (11 s). Look at these first, then at the `(low, high)` moves in `below/wind`, whose words are short.
+- 10:19 on the estimate, 10:01 on the bought voice, 9:58 after this round. No spoken word was changed (compared by a script against the version the speech was bought for).
+- Two moves ended late (.03 s and .1 s). The messages gave the line and the amount; I lowered the least `run_time`, 2 to 1.7 and 1.6 to 1.3.
+- What the voice changed was not the late moves but the rests. It speaks faster and pauses longer between sentences, so moves of a fixed length ran on into silence: the first winding 1.7 s, the mirror pair 2 s. Shortened to 9 s and 6 s in all. `below/all` and `hund/run` fit as they were.
+- Long still stretches got something that the sentence itself names: at 120 degrees a "1/2" under the blue line and the calculator's old answer; at 210 degrees "across" and "up" become "left" and "down"; the old triangle in grey while "we stop asking about a triangle"; the unit 1 on the radius at "the only unit the circle knows"; a dot where the cosine starts; the point moves on while "one number goes in".
+- Three pictures came too late or left too early for the voice: the open corner now stays until "Ask for the sine", "sin(100) = ?" comes at "strangest", and the place of 1 at "watch a".
+- Making the second winding ease in and out put the label "8" at the frame's edge for a second; the checker found it. "8" now comes when 7 lands.
+- "-3" in `below` is reported as cut for half a second: known false alarm, picture left. So `--strict` fails on that one line, and every other scene is clean.
+- Working method: two pictures a second with the words said at that moment under each. The bought words' times are in the lock folders; no option of the library makes such a sheet, and for checking a real voice it is the one I wanted.
+- Whether a take is misread can't be seen from the words' times.
+
+## What still isn't good
+- 2:32 to 2:42 and 2:46 to 2:55: the point stands still while the values are read. Labels change now, the point doesn't.
+- 4:30 to 4:40: the same at t = 2, with only short emphasis.
+- 5:20 to 5:24: the circle and the waiting line stand still from "What about seven?" to "So we keep wrapping".
+- 7:24 to 7:28: the cosine is drawn in about four seconds, faster than the sine was, because its sentence is short.
+- 8:45 to 8:55: up to 2 turns a second at 30 frames, so the point is seen in jumps.
+- 9:10 to 9:16: the picture rests on the answer to sin 100.
+- Winding many turns shows as a moving tangent and a counter; the laps lie on each other, because a drawn spiral would have a false length.
+- `P.Indicate` on a length makes it longer for a moment (8 to 15 percent).

@@ -26,7 +26,7 @@ COLORS = {r"\sin": CORAL, r"\cos": BLUE, r"\theta": GOLD, "t": GOLD}
 # ------------------------------------------------------------------------------ what the scenes share
 
 def new():
-    return P.Scene(fps=30, background=BACK)
+    return P.Scene(fps=60, background=BACK)
 
 
 def say(scene, name, words):
@@ -281,7 +281,7 @@ def calculator():
             "and you get minus zero point five zero six. A side can't have a negative length. And a hundred of what?")
     what = P.VGroup(P.MathTex("100", font_size=110, color=GOLD), words("of what?", 56)).arrange(P.DOWN, buff=.4)
     what.move_to((-3.6, .3, 0))
-    scene.play(v, P.FadeOut(ground, slant, wall, square, bend, angle, run_time=.8), ask(2, v.cue("sine"), v.cue("minus")),
+    scene.play(v, P.FadeOut(ground, slant, wall, square, bend, angle, run_time=.8).at(v.cue("Ask")), ask(2, v.cue("sine"), v.cue("minus")),
                P.Indicate(asked[2][5], scale_factor=1.1, color=CORAL).at(v.cue("negative")),
                P.FadeIn(what[0], run_time=.6).at(v.cue("one hundred")), P.FadeIn(what[1], run_time=.5).at(v.cue("of what")))
     scene.wait(.4)
@@ -431,9 +431,11 @@ def point():
         y=.2, places=3)
     how = (beside(v1, "across", BLUE), beside(v2, "up", CORAL))
     how[1].align_to(how[0], P.LEFT)
+    old = [rim.fill(th), rod(rim.center, rim.xy(X.cos(th), 0), GREY, 5), rod(rim.xy(X.cos(th), 0), rim.at(th), GREY, 5)]
     v = say(scene, "point/ask", "And now comes the change of mind that everything hangs on. We stop asking about a triangle, and "
             "ask about the point. How far across is it? Call that the cosine. How high up is it? Call that the sine.")
     scene.play(v, P.FadeOut(title, note, run_time=.6).at(v.cue("We stop")),
+               P.FadeIn(*old, run_time=.7).at(v.cue("change of mind")), P.FadeOut(*old, run_time=.6).at(v.cue("and ask")),
                P.Indicate(dot, scale_factor=1.7, color=INK).at(v.cue("the point")),
                P.FadeIn(across, how[0], run_time=.6).at(v.cue("across")), P.FadeIn(n1, v1, run_time=.6).at(v.cue("cosine")),
                P.FadeIn(up, how[1], run_time=.6).at(v.cue("high")), P.FadeIn(n2, v2, run_time=.6).at(v.cue("sine")))
@@ -448,21 +450,31 @@ def point():
                             a.animate(run_time=(1, 4)).set_value(360 + 60).until(v.cue("right"))))
     scene.wait(.4)
 
+    half = P.MathTex(r"\tfrac{1}{2}", font_size=48, color=BLUE).move_to((CX - R / 4, CY - .45, 0))
+    told = P.MathTex(r"\sin", "(", r"120^\circ", ")", "=", f"{math.sin(120 * DEG):.3f}", font_size=50, color=INK).move_to((3.65, -2.3, 0))
+    told[0].set_color(CORAL), told[2].set_color(GOLD), told[5].set_color(CORAL)
+    seen_before = [display(4.6, 1.1, (3.65, -2.3)), told]
     v = say(scene, "point/obtuse", "But now we can go past ninety degrees. At a hundred and twenty, the point is half a unit to "
             "the left of the centre, so the cosine is minus one half. And its height is zero point eight six six. There is the "
             "calculator's answer.")
     scene.play(v, P.Sequential(P.Hold(), a.animate(run_time=(1.5, 4)).set_value(360 + 120).at(v.cue("past")).until(v.cue("the point"))),
+               P.FadeIn(half, run_time=.5).at(v.cue("half a unit")), P.FadeOut(half, run_time=.4).at(v.cue("And its")),
+               P.FadeIn(*seen_before, run_time=.6).at(v.cue("There is")),
                P.Indicate(v1, scale_factor=1.1, color=BLUE).at(v.cue("minus")), P.Indicate(v2, scale_factor=1.1, color=CORAL).at(v.cue("zero point")))
     scene.wait(.4)
 
+    turned = (beside(v1, "left", BLUE).align_to(how[0], P.LEFT), beside(v2, "down", CORAL).align_to(how[0], P.LEFT))
     v = say(scene, "point/minus", "Go on to two hundred and ten degrees, and the point is below the axis: the sine is minus one "
             "half. That is all a minus sign means here. Left instead of right, or down instead of up.")
-    scene.play(v, P.Sequential(P.Hold(), a.animate(run_time=(1.5, 4)).set_value(360 + 210).at(v.cue("Go")).until(v.cue("below"))),
+    scene.play(v, P.FadeOut(*seen_before, run_time=.5),
+               *(P.Sequential(P.FadeOut(was, run_time=.25).at(v.cue(word)), P.FadeIn(now, run_time=.4))
+                 for was, now, word in zip(how, turned, ("Left", "down"))),
+               P.Sequential(P.Hold(), a.animate(run_time=(1.5, 4)).set_value(360 + 210).at(v.cue("Go")).until(v.cue("below"))),
                P.Indicate(v2, scale_factor=1.1, color=CORAL).at(v.cue("minus one")),
                P.Indicate(across, scale_factor=1.1, color=BLUE).at(v.cue("Left")),
                P.Indicate(up, scale_factor=1.15, color=CORAL).at(v.cue("down")))
     scene.wait(.8)
-    scene.play(P.FadeOut(across, up, fill, radius, dot, bend, n0, v0, n1, v1, n2, v2, *how, run_time=.6))
+    scene.play(P.FadeOut(across, up, fill, radius, dot, bend, n0, v0, n1, v1, n2, v2, *turned, run_time=.6))
     return scene
 
 
@@ -515,7 +527,7 @@ def wrap():
     v = say(scene, "wrap/wind", "Now wrap it around. Don't stretch it, only bend it. It settles on the rim like thread on a "
             "spool, and every piece of it keeps its length.")
     scene.play(v, P.Add(wound), P.FadeOut(radius, one, marks[0], run_time=.5),
-               w.animate(run_time=10, rate_func=P.ease_in_out_sine).set_value(TAU).at(v.cue("wrap")))
+               w.animate(run_time=9, rate_func=P.ease_in_out_sine).set_value(TAU).at(v.cue("wrap")))
     scene.wait(.4)
 
     page = panel(("top", .9), ("mid", .9), ("low", .9), gap=.25, y=.2)
@@ -591,7 +603,8 @@ def address():
             "Cosine of t is how far across you are. Sine of t is how far up. We never had to measure an angle. One number goes "
             "in, and one number comes out.")
     scene.play(v, P.FadeIn(ring[3], dot, run_time=.6), P.FadeIn(n0, v0, how[2], run_time=.6).at(v.cue("number t")),
-               P.Sequential(P.Hold(), d.animate(run_time=(2, 5)).set_value(.8).at(v.cue("walk")).until(v.cue("stop"))),
+               P.Sequential(P.Hold(), d.animate(run_time=(1.7, 5)).set_value(.8).at(v.cue("walk")).until(v.cue("stop")),
+                            d.animate(run_time=(1.5, 5)).set_value(1.25).at(v.cue("One number goes")).until(v.end)),
                P.FadeIn(radius, across, n1, v1, how[0], run_time=.7).at(v.cue("Cosine")),
                P.FadeIn(up, n2, v2, how[1], run_time=.7).at(v.cue("Sine")),
                P.Indicate(v0, scale_factor=1.1, color=GOLD).at(v.cue("goes in")), P.Indicate(v2, scale_factor=1.1, color=CORAL).at(v.cue("comes out")))
@@ -602,12 +615,15 @@ def address():
             "to the left. The cosine of two is minus zero point four two, and the sine of two is zero point nine one.")
     scene.play(v, P.FadeIn(two, run_time=.5).at(v.cue("two")),
                P.Sequential(P.Hold(), d.animate(run_time=(1.5, 4)).set_value(2).at(v.cue("two")).until(v.cue("so we"))),
-               P.Indicate(v1, scale_factor=1.1, color=BLUE).at(v.cue("minus")), P.Indicate(v2, scale_factor=1.1, color=CORAL).at(v.cue("zero point nine")))
+               P.Indicate(v1, scale_factor=1.1, color=BLUE).at(v.cue("minus")), P.Indicate(v2, scale_factor=1.1, color=CORAL).at(v.cue("zero point nine")),
+               P.Indicate(up, scale_factor=1.08, color=CORAL).at(v.cue("high up")), P.Indicate(across, scale_factor=1.15, color=BLUE).at(v.cue("slightly")))
     scene.wait(.4)
 
     v = say(scene, "addr/see", "Take t equals pi. We're half way round: the cosine is minus one, the sine is zero. Three halves of "
             "pi is the bottom of the circle: cosine zero, sine minus one. You don't have to memorise these values. You can see them.")
     scene.play(v, P.FadeOut(two, run_time=.4),
+               *(P.Indicate(n, scale_factor=1.1, color=hue).at(v.cue(words_)) for n, hue, words_ in (
+                   (v1, BLUE, "the cosine is"), (v2, CORAL, "the sine is"), (v1, BLUE, "cosine zero"), (v2, CORAL, "sine minus"))),
                P.Sequential(P.Hold(), d.animate(run_time=(1, 3)).set_value(PI).at(v.cue("t")).until(v.cue("half")),
                             d.animate(run_time=(1, 3)).set_value(3 * PI / 2).at(v.cue("Three")).until(v.cue("the bottom")),
                             d.animate(run_time=2.2).set_value(5.2).at(v.cue("You can"))))
@@ -646,10 +662,11 @@ def again():
     v = say(scene, "again/seven", "But a number line doesn't stop at two pi. What about seven? Well, the rest of the line is still "
             "there. So we keep wrapping, right on top of the first turn. And seven lands here, a little way past the start. It is "
             "one full turn, and about zero point seven two more.")
-    scene.play(v, P.FadeIn(*old.values(), run_time=.6), P.FadeIn(free, *ticks.values(), *marks.values(), run_time=.8).at(v.cue("doesn't")),
+    scene.play(v, P.FadeIn(*old.values(), run_time=.6), P.FadeIn(free, *ticks.values(), marks[7], run_time=.8).at(v.cue("doesn't")),
+               P.FadeIn(marks[8], run_time=.4).at(v.cue("seven lands")),
                P.Indicate(marks[7], scale_factor=1.5, color=GOLD).at(v.cue("seven")),
                P.FadeOut(*old.values(), run_time=.8).at(v.cue("wrapping")),
-               P.Sequential(P.Hold(), P.Add(laid), w.animate(run_time=(2, 8)).set_value(7.1).at(v.cue("So we")).until(v.cue("here"))),
+               P.Sequential(P.Hold(), P.Add(laid), w.animate(run_time=(2, 8), rate_func=P.ease_in_out_sine).set_value(7.1).at(v.cue("So we")).until(v.cue("here"))),
                P.FadeIn(seven, run_time=.4).at(v.cue("here")),
                P.FadeOut(*(marks[k] for k in marks if k > 7), free, *ticks.values(), laid, run_time=.7).at(v.cue("past the")),
                P.FadeIn(laps[0], run_time=.7).at(v.cue("past the")),
@@ -678,7 +695,8 @@ def again():
             "past again, at one plus two pi. Another turn, and it is one plus four pi. Different numbers, but the same point. So "
             "they have the same cosine, and the same sine. Add two pi to any number, and the sine doesn't notice.")
     scene.play(v, P.FadeOut(sum_, *laps, left, seven, marks[7], run_time=.6),
-               P.FadeIn(dot, home, *walked, run_time=.5).at(v.cue("the one")), P.FadeIn(*head, rule, lines[0][0], run_time=.6).at(v.cue("the number")),
+               P.FadeIn(dot, home, *walked, run_time=.5).at(v.cue("watch a")),
+               P.Indicate(dot, scale_factor=1.7, color=INK).at(v.cue("the one")), P.FadeIn(*head, rule, lines[0][0], run_time=.6).at(v.cue("the number")),
                P.Sequential(P.Hold(), d.animate(run_time=(2, 5)).set_value(1 + TAU).at(v.cue("One full")).until(v.cue("at one")),
                             P.FadeIn(lines[1][0], run_time=.5),
                             d.animate(run_time=(1.2, 4)).set_value(1 + 2 * TAU).at(v.cue("Another")).until(v.cue("one plus four")),
@@ -732,8 +750,8 @@ def below():
                P.Indicate(minus[1], scale_factor=1.12, color=CORAL).at(v.cue("down")),
                P.ReplacementTransform(one, names[0], run_time=.6).at(v.cue("every pair")),
                P.ReplacementTransform(marks[1], names[1], run_time=.6).at(v.cue("every pair")),
-               P.Sequential(d.animate(run_time=2.4).set_value(2.3).at(v.cue("every pair") + .7), d.animate(run_time=3.2).set_value(.5),
-                            d.animate(run_time=2).set_value(1.1)),
+               P.Sequential(d.animate(run_time=2.4).set_value(2.3).at(v.cue("every pair") + .7), d.animate(run_time=2.2).set_value(.5),
+                            d.animate(run_time=1.4).set_value(1.1)),
                P.FadeIn(same, run_time=.7).at(v.cue("the cosine")), P.FadeIn(flip, run_time=.7).at(v.cue("the sine")))
     scene.wait(.4)
 
@@ -819,7 +837,7 @@ def graph():
     v = say(scene, "graph/height", "This famous wave is nothing but the height of a walking point, spread out along the distance it "
             "has walked. The golden arc and the golden line are the same length, at every moment.")
     scene.play(v, P.Sequential(P.Add(keep), P.FadeOut(drawn, run_time=.1), d.animate(run_time=(2, 5)).set_value(.5).until(v.cue("spread")),
-                               d.animate(run_time=(3, 9)).set_value(5.2).until(v.cue("at every"))),
+                               d.animate(run_time=(3, 9), rate_func=P.ease_in_out_sine).set_value(5.2).until(v.end)),
                P.FadeIn(sine, run_time=.6).at(v.cue("wave")))
     scene.wait(.4)
 
@@ -858,6 +876,7 @@ def graph():
     cosine = tex(r"\cos", "t", size=46).move_to(flat(TAU, -.45, low))
     law = tex(r"\cos", r"\left(", "t", "-", r"\tfrac{\pi}{2}", r"\right)", "=", r"\sin", "t", size=72).move_to((1.7, -1.9, 0))
     law[4].set_color(GOLD)
+    top = P.Dot(flat(0, 1, low), radius=.12, color=BLUE, z_index=3)
     v = say(scene, "graph/cosine", "Walk again, and the blue length draws its own wave. It is the same wave. It just starts at the top. "
             "Let it run on to the left, below zero. Now slide it along by a quarter turn, by half of pi, and lift it up. It lies "
             "exactly on the sine.")
@@ -867,7 +886,8 @@ def graph():
                                back.animate(run_time=(1.2, 4)).set_value(-PI / 2).at(v.cue("to the left")).until(v.cue("Now")),
                                slide.animate(run_time=(1.5, 6)).set_value(PI / 2).until(v.cue("and lift")),
                                lift.animate(run_time=(1.2, 4)).set_value(high).until(v.cue("exactly"))),
-               P.FadeIn(cosine, run_time=.5).at(v.cue("the same wave")), P.FadeOut(cosine, run_time=.4).at(v.cue("Now slide")),
+               P.FadeIn(cosine, run_time=.5).at(v.cue("the same wave")),
+               P.FadeIn(top, run_time=.4).at(v.cue("starts at")), P.FadeOut(top, run_time=.4).at(v.cue("Let it")), P.FadeOut(cosine, run_time=.4).at(v.cue("Now slide")),
                P.FadeOut(*copy, *says2, run_time=.6).at(v.cue("Let it")), P.FadeIn(*before, run_time=.6).at(v.cue("run on")),
                keep.animate(run_time=.6).set_opacity(.45).set_stroke(width=16).at(v.cue("and lift")),
                P.FadeOut(*page2, *before, paid2, run_time=.8).at(v.cue("and lift")),
@@ -910,7 +930,7 @@ def ruler():
                P.FadeIn(height, n1, v1, run_time=.6).at(v.cue("The height")),
                P.Sequential(P.Hold(), part.animate(run_time=(1, 3)).set_value(1).at(v.cue("Walk")).until(v.cue("The height")),
                             log.animate(run_time=(2, 5)).set_value(math.log(.5)).at(v.cue("shorter")).until(v.cue("At one half")),
-                            log.animate(run_time=(1.6, 5)).set_value(math.log(.1)).at(v.cue("four eight") + .4).until(v.cue("it is"))),
+                            log.animate(run_time=(1.3, 5)).set_value(math.log(.1)).at(v.cue("four eight") + .4).until(v.cue("it is"))),
                P.Indicate(v1, scale_factor=1.1, color=CORAL).at(v.cue("zero point eight")))
     scene.wait(.4)
 
@@ -936,7 +956,7 @@ def ruler():
                P.LaggedStart(*(P.FadeIn(m, run_time=.5) for m in marks), lag_ratio=.35).at(v.cue("degrees")),
                P.FadeIn(reads[0], same, run_time=.7).at(v.cue("five point")), P.FadeIn(reads[1:], run_time=.7).at(v.cue("The height")),
                P.Indicate(v1, scale_factor=1.1, color=CORAL).at(v.cue("The height")))
-    scene.wait(.8)
+    scene.wait(.5)
     scene.play(P.FadeOut(*marks, reads, same, n0, v0, n1, v1, walked, dot, height, run_time=.6))
     scene.play(log.animate(run_time=1.8).set_value(math.log(long / R)), x0.animate(run_time=1.8).set_value(CX + R),
                y0.animate(run_time=1.8).set_value(CY))
@@ -966,10 +986,12 @@ def hundred():
                                    align=P.LEFT)
     ring = wound_circle(rim)
     scene.add(*ring[:3])
+    unit = P.MathTex("1", font_size=46, color=INK).move_to(rim.xy(.5, .12))
     v = say(scene, "hund/ask", "So let's answer the calculator's strangest question: the sine of one hundred. One hundred of what? Of the "
             "only unit the circle knows. One hundred times its radius, walked along the rim.")
-    scene.play(v, P.FadeIn(case, ring[3], dot, run_time=.6), P.FadeIn(ask, run_time=.7).at(v.cue("the sine")), P.Add(*walked),
-               P.FadeIn(radius, run_time=.6).at(v.cue("radius")), P.FadeIn(walk, laps, run_time=.7).at(v.cue("walked")))
+    scene.play(v, P.FadeIn(case, ring[3], dot, run_time=.6), P.FadeIn(ask, run_time=.7).at(v.cue("strangest")), P.Add(*walked),
+               P.FadeIn(radius, unit, run_time=.6).at(v.cue("only unit")), P.FadeOut(unit, run_time=.4).at(v.cue("along")),
+               P.Indicate(unit, scale_factor=1.4, color=INK).at(v.cue("its radius")), P.FadeIn(walk, laps, run_time=.7).at(v.cue("walked")))
     scene.wait(.3)
 
     v = say(scene, "hund/run", "Off we go. Every turn uses up another six point two eight, and every turn brings us back to where we "
