@@ -1,5 +1,6 @@
 #include "palladion/render/coverage2d/frame_data.h"
 
+#include <cstdlib>
 #include <algorithm>
 #include <atomic>
 #include <stdexcept>
@@ -9,6 +10,14 @@
 #include "palladion/render/tier0/strips.h"
 
 namespace palladion::render::coverage2d {
+namespace {
+// Trial (scratch/old-bytes): the flattening tolerance, px, by PLD_TOL.
+float trial_tolerance() {
+  static const float v = [] { const char* e = std::getenv("PLD_TOL"); return e ? std::strtof(e, nullptr) : tier0::kFlattenTolerance; }();
+  return v;
+}
+}  // namespace
+
 
 struct FrameData::Slot {
   ir::Hash hash;
@@ -57,7 +66,7 @@ const StepData* FrameData::build(const ir::Hash& step, const regions::FrameConte
     try {
       std::call_once(once_, [&] {
         drawn_ = std::make_unique<const CpuFrame>(frame_, int(context.settings.output_width), int(context.settings.output_height),
-                                                  context.resources, tier0::kFlattenTolerance, Keys::Write, reuse_, outlines_);
+                                                  context.resources, trial_tolerance(), Keys::Write, reuse_, outlines_);
       });
       regions::WorkerLease lease;
       std::unique_ptr<CpuExecutor> own;
@@ -94,7 +103,7 @@ const FrontData* FrameData::front(const ir::Hash& step, const regions::FrameCont
     auto& u = s->front.upload;
     try {
       u = bin::build(*frame_, s->front.step, int(context.settings.output_width), int(context.settings.output_height),
-                     context.resources, tier0::kFlattenTolerance, paths_.get());
+                     context.resources, trial_tolerance(), paths_.get());
     } catch (const std::exception& e) {
       u = {};
       u.refusal = *e.what() ? e.what() : "coverage2d: a step could not be laid out";

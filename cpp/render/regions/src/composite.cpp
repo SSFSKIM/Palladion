@@ -1,6 +1,7 @@
 #include "palladion/render/regions/composite.h"
 #include "palladion/render/regions/composite_step.h"
 
+#include <cstdlib>
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -588,6 +589,9 @@ CompositeFrame::CompositeFrame(const scene::FrameDescription& d, const schema::P
   if (shown == "test:reinhard-w4") view_ = 1;
   for (std::size_t i = 0; i < kOcio.count; ++i)
     if (shown == kOcio.views[i].name) view_ = kOcio.views[i].shader_id;
+  // Trial (scratch/old-bytes): the price of the view transform, by drawing with the one-line one.
+  static const bool plain = std::getenv("PLD_PLAIN_VIEW") != nullptr;
+  if (plain && view_) view_ = 1;
   if (view_ > 0xff || steps_ > 0xffff) throw std::invalid_argument("view index or shutter steps exceed the composite push field");
   if (!view_ && d.scene3) {
     const auto scene_draw = [](const scene::Draw3& draw) {
