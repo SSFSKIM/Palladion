@@ -4,6 +4,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -27,6 +28,7 @@ class Residents final : public ResidentStore {
   }
 
   std::shared_ptr<const ResidentSet> request(const ResidentRequest&) override;
+  std::shared_ptr<const ResidentSet> join(std::span<const std::shared_ptr<const ResidentSet>> parts) override;
 
   // The core's name for a set, which keeps the set. Null for a set of another store.
   std::shared_ptr<const RangeSet> rangeSet(const std::shared_ptr<const ResidentSet>&) const;
@@ -60,6 +62,7 @@ class Residents final : public ResidentStore {
   std::shared_ptr<const Set> known(const ResidentRequest&, std::uint64_t hash, std::unique_lock<std::mutex>&) const;
   std::shared_ptr<Content> content(const ResidentRequest&, const ir::Hash&);  // under m_
   void measure(const ResidentLoader&, Content&, bool wait);
+  void seal(Set&, bool stage) const;  // what the core reads of it, once every content is measured
   std::string learnStaged();  // empty, or why it is not known yet
   bool staged();
 
@@ -71,8 +74,9 @@ class Residents final : public ResidentStore {
   // Weak: a content goes with the last set that names it once its range is not there either, a set with its last frame.
   std::unordered_map<ResidentKey, std::weak_ptr<Content>, ResidentKeyHash> contents_;
   std::unordered_multimap<std::uint64_t, std::weak_ptr<const Set>> sets_;  // by a hash of the request
+  std::map<std::vector<SetId>, std::weak_ptr<const Set>> joined_;  // by its parts
   std::unordered_map<RangeId, std::shared_ptr<Content>> there_;
-  std::size_t sweepContents_ = 64, sweepSets_ = 64;
+  std::size_t sweepContents_ = 64, sweepSets_ = 64, sweepJoined_ = 64;
   RangeId lastRange_ = 0;
   SetId lastSet_ = 0;
   std::uint64_t measured_ = 0;

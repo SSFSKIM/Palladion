@@ -16,6 +16,7 @@
 #include <functional>
 #include <memory>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -101,6 +102,14 @@ class ResidentStore {
  public:
   virtual ~ResidentStore() = default;
   virtual std::shared_ptr<const ResidentSet> request(const ResidentRequest&) = 0;  // throws what the loader does
+  // One set of all that a frame reads through several clients, for Described::residents. Each client reads by its own set
+  // still: its places, sizes and pin() hold in a frame that names the joined one. A content that two parts name is one
+  // range. A null part is left out, a single one is given back as it is, and none at all is null. The same parts in
+  // the same order give the same set for as long as somebody keeps it. (Not pure: a test's store may have one client.)
+  virtual std::shared_ptr<const ResidentSet> join(std::span<const std::shared_ptr<const ResidentSet>> parts) {
+    (void)parts;
+    throw std::logic_error("this resident store joins no sets");
+  }
 };
 
 }  // namespace palladion::render::loop
