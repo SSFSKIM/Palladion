@@ -27,4 +27,5 @@ scene.add(ax)
 scene.play(P.Create(curve), P.FadeIn(name))
 scene.play(P.LaggedStart(*(P.GrowFromCenter(d) for d in discs), lag_ratio=.2, run_time=3))
 scene.play(view.animate.orbit(-50 * P.DEGREES), run_time=4)
-P.run(scene)
+if __name__ == "__main__":
+    P.run(scene)
