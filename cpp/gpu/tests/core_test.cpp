@@ -12884,6 +12884,39 @@ TEST(Device, ASubmitGoesBeforeTheNextOfManyFrees) {
     frame->release();
 }
 
+// Frees that have fallen behind what is let go wait for no submit: a step with more than a 64th of the device's memory
+// to free makes them all while a submit is in.
+TEST(Device, ABacklogOfFreesWaitsForNoSubmit) {
+    using detail::Core;
+    DeviceOptions o;
+    o.budgets.resident = 1024 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto& core = detail::coreOf(f.d());
+    const uint64_t share = f.d().facts().limits.memoryBudget / 64;
+    auto frame = f.admit(256);
+    Builder b;
+    b.compute({{b.scratch(256), W, kStageCompute}});
+    const auto rec = f.record(frame, b.build());
+    std::vector<std::shared_ptr<ResidentRange>> ranges;
+    for (int i = 0; i < 4; ++i) ranges.push_back(f.d().allocate(f.d().residentBudget(), share / 4 + 1 * MiB, "range"));
+    ranges.clear();
+    f.d().residentBudget().setLimit(1);  // all of them are past it
+    ASSERT_EQ(f.d().outstanding().pendingFrees, 4u);
+    detail::resetInstruments();
+    core.armPark(Core::ParkPoint::Submission);
+    std::thread submitter([&] { f.submitAll(rec); });
+    const bool submitting = core.waitParked(Core::ParkPoint::Submission, 10'000);
+    std::thread sweep([&] { EXPECT_TRUE(f.d().reclaim()); });
+    EXPECT_TRUE(within10s([&] { return backendFrees() == 4; })) << "the backlog waited for the submit";
+    core.releasePark(Core::ParkPoint::Submission);
+    submitter.join();
+    sweep.join();
+    EXPECT_TRUE(submitting);
+    EXPECT_EQ(core.reclaimStats().yieldedToSubmits, 0u);
+    f.t->completeAll();
+    frame->release();
+}
+
 // Ranges whose size changes every frame, with frames always in flight (graph-entries-cost's case at a 32nd of its size:
 // 32 MB in a budget of 1 GiB). What the layer keeps for reuse stays within what the live ones leave of the budget, but
 // for its size classes' eighth, by frees that are the reclaim step's alone; nothing is refused, and most ranges find

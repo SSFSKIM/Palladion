@@ -3102,6 +3102,9 @@ public:
     std::optional<SystemMemory> systemMemory_;  // as the backend last reported it; none: it has reported none
     // The default limits, each a fraction of the device's memory: a half for frames, an eighth each for the rest.
     static constexpr uint64_t kFrameShare = 2, kOtherShare = 8;
+    // What of the device's memory may wait for its free in one step that lets submits go first (freeNow). Beside the
+    // default limits a twelfth is left (gpu.h, BudgetLimits).
+    static constexpr uint64_t kBacklogShare = 64;
     uint64_t defaultFrameLimit_ = 0;  // the frame budget's where no owner sets one: its bound then follows the same share
     bool systemShort_ = false;        // the process held more than its budget, and the limit does not fit yet
     // While the frame pool's bound is lowered (BudgetImpl::systemBound), when a step is due to read the system's budget again.
@@ -6198,10 +6201,14 @@ void DeviceImpl::letGo(const Allocation& a, TableIndex entry, BudgetImpl* root, 
 std::vector<DeviceImpl::Retired> DeviceImpl::freeNow(const std::vector<Retired>& rs) {
     RoleScope role_(Role::Reclaiming);
     std::vector<Retired> left = rs;  // each one's parts the backend still holds
-    for (Retired& r : left) r.after = 0;  // asked again now: only this answer counts
+    uint64_t bytes = 0;
+    for (Retired& r : left) r.after = 0, bytes += r.alloc.bytes;  // asked again now: only this answer counts
+    // Submits go before each free, unless the frees have fallen behind what is let go: a step that waits frees slower
+    // than a busy loop can make, and what waits for its free is in no bound. The next step finds what came meanwhile.
+    const bool gives = bytes <= facts_.limits.memoryBudget / kBacklogShare;
     for (Retired& r : left)
         if (r.placed) {
-            submits_.yield(false);
+            if (gives) submits_.yield(false);
             r.after = backend_->unplaceTexture(r.placed);
             if (!r.after) r.placed = 0;
         }
@@ -6211,7 +6218,7 @@ std::vector<DeviceImpl::Retired> DeviceImpl::freeNow(const std::vector<Retired>&
         Retired& r = left[i];
         if (!r.alloc.id) continue;
         const MemKind kind = r.alloc.kind;
-        submits_.yield(r.aged);
+        if (gives) submits_.yield(r.aged);
         parkAt(ParkPoint::Freeing);  // testing: past the submits, its free not yet asked
         const uint64_t before = backend_->releasedHereSoFar();
         const Serial s = backend_->free(r.alloc);
