@@ -179,8 +179,8 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
       Part part{.draw = i, .meshes = draw.mesh, .mesh = mesh, .opaque = opaque};
       if (same.next[i] != Alike::kNone) {
         scene::Encoder e("palladion.rays.meshes.v1");
-        e.raw(&draw.mesh, sizeof draw.mesh);
-        for (std::uint32_t k = same.next[i]; k != Alike::kNone; k = same.next[k]) part.more.push_back(k), e.raw(&draws[k].mesh, sizeof draws[k].mesh);
+        e.hash(draw.mesh);
+        for (std::uint32_t k = same.next[i]; k != Alike::kNone; k = same.next[k]) part.more.push_back(k), e.hash(draws[k].mesh);
         part.meshes = e.done();
       }
       if (mesh) {
