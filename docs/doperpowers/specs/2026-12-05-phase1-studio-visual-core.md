@@ -30,7 +30,7 @@ All five hold on the Apple M1 Max (Metal 4) and on the Linux reference machine (
 | Subjects and styles beyond the owner's lessons | – | `A1`'s added video | `C10`'s `M2b` |
 | Speed of a finished file, by subject | `C11`'s unseen set, drawn again each time an aim is said to be met (`perf/c11/unseen.md`, with the forty-seventh landing) | – | `C11` |
 
-A sample in the second column is named, not passed. Scenes made to measure or build something, such as those for thousands of objects in 3D (2026-12-23), are development scenes and fill no cell.
+A sample in the second column is named, not passed. `C3`'s lessons, which stand for mathematics, narration and revising, are on hold since 2026-12-24: the owner wants an agent skill for writing films first ("We'll add agent skill for it later"). Until they run, those three parts are unproven. Scenes made to measure or build something, such as those for thousands of objects in 3D (2026-12-23), are development scenes and fill no cell.
 
 `A1`'s added video is chosen to fill the most empty cells: for example a subject outside the owner's lessons that mixes illustration, 3D and a generated cut, and is then revised once in earnest.
 
