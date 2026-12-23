@@ -82,8 +82,16 @@ std::shared_ptr<const scene::OpenedScene> opened_scene(const PackageFile& file) 
   return opened(package, d);
 }
 
-Shown shown_by(const scene::FrameDescription& d) {
-  return {scene::sections_digest(d), render::source::has_3d(d)};
+Shown shown_by(const scene::OpenedScene& scene, const scene::FrameDescription& d) {
+  ir::Hash key = scene::sections_digest(d);
+  // What the engine that built the package wrote round its shaders (package.fbs, ShaderBuild): the picture does not say it.
+  if (!d.effects.empty()) {
+    const auto* generator = scene.container().package()->baked()->shader_build()->generator()->bytes();
+    std::vector<std::uint8_t> both(key.bytes.begin(), key.bytes.end());
+    both.insert(both.end(), generator->begin(), generator->end());
+    key = ir::blake3(both);
+  }
+  return {key, render::source::has_3d(d)};
 }
 
 // Shared out among threads in blocks, since a shot's frames cost many times another's; a worker describes a frame by what
@@ -111,7 +119,7 @@ std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const sc
           if (i > first && scene->holds_between(frames[i - 1], frames[i], shutter))
             out[i] = out[i - 1];
           else if (const auto description = worker.describe(frames[i], blur, said[t]))
-            out[i] = shown_by(*description);
+            out[i] = shown_by(*scene, *description);
           else
             failed = true;
         }
@@ -152,7 +160,7 @@ struct Plans {
     ir::Hash package;
     render::source::Blur blur;
     PackagePlan plan;
-    std::size_t frames() const { return plan->keys.size() + kFormulaFrames * plan->formulas->surfaces().size(); }
+    std::size_t frames() const { return plan->keys.size() + kFormulaFrames * plan->brought.formulas->surfaces().size(); }
   };
   std::mutex m;
   std::vector<Kept> kept;  // the last used first
@@ -178,7 +186,7 @@ PackagePlan plan_of(const ir::Hash& package, const std::function<std::shared_ptr
   if (!shown) return nullptr;
   auto plan = std::make_shared<PlannedFrames>();
   for (const Shown& s : *shown) plan->keys.push_back(s.key);
-  plan->formulas = render::source::formulas_of(scene);
+  plan->brought = render::source::brought_by(scene);
   Plans& p = plans();
   std::lock_guard lock(p.m);
   if (PackagePlan other = p.find(package, blur)) return other;
@@ -227,6 +235,8 @@ std::string loop_only(const schema::ScenePackage& package) {
       for (const schema::Property* p : *n.properties())
         if (p->id() == schema::PropertyId::LayerOpacity && !is_one(*p)) return it(i, fades);
   }
+  if (nodes && package.composition()->effects() && package.composition()->effects()->size())
+    return it(package.composition()->effects()->Get(0), " is a shader done to the frame");
   if (const auto* tracks = nodes ? package.composition()->tracks() : nullptr)
     for (const schema::Track* t : *tracks)
       if (t->property() == schema::PropertyId::LayerOpacity && t->node() < nodes->size()) return it(t->node(), fades);

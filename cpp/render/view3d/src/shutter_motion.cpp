@@ -124,7 +124,7 @@ std::string mismatch(const SizeContext& c) {
   if (p[Steps].u < 4 || p[Steps].u % 4) return "the shutter takes four steps or a multiple of it";
   if (p[Overlays].u && (p[Overlays].u != p[Steps].u || p[Overlays].u > kOverlays)) return "the shutter takes one overlay, or one for each of its steps, eight at the most";
   if (c.nodes.front()->inputs[Seen].size() != kViews) return "the shutter has two views";
-  if (c.nodes.front()->inputs[Formulas].size() != view->view3d.surfaces.size()) return "the shutter's surfaces do not match the prepared description";
+  if (c.nodes.front()->inputs[Formulas].size() != view->view3d.surface_groups) return "the shutter's surfaces do not match the prepared description";
   return "";
 }
 

@@ -1,0 +1,586 @@
+#include "compile.h"
+
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstring>
+#include <filesystem>
+#include <map>
+#include <regex>
+#include <set>
+#include <stdexcept>
+#include <utility>
+
+#include "modules.h"
+#include "palladion/shaderc/spirv.h"
+#include "wrapper.h"
+
+namespace palladion::shaderc {
+namespace {
+
+using Slang::ComPtr;
+using slang::TypeReflection;
+
+constexpr const char* kWrapperFile = "pld_wrapper.slang";
+
+
+std::string blob_text(slang::IBlob* b) { return b ? std::string(static_cast<const char*>(b->getBufferPointer()), b->getBufferSize()) : std::string(); }
+
+/// Text with its comments and strings blanked, so that a word found there is code.
+std::string code_of(const std::string& s) {
+  std::string o = s;
+  for (std::size_t i = 0; i < s.size();) {
+    const auto blank_to = [&](std::size_t end) {
+      for (end = std::min(end, s.size()); i < end; ++i)
+        if (s[i] != '\n') o[i] = ' ';
+    };
+    if (s.compare(i, 2, "//") == 0) blank_to(s.find('\n', i));
+    else if (s.compare(i, 2, "/*") == 0) blank_to(s.find("*/", i + 2) == s.npos ? s.size() : s.find("*/", i + 2) + 2);
+    else if (s[i] == '"') {
+      std::size_t k = i + 1;
+      while (k < s.size() && s[k] != '"' && s[k] != '\n') k += s[k] == '\\' ? 2 : 1;
+      blank_to(k + 1);
+    } else ++i;
+  }
+  return o;
+}
+
+std::uint32_t line_at(const std::string& s, std::size_t at) { return 1 + std::uint32_t(std::count(s.begin(), s.begin() + std::ptrdiff_t(at), '\n')); }
+
+class Job {
+ public:
+  Job(slang::ISession& session, const std::set<std::string>& closed, const wire::CompileT& request, std::string ours = "") : session_(session), closed_(closed), q_(request), ours_(std::move(ours)), out_(std::make_unique<wire::CompiledT>()) {
+    out_->kernel = "";
+    main_ = q_.files.empty() ? std::string() : q_.files[0]->path;
+    const std::string code = q_.files.empty() ? std::string() : code_of(q_.files[0]->text);
+    std::smatch found;
+    if (std::regex_search(code, found, std::regex("\\b(struct|class|enum|typealias)\\s+" + std::regex_replace(q_.type_name, std::regex("[^A-Za-z0-9_]"), "") + "\\b")))
+      declared_ = line_at(code, std::size_t(found.position(0)));
+  }
+
+  std::unique_ptr<wire::CompiledT> run() {
+    if (words() && types() && fields()) code();
+    if (std::any_of(out_->messages.begin(), out_->messages.end(), [](const auto& m) { return m->error; })) out_->codes.clear(), out_->examined.clear();
+    return std::move(out_);
+  }
+
+ private:
+  bool say(std::string text, std::string file = {}, std::uint32_t line = 0, bool error = true) {
+    auto m = std::make_unique<wire::MessageT>();
+    m->error = error;
+    m->file = file.empty() ? main_ : std::move(file);
+    m->line = file.empty() && !line ? declared_ : line;
+    m->text = std::move(text);
+    for (const auto& had : out_->messages)
+      if (had->file == m->file && had->line == m->line && had->text == m->text) return !error;
+    out_->messages.push_back(std::move(m));
+    return !error;
+  }
+
+  /// The compiler's messages, each a row: code, severity, file, line, column, their ends, text. An error's own row says
+  /// what is wrong in general and its span what is wrong there.
+  void take(slang::IBlob* rows) {
+    struct Row {
+      std::string code, severity, file, text;
+      std::uint32_t line = 0;
+    };
+    std::vector<Row> all;
+    const std::string s = blob_text(rows);
+    for (std::size_t i = 0; i < s.size();) {
+      std::size_t end = s.find('\n', i);
+      if (end == s.npos) end = s.size();
+      std::vector<std::string> f;
+      for (std::size_t a = i;;) {
+        const std::size_t t = f.size() < 7 ? std::min(s.find('\t', a), end) : end;
+        f.push_back(s.substr(a, t - a));
+        if (t >= end) break;
+        a = t + 1;
+      }
+      i = end + 1;
+      if (f.size() == 8) all.push_back({f[0], f[1], f[2], f[7], std::uint32_t(std::strtoul(f[3].c_str(), nullptr, 10))});
+    }
+    bool placed = false;
+    std::string general;
+    for (std::size_t k = 0; k < all.size(); ++k) {
+      const Row& r = all[k];
+      const bool error = r.severity == "error" || r.severity == "fatal error";
+      if (!error && r.severity != "warning") continue;
+      if (r.code == "E39999" || r.code == "E40003") continue;  // that an import failed, or that it stops: another row says why
+      std::string text = r.text;
+      if (k + 1 < all.size() && all[k + 1].severity == "span" && !all[k + 1].text.empty()) text = all[k + 1].text;
+      while (!text.empty() && (text.back() == '.' || text.back() == '\n')) text.pop_back();
+      const bool theirs = std::any_of(q_.files.begin(), q_.files.end(), [&](const auto& f) { return f->path == r.file; });
+      if (!theirs && error && r.code == "E36107") {  // of a function some target lacks: a note of it says which, and where it is used
+        const auto use = std::find_if(all.begin() + std::ptrdiff_t(k), all.end(), [&](const Row& n) {
+          return n.severity == "note" && n.text.starts_with("see using of '") && std::any_of(q_.files.begin(), q_.files.end(), [&](const auto& f) { return f->path == n.file; });
+        });
+        if (use != all.end()) {
+          const std::string name = use->text.substr(14, use->text.rfind('\'') - 14);
+          static const std::regex slope("(.*\\.)?(ddx|ddy|fwidth|Sample|SampleBias|SampleCmp|CalculateLevelOfDetail).*");
+          say(name.find("DescriptorHandle") != name.npos || name == "vector.init" ? "makes a texture's or a sampler's handle, or takes one apart; a handle is a field of Params as it is"
+              : std::regex_match(name, slope)                                    ? kSlope
+                                                                                 : "uses " + name + ", which Vulkan and Metal do not both have where a package's shader runs",
+              use->file, use->line);
+          placed = true;
+          continue;
+        }
+      }
+      if (theirs) say(text, r.file, r.line, error), placed |= error;
+      else if (error && general.empty()) general = text;
+    }
+    if (!placed && !general.empty()) {
+      const bool closed = general.find("not accessible") != general.npos;
+      say(general + (closed ? "; in a file that marks its names public, the shader, its Params and each field are public too" : ""));
+    }
+  }
+
+  /// What a shader's text may not say: the code of a target of its own, which is read in the SPIR-V alone.
+  bool words() {
+    static const std::regex word("\\b(__(target|stage_switch|specialized|intrinsic|require|magic|glsl|spirv|metal|hlsl|wgsl|cuda)[A-Za-z0-9_]*|spirv_asm)\\b");
+    bool ok = !q_.files.empty() || say("has no source");
+    for (const auto& f : q_.files) {
+      if (f->path.starts_with("palladion/")) ok = say("is named as a module of the engine's", f->path);
+      const std::string code = code_of(f->text);
+      for (std::sregex_iterator i(code.begin(), code.end(), word), end; i != end; ++i)
+        ok = say("uses " + i->str() + ", which can make one backend's code another's; a package's shader is one text for both", f->path, line_at(code, std::size_t(i->position())));
+    }
+    return ok;
+  }
+
+  bool types() {
+    ComPtr<slang::IBlob> d;
+    slang::IModule* author = session_.loadModule(main_.c_str(), d.writeRef());
+    take(d);
+    if (!author) return out_->messages.empty() ? say("does not compile") : false;
+    for (SlangInt32 k = 0; k < author->getDependencyFileCount(); ++k) {
+      if (closed_.count(author->getDependencyFilePath(k))) return say("imports a module of palladion.graph, the engine's own; a package's shader imports palladion.shader");
+    }
+    // A module of ours that sees both the author's names and the interfaces.
+    const std::string look = "import palladion.graph.package;\nimport \"" + main_ + "\";\n";
+    seen_ = session_.loadModuleFromSourceString((ours_ + "pld_look").c_str(), (ours_ + "pld_look.slang").c_str(), look.c_str(), d.writeRef());
+    take(d);
+    if (!seen_) return out_->messages.empty() ? say("does not compile") : false;
+    layout_ = seen_->getLayout(0, d.writeRef());
+    TypeReflection* type = layout_->findTypeByName(q_.type_name.c_str());
+    if (!type || type->getKind() != TypeReflection::Kind::Struct) {
+      std::string has;
+      slang::DeclReflection* r = author->getModuleReflection();
+      for (unsigned k = 0; k < r->getChildrenCount(); ++k)
+        if (auto* c = r->getChild(k); c->getKind() == slang::DeclReflection::Kind::Struct && c->getName()) has += (has.empty() ? "" : ", ") + std::string(c->getName());
+      return say("has no type " + q_.type_name + (has.empty() ? "" : "; its types are " + has));
+    }
+    const auto is = [&](const char* interface) { return layout_->isSubType(type, layout_->findTypeByName(interface)); };
+    if (q_.texel) {
+      if (!is("IDataTexel")) return say(q_.type_name + " is no IDataTexel, which a texture is made by");
+      point_ = kDataTexel;
+      return texel();
+    }
+    point_ = is("IFrameFilter") ? kFrameFilter : kFrameEffect;
+    if (point_ == kFrameEffect && !is("IFrameEffect")) return say(q_.type_name + " is neither an IFrameEffect nor an IFrameFilter, which an effect is");
+    return true;
+  }
+
+  static std::string full_name(TypeReflection* t) {
+    ComPtr<slang::IBlob> n;
+    t->getFullName(n.writeRef());
+    std::string s = blob_text(n);
+    while (!s.empty() && !s.back()) s.pop_back();
+    return s;
+  }
+
+  bool texel() {
+    TypeReflection* t = layout_->findTypeByName((q_.type_name + ".Texel").c_str());
+    const std::string name = t ? full_name(t) : std::string();
+    static const std::map<std::string, Format> known = {{"float", kHalf}, {"vector<float,2>", kHalf2}, {"vector<float,4>", kHalf4}, {"uint", kUint1}, {"vector<uint,2>", kUint2}, {"vector<uint,4>", kUint4}};
+    const auto at = known.find(name);
+    if (at == known.end()) return say(q_.type_name + "'s Texel is " + (name.empty() ? "not known" : name) + "; a texture holds float, float2, float4, uint, uint2 or uint4");
+    format_ = at->second;
+    if (q_.full && format_ <= kHalf4) format_ = Format(format_ + kFloat1);
+    out_->format = format_;
+    return true;
+  }
+
+  bool fields() {
+    out_->point = point_;
+    out_->line = declared_;
+    TypeReflection* params = layout_->findTypeByName((q_.type_name + ".Params").c_str());
+    if (!params || params->getKind() != TypeReflection::Kind::Struct) return say(q_.type_name + "'s Params is no struct");
+    bool ok = true;
+    for (unsigned k = 0; k < params->getFieldCount(); ++k) {
+      slang::VariableReflection* v = params->getFieldByIndex(k);
+      TypeReflection* t = v->getType();
+      auto f = std::make_unique<wire::FieldT>();
+      f->name = v->getName() ? v->getName() : "";
+      const std::string name = full_name(t);
+      const auto refuse = [&](const std::string& why) { ok = say("Params' field \"" + f->name + "\" is a " + name + "; " + why, main_, field_line(f->name)); };
+      std::uint32_t elements = 1;
+      if (t->getKind() == TypeReflection::Kind::Array) {
+        elements = std::uint32_t(t->getElementCount());
+        t = t->getElementType();
+        if (!elements || elements > 1024) {
+          refuse("an array has 1 to 1024 entries; a longer table is a texture, made by an IDataTexel");
+          continue;
+        }
+      }
+      const std::string of = full_name(t);
+      constexpr const char* kinds = "a field is float, int, uint, bool, a vector or matrix of them, an array of those, a Tex2D, a Tex2DUint or a Sampler";
+      if (of == "DescriptorHandle<Texture2D<vector<float,4>>>" || of == "DescriptorHandle<Texture2D<uint>>" || of == "DescriptorHandle<SamplerState>") {
+        f->type = of == "DescriptorHandle<SamplerState>" ? kSampler : of == "DescriptorHandle<Texture2D<uint>>" ? kTextureUint : kTexture;
+        if (elements > 1) {
+          refuse("textures and samplers are fields of their own, not an array's");
+          continue;
+        }
+      } else {
+        using K = TypeReflection::Kind;
+        const K kind = t->getKind();
+        const auto scalar = t->getScalarType();
+        if ((kind != K::Scalar && kind != K::Vector && kind != K::Matrix) || (scalar != TypeReflection::Float32 && scalar != TypeReflection::Int32 && scalar != TypeReflection::UInt32 && scalar != TypeReflection::Bool)) {
+          refuse(kinds);
+          continue;
+        }
+        f->type = scalar == TypeReflection::Float32 ? kFloat : scalar == TypeReflection::Int32 ? kInt : scalar == TypeReflection::UInt32 ? kUint : kBool;
+        f->size = std::uint8_t(kind == K::Scalar ? 1 : kind == K::Vector ? t->getElementCount() : t->getColumnCount());
+        f->elements = elements * (kind == K::Matrix ? t->getRowCount() : 1);
+      }
+      for (unsigned a = 0; a < v->getUserAttributeCount(); ++a) {
+        slang::UserAttribute* mark = v->getUserAttributeByIndex(a);
+        const std::string_view is = mark->getName();
+        if (is == "Color") {
+          if (f->type != kTexture && !(f->type == kFloat && f->size >= 3)) refuse("[Color] is for a float3, a float4 or a Tex2D");
+          else f->color = true;
+        } else if (is == "Range") {
+          float low = 0, high = 0;
+          const bool plain = SLANG_SUCCEEDED(mark->getArgumentValueFloat(0, &low)) && SLANG_SUCCEEDED(mark->getArgumentValueFloat(1, &high));
+          if (f->type > kUint) refuse("[Range] is for numbers");
+          else if (!plain) refuse("its [Range] is written as something else than two plain numbers");
+          else if (!(low <= high)) refuse("its [Range] ends before it begins");
+          else f->ranged = true, f->low = low, f->high = high;
+        }
+      }
+      out_->fields.push_back(std::move(f));
+    }
+    return ok;
+  }
+
+  // The first line in which a field's name stands before its end: where Params declares it, or near enough.
+  std::uint32_t field_line(const std::string& name) const {
+    const std::string code = code_of(q_.files[0]->text);
+    std::smatch found;
+    return std::regex_search(code, found, std::regex("\\b" + name + "\\s*(\\[[^\\]]*\\]\\s*)*[;,=]")) ? line_at(code, std::size_t(found.position(0))) : declared_;
+  }
+
+  /// The wrapper round the type, linked. Null after its message.
+  ComPtr<slang::IComponentType> linked(bool far) {
+    const std::string text = wrapper({point_, format_, main_, q_.type_name, q_.frame_height}, out_->fields, far);
+    ComPtr<slang::IBlob> d;
+    slang::IModule* m = session_.loadModuleFromSourceString((ours_ + (far ? "pld_far" : "pld_near")).c_str(), (ours_ + (far ? "far/" : "near/") + kWrapperFile).c_str(), text.c_str(), d.writeRef());
+    take(d);
+    ComPtr<slang::IEntryPoint> entry;
+    if (!m || SLANG_FAILED(m->findEntryPointByName(kEntry, entry.writeRef()))) {
+      if (out_->messages.empty()) say("does not compile");
+      return nullptr;
+    }
+    slang::IComponentType* parts[] = {m, entry};
+    ComPtr<slang::IComponentType> both, all;
+    session_.createCompositeComponentType(parts, 2, both.writeRef(), d.writeRef());
+    if (both) both->link(all.writeRef(), d.writeRef());
+    if (!all) take(d);
+    return all;
+  }
+
+  static constexpr SlangInt kShipped = 0, kMetal = 1, kPlain = 2;  // the session's targets
+  std::string emit(slang::IComponentType* program, SlangInt target) {
+    ComPtr<slang::IBlob> code, d;
+    program->getEntryPointCode(0, target, code.writeRef(), d.writeRef());
+    take(d);
+    if (!code && out_->messages.empty()) say(target == kMetal ? "gives no Metal code" : "gives no SPIR-V");
+    return blob_text(code);
+  }
+
+  /// The code for one target, made in a child beside this process's own: the compiler is one thread's. Its messages stay
+  /// there, as the SPIR-V made here has the same.
+  class Beside {
+   public:
+    Beside(Job& job, slang::IComponentType* program, SlangInt target) : job_(job), program_(program), target_(target) {
+      int fd[2];
+      if (::pipe(fd)) return;
+      child_ = ::fork();
+      if (child_ == 0) {
+        ::close(fd[0]);
+        const std::string text = quietly();
+        for (std::size_t k = 0; k < text.size();) {
+          const ssize_t n = ::write(fd[1], text.data() + k, text.size() - k);
+          if (n <= 0) ::_exit(1);
+          k += std::size_t(n);
+        }
+        ::_exit(0);
+      }
+      ::close(fd[1]);
+      if (child_ < 0) ::close(fd[0]);
+      else from_ = fd[0];
+    }
+    ~Beside() { get(); }
+    Beside(const Beside&) = delete;
+
+    /// Empty where there is none.
+    const std::string& get() {
+      if (std::exchange(done_, true)) return text_;
+      if (child_ < 0) return text_ = quietly();  // the machine makes no more processes
+      char some[1 << 16];
+      for (ssize_t n; (n = ::read(from_, some, sizeof some)) > 0;) text_.append(some, std::size_t(n));
+      ::close(from_);
+      int status = 0;
+      ::waitpid(child_, &status, 0);
+      if (status) text_.clear();
+      return text_;
+    }
+
+   private:
+    std::string quietly() {
+      auto before = std::exchange(job_.out_->messages, {});
+      std::string text = job_.emit(program_, target_);
+      if (std::any_of(job_.out_->messages.begin(), job_.out_->messages.end(), [](const auto& m) { return m->error; })) text.clear();
+      job_.out_->messages = std::move(before);
+      return text;
+    }
+
+    Job& job_;
+    slang::IComponentType* program_;
+    SlangInt target_;
+    pid_t child_ = -1;
+    int from_ = -1;
+    bool done_ = false;
+    std::string text_;
+  };
+
+  static std::vector<std::uint32_t> words_of(const std::string& bytes) {
+    std::vector<std::uint32_t> words(bytes.size() / 4);
+    std::memcpy(words.data(), bytes.data(), words.size() * 4);
+    return words;
+  }
+
+  void code() {
+    const Block block = block_of(out_->fields);
+    if (block.far && block.textures > kMostTexturesBesideAnAddress) {
+      say("reads " + std::to_string(block.textures) + " textures; one that has more than " + std::to_string(kMostPushedBytes) + " bytes of Params, a texture or a sampler 8 of them, reads " +
+          std::to_string(kMostTexturesBesideAnAddress) + " at the most");
+      return;
+    }
+    const auto pushed = linked(false);
+    const auto shipping = !block.far ? pushed : linked(true);
+    if (!pushed || !shipping) return;
+    out_->kernel = kernel_name(point_, format_);
+    std::optional<Beside> metal;
+    if (q_.metal) metal.emplace(*this, shipping, kMetal);
+    Beside plain(*this, pushed, kPlain);
+    const std::string spirv = emit(pushed, kShipped);
+    const std::vector<std::uint32_t> words = words_of(spirv);
+    Fault why;
+    std::optional<Module> m;
+    if (!words.empty()) {
+      m = parse(words, why);
+      if (!m) fault(why);
+    }
+    if (m) {
+      const Given with = given(block);
+      const std::vector<Fault> faults = scan(*m, with);
+      for (const Fault& f : faults) fault(f);
+      const auto loops = faults.empty() ? parse(words_of(plain.get()), why, true) : std::nullopt;
+      if (loops) {
+        const Work all = work(*loops, with);
+        for (const Fault& f : all.faults) fault(f);
+        for (const Fault& f : all.advice) fault(f, false);
+        out_->operations = all.operations, out_->texture_reads = all.reads;
+      } else if (faults.empty()) {
+        fault(why);
+      }
+    }
+    const auto push = [&](bool metal_code, std::string_view code) {
+      auto c = std::make_unique<wire::CodeT>();
+      c->metal = metal_code;
+      c->entry = kEntry;
+      c->code.assign(code.begin(), code.end());
+      out_->codes.push_back(std::move(c));
+    };
+    if (m) {
+      out_->examined.assign(spirv.begin(), spirv.end());
+      if (block.far) {
+        if (auto p = parse_any(words_of(emit(shipping, kShipped)))) push(false, as_bytes(shipped(*p)));
+      } else {
+        push(false, as_bytes(shipped(*m)));
+      }
+    }
+    if (metal) {
+      if (const std::string& text = metal->get(); text.empty()) say(kNoMetal);
+      else push(true, "#pragma METAL fp contract(off)\n" + text);
+    }
+  }
+
+  static std::string as_bytes(const std::vector<std::uint32_t>& w) { return std::string(reinterpret_cast<const char*>(w.data()), w.size() * 4); }
+  std::optional<Module> parse_any(const std::vector<std::uint32_t>& words) {
+    Fault why;
+    auto m = parse(words, why, true);
+    if (!m) fault(why);
+    return m;
+  }
+
+  void fault(const Fault& f, bool error = true) {
+    if (f.at.file.empty()) say(f.what, {}, 0, error);
+    else say(f.what, f.at.file, f.at.line, error);
+  }
+
+  Given given(const Block& b) const {
+    Given g{b.handles_from(), b.leaves(), {}, {}};  // with the output and the frame
+    for (const EngineModule& m : modules()) g.engine_files.emplace_back(m.path);
+    // The wrapper's words but the seed are pixels.
+    for (std::uint32_t k = 0; k < kWrapperWords; ++k)
+      if (k != 6) g.held.push_back({k, Type::Int, false, 0, Given::kMostExtent});
+    std::uint32_t at = kWrapperWords;
+    for (const auto& f : out_->fields) {
+      if (f->type > kBool) continue;
+      for (std::uint32_t k = 0; k < std::uint32_t(f->size) * f->elements; ++k, ++at)
+        if (f->ranged) g.held.push_back({at, f->type == kFloat ? Type::Float : Type::Int, f->type == kInt, f->type == kFloat ? f->low : std::floor(f->low), f->type == kFloat ? f->high : std::ceil(f->high)});
+    }
+    return g;
+  }
+
+  static constexpr const char* kNoMetal = "does not compile for Metal, and does for Vulkan";
+  static constexpr const char* kSlope = "takes a derivative (ddx, Sample), and neighbouring pixels are not together where it runs; what a pixel covers is passed in, for SampleGrad or resolved()";
+
+  slang::ISession& session_;
+  const std::set<std::string>& closed_;
+  const wire::CompileT& q_;
+  const std::string ours_;  // before the names of the modules made here, which the session keeps
+  std::unique_ptr<wire::CompiledT> out_;
+  std::string main_;
+  std::uint32_t declared_ = 0;
+  slang::IModule* seen_ = nullptr;
+  slang::ProgramLayout* layout_ = nullptr;
+  Point point_ = kDataTexel;
+  Format format_ = kHalf4;
+};
+
+}  // namespace
+
+/// The only files there are: the engine's modules and those of the request.
+/// A file is its path, in the code's lines too: Slang's own way with a plain file system names one by its last part.
+class Compiler::Files final : public ISlangFileSystemExt {
+ public:
+  std::map<std::string, std::string, std::less<>> all;
+
+  SlangResult SLANG_MCALL queryInterface(SlangUUID const& u, void** o) override {
+    *o = castAs(u);
+    return *o ? SLANG_OK : SLANG_E_NO_INTERFACE;
+  }
+  uint32_t SLANG_MCALL addRef() override { return 1; }
+  uint32_t SLANG_MCALL release() override { return 1; }
+  void* SLANG_MCALL castAs(const SlangUUID& u) override {
+    return u == ISlangFileSystemExt::getTypeGuid() || u == ISlangFileSystem::getTypeGuid() || u == ISlangCastable::getTypeGuid() || u == ISlangUnknown::getTypeGuid() ? this : nullptr;
+  }
+  SlangResult SLANG_MCALL loadFile(char const* path, ISlangBlob** out) override {
+    const auto at = all.find(plain(path));
+    if (at == all.end()) return SLANG_E_NOT_FOUND;
+    *out = slang_createBlob(at->second.data(), at->second.size());
+    return SLANG_OK;
+  }
+  SlangResult SLANG_MCALL getFileUniqueIdentity(const char* path, ISlangBlob** out) override {
+    const std::string p = plain(path);
+    return all.count(p) ? give(p, out) : SLANG_E_NOT_FOUND;
+  }
+  SlangResult SLANG_MCALL calcCombinedPath(SlangPathType from_type, const char* from, const char* path, ISlangBlob** out) override {
+    const std::filesystem::path base(from);
+    return give(plain(((from_type == SLANG_PATH_TYPE_FILE ? base.parent_path() : base) / path).generic_string()), out);
+  }
+  SlangResult SLANG_MCALL getPathType(const char* path, SlangPathType* out) override {
+    if (!all.count(plain(path))) return SLANG_E_NOT_FOUND;
+    *out = SLANG_PATH_TYPE_FILE;
+    return SLANG_OK;
+  }
+  SlangResult SLANG_MCALL getPath(PathKind, const char* path, ISlangBlob** out) override { return give(plain(path), out); }
+  void SLANG_MCALL clearCache() override {}
+  SlangResult SLANG_MCALL enumeratePathContents(const char*, FileSystemContentsCallBack, void*) override { return SLANG_E_NOT_IMPLEMENTED; }
+  OSPathKind SLANG_MCALL getOSPathKind() override { return OSPathKind::None; }
+
+ private:
+  static std::string plain(std::string_view path) { return std::filesystem::path(path).lexically_normal().generic_string(); }
+  static SlangResult give(const std::string& s, ISlangBlob** out) {
+    *out = slang_createBlob(s.c_str(), s.size() + 1);  // with its zero, which Slang reads to
+    return SLANG_OK;
+  }
+};
+
+Compiler::Compiler() : files_(std::make_unique<Files>()) {
+  for (const EngineModule& m : modules()) {
+    std::string text(m.text);
+    // Its neighbour by its whole name: "forms" is a name an author may give a file.
+    if (const auto at = text.find("import forms;"); at != text.npos) text.replace(at, 13, "import palladion.graph.forms;");
+    files_->all.emplace(m.path, std::move(text));
+  }
+  if (SLANG_FAILED(slang::createGlobalSession(global_.writeRef()))) throw std::runtime_error("the Slang compiler does not start");
+  using O = slang::CompilerOptionName;
+  const auto on = [](O name, int v) {
+    slang::CompilerOptionEntry e;
+    e.name = name;
+    e.value.intValue0 = v;
+    return e;
+  };
+  slang::CompilerOptionEntry never_set;
+  never_set.name = O::WarningsAsErrors;
+  never_set.value.kind = slang::CompilerOptionValueKind::String;
+  never_set.value.stringValue0 = "41016";  // a variable read before it is set
+  // tools/shaders/pld_shaderc.py's options, with the lines, which change nothing of the code (spirv.h's shipped).
+  std::vector<slang::CompilerOptionEntry> options = {on(O::Optimization, SLANG_OPTIMIZATION_LEVEL_HIGH), on(O::VulkanUseEntryPointName, 1),
+                                                     on(O::DebugInformation, SLANG_DEBUG_INFO_LEVEL_MINIMAL), on(O::EnableMachineReadableDiagnostics, 1),
+                                                     on(O::LineDirectiveMode, SLANG_LINE_DIRECTIVE_MODE_NONE), never_set};
+  // The third is for work() alone: what makes SPIR-V small drops a loop without an end and all after it, and in Metal's text
+  // that loop stands.
+  slang::CompilerOptionEntry plain = on(O::Optimization, SLANG_OPTIMIZATION_LEVEL_NONE);
+  slang::TargetDesc targets[3] = {};
+  targets[2].format = SLANG_SPIRV;
+  targets[2].profile = global_->findProfile("spirv_1_5");
+  targets[2].compilerOptionEntries = &plain;
+  targets[2].compilerOptionEntryCount = 1;
+  targets[0].format = SLANG_SPIRV;
+  targets[0].profile = global_->findProfile("spirv_1_5");
+  targets[1].format = SLANG_METAL;
+  const char* here = "";
+  slang::SessionDesc d = {};
+  d.targets = targets;
+  d.targetCount = 3;
+  d.searchPaths = &here;
+  d.searchPathCount = 1;
+  d.fileSystem = files_.get();
+  d.defaultMatrixLayoutMode = SLANG_MATRIX_LAYOUT_COLUMN_MAJOR;
+  d.compilerOptionEntries = options.data();
+  d.compilerOptionEntryCount = std::uint32_t(options.size());
+  if (SLANG_FAILED(global_->createSession(d, session_.writeRef()))) throw std::runtime_error("the Slang compiler makes no session");
+  ComPtr<slang::IBlob> why;
+  slang::IModule* published = session_->loadModule("palladion/shader", why.writeRef());
+  slang::IModule* engine = published ? session_->loadModule("palladion/graph/package", why.writeRef()) : nullptr;
+  if (!engine) throw std::runtime_error("the engine's shader modules do not compile: " + blob_text(why));
+  // A file by its name and the hash of its text, as the compiler lists what a module is made of.
+  for (SlangInt32 k = 0; k < engine->getDependencyFileCount(); ++k) closed_.insert(engine->getDependencyFilePath(k));
+  for (SlangInt32 k = 0; k < published->getDependencyFileCount(); ++k) closed_.erase(published->getDependencyFilePath(k));
+  // One shader through to both targets, so that what the compiler loads when it first needs it is there for every child.
+  wire::CompileT warm;
+  warm.files.push_back(std::make_unique<wire::FileT>());
+  warm.files[0]->path = "pld_warm.slang";
+  warm.files[0]->text = "import palladion.shader;\nstruct PldWarm : IFrameEffect { struct Params { float x; }; static float4 eval(Params p, FramePoint at, float4 c, uint seed) { return c * p.x; } };\n";
+  warm.type_name = "PldWarm";
+  warm.frame_height = 8;
+  for (const auto& f : warm.files) files_->all[f->path] = f->text;
+  const auto done = Job(*session_, closed_, warm, "warm/").run();
+  if (done->codes.empty()) throw std::runtime_error("the Slang compiler does not compile: " + (done->messages.empty() ? std::string("no message") : done->messages[0]->text));
+}
+
+Compiler::~Compiler() = default;
+
+std::unique_ptr<wire::CompiledT> Compiler::compile(const wire::CompileT& q) {
+  for (const auto& f : q.files) files_->all.emplace(f->path, f->text);  // the engine's own stay
+  return Job(*session_, closed_, q).run();
+}
+
+}  // namespace palladion::shaderc

@@ -946,6 +946,7 @@ public:
         : dev_(d), name_(std::move(name)), limit_(limit), parent_(parent) {}
     const std::string& name() const override { return name_; }
     uint64_t limit() const override;
+    uint64_t bound() const override { return std::min(lim(), systemBound.load(std::memory_order_relaxed)); }
     void setLimit(uint64_t bytes) override;
     uint64_t used() const override;
     Budget* child(std::string name, uint64_t limit) override;
@@ -1046,11 +1047,11 @@ public:
         if (pool) top->poolMakers_ += uint64_t(delta);
     }
     FramePool pool;  // a root's: the memory of the frames admitted under it
-    // The frame budget's, under the device's lock: how much memory of `systemKinds` new frames may bring the pool to while
+    // The frame budget's, written under the device's lock and read by bound() with none: how much memory of `systemKinds` new frames may bring the pool to while
     // the system leaves the process little (DeviceImpl::followSystemBudget). An estimate's bound, so it
     // refuses nothing for good and holds back no frame admitted already (DeviceImpl::admitOnce).
     static constexpr uint64_t kNotLowered = ~0ull;
-    uint64_t systemBound = kNotLowered;
+    std::atomic<uint64_t> systemBound = kNotLowered;
     uint32_t systemKinds = 0;  // the kinds the system's budget counts, one bit a MemKind
 
 private:
@@ -1276,6 +1277,7 @@ public:
     std::byte* cpu() override { return alloc.cpu; }
     Location location() const override { return {alloc.buffer, 0}; }
     TableIndex index() const override;
+    uint64_t handle() const override;
     bool publish() override;
     void retire() override;
     Serial uploadSerial() const override { return uploadSerial_.load(std::memory_order_acquire); }
@@ -2051,6 +2053,7 @@ public:
     uint64_t budgetUnderruns_ = 0;  // credits past what a budget had charged (BudgetImpl::credit), under the lock
     size_t recordingsAlive_ = 0;    // recordings made and not yet destroyed (a closing device's check), under the lock
     uint64_t tableAddress() const override { return backend_->tableAddress(); }
+    uint64_t samplerHandle(const SamplerDesc& s) const override { return backend_->samplerHandle(s); }
     ValidationState validationState() const override { return backend_->validationState(); }
 
     void backendFinished(Serial, std::span<const Incident> errors, uint64_t gpuStartNs, uint64_t gpuEndNs,
@@ -2549,7 +2552,7 @@ public:
         // The limit to come back to: the default even while an owner lowers it for a time, as the daemon does to empty
         // the pool, or its return would find no bound until the next reading.
         const bool shared = frame_->limit() <= defaultFrameLimit_;
-        const uint64_t was = frame_->systemBound, limit = shared ? defaultFrameLimit_ : frame_->limit();
+        const uint64_t was = frame_->systemBound.load(), limit = shared ? defaultFrameLimit_ : frame_->limit();
         const bool over = m.used > m.budget;
         uint64_t to = limit;
         if (shared && m.budget) {
@@ -2619,12 +2622,12 @@ public:
             if (kinds >> k & 1) mine[k] = parts[k], whole = satAdd(whole, parts[k]);
         if (!whole) return pl;
         const FramePool& p = root->pool;
-        const uint64_t held = FramePool::sum(p.heldBy, kinds);
+        const uint64_t held = FramePool::sum(p.heldBy, kinds), bound = root->systemBound;
         const uint64_t active = held - std::min(held, satAdd(p.idleOf(kinds), FramePool::sum(p.retiringBy, kinds)));
         needplan::Plan wait;
         wait.outcome = needplan::Outcome::Wait;
-        if (active && !BudgetImpl::within(active, whole, root->systemBound)) return wait;
-        needplan::Plan own = decideOver(root, mine, loan, std::max(root->systemBound, whole), kinds);
+        if (active && !BudgetImpl::within(active, whole, bound)) return wait;
+        needplan::Plan own = decideOver(root, mine, loan, std::max(bound, whole), kinds);
         if (own.outcome != needplan::Outcome::Commit) return own;
         for (int k = 0; k < 4; ++k)
             if (!mine[k]) own.step[k] = pl.step[k], own.keep[k] = pl.keep[k];
@@ -4527,6 +4530,8 @@ TableIndex RangeImpl::index() const {
     DeviceLock l(dev_->m_);
     return texture_ && state_ == RangeState::Published ? index_ : kNoTableIndex;
 }
+
+uint64_t RangeImpl::handle() const { return texture_ && alloc.texture ? dev_->backend_->textureHandle(alloc.texture, false) : 0; }
 
 bool RangeImpl::publish() {
     DeviceLock l(dev_->m_);
@@ -6763,6 +6768,7 @@ Reclaimed DeviceImpl::reclaimStep() {
         DeviceLock l(m_);
         budgetStale_ = system && (beside || frees != freesBegun_);
         const bool over = system && !budgetStale_ && followSystemBudget(*system, budgetSaid);
+        out.frameBound = frame_->bound();
         const auto counted = [&](MemKind k) { return over && system->kinds >> int(k) & 1; };
         const auto now = std::chrono::steady_clock::now();
         if (!budgetStale_) {
@@ -7000,7 +7006,7 @@ Reclaimed DeviceImpl::reclaim() {
             if (std::ranges::none_of(retired_, [&](const Retired& r) { return takeable(r); })) break;
         }
         const Reclaimed more = reclaimStep();
-        out.pressure |= more.pressure;
+        out.pressure |= more.pressure, out.frameBound = more.frameBound;
         for (size_t k = 0; k < kFrameKinds; ++k)
             out.frameBytes[k] += more.frameBytes[k], out.deferredBytes[k] += more.deferredBytes[k];
         out.frameChunks += more.frameChunks, out.stagingBytes += more.stagingBytes, out.keptBytes += more.keptBytes;
@@ -7015,7 +7021,7 @@ FramePoolStats DeviceImpl::framePool() const {
     FramePoolStats st;
     st.chunks = p.chunks, st.bytes = p.held, st.made = p.made, st.freed = p.freed, st.reused = p.reused;
     st.textureMade = p.textureMade, st.textureFreed = p.textureFreed;
-    st.limit = frame_->limit(), st.bound = std::min(frame_->limit(), frame_->systemBound);
+    st.limit = frame_->limit(), st.bound = frame_->bound();
     st.idleChunks = p.idle.size(), st.idleBytes = p.idle.bytes();
     return st;
 }
@@ -7300,7 +7306,7 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Commit& c) 
     if (growthWaits) return wait(needplan::Obstacle::Growth, false);
     if (!b->fits(total)) return wait(needplan::Obstacle::Budget, false);
     const needplan::Plan pl = withinSystem(root, c.parts, !r.noLoan, decideRoom(root, c.parts, !r.noLoan));
-    const uint64_t bound = std::min(root->limit(), root->systemBound);
+    const uint64_t bound = root->bound();
     if (pl.outcome != needplan::Outcome::Commit) {
         out.what = pl.outcome == needplan::Outcome::Batch
                        ? "the frame pool is at its bound (" + std::to_string(bound) + " bytes): " +

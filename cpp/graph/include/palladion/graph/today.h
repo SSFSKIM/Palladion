@@ -6,12 +6,12 @@
 //                     that an overlay under a moving 3D camera keeps its hash.
 //   engine.view3d     when the 3D section is not empty: the view section's hash, the 3D section's hash, and a step
 //                     selector (0 when scene3_steps is 1, else the step's index; under two_views also scene3_steps
-//                     itself, the mean of the steps' light). Its one input is a list of the surfaces given as a
-//                     formula, one element per such draw with a grid, in the draws' order.
+//                     itself, the mean of the steps' light). Its one input is a list of the products that hold the
+//                     surfaces given as a formula, one element per group of them (cpp/render/exprnodes' groups.h).
 //   engine.expr_surface
-//                     per distinct surface: what its evaluation reads, over all shutter steps (expr_surface_params), so
-//                     every step's view reads one node, and a surface that only moves keeps its product. The kind is
-//                     cpp/render/exprnodes'; a registry without it refuses a frame that has such a surface.
+//                     per group: what its evaluation reads, over all shutter steps, so every step's view reads one node,
+//                     and surfaces that only move keep their product. The kind is cpp/render/exprnodes'; a registry
+//                     without it refuses a frame that has such a surface.
 //   engine.composite  always: the background, frame_size and look by value (two blank frames under a 2D zoom keep two
 //                     keys), and per shutter step the 3D view's node and the overlay's node, each optional; a list of
 //                     one holds for every step. The picture node. It reads the ids of each port's first element only:
@@ -87,13 +87,24 @@ struct TodayRoots {
   /// of those that fade and one of those of glass, where the step has them.
 };
 
-/// The parameters of a surface's engine.expr_surface node, in the order cpp/render/exprnodes' kind.h declares.
-Params expr_surface_params(const scene::Kernel& k);
+/// Adds the nodes of the surfaces given as a formula: the list that every reader of them takes as its input.
+std::vector<Input> formula_surfaces(GraphBuilder& b, const scene::Scene3& s);
+
+/// The kinds of a package's shaders (cpp/render/package registers and runs them): what one does to the whole picture from
+/// each pixel alone and from those round it, and the texture one makes, a kind for each form it may be stored in.
+inline constexpr char kPackageEffect[] = "package.effect", kPackageFilter[] = "package.filter";
+const char* package_texel_kind(schema::TexelFormat f);
+/// Whether a call's values are read from memory, as they and its handles are more than a pushed block has room for
+/// (cpp/shaderc/src/wrapper.h block_of).
+bool package_values_in_memory(const scene::ShaderCall& call);
+/// A call's parameters, in its kind's order: its hash, whether its values are in memory, and a texture's extent.
+Params package_params(const scene::ShaderCall& call);
 
 /// Whether a description's shutter is one that `two_views` looks up in two views, as far as the graph tells.
 bool looked_up(const scene::FrameDescription& d, const TodayRoots& roots);
 
-/// Today's graph of a description, with the roots asked for.
+/// Today's graph of a description, with the roots asked for. What the package's shaders do to the frame comes after the
+/// composite, in the description's order, and the picture is the last one's.
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots = {});
 
 }  // namespace palladion::graph

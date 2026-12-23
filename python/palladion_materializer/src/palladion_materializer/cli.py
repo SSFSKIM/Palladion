@@ -124,9 +124,10 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument("--ttl", type=int, default=3600)
 
     s = sub.add_parser("run", help="take a scene script to locked speech and a closed package (root I2's order)")
-    s.add_argument("script", help="the scene script; its lock directory is <script stem>.lock beside it")
+    s.add_argument("script", help="the scene script; its lock directory is <script stem>.lock beside it. A film's: "
+                                  "each of its scenes in turn, a scene's output in <out>/<scene>")
     s.add_argument("--scene", dest="film_scene", metavar="NAME",
-                   help="one scene of a film's script; everything named after the script's stem is then named after "
+                   help="one scene of a film's script only; everything named after the script's stem is then named after "
                         "<stem>.NAME")
     s.add_argument("--out", help="the build's output directory (default <script stem>.out beside the script)")
     s.add_argument("--python", help="the interpreter of the scene script (default $PALLADION_PYTHON, else the first "
@@ -333,23 +334,46 @@ def _run(args: argparse.Namespace, m: Materializer) -> int:
 
 
 def _run_locked(args: argparse.Namespace, m: Materializer, script: Path, named: Path, out: Path) -> int:
-    from .engine import PackageFrames, ScriptBuilder, palladion_cli, script_python
+    from .engine import EXIT_OK, EXIT_UNBOUND, EngineError, PackageFrames, ScriptBuilder, film_scenes, palladion_cli, \
+        script_python
+    from .formats.jsonio import dump_bytes
     from .formats.lockfile import lock_dir_for
-    from .orchestrate import run
+    from .orchestrate import RunLog, run
 
     env = _engine_env(args, m)
-    builder = ScriptBuilder(script, out, script_python(args.python), env, scene=args.film_scene)
 
-    def frames(package: Path) -> PackageFrames:
-        return PackageFrames(palladion_cli(script, args.palladion), package, args.conditioning_preset, env)
+    def one(script: Path, scene: str | None, named: Path, out: Path, env: Mapping[str, str]) -> RunLog:
+        builder = ScriptBuilder(script, out, script_python(args.python), env, scene=scene)
+        return run(builder, m, lock_dir_for(named), frames=lambda package: PackageFrames(
+            palladion_cli(script, args.palladion), package, args.conditioning_preset, env))
 
-    log = run(builder, m, lock_dir_for(named), frames=frames)
-    from .formats.jsonio import dump_bytes
+    def keep(where: Path, report: dict) -> None:
+        where.mkdir(parents=True, exist_ok=True)
+        (where / "materialize.json").write_bytes(dump_bytes(report))
 
-    out.mkdir(parents=True, exist_ok=True)
-    (out / "materialize.json").write_bytes(dump_bytes(log.as_json()))
-    _out(args, log.as_json(), "\n".join(log.lines()))
-    return 0 if log.ok else 1
+    log = one(script, args.film_scene, named, out, env)
+    scenes = film_scenes(script, out) if args.film_scene is None and log.package is None and \
+        [b["status"] for b in log.builds] in ([EXIT_OK], [EXIT_UNBOUND]) else []
+    if not scenes:
+        keep(out, log.as_json())
+        _out(args, log.as_json(), "\n".join(log.lines()))
+        return 0 if log.ok else 1
+    # A film: each scene has a lock directory of its own, so each is a run of its own. One that has to wait, for a
+    # person's go-ahead say, holds up none of the others.
+    logs: dict[str, RunLog] = {}
+    for s in scenes:
+        try:
+            logs[s.name] = one(s.script, s.scene, s.named, out / s.name, {**env, **s.environment})
+        except (UsageError, ConfigError, EngineError, MaterializerError, RemoteError) as e:
+            logs[s.name] = RunLog(code=getattr(e, "code", None)).stop(str(e))
+        keep(out / s.name, logs[s.name].as_json())
+        keep(out, {"ok": all(x.ok for x in logs.values()) and len(logs) == len(scenes),
+                   "scenes": {name: x.as_json() for name, x in logs.items()}})
+        if not args.json:
+            print("\n".join(f"{s.name}: {line}" for line in logs[s.name].lines()), flush=True)
+    if args.json:
+        print((out / "materialize.json").read_text())
+    return 0 if all(x.ok for x in logs.values()) else 1
 
 
 def _blob(args: argparse.Namespace, store: BlobStore, remote: Any, env: dict) -> int:

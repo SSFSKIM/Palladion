@@ -26,7 +26,9 @@ class Residents final : public ResidentStore {
     else learnStaged();
   }
 
-  std::shared_ptr<const ResidentSet> request(const ResidentRequest&) override;
+  using ResidentStore::request;
+  std::shared_ptr<const ResidentSet> request(std::span<const ResidentRequest>) override;
+  std::uint64_t sampler(const gpu::SamplerDesc& s) const override { return dev_.samplerHandle(s); }
 
   // The core's name for a set, which keeps the set. Null for a set of another store.
   std::shared_ptr<const RangeSet> rangeSet(const std::shared_ptr<const ResidentSet>&) const;
@@ -57,7 +59,7 @@ class Residents final : public ResidentStore {
  private:
   struct Content;
   struct Set;
-  std::shared_ptr<const Set> known(const ResidentRequest&, std::uint64_t hash, std::unique_lock<std::mutex>&) const;
+  std::shared_ptr<const Set> known(std::span<const ResidentRequest>, std::uint64_t hash, std::unique_lock<std::mutex>&) const;
   std::shared_ptr<Content> content(const ResidentRequest&, const ir::Hash&);  // under m_
   void measure(const ResidentLoader&, Content&, bool wait);
   std::string learnStaged();  // empty, or why it is not known yet

@@ -456,7 +456,7 @@ std::string mismatch(const SizeContext& c) {
   if (p[Steps].u < 4 || p[Steps].u % 4) return "the shutter takes four steps or a multiple of it";
   if (const std::size_t n = c.nodes.front()->inputs[Overlay].size(); n > 1 && (n != p[Steps].u || n > kOverlays))
     return "the shutter takes one overlay, or one for each of its steps, eight at the most";
-  if (c.nodes.front()->inputs[Surfaces].size() != view->view3d.surfaces.size()) return "the shutter's surfaces do not match the prepared description";
+  if (c.nodes.front()->inputs[Surfaces].size() != view->view3d.surface_groups) return "the shutter's surfaces do not match the prepared description";
   return "";
 }
 
@@ -817,11 +817,11 @@ void record_shapes(RecordContext& c, gpu::Pipeline* pipeline, U view, U steps, U
     if (f.description->scene3->draws[draw].translucent != translucent) continue;
     const auto* surface = data.view3d.surface(draw);
     std::size_t same = 0;
-    while (list[same].node != list[std::size_t(surface - data.view3d.surfaces.data())].node) ++same;
+    while (list[same].node != list[surface->group].node) ++same;
     const Address streams = e->address(Named{c}.use(SlotRef::input(Surfaces, std::int32_t(same))));
     const ShapePush push{e->address(c.uses[3][0]) + draw * sizeof(DrawRecord), e->address(c.uses[2][0]) + s.motions[view].size() * sizeof(DrawMotion) + i * sizeof(DrawEnds),
-                         streams + surface->layout.draw_offset(p.step), streams + surface->layout.draw_offset(p.from), streams + surface->layout.draw_offset(p.to),
-                         streams + surface->layout.index_offset(p.step), p.scale, draw_code(draw),
+                         streams + surface->vertices(p.step), streams + surface->vertices(p.from), streams + surface->vertices(p.to),
+                         streams + surface->triangles(p.step), p.scale, draw_code(draw),
                          data.view3d.double_sided[draw] ? 0u : 1u + data.view3d.mirrored(p.step, draw), under, under == 1 ? nearest : 0, under == 2 ? nearest : 0};
     e->draw(pipeline, &push, sizeof push, surface->indices());
   }

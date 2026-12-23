@@ -42,7 +42,7 @@ from fractions import Fraction
 from functools import cached_property, cmp_to_key
 
 from palladion import expr as X
-from palladion.core import FROM_CURRENT, Node
+from palladion.core import FROM_CURRENT, Node, Shader
 from palladion.core.nodes import ExprPath, FromCurrent, Path, Prop, deferring
 from palladion.core import timing as T
 from palladion.ir.diagnostics import DiagnosticError
@@ -2682,6 +2682,8 @@ class Compiler(PresenceMixin):
             item, edge = where
             return LP.Edge(self.root_child(item), item, edge)
 
+        if isinstance(getattr(handle, "node", None), Shader):  # on no list of objects: it keeps time all through
+            return LP.OnLists((LP.Span(entry((played(self.root_item), "begin")), None),), None)
         stop = None if verdicts.stop is None else LP.ModelStops(verdicts.fact or verdicts.stop, verdicts.stop)
         out = tuple(LP.Span(entry(on), entry(off) if off is not None else (LP.STOPPED if stop else None))
                     for on, off in spans.get(id(handle), ()))
@@ -3646,7 +3648,7 @@ class Compiler(PresenceMixin):
 
         handles = self.__dict__.get("_reached")
         if handles is None:
-            handles = self.__dict__["_reached"] = reachable(list(self.s._handles) + self.s._timeline_handles())
+            handles = self.__dict__["_reached"] = reachable(self.s._handles + self.s._effect_handles() + self.s._timeline_handles())
         getattr(Mobject, name)(self, list(handles))
 
     def _settle_forms(self) -> None:
