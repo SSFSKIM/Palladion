@@ -224,6 +224,12 @@ def main() -> int:
         refused("a field of a later engine", ['"wipe"'], [quiet | {"wipe": 3}])
         refused("a later format", ["palladion.film/2"], [quiet], format="palladion.film/2")
         refused("music that is not there", ['music "theme"', "blob store"], [quiet], [tune | {"start": 0, "end": 100, "blob": "ab" * 32}])
+        refused("music from after its file's end", ['music "theme"', "20 s", "past the end"], [quiet],
+                [tune | {"start": 0, "end": 100, "offset": [20, 1]}])
+        over = film("over", [quiet], [tune | {"start": 60, "end": 390, "offset": [18, 1]}])
+        says = [(result["master"]["sound_kept"], 'music "theme" is over at 3 s of the film, and its place in it ends at 6.5 s' in warned)
+                for result, _, warned in (b.master(over, scratch / "over.mp4") for _ in range(2))]
+        hold(says == [(False, True), (True, True)], "music that is over before its place is: said each time, by a sound that was kept too")
         (a.out / "film-check.json").write_text(json.dumps({**measured, "failed": failed}, indent=2) + "\n")
     finally:
         subprocess.run([str(BIN / "palladion"), "daemon", "stop"], env=env, capture_output=True)
