@@ -24,11 +24,13 @@ So the two engine members I had proposed, a bend on `Node` and a stroke whose wi
 | **3. Layers and clips in the SDK.** Shade cut to an arm; a character that fades as one | In the engine from schema 42; its authoring is being built | `C2-shapes-svg` | Light on form waits |
 | **4. Gradients that bend with a part** | No gradient in the SDK on this tree | `C2-shapes-svg`; its ends take values, so a rig can carry them | – |
 
-## Missing, and nobody's yet
+## Missing
+
+`light-transport` offers to take 5 and 6 after its blurs (2026-12-23); `palladion-architecture-design` places them.
 
 | Need | Why | Today |
 |---|---|---|
-| **5. A picture that bends.** The owner: "Both, on one rig" | Painted layers on the same bones as vector parts | An image as paint is placed by one affine map and can't bend. It needs a paint read through a mesh, in the 2D function and in the package |
+| **5. A picture that bends.** The owner: "Both, on one rig" | Painted layers on the same bones as vector parts | An image as paint is placed by one affine map and can't bend. It needs a paint read through a mesh, in the 2D function and in the package: one draw whose paint holds a mesh of 300 to 550 triangles for an arm (`perf/tools/rigs/mesh_count.py`), its corners values, the part's edge still a vector path |
 | **6. A line with texture along it** | The living hand-drawn line | Its varying width needs nothing. Charcoal or dry ink needs a paint that knows its place along the line and across it |
 | **7. A blur of something that bends** | Soft shade on a moving arm | Blurred again on every frame. Right, but its cost in a frame full of characters is not known |
 | **8. A held drawing under motion blur** | Motion on twos with a moving camera | The package can hold a value for a whole frame (`SampleMode.Hold`); the core's `step` doesn't offer it. Small |
