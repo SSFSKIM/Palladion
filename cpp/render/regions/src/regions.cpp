@@ -205,27 +205,36 @@ bool visit_backdrop(const scene::FrameDescription& f, const schema::PresetSettin
   if (!s.sky.steps.empty() || !s.fill.steps.empty() || std::ranges::any_of(s.lamps, [](const auto& l) { return !l.value.steps.empty(); }))
     return false;  // light that changes changes what it falls on, wherever that is
   const bool camera = !held(f.view->steps);
-  const auto& draws = f.scene3->draws;
   const auto& cards = f.scene3->cards;
   // Refusals first: they cost nothing, projection does.
   bool moves = false;
-  for (const auto& d : draws) {
-    if (d.kind == scene::Draw3::Kind::Kernel && d.kernel.params.size() > d.kernel.leaf_count) return false;
-    if (!camera && held(d.model)) continue;
-    if (d.kind != scene::Draw3::Kind::Mesh || !posed(d.model)) return false;
-    moves = true;
+  for (const auto& placed : s.runs) {
+    if (!camera && placed.run->steps == 1) continue;  // all of it holds still
+    for (const auto& d : placed.run->draws) {
+      if (d.kind == scene::Draw3::Kind::Kernel && d.kernel.params.size() > d.kernel.leaf_count) return false;
+      if (!camera && held(d.model)) continue;
+      if (d.kind != scene::Draw3::Kind::Mesh || !posed(d.model)) return false;
+      moves = true;
+    }
   }
   for (const auto& c : cards) {
     if (!posed(c.plane)) return false;
     moves |= camera || !held(c.plane);
   }
   if (moves && !bounds) return false;
+  if (!moves) return true;
   Region spans;
-  for (std::size_t i = 0; moves && i < draws.size() + cards.size(); ++i) {
-    if (!camera && held(i < draws.size() ? draws[i].model : cards[i - draws.size()].plane)) continue;
+  const auto sweep = [&](std::size_t i) {
     spans.clear();
-    if (!bounds(i, spans) || !take(spans)) return false;
+    return bounds(i, spans) && take(spans);
+  };
+  for (const auto& placed : s.runs) {
+    if (!camera && placed.run->steps == 1) continue;
+    for (std::size_t k = 0; k < placed.run->draws.size(); ++k)
+      if ((camera || !held(placed.run->draws[k].model)) && !sweep(placed.first + k)) return false;
   }
+  for (std::size_t c = 0; c < cards.size(); ++c)
+    if ((camera || !held(cards[c].plane)) && !sweep(s.draw_count + c)) return false;
   return true;
 }
 

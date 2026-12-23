@@ -1,6 +1,6 @@
 # Kept layers: draw a layer once, read it while it moves
 
-> **Parent:** the 2D function, `2026-12-22-c12-n5-2d-function-design.md` (`C12`, `N5`). Status: **being built** (the advisor's go, 2026-12-23; the owner gets the clips and can overrule). The reading and the making are measured on a GPU, the draw in a frame is built; the plan's rule is open.
+> **Parent:** the 2D function, `2026-12-22-c12-n5-2d-function-design.md` (`C12`, `N5`). Status: **built** (the advisor's go, 2026-12-23; the owner gets the clips and can overrule).
 
 ## What it is for
 
@@ -75,13 +75,14 @@ One node makes one part: the front passes of the 2D function draw into scratch o
 
 **5. In the frame the kept layers lie about what is drawn anew.** Those under all of a step's other draws, and those over all of them, are laid pixel by pixel from the front, with the others' one colour in its place among them, and stop at the first that is opaque. The other draws are drawn as a step of their own, over nothing. That is the same sum as drawing them over the layers, because a normal blend and `plus` take one factor of all that lies below. (One difference is meant: light that a `plus` adds past white is cut off when the pixel is done, not before a half transparent draw above it takes its part.) A layer between two other draws is one more paint, as are those under a draw that multiplies or screens what is below it. `C4`'s blend of layers as light takes the same read and mixes otherwise.
 
-**6. When a layer is kept follows from the package and the frame, never from the job** (binding). It is kept if all of this holds:
-- its content is the same for at least 12 frames in a row around this one (provisional: the making above is paid back after 8 reads at 1080p and 10 at 4K, and less once it is leaner). So a drawing on twos is drawn, one held for half a second is kept;
-- it moves by sliding and scaling (and turning, once it is read well);
-- nothing in it is fixed to the screen, and no line keeps its width while the zoom changes;
-- its draws lie more than two deep on average: one or two plain draws are cheaper painted.
-
-A frame drawn alone, in a shard or in a preview takes the same path to the same bytes, and pays for the making.
+**6. When a layer is kept follows from the package and the frame, never from the job** (binding; built, `cpp/scene/src/layers.{h,cpp}`). A frame drawn alone, in a shard or in a preview takes the same path to the same bytes, and pays for the making.
+- **Its space** is the lowest node above a draw that moves. The draw, and every node between the two, must hold still in that space for more than 12 frames in a row about this one (`StillFinder`, `C12-cards`' analysis of when a content changes). So a drawing on twos is drawn, and one held for half a second is kept. (Provisional: the making above is paid back after 8 reads at 1080p and 10 at 4K.) What the package holds farther than 12 frames from a frame changes nothing in it.
+- **A layer** is a run of neighbouring draws, in paint order, with one space. A draw that changes, or belongs to another space, parts the run. A group (a clip, a mask, a fade as one) goes in whole or not at all.
+- **Drawn as before:** what is fixed to the frame or to a scene at rest; a stroke whose width doesn't grow with its space (the 2D camera's strokes do, a scaled group's don't); a curve sampled by its size or cut to the view, a grid that follows the view, and a draw past the deep zoom's switch; a draw that multiplies or screens what is below its layer; a map that shears, or turns and squashes at once; every frame with 3D in it.
+- **Worth it:** the draws' boxes, as shares of the frame, together cover it at least twice, and 1,000 path verbs count as one more cover. Whether the box lies in the frame doesn't count, so a layer isn't dropped as it slides out.
+- **Deep layers** are cut into pictures of at most 48 covers each, because the front passes keep a bounded list a tile.
+- **Where it is asked for:** `Worker::describe(…, layers)`. The frame loop asks where its preset has a group for `engine.layer2d` (the 2D function `coverage2d` on Vulkan). The description then holds the kept picture, so the frame's key differs from that of a frame drawn without layers. Ids of single draws are not in a kept picture: a source that gives ids asks for none.
+- `pld-scene layers <package>` prints what a package's frames keep, and what choosing costs.
 
 **7. Edges between layers.** Shapes that share an edge inside one layer are as exact as today. A layer over 3D stays drawn in the first version. Two layers that share an edge are a case for the clip.
 
@@ -121,7 +122,6 @@ With clocks that fell below their hold at times, a zoom took 0.46 to 0.70 and tu
 |---|---|
 | Does a kept layer look right in motion? | the advisor saw no difference in enlarged frames; the owner can overrule on the clips |
 | The host's count of the tiles that need room is 1.7 times what they take (1.0 to 4.0 by layer) | what makes it large: edges under opaque draws, and blurs that turn out smooth. The pack's own count comes back with the frame, so a layer that is made again after an eviction can ask for just that |
-| Who says for how many frames a content holds | the evaluator knows when a value next changes; to agree with `C4` and `incremental-animation` |
 | 9 cells of a spline at 1.5 cells a pixel, on a picture sharpened once (`cinematic-2d`'s test) | the same table; it would nearly halve memory and reads |
 | Many layers made in one run of the passes | worth doing if first frames prove slow: the whole frame at that size takes 7 ms in one run, 14 in fourteen |
 | Layers under a draw that multiplies or screens, as a film's shadows do | the other draws' overlay would have to hold a factor by channel, not one; until then those layers are binned, as before |
@@ -131,4 +131,5 @@ With clocks that fell below their hold at times, a zoom took 0.46 to 0.70 and tu
 
 1. The node that makes a picture on the GPU, compared cell by cell with the CPU's. (Built.)
 2. The kept layer as a draw, and the pass that lays them about the other draws. (Built.)
-3. The rule in the plan, with `C4`'s layers.
+3. The rule that chooses them. (Built.)
+4. For `C4`'s layers in the world (`2026-12-24-c4-world-layers-engine-design.md`): a form of the cells in the layer's name, *kept* as above or *exact* (half floats, one cell a pixel, for a layer that changes in this frame), and tiles of half floats where a value is brighter than white; then several contents in one run of the passes.

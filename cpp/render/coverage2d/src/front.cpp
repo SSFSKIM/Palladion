@@ -243,8 +243,7 @@ std::vector<Count> counts(const Upload& u) {
           {kFrontDraws, u.draws.size(), std::nullopt},
           {kPathTiles, b.path_tiles, std::min<uint64_t>(b.path_tiles, 64ull * b.max_width)},
           {kSegments, b.incidences, std::nullopt},
-          {kFrontTiles, uint64_t(u.constants[C_TX]) * u.constants[C_TY], std::nullopt},
-          {kPictures, u.paints.places.size(), std::nullopt}};
+          {kFrontTiles, uint64_t(u.constants[C_TX]) * u.constants[C_TY], std::nullopt}};
 }
 
 // `stack`: a member for steps of kept layers alone is there too, which takes them; every member is asked.

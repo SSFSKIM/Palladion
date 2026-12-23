@@ -98,8 +98,8 @@ void rest(LoopGpu& g) {
     if (!empty(g)) continue;
     g.last_request = {};
     std::fprintf(stderr, "palladiond: no request for %lld s: the frame loop gives its idle device memory back, and keeps %.1f MB "
-                         "of outlines and paths\n", (long long)(kIdle / 1s),
-                 double(g.overlay.outlines->bytes() + g.overlay.paths->bytes()) / 1e6);
+                         "of outlines, paths and pictures\n", (long long)(kIdle / 1s),
+                 double(g.overlay.bytes()) / 1e6);
   }
 }
 
@@ -392,7 +392,7 @@ LoopRequest::LoopRequest(const JobRequest& request, const char* name, const W::R
     throw LoopRefusal("preset " + preset_name(settings) + " does not draw with the 2D function " + overlay);
   render_epoch = source::render_epoch(build_id(q), *drawing.registry, *g.device);
   device = gpu::backendName(g.device->facts().backend) + (" " + g.device->facts().adapter);
-  blur = {eval::Shutter::of(*preset->table.settings), how.only_3d};
+  blur = {eval::Shutter::of(*preset->table.settings), how.only_3d, source::keeps_layers(*preset)};
   lap("preset");
 }
 

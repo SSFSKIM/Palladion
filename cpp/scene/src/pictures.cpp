@@ -122,4 +122,12 @@ void paint_with(Draw2& d, const SoftPaint& paint, const Affine2d& place, const s
   d.picture = std::move(u);
 }
 
+bool reads_kept(const Affine2d& m) {
+  constexpr double kEven = 1e-3;
+  const double scale = std::hypot(m[0], m[1]), other = std::hypot(m[2], m[3]);
+  if (!(scale > 0 && other > 0) || !std::isfinite(scale) || !std::isfinite(other)) return false;
+  if (std::fabs(m[0] * m[2] + m[1] * m[3]) > kEven * scale * other) return false;
+  return std::fabs(scale - other) <= kEven * scale || std::min(std::fabs(m[0]), std::fabs(m[1])) <= kEven * scale;
+}
+
 }  // namespace palladion::scene

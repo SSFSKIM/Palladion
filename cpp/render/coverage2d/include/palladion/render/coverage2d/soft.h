@@ -35,6 +35,9 @@ struct Tap {
   bool operator==(const Tap&) const = default;
 };
 
+// The Gaussian of this variance, as a pass along x or, `down`, along y, that also gains `slope` along the other axis a step.
+std::vector<Tap> bell_pass(double variance, bool down, double slope = 0);
+
 // All that a picture's cells depend on.
 struct CellsJob {
   std::shared_ptr<const scene::PictureContent> content;

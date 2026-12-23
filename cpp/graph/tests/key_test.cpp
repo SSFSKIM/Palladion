@@ -199,7 +199,7 @@ std::shared_ptr<const scene::FrameDescription> golden_description() {
   b.environment({0.0625f, 0.0625f, 0.0625f});
   scene::Draw3 mesh;
   mesh.mesh.bytes.fill(7);
-  mesh.model.push_back({1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1});
+  mesh.model.push_back(scene::Mat4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1});
   mesh.material.base_color = {1, 0.5f, 0.25f, 1};
   b.draw3(mesh);
   scene::Draw2 d;
@@ -438,8 +438,8 @@ TEST(TodaysGraph, LightAloneThatChangesTakesOneViewWhereAShutterTakesTwo) {
     scene::DescriptionBuilder b;
     b.view(*golden_description()->view);
     b.lamp({.value = {{on, between}, {0, 1, 1, 0}}});
-    scene::Draw3 mesh = golden_description()->scene3->draws[0];
-    if (moves) mesh.model.resize(4, mesh.model[0]), mesh.model[3][12] = 1;
+    scene::Draw3 mesh = golden_description()->scene3->draw(0);
+    if (moves) mesh.model.resize(4, mesh.model[0]), mesh.model[3].at[0] = 1;
     b.draw3(mesh);
     if (!labels) b.overlay_step({});
     for (std::size_t k = 0; k < labels; ++k) {
@@ -495,7 +495,7 @@ TEST(TodaysGraph, SurfacesAreNodesOfTheirOwnReadByEveryStepsView) {
     scene::Draw3 d;
     d.kind = scene::Draw3::Kind::Kernel;
     d.kernel.outputs = {0, 1, 2};
-    const auto draw = [&](std::uint32_t samples, std::vector<float> leaves, std::vector<scene::Mat4> model) {
+    const auto draw = [&](std::uint32_t samples, std::vector<float> leaves, scene::BlockArray<scene::Pose> model) {
       d.kernel.u_samples = d.kernel.v_samples = samples;
       d.kernel.leaf_count = leaves.empty() ? 0 : 1;
       d.kernel.params = std::move(leaves);

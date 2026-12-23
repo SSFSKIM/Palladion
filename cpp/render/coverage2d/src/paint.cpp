@@ -151,7 +151,7 @@ std::shared_ptr<const ColourList> make_list(const scene::StopList& stops, schema
     for (size_t i = 0; i + 2 < n; ++i) bend = std::max(bend, std::fabs(slope(i + 1, k) - slope(i, k)));
     const double first = slope(0, k), end = slope(n - 2, k);
     if (spread == schema::Spread::Repeat) bend = std::max(bend, std::fabs(first - end));
-    else bend = std::max({bend, std::fabs(first), std::fabs(end)}) * (spread == schema::Spread::Reflect ? 2 : 1);
+    else bend = std::max(bend, std::max(std::fabs(first), std::fabs(end)) * (spread == schema::Spread::Reflect ? 2 : 1));
   }
 
   // The cells: as few as hold the colours, but for one in 32 where a hard stop needs the entries. A corner that no cell's

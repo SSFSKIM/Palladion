@@ -141,8 +141,10 @@ struct HostStore final : loop::ResidentStore {
     const loop::ResidentKey& key(uint32_t p) const override { return keys.at(p); }
     const loop::ResidentLayout& layout(uint32_t p) const override { return layouts.at(p); }
     std::vector<gpu::Pin> pin(const graph::RecordContext&) const override { return {}; }
+    uint64_t handle(uint32_t) const override { return 0; }
   };
-  std::shared_ptr<const loop::ResidentSet> request(const loop::ResidentRequest& r) override {
+  std::shared_ptr<const loop::ResidentSet> request(std::span<const loop::ResidentRequest> all) override {
+    const loop::ResidentRequest& r = all[0];
     auto set = std::make_shared<Set>();
     for (const ir::Hash& name : r.contents) {
       set->keys.push_back({name, r.layout, r.version, r.usage});
@@ -152,6 +154,7 @@ struct HostStore final : loop::ResidentStore {
     }
     return set;
   }
+  uint64_t sampler(const gpu::SamplerDesc&) const override { return 0; }
 };
 
 TEST(CoverageFrameData, KeepsThePicturesThatStand) {
@@ -204,6 +207,24 @@ TEST(CoverageFrameData, KeepsThePicturesThatStand) {
         ASSERT_EQ(std::memcmp(reinterpret_cast<const void*>(at[k]), words->data(), words->size() * 4), 0) << i;
       }
     }
+  }
+  {  // with less room than they need some go with the frame
+    PictureHistory fresh;
+    const KeepPictures less{store, fresh, 128, 96, {}, 40000};
+    const auto f = glows(0);
+    const auto data = FrameData::make(f, nullptr, nullptr, nullptr, LightSteps::Gpu, nullptr, &less);
+    const auto ctx = context(f, data);
+    const FrontData* front = data->front(f->overlay[0]->hash, ctx);
+    ASSERT_TRUE(front && front->upload) << front->upload.refusal;
+    EXPECT_GT(front->upload.paints.own_words, 0u);
+    uint64_t taken = 0;
+    ASSERT_TRUE(data->residents());
+    for (uint32_t i = 0; i < data->residents()->size(); ++i) {
+      taken += data->residents()->layout(i).bytes;
+      EXPECT_GT(data->residents()->layout(i).writeNs, 0u);
+    }
+    EXPECT_GT(taken, 0u);
+    EXPECT_LE(taken, 40000u);
   }
   EXPECT_EQ(own[0], 0u);
   EXPECT_GT(own[1], 0u);

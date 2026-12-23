@@ -246,7 +246,7 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
     scene::Draw3 d;
     const float c = std::cos(turn) * size, s = std::sin(turn) * size;
     d.mesh = mesh;
-    d.model = {{mirror * c, mirror * s, 0, 0, -s * .8f, c * .8f, .6f * size, 0, s * .6f, -c * .6f, .8f * size, 0, x, y, z, 1}};
+    d.model = {scene::Mat4{mirror * c, mirror * s, 0, 0, -s * .8f, c * .8f, .6f * size, 0, s * .6f, -c * .6f, .8f * size, 0, x, y, z, 1}};
     d.domain = lit ? schema::RadiometricDomain::SceneReferred : schema::RadiometricDomain::DisplayReferred;
     d.material = {colour, lit ? .3f : 0.f, .45f, {}};
     d.double_sided = mesh == meshes.fan;
@@ -264,7 +264,7 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
   if (scene.back) {
     scene::Draw3 d;
     d.mesh = meshes.fan;
-    d.model = {{-1.5f, 0, .4f, 0, 0, 1.6f, 0, 0, -.4f, 0, -1.5f, 0, -2.6f, -1.4f, -2, 1}};  // turned about, not mirrored
+    d.model = {scene::Mat4{-1.5f, 0, .4f, 0, 0, 1.6f, 0, 0, -.4f, 0, -1.5f, 0, -2.6f, -1.4f, -2, 1}};  // turned about, not mirrored
     d.domain = schema::RadiometricDomain::SceneReferred;
     d.material = {{.6f, .6f, .3f, 1}, 0, .5f, {}};
     d.double_sided = true;
@@ -278,11 +278,10 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
       d.kind = scene::Draw3::Kind::Kernel;
       d.kernel = {meshes.ring, meshes.ring_outputs, 1, {}, samples, 17, {0, 1, 0, 1}};
       for (U k = 0; k < scene.steps; ++k) d.kernel.params.push_back(time + .1f * float(k));
-      d.model = {{1, 0, 0, 0, 0, .8f, .6f, 0, 0, -.6f, .8f, 0, x, y, 1.5f, 1}};
+      d.model = {scene::Mat4{1, 0, 0, 0, 0, .8f, .6f, 0, 0, -.6f, .8f, 0, x, y, 1.5f, 1}};
       d.domain = schema::RadiometricDomain::SceneReferred;
       d.material = {{.3f, .6f, .8f, 1}, .1f, .4f, {}};
       d.entity = samples;
-      scene::seal(d);
       b.draw3(d);
     }
   if (scene.translucent) put(meshes.cube, 0, 0, 2.f, .8f, .3f, true, {.5f, .5f, .5f, .4f}, 1, true);

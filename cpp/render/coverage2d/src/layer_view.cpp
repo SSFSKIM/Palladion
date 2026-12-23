@@ -12,6 +12,7 @@
 #include "palladion/render/coverage2d/transfer.h"
 #include "palladion/render/tier0/strips.h"
 #include "palladion/scene/compose.h"
+#include "palladion/scene/pictures.h"
 
 namespace palladion::render::coverage2d {
 
@@ -214,16 +215,14 @@ std::shared_ptr<const LayerView> StepLayers::lay(const std::shared_ptr<const sce
   if (!box) return std::make_shared<LayerView>(size_t(0));
   const auto back = inverse(m);
   const double scale = std::hypot(m[0], m[1]), other = std::hypot(m[2], m[3]);
-  constexpr double kEven = 1e-3;
-  if (!back || std::fabs(m[0] * m[2] + m[1] * m[3]) > kEven * scale * other) return nullptr;
-  const bool even = std::fabs(scale - other) <= kEven * scale;
+  if (!back || !scene::reads_kept(m)) return nullptr;
+  const bool even = std::fabs(scale - other) <= 1e-3 * scale;
   const double both = std::sqrt(scale * other);
   const std::array<double, 2> size{even ? both : scale, even ? both : other};
   const std::array<float, 2> k{layer_cells(rest, size[0] / rest), layer_cells(rest, size[1] / rest)};
   const Affine2d to_cells = after({k[0], 0, 0, -double(k[1]), 0, 0}, *back);  // a pixel's place in cells
   // Turned: more than .003 of a cell at a pixel's corner.
   const bool turned = std::min(std::fabs(m[0]), std::fabs(m[1])) > 1e-3 * scale;
-  if (turned && !even) return nullptr;
   const Box seen = mapped(to_cells, {0, 0, double(width), double(height)});
   constexpr double kPart = LAYER_TILE * LAYER_PART;
   // The parts that a pixel's middle can lie in and that show anything.
