@@ -14,7 +14,7 @@ import zlib
 import numpy as np
 import pytest
 
-from palladion.client import tool
+from palladion.client import JobFailed, tool
 from palladion.client.vector import Outline, Path, SvgPicture
 from palladion.glyphs.structure import TypesetToolProvider
 from palladion.ir.diagnostics import DiagnosticError
@@ -182,6 +182,14 @@ def test_an_unreadable_file_is_the_authors_error_and_the_daemon_goes_on(client, 
     assert client.import_svg(FOX.encode()).nodes and client.pid == pid
 
 
+def test_a_file_imported_again_is_the_same_picture_and_another_size_is_another(client):  # noqa: F811
+    first = client.import_svg(FOX.encode(), height=3)
+    first.nodes[1].properties.clear()  # an author's copy is his own
+    again = client.import_svg(FOX.encode(), height=3)
+    assert plain(again) == plain(tool.import_svg(FOX.encode(), height=3, exe=_tool()))
+    assert client.import_svg(FOX.encode(), width=3).drawing != again.drawing
+
+
 def test_a_size_the_drawing_cannot_have_is_refused(client):  # noqa: F811
     line = (HEAD + ' width="10" height="10"><path d="M0 5H10" stroke="red"/></svg>').encode()
     provider = DaemonMeasure(lambda: client)
@@ -231,6 +239,14 @@ def test_shapes_combine(made):
     twice = Path([0, 1, 1, 1, 4] * 2, np.vstack([square(4).points, square(2, 1, 1).points]))
     ring = dataclasses.replace(twice, even_odd=True)
     assert [area(made("union", [p]).outline) for p in (twice, ring)] == pytest.approx([16, 12])
+
+
+def test_a_shape_of_thousands_of_points_is_made_as_a_small_one(made):
+    # So many are worked on in a process of its own (alone.h).
+    grid = [square(1, 2 * (i % 40), 2 * (i // 40)) for i in range(600)]
+    assert area(made("union", grid).outline) == pytest.approx(600)
+    with pytest.raises(JobFailed, match="shape: it takes one path, not 600"):
+        made("outset", grid, distance=1)
 
 
 def test_a_shape_grows_and_shrinks(made):

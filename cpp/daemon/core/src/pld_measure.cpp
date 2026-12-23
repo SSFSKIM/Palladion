@@ -27,6 +27,7 @@
 // on stderr, when the job would fail: the library refuses the batch or returns a structure
 // the job refuses, or a structured reply passes what one daemon message can carry (refused
 // at the same item as the job refuses it, so the two never answer differently).
+#include <signal.h>
 #include <unistd.h>
 
 #include <charconv>
@@ -41,6 +42,7 @@
 #include <string>
 #include <vector>
 
+#include "palladion/daemon/core/alone.h"
 #include "palladion/daemon/core/measure.h"
 #include "palladion/daemon/core/vector.h"
 #include "palladion/daemon/ipc/wire.h"
@@ -49,31 +51,6 @@
 namespace {
 
 using namespace palladion::daemon;
-
-bool read_all(int fd, std::vector<std::uint8_t>& out) {
-  std::uint8_t buf[1 << 16];
-  for (;;) {
-    const ssize_t n = ::read(fd, buf, sizeof buf);
-    if (n == 0) return true;
-    if (n < 0) {
-      if (errno == EINTR) continue;
-      return false;
-    }
-    out.insert(out.end(), buf, buf + n);
-  }
-}
-
-bool write_all(const void* data, std::size_t size) {
-  const auto* p = static_cast<const std::uint8_t*>(data);
-  while (size > 0) {
-    const ssize_t n = ::write(STDOUT_FILENO, p, size);
-    if (n < 0 && errno == EINTR) continue;
-    if (n <= 0) return false;
-    p += n;
-    size -= static_cast<std::size_t>(n);
-  }
-  return true;
-}
 
 void put_json_string(std::string& out, const std::string& s) {
   out += '"';
@@ -159,33 +136,6 @@ std::string faces_line(const std::vector<std::optional<std::vector<ItemFace>>>& 
   return out;
 }
 
-std::uint64_t little(const std::uint8_t* p, int bytes) {
-  std::uint64_t v = 0;
-  for (int i = bytes; i-- > 0;) v = v << 8 | p[i];
-  return v;
-}
-
-void put_little(std::vector<std::uint8_t>& out, std::uint64_t v, int bytes) {
-  for (int i = 0; i < bytes; ++i) out.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
-}
-
-// The payload, then the resources; empty when the lengths don't add up to what is there.
-std::vector<Bytes> read_ask(std::span<const std::uint8_t> in) {
-  if (in.size() < 8) return {};
-  const std::uint64_t count = little(in.data() + 4, 4);
-  if (count > (in.size() - 8) / 8) return {};
-  std::vector<std::uint64_t> sizes{little(in.data(), 4)};
-  for (std::uint64_t i = 0; i < count; ++i) sizes.push_back(little(in.data() + 8 + 8 * i, 8));
-  std::span<const std::uint8_t> rest = in.subspan(8 + 8 * count);
-  std::vector<Bytes> parts;
-  for (const std::uint64_t size : sizes) {
-    if (size > rest.size()) return {};
-    parts.emplace_back(rest.begin(), rest.begin() + std::ptrdiff_t(size));
-    rest = rest.subspan(size);
-  }
-  return rest.empty() ? parts : std::vector<Bytes>{};
-}
-
 int run_job(const char* name) {
   JobRegistry registry;
   register_vector_jobs(registry);
@@ -207,12 +157,8 @@ int run_job(const char* name) {
   try {
     const Roots roots;
     const JobReply reply = job->run(JobRequest{name, roots, parts[0], std::span(parts).subspan(1), {}});
-    Bytes head;
-    put_little(head, reply.payload.size(), 4);
-    put_little(head, reply.resources.size(), 4);
-    for (const Bytes& r : reply.resources) put_little(head, r.size(), 8);
-    bool written = write_all(head.data(), head.size()) && write_all(reply.payload.data(), reply.payload.size());
-    for (const Bytes& r : reply.resources) written = written && write_all(r.data(), r.size());
+    bool written = write_all(STDOUT_FILENO, ask_head(reply.payload, reply.resources)) && write_all(STDOUT_FILENO, reply.payload);
+    for (const Bytes& r : reply.resources) written = written && write_all(STDOUT_FILENO, r);
     if (!written) {
       std::fprintf(stderr, "pld-measure: cannot write the reply: %s\n", std::strerror(errno));
       return 1;
@@ -231,6 +177,8 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "pld-measure: %s\n", why.c_str());
     return 1;
   }
+  if (argc == 3 && std::strcmp(argv[1], kAloneOption) == 0) return run_vector_job_alone(argv[2]);
+  ::signal(SIGPIPE, SIG_IGN);  // a job's own process may end before it has read its request
   if (argc == 3 && std::strcmp(argv[1], "--job") == 0) return run_job(argv[2]);
   const bool outlines = argc == 2 && std::strcmp(argv[1], "--outlines") == 0;
   if (argc > 2 || (argc == 2 && !outlines)) {
@@ -277,8 +225,8 @@ int main(int argc, char** argv) {
     const std::uint8_t prefix[4] = {static_cast<std::uint8_t>(size), static_cast<std::uint8_t>(size >> 8),
                                     static_cast<std::uint8_t>(size >> 16), static_cast<std::uint8_t>(size >> 24)};
     const std::string line = faces_line(faces, outlines);
-    if (!write_all(prefix, sizeof prefix) || !write_all(reply.data(), reply.size()) ||
-        !write_all(line.data(), line.size())) {
+    if (!write_all(STDOUT_FILENO, prefix) || !write_all(STDOUT_FILENO, reply) ||
+        !write_all(STDOUT_FILENO, {reinterpret_cast<const std::uint8_t*>(line.data()), line.size()})) {
       std::fprintf(stderr, "pld-measure: cannot write the reply: %s\n", std::strerror(errno));
       return 1;
     }

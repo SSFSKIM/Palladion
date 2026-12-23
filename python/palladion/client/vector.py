@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import gc
 import json
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -216,24 +217,34 @@ def _outline(verbs: bytes, points: bytes) -> Outline:
 
 
 def decode_import(resources: Sequence[bytes]) -> SvgPicture:
+    # Tens of thousands of objects that all stay: looking for garbage among them takes as long as making them.
+    collects = gc.isenabled()
+    gc.disable()
     try:
-        told, verbs, points, *pixels = resources
-        told = json.loads(told)
-        every = _outline(verbs, points)
-        outlines, v, p = [], 0, 0
-        for verb_count, point_count in told["outlines"]:
-            outlines.append(Outline(every.verbs[v:v + verb_count], every.points[p:p + point_count]))
-            v, p = v + verb_count, p + point_count
-        elements = [SvgElement(**e) for e in told["elements"]]
-        nodes = [SvgNode(**n) for n in told["nodes"]]
-        for n in nodes:
-            if n.element is not None:
-                n.element = elements[n.element]
-        images = [SvgImage(*size, data) for size, data in zip(told["images"], pixels, strict=True)]
-        remarks = [SvgRemark(**r) for r in told["remarks"]]
-        return SvgPicture(nodes, outlines, images, tuple(told["drawing"]), tuple(told["page"]), remarks)
+        return _picture(resources)
     except (ValueError, KeyError, TypeError, IndexError) as e:
         raise ProtocolError(f"import_svg's answer is not a picture: {e}") from e
+    finally:
+        if collects:
+            gc.enable()
+
+
+def _picture(resources: Sequence[bytes]) -> SvgPicture:
+    told, verbs, points, *pixels = resources
+    told = json.loads(told)
+    every = _outline(verbs, points)
+    outlines, v, p = [], 0, 0
+    for verb_count, point_count in told["outlines"]:
+        outlines.append(Outline(every.verbs[v:v + verb_count], every.points[p:p + point_count]))
+        v, p = v + verb_count, p + point_count
+    elements = [SvgElement(**e) for e in told["elements"]]
+    nodes = [SvgNode(**n) for n in told["nodes"]]
+    for n in nodes:
+        if n.element is not None:
+            n.element = elements[n.element]
+    images = [SvgImage(*size, data) for size, data in zip(told["images"], pixels, strict=True)]
+    remarks = [SvgRemark(**r) for r in told["remarks"]]
+    return SvgPicture(nodes, outlines, images, tuple(told["drawing"]), tuple(told["page"]), remarks)
 
 
 def encode_shape(op: str, paths: Sequence[Path], *, distance: float = 0.0, join: str = "round",
