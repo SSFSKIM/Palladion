@@ -38,12 +38,16 @@ ambient.color, ambient.illuminance = (0.70, 0.84, 1.0), 0.52
 # ---------------------------------------------------------------- the room, a mesh for each material
 METAL = {"ChairStainless", "ChairFrame", "WindowFrame"}
 # The sharpest crease to shade as round, in degrees: the tubes have eight sides, and so 45 between two
-# of them. With these the shading is within a degree or so of the original's.
-CREASE = {"ChairFrame": 50, "ChairStainless": 50, "Rubber": 50, "ChairWood": 50, "Desk": 20, "FlagRed": 60, "FlagWhite": 60}
+# of them. With these the shading is within a degree or so of the original's, but for the desks' rims.
+CREASE = {"ChairFrame": 50, "ChairStainless": 50, "Rubber": 50, "ChairWood": 50, "DeskRim": 50, "FlagRed": 60, "FlagWhite": 60}
 shapes, colour = defaultdict(list), {}
 for mesh in json.loads(gzip.decompress((ROOT / "perf/c11/library/classroom/geometry.json.gz").read_bytes())):
-    name = "Desk" if mesh["name"] == "ChairWood_0005" else mesh["material"].removesuffix("BSDF")
-    shapes[name].append((np.array(mesh["positions"]), np.array(mesh["indices"])))
+    name, points, triangles = mesh["material"].removesuffix("BSDF"), np.array(mesh["positions"]), np.array(mesh["indices"])
+    if mesh["name"] == "ChairWood_0005":  # the desks: a flat top is a mesh of its own, so that the round rim does not bend its light
+        level = np.ptp(points[triangles, 2], axis=1) < 1e-4
+        shapes["DeskTop"].append((points, triangles[level]))
+        name, triangles, colour["DeskTop"] = "DeskRim", triangles[~level], mesh["color"]
+    shapes[name].append((points, triangles))
     colour[name] = mesh["color"]
 for name, parts in shapes.items():
     metalness, roughness = (0.8, 0.32) if name in METAL else (0.0, 0.68)

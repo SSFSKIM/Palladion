@@ -83,14 +83,20 @@ def round_outline(radius, n=160):
     return np.column_stack([np.full(n, radius), np.arange(n) * TAU / n])
 
 
-def plate(outline, hole, front, back, bevel=0.006, steps=3):
+def plate(outline, hole, front, back, edge=0.010, steps=1):
     """A part cut from sheet: an outline (radius, angle) and a round or toothed hole with one point
-    for each of the outline's, or None; from depth `front` to `back` (y), with rounded edges. Its
-    normals are exact, so the flat faces are shaded flat right up to the rounded edge."""
+    for each of the outline's, or None; from depth `front` to `back` (y). Its edges are cut at 45
+    degrees, `edge` wide, or rounded in `steps`. Its normals are exact, so a flat face is shaded flat
+    right up to its edge."""
     n = len(outline)
     k, k1 = np.arange(n), (np.arange(n) + 1) % n
     q = np.linspace(0, math.pi / 2, steps + 1)
-    profile = [(math.sin(a), -math.cos(a), front + bevel) for a in q] + [(math.sin(a), math.cos(a), back - bevel) for a in q[::-1]]
+    strips = []  # from the front face to the back one, each strip as its two sides: how far out, y, and the normal's part outwards and along y
+    for sides in zip(q, q[1:]):
+        facing = sides if steps > 1 else (math.pi / 4, math.pi / 4)
+        strips.append([(math.sin(a), front + edge * (1 - math.cos(a)), math.sin(f), -math.cos(f)) for a, f in zip(sides, facing)])
+    behind = [[(out, front + back - y, away, -along) for out, y, away, along in strip[::-1]] for strip in strips[::-1]]
+    strips += [[(1, front + edge, 1, 0), (1, back - edge, 1, 0)], *behind]
 
     def wall(outline, side):
         """The rim (`side` 1) or the hole (-1), and its two edges in the flat faces."""
@@ -98,21 +104,21 @@ def plate(outline, hole, front, back, bevel=0.006, steps=3):
         e = p[k1] - p
         n0 = side * np.stack([e[:, 1], -e[:, 0]], 1) / np.linalg.norm(e, axis=1)[:, None]  # out of the metal, for each edge
         n1 = np.roll(n0, 1, 0)
-        corner = n0 + n1
-        corner = corner / np.maximum((corner * corner).sum(1, keepdims=True) / 2, 0.5)
-        corners = np.repeat(corner, 2, 0)[np.r_[1:2 * n, 0]]  # an edge's two ends: its point, and the next
+        miter = n0 + n1
+        miter = miter / np.maximum((miter * miter).sum(1, keepdims=True) / 2, 0.5)
+        corners = np.repeat(miter, 2, 0)[np.r_[1:2 * n, 0]]  # an edge's two ends: its point, and the next
         soft = (n0 * n1).sum(1) > math.cos(math.radians(30))  # an arc or a flank, not the corner of a tooth
         lean = [np.where(soft[i][:, None], (n0 + n1)[i], n0) for i in (k, k1)]  # shaded round over the first, sharp at the second
         lean = np.stack(lean, 1).reshape(-1, 2)
         lean /= np.linalg.norm(lean, axis=1)[:, None]
         at = np.repeat(p, 2, 0)[np.r_[1:2 * n, 0]]
         rings, normals = [], []
-        for out, along, y in profile:
-            xz = at - bevel * (1 - out) * corners
-            rings.append(np.column_stack([xz[:, 0], np.full(2 * n, y + bevel * along), xz[:, 1]]))
-            normals.append(np.column_stack([out * lean[:, 0], np.full(2 * n, along), out * lean[:, 1]]))
-        j = np.arange(len(profile) - 1)[:, None] * 2 * n + 2 * k
-        a, b, c, d = j, j + 1, j + 1 + 2 * n, j + 2 * n
+        for out, y, away, along in sum(strips, []):
+            xz = at - edge * (1 - out) * corners
+            rings.append(np.column_stack([xz[:, 0], np.full(2 * n, y), xz[:, 1]]))
+            normals.append(np.column_stack([away * lean[:, 0], np.full(2 * n, along), away * lean[:, 1]]))
+        a = np.arange(len(strips))[:, None] * 4 * n + 2 * k
+        b, c, d = a + 1, a + 1 + 2 * n, a + 2 * n
         t = np.vstack([np.stack([a, c, b], -1).reshape(-1, 3), np.stack([a, d, c], -1).reshape(-1, 3)])
         return (np.vstack(rings), t if side > 0 else t[:, ::-1], np.vstack(normals)), rings[0][::2], rings[-1][::2]
 
@@ -155,7 +161,7 @@ swell = sum(np.exp(-((np.angle(np.exp(1j * (a - e)))) / 0.085) ** 2) for e in ea
 case = np.column_stack([CASE_R + 0.085 * np.minimum(swell, 1), a])
 teeth = gear(RING, RING_PHASE, inside=True)
 
-casting = [plate(case, bored(case, RING_R + 0.19), -0.16, 0.62, bevel=0.045, steps=5)]
+casting = [plate(case, bored(case, RING_R + 0.19), -0.16, 0.62, edge=0.045, steps=5)]
 bolts, washers = [], []
 for side in (-1, 1):
     casting += [moved(soft_box(0.95, 0.72, 0.20, 0.04), (side * 1.35, 0.24, -CASE_R - 0.13)),
@@ -189,7 +195,7 @@ for x, y, q in ((1.62, -0.95, 0.7), (2.0, -1.28, 2.4)):
 still = [
     solid(plate(np.column_stack([np.full(len(teeth), RING_R + 0.20), teeth[:, 1]]), teeth, -0.10, 0.30), key="ring", **STEEL),
     solid(join(*casting), key="casting", **ENAMEL),
-    solid(plate(round_outline(RING_R + 0.25, 128), None, 0.42, 0.60, bevel=0.01), key="back", colour="#30343d"),
+    solid(plate(round_outline(RING_R + 0.25, 128), None, 0.42, 0.60), key="back", colour="#30343d"),
     solid(bezel, key="bezel", **CHROME),
     solid(join(*bolts, *loose), key="bolts", **BOLT),
     solid(join(*washers), key="washers", **CHROME),
@@ -221,7 +227,7 @@ moving += [turning(solid(plate(wheel, bored(wheel, 0.13), -0.13, 0.26), key="sun
 a = np.linspace(0, TAU, 360, endpoint=False)
 away = np.min([np.abs(np.angle(np.exp(1j * (a - FIRST - k * TAU / 3)))) for k in range(3)], axis=0)
 arms = np.column_stack([0.40 + (CENTRES - 0.21) * np.exp(-((away / 0.235) ** 2.6)), a])
-moving.append(turning(solid(plate(arms, None, 0.27, 0.40, bevel=0.02), key="carrier", **CORAL), CARRIER_TURNS))
+moving.append(turning(solid(plate(arms, None, 0.27, 0.40, edge=0.02), key="carrier", **CORAL), CARRIER_TURNS))
 for k in range(3):
     start = FIRST + k * TAU / 3
     outline = gear(PLANET, planet_phase(start))
