@@ -7,7 +7,7 @@
 //! items. What the terms can't say is refused by name, and its node is not drawn.
 use std::sync::Arc;
 
-use kurbo::{Affine, BezPath, Rect, Shape as _, Vec2};
+use kurbo::{Affine, BezPath, ParamCurve as _, ParamCurveArclen as _, PathEl, PathSeg, Rect, Shape as _, Vec2};
 
 use super::document::*;
 use super::noise;
@@ -66,6 +66,8 @@ pub enum Ground {
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Ramped {
+    /// The [`Kind::Gradient`] it is.
+    pub node: NodeId,
     pub ends: Ends,
     /// Maps the space of the ends to the draw's own.
     pub place: Affine,
@@ -240,6 +242,9 @@ impl Lower<'_> {
             let mask = Some(self.cover(user, rest, to)?);
             items = vec![Item::Group(Group { mask, ..group(user, items) })];
         }
+        if m.linear_light && !m.alpha {
+            self.altered.push(Remark { what: "a mask's luminance in linear light, taken in encoded values".into(), node: user });
+        }
         // A mask that lacks something would show or hide the wrong part.
         (!items.is_empty() && self.refused.len() == before)
             .then_some(Cover { items, alpha: m.alpha, linear_light: m.linear_light })
@@ -291,7 +296,7 @@ impl Lower<'_> {
         }
         let (ends, spread, linear_light) = (g.ends, g.spread, g.linear_light);
         let (place, stops) = (self.doc.gradient_map(u, user)?, self.doc.ramp(u.node));
-        (!stops.is_empty()).then_some((Ground::Gradient(Ramped { ends, place, spread, linear_light, stops }), opacity))
+        (!stops.is_empty()).then_some((Ground::Gradient(Ramped { node: u.node, ends, place, spread, linear_light, stops }), opacity))
     }
 
     /// What a filter makes of its graphic. Both in the space of the filtered node, which `to` maps to the
@@ -441,7 +446,7 @@ impl Lower<'_> {
     }
 }
 
-const BLACK: Color = Color { r: 0, g: 0, b: 0 };
+pub(super) const BLACK: Color = Color { r: 0, g: 0, b: 0 };
 const WHITE: Color = Color { r: 255, g: 255, b: 255 };
 
 /// Whether the matrix gives one colour, whatever it is given.
@@ -464,17 +469,19 @@ fn weight(items: &[Item]) -> usize {
     items.iter().map(one).sum()
 }
 
+/// Whether something in them blends with what lies below them.
+pub(super) fn blends(items: &[Item]) -> bool {
+    items.iter().any(|item| match item {
+        Item::Draw(d) => d.blend != Blend::Normal,
+        Item::Group(g) => {
+            let own = g.isolate || g.mask.is_some() || g.opacity < 1.0;
+            g.blend != Blend::Normal || (!own && blends(&g.items))
+        }
+    })
+}
+
 /// What a filter reads is a picture of its own: what blends in it meets nothing outside.
 fn apart(node: NodeId, items: Vec<Item>) -> Vec<Item> {
-    fn blends(items: &[Item]) -> bool {
-        items.iter().any(|item| match item {
-            Item::Draw(d) => d.blend != Blend::Normal,
-            Item::Group(g) => {
-                let own = g.isolate || g.mask.is_some() || g.opacity < 1.0;
-                g.blend != Blend::Normal || (!own && blends(&g.items))
-            }
-        })
-    }
     if !blends(&items) {
         return items;
     }
@@ -561,7 +568,7 @@ fn placed(node: NodeId, map: Affine, items: Vec<Item>) -> Vec<Item> {
 }
 
 /// The map and the items of a group that only maps.
-fn unplaced(items: &[Item]) -> Option<(Affine, &[Item])> {
+pub(super) fn unplaced(items: &[Item]) -> Option<(Affine, &[Item])> {
     let [Item::Group(g)] = items else { return None };
     let plain = g.clip.is_none() && g.mask.is_none() && g.opacity == 1.0 && g.blend == Blend::Normal && !g.isolate;
     plain.then_some((g.place, &g.items))
@@ -582,7 +589,7 @@ fn faded(node: NodeId, mut items: Vec<Item>, by: f64) -> Vec<Item> {
 }
 
 /// The items' alpha in one colour. `full` makes everything they touch opaque.
-fn recolored(items: &[Item], color: Color, full: bool) -> Vec<Item> {
+pub(super) fn recolored(items: &[Item], color: Color, full: bool) -> Vec<Item> {
     let one = |item: &Item| match item {
         Item::Draw(d) => {
             let mut d = Draw { blend: Blend::Normal, ..d.clone() };
@@ -748,7 +755,7 @@ fn common(a: Rect, b: Rect) -> Option<Rect> {
 }
 
 /// Whether `a` holds all of `b`, but for what a file's rounded numbers leave out.
-fn holds(a: Rect, b: Rect) -> bool {
+pub(super) fn holds(a: Rect, b: Rect) -> bool {
     let little = 1e-4 * b.width().max(b.height());
     let a = a.inflate(little, little);
     a.x0 <= b.x0 && a.y0 <= b.y0 && a.x1 >= b.x1 && a.y1 >= b.y1
@@ -773,7 +780,7 @@ fn cut(node: NodeId, mut items: Vec<Item>, region: Rect) -> Vec<Item> {
 }
 
 /// How far a map that only moves does.
-fn moved(map: Affine) -> Option<Vec2> {
+pub(super) fn moved(map: Affine) -> Option<Vec2> {
     (map.with_translation(Vec2::ZERO) == Affine::IDENTITY).then_some(map.translation())
 }
 
@@ -825,6 +832,9 @@ fn blurred(node: NodeId, items: Vec<Item>, sigma: [f32; 2], linear_light: bool) 
         [Item::Draw(Draw { opacity, .. }) | Item::Group(Group { opacity, .. })] => std::mem::replace(opacity, 1.0),
         _ => 1.0,
     };
+    if let Some((Affine::IDENTITY, inner)) = unplaced(&content) {
+        content = inner.to_vec();
+    }
     Ok(faded(node, shown(node, place, all, Soft { content, sigma, linear_light, tint, inverse: false }), opacity))
 }
 
@@ -1051,7 +1061,7 @@ fn outside(node: NodeId, items: Vec<Item>, by: Vec<Item>) -> Vec<Item> {
 }
 
 /// Whether a map keeps every shape's proportions.
-fn even(m: Affine) -> bool {
+pub(super) fn even(m: Affine) -> bool {
     let [a, b, c, d, ..] = m.as_coeffs();
     let little = 1e-6 * a.hypot(b);
     let same = |p: f64, q: f64| (p - q).abs() <= little;
@@ -1072,9 +1082,43 @@ fn style(width: f64, cap: Cap, join: Join) -> kurbo::Stroke {
     kurbo::Stroke::new(width).with_caps(cap).with_join(join).with_miter_limit(limit)
 }
 
+/// The way a segment of some length leaves its start.
+fn leaves(s: PathSeg) -> Vec2 {
+    let points = s.to_cubic();
+    [points.p1, points.p2, points.p3].into_iter().find(|p| *p != points.p0).map_or(Vec2::ZERO, |p| p - points.p0)
+}
+
+/// Whether the renderer would draw some end of the path otherwise: it joins an open one whose ends meet, and draws none
+/// that has no length.
+fn seamed(path: &BezPath, s: &Stroke) -> bool {
+    let differ = |out: Vec2, back: Vec2| {
+        let turned = out.cross(back).abs() > 1e-3 * out.hypot() * back.hypot() || out.dot(back) < 0.0;
+        turned && (s.cap, s.join) != (Cap::Round, Join::Round)
+    };
+    let open = |part: BezPath| {
+        let segments: Vec<PathSeg> = part.segments().filter(|s| s.arclen(1e-3) > 0.0).collect();
+        match (&segments[..], part.elements().last()) {
+            (_, Some(PathEl::ClosePath)) => false,
+            ([], _) => s.cap == Cap::Square && part.elements().len() > 1,
+            ([first, ..], _) => {
+                let last = segments.last().unwrap_or(first);
+                first.start() == last.end() && differ(leaves(*first), -leaves(last.reverse()))
+            }
+        }
+    };
+    let mut parts: Vec<BezPath> = Vec::new();
+    for &el in path.elements() {
+        match (el, parts.last_mut()) {
+            (PathEl::MoveTo(_), _) | (_, None) => parts.push(BezPath::from_vec(vec![el])),
+            (_, Some(part)) => part.push(el),
+        }
+    }
+    parts.into_iter().any(open)
+}
+
 /// What is drawn of a stroke: the path itself, or the outline of its stroke to fill.
-fn stroked(path: &BezPath, s: &Stroke, to: Affine) -> (BezPath, Ink) {
-    if even(to) && s.dash.is_empty() && !matches!(s.join, Join::MiterClip(_)) {
+pub(super) fn stroked(path: &BezPath, s: &Stroke, to: Affine) -> (BezPath, Ink) {
+    if even(to) && s.dash.is_empty() && !matches!(s.join, Join::MiterClip(_)) && !seamed(path, s) {
         return (path.clone(), Ink::Stroke { width: s.width, cap: s.cap, join: s.join });
     }
     let mut style = style(s.width, s.cap, s.join);

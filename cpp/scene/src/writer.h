@@ -23,8 +23,11 @@
 #include <vector>
 
 #include "compare.h"
+#include "frame_light.h"
+#include "groups.h"
 #include "memo.h"
 #include "palladion/scene/leaf4.h"
+#include "palladion/scene/pictures.h"
 #include "program.h"
 #include "readers.h"
 
@@ -61,6 +64,28 @@ struct Memos {
   Memo<std::optional<GeometryRef>> narrow;    // key: the source's identity, and the cut's inputs
   Memo<CutEntry> cut;                         // key: the source's identity, and what drawn_path reads besides it
   Memo<std::vector<LatticeLine>> lattice;     // key: the node, its world's bits, the zoom's bits
+};
+
+/// What a worker keeps of the picture of a node a SoftPicture names: what it shows, as long as no step it follows ran
+/// (Clock::content_at), and the blurred pictures made of it. So a character that moves whole keeps its shadow's picture,
+/// whoever paints with it.
+struct KeptPicture {
+  std::shared_ptr<const PictureContent> content;  // null: none made yet
+  std::uint64_t made_at = 0;                      // the scene's advance
+  struct Blurred {
+    std::array<double, 2> sigma{};
+    S::Interpolation light = S::Interpolation::Encoded;
+    bool tinted = false;
+    SoftPaint paint;
+  };
+  std::vector<Blurred> blurred;  // of `content`, the oldest dropped past kBlurred
+  static constexpr std::size_t kBlurred = 8;
+  /// The narrowed form of each evaluated path in it, by node: a content made again narrows only those that changed.
+  struct Narrowed {
+    std::shared_ptr<const eval::EvaluatedPath> path;
+    std::optional<GeometryRef> geometry;
+  };
+  std::unordered_map<std::uint32_t, Narrowed> narrowed;
 };
 
 /// What a worker keeps of one shutter step between frames (D17): the records it wrote at that step's
@@ -158,6 +183,7 @@ struct Clock {
   bool moves = false;
   std::uint64_t above_at = 0;  // the advance of the last Opacity or Visible step on the view group or above
   std::vector<std::uint64_t> local_at;  // by owned place (D6): the advance in which a property step of the node last ran
+  std::vector<std::uint64_t> content_at;  // by picture_slot: the advance in which the node's Content step last ran
   std::vector<ir::Hash> identity;  // by geometry_slot: the geometry memo's key of the scene's current path, or zero
   /// By geometry_slot: the geometry step (its place in Impl::order, plus one) that the memo's gate last ran past, and
   /// the advance it ran in; 0 for none. Its path has no key while that step keeps running past the memo. Once the path
@@ -185,6 +211,7 @@ struct FrameContext {
   Resident* resident = nullptr;    // the generation the frame reads (run()'s pin holds it)
   const Scene* resident_view = nullptr;  // the worker's ResidentView: how the writer reads the resident scene
   std::span<Kept* const> kept;     // per shutter step of the frame (one when the frame holds)
+  std::span<KeptPicture> pictures;  // by picture_slot; empty: none kept
   Clock* clock = nullptr;          // the worker's scene's (null: nothing kept, as the oracle)
   /// The resources under path operations the worker's previous frame drew inline (sorted): the
   /// writer's guess for this frame, and on return this frame's set (Writer::run).
@@ -307,6 +334,10 @@ class Writer {
   template <class R>
   void draws(const R& r, std::int64_t time, std::vector<Draw2>& out, const Scene* scene, std::size_t k,
              const eval::Mat4* frame = nullptr, PlainForm* plain = nullptr, const PlainForm* known = nullptr);
+  /// draws() but for a clip of which nothing is left.
+  template <class R>
+  void drawn_by(const R& r, std::int64_t time, std::vector<Draw2>& out, const Scene* scene, std::size_t k,
+                const eval::Mat4* frame, PlainForm* plain, const PlainForm* known);
   /// D19's exact values on demand: node i's world transform and stroke scale in scene k, made by the
   /// evaluator's own fold from the view group's (below(), parent first; the stroke scale's left
   /// product), and the world bounds the transform step writes from them; each compared under the
@@ -358,13 +389,14 @@ class Writer {
   template <class T>
   const T& realize(Slot<T>& slot, std::unique_ptr<T> made, std::uint64_t draws, std::uint64_t paths);
 
-  /// Tier 1 at the frame's instant (the first step's scene): its draws, cards and lights, their
-  /// transforms per step to come (sections_at); tier1() seals them once every step is taken.
+  /// Tier 1 at the frame's instant (the first step's scene): its draws and cards, their
+  /// transforms per step to come (sections_at), as is the light; tier1() seals them once every step is taken.
   void tier1_first();
   std::shared_ptr<const Scene3> tier1();
   std::optional<Draw3> draw3d(std::uint32_t i);
+  std::shared_ptr<const StopList> kept_list(std::shared_ptr<const StopList> list);
   std::optional<Card> card(std::uint32_t root);
-  std::shared_ptr<const View> view(bool tier1_empty) const;
+  std::shared_ptr<const View> view(const Scene3& scene3) const;
   /// The overlay of scene k in paint order: resident records by reference to the generation's
   /// slots, a varying node's by reference to its kept block. The walk with D19 (a frame with inexact
   /// nodes, carry_), its exceptions and plain forms per node and per run.
@@ -374,6 +406,9 @@ class Writer {
   /// moving view group pays nothing of D19 per node, per run or per frame. Its description and hashes
   /// are overlay_step's on such a frame.
   std::shared_ptr<const OverlayStep> overlay_step_exact(std::size_t k);
+  /// The groups of a step's draws at scene `sc` (eval groups.h), given its draws' groups or its list's pieces.
+  std::vector<DrawGroup> groups_of(const eval::GroupRuns& runs, const Scene& sc) const;
+  std::vector<DrawGroup> groups_of(std::span<const Kept::Piece> pieces, const Scene& sc) const;
   /// The oracle's overlay of scene k (FrameContext::oracle).
   std::shared_ptr<const OverlayStep> oracle_step(std::size_t k);
   /// Overlay step k (a held resident overlay's one step at k = 0), into steps_.
@@ -447,6 +482,7 @@ class Writer {
   std::vector<Kernel3> kernels3_;
   std::vector<CameraStep> camera_steps_;
   float exposure_ = 0;
+  std::optional<eval::LightSteps> light_;  // a frame with a 3D draw or card: its light, step by step
   std::vector<std::optional<EvaluatedScene>> own_full_;  // full_node's, by scene, when the frame lends none
   std::vector<std::uint32_t> chain_;  // exact_values' scratch: a node and its ancestors below the group
   mutable std::vector<std::uint32_t> below_chain_;  // width_below_group's scratch, the same
@@ -463,6 +499,18 @@ class Writer {
   /// seams' decisions and a Written draw's scene map read.
   bool painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, S::PropertyId color, float alpha,
                const std::array<double, 2>* q0);
+  /// painted() with a SoftPicture: `place` its use's, over the geometry as re-based; `sc`: the scene of the draw.
+  void blurred(Draw2& d, const eval::EvaluatedPaint& g, const Affine2d& place, const std::array<double, 4>& color,
+               float alpha, const Scene& sc);
+  /// What the picture of node `source` shows in `sc` (package.fbs SoftPicture), kept by the worker. A curve in it that is
+  /// not resolved is named in unresolved_, and its content is not kept.
+  std::shared_ptr<const PictureContent> content_of(std::uint32_t source, const Scene& sc, KeptPicture* kept);
+  std::shared_ptr<const PictureContent> make_content(std::uint32_t source, const Scene& sc, KeptPicture* kept);
+  /// Node i's draws in the picture of `source`: `m` its transform there, `opacity` and `scale` what multiplies its alphas
+  /// and its stroke's width there.
+  void content_draws(std::uint32_t i, std::uint32_t source, const eval::Mat4& m, double opacity, double scale,
+                     const Scene& sc, KeptPicture* kept, std::vector<Draw2>& out);
+  const Scene* picture_scene_ = nullptr;  // the scene of the draws being written, which their pictures read
   std::map<ir::Hash, std::weak_ptr<const StopList>> stop_lists_;  // those of the draws written
   template <class R>
   bool rebased_draws(const R& r, const eval::Mat4& transform, std::vector<Draw2>& out, std::size_t k,

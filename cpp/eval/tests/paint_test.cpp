@@ -126,6 +126,119 @@ TEST(Paints, AGradientPaintsItsUserAndItsDefinitionDrawsNothing) {
   EXPECT_EQ(stroke.alpha(), 1.0f);
 }
 
+/// What the build says of a package with one square that `with` paints; its group is node 0.
+std::string said_of(const std::function<void(Package&, std::uint32_t)>& with) {
+  Package s;
+  const auto n = square(s);
+  with(s, n);
+  if (s.t().intervals.empty()) s.t().root = s.frames(1);
+  ir::Diagnostics d;
+  ir::build_package(s.wire(), d);
+  return messages(d);
+}
+
+TEST(Pictures, WhatAPictureCannotBeOfIsRefusedByName) {
+  const auto says = [](const std::string& what, const std::function<void(Package&, std::uint32_t)>& with) {
+    const std::string said = said_of(with);
+    if (what.empty())
+      EXPECT_EQ(said, "");
+    else
+      EXPECT_NE(said.find(what), std::string::npos) << what << "\nsaid: " << said;
+  };
+  using Pkg = Package;
+  const auto of = [](Pkg& s, std::uint32_t user, std::uint32_t source, bool tinted = false, bool inverse = false) {
+    const auto p = s.soft_picture(source, {0.1, 0.1}, tinted, inverse);
+    s.paint_with(user, true, p);
+    return p;
+  };
+  says("", [&](Pkg& s, std::uint32_t n) { of(s, n, square(s)); });
+  says("which holds a path painted with it", [&](Pkg& s, std::uint32_t n) { of(s, n, n); });
+  says("which holds a path painted with it", [&](Pkg& s, std::uint32_t) {
+    const auto g = s.group(), h = s.group();
+    of(s, square(s, g), h), of(s, square(s, h), g);
+  });
+  says("", [&](Pkg& s, std::uint32_t n) { of(s, n, square(s, n)); });  // the user may hold its source
+  says("draws nothing in 2D", [&](Pkg& s, std::uint32_t n) { of(s, n, 99); });
+  says("a clip, which shows nowhere", [&](Pkg& s, std::uint32_t n) {
+    const auto clip = square(s, s.group());
+    s.pkg->composition->nodes[clip]->part = S::Part::Clip;
+    of(s, n, clip);
+  });
+  says("holds 3D content", [&](Pkg& s, std::uint32_t n) {
+    const auto g = s.group();
+    s.mesh(g);
+    s.base(s.camera(), P::Translation, constant({0, -5, 0}));
+    of(s, n, g);
+  });
+  says("an inverse that is not tinted", [&](Pkg& s, std::uint32_t n) { of(s, n, square(s), false, true); });
+  says("is blurred in OkLab", [&](Pkg& s, std::uint32_t n) {
+    s.pkg->composition->nodes[of(s, n, square(s))]->kind.AsSoftPicture()->interpolation = S::Interpolation::OkLab;
+  });
+  says("a blur_sigma below 0", [&](Pkg& s, std::uint32_t n) { s.paint_with(n, true, s.soft_picture(square(s), {-1, 0})); });
+  says("its unit is User", [&](Pkg& s, std::uint32_t n) { s.paint_with(n, true, s.soft_picture(square(s), {1, 0}), S::PaintUnit::Box); });
+  says("a Path2D with no source", [&](Pkg& s, std::uint32_t) { s.whole_picture(0, s.soft_picture(square(s), {1, 1}, true, true)); });
+  says("", [&](Pkg& s, std::uint32_t) { s.whole_picture(0, s.soft_picture(square(s), {1, 1})); });
+  says("has no path to paint", [&](Pkg& s, std::uint32_t) {
+    const auto p = s.soft_picture(square(s), {1, 1});
+    s.paint_with(s.whole_picture(0, p), false, p);
+  });
+  says("on an in-world card", [&](Pkg& s, std::uint32_t) {
+    const auto card = s.path(0, unit_square(), S::FillRule::NonZero, S::Embedding::PlanarInWorld);
+    s.base(s.camera(), P::Translation, constant({0, -5, 0}));
+    s.paint_with(card, true, s.soft_picture(square(s), {1, 1}));
+  });
+  says("4 bytes for 2 x 1 pixels", [&](Pkg& s, std::uint32_t n) { s.paint_with(n, true, s.image_paint(image_data(2, 1, {1, 2, 3, 4}))); });
+  says("draws nothing in 2D", [&](Pkg& s, std::uint32_t) {
+    const auto stops = s.stop_list({{0, kRed}});
+    s.pkg->composition->nodes[stops]->part = S::Part::Source;
+  });
+  says("a source for pictures, holds 3D content", [&](Pkg& s, std::uint32_t) {
+    const auto g = s.group();
+    s.pkg->composition->nodes[g]->part = S::Part::Source;
+    s.mesh(g);
+    s.base(s.camera(), P::Translation, constant({0, -5, 0}));
+  });
+  says("is no one path", [&](Pkg& s, std::uint32_t) {
+    const auto g = s.group();
+    s.pkg->composition->nodes[s.whole_picture(g, s.soft_picture(square(s), {1, 1}))]->part = S::Part::Clip;
+  });
+  says("it is a root, or a child of a Group", [&](Pkg& s, std::uint32_t n) {
+    s.pkg->composition->nodes[square(s, n)]->part = S::Part::Source;
+  });
+}
+
+// The picture lies where its source lies, whatever turns and scales either of them, and a frame of it is no snapshot.
+TEST(Pictures, APictureIsCarriedFromItsSourceToItsUser) {
+  Package s;
+  const auto stage = s.group(), left = s.group(stage), right = s.group(stage);
+  s.base(stage, P::Scale, constant({7, 7, 1}));  // above both: no part of it
+  const auto of = square(s, left), user = square(s, right);
+  s.base(left, P::Translation, constant({3, 1, 0}));
+  s.base(of, P::Scale, constant({2, 4, 1}));
+  s.base(of, P::Opacity, constant({0.5}));
+  s.base(left, P::LayerOpacity, constant({0.5}));
+  s.base(stage, P::Opacity, constant({0.25}));
+  s.base(right, P::Angle, constant({std::acos(-1.0) / 2}));
+  s.paint_with(user, true, s.soft_picture(of, {0.5, 0}), S::PaintUnit::User, Six{1, 0, 0, 1, 10, 0});
+  s.t().root = s.frames(1);
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  const auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const EvaluatedPaint p = *e->evaluate(0).nodes[user].paints->fill;
+  EXPECT_EQ(p.kind, EvaluatedPaint::Kind::Soft);
+  EXPECT_EQ(p.source, of);
+  EXPECT_EQ(p.alpha, 0.25);
+  EXPECT_EQ(p.sigma, (std::array<double, 2>{0.5, 0}));
+  // (1, 1) of the source is (5, 5) on the stage, which the user, turned a quarter, has at (5, -5); then ten to the right.
+  const auto x = at(p.place, 1, 1);
+  EXPECT_NEAR(x[0], 15, 1e-12);
+  EXPECT_NEAR(x[1], -5, 1e-12);
+  ir::Diagnostics d;
+  EXPECT_FALSE(e->snapshot(0, {1}, d));
+  EXPECT_NE(messages(d).find("holds no SoftPicture"), std::string::npos);
+}
+
 TEST(Paints, StopsOutOfOrderOrOutsideAreClamped) {
   Package s;
   const auto n = square(s);
@@ -465,10 +578,8 @@ TEST(Paints, WhatCannotBeDrawnIsRefusedByName) {
        }},
       {"a gradient on a card", "PAINT_UNSUPPORTED", "in-world card",
        [&](Package& s) { const auto a = square(s, s.group(0, S::Embedding::PlanarInWorld)); s.paint_with(a, true, linear(s)); }},
-      {"a blend of a group", "BLEND_UNSUPPORTED", "a picture of them all",
-       [&](Package& s) { const auto g = s.group(); square(s, g); blend(s, g, S::BlendMode::Screen); }},
-      {"a blend of a fill and a stroke", "BLEND_UNSUPPORTED", "both a fill and a stroke",
-       [&](Package& s) { blend(s, square(s, 0, 1, 0.25), S::BlendMode::Multiply); }},
+      {"a blend of a stop list", "BLEND_UNSUPPORTED", "draws nothing in 2D",
+       [&](Package& s) { blend(s, s.stop_list({}), S::BlendMode::Screen); }},
       {"a blend on a card", "BLEND_UNSUPPORTED", "in-world card",
        [&](Package& s) { blend(s, square(s, s.group(0, S::Embedding::PlanarInWorld)), S::BlendMode::Plus); }},
       {"a blend beside 3D", "BLEND_UNSUPPORTED", "3D content",

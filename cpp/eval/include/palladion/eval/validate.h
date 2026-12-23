@@ -48,7 +48,6 @@ struct Field;
 
 namespace palladion::eval {
 
-struct ReadGraph;  // reads.h
 
 /// What a read may not name beyond its shape (read_entry_invalid, reads.h): the one rule for a
 /// Composition.reads entry (validate_expressions refuses it by name) and for a read the external
@@ -107,6 +106,10 @@ bool check_narration_overlap(const schema::ScenePackage& package, std::span<cons
 /// is such a file of the role "interpolated-video" with no sound, `first` and `last` blobs of the role
 /// "conditioning-frame", and each only beside `file`. Adds PACKAGE_INVALID naming the clip's index and key; true when none. Clips may overlap.
 bool check_generated(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
+
+/// The sound effects (Composition.sounds, C7): each names a blob in range and an interval under Timing.root, at an offset
+/// and a gain a mix can take. Otherwise PACKAGE_INVALID, one diagnostic for each.
+bool check_sounds(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
 
 /// C6's asset id grammar (the materializer's `Checker.asset_id`, formats/_check.py): one or more
 /// '/'-separated segments of [a-z0-9][a-z0-9._-]*, at most 200 characters in all, no segment

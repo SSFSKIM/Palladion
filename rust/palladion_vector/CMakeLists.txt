@@ -1,4 +1,4 @@
-# rust/palladion_vector/ — owner C2: shape operations on curves (and SVG import, as it lands). A Rust
+# rust/palladion_vector/ — owner C2: shape operations on curves and SVG import. A Rust
 # library and the tool pld-vector; no C++ links it yet (Cargo.toml says how the daemon will).
 #
 # Its own cargo commands and target directory: pld_rust_staticlib keeps one crate's prebuilt state in
@@ -13,4 +13,7 @@ if(CMAKE_BUILD_TYPE STREQUAL "Release")
     COMMENT "cargo test --no-run palladion_vector"
     VERBATIM)
   add_test(NAME pld_vector_rust_tests COMMAND ${_cargo} WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+  # An SVG through the import, the build and the CPU's drawing of its package.
+  add_test(NAME pld_vector_package_test COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/package.py"
+    "${CMAKE_BINARY_DIR}/cargo-vector/release/pld-vector" $<TARGET_FILE:pld-ir> $<TARGET_FILE:pld-n5-package>)
 endif()
