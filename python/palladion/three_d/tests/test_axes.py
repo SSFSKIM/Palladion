@@ -194,4 +194,5 @@ def test_what_they_cannot_be_is_named(make, says):
 def test_the_guides_scene_is_the_example_the_gate_draws():
     root = Path(__file__).resolve().parents[4]
     guide = (root / "docs/authoring.md").read_text().split("## A scene in 3D")[1].split("```python\n")[1].split("```")[0]
-    assert (root / "examples/disc_method/scene.py").read_text().replace("  # noqa: E402", "").endswith(guide)
+    example = (root / "examples/disc_method/scene.py").read_text().replace("  # noqa: E402", "")
+    assert example.replace('if __name__ == "__main__":\n    P.run(scene)', "P.run(scene)").endswith(guide)
