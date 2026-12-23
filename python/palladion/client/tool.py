@@ -121,6 +121,13 @@ def import_svg(file: bytes, *, width: float | None = None, height: float | None 
     return vector.decode_import(_job("import_svg", vector.encode_import(width, height), (file,), exe))
 
 
+def trace_picture(file: bytes, labels: bytes | None = None, *, exe: str | os.PathLike | None = None, **how) -> bytes:
+    """`Client.trace_picture` without the daemon; ToolError with the message its JobFailed has."""
+    from . import vector
+
+    return vector.decode_trace(_job("trace_picture", vector.encode_trace(**how), (file,) if labels is None else (file, labels), exe))
+
+
 def shape(op: str, paths: Sequence[vector.Path], *, distance: float = 0.0, join: str = "round",
           miter_limit: float = 4.0, radii: float | Sequence[float] = (),
           exe: str | os.PathLike | None = None) -> vector.Shape:
@@ -131,4 +138,4 @@ def shape(op: str, paths: Sequence[vector.Path], *, distance: float = 0.0, join:
     return vector.decode_shape(_job("shape", payload, (), exe))
 
 
-__all__ = ["TOOL_ENV", "Face", "Measured", "ToolError", "default_tool", "import_svg", "measure", "shape"]
+__all__ = ["TOOL_ENV", "Face", "Measured", "ToolError", "default_tool", "import_svg", "measure", "shape", "trace_picture"]

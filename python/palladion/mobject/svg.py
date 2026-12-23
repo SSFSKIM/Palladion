@@ -232,20 +232,33 @@ class SVGMobject(Layer):
     is there, not shown: `scene.play(P.FadeIn(fox["smile"]))`.
 
     `height` or `width` sizes it; its middle is at the origin. `fill_color=` and the other colours paint the whole file, as in
-    Manim; without them the colours are the file's. What could not be carried is said once; `strict=True` stops there."""
+    Manim; without them the colours are the file's. What could not be carried is said once; `strict=True` stops there.
+
+    `page=True` sizes and places it by its page and not by what is drawn on it, so that drawings on pages of one size stay in
+    register when one takes another's place."""
 
     def __init__(self, file_name, *, height: float | None = None, width: float | None = None, color=None, fill_color=None,
                  fill_opacity=None, stroke_color=None, stroke_width=None, stroke_opacity=None, strict: bool = False,
-                 clip=None, mask=None, opacity=None, blend: str | None = None, key: str | None = None, **layer):
+                 page: bool = False, clip=None, mask=None, opacity=None, blend: str | None = None, key: str | None = None, **layer):
+        self._read(*_file(file_name), height=height, width=width, color=color, fill_color=fill_color, fill_opacity=fill_opacity,
+                   stroke_color=stroke_color, stroke_width=stroke_width, stroke_opacity=stroke_opacity, strict=strict, page=page,
+                   clip=clip, mask=mask, opacity=opacity, blend=blend, key=key, **layer)
+
+    def _read(self, name: str, data: bytes, *, height=None, width=None, color=None, fill_color=None, fill_opacity=None,
+              stroke_color=None, stroke_width=None, stroke_opacity=None, strict=False, page=False, clip=None, mask=None,
+              opacity=None, blend=None, key=None, **layer) -> None:
         from palladion.mobject.typeset import measure_provider
 
-        name, data = _file(file_name)
         if width is None and height is None:
             height = 2.0  # Manim's
+        if page:
+            by = measure_provider().import_svg(data, name=name, height=2.0)
+            left, bottom, right, top = by.page
+            height, width = 2.0 * (height / (top - bottom) if width is None else width / (right - left)), None
         picture = measure_provider().import_svg(data, name=name, height=None if width is not None else height, width=width)
         self._said(name, picture, strict)
         self._picture_of = name
-        super().__init__(key=key, **layer)
+        Layer.__init__(self, key=key, **layer)
         build = _Build(picture)
         build.core[0] = self.node
         build.stated(self.node, picture.nodes[0])
@@ -253,6 +266,9 @@ class SVGMobject(Layer):
         build.members(0, self)
         for node, source in build.soft:
             node.source = build.core[source]
+        if page:
+            left, bottom, right, top = picture.page
+            self.shift((-(left + right) / 2, -(bottom + top) / 2, 0))
         for what, given, has in (("clip", clip, self.clip), ("mask", mask, self.mask)):
             if given is not None and has is not None:
                 raise ValueError(f"{name}: the picture has a {what} of its own: give yours to a layer round it, "

@@ -7,7 +7,7 @@
 //!     pld-vector svg [--fonts DIR] [--write DIR] [--parts] [--lower] FILE|DIR...
 //!     pld-vector package [--fonts DIR] [--fit] OUT FILE|DIR...
 //!     pld-vector trace [--colors N|#RRGGBB,...] [--lines yes|no] [--tolerance PIXELS] [--ground #RRGGBB]
-//!                      [--labels FILE] [--part NAME=X,Y,W,H|NAME=#RRGGBB]... PICTURE OUT.svg
+//!                      [--crop X,Y,W,H] [--labels FILE] [--part NAME=X,Y,W,H|NAME=#RRGGBB]... PICTURE OUT.svg
 //!
 //! prints the result's path data on one line (an empty line for an empty shape). A negative distance
 //! shrinks. `fillet` says on stderr which corners got a smaller radius. `svg` prints a file as imported: its
@@ -33,7 +33,7 @@ const USAGE: &str = "usage: pld-vector union|intersect|subtract|xor [--evenodd] 
        pld-vector svg [--fonts DIR] [--write DIR] [--parts] [--lower] FILE|DIR...
        pld-vector package [--fonts DIR] [--fit] OUT FILE|DIR...
        pld-vector trace [--colors N|#RRGGBB,...] [--lines yes|no] [--tolerance PIXELS] [--ground #RRGGBB]
-                        [--labels FILE] [--part NAME=X,Y,W,H|NAME=#RRGGBB]... PICTURE OUT.svg";
+                        [--crop X,Y,W,H] [--labels FILE] [--part NAME=X,Y,W,H|NAME=#RRGGBB]... PICTURE OUT.svg";
 
 /// Every font file in a directory, in the order of their names.
 fn fonts(dir: &str) -> Result<Fonts, String> {
@@ -136,6 +136,10 @@ fn traced(mut args: &[String]) -> Result<String, String> {
             "--lines" => options.lines = Some(value == "yes"),
             "--tolerance" => options.tolerance = value.parse().map_err(|_| USAGE)?,
             "--ground" => options.ground = Some(color(value)?),
+            "--crop" => {
+                let n: Result<Vec<u32>, _> = value.split(',').map(str::parse).collect();
+                options.crop = Some(n.ok().and_then(|n| n.try_into().ok()).ok_or(USAGE)?);
+            }
             "--labels" => labels = Some(read(value)?),
             "--part" => {
                 let (name, at) = value.split_once('=').ok_or(USAGE)?;

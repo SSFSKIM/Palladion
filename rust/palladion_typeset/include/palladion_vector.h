@@ -1,5 +1,5 @@
-/* C interface of rust/palladion_vector (owner C2): the parts of an SVG file, and operations on
- * filled shapes. The library that palladion_typeset.h describes holds it (src/vector.rs), since a
+/* C interface of rust/palladion_vector (owner C2): the parts of an SVG file, a picture as
+ * shapes, and operations on filled shapes. The library that palladion_typeset.h describes holds it (src/vector.rs), since a
  * program links one Rust static library. It reads no file and no network, and text in an SVG is set
  * in fonts built into it.
  *
@@ -21,7 +21,7 @@ extern "C" {
 enum {
   PLD_VEC_OK = 0,
   PLD_VEC_ERR_INVALID = 1,    /* the request says nothing that could be done */
-  PLD_VEC_ERR_UNREADABLE = 2, /* SVG_UNREADABLE (cpp/ir/diagnostics/c2.toml) */
+  PLD_VEC_ERR_UNREADABLE = 2, /* SVG_UNREADABLE, PICTURE_UNREADABLE (cpp/ir/diagnostics/c2.toml) */
   PLD_VEC_ERR_FAILED = 3,     /* SHAPE_OP_FAILED */
   PLD_VEC_ERR_INTERNAL = 4    /* a caught panic */
 };
@@ -78,6 +78,38 @@ typedef struct PldVecShape {
 /* The parts of the answer: the shape's verbs and points, and for PLD_VEC_ROUND the radius that each
  * corner got and where each corner was, as doubles. */
 int32_t pld_vector_shape(const PldVecShape* request, PldVecAnswer** out);
+
+enum { PLD_VEC_LINES_BY_LOOK = 0, PLD_VEC_LINES_YES = 1, PLD_VEC_LINES_NO = 2 };
+
+/* A part to group a picture's shapes in: what lies in `area` (x, y, width and height in pixels), or
+ * what the picture of labels has `color` on (red, green, blue, and a byte unused). */
+typedef struct PldVecTracePart {
+  const uint8_t* name; /* UTF-8 */
+  size_t name_len;
+  uint32_t by_color;
+  uint8_t color[4];
+  double area[4];
+} PldVecTracePart;
+
+/* Colours are three bytes each. */
+typedef struct PldVecTrace {
+  const uint8_t* picture; /* a PNG, JPEG, WebP or GIF file */
+  size_t picture_len;
+  const uint8_t* labels; /* another of the same size, for the parts by colour; or none */
+  size_t labels_len;
+  uint32_t lines;       /* PLD_VEC_LINES_*: whether thin dark shapes become strokes */
+  uint32_t most_colors; /* 0 for as many as can be told apart */
+  const uint8_t* colors; /* these and no others, if any */
+  size_t color_count;
+  const uint8_t* ground; /* the colour of the paper, which goes; or null */
+  const uint32_t* crop;  /* x, y, width and height of what to take; or null for all */
+  double tolerance;      /* how far a curve may be from what is drawn, in pixels */
+  const PldVecTracePart* parts; /* from the back to the front */
+  size_t part_count;
+} PldVecTrace;
+
+/* A picture as shapes. The answer's one part is an SVG file (rust/palladion_vector/src/trace/mod.rs). */
+int32_t pld_vector_trace(const PldVecTrace* request, PldVecAnswer** out);
 
 void pld_vector_free(PldVecAnswer* answer);
 

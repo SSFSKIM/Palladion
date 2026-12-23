@@ -1688,6 +1688,15 @@ class Client:
         return vector.decode_import(self.call("import_svg", vector.encode_import(width, height), (file,),
                                               deadline=deadline).resources)
 
+    def trace_picture(self, file: bytes, labels: bytes | None = None, *, deadline: float | None = 150.0, **how) -> bytes:
+        """A picture file (PNG, JPEG, WebP or GIF; its bytes) as an SVG file: its areas closed, its lines as strokes
+        along their middle. `labels` is another picture of its size, and `how` what `vector.encode_trace` takes. JobFailed
+        whose message begins with "PICTURE_UNREADABLE: " where there is nothing to trace."""
+        from . import vector
+
+        given = (file,) if labels is None else (file, labels)
+        return vector.decode_trace(self.call("trace_picture", vector.encode_trace(**how), given, deadline=deadline).resources)
+
     def shape(self, op: str, paths: Sequence[vector.Path], *, distance: float = 0.0, join: str = "round",
               miter_limit: float = 4.0, radii: float | Sequence[float] = (),
               deadline: float | None = 150.0) -> vector.Shape:

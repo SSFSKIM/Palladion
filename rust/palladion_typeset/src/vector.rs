@@ -8,6 +8,7 @@ use kurbo::{BezPath, PathEl, Point};
 use palladion_vector::shape::{self, FillRule, Join, Op, Region, ShapeError};
 use palladion_vector::svg::parts::{Size, parts};
 use palladion_vector::svg::{Fonts, LIBERATION};
+use palladion_vector::trace::{self, Colors, Where};
 
 use crate::ffi::PldTsStr;
 use crate::world::FACES;
@@ -24,6 +25,10 @@ pub const PLD_VEC_DIFFERENCE: u32 = 3;
 pub const PLD_VEC_EXCLUSION: u32 = 4;
 pub const PLD_VEC_OUTSET: u32 = 5;
 pub const PLD_VEC_ROUND: u32 = 6;
+
+pub const PLD_VEC_LINES_BY_LOOK: u32 = 0;
+pub const PLD_VEC_LINES_YES: u32 = 1;
+pub const PLD_VEC_LINES_NO: u32 = 2;
 
 pub const PLD_VEC_JOIN_ROUND: u32 = 0;
 pub const PLD_VEC_JOIN_BEVEL: u32 = 1;
@@ -48,6 +53,32 @@ pub struct PldVecShape {
     pub miter_limit: f64,
     pub radii: *const f64,
     pub radius_count: usize,
+}
+
+#[repr(C)]
+pub struct PldVecTracePart {
+    pub name: *const u8,
+    pub name_len: usize,
+    pub by_color: u32,
+    pub color: [u8; 4],
+    pub area: [f64; 4],
+}
+
+#[repr(C)]
+pub struct PldVecTrace {
+    pub picture: *const u8,
+    pub picture_len: usize,
+    pub labels: *const u8,
+    pub labels_len: usize,
+    pub lines: u32,
+    pub most_colors: u32,
+    pub colors: *const u8,
+    pub color_count: usize,
+    pub ground: *const u8,
+    pub crop: *const u32,
+    pub tolerance: f64,
+    pub parts: *const PldVecTracePart,
+    pub part_count: usize,
 }
 
 #[repr(C)]
@@ -260,6 +291,55 @@ pub unsafe extern "C" fn pld_vector_shape(request: *const PldVecShape, out: *mut
             points.extend(to.iter().flat_map(|p| [p.x, p.y]));
         }
         Ok(vec![verbs, le(&points), le(&radii), le(&corners)])
+    };
+    // SAFETY: the caller's promise about `out`.
+    unsafe { answered(out, call) }
+}
+
+/// # Safety
+/// What `request` points to stays valid for the call; `out` is writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pld_vector_trace(request: *const PldVecTrace, out: *mut *mut PldVecAnswer) -> i32 {
+    let call = || {
+        let invalid = |what: &str| (PLD_VEC_ERR_INVALID, what.to_string());
+        if request.is_null() {
+            return Err(invalid("no request"));
+        }
+        // SAFETY: the caller's promise, here and below.
+        let r = unsafe { &*request };
+        let (picture, labels) = unsafe { (slice(r.picture, r.picture_len)?, slice(r.labels, r.labels_len)?) };
+        let colors = unsafe { slice(r.colors, r.color_count.checked_mul(3).ok_or_else(|| invalid("too many colours"))?) }?;
+        let ground = unsafe { slice(r.ground, if r.ground.is_null() { 0 } else { 3 }) }?;
+        let crop = unsafe { slice(r.crop, if r.crop.is_null() { 0 } else { 4 }) }?;
+        let mut parts = Vec::with_capacity(r.part_count);
+        for p in unsafe { slice(r.parts, r.part_count) }? {
+            let name = str::from_utf8(unsafe { slice(p.name, p.name_len) }?).map_err(|_| invalid("a part's name is no text"))?;
+            let at = if p.by_color != 0 { Where::Color([p.color[0], p.color[1], p.color[2]]) } else { Where::Box(p.area) };
+            parts.push((name.to_string(), at));
+        }
+        if !(r.tolerance > 0.0 && r.tolerance.is_finite()) {
+            return Err(invalid(&format!("a tolerance of {}: it is some pixels, above 0", r.tolerance)));
+        }
+        let options = trace::Options {
+            colors: match (colors.as_chunks::<3>().0, r.most_colors) {
+                ([], 0) => Colors::Auto,
+                ([], n) => Colors::Most(n as usize),
+                (these, _) => Colors::These(these.to_vec()),
+            },
+            lines: match r.lines {
+                PLD_VEC_LINES_BY_LOOK => None,
+                PLD_VEC_LINES_YES => Some(true),
+                PLD_VEC_LINES_NO => Some(false),
+                n => return Err(invalid(&format!("no way {n} to take lines"))),
+            },
+            tolerance: r.tolerance,
+            ground: ground.try_into().ok(),
+            crop: crop.try_into().ok(),
+            parts,
+            labels: (!labels.is_empty()).then_some(labels),
+        };
+        let svg = trace::trace(picture, &options).map_err(|e| (PLD_VEC_ERR_UNREADABLE, e))?;
+        Ok(vec![svg.into_bytes()])
     };
     // SAFETY: the caller's promise about `out`.
     unsafe { answered(out, call) }

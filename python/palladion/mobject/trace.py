@@ -1,0 +1,164 @@
+"""`trace`: a drawn or painted picture as shapes (C2).
+
+The engine makes an SVG file of the picture (rust/palladion_vector/src/trace), which stands beside it and is read as any
+SVG file is. So an author can open the drawing, move a point and name a part, and what they did stays: a file that is not
+as it was written is never written again.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import warnings
+from pathlib import Path
+
+from palladion.expr import call_site
+
+from .svg import SVGMobject, _file
+
+# Counts up when the tracing of the same picture comes out otherwise: files nobody edited are then made anew.
+VERSION = 1
+
+_HEAD = re.compile(rb"\A(?:\s*<\?xml.*?\?>)?\s*<!-- traced from .*? \((\d+) by (\d+) pixels\): (\w+) (\w+)\..*?-->\n?", re.DOTALL)
+
+
+class TraceWarning(UserWarning):
+    """An edited drawing is older than what it was traced from, or could not be written."""
+
+
+def trace(picture, *, height: float | None = None, width: float | None = None, colors=None, lines: bool | None = None,
+          tolerance: float = .6, ground=None, crop=None, parts=None, labels=None, svg=None, **options) -> SVGMobject:
+    """A picture as shapes: `head = P.trace("art/head.png", height=4)`, a PNG, JPEG, WebP or GIF file beside the script. Its
+    areas are closed shapes and its drawn lines strokes along their middle, in a layer of parts as `P.SVGMobject` gives. It
+    lies where `P.ImageMobject` of the picture with that height would.
+
+    `head["areas"]` holds the areas from the back, `head["lines"]` the lines over them. An area has its colour's name as its
+    class and is numbered within it: `head.select(".cream")`, `head["cream-2"]`. A line has the areas it runs beside:
+    `head.select(".beside-cream-2")`. `head.select(inside=P.Circle(1))` takes what lies in a place.
+
+    `colors` is how many colours it has at most, or a list of them; without it as many as can be told apart. `lines=False`
+    makes thin dark shapes areas too, `lines=True` strokes; without it the look of the picture decides. `tolerance` is how
+    far a curve may be from what is drawn, in the picture's pixels: more of it gives fewer points. `ground="white"` is the
+    paper's colour, which goes where it reaches the picture's edge. `crop=(x, y, width, height)`, in pixels from the upper left, takes that much
+    as if it were the whole picture: one drawing of a sheet.
+
+    `parts={"arm": (x, y, width, height)}` puts what lies in a box into a layer of that name, `head["arm"]`; later ones lie
+    over earlier ones. With `labels="head-parts.png"`, a picture of the same size painted flat, a part is a colour of it:
+    `parts={"arm": "#ff0000"}`.
+
+    The drawing is written beside the picture as `head.trace.svg`, or where `svg=` says, and `svg=False` writes none. Edit it
+    in any drawing program: an edited file is used as it is, and never written over. Remove it to trace the picture anew."""
+    from .typeset import measure_provider
+
+    name, data = _file(picture)
+    if data.lstrip()[:5] in (b"<?xml", b"<svg ", b"<!DOC"):
+        raise ValueError(f"{name} is made of shapes already: `P.SVGMobject({name!r})`")
+    label_data = None if labels is None else _file(labels)[1]
+    how = _how(name, colors, lines, tolerance, ground, crop, parts, labels)
+    key = hashlib.blake2b(repr((VERSION, sorted(how.items()))).encode() + b"\0" + hashlib.sha256(data).digest()
+                          + hashlib.sha256(label_data or b"").digest(), digest_size=8).hexdigest()
+    path = _beside(picture, crop) if svg is None or svg is True else None if svg is False else _place(svg)
+    kept = path.read_bytes() if path is not None and path.is_file() else None
+    size, use = None, kept
+    if kept is not None:
+        head = _HEAD.match(kept)
+        if head is None or head[4].decode() != _sum(kept[head.end():]):  # someone's own work by now
+            if head is not None and head[3].decode() != key:
+                _say(f"{path} was edited, so it is used as it is; {name} or what `trace` is told has changed since it was "
+                     "traced. Remove or rename the file to trace the picture anew")
+        elif head[3].decode() != key:
+            use = None
+        size = head and (int(head[1]), int(head[2]))
+    if use is None:
+        body = measure_provider().trace_picture(data, label_data, name=name, **how)
+        size = tuple(int(v) for v in re.search(rb'width="(\d+)" height="(\d+)"', body).groups())
+        use = (f"<!-- traced from {Path(name).name.replace('--', '-')} ({size[0]} by {size[1]} pixels): {key} {_sum(body)}. Edit this file "
+               "as you like: palladion uses an edited one as it is and does not write over it. -->\n").encode() + body
+        if path is not None:
+            _write(path, use)
+    if height is None and width is None:
+        height = 8 * (size[1] if size else _height(use)) / 1080  # as `ImageMobject`
+    made = SVGMobject.__new__(SVGMobject)
+    made._read(str(path) if path is not None else name, use, height=height, width=width, page=True, **options)
+    return made
+
+
+def _how(name, colors, lines, tolerance, ground, crop, parts, labels) -> dict:
+    if colors is not None and not isinstance(colors, int):
+        colors = tuple(_rgb(c) for c in ([colors] if isinstance(colors, str) else colors))
+    if colors is not None and (not colors or isinstance(colors, int) and not 0 < colors <= 256):
+        raise ValueError(f"colors={colors!r}: how many colours the picture has, up to 256, or a list of them")
+    if not 0 < tolerance < 1000:
+        raise ValueError(f"tolerance={tolerance!r}: how many pixels a curve may be off, above 0")
+    if crop is not None:
+        crop = tuple(int(round(v)) for v in crop)
+        if len(crop) != 4 or min(crop) < 0 or 0 in crop[2:]:
+            raise ValueError(f"crop={crop!r}: x, y, width and height in pixels, from the picture's upper left corner")
+    told = []
+    for part, at in (parts or {}).items():
+        if not re.fullmatch(r"[A-Za-z_][\w-]*", part):
+            raise ValueError(f"parts: a part's name is one word of letters, digits, - and _, not {part!r}")
+        if part in ("areas", "lines"):
+            raise ValueError(f"parts: {part!r} is what every tracing has; give the part another name")
+        if isinstance(at, (tuple, list)) and len(at) == 4 and not isinstance(at[0], str):
+            told.append((part, tuple(float(v) for v in at)))
+        elif labels is None:
+            raise ValueError(f"parts: {part!r} is a box in pixels, (x, y, width, height), not {at!r}; a colour is looked up in "
+                             "`labels=`, a picture of the same size painted flat")
+        else:
+            told.append((part, _rgb(at)))
+    if labels is not None and not any(len(at) == 3 for _, at in told):
+        raise ValueError(f'labels={labels!r} is for parts told by their colour in it: parts={{"arm": "#ff0000"}}')
+    return {"colors": colors, "lines": None if lines is None else bool(lines), "tolerance": float(tolerance),
+            "ground": None if ground is None else _rgb(ground), "crop": crop, "parts": tuple(told)}
+
+
+def _rgb(color) -> tuple[int, int, int]:
+    from .style import _paint_color
+
+    return tuple(min(255, max(0, round(255 * float(v)))) for v in tuple(_paint_color(color))[:3])
+
+
+def _sum(body: bytes) -> str:
+    # A file checked out where lines end in two characters is the same file.
+    return hashlib.blake2b(body.replace(b"\r\n", b"\n"), digest_size=8).hexdigest()
+
+
+def _place(given) -> Path:
+    """A file to write: beside the script, as files are looked for there, where the path is relative and nothing is here."""
+    path = Path(os.fspath(given)).expanduser()
+    if path.is_absolute() or path.exists() or path.parent.is_dir() and path.parent != Path("."):
+        return path
+    return Path(call_site()[0]).parent / path
+
+
+def _beside(picture, crop) -> Path:
+    path = Path(os.fspath(picture)).expanduser()
+    if not path.is_file():
+        path = Path(call_site()[0]).parent / path
+    which = "" if crop is None else "." + "-".join(str(int(round(v))) for v in crop)
+    return path.with_name(f"{path.stem}{which}.trace.svg")
+
+
+def _write(path: Path, data: bytes) -> None:
+    part = path.with_name(f".{path.name}.{os.getpid()}")
+    try:
+        part.write_bytes(data)
+        os.replace(part, path)
+    except OSError as e:
+        part.unlink(missing_ok=True)
+        _say(f"the traced drawing could not be written to {path} ({e.strerror or e}): it is used all the same, and traced again "
+             "each time. `svg=` names another place, `svg=False` asks for no file")
+
+
+def _height(svg: bytes) -> float:
+    page = re.search(rb'viewBox="[^"]*?([\d.]+)"', svg)
+    return float(page[1]) if page else 1080.0
+
+
+def _say(text: str) -> None:
+    warnings.warn_explicit(TraceWarning(text), TraceWarning, *call_site())
+
+
+__all__ = ["trace"]

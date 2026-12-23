@@ -1,8 +1,9 @@
-"""An SVG file's parts and operations on filled shapes (C2): the jobs `import_svg` and `shape`
+"""An SVG file's parts, a picture as shapes, and operations on filled shapes (C2): the jobs `import_svg`, `trace_picture`
+and `shape`
 (cpp/daemon/ipc/schema/measure.fbs), done by rust/palladion_vector.
 
-`Client.import_svg` and `Client.shape` ask the daemon, `tool.import_svg` and `tool.shape` ask
-`pld-measure`; the answers are equal.
+`Client.import_svg`, `Client.trace_picture` and `Client.shape` ask the daemon, the same of `tool` ask `pld-measure`; the
+answers are equal.
 
     picture = client.import_svg(Path("fox.svg").read_bytes(), height=3)
     picture.nodes[0]      # SvgNode(kind='Group', parent=-1, type_name='SVG'), the whole picture
@@ -245,6 +246,45 @@ def _picture(resources: Sequence[bytes]) -> SvgPicture:
     images = [SvgImage(*size, data) for size, data in zip(told["images"], pixels, strict=True)]
     remarks = [SvgRemark(**r) for r in told["remarks"]]
     return SvgPicture(nodes, outlines, images, tuple(told["drawing"]), tuple(told["page"]), remarks)
+
+
+def encode_trace(*, lines: bool | None = None, colors: int | Sequence[tuple[int, int, int]] | None = None,
+                 ground: tuple[int, int, int] | None = None, crop: tuple[int, int, int, int] | None = None,
+                 tolerance: float = .6, parts: Sequence[tuple[str, tuple]] = ()) -> bytes:
+    """`parts` are a name and three numbers, a colour, or four, a box."""
+    b = flatbuffers.Builder(256)
+    bytes_ = lambda v: b.CreateNumpyVector(np.array(v, np.uint8).reshape(-1))  # noqa: E731
+    made = []
+    for name, at in parts:
+        name_off = b.CreateString(name)
+        at_off = bytes_(at) if len(at) == 3 else b.CreateNumpyVector(np.array(at, "<f8"))
+        w.TracePartStart(b)
+        w.TracePartAddName(b, name_off)
+        (w.TracePartAddColor if len(at) == 3 else w.TracePartAddArea)(b, at_off)
+        made.append(w.TracePartEnd(b))
+    w.TraceRequestStartPartsVector(b, len(made))
+    for off in reversed(made):
+        b.PrependUOffsetTRelative(off)
+    parts_off = b.EndVector()
+    colors_off = bytes_(() if colors is None or isinstance(colors, int) else colors)
+    ground_off = bytes_(ground or ())
+    crop_off = b.CreateNumpyVector(np.array(crop or (), "<u4"))
+    w.TraceRequestStart(b)
+    w.TraceRequestAddLines(b, {None: 0, True: 1, False: 2}[lines])
+    w.TraceRequestAddMostColors(b, colors if isinstance(colors, int) else 0)
+    w.TraceRequestAddColors(b, colors_off)
+    w.TraceRequestAddGround(b, ground_off)
+    w.TraceRequestAddCrop(b, crop_off)
+    w.TraceRequestAddTolerance(b, float(tolerance))
+    w.TraceRequestAddParts(b, parts_off)
+    b.Finish(w.TraceRequestEnd(b))
+    return bytes(b.Output())
+
+
+def decode_trace(resources: Sequence[bytes]) -> bytes:
+    if len(resources) != 1:
+        raise ProtocolError(f"trace_picture's answer is {len(resources)} files, not one")
+    return bytes(resources[0])
 
 
 def encode_shape(op: str, paths: Sequence[Path], *, distance: float = 0.0, join: str = "round",

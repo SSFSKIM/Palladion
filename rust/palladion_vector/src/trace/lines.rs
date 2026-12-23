@@ -1,5 +1,5 @@
 //! Drawn lines: where a picture is darker than what lies on both sides, close by.
-use kurbo::{Point, Vec2};
+use kurbo::{CubicBez, ParamCurve, ParamCurveArclen, ParamCurveDeriv, Point, Vec2};
 
 use super::field::{Grid, Lab, largest, nearest};
 use super::fit::{Fitted, Run, fit};
@@ -75,6 +75,64 @@ pub fn lines(light: &Grid<f32>, calm: &Grid<f32>, colors: &Grid<Lab>, solid: &Gr
     (lines, under)
 }
 
+/// Where the middles of lines draw the edges of areas to: a wash ends short of its line here and past it there, and the
+/// painter meant the line.
+pub struct Pull {
+    /// Along the lines: a point, its direction, and how wide the line is.
+    at: Vec<(Point, Vec2, f64)>,
+    /// For each pixel the nearest of those, by its own nearest pixel.
+    near: Vec<u32>,
+    size: [usize; 2],
+}
+
+impl Pull {
+    pub fn new<'a>(w: usize, h: usize, lines: impl Iterator<Item = (&'a Fitted, f64)>) -> Self {
+        let mut at = Vec::new();
+        let mut own = vec![u32::MAX; w * h];
+        for (f, width) in lines {
+            let mut from = f.begins;
+            for (_, [a, b, c]) in &f.curves {
+                let curve = CubicBez::new(from, *a, *b, *c);
+                from = *c;
+                let n = (2.0 * curve.arclen(0.5)).ceil().max(1.0) as usize;
+                for i in 0..=n {
+                    let t = i as f64 / n as f64;
+                    let (p, d) = (curve.eval(t), curve.deriv().eval(t).to_vec2());
+                    if d.hypot() > 0.0 && p.x >= 0.0 && p.y >= 0.0 && (p.x as usize) < w && (p.y as usize) < h {
+                        own[p.y as usize * w + p.x as usize] = at.len() as u32;
+                        at.push((p, d.normalize(), width));
+                    }
+                }
+            }
+        }
+        let near = nearest(w, h, |k| own[k] != u32::MAX);
+        let near = near.map_or_else(Vec::new, |(who, _)| who.iter().map(|&k| own[k as usize]).collect());
+        Pull { at, near, size: [w, h] }
+    }
+
+    /// The point, or the one on a line's middle that it is beside; between the two farther off.
+    pub fn moved(&self, p: Point) -> Point {
+        if self.near.is_empty() {
+            return p;
+        }
+        let [w, h] = self.size;
+        let k = (p.y.max(0.0) as usize).min(h - 1) * w + (p.x.max(0.0) as usize).min(w - 1);
+        let mid = self.near[k] as usize;
+        let some = mid.saturating_sub(5)..(mid + 6).min(self.at.len());
+        let far = |q: &&(Point, Vec2, f64)| (q.0 - p).hypot2();
+        let Some(&(q, d, width)) = self.at[some].iter().min_by(|a, b| far(a).total_cmp(&far(b))) else { return p };
+        let by = q - p;
+        let r = by.hypot();
+        // Past the end of a line nothing holds an edge.
+        if r > 1.0 && by.dot(d).abs() > 0.5 * r {
+            return p;
+        }
+        let (hold, free) = (0.5 * width + 1.5, 0.5 * width + 4.5);
+        let t = ((free - r) / (free - hold)).clamp(0.0, 1.0);
+        p + by * (t * t * (3.0 - 2.0 * t))
+    }
+}
+
 /// Whether these are lines someone drew, thin and even, and not the narrow shapes of a picture that has none.
 pub fn drawn(lines: &[Line], side: usize) -> bool {
     let uneven = |l: &Line| {
@@ -142,10 +200,10 @@ fn joined(lines: Vec<Line>) -> Vec<Line> {
             let gap = b.2 - a.2;
             let far = gap.hypot();
             let wide = la.width.max(lb.width);
-            if a.0 == b.0 || far > 5.0 * wide + 4.0 || wide > 2.2 * la.width.min(lb.width) {
+            if a.0 == b.0 || far > 5.0 * wide + 4.0 || wide > 3.0 * la.width.min(lb.width) {
                 continue;
             }
-            if far > 0.5 * la.length().min(lb.length()) + 4.0 || super::field::dist(la.color, lb.color) > 0.3 {
+            if far > 0.8 * la.length().min(lb.length()) + 6.0 || super::field::dist(la.color, lb.color) > 0.3 {
                 continue;
             }
             // Both ends look at one another.

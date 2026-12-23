@@ -8,6 +8,8 @@ from __future__ import annotations
 import difflib
 import re
 
+import numpy as np
+
 from palladion.ir import schema_fb as fb
 
 _SIMPLE = re.compile(r"\s*(>)?\s*((?:[\w-]+|\*)?(?:[#.][\w-]+|\[[\w:-]+(?:=[^\]]*)?\])*)")
@@ -100,14 +102,82 @@ def _fits(m, above: tuple, steps: list) -> bool:
     return False
 
 
-def selected(part, css: str):
+def selected(part, css: str | None, inside=None):
     from .collection import VGroup
+    from .vmobject import VMobject
 
-    choices = _parsed(css)
-    found = [m for m, above in walk(part) if any(_fits(m, above, steps) for steps in choices)]
-    if not found:
-        raise KeyError(f"{part!r}: nothing in it fits {css!r}; `print(picture.parts())` shows its ids and classes")
+    if css is None:
+        if inside is None:
+            raise TypeError("select takes a selector, `fox.select('.fur')`, or a place, `fox.select(inside=shape)`")
+        found = [m for m, _ in walk(part) if isinstance(m, VMobject) and not m._submobjects and len(m.points)
+                 and m.node.group_part == fb.Part.Content]
+    else:
+        choices = _parsed(css)
+        found = [m for m, above in walk(part) if any(_fits(m, above, steps) for steps in choices)]
+        if not found:
+            raise KeyError(f"{part!r}: nothing in it fits {css!r}; `print(picture.parts())` shows its ids and classes")
+    if inside is not None:
+        area = [_outline(m) for m in _drawn(inside)]
+        if not area:
+            raise ValueError(f"select(inside=...): {inside!r} is no shape, nor has any")
+        found = [m for m in found if _within(m, area)]
+        if not found:
+            raise KeyError(f"{part!r}: nothing {'' if css is None else f'that fits {css!r} '}lies inside {inside!r}, which is "
+                           f"{_size(inside)}; it is {_size(part)}")
     return VGroup(*dict.fromkeys(found))
+
+
+def _drawn(of) -> list:
+    """The shapes of an object, or of several."""
+    from .vmobject import VMobject
+
+    members = [m for o in (of if isinstance(of, (list, tuple)) else (of,)) for m in (o, *(m for m, _ in walk(o)))]
+    return [m for m in members if isinstance(m, VMobject) and len(m.points)]
+
+
+def _curves(m, at) -> np.ndarray:
+    """Points of each curve of a shape, in the scene: curves by the places `at` by x and y."""
+    points = m.points
+    if points.dtype == object:
+        raise ValueError(f"select(inside=...): {m!r} moves with a value: where it lies is not known before the scene")
+    curves = np.asarray(points, float)[:, :2].reshape(-1, 4, 2)
+    t = np.asarray(at, float)[:, None]
+    weights = np.hstack([(1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t * t * (1 - t), t ** 3])
+    return np.einsum("tk,ckx->ctx", weights, curves)
+
+
+def _outline(m) -> np.ndarray:
+    """A shape's edge as straight pieces, (x, y, x', y') each, its open parts closed."""
+    p = _curves(m, np.linspace(0, 1, 9))
+    out = [np.concatenate([p[:, :-1], p[:, 1:]], axis=2).reshape(-1, 4)]
+    first = np.array([True, *np.any(np.abs(p[1:, 0] - p[:-1, -1]) > 1e-6, axis=1)])
+    starts, ends = p[first, 0], p[np.append(first[1:], True), -1]
+    return np.vstack([*out, np.hstack([ends, starts])])
+
+
+def _within(m, area: list) -> bool:
+    """Whether most of what `m` draws lies in one of the outlines: points spread over it, or along it if it is a line."""
+    shapes = _drawn(m)
+    if not shapes:
+        return False
+    edge = np.concatenate([_curves(s, (0, .25, .5, .75)).reshape(-1, 2) for s in shapes])
+    own = [_outline(s) for s in shapes if not (s.node.fill_opacity == 0 and s.node.stroke_width != 0)]
+    at = edge
+    if own:
+        low, high = edge.min(0), edge.max(0)
+        net = np.stack(np.meshgrid(*(low + (high - low) * (np.arange(24) + .5) / 24 for low, high in zip(low, high))), -1).reshape(-1, 2)
+        inner = net[np.any([_in(net, o) for o in own], axis=0)]
+        at = inner if len(inner) >= 8 else edge
+    return bool(np.mean(np.any([_in(at, o) for o in area], axis=0)) > .5)
+
+
+def _in(points: np.ndarray, outline: np.ndarray) -> np.ndarray:
+    """Which points the outline goes round (the non-zero rule)."""
+    x0, y0, x1, y1 = outline.T
+    x, y = points[:, 0, None], points[:, 1, None]
+    side = (x1 - x0) * (y - y0) - (x - x0) * (y1 - y0)
+    up, down = (y0 <= y) & (y < y1) & (side > 0), (y1 <= y) & (y < y0) & (side < 0)
+    return (up.sum(1) - down.sum(1)) != 0
 
 
 class Parts:

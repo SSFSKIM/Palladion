@@ -43,6 +43,8 @@ pub struct Options<'a> {
     pub tolerance: f64,
     /// The colour of the paper, which becomes nothing where it touches the picture's edge.
     pub ground: Option<[u8; 3]>,
+    /// The rectangle of it to take, x, y, width and height, as if it were the whole picture.
+    pub crop: Option<[u32; 4]>,
     /// From the back to the front.
     pub parts: Vec<(String, Where)>,
     /// The second picture, for the parts told by colour.
@@ -51,7 +53,7 @@ pub struct Options<'a> {
 
 impl Default for Options<'_> {
     fn default() -> Self {
-        Options { colors: Colors::Auto, lines: None, tolerance: 0.6, ground: None, parts: Vec::new(), labels: None }
+        Options { colors: Colors::Auto, lines: None, tolerance: 0.6, ground: None, crop: None, parts: Vec::new(), labels: None }
     }
 }
 
@@ -69,11 +71,44 @@ fn read(file: &[u8]) -> Result<Decoded, String> {
     decode(kind, file, MOST).ok_or_else(|| "the picture can't be read, or has more than 64 million pixels".into())
 }
 
+/// A rectangle of a picture.
+fn cropped(of: Decoded, [x, y, w, h]: [u32; 4]) -> Result<Decoded, String> {
+    let fits = |at: u32, long: u32, all: u32| long > 0 && at.checked_add(long).is_some_and(|end| end <= all);
+    if !fits(x, w, of.width) || !fits(y, h, of.height) {
+        return Err(format!("a crop of {w} by {h} pixels at ({x}, {y}) is not in the picture, which is {} by {}", of.width, of.height));
+    }
+    let row = |j: u32| {
+        let at = 4 * (j as usize * of.width as usize + x as usize);
+        &of.pixels[at..at + 4 * w as usize]
+    };
+    Ok(Decoded { width: w, height: h, pixels: (y..y + h).flat_map(row).copied().collect() })
+}
+
 /// The picture as an SVG file of its size.
 pub fn trace(file: &[u8], options: &Options) -> Result<String, String> {
-    let picture = read(file)?;
-    let labels = options.labels.map(read).transpose().map_err(|e| format!("the labels: {e}"))?;
-    Ok(Traced::new(&picture, labels.as_ref(), options).svg())
+    let mut picture = read(file)?;
+    let mut labels = options.labels.map(read).transpose().map_err(|e| format!("the labels: {e}"))?;
+    if let Some(l) = &labels && (l.width, l.height) != (picture.width, picture.height) {
+        let size = |p: &Decoded| format!("{} by {}", p.width, p.height);
+        return Err(format!("the labels are {} pixels, the picture {}", size(l), size(&picture)));
+    }
+    if let Some(crop) = options.crop {
+        picture = cropped(picture, crop)?;
+        labels = labels.map(|l| cropped(l, crop)).transpose()?;
+    }
+    // A part's box is said in the whole picture's pixels.
+    let [x, y, ..] = options.crop.unwrap_or_default().map(f64::from);
+    let mut options = options.clone();
+    for (_, at) in &mut options.parts {
+        if let Where::Box([l, t, ..]) = at {
+            (*l, *t) = (*l - x, *t - y);
+        }
+    }
+    let traced = Traced::new(&picture, labels.as_ref(), &options);
+    if traced.areas.is_empty() && traced.lines.is_empty() {
+        return Err("nothing of the picture is left: it is transparent, or all of the ground's colour".into());
+    }
+    Ok(traced.svg())
 }
 
 struct Area {
@@ -181,6 +216,7 @@ impl Traced {
                 }
             }
         }
+        strokes.sort_by(|a, b| b.length().total_cmp(&a.length()));
         let solid = Grid::from(w, h, |x, y| cover.px(x, y) >= 0.5, false);
         let calm = calmed(&colors);
 
@@ -228,7 +264,9 @@ impl Traced {
             let (tp, tq) = (tp.clamp(0.0, 0.49), tq.clamp(0.51, 1.0));
             (0.5 - tp) / (tq - tp)
         };
-        let map = Map::new(&ids, all.len(), options.tolerance, share);
+        let middles: Vec<fit::Fitted> = strokes.iter().map(|l| l.curves(options.tolerance)).collect();
+        let pull = lines::Pull::new(w, h, middles.iter().zip(&strokes).map(|(f, l)| (f, l.width)));
+        let map = Map::new(&ids, all.len(), [options.tolerance, f64::from(150.0 * grain).min(2.0)], share, |p| pull.moved(p));
         let margin = (w.min(h) as f64 / 220.0).clamp(2.5, 12.0);
         let mut names = names::Names::default();
         let palette: Vec<(Lab, String)> = palette.iter().map(|&c| (c, names.of(c))).collect();
@@ -247,10 +285,9 @@ impl Traced {
         let areas: Vec<(u32, Area)> = areas.collect();
 
         // The lines' colours, those alike as one.
-        strokes.sort_by(|a, b| b.length().total_cmp(&a.length()));
         let mut inks: Vec<(Lab, f64)> = Vec::new();
         let mut lines = Vec::new();
-        for l in &strokes {
+        for (l, f) in strokes.iter().zip(middles) {
             let long = l.length();
             let found = inks.iter().position(|i| dist(i.0, l.color) < 0.055);
             let ink = found.unwrap_or_else(|| {
@@ -261,7 +298,6 @@ impl Traced {
             let t = (long / (i.1 + long)) as f32;
             (0..3).for_each(|k| i.0[k] += (l.color[k] - i.0[k]) * t);
             i.1 += long;
-            let f = l.curves(options.tolerance);
             let mut path = BezPath::new();
             path.move_to(f.begins);
             f.curves.iter().for_each(|(_, [a, b, c])| path.curve_to(*a, *b, *c));
@@ -374,8 +410,7 @@ fn parts(ids: &Grid<u32>, count: usize, labels: Option<&Decoded>, options: &Opti
     }).collect();
     let by_color = |x: usize, y: usize| {
         let Some(l) = labels else { return 0 };
-        let (i, j) = (x * l.width as usize / w, y * l.height as usize / h);
-        let p = &l.pixels[4 * (j * l.width as usize + i)..][..4];
+        let p = &l.pixels[4 * (y * w + x)..][..4];
         let c = lab([p[0], p[1], p[2]]);
         let near = told.iter().map(|t| (dist(t.0, c), t.1)).min_by(|a, b| a.0.total_cmp(&b.0));
         near.filter(|n| n.0 < 0.15 && p[3] > 127).map_or(0, |n| n.1)

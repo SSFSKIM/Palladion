@@ -17,7 +17,7 @@
 //     writes it (the bytes its signature hashes and its rectangle flag reads), its transform
 //     a b c d e f], for evidence over a corpus.
 //
-//   pld-measure --job import_svg|shape < ASK
+//   pld-measure --job import_svg|trace_picture|shape < ASK
 //
 // One of the jobs of vector.h, by the function the daemon runs. ASK is a payload and its resources:
 // the payload's length and the number of resources, 4 bytes little-endian each, each resource's
@@ -182,7 +182,7 @@ int main(int argc, char** argv) {
   if (argc == 3 && std::strcmp(argv[1], "--job") == 0) return run_job(argv[2]);
   const bool outlines = argc == 2 && std::strcmp(argv[1], "--outlines") == 0;
   if (argc > 2 || (argc == 2 && !outlines)) {
-    std::fprintf(stderr, "usage: pld-measure [--outlines] < MeasureRequest\n       pld-measure --job import_svg|shape < ASK\n");
+    std::fprintf(stderr, "usage: pld-measure [--outlines] < MeasureRequest\n       pld-measure --job import_svg|trace_picture|shape < ASK\n");
     return 2;
   }
   std::vector<std::uint8_t> request;

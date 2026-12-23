@@ -1,5 +1,5 @@
-"""What a measure provider answers beside sizes (C2): the parts of an SVG file, and operations on filled
-shapes, by the daemon (`palladion.runner.measure.DaemonMeasure`) or by `pld-measure`
+"""What a measure provider answers beside sizes (C2): the parts of an SVG file, a picture as shapes, and
+operations on filled shapes, by the daemon (`palladion.runner.measure.DaemonMeasure`) or by `pld-measure`
 (`palladion.glyphs.structure.TypesetToolProvider`), with equal answers.
 
     from palladion.mobject.typeset import measure_provider
@@ -7,7 +7,7 @@ shapes, by the daemon (`palladion.runner.measure.DaemonMeasure`) or by `pld-meas
     made = measure_provider().shape("difference", [Path(verbs, points), Path(verbs, points)])
 
 `palladion.client.vector` has the types. A failure is raised at the author's line: a DiagnosticError
-SVG_UNREADABLE or SHAPE_OP_FAILED; ValueError for a request that says nothing that could be done.
+SVG_UNREADABLE, PICTURE_UNREADABLE or SHAPE_OP_FAILED; ValueError for a request that says nothing that could be done.
 """
 
 from __future__ import annotations
@@ -34,6 +34,10 @@ class VectorProvider:
         """`palladion.client.Client.import_svg`; `name` is what a message calls the file."""
         return self._asked("import_svg", f"{name}: ", (file,), {"width": width, "height": height})
 
+    def trace_picture(self, file: bytes, labels: bytes | None = None, *, name: str = "the picture", **how) -> bytes:
+        """`palladion.client.Client.trace_picture`; `name` is what a message calls the picture."""
+        return self._asked("trace_picture", f"{name}: ", (file, labels), how)
+
     def shape(self, op: str, paths: Sequence[Path], *, distance: float = 0.0, join: str = "round",
               miter_limit: float = 4.0, radii: float | Sequence[float] = ()) -> Shape:
         """`palladion.client.Client.shape`."""
@@ -45,7 +49,7 @@ class VectorProvider:
             return self._vector(name, args, options)
         except VectorRefused as e:
             code, _, why = str(e).partition(": ")
-            if code in ("SVG_UNREADABLE", "SHAPE_OP_FAILED"):
+            if code in ("SVG_UNREADABLE", "PICTURE_UNREADABLE", "SHAPE_OP_FAILED"):
                 raise DiagnosticError(code, about + why, *call_site()) from None
             raise ValueError(about + why if code == name else str(e)) from None
 

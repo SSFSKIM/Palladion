@@ -196,11 +196,13 @@ class Layer(Owner):
 
         return named(self, name)
 
-    def select(self, css: str):
-        """A group of the parts a selector fits: `fox.select(".fur")`, `"#arm path"`, `"g.leg > path"`, `"circle, ellipse"`."""
+    def select(self, css: str | None = None, *, inside=None):
+        """A group of the parts a selector fits: `fox.select(".fur")`, `"#arm path"`, `"g.leg > path"`, `"circle, ellipse"`.
+        `inside=` a shape, or several, takes of those the ones that lie in it for more than half; without a selector, of all
+        its shapes: `fox.select(inside=P.Circle(1).move_to(fox["eye"]))`."""
         from .names import selected
 
-        return selected(self, css)
+        return selected(self, css, inside)
 
     def parts(self):
         """The tree of its parts, to print: what each is, its id, name and classes, its size."""

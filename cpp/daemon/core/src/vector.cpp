@@ -23,6 +23,7 @@ namespace {
 using Answer = std::unique_ptr<PldVecAnswer, decltype(&pld_vector_free)>;
 
 constexpr const char* kUnreadable = "SVG_UNREADABLE";
+constexpr const char* kNoPicture = "PICTURE_UNREADABLE";
 constexpr const char* kFailed = "SHAPE_OP_FAILED";
 
 // The answer's parts as the reply's resources. A request that says nothing sensible fails under the job's name, any
@@ -110,6 +111,64 @@ JobReply import_svg(const JobRequest& q) {
   return reply;
 }
 
+JobReply read_picture(const JobRequest& q) {
+  const auto* request = flatbuffers::GetRoot<wire::TraceRequest>(q.payload.data());
+  const auto bytes = [](const flatbuffers::Vector<std::uint8_t>* v, std::size_t of, const char* what) {
+    if (!v || v->size() == 0) return std::vector<std::uint8_t>{};
+    if (v->size() % of) throw JobError(std::string("trace_picture: ") + what + " of other than three bytes each");
+    return std::vector<std::uint8_t>(v->begin(), v->end());
+  };
+  const std::vector<std::uint8_t> colors = bytes(request->colors(), 3, "colours");
+  const std::vector<std::uint8_t> ground = bytes(request->ground(), 3, "a ground");
+  std::vector<std::uint32_t> crop;
+  if (request->crop() && request->crop()->size() != 0) {
+    if (request->crop()->size() != 4) throw JobError("trace_picture: a crop is x, y, width and height");
+    crop.assign(request->crop()->begin(), request->crop()->end());
+  }
+  std::vector<PldVecTracePart> parts;
+  if (request->parts()) {
+    for (const wire::TracePart* p : *request->parts()) {
+      PldVecTracePart& part = parts.emplace_back();
+      if (p->name()) {
+        part.name = p->name()->Data();
+        part.name_len = p->name()->size();
+      }
+      if (p->color() && p->color()->size() == 3) {
+        part.by_color = 1;
+        std::ranges::copy(*p->color(), part.color);
+      } else if (p->area() && p->area()->size() == 4) {
+        std::ranges::copy(*p->area(), part.area);
+      } else {
+        throw JobError("trace_picture: a part has an area of four numbers or a colour of three bytes");
+      }
+    }
+  }
+  PldVecTrace ask{};
+  ask.picture = q.resources[0].data();
+  ask.picture_len = q.resources[0].size();
+  if (q.resources.size() > 1) {
+    ask.labels = q.resources[1].data();
+    ask.labels_len = q.resources[1].size();
+  }
+  ask.lines = request->lines();
+  ask.most_colors = request->most_colors();
+  ask.colors = colors.data();
+  ask.color_count = colors.size() / 3;
+  ask.ground = ground.empty() ? nullptr : ground.data();
+  ask.crop = crop.empty() ? nullptr : crop.data();
+  ask.tolerance = request->tolerance();
+  ask.parts = parts.data();
+  ask.part_count = parts.size();
+  PldVecAnswer* answer = nullptr;
+  pld_vector_trace(&ask, &answer);
+  return reply_of("trace_picture", kNoPicture, answer);
+}
+
+JobReply trace_picture(const JobRequest& q) {
+  if (q.resources.empty() || q.resources.size() > 2) throw JobError("trace_picture takes a picture, and one of labels");
+  return ask_alone(q, kNoPicture, read_picture);
+}
+
 JobReply make_shape(const JobRequest& q) {
   const auto* request = flatbuffers::GetRoot<wire::ShapeRequest>(q.payload.data());
   std::vector<std::vector<double>> points;  // aligned, whatever the payload is
@@ -163,11 +222,13 @@ static_assert(int(wire::ShapeJoin::Round) == PLD_VEC_JOIN_ROUND && int(wire::Sha
 
 void register_vector_jobs(JobRegistry& registry) {
   registry.add_flatbuffer<wire::SvgRequest>("import_svg", Replay::Yes, import_svg, Lane::Processor);
+  registry.add_flatbuffer<wire::TraceRequest>("trace_picture", Replay::Yes, trace_picture, Lane::Processor);
   registry.add_flatbuffer<wire::ShapeRequest>("shape", Replay::Yes, shape, Lane::Processor);
 }
 
 int run_vector_job_alone(const char* name) {
   if (std::strcmp(name, "import_svg") == 0) return run_alone(name, read_svg);
+  if (std::strcmp(name, "trace_picture") == 0) return run_alone(name, read_picture);
   if (std::strcmp(name, "shape") == 0) return run_alone(name, make_shape);
   return 2;
 }

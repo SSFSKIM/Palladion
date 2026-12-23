@@ -70,15 +70,17 @@ impl Net<'_> {
 
 impl Map {
     /// `cross` says for two neighbouring pixels of different areas how far from the first to the second the border is.
-    /// `count` is the number of areas with the ground, which is 0; `tolerance` how far a curve may be off.
-    pub fn new(ids: &Grid<u32>, count: usize, tolerance: f64, cross: impl Fn([i32; 2], [i32; 2]) -> f64) -> Map {
+    /// Every point then goes where `moved` says, which keeps their order.
+    /// `count` is the number of areas with the ground, which is 0; `tolerance` how far a curve may be off, and `rough` how
+    /// far the picture's edges stray (`fit`).
+    pub fn new(ids: &Grid<u32>, count: usize, [tolerance, rough]: [f64; 2], cross: impl Fn([i32; 2], [i32; 2]) -> f64, moved: impl Fn(Point) -> Point) -> Map {
         let net = Net { ids };
         let (w, h) = (ids.w as i32, ids.h as i32);
         let place = |s: Side| {
             let to = if s.down { [s.x, s.y + 1] } else { [s.x + 1, s.y] };
             let t = cross([s.x, s.y], to);
             let (x, y) = (f64::from(s.x) + 0.5, f64::from(s.y) + 0.5);
-            if s.down { Point::new(x, y + t) } else { Point::new(x + t, y) }
+            moved(if s.down { Point::new(x, y + t) } else { Point::new(x + t, y) })
         };
         // In a square with two crossings, or four of two areas, where a border goes on; else the joint.
         let onward = |x: i32, y: i32, k: usize| -> Option<usize> {
@@ -178,13 +180,13 @@ impl Map {
             }
         }
         let mut map = Map { loops: loops(&borders, &leaves, count), borders };
-        map.curves(&joints, tolerance);
+        map.curves(&joints, tolerance, rough);
         map
     }
 
     /// Fits the borders: two that go on into one another at a joint as one, so that an edge doesn't bend where
     /// something ends at it.
-    fn curves(&mut self, joints: &[Point], tolerance: f64) {
+    fn curves(&mut self, joints: &[Point], tolerance: f64, rough: f64) {
         let borders = &mut self.borders;
         let mut at: Vec<Vec<(usize, usize)>> = vec![Vec::new(); joints.len()];
         for (i, b) in borders.iter().enumerate() {
@@ -279,7 +281,7 @@ impl Map {
                 }
                 fitted[i] = true;
                 let r = run(strand, *closed, &joints, borders);
-                let f = fit(&r, tolerance, 0.0, true);
+                let f = fit(&r, tolerance, rough, true);
                 // Each curve goes to the border whose points it runs along.
                 let mut starts = Vec::with_capacity(strand.len());
                 let mut n = 0;

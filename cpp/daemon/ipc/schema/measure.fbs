@@ -229,6 +229,26 @@ table SvgRequest {
   height: double;
 }
 
+// A part to group a traced picture's shapes in.
+table TracePart {
+  name: string;
+  area: [double];   // x, y, width and height in the picture's pixels
+  color: [ubyte];   // or the red, green and blue it has in the picture of labels
+}
+
+// The read-only trace_picture job: a picture as shapes. Resource 0 is a PNG, JPEG, WebP or GIF
+// file; resource 1, if there, a picture of labels of the same size. The reply has no payload; its
+// one resource is an SVG file.
+table TraceRequest {
+  lines: ubyte;         // whether thin dark shapes become strokes: 0 by the look of the picture, 1 yes, 2 no
+  most_colors: uint;    // 0 for as many as can be told apart
+  colors: [ubyte];      // these alone, three bytes each
+  ground: [ubyte];      // the paper's colour, which goes
+  crop: [uint];         // x, y, width and height of what to take of it
+  tolerance: double;    // how far a curve may be from what is drawn, in pixels
+  parts: [TracePart];   // from the back to the front
+}
+
 enum ShapeOp : ubyte {
   Union = 1,
   Intersection = 2,
