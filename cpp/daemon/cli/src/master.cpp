@@ -316,10 +316,13 @@ class Word {
       cv_.notify_all();
     }).detach();
   }
-  // The directory that goes with this run, and the one it is in, where that goes too once it is empty.
-  void owns(const fs::path& directory, const fs::path& in) {
+  // Makes the directory that goes with this run, with no refusal meanwhile; `in`, which it is in, goes too once it is
+  // empty, if it is given.
+  std::unique_ptr<media::WorkDir> make(const fs::path& all, const fs::path& in, std::string* error) {
     std::lock_guard lock(m_);
-    mine_ = directory, in_ = in;
+    std::unique_ptr<media::WorkDir> work = media::WorkDir::make(all, error);
+    if (work) mine_ = work->path(), in_ = in;
+    return work;
   }
   void writing() {
     std::lock_guard lock(m_);
@@ -537,9 +540,8 @@ bool master(Client& client, const MasterOptions& o) {
     }
   } const leave{o, chunks, works};
   std::string error;
-  const std::unique_ptr<media::WorkDir> work = media::WorkDir::make(works, &error);
+  const std::unique_ptr<media::WorkDir> work = word.make(works, o.cache ? fs::path() : works, &error);
   if (!work) return say(error);
-  word.owns(work->path(), o.cache ? fs::path() : works);
   const media::EntryDir mine(work->path(), false);
   const media::EntryDir sounds = media::soundStore(chunks);
 

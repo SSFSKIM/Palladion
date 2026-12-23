@@ -190,9 +190,10 @@ def main() -> int:
         code, left, _, said = held(b"publish\n", ".held.*.vtt")
         hold(code == 0 and left == [False, "held.mp4", "held.mp4.json", "held.vtt"] and "held_seconds" in json.loads(said)["master"]
              and frame_md5(scratch / "held/held.mp4") == frame_md5(scratch / "whole.mp4"), f"a held video gets its names at the word: {left}")
-        early, late = held(None, None, "--no-cache"), held(b"no\n", ".held.*.vtt")
-        hold(early[0] != 0 != late[0] and early[1] == late[1] == [False] and early[2] < 5,
-             f"without the word nothing is left, at once ({early[2]:.2f} s) or with all made: {early[:2]} {late[:2]}")
+        early = [held(None, wait, "--no-cache") for wait in (*[None] * 5, ".palladion-work/*/lock")]
+        late = held(b"no\n", ".held.*.vtt")
+        hold(all(code and left == [False] and took < 5 for code, left, took, _ in [*early, late]),
+             f"without the word nothing is left, at once or with all made: {[e[:3] for e in [*early, late]]}")
 
         # Workers over the film's frames.
         dirs, ranges, told = [], [(0, starts[1] + 100), (starts[1] + 100, total)], []

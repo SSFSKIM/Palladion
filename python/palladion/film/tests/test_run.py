@@ -354,7 +354,7 @@ def test_the_video_is_begun_before_the_scenes_that_did_not_change_have_run(bench
     def run(of=film):
         """`(status, what the masters did, the report's `ahead`, what was said, the shots' hashes)`"""
         before = calls.read_text().splitlines() if calls.exists() else []
-        time.sleep(1.1)  # `note` takes the second before a run for the run's
+        time.sleep(.1)  # `note` takes the moment before a run for the run's
         status = P.run(of, ["--encode", "--out", str(out)], script=root / "film.py")
         after = calls.read_text().splitlines() if calls.exists() else []
         report, file = json.loads((out / "report.json").read_text()), out / "film.film.json"

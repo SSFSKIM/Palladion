@@ -35,7 +35,8 @@ def note(out: Path, script: Path, seconds: float) -> None:
     skipped = tuple({os.path.join(os.path.realpath(p), "") for p in (sys.prefix, sys.base_prefix, SDK)})
     files = {os.path.realpath(f) for m in list(sys.modules.values()) if isinstance(f := getattr(m, "__file__", None), str)}
     files = {str(script), *(f for f in files if not f.startswith(skipped))}
-    text = json.dumps({"since": time.time_ns() - int((seconds + 1) * 1e9), "files": sorted(files)})
+    since = time.time_ns() - int((seconds + .05) * 1e9)  # a file system's clock runs up to a tick behind this one
+    text = json.dumps({"since": since, "files": sorted(files)})
     try:
         (out / LOADED).write_text(text)
     except OSError:
