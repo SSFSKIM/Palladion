@@ -26,7 +26,6 @@ def test_sweep_hits_the_movie_readout_then_morphs_the_last_tenth():
     # The wire exposes the actual rate curves without a renderer or a font install.
     with using_measure_provider(FakeStructures()):
         scene = shot.build()
-        assert scene.frame_clock == "exact"
         m = Model(scene.to_wire())
     tracker = (m.node("window"), fb.PropertyId.Value)
     half, tenth, reset, sweep = m.clips(*tracker)

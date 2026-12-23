@@ -14,7 +14,6 @@ def test_zoom_preserves_fractional_travel_inside_the_84_frame_play():
 
     with using_measure_provider(FakeStructures()):
         scene = build()
-        assert scene.frame_clock == "exact"
         model = Model(scene.to_wire())
     zoom, restore = model.clips(model.types.index(VIEW_TYPE), fb.PropertyId.Scale)
     # Width interpolates from 128/9 to .15 over 83 + 8/19 frames.

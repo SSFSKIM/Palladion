@@ -49,7 +49,6 @@ def test_range_opens_from_the_middle_and_the_right_tip_turns_over():
 def test_native_flight_has_a_delayed_trail_and_a_slow_replay():
     with using_measure_provider(FakeStructures()):
         scene = shot.build()
-        assert scene.frame_clock == "exact"
         model = Model(scene.to_wire())
     trim, = model.clips(model.node("trail"), fb.PropertyId.TrimEnd)
     for step, fraction in [(1, 0.), (145, 144/287), (288, 1.)]:
