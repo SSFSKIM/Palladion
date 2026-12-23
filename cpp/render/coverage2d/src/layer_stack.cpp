@@ -1,7 +1,6 @@
 #include "layer_stack.h"
 
 #include <algorithm>
-#include <bit>
 
 #include "palladion/render/coverage2d/transfer.h"
 #include "palladion/scene/compose.h"
@@ -10,8 +9,6 @@ namespace palladion::render::coverage2d {
 namespace {
 
 constexpr bool takes_one_factor(schema::BlendMode mode) { return mode == schema::BlendMode::Normal || mode == schema::BlendMode::Plus; }
-
-uint32_t fixed(float v) { return (std::bit_cast<uint32_t>(v + 1.f) - 0x3f800000u) << 1; }  // [0, 1] to 2^-24
 
 }  // namespace
 
@@ -137,11 +134,9 @@ void lay(const LayerStack& stack, int width, int height, Overlay& out) {
         for (size_t k = 0; k < 3; ++k) color[k] += left * (float((*stack.base)[k]) * 0x1p-24f);
         left = open = 0;
       }
-      C4 c;
-      for (size_t k = 0; k < 3; ++k) c[k] = fixed(std::clamp(color[k], 0.f, 1.f));
-      c[3] = fixed(1.f - left);
+      for (float& c : color) c = std::clamp(c, 0.f, 1.f);
       for (float& p : points) p *= open;
-      pixel = pack(c, points);
+      pixel = pack({color[0], color[1], color[2], 1.f - left}, points);  // the same where no layer shows
       out.entity[y * W + x] = entity == kNobody ? 0 : entity;
     }
 }
