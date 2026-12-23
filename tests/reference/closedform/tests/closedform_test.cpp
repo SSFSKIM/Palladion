@@ -135,6 +135,15 @@ TEST(Resolve, OcioViewTransform) {
   EXPECT_LT(a1[0], a2[0]);
   EXPECT_LT(a2[0], 1.0);
   EXPECT_TRUE(known_view_transform("AgX"));
+  // The looks (palladion/ir/look.h). Film turns about middle grey: the plain view's 0.18, darker below, lighter above.
+  const ToneMap film = tone_map("AgX film", kit::Scene::unit_exposure_ev100());
+  EXPECT_NEAR(film({0.18, 0.18, 0.18})[0], a1[0], 2e-5);
+  EXPECT_LT(film({0.02, 0.02, 0.02})[0], agx({0.02, 0.02, 0.02})[0]);
+  EXPECT_GT(film({1, 1, 1})[0], agx({1, 1, 1})[0]);
+  // Vivid takes a dielectric's 4% off and shows the rest as it is, below its shoulder.
+  const Rgb red = tone_map("Khronos PBR Neutral", kit::Scene::unit_exposure_ev100())({0.64, 0.14, 0.14});
+  EXPECT_NEAR(red[0], 0.60, 1e-6);
+  EXPECT_NEAR(red[1], 0.10, 1e-6);
   EXPECT_FALSE(known_view_transform("no-such-view"));
   EXPECT_THROW(tone_map("no-such-view", 0), std::runtime_error);
 }

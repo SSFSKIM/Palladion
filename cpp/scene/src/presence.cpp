@@ -626,4 +626,18 @@ void Varies::index_presence(const EvaluatedScene& resident) {
   presence_off_.clear();
 }
 
+std::vector<std::uint64_t> Varies::labels() const {
+  std::vector<std::uint64_t> out(e_.order.size(), 0);
+  for (std::uint32_t s : ever_) out[s] = 1;
+  for (std::uint32_t epoch = 0; epoch < epochs(); ++epoch)
+    for (const Range* r = ranges_begin(epoch); r != ranges_end(epoch); ++r)
+      for (std::uint32_t slot = r->begin; slot < r->end; ++slot) {
+        std::uint64_t& x = out[ever_[slot]];
+        x = (x ^ (epoch + 2)) * 0x9e3779b97f4a7c15ull;
+        x ^= x >> 29;
+        x |= 1;
+      }
+  return out;
+}
+
 }  // namespace palladion::scene::detail

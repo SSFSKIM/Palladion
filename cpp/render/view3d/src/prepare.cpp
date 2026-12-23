@@ -1,4 +1,5 @@
 #include "palladion/render/view3d/prepare.h"
+#include "palladion/scene/stop_colours.h"
 
 #include <flatbuffers/flatbuffers.h>
 
@@ -178,19 +179,19 @@ void normalized(float* dst, double x, double y, double z) {
   }
 }
 
-StepUniforms lighting(const scene::Scene3& s, const scene::View& view, double exposure, uint32_t width, uint32_t height) {
+StepUniforms lighting(const scene::Scene3& s, const scene::View& view, uint32_t step, double exposure, uint32_t width, uint32_t height) {
   StepUniforms u{};
   u.size[0] = width;
   u.size[1] = height;
-  u.band[1] = uint32_t(s.lights.size());
+  u.band[1] = uint32_t(s.lamps.size());
   for (size_t c = 0; c < 3; ++c) {
-    u.env[c] = float(double(s.environment[c]) * exposure);
+    u.env[c] = float(double(s.sky.at(step).overhead[c]) * exposure);
     u.background[c] = round_half(float(srgb_decode(view.background[c])));
   }
-  for (size_t l = 0; l < s.lights.size(); ++l) {
-    const auto& light = s.lights[l];
+  for (size_t l = 0; l < s.lamps.size(); ++l) {
+    const auto& light = s.lamps[l].value.at(step);
     normalized(u.lightDir[l], light.direction[0], light.direction[1], light.direction[2]);
-    for (size_t c = 0; c < 3; ++c) u.lightE[l][c] = float(double(light.color[c]) * light.illuminance * exposure);
+    for (size_t c = 0; c < 3; ++c) u.lightE[l][c] = float(double(light.color[c]) * light.strength * exposure);
   }
   return u;
 }
@@ -313,9 +314,33 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
                    uint32_t width, uint32_t height) {
   const double exposure = 1.0 / (1.2 * std::exp2(double(view.exposure_ev100)));
   const double aspect = double(width) / height;
-  p.steps.assign(p.steps3d, lighting(s, view, exposure, width, height));
+  p.steps.reserve(p.steps3d);
+  for (uint32_t k = 0; k < p.steps3d; ++k) p.steps.push_back(lighting(s, view, k, exposure, width, height));
   p.record_count = p.draw_count + uint32_t(s.cards.size()) + uint32_t(p.glyphs.size());
+  // Each distinct list of colours after them, once.
+  constexpr uint32_t kColours = 256, kColourRecords = kColours / 4;  // tier1_geometry.slang
+  std::vector<const scene::Draw3*> lists;
+  const auto alike = [](const scene::Draw3& a, const scene::Draw3& b) {
+    return a.color_by->stops->hash == b.color_by->stops->hash && a.color_by->share == b.color_by->share &&
+           (a.color_by->share == 1 || a.material.base_color == b.material.base_color);
+  };
+  p.colours.assign(s.draws.size(), 0);
+  for (std::size_t i = 0; i < s.draws.size(); ++i) {
+    if (!s.draws[i].color_by) continue;
+    auto at = std::ranges::find_if(lists, [&](const auto* d) { return alike(*d, s.draws[i]); });
+    if (at == lists.end()) at = lists.insert(at, &s.draws[i]);
+    p.colours[i] = p.record_count + uint32_t(at - lists.begin()) * kColourRecords;
+  }
+  const uint32_t first_colour = p.record_count;
+  p.record_count += uint32_t(lists.size()) * kColourRecords;
   p.records.resize(size_t(p.steps3d) * p.record_count);
+  for (std::size_t l = 0; l < lists.size(); ++l) {
+    const auto table = scene::linear_table(*lists[l]->color_by->stops, lists[l]->color_by->share, lists[l]->material.base_color, kColours);
+    for (uint32_t k = 0; k < p.steps3d; ++k)
+      for (uint32_t e = 0; e < kColours; ++e)
+        std::copy_n(table[e].data(), 4,
+                    p.records[size_t(k) * p.record_count + first_colour + l * kColourRecords + e / 4].mvp + 4 * (e % 4));
+  }
   std::vector<double> margins(p.glyphs.size());
   for (uint32_t k = 0; k < p.steps3d; ++k) {
     const auto& cam = at_step(view.steps, k);
@@ -335,6 +360,12 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
       transform(r, v, pv, at_step(d.model, k));
       const auto& mat = d.material;
       std::copy_n(mat.base_color.data(), 4, r.base);
+      if (d.color_by) {
+        const auto place = scene::value_place(*d.color_by);
+        std::copy_n(place.data(), 3, r.base);
+        r.params[1] = place[3];
+        r.meta[3] = p.colours[i];
+      }
       for (size_t a = 0; a < 3; ++a) r.emission[a] = float(double(mat.emission[a]) * exposure);
       r.emission[3] = mat.roughness;
       r.params[0] = mat.metalness;
@@ -378,7 +409,13 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
 PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSettingsT& settings,
                      const ResourceFn& resources, SlugCache& shapes) {
   const auto& s = *desc.scene3;
-  if (s.lights.size() > kMaxLights) throw std::invalid_argument("tier1.lights: more than 8 directional lights");
+  if (s.lamps.size() > kMaxLights) throw std::invalid_argument("tier1.lamps: more than 8 lamps");
+  for (const auto& l : s.lamps)
+    if (l.kind != schema::LightKind::Directional) throw std::invalid_argument("tier1.lamps: a Rectangle light is not drawn yet");
+  if (!s.fill.dark()) throw std::invalid_argument("tier1.fill: a fill is not drawn yet");
+  for (const auto& v : s.sky.values)
+    if (v.overhead != v.horizon || v.overhead != v.ground)
+      throw std::invalid_argument("tier1.sky: a sky that is not the same on all sides is not drawn yet");
   // The high 16 bits of a fragment key are the draw; 0xFFFFFFFF means no draw.
   if (s.draws.size() + s.cards.size() > 65535) throw std::invalid_argument("tier1: more than 65535 mesh and card draws");
   const auto width = settings.output_width, height = settings.output_height;
@@ -387,7 +424,7 @@ PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSe
   PreparedView p;
   p.steps3d = uint32_t(scene::scene3_steps(desc));
   if (p.steps3d != 1 && p.steps3d != settings.shutter_steps) throw std::invalid_argument("view3d: shutter step count mismatch");
-  p.lights = uint32_t(s.lights.size());
+  p.lights = uint32_t(s.lamps.size());
   p.draw_count = uint32_t(s.draws.size() + s.cards.size());
   p.meshes.reserve(s.draws.size());
   p.entities.reserve(s.draws.size());
@@ -414,6 +451,102 @@ PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSe
 }
 
 }  // namespace
+
+namespace {
+// Of a flat object's matrix the inverse of the one that keeps its plane and gives it a thickness: what it says of the
+// points of the plane is the same.
+M4 inverse_on_surface(M4 a) {
+  std::array<double, 3> c[3];
+  double size[3], most = 0;
+  for (int k = 0; k < 3; ++k) {
+    c[k] = {a.at(0, k), a.at(1, k), a.at(2, k)};
+    size[k] = std::hypot(c[k][0], c[k][1], c[k][2]);
+    most = std::max(most, size[k]);
+  }
+  if (std::fabs(det3(a)) > 1e-9 * most * most * most) return inverse(a);
+  const auto cross = [](const auto& x, const auto& y) {
+    return std::array<double, 3>{x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]};
+  };
+  // The directions that the matrix loses, and that no point of the surface has: the longest of the cross products.
+  const auto lost = [&](const std::array<double, 3> (&v)[3]) {
+    std::array<double, 3> best{};
+    double longest = 0;
+    for (int i = 0; i < 3; ++i) {
+      const auto n = cross(v[i], v[(i + 1) % 3]);
+      if (const double l = std::hypot(n[0], n[1], n[2]); l > longest) longest = l, best = {n[0] / l, n[1] / l, n[2] / l};
+    }
+    return best;
+  };
+  const std::array<double, 3> rows[3] = {{a.at(0, 0), a.at(0, 1), a.at(0, 2)}, {a.at(1, 0), a.at(1, 1), a.at(1, 2)}, {a.at(2, 0), a.at(2, 1), a.at(2, 2)}};
+  const auto normal = lost(c), given = lost(rows);
+  for (int r = 0; r < 3; ++r)
+    for (int k = 0; k < 3; ++k) a.at(r, k) += most * normal[size_t(r)] * given[size_t(k)];
+  return inverse(a);
+}
+
+M4 raster_of(uint32_t width, uint32_t height) {  // clip to pixels
+  M4 m;
+  m.at(0, 0) = .5 * width, m.at(0, 3) = .5 * width;
+  m.at(1, 1) = -.5 * height, m.at(1, 3) = .5 * height;
+  m.at(2, 2) = m.at(3, 3) = 1;
+  return m;
+}
+}  // namespace
+
+std::vector<DrawEnds> prepare_ends(const scene::FrameDescription& d, uint32_t width, uint32_t height, std::span<const uint32_t> draws,
+                                   uint32_t from, uint32_t to) {
+  std::vector<DrawEnds> out(draws.size());
+  const uint32_t steps[2] = {from, to};
+  for (int e = 0; e < 2; ++e) {
+    const auto& cam = at_step(d.view->steps, steps[e]);
+    const M4 there = mul(raster_of(width, height), mul(projection(cam, double(width) / height), of(cam.view_from_world)));
+    for (size_t i = 0; i < draws.size(); ++i) {
+      const M4 m = mul(there, of(at_step(d.scene3->draws[draws[i]].model, steps[e])));
+      for (int c = 0; c < 4; ++c)
+        for (int row = 0; row < 3; ++row) out[i].end[e][row][c] = float(m.at(row == 2 ? 3 : row, c));
+    }
+  }
+  return out;
+}
+
+std::vector<DrawMotion> prepare_motion(const scene::FrameDescription& d, uint32_t width, uint32_t height, uint32_t at,
+                                       uint32_t from, uint32_t to) {
+  const auto& cameras = d.view->steps;
+  const double aspect = double(width) / height;
+  const M4 raster = raster_of(width, height);
+  M4 back;  // pixels to clip
+  back.at(0, 0) = 2. / width, back.at(0, 3) = -1;
+  back.at(1, 1) = -2. / height, back.at(1, 3) = 1;
+  back.at(2, 2) = back.at(3, 3) = 1;
+  const auto pixels = [&](uint32_t step) {
+    const auto& cam = at_step(cameras, step);
+    return mul(raster, mul(projection(cam, aspect), of(cam.view_from_world)));
+  };
+  const auto& draws = d.scene3->draws;
+  std::vector<DrawMotion> out(draws.size() + d.scene3->cards.size());
+  if (out.empty()) return out;
+  const uint32_t ends[2] = {from, to};
+  const auto& cam = at_step(cameras, at);
+  // Of the camera by itself, for a draw that stands still.
+  const M4 unview = mul(inverse(of(cam.view_from_world)), mul(inverse(projection(cam, aspect)), back));
+  const M4 there[2] = {pixels(from), pixels(to)};
+  const M4 still[2] = {mul(there[0], unview), mul(there[1], unview)};
+  for (size_t i = 0; i < out.size(); ++i) {
+    const auto& model = i < draws.size() ? draws[i].model : d.scene3->cards[i - draws.size()].plane;
+    const bool moves = model.size() > 1;
+    if (!moves && cameras.size() == 1) continue;
+    for (int e = 0; e < 2; ++e) {
+      const M4 m = moves ? mul(there[e], mul(of(model[ends[e]]), mul(inverse_on_surface(of(model[at])), unview))) : still[e];
+      auto* row = out[i].end[e];
+      for (int c = 0; c < 4; ++c) {
+        row[0][c] = float(m.at(0, c) - (c == 0));
+        row[1][c] = float(m.at(1, c) - (c == 1));
+        row[2][c] = float(m.at(3, c) - (c == 3));
+      }
+    }
+  }
+  return out;
+}
 
 const PreparedView::Surface* PreparedView::surface(std::uint32_t draw) const {
   const auto it = std::ranges::lower_bound(surfaces, draw, {}, &Surface::draw);

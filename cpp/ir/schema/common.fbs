@@ -94,5 +94,20 @@ enum BlendMode : ubyte { Normal = 0, Plus = 1, Screen = 2, Multiply = 3, Darken 
 /// taken of sRGB-encoded values. None: it has no mask.
 enum MaskKind : ubyte { None = 0, Alpha = 1, Luminance = 2 }
 
+/// The number at a point of a surface that its colour is read by: a coordinate in the surface's own space, before its
+/// transform; a formula of its two parameters; or a number given at each vertex of a mesh.
+enum SurfaceValue : ubyte { X = 0, Y = 1, Z = 2, Formula = 3, Vertex = 4 }
+
+/// Directional: a sun, whose light goes along its local -Z. Environment: the same light from every side; several add
+/// up. Rectangle: an evenly bright panel, `width` by `height` in its local XY plane, that shines along its local -Z;
+/// its transform's scale counts towards its size. Sky: light by the height above the horizon alone, from LightColor
+/// overhead and HorizonColor to GroundColor below. Fill: the same light from every side, which only what is near
+/// darkens; an artist's, not of the world. A composition has one Sky or any Environments, and one Fill.
+enum LightKind : ubyte { Directional = 0, Environment = 1, Rectangle = 2, Sky = 3, Fill = 4 }
+
+/// How scene light becomes a picture's colours, by name (palladion/ir/look.h). Display-referred content is the same
+/// under each.
+enum Look : ubyte { Film = 0, Vivid = 1, Soft = 2 }
+
 /// How a node's colour values are interpreted (root I4).
 enum RadiometricDomain : ubyte { Inherit = 0, DisplayReferred = 1, SceneReferred = 2 }

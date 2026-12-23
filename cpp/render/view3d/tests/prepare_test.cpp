@@ -1,6 +1,7 @@
 // CPU only: W-3d from the snapshot bridge, and analytical descriptions built at N1's boundary.
 #include <gtest/gtest.h>
 
+#include <array>
 #include <bit>
 #include <cstdint>
 #include <set>
@@ -12,6 +13,7 @@
 #include "palladion/perf/w3d.h"
 #include "palladion/render/view3d/prepare.h"
 #include "palladion/scene/bridge.h"
+#include "palladion/scene/stop_colours.h"
 
 namespace palladion::render::view3d {
 namespace {
@@ -96,6 +98,46 @@ scene::View ortho() {
   c.ortho_height = 3;
   v.steps = {c};
   return v;
+}
+
+// The shader reads a surface's colour from its position before the model (tier1_geometry.slang, vsMesh): the same sum
+// here, for a model that flattens the surface within the shutter.
+TEST(View3dPrepare, AColourByValueStaysOnTheSurfaceWhateverItsModel) {
+  scene::DescriptionBuilder b;
+  b.view(ortho());
+  const auto stops = scene::make_stop_list({{0, {1, 0, 0, 1}}, {0.5f, {0, 1, 0, 1}}, {0.5f, {0, 0, 1, 1}}, {1, {1, 1, 1, 1}}},
+                                           schema::Interpolation::Linear, false);
+  scene::Draw3 d;
+  d.domain = RadiometricDomain::SceneReferred;
+  d.model = {identity, {0, 2, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 3, -4, 5, 1}};
+  d.material.base_color = {0, 0, 0, 1};
+  d.color_by = scene::ValueColor{schema::SurfaceValue::Z, -2, 6, stops};
+  b.draw3(d);
+  d.color_by->value = schema::SurfaceValue::X;
+  d.color_by->low = d.color_by->high = 1;  // no width
+  b.draw3(d);
+  b.draw3(scene::Draw3{.model = {identity}, .material = {{0.5f, 0.25f, 1, 1}}});
+  b.overlay_step({});
+  const auto desc = b.finish();
+  ASSERT_FALSE(scene::validate_description(*desc, 2).has_errors());
+  const auto p = prepare_view(*desc, preset(), {});
+  ASSERT_EQ(p.record_count, 3u + 64u);  // one list, held once
+  for (uint32_t k = 0; k < 2; ++k) {
+    const auto* r = p.records.data() + k * p.record_count;
+    for (const std::array<float, 3> at : {std::array<float, 3>{0, 0, 0}, {1, 2, 3}, {-1, 5, 6}, {4, 0, -2}})
+      EXPECT_NEAR(r[0].base[0] * at[0] + r[0].base[1] * at[1] + r[0].base[2] * at[2] + r[0].params[1], (at[2] + 2) / 8, 1e-6);
+    EXPECT_EQ(r[0].meta[3], 3u);
+    EXPECT_EQ(r[1].meta[3], 3u);
+    EXPECT_EQ(r[1].params[1], 0.5f);
+    EXPECT_EQ(r[2].meta[3], 0u);
+    EXPECT_EQ(r[2].base[1], 0.25f);
+    const auto entry = [&](uint32_t e) { return std::span(r[3 + e / 4].mvp + 4 * (e % 4), 3); };
+    EXPECT_EQ(entry(0)[0], 1);
+    EXPECT_NEAR(entry(51)[1], 0.4f, 1e-6);  // two fifths of the way to green, in linear light
+    EXPECT_GT(entry(127)[1], 0.99f);
+    EXPECT_GT(entry(128)[2], 0.99f);  // the hard stop, one entry wide
+    EXPECT_NEAR(entry(255)[0], 1, 1e-6);
+  }
 }
 
 TEST(View3dPrepare, WindingIncludesTheViewAndTheMovingModel) {

@@ -634,7 +634,7 @@ TEST(RegionsGpu, OrderedLocalCompositeMatchesEveryDisplayWordAndId) {
     EXPECT_EQ(before.ids, after.ids);
     EXPECT_EQ(std::memcmp(before.picture.data(), after.picture.data(), width * height * 16), 0);
   }
-  for (auto view : {"test:reinhard-w4", "AgX", "ACES 2.1"}) {
+  for (auto view : {"test:reinhard-w4", "AgX", "ACES 2.1", "AgX film", "Khronos PBR Neutral"}) {
     float once = 0;
     for (auto [n, moving, split] : {std::tuple{1u, false, false}, {8u, false, false}, {8u, true, false}, {8u, true, true}}) {
       SCOPED_TRACE(std::string(view) + (moving ? " moving" : " held") + (split ? " split" : ""));

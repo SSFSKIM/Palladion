@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "compare.h"
+#include "frame_light.h"
 #include "groups.h"
 #include "memo.h"
 #include "palladion/scene/leaf4.h"
@@ -363,13 +364,14 @@ class Writer {
   template <class T>
   const T& realize(Slot<T>& slot, std::unique_ptr<T> made, std::uint64_t draws, std::uint64_t paths);
 
-  /// Tier 1 at the frame's instant (the first step's scene): its draws, cards and lights, their
-  /// transforms per step to come (sections_at); tier1() seals them once every step is taken.
+  /// Tier 1 at the frame's instant (the first step's scene): its draws and cards, their
+  /// transforms per step to come (sections_at), as is the light; tier1() seals them once every step is taken.
   void tier1_first();
   std::shared_ptr<const Scene3> tier1();
   std::optional<Draw3> draw3d(std::uint32_t i);
+  std::shared_ptr<const StopList> kept_list(std::shared_ptr<const StopList> list);
   std::optional<Card> card(std::uint32_t root);
-  std::shared_ptr<const View> view(bool tier1_empty) const;
+  std::shared_ptr<const View> view(const Scene3& scene3) const;
   /// The overlay of scene k in paint order: resident records by reference to the generation's
   /// slots, a varying node's by reference to its kept block. The walk with D19 (a frame with inexact
   /// nodes, carry_), its exceptions and plain forms per node and per run.
@@ -455,6 +457,7 @@ class Writer {
   std::vector<Kernel3> kernels3_;
   std::vector<CameraStep> camera_steps_;
   float exposure_ = 0;
+  std::optional<eval::LightSteps> light_;  // a frame with a 3D draw or card: its light, step by step
   std::vector<std::optional<EvaluatedScene>> own_full_;  // full_node's, by scene, when the frame lends none
   std::vector<std::uint32_t> chain_;  // exact_values' scratch: a node and its ancestors below the group
   mutable std::vector<std::uint32_t> below_chain_;  // width_below_group's scratch, the same

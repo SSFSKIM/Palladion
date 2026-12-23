@@ -38,6 +38,7 @@ struct Mix {
     double loudnessIn = -1e9, loudness = -1e9;  // LUFS before and after; -1e9 for silence
     double gainDb = 0;           // the one gain
     double limitedDb = 0;        // the most the limiter took, <= 0
+    std::vector<double> played;  // seconds each stem's file had for its place
     uint64_t frames() const { return samples.size() / channels; }
 };
 

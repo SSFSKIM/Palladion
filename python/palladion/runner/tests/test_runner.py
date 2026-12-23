@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 from fractions import Fraction
 from pathlib import Path
@@ -31,9 +32,22 @@ def test_the_2d_function_asked_for_is_in_the_request(monkeypatch):
     for value in ("", "coverage2d"):
         monkeypatch.setenv("PALLADION_2D", value)
         b = flatbuffers.Builder(64)
-        b.Finish(runner.Runner._settings(SimpleNamespace(shutter=(90, 0)), b, "preview", (64, 36)))
+        b.Finish(runner.Runner._settings(SimpleNamespace(shutter=(90, 0), look=""), b, "preview", (64, 36)))
         settings = runner.J.RenderSettings.GetRootAs(bytes(b.Output()), 0)
         assert (settings.Overlay().decode(), settings.Preset(), settings.Height(), settings.ShutterAngle()) == (value, b"preview", 36, 90)
+
+
+def test_the_look_asked_for_is_in_the_request():
+    for flags, look in (([], ""), (["--look", "vivid"], "vivid")):
+        b = flatbuffers.Builder(64)
+        run = runner.Runner(Path(), "", Path(), look=runner.main_flags(flags).look or "")
+        b.Finish(run._settings(b, "preview", (64, 36)))
+        assert runner.J.RenderSettings.GetRootAs(bytes(b.Output()), 0).Look().decode() == look
+
+
+def test_the_looks_are_the_engines():
+    header = (Path(__file__).parents[4] / "cpp/ir/include/palladion/ir/look.h").read_text()
+    assert tuple(re.findall(r'Look\{schema::Look::\w+, "(\w+)"', header)) == runner.LOOKS
 
 
 def test_flags():

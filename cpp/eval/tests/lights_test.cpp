@@ -1,0 +1,327 @@
+// The light of a scene, its look and what a surface says of both (C5; package.fbs Light, Look, SurfaceLines), from a
+// package to a frame's snapshot: what a frame holds, and what is refused by name.
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <functional>
+#include <numbers>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "palladion/ir/light.h"
+#include "palladion/ir/snapshot.h"
+#include "scene_build.h"
+
+namespace palladion::eval::test {
+namespace {
+
+using P = S::PropertyId;
+using K = S::LightKind;
+
+S::LightT& light_of(Package& s, std::uint32_t n) { return *s.pkg->composition->nodes[n]->kind.AsLight(); }
+
+std::uint32_t panel(Package& s, double lumens, std::uint32_t parent = 0) {
+  const auto n = s.light(parent, K::Rectangle);
+  light_of(s, n).width = 2, light_of(s, n).height = 1;
+  s.base(n, P::Power, constant({lumens}));
+  return n;
+}
+
+/// A camera, a surface at the origin and `frames` frames, which every scene here has.
+void stage(Package& s, std::int64_t frames = 4) {
+  s.camera();
+  s.mesh(0);
+  s.t().root = s.frames(frames);
+}
+
+/// The frame's snapshot, validated.
+std::vector<std::uint8_t> frame(const Built& b, std::int64_t f = 0, std::uint32_t steps = 1) {
+  const auto e = evaluator(b);
+  auto bytes = snapshot_of(*e, f, steps);
+  EXPECT_EQ(messages(ir::validate_snapshot(bytes, steps)), "");
+  return bytes;
+}
+
+std::string refusal(Package& s, bool undrawn = true) {
+  ir::Diagnostics d;
+  EXPECT_FALSE(ir::build_package(s.wire(), d, {.allow_undrawn = undrawn}));
+  return messages(d);
+}
+
+using Floats = std::array<float, 3>;
+Floats of(const S::Vec3f& v) { return {v.x(), v.y(), v.z()}; }
+
+TEST(Lights, APackageThatStatesNoneOfItHoldsWhatItDid) {
+  Package s;
+  stage(s);
+  const auto sun = s.light(), env = s.light(0, K::Environment), more = s.light(0, K::Environment);
+  s.base(sun, P::Illuminance, constant({3}));
+  s.base(env, P::LightColor, constant({0.25, 0.5, 1}));
+  s.base(more, P::LightColor, constant({0.5, 0.25, 0}));  // several environments add up
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  const auto bytes = frame(*b, 0, 4);
+  const S::Tier1Section& t = *root(bytes).tier1();
+  ASSERT_EQ(t.lamps()->size(), 1u);
+  const S::Lamp& l = *t.lamps()->Get(0);
+  EXPECT_EQ(l.kind(), K::Directional);
+  EXPECT_EQ(l.angular_size(), float(ir::kSunAngularSize));
+  EXPECT_TRUE(l.casts_shadows());
+  ASSERT_EQ(l.values()->size(), 1u);
+  EXPECT_FALSE(l.steps() && l.steps()->size());  // still, however many steps the shutter has
+  EXPECT_EQ(of(*l.values()->Get(0)->direction()), (Floats{0, 0, 1}));
+  EXPECT_EQ(l.values()->Get(0)->strength(), 3);
+  const S::SkyValue& sky = *t.sky()->values()->Get(0);
+  for (const S::Vec3f& side : {sky.overhead(), sky.horizon(), sky.ground()}) EXPECT_EQ(of(side), (Floats{0.75, 0.75, 1}));
+  EXPECT_EQ(t.fill(), nullptr);
+  EXPECT_EQ(root(bytes).view()->look(), S::Look::Film);
+  EXPECT_TRUE(t.draws()->Get(0)->casts_shadows());
+}
+
+TEST(Lights, APanelIsHeldInMetresAndLumensFromTheCamera) {
+  Package s;
+  stage(s);
+  s.base(1, P::Translation, constant({0, 0, 5}));  // the camera
+  const auto n = panel(s, 1200);
+  s.base(n, P::Translation, constant({1, 2, 8}));
+  s.base(n, P::Scale, constant({3, 1, 1}));
+  s.base(n, P::LightColor, constant({1, 0.5, 0.25}));
+  light_of(s, n).two_sided = true;
+  light_of(s, n).casts_shadows = false;
+  const auto b = build(s, {}, true);
+  ASSERT_TRUE(b);
+  const auto bytes = frame(*b);
+  const S::Lamp& l = *root(bytes).tier1()->lamps()->Get(0);
+  EXPECT_EQ(l.kind(), K::Rectangle);
+  EXPECT_EQ(l.width(), 2);
+  EXPECT_EQ(l.height(), 1);
+  EXPECT_EQ(l.angular_size(), 0);
+  EXPECT_TRUE(l.two_sided());
+  EXPECT_FALSE(l.casts_shadows());
+  const S::LampValue& v = *l.values()->Get(0);
+  EXPECT_EQ(v.strength(), 1200);
+  EXPECT_EQ(of(*v.color()), (Floats{1, 0.5, 0.25}));
+  EXPECT_EQ(of(*v.direction()), (Floats{0, 0, 0}));
+  const auto& m = *v.place()->m();
+  EXPECT_EQ((Floats{m.Get(12), m.Get(13), m.Get(14)}), (Floats{1, 2, 3}));
+  EXPECT_EQ(m.Get(0), 3);  // its scale is of its size
+}
+
+TEST(Lights, ALampThatMovesHoldsEachValueOnceInTheOrderOfTheSteps) {
+  // Out and back within one frame: four steps over the whole of it, where the light is bright at the middle two.
+  Package s;
+  stage(s);
+  const auto n = s.light(), still = s.light();
+  s.base(still, P::Illuminance, constant({7}));
+  const E t = s.b.time() * 60;  // frames
+  s.base(n, P::Illuminance, expr({select(lt(abs(t - 0.4), s.b.constant(0.2)), s.b.constant(5.0), s.b.constant(1.0)).id}));
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  const auto e = evaluator(*b);
+  ir::Diagnostics d;
+  const auto got = e->snapshot(0, {4, 360}, d);
+  ASSERT_TRUE(got) << messages(d);
+  EXPECT_EQ(messages(ir::validate_snapshot(*got, 4)), "");
+  const auto& lamps = *root(*got).tier1()->lamps();
+  ASSERT_EQ(lamps.size(), 2u);
+  const S::Lamp& l = *lamps.Get(0);
+  ASSERT_EQ(l.values()->size(), 2u);
+  EXPECT_EQ(l.values()->Get(0)->strength(), 1);
+  EXPECT_EQ(l.values()->Get(1)->strength(), 5);
+  EXPECT_EQ(std::vector<int>(l.steps()->begin(), l.steps()->end()), (std::vector<int>{0, 1, 1, 0}));
+  EXPECT_EQ(lamps.Get(1)->values()->size(), 1u);
+  const auto after = snapshot_of(*e, 1, 4);  // still there
+  EXPECT_EQ(root(after).tier1()->lamps()->Get(0)->values()->size(), 1u);
+}
+
+TEST(Lights, WhatGivesNoLightIsNotInTheFrame) {
+  Package s;
+  stage(s);
+  const auto dark = s.light(), hidden = s.light(), black = s.light(0, K::Sky), lit = s.light();
+  s.base(dark, P::Illuminance, constant({0}));
+  s.base(hidden, P::Visible, constant({0}));
+  for (const P side : {P::LightColor, P::HorizonColor, P::GroundColor}) s.base(black, side, constant({0, 0, 0}));
+  s.base(lit, P::Illuminance, constant({2}));
+  const auto b = build(s, {}, true);
+  ASSERT_TRUE(b);
+  const auto bytes = frame(*b);
+  const S::Tier1Section& t = *root(bytes).tier1();
+  ASSERT_EQ(t.lamps()->size(), 1u);
+  EXPECT_EQ(t.lamps()->Get(0)->values()->Get(0)->strength(), 2);
+  EXPECT_EQ(t.sky(), nullptr);
+  EXPECT_EQ(t.fill(), nullptr);
+}
+
+TEST(Lights, AnAutomaticFillFollowsTheLampsAndAStatedOneItsOwnColour) {
+  for (const bool automatic : {true, false}) {
+    Package s;
+    stage(s);
+    const auto sun = s.light(), n = s.light(0, K::Fill);
+    panel(s, 60);
+    s.base(sun, P::LightColor, constant({1, 0.5, 0}));
+    s.base(sun, P::Illuminance, constant({8}));
+    s.base(n, P::LightColor, constant({0.5, 0.25, 0.125}));
+    s.base(n, P::Illuminance, constant({2}));
+    S::LightT& l = light_of(s, n);
+    l.automatic = automatic;
+    if (automatic) l.mean_color = std::make_unique<S::Vec3>(0.5, 0.5, 1), l.area = 20;
+    const auto b = build(s, {}, true);
+    ASSERT_TRUE(b);
+    const auto bytes = frame(*b);
+    const Floats got = of(*root(bytes).tier1()->fill()->values()->Get(0));
+    // a quarter of the sun's lux and the panel's lumens over the area, by the surfaces' colour, all round
+    const std::array<double, 3> want = automatic ? std::array<double, 3>{0.5 * (2 + 3) * 2 / std::numbers::pi, 0.5 * (1 + 3) * 2 / std::numbers::pi,
+                                                                         1.0 * (0 + 3) * 2 / std::numbers::pi}
+                                                 : std::array<double, 3>{1, 0.5, 0.25};
+    for (std::size_t k = 0; k < 3; ++k) EXPECT_FLOAT_EQ(got[k], float(want[k]));
+  }
+}
+
+TEST(Lights, InkThrowsNoShadowWhateverHoldsIt) {
+  Package s;
+  stage(s);
+  s.pkg->composition->nodes[2]->domain = S::RadiometricDomain::DisplayReferred;
+  const auto scene = s.group(0, S::Embedding::Inherit, S::RadiometricDomain::SceneReferred);
+  const auto ink = s.mesh(scene), lit = s.mesh(scene), quiet = s.mesh(scene);  // ink among surfaces, by its own domain
+  s.pkg->composition->nodes[ink]->domain = S::RadiometricDomain::DisplayReferred;
+  s.pkg->composition->nodes[quiet]->kind.AsSurface()->casts_shadows = false;
+  s.light();
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  const auto bytes = frame(*b);
+  std::map<std::uint32_t, bool> casts;
+  for (const S::Tier1Draw* d : *root(bytes).tier1()->draws()) casts[d->entity()] = d->casts_shadows();
+  EXPECT_EQ(casts, (std::map<std::uint32_t, bool>{{3, false}, {ink + 1, false}, {lit + 1, true}, {quiet + 1, false}}));
+}
+
+TEST(Lights, ALookIsInTheFrameWhereLightIsAndNowhereElse) {
+  for (const S::Look look : {S::Look::Film, S::Look::Vivid, S::Look::Soft}) {
+    Package s, flat, ink;
+    stage(s);
+    s.light();
+    flat.path(0, path_data({S::PathVerb::MoveTo, S::PathVerb::LineTo}, {0, 0, 1, 1}));
+    flat.t().root = flat.frames(1);
+    stage(ink);
+    ink.pkg->composition->nodes[2]->domain = S::RadiometricDomain::DisplayReferred;
+    for (Package* p : {&s, &flat, &ink}) p->pkg->composition->look = look;
+    const auto a = build(s), b = build(flat), c = build(ink);
+    ASSERT_TRUE(a && b && c);
+    EXPECT_EQ(root(frame(*a)).view()->look(), look);
+    EXPECT_EQ(root(frame(*b)).view()->look(), S::Look::Film);
+    EXPECT_EQ(root(frame(*c)).view()->look(), S::Look::Film);
+  }
+}
+
+TEST(Lights, WhatIsWrongWithALightIsRefusedByName) {
+  struct Case {
+    K kind;
+    std::function<void(Package&, std::uint32_t)> edit;
+    std::string says;
+  };
+  const auto set = [](auto member, auto value) {
+    return [=](Package& s, std::uint32_t n) { light_of(s, n).*member = value; };
+  };
+  const auto property = [](P id, std::vector<double> value) {
+    return [=](Package& s, std::uint32_t n) { s.base(n, id, constant(value)); };
+  };
+  const double nan = std::nan("");
+  const std::vector<Case> cases = {
+      {K::Directional, set(&S::LightT::angular_size, -0.1), "not from 0 to pi"},
+      {K::Directional, set(&S::LightT::angular_size, 3.2), "not from 0 to pi"},
+      {K::Directional, set(&S::LightT::angular_size, nan), "not from 0 to pi"},
+      {K::Sky, set(&S::LightT::angular_size, 0.5), "states an angular_size"},
+      {K::Directional, set(&S::LightT::width, 1.0), "states a size"},
+      {K::Fill, set(&S::LightT::two_sided, true), "a second side"},
+      {K::Rectangle, set(&S::LightT::height, 0.0), "both finite and above 0"},
+      {K::Rectangle, set(&S::LightT::width, nan), "both finite and above 0"},
+      {K::Environment, set(&S::LightT::casts_shadows, false), "states casts_shadows"},
+      {K::Sky, set(&S::LightT::automatic, true), "only a Fill can be"},
+      {K::Fill, set(&S::LightT::automatic, true), "without the surfaces' mean colour"},
+      {K::Fill, set(&S::LightT::area, 3.0), "and is none"},
+      {K::Directional, property(P::Power, {100}), "power is a Rectangle light's"},
+      {K::Rectangle, property(P::Illuminance, {3}), "its Power is, in lumens"},
+      {K::Environment, property(P::HorizonColor, {1, 1, 1}), "horizon_color is a Sky's"},
+      {K::Fill, property(P::GroundColor, {1, 1, 1}), "ground_color is a Sky's"},
+      {K::Sky, [](Package& s, std::uint32_t) { s.light(0, K::Sky); }, "a second Sky"},
+      {K::Fill, [](Package& s, std::uint32_t) { s.light(0, K::Fill); }, "a second Fill"},
+      {K::Sky, [](Package& s, std::uint32_t) { s.light(0, K::Environment); }, "state one of them"},
+      {K::Environment, [](Package& s, std::uint32_t) { s.light(0, K::Sky); }, "state one of them"},
+  };
+  for (const Case& c : cases) {
+    Package s;
+    stage(s);
+    const auto n = c.kind == K::Rectangle ? panel(s, 100) : s.light(0, c.kind);
+    c.edit(s, n);
+    const std::string said = refusal(s);
+    EXPECT_NE(said.find(c.says), std::string::npos) << c.says << "\n  said: " << said;
+  }
+}
+
+TEST(Lights, APanelThatItsParentsShearIsRefusedAndOneThatTheyTurnIsNot) {
+  for (const bool sheared : {true, false}) {
+    Package s;
+    stage(s, 90);
+    const auto wide = s.group();
+    s.base(wide, P::Scale, constant(sheared ? std::vector<double>{2, 1, 1} : std::vector<double>{2, 2, 2}));
+    const auto n = panel(s, 100, wide);
+    const auto first = s.frames(60), then = s.frames(30);  // it turns in the last third alone
+    s.tween(n, P::Rotation, then, constant({0, 0, 0, 1}), constant({0, 0, 0.38268343236508977, 0.9238795325112867}));
+    s.t().root = s.seq({first, then});
+    if (!sheared) {
+      EXPECT_TRUE(build(s, {}, true));
+      continue;
+    }
+    const std::string said = refusal(s);
+    EXPECT_NE(said.find("shears at frame"), std::string::npos) << said;
+  }
+}
+
+TEST(Lights, TheLinesOfASurfaceAreCheckedAndThoseOfAMeshRefused) {
+  const auto lines = [] {
+    auto l = std::make_unique<S::SurfaceLinesT>();
+    l->u = 4;
+    l->color = std::make_unique<S::Vec3>(1, 1, 1);
+    l->opacity = 1;
+    l->width = 0.01;
+    return l;
+  };
+  const auto with = [&](bool mesh, const std::function<void(S::SurfaceLinesT&)>& edit) {
+    auto s = std::make_unique<Package>();
+    stage(*s);
+    const E u = s->b.param(0), v = s->b.param(1);
+    const auto n = mesh ? 2u : s->surface(0, u, v, u * v);
+    auto l = lines();
+    edit(*l);
+    s->pkg->composition->nodes[n]->kind.AsSurface()->lines = std::move(l);
+    return s;
+  };
+  EXPECT_TRUE(build(*with(false, [](auto&) {}), {}, true));
+  EXPECT_NE(refusal(*with(true, [](auto&) {})).find("a mesh has no u and v"), std::string::npos);
+  EXPECT_NE(refusal(*with(false, [](auto& l) { l.u = 0; })).find("there are none"), std::string::npos);
+  EXPECT_NE(refusal(*with(false, [](auto& l) { l.opacity = 1.5; })).find("outside [0, 1]"), std::string::npos);
+  EXPECT_NE(refusal(*with(false, [](auto& l) { l.width = 0; })).find("above 0"), std::string::npos);
+  EXPECT_NE(refusal(*with(false, [](auto&) {}), false).find("lines, which are not drawn yet"), std::string::npos);
+}
+
+TEST(Lights, WhatNoRendererDrawsYetIsRefusedUntilItDoes) {
+  for (const K kind : {K::Rectangle, K::Sky, K::Fill}) {
+    Package s;
+    stage(s);
+    if (kind == K::Rectangle) panel(s, 100);
+    else s.light(0, kind);
+    const std::string said = refusal(s, false);
+    EXPECT_NE(said.find("NOT_DRAWN_YET"), std::string::npos) << said;
+    EXPECT_NE(said.find(S::EnumNameLightKind(kind)), std::string::npos) << said;
+  }
+  for (const auto& [angle, drawn] : {std::pair{0.0, true}, std::pair{ir::kSunAngularSize, true}, std::pair{0.3, false}}) {
+    Package s;
+    stage(s);
+    light_of(s, s.light()).angular_size = angle;
+    ir::Diagnostics d;
+    EXPECT_EQ(bool(ir::build_package(s.wire(), d)), drawn) << angle << ": " << messages(d);
+  }
+}
+
+}  // namespace
+}  // namespace palladion::eval::test

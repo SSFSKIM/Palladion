@@ -1199,7 +1199,7 @@ void Core::stopEnds(const Job& j, std::uint32_t stream, std::uint32_t p) {
 bool Core::refusedPast(Attempt& a) {
   Position& p = streams_[a.stream].positions[a.pos];
   if (++p.refusals <= config_.retryLimit) return false;
-  failJob(jobs_.at(a.job), Failure::RetryLimit, "a position was refused before recording past the retry bound");
+  failJob(a, Failure::RetryLimit, "a position was refused before recording past the retry bound");
   return true;
 }
 
@@ -1457,7 +1457,9 @@ void Core::onFail(const Event& e) {
     if (!a || a->death != Death::None) return;
   }
   auto it = jobs_.find(e.job);
-  if (it != jobs_.end()) stopJob(it->second, Failure(e.value), e.text);
+  if (it == jobs_.end()) return;
+  if (e.flag && e.stream < streams_.size()) failAt(it->second, streams_[e.stream].index, e.pos, Failure(e.value), e.text);
+  else failJob(it->second, Failure(e.value), e.text);
 }
 
 void Core::onCancel(const Event& e) {
@@ -1481,7 +1483,7 @@ void Core::onDescribed(const Event& e) {
     if (n.staged) staging = std::max(staging, n.bytes);
   }
   if (bytes + staging > config_.residentLimit) {
-    failJob(jobs_.at(streams_[e.stream].job), Failure::Impossible,
+    failAt(jobs_.at(streams_[e.stream].job), streams_[e.stream].index, e.pos, Failure::Impossible,
             "position " + std::to_string(e.pos) + (e.text.empty() ? "" : " (" + e.text + ")") + " needs " +
                 std::to_string(bytes) + " resident bytes in " + std::to_string(e.set->needs.size()) + " ranges" +
                 (staging ? " and " + std::to_string(staging) + " to stage them" : "") + ", over the resident limit of " +
@@ -1573,7 +1575,7 @@ void Core::onInstantiated(const Event& e) {
           std::to_string(e.productLimit) + " bytes";
       note(*a, StageNote::Stage::Instantiate, 0, false, why);
       cause(*a, Cause::RecordTooLarge);
-      failJob(jobs_.at(a->job), Failure::Impossible, why);
+      failJob(*a, Failure::Impossible, why);
       return;
     }
     note(*a, StageNote::Stage::Instantiate, 0, false, "a derived product waits for room");
@@ -1595,7 +1597,7 @@ void Core::onInstantiated(const Event& e) {
   if (!e.text.empty()) {
     if (spared && askOnceMore(*a)) return;
     note(*a, StageNote::Stage::Instantiate, 0, false, e.text);
-    failJob(jobs_.at(a->job), Failure::Instantiation, e.text);
+    failJob(*a, Failure::Instantiation, e.text);
     return;
   }
   note(*a, StageNote::Stage::Instantiate, 0, true);
@@ -1661,7 +1663,7 @@ void Core::onInstantiated(const Event& e) {
   for (const Unit& u : a->rounds.back().units)
     if (u.spec.continues < 0) total += u.spec.bytes;
   if (config_.frameLimit && total > config_.frameLimit && a->rounds.size() == 1) {
-    failJob(jobs_.at(a->job), Failure::Impossible,
+    failJob(*a, Failure::Impossible,
             "a frame of " + std::to_string(total) + " bytes is larger than the frame budget could ever hold");
     return;
   }
@@ -1761,7 +1763,7 @@ void Core::onAdmitted(const Event& e) {
   if (e.answer == Answer::Never) {
     u.wait = Unit::Wait::None;
     if (askOnceMore(*a)) return;
-    failJob(jobs_.at(a->job), Failure::Impossible, e.text.empty() ? "an admission the budget could never hold" : e.text);
+    failJob(*a, Failure::Impossible, e.text.empty() ? "an admission the budget could never hold" : e.text);
     return;
   }
   // Wait.
@@ -2994,7 +2996,7 @@ void Core::placementFinal(Attempt& a, const std::string& text) {
   if (askOnceMore(a)) return;
   cause(a, Cause::RecordTooLarge);
   tally_.job(a.job, &JobCounts::recordTooLarge);
-  failJob(jobs_.at(a.job), Failure::Impossible, text.empty() ? "a placement was refused for good" : text);
+  failJob(a, Failure::Impossible, text.empty() ? "a placement was refused for good" : text);
 }
 
 void Core::onRecorded(const Event& e) {
@@ -3163,14 +3165,14 @@ void Core::onRecorded(const Event& e) {
         }
       }
       if (config_.mutation == Mutation::NonWinnerFinal && !isWinner(*a) && e.obstacle == Obstacle::Device) {
-        failJob(jobs_.at(a->job), Failure::Impossible, "a non-winner judged its own device refusal");
+        failJob(*a, Failure::Impossible, "a non-winner judged its own device refusal");
         break;
       }
       if (config_.mutation == Mutation::CountFinal && isWinner(*a) && frames_.size() == 1) {
         // Restore the old judgement exactly here: release, wait for our own reclaim, readmit once,
         // then end by name even though an asynchronous free may still be pending.
         if (p.countedReplay) {
-          failJob(jobs_.at(a->job), Failure::Impossible, "a recording refused again after one cold readmission");
+          failJob(*a, Failure::Impossible, "a recording refused again after one cold readmission");
         } else {
           p.countedReplay = true;
           selfUnwind(*a);
@@ -3224,7 +3226,7 @@ void Core::onRecorded(const Event& e) {
       note(*a, StageNote::Stage::Record, pd.unit, false, "refused, counted");
       cause(*a, Cause::BackendFault);
       readCount();
-      failJob(jobs_.at(a->job), Failure::Incident, "a recording was refused: " + e.text);
+      failJob(*a, Failure::Incident, "a recording was refused: " + e.text);
       break;
     case Refusal::BeforeRecord:
     case Refusal::Skipped:
@@ -3285,7 +3287,7 @@ void Core::onSubmitted(const Event& e) {
         if (e.refusal == Refusal::Counted) {
           readCount();
           cause(*a, Cause::BackendFault);
-          failJob(jobs_.at(a->job), Failure::Incident, "a submission was refused: " + e.text);
+          failJob(*a, Failure::Incident, "a submission was refused: " + e.text);
         } else if (a->phase == Phase::Submitted) {
           a->phase = Phase::Recorded;
         }
@@ -3464,7 +3466,7 @@ void Core::judge(Attempt& a) {
     // Interim (S8): every counted error is terminal for the jobs it is attributed to.
     cause(a, Cause::BackendFault);
     readCount();
-    failJob(jobs_.at(a.job), Failure::Incident, "a counted error reached its submission");
+    failJob(a, Failure::Incident, "a counted error reached its submission");
     return;
   }
   // A readback hold refused in the hook (S4): a room condition, never a count toward the retry bound. Its chunk was lent
@@ -3475,7 +3477,7 @@ void Core::judge(Attempt& a) {
       if (u.holdRefused.empty()) continue;
       const auto fit = frames_.find(u.frame);
       if (fit == frames_.end() || fit->second.noLoan) {
-        failJob(jobs_.at(a.job), Failure::HoldRefused,
+        failJob(a, Failure::HoldRefused,
                 "a readback hold was refused in an attempt admitted without loans: " + u.holdRefused);
         return;
       }
@@ -3490,7 +3492,7 @@ void Core::judge(Attempt& a) {
     }
   if (retry || reject) {
     if (++a.retries > config_.retryLimit) {
-      failJob(jobs_.at(a.job), Failure::RetryLimit, "a frame retried past its bound");
+      failJob(a, Failure::RetryLimit, "a frame retried past its bound");
       return;
     }
     tally_.add(&CoreCounters::retries);
@@ -4491,7 +4493,7 @@ void Core::onLoaded(const Event& e) {
     if (live && !isWinner(*a) && config_.mutation != Mutation::RefusedLoaderKeeps) unpin(*a);
   } else if (live && (e.flag || e.answer == Answer::Never)) {
     note(*a, StageNote::Stage::Instantiate, 0, false, e.text);
-    failJob(jobs_.at(a->job), e.flag ? Failure::Instantiation : Failure::Impossible,
+    failJob(*a, e.flag ? Failure::Instantiation : Failure::Impossible,
             e.text.empty() ? "a resident range that can never be allocated" : e.text);
     return;
   }
@@ -4746,7 +4748,7 @@ bool Core::admitUnits(Attempt& a, bool winner) {
         if (round > masterLimit() && config_.mutation != Mutation::ReserveNotPrechecked) {
           if (config_.reserveForm == ReserveForm::Standing) {
             if (askOnceMore(a)) return true;
-            failJob(jobs_.at(a.job), Failure::Impossible,
+            failJob(a, Failure::Impossible,
                     "a master round larger than its class's limit under the standing edit reserve");
             return true;
           }
@@ -5572,6 +5574,11 @@ Failure Core::failure(JobId id) const {
 std::string Core::failureText(JobId id) const {
   auto it = jobs_.find(id);
   return it == jobs_.end() ? std::string{} : it->second.text;
+}
+
+std::optional<std::pair<std::uint32_t, std::uint32_t>> Core::failedAt(JobId id) const {
+  auto it = jobs_.find(id);
+  return it == jobs_.end() ? std::nullopt : it->second.failedAt;
 }
 
 std::uint32_t Core::committed(JobId id, std::uint32_t stream) const {

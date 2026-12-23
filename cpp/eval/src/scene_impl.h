@@ -159,6 +159,8 @@ struct KernelInfo {
 inline constexpr std::uint32_t kTimeLeaf = 0xFFFFFFFFu;
 inline constexpr std::uint32_t kReadLeaf = 0x80000000u;
 
+class FormulaTable;  // formulas.h
+
 struct NodePrep {
   std::int32_t parent = -1;
   std::vector<std::uint32_t> children;  // in node order
@@ -246,6 +248,14 @@ struct NodePrep {
   bool surface_varies = false;
   bool surface_time = false;  // it reads time, itself or through a read (K1.e)
   KernelInfo kernel;
+  /// A Surface coloured by value (package.fbs ColorBy), its range found where the build found it.
+  struct ColorByPrep {
+    S::SurfaceValue value = S::SurfaceValue::Z;
+    float low = 0, high = 0;
+    std::vector<std::pair<float, std::array<float, 3>>> stops;  // place, sRGB-encoded colour
+    S::Interpolation interpolation = S::Interpolation::OkLab;
+  };
+  std::shared_ptr<const ColorByPrep> color_by;
 
   // C3 V2's path operations (path_ops.h), morph (morph_bake.h) and glyph item
   // (glyph_nodes.h); `glyph` is set for a Glyph node.
@@ -360,6 +370,14 @@ struct NodePrep {
   bool double_sided = false;
   S::Projection projection = S::Projection::Perspective;
   S::LightKind light = S::LightKind::Directional;
+  bool casts_shadows = false;  // a Surface or a Light: package.fbs
+  float angular_size = 0, width = 0, height = 0;
+  bool two_sided = false;
+  struct {
+    bool automatic = false;
+    std::array<double, 3> color{};
+    double area = 0;
+  } surfaces;  // a Fill's
 
   bool draws_2d() const {
     return kind == S::NodeKind::Path2D || kind == S::NodeKind::Text || kind == S::NodeKind::Equation ||
@@ -565,6 +583,7 @@ struct SceneEvaluator::Impl {
   std::int32_t camera = -1;  // the first Camera node
   std::uint32_t view_group = kWorldFrame;  // Composition.view_group: the 2D camera's, or none
   std::array<double, 3> background{};
+  S::Look look = S::Look::Film;
   std::array<double, 2> frame_size{};
   double curve_tolerance = 0;                             // frame units (scene.cpp)
   std::map<ir::Hash, std::vector<std::uint8_t>> derived;  // kernels
@@ -782,7 +801,10 @@ struct SceneEvaluator::Impl {
   /// `scene` made blank_scene(t) in place, its storage reused.
   void blank_into(std::int64_t t, EvaluatedScene& scene) const;
   /// Runs step `s` of `order` at `t` in `scene`, the clips `activation` leaves out left out.
-  void run_step(const StepScene& scene, std::size_t s, std::int64_t t, const Activation& activation) const;
+  /// `formulas`: a worker's table of formula values (formulas.h), which gives the step's value where it
+  /// holds it, the same bits; null: every value is evaluated here.
+  void run_step(const StepScene& scene, std::size_t s, std::int64_t t, const Activation& activation,
+                FormulaTable* formulas = nullptr) const;
   /// Node i's transform in its parent's frame at `t` (EvaluatedNode::local) from its
   /// evaluated properties `n`: T * R * Rz(angle) * S, a Glyph's item placement and the
   /// layout origin in force. The one list of the factors the world transform and a read in
@@ -798,8 +820,10 @@ struct SceneEvaluator::Impl {
   const Mat4& relative(const StepScene& scene, std::uint32_t n, std::uint32_t frame,
                        const Activation& activation) const;
   /// Node i's geometry and bounds at `t`; its trim and dash only when `ops` is set.
+  /// `points`, `box`: an ExprPath's points at `t` where the caller has them (run_step), else null.
   void run_geometry(const StepScene& scene, std::uint32_t i, std::int64_t t, const Activation& activation,
-                    bool ops) const;
+                    bool ops, const std::shared_ptr<EvaluatedPath>* points = nullptr,
+                    const Bounds* box = nullptr) const;
   /// Takes the values of the reads `step` waits for into `scene`, in the state
   /// `activation` evaluates (a layout pose in a read in a frame follows it).
   void take_reads(const EvalStep& step, const StepScene& scene, const Activation& activation) const;

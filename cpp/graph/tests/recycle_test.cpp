@@ -375,7 +375,7 @@ Graph frame(const RegistrySnapshot& r, const Shape& sh) {
   };
   GraphBuilder b(r);
   const std::array<float, 2> size{64, 64};
-  const Params fold_params{Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size)};
+  const Params fold_params{Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size), Value::u32(0)};
   std::vector<Input> views, overlays;
   for (std::uint32_t k = 0; k < sh.steps; ++k) {
     views.push_back(Input::of(int(k) == sh.mute ? b.add("rv.mute", {Value::u32(k)})

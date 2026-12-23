@@ -179,7 +179,7 @@ inline std::shared_ptr<const graph::RegistrySnapshot> registry(const Options& o 
 // the overlay alone. The frame context keeps the description itself.
 inline Frame overlay_only(const Frame& d) {
   const scene::Scene3& s3 = *d->scene3;
-  if (s3.draws.empty() && s3.cards.empty() && s3.lights.empty() && s3.environment == scene::Vec3{0, 0, 0}) return d;
+  if (s3.draws.empty() && s3.cards.empty() && !scene::lit(s3)) return d;
   auto p = std::make_shared<scene::FrameDescription>(*d);
   auto empty = std::make_shared<scene::Scene3>();
   empty->hash = scene::scene3_hash(*empty);

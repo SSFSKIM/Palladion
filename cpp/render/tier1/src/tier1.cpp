@@ -17,6 +17,7 @@
 #include "slug.h"
 #include "palladion/eval/expr_graph.h"
 #include "palladion/rhi/shader.h"
+#include "palladion/scene/stop_colours.h"
 #include "palladion/shaders/pld_tier1_shaders.h"
 
 namespace palladion::render::tier1 {
@@ -1136,9 +1137,17 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
   const S::Tier1Section& t1 = *snap.tier1();
   const S::ViewSection& view = *snap.view();
   I.slugs.next_frame();
-  const uint32_t nlights = t1.lights() ? t1.lights()->size() : 0;
+  const uint32_t nlights = t1.lamps() ? t1.lamps()->size() : 0;
+  for (uint32_t l = 0; l < nlights; ++l)
+    if (t1.lamps()->Get(l)->kind() != S::LightKind::Directional)
+      refuse(ir::code("NOT_DRAWN_YET"), "tier1.lamps[" + std::to_string(l) + "]: a Rectangle light");
+  if (t1.fill()) refuse(ir::code("NOT_DRAWN_YET"), "tier1.fill: a fill");
+  if (const S::SkyLight* sky = t1.sky())
+    for (const S::SkyValue* v : *sky->values())
+      if (std::memcmp(&v->overhead(), &v->horizon(), sizeof(S::Vec3f)) || std::memcmp(&v->overhead(), &v->ground(), sizeof(S::Vec3f)))
+        refuse(ir::code("NOT_DRAWN_YET"), "tier1.sky: a sky that is not the same on all sides");
   if (nlights > kMaxLights)
-    refuse(ir::code("TIER1_LIGHTS_EXCEEDED"), "tier1.lights: " + std::to_string(nlights) + " directional lights, at most " + std::to_string(kMaxLights));
+    refuse(ir::code("TIER1_LIGHTS_EXCEEDED"), "tier1.lamps: " + std::to_string(nlights) + " lamps, at most " + std::to_string(kMaxLights));
   const uint32_t ndraws = t1.draws() ? t1.draws()->size() : 0;
   const uint32_t ncards = t1.cards() ? t1.cards()->size() : 0;
   // A fragment's key holds the draw in 16 bits, and 0xFFFFFFFF is no draw (tier1_list.slang).
@@ -1148,7 +1157,8 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
 
   PreparedPtr p(new Prepared);
   p->draw_count = ndraws + ncards;
-  bool per_step = view.steps()->size() > 1;
+  bool per_step = view.steps()->size() > 1 || (t1.sky() && t1.sky()->values()->size() > 1);
+  for (uint32_t l = 0; l < nlights; ++l) per_step = per_step || t1.lamps()->Get(l)->values()->size() > 1;
   for (uint32_t c = 0; c < ncards; ++c) per_step = per_step || t1.cards()->Get(c)->plane()->size() > 1;
   for (uint32_t i = 0; i < ndraws; ++i) {
     const S::Tier1Draw* d = t1.draws()->Get(i);
@@ -1207,7 +1217,30 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
 
   p->steps.resize(p->steps3d);
   p->record_count = nall + ncards + uint32_t(p->glyphs.size());
+  // The colours of a surface coloured by value (tier1_geometry.slang's surfaceColour), a table a draw.
+  constexpr uint32_t kColours = 256, kColourRecords = kColours / 4;
+  std::vector<std::pair<scene::ValueColor, uint32_t>> colours(ndraws);  // the draw's, and its first record
+  std::vector<std::vector<std::array<float, 4>>> tables;
+  const uint32_t first_colour = p->record_count;
+  for (uint32_t i = 0; i < ndraws; ++i)
+    if (const S::ValueColor* c = t1.draws()->Get(i)->material()->color_by()) {
+      const S::Vec4f& base = *t1.draws()->Get(i)->material()->base_color();
+      scene::StopList list;
+      for (flatbuffers::uoffset_t s = 0; s < c->stops()->places()->size(); ++s) {
+        const S::Vec4f& rgba = *c->stops()->colors()->Get(s);
+        list.stops.push_back({c->stops()->places()->Get(s), {rgba.x(), rgba.y(), rgba.z(), rgba.w()}});
+      }
+      list.interpolation = c->stops()->interpolation();
+      tables.push_back(scene::linear_table(list, c->share(), {base.x(), base.y(), base.z(), 1}, kColours));
+      colours[i] = {{c->value(), c->low(), c->high(), nullptr, 1}, p->record_count};
+      p->record_count += kColourRecords;
+    }
   p->records.resize(size_t(p->steps3d) * p->record_count);
+  for (uint32_t k = 0; k < p->steps3d; ++k)
+    for (size_t t = 0; t < tables.size(); ++t)
+      for (uint32_t e = 0; e < kColours; ++e)
+        std::copy_n(tables[t][e].data(), 4,
+                    p->records[size_t(k) * p->record_count + first_colour + t * kColourRecords + e / 4].mvp + 4 * (e % 4));
   std::vector<M4> card_mvp;  // each card's plane -> clip at the step, in double (its glyphs' maps)
   for (uint32_t k = 0; k < p->steps3d; ++k) {
     const S::CameraStep& cam = *view.steps()->Get(std::min<uint32_t>(k, view.steps()->size() - 1));
@@ -1224,17 +1257,25 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
       const double len = std::sqrt(b[0] * b[0] + b[1] * b[1] + b[2] * b[2]);
       for (int c = 0; c < 3; ++c) u.camBack[c] = float(len > 0 ? b[c] / len : 0);
     }
-    u.env[0] = float(double(t1.environment()->x()) * exposure);
-    u.env[1] = float(double(t1.environment()->y()) * exposure);
-    u.env[2] = float(double(t1.environment()->z()) * exposure);
+    // What a light is at this step: its one value, or the one the step names.
+    const auto now = [k](const auto& light) {
+      const auto* at = light.steps();
+      return light.values()->Get(at && at->size() ? at->Get(k) : 0);
+    };
+    if (const S::SkyLight* sky = t1.sky()) {
+      const S::Vec3f& e = now(*sky)->overhead();
+      u.env[0] = float(double(e.x()) * exposure);
+      u.env[1] = float(double(e.y()) * exposure);
+      u.env[2] = float(double(e.z()) * exposure);
+    }
     for (uint32_t l = 0; l < nlights; ++l) {
-      const S::DirectionalLight* L = t1.lights()->Get(l);
+      const S::LampValue* L = now(*t1.lamps()->Get(l));
       const double dir[3] = {L->direction()->x(), L->direction()->y(), L->direction()->z()};
       const double len = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
       const double col[3] = {L->color()->x(), L->color()->y(), L->color()->z()};
       for (int c = 0; c < 3; ++c) {
         u.lightDir[l][c] = float(len > 0 ? dir[c] / len : 0);
-        u.lightE[l][c] = float(col[c] * double(L->illuminance()) * exposure);
+        u.lightE[l][c] = float(col[c] * double(L->strength()) * exposure);
       }
     }
     for (int c = 0; c < 3; ++c) u.background[c] = bg[c];
@@ -1262,6 +1303,12 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
       r.emission[2] = float(double(mat.emission()->z()) * exposure);
       r.emission[3] = mat.roughness();
       r.params[0] = mat.metalness();
+      if (const auto& [by, first] = colours[i]; first) {
+        const auto place = scene::value_place(by);
+        std::copy_n(place.data(), 3, r.base);
+        r.params[1] = place[3];
+        r.meta[3] = first;
+      }
       const bool display = d->domain() == S::RadiometricDomain::DisplayReferred;
       r.meta[0] = (d->translucent() ? kFlagTranslucent : 0u) | (display ? kFlagDisplay : 0u);
       const bool mirrored = det3(mul(V, Mo)) < 0;

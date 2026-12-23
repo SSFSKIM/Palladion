@@ -88,12 +88,8 @@ S::FrameSnapshotT snapshot(const Shape& s) {
   for (float near : s.cameras) f.view->steps.push_back(camera(near));
 
   f.tier1 = std::make_unique<S::Tier1SectionT>();
-  f.tier1->environment = std::make_unique<S::Vec3f>(0.2f, 0.2f, 0.2f);
-  auto sun = std::make_unique<S::DirectionalLightT>();
-  sun->direction = std::make_unique<S::Vec3f>(0, 0, 1);
-  sun->color = std::make_unique<S::Vec3f>(1, 1, 1);
-  sun->illuminance = 1000;
-  f.tier1->lights.push_back(std::move(sun));
+  f.tier1->sky = palladion::ir::even_sky({0.2f, 0.2f, 0.2f});
+  f.tier1->lamps.push_back(palladion::ir::still_sun({0, 0, 1}, {1, 1, 1}, 1000));
   auto mesh = std::make_unique<S::Tier1DrawT>();
   mesh->entity = 1;
   S::MeshGeometryT m;
@@ -293,7 +289,6 @@ void sentinel_view(S::FrameSnapshotT& f) {
 TEST(ValidateSnapshot, EmptySectionsHaveOneForm) {
   S::FrameSnapshotT f = snapshot(Shape{});
   f.tier1 = std::make_unique<S::Tier1SectionT>();
-  f.tier1->environment = std::make_unique<S::Vec3f>();
   f.overlay->steps.clear();
   f.overlay->steps.push_back(std::make_unique<S::OverlayStepT>());
   EXPECT_EQ(paths(pack(f), 4), (Paths{"view.exposure_ev100", "view.steps[0]"}));  // nothing to expose or view
@@ -303,16 +298,18 @@ TEST(ValidateSnapshot, EmptySectionsHaveOneForm) {
   EXPECT_EQ(paths(pack(f), 4), Paths{"overlay.steps"});  // zero steps
   f.overlay->steps.push_back(std::make_unique<S::OverlayStepT>());
 
-  S::FrameSnapshotT lit = snapshot(Shape{});  // lights and environment light nothing here
+  S::FrameSnapshotT lit = snapshot(Shape{});  // light shows nothing here
   lit.tier1->draws.clear();
   lit.tier1->cards.clear();
   sentinel_view(lit);
-  EXPECT_EQ(paths(pack(lit), 4), (Paths{"tier1.environment", "tier1.lights"}));
-  lit.tier1->environment = std::make_unique<S::Vec3f>(-0.0f, 0, 0);  // zero is +0 bits
-  lit.tier1->lights.clear();
-  EXPECT_EQ(paths(pack(lit), 4), Paths{"tier1.environment"});
+  EXPECT_EQ(paths(pack(lit), 4), (Paths{"tier1.lamps", "tier1.sky"}));
+  lit.tier1->sky.reset();
+  lit.tier1->lamps.clear();
+  lit.tier1->fill = std::make_unique<S::FillLightT>();
+  lit.tier1->fill->values = {S::Vec3f(1, 1, 1)};
+  EXPECT_EQ(paths(pack(lit), 4), Paths{"tier1.fill"});
 
-  S::FrameSnapshotT card_only = snapshot(Shape{});  // a card keeps the lights, environment, exposure, camera
+  S::FrameSnapshotT card_only = snapshot(Shape{});  // a card keeps the light, exposure, camera
   card_only.tier1->draws.clear();
   EXPECT_EQ(paths(pack(card_only), 4), Paths{});
 }
@@ -322,8 +319,8 @@ TEST(ValidateSnapshot, EmptyTier1HoldsTheSentinelCamera) {
     S::FrameSnapshotT f = snapshot(Shape{});
     f.tier1->draws.clear();
     f.tier1->cards.clear();
-    f.tier1->lights.clear();
-    f.tier1->environment = std::make_unique<S::Vec3f>();
+    f.tier1->lamps.clear();
+    f.tier1->sky.reset();
     sentinel_view(f);
     return f;
   };
@@ -512,9 +509,8 @@ TEST(ValidateSnapshot, RequiredFieldsAreNamed) {
       {"view.background", [](S::FrameSnapshotT& f) { f.view->background.reset(); }},
       {"view.frame_size", [](S::FrameSnapshotT& f) { f.view->frame_size.reset(); }},
       {"view.steps[0].view_from_world", [](S::FrameSnapshotT& f) { f.view->steps[0]->view_from_world.reset(); }},
-      {"tier1.environment", [](S::FrameSnapshotT& f) { f.tier1->environment.reset(); }},
-      {"tier1.lights[0].direction", [](S::FrameSnapshotT& f) { f.tier1->lights[0]->direction.reset(); }},
-      {"tier1.lights[0].color", [](S::FrameSnapshotT& f) { f.tier1->lights[0]->color.reset(); }},
+      {"tier1.lamps[0].values[0].direction", [](S::FrameSnapshotT& f) { f.tier1->lamps[0]->values[0]->direction.reset(); }},
+      {"tier1.lamps[0].values[0].color", [](S::FrameSnapshotT& f) { f.tier1->lamps[0]->values[0]->color.reset(); }},
       {"tier1.draws[0].geometry", [](S::FrameSnapshotT& f) { f.tier1->draws[0]->geometry.Reset(); }},
       {"tier1.draws[0].geometry.mesh", [](S::FrameSnapshotT& f) { f.tier1->draws[0]->geometry.AsMeshGeometry()->mesh.reset(); }},
       {"tier1.draws[1].geometry.kernel", [](S::FrameSnapshotT& f) { f.tier1->draws[1]->geometry.AsKernelGeometry()->kernel.reset(); }},
@@ -549,9 +545,9 @@ TEST(ValidateSnapshot, RefusesZeroStepsAndUnverifiedBuffers) {
 
 TEST(ValidateSnapshot, AFrameOfMoreTablesThanFlatBuffersDefaultAdmitsValidatesAndHasAKey) {
   // FlatBuffers' default verifier admits 1,000,000 tables; a frame of a third of a million filled
-  // draws at one shutter step holds more. The smallest such frame: Shape{}'s 21 tables and
-  // filled overlay draws of 3 tables each (Draw2D, PathGeometry, SolidPaint), to 1,000,002.
-  constexpr std::uint32_t kDefaultMaxTables = 1'000'000, kShapeTables = 21;
+  // draws at one shutter step holds more. The smallest such frame: Shape{}'s 23 tables and
+  // filled overlay draws of 3 tables each (Draw2D, PathGeometry, SolidPaint), to 1,000,001.
+  constexpr std::uint32_t kDefaultMaxTables = 1'000'000, kShapeTables = 23;
   constexpr std::uint32_t extra = (kDefaultMaxTables - kShapeTables) / 3 + 1;
   constexpr std::uint32_t tables = kShapeTables + 3 * extra;
   S::FrameSnapshotT f = snapshot(Shape{});
