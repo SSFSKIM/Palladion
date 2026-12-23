@@ -1754,13 +1754,13 @@ TEST(SceneCorpus, RefusedFrames) {
 
 TEST(SceneCorpus, LightThatIsNotFiniteIsRefusedWithOneMessage) {
   // At one instant (1/time, at the first frame), past what a float holds, and in the colours of a sky and a fill.
-  const auto refused = [](const char* name, bool every, const std::function<void(Package&)>& light) {
+  const auto refused = [](const char* name, bool every, const std::function<void(Package&)>& light, std::int64_t frames = 6) {
     Package s;
     Spans span{s, {}};
     s.camera();
     s.mesh(0);
     light(s);
-    span.finish(6);
+    span.finish(frames);
     auto built = build(s, {}, true);
     ASSERT_TRUE(built) << name;
     const auto results = expect_same(name, *built);
@@ -1772,6 +1772,20 @@ TEST(SceneCorpus, LightThatIsNotFiniteIsRefusedWithOneMessage) {
     s.base(s.light(), P::Illuminance, expr({(s.b.constant(1) / s.b.time()).id}));
   });
   refused("sun-past-floats", true, [](Package& s) { s.base(s.light(), P::Illuminance, constant({1e39})); });
+  // A panel sheared in frame 1 alone, which is not one of the 61 frames at which the build looks.
+  refused("panel-sheared-for-a-moment", false, [](Package& s) {
+    const auto group = s.group();
+    const E t = s.b.time(), one = s.b.constant(1);
+    const double frame = double(s.frame) / double(eval::kFlicksPerSecond);
+    const E in = select(lt(t, s.b.constant(1.9 * frame)), s.b.constant(2), one);
+    const E here = select(lt(t, s.b.constant(0.9 * frame)), one, in);
+    s.base(group, P::Scale, expr({here.id, one.id, one.id}));
+    const auto panel = s.light(group, S::LightKind::Rectangle);
+    auto& l = *s.pkg->composition->nodes[panel]->kind.AsLight();
+    l.width = 2, l.height = 1;
+    s.base(panel, P::Power, constant({900}));
+    s.base(panel, P::Rotation, constant({0.92388, 0, 0, 0.38268}));
+  }, 183);
   refused("sky-past-floats", true, [](Package& s) {
     const auto sky = s.light(0, S::LightKind::Sky);
     s.base(sky, P::LightColor, constant({0.1, 0.2, 0.6}));
