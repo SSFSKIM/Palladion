@@ -235,6 +235,111 @@ TEST(SceneCorpus, GroupsThatShowAsOne) {
   }
 }
 
+// Pictures as paint (C2): the shadow and the inner glow of a walker that moves whole, then moves an arm, fades and goes;
+// a badge blurred in place, by more and more; a picture in a picture; an image; and all of it under a view group that
+// zooms.
+TEST(SceneCorpus, PicturesOfNodes) {
+  for (const std::string name : {"pictures", "pictures-zoomed"}) {
+    Package s;
+    Spans span{s, {}};
+    const auto view = s.group();
+    if (name == "pictures-zoomed") {
+      s.pkg->composition->view_group = view;
+      s.tween(view, P::Scale, span(0, 20), constant({1, 1, 1}), constant({3000, 3000, 1}));
+    }
+    auto& nodes = s.pkg->composition->nodes;
+    const auto shape = [&](std::uint32_t parent) {
+      const auto n = s.path(parent, unit_square());
+      styled(s, n);
+      return n;
+    };
+    const auto stage = s.group(view);
+    const auto shadow = s.whole_picture(stage, 0);  // painted under what it is of
+    const auto walker = s.group(stage);
+    const auto body = shape(walker), arm = shape(walker);
+    s.base(body, P::StrokeScale, constant({2}));
+    s.paint_with(body, true, s.gradient<S::LinearGradientT>(s.stop_list({{0, {1, 0, 0}}, {1, {0, 0, 1}}}), {0, 0, 0}, {1, 0, 0}));
+    nodes[shape(walker)]->part = S::Part::Clip;
+    const auto inner = s.group(walker);
+    shape(inner), shape(inner);
+    s.base(inner, P::LayerOpacity, constant({0.5}));
+    s.paint_with(shadow, true, s.soft_picture(walker, {0.2, 0.1}, true), S::PaintUnit::User, std::array<double, 6>{1, 0, 0, 1, 0.5, -0.5});
+    s.base(shadow, P::FillColor, constant({0.1, 0, 0.2}));
+    s.base(shadow, P::FillOpacity, constant({0.5}));
+    const auto window = shape(stage);
+    s.paint_with(window, true, s.soft_picture(walker, {0.1, 0.1}, true, true));
+    s.tween(walker, P::Translation, span(1, 7), constant({0, 0, 0}), constant({4, 1, 0}));
+    s.tween(arm, P::Angle, span(8, 3), constant({0}), constant({1}));
+    s.tween(walker, P::Opacity, span(12, 2), constant({1}), constant({0.5}));
+    const E there = select(lt(s.b.time(), s.b.constant(16.0 / 60)), s.b.constant(1.0), s.b.constant(0.0));
+    s.base(walker, P::Visible, expr({there.id}));
+    // The badge: its ink is a source, and what is painted is its blur, which holds a picture of its own.
+    const auto badge = s.group(view), ink = s.group(badge);
+    nodes[ink]->part = S::Part::Source;
+    const auto dot = shape(ink);
+    s.whole_picture(ink, s.soft_picture(dot, {0.05, 0}));
+    const auto blur = s.soft_picture(ink, {0, 0});
+    s.tween(blur, P::BlurSigma, span(2, 6), constant({0, 0}), constant({0.3, 0.3}));
+    s.whole_picture(badge, blur);
+    s.tween(badge, P::Translation, span(10, 4), constant({0, 0, 0}), constant({-3, 0, 0}));
+    const auto photo = shape(view);
+    s.paint_with(photo, true, s.image_paint(eval::test::image_data(2, 1, {255, 0, 0, 255, 0, 0, 255, 128})), S::PaintUnit::Box);
+    span.finish(20);
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    expect_same(name, *built);
+
+    ir::Diagnostics d;
+    const auto o = OpenedScene::open(built->file, d);
+    ASSERT_TRUE(o) << messages(d);
+    Worker w(o);
+    struct Seen {
+      std::vector<Draw2> pictures;
+      const PictureUse& operator[](std::size_t k) const { return *pictures[k].picture; }
+    };
+    const auto at = [&](std::int64_t f) {
+      Seen out;
+      const auto desc = w.describe(f, {1}, d);
+      EXPECT_TRUE(desc) << messages(d);
+      if (desc)
+        for (const Draw2* x : desc->overlay[0]->draws)
+          if (x->picture) out.pictures.push_back(*x);
+      return out;
+    };
+    const Seen first = at(0), walked = at(8), waved = at(12), faded = at(14), gone = at(17);
+    ASSERT_EQ(first.pictures.size(), 4u);  // the shadow, the glow, the badge, the photo
+    ASSERT_EQ(walked.pictures.size(), 4u);
+    const auto place = [](const PictureUse& u) { return std::array<double, 2>{u.place[4], u.place[5]}; };
+    EXPECT_EQ(first[0].soft, walked[0].soft);  // one picture, moved
+    EXPECT_EQ(place(first[0]), (std::array<double, 2>{0.5, -0.5}));
+    EXPECT_EQ(place(walked[0]), (std::array<double, 2>{4.5, 0.5}));
+    EXPECT_EQ(place(walked[1]), (std::array<double, 2>{4, 1}));
+    EXPECT_NE(first[0].soft->hash, waved[0].soft->hash);
+    EXPECT_EQ(waved[0].soft->content, faded[0].soft->content);
+    EXPECT_EQ(first.pictures[0].geometry.kind, GeometryRef::Kind::Whole);
+    EXPECT_EQ(first.pictures[1].geometry.kind, GeometryRef::Kind::Resource);
+    EXPECT_TRUE(first[1].inverse);
+    EXPECT_EQ(first.pictures[0].color, (Vec4{0.1f, 0, 0.2f, 0.5f}));
+    EXPECT_EQ(faded.pictures[0].color[3], 0.25f);
+    EXPECT_EQ(gone.pictures.size(), 2u);  // a hidden walker has no shadow, and lights nothing
+    // What the walker's picture shows: its body, its arm and the inner group in their own places, clipped, over nothing.
+    const PictureContent& c = *first[0].soft->content;
+    ASSERT_EQ(c.draws.size(), 9u);  // the clip, and a fill and a stroke of four squares
+    EXPECT_EQ(c.draws[2].stroke->width, 2 * c.draws[4].stroke->width);
+    ASSERT_EQ(c.groups.size(), 2u);
+    EXPECT_TRUE(c.groups[0].clipped);
+    EXPECT_EQ(c.groups[1].opacity, 0.5f);
+    // The badge's blur grows over what holds still.
+    EXPECT_EQ(first[2].soft->content, walked[2].soft->content);
+    EXPECT_NE(first[2].soft->sigma, walked[2].soft->sigma);
+    ASSERT_EQ(first[2].soft->content->draws.size(), 3u);
+    EXPECT_TRUE(first[2].soft->content->draws[2].picture);
+    // The image stands upright in its user's box, (-1, -1) to (1, 1): its first pixel's corner is the box's upper left one.
+    EXPECT_EQ(first[3].place, (Affine2d{1, 0, 0, -2, -1, 1}));
+    EXPECT_FALSE(first[3].image.is_zero());
+  }
+}
+
 TEST(SceneCorpus, TrimAndDashIdentityAtOneShutterStepOnly) {
   // TrimEnd from 1 (the identity: the resource by its hash) to 0.5 over a span starting at frame
   // 10, so frame 10's first shutter step draws the resource and its later ones its cut: the frame
