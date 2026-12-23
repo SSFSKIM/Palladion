@@ -436,6 +436,7 @@ Pre card_pre(const Card& c) {
   p.u64(c.plane.size());
   for (const Mat4& m : c.plane) p.f32s(m);
   p.u8(std::uint8_t(c.domain)).hash(c.content->hash);
+  if (c.still) p.u8(1);
   return p;
 }
 
@@ -505,6 +506,9 @@ std::map<std::string, Computed> computed(const World& w, std::map<std::string, B
   put("card-content-v3", leaves_pre("palladion.scene.card-content.v3", q_leaves({w.a, w.b})),
       [&](Bytes* b) { return card_content_hash(w.card.content->draws, b); });
   put("card", card_pre(w.card), [&](Bytes* b) { return card_leaf(w.card, b); });
+  Card still = w.card;
+  still.still = true;
+  put("card-still", card_pre(still), [&](Bytes* b) { return card_leaf(still, b); });
   put("view", view_pre(w.v), [&](Bytes* b) { return view_hash(w.v, b); });
   put("scene3-v3", scene3_pre(w.s), [&](Bytes* b) { return scene3_hash(w.s, b); });
   // An overlay step's list over five records (a whole leaf and one past it), and the step's hash

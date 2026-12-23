@@ -2672,8 +2672,16 @@ void Writer::layer(std::size_t k) {
 }
 
 std::shared_ptr<const FrameDescription> Writer::layered(const std::shared_ptr<const FrameDescription>& d) const {
-  if (std::ranges::none_of(layered_, [](const auto& s) { return bool(s); })) return nullptr;
+  const bool still = std::ranges::any_of(cards3_, &Placed::still);
+  if (!still && std::ranges::none_of(layered_, [](const auto& s) { return bool(s); })) return nullptr;
   auto out = std::make_shared<FrameDescription>(*d);
+  if (still) {
+    auto s = std::make_shared<Scene3>(*d->scene3);
+    for (std::size_t c = 0; c < cards3_.size(); ++c)
+      if (cards3_[c].still) s->cards[c].still = true, s->cards[c].leaf = card_leaf(s->cards[c]);
+    s->hash = scene3_hash(*s);
+    out->scene3 = std::move(s);
+  }
   for (std::size_t k = 0; k < layered_.size(); ++k) {
     const auto& before = d->overlay[std::min(k, d->overlay.size() - 1)];
     if (k == out->overlay.size()) out->overlay.push_back(before);
@@ -2800,8 +2808,7 @@ void Writer::tier1_first() {
     const std::uint32_t i = o_.card_roots[k];
     if (!node(s0, i).visible) continue;
     if (auto c = card(i)) {
-      c->still = ctx_.layers && ctx_.layers->still_card(k, ctx_.frame);
-      cards3_.push_back({i, {}});
+      cards3_.push_back({i, {}, ctx_.layers && ctx_.layers->still_card(k, ctx_.frame)});
       t.cards.push_back(std::move(*c));
     }
   }

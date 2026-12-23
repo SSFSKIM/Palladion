@@ -315,8 +315,7 @@ struct Card {
   schema::RadiometricDomain domain = schema::RadiometricDomain::DisplayReferred;
   std::shared_ptr<const CardContent> content;
   /// Its content stands still for so many frames about this one that a picture of it, made once, is worth keeping. Said
-  /// where the frame is described with kept layers (Worker::describe). In no hash: it is how the card is drawn, not what
-  /// it shows, and the graph names the pictures that a view reads.
+  /// where the frame is described with kept layers (Worker::describe).
   bool still = false;
   std::uint32_t entity = 0;
   Hash leaf;

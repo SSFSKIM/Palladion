@@ -159,7 +159,7 @@ Hash run3_hash(std::span<const Hash> draws, Bytes* preimage = nullptr);
 /// L2("palladion.scene.card-content.v3", Q(its records in paint order)).
 Hash card_content_hash(std::span<const Draw2> draws, Bytes* preimage = nullptr);
 
-/// H("palladion.scene.card.v1", vec(f32x16 plane), u8 domain, content), the content's hash as
+/// H("palladion.scene.card.v1", vec(f32x16 plane), u8 domain, content), and u8 1 where it is `still`; the content's hash as
 /// stored.
 Hash card_leaf(const Card& c, Bytes* preimage = nullptr);
 

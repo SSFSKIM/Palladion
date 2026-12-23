@@ -157,6 +157,7 @@ Hash card_leaf(const Card& c, Bytes* preimage) {
   Encoder e(kCardDomain, preimage);
   e.count(c.plane).raw(c.plane.data(), sizeof(Mat4) * c.plane.size());
   e.u8(std::uint8_t(c.domain)).hash(c.content ? c.content->hash : Hash{});
+  if (c.still) e.u8(1);  // else the bytes from before it
   return e.done();
 }
 

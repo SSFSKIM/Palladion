@@ -139,7 +139,9 @@ TEST(SceneStill, AFrameSaysWhichOfItsCardsStandStill) {
     const bool long_enough = in->first == 0 || in->end == kFrames || in->length() > LayerRule::kReach;
     EXPECT_EQ(got->scene3->cards[0].still, long_enough) << f;
     EXPECT_FALSE(without->scene3->cards[0].still);
-    EXPECT_EQ(got->scene3->hash, without->scene3->hash);
+    EXPECT_EQ(got->scene3->hash == without->scene3->hash, !long_enough);
+    EXPECT_EQ(got->digest == without->digest, !long_enough);
+    EXPECT_FALSE(validate_description(*got, 1).has_errors());
     seen.insert(got->scene3->cards[0].still);
   }
   EXPECT_EQ(seen.size(), 2u);
