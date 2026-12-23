@@ -1,10 +1,13 @@
-//! `pld-svg-pictures FONTS PICTURES ORIGINAL OUT`: holds pictures of packages (`pld-n5-package`) against those the
+//! `pld-svg-pictures FONTS KNOWN REFUSED PICTURES ORIGINAL [OUT]`: holds pictures of packages (`pld-n5-package`) against those the
 //! unpatched resvg makes of the files they were imported from, over white, in the size of the package's.
 //!
 //! PICTURES holds a .pam file for each .svg file under ORIGINAL, at the same path. A pixel is off where it lies more
-//! than 8 codes outside of what the other picture holds in the 3x3 pixels around it. Prints the pixels off of every
-//! file, the most first, and puts the pictures of those with more than 50 into OUT, resvg's on the left.
+//! than 8 codes outside of what the other picture holds in the 3x3 pixels around it, and a file passes with at most 50
+//! of them. Prints every other one, the most pixels first, and puts its pictures into OUT, resvg's on the left. REFUSED
+//! lists files that aren't looked at, KNOWN, with a reason after a tab, those that don't pass; the run fails on any
+//! other that doesn't, and on one of KNOWN that does.
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -38,21 +41,34 @@ fn draw(data: &[u8], like: &tiny_skia::Pixmap, fonts: &usvg::FontdbResolver) -> 
     Ok(ground)
 }
 
-fn main() {
+/// No picture is owed for a file that resvg can't read either.
+fn unreadable(file: &Path, db: &Arc<usvg::fontdb::Database>) -> bool {
+    let db = Arc::clone(db);
+    let fonts = usvg::FontdbResolver::new(move || db);
+    std::fs::read(file).map_err(|e| e.to_string()).and_then(|d| read(&d, &fonts)).is_err()
+}
+
+fn main() -> ExitCode {
     let args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
-    let [font_dir, pictures, original, out] = &args[..] else {
-        panic!("usage: pld-svg-pictures FONTS PICTURES ORIGINAL OUT");
+    let [font_dir, known, refused, pictures, original, out @ ..] = &args[..] else {
+        panic!("usage: pld-svg-pictures FONTS KNOWN REFUSED PICTURES ORIGINAL [OUT]");
     };
-    std::fs::create_dir_all(out).unwrap();
+    out.iter().for_each(|out| std::fs::create_dir_all(out).unwrap());
     let db = Arc::new(fonts(font_dir));
-    let all = files(original, &["svg"]);
+    let listed = |list: &Path| -> Vec<PathBuf> {
+        let text = std::fs::read_to_string(list).unwrap();
+        text.lines().filter(|l| !l.starts_with('#')).filter_map(|l| l.split('\t').next()).map(PathBuf::from).collect()
+    };
+    let (known, refused) = (listed(known), listed(refused));
+    let mut all = files(original, &["svg"]);
+    all.retain(|f| !refused.contains(f) && !unreadable(&original.join(f), &db));
     let next = AtomicUsize::new(0);
-    let found: Mutex<Vec<(usize, String)>> = Mutex::new(Vec::new());
+    let found: Mutex<Vec<(usize, &Path, String)>> = Mutex::new(Vec::new());
     let one = |file: &Path, fonts: &usvg::FontdbResolver| -> Result<usize, String> {
         let made = pam(&pictures.join(file).with_extension("pam"))?;
         let wanted = draw(&std::fs::read(original.join(file)).map_err(|e| e.to_string())?, &made, fonts)?;
         let off = differs(&wanted, &made, true);
-        if off > PIXELS {
+        if let Some(out) = out.first().filter(|_| off > PIXELS) {
             let (w, h) = (made.width(), made.height());
             let mut both = tiny_skia::Pixmap::new(2 * w + 8, h).ok_or("no size")?;
             for (p, x) in [(&wanted, 0), (&made, w as i32 + 8)] {
@@ -69,19 +85,29 @@ fn main() {
                 let db = Arc::clone(&db);
                 let fonts = usvg::FontdbResolver::new(move || db);
                 while let Some(file) = all.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    let said = match one(file, &fonts) {
-                        Ok(off) => (off, format!("{off}\t{}", file.display())),
-                        Err(e) => (usize::MAX, format!("none\t{}: {e}", file.display())),
+                    let (off, said) = match one(file, &fonts) {
+                        Ok(off) => (off, format!("{off} pixels")),
+                        Err(e) => (usize::MAX, e),
                     };
-                    found.lock().unwrap().push(said);
+                    found.lock().unwrap().push((off, file, said));
                 }
             });
         }
     });
     let mut found = found.into_inner().unwrap();
     found.sort_by(|a, b| b.cmp(a));
-    found.iter().for_each(|(_, line)| println!("{line}"));
-    let none = found.iter().filter(|f| f.0 == usize::MAX).count();
-    let passed = found.iter().filter(|f| f.0 <= PIXELS).count();
-    println!("{passed} of {} within {PIXELS} pixels; {none} without a picture", found.len());
+    let (mut failed, mut passed) = (false, 0);
+    for (off, file, said) in &found {
+        let (over, known) = (*off > PIXELS, known.iter().any(|k| k == file));
+        passed += usize::from(!over);
+        failed |= over != known;
+        match (over, known) {
+            (true, true) => println!("known   {}: {said}", file.display()),
+            (true, false) => println!("FAILED  {}: {said}", file.display()),
+            (false, true) => println!("FAILED  {}: listed as known, and passes", file.display()),
+            (false, false) => {}
+        }
+    }
+    println!("{passed} of {} within {PIXELS} pixels", found.len());
+    if failed { ExitCode::FAILURE } else { ExitCode::SUCCESS }
 }
