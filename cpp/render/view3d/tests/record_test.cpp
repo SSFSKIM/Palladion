@@ -432,8 +432,8 @@ TEST(TriangleIds, ANumberLeadsToItsDrawAndTriangle) {
       for (const std::uint64_t t : {std::uint64_t(0), std::uint64_t(n / 2), std::uint64_t(n) - 1}) {
         if (t >= n) continue;
         const std::uint64_t id = ids.first[draw] + t;
-        ASSERT_GT(id, 0u);
-        ASSERT_LE(id, UINT32_MAX);
+        EXPECT_GT(id, 0u);
+        EXPECT_LE(id, UINT32_MAX);
         const auto [owner, first] = chunks.at((id - 1) >> ids.bits);
         EXPECT_EQ(owner, draw);
         EXPECT_EQ(first + ((id - 1) & ((1u << ids.bits) - 1)), t);
