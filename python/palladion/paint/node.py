@@ -267,6 +267,7 @@ def lay(node, part: str, gradient: Paint, count: int = 0, of: PaintUse | None = 
     """Paints the `part` of `node` with `gradient`, written as `count` colours at least: its own from then on, whatever
     painted it before. It lies where `of`, a use of one like it, says, where that is given."""
     if isinstance(gradient, ImagePaint):
+        gradient.on_a_shape()
         remove(node, part)
         paint = ImageNode(gradient.pixels, pixelated=gradient.pixelated, tinted=gradient.color is not None, wrap=gradient.spread,
                           type_name=f"{part.title()}Image")

@@ -115,6 +115,10 @@ def _drawn_gradient(gradient, handle):
                                handle._owns_members() and not handle._paints()):
         return gradient
     who = "this" if handle is None else repr(handle)
+    if handle is not None and handle._material() and not isinstance(gradient, Gradient):  # a surface wears a picture
+        if _IN_CALL and CALL.get() is not None:
+            raise NotImplementedError(f"{who}: an updater does not give a surface {gradient!r}: give it before the timeline")
+        return gradient
     raise NotImplementedError(
         f"{gradient!r} given to {who}, which is painted with one colour: shapes made of paths take a gradient or a picture. " + (
             "Lay it on a rectangle and see that through the letters, `P.Layer(panel, mask=words)`" + (
@@ -275,6 +279,12 @@ class StyleMixin:
 
     def _set_material(self, name: str, value) -> None:
         node = self.node
+        if isinstance(value, Paint):
+            if name == "fill_color":
+                from palladion.three_d.images import wear
+
+                wear(self, value)
+            return  # its stroke, which draws nothing
         value = fold(value)  # a closed expression is its number
         if name == "fill_color":
             if _live(value):
@@ -282,6 +292,11 @@ class StyleMixin:
                                           "yet: give it one colour, or animate it with `.animate.set_color(...)`")
             node.base_color = srgb_to_linear(value)
             node.color_by = None  # one colour now, whatever it was coloured by
+            if node.maps:
+                from palladion.three_d.images import tidy
+
+                node.maps = tuple(m for m in node.maps if m.kind != "color")
+                tidy(node)
             self._style["material_color"] = value
         elif name == "fill_opacity":
             node.opacity = value

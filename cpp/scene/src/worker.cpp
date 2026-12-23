@@ -245,7 +245,8 @@ std::string scene_difference(const Scene& a, std::size_t count, const EvaluatedS
       return at + "paint";
     if (!stale.gradient[i]) {
       if (!x.paints != !y.paints) return at + "paints";
-      if (x.paints && !(same_paint(x.paints->fill, y.paints->fill) && same_paint(x.paints->stroke, y.paints->stroke)))
+      if (x.paints && !(same_paint(x.paints->fill, y.paints->fill) && same_paint(x.paints->stroke, y.paints->stroke) &&
+                         std::ranges::equal(x.paints->maps, y.paints->maps, [](const auto& p, const auto& q) { return same_paint(p, q); })))
         return at + "gradient";
     }
     if (geometry_stale) continue;

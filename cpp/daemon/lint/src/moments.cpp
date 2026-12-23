@@ -56,8 +56,10 @@ std::uint64_t look(const eval::EvaluatedNode& n) {
   for (P p : solid ? std::initializer_list<P>{P::BaseColor, P::ColorByShare, P::Emission, P::Metalness, P::Roughness}
                    : std::initializer_list<P>{P::FillColor, P::FillOpacity, P::StrokeColor, P::StrokeOpacity})
     for (double v : n[p]) h = mix(h, v);
-  if (n.paints)
+  if (n.paints) {
     for (const auto* g : {&n.paints->fill, &n.paints->stroke}) h = *g ? mix(h, **g) : mix(h, std::uint64_t(0));
+    for (const eval::EvaluatedPaint& image : n.paints->maps) h = mix(h, image);
+  }
   if (n.geometry.path) {
     for (double v : n.geometry.path->points) h = mix(h, v);
   } else {

@@ -9,11 +9,18 @@
 
 namespace palladion::render::view3d {
 
-// What the range of a packed mesh holds: its vertices, then its indices from `index_offset` on.
+// What the range of a packed mesh holds: its vertices, then its indices from `index_offset` on, then what images on it lie
+// by, for each of its vertices.
 struct PackedMesh {
+  struct Skin {
+    std::uint32_t uv = 0, uv2 = 0;  // two floats a vertex, in words from the range's start; 0 for none
+    std::uint32_t tangent = 0;      // four
+    std::uint32_t words = 0;        // of the whole range
+  };
   std::uint64_t index_offset;
   std::uint32_t index_count;
   regions::Box bounds;
+  Skin skin;
 };
 PackedMesh packed_mesh(const loop::ResidentLayout&);
 

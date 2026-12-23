@@ -796,6 +796,24 @@ table SurfaceLines {
   width:double (id: 4);    // frame units, as StrokeWidth
 }
 
+/// What an image is on a surface. Color multiplies BaseColor, MetalRoughness Roughness by its green and Metalness by its
+/// blue, Emission multiplies Emission; all three are at 1 where the image alone should count. Color and Emission are
+/// colours; the others hold numbers. Normal leans the normal: 2 rgb - 1, along the tangent, across it (MeshData.tangents)
+/// and along the normal. Occlusion holds, in its red, the share of the light from all sides that arrives. Cut is an
+/// opacity, its alpha: the surface is there where that is at least Surface.cut.
+enum SurfaceMapKind : ubyte { Color = 0, MetalRoughness = 1, Normal = 2, Occlusion = 3, Emission = 4, Cut = 5 }
+
+/// An image on a surface: a paint in the plane of the surface's own coordinates, (u, v) with v upwards, so an ImagePaint
+/// whose place is not stated lies upright over (0, 0) to (1, 1). A ParametricSurface has u and v from 0 to 1 over its
+/// domain; a mesh those it brings. Its unit is User, and it is not tinted.
+table SurfaceMap {
+  kind:SurfaceMapKind (id: 0);
+  paint:PaintUse (id: 1);
+  uv_set:ubyte (id: 2);         // of a mesh: 0 for uvs, 1 for uvs2
+  strength:double = 1 (id: 3);  // of Normal, how far it leans; of Occlusion, how much of it counts. Else 1
+  alpha:bool (id: 4);           // of Color: its alpha is the surface's, times Opacity; else it is not read
+}
+
 /// A lit 3D surface; its material is its properties (BaseColor, Metalness, ...).
 table Surface {
   source:SurfaceSource (id: 1);
@@ -804,6 +822,8 @@ table Surface {
   lines:SurfaceLines (id: 4);
   /// Throws a shadow. Display-referred content neither throws nor takes one, whatever it says.
   casts_shadows:bool = true (id: 5);
+  maps:[SurfaceMap] (id: 6);          // by kind, one at most of each; a Color not beside color_by
+  cut:double (id: 7);                 // of a Cut map, over 0 and at most 1; else 0
 }
 
 enum Projection : ubyte { Perspective = 0, Orthographic = 1 }

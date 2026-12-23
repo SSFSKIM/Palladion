@@ -718,11 +718,10 @@ bool Preparer::run() {
     for (std::uint32_t i = 0; i < count; ++i) {
       const NodePrep& p = e_.nodes[i];
       if (p.kind == S::NodeKind::Surface || p.card == std::int32_t(i) || p.draws_2d()) e_.snapshot_nodes.push_back(i);
-      for (const auto& use : {p.fill_paint, p.stroke_paint})
-        if (use) {
-          e_.snapshot_nodes.push_back(use->node);
-          e_.snapshot_nodes.insert(e_.snapshot_nodes.end(), use->stops.begin(), use->stops.end());
-        }
+      p.each_paint([&](const NodePrep::PaintPrep& use) {
+        e_.snapshot_nodes.push_back(use.node);
+        e_.snapshot_nodes.insert(e_.snapshot_nodes.end(), use.stops.begin(), use.stops.end());
+      });
     }
     if (three_d) {
       e_.snapshot_nodes.push_back(std::uint32_t(e_.camera));
@@ -827,7 +826,8 @@ bool Preparer::paints(std::uint32_t i) {
   e_.nodes[i].sourced = comp_->nodes()->Get(i)->part() == S::Part::Source ||
                         (e_.nodes[i].parent >= 0 && e_.nodes[std::size_t(e_.nodes[i].parent)].sourced);
   const S::Path2D* path = comp_->nodes()->Get(i)->kind_as_Path2D();
-  if (!path) return true;
+  const S::Surface* surface = comp_->nodes()->Get(i)->kind_as_Surface();
+  if (!path && !(surface && surface->maps())) return true;
   bool ok = true;
   const auto of = [&](const S::PaintUse* use) -> std::shared_ptr<const NodePrep::PaintPrep> {
     if (!use) return nullptr;
@@ -870,6 +870,12 @@ bool Preparer::paints(std::uint32_t i) {
     return out;
   };
   NodePrep& p = e_.nodes[i];
+  if (surface) {
+    p.cut = float(surface->cut());
+    for (const S::SurfaceMap* m : *surface->maps())
+      if (auto paint = of(m->paint())) p.maps.push_back({m->kind(), std::move(paint), m->uv_set(), m->alpha(), float(m->strength())});
+    return ok;
+  }
   p.fill_paint = of(path->fill_paint());
   p.stroke_paint = of(path->stroke_paint());
   p.whole = path->source_type() == S::PathSource::NONE;
@@ -1057,6 +1063,16 @@ bool Preparer::geometry(std::uint32_t i) {
           return invalid(name + ": its mesh resource " + why, std::int32_t(i));
         if (mesh->colors() && mesh->colors()->size())
           return unsupported(name + ": a mesh's colours per vertex are not drawn yet", std::int32_t(i));
+        for (std::uint32_t k = 0; s.maps() && k < s.maps()->size(); ++k) {
+          const S::SurfaceMap& m = *s.maps()->Get(k);
+          const auto* uvs = m.uv_set() ? mesh->uvs2() : mesh->uvs();
+          const bool leans = m.kind() == S::SurfaceMapKind::Normal;
+          if (!uvs || !uvs->size() || (leans && (!mesh->tangents() || !mesh->tangents()->size()))) {
+            d_.add(ir::code("SURFACE_MAP_INVALID"), name + ": its mesh has no " + (uvs && uvs->size() ? "tangents" : "coordinates") +
+                                                        " for its " + S::EnumNameSurfaceMapKind(m.kind()) + " image");
+            return false;
+          }
+        }
         const std::size_t vertices = (mesh->positions() ? mesh->positions()->size() : 0) / 3;
         for (std::size_t k = 0; k < vertices; ++k)
           extend(p.local_bounds, mesh->positions()->Get(std::uint32_t(3 * k)),
@@ -2369,6 +2385,7 @@ std::shared_ptr<const NodePaints> node_paints(const SceneEvaluator::Impl& e, std
   };
   if (const auto& use = e.nodes[i].fill_paint) out->fill = of(*use);
   if (const auto& use = e.nodes[i].stroke_paint) out->stroke = of(*use);
+  for (const NodePrep::MapPrep& m : e.nodes[i].maps) out->maps.push_back(of(*m.paint));
   return out;
 }
 

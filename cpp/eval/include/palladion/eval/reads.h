@@ -295,8 +295,20 @@ inline std::pair<double, double> paint_key(schema::Part part, double z, double r
 }
 /// Whether a node paints with a definition (package.fbs PaintUse).
 inline bool uses_paint(const schema::Node& n) {
+  if (const schema::Surface* s = n.kind_as_Surface()) return s->maps() && s->maps()->size();
   const schema::Path2D* path = n.kind_as_Path2D();
   return path && (path->fill_paint() || path->stroke_paint());
+}
+/// Those uses.
+inline std::vector<const schema::PaintUse*> paint_uses(const schema::Node& n) {
+  std::vector<const schema::PaintUse*> out;
+  if (const schema::Path2D* path = n.kind_as_Path2D())
+    for (const schema::PaintUse* use : {path->fill_paint(), path->stroke_paint()})
+      if (use) out.push_back(use);
+  if (const schema::Surface* s = n.kind_as_Surface(); s && s->maps())
+    for (const schema::SurfaceMap* m : *s->maps())
+      if (m->paint()) out.push_back(m->paint());
+  return out;
 }
 /// The StopList of a gradient node; 0xFFFFFFFF for none, and for any other node.
 inline std::uint32_t stops_of(const schema::Node& n) {

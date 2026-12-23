@@ -1,17 +1,20 @@
-"""`ImagePaint`: a picture as an author writes it for a colour (C2): paper, cloth, a photograph, a brush's own texture.
+"""`ImagePaint`: a picture as an author writes it for a colour (C2, C5): paper, cloth, a photograph, a brush's own texture, and
+what a 3D surface is made of.
 
-Like a gradient it is a value: a shape that takes one gets a node of its own for it (`paint/node.py`). It lies as the shape
-stands before the timeline, and from there on it goes with its shape."""
+Like a gradient it is a value: a shape that takes one gets a node of its own for it (`paint/node.py`), and so does a surface
+(`three_d/images.py`). On a shape it lies as the shape stands before the timeline, and from there on it goes with it."""
 
 from __future__ import annotations
 
 import math
 import os
+import tempfile
+from pathlib import Path
 
 import numpy as np
 
 from palladion import expr as X
-from palladion.expr import Expr
+from palladion.expr import Expr, call_site
 from palladion.theme.colors import color as _color
 
 from .gradients import SPREADS, Paint, _number, _vector
@@ -24,6 +27,31 @@ def _positive(v, what: str):
     return v
 
 
+def _read(image) -> np.ndarray:
+    """The pixels of a file beside the script, by the rule for every file a script names."""
+    from palladion import files
+    from palladion.shader import source
+
+    name = os.fsdecode(image)
+    try:
+        data = files.read(name, files.beside(call_site()[0]))
+    except files.FileUnread as e:
+        raise FileNotFoundError(f"ImagePaint({name!r}): {e}. Put the picture beside the script, or in a directory there") from None
+    if data.lstrip()[:1] == b"<":
+        raise ValueError(f"ImagePaint({name!r}): a picture is a PNG, a JPEG, a WebP and the like; for an SVG file there is `P.SVGMobject`")
+    with tempfile.TemporaryDirectory() as d:  # under its own ending, by which ffmpeg knows some kinds
+        file = Path(d) / f"image{Path(name).suffix}"
+        file.write_bytes(data)
+        return source.decoded(file, f"ImagePaint({name!r})")
+
+
+def _array(image) -> np.ndarray:
+    from palladion.mobject.picture import _pixels
+    from palladion.shader import source
+
+    return source.checked(_pixels(image), "ImagePaint(...)")
+
+
 def _as_ink(pixels: np.ndarray) -> np.ndarray:
     """The pixels of a picture that is to have one colour: as opaque as they are, or in one that has no transparency as
     dark."""
@@ -34,8 +62,8 @@ def _as_ink(pixels: np.ndarray) -> np.ndarray:
 
 
 class ImagePaint(Paint):
-    """A picture as a colour: `P.Circle(fill_color=P.ImagePaint("face.jpg"), fill_opacity=1)`. A PNG, JPEG, GIF or WebP
-    file beside the script, or an array of pixels.
+    """A picture as a colour: `P.Circle(fill_color=P.ImagePaint("face.jpg"), fill_opacity=1)`. A PNG, JPEG or WebP
+    file beside the script and what else ffmpeg reads, or an array of pixels.
 
     It covers the shape, in its own proportions, from the middle. `width=3` (or `height=`) makes one picture 3 units wide
     and repeats it: paper, cloth, a wall. Both of them stretch it, and `repeat=4` is a quarter of the size that covers.
@@ -46,18 +74,23 @@ class ImagePaint(Paint):
     its middle lies. `spread` is what lies past its edges: "repeat" for one that has a size, "reflect" (a photograph of
     paper has no seam then) or "pad", its outermost pixels; or two of them, across and up.
     `color=` paints in one colour where the picture is opaque, or dark in one without transparency: a brush, a stamp.
-    `pixelated=True` keeps its pixels square."""
+    `pixelated=True` keeps its pixels square.
+
+    **On a 3D surface,** `P.Sphere(color=P.ImagePaint("earth.jpg"))`, it fills the surface's own square of u and v once, upright:
+    round a sphere from pole to pole, round a cylinder's or a cone's side, on each face of a box, over the domain of a
+    `ParametricSurface`, and by the `uvs=` of a `Mesh`. `repeat=4`, or `repeat=(8, 2)`: so many times across and up. It
+    repeats where the surface closes and where `repeat`, a slide or a turn asks for more of it, and else pads. It has no
+    `width`, `at`, `across` or `color` there. `strength`: of a `normal=`, how far it leans the surface; of an `occlusion=`,
+    how much of it counts, up to 1."""
 
     def __init__(self, image, *, width=None, height=None, repeat=None, offset=(0, 0), angle=0, at=None, across=None,
-                 spread=None, color=None, pixelated: bool = False):
-        from palladion.mobject.picture import _decoded, _pixels
-
+                 spread=None, color=None, pixelated: bool = False, strength: float = 1.0):
         named = isinstance(image, (str, bytes, os.PathLike))
-        self.pixels, self.name = (_decoded if named else _pixels)(image), str(image) if named else "an array"
+        self.pixels, self.name = (_read if named else _array)(image), os.fsdecode(image) if named else "an array"
         self.color = None if color is None else _color(color)
         if self.color is not None:
             self.pixels = _as_ink(self.pixels)
-        self.pixels.flags.writeable = False
+            self.pixels.flags.writeable = False
         if repeat is not None and (width is not None or height is not None):
             raise ValueError("width and height, or repeat, say how large a picture is: give one of them")
         high, wide = self.pixels.shape[:2]
@@ -66,22 +99,31 @@ class ImagePaint(Paint):
             w, h = (None if v is None else _positive(v, f"a picture's {n}") for n, v in (("width", width), ("height", height)))
             self.sized, self.scale = "units", (h * self.ratio if w is None else w, w / self.ratio if h is None else h)
         elif isinstance(repeat, (tuple, list)):
+            if len(repeat) != 2:
+                raise ValueError(f"repeat is one number or two, across and up, not {repeat!r}")
             a, b = (_positive(v, "repeat") for v in repeat)
             self.sized, self.scale = "box", (1 / a, 1 / b)
         else:
             n = _positive(1 if repeat is None else repeat, "repeat")
             self.sized, self.scale = "cover", (1 / n, 1 / self.ratio / n)
         self.offset, self.angle = _vector(offset, "offset"), _number(angle, "angle")
+        self.at, self.across = None if at is None else tuple(float(v) for v in _vector(at, "at")), across
+        self.said_spread = (spread, spread) if spread is None or isinstance(spread, str) else tuple(spread)
+        if len(self.said_spread) != 2 or not set(self.said_spread) <= {*SPREADS, None}:
+            raise ValueError(f"spread is one of {', '.join(map(repr, SPREADS))}, or two of them, not {spread!r}")
+        # One that covers its shape has no other side to show at its edge.
+        own = "reflect" if self.sized == "cover" and repeat is None else "repeat"
+        self.spread = tuple(s or own for s in self.said_spread)
+        self.pixelated, self.strength = bool(pixelated), float(strength)
+
+    def on_a_shape(self) -> None:
+        """Refuses what only a surface can do with it."""
         if self.sized == "box" and (isinstance(self.angle, Expr) or self.angle):
             raise ValueError("repeat=(a, b) stretches a picture to its shape, which cannot turn it too: give width=, or one "
                              "number for repeat")
-        self.at, self.across = None if at is None else tuple(float(v) for v in _vector(at, "at")), across
-        if spread is None:  # one that covers its shape has no other side to show at its edge
-            spread = "reflect" if self.sized == "cover" and repeat is None else "repeat"
-        self.spread = (spread, spread) if isinstance(spread, str) else tuple(spread)
-        if len(self.spread) != 2 or not set(self.spread) <= set(SPREADS):
-            raise ValueError(f"spread is one of {', '.join(map(repr, SPREADS))}, or two of them, not {spread!r}")
-        self.pixelated = bool(pixelated)
+        if self.strength != 1:
+            raise ValueError(f"{self!r} has a strength, which is a surface's normal= or occlusion='s: on a shape, fill_opacity= "
+                             "says how much of it is seen")
 
     def __repr__(self) -> str:
         return f"ImagePaint({self.name!r})"

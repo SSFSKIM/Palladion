@@ -764,9 +764,8 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
       waits_for(geometry(i), prop(i, S::PropertyId::Choice));
     if (uses_paint(*comp->nodes()->Get(i))) {
       waits_for(gradient(i), geometry(i));
-      const S::Path2D& path = *comp->nodes()->Get(i)->kind_as_Path2D();
-      for (const S::PaintUse* use : {path.fill_paint(), path.stroke_paint()}) {
-        if (!use || use->node() >= count) continue;  // validation refuses it
+      for (const S::PaintUse* use : paint_uses(*comp->nodes()->Get(i))) {
+        if (use->node() >= count) continue;  // validation refuses it
         if (comp->nodes()->Get(use->node())->kind_as_ImagePaint())
           for (S::PropertyId p : kImageProps) waits_for(gradient(i), prop(use->node(), p));
         else

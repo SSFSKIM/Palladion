@@ -1747,6 +1747,9 @@ class _View:
             # this one draws, if the timeline plays this one first (`_own_paint_read_before`)
             real.__dict__["_own_cleared"] = frozenset((*real.__dict__.get("_own_cleared", ()), name))
         value = _paint_color(value, real, self.sheen_direction) if name.endswith("color") else _one_value(value, name)
+        if self._material() and isinstance(value, Paint):
+            raise NotImplementedError(f"{real!r}.animate: the colour of a surface does not change into an image yet. Give it the image "
+                                      "before the scene plays, or show another surface in its place: `P.FadeTransform(it, other)`")
         pictured = name.endswith("color") and self._paints() and isinstance(
             _gradients.given(real.node, _gradients.part_of(name)), ImagePaint)
         if pictured and getattr(self._vs.builder, "_keeps_pictures", False):
@@ -1820,6 +1823,18 @@ class _View:
             to[id(node), prop] = node, prop, tuple(map(fold, value))
         self.__dict__.setdefault("_says", []).append(said)
 
+    # A surface's roughness and metalness (three_d/coloring.py), the same way.
+    def _shine(self, name: str):
+        return self._get_number(name)
+
+    def _set_shine(self, name: str, value) -> None:
+        from palladion.three_d.images import shone
+
+        if self._real._shine(name) is None or shone(self._real.node, name) is not None or not (isinstance(fold(value), (int, float)) or is_expr(fold(value))):
+            raise NotImplementedError(f"`.animate` sets the {name} of {self._real!r}: from a number to a number, not from or "
+                                      f"to an image yet. Give it the image before the timeline, `it.set({name}=...)`")
+        self._values[name] = (fold(value),)
+
     # -- the clips ----------------------------------------------------------------------------
     def _changes(self, builder: AnimationBuilder, index: int, count: int) -> list[Change]:
         out = []
@@ -1857,6 +1872,9 @@ class _View:
             if material:
                 name = MATERIAL_PAINT[name]
                 if name == "base_color":
+                    if any(m.kind == "color" for m in self.node.maps):
+                        raise NotImplementedError("a surface's colour is an image, which does not change into one colour yet: "
+                                                  "show another surface in its place (`P.FadeTransform`), or `.set_color(...)` at once")
                     if self.node.color_by is not None:  # its colours give way to the one
                         out.append(("color_by_share", (0.0,)))
                     target = tuple(srgb_to_linear(target))

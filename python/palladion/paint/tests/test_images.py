@@ -175,9 +175,11 @@ def test_what_does_not_turn_into_a_picture_says_so() -> None:
             _owns_members = _paints = lambda self: True
 
         _drawn_gradient(a, Letters())
-    for wrong in ({"width": 0}, {"spread": "wrap"}, {"width": 2, "repeat": 2}, {"repeat": (1, 2), "angle": 1}, {"offset": 1}):
+    for wrong in ({"width": 0}, {"spread": "wrap"}, {"width": 2, "repeat": 2}, {"offset": 1}):
         with pytest.raises((ValueError, TypeError)):
             P.ImagePaint(picture(), **wrong)
+    with pytest.raises(ValueError, match="cannot turn"):
+        P.Square(fill_color=P.ImagePaint(picture(), repeat=(1, 2), angle=1))
 
 
 def test_what_draws_a_shape_in_its_place_has_its_picture() -> None:
