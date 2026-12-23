@@ -4,14 +4,17 @@
 // job's stream is positions() long and not one for each frame.
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <span>
+#include <string>
 #include <vector>
 
 #include "palladion/graph/today.h"
 #include "palladion/render/loop/engine.h"
 #include "palladion/render/loop/residency.h"
+#include "palladion/render/regions/context.h"
 #include "palladion/scene/frame_program.h"
 
 namespace palladion::render::coverage2d {
@@ -60,6 +63,39 @@ struct OverlayStores {
   static OverlayStores make();
 };
 
+// From a frame's description to what the loop draws of it: its graph, the plan of that, and what its nodes read on the
+// CPU. The one way there, for a package's frames (PackageSource) and for a description that no package gave, such as a
+// closed-form fixture's (tests/closedform.cpp). Any thread.
+class FrameMaker final {
+ public:
+  // The registry, the preset and the store as PackageSource takes them; the others as there too.
+  FrameMaker(std::shared_ptr<const graph::RegistrySnapshot> registry, std::shared_ptr<const graph::ResolvedPreset> preset,
+             std::shared_ptr<loop::ResidentStore> store, graph::TodayRoots roots, ViewBounds bounds = ViewBounds::Whole,
+             OverlayStores kept = {}, std::shared_ptr<graph::PlanMemo> plans = {});
+
+  // `name`: the frame to a person. `describe` gives its description, or null or an error in the diagnostics.
+  // `resources`: the content that the description names by hash. `formulas`: its surfaces given as a formula, lowered.
+  std::shared_ptr<loop::Described> make(
+      std::string name, const std::function<std::shared_ptr<const scene::FrameDescription>(ir::Diagnostics&)>& describe,
+      regions::ResourceFn resources, const std::shared_ptr<const exprnodes::Package>& formulas) const;
+
+  const graph::TodayRoots& roots() const { return roots_; }
+  const schema::PresetSettingsT& settings() const { return *preset_->table.settings; }
+  const std::shared_ptr<coverage2d::OutlineStore>& outlines() const { return outlines_; }
+
+ private:
+  const std::shared_ptr<const graph::RegistrySnapshot> registry_;
+  const std::shared_ptr<const graph::ResolvedPreset> preset_;
+  const std::shared_ptr<loop::ResidentStore> store_;
+  const graph::TodayRoots roots_;
+  const ViewBounds bounds_;
+  const std::shared_ptr<graph::PlanMemo> plans_;  // the caller's for several sources, or its own
+  // The caller's, or made with this, because several workers describe at once. One reuse, since a source is one stream.
+  std::shared_ptr<coverage2d::OutlineStore> outlines_;
+  std::shared_ptr<coverage2d::CpuReuse> reuse_;
+  std::shared_ptr<coverage2d::bin::PathStore> paths_;
+};
+
 // Supply the same frozen registry and resolved preset as the EngineJob.
 // The store is the engine's (loop::Engine::residents), so the engine is made
 // first. Describing a frame loads nothing.
@@ -88,22 +124,12 @@ class PackageSource final : public loop::JobSource {
   std::uint32_t positions() const { return std::uint32_t(runs_.size()); }
   // The strokes' outlines this source's frames share, the caller's where it gave them. Null unless the preset resolved
   // the overlay to N5's group.
-  const std::shared_ptr<coverage2d::OutlineStore>& outlines() const { return outlines_; }
+  const std::shared_ptr<coverage2d::OutlineStore>& outlines() const { return maker_.outlines(); }
 
  private:
   const std::shared_ptr<SceneWorkers> workers_;
+  const FrameMaker maker_;
   std::vector<scene::OpenedScene::Run> runs_;
-  const std::shared_ptr<const graph::RegistrySnapshot> registry_;
-  const std::shared_ptr<const graph::ResolvedPreset> preset_;
-  const std::shared_ptr<loop::ResidentStore> store_;
-  const graph::TodayRoots roots_;
-  const ViewBounds bounds_;
-  const std::shared_ptr<graph::PlanMemo> plans_;  // the caller's for several sources, or its own
-  // The caller's, or made with the source, because several workers describe at once. One reuse, since a source is one
-  // stream.
-  std::shared_ptr<coverage2d::OutlineStore> outlines_;
-  std::shared_ptr<coverage2d::CpuReuse> reuse_;
-  std::shared_ptr<coverage2d::bin::PathStore> paths_;
 };
 
 }  // namespace palladion::render::source
