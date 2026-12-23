@@ -114,7 +114,7 @@ bool own_varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span span) 
     case Kind::Gradient:
       return false;
     case Kind::Geometry: {
-      if ((p.curve && p.curve_time) || (p.surface && p.surface_time) || p.expr_path_time) return true;
+      if (p.source_timed() || (p.surface && p.surface_time)) return true;
       // A StepTrail's range (trail.h) grows every frame a clip of its track runs, whatever the values:
       // the track holds only StepClips of 2 or more components (check_trails), none of which holds
       // (ClipEval::holds), so clips_vary counts every clip of the track running over the span.
@@ -164,7 +164,7 @@ bool varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span span, std:
       // and any other node's points hold while it moves, its world bounds following its
       // transform step (run_step). So a moving parent (a 2D camera's view group) reruns no
       // geometry but a curve's.
-      out = out || (v.transform && p.curve) || v.any(kGeometryProps);
+      out = out || (v.transform && p.samples_curve()) || v.any(kGeometryProps);
       v.geometry = out;
       return out;
     case Kind::Gradient:

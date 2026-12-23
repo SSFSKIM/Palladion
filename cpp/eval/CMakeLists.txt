@@ -8,7 +8,7 @@ pld_library(pld_eval
           src/time.cpp src/timing.cpp src/timing_optimize.cpp src/properties.cpp src/tracks.cpp src/bake.cpp
           src/scene.cpp src/opened_package.cpp src/frame_snapshot.cpp src/resources.cpp src/range.cpp
           src/path_ops.cpp src/morph_bake.cpp src/glyph_nodes.cpp src/reads.cpp src/captures.cpp src/equal_steps.cpp
-          src/expr_path.cpp
+          src/expr_path.cpp src/linear_path.cpp
           src/static_path.cpp
           src/curve_clip.cpp
           src/frame_of.cpp

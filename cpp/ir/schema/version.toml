@@ -15,5 +15,7 @@
 #     use as a Path2D's fill and stroke (PaintUse), and Node.blend.
 # 46: Skew, the three numbers that make a node's transform any linear map, and a place in the paint order beside a named
 #     node (Node.order_by, OrderBy, Order).
-version = 46
+# 47: an outline that is a sum of constant columns times values (LinearPath, LinearTerm, LinearData), one source of
+#     several by the node's Choice (PathSwitch, PathAlternate), and the pieces a curve was cut into (PathVerbs.pieces).
+version = 47
 fingerprint = "76c5a284d007dd48f00829e3c1cd6f718b74fd04d5dd8cfdd2f303426265fb76"

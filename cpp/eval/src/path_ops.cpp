@@ -136,7 +136,10 @@ bool needs_lengths(const PathOpsPrep& ops) {
 using SourceSpline = PathOpsPrep::SourceSpline;
 
 std::shared_ptr<const SourceSpline> spline_of(const PathOpsPrep& ops, const EvaluatedPath& source) {
-  auto out = std::make_shared<SourceSpline>(SourceSpline{curve::Spline::of(curve::PathD{source.verbs, source.points}), {}});
+  auto out = std::make_shared<SourceSpline>(SourceSpline{
+      curve::Spline::of(curve::PathD{source.verbs, source.points},
+                        source.pieces ? std::span<const std::uint32_t>(*source.pieces) : std::span<const std::uint32_t>()),
+      {}});
   if (out->spline.size() && needs_lengths(ops)) out->lengths.emplace(out->spline);
   return out;
 }
@@ -236,6 +239,7 @@ std::shared_ptr<const EvaluatedPath> apply_path_ops(const PathOpsPrep& ops,
     // source realized anew is compared by its bits.
     if (c.result && same_bits(c.a, a) && same_bits(c.b, b) && same_bits(c.offset, offset) &&
         (c.source == shared || (c.source->verbs == source.verbs && same_bits(c.source->points, source.points) &&
+                                c.source->pieces == source.pieces &&
                                 c.source->complete == source.complete)))
       return c.result;
   }
@@ -549,6 +553,28 @@ curve::PathD raised_to_cubics(const curve::PathD& path, const Closes& closes) {
   return out;
 }
 
+/// `start`'s pieces for the verbs a warp gives it: the line a close drew is a segment there, a curve by itself.
+std::shared_ptr<const std::vector<std::uint32_t>> warped_pieces(const EvaluatedPath& start,
+                                                                const std::vector<std::uint8_t>& warped) {
+  if (!start.pieces) return nullptr;
+  const auto is = [&](std::size_t k, curve::Verb v) { return k < warped.size() && warped[k] == std::uint8_t(v); };
+  auto out = std::make_shared<std::vector<std::uint32_t>>();
+  std::size_t at = 0, cut = 0;
+  std::uint32_t left = 0;
+  for (std::uint8_t v : start.verbs) {
+    if (curve::Verb(v) == curve::Verb::Move) continue;
+    while (is(at, curve::Verb::Move)) ++at;
+    if (curve::Verb(v) == curve::Verb::Close) {
+      if (is(at, curve::Verb::Cubic)) out->push_back(1), ++at;
+      if (is(at, curve::Verb::Close)) ++at;
+      continue;
+    }
+    if (left == 0) out->push_back(left = (*start.pieces)[cut++]);
+    --left, ++at;
+  }
+  return out;
+}
+
 }  // namespace
 
 EvaluatedPath apply_warp(const EvaluatedPath& start, const Mat4& m, const WarpMap& map, bool smooth_handles) {
@@ -588,6 +614,7 @@ EvaluatedPath apply_warp(const EvaluatedPath& start, const Mat4& m, const WarpMa
     }
     out.verbs = std::move(warped.verbs);
     out.points = std::move(warped.points);
+    out.pieces = warped_pieces(start, out.verbs);
     return out;
   }
   (void)curve::Spline::of(in);  // the path's own checks, as curve::warp makes them
@@ -599,6 +626,7 @@ EvaluatedPath apply_warp(const EvaluatedPath& start, const Mat4& m, const WarpMa
         in, [](double sx, double sy, double cx, double cy) { return warp_close(sx, cx) && warp_close(sy, cy); });
     out.verbs = std::move(q.verbs);
     out.points = std::move(q.points);
+    out.pieces = warped_pieces(start, out.verbs);
     return out;
   }
   // The close test where curve::warp takes it, on the embedded points, so the verbs agree.
@@ -614,6 +642,7 @@ EvaluatedPath apply_warp(const EvaluatedPath& start, const Mat4& m, const WarpMa
   const curve::PathD warped = curve::warp(emb, map, smooth_handles);
   out.verbs = std::move(q.verbs);
   out.points = std::move(q.points);
+  out.pieces = warped_pieces(start, out.verbs);
   if (warped.verbs != out.verbs || warped.points.size() != out.points.size()) return out;  // not reached
   // G = A⁺ of rank 1, v1 u1ᵀ / σ1, as Âᵀ (Â Âᵀ − r² I) / ((1 − r²) σ1) with Â = A / σ1 and
   // r = σ2 / σ1 ≤ τ: the projection onto A's larger singular direction, taken back. Â's entries are

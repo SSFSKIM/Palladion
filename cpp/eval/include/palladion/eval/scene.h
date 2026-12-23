@@ -130,6 +130,9 @@ Bounds world_bounds(const Bounds& local, const Mat4& m);
 struct EvaluatedPath {
   std::vector<std::uint8_t> verbs;
   std::vector<double> points;
+  /// Where its curves were cut into shorter ones, how many each became (package.fbs PathVerbs.pieces); null where none
+  /// was. Only the path operations read it (path_ops.h), and what they make has none.
+  std::shared_ptr<const std::vector<std::uint32_t>> pieces = nullptr;
   /// False when the points are not what the package means: no snapshot draws them, and a bake
   /// that takes them is refused (`refusal` says why; path_refusal names the diagnostic). A box
   /// read takes them as they are.

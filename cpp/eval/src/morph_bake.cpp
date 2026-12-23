@@ -325,12 +325,20 @@ std::uint32_t bake_stop(const S::Composition& comp, std::uint32_t root, std::siz
     case S::PathSource::PathResource:
     case S::PathSource::SampledCurve:
     case S::PathSource::ExprPath:
+    case S::PathSource::LinearPath:
     case S::PathSource::Morph: return g;
+    case S::PathSource::PathSwitch: {
+      const auto* alts = path->source_as_PathSwitch()->alternates();
+      const bool curve = alts && std::any_of(alts->begin(), alts->end(), [](const S::PathAlternate* a) {
+        return a->source_type() == S::PathSource::ParametricCurve;
+      });
+      return curve ? kWorldFrame : g;
+    }
     case S::PathSource::LatticeLines:  // drawn from the view group's world (its levels and window), as a curve's sampling is; unreachable while scene.cpp refuses a lattice endpoint (C3 V7)
     case S::PathSource::StepTrail:  // unreachable while check_morphs refuses a trail endpoint (MORPH_ENDPOINT; C3 V7)
     case S::PathSource::PathChoice:  // unreachable: validation refuses a redraw slot as an endpoint (check_redraw_slots)
     default:
-      static_assert(S::PathSource::MAX == S::PathSource::PathChoice, "bake_stop: a new PathSource member");
+      static_assert(S::PathSource::MAX == S::PathSource::PathSwitch, "bake_stop: a new PathSource member");
       return kWorldFrame;
   }
 }
@@ -429,11 +437,7 @@ class SampleReach {
       targets(node.place, node.place);
       values(false);
       if (const S::Path2D* path = n.kind_as_Path2D()) {
-        if (const S::ParametricCurve* c = path->source_as_ParametricCurve()) {
-          stack.insert(stack.end(), {c->x(), c->y(), c->z()});
-        } else if (const S::ExprPath* e = path->source_as_ExprPath(); e && e->points() && e->points()->outputs()) {
-          stack.insert(stack.end(), e->points()->outputs()->begin(), e->points()->outputs()->end());
-        }
+        each_point_root(*path, [&](std::uint32_t o) { stack.push_back(o); });
       } else if (const S::Surface* surface = n.kind_as_Surface()) {
         if (const S::ParametricSurface* ps = surface->source_as_ParametricSurface())
           stack.insert(stack.end(), {ps->x(), ps->y(), ps->z()});

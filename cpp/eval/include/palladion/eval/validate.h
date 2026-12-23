@@ -154,7 +154,7 @@ std::vector<std::string> baked_sink_fields();
 /// Adds SCHEMA_MEMBER_UNIMPLEMENTED with `message`; returns false.
 bool unimplemented(ir::Diagnostics& diagnostics, std::string message);
 
-/// C3's redraw floor (package.fbs PathChoice, SampleMode): what PathChoice refuses, PACKAGE_INVALID naming
+/// What a PathSwitch refuses (package.fbs), and C3's redraw floor (PathChoice, SampleMode): what PathChoice refuses, PACKAGE_INVALID naming
 /// the slot: an alternate whose PathData has no points; a value that is not finite in an alternate's place or
 /// points; on the Path2D a dash, a trim_mode other than Proportion, a TrimStart or TrimEnd base off its
 /// default, or a TrimStart, TrimEnd, DashOffset or Geometry track with a clip; a Morph whose source or target
