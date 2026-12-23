@@ -22,7 +22,9 @@ def shot(part):
     said = [scene.narrate(f"narr/{n['id']}", n["text"], key=n["id"], **n["voice"]).at(Fraction(n["in_shot"], FPS))
             for n in PLAN["narration"] if n["shot"] == part["name"]]
     held = [P.Wait(Fraction(part["frames"], FPS))] if part["held"] else []
-    scene.timeline = P.Parallel(scene.timeline, *held, *said)
+    picture = scene.timeline
+    scene._plays.clear()  # an author would speak inside the plays; here the shot's script stays as it is
+    scene.timeline = P.Parallel(picture, *held, *said)
     return scene
 
 

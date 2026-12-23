@@ -114,14 +114,21 @@ def test_a_timed_run_needs_the_compiled_sdk(tmp_path):
 
 @needs_tools
 @needs_takes
-def test_a_shot_of_a_list_is_the_shot_alone_wherever_it_stands():
-    """Frame for frame the same keys, read clock and all, though one scene of both gives `physics` others."""
+def test_every_shot_of_the_list_is_the_shot_alone():
+    """All eleven, those that set a timeline and those that play."""
+    with film.Built(film.SHOTS, form="list") as built:
+        for name, _, frames in built.spans():
+            assert film.keys(built.placed(name), frames, 4) == film.keys(built.package(name), frames, 4), name
+
+
+@needs_tools
+@needs_takes
+def test_a_shot_of_a_list_is_the_same_wherever_it_stands():
+    """`physics` reads the clock: in one scene with another shot before it, it gives other frames."""
     names = ("recap_native", "physics")
     with film.Built(names, form="list") as built, film.Built(names, form="list", alone=False, longer=10) as longer:
         plan = json.loads(built.film.read_text())
         assert [(s["name"], s["first"], s["end"]) for s in plan["shots"]] == [("recap_native", 0, 1439), ("physics", 0, 1110)]
-        for name, _, frames in built.spans():
-            assert film.keys(built.placed(name), frames, 4) == film.keys(built.package(name), frames, 4), name
         assert longer.placed("physics").read_bytes() == built.placed("physics").read_bytes()
         held = film.keys(longer.placed("recap_native"), 1449, 4)
         assert held[:1439] == film.keys(built.package("recap_native"), 1439, 4) and set(held[1439:]) == {held[1438]}
