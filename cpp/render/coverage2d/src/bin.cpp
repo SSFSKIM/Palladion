@@ -237,7 +237,8 @@ struct Summary {
   Upload& out;
   Bounds& b;
   Rect frame;
-  Difference draws, segments;
+  Difference draws, segments, clips;  // `clips`: the tiles that can have an edge of one
+  bool clip = false;                   // the draw at hand is one
   // Of the last draw: its tiles, how many of them can have an edge of it, and the pixels that can touch one.
   struct Extent {
     Rect box{};
@@ -251,7 +252,7 @@ struct Summary {
 
   Summary(Upload& u,int w,int h,float tolerance,bool lanes)
       : out(u), b(u.bounds), frame{0,0,(w+15)/16,(h+15)/16},
-        draws(frame.r,frame.b), segments(frame.r,frame.b), tol(tolerance),
+        draws(frame.r,frame.b), segments(frame.r,frame.b), clips(frame.r,frame.b), tol(tolerance),
         eight(lanes ? eight_at_once() : Eight{}), single(frame.size()) {
     auto& c = out.constants;
     c[C_TX] = frame.r; c[C_TY] = frame.b;
@@ -296,6 +297,11 @@ struct Summary {
     return plus(pieces,plus(plus(u,v),std::min(plus(u,v),times(std::min(u,v),most))));
   }
 
+  // Tiles that `n` segments of the draw can lie in.
+  void meet(Rect r, U n) {
+    segments.insert(r,n);
+    if (clip) clips.insert(r,1);
+  }
   void verb(const Point* q, int n, Rect candidate, U& drawPieces) {
     float x0 = std::min(q[0].x,q[1].x), x1 = std::max(q[0].x,q[1].x);
     float y0 = std::min(q[0].y,q[1].y), y1 = std::max(q[0].y,q[1].y);
@@ -375,7 +381,7 @@ struct Summary {
       // No line of the grid in reach, as for most verbs: a tile a chord.
       add(b.row_visits,chords,"P2 row visits"); b.max_row_visits = std::max(b.max_row_visits,1u);
       add(b.incidences,chords,"P2 incidences"); b.max_incidences = std::max(b.max_incidences,1u);
-      segments.insert(span,chords);
+      meet(span,chords);
       return;
     }
     // An off-left clipped piece may collapse to x=-2; it can affect
@@ -417,7 +423,7 @@ struct Summary {
         // Within 2 margins of a line this steep in y or less, the snapped
         // one is within that much of its slope in x too.
         const float m = float(margin*(2+2*std::abs(slope)));
-        segments.insert(tiles({float(std::min(xa,xb)),16.f*float(r)+8,float(std::max(xa,xb)),16.f*float(r)+8},m,
+        meet(tiles({float(std::min(xa,xb)),16.f*float(r)+8,float(std::max(xa,xb)),16.f*float(r)+8},m,
                               {span.x,r,span.r,r+1}),1);
       }
     } else if (n > 2 && !depth && chords > 8 && span.size() > 4) {
@@ -446,10 +452,10 @@ struct Summary {
             part_of.x0 = std::min(part_of.x0,p[i].x); part_of.x1 = std::max(part_of.x1,p[i].x);
             part_of.y0 = std::min(part_of.y0,p[i].y); part_of.y1 = std::max(part_of.y1,p[i].y);
           }
-          segments.insert(tiles(part_of,margin+reach,span),part);
+          meet(tiles(part_of,margin+reach,span),part);
         }
       }
-    } else segments.insert(span,here);
+    } else meet(span,here);
   }
   // As the kernel counts them, for a verb whose estimate is near the limit.
   U exact_steps(Point* q, int n) const {
@@ -465,7 +471,8 @@ struct Summary {
     return U(steps);
   }
 
-  void draw(const Draw& d, const PathWords& path) {
+  void draw(const Draw& d, const PathWords& path, bool clips_group) {
+    clip = clips_group;
     const U before = b.incidences, cut = pieces;
     last = {};
     bin(d,path);
@@ -513,7 +520,10 @@ struct Summary {
     const float scale = .5f*(std::hypot(m.a+m.d,m.b-m.c)+std::hypot(m.a-m.d,m.b+m.c))*(1+0x1p-18f);
     Wide sum = 0, visits = 0, met = 0;
     U most = 0, mostVisits = 0, mostMet = 0;
-    const auto put = [&](U x, U y, U chords) { single[size_t(y)*U(frame.r)+x] += chords; };
+    const auto put = [&](U x, U y, U chords) { 
+      single[size_t(y)*U(frame.r)+x] += chords;
+      if (clip) clips.insert({int(x),int(y),int(x)+1,int(y)+1},1);
+    };
     for (U g=0; g<path.groups.size(); ++g) {
       const Near n = eight.groups(path.groups[g],m,scale,limits);
       const U blocks = std::min(path.blocks()-N*g,N);
@@ -521,7 +531,7 @@ struct Summary {
         if (n.mask>>j&1) {
           const U chords = U(n.chords[j]), all = U(n.tiles[j]), rows = U(n.visits[j]);
           const Rect to{n.x[j],n.y[j],n.r[j],n.b[j]};
-          if (to.size() > 4) segments.insert(to,chords);
+          if (to.size() > 4) meet(to,chords);
           else for (int y=to.y; y<to.b; ++y) for (int x=to.x; x<to.r; ++x) put(U(x),U(y),chords);
           sum += chords; met += Wide(chords)*all; visits += Wide(chords)*rows;
           most = std::max(most,std::min(chords,U(n.most[j])));
@@ -553,58 +563,107 @@ struct Summary {
     add(b.incidences,sat(met),"P2 incidences"); b.max_incidences = std::max({b.max_incidences,mostMet,1u});
   }
 
-  // What folding and the coverage of what it leaves can take (bin_layout.h), of draws whose extents are given.
-  void grouped(const GroupTable& t, std::span<const Extent> of) {
-    // By group: how deep it lies, the levels open in it and in its mask, and over the clips around its draws their sums.
+  // The groups that a tile can be left with as a level: not one that vanishes, or hands itself on, wherever it lies.
+  static std::vector<uint8_t> staying(const GroupTable& t, std::span<const Paint> paints) {
+    struct Level {
+      U items = 0;        // that it can have, at most
+      bool quiet = true;  // all of them blend normally, and none holds light
+    };
+    std::vector<Level> of(t.groups.size());
+    const auto level = [&](U g, U first) -> Level* {  // the one that draw `first` adds to, if it is no mask's
+      if (g != kNoGroup && !t.groups[g].isolated()) g = t.up[g];
+      return g == kNoGroup || (t.groups[g].mask != MaskKind::None && first >= t.groups[g].mask_first) ? nullptr : &of[g];
+    };
+    for (U d=0; d<t.of_draw.size(); ++d)
+      if (!t.is_clip(d))
+        if (Level* l = level(t.of_draw[d],d)) ++l->items, l->quiet &= paints[d].blend() == BLEND_NORMAL;
+    std::vector<uint8_t> stays(t.groups.size());
+    for (size_t g=t.groups.size(); g-- > 0;) {
+      const Group& it = t.groups[g];
+      if (!it.isolated()) continue;
+      const Level& in = of[g];
+      const bool plain = it.mask == MaskKind::None && it.blend == BLEND_NORMAL && it.opacity == 1;
+      stays[g] = it.mask != MaskKind::None || !in.quiet || (in.items > 1 && !plain);
+      if (Level* l = level(t.up[g],it.first)) {
+        l->items = plus(l->items,plain ? in.items : 1);  // its own items, if it vanishes
+        l->quiet &= in.quiet && it.blend == BLEND_NORMAL;
+      }
+    }
+    return stays;
+  }
+
+  // What folding and the coverage of what it leaves can take (bin_layout.h), of draws whose extents are given. Only tiles
+  // that are left with a level or a clip's edge take any of it.
+  void grouped(const GroupTable& t, std::span<const Paint> paints, std::span<const Extent> of) {
+    // By group: how deep it lies, the levels open in it and in its mask, the tiles that its clips leave it, and over the
+    // clips around its draws their sums.
     struct In {
       U open, levels;
+      Rect box;
       Wide edges, pixels;
     };
+    const auto common = [](const Rect& a, const Rect& b) { return Rect{std::max(a.x,b.x),std::max(a.y,b.y),std::min(a.r,b.r),std::min(a.b,b.b)}; };
+    const auto stays = staying(t,paints);
     std::vector<In> in(t.groups.size());
-    Difference borders(frame.r,frame.b);
+    Difference borders(frame.r,frame.b), levels(frame.r,frame.b);
     U border_words = 0;
     for (size_t g=0; g<t.groups.size(); ++g) {
       const Group& it = t.groups[g];
-      In now{0,1,0,0};
+      In now{0,1,frame,0,0};
       if (const U up = t.parent[g]; up != kNoGroup) {
         now = in[up];
         // In a mask one more is open; and the clip around the group is not around its mask, which a sum may forget.
-        now.levels += t.groups[up].mask != MaskKind::None && it.first >= t.groups[up].mask_first;
+        const bool mask = t.groups[up].mask != MaskKind::None && it.first >= t.groups[up].mask_first;
+        now.levels += mask;
       }
       ++now.open;
       now.levels += it.isolated();
       if (now.open > G2_MOST_OPEN || now.levels+(it.mask != MaskKind::None) > G2_MOST_LEVELS) throw Refused{"groups in one another"};
-      if (it.clipped) now.edges += of[it.first].edges, now.pixels += of[it.first].pixels;
+      // A clip that misses a tile drops its group there, its mask too.
+      if (it.clipped) now.edges += of[it.first].edges, now.pixels += of[it.first].pixels, now.box = common(now.box,of[it.first].box);
       in[g] = now;
       if (!it.isolated()) continue;
       Rect box = {frame.r,frame.b,0,0};
       for (U d=it.content_first(); d<it.last; ++d)
         if (const Rect& r = of[d].box; r.size())
           box = {std::min(box.x,r.x),std::min(box.y,r.y),std::max(box.r,r.r),std::max(box.b,r.b)};
-      if (it.clipped) {
-        const Rect& r = of[it.first].box;
-        box = {std::max(box.x,r.x),std::max(box.y,r.y),std::min(box.r,r.r),std::min(box.b,r.b)};
-      }
+      box = common(box,now.box);
       const U each = it.mask == MaskKind::None ? 2 : 3;
       borders.insert(box,each);
+      if (!stays[g]) continue;
+      levels.insert(box,1);
       add(border_words,times(each,box.size()),"P5 steps");
     }
-    for (int y=0; y<frame.b; ++y) for (int x=0; x<frame.r; ++x)
+    // The tiles that can be held, summed from the frame's corner.
+    const size_t stride = size_t(frame.r)+1;
+    std::vector<U> held(stride*(size_t(frame.b)+1));
+    for (int y=0; y<frame.b; ++y) for (int x=0; x<frame.r; ++x) {
       if (borders.read(x,y)+draws.v[size_t(y)*size_t(draws.stride)+size_t(x)] > G2_MOST_STEPS) throw Refused{"P5 steps"};
-    const U nt = frame.size();
-    U layers = 0, masks = 0;
-    for (U d=0; d<of.size(); ++d) {
-      add(b.covers,of[d].edges,"P5 covers");
-      add(b.pixels,of[d].pixels,"P5 pixels");
-      if (t.is_clip(d)) continue;
-      const U g = t.of_draw[d], all = of[d].box.size();
-      const U edges = g == kNoGroup ? of[d].edges : U(std::min<Wide>(all,of[d].edges+in[g].edges));
-      add(layers,edges,"P5 layers");
-      add(masks,g == kNoGroup ? of[d].pixels : U(std::min<Wide>(256ull*edges,of[d].pixels+in[g].pixels)),"P5 masks");
+      const bool level = levels.read(x,y), clip = clips.read(x,y);
+      const size_t at = size_t(y)*stride+size_t(x);
+      held[at+stride+1] = held[at+stride]+held[at+1]-held[at]+(level || clip);
     }
-    b.held = nt;
-    b.step_words = plus(times(3,b.path_tiles),border_words);
-    b.heads = plus(plus(times(10,nt),b.path_tiles),plus(border_words,times(8,layers)));
+    const auto within = [&](const Rect& r) -> U {
+      if (!r.size()) return 0;
+      const auto at = [&](int x,int y) { return held[size_t(y)*stride+size_t(x)]; };
+      return at(r.r,r.b)-at(r.x,r.b)-at(r.r,r.y)+at(r.x,r.y);
+    };
+    U layers = 0, masks = 0, entries = 0;
+    for (U d=0; d<of.size(); ++d) {
+      const U all = within(of[d].box), own = std::min(all,of[d].edges), pixels = std::min(of[d].pixels,times(256,own));
+      add(b.covers,own,"P5 covers");
+      add(b.pixels,pixels,"P5 pixels");
+      if (t.is_clip(d)) continue;
+      const U g = t.of_draw[d];
+      const U edges = g == kNoGroup ? own : U(std::min<Wide>(all,own+in[g].edges));
+      add(entries,all,"P5 steps");
+      add(layers,edges,"P5 layers");
+      add(masks,g == kNoGroup ? pixels : U(std::min<Wide>(256ull*edges,pixels+in[g].pixels)),"P5 masks");
+    }
+    b.held = held.back();
+    // After a tile's steps, two words an edged one and two a clip.
+    b.step_words = plus(plus(entries,border_words),times(2,plus(layers,b.covers)));
+    b.heads = plus(plus(times(10,b.held),entries),plus(border_words,times(8,layers)));
     b.chunk_words = plus(times(16,layers),times(2,masks));
     auto& c = out.constants;
     U at = V_FIRST;
@@ -612,7 +671,7 @@ struct Summary {
       c[C_COVER+which] = at;
       add(at,words,"P5 cover offsets");
     };
-    part(V_LISTS,times(2*(V_VALUES+1),nt));
+    part(V_LISTS,times(2*(V_VALUES+1),frame.size()));
     part(V_RAW,times(G2_RAW_WORDS,b.covers));
     part(V_PIXELS,times(3,b.pixels));
     part(V_HEADS,b.heads);
@@ -622,7 +681,7 @@ struct Summary {
   }
 
   // The entries of a tile stay in `draws` once this has run.
-  void finish(const GroupTable& table, std::span<const Extent> extents) {
+  void finish(const GroupTable& table, std::span<const Paint> paints, std::span<const Extent> extents) {
     auto& c = out.constants;
     U nd = c[C_ND] = U(out.draws.size()), nt = frame.size();
     for (int y=0; y<frame.b; ++y) for (int x=0; x<frame.r; ++x) {
@@ -634,7 +693,7 @@ struct Summary {
     }
     b.max_path_segments = std::min(b.max_path_segments,b.max_tile_segments);
     if (b.max_tile_segments > kMostTileSegments) throw Refused{"P6 tile segments"};
-    if (out.grouped) grouped(table,extents);
+    if (out.grouped) grouped(table,paints,extents);
     // One group per scan, at most G2_MAX_BLOCKS steps.
     b.scan_blocks[0] = (nd+G2_BLOCK-1)/G2_BLOCK;
     b.scan_blocks[1] = (nt+G2_BLOCK-1)/G2_BLOCK;
@@ -942,7 +1001,7 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     }
     d.path = offset;
     u.draws.push_back(d);
-    summary.draw(d,p);
+    summary.draw(d,p,!members.empty() && members[at].clips);
     if (members.empty()) continue;
     places.push_back(members[at].at);
     paints.push_back(members[at].paint);
@@ -967,7 +1026,7 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
   }
   if (u.grouped) put_groups(u,groups,paints,placed,table,s.base ? std::optional(base_colour(*s.base)) : std::nullopt);
   else u.tables = std::move(table.words);
-  summary.finish(groups,extents);
+  summary.finish(groups,paints,extents);
   return u;
 } catch (Refused failure) {
   Upload refused;

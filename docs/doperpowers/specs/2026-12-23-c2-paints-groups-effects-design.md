@@ -18,7 +18,7 @@ That last point is affordable for a measured reason. On the four reference films
 - [x] (2026-12-22) Architectural review, once. It kept the architecture and corrected isolation and folding, narrow blurs, content of several colours, `plus` over 3D, and what each child closes on.
 - [x] (2026-12-23) `B`'s study on the CPU (`perf/tools/softeffects/README.md`, #777). The method holds on 1,314 blurs of real files. It changed how a kept picture is read, where the narrow method begins, which width decides, and settled the average of several colours.
 - [ ] `N5` on `main` (46th landing), which this waits for.
-- [ ] (2026-12-23) `G`: groups, clips, masks and group blends in the reference, on the CPU and in kernels of their own on both backends. What is left is folding in the front passes; until then a step with groups takes its tile records from the CPU, and pictures are the same either way. What building it changed in section 1 is marked there.
+- [x] (2026-12-23) `G`: groups, clips, masks and group blends in the reference, on the CPU and in kernels of their own on both backends. The front passes fold and draw them too, so a step with groups no longer goes to the CPU for its size (`g-dispatch.md`, *Groups in the front passes*). What building it changed in section 1 is marked there.
 
 ## Acceptance
 
