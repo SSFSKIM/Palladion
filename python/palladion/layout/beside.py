@@ -69,11 +69,11 @@ class Mark:
 class NoPlace(Exception):
     """No clear place for label `which`. `blocks` counts, by name, what is in the way at the places
     tried, most often first; `alone` says whether it has places and only the other labels take them;
-    `when`, for a point that moves, where it is then."""
+    `when`, for a point that moves, where it is then; `why` says it where no one thing is in the way."""
 
-    def __init__(self, which: int, blocks: list, alone: bool = False, when: str = ""):
+    def __init__(self, which: int, blocks: list, alone: bool = False, when: str = "", why: str = ""):
         super().__init__(which)
-        self.which, self.blocks, self.alone, self.when = which, blocks, alone, when
+        self.which, self.blocks, self.alone, self.when, self.why = which, blocks, alone, when, why
 
 
 # -- lines as points -----------------------------------------------------------------------

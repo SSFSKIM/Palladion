@@ -136,7 +136,7 @@ def test_only_where_it_rests_while_its_label_shows_counts(tmp_path, pld_ir):  # 
 def two(f="hill", a=-1., b=1.5, shown=lambda names: [names, *corners(names[0]), *corners(names[1])]):
     """A curve with a dot at each of two values, their names, and the scene of it all."""
     ax, values = plane(), (P.ValueTracker(a), P.ValueTracker(b))
-    curve = ax.plot(CURVES[f])
+    curve = ax.plot(CURVES.get(f, f))
     dots = [P.Dot(ax.i2gp(v.value, curve), key=k) for v, k in zip(values, ("one", "two"))]
     names = P.CurveLabels({dots[0]: word("A"), dots[1]: word("B")}, within=ax)
     s = scene_of(*values, ax, curve, *dots, *shown(names))
@@ -290,15 +290,108 @@ def test_the_moments_a_label_shows_at_rest():
 
     always, inf = [(-math.inf, math.inf)], math.inf
     a, b = route(0., (30, 60, 0., 1.), (60, 90, 1., 2.)), route(0., (75, 120, 0., 3.))
-    rests = moving_points._rests([a, b], [0], always)
+    rests, passed = moving_points._rests([a, b], [0], always)
     assert rests == {(0., 0.): [(-inf, 30)], (1., 0.): [(60, 60)], (2., 1.): [(90, 120)], (2., 3.): [(120, inf)]}
-    assert moving_points._rests([a, b], [1], always) == {
-        (0., 0.): [(-inf, 60)], (1., 0.): [(60, 75)], (2., 3.): [(120, inf)]}
-    assert moving_points._rests([a, b], [0], [(-inf, 60)]) == {(0., 0.): [(-inf, 30)]}
-    assert moving_points._rests([a, b], [0], [(40, 100)]) == {(1., 0.): [(60, 60)], (2., 1.): [(90, 100)]}
-    assert moving_points._rests([a, b], [], [(65, 100)]) == {(1. + 5 / 30, 0.): [(65, 90)], (2., 1.): [(90, 100)]}
+    assert passed == {(2., 1.): (2., 3.)}  # the other is on its way then
+    assert moving_points._rests([a, b], [1], always) == (
+        {(0., 0.): [(-inf, 60)], (1., 0.): [(60, 75)], (2., 3.): [(120, inf)]}, {})
+    assert moving_points._rests([a, b], [0], [(-inf, 60)]) == ({(0., 0.): [(-inf, 30)]}, {})
+    assert moving_points._rests([a, b], [0], [(40, 100)])[0] == {(1., 0.): [(60, 60)], (2., 1.): [(90, 100)]}
+    assert moving_points._rests([a, b], [], [(65, 100)]) == (
+        {(1. + 5 / 30, 0.): [(65, 90)], (2., 1.): [(90, 100)]}, {(1. + 5 / 30, 0.): (2., 0.), (2., 1.): (2., 3.)})
+    late = route(0., (3.5, 11.25, 0., 1.), (11.25, 20.5, 1., 2.))  # between frames: at rest from the first frame after
+    assert moving_points._rests([late], [0], always) == ({(0.,): [(-inf, 3.5)], (2.,): [(21, inf)]}, {})
     a.known = False
-    assert set(moving_points._rests([a, b], [0], [(-inf, 60)])) == {(0., 0.), (1., 0.), (2., 0.)}
+    assert set(moving_points._rests([a, b], [0], [(-inf, 60)])[0]) == {(0., 0.), (1., 0.), (2., 0.)}
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2, 36])
+def test_a_move_that_ends_between_two_frames_is_at_rest_after_it(seed, tmp_path, pld_ir):  # noqa: F811
+    """At a steady speed it is still far from its end a frame before."""
+    r = np.random.default_rng(seed)
+    name, start, end, time = r.choice([*CURVES]), *r.uniform([-2.4, .8], [-.8, 2.4])[::r.choice([-1, 1])], r.choice([.25, .75])
+    f = CURVES[name]
+    ax, x, other = plane(), P.ValueTracker(start), P.Dot(P.UR * 3)
+    curve = ax.plot(f)
+    dot, tangent = P.Dot(ax.i2gp(x.value, curve), key="dot"), ax.get_tangent_line(x.value, curve, length=3)
+    names = P.CurveLabels({dot: word("(x, f(x))")}, within=ax)
+    s = scene_of(x, ax, curve, tangent, dot, names, *corners(names[dot]))
+    s.play(P.LaggedStart(x.animate(run_time=time, rate_func=P.linear).set_value(end), P.FadeIn(other), lag_ratio=.5))
+    s.wait(.2)
+    ev = _run(s, tmp_path, pld_ir)
+    at, size, spot = follow(ev, "dot", "(x, f(x))", len(ev.frames))[-1]
+    np.testing.assert_allclose(spot, ax.c2p(end, number(f, end))[:2], atol=1e-3)
+    slope = (number(f, end + 1e-4) - number(f, end - 1e-4)) / 2e-4
+    way = np.subtract(ax.c2p(1, slope), ax.c2p(0, 0))[:2]
+    along = spot + np.linspace(-1.5, 1.5, 300)[:, None] * way / np.hypot(*way)
+    assert min(far(at, size, line) for line in (points(ax, lambda v: number(f, v), -3, 3), along)) > .03
+
+
+def test_a_point_that_only_goes_by_does_not_take_the_place_of_a_name(tmp_path, pld_ir):  # noqa: F811
+    f = lambda v: .7 * v  # noqa: E731
+    ax, curve, (a, b), dots, names, s = two(f, a=.5, b=-2.5)
+    s.play(a.animate.set_value(-.5), b.animate(run_time=2).set_value(1.5))  # it goes by as the first arrives
+    ev = _run(s, tmp_path, pld_ir)
+    own = points(ax, f, -3, 3)
+    for dot, name in (("one", "A"), ("two", "B")):
+        track = follow(ev, dot, name, len(ev.frames))
+        for at, size, spot in (track[0], track[-1]):
+            assert .05 < far(at, size, spot[None]) < .55 and far(at, size, own) > .03
+
+
+def test_a_name_keeps_off_the_lines_down_to_the_axes(tmp_path, pld_ir):  # noqa: F811
+    f = lambda v: .7 * v  # noqa: E731
+    ax, x = plane(), P.ValueTracker(.7)
+    curve = ax.plot(f)
+    dot = P.Dot(ax.i2gp(x.value, curve), key="dot")
+    lines = ax.get_lines_to_point(ax.i2gp(x.value, curve))
+    names = P.CurveLabels({dot: word("max")}, within=ax)
+    s = scene_of(x, ax, curve, lines, dot, names, *corners(names[dot]))
+    s.play(x.animate.set_value(-1.6))
+    ev = _run(s, tmp_path, pld_ir)
+    track = follow(ev, "dot", "max", len(ev.frames))
+    for at, size, spot in (track[0], track[-1]):
+        for foot in ((spot[0], ax.c2p(0, 0)[1]), (ax.c2p(0, 0)[0], spot[1])):
+            assert far(at, size, spot + np.linspace(0, 1, 200)[:, None] * np.subtract(foot, spot)) > .03
+
+
+def test_a_name_with_no_one_side_is_told_what_to_do():
+    """A top, then a bottom, by each of two values: above it at one, below at the other."""
+    ax, x, a = plane(), P.ValueTracker(-1.), P.ValueTracker(3.)
+    curve = ax.plot(lambda v: a.value * (v**3 / 3 - v))
+    dot = P.Dot(ax.i2gp(x.value, curve))
+    names = P.CurveLabels({dot: word("maximum")}, within=ax)
+    s = scene_of(a, x, ax, curve, dot, names)
+    s.play(x.animate.set_value(1.))
+    s.play(a.animate.set_value(-3.))
+    with pytest.raises(ValueError, match="follows more than one value.* no side is clear wherever it comes to rest.*fades out before the next"):
+        s.to_wire()
+
+
+@pytest.mark.parametrize("seed", range(10))
+def test_two_names_on_a_curve_at_any_two_paces(seed, tmp_path, pld_ir):  # noqa: F811
+    """Wherever a point rests its name is off the curve, and off the other's while both rest."""
+    r = np.random.default_rng(seed)
+    name = r.choice([*CURVES])
+    ax, curve, values, dots, names, s = two(name, *r.uniform([-2.6, .3], [-.3, 2.6]))
+    for _ in range(int(r.integers(1, 4))):
+        to = r.permutation(r.uniform([-2.6, .3], [-.3, 2.6]))  # they may pass each other, and rest apart
+        moves = [v.animate(run_time=float(r.choice([.25, .5, .7, 1., 1.3])), rate_func=(P.linear, P.smooth)[r.integers(2)]).set_value(
+            float(x)) for v, x in zip(values, to)]
+        s.play(P.LaggedStart(*moves, lag_ratio=float(r.uniform(0, 1)))) if r.random() < .5 else s.play(*moves)
+    s.wait(.2)
+    ev = _run(s, tmp_path, pld_ir)
+    n, own = len(ev.frames), points(ax, lambda v: number(CURVES[name], v), -3, 3)
+    tracks = [follow(ev, dot, key, n) for dot, key in (("one", "A"), ("two", "B"))]
+    spots = np.array([[spot for _, _, spot in t] for t in tracks])
+    still = np.array([[k in (0, n - 1) or np.abs(p[[k - 1, k + 1]] - p[k]).max() < 1e-6 for k in range(n)] for p in spots])
+    for k in range(n):
+        for t, rests in zip(tracks, still[:, k]):
+            at, size, spot = t[k]
+            assert not rests or .05 < far(at, size, spot[None]) < .6 and far(at, size, own) > .03, (k, at, spot)
+        if still[:, k].all():
+            (p, m, _), (q, w, _) = (t[k] for t in tracks)
+            assert np.any(np.abs(p - q) >= (m + w) / 2 - 1e-6), k
 
 
 @pytest.mark.parametrize("name, start", [("cubic", -2.4), ("wave", -1.), ("cubic", 0.)])
