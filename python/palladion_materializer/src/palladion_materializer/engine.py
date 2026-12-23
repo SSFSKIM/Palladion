@@ -176,6 +176,14 @@ class ScriptBuilder:
         return Build(proc.returncode, manifest, report, package, _tail(proc.stderr), manifest_id)
 
 
+def film_scenes(script: Path, out: Path) -> list[tuple[str, Path, str | None]]:
+    """The scenes of the film whose run left its report in ``out``, each once and in order: its name there, its script
+    and the ``--scene`` that picks it. Nothing when the script made a scene."""
+    shots = json.loads((out / "report.json").read_text()).get("shots") or []
+    scenes = {Path(s["report"]).parent.name: (Path(os.path.realpath(script.parent / s["script"])), s["scene"]) for s in shots}
+    return [(name, *of) for name, of in scenes.items()]
+
+
 def _read_manifest(path: Path) -> tuple[Any, str | None]:
     """The manifest, and the ``sha256_id`` of its bytes (what the runner's report names it by,
     ``requests_manifest``); (None, None) when the build wrote none."""

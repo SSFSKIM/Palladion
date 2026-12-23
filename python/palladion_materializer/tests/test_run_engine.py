@@ -178,6 +178,47 @@ def test_one_scene_of_a_films_script_has_a_lock_of_its_own(world, fake):
     assert not (world.proj / "lesson.other.lock").exists() and len(fake.charged()) == 1
 
 
+def test_a_films_script_takes_each_of_its_scenes_in_turn(world, fake):
+    script = world.proj / "lesson.py"
+    body = HEAD + textwrap.dedent("""\
+        def part(name, words):
+            scene = Scene(fps=30)
+            scene.timeline = Parallel(scene.narrate("narr/" + name, words, **V))
+            return scene
+
+
+        def intro():
+            return part("a", "A first sentence to say.")
+
+
+        def outro():
+            return part("c", "And a last one.")
+
+
+        if __name__ == "__main__":
+            palladion.run(palladion.Film(intro, "other.py", outro, intro))
+        """)
+    script.write_text(body)
+    other = world.proj / "other.py"
+    other.write_text(HEAD + 'scene = Scene(fps=30)\nraise RuntimeError("not written yet")\n')
+    p, log = _run(world, script)
+    assert p.returncode and not log["ok"] and not fake.charged(), p.stdout  # one scene doesn't build: none is paid for
+    other.write_text(HEAD + 'scene = Scene(fps=30)\nscene.timeline = Parallel(scene.narrate("narr/b", '
+                            '"Of a script of its own.", **V))' + TAIL)
+    p, log = _run(world, script)
+    assert p.returncode == 0 and log["ok"], p.stdout + p.stderr
+    assert list(log["scenes"]) == ["intro", "other", "outro"] and len(fake.charged()) == 3
+    for lock, bound in (("lesson.intro", "narr/a"), ("other", "narr/b"), ("lesson.outro", "narr/c")):
+        assert list(read_lock(world.proj / f"{lock}.lock").assets) == [bound]
+    assert not (world.proj / "lesson.lock").exists()
+    script.write_text(body.replace("And a last one.", "And another last one."))
+    p, log = _run(world, script)
+    assert p.returncode == 0 and len(fake.charged()) == 4, p.stdout + p.stderr  # the changed line alone
+    built = subprocess.run([world.env()["PALLADION_PYTHON"], str(script), "--build", "--out", str(world.proj / "film")],
+                           env=world.env(), capture_output=True, text=True, timeout=600)
+    assert built.returncode == 0, built.stderr
+
+
 def test_a_films_scene_in_a_script_of_the_same_stem_is_not_the_films(world, fake):
     """Its speech is bound beside its own script, whatever the names say."""
     script, own = world.proj / "lesson.py", world.proj / "part" / "lesson.py"
