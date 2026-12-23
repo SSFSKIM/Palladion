@@ -1042,11 +1042,12 @@ struct Arena {
     bool held() const { return hold && hold->holds > 0; }
 };
 
-// A frame-local slot as record places it (DeviceImpl::placeOf): its kind, and its bytes and alignment as the backend
-// places it (a transient texture on apple_tile takes none).
+// A frame-local slot as record places it (DeviceImpl::placeOf), or as Frame::stream places its region: its kind, and its
+// bytes and alignment as the backend places it (a transient texture on apple_tile takes none).
 struct Place {
     MemKind kind = MemKind::Scratch;
     uint64_t bytes = 0, align = kAlign;
+    uint32_t key = 0;  // a stream region's: placed only where the frame's region of the key does not hold the bytes
 };
 
 // Why FrameImpl::allocBlock placed nothing: the frame's reservation had no room (a growth answers it: a Frame ticket);
@@ -1075,6 +1076,23 @@ bool takeFit(std::vector<Arena>& arenas, MemKind kind, uint64_t size, uint64_t a
         }
     }
     return false;
+}
+// A block's range back among the free ones of its arena, joined to its neighbours.
+void giveRange(Arena& a, uint64_t offset, uint64_t size) {
+    auto it = a.free.emplace(offset, size).first;
+    if (it != a.free.begin()) {
+        auto prev = std::prev(it);
+        if (prev->first + prev->second == it->first) {
+            prev->second += it->second;
+            a.free.erase(it);
+            it = prev;
+        }
+    }
+    auto nx = std::next(it);
+    if (nx != a.free.end() && it->first + it->second == nx->first) {
+        it->second += nx->second;
+        a.free.erase(nx);
+    }
 }
 // Else a new chunk: of the block's size class (framepool::placedSize) where the reservation still holds that much
 // beyond the frame's arenas, else of the block's size.
@@ -1322,9 +1340,10 @@ public:
     // are the slots whose dry run a served wait reruns.
     Grow growLocked(uint32_t key, uint64_t size, std::vector<Place> places,
                     std::function<void(bool, const std::string&)>& done, Deferred& d);
-    // Under the lock, changing nothing: allocBlock's placement of `places`, in order, against the frame as it is, at a
-    // reservation of `reservedAt`: what its arenas' bytes and its used bytes would then reach (`top`), and the least
-    // reservation above `reservedAt` at which a choice of newChunk's would change (`next`; UINT64_MAX: none).
+    // Under the lock, changing nothing: allocBlock's placement of `places`, in order (a stream region as streamOnce has
+    // it placed: none where the frame's region of its key holds it), against the frame as it is, at a reservation of
+    // `reservedAt`: what its arenas' bytes and its used bytes would then reach (`top`), and the least reservation above
+    // `reservedAt` at which a choice of newChunk's would change (`next`; UINT64_MAX: none).
     struct PlaceTrial {
         uint64_t top = 0, next = UINT64_MAX;
     };
@@ -1910,7 +1929,8 @@ public:
                 if (why = msaaRefusal(facts_, g.slots[s].texture); !why.empty()) return s;
         return 0;
     }
-    // Such a slot as record places it, and a graph's such slots in record's order (Frame::shortfall's dry run).
+    // Such a slot as record places it; and what a graph has placed on its frame (Frame::shortfall's dry run): its stream
+    // slots' regions, which Frame::stream places before the record, then such slots in record's order.
     Place placeOf(const SlotDecl& sd);
     // A record's request for the lineage key: its graph's placements in order (kind, bytes, alignment, a texture's
     // description). Pointers, labels and recording ids are not in it.
@@ -3874,28 +3894,16 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
 }
 
 void FrameImpl::unhold(Block* b, bool own) {
-    if (--b->holders > 0) return;
+    if (--b->holders > 0) {
+        // The frame's own hold is left on a stream region: outgrown, it is room for the growth for a graph that waits.
+        if (waitForGraph && b->kind == MemKind::Stream) dev_->m_.changed();
+        return;
+    }
     if (!own) roomChanged();  // a usable block returned to the frame (not a recording's own unwind)
     // Kept placed where it sits, for a later frame's slot of its place and description (a chunk's images go when the
     // reclaim step frees the chunk).
     if (b->texture) dev_->keepImage(b->arena >= 0 ? arenas[size_t(b->arena)].alloc.id : 0, b->offset, b->desc, b->texture);
-    if (b->arena >= 0) {
-        Arena& a = arenas[size_t(b->arena)];
-        auto it = a.free.emplace(b->offset, b->charged).first;
-        if (it != a.free.begin()) {
-            auto prev = std::prev(it);
-            if (prev->first + prev->second == it->first) {
-                prev->second += it->second;
-                a.free.erase(it);
-                it = prev;
-            }
-        }
-        auto nx = std::next(it);
-        if (nx != a.free.end() && it->first + it->second == nx->first) {
-            it->second += nx->second;
-            a.free.erase(nx);
-        }
-    }
+    if (b->arena >= 0) giveRange(arenas[size_t(b->arena)], b->offset, b->charged);
     used_ -= b->charged;
     if (waitForGraph) dev_->m_.changed();  // its growth for a graph is served at its figure now (serveGrowths)
     if (b->kind == MemKind::Stream) {
@@ -4013,6 +4021,7 @@ Frame::StreamAnswer FrameImpl::streamOnce(uint32_t key, uint64_t bytes, Growth* 
         unhold(cur);
     }
     streams[key] = b;
+    if (waitForGraph) dev_->m_.changed();  // the figure its growth for a graph waits with may count this region
     // Live recordings whose Stream slot of this key waits for a region bind to this one.
     for (auto& r : liveOfFrame()) {
         for (uint32_t s = 0; s < r->slots.size(); ++s) {
@@ -4119,15 +4128,30 @@ Grow FrameImpl::growLocked(uint32_t key, uint64_t size, std::vector<Place> place
 
 FrameImpl::PlaceTrial FrameImpl::placeAt(const std::vector<Place>& places, uint64_t reservedAt) const {
     std::vector<Arena> sim = arenas;  // a copy: the dry run takes its ranges from the copy's free lists
-    uint64_t physical = physical_, used = used_;
+    uint64_t physical = physical_, used = used_, most = used_;
     PlaceTrial t;
     for (const Place& p : places) {
         const uint64_t size = alignUpSat(p.bytes);
         if (size == 0) continue;
-        used = satAdd(used, size);
+        const Block* moved = nullptr;  // the region a stream slot outgrew
+        if (p.kind == MemKind::Stream) {
+            const auto it = streams.find(p.key);
+            if (it != streams.end() && it->second->bytes >= p.bytes) continue;  // bound where it is (Frame::stream)
+            if (it != streams.end()) moved = it->second;
+        }
+        used = satAdd(used, size), most = std::max(most, used);
+        // It returns once the new one is placed, where no recording holds it.
+        const auto returned = [&] {
+            if (!moved || moved->holders > 1) return;
+            used -= moved->charged;
+            if (moved->arena >= 0) giveRange(sim[size_t(moved->arena)], moved->offset, moved->charged);
+        };
         int arena = -1;
         uint64_t offset = 0;
-        if (takeFit(sim, p.kind, size, std::max<uint64_t>(p.align, kAlign), arena, offset)) continue;
+        if (takeFit(sim, p.kind, size, std::max<uint64_t>(p.align, kAlign), arena, offset)) {
+            returned();
+            continue;
+        }
         const uint64_t chunk = newChunk(size, physical, reservedAt);
         // A block given its size where its size class is larger would take the class at a reservation of this much.
         if (chunk == size && framepool::placedSize(size) > size)
@@ -4137,8 +4161,9 @@ FrameImpl::PlaceTrial FrameImpl::placeAt(const std::vector<Place>& places, uint6
         if (chunk > size) ar.free[size] = chunk - size;  // the block takes the chunk's head
         physical = satAdd(physical, chunk);
         sim.push_back(std::move(ar));
+        returned();
     }
-    t.top = std::max(physical, used);
+    t.top = std::max(physical, most);
     return t;
 }
 
@@ -6746,6 +6771,9 @@ Place DeviceImpl::placeOf(const SlotDecl& sd) {
 
 std::vector<Place> DeviceImpl::placesOf(const PassGraph& g) {
     std::vector<Place> out;
+    for (const SlotDecl& sd : g.slots)
+        if (sd.own == Ownership::FrameLocal && sd.kind == SlotKind::Bytes && sd.memory == Memory::Stream)
+            out.push_back({MemKind::Stream, sd.bytes, kAlign, sd.key});
     for (const SlotDecl& sd : g.slots)
         if (placed(sd)) out.push_back(placeOf(sd));
     return out;

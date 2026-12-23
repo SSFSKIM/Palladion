@@ -1040,10 +1040,10 @@ bool Engine::reclaimFreed(const gpu::Reclaimed& r) {
   return r.freed() > 0;
 }
 
-// The growth seam: what a continuing unit asks its frame to grow by, judged on the graph (graph::growth; N2's
-// Frame::shortfall when its row lands, with Frame::grow(graph)). The placement token's span opens here, at the dry run;
-// today the core's order alone keeps it (one unit per frame, a retry round's placement after the previous round's),
-// which the model checks ("placement"), so the engine counts a contention at the placement call rather than waiting.
+// The growth seam: what a continuing unit asks its frame to grow by, judged on the graph (graph::growth, which counts
+// the stream regions the frame lacks, too). The placement token's span opens here, at the dry run; today the core's
+// order alone keeps it (one unit per frame, a retry round's placement after the previous round's), which the model
+// checks ("placement"), so the engine counts a contention at the placement call rather than waiting.
 std::uint64_t Engine::growthFor(const graph::Unit& unit, gpu::Frame& frame) { return graph::growth(unit, frame); }
 
 void Engine::learnCapacity(const graph::CapacityId& id, std::uint64_t demand) { capacities_->learn(id, demand); }
