@@ -589,18 +589,22 @@ TEST(Lint, ASheetOverTheWholePictureIsToldOfOnce) {
   EXPECT_EQ(codes(street(-1)), "");
   EXPECT_EQ(codes(street(1, 0.9)), "");       // a dark glass
   EXPECT_EQ(codes(street(1, 1, 5)), "COVERED");  // only the text is all under it
-  for (const auto part : {S::Part::Clip, S::Part::Content}) {  // a group's clip under a card is no thing hidden
-    et::Package p;
-    const std::uint32_t g = p.group(), clip = p.path(g, box(1, 1));
-    paint(p, clip, 1, 0);
-    p.pkg->composition->nodes[clip]->part = part;
-    shape(p, 0, 0, 3, 3);
-    EXPECT_EQ(codes(held(p)), part == S::Part::Clip ? "" : "COVERED");
-  }
   et::Package tint;  // it darkens what it lies on
   shape(tint, 0, 0, 1, 1);
   tint.pkg->composition->nodes[shape(tint, 0, 0, 14.3, 8.1)]->blend = S::BlendMode::Multiply;
   EXPECT_EQ(codes(held(tint)), "");
+}
+
+TEST(Lint, AGroupsClipOrMaskIsNoThingHidden) {
+  for (const auto part : {S::Part::Clip, S::Part::Mask, S::Part::Content})
+    for (const bool card : {false, true}) {
+      et::Package p;
+      const std::uint32_t g = p.group(), clip = p.path(g, box(1, 1));
+      paint(p, clip, 1, 0);
+      p.pkg->composition->nodes[clip]->part = part;
+      if (card) shape(p, 0, 0, 3, 3);
+      EXPECT_EQ(codes(held(p)), card && part == S::Part::Content ? "COVERED" : "") << int(part);
+    }
 }
 
 TEST(Lint, WhatIsSeenForAFrameOrBesideItsCoverIsNotCovered) {

@@ -121,7 +121,7 @@ void look(const Elements& e, const std::vector<std::uint32_t>& line, const eval:
   std::vector<std::uint32_t> here;  // in the frame, and not known to be shown
   for (std::uint32_t i = 0; i < s.nodes.size(); ++i) {
     const eval::EvaluatedNode& n = s.nodes[i];
-    if (n.geometry.kind == K::None || n.bounds.empty()) continue;
+    if (n.geometry.kind == K::None || n.bounds.empty() || e.unpainted[i]) continue;
     if (n.geometry.kind == K::Trail && !n.geometry.last) continue;  // nothing traced yet
     const bool on_screen = flat(n);
     const double half = half_stroke(n);
@@ -143,8 +143,7 @@ void look(const Elements& e, const std::vector<std::uint32_t>& line, const eval:
     std::optional<Outline> made = {};
   };
   std::vector<Cover> covers;
-  constexpr std::size_t kNone = std::size_t(-1);
-  std::vector<std::size_t> place(s.nodes.size(), kNone);
+  std::vector<std::size_t> place(s.nodes.size());
   for (std::size_t k = 0; k < order.size(); ++k) {
     const std::uint32_t i = order[k];
     place[i] = k;
@@ -157,10 +156,6 @@ void look(const Elements& e, const std::vector<std::uint32_t>& line, const eval:
   });
   for (const std::uint32_t i : here) {
     if (seen.shown[line[i]]) continue;
-    if (place[i] == kNone) {  // a clip, a mask or a picture's source: it shows in what it does to others
-      seen.shown[line[i]] = 1;
-      continue;
-    }
     const bool on_screen = flat(s.nodes[i]);
     const double half = half_stroke(s.nodes[i]);
     const Box whole = on_screen ? ink.box(s, i).grown(half) : frame;  // what is not flat lies under all that is

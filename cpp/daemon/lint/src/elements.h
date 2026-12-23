@@ -25,6 +25,7 @@ struct Elements {
   // What is painted: but for clips, masks and the sources of pictures, whose own ink nobody sees.
   std::vector<std::vector<std::uint32_t>> children;
   std::vector<std::uint32_t> roots;
+  std::vector<char> unpainted;  // is, or lies in, one of those: it shows in what it does to others
   std::vector<std::int32_t> text;  // the text a node is ink of (its own index for a whole one), or -1
   std::vector<std::int32_t> whole; // the same, and for a box a text was given that text
   std::vector<std::int32_t> axes;  // the outermost axes or number line it belongs to, or -1
@@ -38,6 +39,7 @@ struct Elements {
     children.resize(n);
     text.assign(n, -1);
     whole.assign(n, -1);
+    unpainted.assign(n, 0);
     axes.assign(n, -1);
     grid.assign(n, 0);
     into_text.assign(n, 0);
@@ -45,6 +47,7 @@ struct Elements {
     for (std::uint32_t i = 0; i < n; ++i) {
       const S::Node& x = *nodes[i];
       const std::int32_t up = x.parent();
+      unpainted[i] = x.part() != S::Part::Content || (up >= 0 && unpainted[std::size_t(up)]);
       if (x.part() == S::Part::Content) up < 0 ? roots.push_back(i) : children[std::size_t(up)].push_back(i);
       const std::string_view type = x.type_name() ? x.type_name()->string_view() : "";
       if (up >= 0) text[i] = text[std::size_t(up)], axes[i] = axes[std::size_t(up)];
