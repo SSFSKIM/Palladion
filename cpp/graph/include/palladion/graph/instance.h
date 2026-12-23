@@ -799,6 +799,10 @@ struct Verdict {
   bool reject = false;  // retry, and the recording publishes a product whose last write lies in this segment or later
   std::uint8_t count = 0;
   std::array<std::pair<std::uint32_t, std::uint64_t>, kMax> demands{};  // Instance::capacities index, demand
+  /// What a frame that is not retried needed of its capacities, where a judge told (Judgement::needed): for the loop's
+  /// table, whose sizes would otherwise only grow. Empty with `retry`.
+  std::uint8_t needed = 0;
+  std::array<std::pair<std::uint32_t, std::uint64_t>, kMax> needs{};
   /// A judge reported a demand at an index outside its fragment's capacities (Fragment::capacities): the first such
   /// report, by its work (Instance::works) and the index it gave. No retry can size it, so `retry` is set (the frame's
   /// surface is not given) and retry() refuses the frame by name, typed Defect, rather than repeat identical work.

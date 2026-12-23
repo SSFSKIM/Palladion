@@ -9,6 +9,7 @@ find_package(flatbuffers CONFIG REQUIRED)
 
 pld_library(pld_daemon_build SOURCES src/build.cpp src/layout.cpp src/layout_css.cpp src/layout_items.cpp
   src/layout_poses.cpp src/layout_state.cpp src/layout_text.cpp src/layout_avoid.cpp
+  src/opened_packages.cpp
   DEPS pld_typeset pld_curve pld_daemon_item_outline pld_eval PUBLIC_DEPS pld_ir_build pld_ir)
 
 pld_test(pld_daemon_build_test SOURCES tests/build_test.cpp tests/layout_test.cpp tests/layout_bytes_test.cpp
@@ -17,6 +18,10 @@ pld_test(pld_daemon_build_test SOURCES tests/build_test.cpp tests/layout_test.cp
   DEPS pld_daemon_build pld_daemon_lint pld_eval pld_curve pld_daemon_item_outline pld_typeset)
 target_include_directories(pld_daemon_build_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests"
   "${CMAKE_CURRENT_SOURCE_DIR}/src")  # typeset_call.h, the layout stage's headers
+
+pld_test(pld_daemon_opened_packages_test SOURCES tests/opened_packages_test.cpp DEPS pld_daemon_build pld_eval pld_ir_build)
+target_include_directories(pld_daemon_opened_packages_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests"
+  "${CMAKE_CURRENT_SOURCE_DIR}/src")  # opened_packages.h
 
 # A Morph through the build job (C3 V2): K1's bake stage bakes it after layout.
 pld_test(pld_daemon_morph_build_test SOURCES tests/morph_build_test.cpp DEPS pld_daemon_build pld_eval)
@@ -45,12 +50,12 @@ add_dependencies(pld_daemon_jobs_wire pld_daemon_jobs_generated)
 target_include_directories(pld_daemon_jobs_wire INTERFACE "${_gen}")
 target_link_libraries(pld_daemon_jobs_wire INTERFACE flatbuffers::flatbuffers)
 
-pld_library(pld_daemon_jobs SOURCES src/jobs.cpp src/chunks.cpp src/chunks_present.cpp src/chunks_loop.cpp src/png.cpp
-  src/box_filter.cpp src/caption.cpp
+pld_library(pld_daemon_jobs SOURCES src/jobs.cpp src/chunks.cpp src/chunks_present.cpp src/chunks_loop.cpp src/frame_keys.cpp
+  src/loop_request.cpp src/pictures_present.cpp src/pictures_loop.cpp src/png.cpp src/box_filter.cpp src/caption.cpp
   DEPS pld_scene pld_package_source pld_coverage2d_frame pld_loop_engine pld_loop_sinks
   PUBLIC_DEPS pld_daemon_build pld_daemon_core pld_render_delegate pld_daemon_lint pld_daemon_jobs_wire pld_media pld_media_chunks)
 
-# chunks_loop.cpp: the frame loop's hardware encoder is there on Linux only.
+# loop_request.h: the frame loop's hardware encoder is there on Linux only.
 target_link_libraries(pld_daemon_jobs PRIVATE $<TARGET_NAME_IF_EXISTS:pld_loop_encoder>)
 target_compile_definitions(pld_daemon_jobs PRIVATE $<$<TARGET_EXISTS:pld_loop_encoder>:PLD_LOOP_ENCODER>)
 
@@ -110,6 +115,10 @@ pld_test(pld_daemon_jobs_gpu_test SOURCES tests/jobs_gpu_test.cpp tests/cache_jo
   DEPS pld_daemon_jobs pld_ir_build pld_typeset pld_media LABELS gpu)
 target_include_directories(pld_daemon_jobs_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests"
   "${CMAKE_SOURCE_DIR}/cpp/render/delegate/tests" "${CMAKE_CURRENT_SOURCE_DIR}/src")  # encode_seam.h
+# The picture jobs on the frame loop's path: the tests of what a job leaves, whichever renderer drew it.
+add_test(NAME pld_daemon_jobs_loop_test COMMAND pld_daemon_jobs_gpu_test
+  "--gtest_filter=JobsGpu.AnInterrupted*:JobsGpu.ASheet*:JobsGpu.AnOutputLarger*:CacheJobsGpu.AFrameKeySeen*:CacheJobsGpu.KeysRows*")
+set_tests_properties(pld_daemon_jobs_loop_test PROPERTIES LABELS gpu ENVIRONMENT "PALLADION_FRAME_PATH=loop")
 # cmake/gpu_test_guard.cpp's additions to every GPU test binary (#342), checked without a GPU: a binary
 # that links the guard as the gpu-labelled ones do, with the load guard's variables cleared (it is
 # not a GPU program, so the machine's load limits do not apply to it).

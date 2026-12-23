@@ -206,6 +206,9 @@ int main(int argc, char** argv) {
       detach = true;
     } else if (a == "--test-jobs") {
       test_jobs = true;
+    } else if (a == "--test-processors" && has_value && parse_int(argv[i + 1], n) && n > 0) {
+      options.processors = static_cast<std::size_t>(n);
+      ++i;
     } else if (a == "--test-delay-listen" && has_value && parse_int(argv[i + 1], n)) {
       delay_listen = n;
       ++i;
@@ -269,7 +272,7 @@ int main(int argc, char** argv) {
   options.build_id = build_id;
   options.jobs = &registry;
   const int rc = serve(options);
-  // The frame loop's device and its encoder are never destroyed (chunks_loop.cpp), and at exit NVIDIA's library joins
+  // The frame loop's device and its encoder are never destroyed (loop_request.h), and at exit NVIDIA's library joins
   // threads of its own that wait, for ever, for every open encoder session to be closed. The process's end releases all of
   // it and waits for nobody.
   if (ends_at_once()) {

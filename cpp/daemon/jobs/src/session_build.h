@@ -106,9 +106,6 @@ Bytes answer_of(std::span<const std::uint8_t> answer, std::uint32_t call);
 
 namespace detail {
 
-/// Typeset calls this thread has made (build.cpp counts them beside the process's count).
-std::uint64_t typeset_calls_on_this_thread();
-
 /// What runs where the step stage will: given the session and the wire's package. Until the
 /// stage carries the callout (V1, at integration), the registered job runs none; the tests
 /// give one that calls through a Callout.

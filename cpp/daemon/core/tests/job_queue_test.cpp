@@ -1,5 +1,6 @@
 // Whose turn it is in palladiond's queue (job_queue.h, Turns): a master's jobs give way to an edit's, and go on. The
-// queue and its worker in process, with this test in the server loop's place; as a process it is tested in tests/py/.
+// queue and its workers in process, with this test in the server loop's place; as a process it is tested in tests/py/
+// (test_daemon.py, and test_lanes.py for the lanes alone).
 #include "../src/job_queue.h"
 
 #include <gtest/gtest.h>
@@ -20,19 +21,22 @@ namespace {
 constexpr auto kNever = 10min;  // a bound the test must not reach
 constexpr auto kLong = 60s;     // for what must happen, on a busy machine
 
-// The queue with its worker and a loop that answers it. A job is a name: it runs until the test ends it.
+// The queue with its workers, two of them for the processor's lane, and a loop that answers it. A job is a name: it runs
+// until the test ends it.
 class Queue {
  public:
-  explicit Queue(pd::Turns turns) : queue_("build", [this] { woken(); }, turns) {
+  explicit Queue(pd::Turns turns) : queue_("build", [this] { woken(); }, 2, turns) {
     const auto run = [this](const pd::JobRequest& q) { return this->run(q); };
     registry_.add("edit", pd::Replay::Yes, pd::any_payload, run);
     registry_.add("chunk", pd::Replay::Yes, pd::any_payload, run, pd::Calls::No, pd::Patient::Yes);
+    registry_.add("text", pd::Replay::Yes, pd::any_payload, run, pd::Calls::No, pd::Patient::No, pd::Lane::Processor);
+    registry_.add("alone", pd::Replay::Yes, pd::any_payload, run, pd::Calls::No, pd::Patient::No, pd::Lane::Alone);
     registry_.add("session", pd::Replay::No, pd::any_payload, [this](const pd::JobRequest& q) {
       begin(name_of(q));
       q.session->call({}, [](const pd::SessionQuery&) { return pd::Bytes{}; });  // parks; the test ends the session
       return pd::JobReply{};
     }, pd::Calls::Yes);
-    worker_ = std::thread([this] { queue_.work(); });
+    for (std::size_t i = 0; i < queue_.workers(); ++i) workers_.emplace_back([this, i] { queue_.work(i); });
     loop_ = std::thread([this] { answer(); });
   }
 
@@ -44,7 +48,7 @@ class Queue {
     }
     cv_.notify_all();
     while (!queue_.stop(1s)) {}
-    worker_.join();
+    for (std::thread& t : workers_) t.join();
     loop_.join();
   }
 
@@ -92,7 +96,7 @@ class Queue {
     std::lock_guard lock(m_);
     return order_;
   }
-  // Who waits, as the running job sees it.
+  // Who waits, as the device's running job sees it.
   pd::Waiting waiting() {
     std::lock_guard lock(m_);
     return (*waiting_)();
@@ -113,7 +117,7 @@ class Queue {
     const std::string name = name_of(q);
     {
       std::lock_guard lock(m_);
-      waiting_ = q.waiting;
+      if (q.job != "text") waiting_ = q.waiting;
     }
     begin(name);
     std::unique_lock lock(m_);
@@ -139,10 +143,10 @@ class Queue {
       }
       for (const pd::JobEvent& e : queue_.take_events()) {
         if (e.started) {
-          queue_.announced(true);
+          queue_.announced(e.worker, true);
           continue;
         }
-        if (!e.parked) queue_.handed_off();
+        if (!e.parked) queue_.handed_off(e.worker);
         {
           std::lock_guard lock(m_);
           done_[std::string(e.reply.payload.begin(), e.reply.payload.end())] = true;
@@ -163,7 +167,8 @@ class Queue {
   std::vector<std::shared_ptr<pd::SessionChannel>> sessions_;
   pd::JobRegistry registry_;
   pd::JobQueue queue_;
-  std::thread worker_, loop_;
+  std::vector<std::thread> workers_;
+  std::thread loop_;
 };
 
 using Order = std::vector<std::string>;
@@ -307,6 +312,113 @@ TEST(Turns, AParkedSessionHoldsAChunkUpOnlyAsAQuietClientDoes) {
   q.do_at_once(kMaster, "chunk", "a2");
   EXPECT_GE(q.started_at("a2") - q.started_at("s1"), 100ms);
   EXPECT_EQ(q.queue().parked(), 1u);
+}
+
+// The parts of an edit that need no device run beside a chunk. It hears of them, so the device is free for the picture.
+TEST(Turns, AnEditInTheOtherLaneKeepsTheDeviceForItsPicture) {
+  Queue q({.quiet = kNever, .grace = 0ms, .bound = kNever, .work = kNever});
+  q.ask(kMaster, "chunk", "a1");
+  q.wait_started("a1");
+  EXPECT_EQ(q.ask(kEditor, "text", "t1"), 0u);
+  q.wait_started("t1");
+  EXPECT_EQ(q.waiting(), pd::Waiting::Edit);
+  q.end("a1");
+  q.wait_done("a1");
+  q.end("a2");
+  q.ask(kMaster, "chunk", "a2");
+  std::this_thread::sleep_for(50ms);
+  EXPECT_FALSE(q.started("a2")) << "the text is still being measured";
+  q.end("t1");
+  q.wait_done("t1");
+  std::this_thread::sleep_for(50ms);  // the client's own work
+  q.do_at_once(kEditor, "edit", "picture");
+  EXPECT_FALSE(q.started("a2"));
+  q.hang_up(kEditor);
+  q.wait_done("a2");
+  EXPECT_EQ(q.order(), (Order{"a1", "t1", "picture", "a2"}));
+}
+
+TEST(Turns, AChunkHearsOfAnEditThatIsBetweenTwoRequests) {
+  Queue q({.quiet = kNever, .grace = 0ms, .bound = kNever});
+  q.ask(kMaster, "chunk", "a1");
+  q.wait_started("a1");
+  EXPECT_EQ(q.waiting(), pd::Waiting::Nobody);
+  q.do_at_once(kEditor, "text", "t1");
+  EXPECT_EQ(q.waiting(), pd::Waiting::Edit);
+  q.hang_up(kEditor);
+  EXPECT_EQ(q.waiting(), pd::Waiting::Nobody);
+  q.end("a1");
+}
+
+// A lint of a whole film, say, takes long and asks for no picture.
+TEST(Turns, ALongJobInTheOtherLaneIsNoEdit) {
+  Queue q({.quiet = 0ms, .grace = 0ms, .bound = kNever, .work = 200ms});
+  q.do_at_once(kMaster, "chunk", "a1");
+  q.ask(kEditor, "text", "lint");
+  q.wait_started("lint");
+  const auto began = q.started_at("lint");
+  q.ask(kMaster, "chunk", "a2");
+  q.wait_started("a2");
+  EXPECT_GE(q.started_at("a2") - began, 150ms);
+  EXPECT_EQ(q.waiting(), pd::Waiting::Nobody);
+  q.end("a2");
+  q.end("lint");
+}
+
+// An edit's text that waits for the lane's workers is as much of an edit as one that has them.
+TEST(Turns, AnEditThatWaitsInTheOtherLaneIsOneToo) {
+  Queue q({.quiet = 0ms, .grace = 0ms, .bound = kNever, .work = 200ms});
+  q.do_at_once(kMaster, "chunk", "a1");
+  q.ask(kOther, "text", "lint");
+  q.ask(kOther + 1, "text", "another");
+  q.wait_started("lint");
+  q.wait_started("another");
+  std::this_thread::sleep_for(210ms);
+  const auto asked = pd::SteadyClock::now();
+  EXPECT_EQ(q.ask(kEditor, "text", "t1"), 2u);
+  q.end("a2");
+  q.ask(kMaster, "chunk", "a2");
+  q.wait_done("a2");
+  EXPECT_GE(q.started_at("a2") - asked, 200ms);
+  for (const char* n : {"lint", "another", "t1"}) q.end(n);
+}
+
+// The moment between two jobs of a lane, when no worker has work, is not the shutdown's.
+TEST(Turns, AJobAloneWaitsForWhatIsQueuedBeforeIt) {
+  for (int i = 0; i < 40; ++i) {
+    Queue q({});
+    q.ask(kEditor, "edit", "e1");
+    q.wait_started("e1");
+    q.end("e2");
+    q.ask(kOther, "edit", "e2");
+    q.end("down");
+    q.ask(4, "alone", "down");
+    q.end("e1");
+    q.wait_done("down");
+    EXPECT_EQ(q.order(), (Order{"e1", "e2", "down"}));
+  }
+}
+
+// The daemon's shutdown: after what is not patient, before what is.
+TEST(Turns, AJobAloneGoesBeforeTheChunksThatWait) {
+  Queue q({.quiet = kNever, .grace = 0ms, .bound = kNever});
+  q.do_at_once(kMaster, "chunk", "a1");
+  q.do_at_once(kEditor, "edit", "e1");
+  q.ask(kEditor, "text", "t1");
+  q.wait_started("t1");
+  q.end("a2");
+  q.ask(kMaster, "chunk", "a2");
+  EXPECT_EQ(q.ask(kOther, "alone", "down"), 1u);
+  q.ask(4, "text", "t2");  // a worker of its lane is free, but it came after
+  std::this_thread::sleep_for(50ms);
+  EXPECT_EQ(q.order(), (Order{"a1", "e1", "t1"}));
+  q.end("t1");
+  q.wait_started("down");
+  std::this_thread::sleep_for(50ms);
+  EXPECT_EQ(q.order(), (Order{"a1", "e1", "t1", "down"}));
+  q.end("down");
+  q.wait_started("t2");
+  q.end("t2");
 }
 
 TEST(Turns, AStopDoesNotWaitForAChunksTurn) {

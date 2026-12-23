@@ -358,6 +358,11 @@ TEST(Captures, ClipsStartingTogetherShareTheirInstant) {
         EXPECT_DOUBLE_EQ(end.nodes[m[k]][P::Translation][0], expect[k][0]) << reversed << k;
         EXPECT_DOUBLE_EQ(end.nodes[m[k]][P::Translation][1], expect[k][1]) << reversed << k;
       }
+      const SceneEvaluator::Impl& kept = impl_of(*e);
+      EXPECT_FALSE(kept.states.kept.empty());
+      e->release_scratch();
+      EXPECT_TRUE(kept.states.kept.empty() && kept.scratch.free.empty() && kept.scratch.free_done.empty());
+      EXPECT_EQ(e->evaluate(21 * s.frame).nodes[m[0]][P::Translation], end.nodes[m[0]][P::Translation]);
     }
   }
 }
@@ -466,7 +471,7 @@ TEST(Captures, AProgressClipReadsTheSecondsSinceItsStart) {
   auto ef = evaluator(*bf);
   ASSERT_TRUE(ef);
   for (std::int64_t k = 0; k < 20; ++k) {
-    const auto near_times = ee->step_times(3 + k, 4), far_times = ef->step_times(far_lead + k, 4);
+    const auto near_times = ee->step_times(3 + k, {4}), far_times = ef->step_times(far_lead + k, {4});
     for (std::size_t q = 0; q < 4; ++q) {
       const double a = ee->evaluate(near_times[q]).nodes[early.y][P::Value][1];
       const double b = ef->evaluate(far_times[q]).nodes[far.y][P::Value][1];
@@ -519,7 +524,7 @@ TEST(Captures, EachShutterStepReadsItsOwnElapsedTime) {
     EXPECT_EQ(root(bytes).overlay()->steps()->size(), elapsed ? 4u : 1u) << elapsed;
     if (!elapsed) continue;
     const std::int64_t start = 2 * s.frame;
-    for (std::int64_t t : e->step_times(frame, 4))
+    for (std::int64_t t : e->step_times(frame, {4}))
       EXPECT_DOUBLE_EQ(e->evaluate(t).nodes[a][P::Translation][0], FrameGrid::seconds(t - start) * 6.0) << t;
   }
 }
@@ -802,7 +807,7 @@ TEST(Captures, AShardLateInAChainRendersAsFromFrameZero) {
     pool.emplace_back([&, k] {
       for (std::int64_t f = frames - 1 - k; f >= 0; f -= 4) {
         ir::Diagnostics d;
-        if (auto b = threaded->snapshot(f, 1, d)) mine[std::size_t(f)] = std::move(*b);
+        if (auto b = threaded->snapshot(f, {1}, d)) mine[std::size_t(f)] = std::move(*b);
       }
     });
   for (std::thread& t : pool) t.join();
@@ -1543,7 +1548,7 @@ TEST(Release, EqualBytesInAnyFrameOrderAndOnThreads) {
     pool.emplace_back([&, k] {
       for (std::int64_t f = frames - 1 - k; f >= 0; f -= 4) {
         ir::Diagnostics d;
-        if (auto b = threaded->snapshot(f, 1, d)) mine[std::size_t(f)] = std::move(*b);
+        if (auto b = threaded->snapshot(f, {1}, d)) mine[std::size_t(f)] = std::move(*b);
       }
     });
   for (std::thread& t : pool) t.join();

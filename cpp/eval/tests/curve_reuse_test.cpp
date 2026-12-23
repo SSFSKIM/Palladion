@@ -426,7 +426,7 @@ TEST(CurveReuse, ConstantAndVaryingCurvesFromSeveralThreadsAtOnce) {
     pool.emplace_back([&, k] {
       auto check = [&](std::int64_t f) {
         ir::Diagnostics d;
-        const auto b = shared->snapshot(f, 2, d);
+        const auto b = shared->snapshot(f, {2}, d);
         ++calls[std::size_t(k)];
         if (!b || *b != want[std::size_t(f)]) wrong[std::size_t(k)].push_back(f);
       };
@@ -504,7 +504,7 @@ TEST(CurveReuseCost, DISABLED_PlotAtRest) {
       for (int on : {0, 1}) {
         std::optional<ReuseOff> off;
         if (!on) off.emplace();
-        ASSERT_TRUE(e[on]->snapshot(first - 1, steps, d)) << messages(d);
+        ASSERT_TRUE(e[on]->snapshot(first - 1, {steps}, d)) << messages(d);
       }
     }
     std::vector<double> ms[2];
@@ -516,7 +516,7 @@ TEST(CurveReuseCost, DISABLED_PlotAtRest) {
         for (std::int64_t f = first; f < end; ++f) {
           ir::Diagnostics d;
           const auto t0 = Clock::now();
-          const auto got = e[on]->snapshot(f, steps, d);
+          const auto got = e[on]->snapshot(f, {steps}, d);
           const auto t1 = Clock::now();
           ASSERT_TRUE(got) << messages(d);
           ASSERT_TRUE(*got == want[std::size_t(f - first)])

@@ -12,8 +12,10 @@
 
 #include "palladion/graph/key.h"
 #include "palladion/render/loop/engine.h"
+#include "made_ranges.h"
 #include "no_load_guard.h"
 #include "product_cases.h"
+#include "residents.h"
 #include "support.h"
 
 namespace palladion::render::loop {
@@ -129,7 +131,9 @@ struct EngineTestPeer {
     for (const auto& [hash, i] : plan.ids) e.keys_.emplace(hash, i + 1);
     auto job = plan.job;
     job.spec.streams.front().positions = 1;
-    e.seedJob(job, 0, plan.desc);
+    auto desc = std::make_shared<Described>(*plan.desc);
+    if (resident) desc->residents = e.residents()->request(madeRequest({{11, 256}}));
+    e.seedJob(job, 0, desc);
     Event event;
     event.kind = Event::Kind::AddJob;
     event.spec = job.spec;
@@ -146,8 +150,10 @@ struct EngineTestPeer {
           Event a;
           a.kind = x.kind == Effect::Kind::Describe ? Event::Kind::Described : Event::Kind::Finished;
           a.job = x.job;
-          if (resident && x.kind == Effect::Kind::Describe) a.ranges = {RangeNeed{11, 256}};
+          if (resident && x.kind == Effect::Kind::Describe) a.set = e.residents_->rangeSet(desc->residents);
           e.post(a);
+        } else if (x.kind == Effect::Kind::Load) {
+          e.doLoad(x);
         } else if (x.kind == Effect::Kind::Instantiate) {
           e.doInstantiate(x, false);
         } else {

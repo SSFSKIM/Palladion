@@ -26,7 +26,7 @@ two shutter steps. Add `--full-hd` for twelve frames from the same start at
 
 - The trace backend runs no shader and cannot produce a view's GPU pool report.
   It checks real package preparation against N1's oracle and the loop's named
-  rejection of a missing mesh, not image delivery.
+  refusal of a mesh larger than the budget, not image delivery.
 - Lavapipe and hardware run the real view, composite, RGBA8 output and sinks.
   Each `window-{1,3}/` contains `graph.rgba` and `movie.mkv` from **the same
   readback holds**. The check compares decoded FFV1 pixels, not Matroska metadata.
@@ -41,11 +41,8 @@ two shutter steps. Add `--full-hd` for twelve frames from the same start at
   The report gives actual minus reference, per-frame counts and bounds,
   and maximum and mean absolute errors per channel over all pixels.
 
-The preloaded store (`palladion/render/source/meshes.h`, the one the daemon uses)
-is not a streaming policy. Every mesh referenced anywhere in the requested interval
-must fit together and be published before adding the job. The test subtracts the
-device's actual charge from its resident limit and forbids additional loads. The source describes each
-position again in the demand pass; it does not replay preflight descriptions.
+The engine loads each frame's meshes before it draws the frame, and keeps them for the next window's job on the same
+engine. The source describes each position again in the demand pass; it does not replay preflight descriptions.
 
 ## Every scene, beside today's renderer
 

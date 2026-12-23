@@ -39,6 +39,7 @@
 #include <string>
 #include <vector>
 
+#include "palladion/eval/opened_package.h"
 #include "palladion/eval/scene.h"
 #include "palladion/ir/diagnostics.h"
 #include "palladion/scene/description.h"
@@ -64,8 +65,8 @@ struct OpenOptions {
 /// Opening, stage by stage (untimed figures from a steady clock; the plan's D8 table).
 struct OpenStages {
   double read_ms = 0;      // the file read (open_file only)
-  double verify_ms = 0;    // parse_container(Verify::Full): every resource and the package hash
-  double create_ms = 0;    // SceneEvaluator::create
+  double verify_ms = 0;    // parse_container(Verify::Full): every resource and the package hash (from bytes only)
+  double create_ms = 0;    // SceneEvaluator::create, or the wait for it; nothing where the package's was made before
   double analysis_ms = 0;  // what varies (D5)
   double resident_ms = 0;  // the resident evaluation (Impl::evaluate at the first instant)
   double records_ms = 0;   // the paint order, which records are resident, and their scene maps (the records
@@ -150,6 +151,9 @@ class OpenedScene {
   /// SceneEvaluator::create refuses it (D15).
   static std::shared_ptr<const OpenedScene> open(std::vector<std::uint8_t> bytes, ir::Diagnostics& diagnostics,
                                                  const OpenOptions& options = {});
+  /// The same of a package its caller opened: its bytes, container and evaluator are shared, not made again.
+  static std::shared_ptr<const OpenedScene> open(std::shared_ptr<const eval::OpenedPackage> package,
+                                                 ir::Diagnostics& diagnostics, const OpenOptions& options = {});
   static std::shared_ptr<const OpenedScene> open_file(const std::filesystem::path& path, ir::Diagnostics& diagnostics,
                                                       const OpenOptions& options = {});
   ~OpenedScene();
@@ -172,11 +176,11 @@ class OpenedScene {
   };
   std::vector<Formula> formulas() const;
 
-  /// Whether frames `a` and `b` under `shutter_steps` have the same description because nothing
+  /// Whether frames `a` and `b` under `shutter` have the same description because nothing
   /// the frame program evaluates can vary from the first shutter step of the earlier to the last
   /// of the later (a run of identical frames found without describing them). False when a frame
-  /// is out of range or shutter_steps is 0.
-  bool holds_between(std::int64_t a, std::int64_t b, std::uint32_t shutter_steps) const;
+  /// is out of range or the shutter is at fault.
+  bool holds_between(std::int64_t a, std::int64_t b, const eval::Shutter& shutter) const;
 
   /// Frames [first, end) as the longest runs holds_between proves, in order and without a gap (a frame that
   /// equals neither neighbour is a run of one). One pass over the frames and over what changes in the scene.
@@ -184,7 +188,7 @@ class OpenedScene {
     std::int64_t first = 0, length = 0;
     bool operator==(const Run&) const = default;
   };
-  std::vector<Run> runs(std::int64_t first, std::int64_t end, std::uint32_t shutter_steps) const;
+  std::vector<Run> runs(std::int64_t first, std::int64_t end, const eval::Shutter& shutter) const;
 
   /// Every mesh a frame of the scene can draw (Draw3::mesh), each once, in node order: what a renderer
   /// that keeps meshes on the device can load before its first frame.
@@ -203,12 +207,7 @@ class OpenedScene {
   const Impl& impl() const { return *impl_; }
 
  private:
-  friend class SceneCache;
   OpenedScene();
-  /// `verified`: the bytes are known to be bytes a full verification accepted (the cache verified
-  /// them, or its caller's container was), so they are parsed for structure only.
-  static std::shared_ptr<const OpenedScene> open_bytes(std::vector<std::uint8_t> bytes, bool verified,
-                                                       ir::Diagnostics& diagnostics, const OpenOptions& options);
   std::unique_ptr<Impl> impl_;
 };
 
@@ -306,18 +305,18 @@ class Worker {
   Worker(Worker&&) noexcept;
   Worker& operator=(Worker&&) noexcept;
 
-  /// The description of `frame` under the preset's `shutter_steps`, or nothing with the
+  /// The description of `frame` under the preset's `shutter`, or nothing with the
   /// diagnostics SceneEvaluator::snapshot gives for the frame (D15): SNAPSHOT_INVALID for a frame
-  /// out of range or zero steps, PLOT_UNRESOLVED, SNAPSHOT_INVALID for a transform that is not
+  /// out of range or a shutter at fault, PLOT_UNRESOLVED, SNAPSHOT_INVALID for a transform that is not
   /// finite.
-  std::shared_ptr<const FrameDescription> describe(std::int64_t frame, std::uint32_t shutter_steps,
+  std::shared_ptr<const FrameDescription> describe(std::int64_t frame, const eval::Shutter& shutter,
                                                    ir::Diagnostics& diagnostics);
 
   /// The description's oracle (D4, D18): the frame's full evaluation at every shutter step, written
   /// by the same writer with nothing kept, no memo and no resident record, in the paint order of
   /// the sort-everything walk. Nothing for a frame describe() refuses before evaluating, or one the
   /// writer refuses; describe() equals it byte for byte, entities included.
-  std::shared_ptr<const FrameDescription> describe_oracle(std::int64_t frame, std::uint32_t shutter_steps) const;
+  std::shared_ptr<const FrameDescription> describe_oracle(std::int64_t frame, const eval::Shutter& shutter) const;
 
   /// Its counters, the memos' included.
   WorkerCounts counts() const;

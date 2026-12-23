@@ -11386,6 +11386,89 @@ TEST(Room, OutstandingReadsWhatMayComeBackAndAFreeInProgress) {
     K->release();
 }
 
+// An owner's reclaim returns only once the frees another thread is making have ended. A product of two components whose
+// second the device refuses leaves the first to be freed, speculative: with the device already short of memory (the
+// second refusal), that free is no return and calls nobody, so an owner that saw it pending would wait for ever. `held`:
+// the backend answers it with a submission in flight, as Metal does, which is delivered before the free's thread hands it
+// back, so it comes back due. The other thread is a second owner's and no reclaim thread, which would hide what is missed.
+namespace {
+void reclaimBesideAFree(bool held) {
+    DeviceOptions o;
+    o.budgets.derived = 1 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto& core = detail::coreOf(f.d());
+    auto frame = f.admit(4 * KiB);
+    ASSERT_TRUE(frame);
+    Builder b;
+    b.compute({{b.scratch(4 * KiB), W, kStageCompute}});
+    const Serial s = held ? f.submitAll(f.record(frame, b.build())) : 0;
+    const std::vector<ComponentDesc> two{{SlotKind::Bytes, 64 * KiB, {}, "a"}, {SlotKind::Bytes, 64 * KiB, {}, "b"}};
+    f.t->capMemory(f.t->liveBytes() + 96 * KiB);
+    auto first = f.d().product(f.d().derivedBudget(), two, "p");
+    ASSERT_TRUE(first->refused().waits()) << first->refusal();
+    ASSERT_EQ(first->refused().ticket().obstacle(), RoomObstacle::Device);
+    ASSERT_TRUE(f.d().reclaim());
+    EXPECT_EQ(f.d().outstanding().pendingFrees, 0u);
+    core.armPark(detail::Core::ParkPoint::Freed);
+    if (held) f.t->parkFrees(s);
+    auto again = f.d().product(f.d().derivedBudget(), two, "p", first->refused().lineage());
+    EXPECT_TRUE(again->refused().waits()) << again->refusal();
+    std::thread other([&] { f.d().reclaim(); });
+    const bool parked = core.waitParked(detail::Core::ParkPoint::Freed, 5000);
+    std::atomic<int> calls{0};
+    EXPECT_TRUE(f.d().derivedBudget().whenRoom(again->refused().ticket(), [&] { ++calls; }));
+    const uint64_t during = f.d().outstanding().pendingFrees;
+    if (held) f.t->completeAll();  // the device releases the memory, and the submission is delivered
+    std::atomic<bool> back{false};
+    uint64_t after = 0;
+    std::thread owner([&] {
+        f.d().reclaim();
+        after = f.d().outstanding().pendingFrees;
+        back = true;
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    const bool early = back;
+    core.releasePark(detail::Core::ParkPoint::Freed);
+    owner.join();
+    other.join();
+    if (held) f.t->parkFrees(0);
+    frame->release();
+    ASSERT_TRUE(parked) << "nothing was freed";
+    EXPECT_EQ(during, 1u);
+    EXPECT_FALSE(early) << "reclaim returned beside a free in progress";
+    EXPECT_EQ(after, 0u);
+    EXPECT_EQ(calls.load(), 0) << "the free of what no call published called a ticket";
+}
+}  // namespace
+TEST(Room, ReclaimWaitsForAnotherThreadsFrees) { reclaimBesideAFree(false); }
+TEST(Room, ReclaimAsksAgainForWhatAnotherThreadHandsBackDue) { reclaimBesideAFree(true); }
+
+// A ticket called inside a step, here by the bound the system's budget gives back while the step has a texture to free, may
+// call reclaim: it does not wait for the frees of its own step.
+TEST(Room, ReclaimInsideATicketsCallReturns) {
+    DeviceOptions o;
+    o.budgets.frame = 64 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto held = f.admit(4 * MiB);
+    ASSERT_TRUE(held);
+    f.t->memoryBudget(f.t->budgetedBytes() - 1 * MiB);
+    ASSERT_TRUE(f.d().reclaim());  // the frame pool's bound is lowered
+    Reservation r;
+    r.scratch = 8 * MiB;
+    const Admission waits = f.d().admit(f.d().frameBudget(), r);
+    ASSERT_TRUE(waits.refused.waits()) << waits.what;
+    int calls = 0;
+    ASSERT_TRUE(f.d().frameBudget().whenRoom(waits.refused.ticket(), [&] { ++calls, f.d().reclaim(); }));
+    f.d().allocateTexture(f.d().residentBudget(), {Format::RGBA8Unorm, 16, 16, 1, 1, 1, kTexSampled}, "retired").reset();
+    ASSERT_EQ(f.d().outstanding().pendingFrees, 1u);
+    f.t->memoryBudget(f.t->budgetedBytes() + 64 * MiB);
+    ASSERT_EQ(calls, 0);
+    f.d().reclaim();
+    EXPECT_EQ(calls, 1);
+    EXPECT_EQ(f.d().outstanding().pendingFrees, 0u);
+    held->release();
+}
+
 // Device::outstanding counts a make in flight: a range's memory parked at ParkPoint::Made, between its reservation and
 // its exit, is one maker; once it publishes, none.
 TEST(Room, OutstandingCountsAMakeInFlight) {

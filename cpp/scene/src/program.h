@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "palladion/eval/opened_package.h"
 #include "palladion/ir/container.h"
 #include "palladion/scene/description.h"
 #include "palladion/scene/frame_program.h"
@@ -140,9 +141,9 @@ class Varies {
   /// Per node with a paint step of ever(), the frames at which its opacity and stroke scale are needed (what it and
   /// its subtree draw); at the other frames its paint step runs for its visibility alone, if at all. Empty when off.
   const Frames& opacity_needed(std::uint32_t node) const { return opacity_[node]; }
-  /// OpenedScene::runs over [first, end) at `shutter_steps`: neighbours (f - 1, f) are one run when
+  /// OpenedScene::runs over [first, end) at `shutter`: neighbours (f - 1, f) are one run when
   /// they need the same steps and none of those changes from f - 1's first instant to f's last.
-  void runs(std::int64_t first, std::int64_t end, std::uint32_t shutter_steps, std::vector<OpenedScene::Run>& out) const;
+  void runs(std::int64_t first, std::int64_t end, const eval::Shutter& shutter, std::vector<OpenedScene::Run>& out) const;
 
   /// Everything that makes a step vary by itself, joined over the steps and disjoint, in order of time: a span
   /// [t0, t1] at least a frame long varies (any) exactly when some change has first <= t1 and t0 < last. (A step
@@ -412,9 +413,8 @@ void check_place(std::span<const std::int32_t> place, std::size_t owned);
 namespace palladion::scene {
 
 struct OpenedScene::Impl {
-  std::vector<std::uint8_t> bytes;  // the package's file, owned (ir::Container is spans over it)
-  ir::Container container;
-  std::optional<eval::SceneEvaluator> evaluator;
+  std::shared_ptr<const eval::OpenedPackage> package;
+  const eval::SceneEvaluator* evaluator = nullptr;  // the package's
   const detail::EvalImpl* e = nullptr;
   std::unique_ptr<detail::Varies> varies;
   OpenStages stages;

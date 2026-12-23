@@ -23,6 +23,7 @@ table PresetSettings {
   output_transform:string (id: 5);   // e.g. "sRGB"
   expr_evaluator:ExprEvaluator (id: 6);
   tier0_mode:Tier0Mode (id: 7);
+  shutter_angle:uint = 360 (id: 8);  // how much of the frame the steps cover, 1 to 360: 360 is all of it
 }
 
 table PassPreference {

@@ -178,6 +178,11 @@ tools/measure --quiet-gpu python3 -u cpp/render/source/tests/encoded.py build/en
 - `--two` adds `...-two`: two sessions, each on a segment with half of the pictures to draw, into one file.
   Each is one encoder engine at 1080p. At 4K one session already uses both of the L4's engines.
   `--cold-two` opens both inside the clock, as `--cold` does.
+- `--strips` adds `...-strips`: at 4K the sink encodes only the strips of a picture whose rows changed, by the
+  source's lists of rows, in the parts of the film where that costs less than whole pictures
+  (`docs/doperpowers/plans/2026-12-22-c12-n4-strips.md`). `in_strips` of the `coded` pictures were made of
+  `strips` strips, and `equal` ones were not encoded, since no row of them had changed. `--cold-strips` opens those
+  sessions inside the clock too.
 - `fps` runs from the first frame asked for to the closed file, and for `...-cold` from opening the
   encoder. `fps_to_file` adds the opening where it came first: compare today's with the cold row's for one
   video, and `fps` for a run of videos, over which the new core keeps its session open.

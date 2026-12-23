@@ -270,8 +270,10 @@ class ClipGraph {
 
 /// The build's check (resolve_tracks): EXPR_READ_CYCLE when clips need one
 /// another's captures or ends at one instant. True, and nothing to do, for a
-/// package with no captured read and no WarpClip.
+/// package with no captured read and no WarpClip. `order` as resolve_tracks takes it: without
+/// it the reads are checked here, and their graph made.
 bool check_captures(const schema::ScenePackage& package, std::span<const schema::SolvedInterval> solved,
-                    std::span<const Predecessor> predecessors, ir::Diagnostics& diagnostics);
+                    std::span<const Predecessor> predecessors, ir::Diagnostics& diagnostics,
+                    std::optional<ReadGraph> order = std::nullopt);
 
 }  // namespace palladion::eval

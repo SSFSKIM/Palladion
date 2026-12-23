@@ -472,10 +472,7 @@ bool rewrite_typeset_results(ir::PackageBuild& build, std::span<const TypesetRew
 
 std::uint64_t typeset_calls() { return g_typeset_calls.load(std::memory_order_relaxed); }
 
-namespace detail {
-// Declared in session_build.h (the session build reports its own count, C3 bake session).
 std::uint64_t typeset_calls_on_this_thread() { return t_typeset_calls; }
-}  // namespace detail
 
 bool typeset_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics) {
   std::vector<Job> jobs;

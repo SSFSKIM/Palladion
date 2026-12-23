@@ -23,6 +23,7 @@
 #include "palladion/media/sink.h"
 #include "palladion/media/video.h"
 #include "palladion/render/delegate/delegate.h"
+#include "opened_packages.h"
 
 namespace palladion::daemon::jobs::detail {
 
@@ -44,13 +45,19 @@ struct Gpu {
   std::vector<std::pair<std::string, std::unique_ptr<dl::RenderDelegate>>> delegates;
 };
 
+// What the frame loop does not draw, by its device, the preset, the sink or the scene: nothing failed, and the present
+// renderer may draw it. Anything else that a loop's job throws is a failure, which no other renderer covers up.
+struct LoopRefusal : JobError {
+  using JobError::JobError;
+};
+
 /// The present renderer's device, created by the first job that needs it. JobError in a daemon of the frame loop alone,
-/// whose device is chunks_loop.cpp's.
+/// whose device is loop_request.cpp's.
 Gpu& gpu();
 /// Lets go of the memory the present renderer keeps between jobs, for the frame loop's device beside it. False where it
 /// keeps none.
 bool drop_present_renderers();
-/// The other way round (chunks_loop.cpp): before the present renderer draws.
+/// The other way round (loop_request.cpp): before the present renderer draws.
 void drop_loop_memory();
 std::uint32_t backend_errors(Gpu& g);
 /// Whether the backend reported an error since `before`; then every renderer is dropped (jobs.cpp says why).
@@ -61,6 +68,8 @@ void refuse_on_backend_errors(Gpu& g, std::uint32_t before, const char* job);
 std::string preset_name(const W::RenderSettings* s);
 std::string overlay_name(const W::RenderSettings* s);  // as asked for: empty where it was not
 void require_drawable(const W::RenderSettings* s, const dl::PackageFrames& pkg, bool by_loop = false);
+/// The request's shutter written into a preset's settings (eval::choose_shutter), for the resolvers of both renderers.
+void set_shutter(schema::PresetSettingsT& settings, const W::RenderSettings* s);
 rhi::ResolvedPreset resolve_preset(Gpu& g, const W::RenderSettings* s);
 dl::RenderDelegate& delegate_for(Gpu& g, rhi::ResolvedPreset preset, ir::Diagnostics& d);
 std::string device_name(const rhi::Device& dev);
@@ -89,14 +98,31 @@ JobReply reply_of(flatbuffers::FlatBufferBuilder& fbb, flatbuffers::Offset<T> ro
   return r;
 }
 
+/// As `write`, for a job that runs beside others of its kind (Lane::Processor): where two requests name one path, the
+/// file of the one that arrived last stays, whichever ends first. Of the other nothing is written, as if it had been
+/// replaced at once.
+void write_in_order(const JobRequest& q, const fs::path& path, std::span<const std::uint8_t> bytes);
+
 double seconds_since(std::chrono::steady_clock::time_point t0);
+/// Where a job's time went, part after part, for the daemon's log.
+class Laps {
+ public:
+  /// Ends a part: what passed since the one before it, or since this was made.
+  void operator()(const char* part);
+  const std::string& text() const { return text_; }  // "package 1.2, picture 3.4"; in ms
+
+ private:
+  std::chrono::steady_clock::time_point last_ = std::chrono::steady_clock::now();
+  std::string text_;
+};
 ir::Hash build_id(const JobRequest& q);
 
 bool same_package(const flatbuffers::String* want, const ir::Hash& have, ir::Diagnostics& d);
 // The package of a render-side request, or the outcome that says why there is none.
 template <class R>
 std::unique_ptr<dl::PackageFrames> open_package(const JobRequest& q, const R& r, ir::Diagnostics& d) {
-  std::unique_ptr<dl::PackageFrames> pkg = dl::PackageFrames::open(resolve(q, r.package(), "package"), d);
+  std::unique_ptr<dl::PackageFrames> pkg =
+      dl::PackageFrames::open(opened_packages().open(resolve(q, r.package(), "package"), d), d);
   if (pkg && !same_package(r.package_hash(), pkg->container().package_hash, d)) return nullptr;
   return pkg;
 }

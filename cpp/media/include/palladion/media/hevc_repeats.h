@@ -107,6 +107,8 @@ public:
     // encoder's next one refers to. A run with the oldest picture kept across it spans at most 2^15 pictures (nine
     // minutes at 60 a second): a longer hold needs a key frame inside it.
     bool frame(std::span<const uint8_t> annexB, uint32_t repeats);
+    // So many more repeats of the last frame, for a caller that hears of them later.
+    bool more(uint32_t repeats);
     bool endPart();
 
     HevcRefusal refusal() const;

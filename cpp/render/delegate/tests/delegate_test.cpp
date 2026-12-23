@@ -3,8 +3,10 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <set>
 #include <tuple>
 
+#include "../../../eval/src/scene_impl.h"
 #include "palladion/render/delegate/delegate.h"
 #include "palladion/render/frame/view_transform.h"
 #include "skeleton_package.h"
@@ -49,6 +51,28 @@ TEST(Delegate, UnknownPresetIsNamed) {
   std::string error;
   EXPECT_FALSE(dl::resolve_builtin("no-such-preset", caps(rhi::Backend::Metal, "GPU", "1"), 0, 0, &error));
   EXPECT_NE(error.find("preview"), std::string::npos) << error;
+}
+
+TEST(Delegate, TheKeyIsOfTheShutterThatIsDrawn) {
+  rhi::Caps device = caps(rhi::Backend::Metal, "GPU", "1");
+  device.sampleCounts = 1 | 4;
+  const auto key = [&](std::uint32_t steps, std::uint32_t angle) {
+    std::string error;
+    const auto p = dl::resolve_builtin("shared", device, 0, 0, &error, [&](palladion::schema::PresetSettingsT& s) {
+      palladion::eval::choose_shutter(s, steps, angle);
+    });
+    EXPECT_TRUE(p) << error;
+    return p ? p->key : ir::Hash{};
+  };
+  std::string error;
+  const auto plain = dl::resolve_builtin("shared", device, 0, 0, &error);
+  ASSERT_TRUE(plain) << error;
+  EXPECT_EQ(key(0, 0), plain->key);
+  EXPECT_EQ(key(1, 0), plain->key);
+  EXPECT_EQ(key(1, 90), plain->key);
+  EXPECT_EQ(key(0, 90), key(8, 90)) << "an angle alone is not drawn as its key says";
+  EXPECT_EQ(key(4, 0), key(4, 180));
+  EXPECT_EQ((std::set<ir::Hash>{plain->key, key(4, 90), key(4, 180), key(8, 90), key(8, 360)}).size(), 5u);
 }
 
 TEST(Delegate, AnOutputSizeBeyondTheDevicesTextureLimitIsRefused) {
@@ -164,16 +188,33 @@ TEST(Delegate, PackageSideRefusesWhatIsNotABuiltPackage) {
   EXPECT_TRUE(d.contains("PACKAGE_INVALID"));
 }
 
+TEST(Delegate, AKeptPackageKeepsNoFramesStorageOfARequest) {
+  ir::Diagnostics d;
+  const auto kept = palladion::eval::OpenedPackage::open(dl::test::skeleton_package(), d);
+  ASSERT_TRUE(kept && kept->evaluator(d)) << dl::test::et::messages(d);
+  const auto& e = palladion::eval::impl_of(*kept->evaluator(d));
+  std::optional<std::vector<std::uint8_t>> first;
+  for (int request = 0; request < 2; ++request) {
+    const auto pkg = dl::PackageFrames::open(kept, d);
+    const auto frame = pkg->snapshot(3, {8}, d);
+    ASSERT_TRUE(frame);
+    if (!first) first = frame;
+    EXPECT_EQ(frame, first);
+    EXPECT_FALSE(e.step_scratch.free.empty() || e.builder_scratch.free.empty()) << "for the request's next frame";
+  }
+  EXPECT_TRUE(e.step_scratch.free.empty() && e.builder_scratch.free.empty());
+}
+
 TEST(Delegate, PackageSideGivesSnapshotsAndTheirResources) {
   ir::Diagnostics d;
   auto pkg = dl::PackageFrames::open(dl::test::skeleton_package(), d);
   ASSERT_NE(pkg, nullptr) << dl::test::et::messages(d);
   EXPECT_EQ(pkg->frame_count(), 16);
   EXPECT_EQ(pkg->frame_size(), kSceneFrame);  // what render_frames holds the output to
-  auto s0 = pkg->snapshot(0, 1, d);
+  auto s0 = pkg->snapshot(0, {1}, d);
   ASSERT_TRUE(s0);
   // Holds keep their keys; motion changes them.
-  auto key = [&](std::int64_t f) { return *ir::frame_key(*pkg->snapshot(f, 1, d)); };
+  auto key = [&](std::int64_t f) { return *ir::frame_key(*pkg->snapshot(f, {1}, d)); };
   EXPECT_NE(key(0), key(3));
   EXPECT_EQ(key(6), key(7));
   EXPECT_EQ(key(6), key(11));
