@@ -61,9 +61,9 @@ std::string refused(const std::function<void(Look&)>& change, bool undrawn = tru
   return messages(d);
 }
 
-TEST(PackageShader, AWholeOneBuildsAndIsNotDrawnYet) {
+TEST(PackageShader, AWholeOneBuilds) {
   EXPECT_EQ(refused([](Look&) {}), "");
-  EXPECT_NE(refused([](Look&) {}, false).find("NOT_DRAWN_YET"), std::string::npos);
+  EXPECT_EQ(refused([](Look&) {}, false), "");  // and is drawn
   // Without the stage that compiles it there is no package.
   Look l = look();
   ir::Diagnostics d;

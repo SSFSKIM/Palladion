@@ -113,8 +113,6 @@ bool check_drawn(const S::ScenePackage& pkg, ir::Diagnostics& d) {
       else if (l->angular_size() != ir::kSunAngularSize && l->angular_size() != 0)
         undrawn("is a sun of a stated width, which is not drawn yet: every sun's shadows and highlights are those of angle 0");
     }
-    if (const auto* effects = pkg.composition()->effects(); effects && std::find(effects->begin(), effects->end(), i) != effects->end())
-      undrawn("is a shader over the whole frame, which is not drawn yet");
   });
   return ok;
 }

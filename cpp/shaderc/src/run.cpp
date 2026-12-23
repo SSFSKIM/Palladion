@@ -230,24 +230,38 @@ struct RunnerOps {
       return texel(t.texel(level, std::uint32_t(x), std::uint32_t(y)));
     }
     const RunSampler& s = resource(reg(o[0])[1]).sampler;
-    level = std::uint32_t(std::clamp(std::nearbyint(lod), 0.0f, float(t.levels - 1)));
-    const std::uint32_t w = size_at(t.width, level), h = size_at(t.height, level);
-    const double u = double(real(o[1], 0)) * w + double(offset[0]), v = double(real(o[1], 1)) * h + double(offset[1]);
-    if (!(std::fabs(u) < 1e15 && std::fabs(v) < 1e15)) stop("samples a texture infinitely far from it");
-    const auto one = [&](std::int64_t x, std::int64_t y) { return t.texel(level, wrapped(x, w, s.wrap_u), wrapped(y, h, s.wrap_v)); };
+    // As the engine's samplers: enlarged, a square or the mean of four texels; reduced, that mean in two levels.
+    const float held = std::clamp(lod, 0.0f, float(t.levels - 1)), between = held - std::floor(held);
+    const auto four = [&](std::uint32_t l) {
+      const std::uint32_t w = size_at(t.width, l), h = size_at(t.height, l);
+      const double u = double(real(o[1], 0)) * w + double(offset[0]), v = double(real(o[1], 1)) * h + double(offset[1]);
+      if (!(std::fabs(u) < 1e15 && std::fabs(v) < 1e15)) stop("samples a texture infinitely far from it");
+      const auto one = [&](double x, double y) { return t.texel(l, wrapped(std::int64_t(x), w, s.wrap_u), wrapped(std::int64_t(y), h, s.wrap_v)); };
+      if (!s.smooth && !(lod > 0) && i->op != OpImageGather) {
+        const auto a = one(std::floor(u), std::floor(v));
+        return std::array{a, a, a, a, std::array<std::uint32_t, 4>{}};
+      }
+      const double x = std::floor(u - 0.5), y = std::floor(v - 0.5);
+      return std::array{one(x, y), one(x + 1, y), one(x, y + 1), one(x + 1, y + 1), std::array<std::uint32_t, 4>{as_bits(float(u - 0.5 - x)), as_bits(float(v - 0.5 - y))}};
+    };
+    level = std::uint32_t(held);
+    const auto near = four(level);
     if (i->op == OpImageGather) {
-      const std::int64_t x = std::int64_t(std::floor(u - 0.5)), y = std::int64_t(std::floor(v - 0.5));
       const std::uint32_t c = word(o[2]) & 3;
-      return texel({one(x, y + 1)[c], one(x + 1, y + 1)[c], one(x + 1, y)[c], one(x, y)[c]});
+      return texel({near[2][c], near[3][c], near[1][c], near[0][c]});
     }
-    if (!s.smooth) return texel(one(std::int64_t(std::floor(u)), std::int64_t(std::floor(v))));
-    const double fx = std::floor(u - 0.5), fy = std::floor(v - 0.5);
-    const float ax = float(u - 0.5 - fx), ay = float(v - 0.5 - fy);
-    const std::int64_t x = std::int64_t(fx), y = std::int64_t(fy);
-    const auto a = one(x, y), b = one(x + 1, y), c = one(x, y + 1), d = one(x + 1, y + 1);
+    const auto mean = [](const auto& q, std::size_t k) {
+      const float ax = as_float(q[4][0]), ay = as_float(q[4][1]);
+      return (as_float(q[0][k]) * (1 - ax) + as_float(q[1][k]) * ax) * (1 - ay) + (as_float(q[2][k]) * (1 - ax) + as_float(q[3][k]) * ax) * ay;
+    };
     std::array<std::uint32_t, 4> mix;
-    for (std::size_t k = 0; k < 4; ++k)
-      mix[k] = as_bits((as_float(a[k]) * (1 - ax) + as_float(b[k]) * ax) * (1 - ay) + (as_float(c[k]) * (1 - ax) + as_float(d[k]) * ax) * ay);
+    if (!s.smooth && !(lod > 0)) mix = near[0];
+    else
+      for (std::size_t k = 0; k < 4; ++k) mix[k] = as_bits(mean(near, k));
+    if (between > 0) {
+      const auto far = four(level + 1);
+      for (std::size_t k = 0; k < 4; ++k) mix[k] = as_bits(as_float(mix[k]) * (1 - between) + mean(far, k) * between);
+    }
     texel(mix);
   }
 
