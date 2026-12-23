@@ -43,6 +43,7 @@ inline constexpr std::string_view kCardContentDomain = "palladion.scene.card-con
 inline constexpr std::string_view kCardDomain = "palladion.scene.card.v1";
 inline constexpr std::string_view kViewDomain = "palladion.scene.view.v1";
 inline constexpr std::string_view kScene3Domain = "palladion.scene.scene3.v2";
+inline constexpr std::string_view kLightStepDomain = "palladion.scene.light-step.v1";
 inline constexpr std::string_view kDraw3ListDomain = "palladion.scene.draw3-list.v1";
 inline constexpr std::string_view kCardListDomain = "palladion.scene.card-list.v1";
 inline constexpr std::string_view kOverlayStepDomain = "palladion.scene.overlay-step.v3";
@@ -111,7 +112,8 @@ Hash draw2_hash(const Draw2& d, Bytes* preimage = nullptr);
 ///   vec(u32 output), u32 leaf_count, vec(f32 param), u32 u_samples, u32 v_samples,
 ///   f32x4 domain; then vec(f32x16 model), f32x4 base_color, f32 metalness, f32 roughness,
 ///   f32x3 emission, u8 translucent, u8 domain, u8 double_sided). A mesh contributes its
-///   hash alone; the kernel's fields follow only a kernel's hash.
+///   hash alone; the kernel's fields follow only a kernel's hash. A scene-referred draw that
+///   casts no shadow adds 2 to the last.
 Hash draw3_leaf(const Draw3& d, Bytes* preimage = nullptr);
 
 /// L2("palladion.scene.card-content.v3", Q(its records in paint order)).
@@ -123,13 +125,21 @@ Hash card_leaf(const Card& c, Bytes* preimage = nullptr);
 
 /// H("palladion.scene.view.v1", f32x3 background, f32x2 frame_size, f32 exposure_ev100,
 ///   vec(f32x16 view_from_world, u8 projection, f32 vertical_fov, f32 ortho_height, f32 near,
-///   f32 far)).
+///   f32 far)). The look is not in it (sections_digest).
 Hash view_hash(const View& v, Bytes* preimage = nullptr);
 
 /// H("palladion.scene.scene3.v2", vec(f32x3 direction, f32x3 color, f32 illuminance),
 ///   f32x3 environment, L2("palladion.scene.draw3-list.v1", Draw3 leaves),
-///   L2("palladion.scene.card-list.v1", Card leaves)), from the leaves as stored.
+///   L2("palladion.scene.card-list.v1", Card leaves)), from the leaves as stored. The lights and the environment
+///   are those of the first step; where there is more to its light than suns of the usual kind and one even sky, all
+///   of them still, vec(light_step_hash) over the steps follows.
 Hash scene3_hash(const Scene3& s, Bytes* preimage = nullptr);
+
+/// H("palladion.scene.light-step.v1", vec(u8 kind, f32 angular_size, f32 width, f32 height, u8 two_sided, u8 casts_shadows, f32x3
+///   direction, f32x16 place, f32x3 color, f32 strength), f32x9 sky, f32x3 fill): the light at one shutter step, by the
+///   values it has there and not by their places among the frame's, so that two steps' are equal exactly when their
+///   light is.
+Hash light_step_hash(const Scene3& s, std::size_t step, Bytes* preimage = nullptr);
 
 /// An overlay step's list, L2("palladion.scene.draw2-list.v1", Q(its records in resolved paint
 /// order)), from scratch (a worker's writer rehashes only the groups that changed, and its
@@ -137,12 +147,12 @@ Hash scene3_hash(const Scene3& s, Bytes* preimage = nullptr);
 Hash overlay_list_hash(std::span<const Draw2* const> draws, Bytes* preimage = nullptr);
 /// H("palladion.scene.overlay-step.v3", opt(f64x6 group transform, f64 group stroke scale),
 ///   list): the step's hash over its header and its list's hash.
-/// `base` (OverlayStep::base) adds to the bytes only where it is present.
+/// `base` and `groups` (OverlayStep) add to the bytes only where they are present.
 Hash overlay_step_hash(const std::optional<OverlayHeader>& header, const Hash& list, Bytes* preimage = nullptr,
-                       const std::optional<Vec3>& base = std::nullopt);
+                       const std::optional<Vec3>& base = std::nullopt, std::span<const DrawGroup> groups = {});
 
-/// H("palladion.scene.sections.v1", view, 3D, vec(overlay step)).
+/// H("palladion.scene.sections.v1", view, 3D, vec(overlay step)), and u8 look where it is not Film.
 Hash sections_digest(const Hash& view, const Hash& scene3, std::span<const Hash> overlay_steps,
-                     Bytes* preimage = nullptr);
+                     Bytes* preimage = nullptr, schema::Look look = schema::Look::Film);
 
 }  // namespace palladion::scene

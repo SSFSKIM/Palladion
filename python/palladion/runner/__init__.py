@@ -235,6 +235,7 @@ class _Parser(argparse.ArgumentParser):
 
 
 LOOKS = ("film", "vivid", "soft")  # palladion/ir/look.h's
+FILM_LOOK = "PALLADION_FILM_LOOK"  # in the environment of a film's scene: the look of one that states none
 
 
 def main_flags(argv: list[str] | None = None, *, strict: bool = True) -> argparse.Namespace:
@@ -266,8 +267,8 @@ def _parser(strict: bool) -> _Parser:
                    help="a sheet of frames A to B, at most twelve even ones: how something moves")
     p.add_argument("--preset", default="preview", help="render preset (default preview)")
     p.add_argument("--look", choices=LOOKS, default=None,
-                   help="how 3D light becomes colour: film (the presets' own: contrast), vivid (surface colours "
-                        "nearly as written) or soft (low contrast); flat 2D colours are the same in all")
+                   help="how 3D light becomes colour, whatever the scenes say (Scene(look=)): film (contrast), vivid "
+                        "(surface colours nearly as written) or soft (low contrast); flat 2D colours are the same in all")
     p.add_argument("--size", default=None, help="output size WxH, replacing the preset's")
     p.add_argument("--shutter-angle", type=_up_to(360), default=0, metavar="DEGREES",
                    help="motion blur of this shutter length, 1 to 360 degrees (360 is the whole frame); no blur "
@@ -487,7 +488,7 @@ class Runner:
     needs_blobs: bool = False  # the scene names a blob: the build checks it in C6's store
     package_hash: str = ""  # the build's: every later request names the package by it (Y8)
     shutter: tuple[int, int] = (0, 0)  # --shutter-angle and --shutter-steps, 0 where not given: of every picture
-    look: str = ""  # --look, of every picture too; the preset's own when empty
+    look: str = ""  # --look, of every picture too; the scene's own when empty
     report: dict = field(default_factory=lambda: {"format": "palladion.run-report/0", "jobs": [], "client": []})
     client: Client | None = None
     label: str = ""
@@ -1485,6 +1486,8 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     cache = not flags.no_cache
     size, strip = _size(flags.size), _strip(flags.strip)
     core = getattr(scene, "core", scene)  # the vocabulary's scene holds the core one
+    if core.look is None:
+        core.look = os.environ.get(FILM_LOOK) or None
     # The store the build checks blobs in: --blob-root, else the one the scene selected (the
     # timeline scene's `selected_blob_store`, which creates and imports nothing), the store its
     # narrations' bindings were read from; else C6's default rule. A --blob-root other than

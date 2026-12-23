@@ -9,8 +9,9 @@ one the video was made of. Otherwise it is thrown away and made of the right one
 chunk store whatever the two have in common.
 
 `touched` is a guess, and nothing but time depends on it: a scene is taken for unchanged when no Python
-file it had loaded is newer than its last run, nor the SDK. In a file that holds several scenes, as
-functions, it is one whose own text is as it was, and that of the functions it names.
+file it had loaded is newer than its last run, nor the SDK, and the film gives it the same look. In a file
+that holds several scenes, as functions, it is one whose own text is as it was, and that of the functions
+it names.
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ import time
 from pathlib import Path
 
 from palladion.film import Film
+from palladion.runner import FILM_LOOK
 
 LOADED = ".loaded.json"  # in a scene's output directory: `note`'s
 SDK = Path(__file__).resolve().parents[2]  # and the materializer
@@ -38,7 +40,7 @@ def note(out: Path, script: Path, seconds: float) -> None:
     files = {os.path.realpath(f) for m in list(sys.modules.values()) if isinstance(f := getattr(m, "__file__", None), str)}
     files = {str(script), *(f for f in files if not f.startswith(skipped))}
     since = time.time_ns() - int((seconds + .05) * 1e9)  # a file system's clock runs up to a tick behind this one
-    text = json.dumps({"since": since, "files": sorted(files)})
+    text = json.dumps({"since": since, "files": sorted(files), "look": os.environ.get(FILM_LOOK, "")})
     try:
         (out / LOADED).write_text(text)
     except OSError:
@@ -97,13 +99,13 @@ def touched(film: Film, script: Path, out: Path, daemon: Path) -> set[str]:
     for name, shot in film.scenes.items():
         try:
             loaded = json.loads((out / name / LOADED).read_text())
-            since, files = loaded["since"], loaded["files"]
+            since, files, look = loaded["since"], loaded["files"], loaded["look"]
         except (OSError, ValueError, KeyError):
             found.add(name)
             continue
         own = here if shot.path is None else os.path.realpath(os.path.join(script.parent, shot.path))
         newer = {f for f in files if stamps.setdefault(f, _stamp(f)) > since}
-        if own not in files or engine > since or newer - {here}:
+        if own not in files or engine > since or look != (film.look or "") or newer - {here}:
             found.add(name)
         elif newer:
             moved.add(name)

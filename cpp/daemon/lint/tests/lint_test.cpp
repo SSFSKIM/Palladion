@@ -597,6 +597,21 @@ TEST(Lint, AGradientThatMovesIsMotion) {
   EXPECT_EQ(codes(sky(false)), "DEAD_AIR");
 }
 
+TEST(Lint, ATextInAGroupFadedAsOneTouchesNothing) {
+  const auto under = [](double outer, double inner) {
+    et::Package p;
+    text(p, 0, 0);
+    const auto g = p.group(), h = p.group(g);
+    p.base(g, P::LayerOpacity, constant({outer}));
+    p.base(h, P::LayerOpacity, constant({inner}));
+    text(p, 0.6, 0.1, 4, h);
+    return codes(held(p)).find("TEXT_OVERLAP") != std::string::npos;
+  };
+  EXPECT_TRUE(under(1, 1));
+  EXPECT_FALSE(under(0, 1));
+  EXPECT_FALSE(under(0.6, 0.6));  // 0.36 of it shows
+}
+
 TEST(Lint, AFillThatBlendsOrThinsOutHidesNothing) {
   const auto under = [](const std::function<void(et::Package&, std::uint32_t)>& change) {
     et::Package p;  // two texts on each other, and a square over both

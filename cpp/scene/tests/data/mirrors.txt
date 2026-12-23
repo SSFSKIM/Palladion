@@ -6,14 +6,19 @@
 # D2 read (#783, schema 39): the shutter's angle and steps choose the instants; what an instant writes is the same.
 # C2 read (schema 40): what a draw is painted by and how it blends (writer.cpp painted, varies, presence), a
 # gradient's step in the read graph, and the paint box a geometry step leaves (the memo's GeometryEffect).
-frame_snapshot.cpp	9dd336e3a73fa25431c6834cefbe882c
+# C5 read (schema 41): a material's colour by value (writer.cpp kept_list, the description's ValueColor).
+# C5 read (schema 41): the frame's light, made for both writers by cpp/eval/src/frame_light.h; a draw's shadow; the look.
+# C2 read (schema 42): a step's groups (eval groups.h, which both use), the place of a clip and a mask among their
+# siblings (paint_key), a clip's one draw whatever is left of it (writer.cpp draws), and the base a group's blend needs.
+# A box read waits for its group's content, no clip or mask of it (varies.cpp takes the same nodes).
+frame_snapshot.cpp	08b27c7487901594f8ce4168f7d60058
 static_path.cpp	42a6ccc89bc1304e8cc1370d8419e1dd
 read_dependencies	88555a6e1f2b6186be1a965f3ca0149b
-# This branch: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
+# The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.
 progress_clip_varies	cc6e7060033d0c08750a2305370c3f0d
-facts_through_reads	e263ba77e4044ca561ab6cb44817aed2
-read_graph	0669a81d77867d842d016e0a7ded8f6b
+facts_through_reads	3007718338d95498b6e17a0c6cad8901
+read_graph	187e6c6eea8ba39bb649d64c3ca109d8
 point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b

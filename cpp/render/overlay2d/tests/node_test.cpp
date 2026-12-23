@@ -850,7 +850,7 @@ TEST(Overlay2dNode, EveryFixtureInstantiatesThroughTheCaptureAMixedFrameIncluded
     auto dev = gpu::trace::TraceDevice::running(c);
     const auto reg = registry({}, register_capture);
     for (const Fixture& f : fixtures(res)) {
-      mixed |= !f.d->scene3->lights.empty();
+      mixed |= !f.d->scene3->lamps.empty();
       FrameSetup s(*dev, reg, f.d, std::cref(res), true, Answer::Keep, f.steps);
       ASSERT_TRUE(s.error.empty()) << f.name << ": " << s.error;
       const Instantiated in = instantiate(s.ic);

@@ -195,6 +195,7 @@ Bounds path_bounds(const EvaluatedPath& p) {
 /// moves. A trimmed curve is clipped: the snapshot's cut runs after the trim, which is
 /// taken on the whole curve, so the trim does not slide (curve_clip.h).
 bool clips_curve(const NodePrep& p) {
+  if (p.part == S::Part::Clip) return false;  // its fill region is what it is for
   const ValueSource& fill = p.base[std::size_t(S::PropertyId::FillOpacity)];
   return p.embedding == S::Embedding::Screen && p.track[std::size_t(S::PropertyId::FillOpacity)] < 0 &&
          !fill.program && !fill.reads && !(fill.values[0] > 0) && !p.ops.dash;
@@ -378,8 +379,10 @@ class Preparer {
   bool node(std::uint32_t i);
   bool geometry(std::uint32_t i);
   void paints(std::uint32_t i);
+  void groups();
   bool source(std::uint32_t i, const S::Path2D& path);
   bool surface(std::uint32_t i, const S::ParametricSurface& s);
+  bool color_by(std::uint32_t i, const S::ColorBy& c);
   /// Node i's path resource as the source of its path operations (NodePrep::ops_source); a
   /// candidate for the frame's choice of route when it can switch between the resource and its
   /// cut (Impl::ops_on_resources): undashed, its trim tracked or an expression. A dashed one is
@@ -457,6 +460,7 @@ bool Preparer::run() {
   if (through.size() == facts_.size()) through_ = std::move(through);  // else every value is taken as timed
 
   if (const S::Vec3* bg = comp_->background()) e_.background = {bg->x(), bg->y(), bg->z()};
+  e_.look = comp_->look();
   if (const S::Vec2* fs = comp_->frame_size()) e_.frame_size = {fs->x(), fs->y()};
   e_.view_group = comp_->view_group();  // a node, or none (validate_expressions' check_view_group)
   // Curves are flattened to 2^-16 of the frame's height, in frame units (0.033 px at
@@ -591,6 +595,7 @@ bool Preparer::run() {
   }
   if (!tracks()) return false;
   for (NodePrep& p : e_.nodes) p.clipped_curve = p.clipped_curve && clips_curve(p);
+  groups();
   if (e_.defer_missing_bakes)  // a Morph without its bake is deferred as a Spring is (EvaluatorOptions)
     for (std::uint32_t i = 0; i < count; ++i)
       if (e_.nodes[i].morph && !e_.nodes[i].morph_prep.data) e_.unbaked.push_back({.node = i, .morph = true});
@@ -602,7 +607,7 @@ bool Preparer::run() {
     e_.masked = e_.reach->reaching(targets);
     e_.box_masked = e_.masked;  // parents precede children: one pass from the last node up
     for (std::uint32_t i = count; i-- > 0;)
-      if (e_.box_masked[i] && e_.nodes[i].parent >= 0) e_.box_masked[std::size_t(e_.nodes[i].parent)] = 1;
+      if (e_.box_masked[i] && e_.nodes[i].parent >= 0 && e_.nodes[i].part == S::Part::Content) e_.box_masked[std::size_t(e_.nodes[i].parent)] = 1;
   }
 
   // A property no node sets, tracks or reads has no step: it keeps the blank node's
@@ -637,6 +642,9 @@ bool Preparer::run() {
   }
   e_.children.resize(count);
   for (std::uint32_t i = 0; i < count; ++i) e_.children[i] = e_.nodes[i].children;
+  e_.content = e_.children;
+  for (auto& below : e_.content)
+    std::erase_if(below, [&](std::uint32_t c) { return e_.nodes[c].part != S::Part::Content; });
   if (const auto* reads = comp_->reads())
     for (std::uint32_t r = 0; r < reads->size(); ++r) {
       const S::Read& e = *reads->Get(r);
@@ -646,7 +654,7 @@ bool Preparer::run() {
         e_.read_groups[{e.node(), e.channel(), e.frame()}].push_back(r);
       if (box && e.frame() != kWorldFrame)
         mark_framed_subtree(
-            e.node(), e_.children, [&](std::uint32_t m) { return e_.nodes[m].in_framed_box; },
+            e.node(), e_.content, [&](std::uint32_t m) { return e_.nodes[m].in_framed_box; },
             [&](std::uint32_t m) { e_.nodes[m].in_framed_box = true; });
     }
 
@@ -694,6 +702,11 @@ bool Preparer::node(std::uint32_t i) {
   p.kind = n.kind_type();
   p.blend = n.blend();
   e_.blends = e_.blends || p.blend != S::BlendMode::Normal;
+  p.part = n.part();
+  p.isolate = n.isolate();
+  p.mask_kind = n.mask_kind();
+  if (p.parent >= 0 && p.part == S::Part::Clip) e_.nodes[std::size_t(p.parent)].clip = std::int32_t(i);
+  if (p.parent >= 0 && p.part == S::Part::Mask) e_.nodes[std::size_t(p.parent)].mask = std::int32_t(i);
   p.track.fill(-1);
 
   // Base values; every property unset by the node holds its unset value.
@@ -735,9 +748,16 @@ bool Preparer::node(std::uint32_t i) {
     case S::NodeKind::Camera:
       p.projection = n.kind_as_Camera()->projection();
       return true;
-    case S::NodeKind::Light:
-      p.light = n.kind_as_Light()->kind();
+    case S::NodeKind::Light: {
+      const S::Light& l = *n.kind_as_Light();
+      p.light = l.kind();
+      p.casts_shadows = l.casts_shadows();
+      if (p.light == S::LightKind::Directional) p.angular_size = float(l.angular_size());
+      p.width = float(l.width()), p.height = float(l.height());
+      p.two_sided = l.two_sided();
+      if (const S::Vec3* c = l.mean_color(); c && l.automatic()) p.surfaces = {true, {c->x(), c->y(), c->z()}, l.area()};
       return true;
+    }
     case S::NodeKind::Path2D:
     case S::NodeKind::Text:
     case S::NodeKind::Equation:
@@ -776,6 +796,44 @@ void Preparer::paints(std::uint32_t i) {
   };
   e_.nodes[i].fill_paint = of(path->fill_paint());
   e_.nodes[i].stroke_paint = of(path->stroke_paint());
+}
+
+/// Which nodes show as one (NodePrep::picture), once every node and track is there (validate.cpp check_groups holds
+/// where a clip, a mask and a group may be).
+void Preparer::groups() {
+  const std::uint32_t count = std::uint32_t(e_.nodes.size());
+  const auto constant = [](const NodePrep& p, S::PropertyId id) -> std::optional<double> {
+    const ValueSource& v = p.base[std::size_t(id)];
+    if (p.track[std::size_t(id)] >= 0 || v.program || v.reads || v.time) return std::nullopt;
+    return v.values[0];
+  };
+  for (std::uint32_t i = 0; i < count; ++i) {
+    NodePrep& p = e_.nodes[i];
+    p.isolate = p.isolate || p.mask >= 0 || constant(p, S::PropertyId::LayerOpacity) != 1.0;
+    p.picture = p.isolate || p.clip >= 0;
+    if (p.blend != S::BlendMode::Normal && !p.picture) {
+      const auto never = [&](S::PropertyId id) { return constant(p, id) == 0.0; };
+      const bool alone = std::none_of(p.children.begin(), p.children.end(), [&](std::uint32_t c) {
+        return !is_definition(e_.nodes[c].kind) && e_.nodes[c].kind != S::NodeKind::Tracker;
+      });
+      const bool one_draw = (p.kind == S::NodeKind::Path2D || p.kind == S::NodeKind::Glyph) && alone && !p.lattice &&
+                            !p.morph &&  // a morph's style is its ends'
+                            (never(S::PropertyId::FillOpacity) || never(S::PropertyId::StrokeOpacity) ||
+                             never(S::PropertyId::StrokeWidth));
+      p.picture = !one_draw;
+    }
+    if (p.picture || p.part != S::Part::Content) e_.grouped.push_back(i);
+  }
+  if (e_.grouped.empty()) return;
+  e_.group_of.assign(count, -1);
+  for (std::uint32_t i = 0, g = 0; i < count; ++i) {  // parents precede children
+    const NodePrep& p = e_.nodes[i];
+    const std::int32_t up = p.parent >= 0 ? e_.group_of[std::size_t(p.parent)] : -1;
+    e_.group_of[i] = up;
+    if (g == e_.grouped.size() || e_.grouped[g] != i) continue;
+    e_.group_of[i] = std::int32_t(g++);
+    e_.group_up.push_back(up);
+  }
 }
 
 Bounds path_data_bounds(const S::PathData& data) {
@@ -905,6 +963,8 @@ bool Preparer::geometry(std::uint32_t i) {
     case S::NodeKind::Surface: {
       const S::Surface& s = *n.kind_as_Surface();
       p.double_sided = s.double_sided();
+      p.casts_shadows = s.casts_shadows();
+      if (s.color_by() && !color_by(i, *s.color_by())) return false;
       if (const S::ParametricSurface* ps = s.source_as_ParametricSurface()) return surface(i, *ps);
       if (const S::MeshResource* mr = s.source_as_MeshResource()) {
         ir::Hash hash;
@@ -912,6 +972,8 @@ bool Preparer::geometry(std::uint32_t i) {
         if (!mesh) return false;
         if (auto why = mesh_data_problem(e_.container->resource(mr->data()->index())); !why.empty())
           return invalid(name + ": its mesh resource " + why, std::int32_t(i));
+        if (mesh->colors() && mesh->colors()->size())
+          return unsupported(name + ": a mesh's colours per vertex are not drawn yet", std::int32_t(i));
         const std::size_t vertices = (mesh->positions() ? mesh->positions()->size() : 0) / 3;
         for (std::size_t k = 0; k < vertices; ++k)
           extend(p.local_bounds, mesh->positions()->Get(std::uint32_t(3 * k)),
@@ -1114,6 +1176,26 @@ Graph extract(const Graph& graph, std::span<const std::uint32_t> outputs, std::v
   renumbered.clear();
   for (std::uint32_t o : outputs) renumbered.push_back(live.value(o));
   return out;
+}
+
+/// check_colors (validate.cpp) holds what a ColorBy may be; here is what this version draws of it.
+bool Preparer::color_by(std::uint32_t i, const S::ColorBy& c) {
+  if (c.value() > S::SurfaceValue::Z)
+    return unsupported(node_name(i) + ": colour by " + S::EnumNameSurfaceValue(c.value()) + " is not drawn yet; colour by X, Y or Z",
+                       std::int32_t(i));
+  auto out = std::make_shared<NodePrep::ColorByPrep>();
+  out->value = c.value();
+  out->interpolation = c.interpolation();
+  double low = c.low(), high = c.high();
+  if (c.automatic())
+    if (const auto* baked = e_.pkg->baked(); baked && baked->color_ranges())
+      for (const S::ColorRange* r : *baked->color_ranges())
+        if (r->node() == i) low = r->low(), high = r->high();
+  out->low = float(low), out->high = float(high);
+  for (const S::PaletteStop* s : *c.palette())
+    out->stops.push_back({float(s->place()), {float(s->color().x()), float(s->color().y()), float(s->color().z())}});
+  e_.nodes[i].color_by = std::move(out);
+  return true;
 }
 
 bool Preparer::surface(std::uint32_t i, const S::ParametricSurface& s) {
@@ -1833,7 +1915,7 @@ std::array<double, 6> SceneEvaluator::Impl::read_box(const ReadEntry& e, const S
   // (relative continues from its parent's, which this state holds).
   if (!box_masked.empty() && box_masked[e.node]) return {nan, nan, nan, nan, nan, nan};
   return subtree_box(
-      e.node, e.channel == S::ReadChannel::AnchorBox, scene, children,
+      e.node, e.channel == S::ReadChannel::AnchorBox, scene, content,
       [&](std::uint32_t m) -> std::optional<LocalPath> {
         const NodeGeometry& g = scene.node(m).geometry;
         if (g.kind == NodeGeometry::Kind::Path && g.path) return LocalPath{g.path->verbs, g.path->points};
@@ -1860,7 +1942,7 @@ std::array<double, 6> SceneEvaluator::Impl::read_box(const ReadEntry& e, const S
 bool SceneEvaluator::Impl::mark_query_framed_box(std::uint32_t node) const {
   if (query_framed_box.empty()) query_framed_box.assign(nodes.size(), 0);
   return mark_framed_subtree(
-      node, children, [&](std::uint32_t m) { return framed_box(m); },
+      node, content, [&](std::uint32_t m) { return framed_box(m); },
       [&](std::uint32_t m) { query_framed_box[m] = 1; });
 }
 
@@ -2132,7 +2214,10 @@ void SceneEvaluator::Impl::run_step(const StepScene& scene, std::size_t s, std::
     case EvalStep::Kind::Paint: {
       const EvaluatedNode* parent = p.parent >= 0 ? &scene.node(std::uint32_t(p.parent)) : nullptr;
       n.visible = (!parent || parent->visible) && n[S::PropertyId::Visible][0] != 0.0;
-      n.opacity = parent ? parent->opacity * n[S::PropertyId::Opacity][0] : n[S::PropertyId::Opacity][0];
+      // A mask takes no opacity from above its group; a clip shows nowhere (package.fbs Part).
+      n.opacity = p.part == S::Part::Clip                      ? 0.0
+                  : parent && p.part == S::Part::Content ? parent->opacity * n[S::PropertyId::Opacity][0]
+                                                               : n[S::PropertyId::Opacity][0];
       n.stroke_scale =
           parent ? parent->stroke_scale * n[S::PropertyId::StrokeScale][0] : n[S::PropertyId::StrokeScale][0];
       break;
@@ -2473,7 +2558,7 @@ bool SceneEvaluator::bakes_available(std::span<const std::uint32_t> nodes, ir::D
     const std::uint32_t x = stack.back();
     stack.pop_back();
     from.push_back(x);
-    stack.insert(stack.end(), e.nodes[x].children.begin(), e.nodes[x].children.end());
+    stack.insert(stack.end(), e.content[x].begin(), e.content[x].end());
   }
   return e.missing_bakes(from, diagnostics);
 }

@@ -69,7 +69,7 @@
 // "frame_key", "render_key", "render_epoch", "preset_key", "source", "tier1"}; DESCRIPTOR is an
 // index or a descriptor of the index form {"v": 1, "frame": N} (an anchor is resolved by keys,
 // whose row gives its index; no command renders by anchor).
-// LOOK is [--look NAME]: 3D light by another look than the preset's: film (every preset's own), vivid or soft
+// LOOK is [--look NAME]: 3D light by this look, whatever the package or its film states: film, vivid or soft
 // (palladion/ir/look.h). Flat 2D colours are the same bytes in all of them.
 // --no-cache: the job neither reads nor writes the frame cache under the cache root (FD14), nor
 // master the chunk store beside it, <cache root>/chunks, which holds at most 8 GB
@@ -153,7 +153,7 @@ const char* kUsageText =
     "       palladion preview <script> [--at SECONDS] [--no-sheet] [the script's other flags]\n"
     "       palladion blob-root\n"
     "       palladion daemon start|stop|status [--wait SECONDS]\n"
-    "LOOK:  [--look film|vivid|soft] how 3D light becomes colour (default film); flat 2D colours are the same in all\n"
+    "LOOK:  [--look film|vivid|soft] how 3D light becomes colour (default: each scene's own); flat 2D colours are the same in all\n"
     "BLUR:  [--shutter-angle DEGREES] motion blur of that shutter length, 1 to 360 (360: the whole frame)\n"
     "       [--shutter-steps N] plain steps, 1 to 8, for a certain number of them (over 180 degrees without an angle)\n";
 

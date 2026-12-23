@@ -13,5 +13,12 @@
 # 39: PresetSettings.shutter_angle: the share of the frame its shutter steps cover, the whole when absent.
 # 40: gradients as nodes (GradientStop, StopList, LinearGradient, RadialGradient and their three properties), their
 #     use as a Path2D's fill and stroke (PaintUse), and Node.blend.
-version = 40
-fingerprint = "f66e8d0af2c842c7c64a840ff985f2de4df89fc55f34421cad31593dd8fec149"
+# 41: light on 3D scenes. Lamps with a size, skies and fills (LightKind, Light, Power, HorizonColor, GroundColor), what
+#     casts shadows (casts_shadows of a Light and a Surface) and the look (Composition.look); a surface's colour by value
+#     (ColorBy, SurfaceValue, PaletteStop, ColorByShare, Baked.color_ranges), its lines, and a mesh's values and colours
+#     per vertex. A frame's light holds its distinct values within the shutter (snapshot.fbs Lamp, SkyLight, FillLight).
+# 42: groups that show as one: Node.part (a clip or a mask), Node.isolate, Node.mask_kind and LayerOpacity, Node.blend
+#     on any 2D node, and a snapshot step's groups.
+# 44: Composition.sounds (SoundClip): sound effects placed at events of the timeline.
+version = 44
+fingerprint = "5e857898779cbc9e79ee51a6dbd214915ca69ff22d492c8634b8c19266c10d3c"

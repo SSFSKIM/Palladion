@@ -645,6 +645,7 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     if (fresh) it->second = resource_path(resources,hash);
     return &it->second;
   };
+  if (!s.groups.empty()) throw Refused{"groups"};
   std::vector<PlacedGradient> gradients;
   if (s.base) {
     std::ranges::copy(base_colour(*s.base),u.constants.begin()+C_BASE);

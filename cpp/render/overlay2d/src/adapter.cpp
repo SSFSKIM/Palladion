@@ -109,6 +109,7 @@ void display_list(const scene::OverlayStep& step, std::uint32_t index, const sce
   const curve::Affine view_px{s, 0, 0, -s, float(width) * 0.5f, float(height) * 0.5f};
   const std::string step_at = "overlay.steps[" + std::to_string(index) + "]";
   if (step.base) fail(step_at, "lies on a base, for draws that blend, which Tier 0 does not draw");
+  if (!step.groups.empty()) fail(step_at, "holds groups of draws, which Tier 0 does not draw");
   std::uint32_t di = 0;  // the draw's index in the snapshot's step, after composing
   for (const scene::Draw2* record : step.draws) {
     std::optional<scene::Draw2> composed;

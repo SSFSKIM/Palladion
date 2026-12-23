@@ -1060,7 +1060,7 @@ graph::BuildResult loneComposite(const graph::RegistrySnapshot& s) {
   graph::GraphBuilder b(s);
   const std::array<float, 2> size{64, 64};
   const graph::NodeRef comp =
-      b.add("engine.composite", {graph::Value::f32s(std::array<float, 3>{0.1f, 0.1f, 0.1f}), graph::Value::f32s(size)},
+      b.add("engine.composite", {graph::Value::f32s(std::array<float, 3>{0.1f, 0.1f, 0.1f}), graph::Value::f32s(size), graph::Value::u32(0)},
             {{graph::Input::absent()}, {graph::Input::absent()}});
   b.picture(comp);
   b.root(graph::RootKind::Output, b.add("engine.out.rgba8", {}, {{graph::Input::of(comp)}}));
@@ -2463,7 +2463,7 @@ class ShotSource final : public JobSource {
         overlays.push_back(graph::Input::of(ov));
       }
       const graph::NodeRef comp =
-          b.add("engine.composite", {graph::Value::f32s(std::array<float, 3>{0, 0, 0}), graph::Value::f32s(size)},
+          b.add("engine.composite", {graph::Value::f32s(std::array<float, 3>{0, 0, 0}), graph::Value::f32s(size), graph::Value::u32(0)},
                 {std::move(views), std::move(overlays)});
       b.picture(comp);
       b.root(graph::RootKind::Output, b.add("engine.out.rgba8", {}, {{graph::Input::of(comp)}}));
@@ -4443,7 +4443,7 @@ class FramesSource final : public JobSource {
     const auto overlay = b.add("engine.overlay2d",
         {graph::Value::of(ir::blake3({reinterpret_cast<const std::uint8_t*>(picture.data()), picture.size()})),
          graph::Value::f32s(size)});
-    const auto comp = b.add("engine.composite", {graph::Value::f32s(std::array<float, 3>{0, 0, 0}), graph::Value::f32s(size)},
+    const auto comp = b.add("engine.composite", {graph::Value::f32s(std::array<float, 3>{0, 0, 0}), graph::Value::f32s(size), graph::Value::u32(0)},
                             {{graph::Input::absent()}, {graph::Input::of(overlay)}});
     b.picture(comp);
     b.root(graph::RootKind::Output, b.add("engine.out.rgba8", {}, {{graph::Input::of(comp)}}));
