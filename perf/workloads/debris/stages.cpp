@@ -458,8 +458,10 @@ void drawn(const Given& g, const std::shared_ptr<const scene::OpenedScene>& scen
       raw.format = format, raw.deliver = [&](U, std::span<const std::uint8_t> bytes) {
         delivered.tick();
         // Trial (scratch/old-bytes): the pictures themselves, one after another, RGBA, into PLD_DUMP.
-        if (measured && g.mode == "dump")
-          if (static FILE* f = std::fopen(std::getenv("PLD_DUMP"), "wb")) std::fwrite(bytes.data(), 1, bytes.size(), f), std::fflush(f);
+        if (measured && g.mode == "dump") {
+          static FILE* f = std::fopen(std::getenv("PLD_DUMP"), "wb");
+          std::fwrite(bytes.data(), 1, bytes.size(), f), std::fflush(f);
+        }
         return true;
       };
       job.sinks.push_back(media::createLoopRawSink(raw, &why));
