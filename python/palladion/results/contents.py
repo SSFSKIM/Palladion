@@ -436,7 +436,7 @@ class Inputs:
             self.value([v.pyfunc, v.otypes, v.signature, v.excluded, v.cache])
         elif t.__name__ in ("KDTree", "cKDTree") and t.__module__.startswith("scipy.spatial"):  # its pickle has addresses
             self._put(t.__name__)
-            self.value([v.data, v.leafsize, v.boxsize, v.indices])
+            self.value([v.data, v.leafsize, v.boxsize, v.indices, self._settled(v, t, vars_of(v) or {})])
         elif isinstance(v, functools._lru_cache_wrapper):
             self._put("cached", v.cache_parameters())
             self.value(v.__wrapped__)
@@ -494,19 +494,21 @@ class Inputs:
             self.value(list(own.items()))
 
     def _settled(self, v, t: type, own: dict) -> dict:
-        """What the object holds, without what it has kept for itself since the function ran: under a `cached_property`,
-        or a private name of an installed package's object."""
+        """What the object holds; of an installed package's, without what it has kept for itself since the function ran,
+        under a private name or a `cached_property`."""
         self.held[id(v)] = {k: x is None for k, x in own.items()}
         was = self.before.held.get(id(v)) if self.before is not None else None
         if was is None:
             return own
         settled, library = {}, (home := _by_name(t)) and home.partition(".")[0] not in sys.stdlib_module_names
         for k, x in own.items():
-            private = library and k.startswith("_")
-            if private and was.get(k):  # nothing before
+            kept_there = isinstance(getattr(t, k, None), functools.cached_property)
+            if library and k.startswith("_") and was.get(k):  # nothing before
                 settled[k] = None
-            elif k in was or not (private or isinstance(getattr(t, k, None), functools.cached_property)):
+            elif k in was or not kept_there and not (library and k.startswith("_")):
                 settled[k] = x
+            elif not library:  # the function may have changed it in place
+                raise Refused(f"it is the first to read .{k} of {{it}}, a cached_property: read that once before you call it")
         return settled
 
     def _function(self, f: types.FunctionType) -> None:

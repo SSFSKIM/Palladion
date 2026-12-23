@@ -334,12 +334,12 @@ def test_what_a_copy_would_not_be_or_a_skip_would_leave_undone_is_refused(bench,
     ("return spsolve(V, np.ones(4)).tolist()", "csr_matrix(np.diag([4., 1, 2, 3]))", "heavy()"),
     ("return V(.2, .2).tolist()", "LinearNDInterpolator([(0, 0), (1, 0), (0, 1), (1, 1)], [0., 1, 2, 4])", "heavy()"),
     ("return V.find_simplex([(.2, .2)]).tolist()", "Delaunay([(0, 0), (1, 0), (0, 1), (1, 1)])", "heavy()"),
-    ("return v.normals", "Mesh(3)", "heavy(V)"), ("return V.exists(2)", "Mesh(3)", "heavy()"),
+    ("return v.normals", "Mesh(3)", "[V.normals, heavy(V)]"), ("return V.exists(2)", "Mesh(3)", "heavy()"),
     ("return [Atom(float(i)) for i in range(3)] == V", "[Atom(float(i)) for i in range(3)]", "heavy()"),
-    ("return v.k", "chain(3000)", "heavy(V)"), ("return V.sines", "Table()", "heavy()"),
+    ("return v.k", "chain(3000)", "heavy(V)"), ("return V.sines", "Table()", "[V.sines, heavy()]"),
     ("return float(V.query([.1, .2])[0])", "KDTree(np.random.default_rng(1).random((500, 2)))", "heavy()"), ("return np.trapz(np.ones(3))", "setattr(np, 'trapz', lambda y: float(y.sum()))", "heavy()"),
 ])
-def test_what_a_library_or_a_property_keeps_for_itself_is_no_change(bench, body, value, call):
+def test_what_a_packages_object_keeps_for_itself_is_no_change(bench, body, value, call):
     text = START + ("from scipy.stats import norm\nfrom scipy.sparse import csr_matrix\nfrom scipy.sparse.linalg import spsolve\n"
                     "from scipy.interpolate import LinearNDInterpolator\nfrom scipy.spatial import Delaunay, KDTree\n"
                     "SHADE = np.vectorize(lambda x: x * 2, otypes=[float])\n"
@@ -356,6 +356,18 @@ def test_what_a_library_or_a_property_keeps_for_itself_is_no_change(bench, body,
     if "trapz" in body:
         assert bench.run(text.replace("y.sum()", "y.sum() * 2")).out == 2 * first.out
         del np.trapz
+
+
+def test_what_is_set_on_a_tree_counts_and_a_property_first_read_inside_is_named(bench):
+    text = START + ("from scipy.spatial import KDTree\nT = KDTree(np.eye(3))\nT.heights = 2.0\n@P.cached\ndef heavy():\n    return T.heights\nout = heavy()\n")
+    assert [bench.run(t).out for t in (text, text, text.replace("2.0", "3.0"))] == [2., 2., 3.]
+    text = START + ("class Mesh:\n    @functools.cached_property\n    def normals(self):\n        return np.array([3., 4.])\nM = Mesh()\n"
+                    "@P.cached\ndef heavy():\n    n = M.normals\n    n /= 5\n    return 1\nheavy()\nout = M.normals.tolist()\n")
+    for _ in range(2):
+        assert bench.run(text).out == [.6, .8]
+        assert bench.why() == ["it is the first to read .normals of M, a cached_property: read that once before you call it"]
+    bench.run(text.replace("heavy()\nout", "M.normals\nheavy()\nout"))
+    assert bench.why() == ["it changes M, which a run that read its result would not"]
 
 
 def test_what_is_set_on_a_marked_function_counts(bench):

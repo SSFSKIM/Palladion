@@ -17,8 +17,8 @@ that uses the scene or its objects, reads the clock, a file or chance, sets a gl
 Read a file outside it and pass what it holds; draw from a generator of its own, `np.random.default_rng(7)`.
 
 Not seen: the time, the environment or the system's state read inside a package; whether a file is there; a generator
-seeded with None; what C code prints or reads; and a result that varies though nothing it computes from does, as when
-threads add in the order they end. With `PALLADION_CACHED=check` every result found is computed again, and one whose bytes are others ends the
+seeded with None; what C code prints or reads, or a pool of threads that was at work before; and a result that varies
+though nothing it computes from does, as when threads add in the order they end. With `PALLADION_CACHED=check` every result found is computed again, and one whose bytes are others ends the
 run with `ResultDiffers`.
 
 The files are under the cache root's `results/` (store.py). `--no-cache` neither reads nor writes them. A package made
@@ -181,11 +181,7 @@ def _inputs(mark, args, kwargs, before: Inputs | None = None) -> Inputs:
 
 
 def _unchanged(inputs: Inputs, mark, args, kwargs) -> None:
-    try:
-        changed = inputs.changed(_inputs(mark, args, kwargs, inputs))
-    except Refused as e:
-        raise Refused(f"after it ran, {e}") from None
-    if changed:
+    if changed := inputs.changed(_inputs(mark, args, kwargs, inputs)):
         what = changed[0]
         if inputs.kinds.get(what) is sys.modules["numpy"].random.Generator:
             raise Refused(_DRAWS.format(what))
