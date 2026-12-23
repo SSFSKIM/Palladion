@@ -23,15 +23,24 @@
 //
 // The reading clip is always left out, so a step may capture its own node.
 //
+// A captured outline (package.fbs OutlineCapture) without its bake is made the same way, from two computations: what it
+// takes at its interval's start in state 2 (its ends taken there, and where they and the node that draws it lie), and
+// the outline, with an end taken in state 1 at the interval's end. The bake stage makes each once and writes it down
+// (outline_capture.h); an evaluator before that stage makes the ones it draws.
+//
 // Each is a computation at one instant over a part of the scene: the steps (reads.h)
 // the reads it takes wait for, transitively, and nothing else, so a frame's value
 // never depends on which frame was evaluated first, and a shard starting inside a
 // clip computes, through the chain of earlier clips it needs, the values a render
 // from frame 0 does. The computations a part needs are those of the clips it
-// selects in its state: the active clip's start and captures, the held clip's end
-// (ClipGraph::plan). They lead only backwards in time, so a cycle lies at one
-// instant, among its steps: steps that capture or read one another. The build
-// refuses one as EXPR_READ_CYCLE (check_captures), naming its nodes and frame.
+// selects in its state: the active clip's start and captures, the held clip's end, the
+// outline a node draws (ClipGraph::plan). Those of clips lead only backwards in time, so a
+// cycle of theirs lies at one instant, among its steps: steps that capture or read one another;
+// one of outlines can span instants. The build refuses one as EXPR_READ_CYCLE (check_captures),
+// naming its nodes and frame.
+//
+// A warp belongs to the drawing it began on (package.fbs PathSwitch): of a node that picks what it
+// draws by its Choice, a state selects among the warps that began while it drew what it draws there.
 #pragma once
 #include <algorithm>
 #include <array>
@@ -40,6 +49,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <tuple>
 #include <vector>
@@ -52,12 +62,17 @@
 
 namespace palladion::eval {
 
-/// A computation the evaluator makes once per clip (the header).
+/// A computation the evaluator makes once per clip or captured outline (the header). An outline's (Places, what it takes
+/// at its start; Outline, the paired outline) has its place in ClipGraph::outlines() as its `track`.
 struct Memo {
-  enum class Kind : std::uint8_t { Start, End, Capture };
+  enum class Kind : std::uint8_t { Start, End, Capture, Places, Outline };
   Kind kind = Kind::End;
   std::uint32_t track = 0, clip = 0;
+  bool of_outline() const { return kind == Kind::Places || kind == Kind::Outline; }
 };
+
+/// In the place of one of a node's drawings (reads.h drawings_of): the one its Choice picks.
+inline constexpr std::int32_t kShown = -2;
 
 /// A track's clips sorted for selection at an instant, the rule of track_value
 /// (scene.cpp): the absolute clip that spans t, else the latest absolute clip that
@@ -144,6 +159,9 @@ class ClipGraph {
     /// only the step stage takes its step's live reads (`step_live`; step_bake.h).
     std::vector<std::uint32_t> live, captured;
     std::vector<std::uint32_t> step_live;
+    /// The drawing (kNothing: none) its node picks once this clip of its Choice has ended, or, for a WarpClip, the one
+    /// it draws at the warp's start; nothing where only an evaluation gives it.
+    std::optional<std::int32_t> drawing;
     bool captures() const { return !captured.empty() || kind == schema::ClipContent::WarpClip; }
   };
   struct Track {
@@ -151,12 +169,30 @@ class ClipGraph {
     schema::PropertyId property = schema::PropertyId::Translation;
     std::vector<Clip> clips;
     std::vector<std::uint32_t> base_live;  // the live reads of the property's base value
-    /// A step the base value waits for besides its reads (a position in `steps().order`), or
-    /// -1: a Morph's fill and stroke are its bake's at its progress (C3 AD15), whose step it
-    /// is. A clip's start from the base runs it (plan); a walk that reaches the property
-    /// through a read runs it already (reads.cpp: a read of a morph's style waits for it).
-    std::int64_t base_step = -1;
     ClipIndex index;
+  };
+  /// The points a node draws as one of its drawings (kShown: the one it picks), with the warps of that drawing, and
+  /// its trim and dash where `trimmed`. Of its transform only a curve's sampling takes something.
+  struct Drawing {
+    std::uint32_t node = 0;
+    std::int32_t drawing = kShown;
+    bool trimmed = true;
+  };
+  /// What a computation takes of one state.
+  struct Wants {
+    std::vector<std::uint32_t> reads;  // Composition.reads indices
+    std::vector<std::uint32_t> steps;  // more steps (positions in `steps().order`)
+    std::int64_t warp_of = -1;         // a node whose warp begins: the points it draws, and their place in its embedding
+    std::vector<Drawing> drawings;
+    bool empty() const { return reads.empty() && steps.empty() && warp_of < 0 && drawings.empty(); }
+  };
+  /// A captured outline without its bake: alternate `alternate` of node `node` (package.fbs OutlineBake), what it takes
+  /// at its interval's start in state 2, and at its end in state 1.
+  struct Outline {
+    std::uint32_t node = 0, alternate = 0;
+    const schema::OutlineCapture* capture = nullptr;
+    std::int64_t start = 0, end = 0;  // solved frames
+    Wants at_start, at_end;
   };
 
   /// From a package whose expressions validated (`graph` its expressions, `steps`
@@ -187,8 +223,8 @@ class ClipGraph {
     std::shared_ptr<const std::vector<std::uint32_t>> steps;  // shared with every state whose clips read nothing
     std::vector<Memo> needs;
     std::vector<std::array<std::uint32_t, 3>> ties;  // track, clip, clip
+    bool stepped = false;  // it takes a StepClip's value or a StepTrail's points, which the step stage writes
     mutable std::atomic<bool> ensured{false};        // the evaluator made every need
-    mutable bool checked = false;                    // check() explored every need
   };
   /// What computing `m` takes: its own needs (its start, its captures, its
   /// predecessor's end), then the walk's, run at `leave`.
@@ -205,7 +241,7 @@ class ClipGraph {
   /// a read the package does not declare, by its read_dependencies (reads.h).
   std::shared_ptr<const Walk> walk_of(std::vector<std::uint32_t> reads, const Leave& leave, const Memo& reader,
                                       std::vector<std::uint32_t> positions = {}) const {
-    return walk(std::move(reads), -1, leave, reader, std::move(positions));
+    return walk({std::move(reads), std::move(positions), -1, {}}, leave, reader);
   }
   /// The StepClips (C3 AD13) advancing at instant `leave.at` (running from before it, or
   /// ending there) that what `reads` take in that state can depend on: through the steps
@@ -227,7 +263,14 @@ class ClipGraph {
   /// for a tie a state exposes (the header); true when there is neither.
   bool check(const schema::ScenePackage& package, ir::Diagnostics& diagnostics) const;
 
+  /// Per outline (outlines()), whether making it takes a StepClip's value or a StepTrail's points at any instant,
+  /// through what it needs: those wait for the step stage.
+  std::vector<char> outlines_after_steps() const;
+
   const std::vector<Track>& tracks() const { return tracks_; }
+  const std::vector<Outline>& outlines() const { return outlines_; }
+  /// The place in outlines() of the outline a node's drawing is, or -1.
+  std::int32_t outline_of(std::uint32_t node, std::int32_t drawing) const;
   const Clip& clip(std::uint32_t track, std::uint32_t clip) const { return tracks_[track].clips[clip]; }
   const ReadGraph& steps() const { return steps_; }
   /// The track of a property step (node, property), or -1.
@@ -236,28 +279,64 @@ class ClipGraph {
                ? geometry_track_[node]
                : property_track_[step_index(node, EvalStep::Kind::Property, property)];
   }
-  /// The live reads in force on track `t` at `at` under `leave` for `reader`.
-  void in_force(std::uint32_t t, const Leave& leave, const Memo* reader, std::vector<Memo>* needs,
-                std::vector<std::uint32_t>& reads, std::vector<std::array<std::uint32_t, 3>>* ties) const;
 
  private:
+  /// What a node that picks its drawing by its Choice may draw.
+  struct Choosing {
+    std::uint32_t items = 0;           // a Glyph's, which come before its outlines
+    std::optional<std::int32_t> base;  // what its base value picks
+    struct Alternate {
+      std::vector<std::uint32_t> reads;  // of its points' expressions
+      bool curve = false;                // a ParametricCurve
+      std::int32_t outline = -1;         // in outlines(), without its bake
+    };
+    std::vector<Alternate> alternates;
+    bool differ = false;  // what its geometry step waits for follows the drawing
+    const Alternate* alternate(std::int32_t drawing) const {
+      return drawing < std::int32_t(items) ? nullptr : &alternates[std::size_t(drawing) - items];
+    }
+  };
+  const Choosing* choosing(std::uint32_t node) const {
+    return choosing_of_.empty() || choosing_of_[node] < 0 ? nullptr : &choosing_[std::size_t(choosing_of_[node])];
+  }
+  /// The drawing `node`, choosing by `c`, picks in a state, where the clips' spans and constants say it.
+  std::optional<std::int32_t> drawn(std::uint32_t node, const Choosing& c, const Leave& leave, const Memo* reader) const;
+  bool leaves_out(const Leave& leave, const Memo* reader, std::uint32_t track, std::uint32_t clip) const;
+  /// What track `t` holds in a state: the live reads of what is in force into `in`, the computations it needs, its ties
+  /// and whether it is stepped into `out`. `drawing`: of a warped node that chooses, the drawing whose warps count.
+  void in_force(std::uint32_t t, const Leave& leave, const Memo* reader, std::optional<std::int32_t> drawing, Walk& out,
+                std::vector<std::uint32_t>& in) const;
   void reach(const Walk* first, const Leave& leave, const Memo& reader, std::vector<Memo> memos, bool starting,
              std::vector<std::pair<std::uint32_t, std::uint32_t>>& out) const;
-  /// `steps` are more steps to run (positions, sorted), with what they wait for.
-  std::shared_ptr<const Walk> walk(std::vector<std::uint32_t> reads, std::int64_t geometry_of, const Leave& leave,
-                                   const Memo& reader, std::vector<std::uint32_t> steps = {}) const;
+  std::shared_ptr<const Walk> walk(Wants wants, const Leave& leave, const Memo& reader) const;
+  struct Walker;  // what a walk takes in one state
 
   ReadGraph steps_;
   std::vector<Track> tracks_;
   std::vector<std::int32_t> property_track_;  // by step_index: the track of a property step, or -1
   std::vector<std::int32_t> geometry_track_;  // by node: its Geometry track, or -1
+  std::vector<Choosing> choosing_;
+  std::vector<std::int32_t> choosing_of_;  // by node: its place in choosing_, or -1; empty when none chooses
+  std::vector<char> trail_, curve_;        // by node: its own source is a StepTrail, a ParametricCurve
+  /// The reads of one drawing (Read.drawing), and the steps its node's place in the read's frame waits for.
+  struct Named {
+    Drawing of;
+    std::vector<std::uint32_t> place;
+  };
+  std::map<std::uint32_t, Named> named_;
+  bool names(const EvalStep& step) const {
+    return !named_.empty() &&
+           std::any_of(step.reads.begin(), step.reads.end(), [&](std::uint32_t r) { return named_.contains(r); });
+  }
+  std::vector<Outline> outlines_;
   // The steps a set of reads waits for with every clip in force, and the tracked
-  // property steps among them; `fixed` when none of those reads another node, so
-  // that the steps are the same in every state.
+  // property steps among them; `fixed` when none of those reads another node and no node
+  // among them chooses its drawing, so that the steps are the same in every state.
   struct Closure {
     std::shared_ptr<const std::vector<std::uint32_t>> steps;
     std::vector<std::pair<std::uint32_t, std::uint32_t>> tracked;  // (position, track)
     bool fixed = true;
+    bool stepped = false;  // a StepTrail among them
   };
   struct Walks {
     std::mutex mutex;
@@ -269,8 +348,8 @@ class ClipGraph {
 };
 
 /// The build's check (resolve_tracks): EXPR_READ_CYCLE when clips need one
-/// another's captures or ends at one instant. True, and nothing to do, for a
-/// package with no captured read and no WarpClip. `order` as resolve_tracks takes it: without
+/// another's captures or ends at one instant, or captured outlines one another. True, and nothing to do, for a
+/// package with no captured read, no WarpClip and no captured outline. `order` as resolve_tracks takes it: without
 /// it the reads are checked here, and their graph made.
 bool check_captures(const schema::ScenePackage& package, std::span<const schema::SolvedInterval> solved,
                     std::span<const Predecessor> predecessors, ir::Diagnostics& diagnostics,

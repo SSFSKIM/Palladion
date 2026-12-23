@@ -204,7 +204,7 @@ class LatticePart(object):
 
 
 # Geometry sources are an extensible union (FD4): a path deformed through ExprIR
-# is an appended member, and what a path is does not change. 5 was Morph (schema 47).
+# is an appended member, and what a path is does not change. 5 was Morph (schema 48).
 class PathSource(object):
     NONE = 0
     PathResource = 1
@@ -1450,7 +1450,7 @@ class Read(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 4294967295
 
-    # (schema 48) On an AnchorBox or a PointsBox: the drawing whose box is read, by the number the node's Choice picks it
+    # (schema 49) On an AnchorBox or a PointsBox: the drawing whose box is read, by the number the node's Choice picks it
     # with, whatever it holds: that drawing's outline and the warps that began on it, untrimmed and undashed, of this node
     # alone and none of its descendants. Such a read follows nothing of the node's Choice, nor of its other drawings, so an
     # outline may be captured, or mixed, from the box of another drawing of its own node. 0xFFFFFFFF (the default): what the
@@ -2503,7 +2503,7 @@ def LinearTermEnd(builder):
 # warps on the points. Refused: a term whose LinearData has another number of rows than the verbs consume points, or
 # whose values are not two per column; a path with points and no term.
 #
-# With `captured` (schema 48) the build writes the verbs and the matrix, into Baked.outlines: `verbs` is absent, and the
+# With `captured` (schema 49) the build writes the verbs and the matrix, into Baked.outlines: `verbs` is absent, and the
 # one term has no `data`. Such a path stands only as an alternate of a PathSwitch or among a Glyph's outlines.
 class LinearPath(object):
     __slots__ = ['_tab']
@@ -2604,7 +2604,7 @@ def LinearPathEnd(builder):
 # StepClip's sample, that is not an integer from 0 to the number of alternates; an alternate that is
 # LatticeLines, a StepTrail, a PathChoice or a PathSwitch, whose geometry is made for the node it stands in.
 #
-# A warp belongs to the drawing it began on (schema 48): it stands while Choice keeps the value it had at the warp's
+# A warp belongs to the drawing it began on (schema 49): it stands while Choice keeps the value it had at the warp's
 # start, and another choice draws its own outline, unwarped until a warp begins on it.
 class PathSwitch(object):
     __slots__ = ['_tab']
@@ -4632,7 +4632,7 @@ def TrackerEnd(builder):
 # chosen item at the instant read; at the empty choice the node contributes nothing
 # to a box. With no alternates the node draws its own item.
 #
-# `outlines` (schema 48): choice 1 + the number of alternates + k draws outlines[k], as a PathSwitch's node draws an
+# `outlines` (schema 49): choice 1 + the number of alternates + k draws outlines[k], as a PathSwitch's node draws an
 # alternate, in the coordinates choice 0's outline has: at choice 0's placement, before its item's linear part. The
 # refusals of a PathSwitch's alternates are theirs.
 class Glyph(object):

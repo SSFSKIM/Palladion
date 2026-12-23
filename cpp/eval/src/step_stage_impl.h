@@ -96,16 +96,22 @@ struct StateScene {
   }
 };
 
-/// Refusal 7 for one node (step_bake.h): whether it reaches a bake made after this stage (a
-/// Morph without its bake), its subtree too for a box read. A node is taken with what it reaches
-/// (its ancestors and its values' reads: NodeReach), not its children. Adds each diagnostic to
-/// `why`; true when it reaches none.
-inline bool reaches_no_later_bake(const SceneEvaluator& evaluator, std::uint32_t node, bool subtree,
-                                  ir::Diagnostics& why) {
-  const SceneEvaluator::Impl& e = impl_of(evaluator);
-  if (e.unbaked.empty()) return true;
-  const std::uint32_t one[1] = {node};
-  return subtree ? evaluator.bakes_available(one, why) : e.missing_bakes(one, why);
+/// Whether what step clip `at` just took at frame `k` drew a captured outline that is not made
+/// before this stage, since what it is made from takes a step clip's value or a trail's points itself. Its points are
+/// then NaN; adds the diagnostic.
+inline bool met_late_outline(const SceneEvaluator::Impl& e, const StepClipPlan& at, std::int64_t k, ir::Diagnostics& d) {
+  if (!e.late_outline) return false;
+  const S::Composition& comp = *e.pkg->composition();
+  const ClipGraph::Outline& o = *e.late_outline;
+  ir::Diagnostic& diag =
+      at_clip(d, ir::code("BAKE_INPUT_UNAVAILABLE"), comp, at,
+              "the StepClip on " + subject(comp, at.node, at.property) + " takes at frame " + std::to_string(k) +
+                  " what " + node_name(comp, o.node) + " draws while it changes its shape (its captured outline " +
+                  std::to_string(o.alternate + 1) + ", frames " + std::to_string(o.start) + " to " +
+                  std::to_string(o.end) + "), and what that change goes from or to follows a step clip or a trail "
+                  "itself, so it is made after the step clips");
+  diag.time_start = e.grid.frame_start(k);
+  return true;
 }
 
 /// The reads a step clip's start (sample 0) takes: its track's base value's, or its predecessor's

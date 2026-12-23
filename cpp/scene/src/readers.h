@@ -91,7 +91,7 @@ eval::EvaluatedNode with_exact(const NodeRef& r);
 /// called on the node's eval::StrokeValues (its StrokeWidth and exact stroke scale), and under the
 /// self-check (ExactValues::check) compared with its result on with_exact's copy.
 double exact_stroke_width(const NodeRef& r);
-double exact_stroke_reach(const eval::SceneEvaluator::Impl& e, const NodeRef& r);
+double exact_stroke_reach(const eval::SourcePrep& drawn, const NodeRef& r);
 std::array<double, 2> exact_drawn_half_extents(const eval::SceneEvaluator::Impl& e, const NodeRef& r);
 
 // Each reader of a node of a scene with inexact nodes tests its exactness and whether it carries values
@@ -131,12 +131,12 @@ double stroke_width(const NodeRefOf<C>& r, Reader reader) {
 }
 /// eval::stroke_reach: the stroke's width as written, times its join's or cap's factor.
 template <bool C>
-double stroke_reach(const eval::SceneEvaluator::Impl& e, const NodeRefOf<C>& r, Reader reader) {
+double stroke_reach(const eval::SourcePrep& drawn, const NodeRefOf<C>& r, Reader reader) {
   if constexpr (C) {
     if (!r.exact) inexact_read(r.i, "stroke scale", reader);
-    if (r.x) return exact_stroke_reach(e, r);
+    if (r.x) return exact_stroke_reach(drawn, r);
   }
-  return eval::stroke_reach(e, r.n, r.i);
+  return eval::stroke_reach(r.n, drawn);
 }
 /// eval::drawn_half_extents: the box about the view grown by the stroke's reach.
 template <bool C>

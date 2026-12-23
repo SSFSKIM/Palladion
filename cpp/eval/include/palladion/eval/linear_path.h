@@ -31,12 +31,16 @@ struct LinearColumns {
 void linear_sum(std::span<const LinearColumns> terms, std::span<const double> values, std::size_t rows,
                 std::span<double> out);
 
-/// What evaluation keeps of a LinearPath. Its terms point into the package's resources, which the evaluator holds.
-struct LinearPathPrep {
+/// The constant part of a LinearPath: its verbs, and the matrix its points are a sum of the columns of.
+struct LinearMatrix {
   std::vector<std::uint8_t> verbs;
   std::shared_ptr<const std::vector<std::uint32_t>> pieces;  // null: no curve was cut
   std::vector<LinearColumns> terms;
   std::uint32_t rows = 0;
+};
+/// What evaluation keeps of a LinearPath. Its terms point into the package's resources, which the evaluator holds. Of a
+/// captured one without its bake, the values alone: whoever realizes it brings the matrix (outline_capture.h).
+struct LinearPathPrep : LinearMatrix {
   std::vector<std::uint32_t> values;       // outputs: x, y per column, term after term
   std::shared_ptr<const Program> program;  // `values` compiled, no parameter
   bool per_instant = false;                // made at each instant, not once
@@ -51,15 +55,17 @@ std::vector<std::uint8_t> path_verbs(std::span<const std::uint8_t> bytes);
 std::shared_ptr<const std::vector<std::uint32_t>> path_pieces(std::span<const std::uint8_t> bytes);
 
 /// The refusal (PACKAGE_INVALID) of a node's LinearPath, after the node's name and a colon, or empty when it is well
-/// formed. `resource(i)` is resource i's bytes, for i below `count`.
-std::string linear_path_refusal(const schema::LinearPath& path, std::uint32_t count,
+/// formed. `resource(i)` is resource i's bytes, for i below `count`; `bake`, of a captured one, what the build made of it,
+/// or null before it did.
+std::string linear_path_refusal(const schema::LinearPath& path, const schema::OutlineBake* bake, std::uint32_t count,
                                 const std::function<std::span<const std::uint8_t>(std::uint32_t)>& resource);
 /// What it keeps of one without a refusal, but for `program` and `per_instant`.
-LinearPathPrep prepare_linear_path(const schema::LinearPath& path,
+LinearPathPrep prepare_linear_path(const schema::LinearPath& path, const schema::OutlineBake* bake,
                                    const std::function<std::span<const std::uint8_t>(std::uint32_t)>& resource);
 
-/// The path at one instant, its values evaluated at `seconds` with the scene's read values.
+/// The path at one instant, its values evaluated at `seconds` with the scene's read values; `made`, the matrix of one
+/// captured without its bake.
 std::shared_ptr<const EvaluatedPath> realize_linear_path(const LinearPathPrep& prep, double seconds,
-                                                         std::span<const double> reads);
+                                                         std::span<const double> reads, const LinearMatrix* made = nullptr);
 
 }  // namespace palladion::eval

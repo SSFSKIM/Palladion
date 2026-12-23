@@ -226,6 +226,35 @@ struct Package : Scene {
     }
     return l;
   }
+  /// What a captured outline goes from or to (package.fbs OutlineEnd).
+  struct End {
+    std::uint32_t node = kNone, choice = kNone;
+    bool at_end = false, point = false;
+    std::vector<E> move = {};
+  };
+  /// An outline the build captures and pairs: x, y of the value of each of its matrix's 4 columns, or 8 with turned ones.
+  S::PathSourceUnion captured(const End& from, const End& to, std::uint32_t interval, const std::vector<E>& values,
+                              S::MorphRule rule = S::MorphRule::Manim) {
+    const auto side = [](const End& end) {
+      auto out = std::make_unique<S::OutlineEndT>();
+      out->node = end.node, out->choice = end.choice, out->at_end = end.at_end, out->point = end.point;
+      if (!end.move.empty()) {
+        out->move = std::make_unique<S::ExprRefT>();
+        for (const E& e : end.move) out->move->outputs.push_back(e.id);
+      }
+      return out;
+    };
+    S::LinearPathT l;
+    l.captured = std::make_unique<S::OutlineCaptureT>();
+    l.captured->source = side(from), l.captured->target = side(to);
+    l.captured->interval = interval, l.captured->rule = rule, l.captured->turned = values.size() == 16;
+    l.terms.push_back(std::make_unique<S::LinearTermT>());
+    l.terms.back()->values = std::make_unique<S::ExprRefT>();
+    for (const E& v : values) l.terms.back()->values->outputs.push_back(v.id);
+    S::PathSourceUnion u;
+    u.Set(std::move(l));
+    return u;
+  }
   std::uint32_t path2d(std::uint32_t parent, S::PathSourceUnion source, std::string type_name) {
     S::Path2DT p;
     p.source = std::move(source);

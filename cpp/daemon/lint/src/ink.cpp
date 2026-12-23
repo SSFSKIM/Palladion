@@ -4,6 +4,8 @@
 #include <cmath>
 #include <span>
 
+#include "palladion/eval/reads.h"
+
 namespace palladion::daemon::lint {
 
 namespace S = palladion::schema;
@@ -144,7 +146,10 @@ Outline Ink::outline(const eval::EvaluatedScene& s, std::uint32_t i) {
       if (g.head) c.points.push_back(g.head_point);
     }
   }
-  if (const auto* path = nodes_[i]->kind_as_Path2D()) out.even_odd = path->fill_rule() == S::FillRule::EvenOdd;
+  const S::Node& of = *nodes_[i];
+  const S::PathAlternate* drawn = eval::alternate_of(of, eval::drawing_of(of, node[S::PropertyId::Choice][0]));
+  if (drawn && drawn->look()) out.even_odd = drawn->look()->fill_rule() == S::FillRule::EvenOdd;
+  else if (const auto* path = of.kind_as_Path2D()) out.even_odd = path->fill_rule() == S::FillRule::EvenOdd;
   const eval::Mat4& m = node.world;
   std::erase_if(out, [&](Contour& c) {
     for (Point& p : c.points) {

@@ -575,6 +575,22 @@ std::vector<std::uint32_t> subtree(const std::vector<std::vector<std::uint32_t>>
   return out;
 }
 
+// Per node, what the outlines the build captures for it are made from; `moves`: the expressions of their ends' moves.
+std::vector<std::vector<eval::ReadTarget>> outline_ends(const S::ScenePackage& pkg,
+                                                        const std::vector<std::vector<std::uint32_t>>& children,
+                                                        std::span<const std::uint32_t> frames,
+                                                        std::vector<std::vector<std::uint32_t>>& moves) {
+  std::vector<std::vector<eval::ReadTarget>> out(children.size());
+  const S::Composition& comp = *pkg.composition();
+  eval::each_captured(comp, [&](std::uint32_t node, std::uint32_t, const S::OutlineCapture& c) {
+    eval::outline_targets(comp, node, c, children, frames, out[node]);
+    for (const S::OutlineEnd* end : {c.source(), c.target()})
+      if (end->move() && end->move()->outputs())
+        moves[node].insert(moves[node].end(), end->move()->outputs()->begin(), end->move()->outputs()->end());
+  });
+  return out;
+}
+
 }  // namespace
 
 FrameReach::FrameReach(const S::ScenePackage& pkg) : pkg_(pkg) {
@@ -599,13 +615,15 @@ FrameReach::FrameReach(const S::ScenePackage& pkg) : pkg_(pkg) {
     view_ = comp->view_group();
     for (std::int32_t m = std::int32_t(view_); m >= 0; m = parent_[std::size_t(m)]) holds_[std::size_t(m)] = 1;
   }
-  if (!comp || !comp->reads() || comp->reads()->size() == 0) return;  // nothing is read: no edges
-  graph_ = eval::from_schema(comp->expr());
+  if (!comp) return;
   placed_ = eval::point_frames(*comp);
   // Each node's expression roots, as NodeReach takes them (reads.cpp Roots): its properties' base
   // values and their tracks' clips, by whether the property places it (and Visible and Opacity,
   // which its subtree inherits), and its geometry's expressions.
   std::vector<std::vector<std::uint32_t>> own(count), place(count), inherit(count);
+  ends_ = outline_ends(pkg, children_, placed_, own);
+  if (!comp->reads() || comp->reads()->size() == 0) return;  // nothing is read: no other edges
+  graph_ = eval::from_schema(comp->expr());
   const auto put_ref = [](std::vector<std::uint32_t>& out, const S::ExprRef* ref) {
     if (ref && ref->outputs()) out.insert(out.end(), ref->outputs()->begin(), ref->outputs()->end());
   };
@@ -624,9 +642,8 @@ FrameReach::FrameReach(const S::ScenePackage& pkg) : pkg_(pkg) {
     if (const auto* props = n.properties())
       for (const S::Property* p : *props)
         roots_of(i, p->id(), [&](std::vector<std::uint32_t>& out) { put_value(out, p->value_type(), p->value()); });
-    if (const S::Path2D* path = n.kind_as_Path2D()) {
-      eval::each_point_root(*path, [&](std::uint32_t x) { put_node(own[i], x); });
-    } else if (const S::Surface* sf = n.kind_as_Surface()) {
+    eval::each_point_root(n, [&](std::uint32_t x) { put_node(own[i], x); });
+    if (const S::Surface* sf = n.kind_as_Surface()) {
       if (const S::ParametricSurface* ps = sf->source_as_ParametricSurface()) {
         put_node(own[i], ps->x());
         put_node(own[i], ps->y());
@@ -751,6 +768,7 @@ FrameReach::Reached FrameReach::reach(std::span<const std::uint32_t> nodes, std:
     queue.pop_back();
     if (m != f && parent_[m] >= 0 && std::uint32_t(parent_[m]) != f) visit(std::uint32_t(parent_[m]), f, m, kNone, false);
     for (const Edge& e : own_[m]) follow(e, m, false);
+    for (const eval::ReadTarget& e : ends_[m]) visit(e.node, e.frame, m, kNone, false);
     if (m != f)  // a node reached as its own frame: what makes its points, not what places it
       for (const Edge& e : place_[m]) follow(e, m, false);
   }
@@ -795,7 +813,6 @@ SinkReach::SinkReach(const S::ScenePackage& pkg) : pkg_(pkg) {
   reads_.resize(count);
   layout_.resize(count);
   inherit_.resize(count);
-  morphs_.resize(count);
   unresolved_.assign(count, 0);
   layout_unresolved_.assign(count, 0);
   under_.assign(count, 0);
@@ -805,12 +822,6 @@ SinkReach::SinkReach(const S::ScenePackage& pkg) : pkg_(pkg) {
     const bool valid = p >= 0 && std::uint32_t(p) < i;  // parents precede (validation's rule)
     parent_[i] = valid ? p : -1;
     if (valid) children_[std::size_t(p)].push_back(i);
-    if (const S::Path2D* path = nodes->Get(i)->kind_as_Path2D())
-      if (const S::Morph* m = path->source_as_Morph()) {
-        for (const std::uint32_t e : {m->source(), m->target()})
-          if (e < count) morphs_[i].push_back(e);
-          else unresolved_[i] = 1;
-      }
   }
   if (comp && comp->view_group() < count) {
     view_ = comp->view_group();
@@ -818,12 +829,14 @@ SinkReach::SinkReach(const S::ScenePackage& pkg) : pkg_(pkg) {
     for (std::uint32_t i = 0; i < count; ++i)  // parents precede: one pass down
       under_[i] = parent_[i] >= 0 && (std::uint32_t(parent_[i]) == view_ || under_[std::size_t(parent_[i])]);
   }
-  if (!comp || !comp->reads() || comp->reads()->size() == 0) return;  // nothing is read: nothing to follow
-  graph_ = eval::from_schema(comp->expr());
+  if (!comp) return;
   placed_ = eval::point_frames(*comp);
   // Each node's expressions: its properties' base values and their tracks' clips (Visible's and
   // Opacity's apart too), its geometry's, its layout tables' Values, and what a pose sets on it.
   std::vector<std::vector<std::uint32_t>> roots(count), lengths(count), inherit(count);
+  ends_ = outline_ends(pkg, children_, placed_, roots);
+  if (!comp->reads() || comp->reads()->size() == 0) return;  // nothing is read: nothing else to follow
+  graph_ = eval::from_schema(comp->expr());
   const auto put_ref = [](std::vector<std::uint32_t>& out, const S::ExprRef* ref) {
     if (ref && ref->outputs()) out.insert(out.end(), ref->outputs()->begin(), ref->outputs()->end());
   };
@@ -863,9 +876,8 @@ SinkReach::SinkReach(const S::ScenePackage& pkg) : pkg_(pkg) {
     if (const auto* props = n.properties())
       for (const S::Property* p : *props)
         put_prop(i, p->id(), [&](std::vector<std::uint32_t>& out) { put_value(out, p->value_type(), p->value()); });
-    if (const S::Path2D* path = n.kind_as_Path2D()) {
-      eval::each_point_root(*path, [&](std::uint32_t x) { put_node(roots[i], x); });
-    } else if (const S::Surface* sf = n.kind_as_Surface()) {
+    eval::each_point_root(n, [&](std::uint32_t x) { put_node(roots[i], x); });
+    if (const S::Surface* sf = n.kind_as_Surface()) {
       if (const S::ParametricSurface* ps = sf->source_as_ParametricSurface()) {
         put_node(roots[i], ps->x());
         put_node(roots[i], ps->y());
@@ -1027,7 +1039,7 @@ SinkReach::Closure SinkReach::walk(std::span<const std::pair<std::uint32_t, std:
     // Its parent (and so every ancestor): up to, not including, the group for a node under it.
     if (const std::int32_t p = parent_[m]; p >= 0 && !(under_[m] && std::uint32_t(p) == view_))
       visit(std::uint32_t(p), m, kNone);
-    for (const std::uint32_t e : morphs_[m]) visit(e, m, kNone);
+    for (const eval::ReadTarget& e : ends_[m]) visit(e.node, m, kNone);
     const auto follow = [&](const std::vector<std::uint32_t>& rs) {
       for (const std::uint32_t r : rs) {
         t.clear();
@@ -1121,7 +1133,7 @@ std::optional<SinkReach::CameraRead> SinkReach::camera_read(const Closure& c) co
       what = (e.channel() == S::ReadChannel::World ? "the transform of " : "the box of ") + named(x);
     }
   } else {
-    what = named(x);  // a Morph's endpoint, or an ancestor
+    what = named(x);  // an end of an outline, or an ancestor
   }
   what += x == view_   ? ", the camera's view group"
           : holds_[x] ? ", which holds the camera's view group " + named(view_)

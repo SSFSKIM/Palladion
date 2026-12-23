@@ -39,7 +39,7 @@ constexpr std::uint64_t bits_of(std::span<const P> ids) {
   return out;
 }
 constexpr std::uint64_t kTransformBits = bits_of(kTransformProps) | bit_of(P::Choice);
-constexpr std::uint64_t kPaintBits = bits_of(kPaintProps), kGeometryBits = bits_of(kGeometryProps);
+constexpr std::uint64_t kPaintBits = bits_of(kPaintProps), kGeometryBits = bits_of(kGeometryProps) | bit_of(P::Choice);
 constexpr std::uint64_t kFadeBits = bit_of(P::Visible) | bit_of(P::Opacity);
 
 /// validate's binding times over the graph, a read a leaf: what has a Time leaf of its own.
@@ -97,17 +97,17 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
     if (p.source_timed() || (p.surface && p.surface_time)) {
       bool time = true;
       if (node) {
-        if (const auto* path = node->kind_as_Path2D()) {
-          std::vector<std::uint32_t> roots;
-          eval::each_point_root(*path, [&](std::uint32_t o) {
-            if (o != eval::kNone) roots.push_back(o);
-          });
-          time = own.of(roots);
-        } else if (const auto* sf = node->kind_as_Surface()) {
+        if (const auto* sf = node->kind_as_Surface()) {
           if (const auto* ps = sf->source_as_ParametricSurface()) {
             const std::uint32_t xyz[3] = {ps->x(), ps->y(), ps->z()};
             time = own.of(xyz);
           }
+        } else {
+          std::vector<std::uint32_t> roots;
+          eval::each_point_root(*node, [&](std::uint32_t o) {
+            if (o != eval::kNone) roots.push_back(o);
+          });
+          time = own.of(roots);
         }
       }
       geometry_time_[i] = time;
@@ -208,7 +208,7 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
       if (const std::int32_t s = e.order_of[q]; s >= 0) d.steps.push_back(std::uint32_t(s));
     }
     switch (entry.channel) {
-      case S::ReadChannel::Property:  // that property's step (and a morph style's progress)
+      case S::ReadChannel::Property:  // that property's step
         break;
       case S::ReadChannel::World:
         // In the world frame, the node's transform step. In a frame, the locals of the node and
@@ -218,7 +218,19 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
         break;
       case S::ReadChannel::AnchorBox:
       case S::ReadChannel::PointsBox: {
-        const std::vector<std::uint32_t> sub = subtree(entry.node);
+        const bool one = entry.drawing != eval::kAnyDrawing;
+        const std::vector<std::uint32_t> sub = one ? std::vector<std::uint32_t>{entry.node} : subtree(entry.node);
+        if (one) {  // one drawing's points are made for the read, by no step: its expressions' own time, its warps
+          const eval::NodePrep& p = e.nodes[entry.node];
+          const std::int32_t k = eval::drawing_of(*comp->nodes()->Get(entry.node), entry.drawing);
+          const std::size_t own_items = p.glyph_choices();
+          const bool timed = k >= 0 && std::size_t(k) >= own_items && std::size_t(k) - own_items < p.alternates.size() &&
+                             p.alternates[std::size_t(k) - own_items].timed();
+          if (timed || p.track[std::size_t(P::Geometry)] >= 0) {
+            d.always = true;
+            break;
+          }
+        }
         if (entry.frame == eval::kWorldFrame) {
           // Every point through its node's world transform: the subtree's transform steps too (a
           // geometry step does not vary when only its transform moves).
@@ -463,8 +475,6 @@ bool Varies::step_varies(std::uint32_t slot, Span span, Scratch& sc, bool forced
   std::uint64_t& props = sc.properties[at];
   switch (step.kind) {
     case Kind::Property:
-      // A morph's style steps also follow its progress (static_path.cpp's header).
-      if (p.morph && eval::is_morph_style(step.property)) out = out || (props >> std::uint32_t(P::MorphProgress) & 1u);
       if (out) props |= std::uint64_t(1) << std::uint32_t(step.property);
       break;
     case Kind::Transform:
