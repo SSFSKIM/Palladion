@@ -2,7 +2,7 @@
 // raster's fragment would have made of it, once for each different triangle of the pixel, and at its centre as there.
 //
 // A triangle's number is one more than its place among the frame's (its opaque ones first), which are counted in chunks of
-// 1 << bits: a draw begins a chunk, so a chunk is of one draw (view.h's number_triangles, view.cpp's put_chunks).
+// 1 << bits: a draw begins a chunk, so a chunk is of one draw (view.h's number_triangles and DrawSet).
 //
 // The includer has tier1_scene.slang's records and defines SHADED, a Shaded*.
 #pragma once
@@ -11,7 +11,9 @@ struct Chunk {
     uint mesh;      // whose address: Shaded's list
     uint vertices;  // words from there to the draw's: a position and a normal each
     uint indices;   // words from there to those of the chunk's first triangle
+    uint triangles;
 };
+struct MeshWords { uint* words; };
 // What a view's kernels shade from. The addresses are known only while a frame is recorded: addresses.slang writes this,
 // and after it one address for each mesh and for each surface given as a formula.
 struct Shaded {
@@ -21,7 +23,6 @@ struct Shaded {
     uint bits;
     uint pad;
 };
-struct MeshWords { uint* words; };
 
 Chunk chunkOf(Shaded* v, uint id) { return v->chunks[(id - 1u) >> v->bits]; }
 uint drawOf(Shaded* v, uint id) { return v->chunks[(id - 1u) >> v->bits].draw; }

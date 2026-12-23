@@ -94,7 +94,7 @@ enum Param : U { Background, FrameSize, Look, View, Scene, Steps };
 enum Port : U { Surfaces, Overlay };
 // Each view's own, twice; then one raster for both, and the lookup's.
 enum ViewSlot : U { Uniforms, Records, Motions, Ow, S, Motion, Near, kViewSlots };
-enum Slot : U { Color = kViews * kViewSlots, Depth, Tables, Values, Refs, Own, Counts, Over, Given, Lists, Kinds, Queue, kSlots,
+enum Slot : U { Color = kViews * kViewSlots, Depth, Tables, Values, Refs, Own, Counts, Over, Given, Lists, Kinds, Queue, Meshes, kSlots,
                 Opened = kSlots, Hidden, UnderOw, UnderS, UnderMotion, UnderNear, kUnderSlots };
 constexpr U slot(U view, ViewSlot s) { return view * kViewSlots + s; }
 // With transparent surfaces or cards, after all of those: each view's layer of them, twice; the first view's pixels that
@@ -108,7 +108,7 @@ struct Glass {
   U base;
   U layer(U view, GlassSlot s) const { return base + view * kGlassSlots + s; }
   U shared(GlassShared s) const { return base + s; }
-  glass_step::Own own(U view) const { return {base + kGlassFirst, slot(view, Uniforms), slot(view, Records), Color, Depth}; }
+  glass_step::Own own(U view) const { return {base + kGlassFirst, slot(view, Uniforms), slot(view, Records), Color, Depth, Meshes}; }
   U end() const { return base + kGlassFirst + glass_step::kSlots; }
 };
 Glass glass_of(bool under) { return {under ? U(kUnderSlots) : U(kSlots)}; }
@@ -183,7 +183,7 @@ bool display_glass(const void* frame) {
 }
 bool has_glass(const void* frame) {
   const auto& v = regions::FrameContext::from(frame).producers.view->view3d;
-  return !v.translucent.empty() || !v.glyphs.empty();
+  return !v.list->translucent().empty() || !v.glyphs.empty();
 }
 // Whether a surface given as a formula has another shape at another step.
 bool changes(const scene::Draw3& d) {
@@ -346,7 +346,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
   f.slots.push_back(raster[raster_step::kDepth]);
   f.slots.back().usage |= gpu::kTexSampled;
   f.slots.insert(f.slots.end(), {{"colour", Bytes, Stream}, {"values", Bytes, Stream}, {"views"}, {"own"}, {"counts"},
-                                 {"over"}, {"given"}, {"lists"}, {"kinds"}, {"queue"}});
+                                 {"over"}, {"given"}, {"lists"}, {"kinds"}, {"queue"}, raster[raster_step::kMeshes]});
   if (under)
     f.slots.insert(f.slots.end(), {{"opened"}, {"hidden"}, texture("under.ow", gpu::Format::RGBA16Float),
                                    texture("under.s", gpu::Format::RGBA16Float), texture("under.motion", gpu::Format::RG16Float),
@@ -398,7 +398,8 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
   };
   const auto draw = [&](U v) {
     auto p = raster_step::pass(pc.device_class, nodes.front());
-    const U to[] = {slot(v, Uniforms), slot(v, Records), Color, Depth};
+    const U to[] = {slot(v, Uniforms), slot(v, Records), Color, Depth, Meshes};
+    p.table = Meshes;
     for (auto& use : p.uses)
       if (use.slot.space == SlotRef::Space::Own) use.slot.index = to[use.slot.index];
     return p;
@@ -554,7 +555,7 @@ std::string mismatch(const SizeContext& c) {
   if (p[Steps].u < 4 || p[Steps].u % 4) return "the shutter takes four steps or a multiple of it";
   if (const std::size_t n = c.nodes.front()->inputs[Overlay].size(); n > 1 && (n != p[Steps].u || n > kOverlays))
     return "the shutter takes one overlay, or one for each of its steps, eight at the most";
-  if (c.nodes.front()->inputs[Surfaces].size() != view->view3d.surfaces.size()) return "the shutter's surfaces do not match the prepared description";
+  if (c.nodes.front()->inputs[Surfaces].size() != view->view3d.list->surfaces.size()) return "the shutter's surfaces do not match the prepared description";
   return "";
 }
 
@@ -578,7 +579,7 @@ Sizes sizes(const SizeContext& c, const Member& member) {
   }
   for (U v = 0; v < kViews; ++v) {
     s.slots[slot(v, Uniforms)] = sizeof(StepUniforms);
-    s.slots[slot(v, Records)] = std::max<Address>(1, f.producers.view->view3d.record_count) * sizeof(DrawRecord);
+    s.slots[slot(v, Records)] = std::max<Address>(sizeof(DrawRecord), raster_step::records_bytes(*f.producers.view));
     s.slots[slot(v, Motions)] = std::max<Address>(1, f.producers.shutter->motions[v].size()) * sizeof(DrawMotion) +
                                 f.producers.shutter->ends[v].size() * sizeof(DrawEnds);
     for (ViewSlot t : {Ow, S, Motion, Near}) s.extents[slot(v, t)] = {room.width, room.height};
@@ -601,6 +602,7 @@ Sizes sizes(const SizeContext& c, const Member& member) {
   s.slots[Lists] = lists * kList;
   s.slots[Kinds] = n * 4;
   s.slots[Queue] = (4 + n) * kKinds * 4;
+  s.slots[Meshes] = raster_step::addresses_bytes(*f.producers.view);
   if (member.glass) {
     const bool display = display_glass(c.frame), any = has_glass(c.frame);
     using Extent = std::array<U, 2>;
@@ -666,15 +668,15 @@ void record_shapes(RecordContext& c, U view, U steps, const raster_step::Target&
   for (std::size_t i = 0; any && i < s.changing.size(); ++i) {
     const U draw = s.changing[i];
     if (f.description->scene3->draw(draw).translucent != translucent) continue;
-    const auto* surface = data.view3d.surface(draw);
+    const auto* surface = data.view3d.list->surface(draw);
     std::size_t same = 0;
-    while (list[same].node != list[std::size_t(surface - data.view3d.surfaces.data())].node) ++same;
+    while (list[same].node != list[std::size_t(surface - data.view3d.list->surfaces.data())].node) ++same;
     const auto it = std::ranges::find(c.tmpl.uses, SlotRef::input(Surfaces, std::int32_t(same)), &UseTemplate::slot);
     const Address streams = e->address(c.uses[std::size_t(it - c.tmpl.uses.begin())][0]);
     const ShapePush push{e->address(c.uses[3][0]) + draw * sizeof(DrawRecord), e->address(c.uses[2][0]) + s.motions[view].size() * sizeof(DrawMotion) + i * sizeof(DrawEnds),
                          streams + surface->layout.draw_offset(p.step), streams + surface->layout.draw_offset(p.from), streams + surface->layout.draw_offset(p.to),
                          streams + surface->layout.index_offset(p.step), p.scale, draw_code(draw),
-                         data.view3d.double_sided[draw] ? 0u : 1u + data.view3d.mirrored(p.step, draw), under, nearest};
+                         data.view3d.double_sided(draw) ? 0u : 1u + data.view3d.mirrored(p.step, draw), under, nearest};
     e->draw(c.pipelines[DrawShape], &push, sizeof push, surface->indices());
   }
   e->end();
@@ -902,13 +904,12 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data) : view(std::move
   for (U k = 0; k < kViews; ++k) {
     const Part p = part(k, v.steps3d);
     motions[k] = prepare_motion(*f.source, f.width, f.height, p.step, p.from, p.to);
-    for (const auto* draws : {&v.opaque, &v.translucent})
-      for (U draw : *draws) {
-        const auto& m = motions[k][draw];
-        if (still(m) && !(v.surface(draw) && changes(f.source->scene3->draw(draw)))) continue;
-        if (v.surface(draw)) unknown = true;
-        else longest = std::max(longest, longest_motion(f.mesh(draw).bounds, v.records[std::size_t(p.step) * v.record_count + draw].mvp, m, p.scale, f.width, f.height));
-      }
+    for (U draw : v.list->order) {
+      const auto& m = motions[k][draw];
+      if (still(m) && !(v.list->surface(draw) && changes(f.source->scene3->draw(draw)))) continue;
+      if (v.list->surface(draw)) unknown = true;
+      else longest = std::max(longest, longest_motion(f.mesh(draw).bounds, v.records[std::size_t(p.step) * v.record_count + draw].mvp, m, p.scale, f.width, f.height));
+    }
     for (const auto& card : v.cards) {
       const auto& m = motions[k][card.draw];
       if (still(m)) continue;
@@ -933,9 +934,8 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data) : view(std::move
           for (int k = 0; k < 4; ++k) e[row][k] = float(double(e[row][k]) + double(margin) * e[2][k]);
         for (auto& row : e) row[3] = float(double(row[3]) - double(margin) * (double(row[0]) + row[1]));
       }
-  f.source->scene3->each_draw([&](U draw, const scene::Draw3& d) {
-    if (v.surface(draw) && changes(d)) changing.push_back(draw);
-  });
+  for (const auto& surface : v.list->surfaces)
+    if (surface.layout.steps > 1 && changes(f.source->scene3->draw(surface.draw))) changing.push_back(surface.draw);
   for (U k = 0; k < kViews && !changing.empty(); ++k) {
     const Part p = part(k, v.steps3d);
     ends[k] = prepare_ends(*f.source, f.width, f.height, changing, p.from, p.to);

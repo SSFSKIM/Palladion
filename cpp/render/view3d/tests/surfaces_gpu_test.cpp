@@ -266,8 +266,9 @@ struct Oracle {
     const U w = width, h = height;
     for (int a = 0; a < 3; ++a) eye[a] = f.view3d.steps[0].camPos[a];
     const bool front = of == Of::Front || of == Of::Glass;
-    auto draws = f.view3d.opaque;
-    if (front) draws.insert(draws.end(), f.front(of == Of::Glass).begin(), f.front(of == Of::Glass).end());
+    const DrawList& list = *f.view3d.list;
+    std::vector<U> draws(list.opaque().begin(), list.opaque().end());
+    if (front) draws.insert(draws.end(), list.order.begin() + (of == Of::Glass ? list.glass : list.fading), list.order.begin() + (of == Of::Glass ? list.others : list.glass));
     for (const U draw : draws) {
       const DrawRecord& r = f.view3d.records[draw];
       const auto* mesh = flatbuffers::GetRoot<schema::MeshData>(meshes(f.source->scene3->draw(draw).mesh).data());
@@ -300,7 +301,7 @@ struct Oracle {
         if (behind) continue;  // none here
         const double area = (x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0]);
         const bool front = area < 0;  // counter-clockwise with y down
-        if (!f.view3d.double_sided[draw] && front == (r.meta[1] != 0)) continue;
+        if (!f.view3d.double_sided(draw) && front == (r.meta[1] != 0)) continue;
         if (area == 0) continue;
         V flat = unit(cross(world[1] - world[0], world[2] - world[0]));
         if (dot(flat, eye - world[0]) < 0) flat = flat * -1;
@@ -335,7 +336,7 @@ struct Oracle {
     if (front)
       for (auto& pixel : pixels)
         for (Hit& hit : pixel)
-          if (std::ranges::find(f.view3d.opaque, U(hit.draw)) != f.view3d.opaque.end()) hit.draw = -1;
+          if (std::ranges::contains(list.opaque(), U(hit.draw))) hit.draw = -1;
   }
   // One more than each pixel's nearest draw, 0 for none.
   std::vector<U> nearest() const {

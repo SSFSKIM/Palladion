@@ -132,6 +132,7 @@ class PackageSource final : public loop::JobSource {
   std::shared_ptr<coverage2d::CpuReuse> reuse_;
   std::shared_ptr<coverage2d::bin::PathStore> paths_;
   const std::shared_ptr<sky::KeptViews> key_views_;  // the last ones' data
+  view3d::DrawSets draw_sets_;
 };
 
 }  // namespace palladion::render::source

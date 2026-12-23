@@ -237,7 +237,7 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
       if (node.kind->id == graph::kExprSurface && !data.expressions)
         data.expressions = exprnodes::FrameData::make(*description, workers_->formulas);
       if (view3d::reads_view(node.kind->id) && !data.view)
-        data.view = std::make_shared<const view3d::FrameData>(description, settings, resources, *store_);
+        data.view = std::make_shared<const view3d::FrameData>(description, settings, resources, *store_, &draw_sets_);
       if (node.kind->id == view3d::kShutter) data.shutter = std::make_shared<const view3d::ShutterData>(data.view);
     }
     if (!casters.empty())

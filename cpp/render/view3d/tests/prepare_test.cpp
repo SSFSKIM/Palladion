@@ -23,6 +23,8 @@ namespace {
 using schema::RadiometricDomain;
 using std::uint32_t;
 
+std::vector<uint32_t> listed(std::span<const uint32_t> draws) { return {draws.begin(), draws.end()}; }
+
 TEST(View3dPrepare, W3dKeepsBothCoplanarDrawsAndReusesTheLabelOutlines) {
   const perf::w3d::Workload w;
   const auto preset = w.preset(1280, 720);
@@ -41,18 +43,17 @@ TEST(View3dPrepare, W3dKeepsBothCoplanarDrawsAndReusesTheLabelOutlines) {
     ASSERT_FALSE(scene::validate_description(*desc, settings.shutter_steps).has_errors());
     const auto p = prepare_view(*desc, settings, resources, shapes);
     const auto& s = *desc->scene3;
-    ASSERT_EQ(p.meshes.size(), 13u);
-    EXPECT_EQ(p.opaque, (std::vector<uint32_t>{0, 1, 2, 3, 4}));
-    EXPECT_EQ(p.translucent, (std::vector<uint32_t>{5, 6, 7, 8, 9, 10, 11, 12}));
-    EXPECT_EQ(p.meshes[11], p.meshes[12]);
-    ASSERT_EQ(p.entities.size(), p.meshes.size() + w.summary().glyphs);
+    ASSERT_EQ(p.list->meshes.size(), 13u);
+    EXPECT_EQ(listed(p.list->opaque()), (std::vector<uint32_t>{0, 1, 2, 3, 4}));
+    EXPECT_EQ(listed(p.list->translucent()), (std::vector<uint32_t>{5, 6, 7, 8, 9, 10, 11, 12}));
+    EXPECT_EQ(p.list->meshes[11], p.list->meshes[12]);
+    ASSERT_EQ(p.entities.size(), p.list->meshes.size() + w.summary().glyphs);
     ASSERT_EQ(p.draw_count, 22u);
-    ASSERT_EQ(p.double_sided.size(), p.draw_count);
-    for (uint32_t i = 0; i < p.meshes.size(); ++i) {
-      EXPECT_EQ(p.meshes[i], s.draw(i).mesh);
-      EXPECT_FALSE(reads.contains(p.meshes[i]));
+    for (uint32_t i = 0; i < p.list->meshes.size(); ++i) {
+      EXPECT_EQ(p.list->meshes[i], s.draw(i).mesh);
+      EXPECT_FALSE(reads.contains(p.list->meshes[i]));
       EXPECT_EQ(p.entities[i], i + 1);
-      EXPECT_EQ(bool(p.double_sided[i]), i >= 5);
+      EXPECT_EQ(p.double_sided(i), i >= 5);
     }
     ASSERT_EQ(p.steps3d, settings.shutter_steps);
     ASSERT_EQ(p.steps.size(), p.steps3d);
@@ -428,19 +429,20 @@ TEST(View3dPrepare, SurfacesKeepTheirDrawIndicesAndStepCounts) {
   const auto desc = b.finish();
   const auto p = prepare_view(*desc, preset(), {});
   EXPECT_EQ(p.steps3d, 2u);
-  EXPECT_EQ(p.opaque, (std::vector<uint32_t>{2, 3}));
-  EXPECT_EQ(p.translucent, (std::vector<uint32_t>{1}));
-  ASSERT_EQ(p.meshes.size(), 4u);
-  EXPECT_EQ(p.meshes[2], mesh.mesh);
-  ASSERT_EQ(p.surfaces.size(), 2u);
-  EXPECT_EQ(p.surface(0), nullptr);
-  EXPECT_EQ(p.surface(2), nullptr);
-  ASSERT_EQ(p.surface(1), &p.surfaces[0]);
-  ASSERT_EQ(p.surface(3), &p.surfaces[1]);
-  EXPECT_EQ(p.surfaces[0].layout, exprnodes::streams_layout(3, 4, 1));
-  EXPECT_EQ(p.surfaces[0].indices(), 6u * 2 * 3);
-  EXPECT_EQ(p.surfaces[1].layout, exprnodes::streams_layout(2, 5, 2));
-  EXPECT_EQ(p.surfaces[1].indices(), 6u * 1 * 4);
+  const DrawList& l = *p.list;
+  EXPECT_EQ(listed(l.opaque()), (std::vector<uint32_t>{2, 3}));
+  EXPECT_EQ(listed(l.translucent()), (std::vector<uint32_t>{1}));
+  ASSERT_EQ(l.meshes.size(), 4u);
+  EXPECT_EQ(l.meshes[2], mesh.mesh);
+  ASSERT_EQ(l.surfaces.size(), 2u);
+  EXPECT_EQ(l.surface(0), nullptr);
+  EXPECT_EQ(l.surface(2), nullptr);
+  ASSERT_EQ(l.surface(1), &l.surfaces[0]);
+  ASSERT_EQ(l.surface(3), &l.surfaces[1]);
+  EXPECT_EQ(l.surfaces[0].layout, exprnodes::streams_layout(3, 4, 1));
+  EXPECT_EQ(l.surfaces[0].indices(), 6u * 2 * 3);
+  EXPECT_EQ(l.surfaces[1].layout, exprnodes::streams_layout(2, 5, 2));
+  EXPECT_EQ(l.surfaces[1].indices(), 6u * 1 * 4);
 }
 
 TEST(View3dPrepare, RefusesLeavesOfAnotherShutterAndMissingCardResources) {

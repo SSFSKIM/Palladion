@@ -4,35 +4,34 @@
 namespace palladion::render::view3d::abi {
 
 // Per recording only. Handles follow pointers and scalars in both Slang targets.
-// raster.slang: draw is the original mesh draw index, or 6 * first_glyph for cards.
+// raster.slang: `first` is the number of the first triangle, less one, or 6 * first_glyph for cards.
 struct Raster {
-  std::uint64_t step, draws, vertices, indices;
-  std::uint32_t draw, double_sided;
+  std::uint64_t step, draws, chunks, meshes;
+  std::uint32_t first, bits;
   std::uint64_t glyphs, curves, words;
   std::uint64_t heads, counter, nodes;
-  std::uint64_t shaded;
-  std::uint32_t first_id, pad;
+  std::uint64_t shaded;  // of a build whose fragments light what is transparent
   std::uint64_t opaque_depth, opaque_draw;
 };
-static_assert(sizeof(Raster) == 120);
+static_assert(sizeof(Raster) == 112);
 
-// shade.slang: what a view's kernels shade from. `meshes`, by Chunk::mesh, are the frame's resident ones by place and
-// then its surfaces given as a formula, in the order of the view's list.
+// shade.slang: what a view's triangles are drawn and shaded from. `meshes`, by Chunk::mesh, are the frame's resident ones
+// by place and then its surfaces given as a formula, in the order of the view's list.
 struct Chunk {
   std::uint32_t draw, mesh, vertices, indices;  // the last two in words from the mesh's address
+  std::uint32_t triangles;
 };
-static_assert(sizeof(Chunk) == 16);
+static_assert(sizeof(Chunk) == 20);
 struct Shaded {
   std::uint64_t step, draws, chunks, bits;  // then the meshes' addresses
 };
 static_assert(sizeof(Shaded) == 32);
-inline constexpr std::uint32_t kAddresses = 14;  // addresses.slang's, a dispatch
-struct Addresses {
-  std::uint64_t to;
-  std::uint32_t first, count;
-  std::uint64_t at[kAddresses];
+struct Addresses {  // addresses.slang's
+  std::uint64_t from, to;
+  std::uint32_t words, pad;  // of 8 bytes
 };
-static_assert(sizeof(Addresses) == 128);
+static_assert(sizeof(Addresses) == 24);
+inline constexpr std::uint32_t kAddressWords = 64;  // a group's
 
 // resolve.slang: entities is zero without an ID output. report points to the edge
 // pool header (16 bytes, capacity in words), then max layers and truncated walk.

@@ -47,7 +47,7 @@ def generate(old, out):
     card = read("card")
     glyph = card[card.index("struct CardGlyph {"):card.index("struct CardParams {")]
     card = section(card, "struct CardGlyph {", "ParameterBlock<CardParams> gCard;")
-    emit("tier1_card", replace(card, "cardVertex(vid);", "cardVertex(gScene.draw + vid);"))
+    emit("tier1_card", replace(card, "cardVertex(vid);", "cardVertex(gScene.first + vid);"))
     bindings = """
 import palladion.gpu.bump;
 #ifdef VIEW_RESOLVE
@@ -62,11 +62,15 @@ import palladion.gpu.bump;
         emit(name, (here / f"{name}.slang").read_text())
 
     geom = replace(read("geometry"), "VSOut vsMesh(VSIn i, uint draw : SV_VulkanInstanceID) {", """VSOut vsMesh(uint vid : SV_VertexID) {
-    uint draw = gScene.draw;
-    uint base = gScene.indices[vid] * 6u;
-    VSIn i;
-    i.pos = float3(gScene.vertices[base], gScene.vertices[base + 1], gScene.vertices[base + 2]);
-    i.nrm = float3(gScene.vertices[base + 3], gScene.vertices[base + 4], gScene.vertices[base + 5]);""")
+    const RasterCorner corner = rasterCorner(vid);
+    const uint draw = corner.draw;
+    if (corner.at == nullptr) {
+        VSOut none = {};
+        none.pos = none.clip = kNowhere;
+        none.draw = draw;
+        return none;
+    }
+    const VSIn i = { float3(corner.at[0], corner.at[1], corner.at[2]), float3(corner.at[3], corner.at[4], corner.at[5]) };""")
     # A view of engine.lit3d lights what is transparent as it lights the rest.
     emit("tier1_geometry", replace(geom, "// A surface's own colour at a point:", '''#ifdef VIEW_LIT_THROUGH
 #include "lit_through.slang"
@@ -147,7 +151,7 @@ import palladion.gpu.bump;
     if (od == 0u) return true;
     float zo = loadMS(gBuild.opaqueDepth, p, s);
 #ifdef VIEW_IDS
-    return zs > zo || (zs == zo && draw > drawOf(gScene.shaded, od));
+    return zs > zo || (zs == zo && draw > gScene.chunks[(od - 1u) >> gScene.bits].draw);
 #else
     return zs > zo || (zs == zo && draw + 1u > od);
 #endif""")

@@ -15,7 +15,7 @@
 namespace palladion::render::view3d {
 
 inline constexpr std::uint32_t kMaxLights = 8;
-inline constexpr std::uint32_t kFlagTranslucent = 1, kFlagDisplay = 2, kFlagGlass = 4;
+inline constexpr std::uint32_t kFlagTranslucent = 1, kFlagDisplay = 2, kFlagGlass = 4, kFlagDoubleSided = 8;
 
 // Shader records. The band and pool fields not known until recording are zero.
 struct StepUniforms {
@@ -60,7 +60,7 @@ struct DrawRecord {
   float base[4];
   float emission[4];
   float params[4];
-  std::uint32_t meta[4];  // flags, mirrored, first entity slot, depth plane record (cards)
+  std::uint32_t meta[4];  // flags (kFlag...), mirrored, first entity slot, depth plane record (cards)
 };
 static_assert(sizeof(DrawRecord) == 240);
 
@@ -75,6 +75,46 @@ struct CardGlyph {
 };
 static_assert(sizeof(CardGlyph) == 112);
 
+// What the 3D draws of a frame are, apart from where they stand and how they look: which mesh or grid each is, and in which
+// of the orders below it comes. Frames whose objects only move or change their looks share one (view.h's DrawSets).
+struct DrawList {
+  // Geometry and entity indices never depend on sorting, batching or skipping empty outlines.
+  std::vector<ir::Hash> meshes;         // one per 3D draw, including repeated hashes; none (zero) for a surface
+  std::vector<std::uint32_t> entities;  // the draws'
+  // The draws with triangles, by their original indices, each part ascending: the opaque ones, then the transparent ones.
+  // Of these, those whose nearest surfaces engine.surfaces.front finds, which are visible and lit, come first: the ones
+  // that fade, then those of glass (scene::Draw3::glass).
+  std::vector<std::uint32_t> order;
+  std::uint32_t fading = 0, glass = 0, others = 0;  // where in it each part after the opaque ones begins
+  std::span<const std::uint32_t> opaque() const { return std::span(order).first(fading); }
+  std::span<const std::uint32_t> translucent() const { return std::span(order).subspan(fading); }
+  // The draws of surfaces given as a formula, but not those with an empty grid: element i of the view's list of
+  // engine.expr_surface products is surfaces[i]'s, in the form this layout describes. Ascending by draw.
+  struct Surface {
+    std::uint32_t draw;
+    exprnodes::StreamsLayout layout;
+    std::uint32_t indices() const { return layout.cells * expr::abi::kCellIndices; }  // of one step
+  };
+  std::vector<Surface> surfaces;
+  const Surface* surface(std::uint32_t draw) const;  // null for a mesh or an empty grid
+
+  // Throws std::invalid_argument on a surface whose leaves disagree with the shutter.
+  static DrawList of(const scene::Scene3&, std::uint32_t steps3d);
+  // Whether of() gives this for a frame, as far as these of its draws tell, which are its draws from `first` on.
+  bool holds(std::uint32_t first, std::span<const scene::Draw3>, std::uint32_t steps3d) const;
+
+ private:
+  enum class Part : std::uint8_t { Opaque, Fading, Glass, Others };
+  static Part part(const scene::Draw3&);
+  struct Grid {  // of a surface, also of an empty one, which has no step
+    std::uint32_t draw, u, v, steps;
+    bool operator==(const Grid&) const = default;
+  };
+  static Grid grid(std::uint32_t draw, const scene::Kernel&, std::uint32_t steps3d);
+  std::vector<Grid> grids_;
+  std::vector<Part> parts_;  // per draw
+};
+
 struct PreparedView {
   std::uint32_t draw_count = 0, steps3d = 1, lights = 0;
   // One a step; and one more, with the mean of the steps' light, where nothing but light changes and it only dims
@@ -88,20 +128,9 @@ struct PreparedView {
   std::vector<std::uint32_t> colours;  // per 3D draw, its list's first record, or 0
   std::vector<DrawRecord> records;
 
-  // Geometry and entity indices never depend on sorting, batching or skipping empty outlines.
-  std::vector<ir::Hash> meshes;                // one per 3D draw, including repeated hashes; none (zero) for a surface
-  std::vector<std::uint32_t> opaque, translucent;  // original 3D draw indices, those with triangles
-  // The draws of surfaces given as a formula, but not those with an empty grid: element i of the view's list of
-  // engine.expr_surface products is surfaces[i]'s, in the form this layout describes. Ascending by draw.
-  struct Surface {
-    std::uint32_t draw;
-    exprnodes::StreamsLayout layout;
-    std::uint32_t indices() const { return layout.cells * expr::abi::kCellIndices; }  // of one step
-  };
-  std::vector<Surface> surfaces;
-  const Surface* surface(std::uint32_t draw) const;  // null for a mesh or an empty grid
-  std::vector<std::uint32_t> entities;         // 3D draws, then one slot per card Draw2
-  std::vector<std::uint8_t> double_sided;      // per draw, always true for cards
+  std::shared_ptr<const DrawList> list;
+  std::vector<std::uint32_t> entities;  // 3D draws, then one slot per card Draw2
+  bool double_sided(std::uint32_t draw) const { return records[draw].meta[0] & kFlagDoubleSided; }  // always of a card
   bool mirrored(std::uint32_t step, std::uint32_t draw) const {
     return records[std::size_t(step) * record_count + draw].meta[1] != 0;
   }
@@ -109,7 +138,7 @@ struct PreparedView {
   struct Card {
     std::uint32_t draw, first_glyph, glyphs;
   };
-  std::vector<Card> cards;  // drawable cards only; draw = meshes.size() + original card ordinal
+  std::vector<Card> cards;  // drawable cards only; draw = list->meshes.size() + original card ordinal
   std::vector<CardGlyph> glyphs;
   std::vector<float> curves;
   std::vector<std::uint32_t> words;
@@ -136,8 +165,9 @@ std::vector<DrawEnds> prepare_ends(const scene::FrameDescription&, std::uint32_t
 
 // A validated N1 description and its preset. Resources are read only for card paths.
 // Throws std::invalid_argument on a surface whose leaves disagree with the shutter, a bad path,
-// or a view exceeding the shader's limits.
-PreparedView prepare_view(const scene::FrameDescription&, const schema::PresetSettingsT&, const ResourceFn&);
+// or a view exceeding the shader's limits. `list`: what DrawList::of gives for the frame, by who has it.
+PreparedView prepare_view(const scene::FrameDescription&, const schema::PresetSettingsT&, const ResourceFn&,
+                          std::shared_ptr<const DrawList> list = nullptr);
 
 // Optional, per preparation worker. Remembers decoded outlines by content hash across calls.
 // A PreparedView owns its data independently of the cache, description and resource bytes.
@@ -149,9 +179,11 @@ class ShapeCache {
  private:
   struct Impl;
   std::unique_ptr<Impl> impl_;
-  friend PreparedView prepare_view(const scene::FrameDescription&, const schema::PresetSettingsT&, const ResourceFn&, ShapeCache&);
+  friend PreparedView prepare_view(const scene::FrameDescription&, const schema::PresetSettingsT&, const ResourceFn&, ShapeCache&,
+                                   std::shared_ptr<const DrawList>);
 };
 
-PreparedView prepare_view(const scene::FrameDescription&, const schema::PresetSettingsT&, const ResourceFn&, ShapeCache&);
+PreparedView prepare_view(const scene::FrameDescription&, const schema::PresetSettingsT&, const ResourceFn&, ShapeCache&,
+                          std::shared_ptr<const DrawList> list = nullptr);
 
 }  // namespace palladion::render::view3d

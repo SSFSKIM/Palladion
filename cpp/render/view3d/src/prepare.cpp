@@ -385,7 +385,8 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
       r.emission[3] = mat.roughness;
       r.params[0] = mat.metalness;
       const bool display = d.domain == schema::RadiometricDomain::DisplayReferred;
-      r.meta[0] = (d.translucent ? kFlagTranslucent | (d.glass ? kFlagGlass : 0u) : 0u) | (display ? kFlagDisplay : 0u);
+      r.meta[0] = (d.translucent ? kFlagTranslucent | (d.glass ? kFlagGlass : 0u) : 0u) | (display ? kFlagDisplay : 0u) |
+                  (d.double_sided ? kFlagDoubleSided : 0u);
       r.meta[2] = i;
     });
 
@@ -399,7 +400,7 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
       const M4 clip = transform(r, v, pv, at_step(card.plane, k));
       r.base[3] = 1;
       r.emission[3] = 1;  // lit paper: roughness 1, no metal or emission
-      r.meta[0] = kFlagTranslucent | (card.domain == schema::RadiometricDomain::DisplayReferred ? kFlagDisplay : 0u);
+      r.meta[0] = kFlagTranslucent | kFlagDoubleSided | (card.domain == schema::RadiometricDomain::DisplayReferred ? kFlagDisplay : 0u);
       r.meta[2] = slots[c];
       r.meta[3] = p.draw_count + c;
       const auto depth = detail::card_depth_plane(r.mvp, width, height);
@@ -455,7 +456,7 @@ void add_mean_light(PreparedView& p) {
 }
 
 PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSettingsT& settings,
-                     const ResourceFn& resources, SlugCache& shapes) {
+                     const ResourceFn& resources, SlugCache& shapes, std::shared_ptr<const DrawList> list) {
   const auto& s = *desc.scene3;
   if (s.lamps.size() > kMaxLights) throw std::invalid_argument("tier1.lamps: more than 8 lamps");
   // The high 16 bits of a fragment key are the draw; 0xFFFFFFFF means no draw.
@@ -468,24 +469,8 @@ PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSe
   if (p.steps3d != 1 && p.steps3d != settings.shutter_steps) throw std::invalid_argument("view3d: shutter step count mismatch");
   p.lights = uint32_t(s.lamps.size());
   p.draw_count = s.draw_count + uint32_t(s.cards.size());
-  p.meshes.reserve(s.draw_count);
-  p.entities.reserve(s.draw_count);
-  p.double_sided.resize(p.draw_count, 1);
-  s.each_draw([&](uint32_t i, const scene::Draw3& d) {
-    const bool formula = d.kind == scene::Draw3::Kind::Kernel;
-    p.meshes.push_back(formula ? ir::Hash{} : d.mesh);
-    p.entities.push_back(d.entity);
-    p.double_sided[i] = d.double_sided;
-    if (formula) {
-      const auto& k = d.kernel;
-      if (!k.u_samples || !k.v_samples) return;  // no triangles, and no node evaluates it
-      const size_t steps = k.leaf_count ? k.params.size() / k.leaf_count : 1;
-      if ((steps != 1 && steps != p.steps3d) || (k.leaf_count && k.params.size() != steps * k.leaf_count))
-        throw std::invalid_argument("tier1.draws[" + std::to_string(i) + "]: the surface's leaves disagree with the shutter's steps");
-      p.surfaces.push_back({i, exprnodes::streams_layout(k.u_samples, k.v_samples, uint32_t(steps))});
-    }
-    (d.translucent ? p.translucent : p.opaque).push_back(i);
-  });
+  p.list = list ? std::move(list) : std::make_shared<const DrawList>(DrawList::of(s, p.steps3d));
+  p.entities = p.list->entities;
   const auto slots = pack_cards(p, s, resources, shapes);
   write_records(p, s, *desc.view, slots, width, height, desc.around != nullptr);
   if (p.steps3d > 1 && scene::moving_steps(desc) == 1 && scene::only_dims(s)) add_mean_light(p);
@@ -593,7 +578,55 @@ std::vector<DrawMotion> prepare_motion(const scene::FrameDescription& d, uint32_
   return out;
 }
 
-const PreparedView::Surface* PreparedView::surface(std::uint32_t draw) const {
+DrawList::Grid DrawList::grid(uint32_t draw, const scene::Kernel& k, uint32_t steps3d) {
+  if (!k.u_samples || !k.v_samples) return {draw, 0, 0, 0};  // no triangles, and no node evaluates it
+  const size_t steps = k.leaf_count ? k.params.size() / k.leaf_count : 1;
+  if ((steps != 1 && steps != steps3d) || (k.leaf_count && k.params.size() != steps * k.leaf_count))
+    throw std::invalid_argument("tier1.draws[" + std::to_string(draw) + "]: the surface's leaves disagree with the shutter's steps");
+  return {draw, k.u_samples, k.v_samples, uint32_t(steps)};
+}
+
+DrawList::Part DrawList::part(const scene::Draw3& d) {
+  if (!d.translucent) return Part::Opaque;
+  if (d.domain != schema::RadiometricDomain::SceneReferred || !(d.material.base_color[3] > 0)) return Part::Others;
+  return d.glass ? Part::Glass : Part::Fading;
+}
+
+DrawList DrawList::of(const scene::Scene3& s, uint32_t steps3d) {
+  DrawList l;
+  l.meshes.reserve(s.draw_count), l.entities.reserve(s.draw_count), l.parts_.reserve(s.draw_count);
+  std::array<std::vector<uint32_t>, 4> parts;
+  s.each_draw([&](uint32_t i, const scene::Draw3& d) {
+    const bool formula = d.kind == scene::Draw3::Kind::Kernel;
+    l.meshes.push_back(formula ? ir::Hash{} : d.mesh);
+    l.entities.push_back(d.entity);
+    l.parts_.push_back(part(d));
+    if (formula) {
+      const Grid& g = l.grids_.emplace_back(grid(i, d.kernel, steps3d));
+      if (!g.steps) return;
+      l.surfaces.push_back({i, exprnodes::streams_layout(g.u, g.v, g.steps)});
+    }
+    parts[size_t(l.parts_.back())].push_back(i);
+  });
+  for (const auto& p : parts) l.order.insert(l.order.end(), p.begin(), p.end());
+  l.fading = uint32_t(parts[0].size()), l.glass = l.fading + uint32_t(parts[1].size()), l.others = l.glass + uint32_t(parts[2].size());
+  return l;
+}
+
+bool DrawList::holds(uint32_t first, std::span<const scene::Draw3> draws, uint32_t steps3d) const {
+  if (first + draws.size() > meshes.size()) return false;
+  auto g = std::ranges::lower_bound(grids_, first, {}, &Grid::draw);
+  for (size_t i = 0; i < draws.size(); ++i) {
+    const scene::Draw3& d = draws[i];
+    const uint32_t draw = first + uint32_t(i);
+    const bool formula = g != grids_.end() && g->draw == draw;
+    if (part(d) != parts_[draw] || d.entity != entities[draw] || (d.kind == scene::Draw3::Kind::Kernel) != formula) return false;
+    if (formula ? !(*g++ == grid(draw, d.kernel, steps3d)) : d.mesh != meshes[draw]) return false;
+  }
+  return true;
+}
+
+const DrawList::Surface* DrawList::surface(std::uint32_t draw) const {
   const auto it = std::ranges::lower_bound(surfaces, draw, {}, &Surface::draw);
   return it != surfaces.end() && it->draw == draw ? &*it : nullptr;
 }
@@ -606,18 +639,19 @@ struct ShapeCache::Impl {
 ShapeCache::ShapeCache(std::uint64_t keep_frames) : impl_(std::make_unique<Impl>(keep_frames)) {}
 ShapeCache::~ShapeCache() = default;
 
-PreparedView prepare_view(const scene::FrameDescription& desc, const schema::PresetSettingsT& settings, const ResourceFn& resources) {
+PreparedView prepare_view(const scene::FrameDescription& desc, const schema::PresetSettingsT& settings, const ResourceFn& resources,
+                          std::shared_ptr<const DrawList> list) {
   SlugCache shapes(0);
-  return prepare(desc, settings, resources, shapes);
+  return prepare(desc, settings, resources, shapes, std::move(list));
 }
 
 PreparedView prepare_view(const scene::FrameDescription& desc, const schema::PresetSettingsT& settings,
-                          const ResourceFn& resources, ShapeCache& cache) {
+                          const ResourceFn& resources, ShapeCache& cache, std::shared_ptr<const DrawList> list) {
   auto& shapes = cache.impl_->shapes;
   // Retire the previous frame's cold entries here, even if that preparation threw.
   shapes.evict();
   shapes.next_frame();
-  return prepare(desc, settings, resources, shapes);
+  return prepare(desc, settings, resources, shapes, std::move(list));
 }
 
 // Depth is the camera's own: along its axis, of its units where the view scales.

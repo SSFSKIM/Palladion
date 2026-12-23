@@ -12,9 +12,10 @@
 namespace palladion::render::view3d::raster_step {
 
 /// The form's own first slots, and the index of the raster among them: RGBA16Float at 4x, RGB the colour as halves,
-/// alpha 1 where it is radiance and 0 where it is display-linear, the background included.
+/// alpha 1 where it is radiance and 0 where it is display-linear, the background included. `kMeshes` is its table
+/// (graph::PassTemplate::table): where the frame's meshes are.
 std::vector<graph::SlotTemplate> slots();
-inline constexpr std::uint32_t kSlots = 4, kColor = 2, kDepth = 3;
+inline constexpr std::uint32_t kColor = 2, kDepth = 3, kMeshes = 4, kSlots = 5;
 /// The pass that draws it, for the first link's shape, and its pipeline.
 graph::PassTemplate pass(gpu::DeviceClass, const graph::NodeShape& view);
 gpu::RenderPipelineDesc pipeline(std::string label);
@@ -31,13 +32,15 @@ void upload(const graph::CpuContext&);
 void record(graph::RecordContext&, gpu::Pipeline* pipeline);
 
 /// The same for a node that draws several views of a frame, each with slots like these, in passes whose first uses are
-/// pass()'s: the bytes of one view's two streams, and its drawing. `step` is the view's. The depth is kept for a later pass.
+/// pass()'s: one view's two streams, of sizeof(StepUniforms) and records_bytes, the table, of addresses_bytes, which all
+/// may share, and its drawing. `step` is the view's. The depth is kept for a later pass.
 struct Target {
   std::uint32_t width, height;  // of the textures; what is past the view's own corner in them is not drawn
   std::uint32_t margin;         // px that the view has on each side beyond the frame, whose place in it stays as it is
 };
 /// Of a node of this size that shows the frame's view: the frame itself, or one like surfaces.h's kWideSurfaces.
 Target target_of(const FrameData&, std::uint32_t width, std::uint32_t height);
+std::uint64_t records_bytes(const FrameData&), addresses_bytes(const FrameData&);
 void upload(const void* frame, std::uint32_t step, const Target&, std::span<std::byte> uniforms, std::span<std::byte> records);
 /// Its light at `light`, where a view is lit as at another step than its own.
 void light_at(const void* frame, std::uint32_t light, std::span<std::byte> uniforms);

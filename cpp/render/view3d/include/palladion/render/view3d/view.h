@@ -1,4 +1,8 @@
 #pragma once
+#include <array>
+#include <cstddef>
+#include <functional>
+#include <mutex>
 #include <span>
 #include <string>
 #include <utility>
@@ -9,9 +13,11 @@
 
 namespace palladion::render::view3d {
 
-// The numbers of a frame's triangles, for the devices whose raster holds them and whose kernels shade from them
-// (shaders/view3d/shade.slang): of its opaque ones, and after them of those that engine.surfaces.front finds. They are counted in chunks of 1 << bits, each draw beginning one, so that a number leads
-// to its draw with one read; as few chunks as 32 bits allow.
+// The numbers of a frame's triangles, by which a draw of many meshes finds each of them and kernels shade what the raster
+// holds (shaders/view3d/shade.slang), in the order of DrawList::order. They are counted in chunks of 1 << bits, each draw
+// beginning one, so that a number leads to its draw with one read. The numbers at the end of a draw's last chunk are no
+// triangle's: a vertex shader still runs for each of them, and a chunk has to be written for each step, so `bits` is
+// what makes the least of both, within the 32 bits of a number.
 struct TriangleIds {
   std::uint32_t bits = 0, chunks = 0;
   std::vector<std::uint32_t> first;  // per draw: the number of its first triangle, 0 where it has no numbers
@@ -20,44 +26,85 @@ struct TriangleIds {
 // they are more than 32 bits can tell apart.
 TriangleIds number_triangles(std::span<const std::pair<std::uint32_t, std::uint32_t>> triangles, std::size_t draws);
 
+// Chunks that follow one another.
+struct ChunkRange {
+  std::uint32_t first = 0, count = 0;
+};
+
+// What frames keep whose objects only move or change their looks: what they draw, the meshes that is read from, and the
+// chunks of its triangles. Made once and never changed; it holds no memory of the device.
+struct DrawSet {
+  // From the store's set, or one that has all of its meshes; throws std::invalid_argument, by the mesh's name, for one
+  // that is not in it.
+  static std::shared_ptr<const DrawSet> of(const scene::Scene3&, std::uint32_t steps3d, const ResourceFn&, loop::ResidentStore&);
+  static std::shared_ptr<const DrawSet> of(const scene::Scene3&, std::uint32_t steps3d, std::shared_ptr<const loop::ResidentSet>);
+
+  struct Mesh : PackedMesh {
+    std::uint32_t place;  // in `residents`
+  };
+  std::shared_ptr<const DrawList> list;
+  // The meshes the frame reads, each once and in the order of their names, so that frames which draw the same ones in
+  // another order or number read the same set. Null: it reads none.
+  std::shared_ptr<const loop::ResidentSet> residents;
+  std::vector<Mesh> meshes;  // per draw; nothing for a surface given as a formula
+  TriangleIds ids;
+  std::array<std::uint32_t, 5> parts{};  // the first chunk of each part of DrawList::order, and the end of the last
+  // The chunks of the frame's triangles at a step, ids.chunks * abi::Chunk.
+  void put_chunks(std::uint32_t step, std::byte* to) const;
+  std::uint32_t index_count(std::uint32_t draw) const {
+    const auto* s = list->surface(draw);
+    return s ? s->indices() : meshes.at(draw).index_count;
+  }
+
+ private:
+  static std::shared_ptr<const DrawSet> make(const scene::Scene3&, std::uint32_t, const std::function<std::shared_ptr<const loop::ResidentSet>(std::vector<ir::Hash>)>&);
+  std::vector<std::byte> chunks_;       // a formula's as at step 0
+  std::vector<std::uint32_t> changes_;  // which surfaces have another shape at another step, by DrawList::surfaces
+};
+
+// The sets of the last frames of one scene, whose meshes come from one store. Thread-safe: its frames are made on many.
+class DrawSets {
+ public:
+  std::shared_ptr<const DrawSet> of(const scene::Scene3&, std::uint32_t steps3d, const ResourceFn&, loop::ResidentStore&);
+
+ private:
+  static constexpr std::size_t kKept = 4;
+  struct Kept {
+    std::shared_ptr<const DrawSet> set;
+    std::vector<std::pair<std::uint32_t, std::uint64_t>> shared;  // where a run begins that it is known to hold: scene::Run3::serial
+  };
+  std::mutex m_;
+  std::vector<std::shared_ptr<const Kept>> kept_;  // the last used last
+};
+
 // Prepared by the owner only for candidates that need a view. The caller
 // supplies the same description and settings to the shared FrameContext.
 // The recording borrows no worker scratch or device address.
 struct FrameData final {
-  FrameData(std::shared_ptr<const scene::FrameDescription>, const schema::PresetSettingsT&,
-            const ResourceFn&, loop::ResidentStore&);
+  // `kept`: the scene's, for frames that follow one another.
+  FrameData(std::shared_ptr<const scene::FrameDescription>, const schema::PresetSettingsT&, const ResourceFn&, loop::ResidentStore&,
+            DrawSets* kept = nullptr);
   /// Of another view that reads no mesh `of` does not read, from the set that `of` has, so that a frame which draws both
   /// reads one. Throws std::invalid_argument, by the mesh's name, for one that is not in it.
   FrameData(std::shared_ptr<const scene::FrameDescription>, const schema::PresetSettingsT&, const ResourceFn&, const FrameData& of);
   const std::shared_ptr<const scene::FrameDescription> source;
   const std::uint32_t width, height, steps;
+  const std::shared_ptr<const DrawSet> set;
   const PreparedView view3d;
-  // The meshes the frame reads, each once and in the order of their names, so that frames which draw the same ones in
-  // another order or number read the same set. Null: it reads none.
-  const std::shared_ptr<const loop::ResidentSet>& residents() const { return residents_; }
-  struct Mesh : PackedMesh {
-    std::uint32_t place;  // in residents()
-  };
-  const Mesh& mesh(std::size_t draw) const { return meshes_.at(draw); }  // not for a surface given as a formula
-  std::uint32_t index_count(std::uint32_t draw) const {
-    const auto* s = view3d.surface(draw);
-    return s ? s->indices() : mesh(draw).index_count;
-  }
-  const TriangleIds& triangle_ids() const { return ids_; }
-  // The draws whose triangles have numbers, in the numbers' order: the opaque ones, then those whose nearest surfaces are
-  // engine.surfaces.front's, which are transparent, visible and lit: first those that fade, then those of glass
-  // (scene::Draw3::glass). They are numbered whether or not the frame's graph has such a node, so a view with any of them
-  // uploads a chunk or more for each; a graph that has the node later finds the numbers as they are.
-  std::span<const std::uint32_t> numbered() const { return numbered_; }
-  std::span<const std::uint32_t> front(bool glass) const { return glass ? numbered().subspan(glass_) : numbered().subspan(view3d.opaque.size(), glass_ - view3d.opaque.size()); }
+  const std::shared_ptr<const loop::ResidentSet>& residents() const { return set->residents; }
+  const DrawSet::Mesh& mesh(std::size_t draw) const { return set->meshes.at(draw); }  // not for a surface given as a formula
+  std::uint32_t index_count(std::uint32_t draw) const { return set->index_count(draw); }
+  const TriangleIds& triangle_ids() const { return set->ids; }
+  // The chunks of DrawList's parts. They are numbered whether or not the frame's graph has a node that looks for them, so
+  // one that has it later finds the numbers as they are.
+  ChunkRange opaque() const { return range(0, 1); }
+  ChunkRange front(bool glass) const { return range(1 + glass, 2 + glass); }  // engine.surfaces.front's
+  ChunkRange translucent() const { return range(1, 4); }
 
  private:
-  FrameData(std::shared_ptr<const scene::FrameDescription>, const schema::PresetSettingsT&, const ResourceFn&, loop::ResidentStore*, const FrameData*);
-  std::shared_ptr<const loop::ResidentSet> residents_;
-  std::vector<Mesh> meshes_;
-  std::vector<std::uint32_t> numbered_;
-  std::size_t glass_ = 0;  // where those of glass begin
-  TriangleIds ids_;
+  FrameData(std::shared_ptr<const scene::FrameDescription>, const schema::PresetSettingsT&, const ResourceFn&,
+            const std::function<std::shared_ptr<const DrawSet>(const scene::Scene3&, std::uint32_t steps3d)>&);
+  ChunkRange range(int from, int to) const { return {set->parts[from], set->parts[to] - set->parts[from]}; }
 };
 
 // Optional bounds for restricted composition. Same draws, every shutter step.

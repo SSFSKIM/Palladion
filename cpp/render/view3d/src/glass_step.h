@@ -24,7 +24,7 @@ inline constexpr U kHeader = 120, kReport = 16, kQueues = 40;
 
 /// Where the node keeps them, and the raster's own slots of the view.
 struct Own {
-  U first, uniforms, records, color, depth;
+  U first, uniforms, records, color, depth, meshes;
   U operator()(Slot s) const { return first + s; }
 };
 /// The passes of a view, each with these uses first. `resolve` runs once for every page (Axis::Band), and the node adds

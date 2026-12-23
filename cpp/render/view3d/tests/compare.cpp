@@ -55,13 +55,12 @@ TEST(View3dCompare, AllPreparedShaderRecordsAndEntitiesMatchTier1) {
       ir::Diagnostics diag;
       auto desc = scene::describe_snapshot(snapshot, diag);
       ASSERT_TRUE(desc);
-      const auto actual = prepare_view(*desc, settings, resources, shapes);
+      auto actual = prepare_view(*desc, settings, resources, shapes);
       ASSERT_EQ(expected->steps3d, 8u);
       ASSERT_EQ(expected->steps3d, actual.steps3d);
       ASSERT_EQ(expected->draw_count, actual.draw_count);
       ASSERT_EQ(expected->lights, actual.lights);
       ASSERT_EQ(expected->record_count, actual.record_count);
-      ASSERT_EQ(actual.double_sided.size(), expected->draw_count);
       ASSERT_EQ(expected->cards.size(), actual.cards.size());
       for (std::size_t i = 0; i < actual.cards.size(); ++i) {
         SCOPED_TRACE(::testing::Message() << "card " << i);
@@ -70,17 +69,20 @@ TEST(View3dCompare, AllPreparedShaderRecordsAndEntitiesMatchTier1) {
         ASSERT_EQ(expected->cards[i].glyphs, actual.cards[i].glyphs);
       }
       ASSERT_NO_FATAL_FAILURE(identical("steps", expected->steps, actual.steps));
+      std::vector<char> both_faces(actual.draw_count);  // which Tier 1 keeps beside the records
+      for (std::uint32_t i = 0; i < actual.draw_count; ++i) both_faces[i] = actual.double_sided(i);
+      for (auto& r : actual.records) r.meta[0] &= ~kFlagDoubleSided;
       ASSERT_NO_FATAL_FAILURE(identical("draws, planes and glyph maps", expected->records, actual.records));
       ASSERT_NO_FATAL_FAILURE(identical("glyphs", expected->glyphs, actual.glyphs));
       ASSERT_NO_FATAL_FAILURE(identical("curves", expected->curves, actual.curves));
       ASSERT_EQ(expected->words, actual.words);
       ASSERT_EQ(expected->entities, actual.entities);
-      ASSERT_EQ(expected->opaque, actual.opaque);
-      ASSERT_EQ(expected->translucent, actual.translucent);
+      ASSERT_TRUE(std::ranges::equal(expected->opaque, actual.list->opaque()));
+      ASSERT_TRUE(std::ranges::equal(expected->translucent, actual.list->translucent()));
       for (std::uint32_t k = 0; k < actual.steps3d; ++k) {
         for (std::uint32_t i = 0; i < actual.draw_count; ++i) {
           const auto face = actual.mirrored(k, i) ? rhi::CullMode::Front : rhi::CullMode::Back;
-          ASSERT_EQ(expected->cull_of(k, i), actual.double_sided[i] ? rhi::CullMode::None : face);
+          ASSERT_EQ(expected->cull_of(k, i), both_faces[i] ? rhi::CullMode::None : face);
         }
       }
     }
