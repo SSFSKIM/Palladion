@@ -67,6 +67,12 @@ struct Impl {
   bool picture = false;                // it reads the frame's
 };
 
+/// The registry may be of several packages, and the frame's data is of its own.
+std::int64_t pipeline_of(const Impl& im, const FrameData::Call& call) {
+  const std::int64_t at = im.package->find(*call.of);
+  return at < 0 ? -1 : im.pipeline[std::size_t(at)];
+}
+
 /// Provisional, from what each device can do at best and a half of it: 150 fs an operation on an L4, 600 on an M2 Pro. A
 /// reading counts as 32 (shaderc's Work). The operations are the most a pixel can take, each loop at its limit.
 Cost cost(gpu::DeviceClass cls) {
@@ -108,7 +114,7 @@ Sizes sizes(const SizeContext& c, const Impl& im) {
     const FrameData& d = data_of(c.frame);
     const FrameData::Call& call = call_of(d, *c.nodes.front());
     const Shader& shader = d.package().shaders()[call.shader];
-    if (im.package.get() != &d.package() || im.pipeline[call.shader] < 0) {
+    if (pipeline_of(im, call) < 0) {
       s.error = "the shader \"" + shader.name + "\" is not among those its registry was made for";
       return s;
     }
@@ -170,7 +176,7 @@ void record(RecordContext& c, const Impl& im) {
     }
   put(e->handle(c.uses[output][0]));
   put(im.picture ? e->handle(c.uses[0][0]) : 0);
-  e->dispatch(c.pipelines[std::size_t(im.pipeline[call.shader])], push.data(), std::uint32_t(at * 4), (c.width + 7) / 8, (rows + 7) / 8);
+  e->dispatch(c.pipelines[std::size_t(pipeline_of(im, call))], push.data(), std::uint32_t(at * 4), (c.width + 7) / 8, (rows + 7) / 8);
   e->end();
 }
 

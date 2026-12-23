@@ -305,9 +305,10 @@ TEST_F(PackageTest, SequentialHandoffBetweenThreadsAndJobsPreservesFrameValues) 
 
 TEST_F(PackageTest, RefusesBadPositionOrMeshInsteadOfDroppingTheDraw) {
   struct Torn final : loop::ResidentStore {
-    std::shared_ptr<const loop::ResidentSet> request(const loop::ResidentRequest& r) override {
-      throw std::runtime_error("view3d.mesh " + r.contents.at(0).hex() + " is torn");
+    std::shared_ptr<const loop::ResidentSet> request(std::span<const loop::ResidentRequest> r) override {
+      throw std::runtime_error("view3d.mesh " + r[0].contents.at(0).hex() + " is torn");
     }
+    std::uint64_t sampler(const gpu::SamplerDesc&) const override { return 0; }
   };
   PackageSource source(workers, {2, -1, opened->duration()}, registry, preset, std::make_shared<Torn>());
   for (auto pos : {1u, 2u}) EXPECT_TRUE(source.describe(0, pos)->refusal.contains("duration"));
