@@ -3159,6 +3159,7 @@ TEST(Mutant, PackedAgain) { expectRed(twoRejectionsInAPack(), Mutation::PackedAg
 TEST(Mutant, RefundDebt) { expectRed(debtRide(Debt::Oversized), Mutation::RefundDebt, "credit"); }
 TEST(Mutant, DebtBlocksCarrier) { expectRed(debtRide(Debt::Oversized), Mutation::DebtBlocksCarrier, "progress"); }
 TEST(Mutant, IgnoreRetry) { expectRed(fitsOnlyCold(), Mutation::IgnoreRetry, "clean"); }
+TEST(Mutant, PrepareWhileRunning) { expectRed(fitsOnlyCold(), Mutation::PrepareWhileRunning, "frame data"); }
 TEST(Mutant, PrepareBeforeProducer) {
   expectRed(lateErrorSeedsReader(), Mutation::PrepareBeforeProducer, "order");
 }
@@ -5519,6 +5520,76 @@ TEST(Model, ReadbackHoldsLost) {
     EXPECT_EQ(r.witness.ends, cancel ? (std::set<std::string>{"cancelled;", "none;"}) : std::set<std::string>{"none;"});
     EXPECT_GT(r.witness.holdsDiscarded, 0u);
   }
+}
+
+// ---- A stream whose positions are still being planned (StreamSpec::open) ---------------------------------------------
+
+// It begins with `first` of `most`, gets each other at any step and its end at any, before the last of them too.
+JobPlan openJob(std::uint32_t first, std::uint32_t most, std::uint32_t ring = 0) {
+  JobPlan j = job(1, most, 1, ring);
+  j.spec.streams[0].positions = first;
+  j.spec.streams[0].open = true;
+  return j;
+}
+WorldConfig openStream(const std::string& name, std::uint32_t first, std::uint32_t most, std::uint64_t room) {
+  WorldConfig w = world("open-stream/" + name, room);
+  w.jobs = {openJob(first, most)};
+  return w;
+}
+// Nothing of it is known yet when its job comes.
+WorldConfig openFromNothing() { return openStream("from-nothing", 0, 2, 2); }
+// One frame's room: each waits for the one before it, and the second is made again, larger.
+WorldConfig openTight() {
+  WorldConfig w = openStream("tight", 1, 3, 3);
+  w.jobs[0].positions[1].frame.overflow = true;
+  w.jobs[0].positions[1].frame.demand = 3;
+  return w;
+}
+WorldConfig openCancelled() {
+  WorldConfig w = openStream("cancelled", 0, 2, 2);
+  w.jobCancels = 1;
+  return w;
+}
+// An encoder's one surface, and a product that both its frames read.
+WorldConfig openSurface() {
+  WorldConfig w = openStream("surface", 1, 2, 4);
+  w.jobs = {openJob(1, 2, 1)};
+  for (PositionPlan& p : w.jobs[0].positions) p.reads = {kK};
+  w.products[kK] = UnitPlan{};
+  return w;
+}
+// Two encoders' streams: one runs dry beside the other.
+WorldConfig openPair() {
+  WorldConfig w = openStream("pair", 0, 1, 2);
+  w.jobs[0].spec.streams.push_back(w.jobs[0].spec.streams[0]);
+  return w;
+}
+// A job that comes while the stream is open, an author's edit or another master: nothing of a dry stream holds it up.
+WorldConfig openBeside(Class cls) {
+  WorldConfig w = openStream(cls == Class::Edit ? "beside-edit" : "beside-master", 0, 1, 2);
+  w.jobs.push_back(editJob(2, 1, 1, true));
+  w.jobs.back().spec.cls = cls;
+  return w;
+}
+TEST(OpenStream, Worlds) {
+  using Ends = std::set<std::string>;
+  for (const auto& [w, ends] : std::vector<std::pair<WorldConfig, Ends>>{{openFromNothing(), {"none;"}},
+                                                                        {openTight(), {"none;"}},
+                                                                        {openCancelled(), {"none;", "cancelled;"}},
+                                                                        {openSurface(), {"none;"}},
+                                                                        {openPair(), {"none;"}},
+                                                                        {openBeside(Class::Edit), {"none;none;"}},
+                                                                        {openBeside(Class::Master), {"none;none;"}}}) {
+    const Result r = run(w);
+    EXPECT_TRUE(r.ok) << r.violation.substr(0, 1400);
+    expectComplete(r);
+    EXPECT_EQ(r.witness.ends, ends) << w.name;
+    EXPECT_GT(r.witness.extendedDry, 0u) << w.name;
+    EXPECT_GT(r.witness.closedDry, 0u) << w.name;
+  }
+}
+TEST(OpenStream, DryIsNotDone) {
+  expectRed(openFromNothing(), Mutation::DryStreamEnds, "progress: job 1 finished with a stream open");
 }
 
 }  // namespace

@@ -89,7 +89,9 @@ enum class Consumer : std::uint8_t { Eager, Withhold, Never };
 
 struct JobPlan {
   JobSpec spec;
-  std::vector<PositionPlan> positions;  // every stream of the job has these positions
+  // Every stream of the job has these positions. An open one starts with the spec's count of them, gets each other at any
+  // step and is closed at any, before it has them all too.
+  std::vector<PositionPlan> positions;
   Consumer consumer = Consumer::Eager;
   // Arrives at any point of a run (an action), not at its start. Late jobs come after the others in `jobs` and arrive
   // in that order (the core numbers streams as jobs arrive).
@@ -223,6 +225,8 @@ struct Action {
     EndQuiet,  // editQuietNs pass since the last edit job, at any point while a master job runs
     LetGoIdle,  // Engine::letGoResidents (WorldConfig::letGoes)
     SchedOutgrown,  // an admission finds that its instance's sizes have been outgrown (WorldConfig::resizes)
+    Extend,  // an open stream of a job (index: the job's place << 8 | the stream) gets one position more
+    Close,   // ... will get no more
   };
   Kind kind = Kind::CoreStep;
   std::uint32_t index = 0;
@@ -287,6 +291,7 @@ struct Witness {
                 deviceLoadWaits = 0, budgetLoadWaits = 0,  // ... loads, and those the resident budget refused
                 evictions = 0, reloads = 0, badWrites = 0,
                 lastAsks = 0,          // instances made as a position's last ask
+                extendedDry = 0, closedDry = 0,  // an open stream with every position committed: got more, got its end
                 editSubmitsWhileMasterRecorded = 0;  // the last field (merge's end marker)
   std::set<std::string> ends;  // every distinct final outcome
   void merge(const Witness& o);
@@ -519,6 +524,11 @@ class World {
   bool serveDue = false;             // memory came back: served after the planner has run (not state: within an action)
   std::set<NeedKey> overtaken;       // owners a younger admission overtook while they waited, not yet served
   std::uint32_t lateAdded = 0;              // late jobs that have arrived
+  struct Open {
+    std::uint32_t positions = 0;
+    bool closed = false;
+  };
+  std::map<std::pair<JobId, std::uint32_t>, Open> open;  // the streams that were open at first, by job and stream of it
   // Frame-budget admissions waiting, with what each asks. The layer calls a waiter only once its retry gets further
   // (gpu.h, Budget::whenRoom), never on every return.
   std::vector<std::pair<Req, std::uint64_t>> roomWaiters;
@@ -678,6 +688,8 @@ class World {
   void creditBound(std::uint64_t work, bool copy);
   void editStep(const Core& core, const Event& e, const std::vector<Effect>& out);  // Config::mastersAhead, at each step
   bool lateToCome() const;  // a late job has not arrived yet
+  std::string checkNothingHeld(const Core& core) const;
+  std::string checkDry(const Core& core) const;
   // A committed copy's master estimate: its range's (r.copy names the copy, set once), 0 for an edit job's range.
   std::uint64_t copyEstimate(Req c) const;
   std::uint64_t rangeEstimate(RangeId id) const;

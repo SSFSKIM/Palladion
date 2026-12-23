@@ -253,6 +253,8 @@ enum class Mutation : std::uint8_t {
   LayoutEndsJob,             // a producer that finds its generation at another layout fails its job           -> product
   SpareEndsJob,              // the store's refusal of a product asked for with room to spare fails its job    -> progress
   WaitSkipsRestart,          // the winner's superseded walk holds no room until it has asked again            -> return
+  PrepareWhileRunning,       // a unit is prepared again on its frame once it is submitted                     -> frame data
+  DryStreamEnds,             // an open stream ends once every position it has is committed                    -> progress
   KeepFinishedClaims,        // a claim stays when its generation has ended and nobody names it                -> claims
   GenerationStartsOver,      // a key whose claim left comes back at its first generation                      -> claims
   LoadRefusedAsBudget,       // a load the device refused waits as for resident room                          -> progress
@@ -472,6 +474,7 @@ struct RangeSet {
 struct StreamSpec {
   std::uint32_t positions = 0;
   std::uint32_t ring = 0;  // surfaces in the sink's ring (0: the sink reads bytes)
+  bool open = false;       // `positions` are its first ones, and Extend tells of more
 };
 
 struct JobSpec {
@@ -574,6 +577,7 @@ struct Event {
     HoldReleased,    // att, frame: the readback holds it kept for its output out of that (released) frame are dropped, its
                      // commit's I/O ended or DiscardHold ran; value = the charge that came back; reported after the drop
     LetGoIdle,       // every resident range that no described position names and no attempt holds is given up
+    Extend,          // job, stream (of the job); an open stream has value positions in all; flag: no more will come
   };
   Kind kind = Kind::AddJob;
   JobId job = 0;
@@ -953,6 +957,7 @@ class Core {
     return m;
   }
   bool quiescent() const;  // every job finished or failed, nothing held
+  bool atRest() const;  // the same but for jobs still open: a stream of theirs has run dry
   // S4's waits, as a state property (the model judges it after every step): empty while they hold, else the clause
   // broken. (leadHolds has the first clause: only the winner waits while holding.) (ii) A parked non-winner holds only
   // what is revocable or what its own submitted work uses, and one whose load was refused holds no set. (iii) While an
@@ -965,6 +970,7 @@ class Core {
   // The position that ended the job, where one did: (stream of the job, position).
   std::optional<std::pair<std::uint32_t, std::uint32_t>> failedAt(JobId) const;
   std::uint32_t committed(JobId, std::uint32_t stream) const;
+  std::uint32_t positions(JobId, std::uint32_t stream) const;  // how many it has, so far where it is open
   const Counted<std::map<Key, Claim>>& claims() const { return claims_; }
   const Ledger& ledger() const { return ledger_; }
   bool attemptDead(AttemptId) const;
@@ -1188,6 +1194,7 @@ class Core {
     std::uint32_t index = 0;
     Counted<std::vector<Position>> positions;
     std::uint32_t head = 0, committed = 0;  // the first position not committed; how many are
+    bool open = false;                      // more positions may come (StreamSpec::open)
     std::uint32_t ring = 0;
     enum class Surf : std::uint8_t { Free, Held, Bound, Consumer } ;
     std::vector<Surf> surfaces;
@@ -1290,6 +1297,7 @@ class Core {
   // Handlers.
   void onAddJob(const Event&);
   void onCancel(const Event&);
+  void onExtend(const Event& e);
   void onFail(const Event&);
   void onHoldReleased(const Event&);
   void discardHold(Attempt& a);  // drops what an attempt keeps for its output (once)

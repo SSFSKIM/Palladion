@@ -152,6 +152,12 @@ struct EngineJob {
   std::uint64_t estimateNs = 0;  // each unit's estimated GPU time, fixed (a test's); 0: learned per (plan, extent) (S6)
 };
 
+// What Engine::extend tells of a stream.
+struct StreamMore {
+  std::uint32_t positions = 0;  // in all, never fewer than before
+  bool last = false;            // no more will come
+};
+
 // One submitted segment, as a test playing the GPU needs it (EngineOptions::onSubmitted).
 struct SubmittedSegment {
   AttemptId att = 0;
@@ -236,6 +242,10 @@ class Engine {
   void requestEnded(bool keep);
 
   void add(EngineJob job);
+  // More of an open stream of the job (StreamSpec::open; `stream` counts within it). The source answers for each
+  // position from here on. A stream that has drawn all it has holds nothing but what its sink does, and ends once it is
+  // told of the last. Nothing on a job that has ended. Any thread.
+  void extend(JobId job, std::uint32_t stream, StreamMore more);
   void cancel(JobId job);
   // A load sample, as the sampler takes one (getloadavg's one-minute figure): tests inject them.
   void sampleLoad(double oneMinute);
