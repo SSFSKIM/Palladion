@@ -271,16 +271,15 @@ def test_a_copy_of_what_a_play_hid(kind, tmp_path, pld_ir):  # noqa: F811
         assert set(got) == set(ruled(fills, v)), v
 
 
-@pytest.mark.parametrize("hidden", [False, True], ids=["", "hidden"])
-@pytest.mark.parametrize("source", ["its like", "ring", "disc", "text", "group"])
+@pytest.mark.parametrize("source", ["its like", "its like, hidden", "ring", "disc", "text", "group"])
 @pytest.mark.parametrize("kind", KINDS)
-def test_transformed(kind, source, hidden, tmp_path, pld_ir):  # noqa: F811
+def test_transformed(kind, source, tmp_path, pld_ir):  # noqa: F811
     """What was transformed shows its target's look, so each of its pictures has a fill where the target's has."""
-    m = KINDS[kind if source == "its like" else source]()[0]
+    m = KINDS[source if source in KINDS else kind]()[0]
     whole_target, target, fills = KINDS[kind]()
     s = P.Scene(fps=10)
     s.add(m)
-    if hidden:
+    if "hidden" in source:
         whole_target.set_opacity(0)
     s.play(P.Transform(m, target, run_time=.2))
     try:
@@ -291,3 +290,131 @@ def test_transformed(kind, source, hidden, tmp_path, pld_ir):  # noqa: F811
         raise
     for v, got in after:
         assert got == ruled(fills, v), v
+
+
+# -- the lines around it ------------------------------------------------------------------------
+def dots():
+    return P.VGroup(*(P.Dot(i * P.RIGHT) for i in range(3)))
+
+
+def frames(s, tmp_path, pld_ir):  # noqa: F811
+    ev = _run(s, tmp_path, pld_ir)
+    return [drawn(ev, f) for f in range(len(ev.frames))]
+
+
+@pytest.mark.parametrize("line", [lambda m: m.set_fill(opacity=0), lambda m: m.set_fill(opacity=1)], ids=["taken", "given"])
+@pytest.mark.parametrize("show", [P.ShowIncreasingSubsets, P.Blink])
+def test_a_later_line_changes_nothing_before_it(show, line, tmp_path, pld_ir):  # noqa: F811
+    """What an animation shows is settled where it is written."""
+    def film(where, *after):
+        s = P.Scene(fps=10)
+        m = P.VGroup(ring(), disc(), P.Dot())
+        s.add(m)
+        s.play(show(m))
+        for f in after:
+            s.play(f(m.animate))
+        (tmp_path / where).mkdir()
+        return frames(s, tmp_path / where, pld_ir)
+
+    alone, then = film("alone"), film("then", line)
+    assert then[:len(alone) - 1] == alone[:-1] and len({tuple(sorted(f.items())) for f in alone}) > 1
+
+
+def test_a_blink_of_what_was_transformed(tmp_path, pld_ir):  # noqa: F811
+    s = P.Scene(fps=10)
+    m = dots()
+    s.add(m)
+    s.play(P.Transform(m, dots().shift(P.UP)))
+    s.play(P.Blink(m, hide_at_end=True))
+    s.wait(.2)
+    got = frames(s, tmp_path, pld_ir)
+    assert got[12] == Counter({(1, 1): 3}) and got[-1] == Counter()
+
+
+def test_a_group_whose_member_was_transformed(tmp_path, pld_ir):  # noqa: F811
+    s = P.Scene(fps=10)
+    m = P.VGroup(ring(), P.Dot(P.RIGHT))
+    s.add(m)
+    s.play(P.Transform(m[0], disc(), run_time=.2))
+    for v, got in dims_hides_and_shows(s, m, tmp_path, pld_ir):
+        assert got == ruled((True, True), v)
+
+
+def test_what_is_said_of_a_fill_after_a_transform(tmp_path, pld_ir):  # noqa: F811
+    s = P.Scene(fps=10)
+    m = P.VGroup(P.Dot(), P.Dot(P.RIGHT))
+    s.add(m)
+    s.play(P.Transform(m, P.VGroup(ring(), P.Circle(radius=.2)), run_time=.2))
+    s.play(m.animate(run_time=.2).set_fill(opacity=.5))
+    for v, got in dims_hides_and_shows(s, m, tmp_path, pld_ir):
+        assert got == ruled((True, True), v)
+
+
+def test_a_transform_and_what_follows_it_in_one_play(tmp_path, pld_ir):  # noqa: F811
+    s = P.Scene(fps=10)
+    r, d = ring(), disc().shift(P.RIGHT)
+    s.add(r, d)
+    s.play(P.Sequential(P.Transform(r, P.Square(fill_opacity=1)), r.animate.set_opacity(.3)),
+           P.Sequential(P.Transform(d, P.Square()), d.animate.set_opacity(.3)))
+    assert frames(s, tmp_path, pld_ir)[-1] == Counter({(.3, .3): 1, (0, .3): 1})
+
+
+@pytest.mark.parametrize("make", [ring, lambda: P.Axes(x_range=(0, 2), y_range=(0, 2), tips=False).plot(lambda x: x)],
+                         ids=["ring", "curve"])
+@pytest.mark.parametrize("one_chain", [False, True], ids=["", "one chain"])
+def test_a_fade_gives_no_fill(make, one_chain, tmp_path, pld_ir):  # noqa: F811
+    s = P.Scene(fps=10)
+    m = make()
+    s.add(m)
+    if one_chain:
+        s.play(m.animate.fade(.5).set_opacity(1))
+    else:
+        s.play(m.animate.fade(.5))
+        s.play(m.animate.set_opacity(1))
+    assert paint(m) == (0, 1) and frames(s, tmp_path, pld_ir)[-1] == Counter({(0, 1): 1})
+
+
+def test_letters_of_a_hidden_text_come_one_after_another(tmp_path, pld_ir):  # noqa: F811
+    s = P.Scene(fps=10)
+    t = P.Text("abc").set_opacity(0)
+    s.add(t)
+    s.play(P.LaggedStart(*[c.animate.set_opacity(1) for c in t.chars], lag_ratio=.5))
+    assert frames(s, tmp_path, pld_ir)[-1] == Counter({(1, 1): 3})
+
+
+def test_a_term_taken_before_its_equation_is_hidden_and_one_that_follows_a_value(tmp_path, pld_ir):  # noqa: F811
+    v = P.ValueTracker(0)
+    eq = P.MathTex("a", "+", "b")
+    a = eq[0]
+    eq.set_opacity(0)
+    a.set_opacity(1)
+    eq[2].always.set_opacity(v.value)
+    s = P.Scene(fps=10)
+    s.add(eq, v)
+    s.play(v.animate.set_value(.4))
+    got = frames(s, tmp_path, pld_ir)
+    assert got[0] == Counter({(1, 1): 1}) and got[-1] == Counter({(1, 1): 1, (.4, .4): 1})
+
+
+def test_what_set_fill_hides_is_shown_again_where_nothing_else_draws_it(tmp_path, pld_ir):  # noqa: F811
+    d, r = P.Dot().set_fill(opacity=0), disc().set_fill(opacity=0)
+    assert paint(d.set_opacity(1)) == (1, 1) and paint(r.set_opacity(1)) == (0, 1)
+    assert paint(P.Dot().set_style(fill_opacity=0, stroke_width=3).set_opacity(1)) == (0, 1)
+    assert paint(P.Dot().match_style(ring()).set_opacity(1)) == (0, 1)
+    s = P.Scene(fps=10)
+    m = dots()
+    s.add(m)
+    s.play(m.animate.set_fill(opacity=0))
+    s.play(m.animate.set_opacity(1))
+    assert frames(s, tmp_path, pld_ir)[-1] == Counter({(1, 1): 3})
+
+
+def test_a_copy_in_the_play_that_fills_the_original(tmp_path, pld_ir):  # noqa: F811
+    """A copy is what stands at its line, not what the line's other animations will leave."""
+    s = P.Scene(fps=10)
+    r = ring()
+    s.add(r)
+    s.play(r.animate.shift(P.LEFT))
+    fill, c = r.animate.set_fill(opacity=1), r.copy()
+    s.play(fill, P.FadeIn(c.set_opacity(.3)))
+    assert frames(s, tmp_path, pld_ir)[-1] == Counter({(1, 1): 1, (0, .3): 1})
