@@ -1041,6 +1041,47 @@ void defined_arm(const Exec& base) {
     EXPECT_NE(one, two) << "a reader that uses the pixels of an empty tile gives the same bytes under two fills";
 }
 
+void table_arm(const Exec& base) {
+  std::string error;
+  Exec ex = lifetime_exec(base, &error);
+  ASSERT_TRUE(ex.pipelines) << error;
+  constexpr std::uint32_t kPictures = 14;
+  const auto bytes = [&](const std::string& kind, std::uint32_t fill) -> std::vector<std::uint8_t> {
+    ex.lifetime_fill = fill;
+    const Run r = run("table." + kind,
+                      [kind](const RegistrySnapshot& reg) {
+                        GraphBuilder b(reg);
+                        std::vector<Input> list;
+                        for (std::uint32_t k = 0; k < kPictures; ++k)
+                          list.push_back(Input::of(b.add("g.source", {Value::u32(41 + k)})));
+                        encode(b, b.add(kind, {}, {list}));
+                        return b.build();
+                      },
+                      {{"dispatch_ns", 25'000}, {"lists_per_frame", 3}});
+    const Outcome o = go(ex, r);
+    EXPECT_GE(o.count(".sum<"), 4u) << r.name << ": the sum cut into chunks";
+    const std::vector<std::uint8_t>* p = picture(o, r.name);
+    return p ? *p : std::vector<std::uint8_t>{};
+  };
+  for (const std::uint32_t fill : {0u, 1u, 2u}) {
+    const std::vector<std::uint8_t> got = bytes("g.sum", fill);
+    if (got.empty() || !ex.kernels) continue;
+    EXPECT_EQ(picture_differs(got,
+                              [](std::uint32_t x, std::uint32_t y) {
+                                std::array<float, 4> v{};
+                                for (std::uint32_t k = 0; k < kPictures; ++k) {
+                                  const std::array<float, 4> s = source_texel(x, y, 41 + k);
+                                  for (int c = 0; c < 4; ++c) v[c] += s[c];
+                                }
+                                return v;
+                              }),
+              0u)
+        << "fill " << fill;
+  }
+  const std::vector<std::uint8_t> one = bytes("g.sum.false", 1), two = bytes("g.sum.false", 2);
+  if (ex.kernels) EXPECT_NE(one, two) << "a callback that leaves part of its row unwritten gives the same bytes under two fills";
+}
+
 std::vector<std::vector<std::uint8_t>> job_captures(const Exec& ex) {
   std::vector<std::vector<std::uint8_t>> out;
   for (const Run& r : acceptance_runs()) {
