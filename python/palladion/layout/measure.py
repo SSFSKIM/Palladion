@@ -37,7 +37,8 @@ What has no one answer is refused, naming the item: a kind of item the request c
 describe, a container or item whose sized inputs are expressions (its layout differs from
 frame to frame, so the read is the engine's: `item.live`), an item out of the flow, and a
 typeset that refuses to be laid out (`Typeset._check_layout_item`: a number that follows a
-value, whose glyphs change with it).
+value, whose glyphs change with it, and says no `value_range`; one that does is under a node as
+large as its room, `rooms.py`).
 
 The request is the base state's: a key pose declared on the timeline (`.animate` on a
 container) changes what the engine draws from its time on, never what Python reads.
@@ -51,10 +52,10 @@ from dataclasses import dataclass, fields, replace
 from typing import NamedTuple
 
 from palladion.core import Equation, Flex, Grid, GridTrack, Node, Path, Text
-from palladion.core.nodes import ITEM_ALIGN
+from palladion.core.nodes import ITEM_ALIGN, _Paint
 from palladion.expr import Expr
 from palladion.ir import schema_fb as fb
-from palladion.mobject.membership import owner_of, reachable
+from palladion.mobject.membership import is_item_group, owner_of, reachable
 from palladion.mobject.typeset import (MeasureProviderUnset, RecordedBoxes, Typeset, TypesetRequest, node_request,
                                        measure_provider)
 from palladion.mobject.values import fold
@@ -257,7 +258,10 @@ def label(node: Node) -> str:
 
 
 def is_container(handle) -> bool:
-    return handle is not None and handle.node is not None and handle.node.KIND in _CONTAINERS
+    """Whether `handle` is a layout: not the group one makes over an item, which can be a small one of its own
+    (`containers._ItemRoom`)."""
+    return handle is not None and handle.node is not None and handle.node.KIND in _CONTAINERS \
+        and not is_item_group(handle)
 
 
 def chain(container) -> list:
@@ -362,6 +366,11 @@ def laid_out_path(node: Path) -> tuple:
     return (node.verbs, node.points) if kept is None or "path" not in kept else kept["path"]
 
 
+def changed_by_plays(node: Node) -> bool:
+    """Whether, in the script's copy of `node`, a play has moved or scaled it since it was laid out."""
+    return _BEFORE_PLAYS in vars(node)
+
+
 def forget_plays(node: Node) -> None:
     """An author's copy is laid out as it stands."""
     vars(node).pop(_BEFORE_PLAYS, None)
@@ -430,9 +439,10 @@ def _affine(node: Node) -> tuple:
     return tuple((*m[i], t[i]) for i in range(3))
 
 
-def _group_extent(n: Node, item_of: Node, typeset_handles) -> GroupExtent:
+def _group_extent(n: Node, item_of: Node, typeset_handles, skip=frozenset()) -> GroupExtent:
     """The stage's measure of Group item `n` (`Items::measure` for a Group, and
-    `Items::contribute` beneath it), refusing what the stage refuses beneath a group."""
+    `Items::contribute` beneath it), refusing what the stage refuses beneath a group; the nodes
+    `skip` (ids) and what is beneath them left out."""
     m = tuple((*row, 0.0) for row in measured_linear(n, refuse=True))  # the measured linear part, no translation
     xs: list[float] = []
     ys: list[float] = []
@@ -440,6 +450,8 @@ def _group_extent(n: Node, item_of: Node, typeset_handles) -> GroupExtent:
     stack = [(c, m) for c in reversed(n.children)]  # each node with its parent's affine into the frame
     while stack:
         c, above = stack.pop()
+        if id(c) in skip or isinstance(c, _Paint):  # what paints a shape has no extent
+            continue
         if isinstance(c, (Equation, Text)):
             h = typeset_handles().get(id(c))
             if h is not None:
@@ -477,6 +489,8 @@ def _describe(root) -> tuple[LayoutRequest, list[Node]]:
     """The request for the tree whose root container is the handle `root`, with each request
     node's core node. A typeset leaf's request is its handle's own (`Typeset._request`), the
     one its ink box is asked with, or its node's where no typeset handle stands for it."""
+    if (keep := getattr(root, "_keep_rooms", None)) is not None:
+        keep()
     out: list[LayoutNode] = []
     nodes: list[Node] = []
     found: dict | None = None

@@ -35,6 +35,8 @@
 struct Stored : IPicture {
     DescriptorHandle<Texture2D<float4>> picture;
     float3 linearAt(uint2 xy) { return picture.Load(int3(int2(xy), 0)).rgb; }
+    float3 valueAt(uint2 xy) { return finalValue(linearAt(xy)); }
+    float3 encodedAt(uint2 xy) { return encodedValue(linearAt(xy)); }
 };
 
 // ---- RGBA8 into Readback memory -----------------------------------------------------------------------------------
@@ -110,7 +112,7 @@ void csPack32(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, uint thre
         part = cellPart(uint2(t.x, pair), nv12Block(picture, uint2(gNv12.srcWidth, gNv12.srcHeight), gNv12.rows,
                                                     gNv12.bytes, stride, gNv12.height * stride, pair, t.x));
     }
-    closeCell(gNv12.cells, part, thread, cellOf(group.xy));
+    closeCell<64>(gNv12.cells, part, thread, cellOf(group.xy));
 }
 
 // csPack32 for 10-bit samples.
@@ -126,7 +128,7 @@ void csPack10(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, uint thre
                   gNv12.height * stride, pair, t.x, words);
         part = cellPart10(uint2(t.x, pair), words);
     }
-    closeCell(gNv12.cells, part, thread, cellOf(group.xy));
+    closeCell<64>(gNv12.cells, part, thread, cellOf(group.xy));
 }
 
 // ---- NV12 into an encoder surface's planes ------------------------------------------------------------------------

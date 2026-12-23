@@ -4,6 +4,8 @@
 //                  and engine.out.surface's linear plane.
 //   csFusedBlocks10  engine.out.surface10's linear plane.
 //   csFusedWords   engine.out.nv12 at any other even width: every texel is composed twice or more.
+//   csShadedBlocks, csShadedBlocks10  the two linear planes where the kernel shades too (FUSED_SHADED). The bytes that go to
+//                  memory of the host keep the wide groups, whose neighbouring words it takes together.
 // csFusedRgba32 and csFusedBlocks32 are the first two for Vulkan, in groups 32 threads wide (kFusedWideGroup).
 struct FusedBytesPush {
     uint* bytes;      // the product
@@ -61,25 +63,26 @@ void fusedBlock10(uint2 t, out uint2 words[3]) {
 uint cellOf(uint2 group) { return (low(g.chunk) / 2u + group.y) * ((even().x + 127u) / 128u) + group.x; }
 
 [shader("compute")]
-[numthreads(8, 8, 1)]
-void csFusedRgba8(uint3 t : SV_DispatchThreadID) { fusedRgba8(t); }
-
-[shader("compute")]
 [numthreads(32, 2, 1)]
 void csFusedRgba32(uint3 t : SV_DispatchThreadID) { fusedRgba8(t); }
-
-[shader("compute")]
-[numthreads(8, 4, 1)]
-void csFusedBlocks(uint3 t : SV_DispatchThreadID) {
-    if (blockInside(t.xy)) fusedBlock(t.xy);
-}
 
 [shader("compute")]
 [numthreads(32, 2, 1)]
 void csFusedBlocks32(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, uint thread : SV_GroupIndex) {
     uint2 part = uint2(0u);
     if (blockInside(t.xy)) part = cellPart(uint2(t.x, low(g.chunk) + t.y), fusedBlock(t.xy));
-    closeCell(g.cells, part, thread, cellOf(group.xy));
+    closeCell<64>(g.cells, part, thread, cellOf(group.xy));
+}
+
+#ifndef FUSED_SHADED
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csFusedRgba8(uint3 t : SV_DispatchThreadID) { fusedRgba8(t); }
+
+[shader("compute")]
+[numthreads(8, 4, 1)]
+void csFusedBlocks(uint3 t : SV_DispatchThreadID) {
+    if (blockInside(t.xy)) fusedBlock(t.xy);
 }
 
 [shader("compute")]
@@ -91,8 +94,9 @@ void csFusedBlocks10(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, ui
         fusedBlock10(t.xy, words);
         part = cellPart10(uint2(t.x, low(g.chunk) + t.y), words);
     }
-    closeCell(g.cells, part, thread, cellOf(group.xy));
+    closeCell<64>(g.cells, part, thread, cellOf(group.xy));
 }
+#endif
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -102,3 +106,37 @@ void csFusedWords(uint3 t : SV_DispatchThreadID) {
     const Composed picture = {};
     nv12Word(picture, source(), videoRows(), g.bytes, e.x, e.y, low(g.chunk) + t.y, t.x);
 }
+
+#ifdef FUSED_SHADED
+// The block of a thread of a group, once the group has its square: 4x2 texels, in the chunk's own row pairs.
+bool blockOf(uint2 group, uint lane, out uint2 t) {
+    t = uint2(SQUARE / 4u * group.x + lane % (SQUARE / 4u), SQUARE / 2u * group.y + lane / (SQUARE / 4u));
+    return lane < SQUARE * SQUARE / 8u && blockInside(t);
+}
+// Its cell: a chunk starts at a multiple of SQUARE rows (its cut's finest chunk).
+uint squareOf(uint2 group) { return (low(g.chunk) / (SQUARE / 2u) + group.y) * ((even().x + SQUARE - 1u) / SQUARE) + group.x; }
+[shader("compute")]
+[numthreads(SQUARE, SQUARE, 1)]
+void csShadedBlocks(uint3 gid : SV_GroupID, uint3 at : SV_GroupThreadID, uint lane : SV_GroupIndex) {
+    const ShadedPicture picture = shadedSquare<false>(gid.xy, at.xy);
+    uint2 t, part = uint2(0u);
+    if (blockOf(gid.xy, lane, t)) {
+        const uint pair = low(g.chunk) + t.y;
+        part = cellPart(uint2(t.x, pair), nv12Block(picture, source(), videoRows(), g.bytes, stride(), even().y * stride(), pair, t.x));
+    }
+    closeCell<SQUARE * SQUARE / 8u>(g.cells, part, lane, squareOf(gid.xy));
+}
+[shader("compute")]
+[numthreads(SQUARE, SQUARE, 1)]
+void csShadedBlocks10(uint3 gid : SV_GroupID, uint3 at : SV_GroupThreadID, uint lane : SV_GroupIndex) {
+    const ShadedPicture picture = shadedSquare<true>(gid.xy, at.xy);
+    uint2 t, part = uint2(0u);
+    if (blockOf(gid.xy, lane, t)) {
+        const uint pair = low(g.chunk) + t.y;
+        uint2 words[3];
+        p010Block(picture, source(), videoRows(512.0), g.bytes, stride(), even().y * stride(), pair, t.x, words);
+        part = cellPart10(uint2(t.x, pair), words);
+    }
+    closeCell<SQUARE * SQUARE / 8u>(g.cells, part, lane, squareOf(gid.xy));
+}
+#endif

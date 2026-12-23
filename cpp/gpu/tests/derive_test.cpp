@@ -164,7 +164,7 @@ TEST(Lowering, EveryStageBitIsClassifiedAsTransferOrNot) {
     } classified[] = {
         {kStageCompute, false},     {kStageVertex, false}, {kStageFragment, false}, {kStageColorTarget, false},
         {kStageDepthTarget, false}, {kStageCopy, true},    {kStageIndirect, false}, {kStageTile, false},
-        {detail::kStageHost, false}, {kStageIndex, false},
+        {detail::kStageHost, false}, {kStageIndex, false},  {kStageStructure, false},
     };
     uint32_t all = 0, transfer = 0;
     for (const auto& c : classified) {
@@ -172,7 +172,7 @@ TEST(Lowering, EveryStageBitIsClassifiedAsTransferOrNot) {
         all |= c.bit;
         if (c.transfer) transfer |= c.bit;
     }
-    EXPECT_EQ(all, kStagesPhase1 | detail::kStageHost | kStageIndex)
+    EXPECT_EQ(all, kStagesPhase1 | detail::kStageHost | kStageIndex | kStageStructure)
         << "a stage bit is defined and not classified here: classify it as a transfer stage or not, and add a transfer "
            "stage to kTransferStages (derive.h)";
     EXPECT_EQ(transfer, detail::kTransferStages);

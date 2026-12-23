@@ -229,6 +229,30 @@ def test_a_variable_still_names_its_changing_value(measured):
         scene_of(row).to_wire()
 
 
+@pytest.mark.parametrize("kind", [P.DecimalNumber, P.Integer])
+def test_a_variable_that_says_how_far_it_goes_keeps_the_room_of_its_widest_value(kind, measured, tmp_path,
+                                                                                pld_ir):  # noqa: F811
+    v = P.Variable(1, "x", var_type=kind, value_range=(0, 1000))
+    name(v.value)
+    s = P.Scene(fps=10)
+    s.add(P.Flex(v, P.Square(key="after"), gap=.1))
+    s.play(v.tracker.animate.set_value(1000))
+    s.wait(.1)
+    ev = _run(s, tmp_path, pld_ir)
+    left = [ev.points("after", f)[:, 0].min() for f in (0, 5, 10)]
+    np.testing.assert_allclose(left, left[0], atol=1e-6)
+
+    def shown(f):  # the right edge of the digits drawn
+        ends = []
+        for g in v.value.declare_glyphs():
+            at = ev.node(g.node.key, f)
+            if at.get("visible", True) and g.item.ink is not None:
+                ends.append(float.fromhex(at["world"][12]))
+        return max(ends)
+
+    assert shown(0) < shown(10) < left[0]
+
+
 @pytest.mark.parametrize("make", [P.Text, P.MathTex])
 def test_moving_a_letter_replaces_the_line_box_and_moving_it_back_restores_it(make, measured, tmp_path,
                                                                             pld_ir):  # noqa: F811

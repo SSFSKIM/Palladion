@@ -8,6 +8,8 @@
 // Each fixture is drawn with the fused forms that production takes and again without any (the graph's tuning `unfused`),
 // and the two must be the same bytes; the registry's run() judges them. Its entity ids are drawn beside, by a job of their
 // own, because production asks for none and a frame that does takes other forms.
+// Where a video's frames take a moving shutter from two views of the scene (Vulkan; graph::TodayRoots::two_views), a
+// fixture that such a frame would be is drawn so too, and judged by itself.
 // One fixture is known to miss, by a bound that nothing else fits in (known_miss, below).
 // Writes DIR/frames/<name>.png, for the comparison between hosts, and DIR/results.json. On the device that
 // $PALLADION_GPU_ADAPTER names, or the host's GPU, always under its validation: on Metal export MTL_DEBUG_LAYER=1
@@ -42,6 +44,7 @@
 #include "palladion/render/exprnodes/package.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
+#include "palladion/render/view3d/shutter.h"
 #include "palladion/scene/bridge.h"
 
 namespace {
@@ -108,6 +111,8 @@ class OneFrame final : public loop::JobSource {
           return it == resources_.end() ? std::span<const std::uint8_t>{} : std::span<const std::uint8_t>(it->second);
         },
         no_formulas);
+    if (made->graph)
+      two_views_ = std::ranges::any_of(made->graph->nodes(), [](const auto& n) { return n.kind->id == view3d::kShutter; });
     if (made->plan)
       for (const graph::Root& r : made->plan->roots)
         if (r.kind == graph::RootKind::Ids) ids_ = made->plan->nodes[r.node].ids;
@@ -115,6 +120,7 @@ class OneFrame final : public loop::JobSource {
   }
   // The plan's product that holds the entity ids: none until the frame is described, or where none were asked for.
   std::optional<U> ids() const { return ids_; }
+  bool two_views() const { return two_views_; }
 
  private:
   const std::string name_;
@@ -122,12 +128,14 @@ class OneFrame final : public loop::JobSource {
   const std::map<ir::Hash, cf::Bytes>& resources_;
   const source::FrameMaker maker_;
   std::optional<U> ids_;
+  bool two_views_ = false;
 };
 
 struct Loop {
   std::unique_ptr<gpu::Device> device;
-  std::shared_ptr<const graph::RegistrySnapshot> registry;
-  std::shared_ptr<const graph::Pipelines> pipelines;
+  // By whether a shutter may come from two views; the second only where a video's does.
+  std::shared_ptr<const graph::RegistrySnapshot> registries[2];
+  std::shared_ptr<const graph::Pipelines> pipelines[2];
   ir::Hash epoch;
   std::string overlay = coverage2d::kGroup;  // the 2D function: the daemon's, where nobody names another
   std::set<std::string> forms;               // every fused form of the registry, by its id
@@ -144,16 +152,18 @@ struct Loop {
     source::Parts parts;
     parts.overlay = overlay;
     const auto base = source::make_registry(device->deviceClass(), parts);
-    registry = source::add_kernels(*base, std::make_shared<const exprnodes::Package>());
+    registries[0] = source::add_kernels(*base, std::make_shared<const exprnodes::Package>());
+    if (device->deviceClass() == gpu::DeviceClass::VulkanCore) registries[1] = source::add_two_views(*registries[0]);
     epoch = source::render_epoch(ir::blake3(ir::read_file(self, why).value()), *base, *device);
-    for (const graph::FusedForm* f : registry->fused_forms())
+    for (const graph::FusedForm* f : registries[0]->fused_forms())
       if (f->runs_on(device->deviceClass())) forms.insert(f->id);
   }
 
-  std::shared_ptr<const graph::ResolvedPreset> preset(const cf::Bytes& asked, bool fused) const {
+  std::shared_ptr<const graph::ResolvedPreset> preset(const cf::Bytes& asked, bool fused,
+                                                     const graph::RegistrySnapshot& registry) const {
     schema::PresetT fixture;
     flatbuffers::GetRoot<schema::Preset>(asked.data())->UnPackTo(&fixture);
-    return source::make_preset("master-1080p", *registry, *device, [&](schema::PresetT& p) {
+    return source::make_preset("master-1080p", registry, *device, [&](schema::PresetT& p) {
       // The fixture says what is drawn; which evaluator and which function draw it stay the preset's.
       fixture.settings->expr_evaluator = p.settings->expr_evaluator;
       fixture.settings->tier0_mode = p.settings->tier0_mode;
@@ -168,14 +178,16 @@ struct Loop {
   struct Drawn {
     cf::Bytes bytes;  // four a pixel: the colour, or the entity
     std::set<std::string> forms;
+    bool two_views = false;  // a shutter was made of them
   };
   // An engine of its own for each, so that no frame reads what another made of the same content.
-  Drawn draw(const cf::RenderInput& in, bool fused, bool ids) {
+  Drawn draw(const cf::RenderInput& in, bool fused, bool ids, bool two_views = false) {
     loop::EngineJob job;
-    job.registry = registry;
-    job.preset = preset(in.preset, fused);
-    if (!pipelines) pipelines = source::warm_pipelines(*registry, *job.preset, *device);
-    job.pipelines = pipelines;
+    job.registry = registries[two_views];
+    job.preset = preset(in.preset, fused, *job.registry);
+    auto& made = pipelines[two_views];
+    if (!made) made = source::warm_pipelines(*job.registry, *job.preset, *device, pipelines[0].get());
+    job.pipelines = made;
     job.renderEpoch = epoch;
     Drawn out;
     std::mutex m;
@@ -185,6 +197,7 @@ struct Loop {
       const std::lock_guard l(m);
       for (const auto& w : i.works)
         if (forms.contains(w.implementation)) out.forms.insert(w.implementation);
+      out.two_views |= frame->two_views();
     };
     // The engine holds an output root's bytes for a sink and has no such thing for the entity buffer, which no shipping
     // command asks the loop for yet. The buffer is a readback product like the output's, of the same size, so this names
@@ -207,8 +220,8 @@ struct Loop {
     std::string why;
     auto sink = media::createLoopRawSink(raw, &why);
     require(sink != nullptr, why);
-    frame = std::make_shared<OneFrame>(in, source::FrameMaker(registry, job.preset, engine.residents(),
-                                                             {{graph::OutputKind::Rgba8}, false, ids}));
+    frame = std::make_shared<OneFrame>(in, source::FrameMaker(job.registry, job.preset, engine.residents(),
+                                                             {{graph::OutputKind::Rgba8}, false, ids, two_views}));
     job.spec.id = 1;
     job.spec.streams.push_back({1, 0});
     job.source = frame;
@@ -259,14 +272,15 @@ int run(int argc, char** argv) {
     std::fprintf(stderr, "usage: pld-loop-closedform --out DIR [NAME...]\n");
     return 2;
   }
-  fs::create_directories(fs::path(out) / "frames");
+  for (const char* dir : {"frames", "two-views"}) fs::create_directories(fs::path(out) / dir);
   register_views();
   Loop loop(argv[0]);
 
   std::map<std::string, cf::Rendered> unfused;  // of the fixtures where it is not the fused frame
+  std::map<std::string, cf::Rendered> pairs;    // of those whose shutter a video makes of two views
   std::map<std::string, std::set<std::string>> took;
-  const auto save = [&](const std::string& name, const cf::Rendered& r) {
-    reference::write_png((fs::path(out) / "frames" / (name + ".png")).string(), {int(r.width), int(r.height), 4, r.rgba8});
+  const auto save = [&](const std::string& name, const cf::Rendered& r, const char* dir = "frames") {
+    reference::write_png((fs::path(out) / dir / (name + ".png")).string(), {int(r.width), int(r.height), 4, r.rgba8});
   };
   auto results = cf::run(
       [&](const cf::RenderInput& in) {
@@ -285,6 +299,13 @@ int run(int argc, char** argv) {
           by[false].entity = by[true].entity;
           save(in.name + ".unfused", by[false]);
           unfused.emplace(in.name, std::move(by[false]));
+        }
+        if (settings.shutter_steps() > 1 && loop.registries[1]) {
+          auto pair = loop.draw(in, true, false, true);
+          if (pair.two_views) {
+            const auto& r = pairs[in.name] = {by[true].width, by[true].height, std::move(pair.bytes), by[true].entity};
+            save(in.name, r, "two-views");  // apart: a Mac has none to compare them with
+          }
         }
         return std::move(by[true]);
       },
@@ -312,21 +333,24 @@ int run(int argc, char** argv) {
     say(r, joined(took[r.name]));
     taken.insert(took[r.name].begin(), took[r.name].end());
   }
-  if (!unfused.empty()) {
+  const auto judge_too = [&](const std::map<std::string, cf::Rendered>& frames, const std::string& what) {
     std::vector<std::string> which;
-    for (const auto& [name, _] : unfused) which.push_back(name);
-    std::printf("the unfused frame is another one, judged by itself:\n");
-    for (const cf::Result& r : cf::run([&](const cf::RenderInput& in) { return unfused.at(in.name); }, which)) {
-      say(r, "unfused");
+    for (const auto& [name, _] : frames) which.push_back(name);
+    if (which.empty()) return;  // run() takes no names for all of them
+    for (const cf::Result& r : cf::run([&](const cf::RenderInput& in) { return frames.at(in.name); }, which)) {
+      say(r, what);
       results.push_back(r);
-      results.back().name += ".unfused";
+      results.back().name += "." + what;
     }
-  }
+  };
+  judge_too(pairs, "two-views");
+  if (!unfused.empty()) std::printf("the unfused frame is another one, judged by itself:\n");
+  judge_too(unfused, "unfused");
   std::ofstream(fs::path(out) / "results.json") << cf::to_json(results);
 
   // The fixtures speak for the forms they took. One that no fixture takes any more would go unjudged and nobody hear of it.
   std::string unjudged;
-  for (const graph::FusedForm* f : loop.registry->fused_forms())
+  for (const graph::FusedForm* f : loop.registries[0]->fused_forms())
     if (names.empty() && loop.forms.contains(f->id) && f->chain.back().kind == graph::output_kind_id(graph::OutputKind::Rgba8) &&
         !taken.contains(f->id))
       unjudged += " " + f->id;

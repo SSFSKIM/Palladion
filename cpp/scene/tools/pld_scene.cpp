@@ -55,11 +55,14 @@
 //                     [--laps n] [--open shared|per-worker]
 //       Frames a second as threads rise, production beside N1, everything made before the clock;
 //       each worker's memo counts (threads_cmd, below).
-//   pld-scene describe <package> [--steps n] [--threads n] [--block k] [--frames a:b] [--laps n]
+//   pld-scene describe <package> [--steps n] [--threads n] [--block k] [--frames a:b] [--laps n] [--hold n]
 //                      [--no-memo] [--no-formulas] [--no-gate] [--counts] [--digests <file>]
 //       Describing alone, for a profiler: the frames dealt to the threads in blocks of k (1) as each comes
 //       free, as the frame loop deals them; what a frame cost by part, and with --digests a line per frame,
-//       its digest and the hash of its snapshot's bytes (untimed). (describe_cmd, below)
+//       its digest and the hash of its snapshot's bytes (untimed). --hold n keeps the last n descriptions, as the
+//       loop's window does: a thread that has described a frame reads one described half a window before, record by
+//       record and point by point, and lets go of the one a window before, each made on any thread; what each cost
+//       is printed apart. (describe_cmd, below)
 //   pld-scene reruns <package> [--steps n] [--frames a:b]
 //       Per frame, the generator runs N1 makes (reruns_cmd, below).
 //   pld-scene runs <package> [--steps n] [--frames a:b]
@@ -73,6 +76,7 @@
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <mutex>
 #include <numeric>
 #include <set>
 #include <string>
@@ -80,6 +84,7 @@
 #include <vector>
 
 #include <blake3.h>
+#include <sys/resource.h>
 #if defined(__APPLE__)
 #include <pthread/qos.h>
 #endif
@@ -901,11 +906,11 @@ int cost(const Args& a) {
     const double per_record = p.kept_records ? 1.0 / double(p.kept_records) : 0.0;
     const double listed = overlay_steps ? double(draws) / double(overlay_steps) * double(p.kept_steps) : 0.0;
     std::printf("{\"n1_worker_state_parts\": {\"bytes\": {\"fixed\": %zu, \"nodes\": %zu, \"node_paths\": %zu, "
-                "\"slots\": %zu, \"records\": %zu, \"record_paths\": %zu, \"lists\": %zu}, \"step_scenes\": %zu, "
+                "\"slots\": %zu, \"records\": %zu, \"record_paths\": %zu, \"lists\": %zu, \"blocks\": %zu}, \"step_scenes\": %zu, "
                 "\"kept_steps\": %zu, \"owned_nodes\": %zu, \"draw_slots\": %zu, \"kept_records\": %zu, "
                 "\"per_owned_node\": {\"nodes\": %.1f, \"node_paths\": %.1f}, \"slots_per_draw_slot_per_step\": %.1f, "
                 "\"per_kept_record\": {\"records\": %.1f, \"record_paths\": %.1f}, \"lists_per_listed_draw\": %.1f}}\n",
-                p.fixed, p.nodes, p.node_paths, p.slots, p.records, p.record_paths, p.lists, p.step_scenes, p.kept_steps,
+                p.fixed, p.nodes, p.node_paths, p.slots, p.records, p.record_paths, p.lists, p.blocks, p.step_scenes, p.kept_steps,
                 p.owned_nodes, p.draw_slots, p.kept_records, double(p.nodes) * per_node, double(p.node_paths) * per_node,
                 double(p.slots) * per_slot, double(p.records) * per_record, double(p.record_paths) * per_record,
                 listed ? double(p.lists) / listed : 0.0);
@@ -2080,6 +2085,30 @@ int view_forms(const Args& a) {
 
 }  // namespace
 
+/// Every record of a description's overlay and every point it names, read as a renderer's front reads them.
+static std::uint64_t read_whole(const scene::FrameDescription& d) {
+  std::uint64_t sum = 0;
+  for (const auto& step : d.overlay)
+    for (const scene::Draw2* x : step->draws) {
+      sum += x->geometry.hash.bytes[0] + std::uint64_t(x->opacity > 0) + std::uint64_t(x->place) + x->entity;
+      if (!x->geometry.path) continue;
+      for (const std::uint8_t v : x->geometry.path->verbs) sum += v;
+      for (const scene::Vec2& p : x->geometry.path->points) sum += std::uint64_t(p[0] > p[1]);
+    }
+  return sum;
+}
+
+/// The most memory the process has held, in MB.
+static double peak_rss_mb() {
+  rusage u{};
+  getrusage(RUSAGE_SELF, &u);
+#if defined(__APPLE__)
+  return double(u.ru_maxrss) / 1e6;
+#else
+  return double(u.ru_maxrss) / 1e3;
+#endif
+}
+
 /// pld-scene describe: N1's describe alone, over frames claimed in blocks. Prints wall milliseconds a
 /// frame, and thread milliseconds a frame (lanes x wall / frames), with the workers' own split.
 int describe_cmd(const Args& a) {
@@ -2088,7 +2117,8 @@ int describe_cmd(const Args& a) {
   const std::uint32_t lanes = std::uint32_t(std::stoul(a.get("--threads", "1")));
   const std::int64_t block = std::stoll(a.get("--block", "1"));
   const int laps = std::stoi(a.get("--laps", "1"));
-  if (!lanes || block <= 0 || laps <= 0) return 2;
+  const std::int64_t hold = std::stoll(a.get("--hold", "0"));
+  if (!lanes || block <= 0 || laps <= 0 || hold < 0) return 2;
   ir::Diagnostics d;
   const auto opened = scene::OpenedScene::open_file(a.pos[0], d);
   if (!opened) return std::fputs(messages(d).c_str(), stderr), 1;
@@ -2113,7 +2143,14 @@ int describe_cmd(const Args& a) {
     for (std::uint32_t k = 0; k < lanes; ++k) workers.emplace_back(opened, options);
     std::atomic<std::int64_t> next{first};
     std::atomic<std::uint64_t> refused{0};
-    std::vector<double> busy(lanes, 0), cpu(lanes, 0);
+    std::vector<double> busy(lanes, 0), cpu(lanes, 0), describing(lanes, 0), reading(lanes, 0), letting_go(lanes, 0);
+    // The window: frame f's description in slot f mod `hold`, each slot behind a lock of its own.
+    struct Slot {
+      std::mutex lock;
+      std::shared_ptr<const scene::FrameDescription> held;
+    };
+    std::vector<Slot> window(static_cast<std::size_t>(hold));
+    std::atomic<std::uint64_t> sink{0};
     const auto cpu_ms = [] {
       timespec t{};
       clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
@@ -2130,8 +2167,33 @@ int describe_cmd(const Args& a) {
         workers[k].expect(asked, {steps});
         for (std::int64_t f : asked) {
           ir::Diagnostics x;
-          const auto desc = workers[k].describe(f, {steps}, x);
+          const auto a0 = Clock::now();
+          auto desc = workers[k].describe(f, {steps}, x);
+          const auto a1 = Clock::now();
+          describing[k] += std::chrono::duration<double, std::milli>(a1 - a0).count();
           if (!desc) ++refused;
+          if (hold) {
+            const auto slot = [&](std::int64_t at) -> Slot& { return window[std::size_t(at % hold)]; };
+            std::shared_ptr<const scene::FrameDescription> other;
+            if (f - first >= hold / 2) {
+              Slot& s = slot(f - hold / 2);
+              std::lock_guard g(s.lock);
+              other = s.held;
+            }
+            if (other) sink += read_whole(*other);
+            const auto a2 = Clock::now();
+            other.reset();
+            auto going = desc;
+            {
+              Slot& s = slot(f);
+              std::lock_guard g(s.lock);
+              std::swap(s.held, going);
+            }
+            const auto a3 = Clock::now();
+            going.reset();
+            reading[k] += std::chrono::duration<double, std::milli>(a2 - a1).count();
+            letting_go[k] += std::chrono::duration<double, std::milli>(Clock::now() - a3).count();
+          }
           if (!digests.empty())
             lines[std::size_t(f - first)] =
                 std::to_string(f) + (desc ? " " + hex(desc->digest) + " " + hex(ir::blake3(scene::to_snapshot(*desc)))
@@ -2146,7 +2208,9 @@ int describe_cmd(const Args& a) {
       const scene::WorkerCounts x = w.counts();
       c.advance_ns += x.advance_ns, c.varies_ns += x.varies_ns, c.overlay_ns += x.overlay_ns;
       c.overlay_hash_ns += x.overlay_hash_ns, c.steps_run += x.steps_run, c.records_made += x.records_made;
-      c.records_kept += x.records_kept;
+      c.records_kept += x.records_kept, c.records_moved += x.records_moved;
+      c.blocks.held += x.blocks.held, c.blocks.held_bytes += x.blocks.held_bytes, c.blocks.made += x.blocks.made;
+      c.blocks.spare += x.blocks.spare, c.blocks.spare_bytes += x.blocks.spare_bytes;
       c.memo_gated += x.memo_gated;
       c.geometry.hits += x.geometry.hits, c.geometry.misses += x.geometry.misses;
       c.narrow.hits += x.narrow.hits, c.narrow.misses += x.narrow.misses;
@@ -2154,14 +2218,23 @@ int describe_cmd(const Args& a) {
     const double total = std::accumulate(busy.begin(), busy.end(), 0.0);
     const auto ms = [&](std::uint64_t ns) { return double(ns) / 1e6 / double(n); };
     std::printf("{\"threads\": %u, \"block\": %lld, \"steps\": %u, \"frames\": %lld, \"wall_ms\": %.1f, "
-                "\"frames_per_s\": %.1f, \"thread_ms_per_frame\": %.4f, \"cpu_ms_per_frame\": %.4f, \"state_mb\": %.2f, \"advance_ms\": %.4f, \"varies_ms\": %.4f, "
+                "\"frames_per_s\": %.1f, \"thread_ms_per_frame\": %.4f, \"cpu_ms_per_frame\": %.4f, "
+                "\"describe_ms\": %.4f, \"read_ms\": %.4f, \"let_go_ms\": %.4f, \"state_mb\": %.2f, \"peak_rss_mb\": %.0f, "
+                "\"advance_ms\": %.4f, \"varies_ms\": %.4f, "
                 "\"overlay_ms\": %.4f, \"overlay_hash_ms\": %.4f, \"steps_run\": %.1f, \"records_made\": %.1f, "
-                "\"records_kept\": %.1f, \"memo\": {\"geometry\": [%llu, %llu], \"gated\": %llu, \"narrow\": [%llu, %llu]}, "
+                "\"records_kept\": %.1f, \"records_moved\": %.1f, \"blocks\": {\"made\": %llu, \"held\": [%zu, %zu], "
+                "\"spare\": [%zu, %zu]}, \"memo\": {\"geometry\": [%llu, %llu], \"gated\": %llu, \"narrow\": [%llu, %llu]}, "
                 "\"refused\": %llu}\n",
                 lanes, (long long)block, steps, (long long)n, wall, double(n) * 1e3 / wall, total / double(n),
-                std::accumulate(cpu.begin(), cpu.end(), 0.0) / double(n), double(workers[0].state_bytes()) / 1e6,
+                std::accumulate(cpu.begin(), cpu.end(), 0.0) / double(n),
+                std::accumulate(describing.begin(), describing.end(), 0.0) / double(n),
+                std::accumulate(reading.begin(), reading.end(), 0.0) / double(n),
+                std::accumulate(letting_go.begin(), letting_go.end(), 0.0) / double(n),
+                double(workers[0].state_bytes()) / 1e6, peak_rss_mb(),
                 ms(c.advance_ns), ms(c.varies_ns), ms(c.overlay_ns), ms(c.overlay_hash_ns),
                 double(c.steps_run) / double(n), double(c.records_made) / double(n), double(c.records_kept) / double(n),
+                double(c.records_moved) / double(n), static_cast<unsigned long long>(c.blocks.made), c.blocks.held,
+                c.blocks.held_bytes, c.blocks.spare, c.blocks.spare_bytes,
                 static_cast<unsigned long long>(c.geometry.hits), static_cast<unsigned long long>(c.geometry.misses),
                 static_cast<unsigned long long>(c.memo_gated), static_cast<unsigned long long>(c.narrow.hits),
                 static_cast<unsigned long long>(c.narrow.misses), static_cast<unsigned long long>(refused.load()));

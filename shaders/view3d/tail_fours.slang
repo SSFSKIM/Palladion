@@ -1,12 +1,18 @@
 #define VIEW_RESOLVE
 #include "tier1_list.slang"
 // Lists of nine to 32 links, four pixels to a group and eight threads to each. Walking a list is one load after another,
-// so a group spends most of its time waiting, and four lists wait together. The four samples of a pixel nearly always see
-// its fragments in one order: they are sorted once, by sample 0, and a sample is sorted again only where a neighbour in
-// that order is out of place for it. inFront is a total order, so the sequence is the one that a sort of its own gives.
+// so a group spends most of its time waiting, and four lists wait together. Lists of 33 to 128 links, whose sort outweighs
+// the walk, have a group each (bind.py; two and four of them to a group took 4 and 25 % longer on an L4). The four samples
+// of a pixel nearly always see its fragments in one order: they are sorted once, by sample 0, and a sample is sorted again
+// only where a neighbour in that order is out of place for it. inFront is a total order, so the sequence is the one that a
+// sort of its own gives.
 //
 // firstRow is the page's tickets and width the first one's place in words. The true width lives in step.
-static const uint kLinks = 32, kPixels = 4, kThreads = 8;
+#ifndef TAIL_LINKS
+#define TAIL_LINKS 32
+#define TAIL_PIXELS 4
+#endif
+static const uint kLinks = TAIL_LINKS, kPixels = TAIL_PIXELS, kThreads = 32 / TAIL_PIXELS;
 groupshared uint groupWords[20 * kPixels];           // resolve_store.slang's
 groupshared uint groupNode[kLinks * kPixels];        // the walk's nodes; then a fragment's coverage
 groupshared uint groupDepth[4 * kLinks * kPixels];   // a fragment's depth at each sample

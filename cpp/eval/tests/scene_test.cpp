@@ -877,6 +877,47 @@ TEST(SceneEvaluation, ABoxReadOfASubtreeHoldingANodeNotBakedYetIsNaN) {
   EXPECT_TRUE(e->bakes_available(alone, none));
 }
 
+TEST(SceneEvaluation, ABoxReadOfATurnedSurfaceIsTheBoxOfItsPoints) {
+  // A triangle (0,0,0), (1,0,0), (0,1,0) and a formula's sheet over the diagonal, each turned 45 degrees about z in a
+  // group: the box of what is drawn, not of its own box turned.
+  Package s;
+  const double h = std::sin(std::numbers::pi / 8), c = std::cos(std::numbers::pi / 8), r = std::sqrt(0.5);
+  const auto turned = [&] {
+    const auto g = s.group();
+    s.base(g, P::Rotation, constant({0, 0, h, c}));
+    return g;
+  };
+  s.camera();
+  const auto flat = turned(), formula = turned(), plain = s.group();
+  s.mesh(flat);
+  s.mesh(plain);
+  // (u, u, v): a sheet over the diagonal, which the turn lays along y.
+  s.surface(formula, s.b.param(0), s.b.param(0), s.b.param(1));
+  std::vector<std::vector<std::uint32_t>> boxes;
+  for (std::uint32_t of : {flat, formula, plain}) {
+    boxes.emplace_back();
+    for (std::uint32_t k = 0; k < 6; ++k) {
+      auto rd = std::make_unique<S::ReadT>();
+      rd->node = of;
+      rd->channel = S::ReadChannel::PointsBox;
+      rd->component = k;
+      s.pkg->composition->reads.push_back(std::move(rd));
+      boxes.back().push_back(s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1)).id);
+    }
+    const auto low = s.group(), high = s.group();
+    s.base(low, P::Translation, expr({boxes.back()[0], boxes.back()[1], boxes.back()[2]}));
+    s.base(high, P::Translation, expr({boxes.back()[3], boxes.back()[4], boxes.back()[5]}));
+  }
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const EvaluatedScene sc = e->evaluate(0);
+  const double want[3][6] = {{-r, 0, 0, r, r, 0}, {0, 0, 0, 0, 2 * r, 2}, {0, 0, 0, 1, 1, 0}};
+  for (std::size_t n = 0; n < 3; ++n)
+    for (std::size_t k = 0; k < 6; ++k) EXPECT_NEAR(sc.reads[6 * n + k], want[n][k], 1e-12) << n << " " << k;
+}
+
 TEST(SceneEvaluation, AFullyBakedPackageEvaluatesAloneAsWithoutTheDeferringOption) {
   // A turn of (0, 0, sqrt(1 - t), 1), NaN past t = 1 s, which the rotation rule makes
   // the identity, and a spring, baked: with the option, the same values and bytes.
@@ -2783,6 +2824,78 @@ TEST(SceneEvaluation, AKernelIsTheSurfacesSubgraphByHash) {
   EXPECT_EQ(xyz[1], 1.75);
   EXPECT_EQ(xyz[2], std::sin(0.5 * 1.5 + 0.3));
   EXPECT_FALSE(e->resource(ir::Hash{}));
+}
+
+TEST(SceneEvaluation, AKernelIsOneWhateverElseItsSceneHas) {
+  // The surface alone, and after one that shares a part of it and has a read of its own.
+  const auto kernel = [](bool other) {
+    Package s;
+    s.camera();
+    const auto read = [&](double value) {
+      S::NodeKindUnion tracker;
+      tracker.Set(S::TrackerT{});
+      auto r = std::make_unique<S::ReadT>();
+      r->node = s.add(std::move(tracker), 0, "Tracker");
+      r->channel = S::ReadChannel::Property;
+      r->property = P::Value;
+      s.base(r->node, P::Value, constant({value, 0}));
+      s.pkg->composition->reads.push_back(std::move(r));
+      return s.b.read(std::uint32_t(s.pkg->composition->reads.size()) - 1);
+    };
+    std::vector<E> aside;
+    if (other) aside.push_back(read(0.5));
+    const E rise = read(0.25);
+    if (other) {
+      const E u = s.b.param(0), v = s.b.param(1);
+      const E shared = rise * 2.0;
+      s.surface(0, u * shared, v * aside[0], s.b.time());
+    }
+    const E u = s.b.param(0), v = s.b.param(1);
+    const E x = u + 1.0, y = v * rise, z = u * v * (rise * 2.0) + s.b.time();
+    s.surface(0, x, y, z);
+    const auto b = build(s);
+    EXPECT_TRUE(b);
+    auto e = evaluator(*b);
+    EXPECT_TRUE(e);
+    const auto bytes = snapshot_of(*e, 7);
+    const auto* draws = root(bytes).tier1()->draws();
+    const auto* k = draws->Get(draws->size() - 1)->geometry_as_KernelGeometry();
+    ir::Hash h;
+    std::copy_n(k->kernel()->bytes()->data(), 32, h.bytes.begin());
+    return std::tuple(h, std::vector(k->outputs()->begin(), k->outputs()->end()),
+                      std::vector(k->params()->begin(), k->params()->end()));
+  };
+  const auto alone = kernel(false);
+  EXPECT_EQ(alone, kernel(true));
+  EXPECT_EQ(std::get<2>(alone).front(), 0.25f);  // its own read's value, though the scene's first is the other's
+}
+
+TEST(SceneEvaluation, WhatASurfaceIsComputedFromIsItsOwn) {
+  Package s;
+  s.camera();
+  const E time = s.b.time();
+  std::uint32_t surfaces[2];
+  for (int k : {0, 1}) {  // one function, each with a tracker of its own, and the time before it
+    S::NodeKindUnion tracker;
+    tracker.Set(S::TrackerT{});
+    auto r = std::make_unique<S::ReadT>();
+    r->node = s.add(std::move(tracker), 0, "Tracker");
+    r->channel = S::ReadChannel::Property;
+    r->property = P::Value;
+    s.base(r->node, P::Value, constant({0.25 + k, 0}));
+    s.pkg->composition->reads.push_back(std::move(r));
+    surfaces[k] = s.surface(0, s.b.param(0), s.b.param(1), time + s.b.read(std::uint32_t(k)));
+  }
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  const auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const std::int64_t at = e->grid().frame_start(7);
+  const EvaluatedScene scene = e->evaluate(at);
+  EXPECT_EQ(scene.nodes[surfaces[0]].geometry.resource, scene.nodes[surfaces[1]].geometry.resource);
+  for (int k : {0, 1})
+    EXPECT_EQ(e->surface_inputs(surfaces[k], scene), (std::vector<double>{FrameGrid::seconds(at), 0.25 + k}));
+  EXPECT_TRUE(e->surface_inputs(0, scene).empty());
 }
 
 // ------------------------------------------------------------------ refusals

@@ -7,8 +7,9 @@
 #include "palladion/render/coverage2d/cpu.h"
 
 #include <array>
+#include <atomic>
 #include <memory>
-#include <shared_mutex>
+#include <mutex>
 #include <span>
 #include <string>
 #include <vector>
@@ -46,9 +47,12 @@ struct PathWords {
 // Named by content alone, so keeping one cannot change a picture. Bounded as
 // OutlineStore is: once a table holds half of `bytes`, another starts and
 // the one before last goes; what is still found is copied along. A step
-// that was built holds the tables it read (Upload::held).
+// that was built holds the tables it read (Upload::held). A path that a scene
+// generates is kept from the second time on that it is asked for: many are
+// drawn in one picture only, and those would push the others out.
 struct PathName;
 struct PathEntry;
+struct ChunkPool;
 class Chunks;
 class PathStore {
  public:
@@ -62,12 +66,17 @@ class PathStore {
   using Held = std::array<std::shared_ptr<const Table>, 2>;
   Held find(std::span<const PathName>, std::span<const PathEntry*> found, std::vector<uint32_t>& older) const;
   void keep(const Chunks& made);
+  bool again(const PathName&) const;  // whether it was asked before, as far as is remembered
+  const std::shared_ptr<ChunkPool>& pool() const { return pool_; }  // for those not to be kept
 
  private:
-  const size_t half_;
-  mutable std::shared_mutex m_;
+  static constexpr size_t kSeen = size_t(1) << 16;
+  const size_t half_, slots_;
+  mutable std::mutex m_;  // of the two pointers and what a table holds; never held for a lookup
   std::shared_ptr<Table> now_;
   std::shared_ptr<const Table> before_;
+  std::shared_ptr<ChunkPool> pool_;
+  std::unique_ptr<std::atomic<uint32_t>[]> seen_;  // a mark of the last name that fell on each place
 };
 
 struct Path {

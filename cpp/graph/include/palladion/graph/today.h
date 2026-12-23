@@ -52,10 +52,14 @@ struct TodayRoots {
   bool ids = false;
   /// A shutter whose 3D view moves is looked up in two views of the scene (engine.shutter, cpp/render/view3d/shutter.h)
   /// instead of adding one for each step, where the description is one that takes it: four steps or a multiple of it, one
-  /// overlay at most, and no ids asked for. What the node can draw beside is the caller's to ask first
-  /// (view3d::shutter_draws). Where only the light changes, under an overlay that holds still, one engine.view3d is
-  /// enough: under the steps' mean light, or the middle step's where a lamp turns or moves.
+  /// overlay at most or eight steps at most with one for each, and no ids asked for. What the node can draw beside is the
+  /// caller's to ask first (view3d::shutter_draws). Where only the light changes, under an overlay that holds still, one
+  /// engine.view3d is enough: under the steps' mean light, or the middle step's where a lamp turns or moves. Under one that
+  /// changes too, each step's light has its own view, as without two views.
   bool two_views = false;
+  /// The 3D views are engine.lit3d's, which can be in shadow (cpp/render/view3d/lit.h), each over an engine.surfaces of its
+  /// own; not those of engine.shutter.
+  bool lit = false;
 };
 
 /// The parameters of a surface's engine.expr_surface node, in the order cpp/render/exprnodes' kind.h declares.

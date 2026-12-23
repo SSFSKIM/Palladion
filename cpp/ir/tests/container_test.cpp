@@ -9,6 +9,8 @@
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <limits>
 #include <thread>
 #include <tuple>
@@ -618,6 +620,29 @@ TEST(ReadFile, GivesTheBytesOfAnyKindOfFile) {
   EXPECT_EQ(error, "cannot open " + (dir / "missing").string());
   EXPECT_FALSE(read_file(dir, error));
   EXPECT_EQ(error, "cannot read " + dir.string());
+  std::filesystem::remove_all(dir);
+}
+
+TEST(MoveOver, PutsAFileWhereNoneOneOrALinkWasAndLeavesNothingBeside) {
+  const std::filesystem::path dir = std::filesystem::temp_directory_path() / ("pld-move-over-" + std::to_string(::getpid()));
+  std::filesystem::create_directories(dir / "made" / "kept");
+  std::ofstream(dir / "elsewhere") << "elsewhere";
+  std::filesystem::create_symlink(dir / "elsewhere", dir / "link");
+  const auto content = [](const std::filesystem::path& p) {
+    return std::string(std::istreambuf_iterator<char>(std::ifstream(p).rdbuf()), {});
+  };
+  for (const char* to : {"file", "file", "link"}) {
+    std::ofstream(dir / "new") << "new for " << to;
+    ASSERT_TRUE(move_over(dir / "new", dir / to)) << to;
+    EXPECT_EQ(content(dir / to), std::string("new for ") + to);
+    EXPECT_FALSE(std::filesystem::is_symlink(dir / to)) << to;
+    EXPECT_FALSE(std::filesystem::exists(dir / "new")) << to;
+  }
+  EXPECT_EQ(content(dir / "elsewhere"), "elsewhere");  // a link is replaced, not what it names
+  std::ofstream(dir / "new") << "new";
+  EXPECT_FALSE(move_over(dir / "new", dir / "made"));  // a directory is refused as rename refuses it, and stays
+  EXPECT_TRUE(std::filesystem::is_directory(dir / "made" / "kept"));
+  EXPECT_EQ(content(dir / "new"), "new");
   std::filesystem::remove_all(dir);
 }
 

@@ -29,7 +29,7 @@ target_link_libraries(pld-source-runs PRIVATE pld_package_source pld_exprnodes p
 # The closed-form fixtures through the loop (ci/jobs.d/c4.toml). It links nothing of the old renderer: from cpp/render/frame
 # come K6's fixtures and the build's table of view transforms.
 add_executable(pld-loop-closedform tests/closedform.cpp)
-target_link_libraries(pld-loop-closedform PRIVATE pld_package_source pld_exprnodes pld_coverage2d_node pld_loop_engine pld_loop_sinks
+target_link_libraries(pld-loop-closedform PRIVATE pld_package_source pld_exprnodes pld_coverage2d_node pld_view3d pld_loop_engine pld_loop_sinks
   pld_closedform_s3 pld_closedform_k6 pld_closedform_c9 pld_closedform_c4 pld_reference_ocio pld_frame_shaders)
 target_include_directories(pld-loop-closedform PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render/frame/src")
 add_executable(pld-source-warm tests/warm.cpp)

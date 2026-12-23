@@ -136,12 +136,15 @@ scene::Path32 build_outline(const OutlineKey& key, const scene::Path32& path) {
   scene::Path32 out;
   out.points.resize(made.points.size());
   for (size_t i = 0; i < made.points.size(); ++i) out.points[i] = {made.points[i].x, made.points[i].y};
-  out.verbs.assign(made.points.size() + made.ends.size(), uint8_t(curve::Verb::Line));
+  out.verbs.reserve(made.points.size() + made.ends.size());
   size_t at = 0;
-  for (size_t i = 0; i < made.ends.size(); ++i) {  // a contour's close, and the next one's move
-    out.verbs[at] = uint8_t(curve::Verb::Move);
-    at = made.ends[i] + i;
-    out.verbs[at++] = uint8_t(curve::Verb::Close);
+  for (uint32_t end : made.ends) {
+    out.verbs.push_back(uint8_t(curve::Verb::Move));
+    for (++at; at < end; ++at) {
+      out.verbs.push_back(uint8_t(made.controls[at] ? curve::Verb::Quad : curve::Verb::Line));
+      at += made.controls[at];
+    }
+    out.verbs.push_back(uint8_t(curve::Verb::Close));
   }
   return out;
 }

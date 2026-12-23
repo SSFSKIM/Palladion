@@ -1058,6 +1058,44 @@ five at 4K, in seconds; the host was shared, so read them for their order:
 With validation both give the same bytes at both sizes. At 4K the front passes take
 2.7 GB of GPU memory for the 26 pictures on their way.
 
+### A lighter input for the front passes
+
+Where the GPU draws a step, the CPU still reads the frame's draws, builds stroke
+outlines, packs paths and proves the passes' sizes. On `raindrop` that held the film
+back, not the GPU. One thread on palladion-cpu, least of five, µs a picture:
+
+| | before | now |
+|---|---|---|
+| `raindrop` | 1,925 | 1,152 |
+| `illustration` | 526 | 405 |
+| linearity | 88 | 80 |
+| projectile | 71 | 62 |
+| recap | 96 | 76 |
+
+- **An outline is quadratics where its path curves.** It used to be the short lines a
+  tolerance of 0.01 px asks for. `raindrop`'s outlines went from 45,938 points a picture
+  to 25,992, and its packed paths from 1.33 to 0.74 MB. A fifth of the tolerance is left
+  to the fit; the kernels flatten the rest as they do any curve. Of 32,676 fitted random
+  curves nine stray by more than 1.2 of the tolerance, the worst by 1.62. A step that
+  is straight, stops, or turns near the half width keeps its lines. Tier 0 keeps them too,
+  so its bytes are unchanged.
+- **Chords take a curve's area.** Flattened as any curve, the outlines lay further in than
+  the short lines had: 6 to 7 codes of a full-contrast edge for 4, seen when N4 compared the
+  two renderers' pictures with ones drawn four times as large. The inner ends of every curve's
+  chords, fills' too, now lie off it by what makes the area between them nothing
+  (`chord_end`). `DrawnEdges` in `outline_test.cpp` holds edges to where the path says: over 18
+  sides of strokes their mean place is off by 0.0002 px at most (the short lines': 0.0045), their
+  rms is 0.012 px as theirs, and they take 15% fewer segments.
+- **The path store has no lock for a lookup.** With 16 workers its lock cost
+  about 2,900 kilocycles a picture. A path made for one picture is kept only when it is
+  asked for again; until then it lies in chunks that go round.
+- **Curves are bounded, and a path's groups made, in lanes** (AVX2, or plain).
+
+The trap: a curve wholly out of view is *one chord* to the kernels. A bound that cut
+such a curve into its flattening steps promised fewer visits to a row than the kernel
+makes, and the kernel would have refused the frame. The review found it, and a test now
+draws such curves on the GPU.
+
 ## What gets admitted
 
 Before the resolver, even for a hit, read a small immutable summary of the
