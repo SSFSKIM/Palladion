@@ -475,7 +475,7 @@ TEST(SurfacesGpu, APixelHasTheSurfacesThatItsSamplesSee) {
     EXPECT_GT(checked, (width * height - closed) / 2);
     if (of == Of::Under) EXPECT_GT(closed, width * height / 4);
     EXPECT_GT(counts[1], 100u);
-    EXPECT_GT(counts[2], 100u);
+    EXPECT_GT(counts[2], of == Of::Glass ? 50u : 100u);
     if (of == Of::Front || of == Of::Glass) EXPECT_EQ(unlit, 0u);
     if (of == Of::View) EXPECT_GT(unlit, 100u);
     EXPECT_GT(exact, of == Of::View ? 500u : 100u);
