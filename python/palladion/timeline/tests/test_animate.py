@@ -250,30 +250,27 @@ def test_a_scale_after_a_turn_is_about_the_centre_of_the_turned_anchors(make) ->
     np.testing.assert_allclose(pl.points(sq, 60), ref, atol=1e-12)
 
 
-def test_animated_membership_of_a_plain_collection_names_add_and_fadein() -> None:
+def test_animated_membership_of_a_plain_collection_names_the_line_and_the_fades() -> None:
     g = M.VGroup(square())
-    with pytest.raises(TypeError, match=r"Add\(x\).*FadeIn\(x\)"):
+    with pytest.raises(TypeError, match=r"`x\.add\(\.\.\.\)` on a line between two plays.*`FadeIn\(y\)`"):
         g.animate.add(square())
-    with pytest.raises(TypeError, match=r"FadeOut\(x\)"):
+    with pytest.raises(TypeError, match=r"`x\.remove\(y\)` on a line between two plays.*`FadeOut\(y\)`"):
         g.animate.remove(g[0])
 
 
 def test_animated_removal_from_a_collection_names_a_remedy_that_builds() -> None:
-    """The first remedy `.animate.remove(x)`'s refusal words, applied as worded, builds."""
-    import re
-
+    """The remedies `.animate.remove(y)`'s refusal words, applied as worded, build."""
     from palladion.animation import FadeOut
 
-    x, y = square(), square(at=(2.0, 0.0))
-    g = M.VGroup(x, y)
-    with pytest.raises(TypeError) as e:
-        g.animate.remove(x)
-    remedy = re.search(r"`(FadeOut\(x[^`]*)`", str(e.value)).group(1)
-    assert remedy == "FadeOut(x, run_time=0)"
-    s = TL.Scene(fps=30)
-    s.add(g)
-    s.timeline = TL.Sequential(TL.Wait(1), eval(remedy))
-    s.to_wire()
+    for remedy in (lambda s, x, y: x.remove(y), lambda s, x, y: s.play(FadeOut(y))):
+        y = square()
+        x = M.VGroup(y, square(at=(2.0, 0.0)))
+        s = TL.Scene(fps=30)
+        s.add(x)
+        s.wait(1)
+        remedy(s, x, y)
+        s.wait(1)
+        s.to_wire()
 
 
 def test_a_base_edit_after_the_timeline_names_the_animate_form() -> None:

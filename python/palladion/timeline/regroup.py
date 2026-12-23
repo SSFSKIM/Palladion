@@ -12,6 +12,7 @@ import contextlib
 import functools
 import types
 import weakref
+from dataclasses import replace
 
 from palladion.expr.containers import mapped
 from palladion.ir.diagnostics import DiagnosticError
@@ -83,6 +84,7 @@ class Regrouping:
     def __exit__(self, kind, *_):
         if kind is None:
             _comes_and_goes(self.state, self.group, self.before)
+            _follow_anew(self.state, self.group)
         for item in self.again():
             self.state._scene()._at_line(item)
 
@@ -115,6 +117,78 @@ def _comes_and_goes(state, group, before: list) -> None:
         scene._at_line(Remove(*leaves))
     if (shadow := state.memo.get(id(group))) is not None:  # one that draws something itself, beside its members
         shadow._submobjects = [state.touch(m) for m in after]
+
+
+def _follow_anew(state, group) -> None:
+    """What follows the box of a group follows, from here on, the box of the members it now has."""
+    from palladion import expr as X
+    from palladion.animation.add import _Say
+    from palladion.animation.follows import Follows
+    from palladion.mobject.animate import RoleBox, _Views
+    from palladion.mobject.handle import Mobject
+    from palladion.mobject.values import lin_reduce
+
+    from .presence import _subtree
+
+    ids = {id(h) for h in above(group) if "_stood" in vars(h)}
+
+    def anew(e):
+        r = e.owner
+        if e.op == X.Op.Read and isinstance(r, RoleBox) and id(r.role) in ids and r.epoch < len(vars(r.role)["_stood"]):
+            views = _Views(captured=False)
+            views.attachment = r.attachment
+            if not (boxes := r.role._carriers() and views.view(r.role)._boxes(r.channel.removesuffix("_box"))):
+                raise LookupError
+            low = r.component < 3
+            value = lin_reduce([(lo if low else hi)[r.component % 3] for lo, hi in boxes], low).value()
+            return value if r.frame is None else X.replace_leaves((value,), lambda x: X.read(
+                replace(x.owner, frame=r.frame)) if x.op == X.Op.Read else None)[0]
+
+    scene, handles = state._scene(), {}
+    for h in (*scene._handles, *(h for it in _items(scene._plays) for h in it._handles()), *state.controls.values()):
+        for m in h.get_family() if ids else ():
+            handles.setdefault(id(m.node), m)
+    seen = set()
+    for top in [*state._sources.values(), *state._read.values()] if ids else ():
+        h, sets, says = handles.get(id(top)) or Mobject(top), [], []
+        for n in _subtree(top):
+            if id(n) in seen:
+                continue
+            seen.add(id(n))
+            by = state.memo.get(id(n), n)
+            shape = [x for name in ("points", "components") if isinstance(v := getattr(by, name, None), tuple) for x in v]
+            for prop, exprs in (*by.authored_exprs(), (None, [x for x in shape if isinstance(x, X.Expr)])):
+                try:
+                    new = X.replace_leaves(exprs, anew)
+                except LookupError:
+                    _stop(group, f"{h!r} follows its box, and it holds nothing from here on: have that follow "
+                                 "something else first")
+                if all(a is b for a, b in zip(new, exprs)):
+                    continue
+                if prop is None:
+                    _stop(group, f"the shape of {h!r} follows its box, which only a shape's making can say: give the "
+                                 "group its members before the first play, hidden (`x.visible = False`, and "
+                                 "`x.visible = True` here)")
+                had = by.base(prop)
+                had = had if isinstance(had, tuple) else (had,)
+                put = {id(a): b for a, b in zip(exprs, new)}
+                value = tuple(put.get(id(v), v) for v in had)
+                if prop in ("visible", "z_index"):
+                    says.append((prop, h, value[0] > .5 if prop == "visible" else value[0]))
+                else:
+                    sets.append((h, n, prop, value, had))
+        if sets:
+            now = state.copy_for(h, "add", placing=True)
+            for real, copy in zip(_subtree(h.node), _subtree(now.node)):
+                for _, n, prop, value, _ in sets:
+                    if n is real:
+                        setattr(copy, prop, value if len(value) > 1 else value[0])
+            item = Follows(h, sets, now, [(h, now)], "always")
+            scene._at_line(item)
+        if says:
+            item = _Say(h)
+            item._says = says
+            scene._at_line(item)
 
 
 def above(group) -> list:

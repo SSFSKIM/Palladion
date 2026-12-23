@@ -814,9 +814,10 @@ class RoleBox(ReadTarget):
     role: object = None
     attachment: bool = False
     epoch: int = 0  # how often the script had changed the role's members (`timeline.regroup`) when it was read
+    then: object = None  # the instant whose finding it is (`timeline.mapped._Before`), where that is not now
 
     def _key(self):
-        return (*super()._key(), id(self.role), self.attachment, self.epoch)
+        return (*super()._key(), id(self.role), self.attachment, self.epoch, id(self.then))
 
     @property
     def group(self):

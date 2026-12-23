@@ -219,7 +219,10 @@ class Evaluated:
 
     def points(self, key: str, frame: int) -> np.ndarray:
         """The node's control points in the scene at `frame`, in Manim's layout, n x 3."""
-        n = self.node(key, frame)
+        return self.points_of(self.node(key, frame))
+
+    def points_of(self, n: dict) -> np.ndarray:
+        """`points` of a node as a frame has it."""
         g = n["geometry"]
         if g["kind"] == "PathResource":
             data = fb.PathData.GetRootAs(self.resources[g["resource"]], 0)

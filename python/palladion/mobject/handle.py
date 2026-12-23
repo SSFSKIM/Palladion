@@ -989,11 +989,13 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
         how = f"set `mob.{method}` before the first animation of it is made"
     else:
         form = _RECORDED_AS.get(method, f"{method}(...)")
-        how = (f"to change it at a moment of that timeline, write `{at_once(form)}` there, or `mob.animate.{form}` to "
-               "change it over a time; to change it from the start, edit it before the first animation of it is made")
+        over = "" if method in ("visible", "z_index", "set_z_index", "set_order") else \
+            f", or `mob.animate.{form}` to change it over a time"
+        how = (f"to change it at a moment of that timeline, write `{at_once(form)}` there{over}; to change it from the "
+               "start, edit it before the first animation of it is made")
     raise DiagnosticError(
         "BASE_EDIT_AFTER_TIMELINE",
-        f"{what} edits {handle!r} after the timeline took it (the {type(item).__name__}{where}). In a script that sets "
+        f"{what} edits the base of {handle!r} after the timeline took it (the {type(item).__name__}{where}). In a script that sets "
         "`scene.timeline`, a line is no moment of the film (one between two `scene.play` calls is), so the edit would "
         f"change the object from the first frame. {how[0].upper()}{how[1:]}.", file, line)
 
@@ -1022,7 +1024,7 @@ _NOT_RECORDED = {
     "fix_in_frame": ("an object is held in the frame for the whole scene: call fix_in_frame() where the object is made, "
                      "before it is animated or shown by a play"),
     "avoid": ("avoidance is stated for the whole scene, not at a point of it: give `avoid(label, ...)` every candidate "
-              "the label may take, and its obstacles, before the film has it, and to move it to another candidate at a "
+              "the label may take, and its obstacles, before the first animation of it, and to move it to another candidate at a "
               "point of the film, play `Rechoose(label)` there, which takes the first candidate clear for the interval "
               "that follows"),
 }

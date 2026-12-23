@@ -211,10 +211,9 @@ def test_a_read_of_what_an_updater_moves_is_named_and_its_remedy_builds(pld_ir):
     d.add_updater(lambda m, dt: m.shift(RIGHT * dt))
     s.add(sq, d)
     s.play(sq.animate.shift(UP))
-    _refused(lambda: d.get_center(), "PLAY_READ_UNKNOWN", f"s.play(other.animate(run_time=0).next_to({d!r}, UP))",
-             f"{d!r}.live.")
-    s.play(Add(other))
-    s.play(other.animate(run_time=0).next_to(d, UP))
+    _refused(lambda: d.get_center(), "PLAY_READ_UNKNOWN", f"`other.next_to({d!r}, UP)`", "`scene.add(other)`", f"{d!r}.live.")
+    s.add(other)
+    other.next_to(d, UP)
     _built(pld_ir, s)
 
 

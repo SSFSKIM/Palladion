@@ -254,8 +254,8 @@ class Transform(Morphing):
             n = getattr(m.handle, "node", None)
             if n is None:
                 continue
-            props = (compiler.followed(n, self) + (["points"] if _follows(n, "geometry") else [])
-                     + (["its function"] if _function_follows(n) else []))
+            props = ([p for p in compiler.followed(n, self) if p != "visible"]  # presence carries that on
+                     + (["points"] if _follows(n, "geometry") else []) + (["its function"] if _function_follows(n) else []))
             if props:
                 raise FollowsRefused(
                     "MANIM_FORM_UNSUPPORTED",
@@ -319,7 +319,8 @@ class Transform(Morphing):
         what = type(self).__name__
         held = self._held_nodes(self._ready())
         for n in held:
-            props = compiler.followed(n, self) + (["points"] if _follows(n, "geometry") else [])
+            props = [p for p in compiler.followed(n, self) if p != "visible"] + (
+                ["points"] if _follows(n, "geometry") else [])
             if props:
                 raise FollowsRefused(
                     "MANIM_FORM_UNSUPPORTED",

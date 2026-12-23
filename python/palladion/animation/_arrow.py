@@ -99,6 +99,12 @@ def _mapped(arrow) -> list:
     return [arrow, *([arrow.tip] if arrow.has_tip() else []), *([arrow.start_tip] if arrow.has_start_tip() else [])]
 
 
+def _following(anim, arrow, node, prop: str):
+    return NotImplementedError(
+        f"{_head(anim, arrow)}, and the {prop} of its {_name(node)} follows an expression, so the arrow it starts "
+        "from is not known when the scene is written. Give the arrow's place as numbers")
+
+
 def refuse_unknown(anim, arrow, factor) -> None:
     """At the hand-over, before the copy is made: refuses what no map here draws, by
     name. A pose of a drawn member that follows an expression (the arrow then is not
@@ -110,9 +116,7 @@ def refuse_unknown(anim, arrow, factor) -> None:
         for prop in _MOVES:
             v = m.node.base(prop)
             if any(is_expr(fold(x)) for x in (tuple(v) if isinstance(v, tuple) else (v,))):
-                raise NotImplementedError(
-                    f"{head}, and the {prop} of its {_name(m.node)} follows an expression, so the arrow it starts "
-                    "from is not known when the scene is written. Give the arrow's place as numbers")
+                raise _following(anim, arrow, m.node, prop)
     mapped = {id(m) for m in _mapped(arrow)}
     others = [m for m in arrow.family_members_with_points() if id(m) not in mapped]
     if others:
@@ -433,6 +437,9 @@ def check(anim, compiler, made: list[Part]) -> None:
     poses = []
     for part in made:
         node = part.node
+        for prop in compiler.followed(node, anim):  # from a line on
+            if prop in _MOVES:
+                raise _following(anim, arrow, node, prop)
         for w in compiler.writers(node, "geometry"):
             if w is not anim and not compiler.before(anim, w):
                 when = "before it" if compiler.before(w, anim) else "while it plays"

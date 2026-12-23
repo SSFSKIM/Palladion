@@ -460,7 +460,7 @@ class _Before:
         self.compiler, self.cuts, self.now, self.interval = compiler, cuts, now, interval
         self.live = live  # {(id(node), property)}: the live places this instant edits, or a later one of its frame
         self.drawings = drawings or (lambda r: [r.node])
-        self.copies = {}
+        self.copies, self.earlier = {}, False  # whether it is what played before that reads the copies
 
     def take(self, clip) -> None:
         """Takes the captures of a clip of this instant as the instant finds them."""
@@ -479,10 +479,21 @@ class _Before:
         def leaf(e):
             if e.op == X.Op.Read and which(e.owner) and self._reached(e.owner, but, set()):
                 r = e.owner
+                if len(list(self.drawings(r))) > 1:  # what a Transform drew of it by then, and no later one
+                    if r.then is not None:
+                        return None
+                    r = replace(r, then=self)
+                    for n in self.drawings(r):
+                        if id(n) not in self.copies:
+                            self._keep(n)
                 node = self._copy(r)
                 return X.read(replace(r, node=node, frame=r.frame and self.copies[id(r.frame)]))
 
         return X.replace_leaves(exprs, leaf)
+
+    def found(self, play) -> bool:
+        """Whether `play` was over when the instant came."""
+        return self.compiler.before(play, self.compiler.item_of[id(self.interval)])
 
     # -- what the instant's steps reach
     def _late(self, iv) -> bool:
@@ -490,9 +501,18 @@ class _Before:
         instant at the same frame."""
         return iv is self.interval or self.cuts.follows(iv, self.interval)
 
+    def _after(self, iv) -> bool:
+        """Whether `iv` begins once the instant is over: nothing that reads what it finds sees it."""
+        c = self.compiler
+        here, there = (c.item_of.get(id(x)) for x in (self.interval, iv))
+        return self._late(iv) or None not in (here, there) and all(
+            id(x) in c.places for x in (here, there)) and c.before(here, there)
+
     def _changed(self, node, prop, but=None) -> bool:
         clips = node.clips(prop)
-        if (id(node), prop) in self.live or any(c is not but and self._late(c.interval) for c in clips):
+        if self.earlier or (id(node), prop) in self.live:
+            return (id(node), prop) in self.live
+        if any(c is not but and self._late(c.interval) for c in clips):
             return True
         # An earlier step of the frame gives way to this instant's own (`_compose`): the copy keeps it.
         return any(c.interval is self.interval for c in clips) and any(
@@ -515,7 +535,7 @@ class _Before:
                 n = n.parent
             if box:
                 for top in self.drawings(r):
-                    parts += [(m, (*(_PLACE if m is not top else ()), *_SHAPE)) for m in _subtree(top)]
+                    parts += [(m, (*(_PLACE if m is not r.node else ()), *_SHAPE)) for m in _subtree(top)]
         for node, props in parts:
             names = node.property_names().values()
             for prop in props:
@@ -560,7 +580,7 @@ class _Before:
 
     def _keep(self, top) -> None:
         core = self.compiler.core
-        copy = top.copy(keep_clip=lambda c: c.prop is not Node.visible and not self._late(c.interval))
+        copy = top.copy(keep_clip=lambda c: c.prop is not Node.visible and not self._after(c.interval))
         copy.visible = False
         pairs = list(zip(_subtree(top), _subtree(copy), strict=True))
         within = {id(old): new for old, new in pairs}
@@ -568,12 +588,12 @@ class _Before:
         self._kept_for(within.values())
         self._holder(top.parent).add(copy)
         for pose in list(core._layout_poses):
-            if id(pose.container) in within and not self._late(pose.during):
+            if id(pose.container) in within and not self._after(pose.during):
                 core._layout_poses.append(replace(
                     pose, container=within[id(pose.container)],
                     sets=tuple((within[id(n)], *rest) for n, *rest in pose.sets)))
         for old, new in pairs:
-            for prop in _PLACE:
+            for prop in old.property_names().values():
                 if (id(old), prop) in self.now:
                     v = self._base(old, prop)
                     setattr(new, prop, v[0] if len(v) == 1 else v)
@@ -641,13 +661,14 @@ class _Inputs:
     """One clock per interval. A group's members share their captured reads."""
 
     def __init__(self, compiler, interval, site):
-        self.compiler, self.interval, self.site = compiler, interval, site
+        self.compiler, self.interval, self.site, self.nodes = compiler, interval, site, []
         self.clock, (self.progress, self.active) = self._pair(X.param(), 1.)
         self.held = {}
 
     def _pair(self, a, b=0.):
         t = Tracker()
         t.site = self.site
+        self.nodes.append(t)
         self.compiler._exprs(t.progress("value", lambda p, *_: (a, b), during=self.interval, site=self.site))
         return t, (t.read("value"), t.read("value", 1))
 
@@ -763,7 +784,7 @@ class Maps:
         self.edits.setdefault(id(interval), (interval, []))[1].append((compiler.current, c, writer, fn, mode))
 
     def apply(self, compiler):
-        now, clocks = {}, set()  # each binding as the edits so far leave it
+        now, clocks, held = {}, set(), []  # each binding as the edits so far leave it; what holds their inputs
 
         def base(node, prop):
             if id(node) in clocks:
@@ -800,9 +821,12 @@ class Maps:
                     before.take(clip)
                 for node, clip in clips:
                     _compose(node, clip, cuts)
+            if sets := {(id(node), prop) for node, prop, _, _, live in made if live}:
+                self._keep_earlier(_Before(compiler, cuts, now, iv, sets, drawings), held)
             if edits:
                 inputs = _Inputs(compiler, iv, edits[0][0].site)
                 clocks.add(id(inputs.clock))
+                held.append(inputs.nodes)
             for node, prop, expr, given, live in made:
                 n = getattr(type(node), prop).components
                 now[id(node), prop] = node, inputs.apply(expr, tuple(given[:n]), given, live)
@@ -813,6 +837,17 @@ class Maps:
         for node, clip, delta in self.offsets:
             if (id(node), "translation") in now:
                 clip.expr = tuple(b + d for b, d in zip(node.base("translation"), delta, strict=True))
+
+    def _keep_earlier(self, before, held) -> None:
+        """What follows something from here on did not before, and may have had a part in what moved that one: what
+        played before reads it as it was."""
+        c, before.earlier = before.compiler, True
+        here = c.item_of[id(before.interval)]
+        for node in [*_subtree(c.core.root), *(n for nodes in held for n in nodes)]:
+            for clip in node.clips():
+                by = c.item_of.get(id(clip.interval))
+                if by is not None and id(by) in c.places and c.before(by, here):
+                    before.take(clip)
 
     def _in_order(self, compiler, cuts) -> list:
         """`(interval, edits, clips)` in time: the live places edited over each interval, and the

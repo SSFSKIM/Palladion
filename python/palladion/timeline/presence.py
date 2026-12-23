@@ -28,7 +28,8 @@ change the pictures produced by native authoring.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from functools import cmp_to_key
+from functools import cmp_to_key, reduce
+from operator import mul
 
 from palladion.core import Morph, Node
 from palladion.core import timing as T
@@ -707,8 +708,6 @@ class PresenceMixin:
 
         z = self._z_of_morphs(z)
         self._warn_off_screen(events, of)
-        for n, steps in _by_node(shows):
-            self._write_said(n, "visible", steps)
         # Which nodes keep their own visibility: an introduced top node, a removed node,
         # and every member of an owner brought on as a frame only (each waits for its own
         # introduction or its owner's whole one). The rest follow their parent.
@@ -723,6 +722,8 @@ class PresenceMixin:
         with_owner = {} if self._manim_clock() else self._shown_with_owner(own, nodes, events)
         # A node is drawn where it is present and its authored `visible` holds (AD3): read
         # the authored value before presence writes anything.
+        for n, steps in _by_node(self._shows_of_morphs(shows)):
+            self._write_said(n, "visible", steps, apart=id(n) in own)
         authored = {nid: _authored_visible(nodes[nid]) for nid in own}
         targets: dict[int, tuple] = {}
         for nid in list(own):
@@ -1361,6 +1362,32 @@ class PresenceMixin:
                     if v.result is not None and v.result.node.parent is shell)
         return {id(n) for n in self.lens.at(item, play.mobject).nodes} & {id(n) for n in shell.children}
 
+    def _shows_of_morphs(self, shows: list) -> list:
+        """`shows`, where what a Transform draws anew is hidden as what it draws was, before it and since."""
+        said = {id(n): steps for n, steps in _by_node(shows)}
+        drew = [v.result for v in self.lens.versions() if v.result is not None]
+        source = {id(r.node): (r.node, r.transform._ready()[r.index].source.handle.node) for r in drew}
+
+        def carry(drawn: Node, n: Node) -> None:
+            now = {}  # what it draws, and each owner that is drawn or hidden with it
+            while n is not None and n is not self.core.root:
+                if id(n) in source:
+                    carry(*source.pop(id(n)))
+                now[id(n)] = _authored_visible(n)
+                n = n.parent
+            if not said.keys() & now.keys() and all(not isinstance(v, Expr) and v == 1. for v in now.values()):
+                return
+            drawn.visible = reduce(mul, now.values())
+            steps = []
+            for ev, n, v in (x for g in self._in_time([x for i in now for x in said.get(i, ())]) for x in g):
+                now[id(n)] = v
+                steps.append((ev, drawn, reduce(mul, now.values())))
+            said[id(drawn)] = steps + said.get(id(drawn), [])
+
+        while source:
+            carry(*source.pop(next(iter(source))))
+        return [x for steps in said.values() for x in steps]
+
     def _z_of_morphs(self, z: list) -> list:
         """`z` (`placement_ranks`), where a `z_index` said of every shape a morph drew in one group is that group's.
         One said of some of them is refused: they lie among one another, and nothing outside lies between them."""
@@ -1631,19 +1658,19 @@ class PresenceMixin:
                                key=lambda x: turn[id(x[0]), id(n)])
                 self.write_ranks(n, float(next(k for k, (m, e) in enumerate(stack) if m is n and e is None)), steps)
 
-    def _write_said(self, n: Node, prop: str, steps: list) -> None:
+    def _write_said(self, n: Node, prop: str, steps: list, apart: bool = False) -> None:
         """`n`'s `prop` as the script says it from moment to moment (`steps`: `(edge, node, value)`): what was
-        said last holds, and follows what it is where it follows something."""
+        said last holds, and follows what it is where it follows something. `apart`: presence writes it too."""
         from palladion import expr as X
         from palladion.core import Tracker
 
         steps = [x for g in self._in_time(steps) for x in g]
-        if not any(isinstance(v, Expr) for v in (n.base(prop), *(v for _, _, v in steps))):
+        if not apart and not any(isinstance(v, Expr) for v in (n.base(prop), *(v for _, _, v in steps))):
             self.write_ranks(n, n.base(prop), [(e, float(v)) for e, _, v in steps], skip_equal=True, prop=prop)
             return
         t = Tracker(label=f"{prop} of {_name(n)}")
         t.site = n.site
-        value = n.base(prop)
+        value = X.lift(n.base(prop))
         for k, (_, _, v) in enumerate(steps, 1):
             value = X.where(t.read("value", 0) > k - .5, v, value)
         self.write_ranks(t, 0.0, [(e, float(k)) for k, (e, _, _) in enumerate(steps, 1)], prop="value")

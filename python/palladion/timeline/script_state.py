@@ -498,7 +498,7 @@ class ScriptState:
         self.frame_unknown = None  # `(the animation, why)` where that is not known
         self._framing = False  # whether the play being taken moves it
         self._answers: dict[int, tuple] = {}  # id(handle) -> (weakref, version, what a read of it answers)
-        self._placing = False  # whether a copy made now is for its place alone (`placed_copy`)
+        self._copying = "", False  # the edit that a copy made now is for (`copy_for`), and whether for its place alone
         self._temps: dict[int, weakref.ref] = {}  # copies made for one read, read as shadows (`_temporary`)
 
     # -- the shadows ---------------------------------------------------------------------
@@ -1801,7 +1801,11 @@ class ScriptState:
             for shadow in (self.memo.get(id(g)) for g in above(h)[1:]):
                 if shadow is not None:
                     shadow._submobjects = [new if m is was else m for m in shadow._submobjects]
-            if (mark := self.unknown.get(id(h))) is None or mark.reads is not _POINTS or type(item).__name__ != "Follows":
+            mark = self.unknown.get(id(h))
+            if type(item).__name__ == "Follows" and mark is not None and (mark.reads is _POINTS or item._unplaced):
+                if mark.fields:
+                    mark.fields["translation"] = set(item._unplaced)
+            else:
                 self.unknown.pop(id(h), None)
             self.pinned.append(h)
 
@@ -2004,8 +2008,10 @@ class ScriptState:
         placed = taken = False
         whole = False  # a read a placement leaves answered, of an object it moves as a whole
         for x, mark in self._marks(family):
-            if mark.refuses(name, h, x) and not (self._placing and mark.reads is _POINTS):
-                _refuse_unknown(h, name, x, mark)
+            edit, placing = self._copying
+            if mark.refuses(name, h, x) and not (placing and (
+                    mark.reads is _POINTS or x is h and self.unplaced(h) and len(mark.fields) == 1)):
+                _refuse_unknown(h, name, x, mark, edit)
             partly = True
         for x in _contributors(family):
             placed = placed or self.shadowed(x)
@@ -2101,14 +2107,20 @@ class ScriptState:
                 self._temps[id(v)] = weakref.ref(v)
         return got
 
-    def placed_copy(self, h):
-        """`h.copy()`, whose place is `h`'s at this line; of what a `Transform` drew, whose own points are not
-        known here, with the points of the target it wears."""
-        self._placing = True
+    def copy_for(self, h, edit: str, *, placing: bool = False):
+        """`h.copy()` for `edit` to work on. `placing`: for its place alone, which is `h`'s at this line but on the
+        axes `unplaced` tells; what a `Transform` drew, whose own points are not known here, then has the points
+        of the target it wears."""
+        self._copying = edit, placing
         try:
             return h.copy()
         finally:
-            self._placing = False
+            self._copying = "", False
+
+    def unplaced(self, h):
+        """The axes on which it is not known here where `h` stands."""
+        mark = self.unknown.get(id(h))
+        return (mark.fields or {}).get("translation", ()) if mark is not None else ()
 
     def _keep(self, h, version, decision: str) -> None:
         try:
@@ -2324,12 +2336,17 @@ def _read_site(name: str):
     return (frame.f_code.co_filename, frame.f_lineno) if frame is not None else ("<unknown>", 0)
 
 
-def _refuse_unknown(h, name: str, x, mark: _Unknown) -> None:
+def _refuse_unknown(h, name: str, x, mark: _Unknown, edit: str = "") -> None:
     item = mark.item
     what = _written(item)
     site = _where(getattr(item, "site", None))
     whose = "" if x is h else f" ({x!r}, of its family or an owner above it)"
     file, line = _read_site(name)
+    if edit:
+        raise DiagnosticError(
+            CODE, f"{edit}(...) works from {h!r} as it stands at this line, and that is not known here: the {what} at "
+                  f"{site}{whose} {mark.why}. Write it before that one, or say it of each member that stands where "
+                  "the script puts it", file, line)
     raise DiagnosticError(
         CODE, f"{h!r}.{_read(name)} is read after the {what} at {site}{whose}, which {mark.why}, so this line cannot "
               f"read where Manim's script would. {mark.remedy}{_remedy(h, name)}.", file, line)

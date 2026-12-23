@@ -55,7 +55,7 @@ def test_a_value_set_between_two_animations_of_it_is_named_at_its_line() -> None
     e = str(w.message)
     assert (w.filename, w.lineno) == (__file__, here), e
     assert "set_value(...) edits the base of" in e and "after the `.animate` chain at test_edits.py:" in e
-    assert "before the first animation of" in e and "`mob.animate(run_time=0).set_value(...)`" in e
+    assert "before the first animation of" in e and "`Do(mob.set_value, ...)`" in e
 
 
 def test_a_member_removed_between_animations_of_its_group_is_named() -> None:
@@ -171,14 +171,15 @@ def test_a_node_write_names_the_setter_that_writes_that_property_and_it_builds(p
     setattr(sq.node, prop, value)
     s.timeline = TL.Sequential(write)
     (w,) = warned(s)
-    assert f"`mob.animate(run_time=0).{setter}`" in str(w.message), str(w.message)
+    do = f"Do(mob.{setter.replace('(', ', ', 1)}"
+    assert f"`{do}`" in str(w.message), str(w.message)
     call = setter if given is None else setter.replace("...", given)
     other = P.Square()
     eval(f"other.{call}")  # noqa: S307 - the remedy's call, as worded
     assert _paint(other.node)[prop] == pytest.approx(_paint(sq.node)[prop])
     mob = P.Square()
-    s = TL.Scene(fps=10, frame_clock="manim")
-    s.timeline = TL.Sequential(P.Write(mob), eval(f"mob.animate(run_time=0).{call}"))  # noqa: S307
+    s = TL.Scene(fps=10)
+    s.timeline = TL.Sequential(P.Write(mob), eval("P." + (do if given is None else do.replace("...", given))))  # noqa: S307
     clean(s)
 
 
@@ -191,11 +192,11 @@ def test_a_write_of_a_shapes_own_opacity_names_a_supported_alternative_that_buil
     (w,) = warned(s)
     e = str(w.message)
     assert "no handle setter writes a shape's own opacity" in e
-    assert "`mob.animate(run_time=0).set_opacity(0.25, family=False)`" in e and "`FadeOut(mob)`" in e
+    assert "`Do(mob.set_opacity, 0.25, family=False)`" in e and "`FadeOut(mob)`" in e
     assert "a fade ends at 0 or at full opacity, not at 0.25, so it draws otherwise" in e
     mob = P.Square()
-    s = TL.Scene(fps=10, frame_clock="manim")
-    s.timeline = TL.Sequential(P.Write(mob), mob.animate(run_time=0).set_opacity(0.25, family=False))
+    s = TL.Scene(fps=10)
+    s.timeline = TL.Sequential(P.Write(mob), P.Do(mob.set_opacity, 0.25, family=False))
     clean(s)
 
 

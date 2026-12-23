@@ -221,6 +221,8 @@ def note(handle, name: str, args: tuple, kwargs: dict, value, depth: int) -> Non
     if _OFF or _IN_CALL or HOOK[0] is not None or "_real" in handle.__dict__:
         return
     caller = sys._getframe(depth)
+    if caller.f_code.co_filename.endswith("/mobject/at_line.py"):  # which stands before the method that read
+        caller = caller.f_back
     if _internal(caller.f_code.co_filename):
         return
     number = _number(value)

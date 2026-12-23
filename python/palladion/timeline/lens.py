@@ -403,7 +403,7 @@ class Lens:
         yield read.node
         if self._versions and isinstance(read, RoleBox):
             for version in self._box_versions(read.group):
-                if version.result is not None:
+                if version.result is not None and (read.then is None or read.then.found(version.play)):
                     yield version.result.node
 
     def versions(self) -> list:
@@ -462,7 +462,7 @@ class Lens:
             return out
 
         @cache
-        def projection(role, which, component, frame, attachment):
+        def projection(role, which, component, frame, attachment, then, captured):
             # All carrier reads in this reduction share one projection.
             # A role chooses its membership at its own cuts. Each member
             # independently chooses its drawing, including after a cut
@@ -473,7 +473,9 @@ class Lens:
             combine = X.minimum if component < 3 else X.maximum
 
             def edge(node):
-                return node.read_box(which, component, frame=frame)
+                if then is not None:
+                    node = then.copies.get(id(node), node)
+                return node.read_box(which, component, frame=frame, captured=captured)
 
             def union(a, b):
                 # A complete branch can be padding. Carry its presence to
@@ -512,7 +514,7 @@ class Lens:
                     for child in fading:
                         current = union(current, branch(child, True, fallback))
                 for index, version in enumerate(self._versions.get(id(h), ())):
-                    if not version.drawings:
+                    if not version.drawings or then is not None and not then.found(version.play):
                         continue
                     drawn = (0., False)
                     pair = version.result
@@ -549,7 +551,8 @@ class Lens:
             if e.op != X.Op.Read or not isinstance(e.owner, RoleBox):
                 return None
             r = e.owner
-            return projection(r.group, r.channel.removesuffix("_box"), r.component, r.frame, r.attachment)
+            return projection(r.group, r.channel.removesuffix("_box"), r.component, r.frame, r.attachment,
+                              r.then, r.captured)
 
         _replace_reads(core.root, leaf)
         if starts:
