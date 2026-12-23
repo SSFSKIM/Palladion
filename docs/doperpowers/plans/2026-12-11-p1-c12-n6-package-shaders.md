@@ -112,6 +112,14 @@ The number and the form are agreed with palladion-architecture-design, whose the
 - For a preview, the SPIR-V is made and scanned, then the Metal text where the host needs it, and the picture is drawn; what is left of the other target and the CPU run follow, and a package is written only after them.
 - The CPU run uses Slang's CPU target, which the module's tests already use. Where a machine lacks what that needs, the check fails by name and is not skipped.
 
+*How it is built* (advisory; the reasons are what matters):
+- **`cpp/shaderc/`, a C++ program that links libslang** and speaks over a pipe in length-prefixed messages of a small schema of its own; its client is a library the build job links. C++ and not the shader tool's Python: no interpreter to start, and the scans read SPIR-V of ten thousand words within the loop's budget. The few rules of `tools/shaders/pld_shaderc.py` that a generated kernel needs (contraction off on both targets, the entry's push size and thread group) are restated there and held to the tool's own output by a test that compiles one kernel through both.
+- **The build stage** (`shader_stage`, beside the typeset stage in `cpp/daemon/jobs`) sends each distinct (source, type, point), writes `Baked.shaders` and `Baked.shader_build`, and then runs `eval::check_shaders`, which holds the scene to the fields. It can run beside the bakes: they read nothing of it. Answers are kept by the hash of all that went in, so an edit of the Python script compiles nothing.
+- **One kernel for each shader in a preview**: a frame effect and a filter write binary16 (the frame's product), a data texel its own format, so the rounding follows from the node.
+- **The scene's frame height is a constant in the kernel's text** (in place of `kFrameHeight`): the pushed block has no room for it, nearly every scene has the same, and the frame's view is in the key with it.
+- **The generated block is flat**: plain words, then the handles; past 80 bytes an address of the values in the frame's memory stands in their place, and the scanned build is the pushed one (rule 3).
+- **The type's name and conformance are checked by the front end** on the generated wrapper; a message on a line of ours is reported at the type's own declaration.
+
 **M3. Loading and drawing.** The three published points on both backends from a package opened by the daemon; parts 3 (against the GPU) and 4 (the probe on a small target) before its first full frame, remembered by code, driver and device. *Done when* the acceptance's "same pictures" holds and other jobs' frame times do not move while a package opens.
 
 **M4. Specialised forms.** The frame effect inside the encode, the choice of rule 4, and its record. *Done when* both forms give the same bytes on every device class, and the chosen one is the faster of the two on the L4 and the mini for a light effect and for one that needs many registers.
