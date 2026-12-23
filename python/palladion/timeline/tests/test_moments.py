@@ -11,6 +11,7 @@ from palladion import expr as X
 from palladion.animation.tests.golden import Evaluated
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import plain_reads
+from palladion.plot.regions import at_base
 from palladion_materializer.blobstore.local import BlobStore
 
 FPS = 30
@@ -172,6 +173,20 @@ class TestSince:
             assert film("a", first) == pytest.approx(0, abs=1e-9) and film("b", first) == pytest.approx(0, abs=1 / FPS)
             zeros.append(first)
         assert zeros[0] != zeros[1]
+
+    def test_a_number_starts_at_nought_and_what_is_beside_follows(self, pld_ir) -> None:
+        """A counter of the seconds since an action, and a thing put beside another that moves."""
+        s, x = P.Scene(fps=FPS), P.ValueTracker(2)
+        go = x.animate(run_time=1).set_value(3)
+        shows = X.maximum(X.time(since=go), 0)
+        beside = P.Dot(key="beside").next_to(P.Dot([X.time(since=go) + X.ago(x.value, .5), 0, 0]), P.UP, buff=0)
+        s.add(x, beside)
+        s.timeline = P.Sequential(P.Wait(1), go)
+        film = Film(pld_ir, s)
+        assert at_base([shows], "a number").tolist() == [0]
+        for f, x in ((0, 1), (30, 2), (60, 3.5)):
+            points = film.ev.points("beside", min(f, len(film) - 1))
+            assert (points.min(0) + points.max(0))[0] / 2 == pytest.approx(x, abs=.06)
 
     def test_what_is_no_point_of_this_timeline_is_refused(self, pld_ir) -> None:
         with pytest.raises(TypeError, match=r"an item of the timeline, a point of it .*, not Dot"):

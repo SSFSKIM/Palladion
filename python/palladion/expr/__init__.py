@@ -394,7 +394,8 @@ def time(since=None) -> Expr:
     `time(since=action)`: the seconds since `action`, an item of the timeline, starts, below 0
     until it does. It follows the action wherever the timeline or its narration puts it. `since`
     is also a point of the timeline (`action.end`, a cue, `action.start + 1`), or seconds from
-    the scene's start: `P.Dot([X.maximum(X.time(since=go), 0) * speed, 0, 0])` leaves with `go`."""
+    the scene's start: `P.Dot([X.maximum(X.time(since=go), 0) * speed, 0, 0])` leaves with `go`.
+    What is taken before the timeline is known (a number's first digits) has it 0, as `since` begins."""
     if since is None:
         return Expr(Op.Time, Type.F64)
     global moments_made
@@ -992,7 +993,10 @@ _EVAL = _EvalRules({
     Op.Sqrt: np.sqrt, Op.Abs: np.fabs, Op.Floor: np.floor, Op.Ceil: np.ceil, Op.Min: _min, Op.Max: _max,
     Op.Lt: lambda a, b: _f(a < b), Op.Le: lambda a, b: _f(a <= b), Op.Eq: lambda a, b: _f(a == b),
     Op.Not: lambda a: _f(a == 0), Op.And: lambda a, b: _f(a != 0 and b != 0),
-    Op.Or: lambda a, b: _f(a != 0 or b != 0), Op.Mod: _mod, AT: lambda v, when: v,
+    Op.Or: lambda a, b: _f(a != 0 or b != 0), Op.Mod: _mod,
+    # Before the timeline is solved, at the values a scene starts with: a value was what it starts as,
+    # and what `since` names begins.
+    AT: lambda v, when: v, SINCE: lambda now: now,
 })
 
 
