@@ -317,7 +317,7 @@ impl Lower<'_> {
                     let alpha = match &p.primitive {
                         P::Composite(c) => nth == 1 && matches!(c.operator, C::In | C::Out),
                         P::ColorMatrix(filter::ColorMatrix::Matrix(m)) => constant(m),
-                        P::Offset(_) | P::GaussianBlur(_) => read[i] == Read::Alpha,
+                        P::Offset(_) | P::GaussianBlur(_) | P::ComponentTransfer(_) => read[i] == Read::Alpha,
                         _ => false,
                     };
                     read[*at] = read[*at].max(if alpha { Read::Alpha } else { Read::All });
@@ -369,6 +369,10 @@ impl Lower<'_> {
                     let items = merge(input(1), above);
                     vec![Item::Group(Group { isolate: true, ..group(id, items) })]
                 }
+                P::ColorMatrix(v) if turned(v, linear).is_some() => {
+                    let (color, by) = turned(v, linear).unwrap_or((BLACK, 0.0));
+                    complement(id, region, input(0), color, by)
+                }
                 P::ColorMatrix(v) => {
                     let items = input(0);
                     let mut remark = |what: &str| self.altered.push(Remark { what: what.into(), node: id });
@@ -382,11 +386,31 @@ impl Lower<'_> {
                     items
                 }
                 P::ComponentTransfer(v) => {
-                    use filter::TransferFunction as T;
-                    match (&v.red, &v.green, &v.blue, &v.alpha) {
-                        (T::Identity, T::Identity, T::Identity, T::Identity) => input(0),
-                        (T::Identity, T::Identity, T::Identity, T::Linear { slope, intercept })
-                            if *intercept == 0.0 && (0.0..=1.0).contains(slope) => faded(id, input(0), (*slope).into()),
+                    let mut items = input(0);
+                    let of = [&v.red, &v.green, &v.blue];
+                    if read[i] == Read::All && of.iter().any(|f| !matches!(f, filter::TransferFunction::Identity)) {
+                        let through = |c: [f32; 3]| [0, 1, 2].map(|i| transferred(of[i], c[i]));
+                        let (made, near) = repainted(items, &through, linear).ok_or("feComponentTransfer")?;
+                        if near {
+                            let what = "a colour's own function on layers that mix, applied to each";
+                            self.altered.push(Remark { what: what.into(), node: id });
+                        }
+                        items = made;
+                    }
+                    // A line's ends say all of it, and so do they of any function where nothing is half clear.
+                    let line = match &v.alpha {
+                        filter::TransferFunction::Table(v) => v.len() <= 2,
+                        f => matches!(f, filter::TransferFunction::Identity | filter::TransferFunction::Linear { .. }),
+                    };
+                    let ends = [0.0, 1.0].map(|a| transferred(&v.alpha, a));
+                    let within = ends.iter().all(|v| (0.0..=1.0).contains(v));
+                    let ends = ends.map(|v| f64::from(v.clamp(0.0, 1.0)));
+                    // Where nothing is, the colour is black.
+                    let black = read[i] == Read::Alpha || items.is_empty() || one_color(&items) == Some(BLACK);
+                    match ends {
+                        _ if !(line && within || hard(&items)) => return Err("feComponentTransfer".into()),
+                        [0.0, by] => faded(id, items, by),
+                        [by, 0.0] if black => complement(id, region, items, BLACK, by),
                         _ => return Err("feComponentTransfer".into()),
                     }
                 }
@@ -442,7 +466,9 @@ impl Lower<'_> {
             }
             made.push(cut(id, items, region));
         }
-        Ok(made.pop().unwrap_or_default())
+        let mut items = made.pop().unwrap_or_default();
+        turn(&mut items, None);
+        Ok(items)
     }
 }
 
@@ -555,6 +581,59 @@ fn flood(node: NodeId, region: Rect, color: filter::Color, opacity: f32) -> Vec<
     if opacity > 0.0 { vec![draw] } else { Vec::new() }
 }
 
+/// What of a rectangle the items leave free, in one colour. It is kept as a picture until the filter is done:
+/// [`turn`] has the reason.
+fn complement(node: NodeId, region: Rect, items: Vec<Item>, color: Color, by: f64) -> Vec<Item> {
+    if region.is_zero_area() || items.is_empty() {
+        let [r, g, b] = [color.r, color.g, color.b].map(|v| f32::from(v) / 255.0);
+        return flood(node, region, filter::Color { r, g, b, a: 1.0 }, if region.is_zero_area() { 0.0 } else { by as f32 });
+    }
+    let soft = Soft { content: items, sigma: [0.0; 2], linear_light: false, tint: Some(color), inverse: true };
+    faded(node, shown(node, Affine::IDENTITY, region, soft), by)
+}
+
+/// The blur of what a shape leaves free is what its blur leaves free, but for the edges of the filter's region.
+/// Where those don't show, the second is drawn: a picture as large as the shape, not as the region.
+fn turn(items: &mut [Item], seen: Option<Rect>) {
+    let within = |all: Option<Rect>, r: Rect| all.map_or(Some(r), |all| common(all, r));
+    'items: for item in items {
+        let place = match item {
+            Item::Draw(d) => d.place,
+            Item::Group(g) => g.place,
+        };
+        if place.determinant() == 0.0 {
+            continue;
+        }
+        let mut seen = seen.map(|r| place.inverse().transform_rect_bbox(r));
+        match item {
+            Item::Group(g) => {
+                let masked = g.mask.as_ref().map(|m| extent(&m.items).unwrap_or_default());
+                for r in [g.clip.as_ref().map(|c| c.path.bounding_box()), masked].into_iter().flatten() {
+                    let Some(both) = within(seen, r) else { continue 'items };
+                    seen = Some(both);
+                }
+                turn(&mut g.items, seen);
+                g.mask.iter_mut().for_each(|m| turn(&mut m.items, seen));
+            }
+            Item::Draw(d) => {
+                let own = d.extent().and_then(|r| within(seen, r));
+                let (Ground::Soft(s), Some(seen)) = (&mut d.paint, own) else { continue };
+                let reach = seen.inflate(REACH * s.sigma[0], REACH * s.sigma[1]);
+                turn(&mut s.content, Some(reach));
+                let [Item::Draw(free)] = &mut s.content[..] else { continue };
+                let region = free.outline.bounding_box();
+                let plain = free.place == Affine::IDENTITY && free.opacity == 1.0 && free.outline == region.to_path(0.1);
+                let Ground::Soft(shape) = &mut free.paint else { continue };
+                let turned = shape.inverse && shape.sigma == [0.0; 2] && !s.inverse && s.tint.is_some();
+                if plain && turned && holds(region, reach) {
+                    s.content = std::mem::take(&mut shape.content);
+                    s.inverse = true;
+                }
+            }
+        }
+    }
+}
+
 /// The items, all moved by one map. Its group is what [`blurred`] looks through.
 fn placed(node: NodeId, map: Affine, items: Vec<Item>) -> Vec<Item> {
     if items.is_empty() || map == Affine::IDENTITY {
@@ -578,9 +657,14 @@ fn faded(node: NodeId, mut items: Vec<Item>, by: f64) -> Vec<Item> {
     if by <= 0.0 {
         return Vec::new();
     }
+    let map = unplaced(&items).map(|(map, _)| map);
     match &mut items[..] {
         [] => {}
         _ if by == 1.0 => {}
+        // One draw that is only moved stays that.
+        [Item::Group(g)] if map.is_some() && matches!(g.items[..], [Item::Draw(_)]) => {
+            g.items = faded(node, std::mem::take(&mut g.items), by);
+        }
         [Item::Draw(d)] => d.opacity *= by,
         [Item::Group(g)] => g.opacity *= by,
         _ => return vec![Item::Group(Group { opacity: by, ..group(node, items) })],
@@ -726,18 +810,22 @@ fn graded(items: &[Item]) -> bool {
     })
 }
 
+impl Draw {
+    /// A box around what it paints, in its own space.
+    fn extent(&self) -> Option<Rect> {
+        let more = match self.ink {
+            Ink::Fill(_) => 0.0,
+            Ink::Stroke { width, join: Join::Miter(limit), .. } => width / 2.0 * limit.max(2f64.sqrt()),
+            Ink::Stroke { width, .. } => width / 2.0 * 2f64.sqrt(),
+        };
+        (!self.outline.is_empty()).then(|| self.outline.bounding_box().inflate(more, more))
+    }
+}
+
 /// A box around everything the items paint.
 pub(super) fn extent(items: &[Item]) -> Option<Rect> {
     let one = |item: &Item| match item {
-        Item::Draw(d) => {
-            let more = match d.ink {
-                Ink::Fill(_) => 0.0,
-                Ink::Stroke { width, join: Join::Miter(limit), .. } => width / 2.0 * limit.max(2f64.sqrt()),
-                Ink::Stroke { width, .. } => width / 2.0 * 2f64.sqrt(),
-            };
-            let around = d.outline.bounding_box().inflate(more, more);
-            (!d.outline.is_empty()).then(|| d.place.transform_rect_bbox(around))
-        }
+        Item::Draw(d) => d.extent().map(|r| d.place.transform_rect_bbox(r)),
         Item::Group(g) => {
             let mut all = extent(&g.items)?;
             if let Some(clip) = &g.clip {
@@ -769,8 +857,13 @@ fn cut(node: NodeId, mut items: Vec<Item>, region: Rect) -> Vec<Item> {
     }
     let Some(left) = common(all, region) else { return Vec::new() };
     // A blurred picture's rectangle only gets smaller.
-    if let [Item::Draw(Draw { place, outline, paint: Ground::Soft(_), .. })] = &mut items[..] {
-        if let Some(by) = moved(*place).filter(|_| *outline == outline.bounding_box().to_path(0.1)) {
+    let map = unplaced(&items).map(|(map, _)| map);
+    let inner = match (map, &mut items[..]) {
+        (Some(_), [Item::Group(g)]) => &mut g.items[..],
+        (_, items) => items,
+    };
+    if let [Item::Draw(Draw { place, outline, paint: Ground::Soft(_), .. })] = inner {
+        if let Some(by) = moved(map.unwrap_or_default() * *place).filter(|_| *outline == outline.bounding_box().to_path(0.1)) {
             *outline = (left - by).to_path(0.1);
             return items;
         }
@@ -864,35 +957,68 @@ fn tinted(node: NodeId, items: Vec<Item>, matrix: &filter::ColorMatrix, linear: 
     if m[15..18] != [0.0; 3] || m[19] != 0.0 {
         return None;
     }
-    let mut near = false;
-    let items = if constant(&m) {
+    let (items, near) = if constant(&m) {
         let color = rgb(filter::Color { r: m[4], g: m[9], b: m[14], a: 1.0 }, linear);
         // What drawing programs write to get a shape without its soft edges and its opacity.
         if m[18] >= 100.0 {
             return Some((recolored(&items, color, true), false));
         }
-        recolored(&items, color, false)
+        (recolored(&items, color, false), false)
     } else {
-        let cut_off = std::cell::Cell::new(false);
-        let through = |c: Color| {
-            let v = [c.r, c.g, c.b].map(|v| light(v, linear));
-            let of = |row: usize| {
-                let v = (0..3).map(|i| m[5 * row + i] * v[i]).sum::<f32>() + m[5 * row + 4];
-                cut_off.set(cut_off.get() || !(-0.01..=1.01).contains(&v));
-                v
-            };
-            rgb(filter::Color { r: of(0), g: of(1), b: of(2), a: 1.0 }, linear)
-        };
-        if [m[3], m[8], m[13]] != [0.0; 3] || !mapped(&mut items.clone(), &through) {
+        if [m[3], m[8], m[13]] != [0.0; 3] {
             return None;
         }
-        let mut items = items;
-        mapped(&mut items, &through);
-        // Layers mix in encoded values, a blurred picture in its own light.
-        near = !hard(&items) && mixes(&items, &|light| cut_off.get() || light != linear);
-        items
+        let of = |v: [f32; 3], row: usize| (0..3).map(|i| m[5 * row + i] * v[i]).sum::<f32>() + m[5 * row + 4];
+        repainted(items, &|c| [0, 1, 2].map(|row| of(c, row)), linear)?
     };
     (m[18] <= 1.0).then(|| (faded(node, items, m[18].into()), near))
+}
+
+/// The colour of a matrix that turns the alpha round and gives everything one colour, and its strength.
+fn turned(matrix: &filter::ColorMatrix, linear: bool) -> Option<(Color, f64)> {
+    let filter::ColorMatrix::Matrix(m) = matrix else { return None };
+    let round = m[15..18] == [0.0; 3] && m[18] == -m[19] && m[19] > 0.0 && m[19] <= 1.0;
+    let color = rgb(filter::Color { r: m[4], g: m[9], b: m[14], a: 1.0 }, linear);
+    (round && constant(m)).then_some((color, m[19].into()))
+}
+
+/// The items with every colour put through `f`, in linear light or encoded values, and whether that is only near.
+fn repainted(
+    mut items: Vec<Item>,
+    f: &impl Fn([f32; 3]) -> [f32; 3],
+    linear: bool,
+) -> Option<(Vec<Item>, bool)> {
+    let cut_off = std::cell::Cell::new(false);
+    let through = |c: Color| {
+        let [r, g, b] = f([c.r, c.g, c.b].map(|v| light(v, linear)));
+        let over = [r, g, b].iter().any(|v| !(-0.01..=1.01).contains(v));
+        cut_off.set(cut_off.get() || over);
+        rgb(filter::Color { r, g, b, a: 1.0 }, linear)
+    };
+    if !mapped(&mut items, &through) {
+        return None;
+    }
+    // Layers mix in encoded values, a blurred picture in its own light.
+    let near = !hard(&items) && mixes(&items, &|light| cut_off.get() || light != linear);
+    Some((items, near))
+}
+
+/// A function of `feComponentTransfer`.
+fn transferred(f: &filter::TransferFunction, v: f32) -> f32 {
+    use filter::TransferFunction as T;
+    match f {
+        T::Identity => v,
+        T::Table(t) | T::Discrete(t) if t.is_empty() => v,
+        T::Table(t) => {
+            let last = t.len() - 1;
+            let at = v * last as f32;
+            let from = (at as usize).min(last);
+            t[from] + (at - from as f32) * (t[(from + 1).min(last)] - t[from])
+        }
+        T::Discrete(t) => t[((v * t.len() as f32) as usize).min(t.len() - 1)],
+        T::Linear { slope, intercept } => slope * v + intercept,
+        T::Gamma { amplitude, exponent, offset } => amplitude * v.powf(*exponent) + offset,
+    }
 }
 
 /// Whether colours mix in the items in a light that `wrong` names (true: linear).
@@ -965,19 +1091,39 @@ fn inside(node: NodeId, items: Vec<Item>, by: Vec<Item>) -> Vec<Item> {
         }
         // A shape in one colour through a paint over all of it has that paint, in its colour.
         if let ([Item::Draw(over)], Ground::Color(c), Ink::Fill(rule)) = (&by[..], &d.paint, d.ink) {
-            let (r, shape) = (over.outline.bounding_box(), d.place * d.outline.clone());
-            if let Some(by) = moved(over.place).filter(|by| holds(r + *by, shape.bounding_box())) {
-                let mut paint = recolored(std::slice::from_ref(&Item::Draw(over.clone())), *c, false);
-                let [Item::Draw(made)] = &mut paint[..] else { unreachable!("a draw stays one") };
-                if over.outline == r.to_path(0.1) && matches!(over.ink, Ink::Fill(_)) {
-                    (made.outline, made.ink) = (Affine::translate(-by) * shape, Ink::Fill(rule));
-                    made.opacity *= d.opacity;
-                    return paint;
-                }
+            let paint = recolored(std::slice::from_ref(&Item::Draw(over.clone())), *c, false);
+            let [Item::Draw(over)] = &paint[..] else { unreachable!("a draw stays one") };
+            if let Some(made) = through(over, d.place * d.outline.clone(), rule, d.opacity) {
+                return vec![made];
             }
         }
     }
+    // And a paint inside shapes is the same.
+    let (map, inner) = unplaced(&items).unwrap_or((Affine::IDENTITY, &items));
+    if let ([Item::Draw(over)], Some(_)) = (inner, moved(map)) {
+        let over = Draw { place: map * over.place, ..over.clone() };
+        let shape = match &by[..] {
+            [Item::Draw(Draw { place, outline, ink: Ink::Fill(rule), paint: Ground::Color(_), opacity, .. })] => {
+                Some((*place * outline.clone(), *rule, *opacity))
+            }
+            _ if solid(&by) => silhouette(&by).map(|r| (r.path, r.rule, 1.0)),
+            _ => None,
+        };
+        if let Some(made) = shape.and_then(|(shape, rule, opacity)| through(&over, shape, rule, opacity)) {
+            return vec![made];
+        }
+    }
     masked(node, items, by)
+}
+
+/// A shape with the paint of a rectangle that holds all of it.
+fn through(over: &Draw, shape: BezPath, rule: FillRule, opacity: f64) -> Option<Item> {
+    let (r, by) = (over.outline.bounding_box(), moved(over.place)?);
+    let whole = over.outline == r.to_path(0.1) && matches!(over.ink, Ink::Fill(_)) && over.blend == Blend::Normal;
+    (whole && holds(r + by, shape.bounding_box())).then(|| {
+        let (outline, ink) = (Affine::translate(-by) * shape, Ink::Fill(rule));
+        Item::Draw(Draw { outline, ink, opacity: over.opacity * opacity, ..over.clone() })
+    })
 }
 
 fn masked(node: NodeId, items: Vec<Item>, by: Vec<Item>) -> Vec<Item> {
