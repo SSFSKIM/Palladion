@@ -67,7 +67,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
     switch (which) {
       case Addresses: {
         auto p = id_step::addresses_pass(nodes.front());
-        lit_step::uses(p, nodes.front());
+        lit_step::front_uses(p, nodes.front(), cs);
         return p;
       }
       case Solid: return id_step::pass(pc.device_class, nodes.front());
@@ -80,7 +80,11 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
         p.cost = Cost{fixed, {}, {}};
         return p;
       }
-      case Build: return glass_step::build(pc.device_class, nodes.front(), kOwn);
+      case Build: {
+        auto p = glass_step::build(pc.device_class, nodes.front(), kOwn);
+        lit_step::front_uses(p, nodes.front(), gpu::kStageFragment);
+        return p;
+      }
       case Route: {
         PassTemplate p{"", gpu::PassKind::Compute, 0, Axis::None,
                        {own(kOwn(glass_step::Heads), ReadWrite, cs), own(kOwn(glass_step::Pools), ReadWrite, cs), {out(GlassTiles), ReadWrite, cs}}, {}, {}};
@@ -211,10 +215,12 @@ void register_shutter_glass(Registry& r) {
     c.name = name, c.kind = gpu::SlotKind::Bytes, c.record_bytes = record;
     return c;
   };
+  // Where the layer has nothing, `near` alone says so.
+  const auto listed = [](Component c) { return c.defined_by = "near", c; };
   using enum gpu::Format;
   require(r.add_form({kGlassForm,
                       {texture("light", RGBA16Float, gpu::kTexColorTarget), texture("display", RGBA16Float, gpu::kTexColorTarget), texture("near", RG16Float, gpu::kTexColorTarget),
-                       bytes("tiles", 4), texture("ow", RGBA16Float), texture("s", RGBA16Float), texture("edge", R32Uint), bytes("store", 64)}, "", false}, &error));
+                       bytes("tiles", 4), listed(texture("ow", RGBA16Float)), listed(texture("s", RGBA16Float)), listed(texture("edge", R32Uint)), listed(bytes("store", 64))}, "", false}, &error));
   const NodeKind* wide = r.kind(kWideLit);
   if (!wide) throw std::logic_error("register_shutter_lookup: after register_lit");
   NodeKind k = *wide;
