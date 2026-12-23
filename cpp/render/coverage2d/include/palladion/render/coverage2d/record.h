@@ -102,6 +102,8 @@ FlatValue composite_solids(Record entries, const Paints& paints);
 
 // Coverage and paints must describe the same frame (rebase before replay).
 Overlay replay(Coverage coverage, const Paints& paints);
+// Whether a tile, which has an entry, shows kept layers alone, whole and blended normally: one kernel lays those from the front.
+bool layers_alone(std::span<const uint32_t> tile, const Paints& paints);
 
 // The same step as the cells a blur takes (soft.h). In linear light each fragment is converted before the mean, but for
 // `encoded` of it (2^-16), which is the frame's own mean, of encoded values.

@@ -238,6 +238,7 @@ struct Differences {
 };
 void compare(const std::string& name, const Pixels& got, const Pixels& want, Differences& d) {
   ++d.frames;
+  const uint64_t before = d.all();
   ASSERT_EQ(got.y5.size(), want.y5.size()) << name;
   const auto miss = [&](const char* what, uint64_t pixel, uint32_t a, uint32_t b) {
     if (!d.first.empty()) return;
@@ -260,6 +261,7 @@ void compare(const std::string& name, const Pixels& got, const Pixels& want, Dif
     }
   for (uint64_t i = 0; i < got.ids.size(); ++i)
     if (got.ids[i] != want.ids[i]) ++d.ids, miss("id", i, got.ids[i], want.ids[i]);
+  if (d.all() != before) std::printf("{\"differs\": \"%s\", \"words\": %llu}\n", name.c_str(), (unsigned long long)(d.all() - before));
 }
 
 struct Arm {
@@ -398,11 +400,17 @@ TEST(CoverageCompose, ARetriedFrameGivesTheSameBytes) {
   for (const Input& in : made()) {
     NodeFrame f(*d, bench.reg, in.frame, in.resources, in.size, in.steps, {}, nullptr, bench.pipelines);
     ASSERT_TRUE(f.error.empty()) << f.error;
-    const auto first = graph::instantiate(f.ic);
+    auto first = graph::instantiate(f.ic);
     ASSERT_TRUE(first.instance) << first.error;
     std::string why;
     std::shared_ptr<gpu::Frame> held;
-    run(f, *first.instance, why, &held);
+    if (const uint64_t words = run(f, *first.instance, why, &held).layer_words) {
+      held->release(), held.reset(), why.clear();
+      room_for_layers(f, words);
+      first = graph::instantiate(f.ic);
+      ASSERT_TRUE(first.instance) << first.error;
+      run(f, *first.instance, why, &held);
+    }
     ASSERT_TRUE(why.empty()) << why;
     graph::UnitOutcome out(first.instance->units[0].graph.segments.size());
     out.at(0).verdict.retry = true;
@@ -444,7 +452,7 @@ TEST(CoverageCompose, TheKernelsLoopAsOftenAsThePassWasPriced) {
         c.total += n, c.worst = std::max(*c.worst, n);
       };
       std::set<uint32_t> leveled;  // drawn by the kernels of levels: with some, or with a rare paint
-      for (const TileList* l : {&s.lists.few, &s.lists.many})
+      for (const TileList* l : {&s.lists.few, &s.lists.many, &s.lists.layers})
         for (uint32_t k = 0; k < l->count; ++k) leveled.insert(s.lists.tiles[l->first + 2 * k]);
       const uint32_t* w = got.found[0].data();
       for (size_t t = 0; t < got.found[0].size() / kFoundWords; ++t, w += kFoundWords) {

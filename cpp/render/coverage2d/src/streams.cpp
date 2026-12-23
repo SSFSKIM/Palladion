@@ -76,7 +76,6 @@ TileLists tile_lists(const CpuStep& step) {
   std::vector<FlatValue> values;
   Record last;  // the entries behind the last value
   const auto rare = [&](uint32_t entry) { return entry < kBorder && (paints[entry & kIndexMask].what & PAINT_RARE); };
-  const auto layer = [&](uint32_t entry) { return entry < kBorder && (paints[entry & kIndexMask].what & 255u) == PAINT_LAYER; };
   const bool some = std::ranges::any_of(paints.draws, [](const Paint& p) { return p.what & PAINT_RARE; });
   out.tiles.reserve(v.index.size() + 64);
   for (size_t t = 0; t < v.index.size(); ++t) {
@@ -99,7 +98,7 @@ TileLists tile_lists(const CpuStep& step) {
       throw std::invalid_argument("coverage2d: " + std::to_string(c.levels) + " levels of groups at one place; at most " +
                                   std::to_string(kMostLevels) + " can be drawn");
     const Record r = v.tile(t);
-    const bool layers = some && c.levels == 1 && !c.edged && std::ranges::all_of(r.subspan(2, r[0]), layer);
+    const bool layers = some && layers_alone(r, paints);
     const size_t kind = layers ? 3 : c.levels > kFewLevels || (some && std::ranges::any_of(r.subspan(r[1] & kHasComplex ? 10 : 2, r[0]), rare)) ? 2 : c.levels - 1;
     with_edges[kind].insert(with_edges[kind].end(), {uint32_t(t), ix.offset});
     add(out.edged_work, edged(c));
