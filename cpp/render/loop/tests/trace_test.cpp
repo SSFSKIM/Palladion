@@ -2599,10 +2599,11 @@ using StepsOf = std::function<std::uint32_t(std::uint32_t)>;
 class ShotSource final : public JobSource {
  public:
   ShotSource(const Rig& r, const graph::ResolvedPreset& preset, std::uint32_t steps, std::uint32_t positions,
-             const ViewOf& view, const NameOf& overlay)
-      : ShotSource(r, preset, [steps](std::uint32_t) { return steps; }, positions, view, overlay) {}
+             const ViewOf& view, const NameOf& overlay, const NameOf& under = {})
+      : ShotSource(r, preset, [steps](std::uint32_t) { return steps; }, positions, view, overlay, under) {}
+  // `under`: the picture is under a node of this name that reads it as a whole one (registerOver), as in a passage.
   ShotSource(const Rig& r, const graph::ResolvedPreset& preset, const StepsOf& stepsAt, std::uint32_t positions,
-             const ViewOf& view, const NameOf& overlay) {
+             const ViewOf& view, const NameOf& overlay, const NameOf& under = {}) {
     for (std::uint32_t p = 0; p < positions; ++p) {
       const std::uint32_t steps = stepsAt(p);
       graph::GraphBuilder b(*r.w.snapshot());
@@ -2617,8 +2618,9 @@ class ShotSource final : public JobSource {
       const graph::NodeRef comp =
           b.add("engine.composite", {graph::Value::f32s(std::array<float, 3>{0, 0, 0}), graph::Value::f32s(size), graph::Value::u32(0)},
                 {std::move(views), std::move(overlays)});
-      b.picture(comp);
-      b.root(graph::RootKind::Output, b.add("engine.out.rgba8", {}, {{graph::Input::of(comp)}}));
+      const graph::NodeRef top = under ? b.add("check.over", {hashOf(under(p))}, {{graph::Input::of(comp)}}) : comp;
+      b.picture(top);
+      b.root(graph::RootKind::Output, b.add("engine.out.rgba8", {}, {{graph::Input::of(top)}}));
       auto g = std::make_shared<const graph::Graph>(graph::test::built(b.build()));
       graph::test::Planned made = graph::test::plan_of(*g, preset, r.w.r);
       EXPECT_TRUE(made.plan) << made.error;
@@ -2639,6 +2641,24 @@ auto named(std::string name) {
   return [name = std::move(name)](std::uint32_t, auto...) { return name; };
 }
 
+// A node over a frame's whole picture, as a film's passage has one.
+void registerOver(graph::Registry& r) {
+  graph::NodeKind k;
+  k.id = "check.over";
+  k.stage = graph::Stage::Frame;
+  k.inputs = {r.kind("engine.out.rgba8")->inputs.front()};
+  k.inputs[0].other_contexts = true;
+  k.params = {{"name", graph::ParamType::Hash}};
+  k.output = r.kind("engine.composite")->output;
+  std::string e;
+  ASSERT_TRUE(r.add_kind(std::move(k), &e)) << e;
+  const auto* composite = r.implementation("engine.composite", "standin.composite");
+  ASSERT_TRUE(composite);
+  ASSERT_TRUE(r.add_implementation(graph::test::impl("check.over", "check.over", "", {composite->forms.main, "", {}}, graph::test::generic), &e)) << e;
+  for (const auto c : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore})
+    ASSERT_TRUE(r.prefer("check.over", c, {"check.over"}, &e)) << e;
+}
+
 // The engine under the production rule, and what it was seen to do: every instance made, and every work recorded.
 struct ShotRig {
   struct Made {
@@ -2650,6 +2670,7 @@ struct ShotRig {
     std::string declined;  // why views declared recyclable were not recycled
     std::map<std::string, std::uint64_t> demands;  // of its views' capacities, by role
     std::vector<ir::Hash> keys;                    // of its products
+    std::vector<std::string> stored;               // the implementations that made what it put into the store
   };
   struct Asked {  // the capacities of a view as it was sized
     std::optional<std::uint64_t> nodes, store;
@@ -2714,10 +2735,11 @@ struct ShotRig {
       o.publishAll = false;
       o.poolThreads = kPools;
       o.onInstance = [this](JobId job, std::uint32_t pos, bool retry, const graph::Instance& i) {
-        Made x{job, pos, retry, std::uint32_t(i.units.size()), 0, 0, {}, {}, {}};
+        Made x{job, pos, retry, std::uint32_t(i.units.size()), 0, 0, {}, {}, {}, {}};
         for (const auto& [id, demand] : i.demands) x.demands[id.role] = demand;
         for (const graph::ProductAnswer& a : i.answers) x.keys.push_back(a.key);
         for (const graph::Unit& u : i.units) {
+          if (u.kind == graph::Unit::Kind::Producer) x.stored.push_back(i.works[u.works.back()].implementation);
           x.recycled += u.recycling.views;
           x.declined += u.recycling.declined;
           x.charge += r.w.td->device().frameCharge(u.reservation);
@@ -2731,13 +2753,20 @@ struct ShotRig {
   }
   std::shared_ptr<TestSink> add(JobId id, Class cls, std::uint32_t steps, std::uint32_t positions, std::uint32_t window,
                                 const ViewOf& view, const NameOf& overlay, std::uint32_t side = 64,
-                                std::function<void(const Output&)> during = {}) {
+                                std::function<void(const Output&)> during = {}, const NameOf& under = {}) {
     auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
     if (during) sink->during(std::move(during));
     EngineJob j = jobAt(r, id, cls, side, positions, window, sink);
-    j.source = std::make_shared<ShotSource>(r, *j.preset, steps, positions, view, overlay);
+    j.source = std::make_shared<ShotSource>(r, *j.preset, steps, positions, view, overlay, under);
     r.engine->add(std::move(j));
     return sink;
+  }
+  // What the job put into the store, by the implementation that made it.
+  std::map<std::string, std::uint32_t> stored(JobId id) {
+    std::map<std::string, std::uint32_t> out;
+    for (const Made& x : of(id))
+      for (const std::string& i : x.stored) ++out[i];
+    return out;
   }
   void delivered(JobId id, const TestSink& sink, std::uint32_t positions) {
     ASSERT_TRUE(r.engine->wait(id, 30s));
@@ -2954,6 +2983,30 @@ TEST(TraceLoop, AHeldRunDrawsItsSharedProductsAtMostTwice) {
     // The keeper has committed by then, but the engine may not have let its description go yet: either count.
     if (window == 1) EXPECT_GT(asks.live + asks.gone, 0u);
   }
+}
+
+// A picture that stands still under a passage is stored, and nothing of what lies under it alone: whoever finds the
+// picture reads no view. One view under pictures that differ is stored as ever, and so is every product of a lone picture.
+// One position at a time: a second one described while the first asks may have it keep the picture and store the view.
+TEST(TraceLoop, WhatLiesUnderAStoredPictureIsNot) {
+  constexpr std::uint32_t kPositions = 12;
+  const auto run = [&](Class cls, std::uint32_t positions, const NameOf& overlay, bool passage) {
+    ShotRig w;
+    registerOver(w.r.w.r);
+    const auto sink = w.add(1, cls, 1, positions, 1, kStill, overlay, 64, {}, passage ? NameOf(kMoving) : NameOf{});
+    w.delivered(1, *sink, positions);
+    EXPECT_LE(w.draws("standin.abuf"), 2u);
+    const auto stored = w.stored(1);
+    std::printf("[trace] a %s of %u, %s overlay%s: stored", cls == Class::Master ? "master" : "edit", positions, overlay(0).c_str(), passage ? ", under a passage" : "");
+    for (const auto& [id, n] : stored) std::printf(" %s %u", id.c_str(), n);
+    std::printf("\n");
+    return stored;
+  };
+  using Stored = std::map<std::string, std::uint32_t>;
+  EXPECT_EQ(run(Class::Master, kPositions, kStill, true), (Stored{{"standin.composite", 1}}));
+  EXPECT_EQ(run(Class::Master, kPositions, kMoving, true), (Stored{{"standin.abuf", 1}}));
+  EXPECT_EQ(run(Class::Edit, 1, kStill, true), (Stored{{"standin.abuf", 1}, {"standin.composite", 1}, {"standin.tier0", 1}}));
+  EXPECT_EQ(run(Class::Master, kPositions, kStill, false), (Stored{{"standin.abuf", 1}, {"standin.tier0", 1}}));
 }
 
 // A view that comes back past the window, with more keys kept in between than the engine's shortest memory of them: kept

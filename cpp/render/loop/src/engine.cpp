@@ -1704,7 +1704,12 @@ bool Engine::keeps(const AttRt& a, Key key, const graph::ProductRequest& r, bool
     keep = pick->second;
   } else if (j.job.spec.cls == Class::Master || j.job.spec.streams[a.stream - j.firstStream].positions > 1) {
     const auto [first, last] = wants_.equal_range(key);
-    keep = !again && std::all_of(first, last, [&](const auto& w) { return w.second == at; });
+    const auto own = std::find_if(first, last, [&](const auto& w) { return w.second.at == at; });
+    const Key over = own != last ? own->second.over : 0;  // asked for before this one
+    const auto above = picks.keep.find(over);
+    keep = (over && above != picks.keep.end() && !above->second &&
+            std::all_of(first, last, [&](const auto& w) { return w.second.over == over; })) ||
+           (!again && std::all_of(first, last, [&](const auto& w) { return w.second.at == at; }));
   }
   picks.keep[key] = keep;
   if (keep) {
@@ -1727,7 +1732,7 @@ void Engine::dropWants(JobRt& j, const Where& at) {
   if (it == j.picks.end()) return;
   for (const Key key : it->second.wants)
     for (auto [w, last] = wants_.equal_range(key); w != last; ++w)
-      if (w->second == at) {
+      if (w->second.at == at) {
         wants_.erase(w);
         break;
       }
@@ -1741,15 +1746,39 @@ Engine::KeptAsks Engine::keptAsks(JobId job) const {
 }
 
 namespace {
-// The keys a position's instance can ask the store for: its plan's shared products.
-std::vector<ir::Hash> sharedKeys(const Described& d, const graph::ResolvedPreset* preset, const ir::Hash& epoch) {
-  std::vector<ir::Hash> out;
+// The products a position's instance can ask the store for, its plan's shared ones, each with the nearest of them that
+// every path from it to a root goes through (an index here; none: ~0).
+std::vector<std::pair<ir::Hash, std::uint32_t>> sharedKeys(const Described& d, const graph::ResolvedPreset* preset, const ir::Hash& epoch) {
+  std::vector<std::pair<ir::Hash, std::uint32_t>> out;
   if (!d.graph || !d.canonical || !d.plan || !preset) return out;
   const std::uint64_t limit = preset->tuning("slot_bytes_limit").value_or(0);
+  const std::uint32_t nodes = std::uint32_t(d.plan->nodes.size());
+  constexpr std::uint32_t kNone = ~0u, kUnread = ~1u;
+  std::vector<std::uint32_t> shared(nodes, kNone), over(nodes, kUnread);  // by node: its product here; a node, or kNone
   for (const graph::PlanProduct& p : d.plan->products)
-    if (p.storage == graph::Storage::Shared && p.node < d.canonical->graph_node.size())
-      out.push_back(graph::product_key(d.graph->nodes()[d.canonical->graph_node[p.node]].hash, p.port, preset->key, epoch,
-                                       graph::stored_layout(p.form, limit)));
+    if (p.storage == graph::Storage::Shared && p.node < d.canonical->graph_node.size()) {
+      shared[p.node] = std::uint32_t(out.size());
+      out.emplace_back(graph::product_key(d.graph->nodes()[d.canonical->graph_node[p.node]].hash, p.port, preset->key, epoch,
+                                          graph::stored_layout(p.form, limit)), kNone);
+    }
+  if (out.size() < 2) return out;
+  for (const graph::PlanProduct& p : d.plan->products)
+    if (p.root) over[p.node] = kNone;
+  // Every reader comes after what it reads. The first above both of two is found on the way up from each, which goes to
+  // later nodes only.
+  const auto meet = [&](std::uint32_t a, std::uint32_t b) {
+    while (a != b && a != kNone && b != kNone) (a < b ? a : b) = over[std::min(a, b)];
+    return a == b ? a : kNone;
+  };
+  for (std::uint32_t r = nodes; r-- > 0;) {
+    const std::uint32_t through = shared[r] != kNone ? r : over[r];
+    for (const auto& port : d.plan->nodes[r].wiring)
+      for (const graph::ShapeInput& in : port)
+        if (in.from == graph::InputShape::From::Node || (in.from == graph::InputShape::From::OtherFrame && in.present))
+          over[in.node] = over[in.node] == kUnread ? through : meet(over[in.node], through);
+  }
+  for (std::uint32_t n = 0; n < nodes; ++n)
+    if (shared[n] != kNone && over[n] < nodes) out[shared[n]].second = shared[over[n]];
   return out;
 }
 }  // namespace
@@ -1960,7 +1989,7 @@ Engine::Room Engine::makeRoom(std::uint64_t bytes, const Where& at, bool ahead) 
   std::uint64_t now = 0, later = 0;
   for (const auto& [which, p] : products_) {
     const auto [first, last] = wants_.equal_range(which.first);
-    if (std::any_of(first, last, [&](const auto& w) { return w.second == at; })) continue;  // its own
+    if (std::any_of(first, last, [&](const auto& w) { return w.second.at == at; })) continue;  // its own
     if (ahead && first != last) continue;
     later += p.charge;
     if (p.product.use_count() != 1) continue;
@@ -2435,13 +2464,16 @@ void Engine::execPool(const Effect& e) {
         if (refusal.empty() && desc->residents && !(d.set = residents_->rangeSet(desc->residents)))
           fault = true, refusal = "its resident set is not of this engine's store";
         d.text = desc->name;
-        std::vector<Key> wants;
-        if (refusal.empty())
-          for (const ir::Hash& key : sharedKeys(*desc, preset.get(), epoch)) wants.push_back(keyOf(key));
+        std::vector<Key> wants, over;
+        if (refusal.empty()) {
+          const auto shared = sharedKeys(*desc, preset.get(), epoch);
+          for (const auto& [key, above] : shared) wants.push_back(keyOf(key));
+          for (const auto& [key, above] : shared) over.push_back(above < wants.size() ? wants[above] : 0);
+        }
         {
           std::lock_guard l(eM_);
           if (!in.job->ended) {
-            for (const Key k : wants) wants_.emplace(k, Where{e.job, e.stream, e.pos});
+            for (std::size_t k = 0; k < wants.size(); ++k) wants_.emplace(wants[k], Want{Where{e.job, e.stream, e.pos}, over[k]});
             in.job->picks[{e.stream, e.pos}].wants = std::move(wants);
           }
           in.job->described[{e.stream, e.pos}] = std::move(desc);  // one that comes after the job ended is the reaper's
