@@ -69,7 +69,9 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
   std::vector<std::pair<std::uint32_t, std::uint32_t>> triangles;
   triangles.reserve(view3d.opaque.size());
   for (const std::uint32_t draw : view3d.opaque) triangles.emplace_back(draw, index_count(draw) / 3);
+  for (const std::uint32_t draw : view3d.translucent) triangles.emplace_back(draw, index_count(draw) / 3);
   ids_ = number_triangles(triangles, draws.size());
+  if (!view3d.translucent.empty() && std::uint64_t(ids_.chunks) << ids_.bits >= 1u << abi::kNumberBits) throw std::invalid_argument("view3d: PROBE too many");
 }
 
 bool reads_view(std::string_view kind) {
@@ -372,6 +374,13 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
   if (shaded) {
     auto& shades = f.passes[lists ? U(Resolve) : lit ? 1u : 2u];
     use_surfaces(shades, nodes.front(), cs);
+    if (lists) {  // the tail's before its arguments
+      auto& tail = f.passes[Tail].uses;
+      const auto args = tail.back();
+      tail.pop_back();
+      use_surfaces(f.passes[Tail], nodes.front(), cs);
+      tail.push_back(args);
+    }
     f.passes.insert(f.passes.begin(), id_step::addresses_pass(nodes.front(), {Step, Draws, Shaded}));
     if (lit) lit_step::uses(f.passes[0], nodes.front()), lit_step::uses(f.passes[lists ? Resolve + 1 : 2], nodes.front());
   }
@@ -461,7 +470,7 @@ std::string too_many_addresses(const FrameData& f) {
 void put_chunks(const FrameData& f, U step, std::byte* to) {
   const auto& ids = f.triangle_ids();
   const U meshes = f.residents() ? U(f.residents()->size()) : 0;
-  for (const U draw : f.view3d.opaque) {
+  for (const auto* draws : {&f.view3d.opaque, &f.view3d.translucent}) for (const U draw : *draws) {
     const U triangles = f.index_count(draw) / 3;
     abi::Chunk chunk{draw, 0, 0, 0};
     if (const auto* s = f.view3d.surface(draw)) {
@@ -477,6 +486,9 @@ void put_chunks(const FrameData& f, U step, std::byte* to) {
     }
   }
 }
+
+// Where a kernel shades: the bytes of the places that each pixel's first see-through fragments have, before the pool.
+Bytes place_bytes(U width, U height) { return Bytes(32 * abi::kNear * sizeof(U)) * ((width + 7) / 8) * ((height + 3) / 4); }
 
 // Whether a guarded pool of `count` records of `words` can be addressed, with the largest request made of it at once.
 bool addressable(Bytes count, U words, U request = 0) {
@@ -544,7 +556,7 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, bool lit, TileResolve 
   const Bytes pixels = Bytes(c.width) * c.height;
   const Bytes edges = edge_records(c, lists);
   // Capacities are in records at the graph boundary and words at the GPU boundary.
-  const Bytes nodes = lists ? c.learned[0].value_or(pixels) : 0;
+  const Bytes nodes = lists ? std::max<Bytes>(1, c.learned[0].value_or(!apple && v.glyphs.empty() ? pixels / 16 : pixels)) : 0;
   if (lists && nodes == kUnmeetableDemand) {
     s.error = "transparency list exceeded its walk limit";
     return s;
@@ -577,7 +589,7 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, bool lit, TileResolve 
   }
   const auto lists_words = queues(c, apple, s, triangles(f, v.translucent) + 2 * v.glyphs.size());
   if (!s.error.empty()) return s;
-  s.slots.insert(s.slots.end(), {0, lists_words * 4, nodes * 32, Bytes(s.bands) * 12});
+  s.slots.insert(s.slots.end(), {0, lists_words * 4, nodes * 32 + (apple ? 0 : place_bytes(c.width, c.height)), Bytes(s.bands) * 12});
   finish(PoolLimits::for_view(c, apple).groups());
   return s;
 }
@@ -594,7 +606,7 @@ void prepare_step(const CpuContext& c, bool apple, bool lists, bool lit, TileRes
   };
   SampleReport samples{{0, U(c.sizes.output_bytes[0][4] / 4)}, 0, 0};
   if (lists) {
-    Report report{{0, U(c.sizes.slots[Nodes] / 4)}, samples.samples, 0, 0, {}};
+    Report report{{0, U((c.sizes.slots[Nodes] - (apple ? 0 : place_bytes(c.width, c.height))) / 4)}, samples.samples, 0, 0, {}};
     const auto q = pages(c.sizes);
     for (U i = 0; i < 4; ++i) report.queues[i].capacity = 2 * q.deep.tickets[i];
     report.lists.capacity = 2 * q.lists.tickets;
@@ -648,8 +660,8 @@ Judgement judge_pools(bool requested, bool apple, std::span<const std::span<cons
     return j;
   }
   constexpr auto form = gpu::BumpForm::Guarded;
-  if (r.nodes.overflowed(form)) j.overflowed(0, r.nodes.demand(form) / 8);
-  else j.needed(0, r.nodes.demand(form) / 8);
+  if (r.nodes.overflowed(form)) j.overflowed(0, (r.nodes.demand(form) + 7) / 8);
+  else j.needed(0, (r.nodes.demand(form) + 7) / 8);
   // A partial list can introduce or remove sample differences in either
   // counting mode. Its edge demand is not a lower bound for a retry.
   if (!r.nodes.overflowed(form) && r.samples.overflowed(form))
@@ -838,7 +850,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
     push.counter = addr(8);
     push.nodes = addr(9);
     if (shaded) push.shaded = addr(kBuildUses) + lit * lit_step::kHeadWords * sizeof(Bytes);
-    e->bump({8, 0, U(c.sizes.slots[Nodes] / 4), 8, 0, gpu::BumpForm::Guarded});
+    e->bump({8, 0, U((c.sizes.slots[Nodes] - (shaded ? place_bytes(c.width, c.height) : 0)) / 4), 8, 0, gpu::BumpForm::Guarded});
   }
   if (counts && opaque) {
     counts->view_raster_pixels += Bytes(r.width) * r.height;
@@ -1397,6 +1409,11 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   if (shaded) {
     x.modules.push_back(shaders::addresses());
     x.pipelines.push_back(id_step::addresses_pipeline());
+  }
+  if (shaded) {
+    x.modules[1] = shaders::view_see();
+    auto& see = std::get<gpu::RenderPipelineDesc>(x.pipelines[BuildMesh]);
+    see.module = x.modules[1], see.vertex = "vsSee", see.fragment = "fsSee";
   }
   std::string error;
   auto add = [&](Implementation member, bool lists) {

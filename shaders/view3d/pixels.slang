@@ -99,7 +99,12 @@ void visit(int2 p, bool ours, uint lane) {
     if (gRes.entities != nullptr) gRes.outEntity.Store(p, 0u);
     gRes.outDepth.Store(p, 0.0);
 #endif
-    if (!bumpRefused(ticket)) putTicket(gRes.heads + max(2u * pixels, 5u * 4096u), ticket, pixel, gRes.heads[pixel]);
+    if (!bumpRefused(ticket)) 
+#ifdef VIEW_NUMBERS
+        putTicket(gRes.heads + max(2u * pixels, 8u * 4096u), ticket, pixel, listed ? links : gRes.heads[pixel]);
+#else
+        putTicket(gRes.heads + max(2u * pixels, 8u * 4096u), ticket, pixel, gRes.heads[pixel]);
+#endif
 }
 #endif
 
