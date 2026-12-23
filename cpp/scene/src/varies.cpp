@@ -128,7 +128,7 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
         const S::Clip& clip = *pt->clips()->Get(std::uint32_t(c));
         const auto* pc = clip.content_as_ProgressClip();
         const auto* o = pc && pc->value() ? pc->value()->outputs() : nullptr;
-        if (o && own.ok) {
+        if (o) {
           const std::vector<std::uint32_t> outputs(o->begin(), o->end());
           constant = !eval::progress_clip_varies(*e.pkg, e.graph, own.facts, outputs, tr.components);
         }
