@@ -387,12 +387,15 @@ struct Engine::UnitTrack {
 
 namespace {
 // The hashes of a surface's rows, which the pass that wrote it left in this segment: a sum over two words for each cell.
+// Null: not known, so its picture is taken as changed everywhere.
 std::shared_ptr<const RowHashes> rowsOf(const graph::Instance& inst, std::uint32_t unit, std::uint32_t segment,
                                         const gpu::Recording& rec) {
   for (const graph::JudgedSegment& j : inst.units[unit].judged) {
     const graph::Work& w = inst.works[j.work];
-    if (j.segment == segment && w.fragment->judged[j.point].name == kRowCellsPoint)
-      return std::make_shared<const RowHashes>(fold_row_cells(rec.readback(j.readbacks.at(0)), w.width, w.height));
+    if (j.segment != segment || w.fragment->judged[j.point].name != kRowCellsPoint) continue;
+    const auto cells = rec.readback(j.readbacks.at(0));  // none where the layer has a reason; a hook may not throw
+    if (cells.size() < row_cells_bytes(w.width, w.height)) return nullptr;
+    return std::make_shared<const RowHashes>(fold_row_cells(cells, w.width, w.height));
   }
   return nullptr;
 }
