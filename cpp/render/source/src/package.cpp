@@ -197,9 +197,10 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
       casters = rays::Scenes::of(description, settings.shutter_steps, choice).all();
     }
     if (!casters.empty())
-      roots.shares = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole) {
+      roots.shares = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole, const graph::TodayRoots::FirstView* first) {
         if (scenes.empty())
           for (const auto& c : casters) scenes.push_back(rays::add_scene(b, *c));
+        if (first) return shadows::add_shares_from_first(b, *description, surfaces, step, first->surfaces, first->shares, first->step, scenes);
         return shadows::add_shares(b, *description, surfaces, scenes, step, whole);
       };
   }

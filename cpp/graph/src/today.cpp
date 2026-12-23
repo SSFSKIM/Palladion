@@ -145,10 +145,14 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       surfaces.push_back(Input::of(b.add(kExprSurface, expr_surface_params(draw.kernel))));
   const bool pair = looked_up(d, roots) && (!roots.lit || roots.wide[0]);
   // What says how much of the light arrives at a view's surfaces.
-  const auto arriving = [&](NodeRef seen, std::uint32_t step, bool whole) {
+  std::optional<TodayRoots::FirstView> taken;
+  const auto arriving = [&](NodeRef seen, std::uint32_t step, bool whole, bool second = false) {
     std::pair<std::vector<Input>, std::vector<Input>> out;
-    if (roots.shares)
-      for (const NodeRef n : roots.shares(b, seen, step, whole)) out.first.push_back(Input::of(n));
+    if (roots.shares) {
+      auto shares = roots.shares(b, seen, step, whole, second ? &*taken : nullptr);
+      for (const NodeRef n : shares) out.first.push_back(Input::of(n));
+      if (!taken) taken = {seen, std::move(shares), step};
+    }
     if (roots.around)
       if (const auto n = roots.around(b, seen, step, whole)) out.second.push_back(Input::of(*n));
     return out;
@@ -197,8 +201,8 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     // middle of the whole, or a thing that takes from both would stand out where a lamp dims.
     const std::uint32_t steps = std::uint32_t(steps3), first = steps / 4, second = steps / 2 + steps / 4;
     const auto what = [&](std::uint32_t step) { return Params{Value::of(view.hash), Value::of(s3.hash), Value::u32(step), Value::u32(roots.wide[0]), Value::u32(roots.wide[1])}; };
-    const auto lit = [&](NodeRef seen, std::uint32_t step) {
-      auto [shares, around] = arriving(seen, step, false);
+    const auto lit = [&](NodeRef seen, std::uint32_t step, bool second = false) {
+      auto [shares, around] = arriving(seen, step, false, second && taken);
       return Input::of(b.add("engine.lit3d.wide", {Value::of(view.hash), Value::of(s3.hash), Value::u32(step), Value::u32(steps / 2)},
                              {surfaces, {Input::of(seen)}, std::move(shares), std::move(around)}));
     };
@@ -207,8 +211,9 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
     all.push_back(Value::u32(ov.size() > 1 ? steps : 0));
     const Input motion = Input::of(b.add("engine.shutter.motion", std::move(all), {surfaces, {Input::of(one), Input::of(two)}}));
     const NodeRef under = b.add("engine.surfaces.under.wide", what(first), {surfaces, {motion}});
+    const Input light = lit(one, first), later = lit(two, second, true), below = lit(under, first);
     comp = b.add("engine.shutter.lookup", {Value::f32s(view.background), Value::f32s(view.frame_size), look, Value::of(view.hash), Value::of(s3.hash), Value::u32(steps)},
-                 {surfaces, {motion}, {lit(one, first), lit(two, second), lit(under, first)}, {Input::of(under)}, ov.size() > 1 ? overlay_in : std::vector<Input>{overlay_in[0]}});
+                 {surfaces, {motion}, {light, later, below}, {Input::of(under)}, ov.size() > 1 ? overlay_in : std::vector<Input>{overlay_in[0]}});
   } else if (pair) {
     comp = b.add("engine.shutter", {Value::f32s(view.background), Value::f32s(view.frame_size), look, Value::of(view.hash),
                                     Value::of(s3.hash), Value::u32(std::uint32_t(steps3))},

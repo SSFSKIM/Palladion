@@ -77,7 +77,7 @@ struct ShutterData {
 /// light and then, or not at all, the light of the layer under the first; that layer's surfaces; and the overlays, as
 /// engine.shutter has them. What stands still is the mean of the two views, which differ there only by a shadow that moves.
 inline constexpr const char *kShutterMotion = "engine.shutter.motion", *kShutterLookup = "engine.shutter.lookup";
-enum ShutterMotionComponent : std::uint32_t { MotionTiles, MotionNear, MotionNear1, Motion0, Motion1, MotionOwn, MotionLists, MotionKinds, MotionQueue };
+enum ShutterMotionComponent : std::uint32_t { MotionTiles, MotionNear, MotionNear1, Motion0, Motion1, MotionLists, MotionKinds, MotionQueue };
 
 /// Whether the node draws the frame at this size: no more draws and cards than kCodedDraws, a picture of no more tiles than
 /// one dispatch takes, and under overlays that differ one of at most about 8,000 px a side.
