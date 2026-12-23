@@ -170,7 +170,7 @@ inline std::vector<std::uint32_t> overlay_passes(const graph::Unit& u) {
 /// The recorded count against the declared one, for every resolve chunk of `unit` that declares a Cost (by name, each
 /// finding): under the fused form and the boundary cut (declared 1) every chunk's record call was counted and made
 /// exactly its declared dispatches, N3's rule for a Calibrated row (the coordinator's rule 17) held of every lowering;
-/// under the Separate comparison arm (declared 2, Provisional, as M3's separate form) one or two, the lists the chunk
+/// under the Separate comparison arm (declared 2, Provisional) one or two, the lists the chunk
 /// reaches. A chunk of an empty list recording 0 is let through by name in `awaiting` where given (the boundary cut's
 /// complementary set emits none, so a case there is a regression the caller fails on). Reads FrameSetup's log (a test
 /// that installs its own recorded_dispatches has none).

@@ -60,7 +60,10 @@ and calls `run()`; out of process, `pld-closedform export DIR` writes each
 fixture's snapshot, preset and resources and `pld-closedform check RENDERED_DIR` judges the
 frames a renderer wrote there. The first entries, `S3`'s `f12`, `tm-mean` and both swap pairs
 (with display-referred variants of the swap pairs), are in `closedform/fixtures/s3.cpp`; `C9`'s
-(`A3`'s 2D edges against bright 3D edges, a white furnace, a lit sphere) in `closedform/fixtures/c9.cpp`.
+(`A3`'s 2D edges against bright 3D edges, a white furnace, a lit sphere) in `closedform/fixtures/c9.cpp`, and `C4`'s (opaque
+colours on cards in the world, exact) in `closedform/fixtures/c4.cpp`. Two programs run them all:
+`pld-loop-closedform` on the frame loop (jobs `loop-closedform` and `loop-closedform-xbackend`, with each view
+transform of the build beside them), and `pld-frame-closedform` on the present renderer (`reference`, `frame-xbackend`).
 
 ## Measures and profiles
 

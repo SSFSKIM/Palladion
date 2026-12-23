@@ -133,7 +133,11 @@ struct BudgetLimits {
     // Zero: a fraction of the device's memory (DeviceLimits::memoryBudget), the same whatever else holds it as the device
     // opens; a machine may cap it in machine.env. The frame budget's default is met by as much of what the system leaves
     // this process, reading by reading (Room, "The system's budget"); a limit an owner sets is not.
-    // The fractions are tuning, N4's to set for production.
+    // The fractions are tuning, N4's to set for production: frames a half, the other three an eighth each. They leave room
+    // for what a budget does not count: size classes and kept memory hold at most 9/8 of a limit (Budget), so with the
+    // defaults the device holds at most about 0.92 of its memory. On Vulkan the memory the CPU maps on the device, of
+    // which there can be much less (10.5 GB of an L4's 24), takes streams and at most 9/8 of the resident limit. New
+    // fractions keep both.
     uint64_t resident = 0, derived = 0, frame = 0, surface = 0;
 };
 
@@ -158,6 +162,10 @@ struct DeviceOptions {
     uint32_t poisonPattern = 0xDEADBEEFu;
     // Guard: on a CPU Vulkan driver every slot and range is host memory with an unreadable page on each side (M4).
     bool guard = false;
+    // Acceleration structures and ray queries (Rays, below): asked for at open, since a device opened for them enables
+    // more of its driver. DeviceFacts::rays says whether it has them; one that has not opens all the same, and refuses
+    // by name what needs them. Not asked for, nothing of the device differs from one that has none.
+    bool rays = false;
     bool transferQueue = false;  // staged copies above the route's threshold go to the transfer queue, where one exists
     BudgetLimits budgets;
     // A directory, which is there, for the pipeline cache by content hash; empty: none. A file cut short, damaged or
@@ -181,6 +189,11 @@ struct DeviceOptions {
     bool reclaimThread = true;
     std::optional<uint32_t> reclaimIdleMs;  // none given: defaultReclaimIdleMs of the device's class, as options() says
     uint32_t reclaimWarnedIdleMs = 60'000;  // at most this while the system warns that its memory is short (Release)
+    // How long a range's or a product's memory or idle staging is kept for reuse without being reused, of the time the
+    // device has work (Release). Long, because the budget bounds what is kept, and a loop that comes back to its most
+    // uploads at once after this time pays a make on a frame's path and a free beside its submits (seen on an L4 at
+    // 1 s).
+    uint32_t reclaimKeptMs = 10'000;
     // Where the driver tells a budget: the system warns while the budget leaves this process less than this beyond what
     // it holds (Room, "The system's budget"). None given: 1/16 of the heap, provisional: nothing has measured it.
     std::optional<uint64_t> lowHeadroomBytes;
@@ -382,6 +395,7 @@ struct SerialForgotten : std::runtime_error {
 // |                                               |                |                          | is done                |
 // | a product, with its components                | shared derived | Device::product          | dropped by its owner   |
 // |                                               |                |                          | and its last pin gone  |
+// | acceleration structures                       | as their slot: the frame's own, or a product's component (Rays)    |
 // | a surface                                     | encoder surface| Device::surface          | the owning session ends|
 //
 // Resident means written once from the CPU and then immutable, whoever owns it: a package's resources, a generator's
@@ -579,11 +593,23 @@ private:
 // A budget for one class of memory. A device has one per class (resident, derived, frame, surface); a budget may be
 // divided into child budgets, which is how N4 gives a job or a priority class its share (NX7). Staging memory counts
 // against the resident budget until its copy has completed.
+// A budget counts the bytes its owners asked for, 256-byte aligned, so what an owner adds up is what used() says and
+// what the limit is compared with. The device can hold more: byte ranges and products' components but textures take size
+// classes (Device::allocate), so what they and their kept memory (Release) hold is at most an eighth over the limit.
 class Budget {
 public:
     virtual ~Budget() = default;
     virtual const std::string& name() const = 0;
     virtual uint64_t limit() const = 0;
+    // What new requests are held to now. For the device's frame budget, the smaller of its limit and what the system's
+    // budget leaves new frames (Release, "The system's budget"): on a card that others fill it is below the limit, and an
+    // owner that reckons with the limit alone finds room where an admission answers Wait. For every other budget, and
+    // for a child of the frame budget, its own limit. From any thread, with no lock and no driver call. Beside a changed
+    // limit it changes only as the system's budget is read: as the device opens, at each reclaim step, and once a second
+    // while it is lowered. A rise is a marked change, which calls the admissions that wait under the frame budget; a fall
+    // calls nobody (Reclaimed::frameBound tells it to who reclaims). It is an estimate's, not a limit: it counts the
+    // memory of the GPU's own heap alone, and a frame larger than it is admitted once no other frame holds any.
+    virtual uint64_t bound() const { return limit(); }
     virtual uint64_t used() const = 0;
     // Changes the limit, under the device's lock, from any thread (an owner's call). Raising it is a real return: every
     // waiter under the root whose retry now gets further is answered, as a release answers it. Lowering it revokes
@@ -660,6 +686,10 @@ public:
     virtual std::byte* cpu() = 0;
     virtual Location location() const = 0;
     virtual TableIndex index() const = 0;  // a table entry's index once published (kNoTableIndex before, or for bytes)
+    // A texture's DescriptorHandle, as Pin::handle gives it, from its allocation on (0 for bytes and where refused). For
+    // an owner that writes a recording's stream before it records: what reads the handle there reads it under a pin the
+    // same recording takes.
+    virtual uint64_t handle() const = 0;
     // A mapped write is complete: Allocated -> Published.
     virtual bool publish() = 0;
     // The owner is done with it: no new pin; its memory goes when the last pin is released.
@@ -711,7 +741,7 @@ enum class ProductState : uint8_t {
 // segment that holds the product's last write has its final settlement (SegmentEvent).
 struct ComponentDesc {
     SlotKind kind = SlotKind::Bytes;
-    uint64_t bytes = 0;
+    uint64_t bytes = 0;  // Bytes, Structure
     TextureDesc texture;
     std::string label;
 };
@@ -740,7 +770,7 @@ public:
     //    flight (a ticket on the root's marks, which that resize moves as it returns, however it returns, so it is
     //    called then). A resize called from a callback the first resize's return runs (a waiter it calls) finds no
     //    resize in flight: its exit has ended by then;
-    //  - Never: the product is Complete or Refused, the component is not a byte component, the size is zero, more
+    //  - Never: the product is Complete or Refused, the component is a texture, the size is zero, more
     //    than the budget can ever hold, or the device's final refusal.
     virtual Refusal resize(size_t component, uint64_t bytes, Lineage retryOf = {}) = 0;
 };
@@ -816,22 +846,24 @@ struct SurfaceAnswer {
 // used() before a frame and after its finish are equal.
 //
 // A steady frame frees nothing and creates nothing: no thread that records, commits, submits or delivers frees device
-// memory or destroys a driver object, and a frame of a shape and sizes the device has served makes none. Nor does a
+// memory or destroys a driver object, and a frame of a shape and sizes the device has served lately makes none (one
+// that uploads makes again what more frames at once used longer ago than DeviceOptions::reclaimKeptMs). Nor does a
 // thread that lets go of what it owns (a range, a texture, a product, a surface, a frame), whether a frame is in flight
-// or not: everything let go goes to a retire list, and the letting-go thread pays for no driver call. A plain resident
-// range is the exception to the list, not to the rule, unless a wait on the device stands or an owner's thread lets it
-// go at an idle point (a thread that is not admitting, recording, committing, submitting or delivering, with no frame
-// in flight): then it is retired like the rest and its memory returns to the device. Otherwise, let go with a frame in
-// flight, or on one of those threads whether a frame is in flight or not (a completion callback's drop, say), it is
-// kept for the next allocation of its size and kind (reused, never freed on the thread either), and counts among the
-// kept ranges the trim below reaches; a device's refusal gives them all up at the next step (Room: a kept range is
-// memory that can come back). Only the reclaim step frees, and what it frees depends on what it is. What is retired is
-// asked of the backend at the reclaim thread's next step, with frames in flight or not (nothing reuses it, so waiting
-// gains nothing). The backend frees it then unless a submission still uses it; then it answers with that submission's
-// serial, the entry is asked again once that serial is delivered, and the backend may answer with a later serial still:
-// a delivery makes an entry due to be asked, it does not promise the release. Idle memory (every pool's idle chunks,
-// the idle staging and the kept ranges) is another matter: work that pauses and resumes finds it again, so a step frees
-// it for these reasons only, whether the reclaim thread runs the step or an owner's Device::reclaim does:
+// or not: everything let go goes to a retire list, and the letting-go thread pays for no driver call. The memory of a
+// plain resident range, or of a product's component of bytes or structures, is the exception to the list, not to the rule, unless a wait
+// on the device stands: then it is retired like the rest and its memory returns to the device. Otherwise it is kept for
+// the next allocation of its size class and kind (Device::allocate, Device::product, Product::resize; reused, never
+// freed on the thread either), a range's for a range and a component's for a component, and counts among the kept
+// ranges the reasons below reach; a device's refusal gives them all up at the next step (Room: a kept range is memory
+// that can come back). Only the reclaim step frees, and what it frees depends on what it is. A texture component's
+// memory is retired, not kept: its image is made with it. What is retired is asked of the backend at the reclaim
+// thread's next step, with frames in flight or not (nothing reuses it, so waiting gains nothing). The backend frees it
+// then unless a submission still uses it; then it answers with that submission's serial, the entry is asked again once
+// that serial is delivered, and the backend may answer with a later serial still: a delivery makes an entry due to be
+// asked, it does not promise the release.
+// Idle memory (every pool's idle chunks, the idle staging and the kept ranges) is another matter: work that pauses
+// and resumes finds it again, so a step frees it for these reasons only, whether the reclaim thread runs the step or
+// an owner's Device::reclaim does:
 //  - a need under its own root: the chunks a refused request's batch, or a lowered limit, sent to their free (Room),
 //    exactly those. A wait that idle memory cannot serve (a budget's credit, another root's bound) frees none.
 //  - the device: the next step after it refuses memory, and every step while a wait on the device stands, frees every
@@ -840,13 +872,30 @@ struct SurfaceAnswer {
 //  - time: nothing in flight (no frame, no submission) for DeviceOptions::reclaimIdleMs, never a count of submissions.
 //    Each pool is trimmed to a floor of 16 MiB, its most recently used chunks staying, and the staging and kept ranges
 //    together to another.
+//  - the kept memory's own bound and age, with frames in flight or not. The kept ranges are held beside what the
+//    budgets are charged, so a root's, each counted as it was last charged, never exceed what its limit leaves of it: a
+//    charge, a credit or a lowered limit that puts them past it sends the longest kept to their free at once, on no
+//    thread but the reclaim step's, and no request is refused or waits for it (the device holds more than the limit
+//    until that step, by what was sent). Idle staging is no budget's: with what copies hold it stays within the most
+//    they held at once lately, or within 16 MiB, so that a loop's uploads find theirs again however full the resident
+//    budget is. And what was kept for DeviceOptions::reclaimKeptMs without being reused goes at the next step; an idle
+//    device's time does not count, so a pause ages nothing. A root with no limit is bounded by the age alone.
+//  - an owner done with it: what was let go with no frame in flight, on a thread that is not admitting, recording,
+//    committing, submitting or delivering, is a loop's between two frames or an owner's last use, and a pause tells
+//    which. It goes once nothing has been in flight for DeviceOptions::reclaimKeptMs, or as soon as the owner itself
+//    calls Device::reclaim with nothing in flight, with no floor.
 //  - the system short of memory, other programs' use included, where the backend hears it (Metal: the system's memory
 //    pressure, read as the device opens and followed from then; Vulkan: a budget that leaves little room is the warning
 //    level, Room, "The system's budget"); the more severe where both speak. At its warning level the time above is at
 //    most DeviceOptions::reclaimWarnedIdleMs. At its critical level all idle memory is freed as for a device
 //    refusal, by the first reclaim step after the level arrives (none, if the level has gone by then), and while it
 //    lasts the time is at most 250 ms and no floor is kept.
-// Until one of them comes, an idle device keeps all of it, each pool within its root's limit. A device with no reclaim
+// The driver takes one free or submit at a time, so the frees are made one by one, and a submit that is waiting or under
+// way goes before the next: it waits behind one of them at most, unless more than a 64th of the device's memory is
+// waiting to be freed. Then the frees wait for no submit, so that they keep up with a loop that makes as much as it lets
+// go: nothing else bounds what waits for its free. What goes for its age alone also waits for a moment with no submit, a
+// few times.
+// Until one of them comes, a device keeps all of it, each pool within its root's limit. A device with no reclaim
 // thread is trimmed for time only by a call its owner makes after the time has passed.
 // A refusal frees nothing on the refused thread, but for the batch it schedules (Room): the reclaim step frees, each
 // free counted, and the room it makes wakes the waiters. A device with no reclaim thread makes progress by
@@ -897,8 +946,8 @@ struct SurfaceAnswer {
 // keeps a part of the heap out of its budget.
 // Passed, a step frees everything idle of that heap, and from then new frames are held to what is left of it beside the
 // other frames', until the frame budget's limit fits again.
-// The bound, a share's or what is left, counts that heap's memory alone, on a discrete GPU neither staging nor readback
-// memory. While it is lowered the device's reclaim thread reads the budget once a second; on a device
+// The bound, a share's or what is left (Budget::bound), counts that heap's memory alone, on a discrete GPU neither
+// staging nor readback memory. While it is lowered the device's reclaim thread reads the budget once a second; on a device
 // without one, each Device::reclaim its owner calls does. The bound is an
 // estimate's, so it refuses nothing for good: a frame larger than it waits until no other frame has memory of that
 // heap, and an admitted frame's growth goes by the limit. The budget's rise is a marked change (below).
@@ -1108,15 +1157,17 @@ public:
     // leaves the frame with what it had, and makes every live recording of the frame whose Stream slot of `key` is not
     // yet bound Refused at once (none for kWholeFrame). `done` may be null.
     virtual Grow grow(uint32_t key, uint64_t bytes, std::function<void(bool granted, const std::string& why)> done) = 0;
-    // What recording `graph` on the frame now would add beyond its slack (reserved() less the bytes of the chunks it
-    // holds): a dry run, changing nothing, of the placement record makes for the graph's frame-local slots that take
-    // new memory, each in its kind's usable chunks, first fit, at its placement alignment, among the free ranges the
-    // frame's placements leave, else in a new chunk, at the reservation the figure itself would give the frame (a new
-    // chunk takes its size class where the reservation holds it, else its block's size: the figure is one at which that
-    // placement needs no more). 0 when the graph places as the frame is. Stream slots are outside it (they bind to the
-    // frame's stream regions, which Frame::stream places and moves and grow(key, bytes) governs), and so are carried
-    // slots. Its cost is a walk of those slots over the frame's free ranges: meant for the path a refusal or a growth
-    // takes, not for every record.
+    // What the stream regions of `graph` and recording it on the frame now would add beyond its slack (reserved() less
+    // the bytes of the chunks it holds): a dry run, changing nothing, of what is placed in new memory for the graph's
+    // frame-local slots. First the regions of its Stream slots, in the graph's order, as Frame::stream(key, the slot's
+    // bytes) places each: none for a slot whose key has a region of at least its bytes on the frame. A region that is
+    // outgrown gives its range back once the new one is placed, unless a recording holds it: then it stays. Then the
+    // other slots, as record places them; a carried slot takes none. Each is placed in its kind's usable chunks, first fit,
+    // at its placement alignment, among the free ranges the frame's placements leave, else in a new chunk, at the
+    // reservation the figure itself would give the frame (a new chunk takes its size class where the reservation holds
+    // it, else its block's size: the figure is one at which that placement needs no more). 0 when the graph and its
+    // regions place as the frame is. Its cost is a walk of those slots over the frame's free ranges: meant for the path
+    // a refusal or a growth takes, not for every record.
     virtual uint64_t shortfall(const PassGraph& graph) const = 0;
     // A growth for the frame as a whole (kWholeFrame) of shortfall(graph), computed under the same hold: Granted at
     // once with nothing charged when that is 0, a growth of the frame's own that waits left as it is; else Granted,
@@ -1197,8 +1248,8 @@ struct ShaderEntry {
 struct ShaderModule {
     std::string id;  // the builder's name for it (a test names a module with no code by its own id)
     std::vector<uint8_t> spirv;  // Vulkan
-    // Metal: Metal Shading Language. The Metal backend compiles every module's text with math mode safe and
-    // invariance preserved, whatever noContract says. That Apple's offline compiler, given the same options, produces
+    // Metal: Metal Shading Language. The Metal backend compiles every module's text as Metal 3.0, with math mode safe
+    // and invariance preserved, whatever noContract says. That Apple's offline compiler, given the same options, produces
     // what the device's compiler does is not promised.
     std::string msl;
     std::vector<ShaderEntry> entries;
@@ -1232,6 +1283,7 @@ struct ComputePipelineDesc {
     std::shared_ptr<const ShaderModule> module;
     std::string entry;
     std::string label;
+    bool operator==(const ComputePipelineDesc&) const = default;
 };
 enum class BlendFactor : uint8_t { Zero, One, SrcAlpha, OneMinusSrcAlpha };
 struct ColorTargetDesc {
@@ -1239,6 +1291,7 @@ struct ColorTargetDesc {
     bool blend = false;
     BlendFactor src = BlendFactor::One, dst = BlendFactor::Zero;
     uint32_t writeMask = 0xF;
+    bool operator==(const ColorTargetDesc&) const = default;
 };
 enum class CompareOp : uint8_t { Always, Less, LessEqual, Greater, GreaterEqual, Equal };
 struct RenderPipelineDesc {
@@ -1250,6 +1303,7 @@ struct RenderPipelineDesc {
     bool depthWrite = false;
     uint32_t samples = 1;
     std::string label;
+    bool operator==(const RenderPipelineDesc&) const = default;
 };
 // Made from any thread, with no layout: every pipeline of a device shares the one binding interface. Cached on disk by
 // content hash where DeviceOptions::pipelineCache names a directory (on Metal not under shader validation).
@@ -1426,6 +1480,11 @@ struct BumpCounterWords {
 static_assert(sizeof(BumpCounterWords) == 16);
 
 struct IndexSource;  // an indexed draw's indices (below, after Pin)
+struct BottomBuild;  // a Build pass's work (Rays, below)
+struct TopBuild;
+struct StructurePlace;
+
+constexpr uint32_t kCompactedSizesPerList = 1024;
 
 // One open pass. Opening a pass records the dependency derived for it.
 class PassEncoder {
@@ -1436,7 +1495,8 @@ public:
     // null) once the recording has stopped: a stopped recording's pass records nothing more (Recording).
     virtual uint64_t address(uint32_t use) const = 0;
     // The 8-byte value a shader's DescriptorHandle<T> takes for a texture slot a use names (sampled for a Read, storage
-    // for a write).
+    // for a write); for a Structure slot a Compute pass reads, the top-level structure in it, as
+    // DescriptorHandle<RaytracingAccelerationStructure> takes it (Rays).
     virtual uint64_t handle(uint32_t use) const = 0;
     virtual Location location(uint32_t use) const = 0;
     // Compute passes. A dispatch of zero groups records nothing; one past DeviceFacts::limits.maxDispatch in any
@@ -1479,6 +1539,19 @@ public:
     // load < 2^32. A pool reset and filled again inside one recording counts as one fill; its second fill can take a
     // header of its own (another offset).
     virtual void bump(const BumpPool&) = 0;
+    // Build passes (Rays, below, which says what each takes). What one call builds, and the calls of one pass, have no
+    // order among themselves: a structure that needs another is built in a later pass. Refused, naming the pass and
+    // what is wrong: a counted error and the recording Refused, as for a draw; but memory the driver refuses for a
+    // structure's object is RefusalKind::Physical and counts none.
+    virtual void buildBottom(std::span<const BottomBuild>) = 0;
+    virtual void buildTop(const TopBuild&) = 0;
+    // The bytes each of `from`, built with StructureDesc::compact, takes once compacted: a uint64 each, in order, from
+    // `offset` (a multiple of 8) of `use`, a Write of a byte slot at kStageCopy (a Readback slot, normally). At most
+    // kCompactedSizesPerList in one list.
+    virtual void compactedSizes(std::span<const StructurePlace> from, uint32_t use, uint64_t offset) = 0;
+    // A copy of `from` that takes `into.bytes`, at least its compacted size; `from` may go once this pass has run. A
+    // bottom-level structure built with StructureDesc::refit can still be refitted from its copy.
+    virtual void compact(const StructurePlace& from, const StructurePlace& into) = 0;
     // Native passes: the backend's own encoder (Metal: an id<MTL4RenderCommandEncoder> or id<MTL4ComputeCommandEncoder>
     // opened for the pass, the dependency already encoded; Vulkan: the VkCommandBuffer). Null on the trace device. It
     // is borrowed for the pass alone: the caller records into it until the pass's end() and never after. What it may
@@ -1529,6 +1602,7 @@ public:
                       uint32_t bytesPerRow = 0) = 0;
     // A Fill pass: `size` bytes (a multiple of 4) at `offset` (a multiple of 4) of its use, with a 32-bit value.
     virtual bool fill(uint32_t pass, uint64_t offset, uint64_t size, uint32_t value) = 0;
+    virtual PassEncoder* build(uint32_t pass) = 0;  // acceleration structures (Rays)
     virtual bool handOff(uint32_t pass) = 0;
     virtual bool timestamp(uint32_t pass) = 0;
     // Closes the list; every pass of it must have been recorded: one with passes not yet recorded is refused (false, a
@@ -1545,7 +1619,8 @@ struct Pin {
     Location location;
     // On a pin of a ResidentUsage::Index range, a value unique in the process to the recording that took it, which an
     // indexed draw checks: a kept buffer can come back to another range, and another device can give a buffer the same
-    // handle, so the buffer alone does not say whose pin it is. 0 on every other pin.
+    // handle, so the buffer alone does not say whose pin it is. On a device opened for rays, on a pin of any byte range
+    // (a build checks it too). 0 on every other pin.
     uint64_t owner = 0;
     bool ok() const { return address != 0 || index != kNoTableIndex; }
 };
@@ -1571,6 +1646,153 @@ struct IndexSource {
         s.offset = offset;
         return s;
     }
+};
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Rays: acceleration structures, and ray queries in compute kernels
+// ---------------------------------------------------------------------------------------------------------------------
+//
+// A capability (DeviceFacts::rays), had by a device opened with DeviceOptions::rays that supports it. On any other
+// device Device::structureSizes, a graph with a Structure slot or a Build pass, a product with a Structure component
+// and a pipeline whose module asks rays are each refused by name.
+//
+// A bottom-level structure holds triangles; a top-level one places bottom-level ones as instances. A kernel asks the
+// top-level one with an inline RayQuery, through DescriptorHandle<RaytracingAccelerationStructure>, a field of its
+// pushed block that PassEncoder::handle gives. Rays are asked from Compute passes only.
+//
+// Memory. Structures live in slots of SlotKind::Structure and nowhere else. Such a slot holds one top-level structure,
+// at its start, or any number of bottom-level ones, each at a place its caller chooses (StructurePlace). So:
+//  - what does not change is a product's component, built once under a key of its inputs and the build's description,
+//    compacted if that is worth it, and read by every frame that names it;
+//  - what is built or refitted for one frame is a frame-local slot, and so is all build scratch, always.
+// A structure takes the bytes and the alignment structureSizes and DeviceFacts::rays give it, and is charged, pooled,
+// kept and freed as its slot's memory is.
+//
+// Passes. Building, refitting, measuring and compacting are the work of Build passes
+// (PassKind::BuildStructures), whose uses are:
+//  - a Structure slot: a Write where structures are built or copied; a Read of what is refitted from, copied, measured
+//    or named by an instance; a ReadWrite where they are refitted in place;
+//  - a build's scratch: a Write of a frame-local Scratch slot;
+//  - vertices, indices and transforms: a Read of a byte slot (none in Readback memory or an encoder's surface), or the pass is flagged kPassBuildPinned and names pins;
+//  - instance records: a Read of a Stream slot, which buildTop fills;
+//  - compacted sizes: a Write of a byte slot at kStageCopy; every other use is at kStageStructure.
+// A Compute pass that asks rays Reads the top-level structure's slot at kStageCompute and, beside it, every slot that
+// holds a bottom-level structure the top-level one names: the query reads those too, and nothing but the declaration
+// orders it or keeps their memory. The layer refuses a segment one of whose passes leaves one out, by both names.
+//
+// A top-level structure holds its bottom-level ones' addresses. One kept beyond its graph (a kept slot, a product)
+// stays true because the layer remembers what it names, by identity and not by address: a graph that asks rays of it is
+// refused unless it binds the very products and kept slots it was built from. Another product in the same memory, or
+// the same one produced again, is not that. So its owner keeps those as long as it, and a product's structure may name
+// products' only. A slot written after the top-level structure was built, by its own graph or a later one, no longer
+// holds what was named, whichever structure in it was written: build the top-level one again.
+//
+// Hits. How a structure is laid out inside may differ from build to build, and so may the order in which a query meets
+// triangles that are not opaque. The nearest hit's distance does not depend on it. Which of two triangles at exactly
+// that distance is reported does: a kernel whose result reads the triangle or the instance orders such a tie itself. A
+// query offers each triangle that is not opaque once a ray at most, some of them past the nearest hit found in the end:
+// what adds up over them must not depend on their order.
+//
+// Buffers. On a device opened for rays every buffer of the kinds a structure or a build may use is made for it: a
+// frame's scratch and products can hold structures and feed builds, and resident ranges of either usage and Stream
+// memory can feed them. So memory passes from one use to another by kind and size as it does without rays. Every such
+// buffer starts at a multiple of structureAlign, and so does every slot and component in it.
+//
+// On Metal, when it is built: a structure is an object placed in a heap, not a range of a buffer, which is why it is
+// named by place and never by address, why its alignment is a fact, and why no pass copies or fills it.
+
+// Why a device with these facts has no rays, by name (empty where it has them): for a pass that states its need of them
+// as its preset is resolved, and the text of every refusal above.
+std::string rayRefusal(const DeviceFacts&);
+
+// One set of triangles, as its build's size depends on it.
+struct TriangleDesc {
+    uint32_t vertices = 0;   // the highest index in use and one. More than there are can cost speed, or the device.
+    uint32_t triangles = 0;
+    uint32_t stride = 12;    // bytes from a vertex to the next, a multiple of 4; its position is its first three floats
+    bool indexed = true;     // three uint32 indices a triangle; else its vertices in order
+    bool transformed = false;  // its positions go through a transform of its own as it is built (TriangleData::transform)
+    bool opaque = true;      // false: every query sees the triangle as a candidate, and says itself whether it is hit
+    bool operator==(const TriangleDesc&) const = default;
+};
+
+struct StructureDesc {
+    std::vector<TriangleDesc> triangles = {};  // a bottom-level structure's; the index in it is a hit's geometry index
+    uint32_t instances = 0;               // a top-level structure's most instances; it has no triangles
+    bool top = false;
+    bool fastBuild = false;  // built sooner and traced slower
+    bool refit = false;      // it may be refitted (a bottom-level one)
+    bool compact = false;    // it may be compacted (a bottom-level one)
+    bool operator==(const StructureDesc&) const = default;
+};
+// What a structure of a description takes: its own bytes, and the scratch a build and a refit of it take.
+struct StructureSizes {
+    uint64_t structure = 0, build = 0, refit = 0;
+    std::string refusal;  // why there is none, by name (all zero then)
+};
+
+// Where a structure is: the pass's use of the slot, its first byte in the slot (a multiple of
+// DeviceFacts::rays.structureAlign) and the bytes that are its own. It is named by the same offset and bytes in every
+// pass and graph: those it was built or copied with.
+struct StructurePlace {
+    uint32_t use = 0;
+    uint64_t offset = 0, bytes = 0;
+};
+
+// Where a build reads from: `offset` bytes into a byte slot the pass Reads, or into a pinned resident byte range of any
+// ResidentUsage (Recording::pin; the pass flagged kPassBuildPinned).
+struct BuildSource {
+    enum class Kind : uint8_t { Slot, Pinned };
+    Kind kind = Kind::Slot;
+    uint32_t use = 0;
+    Pin pin;
+    uint64_t offset = 0;
+    static BuildSource slot(uint32_t use, uint64_t offset = 0) {
+        BuildSource s;
+        s.use = use, s.offset = offset;
+        return s;
+    }
+    static BuildSource pinned(const Pin& p, uint64_t offset = 0) {
+        BuildSource s;
+        s.kind = Kind::Pinned, s.pin = p, s.offset = offset;
+        return s;
+    }
+};
+struct TriangleData {
+    BuildSource vertices, indices;  // offsets multiples of 4
+    BuildSource transform;          // three rows of four floats (a point's w is 1), at a multiple of 16
+};
+
+// One bottom-level structure built, or refitted from one built or refitted with the same description (`refit` in it),
+// whose triangles are the same but for where their vertices are. `from` may be `into` (in place, a ReadWrite use).
+// Refitted again and again it traces slower as its triangles leave their first places, so refit from one at rest.
+struct BottomBuild {
+    const StructureDesc* desc = nullptr;
+    std::span<const TriangleData> triangles;  // one a TriangleDesc, in order
+    StructurePlace into;
+    std::optional<StructurePlace> from;
+    uint32_t scratch = 0;  // a use, and an offset in it: a multiple of DeviceFacts::rays.scratchAlign
+    uint64_t scratchOffset = 0;
+};
+
+struct Instance {
+    float transform[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};  // object to world: three rows of four
+    uint32_t index = 0;   // what a hit reports as its instance (Slang: InstanceID), below 2^24
+    uint8_t mask = 0xFF;  // a ray meets it when its own mask shares a bit
+    enum class Opacity : uint8_t { AsBuilt, Opaque, NonOpaque };
+    Opacity opacity = Opacity::AsBuilt;
+    StructurePlace structure;  // a bottom-level one, of an earlier pass or graph: a Read use of this pass
+};
+struct TopBuild {
+    const StructureDesc* desc = nullptr;
+    uint32_t into = 0;  // a use: the whole slot is its own
+    uint32_t scratch = 0;
+    uint64_t scratchOffset = 0;
+    // Where the layer writes the instances' records, before this call returns: a Stream slot, DeviceFacts::rays
+    // .instanceBytes each from an offset that is a multiple of 16.
+    uint32_t records = 0;
+    uint64_t recordsOffset = 0;
+    std::span<const Instance> instances;  // at most desc->instances; none is a structure no ray meets
 };
 
 // The event of one completed segment, inside Recording::onSegment. A segment's verdict is given when its hook returns,
@@ -1637,7 +1859,8 @@ class ReadbackHold;
 // Why a Refused recording was refused, in a form its owner routes on (refusal()'s text is for people):
 // - Placement: a frame-local slot found no room in the frame's reservation, or its budget had none for the new chunk
 //   (the record-time charge); refusalShortfall() is the graph's shortfall then (Frame::shortfall), which one grow
-//   answers (Frame::grow(graph)).
+//   answers (Frame::grow(graph)), the regions of the graph's Stream slots asked for before the next record, as the
+//   figure places them.
 // - Physical: the device or the frame pool refused memory the reservation and the budget had room for, a driver out
 //   of memory at a pass's open (an attachment view) among them. No growth answers it and it carries no shortfall:
 //   memory comes back as frames finish and the reclaim step frees idle chunks.
@@ -1795,9 +2018,10 @@ struct Reclaimed {
     uint64_t frameChunks = 0;                  // how many (speculative ones among them)
     uint64_t deferredBytes[kFrameKinds] = {};  // frame-pool chunks whose release waits for a serial, by FrameKind
     uint64_t stagingBytes = 0;              // idle staging memory released
-    uint64_t keptBytes = 0;     // resident ranges kept for reuse, released (a kept image owns no memory: it counts none)
+    uint64_t keptBytes = 0;     // ranges' and products' memory kept for reuse, released (a kept image owns none)
     uint64_t retiredBytes = 0;  // memory on the retire list (let go on a frame's path or held by the backend) released
     uint64_t speculativeBytes = 0;  // released: memory a refused or undone call made and never published
+    uint64_t frameBound = 0;  // the frame budget's bound() as the step left it, the system's budget just read; 0: not allowed
     // `freed()`: the non-speculative bytes of device memory whose release this reclaim step completed on the calling
     // thread, whoever started the free. Examples are a free this call started that the backend released at once, a
     // free a serial held that this step found due and released, and a free an earlier call sent to the retire list
@@ -1830,7 +2054,7 @@ struct Outstanding {
     uint64_t makersInFlight = 0;  // fresh-making calls between their reservation and their exit
     uint64_t idleBytes = 0;       // every root's frame-pool chunks held by no frame
     uint64_t stagingBytes = 0;    // staging memory held, by copies in flight and idle
-    uint64_t spareRanges = 0;     // kept resident ranges and idle staging buffers, which a pressure step frees
+    uint64_t spareRanges = 0;     // memories kept for the next range or product, idle staging: a pressure step frees them
     uint64_t spareBytes = 0;      // their bytes
 };
 
@@ -1882,17 +2106,18 @@ public:
     // their parts, an admission at the pool's bound may be lent an idle readback chunk larger than its part's charge,
     // and the first holdReadback on it charges the rest.
     //
-    // A grant of Frame::grow(graph) means that recording that graph next places with no record-time budget charge, if
-    // nothing is placed on the frame and no range of it is returned between the grant's dry run and the record;
-    // physical memory can still wait or be refused at the pool's bound. So a frame that records only graphs it was
-    // admitted or grown for is charged exactly frameCharge(r) plus its grants, the record-time charge of a new chunk
-    // being the named exception: charged where the budget has room, else the record is refused as
-    // RefusalKind::Placement, with the graph's shortfall then (Recording::refusalShortfall), so that one grow by it
-    // converges. Placements on the frame between a grant and its record are its owner's own calls: another recording
-    // of the frame, Frame::stream placing or moving a region, and holdReadback taking a chunk. A return in that window
-    // (a recording of the frame completing, its slots coming back) can change first fit, so that the graph no longer
-    // places in what the dry run saw: the backstop's refusal then carries the new shortfall, and one more grow
-    // converges unless another return lands in the new window.
+    // A grant of Frame::grow(graph) means that asking for the regions of that graph's Stream slots, in its order at the
+    // slots' bytes, and then recording it, places with no further budget charge, if nothing else is placed on the frame
+    // and no range of it is returned between the grant's dry run and the record; physical memory can still wait or be
+    // refused at the pool's bound. So a frame that records only graphs it was admitted or grown for is charged exactly
+    // frameCharge(r) plus its grants, the record-time charge of a new chunk being the named exception: charged where
+    // the budget has room, else the record is refused as RefusalKind::Placement, with the graph's shortfall then
+    // (Recording::refusalShortfall), so that one grow by it converges. Placements on the frame between a grant and its
+    // record are its owner's own calls: another recording of the frame, Frame::stream placing or moving any other
+    // region, and holdReadback taking a chunk. A return in that window (a recording of the frame completing, its slots
+    // coming back) can change first fit, so that the graph no longer places in what the dry run saw: the backstop's
+    // refusal then carries the new shortfall, and one more grow converges unless another return lands in the new
+    // window.
     virtual uint64_t frameCharge(const Reservation& r) const = 0;
     // What Frame::grow(key, bytes) charges the frame's budget when granted (at once, or when its wait is served).
     virtual uint64_t growCharge(uint64_t bytes) const = 0;
@@ -1959,6 +2184,10 @@ public:
     // the budget or the device refused it, or it has no bytes (a texture of no texels among them).
     // `retryOf`, on every creation: a retry presents its refusal's lineage (Refusal::lineage); empty, an arrival.
     // `usage` Index: a range an indexed draw may read its indices from (ResidentUsage); Bytes otherwise.
+    // A byte range takes the size class of its bytes of the device, at most an eighth more, so that sizes which differ a
+    // little find each other's kept memory (Release), and never more than the device's largest allocation
+    // (DeviceLimits::maxSlotBytes) for a request within it. It is charged its aligned bytes: no request is refused or
+    // waits for the rounding (Budget).
     std::shared_ptr<ResidentRange> allocate(Budget& budget, uint64_t bytes, std::string label, Lineage retryOf = {}) {
         return allocate(budget, bytes, std::move(label), retryOf, ResidentUsage::Bytes);
     }
@@ -1966,19 +2195,29 @@ public:
                                                     ResidentUsage usage) = 0;
     virtual std::shared_ptr<ResidentRange> allocateTexture(Budget&, const TextureDesc&, std::string label,
                                                            Lineage retryOf = {}) = 0;
-    // Mapped staging memory for a range's copy (counted against the resident budget until the copy completes).
+    // Mapped staging memory for a range's copy (counted against the resident budget until the copy completes). A
+    // texture's: its levels from the largest, each its layers, rows from the top without padding (textureBytes).
     virtual std::unique_ptr<Staged> stage(const std::shared_ptr<ResidentRange>&, Lineage retryOf = {}) = 0;
     // Submits the queued copies alone and returns the serial that covers them (a mark() when none is queued): an owner
     // with no frame to ride, and a close, call it.
     virtual Serial flushUploads() = 0;
 
-    // A product of these components under `budget` (normally the derived budget or a child of it).
+    // What a structure of `desc` takes (Rays), from the driver: from any thread, under no lock, the same answer each time.
+    virtual StructureSizes structureSizes(const StructureDesc& desc) const = 0;
+
+    // A product of these components under `budget` (normally the derived budget or a child of it). Its components
+    // of bytes and of structures take their size classes and are charged their aligned bytes, as a byte range is (allocate). It takes the memory a
+    // dropped product left (Release) for all of its components or for none; one with a texture component is always made,
+    // since an image is made with its memory. A new product's memory holds what was there before, an earlier product's
+    // bytes among them: a producer writes all that a reader reads, and the poison mode shows one that does not
+    // (DeviceOptions::poison).
     virtual std::shared_ptr<Product> product(Budget&, std::vector<ComponentDesc>, std::string label,
                                              Lineage retryOf = {}) = 0;
     // Encoder surfaces are made by the encoder's session (Metal: imported from its pool; Vulkan: an exportable
     // allocation) and, for tests, by testing::surfaces (M5) and the trace device (trace.h).
 
-    // Null, with an error counted, when the module lacks the entry or code for the device's target, or when a mutated
+    // Null, with an error counted, when the module lacks the entry or code for the device's target, when it asks rays of
+    // a device not opened for them, or when a mutated
     // device on an Apple GPU is given a module without the mutation-safe mark.
     virtual std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc&) = 0;
     virtual std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&) = 0;
@@ -1990,10 +2229,13 @@ public:
 
     // The reclaim step, on the calling thread (Budget, "Release"): what is retired is freed, what a batch or a lowered
     // limit sent to its free (Release, "Room") among it; on a device's refusal, and while a wait on the device stands,
-    // everything idle too (every pool's chunks, the staging memory, the kept ranges). Otherwise it leaves idle memory
-    // where it is, though nothing is in flight: the call is no reason of its own to trim, and idle memory beyond the
-    // floors goes only if DeviceOptions::reclaimIdleMs has passed with nothing in flight, or the shorter time a system
-    // short of memory sets (Release). For an owner whose device has no reclaim thread (DeviceOptions::reclaimThread
+    // everything idle too (every pool's chunks, the staging memory, the kept ranges). With nothing in flight it frees the
+    // kept memory that was let go with no frame in flight too, so an owner that drops what it is done with and calls
+    // this has the memory back at the device. Otherwise it leaves idle memory where it is, though nothing is in flight:
+    // the call is no reason of its own to trim, what was let go beside a frame in flight stays kept until its bound or
+    // its age (DeviceOptions::reclaimKeptMs), and idle memory beyond the floors goes only if DeviceOptions::reclaimIdleMs
+    // has passed with nothing in flight, or the shorter time a system short of memory sets (Release). To have all kept
+    // memory of a budget back at once, lower its limit and raise it again (Budget::setLimit), then call this. For an owner whose device has no reclaim thread (DeviceOptions::reclaimThread
     // false): it must call this, when an admission says "wait" and none of its frames is in flight, and after it has
     // let memory go while a room ticket is out or it wants the memory returned to the device (nothing else frees it
     // before the device closes, and a wait on the device is served by the free, not by the drop). Called on a thread
@@ -2017,6 +2259,8 @@ public:
     // What a shader turns a TableIndex into a handle with (shaders/gpu/palladion/gpu/table.slang, tableHandle): on
     // Metal the address of the device's table of resource ids; on Vulkan 0, the index being the descriptor index.
     virtual uint64_t tableAddress() const = 0;
+    // The DescriptorHandle<SamplerState> of a sampler (SamplerDesc), for as long as the device is open.
+    virtual uint64_t samplerHandle(const SamplerDesc&) const = 0;
     // Validation as the backend set it up (ValidationState).
     virtual ValidationState validationState() const = 0;
 };

@@ -42,7 +42,7 @@ TEST_P(RasterOutputs, AnOpaqueFrameOfOneStepIsOneWork) {
     EXPECT_EQ(ran({}, {.form = o}), (Ran{raster(o)}));
     EXPECT_EQ(ran({.overlay = true}, {.form = o}), (Ran{raster(o), kOverlay}));
     EXPECT_EQ(ran({.empty = true}, {.form = o}), (Ran{raster(o)}));
-    EXPECT_EQ(ran({.formula = true}, {.form = o}), (Ran{exprnodes::kTapeImplementation, exprnodes::kTapeImplementation, raster(o)}));
+    EXPECT_EQ(ran({.formula = true}, {.form = o}), (Ran{exprnodes::kTapeImplementation, raster(o)}));
     EXPECT_EQ(ran({}, {.form = o, .width = 1366, .height = 11, .dispatch_ns = 20'000}), (Ran{raster(o)}));
   }
 }
@@ -120,7 +120,7 @@ TEST(RasterOutputsRegistry, EachFormStandsForTheOpaqueMemberOfItsPolicy) {
     register_engine_forms(r);
     register_graph_tuning(r);
     register_view3d(r, ViewStorage::Stored, counts);
-    register_other_tail32(r, counts);
+    register_other_tail_sort(r, counts);
     regions::register_composite(r);
     loop::register_output_kinds(r);
     loop::register_fused_outputs(r);

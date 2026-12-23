@@ -228,6 +228,13 @@ class JobRegistry {
   void pictures_beside(std::function<Beside()> when) { pictures_beside_ = std::move(when); }
   Beside pictures_beside() const { return pictures_beside_ ? pictures_beside_() : Beside::No; }
 
+  // Work of a library's that a new daemon starts beside its first job: `begin` gets the cache root of the first submission
+  // that has one, and the daemon's build id. Called once, on the server's own thread, so it returns at once.
+  void beside_the_first_job(std::function<void(const std::filesystem::path& cache, std::string_view build_id)> begin) {
+    begin_ = std::move(begin);
+  }
+  const auto& at_first_job() const { return begin_; }
+
   const Job* find(std::string_view name) const;
   std::vector<std::string> names() const;             // sorted
   std::vector<std::string> replayable_names() const;  // sorted, the Replay::Yes ones
@@ -235,6 +242,7 @@ class JobRegistry {
  private:
   std::map<std::string, Job, std::less<>> jobs_;
   std::function<Beside()> pictures_beside_;
+  std::function<void(const std::filesystem::path&, std::string_view)> begin_;
 };
 
 // A verifier for a job whose payload is empty or raw bytes it checks itself.
@@ -247,8 +255,8 @@ bool any_payload(std::span<const std::uint8_t> payload) noexcept;
 void register_builtin_jobs(JobRegistry& registry, bool test_jobs);
 
 // Called by a job that leaves behind what no static destructor or library's own exit may meet: the daemon then ends by
-// _Exit, waiting for nobody. From any thread.
-void end_at_once() noexcept;
+// _Exit, waiting for nobody. From any thread. `false` takes one call back: what it was about is over.
+void end_at_once(bool so = true) noexcept;
 bool ends_at_once() noexcept;
 
 // Self-registration of linked job libraries (PALLADION_DAEMON_JOBS).

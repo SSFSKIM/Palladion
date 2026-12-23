@@ -42,10 +42,6 @@ std::string sink_of(const flatbuffers::String* s, const char* job) {
 constexpr const char* kLoop = "loop";
 constexpr const char* kPresent = "present";
 
-// The presets of a finished video, whose samples have 10 bits unless the request says 8 (owner's ruling, 2026-12-22). A
-// quick look's have 8.
-bool finished(const W::RenderSettings* s) { return preset_name(s).starts_with("master-"); }
-
 // Whether the present renderer's encoder writes its pictures, which have 8 bits, into a stream of 10. So every shot of a
 // film has one depth, whoever draws it, and one that the loop refuses costs the others nothing.
 #ifdef __APPLE__
@@ -102,8 +98,13 @@ Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write, bo
   Drawn out;
   const bool loop_alone = ipc::frame_path_from_env() == ipc::FramePath::Loop;
   const std::string overlay = overlay_name(a.settings);
-  // The frame cache is the present renderer's.
-  const bool by_loop = by == kLoop || loop_alone || (by.empty() && (deep || (ipc::kLoopByDefault && !cache_write)));
+  // The frame cache is the present renderer's. What only the loop draws goes to it on a Mac too, and of a film's shots those
+  // that hold it.
+  const auto only = std::ranges::find_if(a.packages, [](const ChunkPackage& p) { return !p.facts.loop_only.empty(); });
+  const bool needed = only != a.packages.end();
+  const bool by_loop = by == kLoop || loop_alone || (by.empty() && (deep || needed || (ipc::kLoopByDefault && !cache_write)));
+  if (needed && by.empty() && !ipc::kLoopByDefault)
+    std::fprintf(stderr, "palladiond: the frame loop draws this video: %s\n", only->facts.loop_only.c_str());
   if (chosen_here) a.bits = a.sink == "hardware" && finished(a.settings) && (by_loop || kPresentStreamsTen) ? 10 : 8;
   out.may_shorten = chosen_here && a.bits == 10;
   if (by_loop) {
@@ -175,10 +176,10 @@ JobReply chunk_plan_job(const JobRequest& q) {
   if (!drawn.refused.empty()) d.add(ir::code("FRAME_LOOP_REFUSED"), drawn.refused);
   const ChunkMaker& maker = drawn.path->maker();
   const media::VideoFormat& format = maker.format;
-  PackagePlan all = planned(packages[0].file.hash, maker.shutter);
+  PackagePlan all = planned(packages[0].file.hash, maker.blur);
   if (!all) {
     if (!pkg && !(pkg = open_package(q, r, d))) return refused();  // known, but not under this shutter
-    if (!(all = plan_of(*pkg, maker.shutter, d))) return refused();
+    if (!(all = plan_of(*pkg, maker.blur, d))) return refused();
   }
   const std::span<const ir::Hash> keys = std::span(all->keys).subspan(std::size_t(first), std::size_t(end - first));
   std::vector<std::int64_t> beats = facts.beats;
@@ -340,7 +341,7 @@ JobReply chunk_encode_job(const JobRequest& q) {
     std::vector<PackagePlan> plans(packages->size());
     for (const Chunk* c : todo) {
       PackagePlan& plan = plans[c->package];
-      if (!plan) plan = plan_of((*packages)[c->package].file, maker.shutter, d);
+      if (!plan) plan = plan_of((*packages)[c->package].file, maker.blur, d);
       if (!plan) throw JobError("chunk_encode: " + at(asked, (*packages)[c->package]) + "the package has a frame that cannot be drawn");
     }
     const auto keys_of = [&](const Chunk& c) {

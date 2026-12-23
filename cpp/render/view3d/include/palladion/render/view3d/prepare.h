@@ -7,7 +7,7 @@
 #include <span>
 #include <vector>
 
-#include "palladion/render/exprnodes/layout.h"
+#include "palladion/render/exprnodes/groups.h"
 #include "palladion/render/view3d/resources.h"
 #include "palladion/scene/description.h"
 
@@ -40,7 +40,9 @@ struct SurfaceCamera {
   float down[3], pixel;
 };
 static_assert(sizeof(SurfaceCamera) == 64);
-SurfaceCamera surface_camera(const scene::CameraStep&, std::uint32_t width, std::uint32_t height);
+// `width`, `height`: the frame's; with `margin` px more on each side, from whose corner pixels then count (surfaces.h's
+// kWideSurfaces).
+SurfaceCamera surface_camera(const scene::CameraStep&, std::uint32_t width, std::uint32_t height, std::uint32_t margin = 0);
 // The raster's depth at such a depth d: x + y / d in perspective, x + y * d else.
 std::array<float, 2> raster_depth(const scene::CameraStep&);
 
@@ -80,14 +82,19 @@ struct PreparedView {
   // Geometry and entity indices never depend on sorting, batching or skipping empty outlines.
   std::vector<ir::Hash> meshes;                // one per 3D draw, including repeated hashes; none (zero) for a surface
   std::vector<std::uint32_t> opaque, translucent;  // original 3D draw indices, those with triangles
-  // The draws of surfaces given as a formula, but not those with an empty grid: element i of the view's list of
-  // engine.expr_surface products is surfaces[i]'s, in the form this layout describes. Ascending by draw.
+  // The draws of surfaces given as a formula, but not those with an empty grid: element `group` of the view's list of
+  // engine.expr_surface products holds its streams, from `offset` on, as this layout describes. Ascending by draw.
   struct Surface {
     std::uint32_t draw;
     exprnodes::StreamsLayout layout;
+    std::uint32_t group = 0;
+    std::uint64_t offset = 0;
+    std::uint64_t vertices(std::uint32_t step) const { return offset + layout.draw_offset(step); }
+    std::uint64_t triangles(std::uint32_t step) const { return offset + layout.index_offset(step); }
     std::uint32_t indices() const { return layout.cells * expr::abi::kCellIndices; }  // of one step
   };
   std::vector<Surface> surfaces;
+  std::uint32_t surface_groups = 0;  // the elements of that list
   const Surface* surface(std::uint32_t draw) const;  // null for a mesh or an empty grid
   std::vector<std::uint32_t> entities;         // 3D draws, then one slot per card Draw2
   std::vector<std::uint8_t> double_sided;      // per draw, always true for cards
