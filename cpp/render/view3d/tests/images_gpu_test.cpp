@@ -126,7 +126,9 @@ struct Path {
   Films::How how;
   bool lists = false;
 };
-constexpr Path kPaths[] = {{"resolve", {}}, {"fused", {.fused = true}}, {"lists", {}, true}, {"shutter", {.two_views = true, .steps = 4}}};
+constexpr Path kEveryPath[] = {{"resolve", {}}, {"fused", {.fused = true}}, {"lists", {}, true}, {"shutter", {.two_views = true, .steps = 4}}};
+/// Two views are registered for VulkanCore alone.
+std::span<const Path> paths(const gpu::Device& d) { return std::span(kEveryPath).first(d.deviceClass() == gpu::DeviceClass::VulkanCore ? 4 : 3); }
 
 int most(const Bytes& a, const Bytes& b) {
   if (a.size() != b.size() || a.empty()) return 999;
@@ -149,7 +151,7 @@ TEST(ImagesGpu, AColourIsTheImageAtEachPlace) {
     const int m = ((i % 8) + 8) % 8, r = ((i % 16) + 16) % 16;
     return w == schema::Spread::Repeat ? m : w == schema::Spread::Reflect ? (r < 8 ? r : 15 - r) : std::clamp(i, 0, 7);
   };
-  for (const Path& path : kPaths)
+  for (const Path& path : paths(*dev))
     for (const auto wrap : {schema::Spread::Pad, schema::Spread::Repeat, schema::Spread::Reflect})
       for (const bool squares : {false, true}) {
         SCOPED_TRACE(std::string(path.name) + (squares ? " squares " : " ") + schema::EnumNameSpread(wrap));
@@ -218,7 +220,7 @@ TEST(ImagesGpu, EachKindIsAsTheMaterialWithItsNumbers) {
       {"no alpha", {[&] { auto m = alpha; m.alpha = false; return m; }()}, [](auto&) {}},
       {"alpha", {alpha}, [](auto& d) { d.material.base_color[3] = .4f, d.translucent = true; }},
   };
-  for (const Path& path : kPaths)
+  for (const Path& path : paths(*dev))
     for (const Look& look : looks)
       for (const auto on_mesh : {mesh, flat}) {
         SCOPED_TRACE(std::string(path.name) + " " + look.name + (on_mesh == flat ? ", flat" : ""));
@@ -235,7 +237,7 @@ TEST(ImagesGpu, EachKindIsAsTheMaterialWithItsNumbers) {
         }
       }
   // Occlusion takes from the light of all sides and leaves the lamp's: as a sky so much darker.
-  for (const Path& path : kPaths) {
+  for (const Path& path : paths(*dev)) {
     SCOPED_TRACE(path.name);
     scene::Draw3 a = base, b = base;
     a.mesh = mesh, a.maps = {weak};
@@ -258,7 +260,7 @@ TEST(ImagesGpu, ANormalLeansTheSurface) {
   const double x = 191 / 127.5 - 1, y = 77 / 127.5 - 1, z = std::sqrt(1 - x * x - y * y);
   const auto image = s.plain(191, 77, U(std::lround((z + 1) * 127.5)));
   const auto mesh = s.square({0, 0, 1}, true);
-  for (const Path& path : kPaths)
+  for (const Path& path : paths(*dev))
     for (const float strength : {1.f, .5f})
       for (const int turned : {0, 1, 2}) {
         SCOPED_TRACE(std::string(path.name) + " " + std::to_string(strength) + " turned " + std::to_string(turned));
@@ -294,7 +296,7 @@ TEST(ImagesGpu, AFormulasSurfaceHasItsOwnPlaces) {
   auto m = on(Kind::Color, image);
   m.pixelated = true;
   d.maps.push_back(m);
-  for (const Path& path : kPaths) {
+  for (const Path& path : paths(*dev)) {
     SCOPED_TRACE(path.name);
     d.translucent = path.lists;
     const Bytes got = films.picture(s, {d}, path.how);
