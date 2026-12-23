@@ -204,13 +204,17 @@ TEST(SceneTimeChanges, WhatFollowsTheTimeOtherwiseChangesAtEveryInstant) {
   std::vector<double> steps;
   for (int k = 0; k < 121; ++k) steps.push_back(k / 3);
   EXPECT_EQ(s.changes(s.table(t, steps))->size(), 1u);
-  // More stretches than are kept: the longest are.
-  std::vector<double> many;
-  for (int k = 0; k < 1000; ++k) many.insert(many.end(), std::size_t(5 + 5 * (k % 10 == 0)), k);
-  const auto kept = s.changes(s.table(t, many, 0, double(many.size() - 1) / 60));
-  ASSERT_TRUE(kept);
-  EXPECT_GT(kept->size(), 90u);
-  EXPECT_LE(kept->size(), TimeChanges::kMost);
+  // More stretches than are kept: the longest are, however alike.
+  for (const int longer : {0, 5}) {
+    std::vector<double> many;
+    for (int k = 0; k < 1000; ++k) many.insert(many.end(), std::size_t(6 + longer * (k % 10 == 3)), k);
+    const auto kept = s.changes(s.table(t, many, 0, double(many.size() - 1) / 60));
+    ASSERT_TRUE(kept);
+    EXPECT_EQ(kept->size(), TimeChanges::kMost - 1);
+    std::int64_t held = 0;  // frames in the stretches between them
+    for (std::size_t k = 1; k < kept->size(); ++k) held += (((*kept)[k].first - (*kept)[k - 1].last) * 2 / kFrame + 1) / 2;
+    EXPECT_GE(held, longer ? 99 * 10 + 154 * 5 : 254 * 5);
+  }
 }
 
 /// A shot worked out frame by frame and played from tables: twelve objects in a group that goes down over frames

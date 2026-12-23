@@ -132,9 +132,11 @@ bool TimeChanges::table_changes(std::uint32_t node, std::vector<TimeChange>& out
                                   : kMax});
     if (ends && (i == j || apart(j))) holds.push_back({end, kMax});
   }
-  for (std::int64_t least = shortest_;; least *= 2) {
-    std::erase_if(holds, [&](const Hold& h) { return h.length() < least; });
-    if (holds.size() <= kMost) break;
+  std::erase_if(holds, [&](const Hold& h) { return h.length() < shortest_; });
+  if (holds.size() > kMost) {
+    std::nth_element(holds.begin(), holds.begin() + kMost, holds.end(), [](const Hold& a, const Hold& b) { return a.length() > b.length(); });
+    holds.resize(kMost);
+    std::sort(holds.begin(), holds.end(), [](const Hold& a, const Hold& b) { return a.from < b.from; });
   }
   // The rest changes. The first hold reaches back to the beginning and the last one on to the end, whatever the table.
   for (std::size_t k = 1; k < holds.size(); ++k) {
