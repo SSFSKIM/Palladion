@@ -207,7 +207,7 @@ class Cut:
         historical = self.state._scene().frame_clock == "manim"
         for change in item.changes():
             h = self.handles[id(change.node)]
-            if resumes_binding(change.node, change.prop, historical=historical):
+            if resumes_binding(self.state.state(h).node, change.prop, historical=historical):
                 held = self.held.get(id(change.node), False)
                 if historical or held or not maps(item, change.prop):
                     continue  # the live value comes back at the end

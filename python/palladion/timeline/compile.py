@@ -231,6 +231,8 @@ class _Write(Enum):
     PERSIST = auto()   # retain the result after the clip
     OVERRIDE = auto()  # take over until release
     OFFSET = auto()    # add the local displacement to the binding until release
+    SET = auto()       # the binding from here on (`mapped.Bindings`)
+    KEEP = auto()      # persist, in the binding: a line gives the property another one later
 
 
 class Compiler(PresenceMixin):
@@ -270,6 +272,7 @@ class Compiler(PresenceMixin):
         self.authors: dict[tuple, list] = {}  # (node id, property) -> the animations that write it (`writers`)
         self._group_conflict = None
         self.maps = mapped.Maps()
+        self.bindings = mapped.Bindings(self)
         self.only = None  # the one frame this compile writes (`oneframe.OneFrame`); None: the scene
         self._linear_changes: dict[tuple, set] = {}  # (writer id, node id) -> channels sharing a pivot
         self.written: dict[tuple, list] = {}  # (node id, property) -> (leaf, authors, end, begin) per clip
@@ -1448,7 +1451,7 @@ class Compiler(PresenceMixin):
                     nodes.setdefault(nid, self.touched[nid][0])
             for n in list(nodes.values()):
                 # a path's points count where what they read may move during the item (else no warp holds them)
-                if any(p != "z_index" and (p != "geometry" or self._moves_during(n, a)) for p in _followed(n)):
+                if any(p != "z_index" and (p != "geometry" or self._moves_during(n, a)) for p in self.followed(n, a)):
                     self._refuse_short(
                         a, child, f"what {_name(n)} follows and {type(a).__name__} does not write would follow "
                                   f"again from {type(a).__name__}'s end, while what it writes holds",
@@ -2434,7 +2437,10 @@ class Compiler(PresenceMixin):
         item = self.current
         if item is not None and self._is_live(node, prop, item):
             return _Write.SKIP
-        if item is None or not resumes_binding(node, prop, historical=self._manim_clock()):
+        said = None if item is None else self.bindings.at(node, prop, item)
+        if said is not None and (said.sets or not said.live):
+            return _Write.SET if said.sets else _Write.KEEP if said.later else _Write.PERSIST
+        if said is None and (item is None or not resumes_binding(node, prop, historical=self._manim_clock())):
             return _Write.PERSIST
         if self._manim_clock():
             return self._historical_write(node, prop, interval)
@@ -2765,6 +2771,16 @@ class Compiler(PresenceMixin):
             return any(nid == id(node) and xid in scope for nid, _, xid in live)
         return any((id(node), prop, xid) in live for xid in scope)
 
+    def followed(self, node: Node, item: Item) -> list[str]:
+        """The properties of `node` that follow an expression when `item` plays: those it was made with (`_followed`),
+        unless a line has given them another value since, and those a line gave one to follow (`mapped.Bindings`)."""
+        made = _followed(node)
+        given = [p for (nid, p) in self.bindings.of if nid == id(node)]
+        if not given:
+            return made
+        said = {p: self.bindings.at(node, p, item) for p in dict.fromkeys([*made, *given])}
+        return [p for p, at in said.items() if (p in made if at is None else at.live)]
+
     def freeze_unwritten(self) -> None:
         """Holds the followed properties a suspending leaf's frozen nodes have and it does
         not write, planned over all leaves together so each property has one writer at any
@@ -3067,7 +3083,7 @@ class Compiler(PresenceMixin):
             for n in self._expression_holds(item).values():
                 if not self._suspends(item, iv, n):  # brief, or a read-only node's follow (its owner's)
                     continue
-                for prop in _followed(n):
+                for prop in self.followed(n, item):
                     if prop == "z_index" or (live and self._is_live(n, prop, item)):
                         continue
                     if prop == "geometry" and not self._moves_during(n, item):
@@ -3247,7 +3263,8 @@ class Compiler(PresenceMixin):
         self._wrote(node, c.prop, c.stretches, c.from_scene, c.chain, deepens=c.deepens,
                     planar=c.tween is not None and _about_out(c.tween[0]) and _about_out(c.tween[1]), by=c.by)
         site = self.current.site if self.current is not None else None
-        if c.tween is not None and not relative and mode is not _Write.MAP:
+        inside = mode in (_Write.MAP, _Write.SET, _Write.KEEP)  # the edit is the binding's, no clip
+        if c.tween is not None and not relative and not inside:
             start, end, rate = c.tween
             if clock is not None:
                 rate = _rate_on(clock, rate)
@@ -3278,13 +3295,13 @@ class Compiler(PresenceMixin):
                                  f"{len(out)}")
             return out
 
-        if mode is _Write.MAP:
-            self.maps.record(self, c, interval, fn)
+        if inside:
+            self.maps.record(self, c, interval, fn, mode.name)
         else:
             clip = self._exprs(node.progress(c.prop, fn, during=interval, release=release, site=site))
             if relative:
                 self.maps.offsets.append((node, clip, clip.expr and delta))  # `fn` leaves delta where it is traced
-        self._clip_written(node, c.prop, c.by, None if release else (lambda cur: fn(1.0, *cur)))
+        self._clip_written(node, c.prop, c.by, None if release and mode is not _Write.KEEP else (lambda cur: fn(1.0, *cur)))
 
     def _comes_back(self, c: Change) -> None:
         """Notes that a paint which follows a value shows it again when `c` ends (`_say_what_comes_back`), where
@@ -3719,7 +3736,7 @@ class Compiler(PresenceMixin):
         while n is not None:
             chain.append(n)
             n = n.parent
-        if any(_follows(x, prop) for x in chain for prop in ("translation", "rotation", "angle", "scale")):
+        if any(p in _PLACE for x in chain for p in self.followed(x, item)):
             return True
         ids = {id(x) for x in chain}
         mine = set()  # item, the groups that hold it and the members it holds
@@ -4605,6 +4622,9 @@ def _function_reads(node: Node) -> list[str]:
         if got not in out:
             out.append(got)
     return out or ["what it reads"]
+
+
+_PLACE = frozenset(("translation", "rotation", "angle", "scale"))
 
 
 class PaintComesBackWarning(UserWarning):

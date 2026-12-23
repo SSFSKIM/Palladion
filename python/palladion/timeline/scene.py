@@ -449,7 +449,6 @@ class Scene:
         for m in mobjects:
             refuse_solids(m, "Scene.add_foreground_mobjects")
         if self._line_plays("add_foreground_mobjects", mobjects):
-            self._in_front = [f for f in self.foreground_mobjects if not any(f is m for m in mobjects)] + list(mobjects)
             return self
         old, old_manim = list(self._foreground), self._manim
         self._foreground = [f for f in self._foreground if not any(f is m for m in mobjects)] + list(mobjects)
@@ -470,7 +469,6 @@ class Scene:
         collection holding one dissolving into its other members: they stay on screen
         where they are, as in Manim, which restructures its foreground list only."""
         if self._line_plays("remove_foreground_mobjects", to_remove):
-            self._in_front = _restructured(self.foreground_mobjects, _families(to_remove))
             return self
         self._foreground = _restructured(self._foreground, _families(to_remove))
         manim = self._manim.copy()
@@ -481,6 +479,17 @@ class Scene:
 
     def remove_foreground_mobject(self, mobject) -> Scene:
         return self.remove_foreground_mobjects(mobject)
+
+    def _foreground_says(self, item) -> None:
+        """Has the foreground, as `item`, which a line or a `Do` played, leaves it."""
+        from palladion.animation.remove import Remove
+
+        gone = isinstance(item, Remove)
+        said = False if gone else next((v for what, _, v in item._said() if what == "foreground"), None)
+        if said is not None:
+            given = vars(item).get("_subjects_given") or item.mobjects
+            left = _restructured(self.foreground_mobjects, {id(m) for m in given} if said or gone else _families(given))
+            self._in_front = left + list(given) if said else left
 
     @property
     def foreground_mobjects(self) -> list:
@@ -582,7 +591,6 @@ class Scene:
     def clear(self) -> Scene:
         """Takes everything off the scene, the foreground mobjects too."""
         if self._line_plays("clear", ()):
-            self._in_front = []
             return self
         self._edit([], "Scene.clear", foreground=[])
         manim = self._manim.copy()
@@ -600,15 +608,22 @@ class Scene:
         if not self._plays or plain_reads._OFF:
             return False
         self._require_active_script(method)
+        if (item := self._list_item(method, mobjects)) is not None:
+            self._at_line(item)
+        return True
+
+    _LISTS = frozenset(("add", "remove", "replace", "clear", "bring_to_front", "bring_to_back", "add_foreground_mobjects",
+                        "add_foreground_mobject", "remove_foreground_mobjects", "remove_foreground_mobject"))
+
+    def _list_item(self, method: str, mobjects):
+        """What `scene.<method>(*mobjects)` does at a moment of the timeline (`animation.add.listed`)."""
         from palladion.animation.add import listed
 
         if method == "clear":  # whatever the film has shown so far
             shown = [*self._handles, *(h for it in self._timeline_items() if hasattr(it, "mobjects")
                                        for h in (*it.mobjects, getattr(it, "target_mobject", None)) if h is not None)]
             mobjects = list({id(h): h for h in shown if h.node is not None or h._submobjects}.values())
-        if (item := listed(method, *mobjects)) is not None:
-            self._at_line(item)
-        return True
+        return listed(method, *mobjects)
 
     @property
     def _manim_list(self) -> list:

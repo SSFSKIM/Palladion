@@ -17,7 +17,7 @@ Both are asked of the expressions, on numbers (`Move._kinds`, `_Moved`), not of 
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from functools import cmp_to_key
 
 import numpy as np
@@ -27,6 +27,7 @@ from palladion.core import nodes as N
 from palladion.core.nodes import Node, Tracker
 from palladion.ir.diagnostics import DiagnosticError
 
+from .composition import _reads_live
 from .presence import _read_targets, _subtree
 from .view import carry_marks
 
@@ -650,8 +651,12 @@ class _Inputs:
         self.compiler._exprs(t.progress("value", lambda p, *_: (a, b), during=self.interval, site=self.site))
         return t, (t.read("value"), t.read("value", 1))
 
-    def apply(self, expr, cur, given):
-        """`expr` with its parameters bound to `given`; the edit of `cur` once the move begins."""
+    def apply(self, expr, cur, given, live=False):
+        """`expr` with its parameters bound to `given`; the edit of `cur` once the move begins. `live`: the inputs
+        of `expr` stay live, as a binding's do."""
+        if live:
+            expr = X.replace_leaves(expr, lambda e: given[e.index - 1] if e.op == X.Op.Param and e.index else None)
+            return tuple(X.where(self.active > 0., y, x) for x, y in zip(cur, expr, strict=True))
         # Only the input of the map stays live. An argument supplied to a
         # move (e.g. an expression for the distance) holds its end value.
         inputs = list({id(e): e for root in expr for e in X.leaves(root)
@@ -669,14 +674,93 @@ class _Inputs:
         return tuple(x if x is y else X.where(self.active > 0., y, x) for x, y in zip(cur, out, strict=True))
 
 
+@dataclass(frozen=True)
+class _Said:
+    live: bool  # what the property goes by at the item follows something
+    later: bool  # a line after the item gives it another binding
+    sets: bool  # the item itself does
+
+
+class Bindings:
+    """What a property goes by at each moment, where a line after a play says that it is something else from there
+    on (`animation.follows`). Until the first such line it goes by what it was made with."""
+
+    def __init__(self, compiler):
+        self.compiler, self.of = compiler, {}
+
+    def say(self, item, node, prop, value) -> None:
+        """`item`, which is being planned, gives `node`'s `prop` `value` to go by."""
+        said = self.of.setdefault((id(node), prop), (node, []))[1]
+        at = next((i for i, (x, _) in enumerate(said) if self.compiler.before(item, x)), len(said))
+        said.insert(at, (item, _reads_live([v for v in value if isinstance(v, X.Expr)])))
+
+    def at(self, node, prop, item):
+        """What is said of `node`'s `prop` at `item`, or None where no line gives it a value to follow."""
+        said = self.of.get((id(node), prop))
+        if said is None:
+            return None
+        c, found, later = self.compiler, None, False
+        if not any(live for _, live in said[1]) and not self._made_live(node, prop):
+            return None
+        for x, live in said[1]:
+            if x is item:
+                return _Said(live, False, True)
+            if c.before(x, item):
+                found = live
+            elif c.before(item, x):
+                later = True
+            else:
+                raise DiagnosticError(
+                    "PROPERTY_CONFLICT", f"{_named(node)}'s {prop} is given another value to go by while "
+                    f"{type(item).__name__} changes it, and nothing says which of the two is first. "
+                    f"{c.put_in_order(item, x)}", *item.site[:2])
+        live = self._made_live(node, prop) if found is None else found
+        return _Said(live and prop != "value", later, False)  # a tracker's own assignments take over from its driver
+
+    def _made_live(self, node, prop) -> bool:
+        from .compile import resumes_binding
+
+        return resumes_binding(node, prop, historical=self.compiler._manim_clock())
+
+    def check(self, now) -> None:
+        """Refuses what changes a property by itself, in no edit of its binding, before a line gives it another
+        one: it would hold over it."""
+        c = self.compiler
+        for (nid, prop), (node, said) in self.of.items():
+            if (nid, prop) not in now:
+                continue
+            for clip in node.clips(prop):
+                by = c.item_of.get(id(clip.interval))
+                if clip.release or clip.additive or by is not None and all(c.before(x, by) for x, _ in said):
+                    continue
+                x = next((x for x, _ in said if by is None or not c.before(x, by)), said[0][0])
+                raise DiagnosticError(
+                    "MANIM_FORM_UNSUPPORTED", f"{x._method}(...) gives {_named(node)}'s {prop} a value to go by from this "
+                    f"line on, and before it {_by(by)} holds that {prop} where it left it. Say what it follows before "
+                    "the first play, or give a second object the value and show it here (`scene.replace(x, y)`)",
+                    *x.site[:2])
+
+
+def _named(node) -> str:
+    from .compile import _name
+
+    return _name(node)
+
+
+def _by(item) -> str:
+    return "an updater" if item is None else f"{type(item).__name__} at {item.site[0].rsplit('/', 1)[-1]}:{item.site[1]}"
+
+
 class Maps:
     def __init__(self):
         self.offsets = []
         self.edits = {}  # id(interval) -> (interval, [(item, change, writer, fn)])
 
-    def record(self, compiler, c, interval, fn):
-        writer, = c.by or (compiler.current,)
-        self.edits.setdefault(id(interval), (interval, []))[1].append((compiler.current, c, writer, fn))
+    def record(self, compiler, c, interval, fn, mode="MAP"):
+        """An edit of a binding: "MAP" moves what it finds, "KEEP" leaves the value it ends at, "SET" is another
+        binding from there on."""
+        writer = None if mode != "MAP" else next(iter(c.by), compiler.current)
+        self.edits.setdefault(id(interval), (interval, []))[1].append((compiler.current, c, writer, fn, mode))
 
     def apply(self, compiler):
         now, clocks = {}, set()  # each binding as the edits so far leave it
@@ -696,17 +780,22 @@ class Maps:
         cuts = _Cuts(compiler)
         for iv, edits, clips in self._in_order(compiler, cuts):
             moves, made = {}, []
-            for _, c, writer, fn in edits:
-                if id(writer) not in moves:
-                    moves[id(writer)] = Move(writer, c.chain, base, drawings, clocks)
-                expr, inputs = moves[id(writer)].expression(c, fn, X.param())
+            for _, c, writer, fn, mode in edits:
+                n = getattr(type(c.node), c.prop).components
+                if mode == "MAP":
+                    if id(writer) not in moves:
+                        moves[id(writer)] = Move(writer, c.chain, base, drawings, clocks)
+                    expr, inputs = moves[id(writer)].expression(c, fn, X.param())
+                else:
+                    expr = fn(X.param(), *(X.param(i + 1) for i in range(n)))
+                    inputs = [(c.node, c.prop, i) for i in range(n)]
                 given = [X.lift(_components(base(n, p))[i]) for n, p, i in inputs]
-                made.append((c.node, c.prop, tuple(map(X.lift, expr)), given))
+                made.append((c.node, c.prop, tuple(map(X.lift, expr)), given, mode == "SET"))
             if cuts.instant(iv):
                 live = {(id(c.node), c.prop) for x, es in self.edits.values()
-                        if x is iv or cuts.follows(x, iv) for _, c, _, _ in es}
+                        if x is iv or cuts.follows(x, iv) for _, c, *_ in es}
                 before = _Before(compiler, cuts, now, iv, live, drawings)
-                made = [(node, prop, before.expr(expr), given) for node, prop, expr, given in made]
+                made = [(node, prop, before.expr(expr), *rest) for node, prop, expr, *rest in made]
                 for _, clip in clips:
                     before.take(clip)
                 for node, clip in clips:
@@ -714,9 +803,10 @@ class Maps:
             if edits:
                 inputs = _Inputs(compiler, iv, edits[0][0].site)
                 clocks.add(id(inputs.clock))
-            for node, prop, expr, given in made:
+            for node, prop, expr, given, live in made:
                 n = getattr(type(node), prop).components
-                now[id(node), prop] = node, inputs.apply(expr, tuple(given[:n]), given)
+                now[id(node), prop] = node, inputs.apply(expr, tuple(given[:n]), given, live)
+        compiler.bindings.check(now)
         for (_, prop), (node, cur) in now.items():
             setattr(node, prop, cur[0] if len(cur) == 1 else cur)
         # Returning accents ride the final binding, even when listed first.
@@ -754,7 +844,7 @@ class Maps:
         """Refuses two edits of one binding that no time puts apart. They are writers of the same
         property even though the engine sees clips of different trackers."""
         for node, prop in {(id(c.node), c.prop): (c.node, c.prop) for _, es in self.edits.values()
-                           for _, c, _, _ in es}.values():
+                           for _, c, *_ in es}.values():
             def order(a, b, node=node, prop=prop):
                 if compiler.before(a, b):
                     return -1

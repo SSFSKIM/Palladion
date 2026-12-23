@@ -69,6 +69,7 @@ from palladion.theme.colors import _computed, srgb_to_linear
 from palladion.theme.colors import color as _color
 from palladion.timeline.animation import Animation, Change, _length
 
+from . import at_line
 from .at_line import IN_PLACE
 from .frame import add, affine_vector
 from . import constant_points as CP
@@ -2299,6 +2300,8 @@ class Always:
         views = _Views(captured=False)
 
         def update(*args, **kwargs):
+            if at_line.plays(self._handle, lambda: at_line.always_item(self._handle, name, args, kwargs)):
+                return self
             token = OWN_READS_LIVE.set(True)  # a box that follows a value is read at each instant here
             try:
                 method(*[views.viewed(a) for a in args], **{k: views.viewed(v) for k, v in kwargs.items()})
@@ -2307,6 +2310,7 @@ class Always:
             return self
 
         update.__code__ = update.__code__.replace(co_name=name)  # read as the author's method (`_caller_name`)
+        update._always = self._handle, name
         return update
 
 

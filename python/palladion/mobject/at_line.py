@@ -110,6 +110,7 @@ def _made_at_line(fn, name: str, *, setter: bool = False):
         return None if setter or name in _NOTHING else self
 
     edit.__code__ = edit.__code__.replace(co_name=fn.__code__.co_name)  # read as the author's method
+    edit._at_line = name
     return edit
 
 
@@ -129,12 +130,49 @@ def install(cls) -> None:
                 setattr(base, name, _made_at_line(fn, name))
 
 
+def item_of(fn, args, kwargs):
+    """The item that makes, at its place in a play, the change the call `fn(*args, **kwargs)` makes at a line
+    (`animation.Do`); None where `fn` is no such method of an object, the scene or its camera's frame."""
+    from palladion.animation.add import _Say
+    from palladion.plot.camera import CameraFrame
+    from palladion.timeline.scene import Scene
+
+    from .handle import Mobject
+
+    if (always := getattr(fn, "_always", None)) is not None:
+        h, name = always
+        made = always_item(h, name, args, kwargs)
+    else:
+        h, name = getattr(fn, "__self__", None), getattr(fn, "__name__", "")
+        if isinstance(h, Scene) and name in Scene._LISTS:
+            made = h._list_item(name, args)
+        elif isinstance(h, CameraFrame) and callable(getattr(type(cut := h.animate(run_time=0)), name, None)):
+            made = getattr(cut, name)(*args, **kwargs)
+        elif isinstance(h, Mobject) and hasattr(getattr(type(h), name, None), "_at_line"):
+            if name in _MEMBERS:
+                made = Regrouped
+            else:
+                made = change(h, name, args, kwargs)
+        else:
+            return None
+    if made is Regrouped or isinstance(made, Regrouped):
+        raise NotImplementedError(
+            f"Do({name}) would change the members of {h!r} inside a play, which happens only between plays: write "
+            f"`x.{name}(...)` on a line of its own, after the play it is to follow")
+    if made is None:
+        made = _Say(h)
+    made.__dict__["_line"] = True
+    return made
+
+
 def change(handle, name: str, args=(), kwargs=None, *, setter: bool = False):
     """The item of no length that makes the change `handle.<name>(*args, **kwargs)` (`setter`:
     `handle.<name> = args[0]`) makes, or None where it changes nothing."""
     from .animate import POINTWISE_FORMS, scales_plainly
 
     kwargs = kwargs or {}
+    if name not in _NOT_FOLLOWED and _follow_something((*args, *kwargs.values())):
+        return _followed(handle, name, args, kwargs, setter)
     if (made := _NAMED.get(name)) is not None and (item := made(handle, *args, **kwargs)) is not None:
         return item
     refused = None
@@ -142,6 +180,8 @@ def change(handle, name: str, args=(), kwargs=None, *, setter: bool = False):
         chain = handle.animate(run_time=0)
         try:
             chain = chain.set(**{name: args[0]}) if setter else getattr(chain, name)(*args, **kwargs)
+            if _paints_what_follows(chain):
+                return _followed(handle, name, args, kwargs, setter)
             if not _leans(chain):
                 return chain
         except (NotImplementedError, TypeError, DiagnosticError) as e:
@@ -247,12 +287,136 @@ def _worked_out(h, name: str, args, kwargs, setter: bool):
     if shaped:
         now._submobjects = [m for m in now._submobjects if id(m) in ours]
         item = Transform(h, now, run_time=0)
+        item._read_at_line = name
         item._comes_out_as = [(real, b) for real, b in zip(families[0], families[2])]
     else:
         item = Parallel(*painted) if len(painted) > 1 else painted[0] if painted else None
     if joins is None:
         return item
     return Regrouped(item, h, joins, {k: v for k, v in vars(now).items() if k not in vars(was)})
+
+
+# -- a value from here on --------------------------------------------------------------------------
+_NOT_FOLLOWED = {"visible", "z_index", "set_z_index", "add_updater", "remove_updater", "become", "set_order"} | _MEMBERS
+
+
+def _follow_something(args) -> bool:
+    """Whether an argument is a value that changes with the film, or holds one."""
+    from palladion.expr.containers import expressions
+    from palladion.timeline.composition import _reads_live
+
+    return _reads_live(expressions(list(args), []))
+
+
+def _paints_what_follows(chain) -> bool:
+    """Whether the chain gives a paint to what has one that follows a value now."""
+    from palladion.timeline.compile import _follows
+
+    return any(_follows(now(v._real).node, p) for v in chain._views.views.values() if v._real.node is not None
+               for p in v._paint if p in _PAINT)
+
+
+def always_item(handle, name: str, args, kwargs):
+    """What `handle.always.<name>(...)` does at a line after a play."""
+    from palladion.mobject.handle import Mobject
+
+    values = (*args, *kwargs.values())
+    follows = _follow_something(values) or any(isinstance(m, Mobject) for v in values for m in (
+        v if isinstance(v, (list, tuple)) else (v,)))
+    return _followed(handle, name, args, kwargs, False, always=True) if follows else change(handle, name, args, kwargs)
+
+
+def _followed(h, name: str, args, kwargs, setter: bool, always: bool = False):
+    """The edit made on a copy of `h` as it stands at this line, as before the first play: what the copy goes by
+    after it, `h` goes by from here on."""
+    from dataclasses import replace
+
+    from palladion import expr as X
+    from palladion.animation.follows import Follows
+    from palladion.core.nodes import ReadTarget
+    from palladion.tex.changing import ChangeDecimalToValue
+    from palladion.tex.numbers import DecimalNumber
+    from palladion.timeline.presence import _subtree
+
+    if name == "set_value" and isinstance(h, DecimalNumber):  # it goes by its tracker
+        h = h.value_tracker or ChangeDecimalToValue(h, h.number, run_time=0).tracker
+    was, now = (h.copy() if script() is None else script().placed_copy(h) for _ in range(2))
+    families = [x.get_family() for x in (h, was, now)]
+    if len({len(f) for f in families}) > 1:  # drawn by a morph, of other parts than its own
+        raise NotImplementedError(
+            f"{name}(...) gives {h!r} a value to go by from this line on, and an earlier play left it drawn as a shape "
+            "of other parts: write ReplacementTransform(x, y) for that play, and give y the value")
+    if setter:
+        setattr(now, name, args[0])
+    else:
+        getattr(now.always if always else now, name)(*args, **kwargs)
+    pairs, seen = [], set()
+    for real, a, b in zip(*families, strict=True):
+        if real.node is None:
+            continue
+        trees = [_subtree(x.node) for x in (real, a, b)]
+        if len({len(t) for t in trees}) > 1:
+            raise _no_binding(h, name)
+        _hold_points(a, b)
+        pairs += [(real, *ns) for ns in zip(*trees, strict=True) if id(ns[0]) not in seen]
+        seen.update(map(id, trees[0]))
+    ours = {id(n): r for _, r, *copies in pairs for n in copies}
+
+    def own(e):  # what the copy reads of itself, `h` reads of itself
+        if e.op == X.Op.Read and isinstance(e.owner, ReadTarget) and (
+                id(e.owner.node) in ours or id(e.owner.frame) in ours):
+            r = e.owner
+            return X.read(replace(r, node=ours.get(id(r.node), r.node), frame=ours.get(id(r.frame), r.frame)))
+
+    def goes_by(node, prop) -> tuple:
+        v = node.base(prop)
+        v = tuple(v) if isinstance(v, tuple) else (v,)
+        return X.replace_leaves(v, own) if any(isinstance(x, X.Expr) for x in v) else v
+
+    sets = []
+    for owner, real, a, b in pairs:
+        if type(a) is not type(b) or any(not _same(vars(a).get(k), vars(b).get(k))
+                                         for k in (vars(a).keys() | vars(b).keys()) - _IDENTITY if not k.startswith("_palladion")):
+            raise _no_binding(h, name)
+        sets += [(owner, real, prop, other, one) for prop in a.stated_properties().keys() | b.stated_properties().keys()
+                 if not _same(one := goes_by(a, prop), other := goes_by(b, prop))]
+    item = Follows(h, sets, now, list(zip(families[0], families[2])), f"{'always.' if always else ''}{name}")
+    item._read_at_line = name
+    return item
+
+
+def _hold_points(a, b) -> None:
+    """Has `b`, an edited copy of `a`, stand where it does by its node, over `a`'s own points: an edit moves the
+    points by whatever in it follows nothing. Nothing where they are no image of `a`'s."""
+    import numpy as np
+
+    from .frame import add, linear_of
+
+    P, Q = a.__dict__.get("_pts"), b.__dict__.get("_pts")
+    if P is None or Q is None or P.dtype == object or Q.dtype == object or P.shape != Q.shape or not len(P) or \
+            np.array_equal(P, Q):
+        return
+    size = max(1.0, float(np.abs(Q).max()))
+    drawn, k, turn = P @ linear_of(a.node).T, 1.0, 0.0
+    if np.ptp(Q - drawn, axis=0).max() > 1e-9 * size:  # sized and turned too, all alike
+        flat = [(X - X.mean(axis=0))[:, :2] @ [1.0, 1j] for X in (drawn, Q)]
+        z = np.vdot(flat[0], flat[1]) / np.vdot(flat[0], flat[0])
+        k, turn = float(abs(z)), float(np.angle(z))
+        c, s = np.cos(turn), np.sin(turn)
+        drawn = drawn @ (k * np.array([[c, s, 0.0], [-s, c, 0.0], [0.0, 0.0, 1.0]]))
+        if np.ptp(Q - drawn, axis=0).max() > 1e-9 * size or np.any(a.node.base("rotation")[:2]):
+            return
+    by = (Q - drawn).mean(axis=0)
+    b._pts, b.node.verbs, b.node.points = P, a.node.verbs, a.node.points
+    b.node.translation = tuple(add(x, float(d)) for x, d in zip(b.node.base("translation"), by))
+    b.node.rotation, b.node.angle = a.node.base("rotation"), a.node.base("angle") + turn
+    b.node.scale = tuple(k * x for x in a.node.base("scale"))
+
+
+def _no_binding(h, name: str):
+    return NotImplementedError(
+        f"{name}(...) gives the shape of {h!r} a value to follow after a play, and only a shape made so follows one: "
+        "make it so before the first play, and show it here (`x.visible = False` there, `x.visible = True` here)")
 
 
 class Regrouped:
@@ -272,22 +436,28 @@ class Regrouped:
                 setattr(self.h, name, v)
 
 
+def _same(x, y) -> bool:
+    """Whether two values are one: of what follows something, the same expression."""
+    import numpy as np
+
+    from palladion.expr import Expr
+
+    if isinstance(x, np.ndarray) or isinstance(y, np.ndarray):
+        return np.shape(x) == np.shape(y) and bool(np.all(np.asarray(x) == np.asarray(y)))
+    if isinstance(x, tuple) and isinstance(y, tuple):
+        return len(x) == len(y) and all(map(_same, x, y))
+    return x is y or type(x) is type(y) and not isinstance(x, Expr) and bool(x == y)
+
+
 def _differs(a, b) -> set:
     """What `b`, a copy of `a`'s node, no longer shares with it: its paint by name, "shape" for its points and
     its place, and any other attribute by name."""
-    import numpy as np
-
-    def same(x, y) -> bool:
-        if isinstance(x, np.ndarray) or isinstance(y, np.ndarray):
-            return np.shape(x) == np.shape(y) and bool(np.all(np.asarray(x) == np.asarray(y)))
-        return x is y or type(x) is type(y) and bool(x == y)
-
     one, other = a.stated_properties(), b.stated_properties()
     out = {p if p in _PAINT else "shape" if p in ("translation", "rotation", "angle", "scale") else p
-           for p in one.keys() | other.keys() if not same(one.get(p), other.get(p))}
+           for p in one.keys() | other.keys() if not _same(one.get(p), other.get(p))}
     attrs = (vars(a).keys() | vars(b).keys()) - _IDENTITY
     out |= {"shape" if k in ("points", "verbs") else k for k in attrs
-            if not k.startswith("_palladion") and not same(vars(a).get(k), vars(b).get(k))}
+            if not k.startswith("_palladion") and not _same(vars(a).get(k), vars(b).get(k))}
     return out if type(a) is type(b) else {"kind"}
 
 
@@ -310,7 +480,10 @@ def _set_value(h, value):
 
     if isinstance(h, DecimalNumber):
         from palladion.tex.changing import ChangeDecimalToValue
+        from palladion.timeline.compile import _follows
 
+        if (tracker := h.value_tracker) is not None and _follows(now(tracker).node, "value"):
+            return _followed(h, "set_value", (value,), {}, False)
         return ChangeDecimalToValue(h, value, run_time=0)
 
 
@@ -318,7 +491,7 @@ def _increment_value(h, delta_t=1):
     from palladion.tex.numbers import DecimalNumber, Integer
 
     if isinstance(h, DecimalNumber):
-        shown = None if h.__dict__.get("_follow") is None else script().shown(h)
+        shown = None if h.__dict__.get("_follow") is None or script() is None else script().shown(h)
         shown = h.number if shown is None else shown
         return _set_value(h, (h._rounded(shown) if isinstance(h, Integer) else shown) + delta_t)
 

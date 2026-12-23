@@ -498,6 +498,7 @@ class ScriptState:
         self.frame_unknown = None  # `(the animation, why)` where that is not known
         self._framing = False  # whether the play being taken moves it
         self._answers: dict[int, tuple] = {}  # id(handle) -> (weakref, version, what a read of it answers)
+        self._placing = False  # whether a copy made now is for its place alone (`placed_copy`)
         self._temps: dict[int, weakref.ref] = {}  # copies made for one read, read as shadows (`_temporary`)
 
     # -- the shadows ---------------------------------------------------------------------
@@ -829,6 +830,7 @@ class ScriptState:
         for leaf in leaves:
             self._reads(list(vars(leaf.item).values()))
             self._comes_and_goes(leaf.written or leaf.item)
+            self._scene()._foreground_says(leaf.item)
             for what, h, value in leaf.item._said():
                 if what in ("z_index", "visible"):
                     with settling():
@@ -863,6 +865,7 @@ class ScriptState:
                     self.pinned.append(h)
         from .order import Order
 
+        self._refuse_stale(acting)
         holds = self._holds(leaves)
         order = Order(item, self._scene().core) if len(leaves) > 1 or holds else None
         units = self._in_order(item, acting, order)
@@ -895,6 +898,24 @@ class ScriptState:
                     if cut is not None:
                         cut.publish()
         self._answers.clear()
+
+    def _refuse_stale(self, acting) -> None:
+        """Refuses `Do(x.method)` where the change was worked out from `x` as the play finds it (`at_line`) and
+        something else in the play changes `x`."""
+        from palladion.mobject.membership import reachable
+
+        for leaf in acting if len(acting) > 1 else ():
+            if (name := vars(leaf.item).get("_read_at_line")) is None:
+                continue
+            h = leaf.item.mobject
+            mine = {id(x) for x in reachable([h])}
+            other = next((o.item for o in acting if o is not leaf and any(
+                id(x) in mine for x in reachable(_touched(o.item)))), None)
+            if other is not None:
+                raise DiagnosticError(
+                    "MANIM_FORM_UNSUPPORTED", f"Do({name}) gives {h!r} what it works out from {h!r} as this play finds "
+                    f"it, and {_written(other)} at {_where(other.site)} changes {h!r} in the same play: write "
+                    f"`x.{name}(...)` on a line of its own, between two plays", *leaf.item.site[:2])
 
     def _fits(self, acting, order) -> dict:
         """Checks each motion into an area (`layout/moving_in.py`) that starts from what stands before the play.
@@ -1452,6 +1473,7 @@ class ScriptState:
         from palladion.animation import add as _add, do as _do, remove as _remove
         from palladion.animation.creation import Create, DrawBorderThenFill, ShowIncreasingSubsets, Write
         from palladion.animation.fading import FadeIn, FadeOut
+        from palladion.animation.follows import Follows
         from palladion.animation.growing import GrowArrow, GrowFromCenter, GrowFromEdge, GrowFromPoint, SpinInFromNothing
         from palladion.animation.homotopies import ApplyWave
         from palladion.animation.indication import (Circumscribe, Flash, FocusOn, Indicate, ShowPassingFlash,
@@ -1493,6 +1515,8 @@ class ScriptState:
         # any rate. Cases "fade_transform", "fade_transform_there_and_back", "fade_transform_pieces".
         if kind in (FadeTransform, FadeTransformPieces):
             return _NOOP_DECISION
+        if kind is Follows:
+            return _Decision(_REPLACE, item.mobject)
         if kind is ChangeDecimalToValue:  # the value it shows, which its tracker holds
             r = _ends(item, 1.0, end)
             return _Decision.edit(item.tracker, ()) if r == 1.0 else _NOOP_DECISION if r == 0.0 else _partway(r)
@@ -1777,7 +1801,8 @@ class ScriptState:
             for shadow in (self.memo.get(id(g)) for g in above(h)[1:]):
                 if shadow is not None:
                     shadow._submobjects = [new if m is was else m for m in shadow._submobjects]
-            self.unknown.pop(id(h), None)
+            if (mark := self.unknown.get(id(h))) is None or mark.reads is not _POINTS or type(item).__name__ != "Follows":
+                self.unknown.pop(id(h), None)
             self.pinned.append(h)
 
     def _replaced(self, item) -> None:
@@ -1979,7 +2004,7 @@ class ScriptState:
         placed = taken = False
         whole = False  # a read a placement leaves answered, of an object it moves as a whole
         for x, mark in self._marks(family):
-            if mark.refuses(name, h, x):
+            if mark.refuses(name, h, x) and not (self._placing and mark.reads is _POINTS):
                 _refuse_unknown(h, name, x, mark)
             partly = True
         for x in _contributors(family):
@@ -2075,6 +2100,15 @@ class ScriptState:
             if _is_handle(v):
                 self._temps[id(v)] = weakref.ref(v)
         return got
+
+    def placed_copy(self, h):
+        """`h.copy()`, whose place is `h`'s at this line; of what a `Transform` drew, whose own points are not
+        known here, with the points of the target it wears."""
+        self._placing = True
+        try:
+            return h.copy()
+        finally:
+            self._placing = False
 
     def _keep(self, h, version, decision: str) -> None:
         try:
