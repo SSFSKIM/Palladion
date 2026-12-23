@@ -191,7 +191,7 @@ std::shared_ptr<const Films> find_films(const PreparedView& v, U step, const sce
       }
       t.clear();
     }
-    if (std::getenv("FILMS_SAY")) std::fprintf(stderr, "draw %u edges %zu covered %.4f %s\n", draw, s->edges.size(), covered * 64. / (double(width) * height), covered < kLeast ? "small" : "");
+    if (std::getenv("FILMS_SAY")) std::fprintf(stderr, "draw %u edges %zu covered %.4f %s normal %.3f %.3f %.3f alpha %.3f flags %u\n", draw, s->edges.size(), covered * 64. / (double(width) * height), covered < kLeast ? "small" : "", s->normal[0], s->normal[1], s->normal[2], r.base[3], r.meta[0]);
     if (covered < kLeast) {
       out->spans.resize(had);
       ++refused["small"];
