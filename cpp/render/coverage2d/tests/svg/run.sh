@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# run.sh BIN SUITE WORK: the resvg suite's gradients, clips, masks and groups as our function draws them, against
-# resvg (compare.py has the rule and the folders).
+# run.sh BIN SUITE WORK: the resvg suite's gradients, clips, masks, groups and plain filters as our function draws them,
+# against resvg (compare.py has the rule and the folders).
 # BIN holds pld-n5-svg; SUITE is the suite's tests/tests directory (blob resvg-0.51.0.tar.gz of ci/blobs/c2.json);
 # WORK gets the pictures and results.txt. From the repository's root, inside tools/env.
 set -euo pipefail

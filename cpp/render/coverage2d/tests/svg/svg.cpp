@@ -41,6 +41,12 @@ struct Reader {
   }
 };
 
+schema::BlendMode blend(Reader& r) {
+  using B = schema::BlendMode;
+  return r.one_of<B>({{"normal", B::Normal}, {"plus", B::Plus}, {"multiply", B::Multiply}, {"screen", B::Screen},
+                      {"darken", B::Darken}, {"lighten", B::Lighten}, {"overlay", B::Overlay}, {"soft-light", B::SoftLight}});
+}
+
 scene::GeometryRef path(Reader& r) {
   std::vector<uint8_t> verbs;
   std::vector<scene::Vec2> points;
@@ -91,9 +97,7 @@ void draw(const std::string& file, const std::filesystem::path& to) {
       open.push_back(groups.size() - 1);
       g.first = uint32_t(draws.size());
       g.opacity = float(r.number());
-      using B = schema::BlendMode;
-      g.blend = r.one_of<B>({{"normal", B::Normal}, {"multiply", B::Multiply}, {"screen", B::Screen}, {"darken", B::Darken},
-                             {"lighten", B::Lighten}, {"overlay", B::Overlay}, {"soft-light", B::SoftLight}});
+      g.blend = blend(r);
       g.isolate = r.one_of<bool>({{"plain", false}, {"isolated", true}});
       g.clipped = r.one_of<bool>({{"open", false}, {"clipped", true}});
       g.mask = r.one_of<scene::MaskKind>({{"none", scene::MaskKind::None}, {"alpha", scene::MaskKind::Alpha}, {"luminance", scene::MaskKind::Luminance}});
@@ -122,7 +126,8 @@ void draw(const std::string& file, const std::filesystem::path& to) {
         d.paint = word == "linear" ? scene::PaintKind::Linear : scene::PaintKind::Radial;
         d.gradient = gradient(r);
         d.color = {0, 0, 0, 1};
-      } else if (word == "opacity") d.opacity = float(r.number());
+      } else if (word == "blend") d.blend = blend(r);
+      else if (word == "opacity") d.opacity = float(r.number());
       else throw std::runtime_error(file + ": " + word);
     }
   }

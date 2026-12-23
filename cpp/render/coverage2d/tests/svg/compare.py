@@ -1,5 +1,5 @@
-"""compare.py WORK SUITE: our pictures of the resvg suite's gradients, clips, masks and groups against resvg's (run.sh
-makes both).
+"""compare.py WORK SUITE: our pictures of the resvg suite's gradients, clips, masks, groups and plain filters against
+resvg's (run.sh makes both).
 
 WORK/<side>/<folder>/ holds <name>.draws, ours/<name>.pam and resvg/<name>.pam. A picture passes when
 
@@ -8,8 +8,8 @@ WORK/<side>/<folder>/ holds <name>.draws, ours/<name>.pam and resvg/<name>.pam. 
 
 A file passes at both sizes. One that needs what we don't draw (a note `outside`) isn't counted.
 
-For a list without groups there is a third picture, `exact`: every draw's colour at each pixel's centre in binary64,
-from the same list of draws. The last columns hold both to it, away from the shapes' edges: the most that
+For a list without groups, blends and filters there is a third picture, `exact`: every draw's colour at each pixel's
+centre in binary64, from the same list of draws. The last columns hold both to it, away from the shapes' edges: the most that
 each is off it where it is smooth over the pixel and its neighbours, and, where a hard or a sharp stop crosses a pixel
 or its neighbours, the most that ours is off its mean over the pixel (resvg takes the centre's colour there).
 
@@ -29,6 +29,8 @@ FOLDERS = {
     **{f"painting/{f}": 0 for f in ("isolation", "mix-blend-mode", "opacity")},
     **{f"structure/{f}": 0 for f in ("a", "defs", "g", "style", "style-attribute", "svg", "switch", "symbol",
                                      "systemLanguage", "transform", "transform-origin", "use")},
+    # Those that come down to draws and groups. Not feColorMatrix: resvg takes colours to linear light and back in 8 bits.
+    **{f"filters/{f}": 0 for f in ("feComposite", "feFlood", "feImage", "feOffset", "filter")},
 }
 SIDES = ("600", "0")
 
@@ -173,7 +175,7 @@ class List:
                 self.notes.append(rest)
             elif word == "draw":
                 self.draws.append(Draw())
-            elif word in ("group", "mask", "close"):
+            elif word in ("group", "mask", "close", "blend"):
                 self.grouped = True
             elif word != "end":
                 self.draws[-1].parse(line)
@@ -270,6 +272,7 @@ def one(work, side, name):
         return None, f"{name}\t{side}\t{e}", [0., 0., 0.]
     except ValueError as e:
         return False, f"{name}\t{side}\tFAILED: {e}", [0., 0., 0.]
+    draws.grouped |= name.startswith("filters/")
     r = judge(ours, theirs, draws)
     ok = r["inside"] <= 20 and r["edges"] <= .001 * r["pixels"]
     exact = [f"{r[k]:.{n}f}" if k in r else "-" for k, n in (("smooth", 3), ("ours", 2), ("resvg", 2), ("sharp", 2))]
