@@ -666,7 +666,7 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     return soft && soft->source() < count ? std::int64_t(soft->source()) : -1;
   };
   std::vector<std::vector<std::uint32_t>> below;
-  const auto look_into = [&](std::uint32_t source) {
+  const std::function<void(std::uint32_t)> look_into = [&](std::uint32_t source) {
     if (leads.count(source)) return;
     if (below.empty()) {
       below.resize(count);

@@ -6,6 +6,7 @@
 #include <map>
 
 #include "ink.h"
+#include "palladion/eval/reads.h"
 #include "sweep.h"
 
 namespace palladion::daemon::lint {

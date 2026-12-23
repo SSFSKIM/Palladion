@@ -4,6 +4,8 @@
 #include <cmath>
 #include <span>
 
+#include "palladion/eval/reads.h"
+
 namespace palladion::daemon::lint {
 
 namespace S = palladion::schema;
