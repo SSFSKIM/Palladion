@@ -35,12 +35,16 @@ groupshared uint sBent, sKind, sAt;
 
 uint4 wide(uint2 c) { return uint4(c.x & 0xFFFFu, c.x >> 16, c.y & 0xFFFFu, c.y >> 16); }
 uint2 narrow(uint4 c) { return uint2(c.x | (c.y << 16), c.z | (c.w << 16)); }
+uint2 cellIn(uint2 halves) {  // an overlay's colours are halves
+    const float4 v = float4(f16tof32(halves.x & 0xFFFFu), f16tof32(halves.x >> 16), f16tof32(halves.y & 0xFFFFu), f16tof32(halves.y >> 16));
+    return narrow(uint4(saturate(v) * 65535.0f + 0.5f));
+}
 uint2 cellOf(uint i) {  // of the kSide x kSide around the tile
     const uint2 at = uint2(i % uint(kSide), i / uint(kSide)) + uint(LAYER_TILE - LAYER_BORDER), t = at / uint(LAYER_TILE), in = at % uint(LAYER_TILE);
     const uint4 r = sRecords[3u * t.y + t.x];
-    if (r.x < OVERLAY_OPAQUE) return r.xy;
+    if (r.x < OVERLAY_OPAQUE) return cellIn(r.xy);
     const uint q = in.y * uint(LAYER_TILE) + in.x;
-    return r.x == OVERLAY_OPAQUE ? ((uint2*)(g.pixels + r.y))[q] : g.pixels[r.y + q].xy;
+    return cellIn(r.x == OVERLAY_OPAQUE ? ((uint2*)(g.pixels + r.y))[q] : g.pixels[r.y + q].xy);
 }
 uint2 inside(int2 c) { return sCells[uint((c.y + LAYER_BORDER) * kSide + c.x + LAYER_BORDER)]; }
 
@@ -70,7 +74,7 @@ void packLayer(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     }
     GroupMemoryBarrierWithGroupSync();
     uint4 least, most;
-    if (same) least = most = wide(sRecords[4].xy);
+    if (same) least = most = wide(cellIn(sRecords[4].xy));
     else [ForceUnroll] for (uint c = 0u; c < 4u; ++c) least[c] = sLeast[c], most[c] = sMost[c];
     const bool one = all(most - least <= uint(LAYER_NEAR));
     if (!one) {
@@ -96,7 +100,7 @@ void packLayer(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     }
     GroupMemoryBarrierWithGroupSync();
     uint* to = g.out + sAt;
-    if (sKind == LAYER_ONE && lane == 0u) *(uint2*)to = same ? sRecords[4].xy : inside(int2(8, 8));
+    if (sKind == LAYER_ONE && lane == 0u) *(uint2*)to = same ? cellIn(sRecords[4].xy) : inside(int2(8, 8));
     if (sKind == LAYER_EIGHTH && lane < 9u) ((uint2*)to)[lane] = inside(8 * int2(int(lane % 3u), int(lane / 3u)));
     if (sKind != LAYER_FULL) return;
     const uint4 span = most - least;
