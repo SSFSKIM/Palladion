@@ -86,29 +86,30 @@ GPU = dict(gpu="utilization.gpu", encoder="utilization.encoder", watts="power.dr
 
 
 def ticks():
-    """Idle processor seconds of the machine since it started, and the busy ones of each thread of this user's but our own: {(process, thread, name): s}."""
+    """Processor seconds since the machine started: idle ones, and those of each process of this build and each of its threads, {(process,): s, (process, thread): s}."""
     second, busy = os.sysconf("SC_CLK_TCK"), {}
+    worked = lambda stat: sum(map(int, stat.read_text().rsplit(")", 1)[1].split()[11:13]))/second
     for process in Path("/proc").iterdir():
         try:
-            if process.name.isdigit() and process.name != str(os.getpid()) and process.stat().st_uid == os.getuid():
-                for thread in (process/"task").iterdir():
-                    name, rest = (thread/"stat").read_text().split("(", 1)[1].rsplit(")", 1)
-                    busy[process.name, thread.name, name] = sum(map(int, rest.split()[11:13]))/second
-        except OSError:  # it ended
+            if process.name.isdigit() and Path(os.readlink(process/"exe")).parent == suite.BIN:
+                busy[process.name,] = worked(process/"stat")  # with its threads that ended
+                busy.update({(process.name, thread.name): worked(thread/"stat") for thread in (process/"task").iterdir()})
+        except OSError:  # it ended, or is another user's
             continue
     return sum(map(int, Path("/proc/stat").read_text().split("\n", 1)[0].split()[4:6]))/second, busy
 
 
-def busiest(looks):
-    """(seconds, name) of the thread that worked longest from the first of the looks to the last look it was in."""
+def worked(looks):
+    """Seconds that this build's processes worked from the first of the looks on, each to the last look it was in, and that the busiest of their threads did."""
     first, last = looks[0], {k: s for look in looks for k, s in look.items()}
-    return max(((s-first.get(k, 0), k[2]) for k, s in last.items()), default=(0, None))
+    since = {k: s-first.get(k, 0) for k, s in last.items()}
+    return sum(s for k, s in since.items() if len(k) == 1), max((s for k, s in since.items() if len(k) == 2), default=0)
 
 
 @contextmanager
 def load():
-    """What the machine does meanwhile, filled in at the end: means of the GPU's own counters, processors at work, and the busiest
-    thread with its share of the time. One near 1 is what everything else waits for."""
+    """What the machine does meanwhile, filled in at the end: means of the GPU's own counters, how many processors this build keeps
+    at work and how many all others do, and its busiest thread's share of the time. One near 1 is what everything else waits for."""
     found, looks, done = {}, [], Event()
 
     def look():
@@ -129,9 +130,9 @@ def load():
         gpu.terminate()
         rows = [[float(v) for v in line.split(",")] for line in gpu.communicate()[0].splitlines() if line.count(",") == len(GPU)-1]
         wall = looks[-1][0] - looks[0][0]
-        seconds, name = busiest([b for _, _, b in looks])
-        found.update({k: round(mean(v), 1) for k, v in zip(GPU, zip(*rows))}, looks=len(rows), processors=round(os.cpu_count() - (looks[-1][1]-looks[0][1])/wall, 2),
-                     thread=name, thread_share=round(seconds/wall, 2))
+        ours, thread = worked([b for _, _, b in looks])
+        found.update({k: round(mean(v), 1) for k, v in zip(GPU, zip(*rows))}, looks=len(rows), processors=round(ours/wall, 2),
+                     others=round(max(0, os.cpu_count() - (looks[-1][1]-looks[0][1])/wall - ours/wall), 2), thread=round(thread/wall, 2))
 
 
 def shot(source, directory, env, size, watched=False, flags=()):
@@ -340,9 +341,8 @@ def table(record):
 def loads(record):
     """What each shot leaves idle, where a reading watched it."""
     rows = [(size, n, r["load"]) for size, shots in record["sizes"].items() for n, r in shots.items() if "load" in r]
-    return ["| Shot | A video, s | GPU | Encoder | Power, W | Clock, MHz | Processors at work | Busiest thread, share of the time |", "|---|---:|---:|---:|---:|---:|---:|---|",
-            *(f"| `{n}`, {size.split('x')[1]}p | {r['seconds']:.1f} | {r['gpu']:.0f}% | {r['encoder']:.0f}% | {r['watts']:.0f} | {r['mhz']:.0f} | {r['processors']:.1f} | "
-              f"`{r['thread']}` {r['thread_share']:.0%} |" for size, n, r in rows)] if rows else []
+    return ["| Shot | A video, s | GPU | Encoder | Power, W | Clock, MHz | Processors at work | of others | Busiest thread |", "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+            *(f"| `{n}`, {size.split('x')[1]}p | {r['seconds']:.1f} | {r['gpu']:.0f}% | {r['encoder']:.0f}% | {r['watts']:.0f} | {r['mhz']:.0f} | {r['processors']:.1f} | {r['others']:.1f} | {r['thread']:.0%} |" for size, n, r in rows)] if rows else []
 
 
 def compared(record, seen):

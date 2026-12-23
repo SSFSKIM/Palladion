@@ -71,11 +71,12 @@ def test_a_shot_whose_passes_disagree_stands_with_the_second_quickest_of_four():
         unseen.settle(reading(a=10.), "x", [reading(a=12.)])
 
 
-def test_the_busiest_thread_is_the_one_that_worked_meanwhile():
-    old, plan, done = ("1", "1", "palladiond"), ("1", "9", "plan"), ("2", "2", "ffmpeg")
-    # An old thread's earlier hours don't count, and one that came and went between two looks does.
-    assert unseen.busiest([{old: 5000.}, {old: 5000.5, plan: 1., done: 2.}, {old: 5001., plan: 3.}]) == (3., "plan")
-    assert unseen.busiest([{}, {}]) == (0, None)
+def test_only_what_was_worked_meanwhile_counts():
+    # The daemon's earlier hours don't, nor twice what its threads did; a thread and a process that came and went between two looks do.
+    first = {("1",): 5000., ("1", "1"): 5000.}
+    then = {("1",): 5002., ("1", "1"): 5000.5, ("1", "9"): 1.5, ("2",): .25, ("2", "2"): .25}
+    assert unseen.worked([first, then, {("1",): 5004., ("1", "1"): 5001., ("1", "9"): 3.}]) == (4.25, 3.)
+    assert unseen.worked([{}, {}]) == (0, 0)
 
 
 @pytest.mark.skipif(not Path("/proc/stat").exists(), reason="Linux counts what each thread worked")
@@ -84,10 +85,11 @@ def test_a_watched_video_says_what_the_machine_did(tmp_path, monkeypatch):
     fake.write_text("#!/bin/sh\necho 10, 90, 50.5, 2000\necho 30, 100, 60.5, 1000\necho Unable to\nexec sleep 60\n")
     fake.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    monkeypatch.setattr(unseen.suite, "BIN", Path(sys.executable).resolve().parent)  # so that the interpreter is this build's
     with unseen.load() as found:
         subprocess.run([sys.executable, "-c", "import time\nwhile time.process_time() < .8: pass"], check=True)
     assert {k: found[k] for k in ("gpu", "encoder", "watts", "mhz", "looks")} == dict(gpu=20, encoder=95, watts=55.5, mhz=1500, looks=2)
-    assert found["thread_share"] > .1 and found["processors"] > .1 and found["thread"]
+    assert .1 < found["thread"] <= found["processors"]+.01
     row = dict(load=dict(found, seconds=1.25))
     assert "| `a`, 1080p | 1.2 | 20% | 95% | 56 | 1500 |" in unseen.loads(dict(sizes={"1920x1080": dict(a=row, b={})}))[-1]
 
