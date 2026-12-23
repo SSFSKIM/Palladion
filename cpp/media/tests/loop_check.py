@@ -294,7 +294,8 @@ def main() -> int:
         for its, preset, says in (({**env, "PALLADION_2D": "fast"}, "preview", "PALLADION_2D=fast"),
                                   (n5, "shared", "preset shared"),  # which the loop has no 3D view for either
                                   ({**present, "PALLADION_2D": "coverage2d"}, "preview", "the present renderer has one 2D function"),
-                                  ({**unset, "PALLADION_2D": "coverage2d"}, "shared", "preset shared")):
+                                  ({**unset, "PALLADION_2D": "coverage2d"}, "shared",  # by a Mac's default, the present one
+                                   "the present renderer has one 2D function" if sys.platform == "darwin" else "preset shared")):
             p = run("master", packages["shapes"], "--preset", preset, "--size", a.size, "--sink", "readback", "--out",
                     scratch / "no.mkv", env=its)
             hold(p.returncode == 1 and says in p.stderr and not (scratch / "no.mkv").exists(),
