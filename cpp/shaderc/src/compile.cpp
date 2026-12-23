@@ -364,6 +364,11 @@ class Job {
 
   void code() {
     const Block block = block_of(out_->fields);
+    if (block.far && block.textures > kMostTexturesBesideAnAddress) {
+      say("reads " + std::to_string(block.textures) + " textures; one that has more than " + std::to_string(kMostPushedBytes) + " bytes of Params, a texture or a sampler 8 of them, reads " +
+          std::to_string(kMostTexturesBesideAnAddress) + " at the most");
+      return;
+    }
     const auto pushed = linked(false);
     const auto shipping = !block.far ? pushed : linked(true);
     if (!pushed || !shipping) return;

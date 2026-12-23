@@ -17,11 +17,12 @@ enum Format : std::uint8_t { kHalf, kHalf2, kHalf4, kFloat1, kFloat2, kFloat4, k
 /// What the engine pushes to a package's kernel beside the shader's values: 8 words (the region's origin and extent, the
 /// product's extent, the seed, the reach), and after the values and the shader's own handles, the handle of the output
 /// and that of the frame, which only an effect and a filter read. A pushed block has 128 bytes. Where the values and
-/// handles of a shader pass the 80 left, their address is pushed in their place.
-constexpr std::uint32_t kWrapperWords = 8, kMostPushedBytes = 80;
+/// handles of a shader pass the 80 left, the values and then the samplers' handles are in memory, and their address is
+/// pushed before the handles of its textures: a frame knows those of the textures it makes only as it is recorded.
+constexpr std::uint32_t kWrapperWords = 8, kMostPushedBytes = 80, kMostTexturesBesideAnAddress = 9;
 struct Block {
   std::uint32_t words = 0;    // of numbers, with one unused where their count is odd
-  std::uint32_t handles = 0;
+  std::uint32_t handles = 0, textures = 0;  // the textures among them
   bool far = false;
   std::uint32_t handles_from() const { return kWrapperWords + words; }  // in the block that pushes everything
   std::uint32_t handles_to() const { return handles_from() + 2 * handles; }

@@ -194,6 +194,11 @@ TEST(Shaderc, AFaultIsToldAtTheAuthorsLine) {
   EXPECT_NE(compiled_says(effect("return c;", "[Range(2.0, 1.0)] float x;")).find("ends before it begins"), std::string::npos);
   EXPECT_NE(compiled_says(effect("return c;", "[Range(0.0, 1.0 / 3.0)] float x;")).find("something else than two plain numbers"), std::string::npos);
   EXPECT_EQ(compiled_says(effect("return c * p.x * __HALF__;", "[Range(-2, 1.5)] float x;", "#define __HALF__ 0.5\n")), "");
+  // Many textures: up to nine beside values that are in memory.
+  std::string nine = "float4x4 m; float4 a[4]; Sampler s; ", reads = "return c + p.m[0] + p.a[3]";
+  for (int k = 0; k < 9; ++k) nine += "Tex2D t" + std::to_string(k) + "; ", reads += " + p.t" + std::to_string(k) + ".SampleLevel(p.s, at.position, 0.0)";
+  EXPECT_EQ(compiled_says(effect(reads + ";", nine)), "");
+  EXPECT_NE(compiled_says(effect(reads + ";", nine + "Tex2D more;")).find("reads 10 textures; one that has more than 80 bytes"), std::string::npos);
   // A file that marks what is public marks the shader too.
   EXPECT_NE(compiled_says("module look;\nimport palladion.shader;\nstruct E : IFrameEffect { struct Params { float x; }; static float4 eval(Params p, FramePoint at, float4 c, uint s) { return c; } };\n").find("public"), std::string::npos);
   EXPECT_NE(compiled_says(effect("return c;", "float x;", "import palladion.graph.package;\n")).find("the engine's own"), std::string::npos);
