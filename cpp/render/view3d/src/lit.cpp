@@ -169,7 +169,7 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
     }
     return out;
   };
-  lit.surfaces = surfaces(Seen, 0);
+  if (!in.at(Seen).empty()) lit.surfaces = surfaces(Seen, 0);
   lit.shares = shares(Shares, 0, U(in.at(Shares).size()));
   if (!in.at(AllRound).empty()) lit.around_rest = e.address(use(AllRound, 0, AroundRest)), lit.around_first = e.handle(use(AllRound, 0, AroundLightPart));
   std::vector<Bytes> words(head_words(*c.nodes.front()));

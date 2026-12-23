@@ -468,7 +468,7 @@ Lit Lit::of(std::shared_ptr<const scene::FrameDescription> d, const ResolvedPres
   if (some) l.moving_ = of(moving);
   l.moved_ = some;
   if (l.still_)
-    for (const scene::KeyView& k : a.keys) l.keys_.push_back({k.seen, rays::Casters::of(k.seen, 1, kMoments, {.blockers = true}), {}, {}, {}});
+    for (const scene::KeyView& k : a.keys) l.keys_.push_back({k.seen, rays::Casters::of(k.seen, 1, kMoments, {.blockers = true}), {}, {}, {}, {}});
   return l;
 }
 

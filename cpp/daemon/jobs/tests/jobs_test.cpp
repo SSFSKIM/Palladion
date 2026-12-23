@@ -638,6 +638,10 @@ TEST(LoopOnly, ALampThatCastsIsTheLoopsWhereItsDeviceTracesRays) {
   // No device is opened for a package that has none.
   EXPECT_EQ(the_loops_alone(facts([](et::Package&, S::LightT& l) { l.casts_shadows = false; }), device(true)), "");
   EXPECT_EQ(the_loops_alone(facts(as_it_is, false), device(true)), "");
+  // Nor where nothing casts, or all of it is ink, by itself or by what holds it.
+  EXPECT_EQ(the_loops_alone(facts([](et::Package& p, S::LightT&) { p.pkg->composition->nodes.back()->kind.AsSurface()->casts_shadows = false; }), device(true)), "");
+  EXPECT_EQ(the_loops_alone(facts([](et::Package& p, S::LightT&) { p.pkg->composition->nodes.back()->domain = S::RadiometricDomain::DisplayReferred; }), device(true)), "");
+  EXPECT_EQ(the_loops_alone(facts([](et::Package& p, S::LightT&) { p.pkg->composition->nodes[0]->domain = S::RadiometricDomain::DisplayReferred; }), device(true)), "");
   EXPECT_EQ(asked, 2);
   const auto wide = [](et::Package&, S::LightT& l) { l.casts_shadows = false, l.angular_size = .1; };
   EXPECT_NE(the_loops_alone(facts(wide), device(true)).find("a sun of a stated width"), std::string::npos);

@@ -36,8 +36,6 @@ struct FromFirst {
 static const uint kOwnHead = 8u, kOwnCount = 3u, kOwnRest = 4u, kOwnGiven = 6u;
 groupshared uint groupRest;
 
-float3 turned(float4* rows, float3 v) { return float3(dot(rows[0].xyz, v), dot(rows[1].xyz, v), dot(rows[2].xyz, v)); }
-
 float3 pointOf(SurfaceCamera c, float2 px, float depth) {
     return c.origin + sight(c, px) * depth + (c.perspective == 0.0 ? c.across * px.x + c.down * px.y : 0.0);
 }

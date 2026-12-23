@@ -58,7 +58,7 @@ float exactly(ShadowFrame* f, uint lamp, Spot spot, uint2 p, uint rays) {
         if (f->lamp[lamp].kind == kCastSun) a.lamp = ontoDisc(a.lamp);
         a.pixel = float2(at[2], at[3]) - 0.5;
         a.moment = at[4];
-        ask(gCheck.scene, gCheck.glass, f, lamp, spot, a, f->mask, o);
+        ask(gCheck.scene, gCheck.glass, f, lamp, spot, a, o);
     }
     return o.sent > 0.0 ? o.arrived / o.sent : 1.0;
 }
@@ -98,7 +98,7 @@ void csCheck(uint3 id : SV_DispatchThreadID) {
             float a = 1.0, e = 1.0;
             if (s.lit) {
                 a = lampArrives(shares, int2(p), s, j);
-                e = looks->exact != 0u && faces(f->lamp[j], spot) ? exactly(f, j, spot, p, looks->exact) : a;
+                e = looks->exact != 0u && everFaces(f, j, spot) ? exactly(f, j, spot, p, looks->exact) : a;
             }
             const float3 light = given(f, j, spot, looks->light[j]);
             near += light * a, exact += light * e;

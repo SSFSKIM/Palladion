@@ -208,8 +208,8 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   auto roots = roots_;
   roots.two_views = roots.two_views && !preset_->group(view3d::kShutter).empty() &&
                     view3d::shutter_draws(*description, settings.output_width, settings.output_height);
-  std::vector<std::shared_ptr<const rays::Casters>> casters;
-  std::vector<graph::NodeRef> scenes;
+  rays::Scenes casters;
+  std::optional<shadows::CastScenes> scenes;
   // A registry without a kind draws the lamps without their shadows and the light from all round with nothing in its way,
   // and the job says so (the daemon's tell_shadows).
   std::optional<sky::Lit> lit;
@@ -224,20 +224,58 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   }
   if (registry_->kind(view3d::kLit) && description->scene3 && (shadows::shadowed(*description) || view3d::needs_lit(*description->scene3))) {
     roots.lit = true;
-    if (shadows::casts(*description)) {
-      if (!registry_->kind(shadows::kLampSharesKind))
-        return refuse(std::string(kNoShadows) + ": a lamp casts shadows, which this device does not draw yet; "
-                      "the lamp's casts_shadows=False leaves them out");
+    if (shadows::casts(*description) && registry_->kind(shadows::kLampSharesKind)) {
       rays::Casters::Choice choice;
       choice.bytes = [&](const ir::Hash& mesh) { return resources(mesh).size(); };
-      casters = rays::Scenes::of(description, settings.shutter_steps, choice).all();
+      casters = rays::Scenes::of(description, settings.shutter_steps, choice);
     }
-    if (!casters.empty())
-      roots.shares = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity) {
-        if (scenes.empty())
-          for (const auto& c : casters) scenes.push_back(rays::add_scene(b, *c));
-        return shadows::add_shares(b, *description, surfaces, scenes, step, whole, opacity);
+    if (casters.opaque || casters.translucent)
+      roots.shares = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity,
+                          const graph::TodayRoots::FirstView* first) {
+        if (!scenes) scenes = shadows::add_scenes(b, casters);
+        if (first) return shadows::add_shares_from_first(b, *description, surfaces, step, first->surfaces, first->shares, first->step, *scenes, opacity);
+        return shadows::add_shares(b, *description, surfaces, *scenes, step, whole, opacity);
       };
+  }
+  regions::Producers data;
+  const auto failed = [&](const std::exception& e) {
+    // The mesh's loader names the content. Add its package draw(s) to the
+    // diagnostic only; never use diagnostic text to decide what to run.
+    std::string why = e.what();
+    const auto& draws = description->scene3->draws;
+    for (std::size_t i = 0; i < draws.size(); ++i)
+      if (draws[i].kind == scene::Draw3::Kind::Mesh && why.contains(draws[i].mesh.hex()))
+        why += " (draw " + std::to_string(i) + ", entity " + std::to_string(draws[i].entity) + ")";
+    // What the frame holds is refused by the first two and by std::runtime_error.
+    result->fault = !dynamic_cast<const std::invalid_argument*>(&e) && !dynamic_cast<const std::length_error*>(&e) &&
+                    !dynamic_cast<const std::runtime_error*>(&e);
+    return refuse("frame preparation failed: " + why);
+  };
+  // A frame reads one set of what the store holds, so its shaders' pictures are asked for with its meshes.
+  const auto& shaders = brought.shaders;
+  std::vector<loop::ResidentRequest> also;
+  try {
+    if (!description->effects.empty() && shaders) also = package::pictures(*description, *shaders, resources);
+  } catch (const std::exception& e) {
+    return failed(e);
+  }
+  std::size_t asked = 0;
+  for (const auto& r : also) asked += r.contents.size();
+  const auto view_of = [&] {
+    if (!data.view) data.view = std::make_shared<const view3d::FrameData>(description, settings, resources, *store_, also);
+    return data.view;
+  };
+  // How far a moving frame's two views reach past it is known before they are nodes.
+  if (looked_up(*description, roots) && (roots.lit || roots.wide[0]) && registry_->kind(view3d::kShutterLookup) &&
+      view3d::shutter_draws(*description, settings.output_width, settings.output_height)) {
+    try {
+      data.shutter = std::make_shared<const view3d::ShutterData>(view_of(), true);
+      roots.wide = {settings.output_width + 2 * data.shutter->margin, settings.output_height + 2 * data.shutter->margin};
+    } catch (const std::exception& e) {
+      return failed(e);
+    }
+  } else {
+    roots.wide = {};
   }
   graph::BuildResult built;
   try {
@@ -254,18 +292,11 @@ std::shared_ptr<loop::Described> FrameMaker::make(
   result->fault = !shaped.plan;  // every refusal of the lowering is a defect (graph/plan.h, Lowered)
   if (!shaped.plan) return refuse("graph lowering failed: " + shaped.error);
 
-  regions::Producers data;
   const auto& nodes = built.graph->nodes();
   const bool in_3d = std::ranges::any_of(
       nodes, [](const auto& n) { return view3d::reads_view(n.kind->id); });
   const auto light = in_3d ? coverage2d::LightSteps::Cpu : coverage2d::LightSteps::Gpu;
   try {
-    // A frame reads one set of what the store holds, so its shaders' pictures are asked for with its meshes.
-    const auto& shaders = brought.shaders;
-    std::vector<loop::ResidentRequest> also;
-    if (!description->effects.empty() && shaders) also = package::pictures(*description, *shaders, resources);
-    std::size_t asked = 0;
-    for (const auto& r : also) asked += r.contents.size();
     for (const auto& node : nodes) {
       // Empty until the node's own preparation: a section already published is never built
       // (N5's may still have the input of its front passes laid out, which says which member would draw it).
@@ -277,12 +308,11 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       }
       if (node.kind->id == graph::kExprSurface && !data.expressions)
         data.expressions = exprnodes::FrameData::make(*description, brought.formulas);
-      if (view3d::reads_view(node.kind->id) && !data.view)
-        data.view = std::make_shared<const view3d::FrameData>(description, settings, resources, *store_, also);
+      if (view3d::reads_view(node.kind->id)) view_of();
       if (node.kind->id == view3d::kShutter) data.shutter = std::make_shared<const view3d::ShutterData>(data.view);
     }
-    if (!casters.empty())
-      data.rays = std::make_shared<const rays::FrameData>(casters, data.view->residents(), [&](std::uint32_t draw) {
+    if (casters.opaque || casters.translucent)
+      data.rays = std::make_shared<const rays::FrameData>(casters.all(), data.view->residents(), [&](std::uint32_t draw) {
         const auto& m = data.view->mesh(draw);
         return rays::FrameData::Mesh{m, m.place};
       });
@@ -296,17 +326,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     result->context = std::make_shared<const regions::FrameContext>(description, settings, std::move(resources),
                                                                    std::move(data), bounds, true);
   } catch (const std::exception& e) {
-    // The mesh's loader names the content. Add its package draw(s) to the
-    // diagnostic only; never use diagnostic text to decide what to run.
-    std::string why = e.what();
-    const auto& draws = description->scene3->draws;
-    for (std::size_t i = 0; i < draws.size(); ++i)
-      if (draws[i].kind == scene::Draw3::Kind::Mesh && why.contains(draws[i].mesh.hex()))
-        why += " (draw " + std::to_string(i) + ", entity " + std::to_string(draws[i].entity) + ")";
-    // What the frame holds is refused by the first two and by std::runtime_error.
-    result->fault = !dynamic_cast<const std::invalid_argument*>(&e) && !dynamic_cast<const std::length_error*>(&e) &&
-                    !dynamic_cast<const std::runtime_error*>(&e);
-    return refuse("frame preparation failed: " + why);
+    return failed(e);
   }
   result->graph = std::make_shared<const graph::Graph>(std::move(*built.graph));
   result->canonical = std::move(shaped.canonical);

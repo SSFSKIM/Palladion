@@ -23,7 +23,7 @@ namespace palladion::render::source {
 struct Parts {
   // ActiveTiles: the view's storage goes back tile by tile, and the folds read only what is there.
   regions::ViewReads reads = regions::ViewReads::Whole;
-  // The node that a source with TodayRoots::two_views asks for (Vulkan alone).
+  // The nodes that a source with TodayRoots::two_views asks for (Vulkan alone).
   bool two_views = false;
   bool under = true;  // register_shutter's
   // And those that one with TodayRoots::lit asks for. A source of a registry that has them draws a frame
@@ -54,7 +54,7 @@ std::shared_ptr<const graph::RegistrySnapshot> add_kernels(const graph::Registry
 std::shared_ptr<const graph::RegistrySnapshot> add_shaders(const graph::RegistrySnapshot&,
                                                            std::shared_ptr<const package::Package> shaders);
 
-// The registry with the node that a source with TodayRoots::two_views asks for (Parts::two_views). What the two have in
+// The registry with the nodes that a source with TodayRoots::two_views asks for (Parts::two_views). What the two have in
 // common they share, their compiled pipelines too.
 std::shared_ptr<const graph::RegistrySnapshot> add_two_views(const graph::RegistrySnapshot&);
 

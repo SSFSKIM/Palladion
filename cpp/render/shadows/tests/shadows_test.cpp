@@ -1,5 +1,6 @@
 // What a frame's shadows are made from, without a device: which lamps cast, their records, the points, and the nodes.
 #include <algorithm>
+#include <bit>
 #include <set>
 
 #include "scenes.h"
@@ -71,6 +72,40 @@ TEST(Shadows, ThePointsOfABlockCoverTheLamp) {
       EXPECT_EQ(moments.size(), 8u);
     }
   }
+}
+
+// What sheets take adds up to the product of what they let by, and one that lets nothing by to nothing.
+TEST(Shadows, WhatSheetsTakeAddsUp) {
+  EXPECT_EQ(takes(0), 0u);
+  EXPECT_EQ(takes(.5f), 1u << 20);
+  EXPECT_EQ(takes(1), 1u << 30);
+  EXPECT_NEAR(std::exp2(-double(takes(.3f) + takes(.6f)) / (1 << 20)), .7 * .4, 1e-6);
+  const auto d = above({box({{0, 0, 0}, {1, 1, 1}}), box({{0, 0, 2}, {1, 1, 1}, .5f}), box({{0, 0, 2}, {1, 1, 1}, .5f, false})}, {});
+  EXPECT_EQ(taken_by(*d->scene3), (std::vector<U>{0, 1u << 20, 0}));
+  EXPECT_TRUE(taken_by(*above({box({{0, 0, 0}, {1, 1, 1}})}, {})->scene3).empty());
+}
+
+// What moves is told by draw, and each mover's rows take a point from where the view shows it to where it is at a moment.
+TEST(Shadows, AMoversRowsTakeAPointThroughTheShutter) {
+  Box runs{{0, 0, 1}, {.1f, .1f, .1f}};
+  runs.speed = 8;
+  auto ink = box(runs, 8);
+  ink.domain = schema::RadiometricDomain::DisplayReferred;
+  const auto d = above({box({{0, 0, 0}, {1, 1, 1}}), ink, box(runs, 8)}, {});
+  const Movers m = movers(*d, 2);
+  EXPECT_TRUE(m.any);
+  ASSERT_EQ(m.draws, (std::vector<U>{2}));
+  EXPECT_FALSE(movers(*above({box(runs)}, {}), 0).any);
+  const std::vector<U> chunks{7, 0, 2, 2, 1};
+  std::vector<std::byte> to(after_bytes(3, m, chunks.size()));
+  Frame f{};
+  EXPECT_EQ(put_after(*d, 2, std::vector<U>{1, 2, 3}, m, chunks, f, to.data()), to.size());
+  EXPECT_EQ(f.moves, sizeof(Frame) + 16);
+  const auto word = [&](std::size_t k) { U v; std::memcpy(&v, to.data() + 16 + 4 * k, 4); return v; };
+  EXPECT_EQ(word(0), 1u);
+  for (U k = 0; k < kMoments; ++k) EXPECT_FLOAT_EQ(std::bit_cast<float>(word(4 + 12 * k + 3)), float(k) - 2);
+  const std::size_t table = 4 + 12 * kMoments;
+  EXPECT_EQ((std::vector<U>{word(table), word(table + 1), word(table + 2), word(table + 3), word(table + 4)}), (std::vector<U>{7, 0, 1, 1, 0}));
 }
 
 }  // namespace

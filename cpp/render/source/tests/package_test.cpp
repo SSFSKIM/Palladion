@@ -21,6 +21,7 @@
 #include "palladion/render/loop/tally_view.h"
 #include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/overlay2d/node.h"
+#include "palladion/render/shadows/shadows.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
 #include "palladion/render/view3d/view.h"
@@ -456,8 +457,23 @@ TEST_F(PackageTest, ALampsShadowsAreInTheGraphOfADeviceWithRays) {
   const auto [with, nodes] = graph_of(p, gpu::DeviceClass::VulkanCore, true);
   EXPECT_EQ(with, "");
   for (const char* kind : {"engine.surfaces", "engine.scene_rays", "engine.lamp_shares", "engine.lit3d"}) EXPECT_TRUE(nodes.contains(kind)) << kind;
+  // A large picture's surfaces share fewer rays.
+  Parts parts;
+  parts.rays = true;
+  const auto registry = make_registry(cls, parts);
+  gpu::DeviceOptions options;
+  options.rays = true;
+  auto device = gpu::trace::TraceDevice::running(cls, options);
+  for (const auto& [height, group] : {std::pair{1080u, "shared_rays.4.16"}, std::pair{2160u, "shared_rays.2.16"}}) {
+    const auto at = make_preset("preview", *registry, *device, [height = height](schema::PresetT& p) {
+      p.settings->output_height = height, p.settings->output_width = height * 16 / 9;
+    });
+    EXPECT_EQ(at->group(shadows::kLampSharesKind), group);
+  }
   EXPECT_FALSE(nodes.contains("engine.sky_light") || nodes.contains("engine.key_light") || nodes.contains("engine.surfaces.front"));
-  EXPECT_NE(graph_of(p, gpu::DeviceClass::VulkanCore, false).first.find(kNoShadows), std::string::npos);
+  const auto [without, unasked] = graph_of(p, gpu::DeviceClass::VulkanCore, false);
+  EXPECT_EQ(without, "");
+  EXPECT_FALSE(unasked.contains("engine.scene_rays") || unasked.contains("engine.lamp_shares"));
   const auto [too, same] = graph_of(p, gpu::DeviceClass::AppleTile, true);
   EXPECT_EQ(too, "");
   EXPECT_EQ(same, nodes);

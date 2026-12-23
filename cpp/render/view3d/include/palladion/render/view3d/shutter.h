@@ -48,7 +48,9 @@ struct FrameData;
 /// What the node needs beside the frame's view (regions::Producers::shutter): the margin of its two views, the least that
 /// holds what comes into the frame, as far as the draws' boxes tell; and each draw's motion in them, in px of such a view.
 struct ShutterData {
-  explicit ShutterData(std::shared_ptr<const FrameData>);
+  /// `wide`: for views that other nodes draw. The margin is then one of two sizes, the usual one or the widest, so that a
+  /// shot whose motion changes keeps the memory that it has.
+  explicit ShutterData(std::shared_ptr<const FrameData>, bool wide = false);
   const std::shared_ptr<const FrameData> view;
   std::uint32_t margin = 0;
   std::vector<DrawMotion> motions[2];
@@ -56,14 +58,50 @@ struct ShutterData {
   std::vector<DrawEnds> ends[2];        // theirs
 };
 
+/// The same picture from two views that other nodes draw and light, so that light which depends on what is in its way can be
+/// asked for at the views' surfaces (graph::TodayRoots::wide):
+///
+///   engine.surfaces.wide, twice -> engine.shutter.motion -> engine.surfaces.under.wide -> engine.lit3d.wide, three times
+///                                                                                       -> engine.shutter.lookup
+///
+/// engine.shutter.motion is what the lookup does before it needs light. Inputs: the scene's surfaces given as a formula, as
+/// engine.view3d has them, and the two views' surfaces. Parameters: the view's and the scene's hashes and the steps, as
+/// engine.shutter; the views' size, margin and all; and how many overlays there are, 0 for one that holds.
+/// Its product, in form kOpenForm, of the views' size:
+///   tiles, near   as surfaces.h says: the tiles of the first view where something is wanted that lies under its nearest
+///                 surfaces, in ascending order, usually very few; and in x of `near` one over the nearest surface's
+///                 distance along the view's axis, as a float's bits
+///   then for the lookup alone: the second view's `near`, each view's motions, and the lists and kinds of the tiles
+///
+/// With transparent surfaces or cards there is an engine.shutter.glass over each of the two lit views: their layer by itself,
+/// lit as engine.lit3d lights what is transparent. Its ports and parameters are engine.lit3d.wide's, its list of surfaces
+/// empty as long as nothing says how much light arrives at a pane, and one port more, that view. Its product, in form
+/// kGlassForm, of the views' size:
+///   light, display  the layer's radiance with the coverage of what has it, and its display-linear light with all that it
+///                   takes of the light behind it (`display` holds nothing where all of the layer is lit)
+///   near            the nearest surface's depth, as draw_code.slang keeps it, and its draw's code; 0 where there is none;
+///                   and at the edge of something solid before the layer -2 with a code
+///   tiles           {count, 1, 1, 0}, a dispatch's, then the tiles that have some of it, as their places in the rows
+///   ow to store     the pixels that have some of it, whole, as a stored view has them; nothing elsewhere
+///
+/// engine.shutter.lookup: engine.shutter's parameters. Inputs: the formulas; engine.shutter.motion's product; the two views'
+/// light and then, or not at all, the light of the layer under the first; that layer's surfaces; the overlays, as
+/// engine.shutter has them; and the two views' engine.shutter.glass, or none. What stands still is the mean of the two views, which differ there only by a shadow that moves.
+inline constexpr const char *kShutterMotion = "engine.shutter.motion", *kShutterLookup = "engine.shutter.lookup", *kShutterGlass = "engine.shutter.glass";
+inline constexpr char kGlassForm[] = "shutter_glass.v1";
+enum ShutterGlassComponent : std::uint32_t { GlassLight, GlassDisplay, GlassNear, GlassTiles, GlassOw, GlassS, GlassEdge, GlassStore };
+enum ShutterMotionComponent : std::uint32_t { MotionTiles, MotionNear, MotionNear1, Motion0, Motion1, MotionLists, MotionKinds, MotionQueue };
+
 /// Whether the node draws the frame at this size: no more draws and cards than kCodedDraws, a picture of no more tiles than
 /// one dispatch takes, and under overlays that differ one of at most about 8,000 px a side.
 bool shutter_draws(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height);
-
 /// The kind and its implementation. After regions::register_composite, whose picture and overlay forms it uses. On
 /// VulkanCore alone, until it has been timed on a Mac. `fits`: how many motions a tile is given before it takes them
 /// again in an order that does not depend on timing; fewer than the default only in a test. `under`: whether
 /// what both views hide is looked up too; false only where a test or a timing asks what that is worth.
 void register_shutter(graph::Registry&, std::uint32_t fits = 64, bool under = true);
+/// The three other kinds and engine.surfaces.under.wide with the form it reads; after register_shutter, register_surfaces and
+/// register_lit. The same `fits`.
+void register_shutter_lookup(graph::Registry&, std::uint32_t fits = 64);
 
 }  // namespace palladion::render::view3d

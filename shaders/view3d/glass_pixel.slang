@@ -13,6 +13,60 @@ uint4 endSample(inout Acc acc, int2 p, uint s) {
     return uint4(packHalf2(acc.O.r, acc.O.g), packHalf2(acc.O.b, 1.0 - acc.T), packHalf2(acc.S.r, acc.S.g), packHalf2(acc.S.b, acc.W));
 }
 
+#ifdef VIEW_GIVEN
+// Over a view that is lit already: beside the layer, the whole pixel, in the stored view's form.
+void storePixel(uint4 words[4], int2 p, uint front) {
+    const GlassLayer g = *gRes.layer;
+    const uint edge = g.solidEdge.Load(int3(p, 0));
+    const bool stored = edge - 1u < g.records;
+    float4 solidOW = float4(0), solidS = float4(0), light = float4(0), display = float4(0);
+    if (!stored) {
+        solidOW = g.solidOW.Load(int3(p, 0));
+        solidS = g.solidS.Load(int3(p, 0));
+    }
+    float depth = 0.0;
+    uint4 whole[4];
+    [ForceUnroll] for (uint s = 0; s < 4; ++s) {
+        if (stored) {
+            const uint4 v = g.samples[(edge - 1u) * 4u + s];
+            solidOW = float4(unpackHalf2(v.x), unpackHalf2(v.y));
+            solidS = float4(unpackHalf2(v.z), unpackHalf2(v.w));
+        }
+        depth = max(depth, loadMS(g.depth, p, int(s)));
+        const float4 o = float4(unpackHalf2(words[s].x), unpackHalf2(words[s].y)), l = float4(unpackHalf2(words[s].z), unpackHalf2(words[s].w));
+        display += 0.25 * o;
+        light += 0.25 * l;
+        const float4 a = float4(o.xyz, l.w) + (1.0 - o.w) * solidOW;
+        const float3 b = l.xyz + (1.0 - o.w) * solidS.xyz;
+        whole[s] = uint4(packHalf2(a.x, a.y), packHalf2(a.z, a.w), packHalf2(b.x, b.y), packHalf2(b.z, 0.0));
+    }
+    float4 ow;
+    float3 sm;
+    bool differ;
+    combineSamples(whole[0], whole[1], whole[2], whole[3], ow, sm, differ);
+    uint own = 0u;
+    if (differ) {
+        const uint base = bumpTakeGuarded((BumpCounter*)gRes.report, 16u);
+        if (!bumpRefused(base)) {
+            [ForceUnroll] for (uint s = 0; s < 4; ++s)
+                [ForceUnroll] for (uint k = 0; k < 4; ++k) g.store[base + 4u * s + k] = whole[s][k];
+            own = base / 16u + 1u;
+        }
+    }
+    g.outOW.Store(p, ow);
+    g.outS.Store(p, float4(sm, ow.w));
+    g.outEdge.Store(p, own);
+    const float near = h2f(front >> 16), code = h2f(front & 0xffffu);
+    if (depth > 0.0 && roundHalf(keptDepth(depth, g.range)) > near) {
+        // The edge of something solid in front of the glass, as below.
+        g.near.Store(p, float2(GLASS_NONE, code));
+        return;
+    }
+    g.light.Store(p, roundHalf4(light));
+    if ((g.flags & GLASS_DISPLAY) != 0u) g.display.Store(p, roundHalf4(display));
+    g.near.Store(p, float2(near, code));
+}
+#else
 void storePixel(uint4 words[4], int2 p, uint front) {
     const GlassLayer g = *gRes.layer;
     const int margin = int(g.flags & 0xffffu);
@@ -68,3 +122,4 @@ void storePixel(uint4 words[4], int2 p, uint front) {
     if ((g.flags & GLASS_DISPLAY) != 0u) g.display.Store(p, roundHalf4(display));
     g.near.Store(p, float2(near, code));
 }
+#endif
