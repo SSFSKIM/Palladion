@@ -49,6 +49,7 @@ const char* name(Action::Kind k) {
     case Action::Kind::WorkerReturn: return "worker-return";
     case Action::Kind::ReclaimStep: return "reclaim-step";
     case Action::Kind::SchedIdlePoint: return "sched-idle-point";
+    case Action::Kind::SchedOutgrown: return "sched-outgrown";
   }
   return "?";
 }
@@ -415,6 +416,7 @@ std::vector<Action> World::actions(const Core& core) const {
       if (f.value <= cfg.core.frameLimit && (frameUsed + f.value > cfg.core.frameLimit || growWaiting))
         v.push_back({Action::Kind::SchedEarlyRoom, 0});
     }
+    if (f.mayOutgrow && usedResizes < cfg.resizes) v.push_back({Action::Kind::SchedOutgrown, 0});
     if (f.kind == Effect::Kind::Reclaim && cfg.idlePoint && !idle3.empty() && nothingInFlight())
       v.push_back({Action::Kind::SchedIdlePoint, 0});
   }
@@ -955,7 +957,7 @@ bool World::collectProducts(Core& core, std::optional<std::uint32_t> spontaneous
   return returned;
 }
 
-void World::execSched(Core& core, const Effect& e, bool earlyRoom, bool idlePoint) {
+void World::execSched(Core& core, const Effect& e, bool earlyRoom, bool idlePoint, bool outgrown) {
   switch (e.kind) {
     case Effect::Kind::Guard:
     case Effect::Kind::Stop:
@@ -966,6 +968,20 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom, bool idlePoin
       a.unit = e.unit;
       a.req = e.req;
       a.att = e.att;
+      if (e.mayOutgrow) {
+        if (remade.contains(e.att)) violation = "turn: an instance may be made again twice in one turn for memory";
+        for (const auto& [id, f] : frames)
+          if (f.att == e.att && !f.released) violation = "turn: an instance may be made again while it holds a frame";
+      }
+      if (outgrown) {
+        ++usedResizes;
+        ++witness_.resizes;
+        remade.insert(e.att);
+        a.outgrown = true;
+        post(a);
+        break;
+      }
+      remade.erase(e.att);
       bool growWaiting = false;
       for (const auto& [id, f] : frames) growWaiting |= bool(f.growReq);
       if (cfg.pooled) {
@@ -2732,6 +2748,15 @@ void World::apply(Core& core, const Action& a) {
         violation = "return: a position was revoked for memory that a free on its way back may give";
       if (frameComes && counters(core).poolFallbacks != fallbacksBefore)
         violation = "return: the pool fallback revoked positions while a dead attempt's frame was on its way back";
+      for (const Effect& x : out)
+        if (x.kind == Effect::Kind::Admit)
+          for (AttemptId o : remade) {
+            if (core.attemptDead(o) || core.phase(o) != Phase::Instantiating) continue;
+            const Core::PositionKey ahead = positionOf(core, o), asks = positionOf(core, x.att);
+            const bool waits = std::ranges::any_of(tickets, [&](const auto& t) { return t.second.att == o; });
+            if (!waits && std::get<0>(ahead) == std::get<0>(asks) && ahead < asks)
+              violation = "turn: a later frame asks for memory while the one ahead is made again at new sizes";
+          }
       if (e.kind == Event::Kind::Described) described.insert(core.keyOf(e.stream, e.pos));
       loadChecks(core, out);
       if (e.kind == Event::Kind::SerialFinal && violation.empty())  // a count that moved withholds trust from good work too
@@ -2948,6 +2973,7 @@ void World::apply(Core& core, const Action& a) {
     }
     case Action::Kind::Sched:
     case Action::Kind::SchedEarlyRoom:
+    case Action::Kind::SchedOutgrown:
     case Action::Kind::SchedIdlePoint: {
       Effect e = sched.front();
       sched.erase(sched.begin());
@@ -2959,7 +2985,8 @@ void World::apply(Core& core, const Action& a) {
         sched.erase(sched.begin());
         execSched(core, other, false);
       }
-      execSched(core, e, a.kind == Action::Kind::SchedEarlyRoom, a.kind == Action::Kind::SchedIdlePoint);
+      execSched(core, e, a.kind == Action::Kind::SchedEarlyRoom, a.kind == Action::Kind::SchedIdlePoint,
+                a.kind == Action::Kind::SchedOutgrown);
       if (e.kind == Effect::Kind::Admit) retryTurns.erase(e.req);  // synchronous: credit is already held
       break;
     }
@@ -4389,6 +4416,7 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
                            std::uint64_t(r.failed) << 24 | std::uint64_t(r.doneSent) << 25,
                        r.pendingErrors, r.gen, std::uint64_t(r.surface + 1)});
   if (learned) w.push_back(0x77a0);
+  for (AttemptId att : remade) w.push_back(0x77a5000000000000ull ^ att);
   for (const auto& [job, stream, pos] : untaught) w.insert(w.end(), {0x77a4, job, std::uint64_t(stream) << 32 | pos});
   for (const auto& [stream, pos] : bare) w.push_back(0x77a1), w.push_back(std::uint64_t(stream) << 32 | pos);
   w.push_back(0x8888);
@@ -4438,7 +4466,7 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
   for (const Core::PositionKey& p : refusedPositions) w.push_back(hk(p));
   for (AttemptId a : holdsDiscarded) w.push_back(a ^ 0xee00000000ull);
   for (const auto& [r, s] : markTrusts) R(r), w.push_back(s), w.push_back(markRanges.contains(r) ? markRanges.at(r) : 0);
-  w.insert(w.end(), {usedSubmissionFaults, usedLateFaults, usedRecordingErrors, usedIdle, usedEarly, usedRevokes,
+  w.insert(w.end(), {usedSubmissionFaults, usedLateFaults, usedRecordingErrors, usedIdle, usedEarly, usedResizes, usedRevokes,
                      usedCancels, usedUncommittable, usedDone, doneWindow, usedJobCancels, usedLetGoes, usedLoadSpikes, usedSyncGrow,
                      std::uint64_t(loadHigh), std::uint64_t(spun)});
   for (const IncidentNote& n : unread) {
@@ -4821,6 +4849,7 @@ std::uint32_t transitionKind(const World& w, const Action& a) {
       break;
     case Action::Kind::Sched:
     case Action::Kind::SchedEarlyRoom:
+    case Action::Kind::SchedOutgrown:
     case Action::Kind::SchedIdlePoint:
       if (!w.sched.empty()) sub = 1 + std::uint32_t(w.sched.front().kind);
       break;
@@ -5157,6 +5186,7 @@ std::string replay(const WorldConfig& config, const std::vector<Action>& trace) 
         break;
       case Action::Kind::Sched:
       case Action::Kind::SchedEarlyRoom:
+      case Action::Kind::SchedOutgrown:
       case Action::Kind::SchedIdlePoint:
         if (!world.sched.empty())
           o << " [" << name(world.sched.front().kind) << " att " << world.sched.front().att << "]";

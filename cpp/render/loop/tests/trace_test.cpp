@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstring>
 #include <ctime>
@@ -364,6 +365,8 @@ struct Decision {
   std::string what;
   bool overflow = false;  // its judged readbacks report a pool that overflowed
   std::uint32_t scale = 1;  // an overflow's words scaled by this (a later retry that needs more again)
+  // Or what its pools were found to use, and what they held: a clean frame says what it needed, too.
+  std::uint32_t used = 0, held = 0;
 };
 
 class Gpu {
@@ -412,6 +415,9 @@ class Gpu {
           std::memset(b.data(), 0, b.size());
           if (d.overflow && b.size() >= sizeof(gpu::BumpCounterWords)) {
             const gpu::BumpCounterWords w{1024 * d.scale, 256, 64 * d.scale, 0};  // used past its capacity, more refused
+            std::memcpy(b.data(), &w, sizeof w);
+          } else if (d.used && b.size() >= sizeof(gpu::BumpCounterWords)) {
+            const gpu::BumpCounterWords w{d.used, d.held, 0, 0};
             std::memcpy(b.data(), &w, sizeof w);
           }
         }
@@ -2639,6 +2645,7 @@ struct ShotRig {
   struct Asked {  // the capacities of a view as it was sized
     std::optional<std::uint64_t> nodes, store;
     bool demanded = false;  // by its own frame, not learned from another
+    std::uint32_t pos = 0;
   };
   std::mutex m;
   std::vector<Made> made;
@@ -2671,7 +2678,7 @@ struct ShotRig {
             w.onWalk(test::position_of(regions::FrameContext::from(c.frame)));
           {
             std::lock_guard l(w.m);
-            w.asked.push_back({c.learned[0], c.learned[1], c.demanded(0)});
+            w.asked.push_back({c.learned[0], c.learned[1], c.demanded(0), test::position_of(regions::FrameContext::from(c.frame))});
           }
           if (c.learned[0].value_or(0) <= w.mostNodes) return inner(c);
           graph::Sizes s;
@@ -3147,6 +3154,55 @@ TEST(TraceLoop, ALearnedSizeIsAskedForWithRoomToSpare) {
   }
   EXPECT_FALSE(keys[0].empty());
   EXPECT_EQ(keys[0], keys[1]);
+}
+
+// A shot whose frames need more and more, with a window far wider than its memory: a frame is sized long before it gets
+// memory, when far less was known. In its turn it is made again at what frames have needed since, so few are drawn twice.
+// The first is: it had only a guess. Where nothing more was needed, no instance is made again.
+TEST(TraceLoop, AFrameIsSizedWhenItsTurnForMemoryComes) {
+  constexpr std::uint32_t kPositions = 30;
+  const auto run = [&](double rise, std::uint64_t memory, std::uint32_t window = 12) {
+    gpu::DeviceOptions device;
+    device.budgets.frame = memory;
+    auto w = std::make_unique<ShotRig>(false, device);
+    w->r.gpu->decide = [&w = *w, rise](const std::vector<SubmittedSegment>& segs) {
+      const std::uint32_t pos = segs.front().pos;
+      Decision d;
+      d.used = std::uint32_t(100'000 * std::pow(rise, pos));
+      std::lock_guard l(w.m);
+      for (const ShotRig::Asked& a : w.asked)
+        if (a.pos == pos) d.held = std::uint32_t(std::min(a.nodes.value_or(1024), a.store.value_or(1024)));
+      return d;
+    };
+    const auto sink = w->add(1, Class::Master, 4, kPositions, window, kMoving, kMoving);
+    w->delivered(1, *sink, kPositions);
+    return w;
+  };
+  const auto redrawn = [](ShotRig& w) {
+    std::vector<std::uint32_t> at;
+    for (const ShotRig::Made& x : w.of(1))
+      if (x.retry) at.push_back(x.pos);
+    return at;
+  };
+  const auto resizes = [](ShotRig& w) {
+    std::uint64_t n = 0;
+    w.r.engine->read([&](const Core& c) { n = counters(c).resizes; });
+    return n;
+  };
+  const std::vector<std::uint32_t> first{0};
+  const auto still = run(1, 0);
+  EXPECT_EQ(redrawn(*still), first);
+  EXPECT_EQ(resizes(*still), 0u);
+  EXPECT_EQ(still->of(1).size(), kPositions + 1);
+  const std::uint64_t charge = still->of(1).back().charge;
+  for (const auto& [rise, window] : {std::pair{1.06, 3u}, {1.012, 12u}}) {
+    std::string at;
+    for (const std::uint32_t p : redrawn(*run(rise, 0, window))) at += " " + std::to_string(p);
+    std::printf("[trace] a need that climbs by %.1f%% a frame, window %u, room for all: drawn twice%s\n", 100 * (rise - 1), window, at.c_str());
+  }
+  const auto rising = run(1.012, 3 * charge);  // two of them, since the last needs 1.4 times the first's
+  EXPECT_LE(redrawn(*rising).size(), 4u);  // and one that takes its memory before the frames ahead of it are ready
+  EXPECT_GT(resizes(*rising), 0u);
 }
 
 // A frame that fits its limit without room to spare, and not with it, is made without: in the same attempt, still with

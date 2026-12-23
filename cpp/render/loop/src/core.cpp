@@ -196,6 +196,8 @@ const char* name(Mutation m) {
     case Mutation::RetryHidesRejection: return "retry-hides-rejection";
     case Mutation::RetryLostToEarlierRound: return "retry-lost-to-earlier-round";
     case Mutation::CopyLostToRejection: return "copy-lost-to-rejection";
+    case Mutation::ResizedEveryAsk: return "resized-every-ask";
+    case Mutation::OvertakenWhileResized: return "overtaken-while-resized";
     case Mutation::FallbackBesideDead: return "fallback-beside-dead";
     case Mutation::PackedAgain: return "packed-again";
   }
@@ -1701,6 +1703,18 @@ void Core::onAdmitted(const Event& e) {
   tally_.coverAnswered(e.req);
   const bool early = earlyRoom_.erase(e.req) > 0;
   Attempt* a = attempt(pd.att);
+  if (e.outgrown) {
+    // Nothing was asked for: its walk starts over (advance), and what it published is claimed anew at the new sizes.
+    if (!a || pd.round >= a->rounds.size()) return;
+    a->rounds[pd.round].units[pd.unit].wait = Unit::Wait::None;
+    if (a->death != Death::None) {
+      maybeGone(*a);
+      return;
+    }
+    tally_.add(&CoreCounters::resizes);
+    a->resized = a->reresolve = true;
+    return;
+  }
   if (a && pd.round < a->rounds.size())
     if (Unit& u = a->rounds[pd.round].units[pd.unit]; std::exchange(u.deviceAsk, false) && lead_.deviceTurn == a->id)
       lead_.deviceTurn = 0;  // the retry of an admission the device had refused is answered
@@ -1730,6 +1744,7 @@ void Core::onAdmitted(const Event& e) {
     Unit& u = a->rounds[pd.round].units[pd.unit];
     u.wait = Unit::Wait::None;
     u.admitted = true;
+    a->resized = false;
     u.frame = e.frame;
     u.postponed = {};
     streams_[a->stream].positions[a->pos].lostToWinner = false;  // readmitted: the cover rule's wait is over
@@ -1774,6 +1789,7 @@ void Core::onAdmitted(const Event& e) {
   }
   // Wait.
   tally_.staleOutcome(a->id, 2);
+  a->resized = false;  // it asks again in another turn
   u.req = e.req;
   if (early || u.roomSeen) {
     u.roomSeen = false;
@@ -2339,10 +2355,14 @@ bool Core::mayTake(const Attempt& a, Take t, std::uint64_t bytes) const {
              !lead_.heldOut.contains({a.stream, a.pos});
     case Take::Admit: {
       if (w.deviceRetry && config_.mutation != Mutation::AdmitInProductTurn) return false;
-      // Head of the line: while an attempt ahead of this one waits for room, it asks for none.
+      // Head of the line: while an attempt ahead of this one waits for room, it asks for none. Nor while one is made
+      // again in its turn, which is work on the CPU that ends by itself, unless its walk waits for a product's room.
       for (AttemptId id : priority()) {
         if (id == a.id) break;
         const Attempt* o = attempt(id);
+        if (o->resized && o->phase == Phase::Instantiating && !o->productWait &&
+            config_.mutation != Mutation::OvertakenWhileResized)
+          return false;
         if (!o->rounds.empty() &&
             std::ranges::any_of(o->rounds.back().units, [](const Unit& u) { return u.wait == Unit::Wait::Room; }))
           return false;
@@ -4832,6 +4852,9 @@ bool Core::admitUnits(Attempt& a, bool winner) {
       x.value = u.spec.bytes;
       x.flag = effClass(a) == Class::Master && config_.reserveForm != ReserveForm::None;  // on the master class's child
       u.onChild = x.flag;
+      // In the winner's turn on the device the room is its own only until this ask is answered: it asks.
+      x.mayOutgrow = i == 0 && a.rounds.size() == 1 && !u.deviceAsk && !a.lastAsk &&
+                     (!a.resized || config_.mutation == Mutation::ResizedEveryAsk);
       x.noLoan = noLoanRole(lp, unitRole(u)) && config_.mutation != Mutation::ClaimExactReplay;
       u.noLoanAsked = x.noLoan;
       if (x.noLoan) {
@@ -5803,6 +5826,7 @@ void Core::digest(std::vector<std::uint64_t>& words, std::vector<std::size_t>& r
   for (const auto& [id, a] : attempts_) {
     h(id);
     if (a.lastAsk) h(0x105b2000ull);
+    if (a.resized) h(0x105b3000ull);
     h(std::uint64_t(a.phase) | std::uint64_t(a.death) << 8 | std::uint64_t(a.leases) << 16 | std::uint64_t(a.cold) << 32 |
       std::uint64_t(a.reresolve) << 33 | std::uint64_t(a.holdsOutput) << 34 |
       std::uint64_t(a.sourcesLost) << 36 | std::uint64_t(a.coverDeferred) << 37 | std::uint64_t(bool(a.productWait)) << 38 |

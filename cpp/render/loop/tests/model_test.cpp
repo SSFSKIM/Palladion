@@ -2257,6 +2257,32 @@ TEST(Credit, PoolLendsLargerChunk) {
     EXPECT_GT(r.witness.poolFallbacks, 0u);
   }
 }
+// resized: frames that find their sizes outgrown when their turn for memory comes, and are made again: alone, and where
+// one publishes what another reads.
+WorldConfig resizedInTurn(bool product) {
+  WorldConfig w = world(product ? "resized/product" : "resized", 2);
+  w.resizes = 2;
+  JobPlan j = job(1, 3, 1, 0, 3);
+  if (product) {
+    j.positions[0].reads = j.positions[1].reads = {kK};
+    j.positions.pop_back();
+    j.spec.streams[0].positions = 2;
+    w.products[kK] = UnitPlan{};
+  }
+  w.jobs.push_back(j);
+  return w;
+}
+TEST(Credit, ResizedInTurn) {
+  for (bool product : {false, true}) {
+    const Result r = run(resizedInTurn(product));
+    ASSERT_TRUE(r.ok) << r.violation;
+    expectComplete(r);
+    EXPECT_GT(r.witness.resizes, 0u);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  }
+}
+TEST(Mutant, ResizedEveryAsk) { expectRed(resizedInTurn(false), Mutation::ResizedEveryAsk, "turn"); }
+TEST(Mutant, OvertakenWhileResized) { expectRed(resizedInTurn(false), Mutation::OvertakenWhileResized, "turn"); }
 // revoked-under-a-lease: the holders of the whole budget are still being prepared when the frame ahead of them waits for
 // room, more of it than was foreseen. One of them covers it, and gives its frame back only once its work on the CPU ends.
 // The others stay.

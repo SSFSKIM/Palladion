@@ -296,6 +296,8 @@ enum class Mutation : std::uint8_t {
   RetryHidesRejection,       // an overflow private to its frame passes for the rejection of its pack    -> clean
   RetryLostToEarlierRound,   // a retry is judged by the submission its own rejection ended, too         -> lost
   CopyLostToRejection,       // a rejection fails the copies its submission carried                      -> lost
+  ResizedEveryAsk,           // an instance may be made again at each ask, not once a turn                    -> turn
+  OvertakenWhileResized,     // later frames ask for memory while the one ahead is made again                -> turn
   FallbackBesideDead,        // the pool fallback doesn't wait for the frame of an attempt already revoked    -> return
   PackedAgain,               // a position that lost its work to another's rejection is packed again     -> progress
 };
@@ -349,7 +351,7 @@ struct CoreCounters {
   std::uint64_t attempts = 0, cold = 0, retries = 0, revocations = 0, takeovers = 0, abandoned = 0, freezes = 0,
                 failClosedStops = 0, idleSettled = 0, flushes = 0, drains = 0, grants = 0, creditWaits = 0,
                 trustWithheld = 0, commits = 0, staleCommits = 0, runnableWaits = 0, parkTakeovers = 0,
-                chainTakeovers = 0, siblingWaits = 0;
+                chainTakeovers = 0, siblingWaits = 0, resizes = 0;
   // M2: classes (B17's counts; the first two are the rule's breaches and stay zero), the edit dependency's forms,
   // and the rework they cost.
   std::uint64_t masterAdmitsUnderEdit = 0, masterSubmitsUnderEdit = 0, editTakeovers = 0, inheritedSubmits = 0,
@@ -591,6 +593,8 @@ struct Event {
   std::optional<DeviceRoom> room;  // Reclaimed: one post-reclaim sample, never cached between judgements
   bool passOpen = false;  // a physical refusal after bind: the recording failed its own outputs
   bool retry = false, reject = false;
+  // Admitted: nothing was asked for. Frames have needed more since this instance was sized, and it is made again.
+  bool outgrown = false;
   // SegmentDone: the readback hold of the unit's output was refused, not for good (gpu.h: ReadsInHook, AHolderEnds;
   // text: the position, the slot and the action). Released's value is the charge its attempt's kept holds leave.
   bool holdRefused = false;
@@ -674,6 +678,8 @@ struct Effect {
   bool lastAsk = false;
   // Prepare and Record: Yield on first entry, Wait only on the winner's same-frame placement retry.
   bool waitOnRefusal = false;
+  // Admit: the instance may be made again instead (Event::outgrown). It holds nothing yet, and was not made for this turn.
+  bool mayOutgrow = false;
   bool productPressure = false;  // Reclaim: evict store-only generations even before a placement can be asked
   bool remake = false;  // Record: a pass-open failure invalidated this recording's produced bindings
   std::uint64_t value = 0;
@@ -1119,6 +1125,7 @@ class Core {
     std::vector<std::pair<Key, std::uint64_t>> claims;  // keys it publishes, with their generation
     std::vector<std::pair<Key, std::uint64_t>> reads;   // keys it reads from other instances
     std::vector<std::pair<Key, std::uint64_t>> ownReads;// keys it reads that it produced (speculative)
+    bool resized = false;         // made again in this turn for memory, at sizes learned since (Event::outgrown)
     bool reresolve = false;       // a claim it waited on, or held, changed: instantiate again
     bool waitedRunnable = false;  // the record's: it waited on a runnable producer (S3's claim row)
     std::set<Key> adopted;        // claims taken over and held for its next instance to produce (S3's claim row)
