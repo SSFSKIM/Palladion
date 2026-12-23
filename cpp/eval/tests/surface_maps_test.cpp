@@ -96,8 +96,9 @@ TEST(SurfaceMaps, WhatCannotBeReadIsRefusedByName) {
     Imaged s(c.uvs, c.tangents);
     c.change(s);
     ir::Diagnostics d;
-    const auto b = ir::build_package(s.wire(), d);  // what the mesh lacks shows when the package opens
-    EXPECT_FALSE(b && b->container && SceneEvaluator::create(*b->container, d)) << c.what;
+    const auto built = ir::build_package(s.wire(), d);  // what the mesh lacks shows when the package opens
+    const auto open = built ? ir::parse_container(built->file, ir::Verify::Full, d) : std::nullopt;
+    EXPECT_FALSE(open && SceneEvaluator::create(*open, d)) << c.what;
     EXPECT_NE(messages(d).find(c.what), std::string::npos) << messages(d);
     EXPECT_NE(messages(d).find(c.code), std::string::npos) << messages(d);
   }
