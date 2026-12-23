@@ -1050,7 +1050,7 @@ _NOT_RECORDED = {
 }
 # Manim's attribute forms (a property assignment): the call `.animate` records for it, as the
 # setter makes it (the setters of the paint's opacity and width reach the handle alone).
-_RECORDED_AS = {"color": "set_color(...)", "fill_color": "set_fill(...)", "stroke_color": "set_stroke(...)",
+_RECORDED_AS = {"setattr": "set(name=...)", "color": "set_color(...)", "fill_color": "set_fill(...)", "stroke_color": "set_stroke(...)",
                 "fill_opacity": "set_fill(opacity=..., family=False)",
                 "stroke_opacity": "set_stroke(opacity=..., family=False)",
                 "stroke_width": "set_stroke(width=..., family=False)",

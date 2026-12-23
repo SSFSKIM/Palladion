@@ -211,10 +211,42 @@ Hash list_root(std::string_view domain, std::uint64_t leaves, std::span<const Ha
 }
 
 Hash sections_digest(const Hash& view, const Hash& scene3, std::span<const Hash> overlay_steps, Bytes* preimage,
-                     schema::Look look) {
+                     schema::Look look, std::span<const std::shared_ptr<const ShaderCall>> effects) {
   Encoder e(kSectionsDomain, preimage);
   e.hash(view).hash(scene3).count(overlay_steps).hashes(overlay_steps);
-  if (look != schema::Look::Film) e.u8(std::uint8_t(look));
+  if (look != schema::Look::Film || !effects.empty()) e.u8(std::uint8_t(look));
+  if (!effects.empty()) {
+    e.count(effects);
+    for (const auto& c : effects) e.hash(c ? c->hash : Hash{});
+  }
+  return e.done();
+}
+
+Hash shader_program_hash(const Hash& source, std::string_view type_name, const Hash& module, std::string_view compiler,
+                         Bytes* preimage) {
+  Encoder e(kShaderProgramDomain, preimage);
+  e.hash(source).count(type_name).raw(type_name.data(), type_name.size());
+  e.hash(module).count(compiler).raw(compiler.data(), compiler.size());
+  return e.done();
+}
+
+std::uint32_t shader_seed(const Hash& source, std::string_view type_name, Bytes* preimage) {
+  Encoder e(kShaderSeedDomain, preimage);
+  e.hash(source).count(type_name).raw(type_name.data(), type_name.size());
+  const Hash h = e.done();
+  return std::uint32_t(h.bytes[0]) | std::uint32_t(h.bytes[1]) << 8 | std::uint32_t(h.bytes[2]) << 16 | std::uint32_t(h.bytes[3]) << 24;
+}
+
+Hash shader_call_hash(const ShaderCall& c, Bytes* preimage) {
+  Encoder e(kShaderCallDomain, preimage);
+  e.u8(std::uint8_t(c.point)).hash(c.program).count(c.values);
+  for (const std::uint32_t v : c.values) e.u32(v);
+  e.count(c.textures);
+  for (const ShaderCall::Texture& t : c.textures) e.present(bool(t.made)).hash(t.made ? t.made->hash : t.image);
+  e.count(c.samplers);
+  for (const ShaderCall::Sampler& s : c.samplers) e.present(s.smooth).u8(std::uint8_t(s.u)).u8(std::uint8_t(s.v));
+  if (c.point == schema::ShaderPoint::DataTexel) e.u8(std::uint8_t(c.format)).u32(c.width).u32(c.height);
+  if (c.point == schema::ShaderPoint::FrameFilter) e.u8(std::uint8_t(c.reach_unit)).f32(c.reach);
   return e.done();
 }
 

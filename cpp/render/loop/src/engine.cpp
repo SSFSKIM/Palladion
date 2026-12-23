@@ -2521,7 +2521,7 @@ void Engine::execPool(const Effect& e) {
         std::vector<Key> wants;
         std::map<Key, std::string> forms;
         if (refusal.empty())
-          for (auto& [hash, form] : sharedKeys(*desc, preset.get(), epoch)) {
+          for (auto& [hash, form] : sharedKeys(*desc, desc->preset ? desc->preset.get() : preset.get(), epoch)) {
             wants.push_back(keyOf(hash));
             if (options_.hostProducts) forms.emplace(wants.back(), std::move(form));
           }
@@ -2746,7 +2746,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
         c.canonical = ds.canonical.get();
         c.plan = ds.plan.get();
         c.registry = j.job.registry;
-        c.preset = j.job.preset.get();
+        c.preset = ds.preset ? ds.preset.get() : j.job.preset.get();
         c.resolver = rt->resolver.get();
         rt->chooser = std::make_unique<ViewsChooser>(severalSteps(c));
         c.chooser = rt->chooser.get();
