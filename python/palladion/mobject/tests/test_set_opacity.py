@@ -455,6 +455,8 @@ def test_a_term_taken_before_its_equation_is_hidden_and_one_that_follows_a_value
 def test_what_set_fill_hides_is_shown_again_where_nothing_else_draws_it(tmp_path, pld_ir):  # noqa: F811
     d, r = P.Dot().set_fill(opacity=0), disc().set_fill(opacity=0)
     assert paint(d.set_opacity(1)) == (1, 1) and paint(r.set_opacity(1)) == (0, 1)
+    for hidden in (P.Dot(fill_opacity=0), P.Square(fill_opacity=0, stroke_width=0)):
+        assert paint(hidden.set_opacity(.3)) == (.3, .3)
     assert paint(P.Dot().set_style(fill_opacity=0, stroke_width=3).set_opacity(1)) == (0, 1)
     assert paint(P.Dot().match_style(ring()).set_opacity(1)) == (0, 1)
     s = P.Scene(fps=10)

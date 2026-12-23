@@ -1537,6 +1537,7 @@ class _View:
         return not self.__dict__["_unfilled"]
 
     def _say_fill(self, filled: bool) -> None:
+        filled = filled or not self._stroked()  # hidden, not left to its stroke (`StyleMixin._made_filled`)
         if self._fills() == filled:
             return
         self.__dict__["_unfilled"] = not filled

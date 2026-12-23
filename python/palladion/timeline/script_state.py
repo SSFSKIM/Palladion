@@ -1529,7 +1529,6 @@ class ScriptState:
         target's: its shadow is a copy of the target as it stands, its box known and its
         points not; its members and owners are no longer known (Manim's are aligned to the
         target's family)."""
-        from palladion.mobject.animate import fills
         from palladion.mobject.copying import copy_placed
         from palladion.mobject.membership import reachable
         from palladion.mobject.plain_reads import Off
@@ -1539,10 +1538,7 @@ class ScriptState:
             at_start = self.state(target)
             if numbers := _following(at_start, whole=True):
                 raise _no_shadow(numbers)
-            worn = copy_placed(at_start, made := {})
-            for real in reachable([target]):  # the shadow of one knows what was drawn, not what was said
-                if (new := made.get(id(self.state(real)))) is not None:
-                    new._unfilled = not fills(real, self.line)
+            worn = copy_placed(at_start, {})
         mark = _Unknown(item, f"leaves {source!r} wearing {target!r}'s points, whose members and owners are not as "
                               f"they were: read {target!r}")
         for real in reachable([source])[1:]:

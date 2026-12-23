@@ -233,7 +233,8 @@ class StyleMixin:
     # -- a shape without a fill ------------------------------------------------------------
     # The mark of a plain shape or curve that was made without a fill (`Mobject.__init__`) or whose fill
     # `set_fill(opacity=0)` took, which `set_opacity` leaves without one. It is known, never inferred:
-    # what nothing says it of has a fill. What the timeline's statements say of it is apart (`fills`).
+    # what nothing says it of has a fill. What the timeline's statements say of it is apart, each at its
+    # line (`_fill_said`, read by `animate.fills`).
     _unfilled = False
 
     def _fills(self) -> bool:
@@ -243,27 +244,16 @@ class StyleMixin:
         return self._made_filled()
 
     def _made_filled(self) -> bool:
-        """Whether it has a fill before the timeline: no mark, or a node that was given one."""
-        return not self._unfilled or not _is_zero(authored(self.node, "fill_opacity")[0])
+        """Whether it has a fill before the timeline. A marked shape has one where its node was given one, and
+        where it has no stroke: nothing else would show it."""
+        return not self._unfilled or not self._stroked() or not _is_zero(authored(self.node, "fill_opacity")[0])
 
     def _say_fill(self, filled: bool) -> None:
         if self._unfilled == filled and not _stepping_now():
             self._unfilled = not filled
 
-    def _state_fill(self, opacity, family: bool = False) -> None:
-        """What `set_fill(opacity=opacity)` says of it: an opacity gives it a fill, and 0 takes the one of a
-        shape that its stroke still draws. One without a stroke is hidden, as by `set_opacity(0)`."""
-        if _stepping_now():
-            return
-        for s in self._submobjects if family else ():
-            s._state_fill(opacity, True)
-        if not _is_zero(_one_value(opacity, "fill_opacity")):
-            self._say_fill(True)
-        elif isinstance(self.node, _Path2D) and self._stroked():
-            self._say_fill(False)
-
     def _stroked(self) -> bool:
-        return not _is_zero(self._get_paint("stroke_width"))
+        return not _is_zero(authored(self.node, "stroke_width")[0])
 
     # -- setters ---------------------------------------------------------------------------
     def set_fill(self, color=None, opacity=None, family: bool = True):
@@ -277,10 +267,9 @@ class StyleMixin:
             self._set_paint("fill_color", color)
         if opacity is not None and (not _SHOWING or self._fills()):
             self._set_paint("fill_opacity", opacity)
-            if _SHOWING:
-                self._say_fill(True)
-            else:
-                self._state_fill(opacity)
+            filled = _SHOWING or not _is_zero(_one_value(opacity, "fill_opacity"))
+            if filled or isinstance(self.node, _Path2D):
+                self._say_fill(filled)
         return self
 
     def set_stroke(self, color=None, width=None, opacity=None, background: bool = False, family: bool = True):
@@ -319,8 +308,6 @@ class StyleMixin:
         _guard_family(self, family)
         self.set_fill(color=fill_color, opacity=fill_opacity, family=family)
         self.set_stroke(color=stroke_color, width=stroke_width, opacity=stroke_opacity, family=family)
-        if fill_opacity is not None and stroke_width is not None:  # said with the stroke it now has
-            self._state_fill(fill_opacity, family)
         self.set_background_stroke(color=background_stroke_color, width=background_stroke_width,
                                    opacity=background_stroke_opacity, family=family)
         if sheen_factor:
