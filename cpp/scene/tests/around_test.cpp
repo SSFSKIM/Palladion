@@ -1,0 +1,161 @@
+// Which key views a frame's light from all round is found in (src/around.h): where they stand in time, and that a frame
+// says the same of them whoever describes it.
+#include <algorithm>
+#include <cmath>
+#include <random>
+
+#include "around.h"
+#include "corpus.h"
+
+namespace palladion::scene::test {
+namespace {
+
+/// A floor, a camera above it that looks down, and a sky.
+struct Room : Package {
+  Spans span{*this, {}};
+  std::uint32_t eye, floor;
+  Room() {
+    eye = camera();
+    base(eye, P::Translation, constant({0, 0, 10}));
+    base(light(0, S::LightKind::Sky), P::Illuminance, constant({1000}));
+    floor = thing(0, 0, 0, 20);
+  }
+  std::uint32_t thing(double x, double y, double z, double size = 1) {
+    const auto g = add(solid(), 0, "Mesh", S::Embedding::Inherit, S::RadiometricDomain::SceneReferred);
+    base(g, P::Translation, constant({x, y, z}));
+    base(g, P::Scale, constant({size, size, 1}));
+    return g;
+  }
+  S::NodeKindUnion solid() {
+    S::MeshResourceT m;
+    m.data = std::make_unique<S::ResourceRef>(ref(mesh_data({-1, -1, 0, 1, -1, 0, 0, 1, 0}, {0, 1, 2})));
+    S::SurfaceT s;
+    s.source.Set(std::move(m));
+    s.double_sided = true;
+    S::NodeKindUnion k;
+    k.Set(std::move(s));
+    return k;
+  }
+  void slide(std::uint32_t n, std::int64_t from, std::int64_t length, std::array<double, 3> a, std::array<double, 3> b) {
+    tween(n, P::Translation, span(from, length), constant({a[0], a[1], a[2]}), constant({b[0], b[1], b[2]}));
+  }
+  std::shared_ptr<const OpenedScene> open(std::int64_t frames) {
+    span.finish(frames);
+    const auto b = build(*this);
+    EXPECT_TRUE(b);
+    ir::Diagnostics d;
+    auto o = b ? OpenedScene::open(b->file, d) : nullptr;
+    EXPECT_TRUE(o) << messages(d);
+    return o;
+  }
+};
+std::vector<ir::Hash> keys_of(const Around& a) {
+  std::vector<ir::Hash> out;
+  for (const KeyView& k : a.keys) out.push_back(k.seen->digest);
+  return out;
+}
+std::vector<std::shared_ptr<const FrameDescription>> all(const std::shared_ptr<const OpenedScene>& o) {
+  Worker w(o);
+  std::vector<std::shared_ptr<const FrameDescription>> out;
+  for (std::int64_t f = 0; f < o->duration(); ++f) {
+    ir::Diagnostics d;
+    out.push_back(w.describe(f, {1}, d));
+    EXPECT_TRUE(out.back() && out.back()->around) << messages(d);
+  }
+  return out;
+}
+
+// Of a scene that rests, one key view, whatever else its frames show.
+TEST(SceneAround, ARestIsLitOnce) {
+  Room s;
+  const auto o = s.open(200);
+  const auto d = all(o);
+  for (const auto& f : d) {
+    ASSERT_EQ(f->around->keys.size(), 1u);
+    EXPECT_EQ(f->around->hash, d[0]->around->hash);
+    EXPECT_EQ(f->digest, d[0]->digest);
+  }
+}
+
+// A key view where the camera sets off and where it stops, and between them the nearer the faster it goes. A frame stands
+// between two by its time.
+TEST(SceneAround, KeyViewsStandWhereTheCameraIs) {
+  std::size_t before = 0;
+  for (const double far : {4., 16.}) {
+    Room s;
+    s.slide(s.eye, 50, 100, {0, 0, 10}, {far, 0, 10});
+    const auto o = s.open(200);
+    const auto d = all(o);
+    EXPECT_EQ(keys_of(*d[0]->around), keys_of(*d[50]->around));
+    EXPECT_EQ(keys_of(*d[151]->around), keys_of(*d[199]->around));
+    std::vector<std::int64_t> at;
+    for (std::int64_t f = 0; f < 200; ++f) {
+      const Around& a = *d[std::size_t(f)]->around;
+      EXPECT_EQ(a.keys.size() == 2, a.weight > 0) << f;
+      if (a.keys.size() == 1) at.push_back(f);
+      if (a.keys.size() == 1 || at.empty()) continue;
+      const auto next = std::ranges::find_if(d.begin() + f, d.end(), [&](const auto& e) { return e->around->keys.size() == 1; }) - d.begin();
+      EXPECT_FLOAT_EQ(a.weight, float(f - at.back()) / float(next - at.back())) << f;
+      EXPECT_EQ(a.keys[0].seen->digest, d[std::size_t(at.back())]->around->keys[0].seen->digest) << f;
+      EXPECT_EQ(a.keys[1].seen->digest, d[std::size_t(next)]->around->keys[0].seen->digest) << f;
+    }
+    const auto moving = std::size_t(std::ranges::count_if(at, [](std::int64_t f) { return f > 50 && f < 150; }));
+    EXPECT_GT(moving, before) << far;
+    before = moving;
+  }
+}
+
+// What moves for a while is still before and after: the key views of the rests hold it, those of its move do not, and a
+// frame of the move says where it is.
+TEST(SceneAround, AThingIsStillWhileItRests) {
+  Room s;
+  const auto n = s.thing(-3, 0, 1);
+  s.slide(n, 60, 60, {-3, 0, 1}, {3, 0, 1});
+  const auto d = all(s.open(180));
+  const auto held = [&](std::size_t f) { return d[f]->around->keys.at(0).seen->scene3->draws.size(); };
+  EXPECT_EQ(held(0), 2u);
+  EXPECT_EQ(held(90), 1u);
+  EXPECT_EQ(held(179), 2u);
+  EXPECT_TRUE(d[0]->around->moving.empty());
+  ASSERT_EQ(d[90]->around->moving.size(), 1u);
+  EXPECT_EQ(d[90]->around->still, (std::vector<std::uint8_t>{1, 0}));
+  EXPECT_NE(d[0]->around->keys[0].seen->digest, d[179]->around->keys[0].seen->digest) << "it stands elsewhere";
+}
+
+// A cut costs key views, so what moves in many short parts, one after another, does not cut the scene at each.
+TEST(SceneAround, ShortRestsAreNotStretchesOfTheirOwn) {
+  Room s;
+  const auto n = s.thing(0, 0, 1);
+  for (std::int64_t k = 0; k < 20; ++k) s.slide(n, 60 + 6 * k, 3, {double(k), 0, 1}, {double(k + 1), 0, 1});
+  const auto d = all(s.open(240));
+  std::vector<ir::Hash> seen;
+  for (const auto& f : d)
+    for (const ir::Hash& h : keys_of(*f->around))
+      if (std::ranges::find(seen, h) == seen.end()) seen.push_back(h);
+  EXPECT_LE(seen.size(), 4u);
+}
+
+// The same words from every worker, in any order, and from the evaluator's own snapshots.
+TEST(SceneAround, AFrameSaysTheSameWhoeverDescribesIt) {
+  Room s;
+  s.slide(s.eye, 20, 100, {0, 0, 10}, {9, 4, 8});
+  s.slide(s.thing(-3, 0, 1), 70, 40, {-3, 0, 1}, {3, 0, 1});
+  const auto o = s.open(150);
+  const auto d = all(o);
+  std::vector<std::int64_t> order(150);
+  for (std::size_t k = 0; k < order.size(); ++k) order[k] = std::int64_t(k);
+  std::ranges::shuffle(order, std::mt19937(5));
+  Worker w(o);
+  for (const std::int64_t f : order) {
+    ir::Diagnostics x;
+    const auto again = w.describe(f, {1}, x);
+    ASSERT_TRUE(again && again->around);
+    EXPECT_EQ(again->around->hash, d[std::size_t(f)]->around->hash) << f;
+    EXPECT_EQ(again->digest, d[std::size_t(f)]->digest) << f;
+    EXPECT_EQ(keys_of(*again->around), keys_of(*d[std::size_t(f)]->around)) << f;
+    if (f % 10 == 0) EXPECT_EQ(w.describe_oracle(f, {1})->digest, again->digest) << f;
+  }
+}
+
+}  // namespace
+}  // namespace palladion::scene::test
