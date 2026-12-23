@@ -1,9 +1,11 @@
 #define VIEW_RESOLVE
 #include "tier1_list.slang"
-// Lists of nine to 32 links, four pixels to a group and eight threads to each. Walking a list is one load after another,
-// so a group spends most of its time waiting, and four lists wait together. The four samples of a pixel nearly always see
-// its fragments in one order: they are sorted once, by sample 0, and a sample is sorted again only where that order
-// proves to be another than its own. inFront is a total order, so the sequence is the one that a sort of its own gives.
+// Lists of nine to 32 links, four pixels to a group and eight threads to each: walking a list is one load after another,
+// so a group spends most of its time waiting, and four lists wait together. Lists of 33 to 128 links, whose sort outweighs
+// the walk, have a group each (bind.py; two or four of them to a group took 4 and 25 % longer on an L4). The four samples
+// of a pixel nearly always see its fragments in one order: they are sorted once, by sample 0, and a sample is sorted again
+// only where that order proves to be another than its own. inFront is a total order, so the sequence is the one that a
+// sort of its own gives.
 //
 // firstRow is the page's tickets and width the first one's place in words. The true width lives in step.
 #ifndef TAIL_LINKS
