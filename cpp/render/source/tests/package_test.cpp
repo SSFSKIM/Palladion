@@ -575,6 +575,7 @@ TEST_F(PackageTest, SourcesOfSeveralPackagesShareWhatTheCallerKeeps) {
   const auto kept = OverlayStores::make();
   const auto laid_out = [&](const loop::Described& f) {
     const auto& step = f.context->description->overlay[0]->hash;
+    EXPECT_TRUE(f.context->producers.coverage->build(step, *f.context));  // the CPU's member too, whose outlines are kept
     const auto* front = f.context->producers.coverage->front(step, *f.context);
     EXPECT_TRUE(front && front->upload.refusal.empty());
     std::vector<std::byte> bytes(front ? 4 * std::size_t(front->upload.path_words) : 0);
