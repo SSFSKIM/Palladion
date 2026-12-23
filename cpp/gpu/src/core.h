@@ -20,6 +20,7 @@
 #include <mutex>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace palladion::gpu::detail {
@@ -73,6 +74,51 @@ inline uint64_t sizeClass(uint64_t bytes) {
     return b > UINT64_MAX - (step - 1) ? UINT64_MAX : (b + step - 1) / step * step;
 }
 }  // namespace kept
+
+// Submits and frees at the driver, which takes one of them at a time (on an L4 a submit beside a 128 MB free took as long
+// as the free, 1.8 ms against 23 us). Between two frees every submit that is waiting or under way goes first, so a submit
+// waits behind one free at most. A submit costs two increments here.
+struct SubmitGate {
+    std::atomic<uint64_t> entered{0}, left{0}, yields{0};
+    std::atomic<uint32_t> waiting{0};
+    std::mutex m;
+    std::condition_variable cv;
+
+    // A submit, from before it asks for the submitters' lock until it has let it go.
+    class In {
+    public:
+        explicit In(SubmitGate& g) : g_(&g) { ++g.entered; }
+        ~In() { leave(); }
+        In(const In&) = delete;
+        In& operator=(const In&) = delete;
+        void leave() {
+            SubmitGate* g = std::exchange(g_, nullptr);
+            if (!g) return;
+            ++g->left;
+            if (!g->waiting) return;
+            { std::lock_guard<std::mutex> l(g->m); }  // a waiter is in its wait, or sees `left`
+            g->cv.notify_all();
+        }
+
+    private:
+        SubmitGate* g_;
+    };
+    // Before a free: until the submits that are in now have left, never those that come after, so that submits with no gap
+    // between them hold no free up. `quiet` (a free nothing waits for): until none is in, or for kQuietRounds of them.
+    static constexpr int kQuietRounds = 8;
+    void yield(bool quiet) {
+        for (int round = quiet ? kQuietRounds : 1; round; --round) {
+            const uint64_t until = entered;
+            if (left >= until) return;
+            ++yields, ++waiting;
+            {
+                std::unique_lock<std::mutex> l(m);
+                cv.wait(l, [&] { return left >= until; });
+            }
+            --waiting;
+        }
+    }
+};
 
 // What the layer charges a budget: the one definition that admission, Frame::grow and Device::stage charge by and
 // that Device::frameCharge, growCharge and stagingCharge answer (gpu.h). Each saturates at UINT64_MAX.

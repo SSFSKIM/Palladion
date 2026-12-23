@@ -131,50 +131,6 @@ std::unique_lock<SubmitMutex> submitters(SubmitMutex& m) {
     return std::unique_lock<SubmitMutex>(m, std::adopt_lock);
 }
 
-// Submits and frees at the driver, which takes one of them at a time (on an L4 a submit beside a 128 MB free took as long
-// as the free, 1.8 ms against 23 us). Between two frees every submit that is waiting or under way goes first, so a submit
-// waits behind one free at most. A submit costs two increments here.
-struct SubmitGate {
-    std::atomic<uint64_t> entered{0}, left{0}, yields{0};
-    std::atomic<uint32_t> waiting{0};
-    std::mutex m;
-    std::condition_variable cv;
-
-    // A submit, from before it asks for the submitters' lock until it has let it go.
-    class In {
-    public:
-        explicit In(SubmitGate& g) : g_(&g) { ++g.entered; }
-        ~In() { leave(); }
-        In(const In&) = delete;
-        In& operator=(const In&) = delete;
-        void leave() {
-            SubmitGate* g = std::exchange(g_, nullptr);
-            if (!g) return;
-            ++g->left;
-            if (!g->waiting) return;
-            { std::lock_guard<std::mutex> l(g->m); }  // a waiter is in its wait, or sees `left`
-            g->cv.notify_all();
-        }
-
-    private:
-        SubmitGate* g_;
-    };
-    // Before a free: until the submits that are in now have left. `quiet` (a free nothing waits for): until none is, for a
-    // few rounds of them.
-    void yield(bool quiet) {
-        for (int round = quiet ? 8 : 1; round; --round) {
-            const uint64_t until = entered;
-            if (left >= until) return;
-            ++yields, ++waiting;
-            {
-                std::unique_lock<std::mutex> l(m);
-                cv.wait(l, [&] { return left >= until; });
-            }
-            --waiting;
-        }
-    }
-};
-
 // A lock as the device's entry points take it: uncontended, one try; else the wait is timed and counted by the
 // waiting thread's role (Instruments::lockWaits).
 template <class M>

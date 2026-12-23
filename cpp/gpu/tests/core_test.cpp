@@ -12819,6 +12819,30 @@ TEST(Device, ALoopThatUploadsBesideAFullBudgetKeepsItsStagingBuffer) {
     frame->release();
 }
 
+// Submits with no gap between them, one always in: a free waits for those that were in as it asked and for none that
+// came after, and one that would rather have a quiet moment gives up on it after its rounds.
+TEST(Device, SubmitsWithNoGapBetweenThemHoldNoFreeUp) {
+    using Gate = detail::SubmitGate;
+    for (bool quiet : {false, true}) {
+        SCOPED_TRACE(quiet ? "a free nothing waits for" : "a free the bound forces");
+        Gate gate;
+        std::atomic<bool> freed{false};
+        auto in = std::make_unique<Gate::In>(gate);
+        std::thread free([&] { gate.yield(quiet), freed = true; });
+        const uint64_t rounds = quiet ? uint64_t(Gate::kQuietRounds) : 1;
+        for (uint64_t round = 1; round <= rounds; ++round) {
+            EXPECT_TRUE(within10s([&] { return gate.yields.load() == round; })) << "round " << round;
+            EXPECT_FALSE(freed.load());
+            auto next = std::make_unique<Gate::In>(gate);  // in before the last leaves
+            in = std::move(next);
+        }
+        EXPECT_TRUE(within10s([&] { return freed.load(); })) << "it waits for submits that came after it asked";
+        in.reset();
+        free.join();
+        EXPECT_EQ(gate.yields.load(), rounds);
+    }
+}
+
 // The driver takes one submit or free at a time. A sweep of many frees lets a submit that comes during one go before
 // the next, so no submit waits behind more than one.
 TEST(Device, ASubmitGoesBeforeTheNextOfManyFrees) {
