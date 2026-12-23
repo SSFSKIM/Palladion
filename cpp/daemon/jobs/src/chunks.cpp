@@ -103,7 +103,7 @@ Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write, bo
   const bool loop_alone = ipc::frame_path_from_env() == ipc::FramePath::Loop;
   const std::string overlay = overlay_name(a.settings);
   // The frame cache is the present renderer's.
-  const bool by_loop = by == kLoop || loop_alone || (by.empty() && (deep || (ipc::kVideosByLoop && !cache_write)));
+  const bool by_loop = by == kLoop || loop_alone || (by.empty() && (deep || (ipc::kLoopByDefault && !cache_write)));
   if (chosen_here) a.bits = a.sink == "hardware" && finished(a.settings) && (by_loop || kPresentStreamsTen) ? 10 : 8;
   out.may_shorten = chosen_here && a.bits == 10;
   if (by_loop) {

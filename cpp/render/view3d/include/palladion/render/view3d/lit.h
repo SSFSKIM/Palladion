@@ -1,0 +1,52 @@
+// engine.lit3d: engine.view3d's picture for a frame with shadows. It shades from engine.surfaces' product and from how
+// much of each lamp arrives there, in the products of the nodes that make shadows; engine.view3d shades triangles, without
+// shadow. Each surface of a pixel is shaded once, at its own point, by the lamps' functions (shaders/view3d/lit.slang), a
+// sun with its width; so even with no shadow its pictures are not engine.view3d's to the bit, and it is a kind of its own.
+//
+//   inputs   the scene's surfaces given as a formula, as engine.view3d has them; engine.surfaces' product for the same view
+//            and step; the products that hold lamps' shares, in order, or none
+//   params   engine.view3d's
+//   product  engine.view3d's, in the same forms, so whatever reads a stored view reads this one
+//
+// Transparent surfaces and cards lie over it as over engine.view3d's view, and are lit without shadow.
+#pragma once
+#include <array>
+#include <cstdint>
+#include <vector>
+
+#include "palladion/graph/registry.h"
+#include "palladion/render/view3d/view.h"
+#include "palladion/scene/description.h"
+
+namespace palladion::render::view3d {
+
+inline constexpr char kLit[] = "engine.lit3d";
+
+/// How a node that makes shadows says how much of its lamps arrives (shaders/shadows/arrives.slang).
+///   light  R32Uint  a pixel's first surface: 10 bits a lamp; all light where it shows nothing
+///   rest   words    the other surfaces', by Surface::index
+inline constexpr char kLampSharesForm[] = "lamp_shares.v1";
+enum LampSharesComponent : std::uint32_t { LampSharesLight, LampSharesRest };
+inline constexpr std::uint32_t kNodeLamps = 3, kMostNodes = 3;  // lamps a node, nodes a frame
+/// arrives.slang's.
+struct LampShares {
+  std::uint32_t where = 0;  // four bits a lamp of the frame's: 0, or 1 + its place among those that cast
+  std::uint32_t room = 0;   // words of every `rest`
+  struct Part {
+    std::uint64_t rest = 0, first = 0;  // an address, a handle
+  };
+  std::array<Part, kMostNodes> part;
+};
+static_assert(sizeof(LampShares) == 56);
+
+/// The lamps of a frame that cast and give light, by their places in Scene3::lamps, ascending.
+std::vector<std::uint32_t> casting_lamps(const scene::Scene3&);
+/// LampShares::where, for products that hold casting_lamps in order, kNodeLamps each.
+std::uint32_t shares_where(const scene::Scene3&);
+
+/// The kind; after register_surfaces_kind.
+void register_lit_kind(graph::Registry&);
+/// Its implementations, for Vulkan alone, as register_view3d's.
+void register_lit(graph::Registry&, ViewStorage storage = ViewStorage::Stored, TileResolve tiles = TileResolve::PerFrame);
+
+}  // namespace palladion::render::view3d
