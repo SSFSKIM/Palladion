@@ -13,5 +13,8 @@
 # 39: PresetSettings.shutter_angle: the share of the frame its shutter steps cover, the whole when absent.
 # 40: gradients as nodes (GradientStop, StopList, LinearGradient, RadialGradient and their three properties), their
 #     use as a Path2D's fill and stroke (PaintUse), and Node.blend.
-version = 40
-fingerprint = "f66e8d0af2c842c7c64a840ff985f2de4df89fc55f34421cad31593dd8fec149"
+# 41: (C5's 3D light.)
+# 42: groups that show as one: Node.part (a clip or a mask), Node.isolate, Node.mask_kind and LayerOpacity, Node.blend
+#     on any 2D node, and a snapshot step's groups.
+version = 42
+fingerprint = "f5ce947bba5e919d828f94cd3f563cd39e1602e2d0f70ea0c526fb323848159d"

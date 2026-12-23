@@ -131,6 +131,8 @@ std::string layout_dump(const ir::Container& package, const eval::SceneEvaluator
         o += "[" + num(e.bounds.min[0]) + ", " + num(e.bounds.min[1]) + ", " + num(e.bounds.min[2]) + ", " +
              num(e.bounds.max[0]) + ", " + num(e.bounds.max[1]) + ", " + num(e.bounds.max[2]) + "]";
       o += ", \"embedding\": " + json_string(S::EnumNameEmbedding(e.embedding));
+      if (n->part() != S::Part::Content) o += ", \"part\": " + json_string(S::EnumNamePart(n->part()));
+      if (e[S::PropertyId::LayerOpacity][0] != 1) o += ", \"layer_opacity\": " + num(e[S::PropertyId::LayerOpacity][0]);
       o += ", \"visible\": " + std::string(e[S::PropertyId::Visible][0] != 0 ? "true" : "false") +
            ", \"shown\": " + (e.visible ? "true" : "false") + ", \"order\": " + std::to_string(i) +
            ", \"z_index\": " + num(e[S::PropertyId::ZIndex][0]) +

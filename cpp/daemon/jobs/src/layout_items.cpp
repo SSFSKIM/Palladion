@@ -365,6 +365,7 @@ bool Items::contribute(std::uint32_t item, std::uint32_t node, const Affine& to_
                 ": make that node an item of its own, or place the group by its transform outside the container");
   }
   for (const std::uint32_t k : children_[node]) {
+    if (pkg_.composition()->nodes()->Get(k)->part() != S::Part::Content) continue;  // a clip or a mask takes no room
     const bool glyph = pkg_.composition()->nodes()->Get(k)->kind_as_Glyph() != nullptr;
     if (glyph && children_[k].empty()) continue;
     const S::TypesetResult* t = glyph ? typeset_[node] : nullptr;

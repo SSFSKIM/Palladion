@@ -6,7 +6,9 @@
 # D2 read (#783, schema 39): the shutter's angle and steps choose the instants; what an instant writes is the same.
 # C2 read (schema 40): what a draw is painted by and how it blends (writer.cpp painted, varies, presence), a
 # gradient's step in the read graph, and the paint box a geometry step leaves (the memo's GeometryEffect).
-frame_snapshot.cpp	9dd336e3a73fa25431c6834cefbe882c
+# C2 read (schema 42): a step's groups (eval groups.h, which both use), the place of a clip and a mask among their
+# siblings (paint_key), a clip's one draw whatever is left of it (writer.cpp draws), and the base a group's blend needs.
+frame_snapshot.cpp	6dbb4351b9e8764375c44fcf759bebe1
 static_path.cpp	42a6ccc89bc1304e8cc1370d8419e1dd
 read_dependencies	88555a6e1f2b6186be1a965f3ca0149b
 progress_clip_varies	5bcc5ed5579282b70a74feb53d830ae9

@@ -387,7 +387,13 @@ std::shared_ptr<const FrameDescription> describe_snapshot(const S::FrameSnapshot
       auto draws = in.draws2(steps->Get(k)->draws(), "overlay.steps[" + std::to_string(k) + "].draws");
       if (!draws) return nullptr;
       const S::Vec3f* base = steps->Get(k)->base();
-      out.overlay_step(std::move(*draws), std::nullopt, base ? std::optional(vec(*base)) : std::nullopt);
+      std::vector<DrawGroup> groups;
+      if (const auto* v = steps->Get(k)->groups())
+        for (const S::DrawGroup* g : *v)
+          groups.push_back({g->first(), g->last(), g->mask_first(), g->mask(), g->clipped(), g->isolate(), g->blend(),
+                            g->opacity()});
+      out.overlay_step(std::move(*draws), std::nullopt, base ? std::optional(vec(*base)) : std::nullopt,
+                       std::move(groups));
     }
   return out.finish();
 }
@@ -472,12 +478,13 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
     }
   }
   s.overlay = std::make_unique<S::OverlaySectionT>();
-  bool dropped = false, blends = false;  // by composing; a draw that is left
+  bool dropped = false;  // a draw, by composing
   for (const auto& step : d.overlay) {
     auto o = std::make_unique<S::OverlayStepT>();
     if (step) {
-      if (!step->groups.empty()) throw std::invalid_argument("a snapshot holds no groups of draws");
+      std::vector<std::uint32_t> at;  // for the groups: where each draw is among those left
       for (const Draw2* r : step->draws) {  // a draw in view composed (D18): as production writes it
+        if (!step->groups.empty()) at.push_back(std::uint32_t(o->draws.size()));
         if (r->place != Place::InView)
           o->draws.push_back(draw2d(*r));
         else if (const std::optional<Draw2> c = composed_draw(*r, step->header))
@@ -485,12 +492,26 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
         else
           dropped = true;
       }
-      for (const auto& x : o->draws) blends = blends || x->blend;
+      at.push_back(std::uint32_t(o->draws.size()));
+      const auto left = [&](std::uint32_t i) { return i < at.size() ? at[i] : i; };  // past its end: as it stands
+      for (const DrawGroup& g : step->groups)  // as production writes them: none without a draw, or without an effect
+        if (left(g.first) != left(g.last) && (g.clipped || g.isolated()))
+          o->groups.emplace_back(left(g.first), left(g.last), g.mask == MaskKind::None ? g.mask_first : left(g.mask_first),
+                                 g.mask, g.clipped, g.isolate, g.blend, g.opacity);
       if (step->base) o->base = vec3f(*step->base);
     }
     s.overlay->steps.push_back(std::move(o));
   }
-  if (dropped && !blends)  // the draws that blended show nothing, so the frame lies on no base
+  const auto blends = [](const auto& o) {
+    return ir::blends_with_ground(
+        o->draws.size(), [&](std::size_t i) { return o->draws[i]->blend.value_or(S::BlendMode::Normal); },
+        [&](const auto& take) {
+          for (const S::DrawGroup& g : o->groups)
+            take(g.first(), g.last(), ir::isolates(g.isolate(), g.opacity(), g.blend(), g.mask()), g.blend());
+        });
+  };
+  if (dropped && std::none_of(s.overlay->steps.begin(), s.overlay->steps.end(), blends))
+    // The draws that blended show nothing, so the frame lies on no base.
     for (auto& o : s.overlay->steps) o->base.reset();
   // Steps that differ only by what composing removes (a header whose strokes all fail to show, or
   // equal products from different headers) are one step in production's encoding: stored once.

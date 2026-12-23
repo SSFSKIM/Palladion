@@ -90,5 +90,9 @@ enum Interpolation : ubyte { Encoded = 0, Linear = 1, OkLab = 2 }
 /// kept (Plus); or the W3C compositing document's mode of that name. A step's sum saturates at white.
 enum BlendMode : ubyte { Normal = 0, Plus = 1, Screen = 2, Multiply = 3, Darken = 4, Lighten = 5, Overlay = 6, SoftLight = 7 }
 
+/// What a group's picture is multiplied by: its mask's alpha, or its mask's luminance times its alpha, the luminance
+/// taken of sRGB-encoded values. None: it has no mask.
+enum MaskKind : ubyte { None = 0, Alpha = 1, Luminance = 2 }
+
 /// How a node's colour values are interpreted (root I4).
 enum RadiometricDomain : ubyte { Inherit = 0, DisplayReferred = 1, SceneReferred = 2 }

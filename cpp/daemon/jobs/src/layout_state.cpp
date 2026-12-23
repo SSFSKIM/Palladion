@@ -286,7 +286,8 @@ bool plan_states(const S::ScenePackage& pkg, const Index& index, const Poses& de
         return lp::item(src[i].item[lp::field(vt)]);
       };
       Member& m = L.member[ii];
-      m.in_flow = I(S::LayoutItem::VT_IN_FLOW).in_flow() && !eval::is_definition(nodes->Get(i)->kind_type());
+      m.in_flow = I(S::LayoutItem::VT_IN_FLOW).in_flow() && !eval::is_definition(nodes->Get(i)->kind_type()) &&
+                  nodes->Get(i)->part() == S::Part::Content;
       m.order = I(S::LayoutItem::VT_ORDER).order();
       m.grow = I(S::LayoutItem::VT_GROW).grow();
       m.shrink = I(S::LayoutItem::VT_SHRINK).shrink();

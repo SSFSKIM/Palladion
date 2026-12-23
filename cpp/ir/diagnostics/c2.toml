@@ -1,5 +1,5 @@
-# Diagnostic codes of C2 (2D illustration): shape operations and SVG import, in rust/palladion_vector; gradients and
-# blend modes.
+# Diagnostic codes of C2 (2D illustration): shape operations and SVG import, in rust/palladion_vector; gradients,
+# blend modes, clips and masks.
 
 [SHAPE_OP_FAILED]
 severity = "error"
@@ -19,7 +19,17 @@ fix = "Give the node a plain colour, or move it off the in-world card."
 [BLEND_UNSUPPORTED]
 severity = "error"
 summary = "A blend mode is used where it cannot be drawn yet."
-fix = "Blend a path that shows a fill or a stroke, not both, and beside 3D content use Normal or Plus alone."
+fix = "Blend a node drawn in 2D, off the in-world cards. Beside 3D content use Normal or Plus, or isolate a group around the node and what it is to blend with."
+
+[GROUP_INVALID]
+severity = "error"
+summary = "A clip or a mask stands where it can act on nothing, a group has two of them, or a clip is not one filled path."
+fix = "Make a clip, one Path2D, and a mask children of the Group they act on, one of each at most. Several shapes or a text cut as a mask."
+
+[GROUP_UNSUPPORTED]
+severity = "error"
+summary = "A group shows as one (a clip, a mask, a layer opacity or isolation) where that cannot be drawn yet."
+fix = "Keep it off in-world cards, and put 3D content outside the group; fade that with opacity."
 
 # SVG import (rust/palladion_vector/src/svg/). Each report names the element, attribute or property, and every
 # line it stands on. Only SVG_UNREADABLE gives no picture.
