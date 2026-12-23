@@ -2250,8 +2250,13 @@ EvaluatedPaint gradient_of(const NodePrep::PaintPrep& use, const EvaluatedNode& 
   if (use.stops.empty() && !use.image) return g;
   g.place = use.place;
   if (use.box) {
-    const auto& b = user.paint_box;
-    const double w = b[2] - b[0], h = b[3] - b[1];
+    auto b = user.paint_box;
+    double w = b[2] - b[0], h = b[3] - b[1];
+    // A line along an axis has a box with a side of nothing. A gradient has it as wide there as it is long, about it.
+    if (!use.image) {
+      if (w >= 0 && w < 1e-9 * h) b[0] -= (h - w) / 2, w = h;
+      if (h >= 0 && h < 1e-9 * w) b[1] -= (w - h) / 2, h = w;
+    }
     if (!(w > 0 && h > 0)) return g;
     for (std::size_t k = 0; k < 6; k += 2) g.place[k] *= w, g.place[k + 1] *= h;
     g.place[4] += b[0], g.place[5] += b[1];
@@ -2271,7 +2276,9 @@ EvaluatedPaint gradient_of(const NodePrep::PaintPrep& use, const EvaluatedNode& 
     const auto& c = stop[S::PropertyId::FillColor];
     const double at = unit_value(stop[S::PropertyId::StopOffset][0]);
     if (!std::isnan(at)) last = std::max(last, at);
-    g.stops.push_back({std::isnan(at) ? at : last, {c[0], c[1], c[2], unit_value(stop[S::PropertyId::Opacity][0])}});
+    // Into range, as an alpha is: a clip whose rate overshoots, or a mix of two colours in OkLab, leaves it.
+    g.stops.push_back({std::isnan(at) ? at : last,
+                       {unit_value(c[0]), unit_value(c[1]), unit_value(c[2]), unit_value(stop[S::PropertyId::Opacity][0])}});
   }
   const EvaluatedNode& def = scene.node(use.node);
   const auto &from = def[S::PropertyId::GradientFrom], &to = def[S::PropertyId::GradientTo];
