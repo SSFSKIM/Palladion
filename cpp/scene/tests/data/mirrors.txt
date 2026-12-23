@@ -2,7 +2,9 @@
 # after N1's side has read the change to the region (the plan's D2).
 # N1 D2 read (runtime inputs gone, schema 36): a kernel's slice, a read's facts, a curve's sampling and a warp's
 # map lose their input values and nothing else (frame_snapshot.cpp, facts_through_reads, run_geometry, warp).
-frame_snapshot.cpp	3e21e11eb1b219b1dc5e1510bc46e8ac
+# N1 D2 read (c12/n1-narrow-reserve): narrowed_path reserves its vectors; nothing it writes changes.
+# D2 read (#783, schema 39): the shutter's angle and steps choose the instants; what an instant writes is the same.
+frame_snapshot.cpp	3534d2bf4f03501e95c6f1a62129b67d
 static_path.cpp	a06ba6048b4f698d2af65e60dd868798
 read_dependencies	88555a6e1f2b6186be1a965f3ca0149b
 progress_clip_varies	5bcc5ed5579282b70a74feb53d830ae9

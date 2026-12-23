@@ -93,9 +93,8 @@ const FrontData* FrameData::front(const ir::Hash& step, const regions::FrameCont
   std::call_once(s->front_once, [&] {
     auto& u = s->front.upload;
     try {
-      OutlineStore own(outlines_ ? 0 : size_t(1) << 20);
       u = bin::build(*frame_, s->front.step, int(context.settings.output_width), int(context.settings.output_height),
-                     outlines_ ? *outlines_ : own, context.resources, tier0::kFlattenTolerance, paths_.get());
+                     context.resources, tier0::kFlattenTolerance, paths_.get());
     } catch (const std::exception& e) {
       u = {};
       u.refusal = *e.what() ? e.what() : "coverage2d: a step could not be laid out";

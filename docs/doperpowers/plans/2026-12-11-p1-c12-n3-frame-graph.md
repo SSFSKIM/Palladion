@@ -30,13 +30,13 @@ Landed:
 
 Built, not on `main`:
 
-- [ ] In the forty-sixth landing's tree: `graph-check` on `linux`, with the software Vulkan driver patched, #765; the check-only fill over every frame-local texture, #776, which passes on the L4 and has its run on the mini to come.
+- [ ] In the forty-sixth landing's tree: `graph-check` on `linux`, with the software Vulkan driver patched, #765; the check-only fill over every frame-local texture, #776. The whole `graph-check` passes there on the L4, on Metal and on KosmicKrisp.
 
 Open, in this order:
 
 - [ ] Timed samples are never re-taken (`c12/n3-no-retakes`; the harness-wait ledger). #782, frozen for the forty-seventh landing after one timed `graph-cost` on the L4, the rule's first run on a GPU. Before the change no sample waited for room there; the first timed run on the mini shows whether one does.
-- [ ] A unit may write several products (`c12/n3-unit-products`, being built, for the forty-seventh landing): the first part of "Publishing inside the frame's unit", and what `D` builds on.
-- [ ] `D`, kept entries ("Kept entries"): its measurement, then the rest. The form is accepted; no code yet. It serves the blurred pictures of `C2`'s paint and effects design; `N5`'s kept coverage is not in the first version.
+- [ ] A unit may write several products (#796, frozen for the forty-seventh landing after one `graph-check` on the mini and the L4): the mechanism of "Publishing inside the frame's unit", and what `D` builds on.
+- [ ] `D`, kept entries ("Kept entries"): the form is accepted and its first measurement confirms it; next the mechanism, then the frames across a cut and the gathering frame. It serves the blurred pictures of `C2`'s paint and effects design; `N5`'s kept coverage is not in the first version.
 - [ ] The rest of "Publishing inside the frame's unit", whose tests use part 2's comparison.
 - [ ] `N5`'s `B`, when `N5`'s child `O` nears steps (`O.steps`).
 
@@ -504,6 +504,7 @@ Agreed with the frame loop's plan author and `C12`'s writer. The loop's half is 
 - **Where an entry lies never reaches a byte, a key or a capacity.** Page, offset and the found/made answers are in stream data and bindings only. An entry holds no address and no reference to another entry. A reader's product key comes from the entries' content keys.
 - **Only trusted pages are found, and nobody waits.** Trusted means that every submission that wrote the page is final and clean, after the frame's last accepted verdict. A key another attempt is making is answered *make for this frame*. No attempt ever waits for a page, so pages add no edge to the loop's wait graph. This holds inside an attempt too: where two of its units need the same missing entry, the second makes its own copy, so a page never orders units.
 - **No room is an answer, not a wait.** The loop checks the store's own limit and evicts what is idle. If there is still no room, the entries go to the frame-local slot in the same call, before the frame's reservation is worked out. There is no ticket and nobody is revoked. *While the winner waits for derived room or for the device, no page is asked of the layer at all:* a make the device refuses puts everybody's makes in one queue, and one that succeeds takes the memory the winner waits for.
+- **The number of pages is bounded too,** by 4,096 to start with (tuning). Today each is a device allocation of its own, the layer budgets bytes only, and at a driver's cap on allocations every other maker would wait. The L4's driver has no practical cap, and 16,000 live pages cost a frame there little. If `N2` places products in larger blocks, the count stops mattering and the limit can go.
 - **Admission is exact.** The store is a child of the derived budget with a fixed limit, set when the engine is made, so the loop always knows its bound. What a frame makes for itself is in its own reservation: the exact sum of what it was not given. The forecast before the ask takes the sum of all its entries.
 - **Pages never count towards ending a job.** An attempt that would be judged too large while it uses pages starts again with none, on the path the capacity margin already has (`Event::flag`, `Effect::lastAsk`). In that round it makes everything for itself, so what it needs is the exact sum. The core also knows which attempts hold pages, or it could end a job by name while a parked attempt still held the memory that would have saved it.
 - **An attempt's answers hold for the attempt, retries included.** A retry keeps the found pages, whose entries it was sized without, and makes a new page in place of the one its failed predecessor wrote.
@@ -513,7 +514,7 @@ Agreed with the frame loop's plan author and `C12`'s writer. The loop's half is 
 
 **Which store.** The loop's product store, not its resident store; the frame loop's plan author agrees. A page is made by a recording, charged to the derived budget, and lost for good when evicted. The resident store is built on the opposite facts: a range has a loader, so it can be loaded again at any time, a frame's whole set must be there before its instance is made, and an attempt waits for it. So there is no third store.
 
-**Claims: none in the core, and no new state in the model.** The core's claims exist because somebody waits on them. Here the maker of an entry is a field of the engine's index, under the lock `resolve` already holds, and an attempt that dies takes its unfinished entries with it. The core learns four small things: a unit that writes a page asks for its trust as a producer unit does, and only then is the page offered; an attempt holds pages; no page is made while the winner waits; the last ask uses none.
+**Claims: none in the core, and no new state in the model.** The core's claims exist because somebody waits on them. Here the maker of an entry is a field of the engine's index, under the index's own lock, and an attempt that dies takes its unfinished entries with it. The core learns four small things: a unit that writes a page asks for its trust as a producer unit does, and only then is the page offered; an attempt holds pages; no page is made while the winner waits; the last ask uses none.
 
 **Which entries are kept** changes speed only, and is the loop's rule for products taken entry by entry. A master job keeps an entry that another described position names, or that an earlier position made; an edit job keeps all. Eviction takes pages and products in one order: first what no described position wants, and among those the one unused the longest. A page goes whole, its live entries with it; nothing copies them out in the first version.
 
@@ -523,15 +524,23 @@ Agreed with the frame loop's plan author and `C12`'s writer. The loop's half is 
 
 **Who builds what:**
 - *Here:* the statement of entries on an implementation, the batch call on `Resolver`, the two slots, a port form that hands a node's entries to its readers, the walk's rule for a node that lacks nothing, the retry rule, `LocalResolver`'s version, the checks. It needs from "Publishing inside the frame's unit" only that a unit may write several products; that part is built first and serves both. None of that section's other rules bind a page, since nobody waits for one.
-- *The frame loop:* the index, the limit, eviction, the model's worlds, and the figures in the record. One of them counts the entries made more than once while a first copy was in flight. Its half follows the engine that lives as long as the daemon (its plan, `M3`'s third PR).
+- *The frame loop:* the index (a flat table with a lock of its own, each key's line fetched before the lock is taken), the limits, eviction, the model's worlds, and the figures in the record. One of them counts the entries made more than once while a first copy was in flight. Its half follows the engine that lives as long as the daemon (its plan, `M3`'s third PR).
 - *The clients:* keys, kernels, and what the entries hold. Pictures are bytes, not textures: the paint design reads cells by whole numbers and interpolates in the shader, loading a tile's cells once. A cell is 16 bits a channel, with one channel where the content has one colour and four elsewhere. A picture kept in blocks is several entries, each complete with its own border. The key of an outer picture contains the keys of the inner ones it draws.
-- *The layer:* nothing.
+- *The layer:* nothing that this waits for. A rule that reuses the memory of dropped products would make a page nearly free, and every other published product with it; it is asked of `N2`.
 
 **Tests.** The bytes agree, through `pld_graph_reuse_check`, with every entry found, none found, a fixed scatter of them found, every page refused, pages evicted by force, and entries placed in another order across other pages. The check-only fills cover a page's unwritten bytes. A frame that lacks nothing records no pass of the node. Sixty entries that arrive one a frame end in a bounded number of pages, and no entry is made again on every frame. An entry whose content changes every frame leaves no page in a master job, and the record shows it. In the model: two frames that lack the same entry both finish without waiting; a rejected frame's page is never found; a mutant that offers a page before its trust is red; the winner's product is refused beside a parked attempt's page; no page is made while the winner waits; a frame that fits only with no pages ends well.
 
-**To measure first,** since it could change the form, on the L4:
-- *The host time of the batch call* at 350 entries (the 90th percentile of single imported illustrations) and at 1,000 (a scene with several passes; the worst single illustration has 600). The case that matters most is a frame that finds them all, which is every frame of a pan or a push-in. The paint design allows 0.2 ms of host time a frame for everything it adds.
-- *The host time of making a page.*
+**Measurements.** The first is done and confirms the form; the other two need the mechanism:
+- *What the store costs the host,* on an L4 (2026-12-22, `graph-entries-cost`):
+
+  | Host time, medians | Figure |
+  |---|---|
+  | Batch call, all found, 100,000 entries kept, index a flat table | 22 µs for 350 entries, 46 µs for 1,000; its lock held 8 and 18 µs |
+  | The same with an ordinary hash map | 102 and 246 µs, nearly all under the lock |
+  | Making a page | 0.14 to 0.15 ms up to 1 MB, 0.20 at 4 MB, 0.46 at 16 MB |
+  | Making one whose memory is reused, sizes in a few classes (measured with resident ranges) | about 1 µs |
+
+  350 entries are the 90th percentile of single imported illustrations, and 1,000 a scene with several passes. The paint design allows 0.2 ms a frame for everything it adds. So the call is cheap where the index is flat, and a page is dear only for a frame that makes one: a frame that finds everything makes none, and content that changes every frame is not kept. A frame that finds 350 entries spends about 29 µs in all, with 16 pages bound. Makes on several threads at once queue in the driver, so no core lock is held across one.
 - *A cut to a new scene.* A master has up to 26 frames in flight and none waits, so all of them may make the same 350 pictures. Show the frame times across the cut. If that costs a frame 1 ms, it is about 26 ms a shot, against 200 to 700 ms of rendering for a shot of 3 to 6 seconds.
 - *The frame that gathers:* its GPU time beside its neighbours', in a scene that builds up over 60 frames.
 

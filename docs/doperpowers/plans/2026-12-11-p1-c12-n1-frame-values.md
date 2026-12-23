@@ -30,7 +30,7 @@ C++ code holding a built package opens it once and asks any worker thread for an
 - [x] (2026-12-21) `M4`'s rows on the `mini`, in the report's `M4` section.
 - [x] (2026-12-22) Closed by `C12`'s writer.
 - [x] A frame describes only what is present at it: #745, forty-fifth landing (`d0a75893a`).
-- [ ] `orderfile.sh check` on the `mini`: in the `mac` line since 2026-12-22 (hold `20261222-154826-hold-c12-n1-presence-71682`, limit 60 min) (`C12`'s writer).
+- [x] (2026-12-22) `orderfile.sh check` passed on the `mini` (hold `20261222-154826-hold-c12-n1-presence-71682`): `links 6 layouts 6 warnings 6 keys same rc 0`. Six seeds put the hot functions at six layouts, none of them the release link's, and every link gives the release link's keys. `mini_links` stays `release` until a timed row on the `mini` wants the spread.
 - [ ] `pld-scene verify` prints a split with its count and does not fail on it: #751, for the forty-sixth.
 
 ## Decisions
@@ -300,7 +300,7 @@ The report's "Residue" has what the comparison and the test corpus leave.
 
 ## Outcomes & Retrospective
 
-**Closed 2026-12-22, its last row in the forty-fifth** (`C12`'s writer). Every item of `N1`'s acceptance in the below-package design (section 14) is checked below, with its evidence or a named gap and its home. One check remains with `C12`'s writer: `orderfile.sh check` on the `mini`, in the `mac` line.
+**Closed 2026-12-22, its last row in the forty-fifth** (`C12`'s writer). Every item of `N1`'s acceptance in the below-package design (section 14) is checked below, with its evidence or a named gap and its home. Nothing remains open.
 
 ### Acceptance, as checked
 
@@ -317,7 +317,7 @@ The report's "Residue" has what the comparison and the test corpus leave.
 | Reference fixtures | the bridge's round trip over both fixture libraries, `M1` (#288) | met |
 | Carried from trunk | `K5.d`'s float64 inline form, `M3b` (#350); the step clip's sample read (D11), `M3` | met |
 | Timed on `palladion-cpu` | `M4` (#523): slices A and B on 12 shuffled links (2026-12-16), the threads block in laps, the resident pin's curve (#524); the report's `M4` sections | met |
-| Timed on the `mini` | `M4`'s `scene-values-timed` batch, gate run `20261221-213120-e4-n1-timed-3cea7ff-83795` (Progress, 2026-12-21); `M3b`'s and `M3c`'s lines before it | met, except `orderfile.sh check`: it is rerun once #631 is on `main`, so the three seeds of that run are run noise, not layouts |
+| Timed on the `mini` | `M4`'s `scene-values-timed` batch, gate run `20261221-213120-e4-n1-timed-3cea7ff-83795` (Progress, 2026-12-21); `M3b`'s and `M3c`'s lines before it | met. The three seeds of that run are run noise, not layouts; `orderfile.sh check` has since passed (Progress, 2026-12-22), so a later row there can take seeded links |
 | Ranged geometry (4.4, `D11`) | measured instead (below): partial trims cost under 5% of describe on every package | **not built**, by `C12`'s writer's ruling |
 | Redrawn geometry arrives as pool entries | correctness on today's path: `SceneRedrawSlot.AnAnimatedChoiceEqualsProductionWithTheMemosOnAndOff` (cpp/scene/tests, with `C3`'s #543), a slot through A, B, A, none, C, C, A, B and held, at 1 and 8 steps, memos on and off, every `--all-modes` mode, every frame equal to production | **deferred, gated on an emitter** (below) |
 
@@ -349,7 +349,6 @@ Ruled by `C12`'s writer, 2026-12-20, on `N1`'s finding. No emitter writes the ca
 ### Deferred, with an owner
 
 - **The carry**, above (`C12`).
-- **The `mini`'s order-file check**, in the `mac` line (`C12`'s writer).
 - **The ranged geometry**, not built, with its one way back (above).
 - **The empty-stroke drop** (4.4's "still to add"): one predicate in `cpp/eval` that production and `N1`'s writer take in one landing, because the self-check compares their bytes. Trigger: the next change to the evaluator's draw list, after `C3`'s half. Home: `C3` with `C12`.
 - **A cold contact sheet** is slower than production's on 18 of 24 packages (the report's "Opening and a cold twelve-frame sheet"). A finding with no row. Trigger: an edit loop whose first sheet waits on `N1`'s opening. Home: `C12`.

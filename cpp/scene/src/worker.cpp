@@ -70,6 +70,9 @@ int curve_exponent(const detail::EvalImpl& e, const eval::NodePrep& p, const det
   return exponent;
 }
 
+}  // namespace
+
+namespace detail {
 /// Everything a memoized geometry step reads (its sources' input list, D7): the node (its
 /// constants: the curve's or ExprPath's program, the curve's parameter range and declared cuts,
 /// the morph's bake, the path operations and their source, a glyph's items); every value its
@@ -93,6 +96,10 @@ ir::Hash geometry_key(const OpenedScene::Impl& o, const Scene& sc, const eval::E
   if (p.curve) h.u32(std::uint32_t(curve_exponent(*o.e, p, at(o, sc, i))));
   return h.done();
 }
+}  // namespace detail
+
+namespace {
+using detail::geometry_key;
 
 /// The step's effect as run_geometry writes it, the world bounds made from the node's world. Row E4
 /// of D19's table: the world is read here as run_geometry reads it, so a hit equals the step run
@@ -283,6 +290,21 @@ struct Worker::State {
   std::size_t hops_planned = 0;
   WorkerCounts counts;
   detail::Memos memos;
+  /// The geometry memo's gate, by geometry slot (D7). A node whose step missed the memo kMissRun times running is run
+  /// past it for a stretch of its runs: no key, no lookup, no entry, so no narrowing or cut memo for its paths either
+  /// (their keys start from the geometry key). A probe at the stretch's end that misses again doubles the stretch, up
+  /// to kSkipFirst << kLevels runs; one that hits opens the gate. A path that is a formula of a running clock never
+  /// repeats: keyed, each of its steps paid a hash, a miss and a put that evicted a cold entry another node might hit.
+  /// What the gate changes is the memos' cost alone: a step run past the memo writes what a miss writes.
+  struct Gate {
+    std::uint32_t skip = 0;  // runs left past the memo
+    std::uint16_t misses = 0;  // misses running
+    std::uint8_t level = 0;  // probes missed since the gate last opened
+  };
+  static constexpr std::uint16_t kMissRun = 8;
+  static constexpr std::uint32_t kSkipFirst = 16;
+  static constexpr std::uint8_t kLevels = 6;
+  std::vector<Gate> gates;
   Leaf4Hasher leaves;  // the Draw2 lists' leaves of four (D18), its accumulators kept across frames
   detail::ResidentView resident_view;  // the resident scene, read through a view (D6)
   // This worker's hold on the generation of the resident slots it last read (detail::ResidentHold),
@@ -296,10 +318,11 @@ struct Worker::State {
 
   bool time_steps = false;
   bool stretch_bound = true;
+  bool memo_gate = true;
 
   State(std::shared_ptr<const OpenedScene> s, const WorkerOptions& options)
       : scene(std::move(s)), o(scene->impl()), scratch(o.varies->scratch()), resident_view(o),
-        time_steps(options.time_steps), stretch_bound(options.stretch_bound) {
+        time_steps(options.time_steps), stretch_bound(options.stretch_bound), memo_gate(options.memo_gate) {
     memos.geometry.bound(options.memo_entries, options.memo_bytes);
     memos.narrow.bound(options.memo_entries, options.memo_bytes);
     memos.cut.bound(options.memo_entries, options.memo_bytes);
@@ -317,9 +340,7 @@ struct Worker::State {
     const std::uint32_t i = step.node;
     const std::int32_t g = o.geometry_slot[i];
     if (step.kind == eval::EvalStep::Kind::Geometry && g >= 0) {
-      if (memos.geometry.on())
-        geometry(s, t, std::size_t(g));
-      else {
+      if (!memos.geometry.on() || !through_memo(s, t, std::size_t(g))) {
         o.e->run_step(sc, s, t, {});
         clock.identity[std::size_t(g)] = {};
       }
@@ -351,9 +372,35 @@ struct Worker::State {
       for (std::uint32_t slot : o.lattice_slots) clock.changed_at[slot] = clock.advance;
   }
 
+  /// The geometry step of slot g through the memo, unless its gate is shut (Gate): false then, and the step is the
+  /// caller's to run.
+  bool through_memo(std::uint32_t s, std::int64_t t, std::size_t g) {
+    if (!memo_gate) {
+      geometry(s, t, g);
+      return true;
+    }
+    Gate& gate = gates[g];
+    if (gate.skip) {
+      --gate.skip;
+      ++counts.memo_gated;
+      clock.unkeyed_step[g] = s + 1;  // its path is keyed where it is drawn once it holds (Writer::identity_of)
+      clock.unkeyed_at[g] = clock.advance;
+      return false;
+    }
+    clock.unkeyed_step[g] = 0;
+    if (geometry(s, t, g)) {
+      gate = {};
+    } else if (++gate.misses >= kMissRun) {
+      gate.skip = kSkipFirst << gate.level;
+      gate.level = std::uint8_t(std::min<int>(gate.level + 1, kLevels));
+      gate.misses = kMissRun - 1;  // the probe at the stretch's end decides alone
+    }
+    return true;
+  }
+
   /// A geometry step through the first-level memo (D7): its reads taken as run_step takes them,
-  /// then its whole effect from the memo, or the step run and its effect kept.
-  void geometry(std::uint32_t s, std::int64_t t, std::size_t g) {
+  /// then its whole effect from the memo, or the step run and its effect kept. True on a hit.
+  bool geometry(std::uint32_t s, std::int64_t t, std::size_t g) {
     const Scene& sc = *view;
     const eval::EvalStep& step = o.e->order[s];
     const std::uint32_t i = step.node;
@@ -371,13 +418,14 @@ struct Worker::State {
                  "the geometry memo's hit for node " + std::to_string(i) + " at " + std::to_string(t) +
                      " Flicks differs from the step run again (" + d + "): a missing input in its key");
       }
-      return;
+      return true;
     }
     o.e->run_step(sc, s, t, {});
     const eval::EvaluatedNode& n = node(sc, i);
     detail::GeometryEffect effect{n.geometry, n.local_bounds, p.chooses && !p.chosen(n)};
     const std::size_t size = bytes_of(effect);
     memos.geometry.put(key, std::move(effect), size);
+    return false;
   }
 
   /// The one maker of a worker's scene (D6): exactly the owned nodes (OpenedScene::Impl::owned),
@@ -442,6 +490,9 @@ struct Worker::State {
       clock.moves = std::any_of(o.moves_only.begin(), o.moves_only.end(), [](char x) { return x != 0; });
       if (clock.moves) clock.moved_at.assign(o.draw_slots, 0);
       clock.identity.assign(o.geometry_slots, {});
+      gates.assign(o.geometry_slots, {});
+      clock.unkeyed_step.assign(o.geometry_slots, 0);
+      clock.unkeyed_at.assign(o.geometry_slots, 0);
       clock.local_at.assign(o.owned.size(), 0);
       clock.movers.assign(o.movers.size(), {});
       ++counts.scene_copies;
@@ -570,7 +621,9 @@ Worker::StateParts Worker::state_parts() const {
   }
   const detail::Clock& c = s_->clock;
   out.slots += (c.changed_at.capacity() + c.moved_at.capacity() + c.local_at.capacity()) * sizeof(std::uint64_t) +
-               c.identity.capacity() * sizeof(ir::Hash) + c.movers.capacity() * sizeof(detail::Clock::Placed);
+               c.identity.capacity() * sizeof(ir::Hash) + c.movers.capacity() * sizeof(detail::Clock::Placed) +
+               c.unkeyed_step.capacity() * sizeof(std::uint32_t) + c.unkeyed_at.capacity() * sizeof(std::uint64_t) +
+               s_->gates.capacity() * sizeof(State::Gate);
   for (const detail::Kept& k : s_->kept) {
     // A step with no varying draw slot can still keep a list (a moving group over resident draws).
     if (!k.nodes.empty() || k.has_list) ++out.kept_steps;
@@ -589,11 +642,11 @@ Worker::StateParts Worker::state_parts() const {
 }
 
 std::shared_ptr<const FrameDescription> Worker::describe_oracle(std::int64_t frame,
-                                                                std::uint32_t shutter_steps) const {
+                                                                const eval::Shutter& shutter) const {
   const OpenedScene::Impl& o = s_->o;
   const eval::SceneEvaluator& ev = *o.evaluator;
-  if (shutter_steps == 0 || !ev.grid().frame_in_range(frame)) return nullptr;
-  const std::vector<std::int64_t> times = ev.step_times(frame, shutter_steps);
+  if (!shutter.fault().empty() || !ev.grid().frame_in_range(frame)) return nullptr;
+  const std::vector<std::int64_t> times = ev.step_times(frame, shutter);
   std::vector<EvaluatedScene> full;
   full.reserve(times.size());
   for (std::int64_t t : times) full.push_back(o.e->evaluate(t));
@@ -602,14 +655,14 @@ std::shared_ptr<const FrameDescription> Worker::describe_oracle(std::int64_t fra
   WorkerCounts counts;
   detail::FrameContext ctx;
   ctx.frame = frame;
-  ctx.steps = shutter_steps;
+  ctx.steps = shutter.steps;
   ctx.counts = &counts;
   ctx.oracle = true;
   detail::Writer w(o, views.size(), [&](std::size_t k) -> const Scene* { return views[k].get(); }, times, ctx);
   return w.run(s_->scene);
 }
 
-std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std::uint32_t shutter_steps,
+std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, const eval::Shutter& shutter,
                                                          ir::Diagnostics& diagnostics) {
   State& s = *s_;
   const OpenedScene::Impl& o = s.o;
@@ -619,15 +672,15 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std
   std::vector<std::int64_t> times;
   const Scene& resident = *s.resident_view.view;
   // SceneEvaluator::snapshot's refusals before any evaluation, with its messages (D15).
-  if (shutter_steps == 0) {
-    own.add(ir::code("SNAPSHOT_INVALID"), "shutter_steps: 0; a preset has at least one shutter step");
+  if (const std::string fault = shutter.fault(); !fault.empty()) {
+    own.add(ir::code("SNAPSHOT_INVALID"), fault);
   } else if (!ev.grid().frame_in_range(frame)) {
     own.add(ir::code("SNAPSHOT_INVALID"),
             "frame " + std::to_string(frame) + " is outside the Flicks range: its span does not fit in int64");
   } else {
     ++s.counts.frames;
     s.frame = frame;
-    s.steps = shutter_steps;
+    s.steps = shutter.steps;
     // The resident slots' generation, through this worker's hold on it: a new hold when the control
     // has emptied them (D7). The hold is the description's one pin (of the generation it was made
     // from, and of the opened scene).
@@ -637,7 +690,7 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std
       hold = o.hold(s.scene, s.epoch);
       s.hold = hold;
     }
-    times = ev.step_times(frame, shutter_steps);
+    times = ev.step_times(frame, shutter);
     const bool held = times.size() == 1 || !o.varies->any(frame, detail::Span{times.front(), times.back()}, s.scratch);
     const std::size_t m = held ? 1 : times.size();
     // Per step the records it keeps; the one scene is moved to each step's instant as the writer
@@ -660,14 +713,14 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std
         if (const std::string d =
                 scene_difference(*sc, o.resident.nodes.size(), full[k], sc == &resident, o.inexact, stale);
             !d.empty())
-          defect(frame, shutter_steps,
+          defect(frame, shutter.steps,
                  "the scene of shutter step " + std::to_string(k) + " differs from the full evaluation at " +
                      std::to_string(times[k]) + " Flicks: " + d);
       return sc;
     };
     detail::FrameContext ctx;
     ctx.frame = frame;
-    ctx.steps = shutter_steps;
+    ctx.steps = shutter.steps;
     ctx.resident = hold->generation.get();
     ctx.resident_view = &resident;
     ctx.kept = kept;
@@ -701,7 +754,7 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std
       ok = ok && w.overlay_finite();  // every overlay record's, checked where it was written
       if (!ok) {
         const std::vector<std::uint8_t> bytes = to_snapshot(*d);
-        const ir::Diagnostics invalid = ir::validate_snapshot(bytes, shutter_steps, ir::producer_snapshot_checks());
+        const ir::Diagnostics invalid = ir::validate_snapshot(bytes, shutter.steps, ir::producer_snapshot_checks());
         for (const ir::Diagnostic& x : invalid.items())
           own.add(*x.code, "frame " + std::to_string(frame) + ": " + x.message);
       }
@@ -711,22 +764,22 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std
   if (ir::self_check()) {
     // The oracle (D4): the opened scene's own evaluator, its bytes and its refusal.
     ir::Diagnostics want_d;
-    const auto want = ev.snapshot(frame, shutter_steps, want_d);
+    const auto want = ev.snapshot(frame, shutter, want_d);
     if (!want != !out || messages(want_d) != messages(own))
-      defect(frame, shutter_steps,
+      defect(frame, shutter.steps,
              std::string("refused ") + (out ? "by the snapshot only" : (want ? "by N1 only" : "by both, differently")) +
                  "\nN1:\n" + messages(own) + "snapshot:\n" + messages(want_d));
     if (out && want) {
       // Against production: byte for byte, or after composing where a draw is in view (D18).
-      const detail::Comparison c = detail::compare_with_production(*out, *want, shutter_steps, o.view_depth);
-      if (!c.difference.empty()) defect(frame, shutter_steps, c.difference);
+      const detail::Comparison c = detail::compare_with_production(*out, *want, shutter.steps, o.view_depth);
+      if (!c.difference.empty()) defect(frame, shutter.steps, c.difference);
       s_->counts.composed_values += c.composed;
       s_->counts.largest_composed_ratio = std::max(s_->counts.largest_composed_ratio, c.largest_ratio);
       // Against the description's oracle (D4, D18): the same writer over the full evaluations with
       // nothing kept, equal byte for byte (its digest) and entity for entity.
-      const auto oracle = describe_oracle(frame, shutter_steps);
-      if (!oracle) defect(frame, shutter_steps, "the description's oracle refused a frame the worker described");
-      if (const std::string d = detail::compare_with_oracle(*out, *oracle); !d.empty()) defect(frame, shutter_steps, d);
+      const auto oracle = describe_oracle(frame, shutter);
+      if (!oracle) defect(frame, shutter.steps, "the description's oracle refused a frame the worker described");
+      if (const std::string d = detail::compare_with_oracle(*out, *oracle); !d.empty()) defect(frame, shutter.steps, d);
     }
   }
   for (const ir::Diagnostic& x : own.items()) diagnostics.add(*x.code, x.message);

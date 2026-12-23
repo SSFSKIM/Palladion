@@ -163,3 +163,69 @@ def test_a_layout_items_path_is_read_where_the_layout_placed_it_captured_at_the_
         expected = start + np.asarray(point_at(curves, smooth(k / 30), lengths), dtype=float) - centre
         np.testing.assert_allclose(ev.prop("dot", "translation", 1 + k), expected, rtol=0, atol=golden.TOL,
                                    err_msg=f"frame {k}")
+
+
+@pytest.mark.parametrize("sampled", [False, True])
+@pytest.mark.parametrize("moves", ["still", "moved before", "moves meanwhile"])
+def test_a_move_along_a_plot_stays_on_it_at_an_even_pace(sampled, moves, pld_ir, tmp_path) -> None:
+    import numpy as np
+
+    from palladion.rate import linear
+
+    ax = palladion.Axes(x_range=(0, 4), y_range=(0, 8), x_length=6, y_length=4)
+    curve = ax.plot(lambda x: x * x / 2, x_range=(0, 4), **({"samples": 201} if sampled else {}))
+    dot, plot = palladion.Dot(key="dot"), palladion.VGroup(ax, curve)
+    s = Scene(fps=30)
+    s.add(plot, dot)
+    if moves == "moved before":
+        s.play(plot.animate(run_time=.1).shift((0, 1, 0)))
+    s.play(palladion.MoveAlongPath(dot, curve, rate_func=linear), *(
+        [plot.animate(rate_func=linear).shift((0, 1, 0))] if moves == "moves meanwhile" else []))
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    first = 3 if moves == "moved before" else 0
+    at = np.array([np.asarray(ev.points("dot", first + k))[:, :2].mean(axis=0) for k in range(31)])
+    at[:, 1] -= 1. if moves == "moved before" else np.arange(31) / 30 if moves == "moves meanwhile" else 0.
+    x = at[:, 0] / 1.5 + 2  # where the axes were made: x from -3 to 3, y from -2 to 2
+    np.testing.assert_allclose(at[:, 1], x * x / 4 - 2, atol=2e-3)
+    np.testing.assert_allclose((x[0], x[-1]), (0, 4), atol=1e-6)
+    steps = np.hypot(*np.diff(at, axis=0).T)
+    assert steps.max() / steps.min() < 1.01
+
+
+@pytest.mark.parametrize("axes", [True, False])
+@pytest.mark.parametrize("drawn", ["before", "after"])
+def test_a_move_along_a_plot_that_changes_says_what_to_write(axes, drawn, pld_ir, tmp_path) -> None:
+    """The form it names, taken from the message, stays on the curve while the curve changes and
+    moves, written before the plays or after one."""
+    import re
+
+    import numpy as np
+
+    P = palladion
+    k, x, u = P.ValueTracker(1.), P.ValueTracker(0.), P.ValueTracker(0.)
+    ax = P.Axes(x_range=(0, 4), y_range=(0, 8), x_length=4, y_length=4)
+    curve = ax.plot(lambda t: k.value * t) if axes else P.ParametricFunction(lambda t: (t, k.value * t / 2, 0), t_range=(0, 4))
+    plot, dot = P.VGroup(ax, curve), P.Dot()
+    s = Scene(fps=10)
+    s.add(ax, k, x, u, dot, curve)
+    s.play(P.MoveAlongPath(dot, curve))
+    with pytest.raises(NotImplementedError, match=r"at .*test_movement.py:\d+ along .*follows a value") as said:
+        s.to_wire()
+    form = re.search(r"dot = (P\.Dot\(.*?\))`", str(said.value))[1]
+
+    k, x, u = P.ValueTracker(1.), P.ValueTracker(0.), P.ValueTracker(0.)
+    ax = P.Axes(x_range=(0, 4), y_range=(0, 8), x_length=4, y_length=4)
+    curve = ax.plot(lambda t: k.value * t) if axes else P.ParametricFunction(lambda t: (t, k.value * t / 2, 0), t_range=(0, 4))
+    plot, s = P.VGroup(ax, curve), Scene(fps=10)
+    s.add(k, x, u, ax)
+    here = dict(P=P, ax=ax, curve=curve, x=x, u=u)
+    dot = eval(form, here) if drawn == "before" else None
+    s.play(P.Create(curve))
+    dot = dot or eval(form, here)
+    dot.node.key = "dot"
+    s.play(P.Add(dot))
+    s.play(k.animate.set_value(2.), x.animate.set_value(3.), u.animate.set_value(.75), plot.animate.shift((1, 1, 0)))
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    start = np.array([-2., -2.]) if axes else np.zeros(2)
+    at = np.asarray(ev.points("dot", len(ev.frames) - 1))[:, :2].mean(axis=0)
+    np.testing.assert_allclose(at, start + [3 + 1, 3 + 1], atol=1e-6)
