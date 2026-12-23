@@ -209,14 +209,25 @@ struct Session {
     std::vector<NV_ENC_OUTPUT_PTR> free;     // of them, those no picture has; under the encoder's buffersM_
 };
 
-// The strips of a picture this high, from the top down: eight of whole rows of 32, the taller ones first and the last one
-// to the picture's end. None below 1080p, where what a strip costs whatever its size is most of a picture's.
-constexpr uint32_t kStrips = 8, kStripBlock = 32, kStripsFrom = 1080;
+// How many strips a picture this high has, and under how many tenths of whole pictures' cost they are chosen
+// (docs/doperpowers/plans/2026-12-22-c12-n4-strips.md, "At 1080p"). None below 1080p, where what a strip costs whatever its
+// size is most of a picture's. Where a session has one engine, strips are worth more than their cost says: they keep both
+// engines busy to a video's end, and a part of whole pictures beside one of strips waits for its engine.
+struct StripCut {
+    uint32_t count, under;
+};
+constexpr StripCut stripCut(uint32_t height) {
+    return height >= kSplitFrom ? StripCut{8, 7} : height >= 1080 ? StripCut{6, 9} : StripCut{0, 0};
+}
+
+// Their heights from the top down: whole rows of 32, the taller ones first and the last one to the picture's end.
+constexpr uint32_t kStripBlock = 32;
 std::vector<uint32_t> stripRows(const LoopEncoderOptions& o) {
     std::vector<uint32_t> rows;
-    if (!o.strips || o.format.height < kStripsFrom) return rows;
+    const uint32_t n = stripCut(o.format.height).count;
+    if (!o.strips || !n) return rows;
     const uint32_t blocks = (o.format.height + kStripBlock - 1) / kStripBlock;
-    for (uint32_t i = 0; i < kStrips; ++i) rows.push_back((blocks / kStrips + (i < blocks % kStrips)) * kStripBlock);
+    for (uint32_t i = 0; i < n; ++i) rows.push_back((blocks / n + (i < blocks % n)) * kStripBlock);
     rows.back() -= blocks * kStripBlock - o.format.height;
     return rows;
 }
@@ -338,8 +349,8 @@ public:
         broken_ |= failed;
     }
 
-    // Has the strips' sessions open, on the opening thread. Eight of them delay a daemon's first video, and one whose
-    // pictures all move everywhere never needs them (StripRule::leans).
+    // Has the strips' sessions open, on the opening thread. They delay a daemon's first video, and one whose pictures all
+    // move everywhere never needs them (StripRule::leans).
     void openStripsSoon() {
         std::lock_guard l(openM_);
         if (std::exchange(stripsAsked_, true)) return;
@@ -905,7 +916,8 @@ private:
         if (why.empty() && !encoder_->strips.empty()) {
             strips_ = HevcStrips::create(encoder_->wholeSets(), encoder_->strips, &noStrips);
             if (strips_)
-                rule_.emplace(encoder_->format().width, encoder_->format().height, encoder_->strips, ahead(encoder_->ring()));
+                rule_.emplace(encoder_->format().width, encoder_->format().height, encoder_->strips, ahead(encoder_->ring()),
+                              stripCut(encoder_->format().height).under);
         }
         begun_ = why.empty();
         std::lock_guard l(m_);
@@ -1090,9 +1102,11 @@ private:
 }  // namespace
 
 std::string streamSettings(const LoopEncoderOptions& o) {
+    const StripCut cut = stripCut(o.format.height);
     return "loop/2 nvenc hevc p1 hq qp " + std::to_string(o.qp) + " key " + std::to_string(keyInterval(o)) +
            (o.format.bits == 10 ? " main10" : "") + (o.repeats ? " repeats" : " every") +
-           (stripRows(o).empty() ? "" : " strips/1 " + std::to_string(kStrips) + " ahead " + std::to_string(ahead(std::max(o.ring, 1u))));
+           (stripRows(o).empty() ? "" : " strips/2 " + std::to_string(cut.count) + " under " + std::to_string(cut.under) + " ahead " +
+                                            std::to_string(ahead(std::max(o.ring, 1u))));
 }
 
 std::shared_ptr<LoopEncoderHost> createLoopEncoderHost(gpu::Device& d, std::string* error) {
