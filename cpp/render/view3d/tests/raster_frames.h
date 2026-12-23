@@ -201,6 +201,9 @@ struct Scene {
   bool formula = false;  // three rings, two of them the same surface in two places
   float camera = 0;  // where the camera is on its way
   U steps = 1;
+  float fov = .9f;
+  bool lamp_goes = false;           // the first lamp turns, and it and the sky brighten from step to step
+  U camera_step = 0, lamp_step = 0;  // what the first step shows
 };
 
 /// Lit and display-referred draws over one another, some mirrored, behind and past the frame's edge, over a background
@@ -212,11 +215,25 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
   v.frame_size = {8.f * float(width) / float(height), 8.f};
   for (U k = 0; k < scene.steps; ++k)
     v.steps.push_back({{std::cos(scene.camera), 0, std::sin(scene.camera), 0, 0, 1, 0, 0, -std::sin(scene.camera), 0,
-                        std::cos(scene.camera), 0, .01f * float(k) + 3.7f * scene.camera, scene.camera, -9, 1}, schema::Projection::Perspective, .9f, 0, .1f, 100.f});
+                        std::cos(scene.camera), 0, .01f * float(k + scene.camera_step) + 3.7f * scene.camera, scene.camera, -9, 1}, schema::Projection::Perspective, scene.fov, 0, .1f, 100.f});
   b.view(v);
-  b.light({{-.3f, -.5f, -1}, {1, .9f, .8f}, 3});
+  if (!scene.lamp_goes) {
+    b.light({{-.3f, -.5f, -1}, {1, .9f, .8f}, 3});
+  } else {
+    std::vector<scene::LampValue> goes;
+    for (U k = 0; k < scene.steps; ++k) goes.push_back({{-.3f + .3f * float(k + scene.lamp_step), -.5f, -1}, {}, {1, .9f, .8f}, 3 + float(k + scene.lamp_step)});
+    scene::Lamp lamp;
+    lamp.value = scene::Within<scene::LampValue>::of(goes);
+    b.lamp(lamp);
+    std::vector<scene::SkyValue> sky;
+    for (U k = 0; k < scene.steps; ++k) {
+      const float e = .05f + .1f * float(k + scene.lamp_step);
+      sky.push_back({{e, e, e}, {e, e, e}, {e, e, e}});
+    }
+    b.sky(scene::Within<scene::SkyValue>::of(sky));
+  }
   b.light({{1, .2f, -.4f}, {.3f, .5f, 1}, 40});  // far past white
-  b.environment({.05f, .06f, .08f});
+  if (!scene.lamp_goes) b.environment({.05f, .06f, .08f});
   const auto put = [&](const ir::Hash& mesh, float x, float y, float z, float size, float turn, bool lit, scene::Vec4 colour,
                        float mirror = 1, bool translucent = false) {
     scene::Draw3 d;

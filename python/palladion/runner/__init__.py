@@ -58,7 +58,9 @@ What a run leaves in `--out` (default `<script stem>.out/` beside the script):
                        `palladion preview` keeps (spare.py), and the seconds it took from the SDK's
                        import, or from the spare taking it, to `palladion.run`
 
-The frame cache (FD6, FD14): every job that makes frames serves a frame whose render key has an
+The frame cache (FD6, FD14) is the present renderer's; the frame loop, which draws the frame, the sheet
+and the video on Linux ($PALLADION_FRAME_PATH, `.doperpowers/repo-facts.md`), keeps no frames. Every job of
+the present renderer that makes frames serves a frame whose render key has an
 entry under the cache root's frames/, and the sheet and render jobs write an entry for each frame
 they render, so a second run of an unchanged scene renders nothing; the encode job writes only
 with `--cache-write` (a cold write still costs too much beside an encode). `--no-cache` neither
@@ -142,7 +144,7 @@ from typing import NoReturn
 import flatbuffers
 
 from palladion.client import Client, DaemonError, JobFailed, Roots
-from palladion.client.client import BuildMismatch
+from palladion.client.client import BuildMismatch, renderer_asked
 from palladion.core import invocation
 from palladion.core.invocation import scene_script
 from palladion.client.verify import VerifyError, parse_schema, verify
@@ -635,7 +637,7 @@ class Runner:
                entity: bool = False, cache: bool = True) -> bool:
         b = flatbuffers.Builder(256)
         sid, pkg, o = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(str(out))
-        ph = b.CreateString(self.package_hash)
+        ph, by = b.CreateString(self.package_hash), b.CreateString(renderer_asked())
         st = self._settings(b, preset, size)
         J.RenderRequestStart(b)
         J.RenderRequestAddJobsSchema(b, sid)
@@ -646,6 +648,7 @@ class Runner:
         J.RenderRequestAddReuse(b, reuse)
         J.RenderRequestAddEntity(b, entity)
         J.RenderRequestAddCache(b, cache)
+        J.RenderRequestAddRenderer(b, by)
         b.Finish(J.RenderRequestEnd(b))
         payload, dt = self._job("render", bytes(b.Output()), (), "RenderReply")
         r = J.RenderReply.GetRootAs(payload, 0)
@@ -664,7 +667,7 @@ class Runner:
         one for each of `frames`: these two captioned, and numbered from `first_cell`."""
         b = flatbuffers.Builder(256)
         sid, pkg, o = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(str(out))
-        ph = b.CreateString(self.package_hash)
+        ph, by = b.CreateString(self.package_hash), b.CreateString(renderer_asked())
         st = self._settings(b, preset, size)
         if frames:
             J.SheetRequestStartFramesVector(b, len(frames))
@@ -687,6 +690,7 @@ class Runner:
             J.SheetRequestAddFirstFrame(b, run[0])
             J.SheetRequestAddLastFrame(b, run[1])
         J.SheetRequestAddCaptions(b, bool(frames or run))
+        J.SheetRequestAddRenderer(b, by)
         J.SheetRequestAddFirstCell(b, first_cell)
         b.Finish(J.SheetRequestEnd(b))
         return self._sheet(bytes(b.Output()))
@@ -719,6 +723,7 @@ class Runner:
             made.append(J.SheetPartEnd(b))
         pv = vector(J.SheetRequestStartPartsVector, made, b.PrependUOffsetTRelative)
         sid, o, st = b.CreateString(_schema_id()), b.CreateString(str(out)), self._settings(b, preset, size)
+        by = b.CreateString(renderer_asked())
         J.SheetRequestStart(b)
         J.SheetRequestAddJobsSchema(b, sid)
         J.SheetRequestAddParts(b, pv)
@@ -728,6 +733,7 @@ class Runner:
         J.SheetRequestAddCellWidth(b, 480)
         J.SheetRequestAddCache(b, cache)
         J.SheetRequestAddCaptions(b, True)
+        J.SheetRequestAddRenderer(b, by)
         J.SheetRequestAddFirstCell(b, first_cell)
         b.Finish(J.SheetRequestEnd(b))
         return self._sheet(bytes(b.Output()))
@@ -739,6 +745,7 @@ class Runner:
         self._record("sheet", dt, oc, {"out": (r.Out() or b"").decode(),
                                        "frames": [r.Frames(i) for i in range(r.FramesLength())],
                                        "rendered": r.Rendered(), "cached": r.Cached(),
+                                       "renderer": (r.Renderer() or b"").decode(),
                                        "typeset_calls": r.TypesetCalls(), "backend_errors": r.BackendErrors(),
                                        "job_seconds": round(r.JobSeconds(), 6)})
         return bool(oc and oc.Ok()) and r.BackendErrors() == 0
@@ -784,7 +791,7 @@ class Runner:
                   file=sys.stderr)
         b = flatbuffers.Builder(256)
         sid, pkg, o = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(str(out))
-        ph = b.CreateString(self.package_hash)
+        ph, by = b.CreateString(self.package_hash), b.CreateString(renderer_asked())
         st = self._settings(b, preset, size)
         J.FrameRequestStart(b)
         J.FrameRequestAddJobsSchema(b, sid)
@@ -794,6 +801,7 @@ class Runner:
         J.FrameRequestAddFrame(b, index)
         J.FrameRequestAddOut(b, o)
         J.FrameRequestAddCache(b, cache)
+        J.FrameRequestAddRenderer(b, by)
         b.Finish(J.FrameRequestEnd(b))
         payload, dt = self._job("frame", bytes(b.Output()), (), "FrameReply")
         r = J.FrameReply.GetRootAs(payload, 0)

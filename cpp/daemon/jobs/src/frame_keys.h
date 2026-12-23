@@ -51,10 +51,18 @@ struct PackageFacts {
   std::array<double, 2> frame_size = {};
   std::array<std::int64_t, 2> rate = {};  // as the package has it (rate_of)
   std::vector<std::int64_t> beats = {};   // the frames where one starts or ends
+  std::string loop_only = {};             // what it holds that only the frame loop draws (loop_only below); "": nothing
   bool draws_3d = false;
 };
 PackageFacts facts_of(const dl::PackageFrames&);
 std::optional<PackageFacts> facts_of(const ir::Hash& package);  // one of the last few thousand
+// The first thing in a package that the frame loop draws and the present renderer refuses, as "node 3 ('sky') is painted by a
+// gradient or a picture, which only the frame loop draws"; "" where there is none. It chooses the renderer where nobody named
+// one and refuses nothing: it asks no frame, and the present renderer still draws the frames that show no such thing. What the
+// loop alone learns to draw (a lamp) is added here, and so is what the present renderer would leave out without a word (a
+// shadow, once the loop draws them: Tier 1 never reads who casts one). What the loop refuses of such a package is handed on
+// to the present renderer today, which is right only while that one refuses it too: a shadow has to stop there.
+std::string loop_only(const schema::ScenePackage&);
 
 struct PlannedFrames {
   std::vector<ir::Hash> keys;  // of every frame (Shown::key)

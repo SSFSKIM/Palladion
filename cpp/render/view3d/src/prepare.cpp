@@ -606,7 +606,7 @@ namespace {
 double unit_ahead(const M4& world) { return std::hypot(world.at(0, 2), world.at(1, 2), world.at(2, 2)); }
 }  // namespace
 
-SurfaceCamera surface_camera(const scene::CameraStep& c, uint32_t width, uint32_t height) {
+SurfaceCamera surface_camera(const scene::CameraStep& c, uint32_t width, uint32_t height, uint32_t margin) {
   const M4 inv = inverse(of(c.view_from_world));
   const double aspect = double(width) / height, unit = unit_ahead(inv);
   const bool perspective = c.projection == schema::Projection::Perspective;
@@ -614,10 +614,10 @@ SurfaceCamera surface_camera(const scene::CameraStep& c, uint32_t width, uint32_
   const double aside = perspective ? half / unit : half;
   SurfaceCamera out{};
   out.perspective = perspective ? 1.f : 0.f;
-  out.width = width, out.height = height;
+  out.width = width + 2 * margin, out.height = height + 2 * margin;
   out.pixel = float(2 * aside / height * std::hypot(inv.at(0, 1), inv.at(1, 1), inv.at(2, 1)));
   for (int a = 0; a < 3; ++a) {
-    const double corner = aside * (inv.at(a, 1) - aspect * inv.at(a, 0));
+    const double corner = aside * ((1 + 2. * margin / height) * inv.at(a, 1) - aspect * (1 + 2. * margin / width) * inv.at(a, 0));
     out.origin[a] = float(inv.at(a, 3) + (perspective ? 0 : corner));
     out.ahead[a] = float((perspective ? corner : 0) - inv.at(a, 2) / unit);
     out.across[a] = float(2 * aside * aspect / width * inv.at(a, 0));

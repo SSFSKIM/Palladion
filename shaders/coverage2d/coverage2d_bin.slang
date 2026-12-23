@@ -383,6 +383,18 @@ float2 eval_curve(Curve c, uint npts, float t) {
                 ((a * c.q[0].y + b * c.q[1].y) + cc * c.q[2].y) + d * c.q[3].y);
 }
 
+// The end of chord i of k: off the curve by what gives curve and chords the same area (cpu_flat.cpp).
+float2 chord_end(Curve c, uint npts, uint i, uint k) {
+  const float t = divide(float(i),float(k)), n = float(k);
+  const float2 p = eval_curve(c,npts,t);
+  const float o = divide(1.0f,k < 4u ? (4.0f*n)*n : (6.0f*n)*(n-1.0f));
+  const float2 a = (c.q[0]-2.0f*c.q[1])+c.q[2];
+  if (npts == 3u) return p-o*a;
+  const float2 b = (c.q[1]-2.0f*c.q[2])+c.q[3];
+  const float w = 3.0f*o, s = 1.0f-t;
+  return p-w*(s*a+t*b);
+}
+
 bool outside_view(Curve q, uint npts) {
   float vx0 = -1.0, vy0 = -1.0, vx1 = float(cU(C_WA) + 1u), vy1 = float(cU(C_HA) + 1u);
   bool l = true, r = true, t = true, b = true;
@@ -467,7 +479,7 @@ void binCurves(uint3 tid : SV_DispatchThreadID) {
 float2 end_of(Curve cp, Curve q, uint np, uint j, uint chords, bool rev) {
   if (j == 0u) return cp.q[0];
   if (j == chords) return cp.q[np-1];
-  return eval_curve(q,np,divide(float(rev ? chords-j : j),float(chords)));
+  return chord_end(q,np,rev ? chords-j : j,chords);
 }
 void run_chord(uint i, uint mode) {
   const uint c = at(R_CHORD,G2_CHORD_WORDS,i,0u);

@@ -446,6 +446,11 @@ class SceneEvaluator {
   /// evaluator derived from it (an ExprGraph buffer). Nothing for any other hash.
   std::optional<std::span<const std::uint8_t>> resource(const ir::Hash& hash) const;
 
+  /// What the points of `node`'s surface are computed from in `scene` beside its own parameters: the time and the values
+  /// it reads, in its kernel's order. Empty for any other node. The kernel itself names none of them: surfaces of one
+  /// function have one kernel, whatever each reads.
+  std::vector<double> surface_inputs(std::uint32_t node, const EvaluatedScene& scene) const;
+
   /// Lets go of the storage kept for the next frames (their steps' scenes, the builders, the instants' states), which grows
   /// with the scene and the steps: hundreds of MB for a large one. For an evaluator kept with nobody asking it. It changes
   /// no value, and is safe beside other calls, which keep what they hold.
