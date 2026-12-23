@@ -169,7 +169,7 @@ void World::absorb(std::vector<Effect>& out) {
           if (!fresh && it->second != mine && violation.empty())
             violation = "placement: frame " + std::to_string(e.frame) + " has two placements open at once";
         }
-        if (e.kind == Effect::Kind::Describe) {
+        if (e.kind == Effect::Kind::Describe && !positionPlan(e.job, e.pos).describedLate) {
           // The demand pass runs ahead of the window: a description is there when the core asks (a modelling choice).
           Event d;
           d.kind = Event::Kind::Described;

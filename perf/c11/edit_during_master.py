@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+import random
 import shutil
 import statistics
 import subprocess
@@ -25,7 +26,8 @@ RECORD = Path(__file__).with_name("edit-during-master.json")
 PALLADION = suite.BIN/"palladion"
 FILMS = ("projectile", "raindrop", "film")  # a short shot, the library's heaviest flat one, and film.py's eleven shots
 EDITORS = (("vertex_form",), ("illustration",), ("classroom",), ("vertex_form", "classroom"))  # the last: two at once
-LOOK = 3.0  # how long an author looks at a picture before the next edit is saved
+LOOK = (1.5, 4.5)  # seconds an author looks at a picture before the next edit is saved, between these and never the same: a steady
+#                    look beside masters of its own length meets each at one point (raindrop's took 3 s, as the look then did)
 
 
 def packages(directory, names):
@@ -41,7 +43,7 @@ def packages(directory, names):
 class Editor:
     """One author at one scene. No edit's text comes twice."""
     def __init__(self, scene, root, env):
-        self.scene, self.env, self.count = scene, env, 0
+        self.scene, self.env, self.count, self.looks = scene, env, 0, random.Random(f"c11-look-v1/{scene}")
         root.mkdir(parents=True, exist_ok=True)
         self.script, self.text = edit_preview.stage(scene, root)
 
@@ -57,7 +59,7 @@ class Editor:
         """Edits until `enough` of them, whatever it means by that."""
         rows = []
         while not enough(rows):
-            time.sleep(LOOK)
+            time.sleep(self.looks.uniform(*LOOK))
             rows.append(self.edit())
         return rows
 
@@ -98,7 +100,7 @@ def beside(package, preset, env, directory, editors, most):
     last = max(e["start"] + e["picture"] for e in edits)
     for m in masters:
         m["edits"] = sum(m["start"] < e["start"] and e["start"] + e["picture"] < m["end"] for e in edits)
-        m["whole"] = m["end"] <= last + LOOK  # edited from its start to its end
+        m["whole"] = m["end"] <= last + LOOK[0]  # edited from its start to its end
     return masters, edits
 
 

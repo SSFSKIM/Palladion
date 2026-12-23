@@ -78,6 +78,10 @@ bool loop_draws_pictures();
 /// The queue's answer for the videos' jobs: Now while the loop makes one, ahead of whose frames it draws pictures, and Soon
 /// where the next one is expected to be the loop's.
 Beside loop_beside();
+/// A new daemon's first job: opens the loop's device beside it, with the registry and the pipelines that a preview draws with,
+/// where this daemon's pictures are the loop's. A request that draws meanwhile waits for what is under way. What fails is
+/// dropped, and the first request that draws meets it again.
+void open_ahead(const std::filesystem::path& cache_root, std::string_view build_id);
 void loop_makes_videos(bool);  // who made the last one, or began to: the expectation. At first what the platform's default is.
 std::uint32_t backend_errors(Gpu& g);
 /// Whether the backend reported an error since `before`; then every renderer is dropped (jobs.cpp says why).

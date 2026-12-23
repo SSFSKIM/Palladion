@@ -115,7 +115,9 @@ def main() -> int:
                                     sys.exit(f"{path} {name} {preset}: {p.stderr[-3000:]}")
                                 e = json.loads(p.stdout)["encode"]
                                 log = "".join(f.read_text(errors="replace") for f in runtime.glob("*.log"))
-                                ready = re.search(r"(\d+) pipelines were ready in ([\d.]+) s", log)
+                                # Its own: a new daemon makes a preview's too, beside its first job.
+                                ready = re.search(rf"(\d+) pipelines were ready in ([\d.]+) s.*: {env.get('PALLADION_2D') or 'coverage2d'}, "
+                                                  f"formulas by {'Kernel' if preset.startswith('master') else 'Tape'}", log)
                                 rows.append({"package": name, "preset": preset, "path": path, "block": block, "turn": turn,
                                              "wall": wall, "encode": e["seconds"], "plan": e["plan_seconds"],
                                              "jobs": e["job_seconds"], "frames": e["frames"], "bits": e["bits"], "drawn": e["rendered"],
