@@ -77,7 +77,7 @@ def _faces(positions: np.ndarray, tri: np.ndarray) -> np.ndarray:
 def _against(n: np.ndarray, positions: np.ndarray, tri: np.ndarray) -> tuple[np.ndarray, int, float, float]:
     """An author's normals `n` at length 1; the first vertex that has none and is a corner of a triangle with an area (one
     without lights nothing), or -1; and the sum over the triangles of how far each agrees with its corners' normals, and
-    of its size. Compiled, in place and a fifteenth of the time, where the SDK's build is; else here, the same bits."""
+    of its size. Compiled, in place and a twentieth of the time, where the SDK's build is; else here, the same bits."""
     if (unit_normals := builder.compiled("unit_normals")) is not None:
         return n, *unit_normals(n, positions, tri)
     n = _unit(n)

@@ -43,12 +43,12 @@ After the author's own change, without the profiler: 49.8, 57.1, 33.4, 18.5 and 
 | forces | 0 | 28.2: a molecular simulation; 3.7: a surface round the molecules |
 
 Lamps that cast shadows and a lit sky, now in work, remove the first column. A mesh that can bend over time would remove
-the pages, and with them many of reading_room's 3,869 surfaces.
+the pages, and with them many of reading_room's meshes.
 
 ## What was ours, and what removed it
 
 The forty-eighth's tree (3a21249d5) and this branch by turns on a quiet host, the scripts with their heavy functions kept
-so that the author's part is short; whole command, seconds, two runs each within 4%:
+so that the author's part is short; whole command, seconds, the lower of two runs, which differ by 5% at most:
 
 | | before | after | ours before | ours after |
 |---|---:|---:|---:|---:|
@@ -61,11 +61,12 @@ so that the author's part is short; whole command, seconds, two runs each within
 "Ours" is everything but the author's computing, from the profile. By cause, the largest first:
 
 1. **An author's normals were checked in NumPy**, mesh by mesh: brought to length 1, a corner without one looked for, the
-   side they point to compared with the triangles'. 3.9 s for reading_room's 3,529 meshes, 1.4 saddle, 1.1
-   container_port. Now one pass in the compiled writer's module, with the same bits; NumPy does it where there is no
-   build. All of reading_room's objects take 0.6 s instead of 4.6.
+   side they point to compared with the triangles'. 3.2 s for reading_room's 2,662 meshes, 1.4 saddle, 1.1
+   container_port. Now one pass in the compiled writer's module: 0.12, 0.07 and 0.04 s, with the same bits; NumPy does
+   it where there is no build. All of reading_room's objects take 0.6 s instead of 4.6.
 2. **A `Polygram` was written to its node again for each of its groups**, so its cost grew with their square: 1.3 of
-   rotation's 2.3 s for one grid of 798 dots. Its points are now made at once. Expression corners go the old way.
+   rotation's 2.3 s for one grid of 798 dots. Its points are now made at once, in 0.02 s. Expression corners go the old
+   way.
 3. **Replacing the package file waited for the disk.** ext4 writes a file's data out before it is renamed over another:
    0.46 to 0.54 s for 175 MB, on every run but the first. Linux now exchanges the two files and removes the old one.
    The step is still one for a reader. A power cut within seconds can leave the new file short, as it always could the
@@ -75,17 +76,24 @@ so that the author's part is short; whole command, seconds, two runs each within
 5. **Hashes.** Every resource was hashed on one thread, and again for each level of morphs. Now once a build and on
    several threads: 175 MB in 17 ms instead of 98 on an M2 Pro, 0.04 s less on the Xeon.
 
-## A second run after a small edit
+## What an edit costs
 
-| Seconds | today (48th) | with this branch | and with kept results |
+Every edit runs the whole script. Seconds, whole command, one run each of the shots as written, by turns:
+
+| | the 48th's tree | this branch | this branch, results kept (prototype) |
 |---|---:|---:|---:|
-| reading_room | 18 (its author's own store) | 13.5 | 13.5 |
-| container_port | 59 | 57 | 7.4 |
-| forces | 34 | 33 | 1.7 |
-| saddle | 18 | 15 | 6.2 |
-| rotation | 2.3 | 1.0 | 1.0 |
+| reading_room | 60.8 | 58.5 | 13.5 |
+| container_port | 63.2 * | 51.9 * | 7.4 |
+| forces | 34.0 | 34.2 | 1.7 |
+| saddle | 19.9 | 16.6 | 6.2 |
+| rotation | 2.2 | 1.0 | 1.0 |
 
-The last column is the prototype with this branch. The second is the first less what the table above saves, not a run.
+\* Another's load came and went under these two; the table above has the fair difference, 1.8 s. In forces the 0.7 s that
+the branch saves are less than the simulation varies by.
+
+The last column is an edit outside what the kept functions read. The authors' own changes were such an edit in
+container_port and saddle. In forces and reading_room they changed what the simulation and the light are made from, and
+most of that is computed again.
 
 ## What was looked at and left
 
@@ -99,6 +107,9 @@ The last column is the prototype with this branch. The second is the first less 
 
 ## Not verified
 
-- No picture was drawn; that the packages are the same bytes stands for it.
-- The Mac: the changed C++ and the mesh, writer and polygram tests passed on the mini, and no whole shot was timed there.
+- No picture was drawn; that the packages are the same bytes, on all five shots, stands for it.
+- The Mac: the changed C++ and the mesh, writer and polygram tests passed on the mini, before the last two small fixes to
+  the SDK, and no whole shot was timed there.
+- The sanitizer build and the GPU tests were not run; Linux had the whole SDK suite, before those two fixes, and the
+  daemon's, client's, build's and package's tests.
 - The exchange of files on a system other than ext4. Where Linux refuses it, the rename is as before.
