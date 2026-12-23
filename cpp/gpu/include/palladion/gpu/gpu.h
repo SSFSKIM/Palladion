@@ -1144,7 +1144,8 @@ public:
     // the bytes of the chunks it holds): a dry run, changing nothing, of what is placed in new memory for the graph's
     // frame-local slots. First the regions of its Stream slots, in the graph's order, as Frame::stream(key, the slot's
     // bytes) places each: none for a slot whose key has a region of at least its bytes on the frame. Then the other
-    // slots, as record places them; a carried slot takes none. Each is placed in its kind's usable chunks, first fit,
+    // slots, one written as it is recorded (SlotDecl::recorded) among them, as record places them; a carried slot takes
+    // none. Each is placed in its kind's usable chunks, first fit,
     // at its placement alignment, among the free ranges the frame's placements leave, else in a new chunk, at the
     // reservation the figure itself would give the frame (a new chunk takes its size class where the reservation holds
     // it, else its block's size: the figure is one at which that placement needs no more). 0 when the graph and its
