@@ -196,7 +196,7 @@ TEST_F(FilmTest, TheFormulasOfSeveralShotsAreOnePackage) {
     EXPECT_EQ(joined->structures().size(), joined->surfaces().size());
     for (const auto& p : in)
       for (const auto& s : p->surfaces()) {
-        const auto* found = joined->find(s.key.kernel, s.outputs_hash);
+        const auto* found = joined->find(s.key.kernel, s.key.outputs);
         ASSERT_TRUE(found);
         EXPECT_EQ(found->structure, s.structure);
         EXPECT_EQ(found->constants, s.constants);
