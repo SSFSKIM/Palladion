@@ -5610,9 +5610,11 @@ std::string RecordingImpl::unnamedStructure(uint32_t p) const {
         // The last one built in the slot before the pass: by this graph, else by what the slot held when it was bound.
         std::vector<StructureContents::Named> named;
         bool here = false;
+        uint32_t since = 0;  // the graph's first pass after it was built
         if (sb.built) {
             TimedLock<LeafMutex> l(sb.built->m);
-            if (auto it = sb.built->tops.lower_bound(p); it != sb.built->tops.begin()) named = std::prev(it)->second, here = true;
+            if (auto it = sb.built->tops.lower_bound(p); it != sb.built->tops.begin())
+                named = std::prev(it)->second, here = true, since = std::prev(it)->first + 1;
         }
         if (!here && sb.held) {
             TimedLock<LeafMutex> l(sb.held->m);
@@ -5630,6 +5632,10 @@ std::string RecordingImpl::unnamedStructure(uint32_t p) const {
             bool reads = false;
             for (uint32_t u = pd.firstUse; u < pd.firstUse + pd.useCount; ++u) reads |= g.uses[u].slot == s;
             if (!reads) return who + ": the pass does not Read them";
+            for (uint32_t w = since; w < p; ++w)
+                for (uint32_t u = g.passes[w].firstUse; u < g.passes[w].firstUse + g.passes[w].useCount; ++u)
+                    if (g.uses[u].slot == s && g.uses[u].access != Access::Read)
+                        return who + ": pass " + passName(w) + " wrote that slot since, so it is to be built again";
         }
     }
     return {};

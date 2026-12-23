@@ -31,6 +31,10 @@ else()
   set_tests_properties(pld_gpu_core_model_smoke PROPERTIES PROCESSORS 8 ENVIRONMENT "PALLADION_ROOM_MODEL=smoke")
 endif()
 
+# Acceleration structures' refusals, identity and memory (rays_test.cpp).
+pld_test(pld_gpu_rays_test SOURCES rays_test.cpp DEPS pld_gpu_trace)
+target_compile_options(pld_gpu_rays_test PRIVATE ${_pld_gpu_prefix_map})
+
 # The symbolic checker: a model of what each API's dependencies mean (sync_model.*, ported from cpp/rhi's, not linked),
 # judging what each lowering records over seeded random scenarios.
 # It also judges the battery's mutation arm's generated graphs (battery/differential.cpp), hence the battery's library.

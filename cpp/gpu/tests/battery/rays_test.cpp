@@ -863,7 +863,7 @@ TEST(RaysCost, AMeshOfAHundredThousandTriangles) {
                     if (pass == pRefit) one[0].from = mine;
                     e->buildBottom(one);
                 } else if (pass == pTop) {
-                    Instance in[1];
+                    Instance in[1] = {placed(0, 0xFF, 2.3f, 0, 0, 0, 0)};  // over most of the picture
                     in[0].structure = {1, 0, small ? smallBytes : b.size.structure};
                     e->buildTop({&top.desc, 0, 2, 0, 3, 0, in});
                 } else {

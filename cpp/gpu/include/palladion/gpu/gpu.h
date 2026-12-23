@@ -1634,8 +1634,8 @@ struct IndexSource {
 // stays true because the layer remembers what it names, by identity and not by address: a graph that asks rays of it is
 // refused unless it binds the very products and kept slots it was built from. Another product in the same memory, or
 // the same one produced again, is not that. So its owner keeps those as long as it, and a product's structure may name
-// products' only. A kept slot that a later graph writes no longer holds what was named, whichever structure in it was
-// written: build the top-level one again. Inside one graph that is the graph's to do, and the layer does not see it.
+// products' only. A slot written after the top-level structure was built, by its own graph or a later one, no longer
+// holds what was named, whichever structure in it was written: build the top-level one again.
 //
 // Hits. How a structure is laid out inside may differ from build to build, and so may the order in which a query meets
 // triangles that are not opaque. The nearest hit's distance does not depend on it. Which of two triangles at exactly
