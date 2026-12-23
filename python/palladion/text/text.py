@@ -44,17 +44,51 @@ given.
 
 from __future__ import annotations
 
+import warnings
+
+import numpy as np
+
 from palladion.core import Text as CoreText
 from palladion.core import TextStyle
 from palladion.expr import call_site
 from palladion.glyphs.parts import GlyphSelection, Ref, TypesetGlyph, copy_ran
 from palladion.glyphs.typeset import GlyphTypeset
+from palladion.mobject.frame import frame_of
+from palladion.mobject.handle import settling
 from palladion.mobject.style import apply_style
 from palladion.theme.colors import WHITE
 from palladion.theme.default import current_theme
-from palladion.theme.text import ITALIC, NORMAL, OBLIQUE, SLANTS, WEIGHTS
+from palladion.theme.text import ITALIC, NORMAL, OBLIQUE, SLANTS, WEIGHTS, drawn_weight, weights_of
 
 EM_PER_FONT_SIZE = 1 / 72
+# Manim's default `line_spacing`, which the typesetting library sets lines at, and the size Manim counts it
+# in, `font_size / 4.8` points where an em is `font_size / 3.6` (`MANIM_LINE_GAP`, text.rs).
+_LINE_SPACING, _SIZE_PER_EM = .3, 3.6 / 4.8
+_STYLE = frozenset(("fill_color", "fill_opacity", "stroke_color", "stroke_width", "stroke_opacity"))
+
+
+class FontWeightWarning(UserWarning):
+    """A text asks for a weight its face does not have, and is drawn in the nearest one."""
+
+
+def text_style(font_size: float, font: str = "", weight: str = NORMAL, slant: str = NORMAL) -> TextStyle:
+    """The face a text is set in, from what its author gives; no `font` is the theme's."""
+    if weight not in WEIGHTS:
+        raise ValueError(f"weight is one of {', '.join(WEIGHTS)}, not {weight!r}")
+    if slant not in SLANTS:
+        raise ValueError(f"slant is one of {', '.join(SLANTS)}, not {slant!r}")
+    if not font_size > 0:
+        raise ValueError("font_size must be greater than 0")
+    if not isinstance(font, str):
+        raise TypeError(f"font is a family's name, not {font!r}")
+    family = font or current_theme().font
+    if (drawn := drawn_weight(family, weight)) != weight:
+        warnings.warn_explicit(FontWeightWarning(
+            f"{weight} is drawn as {drawn}: {family} is there in {' and '.join(weights_of(family))} only"),
+            FontWeightWarning, *call_site())
+    # the typesetting library takes weights up to 900
+    return TextStyle(font_family=family, font_size=font_size * EM_PER_FONT_SIZE, weight=min(WEIGHTS[weight], 900),
+                     italic=slant in (ITALIC, OBLIQUE))
 
 
 class TextGlyph(TypesetGlyph):
@@ -84,7 +118,12 @@ _MANIM_ARGUMENTS = {
 
 
 class Text(GlyphTypeset):
-    """For reveals, glyph_trim_mode measures progress by curve count
+    """Words in one face, one colour and as many lines as they have line ends.
+
+        P.Text("Twelve days\\nin the ice", weight=P.BOLD, line_spacing=.6)
+
+    `line_spacing` is Manim's: how much further than the type's size the next line stands, of that
+    size; .3 where it is left out. For reveals, glyph_trim_mode measures progress by curve count
     ("proportion") or distance along each letter ("arc_length")."""
 
     _KIND = "text"
@@ -95,27 +134,67 @@ class Text(GlyphTypeset):
                  "out of what a later animation acts on, use a VGroup of the letters wanted")
 
     def __init__(self, text: str, *, font_size: float = 48, color=WHITE, font: str = "", weight=NORMAL,
-                 slant=NORMAL, key: str | None = None, glyph_trim_mode: str = "proportion", **manim):
+                 slant=NORMAL, line_spacing: float = -1, z_index: float = 0, key: str | None = None,
+                 glyph_trim_mode: str = "proportion", **manim):
+        style = {name: manim.pop(name) for name in _STYLE & manim.keys()}
         for name in manim:  # Manim's other arguments: refused, by the form here where there is one
             form = f": write {_MANIM_ARGUMENTS[name]}" if name in _MANIM_ARGUMENTS else ""
             raise TypeError(f"Text takes no {name}={form}")
-        if weight not in WEIGHTS:
-            raise ValueError(f"weight is one of {', '.join(WEIGHTS)}, not {weight!r}")
-        if slant not in SLANTS:
-            raise ValueError(f"slant is one of {', '.join(SLANTS)}, not {slant!r}")
-        if not font_size > 0:
-            raise ValueError("font_size must be greater than 0")
-        if not isinstance(font, str):
-            raise TypeError(f"font is a family's name, not {font!r}")
-        style = TextStyle(font_family=font or current_theme().font, font_size=font_size * EM_PER_FONT_SIZE, weight=WEIGHTS[weight],
-                          italic=slant in (ITALIC, OBLIQUE))
-        node = CoreText(text, style=style, key=key, type_name="Text")
+        if not isinstance(line_spacing, (int, float)) or line_spacing != -1 and not line_spacing > -1:
+            raise ValueError("line_spacing is how much further than the type's size the next line stands, of that size: "
+                             f".3 is as Manim sets it, 1 two sizes from line to line, not {line_spacing!r}")
+        node = CoreText(text, style=text_style(font_size, font, weight, slant), key=key, type_name="Text")
         self._init_glyph_typeset(apply_style(node, color=color, fill_opacity=1.0, stroke_width=0.0),
                                  glyph_trim_mode=glyph_trim_mode)
         self.text, self._font_size = text, font_size
         self._parts = []
         self._selections_hear = True
         self._self_ref = Ref(self)
+        if style:
+            self.set_style(**style)
+        if z_index:
+            self.z_index = z_index
+        self.line_spacing = line_spacing
+        self._space_lines()
+        if "\n" in text and self._further():
+            with settling():
+                self.center()
+
+    # -- the distance between lines ---------------------------------------------------------
+    # The build sets every text's lines at Manim's default distance. Where the author gives another, the
+    # letters of each line stand lower or higher by what it is more, `_dropped` on each letter.
+    def _further(self) -> float:
+        """How much further each line stands from the one before than the build sets it, in its own units."""
+        return 0.0 if self.line_spacing == -1 else \
+            (self.line_spacing - _LINE_SPACING) * _SIZE_PER_EM * self.node.style.font_size
+
+    def _taller(self, source: str) -> float:
+        """How much taller that makes it on the lines of `source`."""
+        return self._further() * source.strip().count("\n")
+
+    def _space_lines(self) -> None:
+        """Puts each letter where its line stands."""
+        further = self._further()
+        if not further or "\n" not in self.text and self._glyphs is None:
+            return
+        source = self.text.encode()
+        glyphs = self.declare_glyphs()
+        with settling():  # its construction, as the centring is
+            for g in glyphs:
+                drop = -further * source[:g.item.source[0]].count(b"\n")
+                if by := drop - g.__dict__.get("_dropped", 0.0):
+                    frame_of(g).edit(np.identity(3), None, (0.0, by, 0.0))
+                    g._dropped = drop
+
+    def _refuse_spaced(self, giver: str) -> None:
+        """Its lines are set `line_spacing` apart here, and in a container that gives it a width by the build."""
+        from palladion.layout.lettered import wrapped
+
+        if self._further() and "\n" in (wrapped(self) or "\n"):
+            raise ValueError(f"{self._typeset_label()}: {giver} sets the lines of this text, which the build puts at "
+                             f"Manim's default distance, so line_spacing={self.line_spacing} is not kept there: place "
+                             "it in an area (`page.area(\"text\").place(text)`), which breaks it into lines too, or in "
+                             "a container with no width, its line ends written (\\n)")
 
     # -- the lazy base's seams (`palladion.glyphs.typeset`) ------------------------------------
     def _typeset_source(self) -> str:
@@ -221,11 +300,13 @@ class Text(GlyphTypeset):
 
         giver = width_reaches(self)
         if giver is not None:
+            self._refuse_spaced(giver)
             self._refuse_reached(giver, "by the hand-over")
 
     def _width_reached(self, giver: str) -> None:
         """Called by the layout stage's record of a pose declared at the compile
         (`palladion.layout.reach.record_pose`) when that pose lets a width reach the text."""
+        self._refuse_spaced(giver)
         self._refuse_reached(giver, "in a pose declared at the compile")
 
     @property

@@ -154,11 +154,12 @@ class VMobject(VectorFamily, Mobject):
     expression_points = False  # a class whose points are expressions sets it (AD6)
 
     def __init__(self, fill_color=None, fill_opacity=None, stroke_color=None, stroke_opacity=None,
-                 stroke_width=None, *, color=None, z_index=0, key: str | None = None,
+                 stroke_width=None, *, color=None, cap_style=None, joint_type=None, z_index=0, key: str | None = None,
                  expression_points: bool | None = None):
         """Paint not given is the current theme's (Manim's defaults in the default theme:
         white, no fill, strokes of width 4 at full opacity, mitred at a limit of 10 with
-        butt caps, as Cairo leaves them). As in Manim (`init_colors` after
+        butt caps, as Cairo leaves them; `cap_style="round"` and `joint_type="round"` round
+        the ends and the corners, `set_cap_style`). As in Manim (`init_colors` after
         `generate_points`), the path's paint as it stands after `generate_points` (which
         may have changed it) reaches the members it made. `expression_points=True`
         (default: the class's attribute) makes the node an `ExprPath`, whose control
@@ -183,6 +184,7 @@ class VMobject(VectorFamily, Mobject):
         self.generate_points()
         if self._submobjects:
             self._paint_members()
+        self._init_stroke_form(cap_style, joint_type)
 
     _PAINT = ("fill_color", "fill_opacity", "stroke_color", "stroke_width", "stroke_opacity")
 

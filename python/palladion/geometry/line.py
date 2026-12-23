@@ -36,7 +36,7 @@ from palladion.mobject.in_frame import goes_with
 from palladion.mobject.plain_reads import for_decision
 from palladion.mobject import stepping as _stepping
 from palladion.mobject.stepping import CALL
-from palladion.mobject.values import as_point, fold
+from palladion.mobject.values import as_point, fold, in_plane
 from palladion.theme.colors import WHITE
 from palladion.theme.constants import (DEFAULT_DASH_LENGTH, DEFAULT_MOBJECT_TO_MOBJECT_BUFFER, DEGREES, LARGE_BUFF,
                                        LEFT, MED_SMALL_BUFF, ORIGIN, RIGHT, UP)
@@ -336,6 +336,10 @@ class Arrow(Line):
         self.initial_stroke_width = self.stroke_width
         self.add_tip(tip_shape=tip_shape)
         self._set_stroke_width_from_length()
+
+    def _pointify(self, mob_or_point, direction=None) -> np.ndarray:
+        at = super()._pointify(mob_or_point, direction)
+        return in_plane(at) if varies(at) else at  # a tip is turned in the plane of the screen
 
     def scale(self, factor: float, scale_tips: bool = False, **kwargs):
         """Scales the line; the tips keep their size unless `scale_tips`."""

@@ -34,6 +34,13 @@ TEXT = {("sign", MINUS): "-", ("sign", PLUS): "+", ("mark", ABOVE): ">", ("mark"
         "point": ".", "dots": r"\dots"}
 
 
+def words(family: str) -> dict:
+    """What a text in the face `family` has for what is written otherwise in TeX. Noto Serif has no minus, and
+    the engine would borrow an equation's, a hairline beside its digits: its dash is as heavy as they are."""
+    minus = "\N{EN DASH}" if family.casefold() == "noto serif" else "\N{MINUS SIGN}"
+    return {"-": minus, r"\dots": "\N{HORIZONTAL ELLIPSIS}"}
+
+
 def group(tex: str) -> str:
     """A glyph's own group: its item is its own and a unit's leading `^` has an empty base."""
     return "{" + tex + "}"
@@ -49,17 +56,17 @@ class Composition:
     spans: dict
 
 
-def compose(fmt: NumberFormat) -> Composition:
+def compose(fmt: NumberFormat, words: dict | None = None) -> Composition:
     """The source of a number that can show every value `fmt` declares: per digit slot
     (reading order) the ten digits, then the declared signs, the point, the
-    separators, the ellipsis, the unit, and the marks `>` and `<`."""
+    separators, the ellipsis, the unit, and the marks `>` and `<`. With `words` it is a text's (`words()`)."""
     out, spans = bytearray(), {}
 
     def put(key, tex: str) -> None:
-        b = tex.encode()
-        out.extend(b"{")
+        a, b, c = (b"", words.get(tex, tex).encode(), b"") if words else (b"{", tex.encode(), b"}")
+        out.extend(a)
         spans[key] = (len(out), len(out) + len(b))
-        out.extend(b + b"}")
+        out.extend(b + c)
 
     slots = fmt.slots()
     for i in range(len(slots)):
@@ -77,7 +84,7 @@ def compose(fmt: NumberFormat) -> Composition:
     if fmt.show_ellipsis:
         put(("dots",), TEXT["dots"])
     if fmt.unit is not None:
-        put(("unit",), fmt.unit)
+        put(("unit",), fmt.unit.lstrip() if words else fmt.unit)  # so that what is before it has its own advance
     put(("mark", ABOVE), TEXT["mark", ABOVE])
     put(("mark", BELOW), TEXT["mark", BELOW])
     return Composition(out.decode(), spans)
@@ -305,4 +312,4 @@ class ChoiceEncoding:
 CHOICE = ChoiceEncoding()
 
 __all__ = ["Composition", "compose", "items_by_candidate", "TrackerRegisters", "ChoiceNode", "ChoiceEncoding",
-           "CHOICE", "TEXT", "group"]
+           "CHOICE", "TEXT", "words", "group"]

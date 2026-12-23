@@ -56,19 +56,25 @@ class Readout(Owner):
     are the parts, each animated by itself; to change a value animate the tracker it reads.
 
     The strings are as large as the first number, equation or text given with them, or of
-    `font_size`; they take `color`, `font`, `weight` and `slant` as `P.Text` does."""
+    `font_size`; they take `font`, `weight` and `slant` as `P.Text` does, and a number with
+    `mob_class=P.Text` has their face. `color` is the line's: the
+    words', and that of each number and equation that is given none (is white)."""
 
     _VECTOR = True
     KEEPS_ROOM = True  # its box is the room its numbers are kept, whatever they show
 
-    def __init__(self, *parts, font_size: float | None = None, color=WHITE, key: str | None = None, **text) -> None:
+    def __init__(self, *parts, font_size: float | None = None, color=None, key: str | None = None, **text) -> None:
         if not parts:
             raise ValueError('P.Readout needs its parts: P.Readout("speed ", P.DecimalNumber(v.value, value_range=(0, 9)))')
         for p in parts:
             _check(p)
         size = font_size or next((_size_beside(p) for p in parts if isinstance(p, Typeset)), 48)
         written = [p if isinstance(p, Mobject) or not p.strip() else
-                   Text(p.strip(), font_size=size, color=color, **text) for p in parts]
+                   Text(p.strip(), font_size=size, color=WHITE if color is None else color, **text) for p in parts]
+        if color is not None:
+            for p in parts:
+                if isinstance(p, Typeset):
+                    _colour(p, color)
         lines = [_Line(m) for m in written if isinstance(m, Mobject)]
         em = max(line.em for line in lines) or size * EM_PER_FONT_SIZE
         right, boxes = None, []
@@ -214,7 +220,17 @@ def _size_beside(p) -> float:
     """The font size of words as large as `p`: digits of the text's font stand higher than an
     equation's of the same em."""
     em = p.node.style.font_size * (_scene_scale(p) or 1.)
-    return (em if isinstance(p, Text) else .9 * em) / EM_PER_FONT_SIZE
+    return (em if p._KIND == "text" else .9 * em) / EM_PER_FONT_SIZE
+
+
+def _colour(p, color) -> None:
+    """Gives a number, an equation or a text the line's colour, but for what of it has a colour of its own."""
+    white = [m for m in p.get_family() if m.get_color() == WHITE]
+    if len(white) == len(p.get_family()):
+        p.set_color(color)
+    else:
+        for m in white:
+            m.set_color(color, family=False)
 
 
 def _with_lines(parts, lines):

@@ -276,6 +276,10 @@ class Axes(Owner, CoordinateSystem):
       `ax.x_axis.numbers` (labels by value: `ax.x_axis.labels`). `axis_config` still styles
       them: `font_size`, `label_direction`, `decimal_number_config={"color": ...}`. A label by
       value may also be an object, `{1: P.Text("1 year", color=P.BLUE)}`, drawn as it is.
+      The number where the axes cross, left out by `True`, shows where it is listed,
+      `numbers=([-1, 0, 1], True)`: beside the other axis's line, once where both ask for it.
+      `decimal_number_config={"include_background_rectangle": True}` backs each number, over a
+      curve too once the axes are over it, `ax.set_z_index(1)`.
     - `numbers=(lambda v: f"{100 * v:g}%", True)` writes each number the axis shows; the axis
       still chooses which.
 
