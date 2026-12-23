@@ -18,6 +18,7 @@
 
 #include "cpu_flat.h"
 #include "fold.h"
+#include "palladion/render/coverage2d/layer_view.h"
 #include "palladion/render/coverage2d/soft.h"
 #include "palladion/scene/hashes.h"
 #include "path_input.h"
@@ -1314,7 +1315,7 @@ struct CpuExecutor::Impl {
 
   void build(const scene::OverlayStep& step, int W, int H, float fw, float tolerance,
              const CpuResources& resources, const CpuReuse::Held* from, CpuReuse::Held* keep, bool check,
-             OutlineStore* store, SoftStore* soft, CpuStep& out, CpuProfile* profile) {
+             OutlineStore* store, SoftStore* soft, const StepLayers* layers, CpuStep& out, CpuProfile* profile) {
     Clock::time_point start;
     if (profile) start = Clock::now();
     if (W <= 0 || H <= 0 || W > kGridLimit || H > kGridLimit ||
@@ -1408,10 +1409,11 @@ struct CpuExecutor::Impl {
         continue;
       }
       if (!soft && !own) own = std::make_unique<SoftStore>();
-      out.paints_[i] = paint_picture(d, px, W, H, resources, soft ? *soft : *own, out.pictures_);
+      out.paints_[i] = paint_picture(d, px, W, H, resources, soft ? *soft : *own, out.pictures_, step.over_scene,
+                                      layers ? layers->of(d) : nullptr);
       if (d.geometry.kind != scene::GeometryRef::Kind::Whole) continue;
       auto& path = wholes.emplace_back();  // whole pixels, so it has no edge that shows
-      if (out.paints_[i].kind() == PAINT_PICTURE) path = whole_path(out.pictures_[out.paints_[i].gradient]);
+      if (out.paints_[i].whole()) path = whole_path(out.pictures_[out.paints_[i].gradient]);
       inputs[i].path = &path;
     }
     const int grain = ND >= size_t(pool.size()) * 64 ? 8 : 1;
@@ -1737,13 +1739,15 @@ struct CpuFrame::Impl {
   std::shared_ptr<CpuReuse> reuse;
   std::shared_ptr<OutlineStore> outlines;
   SoftStore* soft = nullptr;
+  std::shared_ptr<const std::vector<StepLayers>> layers;
   std::unique_ptr<Slot[]> steps;
   std::atomic<size_t> retained{0};
 };
 
 CpuFrame::CpuFrame(std::shared_ptr<const scene::FrameDescription> f, int width, int height,
                    CpuResources resources, float tolerance, Keys keys,
-                   std::shared_ptr<CpuReuse> reuse, std::shared_ptr<OutlineStore> outlines, SoftStore* soft)
+                   std::shared_ptr<CpuReuse> reuse, std::shared_ptr<OutlineStore> outlines, SoftStore* soft,
+                   std::shared_ptr<const std::vector<StepLayers>> layers)
     : impl_(std::make_unique<Impl>()) {
   if (!f || !f->view) throw std::invalid_argument("coverage2d: missing frame or view");
   impl_->steps = std::make_unique<Impl::Slot[]>(f->overlay.size());
@@ -1756,24 +1760,28 @@ CpuFrame::CpuFrame(std::shared_ptr<const scene::FrameDescription> f, int width, 
   if (keys == Keys::Write) impl_->reuse = std::move(reuse);
   impl_->outlines = std::move(outlines);
   impl_->soft = soft;
+  impl_->layers = std::move(layers);
 }
 
 CpuFrame::~CpuFrame() = default;
 
 const CpuStep& CpuFrame::sizes(size_t step, CpuExecutor& worker, CpuProfile* profile) const & {
   auto& f = *impl_;
-  const auto& overlay = f.frame->overlay.at(step);
+  const auto& whole = f.frame->overlay.at(step);
+  const auto stack = f.layers ? f.layers->at(step).stack : nullptr;
+  const auto& overlay = stack ? stack->rest : whole;
   if (!overlay) throw std::invalid_argument("coverage2d: missing overlay step");
   auto& slot = f.steps[step];
   std::call_once(slot.once, [&] {
     auto value = std::make_shared<CpuStep>();
     value->keyed_ = f.keys == Keys::Write;
+    value->stack_ = stack;
     CpuReuse::Turn turn{};
     std::shared_ptr<CpuReuse::Held> keep;
     if (f.reuse) turn = f.reuse->begin(), keep = std::make_shared<CpuReuse::Held>();
     worker.impl_->build(*overlay, f.width, f.height, f.frame->view->frame_size[0], f.tolerance, f.resources,
                         turn.from.get(), keep.get(), f.reuse && f.reuse->mode_ == CpuReuse::Mode::Check,
-                        f.outlines.get(), f.soft, *value, profile);
+                        f.outlines.get(), f.soft, f.layers ? &f.layers->at(step) : nullptr, *value, profile);
     if (keep) {
       keep->step = value;
       keep->index();
@@ -1816,6 +1824,10 @@ void CpuStep::copy_to(std::span<std::byte> index, std::span<std::byte> words, st
   if (n.paint) std::memcpy(paint.data(), paints_.data(), n.paint);
 }
 
-Overlay CpuStep::finish() const { return replay(view(), paints()); }
+Overlay CpuStep::finish() const {
+  Overlay out = replay(view(), paints());
+  if (stack_) lay(*stack_, width_, height_, out);
+  return out;
+}
 
 }  // namespace palladion::render::coverage2d

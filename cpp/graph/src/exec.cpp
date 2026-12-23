@@ -90,6 +90,19 @@ gpu::PassEncoder* RecordContext::open() const {
   }
 }
 
+TableRow RecordContext::table(const gpu::PassEncoder& encoder) const {
+  if (!tmpl.table) return {};
+  for (std::size_t u = 0; u < tmpl.uses.size(); ++u) {
+    const SlotRef& s = tmpl.uses[u].slot;
+    if (s.space != SlotRef::Space::Own || s.index != *tmpl.table || uses[u].empty()) continue;
+    const std::span<std::byte> rows = encoder.stream(uses[u][0]);
+    const std::uint64_t bytes = sizes.slots[s.index], at = row * table_stride(bytes);
+    if (rows.size() < at + bytes) return {};  // a stopped recording's: empty
+    return {rows.subspan(at, bytes), encoder.address(uses[u][0]) + at};
+  }
+  return {};
+}
+
 std::shared_ptr<const Pipelines> Pipelines::warm(const RegistrySnapshot& registry, gpu::Device& device, const Pipelines* base,
                                                  std::string* error, std::uint32_t threads, const ResolvedPreset* preset) {
   const auto fail = [&](std::string m) -> std::shared_ptr<const Pipelines> {

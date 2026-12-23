@@ -64,41 +64,46 @@ std::shared_ptr<const OverlayStep> make_overlay_step(std::span<const Draw2* cons
   return s;
 }
 
+namespace {
+Hash step_hash(const OverlayStep& s) { return overlay_step_hash(s.header, s.list, nullptr, s.base, s.groups, s.over_scene); }
+
+// `step` but for what `change` does to it, its order shared and not copied.
+std::shared_ptr<const OverlayStep> changed(std::shared_ptr<const OverlayStep> step, auto&& change) {
+  auto s = std::make_shared<OverlayStep>();
+  s->header = step->header;
+  s->base = step->base;
+  s->over_scene = step->over_scene;
+  s->groups = step->groups;
+  s->draws = step->draws;
+  s->list = step->list;
+  change(*s);
+  s->hash = step_hash(*s);
+  s->blocks.push_back(std::move(step));
+  return s;
+}
+bool has_scene(const FrameDescription& d) { return d.scene3 && !(d.scene3->draws.empty() && d.scene3->cards.empty()); }
+bool shows_blurs(const OverlayStep& s) {
+  return std::ranges::any_of(s.draws, [](const Draw2* d) { return d && d->picture && d->picture->soft; });
+}
+}  // namespace
+
 std::shared_ptr<const OverlayStep> with_header(std::shared_ptr<const OverlayStep> step,
                                                std::optional<OverlayHeader> header) {
-  auto s = std::make_shared<OverlayStep>();
-  s->header = header;
-  s->draws = step->draws;
-  s->list = step->list;
-  s->base = step->base;
-  s->groups = step->groups;
-  s->hash = overlay_step_hash(s->header, s->list, nullptr, s->base, s->groups);
-  s->blocks.push_back(std::move(step));
-  return s;
+  return changed(std::move(step), [&](OverlayStep& s) { s.header = header; });
 }
-
 std::shared_ptr<const OverlayStep> with_base(std::shared_ptr<const OverlayStep> step, const Vec3& base) {
-  auto s = std::make_shared<OverlayStep>();
-  s->header = step->header;
-  s->base = base;
-  s->groups = step->groups;
-  s->draws = step->draws;
-  s->list = step->list;
-  s->hash = overlay_step_hash(s->header, s->list, nullptr, s->base, s->groups);
-  s->blocks.push_back(std::move(step));
-  return s;
+  return changed(std::move(step), [&](OverlayStep& s) { s.base = base; });
 }
-
 std::shared_ptr<const OverlayStep> with_groups(std::shared_ptr<const OverlayStep> step, std::vector<DrawGroup> groups) {
-  auto s = std::make_shared<OverlayStep>();
-  s->header = step->header;
-  s->base = step->base;
-  s->groups = std::move(groups);
-  s->draws = step->draws;
-  s->list = step->list;
-  s->hash = overlay_step_hash(s->header, s->list, nullptr, s->base, s->groups);
-  s->blocks.push_back(std::move(step));
-  return s;
+  return changed(std::move(step), [&](OverlayStep& s) { s.groups = std::move(groups); });
+}
+std::shared_ptr<const OverlayStep> with_over_scene(std::shared_ptr<const OverlayStep> step) {
+  return changed(std::move(step), [&](OverlayStep& s) { s.over_scene = true; });
+}
+void mark_over_scene(FrameDescription& d) {
+  if (!has_scene(d)) return;
+  for (auto& s : d.overlay)
+    if (s && !s->over_scene && shows_blurs(*s)) s = with_over_scene(std::move(s));
 }
 
 std::vector<Section> sections(const FrameDescription& d) {
@@ -199,7 +204,7 @@ void DescriptionBuilder::card(std::vector<Mat4> plane, schema::RadiometricDomain
 }
 
 void DescriptionBuilder::overlay_step(std::vector<Draw2> draws, std::optional<OverlayHeader> header,
-                                      std::optional<Vec3> base, std::vector<DrawGroup> groups) {
+                                      std::optional<Vec3> base, std::vector<DrawGroup> groups, bool over_scene) {
   auto block = std::make_shared<std::vector<Draw2>>(std::move(draws));
   std::vector<const Draw2*> order;
   order.reserve(block->size());
@@ -207,6 +212,7 @@ void DescriptionBuilder::overlay_step(std::vector<Draw2> draws, std::optional<Ov
   overlay_.push_back(make_overlay_step(std::move(order), {std::shared_ptr<const void>(std::move(block))}, header));
   if (base) overlay_.back() = with_base(std::move(overlay_.back()), *base);
   if (!groups.empty()) overlay_.back() = with_groups(std::move(overlay_.back()), std::move(groups));
+  if (over_scene) overlay_.back() = with_over_scene(std::move(overlay_.back()));
 }
 
 void DescriptionBuilder::effect(ShaderCall c) {
@@ -224,6 +230,7 @@ std::shared_ptr<const FrameDescription> DescriptionBuilder::finish() {
   d->scene3 = std::move(scene3_);
   d->overlay = std::move(overlay_);
   d->pins = std::move(pins_);
+  mark_over_scene(*d);
   std::vector<Hash> steps;
   steps.reserve(d->overlay.size());
   for (const auto& s : d->overlay) steps.push_back(s->hash);
@@ -234,7 +241,7 @@ std::shared_ptr<const FrameDescription> DescriptionBuilder::finish() {
 }
 
 bool needs_base(const FrameDescription& d) {
-  if (d.scene3 && !(d.scene3->draws.empty() && d.scene3->cards.empty())) return false;
+  if (has_scene(d)) return false;
   return std::any_of(d.overlay.begin(), d.overlay.end(), [](const auto& s) {
     return s && ir::blends_with_ground(
                     s->draws.size(),
@@ -290,6 +297,8 @@ class Integrity {
     if (u.inverse && !u.tinted) fail(at + ".inverse", "of a picture that is not tinted");
     if (!std::all_of(u.place.begin(), u.place.end(), [](double x) { return std::isfinite(x); }))
       fail(at + ".place", "holds a number that is not finite");
+    if (u.kept != 0 && !(u.kept > 0 && std::isfinite(u.kept) && u.soft && u.soft->sigma == std::array<double, 2>{} && !u.inverse))
+      fail(at + ".kept", "of what is not a picture without a blur, or not a size");
     if (!u.soft) {
       if (u.image.is_zero()) fail(at, "neither a blurred picture nor an image");
       return;
@@ -484,7 +493,9 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
     }
     if (whole) {
       in.check(at + ".list", s->list, overlay_list_hash(s->draws), "list hash");
-      in.check(at, s->hash, overlay_step_hash(s->header, s->list, nullptr, s->base, s->groups), "hash");
+      in.check(at, s->hash, step_hash(*s), "hash");
+      if (s->over_scene != (has_scene(d) && shows_blurs(*s)))
+        in.fail(at + ".over_scene", s->over_scene ? "set without a blurred picture over 3D" : "absent under a blurred picture over 3D");
     }
     in.groups(at, *s);
     for (std::size_t j = 0; j < s->draws.size(); ++j)

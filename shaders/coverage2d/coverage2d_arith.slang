@@ -6,12 +6,17 @@
 
 static const uint kOne = 1u << 24;
 
-// a b / 2^24, rounded half up, for a, b <= 2^24. From 12-bit halves: no
-// partial passes 2^26, so 32-bit products are enough.
+// a b / 2^24, rounded half up, for a, b <= 2^24. NVIDIA multiplies to 64 bits in one operation (a fifth of the compose
+// kernels' time, L4); elsewhere from 12-bit halves: no partial passes 2^26, so 32-bit products are enough.
 uint mulFixed(uint a, uint b) {
-    const uint ah = a >> 12, al = a & 0xFFFu, bh = b >> 12, bl = b & 0xFFFu;
-    const uint low = al * bl + (1u << 23), mid = ah * bl + al * bh;
-    return ah * bh + ((mid + (low >> 12)) >> 12);
+    __target_switch {
+    case spirv: return uint((uint64_t(a) * uint64_t(b) + (uint64_t(1) << 23)) >> 24);
+    default: {
+        const uint ah = a >> 12, al = a & 0xFFFu, bh = b >> 12, bl = b & 0xFFFu;
+        const uint low = al * bl + (1u << 23), mid = ah * bl + al * bh;
+        return ah * bh + ((mid + (low >> 12)) >> 12);
+    }
+    }
 }
 uint4 mulFixed4(uint4 a, uint b) {
     return uint4(mulFixed(a.x, b), mulFixed(a.y, b), mulFixed(a.z, b), mulFixed(a.w, b));
@@ -51,6 +56,11 @@ uint halfOfUnit(float x) {
 
 // motion.overlay.v1: halves R,G; B,A; point alphas 0,1; 2,3. `keep` is the
 // product of 1 - alpha over the draws that cover each point.
+uint4 packUnits(float4 c, float4 keep) {
+    return uint4(halfOfUnit(c.x) | (halfOfUnit(c.y) << 16), halfOfUnit(c.z) | (halfOfUnit(c.w) << 16),
+                 halfOfUnit(1.0f - keep.x) | (halfOfUnit(1.0f - keep.y) << 16),
+                 halfOfUnit(1.0f - keep.z) | (halfOfUnit(1.0f - keep.w) << 16));
+}
 uint4 packY5(uint4 c, float4 keep) {
     return uint4(halfOfFixed(c.x) | (halfOfFixed(c.y) << 16), halfOfFixed(c.z) | (halfOfFixed(c.w) << 16),
                  halfOfUnit(1.0f - keep.x) | (halfOfUnit(1.0f - keep.y) << 16),

@@ -105,7 +105,7 @@ Hash path32_hash(std::span<const std::uint8_t> verbs, std::span<const Vec2> poin
 /// (direct) f32x6 transform, for 1 (in view) f64x6 placement, for 2 (own) f32x6 transform and
 /// f32x6 scene_map; then u8 fill_rule, opt(width, u8 join, u8 cap, f32 miter_limit), the width an
 /// f32 for places 0 and 2 and for place 1 the width in view as an f64; u8 paint kind, f32x4
-/// color, f32 opacity; under a picture then its hash, u8 picture_byte (leaf4.h) and f64x6 place. Written part by part by the Encoder: the definition the direct-store
+/// color, f32 opacity; under a picture then its hash, u8 picture_byte (leaf4.h), f64x6 place and, of a kept one, f32 kept. Written part by part by the Encoder: the definition the direct-store
 /// encoder (leaf4.h encode_draw2) is held to.
 Bytes draw2_encoding(const Draw2& d);
 /// A list of stops: its interpolation, whether premultiplied, and each stop's place and colour.
@@ -157,9 +157,9 @@ Hash light_step_hash(const Scene3& s, std::size_t step, Bytes* preimage = nullpt
 Hash overlay_list_hash(std::span<const Draw2* const> draws, Bytes* preimage = nullptr);
 /// H("palladion.scene.overlay-step.v3", opt(f64x6 group transform, f64 group stroke scale),
 ///   list): the step's hash over its header and its list's hash.
-/// `base` and `groups` (OverlayStep) add to the bytes only where they are present.
+/// `base`, `groups` and `over_scene` (OverlayStep) add to the bytes only where they are present.
 Hash overlay_step_hash(const std::optional<OverlayHeader>& header, const Hash& list, Bytes* preimage = nullptr,
-                       const std::optional<Vec3>& base = std::nullopt, std::span<const DrawGroup> groups = {});
+                       const std::optional<Vec3>& base = std::nullopt, std::span<const DrawGroup> groups = {}, bool over_scene = false);
 
 /// H("palladion.scene.shader-program.v1", source, u64-counted type name, module, u64-counted compiler): what decides the
 /// pixels of a shader's code. `source` is its ShaderSource resource's hash, `module` that of palladion.shader as it was

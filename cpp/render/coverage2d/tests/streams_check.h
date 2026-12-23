@@ -2,6 +2,7 @@
 // tile in its list, once; flat values against the finished pixels; work
 // counted pixel by pixel on the expanded records.
 #pragma once
+#include "palladion/render/coverage2d/image.h"
 #include <array>
 #include <bit>
 #include <cstring>
@@ -68,12 +69,33 @@ inline Seen check_streams(const CpuStep& step) {
   for (size_t i = 0; i < draws.size(); ++i) {
     const uint32_t* p = paints.data() + PAINT_WORDS * i;
     hold(p[PAINT_ENTITY] == draws[i].entity && p[PAINT_WHAT] == draws[i].what, "a paint differs");
+    const bool tinted = std::ranges::equal(std::span(p, 4), draws[i].color, {}, {}, [](float f) { return std::bit_cast<uint32_t>(f); });
+    if (draws[i].kind() == PAINT_IMAGE || draws[i].kind() == PAINT_PICTURE) {
+      const auto& picture = draws.pictures[draws[i].gradient];
+      hold(p[PAINT_AT] == draws[i].gradient * (PICTURE_WORDS / 4) && tinted, "a picture's row differs");
+      const uint32_t* places = paints.data() + lists.places;
+      hold(std::equal(picture.place.begin(), picture.place.end(), places + PICTURE_WORDS * draws[i].gradient), "a picture's place differs");
+      // Its addresses, as bytes from the first word behind the places.
+      const uint32_t* own = places + PICTURE_WORDS * draws.pictures.size();
+      const auto at = lists.paints.addresses(draws[i].gradient, 1 << 20, {});
+      for (size_t k = 0; const auto& of : picture.sources()) {
+        const uint64_t to = at[k++];
+        if (!of) {
+          hold(to == 0, "the address of a picture that is not there");
+          continue;
+        }
+        hold(to % 16 == 0 && to >= 1 << 20 && std::ranges::equal(std::span(own + (to - (1 << 20)) / 4, of->words), *of->make()), "a picture's words differ");
+      }
+      continue;
+    }
     if (draws[i].kind() != PAINT_SOLID) {
       const auto& g = draws.gradients[draws[i].gradient];
-      hold(std::ranges::equal(std::span(paints).subspan(p[0], PLACE_WORDS), g.place), "a gradient's place differs");
-      hold(std::ranges::equal(std::span(paints).subspan(p[1], g.list->words.size()), g.list->words) && p[2] == g.list->entries(),
+      hold(std::ranges::equal(std::span(p, 3), g.form, {}, {}, [](float f) { return std::bit_cast<uint32_t>(f); }), "a gradient's form differs");
+      if (draws[i].kind() == PAINT_LINEAR) hold(p[PAINT_MORE] == std::bit_cast<uint32_t>(g.reach), "a gradient's reach differs");
+      else hold(std::ranges::equal(std::span(paints).subspan(p[PAINT_MORE], PLACE_WORDS), g.place), "a gradient's place differs");
+      hold(std::ranges::equal(std::span(paints).subspan(p[PAINT_AT], g.list->words.size()), g.list->words),
            "a gradient's list differs");
-      hold(p[3] == tier0::to_fixed(draws[i].color[3]), "a gradient's opacity differs");
+      hold(p[3] == std::bit_cast<uint32_t>(draws[i].color[3]), "a gradient's opacity differs");
       continue;
     }
     for (size_t k = 0; k < 4; ++k) hold(p[k] == uint32_t(tier0::to_fixed(draws[i].color[k])), "a paint's colour differs");
@@ -138,14 +160,17 @@ inline Seen check_streams(const CpuStep& step) {
   for (size_t i = 0; i < edged[kind].size() / 2; ++i) {
     const uint32_t t = take(edged[kind], i, 2);
     const uint32_t levels = step.counts()[t].levels;
-    hold(kind == (levels == 1 ? 0 : levels == 2 ? 1 : 2), "a tile in the list of other levels");
+    const auto r = v.tile(t);
+    const bool rare = std::ranges::any_of(r.subspan(r[1] & kHasComplex ? 10 : 2, r[0]),
+                                          [&](uint32_t e) { return e < kBorder && (draws[e & kIndexMask].what & PAINT_RARE); });
+    hold(kind == (rare || levels > 2 ? 2 : levels - 1), "a tile in the list of other levels");
     const auto w = plain_work(v.tile(t));
     const auto entries = v.tile(t).subspan(2, w.any_edged ? 0 : v.tile(t)[0]);
     const bool graded = std::ranges::any_of(entries, [&](uint32_t e) { return e < kBorder && draws[e & kIndexMask].kind() != PAINT_SOLID; });
     hold((w.any_edged || graded) && edged[kind][i * 2 + 1] == v.index[t].offset, "an edged tile's record differs");
     hold(edged_work(step, t) == w.edged && complex_work(step, t) == w.complex, "a tile's work differs");
     add(simple, w.edged);
-    if (levels > 1) level_entries += levels * (w.edged.entries + w.complex.batch_entries);
+    if (kind) level_entries += std::max(levels, 2u) * (w.edged.entries + w.complex.batch_entries);
     if (!w.any_complex) continue;
     hold(c * 2 < complex[kind].size() && complex[kind][c * 2] == t && complex[kind][c * 2 + 1] == v.index[t].offset, "a complex tile is missing");
     add(mask, w.complex);
@@ -163,7 +188,7 @@ inline Seen check_streams(const CpuStep& step) {
       hold(w[0] == uint32_t(tier0::to_fixed(e.opacity)) && std::bit_cast<float>(w[1]) == e.opacity && w[2] == (e.blend | uint32_t(e.mask) << 4),
            "a group's end differs");
     }
-  hold(n.paints == (size_t(lists.ends) + (draws.groups ? draws.groups->ends.size() * kEndWords : 0)) * 4, "the paints' size differs");
+  hold(n.paints == (size_t(lists.ends) + (draws.groups ? draws.groups->ends.size() * kEndWords : 0) + lists.paints.picture_words()) * 4, "the paints' size differs");
   return seen;
 }
 

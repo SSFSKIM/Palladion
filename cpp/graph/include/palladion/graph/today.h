@@ -3,7 +3,8 @@
 // keys and nothing else.
 //
 //   engine.overlay2d  per distinct overlay step with draws: the step's section hash; the view's frame_size by value, so
-//                     that an overlay under a moving 3D camera keeps its hash.
+//                     that an overlay under a moving 3D camera keeps its hash. Its one input is a list of the parts of
+//                     kept layers that the step reads (engine.layer2d, cpp/render/coverage2d's kind), empty for most.
 //   engine.view3d     when the 3D section is not empty: the view section's hash, the 3D section's hash, and a step
 //                     selector (0 when scene3_steps is 1, else the step's index; under two_views also scene3_steps
 //                     itself, the mean of the steps' light). Its one input is a list of the products that hold the
@@ -29,6 +30,8 @@
 #include <cstdint>
 #include <optional>
 #include <set>
+#include <span>
+#include <vector>
 
 #include "palladion/graph/graph.h"
 #include "palladion/scene/description.h"
@@ -76,7 +79,10 @@ bool package_values_in_memory(const scene::ShaderCall& call);
 Params package_params(const scene::ShaderCall& call);
 
 /// Today's graph of a description, with the roots asked for. What the package's shaders do to the frame comes after the
-/// composite, in the description's order, and the picture is the last one's.
-BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots = {});
+/// composite, in the description's order, and the picture is the last one's. `layers`: by overlay step, the
+/// engine.layer2d nodes that it reads, in the order that its paints name them (coverage2d::step_layers gives both);
+/// none: no kept layer is read.
+BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots = {},
+                        std::span<const std::vector<Params>> layers = {});
 
 }  // namespace palladion::graph

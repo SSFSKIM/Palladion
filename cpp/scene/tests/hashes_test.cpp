@@ -300,11 +300,12 @@ Pre draw2_pre(const Draw2& d) {
     for (double v : g.place) p.f64(v);
     p.f64(g.from[0]).f64(g.from[1]).f64(g.to[0]).f64(g.to[1]).f64(g.from_radius).f64(g.to_radius);
   }
-  if (d.picture) {  // blurred 1, tinted 2, inverse 4, pixelated 8
+  if (d.picture) {  // blurred 1, tinted 2, inverse 4, pixelated 8, kept 16
     const PictureUse& u = *d.picture;
     p.hash(u.soft ? ir::blake3(soft_picture_pre(*u.soft).bytes()) : u.image);
-    p.u8(std::uint8_t((u.soft ? 1 : 0) + 2 * u.tinted + 4 * u.inverse + 8 * u.pixelated));
+    p.u8(std::uint8_t((u.soft ? 1 : 0) + 2 * u.tinted + 4 * u.inverse + 8 * u.pixelated + 16 * (u.kept != 0)));
     for (double v : u.place) p.f64(v);
+    if (u.kept != 0) p.f32(u.kept);
   }
   return p;
 }

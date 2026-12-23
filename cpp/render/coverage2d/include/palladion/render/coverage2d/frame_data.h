@@ -8,16 +8,24 @@
 // enters no hash). An entry is made once, whoever asks, and kept through
 // retries: the streams' contents, or why there are none.
 #pragma once
+#include <array>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
 
 #include "palladion/ir/hash.h"
 #include "palladion/render/coverage2d/bin.h"
+#include "palladion/render/coverage2d/layer_view.h"
 #include "palladion/render/coverage2d/streams.h"
 
 namespace palladion::render::regions {
 class FrameContext;
+}
+
+namespace palladion::render::loop {
+class ResidentSet;
+class ResidentStore;
 }
 
 namespace palladion::render::coverage2d {
@@ -47,15 +55,39 @@ struct FrontData {
 // is what the GPU is busy with.
 enum class LightSteps : uint8_t { Cpu, Gpu };
 
+// Which picture each draw of the frame described last was painted by. The frames of a job share one.
+class PictureHistory {
+ public:
+  using Draw = std::array<uint32_t, 4>;  // the step, the entity, which of its pictures, and which of that one's words
+  // Whether each stands still: its draw isn't known to have had another. They are the last from here on.
+  std::vector<bool> standing(const std::vector<std::pair<Draw, ir::Hash>>& now);
+
+ private:
+  std::mutex mutex_;
+  std::map<Draw, ir::Hash> last_;
+};
+// To keep a frame's standing pictures in the device's resident memory, where each is written once and not with every
+// frame. One that has just changed goes with the frame, as all do without this; the pixels are the same.
+struct KeepPictures {
+  loop::ResidentStore& store;
+  PictureHistory& history;
+  int width, height;
+  CpuResources resources;
+};
+
 class FrameData {
  public:
-  // Any store may be missing: strokes are then expanded, tiles drawn or
-  // paths laid out afresh, to the same bytes.
+  // Any store may be missing: strokes are then expanded, tiles drawn, paths
+  // laid out or blurred pictures made afresh, to the same bytes. `layers`: by
+  // step of the description, those that its nodes name (step_layers); without
+  // them kept pictures are drawn on the frame's own pixels.
   static std::shared_ptr<const FrameData> make(std::shared_ptr<const scene::FrameDescription> frame,
                                                std::shared_ptr<OutlineStore> outlines = nullptr,
                                                std::shared_ptr<CpuReuse> reuse = nullptr,
                                                std::shared_ptr<bin::PathStore> paths = nullptr,
-                                               LightSteps light = LightSteps::Cpu);
+                                               LightSteps light = LightSteps::Cpu,
+                                               std::shared_ptr<SoftStore> soft = nullptr, const KeepPictures* keep = nullptr,
+                                               std::shared_ptr<const std::vector<StepLayers>> layers = nullptr);
   ~FrameData();
 
   // Draws the step on the first call, with this worker's executor
@@ -69,6 +101,8 @@ class FrameData {
   // then names the error.
   const FrontData* front(const ir::Hash& step, const regions::FrameContext& context) const;
   const FrontData* find_front(const ir::Hash& step) const;
+  // The kept layers that lie over and under all else of a step, which `build` and `front` then leave out; null: none do.
+  const LayerStack* stack(const ir::Hash& step) const;
   // bin::drawn_points of a step; 0 for one the frame does not have.
   uint64_t points(const ir::Hash& step, const regions::FrameContext& context) const;
   // The finished pixels of a built step, for the member that needs no GPU
@@ -76,6 +110,8 @@ class FrameData {
   const Overlay* finished(const ir::Hash& step) const;
 
   LightSteps light_steps() const { return light_; }
+  // The pictures that the frame reads from resident memory; null: none.
+  const std::shared_ptr<const loop::ResidentSet>& residents() const { return residents_; }
   size_t steps() const;
   size_t bytes() const;  // host memory held now
 
@@ -88,6 +124,10 @@ class FrameData {
   std::shared_ptr<OutlineStore> outlines_;
   std::shared_ptr<CpuReuse> reuse_;
   std::shared_ptr<bin::PathStore> paths_;
+  std::shared_ptr<SoftStore> soft_;
+  std::shared_ptr<const std::vector<StepLayers>> layers_;
+  std::shared_ptr<const loop::ResidentSet> residents_;
+  ResidentPlaces resident_;
   LightSteps light_ = LightSteps::Cpu;
   mutable std::once_flag once_;
   mutable std::unique_ptr<const CpuFrame> drawn_;  // needs the context's extent

@@ -1,0 +1,69 @@
+// N5: an image of the package as a draw's paint: the same bits as coverage2d's image.cpp, whose operations these are, in
+// its order. `coverage2d_paint.slang` includes it, after `word64`, `partOf`, `fixedOf` and `addressOf`.
+#pragma once
+
+// The weights of four pixels in a row, `t` from the second to the third.
+float4 imageWeights(float t, bool square, float sharp) {
+    if (square) {
+        const float to = clamp((t - 0.5f) * sharp + 0.5f, 0.0f, 1.0f);
+        return float4(0.0f, 1.0f - to, to, 0.0f);
+    }
+    return float4(((-0.5f * t + 1.0f) * t - 0.5f) * t, ((1.5f * t - 2.5f) * t) * t + 1.0f,
+                  ((-1.5f * t + 2.0f) * t + 0.5f) * t, ((0.5f * t - 0.5f) * t) * t);
+}
+float4 imagePixel(uint v) { return float4(float(v & 255u), float((v >> 8) & 255u), float((v >> 16) & 255u), float(v >> 24)); }
+
+float4 imageRead(uint* copy, uint pitch, int64_t2 at, uint bits, int64_t2 far_, bool square, float2 sharp) {
+    const int64_t half_ = int64_t(1) << (bits - 1u);
+    const int64_t x = clamp(at.x, -half_, far_.x + half_) - half_, y = clamp(at.y, -half_, far_.y + half_) - half_;
+    const float4 p = imageWeights(partOf((uint(x) << (32u - bits)) >> 9), square, sharp.x);
+    const float4 q = imageWeights(partOf((uint(y) << (32u - bits)) >> 9), square, sharp.y);
+    // Neither is below -1, so the pixels before them are in the border.
+    uint word = uint(int(y >> bits) - 1 + IMAGE_BEFORE) * pitch + uint(int(x >> bits) - 1 + IMAGE_BEFORE);
+    float4 sum = float4(0.0f);
+    [ForceUnroll] for (uint m = 0u; m < 4u; ++m) {
+        const float4 along = ((p.x * imagePixel(copy[word]) + p.y * imagePixel(copy[word + 1u])) + p.z * imagePixel(copy[word + 2u])) +
+                             p.w * imagePixel(copy[word + 3u]);
+        if (m == 0u) sum = q.x * along;
+        else sum = sum + q[m] * along;
+        word += pitch;
+    }
+    return sum;
+}
+
+uint4 imageAt(uint4* places, Row row, uint2 pixel) {
+    uint4* place = places + row.at();
+    const uint4 finer = place[0], coarser = place[IMAGE_COARSER / 4], from = place[IMAGE_FROM / 4], end = place[IMAGE_END / 4], step = place[IMAGE_STEP / 4];
+    const int4 turn = int4(place[IMAGE_TURN / 4]);
+    const uint flags = finer[IMAGE_FLAGS], bits = IMAGE_BITS(flags), reads = coarser[IMAGE_READS % 4];
+    const bool square = (flags & IMAGE_SQUARE) != 0u;
+    const float4 sharp = square ? asfloat(place[IMAGE_SHARP / 4]) : float4(1.0f);
+    const float share = asfloat(place[IMAGE_SHARE / 4][IMAGE_SHARE % 4]), last = asfloat(step[IMAGE_LAST % 4]);
+    int64_t2 at = int64_t2(int64_t(turn.x) * int64_t(pixel.x) + (int64_t(turn.z) * int64_t(pixel.y) + word64(from.xy)),
+                           int64_t(turn.y) * int64_t(pixel.x) + (int64_t(turn.w) * int64_t(pixel.y) + word64(from.zw)));
+    const int64_t2 far_ = int64_t2(word64(end.xy), word64(end.zw));
+    const uint each = share != 0.0f ? 2u : 1u;
+    float4 sum = float4(0.0f), fine = float4(0.0f);
+    // One loop over both copies of every read, so that a read is compiled once.
+    [loop] for (uint k = 0u; k < reads * each; ++k) {
+        const bool coarse = share != 0.0f && (k & 1u) != 0u;
+        const float4 c = imageRead(addressOf(coarse ? coarser.xy : finer.xy), coarse ? coarser.z : finer.z, at, coarse ? bits + 1u : bits, far_, square, coarse ? sharp.zw : sharp.xy);
+        if (!coarse && share != 0.0f) {
+            fine = c;
+            continue;
+        }
+        const float4 one = coarse ? (1.0f - share) * fine + share * c : c;
+        const uint nth = k / each;
+        const float counts = nth == 0u || nth + 1u == reads ? last : 1.0f;
+        if (reads == 1u) sum = one;
+        else sum = sum + counts * one;
+        at += int64_t2(int64_t(int(step.x)), int64_t(int(step.y)));
+    }
+    if (reads != 1u) sum = sum * asfloat(place[IMAGE_PER / 4][IMAGE_PER % 4]);
+    sum = sum * 0.0039215688593685627f;  // 1 / 255
+    const float alpha = (flags & IMAGE_OPAQUE) != 0u ? 1.0f : clamp(sum.w, 0.0f, 1.0f);
+    float4 c = float4(clamp(sum.x, 0.0f, alpha), clamp(sum.y, 0.0f, alpha), clamp(sum.z, 0.0f, alpha), alpha);
+    if ((flags & IMAGE_TINTED) != 0u) c = float4((flags & IMAGE_INVERSE) != 0u ? 1.0f - alpha : alpha);
+    c = c * asfloat(row.color);
+    return uint4(fixedOf(c.x), fixedOf(c.y), fixedOf(c.z), fixedOf(c.w));
+}

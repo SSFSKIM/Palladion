@@ -153,6 +153,11 @@ struct PictureUse {
   bool tinted = false;     // the draw's colour, times the picture's alpha; else the picture's own colours
   bool inverse = false;    // of a tinted one: one less the alpha
   bool pixelated = false;  // of an image: its pixels are squares, not smoothed
+  /// Of a blurred picture without a blur, not inverse: over 0 where its content holds for so long that its cells are worth
+  /// making once for all the frames that show it (render/coverage2d/layer_view.h); then it is the size that it rests at, of
+  /// one unit of its space in the frame's units. The same for as long as the content holds, so whoever sets it goes by the
+  /// package and the frame alone. 0: drawn on every frame's own pixels.
+  float kept = 0;
 };
 
 /// How a 2D draw places its points (D18), chosen by structure and never by what varies:
@@ -348,6 +353,7 @@ struct PictureContent {
 struct OverlayStep {
   std::optional<OverlayHeader> header;
   std::optional<Vec3> base;
+  bool over_scene = false;  // it shows blurred pictures over 3D, whose alphas then differ inside a pixel
   std::vector<DrawGroup> groups;
   std::span<const Draw2* const> draws;
   std::vector<std::shared_ptr<const void>> blocks;
@@ -452,8 +458,9 @@ class DescriptionBuilder {
   void card(std::vector<Mat4> plane, schema::RadiometricDomain domain, std::vector<Draw2> content,
             std::uint32_t entity = 0);
   /// The next shutter step's overlay, in resolved paint order, with its header.
+  /// `over_scene`: whatever 3D the frame has (OverlayStep::over_scene).
   void overlay_step(std::vector<Draw2> draws, std::optional<OverlayHeader> header = std::nullopt,
-                    std::optional<Vec3> base = std::nullopt, std::vector<DrawGroup> groups = {});
+                    std::optional<Vec3> base = std::nullopt, std::vector<DrawGroup> groups = {}, bool over_scene = false);
   /// The frame's next effect. A call is sealed here, and what it reads before it (seal).
   void effect(ShaderCall c);
   void pin(std::shared_ptr<const void> p);
@@ -494,6 +501,10 @@ bool needs_base(const FrameDescription& d);
 
 /// `step` lying on `base` (OverlayStep::base), its order shared and not copied.
 std::shared_ptr<const OverlayStep> with_base(std::shared_ptr<const OverlayStep> step, const Vec3& base);
+
+/// The frame's steps that show a blurred picture where the frame has 3D, marked so (OverlayStep::over_scene).
+void mark_over_scene(FrameDescription& d);
+std::shared_ptr<const OverlayStep> with_over_scene(std::shared_ptr<const OverlayStep> step);
 
 /// `step` with `groups` over its draws, its order shared and not copied.
 std::shared_ptr<const OverlayStep> with_groups(std::shared_ptr<const OverlayStep> step, std::vector<DrawGroup> groups);
