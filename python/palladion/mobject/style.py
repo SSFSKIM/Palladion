@@ -131,6 +131,7 @@ def _pending(what: str, who: str):
 
 _SETTERS = "set_color", "set_fill", "set_stroke", "_set_paint", "_paints", "_say_fill", "_fills"
 _OWN_SETTERS: dict = {}  # by class: `_own_setters`
+_MARKS = frozenset(("_taken_by", "_read_only", "_named"))  # an edit of a handle that has one is refused, or told of
 
 
 def _own_setters(cls) -> bool:
@@ -273,9 +274,10 @@ class StyleMixin:
     def _first_paint(self, color, fill_color, fill_opacity, stroke_color, stroke_width, stroke_opacity) -> None:
         """`set_color(color)`, `set_fill(fill_color, fill_opacity)` and `set_stroke(stroke_color, stroke_width,
         stroke_opacity)` of a shape in the making: alone, on a node nobody has seen, so that nothing is to be
-        refused or told. Where its class sets its paint its own way, those three."""
+        refused or told. Where its class sets its paint its own way, or the handle was made before and an item has
+        it since (`m.__init__(...)` a second time), those three."""
         if (_IN_CALL or _SHOWING or fill_opacity is None or stroke_width is None or stroke_opacity is None
-                or _own_setters(type(self))):
+                or _own_setters(type(self)) or not _MARKS.isdisjoint(self.__dict__)):
             self.set_color(color, family=False)
             self.set_fill(fill_color, fill_opacity, family=False)
             self.set_stroke(stroke_color, stroke_width, stroke_opacity, family=False)
