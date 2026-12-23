@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <thread>
@@ -16,6 +17,7 @@
 #include <flatbuffers/flatbuffers.h>
 
 #include "frame_files.h"
+#include "frame_keys.h"
 #include "jobs_fixture.h"
 #include "palladion/graph/key.h"
 #include "palladion/ir/keys.h"
@@ -586,6 +588,68 @@ TEST(Jobs, AReusedFrameIsALinkOrItsOwnBytes) {
   EXPECT_EQ(read(daemon.dir / "000002.rgba"), bytes);
   EXPECT_FALSE(fs::equivalent(first, daemon.dir / "000002.rgba"));
   EXPECT_FALSE(fs::exists(daemon.dir / "000002.rgba.link.tmp"));
+}
+
+// What sends a package to the frame loop whatever the platform's default is: each kind of thing that it alone
+// draws, by the node that holds it. Nothing where there is none, or every scene of a Mac's would change its renderer.
+TEST(LoopOnly, NamesWhatThePresentRendererDoesNotDraw) {
+  const auto what = [](const std::function<void(et::Package&, std::uint32_t)>& change) {
+    et::Package p;
+    const std::uint32_t square = p.path(0, et::unit_square());
+    p.pkg->composition->nodes[square]->key = "it";
+    change(p, square);
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(S::ScenePackage::Pack(b, p.pkg.get()));
+    return palladion::daemon::jobs::detail::loop_only(*flatbuffers::GetRoot<S::ScenePackage>(b.GetBufferPointer()));
+  };
+  const auto node = [](et::Package& p, std::uint32_t i) -> S::NodeT& { return *p.pkg->composition->nodes[i]; };
+  EXPECT_EQ(what([](et::Package&, std::uint32_t) {}), "");
+  EXPECT_NE(what([&](et::Package& p, std::uint32_t i) { node(p, i).blend = S::BlendMode::Multiply; }).find("('it') blends by Multiply"),
+            std::string::npos);
+  EXPECT_NE(what([&](et::Package& p, std::uint32_t i) { node(p, i).part = S::Part::Clip; }), "");
+  EXPECT_NE(what([&](et::Package& p, std::uint32_t i) { node(p, i).isolate = true; }), "");
+  EXPECT_NE(what([](et::Package& p, std::uint32_t i) { p.base(i, S::PropertyId::LayerOpacity, et::constant({0.5})); }), "");
+  EXPECT_EQ(what([](et::Package& p, std::uint32_t i) { p.base(i, S::PropertyId::LayerOpacity, et::constant({1})); }), "");
+  EXPECT_NE(what([](et::Package& p, std::uint32_t i) { p.paint_with(i, false, 0); }).find("is painted by"), std::string::npos);
+}
+
+// Shadows are the loop's where its device traces rays, and nobody's elsewhere: a Mac draws the scene as it did.
+TEST(LoopOnly, ALampThatCastsIsTheLoopsWhereItsDeviceTracesRays) {
+  using namespace palladion::daemon::jobs::detail;
+  const auto facts = [](const std::function<void(et::Package&, S::LightT&)>& change, bool surface = true) {
+    et::Package p;
+    const std::uint32_t sun = p.light(0, S::LightKind::Directional);
+    p.pkg->composition->nodes[sun]->key = "sun";
+    if (surface) p.mesh(0);
+    change(p, *p.pkg->composition->nodes[sun]->kind.AsLight());
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(S::ScenePackage::Pack(b, p.pkg.get()));
+    const auto& scene = *flatbuffers::GetRoot<S::ScenePackage>(b.GetBufferPointer());
+    PackageFacts f;
+    f.loop_only = loop_only(scene), f.casts = lamp_that_casts(scene);
+    return f;
+  };
+  const auto as_it_is = [](et::Package&, S::LightT&) {};
+  int asked = 0;
+  const auto device = [&](bool rays) { return [&asked, rays] { return ++asked, rays; }; };
+  EXPECT_NE(the_loops_alone(facts(as_it_is), device(true)).find("('sun') is a lamp that casts shadows, which only the frame loop draws"), std::string::npos);
+  EXPECT_EQ(the_loops_alone(facts(as_it_is), device(false)), "");
+  EXPECT_EQ(asked, 2);
+  // No device is opened for a package that has none.
+  EXPECT_EQ(the_loops_alone(facts([](et::Package&, S::LightT& l) { l.casts_shadows = false; }), device(true)), "");
+  EXPECT_EQ(the_loops_alone(facts(as_it_is, false), device(true)), "");
+  EXPECT_EQ(asked, 2);
+  const auto wide = [](et::Package&, S::LightT& l) { l.casts_shadows = false, l.angular_size = .1; };
+  EXPECT_NE(the_loops_alone(facts(wide), device(true)).find("a sun of a stated width"), std::string::npos);
+  // Light from all round, whether the lamp beside it casts or not.
+  for (const auto kind : {S::LightKind::Sky, S::LightKind::Environment, S::LightKind::Fill}) {
+    const auto round = [&](et::Package& p, S::LightT& l) { l.casts_shadows = false, p.light(0, kind); };
+    EXPECT_NE(the_loops_alone(facts(round), device(true)).find("is light from all round"), std::string::npos);
+    EXPECT_EQ(the_loops_alone(facts(round), device(false)), "");
+  }
+  // What the loop alone draws anywhere stays its.
+  const auto blends = [](et::Package& p, S::LightT&) { p.pkg->composition->nodes.back()->blend = S::BlendMode::Multiply; };
+  EXPECT_NE(the_loops_alone(facts(blends), device(false)), "");
 }
 
 }  // namespace

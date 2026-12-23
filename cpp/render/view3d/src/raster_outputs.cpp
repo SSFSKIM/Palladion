@@ -114,7 +114,6 @@ FusedForm raster_output(FusedOutput o, gpu::DeviceClass cls, CountLinks links) {
   };
   f.exec.sizes = [o, shaded](const SizeContext& c) {
     Sizes s = shaded ? id_step::sizes(c) : raster_step::sizes(c);
-    if (s.error.empty()) s.error = directed_light(*regions::FrameContext::from(c.frame).description->scene3);
     if (!s.error.empty()) return s;
     const Sizes composite = step::sizes(without_view(c));
     s.error = composite.error.empty() ? fused::refusal(o, c) : composite.error;

@@ -394,6 +394,45 @@ TEST_F(PackageTest, SurfacesGivenAsAFormulaAreEvaluatedOnceAndDrawn) {
   EXPECT_EQ(recycled, 8u) << declined;
 }
 
+// A lamp that casts puts its shadows into the graph where the device has rays. A Vulkan device without refuses the frame by
+// name; a Mac's registry has no such nodes, and draws the lamp as it did before.
+TEST_F(PackageTest, ALampsShadowsAreInTheGraphOfADeviceWithRays) {
+  eval::test::Package p;
+  p.t().root = p.frames(1);
+  p.camera();
+  p.mesh(0);
+  p.light(0, schema::LightKind::Directional);
+  auto package = eval::test::build(p);
+  ASSERT_TRUE(package);
+  ir::Diagnostics diag;
+  const auto shared = std::make_shared<SceneWorkers>(scene::OpenedScene::open(std::move(package->file), diag));
+  const auto described = [&](gpu::DeviceClass c, bool rays) {
+    auto device = gpu::trace::TraceDevice::running(c);
+    loop::Engine engine(*device, {});
+    Parts parts;
+    parts.rays = rays;
+    const auto registry = make_registry(c, parts);
+    auto facts = gpu::trace::factsFor(c);
+    facts.rays.enabled = rays;
+    std::string why;
+    auto resolved = graph::resolve_preset(graph::builtin_preset("preview", *registry).value(), *registry, c, facts, &why);
+    EXPECT_TRUE(resolved) << why;
+    PackageSource source(shared, {0}, registry, std::make_shared<const graph::ResolvedPreset>(std::move(*resolved)), engine.residents());
+    const auto frame = source.describe(0, 0);
+    std::set<std::string> kinds;
+    if (frame->graph)
+      for (const auto& node : frame->graph->nodes()) kinds.insert(node.kind->id);
+    return std::pair{frame->refusal, kinds};
+  };
+  const auto [with, nodes] = described(gpu::DeviceClass::VulkanCore, true);
+  EXPECT_EQ(with, "");
+  for (const char* kind : {"engine.surfaces", "engine.scene_rays", "engine.lamp_shares", "engine.lit3d"}) EXPECT_TRUE(nodes.contains(kind)) << kind;
+  EXPECT_NE(described(gpu::DeviceClass::VulkanCore, false).first.find(kNoShadows), std::string::npos);
+  const auto [mac, there] = described(gpu::DeviceClass::AppleTile, false);
+  EXPECT_EQ(mac, "");
+  EXPECT_TRUE(there.contains("engine.view3d") && !there.contains("engine.lit3d"));
+}
+
 // A `master` preset draws a scene's surfaces with kernels of their own: it is the same preset for every scene, and all
 // the other pipelines are shared.
 TEST_F(PackageTest, AScenesKernelsJoinTheRegistryUnderOnePreset) {

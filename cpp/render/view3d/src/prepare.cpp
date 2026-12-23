@@ -179,15 +179,15 @@ void normalized(float* dst, double x, double y, double z) {
   }
 }
 
-bool same_all_round(const scene::SkyValue& v) { return v.overhead == v.horizon && v.overhead == v.ground; }
-
 StepUniforms lighting(const scene::Scene3& s, const scene::View& view, uint32_t step, double exposure, uint32_t width, uint32_t height) {
   StepUniforms u{};
   u.size[0] = width;
   u.size[1] = height;
   u.band[1] = uint32_t(s.lamps.size());
+  const auto open = ir::OpenLight::of(s.sky.at(step), s.fill.at(step));  // lit.h has what differs by side and what arrives
   for (size_t c = 0; c < 3; ++c) {
-    u.env[c] = float(double(s.sky.at(step).overhead[c]) * exposure);  // lit.h has what differs by side
+    u.env[c] = float(open.level[c] * exposure);
+    u.lightDir[c][3] = float(open.slope[c] * exposure);
     u.background[c] = round_half(float(srgb_decode(view.background[c])));
   }
   for (size_t l = 0; l < s.lamps.size(); ++l) {
@@ -421,14 +421,14 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
 // The steps' mean light, for one picture of a scene in which nothing else changes.
 void add_mean_light(PreparedView& p) {
   StepUniforms mean = p.steps[0];
-  double env[3]{}, e[kMaxLights][3]{};
+  double env[3]{}, slope[3]{}, e[kMaxLights][3]{};
   for (const StepUniforms& u : p.steps)
     for (size_t c = 0; c < 3; ++c) {
-      env[c] += u.env[c];
+      env[c] += u.env[c], slope[c] += u.lightDir[c][3];
       for (size_t l = 0; l < p.lights; ++l) e[l][c] += u.lightE[l][c];
     }
   for (size_t c = 0; c < 3; ++c) {
-    mean.env[c] = float(env[c] / p.steps3d);
+    mean.env[c] = float(env[c] / p.steps3d), mean.lightDir[c][3] = float(slope[c] / p.steps3d);
     for (size_t l = 0; l < p.lights; ++l) mean.lightE[l][c] = float(e[l][c] / p.steps3d);
   }
   for (size_t l = 0; l < p.lights; ++l)
@@ -620,13 +620,6 @@ namespace {
 // How long one of the camera's own units is along its axis, in the scene's.
 double unit_ahead(const M4& world) { return std::hypot(world.at(0, 2), world.at(1, 2), world.at(2, 2)); }
 }  // namespace
-
-std::string directed_light(const scene::Scene3& s) {
-  if (!s.fill.dark()) return "a fill, which engine.lit3d draws";
-  for (const auto& v : s.sky.values)
-    if (!same_all_round(v)) return "a sky that is not the same on all sides, which engine.lit3d draws";
-  return "";
-}
 
 SurfaceCamera surface_camera(const scene::CameraStep& c, uint32_t width, uint32_t height, uint32_t margin) {
   const M4 inv = inverse(of(c.view_from_world));

@@ -447,6 +447,9 @@ class Change:
     # it are not turned out of the plane, so the compile refuses it after a rotation writer;
     # a turn about OUT keeps it.
     deepens: bool = False
+    # A turn about any axis taken from the scene's coordinates into those of the owners the node is drawn inside
+    # (`mobject.spin`): right only while none of them is stretched unevenly, in depth included.
+    rigid: bool = False
     # The animations whose changes this one composes (a lagged group's members that write
     # this property, at any depth), empty for an animation's own: who `Compiler.writers` names.
     by: tuple = ()
@@ -456,6 +459,9 @@ class Change:
     # A recorded absolute target at full eased progress. Unlike the
     # interpolant, it doesn't require a known outgoing value at the cut.
     destination: tuple | None = None
+    # A turn written on `rotation` that is about OUT, of a node that lies untilted in untilted owners: it leaves the node
+    # untilted, so what a tilt would refuse may come after it.
+    level: bool = False
 
 
     def of(self, value: Callable) -> Change:

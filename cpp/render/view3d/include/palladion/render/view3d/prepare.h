@@ -21,8 +21,8 @@ inline constexpr std::uint32_t kFlagTranslucent = 1, kFlagDisplay = 2;
 struct StepUniforms {
   float camPos[4];
   float camBack[4];
-  float env[4];
-  float lightDir[kMaxLights][4];
+  float env[4];                   // the light from all round with nothing in its way (ir::OpenLight): its level
+  float lightDir[kMaxLights][4];  // and, in the first three's fourth numbers, its slope
   float lightE[kMaxLights][4];
   float background[4];
   std::uint32_t size[4];
@@ -52,9 +52,6 @@ struct AroundLight {
   float overhead[4], horizon[4], ground[4], fill[4];
 };
 static_assert(sizeof(AroundLight) == 64);
-// Why engine.view3d, which gives a surface the same light from all sides whatever stands in its way, does not draw this
-// scene's, or "": a sky with a direction, or a fill, needs engine.lit3d.
-std::string directed_light(const scene::Scene3&);
 
 struct DrawRecord {
   float mvp[16];

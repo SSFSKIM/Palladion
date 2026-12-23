@@ -64,9 +64,6 @@ struct OverlayStores {
 // Opens the refusal of a frame whose lamps cast shadows, by a source that cannot draw them. Whoever draws it another way
 // says so with the picture.
 inline constexpr char kNoShadows[] = "SHADOWS_NEED_RAYS";
-// And one that opens the refusal of a frame under a sky with a direction, or a fill, whose darkening needs rays too. An
-// environment alone, equal on all sides, is drawn without them, and nothing darkens it.
-inline constexpr char kNoSky[] = "SKY_NEEDS_RAYS";
 
 // Supply the same frozen registry and resolved preset as the EngineJob.
 // The store is the engine's (loop::Engine::residents), so the engine is made

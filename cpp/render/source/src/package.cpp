@@ -147,6 +147,8 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
   roots.two_views = roots.two_views && view3d::shutter_draws(*description, settings.output_width, settings.output_height);
   std::vector<std::shared_ptr<const rays::Casters>> casters;
   std::vector<graph::NodeRef> scenes;
+  // A registry without a kind draws the lamps without their shadows and the light from all round with nothing in its way,
+  // and the job says so (the daemon's tell_shadows).
   std::optional<sky::Lit> lit;
   if (description->around && registry_->kind(sky::kSkyLight)) {
     roots.lit = true;
@@ -156,10 +158,8 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
       return refuse(e.what());
     }
     roots.around = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole) { return lit->add(b, surfaces, step, whole); };
-  } else if (const std::string light = description->scene3 ? view3d::directed_light(*description->scene3) : ""; !light.empty()) {
-    return refuse(std::string(kNoSky) + ": " + light + " on a device with rays");
   }
-  if ((kShadows || registry_->kind(view3d::kLit)) && description->scene3 && (shadows::shadowed(*description) || view3d::has_panel(*description->scene3))) {
+  if (registry_->kind(view3d::kLit) && description->scene3 && (shadows::shadowed(*description) || view3d::needs_lit(*description->scene3))) {
     roots.lit = true;
     if (shadows::casts(*description)) {
       if (!registry_->kind(shadows::kLampSharesKind))

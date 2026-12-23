@@ -452,7 +452,7 @@ def main() -> int:
                 return sum(f.read_text(errors="replace").count("FRAME_LOOP_REFUSED") for f in runtime.rglob("*.log"))
 
             both, video = pid(present), scratch / "unset.mkv"
-            if sys.platform == "darwin":  # where the present renderer is the default (ipc/frame_path.h, kVideosByLoop)
+            if sys.platform == "darwin":  # where the present renderer is the default (ipc/frame_path.h, kLoopByDefault)
                 result, _, _ = b.master(packages["both"], video, "--sink", "readback", "--no-cache", env=unset)
                 hold(pid(unset) == both and result["encode"]["renderer"] == "present" and refusals() == 0 and
                      np.array_equal(pixels(video), pixels(scratch / "both-present.mkv")),
@@ -520,11 +520,58 @@ def main() -> int:
         hold(full.returncode == 1 and after.returncode == 0 and p.poll() is None and
              all(w in full.stderr for w in ("scene frame ", "over the resident limit of 256", "view3d.mesh", "without PALLADION_FRAME_PATH=loop")),
              f"meshes with no room: refused by name, and the next request drawn {full.stderr.strip()[-300:]}")
+        # A new daemon opens the device beside its first job, whatever that is, and once.
+        def opened(log: Path) -> tuple[int, int]:
+            said = log.read_text()
+            return said.count("palladiond: device: "), said.count("pipelines were ready")
+
+        def first_picture(name: str, its: dict) -> subprocess.CompletedProcess:
+            return run("frame", packages["both"], "--preset", "preview", "--size", small, "--frame", "0", "--png", scratch / f"{name}.png",
+                       env={**its, "PALLADION_2D": ""})
+
+        its, p, log = daemon("ahead")
+        fine = run("lint", packages["both"], env=its).returncode == 0
+        for _ in range(3000):
+            if opened(log)[1]:
+                break
+            time.sleep(0.02)
+        ahead = opened(log)
+        fine &= first_picture("ahead", its).returncode == 0 and opened(log) == (1, 1)
+        run("daemon", "stop", env=its)
+        its, p2, log = daemon("drawing")
+        meanwhile = first_picture("drawing", its).returncode == 0 and opened(log) == (1, 1)
+        # A master's preset, asked for while a preview's pipelines are made, makes only what that one hasn't.
+        shutil.rmtree(scratch / "cold", ignore_errors=True)
+        run("daemon", "stop", env=its)
+        its, p5, log = daemon("master", PALLADION_CACHE_DIR=str(scratch / "cold"), PALLADION_2D="")
+        meanwhile &= run("frame", packages["both"], "--preset", "master-1080p", "--frame", "0", "--png", scratch / "m.png", env=its).returncode == 0
+        for _ in range(3000):
+            if opened(log)[1] == 2:
+                break
+            time.sleep(0.02)
+        made = [int(n) for n in re.findall(r"pipelines were ready in [\d.]+ s, (\d+) of them made", log.read_text())]
+        meanwhile &= len(made) == 2 and (sys.platform == "darwin" or made[1] < made[0] // 2)
+        run("daemon", "stop", env=its)
+        its, p3, log = daemon("barely")
+        run("lint", packages["both"], env=its)
+        run("daemon", "stop", env=its)
+        its, p4, log = daemon("none", PALLADION_GPU_ADAPTER="no such device")
+        without = run("lint", packages["both"], env=its).returncode == 0
+        why = first_picture("none", its)
+        without &= why.returncode == 1 and "no device on this host" in why.stderr and p4.poll() is None
+        run("daemon", "stop", env=its)
+        bad = [ends(x) for x in (p, p2, p3, p4, p5)]
+        hold(fine and ahead == (1, 1) and meanwhile and without and not any(bad),
+             f"a new daemon opens the device once, beside its first job: {ahead}, for a picture at once: {meanwhile}, with {made} pipelines for a preview and a master, without a "
+             f"device: {without} ({bad})")
+
         # The ways a daemon ends, each with an encoder open where the device has one. `daemon stop` kills one that does not.
         master = ("master", packages["shapes"], "--sink", "hardware" if encoder else "readback", "--no-cache", "--out",
                   scratch / f"ends.{'mp4' if encoder else 'mkv'}")
+        MASTERS = r"pipelines were ready in ([\d.]+) s, \d+ of them made: tier0"  # not those a new daemon opens with
+
         def ready(log: Path) -> float:
-            return float(re.search(r"pipelines were ready in ([\d.]+) s", log.read_text())[1])
+            return float(re.search(MASTERS, log.read_text())[1])
 
         kept = list((scratch / "cache/pipelines").glob("*"))  # the first daemon's, which drew with this preset too
         was = kept[0].stat() if kept else None
@@ -550,7 +597,7 @@ def main() -> int:
             its, p, log = daemon("during")
             client = subprocess.Popen([str(x) for x in (BIN / "palladion", *master, "--size", "3840x2160")], env=its,
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            while client.poll() is None and "pipelines were ready" not in log.read_text():
+            while client.poll() is None and not re.search(MASTERS, log.read_text()):
                 time.sleep(0.02)
             during = client.poll() is None
             stopped.append(run("daemon", "stop", env=its))

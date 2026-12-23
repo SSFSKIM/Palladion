@@ -507,7 +507,6 @@ Sizes sizes(const SizeContext& c, const Member& member) {
   const bool under = member.under;
   Sizes s;
   s.error = mismatch(c);
-  if (s.error.empty()) s.error = directed_light(*regions::FrameContext::from(c.frame).description->scene3);
   if (!s.error.empty()) return s;
   const auto& f = regions::FrameContext::from(c.frame);
   const U margin = f.producers.shutter->margin, width = c.width + 2 * margin, height = c.height + 2 * margin;
