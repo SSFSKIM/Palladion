@@ -25,55 +25,59 @@ def rgb(h):
 class Girl:
     THIGH, SHIN, ARM, FORE, BACK = .70, .70, .50, .46, (.42, .42, .22)
 
-    def __init__(self, distance, springs=True, overlap=True):
-        self.w = R.Walk(distance, stride=.92, bounce=.055, lean=.09, swing=.55, lift=.16)
+    def __init__(self, distance, springs=True, overlap=True, pushed=False):
+        self.w = (R.Walk(distance, stride=1.12, bounce=.13, lean=.20, swing=.95, lift=.30, toes_up=.55, toes_off=-1.0) if pushed
+                  else R.Walk(distance, stride=1.0, bounce=.045, lean=.10, swing=.6, lift=.17))
+        self.pushed = pushed
         self.springs = springs
         late = {"elbow": .05, "hand": .09, "head": .05, "neck": .03} if overlap else {}
         D = math.radians
         n = self.w.end
-        go, step = .55, .5
+        go, step = .55, .46 if pushed else .5
         self.stop = go + step * n
         s = self.stop
         self.q = lambda t: float(R.hermite([go, go + 1.15 * step, s - 1.15 * step, s], [0, 1, n - 1, n], t))
         rest = dict(lean=0, dip=0, neck=0, head=0, shoulder=0, elbow=D(12), hand=0, look=0)
         self.act = R.Act({
             0: rest,
-            .38: rest | dict(lean=D(5), dip=-.05, head=D(-4), look=.2),   # she gathers herself
+            .38: rest | dict(lean=D(5), dip=-.07, head=D(-4), look=.2),   # she gathers herself
             .75: rest | dict(lean=0, look=.5),
             s - .1: rest,
-            s + .22: rest | dict(lean=D(-5), dip=-.045, head=D(5)),        # and comes to a stop over her feet
+            s + .22: rest | dict(lean=D(-7), dip=-.07, head=D(5)),        # and comes to a stop over her feet
             s + .55: rest | dict(lean=D(1), look=-.2),
             s + .75: rest | dict(lean=D(3), dip=-.03, shoulder=D(-14), elbow=D(30), look=-.6),
-            s + 1.08: rest | dict(lean=D(-4), shoulder=D(104), elbow=D(62), hand=D(10), head=D(7), look=-1),
-            s + 1.30: rest | dict(lean=D(-4), shoulder=D(100), elbow=D(30), hand=D(-24), head=D(9), look=-1),
-            s + 1.52: rest | dict(lean=D(-4), shoulder=D(104), elbow=D(74), hand=D(22), head=D(6), look=-1),
-            s + 1.74: rest | dict(lean=D(-4), shoulder=D(100), elbow=D(30), hand=D(-24), head=D(9), look=-1),
-            s + 1.96: rest | dict(lean=D(-4), shoulder=D(104), elbow=D(74), hand=D(22), head=D(6), look=-1),
+            s + 1.08: rest | dict(lean=D(-7), shoulder=D(112), elbow=D(48), hand=D(8), head=D(9), look=-1),
+            s + 1.30: rest | dict(lean=D(-8), shoulder=D(108), elbow=D(8), hand=D(-26), head=D(11), look=-1),
+            s + 1.52: rest | dict(lean=D(-6), shoulder=D(110), elbow=D(52), hand=D(24), head=D(8), look=-1),
+            s + 1.74: rest | dict(lean=D(-8), shoulder=D(108), elbow=D(8), hand=D(-26), head=D(11), look=-1),
+            s + 1.96: rest | dict(lean=D(-6), shoulder=D(110), elbow=D(52), hand=D(24), head=D(8), look=-1),
             s + 2.45: rest | dict(lean=D(1), dip=-.02),
             s + 2.8: rest}, late)
+        if pushed:  # every pose further from rest, and the way there longer
+            for k, p in self.act.keys.items():
+                self.act.keys[k] = {c: v * (1.7 if c in ("lean", "dip", "head", "neck") else 1.0) for c, v in p.items()}
         self.length = s + 3.4
         self.bake()
 
     def body(self, t):
         c, q = self.act(t), self.q(t)
         ql = {k: self.q(t - v) for k, v in dict(arm=.03, fore=.10).items()}
-        rise, lean, _ = self.w.manner(q)
-        hips = A([self.w.body(q) + .015, 1.49 + rise * .8 + c["dip"]])
+        lean, _, _ = self.w.manner(q)
+        turn = self.w.manner(self.q(t - .02))[1]
+        hips = A([self.w.body(q) + c["dip"] * -.2, self.w.hips(q, self.THIGH + self.SHIN) + c["dip"]])
         up = math.pi / 2 + lean + c["lean"]
-        back = R.chain(hips, up, self.BACK, [-.5 * lean, -.3 * lean + c["neck"]])
-        # hips and shoulders turn against each other: near and far joints part along x
-        turn = self.w.amount(q) * math.cos(math.pi * q)
-        out = dict(back=back, up=up, head=up - .75 * (up - math.pi / 2) + c["head"], look=c["look"], legs=[], arms=[], feet=[])
+        back = R.chain(hips, up, self.BACK, [-.9 * lean - .6 * c["lean"], .2 * lean + .5 * c["lean"] + c["neck"]])
+        out = dict(back=back, up=up, turn=turn, head=up - .75 * (up - math.pi / 2) + c["head"], look=c["look"], legs=[], arms=[], feet=[])
         for side in (0, 1):  # 0 far, 1 near
             sg = 1 if side else -1
-            hip = hips + A([-sg * .05 * turn, .02 * sg * 0])
+            hip = hips + A([-sg * .06 * turn, -.02 * sg * turn])
             ankle, pitch = self.w.foot(side, q)
             ankle = ankle + A([-.05 * sg, .035 * (1 - side)])
             out["legs"].append(R.two_bones(hip, ankle, self.THIGH, self.SHIN, bend=1, soft=.05, stretch=1))
             out["feet"].append((ankle, pitch))
             arm = self.w.manner(ql["arm"])[2][side] - .10 * self.w.amount(q) * 0
             fore = self.w.manner(ql["fore"])[2][side]
-            sh = back[2] + A([sg * .07 * turn, -.06])
+            sh = back[2] + A([sg * .10 * turn, -.06 + .03 * sg * turn + (.05 * max(c['shoulder'], 0) if side else 0)])
             a = -math.pi / 2 + arm + (up - math.pi / 2) * .4 + (c["shoulder"] if side else 0) + .06
             b = max(.16, .42 + .75 * fore) * self.w.amount(q) + (c["elbow"] if side else math.radians(12)) * (1 - self.w.amount(q))
             out["arms"].append((R.chain(sh, a, (self.ARM, self.FORE), [b]), a + b + (c["hand"] if side else 0)))
@@ -82,8 +86,8 @@ class Girl:
     def bake(self):
         """The springs, stepped on ones over the whole clip."""
         self.loose = []
-        scarf = R.LooseChain([.2] * 4, [0, .1, .05, 0], 1.9, .32, .84, .55)
-        hair = R.LooseChain([.17] * 4, [0, .25, .2, .1], 2.3, .3, .86, .75)
+        scarf = R.LooseChain([.2] * 4, [0, .1, .05, 0], 1.45 if self.pushed else 1.9, .22 if self.pushed else .32, .84, .55)
+        hair = R.LooseChain([.17] * 4, [0, .25, .2, .1], 1.7 if self.pushed else 2.3, .2 if self.pushed else .3, .86, .75)
         skirt = R.Follower([0.0, 0.0], 2.2, .38)
         for f in range(int(self.length * FPS) + 2):
             b = self.body(f / FPS)
@@ -149,14 +153,15 @@ class Girl:
         drag = np.clip(l["hem"], -.22, .22) * A([.9, .4])
         y = hips[1] - .43
         back_, front = A([lo - .27, y]) + drag, A([hi + .24, y]) + drag * .7
+        w = b["turn"]
         S = lambda p, k: p + k * R.left(up)
-        coat = A([S(neck, .12) + .06 * up, S(chest, .235) + .02 * up, S(hips, .235), back_, (back_ + front) / 2 + A([0, -.035]) + drag * .2,
-                  front, S(hips, -.215), S(chest, -.225), S(neck, -.11) + .06 * up])
+        coat = A([S(neck, .12) + .06 * up, S(chest, .235 + .03 * abs(w)) + .02 * up, S(hips, .235), back_, (back_ + front) / 2 + A([0, -.035]) + drag * .2,
+                  front, S(hips, -.215), S(chest, -.225 - .04 * abs(w)), S(neck, -.11) + .06 * up])
         d.fill(smooth(coat, .72, {3, 5}), INK, grow=.024)
         d.fill(smooth(coat, .72, {3, 5}), COAT)
-        sh = A([S(neck, .02), S(chest, -.02), S(hips, -.03), (back_ * .35 + front * .65), front, S(hips, -.215), S(chest, -.225), S(neck, -.11)])
+        sh = A([S(neck, .02), S(chest, -.02 - .10 * w), S(hips, -.03 + .05 * w), (back_ * .35 + front * .65), front, S(hips, -.215), S(chest, -.225 - .04 * abs(w)), S(neck, -.11)])
         d.fill(smooth(sh, .72, {3, 4}), SHADE)
-        d.line([S(neck, -.14), S(chest, -.155), S(hips, -.15), front * .86 + back_ * .14 + A([0, .02])], INK, .012)
+        d.line([S(neck, -.14), S(chest, -.155 - .05 * w), S(hips, -.15 + .04 * w), front * .86 + back_ * .14 + A([0, .02])], INK, .012)
         # head
         top = head + R.turn(A([.05, .33]), b["head"] - math.pi / 2)
         a, look = b["head"] - math.pi / 2, .35 + .55 * (b["look"] + 1) / 2
@@ -264,13 +269,15 @@ class Draw:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("out"), ap.add_argument("--twos", action="store_true"), ap.add_argument("--sheet")
+    ap.add_argument("out"), ap.add_argument("--twos", action="store_true"), ap.add_argument("--pushed", action="store_true"), ap.add_argument("--follow", action="store_true", help="the camera keeps her in the middle"), ap.add_argument("--sheet")
     ap.add_argument("--no-springs", action="store_true"), ap.add_argument("--no-overlap", action="store_true")
     a = ap.parse_args()
-    girl = Girl(5.6, not a.no_springs, not a.no_overlap)
+    girl = Girl(5.6, not a.no_springs, not a.no_overlap, a.pushed)
     n = int(girl.length * FPS)
     cam = R.Follower([0.0], .5, 1.0)
-    cams = [float(cam(A([.72 * girl.body(f / FPS)["back"][0][0] + .3]), 1 / FPS)[0]) for f in range(n)]
+    at = lambda t: (1.0 if a.follow else .72) * girl.w.body(girl.q(t)) + (.12 if a.follow else .3)
+    cam.x = cam.u = A([at(0)])
+    cams = [float(cam(A([at(f / FPS + (.3 if a.follow else 0))]), 1 / FPS)[0]) for f in range(n)]
     d = Draw()
     ff = subprocess.Popen(["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgr0", "-s", f"{W * SS}x{H * SS}", "-r", str(FPS),
                            "-i", "-", "-vf", f"scale={W}:{H}:flags=area", "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", a.out], stdin=subprocess.PIPE)

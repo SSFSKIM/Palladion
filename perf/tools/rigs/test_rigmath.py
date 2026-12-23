@@ -129,6 +129,17 @@ def test_walk_plants_its_feet():
                 on = (part[:-1, 1] < 1e-9) & (part[1:, 1] < 1e-9)
                 assert np.abs(np.diff(part[:, 0]))[on].max(initial=0) < 1e-9, (D, side)
             assert abs(a[0, 0]) < 1e-9 and abs(a[-1, 0] - D) < 1e-9
+        L = 1.4
+        knees = []
+        for q in Q[::4]:
+            hip = np.array([w.body(q), w.hips(q, L)])
+            for side in (0, 1):
+                j = R.two_bones(hip, w.foot(side, q)[0], L / 2, L / 2, soft=.012, stretch=1)
+                k = np.abs(np.diff(np.unwrap(np.arctan2(*np.diff(j, axis=0).T[::-1]))))[0]
+                assert math.dist(hip, w.foot(side, q)[0]) < .99 * L
+                knees.append(k)
+        k = np.array(knees).reshape(-1, 2)
+        assert np.degrees(np.abs(np.diff(k, axis=0))).max() < 1.6 * max(1, abs(w.S) / .9) * (Q[4] / .0065), D  # no pop
         b = np.array([w.body(q) for q in Q])
         assert abs(b[-1] - D) < 1e-9 and np.diff(b, 2).max() < 1e-4
 

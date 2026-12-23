@@ -351,14 +351,15 @@ class LooseChain:
     """Joints that trail behind what they hang from: a tail, a robe's skirt, a sleeve, hair. Each joint springs
     towards where its bone would stand unbent on the one before it, and the bones keep their lengths. The end is
     slower than the root. `weight` pulls the rest pose towards hanging straight down, 0 to 1. Because each joint
-    follows a place in the world, a chain that is carried along streams behind."""
+    follows a place in the world, a chain that is carried along streams behind. No bone turns further than `limit`
+    from its rest on the one before it: without that, a loose chain folds over itself when its root stops."""
 
-    def __init__(self, lengths, bends=None, frequency=2.0, damping=.3, slower=.75, weight=0.0):
+    def __init__(self, lengths, bends=None, frequency=2.0, damping=.3, slower=.75, weight=0.0, limit=1.1):
         self.L = A(lengths, float)
         n = len(self.L)
         self.bends = np.zeros(n) if bends is None else A(bends, float)  # each bone's turn from the one before
         self.f = frequency * slower ** np.arange(n)
-        self.z, self.w = damping, weight
+        self.z, self.w, self.limit = damping, weight, limit
         self.P = self.V = self.U = None
 
     def _rest(self, i, base, way):
@@ -385,7 +386,9 @@ class LooseChain:
                 u = self._rest(i, b, w)
                 x, v = spring_step(self.P[i], self.V[i], self.U[i], u, dt / steps, self.f[i], self.z)
                 self.U[i] = u
-                d = unit(x - b, w)
+                rest = unit(u - b)
+                off = math.atan2(rest[0] * (x - b)[1] - rest[1] * (x - b)[0], rest @ (x - b))
+                d = turn(rest, self.limit * math.tanh(off / self.limit))
                 p = b + self.L[i] * d
                 self.V[i] = v - d * ((v @ d) - 0) + d * ((p - self.P[i]) @ d) * steps / dt
                 self.P[i] = p
@@ -414,7 +417,7 @@ class Walk:
     lift: float = .13          # the sole's height at the top of a swing
     toes_up: float = .38       # the pitch at contact
     toes_off: float = -.75     # and when the toes leave
-    bounce: float = .05        # how far the hips sink after a contact, and rise as the legs pass
+    bounce: float = .035       # how far the hips sink after a contact, and rise as the legs pass
     lean: float = .07
     swing: float = .5          # the arms' swing, to either side
     double: float = .24        # the share of a step with both feet on the ground
@@ -476,17 +479,28 @@ class Walk:
         ax, ay = px + (-px) * c - self.ankle * s, (-px) * s + self.ankle * c
         return A([x + way * ax, height + ay]), way * float(pitch)
 
+    def hips(self, q, leg, reach=.99, stand=.985, ease=.012):
+        """The hips over the ground for legs of length `leg`: as high as both feet allow with neither leg quite
+        straight, so the leg that lands is long and the hips rise over it as the other passes; then the bounce,
+        lowest a fifth of a step after a contact. `stand` is the share of the leg used when standing."""
+        x, full = self.body(q), reach * leg
+        tops = [a[1] + math.sqrt(max(full * full - (a[0] - x) ** 2, 0)) for a, _ in (self.foot(0, q), self.foot(1, q))]
+        tops.append(self.ankle + stand * leg)
+        low = min(tops)
+        low -= ease * math.log(sum(math.exp(-(t - low) / ease) for t in tops))  # the least of them, smoothly
+        return low - self.bounce * self.amount(q) * (1 + math.cos(2 * math.pi * (q - .2))) / 2
+
     def amount(self, q):
         """How much of the walk's manner there is: none standing, all of it from the first contact on."""
         u = min(max(min(q, self.end - q), 0), 1)
         return u * u * (3 - 2 * u)
 
     def manner(self, q):
-        """The hips' rise, the body's lean, and the swing of the arm on either side (forward positive), each to be
-        added to the standing pose."""
+        """The body's lean, how far the shoulders are turned (the hips turn the other way), and the swing of the arm on
+        either side (forward positive), each to be added to the standing pose."""
         m = self.amount(q)
         way = 1.0 if self.S >= 0 else -1.0
-        rise = -self.bounce * m * (.6 + math.cos(2 * math.pi * (q - .2)))
+        turned = way * m * math.cos(math.pi * q)
         lean = -way * m * (self.lean + .025 * math.cos(2 * math.pi * (q - .1)))
         arm = self.swing * m * math.cos(math.pi * q)
-        return rise, lean, (-arm, arm)
+        return lean, turned, (-arm, arm)
