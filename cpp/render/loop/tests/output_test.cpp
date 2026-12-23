@@ -394,7 +394,8 @@ void drift(gpu::DeviceClass cls, const Case& c) {
   EXPECT_EQ(*tmpl.cost, declared);
   ASSERT_TRUE(tmpl.cut);
   EXPECT_EQ(tmpl.cut->extent, output_axis(c.kind));
-  EXPECT_EQ(tmpl.cut->finest, 1u);
+  const U finest = linear ? kRowCellPairs : 1;  // a cell has one writer
+  EXPECT_EQ(tmpl.cut->finest, finest);
   ASSERT_EQ(work->cuts.size(), 1u);
   const graph::PassCut& cut = work->cuts[0];
   const Extent even = even_extent(c.width, c.height);
@@ -424,8 +425,8 @@ void drift(gpu::DeviceClass cls, const Case& c) {
       const std::uint64_t f = declared.fixed.value() + declared.counts[0].price.value() * std::min(total, e * worst);
       return (f + 999) / 1000;
     };
-    most = 1;
-    while (most < units && ps(most + 1) <= bound_ps) ++most;
+    most = std::min(units, finest);
+    while (most < units && ps(std::min<std::uint64_t>(units, most + finest)) <= bound_ps) most = std::min<std::uint64_t>(units, most + finest);
   }
   EXPECT_EQ(cut.most, most);
 
