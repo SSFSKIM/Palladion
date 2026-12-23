@@ -55,7 +55,7 @@ struct Chunk {
     Mapped file;
     size_t opening = 0;               // the bytes up to the end of its first picture
     std::vector<Bytes> sets;          // its opening parameter sets
-    uint32_t buffer = 0;              // the most pictures they have a decoder keep
+    uint32_t buffer = 0;              // the most pictures their SPS has a decoder keep
     std::vector<Bytes> units;         // the pictures', the parameter sets left out: the index has them
     std::vector<Picture> pictures;
 };
@@ -130,7 +130,7 @@ std::vector<std::vector<uint8_t>> meaning(Chunk& c) {
         out.emplace_back();
         const uint32_t kept = hevc::withPictureBuffer(set, 1, out.back());
         if (!kept) out.back().assign(set.begin(), set.end());
-        c.buffer = std::max(c.buffer, kept);
+        if (hevc::nalType(set[0]) == hevc::kSps) c.buffer = std::max(c.buffer, kept);  // the one a decoder goes by
     }
     return out;
 }

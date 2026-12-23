@@ -286,6 +286,14 @@ TEST_F(Assembly, ChunksThatDifferInTheDecodersBufferAloneAreJoined) {
     }
     ASSERT_GT(stated, 0u);
     ASSERT_LT(stated, 11u);
+    // Cut short anywhere, a set is refused or read to its end.
+    for (size_t at = hevc::nextUnit(all, 0), n = 0; n < 2; ++n, at = hevc::nextUnit(all, at))
+        for (size_t length = 0; length < 40; ++length) {
+            std::vector<uint8_t> out;
+            const uint32_t had = hevc::withPictureBuffer(std::span(all).subspan(at, length), 11, out);
+            EXPECT_EQ(had == 0, out.empty());
+            EXPECT_LE(out.size(), length + 3);
+        }
     std::ofstream(at("more.hevc"), std::ios::binary).write(reinterpret_cast<const char*>(more.data()), std::streamsize(more.size()));
     AssemblyRequest q;
     q.rate = {30, 1};

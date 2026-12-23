@@ -352,11 +352,12 @@ uint32_t withPictureBuffer(std::span<const uint8_t> nal, uint32_t pictures, std:
     }
     BitReader field = readerAt(nal, at);
     const uint32_t stated = field.ue() + 1;
-    if (!field.ok() || stated > 16) return 0;
+    const uint64_t end = payloadBits(nal);
+    if (!field.ok() || field.bits() > end || stated > 16) return 0;
     BitWriter w(out);
     w.copy(BitReader(nal), at);
     w.ue(pictures - 1);
-    w.copy(field, payloadBits(nal) - field.bits());
+    w.copy(field, end - field.bits());
     w.trailing();
     return stated;
 }
