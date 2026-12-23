@@ -8,6 +8,7 @@
 #include <string_view>
 #include <vector>
 
+#include "palladion/eval/paint_order.h"
 #include "palladion/eval/scene.h"
 #include "palladion/ir/schema.h"
 

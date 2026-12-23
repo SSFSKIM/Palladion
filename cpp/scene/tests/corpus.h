@@ -17,6 +17,7 @@
 #include "palladion/scene/leaf4.h"
 #include "palladion/scene/frame_program.h"
 #include "palladion/scene/verify.h"
+#include "order_scene.h"
 #include "scene_build.h"
 
 namespace palladion::scene::test {
