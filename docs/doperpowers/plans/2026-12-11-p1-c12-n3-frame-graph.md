@@ -38,7 +38,7 @@ Open, in this order:
 
 - [ ] `D`, kept entries ("Kept entries"): on hold, no code: its one client measured that the CPU can make the still pictures, and the resident store will keep them. The form is accepted and its first measurement confirms it. If it is needed: the `Resolver` signature first, settled with the client (light-transport, which then builds the loop's half) and the frame loop's plan author; then its mechanism in the graph (`c12/n3-kept-entries`), the frames across a cut and the gathering frame. It serves the blurred pictures of `C2`'s paint and effects design; `N5`'s kept coverage is not in the first version.
 - [ ] Two scenes in one frame ("Smaller open rows"), for the forty-ninth: edit-preview writes it, N3 reviews the graph's part.
-- [ ] A table a pass writes as it is recorded ("Smaller open rows"), for the forty-ninth; three clients wait. Built on `c12/n3-pass-table`; its evidence is running.
+- [ ] A table a pass writes as it is recorded ("Smaller open rows"), for the forty-ninth; three clients wait. Built, #893; its first runs on the L4 and on a Mac come with that landing's `graph-check` rounds.
 - [ ] `N5`'s `B`, when `N5`'s child `O` nears steps (`O.steps`).
 
 Open, each waiting for what it names:

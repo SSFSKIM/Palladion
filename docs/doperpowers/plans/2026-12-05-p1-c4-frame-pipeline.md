@@ -6,7 +6,7 @@
 
 **Aim** (the owner, 2026-12-23): a virtual camera and a finishing stage good enough for cinematic 2D and 3D. In the owner's order: one camera for everything; motion blur without ghosts; HDR as a better picture; bloom, halation, grain and grading over the whole frame, with clean edges where 2D meets glowing 3D. The Phase 1 list is the minimum. Where a rule caps the picture, the owner sees both versions with their cost and chooses.
 
-The camera has [its own page](../specs/2026-12-23-c4-one-camera-design.md), agreed with `C3`, `C5`, `render-research` and `cinematic-2d`.
+The camera has [its own page](../specs/2026-12-23-c4-one-camera-design.md), agreed with `C3`, `C5`, `render-research` and `cinematic-2d`, and [another](../specs/2026-12-24-c4-world-layers-engine-design.md) says how the engine draws it.
 
 ## What is there
 
@@ -34,7 +34,7 @@ The camera has [its own page](../specs/2026-12-23-c4-one-camera-design.md), agre
 
 ## Colour on other outputs
 
-**One working space for every output** *(a change to `I4`, proposed; the rest of this section rests on it).* `I4` has sources converted into the output's primaries first and mixes translucent overlays there. Then a half-transparent shape has another colour in the P3 file than in the sRGB one: over pairs of ordinary colours the median difference is ΔE2000 2.3 for P3 and 3.4 for BT.2020, and the largest 18 and 21 (Manim's palette: median 0.7 and 1.1, largest 8 and 9). Instead the picture stays in linear light over sRGB's primaries, graphics white at 1, and not clamped: a colour outside sRGB has a component below 0, a highlight one above 1. The output's one step at the end converts primaries, applies the transfer curve and makes the samples. So a mix looks the same in every file, no pass before the output changes, and coverage kept for one output serves another. Lost: nothing today, since every authored colour is sRGB. A P3 image or colour, when an author can write one, enters as components outside 0 to 1.
+**One working space for every output** (in `I4` since 2026-12-24; the rest of this section rests on it). `I4` had sources converted into the output's primaries first and mixed translucent overlays there. Then a half-transparent shape had another colour in the P3 file than in the sRGB one: over pairs of ordinary colours the median difference is ΔE2000 2.3 for P3 and 3.4 for BT.2020, and the largest 18 and 21 (Manim's palette: median 0.7 and 1.1, largest 8 and 9). Instead the picture stays in linear light over sRGB's primaries, graphics white at 1, and not clamped: a colour outside sRGB has a component below 0, a highlight one above 1. The output's one step at the end converts primaries, applies the transfer curve and makes the samples. So a mix looks the same in every file, no pass before the output changes, and coverage kept for one output serves another. Lost: nothing today, since every authored colour is sRGB. A P3 image or colour, when an author can write one, enters as components outside 0 to 1.
 
 **The outputs** (`settings.output_transform`, already in the preset's key; no schema change):
 
@@ -84,7 +84,7 @@ For layers it is rule 7 of the camera's page: a layer is added up over as many i
 
 For `M0`'s judgement to count as evidence of the built engine, one more shot, not seen before `M2`, `M3` and `M6` are frozen, is drawn by the engine itself.
 
-`M0` and `M1` run now. `M2` waits for the owner's word on the shot; `M4` does not, and goes beside it.
+`M0` and `M1` are done, `M4` is in its last checks. The owner chose all of `M2` and `M3` on 2026-12-24, in this order.
 
 ## Not built, and why
 
@@ -97,3 +97,4 @@ For `M0`'s judgement to count as evidence of the built engine, one more shot, no
 
 - 2026-12-23: the list above, from the code and the gate's jobs. The aim raised by the owner; the camera's page agreed after three drafts; `M0`'s prototype draws stand-ins (layers, a leaning floor, a traced well, shutter, lens, finish); `M1` under way on `c4/fixtures-on-loop`. Nothing is built in the engine.
 - 2026-12-23, later: `M0` drawn from `cinematic-2d`'s layers, whole and with each part left out; what it showed is in the camera's page, the source in `spikes/c4-camera`. It goes to the owner in `cinematic-2d`'s set, with the question whether to build all four. `M1` is done but for its run on Metal, which waits for the mini; an independent review found nothing to fix.
+- 2026-12-24: the owner chose all four. `M1` is taken for the forty-ninth landing (0 of 29 fixtures fail on the L4; Metal at the merged head is in the queue). The working space, layers in the world and the order of the finish are in root `I4`. `M2`'s engine design is proposed and out for reading.
