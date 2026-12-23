@@ -156,9 +156,7 @@ struct Film {
     s.shader_texture(many, "paper", {}, paper);
     s.pkg->composition->effects = {backdrop, grade, photo, smear, many};
     ir::Diagnostics d;
-    daemon::jobs::BuildOptions o;
-    o.allow_undrawn = true;
-    auto built = daemon::jobs::build_package(s.wire(), d, o);
+    auto built = daemon::jobs::build_package(s.wire(), d);
     if (built) scene = scene::OpenedScene::open(std::move(built->file), d);
     if (scene) frame = scene::Worker(scene).describe(0, {1}, d);
     if (frame) package = Package::open(scene->container(), scene);
