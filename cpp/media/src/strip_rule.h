@@ -6,6 +6,7 @@
 #include "palladion/render/loop/sink.h"
 
 #include <cstdint>
+#include <cstdlib>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -88,7 +89,12 @@ private:
     static uint64_t cost(uint32_t width, uint32_t rows) { return 160000 + uint64_t(width) * rows; }
 
     bool strips() const { return inStrips_ && !choosing_; }
-    bool speak() const { return 10 * seenStrips_ < 7 * seenWhole_; }
+    // The trial's: under how many tenths of whole pictures' cost.
+    static uint32_t below() {
+        static const uint32_t v = [] { const char* e = std::getenv("PLD_STRIP_BELOW"); return e ? uint32_t(std::atoi(e)) : 7u; }();
+        return v;
+    }
+    bool speak() const { return 10 * seenStrips_ < below() * seenWhole_; }
     uint32_t all() const { return (1u << strips_.size()) - 1; }
     uint32_t changes(const render::loop::RowHashes* rows) const {
         if (!rows || !last_) return all();
