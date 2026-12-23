@@ -131,4 +131,7 @@ if(_loop_encoder)
   target_include_directories(pld_media_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/gpu/tests")  # builder.h
   target_link_libraries(pld_media_gpu_test PRIVATE pld_loop_encoder pld_loop_outputs)
   target_compile_definitions(pld_media_gpu_test PRIVATE PLD_LOOP_ENCODER)
+  add_executable(pld-encode-trial tests/encode_trial.cpp tests/loop_feed.cpp)
+  target_include_directories(pld-encode-trial PRIVATE "${CMAKE_SOURCE_DIR}/cpp/gpu/tests")
+  target_link_libraries(pld-encode-trial PRIVATE pld_media pld_loop_encoder pld_loop_outputs)
 endif()

@@ -18,6 +18,7 @@
 #include <bit>
 #include <chrono>
 #include <condition_variable>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <mutex>
@@ -59,7 +60,14 @@ struct Quantizer {
 // PQ has the range of a graphic's colours in about a third of the codes that sRGB gives it, so an error of one code is seen
 // sooner. At these, patches of 4,160 colours come out as near as its codes can hold them, and a drawn scene's file is as
 // large as sRGB's or up to twice that. Any larger, or with chroma's equal to luma's, some are past a CIEDE2000 of 1.
+// The trial's settings (spikes/quality), from the environment.
+int32_t trial(const char* name, int32_t otherwise) {
+    const char* v = std::getenv(name);
+    return v ? std::atoi(v) : otherwise;
+}
 Quantizer quantizer(const LoopEncoderOptions& o) {
+    if (trial("PLD_LOSSLESS", 0)) return {0, 0};
+    if (std::getenv("PLD_QP") || std::getenv("PLD_CHROMA")) return {uint32_t(trial("PLD_QP", 20)), int8_t(trial("PLD_CHROMA", 0))};
     if (o.format.output != ir::OutputTransform::Pq) return {o.qp, 0};
     return {o.qp - std::min(o.qp, 6u), -3};
 }
@@ -580,8 +588,10 @@ private:
         if (std::string why = nv(e, "nvEncOpenEncodeSessionEx", fl_.nvEncOpenEncodeSessionEx(&op, &e.enc)); !why.empty())
             return why;
         const VideoFormat& f = o_.format;
-        const GUID codec = NV_ENC_CODEC_HEVC_GUID, preset = NV_ENC_PRESET_P1_GUID;
-        const NV_ENC_TUNING_INFO tuning = NV_ENC_TUNING_INFO_HIGH_QUALITY;
+        const GUID presets[] = {NV_ENC_PRESET_P1_GUID, NV_ENC_PRESET_P2_GUID, NV_ENC_PRESET_P3_GUID, NV_ENC_PRESET_P4_GUID,
+                                NV_ENC_PRESET_P5_GUID, NV_ENC_PRESET_P6_GUID, NV_ENC_PRESET_P7_GUID};
+        const GUID codec = NV_ENC_CODEC_HEVC_GUID, preset = presets[trial("PLD_PRESET", 1) - 1];
+        const NV_ENC_TUNING_INFO tuning = trial("PLD_LOSSLESS", 0) ? NV_ENC_TUNING_INFO_LOSSLESS : NV_ENC_TUNING_INFO_HIGH_QUALITY;
         e.config = {};
         e.config.version = NV_ENC_PRESET_CONFIG_VER;
         e.config.presetCfg.version = NV_ENC_CONFIG_VER;
@@ -600,6 +610,7 @@ private:
         c.rcParams.constQP = {q.qp, q.qp, q.qp};
         c.rcParams.cbQPIndexOffset = c.rcParams.crQPIndexOffset = q.chroma;
         c.rcParams.enableLookahead = 0;
+        if (const int32_t aq = trial("PLD_AQ", 0)) c.rcParams.enableAQ = 1, c.rcParams.aqStrength = uint32_t(aq);
         auto& h = c.encodeCodecConfig.hevcConfig;
         h.idrPeriod = gop;
         h.repeatSPSPPS = 1;  // parameter sets before every key frame: the stream stands alone

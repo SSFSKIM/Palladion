@@ -38,6 +38,7 @@
 #include <deque>
 #include <functional>
 #include <cstdio>
+#include <cstdlib>
 #include <mutex>
 #include <numeric>
 #include <span>
@@ -267,6 +268,14 @@ public:
         matrix_ = CVYCbCrMatrixGetStringForIntegerCodePoint(tags.matrix);
         if (!primaries_ || !transfer_ || !matrix_) return "CoreVideo names no tag for one of the video's code points";
         // vt_sink.mm's, with its reasons and measurements (B18): speed priority on, real-time off, no reordering.
+        // The trial's settings (spikes/quality), from the environment.
+        const char* asked = std::getenv("PLD_QUALITY");
+        const double quality = asked ? std::atof(asked) : o.quality;
+        if (const char* v = std::getenv("PLD_VT_AQ"))
+            if (OSStatus e = VTSessionSetProperty(session_, kVTCompressionPropertyKey_SpatialAdaptiveQPLevel,
+                                                  (__bridge CFTypeRef) @(std::atoi(v)));
+                e != noErr)
+                return failed("kVTCompressionPropertyKey_SpatialAdaptiveQPLevel", e);
         const std::pair<CFStringRef, CFTypeRef> properties[] = {
             {kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, kCFBooleanTrue},
             {kVTCompressionPropertyKey_RealTime, kCFBooleanFalse},
@@ -274,7 +283,7 @@ public:
             {kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse},
             {kVTCompressionPropertyKey_ExpectedFrameRate, (__bridge CFTypeRef) @(double(f.rate.num) / f.rate.den)},
             {kVTCompressionPropertyKey_MaxKeyFrameInterval, (__bridge CFTypeRef) @(interval)},
-            {kVTCompressionPropertyKey_Quality, (__bridge CFTypeRef) @(o.quality)},
+            {kVTCompressionPropertyKey_Quality, (__bridge CFTypeRef) @(quality)},
             {kVTCompressionPropertyKey_ColorPrimaries, primaries_},
             {kVTCompressionPropertyKey_TransferFunction, transfer_},
             {kVTCompressionPropertyKey_YCbCrMatrix, matrix_},
