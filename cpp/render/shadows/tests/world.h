@@ -237,19 +237,20 @@ struct World {
     ASSERT_TRUE(lowered.plan) << lowered.error;
 
     regions::Producers producers;
-    // Of the view only its surfaces are drawn, so none of its lamps has to be one that the renderer draws.
-    auto unlit = std::make_shared<scene::FrameDescription>(*desc);
-    auto scene3 = std::make_shared<scene::Scene3>(*desc->scene3);
-    scene3->lamps.clear();
-    unlit->scene3 = scene3;
-    const auto view = std::make_shared<const view3d::FrameData>(unlit, *settings, resources, store);
+    // Of the view only its surfaces are drawn, so a lamp need not be one that the renderer draws: it is prepared without.
+    const auto lit = std::make_shared<scene::FrameDescription>(*desc);
+    auto dark = std::make_shared<scene::Scene3>(*desc->scene3);
+    dark->lamps.clear();
+    lit->scene3 = dark;
+    const auto view = std::make_shared<const view3d::FrameData>(lit, *settings, resources, store);
+    lit->scene3 = desc->scene3;
     producers.view = view;
     producers.expressions = exprnodes::FrameData::make(*desc, std::move(formulas));
     producers.rays = std::make_shared<const rays::FrameData>(casters, view->residents(), [&](U draw) {
       const auto& m = view->mesh(draw);
       return rays::FrameData::Mesh{m, m.place};
     });
-    const regions::FrameContext data(desc, *settings, resources, producers);
+    const regions::FrameContext data(lit, *settings, resources, producers);
     InstanceContext ctx;
     ctx.graph = &*built.graph, ctx.canonical = &canon, ctx.plan = lowered.plan.get();
     ctx.registry = registry, ctx.preset = &*preset, ctx.resolver = &resolver, ctx.capacities = &capacities;
