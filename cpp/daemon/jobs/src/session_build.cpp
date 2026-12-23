@@ -38,6 +38,7 @@
 #include "palladion/ir/diagnostics.h"
 #include "hang_report.h"
 #include "opened_packages.h"
+#include "publish_order.h"
 
 namespace palladion::daemon::jobs {
 
@@ -298,7 +299,7 @@ JobReply session_build(const JobRequest& q, const StepHook& hook) {
     // The bytes are staged whole first (an atomic write to a name of this job's own beside
     // the destination), then the commit point: the session is checked just before the rename
     // that publishes, so a session over by then publishes nothing, and the staged file is
-    // removed.
+    // removed. So it is when a later request's package is there already (publish_in_order).
     const auto opened = opened_packages().built(std::move(built->file));
     const auto write_start = std::chrono::steady_clock::now();
     std::error_code ec;
@@ -308,15 +309,18 @@ JobReply session_build(const JobRequest& q, const StepHook& hook) {
       throw JobError("writing " + out.string() + ": " + error);
     }
     try {
-      session.check_open();
+      const bool published = publish_in_order(q.arrival, out, [&] {
+        session.check_open();
+        if (::rename(staged.c_str(), out.c_str()) != 0)
+          throw JobError("writing " + out.string() + ": cannot rename " + staged.string() + " to it: " + std::strerror(errno));
+      });
+      if (!published) {
+        ::unlink(staged.c_str());
+        session.check_open();
+      }
     } catch (...) {
       ::unlink(staged.c_str());
       throw;
-    }
-    if (::rename(staged.c_str(), out.c_str()) != 0) {
-      const std::string why = std::strerror(errno);
-      ::unlink(staged.c_str());
-      throw JobError("writing " + out.string() + ": cannot rename " + staged.string() + " to it: " + why);
     }
     write_seconds = seconds_since(write_start);
     const schema::ScenePackage& package = *opened->container().package();
