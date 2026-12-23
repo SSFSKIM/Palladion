@@ -131,8 +131,8 @@ uint cardsJoin(int2 p, uint pixel) {
             if (m == 0u) continue;
             const float4 v = (trial & 64u) != 0u ? float4(0.1) : cardLight(spot);
             if ((trial & 128u) != 0u) continue;
-            const uint at = bumpTakeGuarded((BumpCounter*)((uint*)gRes.report - 4), 8u);
-            if (bumpRefused(at)) continue;
+            const uint at = (trial & 1024u) != 0u ? 16u * pixel % 65536u : bumpTakeGuarded((BumpCounter*)((uint*)gRes.report - 4), 8u);
+            if (bumpRefused(at) || (trial & 512u) != 0u) continue;
             uint* n = gRes.nodes + at;
             n[0] = gRes.heads[pixel], n[1] = asuint(z.x), n[2] = asuint(z.y), n[3] = asuint(z.z);
             n[4] = c.draw << 16, n[5] = packHalf2(v.r, v.g), n[6] = packHalf2(v.b, v.a), n[7] = m;
