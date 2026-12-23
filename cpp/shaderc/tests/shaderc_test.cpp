@@ -250,6 +250,12 @@ TEST(Shaderc, EveryLoopIsCountedToALimit) {
       "for (int i = 0; i < int(clamp(r.x, 0.0, 1.0) * 32.0); ++i) r.y *= 0.9;",
       "for (int i = 0; i < (p.n & 15); ++i) r *= 0.9;",
       "for (int i = 0; i < at.extent.y / 8; ++i) r = r * 0.9 + c;",
+      "const int n = clamp(p.n, 0, 64);\n for (int i = 0; i < n - 1; ++i) r *= 0.9;\n for (int i = n - 1; i >= 0; --i) r *= 0.8;",
+      "for (int i = 0; i < 4 || (i < 64 && more); ++i) { r = r * 0.9 + c; more = r.x > 0.5; }",
+      "for (int i = 0; i < int(min(max(r.x, 0.0), 32.0)); ++i) r.y *= 0.9;",
+      "for (int i = 0; i < 50; ++i) { t += max(r.x, 0.01); t += 0.01; if (t > 9.0) break; r = r * 0.9 + c; }",
+      "for (; t < 10.0; t += max(r.x, 0.01)) { t += 0.01; r = r * 0.9 + c; }",
+      "const int step[4] = { 1, 1, 2, 2 };\n for (int i = 0; i < 64; i += step[at.pixel.x & 3]) r *= 0.9;",
   };
   for (const std::string& s : fine) EXPECT_EQ(compiled_says(loop(s)), "") << s;
   EXPECT_EQ(compiled_says(loop("for (int i = 0; i < p.n; ++i) r *= 0.9;", "[Range(1, 64)] int n;")), "");
@@ -284,6 +290,15 @@ TEST(Shaderc, EveryLoopIsCountedToALimit) {
   refused("if (p.x > 3.0) { for (uint i = 9u; i >= 0u; --i) r = r * 0.9 + c; }", "a loop");
   refused("for (int i = 0; i != 10; i += 3) r = r * 0.9 + c;", unlimited);
   refused("for (float s = 0.0; s < 1000000.0; s += 0.001) r = r * 0.9 + c;", unlimited);
+  // One of two counters may be past its limit and come round to it again before the other is.
+  refused("int i = 0, j = 0; while (i != 10 || j < 100) { ++i; ++j; r = r * 0.9 + c; }", "a loop");
+  refused("uint i = 9u, j = 0u; while (i > 0u || j < 100u) { --i; ++j; r = r * 0.9 + c; }", "a loop");
+  // Numbers that were never set, that are none, or that a float can't hold.
+  refused("const int step[4] = { 1, 1, 2, 2 }; for (int i = 0; i < 64; i += step[p.n]) r = r * 0.9 + c;", "a loop");
+  refused("int s[4]; s[0] = 1; s[1] = 2; for (int i = 0; i < 64; i += s[at.pixel.x & 3]) r = r * 0.9 + c;", "a loop");
+  refused("for (int k = 0; k < 8; ++k) t += frac(p.x); for (int i = 0; i < int(t); ++i) r = r * 0.9 + c;", unlimited);
+  refused("const float v = clamp(p.x, 0.0, 1e20); for (int i = 0; i < int(v * v / (v * v + 1.0) * 9.0); ++i) r = r * 0.9 + c;", unlimited);
+  refused("for (float s = 0.0; s < 10.0; s = (s + 1e9) - 1e9 + 1.0) r = r * 0.9 + c;", "a loop");
   // Counts that multiply.
   const std::string many = compiled_says(loop("for (int i = 0; i < 1000; ++i)\n  for (int j = 0; j < 1000; ++j)\n   r = r * 0.9 + c * i;"));
   EXPECT_TRUE(many.starts_with("look.slang:8: takes up to ")) << many;

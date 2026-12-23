@@ -74,7 +74,20 @@ class Loops {
   /// How far a value lies from a counter's of the same round.
   struct Step {
     double low = 0, high = 0;
+    bool nan = false;     // or it is none
+    double through = 0;   // the furthest it was on the way and came back from, where a float loses digits
   };
+  static Step joined(const Step& a, const Step& b) { return {std::min(a.low, b.low), std::max(a.high, b.high), a.nan || b.nan, std::max(a.through, b.through)}; }
+  /// How long a condition keeps a loop going.
+  struct Stay {
+    double rounds = kInf;  // the first round it fails in, at the latest
+    double lasts = 0;      // from there up to this round it doesn't hold again
+  };
+  static Stay both(const Stay& a, const Stay& b) { return b.rounds < a.rounds ? b : a; }
+  static Stay either(const Stay& a, const Stay& b) {
+    const Stay s{std::max(a.rounds, b.rounds), std::min(a.lasts, b.lasts)};
+    return s.rounds <= s.lasts ? s : Stay{};
+  }
 
   const Instruction* maker(std::uint32_t id) const { return m_.where[id] < 0 ? nullptr : &m_.instructions[std::size_t(m_.where[id])]; }
   const Type& type_of(std::uint32_t id) const { return m_.types[m_.type_of[id]]; }
@@ -188,7 +201,7 @@ class Loops {
   // ---- What a number may be ----
 
   Range all_of(const Type& t) const {
-    if (t.kind == Type::Int) return t.is_signed ? Range{-0x1p31, 0x1p31 - 1, false} : Range{0, 0x1p32 - 1, false};
+    if (t.kind == Type::Int && t.width == 32) return t.is_signed ? Range{-0x1p31, 0x1p31 - 1, false} : Range{0, 0x1p32 - 1, false};
     if (t.kind == Type::Bool) return {0, 1, false};
     return {};
   }
@@ -219,7 +232,7 @@ class Loops {
     const Type& t = type_of(id);
     if (lane >= t.leaves) return {};
     const Type& e = leaf_type(t, lane);
-    if (e.kind != Type::Int && e.kind != Type::Float && e.kind != Type::Bool) return {};
+    if (e.kind != Type::Bool && !((e.kind == Type::Int || e.kind == Type::Float) && e.width == 32)) return {};
     if (lane < m_.constants[id].size()) return scalar(e, m_.constants[id][lane]);
     const auto [at, fresh] = known_.try_emplace({id, lane}, all_of(e));
     if (!fresh || deep_ > kDeepest) return at->second;  // or it is being found, and may be anything
@@ -228,6 +241,10 @@ class Loops {
     --deep_;
     if (const auto f = facts_.find(id); f != facts_.end()) r = {std::max(r.low, f->second.low), std::min(r.high, f->second.high), r.nan && f->second.nan};
     if (const Range all = all_of(e); e.kind != Type::Float && !(r.low >= all.low && r.high <= all.high && r.low <= r.high)) r = all;
+    if (e.kind == Type::Float) {  // past the largest there is lies infinity
+      if (r.low < -std::numeric_limits<float>::max()) r.low = -kInf;
+      if (r.high > std::numeric_limits<float>::max()) r.high = kInf;
+    }
     known_[{id, lane}] = r;
     return r;
   }
@@ -249,18 +266,39 @@ class Loops {
           for (const Pointer& p : pointers_[k]) written_.insert(p.variable);
     }
   }
+  /// Whether a pointer to one of several elements is to one there is: what lies past an array's end may be anything.
+  bool within(std::uint32_t pointer) {
+    if (pointers_[pointer].size() < 2) return true;
+    const Instruction* i = maker(pointer);
+    if (!i || (i->op != spv::OpAccessChain && i->op != spv::OpInBoundsAccessChain)) return false;
+    const auto o = m_.operands(*i);
+    if (!within(o[0])) return false;
+    const Type* t = &m_.types[type_of(o[0]).of];
+    for (const std::uint32_t index : o.subspan(1)) {
+      if (t->kind == Type::Struct) {
+        t = &m_.types[t->members[m_.constants[index][0]]];
+        continue;
+      }
+      if (const Range at = range(index); at.low < 0 || at.high >= t->count) return false;
+      t = &m_.types[t->of];
+    }
+    return true;
+  }
   Range loaded(std::uint32_t pointer, std::uint32_t lane, const Range& all) {
-    if (pointers_[pointer].empty()) return all;
+    if (pointers_[pointer].empty() || !within(pointer)) return all;
     std::optional<Range> r;
     for (const Pointer& p : pointers_[pointer]) {
       const std::uint32_t leaf = p.leaf + lane, storage = m_.operands(*maker(p.variable))[0];
       if (storage == spv::StorageClassInput) return {0, Given::kMostExtent, false};  // the pixel's number in its region
       if ((storage != spv::StorageClassFunction && storage != spv::StorageClassPrivate) || written_.count(p.variable)) return all;
+      bool set = false;
       for (const auto& [value, from] : stored_[p.variable])
         if (leaf >= from && leaf - from < type_of(value).leaves) {
           const Range v = range(value, leaf - from);
           r = r ? join(*r, v) : v;
+          set = true;
         }
+      if (!set) return all;
     }
     return r.value_or(all);
   }
@@ -450,20 +488,21 @@ class Loops {
     };
     const auto each = [](Range a, double (*f)(double)) { return Range{f(a.low), f(a.high), a.nan}; };
     switch (o[1]) {
+      // The standard leaves open what FMin, FMax and FClamp make of a number and none; devices give the number.
       case GLSLstd450SMin:
       case GLSLstd450UMin:
       case GLSLstd450FMin:
-      case GLSLstd450NMin: return least(in(0), in(1), o[1] == GLSLstd450NMin ? in(0).nan && in(1).nan : in(0).nan || in(1).nan);
+      case GLSLstd450NMin: return least(in(0), in(1), in(0).nan && in(1).nan);
       case GLSLstd450SMax:
       case GLSLstd450UMax:
       case GLSLstd450FMax:
-      case GLSLstd450NMax: return most(in(0), in(1), o[1] == GLSLstd450NMax ? in(0).nan && in(1).nan : in(0).nan || in(1).nan);
+      case GLSLstd450NMax: return most(in(0), in(1), in(0).nan && in(1).nan);
       case GLSLstd450SClamp:
       case GLSLstd450UClamp:
       case GLSLstd450FClamp:
       case GLSLstd450NClamp: {
         const Range a = in(0), b = in(1), c = in(2);
-        const Range up = most(a, b, a.nan && b.nan);  // FClamp's too: devices make it of the min and max that give the number
+        const Range up = most(a, b, a.nan && b.nan);
         return least(up, c, up.nan && c.nan);
       }
       case GLSLstd450SAbs:
@@ -507,32 +546,37 @@ class Loops {
     ++deep_;
     const auto o = m_.operands(*i);
     std::optional<Step> r;
-    const auto join = [&](std::uint32_t k) {
+    const auto from = [&](std::uint32_t k) {
       const auto s = step(k, phi, had);
-      if (s) r = r ? Step{std::min(r->low, s->low), std::max(r->high, s->high)} : *s;
+      if (s) r = r ? joined(*r, *s) : *s;
       return s.has_value();
     };
     bool ok = false;
     switch (Op(i->op)) {
-      case OpCopyObject: ok = join(o[0]); break;
-      case OpBitcast: ok = element(type_of(o[0])).kind == Type::Int && element(type_of(id)).kind == Type::Int && join(o[0]); break;
+      case OpCopyObject: ok = from(o[0]); break;
+      case OpBitcast: ok = element(type_of(o[0])).kind == Type::Int && element(type_of(id)).kind == Type::Int && from(o[0]); break;
       case OpIAdd:
       case OpFAdd:
       case OpISub:
       case OpFSub: {
         const bool less = i->op == OpISub || i->op == OpFSub;
         for (int side = 0; side < (less ? 1 : 2) && !ok; ++side) {
-          ok = join(o[side]);
+          ok = from(o[side]);
           if (!ok) continue;
           const Range by = range(o[1 - side]);
-          r = less ? Step{r->low - by.high, r->high - by.low} : Step{r->low + by.low, r->high + by.high};
+          const double low = less ? -by.high : by.low, high = less ? -by.low : by.high;
+          double through = r->through;
+          if (r->high > 0 && low < 0) through = std::max(through, r->high);
+          if (r->low < 0 && high > 0) through = std::max(through, -r->low);
+          const bool nan = r->nan || by.nan;
+          r = Step{r->low + low, r->high + high, nan, through};
         }
         break;
       }
-      case OpSelect: ok = join(o[1]) && join(o[2]); break;
+      case OpSelect: ok = from(o[1]) && from(o[2]); break;
       case OpPhi:
         ok = true;
-        for (std::size_t k = 0; k < o.size() && ok; k += 2) ok = join(o[k]);
+        for (std::size_t k = 0; k < o.size() && ok; k += 2) ok = from(o[k]);
         break;
       default: break;
     }
@@ -567,7 +611,7 @@ class Loops {
         } else {
           const auto s = step(o[n], i.result);
           ok = s.has_value();
-          if (s) by = by ? Step{std::min(by->low, s->low), std::max(by->high, s->high)} : *s;
+          if (s) by = by ? joined(*by, *s) : *s;
         }
       }
       if (ok && first && by) all.push_back({i.result, *first, *by});
@@ -577,11 +621,11 @@ class Loops {
 
   /// The times a loop may go round while `a` compares to `b` as `op` says: `<` or `<=`, seen from below or, turned about,
   /// from above.
-  double rounds(std::uint32_t a, std::uint32_t b, bool up, bool equal, bool is_signed, const Instruction& test) {
-    double best = kInf;
+  Stay rounds(std::uint32_t a, std::uint32_t b, bool up, bool equal, bool is_signed, const Instruction& test) {
+    Stay best;
     const Type& t = type_of(a);
     const bool real = t.kind == Type::Float;
-    if (t.kind != Type::Int && !real) return kInf;
+    if ((t.kind != Type::Int && !real) || t.width != 32) return {};
     const auto seen_as = [&](Range r) {  // a whole number's bits, as this comparison reads them
       if (!real && !is_signed && r.low < 0) return Range{0, 0x1p32 - 1, false};
       if (!real && is_signed && r.high > 0x1p31 - 1) return Range{-0x1p31, 0x1p31 - 1, false};
@@ -600,7 +644,7 @@ class Loops {
       double n = (end - low - off_low) / least;
       if (real) {
         // A step far below its number's last digit would not move it.
-        if (!(least >= std::ldexp(std::max({std::fabs(low), std::fabs(end), std::fabs(off_low)}), -20))) n = kInf;
+        if (!(least >= std::ldexp(std::max({std::fabs(low), std::fabs(end), std::fabs(off_low), c.by.through, off->through}), -20))) n = kInf;
         n *= 1.0625;
       } else if (end - off_low + most + off_high > wraps || end - off_low + most > wraps || high + off_high > wraps) {
         n = kInf;  // a value that is still below the limit may be stepped past the largest there is
@@ -610,60 +654,63 @@ class Loops {
         continue;
       }
       n = std::max(0.0, std::floor(n) + 1);
-      if (n < best) best = n;
+      if (n < best.rounds) best = {n, real ? kInf : std::floor((wraps - high - std::max(0.0, off_high)) / most)};
     }
     return best;
   }
 
   /// The most times a loop may go round with `id` being `want`: kInf where nothing here says.
-  double holds(const Loop& l, std::uint32_t id, bool want) {
-    if (!maker(id) || !l.holds[inside_[id]]) return kInf;
-    const auto [at, fresh] = held_.try_emplace({id, want}, kInf);
+  Stay holds(const Loop& l, std::uint32_t id, bool want) {
+    if (!maker(id) || !l.holds[inside_[id]]) return {};
+    const auto [at, fresh] = held_.try_emplace({id, want});
     if (!fresh || deep_ > kDeepest) return at->second;
     ++deep_;
-    const double n = found(l, id, want);
+    const Stay n = found(l, id, want);
     --deep_;
     return held_[{id, want}] = n;
   }
-  double found(const Loop& l, std::uint32_t id, bool want) {
+  Stay found(const Loop& l, std::uint32_t id, bool want) {
     using namespace spv;
     const Instruction* i = maker(id);
     const auto o = m_.operands(*i);
     const auto never = [&](std::uint32_t k, bool v) { return !m_.constants[k].empty() && bool(m_.constants[k][0]) != v; };
-    const auto sub = [&](std::uint32_t k, bool v) { return m_.constants[k].empty() ? holds(l, k, v) : kInf; };
+    const auto sub = [&](std::uint32_t k, bool v) { return m_.constants[k].empty() ? holds(l, k, v) : Stay{}; };
     switch (Op(i->op)) {
       case OpLogicalNot: return sub(o[0], !want);
       case OpLogicalAnd:
       case OpLogicalOr: {
-        const double a = sub(o[0], want), b = sub(o[1], want);
-        return want == (i->op == OpLogicalAnd) ? std::min(a, b) : std::max(a, b);
+        const Stay a = sub(o[0], want), b = sub(o[1], want);
+        return want == (i->op == OpLogicalAnd) ? both(a, b) : either(a, b);
       }
       case OpSelect: {
-        double most = 0;
-        if (!never(o[1], want)) most = std::max(most, std::min(sub(o[0], true), sub(o[1], want)));
-        if (!never(o[2], want)) most = std::max(most, std::min(sub(o[0], false), sub(o[2], want)));
-        return most;
+        std::optional<Stay> all;
+        if (!never(o[1], want)) all = both(sub(o[0], true), sub(o[1], want));
+        if (!never(o[2], want)) {
+          const Stay s = both(sub(o[0], false), sub(o[2], want));
+          all = all ? either(*all, s) : s;
+        }
+        return all.value_or(Stay{0, kInf});
       }
       case OpPhi: {
         const std::uint32_t here = inside_[id];
-        if (heads_.count(here)) return kInf;  // of a round before
-        double most = 0;
+        if (heads_.count(here)) return {};  // of a round before
+        std::optional<Stay> all;
         for (std::size_t k = 0; k + 1 < o.size(); k += 2) {
           if (never(o[k], want)) continue;
           // What had to hold on the way from where the ways to here part.
-          double way = sub(o[k], want);
+          Stay way = sub(o[k], want);
           std::uint32_t to = here;
           for (std::uint32_t b = inside_[o[k + 1]];; to = b, b = blocks_[b].above) {
             const Instruction& e = last(blocks_[b]);
             if (e.op == OpBranchConditional && (to == here || blocks_[to].before.size() == 1)) {
               const auto x = m_.operands(e);
-              if (x[1] != x[2] && (x[1] == blocks_[to].label || x[2] == blocks_[to].label)) way = std::min(way, sub(x[0], x[1] == blocks_[to].label));
+              if (x[1] != x[2] && (x[1] == blocks_[to].label || x[2] == blocks_[to].label)) way = both(way, sub(x[0], x[1] == blocks_[to].label));
             }
             if (b == blocks_[here].above || b == blocks_[b].above) break;
           }
-          most = std::max(most, way);
+          all = all ? either(*all, way) : way;
         }
-        return most;
+        return all.value_or(Stay{0, kInf});
       }
       default: break;
     }
@@ -681,20 +728,20 @@ class Loops {
         {OpFOrdGreaterThan, OpFUnordLessThanEqual, false, false, true}, {OpFOrdGreaterThanEqual, OpFUnordLessThan, false, true, true},
     };
     for (const Kind& k : kinds)
-      if (i->op == (want ? k.op : k.opposite)) return std::min(rounds(o[0], o[1], k.up, k.equal, k.is_signed, *i), rounds(o[1], o[0], !k.up, k.equal, k.is_signed, *i));
+      if (i->op == (want ? k.op : k.opposite)) return both(rounds(o[0], o[1], k.up, k.equal, k.is_signed, *i), rounds(o[1], o[0], !k.up, k.equal, k.is_signed, *i));
     if (i->op == (want ? OpINotEqual : OpIEqual)) {
-      // Met exactly, or never.
+      // Met exactly, or never; and left again in the next round.
       for (const auto& [a, b] : {std::pair(o[0], o[1]), std::pair(o[1], o[0])})
         for (const Counter& c : counters_) {
           const auto off = step(a, c.id);
           const Range end = range(b);
-          if (!off || off->low != off->high || c.by.low != c.by.high || !c.first.one() || !end.one() || c.by.low == 0) continue;
+          if (!off || off->low != off->high || off->nan || c.by.nan || c.by.low != c.by.high || !c.first.one() || !end.one() || c.by.low == 0) continue;
           const double n = (end.low - c.first.low - off->low) / c.by.low;
-          if (n >= 0 && n == std::floor(n) && n < Work::kMostRounds) return n;
+          if (n >= 0 && n == std::floor(n) && n < Work::kMostRounds) return {n, n};
           limitless_ = i->result;
         }
     }
-    return kInf;
+    return {};
   }
 
   bool count(Loop& l) {
@@ -708,7 +755,7 @@ class Loops {
       if (o[1] == o[2] || !m_.constants[o[0]].empty()) continue;
       const std::uint32_t yes = inside_[o[1]], no = inside_[o[2]];
       if (l.holds[yes] == l.holds[no]) continue;
-      const double n = holds(l, o[0], l.holds[yes]);
+      const double n = holds(l, o[0], l.holds[yes]).rounds;
       if (!(n < l.stays)) continue;
       l.stays = n;
       const std::uint32_t stay = l.holds[yes] ? yes : no;
@@ -719,7 +766,7 @@ class Loops {
     // What it counts, inside it and after.
     for (const Counter& c : counters_) {
       if (!c.first.finite() || !std::isfinite(c.by.low) || !std::isfinite(c.by.high)) continue;
-      Range r{c.first.low + std::min(0.0, l.stays * c.by.low), c.first.high + std::max(0.0, l.stays * c.by.high), false};
+      Range r{c.first.low + std::min(0.0, l.stays * c.by.low), c.first.high + std::max(0.0, l.stays * c.by.high), c.by.nan};
       const Range all = all_of(type_of(c.id));
       if (type_of(c.id).kind == Type::Float) {  // each sum is rounded
         const double off = l.stays * 0x1p-23 * std::max(std::fabs(r.low), std::fabs(r.high));
@@ -746,7 +793,7 @@ class Loops {
         if (m_.instructions[k].op == spv::OpLine && !g_.is_engines(m_.strings[m_.operands(m_.instructions[k])[0]])) at = &m_.instructions[k + 1 < blocks_[b].end ? k + 1 : k];
     const Place place = at && authors(*at) ? Place{m_.strings[at->file], at->line} : Place{};
     std::string what = l.test ? "goes round a loop more than " + std::to_string(std::uint32_t(Work::kMostRounds)) +
-                                    " times for all its text says; give what it counts to a greatest value, as min(count, 256), or a [Range(1, 256)] on the field"
+                                    " times for all its text says; give what it counts to a greatest value, as clamp(count, 0, 256), or a [Range(1, 256)] on the field"
                               : "goes round a loop that nothing counts, and one that never ends stops the GPU; count it to a limit, as in for (int i = 0; i < 200 && more; ++i)";
     for (const Fault& f : out_.faults)
       if (f.what == what && f.at.file == place.file && f.at.line == place.line) return;
@@ -865,7 +912,7 @@ class Loops {
   std::map<std::uint32_t, std::vector<const Instruction*>> calls_;                        // by function
   std::map<std::uint32_t, std::vector<std::uint32_t>> returns_;
   std::map<std::uint32_t, Steps> steps_;                     // by counter
-  std::map<std::pair<std::uint32_t, bool>, double> held_;    // by condition
+  std::map<std::pair<std::uint32_t, bool>, Stay> held_;      // by condition
   static constexpr int kDeepest = 400;                       // expressions this long are not followed
   int deep_ = 0;
   std::map<std::uint32_t, std::pair<double, double>> totals_;
