@@ -1366,6 +1366,7 @@ dependencies = [
  "typst",
  "typst-layout",
  "unicode-math-class",
+ "unicode-normalization",
 ]
 
 [[package]]

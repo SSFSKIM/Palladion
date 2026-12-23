@@ -4,7 +4,8 @@
 Loading the SDK takes longer than most scripts do. So it is loaded once, by a process that holds no
 scene, and each script runs in a copy (`fork`) of it: the same as `palladion preview`'s ready
 process, whose code it is (runner/spare.py), but it makes a copy for each run instead of becoming
-the one. Where nothing can be loaded ahead (the SDK is being written to, or its import prints
+the one. (A film that `palladion preview` runs has this process from there, loaded already:
+`begun_by_the_spare`.) Where nothing can be loaded ahead (the SDK is being written to, or its import prints
 something that every run must show), the same process starts a Python for each script instead.
 
 That process leads a process group of its own, and kills it when this one goes, however it goes. So
@@ -37,6 +38,7 @@ class Run:
 
     script: str
     arguments: list[str]
+    environment: dict[str, str] = field(default_factory=dict)  # over the others'
     status: int = 1  # the exit code; -N for a run that signal N ended
     seconds: float = 0.0
     said: dict[int, bytes] = field(default_factory=dict)  # by descriptor, 1 and 2
@@ -56,6 +58,29 @@ def begin() -> None:
     """Starts the load of the film that this process is expected to run."""
     global _begun
     _begun = Builder()
+
+
+class _Forked:
+    """A child that this process has from before its script, with what `Builder` asks of a Popen."""
+
+    def __init__(self, pid: int):
+        self.pid = pid
+
+    def wait(self, timeout: float | None = None) -> None:
+        end = None if timeout is None else time.monotonic() + timeout
+        with contextlib.suppress(ChildProcessError):
+            while os.waitpid(self.pid, 0 if end is None else os.WNOHANG)[0] == 0:
+                if time.monotonic() > end:
+                    raise subprocess.TimeoutExpired("the film's builder", timeout)
+                time.sleep(.01)
+
+
+def begun_by_the_spare(pid: int, channel: socket.socket, printed) -> None:
+    """The ready process has made its copy for the scenes of the script it is about to run."""
+    global _begun
+    _begun = Builder.__new__(Builder)
+    _begun.process, _begun.channel, _begun.printed = _Forked(pid), channel, printed
+    _begun.each, _begun._text, _begun.origin = "copied", b"", _origin()
 
 
 def builder() -> Builder:
@@ -146,7 +171,6 @@ class Builder:
                            and n not in (signal.SIGPIPE, signal.SIGXFSZ))  # Python ignores these two itself
         blocked = " ".join(str(int(n)) for n in signal.pthread_sigmask(signal.SIG_BLOCK, []))
         head = [os.getcwd(), "0 1 2", f"{ignored};{blocked}"]
-        entries = [f"{k}={v}" for k, v in environment.items()]
         waiting, running, starting = deque(runs), {}, None
         most = most or processors()
         with open(os.devnull, "rb") as nothing:
@@ -155,6 +179,7 @@ class Builder:
                     run = waiting.popleft()
                     files = {n: tempfile.TemporaryFile() for n in (1, 2)}
                     starting = run, files, time.perf_counter()
+                    entries = [f"{k}={v}" for k, v in {**environment, **run.environment}.items()]
                     self._send([*head, run.script, str(len(run.arguments)), *run.arguments, *entries],
                                [nothing.fileno(), *(f.fileno() for f in files.values())])
                 line = self._line()

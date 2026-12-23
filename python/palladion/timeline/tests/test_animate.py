@@ -1846,7 +1846,7 @@ def test_a_surfaces_fill_is_animated_on_its_material() -> None:
     from palladion.three_d import ParametricSurface
     from palladion.theme.colors import srgb_to_linear
 
-    s = ParametricSurface(lambda u, v: (u, v, 0))
+    s = ParametricSurface(lambda u, v: (u, v, 0), color=BLUE)
     s.set_fill(opacity=0.6)
     targets = {c.prop: c.tween[1] for c in s.animate.set_fill(RED, opacity=0.2).changes()}
     assert targets == {"base_color": pytest.approx(srgb_to_linear(RED)), "opacity": 0.2}

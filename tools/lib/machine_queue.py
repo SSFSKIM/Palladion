@@ -319,7 +319,7 @@ class Queue:
 
     def holder(self) -> str:
         r = self.running()
-        return "".join(f"; {describe(x)} runs since {clock(x.get('since'))}" for x in r)
+        return "".join(f"; {describe(x)} {state(x)}" for x in r)
 
     def running(self) -> list[dict]:
         out = []
@@ -375,7 +375,7 @@ class Queue:
         out, left, more = [], 0.0, ""
         for r in run:
             left = max(left, float(r["limit_min"]) - (self.now() - float(r.get("began", self.now()))) / 60)
-            out.append(f"running  {describe(r)}, since {clock(r['since'])}")
+            out.append(f"{'running' if 'began' in r else 'next   '}  {describe(r)}, {state(r)}")
         if not run:
             s = self.try_slot()
             out.append("running  nothing" if s else "running  a job of an older checkout's gate, which does not say its limit")
@@ -414,6 +414,14 @@ def clock(t) -> str:
 def describe(r: dict) -> str:
     return (f"{r.get('job')} of {'landing ' if r.get('landing') else ''}{r.get('run')} "
             f"(limit {float(r.get('limit_min') or 0):.0f} min)")
+
+
+def state(r: dict) -> str:
+    """Of the job in a slot. It holds the machine from `since` but starts only at `began`: before
+    that it lets the other projects' CI run, for their turn or because it is timed."""
+    if "began" in r:
+        return f"runs since {clock(r['began'])}"
+    return f"has not started: it holds the machine since {clock(r.get('since'))} and waits for the other projects' CI"
 
 
 # ---------------------------------------------------------------- the command

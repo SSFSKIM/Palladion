@@ -4,7 +4,7 @@
 // run it alone on the machine, with the clocks held (tools/measure
 // --hold-clocks), without validation (PALLADION_GPU_NO_VALIDATION=1).
 //
-//   pld-n5-compose-times LAPS PACKAGES|- [CAPTURE...|knot:POINTS[xCOPIES]...|paint:NAME...]
+//   pld-n5-compose-times LAPS PACKAGES|- [CAPTURE...|knot:POINTS[xCOPIES]...|paint:NAME|FILE.draws...]
 //
 // A knot is a line of POINTS turning about inside 40 pixels, so all of it is in
 // a few tiles: the front passes' slowest kernel. COPIES of it are apart.
@@ -21,6 +21,7 @@
 #include <map>
 
 #include "cpu_corpus.h"
+#include "draws_file.h"
 #include "node_fixture.h"
 #include "palladion/gpu/testkit.h"
 #include "paint_scenes.h"
@@ -158,6 +159,12 @@ int main(int argc, char** argv) try {
     }
     if (unsigned points = 0, copies = 1; std::sscanf(file.c_str(), "knot:%ux%u", &points, &copies) >= 1) {
       measure(file, test::knots(points, copies), kSizes[0], [](const palladion::ir::Hash&) { return std::span<const uint8_t>{}; });
+      continue;
+    }
+    if (file.ends_with(".draws")) {
+      for (const auto size : kSizes)
+        measure(file.substr(file.rfind('/') + 1), palladion::render::coverage2d::testing::read_draws(file, int(size.width), int(size.height)), size,
+                [](const palladion::ir::Hash&) { return std::span<const uint8_t>{}; }, 1);
       continue;
     }
     const corpus::Corpus input(file);

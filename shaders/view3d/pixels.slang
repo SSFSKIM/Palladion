@@ -9,11 +9,15 @@ static const uint kTilesPerRow = 64u;  // abi.h's
 void resolvePixel(int2 p) {
     uint4 words[4];
     uint front = kNoDraw;
+#ifdef VIEW_IDS
+    opaqueSamples(p, words, front);
+#else
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {
         Acc acc = emptyAcc();
         words[s] = endSample(acc, p, s);
         if (s == 0) front = acc.front;
     }
+#endif
     storePixel(words, p, front);
 }
 
@@ -53,7 +57,12 @@ void visit(int2 p, bool ours, uint lane) {
     const uint links = ours ? gRes.heads[pixels + pixel] : 0u;
     const uint work = tailClass(links);
     const bool listed = links != 0u && work == 0u;
+#ifdef VIEW_IDS
+    // Every pixel keeps its opaque samples; its list's own group reads them back and puts the list over them.
+    if (ours) resolvePixel(p);
+#else
     if (ours && links == 0u) resolvePixel(p);
+#endif
     groupListed[lane] = listed;
     GroupMemoryBarrierWithGroupSync();
     if (lane < 8u) {
@@ -82,12 +91,14 @@ void visit(int2 p, bool ours, uint lane) {
     } else {
         ticket = tailTicket(queues, work - 1u);
     }
+#ifndef VIEW_IDS
     // Defined placeholders, also on a condemned attempt, until the ticket's one group writes the final values.
     gRes.outOW.Store(p, float4(0));
     gRes.outS.Store(p, float4(0));
     gRes.outEdge.Store(p, 0u);
     if (gRes.entities != nullptr) gRes.outEntity.Store(p, 0u);
     gRes.outDepth.Store(p, 0.0);
+#endif
     if (!bumpRefused(ticket)) putTicket(gRes.heads + max(2u * pixels, 5u * 4096u), ticket, pixel, gRes.heads[pixel]);
 }
 #endif

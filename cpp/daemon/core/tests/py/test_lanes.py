@@ -174,6 +174,29 @@ def test_what_a_job_leaves_for_after_its_reply_holds_its_own_lane_only(rt):
     assert c.call("test.echo", b"d", deadline=WAIT).payload == b"d"
 
 
+@pytest.mark.parametrize("no_edit", [True, False])
+def test_a_client_that_says_it_is_no_edit_holds_no_master_up(rt, no_edit):
+    beside = Hold(rt, "beside", "test.processor.hold", no_edit=no_edit)
+    since = time.monotonic()
+    master, log = rt.client(rt.roots("master")), rt.dir / "chunks"
+    thread, out = in_thread(master.call, "test.patient", str(log).encode(), deadline=WAIT)
+    if no_edit:
+        wait_for(log.exists, "the master to start")
+        assert time.monotonic() - since < 4, "it waited until the job had taken too long for an edit (Turns::work)"
+        time.sleep(0.3)
+        assert not out, "it gave way"
+        Path(f"{log}.release").touch()
+    else:
+        time.sleep(0.5)
+        assert not log.exists()
+        Path(f"{log}.release").touch()
+        beside.end()
+        beside.client.close()
+    thread.join(WAIT)
+    assert out
+    beside.end()
+
+
 def test_a_deadline_ends_the_daemon_and_the_job_beside_it_runs_again(rt):
     device = Hold(rt, "device")
     daemon = device.client.pid

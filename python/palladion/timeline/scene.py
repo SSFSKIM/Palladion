@@ -86,7 +86,7 @@ class Scene:
 
     def __init__(self, fps=60, *, background=None, frame_height: float | None = None, aspect=None,
                  key: str | None = None, plane_lines: str = "lattice", frame_clock: str | None = None,
-                 default_lights: bool = True):
+                 default_lights: bool = True, look: str | None = None, fill_light: float | None = None):
         """`background`, `frame_height` and `aspect` not given are the current theme's
         (in the default theme BLACK, 8.0 and 16:9). The frame is the theme's, which
         placement reads (`to_edge`, ...): a frame given here must be the theme's, and
@@ -98,7 +98,10 @@ class Scene:
         `frame_clock="manim"` is retained for historical comparisons only: each root
         child takes the release's frame count (`Compiler.frames`). A scene with surfaces and
         no `Light` gets a set of lamps for its first view (`core/lighting.py`); stating any
-        lamp, or `default_lights=False`, leaves the light to you."""
+        lamp, or `default_lights=False`, leaves the light to you. `look` is how the light of its
+        3D content becomes colour: "film" (contrast), "vivid" (surface colours nearly as written) or
+        "soft"; not given, its film's, else "film". `fill_light=0` leaves out the even light that a scene
+        with a lamp gets (none does yet)."""
         if plane_lines not in _PLANE_LINES:
             raise ValueError(f"Scene(plane_lines={plane_lines!r}): plane_lines is one of "
                              f"{', '.join(repr(v) for v in _PLANE_LINES)}")
@@ -130,11 +133,12 @@ class Scene:
         frame_height = theme.frame_height
         aspect = theme_aspect
         self.core = CoreScene(fps, background=color(background), frame_height=frame_height, aspect=aspect,
-                              key=key, default_lights=default_lights)
+                              key=key, default_lights=default_lights, look=look, fill_light=fill_light)
         self._pixel_aspect = theme_aspect  # the frame's pixel aspect, reduced: a generated asset's default
         self._timeline: Item | None = None
         self.narrations: list = _ScoreList()
         self.generated: list = _ScoreList()  # images and videos (`image`, `video`), in declaration order
+        self._sounds: list = _ScoreList()  # `add_sound`, in script order
         self._declared: list = []  # narrations and generated assets, in declaration order
         self._handles: list = []  # what `add` was given, in Manim's order of `scene.mobjects`
         # Manim's own lists and the members its replace edits (`_ManimLists`), kept apart from
@@ -753,6 +757,36 @@ class Scene:
         from palladion.generation.generation import ConditioningFrame
 
         return ConditioningFrame(self, anchor, edge, offset)
+
+    def add_sound(self, sound_file, time_offset=0, gain=None, *, at=None) -> None:
+        """A sound effect: `sound_file`, a path from the script's directory, is heard from the current point of the
+        script, or from `at`, plus `time_offset` seconds, which may be negative (so that a sound's hit, not its first
+        sample, meets the event). `gain` is in dB, from -100 to 40, as `P.Music`'s `gain_db`.
+
+        `at` is what an item's `.at()` takes, `fade.start`, `fade.end - .1`, `voice.cue("falls")`, seconds of the
+        scene, or an item for its start; a scene with a declared timeline has no current point, so it says one. The
+        sound goes along when an edit moves that. It is there exactly: it waits for nothing, nothing waits for it, and
+        it may sound over other sounds, speech and the cut to a film's next shot. It adds no time to the scene."""
+        from palladion.sound import Sound, sound_path
+
+        from .animation import TimePoint, _point, _seconds
+
+        _guard_score("Scene.add_sound")
+        path = sound_path(sound_file, "add_sound's first argument")
+        gain = 0. if gain is None else gain
+        if isinstance(gain, bool) or not isinstance(gain, (int, float)) or not -100 <= gain <= 40:
+            raise ValueError(f"add_sound({path!r}): gain is a number of decibels from -100 to 40, not {gain!r}")
+        if isinstance(time_offset, bool) or not isinstance(time_offset, (int, float, Fraction)):
+            raise TypeError(f"add_sound({path!r}): time_offset is a number of seconds, not {time_offset!r}")
+        _seconds(abs(time_offset), f"add_sound({path!r}): time_offset")
+        if isinstance(at, Item):
+            at = at.start
+        elif at is not None:
+            _point(at, None, f"add_sound({path!r}, at=)")
+        elif self._plays:
+            at = TimePoint(self._plays[-1], "end")
+        self.blob_store  # selected here, as by a narration, so the run looks for the file where this puts it
+        self._sounds.append(Sound(path, at, time_offset, float(gain), call_site()))
 
     def _unique(self, asset_id: str) -> None:
         """Asset ids are unique across every kind of request in a scene: a second one is C6's

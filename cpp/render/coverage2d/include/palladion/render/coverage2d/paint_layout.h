@@ -11,6 +11,7 @@
 #define PAINT_SOLID 0u
 #define PAINT_LINEAR 1u
 #define PAINT_RADIAL 2u
+#define PAINT_PICTURE 3u  // its row is the word of its picture's place, then zeros
 #define PAINT_BLEND(what) (((what) >> 4) & 15u)
 #define PAINT_SPREAD(what) (((what) >> 8) & 3u)
 #define PAINT_OPAQUE 1024u
@@ -56,3 +57,26 @@
 #define ENTRY_RIGHT 3
 #define ENTRY_COLOR 4  // premultiplied, encoded, 2^-24
 #define ENTRY_SUM_WORDS 8
+
+// A picture's place. Cells are 16 bits a channel, 65535 being one: an alpha alone two to a word, low half first, or
+// premultiplied in the blur's own light, red and green in a word, blue and alpha in the next. They follow in the table.
+#define PICTURE_WORDS 40
+#define PICTURE_FLAGS 0
+#define PICTURE_COLOUR 1u   // four channels
+#define PICTURE_LINEAR 2u   // in linear light
+#define PICTURE_INVERSE 4u  // one less the alpha
+#define PICTURE_READS 1     // of the kept picture, along the pixel's longer side
+#define PICTURE_SHARE 2     // of the kept picture, 2^-24; the rest is the narrow one's
+#define PICTURE_ENCODE 3    // the word of the table from linear light, where one is needed
+#define PICTURE_KEPT 4      // the cells' first word, width, height, words a row
+#define PICTURE_NARROW 8    // the same of the picture on the output's own pixels
+#define PICTURE_CORNER 12   // and the pixel of its first cell
+#define PICTURE_U 16        // A, B, C as a gradient's place has them, int64: where a pixel's centre lies, 2^-32 of a cell
+#define PICTURE_V 22
+#define PICTURE_STEP 28     // int64, along u and v: from one read to the next
+#define PICTURE_SPREAD 32   // int, 2^-14 square cells: what the spline's second derivatives count, along u, v, and across
+#define PICTURE_TINT 36     // the draw's colour premultiplied, 2^-24; where it is not tinted, its opacity in all four
+
+// From linear light, 2^-16, to sRGB-encoded, 2^-24: every fourth value below ENCODE_FINE, then every 64th.
+#define ENCODE_FINE 4096u
+#define ENCODE_WORDS 1988

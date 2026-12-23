@@ -687,6 +687,9 @@ class Compiler(PresenceMixin):
             self._settle_forms()
             self._check_conditioning()
             self.trackers()
+            if self.s._sounds:
+                raise ValueError("%s:%d: add_sound: the scene plays nothing, so it has no time for a sound: wait or play"
+                                 % self.s._sounds[0].site[:2])
             if self.only is not None:
                 self.only.leave_the_rest()
             return
@@ -790,6 +793,10 @@ class Compiler(PresenceMixin):
         self._say_what_comes_back()
         self._hooks("_check_placed")  # on the tree the wire writes (a morph's end another scene holds)
         self.trackers()
+        if self.s._sounds and self.only is None:
+            from palladion.sound import write_sounds
+
+            write_sounds(self)
         if self.only is not None:
             self.only.leave_the_rest()
         elif "lens" in self.__dict__ or self.owners:
@@ -2319,9 +2326,16 @@ class Compiler(PresenceMixin):
                     self.word_pins.append(late_cues.Pin(it, point, what, pin, int(offset)))
 
     def point(self, p, site=None):
-        """The anchor a pin is written from and its offset in Flicks."""
+        """The anchor a pin is written from and its offset in Flicks, on the frame grid."""
         from palladion.narration.narration import NarrationCue
 
+        if isinstance(p, (TimePoint, NarrationCue)):
+            at, offset = self.instant(p)
+            return at, self.core.frame_offset(offset)
+        return self.cue(f"t={p}", T.to_flicks(p), site), T.Flicks(0)
+
+    def instant(self, p) -> tuple:
+        """The edge an item's point or a narration's word is measured from, and its exact offset."""
         if isinstance(p, TimePoint):
             iv = self.intervals.get(id(p.item))
             if iv is None:
@@ -2333,14 +2347,12 @@ class Compiler(PresenceMixin):
                                      "write the members in a Sequential or Parallel")
                 raise ValueError(f"{p!r}: anchored to an item that is not in this scene's timeline: put the item in "
                                  "the timeline, or anchor to one that is")
-            return (iv.start if p.which == "start" else iv.end), self.core.frame_offset(T.to_flicks(p.later))
-        if isinstance(p, NarrationCue):
-            n = self.own(p.narration)
-            if id(n) not in self.intervals:
-                raise ValueError(f"{p!r}: narration {n.asset_id!r} is not in this scene's timeline; add it, "
-                                 "so the speech plays where its words are cued")
-            return self.intervals[id(n)].start, self.core.frame_offset(p.offset + T.to_flicks(p.later))
-        return self.cue(f"t={p}", T.to_flicks(p), site), T.Flicks(0)
+            return (iv.start if p.which == "start" else iv.end), T.to_flicks(p.later)
+        n = self.own(p.narration)
+        if id(n) not in self.intervals:
+            raise ValueError(f"{p!r}: narration {n.asset_id!r} is not in this scene's timeline; add it, "
+                             "so the speech plays where its words are cued")
+        return self.intervals[id(n)].start, p.offset + T.to_flicks(p.later)
 
     def anchor_key(self, p, site=None, item=None) -> tuple:
         """A point's instant as the tree names it, by what persists: an item's interval and
