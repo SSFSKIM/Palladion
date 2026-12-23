@@ -153,7 +153,7 @@ TEST(Soft, OneInsideAnotherIsOneWiderBlur) {
 TEST(Soft, LinearLightIsMixedBeforeTheMean) {
   // Red and green stripes finer than a cell: their mean in linear light, not the mean of their codes.
   std::vector<Draw2> stripes;
-  for (int k = -40; k < 40; ++k) stripes.push_back(box(float(k) * .5f, -20, float(k) * .5f + .5f, 20, k & 1 ? Vec4{1, 0, 0, 1} : Vec4{0, 1, 0, 1}));
+  for (int k = -43; k < 43; ++k) stripes.push_back(box(float(k) * .47f, -20, float(k + 1) * .47f, 20, k & 1 ? Vec4{1, 0, 0, 1} : Vec4{0, 1, 0, 1}));
   const auto middle = [&](S::Interpolation light) { return pixel(draw({soft(stripes, {4, 4}, {1, 0, 0, 1, 0, 0}, {}, light)}, 64, 64), 64, 32, 32); };
   EXPECT_NEAR(middle(S::Interpolation::Linear)[0] * 255, 187.5, 1);
   EXPECT_NEAR(middle(S::Interpolation::Encoded)[0] * 255, 127.5, 1);
@@ -164,12 +164,16 @@ TEST(Soft, TheInverseTheTintAndTheDrawsOpacity) {
   Draw2 shadow = soft(content(), {2, 2}, {1, 0, 0, 1, 5, 0}, Vec4{1, .5f, 0, .5f});
   shadow.opacity = .5f;
   auto p = pixel(draw({shadow}, 64, 64), 64, 37, 32);  // well inside
-  EXPECT_NEAR(p[0], .25, 1e-3), EXPECT_NEAR(p[1], .125, 1e-3), EXPECT_NEAR(p[3], .25, 1e-3);
+  EXPECT_NEAR(p[0], .25, 1e-3);
+  EXPECT_NEAR(p[1], .125, 1e-3);
+  EXPECT_NEAR(p[3], .25, 1e-3);
   // An inner shadow: a square of 40 painted by the inverse.
   Draw2 inner = soft(content(), {2, 2}, {1, 0, 0, 1, 0, 0}, Vec4{0, 0, 0, 1}, S::Interpolation::Encoded, true);
   inner.geometry = box(-20, -20, 20, 20).geometry;
   const Overlay o = draw({inner}, 64, 64);
-  EXPECT_NEAR(pixel(o, 64, 32, 32)[3], 0, 1e-3), EXPECT_NEAR(pixel(o, 64, 13, 13)[3], 1, 1e-3), EXPECT_EQ(pixel(o, 64, 5, 5)[3], 0);
+  EXPECT_NEAR(pixel(o, 64, 32, 32)[3], 0, 1e-3);
+  EXPECT_NEAR(pixel(o, 64, 13, 13)[3], 1, 1e-3);
+  EXPECT_EQ(pixel(o, 64, 5, 5)[3], 0);
 }
 
 TEST(Soft, AStrokeIsBentWithItsPicture) {

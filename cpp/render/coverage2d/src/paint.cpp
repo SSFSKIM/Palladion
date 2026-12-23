@@ -610,8 +610,8 @@ const Transfer& transfer() {
 uint32_t between(const std::vector<uint32_t>& t, uint32_t at, uint32_t part, uint32_t bits) {
   return t[at] + (((t[at + 1] - t[at]) * part + (1u << bits >> 1)) >> bits);
 }
-uint32_t decoded(uint32_t v) { return between(transfer().decode, v >> 6, v & 63, 6); }  // from 2^-16 to 2^-24
-uint32_t encoded(uint32_t v) {
+uint32_t light_of(uint32_t v) { return between(transfer().decode, v >> 6, v & 63, 6); }  // from 2^-16 to 2^-24
+uint32_t code_of(uint32_t v) {
   return v < ENCODE_FINE ? between(transfer().encode, v >> 2, v & 3, 2)
                          : between(transfer().encode, ENCODE_FINE / 4 + ((v - ENCODE_FINE) >> 6), v & 63, 6);
 }
@@ -665,8 +665,8 @@ C4 spline(const Cells& cells, int64_t u, int64_t v, const std::array<int32_t, 3>
 
 }  // namespace
 
-C4 to_linear(const C4& c) { return straight(c, decoded); }
-C4 to_encoded(const C4& c) { return straight(c, encoded); }
+C4 to_linear(const C4& c) { return straight(c, light_of); }
+C4 to_encoded(const C4& c) { return straight(c, code_of); }
 std::span<const uint32_t> encode_table() { return transfer().encode; }
 
 C4 picture_at(const PlacedPicture& p, int x, int y) {

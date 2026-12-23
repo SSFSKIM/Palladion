@@ -19,6 +19,7 @@
 #include "cpu_flat.h"
 #include "fold.h"
 #include "palladion/render/coverage2d/soft.h"
+#include "palladion/scene/hashes.h"
 #include "path_input.h"
 #include "cpu_lanes.h"
 #include "palladion/render/coverage2d/grid.h"

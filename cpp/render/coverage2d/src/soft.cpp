@@ -12,6 +12,7 @@
 #include "palladion/render/tier0/fixed.h"
 #include "palladion/render/tier0/strips.h"
 #include "palladion/scene/encoder.h"
+#include "palladion/scene/hashes.h"
 #include "path_input.h"
 
 namespace palladion::render::coverage2d {
