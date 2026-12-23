@@ -157,7 +157,8 @@ PackagePlan plan_of(const ir::Hash& package, const std::function<std::shared_ptr
 }  // namespace
 
 PackageFacts facts_of(const dl::PackageFrames& package) {
-  const PackageFacts out{package.frame_count(), package.frame_size(), rate_of(package)};
+  const PackageFacts out{package.frame_count(), package.frame_size(), rate_of(package),
+                         package.evaluator().draws_3d()};
   const ir::Hash hash = package.container().package_hash;
   Facts& f = facts();
   std::lock_guard lock(f.m);

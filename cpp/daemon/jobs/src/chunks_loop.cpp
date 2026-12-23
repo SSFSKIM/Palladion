@@ -101,7 +101,9 @@ class LastScene {
 
 class LoopChunks final : public ChunkPath {
  public:
-  explicit LoopChunks(const ChunkAsk& a) : a_(a), by_(a.q, a.job, a.settings, LoopRequest::For::Video), g_(by_.g) {
+  explicit LoopChunks(const ChunkAsk& a)
+      : a_(a), by_(a.q, a.job, a.settings, LoopRequest::For::Video, nullptr,
+                   std::ranges::any_of(a.packages, [](const ChunkPackage& p) { return p.facts.draws_3d; })), g_(by_.g) {
     m_.format = video_format(a.packages[0].facts.rate, *by_.preset->table.settings, a.job);
     m_.format.bits = a.bits;
     m_.stream = a.sink == "hardware" ? hardware_stream() : readback_stream();

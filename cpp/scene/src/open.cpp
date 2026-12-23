@@ -51,7 +51,7 @@ std::vector<ir::Hash> OpenedScene::meshes() const {
   return out;
 }
 
-bool OpenedScene::draws_3d() const { return !impl_->tier1_nodes.empty(); }
+bool OpenedScene::draws_3d() const { return impl_->evaluator->draws_3d(); }
 
 std::vector<OpenedScene::Formula> OpenedScene::formulas() const {
   std::vector<Formula> out;

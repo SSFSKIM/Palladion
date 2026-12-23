@@ -367,6 +367,8 @@ class SceneEvaluator {
   const FrameGrid& grid() const;
   /// The scene's length in frames: the solved end of its root interval.
   std::int64_t duration() const;
+  /// Whether it has a node that is drawn in the 3D pass: a surface, or a card.
+  bool draws_3d() const;
 
   /// The entity a frame's entity buffer and its snapshot's draws hold for `node` (FD5; the
   /// entries are package.fbs's table Entity): the lowest entry naming the node with sub_element

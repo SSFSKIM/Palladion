@@ -103,8 +103,9 @@ struct LoopGpu {
 class LoopRequest {
  public:
   enum class For : bool { Pictures, Video };
-  // `job` opens the messages. What is given outlives the request.
-  LoopRequest(const JobRequest&, const char* job, const W::RenderSettings*, For, Laps* = nullptr);
+  // `job` opens the messages. What is given outlives the request. `draws_3d`: whether a package of it does
+  // (PackageFacts), which decides only what it waits for.
+  LoopRequest(const JobRequest&, const char* job, const W::RenderSettings*, For, Laps* = nullptr, bool draws_3d = true);
 
   const JobRequest& q;
   const char* const job;
@@ -160,7 +161,9 @@ class LoopRequest {
 
  private:
   std::shared_ptr<const graph::ResolvedPreset> preset_on(const graph::RegistrySnapshot&, bool flat = false) const;
+  Drawing::Pipelines pipelines() const;
   Laps* const laps_;
+  const bool draws_3d_;
   const std::uint64_t errors_;
 };
 

@@ -1232,6 +1232,7 @@ struct ComputePipelineDesc {
     std::shared_ptr<const ShaderModule> module;
     std::string entry;
     std::string label;
+    bool operator==(const ComputePipelineDesc&) const = default;
 };
 enum class BlendFactor : uint8_t { Zero, One, SrcAlpha, OneMinusSrcAlpha };
 struct ColorTargetDesc {
@@ -1239,6 +1240,7 @@ struct ColorTargetDesc {
     bool blend = false;
     BlendFactor src = BlendFactor::One, dst = BlendFactor::Zero;
     uint32_t writeMask = 0xF;
+    bool operator==(const ColorTargetDesc&) const = default;
 };
 enum class CompareOp : uint8_t { Always, Less, LessEqual, Greater, GreaterEqual, Equal };
 struct RenderPipelineDesc {
@@ -1250,6 +1252,7 @@ struct RenderPipelineDesc {
     bool depthWrite = false;
     uint32_t samples = 1;
     std::string label;
+    bool operator==(const RenderPipelineDesc&) const = default;
 };
 // Made from any thread, with no layout: every pipeline of a device shares the one binding interface. Cached on disk by
 // content hash where DeviceOptions::pipelineCache names a directory (on Metal not under shader validation).

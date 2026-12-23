@@ -49,6 +49,7 @@ struct PackageFacts {
   std::int64_t frames = 0;
   std::array<double, 2> frame_size = {};
   std::array<std::int64_t, 2> rate = {};  // as the package has it (rate_of)
+  bool draws_3d = false;
 };
 PackageFacts facts_of(const dl::PackageFrames&);
 std::optional<PackageFacts> facts_of(const ir::Hash& package);  // one of the last few thousand

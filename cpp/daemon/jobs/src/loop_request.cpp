@@ -363,9 +363,10 @@ void Running::refuse_failure(loop::JobId id) const {
   throw JobError(engine.failureText(id));
 }
 
-LoopRequest::LoopRequest(const JobRequest& request, const char* name, const W::RenderSettings* settings, For what, Laps* laps)
+LoopRequest::LoopRequest(const JobRequest& request, const char* name, const W::RenderSettings* settings, For what, Laps* laps,
+                         bool draws_3d)
     : q(request), job(name), g(loop_gpu(q.roots.cache)), in(g.presence, what), settings(settings), how(blur_of(*g.device, what, settings)),
-      drawing(drawing_of(g, overlay_of(settings), how.two_views)), laps_(laps), errors_(g.device->errorCount()) {
+      drawing(drawing_of(g, overlay_of(settings), how.two_views)), laps_(laps), draws_3d_(draws_3d), errors_(g.device->errorCount()) {
   preset = preset_on(*drawing.plain);
   if (const std::string overlay = overlay_of(settings); preset->group("engine.overlay2d") != overlay)
     throw LoopRefusal("preset " + preset_name(settings) + " does not draw with the 2D function " + overlay);
@@ -394,12 +395,18 @@ std::shared_ptr<const graph::ResolvedPreset> LoopRequest::preset_on(const graph:
   }
 }
 
-void LoopRequest::warm() { pipelines_for(g, drawing, preset); }
+Drawing::Pipelines LoopRequest::pipelines() const {
+  if (!how.only_3d || draws_3d_) return pipelines_for(g, drawing, preset);
+  // No frame of it is drawn from two views, whose pipelines are as many again and take longer than all the others.
+  Drawing& steps = drawing_of(g, overlay_of(settings), false);
+  return pipelines_for(g, steps, preset_on(*steps.plain, true));
+}
+
+void LoopRequest::warm() { pipelines(); }
 
 LoopRequest::Making LoopRequest::make(std::shared_ptr<const render::exprnodes::Package> formulas) {
-  const Drawing::Pipelines pipelines = pipelines_for(g, drawing, preset);
   Making out;
-  out.pipelines = pipelines.get();  // throws what the compile threw
+  out.pipelines = pipelines().get();  // throws what the compile threw
   lap("pipelines");
   out.registry = drawing.plain, out.preset = preset;
   if (preset->table.settings->expr_evaluator == schema::ExprEvaluator::Kernel && !formulas->surfaces().empty()) {
