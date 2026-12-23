@@ -564,12 +564,21 @@ JobReply painted(const JobRequest& q) {
   if (!by.empty() && by != name(Painter::Loop) && by != name(Painter::Present))
     throw JobError("renderer " + std::string(by.substr(0, 40)) + " is not \"loop\" or \"present\"");
   if (loop_alone() || by == name(Painter::Loop)) return Job(q, Painter::Loop);
+  std::string refused;
   if (by.empty() && (ipc::kLoopByDefault || loop_draws_pictures())) try {
       return Job(q, Painter::Loop);
     } catch (const LoopRefusal& e) {
-      std::fprintf(stderr, "palladiond: FRAME_LOOP_REFUSED: the present renderer draws this picture: %s\n", e.what());
+      // A 2D function that was asked for by name is the loop's or nobody's.
+      if (const std::string overlay = overlay_name(r.settings()); !overlay.empty() && overlay != ipc::kTodaysOverlay) throw;
+      refused = e.what();
+      std::fprintf(stderr, "palladiond: FRAME_LOOP_REFUSED: the present renderer draws this picture: %s\n", refused.c_str());
     }
-  return beside_the_video(q, [](const JobRequest& r) { return Job(r, Painter::Present); });
+  try {
+    return beside_the_video(q, [](const JobRequest& r) { return Job(r, Painter::Present); });
+  } catch (const JobError& e) {
+    if (refused.empty()) throw;
+    throw JobError(std::string(e.what()) + "; and the frame loop: " + refused);
+  }
 }
 
 std::string source_name(dl::FrameSource source, std::int64_t repeats) {

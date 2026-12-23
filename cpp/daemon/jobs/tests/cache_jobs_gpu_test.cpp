@@ -68,10 +68,10 @@ struct Scene {
     return daemon.call<W::EncodeReply>("encode", b);
   }
   const W::FrameReply* frame(std::int64_t f, const fs::path& out, bool cache = true, const char* renderer = "present",
-                             const char* preset = "preview") {
+                             const char* preset = "preview", const char* overlay = nullptr) {
     flatbuffers::FlatBufferBuilder b;
     b.Finish(W::CreateFrameRequestDirect(b, schema_id(), pkg.c_str(), hash.c_str(),
-                                         W::CreateRenderSettingsDirect(b, preset, kW, kH), f, out.c_str(), cache, renderer));
+                                         W::CreateRenderSettingsDirect(b, preset, kW, kH, overlay), f, out.c_str(), cache, renderer));
     return daemon.call<W::FrameReply>("frame", b);
   }
   const W::SheetReply* sheet(const fs::path& out, const char* renderer) {
@@ -605,6 +605,12 @@ TEST(CacheJobsGpu, APicturesRendererIsTheOneItNamesOrTheDefaults) {
   ASSERT_TRUE(refused->outcome()->ok()) << diagnostics(refused->outcome());
   EXPECT_EQ(refused->renderer()->str(), "present");
   EXPECT_THROW(s.frame(3, out, true, "loop", "shared"), std::exception);
+  if (palladion::daemon::ipc::kLoopByDefault) try {  // the present renderer has no such 2D function: the loop's reason stays
+      s.frame(3, out, true, "", "shared", "coverage2d");
+      ADD_FAILURE() << "drawn";
+    } catch (const std::exception& e) {
+      EXPECT_NE(std::string(e.what()).find("preset shared"), std::string::npos) << e.what();
+    }
   EXPECT_THROW(s.frame(3, out, true, "another"), std::exception);
 }
 
