@@ -80,27 +80,35 @@ float3 composedAt(uint2 xy) {
 }
 struct Composed : IPicture {
     float3 linearAt(uint2 xy) { return composedAt(xy); }
+    float3 valueAt(uint2 xy) { return finalValue(composedAt(xy)); }
+    float3 encodedAt(uint2 xy) { return encodedValue(composedAt(xy)); }
 };
 #ifdef FUSED_SHADED
 // Shading waits for memory again and again, and its cost differs from pixel to pixel: a thread for each pixel of a square
 // does it, where a thread for each block of the output would shade the block's texels one after another. The group keeps
-// the picture, and then codes the blocks.
-// px; fused_outputs.h's kShadedSquare. In squares of 8, which are four times as many groups with memory to share and a
-// barrier, a kernel that shades nothing took 1.03 ms of an L4 for a 4K picture, and so 0.67.
+// what the conversion takes of the picture, valueAt for 8 bits or encodedAt for 10, and then packs the blocks.
+// SQUARE is in px, fused_outputs.h's kShadedSquare. In squares of 8, which are four times as many groups with memory to
+// share and a barrier, a kernel that shades nothing took 1.03 ms of an L4 for a 4K picture, and so 0.67.
 static const uint SQUARE = 16u;
 groupshared float3 groupPicture[SQUARE * SQUARE];
 struct ShadedPicture : IPicture {
     uint2 origin;
-    float3 linearAt(uint2 xy) {
+    float3 kept(uint2 xy) {
         const uint2 at = xy - origin;
         return groupPicture[SQUARE * at.y + at.x];
     }
+    float3 linearAt(uint2 xy) { return float3(0); }  // no conversion by blocks asks for it
+    float3 valueAt(uint2 xy) { return kept(xy); }
+    float3 encodedAt(uint2 xy) { return kept(xy); }
 };
 // The square of a group, counted from the chunk's first row; `at` is the thread's place in it. No output reads past the
 // picture's own last column and row.
-ShadedPicture shadedSquare(uint2 group, uint2 at) {
+ShadedPicture shadedSquare<let TEN : bool>(uint2 group, uint2 at) {
     const uint2 origin = uint2(SQUARE * group.x, 2u * low(g.chunk) + SQUARE * group.y), xy = origin + at;
-    if (all(xy < source()) && xy.y < 2u * (low(g.chunk) + high(g.chunk))) groupPicture[SQUARE * at.y + at.x] = composedAt(xy);
+    if (all(xy < source()) && xy.y < 2u * (low(g.chunk) + high(g.chunk))) {
+        const float3 lin = composedAt(xy);
+        groupPicture[SQUARE * at.y + at.x] = TEN ? encodedValue(lin) : finalValue(lin);
+    }
     GroupMemoryBarrierWithGroupSync();
     const ShadedPicture picture = { origin };
     return picture;

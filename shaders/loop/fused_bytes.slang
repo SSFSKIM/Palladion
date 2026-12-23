@@ -102,7 +102,7 @@ bool blockOf(uint2 group, uint lane, out uint2 t) {
 [shader("compute")]
 [numthreads(SQUARE, SQUARE, 1)]
 void csShadedBlocks(uint3 gid : SV_GroupID, uint3 at : SV_GroupThreadID, uint lane : SV_GroupIndex) {
-    const ShadedPicture picture = shadedSquare(gid.xy, at.xy);
+    const ShadedPicture picture = shadedSquare<false>(gid.xy, at.xy);
     uint2 t;
     if (blockOf(gid.xy, lane, t))
         nv12Block(picture, source(), videoRows(), g.bytes, g.stride, even().y * g.stride, low(g.chunk) + t.y, t.x);
@@ -110,7 +110,7 @@ void csShadedBlocks(uint3 gid : SV_GroupID, uint3 at : SV_GroupThreadID, uint la
 [shader("compute")]
 [numthreads(SQUARE, SQUARE, 1)]
 void csShadedBlocks10(uint3 gid : SV_GroupID, uint3 at : SV_GroupThreadID, uint lane : SV_GroupIndex) {
-    const ShadedPicture picture = shadedSquare(gid.xy, at.xy);
+    const ShadedPicture picture = shadedSquare<true>(gid.xy, at.xy);
     uint2 t;
     if (blockOf(gid.xy, lane, t))
         p010Block(picture, source(), videoRows(512.0), g.bytes, g.stride, even().y * g.stride, low(g.chunk) + t.y, t.x);
