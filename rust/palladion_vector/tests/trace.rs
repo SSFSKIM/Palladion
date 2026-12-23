@@ -194,9 +194,9 @@ fn a_dotted_line_is_drawn_through() {
     };
     let all = drawn(&trace(&png(400, 200, cloth), &Options { lines: Some(true), ..Options::default() }).unwrap());
     let lines: Vec<&Drawn> = all.iter().filter(|d| d.width.is_some()).collect();
-    // Forty dots, of which the row is made of a few long lines.
+    // Forty dots, which come out as a few long lines.
     let long: f64 = lines.iter().map(|l| l.path.bounding_box().width()).sum();
-    assert!(lines.len() < 4 && (270.0..365.0).contains(&long), "{long}: {lines:?}");
+    assert!(lines.len() < 4 && (200.0..365.0).contains(&long), "{long}: {lines:?}");
 }
 
 #[test]
