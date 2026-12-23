@@ -114,9 +114,10 @@ struct World {
     EXPECT_TRUE(pipelines) << e;
   }
   // "preview" at the extent, with `dispatch_ns` when given (0: the class's default).
-  std::optional<graph::ResolvedPreset> preset(U width, U height, std::uint64_t dispatch_ns = 0, U steps = 1) const {
+  std::optional<graph::ResolvedPreset> preset(U width, U height, std::uint64_t dispatch_ns = 0, U steps = 1, bool timed = false) const {
     std::vector<std::pair<std::string, std::uint64_t>> tuning;
     if (dispatch_ns) tuning.push_back({"dispatch_ns", dispatch_ns});
+    if (timed) tuning.push_back({"timed", 1});
     std::string e;
     auto p = graph::test::preset_for(r, cls, tuning, steps, width, height, &e);
     EXPECT_TRUE(p) << e;
@@ -180,6 +181,24 @@ TEST(OutputKinds, ModuleIsPinned) {
     EXPECT_TRUE(std::ranges::any_of(m->entries, [&](const gpu::ShaderEntry& e) { return e.name == entry; })) << entry;
     EXPECT_NE(gpu::pushBytesOf(*m, entry), gpu::kPushBytesUnknown) << entry;
   }
+}
+
+// A band's hash is the sum of its cells': a cell that changes changes its band's and no other, and the last band is short.
+TEST(OutputKinds, BandsAreTheSumsOfTheirCells) {
+  constexpr U width = 1366, height = 41;  // 11 cells across, 42 even rows: 11 down in bands of 4, 4 and 3
+  ASSERT_EQ(row_cells_bytes(width, height), 8u * 11 * 11);
+  std::vector<std::uint64_t> cells(121);
+  for (std::size_t i = 0; i < cells.size(); ++i) cells[i] = 0x9E3779B97F4A7C15ull * (i + 1);
+  const auto fold = [&] { return fold_row_cells(std::as_bytes(std::span(cells)), width, height); };
+  const RowHashes before = fold();
+  ASSERT_EQ(before.size(), 3u);
+  for (const std::size_t cell : {0u, 43u, 44u, 87u, 88u, 120u}) {
+    cells[cell] += 1ull << 40;
+    const RowHashes after = fold();
+    for (std::size_t b = 0; b < 3; ++b) EXPECT_EQ(after[b] != before[b], b == cell / 44) << cell << " band " << b;
+    cells[cell] -= 1ull << 40;
+  }
+  EXPECT_THROW(fold_row_cells(std::as_bytes(std::span(cells).first(120)), width, height), std::invalid_argument);
 }
 
 // The record callbacks size their groups from abi's constants: each kernel's own (the module's reflection) must be them,
@@ -376,7 +395,8 @@ void drift(gpu::DeviceClass cls, const Case& c) {
   EXPECT_EQ(*tmpl.cost, declared);
   ASSERT_TRUE(tmpl.cut);
   EXPECT_EQ(tmpl.cut->extent, output_axis(c.kind));
-  EXPECT_EQ(tmpl.cut->finest, 1u);
+  const U finest = linear ? kRowCellPairs : 1;  // a cell has one writer
+  EXPECT_EQ(tmpl.cut->finest, finest);
   ASSERT_EQ(work->cuts.size(), 1u);
   const graph::PassCut& cut = work->cuts[0];
   const Extent even = even_extent(c.width, c.height);
@@ -406,8 +426,8 @@ void drift(gpu::DeviceClass cls, const Case& c) {
       const std::uint64_t f = declared.fixed.value() + declared.counts[0].price.value() * std::min(total, e * worst);
       return (f + 999) / 1000;
     };
-    most = 1;
-    while (most < units && ps(most + 1) <= bound_ps) ++most;
+    most = std::min(units, finest);
+    while (most < units && ps(std::min<std::uint64_t>(units, most + finest)) <= bound_ps) most = std::min<std::uint64_t>(units, most + finest);
   }
   EXPECT_EQ(cut.most, most);
 
@@ -512,11 +532,13 @@ TEST(OutputKinds, CostMatchesWhatThePassDispatches) {
 // ---- The surface binding and its HandOff ------------------------------------------------------------------------
 
 TEST(OutputKinds, SurfaceIsBoundAndHandedOff) {
-  for (gpu::DeviceClass cls : kClasses) {
+  for (const auto& [cls, timed] : {std::pair{kClasses[0], false}, {kClasses[1], false}, {kClasses[0], true}, {kClasses[1], true}}) {
+    SCOPED_TRACE(std::string(gpu::className(cls)) + (timed ? " timed" : ""));
     World w(cls);
-    auto p = w.preset(65, 33);
+    auto p = w.preset(65, 33, 0, 1, timed);
     ASSERT_TRUE(p);
-    const Planned pl = plan_of(w, *p, {OutputKind::Surface, OutputKind::Rgba8}, 65, 33);
+    // A timed frame is taken node by node, and here in an order that puts the other output last.
+    const Planned pl = plan_of(w, *p, timed ? std::set{OutputKind::Surface} : std::set{OutputKind::Surface, OutputKind::Rgba8}, 65, 33);
     ASSERT_TRUE(pl.plan) << pl.error;
     graph::LocalResolver resolver(w.td->device(), w.td->device().derivedBudget());
     resolver.policy = [](const graph::ProductRequest&) { return graph::Answer::Keep; };
@@ -570,6 +592,7 @@ TEST(OutputKinds, SurfaceIsBoundAndHandedOff) {
     }
     EXPECT_GE(last_write, 0);
     EXPECT_GT(handoff, last_write);
+    EXPECT_EQ(unit.graph.segments.size(), 1u) << "the hand-off is a submission of its own";
     // It records and submits on the trace device.
     auto a = w.td->device().admit(w.td->device().frameBudget(), unit.reservation);
     ASSERT_TRUE(a.frame) << a.what;
@@ -661,6 +684,7 @@ class SurfaceSink final : public Sink {
       for (U k = 0; k < o.count; ++k) committed_.push_back(o.position + k);
       used_.push_back(o.surface);
       if (o.surface < 0) return;
+      rows_.push_back(o.rows ? *o.rows : RowHashes{});
       if (const auto& s = surfaces_.at(U(o.surface))) given_ += s->state() == gpu::SurfaceState::ConsumerHeld;
       held_.push_back(U(o.surface));
     }
@@ -698,6 +722,10 @@ class SurfaceSink final : public Sink {
     std::lock_guard l(m_);
     return released_;
   }
+  std::vector<RowHashes> rows() const {  // of each commit; empty where it had none
+    std::lock_guard l(m_);
+    return rows_;
+  }
 
  private:
   // Releases the oldest held surfaces down to `keep`: the surface first, then the ring's wake. Whether any was.
@@ -726,6 +754,7 @@ class SurfaceSink final : public Sink {
   std::function<void(std::uint32_t)> wake_;
   std::vector<std::uint32_t> committed_;
   std::vector<std::int32_t> used_;
+  std::vector<RowHashes> rows_;
   U given_ = 0, released_ = 0;
 };
 
@@ -781,6 +810,7 @@ struct EngineRun {
   std::vector<std::uint32_t> committed;
   std::vector<std::int32_t> used;
   U given = 0, released = 0, drains = 0;
+  std::vector<RowHashes> rows;
   std::vector<gpu::SurfaceState> ring;  // at the end
 };
 
@@ -850,7 +880,16 @@ EngineRun run_stepped(gpu::DeviceClass cls, U ring, U positions,
   for (U i = 0; i < ring; ++i) surfaces.push_back(encoder_surface(*w.td, 65, 33));
   const auto sink = std::make_shared<SurfaceSink>(surfaces);
   {
-    EngineTestPeer::Sync s(w.td->device(), {});
+    EngineOptions options;
+    options.onSubmitted = [&](gpu::Serial, const std::vector<SubmittedSegment>& segments) {
+      for (const SubmittedSegment& x : segments)  // the GPU's part: position p's cells are p + 1 each
+        for (const U slot : x.readbacks) {
+          const std::span<std::byte> cells = w.td->bytes(*x.recording, slot);
+          const std::uint64_t cell = x.pos + 1;
+          for (std::size_t at = 0; at + 8 <= cells.size(); at += 8) std::memcpy(cells.data() + at, &cell, 8);
+        }
+    };
+    EngineTestPeer::Sync s(w.td->device(), options);
     s.stepped = [&] { stepped(s, surfaces); };
     EngineJob job;
     job.spec.id = 1;
@@ -875,12 +914,13 @@ EngineRun run_stepped(gpu::DeviceClass cls, U ring, U positions,
   out.given = sink->given();
   out.ring = sink->states();
   out.released = sink->released();
+  out.rows = sink->rows();
   return out;
 }
 
 // A pool thread that finds the store full lets go of every attempt the core is done with, and it can come between the step
 // that ends an attempt's frame and the frame's release, which is where the surface is given: it is the consumer's all the
-// same when its commit comes.
+// same when its commit comes, which has what the pass that wrote it said of its rows.
 TEST(OutputKinds, AnAttemptTakenOutBeforeItsFramesReleaseStillGivesItsSurface) {
   for (gpu::DeviceClass cls : kClasses) {
     SCOPED_TRACE(gpu::className(cls));
@@ -890,6 +930,9 @@ TEST(OutputKinds, AnAttemptTakenOutBeforeItsFramesReleaseStillGivesItsSurface) {
     EXPECT_EQ(r.given, 6u);
     EXPECT_EQ(r.released, 6u);
     for (gpu::SurfaceState s : r.ring) EXPECT_EQ(s, gpu::SurfaceState::Free);
+    ASSERT_EQ(r.rows.size(), 6u);
+    for (std::uint64_t p = 0; p < 6; ++p)  // 34 rows of one cell across: bands of four cells, four and one
+      EXPECT_EQ(r.rows[p], cls == gpu::DeviceClass::VulkanCore ? RowHashes({4 * (p + 1), 4 * (p + 1), p + 1}) : RowHashes{}) << p;
   }
 }
 

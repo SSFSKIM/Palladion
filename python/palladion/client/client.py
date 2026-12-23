@@ -809,6 +809,7 @@ class Client:
     stall_timeout  seconds an answer that has begun may pause before AnswerStalled
     replay       run a replayable job again, once, when its daemon dies running it (call)
     progress     receives ("queued", jobs ahead) and ("started", 0) for each job
+    no_edit      nobody waits for a picture of what this client asks for: no master gives way to it
     """
 
     roots: Roots = field(default_factory=Roots)
@@ -821,6 +822,7 @@ class Client:
     stall_timeout: float = 30.0
     replay: bool = True
     progress: Callable[[str, int], None] | None = None
+    no_edit: bool = False
 
     def __post_init__(self) -> None:
         self.daemon = Path(self.daemon).resolve()
@@ -992,7 +994,7 @@ class Client:
         self._sock = sock
         try:
             peer_pid, _uid = _peer(sock)
-            self._send(protocol.hello(self.build_id, f"python pid {os.getpid()}"))
+            self._send(protocol.hello(self.build_id, f"python pid {os.getpid()}", self.no_edit))
             answer = self._recv_message(time.monotonic() + self.hello_timeout)
         except ProtocolError:
             self.close()

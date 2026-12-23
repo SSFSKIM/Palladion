@@ -3654,8 +3654,8 @@ Graph linked(const RegistrySnapshot& r, std::uint32_t links, bool join = false, 
   std::vector<Input> views, overlays(steps, Input::absent());
   for (std::uint32_t k = 0; k < steps; ++k)
     views.push_back(Input::of(b.add("engine.view3d", {Value::of(section("view")), Value::of(section("scene3")), Value::u32(k)}, {{}})));
-  const NodeRef fold = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(std::array<float, 2>{64, 64})},
-                             {views, overlays});
+  const Params fold_params{Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(std::array<float, 2>{64, 64}), Value::u32(0)};
+  const NodeRef fold = b.add("engine.composite", fold_params, {views, overlays});
   std::vector<NodeRef> at{post ? b.add("rv.post", {Value::f32(1.0f)}, {{Input::of(fold)}}) : fold};
   for (std::uint32_t k = 0; k < links; ++k)
     at.push_back(b.add("rv.link." + std::to_string(k), {Value::f32(1.0f + float(k))}, {{Input::of(at.back())}}));

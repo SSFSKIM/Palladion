@@ -26,7 +26,7 @@ struct Stream {
         for (; times; --times, ++at) {
             for (uint32_t b = from; b < to; ++b) ++bands[b];
             auto rows = std::make_shared<RowHashes>();
-            for (uint64_t b : bands) rows->push_back({b, 7});
+            for (uint64_t b : bands) rows->push_back(b);
             const bool isKey = !at || at - key >= interval || rule.restarts();
             if (isKey) key = at;
             rule.add(at, known ? rows : nullptr, isKey, ends && times == 1, out);
@@ -62,6 +62,23 @@ TEST(StripRule, APictureThatMovesEverywhereStaysWhole) {
     Stream s;
     s.add(0, kBands, 70);
     EXPECT_EQ(s.text(), run('k', 'W', 60) + run('k', 'W', 10));
+}
+
+// What opens the strips' sessions ahead of the choice: the first picture that moves in a few rows, and no pan.
+TEST(StripRule, ItLeansToStripsAsSoonAsAPictureSpeaksForThem) {
+    Stream few, pan;
+    few.add(40, 50), pan.add(0, kBands);
+    EXPECT_FALSE(few.rule.leans()) << "a key frame alone says nothing";
+    few.add(0, 0);
+    EXPECT_FALSE(few.rule.leans()) << "nor does an equal picture";
+    few.add(40, 50);
+    EXPECT_TRUE(few.rule.leans());
+    for (int k = 0; k < 130; ++k) {
+        pan.add(0, kBands);
+        ASSERT_FALSE(pan.rule.leans()) << k;
+    }
+    few.rule.refuse();
+    EXPECT_FALSE(few.rule.leans());
 }
 
 TEST(StripRule, WithoutHashesNothingIsHeldBack) {
