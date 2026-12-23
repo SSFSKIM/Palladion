@@ -917,74 +917,50 @@ fn process_chunk(
     // but some can use `ﬁ` (U+FB01) instead.
     // Meaning that during merging we have to overwrite not individual glyphs, but clusters.
 
-    // Glyph splitting assigns distinct glyphs to the same index in the original text, we need to
-    // store previously used indices to make sure we do not re-use the same index while overwriting
-    // span glyphs.
-    let mut positions = HashSet::new();
-
     let mut glyphs = Vec::new();
-    for span in &chunk.spans {
+    // What the whole text was shaped as, so that spans which differ in their paint alone shape it once.
+    let mut shaped: Vec<(&TextSpan, Vec<Glyph>)> = Vec::new();
+    for (i, span) in chunk.spans.iter().enumerate() {
         let font = match fonts.resolved.get(&span.font) {
             Some(v) => v.clone(),
             None => continue,
         };
 
-        let tmp_glyphs = shape_text(
-            &chunk.text,
-            font,
-            span.small_caps,
-            span.apply_kerning,
-            &span.font,
-            span.font_size.get(),
-            span.font_optical_sizing,
-            resolver,
-            fonts,
-        );
+        let alike = |(other, _): &(&TextSpan, _)| {
+            other.font == span.font
+                && other.font_size == span.font_size
+                && other.small_caps == span.small_caps
+                && other.apply_kerning == span.apply_kerning
+                && other.font_optical_sizing == span.font_optical_sizing
+        };
+        let at = shaped.iter().position(alike).unwrap_or_else(|| {
+            let glyphs = shape_text(
+                &chunk.text,
+                font,
+                span.small_caps,
+                span.apply_kerning,
+                &span.font,
+                span.font_size.get(),
+                span.font_optical_sizing,
+                resolver,
+                fonts,
+            );
+            shaped.push((&chunk.spans[i], glyphs));
+            shaped.len() - 1
+        });
 
         // Do nothing with the first run.
         if glyphs.is_empty() {
-            glyphs = tmp_glyphs;
+            glyphs = shaped[at].1.clone();
             continue;
         }
 
-        positions.clear();
-
         // Overwrite span's glyphs.
-        let mut iter = tmp_glyphs.into_iter();
-        while let Some(new_glyph) = iter.next() {
-            if !span_contains(span, new_glyph.byte_idx) {
-                continue;
-            }
-
-            let Some(idx) = glyphs
-                .iter()
-                .position(|g| g.byte_idx == new_glyph.byte_idx)
-                .filter(|pos| !positions.contains(pos))
-            else {
-                continue;
-            };
-
-            positions.insert(idx);
-
-            let prev_cluster_len = glyphs[idx].cluster_len;
-            if prev_cluster_len < new_glyph.cluster_len {
-                // If the new font represents the same cluster with fewer glyphs
-                // then remove remaining glyphs.
-                for _ in 1..new_glyph.cluster_len {
-                    glyphs.remove(idx + 1);
-                }
-            } else if prev_cluster_len > new_glyph.cluster_len {
-                // If the new font represents the same cluster with more glyphs
-                // then insert them after the current one.
-                for j in 1..prev_cluster_len {
-                    if let Some(g) = iter.next() {
-                        glyphs.insert(idx + j, g);
-                    }
-                }
-            }
-
-            glyphs[idx] = new_glyph;
-        }
+        glyphs = overwrite(
+            &clusters_of(&glyphs, &chunk.text, fonts),
+            &clusters_of(&shaped[at].1, &chunk.text, fonts),
+            |piece| span_contains(span, ByteIndex::new(piece[0].range.start)),
+        );
     }
 
     // Convert glyphs to clusters.
@@ -1327,8 +1303,14 @@ pub(crate) fn shape_text(
     let variations = &span_font.variations;
     let shaping_variations = with_optical_sizing(variations, font_optical_sizing, font_size);
 
+    if text.is_empty() {
+        return Vec::new();
+    }
+    let runs = runs_of(text);
     let mut glyphs = shape_text_with_font(
         text,
+        0..text.len(),
+        &runs,
         font.clone(),
         small_caps,
         apply_kerning,
@@ -1341,28 +1323,29 @@ pub(crate) fn shape_text(
     let mut used_fonts = vec![font.key];
 
     // Until every character is drawn, or no other font has the ones left.
-    let mut lost = Vec::new();
+    let mut lost = HashSet::new();
     loop {
         let mut clusters = clusters_of(&glyphs, text, fonts);
-        clusters.iter_mut().for_each(|c| {
-            c.lacking &= c.glyphs.iter().any(|g| g.is_missing()) || !lost.contains(&c.first)
-        });
-        let Some(c) = clusters
-            .iter()
-            .find(|c| c.lacking && !lost.contains(&c.first))
-            .map(|c| c.first)
-        else {
+        let mut lent = None;
+        for c in clusters.iter().filter(|c| c.lacking) {
+            if lost.contains(&c.first) {
+                continue;
+            }
+            lent = resolver
+                .select_fallback(c.first, span_font, &used_fonts)
+                .filter(|key| !used_fonts.contains(key))
+                .and_then(|key| resolve_font(key, variations, resolver, fonts));
+            if lent.is_some() {
+                break;
+            }
+            lost.insert(c.first);
+        }
+        let Some(fallback_font) = lent.map(Arc::new) else {
             break;
         };
-        let Some(fallback_font) = resolver
-            .select_fallback(c, span_font, &used_fonts)
-            .filter(|key| !used_fonts.contains(key))
-            .and_then(|key| resolve_font(key, variations, resolver, fonts))
-        else {
-            lost.push(c);
-            continue;
-        };
-        let fallback_font = Arc::new(fallback_font);
+        for c in &mut clusters {
+            c.lacking &= c.glyphs.iter().any(|g| g.is_missing()) || !lost.contains(&c.first);
+        }
 
         let mut next = Vec::with_capacity(glyphs.len());
         let mut rest = &clusters[..];
@@ -1386,8 +1369,10 @@ pub(crate) fn shape_text(
             let last = &stretch[count - 1];
             let start = first.range.start.min(last.range.start);
             let end = first.range.end.max(last.range.end);
-            let mut shaped = shape_text_with_font(
-                &text[start..end],
+            let shaped = shape_text_with_font(
+                text,
+                start..end,
+                &runs,
                 fallback_font.clone(),
                 small_caps,
                 apply_kerning,
@@ -1395,32 +1380,10 @@ pub(crate) fn shape_text(
                 fonts,
             )
             .unwrap_or_default();
-            for glyph in &mut shaped {
-                glyph.byte_idx = ByteIndex::new(start + glyph.byte_idx.value());
-            }
             let shaped = clusters_of(&shaped, &text[..end], fonts);
-
-            // Pieces that begin and end with a cluster in both fonts, each from the new one where it has all of it.
-            let mut bounds: Vec<usize> = stretch
-                .iter()
-                .map(|c| c.range.start)
-                .filter(|s| shaped.iter().any(|c| c.range.start == *s))
-                .collect();
-            bounds.sort_unstable();
-            bounds.push(end);
-            let mut pieces: Vec<&[usize]> = bounds.windows(2).collect();
-            if first.range.start > last.range.start {
-                pieces.reverse();
-            }
-            if pieces.is_empty() {
-                stretch.iter().for_each(|c| next.extend_from_slice(c.glyphs));
-            }
-            for piece in pieces {
-                let inside = |c: &&Cluster| (piece[0]..piece[1]).contains(&c.range.start);
-                let drawn = shaped.iter().filter(inside).all(|c| !c.lacking);
-                let from = if drawn { &shaped[..] } else { stretch };
-                from.iter().filter(inside).for_each(|c| next.extend_from_slice(c.glyphs));
-            }
+            // Each piece from the new font where it has all of it.
+            let drawn = |piece: &[Cluster]| piece.iter().all(|c| !c.lacking);
+            next.append(&mut overwrite(stretch, &shaped, drawn));
         }
         glyphs = next;
         used_fonts.push(fallback_font.key);
@@ -1484,11 +1447,37 @@ fn clusters_of<'a>(
     glyphs.chunk_by(|a, b| a.byte_idx == b.byte_idx).map(of).collect()
 }
 
-/// Converts a text into a list of glyph IDs.
-///
-/// This function will do the BIDI reordering and text shaping.
+/// `old` with the pieces of `new` in it that are `wanted`. A piece is the least that begins and ends with a cluster
+/// in both: one font may draw as a ligature, or as a letter and its mark, what is several clusters in another.
+fn overwrite(old: &[Cluster], new: &[Cluster], wanted: impl Fn(&[Cluster]) -> bool) -> Vec<Glyph> {
+    let starts: HashSet<usize> = old.iter().map(|c| c.range.start).collect();
+    let mut both: Vec<usize> =
+        new.iter().map(|c| c.range.start).filter(|s| starts.contains(s)).collect();
+    both.sort_unstable();
+    let piece = |c: &Cluster| both.partition_point(|s| *s <= c.range.start);
+    let same = |a: &Cluster, b: &Cluster| piece(a) == piece(b);
+    let mut wanted: HashMap<usize, &[Cluster]> =
+        new.chunk_by(same).filter(|p| wanted(p)).map(|p| (piece(&p[0]), p)).collect();
+    // What stands before any cluster that both have stays.
+    wanted.remove(&0);
+    let pieces = old.chunk_by(same).map(|p| wanted.remove(&piece(&p[0])).unwrap_or(p));
+    pieces.flatten().flat_map(|c| c.glyphs).cloned().collect()
+}
+
+/// The runs of a text's first paragraph in one direction, in the order they are seen, and whether that is from left
+/// to right.
+fn runs_of(text: &str) -> Vec<(std::ops::Range<usize>, bool)> {
+    let bidi_info = unicode_bidi::BidiInfo::new(text, Some(unicode_bidi::Level::ltr()));
+    let paragraph = &bidi_info.paragraphs[0];
+    let (levels, runs) = bidi_info.visual_runs(paragraph, paragraph.range.clone());
+    runs.into_iter().map(|run| (run.clone(), levels[run.start].is_ltr())).collect()
+}
+
+/// Converts a part of a text, whose runs `runs` are, into a list of glyph IDs.
 fn shape_text_with_font(
     text: &str,
+    part: std::ops::Range<usize>,
+    runs: &[(std::ops::Range<usize>, bool)],
     font: Arc<ResolvedFont>,
     small_caps: bool,
     apply_kerning: bool,
@@ -1503,10 +1492,6 @@ fn shape_text_with_font(
         ..
     } = fonts.get(font.key)?.instance(variations);
 
-    let bidi_info = unicode_bidi::BidiInfo::new(text, Some(unicode_bidi::Level::ltr()));
-    let paragraph = &bidi_info.paragraphs[0];
-    let line = paragraph.range.clone();
-
     let mut glyphs = Vec::new();
 
     let shaper = ShaperFont::new(hr_font);
@@ -1519,14 +1504,14 @@ fn shape_text_with_font(
         features.push(Feature::new(Tag::new(b"kern"), 0, ..));
     }
 
-    let (levels, runs) = bidi_info.visual_runs(paragraph, line);
-    for run in runs.iter() {
-        let sub_text = &text[run.clone()];
-        if sub_text.is_empty() {
+    for (whole, ltr) in runs {
+        let ltr = *ltr;
+        let run = whole.start.max(part.start)..whole.end.min(part.end);
+        if run.is_empty() {
             continue;
         }
+        let sub_text = &text[run.clone()];
 
-        let ltr = levels[run.start].is_ltr();
         let direction = if ltr {
             harfrust::Direction::LeftToRight
         } else {
@@ -1535,6 +1520,9 @@ fn shape_text_with_font(
 
         let mut buffer = Buffer::new();
         buffer.push_str(sub_text);
+        // Letters join those beside the part as well.
+        buffer.set_pre_context(&text[whole.start..run.start]);
+        buffer.set_post_context(&text[run.end..whole.end]);
         buffer.set_direction(direction);
 
         // TODO: explicitly set language?
@@ -1584,7 +1572,6 @@ fn shape_text_with_font(
 
             glyphs.push(Glyph {
                 byte_idx: ByteIndex::new(idx),
-                cluster_len: end.checked_sub(start).unwrap_or(0), // TODO: can fail?
                 text: sub_text[start..end].to_string(),
                 id: GlyphId(info.glyph_id),
                 dx: pos.x_offset,
@@ -1676,9 +1663,6 @@ pub(crate) struct Glyph {
     ///
     /// We use it to match a glyph with a character in the text chunk and therefore with the style.
     pub(crate) byte_idx: ByteIndex,
-
-    // The length of the cluster in bytes.
-    pub(crate) cluster_len: usize,
 
     /// The text from the original string that corresponds to that glyph.
     pub(crate) text: String,
