@@ -42,7 +42,7 @@ On the same 35 scenes the first count gave 122 to 89 (another reader; CE's scrip
 - **What follows by itself follows:** numbers, positions and ranges that depend on the data cost 10 lines against 60.
 - **A page costs more than typed places:** something added means new rows, columns and areas for what stood there.
 
-**Is it right after the change?** One judge held every film against the registered facts: 385 of 390 hold, 233 of 237 after the change. The four: the rope beyond the level slot keeps swinging (35); a group shrunk and brought back stands 0.16 off, which the guide says it doesn't (27); braces the check wants gone, which the task doesn't say (23); 0.475 rounded down (37). Nothing asked for was missing in any film.
+**Is it right after the change?** One judge held every film against the registered facts: 385 of 390 hold, 233 of 237 after the change. The four: the rope beyond the level slot keeps swinging (35); a system shrunk and brought back by its centre stands 0.16 off, because its content had changed in between and nothing public puts a thing back where it stood (27); braces the check wants gone, which the task doesn't say (23); 0.475 rounded down (37). Nothing asked for was missing in any film.
 
 **What follows**
 - *Fixed for the 49th:* bringing a thing back to its place and size; an action some seconds into its play, and later ones hung from a play, so that a stretch moves by one number; an area divided further without planning the page again.
