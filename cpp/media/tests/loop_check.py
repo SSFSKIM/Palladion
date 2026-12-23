@@ -496,7 +496,7 @@ def main() -> int:
                     own = {**unset, "PALLADION_RUNTIME_DIR": str(runtime / f"rings-{mb}"), "PALLADION_LOOP_RINGS_MB": str(mb)}
                     its_own.append(own)
                     seen[mb] = of_depth(own)
-                    if seen[mb][0] == 10:
+                    if seen[mb][:2] == (10, "loop"):
                         break
                     if seen[mb][1] == "loop":
                         p = run("master", packages["both"], "--preset", "master-1080p", "--size", a.size, "--no-cache", "--bits", "10",
