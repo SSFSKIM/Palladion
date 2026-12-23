@@ -19,4 +19,23 @@ The film with the first and the third side by side: `~/.local/share/palladion-ri
 - For a part whose light is one simple shape, an outline (the ellipse on a head, the band on a limb) stays the better form: sharp at any size, and the lamp may stand anywhere.
 - It does the edge paint's soft and hard edge for light shapes, though not its place along the edge, which washes and drawn lines need.
 
-**Not known.** What it costs on a GPU beside the edge paint; how it looks with three or more lamp places, and with the lamp off the line between two of them.
+## The same day: how the numbers are made
+
+Two more paintings, so that the lamp stands at four places on a way over the boy (from below, before his chest, beside his face, above on the other side; $0.09). The making of the numbers is now `python/palladion/rig/light.py`, and `perf/tools/rigs/light_fields.py` uses it. The film of the way: `~/.local/share/palladion-rigs/light/four-lamps.mp4`, fifteen moments of it in `four-lamps.png`.
+
+| Tried | Seen |
+|---|---|
+| A distance as it is (a transform of the painting's pixels) | Its creases show in a mix: corners and hairs on the border, most where two lights lie on opposite sides. A light narrower than its softness gets a bright ridge and mitred corners |
+| The distance blurred, wider the farther off | Rounder. Hairs stay where the slopes nearly cancel. The ridge goes, but one place no longer shows the blurred light: off by up to .5 of full |
+| **The light's own blur read back as a distance**: `-g · N⁻¹(share)`, N the Gaussian's distribution, `g` the window's deviation, .27 of the softness near the border and growing with the distance beyond it | One place shows exactly the drawn light under its blur (within .02, softness 8 to 90 pixels, a bar 11 pixels wide). A straight border's distance is right within .06 pixel up to 6 pixels off, .2 up to 25. The mixes are smooth |
+| The step as wide as the softness, whatever the mix | A hard border gets blurred where the two slopes partly cancel |
+| The step divided by the mix's slope | Hard again, but a soft thin light at a painted place gets its ridge back |
+| **The step divided by the share of the parts' slopes that the mix keeps** | Hard where drawn hard, and a painted place is untouched |
+
+**How coarse.** The numbers kept as coefficients of quadratic B-splines (nine reads a pixel), fitted by least squares. The border's error in pixels of the 1536 x 864 drawing, on the face: every 4 pixels .01 mean and 1.0 at most, every 6 pixels .03 and 1.2, every 8 pixels .05 and 1.8, every 12 pixels .13 and 3.1. At 8 the tips of the nose's shadow round a little, at 12 visibly. Picking every 4th value in place of the fit gives a border that ripples. So 6 is the usual.
+
+**How many paintings.** From below straight to beside the face, the mix invents lights round both eyes that meet; the painting made for the place between shows one slanting border instead. Both read as light, only the second is drawn as an animator would. Between places some 40 degrees apart the mix looks drawn. From the right side to the left (the last leg) a patch on the neck goes ragged for some three frames: that leg wants one more painting.
+
+**One channel for a whole way** (at each pixel the lamp's position at which it turns light) was thought through and not made. It holds a pixel that turns once. Here the lids and the skin under the eye are lit, dark and lit again. As the paint reads only the two to four places that count, the saving would be memory alone, 40 to 160 KB a place.
+
+**Not known.** What it costs on a GPU beside the edge paint; how it looks when the lamp may go anywhere and not along one way. Judged by me from still frames of the film.
