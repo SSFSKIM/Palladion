@@ -36,6 +36,8 @@
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/description.h"
 
+namespace palladion::render::exprnodes { class Package; }
+
 namespace palladion::render::sky {
 
 /// A key view's product. Inputs: the key view's surfaces (view3d::key_surfaces) and the structure of what stands still.
