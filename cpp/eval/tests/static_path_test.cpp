@@ -1400,7 +1400,7 @@ TEST(StaticPath, TheOverlayComparisonCoversEverySemanticField) {
   // structs whole: a field added to one of these tables needs a line there.
   auto fields = [](const reflection::Object& o) { return *ir::planned_field_ids(o); };
   using Ids = std::vector<std::uint16_t>;
-  EXPECT_EQ(fields(ir::object_of<S::OverlayStep>()), (Ids{0, 1}));  // `base`: one for a frame, whatever its steps
+  EXPECT_EQ(fields(ir::object_of<S::OverlayStep>()), (Ids{0, 1, 2}));  // `base`: one for a frame, whatever its steps
   EXPECT_EQ(fields(ir::object_of<S::Draw2D>()), (Ids{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}));
   EXPECT_EQ(fields(ir::object_of<S::PathGeometry>()), (Ids{0}));
   EXPECT_EQ(fields(ir::object_of<S::InlinePath>()), (Ids{0, 1}));

@@ -232,6 +232,58 @@ TEST(SceneFrameBlock, AKeptRecordOutlivesItsFrameAndHoldsNoBlock) {
   EXPECT_TRUE(faults.items().empty()) << messages(faults);
 }
 
+/// What paints a record is its own: a gradient's and a picture's use lie in the block with it, and are moved out with it;
+/// the stops and the blurred picture they share are let go with the last of either.
+TEST(SceneFrameBlock, ARecordsPaintGoesWithIt) {
+  Package s;
+  Spans span{s, {}};
+  const auto source = s.path(0, unit_square());
+  styled(s, source);
+  const auto moving = [&] {
+    const auto n = s.path(0, unit_square());
+    styled(s, n);
+    s.tween(n, P::Translation, span(0, kStill), constant({0, 0, 0}), constant({3, 1, 0}));
+    return n;
+  };
+  const auto graded = moving(), pictured = moving();
+  s.paint_with(graded, true, s.gradient<S::LinearGradientT>(s.stop_list({{0, {1, 0, 0}}, {1, {0, 0, 1}}}), {0, 0, 0}, {1, 0, 0}));
+  s.paint_with(pictured, true, s.soft_picture(source, {0.1, 0.1}, true));
+  span.finish(12);
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  const auto o = open(*b);
+  ASSERT_TRUE(o);
+  const auto fill = [&](const FrameDescription& d, std::uint32_t node) -> const Draw2& {
+    return *draws_of(d, o->impl().e->nodes[node].entity).at(0);
+  };
+  std::optional<Worker> w(o);
+  std::shared_ptr<const FrameDescription> last;
+  for (std::int64_t f = 0; f <= kStill; ++f) {
+    last = described(*w, f);
+    ASSERT_TRUE(last);
+    EXPECT_TRUE(holds_nothing(fill(*last, graded).gradient)) << "frame " << f;
+    EXPECT_TRUE(holds_nothing(fill(*last, pictured).picture)) << "frame " << f;
+  }
+  const std::weak_ptr<const StopList> stops = fill(*last, graded).gradient->stops;
+  const std::weak_ptr<const SoftPicture> soft = fill(*last, pictured).picture->soft;
+  const auto block = block_of(*last);
+  auto kept = described(*w, kStill + 1);
+  ASSERT_TRUE(kept);
+  EXPECT_EQ(w->counts().records_moved, 4u);
+  last.reset();
+  EXPECT_TRUE(block.expired());
+  EXPECT_TRUE(fill(*kept, graded).gradient && !holds_nothing(fill(*kept, graded).gradient));
+  EXPECT_TRUE(fill(*kept, pictured).picture && !holds_nothing(fill(*kept, pictured).picture));
+  w.reset();
+  const ir::Diagnostics faults = validate_description(*kept, 1);
+  EXPECT_TRUE(faults.items().empty()) << messages(faults);
+  EXPECT_FALSE(stops.expired());
+  EXPECT_FALSE(soft.expired());
+  kept.reset();
+  EXPECT_TRUE(stops.expired());
+  EXPECT_TRUE(soft.expired());
+}
+
 /// The same across a frame's shutter steps: the steps keep one record, moved once.
 TEST(SceneFrameBlock, TheShutterStepsOfAFrameKeepOneCopy) {
   const Settling s = settling();

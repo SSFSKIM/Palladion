@@ -1,16 +1,19 @@
-"""compare.py WORK SUITE: our pictures of the resvg suite's gradients against resvg's (run.sh makes both).
+"""compare.py WORK SUITE: our pictures of the resvg suite's gradients, clips, masks and groups against resvg's (run.sh
+makes both).
 
 WORK/<side>/<folder>/ holds <name>.draws, ours/<name>.pam and resvg/<name>.pam. A picture passes when
 
   * away from edges at most 20 pixels are more than 2 codes of 255 off in a premultiplied channel, and
   * at edges, where resvg's 3x3 neighbourhood spans more than 2 codes, at most 0.1% of the picture is more than 64 off.
 
-A file passes at both sizes. Between the two stands a third picture, `exact`: every draw's colour at each pixel's centre
-in binary64, from the same list of draws. The last columns hold both to it, away from the shapes' edges: the most that
+A file passes at both sizes. One that needs what we don't draw (a note `outside`) isn't counted.
+
+For a list without groups there is a third picture, `exact`: every draw's colour at each pixel's centre in binary64,
+from the same list of draws. The last columns hold both to it, away from the shapes' edges: the most that
 each is off it where it is smooth over the pixel and its neighbours, and, where a hard or a sharp stop crosses a pixel
 or its neighbours, the most that ours is off its mean over the pixel (resvg takes the centre's colour there).
 
-  compare.py WORK SUITE --at FOLDER/NAME SIDE X Y ...    ours, resvg's and the exact values at pixels
+  compare.py WORK SUITE --at CATEGORY/FOLDER/NAME SIDE X Y ...    ours, resvg's and the exact values at pixels
 """
 import os
 import sys
@@ -19,7 +22,14 @@ from pathlib import Path
 
 import numpy as np
 
-FOLDERS = {"linearGradient": .9, "radialGradient": .9, "stop": 0, "stop-color": 0, "stop-opacity": 0}
+FOLDERS = {
+    **{f"paint-servers/{f}": least for f, least in
+       {"linearGradient": .9, "radialGradient": .9, "stop": 0, "stop-color": 0, "stop-opacity": 0}.items()},
+    **{f"masking/{f}": least for f, least in {"clip": 0, "clip-rule": 0, "clipPath": .9, "mask": .9}.items()},
+    **{f"painting/{f}": 0 for f in ("isolation", "mix-blend-mode", "opacity")},
+    **{f"structure/{f}": 0 for f in ("a", "defs", "g", "style", "style-attribute", "svg", "switch", "symbol",
+                                     "systemLanguage", "transform", "transform-origin", "use")},
+}
 SIDES = ("600", "0")
 
 
@@ -154,7 +164,7 @@ def affine(words):
 
 class List:
     def __init__(self, path):
-        self.notes, self.draws = [], []
+        self.notes, self.draws, self.grouped = [], [], False
         for line in path.read_text().splitlines():
             word, _, rest = line.strip().partition(" ")
             if word == "size":
@@ -163,6 +173,8 @@ class List:
                 self.notes.append(rest)
             elif word == "draw":
                 self.draws.append(Draw())
+            elif word in ("group", "mask", "close"):
+                self.grouped = True
             elif word != "end":
                 self.draws[-1].parse(line)
 
@@ -183,6 +195,8 @@ class List:
         return self.exact(x[:, None] + dx.ravel(), y[:, None] + dy.ravel())[0].mean(1)
 
     def at(self, x, y, ours, theirs):
+        if self.grouped:
+            return f"    ({x}, {y})  ours {ours[y, x]}  resvg {theirs[y, x]}"
         centre = self.exact(np.array([x + .5]), np.array([y + .5]))[0][0]
         mean = self.mean(np.array([x]), np.array([y]))[0]
         return (f"    ({x}, {y})  ours {ours[y, x]}  resvg {theirs[y, x]}  "
@@ -201,6 +215,10 @@ def judge(ours, theirs, draws):
     h, w = ours.shape[:2]
     off = np.abs(ours - theirs).max(-1)
     edge = (around(theirs, False) - around(theirs, True)).max(-1) > 2
+    result = {"inside": int(((off > 2) & ~edge).sum()), "edges": int(((off > 64) & edge).sum()), "pixels": w * h,
+              "edge share": edge.mean(), "off": off, "edge": edge}
+    if draws.grouped:
+        return result
     y, x = np.mgrid[0:h, 0:w] + .5
     middle, by = draws.exact(x, y)
     # At the corners, and at those one pixel further.
@@ -219,16 +237,23 @@ def judge(ours, theirs, draws):
         if off_mean.max() > sharp:
             sharp, where = off_mean.max(), (sx[k + off_mean.argmax()], sy[k + off_mean.argmax()])
     far = lambda a: np.where(smooth, np.abs(a - middle).max(-1), 0)
-    return {
-        "inside": int(((off > 2) & ~edge).sum()), "edges": int(((off > 64) & edge).sum()), "pixels": w * h,
-        "edge share": edge.mean(), "smooth": smooth.mean(), "ours": far(ours).max(), "resvg": far(theirs).max(), "sharp": sharp, "where": where, "off": off, "edge": edge,
-    }
+    return result | {"smooth": smooth.mean(), "ours": far(ours).max(), "resvg": far(theirs).max(), "sharp": sharp, "where": where}
+
+
+class Outside(Exception):
+    """The file needs what we don't draw."""
 
 
 def pictures(work, side, name):
-    folder, name = name.split("/")
+    folder, name = name.rsplit("/", 1)
     base = work / side / folder
     files = [base / f"{name}.draws", base / "ours" / f"{name}.pam", base / "resvg" / f"{name}.pam"]
+    if files[0].exists():
+        outside = [n for n in List(files[0]).notes if n.startswith("outside")]
+        if outside:
+            raise Outside("; ".join(outside))
+    elif not files[2].exists():
+        raise Outside("outside: neither reads the file")
     missing = [str(f) for f in files if not f.exists()]
     if missing:
         raise ValueError(f"missing {missing}")
@@ -236,23 +261,26 @@ def pictures(work, side, name):
 
 
 def one(work, side, name):
-    """Whether a file's picture passes, its lines, and the most that it is off."""
+    """Whether a file's picture passes (None: it isn't counted), its lines, and the most that it is off."""
     try:
         draws, ours, theirs = pictures(work, side, name)
         if ours.shape != theirs.shape:
             raise ValueError(f"size {ours.shape} against {theirs.shape}")
+    except Outside as e:
+        return None, f"{name}\t{side}\t{e}", [0., 0., 0.]
     except ValueError as e:
         return False, f"{name}\t{side}\tFAILED: {e}", [0., 0., 0.]
     r = judge(ours, theirs, draws)
     ok = r["inside"] <= 20 and r["edges"] <= .001 * r["pixels"]
-    text = (f"{name}\t{side}\t{r['inside']}\t{r['edges']}\t{r['edge share']:.3f}\t{r['smooth']:.3f}\t"
-            f"{r['ours']:.2f}\t{r['resvg']:.2f}\t{r['sharp']:.2f}\t{'; '.join(draws.notes)}{'' if ok else '  FAILED'}")
+    exact = [f"{r[k]:.{n}f}" if k in r else "-" for k, n in (("smooth", 3), ("ours", 2), ("resvg", 2), ("sharp", 2))]
+    text = "\t".join([name, side, str(r["inside"]), str(r["edges"]), f"{r['edge share']:.3f}", *exact,
+                      "; ".join(draws.notes) + ("" if ok else "  FAILED")])
     if not ok:
         bad = np.argwhere((r["off"] > 2) & ~r["edge"] | (r["off"] > 64) & r["edge"])
         text += "".join("\n" + draws.at(x, y, ours, theirs) for y, x in bad[:: max(1, len(bad) // 4)][:5])
-    if r["sharp"] > 3:
+    if r.get("sharp", 0) > 3:
         text += "\n    furthest off the mean:" + draws.at(*r["where"], ours, theirs)
-    return ok, text, [r["ours"], r["resvg"], r["sharp"]]
+    return ok, text, [r.get(k, 0.) for k in ("ours", "resvg", "sharp")]
 
 
 def main():
@@ -269,13 +297,13 @@ def main():
         results = pool.starmap(one, [(work, side, name) for name in names for side in SIDES], chunksize=1)
     print("file\tside\tpixels off inside\tpixels off at edges\tedge share\tsmooth share\tours off exact\tresvg off exact\tours off mean\tnotes")
     print("\n".join(text for _, text, _ in results))
-    passes = {name: all(r[0] for r in results[2 * i:2 * i + 2]) for i, name in enumerate(names)}
-    enough = sum(passes.values()) >= .95 * len(names)
+    passes = {name: all(r[0] for r in results[2 * i:2 * i + 2]) for i, name in enumerate(names) if results[2 * i][0] is not None}
+    enough = sum(passes.values()) >= .95 * len(passes)
     for folder, least in FOLDERS.items():
         mine = [ok for name, ok in passes.items() if name.startswith(folder + "/")]
         enough &= sum(mine) >= least * len(mine)
         print(f"{sum(mine):4} of {len(mine):4}  {folder}")
-    print(f"{sum(passes.values()):4} of {len(names):4}  in all")
+    print(f"{sum(passes.values()):4} of {len(passes):4}  in all; {len(names) - len(passes)} need what we don't draw")
     ours, resvg, sharp = (max(r[2][k] for r in results) for k in range(3))
     print(f"off at most, in codes of 255: at smooth pixels ours {ours:.2f}, resvg {resvg:.2f}; ours off the mean at sharp ones {sharp:.2f}")
     return int(not enough)

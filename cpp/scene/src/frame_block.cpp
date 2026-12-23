@@ -3,8 +3,6 @@
 #include <algorithm>
 #include <utility>
 
-#include "palladion/scene/description.h"
-
 #if defined(__SANITIZE_ADDRESS__)
 #define PLD_SCENE_ASAN 1
 #elif defined(__has_feature)
@@ -66,7 +64,7 @@ void FrameBlock::free_chunks() {
 }
 
 void FrameBlock::clear() {
-  for (Draw2* d : owners_) d->~Draw2();
+  for (const Owner& o : owners_) o.destroy(o.made);
   owners_.clear();
   const std::size_t now = used(), need = std::max(now, std::exchange(last_used_, now));
   if (chunks_.size() > 1 || bytes() > std::max(4 * need, kFirstChunk)) {

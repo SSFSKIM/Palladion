@@ -29,7 +29,9 @@ when a pose declared there gives the width. Declaring the letters is not refused
 hand-over writes such a text on the lines the build gives it (`palladion.layout.lettered`),
 so its letters are written, morphed and animated where those lines put them.
 
-**Its face.** `font` names a linked family ("Noto Serif", "Palladion Text"); left empty,
+**Its face.** `font` names a linked family ("Noto Serif", "Noto Sans", "Noto Sans Mono",
+"Palladion Text"; "serif", "sans-serif" and "monospace" mean the first three, and another
+name is refused at the build with the list of those there are); left empty,
 the text takes the current theme's `font` when it is built (`palladion.theme.default`),
 Noto Serif unless a project set another: the face Manim's own default resolves to where
 the owner's videos were rendered. The family is written into the node, so a text's face
