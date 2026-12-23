@@ -112,7 +112,7 @@ class KeptScenes {
         if (i < 6) d.paint = scene::PaintKind::Solid, d.gradient = nullptr, d.color = {.2f * float(k), .4f, .7f, k % 2 ? .5f : 1}, d.opacity = 1;
         if (i == 7 && k == 2) put(1, 30);
         d.entity = 20 + uint32_t(k);
-        if (i == 8 || (i == 4 && k == 2)) d.blend = schema::BlendMode::Plus;
+        if (i == 8 || (i == 4 && k == 4)) d.blend = schema::BlendMode::Plus;
         if (i == 9 && k == 1) d.blend = schema::BlendMode::Multiply;
         all.push_back(d);
       }

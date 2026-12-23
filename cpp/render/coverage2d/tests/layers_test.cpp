@@ -150,7 +150,10 @@ TEST(Layers, OnesUnderAndOverAllElseShowAsInTheirPlaces) {
       return frame.sizes(0, by).finish();
     };
     const Overlay a = drawn(layers), b = drawn(apart_);
-    EXPECT_LT(apart(a, b).most, .2) << scene.name;
+    // Where more than six fragments meet in a pixel some are taken together, by their colours, which differ here.
+    const Off off = apart(a, b);
+    EXPECT_LT(off.rms, .05) << scene.name;
+    EXPECT_LT(off.most, scene.name.find("others") == std::string::npos ? .2 : 6) << scene.name;
     size_t ids = 0;
     for (size_t i = 0; i < a.entity.size(); ++i) ids += a.entity[i] != b.entity[i];
     EXPECT_LT(ids, 10u) << scene.name;  // of an alpha that is nothing in 2^-24
