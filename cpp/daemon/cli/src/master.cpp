@@ -48,8 +48,8 @@ bool say(const std::string& why) {
 
 // What assembly needs of the video, in Flicks from its first frame.
 struct Plan {
-  bool film = false;               // or one package, which is one shot
-  std::vector<Film::Shot> shots;
+  bool one = true;  // a package, which is a film's one shot here; else a film
+  Film film;
   media::Rate rate;
   std::uint64_t frames = 0;
   std::int64_t length = 0;
@@ -88,11 +88,18 @@ bool resolve(const fs::path& blobs, const std::string& hex, const std::string& n
   return true;
 }
 
-// One package's part of the plan: `shot`'s sound, words and clips, placed by the shot's clock. A cut cuts the picture
-// alone, so what the shot says is all there; what its generated clips sound like goes with their picture. For a package
-// that is the whole video, `shot` is filled from it.
-bool add_shot(const MasterOptions& o, Film::Shot& shot, Plan& p, std::vector<std::pair<std::int64_t, std::int64_t>>& spoken) {
-  const std::string which = p.film ? "shot \"" + shot.name + "\": " : "";
+struct Spoken {
+  std::int64_t start = 0;
+  std::size_t stem = 0, shot = 0;  // their places in the plan
+  auto operator<=>(const Spoken&) const = default;
+};
+
+// One package's part of the plan: a shot's sound, words and clips, placed by the shot's clock. A cut cuts the picture
+// alone, so what the shot says is all there; what its generated clips sound like goes with their picture. A
+// passage fades that with the picture, and nothing else. For a package that is the whole video, the shot is filled from it.
+bool add_shot(const MasterOptions& o, std::size_t index, Plan& p, std::vector<Spoken>& spoken) {
+  Film::Shot& shot = p.film.shots[index];
+  const std::string which = !p.one ? "shot \"" + shot.name + "\": " : "";
   std::string error;
   const std::optional<std::vector<std::uint8_t>> file = ir::read_file(shot.package, error);
   if (!file) return say(which + "cannot read the package: " + error);
@@ -114,7 +121,7 @@ bool add_shot(const MasterOptions& o, Film::Shot& shot, Plan& p, std::vector<std
       r->den() <= 0 || r->num() > 0xFFFFFFFFll || r->den() > 0xFFFFFFFFll)
     return say(which + shot.package.string() + " has no solved timeline at a rate a video can carry");
   const std::int64_t frames = solved->Get(comp->timing()->root())->end();
-  if (!p.film) {
+  if (p.one) {
     p.rate = {std::uint32_t(r->num()), std::uint32_t(r->den())};
     shot.end = frames;
   } else if (std::uint64_t(r->num()) * p.rate.den != std::uint64_t(p.rate.num) * std::uint64_t(r->den())) {
@@ -142,7 +149,7 @@ bool add_shot(const MasterOptions& o, Film::Shot& shot, Plan& p, std::vector<std
         for (const S::SpokenWord* w : *n.words()) u.words.push_back({w->c0(), w->c1(), w->t0(), w->t1()});
         p.utterances.push_back(std::move(u));
       }
-      spoken.emplace_back(s.start, std::int64_t(p.stems.size()));
+      spoken.push_back({s.start, p.stems.size(), index});
       p.digests.push_back(hex);
       p.stems.push_back(std::move(s));
       ++p.narrations;
@@ -166,6 +173,10 @@ bool add_shot(const MasterOptions& o, Film::Shot& shot, Plan& p, std::vector<std
       if (s.duration <= 0) continue;
       s.fadeOut = media::kFlicksPerSecond / 200;
       s.fadeIn = s.from ? s.fadeOut : 0;
+      // In a passage it rises or falls with its picture; one that begins or ends inside rises or falls over what is left of it.
+      const std::int64_t risen = clock + (shot.first + shot.in) * frame, falling = clock + (shot.end - shot.out) * frame;
+      if (shot.in) s.fadeIn = std::max(s.fadeIn, std::min(risen - s.start, s.duration));
+      if (shot.out) s.fadeOut = std::max(s.fadeOut, std::min(s.start + s.duration - falling, s.duration));
       const std::string hex = hex_of(std::span(pkg.blobs()->Get(c->file()->blob())->digest()->bytes()->Data(), 32));
       if (!resolve(o.blobs, hex, s.name, &s.file)) return false;
       p.digests.push_back(hex);
@@ -203,16 +214,23 @@ bool add_shot(const MasterOptions& o, Film::Shot& shot, Plan& p, std::vector<std
 }
 
 // What only the whole film shows of its speech: two shots' lines over each other, and one the film ends in.
-bool speech_fits(const Plan& p, std::vector<std::pair<std::int64_t, std::int64_t>> spoken) {
+bool speech_fits(const Plan& p, std::vector<Spoken> spoken) {
   std::ranges::sort(spoken);
   const auto seconds = [](std::int64_t flicks) { return number(double(flicks) / media::kFlicksPerSecond); };
   const media::Stem* last = nullptr;  // that ends last of those before
-  for (const auto& [start, i] : spoken) {
-    const media::Stem& s = p.stems[std::size_t(i)];
-    if (last && last->start + last->duration > start)
-      return say(s.name + " starts at " + seconds(start) + " s of the film, and " + last->name + " is spoken until " +
-                 seconds(last->start + last->duration) + " s");
-    if (!last || s.start + s.duration > last->start + last->duration) last = &s;
+  std::size_t its = 0;                // shot
+  for (const Spoken& x : spoken) {
+    const media::Stem& s = p.stems[x.stem];
+    if (last && last->start + last->duration > x.start) {
+      const bool dissolve = std::ranges::any_of(p.film.passages, [&](const Film::Passage& a) {
+        return a.dissolve && std::size_t(a.after) >= std::min(its, x.shot) && std::size_t(a.after) < std::max(its, x.shot);
+      });
+      return say(s.name + " starts at " + seconds(x.start) + " s of the film, and " + last->name + " is spoken until " +
+                 seconds(last->start + last->duration) + " s" +
+                 (its == x.shot ? "" : std::string("; what moves them is the shots' until= and picture_from=") +
+                                           (dissolve ? ", and a shorter dissolve between them" : "")));
+    }
+    if (!last || s.start + s.duration > last->start + last->duration) last = &s, its = x.shot;
   }
   // A line's last frame is a whole one, so its sound may end up to a frame after the scene.
   if (last && last->start + last->duration > p.length + p.length / std::int64_t(p.frames))
@@ -225,7 +243,6 @@ std::optional<Plan> plan_of(const MasterOptions& o) {
   std::ifstream in(o.package, std::ios::binary);
   if (!in) return say("cannot read " + o.package.string()), std::nullopt;
   Plan p;
-  std::vector<Film::Music> music;
   char open[64];
   in.read(open, sizeof open);
   if (looks_like_film({open, std::size_t(in.gcount())})) {
@@ -235,20 +252,20 @@ std::optional<Plan> plan_of(const MasterOptions& o) {
     if (!film) return say(o.package.string() + ": " + error), std::nullopt;
     if (!o.package_hash.empty())
       return say("--package-hash is a package's, and " + o.package.string() + " is a film, which names those of its shots"), std::nullopt;
-    p.film = true;
+    p.one = false;
     p.rate = {film->rate_num, film->rate_den};
-    p.shots = std::move(film->shots), music = std::move(film->music);
+    p.film = *std::move(film);
   } else {
-    p.shots.push_back({"", o.package, o.package_hash, 0, 0, 0});
+    p.film.shots.push_back({.name = "", .package = o.package, .package_hash = o.package_hash});
   }
-  std::vector<std::pair<std::int64_t, std::int64_t>> spoken;  // (start, stem)
-  for (Film::Shot& s : p.shots)
-    if (!add_shot(o, s, p, spoken)) return std::nullopt;
+  std::vector<Spoken> spoken;
+  for (std::size_t i = 0; i < p.film.shots.size(); ++i)
+    if (!add_shot(o, i, p, spoken)) return std::nullopt;
   const std::int64_t frame = media::kFlicksPerSecond * p.rate.den / p.rate.num;
-  p.frames = std::uint64_t(p.shots.back().at + p.shots.back().frames());
+  p.frames = std::uint64_t(p.film.frames());
   p.length = std::int64_t(p.frames) * frame;
-  if (p.film && !speech_fits(p, std::move(spoken))) return std::nullopt;
-  for (const Film::Music& m : music) {
+  if (!p.one && !speech_fits(p, std::move(spoken))) return std::nullopt;
+  for (const Film::Music& m : p.film.music) {
     media::Stem s;
     s.name = "music \"" + m.name + "\"";
     s.start = m.start * frame, s.duration = (m.end - m.start) * frame;
@@ -508,14 +525,19 @@ bool make_sound(const Plan& plan, const MasterOptions& o, const media::EntryDir&
 }
 
 // The list of the video's frames, as the encode job writes one; a frame of a chunk made before has the source "chunk".
-// Frames count from the video's first; a film's list says which frames are whose.
+// Frames count from the video's first; a film's list says which frames are whose, and which a passage's, by the names of
+// both its shots.
 std::string listing_of(const Plan& plan, const std::vector<Picture>& pictures, const std::string& sink) {
   static constexpr const char* kSource[] = {"rendered", "reused", "cached"};
-  std::string frames, chunks, shots;
+  std::string frames, chunks, shots, passages;
+  const std::vector<Film::Part> parts = plan.film.parts();
+  const auto drawn_by = [](const Picture& p) {
+    return "\"renderer\": " + escape(p.renderer) + ", \"loop_refused\": " + (p.loop_refused.empty() ? "null" : escape(p.loop_refused)) + "}";
+  };
   const auto n = [](auto v) { return std::to_string(v); };
   for (std::size_t s = 0; s < pictures.size(); ++s) {
     const Picture& p = pictures[s];
-    const Film::Shot& shot = plan.shots[s];
+    const Film::Part& part = parts[s];
     const auto hash_at = [&](std::int64_t f) {
       ir::Hash h;
       std::copy_n(p.frame_keys.begin() + f * 32, 32, h.bytes.begin());
@@ -526,25 +548,36 @@ std::string listing_of(const Plan& plan, const std::vector<Picture>& pictures, c
       // A chunk another machine made has frames of that machine's epoch.
       const ir::Hash epoch = ir::Hash::from_hex(c.render_epoch).value_or(ir::Hash{});
       for (std::int64_t i = 0; i < c.count; ++i)
-        frames += std::string(frames.empty() ? "" : ",\n") + "    {\"frame\": " + n(shot.at + c.first + i) +
+        frames += std::string(frames.empty() ? "" : ",\n") + "    {\"frame\": " + n(part.at + c.first + i) +
                   ", \"render_key\": \"" + ir::render_key(hash_at(c.first + i), preset, epoch).hex() + "\", \"source\": \"" +
                   (c.made && std::size_t(i) < c.sources.size() && c.sources[std::size_t(i)] < 3 ? kSource[c.sources[std::size_t(i)]]
                                                                                                : "chunk") +
                   "\"}";
-      chunks += std::string(chunks.empty() ? "" : ",\n") + "    {\"first\": " + n(shot.at + c.first) + ", \"count\": " +
+      chunks += std::string(chunks.empty() ? "" : ",\n") + "    {\"first\": " + n(part.at + c.first) + ", \"count\": " +
                 n(c.count) + ", \"key\": \"" + c.key + "\", \"render_epoch\": \"" + c.render_epoch + "\", \"made\": " +
                 (c.made ? "true" : "false") + "}";
     }
+    if (part.passage) {
+      const Film::Passage& passage = plan.film.passages[part.index];
+      std::string names;
+      if (passage.before) names = escape(plan.film.shots[std::size_t(passage.after)].name);
+      if (passage.behind) names += (names.empty() ? "" : ", ") + escape(plan.film.shots[std::size_t(passage.after + 1)].name);
+      passages += std::string(passages.empty() ? "" : ",\n") + "    {\"shots\": [" + names + "], \"kind\": \"" +
+                  (passage.dissolve ? "dissolve" : "through") + "\", \"at\": " + n(part.at) + ", \"frames\": " + n(part.frames) + ", " +
+                  drawn_by(p);
+      continue;
+    }
+    const Film::Shot& shot = plan.film.shots[part.index];
     shots += std::string(shots.empty() ? "" : ",\n") + "    {\"name\": " + escape(shot.name) + ", \"at\": " + n(shot.at) +
-             ", \"first\": " + n(shot.first) + ", \"end\": " + n(shot.end) + ", \"package_hash\": \"" + shot.package_hash +
-             "\", \"renderer\": " + escape(p.renderer) + ", \"loop_refused\": " +
-             (p.loop_refused.empty() ? "null" : escape(p.loop_refused)) + "}";
+             ", \"first\": " + n(shot.first) + ", \"end\": " + n(shot.end) + ", \"package_hash\": \"" + shot.package_hash + "\", " +
+             drawn_by(p);
   }
   const Picture& p = pictures[0];
   return "{\n  \"format\": \"palladion.encode/0\",\n  \"sink\": \"" + sink + "\",\n  \"width\": " + n(p.width) +
          ",\n  \"height\": " + n(p.height) + ",\n  \"rate\": \"" + p.rate.str() + "\",\n  \"preset_key\": \"" +
          p.preset_key + "\",\n  \"render_epoch\": \"" + p.render_epoch + "\",\n" +
-         (plan.film ? "  \"shots\": [\n" + shots + "\n  ],\n" : "") + "  \"chunks\": [\n" + chunks +
+         (plan.one ? "" : "  \"shots\": [\n" + shots + "\n  ],\n") +
+         (passages.empty() ? "" : "  \"passages\": [\n" + passages + "\n  ],\n") + "  \"chunks\": [\n" + chunks +
          "\n  ],\n  \"frames\": [\n" + frames + "\n  ]\n}\n";
 }
 
@@ -613,7 +646,7 @@ bool master(Client& client, const MasterOptions& o) {
   if (o.cache) po.store = chunks;
   po.from = o.chunk_dirs, po.builds = o.accepted_builds;
   const auto picture_start = std::chrono::steady_clock::now();
-  std::optional<std::vector<Picture>> pictures = make_pictures(client, po, plan->shots);
+  std::optional<std::vector<Picture>> pictures = make_pictures(client, po, plan->film);
   const double encode_seconds = seconds_since(picture_start);
   bool ok = pictures.has_value();
   if (sound && !mixed.get()) ok = say(sound_error);
@@ -683,7 +716,7 @@ bool master(Client& client, const MasterOptions& o) {
          (p.loop_refused.empty() ? "null" : escape(p.loop_refused)) + ", \"typeset_calls\": " + n(p.typeset_calls) + ", \"backend_errors\": " +
          n(p.backend_errors) + ", \"plan_seconds\": " + number(p.plan_seconds) + ", \"job_seconds\": " +
          number(p.job_seconds) + "}, \"master\": {\"out\": " + escape(o.out.string()) + ", \"captions\": " +
-         (captions.empty() ? "null" : escape(captions)) + ", \"shots\": " + n(plan->shots.size()) + ", \"narrations\": " + n(plan->narrations) + ", \"sounds\": " + n(plan->sounds) +
+         (captions.empty() ? "null" : escape(captions)) + ", \"shots\": " + n(plan->film.shots.size()) + ", \"narrations\": " + n(plan->narrations) + ", \"sounds\": " + n(plan->sounds) +
          ", \"loudness\": " + (track.loudness < -1e8 ? "null" : number(track.loudness)) + ", \"loudness_in\": " +
          (track.loudness_in < -1e8 ? "null" : number(track.loudness_in)) + ", \"gain_db\": " + number(track.gain_db) +
          ", \"limited_db\": " + number(track.limited_db) + ", \"sound_kept\": " + (track.kept ? "true" : "false") +

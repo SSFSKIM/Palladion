@@ -1,0 +1,49 @@
+#include "mixed.h"
+
+#include <numeric>
+#include <string_view>
+#include <vector>
+
+namespace palladion::daemon::jobs::detail {
+
+void check_mixed(const std::string& what, std::span<const W::MixedFrame> given, std::uint32_t packages,
+                 std::span<const std::int64_t> frames) {
+  for (std::size_t i = 0; i < given.size(); ++i) {
+    const W::MixedFrame& m = given[i];
+    const auto wrong = [&](const std::string& why) { throw JobError(what + ": frame " + std::to_string(i) + " of the mixed ones: " + why); };
+    if (m.over() != W::Over::Picture && m.over() != W::Over::Color) wrong("it is over neither a picture nor a colour");
+    if (m.weight_den() <= 0 || m.weight_num() <= 0 || m.weight_num() > m.weight_den())
+      wrong("its weight, " + std::to_string(m.weight_num()) + "/" + std::to_string(m.weight_den()) + ", is not above 0 and at most 1");
+    if (m.over() == W::Over::Color && m.color() > 0xFFFFFF) wrong("its colour is not 0xRRGGBB");
+    const auto picture = [&](std::uint32_t package, std::int64_t frame) {
+      if (package >= packages) wrong("the request names " + std::to_string(packages) + " packages, and it is of number " + std::to_string(package));
+      if (frame < 0 || (package < frames.size() && frame >= frames[package]))
+        wrong("its package has no frame " + std::to_string(frame));
+    };
+    picture(m.package(), m.frame());
+    if (m.over() == W::Over::Picture) picture(m.over_package(), m.over_frame());
+  }
+}
+
+ir::Hash mixed_key(const W::MixedFrame& m, const ir::Hash& first, const ir::Hash& second) {
+  constexpr std::string_view kFormula = "mix/1";  // another formula has another
+  std::vector<std::uint8_t> b(kFormula.begin(), kFormula.end());
+  b.push_back(0);
+  const auto number = [&](std::uint64_t v) {
+    for (int i = 0; i < 8; ++i) b.push_back(std::uint8_t(v >> (8 * i)));
+  };
+  b.insert(b.end(), first.bytes.begin(), first.bytes.end());
+  b.push_back(std::uint8_t(m.over()));
+  if (m.over() == W::Over::Color) number(m.color());
+  else b.insert(b.end(), second.bytes.begin(), second.bytes.end());
+  const std::int64_t common = std::gcd(m.weight_num(), m.weight_den());
+  number(std::uint64_t(m.weight_num() / common));
+  number(std::uint64_t(m.weight_den() / common));
+  return ir::blake3(b);
+}
+
+void require_mixing(const std::string& job) {
+  throw LoopRefusal(job + ": a frame made of two pictures, as a film's passage has them, is not drawn yet");
+}
+
+}  // namespace palladion::daemon::jobs::detail

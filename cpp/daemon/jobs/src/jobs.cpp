@@ -39,6 +39,7 @@
 #include "encode_seam.h"
 #include "frame_files.h"
 #include "frame_keys.h"
+#include "mixed.h"
 #include "png.h"
 #include "publish_order.h"
 #include "render_job.h"
@@ -576,12 +577,22 @@ Painter frames_painter(const char* job, const flatbuffers::String* asked, const 
   return daemons_own();
 }
 
+bool mixes(const W::FrameRequest& r) { return r.mixed() != nullptr; }
+bool mixes(const W::SheetRequest& r) {
+  return r.parts() && std::ranges::any_of(*r.parts(), [](const W::SheetPart* p) { return p->mixed() && p->mixed()->size(); });
+}
+
 // A picture that somebody waits for, with who draws it (ipc/frame_path.h): whom the request names, and else the loop, but on
 // a Mac only while it makes a video (loop_draws_pictures) or for a package that it alone can draw (LoopOnly). What the loop
 // refuses by default the present renderer draws: the job begins again, and writes over what it had written.
 template <class Request, JobReply (*Job)(const JobRequest&, Painter, bool)>
 JobReply painted(const JobRequest& q) {
   const Request& r = request<Request>(q);
+  if (mixes(r)) {  // the loop's or nobody's
+    if (r.renderer() && r.renderer()->string_view() == name(Painter::Present))
+      throw JobError("only the frame loop makes a frame of two pictures, as a film's passage has them");
+    return Job(q, Painter::Loop, false);
+  }
   const std::string_view by = r.renderer() ? r.renderer()->string_view() : std::string_view();
   if (!by.empty() && by != name(Painter::Loop) && by != name(Painter::Present))
     throw JobError("renderer " + std::string(by.substr(0, 40)) + " is not \"loop\" or \"present\"");
@@ -845,6 +856,14 @@ void require_parts(const W::SheetRequest& r) {
   for (std::uint32_t k = 0; k < r.parts()->size(); ++k) {
     const W::SheetPart& p = *r.parts()->Get(k);
     const std::string which = "part " + std::to_string(k + 1) + " of the sheet";
+    if (p.mixed() && p.mixed()->size()) {
+      if ((p.package() && p.package()->size()) || (p.frames() && p.frames()->size()))
+        throw JobError(which + " has frames made of two pictures, and frames of one package");
+      check_mixed(which, frames_in(*p.mixed()), p.packages() ? p.packages()->size() : 0);
+      if (p.labels() && p.labels()->size() != p.mixed()->size())
+        throw JobError(which + " has " + std::to_string(p.labels()->size()) + " labels for " + std::to_string(p.mixed()->size()) + " frames");
+      continue;
+    }
     if (!p.package() || !p.package()->size()) throw JobError(which + " names no package");
     const std::uint32_t frames = p.frames() ? p.frames()->size() : 0;
     if (!frames) throw JobError(which + " (" + p.package()->str() + ") names no frames");
@@ -897,6 +916,7 @@ JobReply sheet_job(const JobRequest& q, Painter by, bool by_default) {
   flatbuffers::FlatBufferBuilder fbb;
   const auto* parts = r.parts() && r.parts()->size() ? r.parts() : nullptr;
   if (parts) require_parts(r);
+  if (mixes(r)) require_mixing("sheet");  // before anything is drawn
   // The package open now, and what draws it: one is closed before the next is opened.
   std::unique_ptr<dl::PackageFrames> pkg;
   std::unique_ptr<PicturePath> path;
@@ -1211,6 +1231,10 @@ JobReply frame_job(const JobRequest& q, Painter by, bool by_default) {
   const auto job_start = std::chrono::steady_clock::now();
   Laps laps;
   const W::FrameRequest& r = request<W::FrameRequest>(q);
+  if (mixes(r)) {
+    check_mixed("frame", {r.mixed(), 1}, r.packages() ? r.packages()->size() : 0);
+    require_mixing("frame");
+  }
   const std::uint64_t calls = typeset_calls_on_this_thread();
   ir::Diagnostics d;
   flatbuffers::FlatBufferBuilder fbb;
