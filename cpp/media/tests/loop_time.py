@@ -90,9 +90,8 @@ def main() -> int:
                     for path in ("present", "loop") if block % 2 == 0 else ("loop", "present"):
                         runtime = Path(tempfile.mkdtemp(prefix="pld-run-", dir="/tmp"))
                         env = {**base, "PALLADION_RUNTIME_DIR": str(runtime), "PALLADION_DAEMON": str(BIN / "palladiond"),
-                               "PALLADION_CACHE_DIR": str((scratch if a.kept_pipelines else runtime) / "cache")}
-                        if path == "loop":
-                            env["PALLADION_FRAME_PATH"] = "loop"
+                               "PALLADION_CACHE_DIR": str((scratch if a.kept_pipelines else runtime) / "cache"),
+                               "PALLADION_FRAME_PATH": path}  # both named: unset, a video is the loop's on Linux
                         if a.cold_driver:
                             (runtime / "driver").mkdir()
                             env["__GL_SHADER_DISK_CACHE_PATH"] = str(runtime / "driver")
