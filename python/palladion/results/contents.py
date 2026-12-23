@@ -22,6 +22,7 @@ import hashlib
 import importlib.util
 import os
 import pickle
+import random
 import sys
 import types
 import warnings
@@ -42,12 +43,13 @@ NOT_THE_SCRIPTS = {"time": "the clock", "secrets": "chance", "uuid": "chance", "
 ALLOWED = {"os.path.join", "os.path.basename", "os.path.dirname", "os.path.split", "os.path.splitext", "os.path.normpath",
            "sys.float_info", "sys.maxsize", "sys.stdout", "sys.stderr", "sys.byteorder"}
 NOW = {"now", "today", "utcnow"}
+SHARED = random._inst  # what `random.random` and the others draw from
 PLAIN = (bool, int, float, complex, str, bytes, tuple, list, dict, set, np.ndarray)
 UNSEEN = {"input", "eval", "exec", "globals", "locals", "vars", "id", "hash", "__import__"}  # builtins
 # Attributes: what they give of a class or a function is not in its digest, or is of a file.
 UNREAD = {"__subclasses__": "looks for the subclasses there are", "__doc__": "reads a docstring", "__globals__": "reads code itself",
-          "__code__": "reads code itself", "__closure__": "reads code itself", "exists": "looks for a file",
-          "is_file": "looks for a file", "is_dir": "looks for a file", "iterdir": "looks for files", "stat": "looks at a file"}
+          "__code__": "reads code itself", "__closure__": "reads code itself", "is_file": "looks for a file",
+          "is_dir": "looks for a file"}
 SEEDED = {"default_rng", "RandomState", "SeedSequence", "PCG64", "PCG64DXSM", "MT19937", "Philox", "SFC64", "Random", "SystemRandom"}
 CLASS_MACHINERY = {"__module__", "__dict__", "__weakref__", "__doc__", "__qualname__", "__firstlineno__",
                    "__static_attributes__", "__annotations__", "__abstractmethods__", "_abc_impl", "__dataclass_fields__",
@@ -111,6 +113,7 @@ class _Code:
 
         self.reads: dict[str, dict[tuple, None]] = {}
         self.imports: dict[tuple, None] = {}
+        self.attributes: set[str] = set()
         self.wrong = ""
         self.h = hashlib.blake2b(digest_size=20)
         self._dis, self._constants = dis, Inputs.__new__(Inputs)
@@ -143,8 +146,10 @@ class _Code:
                         break
                     chain.append(after.argval)
                 self.reads.setdefault(name, {})[tuple(chain)] = None
-            elif op in ("LOAD_ATTR", "LOAD_METHOD") and name in UNREAD:
-                self.wrong = self.wrong or f"it {UNREAD[name]} (.{name}), which its digest does not hold"
+            elif op in ("LOAD_ATTR", "LOAD_METHOD"):
+                self.attributes.add(name)
+                if name in UNREAD:
+                    self.wrong = self.wrong or f"it {UNREAD[name]} (.{name}), which its digest does not hold"
             elif op == "IMPORT_NAME":
                 names, level = all_of_them[i - 1].argval, all_of_them[i - 2].argval
                 self.imports[name, level or 0, tuple(names or ())] = None
@@ -205,8 +210,8 @@ def _sdk() -> bytes:
 
 
 @functools.cache
-def _computer() -> tuple:
-    """Python, its packages, and what NumPy and its BLAS choose their code and their threads by."""
+def _computer() -> dict[str, bytes]:
+    """Digests of Python, its packages, and what NumPy and its BLAS choose their code and their threads by."""
     installed = sorted({n for d in sys.path if os.path.basename(d) in ("site-packages", "dist-packages") and os.path.isdir(d)
                         for n in os.listdir(d) if n.endswith((".dist-info", ".egg-info"))})
     try:
@@ -218,16 +223,20 @@ def _computer() -> tuple:
     except AttributeError:  # macOS
         processors = os.cpu_count()
     threads = {k: v for k, v in sorted(os.environ.items()) if k.endswith("_NUM_THREADS") or k.startswith("NPY_")}
-    return (("the installed packages", (sys.version, installed, _files("numpy"))),
-            ("the processor and its threads", (os.uname().machine, sorted(k for k, on in features.items() if on),
-                                               processors, threads)))
+    parts = {"the installed packages": (sys.version, installed, _files("numpy")),
+             "the processor and its threads": (os.uname().machine, sorted(k for k, on in features.items() if on),
+                                               processors, threads)}
+    return {name: hashlib.blake2b(repr(part).encode(), digest_size=20).digest() for name, part in parts.items()}
 
 
 def settings() -> tuple:
     """What a library computes by that is set in one place for all: name and value."""
-    found = [("NumPy's error settings", np.geterr()), ("NumPy's print options", np.get_printoptions())]
+    printing = np.get_printoptions()
+    chosen = printing.pop("formatter", None)
+    found = [("NumPy's error settings", repr(np.geterr())), ("NumPy's print options", (repr(printing), chosen))]
     if "decimal" in sys.modules:
-        found.append(("decimal's context", repr(sys.modules["decimal"].getcontext())))
+        c = sys.modules["decimal"].getcontext()  # but for its flags, which say what has happened
+        found.append(("decimal's context", repr((c.prec, c.rounding, c.Emin, c.Emax, c.capitals, c.clamp, c.traps))))
     if "mpmath" in sys.modules:
         found.append(("mpmath's precision", sys.modules["mpmath"].mp.prec))
     return tuple(found)
@@ -237,9 +246,7 @@ def shared() -> tuple:
     """What the whole process shares and a function may change without giving it: name and value. First the generators
     that everybody draws from."""
     found = [("NumPy's shared generator", _spread(np.random.get_state(legacy=False)))]
-    if "random" in sys.modules:
-        found.append(("random's shared generator", sys.modules["random"].getstate()))
-    found += [("the recursion limit", sys.getrecursionlimit()), ("the filters of warnings", list(warnings.filters))]
+    found += [("random's shared generator", random.getstate()), ("the recursion limit", sys.getrecursionlimit()), ("the filters of warnings", list(warnings.filters))]
     return tuple(found)
 
 
@@ -273,6 +280,11 @@ class _Body:
 kept: dict[types.FunctionType, types.FunctionType] = {}  # what `P.cached` made -> the function it marks
 
 
+def _set_on(mark: types.FunctionType) -> dict:
+    """What the script has set on a marked function: `liquid.steps = 0`."""
+    return {k: x for k, x in vars(mark).items() if k != "__wrapped__"}
+
+
 def _by_name(x) -> str | None:
     """The module that a class or a function of an installed package's or of Python's is in, there under its own name."""
     for name in {x.__module__, x.__globals__.get("__name__") if isinstance(x, types.FunctionType) else x.__module__}:
@@ -293,9 +305,9 @@ def vars_of(v) -> dict | None:
         return None
 
 
-def _of_numbers(x) -> bool:
+def of_numbers(x) -> bool:
     """Whether its hash is the same in every process."""
-    return type(x) in (int, float, bool, complex) or isinstance(x, np.number) or type(x) is tuple and all(map(_of_numbers, x))
+    return type(x) in (int, float, bool, complex) or isinstance(x, np.number) or type(x) is tuple and all(map(of_numbers, x))
 
 
 def _row(v) -> bytes | None:
@@ -308,14 +320,20 @@ def _row(v) -> bytes | None:
 
 
 class Inputs:
-    """The digests of everything `f(*args, **kwargs)` computes from, by name (`parts`), and of them all (`key`)."""
+    """The digests of everything `mark(*args, **kwargs)` computes from, by name (`parts`), and of them all (`key`), where
+    `mark` is what `P.cached` made of a function. Given what they were `before` the function ran, what a library's object
+    or a `cached_property` has since kept for itself is no change."""
 
-    def __init__(self, f: types.FunctionType, args: tuple, kwargs: dict):
+    def __init__(self, mark: types.FunctionType, args: tuple, kwargs: dict, before: Inputs | None = None):
         self._empty(None)
         self.kinds: dict[str, type] = {}
-        for name, value in (*_computer(), *settings()):
+        self.before = before
+        f = kept[mark]
+        self.parts.update(_computer())
+        for name, value in settings():
             self._part(name, value)
         self._part("its code", f)
+        self._part("an attribute set on it", _set_on(mark))
         names = f.__code__.co_varnames[:f.__code__.co_argcount]
         for i, a in enumerate(args):
             self._part(f"the argument {names[i] if i < len(names) else i + 1}", a)
@@ -333,6 +351,7 @@ class Inputs:
         self.h, self.parts, self.seen = h, {}, {}
         self.waiting, self.functions = [], set()  # to look into, and what was: functions and classes
         self.where: dict[str, tuple] = {}  # of the parts that are names of modules
+        self.before, self.held = None, {}  # by an object's id, the names of what it holds and whether that is None
 
     def _part(self, name: str, value) -> None:
         self.h = hashlib.blake2b(digest_size=20)
@@ -411,6 +430,10 @@ class Inputs:
             self.value(v.__self__)
         elif isinstance(v, types.BuiltinFunctionType) and (v.__self__ is None or isinstance(v.__self__, types.ModuleType)):
             self._library(v.__module__ or "builtins", v.__qualname__)
+        elif v is np.random.mtrand._rand or v is SHARED:
+            self._put("shared generator")  # its state is the process's, and `shared` sees whether it is drawn from
+        elif t is np.vectorize:  # but for the ufunc that it makes at its first call
+            self.value([v.pyfunc, v.otypes, v.signature, v.excluded, v.cache])
         elif isinstance(v, functools._lru_cache_wrapper):
             self._put("cached", v.cache_parameters())
             self.value(v.__wrapped__)
@@ -419,7 +442,7 @@ class Inputs:
 
     def _set(self, v, t: type) -> None:
         """Without its order, which differs from process to process; but numbers lie in the same one in each."""
-        if all(map(_of_numbers, v)):
+        if all(map(of_numbers, v)):
             self._put(t.__name__ + " of numbers", len(v))
             for x in v:
                 self.value(x)
@@ -449,18 +472,42 @@ class Inputs:
             self._library(home[0], made)
             return
         self._put("object", len(made))
-        for part in made[:3]:
-            self.value(part)
+        self.value(made[0])
+        self.value(made[1])
+        if own is not None:
+            settled = self._settled(v, t, own)
+            if isinstance(made[2] if len(made) > 2 else None, dict) and made[2].keys() == own.keys():
+                self.value(list(settled.items()))
+                made, own = (*made[:2], None, *made[3:]), None
+            else:
+                own = settled
+        self.value(made[2] if len(made) > 2 else None)
         for items in made[3:5]:
             for x in items or ():
                 self.value(x)
         for part in made[5:]:
             self.value(part)
         if own and not _by_name(t):  # a pickle may leave out what an author's object holds
-            self.value(own)
+            self.value(list(own.items()))
+
+    def _settled(self, v, t: type, own: dict) -> dict:
+        """What the object holds, without what it has kept for itself since the function ran."""
+        self.held[id(v)] = {k: x is None for k, x in own.items()}
+        was = self.before.held.get(id(v)) if self.before is not None else None
+        if was is None:
+            return own
+        library, settled = _by_name(t), {}
+        for k, x in own.items():
+            if library and was.get(k):  # nothing before
+                settled[k] = None
+            elif k in was or not (library or isinstance(getattr(t, k, None), functools.cached_property)):
+                settled[k] = x
+        return settled
 
     def _function(self, f: types.FunctionType) -> None:
-        f = kept.get(f, f)
+        if f in kept:
+            self.value(_set_on(f))
+            f = kept[f]
         module = f.__globals__.get("__name__") or ""  # where its code is: a decorator's may bear another's name
         if module.partition(".")[0] == "palladion":
             if not module.startswith(NUMERIC) or f.__name__ in ("set_theme", "random_bright_color"):
@@ -579,6 +626,8 @@ class Inputs:
                 else:
                     self.parts[name] = b"absent"
         for module, level, wanted in code.imports:
+            if module == "datetime" and NOW & code.attributes:
+                raise Refused("it reads the clock (datetime), which is another at every run")
             self._import(module, level, wanted, names)
 
     def _read(self, name: str, names: dict, at: str, chain: tuple) -> None:
@@ -607,8 +656,9 @@ class Inputs:
     def _of_library(self, name: str, module: types.ModuleType, what: str) -> None:
         self.h = hashlib.blake2b(digest_size=20)
         self._library(module.__name__.replace("posixpath", "os.path"), what)
-        if type(x := getattr(module, what, None)) in PLAIN:  # a setting, which the script may have changed
-            self.value(x)
+        x = getattr(module, what, None)
+        if type(x) in PLAIN or isinstance(x, types.FunctionType) and of_the_author(x.__code__.co_filename):
+            self.value(x)  # a setting, or a function that the script has put there
         self.parts[name] = self.h.digest()
 
     def _import(self, module: str, level: int, wanted: tuple, names: dict) -> None:

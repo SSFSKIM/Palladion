@@ -58,10 +58,11 @@ The name is `functools.cache`'s, which the authors, all of them models, know.
 - While it runs: any file or directory opened, any program or connection started, by Python's audit events. They come
   from whatever library does it.
 - After it has run: everything it reaches is hashed again. What is another now is named: an argument or a global filled
-  in place, or a generator it shares with the rest of the script. NumPy's and `random`'s shared generators, the recursion
+  in place, or a generator it shares with the rest of the script. What a library's object or a `cached_property` has kept
+  for itself meanwhile is no change. NumPy's and `random`'s shared generators, the recursion
   limit and the filters of warnings are compared too. A generator of its own, made inside from a number, is fine.
-- From what it gives: an object of a scene, a generator, or one of the author's objects that it was given and that is
-  equal only to itself, since a copy would not be found by it.
+- From what it gives: an object of a scene, a generator, a set of numbers that would come back in another order, or an
+  object that it was given and that is equal only to itself, since a copy would not be found by it.
 
 **Both runs go on alike.** What the function gives is taken from its written form on the first run as on the next, so
 arrays are read-only copies on both, laid out in memory as they were. No later write reaches what is stored. What it
@@ -70,8 +71,8 @@ prints and warns of is stored and said again.
 **What differs from the unmarked script,** on every run alike: writing into an array it gave is an error, whose text names
 the mark; and where it hands back an argument or a global itself, a later write to that one doesn't show in the result.
 
-**What it can't see:** the clock or the environment read inside a package, a generator seeded with `None`, what C code
-opens or prints, and a result that varies though no input does (threads that finish in another order). Such a function
+**What it can't see:** the clock or the environment read inside a package, whether a file is there (`Path.exists`), a
+generator seeded with `None`, what C code opens or prints, and a result that varies though no input does (threads that finish in another order). Such a function
 gives its first answer until an input changes. `PALLADION_CACHED=check` computes every result found again and compares it with the stored one **by its
 bytes** (arrays) and by value (all else, floats to the last bit); a difference ends the run with `ResultDiffers`.
 

@@ -212,6 +212,7 @@ def test_what_cannot_be_kept_runs_as_if_unmarked_and_is_named(bench, capfd, body
     "np.random.default_rng(3).random(3)", "random.Random(3).random()", "os.path.join('a', 'b')",
     "from scipy import ndimage; ndimage.gaussian_filter(np.eye(4), 1.)", "P.smooth(.5)", "P.config.frame_width",
     "import math; math.sin(1.)", "np.linalg.svd(np.eye(3))", "float('nan')", "threading.get_ident",
+    "from decimal import Decimal; Decimal(1) / 3", "np.array2string(np.ones(2) / 3, precision=2)", "sorted([3, 1], key=lambda v: -v)",
 ])
 def test_what_only_computes_is_kept(bench, body):
     text = f"{HEAD}    {body}\n    return y\n".replace("def heavy", "@P.cached\ndef heavy") + "out = heavy()\n"
@@ -278,7 +279,6 @@ MARKED = "@P.cached\ndef heavy({}):\n"
     ("S = {1, 9}\n" + MARKED.format("") + "    return list(S)\n", "{1, 9}", "{9, 1}"),
     ("@dataclasses.dataclass\nclass Q:\n    a: float = dataclasses.field(default=1., metadata={'unit': 10})\n" + MARKED.format("")
      + "    return dataclasses.fields(Q)[0].metadata['unit']\n", "10", "20"),
-    ("F = pathlib.Path(__file__).parent / 'made'\n" + MARKED.format("") + "    return F.exists()\nF.touch(), F.unlink()\n", "F.unlink()", "1"),
     ("Made = dataclasses.make_dataclass('Made', [('x', float, 3.0)])\n" + MARKED.format("") + "    return Made().x\n", "3.0", "4.0"),
     ("HUGE = 10**6000 // 7\n" + MARKED.format("") + "    return HUGE % 1000\n", "// 7", "// 9"),
 ])
@@ -323,6 +323,71 @@ def test_what_a_copy_would_not_be_or_a_skip_would_leave_undone_is_refused(bench,
     with warnings.catch_warnings(record=True):
         assert bench.run(START + text).out == 1
     assert [why in r for r in bench.why()] == [True] * bool(why)
+
+
+@pytest.mark.parametrize("body, value, call", [
+    ("return norm.pdf(np.arange(3.)).tolist()", "None", "heavy()"), ("return SHADE(np.arange(3.)).tolist()", "None", "heavy()"),
+    ("return spsolve(V, np.ones(4)).tolist()", "csr_matrix(np.diag([4., 1, 2, 3]))", "heavy()"),
+    ("return V(.2, .2).tolist()", "LinearNDInterpolator([(0, 0), (1, 0), (0, 1), (1, 1)], [0., 1, 2, 4])", "heavy()"),
+    ("return V.find_simplex([(.2, .2)]).tolist()", "Delaunay([(0, 0), (1, 0), (0, 1), (1, 1)])", "heavy()"),
+    ("return v.normals", "Mesh(3)", "heavy(V)"), ("return V.exists(2)", "Mesh(3)", "heavy()"),
+    ("return [Atom(float(i)) for i in range(3)] == V", "[Atom(float(i)) for i in range(3)]", "heavy()"),
+    ("return v.k", "chain(3000)", "heavy(V)"), ("return np.trapz(np.ones(3))", "setattr(np, 'trapz', lambda y: float(y.sum()))", "heavy()"),
+])
+def test_what_a_library_or_a_property_keeps_for_itself_is_no_change(bench, body, value, call):
+    text = START + ("from scipy.stats import norm\nfrom scipy.sparse import csr_matrix\nfrom scipy.sparse.linalg import spsolve\n"
+                    "from scipy.interpolate import LinearNDInterpolator\nfrom scipy.spatial import Delaunay\n"
+                    "SHADE = np.vectorize(lambda x: x * 2, otypes=[float])\n"
+                    "class Mesh:\n    def __init__(self, k):\n        self.k = k\n    @functools.cached_property\n    def normals(self):\n"
+                    "        return self.k + 1\n    def exists(self, i):\n        return i < self.k\n"
+                    "@dataclasses.dataclass(frozen=True, slots=True)\nclass Atom:\n    x: float\n"
+                    "def chain(n):\n    last = None\n    for i in range(n):\n        m = Mesh(i)\n        m.next, last = last, m\n    return last\n"
+                    f"V = {value}\n@P.cached\ndef heavy(v=None):\n    {body}\nout = {call}\n")
+    first = bench.run(text)
+    assert first.entered["heavy"] == 1 and bench.why() == []
+    again = bench.run(text)
+    assert again.entered["heavy"] == 0 and again.out == first.out
+    if "trapz" in body:
+        assert bench.run(text.replace("y.sum()", "y.sum() * 2")).out == 2 * first.out
+        del np.trapz
+
+
+def test_what_is_set_on_a_marked_function_counts(bench):
+    text = START + "@P.cached\ndef heavy():\n    return heavy.K\n@P.cached\ndef top():\n    return heavy.K + 1\nheavy.K = 2\nout = heavy(), top()\n"
+    assert [bench.run(t).out for t in (text, text, text.replace("K = 2", "K = 3"))] == [(2, 3), (2, 3), (3, 4)]
+    bench.run(START + "@P.cached\ndef heavy():\n    heavy.steps = 6\n    return 1\nheavy.steps = 0\nheavy()\nout = heavy.steps\n")
+    assert bench.why() == ["it changes an attribute set on it, which a run that read its result would not"]
+
+
+def test_a_set_of_numbers_comes_back_in_its_own_order_or_is_refused(bench):
+    text = START + ("@P.cached\ndef heavy(seed):\n    rng = np.random.default_rng(seed)\n    s = set()\n    for a, b in rng.integers(0, 90, (40, 2)).tolist():\n"
+                    "        s.add((a, b))\n    return s\nout = [list(heavy(k)) for k in range(12)]\n")
+    plain = bench.run(text.replace("@P.cached\n", "")).out
+    assert bench.run(text).out == plain == bench.run(text).out
+    assert bench.why() == ["it gives a set of numbers whose order a copy would not have: give a sorted list"]
+
+
+def test_the_clock_behind_an_import_inside_is_seen(bench):
+    for line, read in (("from datetime import datetime", "datetime.now()"), ("import datetime as dt", "dt.date.today()")):
+        bench.run(START + f"@P.cached\ndef heavy():\n    {line}\n    return str({read})\nheavy()\n")
+        assert "it reads the clock" in bench.why()[0]
+
+
+def test_a_thread_is_heard_by_the_function_that_started_it_alone(bench, capfd):
+    """Not by one that runs beside it: a pool's thread between two calls, or the script's own."""
+    (bench.home / "notes.txt").write_text("1")
+    text = START + ("import threading\nfrom concurrent.futures import ThreadPoolExecutor\n"
+                    "@P.cached\ndef heavy(k):\n    t = threading.Thread(target=lambda: print(f'inner {k}\\n', end=''))\n    t.start(), t.join()\n"
+                    "    [np.sin(np.ones(300000)) for _ in range(9 * k)]\n    return k\n"
+                    "def shot(k):\n    heavy(k)\n    print(f'after {k}\\n', end='')\n    return k\n"
+                    "pool = ThreadPoolExecutor(3)\nwork = pool.map(shot, [1, 3, 5])\n"
+                    f"open({str(bench.home / 'notes.txt')!r}).read()\nprint('main\\n', end='')\nout = list(work)\n")
+    said = []
+    for entered in (3, 0):
+        main = bench.run(text)
+        assert main.out == [1, 3, 5] and bench.why() == []
+        said.append(sorted(capfd.readouterr().out.split("\n")))
+    assert said[0] == said[1] == ["", "after 1", "after 3", "after 5", "inner 1", "inner 3", "inner 5", "main"]
 
 
 def test_threads_that_call_a_marked_function_hear_only_themselves(bench, capfd):

@@ -15,7 +15,6 @@ import enum
 import io
 import os
 import pickle
-import sys
 import tempfile
 import time
 import types
@@ -23,7 +22,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .contents import Refused, as_it_lies, form, of_array, of_the_author, of_the_sdk, packed, remember, vars_of
+from .contents import Refused, as_it_lies, form, of_array, of_numbers, of_the_author, of_the_sdk, packed, remember, vars_of
 
 FORMAT = b"palladion.result/1\n"
 SMALL = 4096  # bytes: an array whose digest costs no more than remembering it
@@ -38,6 +37,8 @@ class _Pickler(pickle.Pickler):
 
     def persistent_id(self, o):
         if type(o) is not np.ndarray or o.dtype.hasobject:
+            if type(o) in (set, frozenset):
+                _keeps_its_order(o)
             return None
         n = self._numbers.get(id(o))
         if n is None:
@@ -55,13 +56,22 @@ class _Pickler(pickle.Pickler):
             raise Refused(f"it gives back a {t.__qualname__} that it was given, and a copy is not equal to it: give its place in a "
                           f"list, or let {t.__qualname__} have an __eq__")
         if vars_of(o) and isinstance(o, np.ndarray) and not isinstance(o, np.ma.MaskedArray) or "__getstate__" in {
-                n for c in t.__mro__ if _authors_class(c) for n in vars(c)}:
+                n for c in t.__mro__ for n, x in vars(c).items() if isinstance(x, types.FunctionType)
+                and of_the_author(x.__code__.co_filename)}:
             raise Refused(f"it gives a {t.__qualname__}, of which a pickle leaves out a part")
         return NotImplemented
 
 
-def _authors_class(c: type) -> bool:
-    return of_the_author(getattr(sys.modules.get(c.__module__), "__file__", None) or "<none>")
+def _keeps_its_order(s) -> None:
+    """A set is made again member by member, and may then have another order. With numbers in it that is the script's own,
+    the same in every process, and what is drawn or summed by it would be another."""
+    if len(s) < 2 or not all(map(of_numbers, s)):
+        return
+    members, again = list(s), set()
+    for i in range(0, len(members), 1000):  # as a pickle does
+        again.update(members[i:i + 1000])
+    if list(again) != members:
+        raise Refused("it gives a set of numbers whose order a copy would not have: give a sorted list")
 
 
 class Packed:

@@ -16,9 +16,9 @@ be written to (`.copy()` them). A function that can't be kept runs as if it were
 that uses the scene or its objects, reads the clock, a file or chance, sets a global, or changes what it was given.
 Read a file outside it and pass what it holds; draw from a generator of its own, `np.random.default_rng(7)`.
 
-Not seen: the time, the environment or the system's state read inside a package; a generator seeded with None; what C
-code prints or reads; and a result that varies though nothing it computes from does, as when threads add in the order
-they end. With `PALLADION_CACHED=check` every result found is computed again, and one whose bytes are others ends the
+Not seen: the time, the environment or the system's state read inside a package; whether a file is there; a generator
+seeded with None; what C code prints or reads; and a result that varies though nothing it computes from does, as when
+threads add in the order they end. With `PALLADION_CACHED=check` every result found is computed again, and one whose bytes are others ends the
 run with `ResultDiffers`.
 
 The files are under the cache root's `results/` (store.py). `--no-cache` neither reads nor writes them. A package made
@@ -27,6 +27,7 @@ from a kept result is the one that the script makes without it (docs/doperpowers
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import os
 import sys
@@ -34,6 +35,7 @@ import threading
 import time
 import types
 import warnings
+import weakref
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -82,46 +84,46 @@ def cached(f):
 
     @functools.wraps(f)
     def kept(*args, **kwargs):
-        return _call(f, args, kwargs)
+        return _call(kept, f, args, kwargs)
 
     contents.kept[kept] = f
     return kept
 
 
-def _call(f, args, kwargs):
+def _call(mark, f, args, kwargs):
     from .store import Packed
 
     told = _told.get(f)
     if told is None:
-        told = _told[f] = _Told(f.__qualname__.replace("<locals>.", ""), f"{os.path.basename(f.__code__.co_filename)}:"
-                                f"{f.__code__.co_firstlineno}", _store(f))
+        told = _told.setdefault(f, _Told(f.__qualname__.replace("<locals>.", ""), f"{os.path.basename(f.__code__.co_filename)}:"
+                                         f"{f.__code__.co_firstlineno}", _store(f)))
     if told.costs():
         return f(*args, **kwargs)
-    began, store = time.perf_counter(), told.store
-    try:
-        inputs = _inputs(f, args, kwargs)
-    except Refused as e:
-        _refuse(told, e)
-        told.looking += time.perf_counter() - began
-        return f(*args, **kwargs)
-    path = store and store.path(f.__name__, inputs.key)
-    kept = path and store.load(path)
-    if kept and os.environ.get("PALLADION_CACHED") != "check":
-        head, packed = kept
+    began, store, check, found, path = time.perf_counter(), told.store, os.environ.get("PALLADION_CACHED") == "check", None, None
+    with _hushed():
         try:
-            result = packed.result()
-        except Exception:  # noqa: BLE001 - a class it needs is gone: as good as none
-            kept = None
-        else:
-            _say_again(head["said"])
-            told.found += 1
-            told.saved += head["seconds"]
-            told.looking += time.perf_counter() - began
-            return result
-    if store and not kept and not told.computed:
-        told.changed = store.nearest(f.__name__, inputs.parts)
-    before, modules = shared(), len(sys.modules)
+            inputs = _inputs(mark, args, kwargs)
+        except Refused as e:
+            _refuse(told, e)
+            inputs = None
+        if inputs and store:
+            path = store.path(f.__name__, inputs.key)
+            if (found := store.load(path)) and not check:
+                try:
+                    result = found[1].result()
+                except Exception:  # noqa: BLE001 - a class it needs is gone: as good as none
+                    found = None
+            if not found and not told.computed:
+                told.changed = store.nearest(f.__name__, inputs.parts)
+        before, modules = shared(), len(sys.modules)
     told.looking += time.perf_counter() - began
+    if inputs is None:
+        return f(*args, **kwargs)
+    if found and not check:
+        _say_again(found[0]["said"])
+        told.found += 1
+        told.saved += found[0]["seconds"]
+        return result
     told.computed += 1
     with _Recording() as heard:
         began = time.perf_counter()
@@ -129,21 +131,22 @@ def _call(f, args, kwargs):
         seconds = time.perf_counter() - began
     told.computing += seconds
     began = time.perf_counter()
-    try:
-        if heard.reached:
-            raise Refused(heard.reached[0])
-        for (name, was), (_, now) in zip(before, shared()):
-            if was != now and not (name.startswith("the filters") and len(sys.modules) > modules):  # an import's own
-                raise Refused((_DRAWS if "generator" in name else _CHANGES).format(name))
-        _unchanged(inputs, f, args, kwargs)
-        packed = Packed.of(result, inputs)
-        if kept:
-            _compare(told, kept[1], packed)
-        elif store:
-            store.save(path, packed, inputs.parts, seconds, heard.said)
-        result = packed.result()  # as every later run has it
-    except Refused as e:
-        _refuse(told, e)
+    with _hushed():
+        try:
+            if heard.reached:
+                raise Refused(heard.reached[0])
+            for (name, was), (_, now) in zip(before, shared()):
+                if was != now and not (name.startswith("the filters") and len(sys.modules) > modules):  # an import's own
+                    raise Refused((_DRAWS if "generator" in name else _CHANGES).format(name))
+            _unchanged(inputs, mark, args, kwargs)
+            packed = Packed.of(result, inputs)
+            if found:
+                _compare(told, found[1], packed)
+            elif path:
+                store.save(path, packed, inputs.parts, seconds, heard.said)
+            result = packed.result()  # as every later run has it
+        except Refused as e:
+            _refuse(told, e)
     told.looking += time.perf_counter() - began
     return result
 
@@ -155,18 +158,32 @@ _DRAWS = ("it draws from {}, and what draws from that later would get other numb
 _CHANGES = "it changes {}, which a run that read its result would not"
 
 
-def _inputs(f, args, kwargs) -> Inputs:
+_deep, _limit = 0, 0  # threads that make a key, and the recursion limit they found
+
+
+def _inputs(mark, args, kwargs, before: Inputs | None = None) -> Inputs:
+    global _deep, _limit
+    with _lock:  # atoms that hold their neighbours are a chain as long as the crystal
+        if not _deep:
+            _limit = sys.getrecursionlimit()
+            sys.setrecursionlimit(max(50_000, _limit))
+        _deep += 1
     try:
-        return Inputs(f, args, kwargs)
+        return Inputs(mark, args, kwargs, before)
     except Refused:
         raise
     except Exception as e:  # noqa: BLE001 - of whatever object it met: the script itself may do well with it
         raise Refused(f"what it computes from can't be read ({type(e).__name__}: {e})") from None
+    finally:
+        with _lock:
+            _deep -= 1
+            if not _deep:
+                sys.setrecursionlimit(_limit)
 
 
-def _unchanged(inputs: Inputs, f, args, kwargs) -> None:
+def _unchanged(inputs: Inputs, mark, args, kwargs) -> None:
     try:
-        changed = inputs.changed(_inputs(f, args, kwargs))
+        changed = inputs.changed(_inputs(mark, args, kwargs, inputs))
     except Refused as e:
         raise Refused(f"after it ran, {e}") from None
     if changed:
@@ -229,31 +246,50 @@ def _store(f):
 # ------------------------------------------------------------------ what a function says and reaches for
 
 _active: list[_Recording] = []  # in every thread
-_mine = threading.local()  # .all: this thread's; .quiet: while a warning is written out, which is heard as one
+_mine = threading.local()  # .all: this thread's; .quiet: `_hushed`
+_started = weakref.WeakKeyDictionary()  # a thread that a kept function started -> the recordings then
 _lock = threading.Lock()
 _listening = False
 _REACHES = {"open": "it reads {}: read it outside and pass what it holds", "os.listdir": "it lists the directory {}",
             "os.scandir": "it lists the directory {}", "glob.glob": "it looks for files, {}",
             "subprocess.Popen": "it runs {}", "os.system": "it runs {}", "socket.connect": "it asks another computer",
-            "sqlite3.connect": "it reads the database {}"}
+            "sqlite3.connect": "it reads the database {}", "os.mkdir": "it makes the directory {}", "os.remove": "it removes {}",
+            "_thread.start_new_thread": ""}
 
 
 def _hearing() -> list[_Recording]:
-    """The recordings that what this thread does belongs to: its own, or in a thread that a kept function started, all."""
-    return getattr(_mine, "all", None) or list(_active)
+    """The recordings that what this thread does belongs to: its own, or those of the function that started it."""
+    own = getattr(_mine, "all", None)
+    if own is not None or not _started:
+        return own or []
+    return next((heard for t, heard in list(_started.items()) if t.ident == threading.get_ident()), [])
+
+
+@contextlib.contextmanager
+def _hushed():
+    """What this thread does meanwhile is not the function's: the store's own work, or a warning's text."""
+    was, _mine.quiet = getattr(_mine, "quiet", False), True
+    try:
+        yield
+    finally:
+        _mine.quiet = was
 
 
 def _listen(event: str, args: tuple) -> None:
     """Python's own word of what it opens and starts (`sys.addaudithook`), by whatever library it is asked."""
-    if not _active or event not in _REACHES:
+    if not _active or event not in _REACHES or getattr(_mine, "quiet", False):
         return
     what = args[0] if args else ""
-    if event in ("open", "os.listdir", "os.scandir"):
+    if event == "_thread.start_new_thread":
+        if isinstance(thread := getattr(what, "__self__", None), threading.Thread) and (heard := _hearing()):
+            _started[thread] = list(heard)
+        return
+    if event in ("open", "os.listdir", "os.scandir", "os.mkdir", "os.remove"):
         if not isinstance(what, (str, bytes, os.PathLike)):  # a descriptor
             return
         what = os.path.abspath(os.fsdecode(what))
         if what.startswith(("/dev/null", "/proc/", "/sys/")) or what.endswith((".py", ".pyc")) or not of_the_author(what) \
-                or any(what.startswith(str(s.root)) for s in list(_stores.values())) or _importing(sys._getframe(1)):
+                or _importing(sys._getframe(1)):
             return
         what = os.path.basename(what)
     for r in _hearing():
@@ -311,10 +347,12 @@ class _Recording:
         if not hasattr(_mine, "all"):
             _mine.all = []
         _mine.all.append(self)
+        self._quiet, _mine.quiet = getattr(_mine, "quiet", False), False
         return self
 
     def __exit__(self, *_):
         _mine.all.remove(self)
+        _mine.quiet = self._quiet
         with _lock:
             _active.remove(self)
             if not _active:
@@ -325,11 +363,8 @@ class _Recording:
 
 
 def _warned(show, message, category, filename, lineno, file=None, line=None):
-    quiet, _mine.quiet = getattr(_mine, "quiet", False), True
-    try:
+    with _hushed():
         show(message, category, filename, lineno, file, line)
-    finally:
-        _mine.quiet = quiet
     for r in _hearing():
         r.said.append(("warning", (str(message), category, filename, lineno)))
 
