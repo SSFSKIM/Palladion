@@ -82,6 +82,8 @@ It is also where the engine's shading gets the form that later steps need: refle
 
 ## Design
 
+The integral that all of this approximates is on [a page of its own](2026-12-24-3d-light-definition.md).
+
 ### Binding
 
 - **`[binding — one material, both stages]`** A material returns a description of scattering and of emission at a surface point, with its footprint passed in. One engine function evaluates that description for one lamp or for the sky, and every caller loops over the lamps with it: the shading kernel, the fold of glass, motion blur's resolve (root `C5`, `C12`'s `B14`). A function that returned the light of all lamps could not serve Phase 2's path tracer, which has to sample and weigh the scattering, and a second copy of the shading would be what that tracer has to replace.

@@ -1,0 +1,42 @@
+# What a 2D picture is, exactly
+
+> The definition that the exact renderer draws ([its plan](../plans/2026-12-24-p1-c9-exact-renderer.md)) and that the engine approximates. The package's schema (`cpp/ir/schema/package.fbs`, `common.fbs`) says what each node and field means and root `I4` how overlays meet the scene; this page adds what stood only in code or in the renderer's own documents. Written by `C9` on 2026-12-24. Status: **proposed**, to be confirmed by `C2-shapes-svg` and `light-transport`. *(choice)* marks what is Palladion's alone.
+
+## A pixel
+
+At a point of the frame the drawings below it give one premultiplied colour and alpha, in sRGB-encoded values, by the rules of this page. A pixel's overlay is the mean of that over the pixel's square. Nothing is evaluated at a pixel's centre alone: a gradient, a hard stop in it, a blurred picture's edge and a clip's edge are averaged like any other. Where there is 3D, `I4` also asks the alpha at points. Over the shutter each instant gives its picture, laid on what lies behind in encoded values; the instants are averaged as light.
+
+In a frame without 3D the background is the lowest drawing where any draw blends otherwise than normally, so `Multiply` darkens it.
+
+## In what order
+
+- Siblings are painted by `ZIndex`, then `PaintRank`, then node order, each with its subtree; a NaN counts as 0. A path's fill comes before its stroke.
+- `Opacity` multiplies down the tree and acts on every draw by itself. A draw's alpha is its paint's, times `FillOpacity` or `StrokeOpacity`, times that product, each held to 0 to 1.
+- *A group shows as one picture* where it has a `LayerOpacity` that can differ from 1, a blend mode, a mask or `isolate`: what is inside is composited alone, on nothing, then multiplied by its clip, its mask and its `LayerOpacity`, then laid on what is below by its blend mode. A clip alone does not isolate: it only narrows each draw inside it. A clip is the fill region of its path, sharp at every point.
+- *Blending* is the W3C compositing document's formula for the mode, in encoded values. `Plus` adds colour and leaves the alpha below as it is. Every step's sum is held at white.
+
+## Strokes
+
+- The centre line is the path as the evaluator gives it (trimmed, dashed, warped), placed by the node's transform. The width is `StrokeWidth` times the inherited `StrokeScale`, in units of the frame, the same in every direction whatever the transform.
+- The stroke is the union, each point once, of what the normals of half the width sweep on either side of the centre line, the joins and the caps. Where a curve turns tighter than half the width, all that its normals sweep belongs to it.
+- Joins and caps are SVG's. A miter longer than `miter_limit` times the width is bevelled; a limit under 1 counts as 1.
+- *When a subpath is closed* *(choice, Manim's)*: where it has a `Close`, or its first point `(x0, y0)` and last `(x1, y1)` satisfy `|x0 − x1| ≤ 1e-6 + 1e-5 |x1|` and the same in y, in scene units, which is before the scene's camera (`Composition.view_group`) places them. A closed one has a join where it meets itself and no caps. Its last point is taken to be its first where they lie within 1/256 pixel of each other; farther apart, a line joins them.
+- *Subpaths without length:* open, a dot under round caps, a square along the axes under square ones, nothing under butt; closed, a dot under round caps and else nothing.
+- *A closed subpath that is one line out and back* has flat ends under `Miter` and `Bevel` and half discs under `Round`, whatever its caps.
+
+## Paints
+
+- *A gradient* gives every point the colour at its coordinate, mixed between the two stops around it in the stated space (encoded, linear or OKLab), premultiplied or not as it says, then encoded and premultiplied. Coordinates, spread, a radial one's circles and the degenerate cases are the schema's, which are SVG's.
+- *A blurred picture* is the picture of its source by the rules of this page, at every point and not in pixels, spread by the Gaussian of `BlurSigma` in the source's own space, with no cut-off. What is averaged is premultiplied: the encoded values, or the linear light they stand for, encoded again afterwards. The engine's kept picture on a coarse grid is the approximation; its design calls its method the definition, which holds for the engine's own tests.
+- *An image* that is not `pixelated` is read by *(open: which filter between its pixels, and what it is where the image is drawn smaller than its pixels)*.
+- *Tinted and inverse* pictures are the schema's.
+
+## Lattices
+
+`LatticeLines` is drawn as the schema's text says, from the node's and the view's transforms, and not from the path that `evaluate()` gives, which is what reads are taken on.
+
+## Open
+
+1. An image's filter.
+2. A path with points that are not finite: what of it is drawn.
+3. Over 3D, where `Plus` stops: `C4`'s camera design says at the brighter of white and the backdrop. Before which mean this is taken has to be said in `I4`; refused until then.
