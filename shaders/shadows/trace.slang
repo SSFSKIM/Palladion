@@ -115,12 +115,12 @@ float arriving(CastScene scene, CastScene glass, ShadowFrame* f, float3 from, fl
     r.TMin = 0.0;
     r.TMax = far;
     hit = 0.0;
+    RayQuery<RAY_FLAG_NONE> q;  // one for both: a second makes every ray dearer, asked or not
 #ifdef GLASS
     if (f->solid != 0u)
 #endif
     {
-        RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
-        q.TraceRayInline(scene, RAY_FLAG_NONE, mask, r);
+        q.TraceRayInline(scene, RAY_FLAG_FORCE_OPAQUE, mask, r);
         q.Proceed();
         if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) {
             hit = q.CommittedRayT();
@@ -133,7 +133,6 @@ float arriving(CastScene scene, CastScene glass, ShadowFrame* f, float3 from, fl
     const float3 slope = select(abs(way) < 1e-12, float3(1e-12), way);
     const float3 a = (f->glassLo - from) / slope, b = (f->glassHi - from) / slope, near = min(a, b), beyond = max(a, b);
     if (max(max(near.x, near.y), max(near.z, 0.0)) > min(min(beyond.x, beyond.y), min(beyond.z, far))) return 1.0;
-    RayQuery<RAY_FLAG_NONE> q;
     q.TraceRayInline(glass, RAY_FLAG_NONE, mask, r);
     while (q.Proceed())
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
