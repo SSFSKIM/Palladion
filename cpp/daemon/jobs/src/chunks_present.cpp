@@ -50,6 +50,7 @@ class PresentChunks final : public ChunkPath {
     if (!package || package->container().package_hash != a_.packages[0].file.hash)
       throw JobError(std::string(a_.job) + ": the package at " + a_.packages[0].file.path.string() +
                      (package ? " is another one than its video was planned from" : " cannot be opened"));
+    const std::lock_guard alone(g_.use);
     dl::RenderDelegate& delegate = delegate_for(g_, preset_, d);
     const std::optional<dl::FrameCache> cache = cache_of(a_.q, order.cache, m_.render_epoch);
     dl::RenderOptions opts = render_options(g_, errors_, m_.render_epoch, cache);
