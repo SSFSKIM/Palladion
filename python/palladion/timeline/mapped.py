@@ -645,9 +645,10 @@ class _Before:
 
     # -- what the instant's steps reach
     def _late(self, iv) -> bool:
-        """Whether the instant does not find what `iv` does: its own steps, and those of a later
-        instant at the same frame."""
-        return iv is self.interval or self.cuts.follows(iv, self.interval)
+        """Whether the instant does not find what `iv` does: its own steps, those of a later instant
+        at the same frame, and those of one that moves the same object in no order with it."""
+        return iv is self.interval or id(iv) in self.compiler.moves.instants.get(id(self.interval), ()) or \
+            self.cuts.follows(iv, self.interval)
 
     def _changed(self, node, prop, but=None) -> bool:
         clips = node.clips(prop)
@@ -719,7 +720,13 @@ class _Before:
 
     def _keep(self, top) -> None:
         core = self.compiler.core
-        copy = top.copy(keep_clip=lambda c: c.prop is not Node.visible and not self._late(c.interval))
+        given_way = set()  # the clips of a later frame's instants that another of that frame follows
+        for n in _subtree(top):
+            steps = [c for c in n.clips() if c.interval is not None and self.cuts.instant(c.interval)]
+            given_way |= {id(c) for c in steps if any(
+                d.prop is c.prop and self.cuts.follows(d.interval, c.interval) for d in steps)}
+        copy = top.copy(keep_clip=lambda c: c.prop is not Node.visible and id(c) not in given_way and not self._late(
+            c.interval))
         copy.visible = False
         pairs = list(zip(_subtree(top), _subtree(copy), strict=True))
         within = {id(old): new for old, new in pairs}
@@ -885,7 +892,8 @@ class Maps:
         out = {k: (iv, edits, []) for k, (iv, edits) in self.edits.items()}
         solved = compiler.__dict__.get("_solved")  # None where the tree alone puts them in order
         if compiler.brief or (solved and any(a == b for a, b in solved.intervals)):
-            tops = {id(compiler.core.root): compiler.core.root}  # and what presence has yet to place (a new shape)
+            tops = {id(n): n for n in (compiler.core.root, *compiler.moves.trackers)}
+            # and what presence has yet to place (a new shape)
             for node, _ in compiler.touched.values():
                 while node.parent is not None:
                     node = node.parent
@@ -897,6 +905,10 @@ class Maps:
         if len(out) < 2:
             return list(out.values())
         listed = {id(iv): i for i, iv in enumerate(compiler.core._intervals)}
+        for one in {id(s): s for s in compiler.moves.instants.values()}.values():
+            entries = [out.pop(k) for k in sorted(one & out.keys(), key=listed.get)]
+            if entries:
+                out[id(entries[0][0])] = entries[0][0], [e for x in entries for e in x[1]], [c for x in entries for c in x[2]]
 
         def when(entry):
             iv = entry[0]

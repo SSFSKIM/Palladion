@@ -39,6 +39,7 @@ from .presence import _read_targets, _subtree
 _LINEAR = _PLACE[1:]
 _NEAR = 1e-12  # of a move's length: a clock made of another's ends no later than its own would
 _ORIGIN = (0., 0., 0.)
+_ONE = X.const(1.)
 
 When = namedtuple("When", "at frame")  # the frame `frame`, or (not `at`) any moment, with every clock held from there on
 NOW, END = When(False, math.inf), When(True, math.inf)
@@ -147,12 +148,20 @@ class Edit:
         return leaf
 
 
+    @property
+    def instant(self) -> bool:
+        return self.first == self.last
+
+
 def in_order(edits) -> list:
-    """The edits as they are taken: by where they begin, and of those that begin together a part's before that of what
-    holds it, else as written."""
-    left, out = sorted(edits, key=lambda e: (e.begins, e.index)), []
+    """The edits as they are taken: by where they begin, and of those that begin together an instant first, a part's
+    before that of what holds it, else as written."""
+    def begins(e):
+        return e.begins, not e.instant
+
+    left, out = sorted(edits, key=lambda e: (*begins(e), e.index)), []
     while left:
-        with_first = [e for e in left if e.begins == left[0].begins]
+        with_first = [e for e in left if begins(e) == begins(left[0])]
         first = next(e for e in with_first if not any(x.nodes.keys() < e.nodes.keys() for x in with_first))
         left.remove(first)
         out.append(first)
@@ -164,11 +173,11 @@ class Together:
     only an instant is asked for. `found` says what is found: `start(node, property)` as the first of them starts, and
     as an edit does `capture(edit, leaf)`, what a leaf of its template is there, `place(edit, node)`, where the node is
     in what holds it, and `box(edit, read, linear)`, the box a read tells of with `linear` made on its node, about where
-    the node is. Everything is a number where these are."""
+    the node is; and `done(instant)`, whether one amid the others has been. Everything is a number where these are."""
 
     def __init__(self, node, edits, found, clock=None):
         self.node, self.edits, self.clock = node, tuple(in_order(edits)), clock
-        self.capture, self.box, self.place = found.capture, found.box, found.place
+        self.capture, self.box, self.place, self.done = found.capture, found.box, found.place, vars(found).get("done")
         self.found = {p: tuple(found.start(node, p)) for p in _PLACE}
         self.known = {}
         self.stops = {}  # id(edit) -> the frame from which it stands still here
@@ -176,19 +185,19 @@ class Together:
     # -- the clocks
     def _progress(self, e, when):
         limit = min(when.frame, self.stops.get(id(e), math.inf))
-        share = float(limit >= e.first) if e.last == e.first else min(max((limit - e.first) / (e.last - e.first), 0.), 1.)
-        if when.at:
+        share = float(limit >= e.first) if e.instant else min(max((limit - e.first) / (e.last - e.first), 0.), 1.)
+        if when.at or e.instant and self.clock != (e.first, e.last):
             return share
         first, last = self.clock
         if (e.first, e.last) == (first, last):
             now = X.param()
-        elif e.last == e.first:
-            now = X.where(self._started(e), 1., 0.)
         else:
             now = X.clip((X.param() * ((last - first) * (1 + _NEAR)) + (first - e.first)) / (e.last - e.first), 0., 1.)
         return now if share == 1. else X.minimum(now, share)
 
     def _started(self, e):
+        if e.instant:
+            return self.done(e)
         first, last = self.clock
         return X.param() * ((last - first) * (1 + _NEAR)) >= e.first - first
 
@@ -202,7 +211,7 @@ class Together:
             if edits:
                 before, e = edits[:-1], edits[-1]
                 out = self.pose(before, when)
-                if not when.at or e.first < when.frame:
+                if not when.at or e.first < when.frame or e.instant and e.first == when.frame:
                     out = self._applied(e, before, out, when)
             self.known[key] = out
         return self.known[key]
@@ -253,7 +262,7 @@ class Together:
         whole = tuple(j for j in before if e.nodes.keys() <= j.nodes.keys())
         if not whole:
             return None
-        found = self.pose(tuple(j for j in whole if j.first < e.first), When(True, e.first))
+        found = self.pose(_earlier(whole, e), When(True, e.first))
         now = self.pose(whole, when)
         linear = _since(self.found, found, now)
         at, was = now["translation"], found["translation"]
@@ -288,7 +297,7 @@ class Together:
         if rs and rs[0].frame is frame:
             return out
         if not rs:
-            out = self.pose(tuple(j for j in self.edits if j.first < e.first), When(True, e.first))["translation"]
+            out = self.pose(_earlier(self.edits, e), When(True, e.first))["translation"]
         elif (Q := self._above(e, rs[0].frame))[0] is not None:
             out = affine_vector(inverse(Q[0]), [less(a, b) for a, b in zip(out, Q[1], strict=True)], _ORIGIN)
         Q, at = self._above(e, frame)
@@ -355,6 +364,11 @@ class Together:
             Q, place = self._above(e, r.frame)
             at = [add(a, b) for a, b in zip(affine_vector(Q, at, _ORIGIN), place, strict=True)]
         return less(self.box(e, r, linear), at[axis])
+
+
+def _earlier(edits, e) -> tuple:
+    """Those of `edits` that what `e` captures where it starts has: an instant is over as another move starts there."""
+    return tuple(j for j in edits if j.first < e.first or j.instant and not e.instant and j.first == e.first)
 
 
 def _property(r) -> str | None:
@@ -429,6 +443,8 @@ class Moves:
 
     def __init__(self):
         self.written = {}  # (id(node), property) -> [(item, change, interval, clip, fn)]
+        self.instants = {}  # id(interval) -> those of the frame's instants it is one with: they move one node in no order
+        self.trackers = []  # what `_Held` writes
 
     def record(self, compiler, c, interval, clip, fn) -> None:
         self.written.setdefault((id(c.node), c.prop), []).append((compiler.current, c, interval, clip, fn))
@@ -458,6 +474,7 @@ class Moves:
                     self._write(compiler, node, run, held, spans, posed)
         for inputs in held.values():
             inputs.write()
+            self.trackers += [t for t, _ in inputs.reads[::2]]
 
     def _edits(self, compiler) -> list | None:
         """What every animation does to where its nodes stand; None where nothing says when one plays."""
@@ -483,13 +500,16 @@ class Moves:
     def _write(self, compiler, node, run, held, spans, posed) -> None:
         first, last = min(e.first for e in run), max(e.last for e in run)
 
+        def over(e):
+            if id(e.interval) not in held:
+                held[id(e.interval)] = _Held(compiler, e.interval, e.item.site)
+            return held[id(e.interval)]
+
         def capture(e, x):
             if x.op not in (X.Op.Read, X.Op.Time) or (e.first, e.last) == (first, last) or (
                     e.first == first and x.op == X.Op.Read and x.owner.captured):
                 return x
-            if id(e.interval) not in held:
-                held[id(e.interval)] = _Held(compiler, e.interval, e.item.site)
-            return held[id(e.interval)].read(x)
+            return over(e).read(x)
 
         def start(node, prop):
             mine = {id(w[3]) for w in self.written.get((id(node), prop), ()) if any(w[2] is e.interval for e in run)}
@@ -503,8 +523,14 @@ class Moves:
                 return [capture(e, n.read_world(12 + i, captured=True, frame=n.parent)) for i in range(3)]
             return [capture(e, n.read("translation", i, captured=True)) for i in range(3)]
 
-        made = Together(node, run, SimpleNamespace(start=start, capture=capture, place=place, box=lambda e, r, linear:
-                                                   capture(e, posed.box(e, r, linear))), (first, last))
+        for e in run:
+            if e.instant:  # none of these finds what another does
+                there = {id(x.interval) for x in run if x.instant and x.first == e.first}
+                for x in [*there]:
+                    there |= self.instants.get(x, set())
+                self.instants.update(dict.fromkeys(there, there))
+        made = Together(node, run, SimpleNamespace(start=start, capture=capture, place=place, box=lambda e, r, linear: capture(
+            e, posed.box(e, r, linear)), done=lambda e: over(e).read(_ONE) > 0.), (first, last))
         for e in run:
             if (still := e.stops.get(id(node))) is not None:
                 made.stops.update({id(x): e.begins for x in run if x.item is still or any(w is still for w in x.by)})

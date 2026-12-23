@@ -1055,13 +1055,17 @@ class ScriptState:
             cut.publish()
         return True
 
-    def _common_start(self, play, leaves, order):
+    def _common_start(self, play, leaves, uses, order):
         """Direct, unanchored edits of a frame or more capture the same start, and what they read of
-        others as it stood before the play. An instant or a wrapper can require the solve's ordering.
-        What leaves its object as it found it can play at any time."""
+        others as it stood before the play, but for the path a follower walks while another moves it.
+        An instant or a wrapper can require the solve's ordering. What leaves its object as it found it
+        can play at any time."""
+        from palladion.animation.movement import MoveAlongPath
+
         from .animation import Parallel
 
-        if type(play) is not Parallel:
+        if type(play) is not Parallel or any(type(leaf.item) is MoveAlongPath and u.reads & v.writes
+                                             for leaf, u in zip(leaves, uses, strict=True) for v in uses):
             return False
         direct = {id(member) for member in play.items}
         return all(leaf.decision.kind == _NOOP or leaf.decision.kind == _EDIT and leaf.place._at is None
@@ -1224,7 +1228,7 @@ class ScriptState:
                 if (i := stack.pop()) not in unit:
                     unit.add(i)
                     stack.extend(sharing.pop(i, ()))
-            if len(unit) > 1 and self._common_start(play, [leaves[i] for i in unit], order):
+            if len(unit) > 1 and self._common_start(play, [leaves[i] for i in unit], [uses[i] for i in unit], order):
                 together.append(sorted(unit))
         return [[leaves[i] for i in unit] for unit in _in_turn(after, together)]
 
