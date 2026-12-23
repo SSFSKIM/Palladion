@@ -56,7 +56,7 @@
 // frames A to B - 1 (default: all), so ranges that meet cover every chunk once wherever they are
 // cut, and prints {"chunks", "made", "frames", "drawn", "seconds", "package_hash", "renderer"}. It keeps no
 // state but DIR: run again, it makes what is missing there. master --chunks DIR joins what workers
-// made, given the same package, preset, size, shutter and sink, and encodes only what no DIR has. A chunk of
+// made, given the same package, preset, size, look, shutter and sink, and encodes only what no DIR has. A chunk of
 // another backend, shader pack or colour configuration is refused, and one of another engine build
 // unless --accept-build names it, which says that build's shaders are this one's (nothing else tells).
 // frame renders one frame, by its index, to a PNG and prints {"frame", "index", "png",

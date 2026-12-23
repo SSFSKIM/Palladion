@@ -1320,7 +1320,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     runner = Runner(out=out, stem=stem, project=_project_root(script_path.parent), blob_root=blob_root,
                     needs_blobs=bool(core.blobs), shutter=(flags.shutter_angle, flags.shutter_steps),
                     look=flags.look or "")
-    runner.report.update({"script": script_path.name, "preset": flags.preset, "size": list(size),
+    runner.report.update({"script": script_path.name, "preset": flags.preset, "size": list(size), "look": runner.look,
                           "shutter_angle": flags.shutter_angle, "shutter_steps": flags.shutter_steps, "cache": cache,
                           "builder": invocation.builder()})
     status = EXIT_OK

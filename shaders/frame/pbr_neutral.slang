@@ -1,5 +1,6 @@
 // The view "Khronos PBR Neutral" (the look "vivid"), from Khronos's specification of the operator
-// (https://github.com/KhronosGroup/ToneMapping, PBR_Neutral, Apache-2.0): below its shoulder a
+// (https://github.com/KhronosGroup/ToneMapping, PBR_Neutral, Apache License 2.0, whose text is
+// cpp/render/frame/colour/LICENSE-Apache-2.0.txt; rewritten here, with the same constants): below its shoulder a
 // surface's base colour under white light of unit irradiance is shown as written, because the
 // constant 4% that a dielectric reflects is taken off; above it the peak is compressed and fades to
 // white. It has max and min over the channels, which no OpenColorIO operator has, so it is written

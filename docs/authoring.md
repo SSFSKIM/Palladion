@@ -74,6 +74,8 @@ Start with a `ValueTracker` even where `Rotating` or `MoveAlongPath` would do. T
 
 `--shutter-angle 180` gives any of these commands motion blur of that shutter length, in degrees: 180 is a film camera's, 360 the whole frame. Without it there is none. `--shutter-steps N` is for a certain number of plain steps instead.
 
+`--look` chooses how the light on 3D surfaces becomes colour, for any of these commands: `film`, the default, has contrast; `vivid` keeps a surface close to the colour you gave it; `soft` is low in contrast, as 3D was drawn before there were looks. Flat 2D colours are the same in all three.
+
 ## Small scenes too
 
 Ten lines of shapes gain as much. The rows of this page are its cases, and what moves is drawn between the ends of something that was placed:
