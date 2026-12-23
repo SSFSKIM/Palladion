@@ -850,61 +850,65 @@ TEST_F(Encode, TheLoopsSinkEncodesEveryFrameWithoutRepeats) {
     EXPECT_TRUE(readFile(g.out + "/loop-off.mp4") == readFile(g.out + "/loop-each.mp4"));
 }
 
-// Strips (docs/doperpowers/plans/2026-12-22-c12-n4-strips.md): pictures at 4K of a texture that moves in some rows alone or
-// everywhere, committed with the hashes of their rows.
+// Strips (docs/doperpowers/plans/2026-12-22-c12-n4-strips.md): pictures of a texture, at 4K unless said, that moves in some
+// rows alone or everywhere, committed with the hashes of their rows.
 struct StripsVideo {
-    static constexpr uint32_t kWidth = 3840, kHeight = 2160, kRows = kHeight * 3 / 2;
-    static constexpr size_t kSize = size_t(kWidth) * kRows;
-    uint32_t bits = 8;
+    static constexpr uint32_t kMostWidth = 3840, kMostHeight = 2160;
+    uint32_t bits = 8, width = kMostWidth, height = kMostHeight;
     std::vector<uint8_t> nv12;
     std::vector<std::shared_ptr<const render::loop::RowHashes>> rows;
 
-    static LoopEncoderOptions options(bool strips, uint32_t bits = 8) {
+    static LoopEncoderOptions options(bool strips, uint32_t bits = 8, uint32_t width = kMostWidth, uint32_t height = kMostHeight) {
         LoopEncoderOptions o;
-        o.format = {kWidth, kHeight, {60, 1}, bits};
+        o.format = {width, height, {60, 1}, bits};
         o.keyframeInterval = 12;
         o.ring = 34;
         o.strips = strips;
         return o;
     }
+    size_t size() const { return size_t(width) * height * 3 / 2; }
+    // Its strips' heights.
+    std::array<uint32_t, 8> cut() const {
+        return height == 1080 ? std::array{160u, 160u, 128u, 128u, 128u, 128u, 128u, 120u} : std::array{288u, 288u, 288u, 288u, 256u, 256u, 256u, 240u};
+    }
     // The next picture: the one before, with rows `from` to `to` moved by some pixels.
     void add(uint32_t from, uint32_t to) {
         static const std::vector<uint8_t> texture = [] {
-            std::vector<uint8_t> t(size_t(kWidth + 512) * (kHeight + 512));
-            for (size_t y = 0; y < kHeight + 512; ++y)
-                for (size_t x = 0; x < kWidth + 512; ++x)
-                    t[y * (kWidth + 512) + x] = uint8_t(128 + 50 * std::sin(double(x) / 9 + 3 * std::sin(double(y) / 31)) +
+            std::vector<uint8_t> t(size_t(kMostWidth + 512) * (kMostHeight + 512));
+            for (size_t y = 0; y < kMostHeight + 512; ++y)
+                for (size_t x = 0; x < kMostWidth + 512; ++x)
+                    t[y * (kMostWidth + 512) + x] = uint8_t(128 + 50 * std::sin(double(x) / 9 + 3 * std::sin(double(y) / 31)) +
                                                         40 * std::sin(double(y) / 7 + 2 * std::sin(double(x) / 43)));
             return t;
         }();
         const uint32_t n = frames();
-        nv12.resize(nv12.size() + kSize);
-        uint8_t* now = nv12.data() + n * kSize;
-        if (n) std::copy(now - kSize, now, now);
+        nv12.resize(nv12.size() + size());
+        uint8_t* now = nv12.data() + n * size();
+        if (n) std::copy(now - size(), now, now);
         const size_t down = 9 * n % 512, right = 5 * n % 512;
-        for (uint32_t y = n ? from : 0; y < (n ? to : kHeight); ++y) {
-            const uint8_t* line = texture.data() + (y + down) * (kWidth + 512) + right;
-            std::copy(line, line + kWidth, now + size_t(y) * kWidth);
+        for (uint32_t y = n ? from : 0; y < (n ? to : height); ++y) {
+            const uint8_t* line = texture.data() + (y + down) * (kMostWidth + 512) + right;
+            std::copy(line, line + width, now + size_t(y) * width);
             if (y % 2 == 0)
-                for (uint32_t x = 0; x < kWidth; ++x) now[size_t(kHeight + y / 2) * kWidth + x] = uint8_t(x % 2 ? 255 - line[x & ~1u] : line[x]);
+                for (uint32_t x = 0; x < width; ++x) now[size_t(height + y / 2) * width + x] = uint8_t(x % 2 ? 255 - line[x & ~1u] : line[x]);
         }
         auto hashes = std::make_shared<render::loop::RowHashes>();
-        for (uint32_t top = 0; top < kHeight; top += render::loop::kRowBand) {
-            const uint32_t bottom = std::min(top + render::loop::kRowBand, kHeight);
+        for (uint32_t top = 0; top < height; top += render::loop::kRowBand) {
+            const uint32_t bottom = std::min(top + render::loop::kRowBand, height);
             uint64_t h[2] = {14695981039346656037u, 1};
             const auto mix = [&](uint32_t a, uint32_t b) {
-                for (const uint8_t *p = now + size_t(a) * kWidth, *end = now + size_t(b) * kWidth; p < end; p += 8) {
+                for (const uint8_t *p = now + size_t(a) * width, *end = now + size_t(b) * width; p < end; p += 8) {
                     uint64_t v;
                     std::memcpy(&v, p, 8);
                     h[0] = (h[0] ^ v) * 1099511628211u, h[1] = (std::rotl(h[1], 23) + v) * 0x9E3779B97F4A7C15u;
                 }
             };
-            mix(top, bottom), mix(kHeight + top / 2, kHeight + bottom / 2);
+            mix(top, bottom), mix(height + top / 2, height + bottom / 2);
             hashes->push_back(h[0] + h[1]);
         }
         rows.push_back(std::move(hashes));
     }
-    uint32_t frames() const { return uint32_t(nv12.size() / kSize); }
+    uint32_t frames() const { return uint32_t(nv12.size() / size()); }
     // Its bytes as an encoder's surface has them: for 10 bits each sample with two more, which the picture's place gives.
     std::vector<uint8_t> samples() const {
         if (bits == 8) return nv12;
@@ -915,7 +919,7 @@ struct StripsVideo {
         }
         return out;
     }
-    uint32_t ten(size_t i) const { return uint32_t(nv12[i]) * 4 + (i % kSize / 5) % 4; }
+    uint32_t ten(size_t i) const { return uint32_t(nv12[i]) * 4 + (i % size() / 5) % 4; }
 };
 // VideoToolbox's encoder has no strips: asked for them, it says so and encodes whole pictures.
 #ifdef __APPLE__
@@ -955,24 +959,24 @@ std::vector<std::array<double, 8>> stripsPsnr(const std::string& file, const Str
     EXPECT_EQ(r.err, "");
     std::ifstream in(raw, std::ios::binary);
     const uint32_t bytes = v.bits == 10 ? 2 : 1, most = v.bits == 10 ? 1023 : 255;
-    std::vector<uint8_t> frame(StripsVideo::kSize * bytes);
+    std::vector<uint8_t> frame(v.size() * bytes);
     std::vector<std::array<double, 8>> out;
     while (in.read(reinterpret_cast<char*>(frame.data()), std::streamsize(frame.size()))) {
         std::array<double, 8>& psnr = out.emplace_back();
         if (out.size() > shows.size()) break;
-        const size_t shown = size_t(shows[out.size() - 1]) * StripsVideo::kSize;
+        const size_t shown = size_t(shows[out.size() - 1]) * v.size();
         for (uint32_t i = 0, top = 0; i < 8; ++i) {
-            const uint32_t bottom = std::min(top + (i < 4 ? 288u : 256u), StripsVideo::kHeight);
+            const uint32_t bottom = top + v.cut()[i];
             const auto error = [&](size_t a, size_t b) {
                 double sum = 0;
-                for (size_t p = a * StripsVideo::kWidth; p < b * StripsVideo::kWidth; ++p) {
+                for (size_t p = a * v.width; p < b * v.width; ++p) {
                     const int d = bytes == 1 ? int(frame[p]) - v.nv12[shown + p]
                                              : ((frame[2 * p] | frame[2 * p + 1] << 8) >> 6) - int(v.ten(shown + p));
                     sum += double(d) * d;
                 }
-                return sum / double((b - a) * StripsVideo::kWidth);
+                return sum / double((b - a) * v.width);
             };
-            const double worst = std::max(error(top, bottom), error(StripsVideo::kHeight + top / 2, StripsVideo::kHeight + bottom / 2));
+            const double worst = std::max(error(top, bottom), error(v.height + top / 2, v.height + bottom / 2));
             psnr[i] = 10 * std::log10(double(most) * most / std::max(worst, 1e-6));
             top = bottom;
         }
@@ -982,27 +986,28 @@ std::vector<std::array<double, 8>> stripsPsnr(const std::string& file, const Str
     return out;
 }
 
-void onlyTheStripsThatChange(uint32_t bits) {
-    StripsVideo v;
-    v.bits = bits;
-    const std::string of = bits == 10 ? "loop-strips-10" : "loop-strips";
+void onlyTheStripsThatChange(uint32_t bits, uint32_t width = StripsVideo::kMostWidth, uint32_t height = StripsVideo::kMostHeight) {
+    StripsVideo v{bits, width, height, {}, {}};
+    const std::string of = std::string(bits == 10 ? "loop-strips-10" : "loop-strips") + (height == 2160 ? "" : "-" + std::to_string(height));
+    const auto cut = v.cut();
+    const auto at = [&](uint32_t strip) { return std::accumulate(cut.begin(), cut.begin() + strip, 0u); };  // its first row
     std::vector<uint32_t> counts;
     const auto add = [&](uint32_t from, uint32_t to, uint32_t times, uint32_t count = 1) {
         for (; times; --times) v.add(from, to), counts.push_back(count);
     };
-    add(640, 800, 12);         // the third strip alone, from the first key frame on
-    add(0, 2160, 12);          // everything: whole pictures
-    add(640, 800, 4);          // the third
-    add(1000, 1010, 2);        // the fourth
-    add(2100, 2160, 1, 3);     // the last, held twice more
-    add(0, 0, 1);              // nothing
-    add(280, 300, 2);          // the first two
+    add(at(2) + 10, at(3) - 10, 12);          // the third strip alone, from the first key frame on
+    add(0, height, 12);                       // everything: whole pictures
+    add(at(2) + 10, at(3) - 10, 4);           // the third
+    add(at(3) + 50, at(3) + 60, 2);           // the fourth
+    add(height - 60, height, 1, 3);           // the last, held twice more
+    add(0, 0, 1);                             // nothing
+    add(at(1) - 8, at(1) + 12, 2);            // the first two
     ASSERT_EQ(std::accumulate(counts.begin(), counts.end(), 0u), 36u);
     std::vector<uint32_t> shows;
     for (uint32_t i = 0; i < counts.size(); ++i) shows.insert(shows.end(), counts[i], i);
 
     const std::string file = g.out + "/" + of + ".mp4", plain = g.out + "/" + of + "-whole.mp4";
-    const StripsRun r = stripsRun(v, StripsVideo::options(true, bits), file, counts), whole = stripsRun(v, StripsVideo::options(false, bits), plain, counts);
+    const StripsRun r = stripsRun(v, StripsVideo::options(true, bits, width, height), file, counts), whole = stripsRun(v, StripsVideo::options(false, bits, width, height), plain, counts);
     EXPECT_EQ(r.written, 36u);
     EXPECT_EQ(whole.written, 36u);
     EXPECT_EQ(whole.stats.inStrips, 0u);
@@ -1026,13 +1031,13 @@ void onlyTheStripsThatChange(uint32_t bits) {
            std::to_string(worst) + ", \"open_ms\": " + std::to_string(double(r.stats.stripsOpenNs) / 1e6) + "}");
 
     // The choice comes from the pictures alone.
-    EXPECT_TRUE(stripsRun(v, StripsVideo::options(true, bits), file, counts).pictures == r.pictures) << "two runs differ";
+    EXPECT_TRUE(stripsRun(v, StripsVideo::options(true, bits, width, height), file, counts).pictures == r.pictures) << "two runs differ";
 
     // Hashes that call a changed strip equal are seen.
     StripsVideo wrong = v;
     for (size_t n = 9; n < 12; ++n) wrong.rows[n] = wrong.rows[8];
     const std::string bad = g.out + "/" + of + "-wrong.mp4";
-    EXPECT_EQ(stripsRun(wrong, StripsVideo::options(true, bits), bad, counts).stats.inStrips, 18u);
+    EXPECT_EQ(stripsRun(wrong, StripsVideo::options(true, bits, width, height), bad, counts).stats.inStrips, 18u);
     const auto seen = stripsPsnr(bad, v, shows);
     ASSERT_GT(seen.size(), 11u);
     EXPECT_LT(seen[11][2], want[11][2] - 10);
@@ -1042,6 +1047,7 @@ TEST_F(Encode, TheLoopsSinkEncodesOnlyTheStripsThatChange) {
     if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";
     if (!kStrips) GTEST_SKIP() << "this encoder has no strips";
     onlyTheStripsThatChange(8);
+    onlyTheStripsThatChange(8, 1920, 1080);
 }
 // The same in Main 10, whose strips and repeats the writers take as they are.
 TEST_F(Encode, TheLoopsSinkEncodesStripsAndRepeatsInTenBits) {
@@ -1107,10 +1113,11 @@ TEST_F(Encode, TheLoopsSinkWritesTheSameWholePicturesBesideStrips) {
     LoopEncoderOptions shorter = o;
     shorter.ring = 16;
     EXPECT_NE(streamSettings(o), streamSettings(shorter)) << "a shorter ring looks less far ahead";
-    o.format.height = 1080, o.format.width = 1920;
+    EXPECT_NE(streamSettings(StripsVideo::options(true, 8, 1920, 1080)), streamSettings(StripsVideo::options(false, 8, 1920, 1080)));
+    o.format.height = 720, o.format.width = 1280;
     LoopEncoderOptions small = o;
     small.strips = false;
-    EXPECT_EQ(streamSettings(o), streamSettings(small)) << "there are no strips below 2,112 lines";
+    EXPECT_EQ(streamSettings(o), streamSettings(small)) << "there are no strips below 1080p";
 }
 
 // A run past what one picture can be repeated for is encoded again, as a key frame.
