@@ -8,12 +8,13 @@
 # gradient's step in the read graph, and the paint box a geometry step leaves (the memo's GeometryEffect).
 # C2 read (schema 42): a step's groups (eval groups.h, which both use), the place of a clip and a mask among their
 # siblings (paint_key), a clip's one draw whatever is left of it (writer.cpp draws), and the base a group's blend needs.
+# A box read waits for its group's content, no clip or mask of it (varies.cpp takes the same nodes).
 frame_snapshot.cpp	6dbb4351b9e8764375c44fcf759bebe1
 static_path.cpp	42a6ccc89bc1304e8cc1370d8419e1dd
 read_dependencies	88555a6e1f2b6186be1a965f3ca0149b
 progress_clip_varies	5bcc5ed5579282b70a74feb53d830ae9
-facts_through_reads	e263ba77e4044ca561ab6cb44817aed2
-read_graph	5c98fbd0f6e358ba4bd696e4015d12bc
+facts_through_reads	3007718338d95498b6e17a0c6cad8901
+read_graph	4740280f1dc721f64b3d8ca3402adbef
 point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
