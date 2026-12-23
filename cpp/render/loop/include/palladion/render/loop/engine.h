@@ -481,8 +481,9 @@ class Engine {
 
   std::mutex pM_;
   std::condition_variable pCv_;
-  // The pool's tasks: an edit's and every submit, which go first, then a master's, each in order of arrival. A submit is
-  // short, its order was settled before it was queued, and an edit can be waiting for a master's.
+  // The pool's tasks: an edit's and every submit, which go first, then a master's, each in order of arrival, but a task
+  // goes before those of later frames of its stream. A submit is short, its order was settled before it was queued, and
+  // an edit can be waiting for a master's.
   std::deque<Effect> pq_[2];
   bool poolEmpty() const { return pq_[0].empty() && pq_[1].empty() && over_.empty(); }  // under pM_
   std::uint64_t rng_ = 0;

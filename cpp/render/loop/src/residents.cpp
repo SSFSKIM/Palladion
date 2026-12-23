@@ -25,11 +25,11 @@ struct Residents::Content {
 
 struct Residents::Set final : ResidentSet {
   const Residents* store = nullptr;
-  std::vector<std::shared_ptr<const Set>> parts;   // of a joined set, none of them joined itself
-  std::vector<std::shared_ptr<Content>> contents;  // by place, as `ranges.needs`
-  std::vector<std::shared_ptr<const ResidentLoader>> loaders;  // by place; a joined set's are the first part's that names the content
-  std::vector<std::uint32_t> places;               // by the request's index
-  std::vector<ResidentRequest> asked;              // with no loaders
+  std::vector<std::shared_ptr<const Set>> parts;               // of a joined set, none of them joined itself
+  std::vector<std::shared_ptr<Content>> contents;              // by place, as `ranges.needs`
+  std::vector<std::shared_ptr<const ResidentLoader>> loaders;  // by place
+  std::vector<std::uint32_t> places;                           // by the request's index
+  std::vector<ResidentRequest> asked;                          // with no loaders, and none in a joined set
   RangeSet ranges;
 
   std::size_t size() const override { return contents.size(); }
@@ -239,8 +239,9 @@ std::shared_ptr<const ResidentSet> Residents::join(std::span<const std::shared_p
   set->store = this;
   std::unordered_set<RangeId> named;
   for (const auto& p : parts)
-    for (std::size_t i = 0; i < p->contents.size(); ++i)
-      if (named.insert(p->contents[i]->id).second) set->contents.push_back(p->contents[i]), set->loaders.push_back(p->loaders[i]);
+    for (std::size_t i = 0; i < p->contents.size(); ++i)  // a content that two name is loaded by the first one's loader
+      if (named.insert(p->contents[i]->id).second)
+        set->contents.push_back(p->contents[i]), set->loaders.push_back(p->loaders[i]);
   set->places.resize(set->contents.size());
   std::iota(set->places.begin(), set->places.end(), 0u);
   set->parts = std::move(parts);

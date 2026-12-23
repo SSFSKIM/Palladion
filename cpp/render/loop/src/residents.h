@@ -29,8 +29,8 @@ class Residents final : public ResidentStore {
 
   using ResidentStore::request;
   std::shared_ptr<const ResidentSet> request(std::span<const ResidentRequest>) override;
-  std::uint64_t sampler(const gpu::SamplerDesc& s) const override { return dev_.samplerHandle(s); }
   std::shared_ptr<const ResidentSet> join(std::span<const std::shared_ptr<const ResidentSet>> parts) override;
+  std::uint64_t sampler(const gpu::SamplerDesc& s) const override { return dev_.samplerHandle(s); }
 
   // The core's name for a set, which keeps the set. Null for a set of another store.
   std::shared_ptr<const RangeSet> rangeSet(const std::shared_ptr<const ResidentSet>&) const;

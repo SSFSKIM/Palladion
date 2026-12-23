@@ -106,10 +106,10 @@ TEST_F(PackageTest, AFrameGivenAsASnapshotIsMadeAsThePackagesIs) {
   PackageSource source(workers, {4}, registry, preset, engine.residents());
   const auto own = source.describe(0, 0);
   ASSERT_TRUE(own->refusal.empty()) << own->refusal;
-  const auto snapshot = scene::to_snapshot(*own->context->description);
+  const auto snapshot = scene::to_snapshot(*own->contexts[0]->description);
   const FrameMaker maker(registry, preset, engine.residents(), {{graph::OutputKind::Rgba8}, false, false});
   const auto given = maker.make("a snapshot", [&](ir::Diagnostics& d) { return scene::describe_snapshot(snapshot, d); },
-                                own->context->resources, workers->brought);
+                                own->contexts[0]->resources, workers->brought);
   ASSERT_TRUE(given->refusal.empty()) << given->refusal;
   EXPECT_EQ(given->name, "a snapshot");
   EXPECT_EQ(given->frameKey, own->frameKey);

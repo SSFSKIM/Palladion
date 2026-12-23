@@ -30,6 +30,10 @@ void collect(const W::Outcome* o, std::vector<std::string>& into) {
     for (const auto* d : *o->diagnostics()) into.push_back(d->str());
 }
 
+void tell_damaged(const std::string& key) {
+  std::fprintf(stderr, "palladion: chunk %s is damaged in the store and is encoded again\n", key.c_str());
+}
+
 // Which of `keys` are whole in `mine`, their bytes read; those not there come from `kept`, when given. A damaged one is
 // removed from both, and one another render epoch left in `mine` (a worker's directory outlives an engine) from there.
 std::vector<char> whole(const media::EntryDir& mine, const media::EntryDir* kept, const std::string& epoch,
@@ -89,9 +93,6 @@ std::vector<W::MixedFrame> mixed_at(std::span<const W::MixedFrame> frames, const
   return out;
 }
 
-void tell_damaged(const std::string& key) {
-  std::fprintf(stderr, "palladion: chunk %s is damaged in the store and is encoded again\n", key.c_str());
-}
 void tell_store_error(const flatbuffers::String* error) {
   static bool told = false;  // once a run
   if (error && error->size() && !std::exchange(told, true))
