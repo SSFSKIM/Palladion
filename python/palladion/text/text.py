@@ -71,6 +71,26 @@ class FontWeightWarning(UserWarning):
     """A text asks for a weight its face does not have, and is drawn in the nearest one."""
 
 
+def text_style(font_size: float, font: str = "", weight: str = NORMAL, slant: str = NORMAL) -> TextStyle:
+    """The face a text is set in, from what its author gives; no `font` is the theme's."""
+    if weight not in WEIGHTS:
+        raise ValueError(f"weight is one of {', '.join(WEIGHTS)}, not {weight!r}")
+    if slant not in SLANTS:
+        raise ValueError(f"slant is one of {', '.join(SLANTS)}, not {slant!r}")
+    if not font_size > 0:
+        raise ValueError("font_size must be greater than 0")
+    if not isinstance(font, str):
+        raise TypeError(f"font is a family's name, not {font!r}")
+    family = font or current_theme().font
+    if (drawn := drawn_weight(family, weight)) != weight:
+        warnings.warn_explicit(FontWeightWarning(
+            f"{weight} is drawn as {drawn}: {family} is there in {' and '.join(weights_of(family))} only"),
+            FontWeightWarning, *call_site())
+    # the typesetting library takes weights up to 900
+    return TextStyle(font_family=family, font_size=font_size * EM_PER_FONT_SIZE, weight=min(WEIGHTS[weight], 900),
+                     italic=slant in (ITALIC, OBLIQUE))
+
+
 class TextGlyph(TypesetGlyph):
     """One letter of a text (a shaped glyph: a ligature is one), as a node (AD9)."""
 
@@ -120,26 +140,10 @@ class Text(GlyphTypeset):
         for name in manim:  # Manim's other arguments: refused, by the form here where there is one
             form = f": write {_MANIM_ARGUMENTS[name]}" if name in _MANIM_ARGUMENTS else ""
             raise TypeError(f"Text takes no {name}={form}")
-        if weight not in WEIGHTS:
-            raise ValueError(f"weight is one of {', '.join(WEIGHTS)}, not {weight!r}")
-        if slant not in SLANTS:
-            raise ValueError(f"slant is one of {', '.join(SLANTS)}, not {slant!r}")
-        if not font_size > 0:
-            raise ValueError("font_size must be greater than 0")
-        if not isinstance(font, str):
-            raise TypeError(f"font is a family's name, not {font!r}")
         if not isinstance(line_spacing, (int, float)) or line_spacing != -1 and not line_spacing > -1:
             raise ValueError("line_spacing is how much further than the type's size the next line stands, of that size: "
                              f".3 is as Manim sets it, 1 two sizes from line to line, not {line_spacing!r}")
-        family = font or current_theme().font
-        if (drawn := drawn_weight(family, weight)) != weight:
-            warnings.warn_explicit(FontWeightWarning(
-                f"{weight} is drawn as {drawn}: {family} is there in {' and '.join(weights_of(family))} only"),
-                FontWeightWarning, *call_site())
-        # the typesetting library takes weights up to 900
-        face = TextStyle(font_family=family, font_size=font_size * EM_PER_FONT_SIZE, weight=min(WEIGHTS[weight], 900),
-                         italic=slant in (ITALIC, OBLIQUE))
-        node = CoreText(text, style=face, key=key, type_name="Text")
+        node = CoreText(text, style=text_style(font_size, font, weight, slant), key=key, type_name="Text")
         self._init_glyph_typeset(apply_style(node, color=color, fill_opacity=1.0, stroke_width=0.0),
                                  glyph_trim_mode=glyph_trim_mode)
         self.text, self._font_size = text, font_size

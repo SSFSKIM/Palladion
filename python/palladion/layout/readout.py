@@ -56,7 +56,8 @@ class Readout(Owner):
     are the parts, each animated by itself; to change a value animate the tracker it reads.
 
     The strings are as large as the first number, equation or text given with them, or of
-    `font_size`; they take `font`, `weight` and `slant` as `P.Text` does. `color` is the line's: the
+    `font_size`; they take `font`, `weight` and `slant` as `P.Text` does, and a number with
+    `mob_class=P.Text` has their face. `color` is the line's: the
     words', and that of each number and equation that is given none (is white)."""
 
     _VECTOR = True
@@ -219,7 +220,7 @@ def _size_beside(p) -> float:
     """The font size of words as large as `p`: digits of the text's font stand higher than an
     equation's of the same em."""
     em = p.node.style.font_size * (_scene_scale(p) or 1.)
-    return (em if isinstance(p, Text) else .9 * em) / EM_PER_FONT_SIZE
+    return (em if p._KIND == "text" else .9 * em) / EM_PER_FONT_SIZE
 
 
 def _colour(p, color) -> None:
