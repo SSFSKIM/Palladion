@@ -1,4 +1,4 @@
-// pld-measure: the `measure` job without the daemon (C1 K3.i), for the typesetting tool's
+// pld-measure: the `measure` job, and those of vector.h, without the daemon (C1 K3.i), for the typesetting tool's
 // provider (palladion.glyphs.structure.TypesetToolProvider, through palladion.client.tool).
 //
 //   pld-measure [--outlines] < REQUEST
@@ -17,7 +17,13 @@
 //     writes it (the bytes its signature hashes and its rectangle flag reads), its transform
 //     a b c d e f], for evidence over a corpus.
 //
-// Exits 2, writing nothing to stdout, when the input is not a MeasureRequest; 1, naming why
+//   pld-measure --job import_svg|shape < ASK
+//
+// One of the jobs of vector.h, by the function the daemon runs. ASK is a payload and its resources:
+// the payload's length and the number of resources, 4 bytes little-endian each, each resource's
+// length in 8 bytes, then the payload and the resources. The reply comes in the same form.
+//
+// Exits 2, writing nothing to stdout, when the input is not a request; 1, naming why
 // on stderr, when the job would fail: the library refuses the batch or returns a structure
 // the job refuses, or a structured reply passes what one daemon message can carry (refused
 // at the same item as the job refuses it, so the two never answer differently).
@@ -31,10 +37,12 @@
 #include <cstring>
 #include <exception>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
 #include "palladion/daemon/core/measure.h"
+#include "palladion/daemon/core/vector.h"
 #include "palladion/daemon/ipc/wire.h"
 #include "palladion_typeset.h"
 
@@ -151,6 +159,71 @@ std::string faces_line(const std::vector<std::optional<std::vector<ItemFace>>>& 
   return out;
 }
 
+std::uint64_t little(const std::uint8_t* p, int bytes) {
+  std::uint64_t v = 0;
+  for (int i = bytes; i-- > 0;) v = v << 8 | p[i];
+  return v;
+}
+
+void put_little(std::vector<std::uint8_t>& out, std::uint64_t v, int bytes) {
+  for (int i = 0; i < bytes; ++i) out.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+}
+
+// The payload, then the resources; empty when the lengths don't add up to what is there.
+std::vector<Bytes> read_ask(std::span<const std::uint8_t> in) {
+  if (in.size() < 8) return {};
+  const std::uint64_t count = little(in.data() + 4, 4);
+  if (count > (in.size() - 8) / 8) return {};
+  std::vector<std::uint64_t> sizes{little(in.data(), 4)};
+  for (std::uint64_t i = 0; i < count; ++i) sizes.push_back(little(in.data() + 8 + 8 * i, 8));
+  std::span<const std::uint8_t> rest = in.subspan(8 + 8 * count);
+  std::vector<Bytes> parts;
+  for (const std::uint64_t size : sizes) {
+    if (size > rest.size()) return {};
+    parts.emplace_back(rest.begin(), rest.begin() + std::ptrdiff_t(size));
+    rest = rest.subspan(size);
+  }
+  return rest.empty() ? parts : std::vector<Bytes>{};
+}
+
+int run_job(const char* name) {
+  JobRegistry registry;
+  register_vector_jobs(registry);
+  const JobRegistry::Job* job = registry.find(name);
+  if (!job) {
+    std::fprintf(stderr, "pld-measure: no job %s\n", name);
+    return 2;
+  }
+  Bytes in;
+  if (!read_all(STDIN_FILENO, in)) {
+    std::fprintf(stderr, "pld-measure: cannot read the request: %s\n", std::strerror(errno));
+    return 2;
+  }
+  const std::vector<Bytes> parts = read_ask(in);
+  if (parts.empty() || !job->verify(parts[0])) {
+    std::fprintf(stderr, "pld-measure: stdin is not a request for %s\n", name);
+    return 2;
+  }
+  try {
+    const Roots roots;
+    const JobReply reply = job->run(JobRequest{name, roots, parts[0], std::span(parts).subspan(1), {}});
+    Bytes head;
+    put_little(head, reply.payload.size(), 4);
+    put_little(head, reply.resources.size(), 4);
+    for (const Bytes& r : reply.resources) put_little(head, r.size(), 8);
+    bool written = write_all(head.data(), head.size()) && write_all(reply.payload.data(), reply.payload.size());
+    for (const Bytes& r : reply.resources) written = written && write_all(r.data(), r.size());
+    if (!written) {
+      std::fprintf(stderr, "pld-measure: cannot write the reply: %s\n", std::strerror(errno));
+      return 1;
+    }
+  } catch (const std::exception& e) {
+    std::fprintf(stderr, "%s\n", e.what());
+    return 1;
+  }
+  return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -158,9 +231,10 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "pld-measure: %s\n", why.c_str());
     return 1;
   }
+  if (argc == 3 && std::strcmp(argv[1], "--job") == 0) return run_job(argv[2]);
   const bool outlines = argc == 2 && std::strcmp(argv[1], "--outlines") == 0;
   if (argc > 2 || (argc == 2 && !outlines)) {
-    std::fprintf(stderr, "usage: pld-measure [--outlines] < MeasureRequest\n");
+    std::fprintf(stderr, "usage: pld-measure [--outlines] < MeasureRequest\n       pld-measure --job import_svg|shape < ASK\n");
     return 2;
   }
   std::vector<std::uint8_t> request;
