@@ -2859,7 +2859,7 @@ void MtlBackend::complete() {
             }
             t.values.clear();
             for (const StampKey& key : t.stamps) t.values.push_back(read.count(key) ? read[key] : 0);
-            t.sub.times = c.times;
+            t.sub.times = c.times, t.sub.built = c.built;
             t.sub.complete = true;
             recentTimes[serial] = c.times;
             while (recentTimes.size() > 64) recentTimes.erase(recentTimes.begin());
