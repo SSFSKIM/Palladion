@@ -3,6 +3,7 @@
 #include <limits>
 #include <random>
 
+#include "palladion/curve/spline.h"
 #include "palladion/eval/linear_path.h"
 #include "palladion/eval/reads.h"
 #include "scene_build.h"
@@ -303,12 +304,7 @@ struct Drawings {
 
 TEST(PathSwitch, ItDrawsTheChosenSourceAsTheNodesOwn) {
   Drawings x;
-  std::uint32_t first = 0;
-  for (std::uint32_t n = 0; n < 4; ++n) {  // one switch a choice, all under the trims of the nodes they are held to
-    std::vector<std::uint32_t> held = {x.node};
-    if (n) held.push_back(x.own[n - 1]);
-    (void)held;
-  }
+  // One trim on all of them.
   for (std::uint32_t i : {x.own[0], x.own[1], x.own[2], x.node}) {
     x.s.base(i, P::TrimStart, constant({0.2}));
     x.s.base(i, P::TrimEnd, constant({0.7}));
@@ -340,7 +336,6 @@ TEST(PathSwitch, ItDrawsTheChosenSourceAsTheNodesOwn) {
     EXPECT_TRUE(same_bits(n.geometry.path->points, own.geometry.path->points)) << "frame " << f << " choice " << k;
     EXPECT_EQ(n.local_bounds.max[0], own.local_bounds.max[0]);
   }
-  (void)first;
 }
 
 TEST(PathSwitch, AChoiceThatFollowsAValueIsSteppedAndAnInstantGivesItsFirstFrame) {
