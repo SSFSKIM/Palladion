@@ -30,4 +30,5 @@ void finishPixel(uint start, int2 p, uint front) {
 #else
     storePixel(words, p, front);
 #endif
+#endif
 }
