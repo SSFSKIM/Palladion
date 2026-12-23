@@ -82,7 +82,7 @@ Ranked by what a viewer sees. Costs are GPU milliseconds a frame on an L4, 1080p
 | Syene | 1,044, 296,000 | 2.0 / 4.8 | 4.0 / 7.6 | 37 / 37 |
 | Diagram | 77, 21,000 | 1.0 / 3.2 | 1.5 / 4.6 | 4 / 6 |
 
-Changing drawings cost the CPU and the package, not the GPU: two seconds of Syene make a package of 119 MB, because every changed drawing is stored whole. That, rather than drawing speed, is the first thing a longer cinematic scene runs into.
+Changing drawings cost the CPU and the package, not the GPU: two seconds of Syene make a package of 119 MB, because every changed drawing is stored whole. That, rather than drawing speed, is the first thing a longer cinematic scene runs into. C2's rigs work is building the remedy (2026-12-24, not yet measured): a bent drawing is one constant matrix with only its marks' places changing per frame, and a held or looped drawing is stored once and chosen by a number per frame. Drawings that are new on every frame are still stored one by one.
 
 ## How much can be drawn once and only read again
 
