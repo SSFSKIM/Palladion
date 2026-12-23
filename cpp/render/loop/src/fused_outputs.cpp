@@ -277,6 +277,9 @@ FusedForm fused_output(FusedOutput o) {
   const auto module = planar(o) ? shaders::fused_planes() : shaders::fused_bytes();
   f.exec.modules = {module};
   for (auto& p : fused_pass::pipelines(o, module, f.id)) f.exec.pipelines.push_back(std::move(p));
+  // An encoder's surfaces and a picture's bytes: each frame with nothing between the composite and its output is one.
+  if (o != FusedOutput::Nv12)
+    for (U k = 0; k < f.exec.pipelines.size(); ++k) f.exec.usual.push_back(k);
   f.exec.plan = [o](std::span<const NodeShape> nodes, const PlanContext& pc) { return plan(o, nodes.front(), pc); };
   f.exec.sizes = [o](const SizeContext& c) { return sizes(o, c); };
   f.exec.cpu = [](const CpuContext& c) { step::upload(c, 0); };

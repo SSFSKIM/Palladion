@@ -64,6 +64,7 @@ struct Pipelines::Slot final : gpu::Pipeline, std::enable_shared_from_this<Slot>
   const std::shared_ptr<const void> item;  // holds `desc`
   const Desc& desc;
   const std::string owner;  // what a refusal says of it
+  bool usual = false;       // Executable::usual. Written before the slot is a maker's
   std::atomic<State> state{State::Waiting};  // changed under the maker's lock
   std::shared_ptr<gpu::Pipeline> made;       // written before `state`
   std::string refused;                       // the same
@@ -79,6 +80,7 @@ struct Pipelines::Slot final : gpu::Pipeline, std::enable_shared_from_this<Slot>
   const std::shared_ptr<const gpu::ShaderModule>& code() const {
     return std::visit([](const auto& d) -> const std::shared_ptr<const gpu::ShaderModule>& { return d.module; }, desc);
   }
+  std::size_t code_size() const { return code() ? std::max(code()->spirv.size(), code()->msl.size()) : 0; }
   gpu::Pipeline* pipeline() const { return state.load(std::memory_order_acquire) == State::Made ? made.get() : nullptr; }
 };
 
@@ -180,7 +182,14 @@ struct Pipelines::Maker {
     return it == s->begun.end() || it->second.item.lock() != item ? nullptr : it->second.slots[k].lock();
   }
 
+  // The most code first, which takes the longest: a frame that needs several has them when the last is there.
+  static void longest_first(std::span<std::shared_ptr<Slot>> slots) {
+    std::ranges::stable_sort(slots, std::greater{}, [](const std::shared_ptr<Slot>& x) { return x->code_size(); });
+  }
+
   void begin(const Body& set, std::vector<std::shared_ptr<Slot>> slots, std::uint32_t threads) {
+    const auto others = std::ranges::stable_partition(slots, [](const std::shared_ptr<Slot>& x) { return x->usual; });
+    longest_first({slots.begin(), others.begin()});
     {
       const std::lock_guard l(s->m);
       std::erase_if(s->begun, [](const auto& x) { return x.second.item.expired(); });
@@ -212,11 +221,7 @@ struct Pipelines::Maker {
           case Slot::State::Making: ++w->left, slot->askers.emplace_back(w, at);
         }
       }
-      // The most code first: where there are more than processors, the longest should not begin last.
-      const auto code = [](const std::shared_ptr<Slot>& x) {
-        return x->code() ? std::max(x->code()->spirv.size(), x->code()->msl.size()) : 0;
-      };
-      std::ranges::stable_sort(more, std::greater{}, code);
+      longest_first(more);
       const std::uint32_t most = std::max(2u, std::thread::hardware_concurrency());
       s->hurried.insert(s->hurried.end(), more.begin(), more.end());
       for (std::size_t k = 0; k < more.size() && s->hurrying < most && start(true); ++k) {}
@@ -270,6 +275,7 @@ std::shared_ptr<Pipelines> Pipelines::collect(const RegistrySnapshot& registry, 
         } else {
           slot = std::make_shared<Slot>(item, e.pipelines[k], owner + ": its pipeline " + std::to_string(k));
           todo.push_back(slot);
+          slot->usual = std::ranges::find(e.usual, k) != e.usual.end();
         }
       }
       if (std::ranges::find(all, slot) == all.end()) all.push_back(slot);

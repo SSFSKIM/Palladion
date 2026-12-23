@@ -880,6 +880,9 @@ struct Executable {
   /// by an Owner when the implementation is warmed on a device (Pipelines::warm), never on the frame's path, and handed
   /// to `record` in this order (RecordContext::pipelines).
   std::vector<std::variant<gpu::ComputePipelineDesc, gpu::RenderPipelineDesc>> pipelines;
+  /// Those of `pipelines`, by index, that nearly every frame of its sort uses. Only an order: a set that is made beside its
+  /// frames (Pipelines::begin) starts with them, before any frame has asked for one. None said: none of them is.
+  std::vector<std::uint32_t> usual;
 };
 
 /// The forms an implementation writes and reads. The members of one identity group declare equal forms.
@@ -974,10 +977,11 @@ class Pipelines {
   /// The same set, given at once and made beside its frames, by up to `threads` threads of lower priority: a frame waits
   /// for the pipelines it uses and for no other (first; unmade in instance.h), and is never drawn with another in their
   /// place. What `base` has begun is shared as what it has made is, and so is what any set has that was begun from
-  /// `base`, or that `base` was begun from: whichever of them makes a pipeline, it is made once. A later set's come before
-  /// what is left of an earlier one's. One that the device refuses, or whose creation throws, is told to who asks for it
-  /// (first), and stops no other; a further set tries it again. Null only as `warm` is for a wrong base or preset. The
-  /// last set of those that share a base waits, as it goes, for the creations under way and drops the rest.
+  /// `base`, or that `base` was begun from: whichever of them makes a pipeline, it is made once. The usual ones come first
+  /// (Executable::usual), and a later set's before what is left of an earlier one's. One that the device refuses, or whose
+  /// creation throws, is told to who asks for it (first), and stops no other; a further set tries it again. Null only as
+  /// `warm` is for a wrong base or preset. The last set of those that share a base waits, as it goes, for the creations
+  /// under way and drops the rest.
   static std::shared_ptr<const Pipelines> begin(const RegistrySnapshot& registry, gpu::Device& device,
                                                 const Pipelines* base = nullptr, std::string* error = nullptr,
                                                 std::uint32_t threads = 1, const ResolvedPreset* preset = nullptr);
