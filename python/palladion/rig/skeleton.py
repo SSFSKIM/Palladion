@@ -1,9 +1,10 @@
 """Joints that carry one another, and hands and feet that reach.
 
-**A joint turns all that hangs from it.** What a pose holds of a joint is three numbers: `turn`, what hangs from the joint
+**A joint turns all that hangs from it.** What a pose holds of a joint is four things: `turn`, what hangs from the joint
 against how it hung at rest; `swing`, the bone that leads to the joint, by itself, so that a back can lean and leave the legs
-that hang from the same hips; and `stretch`, how long that bone is against its rest. Angles are the same gesture on both sides:
-a left arm raised by 90 degrees and a right one raised by 90 degrees mirror each other.
+that hang from the same hips; `stretch`, how long that bone is against its rest; and `shift`, how far the joint has moved out
+of its place on what carries it, a shoulder that shrugs or a pupil that looks. A number is the same gesture on both sides: a left
+arm raised by 90 degrees and a right one raised by 90 degrees mirror each other, and a shift to positive x is outwards on both.
 
 **A reach** puts the end of two bones on a point: a hand on a handle, a foot on the ground. It is blended with what the
 pose says, in the angles, so a hand goes over to the handle on an arc and its bones keep their lengths all the way.
@@ -142,13 +143,14 @@ class Skeleton:
 
     # -- a pose ----------------------------------------------------------------------------
     def solve(self, turn: Mapping[str, object] | None = None, *, swing: Mapping[str, object] | None = None,
-              stretch: Mapping[str, object] | None = None, reaches: Sequence[Reach] = (), at: Sequence = (0.0, 0.0), m=X,
+              stretch: Mapping[str, object] | None = None, shift: Mapping[str, Sequence] | None = None,
+              reaches: Sequence[Reach] = (), at: Sequence = (0.0, 0.0), m=X,
               keep: Callable[[str, str, tuple], tuple] = lambda kind, joint, v: v) -> dict[str, Placed]:
         """Where every joint is. The angles are the figure's (a right arm's mirrored), `at` how far the root stands from its
         rest. Later reaches may stand on earlier ones' limbs. `keep(kind, joint, values)` is handed each "turn" and "place"
         once it is made and gives back what to go on with: a tracker's reads, so that nothing is worked out twice."""
-        turn, swing, stretch = turn or {}, swing or {}, stretch or {}
-        for given in (turn, swing, stretch):
+        turn, swing, stretch, shift = turn or {}, swing or {}, stretch or {}, shift or {}
+        for given in (turn, swing, stretch, shift):
             if odd := [j for j in given if j not in self.rest]:
                 self.find(odd[0])
                 raise ValueError(f"{odd[0]!r} is a chain: a pose says it joint by joint")
@@ -185,6 +187,10 @@ class Skeleton:
                 base = aimed.get(j, up.turn + angle(j, swing))
                 long, c, s = length.get(j, stretch.get(j, 1.0)), _cos(base, m), _sin(base, m)
                 place = up.x + long * (c * bx - s * by), up.y + long * (s * bx + c * by)
+                if j in shift:
+                    (dx, dy), c, s = shift[j], _cos(up.turn, m), _sin(up.turn, m)
+                    dx = dx if self.side[j] > 0 else -dx
+                    place = place[0] + c * dx - s * dy, place[1] + s * dx + c * dy
             place = keep("place", j, place)
             total = base + angle(j, turn)
             if (aim := turned.get(j)) is not None:
