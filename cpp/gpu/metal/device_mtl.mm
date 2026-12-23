@@ -26,7 +26,7 @@
 //    of an event put it in its place among the commits (Turn): the Metal 4 queue signals before it and waits after it,
 //    so nothing overlaps it and no barrier crosses it. A queued wait runs out after some seconds (src/brackets.h), so a
 //    submission with builds is not queued behind long ones (keepsBack); and since one that ran out would let work past a
-//    build without a word, each submission's GPU times are held to that order (turnsKept) and one that broke it fails.
+//    build without a word, each submission's GPU times are held to that order (brackets::Turns) and one that broke it fails.
 //  * Binding. A pushed block is copied into shared memory the list holds and its address set in the list's
 //    MTL4ArgumentTable at every buffer index its entry point takes (ShaderEntry::pushMask: Slang gives an entry every
 //    pushed block of its module). Metal snapshots the table at each dispatch and draw (MTL4ArgumentTable.h), so one
@@ -844,10 +844,7 @@ private:
     std::map<Serial, Tracked> tracked;
     std::map<Serial, std::vector<std::pair<double, double>>> recentTimes;  // the last 64 completed (testkit's hook)
     void settleBrackets();  // under m
-    // The completion thread's: whether a submission's builds and what lies around them ran in their order, by its
-    // commits' GPU times (host seconds, 0 where Metal reported none) and by the ends of the submissions before it.
-    bool turnsKept(const std::vector<std::pair<double, double>>& times, const std::vector<uint8_t>& built);
-    double lastEnd = 0, lastBuildEnd = 0;  // of what completed: on the Metal 4 queue, and of builds
+    brackets::Turns turns;  // the completion thread's: whether builds ran in their place, by the commits' GPU times
     bool armFail = false, armLose = false, armDrop = false, armLoseDevice = false;
     enum class Throw : uint8_t { None, BeforeCommit, AfterCommit };
     Throw armThrow = Throw::None;  // testing (Hook::ThrowSubmission, ThrowSubmissionAfterCommit): submit throws there
@@ -2724,19 +2721,6 @@ void MtlBackend::settleBrackets() {
     while (stampsDone.size() > 4096) stampsDone.erase(stampsDone.begin());
 }
 
-// In order: a commit of builds starts once all before it on the Metal 4 queue has ended, and one of that queue once all
-// builds before it have. An end or a start Metal did not report says nothing.
-bool MtlBackend::turnsKept(const std::vector<std::pair<double, double>>& times, const std::vector<uint8_t>& built) {
-    bool kept = true;
-    for (size_t i = 0; i < times.size(); ++i) {
-        const auto [start, end] = times[i];
-        kept = kept && (start <= 0 || start >= (built[i] ? lastEnd : lastBuildEnd));
-        double& last = built[i] ? lastBuildEnd : lastEnd;
-        last = std::max(last, end);
-    }
-    return kept;
-}
-
 void MtlBackend::complete() {
     for (;;) {
         Pool pool;
@@ -2829,7 +2813,7 @@ void MtlBackend::complete() {
                      std::to_string(kFeedbackBound.count()) + " s, so its outcome is unknown";
             errs.push_back(std::move(x));
         }
-        if (rays() && !late && !turnsKept(c.times, c.built) && errs.empty()) {
+        if (rays() && !late && !turns.kept(c.committedAt, c.times, c.built) && errs.empty()) {
             Incident x;
             x.source = IncidentSource::Backend, x.domain = IncidentDomain::Layer;
             x.code = int64_t(LayerRule::TurnLost), x.codeName = layerRuleName(LayerRule::TurnLost);

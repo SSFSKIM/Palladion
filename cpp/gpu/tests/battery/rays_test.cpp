@@ -439,7 +439,8 @@ TEST(Rays, ARefitMeetsWhatARebuildMeets) {
         const uint32_t refitted = g.structure(rest.size.structure), rebuilt = g.structure(rest.size.structure);
         const uint32_t scratch = g.scratch(up(rest.size.refit) + rest.size.build), topScratch = g.scratch(2 * up(top.size.build));
         const uint32_t tops[2] = {g.structure(top.size.structure), g.structure(top.size.structure)};
-        const uint32_t records = g.recorded(2 * d->facts().rays.instanceBytes);
+        const uint64_t each = up(d->facts().rays.instanceBytes, 16);  // where a build's records may begin
+        const uint32_t records = g.recorded(2 * each);
         const uint32_t hits[2] = {g.readback(hitBytes), g.readback(hitBytes)};
         const bool twice = amount > 0.5f;  // the refit made again in place, from itself
         g.compute({{vertices, W, kStageCompute}});
@@ -483,7 +484,7 @@ TEST(Rays, ARefitMeetsWhatARebuildMeets) {
                     Instance in[1];
                     in[0].structure = {use(a ? rebuilt : refitted), 0, rest.size.structure};
                     e->buildTop({&top.desc, use(tops[a]), use(topScratch), a * up(top.size.build), use(records),
-                                 uint64_t(a) * d->facts().rays.instanceBytes, in});
+                                 a * each, in});
                 }
             } else {
                 AskPush q;

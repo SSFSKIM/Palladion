@@ -70,4 +70,24 @@ inline std::optional<std::vector<bool>> refused(const Submission& s, const std::
     return out;
 }
 
+// The turns that commits of structure builds take among the Metal 4 queue's, each held to its place by queued waits
+// (device_mtl.mm, Rays). A wait that ran out lets a commit start before the work that it follows has ended, and it runs
+// out no sooner than kQueuedWaitHolds after it was queued. A start before that is in its turn whatever the reported
+// times say: Metal gives those of two queues microseconds apart from the order the GPU kept.
+struct Turns {
+    double lastEnd = 0, lastBuildEnd = 0;  // of what has completed: on the Metal 4 queue, and of builds
+
+    // Whether a submission's commits kept theirs; `built`, per commit. In the order of the submissions, each once.
+    bool kept(double committedAt, const std::vector<std::pair<double, double>>& times, const std::vector<uint8_t>& built) {
+        bool all = true;
+        for (size_t i = 0; i < times.size(); ++i) {
+            const auto [start, end] = times[i];
+            if (start - committedAt >= kQueuedWaitHolds && start < (built[i] ? lastEnd : lastBuildEnd)) all = false;
+            double& last = built[i] ? lastBuildEnd : lastEnd;
+            last = std::max(last, end);
+        }
+        return all;
+    }
+};
+
 }  // namespace palladion::gpu::detail::brackets
