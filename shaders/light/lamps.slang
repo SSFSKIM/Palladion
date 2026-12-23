@@ -150,8 +150,9 @@ LampLight directionLight(Scattering s, float3 l, float3 illuminance) {
 //   p' (M + mu)^-1 p + away^2 / mu = 1   (M the ellipse's shape, p and away the origin beside and before its plane),
 // by three steps, each through the circle that agrees with the ellipse at the last mu; exact for a circle. This keeps a
 // low sun's streak its true length: along the plane of view half vectors lie closer than across it.
-// V and nl are taken where the light comes from in the middle. The disc's part below the horizon is cut away; for the
-// real sun that is near exact. A disc wider than some 3 degrees loses light at views within 3 degrees of the surface.
+// V and nl are taken where the light comes from in the middle. The disc's part below the horizon is cut away. For
+// the real sun all of it is within 3% of the highlight's middle; a disc far wider loses light at views lower than its
+// radius (0.2 wide, seen at 3 degrees: 13%), and never sends back more than it gets.
 [ForceInline]
 float ggxOverDisc(Scattering s, float3 l, float nl, float chord, out float vh) {
     const float3 n = s.normal;
