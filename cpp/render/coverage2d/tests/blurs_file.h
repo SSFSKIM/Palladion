@@ -69,7 +69,7 @@ inline std::vector<Blur> read_blurs(const std::string& file) {
       draws.push_back(std::move(d));
     }
     if (!in) throw std::runtime_error(file + ": cut short");
-    out.push_back({scene::make_soft_picture(scene::make_picture_content(std::move(draws)), {sx, sy}, schema::Interpolation::Linear, kind != "colour"),
+    out.push_back({scene::make_soft_picture(scene::make_picture_content(std::move(draws)), {sx, sy}, light == "srgb" ? schema::Interpolation::Encoded : schema::Interpolation::Linear, kind != "colour"),
                    {m[0], m[1], -m[2], -m[3], m[4], m[5]}});
   }
   return out;

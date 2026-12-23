@@ -23,12 +23,14 @@ double now() { return std::chrono::duration<double, std::milli>(std::chrono::ste
 int main(int argc, char** argv) {
   if (argc < 4) return std::fprintf(stderr, "HEIGHT ROUNDS FILE...\n"), 2;
   const int H = std::atoi(argv[1]), W = H * 16 / 9, rounds = std::atoi(argv[2]);
-  std::printf("%-34s %6s %7s %7s | %8s %8s %8s %8s | %6s %7s %8s\n", "file", "blurs", "kept", "Mcells", "all ms", "cover", "cells", "blur", "narrow", "Mcells", "moved ms");
+  // By what a pixel's read is: a kept alpha's one read; a kept colour's; more than one read, or a mixture; a narrow one's.
+  std::printf("%-34s %6s %7s %7s | %8s %8s %8s %8s | %6s %7s %8s | %s\n", "file", "blurs", "kept", "Mcells", "all ms", "cover", "cells", "blur", "narrow", "Mcells", "moved ms", "Mpixels: alpha colour more narrow");
   for (int f = 3; f < argc; ++f) {
     const auto blurs = testing::read_blurs(argv[f]);
     std::array<double, 5> least;
     least.fill(1e30);
     size_t kept = 0, narrow = 0;
+    std::array<double, 4> pixels{};
     double kept_cells = 0, narrow_cells = 0;
     for (int r = 0; r < rounds; ++r) {
       SoftStore store(size_t(4) << 30);
@@ -55,10 +57,16 @@ int main(int argc, char** argv) {
         if (!p || std::ranges::find(seen, p.get()) != seen.end()) return;
         seen.push_back(p.get()), ++n, cells += double(p->width) * p->height * 1e-6;
       };
+      pixels = {};
+      for (const auto& p : placed) {
+        const uint32_t flags = p.place[PICTURE_FLAGS];
+        const double area = double(std::max(p.reach[2] - p.reach[0], 0)) * std::max(p.reach[3] - p.reach[1], 0) * 1e-6;
+        pixels[!p.kept ? 3 : p.narrow || p.place[PICTURE_READS] > 1 ? 2 : flags & PICTURE_COLOUR ? 1 : 0] += area;
+      }
       for (const auto& p : placed) count(p.kept, kept, kept_cells), count(p.narrow, narrow, narrow_cells);
     }
     const std::string name(argv[f]);
-    std::printf("%-34s %6zu %7zu %7.2f | %8.2f %8.2f %8.2f %8.2f | %6zu %7.2f %8.2f\n", name.substr(name.rfind('/') + 1).c_str(), blurs.size(), kept, kept_cells,
-                least[0], least[1], least[2], least[3], narrow, narrow_cells, least[4]);
+    std::printf("%-34s %6zu %7zu %7.2f | %8.2f %8.2f %8.2f %8.2f | %6zu %7.2f %8.2f | %6.2f %6.2f %6.2f %6.2f\n", name.substr(name.rfind('/') + 1).c_str(), blurs.size(), kept, kept_cells,
+                least[0], least[1], least[2], least[3], narrow, narrow_cells, least[4], pixels[0], pixels[1], pixels[2], pixels[3]);
   }
 }

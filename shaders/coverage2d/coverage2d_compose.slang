@@ -270,6 +270,87 @@ void edgedTile<let IDS : bool>(uint3 group, uint q) {
 #endif
 }
 
+#if PAINTS
+// The same, a block of pixels a lane.
+void edgedBlocks<let IDS : bool>(uint3 group, uint lane) {
+    const uint slot = slotOf(group);
+    if (slot >= g.count) return;
+    let pair = g.tiles + g.list + 2u * (g.begin + slot);
+    const uint tile = pair[0];
+    const uint2 corner = blockAt(lane), origin = pixelOf(tile, 0u) + corner;
+    uint* record = g.words + pair[1];
+    const uint entries = record[0];
+    const bool block = (record[1] & 1u) != 0u;
+    const uint first = block ? 10u : 2u, chunks = first + entries, two = corner.y >> 1, start = corner.x + 16u * (corner.y & 1u);
+    const uint complex = block ? record[2u + two] : 0u;
+    // A block lies in one pair of rows; pixel k's bit there is start + shift(k).
+    uint mine = 0u;
+    Block c;
+    float4 keep[kBlock];
+    uint entity[kBlock];
+    const uint4 base = baseColor();
+    [ForceUnroll] for (uint k = 0u; k < kBlock; ++k) {
+        if (inside(origin + inBlock(k)) && ((complex >> (start + shift(k))) & 1u) == 0u) mine |= 1u << k;
+        c.color[k] = base;
+        keep[k] = float4(based() ? 0.0f : 1.0f);
+        entity[k] = 0u;
+    }
+    uint edged = 0u;
+    for (uint j = 0u; j < entries; ++j) {
+        const uint entry = record[first + j];
+        uint touched = 0u, met = mine, chunk = 0u;
+        if ((entry >> 31) != 0u) {
+            chunk = record[chunks + 8u * edged + two];
+            ++edged;
+            if (chunk == 0u) continue;
+            const uint r0 = record[chunk], r1 = record[chunk + 1u];
+            touched = (r0 >> 16) | (r1 & 0xFFFF0000u);
+            met &= compact((touched | (r0 & 0xFFFFu) | (r1 << 16)) >> start);
+        }
+        if (met == 0u) continue;
+        const Row row = rowOf(entry);
+        const uint what = row.what();
+        Block s = Block::of(g.paints, row.color, what, origin, met);
+        float through[kBlock];
+        [ForceUnroll] for (uint k = 0u; k < kBlock; ++k) through[k] = s.through(k, what, row.keep());
+        uint points = 0xFFFFFFFFu;  // four bits a pixel
+        const uint edges = met & compact(touched >> start);
+        if (edges != 0u)
+            [ForceUnroll] for (uint k = 0u; k < kBlock; ++k) {
+                if (((edges >> k) & 1u) == 0u) continue;
+                const uint before = touched & ((1u << (start + shift(k))) - 1u);
+                const uint v = record[chunk + 2u + countbits(before) + countbits(before & complex)];
+                s.color[k] = scaled(s.color[k], v & 0x1FFFFu);
+                points &= ~(((~v >> 17) & 15u) << (4u * k));
+            }
+        c.lay(PAINT_BLEND(what), s, met);
+        [ForceUnroll] for (uint k = 0u; k < kBlock; ++k) {
+            if (((met >> k) & 1u) == 0u) continue;
+            const uint bits = points >> (4u * k);
+            if ((bits & 1u) != 0u) {
+                keep[k].x *= through[k];
+                entity[k] = row.entity();
+            }
+            if ((bits & 2u) != 0u) keep[k].y *= through[k];
+            if ((bits & 4u) != 0u) keep[k].z *= through[k];
+            if ((bits & 8u) != 0u) keep[k].w *= through[k];
+        }
+    }
+    const bool opaque = opaqueTile(record);
+    [ForceUnroll] for (uint k = 0u; k < kBlock; ++k) {
+        const uint2 at = corner + inBlock(k);
+        if (((mine >> k) & 1u) != 0u) store<IDS>(tile, at.x + 16u * at.y, origin + inBlock(k), packY5(c.color[k], keep[k]), entity[k], opaque);
+    }
+}
+uint shift(uint k) { return inBlock(k).x + 16u * inBlock(k).y; }
+// A block's bits, of a pair of rows' from its first on.
+uint compact(uint rows) {
+    uint r = 0u;
+    [ForceUnroll] for (uint y = 0u; y < kDown; ++y) r |= ((rows >> (16u * y)) & ((1u << kAcross) - 1u)) << (kAcross * y);
+    return r;
+}
+#endif
+
 uint nthSetBit(uint w, uint k) {
     uint at = 0u;
     [ForceUnroll] for (uint half = 16u; half >= 1u; half >>= 1u) {
@@ -386,7 +467,11 @@ void complexTile<let IDS : bool>(uint3 group, uint lane) {
     [shader("compute")] [numthreads(THREADS, 1, 1)]                                     \
     void NAME##_ids(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) { BODY<true>(group, lane); }
 
+#if PAINTS && !defined(COVERAGE2D_FOUND)
+COVERAGE2D_ENTRY(coverage_edged, 256 / kBlock, edgedBlocks)
+#else
 COVERAGE2D_ENTRY(coverage_edged, 256, edgedTile)
+#endif
 COVERAGE2D_ENTRY(coverage_complex, 32, complexTile)
 #if PAINTS
 #include "coverage2d_levels.slang"
