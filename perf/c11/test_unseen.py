@@ -33,9 +33,10 @@ def test_a_shot_without_a_video_of_the_new_renderer_is_named_and_not_averaged_in
 
 
 def test_a_film_is_measured_in_each_of_its_shots_where_it_stands_in_the_video(tmp_path):
-    assert unseen.parts(tmp_path, 1800) == [(tmp_path/"scene.pldn", 0, 1800)]
-    (tmp_path/"scene.film.json").write_text(json.dumps(dict(shots=[dict(name="a", package="a/a.pldn", first=0, end=600), dict(name="b", package="b/b.pldn", first=600, end=1500)])))
-    assert unseen.parts(tmp_path, 1500) == [(tmp_path/"a/a.pldn", 0, 600), (tmp_path/"b/b.pldn", 600, 900)]
+    assert unseen.parts(tmp_path, 1800) == [(tmp_path/"scene.pldn", 0, 1800, 0)]
+    # A film's file names the frames of its own that each shot shows.
+    (tmp_path/"scene.film.json").write_text(json.dumps(dict(shots=[dict(name="a", package="a/a.pldn", first=30, end=600), dict(name="b", package="b/b.pldn", first=0, end=900)])))
+    assert unseen.parts(tmp_path, 1470) == [(tmp_path/"a/a.pldn", 30, 600, 0), (tmp_path/"b/b.pldn", 0, 900, 570)]
 
 
 def test_flat_pictures_are_pooled_by_family_and_the_two_files_told_apart():

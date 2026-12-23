@@ -118,24 +118,27 @@ def read(which, directory, sizes):
 
 
 def parts(kept, frames):
-    """The packages of a shot and where each stands in its video: [(package, its first frame there, its frames)]."""
-    film = kept/"scene.film.json"
+    """A shot's packages, the frames that each shows, and where the first of them stands in the video: [(package, first, end, start)]."""
+    film, start, out = kept/"scene.film.json", 0, []
     if not film.exists():
-        return [(kept/"scene.pldn", 0, frames)]
-    return [(kept/s["package"], s["first"], s["end"]-s["first"]) for s in json.loads(film.read_text())["shots"]]
+        return [(kept/"scene.pldn", 0, frames, 0)]
+    for s in json.loads(film.read_text())["shots"]:
+        out.append((kept/s["package"], s["first"], s["end"], start))
+        start += s["end"]-s["first"]
+    return out
 
 
 def against(task):
     """One moment of a flat shot against its exact area: both renderers' pictures, and the finished files."""
     from . import renderer_quality as quality
-    directory, package, first, at, fps, h = task
-    movies = {n: quality.decoded(directory/f, at+first, fps, h*16//9, h, bits=b)
+    directory, package, frame, at, fps, h = task
+    movies = {n: quality.decoded(directory/f, at, fps, h*16//9, h, bits=b)
               for n, f, b in (("coverage2d", "master.mp4", 10), ("eight_bits", "eight_bits.mp4", 8))}
     with tempfile.TemporaryDirectory(prefix="c11-unseen-") as tmp:
         try:
-            return dict(frame=at+first, height=h, passes=quality.error(package, first, h, Path(tmp), dict(os.environ), movies))
+            return dict(frame=at, height=h, passes=quality.error(package, frame, h, Path(tmp), dict(os.environ), movies))
         except subprocess.CalledProcessError as e:  # 3D has no exact picture
-            return dict(frame=at+first, height=h, refused=Path(e.cmd[0]).name)
+            return dict(frame=at, height=h, refused=Path(e.cmd[0]).name)
 
 
 def pictures(directory, jobs):
@@ -145,9 +148,9 @@ def pictures(directory, jobs):
     for size, rows in record["sizes"].items():
         for name, row in rows.items():
             if len(row.get("masters", ())) == 2:
-                for i, (package, at, frames) in enumerate(parts(directory/size/name/"written", row["masters"][0]["frames"])):
-                    tasks += [(name, (directory/size/name, package, first, at, row["masters"][0]["fps"], int(size.split("x")[1])))
-                              for first in quality.moments(f"{name}/{i}", frames)]
+                for i, (package, first, end, start) in enumerate(parts(directory/size/name/"written", row["masters"][0]["frames"])):
+                    tasks += [(name, (directory/size/name, package, first+m, start+m, row["masters"][0]["fps"], int(size.split("x")[1])))
+                              for m in quality.moments(f"{name}/{i}", end-first)]
     with ProcessPoolExecutor(jobs) as pool:
         done = list(zip((n for n, _ in tasks), pool.map(against, [t for _, t in tasks])))
     rows = [dict(shot=n, rows=[r for m, r in done if m == n]) for n in record["shots"]]
