@@ -45,7 +45,46 @@ class SvgWarning(UserWarning):
     """What of a file could not be carried."""
 
 
-class SVGShape(VMobject):
+class PaintedShape(VMobject):
+    """A shape whose paint lies in its own coordinates: what moves, turns or mirrors its points takes the paint along. One
+    painted with an image keeps the image under any colour."""
+
+    _drawn_points = None
+
+    def _lower_to_node(self) -> None:
+        old, new = self._drawn_points, self._pts
+        self._drawn_points = new
+        super()._lower_to_node()
+        uses = [(p, u) for p in ("fill_paint", "stroke_paint") if (u := getattr(self.node, p)) is not None
+                and u.unit == "user" and isinstance(u.place, tuple)]
+        if uses and old is not None and len(old) == len(new) and len(new) and new.dtype != object:
+            m = _affine(old[:, :2], new[:, :2])
+            for p, u in uses:
+                setattr(self.node, p, replace(u, place=_gradients._through(m, u.place)))
+
+    def _set_paint(self, name: str, value) -> None:
+        use = getattr(self.node, name.replace("_color", "_paint"), None) if name.endswith("_color") else None
+        if use is None or not isinstance(use.node, ImagePaint):
+            super()._set_paint(name, value)
+
+
+def _affine(old: np.ndarray, new: np.ndarray) -> tuple:
+    """The affine map that takes the points `old` to `new`, as a paint's place has it. Points on one line, or at one place,
+    do not say what becomes of the rest: it is turned and scaled as they are."""
+    a, b = old.mean(0), new.mean(0)
+    u, s, vt = np.linalg.svd(old - a, full_matrices=False)
+    rank = int(np.sum(s > 1e-9 * max(s[0], 1e-300))) if len(s) else 0
+    if rank == 2:
+        m = vt.T @ np.diag(1 / s) @ u.T @ (new - b)
+    elif rank == 1:
+        along, to = vt[0], (u[:, 0] @ (new - b)) / s[0]
+        m = np.outer(along, to) + np.outer((-along[1], along[0]), (-to[1], to[0]))
+    else:
+        m = np.identity(2)
+    return (*m.reshape(-1).tolist(), *(b - a @ m).tolist())
+
+
+class SVGShape(PaintedShape):
     """A shape of an SVG file: a path like any other. Its node keeps the file's own curves until an edit writes its points."""
 
     def __init__(self, node, points, breaks):
@@ -54,18 +93,6 @@ class SVGShape(VMobject):
         self._pts, self._breaks = points, breaks
         self._alias = self._alias_closed = frozenset()
         self._drawn_points = points
-
-    def _lower_to_node(self) -> None:
-        """What the file paints it with lies in its own coordinates, and goes where its points go."""
-        old, new = self._drawn_points, self._pts
-        self._drawn_points = new
-        super()._lower_to_node()
-        uses = [(p, u) for p in ("fill_paint", "stroke_paint") if (u := getattr(self.node, p)) is not None
-                and u.unit == "user" and isinstance(u.place, tuple)]
-        if uses and len(old) == len(new) and len(new) and new.dtype != object:
-            m = np.linalg.lstsq(np.column_stack([old[:, :2], np.ones(len(old))]), new[:, :2], rcond=None)[0]
-            for p, u in uses:
-                setattr(self.node, p, replace(u, place=_gradients._through(tuple(m.reshape(-1).tolist()), u.place)))
 
 
 def cubics(verbs, points) -> tuple[np.ndarray, tuple]:
@@ -209,7 +236,7 @@ class SVGMobject(Layer):
 
     def __init__(self, file_name, *, height: float | None = None, width: float | None = None, color=None, fill_color=None,
                  fill_opacity=None, stroke_color=None, stroke_width=None, stroke_opacity=None, strict: bool = False,
-                 key: str | None = None, **layer):
+                 clip=None, mask=None, opacity=None, blend: str | None = None, key: str | None = None, **layer):
         from palladion.mobject.typeset import measure_provider
 
         name, data = _file(file_name)
@@ -226,6 +253,18 @@ class SVGMobject(Layer):
         build.members(0, self)
         for node, source in build.soft:
             node.source = build.core[source]
+        for what, given, has in (("clip", clip, self.clip), ("mask", mask, self.mask)):
+            if given is not None and has is not None:
+                raise ValueError(f"{name}: the picture has a {what} of its own: give yours to a layer round it, "
+                                 f"`P.Layer(picture, {what}=...)`")
+        if clip is not None:
+            self.set_clip(clip)
+        if mask is not None:
+            self.set_mask(mask)
+        if opacity is not None:
+            self.set_opacity(opacity)
+        if blend is not None:
+            self.set_blend(blend)
         if color is not None:
             fill_color = color if fill_color is None else fill_color
             stroke_color = color if stroke_color is None else stroke_color

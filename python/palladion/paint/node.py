@@ -290,7 +290,7 @@ def targets(node, part: str, paint) -> list:
     """What a clip that paints the `part` of `node` with `paint`, a gradient or a colour, moves beside its colour, as
     (node, property, components): each to its value at the end."""
     use = paint_of(node, part)
-    if use is None:
+    if use is None or not isinstance(use.node, (LinearNode, RadialNode)):  # an image stays itself under any colour
         return []
     stops = use.node.stop_list().children
     if not isinstance(paint, Gradient):  # its colours become one; places and ends stay
@@ -311,6 +311,10 @@ def _by(node, part: str, line: int) -> Gradient | None:
 def join(morph, source, target, part: str, who: str, line: int) -> None:
     """Gives the node of a morph made at `line` a gradient that both its ends fit into, where either has one."""
     remove(morph, part)
+    for n in (source, target):
+        if (use := paint_of(n, part)) is not None and not isinstance(use.node, (LinearNode, RadialNode)):
+            raise NotImplementedError(f"{who}: one of its shapes is painted with a picture, which does not turn into another: "
+                                      "fade from one to the other, `P.FadeTransform(a, b)`")
     ends = [g for g in (_by(n, part, line) for n in (source, target)) if g is not None]
     if not ends:
         return

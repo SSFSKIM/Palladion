@@ -184,6 +184,10 @@ def undrawn_field(handle, prop):
     return handle._style, prop
 
 
+def _holds_picture(h) -> bool:
+    return any(getattr(s, "_FADES_WHOLE", False) or _holds_picture(s) for s in h._submobjects)
+
+
 class StyleMixin:
     def _style_init(self) -> None:
         t = current_theme()
@@ -449,6 +453,11 @@ class StyleMixin:
         global _SHOWING
 
         _guard_family(self, family)
+        if family and _holds_picture(self):  # a layer in it fades as one picture
+            self.set_opacity(opacity, family=False)
+            for s in self._submobjects:
+                s.set_opacity(opacity)
+            return self
         outer, _SHOWING = _SHOWING, True
         try:
             self.set_fill(opacity=opacity, family=family)

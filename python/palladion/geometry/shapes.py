@@ -16,7 +16,7 @@ from palladion.ir import schema_fb as fb
 from palladion.mobject import Mobject, VMobject
 from palladion.mobject.membership import scene_affine
 from palladion.mobject.svg import cubics
-from palladion.mobject.typeset import measure_provider
+from palladion.mobject.typeset import Typeset, measure_provider
 from palladion.mobject.values import fold, is_expr
 
 from ._params import _follows
@@ -24,12 +24,26 @@ from ._params import _follows
 _V = fb.PathVerb
 
 
+def _shown(shape) -> list:
+    """`shape` and all it holds but what is hidden in it."""
+    out, stack = [], [shape]
+    while stack:
+        m = stack.pop()
+        if m is shape or getattr(m, "_visible", None) is not False:
+            out.append(m)
+            stack.extend(reversed(m._submobjects))
+    return out
+
+
 def _paths(what: str, shape) -> list[Path]:
     """What `shape` and all it holds fill, in the coordinates of the scene, a path each."""
     if not isinstance(shape, Mobject):
         raise TypeError(f"{what} is of shapes, not {shape!r}")
     out = []
-    for m in shape.get_family():
+    for m in _shown(shape):
+        if isinstance(m, Typeset):
+            raise NotImplementedError(f"{what}: the letters of {m!r} are not combined with shapes yet. To see something through "
+                                      "letters, `P.Layer(picture, mask=text)`")
         if not hasattr(m, "get_subpaths"):
             if m.node is not None and not m._owns_members() and not m.submobjects:
                 raise TypeError(f"{what}: {m!r} has no outline to work with")

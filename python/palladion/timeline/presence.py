@@ -439,7 +439,8 @@ class PresenceMixin:
         joined_by: dict[int, list] = {}  # node id -> the poses that add it to a container
         released_by: dict[int, list] = {}  # node id -> the poses that take it out of one
         posed_tops: set[int] = set()
-        shown_by: dict[int, list] = {}  # the id of a node that waits -> what brings it on by itself
+        shown_by: dict[int, list] = {}  # the id of a node that waits, or lies in one that does -> what brings it on by itself
+        framed_by: dict[int, list] = {}  # the id of one round it, up to the outermost that waits -> the same
         for item, *_ in self.presence_items:
             for n in family_nodes(getattr(item, "_structural", list)(), type(item).__name__):
                 posed_tops.add(id(n))
@@ -526,8 +527,15 @@ class PresenceMixin:
                         introduced.add(id(top_a))
 
         def waiting(n: Node, item: Item) -> bool:
-            """Whether `n` waits (`Node.waits`) and nothing brought it on by itself before `item`."""
-            return n.waits and not any(self._before(first, item) for first in shown_by.get(id(n), ()))
+            """Whether `n` waits (`Node.waits`) and nothing brought it on by itself, or a part of it, before `item`; or
+            lies in one of which only other parts were brought on."""
+            def was(by: dict, x: Node) -> bool:
+                return any(self._before(first, item) for first in by.get(id(x), ()))
+
+            up = n.parent
+            if not n.waits and (up is None or not was(framed_by, up) or was(shown_by, up)):
+                return False
+            return not was(shown_by, n) and not was(framed_by, n)
 
         def brings_on(top: Node, n: Node, item: Item) -> bool:
             """Whether `item`'s introduction of `top` brings `n`, a node under it, on: as
@@ -576,8 +584,15 @@ class PresenceMixin:
                         if id(n) in seen:
                             continue
                         seen.add(id(n))
-                        if kind == "in" and n.waits:
-                            shown_by.setdefault(id(n), []).append(item)
+                        if kind == "in":
+                            above = []
+                            while (up := (above[-1] if above else n).parent) is not None and up is not self.core.root:
+                                above.append(up)
+                            last = max((k for k, x in enumerate(above) if x.waits), default=-1)
+                            if n.waits or last >= 0:
+                                shown_by.setdefault(id(n), []).append(item)
+                            for x in above[:last + 1]:
+                                framed_by.setdefault(id(x), []).append(item)
                         if n.parent is None or n.parent is self.core.root:
                             changes_of.setdefault(id(n), []).append((kind, self.item_of[id(iv)], edge, order))
                         elif kind == "in":  # a member brought on brings its top owner on as a frame

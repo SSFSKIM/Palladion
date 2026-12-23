@@ -105,7 +105,7 @@ VIEW_BOOKKEEPING = frozenset(("_submobjects", "_parents", "_taken_by", "_read_on
                               "_unfilled", "_fill_said",
                               "_points", "_z_index", "_visible", "node", "_vs", "_real", "_ops", "_paint", "_values",
                               "_turned", "_members_seen", "_made_from", "_on_demand", "_drawn_whole",
-                              "_members_view", "_own_paint", "_casts", "_said_casts", "_cast_ends", "_cast_nodes",
+                              "_members_view", "_own_paint", "_casts", "_said_casts", "_cast_ends", "_cast_nodes", "_says",
                               "_laid_under", "_laid_over"))
 # The commonest types of a handle's attributes, none of which holds a handle (`_Views._rebound`).
 _HOLDS_NOTHING = frozenset((type(None), bool, int, float, str, bytes, np.ndarray))
@@ -1803,9 +1803,12 @@ class _View:
     def _set_number(self, name: str, value) -> None:
         self._values[name] = (fold(_one_value(value, name)),)
 
-    def _casts_to(self, node, prop: str, value: tuple) -> None:
-        """What a node of the object's shadow or glow ends at."""
-        self.__dict__.setdefault("_cast_ends", {})[id(node), prop] = node, prop, tuple(map(fold, value))
+    def _cast_ends_at(self, ends: list, said: tuple) -> None:
+        """What the nodes of the object's shadow, glow or blur end at, and what the author said that is so."""
+        to = self.__dict__.setdefault("_cast_ends", {})
+        for node, prop, value in ends:
+            to[id(node), prop] = node, prop, tuple(map(fold, value))
+        self.__dict__.setdefault("_says", []).append(said)
 
     # -- the clips ----------------------------------------------------------------------------
     def _changes(self, builder: AnimationBuilder, index: int, count: int) -> list[Change]:

@@ -19,6 +19,7 @@ from palladion import expr as X
 from palladion.core import Group as GroupNode
 from palladion.ir import schema_fb as fb
 
+from . import effects
 from . import stepping as _stepping
 from .handle import Mobject
 from .membership import _PROBE, last_held, owner_of
@@ -95,6 +96,13 @@ class Layer(Owner):
         node.isolate = True
         return node
 
+    def add(self, *mobjects):
+        for h in _listed(mobjects):
+            if isinstance(h, Mobject) and not self._boxed(h):
+                raise ValueError(f"{h!r} is the {'clip' if h is self._clip else 'mask'} of {self!r}: add a copy of it, which is "
+                                 "drawn")
+        return super().add(*mobjects)
+
     # -- its clip and its mask -----------------------------------------------------------
     @property
     def clip(self):
@@ -134,6 +142,8 @@ class Layer(Owner):
             return self
         if new is not None and (new.node.group_part != fb.Part.Content or owner_of(new) is not None):
             raise ValueError(f"{new!r} is in {owner_of(new)!r} already: give this layer a copy of it, `{'clip' if part == fb.Part.Clip else 'mask'}=shape.copy()`")
+        if part == fb.Part.Clip and new is not None:
+            effects.cuts(new)
         setattr(self, name, new)
         if new is not None:
             new.node.group_part = part
@@ -199,6 +209,8 @@ class Layer(Owner):
         return Parts(self)
 
     # -- its own opacity -----------------------------------------------------------------
+    _FADES_WHOLE = True
+
     def set_opacity(self, opacity, family: bool = True) -> Layer:
         """The opacity of the layer's picture, whole; its parts keep theirs. `layer.set_fill(opacity=...)` sets the parts'."""
         self._set_number("layer_opacity", opacity)
@@ -217,19 +229,26 @@ class Layer(Owner):
             return None
         from palladion.glyphs.typeset import _apply, _converted, _snapshot, _undo
 
+        def undo() -> None:
+            _undo(saved)
+            for node, width in reversed(widths):
+                node.stroke_width = width
+
         moves = [(h, src, self) for h, src in entering if not getattr(src, "KEEPS_MEMBERS_PLACED", False)]
         moves += [(h, self, dst) for h, dst in leaving if not isinstance(dst, LayoutOwner)]
-        edits = [(h, map_) for h, src, dst in moves if (map_ := self._between(h, src, dst)) is not None]
-        saved = []
+        edits = [(h, map_, line_scale(src) / line_scale(dst)) for h, src, dst in moves
+                 if (map_ := self._between(h, src, dst)) is not None]
+        saved, widths = [], []
         try:
-            for h, (L, t) in edits:
+            for h, (L, t), wider in edits:
+                widths += widen(h, wider, L)
                 for c in _converted(h):
                     saved.append(_snapshot(c))
                     _apply(c, L, t)
         except BaseException:
-            _undo(saved)
+            undo()
             raise
-        return lambda: _undo(saved)
+        return undo
 
     def _between(self, h, src, dst):
         """The map that keeps `h` where it is drawn as it goes from `src` to `dst`; None where the two agree."""
@@ -256,6 +275,39 @@ class Layer(Owner):
             raise ValueError(f"{h!r} cannot join {dst!r}, which has no size: nothing maps into it")
         Di = np.linalg.inv(D)
         return Di @ S, Di @ np.array(off, float)
+
+
+def line_scale(owner) -> float:
+    """How much wider lines are drawn in `owner` than they say."""
+    out = 1.0
+    while owner is not None:
+        if getattr(owner, "_strokes_scale", False):
+            x, y = (fold(v) for v in owner.node.base("scale")[:2])
+            if is_expr(x) or is_expr(y):
+                return 1.0
+            out *= abs(x * y) ** .5 or 1.0
+        owner = owner_of(owner)
+    return out
+
+
+def widen(h, wider: float, by) -> list:
+    """Keeps the lines of `h` as wide as they are drawn, where it goes from one group to another in which lines are drawn
+    `wider` times narrower and the map `by` sizes it. Gives what it changed, as (node, the width before)."""
+    out = []
+    size = abs(np.linalg.det(np.asarray(by, float)[:2, :2])) ** .5
+    stack = [(h, wider, size > 0)]
+    while stack:
+        m, w, sized = stack.pop()
+        if sized and getattr(m, "_strokes_scale", False):
+            w /= size  # `by` sizes its lines with it
+        if abs(w - 1) < 1e-9:
+            continue
+        if m.node is not None and hasattr(type(m.node), "stroke_width"):
+            out.append((m.node, m.node.base("stroke_width")))
+            m.node.stroke_width = out[-1][1] * w
+        sized = sized and not (m.node is not None and m._owns_members())
+        stack += [(c, w, sized) for c in (m._placed_members() if m._owns_members() else m._submobjects)]
+    return out
 
 
 def _down(owner, member) -> tuple:

@@ -72,3 +72,28 @@ def shown(s, layer, a, b):
                                           (holder, [1, 1, 1]), (first, [1, 1, 1]), (by_script, [2, 2, 2]), (shown, [2, 2, 2])])
 def test_what_waits_is_shown_by_what_names_it(pld_ir, script, want) -> None:
     assert drawn(pld_ir, script, 5, 15, 25) == want
+
+
+def group():
+    layer, a, b = picture()
+    c = P.Square(key="c", fill_opacity=1, stroke_width=0)
+    layer[0].remove(b)
+    b.node.visible, b.node.waits, b._visible = 1.0, False, None
+    mouths = P.Layer(b, c, key="mouths")
+    mouths.node.visible, mouths.node.waits, mouths._visible = 0.0, True, False
+    layer[0].add(mouths)
+    return layer, mouths, b
+
+
+def test_a_shown_part_of_a_hidden_group_comes_back_with_its_owner_and_the_rest_does_not(pld_ir) -> None:
+    scene = P.Scene(fps=10)
+    layer, mouths, b = group()
+    scene.play(P.FadeIn(layer))
+    scene.play(P.FadeIn(b))
+    scene.play(P.FadeOut(layer))
+    scene.play(P.FadeIn(layer))
+    scene.play(P.FadeIn(mouths))
+    scene.wait()
+    p = pld_ir.build(scene)
+    assert p.returncode == 0, p.stderr
+    assert [len(pld_ir.entities(f)) for f in (5, 15, 35, 55)] == [1, 2, 2, 3]

@@ -60,6 +60,9 @@ def _parsed(css: str) -> list:
             if m is None or not m[2]:
                 raise ValueError(f"select({css!r}): a selector is made of tags, `#id`, `.class` and `[name=...]`, one inside "
                                  "another by a space or `>`")
+            if m[1] and not steps:
+                raise ValueError(f"select({css!r}): `>` stands between two parts, `\"g > path\"`; what lies directly in a part "
+                                 "is in its `.submobjects`")
             tag = re.match(r"[\w-]+|\*", m[2])
             rest = m[2][tag.end():] if tag else m[2]
             steps.append((bool(m[1]), tag[0] if tag and tag[0] != "*" else None, re.findall(r"#([\w-]+)", rest),

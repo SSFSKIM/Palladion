@@ -369,6 +369,8 @@ bool Items::contribute(std::uint32_t item, std::uint32_t node, const Affine& to_
   }
   for (const std::uint32_t k : children_[node]) {
     if (!eval::takes_room(pkg_.composition()->nodes()->Get(k)->part())) continue;  // a clip or a mask takes no room
+    // Nor does a whole SoftPicture (a shadow, a glow), whose own turn and size say where it falls and may follow the scene.
+    if (const auto* path = pkg_.composition()->nodes()->Get(k)->kind_as_Path2D(); path && path->source_type() == S::PathSource::NONE) continue;
     const bool glyph = pkg_.composition()->nodes()->Get(k)->kind_as_Glyph() != nullptr;
     if (glyph && children_[k].empty()) continue;
     const S::TypesetResult* t = glyph ? typeset_[node] : nullptr;

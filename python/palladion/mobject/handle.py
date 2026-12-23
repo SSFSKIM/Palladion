@@ -1157,5 +1157,11 @@ def family_nodes(mobjects, what: str) -> list[Node]:
     return kept[::-1]
 
 
-__all__ = ["Mobject", "family_nodes", "is_taken", "is_view", "read_only", "read_only_by", "read_only_node", "take", "take_with",
+def own_nodes(mobjects, what: str) -> list[Node]:
+    """`family_nodes` without what the objects cast (`effects`), which follows them by itself: what a map moves, and what
+    says how an object is ordered."""
+    return [n for n in family_nodes(mobjects, what) if n.casts is None]
+
+
+__all__ = ["Mobject", "family_nodes", "own_nodes", "is_taken", "is_view", "read_only", "read_only_by", "read_only_node", "take", "take_with",
            "settling"]

@@ -200,6 +200,8 @@ def copy_placed(handle, memo: dict | None = None, *, family=None):
     from .typeset import Typeset
     from .values import point
 
+    from .layer import line_scale, widen
+
     memo = {} if memo is None else memo
     family = _handles(handle) if family is None else family
     for h in family:  # an item's own transform is its offset from its slot, whatever a read of it centred before
@@ -226,6 +228,8 @@ def copy_placed(handle, memo: dict | None = None, *, family=None):
                 if item and isinstance(orig, Typeset) and "_correction" not in orig.__dict__:
                     back.__dict__.pop("_correction", None)
                 _bake(orig, memo, Ai, point(affine_vector(Ai, [-c for c in b], np.zeros(3))), held)
+                if (wider := line_scale(o)) != 1:
+                    widen(back, 1 / wider, Ai)
                 if item:  # an item again, in the copy of its container
                     copy_slot(back, orig, shifted(orig))
             continue
@@ -236,6 +240,8 @@ def copy_placed(handle, memo: dict | None = None, *, family=None):
         if item and isinstance(orig, Typeset):
             new_item._leave_container(orig)
         _bake(orig, memo, A, point(b), held)
+        if (wider := line_scale(o)) != 1:
+            widen(new_item, wider, A)
         if item:  # a container the copy joins places it anew
             copy_slot(new_item, None, affine_vector(A, shifted(orig), np.zeros(3)))
         memo[("placed", id(orig))] = (A, b)

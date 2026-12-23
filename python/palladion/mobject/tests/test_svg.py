@@ -150,3 +150,33 @@ def test_a_picture_file_and_an_array_of_pixels(tmp_path) -> None:
         P.ImageMobject(WALKER)
     with pytest.raises(ValueError, match="shape"):
         P.ImageMobject(np.zeros((2, 2, 2)))
+
+
+def test_a_picture_turns_and_mirrors_with_its_points() -> None:
+    a = P.ImageMobject(np.zeros((2, 4, 3), np.uint8), height=2)
+    assert a.node.fill_paint.place == (4, 0, 0, 2, -2, -1)
+    a.rotate(P.PI/2)
+    assert a.node.fill_paint.place == pytest.approx((0, 4, -2, 0, 1, -2))
+    a.flip()
+    assert a.node.fill_paint.place == pytest.approx((0, 4, 2, 0, -1, -2))
+    scene = P.Scene()
+    scene.add(a)
+    scene.play(P.Indicate(a))
+    scene.play(P.VGroup(a).animate.set_fill(P.RED, .5))
+    scene.play(P.Transform(a, P.Square()))
+    with pytest.raises(NotImplementedError, match="FadeTransform"):
+        scene.to_wire()
+
+
+def test_a_line_keeps_its_gradient_where_it_goes() -> None:
+    from palladion.mobject.svg import _affine
+
+    line = np.array([[0, 0], [2., 2], [1, 1]])
+    assert _affine(line, line + [0, 1]) == pytest.approx((1, 0, 0, 1, 0, 1))
+    assert _affine(line, line @ np.array([[0, 1], [-1, 0]])) == pytest.approx((0, 1, -1, 0, 0, 0))
+
+
+def test_a_picture_takes_a_layers_words() -> None:
+    clip, mask = P.Circle(), P.Square()
+    fox = P.SVGMobject(WALKER, clip=clip, mask=mask, blend="screen", opacity=.5)
+    assert fox.clip is clip and fox.mask is mask and fox.get_opacity() == .5 and fox.node.blend == fb.BlendMode.Screen

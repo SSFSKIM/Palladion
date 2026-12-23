@@ -131,3 +131,36 @@ def test_layers_in_layers_and_an_order() -> None:
     scene.to_wire()
     lagged = P.FadeIn(P.Layer(P.Layer(square(), square(1)), square(2)), lag_ratio=.5)
     P.Scene().play(lagged)
+
+
+def test_a_group_fades_the_layer_in_it_as_one_picture() -> None:
+    part = P.Square(fill_opacity=.2)
+    layer = P.Layer(part, opacity=.4)
+    P.VGroup(layer, P.Circle()).set_opacity(.5)
+    assert layer.get_opacity() == .5 and part.get_fill_opacity() == .2
+
+
+def test_lines_stay_as_wide_as_drawn_where_an_imported_layer_scales_them() -> None:
+    def drawing(*parts):
+        layer = P.Layer(*parts)
+        layer._scale_strokes()
+        return layer
+
+    line = P.Square(stroke_width=4)
+    layer = drawing(line).scale(2)
+    width = lambda m: m.node.base("stroke_width")  # noqa: E731
+    said = width(line)
+    assert width(line.copy()) == 2*said and width(layer.copy()[0]) == said
+    layer.remove(line)
+    assert width(line) == 2*said
+    layer.add(line)
+    assert width(line) == said
+    inner = drawing(P.Square(stroke_width=4))
+    drawing(inner).scale(3)
+    assert width(inner.copy()[0]) == said
+
+
+def test_the_clip_of_a_layer_is_no_member() -> None:
+    layer = P.Layer(P.Square(), clip=P.Circle())
+    with pytest.raises(ValueError, match="is the clip of"):
+        layer.add(layer.clip)

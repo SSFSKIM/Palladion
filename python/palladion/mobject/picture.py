@@ -12,8 +12,7 @@ import numpy as np
 
 from palladion.core import ImagePaint, PaintUse
 
-from .svg import _file
-from .vmobject import VMobject
+from .svg import PaintedShape, _file
 
 _KINDS = ((b"\x89PNG", "png"), (b"\xff\xd8\xff", "jpeg"), (b"GIF8", "gif"), (b"RIFF", "webp"))
 
@@ -51,7 +50,7 @@ def _pixels(given) -> np.ndarray:
     return a if a.shape[2] == 4 else np.dstack([a, np.full(a.shape[:2], 255, np.uint8)])
 
 
-class ImageMobject(VMobject):
+class ImageMobject(PaintedShape):
     """A picture: `P.ImageMobject("lake.png", height=4)`, a PNG, JPEG, GIF or WebP file beside the script, or an array of
     pixels. Without a size it has Manim's: a picture 1080 pixels high fills the frame's height. `pixelated=True` draws its
     pixels as squares. Cut it to a shape with `P.Layer(picture, clip=shape)`."""
@@ -74,16 +73,12 @@ class ImageMobject(VMobject):
         paint = ImagePaint(pixels, pixelated=pixelated)
         paint.pixels.flags.writeable = False
         self.node.add(paint)
-        self.node.fill_paint = PaintUse(paint, None, "box")
+        self.node.fill_paint = PaintUse(paint, (2 * x, 0.0, 0.0, 2 * y, -x, -y), "user")
+        self._drawn_points = self._pts
 
     def get_pixel_array(self) -> np.ndarray:
         """Its pixels: height by width by 4, 0 to 255."""
         return self.node.fill_paint.node.pixels
-
-    def _set_paint(self, name: str, value) -> None:
-        if name == "fill_color":
-            return  # its colours are its pixels'
-        super()._set_paint(name, value)
 
     def __repr__(self) -> str:
         return f"<ImageMobject{'' if self._name is None else f' {self._name!r}'}>"

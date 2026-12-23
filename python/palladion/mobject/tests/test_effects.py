@@ -33,10 +33,10 @@ def test_one_word_gives_a_shadow_and_a_glow() -> None:
 def test_what_is_said_changes_and_the_rest_stays() -> None:
     a = card(shadow=P.Shadow(blur=.3, color=P.RED))
     a.set_shadow(opacity=.5)
-    (one,), (cast,) = a._said_casts["shadow"], casts(a, "shadow")
+    (one,), (cast,) = a._said_casts["shadow"][0], casts(a, "shadow")
     assert (one.blur, one.opacity, one.color) == (.3, .5, P.RED) and cast.lengths.base("value") == (.3, 0.0)
     a.set_shadow(True).set_shadow(blur=.44)
-    assert [round(s.blur, 3) for s in a._said_casts["shadow"]] == [.44, .088]
+    assert [round(s.blur, 3) for s in a._said_casts["shadow"][0]] == [.44, .088]
     a.set_shadow(False)
     assert not a._laid_under
     a.set_glow(P.GREEN).set_glow(strength=.5)
@@ -167,3 +167,41 @@ def test_an_inner_shadow_lies_over_the_object_and_is_cut_from_its_shape() -> Non
     assert sheet.group_part == fb.Part.Mask and {n.fill_paint.node.source for n in (shape, sheet)} == {a.node}
     a.set_shadow(False)
     assert not a._laid_over and scene.core.root.children[-1] is a.node
+
+
+def test_what_an_animation_left_is_read_and_copied_after_it() -> None:
+    scene = P.Scene()
+    a = P.Square(fill_opacity=1, shadow=True)
+    scene.add(a)
+    scene.play(a.animate.shift(P.UP).set_shadow(blur=.9))
+    assert tuple(a.get_center()) == (0, 1, 0)
+    b = a.copy()
+    assert [c.lengths.base("value")[0] for c in b._casts["shadow"]] == pytest.approx([.9, .18])
+    scene.play(a.animate.set_glow(P.RED))
+    assert a.copy()._casts["glow"][0].lengths.base("value")[1] == 1
+
+
+def test_a_shadow_of_several_keeps_its_proportions() -> None:
+    a = P.Square(shadow=True).set_shadow(offset=(.3, -.3)).set_shadow(opacity=0).set_shadow(opacity=.75)
+    wide, narrow = a._said_casts["shadow"][0]
+    assert narrow.offset == pytest.approx((.3*.037/.19, -.3*.037/.19)) and (wide.opacity, narrow.opacity) == pytest.approx((.75, .55))
+
+
+def test_members_that_turn_into_one_shape_keep_their_shadows() -> None:
+    scene, k = P.Scene(), dict(fill_opacity=1, shadow=P.Shadow())
+    two, one = P.VGroup(P.Square(**k), P.Square(**k).shift(P.RIGHT)), P.Circle(**k)
+    scene.add(two)
+    change = P.ReplacementTransform(two, one)
+    scene.play(change)
+    scene.to_wire()
+    stands = [s for s, _ in change._cast]
+    assert len(stands) == 2 and all(len(s._casts["shadow"]) == 1 for s in stands)
+
+
+def test_what_has_no_picture_of_its_own_is_refused() -> None:
+    for make in (lambda: P.Arrow(P.LEFT, P.RIGHT).set_glow(), lambda: P.VGroup(P.Square()).set_shadow(),
+                 lambda: P.Square().add(P.Circle()).set_blur(.1), lambda: P.Layer(P.Square(), clip=P.Circle().set_blur(.1)),
+                 lambda: P.Layer(P.Square(), clip=P.Circle()).clip.set_shadow()):
+        with pytest.raises((NotImplementedError, ValueError), match="ayer"):
+            make()
+    assert not P.Layer(P.Square(), clip=P.Circle(shadow=True)).clip._laid_under  # a clip is not drawn, nor what it casts
