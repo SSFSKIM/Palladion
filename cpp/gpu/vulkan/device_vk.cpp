@@ -1126,6 +1126,7 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
         F.rays.maxGeometries = uint32_t(std::min<uint64_t>(pRay.maxGeometryCount, ~0u));
         F.rays.maxTriangles = pRay.maxPrimitiveCount;
         F.rays.maxInstances = pRay.maxInstanceCount;
+        F.rays.setTransforms = true;
     }
     // Surfaces another API reads (export.h): the buffers makeBuffer makes for them, exportable as opaque descriptors.
     if (hasExt(VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME)) {

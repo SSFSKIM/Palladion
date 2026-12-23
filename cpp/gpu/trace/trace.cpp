@@ -83,7 +83,8 @@ DeviceFacts openedFor(DeviceFacts f, const DeviceOptions& o) {
     if (!f.rays.supported || !o.rays) return f;
     f.rays = {.supported = true, .enabled = true, .structureAlign = 256, .scratchAlign = 128,
               .instanceBytes = f.backend == Backend::Metal ? 72u : 64u,
-              .maxGeometries = 1u << 24, .maxTriangles = uint64_t(1) << 29, .maxInstances = uint64_t(1) << 24};
+              .maxGeometries = 1u << 24, .maxTriangles = uint64_t(1) << 29, .maxInstances = uint64_t(1) << 24,
+              .setTransforms = f.backend == Backend::Vulkan};
     return f;
 }
 }  // namespace

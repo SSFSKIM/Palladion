@@ -106,6 +106,7 @@ struct RayFacts {
     uint32_t maxGeometries = 0;   // sets of triangles in one bottom-level structure
     uint64_t maxTriangles = 0;    // in one bottom-level structure
     uint64_t maxInstances = 0;    // in one top-level structure
+    bool setTransforms = false;   // TriangleDesc::transformed. Metal: no (matrices by their rows need Apple9).
     bool operator==(const RayFacts&) const = default;
 };
 

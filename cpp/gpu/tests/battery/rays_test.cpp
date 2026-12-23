@@ -283,8 +283,17 @@ Captures askScene(Device& d, const Scene& s, uint32_t mask) {
     auto tri = upload(d, s.tri), glass = upload(d, s.glass), floor = upload(d, s.floor), both = upload(d, s.both);
     auto rays = upload(d, s.rays.data(), s.rays.size() * sizeof(Ray), "rays");
     auto own = upload(d, s.own, sizeof s.own, "a set's transform");
-    TriangleDesc turned = s.glass.desc(false);
-    turned.transformed = true;
+    // The last structure's glass, moved by its build, or before it for a device that takes no transform of a set.
+    const bool moves = d.facts().rays.setTransforms;
+    Mesh moved = s.glass;
+    for (size_t v = 0; v < moved.vertices.size() && !moves; v += 6)
+        for (int k = 0; k < 3; ++k) {
+            const float *m = s.own + 4 * k, *p = s.glass.vertices.data() + v;
+            moved.vertices[v + size_t(k)] = m[0] * p[0] + m[1] * p[1] + m[2] * p[2] + m[3];
+        }
+    auto beside = upload(d, moved);
+    TriangleDesc turned = moved.desc(false);
+    turned.transformed = moves;
     const Built b[3] = {describe(d, {.triangles = {s.tri.desc()}}),
                         describe(d, {.triangles = {s.glass.desc(false), s.floor.desc()}, .fastBuild = true}),
                         describe(d, {.triangles = {s.both.desc(), turned}})};
@@ -302,10 +311,10 @@ Captures askScene(Device& d, const Scene& s, uint32_t mask) {
     g.compute({{top, R, kStageCompute}, {bottoms, R, kStageCompute}, {hits, W, kStageCompute}});
     g.copy(hits, read);
     const PassGraph graph = g.build();
-    Pin pt, pg, pf, pb, pr, po;
+    Pin pt, pg, pf, pb, pr, po, pm;
     RunOptions o;
     o.prepare = [&](Recording& r) -> std::string {
-        pt = r.pin(tri), pg = r.pin(glass), pf = r.pin(floor), pb = r.pin(both), pr = r.pin(rays), po = r.pin(own);
+        pt = r.pin(tri), pg = r.pin(glass), pf = r.pin(floor), pb = r.pin(both), pr = r.pin(rays), po = r.pin(own), pm = r.pin(beside);
         return r.refusal();
     };
     return runGraph(d, graph, [&](List& l, uint32_t p, Frame& f) {
@@ -313,8 +322,8 @@ Captures askScene(Device& d, const Scene& s, uint32_t mask) {
         PassEncoder* e = p < 2 ? l.build(p) : l.compute(p);
         if (!e) return false;
         if (p == 0) {
-            TriangleData turnedFrom = pinned(pg, s.glass);
-            turnedFrom.transform = BuildSource::pinned(po);
+            TriangleData turnedFrom = pinned(pm, moved);
+            if (moves) turnedFrom.transform = BuildSource::pinned(po);
             const TriangleData d0[1] = {pinned(pt, s.tri)}, d1[2] = {pinned(pg, s.glass), pinned(pf, s.floor)},
                                d2[2] = {pinned(pb, s.both), turnedFrom};
             const std::span<const TriangleData> from[3] = {d0, d1, d2};

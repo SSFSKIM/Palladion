@@ -20,10 +20,8 @@ struct PlacePush {
 void csPlace(uint3 id: SV_DispatchThreadID) {
     if (id.x >= gPlace.count) return;
     uint* from = gPlace.placed + 14 * id.x;
-    uint* to = instanceRecord(gPlace.records, id.x);
-    for (uint k = 0; k < 12; ++k) to[k] = from[k];
     const uint what = from[13];
-    finishInstance(to, from[12], what, gPlace.structures[what & 0xFFFFFFu]);
+    writeInstance(gPlace.records, id.x, from, from[12], what, gPlace.structures[what & 0xFFFFFFu]);
 }
 
 struct CornersPush {

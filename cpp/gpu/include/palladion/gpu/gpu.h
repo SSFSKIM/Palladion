@@ -285,6 +285,7 @@ enum class LayerRule : int64_t {
     FeedbackLate = 9,            // Metal: a submission's commit feedback did not arrive within its bound
     TimestampsUnwritten = 10,    // a submission's timestamps were not all written
     Injected = 11,               // a test's injection with no native code
+    TurnLost = 12,               // Metal: a submission's acceleration structure builds ran out of their order
 };
 const char* incidentScopeName(IncidentScope);
 const char* incidentSourceName(IncidentSource);
@@ -1705,7 +1706,8 @@ struct TriangleDesc {
     uint32_t triangles = 0;
     uint32_t stride = 12;    // bytes from a vertex to the next, a multiple of 4; its position is its first three floats
     bool indexed = true;     // three uint32 indices a triangle; else its vertices in order
-    bool transformed = false;  // its positions go through a transform of its own as it is built (TriangleData::transform)
+    // Its positions go through a transform of its own as it is built (TriangleData::transform): RayFacts::setTransforms.
+    bool transformed = false;
     bool opaque = true;      // false: every query sees the triangle as a candidate, and says itself whether it is hit
     bool operator==(const TriangleDesc&) const = default;
 };
@@ -1777,8 +1779,8 @@ struct Instance {
     Opacity opacity = Opacity::AsBuilt;
     StructurePlace structure;  // a bottom-level one, of an earlier pass or graph: a Read use of this pass
 };
-// An instance as a Vulkan device's build reads it (VkAccelerationStructureInstanceKHR). Metal reads the same transform
-// and the same options in a layout of its own, RayFacts::instanceBytes each. A graph whose own passes write the records
+// An instance as a Vulkan device's build reads it (VkAccelerationStructureInstanceKHR). Metal reads the same in a
+// layout of its own, the transform by its columns, RayFacts::instanceBytes each. A graph whose own passes write the records
 // (some thousands are sooner written by a kernel than one by one here) sizes them by that, and its kernel writes them
 // through palladion.gpu.rays (shaders/gpu/palladion/gpu/rays.slang), which knows both.
 struct InstanceRecord {
