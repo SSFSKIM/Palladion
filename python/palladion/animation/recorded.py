@@ -46,6 +46,7 @@ class Recorded(ManimAnimation):
         # are asked (`changes`).
         vars(self)["target"] = self.mobjects[0].animate(lag_ratio=self.lag_ratio)
         self.target.site = self.site
+        vars(self.target)["_made_seq"] = self._made_seq  # it says what it does at this one's line (`animate.fills`)
         self._record(self.target)
         return None
 

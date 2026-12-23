@@ -1,7 +1,10 @@
-"""`set_opacity` is the opacity of what an object draws: it gives no fill to one made without, whatever
-way it is written, and what it hides comes back as it was made."""
+"""`set_opacity` as in Manim, but for a plain shape or curve without a fill, which it leaves without one:
+whatever way it is written, and whatever came before it. What it hides, it shows again."""
 
 from __future__ import annotations
+
+import re
+from collections import Counter
 
 import numpy as np
 import pytest
@@ -176,3 +179,115 @@ def test_the_opacity_of_a_group_is_that_of_what_it_draws():
     label = P.VGroup(ring(), P.Line(), P.Dot())
     label.set_opacity(.3)
     np.testing.assert_allclose([paint(m) for m in label], [(0, .3), (0, .3), (.3, .3)])
+
+
+# -- the rule, over the kinds of object and what came before ------------------------------------
+# A kind is what goes on screen, what of it is given the opacity, and the rule: for each picture it is
+# drawn by, whether that has a fill. Nothing here asks the SDK which is which.
+def whole(make, *fills):
+    return lambda: (lambda m: (m, m, fills))(make())
+
+
+def part(make, of):
+    return lambda: (lambda m: (m, of(m), (True,)))(make())
+
+
+KINDS = {
+    "ring": whole(ring, False), "disc": whole(disc, True), "dot": whole(P.Dot, True),
+    "arrow": whole(lambda: P.Arrow(P.LEFT, P.RIGHT), False, True),
+    "curve": whole(lambda: P.Axes(x_range=(0, 2), y_range=(0, 2), tips=False).plot(lambda x: x * x / 2), False),
+    "text": whole(lambda: P.Text("ab"), True, True), "equation": whole(lambda: P.MathTex("a", "+", "b"), *[True] * 3),
+    "glyph": part(lambda: P.Text("ab"), lambda t: t.chars[0]),
+    "term": part(lambda: P.MathTex("a", "+", "b"), lambda eq: eq[0]),
+    "group": whole(lambda: P.VGroup(ring(), disc(), P.Dot(), P.Text("a")), False, True, True, True),
+    "table": whole(lambda: P.Table([["a", "b"], ["c", "d"]]), *[True] * 4, False, False),
+}
+BEFORE = {"nothing": lambda m: m, "hidden": lambda m: m.set_opacity(0), "faded": lambda m: m.fade(.5),
+          "faded out": lambda m: m.fade(1)}
+
+
+def drawn(ev, frame=-1) -> Counter:
+    """The opacity of the fill and of the stroke of each picture on screen that has ink."""
+    def held(n, prop) -> float:
+        return round(float.fromhex(n["properties"][prop][0]) * float.fromhex(n["opacity"]), 4)
+
+    on = [n for n in ev.frames[frame].values() if n["visible"] and n["geometry"]["kind"] != "None"]
+    got = Counter((held(n, "fill_opacity"), held(n, "stroke_opacity")) for n in on)
+    del got[0, 0]
+    return got
+
+
+def ruled(fills, v) -> Counter:
+    return Counter((v if filled else 0, v) for filled in fills if v)
+
+
+def dims_hides_and_shows(s, m, tmp_path, pld_ir):  # noqa: F811
+    for v in (.3, 0, 1):
+        s.play(m.animate(run_time=.2).set_opacity(v))
+    ev = _run(s, tmp_path, pld_ir)
+    return [(v, drawn(ev, at)) for v, at in ((.3, -5), (0, -3), (1, -1))]
+
+
+@pytest.mark.parametrize("v", [.3, 1])
+@pytest.mark.parametrize("copied", [False, True], ids=["", "copied"])
+@pytest.mark.parametrize("before", BEFORE)
+@pytest.mark.parametrize("kind", KINDS)
+def test_at_rest(kind, before, copied, v, tmp_path, pld_ir):  # noqa: F811
+    on, m, fills = KINDS[kind]()
+    BEFORE[before](on)
+    if copied:
+        on = m = m.copy()
+    m.set_opacity(v)
+    s = P.Scene(fps=10)
+    s.play(P.Add(on))
+    s.wait(.1)
+    got = drawn(_run(s, tmp_path, pld_ir))
+    assert set(got) >= set(ruled(fills, v)) and (m is not on or set(got) == set(ruled(fills, v)))
+
+
+@pytest.mark.parametrize("before", ["at rest", *BEFORE])
+@pytest.mark.parametrize("kind", KINDS)
+def test_as_an_animation(kind, before, tmp_path, pld_ir):  # noqa: F811
+    on, m, fills = KINDS[kind]()
+    s = P.Scene(fps=10)
+    if before == "at rest":
+        on.set_opacity(0)
+    s.add(on)
+    if before not in ("at rest", "nothing"):
+        s.play(BEFORE[before](on.animate(run_time=.2)))
+    for v, got in dims_hides_and_shows(s, m, tmp_path, pld_ir):
+        assert set(got) >= set(ruled(fills, v)) and (m is not on or set(got) == set(ruled(fills, v))), v
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_copy_of_what_a_play_hid(kind, tmp_path, pld_ir):  # noqa: F811
+    on, m, fills = KINDS[kind]()
+    s = P.Scene(fps=10)
+    s.add(on)
+    s.play(on.animate(run_time=.2).set_opacity(0))
+    c = m.copy().set_opacity(.5)
+    s.play(P.Add(c))
+    for v, got in dims_hides_and_shows(s, c, tmp_path, pld_ir):
+        assert set(got) == set(ruled(fills, v)), v
+
+
+@pytest.mark.parametrize("hidden", [False, True], ids=["", "hidden"])
+@pytest.mark.parametrize("source", ["its like", "ring", "disc", "text", "group"])
+@pytest.mark.parametrize("kind", KINDS)
+def test_transformed(kind, source, hidden, tmp_path, pld_ir):  # noqa: F811
+    """What was transformed shows its target's look, so each of its pictures has a fill where the target's has."""
+    m = KINDS[kind if source == "its like" else source]()[0]
+    whole_target, target, fills = KINDS[kind]()
+    s = P.Scene(fps=10)
+    s.add(m)
+    if hidden:
+        whole_target.set_opacity(0)
+    s.play(P.Transform(m, target, run_time=.2))
+    try:
+        after = dims_hides_and_shows(s, m, tmp_path, pld_ir)
+    except NotImplementedError as e:
+        if re.search("^Transform at .*(node opacities differ|has fewer members)", str(e)):
+            pytest.skip("this Transform is refused by itself")
+        raise
+    for v, got in after:
+        assert got == ruled(fills, v), v
