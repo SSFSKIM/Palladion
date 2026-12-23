@@ -268,9 +268,9 @@ int main(int argc, char** argv) try {
     // Tiles of 16 x 16 cells (layers_file.h). What a tile is said to be holds for the kBorder cells around it too, so a
     // pixel whose middle is in it reads no other. A tile is of one value, or straight between every eighth, fourth or
     // second cell to a quarter of a 10-bit step, or none of that.
-    using namespace testing;
+    using layers_file::kEmpty, layers_file::kOne, layers_file::kEighth, layers_file::kFourth, layers_file::kSecond, layers_file::kFull, layers_file::LayerRow, layers_file::LayersFile;
     static constexpr const char* names[] = {"empty", "one value", "an 8th", "a 4th", "a half", "full"};
-    constexpr int T = kTile, B = kBorder;
+    constexpr int T = layers_file::kTile, B = layers_file::kBorder;
     struct Tiles {
       uint32_t across = 0, down = 0;
       std::vector<uint32_t> words;  // as in the file, their cells from the layer's own first

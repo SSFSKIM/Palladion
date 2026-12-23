@@ -13,7 +13,7 @@
 #include "palladion/shaders/pld_coverage2d_bin_shaders.h"
 
 using namespace palladion;
-using render::coverage2d::testing::LayersFile;
+using render::coverage2d::layers_file::LayersFile;
 
 int main(int argc, char** argv) try {
   if (argc < 3) throw std::invalid_argument("LAPS FILE...");

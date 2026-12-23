@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-namespace palladion::render::coverage2d::testing {
+namespace palladion::render::coverage2d::layers_file {
 enum : uint32_t { kEmpty, kOne, kEighth, kFourth, kSecond, kFull };
 constexpr int kTile = 16, kBorder = 3;
 struct LayerRow {
@@ -47,4 +47,4 @@ struct LayersFile {
     return f;
   }
 };
-}  // namespace palladion::render::coverage2d::testing
+}  // namespace palladion::render::coverage2d::layers_file
