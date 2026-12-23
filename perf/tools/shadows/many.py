@@ -5,7 +5,7 @@ from study import *
 import night
 from timing import clock
 
-WAYS = {'m4': dict(n=4), 'm2': dict(n=2), 'm1': dict(n=1), 'm8': dict(n=8), 'a8': dict(n=8, ALLC=1), 'a4': dict(n=4, ALLC=1), 'a2': dict(n=2, ALLC=1), 'old2': dict(old=2), 'old4': dict(old=4), 'none': dict(none=1)}
+WAYS = {'m4': dict(n=4), 'm2': dict(n=2), 'm1': dict(n=1), 'm8': dict(n=8), 'a8': dict(n=8, ALLC=1), 'a4': dict(n=4, ALLC=1), 'a2': dict(n=2, ALLC=1), 'old1': dict(old=1), 'old2': dict(old=2), 'old4': dict(old=4), 'none': dict(none=1)}
 OPTS = dict(own=16, keen=.5, least=.8, calm=16, FLAT=.5)
 def way(name):
     a = name.split(':'); k = {**OPTS, **WAYS[a[0]]}
@@ -31,27 +31,34 @@ class Many(Study):
     def fit(s): s.nl = len(s.S.L); s.sunmoves = False
     def lampdata(s, t): return np.array([night.record(L, t, 2**s.S.ev, s.eps) for L in s.S.lamps(t)], np.float32)
     def room(s):
-        r = s.fastroom(); tn = ((s.w + 7) // 8, (s.h + 7) // 8); us = U.unordered_access | U.shader_resource; r.update(active=s.d.create_buffer(size=8 * tn[0] * tn[1], struct_size=8, usage=us), seen=s.tex(FM.rgba32_uint, w=(s.w + 3) // 4, h=(s.h + 3) // 4), tile=s.tex(FM.rgba32_uint, w=tn[0], h=tn[1]), Sh=[s.tex(FM.rg16_float, 4), s.tex(FM.rg16_float, 4)], V=s.tex(FM.rgba16_float, 4), V2=s.tex(FM.rgba16_float, 4), V3=s.tex(FM.rgb10a2_unorm, 4), count=s.d.create_buffer(size=128, struct_size=4, usage=us)); return r
+        r = s.fastroom(); tn = ((s.w + 7) // 8, (s.h + 7) // 8); us = U.unordered_access | U.shader_resource; r.update(active=s.d.create_buffer(size=8 * tn[0] * tn[1], struct_size=8, usage=us), seen=s.tex(FM.rgba32_uint, w=(s.w + 3) // 4, h=(s.h + 3) // 4), tile=s.tex(FM.rgba32_uint, w=tn[0], h=tn[1]), ref=s.tex(FM.rg16_float, 4), Sh=[s.tex(FM.rgba16_float, 4), s.tex(FM.rgba16_float, 4)], V=s.tex(FM.rgba16_float, 4), V2=s.tex(FM.rgba16_float, 4), V3=s.tex(FM.rgb10a2_unorm, 4), count=s.d.create_buffer(size=128, struct_size=4, usage=us)); return r
     def open(s, t, shutter=0., moment=0):
         """The frame's own things: lamps, moved things, the ray structure, the surfaces seen."""
         s.frame(t, shutter); s.vm = moment; e = s.d.create_command_encoder(); s.rays(e); s.view(e, moment); s.submit(e)
         if not hasattr(s, 'f') or 'Sh' not in s.f: s.f = s.room()
         e = s.d.create_command_encoder(); s.pack(e); s.submit(e)
     def lamppat(s):
-        if 'many' not in s.pats: X = points(); a = np.zeros((256, 8), np.float32); a[:, :2] = X[:, :2] * 2 - 1; a[:, 2:4] = X[:, 2:4] - .5; a[:, 4] = X[:, 4]; s.pats['many'] = s.d.create_buffer(usage=U.shader_resource, struct_size=32, data=a)
+        """The first study's sets for 1, 2 and 4 rays a pixel, one after another: a lamp that gets c of a pixel's rays takes them from the set for c."""
+        if 'many' not in s.pats: s.pats['many'] = s.d.create_buffer(usage=U.shader_resource, struct_size=32, data=np.concatenate([s.sharepat(16 * c, c, False, True)[1] for c in (1, 2, 4)]))
         return s.pats['many']
+    def deal(s, W, k):
+        """The new dealing of the points for fast.slang, whose pixel p of block b asks at (b * 16 + p) * n + t, first where t = (p ^ p >> 2) & (n - 1)."""
+        n = k['old']; X = points(k.get('seed', 0)); o = np.zeros((64 * n, 5))
+        for q in range(64): b, p = q >> 4, q & 15; f = (q ^ q >> 2) & (n - 1); o[q * n:q * n + n] = [X[q * 4 + ((((t - f) % n) + b) & 3)] for t in range(n)]
+        def buf(X): a = np.zeros((len(X), 8), np.float32); a[:, :2] = X[:, :2] * 2 - 1; a[:, 2:4] = X[:, 2:4] - .5; a[:, 4] = X[:, 4]; return s.d.create_buffer(usage=U.shader_resource, struct_size=32, data=a)
+        W.pat = buf(o); W.ownpat = buf(X)
     def many(s, e, k):
         f = s.f; z = (s.w, s.h); tn = ((s.w + 7) // 8, (s.h + 7) // 8); cap = tn[0] * tn[1]; mo = dict(moment=s.vm); n = k['n']; pat = s.lamppat()
-        D = dict(SAMPLES=n, OWN=k['own'], KEEN=k['keen'], LEAST=k['least'], CALM=k['calm'], NEAREST=1, GLASS=int(s.glassA > 0), GLASSALPHA=s.glassA, **{q: v for q, v in k.items() if q.isupper()}); K = lambda name, **x: s.kernel('many', name, **D, **x); T = lambda o: (f['args'], o); keys = dict(tK=f['K'], tS=f['S']); tl = dict(tileActive=f['active'], inTile=f['tile']); rest = {**mo, 'n': 0}
+        D = dict(SAMPLES=n, OWN=k['own'], KEEN=k['keen'], LEAST=k['least'], CALM=k['calm'], NEAREST=1, GLASS=int(s.glassA > 0), GLASSALPHA=s.glassA, **{q: v for q, v in k.items() if q.isupper()}); K = lambda name, **x: s.kernel('many', name, **D, **x); T = lambda o: (f['args'], o); keys = dict(tK=f['K'], tS=f['S']); tl = dict(tileActive=f['active'], inTile=f['tile'], inRef=f['ref']); rest = {**mo, 'n': 0}
         s.go(e, K('csZero'), (1,), args=f['args'])
-        s.go(e, K('csMFirst'), z, mo, tlas=s.tlas, pat=pat, outActive=f['active'], outSeen=f['seen'], outW=f['W'], **keys); s.go(e, K('csMNeed'), tn, mo, inSeen=f['seen'], tileActive=f['active'], outTile=f['tile']); s.go(e, K('csMNear'), tn, mo, inTile=f['tile'], args=f['args'], list=f['list'])
+        s.go(e, K('csMFirst'), z, mo, tlas=s.tlas, pat=pat, outActive=f['active'], outSeen=f['seen'], outW=f['W'], outRef=f['ref'], **keys); s.go(e, K('csMNeed'), tn, mo, inSeen=f['seen'], tileActive=f['active'], outTile=f['tile']); s.go(e, K('csMNear'), tn, mo, inTile=f['tile'], args=f['args'], list=f['list'])
         s.go(e, K('csMRest', TILEDM=1), T(0), rest, tlas=s.tlas, pat=pat, outV=f['V'], outS2=f['Sh'][0], outW=f['W'], tiles=f['list'], **keys, **tl)
         s.go(e, K('csZero'), (1,), args=f['args']); s.go(e, K('csEdges'), tn, mo, inW=f['W'], args=f['args'], list=f['list'])
-        s.go(e, K('csMAlone', TILEDM=1), T(0), rest, inV=f['V'], inW=f['W'], tiles=f['list'], args=f['args'], own=f['own'], inTile=f['tile'], **keys); s.go(e, K('csOwnArgs'), (1,), args=f['args']); s.go(e, K('csMOwn'), T(48), mo, tlas=s.tlas, pat=pat, args=f['args'], owns=f['own'], outV=f['V'], outS2=f['Sh'][0], **keys, **tl)
+        s.go(e, K('csMAlone', TILEDM=1), T(0), rest, inV=f['V'], inW=f['W'], tiles=f['list'], args=f['args'], own=f['own'], **keys, **tl); s.go(e, K('csOwnArgs'), (1,), args=f['args']); s.go(e, K('csMOwn'), T(48), mo, tlas=s.tlas, pat=pat, args=f['args'], owns=f['own'], outV=f['V'], outS2=f['Sh'][0], **keys, **tl)
         for p in (0, 1): s.go(e, K('csMGather', TILEDM=1), T(16 - 16 * p), {**mo, 'pass': p, 'n': cap * (1 - p)}, inV=f['V' if p == 0 else 'V2'], inS=f['Sh'][p], inW=f['W'], outV=f['V2' if p == 0 else 'V'], outS2=f['Sh'][1 - p], tiles=f['list'], **keys)
     def old(s, e, k, add=True):
         """Today's way: every lamp asked at every pixel, three at a time."""
-        W = Way('Z', 'rays', share=4, wide=1, fast=1, n=k['old']); s.prepare(W); all_ = s.fr['lamps']; nl = s.nl; s.nl = 3; f = s.f; data = s.lampdata(s.t)
+        W = Way('Z', 'rays', share=4, wide=1, fast=1, n=k['old']); s.prepare(W); s.deal(W, k) if k.get('deal') else None; all_ = s.fr['lamps']; nl = s.nl; s.nl = 3; f = s.f; data = s.lampdata(s.t)
         if add: e.clear_texture_float(s.acc, clear_value=spy.float4(0))
         for j in range(0, nl, 3):
             q = np.concatenate([data[j:j + 3], np.zeros((3, 28), np.float32)])[:3]; q[len(data[j:j + 3]):, 3] = 1; q[len(data[j:j + 3]):, 10] = 0; s.fr['lamps'] = s.d.create_buffer(usage=U.shader_resource, struct_size=112, data=q.copy()); s.fast(e, W); s.fr['lamps'] = all_
@@ -63,7 +70,7 @@ class Many(Study):
         s.clear(s.acc); k = s.kernel('many', 'csMExact', NEAREST=1)
         for i in range(spp // per): e = s.d.create_command_encoder(); s.go(e, k, (s.w, s.h), dict(spp=per, moment=s.vm, **{'pass': i + first}), acc=s.acc, tlas=s.tlas, tK=s.f['K'], tS=s.f['S']); s.submit(e)
         s.f.setdefault('X', s.tex(FM.rgba16_float, 4)); e = s.d.create_command_encoder(); s.mmean(e); s.submit(e); s.d.wait()
-    def shadem(s, e, out, V, flags=0): s.go(e, s.kernel('many', 'csMShade'), (s.w, s.h), dict(flags=flags, moment=s.vm), inV=V, inS=s.f['Sh'][0], tAmb=s.amb, outPic=out, tK=s.f['K'], tS=s.f['S'], tileActive=s.f['active'], inTile=s.f['tile'])
+    def shadem(s, e, out, V, flags=0): s.go(e, s.kernel('many', 'csMShade'), (s.w, s.h), dict(flags=flags, moment=s.vm), inV=V, inS=s.f['Sh'][0], tAmb=s.amb, outPic=out, tK=s.f['K'], tS=s.f['S'], tileActive=s.f['active'], inTile=s.f['tile'], inRef=s.f['ref'])
     def draw(s, k, out, spp=2048):
         """One way's picture, added to `out`."""
         s.f.setdefault('X', s.tex(FM.rgba16_float, 4))

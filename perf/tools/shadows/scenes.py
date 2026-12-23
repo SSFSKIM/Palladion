@@ -61,7 +61,7 @@ def dolly(t):
 
 class Scene:
     def __init__(s, name):
-        name, _, how = name.partition('@'); s.name = name; src = json.load(gzip.open(f'{ROOT}/mesh/{name}.json.gz')) if os.path.exists(f'{ROOT}/mesh/{name}.json.gz') else []; s.bg = (0, 0, 0); s.kind = 0; s.lamps = lambda t: s.L; s.groups = [lambda t: move((0, 0, 0))]; s.look = dict(power=1.20, sat=1.18); s.glass = None
+        name, _, how = name.partition('@'); s.name = name; src = json.load(gzip.open(f'{ROOT}/mesh/{name}.json.gz')) if os.path.exists(f'{ROOT}/mesh/{name}.json.gz') else json.load(gzip.open(f'{ROOT}/mesh/s1_classroom.json.gz')) if name == 'classroom_night' else []; s.bg = (0, 0, 0); s.kind = 0; s.lamps = lambda t: s.L; s.groups = [lambda t: move((0, 0, 0))]; s.look = dict(power=1.20, sat=1.18); s.glass = None
         objs = [(m['name'].split('#')[0], np.array(m['positions'], float).reshape(-1, 3), np.array(m['indices'], np.int64).reshape(-1, 3), m['color'], m.get('metal', 0.), m.get('rough', .6), m.get('alpha', 1), m.get('emission', (0, 0, 0)), m.get('domain') == 'display') for m in src]
         if hasattr(s, name): getattr(s, name)(objs)
         else: import night; getattr(night, name)(s, objs, how)  # the scenes of many lamps (many.py)
