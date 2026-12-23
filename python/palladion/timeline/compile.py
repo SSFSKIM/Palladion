@@ -2443,11 +2443,6 @@ class Compiler(PresenceMixin):
         moves = by is not None and any(mapped.maps(w, prop) for w in writers)
         maps = moves and len(writers) == 1
 
-        def together():
-            raise NotImplementedError(
-                f"{', '.join(_written(w) for w in writers)} finish on one frame of a Succession, and each moves "
-                f"{_name(node)}'s live {prop}: one step cannot be made of them. Write them in a Sequential")
-
         if id(interval) in self.brief:
             # A hold gives the binding back at its end, which is where an instant is.
             # A Succession's members each hold for their own time.
@@ -2455,11 +2450,11 @@ class Compiler(PresenceMixin):
                        if isinstance(x, Animation) and not isinstance(x, Succession))
             if held or not moves:
                 return _Write.SKIP
-            return _Write.MAP if maps else together()
+            return _Write.MAP if maps else self._one_step(node, prop, writers)
         if self._held_for_write(node, prop, interval, absolute=absolute):
             return _Write.OVERRIDE
         if moves:
-            return _Write.MAP if maps else together()
+            return _Write.MAP if maps else self._one_step(node, prop, writers)
 
         def intent(writer):
             if by is not None and prop == "translation" and writer._local_translation(node):
@@ -2473,6 +2468,12 @@ class Compiler(PresenceMixin):
                 "one clip cannot mix offsets, overrides or a writer that leaves the binding live. "
                 "Play the writers in a Sequential")
         return modes.pop()
+
+    @staticmethod
+    def _one_step(node: Node, prop: str, writers: tuple) -> None:
+        raise NotImplementedError(
+            f"{', '.join(_written(w) for w in writers)} finish on one frame of a Succession, and each moves "
+            f"{_name(node)}'s live {prop}: one step cannot be made of them. Write them in a Sequential")
 
     def released(self, node: Node, prop: str, interval, *, additive: bool = False) -> bool | None:
         """A direct clip may be skipped, released or persistent, never an offset."""
@@ -3235,9 +3236,13 @@ class Compiler(PresenceMixin):
         # from the captured pose to the live binding. Do this after group
         # composition so a lagged member's offset, not its position, is clamped.
         mode = self._write_mode(node, c.prop, interval, by=c.by)
-        if mode is _Write.PERSIST and len(c.by or (1,)) == 1 and self.current is not None and not self._manim_clock() and \
-                mapped.moves_what_swings((c.by or (self.current,))[0], c):
-            mode = _Write.MAP
+        writers = c.by or (self.current,)
+        if mode is _Write.PERSIST and self.current is not None and not self._manim_clock() and any(
+                mapped.moves_what_swings(w, c) for w in writers):
+            mode = _Write.MAP if len(writers) == 1 else self._one_step(node, c.prop, writers)
+        elif mode is _Write.PERSIST and c.prop == "translation" and not self._manim_clock() and mapped.swings(node) and \
+                mapped.ends_as_it_starts(c):
+            mode = _Write.OVERRIDE  # an entrance, an accent: it leaves the place to what moves it by its middle later
         if c.prop == "translation" and not self._manim_clock():
             mode = self._pivot_mode(c, interval, mode)
         if c.prop in _PAINT and not self._manim_clock() and (
@@ -3295,12 +3300,8 @@ class Compiler(PresenceMixin):
     def _comes_back(self, c: Change) -> None:
         """Notes that a paint which follows a value shows it again when `c` ends (`_say_what_comes_back`), where
         `c` does not end as it started, or never shows, where `c` takes no time."""
-        n = getattr(type(c.node), c.prop).components
-        try:
-            if all(_numbers(c.value(1.0, cur), n) == cur for cur in ((.25,) * n, (.75,) * n)):
-                return
-        except (TypeError, ValueError, AttributeError, ArithmeticError):
-            pass  # an end that reads more than where it started
+        if mapped.ends_as_it_starts(c):
+            return
         for item in c.by or (self.current,):
             if getattr(item, "suspend_mobject_updating", True):  # else it says that the value wins
                 self._note_back(item, c.node, c.prop)

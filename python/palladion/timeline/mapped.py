@@ -470,12 +470,41 @@ def _anchor_middle(node, pts) -> np.ndarray:
 
 
 def moves_what_swings(writer, c) -> bool:
-    """Whether `c`, a change `writer` makes, moves by the middle of what its node draws a node that a value turns or sizes
-    about another point: then where the node stands follows that value too, though nothing says so before the move."""
+    """Whether `c`, a change `writer` makes, moves a node that a value turns or sizes about another point than the middle
+    of what it draws. A move by that middle leaves a place that follows the value, though nothing said so before it, so
+    all such moves are maps; but one that needs no middle stays a clip after a clip that holds (a spring's)."""
+    return c.prop == "translation" and maps(writer, c.prop) and swings(c.node) and (
+        not _held_clips(c.node) or _by_middle(c))
+
+
+def ends_as_it_starts(c) -> bool:
+    """Whether the edit `c` leaves its property as it found it, whatever that is: an entrance, an accent."""
+    for seed in (1, 2):
+        some = _Some(seed)
+        cur = tuple(some(i) for i in range(getattr(type(c.node), c.prop).components))
+        try:
+            end = c.value(1., cur) if c.finish is None else c.finish(cur)
+            if _apart(_numbers(end if isinstance(end, (tuple, list)) else [end], some.leaf), np.array(cur)).any():
+                return False
+        except (TypeError, ValueError, AttributeError, ArithmeticError):
+            return False  # an end that no numbers stand in for
+    return True
+
+
+def swings(node) -> bool:
+    """Whether a value turns or sizes `node` about another point than the middle of what it draws."""
     from palladion.mobject.frame import numbers
 
-    if c.prop != "translation" or not maps(writer, c.prop) or numbers(c.node) or _drawn_about_origin(c.node):
-        return False
+    return not numbers(node) and not _drawn_about_origin(node)
+
+
+def _held_clips(node) -> list:
+    """The clips that leave `node` at a place of numbers, over whatever its binding says."""
+    return [clip for clip in node.clips("translation") if not clip.release and not clip.additive]
+
+
+def _by_middle(c) -> bool:
+    """Whether the edit `c` of a place reads where its own node stands or how large that is."""
     out = c.value(X.param(), tuple(X.param(i + 1) for i in range(3)))
     own = {id(m) for m in _subtree(c.node)}
     return any(r.captured and id(r.node) in own and _is_place(r) for r in _read_targets(
@@ -813,6 +842,7 @@ class Maps:
         lens = compiler.__dict__.get("lens")
         drawings = lens.box_drawings if lens is not None else None
         self._check_order(compiler)
+        self._check_seen(compiler)
         core = compiler.core
         if core._constraints and any(iv.min == 0 and id(iv) in compiler.fixed_flicks and id(iv) not in compiler.brief
                                      for iv in core._intervals):
@@ -873,6 +903,21 @@ class Maps:
             return *((solved and compiler._interval_frames(iv, solved)) or (0, 0)), listed[id(iv)]
 
         return sorted(out.values(), key=when)
+
+    def _check_seen(self, compiler) -> None:
+        """Refuses a move of a binding that an earlier clip covers: a clip that holds is drawn over what it says."""
+        from .compile import _name
+
+        for item, c, _, _ in (e for _, edits in self.edits.values() for e in edits if e[1].prop == "translation"):
+            for clip in _held_clips(c.node):
+                earlier = compiler.item_of.get(id(clip.interval))
+                if earlier is None or not compiler.before(item, earlier):
+                    who, name = type(earlier).__name__ if earlier else "an earlier clip", _name(c.node)
+                    raise MoveRefused(
+                        "MANIM_FORM_UNSUPPORTED",
+                        f"{type(item).__name__} moves {name} by its middle, which swings as a value turns or sizes it, and "
+                        f"{who} left {name} at a place that follows nothing. Write the earlier move with `.animate` "
+                        "(`x.animate.shift(...)`), alone at its time, which keeps what the value does", *item.site[:2])
 
     def _check_order(self, compiler) -> None:
         """Refuses two edits of one binding that no time puts apart. They are writers of the same

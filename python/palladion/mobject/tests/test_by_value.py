@@ -180,20 +180,24 @@ PLAYS = {"to": lambda x, at, by: x.animate.move_to(at), "shift": lambda x, at, b
 
 
 def played(seed, kind, k, live=True, plays=(*PLAYS, "value")):
-    """A scene of four plays of `kind`, which `k` places, turns or sizes, or (`live` False) the number it starts as."""
+    """A scene of four plays of `kind`, or of a group that holds it, which `k` places, turns or sizes, or (`live` False)
+    the number it starts as."""
     rng = np.random.default_rng([seed, list(KINDS).index(kind)])
     value = k.value if live else AT[0]
     x = KINDS[kind]()
-    for name in rng.choice(["turn", "size", "place"], 2, replace=False):
-        about = tuple(np.round(rng.uniform(-1, 1, 2), 2))
+    for name in rng.choice(["turn", "size", "place"], int(rng.integers(1, 3)), replace=False):
+        at = tuple(np.round(rng.uniform(-1, 1, 2), 2))
+        about = (at, None, (.4, -.3, 0))[rng.choice(3, p=(.6, .2, .2))]  # its own middle, or the origin of `owned`'s node
         x = {"turn": lambda: x.rotate(.3 + value, about_point=about), "size": lambda: x.scale(1.2 + .2 * value, about_point=about),
-             "place": lambda: x.shift((value / 2, about[0], 0))}[name]()
+             "place": lambda: x.shift((value / 2, at[0], 0))}[name]()
     x, s, said = key(x, "x"), P.Scene(fps=10), []
-    s.add(k, x)
+    g = (P.VGroup if isinstance(x, P.VMobject) else P.Group)(x, P.Dot((1, 1, 0)))
+    s.add(k, g)
     for name in rng.choice([n for n in plays if kind != "arrow" or "size" not in n], 4):  # its tips keep their size
         at, by = (*np.round(rng.uniform(-2, 2, 2), 2), 0.), float(np.round(rng.uniform(-1.5, 1.5), 2))
-        said.append(str(name))
-        s.play(k.animate.set_value(by) if name == "value" else PLAYS[name](x, at, by), run_time=.2)
+        of = g if name != "value" and rng.random() < .3 else x
+        said.append(str(name) + " of the group" * (of is g))
+        s.play(k.animate.set_value(by) if name == "value" else PLAYS[name](of, at, by), run_time=.2)
     return s, x, said
 
 
@@ -226,6 +230,44 @@ def test_after_plays_it_is_read_and_copied_where_it_stands(pld_ir, kind, seed):
     for f in range(frame, len(ev.frames)):
         for a, b in zip(drawn(ev, x, f), drawn(ev, y, f), strict=True):
             np.testing.assert_allclose(a, b, atol=1e-6, err_msg=f"{said} at {f - frame}")
+
+
+FIRST = {"a shift": lambda x, dot: x.animate.shift((.5, .2, 0)), "a fade from beside": lambda x, dot: P.FadeIn(x, shift=(0, .5, 0)),
+         "a fade that grows": lambda x, dot: P.FadeIn(x, scale=.5), "growing": lambda x, dot: P.GrowFromPoint(x, (1, 1, 0)),
+         "an accent": lambda x, dot: P.Indicate(x), "a swap": lambda x, dot: P.Swap(x, dot)}
+
+
+@pytest.mark.parametrize("second", ["to", "shift", "turn about", "size about", "next to"])
+@pytest.mark.parametrize("first", FIRST)
+@pytest.mark.parametrize("edit", [lambda x, v: x.rotate(.2 + v, about_point=(.4, -.3, 0)),
+                                  lambda x, v: x.scale(1.2 + .2 * v, about_point=(.4, -.3, 0))], ids=["turned", "sized"])
+@pytest.mark.parametrize("kind", ["owner", "line"])
+def test_what_a_value_turns_about_its_nodes_origin_is_moved_twice(pld_ir, kind, edit, first, second):
+    """Its place is a number until it is moved by its middle: what plays before that has to leave the place to it."""
+    def film(value):
+        k = P.ValueTracker(AT[0])
+        x, dot = key(edit(KINDS[kind](), k.value if value else AT[0]), "x"), P.Dot((1, 1, 0))
+        g, s = P.Group(x, dot), P.Scene(fps=10)
+        s.add(k, dot, *([] if "fade" in first or first == "growing" else [x]))
+        s.play(FIRST[first](x, dot), run_time=.2)
+        s.play(PLAYS[second](g, (1, -1, 0), .8), run_time=.2)
+        s.wait(.1)
+        return Evaluated(pld_ir.exe, s, pld_ir.tmp, "value" if value else "number"), x
+
+    (a, x), (b, y) = film(True), film(False)
+    for f in range(len(a.frames)):
+        for p, q in zip(drawn(a, x, f), drawn(b, y, f), strict=True):
+            np.testing.assert_allclose(p, q, atol=1e-6, err_msg=f"at {f}")
+
+
+def test_a_move_by_the_middle_names_the_move_that_left_a_number():
+    k = P.ValueTracker(AT[0])
+    x, s = owned().rotate(k.value, about_point=(.4, -.3, 0)), P.Scene(fps=10)
+    s.add(k, x)
+    s.play(P.MoveAlongPath(x, P.Line((0, 0, 0), (1, 1, 0)), suspend_mobject_updating=False), run_time=.2)
+    s.play(x.animate.next_to((1, 1, 0)), run_time=.2)
+    with pytest.raises(NotImplementedError, match=r"test_by_value\.py.*moves .* by its middle.*MoveAlongPath left"):
+        s.to_wire()
 
 
 def still(x):
