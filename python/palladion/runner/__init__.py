@@ -878,6 +878,9 @@ class Runner:
         cmd += ["--look", self.look] if self.look else []
         cmd += [] if cache else ["--no-cache"]
         cmd += ["--cache-write"] if cache_write else []
+        for r in (self, self.peer, _measuring):  # they ask for nothing meanwhile, and the daemon would wait a while to be sure
+            if r is not None and r.client is not None:
+                r.client.close()  # the next call connects again
         t0 = time.perf_counter()
         try:
             done = subprocess.run(cmd, env={**os.environ, "PALLADION_DAEMON": str(c.daemon)}, stdout=subprocess.PIPE,

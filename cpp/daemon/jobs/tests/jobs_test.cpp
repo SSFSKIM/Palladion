@@ -5,9 +5,12 @@
 // output of another aspect than the frame.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
+#include <thread>
 #include <vector>
 
 #include <flatbuffers/flatbuffers.h>
@@ -20,6 +23,10 @@
 namespace {
 
 using namespace palladion::daemon::jobs::test;
+using palladion::daemon::Bytes;
+using palladion::daemon::JobRegistry;
+using palladion::daemon::Lane;
+using palladion::daemon::jobs::register_jobs;
 
 TEST(Jobs, AChangedPackageIsRefusedAndNothingIsWritten) {
   Daemon daemon;
@@ -407,6 +414,129 @@ TEST(Jobs, TheStoryboardNamesTheFramesItsSheetsShow) {
                                        hash.c_str(), true, &frames, true, 1));
   expect_refused([&] { daemon.call<W::SheetReply>("sheet", s); }, "90");
   EXPECT_FALSE(fs::exists(daemon.dir / "sheet.png"));
+}
+
+std::string contents(const fs::path& path) {
+  std::ifstream f(path, std::ios::binary);
+  return {std::istreambuf_iterator<char>(f), {}};
+}
+
+// What opens no device runs beside what does, and nothing that opens one is said not to.
+TEST(Jobs, TheLaneOfEachJob) {
+  JobRegistry registry;
+  register_jobs(registry);
+  std::vector<std::string> beside;
+  for (const std::string& name : registry.names())
+    if (registry.find(name)->lane == Lane::Processor) beside.push_back(name);
+    else EXPECT_EQ(registry.find(name)->lane, Lane::Device) << name;
+  EXPECT_EQ(beside, (std::vector<std::string>{"blobs", "build", "dump", "lint", "storyboard"}));
+}
+
+/// A slide with an equation and a label over it, as the builder sends it.
+Bytes captioned_square(std::int64_t frames, const std::string& equation) {
+  et::Package p;
+  const std::uint32_t sq = p.path(0, et::unit_square());
+  p.base(sq, S::PropertyId::FillColor, et::constant({0.2, 0.6, 1.0}));
+  p.base(sq, S::PropertyId::FillOpacity, et::constant({1.0}));
+  S::TextStyleT style;
+  style.font_size = 0.5;
+  style.weight = 400;
+  S::NodeKindUnion math, text;
+  S::EquationT e;
+  e.source = equation;
+  e.style = std::make_unique<S::TextStyleT>(style);
+  math.Set(std::move(e));
+  S::TextT t;
+  t.source = "about " + equation;
+  t.style = std::make_unique<S::TextStyleT>(style);
+  text.Set(std::move(t));
+  p.add(std::move(math), 0, "MathTex");
+  p.add(std::move(text), 0, "Text");
+  const std::uint32_t slide = p.frames(frames, "slide");
+  p.t().root = slide;
+  p.tween(sq, S::PropertyId::Translation, slide, et::constant({-3, 0, 0}), et::constant({3, 0, 0}));
+  return p.wire();
+}
+
+/// One edit's jobs that need no device, in `daemon`'s directory: what each of them answered or wrote.
+std::map<std::string, std::string> edit(Daemon& daemon, const Bytes& wire) {
+  std::map<std::string, std::string> out;
+  const fs::path pkg = daemon.dir / "scene.pldn", dump = daemon.dir / "scene.json", board = daemon.dir / "board.md";
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(W::CreateBuildRequestDirect(b, schema_id(), pkg.c_str(), 2));
+  const auto* built = daemon.call<W::BuildReply>("build", b, {wire});
+  if (!built->outcome()->ok()) throw std::runtime_error(diagnostics(built->outcome()));
+  const std::string hash = built->package_hash()->str();
+  out["build"] = hash + " " + std::to_string(built->frames()) + " " + std::to_string(built->typeset_calls());
+  out["package"] = contents(pkg);
+  flatbuffers::FlatBufferBuilder l;
+  l.Finish(W::CreateLintRequestDirect(l, schema_id(), pkg.c_str(), hash.c_str()));
+  const auto* lint = daemon.call<W::LintReply>("lint", l);
+  out["lint"] = std::to_string(lint->errors()) + " " + std::to_string(lint->warnings()) + diagnostics(lint->outcome());
+  flatbuffers::FlatBufferBuilder d;
+  d.Finish(W::CreateDumpRequestDirect(d, schema_id(), pkg.c_str(), dump.c_str(), nullptr, hash.c_str()));
+  daemon.call<W::DumpReply>("dump", d);
+  out["dump"] = contents(dump);
+  flatbuffers::FlatBufferBuilder s;
+  s.Finish(W::CreateStoryboardRequestDirect(s, schema_id(), pkg.c_str(), board.c_str(), hash.c_str()));
+  daemon.call<W::StoryboardReply>("storyboard", s);
+  out["storyboard"] = contents(board);
+  flatbuffers::FlatBufferBuilder k;
+  k.Finish(W::CreateBlobsRequestDirect(k, schema_id(), pkg.c_str(), hash.c_str()));
+  out["blobs"] = diagnostics(daemon.call<W::BlobsReply>("blobs", k)->outcome());
+  daemon.replies.clear();
+  return out;
+}
+
+// Several of them at once answer and write what each does alone.
+TEST(Jobs, WhatNeedsNoDeviceRunsSideBySide) {
+  const std::vector<Bytes> wires = {captioned_square(12, "e^{i\\pi} + 1 = 0"), captioned_square(40, "\\frac{a}{b}"),
+                                    captioned_square(25, "\\sqrt{x^2 + y^2}")};
+  std::vector<std::map<std::string, std::string>> alone;
+  for (const Bytes& wire : wires) {
+    Daemon daemon;
+    alone.push_back(edit(daemon, wire));
+    for (const auto& [job, answer] : alone.back()) EXPECT_TRUE(job == "blobs" || !answer.empty()) << job;
+  }
+  std::vector<std::thread> threads;
+  for (std::size_t t = 0; t < 6; ++t)
+    threads.emplace_back([&, t] {
+      Daemon daemon;
+      for (std::size_t round = 0; round < 6; ++round) {
+        const std::size_t which = (t + round) % wires.size();
+        const auto now = edit(daemon, wires[which]);
+        for (const auto& [job, answer] : alone[which]) EXPECT_TRUE(now.at(job) == answer) << job << " of " << which;
+      }
+    });
+  for (std::thread& t : threads) t.join();
+}
+
+// Two requests that name one path: whichever ends first, the later one's file stays, as it did when jobs ran one after
+// another. Each is answered for its own.
+TEST(Jobs, TheLatestRequestsFileStays) {
+  Daemon daemon;
+  const fs::path out = daemon.dir / "scene.pldn";
+  const auto build = [&](std::uint64_t arrival, std::int64_t frames) {
+    daemon.arrival = arrival;
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreateBuildRequestDirect(b, schema_id(), out.c_str(), 1));
+    const auto* r = daemon.call<W::BuildReply>("build", b, {captioned_square(frames, "x")});
+    EXPECT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
+    EXPECT_EQ(r->frames(), frames);
+    return r->package_hash()->str();
+  };
+  const auto held = [&] {
+    ir::Diagnostics d;
+    const std::string bytes = contents(out);
+    return ir::parse_container(std::span(reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()),
+                               ir::Verify::Full, d)->package_hash.hex();
+  };
+  const std::string second = build(1002, 20);
+  EXPECT_EQ(held(), second);
+  EXPECT_NE(build(1001, 10), second);
+  EXPECT_EQ(held(), second) << "the earlier request ended later";
+  const std::string third = build(1003, 30);
+  EXPECT_EQ(held(), third);
 }
 
 // A reused frame is another name of the frame it repeats; a frame listed twice is already that

@@ -128,11 +128,17 @@ TEST(SceneOpening, TheCacheKeysByPackageAndModeAndOutlivesItsCallersBuffer) {
     ASSERT_TRUE(first) << messages(d);
     std::fill(buffer.begin(), buffer.end(), std::uint8_t(0xAB));
   }
-  const auto again = cache.open(*b->container, d);  // verified in full by its caller: no verification
+  const auto package = eval::OpenedPackage::open(b->file, d);
+  const auto again = cache.open(package, d);  // verified in full by its caller: no verification
   EXPECT_EQ(again, first);
   EXPECT_EQ(cache.counts().opened, 1u);
   EXPECT_EQ(cache.counts().hits, 1u);
   EXPECT_EQ(cache.counts().last_verify_ms, 0.0);
+  {  // one opened from a package has that package's evaluator
+    const auto shared = OpenedScene::open(package, d);
+    ASSERT_TRUE(shared) << messages(d);
+    EXPECT_EQ(&shared->evaluator(), package->evaluator(d));
+  }
   OpenOptions other;
   other.every_step_varies = true;
   const auto every = cache.open(b->file, d, other);
