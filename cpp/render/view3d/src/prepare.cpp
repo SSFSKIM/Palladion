@@ -488,10 +488,14 @@ PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSe
       const size_t steps = k.leaf_count ? k.params.size() / k.leaf_count : 1;
       if ((steps != 1 && steps != p.steps3d) || (k.leaf_count && k.params.size() != steps * k.leaf_count))
         throw std::invalid_argument("tier1.draws[" + std::to_string(i) + "]: the surface's leaves disagree with the shutter's steps");
-      p.surfaces.push_back({i, exprnodes::streams_layout(k.u_samples, k.v_samples, uint32_t(steps))});
     }
     (d.translucent ? p.translucent : p.opaque).push_back(i);
   }
+  for (const exprnodes::Group& group : exprnodes::groups_of(s)) {
+    for (const exprnodes::Member& m : group.members) p.surfaces.push_back({m.draw, m.layout, p.surface_groups, m.offset});
+    ++p.surface_groups;
+  }
+  std::ranges::sort(p.surfaces, {}, &PreparedView::Surface::draw);
   const auto slots = pack_cards(p, s, resources, shapes);
   write_records(p, s, *desc.view, slots, width, height);
   if (p.steps3d > 1 && scene::moving_steps(desc) == 1 && scene::only_dims(s)) add_mean_light(p);
