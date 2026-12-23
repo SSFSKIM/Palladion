@@ -11,16 +11,19 @@ safe.
 from __future__ import annotations
 
 import contextlib
+import enum
 import io
 import os
 import pickle
+import sys
 import tempfile
 import time
+import types
 from pathlib import Path
 
 import numpy as np
 
-from .contents import Refused, as_it_lies, of_array, of_the_sdk, packed, remember
+from .contents import Refused, as_it_lies, form, of_array, of_the_author, of_the_sdk, packed, remember, vars_of
 
 FORMAT = b"palladion.result/1\n"
 SMALL = 4096  # bytes: an array whose digest costs no more than remembering it
@@ -29,9 +32,9 @@ SMALL = 4096  # bytes: an array whose digest costs no more than remembering it
 class _Pickler(pickle.Pickler):
     """Arrays apart: only their numbers in the pickle."""
 
-    def __init__(self, file):
+    def __init__(self, file, given: dict):
         super().__init__(file, protocol=5)
-        self.arrays, self._numbers = [], {}
+        self.arrays, self._numbers, self._given = [], {}, given  # by id, what the function computed from
 
     def persistent_id(self, o):
         if type(o) is not np.ndarray or o.dtype.hasobject:
@@ -45,19 +48,32 @@ class _Pickler(pickle.Pickler):
     def reducer_override(self, o):
         if (what := of_the_sdk(o if isinstance(o, type) else type(o))) is not None:
             raise Refused(f"it gives {what}: only numbers can be kept")
+        t = type(o)
+        if isinstance(o, (type, types.FunctionType, types.BuiltinFunctionType, enum.Enum)):
+            return NotImplemented  # by their names
+        if id(o) in self._given and t.__eq__ is object.__eq__:
+            raise Refused(f"it gives back a {t.__qualname__} that it was given, and a copy is not equal to it: give its place in a "
+                          f"list, or let {t.__qualname__} have an __eq__")
+        if vars_of(o) and isinstance(o, np.ndarray) and not isinstance(o, np.ma.MaskedArray) or "__getstate__" in {
+                n for c in t.__mro__ if _authors_class(c) for n in vars(c)}:
+            raise Refused(f"it gives a {t.__qualname__}, of which a pickle leaves out a part")
         return NotImplemented
+
+
+def _authors_class(c: type) -> bool:
+    return of_the_author(getattr(sys.modules.get(c.__module__), "__file__", None) or "<none>")
 
 
 class Packed:
     """A result as it is written down. `result()` makes it again: arrays that nothing can write to, all else new."""
 
     def __init__(self, body: bytes, arrays: list[tuple]):
-        self.body, self.arrays = body, arrays  # each array: its description, shape and strides, its digest, its bytes
+        self.body, self.arrays = body, arrays  # each array: its form, its strides without gaps, its digest, its bytes
 
     @classmethod
-    def of(cls, result) -> Packed:
+    def of(cls, result, inputs) -> Packed:
         body = io.BytesIO()
-        pickler = _Pickler(body)
+        pickler = _Pickler(body, inputs.seen)
         try:
             pickler.dump(result)
         except Refused:
@@ -65,15 +81,17 @@ class Packed:
         except Exception as e:  # noqa: BLE001 - what a type's own pickling raises
             raise Refused(f"what it gives can't be written down ({type(e).__name__}: {e})") from None
         arrays = []
-        for a in map(packed, pickler.arrays):
-            head = np.lib.format.dtype_to_descr(a.dtype), a.shape, a.strides
-            arrays.append((head, of_array(a) if a.nbytes >= SMALL else None, as_it_lies(a).tobytes()))
+        for a in pickler.arrays:
+            close = packed(a)
+            arrays.append(((form(a), close.strides), of_array(a) if a.nbytes >= SMALL else None, as_it_lies(close).tobytes()))
         return cls(body.getvalue(), arrays)
 
     def result(self):
         made = []
-        for (descr, shape, strides), digest, data in self.arrays:
-            a = np.ndarray(shape, np.lib.format.descr_to_dtype(descr), data, strides=strides)
+        for ((descr, shape, strides), close), digest, data in self.arrays:
+            a = np.ndarray(shape, np.lib.format.descr_to_dtype(descr), data, strides=close)
+            if strides != close and a.size:
+                a = _spread_out(a, strides)
             if digest is not None:
                 remember(a, digest)
             made.append(a)
@@ -83,6 +101,15 @@ class Packed:
 
     def size(self) -> int:
         return len(self.body) + sum(len(data) for _, _, data in self.arrays)
+
+
+def _spread_out(a: np.ndarray, strides: tuple) -> np.ndarray:
+    """`a` with the gaps, or the shared rows, that it had: BLAS and the vector units compute otherwise over them."""
+    reach = [(n - 1) * s for n, s in zip(a.shape, strides)]
+    first, last = sum(r for r in reach if r < 0), sum(r for r in reach if r > 0)
+    memory = bytearray(last - first + a.itemsize)
+    np.ndarray(a.shape, a.dtype, memory, -first, strides)[...] = a
+    return np.ndarray(a.shape, a.dtype, bytes(memory), -first, strides)
 
 
 class Store:
@@ -121,8 +148,12 @@ class Store:
         size, most = result.size(), holds()
         if size > most:
             raise Refused(f"what it gives is {size / 1e9:.1f} GB, and the store holds {most / 1e9:g} ($PALLADION_RESULTS_GB)")
-        head = pickle.dumps({"parts": parts, "seconds": seconds, "said": said, "body": len(result.body),
-                             "arrays": [(h, digest, len(data)) for h, digest, data in result.arrays]}, 5)
+        head = {"parts": parts, "seconds": seconds, "said": said, "body": len(result.body),
+                "arrays": [(h, digest, len(data)) for h, digest, data in result.arrays]}
+        try:
+            head = pickle.dumps(head, 5)
+        except Exception as e:  # noqa: BLE001
+            raise Refused(f"what it warns of can't be written down ({type(e).__name__}: {e})") from None
         try:
             self.root.mkdir(parents=True, exist_ok=True)
             fd, beside = tempfile.mkstemp(dir=self.root, prefix=".", suffix=".tmp")

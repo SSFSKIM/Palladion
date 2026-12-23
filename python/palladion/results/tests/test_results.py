@@ -60,6 +60,10 @@ out = heavy(4)
 """
 
 
+class Given:
+    seen: dict = {}
+
+
 class Bench:
     """Runs a script as a process of its own would: its module, its helpers and what this module remembers are new."""
 
@@ -247,6 +251,92 @@ def test_modules_of_every_kind_count_by_the_values_read_of_them(bench):
         del warnings.level
 
 
+START = "import contextlib, dataclasses, functools, importlib, os, pathlib, sys, time, warnings\nimport numpy as np\nimport palladion as P\n"
+MARKED = "@P.cached\ndef heavy({}):\n"
+
+
+@pytest.mark.parametrize("text, old, new", [
+    ("@np.errstate(divide='ignore')\ndef shade(x):\n    return x * 2.0\n" + MARKED.format("") + "    return shade(1.)\n", "2.0", "3.0"),
+    ("@contextlib.contextmanager\ndef level():\n    yield 2.0\n" + MARKED.format("") + "    with level() as a:\n        return a\n", "2.0", "3.0"),
+    ("@functools.singledispatch\ndef size(x):\n    return 1.\n@size.register\ndef _(x: float):\n    return 5.0\n"
+     + MARKED.format("") + "    return size(1.)\n", "5.0", "6.0"),
+    ("EASE = P.squish_rate_func(P.linear, .2, .8)\n" + MARKED.format("") + "    return EASE(.5)\n", ".8", ".6"),
+    (MARKED.format("f") + "    return f(.5).tolist()\nheavy = functools.partial(heavy, P.bezier([np.zeros(3), np.ones(3) * 2.0]))\n", "2.0", "3.0"),
+    ("def scaled(f):\n    @functools.wraps(f)\n    def g():\n        return f() * 2.0\n    return g\n@scaled\n@P.cached\ndef maps():\n"
+     "    return 1.\n" + MARKED.format("") + "    return maps()\n", "2.0", "3.0"),
+    ("def scaled(f):\n    @functools.wraps(f)\n    def g():\n        return f() * 2.0\n    return g\n@P.cached\n@scaled\n@P.cached\n"
+     "def heavy():\n    return 1.\n", "2.0", "3.0"),
+    ("@P.cached\ndef maps():\n    return np.arange(1200.)\nm = maps()\nm.shape = (30, 40)\n" + MARKED.format("m")
+     + "    return m.shape\nheavy = functools.partial(heavy, m)\n", "(30, 40)", "(40, 30)"),
+    ("class Field(np.ndarray):\n    pass\nF = np.zeros(3).view(Field)\nF.spacing = .1\n" + MARKED.format("") + "    return F.spacing\n", ".1", ".2"),
+    ("class G:\n    def __getstate__(self):\n        return {}\nA = G()\nA.k = 2\n" + MARKED.format("") + "    return A.k\n", "k = 2", "k = 3"),
+    ("def pine(k):\n    return k\nKINDS = [pine]\n" + MARKED.format("") + "    return [k.__name__ for k in KINDS]\n", "pine", "spruce"),
+    (MARKED.format("") + "    return importlib.import_module('shared').GAIN\n", "GAIN = 2.0", "GAIN = 3.0"),
+    ("class Shape:\n    pass\nclass Disc(Shape):\n    size = 2\n" + MARKED.format("")
+     + "    return [c.size for c in Shape.__subclasses__()]\n", "size = 2", "size = 3"),
+    ("import night as shared\nfrom shared import light_at, wide\n" + MARKED.format("") + "    return shared.GAIN, wide()\n", "GAIN = 2.0", "GAIN = 9.0"),
+    ("S = {1, 9}\n" + MARKED.format("") + "    return list(S)\n", "{1, 9}", "{9, 1}"),
+    ("@dataclasses.dataclass\nclass Q:\n    a: float = dataclasses.field(default=1., metadata={'unit': 10})\n" + MARKED.format("")
+     + "    return dataclasses.fields(Q)[0].metadata['unit']\n", "10", "20"),
+    ("F = pathlib.Path(__file__).parent / 'made'\n" + MARKED.format("") + "    return F.exists()\nF.touch(), F.unlink()\n", "F.unlink()", "1"),
+    ("Made = dataclasses.make_dataclass('Made', [('x', float, 3.0)])\n" + MARKED.format("") + "    return Made().x\n", "3.0", "4.0"),
+    ("HUGE = 10**6000 // 7\n" + MARKED.format("") + "    return HUGE % 1000\n", "// 7", "// 9"),
+])
+def test_an_edit_that_hides_behind_something_is_not_missed(bench, text, old, new):
+    """Behind a library's wrapper, a made function, a pickle, a name used twice, an order: found again or refused, never stale."""
+    (bench.home / "night.py").write_text("GAIN = 1.0\n")
+    shared = SHARED + "def wide():\n    return GAIN\n"
+
+    def run(text, shared):
+        return bench.run(START + text + "out = heavy()\n", shared).out
+
+    edited, theirs = (text.replace(old, new), shared) if old in text else (text, shared.replace(old, new))
+    unmarked = [run(t.replace("@P.cached\n", ""), s) for t, s in ((text, shared), (edited, theirs))]
+    assert unmarked[0] != unmarked[1]
+    assert [run(text, shared), run(text, shared), run(edited, theirs), run(edited, theirs)] == [unmarked[0]] * 2 + [unmarked[1]] * 2
+
+
+def test_a_function_of_many_names_is_read_as_any_other(bench):
+    """More than 255 names or constants give an instruction before each: it is not taken for the one before."""
+    names = "".join(f"N{i} = {i}\n" for i in range(300))
+    uses = "    a = " + " + ".join(f"N{i}" for i in range(300)) + "\n    b = [" + ", ".join(f"{i}.5" for i in range(300)) + "]\n"
+    text = START + names + "import shared\n" + MARKED.format("") + uses + "    from math import tau\n    return a + b[7] + tau + shared.GAIN{}\nout = heavy()\n"
+    assert [bench.run(text.format("")).entered["heavy"] for _ in range(2)] == [1, 0] and bench.why() == []
+    bench.run(text.format(" + time.time()"))
+    assert "the clock (time.time)" in bench.why()[0]
+
+
+@pytest.mark.parametrize("text, why", [
+    ("class Atom:\n    pass\n@P.cached\ndef heavy(atoms):\n    return [(a, atoms[0]) for a in atoms]\nATOMS = [Atom(), Atom()]\n"
+     "out = {a: 1 for a in ATOMS}[heavy(ATOMS)[0][0]]\n", "it gives back a Atom that it was given, and a copy is not equal to it"),
+    ("EMPTY = object()\n@P.cached\ndef heavy():\n    return [EMPTY, 1, EMPTY]\nout = sum(c is EMPTY for c in heavy()) - 1\n",
+     "it gives back a object that it was given"),
+    ("class Field(np.ndarray):\n    pass\n@P.cached\ndef heavy():\n    f = np.zeros(3).view(Field)\n    f.k = 1\n    return f\nout = heavy().k\n",
+     "it gives a Field, of which a pickle leaves out a part"),
+    ("@P.cached\ndef heavy():\n    sys.setrecursionlimit(5000)\n    return 1\nout = heavy()\n", "the process (sys.setrecursionlimit)"),
+    ("@P.cached\ndef heavy():\n    warnings.filterwarnings('ignore', 'x')\n    return 1\nout = heavy()\n", "it changes the filters of warnings"),
+    ("@P.cached\ndef heavy():\n    class Coarse(UserWarning):\n        pass\n    warnings.warn('x', Coarse)\n    return 1\nout = heavy()\n",
+     "what it warns of can't be written down"),
+    ("@P.cached\ndef heavy():\n    try:\n        from nowhere.fast import go\n    except ImportError:\n        return 1\nout = heavy()\n", ""),
+])
+def test_what_a_copy_would_not_be_or_a_skip_would_leave_undone_is_refused(bench, text, why):
+    with warnings.catch_warnings(record=True):
+        assert bench.run(START + text).out == 1
+    assert [why in r for r in bench.why()] == [True] * bool(why)
+
+
+def test_threads_that_call_a_marked_function_hear_only_themselves(bench, capfd):
+    text = START + ("from concurrent.futures import ThreadPoolExecutor\n@P.cached\ndef heavy(k):\n    print(f'did {k}\\n', end='')\n    [np.sin(np.ones(200000)) for _ in range(9)]\n"
+                    "    print(f'end {k}\\n', end='')\n    return k\nout = list(ThreadPoolExecutor(3).map(heavy, range(3)))\n")
+    streams = sys.stdout, sys.stderr, warnings.showwarning
+    said = []
+    for entered in (3, 0):
+        assert bench.run(text).out == [0, 1, 2]
+        assert (sys.stdout, sys.stderr, warnings.showwarning) == streams
+        said.append(sorted(capfd.readouterr().out.split("\n")))
+    assert said[0] == said[1] and len(said[0]) == 7
+
+
 VALUES = """\
 import collections, dataclasses, enum, fractions, functools, operator, pathlib, re
 import numpy as np
@@ -279,7 +369,7 @@ def outer(k):
     return lambda x: x * k
 @P.cached
 def heavy(v):
-    return v if not callable(v) else 1
+    return 1
 VALUE = {}
 out = heavy(VALUE)
 """
@@ -364,13 +454,14 @@ def test_kept_functions_that_use_each_other(bench):
     np.ones(5000, bool), np.broadcast_to(np.arange(3.), (4, 3)),
 ])
 def test_an_array_comes_back_with_its_type_shape_and_order_in_memory(a):
-    b, same = Packed.of([a, a]).result()
+    b, same = Packed.of([a, a], Given).result()
     assert b is same or a.dtype == object
     assert (b.dtype, b.shape) == (a.dtype, a.shape) and np.array_equal(a, b)
-    assert b.strides == contents.packed(a).strides and (a.dtype == object or not b.flags.writeable)
+    assert b.strides == a.strides and (a.dtype == object or not b.flags.writeable)
     if a.dtype == object:
         return
-    assert contents.of_array(b) == contents.of_array(b.copy(order="K")) != contents.of_array(np.r_[b.reshape(-1), b.reshape(-1)])
+    contents._given.clear()
+    assert contents.of_array(b) == contents.of_array(a) != contents.of_array(np.r_[b.reshape(-1), b.reshape(-1)])
 
 
 def test_a_script_that_writes_into_a_result_is_told_what_made_it_read_only(tmp_path):
@@ -400,7 +491,7 @@ def test_two_processes_with_other_hashes_of_text_find_each_others_results(tmp_pa
 def test_the_store_holds_so_much_and_drops_what_was_used_longest_ago(tmp_path, monkeypatch):
     monkeypatch.setenv("PALLADION_RESULTS_GB", "0.0001")  # 100 kB
     store = Store(tmp_path / "results")
-    big = Packed.of(np.zeros(4000))  # 32 kB
+    big = Packed.of(np.zeros(4000), Given)  # 32 kB
     for i, name in enumerate("abc"):
         store.save(store.path(name, "k"), big, {}, 1., [])
         os.utime(store.path(name, "k"), (i, i))
@@ -408,7 +499,7 @@ def test_the_store_holds_so_much_and_drops_what_was_used_longest_ago(tmp_path, m
     store.save(store.path("d", "k"), big, {}, 1., [])
     assert sorted(p.name for p in store.root.iterdir()) == ["a-k", "c-k", "d-k"]
     with pytest.raises(contents.Refused, match="the store holds 0.0001"):
-        store.save(store.path("e", "k"), Packed.of(np.zeros(20000)), {}, 1., [])
+        store.save(store.path("e", "k"), Packed.of(np.zeros(20000), Given), {}, 1., [])
 
 
 def test_a_file_cut_short_is_computed_again(bench):

@@ -46,7 +46,7 @@ class Watch:
         self.root, self.last, self.going = _Node(), time.perf_counter(), True
         self._authors = {}
         self._main = threading.main_thread().ident
-        # Not `threading`'s: a script that counts its threads, or forks, has as many as it made.
+        # Not `threading`'s: a script that counts its threads has as many as it made.
         _thread.start_new_thread(self._looks, ())
 
     def _looks(self) -> None:
@@ -55,6 +55,7 @@ class Watch:
             frame = sys._current_frames().get(self._main) if self.going else None
             if frame is not None:
                 self.look(frame)
+                frame = None  # else what a function held would outlive it until the next look
 
     def look(self, frame) -> None:
         now = time.perf_counter()

@@ -16,10 +16,10 @@ be written to (`.copy()` them). A function that can't be kept runs as if it were
 that uses the scene or its objects, reads the clock, a file or chance, sets a global, or changes what it was given.
 Read a file outside it and pass what it holds; draw from a generator of its own, `np.random.default_rng(7)`.
 
-Not seen: the time, the environment or the system's state read inside a package; what C code prints or reads; and a
-result that varies though nothing it computes from does, as when threads add in the order they end. With
-`PALLADION_CACHED=check` every result found is computed again, and one whose bytes are others ends the run with
-`ResultDiffers`.
+Not seen: the time, the environment or the system's state read inside a package; a generator seeded with None; what C
+code prints or reads; and a result that varies though nothing it computes from does, as when threads add in the order
+they end. With `PALLADION_CACHED=check` every result found is computed again, and one whose bytes are others ends the
+run with `ResultDiffers`.
 
 The files are under the cache root's `results/` (store.py). `--no-cache` neither reads nor writes them. A package made
 from a kept result is the one that the script makes without it (docs/doperpowers/specs/2026-12-23-kept-results-design.md).
@@ -30,13 +30,15 @@ from __future__ import annotations
 import functools
 import os
 import sys
+import threading
 import time
 import types
 import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .contents import Inputs, Refused, of_the_author, shared_generators
+from . import contents
+from .contents import Inputs, Refused, of_the_author, shared
 
 __all__ = ["cached"]
 
@@ -82,7 +84,7 @@ def cached(f):
     def kept(*args, **kwargs):
         return _call(f, args, kwargs)
 
-    kept.__kept__ = f
+    contents.kept[kept] = f
     return kept
 
 
@@ -97,7 +99,7 @@ def _call(f, args, kwargs):
         return f(*args, **kwargs)
     began, store = time.perf_counter(), told.store
     try:
-        inputs = Inputs(f, args, kwargs)
+        inputs = _inputs(f, args, kwargs)
     except Refused as e:
         _refuse(told, e)
         told.looking += time.perf_counter() - began
@@ -118,7 +120,7 @@ def _call(f, args, kwargs):
             return result
     if store and not kept and not told.computed:
         told.changed = store.nearest(f.__name__, inputs.parts)
-    generators = shared_generators()
+    before, modules = shared(), len(sys.modules)
     told.looking += time.perf_counter() - began
     told.computed += 1
     with _Recording() as heard:
@@ -130,11 +132,11 @@ def _call(f, args, kwargs):
     try:
         if heard.reached:
             raise Refused(heard.reached[0])
-        for (name, before), (_, after) in zip(generators, shared_generators()):
-            if before != after:
-                raise Refused(_DRAWS.format(name))
+        for (name, was), (_, now) in zip(before, shared()):
+            if was != now and not (name.startswith("the filters") and len(sys.modules) > modules):  # an import's own
+                raise Refused((_DRAWS if "generator" in name else _CHANGES).format(name))
         _unchanged(inputs, f, args, kwargs)
-        packed = Packed.of(result)
+        packed = Packed.of(result, inputs)
         if kept:
             _compare(told, kept[1], packed)
         elif store:
@@ -150,16 +152,28 @@ _DRAWS = ("it draws from {}, and what draws from that later would get other numb
           "generator inside it, np.random.default_rng(7)")
 
 
+_CHANGES = "it changes {}, which a run that read its result would not"
+
+
+def _inputs(f, args, kwargs) -> Inputs:
+    try:
+        return Inputs(f, args, kwargs)
+    except Refused:
+        raise
+    except Exception as e:  # noqa: BLE001 - of whatever object it met: the script itself may do well with it
+        raise Refused(f"what it computes from can't be read ({type(e).__name__}: {e})") from None
+
+
 def _unchanged(inputs: Inputs, f, args, kwargs) -> None:
     try:
-        changed = inputs.changed(Inputs(f, args, kwargs))
+        changed = inputs.changed(_inputs(f, args, kwargs))
     except Refused as e:
         raise Refused(f"after it ran, {e}") from None
     if changed:
         what = changed[0]
         if inputs.kinds.get(what) is sys.modules["numpy"].random.Generator:
             raise Refused(_DRAWS.format(what))
-        raise Refused(f"it changes {what}, which a run that read its result would not")
+        raise Refused(_CHANGES.format(what))
 
 
 def _refuse(told: _Told, e: Refused) -> None:
@@ -214,7 +228,9 @@ def _store(f):
 
 # ------------------------------------------------------------------ what a function says and reaches for
 
-_recordings: list[_Recording] = []
+_active: list[_Recording] = []  # in every thread
+_mine = threading.local()  # .all: this thread's; .quiet: while a warning is written out, which is heard as one
+_lock = threading.Lock()
 _listening = False
 _REACHES = {"open": "it reads {}: read it outside and pass what it holds", "os.listdir": "it lists the directory {}",
             "os.scandir": "it lists the directory {}", "glob.glob": "it looks for files, {}",
@@ -222,9 +238,14 @@ _REACHES = {"open": "it reads {}: read it outside and pass what it holds", "os.l
             "sqlite3.connect": "it reads the database {}"}
 
 
+def _hearing() -> list[_Recording]:
+    """The recordings that what this thread does belongs to: its own, or in a thread that a kept function started, all."""
+    return getattr(_mine, "all", None) or list(_active)
+
+
 def _listen(event: str, args: tuple) -> None:
     """Python's own word of what it opens and starts (`sys.addaudithook`), by whatever library it is asked."""
-    if not _recordings or event not in _REACHES:
+    if not _active or event not in _REACHES:
         return
     what = args[0] if args else ""
     if event in ("open", "os.listdir", "os.scandir"):
@@ -232,10 +253,10 @@ def _listen(event: str, args: tuple) -> None:
             return
         what = os.path.abspath(os.fsdecode(what))
         if what.startswith(("/dev/null", "/proc/", "/sys/")) or what.endswith((".py", ".pyc")) or not of_the_author(what) \
-                or any(what.startswith(str(s.root)) for s in _stores.values()) or _importing(sys._getframe(1)):
+                or any(what.startswith(str(s.root)) for s in list(_stores.values())) or _importing(sys._getframe(1)):
             return
         what = os.path.basename(what)
-    for r in _recordings:
+    for r in _hearing():
         r.reached.append(_REACHES[event].format(what))
 
 
@@ -249,13 +270,15 @@ def _importing(frame) -> bool:
 
 
 class _Heard:
-    """A stream that remembers what is written to it."""
+    """A standard stream while kept functions run, which hears what they write."""
 
-    def __init__(self, stream, name: str, said: list):
-        self._stream, self._name, self._said = stream, name, said
+    def __init__(self, stream, name: str):
+        self._stream, self._name = stream, name
 
     def write(self, text):
-        self._said.append((self._name, text))
+        if not getattr(_mine, "quiet", False):
+            for r in _hearing():
+                r.said.append((self._name, text))
         return self._stream.write(text)
 
     def writelines(self, lines):
@@ -269,32 +292,46 @@ class _Heard:
 class _Recording:
     """What a function prints, warns of and reaches for while it runs."""
 
+    _was: tuple = ()  # the streams and the way to show a warning, while there is a recording; and what stands in their place
+    _now: tuple = ()
+
     def __enter__(self):
         global _listening
-        if not _listening:
-            sys.addaudithook(_listen)
-            _listening = True
         self.said, self.reached = [], []
-        self._was = sys.stdout, sys.stderr, warnings.showwarning
-        self._streams = _Heard(sys.stdout, "stdout", self.said), _Heard(sys.stderr, "stderr", self.said)
-        sys.stdout, sys.stderr = self._streams
-        self._show = warnings.showwarning = self._warned
-        _recordings.append(self)
+        with _lock:
+            if not _listening:
+                sys.addaudithook(_listen)
+                _listening = True
+            if not _active:
+                show = warnings.showwarning
+                _Recording._was = sys.stdout, sys.stderr, show
+                _Recording._now = _Heard(sys.stdout, "stdout"), _Heard(sys.stderr, "stderr"), functools.partial(_warned, show)
+                sys.stdout, sys.stderr, warnings.showwarning = _Recording._now
+            _active.append(self)
+        if not hasattr(_mine, "all"):
+            _mine.all = []
+        _mine.all.append(self)
         return self
 
-    def _warned(self, message, category, filename, lineno, file=None, line=None):
-        before = len(self.said)
-        self._was[2](message, category, filename, lineno, file, line)
-        self.said[before:] = [("warning", (str(message), category, filename, lineno))]
-
     def __exit__(self, *_):
-        _recordings.remove(self)
-        if sys.stdout is self._streams[0]:
-            sys.stdout = self._was[0]
-        if sys.stderr is self._streams[1]:
-            sys.stderr = self._was[1]
-        if warnings.showwarning == self._show:
-            warnings.showwarning = self._was[2]
+        _mine.all.remove(self)
+        with _lock:
+            _active.remove(self)
+            if not _active:
+                for (home, name), was, now in zip(((sys, "stdout"), (sys, "stderr"), (warnings, "showwarning")),
+                                                  _Recording._was, _Recording._now):
+                    if getattr(home, name) is now:  # and not another that the function has put there
+                        setattr(home, name, was)
+
+
+def _warned(show, message, category, filename, lineno, file=None, line=None):
+    quiet, _mine.quiet = getattr(_mine, "quiet", False), True
+    try:
+        show(message, category, filename, lineno, file, line)
+    finally:
+        _mine.quiet = quiet
+    for r in _hearing():
+        r.said.append(("warning", (str(message), category, filename, lineno)))
 
 
 def _say_again(said: list) -> None:

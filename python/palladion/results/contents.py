@@ -24,6 +24,7 @@ import os
 import pickle
 import sys
 import types
+import warnings
 import weakref
 from array import array
 from pathlib import Path
@@ -36,12 +37,17 @@ SDK = Path(__file__).resolve().parents[1]
 # The SDK's functions that compute numbers from numbers. Any other makes, reads or changes a scene.
 NUMERIC = ("palladion.theme", "palladion.rate", "palladion.mobject.helpers", "palladion.plot._ranges")
 NOT_THE_SCRIPTS = {"time": "the clock", "secrets": "chance", "uuid": "chance", "os": "the system", "sys": "the process",
-                   "platform": "the system", "locale": "the system"}
+                   "platform": "the system", "locale": "the system", "importlib": "whatever module it names",
+                   "inspect": "code itself", "traceback": "code itself", "gc": "the process"}
 ALLOWED = {"os.path.join", "os.path.basename", "os.path.dirname", "os.path.split", "os.path.splitext", "os.path.normpath",
-           "sys.float_info", "sys.maxsize", "sys.stdout", "sys.stderr", "sys.setrecursionlimit", "sys.byteorder"}
+           "sys.float_info", "sys.maxsize", "sys.stdout", "sys.stderr", "sys.byteorder"}
 NOW = {"now", "today", "utcnow"}
 PLAIN = (bool, int, float, complex, str, bytes, tuple, list, dict, set, np.ndarray)
 UNSEEN = {"input", "eval", "exec", "globals", "locals", "vars", "id", "hash", "__import__"}  # builtins
+# Attributes: what they give of a class or a function is not in its digest, or is of a file.
+UNREAD = {"__subclasses__": "looks for the subclasses there are", "__doc__": "reads a docstring", "__globals__": "reads code itself",
+          "__code__": "reads code itself", "__closure__": "reads code itself", "exists": "looks for a file",
+          "is_file": "looks for a file", "is_dir": "looks for a file", "iterdir": "looks for files", "stat": "looks at a file"}
 SEEDED = {"default_rng", "RandomState", "SeedSequence", "PCG64", "PCG64DXSM", "MT19937", "Philox", "SFC64", "Random", "SystemRandom"}
 CLASS_MACHINERY = {"__module__", "__dict__", "__weakref__", "__doc__", "__qualname__", "__firstlineno__",
                    "__static_attributes__", "__annotations__", "__abstractmethods__", "_abc_impl", "__dataclass_fields__",
@@ -55,20 +61,26 @@ class Refused(Exception):
 
 # ------------------------------------------------------------------ arrays
 
-_given: dict[int, tuple] = {}  # arrays that kept functions gave, which nothing can write to: id -> (weak reference, digest)
+_given: dict[int, tuple] = {}  # arrays that kept functions gave: id -> (weak reference, form, digest)
+
+
+def form(a: np.ndarray) -> tuple:
+    """How its bytes are read: NumPy adds in the order in which the numbers lie, and computes otherwise over gaps."""
+    return np.lib.format.dtype_to_descr(a.dtype), a.shape, a.strides
 
 
 def remember(a: np.ndarray, digest: bytes) -> None:
+    """The digest of an array whose bytes nothing can write to. Its shape can still be set."""
     key = id(a)
-    _given[key] = weakref.ref(a, lambda _: _given.pop(key, None)), digest
+    _given[key] = weakref.ref(a, lambda _: _given.pop(key, None)), form(a), digest
 
 
 def of_array(a: np.ndarray) -> bytes:
-    """Its type, shape, layout and bytes: NumPy adds in the order in which the numbers lie."""
+    """The digest of its form and its bytes."""
     known = _given.get(id(a))
-    if known is not None and known[0]() is a:
-        return known[1]
-    h = hashlib.blake2b(repr((np.lib.format.dtype_to_descr(a.dtype), a.shape, a.strides)).encode(), digest_size=20)
+    if known is not None and known[0]() is a and known[1] == form(a):
+        return known[2]
+    h = hashlib.blake2b(repr(form(a)).encode(), digest_size=20)
     h.update(as_it_lies(a))
     return h.digest()
 
@@ -117,7 +129,7 @@ class _Code:
                 self._one(constant, None)
             elif not (i == 0 and doc is not None and constant == doc):
                 self._constants.value(constant)
-        self._instructions([i for i in self._dis.get_instructions(code) if i.opname not in ("PUSH_NULL", "PRECALL")])
+        self._instructions([i for i in self._dis.get_instructions(code) if i.opname not in ("PUSH_NULL", "PRECALL", "EXTENDED_ARG")])
 
     def _instructions(self, all_of_them) -> None:
         for i, now in enumerate(all_of_them):
@@ -131,6 +143,8 @@ class _Code:
                         break
                     chain.append(after.argval)
                 self.reads.setdefault(name, {})[tuple(chain)] = None
+            elif op in ("LOAD_ATTR", "LOAD_METHOD") and name in UNREAD:
+                self.wrong = self.wrong or f"it {UNREAD[name]} (.{name}), which its digest does not hold"
             elif op == "IMPORT_NAME":
                 names, level = all_of_them[i - 1].argval, all_of_them[i - 2].argval
                 self.imports[name, level or 0, tuple(names or ())] = None
@@ -219,11 +233,13 @@ def settings() -> tuple:
     return tuple(found)
 
 
-def shared_generators() -> tuple:
-    """The generators that everybody draws from."""
+def shared() -> tuple:
+    """What the whole process shares and a function may change without giving it: name and value. First the generators
+    that everybody draws from."""
     found = [("NumPy's shared generator", _spread(np.random.get_state(legacy=False)))]
     if "random" in sys.modules:
         found.append(("random's shared generator", sys.modules["random"].getstate()))
+    found += [("the recursion limit", sys.getrecursionlimit()), ("the filters of warnings", list(warnings.filters))]
     return tuple(found)
 
 
@@ -252,6 +268,34 @@ class _Body:
 
     def __init__(self, of: type):
         self.of = of
+
+
+kept: dict[types.FunctionType, types.FunctionType] = {}  # what `P.cached` made -> the function it marks
+
+
+def _by_name(x) -> str | None:
+    """The module that a class or a function of an installed package's or of Python's is in, there under its own name."""
+    for name in {x.__module__, x.__globals__.get("__name__") if isinstance(x, types.FunctionType) else x.__module__}:
+        found = sys.modules.get(name)
+        if found is None or name == "__main__" or name.partition(".")[0] != "palladion" and _authors(found):
+            continue
+        for part in x.__qualname__.split("."):
+            found = getattr(found, part, None)
+        if found is x:
+            return name
+    return None
+
+
+def vars_of(v) -> dict | None:
+    try:
+        return vars(v)
+    except TypeError:  # it has none
+        return None
+
+
+def _of_numbers(x) -> bool:
+    """Whether its hash is the same in every process."""
+    return type(x) in (int, float, bool, complex) or isinstance(x, np.number) or type(x) is tuple and all(map(_of_numbers, x))
 
 
 def _row(v) -> bytes | None:
@@ -288,6 +332,7 @@ class Inputs:
     def _empty(self, h) -> None:
         self.h, self.parts, self.seen = h, {}, {}
         self.waiting, self.functions = [], set()  # to look into, and what was: functions and classes
+        self.where: dict[str, tuple] = {}  # of the parts that are names of modules
 
     def _part(self, name: str, value) -> None:
         self.h = hashlib.blake2b(digest_size=20)
@@ -312,8 +357,10 @@ class Inputs:
 
     def value(self, v) -> None:
         t = type(v)
-        if v is None or v is Ellipsis or t in (bool, int):
+        if v is None or v is Ellipsis or t is bool:
             self._put(t.__name__, repr(v))
+        elif t is int:
+            self._put("int", hex(v))
         elif t is float:
             self._put("float", v.hex())
         elif t is str or t is bytes:
@@ -371,6 +418,12 @@ class Inputs:
             self._object(v, t)
 
     def _set(self, v, t: type) -> None:
+        """Without its order, which differs from process to process; but numbers lie in the same one in each."""
+        if all(map(_of_numbers, v)):
+            self._put(t.__name__ + " of numbers", len(v))
+            for x in v:
+                self.value(x)
+            return
         whole, seen, members = self.h, self.seen, []
         for x in v:
             self.h, self.seen = hashlib.blake2b(digest_size=20), dict(seen)
@@ -383,6 +436,7 @@ class Inputs:
         """What it would be made of again from a pickle."""
         if (what := of_the_sdk(t)) is not None:
             raise Refused(f"{{it}} is {what}")
+        own = vars_of(v)  # first: asking for it makes it, and a pickle then has it
         try:
             reduce = copyreg.dispatch_table.get(t)
             made = reduce(v) if reduce is not None else v.__reduce_ex__(5)
@@ -402,35 +456,44 @@ class Inputs:
                 self.value(x)
         for part in made[5:]:
             self.value(part)
+        if own and not _by_name(t):  # a pickle may leave out what an author's object holds
+            self.value(own)
 
     def _function(self, f: types.FunctionType) -> None:
-        f = getattr(f, "__kept__", f)
-        module = f.__module__ or ""
+        f = kept.get(f, f)
+        module = f.__globals__.get("__name__") or ""  # where its code is: a decorator's may bear another's name
         if module.partition(".")[0] == "palladion":
             if not module.startswith(NUMERIC) or f.__name__ in ("set_theme", "random_bright_color"):
                 raise Refused(f"it uses P.{'expr.' * module.startswith('palladion.expr')}{f.__name__}, which is of scenes: only "
                               "numbers can be kept")
-            self._numeric(module, f.__qualname__)
-        elif _installed(f.__code__.co_filename):
-            self._library(module, f.__qualname__)
-        else:
+            self._theme()
+        elif not _installed(f.__code__.co_filename):
             code = _code(f)
             if code.wrong:
                 raise Refused(code.wrong)
-            self._put("function", code.digest)
-            for x in (f.__defaults__, f.__kwdefaults__, *(vars(f).items() if vars(f) else ())):
-                self.value(x)
-            for cell in f.__closure__ or ():
-                try:
-                    self.value(cell.cell_contents)
-                except ValueError:
-                    self._put("empty")
+            self._put("function", f.__name__)
+            self._put(f.__qualname__, code.digest)
+            self._made_of(f)
             if f not in self.functions:
                 self.functions.add(f)
                 self.waiting.append((self._reads, f.__globals__, code))
+            return
+        if home := _by_name(f):
+            self._library(home, f.__qualname__)
+        else:  # made while the script runs, of what it was given: by a decorator, or `P.squish_rate_func`
+            self._library(module, f.__code__.co_qualname)
+            self._made_of(f)
 
-    def _numeric(self, module: str, name: str) -> None:
-        self._library(module, name)
+    def _made_of(self, f: types.FunctionType) -> None:
+        for x in (f.__defaults__, f.__kwdefaults__, *(vars(f).items() if vars(f) else ())):
+            self.value(x)
+        for cell in f.__closure__ or ():
+            try:
+                self.value(cell.cell_contents)
+            except ValueError:
+                self._put("empty")
+
+    def _theme(self) -> None:
         if "the theme" not in self.parts:
             from palladion.theme import current_theme
 
@@ -441,8 +504,7 @@ class Inputs:
     def _class(self, c: type) -> None:
         if (what := of_the_sdk(c)) is not None:
             raise Refused(f"it uses P.{c.__name__}, which is of scenes: only numbers can be kept")
-        file = getattr(sys.modules.get(c.__module__), "__file__", None)
-        if c.__module__ != "__main__" and (_installed(file) if file else c.__module__.partition(".")[0] in sys.stdlib_module_names):
+        if _by_name(c):
             self._library(c.__module__, c.__qualname__)
             return
         self._put("class", f"{c.__module__}.{c.__qualname__}")
@@ -460,6 +522,11 @@ class Inputs:
     def _attributes(self, c: type) -> None:
         for base in (type(c), *c.__bases__):
             self.value(base)
+        for name, x in vars(c).get("__annotations__", {}).items():
+            self._put(name, x if isinstance(x, str) else getattr(x, "__qualname__", None) or repr(x))
+        for name, x in vars(c).get("__dataclass_fields__", {}).items():
+            self._put(name)
+            self.value(dict(x.metadata))
         for name, x in vars(c).items():
             if name in CLASS_MACHINERY:
                 continue
@@ -491,12 +558,21 @@ class Inputs:
 
     # ------------------------------------------- what a function reads of its module
 
+    def _named(self, name: str, where: tuple, add) -> None:
+        """A part of what lies at `where` (the names it is one of, its name there), once, by `add()`. Two that a script
+        gives one name, an `import night as style` and a module `style`, are two."""
+        while self.where.get(name, where) != where:
+            name += "'"
+        if name not in self.where:
+            self.where[name] = where
+            add(name)
+
     def _reads(self, names: dict, code: _Code) -> None:
         home = names.get("__name__", "")
         for name, chains in code.reads.items():
             for chain in chains:
                 if name in names:
-                    self._read(name if home == "__main__" else f"{home}.{name}", names[name], chain)
+                    self._read(name if home == "__main__" else f"{home}.{name}", names, name, chain)
                 elif hasattr(builtins, name):
                     if name in UNSEEN:
                         raise Refused(f"it calls {name}(), whose answer can't be foreseen")
@@ -505,12 +581,13 @@ class Inputs:
         for module, level, wanted in code.imports:
             self._import(module, level, wanted, names)
 
-    def _read(self, name: str, v, chain: tuple) -> None:
-        config = getattr(sys.modules.get("palladion"), "config", None)
+    def _read(self, name: str, names: dict, at: str, chain: tuple) -> None:
+        """`names[at]`, called `name`, and of a module what `chain` reads of it."""
+        config, v, where = getattr(sys.modules.get("palladion"), "config", None), names[at], (id(names), at)
         while chain and (isinstance(v, types.ModuleType) or v is config):
             if v is not config and v.__name__.partition(".")[0] != "palladion" and not _authors(v):
                 break
-            name = f"{name}.{chain[0]}"
+            name, where = f"{name}.{chain[0]}", (id(v), chain[0])
             try:
                 v, chain = getattr(v, chain[0]), chain[1:]
             except Exception:  # noqa: BLE001 - a name of Manim's says with an error of its own what to write
@@ -521,16 +598,18 @@ class Inputs:
                 v, chain = within, chain[1:]  # `scipy.ndimage.label` is of scipy.ndimage
             if chain[-1] in NOW and v.__name__ == "datetime":
                 raise Refused(f"it reads the clock ({whole}), which is another at every run")
-            self.h = hashlib.blake2b(digest_size=20)
-            self._library(v.__name__.replace("posixpath", "os.path"), chain[0])
-            if type(x := getattr(v, chain[0], None)) in PLAIN:  # a setting, which the script may have changed
-                self.value(x)
-            self.parts[whole] = self.h.digest()
+            self._named(whole, (id(v), chain), lambda name: self._of_library(name, v, chain[0]))
             return
         if getattr(v, "__module__", None) == "datetime" and NOW & set(chain):
             raise Refused(f"it reads the clock ({name}.{chain[0]}), which is another at every run")
-        if name not in self.parts:
-            self._part(name, v)
+        self._named(name, where, lambda name: self._part(name, v))
+
+    def _of_library(self, name: str, module: types.ModuleType, what: str) -> None:
+        self.h = hashlib.blake2b(digest_size=20)
+        self._library(module.__name__.replace("posixpath", "os.path"), what)
+        if type(x := getattr(module, what, None)) in PLAIN:  # a setting, which the script may have changed
+            self.value(x)
+        self.parts[name] = self.h.digest()
 
     def _import(self, module: str, level: int, wanted: tuple, names: dict) -> None:
         """What a function imports when it runs: nothing is loaded for it here but the author's own modules."""
@@ -539,15 +618,22 @@ class Inputs:
             if not wanted or "*" in wanted:
                 raise Refused(f"it imports {module} inside: import it at the top of the file")
             package = names.get("__package__") or names.get("__name__", "").rpartition(".")[0]
-            found = importlib.import_module("." * level + module, package if level else None)
+            try:
+                found = importlib.import_module("." * level + module, package if level else None)
+            except ImportError:  # which the function may expect
+                self.parts[f"the module {module}"] = b"absent"
+                return
             for x in wanted:
-                self._read(f"{module}.{x}", getattr(found, x, None), ())
+                if x in vars(found):
+                    self._read(f"{module}.{x}", vars(found), x, ())
+                else:
+                    self.parts[f"{module}.{x}"] = b"absent"
             return
+        if not wanted and top in NOT_THE_SCRIPTS:
+            raise Refused(f"it reads {NOT_THE_SCRIPTS[top]} ({module}), which is another at every run")
         self.h = hashlib.blake2b(digest_size=20)
         for x in wanted or ("",):
             self._library(module, x)
-        if not wanted and top in NOT_THE_SCRIPTS:
-            raise Refused(f"it reads {NOT_THE_SCRIPTS[top]} ({module}), which is another at every run")
         self.parts[f"{module} {' '.join(wanted)}"] = self.h.digest()
 
 

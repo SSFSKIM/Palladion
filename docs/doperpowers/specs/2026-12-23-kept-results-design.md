@@ -36,9 +36,11 @@ The name is `functools.cache`'s, which the authors, all of them models, know.
 
 - The function's compiled code, without lines, remarks and docstrings.
 - Every global and closure variable it reads, by value, and the same for every function and class of the author's that it
-  reaches, **in whatever file**. `style.WIDTH` counts as that one value, so another edit in `style.py` changes nothing.
-- Its arguments. Arrays count by type, shape, bytes and order in memory, because NumPy adds in that order. Sets count
-  without their order, which differs between processes; dicts with it.
+  reaches, **in whatever file** and under whatever wrapper: a function under `@np.errstate` or made by
+  `P.squish_rate_func` counts by what it holds. `style.WIDTH` counts as that one value, so another edit in `style.py`
+  changes nothing.
+- Its arguments. Arrays count by type, shape, bytes and layout in memory, because NumPy adds in that order. Dicts count
+  with their order; so do sets of numbers, whose order is the same in every process; other sets without it.
 - Installed packages: all by name and version, and the files of each one the function reaches by size and date, so a
   package changed in place counts. One installed for editing is the author's own code and counts by content.
 - The SDK's functions by the text of the whole SDK, whose version stays while it changes daily, and the theme. Only its
@@ -50,21 +52,27 @@ The name is `functools.cache`'s, which the authors, all of them models, know.
 
 **What the key can't hold is refused by name.** The function then runs as if it weren't marked, and the run says why:
 
-- From its code: the clock, the environment, `hash`, `globals`, `eval`, setting a global, a generator without a seed.
+- From its code: the clock, the environment, `hash`, `globals`, `eval`, setting a global, a generator without a seed, and
+  code that looks at code (`importlib`, `inspect`, `__subclasses__`, docstrings).
 - From a value: an expression, an object of a scene, a lock.
 - While it runs: any file or directory opened, any program or connection started, by Python's audit events. They come
   from whatever library does it.
 - After it has run: everything it reaches is hashed again. What is another now is named: an argument or a global filled
-  in place, or a generator it shares with the rest of the script. NumPy's and `random`'s shared generators are compared
-  too. A seed set inside for a generator of its own is fine.
+  in place, or a generator it shares with the rest of the script. NumPy's and `random`'s shared generators, the recursion
+  limit and the filters of warnings are compared too. A generator of its own, made inside from a number, is fine.
+- From what it gives: an object of a scene, a generator, or one of the author's objects that it was given and that is
+  equal only to itself, since a copy would not be found by it.
 
 **Both runs go on alike.** What the function gives is taken from its written form on the first run as on the next, so
-arrays are read-only copies on both. No later write reaches what is stored, and none to an argument shows in a result.
-What it prints and warns of is stored and said again.
+arrays are read-only copies on both, laid out in memory as they were. No later write reaches what is stored. What it
+prints and warns of is stored and said again.
 
-**What it can't see:** the clock or the environment read inside a package, what C code opens or prints, and a result that
-varies though no input does (threads that finish in another order). Such a function gives its first answer until an
-input changes. `PALLADION_CACHED=check` computes every result found again and compares it with the stored one **by its
+**What differs from the unmarked script,** on every run alike: writing into an array it gave is an error, whose text names
+the mark; and where it hands back an argument or a global itself, a later write to that one doesn't show in the result.
+
+**What it can't see:** the clock or the environment read inside a package, a generator seeded with `None`, what C code
+opens or prints, and a result that varies though no input does (threads that finish in another order). Such a function
+gives its first answer until an input changes. `PALLADION_CACHED=check` computes every result found again and compares it with the stored one **by its
 bytes** (arrays) and by value (all else, floats to the last bit); a difference ends the run with `ResultDiffers`.
 
 ## The store
@@ -73,6 +81,9 @@ bytes** (arrays) and by value (all else, floats to the last bit); a difference e
 renamed, so two shots of a film that compute one key at once leave one of two equal files. 4 GB at most
 (`$PALLADION_RESULTS_GB`), the least recently used going first. `--no-cache` neither reads nor writes it, and deleting it
 is always safe. Each file has the digests of all inputs by name, from which a run says what changed.
+
+A mark that costs more than it saves, on a function called ten thousand times, is given up within the run once it has
+cost a second, and the run says so.
 
 A chain of kept functions is cheap: an array that came from one carries its digest. Without that, `container_port` spent
 180 s hashing the same shadow maps for each of 116 calls; with it, 0.4 s.
