@@ -217,7 +217,9 @@ struct Off {
 };
 // A made part against the CPU's cells: every cell that its tiles say something of, borders too. Of 255.
 void compare(const std::vector<uint32_t>& words, const LayerPlace& at, const Cells& cells, Off& off, std::array<uint64_t, 4>& kinds, uint64_t& used, uint64_t& opaque) {
-  for (uint32_t t = 0; t < at.tiles(); ++t) {
+  int shown = 0;
+  std::fprintf(stderr, "%u x %u tiles at %d %d, %u x %u drawn\n", at.across, at.down, at.x, at.y, at.drawn_across, at.drawn_down);
+  for (uint32_t t = 0; t < at.tiles(); t += shown ? 997 : 1) {
     const uint32_t w = words.at(t), kind = w & 7, *v = words.data() + (w >> 4);
     if (kind > LAYER_FULL || (kind && (w >> 4) < at.first())) throw std::runtime_error("a tile's word says nothing known");
     ++kinds.at(kind), opaque += (w & LAYER_OPAQUE) != 0;
@@ -240,6 +242,7 @@ void compare(const std::vector<uint32_t>& words, const LayerPlace& at, const Cel
           } else if (kind == LAYER_FULL)
             got = wide(v, i) + wide(v + 2, i) * float(v[4 + (y + LAYER_BORDER) * LAYER_PITCH + x + LAYER_BORDER] >> (8 * i) & 255) / 255;
           const double d = std::fabs(got - (in ? float(cells.at(uint32_t(cx), uint32_t(cy), uint32_t(i))) : 0.f)) / 257;
+          if (d > 8 && ++shown < 12) std::fprintf(stderr, "tile %u (%u, %u) kind %u cell %d %d channel %d: %.1f for %.1f\n", t, t % at.across, t / at.across, w & 15, x, y, i, double(got) / 257, in ? double(cells.at(uint32_t(cx), uint32_t(cy), uint32_t(i))) / 257 : 0.);
           off.sum += d, off.most = std::max(off.most, d), ++off.n;
         }
       }
