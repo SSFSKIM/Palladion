@@ -37,6 +37,7 @@ class Layer(Owner):
     An object is in one layer. The layer has a place, a turn and a size of its own, so what moves it carries its parts."""
 
     KEEPS_MEMBERS_PLACED = True
+    _VECTOR = True  # it goes wherever a drawing does, into a `VGroup` too
 
     def __init__(self, *mobjects, opacity=1, clip=None, mask=None, mask_by: str = "alpha", blend: str = "normal",
                  z_index: float = 0, key: str | None = None):
@@ -70,7 +71,11 @@ class Layer(Owner):
         self._clip, self._mask = clip, mask
         for p in self._parts():
             p._parents[id(self)] = weakref.ref(self)
-        self.add(*parts)
+        self._filling = True  # they are in its coordinates already
+        try:
+            self.add(*parts)
+        finally:
+            del self._filling
 
     def _made(self, key) -> GroupNode:
         node = GroupNode(key=key, type_name="Layer")
@@ -194,6 +199,8 @@ class Layer(Owner):
 
     # -- what comes and goes -------------------------------------------------------------
     def _members_moving(self, entering: list, leaving: list):
+        if "_filling" in self.__dict__:
+            return None
         from palladion.glyphs.typeset import _apply, _converted, _snapshot, _undo
 
         moves = [(h, src, self) for h, src in entering if not getattr(src, "KEEPS_MEMBERS_PLACED", False)]

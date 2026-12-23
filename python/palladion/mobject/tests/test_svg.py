@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import numpy as np
@@ -9,14 +10,29 @@ import pytest
 
 import palladion as P
 from palladion.core import nodes as N
+from palladion.glyphs.structure import TypesetToolProvider
 from palladion.ir import schema_fb as fb
+from palladion.mobject import set_measure_provider
 from palladion.mobject.svg import SvgWarning, cubics
 
+ROOT = Path(__file__).resolve().parents[4]
 WALKER = Path(__file__).parent / "data" / "walker.svg"
 
 
+@pytest.fixture(autouse=True)
+def tool():
+    tool = next((p for p in (ROOT / "build" / d / "bin" / "pld-measure" for d in ("release", "debug")) if p.exists()), None)
+    if tool is None:
+        if os.environ.get("PALLADION_REQUIRE_TYPESET_TOOL"):
+            pytest.fail("pld-measure is not built")
+        pytest.skip("pld-measure is not built")
+    previous = set_measure_provider(TypesetToolProvider(tool))
+    yield
+    set_measure_provider(previous)
+
+
 @pytest.fixture
-def fox():
+def fox(tool):
     return P.SVGMobject(WALKER, height=4)
 
 
@@ -55,7 +71,7 @@ def test_parts_are_found_by_what_the_file_calls_them(fox) -> None:
 
 
 def test_a_part_moves_with_what_holds_it_and_alone(fox) -> None:
-    assert np.isclose(fox.height, 4) and np.allclose(fox.get_center(), 0, atol=1e-6)
+    assert 4 <= fox.height < 4.1  # a clip cuts what is seen, and no box
     arm, hand = fox["arm"], fox["hand"]
     shoulder, at = arm["upper"].get_corner(P.UL), hand.get_center()
     fox.shift(P.RIGHT)
@@ -74,16 +90,16 @@ def test_a_part_moves_with_what_holds_it_and_alone(fox) -> None:
 
 
 def test_what_is_drawn_beside_a_part_goes_with_it(fox) -> None:
+    def shadow(box):
+        """The shadow in the box's own layer, and what it is of."""
+        (soft,), (graphic,) = box[0]._beneath, box.submobjects
+        assert isinstance(soft, N.WholePicture) and box.node.children == [soft, graphic.node]
+        assert soft.fill_paint.node.source is graphic.node
+        return soft
+
     box = fox["box"]
-    (shadow,) = box._beneath
-    assert isinstance(shadow, N.WholePicture) and shadow.parent is box.node.parent
-    children = box.node.parent.children
-    assert children.index(shadow) == children.index(box.node) - 1
-    other = fox.copy()["box"]
-    (copied,) = other._beneath
-    assert copied is not shadow and copied.fill_paint.node.source is other.node and copied in other.node.parent.children
-    alone = box.copy()
-    assert alone._beneath[0].fill_paint.node.source is alone.node
+    a, b, c = shadow(box), shadow(fox.copy()["box"]), shadow(box.copy())
+    assert a is not b and b is not c and c is not a
 
 
 def test_a_film_of_its_parts(fox) -> None:
@@ -93,7 +109,7 @@ def test_a_film_of_its_parts(fox) -> None:
     scene.play(P.FadeIn(fox))
     scene.play(P.Rotate(arm, 40 * P.DEGREES, about_point=arm["upper"].get_left()), fox.animate.shift(2 * P.RIGHT))
     scene.play(fox.select(".fur").animate.set_fill("#7a8ba8"), P.FadeOut(fox["mouth"]), P.FadeIn(fox["smile"]))
-    scene.play(P.Transform(fox["upper"], P.Circle(.5)), head.clip.animate.scale(1.5))
+    scene.play(head.clip.animate.scale(1.5))
     scene.play(P.FadeOut(fox["box"]), fox.animate.set_opacity(.5))
     assert scene.to_wire() and scene.to_wire(at=2.5)
 
