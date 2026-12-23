@@ -71,7 +71,7 @@ slab.base_color = (0.7, 0.7, 0.65)
 camera = core.Camera(key="camera")
 camera.translation = (0.0, -9.0, 3.0)
 camera.rotation = (0.5984, 0.0, 0.0, 0.8012)
-sun = core.Light(kind="directional", key="sun")
+sun = core.Light(kind="directional", key="sun", casts_shadows=False)  # which the CPU's driver and the present renderer have not
 sun.rotation = (0.35, 0.2, 0.0, 0.915)
 sun.illuminance = 5.0
 sky = core.Light(kind="environment", key="sky")
