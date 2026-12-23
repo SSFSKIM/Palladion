@@ -81,9 +81,9 @@ class PartFiles {
 class Listed final : public ChunkSupply {
  public:
   explicit Listed(const ChunkOrder& order) : order_(order) {}
-  std::vector<std::shared_ptr<const render::exprnodes::Package>> formulas() override {
-    std::vector<std::shared_ptr<const render::exprnodes::Package>> out;
-    for (const PackagePlan& p : order_.plans) out.push_back(p ? p->formulas : nullptr);
+  std::vector<source::Brought> brought() override {
+    std::vector<source::Brought> out;
+    for (const PackagePlan& p : order_.plans) out.push_back(p ? p->brought : source::Brought{});
     return out;
   }
   std::vector<ChunkFile*> take(std::chrono::milliseconds) override {
@@ -108,7 +108,7 @@ class LastScene {
  public:
   using Workers = std::shared_ptr<source::SceneWorkers>;
   Workers get(std::uint32_t package, const ChunkPackage& from,
-              const std::shared_ptr<const render::exprnodes::Package>& formulas, source::SceneWorkers::Ahead ahead) {
+              const source::Brought& brought, source::SceneWorkers::Ahead ahead) {
     std::promise<Workers> opened;
     std::shared_future<Workers> scene;
     bool here = false;
@@ -118,7 +118,7 @@ class LastScene {
       scene = scene_;
     }
     if (here) try {
-        opened.set_value(std::make_shared<source::SceneWorkers>(opened_scene(from.file), formulas, std::move(ahead)));
+        opened.set_value(std::make_shared<source::SceneWorkers>(opened_scene(from.file), brought, std::move(ahead)));
       } catch (...) {
         opened.set_exception(std::current_exception());
       }
@@ -291,7 +291,7 @@ class LoopChunks final : public ChunkPath {
     return media::streamSettings(o);
   }
 
-  using Formulas = std::vector<std::shared_ptr<const render::exprnodes::Package>>;  // by package, as ChunkSupply has them
+  using Bring = std::vector<source::Brought>;  // by package, as ChunkSupply has them
 
   // Files as one stream, and whose they are.
   struct Film {
@@ -316,13 +316,13 @@ class LoopChunks final : public ChunkPath {
     return {std::make_shared<source::FilmSource>(std::move(with)), {}};
   }
   // One more, a shot of its own; the film's positions now.
-  std::uint32_t append(Film& film, ChunkSupply& from, const Formulas& formulas, ChunkFile& f) const {
+  std::uint32_t append(Film& film, ChunkSupply& from, const Bring& brought, ChunkFile& f) const {
     const ChunkPackage& of = a_.packages[f.package];
     source::Shot s;
     if (a_.packages.size() > 1) s.name = of.file.path.string();
     s.duration = of.facts.frames;
-    s.open = [scenes = scenes_, package = f.package, of, formulas = formulas[f.package], &from] {
-      return scenes->get(package, of, formulas, [&from, package](std::int64_t frame) { return from.description(package, frame); });
+    s.open = [scenes = scenes_, package = f.package, of, brought = brought[f.package], &from] {
+      return scenes->get(package, of, brought, [&from, package](std::int64_t frame) { return from.description(package, frame); });
     };
     for (std::int64_t k = 0; k < f.count; ++k) s.frames.push_back(f.first + k);
     s.keys.assign(f.keys.begin(), f.keys.end());
@@ -338,9 +338,9 @@ class LoopChunks final : public ChunkPath {
   }
 
   // For the one registry that a job has.
-  LoopRequest::Making made_with(Formulas formulas) {
-    std::erase(formulas, nullptr);
-    return by_.make(formulas.size() == 1 ? formulas[0] : render::exprnodes::Package::join(formulas));
+  LoopRequest::Making made_with(Bring brought) {
+    std::erase_if(brought, [](const source::Brought& b) { return !b.formulas; });
+    return by_.make(source::join(brought));
   }
 
   static void count(const ChunkFile& f, ChunkCounts& out) {
@@ -352,8 +352,8 @@ class LoopChunks final : public ChunkPath {
   // Losslessly, one job a chunk, each into a file of its own muxer.
   void readback(const ChunkOrder& order, ChunkCounts& out) {
     Listed files(order);
-    const Formulas formulas = files.formulas();
-    const LoopRequest::Making by = made_with(formulas);
+    const Bring brought = files.brought();
+    const LoopRequest::Making by = made_with(brought);
     Running run(by_);
     for (std::size_t i = 0; i < order.files.size() && (i == 0 || !order.make_room()); ++i) {
       media::LoopReadbackSinkOptions o;
@@ -363,7 +363,7 @@ class LoopChunks final : public ChunkPath {
       const std::shared_ptr<loop::Sink> sink = media::createLoopReadbackSink(o, &why);
       if (!sink) throw JobError("no readback sink: " + why);
       Film one = film(by, run.engine, graph::OutputKind::Rgba8);
-      const std::uint32_t positions = append(one, files, formulas, order.files[i]);
+      const std::uint32_t positions = append(one, files, brought, order.files[i]);
       const loop::JobId id = run.add(by_.job_of(by, one.source, positions, sink));
       run.wait();
       one.refuse_failure(run, id);
@@ -405,8 +405,8 @@ class LoopChunks final : public ChunkPath {
     if (files.empty()) files = from.take(100ms);
     // By then it is a video not planned before, so most likely there will be something to draw.
     std::future<LoopRequest::Making> making;
-    Formulas formulas;
-    const auto make = [&] { return made_with(formulas = from.formulas()); };
+    Bring brought;
+    const auto make = [&] { return made_with(brought = from.brought()); };
     if (files.empty() && !from.over()) making = std::async(std::launch::async, make);
     while (files.empty()) {
       if (from.over() || from.make_room()) return;
@@ -452,7 +452,7 @@ class LoopChunks final : public ChunkPath {
       s.files.push_back(f);
       s.parts.add(f->path);
       s.sink->addPart(std::uint32_t(f->count));
-      s.positions = append(s.film, from, formulas, *f);
+      s.positions = append(s.film, from, brought, *f);
       if (s.id) return run.engine.extend(s.id, 0, {.positions = s.positions});
       loop::EngineJob job = by_.job_of(by, s.film.source, s.positions, s.sink);
       job.spec.window = LoopRequest::window();

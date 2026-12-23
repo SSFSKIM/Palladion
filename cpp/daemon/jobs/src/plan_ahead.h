@@ -58,7 +58,7 @@ class PlanAhead {
   ~PlanAhead();  // stops what it has not planned. Frames described so far stay known (frame_keys.h)
 
   // Of every package. Waits until all are open; one that would not is failed()'s to say.
-  std::vector<std::shared_ptr<const render::exprnodes::Package>> formulas();
+  std::vector<render::source::Brought> brought();
   // The chunks to be made that were settled since the last call; waits for one where there is none, `most` at the longest.
   std::vector<const Chunk*> take(std::chrono::milliseconds most);
   // Whether no more will come: all is planned, or a frame or a package failed, and every chunk before it was taken.

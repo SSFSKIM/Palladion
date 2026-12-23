@@ -1,10 +1,10 @@
 // The Vulkan target of the Kernel evaluator's modules (kernels.h): a second Target behind today's unchanged walker
 // (walk_kernel, cpp/render/expr/src/codegen.h). It is today's SPIR-V target (cpp/render/expr/src/emit_spirv.cpp) with
 // the interface changed and nothing else: abi.h's five buffers are five physical storage buffer addresses in a
-// push-constant block, followed by D21's chunk (kernels.h ExprPush), and the invocation id the walker reads is derived
-// from the workgroup's unit as bind.py's wrapper derives it (unit = base + y kFold + x, returning past the end; step =
-// unit / n; id.x = (unit % n) 64 + the thread's index in its workgroup). Every arithmetic instruction, constant and
-// control structure of the body is written exactly as there.
+// push-constant block, followed by the chunk (kernels.h ExprPush), and moved on to the record of the surface that the
+// workgroup's unit belongs to, which it finds as bind.py's chunkUnit does (unit = base + y kFold + x, returning past the
+// end); the invocation id the walker reads is that unit's (step = unit / n; id.x = (unit % n) 64 + the thread's index in
+// its workgroup). Every arithmetic instruction, constant and control structure of the body is written exactly as there.
 #include <bit>
 #include <cstddef>
 #include <cstring>
@@ -12,6 +12,7 @@
 
 #include "codegen.h"
 #include "palladion/render/expr/abi.h"
+#include "palladion/render/exprnodes/frame_data.h"
 #include "palladion/render/exprnodes/kernels.h"
 
 namespace palladion::render::exprnodes {
@@ -27,7 +28,7 @@ enum : std::uint32_t {
   OpTypeStruct = 30, OpTypePointer = 32, OpTypeFunction = 33, OpConstantTrue = 41,
   OpConstantFalse = 42, OpConstant = 43, OpFunction = 54, OpFunctionEnd = 56, OpVariable = 59, OpLoad = 61,
   OpStore = 62, OpAccessChain = 65, OpPtrAccessChain = 67, OpDecorate = 71, OpMemberDecorate = 72,
-  OpCompositeExtract = 81, OpConvertUToF = 112, OpBitcast = 124, OpFNegate = 127, OpIAdd = 128, OpIMul = 132,
+  OpCompositeExtract = 81, OpConvertUToF = 112, OpBitcast = 124, OpFNegate = 127, OpIAdd = 128, OpISub = 130, OpIMul = 132,
   OpUDiv = 134, OpUMod = 137, OpIsNan = 156, OpIsInf = 157, OpLogicalOr = 166, OpLogicalAnd = 167, OpLogicalNot = 168,
   OpSelect = 169, OpIEqual = 170, OpULessThan = 176, OpShiftRightLogical = 194, OpBitwiseAnd = 199,
   OpINotEqual = 171, OpLoopMerge = 246, OpSelectionMerge = 247, OpLabel = 248, OpBranch = 249,
@@ -40,7 +41,7 @@ enum : std::uint32_t { CapShader = 1, CapPhysicalStorageBufferAddresses = 5347, 
 enum : std::uint32_t { MemAligned = 2 };
 
 // The block's members: the five addresses, then the chunk's words (kernels.h ExprPush).
-enum : std::uint32_t { kJob, kLeaves, kAux, kUv, kOut, kUnitBase, kUnitEnd, kUnitsAStep, kMainUnits };
+enum : std::uint32_t { kJob, kLeaves, kAux, kUv, kOut, kUnitBase, kUnitEnd, kFirst, kCount };
 
 struct Words {
   std::vector<std::uint32_t> w;
@@ -96,8 +97,7 @@ class Pushed final : public Target {
     D.op(OpDecorate, {sPush_, DecBlock});
     static constexpr std::uint32_t offsets[] = {0, 8, 16, 24, 32, 40, 44, 48, 52};
     static_assert(offsetof(ExprPush, out) == 32 && offsetof(ExprPush, unit_base) == 40 &&
-                  offsetof(ExprPush, unit_end) == 44 && offsetof(ExprPush, units_a_step) == 48 &&
-                  offsetof(ExprPush, main_units) == 52);
+                  offsetof(ExprPush, unit_end) == 44 && offsetof(ExprPush, first) == 48 && offsetof(ExprPush, count) == 52);
     for (std::uint32_t m = 0; m < 9; ++m) D.op(OpMemberDecorate, {sPush_, m, DecOffset, offsets[m]});
 
     code_.op(OpFunction, {tVoid_, fMain_, 0, tFn_});
@@ -117,11 +117,6 @@ class Pushed final : public Target {
     const std::uint32_t unit =
         inst(OpIAdd, Ty::U, {inst(OpIAdd, Ty::U, {word(kUnitBase), row}).id, component(vWg_, 0)}).id;
     return_if(un(Un::Not, inst(OpULessThan, Ty::B, {unit, word(kUnitEnd)})));
-    const std::uint32_t n = word(kUnitsAStep);
-    const std::uint32_t group = inst(OpUMod, Ty::U, {unit, n}).id;
-    gid_[0] = inst(OpIAdd, Ty::U, {inst(OpIMul, Ty::U, {group, ulit(abi::kGroupSize).id}).id, component(vLt_, 0)}).id;
-    gid_[1] = inst(OpUDiv, Ty::U, {unit, n}).id;
-    gid_[2] = ulit(0).id;
     for (std::uint32_t b = 0; b < abi::kBindingCount; ++b) {
       const bool f = b == kLeaves || b == kUv;
       const std::uint32_t p = id();
@@ -129,6 +124,23 @@ class Pushed final : public Target {
       buf_[b] = id();
       code_.op(OpLoad, {f ? pBufF_ : pBufU_, buf_[b], p});
     }
+    const std::uint32_t found = find(unit, word(kFirst), word(kCount));
+    const auto advance = [&](Buf b, std::uint32_t words) {
+      const bool f = b == Buf::Leaves || b == Buf::Uv;
+      const std::uint32_t p = id();
+      code_.op(OpPtrAccessChain, {f ? pBufF_ : pBufU_, p, buf_[int(b)], words});
+      buf_[int(b)] = p;
+    };
+    advance(Buf::Job, inst(OpIMul, Ty::U, {found, ulit(kRecordWords).id}).id);
+    const auto own = [&](std::size_t offset) { return load(Buf::Job, ulit(std::uint32_t(offset / 4))).id; };
+    advance(Buf::Leaves, own(offsetof(Record, leaves)));
+    advance(Buf::Aux, own(offsetof(Record, aux)));
+    advance(Buf::Uv, own(offsetof(Record, uv)));
+    const std::uint32_t at = inst(OpISub, Ty::U, {unit, own(offsetof(Record, first))}).id, n = own(offsetof(Record, main));
+    const std::uint32_t group = inst(OpUMod, Ty::U, {at, n}).id;
+    gid_[0] = inst(OpIAdd, Ty::U, {inst(OpIMul, Ty::U, {group, ulit(abi::kGroupSize).id}).id, component(vLt_, 0)}).id;
+    gid_[1] = inst(OpUDiv, Ty::U, {at, n}).id;
+    gid_[2] = ulit(0).id;
   }
 
   V flit(float f) override {
@@ -315,6 +327,39 @@ class Pushed final : public Target {
     std::vector<std::pair<std::uint32_t, Ty>> vars;
     std::uint32_t counter = 0, header = 0, check = 0, body = 0, cont = 0, merge = 0;
   };
+
+  static constexpr std::uint32_t kRecordWords = sizeof(Record) / 4;
+
+  // The last of the `count` records from `first` on whose first unit is not past `unit`: halving, so a node of one surface
+  // reads nothing.
+  std::uint32_t find(std::uint32_t unit, std::uint32_t first, std::uint32_t count) {
+    const std::uint32_t at = id(), n = id();
+    for (const auto& [var, from] : {std::pair{at, first}, std::pair{n, count}}) {
+      vars_.op(OpVariable, {pFnU_, var, ScFunction});
+      code_.op(OpStore, {var, from});
+    }
+    const std::uint32_t header = id(), check = id(), body = id(), cont = id(), merge = id();
+    code_.op(OpBranch, {header});
+    code_.op(OpLabel, {header});
+    code_.op(OpLoopMerge, {merge, cont, 0});
+    code_.op(OpBranch, {check});
+    code_.op(OpLabel, {check});
+    const V left = inst(OpLoad, Ty::U, {n});
+    code_.op(OpBranchConditional, {inst(OpULessThan, Ty::B, {ulit(1).id, left.id}).id, body, merge});
+    code_.op(OpLabel, {body});
+    const V half = inst(OpUDiv, Ty::U, {left.id, ulit(2).id}), from = inst(OpLoad, Ty::U, {at});
+    const V middle = inst(OpIAdd, Ty::U, {from.id, half.id});
+    const V start = load(Buf::Job, inst(OpIAdd, Ty::U, {inst(OpIMul, Ty::U, {middle.id, ulit(kRecordWords).id}).id,
+                                                        ulit(std::uint32_t(offsetof(Record, first) / 4)).id}));
+    const V before = inst(OpULessThan, Ty::B, {unit, start.id});
+    code_.op(OpStore, {at, sel(before, from, middle).id});
+    code_.op(OpStore, {n, sel(before, half, inst(OpISub, Ty::U, {left.id, half.id})).id});
+    code_.op(OpBranch, {cont});
+    code_.op(OpLabel, {cont});
+    code_.op(OpBranch, {header});
+    code_.op(OpLabel, {merge});
+    return inst(OpLoad, Ty::U, {at}).id;
+  }
 
   std::uint32_t id() { return next_++; }
   std::uint32_t type(Ty t) const { return t == Ty::F ? tF32_ : t == Ty::B ? tBool_ : tU32_; }

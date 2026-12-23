@@ -346,7 +346,7 @@ class PlannedFiles final : public ChunkSupply {
   };
   const std::deque<Made>& made() const { return files_; }
 
-  std::vector<std::shared_ptr<const render::exprnodes::Package>> formulas() override { return plan_.formulas(); }
+  std::vector<render::source::Brought> brought() override { return plan_.brought(); }
   std::vector<ChunkFile*> take(std::chrono::milliseconds most) override {
     std::vector<ChunkFile*> out;
     for (const PlanAhead::Chunk* c : plan_.take(most)) {

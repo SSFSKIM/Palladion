@@ -1,51 +1,69 @@
-// The expression nodes' prepared state for one frame (C12 N4's 2D nodes, D18): the shared frame context's
+// The expression nodes' prepared state for one frame (C12 N4's 2D nodes, D18 and D23): the shared frame context's
 // `expressions` producer slot (regions::Producers::expressions). The loop's factory makes it with the context
-// (FrameData::make), from the frame's description and the opened scene's Package.
+// (FrameData::make), from the frame's description, which must outlive it, and the opened scene's Package.
 //
-// It holds, per node of the frame (one per distinct kernel draw with a non-empty grid), the node's parameters and its
-// job record, and each node's leaf block by its content hash (the node's `leaves` parameter). The CPU work reads
-// exactly that block by that hash, checks the hash of what it packs, and refuses a mismatch by name, so every byte the
-// evaluation reads is named by a parameter. The package-level lowering is the Package's, reached through `package()`.
+// It holds, per group of the frame's surfaces (groups.h), the table that the group's dispatches read: a record a
+// surface, those of one kernel side by side, so that a kernel's surfaces are one range of every pass's axis.
 #pragma once
 #include <array>
 #include <cstdint>
-#include <map>
 #include <memory>
 #include <span>
+#include <string>
 #include <vector>
 
 #include "palladion/graph/kind.h"
 #include "palladion/ir/hash.h"
 #include "palladion/render/expr/abi.h"
-#include "palladion/render/exprnodes/kind.h"
-#include "palladion/render/exprnodes/layout.h"
+#include "palladion/render/exprnodes/cost.h"
+#include "palladion/render/exprnodes/groups.h"
 #include "palladion/render/exprnodes/package.h"
 #include "palladion/scene/description.h"
 
 namespace palladion::render::exprnodes {
 
-/// abi.h's job record for a node's values: a grid surface, the regions at layout.h's offsets, the derivative stream
+/// abi.h's job record for a surface: a grid, its regions at layout.h's offsets from `offset` on, the derivative stream
 /// off, the seam's words where there are cells (always, for a surface's grid).
-std::array<std::uint32_t, expr::abi::kJobWords> job_record(const Values& v);
+std::array<std::uint32_t, expr::abi::kJobWords> job_record(const scene::Kernel& k, const StreamsLayout& l, std::uint64_t offset);
+
+/// What a workgroup reads of the surface it evaluates (bind.py's member): abi.h's job, then where its own inputs start,
+/// in words from the pushed addresses, and its first unit on each axis (cost.h). The units of a step are `main` ones and,
+/// on the second axis, `seam` more.
+struct Record {
+  std::array<std::uint32_t, expr::abi::kJobWords> job{};
+  std::uint32_t leaves = 0, aux = 0, uv = 0;
+  std::uint32_t first[2] = {0, 0};
+  std::uint32_t main = 0, seam = 0;
+  std::uint32_t pad = 0;
+};
+static_assert(sizeof(Record) == 24 * 4);
 
 struct FrameData {
-  struct Node {
-    graph::Params params;
-    std::array<std::uint32_t, expr::abi::kJobWords> job{};
+  struct Entry {
+    const Surface* surface = nullptr;  // null where the package has none for it
+    const scene::Kernel* kernel = nullptr;
+    StreamsLayout layout;
+    std::uint64_t offset = 0;
+  };
+  struct Prepared {
+    ir::Hash hash;               // the node's `surfaces`
+    std::vector<Entry> entries;  // by kernel, and in the draws' order within one
+    std::vector<Record> records;  // the entries', without the places of their inputs, which are the evaluator's
+    std::uint64_t bytes = 0;      // the product's
+    std::uint64_t units[2] = {0, 0};  // the axes' extents
+    std::uint64_t leaves = 0;         // the words of all of them
   };
 
-  /// One node per distinct kernel draw of `d` with a non-empty grid, in draw order, and each leaf block by its hash.
   static std::shared_ptr<const FrameData> make(const scene::FrameDescription& d, std::shared_ptr<const Package> package);
 
   const Package* package() const { return package_.get(); }
-  const std::vector<Node>& nodes() const { return nodes_; }
-  /// The leaf block whose hash is `leaves`, or null.
-  const std::vector<float>* leaves(const ir::Hash& leaves) const;
+  const std::vector<Prepared>& groups() const { return groups_; }
+  /// The group a node names, or null.
+  const Prepared* find(const ir::Hash& surfaces) const;
 
  private:
   std::shared_ptr<const Package> package_;
-  std::vector<Node> nodes_;
-  std::map<ir::Hash, std::vector<float>> leaves_;
+  std::vector<Prepared> groups_;
 };
 
 }  // namespace palladion::render::exprnodes

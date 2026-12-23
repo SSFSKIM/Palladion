@@ -61,8 +61,8 @@ struct ChunkOrder {
 class ChunkSupply {
  public:
   virtual ~ChunkSupply() = default;
-  // By package; null for one that no file is of. It may wait until they are all open.
-  virtual std::vector<std::shared_ptr<const render::exprnodes::Package>> formulas() = 0;
+  // By package; empty for one that no file is of. It may wait until they are all open.
+  virtual std::vector<render::source::Brought> brought() = 0;
   // Those that came since the last call, which stay where they are; waits for one where there is none, `most` at the
   // longest. None any more once over().
   virtual std::vector<ChunkFile*> take(std::chrono::milliseconds most) = 0;

@@ -20,9 +20,10 @@ constexpr std::int64_t kBlock = 24;
 // Pictures still to be drawn of the chunks that the draw has, for it not to wait for the next: some windows of the engine's.
 constexpr std::size_t kEnough = 128;
 
-// What a description holds outside its block, about: the 3D section, which has vectors of its own.
+// What a description holds outside its block, about: the 3D section and the shaders' calls, which have vectors of their own.
 std::size_t bytes_of(const scene::FrameDescription& d) {
   std::size_t out = sizeof d;
+  for (const auto& e : d.effects) out += sizeof *e + e->values.capacity() * sizeof(std::uint32_t);
   if (!d.scene3) return out;
   out += sizeof *d.scene3 + d.scene3->lamps.capacity() * sizeof(scene::Lamp);
   for (const scene::Draw3& x : d.scene3->draws)
@@ -231,7 +232,7 @@ bool PlanAhead::describe(const Block& b, std::unique_ptr<Describing>& at, Failur
       f.part = b.part, f.package = b.package, f.order = b.order + std::uint64_t(frame - b.first);
       return false;
     }
-    const ir::Hash key = shown_by(*description).key;
+    const ir::Hash key = shown_by(*at->scene, *description).key;
     if (b.keep && key != last) {
       const std::size_t bytes = bytes_of(*description);
       std::lock_guard l(kept_m_);
@@ -296,12 +297,11 @@ void PlanAhead::work(std::size_t thread) {
   moved_.notify_all();
 }
 
-std::vector<std::shared_ptr<const render::exprnodes::Package>> PlanAhead::formulas() {
+std::vector<source::Brought> PlanAhead::brought() {
   std::unique_lock l(m_);
   moved_.wait(l, [&] { return open_ == plans_.size() || (planned() && failure_); });
-  std::vector<std::shared_ptr<const render::exprnodes::Package>> out;
-  for (const auto& p : plans_)
-    if (p) out.push_back(p->formulas);
+  std::vector<source::Brought> out;
+  for (const auto& p : plans_) out.push_back(p ? p->brought : source::Brought{});
   return out;
 }
 

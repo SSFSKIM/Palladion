@@ -14,6 +14,7 @@
 #include "palladion/ir/diagnostics.h"
 #include "palladion/ir/hash.h"
 #include "palladion/render/exprnodes/package.h"
+#include "palladion/render/source/package.h"
 #include "palladion/scene/frame_program.h"
 #include "render_job.h"
 
@@ -45,7 +46,7 @@ struct Shown {
   ir::Hash key;
   bool has_3d = false;  // it draws in the 3D pass
 };
-Shown shown_by(const scene::FrameDescription&);
+Shown shown_by(const scene::OpenedScene&, const scene::FrameDescription&);
 
 // Each of `frames`, on as many threads as help. Nothing, with the reason, when one has no description.
 std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const scene::OpenedScene>&,
@@ -80,9 +81,9 @@ bool sooner_by_present(const schema::ScenePackage&);
 // described so far (chunk_plan.h describes while others are drawn). A key once known stays.
 class PlannedFrames {
  public:
-  PlannedFrames(std::size_t frames, std::shared_ptr<const render::exprnodes::Package> of)
-      : formulas(std::move(of)), keys_(frames), state_(frames) {}
-  const std::shared_ptr<const render::exprnodes::Package> formulas;  // render/source's formulas_of
+  PlannedFrames(std::size_t frames, render::source::Brought by)
+      : brought(std::move(by)), keys_(frames), state_(frames) {}
+  const render::source::Brought brought;  // render/source's brought_by
   // Shown::key of every frame; one that is not known() is not to be read.
   std::span<const ir::Hash> keys() const { return keys_; }
   bool known(std::size_t frame) const { return state_[frame].load(std::memory_order_acquire) == kKnown; }

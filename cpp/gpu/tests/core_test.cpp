@@ -12693,6 +12693,52 @@ TEST(FramePool, LittleLeftIsASixteenthOfTheHeapAndNoLessThanWhatTheSystemSays) {
     EXPECT_EQ(saidAt(said, "critical"), 2u) << "in the log: " << said;
 }
 
+// What an owner reckons new frames with (Budget::bound): the frame budget's limit, or less while the system leaves the
+// process little. The reclaim step that reads the budget says what it left, and a frame that waits is called with the
+// room there to see. The other budgets, and the frame budget's children, go by their limits.
+TEST(FramePool, AnOwnerReadsWhatNewFramesAreHeldTo) {
+    DeviceOptions o;
+    o.budgets.frame = 64 * MiB;
+    uint64_t seen = 0;  // before the device, whose end may call a waiter still registered
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget& frames = f.d().frameBudget();
+    Budget* child = frames.child("edits", 32 * MiB);
+    EXPECT_EQ(frames.bound(), 64 * MiB);
+    EXPECT_EQ(f.d().reclaim().frameBound, 64 * MiB);
+    auto open = f.admit(8 * MiB);
+    ASSERT_TRUE(open);
+    f.t->memoryBudget(f.t->budgetedBytes() - 1 * MiB);
+    EXPECT_EQ(frames.bound(), 64 * MiB) << "changed between two readings";
+    const Reclaimed fell = f.d().reclaim();
+    EXPECT_EQ(fell.frameBound, 7 * MiB);
+    EXPECT_EQ(frames.bound(), 7 * MiB);
+    EXPECT_EQ(frames.bound(), f.t->framePool().bound);
+    EXPECT_EQ(frames.limit(), 64 * MiB);
+    EXPECT_EQ(child->bound(), 32 * MiB);
+    EXPECT_EQ(f.d().residentBudget().bound(), f.d().residentBudget().limit());
+    // The room an owner reckons with the limit is not there: the frame waits, and is called as the bound rises.
+    Reservation r;
+    r.scratch = 8 * MiB;
+    const Admission waiting = f.d().admit(frames, r);
+    ASSERT_FALSE(waiting.frame);
+    ASSERT_TRUE(waiting.refused.waits()) << waiting.what;
+    ASSERT_TRUE(frames.whenRoom(waiting.refused.ticket(), [&] { seen = frames.bound(); }));
+    ASSERT_EQ(seen, 0u);
+    f.t->memoryBudget(f.t->budgetedBytes() + 16 * MiB);
+    const Reclaimed rose = f.d().reclaim();
+    EXPECT_EQ(rose.frameBound, 24 * MiB);
+    EXPECT_EQ(seen, 24 * MiB) << "called before the new bound could be read, or not at all";
+    EXPECT_TRUE(f.admit(8 * MiB));
+    // An owner's lower limit is the smaller then.
+    frames.setLimit(16 * MiB);
+    EXPECT_EQ(frames.bound(), 16 * MiB);
+    frames.setLimit(64 * MiB);
+    EXPECT_EQ(frames.bound(), 24 * MiB);
+    f.t->memoryBudget(1024 * MiB);
+    EXPECT_EQ(f.d().reclaim().frameBound, 64 * MiB);
+    EXPECT_EQ(frames.bound(), 64 * MiB);
+}
+
 // The system's budget (VK_EXT_memory_budget) as each reclaim step reads it. Once it is less than the process holds,
 // everything idle goes and new frames are held to what is left; more of it back, and the frame that waits is called;
 // enough for the limit, and the limit holds again. No frame in flight loses memory.
