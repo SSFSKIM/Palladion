@@ -62,12 +62,13 @@ class Watched final : public loop::ResidentLoader {
 class Store final : public loop::ResidentStore {
  public:
   Store(std::shared_ptr<loop::ResidentStore> of, bool keep) : of_(std::move(of)), keep_(keep) {}
-  std::shared_ptr<const loop::ResidentSet> request(const loop::ResidentRequest& r) override {
+  std::shared_ptr<const loop::ResidentSet> request(std::span<const loop::ResidentRequest> all) override {
     if (!keep_) return nullptr;
-    auto own = r;
-    own.loader = std::make_shared<Watched>(r.loader, log);
+    std::vector<loop::ResidentRequest> own(all.begin(), all.end());
+    for (auto& r : own) r.loader = std::make_shared<Watched>(r.loader, log);
     return of_->request(own);
   }
+  std::uint64_t sampler(const gpu::SamplerDesc& s) const override { return of_->sampler(s); }
   std::shared_ptr<const loop::ResidentSet> join(std::span<const std::shared_ptr<const loop::ResidentSet>> parts) override { return of_->join(parts); }
   std::uint64_t limit() const override { return of_->limit(); }
   const std::shared_ptr<Log> log = std::make_shared<Log>();

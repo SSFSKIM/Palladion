@@ -39,6 +39,7 @@ class MadeLoader final : public ResidentLoader {
     l.bytes = madeOf(h).bytes;
     std::memcpy(l.metadata.data(), &h.bytes[16], sizeof(Made));
     l.writeNs = writeNs;
+    l.texture = texture;
     return l;
   }
   void write(const ir::Hash& h, const ResidentLayout& l, std::span<std::byte> dst) const override {
@@ -50,6 +51,7 @@ class MadeLoader final : public ResidentLoader {
   std::string name(const ir::Hash& h) const override { return by_ + "content " + std::to_string(madeOf(h).id); }
   std::function<void(Made)> onWrite;  // may throw
   std::uint64_t writeNs = 0;          // said of each content
+  gpu::TextureDesc texture{};         // with a format, each is this texture
   mutable std::atomic<std::uint64_t> measured{0}, written{0};
 
  private:

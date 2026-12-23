@@ -76,7 +76,9 @@ class PictureLoader final : public loop::ResidentLoader {
   }
   loop::ResidentLayout measure(const ir::Hash& name) const override {
     const Run& run = runs_.at(name);
-    return {room_of(run.bytes), {}, run.nanos};
+    loop::ResidentLayout layout;
+    layout.bytes = room_of(run.bytes), layout.writeNs = run.nanos;
+    return layout;
   }
   std::string name(const ir::Hash& name) const override {
     const Run& run = runs_.at(name);
