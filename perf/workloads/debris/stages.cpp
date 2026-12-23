@@ -274,7 +274,8 @@ void drawn(const Given& g, const std::shared_ptr<const scene::OpenedScene>& scen
   loop::Engine engine(*device, options);
   threads.engine_made(engine.poolThreads());
   const media::VideoFormat format{g.width, g.height, {30, 1}};
-  const bool stays = device->facts().backend != gpu::Backend::Metal;  // DeviceSink's surfaces are Vulkan's: elsewhere the host reads them
+  const char* dump = std::getenv("DUMP");  // a file for the frames' RGBA
+  const bool stays = !dump && (device->facts().backend != gpu::Backend::Metal);  // DeviceSink's surfaces are Vulkan's: elsewhere the host reads them
   const U window = g.window ? g.window : loop::defaultWindow(engine.poolThreads(), 1);
   source::rate::Used used;
   const auto run = [&](U id, U n, bool measured) {
@@ -295,7 +296,10 @@ void drawn(const Given& g, const std::shared_ptr<const scene::OpenedScene>& scen
       job.sinks.push_back(std::make_shared<Stays>(*device, format, window + 4, delivered));
     } else {
       media::LoopRawSinkOptions raw;
-      raw.format = format, raw.deliver = [&](U, std::span<const std::uint8_t>) { return delivered.tick(), true; };
+      raw.format = format, raw.deliver = [&, measured](U, std::span<const std::uint8_t> bytes) {
+        if (dump && measured) std::ofstream(dump, std::ios::binary | std::ios::app).write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+        return delivered.tick(), true;
+      };
       job.sinks.push_back(media::createLoopRawSink(raw, &why));
       require(job.sinks.back() != nullptr, why);
     }
