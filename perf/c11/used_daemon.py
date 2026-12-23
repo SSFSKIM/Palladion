@@ -114,13 +114,14 @@ def main():
     parser.add_argument("--rounds", type=int, default=4)
     parser.add_argument("--edits", type=int, default=25, help="in each round")
     parser.add_argument("--only", choices=("edits", "videos"), help="which of the two makes it grow")
-    parser.add_argument("--pack", type=Path, metavar="DIRECTORY", help="this measurement becomes the record")
+    parser.add_argument("--pack", type=Path, nargs=3, metavar=("DAY", "EDITS", "VIDEOS"), help="these measurements become the record: of the last two the memory")
     options = parser.parse_args()
     if options.directory:
         return measure(options.directory.resolve(), options.rounds, 0 if options.only == "videos" else options.edits, () if options.only == "edits" else MADE)
     if options.pack:
-        record = json.loads((options.pack/"record.json").read_text())
-        require(record["complete"], "a measurement that ended early")
+        record, edits, videos = (json.loads((d/"record.json").read_text()) for d in options.pack)
+        require(all(r["complete"] and r["commit"] == record["commit"] for r in (record, edits, videos)), "one ended early, or two trees")
+        record["alone"] = dict(edits=[(r["edits"], r["memory_mb"]) for r in edits["rows"]], videos=[(r["videos"], r["memory_mb"]) for r in videos["rows"]])
         RECORD.write_text(json.dumps(record, separators=(",", ":")) + "\n")
     print(*table(json.loads(RECORD.read_text())), sep="\n")
 

@@ -1,3 +1,6 @@
+import json
+from statistics import median
+
 from perf.c11 import used_daemon as study
 
 
@@ -13,3 +16,18 @@ def test_no_edit_of_a_day_comes_twice():
     for name in (*study.EDITED, "vertex_form"):
         _, _, old, new = study.edit_preview.SCENES[name]
         assert len({new.format(k + 16) for k in range(1, 256-16)}) == 256-17
+
+
+def test_the_page_says_what_the_record_holds():
+    record, raw = json.loads(study.RECORD.read_text()), study.RECORD.with_suffix(".md").read_text()
+    assert "\n".join(study.table(record)) in raw
+    page, rows = " ".join(raw.replace("**", "").split()), record["rows"]
+    assert f"After {rows[-1]['edits']} edits and {rows[-1]['videos']} videos the daemon is as quick as it was at the start" in page and len(rows) == 11
+    looks = {k: [median(r[k]) for r in rows] for k in ("projectile", "raindrop", "picture")}
+    assert all(max(v) < 1.05*min(v) for v in looks.values()) and [f"{median(v):.{d}f}" for v, d in zip(looks.values(), (2, 1, 2))] == ["0.85", "2.5", "0.10"]
+    assert f"grows from {rows[0]['memory_mb']/1000:.1f} to {rows[-1]['memory_mb']/1000:.1f} GB" in page
+    assert max(r["others"] for r in rows) < 1 and all(14.2 < r["gpu_mb"]/1000 < 14.4 for r in rows[1:])
+    edits, videos = (record["alone"][k] for k in ("edits", "videos"))
+    grown = lambda rows, a, b: (dict(rows)[b] - dict(rows)[a])/1000
+    assert f"grows by {grown(edits, 0, 200):.1f} GB in the first 200, some {grown(edits, 0, 200)*1000/200:.0f} MB each, and by {grown(edits, 200, 300):.1f} in the next 100" in page
+    assert f"it grows by {grown(videos, 0, 96):.1f} GB in 96" in page
