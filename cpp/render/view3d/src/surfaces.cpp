@@ -70,7 +70,7 @@ Sizes sizes(const SizeContext& c, bool front) {
   for (int k = 0; k < 3; ++k) s.slots.push_back(sizeof(gpu::BumpCounterWords));
   s.counts = raster_step::counts(c.frame, c.width, c.height);
   if (front)
-    for (const U draw : data_of(c.frame).front()) std::ranges::find(s.counts, "opaque", &Count::name)->extent += data_of(c.frame).index_count(draw) / 3;
+    for (const U draw : data_of(c.frame).front()) std::ranges::find(s.counts, "opaque", &Count::name)->total += data_of(c.frame).index_count(draw) / 3;
   s.counts.push_back({"rows", c.height, 1});
   if (rest_records(c) > (UINT32_MAX - Bytes(gpu::kBumpInFlight) * 3 * kRecordWords) / kRecordWords)
     s.error = "a view's surfaces exceed guarded pool addressing";
