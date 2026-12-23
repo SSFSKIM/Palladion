@@ -75,13 +75,14 @@ struct Node;  // graph.h
 
 // ---- Forms ------------------------------------------------------------------------------------------------------
 
-/// One component of a form: a texture of a format, or bytes holding whole records of `record_bytes`.
+/// One component of a form: a texture of a format, bytes holding whole records of `record_bytes`, or acceleration
+/// structures (gpu.h, "Rays"), whose bytes Executable::outputs always gives and which are never cut into parts.
 struct Component {
   std::string name;
   gpu::SlotKind kind = gpu::SlotKind::Texture;
   gpu::Format format = gpu::Format::Undefined;  // Texture
   std::uint32_t usage = 0;                      // Texture: the gpu::TextureUsage bits its slots carry
-  std::uint32_t record_bytes = 0;               // Bytes: a slot holds whole records of this size
+  std::uint32_t record_bytes = 0;               // Bytes: a slot holds whole records of this size (Structure: 0)
   gpu::Memory memory = gpu::Memory::Scratch;    // Bytes: Scratch, or Readback for a product the CPU reads (a root)
   /// The component of the same form, by its name, that says where this one is defined ("": it is defined everywhere).
   /// How it says so is the form's: the graph knows only that it does, and assumes no layout and no size of either
@@ -112,15 +113,23 @@ struct Form {
   std::vector<Component> components;
   std::string rounding;   // the rounding function a kernel stores with ("" for none)
   bool surface = false;   // its components are the planes of an encoder surface: a root into a sink (stage 7)
+  /// Its structures name those of its producer's inputs: a top-level structure, whose instances lie in the products
+  /// that its node reads in Structure components, and which holds their addresses and not their content. So:
+  ///   - a pass that asks rays of the product (a Read at kStageCompute) reads those too. The lowering adds the uses, and
+  ///     the kind that asks wires the one product and no other;
+  ///   - the product is stored only over products: where one of those inputs is kept, so is it, and nobody is asked;
+  ///   - a stored one is an answer only while it names the very products those inputs have now (ProductRequest::names).
+  /// Of a form whose every component is a Structure (Registry::add_form).
+  bool names_inputs = false;
   bool operator==(const Form&) const = default;
 };
 
-/// Whether every component of a form is bytes (no texture, no surface plane): the only forms a Records product is
-/// stored in or read from (types.h).
+/// Whether every component of a form is bytes or structures (no texture, no surface plane): the only forms a Records
+/// product is stored in or read from (types.h).
 inline bool bytes_only(const Form& f) {
   if (f.surface || f.components.empty()) return false;
   for (const Component& c : f.components)
-    if (c.kind != gpu::SlotKind::Bytes) return false;
+    if (c.kind == gpu::SlotKind::Texture) return false;
   return true;
 }
 
@@ -429,6 +438,9 @@ struct Fragment {
   /// The capacities its sizes read and its judge reports, by role. A capacity is learned per (kind, implementation,
   /// role, preset key), so what one frame needed serves the next, whose node has another hash.
   std::vector<std::string> capacities;
+  /// Its capacities are each node's own, by its hash, and not its kind's: what is learned is a fact of the node's content
+  /// (how small a mesh's structure compacts), which says nothing of another node.
+  bool node_capacities = false;
   bool cpu = false;  // it has CPU work (Executable::cpu)
   /// Declares its main product recyclable: private per view, so that where one work reads a list of such products a
   /// few at a time (a shutter's fold), each batch may take the storage of the batch before it once that one has been
@@ -474,6 +486,9 @@ struct SizeContext {
   /// Per capacity, indexed as `learned`: nonzero where this frame's demands (a retry's carried demands, or those a fresh
   /// instance was given, reseeded ones included) hold a value for it. Read through demanded().
   std::span<const std::uint8_t> demands;
+  /// The device the instance is sized for, for what only it can answer (gpu::Device::structureSizes); null for an instance
+  /// made to inspect.
+  const gpu::Device* device = nullptr;
   /// Whether capacity `capacity` has a demand this frame (fresh, carried or reseeded): true iff one exists; when it is
   /// true, `learned` is this frame's demand; history is not consulted. False for history alone, for no value, and for an
   /// index outside the fragment's capacities: a history value never reads true.
@@ -812,6 +827,11 @@ struct Pointwise {
 struct Executable {
   /// The plan fragment. For a single node `shapes` holds one shape; for a fused form, one per chain link.
   std::function<Fragment(std::span<const NodeShape> shapes, const PlanContext&)> plan;
+  /// Optional: the fragment in place of `plan`'s where the node's main product is published, of a kind stored Shared and
+  /// with no ids demanded. What a production does only for the sake of its later readers goes here, such as learning how
+  /// small a structure can be stored. The product is laid out for it before the resolver is asked, and again for `plan`'s
+  /// where the answer is to keep it. Both write the same product (SizeContext::fragment says which one it is).
+  std::function<Fragment(std::span<const NodeShape> shapes, const PlanContext&)> plan_published;
   /// Once per work the instance records, after the resolver has answered (never for a node under a hit, which a
   /// frame then never fails on). None: every own slot 256 bytes, one band.
   std::function<Sizes(const SizeContext&)> sizes;

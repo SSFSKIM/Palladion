@@ -285,6 +285,15 @@ class Observed final : public gpu::PassEncoder {
     inner_.drawIndexed(pl, push, bytes, source, indices, instances);
   }
   void bump(const gpu::BumpPool& pool) override { inner_.bump(pool); }
+  void buildBottom(std::span<const gpu::BottomBuild> b) override { inner_.buildBottom(b); }
+  void buildTop(const gpu::TopBuild& b) override { inner_.buildTop(b); }
+  void references(std::span<const gpu::StructurePlace> from, std::uint32_t use, std::uint64_t at) override {
+    inner_.references(from, use, at);
+  }
+  void compactedSizes(std::span<const gpu::StructurePlace> from, std::uint32_t use, std::uint64_t at) override {
+    inner_.compactedSizes(from, use, at);
+  }
+  void compact(const gpu::StructurePlace& from, const gpu::StructurePlace& into) override { inner_.compact(from, into); }
   void* native() override { return inner_.native(); }
   void end() override { inner_.end(); }
 

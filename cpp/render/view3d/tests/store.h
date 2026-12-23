@@ -28,6 +28,7 @@ class TestStore final : public loop::ResidentStore {
       for (const auto& e : entries) out.push_back(c.pin(e->range));
       return out;
     }
+    gpu::Pin pin(const graph::RecordContext& c, std::uint32_t p) const override { return c.pin(entries.at(p)->range); }
   };
 
  public:

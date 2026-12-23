@@ -206,8 +206,14 @@ std::string msaaRefusal(const DeviceFacts& f, const TextureDesc& d) {
     return asked + ": DeviceFacts::msaa." + fact + " lacks " + std::to_string(d.samples) + "x";
 }
 
+std::string rayRefusal(const DeviceFacts& f) {
+    if (f.rays.enabled) return {};
+    return f.rays.supported ? "the device was not opened for rays (DeviceOptions::rays)"
+                            : "the device has no ray queries (DeviceFacts::rays.supported)";
+}
+
 uint64_t slotBytes(const SlotDecl& s, DeviceClass c) {
-    if (s.kind == SlotKind::Bytes) return s.bytes;
+    if (s.kind != SlotKind::Texture) return s.bytes;
     if ((s.texture.usage & kTexTransient) && c == DeviceClass::AppleTile) return 0;
     return textureBytes(s.texture);
 }

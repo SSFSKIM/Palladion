@@ -133,6 +133,12 @@ struct Fixture {
                         e->end();
                         break;
                     }
+                    case PassKind::BuildStructures: {
+                        PassEncoder* e = list->build(p);
+                        if (!e) return false;
+                        e->end();
+                        break;
+                    }
                     case PassKind::Copy: ok &= list->copy(p, 0, 0, 16); break;
                     case PassKind::Fill: ok &= list->fill(p, 0, 16, 7); break;
                     case PassKind::HandOff: ok &= list->handOff(p); break;

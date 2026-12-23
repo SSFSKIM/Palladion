@@ -55,6 +55,7 @@ DeviceFacts factsFor(DeviceClass c) {
               .sampledTargetR32Uint = 0b111,
               .sampledTargetDepth32Float = 0b111,
               .standardSampleLocations = true};
+    f.rays.supported = true;  // enabled, with its figures, on a device opened for them (openedFor)
     if (c == DeviceClass::AppleTile) {
         f.backend = Backend::Metal;
         f.adapter = "trace apple8";
@@ -75,6 +76,16 @@ DeviceFacts factsFor(DeviceClass c) {
     }
     return f;
 }
+
+namespace {
+// The facts of a device opened with `o`: rays, with their figures, where both ask for them.
+DeviceFacts openedFor(DeviceFacts f, const DeviceOptions& o) {
+    if (!f.rays.supported || !o.rays) return f;
+    f.rays = {.supported = true, .enabled = true, .structureAlign = 256, .scratchAlign = 128, .instanceBytes = 64,
+              .maxGeometries = 1u << 24, .maxTriangles = uint64_t(1) << 29, .maxInstances = uint64_t(1) << 24};
+    return f;
+}
+}  // namespace
 
 std::shared_ptr<const ShaderModule> module(std::string id, bool noContract, bool mutationSafe) {
     auto m = std::make_shared<ShaderModule>();
@@ -112,6 +123,12 @@ struct TraceDevice::Backend final : detail::BackendImpl {
         return b;
     }
     bool runsNoKernel() const override { return true; }
+    // Sizes of a plausible shape: they grow with what is built.
+    StructureSizes structureSizes(const StructureDesc& d) const override {
+        uint64_t n = d.instances;
+        for (const TriangleDesc& t : d.triangles) n += t.triangles;
+        return {256 + 64 * n, 128 + 32 * n, d.refit ? 128 + 16 * n : 0, {}};
+    }
     bool suspendsRenderPasses() const override { return true; }  // modelled: the core's checks are what it shows
     mutable std::mutex m;
     std::deque<std::shared_ptr<const detail::SubmissionRec>> pending;
@@ -173,6 +190,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     uint64_t clock = 1000;
     // Armed failures (armNext): serials the device reports failed when they complete.
     bool failNext = false, dropNext = false, throwNext = false;
+    bool failStructure = false;  // the next structure named in a list is refused as a driver out of memory would
     const char* loseNext = nullptr;  // armed LoseDevice or LoseDeviceUnknownResult: the result it is learned as
     // Testing: every texture's footprint scripted to this many bytes (0: its bytes, textureBytes).
     std::atomic<uint64_t> scriptedFootprint{0};
@@ -262,6 +280,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
             case Hook::DropFeedback:
             case Hook::ThrowSubmissionAfterCommit: return false;  // Metal's
             case Hook::FailTextureView: return false;             // Vulkan's
+            case Hook::FailStructure: failStructure = facts_.rays.enabled; return failStructure;
             case Hook::PoolAllocatorBeforeItsCommandBuffers: return false;  // Metal's
         }
         return false;
@@ -548,6 +567,50 @@ struct TraceList final : detail::NativeList {
         b_->indexedDraws.push_back({recording_, pass_, indices.buffer, indices.address, indices.bytes, offset, count,
                                     instances});
     }
+    void buildBottom(std::span<const detail::BottomView> builds) override {
+        std::lock_guard<std::mutex> l(b_->m);
+        for (const detail::BottomView& v : builds) {
+            for (const detail::TriangleView& t : v.triangles) note(t.vertices.slot), note(t.indices.slot), note(t.transform.slot);
+            if (!structure(v.into) || (v.from && !structure(*v.from))) return;
+            note(v.scratch.slot);
+        }
+    }
+    void buildTop(const detail::TopView& v) override {
+        std::lock_guard<std::mutex> l(b_->m);
+        for (const detail::StructureView& s : v.structures)
+            if (!structure(s)) return;
+        if (!structure(v.into)) return;
+        note(v.scratch.slot), note(v.records.slot);
+    }
+    void references(std::span<const detail::StructureView> from, std::byte* to) override {
+        std::lock_guard<std::mutex> l(b_->m);
+        for (const detail::StructureView& s : from) {
+            if (!structure(s)) return;
+            const uint64_t at = s.slot.address + s.offset;
+            std::memcpy(to, &at, 8), to += 8;
+        }
+    }
+    void compactedSizes(std::span<const detail::StructureView> from, const detail::BuildBytes& to) override {
+        std::lock_guard<std::mutex> l(b_->m);
+        for (const detail::StructureView& s : from)
+            if (!structure(s)) return;
+        note(to.slot);
+    }
+    void compact(const detail::StructureView& from, const detail::StructureView& into) override {
+        std::lock_guard<std::mutex> l(b_->m);
+        if (structure(from)) structure(into);
+    }
+    uint64_t structureHandle(const detail::StructureView& v) override {
+        std::lock_guard<std::mutex> l(b_->m);
+        return structure(v) ? v.slot.address + v.offset : 0;
+    }
+    // Under b_->m: a structure named; false when the device refuses its object.
+    bool structure(const detail::StructureView& v) {
+        note(v.slot);
+        if (!std::exchange(b_->failStructure, false)) return true;
+        detail::noteRefusal("out of memory for an acceleration structure", true);
+        return false;
+    }
     void* native() override { return nullptr; }
     void close() override {}
     void end() override {
@@ -664,7 +727,7 @@ std::unique_ptr<TraceDevice> TraceDevice::create(DeviceClass cls, const DeviceOp
 std::unique_ptr<TraceDevice> TraceDevice::create(DeviceClass cls, const DeviceFacts& facts, const DeviceOptions& options,
                                                  std::optional<uint64_t> systemBudget) {
     auto b = std::make_unique<Backend>();
-    b->facts_ = facts;
+    b->facts_ = openedFor(facts, options);
     b->systemBudget = systemBudget, b->tellsBudget = systemBudget.has_value();
     std::unique_ptr<TraceDevice> t(new TraceDevice);
     t->backend_ = b.get();
@@ -676,7 +739,7 @@ std::unique_ptr<TraceDevice> TraceDevice::create(DeviceClass cls, const DeviceFa
 
 std::unique_ptr<Device> TraceDevice::running(DeviceClass cls, const DeviceOptions& options, uint32_t latencyUs) {
     auto b = std::make_unique<Backend>();
-    b->facts_ = factsFor(cls);
+    b->facts_ = openedFor(factsFor(cls), options);
     b->latencyUs = latencyUs;
     Backend* raw = b.get();
     std::string error;
