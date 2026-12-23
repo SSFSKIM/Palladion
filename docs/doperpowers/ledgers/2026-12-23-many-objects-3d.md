@@ -1,13 +1,13 @@
 # Many objects in one 3D scene: what it costs, and how a package should state a repeated object
 
-Measured on 2026-12-23 at the closed 47th (c904f6461) on `palladion-l4`, a Tesla L4 beside 16 processors. **The processors limit every scene of many objects, long before the GPU does. The work is done for each object in each frame, so drawing copies together saves a tenth of it. A repeated object needs a node of its own, whose copies are rows of a table and whose places the GPU can compute.**
+Measured on 2026-12-23 at the closed 47th (c904f6461) on `palladion-l4`, a Tesla L4 beside 16 processors. **From about 4,000 moving objects on, the processors limit the video and not the GPU. Their work is done for each object in each frame, so drawing copies together saves less than a tenth of it. A repeated object needs a node of its own, whose copies are rows of a table and whose places the GPU can compute.**
 
 ## The answer
 
 - **The GPU hardly cares.** 64,000 moving rocks of one mesh and 1.28 million triangles take 1.0 ms of GPU a frame at 1080p, and 17 ms with the owner's motion blur (eight shutter steps), when they are drawn in one call. 4,000 rocks of the same triangles take 0.9 and 14.9.
 - **The processors do.** Each moving object costs 3.2–3.9 µs of processor time a frame, sharp, and 13–22 µs with blur; one that stands still costs 2.1 and 7.5, because every object is described, hashed and written again in every frame.
 - **An author feels it first.** After an edit to one rock the preview shows a picture in 1.0 s with 4,000 rocks, 3.5 s with 16,000 and 14.7 s with 64,000. Of the 3.5 s the script takes 1.4, the build 0.95 and the picture 1.3.
-- **Recommended: a second node, for a field of copies** (below). One node per object stays right for up to about a thousand objects, or for objects that differ in more than numbers. For those, two repairs that change no format are worth having: an unchanged object keeps its record from the frame before, and consecutive draws of one mesh share a call.
+- **Recommended: a second node, for a field of copies** (below). One node per object stays right for up to a thousand or two (1,577 give a picture 0.35 s after an edit), or for objects that differ in more than numbers. For those, two repairs that change no format are worth having: an unchanged object keeps its record from the frame before, and consecutive draws of one mesh share a call.
 
 ## What was measured
 
@@ -21,7 +21,7 @@ tools/env python3 perf/workloads/debris/measure.py --out DIR --table    # the ta
 
 It resumes where it stopped, and `--fields SPEC… --rows REGEX --takes N` take a part. A row beside another program's work (over half a processor, or any on the GPU) is discarded. Run it again once `L3`, the new form of shading, has landed.
 
-**A cell is one take unless it says otherwise.** The same work timed twice in different rows (the trial's descriptions, a camera that moves or not) is within 6%. "Sharp" is one shutter step; "blur" is `--shutter-angle 180`, eight steps.
+**A cell is one take unless it says otherwise.** In 32 pairs of values that time the same work twice (the trial's descriptions, a camera that moves or not) the two agree within 7%, and mostly within 3%. "Sharp" is one shutter step; "blur" is `--shutter-angle 180`, eight steps.
 
 ## Which stage limits each scene
 
@@ -29,6 +29,8 @@ A frame of the video at 1080p, everything moving. "Without its description" is t
 
 | scene | a frame, ms: sharp / blur | of it GPU | without its description | limited by |
 |---|---|---|---|---|
+| 10 copies | 1.02 / 12.7 | 0.80 / 12.9 | – | the GPU |
+| 1,000 copies | 1.13 / 13.7 | 1.07 / 13.9 | – | the GPU |
 | 4,000 copies | 1.17 / 14.4 | 0.96 / 14.7 | 1.02 / 14.9 | both alike / the GPU |
 | 4,000 different meshes | 1.38 / 16.1 | 1.09 / 16.2 | 1.23 / 16.4 | the processors, a little / the GPU |
 | 16,000 copies | 3.89 / 20.8 | 1.00 / 15.5 | 1.10 / 15.7 | the processors |
@@ -36,12 +38,14 @@ A frame of the video at 1080p, everything moving. "Without its description" is t
 | 16,000 copies that stand still, the camera moves | 2.29 / 15.2 | 0.98 / 15.1 | 1.09 / 15.1 | the processors / the GPU |
 | 64,000 copies | 17.0 / 97.4 | 1.75 / 20.8 | 2.27 / 25.3 | the processors |
 | 64,000 different meshes | 22.2 / – | 1.68 / 23.0 | – / 34.6 | the processors |
+| 16,000 copies, three in ten of glass | 4.05 / 22.9 | 2.92 / 23.8 | – | the processors / the GPU |
+| 1,000 around one mesh of 2 million triangles | 2.42 / 25.0 | 2.36 / 25.1 | – | the GPU |
 | 64,000 copies, one call a mesh (trial) | 15.8 / 93.8 | 1.04 / 16.9 | 1.20 / 17.9 | the processors |
 
 - **The video's plan comes first.** `palladion master` describes every frame before it draws one (`describe_frames`, `cpp/daemon/jobs/src/frame_keys.cpp`), and did it in blocks of 128 frames, so on two threads for a video of 240. For 16,000 rocks that is 5.3 of 7.0 s sharp and 20.1 of 26.6 s with blur. The blocks of the 48th (f773b24bd), on the same machine: 1.4 of 3.0 s, and 3.8 of 10.2 s. The processor time of the plan is the same as a frame's description, 45–200 ms a frame for 16,000 over all threads: the repair spreads the work, and does not remove it.
 - **Different meshes cost more than copies, but not much**: 4.7 against 3.9 ms a frame at 16,000, for 111 MB of meshes on the GPU. The first video is another 3 s later (10.7 s against 7.0), and that time is neither the plan nor drawing; it was not traced.
 - **What moves**: 16,000 rocks with one of them moving are described in 10 ms on one thread, as with a moving camera alone, though moving that one takes 0.005 ms. Everything else is rebuilding and hashing records that did not change (`Writer::tier1_first`, `draw3d` and `tier1`, `cpp/scene/src/writer.cpp`). One rock in ten moving: 13 ms. All: 34.
-- **4K with blur is limited by the GPU at every count, and the count shows there**: 48.5 ms for 4,000 rocks, 64.8 for 16,000, 83.7 for 64,000. The cause is that the raster writes colours and draw numbers together (`view.cpp`, the pipeline `view3d.opaque`), as runs with one of the two masked show. Its eight steps take:
+- **4K with blur is limited by the GPU at 4,000 and 16,000, and the count shows on the GPU**: 48.5 ms for 4,000 rocks, 64.8 for 16,000, 83.7 for 64,000 (the last with one call a mesh). The cause is that the raster writes colours and draw numbers together (`view.cpp`, the pipeline `view3d.opaque`), as runs with one of the two masked show. Its eight steps take:
 
   | raster, 4K, blur, ms | 4,000 | 16,000 | 64,000 |
   |---|---|---|---|
@@ -49,7 +53,7 @@ A frame of the video at 1080p, everything moving. "Without its description" is t
   | colours alone | 15 | 16 | 17 |
   | draw numbers alone | 9.8 | 9.9 | 8.5 |
 
-  Neither grows with the count; the pair does. Why the hardware does that I have not found. `L3` writes numbers alone, so it should remove the growth and most of the time: the first thing to look at when these rows are run again. One call a mesh changes nothing here (64.6 against 64.8 ms).
+  Neither grows with the count; the pair does. Why the hardware does that I have not found. `L3` writes numbers alone (`id_step::pipeline` on its branch), so it should remove the growth and most of the time: the first thing to look at when these rows are run again. One call a mesh changes nothing here (64.6 against 64.8 ms).
 
 ### What is not seen
 
@@ -82,24 +86,25 @@ Processor time for each object in each frame, in µs, everything moving, measure
 
 (The stages are one thread's time alone; in the loop, on all threads, the same work costs up to 1.4 times as much.)
 
-Before the first frame, for each object: 125–170 µs of the script (nodes and wire), 55–65 µs of the build, 30 µs of opening, 1,310 bytes of package. (b) replaces them by one numpy array for each property: 13 numbers a copy, 52 bytes.
+Before the first frame, for each object: 125–170 µs of the script (nodes and wire), 55–65 µs of the build, 30 µs of opening, 1,310 bytes of package. (b) replaces them by one numpy array for each property: about 13 numbers a copy, 52 bytes.
 
 **(a) removes the calls and nothing else.** Built as a trial (`scratch/heavy-3d-grouped`: consecutive draws of one mesh in one instanced call), it takes a frame of 16,000 from 3.89 to 3.62 ms sharp and from 20.8 to 18.9 with blur; of 64,000 from 17.0 to 15.8 and from 97 to 94. It does help the GPU at 64,000, where so many calls had begun to cost it 0.7 ms sharp and 4 with blur.
 
 **(b) removes them all**, since a field is one record in the description and one node in the graph, whatever its count. What is left is to find the copies' places. On a processor, from a table of 12 columns, moving as the debris does: 0.8 ms for 64,000 copies sharp and 6.4 with blur, on one thread (`pld-frame-stages table 64000 8`), against 250 and 1,390 ms today. On the GPU, by the engine's compiled expressions (0.13 ms for 2^20 evaluations that write 32 bytes each, [spike S5](2026-12-05-p1-s5-findings.md)), 64,000 copies at eight steps are 0.1–0.2 ms. That is an estimate from another kernel's rate: no kernel was built for it.
 
-What a user waits for at 1080p, 16,000 and 64,000 rocks, all moving. Cells marked ~ are estimates: the plan from its measured time on 16 threads, (b) from the trial's frames that were described before and what a small scene needs besides.
+What a user waits for at 1080p, 16,000 and 64,000 rocks, all moving. Cells marked ~ are estimates: the plan from its measured time on 16 threads, (b) from the trial's frames that were described before and what the scene of ten rocks needs besides (0.27 s for an edit, 0.59 and 3.6 s for the first video).
 
 | | today | with the 48th's blocks | and (a) | (b) |
 |---|---|---|---|---|
-| first video of 240 frames, sharp, s | 7.0, 33 | 3.0, ~10 | ~3.0, ~9.6 | ~0.7, ~0.7 |
-| the same with blur, s | 27, 127 | 10.2, ~50 | ~9.8, ~47 | ~4.1, ~4.6 |
-| the same video again, sharp / blur, s | 1.6 / 6.2, 6.3 / 28 | the same | 1.6 / 5.7, 5.9 / 26 | ~0.7 / ~4.6 |
-| edit to picture, s | 3.5, 14.7 | the same | the same | under 0.4 |
-| package, MB | 21, 84 | the same | the same | ~0.8, ~3.3 |
+| first video of 240 frames, sharp, s | 7.0, 33 | 3.0, ~10 | ~3.0, ~9.6 | ~0.6, ~0.7 |
+| the same with blur, s | 27, 127 | 10.2, ~50 | ~9.8, ~47 | ~4.3, ~4.8 |
+| the same video again, sharp / blur, s | 1.6 / 6.2, 6.3 / 28 | the same | 1.6 / 5.7, 5.9 / 26 | ~0.4 / 3.9, ~0.4 / 4.5 |
+| edit to picture, s | 3.5, 14.7 | the same | the same | ~0.3 |
+| package, MB | 21, 84 | the same | the same | ~1, ~3.5 |
 | the daemon's memory, sharp / blur, GB | 2.0 / 3.6, 5.2 / 9.9 | the same | the same | ~1 |
 
 **At 100,000 copies** the trial draws a frame that was described before in 1.6 ms sharp and 22.7 with blur (2 million triangles): what a field of that size would take. As nodes, the same 100,000 take 200 s for the first video with blur, and 45 of 55 s of the sharp one are the plan.
+
 ## The form that I recommend
 
 **A node for a field of copies** (`Copies` here; the name is open):
@@ -113,6 +118,7 @@ What a user waits for at 1080p, 16,000 and 64,000 rocks, all moving. Cells marke
 **Why it serves what comes later:**
 - *Rays and paths.* The acceleration structure takes one matrix a copy, which is the same table; the subtree's own structure is built once. A path tracer reads the same columns at a hit.
 - *Simulation.* The solver's output is the samples per frame, one resource by hash for each step; ids that come and go are the copies' numbers with "shown".
+- *Data with attributes.* A column is a name, a width and one of three sources, keyed by an author's number. That is the crossings map's row "attributed, time-sampled data" for instances, and points and curves should use the same definition when they come, so it belongs in the schema once and not inside this node.
 - *Film scale.* Two million triangles stay one mesh and never enter a frame's description again.
 - It is OpenUSD's `PointInstancer` in all but the formula: prototypes as subtrees, `protoIndices`, 64-bit ids, positions, orientations and scales apart (32 bytes against 64 for a matrix, for their reason: sampling only what moves), visibility by id, and primvars a copy. So an import is a copy of columns. What USD has and I leave out at first: velocities, since blur evaluates the formula at the shutter's steps, or interpolates samples of the same number.
 
@@ -120,11 +126,11 @@ What a user waits for at 1080p, 16,000 and 64,000 rocks, all moving. Cells marke
 
 **What the engine decides on the processor from an object's place today** needs an answer for each copy, and I have not designed them: the bounds that fit a shadow map to the scene, the area-weighted base colour of the automatic fill light (each copy counts with its own size), and the tiles that a view resolves. Intervals of the formula over its columns give a bound for the first and the last.
 
-**3D alone:** the place as a 3D transform, the subtree of meshes, the ray structure. **The same for 2D:** the columns, the numbers, the three sources of a column, the formula on the GPU. Ten thousand flat shapes take 288 ms today, so the 2D child should take the same table and not make another; its paint order is the copies' order, which 3D does not have.
+**3D alone:** the place as a 3D transform, the subtree of meshes, the ray structure. **The same for 2D:** the columns, the numbers, the three sources of a column, the formula on the GPU. Ten thousand flat shapes are said to take 288 ms today (palladion-architecture-design's figure, not measured here), so the 2D child should take the same table and not make another; its paint order is the copies' order, which 3D does not have.
 
-**Order.** (1) In any case and soon: the 48th's blocks; an object that did not change keeps its record and its hash (16,000 still objects: 2.1 µs each a frame to nearly none); the draw-number target at 4K. (2) The field with constant columns and samples per frame, evaluated on the processor: it already removes the script's, the build's and the description's cost. (3) The formula on the GPU. (4) Draws that the GPU issues are not needed for this: one call a mesh is 0.7–5.9 ms of encoding at 64,000 nodes and a constant for a field.
+**Order.** (1) In any case and soon: the 48th's blocks; an object that did not change keeps its record and its hash (16,000 still objects: 2.1 µs each a frame to nearly none); and `L3`, for the two targets at 4K. (2) The field with constant columns and samples per frame, evaluated on the processor: it already removes the script's, the build's and the description's cost. (3) The formula on the GPU. (4) Draws that the GPU issues are not needed for this: one call a mesh is 0.7–5.9 ms of encoding at 64,000 nodes and a constant for a field.
 
-**When one node per object stops being comfortable:** for an edit, at about 4,000 objects (1.0 s to a picture; 3.5 s at 16,000). For a finished video, at about 4,000 sharp and 16,000 with blur at 1080p, where the processors pass the GPU. Above 65,535 it stops altogether.
+**When one node per object stops being comfortable:** for an edit, at about 4,000 objects (1.0 s to a picture; 3.5 s at 16,000). For a finished video at 1080p, at about 4,000 sharp, and somewhere between 4,000 and 16,000 with blur, where the processors pass the GPU. Above 65,535 it stops altogether.
 
 ## Faults and limits met
 
@@ -143,13 +149,15 @@ From 3d-light, on the same machine at 1080p, one view: building the ray structur
 ## Not measured
 
 - **Metal**: nothing. The programs are built on the mini, and the job still waited behind a landing when this was written.
-- **One mesh of two million triangles among many small objects** (`mixed:1000`, `4000`, `16000`). By `L3`'s code, a triangle's number is counted in chunks as large as the largest mesh needs, 2^21 for that body, so beside more than 2,046 small objects the chunk must shrink: 1,000 lies below that, 4,000 and 16,000 above. Not run.
-- **Glass**; the two-view form of blur on both sides of its 30,720 draws; 16,000 objects with a quarter and four times the triangles; the cloud with 64,000 rocks. The rows are in the plan.
+- **One mesh of two million triangles among more than a thousand small objects** (`mixed:4000`, `16000`). By `L3`'s code, a triangle's number is counted in chunks as large as the largest mesh needs, 2^21 for that body, so beside more than 2,046 small objects the chunk must shrink: 1,000, which was run, lies below that, 4,000 and 16,000 above. They wait for `L3` in any case: today's form has no such numbers.
+- The two-view form of blur on both sides of its 30,720 draws; 16,000 objects with a quarter and four times the triangles; the cloud with 64,000 rocks. The rows are in the plan.
 - The field itself: no form of (b) was built. Its GPU evaluation is an estimate, and what the shadow fit and the fill light need of the copies' places is not designed.
 - The covered share is equal by construction. In the pictures it was measured for one field only, the cloud (69.4%).
-- `--takes` was 1: a second take of the deciding rows is still to be done.
+- `--takes` was 1: beyond the 32 pairs above, a cell stands alone.
 
 ## All rows
+
+The raw rows are beside this page, in [`2026-12-23-many-objects-3d/`](2026-12-23-many-objects-3d/): `rows.jsonl` at the 47th, `trial.jsonl` with one call a mesh, `blocks.jsonl` with the 48th's blocks, `targets.jsonl` with one of the two targets masked.
 
 ### Before the first frame
 
@@ -169,6 +177,8 @@ From 3d-light, on the same machine at 1080p, one view: building the ray structur
 | copies:16000,moving=1,view=inside,drop=outside | 0.27 | 0.102 | 731 | 2.52 | 0.124 | 2.97 | 66.6 |
 | copies:16000,moving=1,view=inside,drop=unseen | 0.145 | 0.0595 | 731 | 1.47 | 0.0682 | 1.73 | 38.8 |
 | copies:16000,moving=1,camera=away | – | – | – | – | 0.898 | 21 | 490 |
+| copies:16000,moving=1,glass=0.3 | – | – | – | – | 0.883 | 21.2 | 486 |
+| mixed:1000,moving=1 | – | – | – | – | 0.289 | 49.3 | – |
 
 ### A frame on one thread, ms (no GPU)
 
@@ -202,6 +212,8 @@ From 3d-light, on the same machine at 1080p, one view: building the ray structur
 | copies:16000,moving=1,view=inside,drop=unseen | 8 | 8.11 | 1.15 | 0.0751 | 2.19 | – | 3.03 | 1.21 | 4.13 |
 | copies:16000,moving=1,camera=away | 1 | 36.2 | 5.67 | 0.23 | 4.62 | – | 3.84 | 5.12 | 27.8 |
 | copies:16000,moving=1,camera=away | 8 | 139 | 11.9 | 1.65 | 26.7 | – | 30.7 | 12.3 | 41 |
+| copies:16000,moving=1,glass=0.3 | 1 | 34.5 | 5.5 | 0.239 | 4.58 | – | 3.84 | 5.12 | 27.8 |
+| copies:16000,moving=1,glass=0.3 | 8 | 142 | 11.8 | 1.65 | 26.3 | – | 30.7 | 12.3 | 41 |
 
 ### Describing every frame of the shot before the first is drawn (the plan of a video), ms of a frame
 
@@ -269,6 +281,16 @@ From 3d-light, on the same machine at 1080p, one view: building the ray structur
 | copies:16000,moving=1,view=inside,drop=unseen | 1080p | 8 | 6.29 | 6.16 | 19.8 | 0.598 | 4.05 | 5.69 | 2.58 | 1,260 | 11,460 | 0.00691 |
 | copies:16000,moving=1,camera=away | 1080p | 1 | 3.96 | – | 55.8 | 0.876 | 4.59 | 0.427 | 0.336 | 2,040 | 2,092 | 0.00691 |
 | copies:16000,moving=1,camera=away | 1080p | 8 | 20.6 | – | 295 | 7.03 | 34.1 | 3.6 | 2.6 | 1,455 | 11,940 | 0.00691 |
+| copies:10,moving=1 | 1080p | 1 | 1.02 | – | 0.543 | 0.0731 | 0.252 | 0.781 | 0.594 | 1,230 | 2,621 | 10.8 |
+| copies:10,moving=1 | 1080p | 8 | 12.7 | – | 2.75 | 0.496 | 1.46 | 12.5 | 5.97 | 1,290 | 11,070 | 10.8 |
+| copies:10,moving=1 | 4k | 1 | 2.52 | – | 0.627 | 0.14 | 0.651 | 1.96 | 1.24 | 1,140 | 10,470 | 10.8 |
+| copies:10,moving=1 | 4k | 8 | 34.6 | – | 5.18 | 0.0746 | 2.66 | 35.6 | 16.7 | 1,260 | 9,865 | 10.8 |
+| copies:1000,moving=1 | 1080p | 1 | 1.13 | – | 2.85 | 0.0825 | 0.449 | – | – | 1,260 | 2,631 | 0.107 |
+| copies:1000,moving=1 | 1080p | 8 | 13.7 | – | 12.2 | 0.309 | 2.48 | – | – | 1,200 | 11,100 | 0.107 |
+| copies:16000,moving=1,glass=0.3 | 1080p | 1 | 4.04 | – | 56.3 | 0.819 | 6.12 | 2.8 | 0.531 | 1,755 | 9,758 | 0.00691 |
+| copies:16000,moving=1,glass=0.3 | 1080p | 8 | 22.9 | – | 289 | 4.21 | 31.8 | 23.5 | 4.92 | 1,245 | 11,760 | 0.00691 |
+| mixed:1000,moving=1 | 1080p | 1 | 2.42 | – | 2.57 | 0.0677 | 0.485 | – | – | 1,245 | 2,530 | 168 |
+| mixed:1000,moving=1 | 1080p | 8 | 25 | – | 12.6 | 0.317 | 2.57 | – | – | 1,185 | 11,090 | 168 |
 
 ### What a user waits for, s
 
@@ -304,10 +326,11 @@ From 3d-light, on the same machine at 1080p, one view: building the ray structur
 | copies:16000,moving=1,view=inside,drop=outside | 1080p | 8 | 4.21 | 2.17 | 1.84 | loop | 1,189 | 12,077 | – | – | – |
 | copies:16000,moving=1,view=inside,drop=unseen | 1080p | 1 | 0.767 | 0.306 | 0.455 | loop | 828 | 3,081 | 0.381 | 0.354 | 0.357 |
 | copies:16000,moving=1,view=inside,drop=unseen | 1080p | 8 | 3.05 | 1.18 | 1.67 | loop | 983 | 12,077 | – | – | – |
+| copies:10,moving=1 | 1080p | 1 | 0.594 | 0.011 | 0.375 | loop | 658 | 9,181 | 0.293 | 0.272 | 0.272 |
+| copies:10,moving=1 | 1080p | 8 | 3.57 | 0.0153 | 3.21 | loop | 524 | 15,039 | – | – | – |
 
 ### Fields all round the camera: rocks
 
 | field | outside the picture | hidden by others | seen | share of the picture covered | pixels that differ without the first | without both |
 |---|---|---|---|---|---|---|
 | copies:16000,moving=1,view=inside | 13,296 | 1,127 | 1,577 | 0.694 | 0 | 0 |
-
