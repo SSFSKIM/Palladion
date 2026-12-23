@@ -42,7 +42,7 @@ curve = ax.plot(f, color=P.BLUE, glow=True)                         # a neon cur
 pool = P.Circle(2, fill_color=P.RadialGradient("#ffd070", ("#ffd070", 0)), fill_opacity=1, stroke_width=0, blend="screen")
 ```
 
-- `glow=True` is the owner's neon one: the object's own colours, spread by two blurs (0.037 and 0.15 units, which are 5 and 20 pixels at 1080p), added to what lies below, under the object. `glow=P.RED` is a red one; `P.Glow(color=, size=, strength=, mix="srgb" | "linear")` says more. A strength above 1 is that many draws of the one blurred picture, at most 8.
+- `glow=True` is the owner's neon one: the object's own colours, spread by two blurs (0.037 and 0.15 units, which are 5 and 20 pixels at 1080p), added to what lies below, under the object. `glow=P.RED` is a red one; `P.Glow(color=, size=, strength=, mix="srgb" | "linear")` says more. A strength above 1 is that many draws of the one blurred picture, at most 8. The object keeps its colour (the owner, 2026-12-24); `white=.65` lays its own shape over it in white, for the nearly white middle of a neon tube, and animates.
 - The glow follows what the object draws at each instant: its trim, morph, dashes, opacity, presence.
 - `blend=` on any 2D object: `"normal"`, `"plus"`, `"screen"`, `"multiply"`, `"overlay"`, `"soft-light"` and SVG's others. Fixed for the scene.
 
@@ -56,7 +56,7 @@ note = P.Layer(card, words, picture, shadow=True)                               
 scene.play(note.animate.set_opacity(.4))                                                      # faded as one picture
 ```
 
-- `shadow=True`, `P.Shadow(color=, opacity=, blur=, offset=)`, or a list of them. `P.Shadow(..., inner=True)` falls inside. The offset is the scene's: a card that turns keeps its shadow on the same side. It is a shadow of what is drawn: of the outline where there is no fill. An object fades with what it casts as one picture, so a card at `set_opacity(.4)` shows no shadow through itself; one painted with `fill_opacity=.4` does. Lengths are units; `blur` is the Gaussian's standard deviation.
+- `shadow=True`, `P.Shadow(color=, opacity=, blur=, offset=, strength=)`, or a list of them. The default is the light one of three the owner saw (2026-12-24): opacity .34 for the wide shadow, .25 for the narrow one at the foot. A `P.Shadow(...)` is that pair with what it says changed, the narrow one in proportion, exactly as `shadow=True` and then `.set_shadow(...)`; `strength` scales the opacity of both, up to 1. In a list each is one shadow, as it says, and so is an inner one. `P.Shadow(..., inner=True)` falls inside. The offset is the scene's: a card that turns keeps its shadow on the same side. It is a shadow of what is drawn: of the outline where there is no fill. An object fades with what it casts as one picture, so a card at `set_opacity(.4)` shows no shadow through itself; one painted with `fill_opacity=.4` does. Lengths are units; `blur` is the Gaussian's standard deviation.
 - `obj.set_blur(.2)` puts any 2D object out of focus, and what it casts with it.
 - **`P.Layer(*mobs)`** is a `VGroup` drawn as one picture: `opacity=` fades it without its parts showing through one another, `clip=shape`, `mask=anything` (`mask_by="alpha" | "luminance"`), `blur=`, `blend=`, `shadow=`, `glow=`. Everything but `blend` and `mask_by` animates; `layer.clip` and `layer.mask` are the objects themselves, so an iris is `layer.clip.animate.scale(20)` and a pull of focus `layer.animate.set_blur(0)`. An object is in one layer.
 - A shadow and a glow don't count in the object's box: `width`, `next_to`, layouts and `area.place` go by the shape.
@@ -108,11 +108,6 @@ scene.play(P.Create(rim), P.FadeIn(face), P.Transform(shield, face))
 2. `SVGMobject` and its parts, `Layer`, `ImageMobject`; shadows, glows, blur; `Union` and its kin, `Outset`, `round_corners`: one branch.
 3. `trace(picture)`: a painted or drawn picture as shapes, its areas closed and its lines as strokes along their middle, in a `Layer` of parts (asked for by `cinematic-2d` and `C2-rigs`).
 4. Moving operands; `fill_color=P.ImagePaint("paper.png", width=3)`; a picture of an artwork with its parts named, for choosing them (`fox.parts()` prints the tree).
-
-## Open, for the owner, with pictures from the engine
-
-- Whether an object that glows also turns nearly white in its middle, as in the panel they chose, or keeps its colour.
-- How strong `shadow=True` is, on dark and on light ground.
 
 ## Later
 
