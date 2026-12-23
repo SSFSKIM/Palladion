@@ -134,7 +134,7 @@ public:
     virtual LoopEncoderStats stats() const = 0;
 };
 
-// One MP4 file (HEVC Main, 8-bit, or Main 10, 4:2:0, kVideoTags) from segments of its time, which several sinks write side by side,
+// One MP4 file (HEVC Main, 8-bit, or Main 10, 4:2:0, videoTags) from segments of its time, which several sinks write side by side,
 // each through an encoder of its own: at 1080p one session is one engine's speed and a card can have two, while one 4K
 // session already uses both. The caller cuts wherever it likes, since every sink's stream starts with a key frame and
 // refers to nothing before it: the segments' bitstreams joined in order are one stream. The muxer takes them in that

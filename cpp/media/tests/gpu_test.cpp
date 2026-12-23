@@ -163,11 +163,11 @@ void expectStream(const std::string& file, const VideoFormat& f, const char* cod
     EXPECT_EQ(m["r_frame_rate"], f.rate.str());
     EXPECT_EQ(m["avg_frame_rate"], f.rate.str());
     EXPECT_EQ(m["nb_read_frames"], std::to_string(kFrames));
-    EXPECT_EQ(m["color_primaries"], kVideoTags.primariesName);
-    EXPECT_EQ(m["color_transfer"], kVideoTags.transferName);
-    EXPECT_EQ(m["color_space"], kVideoTags.matrixName);
-    EXPECT_EQ(m["color_range"], kVideoTags.rangeName);
-    EXPECT_EQ(m["chroma_location"], kVideoTags.chromaLocationName);
+    EXPECT_EQ(m["color_primaries"], videoTags(ir::OutputTransform::Srgb).primariesName);
+    EXPECT_EQ(m["color_transfer"], videoTags(ir::OutputTransform::Srgb).transferName);
+    EXPECT_EQ(m["color_space"], videoTags(ir::OutputTransform::Srgb).matrixName);
+    EXPECT_EQ(m["color_range"], videoTags(ir::OutputTransform::Srgb).rangeName);
+    EXPECT_EQ(m["chroma_location"], videoTags(ir::OutputTransform::Srgb).chromaLocationName);
     if (std::string(codec) == "hevc") EXPECT_EQ(m["profile"], f.bits == 10 ? "Main 10" : "Main");
 }
 
@@ -517,8 +517,8 @@ TEST_F(Encode, TheReadbackSinkIsLosslessInRgba) {
     EXPECT_TRUE(decoded == rgba) << "FFV1 of RGBA8 frames is not bit-exact";
     auto m = probe(o.output);
     EXPECT_EQ(m["nb_read_frames"], std::to_string(kFrames));
-    EXPECT_EQ(m["color_primaries"], kVideoTags.primariesName);
-    EXPECT_EQ(m["color_transfer"], kVideoTags.transferName);
+    EXPECT_EQ(m["color_primaries"], videoTags(ir::OutputTransform::Srgb).primariesName);
+    EXPECT_EQ(m["color_transfer"], videoTags(ir::OutputTransform::Srgb).transferName);
 }
 
 // record() accepts one kind of final target and refuses every other loudly (sink.h).
@@ -1021,7 +1021,7 @@ void onlyTheStripsThatChange(uint32_t bits) {
     auto stream = probe(file);
     EXPECT_EQ(stream["pix_fmt"], bits == 10 ? "yuv420p10le" : "yuv420p");
     EXPECT_EQ(stream["profile"], bits == 10 ? "Main 10" : "Main");
-    EXPECT_EQ(stream["color_transfer"], kVideoTags.transferName);
+    EXPECT_EQ(stream["color_transfer"], videoTags(ir::OutputTransform::Srgb).transferName);
     record("{\"case\": \"" + of + "\", \"min_strip_psnr_db\": " + std::to_string(lowest) + ", \"most_below_whole_db\": " +
            std::to_string(worst) + ", \"open_ms\": " + std::to_string(double(r.stats.stripsOpenNs) / 1e6) + "}");
 

@@ -2,6 +2,7 @@
 // stream (tests/hevc_strips/make.py says what the data is), alone and through the repeat writer, what it refuses, and
 // damaged input.
 #include "hevc_decode.h"
+#include "palladion/media/hevc_messages.h"
 #include "palladion/media/hevc_repeats.h"
 #include "palladion/media/hevc_strips.h"
 
@@ -224,6 +225,66 @@ TEST(HevcStrips, EveryKeyFrameStatesTheSameSetsAndWholePicturesAreNotTouched) {
         }
     }
     EXPECT_EQ(w->whole(v.whole.pictures[1]).data(), v.whole.pictures[1].data()) << "copied";
+}
+
+// The messages of a PQ stream stand once in each key frame, whether it is whole or of strips and through the repeats, and
+// change no picture. Put into the sessions' own streams they would be lost with the strips, or be there twice.
+TEST(HevcStrips, MessagesStandOnceInEachKeyFrame) {
+    // Type 39: 24 bytes of message 137 and 4 of 144, with the bytes that keep start codes out.
+    const Bytes unit = {0,    0,    0,    1,    0x4e, 0x01, 137,  24,   0x33, 0xc2, 0x86, 0xc4, 0x1d, 0x4c, 0x0b, 0xb8, 0x84, 0xd0, 0x3e, 0x80, 0x3d, 0x13,
+                        0x40, 0x42, 0x00, 0x98, 0x96, 0x80, 0x00, 0x00, 0x03, 0x00, 0x01, 144,  4,    0x00, 0x00, 0x03, 0x00, 0x00, 0x80};
+    const auto messages = [&](const Bytes& picture) {
+        size_t n = 0, units = 0;
+        for (auto at = picture.begin(); (at = std::search(at, picture.end(), unit.begin(), unit.end())) != picture.end(); ++at) ++n;
+        for (size_t at = 0; at + 3 < picture.size(); ++at) units += !picture[at] && !picture[at + 1] && picture[at + 2] == 1 && (picture[at + 3] >> 1 & 63) == 39;
+        EXPECT_EQ(units, n);
+        return n;
+    };
+    const Video& v = video();
+    for (const std::vector<bool>& parts : {std::vector{false, true}, std::vector{true, false}}) {
+        const auto w = writer();
+        ASSERT_TRUE(w);
+        const Joined j = join(*w, parts);
+        std::vector<Bytes> written;
+        std::vector<size_t> want;
+        HevcRepeats repeats([&](const HevcAccessUnit& u) {
+            u.appendTo(written.emplace_back());
+            return true;
+        });
+        ASSERT_TRUE(repeats.beginPart());
+        for (size_t n = 0; n < j.pictures.size(); ++n) {
+            Bytes told;
+            EXPECT_FALSE(withDisplayMessages(ir::OutputTransform::DisplayP3, j.pictures[n], told));
+            ASSERT_EQ(withDisplayMessages(ir::OutputTransform::Pq, j.pictures[n], told), v.pictures[n].key) << n;
+            const uint32_t held = n % 3 == 0;
+            ASSERT_TRUE(repeats.frame(v.pictures[n].key ? told : j.pictures[n], held)) << n << ": " << repeats.error();
+            want.push_back(v.pictures[n].key);
+            want.insert(want.end(), held, 0);
+        }
+        ASSERT_TRUE(repeats.endPart()) << repeats.error();
+        std::vector<size_t> got;
+        for (const Bytes& p : written) got.push_back(messages(p));
+        EXPECT_EQ(got, want);
+        std::vector<std::string> pictures;
+        const auto plain = decodedMd5(flat(j.pictures), "without");
+        for (size_t n = 0; n < plain.size(); ++n) pictures.insert(pictures.end(), n % 3 == 0 ? 2 : 1, plain[n]);
+        EXPECT_EQ(decodedMd5(flat(written), "with"), pictures);
+    }
+    // The writer passes on what else stands before a whole picture, and of a strip's stream only its slices.
+    Bytes key[4];
+    View strips[3];
+    for (size_t i = 0; i < 3; ++i) {
+        ASSERT_TRUE(withDisplayMessages(ir::OutputTransform::Pq, v.strips[i].pictures[0], key[i]));
+        strips[i] = key[i];
+    }
+    ASSERT_TRUE(withDisplayMessages(ir::OutputTransform::Pq, v.whole.pictures[0], key[3]));
+    const auto w = writer();
+    ASSERT_TRUE(w);
+    const View whole = w->whole(key[3]);
+    EXPECT_EQ(messages({whole.begin(), whole.end()}), 1u) << w->error();
+    const View joined = w->picture(strips);
+    EXPECT_FALSE(joined.empty()) << w->error();
+    EXPECT_EQ(messages({joined.begin(), joined.end()}), 0u);
 }
 
 TEST(HevcStrips, RefusesByName) {

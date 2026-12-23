@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 using namespace palladion::media;
+namespace ir = palladion::ir;
 namespace fs = std::filesystem;
 
 namespace {
@@ -202,8 +203,8 @@ TEST_F(Assembly, AnMp4IsWhatFfmpegsWouldBe) {
         const std::string n = "round(N*" + std::to_string(c.rate.den) + "/" + std::to_string(c.rate.num) + "/TB)",
                           next = "round((N+1)*" + std::to_string(c.rate.den) + "/" + std::to_string(c.rate.num) + "/TB)";
         std::vector<std::string> args = {"-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", at("list"), "-map", "0:v:0", "-c:v", "copy", "-bsf:v",
-                                         "setts=pts='" + n + "':dts='" + n + "':duration='" + next + "-" + n + "'," + hevcMetadataFilter()};
-        for (const std::string& a : ffmpegTagArgs()) args.push_back(a);
+                                         "setts=pts='" + n + "':dts='" + n + "':duration='" + next + "-" + n + "'," + hevcMetadataFilter(videoTags(ir::OutputTransform::Srgb))};
+        for (const std::string& a : ffmpegTagArgs(videoTags(ir::OutputTransform::Srgb))) args.push_back(a);
         for (const std::string& a : {std::string("-tag:v:0"), std::string("hvc1"), std::string("-video_track_timescale"), std::to_string(c.rate.num), at("theirs.mp4")}) args.push_back(a);
         const RunResult r = run(pinnedTool("ffmpeg"), args);
         ASSERT_EQ(r.status, 0) << r.err;
@@ -227,6 +228,43 @@ TEST_F(Assembly, AnMp4IsWhatFfmpegsWouldBe) {
         EXPECT_EQ(b.substr(4, 4) + b.substr(32, 4), "ftypmoov");
         EXPECT_EQ(filesLeft(), 0u);
     }
+}
+
+// What the file says of its samples follows from the video's output, and a PQ one names the display it was made for.
+TEST_F(Assembly, AnMp4SaysWhatItsOutputIs) {
+    constexpr const char* kDisplay =
+        "Mastering display metadata|red_x=34000/50000|red_y=16000/50000|green_x=13250/50000|green_y=34500/50000|"
+        "blue_x=7500/50000|blue_y=3000/50000|white_point_x=15635/50000|white_point_y=16450/50000|"
+        "min_luminance=1/10000|max_luminance=10000000/10000|Content light level metadata|max_content=0|max_average=0|";
+    struct Case {
+        ir::OutputTransform output;
+        const char* tags;
+    };
+    for (const Case& c : {Case{ir::OutputTransform::Srgb, "tv,bt709,iec61966-2-1,bt709,center"}, Case{ir::OutputTransform::Rec709, "tv,bt709,bt709,bt709,center"},
+                          Case{ir::OutputTransform::DisplayP3, "tv,bt709,iec61966-2-1,smpte432,center"}, Case{ir::OutputTransform::Pq, "tv,bt2020nc,smpte2084,bt2020,topleft"}}) {
+        SCOPED_TRACE(std::string(ir::name(c.output)));
+        AssemblyRequest q;
+        q.chunks = hevc("nvenc-360p.hevc", 2);
+        q.frames = 48;
+        q.output_transform = c.output;
+        q.output = at("out.mp4");
+        std::string error;
+        ASSERT_TRUE(assemble(q, &error)) << error;
+        EXPECT_EQ(probe(q.output, "v:0", "stream=color_range,color_space,color_transfer,color_primaries,chroma_location"), std::string(c.tags) + "\n");
+        const RunResult r = run(pinnedTool("ffprobe"), {"-v", "error", "-show_entries", "stream_side_data", "-of", "default=nw=1", q.output});
+        std::string display;
+        for (char ch : r.out) display += ch == '\n' ? '|' : ch;
+        for (size_t p; (p = display.find("side_data_type=")) != std::string::npos;) display.erase(p, 15);
+        EXPECT_EQ(display, c.output == ir::OutputTransform::Pq ? kDisplay : "");
+    }
+    AssemblyRequest q;
+    q.chunks = {chunk("a.mkv", 0, 4, "60", kFfv1)};
+    q.frames = 4;
+    q.output_transform = ir::OutputTransform::Pq;
+    q.output = at("out.mkv");
+    std::string error;
+    EXPECT_FALSE(assemble(q, &error));
+    EXPECT_NE(error.find("PQ"), std::string::npos) << error;
 }
 
 TEST_F(Assembly, AnMp4IsOfHevcStreamsOfOneKind) {
