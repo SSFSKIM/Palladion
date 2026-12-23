@@ -147,6 +147,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     Serial holdUntil = 0;  // testing (holdFrees): frees answer this serial until it has ended
     std::atomic<bool> coreCounts{false};  // testing (releasesCountedByCore): countsReleases false, free counts nothing
     uint64_t heldFrees = 0;
+    std::atomic<int64_t> freeTakesUs{0};  // testing (slowFrees)
     // Testing (parkFrees): memory answered held is released by the device as `holdUntil` lands (Metal's park), and a
     // later ask of it only acknowledges. By id: the serial it waits for; then released, awaiting the acknowledgement.
     bool parkMode = false;
@@ -384,6 +385,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     }
     Serial free(const detail::Allocation& a) override {
         const bool underLock = detail::layerLocksHeld() > 0;
+        if (const int64_t us = freeTakesUs.load()) std::this_thread::sleep_for(std::chrono::microseconds(us));
         std::lock_guard<std::mutex> l(m);
         if (releasedParked.erase(a.id)) {  // released as its serial landed: acknowledged, and its id reusable now
             if (auto q = quarantine.find(a.id); q != quarantine.end()) {
@@ -659,9 +661,11 @@ std::unique_ptr<TraceDevice> TraceDevice::create(DeviceClass cls, const DeviceOp
     return create(cls, factsFor(cls), options);
 }
 
-std::unique_ptr<TraceDevice> TraceDevice::create(DeviceClass cls, const DeviceFacts& facts, const DeviceOptions& options) {
+std::unique_ptr<TraceDevice> TraceDevice::create(DeviceClass cls, const DeviceFacts& facts, const DeviceOptions& options,
+                                                 std::optional<uint64_t> systemBudget) {
     auto b = std::make_unique<Backend>();
     b->facts_ = facts;
+    b->systemBudget = systemBudget, b->tellsBudget = systemBudget.has_value();
     std::unique_ptr<TraceDevice> t(new TraceDevice);
     t->backend_ = b.get();
     std::string error;
@@ -880,6 +884,8 @@ void TraceDevice::parkFrees(Serial until) {
     backend_->holdUntil = until;
     backend_->parkMode = until != 0;
 }
+
+void TraceDevice::slowFrees(std::chrono::microseconds each) { backend_->freeTakesUs = each.count(); }
 
 void TraceDevice::releasesCountedByCore(bool on) { backend_->coreCounts = on; }
 

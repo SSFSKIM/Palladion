@@ -50,7 +50,9 @@ public:
     ~TraceDevice();
     // A device of `cls`, reporting `facts` (factsFor(cls) when not given), under `options` (its budgets included).
     static std::unique_ptr<TraceDevice> create(DeviceClass cls, const DeviceOptions& options = {});
-    static std::unique_ptr<TraceDevice> create(DeviceClass cls, const DeviceFacts& facts, const DeviceOptions& options);
+    // `systemBudget`: what the system lets the process hold as the device opens (memoryBudget below; none: not told).
+    static std::unique_ptr<TraceDevice> create(DeviceClass cls, const DeviceFacts& facts, const DeviceOptions& options,
+                                               std::optional<uint64_t> systemBudget = {});
 
     // A device of `cls` whose submissions complete on their own, cleanly and in order, on a thread of the device's,
     // each at the earliest `latencyUs` after it was made (so that a submission made soon after another finds it in
@@ -164,9 +166,12 @@ public:
     void refusePassOpensAfter(uint64_t count);
     // Testing: every free and unplacing answers `until` (does nothing) while submission `until` has not completed, as
     // a backend whose own queued work still names what it was asked to free answers (BackendImpl::free); 0 ends it.
+    // `until` is a submission's serial: with a mark's, which completes nothing here, reclaim() asks again for ever.
     // And how many it answered so.
     void holdFrees(Serial until);
     uint64_t heldFrees() const;
+    // Testing: every free of memory takes this long on the thread that makes it, as a driver's does (0: none, the default).
+    void slowFrees(std::chrono::microseconds each);
     // Testing, as Metal parks a removal (device_mtl.mm, releaseParked): like holdFrees, but the device itself releases
     // each memory it answered held when submission `until` completes, on the completing thread, and a free asked again
     // after that only acknowledges the release (answers 0, releasing nothing). A parked free keeps its allocation's

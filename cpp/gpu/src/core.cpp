@@ -691,8 +691,9 @@ public:
         m_.unlock(taken_);
     }
     void runTaken() { runAll(taken_); }  // unlocked
-    // The two waits the threading model allows on the device's lock (wait(serial) and the reclaim thread's) go through
-    // here: a hold that waits has nothing deferred, run already or never made (asserted in builds with assertions).
+    // The waits the threading model allows on the device's lock (wait(serial), the reclaim thread's, an owner's reclaim
+    // for another thread's frees and a close for the delivering thread) go through here: a hold that waits has nothing
+    // deferred, run already or never made (asserted in builds with assertions).
     template <class Cv, class... A>
     auto waitOn(Cv& cv, A&&... a) {
         assert(owns_ && taken_.empty() && m_.nothingDeferred() && "a hold waited with callbacks deferred");
@@ -1032,7 +1033,7 @@ public:
     }
     FramePool pool;  // a root's: the memory of the frames admitted under it
     // The frame budget's, under the device's lock: how much memory of `systemKinds` new frames may bring the pool to while
-    // the system has less for the process than it holds (DeviceImpl::followSystemBudget). An estimate's bound, so it
+    // the system leaves the process little (DeviceImpl::followSystemBudget). An estimate's bound, so it
     // refuses nothing for good and holds back no frame admitted already (DeviceImpl::admitOnce).
     static constexpr uint64_t kNotLowered = ~0ull;
     uint64_t systemBound = kNotLowered;
@@ -2436,31 +2437,46 @@ public:
             if (p.idle.takeId(a.kind, a.bytes, a.id, c)) retiredIdle(c.alloc), retirePoolChunk(root, c.alloc, true);
         }
     }
-    // Under the lock: the system's budget as a reclaim step read it. While the process holds more than it, the step frees
-    // everything idle of the kinds the budget counts (true: it sweeps them), as for a device's refusal, and new frames
-    // are held to what is left; from then the bound follows each reading, until the frame budget's limit fits. What
-    // changed, said once each way, goes to `said`.
+    // Under the lock: the system's budget as the device's opening or a reclaim step read it, and the frame pool's bound by
+    // it, for new frames. Two things lower it, and each reading moves it both ways:
+    //  - the pool's share of the reading (kFrameShare), where the limit is the device's default (no owner set one).
+    //    A budget close under the heap's size is an empty device's (the driver keeps some): the limit holds.
+    //  - the process holding more than the budget. The step then frees everything idle of the kinds the budget counts (true:
+    //    it sweeps them), as for a device's refusal, and new frames are held to what is left, until the limit fits again.
+    // What changed, said once each way, goes to `said`.
     bool followSystemBudget(const BackendImpl::MemoryBudget& m, std::string& said) {
-        const uint64_t was = frame_->systemBound;
+        // The limit to come back to: the default even while an owner lowers it for a time, as the daemon does to empty
+        // the pool, or its return would find no bound until the next reading.
+        const bool shared = frame_->limit() <= defaultFrameLimit_;
+        const uint64_t was = frame_->systemBound, limit = shared ? defaultFrameLimit_ : frame_->limit();
         const bool over = m.used > m.budget;
-        if (!over && was == BudgetImpl::kNotLowered) return false;
-        // Its room: the budget, less what the process holds beside the frame pool, the idle rest counted as gone.
-        uint64_t mine = satAdd(FramePool::sum(frame_->pool.heldBy, m.kinds), m.budget);
-        if (over) {
-            mine = satAdd(mine, kept_.bytesOf(m.kinds));
-            for (const BudgetImpl* b : {resident_.get(), derived_.get(), surface_.get()})
-                mine = satAdd(mine, b->pool.idleOf(m.kinds));
+        uint64_t to = limit;
+        if (shared && m.budget) {
+            const uint64_t share = m.budget / kFrameShare;
+            if (share < limit - limit / (was == BudgetImpl::kNotLowered ? 16 : 32)) to = share;
         }
-        const uint64_t to = mine - std::min(mine, m.used);
+        if (over || systemShort_) {
+            // Its room: the budget, less what the process holds beside the frame pool, the idle rest counted as gone.
+            uint64_t mine = satAdd(FramePool::sum(frame_->pool.heldBy, m.kinds), m.budget);
+            if (over) {
+                mine = satAdd(mine, kept_.bytesOf(m.kinds));
+                for (const BudgetImpl* b : {resident_.get(), derived_.get(), surface_.get()})
+                    mine = satAdd(mine, b->pool.idleOf(m.kinds));
+            }
+            const uint64_t room = mine - std::min(mine, m.used);
+            systemShort_ = room < limit;
+            to = std::min(to, room);
+        }
         frame_->systemKinds = m.kinds;
-        frame_->systemBound = to < frame_->limit() ? to : BudgetImpl::kNotLowered;
+        frame_->systemBound = to < limit ? to : BudgetImpl::kNotLowered;
         if (frame_->systemBound > was) frame_->marked();  // room for a waiting frame
-        if (was == BudgetImpl::kNotLowered) reclaimCv_.notify_all();  // the thread's to follow, whoever's step this is
+        const bool lowered = was == BudgetImpl::kNotLowered && to < limit;
+        if (lowered) reclaimCv_.notify_all();  // the thread's to follow, whoever's step this is
         auto mib = [](uint64_t b) { return std::to_string(b >> 20) + " MiB"; };
-        if (was == BudgetImpl::kNotLowered && to < frame_->limit())
-            said = "the system lets this process hold " + mib(m.budget) + " of device memory and it holds " + mib(m.used) +
-                   ": idle memory goes, and new frames get " + mib(to) + " of the frame pool's " + mib(frame_->limit());
-        else if (was != BudgetImpl::kNotLowered && frame_->systemBound == BudgetImpl::kNotLowered)
+        if (lowered)
+            said = "the system lets this process hold " + mib(m.budget) + " of device memory and it holds " + mib(m.used) + ": " +
+                   (over ? "idle memory goes, and " : "") + "new frames get " + mib(to) + " of the frame pool's " + mib(limit);
+        else if (was != BudgetImpl::kNotLowered && to >= limit)
             said = "the system has device memory again: new frames get the whole frame pool";
         return over;
     }
@@ -2965,7 +2981,8 @@ public:
         if (!k.armed) return;
         // Only the first arrival is held at these: a test holds one call there and goes on with the rest.
         if ((p == ParkPoint::PipelineCreate || p == ParkPoint::Commit || p == ParkPoint::Pin || p == ParkPoint::Growth ||
-             p == ParkPoint::Create || p == ParkPoint::Made || p == ParkPoint::Driven || p == ParkPoint::Exiting) &&
+             p == ParkPoint::Create || p == ParkPoint::Made || p == ParkPoint::Freed || p == ParkPoint::Driven ||
+             p == ParkPoint::Exiting) &&
             k.parked)
             return;
         k.parked = true;
@@ -3053,6 +3070,7 @@ public:
     // Frees taken off the lists and not yet published (a reclaim step's, an owner's at an idle point): memory that can
     // come back (E6: nothingBack) while their lock is let go.
     uint64_t freesInProgress_ = 0;
+    std::condition_variable_any freesEnded_;  // none is in progress any more: an owner's reclaim waits for it
     KeptMemory kept_;  // idle staging and kept resident ranges
     uint64_t stagingHeld_ = 0, stagingIdle_ = 0, stagingMade_ = 0, stagingReused_ = 0;
     std::unordered_map<uint64_t, std::vector<KeptImage>> keptImages_;
@@ -3062,6 +3080,10 @@ public:
     std::chrono::steady_clock::duration paused_{};  // of the device's life, the idle time before the current pause
     bool pressure_ = false, stopping_ = false;
     std::optional<SystemMemory> systemMemory_;  // as the backend last reported it; none: it has reported none
+    // The default limits, each a fraction of the device's memory: a half for frames, an eighth each for the rest.
+    static constexpr uint64_t kFrameShare = 2, kOtherShare = 8;
+    uint64_t defaultFrameLimit_ = 0;  // the frame budget's where no owner sets one: its bound then follows the same share
+    bool systemShort_ = false;        // the process held more than its budget, and the limit does not fit yet
     // While the frame pool's bound is lowered (BudgetImpl::systemBound), when a step is due to read the system's budget again.
     std::chrono::steady_clock::time_point budgetReadDue_;
     static constexpr std::chrono::milliseconds kBudgetReadEvery{1000}, kStaleReadAgain{10};
@@ -5773,16 +5795,27 @@ DeviceImpl::DeviceImpl(std::unique_ptr<BackendImpl> b, const DeviceOptions& o, D
     : backend_(std::move(b)), opts_(o), facts_(std::move(f)), class_(c), api_(apiOf(c)) {
     backend_->core = this;
     if (!opts_.reclaimIdleMs) opts_.reclaimIdleMs = defaultReclaimIdleMs(c);
-    // The default total is a fraction of what the device reports: a half for frames, an eighth each for the rest.
     const uint64_t total = facts_.limits.memoryBudget ? facts_.limits.memoryBudget : (uint64_t(4) << 30);
     auto pick = [](uint64_t set, uint64_t dflt) { return set ? set : dflt; };
-    resident_ = std::make_unique<BudgetImpl>(this, "resident", pick(o.budgets.resident, total / 8), nullptr);
-    derived_ = std::make_unique<BudgetImpl>(this, "derived", pick(o.budgets.derived, total / 8), nullptr);
-    frame_ = std::make_unique<BudgetImpl>(this, "frame", pick(o.budgets.frame, total / 2), nullptr);
-    surface_ = std::make_unique<BudgetImpl>(this, "surface", pick(o.budgets.surface, total / 8), nullptr);
+    resident_ = std::make_unique<BudgetImpl>(this, "resident", pick(o.budgets.resident, total / kOtherShare), nullptr);
+    derived_ = std::make_unique<BudgetImpl>(this, "derived", pick(o.budgets.derived, total / kOtherShare), nullptr);
+    frame_ = std::make_unique<BudgetImpl>(this, "frame", pick(o.budgets.frame, total / kFrameShare), nullptr);
+    if (!o.budgets.frame) defaultFrameLimit_ = total / kFrameShare;
+    surface_ = std::make_unique<BudgetImpl>(this, "surface", pick(o.budgets.surface, total / kOtherShare), nullptr);
     m_.onRelease(&DeviceImpl::decideHook, this);
     window_.resize(completions::kWindow);
     failures_.resize(completions::kFailures);
+    // What the system leaves is met before the first frame: the limits say nothing of it.
+    if (const std::optional<BackendImpl::MemoryBudget> system = backend_->memoryBudget()) {
+        std::string said;
+        {
+            DeviceLock l(m_);
+            (void)followSystemBudget(*system, said);  // nothing is idle yet
+            systemRead_ = *system, budgetReadAt_ = std::chrono::steady_clock::now();
+            budgetReadDue_ = budgetReadAt_ + kBudgetReadEvery;
+        }
+        if (!said.empty()) std::fprintf(stderr, "palladion gpu: %s\n", said.c_str());
+    }
     if (opts_.reclaimThread) reclaimer_ = std::thread([this] { reclaimLoop(); });
     backend_->watchSystemMemory();  // reports into the core: never under its lock
 }
@@ -6285,7 +6318,10 @@ Reclaimed DeviceImpl::reclaimStep() {
     parkAt(ParkPoint::Freed);  // testing: its frees made, the lock not yet taken again
     {
         DeviceLock l(m_);
-        if (!todo.empty()) --freesInProgress_, m_.changed();
+        if (!todo.empty()) {
+            m_.changed();
+            if (!--freesInProgress_) freesEnded_.notify_all();
+        }
         // Only what was freed counts and makes room: what the backend still holds goes back on the retire list, and a
         // pool's chunk (an idle staging buffer) stays counted in its pool until it is freed. What this call counts is
         // what this step released on this thread, whoever started its free (gpu.h, Reclaimed::freed): an entry asked
@@ -6405,7 +6441,25 @@ Reclaimed DeviceImpl::reclaim() {
                             "Device::reclaim called on a thread that is recording, committing, submitting or delivering"));
         return {};
     }
-    return reclaimStep();
+    const bool within = role() == Role::Reclaiming;  // a ticket called by a step of this thread's, whose free it is
+    Reclaimed out = reclaimStep();
+    // Another thread's step may be freeing what a refused call made: no return, so its end calls no ticket for the
+    // device (gpu.h, Reclaimed), and an owner that reads outstanding() meanwhile would wait for a call that never comes.
+    // Nor does the end of what that step hands back as held by a submission delivered by now: that is asked again here.
+    while (!within) {
+        {
+            DeviceUniqueLock l(m_);
+            l.waitOn(freesEnded_, [&] { return !freesInProgress_; });
+            if (std::ranges::none_of(retired_, [&](const Retired& r) { return takeable(r); })) break;
+        }
+        const Reclaimed more = reclaimStep();
+        out.pressure |= more.pressure;
+        for (size_t k = 0; k < kFrameKinds; ++k)
+            out.frameBytes[k] += more.frameBytes[k], out.deferredBytes[k] += more.deferredBytes[k];
+        out.frameChunks += more.frameChunks, out.stagingBytes += more.stagingBytes, out.keptBytes += more.keptBytes;
+        out.retiredBytes += more.retiredBytes, out.speculativeBytes += more.speculativeBytes;
+    }
+    return out;
 }
 
 FramePoolStats DeviceImpl::framePool() const {

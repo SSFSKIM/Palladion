@@ -9,6 +9,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 #include "palladion/eval/resources.h"
 #include "palladion/render/regions/counters.h"
@@ -110,40 +111,54 @@ void write(const schema::MeshData& mesh, const Metadata& layout, std::span<std::
   if (auto* counts = regions::CounterScope::current()) counts->mesh_upload_bytes += dst.size();
 }
 
+const std::string kLayout = "view3d.mesh.packed";
+constexpr std::uint32_t kVersion = 1;
+
+Metadata metadata(const loop::ResidentLayout& layout) {
+  Metadata out;
+  std::memcpy(&out, layout.metadata.data(), sizeof out);
+  return out;
+}
+
+class Loader final : public loop::ResidentLoader {
+ public:
+  explicit Loader(ResourceFn resources) : resources_(std::move(resources)) {}
+  loop::ResidentLayout measure(const ir::Hash& id) const override {
+    const Metadata m = view3d::measure(verified(bytes(id), "view3d.mesh " + id.hex()));
+    loop::ResidentLayout out;
+    out.bytes = m.index_offset + m.index_count * sizeof(uint32_t);
+    static_assert(sizeof m <= sizeof out.metadata);
+    std::memcpy(out.metadata.data(), &m, sizeof m);
+    return out;
+  }
+  // measure() has verified the bytes, and the package that has them does not change.
+  void write(const ir::Hash& id, const loop::ResidentLayout& layout, std::span<std::byte> dst) const override {
+    if (dst.size() != layout.bytes) throw std::invalid_argument("view3d.mesh " + id.hex() + ": invalid destination");
+    view3d::write(*flatbuffers::GetRoot<schema::MeshData>(bytes(id).data()), metadata(layout), dst);
+  }
+
+ private:
+  std::span<const std::uint8_t> bytes(const ir::Hash& id) const {
+    return resources_ ? resources_(id) : std::span<const std::uint8_t>{};
+  }
+  const ResourceFn resources_;
+};
+
 }  // namespace
 
-ResidentMesh acquire_mesh(loop::ResidentStore& store, const ir::Hash& hash, const ResourceFn& resources) {
-  loop::ResidentRequest req;
-  req.key = {hash, "view3d.mesh.packed", 1};
-  req.label = "view3d.mesh " + hash.hex();
+PackedMesh packed_mesh(const loop::ResidentLayout& layout) {
+  const Metadata m = metadata(layout);
+  return {m.index_offset, m.index_count, m.bounds};
+}
 
-  // A hit must not even look up the resource. On a miss the two callbacks
-  // run in order before request returns, so verification is not repeated.
-  const schema::MeshData* source = nullptr;
-  Metadata layout{};
-  const auto bytes = [&] { return layout.index_offset + layout.index_count * sizeof(uint32_t); };
-  req.measure = [&] {
-    source = &verified(resources ? resources(hash) : std::span<const std::uint8_t>{}, req.label);
-    layout = measure(*source);
-    loop::ResidentLayout out{};
-    out.bytes = bytes();
-    static_assert(sizeof(layout) <= sizeof(out.metadata));
-    std::memcpy(out.metadata.data(), &layout, sizeof layout);
-    return out;
-  };
-  req.write = [&](std::span<std::byte> dst) {
-    if (!source || dst.size() != bytes()) throw std::invalid_argument(req.label + ": invalid destination");
-    write(*source, layout, dst);
-  };
-  auto answer = store.request(req);
-  if (!answer.entry) throw std::runtime_error(answer.refusal);
-  const auto& key = answer.entry->key();
-  const auto metadata = answer.entry->metadata();
-  if (key.content != hash || key.layout != req.key.layout || key.version != req.key.version ||
-      metadata.size() < sizeof layout)
-    throw std::logic_error(req.label + ": incompatible resident entry");
-  std::memcpy(&layout, metadata.data(), sizeof layout);
-  return {std::move(answer.entry), layout.index_offset, layout.index_count, layout.bounds};
+std::shared_ptr<const loop::ResidentSet> resident_meshes(loop::ResidentStore& store, std::vector<ir::Hash> meshes,
+                                                         const ResourceFn& resources) {
+  loop::ResidentRequest req;
+  req.layout = kLayout;
+  req.version = kVersion;
+  req.contents = std::move(meshes);
+  req.loader = std::make_shared<Loader>(resources);
+  return store.request(req);
 }
 
 }  // namespace palladion::render::view3d

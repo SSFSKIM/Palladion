@@ -228,7 +228,6 @@ public:
         leaving_ = true;
         importer_.join();
         opener_.join();
-        if (stripsOpener_.joinable()) stripsOpener_.join();
         // In dependency order: the session's resources, the session, CUDA's view of the memory, the surfaces, the host.
         if (cuda_.ctx) {
             Current c(cuda_);
@@ -252,6 +251,7 @@ public:
 
     const VideoFormat& format() const override { return o_.format; }
     uint32_t ring() const override { return uint32_t(slots.size()); }
+    bool takesRows() const override { return !strips.empty(); }
 
     // Makes the surfaces, which the loop needs at once, and starts the rest on the opening thread.
     std::string open(gpu::Device& d) {
@@ -267,11 +267,13 @@ public:
         opening_.surfacesNs = since(t);
         opener_ = std::thread([this, t] {
             std::string why = openRest();
-            std::lock_guard l(openM_);
+            std::unique_lock l(openM_);
             opening_.readyNs = since(t);
             openFailure_ = std::move(why);
             open_ = true;
             opened_.notify_all();
+            l.unlock();
+            openStrips();
         });
         // Beside the session's opening and then beside the pictures, in the order the loop takes a fresh ring. A picture
         // that comes before its surface's turn imports it itself.
@@ -288,6 +290,10 @@ public:
         std::unique_lock l(openM_);
         opened_.wait(l, [&] { return open_; });
         return openFailure_;
+    }
+    std::string refused() const override {
+        std::lock_guard l(openM_);
+        return openFailure_.empty() ? stripsFailure_ : openFailure_;
     }
     LoopEncoderOpening opening() const override {
         std::lock_guard l(openM_);
@@ -323,20 +329,7 @@ public:
         broken_ |= failed;
     }
 
-    // The strips' sessions, opened on a thread of their own from the first call on; one thread asks.
-    void openStrips() {
-        if (stripsOpener_.joinable()) return;
-        stripsOpener_ = std::thread([this] {
-            const auto t = Clock::now();
-            std::string why = openStripSessions();
-            std::lock_guard l(openM_);
-            stripsFailure_ = std::move(why);
-            stripsOpen_ = true;
-            stripsNs_ = since(t);
-            opened_.notify_all();
-        });
-    }
-    // After openStrips(): waits. Empty, or why there are none.
+    // Waits for the strips' sessions. Empty, or why there are none.
     std::string stripsOpened(uint64_t* ns) {
         std::unique_lock l(openM_);
         opened_.wait(l, [&] { return stripsOpen_; });
@@ -507,10 +500,22 @@ private:
         return why;
     }
 
+    // Behind the first session, on its thread: the first pictures are whole, and need none of these.
+    void openStrips() {
+        if (strips.empty() || leaving_) return;
+        const auto t = Clock::now();
+        std::string why = openFailure_.empty() ? openStripSessions() : openFailure_;
+        std::lock_guard l(openM_);
+        stripsFailure_ = std::move(why);
+        stripsOpen_ = true;
+        stripsNs_ = since(t);
+        opened_.notify_all();
+    }
     std::string openStripSessions() {
         Current c(cuda_);
         for (size_t i = 1; i < sessions_.size(); ++i)
-            if (std::string why = openSession(sessions_[i]); !why.empty()) return "strip " + std::to_string(i - 1) + ": " + why;
+            if (leaving_) return "closed while they opened";
+            else if (std::string why = openSession(sessions_[i]); !why.empty()) return "strip " + std::to_string(i - 1) + ": " + why;
         std::string why;
         const auto writer = HevcStrips::create(wholeSets(), strips, &why);
         return writer ? writer->open(stripSets()) : why;
@@ -650,14 +655,14 @@ private:
     bool open_ = false;  // the opening thread is done, well or not
     std::string openFailure_;
     LoopEncoderOpening opening_;  // the opening thread's until then
-    bool stripsOpen_ = false;     // the strips' opening thread is done, well or not
+    bool stripsOpen_ = false;     // the opening thread is done with the strips' sessions, well or not
     std::string stripsFailure_;
     uint64_t stripsNs_ = 0;
     std::mutex buffersM_;
     std::mutex importM_;
     std::condition_variable imported_;
     std::atomic<bool> leaving_ = false;
-    std::thread opener_, importer_, stripsOpener_;  // use all of the above
+    std::thread opener_, importer_;  // use all of the above
 };
 
 class NvencLoopSink final : public LoopEncoderSink {
@@ -710,17 +715,22 @@ public:
             const bool cut = first == partEnd_;
             if (cut) partEnd_ += parts_[++part_];
             n = std::min({o.count - at, most, partEnd_ - first});
-            const Queued q{index, first, n, 0, at != 0, at + n == o.count, first + n == partEnd_};
+            Queued q{index, first, n, 0, at != 0, at + n == o.count, first + n == partEnd_};
             const bool key = !any_ || cut || first - key_ >= encoder_->interval || first + n - last_ > kReach ||
                              (rule_ && rule_->restarts());
+            // Frames whose keys differ and whose pictures don't: only their rows can tell.
+            if (!at && !key && encoder_->repeats() && shows(o)) {
+                hold(q);
+                continue;
+            }
             if (key) key_ = first;
             last_ = first;
             any_ = true;
+            shownRows_ = o.rows;
             if (!rule_) {
                 encode(q, key, false, 0);
                 continue;
             }
-            if (o.rows) encoder_->openStrips();
             rule_->add(q, o.rows, key, q.ends, planned_);
             encodePlanned();
         }
@@ -774,7 +784,31 @@ private:
         bool again = false;             // an earlier picture is of the same surface
         bool last = true;               // the surface goes back once this picture's bitstream is here
         bool ends = false;              // its part
+        bool equal = false;             // no picture for the encoder, and no surface: `count` more of the one before
     };
+
+    // Whether a commit shows what the last picture does.
+    bool shows(const render::loop::Output& o) const {
+        return o.rows && shownRows_ && *o.rows == *shownRows_;
+    }
+    // The last picture stands for these frames too, and their own surface is free at once. The committer's own.
+    void hold(Queued q) {
+        if (q.last) release(q.index);  // else a later part of the same run is a key frame made from it
+        q.equal = true;
+        Queued* before = rule_ ? rule_->newest() : nullptr;
+        {
+            std::lock_guard l(m_);
+            ++stats_.equal;
+            if (!before) {
+                queue_.push_back(q);
+                work_.notify_one();
+                return;
+            }
+        }
+        before->count += q.count;
+        before->ends = q.ends;
+        if (q.ends) decide();
+    }
 
     // The committer's own, with every picture in order: gives one to the encoder. Whatever becomes of it, its surface
     // comes back with the last picture of its commit.
@@ -802,7 +836,7 @@ private:
                 stats_.inStrips += strips;
                 stats_.strips += uint32_t(std::popcount(changed));
                 queue_.push_back(q);
-                stats_.mostQueued = std::max(stats_.mostQueued, uint32_t(queue_.size()));
+                stats_.mostQueued = std::max(stats_.mostQueued, ++encoding_);
                 work_.notify_one();
                 return;
             }
@@ -889,6 +923,24 @@ private:
                 if (!ok) fail();
                 break;
             }
+            if (q.equal) {
+                bool good = false;
+                {
+                    std::lock_guard l(m_);
+                    queue_.pop_front();
+                    good = failure_.empty();
+                }
+                freed_.notify_all();
+                if (!good) continue;
+                const auto t = Clock::now();
+                bool ok = repeats_.more(q.count);
+                if (ok && q.ends) ok = repeats_.endPart(), open = false;
+                if (ok && q.ends) partWritten();
+                std::lock_guard l(m_);
+                stats_.writeNs += since(t);
+                if (!ok) fail();
+                continue;
+            }
             auto t = Clock::now();
             std::string why = encoder_->collect(encoder_->slots[q.index], q.which, parts);
             const uint64_t waited = since(t);
@@ -902,6 +954,7 @@ private:
             {
                 std::lock_guard l(m_);
                 queue_.pop_front();
+                --encoding_;
                 stats_.waitNs += waited;
                 write = failure_.empty();
                 stats_.coded += write;
@@ -919,16 +972,18 @@ private:
             } else {  // the encoder's own bytes, which the writer might refuse
                 ok = putOut({{&whole, 1}, whole.size()});
             }
-            if (ok && q.ends) {
-                if (written_) written_(writing_);
-                ++writing_;
-            }
+            if (ok && q.ends) partWritten();
             std::lock_guard l(m_);
             stats_.writeNs += since(t);
             if (!ok) fail();
         }
         std::lock_guard l(m_);
         stats_.collectCpuNs = threadCpu();
+    }
+
+    void partWritten() {
+        if (written_) written_(writing_);
+        ++writing_;
     }
 
     // One access unit of the encoder's bitstreams. On the collecting thread.
@@ -984,9 +1039,11 @@ private:
     mutable std::mutex m_;
     std::condition_variable work_, freed_;
     std::function<void(std::uint32_t)> wake_;
-    std::deque<Queued> queue_;  // pictures with the encoder, oldest first
+    std::deque<Queued> queue_;  // pictures with the encoder and frames equal to one of them, oldest first
+    uint32_t encoding_ = 0;     // of them, pictures
     uint32_t next_ = 0;
     uint32_t key_ = 0, last_ = 0;  // the first frames of the last key picture and of the last picture; the committer's own
+    std::shared_ptr<const render::loop::RowHashes> shownRows_;  // the last picture's; the committer's own
     uint32_t part_ = 0, partEnd_;  // the committer's own: the part it is in, and the first frame after it
     uint32_t writing_ = 0;         // the collecting thread's own: the part it is in
     uint64_t slotsBefore_ = 0;     // the committer's own
@@ -1008,7 +1065,7 @@ private:
 }  // namespace
 
 std::string streamSettings(const LoopEncoderOptions& o) {
-    return "loop/1 nvenc hevc p1 hq qp " + std::to_string(o.qp) + " key " + std::to_string(keyInterval(o)) +
+    return "loop/2 nvenc hevc p1 hq qp " + std::to_string(o.qp) + " key " + std::to_string(keyInterval(o)) +
            (o.repeats ? " repeats" : " every") + 
            (stripRows(o).empty() ? "" : " strips/1 " + std::to_string(kStrips) + " ahead " + std::to_string(ahead(std::max(o.ring, 1u))));
 }

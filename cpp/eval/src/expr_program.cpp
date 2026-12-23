@@ -366,6 +366,40 @@ struct Run {
 };
 
 void Program::evaluate(const Point& pt, std::span<double> out) const {
+  if (loops_ == 0) {
+    // The values of a program with no loop, which is nearly every one, evaluated once a frame for a clip
+    // in force and wherever an instant is asked alone: the same rules in the same order as Run, the
+    // arithmetic written here (each is one IEEE operation, the table's own) and no allocation a call.
+    thread_local std::vector<double> scratch;
+    if (scratch.size() < nodes_.size()) scratch.resize(nodes_.size());
+    double* const v = scratch.data();
+    const std::uint32_t* const from = operands_.data();
+    const std::size_t count = nodes_.size();
+    for (std::size_t i = 0; i < count; ++i) {
+      const Node& n = nodes_[i];
+      const std::uint32_t* const x = from + n.first;
+      switch (n.op) {
+        case ExprOp::Const: v[i] = n.value; break;
+        case ExprOp::Time: v[i] = pt.time; break;
+        case ExprOp::Read: v[i] = pt.reads[n.index]; break;
+        case ExprOp::Param: v[i] = pt.params[n.index]; break;
+        case ExprOp::Add: v[i] = v[x[0]] + v[x[1]]; break;
+        case ExprOp::Sub: v[i] = v[x[0]] - v[x[1]]; break;
+        case ExprOp::Mul: v[i] = v[x[0]] * v[x[1]]; break;
+        case ExprOp::Div: v[i] = v[x[0]] / v[x[1]]; break;
+        case ExprOp::Neg: v[i] = -v[x[0]]; break;
+        case ExprOp::Lt: v[i] = v[x[0]] < v[x[1]] ? 1.0 : 0.0; break;
+        case ExprOp::Le: v[i] = v[x[0]] <= v[x[1]] ? 1.0 : 0.0; break;
+        case ExprOp::Select: v[i] = v[x[0]] != 0 ? v[x[1]] : v[x[2]]; break;
+        default: {
+          const double a[3] = {v[x[0]], n.count > 1 ? v[x[1]] : 0, n.count > 2 ? v[x[2]] : 0};
+          v[i] = op_row(n.op).value(a, OpContext{n.value, n.index, -1, n.table});
+        }
+      }
+    }
+    for (std::size_t i = 0; i < outputs_.size(); ++i) out[i] = v[outputs_[i]];
+    return;
+  }
   Run<ValueD> r(*this);
   r.point = &pt;
   r.top();

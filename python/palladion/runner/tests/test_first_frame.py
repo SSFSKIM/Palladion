@@ -38,9 +38,9 @@ def run(monkeypatch, tmp_path):
     rt = Path(tempfile.mkdtemp(prefix="pldff-", dir="/tmp"))
     monkeypatch.setenv("PALLADION_RUNTIME_DIR", str(rt))
 
-    def go(body: str, *args):
+    def go(body: str, *args, script: str = ""):
         out = tmp_path / ("at" if args else "plain")
-        (tmp_path / "scene.py").write_text(HEAD + body + TAIL)
+        (tmp_path / "scene.py").write_text(script or HEAD + body + TAIL)
         p = subprocess.run([sys.executable, str(RUN), str(tmp_path / "scene.py"), "--build", "--out", str(out), *args],
                            capture_output=True, text=True,
                            env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[3])})
@@ -68,6 +68,34 @@ def test_the_copy_draws_the_frame_and_the_package_is_the_same(run) -> None:
     assert [j["job"] for j in report["jobs"]] == ["build", "frame"]  # as where the whole scene's was drawn
     plain = run("")
     assert plain[0] == 0 and "first_frame" not in plain[1] and plain[5] == package
+
+
+CORE = """import palladion
+from palladion.core import Path, Scene, Tracker
+s = Scene(fps=10)
+s.timeline = s.seq(first := s.beat(1.), second := s.beat(1.))
+square, x = [0, 1, 1, 4], Tracker()
+a, late = (Path(square, [(0., 0.), (1., 0.), (0., 1.)], key=k) for k in ("a", "late"))
+late.visible = False
+late.tween("visible", start=1., to=1., during=second)
+x.tween("value", start=(0., 0.), to=(1., 0.), during=first)
+a.translation = (x.read("value"), 0., 0.)
+a.fill_opacity = late.fill_opacity = 1.
+def turn(p, *now):
+    print("traced")
+    return tuple(v + p for v in now)
+a.progress("scale", turn, during=second)
+s.add(x, a, late)
+palladion.run(s)
+"""
+
+
+def test_a_core_scene_has_its_frame_first_too(run) -> None:
+    at, plain = run("", *AT, script=CORE), run("", script=CORE)
+    assert at[0] == plain[0] == 0, at[3]
+    assert [who for who, _ in at[2]] == ["False"] and at[1]["first_frame"]["same"] is True
+    assert at[5] == plain[5] and at[4] == plain[4]
+    assert [x for x in at[3].splitlines() if x != "palladion: frame 5"] == plain[3].splitlines()
 
 
 def test_what_the_script_gives_once_is_the_whole_builds(run) -> None:

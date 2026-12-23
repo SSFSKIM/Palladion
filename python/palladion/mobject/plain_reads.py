@@ -231,10 +231,31 @@ def deepcopy_at_line(handle, memo):
     return result
 
 
+def _passed() -> set:
+    """The ids of the reads in what the author passed to the call that led here: the arguments of the
+    outermost of the package's own calls, a method of the axes or a constructor as much as the read."""
+    from palladion import expr as X
+    from palladion.expr.containers import expressions
+
+    call, above = None, sys._getframe(1)
+    while above is not None and _internal(above.f_code.co_filename):
+        call, above = above, above.f_back
+    code = call.f_code
+    count = code.co_argcount + code.co_kwonlyargcount + sum(bool(code.co_flags & bit) for bit in (0x04, 0x08))
+    values = [call.f_locals.get(name) for name in code.co_varnames[:count]]
+    return {id(x) for e in expressions(values, []) for x in X.leaves(e) if x.op == X.Op.Read}
+
+
 def _at_line(state, value):
-    """Return the held numbers, not aliases to the trackers that supplied
-    them. The drawing itself (including an independent copy) keeps its
-    authored relationships. Unproved bindings retain their I1 guards."""
+    """After a play a plain read describes the object as the plays left it, in
+    numbers and not aliases to the trackers that supplied them. Where the
+    author passes it a value that changes, the answer changes too, and then
+    what the object itself follows (its trackers, its formula, its range) is
+    read live as well: `ax.i2gp(x.value, curve)` stays on a curve that bends.
+    Only where the object stands is the one the plays left; what also moves
+    with the object is read of `.live`. The drawing itself (including an
+    independent copy) keeps its authored relationships. Unproved bindings
+    retain their I1 guards."""
     from palladion import expr as X
     from palladion.expr.containers import expressions, mapped
 
@@ -245,6 +266,8 @@ def _at_line(state, value):
     numbers = {id(e): fold(new) for e, new in zip(roots, held, strict=True)}
     if any(isinstance(v, X.Expr) for v in numbers.values()):
         return value  # no hybrid of a literal prefix and a live dependency
+    if _passed().intersection(id(x) for e in roots for x in X.leaves(e)):
+        return value
 
     def concrete(v):
         # Repack numeric arrays inside composite getters too: they must

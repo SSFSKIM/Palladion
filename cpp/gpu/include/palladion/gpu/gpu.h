@@ -130,7 +130,9 @@ enum class Mutation : uint8_t {
 const char* mutationName(Mutation);
 
 struct BudgetLimits {
-    // Zero: a fraction of what the device reports (DeviceLimits::memoryBudget); a machine may cap it in machine.env.
+    // Zero: a fraction of the device's memory (DeviceLimits::memoryBudget), the same whatever else holds it as the device
+    // opens; a machine may cap it in machine.env. The frame budget's default is met by as much of what the system leaves
+    // this process, reading by reading (Room, "The system's budget"); a limit an owner sets is not.
     // The fractions are tuning, N4's to set for production.
     uint64_t resident = 0, derived = 0, frame = 0, surface = 0;
 };
@@ -889,18 +891,24 @@ struct SurfaceAnswer {
 // next step, which frees every pool's idle chunks and the idle staging and kept ranges), or the system's budget passed
 // (below); and the trim past the floor once the device has been idle for its time.
 // The system's budget, where the driver tells one (VK_EXT_memory_budget: what the process may hold now of the heap the
-// GPU's own memory comes from): each reclaim step reads it, and none is read between steps. It is met in two ways:
+// GPU's own memory comes from): it is read as the device opens and by each reclaim step, never between steps. It is met
+// in three ways:
+//  - A share of it: where no owner set the frame budget's limit, new frames are held to the fraction of the reading that
+//    the limit is of the device's memory (a half), so that on a device others fill, frames leave the rest of what is
+//    there to the other budgets. It follows each reading, down and up, and the limit holds again once the reading is
+//    close to the heap's size. The other budgets have no such bound: the device's refusal is theirs.
 //  - Little left: the budget is less than DeviceOptions::lowHeadroomBytes above what the process holds. That is the
 //    system's warning level (Release), so an idle device's memory goes after the shorter time and a running loop's
 //    stays. The reclaim thread takes a step to read it when that shorter time has passed with idle memory a trim would
 //    take, and again each time it passes until the idle time itself; a device at work takes none for it.
 //  - Passed: the process holds more than the budget (below).
 // A driver whose budget is what is free and what the process holds together (NVIDIA's on Linux, read on 615.71) never
-// tells a process that it is over it: there the first way alone ever acts. The second is for a driver that asks for
-// memory back, or keeps a part of the heap out of its budget.
-// The second way counts that heap's memory alone, on a discrete GPU neither staging nor readback memory. A step frees
-// everything idle of that heap. From then new frames are held to what is left of it beside the other frames', until
-// the frame budget's limit fits again. Meanwhile the device's reclaim thread reads it once a second; on a device
+// tells a process that it is over it: there the last way never acts. It is for a driver that asks for memory back, or
+// keeps a part of the heap out of its budget.
+// Passed, a step frees everything idle of that heap, and from then new frames are held to what is left of it beside the
+// other frames', until the frame budget's limit fits again.
+// The bound, a share's or what is left, counts that heap's memory alone, on a discrete GPU neither staging nor readback
+// memory. While it is lowered the device's reclaim thread reads the budget once a second; on a device
 // without one, each Device::reclaim its owner calls does. The bound is an
 // estimate's, so it refuses nothing for good: a frame larger than it waits until no other frame has memory of that
 // heap, and an admitted frame's growth goes by the limit. The budget's rise is a marked change (below).
@@ -2003,7 +2011,9 @@ public:
     // let memory go while a room ticket is out or it wants the memory returned to the device (nothing else frees it
     // before the device closes, and a wait on the device is served by the free, not by the drop). Called on a thread
     // that is recording, committing, submitting or delivering (inside a hook), it is refused: not allowed, nothing
-    // done, and an error counted. What it answers is Reclaimed.
+    // done, and an error counted. It returns once no free is in progress on another thread either (the reclaim thread's),
+    // but from a room ticket's call inside a step: what outstanding() then counts as a pending free waits for a submission
+    // not yet delivered, or began since. What it answers is Reclaimed, which counts this call's own releases alone.
     virtual Reclaimed reclaim() = 0;
     // What may still come back, or is still being made (Outstanding), from any thread: a snapshot under one hold of the
     // device's lock, which changes nothing.

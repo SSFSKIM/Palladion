@@ -11,7 +11,6 @@
 
 #include "palladion/gpu/trace.h"
 #include "store.h"
-#include "palladion/render/loop/residency.h"
 #include "palladion/render/regions/counters.h"
 
 namespace palladion::render::view3d {
@@ -33,8 +32,17 @@ ResourceFn resource(const Bytes& bytes) {
   return [&bytes](const ir::Hash&) { return std::span<const std::uint8_t>(bytes); };
 }
 
-void expect_mesh(const ResidentMesh& mesh, const std::vector<float>& vertices, const std::vector<std::uint32_t>& indices) {
-  const auto& range = TestStore::range(*mesh.entry);
+// One mesh, loaded.
+struct Loaded : PackedMesh {
+  std::shared_ptr<const loop::ResidentSet> set;
+};
+Loaded load(TestStore& store, const Bytes& bytes) {
+  const auto set = resident_meshes(store, {ir::blake3(bytes)}, resource(bytes));
+  return {packed_mesh(set->layout(0)), set};
+}
+
+void expect_mesh(const Loaded& mesh, const std::vector<float>& vertices, const std::vector<std::uint32_t>& indices) {
+  const auto& range = TestStore::range(*mesh.set);
   ASSERT_EQ(range->state(), RangeState::Published);
   ASSERT_EQ(mesh.index_offset, vertices.size() * sizeof(float));
   ASSERT_EQ(mesh.index_count, indices.size());
@@ -48,44 +56,48 @@ void expect_mesh(const ResidentMesh& mesh, const std::vector<float>& vertices, c
   EXPECT_EQ(i, indices);
 }
 
-TEST(View3dMesh, OnlyTheStoreCanRequestAWriteAndThePackedRangeIsExact) {
+// A store sees the packed layout's name and exact size, and may load it at any later time and again: the loader keeps
+// what it reads.
+TEST(View3dMesh, TheRequestCanBeLoadedLongAfterItWasMade) {
   struct Probe final : loop::ResidentStore {
-    int requests = 0;
-    std::vector<std::byte> packed;
-    loop::ResidentAnswer request(const loop::ResidentRequest& req) override {
-      ++requests;
-      EXPECT_EQ(req.key.layout, "view3d.mesh.packed");
-      EXPECT_EQ(req.key.version, 1u);
-      if (requests == 1) return {{}, req.label + ": no room"};
-      const auto layout = req.measure();
-      EXPECT_EQ(layout.bytes, 3u * (24 + 4));
-      packed.resize(layout.bytes);
-      EXPECT_THROW(req.write(std::span(packed).first(layout.bytes - 1)), std::invalid_argument);
-      req.write(packed);
-      return {{}, req.label + ": publication failed"};
+    std::vector<loop::ResidentRequest> asked;
+    std::shared_ptr<const loop::ResidentSet> request(const loop::ResidentRequest& r) override {
+      asked.push_back(r);
+      return nullptr;
     }
   } store;
-  const auto bytes = mesh({-1,0,0, 0,2,0, 0,0,3, 100,100,100}, {0,1,2});
-  int reads = 0;
-  ResourceFn lookup = [&](const ir::Hash&) { ++reads; return std::span<const std::uint8_t>(bytes); };
+  auto bytes = std::make_shared<const Bytes>(mesh({-1,0,0, 0,2,0, 0,0,3, 100,100,100}, {0,1,2}));
+  const std::weak_ptr<const Bytes> life = bytes;
+  const ir::Hash id = ir::blake3(*bytes);
+  EXPECT_EQ(resident_meshes(store, {id, id}, [bytes](const ir::Hash&) { return std::span<const std::uint8_t>(*bytes); }), nullptr);
+  bytes.reset();
+  const loop::ResidentRequest& r = store.asked.at(0);
+  EXPECT_EQ(r.layout, "view3d.mesh.packed");
+  EXPECT_EQ(r.version, 1u);
+  EXPECT_EQ(r.contents, (std::vector<ir::Hash>{id, id}));
+  const auto layout = r.loader->measure(id);
+  EXPECT_EQ(layout.bytes, 3u * (24 + 4));
+  EXPECT_EQ(packed_mesh(layout).bounds.lo, (scene::Vec3{-1,0,0})) << "only the vertices drawn count";
+  EXPECT_EQ(packed_mesh(layout).bounds.hi, (scene::Vec3{0,2,3}));
+  std::vector<std::byte> first(layout.bytes), again(layout.bytes, std::byte{1});
   regions::ProducerCounts counts;
   regions::CounterScope scope(&counts);
-  EXPECT_THROW(acquire_mesh(store, ir::blake3(bytes), lookup), std::runtime_error);
-  EXPECT_EQ(reads, 0);
+  EXPECT_THROW(r.loader->write(id, layout, std::span(first).first(layout.bytes - 1)), std::invalid_argument);
   EXPECT_EQ(counts.mesh_upload_bytes, 0u);
-  EXPECT_THROW(acquire_mesh(store, ir::blake3(bytes), lookup), std::runtime_error);
-  EXPECT_EQ(store.requests, 2);
-  EXPECT_EQ(reads, 1);
-  EXPECT_EQ(counts.mesh_upload_bytes, 84u);
+  r.loader->write(id, layout, first);
+  r.loader->write(id, layout, again);
+  EXPECT_EQ(first, again);
+  EXPECT_EQ(counts.mesh_upload_bytes, 168u);
+  store.asked.clear();
+  EXPECT_TRUE(life.expired());
 }
 
 TEST(View3dMesh, FlatFacesUseDoublePositionsBeforePackingAndSplitSharedCorners) {
   auto trace = TraceDevice::create(DeviceClass::VulkanCore);
-  TestStore cache(trace->device());
+  TestStore store(trace->device());
   // A and B coincide in float. Rounding before the cross product loses the first normal.
   constexpr float x = 16777216;
-  const auto bytes = mesh({x, 0, 0, x + 1.0, 0, 0, x, 2, 0, x, 0, 3}, {0, 1, 2, 0, 2, 3, 0, 0, 0});
-  const auto m = acquire_mesh(cache, ir::blake3(bytes), resource(bytes));
+  const auto m = load(store, mesh({x, 0, 0, x + 1.0, 0, 0, x, 2, 0, x, 0, 3}, {0, 1, 2, 0, 2, 3, 0, 0, 0}));
   EXPECT_EQ(m.index_count, 9u);
   expect_mesh(m, {
       x, 0, 0, 0, 0, 1,  x, 0, 0, 0, 0, 1,  x, 2, 0, 0, 0, 1,
@@ -93,105 +105,36 @@ TEST(View3dMesh, FlatFacesUseDoublePositionsBeforePackingAndSplitSharedCorners) 
       x, 0, 0, 0, 0, 0,  x, 0, 0, 0, 0, 0,  x, 0, 0, 0, 0, 0}, {0, 1, 2, 3, 4, 5, 6, 7, 8});
 }
 
-TEST(View3dMesh, AuthoredNormalsKeepTheIndexedStreamAndTheCacheOwnsItBetweenFrames) {
+TEST(View3dMesh, AuthoredNormalsKeepTheIndexedStream) {
   auto trace = TraceDevice::create(DeviceClass::AppleTile);
-  TestStore cache(trace->device());
-  const auto bytes = mesh({0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0}, {0, 1, 2, 2, 3, 0},
-                          {1, 0, 0, 0, 1, 0, 0, 0, 1, -1, 0, 0});
-  const auto hash = ir::blake3(bytes);
-  regions::ProducerCounts counts;
-  regions::CounterScope writing(&counts);
-  std::weak_ptr<const loop::ResidentEntry> first = acquire_mesh(cache, hash, resource(bytes)).entry;
-  const auto made = trace->allocationsMade();
-  auto held = acquire_mesh(cache, hash, {});  // The next frame need not even supply the bytes.
-  EXPECT_EQ(held.entry, first.lock());
-  EXPECT_EQ(counts.mesh_upload_bytes, TestStore::range(*held.entry)->bytes());  // exactly one write across both requests
-  EXPECT_EQ(trace->allocationsMade(), made);
-  EXPECT_TRUE(trace->submitted().empty());
-  cache.clear();
-  EXPECT_EQ(held.index_count, 6u);
-  expect_mesh(held, {0, 0, 0, 1, 0, 0,  1, 0, 0, 0, 1, 0,
-                      1, 1, 0, 0, 0, 1,  0, 1, 0, -1, 0, 0}, {0, 1, 2, 2, 3, 0});
-  held.entry.reset();
-  EXPECT_TRUE(first.expired());
-  EXPECT_EQ(trace->device().residentBudget().used(), 0u);
-}
-
-void expect_refusal(TestStore& cache, const ir::Hash& hash, const ResourceFn& resources, const std::string& why) {
-  try {
-    acquire_mesh(cache, hash, resources);
-    FAIL() << "accepted mesh " << hash.hex();
-  } catch (const std::runtime_error& e) {
-    const std::string message = e.what();
-    EXPECT_NE(message.find(hash.hex()), std::string::npos) << message;
-    EXPECT_NE(message.find(why), std::string::npos) << message;
-  }
-}
-
-TEST(View3dMesh, MetadataTracksPackedVerticesAndTheGenerationLivesWithTheFrame) {
-  auto trace = TraceDevice::create(DeviceClass::AppleTile);
-  TestStore cache(trace->device());
-  const auto flat = mesh({-1,0,0, 0,2,0, 0,0,3, 100,100,100}, {0,1,2});
-  const auto hash = ir::blake3(flat);
-  auto a = acquire_mesh(cache, hash, resource(flat));
-  EXPECT_EQ(a.bounds.hi, (scene::Vec3{0,2,3}));
-  cache.clear();
-  auto b = acquire_mesh(cache, hash, resource(flat));
-  EXPECT_NE(a.entry->generation(), b.entry->generation());
-  EXPECT_EQ(a.index_offset, b.index_offset);
-  EXPECT_EQ(a.bounds.lo, b.bounds.lo);
-  EXPECT_EQ(a.bounds.hi, b.bounds.hi);
-  EXPECT_EQ(std::memcmp(TestStore::range(*a.entry)->cpu(), TestStore::range(*b.entry)->cpu(), 84), 0);
-}
-
-TEST(View3dMesh, TrimMakesSpaceForAnotherSceneWithoutEvictingHeldGeometry) {
-  gpu::DeviceOptions o;
-  o.budgets.resident = 512;  // two small packed meshes
-  auto trace = TraceDevice::create(DeviceClass::VulkanCore, o);
-  TestStore cache(trace->device());
-  auto triangle = [](double x) { return mesh({0,0,0, x,0,0, 0,1,0}, {0,1,2}); };
-  const auto a = triangle(1), b = triangle(2), c = triangle(3);
-  auto held = acquire_mesh(cache, ir::blake3(a), resource(a));
-  std::weak_ptr<const loop::ResidentEntry> cold = acquire_mesh(cache, ir::blake3(b), resource(b)).entry;
-  expect_refusal(cache, ir::blake3(c), resource(c), trace->device().residentBudget().name());
-  cache.trim_unused();
-  EXPECT_TRUE(cold.expired());
-  EXPECT_EQ(acquire_mesh(cache, ir::blake3(a), {}).entry, held.entry);
-  EXPECT_EQ(acquire_mesh(cache, ir::blake3(c), resource(c)).index_count, 3u);
+  TestStore store(trace->device());
+  const auto m = load(store, mesh({0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0}, {0, 1, 2, 2, 3, 0},
+                                  {1, 0, 0, 0, 1, 0, 0, 0, 1, -1, 0, 0}));
+  expect_mesh(m, {0, 0, 0, 1, 0, 0,  1, 0, 0, 0, 1, 0,
+                  1, 1, 0, 0, 0, 1,  0, 1, 0, -1, 0, 0}, {0, 1, 2, 2, 3, 0});
 }
 
 TEST(View3dMesh, MalformedOrMissingResourceNeverReachesTheDevice) {
   auto trace = TraceDevice::create(DeviceClass::VulkanCore);
-  TestStore cache(trace->device());
+  TestStore store(trace->device());
+  const auto refused = [&](const ir::Hash& hash, const ResourceFn& resources) {
+    try {
+      resident_meshes(store, {hash}, resources);
+      ADD_FAILURE() << "accepted mesh " << hash.hex();
+    } catch (const std::runtime_error& e) {
+      const std::string message = e.what();
+      EXPECT_NE(message.find(hash.hex()), std::string::npos) << message;
+      EXPECT_NE(message.find("TIER1_RESOURCE_INVALID"), std::string::npos) << message;
+    }
+  };
   const std::vector<double> p{0, 0, 0, 1, 0, 0, 0, 1, 0};
   const auto made = trace->allocationsMade();
-  expect_refusal(cache, {}, {}, "TIER1_RESOURCE_INVALID");
+  refused({}, {});
   for (const auto& bytes : {Bytes{1, 2, 3}, mesh(p, {}), mesh(p, {0, 1}), mesh(p, {0, 1, 3}),
                             mesh(p, {0, 1, 2}, {1, 0, 0}),
-                            mesh({0, 0, 0, 1, 0, 0, 0, 1, std::numeric_limits<double>::infinity()}, {0, 1, 2})}) {
-    expect_refusal(cache, ir::blake3(bytes), resource(bytes), "TIER1_RESOURCE_INVALID");
-  }
+                            mesh({0, 0, 0, 1, 0, 0, 0, 1, std::numeric_limits<double>::infinity()}, {0, 1, 2})})
+    refused(ir::blake3(bytes), resource(bytes));
   EXPECT_EQ(trace->allocationsMade(), made);
-}
-
-TEST(View3dMesh, RefusalDoesNotPoisonTheKeyAndOneAllocationIsEnough) {
-  const auto bytes = mesh({0, 0, 0, 1, 0, 0, 0, 1, 0}, {0, 1, 2});
-  const auto hash = ir::blake3(bytes);
-  gpu::DeviceOptions options;
-  options.budgets.resident = 1;
-  auto small = TraceDevice::create(DeviceClass::VulkanCore, options);
-  TestStore limited(small->device());
-  expect_refusal(limited, hash, resource(bytes), small->device().residentBudget().name());
-
-  auto trace = TraceDevice::create(DeviceClass::VulkanCore);
-  TestStore cache(trace->device());
-  trace->refuseAllocationsAfter(0);
-  expect_refusal(cache, hash, resource(bytes), "device");
-  EXPECT_EQ(trace->device().residentBudget().used(), 0u);
-  // There is no separately refused index allocation whose retry could
-  // be woken by unwinding its own successful vertex allocation.
-  trace->refuseAllocationsAfter(1);
-  EXPECT_EQ(acquire_mesh(cache, hash, resource(bytes)).index_count, 3u);
 }
 
 }  // namespace

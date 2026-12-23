@@ -73,7 +73,7 @@ TEST(SceneOpening, AContactSheetRealizesWhatItReferencesAndASecondOpenNothing) {
     ASSERT_TRUE(b) << name;
     for (std::uint32_t steps : {1u, 8u}) {
       ir::Diagnostics d;
-      const auto r = contact_sheet(b->file, 12, steps, d);
+      const auto r = contact_sheet(b->file, 12, {steps}, d);
       ASSERT_TRUE(r) << messages(d);
       EXPECT_TRUE(r->ok()) << name << " at " << steps << " steps: realized draws " << r->realized_draws
                            << " (referenced " << r->referenced_draws << "), paths " << r->realized_paths
@@ -102,7 +102,7 @@ TEST(SceneOpening, ATwelveFrameSheetOfALongSceneRealizesLessThanItsWhole) {
   auto b = build(s);
   ASSERT_TRUE(b);
   ir::Diagnostics d;
-  const auto r = contact_sheet(b->file, 12, 1, d);
+  const auto r = contact_sheet(b->file, 12, {1}, d);
   ASSERT_TRUE(r) << messages(d);
   EXPECT_TRUE(r->ok());
 }
@@ -149,9 +149,9 @@ TEST(SceneOpening, TheCacheKeysByPackageAndModeAndOutlivesItsCallersBuffer) {
     Worker w(o);
     for (std::int64_t f = 0; f < o->duration(); ++f) {
       ir::Diagnostics x;
-      const auto desc = w.describe(f, 1, x);
+      const auto desc = w.describe(f, {1}, x);
       ASSERT_TRUE(desc) << messages(x);
-      EXPECT_EQ(to_snapshot(*desc), *oracle->snapshot(f, 1, x));
+      EXPECT_EQ(to_snapshot(*desc), *oracle->snapshot(f, {1}, x));
     }
   }
   // The bound: a third key evicts the least recently used; a held scene stays alive.
@@ -161,7 +161,7 @@ TEST(SceneOpening, TheCacheKeysByPackageAndModeAndOutlivesItsCallersBuffer) {
   cache.clear();
   EXPECT_EQ(cache.counts().entries, 0u);
   Worker w(first);
-  EXPECT_TRUE(w.describe(0, 1, d));
+  EXPECT_TRUE(w.describe(0, {1}, d));
   // A wire container has no package hash: never kept (and the evaluator refuses it: D15).
   const std::vector<std::uint8_t> wire = s.wire();
   ir::Diagnostics refused;
@@ -351,7 +351,7 @@ TEST(SceneOpening, AWorkersStateCountsTheReadTablesItsViewHolds) {
     const auto o = OpenedScene::open(b->file, d);
     ASSERT_TRUE(o) << messages(d);
     Worker w(o);
-    ASSERT_TRUE(w.describe(1, 1, d)) << messages(d);
+    ASSERT_TRUE(w.describe(1, {1}, d)) << messages(d);
     bytes[k] = w.state_bytes();
     reads[k] = o->impl().resident.reads.size();
   }
@@ -378,7 +378,7 @@ TEST(SceneOpening, AWorkersStateCountsTheGeometryItsKeptRecordsHold) {
     WorkerOptions options;
     if (!memos) options.memo_entries = 0;
     Worker w(o, options);
-    const auto desc = w.describe(1, 1, d);
+    const auto desc = w.describe(1, {1}, d);
     ASSERT_TRUE(desc) << messages(d);
     bytes[memos] = w.state_bytes();
     if (memos) continue;
@@ -503,8 +503,8 @@ TEST(SceneOpening, AnEditNamesNewGeometryOnlyForTheDrawsItChanged) {
       const std::int64_t duration = std::max<std::int64_t>(1, o->duration());
       for (std::int64_t f = 0; f < duration; ++f) {
         ir::Diagnostics x;
-        const auto n1 = w.describe(f, 1, x);
-        const auto snapshot = trunk->snapshot(f, 1, x);
+        const auto n1 = w.describe(f, {1}, x);
+        const auto snapshot = trunk->snapshot(f, {1}, x);
         ASSERT_EQ(bool(n1), bool(snapshot)) << what << " frame " << f << ": " << messages(x);
         if (!n1) continue;
         const auto described = describe_snapshot(*snapshot, x);
@@ -557,7 +557,7 @@ TEST(SceneOpening, WhatRealizedGivesOutlivesTheSlotsBeingEmptied) {
   {
     Worker w(o);
     ir::Diagnostics x;
-    ASSERT_TRUE(w.describe(3, 1, x)) << messages(x);
+    ASSERT_TRUE(w.describe(3, {1}, x)) << messages(x);
   }
   const RealizedSlots r = o->realized();
   ASSERT_FALSE(r.draws.empty());
@@ -583,12 +583,12 @@ TEST(SceneOpening, AnIdleWorkerHoldsNoEmptiedGeneration) {
   ASSERT_TRUE(o) << messages(d);
   Worker w(o);
   ir::Diagnostics x;
-  ASSERT_TRUE(w.describe(3, 1, x)) << messages(x);
+  ASSERT_TRUE(w.describe(3, {1}, x)) << messages(x);
   const std::weak_ptr<const void> old = o->realized().pin;
   ASSERT_FALSE(old.expired());
   o->empty_slots();
   EXPECT_TRUE(old.expired());
-  const auto next = w.describe(4, 1, x);
+  const auto next = w.describe(4, {1}, x);
   ASSERT_TRUE(next) << messages(x);
   EXPECT_FALSE(o->realized().draws.empty());
 }
@@ -607,11 +607,11 @@ TEST(SceneOpening, ALaterFramesDescriptionTakesNoSharedReference) {
       {
         Worker w(o);
         ir::Diagnostics x;
-        ASSERT_TRUE(w.describe(3, steps, x)) << name << ": " << messages(x);
+        ASSERT_TRUE(w.describe(3, {steps}, x)) << name << ": " << messages(x);
         std::uint64_t epoch = 0;
         const std::weak_ptr<detail::Resident> generation = o->impl().generation(epoch);
         const long scene_refs = o.use_count(), generation_refs = generation.use_count();
-        const auto later = w.describe(4, steps, x);
+        const auto later = w.describe(4, {steps}, x);
         ASSERT_TRUE(later) << name << ": " << messages(x);
         EXPECT_EQ(o.use_count(), scene_refs) << name << " at " << steps << " steps";
         EXPECT_EQ(generation.use_count(), generation_refs) << name << " at " << steps << " steps";
@@ -638,8 +638,8 @@ TEST(SceneOpening, AnEmptiedGenerationLivesOnlyAsLongAsItsDescriptions) {
       ASSERT_TRUE(o) << messages(d);
       Worker idle(o), holding(o);
       ir::Diagnostics x;
-      ASSERT_TRUE(idle.describe(3, steps, x)) << name << ": " << messages(x);
-      auto held = holding.describe(4, steps, x);
+      ASSERT_TRUE(idle.describe(3, {steps}, x)) << name << ": " << messages(x);
+      auto held = holding.describe(4, {steps}, x);
       ASSERT_TRUE(held) << name << ": " << messages(x);
       std::uint64_t epoch = 0;
       const std::weak_ptr<detail::Resident> old = o->impl().generation(epoch);
@@ -647,7 +647,7 @@ TEST(SceneOpening, AnEmptiedGenerationLivesOnlyAsLongAsItsDescriptions) {
       EXPECT_FALSE(old.expired()) << name << " at " << steps << " steps: a held description's generation was freed";
       held.reset();
       EXPECT_TRUE(old.expired()) << name << " at " << steps << " steps: kept alive by workers that do not describe";
-      ASSERT_TRUE(holding.describe(5, steps, x)) << name << ": " << messages(x);  // from the new generation
+      ASSERT_TRUE(holding.describe(5, {steps}, x)) << name << ": " << messages(x);  // from the new generation
       EXPECT_EQ(o->impl().resident_holds.size(), 1u) << name;
     }
   }
@@ -703,9 +703,9 @@ TEST(SceneOpening, AHeldDescriptionsStepsStayReadableAfterTheSlotsAreEmptied) {
       {
         Worker w(o);
         ir::Diagnostics x;
-        ASSERT_TRUE(w.describe(c.held - 1, steps, x)) << at << ": " << messages(x);
+        ASSERT_TRUE(w.describe(c.held - 1, {steps}, x)) << at << ": " << messages(x);
         const std::uint64_t reads = w.counts().resident_reads;
-        held = w.describe(c.held, steps, x);
+        held = w.describe(c.held, {steps}, x);
         ASSERT_TRUE(held) << at << ": " << messages(x);
         if (c.overlay_resident) {  // the one realization read once per shutter step, its one list
           EXPECT_EQ(w.counts().resident_reads - reads, steps) << at;
@@ -717,7 +717,7 @@ TEST(SceneOpening, AHeldDescriptionsStepsStayReadableAfterTheSlotsAreEmptied) {
         std::uint64_t epoch = 0;
         old = o->impl().generation(epoch);
         o->empty_slots();
-        ASSERT_TRUE(w.describe(c.held + 3, steps, x)) << at << ": " << messages(x);  // realized again, in the new one
+        ASSERT_TRUE(w.describe(c.held + 3, {steps}, x)) << at << ": " << messages(x);  // realized again, in the new one
       }  // the worker ends: only the held description keeps the old generation
       ASSERT_FALSE(old.expired()) << at;
       ASSERT_EQ(held->pins.size(), 1u) << at;

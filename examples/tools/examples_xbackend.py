@@ -60,8 +60,7 @@ COMPARE = ROOT / "build" / "release" / "bin" / "pld-compare"
 
 def sized_of(mac_scene: Path) -> list[str]:
     report = json.loads((mac_scene / "run" / "report.json").read_text())
-    size = report.get("size") or [0, 0]
-    return ["--preset", report["preset"]] + (["--size", f"{size[0]}x{size[1]}"] if size[0] else [])
+    return replay_check.settings_of(report)
 
 
 def frame_count(mac_scene: Path) -> int:

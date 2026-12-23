@@ -85,7 +85,7 @@ TEST(SceneCorpus, TrimAndDashIdentityAtOneShutterStepOnly) {
     std::vector<std::int64_t> again;
     for (std::int64_t f = 0; f < o->duration(); ++f) {
       const std::uint64_t before = w.counts().frames_written_again;
-      ASSERT_TRUE(w.describe(f, steps, d)) << messages(d);
+      ASSERT_TRUE(w.describe(f, {steps}, d)) << messages(d);
       if (w.counts().frames_written_again != before) again.push_back(f);
     }
     EXPECT_EQ(again, steps == 1 ? std::vector<std::int64_t>{} : std::vector<std::int64_t>{10}) << steps << " steps";
@@ -93,10 +93,10 @@ TEST(SceneCorpus, TrimAndDashIdentityAtOneShutterStepOnly) {
   // resource by its hash at every step) described cold, and after frame 15 (whose set holds it cut, a
   // larger guess), gives the same sections and the same digest, the second written again.
   Worker cold(o), warm(o);
-  const auto a = cold.describe(5, 8, d);
-  ASSERT_TRUE(warm.describe(15, 8, d)) << messages(d);
+  const auto a = cold.describe(5, {8}, d);
+  ASSERT_TRUE(warm.describe(15, {8}, d)) << messages(d);
   const std::uint64_t before = warm.counts().frames_written_again;
-  const auto b = warm.describe(5, 8, d);
+  const auto b = warm.describe(5, {8}, d);
   ASSERT_TRUE(a && b) << messages(d);
   EXPECT_EQ(warm.counts().frames_written_again, before + 1);
   EXPECT_EQ(a->digest, b->digest);
@@ -240,7 +240,7 @@ TEST(SceneCorpus, ADrawInViewAtExceptionalValuesIsWrittenOwn) {
     std::size_t own = 0;
     for (std::int64_t f = 0; f < 10; ++f) {
       ir::Diagnostics x;
-      const auto desc = w.describe(f, 1, x);
+      const auto desc = w.describe(f, {1}, x);
       ASSERT_TRUE(desc) << messages(x);
       for (const Draw2* r : desc->overlay[0]->draws) own += r->place == Place::Own;
     }
@@ -275,7 +275,7 @@ TEST(SceneCorpus, AFramePastKFiveDsSwitchIsWrittenReBased) {
     ir::Diagnostics d;
     // D18's second figure: past the switch both ways, the decision's form the same each way here
     // (the zoom's square written re-based; the others culled there, and so not counted).
-    if (const auto c = view_form_counts(built->file, 1, 0, -1, d)) {
+    if (const auto c = view_form_counts(built->file, {1}, 0, -1, d)) {
       if (zoom) EXPECT_GT(c->past_switch_world, 0u) << name;
       EXPECT_EQ(c->past_switch_composed, c->past_switch_world) << name;
       EXPECT_EQ(c->other_form, 0u) << name;
@@ -289,7 +289,7 @@ TEST(SceneCorpus, AFramePastKFiveDsSwitchIsWrittenReBased) {
     Worker w(o);
     const auto places = [&](std::int64_t f) {
       ir::Diagnostics x;
-      const auto desc = w.describe(f, 1, x);
+      const auto desc = w.describe(f, {1}, x);
       EXPECT_TRUE(desc) << messages(x);
       std::vector<Place> out;
       if (desc) {
@@ -302,7 +302,7 @@ TEST(SceneCorpus, AFramePastKFiveDsSwitchIsWrittenReBased) {
     };
     EXPECT_EQ(places(0), std::vector<Place>(2, Place::InView));
     EXPECT_EQ(eval::switched_draws(*e), 0u);
-    ASSERT_TRUE(e->snapshot(22, 1, d)) << messages(d);
+    ASSERT_TRUE(e->snapshot(22, {1}, d)) << messages(d);
     EXPECT_GT(eval::switched_draws(*e), 0u);  // trunk writes frame 22 with its draw past the switch
     EXPECT_EQ(places(22), zoom ? std::vector<Place>{Place::Own} : std::vector<Place>{}) << name;
     if (move != Move::Pan) continue;
@@ -311,10 +311,10 @@ TEST(SceneCorpus, AFramePastKFiveDsSwitchIsWrittenReBased) {
     // header's absence).
     std::int64_t culled = 1;
     for (ir::Diagnostics x; culled < 22; ++culled)
-      if (const auto desc = w.describe(culled, 1, x); desc && desc->overlay[0]->draws.empty()) break;
+      if (const auto desc = w.describe(culled, {1}, x); desc && desc->overlay[0]->draws.empty()) break;
     ASSERT_LT(culled, 22);
     ir::Diagnostics x;
-    const auto before = w.describe(culled - 1, 1, x), at = w.describe(culled, 1, x);
+    const auto before = w.describe(culled - 1, {1}, x), at = w.describe(culled, {1}, x);
     ASSERT_TRUE(before && at) << messages(x);
     EXPECT_FALSE(before->overlay[0]->draws.empty());
     EXPECT_TRUE(before->overlay[0]->header);
@@ -350,7 +350,7 @@ TEST(SceneCorpus, CThreesClippedPlotsAtTheSwitchEqualProduction) {
     std::set<Place> seen;
     std::size_t empty = 0;
     for (std::int64_t f = 0; f < 21; ++f)
-      if (const auto desc = w.describe(f, 1, d)) {
+      if (const auto desc = w.describe(f, {1}, d)) {
         const bool none = desc->overlay[0]->draws.empty();
         empty += none;
         if (none) EXPECT_FALSE(desc->overlay[0]->header) << "frame " << f;
@@ -384,10 +384,10 @@ TEST(SceneCorpus, AColourChangeUnderAStillCameraCutsAClippedPlotOnce) {
   for (std::uint32_t steps : {1u, 8u}) {
     Worker w(o);
     ir::Diagnostics x;
-    ASSERT_TRUE(w.describe(0, steps, x)) << messages(x);
+    ASSERT_TRUE(w.describe(0, {steps}, x)) << messages(x);
     const std::uint64_t cut = w.counts().curves_cut, made = w.counts().records_made;
     EXPECT_GT(cut, 0u);
-    for (std::int64_t f = 1; f < 12; ++f) ASSERT_TRUE(w.describe(f, steps, x)) << messages(x);
+    for (std::int64_t f = 1; f < 12; ++f) ASSERT_TRUE(w.describe(f, {steps}, x)) << messages(x);
     EXPECT_GT(w.counts().records_made, made) << steps << " steps: the colour writes the record again";
     EXPECT_EQ(w.counts().curves_cut, cut) << steps << " steps";
     EXPECT_GT(w.counts().cut.hits, 0u) << steps << " steps";
@@ -410,14 +410,14 @@ TEST(SceneCorpus, AResidentDrawPastKFiveDsSwitchIsReBasedOnce) {
   ASSERT_TRUE(built);
   expect_same("past-switch-resident", *built);
   ir::Diagnostics d;
-  const auto sheet = contact_sheet(built->file, 12, 1, d);
+  const auto sheet = contact_sheet(built->file, 12, {1}, d);
   ASSERT_TRUE(sheet) << messages(d);
   EXPECT_EQ(sheet->requested, 12u);
   EXPECT_TRUE(sheet->ok());
   // A sheet of no frames, or of no shutter step, is refused rather than passed empty.
   for (const auto& [count, steps] : {std::pair{0u, 1u}, std::pair{12u, 0u}}) {
     ir::Diagnostics z;
-    EXPECT_FALSE(contact_sheet(built->file, count, steps, z)) << count << " frames, " << steps << " steps";
+    EXPECT_FALSE(contact_sheet(built->file, count, {steps}, z)) << count << " frames, " << steps << " steps";
     EXPECT_TRUE(z.has_errors()) << count << " frames, " << steps << " steps";
   }
 }
@@ -559,7 +559,7 @@ TEST(SceneCorpus, ManyStepClipsOnOneTrackAnswerAsEachClipAlone) {
   std::printf("%zu spans over %zu step clips on one track: %.1f ns a query (%zu)\n", spans.size(), clips.size(), ns,
               sink % 2);
   for (std::uint32_t steps : {1u, 8u}) {
-    VerifyMode m{"many-step-clips", steps, VerifyMode::Order::InOrder};
+    VerifyMode m{"many-step-clips", {steps}, VerifyMode::Order::InOrder};
     ir::Diagnostics x;
     const auto r = verify(built->file, m, 0, 400, x);
     ASSERT_TRUE(r) << messages(x);
@@ -579,7 +579,7 @@ TEST(SceneCorpus, AStepClipOfADiscreteAndOfAContinuousProperty) {
     for (std::uint32_t threads : {1u, 4u, 16u})
       for (VerifyMode::Deal deal : {VerifyMode::Deal::Blocks, VerifyMode::Deal::Interleaved, VerifyMode::Deal::Claimed})
         for (std::uint32_t steps : {1u, 8u}) {
-          VerifyMode m{name + "-deal", steps, VerifyMode::Order::Random};
+          VerifyMode m{name + "-deal", {steps}, VerifyMode::Order::Random};
           m.threads = threads;
           m.deal = deal;
           ir::Diagnostics x;
@@ -589,7 +589,7 @@ TEST(SceneCorpus, AStepClipOfADiscreteAndOfAContinuousProperty) {
         }
     ir::Diagnostics d;
     for (std::uint32_t steps : {1u, 8u}) {
-      const auto sheet = contact_sheet(built->file, 12, steps, d);
+      const auto sheet = contact_sheet(built->file, 12, {steps}, d);
       ASSERT_TRUE(sheet) << messages(d);
       EXPECT_TRUE(sheet->ok()) << name;
     }
@@ -597,7 +597,7 @@ TEST(SceneCorpus, AStepClipOfADiscreteAndOfAContinuousProperty) {
     ASSERT_TRUE(o) << messages(d);
     Worker w(o);
     ir::Diagnostics x;
-    ASSERT_TRUE(w.describe(discrete ? 3 : 6, 8, x)) << messages(x);
+    ASSERT_TRUE(w.describe(discrete ? 3 : 6, {8}, x)) << messages(x);
     EXPECT_EQ(w.counts().scene_copies, 1u) << name;  // one scene whatever the steps (M3d)
     EXPECT_EQ(w.state_parts().kept_steps, discrete ? 1u : 8u) << name;
   }
@@ -639,7 +639,7 @@ TEST(SceneCorpus, AStepTrailPastKFiveDsSwitchEqualsProductionAfterComposing) {
   ASSERT_TRUE(o) << messages(d);
   Worker w(o);
   for (std::int64_t f : {0, 3, 7, 10, 14}) {
-    const auto desc = w.describe(f, 1, d);
+    const auto desc = w.describe(f, {1}, d);
     ASSERT_TRUE(desc) << "frame " << f << "\n" << messages(d);
     for (const Draw2* r : desc->overlay[0]->draws) EXPECT_NE(r->place, Place::InView) << "frame " << f;
     EXPECT_FALSE(desc->overlay[0]->header) << "frame " << f;
@@ -663,7 +663,7 @@ TEST(SceneCorpus, AStepTrailInViewUnderAPanningCamera) {
     Worker w(o);
     for (std::int64_t f = 0; f < 16; ++f) {
       const std::uint64_t made = w.counts().records_made;
-      const auto desc = w.describe(f, steps, d);
+      const auto desc = w.describe(f, {steps}, d);
       ASSERT_TRUE(desc) << "frame " << f << "\n" << messages(d);
       bool in_view = false;
       for (const auto& st : desc->overlay) {
@@ -722,7 +722,7 @@ TEST(SceneCorpus, AStepTrailsRecordIsWrittenOnTheFramesThatOverlapAClipAndOnNone
     std::size_t written = 0, kept = 0;
     for (std::int64_t f = 0; f <= end; ++f) {
       const std::uint64_t made_a = a.counts().records_made, made_b = b.counts().records_made;
-      const auto x = a.describe(f, steps, d), y = b.describe(f, steps, d);
+      const auto x = a.describe(f, {steps}, d), y = b.describe(f, {steps}, d);
       ASSERT_TRUE(x && y) << messages(d);
       EXPECT_EQ(x->digest, y->digest) << "frame " << f << " at " << steps;
       // The span (frame f - 1, frame f]: a clip's start or end inside it, or a clip running at its
@@ -755,7 +755,7 @@ TEST(SceneCorpus, AStillViewGroupKeepsItsResidentRecords) {
   ASSERT_TRUE(o) << messages(d);
   EXPECT_GT(o->counts().resident_nodes, 0u);
   Worker w(o);
-  ASSERT_TRUE(w.describe(0, 1, d)) << messages(d);
+  ASSERT_TRUE(w.describe(0, {1}, d)) << messages(d);
   const SlotCounts first = o->slot_counts();
   EXPECT_GT(first.draws, 0u);
   EXPECT_EQ(first.held_draws, first.draws);
@@ -771,7 +771,7 @@ TEST(SceneCorpus, AStillViewGroupKeepsItsResidentRecords) {
   EXPECT_EQ(emptied.held_paths, 0u);
   EXPECT_EQ(emptied.emptied, 1u);
   Worker w2(o);
-  ASSERT_TRUE(w2.describe(0, 1, d)) << messages(d);
+  ASSERT_TRUE(w2.describe(0, {1}, d)) << messages(d);
   const SlotCounts again = o->slot_counts();
   EXPECT_EQ(again.made, 2 * first.made);
   EXPECT_EQ(again.draws, 2 * first.draws);
@@ -850,7 +850,7 @@ TEST(SceneCorpus, ACurvesPartialTrimUnderAWarpIsRefusedByNameInEveryMode) {
     ir::Diagnostics d;
     auto e = eval::SceneEvaluator::create(*built->container, d);
     ASSERT_TRUE(e);
-    EXPECT_FALSE(e->snapshot(10, 1, d));
+    EXPECT_FALSE(e->snapshot(10, {1}, d));
     EXPECT_NE(messages(d).find("PLOT_TRIM_UNDER_WARP"), std::string::npos) << messages(d);
   }
 }
@@ -898,7 +898,7 @@ TEST(SceneCorpus, ATrimmedPoleCurveUnderAMovingViewIsCut) {
   ASSERT_TRUE(built);
   expect_same("trimmed-pole-moving-view", *built);
   ir::Diagnostics d;
-  const auto c = view_form_counts(built->file, 1, 0, -1, d);
+  const auto c = view_form_counts(built->file, {1}, 0, -1, d);
   ASSERT_TRUE(c) << messages(d);
   EXPECT_GT(c->past_switch_world, 0u);
 }
@@ -958,7 +958,7 @@ TEST(SceneCorpus, ACutLoopsWeldIsKeyedOnItsSceneMap) {
   // N1's view_forms gives the clip its map in both forms (the stroker reads the scene map whichever
   // world K5.d's decision tests): the two forms agree on every draw.
   ir::Diagnostics d;
-  const auto c = view_form_counts(built->file, 1, 0, -1, d);
+  const auto c = view_form_counts(built->file, {1}, 0, -1, d);
   ASSERT_TRUE(c) << messages(d);
   EXPECT_GT(c->draws, 0u);
   EXPECT_EQ(c->other_form, 0u);
@@ -979,7 +979,7 @@ TEST(SceneCorpus, AnInViewDrawsSceneMapIsTheMapTheClipsWeldReads) {
   Worker w(o);
   std::size_t checked = 0;
   for (std::int64_t f = 0; f < e->duration(); ++f) {
-    const auto desc = w.describe(f, 1, d);
+    const auto desc = w.describe(f, {1}, d);
     ASSERT_TRUE(desc) << "frame " << f << "\n" << messages(d);
     const std::vector<std::uint8_t> bytes = snapshot_of(*e, f);
     ASSERT_FALSE(bytes.empty()) << "frame " << f;
@@ -1029,13 +1029,13 @@ TEST(SceneCorpus, PastTheSwitchTheSeamIsDecidedOnTheRebasedPoints) {
   ASSERT_TRUE(built);
   expect_same("rebased-seam-split", *built);
   ir::Diagnostics d;
-  const auto c = view_form_counts(built->file, 1, 0, -1, d);
+  const auto c = view_form_counts(built->file, {1}, 0, -1, d);
   ASSERT_TRUE(c) << messages(d);
   EXPECT_GT(c->past_switch_world, 0u);
   const auto o = OpenedScene::open(built->file, d);
   ASSERT_TRUE(o) << messages(d);
   Worker w(o);
-  for (std::int64_t f = 0; f < 8; ++f) ASSERT_TRUE(w.describe(f, 1, d)) << messages(d);
+  for (std::int64_t f = 0; f < 8; ++f) ASSERT_TRUE(w.describe(f, {1}, d)) << messages(d);
   EXPECT_GT(w.counts().cut.hits, 0u);  // the seams came from the memo's entry
 }
 
@@ -1056,7 +1056,7 @@ TEST(SceneCorpus, PastTheSwitchASeamThePlainFormLeftOpenIsJoined) {
   ASSERT_TRUE(built);
   expect_same("rebased-seam-join", *built);
   ir::Diagnostics d;
-  const auto c = view_form_counts(built->file, 1, 0, -1, d);
+  const auto c = view_form_counts(built->file, {1}, 0, -1, d);
   ASSERT_TRUE(c) << messages(d);
   EXPECT_GT(c->past_switch_world, 0u);
 }
@@ -1083,7 +1083,7 @@ TEST(SceneCorpus, ASeamsClosingPieceCountsInTheAnchorAndTheCullWhateverItsDecisi
   ASSERT_TRUE(built);
   expect_same("rebased-seam-closing-piece", *built);
   ir::Diagnostics d;
-  const auto c = view_form_counts(built->file, 1, 0, -1, d);
+  const auto c = view_form_counts(built->file, {1}, 0, -1, d);
   ASSERT_TRUE(c) << messages(d);
   EXPECT_GT(c->past_switch_world, 0u);
 }
@@ -1131,7 +1131,7 @@ TEST(SceneCorpus, AWeldInViewIsPlacedWhereTheGuardTestedItsChord) {
     Worker w(o);
     std::size_t placed = 0, apart = 0, in_view = 0;
     for (std::int64_t f = 0; f < e->duration(); ++f) {
-      const auto desc = w.describe(f, 1, d);
+      const auto desc = w.describe(f, {1}, d);
       ASSERT_TRUE(desc) << name << " frame " << f << "\n" << messages(d);
       const std::vector<std::uint8_t> bytes = snapshot_of(*e, f);
       ASSERT_FALSE(bytes.empty()) << name << " frame " << f;
@@ -1366,7 +1366,7 @@ TEST(SceneCorpus, AMoverUnderAnAncestorThatHidesKeepsItsPlace) {
   for (std::int64_t f = 0; f < 24; ++f) {
     const std::uint64_t placed = w.counts().movers_placed;
     ir::Diagnostics x;
-    const auto desc = w.describe(f, 1, x);
+    const auto desc = w.describe(f, {1}, x);
     ASSERT_TRUE(desc) << messages(x);
     drawn.push_back(desc->overlay[0]->draws.size());
     if (f >= 8) EXPECT_EQ(w.counts().movers_placed - placed, f == 14 ? 1u : 0u) << "frame " << f;
@@ -1405,7 +1405,7 @@ TEST(SceneCorpus, AMoverWhoseRankMovesWhileHiddenIsPlacedOnceWhenItShowsAgain) {
   for (std::int64_t f = 0; f < 24; ++f) {
     const std::uint64_t placed = w.counts().movers_placed;
     ir::Diagnostics x;
-    const auto desc = w.describe(f, 1, x);
+    const auto desc = w.describe(f, {1}, x);
     ASSERT_TRUE(desc) << messages(x);
     drawn.push_back(desc->overlay[0]->draws.size());
     const std::uint64_t now = w.counts().movers_placed - placed;
@@ -1443,9 +1443,9 @@ TEST(SceneCorpus, AFrameWhereOnlyARankMovesKeepsItsRecords) {
     Worker w(o);
     ir::Diagnostics x;
     // By frame 4 every shutter-step scene exists and has written its records once.
-    for (std::int64_t f = 0; f <= 4; ++f) ASSERT_TRUE(w.describe(f, steps, x)) << messages(x);
+    for (std::int64_t f = 0; f <= 4; ++f) ASSERT_TRUE(w.describe(f, {steps}, x)) << messages(x);
     const std::uint64_t made = w.counts().records_made, placed = w.counts().movers_placed;
-    for (std::int64_t f = 5; f < 16; ++f) ASSERT_TRUE(w.describe(f, steps, x)) << messages(x);
+    for (std::int64_t f = 5; f < 16; ++f) ASSERT_TRUE(w.describe(f, {steps}, x)) << messages(x);
     EXPECT_EQ(w.counts().records_made, made) << steps << " steps: a rank's step wrote a record again";
     EXPECT_GT(w.counts().movers_placed, placed) << steps << " steps";
   }
@@ -1503,7 +1503,7 @@ TEST(SceneCorpus, ManyMoversUnderOneParent) {
   for (std::int64_t f = 0; f < 8; ++f) {
     const WorkerCounts before = w.counts();
     ir::Diagnostics x;
-    ASSERT_TRUE(w.describe(f, 1, x)) << messages(x);
+    ASSERT_TRUE(w.describe(f, {1}, x)) << messages(x);
     const WorkerCounts now = w.counts();
     std::printf("715 movers under one parent, frame %lld: visits %llu, comparisons %llu, placed %llu\n",
                 static_cast<long long>(f), static_cast<unsigned long long>(now.paint_visits - before.paint_visits),
@@ -1538,7 +1538,7 @@ TEST(SceneCorpus, ARankFromAConstantExpressionIsAStaticOrder) {
     ASSERT_TRUE(o) << messages(d);
     EXPECT_TRUE(o->counts().paint_order_static) << z;
     Worker w(o);
-    const auto desc = w.describe(0, 1, d);
+    const auto desc = w.describe(0, {1}, d);
     ASSERT_TRUE(desc) << messages(d);
     ASSERT_EQ(desc->overlay[0]->draws.size(), 4u);  // a fill and a stroke each
     first.push_back(desc->overlay[0]->draws[0]->entity);

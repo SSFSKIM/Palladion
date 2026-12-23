@@ -59,7 +59,9 @@ LastMap fill_map(const scene::Draw2& draw, const std::optional<scene::OverlayHea
 void plan_stroke(const scene::Draw2& draw, const std::optional<scene::OverlayHeader>& header,
                  const scene::Path32& path, float px, int width, int height, float tolerance, StrokePlan& out);
 
-// Lines only, non-zero rule; `hash` is left empty. Throws as curve::stroke.
+// The outline, for the non-zero rule, in `by`'s memory. Throws as curve::stroke.
+const curve::Contours& outline_contours(const OutlineKey& key, const scene::Path32& path, curve::Stroker& by);
+// The same as a path; `hash` is left empty.
 scene::Path32 build_outline(const OutlineKey& key, const scene::Path32& path);
 
 // The smallest power of sqrt 2 not below k (> 0, finite), by comparison

@@ -1068,6 +1068,10 @@ S::InlinePathT narrowed_path(const EvaluatedPath& p) {
   // the closed subpath stays one run with its one break where the segment was: a fill
   // closes each run, and two would fill a region the path does not bound.
   S::InlinePathT g;
+  // At most a verb and its points more than the source holds for each break it makes; as many as it holds
+  // is what nearly every path writes, so the vectors are made once.
+  g.verbs.reserve(p.verbs.size());
+  g.points.reserve(p.points.size() / 2);
   bool open = false;
   bool run_is_sub = false;  // the open run starts at `sub`
   bool dropped = false;     // a segment of the current subpath was left out
@@ -1332,10 +1336,10 @@ std::array<double, 6> rebased_affine(const std::array<double, 6>& a, const std::
   return rebased(a, q0);
 }
 
-std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t frame, std::uint32_t shutter_steps,
+std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t frame, const Shutter& shutter,
                                                                   ir::Diagnostics& diagnostics) const {
-  if (shutter_steps == 0) {
-    diagnostics.add(ir::code("SNAPSHOT_INVALID"), "shutter_steps: 0; a preset has at least one shutter step");
+  if (const std::string fault = shutter.fault(); !fault.empty()) {
+    diagnostics.add(ir::code("SNAPSHOT_INVALID"), fault);
     return std::nullopt;
   }
   if (!impl_->grid.frame_in_range(frame)) {
@@ -1345,7 +1349,7 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
   }
   // A spring or morph without its bake that the frame reaches (EvaluatorOptions::defer_missing_bakes).
   if (!impl_->unbaked.empty() && !impl_->missing_bakes(impl_->snapshot_nodes, diagnostics)) return std::nullopt;
-  const std::vector<std::int64_t> times = step_times(frame, shutter_steps);
+  const std::vector<std::int64_t> times = step_times(frame, shutter);
   const bool fast = g_static_path.load(std::memory_order_relaxed);
   Realized r = realize(*impl_, times, !fast);
   // K5.d's counts, for tests (Impl::rebase): this frame's, once; the self-check's run below is not counted.
@@ -1358,7 +1362,7 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
     const Realized want = realize(*impl_, times, true);
     if (r.bytes != want.bytes || r.unresolved != want.unresolved) {
       std::fprintf(stderr, "palladion: frame %lld at %u shutter steps differs from the reference path's\n",
-                   static_cast<long long>(frame), shutter_steps);
+                   static_cast<long long>(frame), shutter.steps);
       std::abort();
     }
   }
@@ -1376,7 +1380,7 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
   // scale, a camera of zero scale) or a package value no snapshot holds is the scene's;
   // any other failure is the evaluator's defect. The self-check (ir/self_check.h) adds
   // the costly checks a correct producer cannot fail (snapshot.h).
-  ir::Diagnostics invalid = ir::validate_snapshot(bytes, shutter_steps, ir::producer_snapshot_checks());
+  ir::Diagnostics invalid = ir::validate_snapshot(bytes, shutter.steps, ir::producer_snapshot_checks());
   if (invalid.has_errors()) {
     for (const ir::Diagnostic& d : invalid.items())
       diagnostics.add(*d.code, "frame " + std::to_string(frame) + ": " + d.message);
