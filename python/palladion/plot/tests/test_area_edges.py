@@ -100,6 +100,139 @@ def test_an_edge_that_follows_a_value_is_the_curve_at_every_frame(case, pld_ir, 
             assert held == pytest.approx(under, abs=.02), frame
 
 
+PIXEL = 8 / 1080  # units, at 1080p
+
+
+def worst(ev, ax, f, a, b, frame) -> float:
+    """How far the drawn area's edge is from the curve `f` over [a, b] at a frame."""
+    x = np.linspace(a, b, 8001)
+    curve = ax.c2p(0, 0)[:2] + np.stack([x, f(x) * np.ones_like(x)], 1) * (ax.c2p(1, 1) - ax.c2p(0, 0))[:2]
+    return _area_edge._apart(_area_edge.Side(None, (), (-math.inf, -math.inf, math.inf, math.inf)), curve,
+                             np.asarray(ev.points("area", frame))[:, :2])
+
+
+def rate(s, v, w):
+    v.add_updater(lambda m, dt: m.increment_value(40 * dt))
+    s.wait(1)
+
+
+def eased(s, v, w):
+    v.add_updater(lambda m, dt: m.increment_value((42 - m.get_value()) * 5 * dt))
+    s.wait(1)
+
+
+def copied(s, v, w):
+    v.add_updater(lambda m: m.set_value(42 * w.get_value()))
+    s.play(w.animate(rate_func=P.linear).set_value(1.))
+
+
+def driven(s, v, w):
+    v.add_updater(lambda m, dt: m.increment_value(w.get_value() * 80 * dt))
+    s.play(P.Parallel(w.animate(rate_func=P.linear).set_value(1.), P.Sequential(P.Wait(.3), P.Wait(.7))))
+
+
+@pytest.mark.parametrize("move, last", [
+    (rate, 42.), (eased, 42 - 40 * (1 - 1 / 6)**30), (copied, 42.), (driven, 2 + 80 * 31 / 60)])
+def test_an_edge_that_follows_a_value_an_updater_moves_is_the_curve(move, last, pld_ir, tmp_path) -> None:
+    ax, v, w = P.Axes((0, 4), (0, 2.2), within=AT), P.ValueTracker(2.), P.ValueTracker(0.)
+    graph = ax.plot(lambda x: 1 + .8 * X.sin(v.value * x))
+    s = P.Scene(fps=30)
+    s.add(v, w, ax, graph, ax.get_area(graph, x_range=(0, 4), key="area"))
+    move(s, v, w)
+    s.wait(1 / 30)
+    ev = built(s, tmp_path, pld_ir)
+    assert worst(ev, ax, lambda x: 1 + .8 * np.sin(last * x), 0, 4, 30) < PIXEL
+
+
+def test_an_edge_that_follows_the_scenes_clock_is_the_curve_to_its_end(pld_ir, tmp_path) -> None:
+    ax = P.Axes((0, 4), (0, 2.2), within=AT)
+    graph = ax.plot(lambda x: 1 + .8 * X.sin(1.5 * X.time() * x))
+    s = P.Scene(fps=2)
+    s.add(ax, graph, ax.get_area(graph, x_range=(0, 4), key="area"))
+    s.wait(30)
+    ev = built(s, tmp_path, pld_ir)
+    for frame in (8, 30, 59):
+        assert worst(ev, ax, lambda x: 1 + .8 * np.sin(.75 * frame * x), 0, 4, frame) < PIXEL
+
+
+@pytest.mark.parametrize("form", ["curve", "bound"])
+def test_an_edge_is_the_curve_where_one_value_has_moved_and_another_has_not(form, pld_ir, tmp_path) -> None:
+    ax = P.Axes((0, 4), (0, 2.2), within=AT)
+    if form == "curve":  # the ripples are finest between the two plays alone
+        first, then, to = P.ValueTracker(2.), P.ValueTracker(1.), (30., 10.)
+        graph, ends = ax.plot(lambda x: 1 + .8 * X.sin(first.value * x / then.value)), (0, 4)
+    else:                # and there the area is widest
+        first, then, to = P.ValueTracker(.5), P.ValueTracker(0.), (3.5, 3.)
+        graph, ends = ax.plot(lambda x: 1 + .8 * X.sin(20 * x)), (then.value, first.value)
+    s = P.Scene(fps=10)
+    s.add(first, then, ax, graph, ax.get_area(graph, x_range=ends, key="area"))
+    s.play(first.animate.set_value(to[0]))
+    s.play(then.animate.set_value(to[1]))
+    ev = built(s, tmp_path, pld_ir)
+    k, right = (30, 4) if form == "curve" else (20, 3.5)
+    assert worst(ev, ax, lambda x: 1 + .8 * np.sin(k * x), 0, right, 10) < PIXEL
+
+
+@pytest.mark.parametrize("wave, more", [(1., False), (14., True)])
+def test_an_edge_that_ends_where_an_object_stands_is_the_curve_wherever_that_is(wave, more, pld_ir, tmp_path) -> None:
+    ax = P.Axes((0, 4), (0, 2.2), within=AT)
+    dot = P.Dot(ax.c2p(1, 0))
+    graph = ax.plot(lambda x: 1 + .8 * X.sin(wave * x))
+    region = ax.get_area(graph, x_range=(0, ax.p2c(dot.live.get_center())[0]), key="area")
+    made = len(region.node.points)
+    s = P.Scene(fps=10)
+    s.add(ax, graph, dot, region)
+    s.play(dot.animate(rate_func=P.linear).move_to(ax.c2p(3.9, 0)))
+    s.wait(.1)
+    ev = built(s, tmp_path, pld_ir)
+    for frame in (0, 4, 10):
+        assert worst(ev, ax, lambda x: 1 + .8 * np.sin(wave * x), 0, 1 + .29 * frame, frame) < PIXEL
+    assert (len(np.asarray(ev.points("area", 0))) > 3 * made) is more or not more
+
+
+def test_an_edge_of_a_curve_nobody_can_read_yet_has_all_the_vertices_it_can(pld_ir, tmp_path) -> None:
+    ax = P.Axes((0, 4), (0, 2.2), within=AT)
+    dot = P.Dot(P.RIGHT)
+    graph = ax.plot(lambda x: 1 + .8 * X.sin(6 * dot.live.get_center()[0] * x))
+    s = P.Scene(fps=10)
+    s.add(ax, graph, dot, ax.get_area(graph, x_range=(0, 4), key="area"))
+    s.play(dot.animate(rate_func=P.linear).shift(4 * P.RIGHT))
+    s.wait(.1)
+    ev = built(s, tmp_path, pld_ir)
+    for frame in (0, 10):
+        assert worst(ev, ax, lambda x: 1 + .8 * np.sin(6 * (1 + .4 * frame) * x), 0, 4, frame) < PIXEL
+
+
+def test_an_edge_followed_wherever_its_axes_go_is_the_curve(pld_ir, tmp_path) -> None:
+    ax = P.Axes((0, 4), (0, 2.2), within=AT)
+    graph = ax.plot(lambda x: 1 + .8 * X.sin(20 * x))
+    region = ax.live.get_area(graph.live, x_range=(0, 4))
+    region.node.key = "area"
+    s = P.Scene(fps=10)
+    s.add(both := P.VGroup(ax, graph), region)
+    s.play(both.animate(rate_func=P.linear).shift(P.UP))
+    s.wait(.1)
+    ev = built(s, tmp_path, pld_ir)
+    points = np.asarray(ev.points("area", 10))[:, :2] - [0, 1]
+    ev.points = lambda key, frame: points
+    here = P.Axes((0, 4), (0, 2.2), within=AT)
+    assert worst(ev, here, lambda x: 1 + .8 * np.sin(20 * x), 0, 4, 10) < PIXEL
+
+
+@pytest.mark.parametrize("kept", [False, True])
+def test_an_edge_that_follows_a_value_a_moment_ago_is_the_curve(kept, pld_ir, tmp_path) -> None:
+    ax, v = P.Axes((0, 4), (0, 2.2), within=AT), P.ValueTracker(0.)
+    since = 60 * (v.value - X.ago(v.value, .5))
+    held = P.ValueTracker(since if kept else 0.)
+    graph = ax.plot(lambda x: 1 + .8 * X.sin((held.value if kept else since) * x))
+    s = P.Scene(fps=10)
+    s.add(v, held, ax, graph, ax.get_area(graph, x_range=(0, 4), key="area"))
+    s.play(v.animate(rate_func=P.linear).set_value(1.))
+    s.wait(1)
+    ev = built(s, tmp_path, pld_ir)
+    assert worst(ev, ax, lambda x: 1 + .8 * np.sin(30 * x), 0, 4, 8) < PIXEL
+
+
 def test_an_area_in_a_window_that_zooms_is_the_curve(pld_ir, tmp_path) -> None:
     ax = P.Axes(P.LiveRange((0, 4), (0, .5)), (0, 2.2), within=AT, tips=False)
     graph = ax.plot(lambda x: 1 + X.sin(40 * x))

@@ -1406,25 +1406,28 @@ class GraphMethods:
         if not any(map(_sampled_plot, graphs)):  # samples are the curve as they are
             sides = [self._area_side(g, a, b, what) for g in graphs]
             if None not in sides:
-                region._edges = _area_edge.Edges(a, b, sides, whole, len(xs) - 1, self._trace_scaling(graph))
+                region._edges = _area_edge.Edges(a, b, sides, whole, len(xs) - 1, self._trace_scaling(graph), _plotted_ends(graph))
         return region
 
     def _area_side(self, graph, a, b, what: str):
         """The edge a graph gives an area as a formula of the input (`_area_edge.Side`), None where it has none
         or was moved off the axes: then it is made of Manim's points."""
-        leaf = _area_edge.input_leaf()
+        leaf, reader = _area_edge.input_leaf(), _PlotReader(graph, self)
         try:
-            if _PlotReader(graph, self).view is None and self._drawn_map(graph, what) is not None:
+            if reader.view is None and self._drawn_map(graph, what) is not None:
                 return None
             (x, y, _), = self._drawn_edge(graph, a, b, [leaf], what)
         except (NotImplementedError, TypeError, ValueError):
             return None
-        return _area_edge.Side(leaf, (X.lift(x), X.lift(y)), self._area_room())
+        if reader.view is None:
+            return _area_edge.Side(leaf, (X.lift(x), X.lift(y)), self._area_room())
+        return _area_edge.Side(leaf, (X.lift(x), X.lift(y)), self._area_room(reader.probe), graph.node)
 
-    def _area_room(self) -> tuple:
-        """The rectangle these axes take, and a little about it; all there is where they follow a value."""
+    def _area_room(self, probe=None) -> tuple:
+        """The rectangle these axes take (or took, as `probe` has it), and a little about it; all there is
+        where they follow a value."""
         try:
-            _, corners = self._probe()
+            _, corners = probe or self._probe()
             at = np.array([[constant(v) for v in p[:2]] for p in corners], dtype=float)
         except (TypeError, NotImplementedError):
             at = np.full((3, 2), math.nan)

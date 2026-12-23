@@ -1036,10 +1036,12 @@ class Variable(VGroup):
     edge kept, as Manim's updater keeps it: `variable.tracker.animate.set_value(5)`
     counts the value up. The tracker is the value's own value tracker
     (`variable.value.value_tracker`), so an animation or `set_value` of the value moves
-    the tracker too (in Manim the tracker's updater overrides them). Style keywords are
-    accepted and, as in Manim, change nothing that is drawn."""
+    the tracker too (in Manim the tracker's updater overrides them). `value_range=(low, high)`
+    says how far the value goes, so that a layout keeps the room of its widest. Style keywords
+    are accepted and, as in Manim, change nothing that is drawn."""
 
-    def __init__(self, var: float, label, var_type=DecimalNumber, num_decimal_places: int = 2, **kwargs):
+    def __init__(self, var: float, label, var_type=DecimalNumber, num_decimal_places: int = 2, *, value_range=None,
+                 **kwargs):
         super().__init__()
         if var_type not in (DecimalNumber, Integer):
             raise TypeError(f"Variable's var_type is DecimalNumber or Integer, not {var_type!r}")
@@ -1048,8 +1050,8 @@ class Variable(VGroup):
         start = 0.0 if start is None else start
         if not math.isfinite(start):
             raise ValueError(f"Variable shows a finite number, not {start!r}")
-        value = DecimalNumber(start, num_decimal_places=num_decimal_places) if var_type is DecimalNumber \
-            else Integer(start)
+        value = DecimalNumber(start, num_decimal_places=num_decimal_places, value_range=value_range) \
+            if var_type is DecimalNumber else Integer(start, value_range=value_range)
         self.tracker = ValueTracker(var)
         self.value = value
         self.label = MathTex(label) if isinstance(label, str) else label
