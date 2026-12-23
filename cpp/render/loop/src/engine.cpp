@@ -2710,6 +2710,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
               if (surfaceWhy.empty()) c.surfaces.push_back(std::move(s));
             }
         if (sink && sink->readsBytes() && ds.plan && !options_.outputSlots) bytesRoot(*ds.plan, sink->bytesLayout(), &bytesWhy);
+        if (options_.onContext) options_.onContext(c);
         it = atts_.emplace(e.att, std::move(rt)).first;
       }
     }
