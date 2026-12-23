@@ -1287,8 +1287,7 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
       r.emission[3] = mat.roughness();
       r.params[0] = mat.metalness();
       if (const auto& [by, first] = colours[i]; first) {
-        const int a = int(by.value);
-        const auto place = scene::value_place(by, {N.at(a, 0), N.at(a, 1), N.at(a, 2), N.at(a, 3)});
+        const auto place = scene::value_place(by);
         std::copy_n(place.data(), 3, r.base);
         r.params[1] = place[3];
         r.meta[3] = first;

@@ -86,13 +86,15 @@ inline std::vector<std::array<float, 4>> linear_table(const StopList& list, floa
   return out;
 }
 
-/// The place, from 0 to 1 between the ends of `c`, of a value that is `at` · (x, y, z, 1): the same form, so scaled.
-/// A range of no width puts every value in the middle.
-inline std::array<float, 4> value_place(const ValueColor& c, std::array<double, 4> at) {
+/// The place, from 0 to 1 between the ends of `c`, of the value at a point of the surface before its model, as the form
+/// f · (x, y, z, 1). A range of no width puts every value in the middle.
+inline std::array<float, 4> value_place(const ValueColor& c) {
   const double width = double(c.high) - double(c.low);
-  if (!(std::fabs(width) > 0) || !std::all_of(at.begin(), at.end(), [](double v) { return std::isfinite(v); })) return {0, 0, 0, .5f};
-  at[3] -= double(c.low);
-  return {float(at[0] / width), float(at[1] / width), float(at[2] / width), float(at[3] / width)};
+  std::array<float, 4> f{0, 0, 0, .5f};
+  if (!(std::fabs(width) > 0)) return f;
+  f[std::size_t(c.value)] = float(1 / width);
+  f[3] = float(-double(c.low) / width);
+  return f;
 }
 
 }  // namespace palladion::scene

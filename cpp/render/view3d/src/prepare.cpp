@@ -359,9 +359,7 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
       const auto& mat = d.material;
       std::copy_n(mat.base_color.data(), 4, r.base);
       if (d.color_by) {
-        const M4 inv = inverse(of(at_step(d.model, k)));
-        const std::size_t axis = std::size_t(d.color_by->value);
-        const auto place = scene::value_place(*d.color_by, {inv.at(int(axis), 0), inv.at(int(axis), 1), inv.at(int(axis), 2), inv.at(int(axis), 3)});
+        const auto place = scene::value_place(*d.color_by);
         std::copy_n(place.data(), 3, r.base);
         r.params[1] = place[3];
         r.meta[3] = p.colours[i];

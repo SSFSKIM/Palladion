@@ -15,6 +15,7 @@ struct VSOut {
     float4 clip : CLIPPOS;  // the clip position as an ordinary varying: the depth plane's source (msaa.slang)
     float3 world : WORLDPOS;
     float3 nrm : NORMAL;
+    float value : VALUEAT;  // of a surface coloured by value, its place from 0 to 1 between the ends of its colours
     nointerpolation uint draw : DRAWIDX;
 };
 
@@ -27,6 +28,7 @@ VSOut vsMesh(VSIn i, uint draw : SV_VulkanInstanceID) {
     o.clip = o.pos;
     o.world = mulCols(d.model, i.pos, 1.0).xyz;
     o.nrm = (d.normal[0] * i.nrm.x + d.normal[1] * i.nrm.y + d.normal[2] * i.nrm.z).xyz;
+    o.value = d.meta.w == 0u ? 0.0 : dot(d.base.rgb, i.pos) + d.params.y;  // before the model, which may flatten it
     o.draw = draw;
     return o;
 }
@@ -95,15 +97,15 @@ float3 sceneRadiance<let NL : int>(DrawRec d, float3 world, float3 nIn, bool fro
     return L;
 }
 
-// A surface's own colour at a point: base.rgb, or the colour its value has (scene::ValueColor). The value's place from
-// 0 to 1 is linear in the position, so it is exact at every fragment and nothing more is interpolated to it; the
-// colours are kColours even places of a list, four to a record from meta.w on, in linear light.
+// A surface's own colour at a point: base.rgb, or the colour its value has (scene::ValueColor). The value's `place` is
+// linear in the position, so what the vertices give is exact at every fragment between them; the colours are kColours
+// even places of a list, four to a record from meta.w on, in linear light.
 static const uint kColours = 256u;
 float3 colourEntry(uint first, uint i) { return gScene.draws[first + (i >> 2)].mvp[i & 3u].rgb; }
 [ForceInline]
-float3 surfaceColour(DrawRec d, float3 world) {
+float3 surfaceColour(DrawRec d, float place) {
     if (d.meta.w == 0u) return d.base.rgb;
-    float at = saturate(dot(d.base.rgb, world) + d.params.y) * float(kColours - 1u);
+    float at = saturate(place) * float(kColours - 1u);
     uint i = min(uint(at), kColours - 2u);
     return lerp(colourEntry(d.meta.w, i), colourEntry(d.meta.w, i + 1u), at - float(i));
 }
@@ -113,7 +115,7 @@ float3 surfaceColour(DrawRec d, float3 world) {
 float4 shade<let NL : int>(VSOut i, bool front) {
     DrawRec d = gScene.draws[i.draw];
     float alpha = d.base.a;
-    d.base.rgb = surfaceColour(d, i.world);
+    d.base.rgb = surfaceColour(d, i.value);
     if ((d.meta.x & kFlagDisplay) != 0) return float4(d.base.rgb * alpha, alpha);
     return float4(sceneRadiance<NL>(d, i.world, i.nrm, front) * alpha, alpha);
 }

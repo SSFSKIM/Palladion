@@ -100,16 +100,16 @@ scene::View ortho() {
   return v;
 }
 
-// The shader reads a surface's colour from its world position alone (tier1_geometry.slang, surfaceColour): the same
-// sum here, for a model that turns, stretches and moves within the shutter.
-TEST(View3dPrepare, AColourByValueFollowsTheSurfaceThroughItsModel) {
+// The shader reads a surface's colour from its position before the model (tier1_geometry.slang, vsMesh): the same sum
+// here, for a model that flattens the surface within the shutter.
+TEST(View3dPrepare, AColourByValueStaysOnTheSurfaceWhateverItsModel) {
   scene::DescriptionBuilder b;
   b.view(ortho());
   const auto stops = scene::make_stop_list({{0, {1, 0, 0, 1}}, {0.5f, {0, 1, 0, 1}}, {0.5f, {0, 0, 1, 1}}, {1, {1, 1, 1, 1}}},
                                            schema::Interpolation::Linear, false);
   scene::Draw3 d;
   d.domain = RadiometricDomain::SceneReferred;
-  d.model = {identity, {0, 2, 0, 0, -1, 0, 0, 0, 0, 0, 0.5f, 0, 3, -4, 5, 1}};
+  d.model = {identity, {0, 2, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 3, -4, 5, 1}};
   d.material.base_color = {0, 0, 0, 1};
   d.color_by = scene::ValueColor{schema::SurfaceValue::Z, -2, 6, stops};
   b.draw3(d);
@@ -124,12 +124,8 @@ TEST(View3dPrepare, AColourByValueFollowsTheSurfaceThroughItsModel) {
   ASSERT_EQ(p.record_count, 3u + 64u);  // one list, held once
   for (uint32_t k = 0; k < 2; ++k) {
     const auto* r = p.records.data() + k * p.record_count;
-    const auto& m = desc->scene3->draws[0].model[k];
-    for (const std::array<float, 3> at : {std::array<float, 3>{0, 0, 0}, {1, 2, 3}, {-1, 5, 6}, {4, 0, -2}}) {
-      float world[3];
-      for (int a = 0; a < 3; ++a) world[a] = m[a] * at[0] + m[4 + a] * at[1] + m[8 + a] * at[2] + m[12 + a];
-      EXPECT_NEAR(r[0].base[0] * world[0] + r[0].base[1] * world[1] + r[0].base[2] * world[2] + r[0].params[1], (at[2] + 2) / 8, 1e-6);
-    }
+    for (const std::array<float, 3> at : {std::array<float, 3>{0, 0, 0}, {1, 2, 3}, {-1, 5, 6}, {4, 0, -2}})
+      EXPECT_NEAR(r[0].base[0] * at[0] + r[0].base[1] * at[1] + r[0].base[2] * at[2] + r[0].params[1], (at[2] + 2) / 8, 1e-6);
     EXPECT_EQ(r[0].meta[3], 3u);
     EXPECT_EQ(r[1].meta[3], 3u);
     EXPECT_EQ(r[1].params[1], 0.5f);

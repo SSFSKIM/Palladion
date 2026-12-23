@@ -82,6 +82,41 @@ TEST(ColorBy, AFarValueOnLittleAreaTakesNoPartOfTheRange) {
   EXPECT_TRUE(std::isfinite(range(*b->container)->low()));
 }
 
+TEST(ColorBy, TheRangeIsOfTheFramesThatShowTheSurfaceHoweverFew) {
+  // Shown on the 20 frames from 1010 of 2000, between two instants of an even grid, while it grows from 0 to 1.
+  for (const P property : {P::Visible, P::Opacity}) {
+    Package s;
+    const std::uint32_t n = sheet(s, [](Builder& b, E u, E) { return u * (b.time() * 60 - 1010) / 20; });
+    s.camera();
+    color(s, n, V::Z);
+    s.base(n, property, constant({0}));
+    const auto before = s.frames(1010), during = s.frames(20), after = s.frames(970);
+    s.tween(n, property, during, constant({1}), constant({1}));
+    s.tween(n, property, after, constant({0}), constant({0}));
+    s.t().root = s.seq({before, during, after});
+    const auto b = build(s);
+    ASSERT_TRUE(b && b->container);
+    const S::ColorRange* r = range(*b->container);
+    ASSERT_TRUE(r);
+    EXPECT_GE(r->low(), 0);
+    EXPECT_LT(r->low(), .05);
+    EXPECT_GT(r->high(), .6);
+    EXPECT_LT(r->high(), 1);
+  }
+}
+
+TEST(ColorBy, ABumpOnAFlatSheetHasAColourOfItsOwn) {
+  Package s;
+  const std::uint32_t n = sheet(s, [](Builder& b, E u, E v) { return max(u + v - 2.98, b.constant(0)); });
+  s.camera();
+  color(s, n, V::Z);
+  s.t().root = s.frames(1);
+  const auto b = build(s);
+  ASSERT_TRUE(b && range(*b->container));
+  EXPECT_EQ(range(*b->container)->low(), 0);
+  EXPECT_NEAR(range(*b->container)->high(), .02, 1e-9);
+}
+
 TEST(ColorBy, AMeshIsMeasuredByItsVerticesAndAStatedRangeIsKept) {
   Package s;
   const std::uint32_t a = s.mesh(0);
