@@ -79,6 +79,9 @@ void binDraws(uint3 tid : SV_DispatchThreadID) {
     gWork[regOff(R_DENSE)] = gCtr[K_HARD] = 0u;
     gWork[regOff(R_DENSE)+1u] = gWork[regOff(R_DENSE)+2u] = 1u;
     gCtr[K_HARD+1u] = gCtr[K_HARD+2u] = 1u;
+    gCtr[K_PIXELS] = PIXEL_GROUPS;
+    gCtr[K_PIXELS+1u] = 0u;
+    gCtr[K_PIXELS+2u] = 1u;
     if (regCap(R_ARGS) != 0u) {  // of coverDraws, 64 groups a row, of layTiles, and of the deep coverDraws, eight a row
       const uint args = regOff(R_ARGS);
       gWork[args] = 64u;

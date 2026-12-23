@@ -1,17 +1,15 @@
 // N5 G.2, a step with groups or paints: the coverage of one path in one tile, by itself, so that nothing about the tile
 // bounds it (bin_layout.h, "Groups").
 //
-// Most paths have a few segments in a tile. Those are kept whole, and each pixel looks at all of them: a group takes a
-// third of the memory that the pixels' own lists do, and a core works on as many more at once (coverage2d_fold.slang).
-// coverage2d_cover_deep.slang makes the lists, for the others.
+// Most paths have a few segments in a tile. Of those this takes the pixels that they touch, and leaves each to a lane of
+// coverage2d_pixels.slang with the segments it meets: the groups here need little memory, so that a core works on more of
+// them at once (coverage2d_fold.slang), and there no lane idles. coverage2d_cover_deep.slang does the others whole, with
+// lists by pixel, and the clips that lie along pixel borders.
 #ifndef DEEP
 #define DEEP 0
 #endif
-#include "coverage2d_groups_common.slang"
-#include "coverage2d_area.slang"
+#include "coverage2d_cover_common.slang"
 
-#define KEPT 24u   // segments of a draw that need no lists
-#define LISTED 8u  // segments of a pixel that have an area of their own (oracle.cpp's kMaxShortcut)
 #if DEEP
 #define LANES 64
 #else
@@ -32,140 +30,50 @@ groupshared uint sSpan[16*KEPT];  // per row and segment: the first pixel it mee
 groupshared uint sBetween, sBase;
 groupshared int sK0;
 
-int4 segment(uint base, uint j, int2 origin) {
-  const uint b = at(R_SEGT,G2_SEG_WORDS,base+j,0u);
-  return int4(int(gWork[b]),int(gWork[b+1u]),int(gWork[b+2u]),int(gWork[b+3u])) - origin.xyxy;
-}
-
-// Is a pixel's list one open chain, linked end to start inside the closed pixel, without a fold back, weakly monotone in x
-// or in y? coverage2d_tile.slang's `arc`, of segments at hand.
-bool chain(int4 s[LISTED], uint n, uint directions, int2 corner) {
-  if ((directions&3u) == 3u && (directions&12u) == 12u) return false;
-  uint start[LISTED], end[LISTED], sign[LISTED];
-  [ForceUnroll] for (uint i=0u; i<LISTED; ++i) {
-    start[i] = 0xfffffffeu;
-    end[i] = 0xffffffffu;
-    sign[i] = 0u;
-    if (i >= n) continue;
-    const int4 p = s[i]-corner.xyxy;
-    if (all(p.xy >= 0) && all(p.xy <= kG)) start[i] = uint(p.x)|(uint(p.y)<<16);
-    if (all(p.zw >= 0) && all(p.zw <= kG)) end[i] = uint(p.z)|(uint(p.w)<<16);
-    sign[i] = (p.z > p.x ? 1u : 0u)|(p.z < p.x ? 2u : 0u)|(p.w > p.y ? 4u : 0u)|(p.w < p.y ? 8u : 0u);
-  }
-  bool ok = true;
-  uint next = 0u, used = 0u;
-  [ForceUnroll] for (uint i=0u; i<LISTED; ++i) {
-    uint to = 15u;
-    [ForceUnroll] for (uint j=0u; j<LISTED; ++j)
-      if (i != j && end[i] == start[j]) {
-        const uint a = sign[i], b = sign[j], both = a|b;
-        if (to != 15u || ((used>>j)&1u) != 0u) ok = false;
-        if (((both&3u) == 0u && (both&12u) == 12u) || ((both&12u) == 0u && (both&3u) == 3u)) ok = false;
-        to = j;
-        used |= 1u<<j;
-      }
-    next |= to<<(4u*i);
-  }
-  const uint heads = ~used & ((1u<<n)-1u);
-  if (!ok || countbits(heads) != 1u) return false;
-  const uint first = firstbitlow(heads);
-  uint last = first, length = 1u;
-  [ForceUnroll] for (uint i=0u; i<LISTED-1u; ++i) {
-    const uint to = (next>>(4u*last))&15u;
-    if (to != 15u) {
-      last = to;
-      ++length;
-    }
-  }
-  if (length != n) return false;
-  int2 a = int2(0), b = int2(0);
-  [ForceUnroll] for (uint i=0u; i<LISTED; ++i) {
-    if (i == first) a = s[i].xy;
-    if (i == last) b = s[i].zw;
-  }
-  return any(a != b);
-}
-
+#if DEEP
 // Pixel `pp`, whose winding at its corner is w.
 Sampled sample(uint pp, uint base, uint count, int w, uint rule, int2 origin) {
-#if DEEP
   const uint n = sMet[pp];
-#else
-  uint met = 0u;  // the segments that meet it
-  for (uint j=0u; j<count; ++j) {
-    const uint span = sSpan[KEPT*(pp>>4)+j];
-    if ((pp&15u)-(span&255u) < span>>8) met |= 1u<<j;
-  }
-  const uint n = countbits(met);
-#endif
   const int2 corner = int2(int(pp&15u),int(pp>>4))*kG;
-  Sampled r;
   if (n > LISTED) {
     Counter up, down;
     up.reset();
     down.reset();
     up.addAll(uint(max(w,0)));
     down.addAll(uint(max(-w,0)));
-#if DEEP
     for (uint i=0u; i<count; ++i) {
       const int4 s = segment(base,i,origin);
       if (!meets(edge_of(s),gc(corner.x),gc(corner.x+kG),gc(corner.y),gc(corner.y+kG))) continue;
-#else
-    for (uint left=met; left!=0u; left&=left-1u) {
-      const int4 s = sSegment[firstbitlow(left)];
-#endif
       const Pair p = pairAny(line_of(s),corner);
       if (p.negative) down.add(0u,p.mask);
       else up.add(0u,p.mask);
     }
+    Sampled r;
     r.mask = up.bits[0]^down.bits[0];
     if (rule == 0u) for (uint b=1u; b<max(up.used,down.used); ++b) r.mask |= up.bits[b]^down.bits[b];
     r.area = bitsOf(r.mask)*1024u|(pointsOf(r.mask)<<17);
     return r;
   }
-  // So few segments cannot bring a winding this large to zero: a smaller one of its parity has the same samples and area.
-  if (abs(w) > 32) w = (w < 0 ? -1 : 1)*(32+(abs(w)&1));
-  uint2 plane[7];
-  [ForceUnroll] for (uint b=0u; b<7u; ++b) plane[b] = uint2(((w>>b)&1) != 0 ? ~0u : 0u);
-  int sum = w*65536;
-  uint directions = 0u;
-  int4 s[LISTED];
-  [ForceUnroll] for (uint i=0u; i<LISTED; ++i) s[i] = int4(0);
+  Meeting m;
+  m.start(Meeting.less(w));
   [loop] for (uint i=0u; i<n; ++i) {
-#if DEEP
     const uint listed = LISTED*pp+i;
-    const int4 p = segment(base,(sWhich[listed>>1]>>(16u*(listed&1u)))&0xffffu,origin);
-#else
-    const int4 p = sSegment[firstbitlow(met)];
-    met &= met-1u;
-#endif
-    [ForceUnroll] for (uint k=0u; k<LISTED; ++k) if (k == i) s[k] = p;
-    const Line l = line_of(p);
-    const Pair one = pairAny(l,corner);
-    const uint flip = one.negative ? ~0u : 0u;
-    uint2 carry = one.mask;
-    [ForceUnroll] for (uint b=0u; b<7u; ++b) {
-      const uint2 c = (plane[b]^flip)&carry;
-      plane[b] ^= carry;
-      carry = c;
-    }
-    sum += area(l,corner)-65536*one.corner;
-    directions |= (p.z > p.x ? 1u : 0u)|(p.z < p.x ? 2u : 0u)|(p.w > p.y ? 4u : 0u)|(p.w < p.y ? 8u : 0u);
+    m.add(segment(base,(sWhich[listed>>1]>>(16u*(listed&1u)))&0xffffu,origin),corner);
   }
-  r.mask = plane[0];
-  if (rule == 0u) [ForceUnroll] for (uint b=1u; b<7u; ++b) r.mask |= plane[b];
-  const bool one = n == 1u || chain(s,n,directions,corner);
-  r.area = (one ? cov_of(sum,rule) : bitsOf(r.mask)*1024u)|(pointsOf(r.mask)<<17);
-  return r;
+  return m.done(rule,corner);
 }
+#endif
 
 // Draw `slot` of those whose coverage is taken, by a group.
 void cover_draw(uint slot, uint lid) {
   const uint c = at(R_COVERS,G2_COVER_WORDS,slot,0u), what = gWork[c], tile = what&0xffffu, rule = (what>>30)&1u;
   const bool clip = (what>>31) != 0u;
-  const uint pt = at(R_PT,G2_PT_WORDS,gWork[c+1u],0u), count = gWork[pt], base = gWork[pt+3u];
+  const uint pt = at(R_PT,G2_PT_WORDS,gWork[c+1u],0u), count = gWork[pt], base = gWork[pt+3u], raw = cover_at(V_RAW)+G2_RAW_WORDS*slot;
 #if !DEEP
-  if (count > KEPT) return;
+  if (count > KEPT) {
+    if (lid == 0u) g.cover[raw+16u] = G2_NONE;  // left
+    return;
+  }
 #endif
   const int2 origin = int2(pixelOf(tile,0u))*kG;
   for (uint i=lid; i<256u; i+=LANES) {
@@ -253,24 +161,40 @@ void cover_draw(uint slot, uint lid) {
   const uint total = before[8];
   // Along pixel borders a clip takes or leaves whole pixels, and touches none.
   const bool trims = clip && sBetween == 0u;
+#if DEEP
   if (lid == 0u) {
     sBase = 0u;
     if (!trims && !take(B_PIXELS,total,sBase)) sBase = G2_NONE;
   }
+#else
+  if (trims) {
+    if (lid == 0u) g.cover[raw+16u] = G2_NONE;
+    return;
+  }
+  if (lid == 0u) {
+    if (!take(B_PIXELS,total,sBase)) sBase = G2_NONE;
+    else InterlockedMax(gCtr[K_PIXELS+1u],(sBase+total+64u*PIXEL_GROUPS-1u)/(64u*PIXEL_GROUPS));
+  }
+#endif
   GroupMemoryBarrierWithGroupSync();
-  const uint pixels = sBase, raw = cover_at(V_RAW)+G2_RAW_WORDS*slot;
+  const uint pixels = sBase;
   if (pixels == G2_NONE) return;
   for (uint q=lid; q<total; q+=LANES) {
     const uint pp = (sPixel[q>>2]>>(8u*(q&3u)))&255u;
+#if DEEP
     const Sampled v = sample(pp,base,count,sWind[pp],rule,origin);
-    if (trims) {
-      if (any(v.mask != 0u)) InterlockedOr(sFull[pp>>4],1u<<(pp&15u));
-      continue;
+    if (!trims) put_pixel(pixels+q,v);
+    else if (any(v.mask != 0u)) InterlockedOr(sFull[pp>>4],1u<<(pp&15u));
+#else
+    uint met = 0u;
+    for (uint j=0u; j<count; ++j) {
+      const uint span = sSpan[KEPT*(pp>>4)+j];
+      if ((pp&15u)-(span&255u) < span>>8) met |= 1u<<j;
     }
     const uint to = cover_at(V_PIXELS)+3u*(pixels+q);
-    g.cover[to] = v.area;
-    g.cover[to+1u] = v.mask.x;
-    g.cover[to+2u] = v.mask.y;
+    g.cover[to] = slot|pp<<24;
+    g.cover[to+1u] = met|uint(Meeting.less(sWind[pp]))<<24;
+#endif
   }
   GroupMemoryBarrierWithGroupSync();
   if (lid < 16u) g.cover[raw+lid] = sFull[lid]|(trims ? 0u : sTouch[lid]<<16);
@@ -291,10 +215,7 @@ void coverDraws(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
   const uint first = LOOKED*(8u*group.y+group.x);
   if (lid == 0u) sDeep = 0u;
   GroupMemoryBarrierWithGroupSync();
-  if (lid < LOOKED && first+lid < covers) {
-    const uint pt = gWork[at(R_COVERS,G2_COVER_WORDS,first+lid,1u)];
-    if (gWork[at(R_PT,G2_PT_WORDS,pt,0u)] > KEPT) InterlockedOr(sDeep,1u<<lid);
-  }
+  if (lid < LOOKED && first+lid < covers && g.cover[cover_at(V_RAW)+G2_RAW_WORDS*(first+lid)+16u] == G2_NONE) InterlockedOr(sDeep,1u<<lid);
   GroupMemoryBarrierWithGroupSync();
   for (uint left=sDeep; left!=0u; left&=left-1u) {
     cover_draw(first+firstbitlow(left),lid);

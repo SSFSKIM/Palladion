@@ -84,7 +84,8 @@
 // draws' rows. Any other tile is HELD: its folded list goes to R_STEPS, and
 // three passes take over what the CPU does for the records member. `coverDraws`
 // takes the coverage of one path in one tile, by itself, so that nothing about
-// the tile bounds it, in two passes: of few segments, and of more. `layTiles` lays the clips over it and writes the tile's
+// the tile bounds it, in three passes: of few segments the
+// pixels they touch, those pixels, and the draws of more segments. `layTiles` lays the clips over it and writes the tile's
 // record as record.h has it. The records member's own kernels composite those:
 // they alone know paints.
 #define G2_ORDERED 0x40000000u    // in R_TCNT
@@ -135,7 +136,9 @@
 #define K_ERROR 3   // six words: defect or out of capacity per stage
 #define K_PAIRS 9
 #define K_WORDS (K_PAIRS + 2 * B_COUNT)  // what is read back
-#define K_HARD K_WORDS                   // 3 words and one a tile
+#define K_PIXELS K_WORDS                 // the indirect dispatch of `coverPixels`: PIXEL_GROUPS a row, 64 lanes each
+#define K_HARD (K_PIXELS + 3)            // 3 words and one a tile
+#define PIXEL_GROUPS 256
 #define B_POINTS 0
 #define B_CLEARED 1
 #define B_VERBS 2
