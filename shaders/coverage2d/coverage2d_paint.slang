@@ -447,7 +447,7 @@ struct Block {
             }
             return s;
         }
-        if (kind != PAINT_PICTURE) {
+        if (kind == PAINT_LINEAR || kind == PAINT_RADIAL) {
             const Place at = Place(table, v, what);
             if ((at.flags & PLACE_PLAIN) != 0u) {
                 // Centres' colours: nearly all pixels.
