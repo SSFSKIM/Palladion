@@ -5,6 +5,7 @@
 #include <bit>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <optional>
@@ -516,10 +517,11 @@ void put_chunks(const FrameData& f, U step, std::byte* to) {
     const abi::Chunk chunk{draws + f.pictures->cards[i].card, abi::kCardChunk, i, 0};
     std::memcpy(to, &chunk, sizeof chunk);
   }
+  static const U trial = std::getenv("CARD_TRIAL") ? U(std::atoi(std::getenv("CARD_TRIAL"))) : 0;
   for (const auto& c : f.pictures->cards) {
     abi::CardPicture p{{c.plane[0], c.plane[1], c.plane[2], c.plane[3]}, draws + c.card, ids.first[draws + c.card],
                        cards * U(sizeof p / 4) + c.table, U(own_addresses(f)), {}, {float(c.pixels[4]), float(c.pixels[5])},
-                       U(own_addresses(f) + f.pictures->layers.names.size()), 0};
+                       U(own_addresses(f) + f.pictures->layers.names.size()), trial};
     for (int k = 0; k < 4; ++k) p.across[k] = float(c.pixels[std::size_t(k)]);
     std::memcpy(to, &p, sizeof p), to += sizeof p;
   }

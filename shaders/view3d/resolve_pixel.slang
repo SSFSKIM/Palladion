@@ -76,6 +76,8 @@ float3 cardPlaneAt(uint draw, int2 p) {
 }
 void cardsOver(int2 p, inout uint4 words[4]) {
     CardWalk walk = CardWalk(p);
+    const uint trial = walk.cards[0].pad;
+    if (trial == 1u) return;
     if (!walk.more()) return;
     walk.loadOpaque(p);
     float3 light[4];
@@ -86,9 +88,10 @@ void cardsOver(int2 p, inout uint4 words[4]) {
         const CardPicture c = walk.cards[walk.next()];
         const LayerSpot spot = cardSpot(gRes.shaded, walk.cards, c, uint2(p));
         if ((spot.word & 7u) == LAYER_EMPTY) continue;
+        if (trial == 2u) { left[spot.word & 3u] *= 0.999; changed = 15u; continue; }
         const uint m = walk.shown(c, cardPlaneAt(c.draw, p)) & open;
         if (m == 0u) continue;
-        const float4 v = cardLight(spot);
+        const float4 v = trial == 3u ? float4(0.1) : cardLight(spot);
         changed |= m;
         [ForceUnroll] for (uint s = 0; s < 4; ++s) {
             if ((m >> s & 1u) == 0u) continue;
