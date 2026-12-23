@@ -5,26 +5,12 @@
 #include "half16.slang"
 #include "palladion/msaa.slang"
 #include "draw_code.slang"
+#include "moves.slang"
 #include "distinct.slang"
 #include "tail_route.slang"
 #include "tail_enqueue.slang"
 import palladion.gpu.bump;
 
-// Where the draw's surface at p = (x px, y px, depth, 1) is at one end of the interval: (x + dot(dx, p), y + dot(dy, p))
-// / (1 + dot(dw, p)) with dx, dy as x' - x: all zero for one that stands still.
-struct End { float4 dx, dy, dw; };
-struct DrawMotion { End from, to; };  // a large from.dw.w: the draw changes its shape
-bool changes(DrawMotion d) { return d.from.dw.w > 1e29; }
-// Of the draw with this code at a pixel, by shape.slang: its nearest sample's.
-float2 shapeMotion(DescriptorHandle<Texture2DMS<float4>> shapes, int2 xy, float code) {
-    float2 motion = float2(0);
-    float near = -1.0;
-    for (int k = 0; k < 4; ++k) {
-        const float4 s = loadMS(shapes, xy, k);
-        if (s.w == abs(code) && s.z > near) { near = s.z; motion = s.xy; }
-    }
-    return motion;
-}
 struct MotionPush {
     DrawMotion* draws;
     uint2 size;
@@ -46,11 +32,6 @@ struct MotionPush {
     DescriptorHandle<Texture2DMS<float4>> shapes;  // shape.slang's, where some draw changes its shape
 };
 [[vk::push_constant]] ConstantBuffer<MotionPush> g;
-
-float2 shift(End e, float4 p) {
-    const float w = dot(e.dw, p);
-    return (float2(dot(e.dx, p), dot(e.dy, p)) - p.xy * w) / max(1.0 + w, 1e-3);  // behind the camera there: far off
-}
 
 // What a pixel of the raster holds, and its motion.
 float2 resolve<let one : bool>(int2 xy) {
@@ -77,9 +58,8 @@ float2 resolve<let one : bool>(int2 xy) {
     float2 motion = float2(0);
     if (code != 0.0) {
         const DrawMotion d = g.draws[drawOf(code)];
-        const float4 p = float4(float2(xy) + 0.5, near, 1.0);
         if (changes(d)) motion = shapeMotion(g.shapes, xy, code);
-        else motion = clamp((shift(d.to, p) - shift(d.from, p)) * g.scale, -8192.0, 8192.0);
+        else motion = motionOf(d, xy, near, g.scale);
     }
     if (one) ow.rgb = s;
     g.ow.Store(xy, roundHalf4(ow * 0.25));
@@ -116,8 +96,9 @@ void route(uint2 xy, bool ours, uint i, uint tile) {
         g.seen[1] = 1u;
         g.seen[2] = 1u;
         g.seen[4u + n] = tile;
-        // The report's word for a list past the walk's limit: just before its queues (view.cpp's Report).
-        if (groupLong != 0u) *((uint*)g.queues - 1) = 1u;
+        // The report's word for a list past the walk's limit: just before its queues (view.cpp's Report). The address is
+        // worked out as a number: an L4's driver goes elsewhere for a pointer with a negative index.
+        if (groupLong != 0u) *(uint*)(uint64_t(g.queues) - 4ull) = 1u;
     }
     GroupMemoryBarrierWithGroupSync();
     if (links == 0u || work == 5u) return;
@@ -139,7 +120,7 @@ void tile<let one : bool, let glass : bool>(uint2 group, uint2 place, uint i) {
     distinct(i, ours, kMost, g.tolerance, g.own + at);
     if (!glass) return;
     // The transparent layer's motions are the solid one's where it has nothing.
-    if (i == 0u) g.own[tiles.x * tiles.y + at] = g.own[at];
+    if (i == 0u) g.own[2u * tiles.x * tiles.y + at] = g.own[at];
     route(xy, ours, i, at);
 }
 [shader("compute")]
@@ -185,19 +166,18 @@ void csGlassMotion(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i 
     GroupMemoryBarrierWithGroupSync();
     if (ours) {
         const float2 near = layer.near.Load(int3(xy, 0));
+        if (near.y != 0.0) InterlockedOr(sharedGlass, 1u);  // the edge of something solid before glass has a code and no layer
         float2 motion;
-        if (near.y != 0.0) {
+        if (near.x > 0.0) {
             const DrawMotion d = layer.draws[drawOf(near.y)];
-            const float4 p = float4(float2(xy) + 0.5, depthOf(near.x, layer.range), 1.0);
             if (changes(d)) motion = shapeMotion(layer.shapes, int2(xy), near.y);
-            else motion = clamp((shift(d.to, p) - shift(d.from, p)) * layer.scale, -8192.0, 8192.0);
+            else motion = motionOf(d, int2(xy), depthOf(near.x, layer.range), layer.scale);
             layer.motion.Store(xy, motion);
-            InterlockedOr(sharedGlass, 1u);
         } else motion = layer.solid.Load(int3(xy, 0));
         sharedMotion[i] = packed(motion);
     }
     GroupMemoryBarrierWithGroupSync();
-    distinct(i, ours, kMost, layer.tolerance, layer.own + tiles.x * tiles.y + at);
+    distinct(i, ours, kMost, layer.tolerance, layer.own + 2u * tiles.x * tiles.y + at);
 }
 
 // The layer under the nearest surfaces, in the tiles that it was drawn in; its motions are listed nowhere.

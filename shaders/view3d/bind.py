@@ -39,7 +39,7 @@ def generate(old, out):
     # The glass of engine.shutter wants the nearest layer's depth beside its draw: the depth as a half above the draw's
     # code, so that the largest is the nearest, and of equal ones the later draw.
     emit("tier1_list", replace(read("list"), "    if (acc.front == kNoDraw && alpha > 0.0) acc.front = f.id;", """#if defined(VIEW_GLASS) && defined(VIEW_RESOLVE)
-    if (acc.front == kNoDraw) acc.front = f2h(keptDepth(f.z, gScene.range)) << 16 | (draw + 0x400u);
+    if (acc.front == kNoDraw) acc.front = f2h(keptDepth(f.z, gScene.layer->range)) << 16 | (draw + 0x400u);
 #else
     if (acc.front == kNoDraw && alpha > 0.0) acc.front = f.id;
 #endif"""))
@@ -93,7 +93,9 @@ import palladion.gpu.bump;
     emit("draw_code", (here / "draw_code.slang").read_text())
     distinct = (here / "../regions/distinct.slang").read_text()
     emit("distinct", replace(distinct, '"../tier1/half16.slang"', '"half16.slang"'))
+    emit("moves", (here / "moves.slang").read_text())
     emit("view_motion", (here / "motion.slang").read_text())
+    emit("view_moved", (here / "moved.slang").read_text())
     emit("view_shape", (here / "shape.slang").read_text())
     emit("overlay_record", (here / "../regions/overlay_record.slang").read_text())
     emit("glass_pixel", (here / "glass_pixel.slang").read_text())
@@ -195,12 +197,16 @@ import palladion.gpu.bump;
         emit(f"view_tail_{limit}", f"#define TAIL_LIMIT {limit}u\n" + tail)
         emit(f"view_shaded_tail_{limit}", ids + f"#define TAIL_LIMIT {limit}u\n" + tail)
     fours = (here / "tail_fours.slang").read_text()
+    middle = "#define TAIL_LINKS 128\n#define TAIL_PIXELS 1\n" + fours  # tail_args.slang's kMiddlePixels
+    emit("view_tail_parallel128", middle)
+    emit("view_shaded_tail_parallel128", ids + middle)
     emit("view_tail_parallel32", fours)
     emit("view_shaded_tail_parallel32", ids + fours)
     # The same lists of a view of engine.shutter: only what a pixel keeps differs.
-    for limit in (128, 512, 4096):
+    for limit in (512, 4096):
         emit(f"view_glass_tail_{limit}", f"#define VIEW_GLASS\n#define TAIL_LIMIT {limit}u\n" + tail)
     emit("view_glass_tail_32", "#define VIEW_GLASS\n" + fours)
+    emit("view_glass_tail_128", "#define VIEW_GLASS\n" + middle)
     emit("view_glass_lists", "#define VIEW_GLASS\n#define VIEW_RESOLVE\n" + replace(lists, '#include "pixels.slang"\n', '#include "resolve_pixel.slang"\n'))
 
 

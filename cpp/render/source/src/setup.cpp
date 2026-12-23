@@ -44,6 +44,11 @@ void register_overlay(graph::Registry& r, const std::string& name) {
     if (!r.prefer(coverage2d::kKind, c, {coverage2d::kGroup}, &why)) throw std::logic_error(why);
 }
 
+void register_two_views(graph::Registry& r, bool under = true) {
+  view3d::register_shutter(r, 64, under);
+  if (r.kind(view3d::kWideLit)) view3d::register_shutter_lookup(r);
+}
+
 }  // namespace
 
 std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cls, const Parts& parts) {
@@ -68,7 +73,7 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass cl
     regions::register_composite(r, parts.reads);
     if (cls != gpu::DeviceClass::AppleTile) regions::register_composite_views(r, parts.reads);
   }
-  if (parts.two_views) view3d::register_shutter(r, 64, parts.under);
+  if (parts.two_views) register_two_views(r, parts.under);
   register_overlay(r, parts.overlay);
   if (parts.outputs) {
     parts.outputs(r);
@@ -84,6 +89,12 @@ std::shared_ptr<const graph::RegistrySnapshot> add_kernels(const graph::Registry
                                                            std::shared_ptr<const exprnodes::Package> formulas) {
   graph::Registry r(base);
   exprnodes::add_kernel_evaluator(r, std::move(formulas));
+  return r.freeze();
+}
+
+std::shared_ptr<const graph::RegistrySnapshot> add_two_views(const graph::RegistrySnapshot& base) {
+  graph::Registry r(base);
+  register_two_views(r);
   return r.freeze();
 }
 

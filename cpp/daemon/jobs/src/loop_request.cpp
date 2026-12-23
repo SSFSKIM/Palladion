@@ -165,10 +165,31 @@ std::string overlay_of(const W::RenderSettings* s) {
   return asked.empty() ? render::coverage2d::kGroup : asked;
 }
 
+// How a request's motion blur is drawn. An angle asks for it, however it is drawn best: from two views of a frame on
+// Vulkan. So does a video of a finished preset of which nothing is said (the owner, 2026-12-22, Phase 1 spec), by
+// kFilmAngle and of 3D alone: a frame with nothing in the 3D pass stays sharp, and is drawn as ever. Every such video is
+// one drawing's, with 3D or without, so that a film of both is one job. A number of steps is just that, and one step is no
+// blur.
+constexpr std::uint32_t kFilmAngle = 180;
+LoopRequest::How blur_of(const gpu::Device& device, LoopRequest::For what, const W::RenderSettings* s) {
+  if (device.deviceClass() != gpu::DeviceClass::VulkanCore || (s && s->shutter_steps())) return {};
+  if (s && s->shutter_angle()) return {.two_views = true};
+  const bool film = what == LoopRequest::For::Video && finished(s);
+  return {.two_views = film, .only_3d = film};
+}
+
 // A registry names the epoch, so the frames and chunks of two functions never share a key.
-Drawing& drawing_of(LoopGpu& g, const std::string& overlay) {
+Drawing& drawing_of(LoopGpu& g, const std::string& overlay, bool two_views) {
+  const Drawing* const steps = two_views ? &drawing_of(g, overlay, false) : nullptr;  // whose implementations the other shares
   const std::lock_guard l(g.m);
-  if (const auto it = g.drawings.find(overlay); it != g.drawings.end()) return it->second;
+  if (const auto it = g.drawings.find({overlay, two_views}); it != g.drawings.end()) return it->second;
+  if (steps) {
+    Drawing d;
+    d.two_views = true;
+    d.registry = source::add_two_views(*steps->registry);
+    d.plain = source::add_two_views(*steps->plain);
+    return g.drawings.emplace(std::pair(overlay, true), std::move(d)).first->second;
+  }
   // Not one of N5's members either: the epoch does not tell them apart.
   if (overlay != ipc::kTodaysOverlay && overlay != render::coverage2d::kGroup)
     throw JobError(std::string(ipc::kOverlayVar) + "=" + overlay.substr(0, 40) + " names no 2D function: \"" +
@@ -180,7 +201,7 @@ Drawing& drawing_of(LoopGpu& g, const std::string& overlay) {
   Drawing d;
   d.registry = source::make_registry(g.device->deviceClass(), parts);
   d.plain = source::add_kernels(*d.registry, std::make_shared<const render::exprnodes::Package>());
-  return g.drawings.emplace(overlay, std::move(d)).first->second;
+  return g.drawings.emplace(std::pair(overlay, false), std::move(d)).first->second;
 }
 
 // Into the log: what the backend reported since it had counted `before` errors.
@@ -207,13 +228,15 @@ Drawing::Pipelines pipelines_for(LoopGpu& g, Drawing& by, const std::shared_ptr<
   if (const auto it = by.pipelines.find(groups);
       it != by.pipelines.end() && (it->second.wait_for(0s) != std::future_status::ready || made_by(it->second)))
     return it->second;
-  // Another preset's, for what both use. One that is under way is waited for: most of a preset's pipelines are the others' too.
+  // Another preset's or drawing's, for what both use. One that is under way is waited for: most of a preset's pipelines are
+  // the others' too.
   std::shared_ptr<const graph::Pipelines> base;
   Drawing::Pipelines under_way;
-  for (const auto& [_, other] : by.pipelines) {
-    if (other.wait_for(0s) != std::future_status::ready) under_way = other;
-    else if (!base) base = made_by(other);
-  }
+  for (const auto& [_, drawing] : g.drawings)
+    for (const auto& [__, other] : drawing.pipelines) {
+      if (other.wait_for(0s) != std::future_status::ready) under_way = other;
+      else if (!base) base = made_by(other);
+    }
   if (base) under_way = {};
   return by.pipelines[groups] = std::async(std::launch::async, [&g, plain = by.plain, preset, base, under_way]() mutable {
     const auto start = std::chrono::steady_clock::now();
@@ -376,22 +399,23 @@ T& timed(Laps* laps, const char* part, T& made) {
 }
 }  // namespace
 
-LoopRequest::LoopRequest(const JobRequest& request, const char* name, const W::RenderSettings* settings, For what, Laps* laps)
-    : q(request), job(name), g(timed(laps, "device", loop_gpu(q.roots.cache))), in(g.presence, what),
-      drawing(timed(laps, "registry", drawing_of(g, overlay_of(settings)))), settings_(settings), laps_(laps),
-      errors_(g.device->errorCount()) {
+LoopRequest::LoopRequest(const JobRequest& request, const char* name, const W::RenderSettings* settings, For what, Laps* laps,
+                         bool draws_3d)
+    : q(request), job(name), g(timed(laps, "device", loop_gpu(q.roots.cache))), in(g.presence, what), settings(settings),
+      how(blur_of(*g.device, what, settings)), drawing(timed(laps, "registry", drawing_of(g, overlay_of(settings), how.two_views))),
+      laps_(laps), draws_3d_(draws_3d), errors_(g.device->errorCount()) {
   preset = preset_on(*drawing.plain);
   if (const std::string overlay = overlay_of(settings); preset->group("engine.overlay2d") != overlay)
     throw LoopRefusal("preset " + preset_name(settings) + " does not draw with the 2D function " + overlay);
   render_epoch = source::render_epoch(build_id(q), *drawing.registry, *g.device);
   device = gpu::backendName(g.device->facts().backend) + (" " + g.device->facts().adapter);
-  shutter = eval::Shutter::of(*preset->table.settings);
+  blur = {eval::Shutter::of(*preset->table.settings), how.only_3d};
   lap("preset");
 }
 
-std::shared_ptr<const graph::ResolvedPreset> LoopRequest::preset_on(const graph::RegistrySnapshot& registry) const {
-  const std::uint32_t w = settings_ ? settings_->width() : 0, h = settings_ ? settings_->height() : 0;
-  const std::string named = preset_name(settings_);
+std::shared_ptr<const graph::ResolvedPreset> LoopRequest::preset_on(const graph::RegistrySnapshot& registry, bool flat) const {
+  const std::uint32_t w = settings ? settings->width() : 0, h = settings ? settings->height() : 0;
+  const std::string named = preset_name(settings);
   try {
     return source::make_preset(named, registry, *g.device, [&](schema::PresetT& p) {
       std::uint32_t &width = p.settings->output_width, &height = p.settings->output_height;
@@ -399,12 +423,20 @@ std::shared_ptr<const graph::ResolvedPreset> LoopRequest::preset_on(const graph:
       if (const std::uint32_t most = g.device->facts().limits.maxTextureExtent; !width || !height || width > most || height > most)
         throw std::runtime_error("output size " + std::to_string(width) + "x" + std::to_string(height) + " is outside this "
                                  "device's 2D texture limit: each side from 1 to " + std::to_string(most) + " pixels");
-      set_shutter(*p.settings, settings_);
-      set_look(*p.settings, settings_);
+      set_shutter(*p.settings, settings);
+      if (how.only_3d) eval::choose_shutter(*p.settings, flat ? 1 : 0, kFilmAngle);
+      set_look(*p.settings, settings);
     });
   } catch (const std::runtime_error& e) {
     throw LoopRefusal("preset " + named + ": " + e.what());
   }
+}
+
+Drawing::Pipelines LoopRequest::pipelines() const {
+  if (!how.only_3d || draws_3d_) return pipelines_for(g, drawing, preset);
+  // No frame of it is drawn from two views, whose pipelines are as many again and take longer than all the others.
+  Drawing& steps = drawing_of(g, overlay_of(settings), false);
+  return pipelines_for(g, steps, preset_on(*steps.plain, true));
 }
 
 void open_ahead(const std::filesystem::path& cache_root, std::string_view build_id) {
@@ -420,12 +452,11 @@ void open_ahead(const std::filesystem::path& cache_root, std::string_view build_
   }).detach();
 }
 
-void LoopRequest::warm() { pipelines_for(g, drawing, preset); }
+void LoopRequest::warm() { pipelines(); }
 
 LoopRequest::Making LoopRequest::make(std::shared_ptr<const render::exprnodes::Package> formulas) {
-  const Drawing::Pipelines pipelines = pipelines_for(g, drawing, preset);
   Making out;
-  out.pipelines = pipelines.get();  // throws what the compile threw
+  out.pipelines = pipelines().get();  // throws what the compile threw
   lap("pipelines");
   out.registry = drawing.plain, out.preset = preset;
   if (preset->table.settings->expr_evaluator == schema::ExprEvaluator::Kernel && !formulas->surfaces().empty()) {
@@ -437,6 +468,7 @@ LoopRequest::Making LoopRequest::make(std::shared_ptr<const render::exprnodes::P
                  seconds_since(start));
     lap("formulas");
   }
+  if (how.only_3d) out.flat = preset_on(*out.registry, true);
   return out;
 }
 

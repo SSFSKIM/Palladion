@@ -21,15 +21,18 @@ struct Drawer {
     pl = Pipelines::warm(*reg, d, nullptr, &why);
     EXPECT_TRUE(pl) << why;
   }
+  bool wide = false;  // two views by engine.shutter.lookup
   std::vector<std::uint8_t> operator()(const Shutter& s, bool two_views = false) {
     std::vector<std::uint8_t> out;
     Frame f;
-    Ask ask{.width = kWidth, .height = kHeight, .steps = s.only < 0 ? s.steps : 1, .two_views = two_views};
-    if (s.deep || s.glass || s.shapes || s.covered_shape)  // more than a cold view's pools take
+    Ask ask{.width = kWidth, .height = kHeight, .steps = s.only < 0 ? s.steps : 1, .two_views = two_views, .wide = wide};
+    if (s.deep || s.glass || s.edges || s.beside || s.shapes || s.covered_shape)  // more than a cold view's pools take
       ask.pools = {{"nodes", A(kWidth) * kHeight * 16}, {"tail32", 60'000}, {"tail128", 60'000}, {"tail512", 20'000}, {"lists", A(kWidth) * kHeight}};
     [&] {
       ASSERT_NO_FATAL_FAILURE(instantiate_frame(d, reg, pl, shutter_frame(meshes, s, kWidth, kHeight), meshes, store, ask, f));
-      ASSERT_EQ(f.ran().contains(s.glass || s.cards || s.shapes || s.covered_shape || s.deep ? "shutter.lookup" : "shutter.lookup.opaque"), two_views && !s.dims);
+      if (wide) {
+        ASSERT_EQ(f.ran().contains("shutter.given.opaque"), two_views && !s.dims);
+      } else ASSERT_EQ(f.ran().contains(s.glass || s.edges || s.beside || s.cards || s.shapes || s.covered_shape || s.deep ? "shutter.lookup" : "shutter.lookup.opaque"), two_views && !s.dims);
       ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, out));
     }();
     EXPECT_EQ(out.size(), std::size_t(kWidth) * kHeight * 4);
@@ -136,6 +139,118 @@ TEST(ShutterGpu, WhatMovesIsNearerALongExposureThanEightSteps) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// Each step's overlay lies over that step's own part of the light: where nothing else moves the picture is that of eight
+// plain steps, samples and all, and where something does it is nearer a long exposure under the same eight overlays.
+TEST(ShutterGpu, AnOverlayThatChangesLiesOverItsOwnPartOfTheShutter) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer plain(*dev, meshes), tiled(*dev, meshes, 64, true);
+  for (Shutter s : {Shutter{}, {.display = true}, {.glass = true}, {.display = true, .glass = true}, {.glass = true, .display_glass = true}, {.cards = true}, {.way = 2, .shapes = true},
+                    {.way = 2, .covered = true}, {.way = 2, .pan = true}, {.steps = 4}}) {
+    SCOPED_TRACE(::testing::Message() << "steps " << s.steps << " way " << s.way << " display " << s.display << " glass " << s.glass << s.display_glass << " cards " << s.cards
+                                      << " shapes " << s.shapes << " pan " << s.pan);
+    s.moving_overlay = true;
+    Drawer& draw = s.display ? tiled : plain;
+    const auto two = draw(s, true), eight = draw(s);
+    Shutter many = s;
+    many.steps = 64;
+    const auto exposure = draw(many);
+    std::size_t differ = 0;
+    int most = 0;
+    for (U y = 0; y < kHeight && !s.pan; ++y)
+      for (U x = 0; x < kWidth / 3 * 4; ++x) {
+        const std::size_t i = (std::size_t(y) * kWidth) * 4 + x;
+        const int by = std::abs(int(two[i]) - eight[i]);
+        differ += by > 1, most = std::max(most, by);
+      }
+    const double ours = rms(two, exposure), steps = rms(eight, exposure);
+    std::printf("[shutter] under changing overlays: %zu still values differ by more than one code, at most by %d; rms from 64 steps: two views %.3f, %u steps %.3f\n",
+                differ, most, ours, s.steps, steps);
+    EXPECT_LE(differ, 2 * 3u);
+    if (s.steps == 8) EXPECT_LT(ours, steps);  // the exposure has eight overlays
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Where something solid creeps past a pane, its edge has no light that is neither its own nor the pane's beside it: no
+// bright rim over a dark pane on a bright ground, no dark line in a bright pane.
+TEST(ShutterGpu, TheEdgeOfASolidThingBeforeGlassHasNoRim) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  for (const float way : {.5f, 1.f, 3.f, 12.f}) {
+    SCOPED_TRACE(way);
+    const Shutter s{.way = way, .edges = true};
+    Shutter many = s;
+    many.steps = 64;
+    const auto two = draw(s, true), eight = draw(s), exposure = draw(many);
+    // How far a value lies outside those that the exposure has at the pixel and those beside it.
+    const auto outside = [&](const std::vector<std::uint8_t>& of) {
+      int most = 0;
+      U where = 0;
+      for (U y = 1; y + 1 < kHeight; ++y)
+        for (U x = 1; x + 1 < kWidth; ++x)
+          for (U c = 0; c < 3; ++c) {
+            int lo = 255, hi = 0;
+            for (int j = -1; j <= 1; ++j)
+              for (int i = -1; i <= 1; ++i) {
+                const int v = exposure[(std::size_t(int(y) + j) * kWidth + U(int(x) + i)) * 4 + c];
+                lo = std::min(lo, v), hi = std::max(hi, v);
+              }
+            const int v = of[(std::size_t(y) * kWidth + x) * 4 + c], by = std::max(lo - v, v - hi);
+            if (by > most) most = by, where = y << 16 | x;
+          }
+      return std::pair{most, where};
+    };
+    const auto [ours, at] = outside(two);
+    const auto [steps, there] = outside(eight);
+    std::printf("[shutter] edges before panes, way %.1f: %d codes outside what is about it at %u,%u, eight steps %d; rms %.3f and %.3f\n", way, ours, at & 0xffffu, at >> 16, steps,
+                rms(two, exposure), rms(eight, exposure));
+    EXPECT_LE(ours, 20);
+    EXPECT_LT(rms(two, exposure), .6);
+  }
+  // The still box before the pane, in tiles where nothing moves: as in a frame of one step, whatever the overlay.
+  for (Shutter s : {Shutter{.overlay = true, .edges = true}, {.moving_overlay = true, .edges = true}}) {
+    const auto two = draw(s, true), like = s.overlay ? [&] { s.only = 2; return draw(s); }() : draw(s);
+    std::size_t differ = 0;
+    std::set<std::uint8_t> values;
+    for (U y = 80; y < 112; ++y)
+      for (U x = 0; x < kWidth / 2 * 4; ++x) {
+        const std::size_t i = std::size_t(y) * kWidth * 4 + x;
+        differ += std::abs(int(two[i]) - like[i]) > 1;
+        values.insert(like[i]);
+      }
+    std::printf("[shutter] still edges before a pane: %zu values differ by more than one code, of %zu kinds\n", differ, values.size());
+    EXPECT_EQ(differ, 0u);
+    EXPECT_GT(values.size(), 8u);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// What was behind a pane when a view was drawn, and is beside it by now, has none of the pane's colour: not where bars had
+// hidden it in the view either, nor under an overlay for each step.
+TEST(ShutterGpu, WhatComesOutFromBehindAPaneLeavesItsColour) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  for (const Shutter& s : {Shutter{.beside = true}, {.moving_overlay = true, .beside = true}}) {
+    const Shutter many{.steps = 64, .moving_overlay = s.moving_overlay, .beside = true};
+    const auto two = draw(s, true), eight = draw(s), exposure = draw(many);
+    // In the two tiles beside the pane, which goes no farther than the pixel before them.
+    double ours = 0, steps = 0;
+    for (U y = 0; y < kHeight; ++y)
+      for (U i = (y * kWidth + 352) * 4; i < (y * kWidth + 384) * 4; ++i)
+        ours += std::pow(double(two[i]) - exposure[i], 2), steps += std::pow(double(eight[i]) - exposure[i], 2);
+    ours = std::sqrt(ours / (128. * kHeight)), steps = std::sqrt(steps / (128. * kHeight));
+    std::printf("[shutter] beside a pane, overlay %d: rms %.3f, eight steps %.3f\n", int(s.moving_overlay), ours, steps);
+    EXPECT_LT(ours, 1.3);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 TEST(ShutterGpu, WhatBothViewsHideIsFoundUnderWhatHidesIt) {
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
@@ -164,6 +279,35 @@ TEST(ShutterGpu, WhatBothViewsHideIsFoundUnderWhatHidesIt) {
   EXPECT_LT(away, .7 * bare_away);
   EXPECT_LT(ours, 1.1);
   EXPECT_LT(without, .8);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// From views that other nodes draw and light the picture is nearly the same: only their shading, once a surface and not once
+// a triangle, is another.
+TEST(ShutterGpu, ViewsThatOtherNodesDrawGiveTheSamePicture) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer own(*dev, meshes), given(*dev, meshes);
+  given.wide = true;
+  for (Shutter s : {Shutter{}, {.display = true}, {.way = 2}, {.pan = true}, {.way = 2, .pan = true}, {.overlay = true}, {.display = true, .overlay = true}, {.moving_overlay = true},
+                    {.way = 2, .turn = 0, .covered = true}, {.moving_overlay = true, .turn = 0, .covered = true}, {.ortho = true}, {.way = 2, .ortho = true, .close = true}, {.valued = true}}) {
+    SCOPED_TRACE(::testing::Message() << "display " << s.display << " way " << s.way << " pan " << s.pan << " overlay " << s.overlay << s.moving_overlay << " covered " << s.covered << " ortho " << s.ortho
+                                      << " close " << s.close << " valued " << s.valued);
+    const auto a = own(s, true), b = given(s, true);
+    Shutter many = s;
+    many.steps = 64;
+    const auto exposure = own(many);
+    std::size_t differ = 0;
+    int most = 0;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+      const int by = std::abs(int(a[i]) - b[i]);
+      differ += by > 1, most = std::max(most, by);
+    }
+    std::printf("[shutter] given views: %zu values differ by more than one code, at most by %d, rms %.3f; from 64 steps %.3f, own views %.3f\n", differ, most, rms(a, b),
+                rms(b, exposure), rms(a, exposure));
+    EXPECT_LT(rms(b, exposure), rms(a, exposure) + .1);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

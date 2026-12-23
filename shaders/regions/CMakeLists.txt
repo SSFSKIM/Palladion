@@ -44,6 +44,14 @@ file(CONFIGURE OUTPUT "${_gen}/shutter.slang" CONTENT
   "#include \"views.slang\"\n#include \"${_shutter_impl}\"\n")
 file(CONFIGURE OUTPUT "${_gen}/shutter_one.slang" CONTENT
   "#define ONE_LIGHT\n#include \"views.slang\"\n#include \"${_shutter_impl}\"\n")
+# The same over views that other nodes have made, and its part before they are lit.
+file(CONFIGURE OUTPUT "${_gen}/shutter_given.slang" CONTENT
+  "#define GIVEN\n#include \"views.slang\"\n#include \"${_shutter_impl}\"\n")
+file(CONFIGURE OUTPUT "${_gen}/shutter_given_one.slang" CONTENT
+  "#define GIVEN\n#define ONE_LIGHT\n#include \"views.slang\"\n#include \"${_shutter_impl}\"\n")
+file(CONFIGURE OUTPUT "${_gen}/shutter_motion.slang" CONTENT
+  "#define MOTION\n#include \"views.slang\"\n#include \"${_shutter_impl}\"\n")
 pld_gpu_shader_library(pld_shutter_shaders NAMESPACE palladion::render::regions::shaders NO_CONTRACT
-  SOURCES "${_gen}/shutter.slang" "${_gen}/shutter_one.slang")
+  SOURCES "${_gen}/shutter.slang" "${_gen}/shutter_one.slang" "${_gen}/shutter_given.slang" "${_gen}/shutter_given_one.slang"
+          "${_gen}/shutter_motion.slang")
 add_dependencies(pld_shutter_shaders pld_motion_shaders)

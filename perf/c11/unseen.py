@@ -10,6 +10,7 @@ A set is unseen/SET/set.json, {"tree": ..., "shots": {NAME: {"family": ..., "top
 scene.py as its writer left it and changed.py, the same after the change they were asked for."""
 import argparse
 from concurrent.futures import ProcessPoolExecutor
+from contextlib import contextmanager
 from hashlib import sha256
 import json
 from math import log10
@@ -21,6 +22,7 @@ from statistics import mean
 import subprocess
 import sys
 import tempfile
+from threading import Event, Thread
 import time
 
 from . import suite
@@ -80,8 +82,61 @@ def video(package, out, env, size, *flags):
     return dict(seconds=round(wall, 3), fps=said["rate"][0]/said["rate"][1], **{k: said[k] for k in ("frames", "rendered", "renderer", "loop_refused")})
 
 
-def shot(source, directory, env, size):
-    """One shot's reading. What fails is its result, beside whatever came before it. At 4K only the videos: a heavy film is hours."""
+GPU = dict(gpu="utilization.gpu", encoder="utilization.encoder", watts="power.draw.instant", mhz="clocks.sm")
+
+
+def ticks():
+    """Idle processor seconds of the machine since it started, and the busy ones of each thread of this user's but our own: {(process, thread, name): s}."""
+    second, busy = os.sysconf("SC_CLK_TCK"), {}
+    for process in Path("/proc").iterdir():
+        try:
+            if process.name.isdigit() and process.name != str(os.getpid()) and process.stat().st_uid == os.getuid():
+                for thread in (process/"task").iterdir():
+                    name, rest = (thread/"stat").read_text().split("(", 1)[1].rsplit(")", 1)
+                    busy[process.name, thread.name, name] = sum(map(int, rest.split()[11:13]))/second
+        except OSError:  # it ended
+            continue
+    return sum(map(int, Path("/proc/stat").read_text().split("\n", 1)[0].split()[4:6]))/second, busy
+
+
+def busiest(looks):
+    """(seconds, name) of the thread that worked longest from the first of the looks to the last look it was in."""
+    first, last = looks[0], {k: s for look in looks for k, s in look.items()}
+    return max(((s-first.get(k, 0), k[2]) for k, s in last.items()), default=(0, None))
+
+
+@contextmanager
+def load():
+    """What the machine does meanwhile, filled in at the end: means of the GPU's own counters, processors at work, and the busiest
+    thread with its share of the time. One near 1 is what everything else waits for."""
+    found, looks, done = {}, [], Event()
+
+    def look():
+        while True:
+            looks.append((time.monotonic(), *ticks()))
+            if done.is_set():
+                return
+            done.wait(.5)
+
+    gpu = subprocess.Popen(["nvidia-smi", f"--query-gpu={','.join(GPU.values())}", "--format=csv,noheader,nounits", "--loop-ms=200"], stdout=subprocess.PIPE, text=True)
+    watcher = Thread(target=look)
+    watcher.start()
+    try:
+        yield found
+    finally:
+        done.set()
+        watcher.join()
+        gpu.terminate()
+        rows = [[float(v) for v in line.split(",")] for line in gpu.communicate()[0].splitlines() if line.count(",") == len(GPU)-1]
+        wall = looks[-1][0] - looks[0][0]
+        seconds, name = busiest([b for _, _, b in looks])
+        found.update({k: round(mean(v), 1) for k, v in zip(GPU, zip(*rows))}, looks=len(rows), processors=round(os.cpu_count() - (looks[-1][1]-looks[0][1])/wall, 2),
+                     thread=name, thread_share=round(seconds/wall, 2))
+
+
+def shot(source, directory, env, size, watched=False, flags=()):
+    """One shot's reading. What fails is its result, beside whatever came before it. At 4K only the videos: a heavy film is hours.
+    With `watched` one more video like the timed two is made while load() looks on. `flags` go to `palladion master`."""
     from . import film
     row, script = {}, directory/"scene.py"
     shutil.copytree(source, directory)
@@ -96,13 +151,17 @@ def shot(source, directory, env, size):
         shutil.copytree(directory/"out", kept, ignore=shutil.ignore_patterns("*.mp4"))
         package, = [p for p in (kept/"scene.film.json", kept/"scene.pldn") if p.exists()][:1]
         if size not in WHOLE:
-            row["first"] = video(package, directory/"master.mp4", env, size)
+            row["first"] = video(package, directory/"master.mp4", env, size, *flags)
         # The command, or that one, made this very video in this daemon, so each of these is a later one.
-        row["masters"] = [video(package, directory/"master.mp4", env, size) for _ in range(2)]
+        row["masters"] = [video(package, directory/"master.mp4", env, size, *flags) for _ in range(2)]
+        if watched:
+            with load() as row["load"]:
+                extra = video(package, directory/"master.mp4", env, size, *flags)
+            row["load"]["seconds"] = extra["seconds"]
         if size not in WHOLE:
             return row
         for _ in range(2):  # the first opens its encoders anew
-            row["eight_bits"] = video(package, directory/"eight_bits.mp4", env, size, "--bits", "8")
+            row["eight_bits"] = video(package, directory/"eight_bits.mp4", env, size, "--bits", "8", *flags)
         shutil.copyfile(source/"changed.py", script)
         row["changed"] = whole(film.finish(script, directory/"out", env, size))
     except (ValueError, subprocess.SubprocessError, OSError) as e:
@@ -110,13 +169,14 @@ def shot(source, directory, env, size):
     return row
 
 
-def read(which, directory, sizes, names=None):
+def read(which, directory, sizes, names=None, watched=False, sharp=False):
     from . import executor, film
     chosen = json.loads((SETS/which/"set.json").read_text())
     if names:
         chosen["shots"] = {n: chosen["shots"][n] for n in names}
     directory.mkdir()
-    record = dict(film.host(), set=which, shots=chosen["shots"], complete=False, sizes={})
+    flags = ("--shutter-steps", "1") if sharp else ()
+    record = dict(film.host(), set=which, flags=flags, shots=chosen["shots"], complete=False, sizes={})
     for size in sizes:
         rows = record["sizes"][size] = {}
         with tempfile.TemporaryDirectory(prefix="c11-unseen-", dir="/tmp") as root:
@@ -125,7 +185,9 @@ def read(which, directory, sizes, names=None):
                 (directory/size/"warm").mkdir(parents=True)
                 film.finish(film.stage(directory/size/"warm", ("area_scale_native",))[0], directory/size/"warm-out", env, size, "--no-cache")
                 for name in chosen["shots"]:
-                    rows[name] = shot(SETS/which/name, directory/size/name, env, size)
+                    own = Path(root)/"own"/name  # a script may keep its work in the system's temporary directory: its first run finds nothing there
+                    own.mkdir(parents=True)
+                    rows[name] = shot(SETS/which/name, directory/size/name, dict(env, TMPDIR=str(own)), size, watched, flags)
                     (directory/"reading.json").write_text(json.dumps(record, indent=1) + "\n")
                     print(size, name, json.dumps(rows[name]), flush=True)
             finally:
@@ -222,7 +284,8 @@ def settle(record, size, passes):
 def pack(which, directories):
     """Readings of the same tree and host, a size each, as the set's record: reading.json and pictures.json."""
     found = [json.loads((d/"reading.json").read_text()) for d in directories]
-    require(all(r["complete"] and {k: r[k] for k in ("set", "shots", "gpu")} == {k: found[0][k] for k in ("set", "shots", "gpu")} for r in found), "not one set's readings")
+    same = lambda r: {k: r.get(k) for k in ("set", "shots", "gpu", "flags")}
+    require(all(r["complete"] and same(r) == same(found[0]) for r in found), "not one set's readings")
     record = dict(found[0], sizes={size: rows for r in found for size, rows in r["sizes"].items()})
     record["commits"] = {size: r["commit"] for r in found for size in r["sizes"]}
     del record["commit"]
@@ -274,6 +337,14 @@ def table(record):
     return out
 
 
+def loads(record):
+    """What each shot leaves idle, where a reading watched it."""
+    rows = [(size, n, r["load"]) for size, shots in record["sizes"].items() for n, r in shots.items() if "load" in r]
+    return ["| Shot | A video, s | GPU | Encoder | Power, W | Clock, MHz | Processors at work | Busiest thread, share of the time |", "|---|---:|---:|---:|---:|---:|---:|---|",
+            *(f"| `{n}`, {size.split('x')[1]}p | {r['seconds']:.1f} | {r['gpu']:.0f}% | {r['encoder']:.0f}% | {r['watts']:.0f} | {r['mhz']:.0f} | {r['processors']:.1f} | "
+              f"`{r['thread']}` {r['thread_share']:.0%} |" for size, n, r in rows)] if rows else []
+
+
 def compared(record, seen):
     """The page's table of flat pictures against their exact area. Shots with 3D in them have none."""
     out = ["| Against the exact area | Shots, pictures | the 2D pass before | **2D pass** | pixels more than 8 codes off, in a million | finished file, luma | the same with 8 bits |",
@@ -298,6 +369,8 @@ if __name__ == "__main__":
     p.add_argument("directory", type=Path)
     p.add_argument("--sizes", nargs="+", default=["1920x1080", "3840x2160"])
     p.add_argument("--shots", nargs="+", help="only these: before and after a change, once the set is read")
+    p.add_argument("--load", action="store_true", help="one more video of each, untimed, while the GPU, its encoder and the processors are watched")
+    p.add_argument("--sharp", action="store_true", help="without the motion blur that a finished video's 3D has from the forty-eighth on: beside readings from before it")
     p = sub.add_parser("pictures", help="untimed: a reading's flat pictures against the exact area")
     p.add_argument("directory", type=Path)
     p.add_argument("--jobs", type=int, default=6)
@@ -312,7 +385,7 @@ if __name__ == "__main__":
         for family, topics in draw(args.tree, args.used).items():
             print(family, *topics, sep="\n  ")
     elif args.command == "read":
-        read(args.set, args.directory.resolve(), args.sizes, args.shots)
+        read(args.set, args.directory.resolve(), args.sizes, args.shots, args.load, args.sharp)
     elif args.command == "pictures":
         pictures(args.directory.resolve(), args.jobs, args.shots)
     elif args.command == "pack":
@@ -321,5 +394,6 @@ if __name__ == "__main__":
         record, seen = json.loads((args.directory/"reading.json").read_text()), args.directory/"pictures.json"
         if len(record["sizes"]) == 2:
             print(*families(record), "", *table(record), "", *(compared(record, json.loads(seen.read_text())) if seen.exists() else ()), sep="\n")
+        print(*loads(record), "", sep="\n")
         print(json.dumps({size: dict(speed=score(record, size), **(dict(pictures=accuracy(record, json.loads(seen.read_text()), size)) if seen.exists() else {}))
                           for size in record["sizes"]}, indent=1))

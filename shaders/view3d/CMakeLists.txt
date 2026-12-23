@@ -7,9 +7,9 @@ set(_sources "")
 foreach(name opaque build card_build build_metal card_build_metal resolve
              count_build count_card_build count_build_metal count_card_build_metal shallow
              requested_build requested_card_build requested_build_metal requested_card_build_metal
-             tail_32 tail_128 tail_512 tail_4096 tail_parallel32 coded motion under open shape
+             tail_32 tail_128 tail_512 tail_4096 tail_parallel32 tail_parallel128 coded motion moved under open shape
              glass_build glass_card_build glass_lists glass_tail_32 glass_tail_128 glass_tail_512 glass_tail_4096
-             ids ids_under shaded_lists shaded_tail_32 shaded_tail_128 shaded_tail_512 shaded_tail_4096 shaded_tail_parallel32
+             ids ids_under shaded_lists shaded_tail_32 shaded_tail_128 shaded_tail_512 shaded_tail_4096 shaded_tail_parallel32 shaded_tail_parallel128
              lit opaque_lit lit_around opaque_lit_around lit_build lit_card_build)
   list(APPEND _modules "${_gen}/view_${name}.slang")
 endforeach()
@@ -31,7 +31,7 @@ add_custom_command(OUTPUT ${_modules} ${_exact} "${_poison}" "${_poison_shade}"
   BYPRODUCTS ${_shared}
   COMMAND "${PLD_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/bind.py" "${_old}" "${_gen}"
   DEPENDS ${_sources} bind.py raster.slang resolve.slang tail.slang tail_order.slang tail_fours.slang fours_order.slang pixels.slang lists.slang samples.slang resolve_pixel.slang
-          tail_route.slang request_count.slang tail_enqueue.slang resolve_store.slang ids.slang shade.slang surfaces.slang find_surfaces.slang lit.slang lamps_of.slang lit_through.slang motion.slang draw_code.slang
+          tail_route.slang request_count.slang tail_enqueue.slang resolve_store.slang ids.slang shade.slang surfaces.slang find_surfaces.slang lit.slang lamps_of.slang lit_through.slang motion.slang moves.slang moved.slang draw_code.slang
           open.slang glass_pixel.slang shape.slang ../regions/distinct.slang ../regions/overlay_record.slang VERBATIM)
 # Match the production compiler's contraction policy; no graph fusion of these modules but the opaque raster, which a
 # form may run as it is (graph::FusedForm).

@@ -26,6 +26,7 @@
 // None has an identity condition: the description already leaves out what cannot show and gives an empty section one
 // form, so on today's content the frame key's equal classes match ir::frame_key's in both directions.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -53,18 +54,32 @@ struct TodayRoots {
   bool ids = false;
   /// A shutter whose 3D view moves is looked up in two views of the scene (engine.shutter, cpp/render/view3d/shutter.h)
   /// instead of adding one for each step, where the description is one that takes it: four steps or a multiple of it, one
-  /// overlay at most, and no ids asked for. What the node can draw beside is the caller's to ask first
-  /// (view3d::shutter_draws). Where only the light changes, under an overlay that holds still, one engine.view3d is
-  /// enough: under the steps' mean light, or the middle step's where a lamp turns or moves.
+  /// overlay at most or eight steps at most with one for each, and no ids asked for. What the node can draw beside is the
+  /// caller's to ask first (view3d::shutter_draws). Where only the light changes, under an overlay that holds still, one
+  /// engine.view3d is enough: under the steps' mean light, or the middle step's where a lamp turns or moves. Under one that
+  /// changes too, each step's light has its own view, as without two views.
   bool two_views = false;
   /// The 3D views are engine.lit3d's, which can be in shadow (cpp/render/view3d/lit.h), each over an engine.surfaces of its
-  /// own; not those of engine.shutter.
+  /// own; not those of engine.shutter, for which such a frame takes `wide`, or a view for each step.
   bool lit = false;
+  /// The width and height of the two views that `two_views` takes, margin and all, where they are nodes of their own
+  /// (view3d::ShutterData, made with `wide`): engine.shutter.lookup draws the frame then, `lit` or not, over
+  /// engine.lit3d.wide's views. Zeros: engine.shutter draws them itself.
+  std::array<std::uint32_t, 2> wide{};
   /// Where `lit`: adds, for the view over `surfaces`, an engine.surfaces, the nodes that say how much of each lamp arrives
-  /// there (cpp/render/shadows), in the order engine.lit3d reads them. The view is that of a step of the 3D section, or
-  /// `whole`: of all of them at once, where only lamps change. None: everything arrives.
+  /// there (cpp/render/shadows), in the order engine.lit3d reads them. The view is that of a step of the 3D section, and
+  /// what arrives is of that step alone or, `whole`, the mean over all of them: where only lamps change, and for `wide`,
+  /// whose surfaces move with their things meanwhile. None: everything arrives.
   /// `opacity`: the most of any of these surfaces, 1 but for what is seen through.
-  std::function<std::vector<NodeRef>(GraphBuilder&, NodeRef surfaces, std::uint32_t step, bool whole, float opacity)> shares{};
+  ///
+  /// Of the two views of `wide` the second is asked for with what it can take from: the first one's surfaces, what `shares`
+  /// said of them, and its step. The same step comes again for the layer under the first view's surfaces, without.
+  struct FirstView {
+    NodeRef surfaces;
+    std::vector<NodeRef> shares;
+    std::uint32_t step = 0;
+  };
+  std::function<std::vector<NodeRef>(GraphBuilder&, NodeRef surfaces, std::uint32_t step, bool whole, float opacity, const FirstView* first)> shares{};
   /// And where `lit`: adds the node that says how much of the light from all round arrives there (cpp/render/sky), of the
   /// same view. None, or none added: all of it.
   std::function<std::optional<NodeRef>(GraphBuilder&, NodeRef surfaces, std::uint32_t step, bool whole, float opacity)> around{};
@@ -74,6 +89,9 @@ struct TodayRoots {
 
 /// The parameters of a surface's engine.expr_surface node, in the order cpp/render/exprnodes' kind.h declares.
 Params expr_surface_params(const scene::Kernel& k);
+
+/// Whether a description's shutter is one that `two_views` looks up in two views, as far as the graph tells.
+bool looked_up(const scene::FrameDescription& d, const TodayRoots& roots);
 
 /// Today's graph of a description, with the roots asked for.
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots = {});
