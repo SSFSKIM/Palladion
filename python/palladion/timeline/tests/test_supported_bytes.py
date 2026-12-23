@@ -52,6 +52,8 @@ NAMES = list(dict.fromkeys(line.split()[0] for line in (ROOT / "examples" / "SUP
 # wire dumps (`pld-ir dump`, its ops by name) equal to the wire before it.
 # foundation_seams' and circle_area's were retaken at schema 37, which puts a narration's text and
 # words in its clip; the other scenes' did not move.
+# ranked_dice's and birthday's were retaken when a text took the arrow its face lacks from Noto Sans Math,
+# whose strokes are as heavy as its letters, and no longer from the equations' face.
 DIGESTS = {
     "linux": {
         "foundation_seams": "124e059655820ec3e59a1bc042672d1f8db04e5b75776291b4bf183f93219d4b",
@@ -67,9 +69,9 @@ DIGESTS = {
         "live_tangent": "b2a67cf864e958ffb2de11eab1b96b762003e29c80010ac460592c435072c776",
         "like_terms": "f74490ebe20fc597cf589eb703c0637497710f81b03019efd919de0631bf4e27",
         "matrix_slot": "2aae195ab228567bdebda52e69a5390be04f39219cb295d8abc8a4a2afd261f8",
-        "ranked_dice": "d13085cd39f2cb46661bad2873dfe5910f1e9cd0955d8b48f4d9fe8bd7f8b733",
+        "ranked_dice": "4d0ca65eb9672532da73e9028c6fb4b3658686273e0641b04b04f2a01d621070",
         "line_pencil": "c42725002d230a9d4ccf270a4dd261d9220b122fcdb06dd00f651fd474422d27",
-        "birthday": "0fa966d7afc651481ec34f55e04c7f15e6f8e030468d8cc61fcb2f0bda33b4ae",
+        "birthday": "ecebf2519123bc4f4f29d2b86b5be64146e5d001e2819e839c5e8635cc56e45c",
         "one_stroke": "d467c44d208dea255bff7d2fba2ba8bff8666ac2d11a8e326fbe536dc6fb769e",
         "orbit": "164fb0e363bd32c3e3d633439d37b10a4e433fb4461105ba2fb5eb5e1599ef45",
         "tangent_zoom": "3a25e993a3bbb0a5e6c3f3694b4f7f4b90b5fdfde1473297cfc8037f806c1d58",

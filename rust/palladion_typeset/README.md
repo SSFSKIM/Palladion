@@ -11,6 +11,9 @@ typesets.
   a source map, and TeX's spacing model (below). Ported from `S2`'s spike.
 - `src/math.rs`, `src/text.rs`, `src/frame.rs`, `src/outline.rs`, `src/syntax.rs` — compile,
   read the frame into items, attribute each item to a node of the LaTeX syntax tree.
+- `src/faces.rs` — the author's own font files, given by their digests (`pld_typeset_add_font`) and named in a
+  text's font string with its features, axes and line distance (the header, Fonts). A given file stays for the
+  process's life.
 - `src/texpar.rs`, `src/tfm.rs` — a `Tex` (`PLD_TS_TEX`) as LaTeX's paragraph in Manim's
   environment: text set from cmr's TFM files as TeX sets it, each `$…$` a math list in text
   style, lines broken by `src/paragraph.rs`; Manim's group markers end control words,
@@ -35,7 +38,8 @@ typesets.
   image (`fonts/README-NotoSerif.txt`). Noto Sans and Noto Sans Mono are the sans and the
   monospace face a text can name (`sans-serif`, `monospace`); Noto Sans Symbols 2 and Noto
   Sans Math lend text the symbols, arrows and relations its own face lacks, in one fixed
-  order (`FALLBACK` in `src/world.rs`; `fonts/README-NotoSans.txt`). Every linked face is in one allowlist, `FACES` in
+  order (`FALLBACK` in `src/world.rs`; `fonts/README-NotoSans.txt`). `tests/fonts/` has the
+  small parts of three open faces that the tests set as an author's. Every linked face is in one allowlist, `FACES` in
   `src/world.rs` (GUST or OFL only; no GPL face is linked, ledger rule 028f9cb).
   Equations and text in a LaTeX family are set against a font book of the LaTeX faces
   alone (`Shared::world`), so linking another face changes none of them. The faces lay

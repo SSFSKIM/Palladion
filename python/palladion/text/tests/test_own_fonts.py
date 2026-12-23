@@ -179,6 +179,13 @@ def test_axes_and_tables_take_a_font_of_their_own(beside, measured):  # noqa: F8
 
 
 @needs_daemon
+def test_the_words_of_a_line_stand_a_space_of_their_own_face_apart(beside, measured):  # noqa: F811
+    for font in ("monospace", "sans-serif", "fonts/Outfit.ttf"):
+        line = P.Readout("ab ", P.Text("01", font=font), font=font)
+        assert line.width == pytest.approx(P.Text("ab 01", font=font).width, abs=.05), font
+
+
+@needs_daemon
 @pytest.mark.parametrize("font", ["serif", "sans-serif", "monospace", "Palladion Text", "fonts/Outfit.ttf", "fonts/Sans"])
 def test_a_number_that_counts_stands_still(beside, measured, font):  # noqa: F811
     """Its right edge is kept: every digit has one place, whichever it shows."""

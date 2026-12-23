@@ -503,7 +503,7 @@ class Math:
 @dataclass(frozen=True)
 class Text:
     source: str
-    font: str = ""          # a bundled family; empty is the default text family
+    font: str = ""          # a linked family, or an author's files by digest (palladion_typeset.h, Fonts); empty is the default
     weight: int = 0         # CSS weight 100-900; 0 is 400
     italic: bool = False
     wrap_width: float = 0.0  # em; 0 sets the text on one line
