@@ -92,8 +92,10 @@ PlotBreaks plot_breaks(const Program& program, double t0, double t1, const Box& 
 /// like a smooth line; and where a pole may lie inside it, it is not joined. Of points that go to
 /// and fro within a quarter of a pixel only the outermost are kept (`thin`). `loose`
 /// says how far the curve may be from them by its enclosures, how far it was seen to be, and
-/// between which parameters. A piece is visited round by round, so where the sampling stops is a
-/// function of the curve and the tolerance alone.
+/// between which parameters. Neither counts a stretch no wider than plot_breaks' default resolution: a
+/// curve that goes off without a jump there (log |t| at 0) is `complete`, and its line ends where
+/// its numbers do, some 40 up or down. A piece is visited round by round, so where the sampling stops
+/// is a function of the curve and the tolerance alone.
 ///
 /// `params`, where given, is filled with each vertex's parameter, parallel to the
 /// verbs (C3 V7's plot reveal, path_ops.h apply_curve_ops): monotone along the
