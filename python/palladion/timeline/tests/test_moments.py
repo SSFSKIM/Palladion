@@ -140,6 +140,47 @@ def test_a_thing_drawn_from_a_late_value_is_animated_like_any(pld_ir) -> None:
         np.testing.assert_allclose(centre, (film("x", max(f - 15, 0)), up, 0), atol=1e-9)
 
 
+def test_a_cut_to_what_changes_is_read_at_the_cut(pld_ir) -> None:
+    """Values and a place set at once to what another value, or the time, then is; a later move starts there."""
+    s = P.Scene(fps=FPS)
+    x, y, z, dot = P.ValueTracker(0, key="x"), P.ValueTracker(0, key="y"), P.ValueTracker(0, key="z"), P.Dot()
+    s.add(x, y, z, dot)
+    at = dot.live.get_center()[0]
+    shown(s, late_y=X.ago(y.value, .2), late_z=X.ago(z.value, .2), at=at, late_at=X.ago(at, .2))
+    s.timeline = P.Sequential(
+        x.animate(run_time=.5).set_value(1), P.Parallel(y.animate(run_time=0).set_value(x.value),
+                                                        z.animate(run_time=0).set_value(X.time()),
+                                                        dot.animate(run_time=0).shift([x.value, 0, 0])),
+        x.animate(run_time=.5).set_value(5),
+        P.Parallel(y.animate.increment_value(1), z.animate.increment_value(1), dot.animate.shift(P.RIGHT)), P.Wait(.5))
+    film = Film(pld_ir, s)
+    for late, value in (("late_y", "y"), ("late_z", "z"), ("late_at", "at")):
+        was(film, late, value, 6)
+
+
+@pytest.mark.parametrize("cut", [lambda a: a.move_to([1, 0, 0]), lambda a: a.to_edge(P.LEFT), lambda a: a.set_x(1)])
+def test_a_place_that_was_cut_to_has_a_past(pld_ir, cut) -> None:
+    s, dot = P.Scene(fps=FPS), P.Dot(P.UP)
+    s.add(dot)
+    at = dot.live.get_center()
+    shown(s, x=at[0], late=X.ago(at[0], .2))
+    s.timeline = P.Sequential(P.Wait(.5), cut(dot.animate(run_time=0)), P.Wait(.3), dot.animate.shift(2 * P.RIGHT), P.Wait(.5))
+    was(Film(pld_ir, s), "late", "x", 6)
+
+
+def test_before_the_start_a_value_is_what_it_starts_as(pld_ir) -> None:
+    """The time and what reads it, and a place an action of the first frame gives."""
+    s, dot = P.Scene(fps=FPS), P.Dot(3 * P.UP)
+    s.add(dot)
+    t, at = X.time(), dot.live.get_center()
+    shown(s, wave=X.cos(3 * t), late_wave=X.ago(X.cos(3 * t), .3), root=X.sqrt(t), late_root=X.ago(X.sqrt(t), .3),
+          x=at[0], late_x=X.ago(at[0], .3))
+    s.timeline = P.Sequential(P.MoveAlongPath(dot, P.Circle()), P.Wait(.5))
+    film = Film(pld_ir, s)
+    for name in ("wave", "root", "x"):
+        was(film, f"late_{name}", name, 9)
+
+
 def test_an_expression_that_does_not_change_is_itself() -> None:
     assert X.ago(3, 1).value == 3 and X.ago(X.param(0), X.param(1)) is X.param(0)
     x = P.ValueTracker(0).value
@@ -155,8 +196,9 @@ class TestSince:
         s.timeline = P.Sequential(P.Wait(.7), go, P.Wait(1))
         film = Film(pld_ir, s)
         for f in (0, 21, 50):
-            np.testing.assert_allclose([film(k, f) for k in ("a", "b", "c", "d", "late")],
-                                       f / FPS - np.array([.7, 1.7, 1.2, 1.5, .95]), atol=1e-9)
+            np.testing.assert_allclose([film(k, f) for k in ("a", "b", "c", "d")],
+                                       f / FPS - np.array([.7, 1.7, 1.2, 1.5]), atol=1e-9)
+            assert film("late", f) == pytest.approx(max(f / FPS - .25, 0) - .7)
 
     def test_it_follows_the_narration(self, pld_ir, tmp_path) -> None:
         zeros = []
