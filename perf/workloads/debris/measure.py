@@ -1,6 +1,6 @@
 """What many 3D objects cost, from the Python script to finished frames (scene.py's fields of debris).
 
-    tools/env python3 perf/workloads/debris/measure.py --out DIR [--rows REGEX] [--takes 3] [--list]
+    tools/env python3 perf/workloads/debris/measure.py --out DIR [--fields SPEC...] [--rows REGEX] [--takes 3] [--list]
     tools/env python3 perf/workloads/debris/measure.py --out DIR --table
 
 Every row is one measurement of one field. The machine's lock is held (`tools/measure --quiet-gpu`) for some rows at a
@@ -43,8 +43,9 @@ SHARP, BLUR = "1", "8"
 OTHERS = .5  # processors that other programs may use beside a row
 
 
-def plan() -> list[tuple]:
-    """(row, field, options), in the order they are taken: what the first conclusions need comes first."""
+def plan(fields: list[str] = []) -> list[tuple]:
+    """(row, field, options), in the order they are taken: what the first conclusions need comes first. Of `fields`
+    alone, at 1080p, where there are any."""
     rows: list[tuple] = []
 
     def whole(spec: str, sizes=("1080p", "4k"), steps=(SHARP, BLUR), user=True):
@@ -59,6 +60,10 @@ def plan() -> list[tuple]:
             if user and (size == "1080p" or "16000" in spec):
                 rows.append(("preview", spec, {"steps": SHARP, "size": size}))
 
+    if fields:
+        for spec in fields:
+            whole(spec, sizes=("1080p",))
+        return list(dict.fromkeys((r, s, tuple(sorted(o.items()))) for r, s, o in rows))
     for count in (4000, 16000):
         whole(f"copies:{count},moving=1")
         whole(f"distinct:{count},moving=1", sizes=("1080p",))
@@ -355,6 +360,7 @@ def main() -> int:
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("--out", type=Path, required=True)
     a.add_argument("--rows", default="", help="only the rows whose name has this pattern")
+    a.add_argument("--fields", nargs="+", default=[], metavar="SPEC", help="these fields and not the list below")
     a.add_argument("--takes", type=int, default=1, help="how often each row is wanted in all")
     a.add_argument("--list", action="store_true")
     a.add_argument("--table", action="store_true")
@@ -364,7 +370,7 @@ def main() -> int:
     o.out = o.out.resolve()
     if o.hold:
         return inner([(r, s, tuple(map(tuple, x))) for r, s, x in json.loads(o.hold)], o.out, o.minutes)
-    rows = [k for k in plan() if re.search(o.rows, label(k))]
+    rows = [k for k in plan(o.fields) if re.search(o.rows, label(k))]
     if o.list:
         print("\n".join(map(label, rows)))
         return 0
