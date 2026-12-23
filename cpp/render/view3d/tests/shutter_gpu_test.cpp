@@ -23,11 +23,11 @@ struct Drawer {
     std::vector<std::uint8_t> out;
     Frame f;
     Ask ask{.width = kWidth, .height = kHeight, .steps = s.only < 0 ? s.steps : 1, .two_views = two_views};
-    if (s.deep || s.glass || s.shapes || s.covered_shape)  // more than a cold view's pools take
+    if (s.deep || s.glass || s.edges || s.shapes || s.covered_shape)  // more than a cold view's pools take
       ask.pools = {{"nodes", A(kWidth) * kHeight * 16}, {"tail32", 60'000}, {"tail128", 60'000}, {"tail512", 20'000}, {"lists", A(kWidth) * kHeight}};
     [&] {
       ASSERT_NO_FATAL_FAILURE(instantiate_frame(d, reg, pl, shutter_frame(meshes, s, kWidth, kHeight), meshes, store, ask, f));
-      ASSERT_EQ(f.ran().contains(s.glass || s.cards || s.shapes || s.covered_shape || s.deep ? "shutter.lookup" : "shutter.lookup.opaque"), two_views);
+      ASSERT_EQ(f.ran().contains(s.glass || s.edges || s.cards || s.shapes || s.covered_shape || s.deep ? "shutter.lookup" : "shutter.lookup.opaque"), two_views);
       ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, out));
     }();
     EXPECT_EQ(out.size(), std::size_t(kWidth) * kHeight * 4);
@@ -140,6 +140,47 @@ TEST(ShutterGpu, AnOverlayThatChangesLiesOverItsOwnPartOfTheShutter) {
                 differ, most, ours, s.steps, steps);
     EXPECT_LE(differ, 2 * 3u);
     if (s.steps == 8) EXPECT_LT(ours, steps);  // the exposure has eight overlays
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Where something solid creeps past a pane, its edge has no light that is neither its own nor the pane's beside it: no
+// bright rim over a dark pane on a bright ground, no dark line in a bright pane.
+TEST(ShutterGpu, TheEdgeOfASolidThingBeforeGlassHasNoRim) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  for (const float way : {.5f, 1.f, 3.f, 12.f}) {
+    SCOPED_TRACE(way);
+    const Shutter s{.way = way, .edges = true};
+    Shutter many = s;
+    many.steps = 64;
+    const auto two = draw(s, true), eight = draw(s), exposure = draw(many);
+    // How far a value lies outside those that the exposure has at the pixel and those beside it.
+    const auto outside = [&](const std::vector<std::uint8_t>& of) {
+      int most = 0;
+      U where = 0;
+      for (U y = 1; y + 1 < kHeight; ++y)
+        for (U x = 1; x + 1 < kWidth; ++x)
+          for (U c = 0; c < 3; ++c) {
+            int lo = 255, hi = 0;
+            for (int j = -1; j <= 1; ++j)
+              for (int i = -1; i <= 1; ++i) {
+                const int v = exposure[(std::size_t(int(y) + j) * kWidth + U(int(x) + i)) * 4 + c];
+                lo = std::min(lo, v), hi = std::max(hi, v);
+              }
+            const int v = of[(std::size_t(y) * kWidth + x) * 4 + c], by = std::max(lo - v, v - hi);
+            if (by > most) most = by, where = y << 16 | x;
+          }
+      return std::pair{most, where};
+    };
+    const auto [ours, at] = outside(two);
+    const auto [steps, there] = outside(eight);
+    std::printf("[shutter] edges before panes, way %.1f: %d codes outside what is about it at %u,%u, eight steps %d; rms %.3f and %.3f\n", way, ours, at & 0xffffu, at >> 16, steps,
+                rms(two, exposure), rms(eight, exposure));
+    EXPECT_LE(ours, 20);
+    EXPECT_LT(rms(two, exposure), .6);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

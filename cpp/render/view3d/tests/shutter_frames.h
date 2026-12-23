@@ -22,6 +22,7 @@ struct Shutter {
   bool covered_shape = false;  // a small surface there that changes its shape and moves
   bool ortho = false;     // an orthographic camera with a long range, whose `pan` goes sideways: all of it moves alike
   bool close = false;     // a slow wall, and right behind it a fast cube
+  bool edges = false;     // nothing but solid things that creep past panes: a dark pane over a bright ground, a bright one over a dark
 };
 
 inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes& meshes, const Shutter& s, U width, U height) {
@@ -61,6 +62,28 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
     b.draw3(d);
   };
   using P = std::array<float, 5>;
+  if (s.edges) {
+    // A box from its middle and half its sides, which goes up by `up` and right by `right` during the shutter.
+    const auto box = [&](scene::Vec3 at, scene::Vec3 half, scene::Vec4 colour, float right = 0, float up = 0, bool glass = false) {
+      scene::Draw3 d;
+      d.mesh = meshes.cube;
+      for (float t : times) d.model.push_back({half[0], 0, 0, 0, 0, half[1], 0, 0, 0, 0, half[2], 0, at[0] + right * t, at[1] + up * t, at[2], 1});
+      if (right == 0 && up == 0) d.model.resize(1);
+      d.domain = schema::RadiometricDomain::DisplayReferred;
+      d.material = {colour, 0, .45f, {}};
+      d.translucent = glass;
+      b.draw3(d);
+    };
+    for (const float side : {-1.f, 1.f}) {
+      const bool bright = side < 0;
+      box({side * 3.2f, 0, -1}, {2.8f, 3, .1f}, bright ? scene::Vec4{.95f, .95f, .9f, 1} : scene::Vec4{.02f, .02f, .03f, 1});
+      box({side * 2.6f, 0, 1}, {1.8f, 2.2f, .05f}, bright ? scene::Vec4{.05f, .1f, .3f, .85f} : scene::Vec4{.9f, .95f, 1, .7f}, 0, 0, true);
+      box({side * 2.4f, .8f, 1.4f}, {.5f, .4f, .1f}, bright ? scene::Vec4{.1f, .04f, .02f, 1} : scene::Vec4{.95f, .8f, .5f, 1}, .06f, .035f);
+      for (int k = 0; k < 4; ++k)  // about a px wide, and at different places of it
+        box({side * 2.6f, -.4f - .3307f * float(k), 1.2f}, {1.2f, .006f + .003f * float(k), .01f}, bright ? scene::Vec4{.1f, .04f, .02f, 1} : scene::Vec4{.95f, .8f, .5f, 1}, 0, .012f + .02f * float(k));
+    }
+    return b.finish();
+  }
   put(meshes.cube, [](float) { return P{-3.2f, -1.6f, -.5f, .8f, .4f}; }, {.8f, .3f, .2f, 1});
   put(meshes.fan, [](float) { return P{-2.9f, .9f, .6f, 1.4f, .2f}; }, {.95f, .85f, .1f, 1}, !s.display);
   put(meshes.cube, [&](float t) { return P{1.2f + 1.1f * t, -.4f + .5f * t, .8f, .7f, .3f + s.turn * t}; }, {.2f, .7f, .4f, 1});

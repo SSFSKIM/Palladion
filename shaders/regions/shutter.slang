@@ -291,10 +291,11 @@ void hide(uint2 xy) { list(g.counts, xy); }  // where the counts were
 // With ONE_LIGHT defined (shutter_one.slang) no surface is display-referred: `ow` holds a pixel's radiance and the coverage of what has it, `s` is not
 // bound, and the rest of the pixel is background.
 #ifdef ONE_LIGHT
-bool oneLight() { return true; }
+static const bool kTwoLights = false;
 #else
-bool oneLight() { return false; }
+static const bool kTwoLights = true;
 #endif
+bool oneLight() { return !kTwoLights; }
 void apart(inout float4 ow, inout float3 s) {
     if (!oneLight()) return;
     s = ow.xyz;
@@ -334,10 +335,56 @@ float4 read(DescriptorHandle<Texture2D<float4>> t, Bilinear b) {
     return lerp(lerp(t.Load(int3(b.a, 0)), t.Load(int3(b.b.x, b.a.y, 0)), b.f.x),
                 lerp(t.Load(int3(b.a.x, b.b.y, 0)), t.Load(int3(b.b, 0)), b.f.x), b.f.y);
 }
+// A view's light at a place is read through Catmull and Rom's cubic: a linear read softens a thin line that moves by a few
+// px, whose instants are few and hardly ever fall on the middle of a pixel.
+struct Cubic { int2 at; float4 x, y; };
+float4 cubic(float f) {
+    const float b = 1.0 - f;
+    return float4(-0.5 * f * b * b, 1.0 + f * f * (1.5 * f - 2.5), 1.0 + b * b * (1.5 * b - 2.5), -0.5 * b * f * f);
+}
+Cubic cubicAt(float2 at) {
+    Cubic r;
+    const float2 p = at - 0.5, low = floor(p);
+    r.at = int2(low) - 1;
+    r.x = cubic(p.x - low.x);
+    r.y = cubic(p.y - low.y);
+    return r;
+}
+int3 texel(Cubic q, uint j) { return int3(clamp(q.at + int2(j & 3u, j >> 2u), int2(0), int2(g.p->size) - 1), 0); }
+float weight(Cubic q, uint j) { return q.x[j & 3u] * q.y[j >> 2u]; }
+// The sum of such a read, kept between the least and the most of the four pixels about the place: beside something very
+// bright the cubic would leave a dark line. `both`: there is an `s` to add.
+struct Read { float4 c, low, high; float3 d, lowS, highS; };
+Read reading() { return {float4(0), float4(1e30), float4(-1e30), float3(0), float3(1e30), float3(-1e30)}; }
+void add<let both : bool>(inout Read r, Cubic q, uint j, float4 c, float3 d) {
+    const float w = weight(q, j);
+    const bool about = j == 5u || j == 6u || j == 9u || j == 10u;
+    r.c += w * c;
+    if (about) { r.low = min(r.low, c); r.high = max(r.high, c); }
+    if (!both) return;
+    r.d += w * d;
+    if (about) { r.lowS = min(r.lowS, d); r.highS = max(r.highS, d); }
+}
+void close<let both : bool>(Read r, out float4 c, out float3 d) {
+    c = clamp(r.c, r.low, r.high);
+    d = float3(0);
+    if (both) d = clamp(r.d, r.lowS, r.highS);
+}
+void lightOf(ViewRef r, float2 at, out float4 c, out float3 d) {
+    const Cubic q = cubicAt(at);
+    Read sum = reading();
+    for (uint j = 0; j < 16u; ++j) {
+        const int3 on = texel(q, j);
+        float3 s = float3(0);
+        if (!oneLight()) s = r.s.Load(on).xyz;
+        add<kTwoLights>(sum, q, j, r.ow.Load(on), s);
+    }
+    close<kTwoLights>(sum, c, d);
+}
 // The transparent layer about a place that has the surface as near as `near`. Where something solid is before it the layer
-// has nothing, though the surface goes on behind: such pixels are left out. If all are, `at` stands for them.
-struct Shares { int3 at[4]; float share[4]; };
-Shares sharesOf(ViewRef r, Bilinear q, float near, float2 at) {
+// has nothing, though the surface goes on behind: such pixels are left out. `none`: all of them are.
+struct Shares { int3 at[4]; float share[4]; bool none; };
+Shares sharesOf(ViewRef r, Bilinear q, float near) {
     Shares to;
     float sum = 0.0;
     for (uint j = 0; j < 4u; ++j) {
@@ -347,10 +394,8 @@ Shares sharesOf(ViewRef r, Bilinear q, float near, float2 at) {
         if (r.near1.Load(to.at[j]).x <= 0.0 && r.near0.Load(to.at[j]).x > near) to.share[j] = 0.0;
         sum += to.share[j];
     }
-    for (uint j = 0; j < 4u; ++j) {
-        if (sum <= 1e-3) to.at[j] = clamped(at);
-        to.share[j] = sum > 1e-3 ? to.share[j] / sum : 0.25;
-    }
+    to.none = sum <= 1e-3;
+    for (uint j = 0; j < 4u; ++j) to.share[j] /= max(sum, 1e-3);
     return to;
 }
 float4 read(DescriptorHandle<Texture2D<float4>> t, Shares q) {
@@ -480,11 +525,14 @@ Hit place<let layer : uint, let again : bool>(uint k, uint tile, float2 at, floa
             return hit;
         }
     }
-    if (layer == 1u && r.near1.Load(clamped(at)).x <= 0.0) {  // `here` is of what lies behind: no transparent surface is known of
-        hit.near = kNone;
+    hit.at = at - f * here;
+    if (layer == 1u && r.near1.Load(clamped(at)).x <= 0.0) {
+        // `here` is of something solid. If that is before the transparent surface that lies beside it, it hides the surface
+        // here in both views; if not, no transparent surface is known of.
+        hit.near = r.near1.Load(clamped(hit.at)).x;
+        if (hit.near <= 0.0 || hit.near >= r.near0.Load(clamped(at)).x) hit.near = kNone;
         return hit;
     }
-    hit.at = at - f * here;
     const float2 beside = motionAt<layer>(r, hit.at);
     hit.motion = beside;
     if (layer == 1u) hit.near = nearOf(r, at, hit.at);
@@ -579,29 +627,58 @@ Starts startsOf<let kind : uint>(uint k, uint tile, uint2 xy) {
     if (kind == GLASS) { from.glassy = motionsOf(slotGlass, from.ownGlass); from.hereGlass = motionAt<1>(r, at); }
     return from;
 }
-// A view's solid surfaces about a place: what lies behind a transparent one as near as `near`, and what lies before it.
-struct Solid { float4 ow; float3 s; float4 owBefore; float3 sBefore; float clear; };
-Solid solidOf(ViewRef r, float2 at, float near) {
-    const Bilinear p = bilinear(at);
-    Solid to = {};
-    for (uint j = 0; j < 4u; ++j) {
-        const bool2 far = bool2((j & 1u) != 0u, (j & 2u) != 0u);
-        const int3 on = int3(far.x ? p.b.x : p.a.x, far.y ? p.b.y : p.a.y, 0);
-        const float share = (far.x ? p.f.x : 1.0 - p.f.x) * (far.y ? p.f.y : 1.0 - p.f.y);
-        float4 c = r.ow.Load(on);
-        float3 d = float3(0);
-        if (!oneLight()) d = r.s.Load(on).xyz;
-        apart(c, d);
-        if (r.near0.Load(on).x <= near) {
-            to.ow += share * c;
-            to.s += share * d;
-            to.clear += share;
-        } else {
-            to.owBefore += share * c;
-            to.sBefore += share * d;
-        }
-    }
+// The transparent layer's light at a place, and what it takes of the light behind it.
+struct Layer { float4 ow; float3 s; float through; };
+Layer layerOf(float4 light, float4 display) {
+    Layer to;
+    to.ow = float4(display.xyz, light.w);
+    to.s = light.xyz;
+    to.through = 1.0 - ((g.flags & DISPLAY_GLASS) != 0u ? display.w : light.w);
     return to;
+}
+// A view's solid surfaces about a place, and over those no nearer than `near` the transparent layer that was found there.
+void underLayer(ViewRef r, float2 at, Layer layer, float near, out float4 c, out float3 d) {
+    const Cubic q = cubicAt(at);
+    Read sum = reading();
+    for (uint j = 0; j < 16u; ++j) {
+        const int3 on = texel(q, j);
+        float4 a = r.ow.Load(on);
+        float3 b = float3(0);
+        if (!oneLight()) b = r.s.Load(on).xyz;
+        apart(a, b);
+        if (r.near0.Load(on).x <= near) {
+            a = layer.through * a + layer.ow;
+            b = layer.through * b + layer.s;
+        }
+        add<true>(sum, q, j, a, b);
+    }
+    close<true>(sum, c, d);
+}
+// A view about a place where the transparent layer was found to have nothing, or nothing that can be read. It may be that
+// something solid hides it there, and beside that thing's edge it goes on: such a pixel is read with its own layer.
+// `hides`: the nearness of what is seen at the pixel itself, or more than any where the layer is known to be there.
+void withLayer(ViewRef r, float2 at, float hides, out float4 c, out float3 d) {
+    const Cubic q = cubicAt(at);
+    float nearest = hides;
+    for (uint j = 0; j < 4u; ++j) nearest = max(nearest, r.near0.Load(texel(q, 5u + (j & 1u) + 4u * (j >> 1u))).x);
+    Read sum = reading();
+    for (uint j = 0; j < 16u; ++j) {
+        const int3 on = texel(q, j);
+        float4 a = r.ow.Load(on);
+        float3 b = float3(0);
+        if (!oneLight()) b = r.s.Load(on).xyz;
+        apart(a, b);
+        const float near = r.near1.Load(on).x;
+        if (near > 0.0 && near < nearest) {
+            float4 display = float4(0);
+            if ((g.flags & DISPLAY_GLASS) != 0u) display = r.display.Load(on);
+            const Layer layer = layerOf(r.glass.Load(on), display);
+            a = layer.through * a + layer.ow;
+            b = layer.through * b + layer.s;
+        }
+        add<true>(sum, q, j, a, b);
+    }
+    close<true>(sum, c, d);
 }
 // A pixel's light at `t`, which is of view k's part of the shutter. False: both views hide it (never with `again`).
 bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, float t, inout Starts starts, inout bool moved, out float4 c, out float3 d) {
@@ -609,10 +686,8 @@ bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, fl
     c = float4(0);
     d = float3(0);
     if (kind == PLAIN) {
-        const Bilinear p = bilinear(at - past(r, t) * starts.here);
         moved = true;
-        c = read(r.ow, p);
-        if (!oneLight()) d = read(r.s, p).xyz;
+        lightOf(r, at - past(r, t) * starts.here, c, d);
         return true;
     }
     uint from, fromGlass = k;
@@ -626,39 +701,40 @@ bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, fl
     }
     // A branch for each view: a texture's handle has to be the same for every thread that uses it.
     if (kind == GLASS && on.near != kNone) {
-        Solid solid;
-        if (from == k) solid = solidOf(r, hit.at, on.near);
-        else if (!again || from != 2u) solid = solidOf(g.views[1u - k], hit.at, on.near);
-        else solid = solidOf(g.views[2], hit.at, on.near);
         float4 e, o = float4(0);
+        bool none;
         if (fromGlass == k) {
-            const Shares q = sharesOf(r, bilinear(on.at), on.near, at);
+            const Shares q = sharesOf(r, bilinear(on.at), on.near);
+            none = q.none;
             e = read(r.glass, q);
             if ((g.flags & DISPLAY_GLASS) != 0u) o = read(r.display, q);
         } else {
             const ViewRef other = g.views[1u - k];
-            const Shares q = sharesOf(other, bilinear(on.at), on.near, at);
+            const Shares q = sharesOf(other, bilinear(on.at), on.near);
+            none = q.none;
             e = read(other.glass, q);
             if ((g.flags & DISPLAY_GLASS) != 0u) o = read(other.display, q);
         }
-        const float through = 1.0 - ((g.flags & DISPLAY_GLASS) != 0u ? o.w : e.w);
-        c = solid.owBefore + through * solid.ow + solid.clear * float4(o.xyz, e.w);
-        d = solid.sBefore + through * solid.s + solid.clear * e.xyz;
+        const Layer layer = layerOf(e, o);
+        if (from == 2u) underLayer(g.views[2], hit.at, layer, on.near, c, d);
+        else if (from == k) {
+            if (none) withLayer(r, hit.at, 1e30, c, d);
+            else underLayer(r, hit.at, layer, on.near, c, d);
+        } else {
+            if (none) withLayer(g.views[1u - k], hit.at, 1e30, c, d);
+            else underLayer(g.views[1u - k], hit.at, layer, on.near, c, d);
+        }
         return true;
     }
-    const Bilinear p = bilinear(hit.at);
-    if (from == k) {
-        c = read(r.ow, p);
-        if (!oneLight()) d = read(r.s, p).xyz;
-    } else if (!again || from != 2u) {
-        const ViewRef other = g.views[1u - k];
-        c = read(other.ow, p);
-        if (!oneLight()) d = read(other.s, p).xyz;
-    } else {
-        const ViewRef below = g.views[2];
-        c = read(below.ow, p);
-        if (!oneLight()) d = read(below.s, p).xyz;
+    if (kind == GLASS && from != 2u) {
+        const float hides = nearAt<0>(r, at);
+        if (from == k) withLayer(r, hit.at, hides, c, d);
+        else withLayer(g.views[1u - k], hit.at, hides, c, d);
+        return true;
     }
+    if (from == k) lightOf(r, hit.at, c, d);
+    else if (!again || from != 2u) lightOf(g.views[1u - k], hit.at, c, d);
+    else lightOf(g.views[2], hit.at, c, d);
     if (kind == GLASS) apart(c, d);
     return true;
 }
