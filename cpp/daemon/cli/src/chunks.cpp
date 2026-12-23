@@ -269,8 +269,16 @@ Asked encode_all(Client& client, std::vector<Shoot*> shoots) {
     return n;
   };
   std::size_t before = missing();
+  const std::function<void(std::int64_t)> tell = before ? shoots[0]->o.drawing : nullptr;
   for (int idle = 0; before;) {
+    if (tell) {
+      std::int64_t frames = 0;
+      for (const Shoot* s : shoots)
+        for (const std::string& k : s->todo) frames += s->wanted.at(k)->count;
+      tell(frames);
+    }
     out = encode(client, shoots);
+    if (tell) tell(0);
     if (!out.ok) return out;
     const std::size_t left = missing();
     idle = left < before ? 0 : idle + 1;

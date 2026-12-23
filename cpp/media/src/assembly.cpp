@@ -204,13 +204,7 @@ bool mix(const std::vector<Stem>& stems, int64_t length, const MixOptions& o, Mi
     *out = {};
     std::vector<Pcm> pcm(stems.size());
     std::vector<std::string> errors(stems.size());
-    std::atomic<size_t> next{0};
-    std::vector<std::thread> threads;
-    for (size_t t = std::min<size_t>({8, stems.size(), std::max(1u, std::thread::hardware_concurrency())}); t-- > 0;)
-        threads.emplace_back([&] {
-            for (size_t i; (i = next++) < stems.size();) decode(ffmpeg, stems[i], &pcm[i], &errors[i]);
-        });
-    for (std::thread& t : threads) t.join();
+    soundWork(stems.size(), 8, [&](size_t i) { decode(ffmpeg, stems[i], &pcm[i], &errors[i]); });
     for (const std::string& e : errors)
         if (!e.empty()) return fail(error, e);
     for (const Pcm& p : pcm) out->channels = std::max(out->channels, p.channels);
@@ -349,27 +343,19 @@ bool encodeMissing(const Mix& m, std::vector<Piece>& pieces, const std::string& 
     // The longest first.
     std::ranges::stable_sort(todo, std::greater{}, [&](size_t i) { return end(i) - pieces[i].from() * kPacket; });
     std::vector<std::string> errors(todo.size());
-    std::atomic<size_t> next{0};
-    const auto work = [&] {
-        for (size_t k; (k = next++) < todo.size();) {
-            Piece& p = pieces[todo[k]];
-            const int64_t a = p.from() * kPacket, b = end(todo[k]);
-            const Temporary file(output, ".aac");
-            if (!encodeSamples(std::span(m.samples).subspan(size_t(a) * m.channels, size_t(b - a) * m.channels), m.channels,
-                               kAac, file.path.string(), &errors[k], ffmpeg))
-                continue;
-            // Every packet: the joins count on where each one stands, and only the last piece's end is seen again.
-            const int64_t packets = (b - a + kPacket - 1) / kPacket + 1;
-            if (!p.aac.read(file.path.string()) || int64_t(p.aac.frames()) != packets)
-                errors[k] = "ffmpeg wrote " + std::to_string(p.aac.at.empty() ? 0 : p.aac.frames()) +
-                            " packets of a piece of the sound in place of " + std::to_string(packets);
-        }
-    };
-    std::vector<std::thread> threads;
-    for (size_t t = std::min<size_t>({16, todo.size(), std::max(1u, std::thread::hardware_concurrency())}); t-- > 1;)
-        threads.emplace_back(work);
-    work();
-    for (std::thread& t : threads) t.join();
+    soundWork(todo.size(), 16, [&](size_t k) {
+        Piece& p = pieces[todo[k]];
+        const int64_t a = p.from() * kPacket, b = end(todo[k]);
+        const Temporary file(output, ".aac");
+        if (!encodeSamples(std::span(m.samples).subspan(size_t(a) * m.channels, size_t(b - a) * m.channels), m.channels,
+                           kAac, file.path.string(), &errors[k], ffmpeg))
+            return;
+        // Every packet: the joins count on where each one stands, and only the last piece's end is seen again.
+        const int64_t packets = (b - a + kPacket - 1) / kPacket + 1;
+        if (!p.aac.read(file.path.string()) || int64_t(p.aac.frames()) != packets)
+            errors[k] = "ffmpeg wrote " + std::to_string(p.aac.at.empty() ? 0 : p.aac.frames()) +
+                        " packets of a piece of the sound in place of " + std::to_string(packets);
+    });
     for (const std::string& e : errors)
         if (!e.empty()) return fail(error, e);
     return true;
