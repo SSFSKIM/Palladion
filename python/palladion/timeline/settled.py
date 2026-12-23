@@ -204,12 +204,11 @@ class Cut:
                 for prop in v.__dict__.get("_undrawn_paint", ()):
                     record, key = undrawn_field(v, prop)
                     yield h, prop, tuple(map(self._number, _components(record[key]))), True
-        historical = self.state._scene().frame_clock == "manim"
         for change in item.changes():
             h = self.handles[id(change.node)]
-            if resumes_binding(change.node, change.prop, historical=historical):
+            if resumes_binding(change.node, change.prop):
                 held = self.held.get(id(change.node), False)
-                if historical or held or not maps(item, change.prop):
+                if held or not maps(item, change.prop):
                     continue  # the live value comes back at the end
                 if held is None:
                     self.reason = self.reason or _HELD

@@ -172,8 +172,7 @@ class _Row(VGroup):
             self._plan.first = self._plan.levels_now(self) or ()
         return super()._taken_with()
 
-    def _declare_steps(self, compiler) -> None:
-        super()._declare_steps(compiler)
+    def _declare_live(self, compiler) -> None:
         _follow_shifts(compiler)
 
 
