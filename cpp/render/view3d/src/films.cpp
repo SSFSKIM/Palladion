@@ -38,7 +38,8 @@ std::optional<Sheet> sheet_of(std::span<const std::uint8_t> bytes) {
   const auto& p = *mesh.positions();
   const auto& index = *mesh.indices();
   const U triangles = index.size() / 3;
-  if (triangles > 20'000) return ++refused["mesh big"], std::nullopt;
+  if (std::getenv("FILMS_SAY")) std::fprintf(stderr, "mesh of %u triangles, %u vertices\n", triangles, p.size() / 3);
+  if (triangles > 2'000'000) return ++refused["mesh big"], std::nullopt;
   const auto at = [&](U i) { return Vec3{double(float(p[3 * i])), double(float(p[3 * i + 1])), double(float(p[3 * i + 2]))}; };
   // The plane of the largest triangle.
   Vec3 n{}, lo = at(index[0]), hi = lo;
@@ -77,7 +78,7 @@ std::optional<Sheet> sheet_of(std::span<const std::uint8_t> bytes) {
   for (U t = 0; t < triangles; ++t) {
     const Vec3 v[3] = {at(index[3 * t]), at(index[3 * t + 1]), at(index[3 * t + 2])};
     if (const double side = dot(cross(sub(v[1], v[0]), sub(v[2], v[0])), n); side <= 0) {
-      if (side < -1e-12 * size * size) return ++refused["mesh sides"], std::nullopt;
+      if (side < -1e-12 * size * size) return std::fprintf(stderr, "side %g of %g at %u of %u\n", side, size * size, t, triangles), ++refused["mesh sides"], std::nullopt;
       continue;
     }
     U id[3];
