@@ -422,6 +422,8 @@ at 1080p and 4K: whether its lead holds on shots nobody tuned it on.
 after encoding.
 [Shots nobody here has seen](unseen.md): how the ones that decide the speed
 aims are drawn, written and read.
+[Where a scene script's seconds go](script_time.py) before anything is drawn;
+[the first reading](../../docs/doperpowers/ledgers/2026-12-23-script-and-build-time.md).
 
 ## Edits during a master
 
