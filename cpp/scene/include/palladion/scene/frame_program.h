@@ -247,6 +247,8 @@ struct WorkerCounts {
   /// Draw2 records a shutter step took from the step before it, where its own kept ones did not hold
   /// (M3d: one scene across the frame's steps, so a step writes only what moved since the one before).
   std::uint64_t records_adopted = 0;
+  /// Draw2 records moved out of the last frame's block by the first frame that kept them (D20).
+  std::uint64_t records_moved = 0;
   /// Frames written again from their first step: a resource under path operations drawn inline at a
   /// later shutter step only, which the first writing did not know (Writer::run).
   std::uint64_t frames_written_again = 0;
@@ -312,6 +314,7 @@ struct WorkerCounts {
   MemoCounts narrow;    // the narrowing to float32, with the cut to the view
   MemoCounts cut;       // a clipped curve's cut to the view and its bounds (D11), across frames
   MemoCounts lattice;   // a lattice's lines for a view
+  FrameBlocks::Counts blocks;  // the memory of its frames' descriptions (D20), now
 };
 
 class Worker {
@@ -345,7 +348,8 @@ class Worker {
   void empty_memos();
   /// The bytes of the worker's state: the state itself, its scenes (nodes, reads, framed products,
   /// and the paths it holds that the resident scene does not), the resident view's own reads and
-  /// framed products, its kept records and the narrowed geometry they hold, and its scratch; each
+  /// framed products, its kept records and the narrowed geometry they hold (in its last frame's block,
+  /// or their own), its spare blocks, and its scratch; each
   /// allocation once, and none a memo holds, since counts() gives the memos'.
   std::size_t state_bytes() const;
 
@@ -363,6 +367,7 @@ class Worker {
     std::size_t records = 0;         // the kept records' blocks (Draw2)
     std::size_t record_paths = 0;    // the narrowed paths those records hold
     std::size_t lists = 0;           // the list's leaves, groups and pieces
+    std::size_t blocks = 0;          // what its last frame took of its block (D20), and its blocks kept for reuse
     std::size_t owned_nodes = 0, draw_slots = 0;  // of the scene
     std::size_t kept_records = 0;  // over every kept step
   };

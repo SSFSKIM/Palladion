@@ -11,7 +11,7 @@ function(pld_scene_private_eval target)
 endfunction()
 
 pld_library(pld_scene
-  SOURCES src/hashes.cpp src/description.cpp src/bridge.cpp
+  SOURCES src/hashes.cpp src/description.cpp src/bridge.cpp src/frame_block.cpp
           src/varies.cpp src/presence.cpp src/writer.cpp src/open.cpp src/worker.cpp src/verify.cpp src/scene_cache.cpp
           src/math_identity.cpp src/leaf4.cpp src/compose.cpp src/compare.cpp src/view_forms.cpp src/readers.cpp src/carry.cpp
   PUBLIC_DEPS pld_ir pld_eval BLAKE3::blake3)  # BLAKE3 public: encoder.h holds its hasher
