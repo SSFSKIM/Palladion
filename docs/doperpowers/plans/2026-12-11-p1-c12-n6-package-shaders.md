@@ -18,7 +18,7 @@ Two things decide whether that is true for an author. **The rules they must know
 - [x] (2026-12-23) The interface landed in the 48th (#846).
 - [ ] M1 rest: schema 45, on `c12/n6-schema`: the tables, their validation, the frame's description and its hashes are written; it goes in with M2's first half, which makes `Baked.shaders`.
 - [x] (2026-12-23) M2, the engine's side, on the same branch: the compiler's process, the scan, the run and the build stage.
-- [ ] M2, the author's side: the Python names (below), with an example. Then the review, and the branch is frozen.
+- [x] (2026-12-23) M2, the author's side: the Python names (below). Its example is `python/palladion/shader/tests/look`, which moves to `examples/` and into `docs/authoring.md` with M3, since nothing draws an effect before that.
 - [ ] M3 to M6.
 
 ## Measured so far
@@ -62,7 +62,8 @@ scene.camera.remove_effects(smear)
 - An effect is an object without a place, as `ValueTracker` is: `.animate.set(name=value)`, updaters, and `grade.amount` to read a value. A field named as something an object has goes through `values={...}` and `grade.value("size")`, refused by name otherwise.
 - They are done to a picture, the camera's or a layer's, and not added to the scene. A call after a `play` acts at that moment, and is built so that a play can record it.
 - **What only the type knows is the build's to decide**, so Python never reads Slang: whether an effect is a filter, how many components a texture's texels have, a sampler that is not given (smooth, held at the edge). A colour comes with its alpha, which a `[Color] float3` leaves.
-- Where the effects stand against the camera's own finish (bloom, grain) is settled with C4-frame-output.
+- **Where they stand** (settled with C4-frame-output, 2026-12-23): the composed picture, the camera's bloom and halation, its grade, the author's effects in their order, its grain, what is fixed to the frame (captions), the conversion for the output. So an effect is written once for every output, in linear light over sRGB's primaries with white at 1, clamped neither before nor after it. Until the picture is split for what is fixed to the frame, effects cover that too. Paper and ink multiply the encoded colour, so the module has the pair (`encoded`, `linear`).
+- **As built** (`python/palladion/shader`, `core/shaders.py`): a field of numbers is a tracker over its ShaderValue node, one for each row, so whatever moves or reads a tracker does so here; coming and going after a play is a play of no length. An effect used as an object that draws (added, faded, moved, grouped) is refused by name. `ShaderSampler` says how a texture is read. A picture's file is decoded by the toolchain's ffmpeg with fixed flags.
 
 ### The points
 

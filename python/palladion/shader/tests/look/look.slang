@@ -25,7 +25,7 @@ struct Grade : IFrameEffect {
         const float paper = p.paper.SampleLevel(p.wide, uv * 4.0, 0).x;
         const float3 photo = p.photo.SampleLevel(p.wide, uv, 0).xyz;
         const float edge = saturate(length(at.position - p.middle) / 8.0);
-        const float3 graded = lerp(mul(p.mix, colour.xyz), p.ink * photo, edge * edge) * (0.9 + 0.1 * paper);
+        const float3 graded = linear(encoded(lerp(mul(p.mix, colour.xyz), p.ink * photo, edge * edge)) * (0.9 + 0.1 * paper));
         return float4(lerp(colour.xyz, graded, p.amount), colour.w);
     }
 };
