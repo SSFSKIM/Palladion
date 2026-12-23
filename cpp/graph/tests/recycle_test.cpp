@@ -408,7 +408,7 @@ Graph frame2(const RegistrySnapshot& r, bool one = false) {
   };
   const std::array<float, 2> size{64, 64};
   const Input a0 = view("scene3", 0), a1 = view("scene3", 1), b0 = view("scene3b", 0);
-  const NodeRef fold = b.add("rv.fold2", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size)},
+  const NodeRef fold = b.add("rv.fold2", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size), Value::u32(0)},
                             {one ? std::vector<Input>{a0} : std::vector<Input>{a0, a1}, {b0}});
   b.picture(fold);
   b.root(RootKind::Output, b.add("engine.out.rgba8", {}, {{Input::of(fold)}}));

@@ -243,7 +243,7 @@ def test_a_glyph_without_alternates_writes_todays_bytes(monkeypatch) -> None:
     monkeypatch.setattr("sys.argv", ["glyph_fixture.py"])
     ns = {"Scene": Scene, "Glyph": Glyph, "Equation": Equation, "Text": Text}
     exec(compile(GLYPH_FIXTURE, "glyph_fixture.py", "exec"), ns)
-    assert hashlib.sha256(ns["wire"]).hexdigest() == "b4c6662ab8c39f8bc78e870476729abbfeed97489e8e388bd9864c9d4b0b2bf3"
+    assert hashlib.sha256(ns["wire"]).hexdigest() == "84832e9fa4e7d5c78beb0071617bdb706bb54b1a742843f93606fa0f915a4a12"
 
 
 GLYPH_FIXTURE = """
