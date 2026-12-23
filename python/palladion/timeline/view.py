@@ -70,6 +70,7 @@ from pathlib import Path
 from palladion import expr as X
 from palladion import rate as _rate
 from palladion.core import Group, Node
+from palladion.core.nodes import outline_exprs, replace_outline_exprs
 from palladion.expr.containers import expressions as _exprs, mapped as _mapped
 from palladion.ir.schema_fb import ExprOp, PropertyId
 from palladion.mobject import in_frame as _in_frame
@@ -612,8 +613,10 @@ def _replace_reads(root: Node, leaf) -> None:
         framed = {name: chosen(v) for name, v in props.items()}
         if any(framed[k] is not props[k] for k in props):
             n.replace_stated_properties(framed)
-        for attr, v in list(vars(n).items()):  # its geometry and layout members (`points`, `layout_item`, ...)
-            if attr.startswith("_") or attr in ("parent", "children"):
+        if any(e.op == X.Op.Read or e.args for e in outline_exprs(n)):
+            replace_outline_exprs(n, chosen)
+        for attr, v in list(vars(n).items()):  # its layout members (`layout_item`, ...)
+            if attr.startswith("_") or attr in ("parent", "children", "points", "components", "terms", "drawings"):
                 continue
             nv = chosen(v)
             if nv is not v:

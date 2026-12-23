@@ -959,18 +959,79 @@ class _Emitter:
             fb.LinearPathAddTerms(b, terms)
             return fb.PathSource.LinearPath, fb.LinearPathEnd(b)
         if isinstance(n, N.PathSwitch):
-            alternates = []
-            for a in n.alternates:
-                kind, source = self.source(a)
-                fb.PathAlternateStart(b)
-                fb.PathAlternateAddSourceType(b, kind)
-                fb.PathAlternateAddSource(b, source)
-                alternates.append(fb.PathAlternateEnd(b))
-            alternates = self.vector(fb.PathSwitchStartAlternatesVector, alternates)
-            fb.PathSwitchStart(b)
-            fb.PathSwitchAddAlternates(b, alternates)
-            return fb.PathSource.PathSwitch, fb.PathSwitchEnd(b)
+            return self.path_switch([self.alternate(*self.source(a)) for a in n.alternates] + self.captured(n))
         return None
+
+    def alternate(self, kind: int, source: int, look: int | None = None) -> int:
+        b = self.b
+        fb.PathAlternateStart(b)
+        fb.PathAlternateAddSourceType(b, kind)
+        fb.PathAlternateAddSource(b, source)
+        if look is not None:
+            fb.PathAlternateAddLook(b, look)
+        return fb.PathAlternateEnd(b)
+
+    def path_switch(self, alternates: list[int]) -> tuple[int, int]:
+        b = self.b
+        alternates = self.vector(fb.PathSwitchStartAlternatesVector, alternates)
+        fb.PathSwitchStart(b)
+        fb.PathSwitchAddAlternates(b, alternates)
+        return fb.PathSource.PathSwitch, fb.PathSwitchEnd(b)
+
+    def switched(self, n: N.Node, source: tuple[int, int]) -> tuple[int, int]:
+        """A path that also draws outlines captured in the build (`nodes.draw`): its own is choice 1."""
+        if isinstance(n, N.PathSwitch):
+            return source
+        return self.path_switch([self.alternate(*source), *self.captured(n)])
+
+    def captured(self, n: N.Node) -> list[int]:
+        """The alternates a node draws from outlines the build captures and pairs (package.fbs OutlineCapture)."""
+        b, out = self.b, []
+        for d in n.drawings:
+            what = f"{_named(n)}'s change of shape"
+            if id(d.during) not in self.interval_index:
+                which = "no interval" if d.during is None else "an interval of another scene"
+                raise SceneInvalid(f"{what} runs during {which}", n.site)
+            ends = []
+            for role, end in (("source", d.source), ("target", d.target)):
+                if end.node is not None and id(end.node) not in self.node_index:
+                    raise SceneInvalid(self._absent(f"{what}'s {role}", end.node), n.site)
+                move = self.expr_ref(end.move) if end.move else None
+                fb.OutlineEndStart(b)
+                fb.OutlineEndAddNode(b, _NONE if end.node is None else self.node_index[id(end.node)])
+                fb.OutlineEndAddChoice(b, _NONE if end.choice is None else int(end.choice))
+                fb.OutlineEndAddAtEnd(b, end.at_end)
+                fb.OutlineEndAddPoint(b, end.point)
+                if move is not None:
+                    fb.OutlineEndAddMove(b, move)
+                ends.append(fb.OutlineEndEnd(b))
+            fb.OutlineCaptureStart(b)
+            fb.OutlineCaptureAddSource(b, ends[0])
+            fb.OutlineCaptureAddTarget(b, ends[1])
+            fb.OutlineCaptureAddInterval(b, self.interval_index[id(d.during)])
+            fb.OutlineCaptureAddRule(b, d.rule)
+            fb.OutlineCaptureAddTurned(b, d.turned)
+            captured = fb.OutlineCaptureEnd(b)
+            u0, v0, u1, v1 = map(lift, d.mix)
+            zero = lift(0.0)
+            values = [x for c in ((u0, u1, v0, v1) if d.turned else (u0, u1)) for x in (c, zero, zero, c)]
+            ref = self.expr_ref(values)
+            fb.LinearTermStart(b)
+            fb.LinearTermAddValues(b, ref)
+            terms = self.vector(fb.LinearPathStartTermsVector, [fb.LinearTermEnd(b)])
+            fb.LinearPathStart(b)
+            fb.LinearPathAddTerms(b, terms)
+            fb.LinearPathAddCaptured(b, captured)
+            path = fb.LinearPathEnd(b)
+            look = None
+            if d.look is not None:
+                fb.PathLookStart(b)
+                for add, v in zip((fb.PathLookAddFillRule, fb.PathLookAddJoin, fb.PathLookAddCap,
+                                   fb.PathLookAddMiterLimit), d.look, strict=True):
+                    add(b, v)
+                look = fb.PathLookEnd(b)
+            out.append(self.alternate(fb.PathSource.LinearPath, path, look))
+        return out
 
     def kind(self, n: N.Node) -> tuple[int, int]:
         b = self.b
@@ -983,22 +1044,9 @@ class _Emitter:
                 fb.GroupStart(b)
                 return fb.NodeKind.Group, fb.GroupEnd(b)
         if (source := self.source(n)) is not None:
+            if n.drawings:
+                source = self.switched(n, source)
             return self.path2d(*source, n)
-        if isinstance(n, N.Morph):
-            for role, end in (("source", n.source), ("target", n.target)):
-                if id(end) not in self.node_index:
-                    raise SceneInvalid(self._absent(f"{_named(n)}'s {role}", end), n.site)
-            if id(n.during) not in self.interval_index:
-                which = "no interval" if n.during is None else "an interval of another scene"
-                raise SceneInvalid(f"{_named(n)} runs during {which}: give it `during=` an interval of this scene "
-                                   "(`scene.beat(...)`, placed on its timeline)", n.site)
-            fb.MorphStart(b)
-            fb.MorphAddSource(b, self.node_index[id(n.source)])
-            fb.MorphAddTarget(b, self.node_index[id(n.target)])
-            fb.MorphAddInterval(b, self.interval_index[id(n.during)])
-            fb.MorphAddPathArc(b, n.path_arc)
-            fb.MorphAddRule(b, n.rule)
-            return self.path2d(fb.PathSource.Morph, fb.MorphEnd(b), n)
         if isinstance(n, N.StepTrail):
             track, keep = self.trail(n)
             fb.StepTrailStart(b)
@@ -1085,6 +1133,7 @@ class _Emitter:
             fb.CameraAddProjection(b, n.projection)
             return fb.NodeKind.Camera, fb.CameraEnd(b)
         if isinstance(n, N.Glyph):
+            outlines = self.vector(fb.GlyphStartOutlinesVector, self.captured(n)) if n.drawings else None
             alternates = None
             if n.alternates:  # none: no vector, so the node is byte for byte a glyph without them
                 fb.GlyphStartAlternatesVector(b, len(n.alternates))
@@ -1101,6 +1150,8 @@ class _Emitter:
             # ForceDefaults is on; don't grow every ordinary glyph.
             if n.trim_mode != fb.TrimMode.Proportion:
                 fb.GlyphAddTrimMode(b, n.trim_mode)
+            if outlines is not None:
+                fb.GlyphAddOutlines(b, outlines)
             return fb.NodeKind.Glyph, fb.GlyphEnd(b)
         if isinstance(n, N.Tracker):
             fb.TrackerStart(b)
@@ -1389,8 +1440,7 @@ class _Emitter:
         nodes = [n for n in (self.nodes or [])]
         for n in nodes:
             values = [x for v in n._props.values() if not isinstance(v, N.FromCurrent) for x in flat(v)]
-            values += [x for attr in ("points", "components") if isinstance(getattr(n, attr, None), tuple)
-                       for x in getattr(n, attr)]
+            values += N.outline_exprs(n)
             if reaches(values):
                 return n.site
         for n in nodes:
@@ -1587,6 +1637,8 @@ class _Emitter:
             fb.ReadAddCaptured(b, r.captured)
             if r.frame is not None:
                 fb.ReadAddFrame(b, self.node_index[id(r.frame)])
+            if r.drawing is not None:
+                fb.ReadAddDrawing(b, r.drawing)
             reads.append(fb.ReadEnd(b))
         view_group = None
         if s._view_group is not None:

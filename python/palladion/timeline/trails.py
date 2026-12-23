@@ -47,7 +47,7 @@ from palladion.ir.schema_fb import ExprOp, PathVerb, PropertyId
 _FAR = 1e30  # the box of a trail with no samples: beyond any point, so a group's min and max pass it by
 _FLAT = 1e-30  # a determinant below this has no inverse: the trail is scaled to nothing
 _TRANSFORM = ("translation", "rotation", "angle", "scale")
-_SHAPE = ("geometry", "trim_start", "trim_end", "morph_progress")
+_SHAPE = ("geometry", "trim_start", "trim_end", "choice")
 _PAINT = ("fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width")
 _BOXES = ("anchor_box", "points_box")
 
@@ -394,13 +394,8 @@ def _reached(compiler, reads, captured: bool = False) -> tuple:
                     if isinstance(m, N.Morph):
                         morphs[id(m)] = m
                     take(m, _TRANSFORM + _SHAPE)
-                    stack.extend(_reads([*_exprs_of(m, "points"), *_exprs_of(m, "components")]))
+                    stack.extend(_reads(N.outline_exprs(m)))
     return list(out.values()), list(morphs.values()), met, list(rows.values())
-
-
-def _exprs_of(node, name) -> tuple:
-    v = getattr(node, name, ())
-    return v if isinstance(v, tuple) else ()
 
 
 # -- what a trail refuses ---------------------------------------------------------------------

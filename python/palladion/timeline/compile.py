@@ -43,7 +43,7 @@ from functools import cached_property, cmp_to_key
 
 from palladion import expr as X
 from palladion.core import FROM_CURRENT, Node
-from palladion.core.nodes import ExprPath, FromCurrent, Path, Prop, deferring
+from palladion.core.nodes import ExprPath, FromCurrent, Path, Prop, deferring, outline_exprs
 from palladion.core import timing as T
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import ExprOp
@@ -2063,12 +2063,10 @@ class Compiler(PresenceMixin):
                 return True  # a visibility clip neither an animation nor presence wrote (a core tween)
             if prop != "geometry":
                 push(n.base(prop))
-                return isinstance(n, N.Morph) and prop in _MORPH_STYLE_PROPS and value(n, "morph_progress")
             return False
 
         def geometry(n) -> bool:
-            for k in ("points", "components"):
-                push(getattr(n, k, ()))
+            push(outline_exprs(n))
             return isinstance(n, (N.StepTrail, trails.TraceNode))
 
         def placed(n) -> bool:  # the evaluator's own rule: a flow's lengths and poses move its items
@@ -2113,8 +2111,7 @@ class Compiler(PresenceMixin):
             return next((k for cls in type(n).__mro__ for k, v in vars(cls).items()
                          if isinstance(v, N.Prop) and v.pid == pid), None)
 
-        for k in ("points", "components"):
-            push(getattr(node, k, ()))
+        push(outline_exprs(node))
         seen: set = set()
         while stack:
             x = stack.pop()

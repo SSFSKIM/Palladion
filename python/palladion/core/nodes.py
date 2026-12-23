@@ -167,7 +167,8 @@ class ReadTarget:
     channel ("property", "world", "anchor_box", "points_box"), the property id for
     the property channel, a component, whether it is captured at the start of
     the clip whose expression holds it, and the node whose coordinates a world or box
-    read answers in (Read.frame: `node` or an ancestor, by identity; None, the world)."""
+    read answers in (Read.frame: `node` or an ancestor, by identity; None, the world). `drawing`: a box over the outline
+    that this value of the node's Choice shows, whatever it holds, and of the node alone (Read.drawing)."""
 
     node: object
     channel: str
@@ -175,10 +176,11 @@ class ReadTarget:
     component: int
     captured: bool
     frame: object = None
+    drawing: int | None = None
 
     def _key(self) -> tuple:
         return (id(self.node), self.channel, self.property, self.component, self.captured,
-                None if self.frame is None else id(self.frame))
+                None if self.frame is None else id(self.frame), self.drawing)
 
     def __eq__(self, other) -> bool:
         return (isinstance(other, ReadTarget) and other.node is self.node and other.frame is self.frame
@@ -408,7 +410,7 @@ class Node:
         `key=None`), no parent and by default no clips. Its site is where `copy()` was called.
         For a capture in the same scene, `keep_clip` selects clips to copy throughout
         the subtree. They keep their intervals and reads but have new clip records.
-        Nodes it only names (a Morph's source and target) are shared, not copied, and a
+        Nodes it only names (a change of shape's ends) are shared, not copied, and a
         base that reads another node still reads that node; but a node drawn beside one that
         is copied with it (`beside`) is drawn beside that copy.
 
@@ -728,13 +730,15 @@ class Node:
             raise ValueError("a world transform has 16 elements")
         return read(ReadTarget(self, "world", P.Translation, int(element), bool(captured), frame))
 
-    def read_box(self, which: str, component: int, *, captured: bool = False, frame: Node | None = None) -> Expr:
+    def read_box(self, which: str, component: int, *, captured: bool = False, frame: Node | None = None,
+                 drawing: int | None = None) -> Expr:
         """Component (0-2 min x, y, z; 3-5 max) of the box over the anchors
         (`which="anchor"`) or every control point (`"points"`) of the node and its
-        descendants, in world coordinates, or in `frame`'s (this node or an ancestor)."""
+        descendants, in world coordinates, or in `frame`'s (this node or an ancestor). `drawing`: of the outline that
+        value of its `choice` shows, and of the node alone."""
         if which not in ("anchor", "points") or not 0 <= component < 6:
             raise ValueError('read_box("anchor" | "points", component 0-5)')
-        return read(ReadTarget(self, f"{which}_box", P.Translation, int(component), bool(captured), frame))
+        return read(ReadTarget(self, f"{which}_box", P.Translation, int(component), bool(captured), frame, drawing))
 
     # -- clips of progress and of the state at the start (C3 AD7) ---------------
     def progress(self, prop: str, fn: Callable, *, during, release: bool = False, site=None) -> Clip:
@@ -897,6 +901,8 @@ class _Path2D(_Shape):
     trim_start = Prop(P.TrimStart, 1)
     trim_end = Prop(P.TrimEnd, 1)
     dash_offset = Prop(P.DashOffset, 1)
+    choice = Prop(P.Choice, 1)  # of a node with several drawings (`PathSwitch`, `draw`): which it shows, from 1
+    drawings: tuple = ()  # outlines captured in the build, after its own (`draw`)
 
     def __init__(self, *children: Node, fill_rule: str = "nonzero", join: str = "miter", cap: str = "butt",
                  miter_limit: float = 4.0, trim_mode: str = "proportion", dash: Dash | None = None, **kw):
@@ -1032,8 +1038,6 @@ class PathSwitch(_Path2D):
     alternate is a Path, ExprPath, LinearPath, ParametricCurve or SampledCurve that stands in no tree: only its outline
     counts. A choice holds for whole frames: set it at instants, or step it (`Node.step`)."""
 
-    choice = Prop(P.Choice, 1)
-
     def __init__(self, alternates: Sequence[_Path2D], *children: Node, **kw):
         super().__init__(*children, **kw)
         self.alternates = tuple(alternates)
@@ -1064,21 +1068,85 @@ class PathSwitch(_Path2D):
                      if isinstance(v, tuple) for x in v)
 
 
-class Morph(_Path2D):
-    """A morph (C3 AD8) from `source`'s geometry and style at the start of `during`
-    to `target`'s at its end, aligned at build by `rule` ("manim" or "topology");
-    `morph_progress` interpolates them, along an arc of `path_arc` radians."""
+@dataclass(frozen=True, eq=False)
+class OutlineEnd:
+    """An outline a change of shape goes from or to (package.fbs OutlineEnd): what `node` draws, by the drawing `choice`
+    picks whatever its Choice holds then (None: the one it holds), at the start of the capture's interval, or with
+    `at_end` where it ends. `point`: the middle of its anchor box; the scene's origin where `node` is None. `move`, two
+    expressions read at the start: it is taken that much less, in the scene, since the drawing node's own place goes there."""
 
-    morph_progress = Prop(P.MorphProgress, 1)
+    node: Node | None
+    choice: int | None = None
+    at_end: bool = False
+    point: bool = False
+    move: tuple = ()
 
-    def __init__(self, source: Node, target: Node, *children: Node, during, path_arc: float = 0.0,
-                 rule: str = "manim", **kw):
-        super().__init__(*children, **kw)
-        if not isinstance(source, Node) or not isinstance(target, Node):
-            raise TypeError("a morph's source and target are nodes")
-        self.source, self.target, self.during = source, target, during
-        self.path_arc = float(path_arc)
-        self.rule = {"manim": fb.MorphRule.Manim, "topology": fb.MorphRule.Topology}[rule]
+
+@dataclass(eq=False)
+class Captured:
+    """An outline the build captures and pairs from two others, which a node draws by its Choice (package.fbs
+    OutlineCapture; `Node.draw`): c0 of the one and c1 of the other, two complex numbers given as four
+    expressions `(re c0, im c0, re c1, im c1)`, in the coordinates of the node that draws it. `turned` where the imaginary
+    parts are not 0 (an arc). `look`, how the outline is drawn, (fill_rule, join, cap, miter_limit); None: as the node's own."""
+
+    source: OutlineEnd
+    target: OutlineEnd
+    during: object
+    mix: tuple
+    turned: bool = False
+    rule: int = fb.MorphRule.Manim
+    look: tuple | None = None
+    site: tuple | None = None
+
+
+def own_drawing(node: Node) -> int | None:
+    """The value of `choice` that shows what the node draws before it is given any other: 1 for a path, 0 for a glyph (its
+    own item); None for one that has several of its own (a `PathSwitch`, a glyph with alternates)."""
+    if isinstance(node, Glyph):
+        return None if node.alternates else 1 if _as_path(node) else 0
+    return None if isinstance(node, PathSwitch) else 1
+
+
+def _as_path(glyph: Glyph) -> bool:
+    """Whether the glyph is written as a path: its equation is a locked page of TeX's, whose ink Python has."""
+    return "_tex_page" in vars(glyph.parent or glyph)
+
+
+def draw(node: Node, captured: Captured) -> int:
+    """Gives `node` one more drawing, and the value of its `choice` that shows it. A node of one drawing shows that by
+    `own_drawing` from then on."""
+    if not isinstance(node, (Path, ExprPath, LinearPath, PathSwitch, ParametricCurve, SampledCurve, Glyph)):
+        raise TypeError(f"a {type(node).__name__} draws no other outline than its own")
+    if own_drawing(node) == 1 and not node.drawings and node.stored("choice") is None:
+        node.choice = 1.0
+    node.drawings = (*node.drawings, captured)
+    own = len(node.alternates) if isinstance(node, (Glyph, PathSwitch)) and not own_drawing(node) else 1
+    return own + len(node.drawings)
+
+
+def outline_exprs(node: Node) -> tuple:
+    """The expressions the node's outline is computed from, whichever of its drawings they are for."""
+    out = [x for v in (getattr(node, "points", None), getattr(node, "components", None)) if isinstance(v, tuple) for x in v]
+    for d in getattr(node, "drawings", ()):
+        out += (*d.mix, *d.source.move, *d.target.move)
+    return tuple(x for x in out if isinstance(x, Expr))
+
+
+def replace_outline_exprs(node: Node, new: Callable) -> None:
+    """Puts `new(values)` in the place of each tuple of values the node's outline is computed from. Every expression and
+    number stays where it was in its tuple."""
+    if isinstance(node, LinearPath):
+        node.terms = tuple((m, new(values)) for m, values in node.terms)
+    elif isinstance(node, PathSwitch):
+        for a in node.alternates:
+            replace_outline_exprs(a, new)
+    else:
+        for name in ("points", "components"):
+            if isinstance(v := getattr(node, name, None), tuple):
+                setattr(node, name, new(v))
+    if getattr(node, "drawings", ()):
+        for d in node.drawings:
+            d.mix, d.source, d.target = new(d.mix), *(replace(e, move=new(e.move)) for e in (d.source, d.target))
 
 
 class StepTrail(_Path2D):
@@ -1240,6 +1308,7 @@ class Glyph(_Shape):
     choice = Prop(P.Choice, 1)
     trim_start = Prop(P.TrimStart, 1)
     trim_end = Prop(P.TrimEnd, 1)
+    drawings: tuple = ()  # outlines captured in the build, chosen past the items (`draw`)
 
     def __init__(self, source_range: tuple[int, int] | None, ordinal: int = 0, *children: Node,
                  alternates=(), trim_mode: str = "proportion", **kw):
@@ -1761,7 +1830,7 @@ def _markers(markers) -> tuple[int, ...]:
     return out
 
 
-__all__ = ["Updater", "Node", "Group", "Path", "ExprPath", "LinearPath", "PathSwitch", "Morph", "Dash", "ParametricCurve", "SampledCurve", "Text",
+__all__ = ["Updater", "Node", "Group", "Path", "ExprPath", "LinearPath", "PathSwitch", "OutlineEnd", "Captured", "draw", "outline_exprs", "replace_outline_exprs", "Dash", "ParametricCurve", "SampledCurve", "Text",
            "Equation", "TextStyle", "Glyph", "Tracker", "Flex", "Grid", "GridTrack", "LayoutPose", "Surface",
            "SurfaceKeywordWarning", "Camera",
            "Light", "FROM_CURRENT", "Clip", "Prop", "ReadTarget"]

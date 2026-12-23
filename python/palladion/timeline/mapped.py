@@ -165,8 +165,7 @@ class _Moved:
                 return np.array([[self.some((id(node), what, k, i)) for i in range(3)] for k in range(2)])
 
             a = b = corners("drawn")
-            exprs = [e for name in ("points", "components") if isinstance(v := getattr(node, name, None), tuple)
-                     for e in v if isinstance(e, X.Expr)]
+            exprs = list(N.outline_exprs(node))
             if exprs and _apart(*self.both(exprs)).any():
                 b = corners("redrawn")
             self.shapes[id(node)] = a, b
@@ -552,7 +551,7 @@ def _travels(node, own, since):
 # -- the edits of a timeline ---------------------------------------------------------------------
 _LINEAR = ("rotation", "angle", "scale")
 _PLACE = ("translation", *_LINEAR)
-_SHAPE = ("geometry", "trim_start", "trim_end", "morph_progress")
+_SHAPE = ("geometry", "trim_start", "trim_end", "choice")
 
 
 class _Cuts:
@@ -712,9 +711,7 @@ class _Before:
     def _sources(self, node, prop) -> list:
         values = [] if prop == "geometry" else [*_components(self._base(node, prop))]
         if prop == "geometry":
-            for name in ("points", "components"):
-                v = getattr(node, name, None)
-                values += v if isinstance(v, tuple) else ()
+            values += N.outline_exprs(node)
         for c in node.clips(prop):
             for v in (c.start, c.end, c.expr):
                 values += v if isinstance(v, tuple) else (v,)
@@ -783,9 +780,7 @@ class _Before:
 
         for prop, _ in node.authored_exprs():
             setattr(node, prop, before(node.base(prop)))
-        for name in ("points", "components"):
-            if isinstance(v := getattr(node, name, None), tuple):
-                setattr(node, name, before(v))
+        N.replace_outline_exprs(node, before)
         for clip in node.clips():
             for name in ("start", "end", "expr"):
                 v = getattr(clip, name)

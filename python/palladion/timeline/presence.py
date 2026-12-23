@@ -27,8 +27,9 @@ from dataclasses import dataclass, field
 from functools import cmp_to_key, reduce
 from operator import mul
 
-from palladion.core import Morph, Node
+from palladion.core import Node
 from palladion.core import timing as T
+from palladion.core.nodes import outline_exprs
 from palladion.ir.diagnostics import DiagnosticError
 
 from .animation import Animation, Item, Parallel, Sequential, played
@@ -2252,12 +2253,7 @@ def _at_line(item) -> bool:
 def _stated_exprs(n: Node) -> list:
     """The expressions `n` holds as authored values: its properties' bases, and its
     geometry's (an expression path's points, a vector's components)."""
-    exprs = [x for _, es in n.authored_exprs() for x in es]
-    for attr in ("points", "components"):
-        v = getattr(n, attr, None)
-        if isinstance(v, tuple):
-            exprs.extend(x for x in v if isinstance(x, Expr))
-    return exprs
+    return [x for _, es in n.authored_exprs() for x in es] + list(outline_exprs(n))
 
 
 def _read_targets(exprs, seen: set | None = None) -> list:

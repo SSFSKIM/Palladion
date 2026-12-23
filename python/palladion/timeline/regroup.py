@@ -156,8 +156,7 @@ def _follow_anew(state, group) -> None:
                 continue
             seen.add(id(n))
             by = state.memo.get(id(n), n)
-            shape = [x for name in ("points", "components") if isinstance(v := getattr(by, name, None), tuple) for x in v]
-            for prop, exprs in (*by.authored_exprs(), (None, [x for x in shape if isinstance(x, X.Expr)])):
+            for prop, exprs in (*by.authored_exprs(), (None, list(outline_exprs(by)))):
                 try:
                     new = X.replace_leaves(exprs, anew)
                 except LookupError:

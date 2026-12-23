@@ -6,6 +6,7 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.core import Flex, Grid
+from palladion.core.nodes import outline_exprs
 
 LANE = .12
 _PLACEMENT = "translation", "rotation", "angle", "scale"
@@ -218,7 +219,7 @@ def _feedback(mark, links):
         roots = [v for p, v in node.stated_properties().items() if p in fields]
         roots.extend((c.expr, c.start, c.end, c.rate) for c in node.clips() if c.prop.name in fields)
         if "geometry" in fields:
-            roots.extend(vars(node).get(k) for k in ("points", "components"))
+            roots.append(outline_exprs(node))
         for r in _read_targets(expressions(roots, [])):
             if r.captured:
                 continue

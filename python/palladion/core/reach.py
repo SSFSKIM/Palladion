@@ -6,7 +6,7 @@ It follows the evaluator's own rule for what gives a value at an instant (`ClipI
 cpp/eval/include/palladion/eval/captures.h), backwards from what shows at the frame: of a
 property's clips, the one that runs there, else the last that ended and holds, and what that one
 starts from; every read of an expression at the instant it is taken (a captured one at its
-clip's start); a morph's source and target at its two ends. What depends on every frame before
+clip's start); the outlines a change of shape goes between where the build takes them. What depends on every frame before
 it (a step, a spring, a trail, a layout with its poses) is taken whole. A clip that has ended is
 written as its end (`DeferredClip.ended`)."""
 
@@ -195,8 +195,7 @@ class Reached:
         if n.parent is not None:
             self.need(n.parent, t)
         self._read([x for v in n._props.values() for x in _exprs(v)], t, t)
-        self._read(_exprs(*(v for v in (getattr(n, "points", None), getattr(n, "components", None))
-                            if isinstance(v, tuple))), t, t)
+        self._read(N.outline_exprs(n), t, t)
         if isinstance(n, (N.Text, N.Equation)):  # a glyph node takes its ink from the text it is in
             for c in n.children:
                 self.need(c, t)
@@ -219,13 +218,15 @@ class Reached:
 
     def _whole(self, n: N.Node) -> None:
         """What `n` takes over the whole timeline, or at instants of its own."""
-        if isinstance(n, N.Morph):
-            start, end = self.frames[id(n.during)]
-            self.need(n.source, start)
-            self.need(n.target, end)
-            if n.parent is not None:  # the build takes both in its coordinates, each at its instant
-                self.need(n.parent, start)
-                self.need(n.parent, end)
+        for d in getattr(n, "drawings", ()):  # what the build captures, whether it is drawn at the frame or not
+            start, end = self.frames[id(d.during)]
+            self.need(n, start)
+            for x in (d.source, d.target):
+                self._read(_exprs(x.move), start, start)
+                if x.node is not None:
+                    self.need(x.node, start, inside=x.point)
+                    if x.at_end:
+                        self.need(x.node, end)
         if isinstance(n, N.StepTrail):
             self.need(n.holder, ALL)
         if isinstance(n, (N._Container, *self.traced)):
@@ -318,8 +319,8 @@ class Reached:
         if self._clip(c, whole, t if t < end else end, start) and not c.additive:
             if c.kind != "tween" or isinstance(c.start, N.FromCurrent):
                 self._starts.append((n, clips, x))
-        if c.kind == "warp" or (isinstance(n, N.Morph) and start < t):
-            self.need(n, start)  # its outline and place then; a morph's base paint is its progress's
+        if c.kind == "warp":
+            self.need(n, start)  # its outline and place then
 
     def _clip(self, c: N.Clip, whole: bool, t: int, captured: int) -> bool:
         """Needs `c`, and what it reads at frame `t`; False where that was asked before."""
