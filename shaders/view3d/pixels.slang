@@ -58,9 +58,6 @@ void visit(int2 p, bool ours, uint lane) {
     const uint width = gScene.step[0].size.x, pixels = width * gScene.step[0].size.y;
     const uint pixel = uint(p.y) * width + uint(p.x);
     uint links = ours ? gRes.heads[pixels + pixel] : 0u;
-#ifdef VIEW_CARDS
-    if (links != 0u) links += cardsJoin(p, pixel);
-#endif
     const uint work = tailClass(links);
     const bool listed = links != 0u && work == 0u;
 #ifdef VIEW_IDS
@@ -141,3 +138,19 @@ void csPixelsLimited(uint3 gid : SV_GroupID, uint3 at : SV_GroupThreadID, uint l
             GroupMemoryBarrierWithGroupSync();
         }
 }
+
+#ifdef VIEW_CARDS
+// Before the resolve: where a pixel has a list, its cards join it. The push block is csPixels'.
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csJoinCards(uint3 t : SV_DispatchThreadID) {
+    const uint2 p = t.xy;
+    const uint2 size = gScene.step[0].size.xy;
+    if (any(p >= size)) return;
+    const uint pixels = size.x * size.y, pixel = p.y * size.x + p.x;
+    const uint links = gRes.heads[pixels + pixel];
+    if (links == 0u) return;
+    const uint more = cardsJoin(int2(p), pixel);
+    if (more != 0u) gRes.heads[pixels + pixel] = links + more;
+}
+#endif

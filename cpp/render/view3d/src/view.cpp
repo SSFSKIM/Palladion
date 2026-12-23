@@ -235,7 +235,7 @@ enum Slot : U {
   Runs = Indirect + 1,  // of tiles of cards' pictures: opaque ones from the start, the rest from the end
   Shaded = Color  // where a kernel shades, in the colour's place: abi::Shaded and the addresses after it
 };
-enum Pass : U { Opaque, ClearHeads, InitCounters, Build, Resolve, Arguments, Tail, ReportPools, WriteAddresses, ClearBins, SortCards };
+enum Pass : U { Opaque, ClearHeads, InitCounters, Build, Resolve, Arguments, Tail, ReportPools, WriteAddresses, ClearBins, SortCards, JoinCards };
 constexpr std::array all_passes{Opaque, ClearHeads, InitCounters, Build, Resolve, Arguments, Tail, ReportPools};
 constexpr std::array opaque_passes{Opaque, InitCounters, Resolve, ReportPools};
 using id_step::shades;
@@ -244,6 +244,8 @@ constexpr Pass pass_of(U index, bool shaded, bool lists, bool lit, bool pictures
   if (shaded && index-- == 0) return WriteAddresses;
   if (pictures && index-- == 0) return ClearBins;
   if (pictures && index-- == 0) return SortCards;
+  if (pictures && index == 4) return JoinCards;
+  if (pictures && index > 4) --index;
   return lists ? all_passes.at(index) : opaque_passes.at(index + lit);  // whose first is the raster
 }
 
@@ -391,7 +393,6 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
     const bool pictures = lists && reads_pictures(nodes.front(), lit);
     if (pictures) {
       f.slots.push_back({"runs"});
-      f.passes[Resolve].uses[3].access = ReadWrite;  // cards join the lists there
       use_surfaces(shades, nodes.front(), cs, kPicturePort);
       auto& draw = f.passes[Opaque].uses;
       draw.push_back(own(Runs, Read, gpu::kStageVertex)), draw.push_back(own(Shaded, Read, gpu::kStageIndirect));
@@ -400,6 +401,12 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
       use_surfaces(sort, nodes.front(), cs, kPicturePort);
       // Provisional: a word read a tile. How many dispatches it makes follows from the frame's cards.
       sort.cost = Cost{Cost::Fs::fs(5'000'000), {}, {{"card tiles", Cost::Fs::fs(400'000)}}, kMostSorts};
+      PassTemplate join{"join cards", Compute, 0, Axis::None,
+        {own(Step, Read, cs), own(Draws, Read, cs), own(Heads, ReadWrite, cs), own(Nodes, ReadWrite, cs), own(Counters, ReadWrite, cs),
+         own(Shaded, Read, cs), own(DrawId, Read, cs), own(Depth, Read, cs), own(Runs, Read, cs)}, {}, {}};
+      use_surfaces(join, nodes.front(), cs, kPicturePort);
+      join.cost = resolve.cost;
+      f.passes.insert(f.passes.begin() + Resolve, std::move(join));
       f.passes.insert(f.passes.begin(), std::move(sort));
       f.passes.insert(f.passes.begin(), PassTemplate{"clear bins", Fill, 0, Axis::None, {own(Runs, Write, copy)}, {}, {}});
     }
@@ -777,7 +784,7 @@ bool draw_meshes(RecordContext& c, gpu::PassEncoder& e, gpu::Pipeline* pipeline,
 }
 
 enum Pipeline : U { OpaqueMesh, BuildMesh, BuildCards, ResolveLists, MakeArguments, FirstTail, FoldLists = FirstTail + 4, LimitedResolve, ListedResolve,
-                    SortTiles, CardSurfaces, CardResolve };  // the last with its other two, as ResolveLists, LimitedResolve, ListedResolve
+                    SortTiles, CardSurfaces, JoinLists, CardResolve };  // the last with its other two, as ResolveLists, LimitedResolve, ListedResolve
 
 // The threads of a view's resolve: four a pixel, one a sample, for Apple's opaque member alone, where the other has not
 // been timed.
@@ -807,6 +814,20 @@ void sort_cards(RecordContext& c) {
   e->end();
 }
 
+// The cards of the pixels that have a list join it.
+void join_cards(RecordContext& c) {
+  const auto& f = frame(c.frame);
+  auto* e = c.open();
+  if (!e) return;
+  const auto addr = [&](U i) { return e->address(c.uses[i][0]); };
+  e->bump({4, 0, U(c.sizes.slots[Nodes] / 4), 8 * U(f.pictures->cards.size()), 0, gpu::BumpForm::Guarded});
+  abi::Resolve push{};
+  push.step = addr(0), push.draws = addr(1), push.heads = addr(2), push.nodes = addr(3), push.report = addr(4) + offsetof(Report, samples);
+  push.opaque_color = addr(5), push.opaque_draw = e->handle(c.uses[6][0]), push.opaque_depth = e->handle(c.uses[7][0]);
+  e->dispatch(c.pipelines[JoinLists], &push, sizeof push, (c.width + 7) / 8, (c.height + 7) / 8);
+  e->end();
+}
+
 void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit, TileResolve choice, Threads threads) {
   const bool pictures = shaded && lists && reads_pictures(*c.nodes.front(), lit);
   const U pass = pass_of(c.template_index, shaded, lists, lit, pictures);
@@ -814,6 +835,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
     case WriteAddresses: return id_step::record_addresses(c, c.pipelines.back(), lit, pictures);
     case ClearBins: c.list.fill(c.pass, 0, bin_bytes(frame(c.frame)), 0); return;
     case SortCards: return sort_cards(c);
+    case JoinCards: return join_cards(c);
     case ClearHeads: c.list.fill(c.pass, 0, c.sizes.slots[Heads], 0); return;
     case InitCounters:
     case ReportPools: c.list.copy(c.pass, 0, 0, c.sizes.slots[Counters]); return;
@@ -856,7 +878,6 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
     const bool ids = c.tmpl.uses.size() > output + 1 && c.tmpl.uses[output + 1].slot == SlotRef::own(Entities);
     const auto q = lists ? pages(c.sizes) : tail::Tickets{};
     const auto page = deep ? q.page(c.repetition) : tail::Page{};
-    if (pictures && !deep) e->bump({counter, 0, U(c.sizes.slots[Nodes] / 4), 8 * U(f.pictures->cards.size()), 0, gpu::BumpForm::Guarded});
     if (lists && !deep) {
       for (U i = 0; i < 4; ++i)
         e->bump({counter, offsetof(Report, queues) + i * sizeof(gpu::BumpCounterWords), 2 * q.deep.tickets[i], 2, 0,
@@ -1507,6 +1528,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
     auto q = id_step::pipeline("view3d.card.surfaces");
     q.module = x.modules[first + 1], q.vertex = "vsTiles", q.fragment = "fsTileId";
     x.pipelines.push_back(q);
+    x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[first + 2], "csJoinCards", "view3d.join_cards"});
     for (const char* entry : {"csPixels", "csPixelsLimited", "csTilePixels"})
       x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[first + 2], entry, std::string("view3d.resolve.cards.") + entry});
   }
