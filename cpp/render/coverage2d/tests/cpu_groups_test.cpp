@@ -85,6 +85,22 @@ TEST(CoverageCpuGroups, RandomScenes) {
 
 // A scene that holds, one that changes a colour, a group's opacity, a clip or
 // a shape, and the first again: what is taken over is what would be drawn.
+// A clip without a point, as a shape that has shrunk to nothing, lets nothing through.
+TEST(CoverageCpuGroups, AnEmptyClipHidesItsGroup) {
+  Scene s(40, 40), without(40, 40);
+  for (Scene* to : {&s, &without}) to->draw(testing::poly({{3, 4}, {36, 9}, {20, 37}}), {.9f, .5f, .3f, 1});
+  s.open({.clipped = true, .opacity = .5f});
+  s.draw(testing::box(-9, -9, 60, 60), {.2f, .4f, .9f, 1});
+  s.draw(testing::box(5, 5, 20, 20), {.2f, .9f, .4f, 1});
+  s.close();
+  CpuExecutor worker(1);
+  const auto f = frame_of(s), g = frame_of(without);
+  CpuFrame frame(f, s.width, s.height), plain(g, s.width, s.height);
+  const CpuStep& step = frame.sizes(0, worker);
+  same(step, reference(s, *f));
+  EXPECT_EQ(step.finish().pixels, plain.sizes(0, worker).finish().pixels);
+}
+
 // Many edges in a row of pixels, some of which begin where the clip has let nothing through.
 TEST(CoverageCpuGroups, ALongRowUnderAClipKeepsItsEdges) {
   CpuExecutor worker(1);
