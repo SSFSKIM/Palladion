@@ -106,6 +106,7 @@ int main(int argc, char** argv) try {
     test::Pixels p = test::run(f, *in.instance, error);
     if (p.layer_words) {
       test::room_for_layers(f, p.layer_words), error.clear();
+      products.forget();  // as a render's judge has a part without room fail, so that nobody reads it
       p = test::run(f, error);
       demands = f.ic.demands;
     }
