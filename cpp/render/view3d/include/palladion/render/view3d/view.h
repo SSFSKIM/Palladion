@@ -9,14 +9,14 @@
 
 namespace palladion::render::view3d {
 
-// The numbers of a frame's opaque triangles, for the devices whose raster holds them and whose kernels shade from them
-// (shaders/view3d/shade.slang). They are counted in chunks of 1 << bits, each draw beginning one, so that a number leads
+// The numbers of a frame's triangles, for the devices whose raster holds them and whose kernels shade from them
+// (shaders/view3d/shade.slang): of its opaque ones, and after them of those that engine.surfaces.front finds. They are counted in chunks of 1 << bits, each draw beginning one, so that a number leads
 // to its draw with one read; as few chunks as 32 bits allow.
 struct TriangleIds {
   std::uint32_t bits = 0, chunks = 0;
-  std::vector<std::uint32_t> first;  // per draw: the number of its first triangle, 0 where it is not opaque or empty
+  std::vector<std::uint32_t> first;  // per draw: the number of its first triangle, 0 where it has no numbers
 };
-// `triangles`: how many each opaque draw has, in the order of the frame's, with its number among all draws. Throws where
+// `triangles`: how many each numbered draw has, in their order, with its number among all draws. Throws where
 // they are more than 32 bits can tell apart.
 TriangleIds number_triangles(std::span<const std::pair<std::uint32_t, std::uint32_t>> triangles, std::size_t draws);
 
@@ -26,6 +26,9 @@ TriangleIds number_triangles(std::span<const std::pair<std::uint32_t, std::uint3
 struct FrameData final {
   FrameData(std::shared_ptr<const scene::FrameDescription>, const schema::PresetSettingsT&,
             const ResourceFn&, loop::ResidentStore&);
+  /// Of another view that reads no mesh `of` does not read, from the set that `of` has, so that a frame which draws both
+  /// reads one. Throws std::invalid_argument, by the mesh's name, for one that is not in it.
+  FrameData(std::shared_ptr<const scene::FrameDescription>, const schema::PresetSettingsT&, const ResourceFn&, const FrameData& of);
   const std::shared_ptr<const scene::FrameDescription> source;
   const std::uint32_t width, height, steps;
   const PreparedView view3d;
@@ -41,10 +44,19 @@ struct FrameData final {
     return s ? s->indices() : mesh(draw).index_count;
   }
   const TriangleIds& triangle_ids() const { return ids_; }
+  // The draws whose triangles have numbers, in the numbers' order: the opaque ones, then those whose nearest surfaces are
+  // engine.surfaces.front's, which are transparent, visible and lit: first those that fade, then those of glass
+  // (scene::Draw3::glass). They are numbered whether or not the frame's graph has such a node, so a view with any of them
+  // uploads a chunk or more for each; a graph that has the node later finds the numbers as they are.
+  std::span<const std::uint32_t> numbered() const { return numbered_; }
+  std::span<const std::uint32_t> front(bool glass) const { return glass ? numbered().subspan(glass_) : numbered().subspan(view3d.opaque.size(), glass_ - view3d.opaque.size()); }
 
  private:
+  FrameData(std::shared_ptr<const scene::FrameDescription>, const schema::PresetSettingsT&, const ResourceFn&, loop::ResidentStore*, const FrameData*);
   std::shared_ptr<const loop::ResidentSet> residents_;
   std::vector<Mesh> meshes_;
+  std::vector<std::uint32_t> numbered_;
+  std::size_t glass_ = 0;  // where those of glass begin
   TriangleIds ids_;
 };
 

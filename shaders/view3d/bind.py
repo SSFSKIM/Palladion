@@ -67,12 +67,18 @@ import palladion.gpu.bump;
     VSIn i;
     i.pos = float3(gScene.vertices[base], gScene.vertices[base + 1], gScene.vertices[base + 2]);
     i.nrm = float3(gScene.vertices[base + 3], gScene.vertices[base + 4], gScene.vertices[base + 5]);""")
-    emit("tier1_geometry", geom)
+    # A view of engine.lit3d lights what is transparent as it lights the rest.
+    emit("tier1_geometry", replace(geom, "// A surface's own colour at a point:", '''#ifdef VIEW_LIT_THROUGH
+#include "lit_through.slang"
+#endif
+
+// A surface's own colour at a point:'''))
     # The one shading model, for kernels: from its first function to where fragments begin.
     model = geom[geom.index("[ForceInline]\nfloat ggxD"):geom.index("// A fragment's premultiplied colour:")]
     emit("shading", "#pragma once\n" + model.replace("gScene.step.", "SHADED->step[0].").replace("gScene.draws[", "SHADED->draws["))
     emit("view_ids", (here / "ids.slang").read_text())
-    for name in ("surfaces", "find_surfaces", "lit"):
+    emit("view_ids_under", "#define VIEW_IDS\n#define VIEW_UNDER\n" + (here / "ids.slang").read_text())
+    for name in ("surfaces", "find_surfaces", "lit", "lamps_of", "lit_through"):
         emit(name, (here / f"{name}.slang").read_text())
     emit("view_opaque", replace(read("opaque"), "    OpaqueOut o;", "    if (culled(i.draw, front)) discard;\n    OpaqueOut o;"))
     # The views of engine.shutter: one target, the draw's number in its alpha.
@@ -111,6 +117,8 @@ import palladion.gpu.bump;
         raise ValueError("sample-rate entry in a VulkanCore module")
     variants("build", build, ids)
     variants("card_build", cards, ids)
+    emit("view_lit_build", ids + "#define VIEW_LIT_THROUGH\n#define VIEW_COUNT_LINKS\n" + build)
+    emit("view_lit_card_build", ids + "#define VIEW_LIT_THROUGH\n#define VIEW_COUNT_LINKS\n" + cards)
     emit("view_glass_build", "#define VIEW_GLASS\n#define VIEW_COUNT_LINKS\n" + build)
     emit("view_glass_card_build", "#define VIEW_GLASS\n#define VIEW_COUNT_LINKS\n" + cards)
 
@@ -175,6 +183,9 @@ import palladion.gpu.bump;
     # The same two over a view's surfaces and lamps' light (lit.slang).
     emit("view_lit", ids + "#define VIEW_LIT\n#define VIEW_RESOLVE\n" + shallow)
     emit("view_opaque_lit", ids + "#define VIEW_LIT\n#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow)
+    # And with light from all round, which reads the table of lobes: apart, so that a frame without it pays nothing.
+    emit("view_lit_around", ids + "#define VIEW_LIT\n#define VIEW_AROUND\n#define VIEW_RESOLVE\n" + shallow)
+    emit("view_opaque_lit_around", ids + "#define VIEW_LIT\n#define VIEW_AROUND\n#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow)
     emit("view_opaque_resolve", "#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow + '#include "samples.slang"\n')
     emit("view_poison", "#define VIEW_RESOLVE\n#define VIEW_POISON_EXTERIOR\n" + lists)
     emit("view_poison_shade", ids + "#define VIEW_RESOLVE\n#define VIEW_POISON_EXTERIOR\n" + shallow)

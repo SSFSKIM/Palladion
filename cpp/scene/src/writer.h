@@ -272,6 +272,10 @@ class Writer {
   /// parallel to it: read from the scene of that shutter step while it was the frame's (a held
   /// frame's one scene).
   const std::vector<eval::EvaluatedPath::Refusal>& refusals() const { return refusals_; }
+  /// Of the frame that run() gave: each draw of its 3D section, none in a scene without a light from all round; and where
+  /// its space's origin is in the world.
+  const std::vector<Drawn3>& drawn() const { return drawn_; }
+  const std::array<double, 3>& origin() const { return origin_; }
   /// Whether every overlay draw's transform and scene map is finite (validate_snapshot's rule).
   bool overlay_finite() const { return finite_; }
 
@@ -512,10 +516,14 @@ class Writer {
     std::shared_ptr<const Run3> shared;
     BlockArray<Draw3> draws;
     BlockArray<Hash> leaves;
+    const std::vector<Drawn3>* drawn = nullptr;  // of one it shares, where boxes_: the worker's Stretch3's
   };
   std::vector<Run> runs3_;
   std::vector<std::uint32_t> own3_;  // the nodes of the frame's own draws, run after run
   std::vector<Pose> poses3_;         // and their poses, step after step, each in that order
+  bool boxes_ = false;               // whether the scene has a light from all round, which asks for drawn_
+  std::vector<eval::Bounds> boxes3_;  // where so: what holds each of own3_ in its own space over the steps so far
+  std::vector<Drawn3> drawn_;
   struct Kernel3 {  // the parameters of an own draw that is a kernel, step after step
     std::uint32_t node = 0, run = 0, draw = 0;
     std::vector<float> params;

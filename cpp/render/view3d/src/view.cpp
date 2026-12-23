@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <map>
 #include <optional>
 #include <stdexcept>
 
@@ -31,6 +32,13 @@ namespace palladion::render::view3d {
 
 FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const schema::PresetSettingsT& s,
                      const ResourceFn& resources, loop::ResidentStore& store)
+    : FrameData(std::move(d), s, resources, &store, nullptr) {}
+FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const schema::PresetSettingsT& s, const ResourceFn& resources,
+                     const FrameData& of)
+    : FrameData(std::move(d), s, resources, nullptr, &of) {}
+
+FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const schema::PresetSettingsT& s,
+                     const ResourceFn& resources, loop::ResidentStore* store, const FrameData* of)
     : source(std::move(d)), width(s.output_width), height(s.output_height), steps(s.shutter_steps),
       view3d([&] {
         if (!source || !source->view || !source->scene3) throw std::invalid_argument("view3d: missing frame");
@@ -57,21 +65,42 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
   if (!named.empty()) {
     std::ranges::sort(named);
     named.erase(std::ranges::unique(named).begin(), named.end());
-    residents_ = resident_meshes(store, named, resources);
+    std::map<ir::Hash, std::uint32_t> places;  // in the other's set
+    if (of) {
+      residents_ = of->residents_;
+      for (std::uint32_t p = 0; residents_ && p < residents_->size(); ++p) places.emplace(residents_->key(p).content, p);
+    } else {
+      residents_ = resident_meshes(*store, named, resources);
+    }
     scene.each_draw([&](std::uint32_t i, const scene::Draw3& draw) {
       if (draw.kind != scene::Draw3::Kind::Mesh) return;
-      const std::uint32_t place = residents_->place(std::ranges::lower_bound(named, view3d.meshes[i]) - named.begin());
+      const auto held = places.find(draw.mesh);
+      if (of && held == places.end()) throw std::invalid_argument("view3d: mesh " + draw.mesh.hex() + " is none of the frame's");
+      const std::uint32_t place = of ? held->second : residents_->place(std::ranges::lower_bound(named, draw.mesh) - named.begin());
       meshes_[i] = {packed_mesh(residents_->layout(place)), place};
     });
   }
+  numbered_ = view3d.opaque;
+  for (const bool glass : {false, true}) {
+    if (glass) glass_ = numbered_.size();
+    for (const std::uint32_t draw : view3d.translucent) {
+      const scene::Draw3& d = scene.draw(draw);
+      if (d.glass != glass || d.domain != schema::RadiometricDomain::SceneReferred) continue;
+      bool seen = false;
+      for (std::size_t k = 0; k < view3d.steps3d && !seen; ++k) seen = view3d.records[k * view3d.record_count + draw].base[3] > 0;
+      if (seen) numbered_.push_back(draw);
+    }
+  }
   std::vector<std::pair<std::uint32_t, std::uint32_t>> triangles;
-  triangles.reserve(view3d.opaque.size());
-  for (const std::uint32_t draw : view3d.opaque) triangles.emplace_back(draw, index_count(draw) / 3);
+  triangles.reserve(numbered_.size());
+  for (const std::uint32_t draw : numbered_) triangles.emplace_back(draw, index_count(draw) / 3);
   ids_ = number_triangles(triangles, scene.draw_count);
 }
 
 bool reads_view(std::string_view kind) {
-  return kind == "engine.view3d" || kind == kShutter || kind == kSurfaces || kind == kLit || kind == kWideSurfaces || kind == kWideLit;
+  return kind == "engine.view3d" || kind == kShutter || kind == kSurfaces || kind == kLit || kind == kWideSurfaces || kind == kWideLit ||
+         kind == kFrontSurfaces || kind == kWideFrontSurfaces || kind == kWideUnderSurfaces ||
+         kind.starts_with(kKeySurfaces);
 }
 
 TriangleIds number_triangles(std::span<const std::pair<std::uint32_t, std::uint32_t>> triangles, std::size_t draws) {
@@ -92,7 +121,7 @@ TriangleIds number_triangles(std::span<const std::pair<std::uint32_t, std::uint3
     }
     return ids;
   }
-  throw std::invalid_argument("view3d: more opaque triangles than 32 bits number");
+  throw std::invalid_argument("view3d: more triangles than 32 bits number");
 }
 
 regions::Footprint footprint(std::shared_ptr<const FrameData> data) {
@@ -463,7 +492,7 @@ std::string too_many_addresses(const FrameData& f) {
 void put_chunks(const FrameData& f, U step, std::byte* to) {
   const auto& ids = f.triangle_ids();
   const U meshes = f.residents() ? U(f.residents()->size()) : 0;
-  for (const U draw : f.view3d.opaque) {
+  for (const U draw : f.numbered()) {
     const U triangles = f.index_count(draw) / 3;
     abi::Chunk chunk{draw, 0, 0, 0};
     if (const auto* s = f.view3d.surface(draw)) {
@@ -541,7 +570,7 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, bool lit, TileResolve 
   const auto& f = *data;
   const auto& v = f.view3d;
   s.error = mismatch(c, f);
-  if (s.error.empty() && lit) s.error = lit_step::refusal(c, f);
+  if (s.error.empty()) s.error = lit ? lit_step::refusal(c, f) : lit_step::needed(f);
   if (!s.error.empty()) return s;
   const Bytes pixels = Bytes(c.width) * c.height;
   const Bytes edges = edge_records(c, lists);
@@ -713,6 +742,8 @@ bool draw_meshes(RecordContext& c, gpu::PassEncoder& e, gpu::Pipeline* pipeline,
 }
 
 enum Pipeline : U { OpaqueMesh, BuildMesh, BuildCards, ResolveLists, MakeArguments, FirstTail, FoldLists = FirstTail + 4, LimitedResolve, ListedResolve };
+// engine.lit3d's resolves once more, for a frame with light from all round: whole, limited, by tiles, before the last.
+constexpr U kAroundResolves = 3;
 
 // The threads of a view's resolve: four a pixel, one a sample, for Apple's opaque member alone, where the other has not
 // been timed.
@@ -757,6 +788,12 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
     return;
   }
   auto* counts = regions::CounterScope::current();
+  // Which of the resolves: whole, limited, by tiles.
+  const auto resolver = [&](U which) {
+    if (lit && !v.around.empty()) return c.pipelines[c.pipelines.size() - 1 - kAroundResolves + which];
+    constexpr U with_lists[] = {ResolveLists, LimitedResolve, ListedResolve};
+    return c.pipelines[lists ? with_lists[which] : 1 + which];
+  };
   if (pass == Resolve || pass == Tail) {
     const U counter = lists ? 4 : 2;
     const U output = counter + (lit && !lists ? 2 : 4);
@@ -815,7 +852,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
         push.first_row = U(from - tiles.begin());
         push.width = U(c.chunk.begin) | U(c.chunk.end) << 16;
         if (counts) counts->view_resolve_pixels += Bytes(to - from) * 64;
-        e->dispatch(c.pipelines[lists ? U(ListedResolve) : 3u], &push, sizeof push,
+        e->dispatch(resolver(2), &push, sizeof push,
                     (threads == Threads::Pixels ? 1 : 8) * std::min(count, abi::kTilesPerRow),
                     (count + abi::kTilesPerRow - 1) / abi::kTilesPerRow);
         e->end();
@@ -823,8 +860,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
       }
       if (counts && !none) counts->view_resolve_pixels += Bytes(x1 - x0) * 8 * (y1 - y0);
       if (threads == Threads::Pixels && !limited) push.width = std::min(8 * x1, c.width) | y1 << 16;
-      const U pipeline = lists ? U(limited ? LimitedResolve : ResolveLists) : (limited ? 2u : 1u);
-      e->dispatch(c.pipelines[pipeline], &push, sizeof push,
+      e->dispatch(resolver(limited), &push, sizeof push,
                   std::min(x1 - x0, limit), std::min((y1 - y0 + high - 1) / high, limit));
     }
     e->end();
@@ -992,6 +1028,12 @@ gpu::RenderPipelineDesc open_pipeline(std::string label) {
   return p;
 }
 
+// open.slang's.
+struct OpenPush {
+  alignas(16) float background[4];
+  U width, height, across, pad;
+  std::uint64_t tiles;
+};
 static void draw(RecordContext& c, gpu::Pipeline* pipeline, U k, bool keep_depth, const gpu::RenderArea& area,
                  const Under* under = nullptr, const Target& target = {}) {
   const auto& f = frame(c.frame);
@@ -1001,11 +1043,7 @@ static void draw(RecordContext& c, gpu::Pipeline* pipeline, U k, bool keep_depth
   auto* e = c.list.render(c.pass, targets, area);
   if (!e) return;
   if (under) {
-    struct {
-      alignas(16) float background[4];
-      U width, height, across, pad;
-      std::uint64_t tiles;
-    } open{{}, target.width, target.height, (c.width + 2 * target.margin + 15) / 16, 0, e->address(under->tiles) + 32};
+    OpenPush open{{}, target.width, target.height, (c.width + 2 * target.margin + 15) / 16, 0, e->address(under->tiles) + 32};
     std::ranges::copy(std::span(f.view3d.steps[k].background).first(3), open.background);
     e->drawIndirect(under->open, &open, sizeof open, under->tiles, 0);
   }
@@ -1067,6 +1105,17 @@ gpu::RenderPipelineDesc pipeline(std::string label) {
   p.colors = {{gpu::Format::R32Uint}};
   return p;
 }
+gpu::RenderPipelineDesc under_pipeline(std::string label) {
+  auto p = pipeline(std::move(label));
+  p.module = shaders::view_ids_under();
+  return p;
+}
+gpu::RenderPipelineDesc open_pipeline(std::string label) {
+  auto p = pipeline(std::move(label));
+  p.module = shaders::view_open(), p.vertex = "vsOpenPlace", p.fragment = "fsOpenIds";
+  p.depthCompare = gpu::CompareOp::Always;
+  return p;
+}
 gpu::ComputePipelineDesc addresses_pipeline() { return {shaders::addresses(), "csAddresses", "view3d.addresses"}; }
 
 Sizes sizes(const SizeContext& c) {
@@ -1113,17 +1162,31 @@ void record_addresses(RecordContext& c, gpu::Pipeline* pipeline, bool lit) {
   e->end();
 }
 
-void record(RecordContext& c, gpu::Pipeline* pipeline) {
+static void draw(RecordContext& c, gpu::Pipeline* pipeline, std::span<const U> draws, gpu::Pipeline* open) {
   const auto& f = frame(c.frame);
-  const gpu::Attachment targets[] = {{.use = 2}, {.use = 3, .store = false}};
+  gpu::Attachment targets[] = {{.use = 2}, {.use = 3, .store = false}};
+  if (open) targets[1].clearDepth = 1;  // the nearest there is: nothing is drawn but where a tile is opened
   auto* e = c.list.render(c.pass, targets, {});
   if (!e) return;
+  const std::size_t own = c.uses.size() - 2;  // of record_under's two
+  if (open) {
+    const raster_step::OpenPush push{{}, c.width, c.height, 0, 0, e->address(c.uses[own][0]) + kOpenWords * sizeof(U)};
+    e->drawIndirect(open, &push, sizeof push, c.uses[own][0], 0);
+  }
   if (auto* counts = regions::CounterScope::current()) counts->view_raster_pixels += Bytes(c.width) * c.height;
   abi::Raster push{};
   push.step = e->address(c.uses[0][0]);
   push.draws = e->address(c.uses[1][0]);
-  if (draw_meshes(c, *e, pipeline, push, f, f.view3d.opaque, kStepUses, c.nodes.front()->params[2].u)) e->end();
+  if (open) push.opaque_depth = e->handle(c.uses[own + 1][0]);
+  if (draw_meshes(c, *e, pipeline, push, f, draws, kStepUses, c.nodes.front()->params[2].u)) e->end();
 }
+
+void record(RecordContext& c, gpu::Pipeline* pipeline, std::span<const U> over) {
+  auto draws = frame(c.frame).view3d.opaque;
+  draws.insert(draws.end(), over.begin(), over.end());
+  draw(c, pipeline, draws, nullptr);
+}
+void record_under(RecordContext& c, gpu::Pipeline* pipeline, gpu::Pipeline* open) { draw(c, pipeline, frame(c.frame).view3d.opaque, open); }
 
 }  // namespace id_step
 
@@ -1359,7 +1422,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   };
   exprnodes::ensure_streams_form(r);
   i.forms = {graph::kY10, graph::kIds, {std::vector<std::string>{exprnodes::kForm}}};
-  if (lit) i.forms.inputs.insert(i.forms.inputs.end(), {{kSurfacesForm}, {kLampSharesForm}});
+  if (lit) i.forms.inputs.insert(i.forms.inputs.end(), {{kSurfacesForm}, {kLampSharesForm}, {kAroundForm}});
   const auto tail32 = tail32_pipeline(device_tail_sort(cls), shaded), tail128 = tail128_pipeline(device_tail_sort(cls), shaded);
   auto& x = i.exec;
   x.modules = {shaded ? shaders::view_ids() : shaders::view_opaque(), metal ? shaders::view_count_build_metal() : shaders::view_count_build(),
@@ -1372,6 +1435,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
     x.modules[1] = metal ? shaders::view_requested_build_metal() : shaders::view_requested_build();
     x.modules[2] = metal ? shaders::view_requested_card_build_metal() : shaders::view_requested_card_build();
   }
+  if (lit) x.modules[1] = shaders::view_lit_build(), x.modules[2] = shaders::view_lit_card_build();
   auto p = shaded ? id_step::pipeline("view3d.opaque") : raster_step::pipeline("view3d.opaque");
   if (!shaded) p.colors.push_back({gpu::Format::R32Uint});
   x.pipelines.push_back(p);
@@ -1396,6 +1460,11 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   x.pipelines.push_back(gpu::ComputePipelineDesc{shaded ? x.modules.back() : x.modules[3], "csLists", "view3d.lists"});
   x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[3], "csPixelsLimited", "view3d.resolve.limited"});
   x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[3], "csTilePixels", "view3d.resolve.tiles"});
+  const auto add_around = [](graph::Executable& to, const std::shared_ptr<const gpu::ShaderModule>& module, const std::string& label) {
+    to.modules.push_back(module);
+    for (const char* entry : {"csPixels", "csPixelsLimited", "csTilePixels"}) to.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, label});
+  };
+  if (lit) add_around(x, shaders::view_lit_around(), "view3d.resolve.around");
   if (shaded) {
     x.modules.push_back(shaders::addresses());
     x.pipelines.push_back(id_step::addresses_pipeline());
@@ -1431,6 +1500,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
           gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csPixels" : "csResolve", "view3d.resolve.opaque"},
           gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csPixelsLimited" : "csLimited", "view3d.resolve.opaque.limited"},
           gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csTilePixels" : "csTiles", "view3d.resolve.opaque.tiles"}};
+      if (lit) add_around(exec, shaders::view_opaque_lit_around(), "view3d.resolve.opaque.around");
       if (shaded) exec.modules.push_back(shaders::addresses()), exec.pipelines.push_back(id_step::addresses_pipeline());
     }
     if (!r.add_implementation(std::move(member), &error)) throw std::logic_error(error);

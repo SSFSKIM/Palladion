@@ -127,7 +127,7 @@ void put_draw3(const Draw3& d, std::uint8_t* out) {
   const Material& m = d.material;
   put(m.base_color), put(m.metalness), put(m.roughness), put(m.emission);
   byte(d.translucent), byte(unsigned(d.domain));
-  byte((d.double_sided ? 1u : 0u) | (d.casts_shadows ? 2u : 0u) | (d.color_by ? 4u : 0u));
+  byte((d.double_sided ? 1u : 0u) | (d.casts_shadows ? 2u : 0u) | (d.color_by ? 4u : 0u) | (d.translucent && d.glass ? 8u : 0u));
   if (const auto& c = d.color_by)
     byte(unsigned(c->value)), put(c->low), put(c->high), put(c->stops ? c->stops->hash : Hash{}), put(c->share);
   std::memset(q, 0, draw3_length(d) - std::size_t(q - out));
@@ -288,6 +288,21 @@ Hash sections_digest(const Hash& view, const Hash& scene3, std::span<const Hash>
   Encoder e(kSectionsDomain, preimage);
   e.hash(view).hash(scene3).count(overlay_steps).hashes(overlay_steps);
   if (look != schema::Look::Film) e.u8(std::uint8_t(look));
+  return e.done();
+}
+
+Hash around_hash(const Around& a, Bytes* preimage) {
+  Encoder e(kAroundDomain, preimage);
+  e.count(a.keys);
+  for (const KeyView& k : a.keys) e.hash(k.seen->digest).f32s(k.origin);
+  e.f32(a.weight).count(a.still).raw(a.still.data(), a.still.size()).f32(a.reach).count(a.moving);
+  for (const Around::Box& b : a.moving) e.u32(b.draw).f32s(b.lo).f32s(b.hi).f32(b.loose);
+  return e.done();
+}
+
+Hash digest_with(const Hash& sections, const Around& a, Bytes* preimage) {
+  Encoder e(kLitAroundDomain, preimage);
+  e.hash(sections).hash(a.hash);
   return e.done();
 }
 

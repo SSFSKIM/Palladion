@@ -19,5 +19,8 @@ IdOut vsId(uint vid : SV_VertexID) {
 [shader("fragment")]
 uint fsId(IdOut i, bool front : SV_IsFrontFace) : SV_Target0 {
     if (culled(gScene.draw, front)) discard;
+#ifdef VIEW_UNDER
+    if (gScene.nearest.Load(int3(int2(i.pos.xy), 0)).y == gScene.draw + 1u) discard;
+#endif
     return i.id;
 }

@@ -124,6 +124,7 @@ LoopGpu& loop_gpu(const std::filesystem::path& cache_root) {
   if (const std::string mb = setting("PALLADION_LOOP_FRAMES_MB"); !mb.empty())
     o.budgets.frame = std::max<std::uint64_t>(1, std::strtoull(mb.c_str(), nullptr, 10)) << 20;
   o.pipelineCache = pipelines_folder(cache_root);
+  o.rays = true;  // where it has them
   // In bytes; also for the checks (cpp/media/tests/loop_check.py): a package whose meshes do not fit.
   o.budgets.resident = std::strtoull(setting("PALLADION_RESIDENT_LIMIT").c_str(), nullptr, 10);
   std::string why;
@@ -141,6 +142,22 @@ LoopGpu& loop_gpu(const std::filesystem::path& cache_root) {
   std::thread([&g = g] { rest(g); }).detach();
   return g;
 }
+
+}  // namespace
+
+bool loop_traces_rays([[maybe_unused]] const std::filesystem::path& cache_root) {
+#ifdef __APPLE__
+  return false;
+#else
+  try {
+    return loop_gpu(cache_root).device->facts().rays.enabled;
+  } catch (const JobError&) {  // no device: the present renderer draws, or says why not
+    return false;
+  }
+#endif
+}
+
+namespace {
 
 // The request's 2D function, by its name in make_registry's Parts.
 std::string overlay_of(const W::RenderSettings* s) {
@@ -179,6 +196,7 @@ Drawing& drawing_of(LoopGpu& g, const std::string& overlay, bool two_views) {
                    render::coverage2d::kGroup + "\" is N5's, which unset is too, and \"" + ipc::kTodaysOverlay + "\" today's");
   source::Parts parts;
   parts.overlay = overlay;
+  parts.rays = g.device->facts().rays.enabled;
   if (loop_parts_edit()) loop_parts_edit()(parts);
   Drawing d;
   d.registry = source::make_registry(g.device->deviceClass(), parts);

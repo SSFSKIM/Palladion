@@ -14,6 +14,7 @@
 
 #include "palladion/ir/container.h"
 #include "palladion/scene/frame_program.h"
+#include "around.h"
 #include "program.h"
 #include "writer.h"
 
@@ -566,6 +567,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
   o.resident_set = o.empty_generation();
   o.stages.records_ms = ms_since(t);
 
+  o.around = std::make_shared<const detail::AroundCache>();
   o.counts.nodes = std::uint32_t(count);
   o.counts.steps = std::uint32_t(e.order.size());
   o.counts.varying_steps = std::uint32_t(o.varies->ever().size());

@@ -94,6 +94,9 @@ namespace palladion::render::loop {
 // What the demand pass makes of one position: its graph, plan and context.
 struct Described {
   std::shared_ptr<const regions::FrameContext> context;
+  // Of the graph's nodes that are made from another description than the frame's (graph::InstanceContext::node_frame), by
+  // hash.
+  std::map<ir::Hash, std::shared_ptr<const regions::FrameContext>> others;
   std::shared_ptr<const graph::Graph> graph;
   std::shared_ptr<const graph::Canonical> canonical;
   std::shared_ptr<const graph::Plan> plan;
@@ -502,6 +505,7 @@ class Engine {
     std::vector<std::uint32_t> split;  // its publisher's
     std::uint64_t charge = 0;          // on the derived budget
     std::uint64_t used = 0;            // when it was last answered, by useClock_
+    std::vector<std::weak_ptr<gpu::Product>> names;  // whose structures its own name (graph::ProductRequest::names)
   };
   std::map<std::pair<Key, std::uint64_t>, Stored> products_;
   std::uint64_t useClock_ = 0;

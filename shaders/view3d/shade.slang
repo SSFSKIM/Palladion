@@ -1,7 +1,7 @@
 // The colour of an opaque surface at a pixel, from the number of a triangle that ids.slang has drawn there: what the
 // raster's fragment would have made of it, once for each different triangle of the pixel, and at its centre as there.
 //
-// A triangle's number is one more than its place among the frame's opaque ones, which are counted in chunks of
+// A triangle's number is one more than its place among the frame's (its opaque ones first), which are counted in chunks of
 // 1 << bits: a draw begins a chunk, so a chunk is of one draw (view.h's number_triangles, view.cpp's put_chunks).
 //
 // The includer has tier1_scene.slang's records and defines SHADED, a Shaded*.

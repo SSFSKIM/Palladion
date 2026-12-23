@@ -253,6 +253,7 @@ struct Draw3 {
   schema::RadiometricDomain domain = schema::RadiometricDomain::DisplayReferred;
   bool double_sided = false;
   bool casts_shadows = false;  // it throws a shadow; never a display-referred draw
+  bool glass = false;          // of a translucent one: it is never opaque in the whole scene, not only fading now
   std::uint32_t entity = 0;
 };
 
@@ -449,11 +450,44 @@ struct OverlayStep {
   Hash hash;
 };
 
+struct FrameDescription;
+
+/// A view of what stands still about a frame, made for the light from all round: a frame whose only content is the still
+/// scene-referred surfaces as the scene's camera sees them at one instant, with no light, no colour and no exposure.
+/// Frames near one another share it.
+struct KeyView {
+  std::shared_ptr<const FrameDescription> seen;
+  Vec3 origin{};  // where the frame's own origin lies in it
+  bool operator==(const KeyView&) const = default;
+};
+
+/// What a frame that a sky, an environment or a fill lights says of that light beside its colours: how much of it arrives
+/// is found in the key views and carried over. Which they are follows from the whole scene (cpp/scene's around.h), never
+/// from the frames asked for.
+struct Around {
+  /// One; or the one before the frame and the one after, where they differ.
+  std::vector<KeyView> keys;
+  float weight = 0;  // how far the frame stands from the first to the second
+  std::vector<std::uint8_t> still;  // by draw of the 3D section: it is in the key views; what moves is not
+  struct Box {
+    std::uint32_t draw = 0;
+    Vec3 lo{}, hi{};  // in the draw's own space, over the whole shutter
+    float loose = 1;  // towards 0 as the frame nears the one at which it comes to rest or left it: it is in the key views
+                      // on the other side, so what little it takes from things has to be all there on this one
+    bool operator==(const Box&) const = default;
+  };
+  std::vector<Box> moving;  // the scene-referred draws that are not still and have triangles, ascending
+  float reach = 0;  // metres: what stands further off takes nothing of a fill
+  Hash hash;
+};
+
 struct FrameDescription {
   std::shared_ptr<const View> view;
   std::shared_ptr<const Scene3> scene3;
   /// One, or the preset's shutter steps when their hashes differ.
   std::vector<std::shared_ptr<const OverlayStep>> overlay;
+  /// Null where nothing scene-referred is lit from all round.
+  std::shared_ptr<const Around> around;
   /// sections_digest over the above.
   Hash digest;
   /// What the producer pins beyond the sections (the opened scene).

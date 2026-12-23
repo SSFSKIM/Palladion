@@ -51,6 +51,8 @@ inline constexpr std::string_view kDraw3ListDomain = "palladion.scene.draw3-list
 inline constexpr std::string_view kCardListDomain = "palladion.scene.card-list.v1";
 inline constexpr std::string_view kOverlayStepDomain = "palladion.scene.overlay-step.v3";
 inline constexpr std::string_view kDraw2ListDomain = "palladion.scene.draw2-list.v1";
+inline constexpr std::string_view kAroundDomain = "palladion.scene.around.v1";
+inline constexpr std::string_view kLitAroundDomain = "palladion.scene.sections-around.v1";
 inline constexpr std::string_view kSectionsDomain = "palladion.scene.sections.v1";
 inline constexpr std::string_view kLeafGroupDomain = "palladion.scene.leaf-group.v1";
 inline constexpr std::string_view kLeafPieceDomain = "palladion.scene.leaf-piece.v1";
@@ -190,5 +192,11 @@ Hash overlay_step_hash(const std::optional<OverlayHeader>& header, const Hash& l
 /// H("palladion.scene.sections.v1", view, 3D, vec(overlay step)), and u8 look where it is not Film.
 Hash sections_digest(const Hash& view, const Hash& scene3, std::span<const Hash> overlay_steps,
                      Bytes* preimage = nullptr, schema::Look look = schema::Look::Film);
+
+/// H("palladion.scene.around.v1", vec(key view's digest, f32x3 origin), f32 weight, vec(u8 still), f32 reach,
+/// vec(u32 draw, f32x3 lo, f32x3 hi)).
+Hash around_hash(const Around& a, Bytes* preimage = nullptr);
+/// Of a frame with an Around: H("palladion.scene.sections-around.v1", sections_digest, around_hash).
+Hash digest_with(const Hash& sections, const Around& a, Bytes* preimage = nullptr);
 
 }  // namespace palladion::scene

@@ -23,7 +23,12 @@ fix = "State what the message names as that kind of light has it; for a sheared 
 [NOT_DRAWN_YET]
 severity = "error"
 summary = "The scene states something of its light or its surfaces that no renderer draws yet, so the video would not show it."
-fix = "Leave it out. Directional and environment lights are drawn, and surfaces of one colour or coloured by their own height, x or y."
+fix = "Leave it out. Suns, skies, environments and fills are drawn, and surfaces of one colour or coloured by their own height, x or y."
+
+[LAMP_SHADOWS_NOT_DRAWN]
+severity = "warning"
+summary = "The scene's lamps cast shadows, or things stand in the way of its sky, its environment or its fill, and the renderer that made this picture draws no shadow: only the frame loop does, on a GPU that traces rays. A film of the scene made there shows the shadows that are missing here."
+fix = "Judge the light on a picture from the Linux render host. A scene that is to look the same everywhere states casts_shadows=False on its lamps, and has no sky, environment or fill (fill_light=0)."
 
 [SOLID_INVALID]
 severity = "error"

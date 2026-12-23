@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "frame_light.h"
 #include "palladion/ir/light.h"
 #include "palladion/ir/snapshot.h"
 #include "scene_build.h"
@@ -154,7 +155,8 @@ TEST(Lights, WhatGivesNoLightIsNotInTheFrame) {
 }
 
 TEST(Lights, AnAutomaticFillFollowsTheLampsAndAStatedOneItsOwnColour) {
-  for (const bool automatic : {true, false}) {
+  for (const std::array<double, 3> mean : {std::array{0.5, 0.5, 1.}, {0.02, 0.01, 0.03}, {}}) {
+    const bool automatic = mean[0] > 0;
     Package s;
     stage(s);
     const auto sun = s.light(), n = s.light(0, K::Fill);
@@ -165,15 +167,21 @@ TEST(Lights, AnAutomaticFillFollowsTheLampsAndAStatedOneItsOwnColour) {
     s.base(n, P::Illuminance, constant({2}));
     S::LightT& l = light_of(s, n);
     l.automatic = automatic;
-    if (automatic) l.mean_color = std::make_unique<S::Vec3>(0.5, 0.5, 1), l.area = 20;
+    if (automatic) l.mean_color = std::make_unique<S::Vec3>(mean[0], mean[1], mean[2]), l.area = 20;
     const auto b = build(s, {}, true);
     ASSERT_TRUE(b);
     const auto bytes = frame(*b);
     const Floats got = of(*root(bytes).tier1()->fill()->values()->Get(0));
-    // a quarter of the sun's lux and the panel's lumens over the area, by the surfaces' colour, all round
-    const std::array<double, 3> want = automatic ? std::array<double, 3>{0.5 * (2 + 3) * 2 / std::numbers::pi, 0.5 * (1 + 3) * 2 / std::numbers::pi,
-                                                                         1.0 * (0 + 3) * 2 / std::numbers::pi}
-                                                 : std::array<double, 3>{1, 0.5, 0.25};
+    // A quarter of the sun's lux and the panel's lumens over the area, by the surfaces' colour, all round, of which kFillHue
+    // keeps its hue; a dark surface's colour counts as one of kFillLeast.
+    std::array<double, 3> want{1, 0.5, 0.25};
+    if (automatic) {
+      const auto luminance = [](const std::array<double, 3>& v) { return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]; };
+      std::array<double, 3> sent{mean[0] * (2 + 3), mean[1] * (1 + 3), mean[2] * (0 + 3)};
+      if (const double bright = luminance(mean); bright < kFillLeast)
+        for (double& v : sent) v *= kFillLeast / bright;
+      for (std::size_t k = 0; k < 3; ++k) want[k] = 2 / std::numbers::pi * std::lerp(luminance(sent), sent[k], kFillHue);
+    }
     for (std::size_t k = 0; k < 3; ++k) EXPECT_FLOAT_EQ(got[k], float(want[k]));
   }
 }
@@ -312,16 +320,21 @@ TEST(Lights, WhatNoRendererDrawsYetIsRefusedUntilItDoes) {
     stage(s);
     if (kind == K::Rectangle) panel(s, 100);
     else s.light(0, kind);
+    if (kind != K::Rectangle) {
+      ir::Diagnostics d;
+      EXPECT_TRUE(ir::build_package(s.wire(), d)) << messages(d);
+      continue;
+    }
     const std::string said = refusal(s, false);
     EXPECT_NE(said.find("NOT_DRAWN_YET"), std::string::npos) << said;
     EXPECT_NE(said.find(S::EnumNameLightKind(kind)), std::string::npos) << said;
   }
-  for (const auto& [angle, drawn] : {std::pair{0.0, true}, std::pair{ir::kSunAngularSize, true}, std::pair{0.3, false}}) {
+  for (const double angle : {0., ir::kSunAngularSize, .3}) {
     Package s;
     stage(s);
     light_of(s, s.light()).angular_size = angle;
     ir::Diagnostics d;
-    EXPECT_EQ(bool(ir::build_package(s.wire(), d)), drawn) << angle << ": " << messages(d);
+    EXPECT_TRUE(ir::build_package(s.wire(), d)) << angle << ": " << messages(d);
   }
 }
 

@@ -12,6 +12,7 @@ struct Find {
     BumpCounter* pool;    // of `rest`, in words
     uint4* rest;
     uint2 origin, end;    // px: a multiple of eight, and where the picture or the chunk ends
+    uint from, pad;       // the first triangle's number that it looks for: what a sample sees before that is none
     DescriptorHandle<Texture2DMS<uint>> ids;
     DescriptorHandle<WTexture2D<uint2>> k;
     DescriptorHandle<WTexture2D<uint2>> s;
@@ -67,6 +68,7 @@ void find(int2 p) {
     uint id[4], covered = 0;
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {
         id[s] = loadMS(g.ids, p, int(s));
+        if (id[s] < g.from) id[s] = 0u;
         if (id[s] != 0u) covered |= 1u << s;
     }
     if (covered == 0u) {
