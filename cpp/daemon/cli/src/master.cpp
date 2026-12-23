@@ -324,18 +324,27 @@ double seconds_since(std::chrono::steady_clock::time_point t0) {
   return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
 }
 
-// The word this run's files wait for (MasterOptions::hold). It is read from the start: a refusal ends the process at once,
-// but not while it writes the finished files, which it takes away itself.
+// The word this run's files wait for (MasterOptions::hold). Its input is read from the start and until they get their
+// names: a refusal, before the word or after it, ends the process at once, but not while it writes the finished files,
+// which it takes away itself.
 class Word {
  public:
   explicit Word(bool wanted) : said_(wanted ? std::nullopt : std::optional(true)) {
     if (!wanted) return;
     std::thread([this] {
-      std::string line;
-      for (char c; ::read(0, &c, 1) == 1 && c != '\n';) line += c;
+      for (;;) {
+        std::string line;
+        char c = 0;
+        while (::read(0, &c, 1) == 1 && c != '\n') line += c;
+        if (line != "publish" || c != '\n') break;
+        std::lock_guard lock(m_);
+        said_ = true;
+        cv_.notify_all();
+      }
       std::lock_guard lock(m_);
-      said_ = line == "publish";
-      if (!*said_ && !writing_) {
+      if (naming_) return;
+      said_ = false;
+      if (!writing_) {
         if (!mine_.empty()) {
           // Under another name first: the sound's thread and the daemon's job go on, and would put new files in it
           // while it is emptied. Neither makes the directory itself.
@@ -362,12 +371,14 @@ class Word {
     std::lock_guard lock(m_);
     writing_ = true;
   }
+  // Waits for the word. When it is true the files get their names, whatever is said from then on.
   bool publish() {
     const auto t0 = std::chrono::steady_clock::now();
     std::unique_lock lock(m_);
     cv_.wait(lock, [&] { return said_.has_value(); });
     waited = seconds_since(t0);
-    return *said_;
+    naming_ = *said_;
+    return naming_;
   }
   // This run ends by itself: not before a refusal in hand has taken everything away, and ended it.
   void over() { std::lock_guard lock(m_); }
@@ -377,7 +388,7 @@ class Word {
   std::mutex m_;
   std::condition_variable cv_;
   std::optional<bool> said_;
-  bool writing_ = false;
+  bool writing_ = false, naming_ = false;
   fs::path mine_, in_;
 };
 

@@ -1005,7 +1005,7 @@ class Runner:
 
 class Held:
     """A `palladion master --hold`: it makes everything, and waits for the word that lets its files have
-    their names. Without that word it leaves nothing, and it goes when this process does: by the end of its
+    their names. Until they have them it goes when this process does, and leaves nothing: by the end of its
     standard input, which lets it take away what it has written. So it is in a process group of its own, which
     no Ctrl-C and no signal to this one's reaches."""
 
@@ -1025,7 +1025,14 @@ class Held:
         """Gives the word, and waits for its end; `package` is the name its messages should have for its own.
         None when it failed."""
         p = self._process
-        text, _ = p.communicate("publish\n")
+        with contextlib.suppress(BrokenPipeError):  # it has failed
+            p.stdin.write("publish\n")
+            p.stdin.flush()
+        text = p.stdout.read()  # its input stays open: the end of it, if this process goes now, is a refusal still
+        p.wait()
+        p.stdout.close()
+        with contextlib.suppress(BrokenPipeError):
+            p.stdin.close()
         self.failed = p.returncode != EXIT_OK
         if not self.failed:
             self._said.seek(0)

@@ -315,6 +315,8 @@ if '--hold' in a:
     if sys.stdin.readline() != 'publish\\n':
         print('refused', *hashes, file=open(calls, 'a'))
         sys.exit(1)
+if os.path.exists({str(bench.root)!r} + '/no_daemon'):
+    sys.exit(3)
 print('held' if '--hold' in a else 'made', *hashes, file=open(calls, 'a'))
 if '--no-cache' in a:
     print('master: no room', file=sys.stderr)
@@ -430,6 +432,10 @@ def test_the_video_is_begun_before_the_scenes_that_did_not_change_have_run(bench
     assert (status, ran, ahead) == (0, [f"made {h}"], {"first": [], "used": False, "why": "it failed"}) and "too early" not in err
     status, ran, ahead, err, h = run(cut, ["--no-cache"])
     assert status == 1 and ran == [f"made {h}"] and "too early" not in err and "film.mp4 is an earlier run's" in err
+    bench.write("no_daemon", "")  # nor does the second, for the daemon's sake
+    status, ran, ahead, _, h = run(cut)
+    assert (status, ran, ahead) == (runner.EXIT_DAEMON, [], {"first": [], "used": False, "why": "it failed"})
+    (bench.root / "no_daemon").unlink()
     (bench.root / "held_fails").unlink()
     # A last package that is gone, or no whole one, is no package to go by. (A failure to read it is not the run's.)
     b_package = out / "b/b.pldn"
@@ -503,7 +509,8 @@ def test_which_scenes_a_newer_file_seems_to_touch(tmp_path):
 
 def test_only_the_end_of_its_input_ends_a_held_master(tmp_path):
     """Not a Ctrl-C, nor what else reaches its film's process group: it has files to take away."""
-    child = "import sys, time; open('up', 'w').close(); sys.stdin.read(); time.sleep(.3); open('cleaned', 'w').close()"
+    child = ("import sys, time; open('up', 'w').close(); told = sys.stdin.readline(); open('told', 'w').close() if told else 0; "
+             "sys.stdin.read(); time.sleep(.3); open('cleaned', 'w').close()")
     text = f"""\
 import sys, time
 from pathlib import Path
@@ -513,21 +520,29 @@ while not Path('up').exists():
     time.sleep(.01)
 print('up', flush=True)
 try:
+    if sys.argv[1]:
+        held.publish(Path('y'))
     time.sleep(60)
 finally:
     held.refuse()
 """
-    for how in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM, signal.SIGKILL):
-        p = subprocess.Popen([sys.executable, "-c", text], cwd=tmp_path, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, process_group=0,
+    for how, word in ((how, word) for how in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM, signal.SIGKILL) for word in ("", "word")):
+        p = subprocess.Popen([sys.executable, "-c", text, word], cwd=tmp_path, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, process_group=0,
                              preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
         assert p.stdout.readline() == b"up\n"
+        while word and not (tmp_path / "told").exists():
+            time.sleep(.01)
+        time.sleep(.5 * bool(word))
+        assert p.poll() is None and not (tmp_path / "cleaned").exists(), "its input ended with the word"
         os.killpg(p.pid, how)
         p.wait(20)
         end = time.monotonic() + 10
         while not (tmp_path / "cleaned").exists() and time.monotonic() < end:
             time.sleep(.02)
         assert (tmp_path / "cleaned").exists(), how
-        (tmp_path / "cleaned").unlink(), (tmp_path / "up").unlink(), p.stdout.close()
+        for f in tmp_path.iterdir():
+            f.unlink()
+        p.stdout.close()
 
 
 def test_which_scenes_an_edit_seems_to_touch():

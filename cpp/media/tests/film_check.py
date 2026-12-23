@@ -11,7 +11,7 @@
   the default);
 - a scene's sound effects are on their samples: one begun before the cut to the picture it belongs to, and one that rings on
   over the next shot; one whose event is cut away, or lies after the scene's end, is not heard;
-- a held video gets its names at the word, and without it, before the picture or after, nothing is left;
+- a held video gets its names at the word, and without it, or once its input ends after the word, nothing is left;
 - what a film cannot be is refused by the shot's name, and no file is left.
 
     python3 cpp/media/tests/film_check.py --out DIR [--preset preview] [--size 320x180]
@@ -189,7 +189,7 @@ def main() -> int:
         measured.update(finished=first["encode"], moved=moved["encode"], cut=cut["encode"], edit=edit["encode"])
 
         # Held: the files have their names at the word alone, and a refusal leaves nothing of the run.
-        def held(word: bytes | None, wait_for: str | float, *more: str) -> tuple[int, list, float, bytes]:
+        def held(word: bytes | None, wait_for: str | float, *more: str, stay: bool = True) -> tuple[int, list, float, bytes]:
             out = scratch / "held"
             shutil.rmtree(out, ignore_errors=True)
             out.mkdir()
@@ -201,17 +201,23 @@ def main() -> int:
             while isinstance(wait_for, str) and not list(out.glob(wait_for)) and p.poll() is None and time.monotonic() < end:
                 time.sleep(.01)
             named, t0 = (out / "held.mp4").exists(), time.monotonic()
-            said, _ = p.communicate(word)
+            if word:
+                p.stdin.write(word)
+                p.stdin.flush()
+            if word and stay:  # its input stays open
+                p.wait(120)
+            said, _ = p.communicate()
             return p.returncode, [named, *sorted(f.name for f in out.iterdir())], time.monotonic() - t0, said
 
         code, left, _, said = held(b"publish\n", ".held.*.vtt")
         hold(code == 0 and left == [False, "held.mp4", "held.mp4.json", "held.vtt"] and "held_seconds" in json.loads(said)["master"]
              and frame_md5(scratch / "held/held.mp4") == frame_md5(scratch / "whole.mp4"), f"a held video gets its names at the word: {left}")
         early = [held(None, wait, "--no-cache") for wait in (*(i / 100 for i in range(40)), *[".palladion-work/*/lock"] * 10)]
+        early += [held(b"publish\n", ".palladion-work/*/lock", "--no-cache", stay=False) for _ in range(10)]
         late = held(b"no\n", ".held.*.vtt")
         hold(all(code and left == [False] and took < 5 for code, left, took, _ in [*early, late]),
-             f"without the word nothing is left, at {len(early)} moments before the end and with all made: "
-             f"{[e[:3] for e in [*early, late] if len(e[1]) > 1 or e[2] >= 5]}")
+             f"without the word, or without an input that stays, nothing is left: at {len(early)} moments before the end and "
+             f"with all made: {[e[:3] for e in [*early, late] if not e[0] or len(e[1]) > 1 or e[2] >= 5]}")
 
         # Workers over the film's frames.
         dirs, ranges, told = [], [(0, starts[1] + 100), (starts[1] + 100, total)], []

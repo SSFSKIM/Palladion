@@ -565,11 +565,13 @@ def _pictures(film: Film, flags: argparse.Namespace, runner: Runner, built: list
             if plan.rehearsed:
                 runner.report["rehearsal"] = plan.rehearsed
             cache = not flags.no_cache
-            ok = runner.encode(file, _video(flags, runner.out, runner.stem, bool(plan.rehearsed)), flags.preset, size,
-                               sink=flags.sink, bits=flags.bits, cache=cache, cache_write=cache and flags.cache_write,
-                               narrated=True, held=held) and ok  # `master` in the report is the join of a silent film too
-            if held is not None and held.failed:
-                runner.report["ahead"].update(used=False, why="it failed")
+            try:
+                ok = runner.encode(file, _video(flags, runner.out, runner.stem, bool(plan.rehearsed)), flags.preset, size,
+                                   sink=flags.sink, bits=flags.bits, cache=cache, cache_write=cache and flags.cache_write,
+                                   narrated=True, held=held) and ok  # `master` in the report is the join of a silent film too
+            finally:
+                if held is not None and held.failed:
+                    runner.report["ahead"].update(used=False, why="it failed")
     except (DaemonError, VerifyError) as e:
         _say(str(e))
         failed = isinstance(e, JobFailed)  # the daemon answered: the job's error

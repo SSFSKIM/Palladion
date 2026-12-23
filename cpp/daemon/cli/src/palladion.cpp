@@ -47,7 +47,8 @@
 // what it did as one JSON object; --project names the project whose cache it uses (default: the
 // package's); --package-hash refuses a file that holds another package than the caller built, and
 // --build-id a palladiond of another build. --hold makes everything and gives the files their names only at the line
-// "publish" on standard input; at any other, or at its end, the run stops and an earlier video stays (master.h).
+// "publish" on standard input, which stays open; at any other, or at its end before that, the run stops and an earlier
+// video stays (master.h).
 // Both take a film as well (cpp/daemon/cli/film.h), a list of packages: one video, its frames counted from the first
 // shot's first, its sound mixed once.
 // --bits: of the video's samples. 10 (HEVC Main 10) shows slow gradients without bands, on players that know it, and is
