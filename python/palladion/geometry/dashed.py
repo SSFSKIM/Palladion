@@ -28,7 +28,8 @@ of the dashes and of the path can differ by what the voids leave out). The sourc
 other members (a rectangle's grid lines) are kept whole, once, where each of Manim's
 dashes carries a copy of them. The engine measures a path in its plane, so a path whose
 z varies is dashed by the length of its projection, where Manim measures it in space;
-the reads are Manim's.
+the reads are Manim's. The dashes take the source's paint, and the ends and corners of its
+stroke unless others are given.
 """
 
 from __future__ import annotations
@@ -46,10 +47,11 @@ from palladion.mobject import VMobject
 from palladion.mobject import manim_math as mm
 from palladion.mobject import stepping as _stepping
 from palladion.mobject.stepping import CALL
+from palladion.mobject.style import STROKE_FORMS
+from palladion.theme.colors import WHITE
 from palladion.mobject.frame import linear_of
 from palladion.mobject.values import constant, split_constant
 from palladion.mobject.vmobject import _identity
-from palladion.theme.colors import WHITE
 
 from ._params import classified
 
@@ -403,6 +405,7 @@ def _dashed_plot(plot, num_dashes: int = 15, dashed_ratio: float = 0.5, dash_off
         dashed.z_index = z_index
     dashed.node.dash = Dash(count=max(0, int(num_dashes)), ratio=float(dashed_ratio), equal_lengths=bool(equal_lengths))
     dashed.node.dash_offset = dash_offset
+    dashed._init_stroke_form(*map(style.get, STROKE_FORMS))
     return dashed
 
 
@@ -449,6 +452,7 @@ class DashedVMobject(_Dashed, VMobject):
             self._T = base._T
         self._set_dash(num_dashes, dashed_ratio, dash_offset, equal_lengths)
         self.match_style(vmobject, family=False)
+        self._take_stroke_form(vmobject)
         if "z_index" not in kwargs:  # Manim draws its dashes, copies of the source, at the source's
             self.z_index = vmobject.z_index
         # The source's other members are drawn whole with the dashes (in Manim each dash
@@ -460,6 +464,7 @@ class DashedVMobject(_Dashed, VMobject):
             if role in ("tip", "start_tip"):  # the others' roles are `member<i>`
                 setattr(self, role, member)
             self.add(member)
+        self._init_stroke_form(*map(kwargs.get, STROKE_FORMS))
 
     def _key_members(self, vmobject, kept) -> None:
         """Keys the kept members' nodes as their sources are under the source's key

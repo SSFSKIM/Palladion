@@ -56,7 +56,7 @@ from . import manim_math as mm
 from .placement import Placement
 from . import stepping as _stepping
 from .stepping import CALL
-from .style import StyleMixin, _is_zero
+from .style import STROKE_FORMS, StyleMixin, _is_zero
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
@@ -1001,7 +1001,10 @@ def _refuse_after_play(handle, what: str, method: str, members: bool, prop: bool
 
 
 # Base edits `.animate` does not record (its view refuses them): the remedy each names.
+_STROKE_FORM = ("how a stroke is drawn at its ends and corners holds for the whole film: give {0}= where the object is made, "
+                "or call set_{0}(...) before the first animation of it is made")
 _NOT_RECORDED = {
+    **{f"{call}{name}": _STROKE_FORM.format(name) for name in STROKE_FORMS for call in ("", "set_")},
     "visible": ("visible is the authored base for the whole scene, not a change at a point of it: leave it True; "
                 "for an object that appears later, leave it out of the scene's initial `scene.add` (and out of any "
                 "group added there) and introduce it where it comes on with `FadeIn(mob)` or `Add(mob)`; for one that "
