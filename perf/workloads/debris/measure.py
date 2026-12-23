@@ -50,53 +50,58 @@ def plan(fields: list[str] = [], sizes: tuple = ("1080p",)) -> list[tuple]:
     alone, at `sizes`, where there are any."""
     rows: list[tuple] = []
 
-    def whole(spec: str, sizes=("1080p", "4k"), steps=(SHARP, BLUR), user=True):
-        rows.append(("python", spec, {}))
-        rows.append(("build", spec, {}))
-        for s in steps:
-            rows.append(("cpu", spec, {"steps": s}))
-            rows.append(("describe", spec, {"steps": s}))
-        for size in sizes:
-            for s in steps:
-                for row in ("rate", *(("held",) if size == "1080p" else ()), "passes", *(("master",) if user else ())):
-                    rows.append((row, spec, {"steps": s, "size": size}))
-            if user and (size == "1080p" or "16000" in spec):
-                rows.append(("preview", spec, {"steps": SHARP, "size": size}))
+    def some(spec: str, names: str, sizes=("1080p",), steps=(SHARP, BLUR)):
+        for name in names.split():
+            if name in ("python", "build", "seen"):
+                rows.append((name, spec, {}))
+            elif name in ("cpu", "describe"):
+                rows.extend((name, spec, {"steps": s}) for s in steps)
+            elif name == "preview":
+                rows.extend((name, spec, {"steps": SHARP, "size": z}) for z in sizes)
+            else:
+                rows.extend((name, spec, {"steps": s, "size": z}) for z in sizes for s in steps)
+
+    def whole(spec: str):
+        some(spec, "python build cpu describe rate held passes master preview")
 
     if fields:
         for spec in fields:
-            whole(spec, sizes=sizes)
+            some(spec, "python build cpu describe rate held passes master preview", sizes=sizes)
         return list(dict.fromkeys((r, s, tuple(sorted(o.items()))) for r, s, o in rows))
+    drawn = "build rate passes"
     for count in (4000, 16000):
         whole(f"copies:{count},moving=1")
-        whole(f"distinct:{count},moving=1", sizes=("1080p",))
-    for moving in ("moving=0,camera=moves", "moving=one", "moving=0.1", "moving=1,camera=moves"):
-        whole(f"copies:16000,{moving}", sizes=("1080p",))
+        whole(f"distinct:{count},moving=1")
+        some(f"copies:{count},moving=1", "rate passes master", sizes=("4k",))
+    # What moves.
+    for moving in ("moving=0,camera=moves", "moving=one"):
+        whole(f"copies:16000,{moving}")
+    some("copies:16000,moving=0.1", "build describe rate master")
+    # The most objects, and different meshes.
+    whole("copies:64000,moving=1")
+    whole("distinct:64000,moving=1")
+    whole("copies:64000,moving=0,camera=moves")
+    some("copies:64000,moving=1", "rate passes master", sizes=("4k",))
     # Most of the field unseen: whole, without what is outside the picture, and without what is hidden too; and none of it seen.
     for count in (16000, 64000):
-        rows.append(("seen", f"copies:{count},moving=1,view=inside", {}))
+        some(f"copies:{count},moving=1,view=inside", "seen")
         for drop in ("", ",drop=outside", ",drop=unseen"):
-            whole(f"copies:{count},moving=1,view=inside{drop}", sizes=("1080p",))
-    whole("copies:16000,moving=1,camera=away", sizes=("1080p",), user=False)
-    whole("copies:64000,moving=1")
-    whole("copies:10,moving=1")
-    whole("distinct:64000,moving=1", sizes=("1080p",))
-    whole("copies:64000,moving=0,camera=moves", sizes=("1080p",))
-    whole("copies:1000,moving=1", sizes=("1080p",))
-    whole("copies:16000,moving=1,triangles=5120000", user=False)
-    whole("copies:16000,moving=1,triangles=320000", user=False)
-    whole("copies:10,moving=1,triangles=5120000", user=False)
-    whole("distinct:1000,moving=1", sizes=("1080p",), user=False)
-    whole("copies:16000,moving=1,glass=0.3", sizes=("1080p",), user=False)
+            whole(f"copies:{count},moving=1,view=inside{drop}")
+    some("copies:16000,moving=1,camera=away", "build cpu " + drawn)
+    # The floor, and the same objects with fewer and more triangles.
+    some("copies:10,moving=1", "build describe rate passes master preview")
+    some("copies:10,moving=1", "rate passes", sizes=("4k",))
+    whole("copies:1000,moving=1")
+    for spec in ("copies:16000,moving=1,triangles=320000", "copies:16000,moving=1,triangles=5120000", "copies:10,moving=1,triangles=5120000"):
+        some(spec, drawn, sizes=("1080p", "4k"))
+    some("copies:16000,moving=1,glass=0.3", "build cpu " + drawn)
     for count in (1000, 4000, 16000):  # around the one mesh of two million triangles
-        whole(f"mixed:{count},moving=1", sizes=("1080p",), user=False)
-    rows.append(("python", "copies:16000,moving=1,handles=1", {}))
+        some(f"mixed:{count},moving=1", drawn)
+    some("copies:16000,moving=1,camera=moves", "build describe rate")
+    some("copies:16000,moving=1,handles=1", "python")
     # From two views, on both sides of the most draws that takes (view3d/shutter.h, kCodedDraws = 30,720).
     for spec in ("copies:16000,moving=1", "copies:30000,moving=1,triangles=600000", "copies:31000,moving=1,triangles=620000"):
-        rows.append(("build", spec, {}))
-        rows.append(("cpu", spec, {"steps": "8v"}))
-        for row in ("rate", "held", "passes"):
-            rows.append((row, spec, {"steps": "8v", "size": "1080p"}))
+        some(spec, "build cpu rate held passes", steps=("8v",))
     return list(dict.fromkeys((r, s, tuple(sorted(o.items()))) for r, s, o in rows))
 
 
