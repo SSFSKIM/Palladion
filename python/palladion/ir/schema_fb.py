@@ -133,7 +133,7 @@ class Value(object):
 
 
 # Animatable properties. Component count and meaning in the comment; the evaluator
-# (K1.d) composes a node's local transform as T * R * Rz(angle) * S.
+# (K1.d) composes a node's local transform as T * R * Rz(angle) * K * S, K the matrix of Skew.
 class PropertyId(object):
     Translation = 0
     Rotation = 1
@@ -170,6 +170,8 @@ class PropertyId(object):
     StopOffset = 32
     GradientFrom = 33
     GradientTo = 34
+    Skew = 35
+    Order = 36
 
 
 # What a Read reads of a node (C3 AD6), at the instant being evaluated.
@@ -369,6 +371,11 @@ class Embedding(object):
     Screen = 1
     PlanarInWorld = 2
     Curve3D = 3
+
+
+class OrderSide(object):
+    InFront = 0
+    Behind = 1
 
 
 # Duration bounds are integer Flicks (1/705,600,000 s); a bound of
@@ -4558,6 +4565,31 @@ def AudioStemNodeEnd(builder):
 
 
 
+# A node another may be ordered by (Node.order_by), and on which side of it.
+class OrderBy(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def SizeOf(cls):
+        return 8
+
+    # OrderBy
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # OrderBy
+    def Node(self): return self._tab.Get(flatbuffers.number_types.Uint32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(0))
+    # OrderBy
+    def Side(self): return self._tab.Get(flatbuffers.number_types.Uint8Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(4))
+
+def CreateOrderBy(builder, node, side):
+    builder.Prep(4, 8)
+    builder.Pad(3)
+    builder.PrependUint8(side)
+    builder.PrependUint32(node)
+    return builder.Offset()
+
+
 class Node(object):
     __slots__ = ['_tab']
 
@@ -4719,8 +4751,42 @@ class Node(object):
             return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
         return 0
 
+    # The nodes this one may be ordered by; its Order picks one, or none. While one is picked, what the node draws, all
+    # it holds included, is painted directly after the whole of the named node (InFront) or directly before it (Behind),
+    # wherever that node is painted then, whatever either's ZIndex. Several on one side of one node are painted by their
+    # own ZIndex, PaintRank and node order. The node's transform, opacity and stroke scale stay its parents'. It is
+    # hidden where its parents hide it, and where a parent of the named node, or of a node that one is ordered by in
+    # turn, is hidden; a named node that is itself hidden keeps its place, and hides nothing beside it.
+    #
+    # Refused by name (ORDER_INVALID): an entry that names the node itself, a node it holds or one that holds it, or
+    # what the composition does not have; a circle of any length, each node followed to its parent and to every node it
+    # lists; a side that is not one of the two; and, for the node and for the named one, anything but 2D content of the
+    # overlay: Screen content of a kind that draws or groups, with no Surface and no in-world card in it.
+    # Node
+    def OrderBy(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(32))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 8
+            obj = OrderBy()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Node
+    def OrderByLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(32))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Node
+    def OrderByIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(32))
+        return o == 0
+
 def NodeStart(builder):
-    builder.StartObject(14)
+    builder.StartObject(15)
 
 def NodeAddId(builder, id):
     builder.PrependUint64Slot(0, id, 0)
@@ -4766,6 +4832,12 @@ def NodeAddAvoid(builder, avoid):
 
 def NodeAddBlend(builder, blend):
     builder.PrependUint8Slot(13, blend, 0)
+
+def NodeAddOrderBy(builder, orderBy):
+    builder.PrependUOffsetTRelativeSlot(14, flatbuffers.number_types.UOffsetTFlags.py_type(orderBy), 0)
+
+def NodeStartOrderByVector(builder, numElems):
+    return builder.StartVector(8, numElems, 4)
 
 def NodeEnd(builder):
     return builder.EndObject()
@@ -7587,8 +7659,8 @@ def TypesetResultEnd(builder):
 # when the leaf has padding). Evaluation reads `origin` and requires it.
 #
 # `min` and `max` are the border box of the node's extent under its measured linear
-# part, R * Rz(angle) * S in PropertyId's composition order. Each of Rotation, Angle
-# and Scale is taken at its base value where that value's binding time is Constant,
+# part, R * Rz(angle) * K * S in PropertyId's composition order. Each of Rotation, Angle,
+# Skew and Scale is taken at its base value where that value's binding time is Constant,
 # and as the identity otherwise. The extent is projected onto the container's plane
 # (its x and y), as Manim's `arrange` reads a 3D box. Translation is never measured:
 # a base translation offsets the node from its slot. The dump and lint take drawn

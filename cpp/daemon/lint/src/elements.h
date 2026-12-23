@@ -24,6 +24,7 @@ struct Elements {
   const flatbuffers::Vector<flatbuffers::Offset<S::Node>>& nodes;
   std::vector<std::vector<std::uint32_t>> children;
   std::vector<std::uint32_t> roots;
+  std::vector<eval::Ordered> ordered;  // the nodes that may be ordered by another
   std::vector<std::int32_t> text;  // the text a node is ink of (its own index for a whole one), or -1
   std::vector<std::int32_t> axes;  // the outermost axes or number line it belongs to, or -1
   std::vector<char> grid;          // a line of a plane's grid
@@ -31,7 +32,7 @@ struct Elements {
   std::vector<char> helper;        // may be there only to be read, morphed or avoided: hidden, it is not missed (off the frame, it is)
                                    // (2 where that goes for what is in it as well)
 
-  explicit Elements(const S::Composition& c) : nodes(*c.nodes()) {
+  explicit Elements(const S::Composition& c) : nodes(*c.nodes()), ordered(eval::ordered_nodes(c)) {
     const std::uint32_t n = nodes.size();
     children.resize(n);
     text.assign(n, -1);

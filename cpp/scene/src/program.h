@@ -44,12 +44,10 @@ struct Span {
   static Span between(std::int64_t a, std::int64_t b) { return a < b ? Span{a, b} : Span{b, a}; }
 };
 
-// static_path.cpp's lists of what a transform, paint and geometry step reads of its node's
-// properties, restated (varies.cpp, presence.cpp).
-inline constexpr S::PropertyId kTransformProps[] = {S::PropertyId::Translation, S::PropertyId::Rotation,
-                                                    S::PropertyId::Angle, S::PropertyId::Scale, S::PropertyId::Choice};
-inline constexpr S::PropertyId kPaintProps[] = {S::PropertyId::Visible, S::PropertyId::Opacity,
-                                                S::PropertyId::StrokeScale};
+// What a transform, paint and geometry step reads of its node's properties (varies.cpp, presence.cpp): the
+// evaluator's own lists, a Glyph's Choice besides for its transform, and static_path.cpp's for its geometry, restated.
+using eval::kPaintProps;
+using eval::kTransformProps;
 inline constexpr S::PropertyId kGeometryProps[] = {S::PropertyId::TrimStart, S::PropertyId::TrimEnd,
                                                    S::PropertyId::DashOffset, S::PropertyId::MorphProgress,
                                                    S::PropertyId::Geometry, S::PropertyId::Choice};
@@ -136,9 +134,13 @@ class Varies {
   /// at some instant of which its own Visible and every ancestor's can be nonzero. Empty when off.
   using Frames = std::vector<std::pair<std::int64_t, std::int64_t>>;
   const Frames& present(std::uint32_t node) const { return present_[node]; }
+  /// Per node, the frames at which its place in the paint order is read: where it is present, and where a node that
+  /// may be ordered by it is (eval::Ordered::reach), whose place stands where this one is hidden.
+  const Frames& placed(std::uint32_t node) const { return (placed_.empty() ? present_ : placed_)[node]; }
   /// Whether `node` is present at `frame` (always when off): where it is not, it is hidden at every instant of the frame,
   /// and nothing reads its visibility there (its paint step is not run for it).
   bool present_at(std::uint32_t node, std::int64_t frame) const;
+  bool placed_at(std::uint32_t node, std::int64_t frame) const;
   /// Per node with a paint step of ever(), the frames at which its opacity and stroke scale are needed (what it and
   /// its subtree draw); at the other frames its paint step runs for its visibility alone, if at all. Empty when off.
   const Frames& opacity_needed(std::uint32_t node) const { return opacity_[node]; }
@@ -260,6 +262,7 @@ class Varies {
   };
   std::vector<Tagged> tagged_;
   std::vector<Frames> present_;  // per node (present())
+  std::vector<Frames> placed_;   // per node (placed()); empty where no node may be ordered by another
   std::vector<Frames> opacity_;  // per node (opacity_needed())
 };
 
@@ -439,12 +442,14 @@ struct OpenedScene::Impl {
   std::vector<std::uint32_t> tier1_nodes;
   std::vector<std::uint32_t> lights;
 
-  // Paint order (D6). A mover is a node whose ZIndex or PaintRank step can vary; every other node
-  // keeps the resident scene's rank at every instant. `paint_list` is the skeleton: every node in
-  // the order the snapshot's paint() visits it, visibility aside, each with the index just past its
-  // subtree (a hidden node skips its subtree), cut into segments: the roots' first, then one per
-  // mover, holding the mover and its subtree, with every mover's subtree cut out of the segment it
-  // would sit in. With no mover (`order_static`) it is the one segment of the whole order.
+  // Paint order (D6). A mover is a node whose ZIndex, PaintRank or Order step can vary; every other
+  // node keeps the resident scene's place at every instant, beside another node included
+  // (eval::Ordered). `paint_list` is the skeleton: every node in the order the snapshot's paint()
+  // visits it, visibility aside, each with the index just past its subtree (a hidden node skips its
+  // subtree; what stands beside a node lies outside that), cut into segments: the roots' first, then
+  // one per mover, holding the mover, its subtree and what stands beside it, with every mover cut out
+  // of the segment it would sit in. With no mover (`order_static`) it is the one segment of the whole
+  // order.
   bool order_static = false;
   struct Painted {
     std::uint32_t node = 0, end = 0;
@@ -455,26 +460,35 @@ struct OpenedScene::Impl {
     std::uint32_t walk_begin = 0, walk_end = 0;  // in walk
   };
   std::vector<Segment> segments;
-  /// A mover, and where it can be placed: among its parent's constant children, whose keys
-  /// (ZIndex, PaintRank, place among the siblings) are `siblings[table]`, sorted, each with the end
-  /// of its subtree in the skeleton. Placed after c of them, a mover's segment goes into its
-  /// parent's segment before skeleton position `gap0` when c is 0, else before the end of the
-  /// subtree of the c-th; at one position, a deeper parent's movers first, then by key.
-  struct Mover {
-    std::uint32_t node = 0;
-    std::int32_t parent = -1;  // -1: a root
-    std::uint32_t pos = 0;     // its place among its parent's children (or the roots)
-    std::uint32_t segment = 0, owner_segment = 0;
-    std::uint32_t gap0 = 0, depth = 0, table = 0;
+  /// A place between two entries of the skeleton where movers can go: the position they go before,
+  /// and its place among all such gaps in paint order (several can lie at one position: after a
+  /// node's last child, after the node, after its parent).
+  struct Gap {
+    std::uint32_t at = 0, order = 0;
   };
+  /// The constant nodes that stand side by side in one list (a node's children, the roots, or those
+  /// on one side of a node), siblings[begin, end), sorted by ZIndex, PaintRank and node; a mover
+  /// that joins them after c of them goes into the gap after the c-th, or `first`.
   struct Sibling {
     double z = 0, rank = 0;
-    std::uint32_t pos = 0, end = 0;
+    std::uint32_t node = 0;
+    Gap after;
+  };
+  struct Table {
+    std::uint32_t segment = 0, begin = 0, end = 0;
+    Gap first;
+    std::int32_t under = -1;  // the parent the list lies under: hidden, it hides them all; -1 for none
+  };
+  /// A mover, and the lists it can stand in: tables[mover_tables[places + k]], k the entry its Order
+  /// picks (eval::Ordered::pick), 0 its own.
+  struct Mover {
+    std::uint32_t node = 0, segment = 0, places = 0;
   };
   std::vector<Mover> movers;
-  std::vector<std::int32_t> mover_at;         // per node: its index in `movers`, or -1
-  std::vector<Sibling> siblings;              // the tables, table t at [sibling_starts[t], sibling_starts[t + 1])
-  std::vector<std::uint32_t> sibling_starts;
+  std::vector<std::int32_t> mover_at;  // per node: its index in `movers`, or -1
+  std::vector<Table> tables;
+  std::vector<Sibling> siblings;
+  std::vector<std::uint32_t> mover_tables;
   /// The paint walk, made once per segment from `paint_list` where visibility is constant (a node
   /// whose paint step never varies keeps the resident scene's): a frame reads the scene only for a
   /// node whose visibility can vary, and appends a run of resident nodes drawn together as one
@@ -499,8 +513,9 @@ struct OpenedScene::Impl {
   std::vector<std::int64_t> walk_epoch_first;
   std::vector<std::uint32_t> walk_epoch_at;
   std::vector<WalkRange> walk_ranges;
-  /// Per walk epoch, the stretches of `movers` present over it: each other is hidden at its every instant, it or an
-  /// ancestor, so nothing of its segment draws, and a frame places none of them
+  /// Per walk epoch, the stretches of `movers` placed over it (Varies::placed): each other is hidden at its every
+  /// instant, it or an ancestor, and so is what could stand beside it, so nothing of its segment draws, and a frame
+  /// places none of them
   /// (walk_movers[walk_mover_at[e], walk_mover_at[e + 1])).
   std::vector<std::uint32_t> walk_mover_at;
   std::vector<WalkRange> walk_movers;

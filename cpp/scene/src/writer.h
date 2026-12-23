@@ -165,10 +165,11 @@ struct Clock {
   /// (Writer::identity_of), so a held path keeps the narrowing and cut memos it had before the gate.
   std::vector<std::uint32_t> unkeyed_step;
   std::vector<std::uint64_t> unkeyed_at;
-  // Each mover's place among its parent's constant children (OpenedScene::Impl::movers), from
-  // its rank at the scene's instant: placed again only when its rank's step ran in an advance.
+  // Each mover's place in the skeleton (OpenedScene::Impl::movers), from its rank and its order at the
+  // scene's instant: placed again only when a step of theirs ran in an advance.
   struct Placed {
-    std::uint32_t c = 0;
+    std::uint32_t table = 0;  // the list it stands in, and the gap of it
+    OpenedScene::Impl::Gap gap;
     double z = 0, rank = 0;
     bool dirty = true;
   };
@@ -261,6 +262,15 @@ class Writer {
   void sections_at(const Scene& sc);
   template <class Emit>
   void paint(const Scene& sc, std::span<const std::uint32_t> siblings, Emit&& emit) const;
+  /// Where each mover placed at this step goes (D6), in the order they are drawn: by segment and gap, then by key
+  /// and node, as paint() sorts those side by side.
+  struct Insert {
+    std::uint32_t segment;
+    OpenedScene::Impl::Gap gap;
+    double z, rank;
+    std::uint32_t node, mover;
+  };
+  std::vector<Insert> place_movers(const Scene& sc, std::size_t walk_epoch) const;
   /// A clipped curve's cut to the view, with its bounds and seams: within the frame from the last
   /// cut while what drawn_path reads holds; across frames from the worker's cut memo when the path's
   /// value is known (`identity`: source_identity's). Any other path's drawn_path. `map`, here and

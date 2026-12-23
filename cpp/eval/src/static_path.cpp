@@ -49,13 +49,6 @@ struct NodeVaries {
   }
 };
 
-// A Glyph's Choice: the chosen item's placement is in its transform (reads.h); on any other kind
-// it is refused at build, so it never varies there.
-constexpr S::PropertyId kTransformProps[] = {S::PropertyId::Translation, S::PropertyId::Rotation,
-                                             S::PropertyId::Angle, S::PropertyId::Scale,
-                                             S::PropertyId::Choice};
-constexpr S::PropertyId kPaintProps[] = {S::PropertyId::Visible, S::PropertyId::Opacity,
-                                         S::PropertyId::StrokeScale};
 // A Glyph's Choice also picks its outline, which its geometry step reads whether or not its
 // transform step has run before it (an unplaced node's, reads.h): it is in both lists.
 constexpr S::PropertyId kGeometryProps[] = {S::PropertyId::TrimStart, S::PropertyId::TrimEnd,
@@ -148,11 +141,16 @@ bool varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span span, std:
       if (out) v.properties |= std::uint64_t(1) << std::uint32_t(step.property);
       return out;
     case Kind::Transform:
-      out = out || v.any(kTransformProps) || (parent && parent->transform);
+      // A Glyph's Choice: the chosen item's placement is in its transform (reads.h); on any other kind but a
+      // redraw slot it is refused at build.
+      out = out || v.any(kTransformProps) || v.has(S::PropertyId::Choice) || (parent && parent->transform);
       v.transform = out;
       return out;
     case Kind::Paint:
-      out = out || v.any(kPaintProps) || (parent && parent->paint);
+      out = out || v.any(kPaintProps) || (parent && parent->paint) ||
+            (p.ordered && place_follows(
+                              e.nodes, *p.ordered, [&](std::uint32_t i) { return varies[i].has(S::PropertyId::Order); },
+                              [&](std::uint32_t i) { return varies[i].paint; }));
       v.paint = out;
       return out;
     case Kind::Geometry:

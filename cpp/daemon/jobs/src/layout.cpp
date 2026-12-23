@@ -3,7 +3,7 @@
 // written to `baked.layout`.
 //
 // What an item is (layout_items.cpp). An item of a container takes the box of its extent under
-// its measured linear part, R * Rz(angle) * S in PropertyId's composition order, each of
+// its measured linear part, R * Rz(angle) * K * S in PropertyId's composition order, each of
 // Rotation, Angle and Scale at its base value where that value's binding time is Constant
 // (the validator's analysis of the expression graph, for an expression) and the identity
 // otherwise: a scale or turn that is an expression of time acts on top of the layout and takes no room. A Constant reached through a scene read cannot be evaluated

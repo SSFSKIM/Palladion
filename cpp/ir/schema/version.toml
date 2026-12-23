@@ -13,5 +13,7 @@
 # 39: PresetSettings.shutter_angle: the share of the frame its shutter steps cover, the whole when absent.
 # 40: gradients as nodes (GradientStop, StopList, LinearGradient, RadialGradient and their three properties), their
 #     use as a Path2D's fill and stroke (PaintUse), and Node.blend.
-version = 40
+# 46: Skew, the three numbers that make a node's transform any linear map, and a place in the paint order beside a named
+#     node (Node.order_by, OrderBy, Order).
+version = 46
 fingerprint = "f66e8d0af2c842c7c64a840ff985f2de4df89fc55f34421cad31593dd8fec149"

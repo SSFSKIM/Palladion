@@ -464,7 +464,7 @@ bool Varies::step_varies(std::uint32_t slot, Span span, Scratch& sc, bool forced
       if (out) props |= std::uint64_t(1) << std::uint32_t(step.property);
       break;
     case Kind::Transform:
-      out = out || any_of(props, kTransformProps);
+      out = out || any_of(props, kTransformProps) || (props >> std::uint32_t(P::Choice) & 1u);
       if (!C || !under_[i]) {
         out = out || (up >= 0 && sc.transform[std::size_t(up)]);
         sc.transform[at] = out;
@@ -480,8 +480,19 @@ bool Varies::step_varies(std::uint32_t slot, Span span, Scratch& sc, bool forced
       out = out || (sc.transform_carried[at] && read_node_[i]);
       break;
     case Kind::Paint: {
-      const bool own = out;  // its reads
-      out = out || any_of(props, kPaintProps);
+      // Its reads, and where it may be ordered by others, whose parents' visibility is in its own
+      // (static_path.cpp): under D19 the Visible and Opacity part of theirs.
+      const bool own = out || (p.ordered && eval::place_follows(
+                                                e_.nodes, *p.ordered,
+                                                [&](std::uint32_t n) {
+                                                  const std::int32_t k = node_slot_[n];
+                                                  return k >= 0 && (sc.properties[std::size_t(k)] >> std::uint32_t(P::Order) & 1u);
+                                                },
+                                                [&](std::uint32_t n) {
+                                                  const std::int32_t k = node_slot_[n];
+                                                  return k >= 0 && (C && !under_[n] ? sc.paint_vo : sc.paint)[std::size_t(k)];
+                                                }));
+      out = own || any_of(props, kPaintProps);
       if (!C || !under_[i]) {
         out = out || (up >= 0 && sc.paint[std::size_t(up)]);
         sc.paint[at] = out;
@@ -575,6 +586,7 @@ void Varies::one_epoch() {
   epoch_always_.assign(1, always_ ? 1 : 0);
   tagged_.clear();
   present_.clear();
+  placed_.clear();
   opacity_.clear();
 }
 
@@ -678,11 +690,18 @@ bool Varies::holds(std::int64_t a, std::int64_t b, Span span, Scratch& sc) const
   return !(carried_ ? any_in<true>(ea, span, sc) : any_in<false>(ea, span, sc));
 }
 
-bool Varies::present_at(std::uint32_t node, std::int64_t frame) const {
-  if (!presence_) return true;
-  const Frames& f = present_[node];
+namespace {
+bool holds_frame(const Varies::Frames& f, std::int64_t frame) {
   const auto x = std::upper_bound(f.begin(), f.end(), frame, [](std::int64_t v, const auto& g) { return v < g.first; });
   return x != f.begin() && frame < std::prev(x)->second;
+}
+}  // namespace
+
+bool Varies::present_at(std::uint32_t node, std::int64_t frame) const {
+  return !presence_ || holds_frame(present_[node], frame);
+}
+bool Varies::placed_at(std::uint32_t node, std::int64_t frame) const {
+  return !presence_ || holds_frame(placed(node), frame);
 }
 
 bool Varies::needed_at(std::uint32_t s, std::int64_t frame) const {

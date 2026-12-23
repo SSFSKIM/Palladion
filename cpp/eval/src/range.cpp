@@ -41,7 +41,7 @@
 //   value the clip has once the bake exists, where clip_memo would refuse.
 // - Progress, clip-local seconds and time: one ulp outward at each end, then no
 //   further than their real values reach ([0, 1]; at or above 0).
-// - The transform (run_step): local_transform's T * R * Rz(angle) * S, a layout
+// - The transform (run_step): local_transform's T * R * Rz(angle) * K * S, a layout
 //   origin added to its translation (at each frame of the range the travel over it,
 //   from + (to - from) * rate(p) with p and the rate as intervals, else the pose in
 //   force; or a trial's origin), world = parent world * local, all mirrored op for op through
@@ -208,8 +208,8 @@ Mat4i multiply(const Mat4i& a, const Mat4i& b) {
   return out;
 }
 
-/// scene.cpp's local_transform: T * R * Rz(angle) * S, `q` a unit quaternion.
-Mat4i local_transform(const Vec4i& t, const Vec4i& q, const Interval& angle, const Vec4i& s) {
+/// scene.cpp's local_transform, over intervals: T * R * Rz(angle) * K * S, `q` a unit quaternion.
+Mat4i local_transform(const Vec4i& t, const Vec4i& q, const Interval& angle, const Vec4i& skew, const Vec4i& s) {
   const Interval &x = q[0], &y = q[1], &z = q[2], &w = q[3];
   const Interval one = Interval::point(1), two = Interval::point(2), zero = Interval::point(0);
   const Interval r[3][3] = {
@@ -224,12 +224,22 @@ Mat4i local_transform(const Vec4i& t, const Vec4i& q, const Interval& angle, con
   const Interval rz[3][3] = {{c, neg(sn), zero}, {sn, c, zero}, {zero, zero, one}};
   Mat4i m;
   for (int k = 0; k < 16; ++k) m[std::size_t(k)] = Interval::point(k % 5 == 0 ? 1 : 0);
-  for (int row = 0; row < 3; ++row)
+  // linear_part leaves K out where it is the identity: so does this where it is that throughout.
+  const bool skewed = !std::all_of(skew.begin(), skew.begin() + 3, [](const Interval& k) {
+    return k.is_point() && k.lo == 0 && !k.may_be_nan;
+  });
+  for (int row = 0; row < 3; ++row) {
+    Interval v[3];
     for (int col = 0; col < 3; ++col) {
-      Interval v = zero;
-      for (int k = 0; k < 3; ++k) v = add(v, mul(r[row][k], rz[k][col]));
-      m[std::size_t(col * 4 + row)] = mul(v, s[std::size_t(col)]);
+      v[col] = zero;
+      for (int k = 0; k < 3; ++k) v[col] = add(v[col], mul(r[row][k], rz[k][col]));
     }
+    if (skewed) {
+      v[2] = add(add(mul(v[0], skew[1]), mul(v[1], skew[2])), v[2]);
+      v[1] = add(mul(v[0], skew[0]), v[1]);
+    }
+    for (int col = 0; col < 3; ++col) m[std::size_t(col * 4 + row)] = mul(v[col], s[std::size_t(col)]);
+  }
   m[12] = t[0];
   m[13] = t[1];
   m[14] = t[2];
@@ -1597,11 +1607,13 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
   switch (id) {
     case S::PropertyId::Translation:
     case S::PropertyId::Angle:
+    case S::PropertyId::Skew:
     case S::PropertyId::Scale:
     case S::PropertyId::Opacity:
     case S::PropertyId::Visible:
     case S::PropertyId::ZIndex:
     case S::PropertyId::PaintRank:
+    case S::PropertyId::Order:
     case S::PropertyId::StopOffset:
     case S::PropertyId::GradientFrom:
     case S::PropertyId::GradientTo:
@@ -1684,8 +1696,7 @@ bool RangeEvaluator::Impl::instant_world(std::uint32_t node, const At& at, std::
   const Link link(chain, "the world transform of " + name(node));
   if (nodes[node].kind == S::NodeKind::Glyph)
     return unsupported(d, node, "a Glyph's placement is its typeset item's, which is not enclosed yet");
-  for (S::PropertyId id : {S::PropertyId::Translation, S::PropertyId::Rotation, S::PropertyId::Angle,
-                           S::PropertyId::Scale})
+  for (S::PropertyId id : kTransformProps)
     if (!instant_property(node, id, at, d)) return false;
   if (nodes[node].parent >= 0 && !instant_world(std::uint32_t(nodes[node].parent), at, stop, d)) return false;
   checked.insert(key);
@@ -1898,11 +1909,13 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
   switch (id) {
     case S::PropertyId::Translation:
     case S::PropertyId::Angle:
+    case S::PropertyId::Skew:
     case S::PropertyId::Scale:
     case S::PropertyId::Opacity:
     case S::PropertyId::Visible:
     case S::PropertyId::ZIndex:
     case S::PropertyId::PaintRank:
+    case S::PropertyId::Order:
     case S::PropertyId::StopOffset:
     case S::PropertyId::GradientFrom:
     case S::PropertyId::GradientTo:
@@ -2071,9 +2084,11 @@ std::optional<Mat4i> RangeEvaluator::Impl::authored(std::uint32_t node, std::int
   if (!q) return std::nullopt;
   auto angle = property(node, S::PropertyId::Angle, a, b, d);
   if (!angle) return std::nullopt;
+  auto skew = property(node, S::PropertyId::Skew, a, b, d);
+  if (!skew) return std::nullopt;
   auto s = property(node, S::PropertyId::Scale, a, b, d);
   if (!s) return std::nullopt;
-  return local_transform(*t, *q, (*angle)[0], *s);
+  return local_transform(*t, *q, (*angle)[0], *skew, *s);
 }
 
 std::optional<Mat4i> RangeEvaluator::Impl::local(std::uint32_t node, std::int64_t a, std::int64_t b,
@@ -2477,7 +2492,7 @@ std::string RangeEvaluator::Impl::view_group_stroke_problem() const {
   // package's structure and at every instant:
   // - every ancestor of the group adds nothing: its StrokeScale a constant 1 and its linear part
   //   a similarity of magnification 1 (a constant Scale whose x and y are 1 or -1, a Rotation
-  //   about z alone, any Angle), nothing writing its StrokeScale or Scale, and none a Glyph (whose
+  //   about z alone, any Angle, no Skew), nothing writing its StrokeScale or Scale, and none a Glyph (whose
   //   transform takes in its selected typeset item's linear part, which its Scale does not show);
   // - the group's transform is a similarity of magnification |g|, g its Scale's x: its Scale's x
   //   and y are one expression's output (or one constant) in its base and in every clip that
@@ -2590,6 +2605,11 @@ std::string RangeEvaluator::Impl::view_group_stroke_problem() const {
     return true;
   };
 
+  const auto unskewed = [&](std::uint32_t n) {
+    const Vec4* k = constant(n, S::PropertyId::Skew);
+    return k && (*k)[0] == 0 && (*k)[1] == 0 && (*k)[2] == 0 && !written(n, S::PropertyId::Skew);
+  };
+
   // A Glyph's local transform takes in its selected item's linear part (scene.cpp local_of), a
   // magnification its own Scale does not state: refused by name rather than read off every item.
   const auto glyph = [&](std::uint32_t n) { return comp->nodes()->Get(n)->kind_type() == S::NodeKind::Glyph; };
@@ -2605,10 +2625,12 @@ std::string RangeEvaluator::Impl::view_group_stroke_problem() const {
     const Vec4* sc = constant(n, S::PropertyId::Scale);
     if (!ss || (*ss)[0] != 1 || written(n, S::PropertyId::StrokeScale))
       return group + " lies under " + name(n) + ", whose stroke_scale is not a constant 1" + kRemedy;
+    if (!unskewed(n)) return group + " lies under " + name(n) + ", whose skew is not a constant 0" + kRemedy;
     if (!sc || std::abs((*sc)[0]) != 1 || std::abs((*sc)[1]) != 1 || written(n, S::PropertyId::Scale) || !about_z(n))
       return group + " lies under " + name(n) + ", whose scale or rotation is not a constant of magnification 1" +
              kRemedy;
   }
+  if (!unskewed(g)) return group + "'s skew is not a constant 0" + kRemedy;
   if (!about_z(g))
     return group + "'s rotation is not a turn about z alone by structure (x and y a constant 0 in its base and in "
                    "every tween's ends and clip's value; a Spring or a StepClip is not checked)" + kRemedy;
@@ -2928,7 +2950,9 @@ std::optional<Presence> RangeEvaluator::Impl::visible(std::uint32_t node, std::i
   // the steps of their tracks, so that a parent hiding where its child shows is never
   // read as both shown. A Glyph draws nothing at the empty choice (a Choice that is not an
   // integer k with 0 <= k < its choices), so it is always visible over a piece only where
-  // its Choice is one such integer over all of it (cut at its track's steps too).
+  // its Choice is one such integer over all of it (cut at its track's steps too). A node that may be
+  // ordered by others hides where the parents of the one its Order picks do: it is not claimed always
+  // visible over a piece unless its Order is one value there and picks none.
   std::vector<std::uint32_t> path;
   std::vector<std::int64_t> cuts = {a, b};
   for (std::int64_t i = node; i >= 0; i = nodes[std::size_t(i)].parent) {
@@ -2953,6 +2977,11 @@ std::optional<Presence> RangeEvaluator::Impl::visible(std::uint32_t node, std::i
       always = always && (x.empty() ? x.may_be_nan : !(x.lo <= 0 && 0 <= x.hi));
       out.may_jump = out.may_jump || x.may_jump;
       out.may_be_nan = out.may_be_nan || x.may_be_nan;
+      if (const auto* by = comp->nodes()->Get(i)->order_by(); by && by->size() && always) {
+        ir::Diagnostics why;
+        const auto order = property(i, S::PropertyId::Order, cuts[p], cuts[p + 1], why);
+        always = order && (*order)[0].is_point() && !(*order)[0].may_be_nan && (*order)[0].lo == 0;
+      }
     }
     if (glyph && always) {
       // `may` does not read the Choice; where it is refused here, `always` is not claimed.

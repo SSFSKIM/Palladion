@@ -15,7 +15,7 @@
 //   position at step 0. A frame with no Tier-1 draw and no card holds the empty
 //   section, a zero exposure and the sentinel camera.
 // - 2D draws, in paint order (siblings by z_index, then by paint_rank, ties in node order;
-//   a node before its children): a fill when its alpha is above zero, then a stroke when its width
+//   a node before its children; a node its order places beside another there: paint_order.h): a fill when its alpha is above zero, then a stroke when its width
 //   and alpha are. A stroke draw holds NonZero whatever the path's rule; a fill keeps
 //   the path's. A path resource of the package (a Path2D's, a Glyph's outline, or typeset
 //   outlines) goes out as PathGeometry, by its hash (a re-based draw excepted, below); a path
@@ -219,8 +219,6 @@ std::unique_ptr<S::Affine2f> affine2f(const std::array<double, 6>& a) {
 void collapse(std::vector<S::Mat4f>& v) {
   if (std::all_of(v.begin(), v.end(), [&](const S::Mat4f& m) { return same(m, v[0]); })) v.resize(1);
 }
-
-double z_order(double z) { return std::isnan(z) ? 0.0 : z; }
 
 template <class T>
 bool same_bits(const T& a, const T& b) {
@@ -453,21 +451,12 @@ class Realizer {
 
   // -- 2D ---------------------------------------------------------------------------
 
-  /// Calls `emit` on the nodes under `siblings` in paint order at step `k`, skipping hidden
-  /// subtrees.
+  /// Calls `emit` on the nodes under `siblings` in paint order at step `k`, skipping what is hidden (paint_order.h).
   template <class Emit>
   void paint(std::size_t k, std::span<const std::uint32_t> siblings, Emit&& emit) const {
-    std::vector<std::uint32_t> order(siblings.begin(), siblings.end());
-    const auto key = [&](std::uint32_t i) {
-      const EvaluatedNode& n = steps_.node(k, i);
-      return std::pair{z_order(n[S::PropertyId::ZIndex][0]), z_order(n[S::PropertyId::PaintRank][0])};
-    };
-    std::stable_sort(order.begin(), order.end(), [&](std::uint32_t a, std::uint32_t b) { return key(a) < key(b); });
-    for (std::uint32_t i : order) {
-      if (!steps_.node(k, i).visible) continue;
-      emit(i);
-      paint(k, prep(i).children, emit);
-    }
+    const auto at = [&](std::uint32_t i) -> const EvaluatedNode& { return steps_.node(k, i); };
+    paint_in_order(siblings, Beside(e_.ordered, at), at,
+                   [&](std::uint32_t i) { return std::span<const std::uint32_t>(prep(i).children); }, emit);
   }
 
   /// Node i's Path as drawn (drawn_path), a clipped curve cut once within the frame while its

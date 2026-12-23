@@ -288,3 +288,10 @@ fix = "Write `samples=(nu, nv)` on the core node, or `ParametricSurface(resoluti
 severity = "error"
 summary = "Content placed in areas of the frame (Area.place) does not fit them: an equation or text is too wide or too tall on any lines at the type size allowed, a later one needs smaller type than the area has, or a stack is too tall. The message lists every one with its area and what is lacking."
 fix = "Where the message names a type scale, give it to the area (page.area(name, type_scale=...)); else shorten the content, break it (breaks=[...] for an equation), or give its area more of the page."
+
+# -- Drawing order beside a named object (package.fbs Node.order_by, Order).
+
+[ORDER_INVALID]
+severity = "error"
+summary = "An object is ordered beside one it cannot stand beside (itself, one it holds, one that holds it, one that is ordered by it in turn, or anything that is not 2D content of the picture), or its order picks none of the objects it lists."
+fix = "Name a 2D object outside it that is not itself ordered by it, and change the order by steps; the message says which of these it is."
