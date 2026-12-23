@@ -683,10 +683,11 @@ def say(h, kind: str, given, changes: dict, later: bool, whole: bool = False) ->
                 out += _values(like, spec, None if fresh or whole else changes)
         for old in have if later else ():  # it fades where it is
             new.append(old)
-            size = 0.0 if old.share == _WHITE else next((s.size for s in now if _fixed(s) == old.fixed), None)
             if kind == "shadow":
                 out.append((old.draws[0], "fill_opacity", (0.0,)))
-            elif size is not None:  # else it went before
+                continue
+            size = 0.0 if old.share == _WHITE else next((s.size for s in now if _fixed(s) == old.fixed), None)
+            if size is not None:  # else it went before
                 out.append((old.lengths, "value", (size, 0.0)))
         new.sort(key=lambda c: (1, 0, 2)[c.share])  # the wide light first
         said_now, new = (specs, like_these), tuple(new)
