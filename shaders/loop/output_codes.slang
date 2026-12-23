@@ -128,6 +128,16 @@ void nv12Block<P : IPicture>(P picture, uint2 source, VideoRows m, uint* bytes, 
     bytes[chroma + p * stride + t] = uv;
 }
 
+// nv12Block where its eight texels have the one display-linear value.
+void nv12Flat(float3 linear, VideoRows m, uint* bytes, uint stride, uint chroma, uint p, uint t) {
+    const float3 v = finalValue(linear);
+    const uint2 cc = chromaCode(m, (v + v) + (v + v));
+    const uint y = lumaCode(m, v) * 0x01010101u;
+    bytes[2u * p * stride + t] = y;
+    bytes[(2u * p + 1u) * stride + t] = y;
+    bytes[chroma + p * stride + t] = (cc.x | (cc.y << 8)) * 0x00010001u;
+}
+
 // ---- NV12 in planes -----------------------------------------------------------------------------------------------
 
 // The 2x2 block (bx, by): four luma samples and one CbCr pair, summed as csPlanes sums them (row by row). Each code is
@@ -143,5 +153,14 @@ void planesBlock<P : IPicture>(P picture, uint2 source, VideoRows m, RWTexture2D
             sum += c;
         }
     const uint2 cc = chromaCode(m, sum);
+    chroma[block] = float2(unorm8Value(cc.x), unorm8Value(cc.y));
+}
+
+// planesBlock where its four texels have the one display-linear value.
+void planesFlat(float3 linear, VideoRows m, RWTexture2D<float> luma, RWTexture2D<float2> chroma, uint2 block) {
+    const float3 v = finalValue(linear);
+    const float y = unorm8Value(lumaCode(m, v));
+    for (uint k = 0; k < 4; ++k) luma[block * 2u + uint2(k & 1u, k >> 1u)] = y;
+    const uint2 cc = chromaCode(m, ((v + v) + v) + v);
     chroma[block] = float2(unorm8Value(cc.x), unorm8Value(cc.y));
 }

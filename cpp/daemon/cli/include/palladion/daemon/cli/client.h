@@ -86,6 +86,8 @@ fs::path default_daemon();
 /// remembered in the runtime directory for those same bytes (the Python client's rule and entries).
 std::string build_id_of(const fs::path& daemon);
 fs::path runtime_dir();
+/// The socket of the daemon of `build_id` that this process's environment asks for (ipc/frame_path.h). DaemonError
+/// for a value of the variable that names no renderer.
 fs::path socket_path(const std::string& build_id, const fs::path& directory = {});
 
 namespace testing {

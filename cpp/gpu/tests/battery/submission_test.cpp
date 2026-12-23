@@ -389,6 +389,61 @@ TEST(Timestamps, BracketTheWorkBetweenThem) {
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 
+// Two recordings of one submission with timestamps at passes of the same index: each reads its own. The second's follow
+// the first's, as a timestamp orders the queue.
+TEST(Timestamps, EachRecordingOfASubmissionReadsItsOwn) {
+    PLD_GPU_OPEN(d, testkit::options());
+    Kernels k(*d);
+    auto write = k.compute(shaders::basics(), "csWrite");
+    ASSERT_TRUE(write);
+    // The first has a pass more, so of its two only the opening one shares its index with one of the second's.
+    std::vector<PassGraph> graphs;
+    for (uint32_t kernels : {2u, 1u}) {
+        Builder b;
+        const uint32_t s = b.scratch(64 * 4);
+        b.timestamp();
+        for (uint32_t i = 0; i < kernels; ++i) b.compute({{s, i ? RW : W, kStageCompute}});
+        b.timestamp();
+        graphs.push_back(b.build());
+    }
+    std::vector<std::shared_ptr<Frame>> frames;
+    std::vector<std::shared_ptr<Recording>> recordings;
+    std::vector<SegmentRef> refs;
+    for (const PassGraph& g : graphs) {
+        auto f = testkit::admit(*d, g);
+        ASSERT_TRUE(f);
+        auto r = d->record(f, g);
+        List* l = r->list(0);
+        const uint32_t last = uint32_t(g.passes.size()) - 1;
+        ASSERT_TRUE(l->timestamp(0));
+        for (uint32_t p = 1; p < last; ++p) {
+            PassEncoder* e = l->compute(p);
+            ASSERT_TRUE(e) << r->refusal();
+            WritePush w;
+            w.dst = e->address(0), w.n = 64, w.iters = 1000;
+            e->dispatch(write.get(), &w, sizeof w, 1);
+            e->end();
+        }
+        ASSERT_TRUE(l->timestamp(last) && l->end()) << r->refusal();
+        frames.push_back(f), recordings.push_back(r), refs.push_back({r, 0});
+    }
+    ASSERT_EQ(d->wait(d->submit(refs)).outcome, Outcome::Completed);
+    if (d->facts().timestamps) {
+        std::vector<uint64_t> at;
+        for (size_t i = 0; i < 2; ++i)
+            for (uint32_t p : {0u, uint32_t(graphs[i].passes.size()) - 1}) {
+                const auto t = recordings[i]->timestamp(p);
+                ASSERT_TRUE(t && *t != kTimestampNotYet) << "recording " << i << ", pass " << p;
+                at.push_back(*t);
+            }
+        EXPECT_LT(at[0], at[1]) << "the first recording's bracket";
+        EXPECT_LE(at[1], at[2]) << "the second recording begins after the first ended";
+        EXPECT_LT(at[2], at[3]) << "the second recording's bracket";
+    }
+    for (auto& f : frames) f->release();
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
 // A list that holds timestamps and is never submitted (its recording dropped) gives its entries back: more such lists
 // than the timestamps in flight, then a submitted pair still reads. Shows on Metal, whose entries are the device's.
 // The same submitted pair runs first on the fresh device, so a pair that never reads is told apart from entries that
@@ -548,7 +603,7 @@ TEST(Timestamps, AnAllocatorWaitsWhileACommandBufferBegunFromItLives) {
 
 // The pipeline cache across processes: a child makes the battery's pipelines with a cache directory and reports its
 // hits and misses, what making them cost and the cache it opened with (testkit::CacheStats); the second child finds
-// them all, and the third as many as the second (a hit survives the second's rewrite of the cache). Where the backend
+// them all, and the third as many as the second (the second, which added nothing, leaves the file as it was). Where the backend
 // reports the cache it opened with (Vulkan), the file must be there after the first child and taken by the second and
 // third, and a driver that sets no application-cache hit bit while taking it is a reported skip with its driver times
 // (battery/verdicts.h, cacheVerdict: the plan's L40S row). A fourth, run after the first, makes the same
@@ -658,6 +713,67 @@ TEST(PipelineCache, ReloadsAcrossProcesses) {
         std::filesystem::remove_all(dir);
         GTEST_SKIP() << v.skip;
     }
+    std::filesystem::remove_all(dir);
+}
+
+// A device that stays open saves its cache, and a second one beside it finds every pipeline there. A file cut short, or
+// changed inside, is offered to no driver: its device makes them all, without an error, and saves a whole file again.
+TEST(PipelineCache, SavedByAnOpenDeviceAndNothingWhereItsFileIsDamaged) {
+    if (std::getenv("PALLADION_GPU_CHILD")) GTEST_SKIP() << "in a child";
+    const std::string dir = scratchDir() + "/pipeline-cache-open";
+    DeviceOptions o = testkit::options();
+    o.pipelineCache = dir;
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    const auto made = [](Device& d) {
+        Kernels k(d);
+        for (const char* e : {"csWrite", "csScaleAdd"}) EXPECT_TRUE(k.compute(shaders::basics(), e));
+        EXPECT_TRUE(k.render(shaders::basics(), "vsFull", "fsValue", Format::R32Uint));
+        EXPECT_TRUE(testkit::noErrors(d));
+        return testkit::pipelineCacheStats(d);
+    };
+    PLD_GPU_OPEN(first, o);
+    if (const std::string why = testkit::exclusion(*first, "pipelineCache"); !why.empty())
+        GTEST_SKIP() << testkit::executor() << ": the manifest's exclusion pipelineCache: " << why;
+    made(*first);
+    if (!testkit::pipelineCacheStats(*first).initialReported) {
+        EXPECT_FALSE(first->savePipelines()) << "this backend writes its cache only at the close";
+        GTEST_SKIP() << testkit::executor() << ": its cache is written only at the close";
+    }
+    ASSERT_TRUE(first->savePipelines());
+    ASSERT_EQ(std::distance(std::filesystem::directory_iterator(dir), std::filesystem::directory_iterator()), 1);
+    const std::filesystem::path file = std::filesystem::directory_iterator(dir)->path();
+    const std::string whole = slurp(file.string());
+    std::filesystem::remove(file);
+    EXPECT_TRUE(first->savePipelines());
+    EXPECT_FALSE(std::filesystem::exists(file)) << "written again with nothing new in it";
+
+    const auto opened = [&](const std::string& bytes) {
+        std::ofstream(file, std::ios::binary | std::ios::trunc) << bytes;
+        testkit::CacheStats s;
+        [&] {
+            PLD_GPU_OPEN(d, o);
+            s = made(*d);
+            EXPECT_TRUE(d->savePipelines());
+        }();
+        return s;
+    };
+    const testkit::CacheStats found = opened(whole);
+    EXPECT_GT(found.initialBytes, 0u);
+    EXPECT_TRUE(found.initialAccepted);
+    EXPECT_TRUE(found.misses == 0 || found.hits == 0) << found.hits << " hits, " << found.misses << " misses";
+    std::string changed = whole;
+    changed[changed.size() / 2] ^= 1;
+    for (const std::string& bytes : {whole.substr(0, whole.size() / 2), changed}) {
+        const testkit::CacheStats s = opened(bytes);
+        EXPECT_EQ(s.initialBytes, 0u) << "a damaged file reached the driver";
+        EXPECT_EQ(s.hits, 0u);
+        EXPECT_GT(std::filesystem::file_size(file), 32u);
+        EXPECT_NE(slurp(file.string()), bytes) << "the damaged file was left";
+        EXPECT_GT(opened(slurp(file.string())).initialBytes, 0u);
+    }
+    std::printf("[gpu-battery] %s: a cache of %zu bytes, saved open: %llu hits, %llu misses\n", testkit::executor().c_str(),
+                whole.size(), (unsigned long long)found.hits, (unsigned long long)found.misses);
     std::filesystem::remove_all(dir);
 }
 

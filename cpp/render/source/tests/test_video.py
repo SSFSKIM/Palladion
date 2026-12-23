@@ -1,4 +1,6 @@
 """CPU-only checks for whole-video rows. No package build or renderer launch."""
+import contextlib
+import io
 import unittest
 
 import video
@@ -64,14 +66,51 @@ class VideoTest(unittest.TestCase):
 
     def test_the_new_core_may_differ_from_today_but_not_from_itself(self):
         def core(**changes):
-            return verified("core", arm="core", drawn=100, reused=0, hash="other", **changes)
-        refs = {"draw": verified("draw"), "core-3x3": core(), "core-16x8": core(workers=16, slots=8)}
-        video.check_core(refs, "p")
-        video.check_core({k: v for k, v in refs.items() if k != "draw"}, "p")  # on lavapipe there is no other renderer
+            return verified("core", arm="core", drawn=100, reused=0, **{"hash": "other", "overlay": "tier0", **changes})
+        refs = {"draw": verified("draw"), "core-3x3": core(), "core-16x8": core(workers=16, slots=8),
+                "runs-16x8": dict(core(workers=16, slots=8), drawn=40, reused=60)}
+        video.check_core(refs, "p", 40)
+        video.check_core({k: v for k, v in refs.items() if k != "draw"}, "p", 40)  # on lavapipe there is no other renderer
         for change, why in ((dict(hash="late"), "settings"), (dict(count=99), "video"), (dict(package="old"), "video"),
-                            (dict(adapter="cpu"), "video"), (dict(drawn=99), "left out")):
+                            (dict(adapter="cpu"), "video"), (dict(drawn=99, reused=1), "left out"), (dict(drawn=99), "add up")):
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, why):
-                video.check_core(dict(refs, **{"core-16x8": dict(refs["core-16x8"], **change)}), "p")
+                video.check_core(dict(refs, **{"core-16x8": dict(refs["core-16x8"], **change)}), "p", 40)
+        for change, why in ((dict(hash="late"), "settings"), (dict(drawn=42, reused=58), "runs of equal frames")):
+            with self.subTest(runs=change), self.assertRaisesRegex(ValueError, why):
+                video.check_core(dict(refs, **{"runs-16x8": dict(refs["runs-16x8"], **change)}), "p", 40)
+
+    def test_each_function_keeps_its_own_pixels(self):
+        def core(overlay, hash):
+            return verified("core", arm="core", drawn=100, reused=0, hash=hash, overlay=overlay)
+        refs = {"core-3x3": core("tier0", "a"), "core-3x8": core("tier0", "a"),
+                "coverage-3x3": core("coverage2d", "b"), "coverage-3x8": core("coverage2d", "b"),
+                "coverage-runs-3x8": dict(core("coverage2d", "b"), drawn=40, reused=60)}
+        video.check_core(refs, "p", 40)
+        for row in ("core-3x8", "coverage-3x8", "coverage-runs-3x8"):
+            with self.subTest(row=row), self.assertRaisesRegex(ValueError, "settings"):
+                video.check_core(dict(refs, **{row: dict(refs[row], hash="c")}), "p", 40)
+
+    def test_n5_stays_within_the_registered_bound_on_every_frame(self):
+        def row(**changes):
+            return verified("core", difference=dict(compared=100, frames=90, pixels=5000, largest=14, **changes))
+        video.check_coverage(row())
+        bad = row()
+        bad["difference"]["largest"] = 15
+        with self.assertRaisesRegex(ValueError, "15 codes"):
+            video.check_coverage(bad)
+        # A pixel over the bound stands if N5 is near the finely sampled one there, and every such pixel was sampled.
+        named = [[7, 40, [255, 214, 116], [255, 207, 94]]]
+        over = dict(compared=100, frames=90, pixels=5000, largest=22, pixels_by_15_or_more=1, named=named)
+        near, far = [[7, 40, [255., 213.9, 117.4]]], [[7, 40, [255., 207., 94.]]]
+        with contextlib.redirect_stdout(io.StringIO()):
+            video.check_coverage(verified("core", difference=dict(over, exact=near)))
+            for changes in ({}, dict(exact=far), dict(exact=[]), dict(exact=near, pixels_by_15_or_more=2)):
+                with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, "22"):
+                    video.check_coverage(verified("core", difference=dict(over, **changes)))
+        bad["difference"].update(largest=0, compared=99)
+        for sample in (bad, verified("core")):
+            with self.assertRaisesRegex(ValueError, "every frame"):
+                video.check_coverage(sample)
 
     def test_loop_cpu_is_split_by_kind_and_by_quarter(self):
         # The scheduler spends 1 ms on a new frame, .1 on a held one and .5 on a repeat.
@@ -91,6 +130,10 @@ class VideoTest(unittest.TestCase):
         self.assertAlmostEqual(result["published product"]["every frame"], .03)
         self.assertEqual((result["published product"]["new"], result["published product"]["held"]), (.3, 0))
         self.assertEqual(result["output"]["repeat"], 1.6)
+        self.assertNotIn("rules, new", result["output"])  # today's renderer has no estimates
+        row["node_estimate_ns"] = {"published product": [700_000] * 10 + [0] * 90, "output": [2_000_000] * 100}
+        result = video.nodes(row, KINDS)
+        self.assertEqual((result["published product"]["rules, new"], result["output"]["rules, new"]), (.7, 2))
 
     def test_a_timed_run_matches_its_own_validated_row(self):
         ref = verified("reuse")

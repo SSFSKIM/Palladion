@@ -42,6 +42,7 @@ class FadeToColor(Recorded):
 class ScaleInPlace(Recorded):
     """Scales `mobject` by `scale_factor` about its centre."""
 
+    _mapped_props = ("translation", "scale")
     _translation_offset = True
 
     def __init__(self, mobject, scale_factor: float, **kwargs):

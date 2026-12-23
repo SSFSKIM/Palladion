@@ -41,8 +41,20 @@ two shutter steps. Add `--full-hd` for twelve frames from the same start at
   The report gives actual minus reference, per-frame counts and bounds,
   and maximum and mean absolute errors per channel over all pixels.
 
-The fixed store is a test constraint, not a streaming policy. Every mesh
-referenced anywhere in the requested interval must fit together and be published
-before adding the job. The test subtracts the device's actual charge from its
-resident limit and forbids additional loads. The source describes each
+The preloaded store (`palladion/render/source/meshes.h`, the one the daemon uses)
+is not a streaming policy. Every mesh referenced anywhere in the requested interval
+must fit together and be published before adding the job. The test subtracts the
+device's actual charge from its resident limit and forbids additional loads. The source describes each
 position again in the demand pass; it does not replay preflight descriptions.
+
+## Every scene, beside today's renderer
+
+`draws.py OUT` builds every C11 shot and every scene of `examples/SUPPORTED`, draws each whole through the loop and
+through today's renderer (640×360 and one shutter step unless told otherwise), and prints how many of them the loop
+draws, naming each it refuses or draws differently. `--scenes` picks some of them, `--steps 8` arms the shutter. It
+needs a GPU and the `palladiond` and tools of this checkout's release build, and times nothing.
+
+```sh
+cmake --build --preset release
+tools/measure python3 cpp/render/source/tests/draws.py build/draws
+```

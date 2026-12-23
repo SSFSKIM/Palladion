@@ -995,11 +995,11 @@ dashed = "builds"
 
 equation = "builds"
 
-"flex layout" = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
+"flex layout" = "builds"
 
 graph = "builds"
 
-"grid layout" = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
+"grid layout" = "builds"
 
 group = "builds"
 

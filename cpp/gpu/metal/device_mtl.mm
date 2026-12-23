@@ -10,7 +10,8 @@
 //    (newTextureWithDescriptor:offset:, its size and alignment from heapTextureSizeAndAlignWithDescriptor:). A
 //    transient texture is memoryless (tile memory). Every buffer, heap and texture joins one MTLResidencySet attached
 //    to the queue (a Metal 4 command buffer makes nothing resident), committed at once when it is made (an admitted
-//    frame's memory is resident before admit returns). Its removals and their commit happen only in the core's reclaim
+//    frame's memory is resident before admit returns), and so does a texture over an imported IOSurface's plane
+//    (import.h), whose memory is not the device's. Its removals and their commit happen only in the core's reclaim
 //    step (free, then reclaim), never on a frame's path; each commit is timed (residencyStats). The backend keeps
 //    nothing back: the core's pools recycle memory.
 //  * Binding. A pushed block is copied into shared memory the list holds and its address set in the list's
@@ -52,9 +53,13 @@
 #include "../src/brackets.h"
 #include "../src/pools.h"
 #include "../src/watchdog.h"
+#include "palladion/gpu/import.h"
 
+#import <CoreVideo/CVPixelBuffer.h>
+#import <IOSurface/IOSurfaceRef.h>
 #include <dispatch/dispatch.h>
 #include <mach/mach_time.h>
+#include <objc/runtime.h>
 #include <sys/sysctl.h>
 
 #include <algorithm>
@@ -368,6 +373,7 @@ public:
     DeviceFacts facts() const override { return facts_; }
     bool allocate(MemKind, uint64_t bytes, Allocation& out) override;
     bool allocateTexture(MemKind, const TextureDesc&, Allocation& out) override;
+    std::string importPlane(void* object, size_t plane, const TextureDesc&, Allocation& out) override;
     Serial free(const Allocation&) override;
     void reclaim() override;
     FeedbackHold feedbackHold() const override {
@@ -399,7 +405,7 @@ public:
     std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc&, std::string& error) override;
     std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&, std::string& error) override;
     uint64_t textureHandle(uint64_t texture, bool storage) override;
-    uint64_t timestamp(Serial, uint32_t pass) override;
+    uint64_t timestamp(const StampKey&) override;
     void shutdown() override;
     bool armNext(Hook h) override {
         std::lock_guard<std::mutex> l(m);
@@ -637,6 +643,8 @@ private:
     uint64_t resAdded = 0, resRemoved = 0;  // since the last commit
     ResidencyStats resStats;
     // Under resM: adds `a` to the residency set and commits it (an allocation is resident before it is handed out).
+    // The allocation of a texture of its own in the residency set, `bytes` of it the device's memory.
+    void publishTexture(id<MTLTexture> t, const TextureDesc& d, uint64_t bytes, Allocation& out);
     void addResident(id<MTLAllocation> a) {
         [residency addAllocation:a];
         countDriver(DriverOp::Residency, DriverClass::ResidencySet);
@@ -736,12 +744,12 @@ private:
     };
     void retire(Flight&&);   // gives a finished flight's pieces back; no lock held
     std::deque<Flight> flights;
-    std::map<std::pair<Serial, uint32_t>, uint64_t> stampsDone;
-    // The bracket check (src/brackets.h): each submission from its commit, with its timestamps' raw values (pass,
+    std::map<StampKey, uint64_t> stampsDone;
+    // The bracket check (src/brackets.h): each submission from its commit, with its timestamps' raw values (whose,
     // value in ns, commit index) until it is settled; kept without timestamps only while an older one is unsettled.
     struct Tracked {
         brackets::Submission sub;
-        std::vector<uint32_t> passes;
+        std::vector<StampKey> stamps;
         std::vector<uint64_t> values;
         bool settled = false;
     };
@@ -1139,6 +1147,11 @@ bool MtlBackend::allocateTexture(MemKind, const TextureDesc& d, Allocation& out)
     countDriver(DriverOp::Made, DriverClass::Texture);
     id<MTLTexture> t = [device newTextureWithDescriptor:textureDescriptor(d, MTLStorageModePrivate)];
     if (!t) return false;
+    publishTexture(t, d, textureBytes(d), out);
+    return true;
+}
+
+void MtlBackend::publishTexture(id<MTLTexture> t, const TextureDesc& d, uint64_t bytes, Allocation& out) {
     {
         std::lock_guard<std::mutex> rl(resM);
         addResident(t);
@@ -1147,10 +1160,37 @@ bool MtlBackend::allocateTexture(MemKind, const TextureDesc& d, Allocation& out)
     out.id = ++nextId;
     out.texture = reinterpret_cast<uint64_t>(x.get());
     out.buffer = toId(t);
-    out.bytes = textureBytes(d);
+    out.bytes = bytes;
     std::lock_guard<std::mutex> l(m);
     textures[out.texture] = std::move(x);
-    return true;
+}
+
+// newTextureWithDescriptor:iosurface:plane: (MTLDevice.h). Shared storage: the CPU and the encoder read what the GPU
+// wrote after completion, as with every buffer here (MTLStorageModeShared, MTLResource.h: coherent at command buffer
+// boundaries). What the call would assert on under the debug layer is asked first, so it is a refusal by name.
+std::string MtlBackend::importPlane(void* object, size_t plane, const TextureDesc& d, Allocation& out) {
+    Pool pool;
+    IOSurfaceRef io = static_cast<IOSurfaceRef>(object);
+    const uint32_t most = facts_.limits.maxTextureExtent;
+    if (!d.width || !d.height || d.width > most || d.height > most)
+        return std::to_string(d.width) + "x" + std::to_string(d.height) + " texels: this device's textures are 1 to " +
+               std::to_string(most) + " a side";
+    const size_t row = IOSurfaceGetBytesPerRowOfPlane(io, plane);
+    const NSUInteger align = [device minimumLinearTextureAlignmentForPixelFormat:toMtl(d.format)];
+    if (align && row % align)
+        return "rows of " + std::to_string(row) + " bytes, which this device takes only in multiples of " +
+               std::to_string(align);
+    countDriver(DriverOp::Made, DriverClass::Texture);
+    id<MTLTexture> t = [device newTextureWithDescriptor:textureDescriptor(d, MTLStorageModeShared)
+                                              iosurface:io
+                                                  plane:plane];
+    if (!t) return "Metal makes no texture over it";
+    // A texture does not keep its IOSurface (cpp/media's finding), whose id names the surface while it lives (the core's
+    // key), so it is made to: the reference goes with the texture, wherever that is let go.
+    static const char kMemory = 0;
+    objc_setAssociatedObject(t, &kMemory, (__bridge id)io, OBJC_ASSOCIATION_RETAIN);
+    publishTexture(t, d, 0, out);
+    return {};
 }
 
 Serial MtlBackend::free(const Allocation& a) {
@@ -1885,7 +1925,7 @@ void MtlList::open(const PassOpen& po) {
             break;
         }
         case PassKind::Fill: fill(po.dst, po.dstOffset, po.size, po.value); break;
-        case PassKind::HandOff: break;  // encoder surfaces are M5's
+        case PassKind::HandOff: break;  // completion makes the writes visible outside (import.h)
         case PassKind::Timestamp: writeTimestamp(po.pass); break;
     }
 }
@@ -2079,7 +2119,7 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
             for (Piece& p : list.pieces) {
                 if (!p.empty) commits.back().push_back(p.cmd), p.committed = true;
                 if (p.timestamp) {
-                    t.passes.push_back(list.timestamps[stamp++].first);
+                    t.stamps.push_back({rec->serial, s.recording, list.timestamps[stamp++].first});
                     t.sub.stampCommits.push_back(uint32_t(commits.size() - 1));
                     afterTimestamp.back() = true;
                     commits.emplace_back();
@@ -2208,10 +2248,10 @@ void MtlBackend::drain(Serial serial) {
     cv.wait(l, [&] { return doneSerial.load() >= serial || stopping; });
 }
 
-uint64_t MtlBackend::timestamp(Serial serial, uint32_t pass) {
+uint64_t MtlBackend::timestamp(const StampKey& k) {
     std::lock_guard<std::mutex> l(m);
-    if (auto it = stampsDone.find({serial, pass}); it != stampsDone.end()) return it->second;
-    auto t = tracked.find(serial);
+    if (auto it = stampsDone.find(k); it != stampsDone.end()) return it->second;
+    auto t = tracked.find(k.serial);
     return t != tracked.end() && !t->second.settled ? kTimestampNotYet : 0;
 }
 
@@ -2221,7 +2261,7 @@ void MtlBackend::settleBrackets() {
     Serial oldestOpen = ~Serial(0);
     for (auto it = tracked.begin(); it != tracked.end(); ++it) {
         Tracked& t = it->second;
-        if (t.settled || t.passes.empty()) continue;
+        if (t.settled || t.stamps.empty()) continue;
         if (!t.sub.complete) {
             oldestOpen = std::min(oldestOpen, it->first);
             continue;
@@ -2234,12 +2274,12 @@ void MtlBackend::settleBrackets() {
             oldestOpen = std::min(oldestOpen, it->first);
             continue;
         }
-        for (size_t i = 0; i < t.passes.size(); ++i)
-            if (!(*refused)[i] && t.values[i]) stampsDone[{it->first, t.passes[i]}] = t.values[i];
+        for (size_t i = 0; i < t.stamps.size(); ++i)
+            if (!(*refused)[i] && t.values[i]) stampsDone[t.stamps[i]] = t.values[i];
         t.settled = true;
     }
     for (auto it = tracked.begin(); it != tracked.end() && it->first < oldestOpen;)
-        it = it->second.sub.complete && (it->second.settled || it->second.passes.empty()) ? tracked.erase(it)
+        it = it->second.sub.complete && (it->second.settled || it->second.stamps.empty()) ? tracked.erase(it)
                                                                                            : std::next(it);
     while (stampsDone.size() > 4096) stampsDone.erase(stampsDone.begin());
 }
@@ -2322,24 +2362,25 @@ void MtlBackend::complete() {
         }
         const bool failed = !errs.empty();
         // Its timestamps, read before the core reads them at delivery.
-        std::vector<std::pair<uint32_t, uint32_t>> entries;
+        std::vector<std::pair<StampKey, uint32_t>> entries;
         for (const SegmentRec& s : f->rec->segments)
             for (const auto& n : s.native)
-                if (n) entries.insert(entries.end(), static_cast<MtlList&>(*n).timestamps.begin(),
-                                      static_cast<MtlList&>(*n).timestamps.end());
+                if (n)
+                    for (auto [pass, e] : static_cast<MtlList&>(*n).timestamps)
+                        entries.push_back({{serial, s.recording, pass}, e});
         {
             // Read, then given out only once their brackets are checked (settleBrackets): none for a failed one.
             std::lock_guard<std::mutex> l(m);
             Tracked& t = tracked[serial];
-            std::map<uint32_t, uint64_t> byPass;
+            std::map<StampKey, uint64_t> read;
             size_t unwritten = 0;
-            for (auto [pass, e] : entries) {
+            for (const auto& [key, e] : entries) {
                 NSData* d = [tsHeaps[e / kHeapEntries] resolveCounterRange:NSMakeRange(e % kHeapEntries, 1)];
                 uint64_t v = 0;
                 if (d.length >= sizeof(MTL4TimestampHeapEntry))
                     v = static_cast<const MTL4TimestampHeapEntry*>(d.bytes)->timestamp;
                 unwritten += v == 0;  // an invalidated entry reads 0: never written (cpp/rhi's rule, carried)
-                byPass[pass] = v && !failed ? uint64_t(double(v) * nsPerTick) : 0;
+                read[key] = v && !failed ? uint64_t(double(v) * nsPerTick) : 0;
             }
             // A submission whose timestamps were not all written publishes none of them, and the device reports it
             // (an error counted against the submission, which still completes): a bracket check that holds says
@@ -2352,15 +2393,15 @@ void MtlBackend::complete() {
                 x.text = std::to_string(unwritten) + " of the " + std::to_string(entries.size()) +
                        " timestamps of submission " + std::to_string(serial) + " were not written";
                 errs.push_back(std::move(x));
-                for (auto& [pass, v] : byPass) v = 0;
+                for (auto& [key, v] : read) v = 0;
             }
             t.values.clear();
-            for (uint32_t pass : t.passes) t.values.push_back(byPass.count(pass) ? byPass[pass] : 0);
+            for (const StampKey& key : t.stamps) t.values.push_back(read.count(key) ? read[key] : 0);
             t.sub.times = c.times;
             t.sub.complete = true;
             recentTimes[serial] = c.times;
             while (recentTimes.size() > 64) recentTimes.erase(recentTimes.begin());
-            if (failed) t.passes.clear(), t.values.clear(), t.settled = true;  // none; its times still count for others
+            if (failed) t.stamps.clear(), t.values.clear(), t.settled = true;  // none; its times still count for others
             settleBrackets();
         }
         // The feedback's host times are seconds of the host clock steady_clock reads (mach absolute time).
@@ -2455,3 +2496,57 @@ std::unique_ptr<BackendImpl> makeMetalBackend(const DeviceOptions& opt, std::str
 }
 
 }  // namespace palladion::gpu::detail
+
+namespace palladion::gpu {
+
+// The planes read from the IOSurface itself; what this device's Metal does not take is the backend's to say (importPlane).
+ImportedSurface importSurface(Device& d, IOSurfaceRef memory, std::string label) {
+    ImportedSurface out;
+    auto never = [&](const std::string& why) {
+        out.refused = detail::neverRefusal();
+        out.what = "surface '" + label + "': " + why;
+        return out;
+    };
+    if (!(d.facts().encoderInterop & kInteropVideoToolbox)) return never("this device imports no IOSurface");
+    if (!memory) return never("no IOSurface");
+    const OSType format = IOSurfaceGetPixelFormat(memory);
+    if (format != kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange &&
+        format != kCVPixelFormatType_420YpCbCr8BiPlanarFullRange) {
+        std::string name;
+        for (int shift = 24; shift >= 0; shift -= 8) {
+            const char c = char(format >> shift & 0xff);
+            name += c >= 0x20 && c < 0x7f ? c : '?';
+        }
+        return never("an IOSurface of pixel format '" + name + "' (" + std::to_string(format) +
+                     "); it takes '420v' and '420f'");
+    }
+    if (const size_t n = IOSurfaceGetPlaneCount(memory); n != 2)
+        return never("an IOSurface of " + std::to_string(n) + " planes, not two");
+    detail::Core::SurfaceImport in;
+    const Format formats[] = {Format::R8Unorm, Format::RG8Unorm};
+    const size_t width = IOSurfaceGetWidth(memory), height = IOSurfaceGetHeight(memory);
+    for (size_t i = 0; i < 2; ++i) {
+        // The format's planes, which the IOSurface's maker states apart from it.
+        const size_t w = i ? (width + 1) / 2 : width, h = i ? (height + 1) / 2 : height, element = i + 1;
+        const size_t pw = IOSurfaceGetWidthOfPlane(memory, i), ph = IOSurfaceGetHeightOfPlane(memory, i);
+        const size_t pe = IOSurfaceGetBytesPerElementOfPlane(memory, i), row = IOSurfaceGetBytesPerRowOfPlane(memory, i);
+        if (!w || !h || pw != w || ph != h || pe != element || row < w * element)
+            return never("plane " + std::to_string(i) + " is " + std::to_string(pw) + "x" + std::to_string(ph) + " of " +
+                         std::to_string(pe) + "-byte elements in rows of " + std::to_string(row) + " bytes, where an IOSurface of " +
+                         std::to_string(width) + "x" + std::to_string(height) + " has " + std::to_string(w) + "x" +
+                         std::to_string(h) + " of " + std::to_string(element));
+        PlaneDesc p;
+        p.texture.format = formats[i];
+        p.texture.width = uint32_t(IOSurfaceGetWidthOfPlane(memory, i));
+        p.texture.height = uint32_t(IOSurfaceGetHeightOfPlane(memory, i));
+        p.texture.usage = kTexSampled | kTexStorage | kTexColorTarget | kTexCopySrc | kTexCopyDst;
+        in.planes.push_back(p);
+    }
+    in.key = IOSurfaceGetID(memory), in.object = memory, in.bytes = IOSurfaceGetAllocSize(memory);
+    in.label = std::move(label);
+    detail::SurfaceAnswer a = detail::coreOf(d).importSurface(std::move(in));
+    out.surface = std::move(a.surface), out.refused = std::move(a.refused), out.what = std::move(a.what);
+    return out;
+}
+
+}  // namespace palladion::gpu

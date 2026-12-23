@@ -221,7 +221,7 @@ class Types : public ::testing::Test {
     ir::Hash v, s;
     v.bytes.fill(1);
     s.bytes.fill(2);
-    return b.add("engine.view3d", {Value::of(v), Value::of(s), Value::u32(0)});
+    return b.add("engine.view3d", {Value::of(v), Value::of(s), Value::u32(0)}, {{}});
   }
   NodeRef overlay2d(GraphBuilder& b) {
     ir::Hash h;

@@ -70,6 +70,14 @@ if __name__ == "__main__":
 '''
 
 
+LOOP = os.environ.get("PALLADION_FRAME_PATH") == "loop"  # a daemon with the frame loop alone (C12), which makes videos only
+
+
+def pictures_env(env: dict[str, str]) -> dict[str, str]:
+    """`env` for the commands that make pictures one by one: the present renderer's daemon, the only one that has them."""
+    return {k: v for k, v in env.items() if k != "PALLADION_FRAME_PATH"}
+
+
 def tool(name: str) -> str:
     install = os.environ.get("PALLADION_INSTALL")
     return str(Path(install) / "bin" / name) if install else name
@@ -178,11 +186,12 @@ def main() -> int:
         write_scene(scratch, count)
         out = scratch / "out"
 
-        def encode(scene: Path, to: Path) -> None:
+        def encode(scene: Path, to: Path) -> str:
             p = subprocess.run([sys.executable, str(scene / "scene.py"), "--encode", "--out", str(to), "--preset",
                                 a.preset, "--size", a.size], env=env, capture_output=True, text=True)
             if p.returncode:
                 sys.exit(f"scene.py --encode exited {p.returncode}:\n{p.stderr[-4000:]}")
+            return p.stderr
 
         t0 = time.perf_counter()
         encode(scratch, out)
@@ -293,7 +302,8 @@ def main() -> int:
 
         env["PALLADION_BLOB_ROOT"] = str(scratch / "blobs")
         take = pcm(write_clip_scene(scratch / "clip", scratch / "blobs"))[:2 * RATE]
-        encode(scratch / "clip", scratch / "clip-out")
+        hold('the picture of generated clip "gen/clip" is not in the video' in encode(scratch / "clip", scratch / "clip-out"),
+             "a clip whose picture is left out is named")
         sound = pcm(scratch / "clip-out/scene.mp4")
         off, start = lag(sound, take, 3 * RATE // 2), 3 * RATE // 2
         around = max(np.abs(sound[:start - 2048]).max(), np.abs(sound[start + 2 * RATE + 2048:]).max())

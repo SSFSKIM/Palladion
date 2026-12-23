@@ -48,6 +48,18 @@ struct Output : Overlay {
   Coverage view() const && = delete;
 };
 
+// Pre-cut, paint order. The sorted multiset preserves both direction and
+// multiplicity; an empty one is a solid. For checking the front passes
+// independently of the fine kernel.
+struct OracleEntry {
+  uint32_t draw;
+  int32_t corner;
+  bool even_odd, opaque;
+  std::vector<std::array<int32_t, 4>> segments;
+  bool operator==(const OracleEntry&) const = default;
+};
+using OracleBins = std::vector<std::vector<OracleEntry>>;
+
 class Model {
  public:
   explicit Model(t0::ThreadPool& pool) : pool_(pool) {}
@@ -57,7 +69,10 @@ class Model {
   void render(const t0::DisplayList&, Output&, std::span<const uint8_t> demand = {}, float tolerance = 0.05f,
               std::span<const LastMap> maps = {});
 
+  OracleBins bins(const t0::DisplayList&, std::span<const LastMap> maps = {}, float tolerance = .05f);
+
  private:
+  void run(const t0::DisplayList&, Output&, std::span<const uint8_t>, float, std::span<const LastMap>, OracleBins*);
   t0::ThreadPool& pool_;
 };
 

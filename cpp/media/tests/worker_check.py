@@ -30,7 +30,7 @@ import time
 from pathlib import Path
 
 from chunk_check import Bench, frame_md5
-from master_check import BIN, ROOT, out_of, write_scene
+from master_check import BIN, ROOT, out_of, pictures_env, write_scene
 
 MODULES = [str(ROOT / "python"), str(ROOT / "python/palladion_materializer/src")]
 
@@ -93,8 +93,8 @@ def main() -> int:
         if not ok:
             failed.append(what)
 
-    def tool(name: str, *args) -> subprocess.CompletedProcess:
-        return subprocess.run([str(BIN / "palladion"), *map(str, args)], env=at(name), capture_output=True, text=True)
+    def tool(name: str, *args, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+        return subprocess.run([str(BIN / "palladion"), *map(str, args)], env=env or at(name), capture_output=True, text=True)
 
     look = ["--preset", a.preset, "--size", a.size]
     measured: dict = {}
@@ -109,7 +109,8 @@ def main() -> int:
         def render(name: str, frames: str, *flags: str) -> dict[int, bytes]:
             out = scratch / "raw"
             shutil.rmtree(out, ignore_errors=True)
-            p = tool(name, "render", package, *look, "--out", out, *(["--frames", frames] if frames else []), *flags)
+            p = tool(name, "render", package, *look, "--out", out, *(["--frames", frames] if frames else []), *flags,
+                     env=pictures_env(at(name)))
             if p.returncode:
                 sys.exit(f"palladion render exited {p.returncode}: {p.stderr[-3000:]}")
             return frames_of(out)
@@ -209,7 +210,7 @@ def main() -> int:
                 "PALLADION_BLOB_ROOT": str(away / "blobs"), "PALLADION_CACHE_DIR": str(away / "cache")}
         # What the binaries load and run from the dependency install: its libraries and its ffmpeg.
         for k in ("PALLADION_INSTALL", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "VK_DRIVER_FILES", "VK_ICD_FILENAMES",
-                  "PALLADION_LOAD_CEILING", "PALLADION_LOAD_STOP"):
+                  "PALLADION_LOAD_CEILING", "PALLADION_LOAD_STOP", "PALLADION_FRAME_PATH", "PALLADION_2D", "PALLADION_GPU_ADAPTER"):
             if k in os.environ:
                 bare[k] = os.environ[k]
         offline = ["/usr/bin/unshare", "-rn"] if sys.platform == "linux" else []
@@ -227,7 +228,8 @@ def main() -> int:
         (a.out / "worker-check.json").write_text(json.dumps(measured, indent=2) + "\n")
     finally:
         for env in environments.values():
-            subprocess.run([str(BIN / "palladion"), "daemon", "stop"], env=env, capture_output=True)
+            for e in (env, pictures_env(env)):
+                subprocess.run([str(BIN / "palladion"), "daemon", "stop"], env=e, capture_output=True)
         shutil.rmtree(scratch, ignore_errors=True)
         shutil.rmtree(runtimes, ignore_errors=True)
     print("failed: " + "; ".join(failed) if failed else "worker-check: all held")

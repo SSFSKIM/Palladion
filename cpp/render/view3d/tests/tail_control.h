@@ -5,9 +5,11 @@
 #include <array>
 #include <cstring>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 #include "palladion/graph/instance.h"
+#include "palladion/render/exprnodes/form.h"
 #include "palladion/render/view3d/view.h"
 
 namespace palladion::render::view3d::tail_control {
@@ -17,9 +19,10 @@ using A = std::uint64_t;
 
 enum class Trial { Off, Serial, Parallel };
 struct Pick final : Chooser {
-  U choose(std::string_view kind, std::string_view group, std::span<const std::string> members) override {
+  std::string member;
+  U choose(std::string_view kind, std::string_view, std::span<const std::string> members) override {
     if (kind != "engine.view3d") return 0;
-    const auto it = std::ranges::find(members, std::string(group) + ".parallel32");
+    const auto it = std::ranges::find(members, member);
     return U(it - members.begin());  // no silent fallback
   }
 };
@@ -32,6 +35,7 @@ using Capture = std::array<std::vector<U>, Planes>;
 // Only for the pre-sized, non-recycled comparisons. There is exactly one
 // 64-byte store slot per pixel. The actual opening ID is read by the fold.
 inline void register_capture(Registry& r, CountLinks counts) {
+  exprnodes::ensure_streams_form(r);
   Registry source = r;
   register_view3d(source, ViewStorage::Stored, counts);
   for (auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) {

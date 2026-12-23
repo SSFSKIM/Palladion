@@ -14,6 +14,8 @@
 
 #include "frame_files.h"
 #include "jobs_fixture.h"
+#include "palladion/graph/key.h"
+#include "palladion/ir/keys.h"
 
 namespace {
 
@@ -48,6 +50,49 @@ TEST(Jobs, AChangedPackageIsRefusedAndNothingIsWritten) {
   flatbuffers::FlatBufferBuilder ok;
   ok.Finish(W::CreateLintRequestDirect(ok, schema_id(), pkg.c_str(), new_hash.c_str()));
   EXPECT_TRUE(daemon.call<W::LintReply>("lint", ok)->outcome()->ok());
+}
+
+// The loop's own daemon has one device: the present renderer's jobs are refused there before any is opened.
+TEST(Jobs, TheFrameLoopsDaemonRefusesThePresentRenderersJobs) {
+  Daemon daemon;
+  const fs::path pkg = daemon.dir / "scene.pldn", out = daemon.dir / "render";
+  const std::string hash = write_package(pkg, sliding_square(6));
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(W::CreateRenderRequestDirect(b, schema_id(), pkg.c_str(), 0, out.c_str(), nullptr, true, false, hash.c_str()));
+  ::setenv("PALLADION_FRAME_PATH", "loop", 1);
+  expect_refused([&] { daemon.call<W::RenderReply>("render", b); }, "PALLADION_FRAME_PATH=loop");
+  ::unsetenv("PALLADION_FRAME_PATH");
+  EXPECT_FALSE(fs::exists(out / "frames.json"));
+}
+
+// Nor does the present renderer draw with a 2D function that only the loop has.
+TEST(Jobs, ThePresentRendererRefusesAnother2DFunction) {
+  Daemon daemon;
+  const fs::path pkg = daemon.dir / "scene.pldn", out = daemon.dir / "render";
+  const std::string hash = write_package(pkg, sliding_square(6));
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(W::CreateRenderRequestDirect(b, schema_id(), pkg.c_str(), W::CreateRenderSettingsDirect(b, "preview", 0, 0, "coverage2d"),
+                                        out.c_str(), nullptr, true, false, hash.c_str()));
+  expect_refused([&] { daemon.call<W::RenderReply>("render", b); }, "PALLADION_2D=coverage2d");
+  EXPECT_FALSE(fs::exists(out / "frames.json"));
+}
+
+TEST(Jobs, AVideosRendererIsOneOfTheTwo) {
+  Daemon daemon;
+  const fs::path pkg = daemon.dir / "scene.pldn";
+  const std::string hash = write_package(pkg, sliding_square(6));
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), pkg.c_str(), hash.c_str(),
+                                           W::CreateRenderSettingsDirect(b, "preview"), "readback", "fast"));
+  expect_refused([&] { daemon.call<W::ChunkPlanReply>("chunk_plan", b); }, "renderer fast is not");
+}
+
+// One build holds both renderers, and the epoch is the chunk store's directory: equal inputs still give two.
+TEST(Jobs, TheTwoRenderersEpochsAreNeverEqual) {
+  const ir::Hash one = ir::blake3(std::span<const std::uint8_t>());
+  const ir::DeviceFingerprint device{S::Backend::Vulkan, "adapter", "driver"};
+  EXPECT_NE(ir::render_epoch({one, one, one, device}),
+            palladion::graph::render_epoch({one, one, one, ir::device_fingerprint_hash(device), one}));
 }
 
 TEST(Jobs, AFramelessPackageIsRefusedByEveryFrameJob) {

@@ -412,7 +412,25 @@ need none), so the total need not equal the encoded positions. `decoded_source_b
 `pipe_bytes` counts actual tight encoder input. Do not add these byte
 streams as a time estimate.
 
+## One long video
+
+[Eleven of the library's shots as one narrated scene](film.md): what a
+frame costs once its shot stands inside eleven minutes of others.
+[Forty-three shots in three ways](renderer-transfer.md): whether the new
+renderer's lead holds on shots nobody tuned it on.
+[Its pictures against the exact area](renderer-quality.md), before and
+after encoding.
+
 ## Edits during a master
+
+[How much of a finished video an edit encodes again](chunk-edits.md):
+the shipped chunk cuts over 32 videos, each with an edit and with a
+longer hold.
+
+Distinguish sheet completion from inspection of a revision. In the
+[12-cell audit](sheet-audit.md) three edits never appear at the
+default positions, even before downsampling. An overview can still
+complete successfully without showing the changed passage.
 
 Use `suite: revision`, `endpoint: master`, `method: wall` and a nonempty
 `requests` list on the case. See [one complete synthetic take](test_interaction.py)

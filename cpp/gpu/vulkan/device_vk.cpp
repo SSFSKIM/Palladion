@@ -37,6 +37,7 @@
 //    shader-access heuristic, without its message limit (cpp/rhi's settings, carried); every error message is raised
 //    against what is in scope (Core::raise).
 #include "../src/backends.h"
+#include "../src/cache_file.h"
 #include "../src/pools.h"
 #include "../src/watchdog.h"
 
@@ -51,7 +52,6 @@
 #include <cstdio>
 #include <cstring>
 #include <deque>
-#include <fstream>
 #include <functional>
 #include <map>
 #include <mutex>
@@ -434,6 +434,25 @@ public:
     bool init(const DeviceOptions&, std::string* error);
 
     DeviceFacts facts() const override { return facts_; }
+    // Of the heap scratch memory comes from. The kinds beside it on the heap are those whose first choice of memory type
+    // is there: on a discrete GPU not the staging and readback memory, which is the host's.
+    bool tellsMemoryBudget() const override { return tellsBudget; }
+    std::optional<MemoryBudget> memoryBudget() override {
+        if (!tellsBudget) return std::nullopt;
+        const auto heapOf = [&](MemKind k) {
+            const uint32_t t = bufferType(k, ~0u);
+            return t == ~0u ? ~0u : memProps.memoryTypes[t].heapIndex;
+        };
+        const uint32_t heap = heapOf(MemKind::Scratch);
+        if (heap == ~0u) return std::nullopt;
+        VkPhysicalDeviceMemoryBudgetPropertiesEXT bp{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
+        VkPhysicalDeviceMemoryProperties2 mp{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2};
+        mp.pNext = &bp;
+        vkGetPhysicalDeviceMemoryProperties2(phys, &mp);
+        MemoryBudget b{bp.heapBudget[heap], bp.heapUsage[heap], 0, memProps.memoryHeaps[heap].size};
+        for (size_t k = 0; k < kMemKinds; ++k) b.kinds |= heapOf(MemKind(k)) == heap ? 1u << k : 0;
+        return b;
+    }
     bool allocate(MemKind, uint64_t bytes, Allocation& out) override;
     bool allocateTexture(MemKind, const TextureDesc&, Allocation& out) override;
     Serial free(const Allocation&) override;
@@ -456,7 +475,7 @@ public:
     std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc&, std::string& error) override;
     std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&, std::string& error) override;
     uint64_t textureHandle(uint64_t texture, bool storage) override;
-    uint64_t timestamp(Serial, uint32_t pass) override;
+    uint64_t timestamp(const StampKey&) override;
     void shutdown() override;
     void observeDeviceEnds() override;
     bool armNext(Hook h) override {
@@ -491,6 +510,7 @@ public:
     }
     std::string manifest() const override { return manifest_; }
     ValidationState validationState() const override { return validationRead; }
+    bool savePipelines() override;
     CacheStats cacheStats() const override {
         CacheStats c;
         c.hits = cacheHits.load(), c.misses = cacheMisses.load();
@@ -557,6 +577,7 @@ public:
     uint32_t family = 0;
     VkPhysicalDeviceProperties props{};
     VkPhysicalDeviceMemoryProperties memProps{};
+    bool tellsBudget = false;  // VK_EXT_memory_budget
     VkDescriptorSetLayout tableLayout = VK_NULL_HANDLE;
     VkDescriptorPool tablePool = VK_NULL_HANDLE;
     VkDescriptorSet tableSet = VK_NULL_HANDLE;
@@ -566,6 +587,9 @@ public:
     ExportFacts exportFacts_;                    // whether MemKind::Surface buffers are exportable
     PFN_vkGetMemoryFdKHR getMemoryFd = nullptr;  // set exactly when they are
     std::string cachePath;
+    std::atomic<uint64_t> cacheAdded{0};  // pipelines the cache did not have
+    std::mutex cacheSaveM;                // savePipelines': one at a time
+    uint64_t cacheSaved = 0;              // cacheAdded as of the file, under cacheSaveM
     std::atomic<uint64_t> cacheHits{0}, cacheMisses{0}, full{0};
     // testkit::CacheStats' costs. A shader module is made for each pipeline and destroyed once it is made (it is not
     // kept), so the front end counts per pipeline here, per module on Metal. The creation feedback is read only when its
@@ -581,6 +605,13 @@ public:
     // Times the module's creation, the pipeline's and the driver's own figure for it.
     VkShaderModule timedModule(const ShaderModule& m);
     void countBuild(uint64_t t0, const VkPipelineCreationFeedback& fb);
+    // Whether the pipeline cache had it. A driver that does not say is taken to have added it.
+    void countLookup(const VkPipelineCreationFeedback& fb) {
+        const bool said = fb.flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT;
+        const bool hit = said && (fb.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT);
+        if (said && !cachePath.empty()) ++(hit ? cacheHits : cacheMisses);
+        if (!hit) ++cacheAdded;
+    }
     double tsPeriod = 1.0;
     bool validation = false;
     bool submissionTiming = false;           // DeviceOptions::submissionTiming
@@ -590,6 +621,7 @@ public:
 
 private:
     uint32_t memoryType(uint32_t bits, std::initializer_list<VkMemoryPropertyFlags> prefs) const;
+    uint32_t bufferType(MemKind, uint32_t bits) const;  // the memory type a buffer of the kind takes among `bits`
     bool makeBuffer(MemKind, uint64_t bytes, VkBuf& out);
     void destroyBuffer(VkBuf&);
     uint32_t takeSlot();
@@ -673,7 +705,7 @@ private:
         std::string what;  // a failure's verdict
     };
     std::deque<Flight> flights;
-    std::map<std::pair<Serial, uint32_t>, uint64_t> stampsDone;
+    std::map<StampKey, uint64_t> stampsDone;
     bool armFail = false, armLose = false, armRefuse = false;
     bool armThrow = false;  // testing (Hook::ThrowSubmission): submit throws before its batch reaches the queue
     VkResult armLoseDevice = VK_SUCCESS;
@@ -1015,6 +1047,7 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     F.limits.timestampsInFlight = F.timestamps ? 1024 : 0;
     F.limits.memoryBudget = localHeap;
     if (budgetExt) {
+        tellsBudget = true;
         // VK_EXT_memory_budget: the device-local heap's budget, what the process may use of it now.
         VkPhysicalDeviceMemoryBudgetPropertiesEXT bp{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
         VkPhysicalDeviceMemoryProperties2 mp2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2};
@@ -1217,8 +1250,8 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
 
     // The pipeline cache (DeviceOptions::pipelineCache): one file per device and driver (its pipelineCacheUUID).
     // It is made without VK_PIPELINE_CACHE_CREATE_EXTERNALLY_SYNCHRONIZED_BIT, so the driver synchronizes it and
-    // pipelines may be created into it from many threads at once with no lock of ours; it is read back and saved to
-    // the file only at close, after the device is idle.
+    // pipelines may be created into it from many threads at once with no lock of ours, and read back beside them
+    // (savePipelines, which the close calls too).
     VkPipelineCacheCreateInfo pci{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
     std::vector<char> blob;
     if (!opt.pipelineCache.empty()) {
@@ -1226,8 +1259,7 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
         for (int i = 0; i < 16; ++i) std::snprintf(uuid + 2 * i, 3, "%02x", props.pipelineCacheUUID[i]);
         cachePath = opt.pipelineCache + "/vulkan-" + std::to_string(props.vendorID) + "-" +
                     std::to_string(props.deviceID) + "-" + uuid + ".bin";
-        std::ifstream in(cachePath, std::ios::binary);
-        blob.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        blob = readCacheFile(cachePath);
         pci.initialDataSize = blob.size();
         pci.pInitialData = blob.empty() ? nullptr : blob.data();
     }
@@ -1262,17 +1294,7 @@ VkBackend::~VkBackend() {
         return;
     }
     lostOnError(vkDeviceWaitIdle(dev), 0, "the close's wait for the device to go idle failed");
-    if (cache && !cachePath.empty()) {
-        size_t size = 0;
-        vkGetPipelineCacheData(dev, cache, &size, nullptr);
-        std::vector<char> data(size);
-        if (size && vkGetPipelineCacheData(dev, cache, &size, data.data()) == VK_SUCCESS) {
-            // Written beside, then moved over the old file: a reader never sees half of one.
-            const std::string tmp = cachePath + ".tmp" + std::to_string(uint64_t(this));
-            std::ofstream(tmp, std::ios::binary).write(data.data(), std::streamsize(size));
-            if (std::rename(tmp.c_str(), cachePath.c_str()) != 0) std::remove(tmp.c_str());
-        }
-    }
+    savePipelines();
     for (CmdSet& s : freeSets) {
         if (s.queries) vkDestroyQueryPool(dev, s.queries, nullptr);
         vkDestroyCommandPool(dev, s.pool, nullptr);
@@ -1291,6 +1313,27 @@ VkBackend::~VkBackend() {
         if (destroy) destroy(instance, messenger, nullptr);
     }
     vkDestroyInstance(instance, nullptr);
+}
+
+bool VkBackend::savePipelines() {
+    if (!cache || cachePath.empty()) return false;
+    std::lock_guard<std::mutex> l(cacheSaveM);
+    const uint64_t added = cacheAdded.load();  // read before the data, so what is added meanwhile counts as new again
+    if (added == cacheSaved) return true;
+    // Another thread's pipeline may come between the size and the data (VK_INCOMPLETE), hence the room and the tries.
+    std::vector<char> data;
+    VkResult r = VK_INCOMPLETE;
+    for (int i = 0; i < 4 && r == VK_INCOMPLETE; ++i) {
+        size_t size = 0;
+        if (vkGetPipelineCacheData(dev, cache, &size, nullptr) != VK_SUCCESS || !size) return false;
+        data.resize(size + size / 4);
+        size = data.size();
+        r = vkGetPipelineCacheData(dev, cache, &size, data.data());
+        data.resize(size);
+    }
+    if (r != VK_SUCCESS || !writeCacheFile(cachePath, data)) return false;
+    cacheSaved = added;
+    return true;
 }
 
 void VkBackend::shutdown() {
@@ -1328,11 +1371,30 @@ uint32_t VkBackend::memoryType(uint32_t bits, std::initializer_list<VkMemoryProp
     return ~0u;
 }
 
+uint32_t VkBackend::bufferType(MemKind kind, uint32_t bits) const {
+    constexpr VkMemoryPropertyFlags L = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, V = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT,
+                                    C = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, H = VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+    switch (kind) {
+        case MemKind::Readback: return memoryType(bits, {V | C | H, V | C});
+        case MemKind::Staging: return memoryType(bits, {V | C});
+        case MemKind::Stream: return memoryType(bits, {L | V | C, V | C});
+        // What the host writes (Resident: ResidentRange::cpu, a staged copy's target) keeps the host-visible
+        // device-local type. What only the GPU touches (scratch, products, surfaces) takes plain device-local memory:
+        // the driver gives the host-visible device-local type about 10.5 GB of a 24.15 GB heap on the L4 (driver
+        // 615.71.10), reported by neither the heap size nor the budget extension, so a frame budget of half the heap
+        // was refused inside it. Under poison they keep a host view, which the binding's fill writes. On unified
+        // memory (lavapipe, KosmicKrisp) every device-local type is host-visible, so nothing changes there.
+        case MemKind::Resident:
+        case MemKind::ResidentIndex: return memoryType(bits, {L | V | C, L});
+        default:
+            return poison ? memoryType(bits, {L | V | C, L}) : memoryType(bits, {L});
+    }
+}
+
 bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
     const uint64_t size = std::max<uint64_t>(bytes, 256);
     out.kind = kind, out.size = size;
-    constexpr VkMemoryPropertyFlags L = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, V = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT,
-                                    C = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, H = VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+    constexpr VkMemoryPropertyFlags L = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, V = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
     VkMemoryRequirements req;
     if (kind == MemKind::Textures) {
         out.images = true;
@@ -1357,23 +1419,7 @@ bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
     countDriver(DriverOp::Made, DriverClass::Buffer);
     if (vkCreateBuffer(dev, &bci, nullptr, &out.buffer) != VK_SUCCESS) return false;
     vkGetBufferMemoryRequirements(dev, out.buffer, &req);
-    uint32_t type = ~0u;
-    switch (kind) {
-        case MemKind::Readback: type = memoryType(req.memoryTypeBits, {V | C | H, V | C}); break;
-        case MemKind::Staging: type = memoryType(req.memoryTypeBits, {V | C}); break;
-        case MemKind::Stream: type = memoryType(req.memoryTypeBits, {L | V | C, V | C}); break;
-        // What the host writes (Resident: ResidentRange::cpu, a staged copy's target) keeps the host-visible
-        // device-local type. What only the GPU touches (scratch, products, surfaces) takes plain device-local memory:
-        // the driver gives the host-visible device-local type about 10.5 GB of a 24.15 GB heap on the L4 (driver
-        // 615.71.10), reported by neither the heap size nor the budget extension, so a frame budget of half the heap
-        // was refused inside it. Under poison they keep a host view, which the binding's fill writes. On unified
-        // memory (lavapipe, KosmicKrisp) every device-local type is host-visible, so nothing changes there.
-        case MemKind::Resident:
-        case MemKind::ResidentIndex: type = memoryType(req.memoryTypeBits, {L | V | C, L}); break;
-        default:
-            type = poison ? memoryType(req.memoryTypeBits, {L | V | C, L}) : memoryType(req.memoryTypeBits, {L});
-            break;
-    }
+    const uint32_t type = bufferType(kind, req.memoryTypeBits);
     if (type == ~0u) {
         vkDestroyBuffer(dev, out.buffer, nullptr);
         out.buffer = VK_NULL_HANDLE;
@@ -1845,8 +1891,7 @@ std::shared_ptr<Pipeline> VkBackend::computePipeline(const ComputePipelineDesc& 
         error = "compute pipeline '" + d.label + "': vkCreateComputePipelines failed (" + std::to_string(int(r)) + ")";
         return nullptr;
     }
-    if (!cachePath.empty() && (fb.flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT))
-        ++((fb.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT) ? cacheHits : cacheMisses);
+    countLookup(fb);
     return std::make_shared<VkPipe>(d.module, d.label, p, true, dev, groupThreadsOf(*d.module, d.entry));
 }
 
@@ -1942,8 +1987,7 @@ std::shared_ptr<Pipeline> VkBackend::renderPipeline(const RenderPipelineDesc& d,
         error = "render pipeline '" + d.label + "': vkCreateGraphicsPipelines failed (" + std::to_string(int(r)) + ")";
         return nullptr;
     }
-    if (!cachePath.empty() && (fb.flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT))
-        ++((fb.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT) ? cacheHits : cacheMisses);
+    countLookup(fb);
     return std::make_shared<VkPipe>(d.module, d.label, p, false, dev);
 }
 
@@ -2349,9 +2393,9 @@ void VkBackend::drain(Serial serial) {
     cv.wait(l, [&] { return doneSerial.load() >= serial || stopping; });
 }
 
-uint64_t VkBackend::timestamp(Serial serial, uint32_t pass) {
+uint64_t VkBackend::timestamp(const StampKey& k) {
     std::lock_guard<std::mutex> l(m);
-    auto it = stampsDone.find({serial, pass});
+    auto it = stampsDone.find(k);
     return it == stampsDone.end() ? 0 : it->second;
 }
 
@@ -2401,7 +2445,7 @@ void VkBackend::complete() {
             unpin(serial);  // it ended: what its head initialises is no longer named by it
         }
         // Its timestamps (ns), read before the core reads them at delivery.
-        std::map<std::pair<Serial, uint32_t>, uint64_t> stamps;
+        std::map<StampKey, uint64_t> stamps;
         if (facts_.timestamps)
             for (const SegmentRec& s : f->rec->segments)
                 for (const auto& n : s.native) {
@@ -2412,7 +2456,7 @@ void VkBackend::complete() {
                         if (lostOnError(vkGetQueryPoolResults(dev, vl.set.queries, q, 1, sizeof v, &v, sizeof v,
                                                               VK_QUERY_RESULT_64_BIT),
                                         serial, "reading a pass's timestamp failed") == VK_SUCCESS)
-                            stamps[{serial, pass}] = uint64_t(double(v) * tsPeriod);
+                            stamps[{serial, s.recording, pass}] = uint64_t(double(v) * tsPeriod);
                     }
                 }
         const bool failed = f->fail;

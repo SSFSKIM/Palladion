@@ -55,7 +55,7 @@ CELLS = [c for c in it.product(KINDS, TRANSFORMS, TARGETS, TIMINGS) if not (c[2]
 REFUSED = {
     **{(kind, "rotate", target, "before"): (NotImplementedError, "turned or sheared")
        for kind in ("area", "bounded") for target in ("graph", "axes")},
-    **{("riemann", t, target, timing): (TypeError, r"axes\.i2gp") for t in ("rotate", "scale")
+    **{("riemann", t, target, timing): (TypeError, r"axes\.live\.i2gp") for t in ("rotate", "scale")
        for target in ("graph", "group") for timing in TIMINGS},
 }
 _SLIVER = 0.05  # square units: the area between Manim's last step sample and the interval's end

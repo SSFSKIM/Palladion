@@ -119,11 +119,14 @@ class Lens:
         raise NotImplementedError(
             f"TRANSFORM_ORDER: {_site(item)} reaches the source of {_site(play)}, "
             "but the timeline does not order them. Put the two in a Sequential, "
-            f"{type(item).__name__} first to use the original.")
+            f"{type(item).__name__} first to use the original, or start the later one `.at(first.end)`.")
 
     def _version(self, item, h):
         for play in self._pending.get(id(h), ()):
-            if id(play) not in self._published and self._prior(item, play):
+            if id(play) in self._published or not self._prior(item, play):
+                continue
+            self.compiler.plan(play)
+            if id(play) not in self._published:
                 raise RuntimeError(f"{_site(play)} has not given results before {_site(item)}")
         for version in reversed(self._versions.get(id(h), ())):
             if self._prior(item, version.play):
@@ -236,7 +239,7 @@ class Lens:
             old = tuple(members_now(base))
             children = old
             if held is not None and (version is None or len(held.edges) > version.edits):
-                if origin.node is not None and held.changed:
+                if origin.node is not None and held.changed and not stands_apart(origin, item):
                     raise NotImplementedError(
                         f"OWNER_REPLACED: {_site(item)} reads a changed owner with its own node. "
                         "Name a VGroup of the replacement target and the remaining members instead.")
@@ -245,9 +248,14 @@ class Lens:
             now = tuple(v for k in children if (v := resolve(k)) is not None)
             if len(old) == len(now) and all(a is b for a, b in zip(old, now)):
                 view = base
-            elif base.node is None:
+            elif base.node is None or stands_apart(base, item):
                 view = _group(base, now)
                 self._origins[id(view)] = (view, origin)
+            elif getattr(item, "_layout_calls", None):
+                raise NotImplementedError(
+                    f"TRANSFORM_OWNER: {_site(item)} sets the slots of {origin!r} after a Transform of one of its "
+                    "items, whose new shape is drawn where the target stood and has no slot. Play the pose before the "
+                    "Transform, or move the items themselves (`item.animate.shift(...)`).")
             else:
                 raise NotImplementedError(
                     f"TRANSFORM_OWNER: {_site(item)} reaches a changed member of {origin!r} "
@@ -359,6 +367,10 @@ class Lens:
                 if version.result is not None:
                     yield version.result.node
 
+    def versions(self) -> list:
+        """Every version of every handle a Transform redraws."""
+        return [v for vs in self._versions.values() for v in vs]
+
     def bind_live_boxes(self):
         """Lower live roles after camera framing, inside the compile transaction.
 
@@ -396,7 +408,12 @@ class Lens:
         def authored_carriers(role):
             if not any(self._box_versions(role)):
                 return None  # no substitutions: keep the original reads
-            return {id(h) for h in role._carriers()}
+            out, stack = set(), list(role._carriers())
+            while stack:
+                out.add(id(h := stack.pop()))
+                if getattr(h, "LAYS_OUT", False):
+                    stack += [c for m in h.submobjects for c in m._carriers()]
+            return out
 
         @cache
         def projection(role, which, component, frame, attachment):
@@ -432,13 +449,14 @@ class Lens:
             def branch(h, authored, guide=None):
                 current = (0., False)
                 if authored:
-                    if id(h) in carriers:
+                    lays_out = getattr(h, "LAYS_OUT", False)
+                    if id(h) in carriers and not lays_out:
                         current = edge(h.node), True
                     # An independent selection has no alignment of its
                     # own. Retiring children should converge on the live
                     # bounds of its survivors, regardless of list order.
                     fading = []
-                    for child in h._geometry_children():
+                    for child in h.submobjects if lays_out else h._geometry_children():
                         child_box = branch(child, True)
                         if attachment and child_box[1] is not True:
                             fading.append(child)
@@ -537,7 +555,7 @@ class Lens:
                     paint = read.channel == "property" and read.property in paints
                     if not read.captured and (paint or read.channel in ("anchor_box", "points_box")):
                         for edge in affected.get(id(read.node), ()):
-                            if paint and read.node is edge.owner.node:
+                            if paint and read.node is edge.owner.node or item is edge.item:
                                 continue  # list edits do not change the owner's own paint
                             if not before(item, edge.item):
                                 candidates[id(node), id(edge)] = (node, edge, paint)
@@ -553,10 +571,13 @@ class Lens:
         nodes = _subtree(compiler.core.root)
         if (view := compiler.s.__dict__.get("_view")) is not None:
             nodes += _subtree(view)
+        # What a replacement draws itself shows while it plays, and reads its two ends for that.
+        drawn_by = {id(n): it for it in compiler.items if getattr(it, "_own_changes", None) is not None
+                    for n in _subtree(it.morph.node)}
         for node in nodes:
             if node.parent is not None and node.parent.type_name == "MorphPoints":
                 continue  # an invisible point or a copy the bake samples
-            check(node, _stated_exprs(node))
+            check(node, _stated_exprs(node), drawn_by.get(id(node)))
             for clip in node.clips():
                 fields = (clip.start, clip.end, clip.rate, clip.expr, clip.spring)
                 check(node, _exprs(fields, []), compiler.item_of.get(id(clip.interval)))
@@ -651,6 +672,13 @@ def _can_prepare(item):
         item, "_requires_authored_family", False)
 
 
+def stands_apart(h, item) -> bool:
+    """Whether `item` may act member by member on `h`, a layout container whose items a morph
+    changed: the container draws nothing, so each item faded, moved or turned with the others
+    is the same picture. A key pose sets the slots of the items it was made with."""
+    return getattr(h, "LAYS_OUT", False) and not getattr(item, "_layout_calls", None)
+
+
 def can_project_slots(item):
     # A morph's drawing shell is already a presence operand. Do not
     # exchange it for new pairs after presence is indexed.
@@ -673,8 +701,8 @@ def at_script_cut(item, slots):
     from palladion.mobject.handle import settling
     from palladion.mobject.plain_reads import Off
 
-    if not can_project_slots(item):
-        return item
+    if not can_project_slots(item) or getattr(item, "_layout_calls", None):
+        return item  # a key pose sets the slots of the items the layout was made with: the build refuses it
     views = {id(h): slots.view(h) for h in _operands(item)}
     if not any(id(v) != k for k, v in views.items()):
         return item

@@ -76,6 +76,7 @@ struct UnitPlan {
 
 struct PositionPlan {
   UnitPlan frame;                  // the frame's own unit
+  std::optional<UnitPlan> least{};  // ... made with the implementations that need the least (Effect::lastAsk)
   std::vector<Key> reads;          // products it reads: produced in its own instance when the resolver says Publish
   std::vector<Key> beside{};       // ... of these, the ones its frame unit does not read (an ids root's product)
   std::vector<RangeNeed> ranges;   // resident ranges it pins
@@ -146,6 +147,8 @@ struct WorldConfig {
   bool refusePlacedTexture = false;  // physical placement in an existing arena; no new budget charge
   std::map<Key, std::uint64_t> productSizes;   // differing whole creation charges, in bytes
   std::map<Key, std::uint64_t> learnedSizes;   // ... once a larger capacity has been learned (Action::Learn, any step)
+  // ... with room to spare on what it needs, until its position's last ask (Event::flag says a refusal met one).
+  std::map<Key, std::uint64_t> spareSizes;
   std::map<Key, std::vector<Key>> productInputs;  // inputs visited only when their consumer misses
   bool delayWorkerReturn = false;  // the worker can pause after posting its result
   bool splitProducts = false;  // suspend each resolver after its first generation
@@ -271,6 +274,8 @@ struct Witness {
                 holdsEndedByName = 0, holdsStopped = 0, holdsDisplaced = 0, madeByWinner = 0, revokedAgain = 0,
                 mostRevocations = 0,
                 deviceAdmitWaits = 0,  // admissions the device refused
+                deviceRangeWaits = 0, deviceStageWaits = 0,  // ... ranges, and their staging copies
+                lastAsks = 0,          // instances made as a position's last ask
                 editSubmitsWhileMasterRecorded = 0;  // the last field (merge's end marker)
   std::set<std::string> ends;  // every distinct final outcome
   void merge(const Witness& o);
@@ -420,6 +425,7 @@ class World {
     Req copy;
     Serial carrier = 0;
     bool queued = false;
+    AttemptId maker = 0;
   };
   struct Incident {
     std::set<JobId> owners;       // truth
@@ -516,8 +522,14 @@ class World {
   std::map<Req, std::vector<Generation>> asked;  // prefix through the first refusal
   std::map<Req, std::uint64_t> refusedBytes;     // ... whose size was this
   bool learned = false;  // Action::Learn was taken
+  std::set<std::pair<std::uint32_t, std::uint32_t>> bare;  // stream, position: made for a last ask, with nothing to spare since
   std::set<Req> productWaiters;
+  // The attempts instantiated without a word that it was their position's last ask (Effect::lastAsk). The core's digest has
+  // the mark of each live one.
+  std::set<AttemptId> notLastAsks;
   std::set<Req> deviceAdmits;  // admissions the device refused: called on a return to it, or detached
+  std::set<Req> deviceRanges;  // ... ranges and staging copies
+  std::map<Req, RangeId> rangeAsks;  // of these, the ones whose call or detachment the core has not heard
   std::set<Req> deviceProducts;  // typed device refusals, kept independently of the core's routing
   // At device close, a detached callback can run on the last resident
   // drop after the inbox dies. A weak callback cannot enter then.
@@ -576,6 +588,7 @@ class World {
     bool growth;
     std::uint64_t generation;
     Req request;
+    RangeId range = 0;  // a range's or its staging copy's
   };
   std::map<Req, Ticket> tickets;
   std::map<Req, Ticket> retryTurns;  // actual queued retries, through their answer
@@ -585,6 +598,7 @@ class World {
   AttemptId turnOf = 0;
   bool turnDevice = false;
   FrameId turnFrame = 0;
+  RangeId turnRange = 0;
   bool walksOnly = false;  // the turn is a creation's
   std::set<Req> walksBefore;
   // S4's hold as the world derives it: the positions that lost to the winner's position while it waited on the device.
@@ -602,11 +616,12 @@ class World {
     unsigned at = 0;
     AttemptId att = 0;
     bool again = false;  // a cold round asked once more at the same rung (the verdict's fresh ask)
+    bool told = false;   // that ask was already the one the engine was told is the last
   };
   std::map<NeedKey, Rung> frontier;
   std::map<Core::PositionKey, AttemptId> quietAt;  // the attempt first unwound because its Device refusal stood
   void moved(Scope scope, const Core::PositionKey* from = nullptr);
-  std::uint64_t productSize(Key key, bool large) const;  // what a walk asks for
+  std::uint64_t productSize(Key key, bool large, bool spare) const;  // what a walk asks for
   std::uint64_t productUsed() const;
   bool workerPin(Generation kg) const;
   void leaveProduct(Generation kg);
@@ -614,6 +629,8 @@ class World {
   bool collectProducts(Core&, std::optional<std::uint32_t> spontaneous = {});
   bool workerRuns(const Core&, const Effect&) const;
   void observeWait(const Core&, const Event&);
+  std::optional<Ticket> winnerRange(const Core&) const;
+  void stranded(const Core& core, const Ticket& t, unsigned rung, bool cold);
   unsigned mode(const Ticket&) const;
   bool enabled(const Core&, const Ticket&, bool judging) const;
   std::string returnCheck(const Core&) const;

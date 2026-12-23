@@ -9,7 +9,7 @@ The shots are C11's, whole: `linearity_native` (maths with long holds), `recap_n
 every shipped preset. No daemon and no frame cache during a render.
 
 ```sh
-cmake --build --preset release --target pld-source-legacy pld-source-2d palladion palladiond pld-ir \
+cmake --build --preset release --target pld-source-legacy pld-source-2d pld-n5-exact palladion palladiond pld-ir \
   ${PALLADION_BUILD_LOAD:+-- -l "$PALLADION_BUILD_LOAD"}
 # Correctness alone, on a native GPU:
 python3 -u cpp/render/source/tests/video.py build/video-check --verify-only
@@ -29,11 +29,25 @@ report `"whole": false`; use it to check the program, not to quote a rate.
 - **`reuse`** applies the renderer's own rule: a frame equal to the one before it is not
   drawn, and the earlier picture is copied out again.
 - **`core-POOLxWINDOW`** is the new core: its scene, loop and 2D nodes, with that many pool
-  threads and frames in flight (`--settings`, as in [rate.md](rate.md)). It has no rule for
-  a held frame yet. Such a frame's overlay is still in the product store, so it is
+  threads and frames in flight (`--settings`, as in [rate.md](rate.md)). Here it is asked
+  for every frame. A held frame's overlay is still in the product store, so it is
   composited and written out again but not prepared or drawn. `drawn` is therefore every
   frame, and `overlay_builds` in the validated run says how many were prepared. The warm-up
   leaves nothing behind: its products carry other keys.
+- **`runs-POOLxWINDOW`** is the new core as the daemon runs it: a frame with the key of the
+  one before it is not drawn, composited or written out, and the earlier picture is delivered
+  again (`--runs`). Compare it with `reuse`: both draw the same number of frames. The program
+  makes the keys before any clock starts, as the daemon has them from its chunk plan. Results from
+  before 2026-12-23 joined only what the scene can prove: linearity then drew 1,446 frames, not 1,266.
+- **`coverage-POOLxWINDOW`** and **`coverage-runs-POOLxWINDOW`** are `core` and `runs` with
+  N5's 2D function in place of today's: the overlay node's group `coverage2d`, which
+  draws the coverage of a frame with many path points on the GPU and of the others on the CPU
+  (`cost_rows` in `cpp/render/coverage2d/src/node_cost.cpp`). `--functions tier0 coverage2d` runs both
+  functions with the same settings; without the option only today's runs.
+- **`front-POOLxWINDOW`** and **`front-runs-POOLxWINDOW`** (`--functions coverage2d.front`) are
+  N5's with the coverage drawn on the GPU wherever it can be.
+- **`records-POOLxWINDOW`** and **`records-runs-POOLxWINDOW`** (`--functions coverage2d.records`)
+  are N5's with the coverage always drawn on the CPU. The three give the same pixels.
 
 All deliver every frame's bytes into memory the CPU reads. A timed run reads 512 words of
 each there and copies only the last 16, because copying them all takes one thread 1.6 ms a
@@ -59,9 +73,23 @@ frames would pass a timed run, but not the validated one.
 
 The new core's validated run is compared with `draw` pixel by pixel while both render: today's
 program writes its frames into a pipe. `difference` has the frames and pixels that differ,
-the largest channel difference, and how many pixels differ by at least 2, 5 and 17. It is a
-report and fails nothing: the new 2D nodes need not match today's bytes. The core's rows
-must match each other's bytes, whatever their settings.
+the largest channel difference, and how many pixels differ by at least 2, 5, 15 and 17. It is a
+report and fails nothing: the new 2D nodes need not match today's bytes. The rows of one
+2D function must match each other's bytes, whatever their settings.
+
+`coverage` is compared in the same way with `core`, which differs from it in the overlay
+alone, or with `draw` if `core` is not run. There the largest difference may be 14 codes,
+the worst registered for N5's function
+([section 13](../../../../docs/doperpowers/specs/2026-12-11-below-package-design.md)), which
+was registered on three workloads' frames.
+
+A pixel over the bound doesn't say which of the two is wrong. `named` lists them (at most 64,
+with N5's colour and then the other's), and `exact` has the same pixels finely sampled: the
+frame drawn on the CPU by N5's reference executor at four times the size, averaged
+(`pld-n5-exact`). N5 must be within 14 codes of that, and there may not be more than 64. The
+reference uses N5's outlines, so an error in an outline shows in both: explain a new named
+pixel from its geometry. A run compares every video of a size before it fails, and times none
+of that size then.
 
 ## Reading the numbers
 
@@ -85,9 +113,10 @@ must match each other's bytes, whatever their settings.
   split like `by_kind`. The frames in flight blur each change of kind by a window, so read it
   from a small window or a video of long holds. `loop_cpu_by_quarter` is the same over each
   quarter of the video, where a cost that grows with the job's length shows.
-- `nodes` is one more run of `draw` and of the new core's first row, with each renderer's own
+- `nodes` (left out by `--no-passes`) is one more run of `draw` and of the new core's first row, with each renderer's own
   timestamps around its passes or nodes: GPU ms for a new, a held and a repeated frame (medians) and over every delivered
-  frame (mean). It runs in program order, so its nodes add up to more than a production frame.
+  frame (mean). `rules, new` is what the graph's rules estimate for the node in a new frame
+  ([rate.md](rate.md#which-node)). It runs in program order, so its nodes add up to more than a production frame.
   A node that publishes its product, the overlay here, is `published product`.
 - `pressure` is [rate.md](rate.md)'s reading, and withholds an answer if profiling changed
   the rate by more than 5%.
@@ -140,10 +169,20 @@ tools/measure --quiet-gpu python3 -u cpp/render/source/tests/encoded.py build/en
   repeat pictures that the writer makes (`media/hevc_repeats.h`), so its file is smaller than today's and not
   equal to it. `--frames-too` adds `...-each`, which draws and encodes every frame and should equal
   today's file byte for byte wherever the two renderers' pixels agree.
-- `fps` runs from the first frame asked for to the closed file. `fps_with_session` adds opening
-  and closing the encoder. Today's sink opens and closes a session with every file, and part of
-  its closing lies inside `fps`; the new core keeps one session open over many files. The second
-  figure is the fair one for a single video, the first for a run of them.
+- `--functions tier0 coverage2d` draws the overlay with today's node (rows `core-...`), N5's
+  (`coverage-...`) or both. It is today's alone by default. `coverage2d.front` and `coverage2d.records`
+  add N5's with one member taking every frame it can (`front-...`, `records-...`).
+- `--cold` adds `...-cold`: the renderer is warm and CUDA is open, as in a daemon, but the video opens an
+  encoder of its own inside the clock, while its first frames are made. `opening_*` says where that time
+  went, and `opening_wait_ms` is how long the first finished frame waited for it.
+- `--two` adds `...-two`: two sessions, each on a segment with half of the pictures to draw, into one file.
+  Each is one encoder engine at 1080p. At 4K one session already uses both of the L4's engines.
+  `--cold-two` opens both inside the clock, as `--cold` does.
+- `fps` runs from the first frame asked for to the closed file, and for `...-cold` from opening the
+  encoder. `fps_to_file` adds the opening where it came first: compare today's with the cold row's for one
+  video, and `fps` for a run of videos, over which the new core keeps its session open.
+  `fps_with_session` also adds closing the encoder after the file was finished. Up to and
+  including `encoded-f10e48556`, runs counted today's closing inside its `fps`, a few percent too low.
 - A validated file of each row comes first. It must hold every picture and carry the same stream
   properties as today's, and no decoded picture may be further than 35 dB from today's. Every
   timed file must equal its row's validated file byte for byte, and is then deleted.

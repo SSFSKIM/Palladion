@@ -31,14 +31,14 @@ struct ViewPush {
 struct OverlayPush {
   A records;
   U w, h, id, opaque;
-  A entity;
+  A tiles, entity;
 };
 struct CapturePush {
   A pixels;
   U w, h, x, y, pitch, pad;
   A picture;
 };
-static_assert(sizeof(ViewPush) == 80 && sizeof(OverlayPush) == 32 && sizeof(CapturePush) == 40);
+static_assert(sizeof(ViewPush) == 80 && sizeof(OverlayPush) == 40 && sizeof(CapturePush) == 40);
 
 struct Inputs : CompositeFrame {
   const scene::FrameDescription& desc;
@@ -55,7 +55,7 @@ struct Inputs : CompositeFrame {
         }, local, source), desc(d) {}
 };
 
-enum Producer { View, Overlay, Capture };
+enum Producer { View, Overlay, Tiled, Capture };  // Tiled: Overlay's values in motion.overlay.v2
 
 void fixture(Registry& r, Producer what, std::string kind, PortForms forms, const char* entry) {
   Implementation impl;
@@ -67,6 +67,11 @@ void fixture(Registry& r, Producer what, std::string kind, PortForms forms, cons
   impl.exec.modules = {mod};
   impl.exec.pipelines = {gpu::ComputePipelineDesc{mod, entry, entry}};
   impl.exec.regional = what == Capture;
+  if (what == Tiled) {
+    impl.exec.outputs = [](const SizeContext& c) {
+      return std::vector<std::vector<A>>{{overlay_pixel_bytes(c.width, c.height), overlay_tile_bytes(c.width, c.height)}};
+    };
+  }
   impl.exec.plan = [what](std::span<const NodeShape> nodes, const PlanContext& pc) {
     Fragment f;
     PassTemplate p;
@@ -76,7 +81,7 @@ void fixture(Registry& r, Producer what, std::string kind, PortForms forms, cons
     // L4's direct RGBA32F readback reached 156.66 ms / 4K including
     // composition; use that envelope instead for a readback on Vulkan.
     const bool apple = pc.device_class == gpu::DeviceClass::AppleTile;
-    const U bytes = what == View ? 92 : what == Overlay ? 20 : 32;
+    const U bytes = what == View ? 92 : what == Overlay ? 20 : what == Tiled ? 40 : 32;
     const U texel_fs = !apple && what == Capture ? 19'000'000 : 10'000 * bytes;
     p.cost = Cost{Cost::Fs::fs(apple ? 6'500'000'000ull : 8'000'000'000ull), {}, {{std::string(kTexels), Cost::Fs::fs(texel_fs)}}};
     if (what == Capture) p.uses.push_back({SlotRef::input(0), gpu::Access::Read, gpu::kStageCompute});
@@ -111,7 +116,7 @@ void fixture(Registry& r, Producer what, std::string kind, PortForms forms, cons
         if (step->hash != c.nodes[0]->params[0].hash) continue;
         auto& draw = *step->draws[0];
         emit(OverlayPush{e->address(u[0]), width, height, ids ? draw.entity : 0, draw.opacity == .5f ? 2u : U(draw.opacity == 1),
-                         ids ? e->handle(c.uses[1][0]) : 0});
+                         what == Tiled ? e->address(u[1]) : 0, ids ? e->handle(c.uses[1][0]) : 0});
         break;
       }
     }
@@ -159,40 +164,52 @@ struct Pick final : Chooser {
 // Whether views are drawn only where the fold says it reads them, or not even in the step it wants whole.
 enum class Drawn { Whole, AsRead, Nowhere };
 
-struct Runner {
-  gpu::Device& device;
+struct World {
   std::shared_ptr<const RegistrySnapshot> registry;
   std::shared_ptr<const Pipelines> pipelines;
+};
+
+struct Runner {
+  gpu::Device& device;
+  World worlds[2];  // the overlay as motion.overlay.v1, and as v2
+  bool tiled = false;
   std::vector<U> absent;  // the steps without a view
   U granted = 0;  // of the last fold's views, those it did not want whole
   bool stale = false;
   bool bounded = true;      // false: nothing says where the view changes, as from a source that gives no bounds
   bool single_run = false;  // of the last run
   Drawn drawn = Drawn::Whole;
-  // Every frame is folded by each member of the group, and each must give the first one's bytes. Not where the
-  // frame's own bounds are false: each member then reads another part of what is wrong.
+  // Every frame is folded by each member of the group from each form of the overlay, and each must give the first
+  // one's bytes. Not where the frame's own bounds are false: each member then reads another part of what is wrong.
   bool every_member = true;
 
   void run(const scene::FrameDescription& d, U steps, std::string view, bool local, bool shrink, bool ids, Output& result,
            U rows = 0, OverlaySource source = OverlaySource::Unknown, bool expect_sparse_ink = false) {
-    const auto first = registry->members("engine.composite", "motion.composite");
-    if (first.empty()) {  // a control of its own
+    const auto members = worlds[0].registry->members("engine.composite", "motion.composite");
+    if (members.empty()) {  // a control of its own
       fold({}, d, steps, view, local, shrink, ids, result, rows, source, expect_sparse_ink);
       return;
     }
-    ASSERT_EQ(first.size(), 2u);
-    ASSERT_NO_FATAL_FAILURE(fold(first[0]->id, d, steps, view, local, shrink, ids, result, rows, source, expect_sparse_ink));
+    ASSERT_EQ(members.size(), 3u);
+    ASSERT_NO_FATAL_FAILURE(fold(members[0]->id, d, steps, view, local, shrink, ids, result, rows, source, expect_sparse_ink));
     if (!every_member || shrink) return;
-    SCOPED_TRACE(first[1]->id);
-    Output other;
-    ASSERT_NO_FATAL_FAILURE(fold(first[1]->id, d, steps, view, local, shrink, ids, other, rows, source, expect_sparse_ink));
-    EXPECT_EQ(result.ids, other.ids);
-    EXPECT_EQ(result.uploaded, other.uploaded);
-    EXPECT_EQ(std::memcmp(result.picture.data(), other.picture.data(), width * height * 16), 0);
+    for (const auto* member : members) for (bool tiles : {false, true}) {
+      if (member == members[0] && !tiles) continue;
+      SCOPED_TRACE(member->id + (tiles ? " from tiles" : ""));
+      Output other;
+      tiled = tiles;
+      fold(member->id, d, steps, view, local, shrink, ids, other, rows, source, expect_sparse_ink);
+      tiled = false;
+      if (::testing::Test::HasFatalFailure()) return;
+      EXPECT_EQ(result.ids, other.ids);
+      EXPECT_EQ(result.uploaded, other.uploaded);
+      EXPECT_EQ(std::memcmp(result.picture.data(), other.picture.data(), width * height * 16), 0);
+    }
   }
 
   void fold(const std::string& member, const scene::FrameDescription& d, U steps, std::string view, bool local, bool shrink,
             bool ids, Output& result, U rows, OverlaySource source, bool expect_sparse_ink) {
+    const auto& [registry, pipelines] = worlds[tiled];
     auto p = builtin_preset("preview", *registry);
     ASSERT_TRUE(p);
     auto band = std::make_unique<schema::TuningEntryT>();
@@ -348,7 +365,7 @@ std::shared_ptr<const scene::FrameDescription> scene_for(U n, bool moving, bool 
   return builder.finish();
 }
 
-void setup(Runner& runner, bool full_table = false) {
+void setup(Runner& runner, bool full_table = false, bool tiled = false) {
   Registry r;
   register_today_kinds(r);
   register_engine_forms(r);
@@ -356,7 +373,7 @@ void setup(Runner& runner, bool full_table = false) {
   if (full_table) {
     Registry source = r;
     register_composite(source);
-    for (auto form : {kPicture, kOverlay, kPicking}) ASSERT_TRUE(r.add_form(*source.form(form)));
+    for (auto form : {kPicture, kOverlay, kOverlayTiled, kPicking}) ASSERT_TRUE(r.add_form(*source.form(form)));
     auto control = *source.implementation("engine.composite", "motion.composite");
     control.id = "check.composite.full_table";
     // Size the colour stream as for a view. The graph, bindings, upload
@@ -382,19 +399,22 @@ void setup(Runner& runner, bool full_table = false) {
   sink.record_bytes = 16;
   ASSERT_TRUE(r.add_form({"check.out", {sink}, "exact"}));
   fixture(r, View, "engine.view3d", {kY10, kIds, {}}, "csView");
-  fixture(r, Overlay, "engine.overlay2d", {kOverlay, kIds, {}}, "csOverlay");
+  if (tiled) fixture(r, Tiled, "engine.overlay2d", {kOverlayTiled, kIds, {}}, "csOverlayTiled");
+  else fixture(r, Overlay, "engine.overlay2d", {kOverlay, kIds, {}}, "csOverlay");
   fixture(r, Capture, "engine.out.rgba8", {"check.out", "", {{kPicture}}}, "csCapture");
-  runner.registry = r.freeze();
+  World& world = runner.worlds[tiled];
+  world.registry = r.freeze();
   std::string why;
-  runner.pipelines = Pipelines::warm(*runner.registry, runner.device, nullptr, &why);
-  ASSERT_TRUE(runner.pipelines) << why;
+  world.pipelines = Pipelines::warm(*world.registry, runner.device, nullptr, &why);
+  ASSERT_TRUE(world.pipelines) << why;
+  if (!full_table && !tiled) setup(runner, false, true);
 }
 
 TEST(RegionsGpu, LocalInkOverStaticAndMovingViews) {
   PLD_GPU_OPEN(d, tk::options());
   ASSERT_TRUE(tk::options().validation && d->validationState().api);
   if (d->facts().backend == gpu::Backend::Metal) ASSERT_TRUE(d->validationState().shader);
-  Runner runner{*d, {}, {}};
+  Runner runner{*d};
   ASSERT_NO_FATAL_FAILURE(setup(runner));
   // Only step 3 changes: an edge inside the moving region and a disjoint,
   // doubly ragged corner. Opening and closing records are identical.
@@ -432,7 +452,7 @@ TEST(RegionsGpu, AStillOverlayFoldsWholeFramesWithTheSmallerRecord) {
   PLD_GPU_OPEN(d, tk::options());
   ASSERT_TRUE(tk::options().validation && d->validationState().api);
   if (d->facts().backend == gpu::Backend::Metal) ASSERT_TRUE(d->validationState().shader);
-  Runner runner{*d, {}, {}};
+  Runner runner{*d};
   ASSERT_NO_FATAL_FAILURE(setup(runner));
   runner.bounded = false;
   // A moving camera alone, or with a moving mesh, folds every tile; with neither, only the last pass has work.
@@ -472,7 +492,7 @@ TEST(RegionsGpu, EveryMemberFoldsAnyNumberOfSteps) {
   PLD_GPU_OPEN(d, tk::options());
   ASSERT_TRUE(tk::options().validation && d->validationState().api);
   if (d->facts().backend == gpu::Backend::Metal) ASSERT_TRUE(d->validationState().shader);
-  Runner runner{*d, {}, {}};
+  Runner runner{*d};
   ASSERT_NO_FATAL_FAILURE(setup(runner));
   for (U steps : {3u, 9u, 16u, 20u}) for (bool split : {false, true}) {
     SCOPED_TRACE(::testing::Message() << steps << " steps, overlay changes " << split);
@@ -491,7 +511,7 @@ TEST(RegionsGpu, EveryMemberTakesAStepWithoutAView) {
   PLD_GPU_OPEN(d, tk::options());
   ASSERT_TRUE(tk::options().validation && d->validationState().api);
   if (d->facts().backend == gpu::Backend::Metal) ASSERT_TRUE(d->validationState().shader);
-  Runner runner{*d, {}, {}};
+  Runner runner{*d};
   ASSERT_NO_FATAL_FAILURE(setup(runner));
   const auto scene = scene_for(9, true, true, 42);
   Output all;
@@ -511,14 +531,14 @@ TEST(RegionsGpu, EveryMemberReadsOnlyWhatItSays) {
   PLD_GPU_OPEN(d, tk::options());
   ASSERT_TRUE(tk::options().validation && d->validationState().api);
   if (d->facts().backend == gpu::Backend::Metal) ASSERT_TRUE(d->validationState().shader);
-  Runner runner{*d, {}, {}};
+  Runner runner{*d};
   ASSERT_NO_FATAL_FAILURE(setup(runner));
   for (U steps : {8u, 9u, 20u}) {
     const auto scene = scene_for(steps, true, false, 42);
     Output whole;
     runner.drawn = Drawn::Whole;
     ASSERT_NO_FATAL_FAILURE(runner.run(*scene, steps, "AgX", true, false, true, whole));
-    for (auto [id, wanted] : {std::pair{"motion.composite", 2u}, {"motion.composite.views8", 1u}}) {
+    for (auto [id, wanted] : {std::pair{"motion.composite", 2u}, {"motion.composite.views8", 1u}, {"motion.composite.views4", 1u}}) {
       SCOPED_TRACE(::testing::Message() << id << ", " << steps << " steps");
       Output part, none;
       runner.drawn = Drawn::AsRead;
@@ -540,7 +560,7 @@ TEST(RegionsGpu, AStaleEdgeIndexNeverBecomesAnAddress) {
   PLD_GPU_OPEN(d, tk::options());
   ASSERT_TRUE(tk::options().validation && d->validationState().api);
   if (d->facts().backend == gpu::Backend::Metal) ASSERT_TRUE(d->validationState().shader);
-  Runner runner{*d, {}, {}};
+  Runner runner{*d};
   ASSERT_NO_FATAL_FAILURE(setup(runner));
   const auto scene = scene_for(8, true, true, 42);
   Output clean, stale;
@@ -556,7 +576,7 @@ TEST(RegionsGpu, OrderedLocalCompositeMatchesEveryDisplayWordAndId) {
   PLD_GPU_OPEN(d, tk::options());
   ASSERT_TRUE(tk::options().validation && d->validationState().api);
   if (d->facts().backend == gpu::Backend::Metal) ASSERT_TRUE(d->validationState().shader);
-  Runner runner{*d, {}, {}};
+  Runner runner{*d};
   ASSERT_NO_FATAL_FAILURE(setup(runner));
   auto sliced = [&](const scene::FrameDescription& scene, U steps, const char* view, const Output& oracle,
                     U rows, bool local, bool ids) {
@@ -590,7 +610,7 @@ TEST(RegionsGpu, OrderedLocalCompositeMatchesEveryDisplayWordAndId) {
   ASSERT_NO_FATAL_FAILURE(sliced(*blank, 8, "unregistered", bg, 7, true, true));
   // Overlay-only AgX, both one contribution and a change of overlay
   // mid-shutter. Compare with the former full-table upload on this device.
-  Runner with_table{*d, {}, {}};
+  Runner with_table{*d};
   ASSERT_NO_FATAL_FAILURE(setup(with_table, true));
   for (U steps : {1u, 8u}) {
     scene::DescriptionBuilder builder;

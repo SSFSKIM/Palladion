@@ -29,12 +29,17 @@ from __future__ import annotations
 
 from palladion.core import Glyph
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject.handle import family_nodes, is_view
 from palladion.rate import smooth
 from palladion.theme.constants import OUT
 
 from .family import End, align, tree
 from .results import Result, at
 from .morphing import Morphing, arc_about_out, child_key
+
+
+class FollowsRefused(DiagnosticError, NotImplementedError):
+    """A `Transform` of, or onto, something that follows (MANIM_FORM_UNSUPPORTED)."""
 
 
 class ReplacementTransform(Morphing):
@@ -47,7 +52,10 @@ class ReplacementTransform(Morphing):
     makes the pair readable: an updater's read of the source that its write keeps, and
     any read after the play, are refused (`animation.updaters`). Opacity that changes during the morph (a fade of
     either end beside it) is not supported yet, nor two ends of different node opacity
-    whose fill and stroke opacities keep no one ratio (`morphing.py`)."""
+    whose fill and stroke opacities keep no one ratio (`morphing.py`).
+
+    Between two sets of bars (`ax.plot_bars`) that differ in number, the bars split and join
+    where they stand."""
 
     def __init__(self, mobject, target_mobject, *, path_func=None, path_arc: float = 0,
                  path_arc_axis=OUT, path_arc_centers=None, run_time=1.0, rate_func=smooth, lag_ratio: float = 0.0,
@@ -61,6 +69,20 @@ class ReplacementTransform(Morphing):
                          rate_func=rate_func, lag_ratio=lag_ratio, reverse_rate_function=reverse_rate_function,
                          name=name, remover=remover, suspend_mobject_updating=suspend_mobject_updating,
                          introducer=introducer, key=key)
+
+    _own_changes = None  # set where the source draws the change itself
+
+    def _set_up(self):
+        draw = None if type(self) is not ReplacementTransform or is_view(self.mobject) else getattr(
+            self.mobject, "_draw_change", None)
+        self.__dict__["_own_changes"] = None if draw is None else draw(self)
+        if self._own_changes is None:
+            return super()._set_up()
+        self._one_band(family_nodes([self._replaced()], type(self).__name__))
+        return []
+
+    def changes(self) -> list:
+        return super().changes() if self._own_changes is None else self._own_changes()
 
     def drawn_elsewhere(self) -> list:
         """`(handle, partner, span)` for each handle this draws through another node, which an
@@ -173,16 +195,19 @@ class Transform(Morphing):
 
     def _refuse_inner(self, source) -> None:
         """A drawable of the source drawn inside an owner that has a node of its own (a
-        part or letter of an equation or text, a member of a card, a layout container or
-        axes) is refused: that node does not parent the results. A plain group has no node,
-        so its members are the scene's; the source's own nodes (a text's, over its glyphs)
-        are its own."""
-        from palladion.mobject.membership import _is_root
+        part or letter of an equation or text, a member of a card or axes) is refused: that
+        node does not parent the results. A plain group has no node, so its members are the
+        scene's; the source's own nodes (a text's, over its glyphs) are its own. A layout
+        container draws nothing, so an item's results stand on the scene, and what later names
+        the container reaches them with its other items (the lens)."""
+        from palladion.mobject.membership import _OWNER, _is_root
 
         nodes = [m.handle.node for m in _walk(source) if getattr(m.handle, "node", None) is not None]
         ids = {id(n) for n in nodes}
         for n in nodes:
             p = n.parent
+            while p is not None and getattr(getattr(p, _OWNER, None), "LAYS_OUT", False):
+                p = p.parent
             if p is not None and not _is_root(p) and id(p) not in ids and p.type_name != "Morphs":
                 raise DiagnosticError(
                     "MORPH_OWNED_SOURCE",
@@ -203,11 +228,12 @@ class Transform(Morphing):
             props = (_followed(n) + (["points"] if _follows(n, "geometry") else [])
                      + (["its function"] if _function_follows(n) else []))
             if props:
-                raise NotImplementedError(
-                    f"{type(self).__name__}{at(self)}: {_name(n)}, of its source {self.mobject!r}, follows something "
+                raise FollowsRefused(
+                    "MANIM_FORM_UNSUPPORTED",
+                    f"{type(self).__name__}: {_name(n)}, of its source {self.mobject!r}, follows something "
                     f"({', '.join(props)}: an always placement, or a live read in its base), which Manim keeps on the "
                     "source's new shape and a result does not inherit. Write ReplacementTransform(a, b) and put the "
-                    "binding on b.")
+                    "binding on b, which takes the place of a and follows from there on.", *self.site)
 
     def _held_nodes(self, pairs) -> list:
         """The nodes that must hold still while the play runs: each drawable of the target
@@ -266,10 +292,13 @@ class Transform(Morphing):
         for n in held:
             props = _followed(n) + (["points"] if _follows(n, "geometry") else [])
             if props:
-                raise NotImplementedError(
-                    f"{what}{at(self)}: its target {self.target_mobject!r} follows something ({_name(n)}: "
+                raise FollowsRefused(
+                    "MANIM_FORM_UNSUPPORTED",
+                    f"{what}: its target {self.target_mobject!r} follows something ({_name(n)}: "
                     f"{', '.join(props)}), so it may move while the play runs, and Manim copies it when the play "
-                    "begins. Place the target once, with next_to before the timeline.")
+                    "begins. Write ReplacementTransform(a, b), after which b itself is on screen and follows on; "
+                    "or, for a target that holds still, place it once, with next_to before the timeline.",
+                    *self.site)
 
             for prop in _clipped(n):
                 if not compiler.recorded(n, prop):
@@ -282,7 +311,8 @@ class Transform(Morphing):
                     raise NotImplementedError(
                         f"TRANSFORM_TARGET_MOVES: {type(writer).__name__}{at(writer)} changes {_name(n)} "
                         f"({prop}) while Transform{at(self)} plays. Manim copies its target "
-                        f"{self.target_mobject!r} when the play begins. Change it before the Transform in a Sequential.")
+                        f"{self.target_mobject!r} when the play begins. Change it before the Transform: "
+                        f"{compiler.put_in_order(writer, self)}")
 
     def _refuse_reshaped_padding(self, compiler):
         """A faded copy carries its member's authored outline under the member's evaluated

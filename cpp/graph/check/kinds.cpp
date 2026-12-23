@@ -1228,6 +1228,28 @@ void register_runs(Registry& r, std::optional<std::uint64_t> declared_texel_ps, 
   }
 }
 
+namespace rsh = palladion::graph::rshaders;
+namespace dpush = palladion::graph::rshaders::push::defined;
+
+namespace {
+
+struct InkPush {
+  std::uint64_t tiles, pixels;
+  std::uint32_t count, seed;
+};
+static_assert(sizeof(InkPush) == dpush::gInk::size && offsetof(InkPush, pixels) == dpush::gInk::offset::pixels &&
+              offsetof(InkPush, seed) == dpush::gInk::offset::seed);
+struct InkedPush {
+  std::uint64_t tiles, pixels;
+  std::uint32_t extent[2], count, careless;
+  std::uint64_t input, output;
+};
+static_assert(sizeof(InkedPush) == dpush::gInked::size && offsetof(InkedPush, pixels) == dpush::gInked::offset::pixels &&
+              offsetof(InkedPush, careless) == dpush::gInked::offset::careless &&
+              offsetof(InkedPush, output) == dpush::gInked::offset::output);
+
+}  // namespace
+
 void register_lifetime(Registry& r) {
   Reg g{r, {}};
   const auto kinds = sh::kinds();
@@ -1316,13 +1338,73 @@ void register_lifetime(Registry& r) {
     g.impl(std::move(i), {{kinds, "csToBytes"}, {kinds, "csFromBytes"}});
     g.line("g.cutstage", "g.cutstage");
   }
+  // g.tiles: 16x16 tiles, `pixels` (whole tiles, so more than the picture) defined only where `tiles` marks one stored.
+  Component pixels = records("pixels", 16, gpu::Memory::Scratch);
+  pixels.defined_by = "tiles";
+  g.form({"g.tiles", {pixels, records("tiles", 16, gpu::Memory::Scratch)}, "exact", false});
+  const auto defined = rsh::defined();
+  const auto count = [](std::uint32_t w, std::uint32_t h) { return groups(w, 16) * groups(h, 16); };
+  // g.ink {seed}: leaves the pixels of the empty tiles unwritten.
+  {
+    g.kind(stage6("g.ink", {}, {u32("seed")}));
+    Implementation i;
+    i.kind = i.id = "g.ink";
+    i.forms = {"g.tiles", "", {}};
+    i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
+      return one(pass("ink", gpu::PassKind::Compute,
+                      {use(SlotRef::output(Port::Main, 0), W, kC), use(SlotRef::output(Port::Main, 1), W, kC)}));
+    };
+    i.exec.outputs = [count](const SizeContext& c) {
+      const std::uint64_t n = count(c.width, c.height);
+      return std::vector<std::vector<std::uint64_t>>{{n * 256 * 16, n * 16}};
+    };
+    i.exec.record = [count, t = threads_1d(defined, "csInk")](RecordContext& c) {
+      gpu::Pipeline* pl = pipe(c, 0);
+      with_pass(c, pl, [&](Pass& p) {
+        const std::uint32_t n = count(c.width, c.height);
+        InkPush push{p.address(1), p.address(0), n, c.nodes[0]->params[0].u};
+        dispatch(p, pl, push, groups(n * 256, t[0]));
+      });
+    };
+    g.impl(std::move(i), {{defined, "csInk"}});
+    g.line("g.ink", "g.ink");
+  }
+  for (const bool careless : {false, true}) {
+    const std::string id = careless ? "g.inked.false" : "g.inked";
+    g.kind(stage6(id, {port("in", display()), port("ink", display())}, {}));
+    Implementation i;
+    i.kind = i.id = id;
+    i.forms = {"g.f32", "", {{"g.f32"}, {"g.tiles"}}};
+    i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
+      return one(pass("inked", gpu::PassKind::Compute,
+                      {use(SlotRef::input(0), R, kC), use(SlotRef::input(1, 0, 0), R, kC),
+                       use(SlotRef::input(1, 0, 1), R, kC), use(SlotRef::output(), W, kC)}));
+    };
+    i.exec.record = [careless, count, t = threads(defined, "csInked")](RecordContext& c) {
+      gpu::Pipeline* pl = pipe(c, 0);
+      with_pass(c, pl, [&](Pass& p) {
+        InkedPush push{p.address(2), p.address(1), {c.width, c.height}, count(c.width, c.height), careless,
+                       p.handle(0), p.handle(3)};
+        dispatch(p, pl, push, groups(c.width, t[0]), groups(c.height, t[1]));
+      });
+    };
+    g.impl(std::move(i), {{defined, "csInked"}});
+    g.line(id, id);
+  }
+}
+
+std::array<float, 4> ink_texel(std::uint32_t x, std::uint32_t y, std::uint32_t width, std::uint32_t seed) {
+  const std::uint32_t tile = y / 16 * ((width + 15) / 16) + x / 16;
+  if (mix(tile, seed, 0x71E5, 0) & 7) return {};
+  const std::uint32_t h = mix(tile * 256 + y % 16 * 16 + x % 16, seed, 0x1B, 0);
+  const auto q8 = [h](int shift) { return float(h >> shift & 255) / 256.0f; };
+  return {q8(0), q8(8), q8(16), q8(24)};
 }
 
 // ---- The recycle arm's kinds (register_recycle) -------------------------------------------------------------------
 
 namespace {
 
-namespace rsh = palladion::graph::rshaders;
 namespace rpush = palladion::graph::rshaders::push::recycle;
 
 struct ViewPush {

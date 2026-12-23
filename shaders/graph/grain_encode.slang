@@ -8,5 +8,5 @@ import encodeover;
 [[vk::push_constant]] ConstantBuffer<EffectEncodePush<GrainParams>> gEffect;
 
 [shader("compute")]
-[numthreads(64, 1, 1)]
+[numthreads(128, 1, 1)]
 void csGrainEncode(uint3 t : SV_DispatchThreadID) { effectEncode<Grain, kRoundUnorm8>(t.x, gEffect); }

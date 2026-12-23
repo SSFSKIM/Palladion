@@ -44,8 +44,14 @@ struct Gpu {
   std::vector<std::pair<std::string, std::unique_ptr<dl::RenderDelegate>>> delegates;
 };
 
-/// The daemon's one device, created by the first job that needs it.
+/// The present renderer's device, created by the first job that needs it. JobError in a daemon of the frame loop alone,
+/// whose device is chunks_loop.cpp's.
 Gpu& gpu();
+/// Lets go of the memory the present renderer keeps between jobs, for the frame loop's device beside it. False where it
+/// keeps none.
+bool drop_present_renderers();
+/// The other way round (chunks_loop.cpp): before the present renderer draws.
+void drop_loop_memory();
 std::uint32_t backend_errors(Gpu& g);
 /// Whether the backend reported an error since `before`; then every renderer is dropped (jobs.cpp says why).
 bool drop_renderers_on_backend_errors(Gpu& g, std::uint32_t before);
@@ -53,7 +59,8 @@ bool drop_renderers_on_backend_errors(Gpu& g, std::uint32_t before);
 void refuse_on_backend_errors(Gpu& g, std::uint32_t before, const char* job);
 
 std::string preset_name(const W::RenderSettings* s);
-void require_output_aspect(const W::RenderSettings* s, const dl::PackageFrames& pkg);
+std::string overlay_name(const W::RenderSettings* s);  // as asked for: empty where it was not
+void require_drawable(const W::RenderSettings* s, const dl::PackageFrames& pkg, bool by_loop = false);
 rhi::ResolvedPreset resolve_preset(Gpu& g, const W::RenderSettings* s);
 dl::RenderDelegate& delegate_for(Gpu& g, rhi::ResolvedPreset preset, ir::Diagnostics& d);
 std::string device_name(const rhi::Device& dev);
@@ -102,8 +109,8 @@ void require_frames(const dl::PackageFrames& pkg, const char* job);
 
 // ------------------------------------------------------------------ frames into a sink
 
-/// The format of the video a package makes at `preset`'s output size. JobError when no stream can carry it.
-media::VideoFormat video_format(const dl::PackageFrames& pkg, const rhi::ResolvedPreset& preset, const char* job);
+/// The format of the video a package makes at the settings' output size. JobError when no stream can carry it.
+media::VideoFormat video_format(const dl::PackageFrames& pkg, const schema::PresetSettingsT& preset, const char* job);
 
 /// Hands the frames dl::render_frames delivers to a video sink, one submission each; a frame served from the cache is
 /// uploaded first.

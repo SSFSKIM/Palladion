@@ -659,7 +659,7 @@ TEST(SceneOpening, AnEmptiedGenerationLivesOnlyAsLongAsItsDescriptions) {
 /// the control that empties the slots, its worker then describing from the new generation and
 /// ending, reads every step's draws and list as made (hashes recomputed equal, the same snapshot
 /// bytes), at 1 and 8 shutter steps that differ: on a package whose whole overlay is resident (a
-/// group drawing nothing moves, so a frame has its steps, each a view of the one realization), and
+/// light moves, so a frame has its steps, each a view of the one realization), and
 /// on one whose resident runs are drawn beside a node fading in. Its pin is the generation's only
 /// owner there: the steps kept alone do not keep it. Under the sanitizer, a read outside live memory
 /// fails here.
@@ -680,11 +680,13 @@ TEST(SceneOpening, AHeldDescriptionsStepsStayReadableAfterTheSlotsAreEmptied) {
       s.base(n, P::Translation, constant({k * 0.5 - 2, 0, 0}));
       s.base(n, P::Scale, constant({0.2, 0.2, 1}));
     }
-    s.tween(s.group(), P::Translation, span(0, 12), constant({0, 0, 0}), constant({1, 0, 0}));
+    // A light moves, with nothing in 3D for it to light: something every frame reads varies, and nothing drawn does
+    // (a group that draws nothing, moving, is read by nothing present: the presence row).
+    s.tween(s.light(), P::Translation, span(0, 12), constant({0, 0, 0}), constant({1, 0, 0}));
     span.finish(12);
     auto b = build(s);
     ASSERT_TRUE(b);
-    cases.push_back({"still squares, a moving empty group", b->file, 4, true});
+    cases.push_back({"still squares, a moving light", b->file, 4, true});
   }
   auto sheet = sheets();
   cases.push_back({sheet[2].first, sheet[2].second->file, 30, false});  // inside its square's fade, frames 30 to 32

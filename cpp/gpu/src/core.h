@@ -91,6 +91,7 @@ struct FramePoolStats {
     uint64_t made = 0, freed = 0;            // chunks the backend was asked for, and given back, since the device opened
     uint64_t reused = 0;                     // chunks a frame took from the idle ones
     uint64_t limit = 0;                      // the root budget's limit
+    uint64_t bound = 0;                      // what new frames are held to: the limit, or less for the system's sake
     uint64_t textureMade = 0, textureFreed = 0;  // of made and freed, the chunks of texture memory (heaps on Metal)
 };
 
@@ -169,6 +170,8 @@ struct ReclaimStats {
     uint64_t stagingBytes = 0, stagingIdleBytes = 0;      // the staging pool: held, and held by no copy
     uint64_t stagingMade = 0, stagingReused = 0;
     uint32_t framesInFlight = 0;
+    // What the last step read of the system's budget (BackendImpl::memoryBudget), and its heap's size; 0: it was not told.
+    uint64_t systemBudget = 0, systemUsed = 0, systemHeap = 0;
 };
 
 // What the pipelined-rate row prints beside the fps (P3), process-wide since the last reset (resetInstruments):
@@ -772,7 +775,7 @@ struct Allocation {
     uint64_t id = 0;  // unique for the device's life: a memory identity
     uint64_t buffer = 0, address = 0;
     std::byte* cpu = nullptr;  // mapped kinds
-    uint64_t bytes = 0;
+    uint64_t bytes = 0;  // 0: a plane of another API's memory (BackendImpl::importPlane), whose free gives none back
     MemKind kind = MemKind::Scratch;
     // Memory a call made and never published, going to its free because that call was refused or undone: its release
     // is no memory coming back to anyone who waits (BackendImpl::releasedSpeculative). Only the core sets it; a backend
@@ -889,6 +892,14 @@ public:
     virtual ~NativeUpload() = default;
 };
 
+// Whose timestamp: a submission can hold several recordings, whose passes are counted from 0 in each.
+struct StampKey {
+    Serial serial = 0;
+    uint64_t recording = 0;  // SegmentRec::recording
+    uint32_t pass = 0;
+    auto operator<=>(const StampKey&) const = default;
+};
+
 struct SubmissionRec {
     Serial serial = 0;
     uint32_t queue = 0;  // 0: main; 1: transfer
@@ -928,6 +939,13 @@ public:
     // its object. By default the trace device's: `allocate` of its byte size.
     virtual bool allocateTexture(MemKind kind, const TextureDesc& d, Allocation& out) {
         return allocate(kind, textureBytes(d), out);
+    }
+    // A texture over plane `plane` of memory another API owns (import.h; `object` is the backend's to know: an
+    // IOSurfaceRef on Metal), kept alive by the texture. `out` is its allocation, of 0 bytes: free() releases the
+    // texture and no memory. Empty when made, else why this device does not take the plane.
+    virtual std::string importPlane(void* object, size_t plane, const TextureDesc&, Allocation& out) {
+        (void)object, (void)plane, (void)out;
+        return "this device imports no memory";
     }
     // Called only by the core's reclaim step (or at shutdown), for memory no submission of the core's holds: the
     // backend keeps nothing back (the core's pools are the only ones). 0 when it is freed. Otherwise the backend still
@@ -1010,6 +1028,16 @@ public:
     // Starts reporting the system's memory level (Core::systemMemory), where the backend hears it: the level now, then
     // each change until shutdown. Called once, as the core is ready for it.
     virtual void watchSystemMemory() {}
+    // What the system now lets this process hold of the heap the GPU's own memory comes from, what the process holds of
+    // it (this device and everything else in it), which kinds of the layer's memory are of that heap (one bit a MemKind)
+    // and the heap's size, where the driver tells; none where it does not. Each reclaim step asks, holding no lock.
+    struct MemoryBudget {
+        uint64_t budget = 0, used = 0;
+        uint32_t kinds = 0;
+        uint64_t heap = 0;
+    };
+    virtual std::optional<MemoryBudget> memoryBudget() { return std::nullopt; }
+    virtual bool tellsMemoryBudget() const { return false; }  // whether memoryBudget answers; asked under the core's lock
     // Before the core's state goes: every submission made has finished and been reported, and no backend thread calls
     // into the core again.
     virtual void shutdown() {}
@@ -1095,11 +1123,12 @@ public:
     virtual void drain(Serial) = 0;
     virtual std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc&, std::string& error) = 0;
     virtual std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&, std::string& error) = 0;
+    virtual bool savePipelines() { return false; }  // Device's: under no lock of the core's
     // The value a shader's DescriptorHandle<T> takes for a texture object (sampled, or storage).
     virtual uint64_t textureHandle(uint64_t texture, bool storage) = 0;
     // A Timestamp pass's value, once its submission completed: 0 for none (refused), kTimestampNotYet while its check
     // waits (Recording::timestamp); asked again for one not yet, under the device's lock.
-    virtual uint64_t timestamp(Serial, uint32_t pass) = 0;
+    virtual uint64_t timestamp(const StampKey&) = 0;
 
     Core* core = nullptr;
     // The last serial the backend took (submit, above): written only by submit, on the submitting thread, so it only
@@ -1163,6 +1192,18 @@ public:
     // Never (more than the surface budget can ever hold, the device's final refusal, or a plane DeviceFacts::msaa does
     // not state: msaaRefusal, named in SurfaceAnswer::what, which raises no error).
     virtual SurfaceAnswer makeSurface(std::vector<PlaneDesc>, std::string label, Lineage retryOf = {}) = 0;
+    // A surface over another API's memory (import.h): the live one of the same `key`, else a new one, charged `bytes`
+    // to the surface budget. Refused (null): Wait (the budget's room), Never (more than the budget can ever hold), or
+    // Never with SurfaceAnswer::what (a plane the backend does not take). It makes no device memory, so it passes no
+    // gate and raises no pressure.
+    struct SurfaceImport {
+        uint64_t key = 0;  // the memory's identity, unique while the backend keeps it alive (an IOSurfaceID)
+        void* object = nullptr;
+        uint64_t bytes = 0;
+        std::vector<PlaneDesc> planes;  // textures
+        std::string label;
+    };
+    virtual SurfaceAnswer importSurface(SurfaceImport) = 0;
     // The CPU's view of a frame-local, product or surface slot of a recording (mapped memory; the trace device's
     // memory is all mapped): where a test writes what the GPU would have.
     virtual std::span<std::byte> slotBytes(Recording&, uint32_t slot) = 0;

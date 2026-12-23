@@ -17,9 +17,16 @@
 // its least element, the earliest optimum. Every quantity is an exact integer and
 // every choice (the direction, the minimal or maximal minimum cut) is canonical, so
 // the result depends on the problem alone.
+//
+// Before either, variables that the bounds hold at a fixed distance become one (`Rigid`). Most of
+// a scene's timing is fixed lengths, so a lesson of thousands of intervals comes down to the few
+// times that can move. The distances are constants, so the smaller problem has the same optima
+// time by time, the earliest one included.
 #include <algorithm>
 #include <bit>
 #include <limits>
+#include <numeric>
+#include <tuple>
 
 #include "palladion/eval/timing.h"
 
@@ -266,6 +273,121 @@ void descend(const Problem& p, std::vector<std::int64_t>& x, std::int64_t alpha)
   }
 }
 
+/// The problem with every set of variables at fixed distances as one variable: `x[v]` is
+/// `group[v]`'s value plus `offset[v]`. Variable 0 is still variable 0.
+struct Rigid {
+  Problem problem;
+  std::vector<std::uint32_t> group;
+  std::vector<std::int64_t> offset;
+  bool contradiction = false;  // a bound inside a set does not hold
+
+  explicit Rigid(const Problem& p) : group(p.variables), offset(p.variables, 0) {
+    std::iota(group.begin(), group.end(), 0u);
+    problem.variables = p.variables;
+    problem.scale = p.scale;
+    problem.bounds = p.bounds;
+    // A set found in one round can hold two others at a distance in the next. It ends where nothing
+    // more is found; a set left in two parts would cost time, not correctness, hence the limit.
+    for (int round = 0; round < 32 && !contradiction && join(); ++round) {}
+    for (const Term& t : p.terms) {
+      const Term u{group[t.start], group[t.end], t.weight,
+                   t.target - Int128(offset[t.end] - offset[t.start]) * p.scale};
+      if (u.start != u.end) problem.terms.push_back(u);  // else a constant
+    }
+    auto holds = [&](const std::vector<Hold>& from, std::vector<Hold>& to) {
+      for (const Hold& h : from)
+        if (group[h.start] != group[h.end]) to.push_back({group[h.start], group[h.end]});
+    };
+    holds(p.holds, problem.holds);
+    holds(p.waits, problem.waits);
+  }
+
+  std::vector<std::int64_t> expand(const std::vector<std::int64_t>& x) const {
+    std::vector<std::int64_t> out(group.size());
+    for (std::size_t v = 0; v < out.size(); ++v) out[v] = x[group[v]] + offset[v];
+    return out;
+  }
+
+ private:
+  /// Keeps each pair's tightest bounds, and joins the pairs they hold at one distance; false
+  /// where there is none.
+  bool join() {
+    std::vector<Bound>& bounds = problem.bounds;
+    const auto key = [](const Bound& b) {  // a pair's bounds together, each way's tightest first
+      return std::tuple(std::min(b.a, b.b), std::max(b.a, b.b), b.a > b.b, b.c);
+    };
+    std::sort(bounds.begin(), bounds.end(), [&](const Bound& a, const Bound& b) { return key(a) < key(b); });
+    std::vector<std::uint32_t> parent(problem.variables);
+    std::iota(parent.begin(), parent.end(), 0u);
+    std::vector<std::int64_t> above(problem.variables, 0);  // x[v] - x[parent[v]]
+    const auto root = [&](std::uint32_t v) {
+      std::uint32_t top = v;
+      std::int64_t sum = 0;
+      for (; parent[top] != top; top = parent[top]) sum += above[top];
+      while (parent[v] != top && v != top) {
+        const std::uint32_t next = parent[v];
+        const std::int64_t rest = sum - above[v];
+        parent[v] = top;
+        above[v] = sum;
+        v = next;
+        sum = rest;
+      }
+      return top;
+    };
+    std::vector<Bound> kept;
+    kept.reserve(bounds.size());
+    bool joined = false;
+    for (const Bound& b : bounds) {
+      if (b.a == b.b) {
+        contradiction = contradiction || b.c < 0;
+        continue;
+      }
+      if (!kept.empty() && kept.back().a == b.a && kept.back().b == b.b) continue;  // a looser one
+      kept.push_back(b);
+      if (kept.size() < 2) continue;
+      const Bound& other = kept[kept.size() - 2];
+      if (other.a != b.b || other.b != b.a || other.c != -b.c) continue;
+      const std::uint32_t u = root(b.a), v = root(b.b);  // x[b.b] = x[b.a] + b.c
+      if (u == v) continue;  // whether it holds there is seen below
+      const std::int64_t to = (u == b.a ? 0 : above[b.a]) + b.c - (v == b.b ? 0 : above[b.b]);  // x[v] - x[u]
+      joined = true;
+      if (u < v) {
+        parent[v] = u;
+        above[v] = to;
+      } else {
+        parent[u] = v;
+        above[u] = -to;
+      }
+    }
+    if (joined) {
+      std::vector<std::uint32_t> number(problem.variables, 0);
+      std::vector<std::int64_t> from(problem.variables, 0);
+      std::uint32_t count = 0;
+      for (std::uint32_t v = 0; v < problem.variables; ++v) {  // a set's root is its first variable
+        const std::uint32_t top = root(v);
+        number[v] = top == v ? count++ : number[top];
+        from[v] = top == v ? 0 : above[v];
+      }
+      problem.variables = count;
+      std::size_t at = 0;
+      for (const Bound& b : kept) {
+        const Bound c{number[b.a], number[b.b], b.c - (from[b.b] - from[b.a])};
+        if (c.a != c.b)
+          kept[at++] = c;
+        else
+          contradiction = contradiction || c.c < 0;
+      }
+      kept.resize(at);
+      for (std::size_t v = 0; v < group.size(); ++v) {
+        offset[v] += from[group[v]];
+        group[v] = number[group[v]];
+      }
+    }
+    bounds = std::move(kept);
+    return joined;
+  }
+};
+
 }  // namespace
 
 Cost objective(const Problem& p, std::span<const std::int64_t> x) {
@@ -286,7 +408,10 @@ bool feasible(const Problem& p, std::span<const std::int64_t> x) {
   return true;
 }
 
-std::optional<std::vector<std::int64_t>> earliest(const Problem& p) {
+std::optional<std::vector<std::int64_t>> earliest(const Problem& whole) {
+  const Rigid rigid(whole);
+  if (rigid.contradiction) return std::nullopt;
+  const Problem& p = rigid.problem;
   // y = -x; x[b] - x[a] <= c is y[a] <= y[b] + c, an arc b -> a. Shortest paths from 0.
   const std::uint32_t n = p.variables;
   std::vector<Int128> y(n, kInf);
@@ -306,10 +431,14 @@ std::optional<std::vector<std::int64_t>> earliest(const Problem& p) {
     if (y[v] == kInf) return std::nullopt;  // unreachable: no earliest point
     x[v] = -std::int64_t(y[v]);
   }
-  return x;
+  return rigid.expand(x);
 }
 
-std::vector<std::int64_t> optimize(const Problem& p, std::vector<std::int64_t> x) {
+std::vector<std::int64_t> optimize(const Problem& whole, std::vector<std::int64_t> from) {
+  const Rigid rigid(whole);
+  const Problem& p = rigid.problem;
+  std::vector<std::int64_t> x(p.variables);
+  for (std::size_t v = 0; v < from.size(); ++v) x[rigid.group[v]] = from[v] - rigid.offset[v];  // the same for each of a set
   // Phase 1: steepest descent, first over coarse moves (a scaled L-natural-convex
   // function stays one, so each scale's optimum is a good start for the next), then
   // over unit moves, after which x is an optimum (the unit criterion is exact).
@@ -327,7 +456,7 @@ std::vector<std::int64_t> optimize(const Problem& p, std::vector<std::int64_t> x
     const Int128 length = curvature(p, down.set, 1) > 0 ? 1 : room(p, x, down.set, -1, 1);
     apply(x, down.set, -1, length);
   }
-  return x;
+  return rigid.expand(x);
 }
 
 }  // namespace palladion::eval::timing

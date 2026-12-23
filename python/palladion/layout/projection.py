@@ -15,7 +15,7 @@ from palladion.core.scene import layout_wire
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 
-from .measure import FlexLayout, GridLayout, LayoutRequest, _affine, _base, _planar_identity, label
+from .measure import FlexLayout, GridLayout, LayoutRequest, _affine, _base, _planar_identity, label, laid_out_path
 
 
 def _identify(out, source):
@@ -51,9 +51,10 @@ def projection_key(request: LayoutRequest, nodes: list[core.Node]):
         elif isinstance(source, core.Path):
             # Raw byte comparisons are valid for the core's own array
             # formats; let Path validate and normalize any other inputs.
-            if getattr(source.verbs, "dtype", None) != "uint8" or getattr(source.points, "dtype", None) != "float64":
+            verbs, points = laid_out_path(source)
+            if getattr(verbs, "dtype", None) != "uint8" or getattr(points, "dtype", None) != "float64":
                 return None
-            payload = (source.verbs.tobytes(), source.points.tobytes())
+            payload = (verbs.tobytes(), points.tobytes())
         elif isinstance(source, core.Text) and not source.children:
             payload = (source.source, source.style)
         elif isinstance(source, core.Equation) and source.engine == fb.TexEngine.Typst and not source.children:
@@ -70,7 +71,7 @@ def projection_key(request: LayoutRequest, nodes: list[core.Node]):
 def _geometry(source, page=None):
     """One leaf payload and, for external TeX, the page supplying its glyphs."""
     if isinstance(source, core.Path):
-        return core.Path(source.verbs, source.points), None
+        return core.Path(*laid_out_path(source)), None
     if isinstance(source, core.Text):
         return core.Text(source.source, style=source.style), None
     if isinstance(source, core.Equation):
@@ -97,7 +98,7 @@ def _geometry(source, page=None):
     raise TypeError(f"{label(source)} is not layout geometry")
 
 
-def _placed(glyph):
+def letter_placed(glyph) -> bool:
     # The stage reads Choice only for a line with a placed glyph. In particular
     # an unplaced line may be animated by choices that read the scene.
     a = _affine(glyph)
@@ -109,6 +110,8 @@ def _leaf(source):
     # A Group measures its whole subtree. A direct typeset item needs only
     # its glyphs: both for their placement and for the re-wrapping check.
     group = isinstance(out, core.Group)
+    if isinstance(out, core.Text) and not any(letter_placed(c) for c in source.children if isinstance(c, core.Glyph)):
+        return out  # letters that stand where the text sets them change nothing, and hold no lines of a width
     if group or isinstance(out, (core.Text, core.Equation)):
         stack = [(source, out, page)]
         while stack:
@@ -127,7 +130,7 @@ def _leaf(source):
                     choices.append((child, projected))
                 if group and child.children:
                     stack.append((child, projected, subpage))
-            if choices and any(_placed(c) for c in parent.children if isinstance(c, core.Glyph)):
+            if choices and any(letter_placed(c) for c in parent.children if isinstance(c, core.Glyph)):
                 for child, glyph in choices:
                     if choice := _base(child, "choice", (), refuse=True):
                         glyph.choice = choice[0]

@@ -3,9 +3,7 @@
 // and sample order whether this group owns one pixel or eight.
 uint finishSample(uint start, int2 p, uint s, Acc a, uint layers) {
     Acc acc = a;
-    uint od = loadMS(gRes.opaqueDraw, p, int(s));
-    float4 oc = od != 0u ? loadMS(gRes.opaqueColor, p, int(s)) : float4(0);
-    uint4 w = endStack(acc, od, oc.rgb, oc.a > 0.5, gScene.step[0].background.rgb);
+    uint4 w = endSample(acc, p, s);
     for (uint k = 0; k < 4; ++k) groupWords[start + 4 * s + k] = w[k];
     groupWords[start + 16 + s] = layers;
     return acc.front;
@@ -20,22 +18,5 @@ void finishPixel(uint start, int2 p, uint front) {
         most = max(most, groupWords[start + 16 + s]);
     }
     if (most > 0) gRes.report->layers.max(most);
-    float4 ow;
-    float3 sm;
-    bool differ;
-    combineSamples(words[0], words[1], words[2], words[3], ow, sm, differ);
-    uint edge = 0;
-    if (differ) {
-        uint base = bumpTakeGuarded((BumpCounter*)gRes.report, 16u);
-        if (!bumpRefused(base)) {
-            for (uint k = 0; k < 16; ++k) gRes.store[base + k] = groupWords[start + k];
-            edge = base / 16 + 1;
-        }
-    }
-    gRes.outOW.Store(p, ow);
-    gRes.outS.Store(p, float4(sm, 0.0));
-    gRes.outEdge.Store(p, edge);
-    if (gRes.entities != nullptr)
-        gRes.outEntity.Store(p, front != kNoDraw ? gRes.entities[entitySlot(front)] : 0u);
-    gRes.outDepth.Store(p, loadMS(gRes.opaqueDepth, p, 0));
+    storePixel(words, p, front);
 }

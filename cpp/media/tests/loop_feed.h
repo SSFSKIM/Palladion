@@ -8,6 +8,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <vector>
 
 namespace palladion::gpu {
 class Device;
@@ -29,6 +30,7 @@ class Feeder {
 public:
     // `why()` says what failed: no device, or no encoder on it.
     Feeder(const VideoFormat&, uint32_t ring, bool validation, bool repeats = true);
+    Feeder(const LoopEncoderOptions&, bool validation);
     ~Feeder();
     const std::string& why() const { return why_; }
 
@@ -36,8 +38,11 @@ public:
     // for one where there is none. The number of pictures the sink says it wrote, and in *failure what it reports.
     uint32_t run(std::span<const uint8_t> nv12, const std::string& output, Fault, std::string* failure,
                  std::span<const uint32_t> counts = {});
+    LoopEncoderSinkOptions sink;  // each run's, beside `output`
+    std::vector<std::shared_ptr<const render::loop::RowHashes>> rows;  // each run's: of its frames, where there are any
     // Of the last run's releases, those that came before the surface was free again. The rule says none.
     uint32_t wokenEarly() const { return wokenEarly_; }
+    uint32_t released() const { return released_; }  // how many the last run's sink made
     const LoopEncoderStats& stats() const { return stats_; }  // the last run's
     uint32_t errors() const;  // the layer's, validation's included
     const std::shared_ptr<LoopEncoder>& encoder() const { return encoder_; }
@@ -50,7 +55,7 @@ private:
     std::shared_ptr<LoopEncoder> encoder_;
     std::shared_ptr<render::loop::Sink> sink_;
     std::string why_;
-    uint32_t wokenEarly_ = 0;
+    uint32_t wokenEarly_ = 0, released_ = 0;
     LoopEncoderStats stats_;
 };
 

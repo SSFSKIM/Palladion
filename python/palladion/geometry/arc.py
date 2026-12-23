@@ -297,7 +297,13 @@ class TipableVMobject(VMobject):
 
 
 class Arc(TipableVMobject):
-    """A circular arc of `angle` from `start_angle`, of `num_components - 1` cubic curves."""
+    """A circular arc about `arc_center`, from the direction `start_angle` through `angle`, in
+    radians, anticlockwise where positive.
+
+        mark = P.Arc(radius=.5, start_angle=0, angle=v.value * P.DEGREES, arc_center=corner)
+
+    Radius, both angles and the centre may follow a value, past half a turn too. It is drawn as
+    `num_components - 1` cubic curves."""
 
     @classified(
         expression=("radius", "start_angle", "angle", "arc_center"),
@@ -394,7 +400,9 @@ class Arc(TipableVMobject):
 
 
 class ArcBetweenPoints(Arc):
-    """An arc from `start` to `end`, of `angle`, or of `radius` (its sign picks the side)."""
+    """An arc from `start` to `end` that turns by `angle`, anticlockwise where positive (from left
+    to right a positive one hangs down, a negative one bows up), or of `radius`, whose sign picks
+    the side. The ends and the angle may follow a value."""
 
     @classified(
         expression=("start", "end", "angle"),
@@ -494,6 +502,9 @@ class TangentialArc(ArcBetweenPoints):
 
 
 class CurvedArrow(ArcBetweenPoints):
+    """An arc from `start_point` to `end_point` with a tip at the end. `angle=` is how far it turns, a
+    quarter turn by default: from left to right a positive one hangs down, a negative one bows up."""
+
     @classified(expression=("start_point", "end_point"))
     def __init__(self, start_point, end_point, **kwargs) -> None:
         from .tips import ArrowTriangleFilledTip
@@ -544,6 +555,7 @@ class Dot(Circle):
                  fill_opacity: float = 1.0, color=WHITE, **kwargs) -> None:
         super().__init__(arc_center=point, radius=radius, stroke_width=stroke_width, fill_opacity=fill_opacity,
                          color=color, **kwargs)
+        self._at_plot_point(point)
 
 
 class AnnotationDot(Dot):

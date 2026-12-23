@@ -53,7 +53,8 @@ enum class HevcRefusal : uint8_t {
     OrderBits,            // the picture order field is too narrow
     OrderFollowsTime,     // `longestRun` in a stream that declares its picture order proportional to time
     PictureBuffer,        // a repeat would need a picture more than the stream's decoded picture buffer
-    Region,               // a skip slice asked for part of a picture
+    Region,               // a skip slice over something else than whole rows of blocks
+    Strips,               // strips that do not make one picture (hevc_strips.h)
     Output,               // the callback refused an access unit
     CallOrder,            // a call outside a part
 };

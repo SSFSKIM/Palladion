@@ -616,11 +616,10 @@ def test_a_parallel_before_a_pin_in_its_chain_is_left_to_the_solve():
         assert [n for n in pars(SL.from_timeline(root, FRAME)) if n.item is outer and n.timed], pin.__name__
 
 
-def test_the_build_holds_a_nested_group_before_a_pin(pld_ir):
+def test_the_build_ends_a_nested_group_with_its_members_before_a_pin(pld_ir):
     """The reader's shape built (`test_a_parallel_before_a_pin_in_its_chain_is_left_to_the_solve`):
-    C begins on frame 120 and D ends on 30, which windows taking the nested group's end as
-    its last child's put on one frame for certain; the model now leaves that Parallel to
-    the solve."""
+    C begins as `Parallel(A, B)` ends, not just in time for X (`group_ends.py`). Before the
+    solve is read the model proves no order there, and leaves that Parallel to the solve."""
     from palladion.timeline import Scene
 
     a, b, c, d, x = (P.FadeIn(m(), key=k) for m, k in
@@ -631,16 +630,16 @@ def test_the_build_holds_a_nested_group_before_a_pin(pld_ir):
     built = pld_ir.build(s)
     assert built.returncode == 0, built.stderr
     span = {lab: (b, e) for lab, b, e in pld_ir.spans()}
-    assert (span["C"], span["D"], span["X"][0]) == ((120, 150), (0, 30), 150), span
+    assert (span["C"], span["D"], span["X"][0]) == ((30, 60), (0, 30), 150), span
     order = SL._Order(SL.from_timeline(s.timeline, s.core.frame), 30.0)
     assert not order.windows
 
 
-def test_the_build_holds_a_nested_group_before_an_empty_group(pld_ir):
+def test_the_build_ends_a_nested_group_with_its_members_before_an_empty_group(pld_ir):
     """The reviewer's case: `Sequential(Parallel(outer, X.at(5)), Sequential())`. The pin
-    holds the enclosing Parallel to X's end, frame 180, and the trailing empty group's wait,
-    measured down the named children to C, holds `Parallel(A, B)`: C plays 150-180, D
-    0-30. The model leaves `outer` to the solve."""
+    holds the enclosing Parallel to X's end, frame 180; the trailing empty group's wait,
+    measured down the named children to C, gains by holding `Parallel(A, B)`, which it may not:
+    C plays 30-60. The model leaves `outer` to the solve."""
     from palladion.timeline import Scene
 
     a, b, c, d, x = (P.FadeIn(m(), key=k) for m, k in
@@ -652,7 +651,7 @@ def test_the_build_holds_a_nested_group_before_an_empty_group(pld_ir):
     built = pld_ir.build(s)
     assert built.returncode == 0, built.stderr
     span = {lab: (b, e) for lab, b, e in pld_ir.spans()}
-    assert (span["C"], span["D"]) == ((150, 180), (0, 30)), span
+    assert (span["C"], span["D"]) == ((30, 60), (0, 30)), span
     tree = SL.from_timeline(s.timeline, s.core.frame)
     stack, timed = [tree], []
     while stack:

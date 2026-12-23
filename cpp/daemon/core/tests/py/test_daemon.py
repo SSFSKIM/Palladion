@@ -2102,6 +2102,29 @@ def test_the_start_line_names_the_limit_in_force_and_its_source(rt, monkeypatch,
     c.stop()
 
 
+def test_the_frame_loop_alone_has_a_daemon_of_its_own(rt, monkeypatch):
+    """One build and one runtime directory: $PALLADION_FRAME_PATH=loop has a daemon of its own, every other value shares
+    one, and each says in its log which it is."""
+    monkeypatch.setenv("PALLADION_RUNTIME_DIR", str(rt.dir))
+    clients = {}
+    for path in ("", "present", "loop"):
+        monkeypatch.setenv("PALLADION_FRAME_PATH", path)
+        c = clients[path] = Client(roots=rt.roots(path or "unset"), daemon=DAEMON, daemon_args=("--test-jobs",), report=lambda _: None)
+        c.connect()
+        assert c.socket.name == f"palladiond-{'loop-' if path == 'loop' else ''}{c.build_id[:32]}.sock"
+        log = c.socket.with_name(c.socket.name + ".log").read_text(errors="replace")
+        [line] = [x for x in log.splitlines() if f"palladiond[{c.pid}]: serving build {c.build_id} at {c.socket}, " in x]
+        assert line.endswith(f", frame path {path if path == 'loop' else 'each request\'s'}"), line
+    assert clients["present"].pid == clients[""].pid != clients["loop"].pid
+    monkeypatch.setenv("PALLADION_FRAME_PATH", "fast")
+    with pytest.raises(DaemonError, match="PALLADION_FRAME_PATH=fast names no renderer"):
+        Client(roots=rt.roots("other"), daemon=DAEMON)
+    with pytest.raises(DaemonError, match="PALLADION_FRAME_PATH=fast names no renderer.*the daemon was not started"):
+        Client(roots=rt.roots("other"), daemon=DAEMON, socket=rt.dir / "other.sock", report=lambda _: None).connect()
+    for c in clients.values():
+        c.stop()
+
+
 @pytest.mark.parametrize("value", ["5m", "-1", " 300", "1e3", "9999999999", "7" * 5000])
 def test_a_variable_that_is_not_whole_seconds_refuses_the_start(rt, monkeypatch, value):
     """A mistyped limit must not leave the hour's default in force unnoticed; however long the

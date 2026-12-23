@@ -2,8 +2,8 @@
 
 Lower the same views as the clip writer. Evaluate all persistent channels
 against one start, then publish them together. A capture with no number
-here is *unknown*, never a live expression in a snapshot. Authored live
-bindings and local geometry survive because released channels aren't written.
+here is *unknown*, never a live expression in a snapshot. A map changes the
+binding itself; a released channel leaves it alone.
 """
 
 from __future__ import annotations
@@ -19,8 +19,12 @@ from palladion.mobject.membership import reachable, scene_affine, scene_linear
 from palladion.mobject.style import undrawn_field
 from palladion.mobject.typeset import Typeset
 
-TRANSFORM = frozenset(("translation", "angle", "rotation", "scale"))
+from .animation import TRANSFORM
+from .mapped import Move, maps
+
 _UNKNOWN = plain_reads._NotNumbers
+_HELD = ("moves a live value that another animation of its play holds (suspend_mobject_updating=True), and "
+         "nothing here says whether the two play at once: the move lasts only where they do not")
 
 
 def _components(value):
@@ -50,8 +54,8 @@ def _world(h, component):
 class Cut:
     """An edit at full progress. Its rate end is proved by ScriptState."""
 
-    def __init__(self, state, item, writing):
-        self.writing = writing
+    def __init__(self, state, item, writing, held):
+        self.writing, self.held = writing, held
         self.state, self.item = state, item
         self.handles = {}
         self.cache = {}
@@ -134,6 +138,39 @@ class Cut:
             start = tuple(h.node.read(prop, i) if i in mark.fields[prop] else x for i, x in enumerate(start))
         return change.value(1., start)
 
+    def _map(self, h, change, item):
+        """Resolve captures at this cut, but keep the map's input live."""
+        from palladion.mobject.values import fold
+
+        def binding(node, prop):
+            x = self.handles.get(id(node))
+            return (node if x is None else self.state.state(x).node).base(prop)
+
+        def value(p, *cur):
+            return change.value(p, cur)
+
+        edit, inputs = Move(item, change.chain, binding).expression(change, value, 1.)
+
+        def substitute(e):
+            if e.op == X.Op.Param:
+                node, prop, i = inputs[e.index - 1]
+                x = self.handles.get(id(node))
+                mark = self.state.unknown.get(id(x)) if x is not None else None
+                if mark and i in mark.fields.get(prop, ()):
+                    raise _UNKNOWN
+                return _components(binding(node, prop))[i]
+
+        for v in edit:
+            try:
+                v, = X.replace_leaves((v,), self._capture)
+                if v.has_time:
+                    v, = self.state.resolve_controls((v,), self.writing)
+                if v.has_time:
+                    raise _UNKNOWN
+                yield fold(X.replace_leaves((v,), substitute)[0])
+            except _UNKNOWN:
+                yield None
+
     def _writes(self):
         from palladion.animation.movement import MoveAlongPath
 
@@ -166,9 +203,17 @@ class Cut:
                     yield h, prop, tuple(map(self._number, _components(record[key]))), True
         historical = self.state._scene().frame_clock == "manim"
         for change in item.changes():
-            if resumes_binding(change.node, change.prop, historical=historical):
-                continue
             h = self.handles[id(change.node)]
+            if resumes_binding(change.node, change.prop, historical=historical):
+                held = self.held.get(id(change.node), False)
+                if historical or held or not maps(item, change.prop):
+                    continue  # the live value comes back at the end
+                if held is None:
+                    self.reason = self.reason or _HELD
+                    yield h, change.prop, (None,) * len(_components(change.node.base(change.prop))), False
+                else:
+                    yield h, change.prop, tuple(self._map(h, change, item)), False
+                continue
             yield h, change.prop, tuple(map(self._number, self._end(h, change))), False
 
     def publish(self):

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# The output kinds' two GPU tests (S16) on this host, through the battery script: `n4-loop-outputs` in
+# The output kinds' GPU tests (S16) on this host, through the battery script: `n4-loop-outputs` in
 # ci/jobs.d/n4-loop.toml. Run from the checkout root, inside tools/env.
 #   cpp/render/loop/check_outputs.sh <directory of the test binaries> <out>
-# pld_loop_output_gpu_test runs on every executor of the host; pld_loop_output_baseline_test on the host's own API
+# pld_loop_output_gpu_test and pld_view3d_raster_gpu_test (the kinds composed from a view's raster, against the passes
+# they replace; its directory is beside the loop's) run on every executor of the host; pld_loop_output_baseline_test on the host's own API
 # alone, since it opens that device whatever executor is named. Each run must have run its cases under validation and
 # say so in its log: the baseline skips, and passes, where no device opens.
 #   cpp/render/loop/check_outputs.sh --log <gpu|baseline> < log
@@ -52,7 +53,9 @@ for name in $(compgen -e); do case "$name" in GTEST_*) unset "$name" ;; esac; do
 
 rc=0
 # A filter, so that the battery script adds no cost run (these binaries have none of its cases).
-GTEST_FILTER='OutputKindsGpu.*' cpp/gpu/testkit/run_battery.sh "$bins/pld_loop_output_gpu_test" "$out/kinds" \
+GTEST_FILTER='OutputKindsGpu.*:FusedOutputsGpu.*' cpp/gpu/testkit/run_battery.sh "$bins/pld_loop_output_gpu_test" "$out/kinds" \
+  --gtest_fail_if_no_test_selected 2>&1 | check_log gpu || rc=1
+GTEST_FILTER='RasterOutputsGpu.*' cpp/gpu/testkit/run_battery.sh "$bins/../view3d/pld_view3d_raster_gpu_test" "$out/raster" \
   --gtest_fail_if_no_test_selected 2>&1 | check_log gpu || rc=1
 GTEST_FILTER='OutputBaseline.*' PALLADION_BATTERY_EXECUTORS="$native" \
   cpp/gpu/testkit/run_battery.sh "$bins/pld_loop_output_baseline_test" "$out/baseline" \

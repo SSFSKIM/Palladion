@@ -137,6 +137,7 @@ class RenderDelegate {
   rhi::Device& device() { return device_; }
   std::uint32_t shutter_steps() const;
   std::uint32_t slots() const;
+  tier0::ThreadPool& workers() { return renderer_->workers(); }  // frame.h
 
   /// FD6's whole input: the snapshot (root FrameSnapshot) and the resources it names.
   frame::Ticket submit(std::span<const std::uint8_t> snapshot, const frame::ResourceFn& resources,

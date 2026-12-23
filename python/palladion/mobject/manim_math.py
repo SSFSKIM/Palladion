@@ -388,14 +388,9 @@ def proportions_along_bezier_curve_for_point(point, control_points, round_to: fl
 
 def remove_list_redundancies(lst: list) -> list:
     """`lst` with each item kept at its last occurrence (Manim's order)."""
-    used = set()
-    reversed_result = []
-    for x in reversed(lst):
-        if id(x) not in used:
-            reversed_result.append(x)
-            used.add(id(x))
-    reversed_result.reverse()
-    return reversed_result
+    if len(lst) < 2:
+        return list(lst)
+    return [*{id(x): x for x in reversed(lst)}.values()][::-1]
 
 
 def list_update(l1: list, l2: list) -> list:

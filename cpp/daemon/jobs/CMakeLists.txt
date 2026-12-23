@@ -45,12 +45,19 @@ add_dependencies(pld_daemon_jobs_wire pld_daemon_jobs_generated)
 target_include_directories(pld_daemon_jobs_wire INTERFACE "${_gen}")
 target_link_libraries(pld_daemon_jobs_wire INTERFACE flatbuffers::flatbuffers)
 
-pld_library(pld_daemon_jobs SOURCES src/jobs.cpp src/chunks.cpp src/png.cpp src/box_filter.cpp src/caption.cpp
+pld_library(pld_daemon_jobs SOURCES src/jobs.cpp src/chunks.cpp src/chunks_present.cpp src/chunks_loop.cpp src/png.cpp
+  src/box_filter.cpp src/caption.cpp
+  DEPS pld_scene pld_package_source pld_coverage2d_frame pld_loop_engine pld_loop_sinks
   PUBLIC_DEPS pld_daemon_build pld_daemon_core pld_render_delegate pld_daemon_lint pld_daemon_jobs_wire pld_media pld_media_chunks)
+
+# chunks_loop.cpp: the frame loop's hardware encoder is there on Linux only.
+target_link_libraries(pld_daemon_jobs PRIVATE $<TARGET_NAME_IF_EXISTS:pld_loop_encoder>)
+target_compile_definitions(pld_daemon_jobs PRIVATE $<$<TARGET_EXISTS:pld_loop_encoder>:PLD_LOOP_ENCODER>)
 
 # The PNG writer, read back by Python's zlib. The probe also times it.
 add_executable(pld-png-probe tests/png_probe.cpp src/png.cpp)
 target_include_directories(pld-png-probe PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(pld-png-probe PRIVATE pld_render_tier0)
 target_compile_options(pld-png-probe PRIVATE -Wall -Wextra)
 add_test(NAME pld_daemon_png
   COMMAND "${PALLADION_PYTHON3}" -m pytest -q -p no:cacheprovider "${CMAKE_CURRENT_SOURCE_DIR}/tests/png_test.py")
@@ -96,7 +103,7 @@ target_include_directories(pld_daemon_session_build_test PRIVATE "${CMAKE_SOURCE
 
 # The jobs in process: refusals that come before a device (jobs_test) and the render-side ones
 # (jobs_gpu_test, on this host's device).
-pld_test(pld_daemon_jobs_test SOURCES tests/jobs_test.cpp DEPS pld_daemon_jobs pld_ir_build)
+pld_test(pld_daemon_jobs_test SOURCES tests/jobs_test.cpp DEPS pld_daemon_jobs pld_ir_build pld_graph)
 target_include_directories(pld_daemon_jobs_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests"
   "${CMAKE_CURRENT_SOURCE_DIR}/src")  # frame_files.h
 pld_test(pld_daemon_jobs_gpu_test SOURCES tests/jobs_gpu_test.cpp tests/cache_jobs_gpu_test.cpp
