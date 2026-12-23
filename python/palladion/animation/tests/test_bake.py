@@ -189,16 +189,16 @@ def test_a_read_the_source_cannot_give_stays_traced_and_raises_where_used():
 
 
 def test_a_concrete_read_inside_an_sdk_method_the_step_calls_is_the_bakes_refusal():
-    """Root I1's refusal raised inside SDK code the step calls (a colour's interpolate takes
-    float() of its alpha) escapes the step: at the step's boundary it is the bake's refusal,
+    """Root I1's refusal raised inside SDK code the step calls (a colour's opacity takes
+    float() of what it is given) escapes the step: at the step's boundary it is the bake's refusal,
     chained from root I1's."""
     from palladion.theme.colors import ManimColor
 
     d = dot("d")
-    red, blue = ManimColor("#ff0000"), ManimColor("#0000ff")
+    red = ManimColor("#ff0000")
 
     def tint(m):
-        m.set_fill(red.interpolate(blue, m.get_x()))
+        m.set_fill(red.opacity(m.get_x()))
 
     with pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ") as e:
         bake.Builder(_Fixed({})).call(d, [(tint, None)], 0)
@@ -264,19 +264,19 @@ def test_a_catch_in_code_placed_beside_the_sdk_is_not_the_sdks_and_latches():
 
 
 def test_a_refusal_the_step_catches_fails_the_call_before_what_escapes_after():
-    """The step catches root I1's refusal of x's read inside a colour's interpolate, then reads
+    """The step catches root I1's refusal of x's read inside a colour's opacity, then reads
     a property with clips as a number, which escapes: the caught refusal is the first forbidden
     operation and fails the call (the latch), chained from the one that escaped."""
     from palladion.core.nodes import Tracked
     from palladion.theme.colors import ManimColor
 
     d, e = dot("d"), dot("e")
-    red, blue = ManimColor("#ff0000"), ManimColor("#0000ff")
+    red = ManimColor("#ff0000")
     animated = Tracked(e.node, type(e.node).fill_opacity)  # e's opacity, which a clip writes
 
     def step(m):
         try:
-            red.interpolate(blue, m.get_x())
+            red.opacity(m.get_x())
         except DiagnosticError:
             float(animated)
 

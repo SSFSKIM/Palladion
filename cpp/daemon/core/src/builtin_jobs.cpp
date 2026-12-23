@@ -73,6 +73,15 @@ void register_builtin_jobs(JobRegistry& registry, bool test_jobs) {
   };
   registry.add("test.hold", Replay::Yes, any_payload, hold);
   registry.add("test.hold_once", Replay::No, any_payload, hold);
+  // Answers at once and holds the worker afterwards.
+  registry.add("test.hold_after", Replay::No, any_payload, [hold](const JobRequest& q) {
+    JobReply reply;
+    reply.after = [hold, path = Bytes(q.payload.begin(), q.payload.end()), roots = q.roots] {
+      hold(JobRequest{"test.hold_after", roots, path, {}, {}});
+      throw JobError("test.hold_after was released");
+    };
+    return reply;
+  });
 
 #if defined(__APPLE__)
   // Reaches Metal's shader compiler service over XPC, as building a renderer does. A

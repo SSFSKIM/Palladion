@@ -426,8 +426,13 @@ Shows place_radial(const Form& x, const Form& y, const scene::Gradient& g, int w
   const Form px = x.plus(-g.from[0]), py = y.plus(-g.from[1]);  // from the first circle's centre
   if (far <= 1e-9 * size) {
     if (std::fabs(dr) <= 1e-9 * size) return Shows::Nothing;  // one circle twice: no point is between them
-    u = px * (1 / std::fabs(dr)), v = py * (1 / std::fabs(dr));
-    l.c = -r0 / dr;
+    double width = std::fabs(dr), first = r0;
+    if (const double steep = std::hypot(px.slope(), py.slope()) / width; pad && steep > kSteepest) {
+      width *= steep / kSteepest * (1 + 1e-12);  // about the ring's middle: an edge it stays
+      first = .5 * (r0 + r1) - std::copysign(.5 * width, dr);
+    }
+    u = px * (1 / width), v = py * (1 / width);
+    l.c = -first / std::copysign(width, dr);
     if (dr < 0) flags |= PLACE_MINUS;
   } else {
     // Along the centres' line, in its length, and across.
@@ -442,8 +447,9 @@ Shows place_radial(const Form& x, const Form& y, const scene::Gradient& g, int w
       const double none = -r0 / dr, ratio = std::fabs(dr) / far;
       const Form a = along.plus(-none);
       double k = ratio * ratio - 1;
-      if (std::fabs(k) < 0x1p-10) k = 0x1p-10;  // a circle through that point leaves no root to take there
-      u = a * (std::sqrt(k + 1) / std::fabs(k)), v = across * (1 / std::sqrt(std::fabs(k)));
+      const bool level = std::fabs(k) < 0x1p-10;  // a circle through that point leaves no root to take there
+      if (level) k = 0x1p-10;
+      u = a * ((level ? std::sqrt(k + 1) : ratio) / std::fabs(k)), v = across * (1 / std::sqrt(std::fabs(k)));
       l = (a * (-1 / k)).plus(none);
       if (k > 0) flags |= dr < 0 ? PLACE_MINUS : 0;
       else {
@@ -479,21 +485,35 @@ C4 ColourList::end(bool last) const {
 C4 ColourList::mean() const { return {words[LIST_MEAN], words[LIST_MEAN + 1], words[LIST_MEAN + 2], words[LIST_MEAN + 3]}; }
 
 std::shared_ptr<const ColourList> colour_list(const scene::StopList& stops, schema::Spread spread) {
-  constexpr size_t kMost = 256;
+  constexpr size_t kMostWords = size_t(4) << 20;  // some thousands of lists: far more than a frame has
+  using Lists = std::list<std::shared_ptr<const ColourList>>;
   static std::mutex mutex;
-  static std::list<std::shared_ptr<const ColourList>> lists;  // the last used first
-  const auto same = [&](const auto& l) { return l->spread == spread && l->stops == stops.hash; };
+  static Lists lists;  // the last used first
+  static std::map<std::pair<std::array<uint8_t, 32>, schema::Spread>, Lists::iterator> known;
+  static size_t words = 0;
+  const std::pair key{stops.hash.bytes, spread};
+  const auto find = [&]() -> std::shared_ptr<const ColourList> {
+    const auto at = known.find(key);
+    if (at == known.end()) return nullptr;
+    lists.splice(lists.begin(), lists, at->second);
+    return lists.front();
+  };
   {
     std::lock_guard lock(mutex);
-    if (const auto at = std::ranges::find_if(lists, same); at != lists.end()) {
-      lists.splice(lists.begin(), lists, at);
-      return lists.front();
-    }
+    if (auto kept = find()) return kept;
   }
   auto made = make_list(stops, spread);
   std::lock_guard lock(mutex);
-  if (std::ranges::none_of(lists, same)) lists.push_front(made);
-  if (lists.size() > kMost) lists.pop_back();
+  if (auto kept = find()) return kept;
+  lists.push_front(made);
+  known.emplace(key, lists.begin());
+  words += made->words.size();
+  while (words > kMostWords && lists.size() > 1) {
+    const ColourList& old = *lists.back();
+    words -= old.words.size();
+    known.erase({old.stops.bytes, old.spread});
+    lists.pop_back();
+  }
   return made;
 }
 

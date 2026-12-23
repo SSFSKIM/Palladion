@@ -13,14 +13,6 @@
 
 namespace palladion::eval {
 
-std::vector<std::uint32_t> ExprNode::operands() const {
-  if (!args.empty()) return args;
-  std::vector<std::uint32_t> out;
-  for (std::uint32_t o : {a, b, c})
-    if (o != kNone) out.push_back(o);
-  return out;
-}
-
 // ------------------------------------------------------------------ marks
 
 namespace {
@@ -176,7 +168,7 @@ std::vector<NodeFacts> validate(const Graph& graph, std::string& error) {
       if (n.index >= (1u << 24)) return fail(i, "the trip count is 2^24 or more (f32 counts below 2^24 exactly)");
       f.states = static_cast<std::uint32_t>(n.args.size() / 2);
     }
-    const std::vector<std::uint32_t> ops = n.operands();
+    const ExprNode::Operands ops = n.operands();
 
     // Types.
     if (row->flags & kVariadic) {

@@ -422,11 +422,16 @@ public:
 
     const VideoFormat& format() const override { return o_.format; }
     uint32_t ring() const override { return uint32_t(slots.size()); }
+    bool takesRows() const override { return false; }
     bool repeats() const { return o_.repeats && noRepeats.empty(); }  // after opened()
     bool strips() const { return o_.strips; }  // asked for; this encoder has none
     std::string opened() override {
         std::unique_lock l(m_);
         opened_.wait(l, [&] { return open_; });
+        return failure_;
+    }
+    std::string refused() const override {
+        std::lock_guard l(m_);
         return failure_;
     }
     LoopEncoderOpening opening() const override {

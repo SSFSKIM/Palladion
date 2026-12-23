@@ -210,6 +210,39 @@ TEST(CoveragePaint, RadialGradients) {
       }
 }
 
+TEST(CoveragePaint, CirclesNearlyAlike) {
+  const auto at = [](const Case& c, int x, int y) {
+    std::vector<PlacedGradient> placed;
+    const Paint p = paint_of(draw_of(c), c.px, 200, 200, placed);
+    return colour_at(p, placed, x, y);
+  };
+  const scene::Affine2d one{1, 0, 0, 1, 0, 0};
+  const auto list = stops({{0, {1, 0, 0, 1}}, {1, {0, 0, 1, 1}}});
+  // A ring far narrower than a pixel is an edge between the two ends' colours, whichever circle is the larger.
+  for (const double width : {1e-3, 1e-5, -1e-3, -1e-5}) {
+    const Case c{radial(list, 100, 100, 50, 100, 100, 50 + width), true, one};
+    const C4 inner = at(c, 100, 100), outer = at(c, 10, 100);
+    EXPECT_EQ(inner, width > 0 ? (C4{1 << 24, 0, 0, 1 << 24}) : (C4{0, 0, 1 << 24, 1 << 24})) << width;
+    EXPECT_EQ(outer, width > 0 ? (C4{0, 0, 1 << 24, 1 << 24}) : (C4{1 << 24, 0, 0, 1 << 24})) << width;
+  }
+  // Two circles beside one another whose radii differ by a hair show what equal ones do.
+  const Case same{radial(list, 40, 100, 20, 140, 100, 20), true, one};
+  for (const double more : {1e-9, 3e-7, 1e-5}) {
+    const Case c{radial(list, 40, 100, 20, 140, 100, 20 + more), true, one};
+    for (const auto& [x, y] : {std::pair{60, 100}, {90, 85}, {120, 118}, {90, 130}})
+      for (size_t k = 0; k < 4; ++k) EXPECT_NEAR(at(c, x, y)[k] * 0x1p-24, at(same, x, y)[k] * 0x1p-24, 1e-4) << more << " at " << x << " " << y;
+  }
+}
+
+TEST(CoveragePaint, AListIsMadeOnceHoweverManyThereAre) {
+  std::vector<std::shared_ptr<const scene::StopList>> many;
+  std::vector<std::shared_ptr<const ColourList>> made;
+  for (int i = 0; i < 1000; ++i) many.push_back(stops({{0, {float(i) / 1000, 0, 0, 1}}, {1, {0, 0, 1, 1}}}));
+  for (const auto& l : many) made.push_back(colour_list(*l, schema::Spread::Pad));
+  for (size_t i = 0; i < many.size(); ++i) EXPECT_EQ(colour_list(*many[i], schema::Spread::Pad), made[i]);
+  EXPECT_NE(colour_list(*many[3], schema::Spread::Repeat), made[3]);
+}
+
 TEST(CoveragePaint, ExactEdges) {
   // A vertical edge a quarter into a pixel.
   const Case c{linear(stops({{.5f, {0, 0, 0, 1}}, {.5f, {1, 1, 1, 1}}}), 0, 0, 200.5, 0), false, {1, 0, 0, 1, 0, 0}};

@@ -347,7 +347,7 @@ inline std::optional<SceneEvaluator> evaluator(const Built& b) {
 
 inline std::vector<std::uint8_t> snapshot_of(const SceneEvaluator& e, std::int64_t frame, std::uint32_t steps = 1) {
   ir::Diagnostics d;
-  auto s = e.snapshot(frame, steps, d);
+  auto s = e.snapshot(frame, {steps}, d);
   EXPECT_TRUE(s) << messages(d);
   return s ? *s : std::vector<std::uint8_t>{};
 }

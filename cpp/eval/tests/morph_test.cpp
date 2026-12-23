@@ -2575,7 +2575,7 @@ TEST(Morph, UnderDeferredBakesAMorphNotBakedYetIsNaNAndRefusedNamingIt) {
   }
   // A frame that draws it is refused, and evaluate_in reports it on its own node.
   ir::Diagnostics shot;
-  EXPECT_FALSE(e->snapshot(15, 1, shot));
+  EXPECT_FALSE(e->snapshot(15, {1}, shot));
   EXPECT_NE(messages(shot).find(morph_msg), std::string::npos) << messages(shot);
   ir::Diagnostics in;
   (void)e->evaluate_in(15 * f.s.frame, InstantState::StepsApplied, in);
@@ -2897,7 +2897,7 @@ TEST(MorphPaint, ShutterStepsAroundThePaintsStartDrawEachStepsValue) {
     for (const std::int64_t frame : {f.paint_start - 1, f.paint_start, f.paint_start + 1}) {
       SCOPED_TRACE(frame);
       const auto bytes = snapshot_of(*e, frame, 8);
-      const std::vector<std::int64_t> times = e->step_times(frame, 8);
+      const std::vector<std::int64_t> times = e->step_times(frame, {8});
       const std::uint32_t n = root(bytes).overlay()->steps()->size();  // 1 where every step is the first
       ASSERT_TRUE(n == 1 || n == 8) << n;
       for (std::uint32_t k = 0; k < 8; ++k) {

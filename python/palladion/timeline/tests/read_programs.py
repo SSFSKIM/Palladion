@@ -16,9 +16,12 @@ from pathlib import Path
 import numpy as np
 
 import palladion as P
+from palladion import expr as X
+from palladion.expr.containers import expressions, mapped
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.client import Client, Roots
 from palladion.mobject import plain_reads, using_measure_provider
+from palladion.mobject.values import fold
 from palladion.runner.measure import DaemonMeasure
 from palladion.timeline.tests.pose_matrix import evaluated
 from palladion_materializer.blobstore.local import BlobStore
@@ -222,6 +225,57 @@ def _package_value(ev, key, read, frame, members):
     return np.asarray(value) / P.mobject.STROKE_WIDTH_UNIT if field == "stroke_width" else value
 
 
+# Reads that take a coordinate, a parameter or a share of a length, of axes, a plot, a number line and an arc.
+ARGUMENTS = {
+    "c2p": lambda v, ax, plot, line, arc: ax.c2p(1, v),
+    "p2c": lambda v, ax, plot, line, arc: ax.p2c((v, .5, 0)),
+    "polar_to_point": lambda v, ax, plot, line, arc: ax.polar_to_point(v, .3),
+    "i2gp": lambda v, ax, plot, line, arc: ax.i2gp(v, plot),
+    "slope_of_tangent": lambda v, ax, plot, line, arc: ax.slope_of_tangent(v, plot),
+    "get_vertical_line": lambda v, ax, plot, line, arc: ax.get_vertical_line(ax.i2gp(v, plot))._pts,
+    "n2p": lambda v, ax, plot, line, arc: line.n2p(v + 1),
+    "p2n": lambda v, ax, plot, line, arc: line.p2n((v, 0, 0)),
+    "point_from_proportion": lambda v, ax, plot, line, arc: arc.point_from_proportion(v / 2)}
+# Those that give a point of the plane, the line or the arc: which, and the point where it was made, for what is
+# passed, the plot's factor and the ends of the axes' range.
+FOLLOWED = {
+    "c2p": ("plane", lambda v, k, lo, hi: (_across(1, lo, hi), v / 4 - .5)),
+    "i2gp": ("plane", lambda v, k, lo, hi: (_across(v, lo, hi), k * v * v / 16 - .5)),
+    "n2p": ("line", lambda v, k, lo, hi: (_across(v + 1, lo, hi), 0)),
+    "point_from_proportion": ("arc", lambda v, k, lo, hi: (np.cos(min(v, 2)) / 2, np.sin(min(v, 2)) / 2))}
+RANGES = (0, 4), (1, 3), (-1, 7)
+
+
+def _across(v, lo, hi):
+    return 2 * (v - lo) / (hi - lo) - 1
+
+
+def _arguments(x, own, objects, at=1.5) -> list:
+    """The reads that do not follow the tracker `x` passed to them, or that give another point at `at`
+    than the read of that number does while the objects' `own` trackers stay where the plays left them
+    (`{node: value}`)."""
+    now = {x.node: at, **own}
+
+    def held(e):
+        if e.op != X.Op.Read or getattr(e.owner, "node", None) is None:
+            return None
+        if e.owner.node in now:
+            return now[e.owner.node]
+        base = e.owner.node.base("value")  # what the range works out from its own tracker
+        return X.replace_leaves((base[e.owner.component],), held)[0]
+
+    wrong = []
+    for name, read in ARGUMENTS.items():
+        got, want = read(x.value, *objects), read(at, *objects)
+        follows = expressions([got, want], [])  # a slope of a curve that bends is no number, whatever it is read at
+        passed = any(e.op == X.Op.Read and e.owner.node is x.node for f in expressions(got, []) for e in X.leaves(f))
+        there = dict(zip(map(id, follows), map(fold, X.replace_leaves(follows, held)), strict=True))
+        got, want = mapped(got, there), np.asarray(mapped(want, there), dtype=float)
+        if not passed or expressions(got, []) or not np.allclose(np.asarray(got, dtype=float), want, atol=1e-9):
+            wrong.append((name, got, want))
+    return wrong
+
+
 def run(doc, exe, tmp, blobs):
     with Client(roots=Roots.for_project(Path(tmp))) as client, using_measure_provider(DaemonMeasure(client.connect)):
         return _run(doc, exe, tmp, blobs)
@@ -249,6 +303,44 @@ def _run(doc, exe, tmp, blobs):
     else:
         s.add(a, b, tracker)
     objects.update(new1=new1, new2=new2)
+    x = P.ValueTracker(.25)  # what the reads below are given, and the dots made of them
+    # What the axes, the plot and the line follow, changed by the plays below as they are moved.
+    # Axes whose range moves are not scaled: where their ticks go is not known to Python then, and the read refused.
+    place = random.Random(doc["seed"])
+    zooms = place.random() < .6
+    k, view, held = P.ValueTracker(1.), P.LiveRange(*RANGES), {"x": .25, "k": 1., "stop": 0}
+    ax = P.Axes(x_range=view if zooms else RANGES[0], y_range=(0, 4), x_length=2, y_length=1)
+    plot, line = ax.plot(lambda v: k.value * v * v / 4, x_range=(0, 4)), P.NumberLine(x_range=view if zooms else RANGES[0], length=2)
+    plane, arc = P.VGroup(ax, plot).shift(3 * P.DOWN), P.Arc(radius=.5, angle=2)
+    s.add(x, k, plane, line, arc)
+    dots = []
+    # Where each stands: (scale, shift) from where it was made. A dot made of a read stands there from then on.
+    parts, stands = {"plane": plane, "line": line, "arc": arc}, {"plane": (1., 3. * P.DOWN), "line": (1., P.ORIGIN), "arc": (1., P.ORIGIN)}
+
+    def moves():
+        """The plays' own changes of these: each moved or scaled, alone or in a group with the dots made of
+        it, while what they follow changes too."""
+        out = []
+        for name, mob in parts.items():
+            mine = [d for d in dots if d[2] == name and place.random() < .5]
+            by, scale = place.choice([.5, -.25]) * P.RIGHT, None if zooms else place.choice([None, .8])
+            whole = (P.VGroup(mob, *(d[0] for d in mine)) if mine else mob).animate(run_time=.1)
+            out.append(whole.shift(by) if scale is None else whole.scale(scale, about_point=P.ORIGIN))
+            for at in (stands, *(d[3] for d in mine)):
+                was, there = at[name]
+                at[name] = (was, there + by) if scale is None else (scale * was, scale * there)
+        for name, value in (("x", place.choice([.5, 1., 2., 3.])), ("k", place.choice([.5, 1., 2.])), ("stop", place.randrange(3))):
+            if place.random() < .5 and (zooms or name != "stop"):
+                held[name] = value
+                out.append(view.to(value, run_time=.1) if name == "stop" else
+                           (x if name == "x" else k).animate(run_time=.1).set_value(value))
+        return out
+
+    def drawn(name, stand):
+        """Where the dot of the read `name` is, now that the plays so far are over."""
+        part, point = FOLLOWED[name]
+        scale, by = stand[part]
+        return scale * np.array([*point(held["x"], held["k"], *RANGES[held["stop"]]), 0.]) + by
     answers, members = [], []
     try:
         for i, items in enumerate(doc["plays"]):
@@ -258,7 +350,11 @@ def _run(doc, exe, tmp, blobs):
             actions = [_make(item, objects, voice, made) for item in items]
             if voice is not None:
                 actions.insert(0, voice)
-            s.play(*actions)
+            s.play(*actions, *moves())
+            wrong += _arguments(x, {k.node: held["k"], view._progress.node: held["stop"]}, (ax, plot, line, arc))
+            new = [(P.Dot(ARGUMENTS[name](x.value, ax, plot, line, arc), key=f"{name}{i}"), name, part, {part: stands[part]})
+                   for name, (part, _) in FOLLOWED.items()]
+            dots += new
             observed = _reads(objects)
             replaced = {x["subject"] for play in doc["plays"][:i + 1] for x in _items(play) if x.get("what") == "replace"}
             for name in [name for name in observed if name[0] in replaced]:
@@ -272,7 +368,8 @@ def _run(doc, exe, tmp, blobs):
                 occupant = follow[occupant]
             members.append((occupant, "b"))
             answers.append(observed)
-            s.wait(1 / doc["fps"])
+            s.play(P.Add(*(d[0] for d in new)), P.Wait(1 / doc["fps"]))
+        s.play(*moves())
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             ev = evaluated(exe, s, Path(tmp), doc["group"] == "flex")
@@ -290,7 +387,12 @@ def _run(doc, exe, tmp, blobs):
     root = package["composition"]["timing"]["root"]
     cuts = [i for i in intervals[root]["children"] if intervals[i]["label"] != "hold"][::2]
     solved = package["baked"]["solved"]
-    for i, (cut, answer) in enumerate(zip(cuts, answers, strict=True)):
+    for dot, name, _, stand in dots:
+        counts["followed"] += 1
+        points, want = ev.points(dot.key, -1), drawn(name, stand)
+        if not np.allclose((points.min(0) + points.max(0)) / 2, want, atol=1e-6):
+            wrong.append((dot.key, points.tolist(), want.tolist()))
+    for i, (cut, answer) in enumerate(zip(cuts[:len(answers)], answers, strict=True)):
         frame = int(solved[cut]["end"])
         for (key, read), got in answer.items():
             if key not in GROUPS and key not in ev.ids:  # a target no play brought in

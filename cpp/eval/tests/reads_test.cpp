@@ -420,7 +420,7 @@ TEST(Reads, ReadDependentClipEndsGiveTheSameFramesInAnyOrder) {
       pool.emplace_back([&, k] {
         for (std::int64_t f = frames - 1 - k; f >= 0; f -= 4) {
           ir::Diagnostics d;
-          if (auto bytes = shared->snapshot(f, steps, d)) threaded[std::size_t(f)] = std::move(*bytes);
+          if (auto bytes = shared->snapshot(f, {steps}, d)) threaded[std::size_t(f)] = std::move(*bytes);
         }
       });
     for (auto& th : pool) th.join();
@@ -1441,7 +1441,7 @@ TEST(ExprPaths, ATrackerDrivenPathIsTheSamePathComputedOutsideAtFramesAndBetween
     ASSERT_EQ(draw->geometry_type(), S::Geometry2D::InlinePath);
     const auto* in = draw->geometry_as_InlinePath();
     EXPECT_EQ(std::vector<std::uint8_t>(in->verbs()->begin(), in->verbs()->end()), verbs_of(TrackedPath::kVerbs));
-    const double v = tp.value(e->step_times(20, 4)[k]);
+    const double v = tp.value(e->step_times(20, {4})[k]);
     EXPECT_EQ(in->points()->Get(1)->x(), float(v));
     EXPECT_EQ(in->points()->Get(2)->y(), float(v * v));
   }
@@ -1659,7 +1659,7 @@ TEST(ExprPaths, FramesAreTheSameBytesInAnyOrderOnAnyThreadWithOrWithoutTheSelfCh
       pool.emplace_back([&, k] {
         for (std::int64_t f = frames - 1 - k; f >= 0; f -= 4) {
           ir::Diagnostics d;
-          if (auto bytes = shared->snapshot(f, steps, d)) threaded[std::size_t(f)] = std::move(*bytes);
+          if (auto bytes = shared->snapshot(f, {steps}, d)) threaded[std::size_t(f)] = std::move(*bytes);
         }
       });
     for (auto& th : pool) th.join();

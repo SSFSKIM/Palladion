@@ -70,8 +70,22 @@ class RenderSettings(object):
             return self._tab.String(o + self._tab.Pos)
         return None
 
+    # RenderSettings
+    def ShutterAngle(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # RenderSettings
+    def ShutterSteps(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
 def RenderSettingsStart(builder):
-    builder.StartObject(4)
+    builder.StartObject(6)
 
 def RenderSettingsAddPreset(builder, preset):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(preset), 0)
@@ -84,6 +98,12 @@ def RenderSettingsAddHeight(builder, height):
 
 def RenderSettingsAddOverlay(builder, overlay):
     builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(overlay), 0)
+
+def RenderSettingsAddShutterAngle(builder, shutterAngle):
+    builder.PrependUint32Slot(4, shutterAngle, 0)
+
+def RenderSettingsAddShutterSteps(builder, shutterSteps):
+    builder.PrependUint32Slot(5, shutterSteps, 0)
 
 def RenderSettingsEnd(builder):
     return builder.EndObject()
@@ -3693,8 +3713,22 @@ class ChunkPlanRequest(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
+    # ChunkPlanRequest
+    def First(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
+        return 0
+
+    # ChunkPlanRequest
+    def End(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
+        return 0
+
 def ChunkPlanRequestStart(builder):
-    builder.StartObject(7)
+    builder.StartObject(9)
 
 def ChunkPlanRequestAddJobsSchema(builder, jobsSchema):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(jobsSchema), 0)
@@ -3716,6 +3750,12 @@ def ChunkPlanRequestAddRenderer(builder, renderer):
 
 def ChunkPlanRequestAddCacheWrite(builder, cacheWrite):
     builder.PrependBoolSlot(6, cacheWrite, 0)
+
+def ChunkPlanRequestAddFirst(builder, first):
+    builder.PrependInt64Slot(7, first, 0)
+
+def ChunkPlanRequestAddEnd(builder, end):
+    builder.PrependInt64Slot(8, end, 0)
 
 def ChunkPlanRequestEnd(builder):
     return builder.EndObject()

@@ -16,11 +16,13 @@ import pytest
 
 from palladion.core import Glyph, Tracker
 from palladion.core.nodes import ReadTarget
+from palladion.glyphs.typeset import UnseenColorWarning
 from palladion.expr import Expr, Op, replace_leaves, time
 from palladion.mobject import ValueTracker, VGroup
 from palladion.tex import DecimalNumber, Integer, Variable
 from palladion.tex.digits import NUMBERS, rounded
 from palladion.tex import MathTex
+from palladion.theme.colors import BLUE, RED, interpolate_color
 from palladion.theme.constants import ORIGIN, RIGHT, UP
 
 
@@ -331,9 +333,32 @@ def test_refused_by_name(fake, what, call, match) -> None:
         call(d)
 
 
-def test_background_rectangle_is_refused(fake) -> None:
-    with pytest.raises(NotImplementedError, match="BackgroundRectangle"):
-        DecimalNumber(time(), include_background_rectangle=True)
+@pytest.mark.parametrize("ask", [lambda v: DecimalNumber(v, include_background_rectangle=True),
+                                 lambda v: DecimalNumber(v).add_background_rectangle()], ids=["made with", "added"])
+def test_a_background_rectangle_follows_the_box_of_the_value_shown(fake, ask) -> None:
+    value = ValueTracker(1.0)
+    d = ask(value.value)
+    rect = d.background_rectangle
+    width = rect.get_right()[0] - rect.get_left()[0]
+    for v in (1.0, 12345.0, -7.5):
+        value.node.value = (v, 0.0)
+        assert resolve(width) == pytest.approx(DecimalNumber(v).width, abs=1e-6)
+    assert d.submobjects[0] is rect and rect.get_fill_opacity() == 0.75
+
+
+def test_a_constant_number_stays_readable_on_its_background_rectangle(fake) -> None:
+    """It has the paint a live number's has, whatever the number's own colour; Manim's takes
+    the number's, and hides it."""
+    d = DecimalNumber(12.5, include_background_rectangle=True, color="#FC6255")
+    live = DecimalNumber(ValueTracker(12.5).value, include_background_rectangle=True, color="#FC6255")
+    paint = [(r.get_fill_color(), r.get_fill_opacity(), r.get_stroke_width())
+             for r in (d.background_rectangle, live.background_rectangle)]
+    assert paint[0] == paint[1] and paint[0][0] != d.get_fill_color() and paint[0][1] == 0.75
+    assert d.submobjects[0] is d.background_rectangle
+    assert d.background_rectangle.width == pytest.approx(DecimalNumber(12.5).width, abs=1e-6)
+
+
+def test_a_constant_number_with_a_background_rectangle_is_not_made_to_follow(fake) -> None:
     d = DecimalNumber(2.0, include_background_rectangle=True)
     with pytest.raises(NotImplementedError, match="include_background_rectangle"):
         d.set_value(time())
@@ -420,3 +445,18 @@ def test_a_plain_read_does_not_hold_back_a_widening(fake) -> None:
         OWN_READS_LIVE.reset(token)
     with pytest.raises(NotImplementedError, match="box was read already"):
         e.set_value(-12345.678)
+
+
+def test_a_live_colour_reaches_every_digit_and_on_the_numbers_own_node_is_warned_of(fake) -> None:
+    """The number's node draws nothing: what is set on it alone would change nothing in the picture."""
+    t = ValueTracker(0)
+    mixed = interpolate_color(RED, BLUE, t.value)
+    d = DecimalNumber(t.value)
+    d.set_color(mixed)
+    d._hand_over()
+    assert all(isinstance(g.node.base("fill_color")[0], Expr) for g in d._glyphs)
+    e = DecimalNumber(t.value)
+    e.node.fill_color = mixed
+    with pytest.warns(UnseenColorWarning, match=r"DecimalNumber: its node's fill_color follows a value, but the node "
+                                                r"draws nothing.*`mob\.set_color\(\.\.\.\)`"):
+        e._hand_over()

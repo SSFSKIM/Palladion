@@ -694,11 +694,11 @@ bool Varies::needed_at(std::uint32_t s, std::int64_t frame) const {
   return x != r && slot < std::prev(x)->end;
 }
 
-void Varies::runs(std::int64_t first, std::int64_t end, std::uint32_t shutter_steps,
+void Varies::runs(std::int64_t first, std::int64_t end, const eval::Shutter& shutter,
                   std::vector<OpenedScene::Run>& out) const {
   const eval::FrameGrid& grid = e_.grid;
   out.clear();
-  const bool never = shutter_steps == 0 || (!presence_ && always_);
+  const bool never = !shutter.fault().empty() || (!presence_ && always_);
   std::size_t at = 0;  // presence off: the first change not over before the pair asked about
   // Presence on: the own changes begun by the pair's last instant and not over before its first, by index.
   std::size_t next = 0;
@@ -706,9 +706,7 @@ void Varies::runs(std::int64_t first, std::int64_t end, std::uint32_t shutter_st
   for (std::int64_t f = first; f < end; ++f) {
     bool holds = !never && f > first && grid.frame_in_range(f - 1) && grid.frame_in_range(f);
     if (holds) {
-      const std::int64_t from = grid.frame_start(f - 1), start = grid.frame_start(f);
-      const std::int64_t to =
-          start + std::int64_t(__int128(shutter_steps - 1) * (grid.frame_start(f + 1) - start) / shutter_steps);
+      const std::int64_t from = grid.frame_start(f - 1), to = eval::step_time(grid, f, shutter, shutter.steps - 1);
       if (!presence_) {
         while (at < changes_.size() && changes_[at].last <= from) ++at;
         holds = at == changes_.size() || changes_[at].first > to;
