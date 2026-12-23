@@ -147,7 +147,7 @@ std::shared_ptr<Client::Link> Client::link() {
   posix_spawnattr_t attributes;
   ::posix_spawnattr_init(&attributes);
   sigset_t none;
-  ::sigemptyset(&none);
+  sigemptyset(&none);  // a macro on macOS
   ::posix_spawnattr_setsigmask(&attributes, &none);  // palladiond's threads may hold signals back
   ::posix_spawnattr_setpgroup(&attributes, 0);       // a terminal's interrupt is palladiond's to answer
   ::posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETPGROUP);
