@@ -131,6 +131,33 @@ class Moves(NamedTuple):
     at: tuple
 
 
+def together(*moves: Moves) -> Moves:
+    """Walks that follow one another, each standing still while another goes: what they add in all. The feet's places are how
+    far they are from their rest, so each walk is made as if it began where the figure was drawn."""
+    first, *more = moves
+    turn, swing, shift, feet, at = dict(first.turn), dict(first.swing), dict(first.shift), list(first.reaches), first.at
+    for m in more:
+        for into, add in ((turn, m.turn), (swing, m.swing)):
+            for j, v in add.items():
+                into[j] = into[j] + v if j in into else v
+        for j, (x, y) in m.shift.items():
+            shift[j] = (shift[j][0] + x, shift[j][1] + y) if j in shift else (x, y)
+        for i, (a, b) in enumerate(zip(feet, m.reaches)):
+            if a.end != b.end:
+                raise ValueError("the walks are of two figures, or of other legs")
+            feet[i] = replace(a, to=(a.to[0] + b.to[0] - b.rest[0], a.to[1] + b.to[1] - b.rest[1]), weight=a.weight + b.weight,
+                              turn=a.turn + b.turn)
+        at = at[0] + m.at[0], at[1] + m.at[1]
+    return Moves(turn, swing, shift, tuple(feet), at)
+
+
+@dataclass(frozen=True)
+class Step(Reach):
+    """A foot's reach, which knows where the foot stands at rest."""
+
+    rest: tuple = (0.0, 0.0)
+
+
 class Walk:
     """The steps of a figure. It goes `by` a distance (below 0: to the left), or puts its feet down at `falls`, how far each
     step has brought it, one after another. `ground` is the ground's height at a place x of the figure's own space.
@@ -360,15 +387,17 @@ class Walk:
             # The head looks where it looked: it takes back most of what the back does.
             turn[spine[-1]] = row["head"] - .8 * row["lean"] - .9 * row["curve"]
         for name, chain in zip(SIDES, self.arms):
-            js, sign = s.chains[chain][-3:], 1 if name == "left" else -1
+            js = s.chains[chain][-3:]
+            sign = s.side[js[0]]
             turn[js[0]] = sign * (row[f"{name} arm"] - .7 * row["lean"] - .5 * row["curve"])
             turn[js[1]] = sign * row[f"{name} elbow"]
             turn[js[2]] = sign * row[f"{name} hand"]
-            shift[js[0]] = (SHOULDERS * self.leg * row["twist"], 0.0)
+            shift[js[0]] = ((sign if name == "left" else -sign) * SHOULDERS * self.leg * row["twist"], 0.0)
         for name, chain in zip(SIDES, self.legs):
             hip, _, foot = s.chains[chain][-3:]
             x, y = s.rest[foot]
-            reaches.append(Reach(foot, (x + row[f"{name} foot x"], y + row[f"{name} foot y"]), weight=row["held"],
-                                 bend=float(self.facing) if self._side(chain) == self.facing else row[f"{name} knee"], soft=SOFT, turn=row[f"{name} foot turn"] * (1 if name == "left" else -1)))
-            shift[hip] = (-HIPS * self.leg * row["twist"], 0.0)
+            reaches.append(Step(foot, (x + row[f"{name} foot x"], y + row[f"{name} foot y"]), weight=row["held"],
+                                 bend=float(self.facing) if self._side(chain) == self.facing else row[f"{name} knee"], soft=SOFT, turn=row[f"{name} foot turn"] * s.side[foot],
+                                rest=(x, y)))
+            shift[hip] = ((-1 if name == "left" else 1) * s.side[hip] * HIPS * self.leg * row["twist"], 0.0)
         return Moves(turn, swing, shift, tuple(reaches), (row["x"], row["y"]))

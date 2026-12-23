@@ -188,3 +188,21 @@ def test_the_engine_places_the_joints_as_python_does(pld_ir, tmp_path) -> None: 
         for j, p in want.items():
             assert abs(number(f[f"{j} place"], "value") - p.x) < 1e-9 and abs(number(f[f"{j} place"], "value", 1) - p.y) < 1e-9, j
             assert abs(math.remainder(number(f[f"{j} turn"], "value") - p.turn, 2 * math.pi)) < 1e-9, j
+
+
+def test_a_figure_from_the_side_and_one_drawn_in_three_quarters() -> None:
+    s = Skeleton(JOINTS, CHAINS, sides=("arm", "leg"), profile=True)
+    assert s.rest["left hand"] == s.rest["right hand"] == JOINTS["hand"]
+    p = s.solve({"left shoulder": .4, "right shoulder": .4}, m=np)
+    assert np.allclose(at(p["left hand"]), at(p["right hand"]))
+    s = Skeleton({**JOINTS, "right shoulder": (.7, 2.9), "right hand": (.6, 1.7)}, CHAINS, sides=("arm", "leg"))
+    assert s.rest["right shoulder"] == (.7, 2.9) and s.rest["left shoulder"] == (1.4, 3.0) and s.rest["right elbow"] == (2 - 1.8, 2.4)
+    with pytest.raises(ValueError, match="right head"):
+        Skeleton({**JOINTS, "right head": (0, 1)}, CHAINS, sides=("arm",))
+
+
+def test_a_joint_shifts_on_what_carries_it() -> None:
+    s = girl()
+    p = s.solve({"chest": math.pi / 2}, shift={"left shoulder": (.1, .2), "right shoulder": (.1, .2)}, m=np)
+    was = s.solve({"chest": math.pi / 2}, m=np)
+    assert np.allclose(at(p["left hand"]) - at(was["left hand"]), (-.2, .1)) and np.allclose(at(p["right hand"]) - at(was["right hand"]), (-.2, -.1))

@@ -55,13 +55,20 @@ class Skeleton:
     """`joints`: a place for each name. `chains`: each a name and the joints along it, `"hips chest neck head"` or a list, every
     joint hanging from the one before it. `sides`: the chains there are two of. The figure faces us, so a joint typed on the
     side of positive x from the root is its left one; the other side is its mirror picture, and the names are "left arm" and
-    "right arm", "left hand" and "right hand" from then on. A chain's first joint is what it hangs from and stays one."""
+    "right arm", "left hand" and "right hand" from then on. A chain's first joint is what it hangs from and stays one.
+
+    `profile=True` is a figure seen from the side: its left and right joints lie one behind the other, and an angle turns both
+    the same way. In any view a joint of a side may be typed by its own name, "right hand" beside "hand", where the two sides are
+    not one picture."""
 
     def __init__(self, joints: Mapping[str, Sequence[float]], chains: Mapping[str, str | Sequence[str]] | None = None,
-                 sides: Iterable[str] = ()):
+                 sides: Iterable[str] = (), *, profile: bool = False):
         rest = {n: (float(p[0]), float(p[1])) for n, p in joints.items()}
         along = {c: tuple(js.split() if isinstance(js, str) else js) for c, js in (chains or {}).items()}
         sides = (sides,) if isinstance(sides, str) else tuple(sides)
+        own = {n: rest.pop(n) for n in [*rest] if n.startswith(tuple(s + " " for s in SIDES))}  # typed for one side
+        for n, p in own.items():
+            rest.setdefault(n.split(" ", 1)[1], p)
         for c, js in along.items():
             for j in js:
                 if j not in rest:
@@ -75,6 +82,9 @@ class Skeleton:
             raise ValueError(f"{sorted(both)[0]!r} is a joint and a chain: a pose would not say which it means")
         root = self._parents(rest, along)[1]
         two = dict.fromkeys(j for c in sides for j in along[c][1:])
+        for n in own:
+            if n.split(" ", 1)[1] not in two:
+                raise ValueError(f"the joint {n!r}: no chain in `sides` holds {n.split(' ', 1)[1]!r}, so there is one of it")
         axis = rest[root][0]
         self.rest: dict[str, tuple[float, float]] = {}
         self.side: dict[str, int] = {}  # 1 for a joint whose angles are counterclockwise, -1 for a right one
@@ -83,7 +93,8 @@ class Skeleton:
                 self.rest[n], self.side[n] = (x, y), 1
                 continue
             for s, name in zip((1, -1), SIDES):
-                self.rest[f"{name} {n}"], self.side[f"{name} {n}"] = (axis + s * abs(x - axis), y), s
+                self.rest[f"{name} {n}"] = own.get(f"{name} {n}") or ((x, y) if profile else (axis + s * abs(x - axis), y))
+                self.side[f"{name} {n}"] = 1 if profile else s
         self.chains: dict[str, tuple[str, ...]] = {}
         for c, js in along.items():
             if c in sides:

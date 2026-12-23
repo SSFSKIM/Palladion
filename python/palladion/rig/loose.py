@@ -14,7 +14,10 @@ from palladion import expr as X
 from palladion.core import Tracker
 from palladion.core.nodes import Updater
 
-from .spring import SETTLED, over
+from .spring import over
+
+#: Nearer to where it goes than this (radians), and as slow a second, a bone stands: a still figure is then a still frame.
+STILL = 1e-5
 
 
 @dataclass(frozen=True)
@@ -66,7 +69,7 @@ def hanging(bones: Sequence, root: Sequence, turn, how: Loose = Loose(), *, duri
             to = way + how.limit * X.tanh(push / how.limit)
             off = t - to
             off, speed = a * off + b * speed, c * off + d * speed
-            still = (abs(off) < SETTLED) & (abs(speed) < SETTLED)
+            still = (abs(off) < STILL) & (abs(speed) < STILL)
             return X.where(still, to, to + off), X.where(still, 0.0, speed)
 
         swung.step("value", swing, during=during, updater=u)

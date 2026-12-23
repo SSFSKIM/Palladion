@@ -95,9 +95,9 @@ class Chain:
         with np.errstate(all="ignore"):
             return np.array([[float(c) for c in v] for v in self.values(np.asarray(joints, float).tolist(), np)])
 
-    def moves(self, joints: Sequence) -> list[tuple]:
+    def moves(self, joints: Sequence, m=X) -> list[tuple]:
         """The values less those at rest: what `Bendable.path` takes. `joints`: the places in the pose, expressions."""
-        return [(x - float(a), y - float(b)) for (x, y), (a, b) in zip(self.values(joints), self.rest)]
+        return [(x - float(a), y - float(b)) for (x, y), (a, b) in zip(self.values(joints, m), self.rest)]
 
     def moved(self, joints) -> np.ndarray:
         """The same in numbers."""

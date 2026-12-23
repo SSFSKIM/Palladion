@@ -1,0 +1,86 @@
+"""What lies on a joint, and what lies between two things that bend: a foot that goes over into its shin, a shoulder into its
+sleeve.
+
+`OnJoint` is one joint's own frame: a point keeps its place on it, turned and carried along. `Between` goes from one way of
+bending to another across a stretch of the drawing, so that one drawing of a whole leg may bend at the knee along its chain and
+turn at the ankle with the foot. Both have the `weights` and `slopes` of `bend.Marks` and `chain.Chain`, so
+`bend.bendable` takes any of them, and a `Between` holds a `Between`."""
+
+from __future__ import annotations
+
+from typing import Sequence
+
+import numpy as np
+
+from palladion import expr as X
+
+
+class OnJoint:
+    """The frame of a joint that stands at `rest`. Its pose is a `skeleton.Placed`: a place and a turn."""
+
+    def __init__(self, rest: Sequence[float]):
+        self.rest_at = np.array(tuple(rest)[:2], dtype=float)
+
+    def __len__(self) -> int:
+        return 3
+
+    def moves(self, placed, m=X) -> list[tuple]:
+        """The values less those at rest."""
+        x, y, turn = placed
+        c, s = m.cos(X.lift(turn) if m is X else turn), m.sin(X.lift(turn) if m is X else turn)
+        return [(x - float(self.rest_at[0]), y - float(self.rest_at[1])), (c - 1.0, s), (-s, c - 1.0)]
+
+    def moved(self, placed) -> np.ndarray:
+        return np.array(self.moves(tuple(map(float, placed)), np), dtype=float)
+
+    def weights(self, points) -> np.ndarray:
+        p = np.asarray(points, dtype=float).reshape(-1, 2) - self.rest_at
+        return np.c_[np.ones(len(p)), p]
+
+    def slopes(self, points) -> np.ndarray:
+        n = len(np.asarray(points, dtype=float).reshape(-1, 2))
+        return np.broadcast_to(np.array([[0.0, 1, 0], [0, 0, 1]]), (n, 2, 3))
+
+
+class Between:
+    """`first` up to the place `a`, `second` from the place `b` on, and smoothly from one to the other on the way."""
+
+    def __init__(self, first, second, a: Sequence[float], b: Sequence[float]):
+        self.first, self.second = first, second
+        self.a = np.array(tuple(a)[:2], dtype=float)
+        d = np.array(tuple(b)[:2], dtype=float) - self.a
+        if not d @ d > 0:
+            raise ValueError("between two ways of bending there is a stretch: `a` and `b` are one place")
+        self.way = d / (d @ d)
+
+    def __len__(self) -> int:
+        return len(self.first) + len(self.second)
+
+    def moves(self, first, second, m=X) -> list[tuple]:
+        """The two poses, each as its own way of bending takes it."""
+        return [*_moves(self.first, first, m), *_moves(self.second, second, m)]
+
+    def moved(self, first, second) -> np.ndarray:
+        return np.concatenate([_moved(self.first, first), _moved(self.second, second)])
+
+    def _share(self, points) -> tuple[np.ndarray, np.ndarray]:
+        u = np.clip((np.asarray(points, dtype=float).reshape(-1, 2) - self.a) @ self.way, 0, 1)
+        return u * u * (3 - 2 * u), (6 * u * (1 - u))[:, None] * self.way
+
+    def weights(self, points) -> np.ndarray:
+        w, _ = self._share(points)
+        return np.c_[(1 - w)[:, None] * self.first.weights(points), w[:, None] * self.second.weights(points)]
+
+    def slopes(self, points) -> np.ndarray:
+        w, d = self._share(points)
+        a, b = self.first.weights(points), self.second.weights(points)
+        return np.concatenate([(1 - w)[:, None, None] * self.first.slopes(points) - d[:, :, None] * a[:, None],
+                               w[:, None, None] * self.second.slopes(points) + d[:, :, None] * b[:, None]], axis=2)
+
+
+def _moves(way, pose, m):
+    return way.moves(*pose, m=m) if isinstance(way, Between) else way.moves(pose, m=m)
+
+
+def _moved(way, pose):
+    return way.moved(*pose) if isinstance(way, Between) else way.moved(pose)
