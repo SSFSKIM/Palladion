@@ -1,0 +1,85 @@
+// What engine.shutter.motion (view3d/shutter.h) takes from a view's surfaces (surfaces.slang): each pixel's nearest one, by how
+// near it is and its draw, and its motion on the screen over the view's part of the shutter. A group is a tile, whose
+// distinct motions it lists. And the same of the layer under the nearest surfaces, for engine.shutter.lookup, in its tiles.
+#include "half16.slang"
+#include "palladion/msaa.slang"
+#include "draw_code.slang"
+#include "surfaces.slang"
+#include "moves.slang"
+#include "distinct.slang"
+
+struct MovedPush {
+    DrawMotion* draws;
+    uint* chunks;    // view3d::chunk_draws' words
+    uint4* rest;     // Surfaces', whose textures are below
+    List* own;       // the tile's list, row after row; csMovedUnder's: the tiles, x | y << 16
+    uint2 size;
+    float scale;     // of the way between the two ends, where the later one is short of the interval's
+    float tolerance; // px between motions that count as one
+    float2 depth;    // the raster's depth at a distance (view3d::raster_depth)
+    uint perspective;
+    uint pad;
+    DescriptorHandle<Texture2D<uint2>> k;
+    DescriptorHandle<Texture2D<uint2>> s;
+    DescriptorHandle<Texture2D<uint>> more;
+    DescriptorHandle<WTexture2D<uint2>> near;  // one over the distance, for an orthographic camera too; and one more than the draw, 0 for none
+    DescriptorHandle<WTexture2D<float2>> motion;
+    DescriptorHandle<Texture2DMS<float4>> shapes;  // shape.slang's, where some draw changes its shape
+};
+[[vk::push_constant]] ConstantBuffer<MovedPush> g;
+
+float2 moved<let shapes : bool>(int2 xy) {
+    const uint2 k = g.k.Load(int3(xy, 0));
+    const uint count = k.y >> 28;
+    uint2 near = uint2(0);
+    float2 motion = float2(0);
+    if (count != 0u) {
+        float away = asfloat(k.x);
+        uint triangle = g.s.Load(int3(xy, 0)).y;
+        if (count > 1u) {
+            const uint first = g.more.Load(int3(xy, 0));
+            for (uint i = 0; i + 1u < count; ++i) {
+                const uint4 r = g.rest[first + i];
+                if (asfloat(r.x) < away) {
+                    away = asfloat(r.x);
+                    triangle = r.w;
+                }
+            }
+        }
+        const uint draw = g.chunks[1u + ((triangle - 1u) >> g.chunks[0])];
+        near = uint2(asuint(1.0 / max(away, 1e-6)), draw + 1u);
+        const DrawMotion d = g.draws[draw];
+        if (shapes && changes(d)) motion = shapeMotion(g.shapes, xy, drawCode(draw, false));
+        else motion = motionOf(d, xy, g.depth.x + (g.perspective != 0u ? g.depth.y / away : g.depth.y * away), g.scale);
+    }
+    g.near.Store(xy, near);
+    g.motion.Store(xy, motion);
+    return motion;
+}
+void tile<let shapes : bool>(uint2 group, uint2 place, uint i) {
+    const uint2 xy = group * 16u + place;
+    const bool ours = all(xy < g.size);
+    if (i == 0u) sharedGlass = 0u;
+    sharedMotion[i] = 0u;
+    if (ours) sharedMotion[i] = packed(moved<shapes>(int2(xy)));
+    GroupMemoryBarrierWithGroupSync();
+    distinct(i, ours, kMost, g.tolerance, g.own + group.y * ((g.size.x + 15u) / 16u) + group.x);
+}
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csMoved(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { tile<false>(gid.xy, lid.xy, i); }
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csMovedShapes(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { tile<true>(gid.xy, lid.xy, i); }
+
+void under<let shapes : bool>(uint group, uint2 place) {
+    const uint at = ((uint*)g.own)[8u + group];
+    const uint2 xy = uint2(at & 0xffffu, at >> 16u) * 16u + place;
+    if (all(xy < g.size)) moved<shapes>(int2(xy));
+}
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csMovedUnder(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { under<false>(gid.x, lid.xy); }
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csMovedUnderShapes(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { under<true>(gid.x, lid.xy); }

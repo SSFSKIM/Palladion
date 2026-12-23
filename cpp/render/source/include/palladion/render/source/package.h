@@ -91,9 +91,6 @@ struct OverlayStores {
   static OverlayStores make();
 };
 
-// Opens the refusal of a frame whose lamps cast shadows, by a source that cannot draw them. Whoever draws it another way
-// says so with the picture.
-inline constexpr char kNoShadows[] = "SHADOWS_NEED_RAYS";
 // From a frame's description to what the loop draws of it: its graph, the plan of that, and what its nodes read on the
 // CPU. The one way there, for a package's frames (PackageSource) and for a description that no package gave, such as a
 // closed-form fixture's (tests/closedform.cpp). Any thread.

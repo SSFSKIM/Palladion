@@ -102,6 +102,7 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
 
 bool reads_view(std::string_view kind) {
   return kind == "engine.view3d" || kind == kShutter || kind == kSurfaces || kind == kLit || kind == kWideSurfaces || kind == kWideLit ||
+         kind == kShutterMotion || kind == kShutterLookup || kind == kShutterGlass ||
          kind == kFrontSurfaces || kind == kWideFrontSurfaces || kind == kWideUnderSurfaces ||
          kind.starts_with(kKeySurfaces);
 }
@@ -466,8 +467,8 @@ bool opaque_fits(const FitContext& c) {
   return c.within(counts);
 }
 
-// The step that lights a view: its own, but for lit.h's kWideLit, which says.
-U light_of(const Node& view) { return view.params[view.kind && view.kind->id == kWideLit ? 3 : 2].u; }
+// The step that lights a view: its own, but for lit.h's kWideLit and what lies over that, which say.
+U light_of(const Node& view) { return view.params[view.kind && (view.kind->id == kWideLit || view.kind->id == kShutterGlass) ? 3 : 2].u; }
 
 // Why the view's node is not the one that this frame's data was prepared for, or "".
 std::string mismatch(const SizeContext& c, const FrameData& f) {
@@ -1163,9 +1164,9 @@ void record_addresses(RecordContext& c, gpu::Pipeline* pipeline, bool lit) {
   e->end();
 }
 
-static void draw(RecordContext& c, gpu::Pipeline* pipeline, std::span<const U> draws, gpu::Pipeline* open) {
+static void draw(RecordContext& c, gpu::Pipeline* pipeline, std::span<const U> draws, gpu::Pipeline* open, bool keep_depth = false) {
   const auto& f = frame(c.frame);
-  gpu::Attachment targets[] = {{.use = 2}, {.use = 3, .store = false}};
+  gpu::Attachment targets[] = {{.use = 2}, {.use = 3, .store = keep_depth}};
   if (open) targets[1].clearDepth = 1;  // the nearest there is: nothing is drawn but where a tile is opened
   auto* e = c.list.render(c.pass, targets, {});
   if (!e) return;
@@ -1182,10 +1183,10 @@ static void draw(RecordContext& c, gpu::Pipeline* pipeline, std::span<const U> d
   if (draw_meshes(c, *e, pipeline, push, f, draws, kStepUses, c.nodes.front()->params[2].u)) e->end();
 }
 
-void record(RecordContext& c, gpu::Pipeline* pipeline, std::span<const U> over) {
+void record(RecordContext& c, gpu::Pipeline* pipeline, std::span<const U> over, bool keep_depth) {
   auto draws = frame(c.frame).view3d.opaque;
   draws.insert(draws.end(), over.begin(), over.end());
-  draw(c, pipeline, draws, nullptr);
+  draw(c, pipeline, draws, nullptr, keep_depth);
 }
 void record_under(RecordContext& c, gpu::Pipeline* pipeline, gpu::Pipeline* open) { draw(c, pipeline, frame(c.frame).view3d.opaque, open); }
 
@@ -1224,6 +1225,7 @@ PassTemplate build(gpu::DeviceClass c, const NodeShape& view, const Own& o) {
                   use(o.depth, Read, fr), use(o.color, Read, fr), use(o(Heads), ReadWrite, fr), use(o(Pools), ReadWrite, fr),
                   use(o(Nodes), Write, fr), use(o(Extent), Write, gpu::kStageDepthTarget)}, {}, {}};
   p.cost = raster_cost(c == gpu::DeviceClass::AppleTile, "transparent");
+  if (o.lit != Own::kNot) p.uses.push_back(use(o.lit, Read, fr));
   use_surfaces(p, view);
   return p;
 }
@@ -1237,7 +1239,7 @@ PassTemplate resolve(const Own& o) {
   PassTemplate p{"tail", Compute, 0, Axis::Band,
                  {use(o(Indirect), Read, gpu::kStageIndirect), use(o.uniforms, Read, kStageCompute), use(o.records, Read, kStageCompute),
                   use(o(Heads), ReadWrite, kStageCompute), use(o(Nodes), Read, kStageCompute), use(o(Pools), ReadWrite, kStageCompute),
-                  use(o.color, Read, kStageCompute)}, {}, {}};
+                  use(o.lit == Own::kNot ? o.color : o.depth, Read, kStageCompute)}, {}, {}};
   p.cost = Cost{Cost::Fs::fs(1'000 * tail::rates(false).fixed), {}, {{"peak page work ps", Cost::Fs::fs(1'000)}}};
   return p;
 }
@@ -1265,7 +1267,7 @@ bool sizes(const SizeContext& c, U width, U height, U views, const Own& o, Sizes
   return true;
 }
 
-void upload(const CpuContext& c, U views, const Own& o) {
+void upload(const CpuContext& c, U views, const Own& o, U sample_words) {
   const auto& v = frame(c.frame).view3d;
   std::uint64_t written = 0;
   const auto put = [&](Slot s, auto data) {
@@ -1274,8 +1276,8 @@ void upload(const CpuContext& c, U views, const Own& o) {
     std::memcpy(to.data(), data.data(), data.size_bytes());
     written += data.size_bytes();
   };
-  // No pixel keeps its samples: the header's own pool for them stays empty.
-  Header header{{0, U(c.sizes.slots[o(Nodes)] / 4)}, {0, 16}, 0, 0, {}};
+  // Where no pixel keeps its samples the header's own pool for them stays empty.
+  Header header{{0, U(c.sizes.slots[o(Nodes)] / 4)}, {0, sample_words ? sample_words : 16}, 0, 0, {}};
   const auto q = pages(c.sizes);
   for (U i = 0; i < 4; ++i) header.queues[i].capacity = 2 * q.deep.tickets[i];
   header.lists.capacity = 2 * q.lists.tickets;
@@ -1287,28 +1289,32 @@ void upload(const CpuContext& c, U views, const Own& o) {
   if (auto* counts = regions::CounterScope::current()) counts->view_stream_bytes += written;
 }
 
-Judgement judge(U views, std::span<const std::byte> report) {
+Judgement judge(U views, std::span<const std::byte> report, bool samples) {
   Judgement all;
   for (U v = 0; v < views; ++v) {
     const auto words = report.size() >= (v + 1) * sizeof(Header) ? report.subspan(v * sizeof(Header), sizeof(Header)) : std::span<const std::byte>{};
     const auto one = judge_pools(false, false, {&words, 1});
     for (U k = 0; k < one.count; ++k) all.overflowed(one.overflows[k].capacity, one.overflows[k].demand);
     for (U k = 0; k < one.needed_count; ++k)
-      if (one.needs[k].capacity != 1) all.needed(one.needs[k].capacity, one.needs[k].demand);  // no pixel keeps its samples
+      if (samples || one.needs[k].capacity != 1) all.needed(one.needs[k].capacity, one.needs[k].demand);  // no pixel keeps its samples
   }
   return all;
 }
 
 // The arguments for tail_fours.slang's groups in the first two classes, as VulkanCore has them.
-std::vector<std::shared_ptr<const gpu::ShaderModule>> modules() {
+std::vector<std::shared_ptr<const gpu::ShaderModule>> modules(bool lit) {
+  if (lit)
+    return {shaders::view_lit_build(), shaders::view_lit_card_build(), shaders::tail_args(), shaders::view_given_tail_32(),
+            shaders::view_given_tail_128(), shaders::view_given_tail_512(), shaders::view_given_tail_4096(), shaders::view_given_lists()};
   return {shaders::view_glass_build(), shaders::view_glass_card_build(), shaders::tail_args(), shaders::view_glass_tail_32(),
           shaders::view_glass_tail_128(), shaders::view_glass_tail_512(), shaders::view_glass_tail_4096(), shaders::view_glass_lists()};
 }
-std::vector<ExecPipeline> pipelines() {
-  const auto m = modules();
+std::vector<ExecPipeline> pipelines(bool lit) {
+  const auto m = modules(lit);
+  const std::string name = lit ? "shutter.given.glass" : "shutter.glass";
   std::vector<ExecPipeline> out;
   for (bool card : {false, true}) {
-    auto p = raster_step::pipeline(card ? "shutter.glass.cards" : "shutter.glass");
+    auto p = raster_step::pipeline(card ? name + ".cards" : name);
     p.colors.clear();
     p.module = m[card];
     p.depthCompare = gpu::CompareOp::Always;
@@ -1317,9 +1323,9 @@ std::vector<ExecPipeline> pipelines() {
     p.fragment = card ? "fsCardBuild" : "fsBuild";
     out.push_back(p);
   }
-  out.push_back(gpu::ComputePipelineDesc{m[2], "csFoursArgs", "shutter.glass.arguments"});
-  for (U k = 0; k < 4; ++k) out.push_back(gpu::ComputePipelineDesc{m[3 + k], "csTail", "shutter.glass.tail" + std::to_string(k)});
-  out.push_back(gpu::ComputePipelineDesc{m[7], "csLists", "shutter.glass.lists"});
+  out.push_back(gpu::ComputePipelineDesc{m[2], "csFoursArgs", name + ".arguments"});
+  for (U k = 0; k < 4; ++k) out.push_back(gpu::ComputePipelineDesc{m[3 + k], "csTail", name + ".tail" + std::to_string(k)});
+  out.push_back(gpu::ComputePipelineDesc{m[7], "csLists", name + ".lists"});
   return out;
 }
 
@@ -1327,7 +1333,7 @@ void record_clear(RecordContext& c) { c.list.fill(c.pass, 0, c.sizes.slots[c.tmp
 void record_initialize(RecordContext& c) { c.list.copy(c.pass, 0, 0, c.sizes.slots[c.tmpl.uses[0].slot.index]); }
 void record_report(RecordContext& c) { record_initialize(c); }
 
-void record_build(RecordContext& c, std::span<gpu::Pipeline* const> pipelines, U view, U step, const raster_step::Target& t) {
+void record_build(RecordContext& c, std::span<gpu::Pipeline* const> pipelines, U view, U step, const raster_step::Target& t, bool lit) {
   const auto& f = frame(c.frame);
   const gpu::Attachment extent{.use = 10, .discard = true, .store = false};
   auto* e = c.list.render(c.pass, {&extent, 1}, {0, 0, c.width + 2 * t.margin, c.height + 2 * t.margin});
@@ -1337,8 +1343,9 @@ void record_build(RecordContext& c, std::span<gpu::Pipeline* const> pipelines, U
   push.step = addr(0), push.draws = addr(1);
   push.opaque_depth = e->handle(c.uses[5][0]), push.opaque_draw = e->handle(c.uses[6][0]);
   push.heads = addr(7), push.counter = addr(8) + view * sizeof(Header), push.nodes = addr(9);
+  if (lit) push.shaded = addr(kGlassUses) + lit_step::head_words(*c.nodes.front()) * sizeof(Bytes);
   e->bump({8, view * sizeof(Header), U(c.sizes.slots[c.tmpl.uses[9].slot.index] / 4), 8, 0, gpu::BumpForm::Guarded});
-  if (!draw_meshes(c, *e, pipelines[0], push, f, f.view3d.translucent, kGlassUses, step)) return;
+  if (!draw_meshes(c, *e, pipelines[0], push, f, f.view3d.translucent, kGlassUses + lit, step)) return;
   if (!f.view3d.glyphs.empty()) {
     push.glyphs = addr(2), push.curves = addr(3), push.words = addr(4);
     push.draw = 0;
@@ -1375,12 +1382,13 @@ struct Resolve {
 };
 static_assert(sizeof(Resolve) == shaders::push::view_glass_lists::gScene::size && sizeof(Resolve) <= gpu::kPushBytes);
 
-void record_resolve(RecordContext& c, gpu::PassEncoder& e, std::span<gpu::Pipeline* const> pipelines, U view, Bytes pixels, Bytes layer) {
+void record_resolve(RecordContext& c, gpu::PassEncoder& e, std::span<gpu::Pipeline* const> pipelines, U view, Bytes pixels, Bytes layer, U sample_words) {
   const auto q = pages(c.sizes);
   const auto page = q.page(c.repetition);
   const auto addr = [&](U i) { return e.address(c.uses[i][0]); };
   const Resolve push{addr(1), addr(2), addr(3), addr(4), addr(5) + view * sizeof(Header) + kReport, page.count,
                      page.count ? U(tail::scratch_words(pixels) + 2 * page.first) : 0, layer};
+  if (sample_words) e.bump({5, view * sizeof(Header) + kReport, sample_words, 16, 0, gpu::BumpForm::Guarded});
   e.dispatchIndirect(pipelines[3 + page.bucket], &push, sizeof push, c.uses[0][0], Bytes(c.repetition) * 12);
 }
 

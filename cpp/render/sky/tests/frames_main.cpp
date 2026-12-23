@@ -63,7 +63,7 @@ int main(int argc, char** argv) try {
   std::map<std::string, U> keys;
   for (std::size_t k = 0; k < asked.size(); ++k) {
     ir::Diagnostics d;
-    const auto desc = workers->describe(asked[k], eval::Shutter{}, d);
+    const auto desc = workers->describe(asked[k], {}, d);
     std::string seen;
     if (desc && desc->around)
       for (const auto& key : desc->around->keys) seen += (seen.empty() ? "\"" : ",\"") + key.seen->digest.hex().substr(0, 8) + "\"", ++keys[key.seen->digest.hex()];

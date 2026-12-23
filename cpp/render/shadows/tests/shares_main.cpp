@@ -5,6 +5,9 @@
 //   pld-lamp-shares time PACKAGE FRAMES FROM [WIDTH HEIGHT [STEPS STEP [SHARED OWN]]]
 //       Consecutive frames, nothing read back: each pass's milliseconds, the middle of FRAMES.
 //
+// WHOLE=1 asks over the whole shutter, for the view at STEP; FROM=k does too, of a second view whose first is at step k.
+// FINE=n compares a view over the whole shutter with many rays at 8 n moments of it: STEPS is 8 n then.
+//
 // One JSON object a line on standard output.
 #include <chrono>
 #include <fstream>
@@ -23,11 +26,11 @@ U number(std::size_t k, U otherwise) { return k < args.size() ? U(std::stoul(arg
 
 struct Opened {
   std::shared_ptr<source::SceneWorkers> workers;
-  eval::Shutter shutter;
+  source::Blur blur;
   regions::ResourceFn resources;
   std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame) const {
     ir::Diagnostics diagnostics;
-    auto d = workers->describe(frame, shutter, diagnostics);
+    auto d = workers->describe(frame, blur, diagnostics);
     for (const auto& item : diagnostics.items()) std::cerr << item.to_json() << '\n';
     return d;
   }
@@ -38,8 +41,33 @@ void opened(const World& w, const std::string& package, Opened& o) {
   for (const auto& item : diagnostics.items()) std::cerr << item.to_json() << '\n';
   ASSERT_TRUE(scene);
   o.workers = std::make_shared<source::SceneWorkers>(scene);
-  o.shutter = eval::Shutter::of(*w.settings);
+  o.blur.shutter = eval::Shutter::of(*w.settings);
   o.resources = [scene](const ir::Hash& id) { return scene->evaluator().resource(id).value_or(std::span<const std::uint8_t>{}); };
+}
+/// A frame of 8 n steps as one of 9, whose moments show the j-th of each n steps, and whose step 4, which none does, is
+/// `view`'s.
+std::shared_ptr<const scene::FrameDescription> thinned(const scene::FrameDescription& d, U n, U j, U view) {
+  const auto pick = [&](auto& v, std::size_t each = 1) {
+    if (v.size() != 8 * n * each) return;
+    std::remove_reference_t<decltype(v)> out;
+    for (U s = 0; s < 9; ++s) {
+      const std::size_t at = s == 4 ? view : n * (s < 4 ? s : s - 1) + j;
+      out.insert(out.end(), v.begin() + at * each, v.begin() + (at + 1) * each);
+    }
+    v = std::move(out);
+  };
+  auto out = std::make_shared<scene::FrameDescription>(d);
+  auto v = std::make_shared<scene::View>(*d.view);
+  auto s = std::make_shared<scene::Scene3>(*d.scene3);
+  pick(v->steps), pick(s->sky.values), pick(s->fill.values);
+  for (auto& l : s->lamps) pick(l.value.values);
+  for (auto& w : s->draws) {
+    pick(w.model);
+    if (w.kernel.leaf_count) pick(w.kernel.params, w.kernel.leaf_count);
+  }
+  v->hash.bytes[0] ^= U(j + 1), s->hash.bytes[0] ^= U(j + 1);
+  out->view = v, out->scene3 = s;
+  return out;
 }
 double middle(std::vector<double> v) {
   std::ranges::sort(v);
@@ -56,9 +84,19 @@ TEST(Package, LampShares) {
   w.ask->width = number(4, 1920), w.ask->height = number(5, 1080);
   w.ask->step = number(7, 0);
   w.ask->rays = {number(8, 4), number(9, 16)};
+  w.ask->rays.board = std::getenv("BOARD") != nullptr;
   w.ask->exact = look ? number(10, 1024) : 0, w.ask->read = look;
   if (const char* from = std::getenv("FROM")) w.ask->from = U(std::atoi(from)), w.ask->whole = true;  // the light of a first view at that step
   ASSERT_NO_FATAL_FAILURE(w.open(number(6, 1)));
+  if (std::getenv("WHOLE")) w.ask->whole = true;
+  const U fine = std::getenv("FINE") ? U(std::atoi(std::getenv("FINE"))) : 0;
+  std::unique_ptr<World> many;
+  if (fine) {
+    many = std::make_unique<World>(*dev);
+    *many->ask = *w.ask;
+    many->ask->step = 4, many->ask->from.reset(), many->ask->whole = true, w.ask->exact = 0;
+    ASSERT_NO_FATAL_FAILURE(many->open(9));
+  }
   Opened o;
   ASSERT_NO_FATAL_FAILURE(opened(w, args.at(1), o));
   const auto report = [&] {
@@ -78,6 +116,15 @@ TEST(Package, LampShares) {
         continue;
       }
       ASSERT_NO_FATAL_FAILURE(w.frame(d, o.resources, o.workers->formulas));
+      if (fine) {
+        std::vector<Seen> sum(w.seen.size());
+        for (U j = 0; j < fine; ++j) {
+          ASSERT_NO_FATAL_FAILURE(many->frame(thinned(*d, fine, j, w.ask->step), o.resources, o.workers->formulas));
+          for (std::size_t k = 0; k < sum.size(); ++k)
+            for (int c = 0; c < 4; ++c) sum[k].exact[c] += many->seen[k].exact[c] / float(fine), sum[k].arrived[c] += many->seen[k].arrived[c] / float(fine);
+        }
+        for (std::size_t k = 0; k < sum.size(); ++k) std::memcpy(w.seen[k].exact, sum[k].exact, 16), std::memcpy(w.seen[k].arrived, sum[k].arrived, 16);
+      }
       std::ofstream out(args.at(2) + "-" + f + ".f32", std::ios::binary);
       out.write(reinterpret_cast<const char*>(w.seen.data()), std::streamsize(w.seen.size() * sizeof(Seen)));
       double off = 0;
