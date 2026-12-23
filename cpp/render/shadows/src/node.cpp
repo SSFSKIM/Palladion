@@ -163,6 +163,7 @@ A upload(const CpuContext& c, const Rays& rays, std::size_t scenes, U own) {
   put_lamps(d, a, f);
   put_points(rays.shared, f);
   f.rays = rays.shared, f.own = rays.own;
+  if (const char* apart = std::getenv("APART")) f.apart = U(std::atoi(apart));
   f.solid = scenes == 2 || !some_glass(n);
   put_glass(regions::FrameContext::from(c.frame).producers.rays.get(), f);
   f.room = U(c.sizes.output_bytes[0][kRest] / 4);

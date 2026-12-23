@@ -242,6 +242,18 @@ void csRest(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : S
                     towards(lampAt(f, j, a), spot.at + spot.across * a.pixel.x + spot.down * a.pixel.y, a.lamp, spot.normal, far, weight);
                     if (weight > 0.0) o.arrived = weight * light0[j], o.sent = weight, o.width = width0[j], o.met = width0[j] > 0.0 ? 1.0 : 0.0;
                 }
+#ifdef GLASS
+                if (f->apart != 0u) {
+                    // What the glass lets by changes little over a lamp: the first ray's stands for all, and neighbours
+                    // share theirs as they share the rest.
+                    Asked by = {};
+                    if (light0[j] > 0.0) by.arrived = light0[j], by.sent = 1.0;
+                    else ask<Asks::Glass>(g.scene, g.glass, f, j, spot, pointFor(f, j, spot, share * f->rays + first), f->mask, by);
+                    o.arrived = light0[j] > 0.0 ? o.sent : 0.0;
+                    for (uint t = 1; t < f->rays; ++t) ask<Asks::Opaque>(g.scene, g.glass, f, j, spot, pointFor(f, j, spot, share * f->rays + (t ^ first)), f->mask, o);
+                    if (by.sent > 0.0) o.arrived *= by.arrived / by.sent;
+                } else
+#endif
                 for (uint t = 1; t < f->rays; ++t) ask(g.scene, g.glass, f, j, spot, pointFor(f, j, spot, share * f->rays + (t ^ first)), f->mask, o);
                 if (o.sent > 0.0) light[j] = o.arrived / o.sent;
                 if (o.met > 0.0) width[j] = o.width / o.met;
@@ -416,6 +428,14 @@ void csOwn(uint3 id : SV_DispatchThreadID) {
         if ((what >> (2u + j) & 1u) == 0u || !faces(f->lamp[j], spot)) continue;
         Asked o = {};
         const uint table = f->lamp[j].kind == kCastSun ? 0u : 1u;
+#ifdef GLASS
+        if (f->apart != 0u) {
+            Asked by = {};
+            for (uint t = 0; t < f->own; ++t) ask<Asks::Opaque>(g.scene, g.glass, f, j, spot, f->point[table][(16u * set + t) & (64u * f->rays - 1u)], f->mask, o);
+            for (uint t = 0; t < f->apart; ++t) ask<Asks::Glass>(g.scene, g.glass, f, j, spot, f->point[table][(16u * set + t) & (64u * f->rays - 1u)], f->mask, by);
+            if (by.sent > 0.0) o.arrived *= by.arrived / by.sent;
+        } else
+#endif
         for (uint t = 0; t < f->own; ++t) ask(g.scene, g.glass, f, j, spot, f->point[table][(16u * set + t) & (64u * f->rays - 1u)], f->mask, o);
         light[j] = o.sent > 0.0 ? o.arrived / o.sent : 1.0;
     }

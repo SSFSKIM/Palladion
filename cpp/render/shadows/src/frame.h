@@ -26,7 +26,9 @@ static_assert(sizeof(CastPoint) == 32);
 struct Frame {
   view3d::SurfaceCamera camera;
   std::uint32_t lamps, rays, own, mask, room, list, turning, solid;
-  float glass_lo[3], pad0, glass_hi[3], pad1;  // what everything translucent that casts lies within
+  float glass_lo[3];    // what everything translucent that casts lies within
+  std::uint32_t apart;  // rays that ask it apart from what is opaque, or 0
+  float glass_hi[3], pad;
   CastLamp lamp[kMoments][kNodeLamps];
   CastPoint point[2][kPoints];
 };
