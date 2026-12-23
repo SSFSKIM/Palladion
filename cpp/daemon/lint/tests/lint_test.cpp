@@ -221,14 +221,14 @@ TEST(Lint, AContactNobodySeesIsNotReported) {
     line(p, -3, 0, 3, 0);
     text(p, 0, 0), text(p, 0.6, 0.1);
     shape(p, 0, 0, 7, 2);
-    EXPECT_EQ(codes(held(p)), "");
+    EXPECT_EQ(codes(held(p)), "COVERED");
   }
   {
     et::Package p;  // the card is between the two texts
     text(p, 0, 0);
     shape(p, 0, 0, 7, 2);
     text(p, 0.6, 0.1);
-    EXPECT_EQ(codes(held(p)), "");
+    EXPECT_EQ(codes(held(p)), "COVERED");
   }
 }
 
@@ -379,7 +379,7 @@ TEST(Lint, AShapePaintedOverSomeLetters) {
 }
 
 TEST(Lint, AShapePaintedOverPartOfOneLetter) {
-  for (const auto& [x, says] : {std::pair{0.55, "TEXT_STRUCK"}, std::pair{0.45, "TEXT_STRUCK"}, std::pair{0.0, ""}, std::pair{0.63, ""}}) {
+  for (const auto& [x, says] : {std::pair{0.55, "TEXT_STRUCK"}, std::pair{0.45, "TEXT_STRUCK"}, std::pair{0.0, "COVERED"}, std::pair{0.63, ""}}) {
     et::Package p;  // the letter is 0.3 wide, the shape 1: over less than half of it, more, all, a graze
     text(p, 0, 0, 1);
     shape(p, x, 0, 1, 1);
@@ -418,7 +418,7 @@ TEST(Lint, TextPastTheFramesEdge) {
   et::Package masked;  // a cover as large as the frame: nothing of the text is left to be cut
   text(masked, 6.6, 0);
   shape(masked, 0, 0, 14.3, 8.1);
-  EXPECT_EQ(codes(held(masked)), "");
+  EXPECT_EQ(codes(held(masked)), "COVERED");
 }
 
 TEST(Lint, ANumeralPastTheEdgeIsMeantOnlyWhereItsAxisGoesOn) {
@@ -496,6 +496,48 @@ TEST(Lint, HiddenThroughoutIsNeverShown) {
   et::Package anchor;  // no paint of its own: a place kept, not a thing to show
   shape(anchor, 0, 0, 1, 1, 0, 0);
   EXPECT_EQ(codes(held(anchor)), "");
+}
+
+TEST(Lint, ASheetOverTheWholePictureIsToldOfOnce) {
+  auto street = [](double z, double opacity = 1, double width = 14.3) {
+    et::Package p;
+    const std::uint32_t sky = shape(p, 0, 0, width, 8.1, opacity);
+    p.pkg->composition->nodes[sky]->type_name = "Rectangle";
+    line_of(p, sky, 12);
+    p.base(sky, P::ZIndex, constant({z}));
+    for (int k = 0; k < 4; ++k) line_of(p, shape(p, 2 * k, 0, 1, 1), 20);
+    line_of(p, shape(p, 0, -3, 80, 1), 30);  // on past both edges
+    line_of(p, text(p, 0, 2), 40);
+    return held(p);
+  };
+  const ir::Diagnostics d = street(1);
+  ASSERT_EQ(codes(d), "COVERED") << et::messages(d);
+  EXPECT_EQ(d.items()[0].line, 12u);
+  EXPECT_NE(d.items()[0].message.find("and 3 more in every frame"), std::string::npos) << d.items()[0].message;
+  EXPECT_EQ(codes(street(-1)), "");
+  EXPECT_EQ(codes(street(1, 0.9)), "");       // a dark glass
+  EXPECT_EQ(codes(street(1, 1, 5)), "COVERED");  // only the text is all under it
+}
+
+TEST(Lint, WhatIsSeenForAFrameOrBesideItsCoverIsNotCovered) {
+  for (const int late : {0, 1}) {  // the sheet comes on a frame after the square, or with it
+    et::Package p;
+    shape(p, 0, 0, 1, 1);
+    const std::uint32_t sheet = shape(p, 0, 0, 14.3, 8.1);
+    const std::uint32_t before = p.frames(late), after = p.frames(60);
+    p.t().root = p.seq({before, after});
+    p.base(sheet, P::Visible, constant({0}));
+    p.tween(sheet, P::Visible, after, constant({1}), constant({1}));
+    EXPECT_EQ(codes(lint_of(p)), late ? "" : "COVERED") << late;
+  }
+  et::Package p;  // its outline shows round a fill of its own size
+  shape(p, 0, 0, 1, 1, 1, 1);
+  shape(p, 0, 0, 1, 1);
+  EXPECT_EQ(codes(held(p)), "");
+  et::Package some;  // one line's parts, and one of them beside the card
+  for (const double x : {0., 0.5, 4.}) line_of(some, shape(some, x, 0, 0.3, 0.3), 20);
+  shape(some, 0, 0, 3, 3);
+  EXPECT_EQ(codes(held(some)), "");
 }
 
 TEST(Lint, ATextNeverShownWhoseWordsAnotherShowsKeepsAPlace) {

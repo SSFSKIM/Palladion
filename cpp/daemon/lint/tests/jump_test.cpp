@@ -150,6 +150,38 @@ TEST(Jumps, WhatIsNotThereOnBothSidesDoesNotJump) {
   EXPECT_EQ(said(p), "");
 }
 
+TEST(Jumps, WhatIsThereForTwoFramesHasNoPlaceToLeave) {
+  for (const int frames : {1, 2}) {  // each side of the step
+    et::Package p;
+    const std::uint32_t a = square(p);
+    const std::uint32_t before = p.frames(30), one = p.frames(frames), other = p.frames(frames), after = p.frames(30);
+    p.t().root = p.seq({before, one, other, after});
+    p.base(a, P::Opacity, constant({0}));
+    for (const std::uint32_t on : {one, other}) p.tween(a, P::Opacity, on, constant({1}), constant({1}));
+    p.tween(a, P::Opacity, after, constant({0}), constant({0}));
+    p.tween(a, P::Translation, other, constant({1, 0, 0}), constant({1, 0, 0}));
+    EXPECT_EQ(said(p).empty(), frames == 1) << said(p);
+  }
+}
+
+TEST(Jumps, TheWordsAfterANumberThatGainsADigitMoveUp) {
+  for (const double step : {0.4, 1.5}) {  // the digit's room, and much more
+    et::Package p;
+    const std::uint32_t number = p.group(0);
+    p.pkg->composition->nodes[number]->type_name = "DecimalNumber";
+    square(p, 0.3, number);
+    const std::uint32_t ones = square(p, 0.3, number), unit = square(p, 0.3);
+    p.base(ones, P::Translation, constant({0.4, 0, 0}));
+    p.base(ones, P::Opacity, constant({0}));
+    p.base(unit, P::Translation, constant({0.5, 0, 0}));
+    const std::uint32_t before = p.frames(30), cut = p.frames(0), after = p.frames(30);
+    p.t().root = p.seq({before, cut, after});
+    p.tween(ones, P::Opacity, cut, constant({1}), constant({1}));
+    p.tween(unit, P::Translation, cut, constant({0.5 + step, 0, 0}), constant({0.5 + step, 0, 0}));
+    EXPECT_EQ(said(p).empty(), step < 1) << said(p);
+  }
+}
+
 TEST(Jumps, ANumberThatGainsADigitMakesRoom) {
   for (const bool gains : {true, false}) {
     et::Package p;

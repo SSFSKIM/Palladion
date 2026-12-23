@@ -36,6 +36,7 @@ constexpr double kMargin = 0.01;    // frame units, a pixel at 1080p: ink that c
 constexpr double kOverlap = 0.15;   // of the smaller letter's box, on both axes: letters that touch are not this
 constexpr double kDeadAir = 4.0;    // seconds with nothing moving and nothing said: a viewer thinks it stopped
 constexpr double kHidden = 0.25;    // of a letter's ink: with less gone it still reads
+constexpr double kSolid = 0.98;     // a fill at least this opaque leaves nothing to see under it
 
 // ---------------------------------------------------------------- one instant
 
@@ -70,11 +71,15 @@ struct Seen {
   std::vector<char> painted;  // has geometry and a paint of its own, shown or not
   std::vector<char> drawn;    // painted this frame, at any opacity
   std::vector<char> reached;  // and with some of it inside the frame
+  std::vector<char> shown;    // and with some of that not under a solid shape
+  std::vector<std::pair<std::int64_t, std::uint32_t>> cover;  // the first frame it was all covered in, and by what
 
-  explicit Seen(std::size_t nodes) : painted(nodes), drawn(nodes), reached(nodes) {}
+  explicit Seen(std::size_t nodes)
+      : painted(nodes), drawn(nodes), reached(nodes), shown(nodes), cover(nodes, {std::numeric_limits<std::int64_t>::max(), 0}) {}
   void add(const Seen& o) {
     for (std::size_t i = 0; i < painted.size(); ++i)
-      painted[i] |= o.painted[i], drawn[i] |= o.drawn[i], reached[i] |= o.reached[i];
+      painted[i] |= o.painted[i], drawn[i] |= o.drawn[i], reached[i] |= o.reached[i], shown[i] |= o.shown[i],
+          cover[i] = std::min(cover[i], o.cover[i]);
   }
 };
 
@@ -90,8 +95,11 @@ bool touches(const Box& b, const Box& frame) {
   return b.x1 >= frame.x0 && b.x0 <= frame.x1 && b.y1 >= frame.y0 && b.y0 <= frame.y1;
 }
 
-void look(const eval::EvaluatedScene& s, const Box& frame, Ink& ink, Seen& seen) {
+// What is drawn at `at`, where, and under what.
+void look(const Elements& e, const eval::EvaluatedScene& s, std::int64_t at, const std::vector<std::uint32_t>& order,
+          const Box& frame, Ink& ink, Seen& seen) {
   using K = eval::NodeGeometry::Kind;
+  std::vector<std::uint32_t> here;  // in the frame, and not known to be shown
   for (std::uint32_t i = 0; i < s.nodes.size(); ++i) {
     const eval::EvaluatedNode& n = s.nodes[i];
     if (n.geometry.kind == K::None || n.bounds.empty()) continue;
@@ -102,9 +110,43 @@ void look(const eval::EvaluatedScene& s, const Box& frame, Ink& ink, Seen& seen)
     seen.painted[i] = 1;
     if (!n.visible || !eval::opacity_shows(n.opacity)) continue;
     seen.drawn[i] = 1;
-    if (seen.reached[i]) continue;
+    if (seen.shown[i]) continue;
     // A box of NaNs or without end is not one to call outside.
-    if (!on_screen || std::isnan(n.bounds.max[0]) || touches(ink.box(s, i).grown(half), frame)) seen.reached[i] = 1;
+    if (on_screen && std::isnan(n.bounds.max[0])) seen.reached[i] = seen.shown[i] = 1;
+    else if (!on_screen || touches(ink.box(s, i).grown(half), frame)) seen.reached[i] = 1, here.push_back(i);
+  }
+  if (here.empty()) return;
+
+  struct Cover {
+    std::uint32_t node;
+    std::size_t at;  // its place in paint order
+    Box box;
+    std::optional<Outline> made = {};
+  };
+  std::vector<Cover> covers;
+  std::vector<std::size_t> place(s.nodes.size());
+  for (std::size_t k = 0; k < order.size(); ++k) {
+    const std::uint32_t i = order[k];
+    place[i] = k;
+    if (e.text[i] >= 0 || !flat(s.nodes[i]) || alpha_of(s.nodes[i], false) < kSolid) continue;
+    if (const Box b = ink.box(s, i); b.width() > 0 && b.height() > 0) covers.push_back({i, k, b});
+  }
+  // The largest first: a thing under a full-frame sheet and a card is told of the sheet.
+  std::stable_sort(covers.begin(), covers.end(), [](const Cover& a, const Cover& b) {
+    return a.box.width() * a.box.height() > b.box.width() * b.box.height();
+  });
+  for (const std::uint32_t i : here) {
+    const bool on_screen = flat(s.nodes[i]);
+    const double half = half_stroke(s.nodes[i]);
+    const Box whole = on_screen ? ink.box(s, i).grown(half) : frame;  // what is not flat lies under all that is
+    const Box part = whole.common(frame);
+    const auto over = std::find_if(covers.begin(), covers.end(), [&](Cover& c) {
+      if (c.node == i || (on_screen && c.at < place[i]) || !c.box.holds(part, 1e-6)) return false;
+      if (!c.made) c.made = ink.outline(s, c.node);
+      return hides(*c.made, outline_of(part)) || (on_screen && !half && frame.holds(whole) && hides(*c.made, ink.outline(s, i)));
+    });
+    if (over == covers.end()) seen.shown[i] = 1;
+    else seen.cover[i] = std::min(seen.cover[i], {at, over->node});
   }
 }
 
@@ -123,9 +165,8 @@ bool struck_out(double width, bool filled, const Box& box, const Outline& shape,
 }
 
 // The contacts at one instant.
-std::vector<Hit> contacts(const Elements& e, const eval::EvaluatedScene& s, const Box& frame, Ink& ink) {
-  const std::vector<std::uint32_t> order = paint_order(e.children, e.roots, s);
-
+std::vector<Hit> contacts(const Elements& e, const eval::EvaluatedScene& s, const std::vector<std::uint32_t>& order,
+                          const Box& frame, Ink& ink) {
   struct Text {
     Outline letters;
     Box box, drawn;      // of the letters, and with their strokes
@@ -358,9 +399,10 @@ void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, i
   in_parallel(instants.count(), worker, [&](std::size_t k, Worker* w) {
     const std::int64_t first = instants.frame(k), last = std::min(frames, instants.frame(k + 1)) - 1;
     const eval::EvaluatedScene s = evaluator.evaluate(grid.frame_start(first));
-    for (const Hit& h : contacts(e, s, frame, w->ink))
+    const std::vector<std::uint32_t> order = paint_order(e.children, e.roots, s);
+    for (const Hit& h : contacts(e, s, order, frame, w->ink))
       w->lasting[{code_of(h.kind), std::min(h.text, h.other), std::max(h.text, h.other)}].add({first, last, 1, h});
-    look(s, frame, w->ink, w->seen);
+    look(e, s, first, order, frame, w->ink, w->seen);
   });
   Contacts lasting;
   Seen seen(e.nodes.size());
@@ -426,11 +468,12 @@ void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, i
 
   // -- never seen -------------------------------------------------------------------------------
   // Judged by source line, a text by itself: of a grid's lines, or an illustration's parts, some
-  // may lie outside.
+  // may lie outside, or under the others.
   struct Line {
     std::uint32_t first;
     std::size_t count = 0;
-    bool painted = false, drawn = false, reached = false, helper = false;
+    bool painted = false, drawn = false, reached = false, shown = false, helper = false;
+    std::pair<std::int64_t, std::uint32_t> cover{std::numeric_limits<std::int64_t>::max(), 0};
   };
   auto by_line = [&] {
     std::map<std::tuple<std::string, std::uint32_t, std::int32_t>, Line> lines;
@@ -445,22 +488,32 @@ void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, i
       const bool alone = e.text[i] >= 0 || !p || !p->file();
       Line& l = lines.try_emplace({p && p->file() ? p->file()->str() : "", p ? p->line() : 0,
                                    alone ? std::int32_t(owner) : -1}, Line{owner}).first->second;
-      ++l.count;
+      l.count = alone ? 1 : l.count + 1;
       l.painted |= seen.painted[i] != 0;
       l.drawn |= seen.drawn[i] != 0;
       l.reached |= seen.reached[i] != 0;
+      l.shown |= seen.shown[i] != 0;
+      l.cover = std::min(l.cover, seen.cover[i]);
       l.helper |= e.helper[i] || e.helper[owner];  // a number is read by its group
     }
-    std::erase_if(lines, [](const auto& l) { return !l.second.painted || l.second.reached || (l.second.helper && !l.second.drawn); });
+    std::erase_if(lines, [](const auto& l) { return !l.second.painted || l.second.shown || (l.second.helper && !l.second.drawn); });
     return lines;
   };
   auto unseen = by_line();
   if (unseen.empty()) return;
   // The frames between: something may show for less than a tenth of a second. Paint that exists only
   // there, on an element that never reaches the frame, is not looked for: no instant had it painted.
+  const Seen so_far = seen;
   workers.clear();
-  in_parallel(std::size_t(frames), worker, [&](std::size_t f, Worker* w) {
-    if (!instants.look_at(std::int64_t(f))) look(evaluator.evaluate(grid.frame_start(std::int64_t(f))), frame, w->ink, w->seen);
+  in_parallel(std::size_t(frames), [&] {
+    Worker* w = worker();
+    w->seen = so_far;  // nothing is looked at again that was seen
+    return w;
+  }, [&](std::size_t f, Worker* w) {
+    const auto at = std::int64_t(f);
+    if (instants.look_at(at)) return;
+    const eval::EvaluatedScene s = evaluator.evaluate(grid.frame_start(at));
+    look(e, s, at, paint_order(e.children, e.roots, s), frame, w->ink, w->seen);
   });
   for (const Worker& w : workers) seen.add(w.seen);
   unseen = by_line();
@@ -468,11 +521,32 @@ void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, i
   std::set<std::string> read;
   for (std::uint32_t i = 0; i < e.nodes.size(); ++i)
     if (e.text[i] >= 0 && seen.drawn[i]) read.insert(e.words(std::uint32_t(e.text[i])));
+  std::map<std::pair<std::string, std::uint32_t>, std::vector<std::pair<std::uint32_t, const Line*>>> covered;  // -> a cover's line
   for (const auto& [key, l] : unseen) {
+    if (l.reached) {
+      const std::string line = e.where(l.cover.second);
+      covered[{line, line.empty() ? l.cover.second : 0}].emplace_back(l.first, &l);
+      continue;
+    }
     if (const std::string words = e.words(l.first); !l.drawn && !words.empty() && read.contains(words)) continue;
-    const std::string many = l.count > 1 && std::get<2>(key) < 0 ? " and " + std::to_string(l.count - 1) + " more from this line" : "";
+    const std::string many = l.count > 1 ? " and " + std::to_string(l.count - 1) + " more from this line" : "";
     report(l.drawn ? "OFF_FRAME" : "NEVER_SHOWN", l.first,
            e.name(l.first) + many + (l.drawn ? ": outside the frame whenever drawn" : ": drawn in no frame"), 0, frames - 1);
+  }
+  // Told of the cover, once for all it hides: that is what lies in the wrong place.
+  for (auto& [place, what] : covered) {
+    std::sort(what.begin(), what.end());
+    std::uint32_t cover = what[0].second->cover.second;
+    std::string named;
+    std::size_t rest = 0;
+    for (std::size_t k = 0; k < what.size(); ++k) {
+      const auto& [first, l] = what[k];
+      cover = std::min(cover, l->cover.second);
+      rest += l->count - (k < 3);
+      if (k < 3) named += (k ? ", " : "") + e.name(first) + (e.where(first).empty() ? "" : " (" + e.where(first) + ")");
+    }
+    report("COVERED", cover, e.name(cover) + " hides " + named + (rest ? " and " + std::to_string(rest) + " more" : "") +
+                                 " in every frame they are in: nobody sees them", 0, frames - 1);
   }
 }
 

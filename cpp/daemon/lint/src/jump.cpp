@@ -37,8 +37,9 @@ bool same_size(const Spot& a, const Spot& b) {
 }
 
 // Of four frames in a row, whether the step from the second to the third is a jump. The first and
-// the last count where the element is there.
+// the last count where the element is there; there in neither, it has no place to have left.
 bool jumped(const Spot& p, const Spot& a, const Spot& b, const Spot& q) {
+  if (!p.there && !q.there) return false;
   const double step = far(a, b), before = p.there ? far(p, a) : 0, after = q.there ? far(b, q) : 0;
   if (before > step * kStill) return false;
   if (after > step * kStill) return far(a, q) <= step * kStill;  // there for one frame and back
@@ -95,12 +96,23 @@ std::vector<Jump> jumps(const Elements& e, const S::Composition& c, const eval::
         nodes.insert(e.text[i] >= 0 ? std::uint32_t(e.text[i]) : i);
       }
     if (together.empty()) return;
-    // A number that gains or loses a digit makes room for it.
+    // A number that gains or loses a digit makes room for it, and what stands beside it moves up by as much.
     std::set<std::uint32_t> made_room;
     for (std::uint32_t i = 0; i < n; ++i)
       if (e.text[i] >= 0 && a[i].there != b[i].there) made_room.insert(std::uint32_t(e.text[i]));
+    double room = 0;
+    for (const std::uint32_t text : made_room) {
+      Box was, is;
+      for (std::uint32_t i = 0; i < n; ++i) {
+        if (e.text[i] != std::int32_t(text)) continue;
+        for (const auto& [spot, box] : {std::pair{&a[i], &was}, std::pair{&b[i], &is}})
+          if (spot->there) box->add((spot->x - spot->w / 2) * spot->scale, 0), box->add((spot->x + spot->w / 2) * spot->scale, 0);
+      }
+      if (!was.empty() && !is.empty()) room = std::max(room, 1.5 * std::abs(was.width() - is.width()));
+    }
     const std::lock_guard lock(mutex);
     for (auto& [where, what] : together) {
+      if (where.second == 0 && what.first <= room) continue;
       std::erase_if(what.second, [&](std::uint32_t i) { return made_room.contains(i); });
       if (!what.second.empty()) out.push_back({at, {what.second.begin(), what.second.end()}, what.first});
     }
