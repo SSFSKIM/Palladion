@@ -34,7 +34,7 @@ std::vector<Count> counts(FusedOutput o, const void* frame, std::uint32_t width,
 }  // namespace
 
 std::string raster_output_id(FusedOutput o, gpu::DeviceClass c) {
-  const std::string kind = o == FusedOutput::Rgba8 ? "rgba8" : o == FusedOutput::Nv12 ? "nv12" : o == FusedOutput::Planes ? "planes" : "linear";
+  const std::string kind = std::string(loop::name(o)).substr(sizeof "loop.fused." - 1);
   return "view3d.raster." + kind + (c == gpu::DeviceClass::AppleTile ? ".metal" : "");
 }
 

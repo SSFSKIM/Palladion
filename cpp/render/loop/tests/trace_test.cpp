@@ -16,6 +16,7 @@
 #include <cstring>
 #include <ctime>
 #include <limits>
+#include <future>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -913,7 +914,7 @@ TEST(TraceLoop, RefusedProductFailsByName) {
   r.start(2, 1);
   EXPECT_EQ(r.end(), Failure::Instantiation);
   EXPECT_NE(r.failureText().find("refused"), std::string::npos) << r.failureText();
-  EXPECT_EQ(r.engine->faults(), 0u);  // what the job asked for ended it
+  EXPECT_FALSE(r.engine->faulted(kJob));  // what the job asked for ended it
   EXPECT_TRUE(r.sink->committed().empty());
 }
 
@@ -966,8 +967,8 @@ TEST(TraceLoop, TooLargeAdmissionEndsByName) {
   r.start(2, 1);
   EXPECT_EQ(r.end(), Failure::Impossible);
   EXPECT_NE(r.failureText().find("ever hold"), std::string::npos) << r.failureText();
+  EXPECT_FALSE(r.engine->faulted(kJob));
   EXPECT_EQ(r.engine->failedAt(kJob), 0u);
-  EXPECT_EQ(r.engine->faults(), 0u);
   EXPECT_TRUE(r.sink->committed().empty());
 }
 TEST(TraceLoop, TooLargeAllocationEndsByName) {
@@ -1325,7 +1326,7 @@ TEST(TraceLoop, MissingPlanFailsByName) {
   r.start(2, 1);
   EXPECT_EQ(r.end(), Failure::Instantiation);
   EXPECT_NE(r.failureText().find("no graph, canonical form or plan"), std::string::npos) << r.failureText();
-  EXPECT_GT(r.engine->faults(), 0u);
+  EXPECT_TRUE(r.engine->faulted(kJob));
   EXPECT_TRUE(r.sink->committed().empty());
 }
 
@@ -1562,18 +1563,20 @@ TEST_P(ThrowingNode, EndsItsJobAlone) {
   EngineJob first = job(kJob, one, 0), second = job(kJob + 1, beside), third = job(kJob + 2, after);
   first.spec.streams = {StreamSpec{3, 0}, StreamSpec{6, 0}};  // only the second has a position 3
   first.sinks.push_back(two);
+  first.spec.cls = Class::Edit;  // an author's, beside a master that runs
   r.gpu->start();
-  r.engine->add(std::move(first));
   r.engine->add(std::move(second));
+  r.engine->add(std::move(first));
   EXPECT_EQ(r.end(), Failure::Instantiation);
   EXPECT_NE(r.failureText().find("position 3 (shot 1, frame 3): "), std::string::npos) << r.failureText();
   EXPECT_NE(r.failureText().find("the node gave up"), std::string::npos) << r.failureText();
   r.engine->read([&](const Core& c) { EXPECT_EQ(c.failedAt(kJob), std::pair(1u, 3u)); });
-  EXPECT_GT(r.engine->faults(), 0u);  // so nothing else draws over it
+  EXPECT_TRUE(r.engine->faulted(kJob));  // so nothing else draws over it
   r.engine->add(std::move(third));
   for (const auto& [id, sink] : {std::pair{kJob + 1, beside}, std::pair{kJob + 2, after}}) {
     ASSERT_TRUE(r.engine->wait(id, 30s)) << "job " << id;
     EXPECT_EQ(r.engine->failure(id), Failure::None) << r.engine->failureText(id);
+    EXPECT_FALSE(r.engine->faulted(id));
     EXPECT_EQ(sink->committed().size(), 6u);
   }
   EXPECT_TRUE(other);
@@ -1773,7 +1776,7 @@ TEST(TraceLoop, AThrowingSourceReturnsTheLease) {
   r.start(1, 1);
   EXPECT_EQ(r.end(), Failure::Instantiation);
   EXPECT_EQ(r.failureText(), "position 0: the source gave up");
-  EXPECT_GT(r.engine->faults(), 0u);  // it threw, where a refusal is an answer
+  EXPECT_TRUE(r.engine->faulted(kJob));  // it threw, where a refusal is an answer
   auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
   EngineJob next = jobAt(r, kJob + 1, Class::Master, 64, 2, 1, sink);
   next.source = std::make_shared<LeasingSource>(log, today);
@@ -1785,6 +1788,49 @@ TEST(TraceLoop, AThrowingSourceReturnsTheLease) {
   checkLeases(log);
   EXPECT_EQ(log.threads.size(), 1u);
   EXPECT_EQ(log.count("source", LeaseLog::Call::Describe, 0), 2u);
+}
+
+// What a job is asked about is its own, whatever others do meanwhile: here an edit whose source throws, and one after it
+// that ends well, beside a master that cannot go on.
+TEST(TraceLoop, AJobIsLetGoOfAndAnsweredForBesideAnother) {
+  struct Source final : JobSource {
+    std::shared_ptr<JobSource> of;
+    std::shared_future<void> until;  // position 1's
+    bool throws = false;
+    std::shared_ptr<const Described> describe(std::uint32_t stream, std::uint32_t pos) override {
+      if (throws) throw std::runtime_error("the source gave up");
+      if (pos == 1 && until.valid()) until.wait();
+      return of->describe(stream, pos);
+    }
+  };
+  Rig r;
+  r.gpu->start();
+  std::promise<void> go;
+  const auto add = [&](JobId id, Class cls, std::shared_future<void> until, bool throws) {
+    const auto from = std::make_shared<Source>();
+    auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
+    EngineJob j = jobAt(r, id, cls, 64, 4, 2, sink);
+    from->of = std::exchange(j.source, from), from->until = std::move(until), from->throws = throws;
+    r.engine->add(std::move(j));
+    return sink;
+  };
+  constexpr JobId kThrows = kJob + 1, kWell = kJob + 2;
+  const auto film = add(kJob, Class::Master, go.get_future().share(), false);
+  add(kThrows, Class::Edit, {}, true);
+  EXPECT_TRUE(r.engine->settle(kThrows, 10s));
+  EXPECT_EQ(r.engine->failure(kThrows), Failure::Instantiation);
+  EXPECT_TRUE(r.engine->faulted(kThrows));
+  const auto picture = add(kWell, Class::Edit, {}, false);
+  EXPECT_TRUE(r.engine->settle(kWell, 10s));
+  EXPECT_EQ(r.engine->failure(kWell), Failure::None) << r.engine->failureText(kWell);
+  EXPECT_EQ(picture->committed().size(), 4u);
+  EXPECT_FALSE(r.engine->faulted(kWell));
+  EXPECT_FALSE(r.engine->settle(kJob, 0ms));
+  go.set_value();
+  EXPECT_TRUE(r.engine->settle(kJob, 10s));
+  EXPECT_EQ(r.engine->failure(kJob), Failure::None) << r.engine->failureText(kJob);
+  EXPECT_FALSE(r.engine->faulted(kJob));
+  EXPECT_EQ(film->committed().size(), 4u);
 }
 
 // A refusal ends its job when it arrives, not when its position could be attempted: here the position before it holds
@@ -3180,7 +3226,7 @@ TEST(TraceLoop, AJobNeverEndsForItsSpareRoom) {
 // device refused the rest is freed on the layer's reclaim thread, and that free calls nobody. The store: a pool task that
 // recorded or submitted a frame lets go of its instance, and so of the products it names, after its event. Here those
 // threads take far longer than the loop does to look. With room for a frame the job is drawn, and with less it ends by
-// name, as a refusal: nothing failed, so another renderer may draw it (Engine::faults, and no error of the device's).
+// name, as a refusal: nothing failed, so another renderer may draw it (Engine::faulted, and no error of the device's).
 TEST(TraceLoop, AJobShortOfRoomEndsHoweverLateAThreadLetsGo) {
   enum class Late { Free, Record, Submit };
   const auto run = [](std::uint64_t holds, bool store, std::optional<Late> late) {
@@ -3205,7 +3251,7 @@ TEST(TraceLoop, AJobShortOfRoomEndsHoweverLateAThreadLetsGo) {
     if (!ended) w.r.engine->read([&](const Core& c) { std::printf("%s", c.describe().c_str()); });
     EngineTestPeer::slowThreads(*w.r.engine, 0us, 0us);
     w.r.w.td->slowFrees(0us);
-    EXPECT_EQ(w.r.engine->faults(), 0u) << w.r.engine->failureText(1);
+    EXPECT_FALSE(w.r.engine->faulted(1)) << w.r.engine->failureText(1);
     EXPECT_EQ(w.r.w.td->device().errorCount(), 0u) << w.r.engine->failureText(1);
     return w.r.engine->failure(1);
   };

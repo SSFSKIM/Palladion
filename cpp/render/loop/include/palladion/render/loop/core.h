@@ -623,7 +623,7 @@ struct Effect {
     Guard,        // job; att, pos: the position's current attempt is `att` (0: none); flag: att cancelled
     Stop,         // job: the job is stopped (S7), set under its lock
     Attribute,    // value = the count now attributed (raised after the stops it decided)
-    Admit,        // att, req, unit; value = bytes (an admission; a wait registers the room waiter at once); flag =
+    Admit,        // job, att, req, unit; value = bytes (an admission; a wait registers the room waiter at once); flag =
                   // on the master class's child budget (master work under an edit reserve)
     Grow,         // att, req, unit, frame; value = bytes
     Release,      // frame (answered by Released)
@@ -638,10 +638,10 @@ struct Effect {
     SetLimit,     // value: the master class's frame budget limit (S5's edit reserve: Budget::setLimit on its child)
     // Pool (each holds its attempt's effect lease until answered)
     Describe,     // job, stream, pos
-    Instantiate,  // att, req; flag = cold (demands first); lastAsk
-    Retry,        // att, req
+    Instantiate,  // job, att, req; flag = cold (demands first); lastAsk
+    Retry,        // job, att, req
     Prepare,      // att, req, unit
-    Record,       // att, req, unit
+    Record,       // job, att, req, unit
     Load,         // att, job, stream, pos, req; ranges: each allocated and written, and published where its memory is mapped
     Submit,       // req; entries (att, unit): every segment of each, in order. The step that makes the device's next
                   // non-mark submission while an incident is pending-next stops that submission's jobs under their

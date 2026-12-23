@@ -106,7 +106,7 @@ struct Described {
   // at once as Failure::Instantiation, "position N: <reason>", with no retry; earlier positions not yet committed are
   // dropped with it.
   std::string refusal;
-  bool fault = false;  // the refusal is an error in the source, and not something the position asks for (Engine::faults)
+  bool fault = false;  // the refusal is an error in the source, and not something the position asks for (Engine::faulted)
 };
 
 // A job's positions, described on a pool thread (the demand pass).
@@ -168,6 +168,8 @@ struct EngineOptions {
   // Config::firstAlone: a wide window doesn't delay a job's first frame. Off for tests whose positions begin together.
   bool narrowStart = true;
   // Config::mastersAhead: the other master submissions that may be outstanding when one is granted, whatever T_q says.
+  // Config::editQuietNs stays 0: a minute of it after each edit cost a master beside an author 5% and more, and the
+  // authors' pictures came no sooner.
   std::uint32_t mastersAhead = 1;
   // Nonzero: the pool takes its tasks in an order drawn from this seed (a schedule test's shuffle), not FIFO.
   std::uint64_t shuffleSeed = 0;
@@ -241,16 +243,19 @@ class Engine {
   // joined: wait() does not wait for that), the core is quiescent (every attempt drained), every counted layer callback
   // has run and the engine's queues are idle, at most `bound`.
   bool settle(std::chrono::milliseconds bound);
+  // The same of one job, whatever others do: it has ended, its attempts are drained (so an error of theirs is counted by
+  // now), and it is let go of.
+  bool settle(JobId job, std::chrono::milliseconds bound);
   // How a job ended: the core's, or a refusal at add() (a device the engine cannot run jobs on yet: then
   // Failure::Instantiation, by name).
   Failure failure(JobId job);
   std::string failureText(JobId job);
+  // Whether an error of the kind that can end a job as Impossible or Instantiation came up in it: an answer the layer's
+  // contract rules out, state the engine should have had, or a source or a loader that threw. Where none did, what the job
+  // asked for is what ended it, and another renderer may well draw it.
+  bool faulted(JobId job) const;
   // The position of its first stream that ended the job, where one did: what a source over several scenes tells them by.
   std::optional<std::uint32_t> failedAt(JobId job);
-  // The errors so far of the kind that can end a job as Impossible or Instantiation: an answer the layer's contract rules
-  // out, state the engine should have had, or a source or a loader that threw. Where none came since a job was added, what
-  // it asked for is what ended it, and another renderer may well draw it.
-  std::uint64_t faults() const { return faults_.load(); }
   // Reads the core under its lock.
   void read(const std::function<void(const Core&)>& f) const;
   // What the engine holds now (a test's check that it lets go of what nothing needs).
@@ -282,7 +287,7 @@ class Engine {
 
  private:
   friend struct EngineTestPeer;  // the trace tests' seam (tests/trace_test.cpp), outside the production interface
-  std::atomic<std::uint64_t> faults_{0};
+  void fault(JobId job);
   // Product subscriptions still waiting for a callback or detachment.
   std::uint64_t productTicketsOutstanding() const { return productTickets_->registered - productTickets_->called - productTickets_->detached; }
   // Called on the stream thread after a commit's check and before its answer is posted, with the position, the attempt
@@ -430,7 +435,7 @@ class Engine {
   // it passes.
   void failJob(JobId job, Failure f, const std::string& text) { failJob(job, f, text, nullptr); }
   void failJob(JobId job, Failure f, const std::string& text, const Effect* at);  // `at`: of the position it is about
-  // ... because a node's own code threw in this attempt, which is a fault (faults). Of an attempt already dead it is
+  // ... because a node's own code threw in this attempt, which is a fault (faulted). Of an attempt already dead it is
   // neither: the attempt's answer is dropped, and the job goes on with what replaced it.
   void failThrown(AttemptId att, const std::string& text);
   // A position to a person, by its description's name where it has one: "position 40 (b.pldscene, scene frame 3)".
@@ -515,6 +520,7 @@ class Engine {
   std::uint64_t destroyed_ = 0;  // under eM_: batches of it destroyed
   std::condition_variable dropped_;  // on eM_: one more is
   std::map<JobId, std::string> refused_;  // jobs add() refused, by name
+  std::set<JobId> faulted_;
 
   std::shared_ptr<Capacities> capacities_;
   std::atomic<std::uint64_t> attributed_{0};

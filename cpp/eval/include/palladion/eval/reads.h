@@ -141,8 +141,12 @@ struct ReadSource {
 /// For any read by what it names (in range: read_entry_invalid).
 std::vector<ReadSource> read_sources(const schema::Composition& composition, const ReadAt& read);
 
-/// The Read leaves an expression reaches, by Composition.reads index (sorted, unique).
-std::vector<std::uint32_t> reads_of(const Graph& graph, std::span<const std::uint32_t> roots);
+/// The Read leaves an expression reaches, by Composition.reads index (sorted, unique). With `reading`, reading_nodes of
+/// the graph, only what holds one is walked: for a caller that asks of every expression of a package.
+std::vector<std::uint32_t> reads_of(const Graph& graph, std::span<const std::uint32_t> roots,
+                                    std::span<const char> reading = {});
+/// Per node of the graph, whether it is a Read or reaches one.
+std::vector<char> reading_nodes(const Graph& graph);
 
 /// The binding time of a ProgressClip's value over its span, for the static path
 /// (K1.e): Time when its expression (`outputs`, on a property of `components`)
@@ -166,6 +170,17 @@ struct EvalStep {
   bool operator==(const EvalStep&) const = default;
 };
 
+/// Lists of steps in one table, for the thousands of steps of a scene.
+struct StepLists {
+  std::vector<std::uint32_t> starts, steps;  // list i is steps[starts[i]] up to steps[starts[i + 1]]
+  std::size_t size() const { return starts.empty() ? 0 : starts.size() - 1; }
+  bool empty() const { return size() == 0; }
+  std::span<const std::uint32_t> operator[](std::size_t i) const {
+    return {steps.data() + starts[i], steps.data() + starts[i + 1]};
+  }
+  bool operator==(const StepLists&) const = default;
+};
+
 struct ReadGraph {
   /// Every step, dependencies first.
   std::vector<EvalStep> order;
@@ -176,7 +191,7 @@ struct ReadGraph {
   /// position by step_index. Empty when the package has no read, no Geometry
   /// track, no Morph path and no external StepClip (the steps then run node by node,
   /// and nothing runs part of a scene: captures.h).
-  std::vector<std::vector<std::uint32_t>> waits;
+  StepLists waits;
   std::vector<std::vector<std::uint32_t>> read_steps;
   std::vector<std::uint32_t> position;
   /// Per node, whether its geometry step does not wait for its transform step: a node

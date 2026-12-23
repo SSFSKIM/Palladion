@@ -157,6 +157,7 @@ bool fits(const FitContext& c, uint64_t from) {
   try {
     const regions::FrameContext& ctx = regions::FrameContext::from(c.frame);
     const ir::Hash step = step_of(c.nodes);
+    if (from && frame_data(ctx).light_steps() == LightSteps::Gpu) from = 1;
     // Before the input is laid out, which a step left to the CPU does without.
     if (const uint64_t points = from ? frame_data(ctx).points(step, ctx) : 0; points < from)
       return c.within("path points short of what the front passes are for", from - points, 0);

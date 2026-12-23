@@ -22,6 +22,9 @@ namespace palladion::render::source {
 struct Parts {
   // ActiveTiles: the view's storage goes back tile by tile, and the folds read only what is there.
   regions::ViewReads reads = regions::ViewReads::Whole;
+  // The node that a source with TodayRoots::two_views asks for (Vulkan alone).
+  bool two_views = false;
+  bool under = true;  // register_shutter's
   // In place of the folds, and of the output kinds with their fused forms.
   std::function<void(graph::Registry&)> folds, outputs;
   // Who draws the overlay: today's nodes, or N5's 2D function where it is asked for by name, "coverage2d". Then its group
@@ -46,7 +49,7 @@ std::shared_ptr<const graph::ResolvedPreset> make_preset(std::string_view name, 
                                                          const std::function<void(schema::PresetT&)>& change = {});
 // Every pipeline a job of the preset can use, compiled: the slow part, and the same for two presets that choose the same
 // groups. `base`: a set of this device's whose pipelines are taken where it has them. On so many threads; 0 is as many as
-// help on the device's class and this host.
+// help on this host.
 std::shared_ptr<const graph::Pipelines> warm_pipelines(const graph::RegistrySnapshot&, const graph::ResolvedPreset&,
                                                        gpu::Device&, const graph::Pipelines* base = nullptr,
                                                        std::uint32_t threads = 0);

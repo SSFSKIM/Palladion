@@ -1,5 +1,6 @@
 #include "palladion/render/source/package.h"
 
+#include <algorithm>
 #include <bit>
 #include <optional>
 #include <stdexcept>
@@ -14,6 +15,7 @@
 #include "palladion/render/coverage2d/rows.h"
 #include "palladion/render/exprnodes/frame_data.h"
 #include "palladion/render/overlay2d/frame_data.h"
+#include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/view.h"
 
 namespace palladion::render::source {
@@ -173,7 +175,9 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
     for (const auto& item : diagnostics.items()) why += "\n" + item.to_json();
     return refuse(why);
   }
-  auto built = graph::build_today(*description, *registry_, roots_);
+  auto roots = roots_;
+  roots.two_views = roots.two_views && view3d::shutter_draws(*description, settings.output_width, settings.output_height);
+  auto built = graph::build_today(*description, *registry_, roots);
   if (!built.graph) {
     std::string why = "graph construction failed";
     for (const auto& error : built.errors) why += "\n" + error.to_string();
@@ -185,20 +189,25 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
 
   regions::ResourceFn resources = resources_of(workers_->scene);
   regions::Producers data;
+  const auto& nodes = built.graph->nodes();
+  const bool in_3d = std::ranges::any_of(
+      nodes, [](const auto& n) { return n.kind->id == "engine.view3d" || n.kind->id == view3d::kShutter; });
+  const auto light = in_3d || rows_ != Rows::None ? coverage2d::LightSteps::Cpu : coverage2d::LightSteps::Gpu;
   try {
-    for (const auto& node : built.graph->nodes()) {
+    for (const auto& node : nodes) {
       // Empty until the node's own preparation: a section already published is never built
       // (N5's may still have the input of its front passes laid out, which says which member would draw it).
       if (node.kind->id == "engine.overlay2d" && !data.overlay && !data.coverage) {
         if (outlines_)
-          data.coverage = coverage2d::FrameData::make(description, outlines_, reuse_, paths_);
+          data.coverage = coverage2d::FrameData::make(description, outlines_, reuse_, paths_, light);
         else
           data.overlay = overlay2d::FrameData::make(*description);
       }
       if (node.kind->id == graph::kExprSurface && !data.expressions)
         data.expressions = exprnodes::FrameData::make(*description, workers_->formulas);
-      if (node.kind->id == "engine.view3d" && !data.view)
+      if ((node.kind->id == "engine.view3d" || node.kind->id == view3d::kShutter) && !data.view)
         data.view = std::make_shared<const view3d::FrameData>(description, settings, resources, *store_);
+      if (node.kind->id == view3d::kShutter) data.shutter = std::make_shared<const view3d::ShutterData>(data.view);
     }
     if (data.view) result->residents = data.view->residents();
     // A held overlay folds with half the general fold's record per pixel. Without bounds a moving view folds whole.
