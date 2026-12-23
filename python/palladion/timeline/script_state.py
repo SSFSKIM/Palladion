@@ -563,7 +563,7 @@ class ScriptState:
             target = e.owner
             node = getattr(target, "node", None)
             if (not isinstance(node, Tracker) or target.channel != "property" or
-                    target.property != Tracker.value.pid or id(node) in writing or node.clips("value")):
+                    target.property != type(node).value.pid or id(node) in writing or node.clips("value")):
                 return None
             key = id(node), target.component
             if key in held:

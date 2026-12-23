@@ -372,7 +372,7 @@ class Scene:
             stack.extend(getattr(it, "items", ()))
             stack.extend(getattr(it, "animations", ()))
         _take_tree(item)
-        take(list(self._handles), item)  # what is on screen plays too: an edit after this is the timeline's
+        take([*self._handles, *(e.effect for e in self.__dict__.get("_effects", {}).values())], item)  # what is on screen plays too: an edit after this is the timeline's
         if self._script is None:
             self._script = ScriptState(self)
         if plain_reads.HOOK[0] is not self._script:  # this scene's script takes over: another's is dropped, named
@@ -481,6 +481,8 @@ class Scene:
         from palladion.plot.camera import CameraFrame
 
         mobjects = tuple(m for m in mobjects if not isinstance(m, CameraFrame))  # Manim's frame draws nothing (V7)
+        if any(id(m) in self.__dict__.get("_effects", ()) for m in mobjects):
+            raise TypeError("scene.remove(effect): an effect is the camera's: `scene.camera.remove_effects(effect)`")
         self._refuse_after_play("remove", mobjects)
         gone = {id(m) for m in mobjects}  # the lists: by identity, as Manim's
         fam = _families(mobjects)  # an owner's tree: what is removed, with its family

@@ -1721,7 +1721,7 @@ class _View:
         if "value" in self._values:
             return self._values["value"]
         node = self._real.node
-        return tuple(node.read("value", i, captured=self._vs.captured) for i in range(2))
+        return tuple(node.read("value", i, captured=self._vs.captured) for i in range(type(node).value.components))
 
     def _set_tracked(self, components: tuple) -> None:
         self._values["value"] = tuple(fold(c) for c in components)
@@ -1836,7 +1836,7 @@ def _toward_changes(builder: AnimationBuilder, index: int, count: int, node, tar
     arc = getattr(builder, "_path_arc", None)  # an updater's chain has none: straight
     out = []
     for prop, target in targets:
-        if prop in points and arc is not None:
+        if prop in points and arc is not None and len(target) == 2:
             out.append(Change(node, prop, _toward_arc(target, r_of, arc), destination=target))
             continue
         numbers = all(isinstance(c, float) for c in target)

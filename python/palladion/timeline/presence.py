@@ -1799,7 +1799,7 @@ class PresenceMixin:
         it: a tracker has no geometry and no presence, and a read names a node of the scene.
         Then keeps every other node the scene reads that nothing puts on it, off
         (`_keep_read_node`)."""
-        from palladion.core import Tracker
+        from palladion.core import Shader, Tracker
 
         view = self.s.__dict__.get("_view")  # the camera's group, put in only at the end (`view.py`)
         # its values (a followed centre); its clips are the camera's changes, already among extra_exprs
@@ -1831,6 +1831,8 @@ class PresenceMixin:
                         f"timeline, and read `mine` (tracker being {what!r})", *n.site[:2])
                 self.core.root.add(top)
                 stack.extend(r.node for r in _reads_in_scene(top, ()))
+                if isinstance(top, Shader):
+                    stack.extend(top.makers())
         kept: set[int] = set()
         for n in others:
             self._keep_read_node(n, view, kept)

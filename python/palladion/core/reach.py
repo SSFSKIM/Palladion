@@ -20,6 +20,7 @@ from palladion.expr import Expr, Graph, Op
 from . import nodes as N
 from . import timing as T
 from .bounds import Bounds
+from .shaders import Shader
 
 ALL = -1  # as an instant: every one of the timeline
 
@@ -170,6 +171,7 @@ class Reached:
             n.children, n._clips = self.children(n), self.written(n)
             stack.extend(n.children)
         self.core._layout_poses = self.poses()
+        self.core.effects = [e for e in self.core.effects if id(e) in self.nodes]
 
     def children(self, n: N.Node) -> list:
         """The children of `n` that are needed."""
@@ -196,8 +198,8 @@ class Reached:
         self._read([x for v in n._props.values() for x in _exprs(v)], t, t)
         self._read(_exprs(*(v for v in (getattr(n, "points", None), getattr(n, "components", None))
                             if isinstance(v, tuple))), t, t)
-        if isinstance(n, (N.Text, N.Equation)):  # a glyph node takes its ink from the text it is in
-            for c in n.children:
+        if isinstance(n, (N.Text, N.Equation, Shader)):  # a glyph node takes its ink from the text it is in
+            for c in (*n.children, *(n.makers() if isinstance(n, Shader) else ())):
                 self.need(c, t)
         tracks = self._track(n)
         if first:
