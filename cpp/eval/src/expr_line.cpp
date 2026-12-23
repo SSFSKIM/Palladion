@@ -35,6 +35,7 @@ struct LineProgram::Writer {
     IntervalDual box{};
     bool zero = false;      // 0 (of either sign) at every parameter of the range, and unmarked
     bool never_minus = false;  // never the zero with a minus sign
+    bool fixed = false;     // a constant no operand of which Param 0 reaches: Program's IntervalDualD::T::fixed
     bool constant() const { return at == kConstant; }
   };
   struct Written {
@@ -106,7 +107,11 @@ struct LineProgram::Writer {
     }
     const Node& n = p.nodes_[i];
     Name& out = slot(i, f);
-    auto leaf = [](double v) { return constant_of(v, {Interval::point(v), Interval::point(0.0)}); };
+    auto leaf = [](double v) {
+      Name x = constant_of(v, {Interval::point(v), Interval::point(0.0)});
+      x.fixed = x.box.v.is_point();
+      return x;
+    };
     switch (n.op) {
       case ExprOp::Loop: loop(i, f); return;
       case ExprOp::LoopResult: out = results[p.nodes_[p.operands_[n.first]].body][n.index]; return;
@@ -125,28 +130,32 @@ struct LineProgram::Writer {
     const OpRow& row = op_row(n.op);
     const OpContext ctx{n.value, n.index, -1, n.table};
     Name x[3];
-    bool constant = true;
+    bool constant = true, fixed = true;
     for (std::uint32_t k = 0; k < n.count; ++k) {
       x[k] = slot(p.operands_[n.first + k], f);
       constant &= x[k].constant();
+      fixed &= x[k].fixed;
     }
     const IntervalDual boxes[3] = {x[0].box, x[1].box, x[2].box};
     const IntervalDual box = enclosed(row, boxes, ctx);
     if (constant) {
-      const double v[3] = {x[0].value, x[1].value, x[2].value};
-      out = constant_of(row.value(v, ctx), box);
+      const double v[3] = {x[0].value, x[1].value, x[2].value}, value = row.value(v, ctx);
+      out = constant_of(value, fixed ? fixed_at(value, box) : box);
+      out.fixed = fixed;
       return;
     }
     // What the rules pass on unchanged is not written: a branch whose condition is decided, and
     // the other operand of an addition of 0 (whose sum of two zeros is the first's, or +0).
     if (n.op == ExprOp::Select && x[0].constant() && x[0].box.v.is_point() && clean(x[0].box.v)) {
       out = x[x[0].value != 0 ? 1 : 2];
+      out.fixed = false;  // the branch not taken varies
       return;
     }
     if (n.op == ExprOp::Add && (x[0].zero || x[1].zero)) {
       const Name& other = x[x[0].zero ? 1 : 0];
       if (other.never_minus) {
         out = other;
+        out.fixed = false;  // the zero is of an operation on Param 0, or the other varies
         return;
       }
     }

@@ -113,6 +113,17 @@ TEST(LooseCurves, OnlyThePartThatDoesNotResolveIsLoose) {
   EXPECT_LE(worst, kTolerance);
 }
 
+TEST(LooseCurves, ALogarithmsPoleIsNothingToSay) {
+  // It goes down without end at one parameter, beside which every frame would be said to be off by any
+  // distance: as at any other pole, what is left out there is narrower than a break.
+  const auto curves = {sampled([](E t) { return log(abs(t)); }, -7, 7), sampled([](E t) { return log(abs(t - 0.3)); }, -7, 7),
+                       sampled([](E t) { return log(sqrt(t * t)); }, -3, 3)};
+  for (const Curve& c : curves) {
+    EXPECT_TRUE(c.path.complete) << c.path.loose.bound << " over " << c.path.loose.t0 << " to " << c.path.loose.t1;
+    EXPECT_LT(*std::ranges::min_element(c.path.points), -30);
+  }
+}
+
 TEST(LooseCurves, NoPoleIsEverDrawnAcross) {
   // From poles that stand 20 points of the sampling apart to 40 of them between two points.
   for (const double f : {2e4, 3e5, 1e7}) {

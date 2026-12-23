@@ -113,6 +113,39 @@ TEST(Intervals, EachOperationContainsItsSampledValues) {
   }
 }
 
+/// What an instant fixes (its time, a tracker's value, and all that is computed from them) is one
+/// number, and does not widen the curve drawn at it. On whole numbers too, where a floor or a period
+/// steps, and at a zero of either sign, across which an angle turns over.
+TEST(Intervals, WhatAnInstantFixesIsItsValue) {
+  std::mt19937_64 rng(20261223);
+  std::uniform_real_distribution<double> u(-6, 6);
+  for (const OpRow& row : op_table()) {
+    if (row.flags & (kLeaf | kLoop | kResource) || row.op == ExprOp::Select || row.operands[0] == Operand::Bool ||
+        row.result == Operand::Bool)
+      continue;  // Sampled: sampled_expr_test's own
+    Builder b;
+    const E now = b.time(), read = b.read(0);
+    const E out = row.arity == 1 ? b.op(row.op, now) : b.op(row.op, now, read);
+    std::string error;
+    const std::uint32_t outputs[2] = {out.id, (out * b.param(0)).id};
+    auto p = Program::compile(b.graph, outputs, 1, error);
+    ASSERT_TRUE(p) << row.name << ": " << error;
+    for (int trial = 0; trial < 4000; ++trial) {
+      const double time = trial % 2 ? std::round(u(rng)) : u(rng), at[1] = {trial % 3 ? std::round(u(rng)) : u(rng)};
+      const double t[1] = {1};
+      const Interval over[1] = {Interval::of(0, 1)}, reads[1] = {Interval::point(at[0])};
+      double v[2];
+      IntervalDual iv[2];
+      p->evaluate(Point{time, t, at}, v);
+      p->evaluate(Box{Interval::point(time), over, reads}, iv);
+      if (!std::isfinite(v[0])) continue;
+      ASSERT_TRUE(iv[0].v.lo == v[0] && iv[0].v.hi == v[0] && !iv[0].v.may_jump && !iv[0].v.may_be_nan)
+          << row.name << " at (" << time << ", " << at[0] << "): " << v[0] << " in [" << iv[0].v.lo << ", " << iv[0].v.hi << "]";
+      ASSERT_TRUE(iv[1].d.lo == v[0] && iv[1].d.hi == v[0]) << row.name;  // the slope of that times the parameter
+    }
+  }
+}
+
 TEST(Intervals, S5ExpressionsContainTheirSampledValues) {
   std::mt19937_64 rng(5);
   for (const ReferenceExpr& e : testing::reference_expressions()) {

@@ -218,6 +218,20 @@ TEST(SampledCurves, AFrameOnASampleDrawsNoMoreThanTheFrameBeside) {
   }
 }
 
+/// An angle read at an instant where its point lies exactly behind: the arc to it is a half turn, drawn as
+/// any other. (An interval does not hold a zero's sign, and atan2 turns over on it.)
+TEST(SampledCurves, AnArcToAnAngleReadAtAZeroIsAnyArc) {
+  Builder b;
+  const E angle = b.param(0) * b.op(ExprOp::Atan2, b.time() - 1.0, b.constant(-1));
+  const std::uint32_t outputs[2] = {cos(angle).id, sin(angle).id};
+  std::string error;
+  auto p = Program::compile(b.graph, outputs, 1, error);
+  ASSERT_TRUE(p) << error;
+  const EvaluatedPath at = sample_curve(*p, 0, 1, 1, {}, 0x1p-16), beside = sample_curve(*p, 0, 1, 1.0001, {}, 0x1p-16);
+  EXPECT_TRUE(at.complete);
+  EXPECT_EQ(at.verbs.size(), beside.verbs.size());
+}
+
 /// A value computed from NaN operands that is a number everywhere is plotted whole.
 TEST(PlotBreaks, ANumberFromNaNOperandsIsDrawn) {
   Builder b;

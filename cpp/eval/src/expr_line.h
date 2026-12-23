@@ -8,6 +8,7 @@
 // which no rule tells apart): the operations are the table's (expr_ops.h), in the Program's
 // order, and what is left out is an addition of a term that is 0 over the whole range.
 #pragma once
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -16,6 +17,13 @@
 #include "palladion/eval/expr_program.h"
 
 namespace palladion::eval {
+
+/// The enclosure of what Param 0 does not reach, at an instant: the number the value rules make of it,
+/// where they make one. The interval rules' own (`ruled`) may be wider: at a zero, whose sign no interval
+/// holds, atan2's is a whole turn, and a curve drawn from that number would be lost in it.
+inline IntervalDual fixed_at(double value, const IntervalDual& ruled) {
+  return std::isfinite(value) ? IntervalDual{Interval::point(value), Interval::point(0)} : ruled;
+}
 
 /// Enclosures of one value over several boxes, end by end. `mark` holds Interval's two marks of
 /// the value and of the derivative.

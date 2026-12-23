@@ -402,8 +402,11 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
   // one more point of the curve, at another share of each: on the grid of the bisections alone, or at one
   // share throughout, an oscillation whose period divides the step is drawn as a line that looks like a
   // graph, or at a height that is not its own. How far the curve may be from what is drawn comes from the
-  // enclosures; how far it is seen to be, from the middle of each longer half. Whether that point was all
+  // enclosures; how far it is seen to be, from the middle of each longer half. Nothing is said of one as
+  // narrow as a break: the curve goes off beside a pole there (log |t| at 0). Whether that point was all
   // they needed.
+  const double narrowest = std::abs(t1 - t0) * 0x1p-32;  // plot_breaks' resolution
+  double off_by = 0;                                     // as the loose bound, of those narrow ones too
   auto draw_loose = [&] {
     bool resolved = true;
     const std::size_t n = loose.size();
@@ -447,6 +450,8 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
       line.push_back({b, pole, true});
       if (most <= tolerance) return;
       resolved = false;
+      off_by = std::max(off_by, most);
+      if (std::abs(b.t - a.t) <= narrowest) return;
       unresolved(std::min(a.t, b.t), std::max(a.t, b.t), most, off);
     });
     return resolved;
@@ -558,7 +563,7 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
                        [&](const Vertex& a, const Vertex& b) { return before(a.at, b.at); });
     // Where the curve is off by many such strips, one more is nothing to it; where it is off by less, each
     // point counts.
-    if (out.loose.bound > 8 * kStrip * tolerance) {
+    if (std::max(out.loose.bound, off_by) > 8 * kStrip * tolerance) {
       thin(line, kStrip * tolerance);
       thinned = true;
     }
@@ -567,7 +572,7 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
       put(v.at);
     }
   }
-  if (thinned) out.loose.bound += 2 * kStrip * tolerance;
+  if (thinned && !out.complete) out.loose.bound += 2 * kStrip * tolerance;
   return out;
 }
 

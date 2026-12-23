@@ -5,6 +5,7 @@
 #include <cmath>
 #include <utility>
 
+#include "expr_line.h"
 #include "node_marks.h"
 
 namespace palladion::eval {
@@ -148,7 +149,11 @@ struct IntervalD {
   using T = Interval;
 };
 struct IntervalDualD {
-  using T = IntervalDual;
+  /// With its value, where Param 0 does not reach it and nothing else ranges over the box.
+  struct T : IntervalDual {
+    double value = 0;
+    bool fixed = false;
+  };
 };
 struct BoundD {
   struct T {
@@ -297,7 +302,7 @@ struct Run {
     else if constexpr (std::is_same_v<D, DualD>) return row.derivative(&s, ctx);
     else if constexpr (std::is_same_v<D, IntervalD>) return row.interval(&s, ctx);
     else if constexpr (std::is_same_v<D, IntervalDualD>)
-      return T{row.interval(&s.v, ctx), row.interval_derivative(&s, s.v, ctx)};
+      return T{{row.interval(&s.v, ctx), row.interval_derivative(&s, s.v, ctx)}, s.value, s.fixed};
     else return T{row.derivative(&s.v, ctx), row.f32_bound(&s.v, &s.e, s.v, ctx)};
   }
 
@@ -310,9 +315,18 @@ struct Run {
       return enclose(row, x, ctx);
     } else if constexpr (std::is_same_v<D, IntervalDualD>) {
       Interval v[3];
-      for (int k = 0; k < 3; ++k) v[k] = x[k].v;
+      IntervalDual box[3];
+      double value[3];
+      bool fixed = true;
+      for (std::uint32_t k = 0; k < 3; ++k) {
+        v[k] = x[k].v, box[k] = x[k], value[k] = x[k].value;
+        fixed &= k >= row.arity || x[k].fixed;
+      }
       const Interval r = enclose(row, v, ctx);
-      return T{r, row.interval_derivative(x, r, ctx)};
+      const IntervalDual ruled{r, row.interval_derivative(box, r, ctx)};
+      if (!fixed) return T{ruled};
+      const double one = row.value(value, ctx);
+      return T{fixed_at(one, ruled), one, true};
     } else {
       Dual xd[3];
       Err xe[3];
@@ -350,7 +364,8 @@ struct Run {
         return row.interval(&b, ctx);
       } else {
         const IntervalDual seeded{b, Interval::point(n.op == ExprOp::Param && n.index == 0 ? 1.0 : 0.0)};
-        return T{row.interval(&b, ctx), row.interval_derivative(&seeded, b, ctx)};
+        const bool fixed = n.op != ExprOp::Param && b.is_point();
+        return T{{row.interval(&b, ctx), row.interval_derivative(&seeded, b, ctx)}, b.lo, fixed};
       }
     } else {
       Dual b;
