@@ -71,7 +71,7 @@ void csFusedRgba32(uint3 t : SV_DispatchThreadID) { fusedRgba8(t); }
 void csFusedBlocks32(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, uint thread : SV_GroupIndex) {
     uint2 part = uint2(0u);
     if (blockInside(t.xy)) part = cellPart(uint2(t.x, low(g.chunk) + t.y), fusedBlock(t.xy));
-    closeCell(g.cells, part, thread, cellOf(group.xy));
+    closeCell<64>(g.cells, part, thread, cellOf(group.xy));
 }
 
 #ifndef FUSED_SHADED
@@ -94,7 +94,7 @@ void csFusedBlocks10(uint3 t : SV_DispatchThreadID, uint3 group : SV_GroupID, ui
         fusedBlock10(t.xy, words);
         part = cellPart10(uint2(t.x, low(g.chunk) + t.y), words);
     }
-    closeCell(g.cells, part, thread, cellOf(group.xy));
+    closeCell<64>(g.cells, part, thread, cellOf(group.xy));
 }
 #endif
 
@@ -124,7 +124,7 @@ void csShadedBlocks(uint3 gid : SV_GroupID, uint3 at : SV_GroupThreadID, uint la
         const uint pair = low(g.chunk) + t.y;
         part = cellPart(uint2(t.x, pair), nv12Block(picture, source(), videoRows(), g.bytes, stride(), even().y * stride(), pair, t.x));
     }
-    closeCell(g.cells, part, lane, squareOf(gid.xy));
+    closeCell<SQUARE * SQUARE / 8u>(g.cells, part, lane, squareOf(gid.xy));
 }
 [shader("compute")]
 [numthreads(SQUARE, SQUARE, 1)]
@@ -137,6 +137,6 @@ void csShadedBlocks10(uint3 gid : SV_GroupID, uint3 at : SV_GroupThreadID, uint 
         p010Block(picture, source(), videoRows(512.0), g.bytes, stride(), even().y * stride(), pair, t.x, words);
         part = cellPart10(uint2(t.x, pair), words);
     }
-    closeCell(g.cells, part, lane, squareOf(gid.xy));
+    closeCell<SQUARE * SQUARE / 8u>(g.cells, part, lane, squareOf(gid.xy));
 }
 #endif

@@ -25,13 +25,13 @@ uint2 cellPart10(uint2 block, uint2 words[3]) {
     return cellMix(cellMix(cellMix(cellMix(cellMix(block) ^ words[0]) ^ words[1]) ^ words[2]));
 }
 
-// Called by every thread of the group, those without a block with a part of 0; the group's blocks are its first threads'.
+// Called by every thread of the group, whose first BLOCKS have a block each, those past the picture a part of 0.
 // `cells`: null where nobody reads them.
-void closeCell(uint2* cells, uint2 part, uint thread, uint cell) {
-    if (thread < 64u) cellParts[thread] = part;
+void closeCell<let BLOCKS : uint>(uint2* cells, uint2 part, uint thread, uint cell) {
+    if (thread < BLOCKS) cellParts[thread] = part;
     GroupMemoryBarrierWithGroupSync();
     if (thread != 0u || cells == nullptr) return;
     uint2 sum = uint2(0u);
-    for (uint k = 0; k < 64; ++k) sum += cellParts[k];
+    for (uint k = 0; k < BLOCKS; ++k) sum += cellParts[k];
     cells[cell] = sum;
 }
