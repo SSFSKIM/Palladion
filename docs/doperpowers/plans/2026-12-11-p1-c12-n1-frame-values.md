@@ -81,7 +81,7 @@ A difference aborts, naming the frame and the node or source. For a package with
 
 ### D5: what varies
 
-The frame program holds, per evaluation step, whether its value can differ between two instants, however far apart and in either order. It is `static_path.cpp`'s pass with four differences:
+The frame program holds, per evaluation step, whether its value can differ between two instants, however far apart and in either order. It is `static_path.cpp`'s pass with five differences:
 
 1. **A read is followed, not flagged.** A step varies when its own inputs vary, when a structural input varies as `static_path.cpp` has it, or when a live read varies. A read varies by its channel, and the rule is what its value is computed from in `scene.cpp`, not only the steps `read_graph` orders it after:
    - a property: that property's step (and a morph style's `MorphProgress`);
@@ -95,6 +95,7 @@ The frame program holds, per evaluation step, whether its value can differ betwe
 2. **A clip's class is `N1`'s.** Constant over its run: a `ProgressClip` for which `progress_clip_varies` is false on those facts. Stepped: a `StepClip` of a discrete property, which changes at a frame's start and holds inside a frame. Moving: every other clip.
 3. Over all time it gives the resident set: a node none of whose steps can vary is resident.
 4. Between a worker's previous instant and the next it gives the steps to run again.
+5. A value that a table plays over the time changes where the table's samples do (`D22`); there it changes at every instant.
 
 Soundness: with every step treated as varying, the descriptions are the same bytes on every fixture.
 
@@ -258,6 +259,16 @@ A `Draw3` held its matrix relative to the camera's place, so a moving camera cha
 - **A frame's own draws are hashed side by side** (`path_hasher.h`), as its paths are: a draw's preimage is whole 64-byte blocks, so the many-input routine takes all of it.
 - **Refused:** a moving object as a run of its own (16,000 runs of one draw where still and moving ones alternate, each with a hash, an owner and a place in the reader's loop); the runs' hashes in the frame's hash, though simpler (an edit that moves a border would re-key every frame that shows its objects); `L2` over the draws, whose groups are by position (all 16,000 hashes read in every frame, or kept from the frame before).
 - **Kept possible:** a node that is a field of copies (columns of places) is one more kind of run.
+
+### D22: a value played from a table changes where its samples do
+
+An author who works a shot out frame by frame reads every value from a table at the scene's time (`X.sampled(table, X.time())`), and most of such a table repeats one sample. The rule took any value with a Time leaf as changing at every instant. In `saddle`, a shot by an author new to the library, 494 of 4,500 objects a frame stood in shared runs, though three of the land's four quarters move for 10 s of 58 and the fourth never does.
+
+- **The rule** (`time_changes.h`). Over a stretch of equal samples the value is that sample, bit for bit, by the evaluator's own arithmetic: `v + f * 0`. Everywhere else it changes, the way from one sample to the next included, since a read interpolates. An expression changes where any of its operands does, and one that takes the time in another way changes at every instant, as before.
+- **A reader's clock is its own.** The time may reach the table through sums, differences, products and quotients with constants. Each rounds monotonely, so the instants at which a stretch begins and ends are found by a search that runs the reader's own arithmetic, to the Flick. One table with several clocks has an answer for each.
+- **Zeros of either sign are one sample inside the domain,** where the value is 0, and not at its two ends, where a sample is given as it is. Tables have them: a depth times 0 is -0.
+- **A stretch counts from 4 frames on,** and a value keeps its 256 longest, so a table that differs in every frame costs one interval.
+- A visibility that a table plays is still taken as shown at all times where presence asks (`#745`): its objects are looked at, and their records are not made again. What presence would gain is unmeasured.
 
 ## Contracts (`NX1`, `NX2`, `NX9`)
 

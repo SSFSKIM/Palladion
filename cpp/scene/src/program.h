@@ -19,6 +19,7 @@
 #include "palladion/scene/frame_program.h"
 #include "formulas.h"
 #include "scene_impl.h"
+#include "time_changes.h"
 
 namespace palladion::scene::detail {
 
@@ -189,9 +190,7 @@ class Varies {
   /// [t0, t1] at least a frame long varies (any) exactly when some change has first <= t1 and t0 < last. (A step
   /// clip's value changes every frame of its run, so a span a frame long inside the run always holds a change; a
   /// shorter one may not.) Empty with `always()` set: every span varies.
-  struct Change {
-    std::int64_t first, last;
-  };
+  using Change = TimeChange;
   const std::vector<Change>& changes() const { return changes_; }
   bool always() const { return always_; }
 
@@ -232,7 +231,10 @@ class Varies {
 
   bool clips_vary(const Track& tr, Span span) const;
   bool placement_varies(std::uint32_t node, Span span) const;  // a layout key pose or a travel
-  bool own_varies(const EvalStep& step, Span span) const;
+  bool own_varies(std::uint32_t s, Span span) const;  // step s of Impl::order
+  /// D22: when step s's own time changes it, where it does so through tables alone; and whether it does over a span.
+  std::optional<std::span<const TimeChange>> own_times(std::uint32_t s) const;
+  bool time_varies(std::uint32_t s, Span span) const;
   bool read_varies(std::uint32_t r, std::uint32_t at, Span span, Scratch& scratch) const;
   /// Step ever()[slot]: whether it varies over the span, its flags set in `scratch`. `C`: D19's
   /// analysis (a node under the group, carried_), chosen once a query, so a package with none takes
@@ -271,6 +273,10 @@ class Varies {
   std::vector<Track> tracks_;
   std::vector<char> base_time_;      // per node * kPropertyCount: the base value has a Time leaf of its own
   std::vector<char> geometry_time_;  // per node: its geometry's expressions have a Time leaf of their own
+  // D22: per step of Impl::order its stretch of own_times_, by own_at_, or -1 (nothing known). Empty without one.
+  std::vector<std::int32_t> own_of_;
+  std::vector<std::uint32_t> own_at_;
+  std::vector<TimeChange> own_times_;
   std::vector<ReadDeps> reads_;
   std::vector<std::uint32_t> ever_;
   std::vector<char> ever_flag_;
