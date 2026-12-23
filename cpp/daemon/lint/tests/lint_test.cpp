@@ -589,6 +589,14 @@ TEST(Lint, ASheetOverTheWholePictureIsToldOfOnce) {
   EXPECT_EQ(codes(street(-1)), "");
   EXPECT_EQ(codes(street(1, 0.9)), "");       // a dark glass
   EXPECT_EQ(codes(street(1, 1, 5)), "COVERED");  // only the text is all under it
+  for (const auto part : {S::Part::Clip, S::Part::Content}) {  // a group's clip under a card is no thing hidden
+    et::Package p;
+    const std::uint32_t g = p.group(), clip = p.path(g, box(1, 1));
+    paint(p, clip, 1, 0);
+    p.pkg->composition->nodes[clip]->part = part;
+    shape(p, 0, 0, 3, 3);
+    EXPECT_EQ(codes(held(p)), part == S::Part::Clip ? "" : "COVERED");
+  }
   et::Package tint;  // it darkens what it lies on
   shape(tint, 0, 0, 1, 1);
   tint.pkg->composition->nodes[shape(tint, 0, 0, 14.3, 8.1)]->blend = S::BlendMode::Multiply;
@@ -713,6 +721,21 @@ TEST(Lint, AGradientThatMovesIsMotion) {
   };
   EXPECT_EQ(codes(sky(true)), "");
   EXPECT_EQ(codes(sky(false)), "DEAD_AIR");
+}
+
+TEST(Lint, ATextInAGroupFadedAsOneTouchesNothing) {
+  const auto under = [](double outer, double inner) {
+    et::Package p;
+    text(p, 0, 0);
+    const auto g = p.group(), h = p.group(g);
+    p.base(g, P::LayerOpacity, constant({outer}));
+    p.base(h, P::LayerOpacity, constant({inner}));
+    text(p, 0.6, 0.1, 4, h);
+    return codes(held(p)).find("TEXT_OVERLAP") != std::string::npos;
+  };
+  EXPECT_TRUE(under(1, 1));
+  EXPECT_FALSE(under(0, 1));
+  EXPECT_FALSE(under(0.6, 0.6));  // 0.36 of it shows
 }
 
 TEST(Lint, AFillThatBlendsOrThinsOutHidesNothing) {

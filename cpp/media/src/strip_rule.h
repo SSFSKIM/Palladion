@@ -59,11 +59,14 @@ public:
         held_.push_back({std::move(picture), key, false, changed});
         if (!choosing_ || ends || held_.size() > ahead_) decide(out);
     }
+    // Whether the pictures seen since the key frame speak for strips so far: time to have their sessions opened, which
+    // takes longer than the choice. It opens none for a video whose pictures all move everywhere, and decides nothing.
+    bool leans() const { return choosing_ && !refused_ && speak(); }
     // From now on every picture is whole, those still held included.
     void refuse() { refused_ = true, inStrips_ = false; }
     // Decides over what there is: at the stream's end.
     void decide(std::vector<Planned>& out) {
-        if (std::exchange(choosing_, false)) inStrips_ = !refused_ && 10 * seenStrips_ < 7 * seenWhole_;
+        if (std::exchange(choosing_, false)) inStrips_ = !refused_ && speak();
         for (Planned& p : held_) {
             p.strips = inStrips_;
             out.push_back(std::move(p));
@@ -85,6 +88,7 @@ private:
     static uint64_t cost(uint32_t width, uint32_t rows) { return 160000 + uint64_t(width) * rows; }
 
     bool strips() const { return inStrips_ && !choosing_; }
+    bool speak() const { return 10 * seenStrips_ < 7 * seenWhole_; }
     uint32_t all() const { return (1u << strips_.size()) - 1; }
     uint32_t changes(const render::loop::RowHashes* rows) const {
         if (!rows || !last_) return all();

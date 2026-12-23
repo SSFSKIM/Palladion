@@ -22,6 +22,7 @@ inline bool one_of(std::string_view name, std::initializer_list<std::string_view
 // What of the package the checks need, by node index.
 struct Elements {
   const flatbuffers::Vector<flatbuffers::Offset<S::Node>>& nodes;
+  // What is painted: but for clips, masks and the sources of pictures, whose own ink nobody sees.
   std::vector<std::vector<std::uint32_t>> children;
   std::vector<std::uint32_t> roots;
   std::vector<std::int32_t> text;  // the text a node is ink of (its own index for a whole one), or -1
@@ -44,7 +45,7 @@ struct Elements {
     for (std::uint32_t i = 0; i < n; ++i) {
       const S::Node& x = *nodes[i];
       const std::int32_t up = x.parent();
-      up < 0 ? roots.push_back(i) : children[std::size_t(up)].push_back(i);
+      if (x.part() == S::Part::Content) up < 0 ? roots.push_back(i) : children[std::size_t(up)].push_back(i);
       const std::string_view type = x.type_name() ? x.type_name()->string_view() : "";
       if (up >= 0) text[i] = text[std::size_t(up)], axes[i] = axes[std::size_t(up)];
       // A number is a group of digits, a paragraph a group of lines: the outermost is the text.

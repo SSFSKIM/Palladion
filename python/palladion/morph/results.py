@@ -29,6 +29,21 @@ class Result(Mobject):
         return ("TRANSFORM_POINTS: a result's aligned points are baked after layout. "
                 "Use ReplacementTransform and read the target's points.")
 
+    # What it shows is the end the rate leaves it at, its target's look as a rule: it has a fill where that has.
+    @property
+    def _unfilled(self) -> bool:
+        from palladion.mobject.animate import fills
+
+        t = self.transform
+        pr = t._ready()[self.index]
+        r = float(t._progress(1.0, self.index, len(t._ready())))
+        shown = [e.handle for e, share in ((pr.source, 1 - r), (pr.target, r)) if abs(share) > 1e-9]
+        shown = [getattr(h, "handle", h) for h in shown]  # a faded copy's member
+        return all(h is not None and not fills(h, t._made_seq) for h in shown)
+
+    def _stroked(self) -> bool:
+        return self.paint("stroke_width") != 0
+
     def paint(self, prop: str):
         """The paint `prop` the bake holds at the morph's last progress: the pair's two
         ends' values where the bake samples them, at the progress the rate function ends

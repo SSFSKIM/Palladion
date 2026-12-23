@@ -489,7 +489,7 @@ bool loop_draws_pictures() {
 }
 
 namespace {
-std::atomic<bool> next_video{ipc::kVideosByLoop};  // whether it is expected to be the loop's
+std::atomic<bool> next_video{ipc::kLoopByDefault};  // whether it is expected to be the loop's
 }
 void loop_makes_videos(bool so) { next_video = so; }
 

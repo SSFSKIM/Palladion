@@ -5,6 +5,7 @@
 //!     pld-vector fillet RADIUS [--evenodd] PATH
 //!
 //!     pld-vector svg [--fonts DIR] [--write DIR] [--lower] FILE|DIR...
+//!     pld-vector package [--fonts DIR] [--fit] OUT FILE|DIR...
 //!
 //! prints the result's path data on one line (an empty line for an empty shape). A negative distance
 //! shrinks. `fillet` says on stderr which corners got a smaller radius. `svg` prints a file as imported: its
@@ -12,18 +13,21 @@
 //! too, as the plain SVG the import stands for. Of a directory it takes every .svg file below, written to
 //! the same paths, and goes on past one that can't be read. With `--lower` it prints what the renderer's terms
 //! can't say of a file and what they say otherwise, and writes the file in those terms alone, unless something
-//! is refused.
+//! is refused. `package` writes files into the directory OUT as scenes of one second, on white in a frame of 16 to 9,
+//! for `pld-ir build`, and prints what isn't in them; with `--fit` the frame has the picture's own shape.
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use kurbo::BezPath;
 use palladion_vector::shape::{FillRule, Join, Op, Region, combine, corners, fillet, offset};
-use palladion_vector::svg::{Fonts, import};
+use palladion_vector::svg::nodes::Stage;
+use palladion_vector::svg::{Color, Fonts, import};
 
 const USAGE: &str = "usage: pld-vector union|intersect|subtract|xor [--evenodd] PATH PATH...
        pld-vector offset DISTANCE [--bevel|--miter LIMIT] [--evenodd] PATH
        pld-vector fillet RADIUS [--evenodd] PATH
-       pld-vector svg [--fonts DIR] [--write DIR] [--lower] FILE|DIR...";
+       pld-vector svg [--fonts DIR] [--write DIR] [--lower] FILE|DIR...
+       pld-vector package [--fonts DIR] [--fit] OUT FILE|DIR...";
 
 /// Every font file in a directory, in the order of their names.
 fn fonts(dir: &str) -> Result<Fonts, String> {
@@ -57,7 +61,7 @@ fn svg(mut args: &[String]) -> Result<String, String> {
     if args.is_empty() {
         return Err(USAGE.into());
     }
-    let one = |file: &Path, name: &Path| {
+    each(args, |file, name| {
         let data = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
         let import = import(&data, &with).map_err(|e| format!("{}: {e}", file.display()))?;
         let lowered = lower.then(|| import.document.lower());
@@ -67,11 +71,50 @@ fn svg(mut args: &[String]) -> Result<String, String> {
         };
         if let Some(to) = write.filter(|_| drawn).map(|dir| dir.join(name)) {
             let text = lowered.map_or_else(|| import.document.to_svg(), |l| l.to_document().to_svg());
-            let made = std::fs::create_dir_all(to.parent().unwrap_or(&to));
-            made.and_then(|_| std::fs::write(&to, text)).map_err(|e| format!("{}: {e}", to.display()))?;
+            put(&to, text.as_bytes())?;
         }
-        Ok::<_, String>(format!("{}: {}", file.display(), says.trim_end()))
+        Ok(format!("{}: {}", file.display(), says.trim_end()))
+    })
+}
+
+fn package(mut args: &[String]) -> Result<String, String> {
+    let (mut with, mut fit) = (Fonts::new([]), false);
+    let (out, files) = loop {
+        args = match args {
+            [flag, dir, rest @ ..] if flag == "--fonts" => {
+                with = fonts(dir)?;
+                rest
+            }
+            [flag, rest @ ..] if flag == "--fit" => {
+                fit = true;
+                rest
+            }
+            [out, files @ ..] if !files.is_empty() => break (Path::new(out), files),
+            _ => return Err(USAGE.into()),
+        };
     };
+    each(files, |file, name| {
+        let data = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
+        let import = import(&data, &with).map_err(|e| format!("{}: {e}", file.display()))?;
+        let mut lowered = import.document.lower();
+        let [w, h] = lowered.size;
+        let frame = if fit { [8.0 * w / h, 8.0] } else { [8.0 * 16.0 / 9.0, 8.0] };
+        let stage = Stage { frame, background: Color { r: 255, g: 255, b: 255 }, frames: 60, rate: 60 };
+        let (package, more) = import.document.package(&lowered, &stage);
+        lowered.refused.extend(more);
+        put(&out.join(name).with_extension("wire"), &package)?;
+        Ok(format!("{}: {}", file.display(), lowered.listing(&import.document).trim_end()))
+    })
+}
+
+fn put(to: &Path, data: &[u8]) -> Result<(), String> {
+    let made = std::fs::create_dir_all(to.parent().unwrap_or(to));
+    made.and_then(|_| std::fs::write(to, data)).map_err(|e| format!("{}: {e}", to.display()))
+}
+
+/// What `one` says of each file, given its path and its name in the output; of a directory, of each .svg file below it,
+/// past those it fails on.
+fn each(args: &[String], one: impl Fn(&Path, &Path) -> Result<String, String>) -> Result<String, String> {
     let mut out = Vec::new();
     for arg in args.iter().map(Path::new) {
         if arg.is_dir() {
@@ -104,8 +147,10 @@ fn below(dir: &Path) -> Result<Vec<PathBuf>, String> {
 
 fn run(args: &[String]) -> Result<String, String> {
     let (name, rest) = args.split_first().ok_or(USAGE)?;
-    if name == "svg" {
-        return svg(rest);
+    match name.as_str() {
+        "svg" => return svg(rest),
+        "package" => return package(rest),
+        _ => {}
     }
     let mut rest = rest.iter();
     let number = |rest: &mut std::slice::Iter<String>| -> Result<f64, String> {

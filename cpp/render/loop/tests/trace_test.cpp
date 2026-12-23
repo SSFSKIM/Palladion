@@ -265,7 +265,6 @@ class TestSink final : public Sink {
       for (std::uint32_t k = 0; k < o.count; ++k) {
         committed_.push_back(o.position + k);
         keys_.push_back(o.frameKey);
-        rows_.push_back(o.rows ? o.rows->at(0)[0] : 0);
       }
       if (o.surface >= 0) {
         if (consumer_ == Consumer::Eager) wake = wake_;
@@ -300,10 +299,6 @@ class TestSink final : public Sink {
     std::lock_guard l(m_);
     return committed_;
   }
-  std::vector<std::uint64_t> rows() const {  // the first band's hash; 0 where a commit had none
-    std::lock_guard l(m_);
-    return rows_;
-  }
   std::vector<std::uint64_t> keys() const {
     std::lock_guard l(m_);
     return keys_;
@@ -324,7 +319,7 @@ class TestSink final : public Sink {
   std::function<void(std::uint32_t)> wake_;
   std::function<void(const Output&)> during_;
   std::vector<std::uint32_t> committed_, held_;
-  std::vector<std::uint64_t> keys_, rows_;
+  std::vector<std::uint64_t> keys_;
   std::uint32_t drains_ = 0;
   bool finished_ = false;
 };
@@ -648,7 +643,10 @@ TEST(TraceLoop, ForcedRetry) {
   EXPECT_TRUE(forced.load());
   checkCommitted(r, 4);
   checkLetGo(r);
-  r.engine->read([&](const Core& c) { EXPECT_GE(counters(c).retries + counters(c).cold, 1u); });
+  r.engine->read([&](const Core& c) {
+    EXPECT_EQ(counters(c).retries, 1u);
+    EXPECT_EQ(counters(c).cold, 0u);  // the retry's own frame is the one delivered
+  });
 }
 
 // The two-holds control: position 0's commit I/O is held while position 1 completes and holds its own output; position
@@ -1060,7 +1058,7 @@ graph::BuildResult loneComposite(const graph::RegistrySnapshot& s) {
   graph::GraphBuilder b(s);
   const std::array<float, 2> size{64, 64};
   const graph::NodeRef comp =
-      b.add("engine.composite", {graph::Value::f32s(std::array<float, 3>{0.1f, 0.1f, 0.1f}), graph::Value::f32s(size)},
+      b.add("engine.composite", {graph::Value::f32s(std::array<float, 3>{0.1f, 0.1f, 0.1f}), graph::Value::f32s(size), graph::Value::u32(0)},
             {{graph::Input::absent()}, {graph::Input::absent()}});
   b.picture(comp);
   b.root(graph::RootKind::Output, b.add("engine.out.rgba8", {}, {{graph::Input::of(comp)}}));
@@ -1593,6 +1591,140 @@ INSTANTIATE_TEST_SUITE_P(TraceLoop, ThrowingNode, ::testing::Values(LeaseLog::Ca
                            return p.param == LeaseLog::Call::Cpu ? "Prepare" : p.param == LeaseLog::Call::Sizes ? "Instantiate" : "Record";
                          });
 
+// A producer unit's preparation is refused while another position waits for what it makes.
+struct Refusals {
+  struct Refused {
+    AttemptId att = 0;
+    std::shared_ptr<gpu::Product> product;
+  };
+  // By position and in order, what was submitted for it, and nothing about who made it.
+  using Drawn = std::map<std::pair<JobId, std::uint32_t>, std::vector<std::array<std::uint32_t, 2>>>;
+  std::mutex m;
+  std::vector<Refused> refused;
+  std::set<std::pair<AttemptId, std::uint32_t>> submitted;  // with the unit
+  std::uint32_t produced = 0;                               // units that make a product
+  Drawn drawn;
+  std::atomic<bool> asked{false};  // the first refusal is on its way
+
+  // The first producer of `job` is refused once a reader waits for its claim (`times` 0: it is not), and with `forGood`
+  // every unit of the job after it.
+  void open(Rig& r, JobId job, std::uint32_t times, bool forGood = false) {
+    r.reopen([&](EngineOptions& o) {
+      o.narrowStart = false;
+      o.refusePrepare = [this, &r, job, times, forGood](JobId j, AttemptId att, const graph::Unit& u) {
+        if (j != job) return false;
+        {
+          std::lock_guard l(m);
+          if (refused.empty() ? !times || u.products.empty() : !forGood) return false;
+        }
+        asked = true;
+        const auto waited = [&] {
+          bool on = false;
+          r.engine->read([&](const Core& c) {
+            for (const auto& [key, claim] : c.claims()) on |= claim.producer == att && !claim.waiters.empty();
+          });
+          return on;
+        };
+        for (int i = 0; i < 5000 && !waited() && refused.empty(); ++i) std::this_thread::sleep_for(1ms);
+        Refused x{att, nullptr};
+        for (std::uint32_t s = 0; s < u.graph.slots.size(); ++s)
+          if (u.graph.slots[s].produced) x.product = u.bindings.slots[s].product;
+        std::lock_guard l(m);
+        refused.push_back(std::move(x));
+        return true;
+      };
+    });
+    r.gpu->decide = [this](const std::vector<SubmittedSegment>& segs) {
+      std::lock_guard l(m);
+      for (const SubmittedSegment& s : segs) {
+        submitted.emplace(s.att, s.unit);
+        if (s.producer) ++produced;
+        else drawn[{s.job, s.pos}].push_back({s.segment, std::uint32_t(s.readbacks.size())});
+      }
+      return Decision{};
+    };
+  }
+  // Nothing of a refused unit was recorded or submitted, and its product was never touched.
+  void check(Rig& r) {
+    std::lock_guard l(m);
+    r.engine->read([&](const Core& c) {
+      for (const Refused& x : refused) {
+        const AttemptRecord& a = c.attemptRecords().at(x.att);
+        EXPECT_EQ(a.cause, Cause::RefusedBeforeRecord);
+        std::vector<std::uint32_t> units;
+        std::set<std::uint32_t> recorded;
+        for (const StageNote& n : c.positionRecords().at(Core::positionKey(a.job, 0, a.pos)).stages) {
+          if (n.att != x.att) continue;
+          if (n.stage == StageNote::Stage::Record) recorded.insert(n.unit);
+          if (n.stage == StageNote::Stage::Prepare && !n.done && n.reason == "refused by the test") units.push_back(n.unit);
+        }
+        ASSERT_EQ(units.size(), 1u);
+        EXPECT_FALSE(recorded.contains(units[0]));
+        EXPECT_FALSE(submitted.contains({x.att, units[0]}));
+      }
+      for (const auto& [key, claim] : c.claims()) {
+        EXPECT_NE(claim.state, ClaimState::Claimed);
+        EXPECT_NE(claim.state, ClaimState::Admitted);
+      }
+    });
+    if (!refused.empty()) EXPECT_TRUE(refused[0].product);
+    for (Refused& x : refused) {
+      if (x.product) EXPECT_EQ(x.product->state(), gpu::ProductState::Empty);
+      x.product.reset();
+    }
+    EXPECT_EQ(r.w.td->device().errorCount(), 0u);
+  }
+};
+
+TEST(TraceLoop, ARefusedPreparationIsMadeAgain) {
+  Refusals::Drawn plain;
+  for (const std::uint32_t times : {0u, 1u}) {
+    SCOPED_TRACE(times ? "refused once" : "not refused");
+    Refusals f;
+    Rig r;
+    f.open(r, kJob, times);
+    r.start(2, 2);
+    ASSERT_EQ(r.end(), Failure::None) << r.failureText();
+    checkCommitted(r, 2);
+    ASSERT_EQ(f.refused.size(), times);
+    f.check(r);
+    EXPECT_EQ(f.produced, 2u);  // the view and the overlay, each made once for both positions
+    r.engine->read([&](const Core& c) { EXPECT_EQ(counters(c).cold, times); });
+    if (times) EXPECT_EQ(f.drawn, plain);
+    else plain = f.drawn;
+    checkLetGo(r);
+  }
+}
+
+// Refused every time: its job ends by name. The one beside it, which waited for the same product, makes it and ends well.
+TEST(TraceLoop, APreparationAlwaysRefusedEndsItsJobAlone) {
+  Refusals f;
+  Rig r;
+  f.open(r, kJob, 1, /*forGood=*/true);
+  const auto beside = std::make_shared<TestSink>(0, Consumer::Eager);
+  EngineJob second;
+  second.spec.id = kJob + 1;
+  second.spec.window = 1;
+  second.spec.streams.push_back(StreamSpec{1, 0});
+  second.source = std::make_shared<TodaySource>(r.g, r.canonical, r.plan);
+  second.registry = r.w.snapshot();
+  second.preset = r.preset;
+  second.pipelines = r.w.pipelines();
+  second.sinks.push_back(beside);
+  r.start(1, 1);
+  for (int i = 0; i < 5000 && !f.asked; ++i) std::this_thread::sleep_for(1ms);  // its claim is the first
+  r.engine->add(std::move(second));
+  EXPECT_EQ(r.end(), Failure::RetryLimit);
+  EXPECT_NE(r.failureText().find("refused before recording"), std::string::npos) << r.failureText();
+  ASSERT_TRUE(r.engine->wait(kJob + 1, 30s));
+  EXPECT_EQ(r.engine->failure(kJob + 1), Failure::None) << r.engine->failureText(kJob + 1);
+  EXPECT_EQ(beside->committed().size(), 1u);
+  EXPECT_TRUE(r.sink->committed().empty());
+  EXPECT_EQ(f.produced, 2u);  // the view and the overlay
+  f.check(r);
+  checkLetGo(r);
+}
+
 // A sink's contract says why it failed. One that throws instead ends its job the same way, and no other.
 struct ThrowingSink : ::testing::TestWithParam<const char*> {};
 TEST_P(ThrowingSink, EndsItsJobAlone) {
@@ -1737,7 +1869,6 @@ TEST(TraceLoop, EachStreamReadsItsOwnDescriptions) {
       auto d = std::make_shared<Described>(*rest->describe(s, pos));
       d->context = test::frame_context(s * kOther + pos);
       d->frameKey = s * kOther + pos;
-      if (pos % 3) d->rows = std::make_shared<const RowHashes>(RowHashes{{d->frameKey, 0}});  // each third is not known
       return d;
     }
   };
@@ -1763,11 +1894,6 @@ TEST(TraceLoop, EachStreamReadsItsOwnDescriptions) {
     };
     EXPECT_EQ(first->keys(), from(0, kShort));
     EXPECT_EQ(second->keys(), from(kOther, kLong));
-    for (const auto& sink : {first, second}) {  // the rows are the position's own
-      const auto keys = sink->keys(), rows = sink->rows();
-      ASSERT_EQ(rows.size(), keys.size());
-      for (std::size_t i = 0; i < rows.size(); ++i) EXPECT_EQ(rows[i], i % 3 ? keys[i] : 0) << i;
-    }
     for (std::uint32_t k = 0; k < kLong; ++k) {
       if (k < kShort) {
         EXPECT_GE(log.count("standin.encode", LeaseLog::Call::Record, k), 1u) << "stream 0, position " << k;
@@ -2463,7 +2589,7 @@ class ShotSource final : public JobSource {
         overlays.push_back(graph::Input::of(ov));
       }
       const graph::NodeRef comp =
-          b.add("engine.composite", {graph::Value::f32s(std::array<float, 3>{0, 0, 0}), graph::Value::f32s(size)},
+          b.add("engine.composite", {graph::Value::f32s(std::array<float, 3>{0, 0, 0}), graph::Value::f32s(size), graph::Value::u32(0)},
                 {std::move(views), std::move(overlays)});
       b.picture(comp);
       b.root(graph::RootKind::Output, b.add("engine.out.rgba8", {}, {{graph::Input::of(comp)}}));
@@ -2760,6 +2886,14 @@ TEST(TraceLoop, AFrameOfItsOwnIsOneUnit) {
     EXPECT_EQ(by["recycled"].recycled, kSteps) << by["recycled"].declined;
     EXPECT_LT(by["recycled"].charge, by["published"].charge);
   }
+}
+
+// A sheet's frames, each of which draws what no other does, leave nothing in the store.
+TEST(TraceLoop, AnEditOfSeveralFramesKeepsWhatNoOtherWants) {
+  ShotRig w;
+  const auto sheet = w.add(1, Class::Edit, 1, 4, 4, kMoving, kMoving);
+  w.delivered(1, *sheet, 4);
+  EXPECT_EQ(w.r.w.td->device().derivedBudget().used(), 0u);
 }
 
 // Two edits of one frame that change only its overlay: the second draws no view.
@@ -3230,9 +3364,9 @@ gpu::DeviceOptions frameBudget(std::uint64_t bytes) {
 using Members = std::vector<std::string>;
 
 // What a frame needs with only this member beside today's, or with today's alone.
-std::uint64_t needWith(std::uint32_t views, std::uint64_t bytes, Class cls = Class::Master) {
+std::uint64_t needWith(std::uint32_t views, std::uint64_t bytes) {
   FoldRig w(views > 1 ? std::map<std::uint32_t, std::uint64_t>{{views, bytes}} : std::map<std::uint32_t, std::uint64_t>{});
-  EXPECT_EQ(w.run(1, 1, cls), Failure::None);
+  EXPECT_EQ(w.run(1, 1), Failure::None);
   EXPECT_EQ(w.members(), Members{views > 1 ? ".views" + std::to_string(views) : ""});
   return w.made.front().need;
 }
@@ -3316,10 +3450,11 @@ TEST(TraceLoop, AFastFrameNeedsMoreOfThemAtOnce) {
       << "more than the other pool threads had under way";
 }
 
-// A master counts on the budget less the reserve that stands for edits, an edit on that reserve.
+// A master counts on the budget less the reserve that stands for edits, an edit on that reserve. Its frames need the same:
+// one of several keeps its views as a master's does.
 TEST(TraceLoop, AClassCountsOnItsOwnRoom) {
   const std::map<std::uint32_t, std::uint64_t> members{{8, 4 * kMiB}};
-  const std::uint64_t need = needWith(8, 4 * kMiB), edit = needWith(8, 4 * kMiB, Class::Edit);
+  const std::uint64_t need = needWith(8, 4 * kMiB);
   struct Case {
     Class cls;
     ReserveForm form;
@@ -3329,10 +3464,10 @@ TEST(TraceLoop, AClassCountsOnItsOwnRoom) {
   for (const Case& c : {Case{Class::Master, ReserveForm::Standing, 3 * need, need, ".views8"},
                         Case{Class::Master, ReserveForm::Standing, 3 * need - 1, need, ""},
                         Case{Class::Master, ReserveForm::WhileLive, 2 * need, need, ".views8"},
-                        Case{Class::Edit, ReserveForm::Standing, 5 * edit, 2 * edit, ".views8"},
-                        Case{Class::Edit, ReserveForm::Standing, 5 * edit, 2 * edit - 1, ""},
-                        Case{Class::Edit, ReserveForm::WhileLive, 5 * edit, 2 * edit - 1, ""},
-                        Case{Class::Edit, ReserveForm::None, 2 * edit, 0, ".views8"}}) {
+                        Case{Class::Edit, ReserveForm::Standing, 5 * need, 2 * need, ".views8"},
+                        Case{Class::Edit, ReserveForm::Standing, 5 * need, 2 * need - 1, ""},
+                        Case{Class::Edit, ReserveForm::WhileLive, 5 * need, 2 * need - 1, ""},
+                        Case{Class::Edit, ReserveForm::None, 2 * need, 0, ".views8"}}) {
     FoldRig w(members, frameBudget(c.budget), [&](EngineOptions& o) {
       o.core.reserveForm = c.form;
       o.core.reserveBytes = c.reserve;
@@ -3421,6 +3556,50 @@ TEST(TraceLoop, APublishMakesItsOwnRoom) {
   EXPECT_EQ(waits, 0u);
   EXPECT_EQ(reclaims, 0u);
   EXPECT_GE(least + oneFrame, store.limit()) << "an ask evicted more than it needed";
+  // Between two requests the oldest of them go, and no more than the next one's room asks for.
+  EXPECT_TRUE(w.r.engine->settle(10s));
+  w.r.engine->requestEnded(true);
+  const auto until = std::chrono::steady_clock::now() + 10s;
+  while (store.used() > store.limit() - store.limit() / 4 && std::chrono::steady_clock::now() < until)
+    std::this_thread::sleep_for(1ms);
+  EXPECT_LE(store.used(), store.limit() - store.limit() / 4);
+  EXPECT_TRUE(w.r.engine->settle(10s));
+  EXPECT_GE(store.used() + store.limit() / 4 + oneFrame, store.limit());
+}
+
+// Room is made ahead for nobody yet, so a view that a described position will ask for stays, however full the store is. The
+// engine's one thread is held at the first position's instance, when the others are described and hold nothing.
+TEST(TraceLoop, RoomMadeAheadTakesNothingThatAPositionWants) {
+  const auto lone = [](ShotRig& w) {
+    const auto sink = w.add(1, Class::Edit, 1, 1, 1, named("a"), kStill);
+    w.delivered(1, *sink, 1);
+    return w.r.w.td->device().derivedBudget().used();
+  };
+  gpu::DeviceOptions device;
+  {
+    ShotRig w;
+    device.budgets.derived = lone(w) * 5 / 4;
+  }
+  std::atomic<bool> held{false}, go{false};
+  ShotRig w(false, device, [&](EngineOptions& o) {
+    o.poolThreads = 1, o.narrowStart = false;
+    o.onInstance = [&](JobId job, std::uint32_t pos, bool, const graph::Instance&) {
+      if (job != 2 || pos) return;
+      held = true;
+      while (!go) std::this_thread::sleep_for(1ms);
+    };
+  });
+  const std::uint64_t used = lone(w);
+  const auto sink = w.add(2, Class::Master, 1, 3, 3, [](std::uint32_t p, std::uint32_t) { return p ? "a" : "b"; }, kStill);
+  const auto until = std::chrono::steady_clock::now() + 10s;
+  while (!held && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(1ms);
+  ASSERT_TRUE(held);
+  w.r.engine->requestEnded(true);
+  std::this_thread::sleep_for(50ms);  // the reaper's turn
+  EXPECT_EQ(w.r.w.td->device().derivedBudget().used(), used);
+  go = true;
+  w.delivered(2, *sink, 3);
+  EXPECT_EQ(w.draws("standin.abuf"), 2u) << "a stored view was drawn again";
 }
 
 // A full store, and an edit that needs its room. What a frame before held is over and not destroyed yet: queued, with the
@@ -3683,6 +3862,90 @@ TEST(TraceLoop, AKeptViewThatOverflowsRetriesItsFrame) {
     std::uint32_t retries = 0;
     for (const ShotRig::Made& x : w.of(1)) retries += x.retry;
     EXPECT_GE(retries, 1u);
+  }
+}
+
+// The one way an admitted frame is refused a stream region for want of room. An edit publishes its view; the view's pool
+// overflows, so the product is rejected, and the store has no room for a new one beside it. The retry's kept frame then
+// draws the view itself, and needs regions it never had, while the device has no memory for them. That costs the position one
+// cold attempt, whose fresh frame has all its regions from its admission.
+TEST(TraceLoop, ARegionRefusedToAKeptFrameCostsOneColdAttempt) {
+  std::vector<std::uint64_t> plain;
+  for (const bool full : {false, true}) {
+    SCOPED_TRACE(full ? "no memory" : "room");
+    std::atomic<std::uint32_t> kept{0};  // retries whose kept frame lacks a region
+    std::atomic<bool> forced{false};
+    std::vector<std::shared_ptr<gpu::Frame>> others;
+    std::atomic<bool> taken{false};
+    std::shared_ptr<gpu::Product> rest;
+    ShotRig* rig = nullptr;
+    const auto lacks = [&](JobId, AttemptId, const graph::Unit& u) {
+      std::vector<std::uint64_t> sizes;
+      std::uint64_t all = 0;
+      if (u.continues)
+        for (const gpu::SlotDecl& d : u.graph.slots)
+          if (d.own == gpu::Ownership::FrameLocal && d.kind == gpu::SlotKind::Bytes && d.memory == gpu::Memory::Stream &&
+              !u.written.contains(d.key))
+            sizes.push_back(d.bytes), all += (d.bytes + 255) & ~std::uint64_t(255);
+      if (sizes.empty()) return false;
+      if (kept++ || !full) return false;
+      sizes.push_back(all);
+      // On a thread of its own: a pool thread admits nothing. Every idle chunk that could serve is taken, then the device
+      // gives no more.
+      std::thread([&] {
+        gpu::Device& d = rig->r.w.td->device();
+        for (const std::uint64_t bytes : sizes)
+          for (int i = 0; i < 4; ++i)
+            if (gpu::Admission a = d.admit(d.frameBudget(), {.stream = bytes, .surfaces = {}}); a.frame) others.push_back(a.frame);
+        taken = true;
+        rig->r.w.td->refuseAllocationsAfter(0);
+      }).join();
+      return false;
+    };
+    gpu::DeviceOptions device;
+    device.budgets.derived = 1 << 20;
+    ShotRig w(false, device, [&](EngineOptions& o) {
+      o.refusePrepare = lacks;
+      o.onInstance = [&, inner = o.onInstance](JobId job, std::uint32_t pos, bool retry, const graph::Instance& i) {
+        inner(job, pos, retry, i);
+        if (retry || !taken) return;  // the cold attempt, before its frames are asked for
+        others.clear();
+        rig->r.w.td->refuseAllocationsAfter(~std::uint64_t(0));
+      };
+    });
+    rig = &w;
+    w.r.gpu->decide = [&](const std::vector<SubmittedSegment>& segs) {
+      Decision d;
+      for (const SubmittedSegment& s : segs)
+        if (s.producer && !s.readbacks.empty() && !forced.exchange(true)) {
+          d.overflow = true;
+          gpu::Device& dev = w.r.w.td->device();
+          gpu::ComponentDesc c;
+          c.kind = gpu::SlotKind::Bytes;
+          c.bytes = dev.derivedBudget().limit() - dev.derivedBudget().used();
+          rest = dev.product(dev.derivedBudget(), {c}, "the rest of the store");
+        }
+      return d;
+    };
+    const auto sink = w.add(1, Class::Edit, /*steps=*/1, 1, 1, kStill, kStill);
+    w.delivered(1, *sink, 1);
+    ASSERT_TRUE(forced);
+    EXPECT_EQ(kept, 1u) << "no kept frame lacked a region";
+    std::uint32_t refused = 0, before = 0;
+    w.r.engine->read([&](const Core& c) {
+      for (const StageNote& n : c.positionRecords().at(Core::positionKey(1, 0, 0)).stages)
+        refused += !n.done && n.reason.find("holds no stream region") != std::string::npos;
+      for (const auto& [id, a] : c.attemptRecords()) before += a.cause == Cause::RefusedBeforeRecord;
+      EXPECT_EQ(counters(c).retries, 1u);
+      EXPECT_EQ(counters(c).cold, full ? 1u : 0u);
+      EXPECT_EQ(c.attemptRecords().size(), full ? 2u : 1u);
+    });
+    EXPECT_EQ(refused, full ? 1u : 0u);
+    EXPECT_EQ(before, full ? 1u : 0u);  // of the position's retryLimit
+    EXPECT_EQ(w.r.w.td->device().errorCount(), 0u);
+    if (full) EXPECT_EQ(sink->keys(), plain);
+    else plain = sink->keys();
+    rest.reset();
   }
 }
 
@@ -4443,7 +4706,7 @@ class FramesSource final : public JobSource {
     const auto overlay = b.add("engine.overlay2d",
         {graph::Value::of(ir::blake3({reinterpret_cast<const std::uint8_t*>(picture.data()), picture.size()})),
          graph::Value::f32s(size)});
-    const auto comp = b.add("engine.composite", {graph::Value::f32s(std::array<float, 3>{0, 0, 0}), graph::Value::f32s(size)},
+    const auto comp = b.add("engine.composite", {graph::Value::f32s(std::array<float, 3>{0, 0, 0}), graph::Value::f32s(size), graph::Value::u32(0)},
                             {{graph::Input::absent()}, {graph::Input::of(overlay)}});
     b.picture(comp);
     b.root(graph::RootKind::Output, b.add("engine.out.rgba8", {}, {{graph::Input::of(comp)}}));

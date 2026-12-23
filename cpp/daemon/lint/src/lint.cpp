@@ -143,11 +143,12 @@ void look(const Elements& e, const std::vector<std::uint32_t>& line, const eval:
     std::optional<Outline> made = {};
   };
   std::vector<Cover> covers;
-  std::vector<std::size_t> place(s.nodes.size());
+  constexpr std::size_t kNone = std::size_t(-1);
+  std::vector<std::size_t> place(s.nodes.size(), kNone);
   for (std::size_t k = 0; k < order.size(); ++k) {
     const std::uint32_t i = order[k];
     place[i] = k;
-    if (e.text[i] >= 0 || !flat(s.nodes[i]) || hiding(*e.nodes[i], s.nodes[i]) < kSolid) continue;
+    if (e.text[i] >= 0 || !flat(s.nodes[i]) || ink.hiding(s, i) < kSolid) continue;
     if (const Box b = ink.box(s, i); b.width() > 0 && b.height() > 0) covers.push_back({i, k, b});
   }
   // The largest first: a thing under a full-frame sheet and a card is told of the sheet.
@@ -156,6 +157,10 @@ void look(const Elements& e, const std::vector<std::uint32_t>& line, const eval:
   });
   for (const std::uint32_t i : here) {
     if (seen.shown[line[i]]) continue;
+    if (place[i] == kNone) {  // a clip, a mask or a picture's source: it shows in what it does to others
+      seen.shown[line[i]] = 1;
+      continue;
+    }
     const bool on_screen = flat(s.nodes[i]);
     const double half = half_stroke(s.nodes[i]);
     const Box whole = on_screen ? ink.box(s, i).grown(half) : frame;  // what is not flat lies under all that is
@@ -229,7 +234,7 @@ std::vector<Hit> contacts(const Elements& e, const eval::EvaluatedScene& s, cons
       const Box b = ink.box(s, i);
       if (b.empty()) continue;
       if (e.axes[i] >= 0 && past_edge(b) > -kMargin) running_off.insert(e.axes[i]);
-      if (!e.grid[i]) shapes.push_back({i, at, stroke >= kReadable, hiding(*e.nodes[i], n) >= kOpaque, eval::stroke_width(n), b});
+      if (!e.grid[i]) shapes.push_back({i, at, stroke >= kReadable, ink.hiding(s, i) >= kOpaque, eval::stroke_width(n), b});
     }
   }
   std::erase_if(texts, [](const auto& t) { return t.second.letters.empty(); });
@@ -425,7 +430,7 @@ void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, i
   };
   in_parallel(instants.count(), worker, [&](std::size_t k, Worker* w) {
     const std::int64_t first = instants.frame(k), last = std::min(frames, instants.frame(k + 1)) - 1;
-    const eval::EvaluatedScene s = evaluator.evaluate(grid.frame_start(first));
+    const eval::EvaluatedScene s = seen_at(evaluator, *c, grid.frame_start(first));
     const std::vector<std::uint32_t> order = paint_order(e.children, e.roots, s);
     for (const Hit& h : contacts(e, s, order, frame, w->ink, k, w->edges))
       w->lasting[{code_of(h.kind), std::min(h.text, h.other), std::max(h.text, h.other)}].add({first, last, 1, h});
@@ -554,7 +559,7 @@ void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, i
   }, [&](std::size_t f, Worker* w) {
     const auto at = std::int64_t(f);
     if (instants.look_at(at)) return;
-    const eval::EvaluatedScene s = evaluator.evaluate(grid.frame_start(at));
+    const eval::EvaluatedScene s = seen_at(evaluator, *c, grid.frame_start(at));
     look(e, line, s, at, paint_order(e.children, e.roots, s), frame, w->ink, w->seen);
   });
   for (const Worker& w : workers) seen.add(w.seen);

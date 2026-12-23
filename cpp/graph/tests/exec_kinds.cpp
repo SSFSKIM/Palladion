@@ -731,7 +731,7 @@ BuildResult today_2d(const RegistrySnapshot& r, bool ids, bool cache) {
   GraphBuilder b(r);
   const std::array<float, 2> size{64, 64};
   const NodeRef ov = b.add("engine.overlay2d", {Value::of(made_up("overlay step")), Value::f32s(size)});
-  const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0.1f, 0.1f, 0.1f}), Value::f32s(size)},
+  const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0.1f, 0.1f, 0.1f}), Value::f32s(size), Value::u32(0)},
                              {{Input::absent()}, {Input::of(ov)}});
   b.picture(comp);
   const NodeRef out = b.add("engine.out.rgba8", {}, {{Input::of(comp)}});
@@ -751,7 +751,7 @@ BuildResult today_3d(const RegistrySnapshot& r, std::uint32_t steps, bool ids, b
                                                       Value::u32(steps == 1 ? 0 : k)}, {{}})));
     overlays.push_back(Input::of(ov));
   }
-  const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size)},
+  const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size), Value::u32(0)},
                              {std::move(views), std::move(overlays)});
   b.picture(comp);
   const NodeRef out = b.add("engine.out.rgba8", {}, {{Input::of(comp)}});
@@ -804,7 +804,7 @@ BuildResult today_3d_window(const RegistrySnapshot& r, std::uint32_t steps, std:
                                     "denoise." + std::to_string(s))));
     overlays.push_back(Input::of(ov));
   }
-  const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size)},
+  const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size), Value::u32(0)},
                              {std::move(views), std::move(overlays)});
   b.picture(comp);
   b.root(RootKind::Output, b.add("engine.out.rgba8", {}, {{Input::of(comp)}}));
@@ -909,7 +909,9 @@ Resolution FixedResolver::resolve(const ProductRequest& r) {
   }
   if (it == store_.end())
     it = store_.emplace(r.key, Held{device_->product(device_->derivedBudget(), r.components, r.label), r.split}).first;
-  return {a, it->second.product, a == Answer::Read ? it->second.split : std::vector<std::uint32_t>{}, !own_unit || own_unit(r)};
+  if (a == Answer::Publish) return {a, it->second.product, {}, !own_unit || own_unit(r)};
+  const bool done = it->second.product->state() == gpu::ProductState::Complete;
+  return {a, it->second.product, it->second.split, true, trusted ? trusted(r) : done};
 }
 
 std::shared_ptr<gpu::Product> FixedResolver::find(const ir::Hash& key) const {

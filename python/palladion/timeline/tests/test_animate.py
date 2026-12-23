@@ -969,7 +969,7 @@ def test_a_compile_that_succeeds_keeps_its_adoption() -> None:
 
 
 def test_a_later_call_of_the_chain_reaches_what_an_earlier_call_adopted() -> None:
-    x, y = square(), square(at=(2.0, 0.0))
+    x, y = (m.set_fill(opacity=1) for m in (square(), square(at=(2.0, 0.0))))
     x.node.key, y.node.key = "x", "y"
     row = PosedContainer(y)
     s = TL.Scene(fps=30)
@@ -1846,7 +1846,7 @@ def test_a_surfaces_fill_is_animated_on_its_material() -> None:
     from palladion.three_d import ParametricSurface
     from palladion.theme.colors import srgb_to_linear
 
-    s = ParametricSurface(lambda u, v: (u, v, 0))
+    s = ParametricSurface(lambda u, v: (u, v, 0), color=BLUE)
     s.set_fill(opacity=0.6)
     targets = {c.prop: c.tween[1] for c in s.animate.set_fill(RED, opacity=0.2).changes()}
     assert targets == {"base_color": pytest.approx(srgb_to_linear(RED)), "opacity": 0.2}

@@ -304,9 +304,9 @@ class Owners:
 def write_slot(slots, entries, source, target, animation):
     """Structural edits are independent of visibility and transient selections."""
     for h in entries:
-        if id(h) not in slots.get_mobject_family_members():
+        if not slots.holds(h):
             slots.add(h)
-    if id(source) not in slots.get_mobject_family_members():
+    if not slots.holds(source):
         slots.mobjects.append(source)
     slots.replace(source, target, animation)
 
@@ -458,7 +458,8 @@ def table(compiler) -> Owners:
     marks: dict = {}
     stopped = None
     try:
-        SL.run(sl, plays, fps=float(scene.frame_rate), marks=marks, name=_desc, guard=True, solved=solved)
+        SL.run(sl, plays, fps=float(scene.frame_rate), marks=marks, name=_desc, guard=True, solved=solved,
+               check_order=compiler.only is None)  # it only refuses: for one frame, the whole compile's
     except (SL.ManimRaises, SL.Unmodelled) as e:
         stopped = e
     if compiler._manim_clock() or not sl.writes or isinstance(stopped, SL.Unmodelled):
@@ -876,11 +877,11 @@ def _later(item, root, role, path, held: Held, held_of) -> OwnerRefused:
 
 def _remedy(item, owner) -> str:
     """What to write where `owner` is a layout container, whose slots are its own items'."""
-    if not getattr(owner, "LAYS_OUT", False):
-        return ""
     if getattr(item, "_layout_calls", None):
         return (" A key pose sets the slots of the container's own items, and what replaced one has no slot: play the "
                 "pose before the replacement, or move the items themselves (`item.animate.shift(...)`).")
+    if not getattr(owner, "LAYS_OUT", False):
+        return ""
     return (f" Name what stands there now: `{_cls(item)}(P.VGroup(target, *others))`, the replacement's target and the "
             "container's other items.")
 
