@@ -1,39 +1,53 @@
 """Gradients on nodes (C2): how a gradient an author gives a shape becomes the package's definitions, the shape's
-own, and what a clip writes to turn one into another.
+own, how it is read back, and what a clip writes to turn one into another.
 
 A painted path holds, for its fill or its stroke, a gradient node with its list of colours. All that a gradient says in
 numbers (its colours, their places and opacities, its two circles) are properties of those nodes, so a change of them is a
-change of a property like any other. How many colours there are, their mix, the spread, whether it is linear or radial and
-what box it lies in are fixed for the whole scene; `settle` gives a shape one shape of gradient that all it will ever be
-painted with fit into."""
+change of a property like any other, and what the nodes hold is what the shape is painted with: `given` reads it back. How
+many colours there are, their mix, the spread, whether it is linear or radial and what box it lies in are fixed for the
+whole scene. So `expect` notes each gradient an animation will turn a shape into, and `put` lays one that all of them fit
+into; a shape that is painted with a colour until then has that colour at every stop.
+
+The shape's own `fill_color` stays a colour, the gradient's in its middle, for what draws the shape with one colour."""
 
 from __future__ import annotations
+
+import weakref
 
 import numpy as np
 
 from palladion.core import GradientStop, PaintUse, StopList
 from palladion.core import LinearGradient as LinearNode
 from palladion.core import RadialGradient as RadialNode
-from palladion.core.nodes import MIXES, SPREADS
+from palladion.core.nodes import MIXES, SPREADS, LatticeLines, _Path2D
 from palladion.expr import Expr
+from palladion.theme.colors import _computed
 
-from .gradients import Gradient, as_gradient
+from .gradients import Gradient, Stop, as_gradient, gradient_of
 
 PARTS = ("fill", "stroke")
-_BOX = (0.5, 0.0, 0.0, 0.5, 0.5, 0.5)  # from a gradient's -1 to 1 to the box's 0 to 1
+_NAMES = {number: name for number, name in ((MIXES[n], n) for n in MIXES)}
+_SPREAD_NAMES = {number: name for number, name in ((SPREADS[n], n) for n in SPREADS)}
+# node -> {part: the gradients animations made so far turn it into}; not a copy's.
+_LATER: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+# node -> {part: the gradient that Manim's list of colours made}, which `set_sheen_direction` turns; not a copy's.
+_LISTED: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+def part_of(name: str) -> str:
+    """The part a paint property's name is of: "fill_color" gives "fill"."""
+    return name.partition("_")[0]
 
 
 def paint_of(node, part: str) -> PaintUse | None:
     return getattr(node, f"{part}_paint", None)
 
 
-def _mapped(m, end) -> tuple:
-    """A circle of `ends` through a map without a turn whose two axes scale alike."""
-    a, _, _, d, e, f = m
-    x, y, r = end
-    return (a * x + e, d * y + f, a * r)
+def takes_gradients(node) -> bool:
+    return isinstance(node, _Path2D) and not isinstance(node, LatticeLines)
 
 
+# -- where a gradient lies ---------------------------------------------------------------------------------------
 def _through(outer, inner) -> tuple:
     """The affine map `inner`, then `outer`, as six numbers each."""
     a, b, c, d, e, f = outer
@@ -49,25 +63,33 @@ def _inverse(m) -> tuple:
     return (d / det, -b / det, -c / det, a / det, (c * f - d * e) / det, (b * e - a * f) / det)
 
 
-def scene_from_local(handle) -> tuple:
-    """The map from the coordinates `handle`'s node is drawn in to the scene's, as six numbers."""
+def _scene_from_local(node) -> tuple:
+    """The map from the coordinates `node` is drawn in to the scene's (or to those of the card it lies on), as six
+    numbers, where its owners stand before the timeline."""
+    from palladion.ir import schema_fb as fb
     from palladion.mobject.frame import linear_of
-    from palladion.mobject.membership import scene_affine
 
-    def number(v):
+    def number(v) -> float:
         if isinstance(v, Expr):
-            raise NotImplementedError(f"a gradient placed in the scene (start and end, at, across) on {handle!r}, whose "
-                                      "place follows a value: give it one that lies in its own box (direction, center)")
+            raise NotImplementedError(f"a gradient placed in the scene (start and end, at, across) on {_named(node)}, "
+                                      "whose place follows a value: give it one that lies in its own box (direction, center)")
         return float(v)
 
-    node = handle.node
-    L, t = linear_of(node), [number(v) for v in node.base("translation")]
-    m = (L[0, 0], L[1, 0], L[0, 1], L[1, 1], t[0], t[1])
-    above = scene_affine(handle)
-    if above is not None:
-        A, b = above
-        m = _through((A[0, 0], A[1, 0], A[0, 1], A[1, 1], number(b[0]), number(b[1])), m)
-    return tuple(float(v) for v in m)
+    m, n = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0), node
+    while n is not None and n.parent is not None:
+        if n.parent.KIND in (fb.NodeKind.FlexContainer, fb.NodeKind.GridContainer):
+            raise NotImplementedError(f"a gradient placed in the scene (start and end, at, across) on {_named(node)}, "
+                                      "which a layout places: give it one that lies in its own box (direction, center)")
+        L, t = linear_of(n), n.base("translation")
+        if number(L[2, 0]) or number(L[2, 1]):
+            break
+        m = _through(tuple(map(number, (L[0, 0], L[1, 0], L[0, 1], L[1, 1], t[0], t[1]))), m)
+        n = n.parent
+    return m
+
+
+def _named(node) -> str:
+    return repr(node.key) if node.key else f"a {node.type_name}"
 
 
 def _box_of(other) -> tuple:
@@ -77,31 +99,49 @@ def _box_of(other) -> tuple:
     low, high = other.get_critical_point(DL), other.get_critical_point(UR)
     if any(isinstance(v, Expr) for v in (*low[:2], *high[:2])):
         raise NotImplementedError(f"a gradient across {other!r}, whose box follows a value: give it start and end (at and "
-                                  "radius for a radial one) as those values")
+                                  "radius for a radial one)")
     w, h = (float(high[k] - low[k]) / 2 for k in (0, 1))
     if w <= 0 and h <= 0:
         raise ValueError(f"a gradient across {other!r}, which has no size")
-    return (w, 0.0, 0.0, h, float(low[0]) + w, float(low[1]) + h)
+    return (w or 1.0, 0.0, 0.0, h or 1.0, float(low[0]) + w, float(low[1]) + h)
 
 
-def frame_for(handle, gradient: Gradient) -> tuple:
-    """`(unit, place, ends)`: where `gradient` lies on `handle`'s node, and its two circles there."""
-    if gradient.across is None and not gradient.in_scene:
-        return "box", None, tuple(_mapped(_BOX, end) for end in gradient.ends)
-    place = _inverse(scene_from_local(handle))
-    if gradient.across is not None:
-        place = _through(place, _box_of(gradient.across))
-    elif place == (1.0, 0.0, 0.0, 1.0, 0.0, 0.0):
-        place = None
-    return "user", place, gradient.ends
+class InScene:
+    """A place in the scene, or across an object, as they stand before the timeline: worked out when the package is
+    written, so it is the same however the shape came to stand where it does."""
+
+    def __init__(self, across):
+        self.across = across
+
+    def __call__(self, node) -> tuple:
+        place = _inverse(_scene_from_local(node))
+        return place if self.across is None else _through(place, _box_of(self.across))
+
+    def __eq__(self, other) -> bool:
+        return isinstance(other, InScene) and self.across is other.across
+
+    __hash__ = object.__hash__
 
 
-def _kind(gradient: Gradient) -> tuple:
-    return gradient.radial, MIXES[gradient.mix], SPREADS[gradient.spread]
+def _use(node, gradient: Gradient) -> PaintUse:
+    own = gradient.across is None and not gradient.in_scene
+    return PaintUse(node, None, "box") if own else PaintUse(node, InScene(gradient.across), "user")
 
 
-def _has(node) -> tuple:
-    return isinstance(node, RadialNode), node.mix, node.spread
+def _ends(gradient: Gradient) -> tuple:
+    """Its two circles where its node has them: a shape's own box runs from 0 to 1 there."""
+    if gradient.across is not None or gradient.in_scene:
+        return gradient.ends
+    return tuple((.5 + .5 * x, .5 + .5 * y, .5 * r) for x, y, r in gradient.ends)
+
+
+# -- laying one, and reading it back -------------------------------------------------------------------------------
+def _values(paint, stops, ends) -> list:
+    """What the nodes of a gradient hold, as (node, property, components)."""
+    out = [(paint, "start", tuple(ends[0])), (paint, "end", tuple(ends[1]))]
+    for n, s in zip(paint.stop_list().children, stops, strict=True):
+        out += [(n, "offset", (s.at,)), (n, "fill_color", tuple(s.color)), (n, "opacity", (s.opacity,))]
+    return out
 
 
 def remove(node, part: str) -> None:
@@ -112,87 +152,184 @@ def remove(node, part: str) -> None:
         setattr(node, f"{part}_paint", None)
 
 
-def lay(handle, part: str, gradient: Gradient, count: int | None = None) -> None:
-    """Paints the `part` of `handle`'s node with `gradient`, written as `count` colours (its own number unless said):
-    the node's own from then on, whatever painted it before."""
-    node = handle.node
-    unit, place, ends = frame_for(handle, gradient)
-    stops = gradient.with_count(max(count or 0, len(gradient.stops)))
+def lay(node, part: str, gradient: Gradient, count: int = 0) -> None:
+    """Paints the `part` of `node` with `gradient`, written as `count` colours at least: its own from then on, whatever
+    painted it before."""
+    stops = gradient.with_count(max(count, len(gradient.stops)))
     remove(node, part)
     made = [GradientStop() for _ in stops]
     paint = (RadialNode if gradient.radial else LinearNode)(
         StopList(*made), spread=gradient.spread, mix=gradient.mix, premultiplied=True, type_name=f"{part.title()}Gradient")
     node.add(paint)
-    setattr(node, f"{part}_paint", PaintUse(paint, place, unit))
-    for n, prop, value in _values(paint, stops, ends):
-        setattr(n, prop, value)
+    setattr(node, f"{part}_paint", _use(paint, gradient))
+    for n, prop, value in _values(paint, stops, _ends(gradient)):
+        setattr(n, prop, value if len(value) > 1 else value[0])
 
 
-def _values(paint, stops, ends) -> list:
-    """What the nodes of a gradient hold, as (node, property, value)."""
-    out = [(paint, "start", ends[0]), (paint, "end", ends[1])]
-    for n, s in zip(paint.stop_list().children, stops, strict=True):
-        out += [(n, "offset", s.at), (n, "fill_color", tuple(s.color)), (n, "opacity", s.opacity)]
+def _base(n, prop: str) -> tuple:
+    v = n.base(prop)
+    return v if isinstance(v, tuple) else (v,)
+
+
+def read(node, part: str, value=_base) -> Gradient | None:
+    """The gradient `node`'s `part` is painted with, each number as `value(node, property)` gives it (their base unless
+    said); None where it has none."""
+    use = paint_of(node, part)
+    if use is None or not isinstance(use.node, (LinearNode, RadialNode)):
+        return None
+    paint, own = use.node, use.unit == "box"
+    ends = [value(paint, prop) for prop in ("start", "end")]
+    if own:
+        ends = [(2 * x - 1, 2 * y - 1, 2 * r) for x, y, r in ends]
+    stops = tuple(Stop(value(n, "offset")[0], _computed(value(n, "fill_color")), value(n, "opacity")[0])
+                  for n in paint.stop_list().children)
+    across = use.place.across if isinstance(use.place, InScene) else None
+    return gradient_of(isinstance(paint, RadialNode), stops, tuple(ends), _NAMES[paint.mix], _SPREAD_NAMES[paint.spread],
+                       across, in_scene=not own and across is None)
+
+
+def given(node, part: str) -> Gradient | None:
+    """What a getter answers for a colour of `node`: its gradient, None where one colour paints it."""
+    got = read(node, part)
+    if got is None or all(s.opacity == 1.0 and tuple(s.color) == tuple(got.stops[0].color) for s in got.stops):
+        return None
+    return got
+
+
+def _frame(gradient: Gradient) -> tuple:
+    return gradient.in_scene, None if gradient.across is None else id(gradient.across)
+
+
+def check_pair(node, a: Gradient, b: Gradient) -> None:
+    """Refuses to turn `a` into `b` on `node` where no one gradient is both."""
+    who = _named(node)
+    if a.radial != b.radial:
+        raise NotImplementedError(f"{a!r} does not turn into {b!r} on {who}, one being linear and the other radial: lay a "
+                                  "second shape with the other gradient over it and fade that in")
+    for what, x, y in (("mix", a.mix, b.mix), ("spread", a.spread, b.spread)):
+        if x != y:
+            raise NotImplementedError(f"the gradients that paint {who} in turn have {what}={x!r} and {what}={y!r}: it is "
+                                      "fixed for the scene, so give both the same")
+    if _frame(a) != _frame(b):
+        raise NotImplementedError(f"the gradients that paint {who} in turn lie in different places, as one in the shape's "
+                                  "own box and one in the scene, or across different objects: give both the same way of "
+                                  "placing it")
+
+
+def put(node, part: str, paint) -> None:
+    """The base of `node`'s `part`: a gradient or a colour, laid so that it can turn into all that `expect` noted."""
+    if getattr(paint, "along_sheen", False):
+        _LISTED.setdefault(node, {})[part] = paint
+    elif node in _LISTED:
+        _LISTED[node].pop(part, None)
+    own = [paint] if isinstance(paint, Gradient) else []
+    every = own + _LATER.get(node, {}).get(part, [])
+    if not every:
+        return remove(node, part)
+    for g in every[1:]:
+        check_pair(node, every[0], g)
+    lay(node, part, as_gradient(paint, every[0]), max(len(g.stops) for g in every))
+
+
+def listed(node, part: str) -> Gradient | None:
+    return _LISTED.get(node, {}).get(part)
+
+
+def expect(node, part: str, gradient: Gradient) -> None:
+    """An animation will paint the `part` of `node` with `gradient`."""
+    now = given(node, part)
+    later = _LATER.setdefault(node, {}).setdefault(part, [])
+    if any(gradient is g for g in later):
+        return
+    if now is not None:
+        check_pair(node, now, gradient)
+    later.append(gradient)
+    try:
+        put(node, part, _computed(node.base(f"{part}_color")) if now is None else now)
+    except NotImplementedError:
+        later.pop()
+        raise
+
+
+def targets(node, part: str, paint) -> list:
+    """What a clip that paints the `part` of `node` with `paint`, a gradient or a colour, moves beside its colour, as
+    (node, property, components): each to its value at the end."""
+    use = paint_of(node, part)
+    if use is None:
+        return []
+    stops = use.node.stop_list().children
+    if not isinstance(paint, Gradient):  # its colours become one; places and ends stay
+        return [x for n in stops for x in ((n, "fill_color", tuple(paint)), (n, "opacity", (1.0,)))]
+    return _values(use.node, paint.with_count(len(stops)), _ends(paint))
+
+
+# -- a shape that turns into another ---------------------------------------------------------------------------------
+def join(morph, source, target, part: str, who: str) -> None:
+    """Gives the node of a morph a gradient that both its ends fit into, where either has one."""
+    remove(morph, part)
+    ends = [g for g in (read(n, part) for n in (source, target)) if g is not None]
+    if not ends:
+        return
+    if any(_frame(g) != (False, None) for g in ends):
+        raise NotImplementedError(f"{who}: one of its shapes has a gradient placed in the scene (start and end, at, "
+                                  "across), and a shape that turns into another carries only one that lies in its own box "
+                                  "(direction, center)")
+    if len(ends) == 2:
+        check_pair(morph, *ends)
+    lay(morph, part, ends[0], max(len(g.stops) for g in ends))
+
+
+def _as_it_plays(captured: bool):
+    """What a node holds as a morph plays: the number it was given, or a read of what the timeline makes of it."""
+    def value(n, prop: str) -> tuple:
+        base = _base(n, prop)
+        if not n.clips(prop) and not any(isinstance(v, Expr) for v in base):
+            return base
+        return tuple(n.read(prop, k, captured=captured) for k in range(len(base)))
+
+    return value
+
+
+def joined(morph, source, target, part: str) -> list:
+    """For each number of the gradient of a morph's node, (node, property, components at the source, at the target)."""
+    use = paint_of(morph, part)
+    if use is None:
+        return []
+    count, sides = len(use.node.stop_list().children), []
+    reads = [_as_it_plays(True), _as_it_plays(False)]
+    own = [read(n, part, value) for n, value in zip((source, target), reads, strict=True)]
+    for n, value, g, other in zip((source, target), reads, own, reversed(own), strict=True):
+        if g is None:
+            g = as_gradient(_computed(value(n, f"{part}_color")), other)
+        sides.append(_values(use.node, g.with_count(count), _ends(g)))
+    return [(n, prop, a, b) for (n, prop, a), (_, _, b) in zip(*sides, strict=True)]
+
+
+def nodes_of(node) -> list:
+    """The nodes of `node`'s gradients that a clip may write."""
+    out = []
+    for part in PARTS:
+        use = paint_of(node, part)
+        if use is not None and isinstance(use.node, (LinearNode, RadialNode)):
+            out += [use.node, *use.node.stop_list().children]
     return out
 
 
-def plain(node, part: str) -> Gradient | None:
-    """What a node says of its gradient whose colours are all one, for `settle`: a shape painted with a colour."""
-    return None if paint_of(node, part) is None else node.__dict__.get(f"_{part}_gradient")
+def alike(node, other) -> None:
+    """Gives `node`, a copy of `other` made before an animation found it another gradient, as many colours."""
+    for part in PARTS:
+        like = read(other, part)
+        now = read(node, part)
+        if like is not None and (now is None or len(now.stops) != len(like.stops)):
+            lay(node, part, as_gradient(_computed(node.base(f"{part}_color")), like) if now is None else now, len(like.stops))
 
 
-def settle(handle, part: str, now, later) -> None:
-    """Readies the `part` of `handle`'s node, painted with `now` (a gradient or a colour), to turn into `later` (the same)
-    and back: a gradient of one kind, in one frame, with as many colours as either needs. Refused by name where the two
-    have no such shape."""
-    first, then = (g if isinstance(g, Gradient) else None for g in (now, later))
-    like = first or then
-    if like is None:
-        return
-    first, then = as_gradient(now, then) if first is None else first, as_gradient(later, first) if then is None else then
-    check_pair(handle, first, then)
-    use, count = paint_of(handle.node, part), max(len(first.stops), len(then.stops))
-    if use is None or len(use.node.stop_list().children) < count:
-        lay(handle, part, first, count)
-
-
-def check_pair(handle, a: Gradient, b: Gradient) -> None:
-    """Refuses to turn `a` into `b` on `handle` where no one gradient is both."""
-    if a.radial != b.radial:
-        raise NotImplementedError(f"{a!r} does not turn into {b!r} on {handle!r}, one being linear and the other radial: "
-                                  "lay a second shape with the other gradient over it and fade that in")
-    for what, x, y in (("mix", a.mix, b.mix), ("spread", a.spread, b.spread)):
-        if x != y:
-            raise NotImplementedError(f"the gradients that paint {handle!r} in turn have {what}={x!r} and {what}={y!r}: it is "
-                                      "fixed for the scene, so give both the same")
-    if frame_for(handle, a)[:2] != frame_for(handle, b)[:2]:
-        raise NotImplementedError(f"the gradients that paint {handle!r} in turn lie in different places, one in the shape's box "
-                                  "and one in the scene, or across different objects: give both the same way of placing it")
-
-
-def targets(handle, part: str, paint) -> list:
-    """What a clip that paints the `part` of `handle` with `paint`, a gradient or a colour, moves, as (node, property,
-    components): each to its value at the end."""
-    use = paint_of(handle.node, part)
-    gradient = paint if isinstance(paint, Gradient) else None
-    stops = use.node.stop_list().children
-    if gradient is None:  # its colours become one; places and ends stay
-        c = tuple(as_gradient(paint, _ONE).stops[0].color)
-        return [x for n in stops for x in ((n, "fill_color", c), (n, "opacity", (1.0,)))]
-    ends = frame_for(handle, gradient)[2]
-    return [(n, prop, value if isinstance(value, tuple) else (value,))
-            for n, prop, value in _values(use.node, gradient.with_count(len(stops)), ends)]
-
-
-class _One:
-    stops = (None,)
-
-
-def moved(place, m) -> tuple:
-    """`place` after its shape's own coordinates went through the map `m`."""
-    return _through(m, place if place is not None else (1.0, 0.0, 0.0, 1.0, 0.0, 0.0))
-
-
-def as_map(L, t=(0.0, 0.0)) -> tuple:
-    L = np.asarray(L, dtype=float)
-    return (float(L[0, 0]), float(L[1, 0]), float(L[0, 1]), float(L[1, 1]), float(t[0]), float(t[1]))
+def middle(gradient: Gradient):
+    """The colour in the middle of `gradient`: the first that is numbers, where its places or colours follow a value."""
+    stops = gradient.stops
+    if not any(isinstance(x, Expr) for x in gradient._numbers()):
+        for a, b in zip(stops, stops[1:]):
+            if a.at <= .5 <= b.at and a.at < b.at:
+                return gradient._between(a, b, (.5 - a.at) / (b.at - a.at)).color
+    fixed = [s.color for s in stops if not any(isinstance(c, Expr) for c in s.color)]
+    return fixed[0] if fixed else _computed(np.zeros(3))

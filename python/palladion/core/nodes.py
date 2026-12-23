@@ -934,10 +934,10 @@ UNITS = {"user": fb.PaintUnit.User, "box": fb.PaintUnit.Box}
 class PaintUse:
     """A use of a gradient, a SoftPicture or an ImagePaint as a path's fill or stroke (package.fbs PaintUse): `node`
     lies in the user's box (`unit="box"`: (0, 0) to (1, 1), from its lowest x and y) or in its own coordinates, after
-    `place`, six numbers as `Affine2d` has them."""
+    `place`, six numbers as `Affine2d` has them, or a function of the user that gives them as the package is written."""
 
     node: Node
-    place: tuple[float, ...] | None = None
+    place: tuple[float, ...] | Callable | None = None
     unit: str = "user"
 
     def __post_init__(self):
@@ -945,11 +945,19 @@ class PaintUse:
             raise TypeError(f"a paint is a gradient, a SoftPicture or an ImagePaint, not {type(self.node).__name__}")
         if self.unit not in UNITS:
             raise ValueError(f'unit is "user" or "box", not {self.unit!r}')
-        if self.place is not None:
-            place = tuple(float(v) for v in self.place)
-            if len(place) != 6 or not all(map(math.isfinite, place)):
-                raise ValueError(f"place is six finite numbers, not {self.place!r}")
-            object.__setattr__(self, "place", place)
+        if not (self.place is None or callable(self.place)):
+            object.__setattr__(self, "place", self._six(self.place))
+
+    @staticmethod
+    def _six(given) -> tuple[float, ...]:
+        place = tuple(float(v) for v in given)
+        if len(place) != 6 or not all(map(math.isfinite, place)):
+            raise ValueError(f"place is six finite numbers, not {given!r}")
+        return place
+
+    def placed(self, user: Node) -> tuple[float, ...] | None:
+        """`place` for the node it paints."""
+        return self._six(self.place(user)) if callable(self.place) else self.place
 
 
 class _Paint(Node):

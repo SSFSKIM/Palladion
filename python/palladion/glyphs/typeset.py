@@ -537,7 +537,7 @@ class GlyphTypeset(Typeset):
         if self._own_only():
             _guard_edit(self)
             if name.endswith("color"):
-                value = _paint_color(value)
+                value = _paint_color(value, self)
             else:
                 value = _one_value(value, name)
                 # refused here, as the node's setter refuses it (`apply_style`: a width in engine units)

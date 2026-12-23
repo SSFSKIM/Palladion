@@ -62,6 +62,8 @@ from palladion.compat import idioms
 from palladion.core.nodes import ReadTarget
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import PropertyId
+from palladion.paint import node as _gradients
+from palladion.paint.gradients import Gradient
 from palladion.theme import constants as C
 from palladion.theme.colors import _computed, srgb_to_linear
 from palladion.theme.colors import color as _color
@@ -1661,8 +1663,11 @@ class _View:
         if self.__dict__["_on_demand"]:
             self._resolve_for_view()
         if self._has_own_points() and self._paints():
-            target = [float(c) for c in _paint_color(color)]
+            target = [float(c) for c in _color(color)]
             node = self._real.node
+            if any(_gradients.paint_of(node, part) is not None for part in _gradients.PARTS):
+                raise NotImplementedError(f"`.animate.fade_to` on {self._real!r}, which is painted with a gradient: say "
+                                          "what it becomes, `.animate.set_fill(P.LinearGradient(...))` or a colour")
 
             def now(name, i):
                 if name in self._paint:
@@ -1712,7 +1717,7 @@ class _View:
             # numbers: a value that varies (a read, a parameter, time) is refused, as the value it would store.
             from .handle import settling
 
-            value = _paint_color(value) if name.endswith("color") else _one_value(value, name)
+            value = _paint_color(value, real) if name.endswith("color") else _one_value(value, name)
             if not _constant(value):
                 raise NotImplementedError(
                     f"`.animate` sets the {name} of {real!r} alone (`family=False`) to a value that is not "
@@ -1729,7 +1734,9 @@ class _View:
         if _keeps_own_paint(real) and _drop_own(real, name):  # and the real one's: a later chain reads what
             # this one draws, if the timeline plays this one first (`_own_paint_read_before`)
             real.__dict__["_own_cleared"] = frozenset((*real.__dict__.get("_own_cleared", ()), name))
-        value = _paint_color(value) if name.endswith("color") else _one_value(value, name)
+        value = _paint_color(value, real) if name.endswith("color") else _one_value(value, name)
+        if isinstance(value, Gradient) and self._paints():
+            _gradients.expect(real.node, _gradients.part_of(name), value)
         if self._paints() or (self._material() and name in MATERIAL_PAINT):
             self._paint[name] = value * STROKE_WIDTH_UNIT if name == "stroke_width" else value
             own = real.node
@@ -1792,8 +1799,13 @@ class _View:
 
         if self._ops:
             out.extend(_placement_changes(self, node, r_of))
-        return out + _toward_changes(builder, index, count, node, [*self._paint_targets(), *self._values.items()],
-                                     points=("value",))
+        out += _toward_changes(builder, index, count, node, [*self._paint_targets(), *self._values.items()],
+                               points=("value",))
+        for name, paint in self._paint.items():  # and the colours of its gradient, where it has one
+            if name.endswith("color") and not self._material():
+                for stop, prop, target in _gradients.targets(node, _gradients.part_of(name), paint):
+                    out += _toward_changes(builder, index, count, stop, [(prop, tuple(map(fold, target)))])
+        return out
 
     def _paint_targets(self) -> list[tuple]:
         """Each recorded paint as `(node property, target components)`: a surface's fill
@@ -1801,6 +1813,8 @@ class _View:
         material = self._material()
         out = []
         for name, v in self._paint.items():
+            if isinstance(v, Gradient):
+                v = _gradients.middle(v)
             target = tuple(fold(c) for c in v) if name.endswith("color") else (fold(v),)
             if material:
                 name = MATERIAL_PAINT[name]

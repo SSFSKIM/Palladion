@@ -51,42 +51,135 @@ def test_the_ways_to_write_one() -> None:
             wrong()
 
 
+def colours(g) -> list:
+    return [s.color.hex for s in g.stops]
+
+
 def test_a_shape_holds_its_gradient_in_its_own_box() -> None:
-    box = P.Rectangle(width=4, height=2)
-    on.lay(box, "fill", LinearGradient("#ff0000", "#0000ff", direction=P.UR))
+    box = P.Rectangle(width=4, height=2, fill_color=LinearGradient("#ff0000", "#0000ff", direction=P.UR), fill_opacity=1)
     use = box.node.fill_paint
     assert use.unit == "box" and use.place is None and use.node.parent is box.node
     assert use.node.start[:2] == (0.0, 0.0) and use.node.end[:2] == (1.0, 1.0)
-    on.lay(box, "fill", RadialGradient("#ff0000", "#0000ff", focus=.4 * P.UL))
+    light = RadialGradient("#ff0000", "#0000ff", focus=.4 * P.UL)
+    box.set_fill(light)
     use = box.node.fill_paint
     assert [type(c) for c in box.node.children] == [N.RadialGradient]
     assert use.node.end[:] == (.5, .5, .5) and np.allclose(use.node.start[:], (.3, .7, 0))
+    assert colours(box.get_fill_color()) == colours(light) and box.fill_color.radial
+    box.set_fill(P.RED)
+    assert box.node.children == [] and box.get_fill_color() == P.RED
 
 
-def test_shapes_share_a_gradient_across_a_group() -> None:
+def test_a_getter_gives_back_what_a_setter_took() -> None:
+    g = LinearGradient("#ff0000", ("#0000ff", .25), direction=P.RIGHT, mix="srgb")
+    a = P.Square(fill_color=g, fill_opacity=.5, stroke_color=LinearGradient("#00ff00", "#0000ff"))
+    assert a.get_fill_color() == g and a.get_color() == g and a.get_fill_opacity() == .5
+    b = P.Circle().match_style(a)
+    assert b.get_fill_color() == g and b.get_stroke_color() == a.get_stroke_color()
+    c = a.copy()
+    c.set_fill(P.RED)
+    assert a.get_fill_color() == g and c.get_fill_color() == P.RED and c.get_stroke_color() == a.get_stroke_color()
+    group = P.VGroup(P.Square(), P.Circle()).set_fill(g, 1)
+    assert [m.get_fill_color() for m in group] == [g, g] and group[0].node.fill_paint.node is not group[1].node.fill_paint.node
+    faded = P.Square(fill_color=LinearGradient(P.BLACK, P.WHITE), fill_opacity=1).fade_to(P.BLACK, .5)
+    assert colours(faded.get_fill_color()) == ["#000000", "#808080"]
+
+
+def test_manims_list_of_colours() -> None:
+    a = P.Square(color=[P.RED, P.BLUE])
+    assert a.get_stroke_color().ends == ((1.0, -1.0, 0.0), (-1.0, 1.0, 0.0))  # from the lower right corner, as Manim's
+    a.set_sheen_direction(P.RIGHT)
+    assert a.get_stroke_color() == LinearGradient(P.RED, P.BLUE, direction=P.RIGHT) == a.get_fill_color()
+
+
+def test_a_place_in_the_scene_is_where_things_stand_before_the_timeline() -> None:
     hills = P.VGroup(P.Square(2).shift(3 * P.LEFT), P.Square(2).shift(3 * P.RIGHT))
+    hills.set_fill(LinearGradient("#ff0000", "#0000ff", direction=P.RIGHT, across=hills), 1)
+    hills.shift(P.UP)
     for hill in hills:
-        on.lay(hill, "fill", LinearGradient("#ff0000", "#0000ff", direction=P.RIGHT, across=hills))
-    a, b = (h.node.fill_paint for h in hills)
-    assert a.unit == "user" and a.place == b.place == (4.0, 0.0, 0.0, 1.0, 0.0, 0.0)
-    line = P.Square(2).shift(P.UP)
-    on.lay(line, "stroke", LinearGradient("#ff0000", "#0000ff", start=P.LEFT, end=P.RIGHT))
-    assert line.node.stroke_paint.place is None and line.node.stroke_paint.node.start[:] == (-1.0, 0.0, 0.0)
+        use = hill.node.fill_paint
+        assert use.unit == "user" and np.allclose(use.placed(hill.node), (4, 0, 0, 1, 0, 1))
+        assert hill.get_fill_color().across is hills
+    line = P.Square(2, stroke_color=LinearGradient("#ff0000", "#0000ff", start=P.LEFT, end=P.RIGHT)).shift(P.UP).scale(2)
+    assert line.node.stroke_paint.placed(line.node) == (1, 0, 0, 1, 0, 0)
+    assert line.node.stroke_paint.node.start[:] == (-1.0, 0.0, 0.0)
 
 
 def test_a_colour_turns_into_a_gradient_and_one_into_another() -> None:
-    sky, day, dusk = P.Square(), LinearGradient("#3d8bd4", "#bfe3f5"), LinearGradient("#1b1546", "#d8467e", "#ffb45e")
-    on.settle(sky, "fill", P.WHITE, day)
+    day, dusk = LinearGradient("#3d8bd4", "#bfe3f5"), LinearGradient("#1b1546", "#d8467e", "#ffb45e")
+    sky = P.Square(fill_opacity=1)
+    first = sky.animate.set_fill(day)
+    assert sky.get_fill_color() == P.WHITE  # as it stands before the timeline
+    second, third = sky.animate.set_fill(dusk), sky.animate.set_fill(P.RED)
     stops = sky.node.fill_paint.node.stop_list().children
-    assert [s.fill_color[:] for s in stops] == [(1.0, 1.0, 1.0)] * 2
-    on.lay(sky, "fill", day)
-    on.settle(sky, "fill", day, dusk)
-    stops = sky.node.fill_paint.node.stop_list().children
-    assert [s.offset for s in stops] == [0.0, .5, 1.0] and stops[2].fill_color[:] == tuple(P.color("#bfe3f5"))
-    to = {(n, prop): v for n, prop, v in on.targets(sky, "fill", dusk)}
-    assert to[stops[1], "fill_color"] == tuple(P.color("#d8467e")) and to[stops[1], "offset"] == (.5,)
-    assert {v for (n, prop), v in ((k, v) for k, v in [((n, p), v) for n, p, v in on.targets(sky, "fill", P.RED)]) if prop == "opacity"} == {(1.0,)}
-    with pytest.raises(NotImplementedError, match="linear and the other radial"):
-        on.settle(sky, "fill", day, RadialGradient("#ffffff", "#000000"))
-    with pytest.raises(NotImplementedError, match="different places"):
-        on.settle(sky, "fill", day, LinearGradient("#ffffff", "#000000", start=P.UP, end=P.DOWN))
+    assert [s.offset for s in stops] == [0.0, .5, 1.0]
+    ends = [{(n, prop): v for n, prop, v in on.targets(sky.node, "fill", g)} for g in (day, dusk, P.RED)]
+    assert ends[1][stops[1], "fill_color"] == tuple(P.color("#d8467e")) and ends[1][stops[1], "offset"] == (.5,)
+    assert {v for (_, prop), v in ends[2].items() if prop == "opacity"} == {(1.0,)}
+    scene = P.Scene()
+    scene.add(sky)
+    scene.play(P.Sequential(first, second, third))
+    scene.to_wire()
+    for wrong, says in ((RadialGradient("#ffffff", "#000000"), "linear and the other radial"),
+                        (LinearGradient("#ffffff", "#000000", start=P.UP, end=P.DOWN), "different places"),
+                        (LinearGradient("#ffffff", "#000000", mix="srgb"), "give both the same")):
+        with pytest.raises(NotImplementedError, match=says):
+            P.Square(fill_color=day).animate.set_fill(wrong)
+
+
+def test_a_getter_after_a_play_gives_what_the_play_left() -> None:
+    class Dusk(P.Scene):
+        def construct(self):
+            day, dusk = LinearGradient("#3d8bd4", "#bfe3f5"), LinearGradient("#1b1546", "#d8467e", "#ffb45e")
+            sky = P.Square(fill_color=day, fill_opacity=1)
+            self.add(sky)
+            self.play(sky.animate.shift(P.UP))
+            assert sky.get_fill_color() == day
+            self.play(sky.animate.set_fill(dusk))
+            self.got = [colours(sky.get_fill_color()), colours(sky.copy().get_fill_color())]
+            self.play(sky.animate.set_fill(P.RED))
+            self.got.append(sky.get_fill_color())
+
+    scene = Dusk()
+    scene.construct()
+    assert scene.got == [["#1B1546", "#D8467E", "#FFB45E"]] * 2 + [P.RED]
+    scene.to_wire()
+
+
+@pytest.mark.parametrize("morph", [P.Transform, P.ReplacementTransform, P.TransformFromCopy, P.FadeTransform])
+def test_a_morph_carries_gradients(morph) -> None:
+    red, two, three = P.RED, LinearGradient("#3d8bd4", "#bfe3f5"), LinearGradient("#1b1546", "#d8467e", "#ffb45e")
+    for one, other in ((red, two), (two, red), (two, three), (three, two)):
+        a = P.Square(fill_color=one, fill_opacity=1)
+        b = P.Circle(fill_color=other, fill_opacity=1).shift(P.RIGHT)
+        scene = P.Scene()
+        scene.add(a)
+        scene.play(a.animate.set_opacity(.8))
+        scene.play(morph(a, b))
+        assert scene.to_wire() and scene.to_wire(at=1.5)
+    a = P.Square(fill_color=two, fill_opacity=1)
+    b = P.Circle(fill_color=RadialGradient("#ffffff", "#000000"), fill_opacity=1)
+    if morph is not P.FadeTransform:
+        scene = P.Scene()
+        with pytest.raises(NotImplementedError, match="linear and the other radial"):
+            scene.play(morph(a, b))
+            scene.to_wire()
+
+
+def test_what_follows_a_value_in_a_gradient() -> None:
+    x = P.ValueTracker(0)
+    sun = P.Circle(fill_opacity=1, fill_color=RadialGradient(
+        P.interpolate_color(P.RED, P.BLUE, x.value), ("#ffffff", 1 - x.value), focus=(.5 * x.value, 0)))
+    scene = P.Scene()
+    scene.add(sun)
+    scene.play(x.animate.set_value(1), P.Create(P.Square(fill_color=LinearGradient(P.RED, P.BLUE), fill_opacity=1)))
+    assert scene.to_wire() and scene.to_wire(at=.5)
+
+
+def test_what_takes_one_colour_says_so() -> None:
+    g = LinearGradient(P.RED, P.BLUE)
+    for wrong in (lambda: P.interpolate_color(g, P.RED, .5), lambda: P.Text("a", color=g), lambda: P.Text("a").set_fill(g),
+                  lambda: P.VGroup(P.Square(), P.Text("a")).set_fill(g),
+                  lambda: P.Square(fill_color=g).animate.fade_to(P.RED, .5)):
+        with pytest.raises((TypeError, NotImplementedError), match="[Gg]radient"):
+            wrong()

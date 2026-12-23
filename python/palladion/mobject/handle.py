@@ -1009,6 +1009,7 @@ _NOT_RECORDED = {
                 "animation of it is made"),
     "z_index": "z_index is not interpolated: set it before the first animation of it is made",
     "set_z_index": "z_index is not interpolated: set it before the first animation of it is made",
+    "set_blend": "a blend mode does not change during the scene: set it before the first animation of it is made",
     "fix_in_frame": ("an object is held in the frame for the whole scene: call fix_in_frame() where the object is "
                      "made, before the first animation of it is made"),
     "avoid": ("avoidance is stated for the whole scene, not at a point of it: give `avoid(label, ...)` every candidate "

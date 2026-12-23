@@ -4,8 +4,8 @@ A `Gradient` is a value and draws nothing by itself. A shape that takes one gets
 (`paint/node.py`), so the same gradient can be given to many shapes, and each is then animated by itself.
 
 It lies in a **frame**: the box of the shape it paints, as that is at each instant (the default); the box of something
-else as it stood when the paint was given (`across=`); or the scene (`start=` and `end=`, `at=`), from where on it moves
-with its shape. In a box, places run from -1 to 1 from its middle to its sides, as Manim's directions do."""
+else (`across=`) or the scene (`start=` and `end=`, `at=`), as they stand before the timeline, from where on it moves with
+its shape. In a box, places run from -1 to 1 from its middle to its sides, as Manim's directions do."""
 
 from __future__ import annotations
 
@@ -85,6 +85,7 @@ class Gradient:
     linear one the radii don't count."""
 
     radial = False
+    along_sheen = False  # whether it is a list of colours, which lies as `set_sheen_direction` says
 
     def __init__(self, colors, mix: str, spread: str, across):
         if mix not in MIXES:
@@ -102,7 +103,7 @@ class Gradient:
 
     def key(self) -> tuple:
         """Everything it says: two gradients of one key paint alike."""
-        return (type(self).__name__, self.stops, self.ends, self.mix, self.spread, self.in_scene, id(self.across))
+        return (type(self).__name__, self.stops, self.ends, self.mix, self.spread, self.in_scene, None if self.across is None else id(self.across))
 
     def __eq__(self, other) -> bool:
         if not isinstance(other, Gradient):
@@ -215,15 +216,42 @@ def _encoded(v, mix: str) -> list[float]:
     return [float(x) for x in linear_to_srgb(tuple(float(max(x, 0.0)) for x in lin))]
 
 
+def with_stops(gradient: Gradient, stops) -> Gradient:
+    """`gradient` with other colours, all else as it was."""
+    out = object.__new__(type(gradient))
+    out.__dict__.update(gradient.__dict__)
+    out.stops = tuple(stops)
+    return out
+
+
 def as_gradient(paint, like: Gradient) -> Gradient:
     """`paint`, a gradient or a colour, as a gradient that `like` can turn into or come from: a colour is `like` with
     that colour everywhere."""
     if isinstance(paint, Gradient):
         return paint
-    out = object.__new__(type(like))
-    out.__dict__.update(like.__dict__)
     c = color(paint)
-    out.stops = tuple(Stop(s.at, c, 1.0) for s in like.stops)
+    return with_stops(like, (Stop(s.at, c, 1.0) for s in like.stops))
+
+
+def gradient_of(radial: bool, stops, ends, mix: str, spread: str, across, in_scene: bool) -> Gradient:
+    """The gradient that says just this, as a shape's node holds it."""
+    out = object.__new__(RadialGradient if radial else LinearGradient)
+    out.stops, out.ends, out.mix, out.spread = tuple(stops), ends, mix, spread
+    out.across, out.in_scene = across, in_scene
+    return out
+
+
+def faded(gradient: Gradient, to, share: float) -> Gradient:
+    """`gradient` with each of its colours `share` of the way to the colour `to`, in encoded sRGB (Manim's `fade_to`)."""
+    from palladion.theme.colors import interpolate_color
+
+    return with_stops(gradient, (s._replace(color=interpolate_color(s.color, to, share)) for s in gradient.stops))
+
+
+def from_list(colors, direction) -> LinearGradient:
+    """Manim's list of colours: evenly along the sheen's direction."""
+    out = LinearGradient(*colors, direction=direction)
+    out.along_sheen = True
     return out
 
 
