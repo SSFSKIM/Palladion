@@ -113,6 +113,7 @@ class Scene:
         self.background = bg
         self.frame_size = (float(frame_height) * float(aspect), float(frame_height))
         self.default_lights = bool(default_lights)  # `lighting.default_lamps` where no Light is stated
+        self._default_lamps: list[N.Light] | None = None  # once settled (`settle_default_lamps`)
         self.root = N.Group(key=key, type_name="Scene")
         self.timeline: T.Interval | None = None
         self._intervals: list[T.Interval] = []
@@ -393,11 +394,23 @@ class Scene:
             raise ValueError(f"{what} rate returns one value, the shaped progress, not {len(outputs)}")
         return outputs[0]
 
+    # -- default lamps -----------------------------------------------------------
+    def _lamps_to_write(self, order=None) -> list[N.Light]:
+        """The lamps the wire adds to those stated: as settled, else by the whole tree (`order`, where it was walked)."""
+        if self._default_lamps is not None or not self.default_lights:
+            return self._default_lamps or []
+        return lighting.default_lamps(lighting.preorder(self.root) if order is None else order)
+
+    def settle_default_lamps(self) -> None:
+        """Decides them on the tree as it stands: called before a compile of one frame takes the rest out of it."""
+        self._default_lamps = self._lamps_to_write()
+
     # -- transactions ------------------------------------------------------------
     # The scene's own state a compile may change, restored by `compiling()`; the rest
     # of its attributes are fixed at construction (tests enumerate both).
     _RESTORED = ("timeline", "background", "frame_size", "_intervals", "_grouped", "_constraints", "_cues",
-                 "_blobs", "_narrations", "_generated", "_layout_poses", "_view_group")
+                 "_blobs", "_narrations", "_generated", "_layout_poses", "_view_group",
+                 "_default_lamps")
     _FIXED = ("_frame", "_frame_rate", "root", "default_lights", "_compiling", "_saved", "_broken")
 
     @contextlib.contextmanager
@@ -1394,10 +1407,9 @@ class _Emitter:
             idx = len(order)
             order.append((n, parent))
             stack.extend((c, idx) for c in reversed(n.children if only is None else only.children(n)))
-        if s.default_lights:
-            for lamp in lighting.default_lamps(order):
-                self.node_index[id(lamp)] = len(order)
-                order.append((lamp, 0))
+        for lamp in s._lamps_to_write(order if only is None else None):
+            self.node_index[id(lamp)] = len(order)
+            order.append((lamp, 0))
         self.nodes = [n for n, _ in order]  # holds the lamps too, so that no other object takes one's id
         # The tracks, grouped before the nodes are written: a StepTrail names its holder's track by
         # its index among them (sorted by node, then property). Written after the nodes, as before.
