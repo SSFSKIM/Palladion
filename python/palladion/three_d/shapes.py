@@ -120,6 +120,20 @@ def cone(n: int, base: bool = True):
 
 
 @functools.lru_cache(64)
+def standing(make, n: int):
+    """A cylinder's or a cone's mesh whose middle, here its foot, is the origin: a line drawn on from its start."""
+    points, triangles, normals = make(n)
+    return Shape(points + (0.0, 0.0, 0.5), triangles, normals)
+
+
+@functools.lru_cache(64)
+def rings(places: tuple, radius: float, height: float, n: int):
+    """Flat round marks along z, each about its place."""
+    one = cylinder(n)
+    return Shape(*join(*((one[0] * (radius, radius, height) + (0.0, 0.0, z), one[1], one[2]) for z in places)))
+
+
+@functools.lru_cache(64)
 def torus(n: int, m: int, ratio: float):
     """Its ring of radius 1, its tube of radius `ratio`."""
     c, s = _ring(m)

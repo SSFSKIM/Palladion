@@ -1,0 +1,278 @@
+"""`Curve3D`: a curve in space, drawn as a thin round tube, lit as everything there is (C5).
+
+A function that traces is a formula's surface about it (`_formula`): it may follow a value, and it is drawn on by the
+share of its range (`Create`). Points, or a function that needs numbers, make a mesh (`tubes.py`)."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+from palladion import expr as X
+from palladion.core import Surface
+from palladion.mobject.values import as_point, fold, is_expr
+from palladion.theme.colors import PURE_YELLOW
+
+from . import placing, shapes, tubes
+from .coloring import SurfaceHandle, surface_color
+from .placing import add, mul
+from .solids import _number, _refuse, _size
+
+_LOOKS = 2048  # places a function is looked at to find how finely it bends
+_MOST = 2048  # pieces along a curve
+_LIVE = 192  # the fewest along one that changes: it may bend more later than it does at the start
+_ENDS = 3  # rings of each round end
+_BLUNT = 0.98 * math.pi / 2  # how far a round end closes: at its very tip a surface has no direction
+
+
+def _numbers(fn, ts) -> np.ndarray:
+    """The points of a function at numbers."""
+    return np.array([[float(c) for c in as_point(fn(float(t)), "a point of the curve")] for t in ts])
+
+
+def _pieces_for(points: np.ndarray) -> int:
+    """How many even pieces keep straight lines within OUTLINE_ERROR of a 4K pixel of the curve that runs evenly through
+    `points`, and turn little from one to the next."""
+    n = len(points) - 1
+    bend = np.linalg.norm(points[2:] - 2 * points[1:-1] + points[:-2], axis=1) * n * n
+    step = np.linalg.norm(np.diff(points, axis=0), axis=1) * n
+    if not len(bend) or not bend.max() > 1e-9 * max(step.max(), 1e-300):
+        return 1
+    away = math.sqrt(bend.max() / (8 * shapes.OUTLINE_ERROR / shapes.PIXELS_PER_UNIT))
+    speed = np.minimum(step[1:], step[:-1])
+    turn = (bend / speed.clip(1e-6 * step.max())).max() / math.radians(12)
+    return int(min(_MOST, max(4, math.ceil(away), math.ceil(turn))))
+
+
+class Curve3D(SurfaceHandle):
+    """`Curve3D(lambda t: (cos(t), sin(t), t/4), t_range=(0, TAU))`, or `Curve3D(points)`: a curve in space, a round line of
+    radius `thickness`.
+
+    A function may follow a value, and the curve changes with it. The curve through points runs smoothly past those where
+    it bends and has a corner where it turns by more than 30 degrees; `smooth=False` joins them by straight lines, and
+    `closed=True` joins the last to the first. `Create` draws either on.
+    `samples=` states how many pieces a function is drawn in; not stated, as many as keep it smooth in a 4K picture.
+    The thickness may follow a value on a curve given by a function."""
+
+    def __init__(self, curve, t_range=(0, 1), thickness=0.02, color=PURE_YELLOW, *, closed: bool = False, smooth: bool = True,
+                 samples: int | None = None, metalness: float = 0.0, roughness: float = 0.5, casts_shadows: bool = True,
+                 key: str | None = None):
+        what = type(self).__name__
+        r = _size(thickness, what, "thickness")
+        if samples is not None and (isinstance(samples, bool) or not isinstance(samples, (int, np.integer)) or samples < 1):
+            _refuse(f"{what}(samples={samples!r}): how many pieces it is drawn in, a whole number of at least 1")
+        look = dict(casts_shadows=casts_shadows, key=key, type_name=what)
+        self._formula = self._line = None
+        if callable(curve):
+            if closed:
+                _refuse(f"{what}(closed=True) is for a list of points: a function is closed where it comes back to its start")
+            node = self._of_function(curve, t_range, r, samples, look, what)
+        else:
+            node = self._of_points(curve, r, closed, smooth, look, what)
+        surface_color(node, what, color=color, default=PURE_YELLOW, color_by=None, palette=None, color_range=None)
+        node.metalness, node.roughness = metalness, roughness
+        super().__init__(node)
+
+    def _of_points(self, points, r, closed: bool, smooth: bool, look: dict, what: str):
+        r = _number(r, what, "thickness", "the curve is a fixed shape; animate its colour or opacity, or give the curve as "
+                    "a function")
+        try:
+            p = np.array([[float(c) for c in as_point(q, "a point of the curve")] for q in points])
+        except TypeError:
+            _refuse(f"{what}(...): a function of one number that gives a point, or a list of points, numbers all")
+        if not np.isfinite(p).all():
+            _refuse(f"{what}(...): point {int(np.nonzero(~np.isfinite(p).all(1))[0][0])} is not finite")
+        if closed and len(p) > 1 and np.linalg.norm(p[0] - p[-1]) <= 1e-9 * np.ptp(p, 0).max():
+            p = p[:-1]
+        return self._through(p, r, closed, look, what, smooth)
+
+    def _through(self, p: np.ndarray, r: float, closed: bool, look: dict, what: str, smooth: bool = False):
+        """The mesh of a tube through points."""
+        apart = tubes.distinct(p) if len(p) else np.zeros(0, int)
+        if len(apart) < (3 if closed else 2):
+            _refuse(f"{what}(...): at least {'three' if closed else 'two'} points in different places")
+        # The share of the curve each point stands at: as many as were given, evenly.
+        shares = np.append(apart, len(p)) / len(p) if closed else apart / apart[-1]
+        line = p[apart]
+        if smooth:
+            line, at = tubes.bent(line, closed, shapes.OUTLINE_ERROR / shapes.PIXELS_PER_UNIT)
+            shares = np.interp(np.append(at, len(apart)) if closed else at, np.arange(len(shares)), shares)
+        self._line = line, r, shapes.sides_for(r), closed, shares
+        return Surface(mesh=tubes.tube(*self._line[:4]).mesh, **look)
+
+    def _of_function(self, fn, t_range, r, samples, look: dict, what: str):
+        try:
+            low, high = (fold(v) for v in tuple(t_range)[:2])
+        except (TypeError, ValueError):
+            _refuse(f"{what}(t_range={t_range!r}): (first, last), where the function's number starts and ends")
+        if low is high or not placing.is_live(low, high) and not (math.isfinite(low) and math.isfinite(high) and low != high):
+            _refuse(f"{what}(t_range={t_range!r}): (first, last), two different numbers, or values that change")
+        at = lambda s: add(low, mul(s, add(high, mul(-1.0, low))))  # noqa: E731
+        try:
+            traced = tuple(X.lift(c) for c in as_point(fn(X.param(0)), "a point of the curve"))
+        except Exception:  # noqa: BLE001 -- it needs a number (math, an if): looked at with numbers below, where an error shows
+            traced = None
+        ends = (low, high) if not placing.is_live(low, high) else _at_start((X.lift(low), X.lift(high)), np.zeros(1))
+        live = placing.is_live(low, high) or traced is not None and any(c.has_time for c in traced)
+        if traced is None and live:
+            _refuse(f"{what}(t_range=...) follows a value, and this function needs numbers: write it with palladion's functions "
+                    "(P.expr.sin, P.expr.where), not math's or an if")
+        looks = np.linspace(0, 1, _LOOKS + 1)
+        ts = None if ends is None else float(np.ravel(ends)[0]) * (1 - looks) + float(np.ravel(ends)[1]) * looks
+        found = _numbers(fn, ts) if traced is None else None if ts is None else _at_start(traced, ts)
+        if found is not None and not np.isfinite(found).all():
+            if not live:
+                i = int(np.nonzero(~np.isfinite(found).all(1))[0][0])
+                _refuse(f"{what}(...): the function has no finite value at {ts[i]:.4g}: give it a t_range "
+                        "that leaves that out")
+            found = found[np.isfinite(found).all(1)]
+        n = samples or (_pieces_for(found) if found is not None and len(found) > 2 else _LIVE)
+        if live and samples is None:
+            n = min(_MOST, max(_LIVE, 2 * n))
+        sides = shapes.sides_for(r) if not is_expr(r) else 32
+        if traced is None:
+            if is_expr(r):
+                _refuse(f"{what}(thickness=...) follows a value, and this function needs numbers: write it with palladion's "
+                        "functions (P.expr.sin, P.expr.where), not math's or an if")
+            return self._through(_numbers(fn, np.linspace(low, high, n + 1)), r, False, look, what)
+        away = _away(np.diff(found, axis=0)) if found is not None and len(found) > 2 else (0.0, 0.0, 1.0)
+        slope = _slope(traced, None if ts is None else ts[0] + (ts[-1] - ts[0]) * np.linspace(0, 1, n + 1))
+        self._formula = lambda start, end: _tube(traced, slope, at, r, n, away, start, end)
+        return Surface(self._formula(0.0, 1.0), u_range=(0, 1), v_range=(0, 1), samples=(n + 2 * _ENDS + 1, sides + 1),
+                       double_sided=False, **look)
+
+    def _part(self, start, end):
+        return self._formula(start, end)
+
+    def _points(self) -> np.ndarray:
+        kept = self.__dict__.get("_all_points")
+        return super()._points() if kept is None else kept
+
+    def _reveal(self, start, end) -> list:
+        if self._line is None:
+            return super()._reveal(start, end)
+        from palladion.timeline.animation import Change
+
+        if start is not None:
+            raise NotImplementedError(f"a part of {self!r}, a curve through points, that leaves its start: it is drawn on from "
+                                      "its start (Create), and does not leave it. A Curve3D of a function does")
+        if "_stretches" not in self.__dict__:
+            self._in_stretches()
+
+        def until(first, last):
+            def size(p, cur):
+                part = X.minimum(X.maximum((end(p) - first) / (last - first), 0.0), 1.0)
+                there = X.where(part > 0, 1.0, 0.0)  # none of it before the curve comes to it
+                return there, there, part
+            return size
+
+        return [Change(node, "scale", until(a, b)) for a, b, node in self._stretches]
+
+    def _in_stretches(self) -> None:
+        """Draws the tube in nearly straight pieces from here on, each a node below its own, so that it can be drawn on."""
+        *line, shares = self._line
+        node = self.node
+        self._all_points = self._points()
+        start, pieces = tubes.stretches(*line)
+        whole = {name: tuple(node.read(name, i) for i in range(n)) for name, n in
+                 (("base_color", 3), ("metalness", 1), ("roughness", 1))}
+        self._stretches = []
+        for i, piece in enumerate(pieces):
+            part = Surface(mesh=piece.shape.mesh, casts_shadows=node.casts_shadows, key=f"stretch{i}", type_name="Stretch")
+            part.translation, part.rotation = tuple(piece.place), placing.matrix_quaternion(piece.turn)
+            part.base_color, part.metalness, part.roughness = whole["base_color"], whole["metalness"][0], whole["roughness"][0]
+            node.add(part)
+            self._stretches.append((shares[int(piece.first)], shares[int(piece.last)], part))
+        node.mesh = start.mesh
+
+
+def _at_start(traced, at: np.ndarray) -> np.ndarray | None:
+    """The formula's points over its range as the scene starts, or None where that is not known."""
+    from palladion.layout.ink import _Over
+
+    class Start(_Over):
+        def value(self, e, frame):
+            return 0.0 if e.op == X.Op.Time else super().value(e, frame)
+
+    over = Start([at], {})
+    try:
+        with np.errstate(all="ignore"):
+            return np.stack([np.broadcast_to(np.asarray(over.value(X.lift(c), None), float), at.shape) for c in traced], 1)
+    except Exception:  # noqa: BLE001 -- it reads where another object is, which the engine alone knows
+        return None
+
+
+def _away(steps: np.ndarray) -> tuple:
+    """The direction that a curve of these steps comes least near to: its rings are laid out by the turn from the
+    opposite one, which is unsteady there alone."""
+    long = np.linalg.norm(steps, axis=1)
+    ways = steps[long > 1e-9 * max(long.max(), 1e-300)]
+    if not len(ways):
+        return 0.0, 0.0, 1.0
+    ways /= np.linalg.norm(ways, axis=1, keepdims=True)
+    k = np.arange(400) + 0.5
+    z, a = 1 - k / 200, k * math.pi * (1 + math.sqrt(5))
+    tries = np.stack([np.sqrt(1 - z * z) * np.cos(a), np.sqrt(1 - z * z) * np.sin(a), z], 1)
+    return tuple(float(c) for c in tries[np.argmin((tries @ ways.T).max(1))])
+
+
+def _slope(traced, at) -> tuple | None:
+    """The formula's derivative, or None where it has none that can be written, or none at one of the places `at` where it
+    is drawn: the end of a square root, a point where the curve stands still."""
+    from palladion.plot._derivative import derivative
+
+    try:
+        slope = derivative(traced)
+    except NotImplementedError:
+        return None
+    found = None if at is None else _at_start(slope, at)
+    if found is not None:
+        size = np.linalg.norm(found, axis=1)
+        if not np.isfinite(size).all() or not size.min() > 1e-6 * size.max():
+            return None
+    return slope
+
+
+def _tube(traced, slope, at, r, n: int, away, start, end):
+    """The surface (along, round), each from 0 to 1, of a tube about the traced curve from share `start` of it to `end`."""
+    M = _facing(away)  # to coordinates where `away` is -z
+
+    def surface(u, v):
+        k = u * (n + 2 * _ENDS)
+        low = X.minimum(X.maximum((_ENDS - k) / _ENDS, 0.0), 1.0) * _BLUNT
+        high = X.minimum(X.maximum((k - n - _ENDS) / _ENDS, 0.0), 1.0) * _BLUNT
+        s = X.minimum(X.maximum((k - _ENDS) / n, 0.0), 1.0)
+        s = add(start, mul(add(end, mul(-1.0, start)), s))
+        p = X.substitute(traced, {0: at(s)})
+        if slope is not None:
+            d = X.substitute(slope, {0: at(s)})
+            back = fold(at(1.0) < at(0.0))
+            if is_expr(back) or back:
+                d = [X.where(back, -c, c) if is_expr(back) else -c for c in d]
+        else:  # a difference, wide enough for the 32 bits a GPU counts in
+            a, b = (X.substitute(traced, {0: at(X.minimum(X.maximum(s + e, 0.0), 1.0))}) for e in (-4e-3, 4e-3))
+            d = [y - x for x, y in zip(a, b, strict=True)]
+        d = [add(add(mul(M[i, 0], d[0]), mul(M[i, 1], d[1])), mul(M[i, 2], d[2])) for i in range(3)]
+        long = X.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2])
+        x, y, z = (c / long for c in d)
+        # The turn that takes z to (x, y, z) the short way, of the two directions across.
+        h = 1.0 / (1.0 + z)
+        c, w = X.cos(2 * math.pi * v), -X.sin(2 * math.pi * v)  # so that along x round points out
+        across = (add(c * (1 - x * x * h), w * (-x * y * h)), add(c * (-x * y * h), w * (1 - y * y * h)), -(c * x + w * y))
+        reach, out = r * (X.sin(high) - X.sin(low)), r * X.cos(low + high)
+        local = [reach * a + out * b for a, b in zip((x, y, z), across, strict=True)]
+        return tuple(p[i] + M[0, i] * local[0] + M[1, i] * local[1] + M[2, i] * local[2] for i in range(3))
+
+    return surface
+
+
+def _facing(away) -> np.ndarray:
+    """A turn that takes `away` to -z."""
+    z = -np.asarray(away, float) / np.linalg.norm(away)
+    x = np.cross(np.eye(3)[np.argmin(np.abs(z))], z)
+    x /= np.linalg.norm(x)
+    return np.stack([x, np.cross(z, x), z])
+
+
+__all__ = ["Curve3D"]

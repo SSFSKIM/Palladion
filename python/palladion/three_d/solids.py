@@ -191,59 +191,78 @@ class Torus(Solid):
 
 
 def _between(start, end, what: str):
-    """From one point to another: middle, turn and length. Two that stand still are apart."""
+    """From one point to another: the two, the turn, the length and the way. Two that stand still are apart."""
     a, b = as_point(start, "start"), as_point(end, "end")
     v = [fold(q - p) for p, q in zip(a, b, strict=True)]
-    middle = [mul(0.5, add(p, q)) for p, q in zip(a, b, strict=True)]
     if not is_live(*v):
         length = math.sqrt(sum(float(c) ** 2 for c in v))
         if not length:
             _refuse(f"{what}: its two ends are one point, {tuple(float(c) for c in a)}")
-        return a, b, middle, placing.direction_turn(v, length), length, v
+        return a, b, placing.direction_turn(v, length), length, v
     length = X.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
-    return a, b, middle, placing.direction_turn(v, length), X.maximum(length, _SHORT), v
+    return a, b, placing.direction_turn(v, length), X.maximum(length, _SHORT), v
 
 
 def _end(solid, z: float):
-    """Where the middle of a solid's top (`z` .5) or bottom (-.5) stands in the scene."""
+    """Where the middle of a line's or a tip's foot (`z` 0) or top (1) stands in the scene."""
     from palladion.mobject.membership import to_scene
 
     (a, off), = to_scene(solid, placing.map_live(solid.node, np.array([(0., 0., z)])))
     return point([a[0][k] if off[k] is None else add(a[0][k], off[k]) for k in range(3)])
 
 
-class Line3D(Solid):
-    """A round rod from `start` to `end`, `thickness` its radius, as in Manim. Its ends may follow what moves:
-    `Line3D(a.live.get_center(), b.live.get_center())`."""
+class _Rod(Solid):
+    """A cylinder that stands on its foot, its length its z: `Create` draws it on from there."""
 
-    _HULL = Cylinder._HULL
+    _HULL = Hull(((0., 1., 0.), (1., 1., 0.)))
+    _GROWS = (False, False, True)
+
+    def _reveal(self, start, end) -> list:
+        from palladion.timeline.animation import Change
+
+        if start is not None:
+            raise NotImplementedError(f"a part of {self!r} that leaves its start: a line in space is drawn on from its start "
+                                      "(Create), and does not leave it. Move its ends, or draw a Curve3D")
+        return [Change(self.node, "scale", lambda p, cur: tuple(mul(c, end(p)) if grows else c
+                                                                  for c, grows in zip(cur, self._GROWS, strict=True)))]
+
+
+class _Tip(_Rod):
+    """A cone that stands on its foot."""
+
+    _HULL = Hull(((0., 1., 0.), (1., 0., 0.)))
+    _GROWS = (True, True, True)
+
+
+class Solids(Owner):
+    """An object made of several solids: a reveal draws them on one after another, itself nothing."""
+
+    def _has_own_points(self) -> bool:
+        return False
+
+
+class Line3D(_Rod):
+    """A round rod from `start` to `end`, `thickness` its radius, as in Manim. Its ends may follow what moves:
+    `Line3D(a.live.get_center(), b.live.get_center())`. `Create` draws it on."""
 
     def __init__(self, start=C.LEFT, end=C.RIGHT, thickness=0.02, color=WHITE, *, resolution=None, **kwargs):
         what = type(self).__name__
         r = _size(thickness, what, "thickness")
-        _, _, middle, turn, length, _ = _between(start, end, what)
-        super().__init__(shapes.cylinder(_sides(resolution, r, what)), place=middle, turn=turn, size=(r, r, length),
+        a, _, turn, length, _ = _between(start, end, what)
+        super().__init__(shapes.standing(shapes.cylinder, _sides(resolution, r, what)), place=a, turn=turn, size=(r, r, length),
                          color=color, **kwargs)
 
     def get_start(self):
-        return _end(self, -.5)
+        return _end(self, 0.)
 
     def get_end(self):
-        return _end(self, .5)
+        return _end(self, 1.)
 
     def get_start_and_end(self):
         return self.get_start(), self.get_end()
 
 
-class _Rod(Solid):
-    _HULL = Cylinder._HULL
-
-
-class _Tip(Solid):
-    _HULL = Cone._HULL
-
-
-class Arrow3D(Owner):
+class Arrow3D(Solids):
     """An arrow from `start` to `end`: a rod of radius `thickness` and a cone, `height` long and `base_radius` wide at
     its base. Both ends may follow what moves; the cone keeps its size, but on an arrow shorter than two cones it
     shrinks with it. `arrow.rod` and `arrow.tip` are its parts."""
@@ -253,25 +272,23 @@ class Arrow3D(Owner):
         what = type(self).__name__
         r, h, w = (_size(v, what, n) for v, n in ((thickness, "thickness"), (height, "height"),
                                                   (base_radius, "base_radius")))
-        a, b, _, turn, length, v = _between(start, end, what)
+        a, b, turn, length, v = _between(start, end, what)
         live = is_live(length, h)
         tip = X.minimum(h, 0.5 * length) if live else min(h, 0.5 * length)
         k = tip / h  # 1, or how much smaller a short arrow's cone is
         share = tip / length
-        rod_end = [add(b[i], mul(-share, v[i])) for i in range(3)]
-        half = [add(b[i], mul(-0.5 * share, v[i])) for i in range(3)]
-        self.rod = _Rod(shapes.cylinder(_sides(resolution, r, what)), color=color,
-                         place=[mul(0.5, add(a[i], rod_end[i])) for i in range(3)], turn=turn,
-                         size=(mul(r, k), mul(r, k), add(length, mul(-1.0, tip))), key="rod", **kwargs)
-        self.tip = _Tip(shapes.cone(_sides(resolution, w, what)), color=color, place=half, turn=turn,
-                         size=(mul(w, k), mul(w, k), tip), key="tip", **kwargs)
+        self.rod = _Rod(shapes.standing(shapes.cylinder, _sides(resolution, r, what)), color=color, place=a, turn=turn,
+                        size=(mul(r, k), mul(r, k), add(length, mul(-1.0, tip))), key="rod", **kwargs)
+        self.tip = _Tip(shapes.standing(shapes.cone, _sides(resolution, w, what)), color=color,
+                        place=[add(b[i], mul(-share, v[i])) for i in range(3)], turn=turn,
+                        size=(mul(w, k), mul(w, k), tip), key="tip", **kwargs)
         super().__init__(Group(key=key, type_name=what), self.rod, self.tip)
 
     def get_start(self):
-        return _end(self.rod, -.5)
+        return _end(self.rod, 0.)
 
     def get_end(self):
-        return _end(self.tip, .5)
+        return _end(self.tip, 1.)
 
     def get_start_and_end(self):
         return self.get_start(), self.get_end()
@@ -397,7 +414,7 @@ class _Sweep(SurfaceHandle):
         super().__init__(node)
 
 
-class SolidOfRevolution(Owner):
+class SolidOfRevolution(Solids):
     """`SolidOfRevolution(profile, axis=P.OUT, angle=P.TAU)`: what a flat shape or curve sweeps as it turns about an axis.
 
     About an axis in the picture's plane (`P.RIGHT`, `P.UP`, any between) the profile turns out of the place where it is

@@ -1,0 +1,16 @@
+import palladion as P
+scene = P.Scene(fps=60)
+ax = P.ThreeDAxes(x_range=(0, 4), y_range=(-2, 2), z_range=(-2, 2), equal_units=True, names=("$x$", "$y$", "$z$"))
+view = scene.camera
+view.set(look_at=ax.c2p(2, 0, 0), distance=17, azimuth=-65*P.DEGREES, elevation=22*P.DEGREES)
+f = lambda x: P.expr.sqrt(x)
+unit = ax.x_axis.get_unit_size()
+curve = ax.plot_parametric_curve(lambda x: (x, 0, f(x)), t_range=(0, 4), color=P.YELLOW, thickness=.03)
+discs = P.Group(*(P.Cylinder(radius=unit*k**.5/2, height=.23*unit, direction=P.RIGHT, color=P.BLUE).move_to(ax.c2p(k/4, 0, 0))
+                  for k in range(1, 16)))
+name = view.label(P.MathTex(r"r=\sqrt{x}"), at=ax.c2p(3, 0, 3**.5), side=P.UP)
+scene.add(ax, name)
+scene.play(P.Create(curve))
+scene.play(P.LaggedStart(*(P.GrowFromCenter(d) for d in discs), lag_ratio=.2), run_time=2)
+scene.play(view.animate.orbit(70*P.DEGREES), run_time=4)
+if __name__ == "__main__": P.run(scene)

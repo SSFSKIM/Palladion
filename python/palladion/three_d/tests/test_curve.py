@@ -1,0 +1,156 @@
+"""Curves in space: how near the tube is to its curve, that it is closed and faces outwards, and drawing it on."""
+
+import math
+
+import numpy as np
+import pytest
+
+import palladion as P
+from palladion import expr as X
+from palladion.ir.diagnostics import DiagnosticError
+from palladion.three_d import tubes
+from palladion.three_d.coloring import grid_points
+
+from .test_axes import _Now
+
+
+def skin(p, t, n, open_=False) -> None:
+    """Every edge between two triangles that run it opposite ways, every normal on its triangles' side."""
+    _, w = np.unique((p / 1e-7).round(), axis=0, return_inverse=True)
+    w = w.reshape(-1)[t]
+    edges = np.vstack([w[:, [0, 1]], w[:, [1, 2]], w[:, [2, 0]]])
+    k = edges.max() + 1
+    if not open_:
+        assert (np.sort(edges[:, 0] * k + edges[:, 1]) == np.sort(edges[:, 1] * k + edges[:, 0])).all()
+    face = np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]])
+    face /= np.linalg.norm(face, axis=1, keepdims=True)
+    assert (n[t].sum(1) * face).sum(1).min() > 0
+
+
+def helix(a):
+    return np.stack([np.cos(a), np.sin(a), a / 4], -1)
+
+
+def test_a_tube_is_closed_and_as_thick_as_said():
+    p, t, n = tubes.tube(helix(np.linspace(0, 12, 400)), 0.1, 24)
+    skin(p, t, n)
+    near = helix(np.linspace(0, 12, 20001))
+    far = np.array([np.linalg.norm(near - q, axis=1).min() for q in p[::37]])
+    assert far.max() < 0.1001 and np.percentile(far, 5) > 0.098
+
+
+@pytest.mark.parametrize("closed", [False, True])
+def test_corners_stay_round(closed):
+    corners = np.array([(0, 0, 0), (1, 0, 0), (1, 1, 0), (1, 1, 1), (0.9, 0.9, 0.2), (0, 1, 0.5)], float)
+    p, t, n = tubes.tube(corners, 0.05, 24, closed)
+    assert np.allclose(np.linalg.norm(n, axis=1), 1)
+    ends = np.vstack([corners, corners[:1]]) if closed else corners
+    line = np.vstack([a + np.linspace(0, 1, 2000)[:, None] * (b - a) for a, b in zip(ends, ends[1:])])
+    assert max(np.linalg.norm(line - q, axis=1).min() for q in p[::7]) < 0.0501
+    for before, corner, after in zip(corners, corners[1:], corners[2:]):  # the outside of a corner is a ball's
+        out = 2 * corner - before - after
+        tip = corner + 0.05 * out / np.linalg.norm(out)
+        assert np.linalg.norm(p - tip, axis=1).min() < 0.01
+
+
+def test_the_smooth_curve_through_points():
+    a = np.linspace(0, 2 * math.pi, 24, endpoint=False)
+    ring, at = tubes.bent(np.stack([np.cos(a), np.sin(a), 0 * a], -1), True, 1e-4)
+    assert np.abs(np.linalg.norm(ring, axis=1) - 1).max() < 2e-4 and len(ring) > 60 and at[-1] < 24
+    square = np.array([(0, 0, 0), (1, 0, 0), (1, 1, 0)], float)
+    assert np.allclose(tubes.bent(square, False, 1e-4)[0], square)
+    straight = P.Curve3D([(0, 0, 0), (1, 0.1, 0), (2, 0, 0)], smooth=False)
+    assert len(straight._line[0]) == 3
+
+
+def test_stretches_make_the_same_tube():
+    line, _ = tubes.bent(helix(np.linspace(0, 6, 40)) * (1, 1, 2), False, 1e-4)
+    start, pieces = tubes.stretches(line, 0.05, 24)
+    skin(*start, open_=True)
+    whole = tubes.tube(line, 0.05, 24)[0]
+    points = np.vstack([start[0], *(s.shape[0] @ s.turn.T + s.place for s in pieces)])
+    for q in whole[::53]:
+        assert np.linalg.norm(points - q, axis=1).min() < 1e-9
+    assert [s.first for s in pieces[1:]] == [s.last for s in pieces[:-1]] and pieces[-1].last == len(line) - 1
+    for s in pieces:
+        skin(*s.shape, open_=True)
+        assert s.shape[0][:, 2].min() > -0.03
+
+
+def surface(curve, values=()) -> np.ndarray:
+    """The points of a formula's tube, by the values its trackers are given."""
+    node = curve.node
+    swap = {id(t.node): v for t, v in values}
+
+    def leaf(e):
+        if e.op != X.Op.Read:
+            return None
+        v = swap.get(id(e.owner.node))
+        return X.const(float(_Now().value(e, None) if v is None else v))
+
+    return grid_points(node, X.replace_leaves(node.components, leaf))
+
+
+@pytest.mark.parametrize("curve", [
+    lambda t: (X.cos(t), X.sin(t), t / 4), lambda t: (t, 0, X.sqrt(t)), lambda t: (0, 0, -t), lambda t: (t, t * t, X.sin(3 * t)),
+    lambda t: (X.sin(t) + 2 * X.sin(2 * t), X.cos(t) - 2 * X.cos(2 * t), -X.sin(3 * t))])
+def test_a_function_s_tube(curve):
+    made = P.Curve3D(curve, t_range=(0, 5), thickness=0.05)
+    p = made._points()
+    nu, nv = made.node.samples
+    assert len(p) == nu * nv
+    line = np.array([[float(c) for c in curve(float(t))] for t in np.linspace(0, 5, 20001)])
+    far = np.array([np.linalg.norm(line - q, axis=1).min() for q in p[nv * 3:(nu - 3) * nv:29]])
+    assert far.max() < 0.0506 and far.min() > 0.047
+    grid = p.reshape(nu, nv, 3)
+    step = np.linalg.norm(np.diff(grid, axis=0), axis=2)[3:-3]
+    along = np.linalg.norm(np.diff(grid.mean(1), axis=0), axis=1)[3:-3]
+    assert (step.max(1) - along).max() < 0.06  # its rings do not spin against each other
+    u, v = (np.diff(grid, axis=0)[:, :-1], np.diff(grid, axis=1)[:-1])
+    out = grid[:-1, :-1] - grid[:-1, :-1].mean(1, keepdims=True)
+    assert ((np.cross(u, v) * out).sum(2)[3:-3] > 0).all()
+
+
+def test_a_function_that_follows_a_value_and_one_that_needs_numbers():
+    k = P.ValueTracker(1)
+    live = P.Curve3D(lambda t: (t, 0, k.value * t), t_range=(0, 1), thickness=0.01)
+    top = surface(live, [(k, 3.0)])[:, 2].max()
+    assert 3 < top < 3.02
+    with pytest.raises(TypeError, match="live"):
+        live.get_center()
+    plain = P.Curve3D(lambda t: (math.cos(t), math.sin(t), 0), t_range=(0, math.pi))
+    assert plain.node.mesh is not None and np.allclose(plain.width, 2.04, atol=0.01)
+    grown = P.Curve3D(lambda t: (t, 0, 0), t_range=(0, k.value))
+    assert np.allclose(surface(grown, [(k, 2.0)])[:, 0].max(), 2.02, atol=0.01)
+
+
+def test_drawing_on():
+    made = P.Curve3D(lambda t: (t, X.sin(t), 0), t_range=(0, 4))
+    box = made.width
+    points = P.Curve3D([(0, 0, 0), (1, 0, 0), (1, 1, 0), (2, 1, 0)], thickness=0.1)
+    scene = P.Scene(fps=10)
+    scene.play(P.Create(made), P.Create(points), P.Create(P.Line3D((0, 0, 0), (0, 0, 2))), P.Create(P.Arrow3D()),
+               P.Create(P.ParametricSurface(lambda u, v: (u, v, u * v))), P.Create(P.ThreeDAxes()))
+    wire = scene.to_wire()
+    assert scene.to_wire() == wire
+    assert made.width == box and np.allclose(points.width, 2.2)
+    first, last = made._shares
+    half = surface(made, [(first, 0.0), (last, 0.5)])
+    assert np.allclose(half[:, 0].max(), 2.02, atol=0.02)
+    assert len(points._stretches) == 3 and [round(b, 6) for _, b, _ in points._stretches] == [0.333333, 0.666667, 1]
+
+
+def test_a_closed_solid_is_not_drawn_on():
+    scene = P.Scene()
+    scene.play(P.Create(P.Sphere()))
+    with pytest.raises(NotImplementedError, match="GrowFromCenter"):
+        scene.to_wire()
+
+
+@pytest.mark.parametrize("make, says", [
+    (lambda: P.Curve3D([(0, 0, 0)]), "two points"), (lambda: P.Curve3D([(0, 0, 0), (1, 0, 0)], closed=True), "three points"),
+    (lambda: P.Curve3D(lambda t: (t, 0, X.log(t))), "no finite value at 0"), (lambda: P.Curve3D(lambda t: (t, 0, 0), t_range=(1, 1)), "different"),
+    (lambda: P.Curve3D([(0, 0, 0), (math.nan, 0, 0)]), "point 1"), (lambda: P.Curve3D(lambda t: (t, 0, 0), thickness=0), "above 0")])
+def test_what_it_cannot_be_is_named(make, says):
+    with pytest.raises(DiagnosticError, match=says):
+        make()

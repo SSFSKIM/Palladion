@@ -7,6 +7,7 @@ import math
 
 import numpy as np
 
+from palladion import expr as X
 from palladion.core import ColorBy
 from palladion.expr import call_site
 from palladion.mobject import stepping
@@ -35,12 +36,13 @@ class SurfaceHandle(Mobject):
         node = self.node
         if node.mesh is not None:
             return node.mesh[0].reshape(-1, 3)
-        if any(c.has_time for c in node.components):  # a tracker's value, another object's place, the time
+        components = self.__dict__.get("_whole", node.components)
+        if any(c.has_time for c in components):  # a tracker's value, another object's place, the time
             raise TypeError(f"{self!r} changes shape as the scene plays, so it has no one place or size: read it at each "
                             "moment, `surface.live.get_center()`, or place things by numbers")
         kept = self.__dict__.get("_grid_points")
-        if kept is None or kept[0] is not node.components or kept[1] != node.samples:
-            kept = self._grid_points = node.components, node.samples, grid_points(node)
+        if kept is None or kept[0] is not components or kept[1] != node.samples:
+            kept = self._grid_points = components, node.samples, grid_points(node, components)
         return kept[2]
 
     def _point_groups(self, anchors: bool) -> list:
@@ -63,6 +65,34 @@ class SurfaceHandle(Mobject):
     def _has_own_points(self) -> bool:
         return True
 
+    def _part(self, start, end):
+        """`f(u, v)` of the surface from share `start` of its u range to `end`."""
+        node = self.node
+        if node.mesh is not None:
+            raise NotImplementedError(f"{self!r} is a solid thing, which is not drawn on bit by bit: GrowFromCenter(it) or "
+                                      "FadeIn(it) brings it in, and Create draws lines, curves and a formula's surface")
+        low, high = node.u_range
+        whole = node.components
+
+        def part(u, v):
+            along = placing.mul(high - low, start) + low + (end - start) * (u - low)
+            return X.substitute(whole, {0: along, 1: v})
+
+        return part
+
+    def _reveal(self, start, end) -> list:
+        """`Create` and its kin: the shares it is drawn between are two values the formula reads."""
+        from palladion.mobject.tracker import ValueTracker
+        from palladion.timeline.animation import Change
+
+        shares = self.__dict__.get("_shares")
+        if shares is None:
+            shares = ValueTracker(0), ValueTracker(1)
+            part = X.trace(self._part(shares[0].value, shares[1].value), 2)
+            self._whole, self._shares, self.node.components = self.node.components, shares, part
+        return [Change(t.node, "value", lambda p, cur, f=f: (f(p), 0.0))
+                for t, f in zip(shares, (start, end), strict=True) if f is not None]
+
     def _frame_edit(self, L, about, v) -> None:
         from palladion.mobject.handle import _guard_edit
 
@@ -81,7 +111,7 @@ class SurfaceHandle(Mobject):
         self.node.casts_shadows = bool(value)
 
 
-def grid_points(node) -> np.ndarray:
+def grid_points(node, components=None) -> np.ndarray:
     """The points of a formula's surface that does not change, those the engine draws it by."""
     from palladion.layout.ink import _Over
 
@@ -90,7 +120,8 @@ def grid_points(node) -> np.ndarray:
     v = np.tile(np.linspace(*node.v_range, nv), nu)
     over = _Over([u, v], {})
     with np.errstate(all="ignore"):
-        points = np.stack([np.broadcast_to(np.asarray(over.value(c, None), float), u.shape) for c in node.components], 1)
+        points = np.stack([np.broadcast_to(np.asarray(over.value(c, None), float), u.shape)
+                           for c in components or node.components], 1)
     return points[np.isfinite(points).all(1)]
 
 

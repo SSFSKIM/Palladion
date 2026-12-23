@@ -94,7 +94,7 @@ def test_an_arrow_turned_and_then_put_beside_a_point(film) -> None:
     arrow = P.Arrow3D((0, 0, 0), (2, 0, 0), thickness=.1, base_radius=.2, key="it")
     f = film(arrow)(arrow.animate.rotate(P.PI / 2, axis=P.DOWN).move_to((3, 0, 0), aligned_edge=P.IN))
     _, tip = f.world("tip", 3 + LAST)
-    np.testing.assert_allclose(tip, (3, 0, 2 - .15), atol=1e-9)
+    np.testing.assert_allclose(tip, (3, 0, 2 - .3), atol=1e-9)  # the foot of its cone
 
 
 def test_a_solid_turned_over_turns_about_out_after_that(film) -> None:

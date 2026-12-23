@@ -36,7 +36,6 @@ _TOP = {
     "VMobjectFromSVGPath": _SVG,
     "ZoomedScene": _INSET,
     "ThreeDScene": _THREE_D_SCENE, "SpecialThreeDScene": _THREE_D_SCENE,
-    "ThreeDAxes": "use an `Arrow3D` for each axis, and `scene.camera.label(MathTex(\"x\"), at=arrow.tip)` for its name",
     "Surface": "use `ParametricSurface(func, u_range=..., v_range=...)`",
     "Polyhedron": "use `Mesh(vertices, faces)`, its faces cut into triangles",
     "Union": _REGION, "Difference": _REGION, "Intersection": _REGION, "Exclusion": _REGION,
