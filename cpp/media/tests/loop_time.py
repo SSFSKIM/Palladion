@@ -95,8 +95,7 @@ def main() -> int:
                         runtime = Path(tempfile.mkdtemp(prefix="pld-run-", dir="/tmp"))
                         env = {**base, "PALLADION_RUNTIME_DIR": str(runtime), "PALLADION_DAEMON": str(BIN / "palladiond"),
                                "PALLADION_CACHE_DIR": str((scratch if a.kept_pipelines else runtime) / "cache")}
-                        if path.startswith("loop"):
-                            env["PALLADION_FRAME_PATH"] = "loop"
+                        env["PALLADION_FRAME_PATH"] = "loop" if path.startswith("loop") else "present"  # unset is either
                         if a.cold_driver:
                             (runtime / "driver").mkdir()
                             env["__GL_SHADER_DISK_CACHE_PATH"] = str(runtime / "driver")
