@@ -13,6 +13,7 @@ const FINEST: f64 = 8.0;
 /// Of a picture's longer side: a film's frame.
 pub const FRAME: f64 = 3840.0;
 const MOST: f64 = 4096.0 * 4096.0;
+const LONGEST: f64 = 16384.0;
 
 /// The noise over `region`, and how many times larger than the file it may be drawn before it turns soft, if
 /// ever. `scale` is the size of its space's units in the file's picture, whose longer side is `side`.
@@ -33,7 +34,7 @@ pub fn picture(
     // Pixels in a unit.
     let dense = [0, 1].map(|i| (base[i] * FIRST.max(FINEST * cells)).min(scale[i] * (FRAME / side).max(1.0)));
     let over = (dense[0] * size[0] * dense[1] * size[1] / MOST).sqrt().max(1.0);
-    let [w, h] = [0, 1].map(|i| (dense[i] / over * size[i]).ceil().max(1.0));
+    let [w, h] = [0, 1].map(|i| (dense[i] / over * size[i]).ceil().clamp(1.0, LONGEST));
     let dense = [w / size[0], h / size[1]];
     let short = (0..2).filter(|&i| dense[i] < 0.99 * FINEST * cells * base[i]);
     let soft = short.map(|i| dense[i] / scale[i]).reduce(f64::min);
@@ -56,9 +57,10 @@ pub fn picture(
         let (from, to) = (Source::new(&from, w, h, 0, 0), Target::new(&mut pixels, w, h, 0, 0));
         convert(from, to, ColorSpace::LinearRgb, ColorSpace::Srgb);
     }
+    let size = [w.into(), h.into()];
     let place = Affine::scale_non_uniform(1.0 / dense[0], 1.0 / dense[1]).then_translate(region.origin().to_vec2());
     let data = Arc::new(png(&pixels, w, h, alpha));
-    (Pixels { size: [w.into(), h.into()], place, media_type: "image/png", data, pixelated: false }, soft)
+    (Pixels { size, place, media_type: "image/png", data, pixelated: false, tint: None }, soft)
 }
 
 /// A PNG file of premultiplied pixels; of their alpha alone, on black, where nothing reads the colour.

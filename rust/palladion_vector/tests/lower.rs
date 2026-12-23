@@ -202,9 +202,9 @@ fn an_image_is_a_paint_and_its_shadow_its_alpha() {
     assert_eq!((p.media_type, all[0].node, all[0].opacity), ("image/png", doc.find("i").unwrap(), 0.5));
     assert_eq!(over.transform_rect_bbox(p.frame()), kurbo::Rect::new(10.0, 20.0, 40.0, 50.0));
     let [shadow, graphic] = draws(&group(&doc, &l, "g").items)[..] else { panic!() };
-    let alpha = draws(&soft(shadow).content)[0];
-    assert_eq!((soft(shadow).tint, soft(alpha).sigma), (Some(Color { r: 0, g: 0, b: 0 }), [0.0; 2]));
-    assert_eq!(pixels(draws(&soft(alpha).content)[0]).data, pixels(graphic).data);
+    let alpha = pixels(draws(&soft(shadow).content)[0]);
+    assert_eq!((soft(shadow).tint, alpha.tint), (Some(Color { r: 0, g: 0, b: 0 }), Some(Color { r: 0, g: 0, b: 0 })));
+    assert_eq!((&alpha.data, pixels(graphic).tint), (&pixels(graphic).data, None));
 }
 
 #[test]
@@ -220,8 +220,8 @@ fn noise_is_a_picture_as_fine_as_it_needs() {
     // A red shape through it is the shape in a paint: the noise, in red.
     let (doc, l) = grain(masked, 0.02, 1, "");
     let [one] = draws(&group(&doc, &l, "g").items)[..] else { panic!("{l:?}") };
-    assert_eq!((one.outline.bounding_box().width(), soft(one).tint), (18.0, Some(Color { r: 255, g: 0, b: 0 })));
-    let p = pixels(draws(&soft(one).content)[0]);
+    assert_eq!((one.outline.bounding_box().width(), pixels(one).tint), (18.0, Some(Color { r: 255, g: 0, b: 0 })));
+    let p = pixels(one);
     assert!(l.altered.is_empty());
     // Several shapes need the mask.
     let (doc, l) = grain(masked, 0.02, 1, r#"<circle cx="30" cy="20" r="9" fill="blue"/>"#);
@@ -238,4 +238,73 @@ fn noise_is_a_picture_as_fine_as_it_needs() {
     let (_, fine) = grain(masked, 0.5, 9, "");
     assert_eq!(fine.altered.len(), 1);
     assert!(fine.altered[0].what.contains("38.4 times"), "{:?}", fine.altered);
+}
+
+/// Pairs of a filter and what it filters, whose items say something else than the file, or cost without bound, unless
+/// the lowering takes care.
+#[test]
+fn what_only_looks_like_a_simple_layer_is_told_apart() {
+    let filtered = |filter: &str, body: &str| {
+        read(&format!(
+            r##"<filter id="f" filterUnits="userSpaceOnUse" x="10" y="10" width="40" height="40">{filter}</filter>
+            <mask id="m"><rect width="99" height="99" fill="#777"/></mask>
+            <g id="g" filter="url(#f)">{body}</g>"##
+        ))
+    };
+    let whats = |l: &Lowered| [&l.refused, &l.altered].map(|r| r.iter().map(|r| r.what.clone()).collect::<Vec<_>>());
+    let red = r#"<circle cx="30" cy="30" r="20" fill="red"/>"#;
+
+    // A blend in what is filtered meets the graphic alone, not what lies below or the filter's own shadow.
+    let blends = r#"<circle cx="25" cy="30" r="9" fill="red"/><circle cx="35" cy="30" r="9" style="mix-blend-mode:multiply"/>"#;
+    let (doc, l) = filtered(r#"<feOffset dx="1"/>"#, blends);
+    fn alone(items: &[Item]) -> bool {
+        items.iter().all(|i| matches!(i, Item::Group(g) if g.isolate || alone(&g.items)))
+    }
+    assert!(alone(&group(&doc, &l, "g").items), "{l:?}");
+
+    // Made hard, a shape that a mask thins out isn't.
+    let hard = r#"<feColorMatrix values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0"/>"#;
+    assert!(whats(&filtered(hard, red).1)[1].is_empty());
+    let thin = r##"<g mask="url(#m)"><circle cx="30" cy="30" r="20"/></g>"##;
+    assert_eq!(whats(&filtered(hard, thin).1)[1], ["the hard outline of a soft picture"]);
+
+    // Colours that a matrix cuts off at full strength mix otherwise when each is cut off alone.
+    let strong = r#"<feColorMatrix type="saturate" values="2" color-interpolation-filters="sRGB"/>"#;
+    let two = r##"<circle cx="25" cy="30" r="9" fill="#e84" opacity=".5"/><circle cx="30" cy="30" r="9" fill="#48e" opacity=".5"/>"##;
+    assert!(whats(&filtered(strong, r##"<circle cx="25" cy="30" r="9" fill="#e84" opacity=".5"/>"##).1)[1].is_empty());
+    assert_eq!(whats(&filtered(strong, two).1)[1].len(), 1);
+
+    // A blurred shape in a paint is not that paint's rectangle, blurred.
+    let grain = r#"<feTurbulence baseFrequency="0.1" result="n"/><feComposite in="SourceGraphic" in2="n" operator="in"/>"#;
+    let (doc, l) = filtered(&format!(r#"{grain}<feGaussianBlur stdDeviation="2"/>"#), red);
+    let blurred = draws(&group(&doc, &l, "g").items)[0];
+    assert!(draws(&soft(blurred).content)[0].outline.elements().len() != 5, "{blurred:?}");
+
+    // Subtracting colours is subtracting alphas only where both are of one colour.
+    let minus = r#"<feGaussianBlur in="SourceAlpha" stdDeviation="2"/><feComposite in2="SourceGraphic" operator="arithmetic" k2="-1" k3="1"/>"#;
+    assert_eq!(whats(&filtered(minus, red).1)[0], ["feComposite arithmetic"]);
+    assert!(whats(&filtered(minus, r#"<circle cx="30" cy="30" r="20"/>"#).1)[0].is_empty());
+    let colored = format!(r#"{minus}<feColorMatrix values="0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0"/>"#);
+    assert!(whats(&filtered(&colored, red).1)[0].is_empty());
+
+    // Each line doubles what the one before made.
+    let double = r#"<feMerge result="a"><feMergeNode in="a"/><feMergeNode in="a"/></feMerge>"#.repeat(60);
+    let start = r#"<feOffset dx="1" result="a"/>"#;
+    assert_eq!(whats(&filtered(&format!("{start}{double}"), red).1)[0], ["a filter of too many layers"]);
+}
+
+#[test]
+fn sizes_out_of_all_proportion_cost_no_more_than_others() {
+    let (doc, l) = read(
+        r##"<filter id="n" filterUnits="userSpaceOnUse" x="0" y="0" width="1e8" height="0.0001">
+        <feTurbulence baseFrequency="0.5" numOctaves="9"/></filter><rect width="9" height="9" filter="url(#n)"/>
+        <path id="d" d="M0,50H400" fill="none" stroke="red" stroke-width="4" stroke-dasharray="0.000001 0.000003"/>
+        <linearGradient id="p" x1="1" x2="1"><stop stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient>
+        <rect id="r" width="9" height="9" fill="url(#p)"/>"##,
+    );
+    assert!(l.refused.is_empty(), "{:?}", l.refused);
+    let line = draw(&doc, &l, "d");
+    assert!(matches!(line.ink, Ink::Stroke { .. }) && (line.opacity - 0.25).abs() < 1e-9);
+    // SVG gives a gradient without length its last colour.
+    assert_eq!(draw(&doc, &l, "r").paint, Ground::Color(Color { r: 0, g: 0, b: 255 }));
 }

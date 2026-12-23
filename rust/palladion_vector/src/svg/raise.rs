@@ -99,6 +99,13 @@ impl Raise {
     }
 
     fn pixels(&mut self, d: &Draw, p: &Pixels) -> NodeId {
+        if p.tint.is_some() {
+            let own = Ground::Pixels(Pixels { tint: None, ..p.clone() });
+            let place = Affine::IDENTITY;
+            let content = vec![Item::Draw(Draw { place, paint: own, opacity: 1.0, blend: Blend::Normal, ..d.clone() })];
+            let soft = Soft { content, sigma: [0.0; 2], linear_light: false, tint: p.tint, inverse: false };
+            return self.soft(d, &soft);
+        }
         let Ink::Fill(rule) = d.ink else { unreachable!("a picture shows in a fill") };
         let Pixels { size, media_type, pixelated, .. } = *p;
         let image = Image { size, media_type, data: Arc::clone(&p.data), pixelated, visible: true };
