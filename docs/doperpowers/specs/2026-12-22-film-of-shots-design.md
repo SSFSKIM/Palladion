@@ -61,13 +61,23 @@ if __name__ == "__main__":
 
 **`--scene NAME`** makes a film's script be that one scene's script: only its callable is called, and everything named after the script's stem is named `<stem>.<name>` instead (the output directory, the artifacts, the lock directory, the scene in the request manifest). The scene's name is known before its callable runs. `P.Shot("scenes.py", scene="formula")` is `python3 scenes.py --scene formula`. For a shot that is a path, `--scene` runs that file. A film inside a film is refused.
 
-**Building.** `P.run(film)` runs each scene as `python3 <script> [--scene NAME] --out <film's out>/<place> …`, as many at once as there are processors: the package, the diagnostics and the exit status are those of that command. To pay for loading the SDK once and not once a shot, the runs are copies (`fork`) of one process that has loaded the SDK and holds no scene, the same as the ready one of `palladion preview` (`runner/spare.py`). It builds nothing itself and ends with the film's run. Where it can't serve, each shot is a Python of its own. What a shot prints appears under its name.
+**Building.** `P.run(film)` runs each scene as `python3 <script> [--scene NAME] --out <film's out>/<place> …`, as many at once as there are processors: the package, the diagnostics and the exit status are those of that command. To pay for loading the SDK once and not once a shot, the runs are copies (`fork`) of one process that has loaded the SDK and holds no scene, the same as the ready one of `palladion preview` (`runner/spare.py`). It builds nothing itself and ends with the film's run. Under `palladion preview` the ready process makes it as a copy of itself, before it runs the film's script, so nothing is loaded a second time. Where it can't serve, each shot is a Python of its own. What a shot prints appears under its name.
 
 **What the film's run does with a flag:** `--lint`, `--strict`, `--dump`, `--storyboard`, `--render`, `--rehearse`, `--preset`, `--size`, `--shutter-angle`, `--shutter-steps`, `--no-cache` and `--blob-root` go to every shot. `--sheet` is the film's own sheet, and `--at` a time in the film. `--strip` asks for a shot by name. `--encode` is the film's video, and `--sink` and `--cache-write` go with it: the shots aren't encoded one by one. `--all` is every artifact of the shots but their videos, the film's sheet and its video. The status is the worst of the shots', the pictures' and the video's. When a shot fails, the others are still built, and no film file is left.
 
 **The video,** `<out>/<stem>.mp4`, is what `palladion master <stem>.film.json` makes, with its frame list and its captions beside it. A run that fails leaves an earlier video where it is and says that it is an earlier run's. With `--rehearse` its name is `<stem>.rehearsal.mp4`, as a scene's.
 
 **The video begins early** (`film/ahead.py`). With `--encode`, the scenes that an edit seems to have touched run first. Once they are built, `palladion master --hold` makes the video of their packages and the last ones of the others, which run beside it. The files get their names when every scene has ended well and the film file they give is, to the byte, the one the video was made of. Otherwise the master is stopped, leaving nothing, and the video is made of the right one. So which scenes go first is a guess that only time depends on: a scene is taken for unchanged when no Python file it had loaded, nor the SDK or the engine, is newer than its last run, and one that is a function of the film's file when its own text and that of the functions it names are as they were. What the guess can't see, such as a data file that a script reads, costs a second master and is never a wrong picture. `report.json`'s `ahead` says what went first and whether it was used. The daemon doesn't let a master give way to the scenes that run again (`Hello.no_edit`): nobody waits for their pictures.
+
+*What it gives,* eleven shots, 20,271 frames at 1080p, no sound, one command to the finished file, medians in seconds on an L4 with other sessions' load (8 to 14), the same tree without and with this and the two changes beside it (the end of a run, and the scenes' process from the ready one):
+
+| | `python3 film.py` | `palladion preview film.py` |
+|---|---:|---:|
+| nothing changed | 3.5 → **2.45** | 2.8 → **2.0** |
+| one shot edited (three shots, one take each) | 4.1 → **2.6** | 3.7 → **2.2** |
+| a wrong guess: the video is made twice | 5.3 | 3.9 |
+
+What is left is the slowest unchanged shot, which the film still waits for: 1.6 to 1.9 s there, in a process beside ten others.
 
 **Music** is the film's:
 
