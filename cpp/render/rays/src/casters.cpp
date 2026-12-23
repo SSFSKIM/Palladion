@@ -1,10 +1,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <map>
 #include <span>
 #include <stdexcept>
-#include <tuple>
+#include <unordered_map>
+#include <utility>
 
 #include "palladion/graph/preset.h"
 #include "palladion/graph/today.h"
@@ -27,15 +27,19 @@ float dot(const Vec& a, const Vec& b) { return a[0] * b[0] + a[1] * b[1] + a[2] 
 // millionth of a thickness. One that leaves a line or a point does not: false.
 bool instance_transform(const scene::Mat4& m, float (&out)[12]) {
   std::array<Vec, 3> c;
-  for (int k = 0; k < 3; ++k) c[k] = {m[4 * k], m[4 * k + 1], m[4 * k + 2]};
-  for (float x : m)
-    if (!std::isfinite(x)) return false;
-  float most = 0;
-  for (const Vec& v : c) most = std::max({most, std::abs(v[0]), std::abs(v[1]), std::abs(v[2])});
-  if (!(most > 0)) return false;
-  std::array<Vec, 3> u = c;  // of a largest component of 1, so that no product below leaves a float's range
+  float most = 0, sum = 0;
+  for (int k = 0; k < 4; ++k)
+    for (int r = 0; r < 3; ++r) {
+      const float x = m[4 * k + r];
+      sum += x * 0.f;  // not a number, of one that is none or without end
+      if (k < 3) c[k][r] = x, most = std::max(most, std::abs(x));
+    }
+  if (sum != 0 || !(most > 0)) return false;
+  std::array<Vec, 3> u = c;  // of a largest component of about 1, so that no product below leaves a float's range
+  const float less = 1 / most;
+  if (!std::isfinite(less)) return false;  // smaller than anything a frame shows
   for (Vec& v : u)
-    for (float& x : v) x /= most;
+    for (float& x : v) x *= less;
   constexpr float kThin = 1e-6f;
   if (const float volume = dot(cross(u[0], u[1]), u[2]); std::abs(volume) < kThin) {
     int flat = 0;  // the column that the other two are widest apart without
@@ -55,6 +59,14 @@ bool instance_transform(const scene::Mat4& m, float (&out)[12]) {
   }
   return true;
 }
+
+struct HashOfHash {
+  std::size_t operator()(const ir::Hash& h) const {
+    std::size_t out;
+    std::memcpy(&out, h.bytes.data(), sizeof out);
+    return out;
+  }
+};
 
 std::uint32_t leaf_steps(const scene::Kernel& k) {
   return k.leaf_count ? std::uint32_t(k.params.size() / k.leaf_count) : 1;
@@ -86,7 +98,10 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
   if (draws.size() > (1u << 24)) throw std::length_error("rays: more draws than an instance's 24 bits name");
   auto out = std::make_shared<Casters>();
   out->moments = moments;
-  std::map<std::pair<ir::Hash, bool>, std::uint32_t> meshes;  // (mesh, opaque) -> its structure
+  std::array<std::unordered_map<ir::Hash, std::uint32_t, HashOfHash>, 2> meshes;  // of what is opaque or not: a mesh's structure
+  std::size_t moving = 0;
+  for (const scene::Draw3& draw : draws) moving += draw.casts_shadows && draw.model.size() > 1;
+  out->placed.reserve(draws.size() + moving * (moment_steps(steps, moments).size() - 1));
   for (std::uint32_t i = 0; i < draws.size(); ++i) {
     const scene::Draw3& draw = draws[i];
     if (!draw.casts_shadows || draw.domain != schema::RadiometricDomain::SceneReferred || draw.model.empty()) continue;
@@ -98,7 +113,7 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
     const auto name = [&] {
       if (first != ~0u) return;
       if (mesh) {
-        const auto [it, fresh] = meshes.emplace(std::pair{draw.mesh, opaque}, std::uint32_t(out->structures.size()));
+        const auto [it, fresh] = meshes[opaque].emplace(draw.mesh, std::uint32_t(out->structures.size()));
         first = it->second;
         if (!fresh) return;
       } else {
@@ -110,14 +125,19 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
     };
     if (!mesh) at = moment_steps(of_leaves, moments);
     const std::size_t from = out->placed.size();
-    for (std::uint32_t m = 0; m < kMoments; ++m) {
+    for (std::uint32_t m = 0; m < kMoments;) {
+      const auto shows = [&](std::uint32_t at_moment) {
+        return std::pair{draw.model.size() == 1 ? 0 : moment_step(at_moment, steps, moments), moment_step(at_moment, of_leaves, moments)};
+      };
+      const auto now = shows(m);
+      std::uint32_t mask = 0;
+      for (; m < kMoments && shows(m) == now; ++m) mask |= 1u << m;
       Placed p;
-      const std::uint32_t s = draw.model.size() == 1 ? 0 : moment_step(m, steps, moments);
-      if (!instance_transform(draw.model.at(s), p.transform)) continue;
+      if (!instance_transform(draw.model.at(now.first), p.transform)) continue;
       name();
       std::uint32_t ordinal = 0;
-      if (of_leaves > 1) ordinal = std::uint32_t(std::ranges::find(at, moment_step(m, of_leaves, moments)) - at.begin());
-      p.index = i | 1u << (24 + m);
+      if (of_leaves > 1) ordinal = std::uint32_t(std::ranges::find(at, now.second) - at.begin());
+      p.index = i | mask << 24;
       p.what = (first + ordinal) | gpu::instanceFlags(gpu::Instance::Opacity::AsBuilt) << 24;
       // A place it already takes at another moment is one instance.
       const auto same = std::find_if(out->placed.begin() + std::ptrdiff_t(from), out->placed.end(), [&](const Placed& q) {
