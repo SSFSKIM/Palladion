@@ -400,7 +400,7 @@ TEST(View3dPrepare, CardSupportIsIndependentOfPathCoordinates) {
   EXPECT_FALSE(plane_boxes(p, 64, 64));
 }
 
-// Element i of the view's list is the i-th surface with a grid, whatever is drawn between them.
+// The surfaces with a grid, whatever is drawn between them, one after another in the product of their group.
 TEST(View3dPrepare, SurfacesKeepTheirDrawIndicesAndStepCounts) {
   scene::Draw3 d;
   d.kind = scene::Draw3::Kind::Kernel;
@@ -440,6 +440,10 @@ TEST(View3dPrepare, SurfacesKeepTheirDrawIndicesAndStepCounts) {
   EXPECT_EQ(p.surfaces[0].indices(), 6u * 2 * 3);
   EXPECT_EQ(p.surfaces[1].layout, exprnodes::streams_layout(2, 5, 2));
   EXPECT_EQ(p.surfaces[1].indices(), 6u * 1 * 4);
+  EXPECT_EQ(p.surface_groups, 1u);
+  EXPECT_EQ(p.surfaces[0].vertices(0), 0u);
+  EXPECT_EQ(p.surfaces[1].vertices(1), p.surfaces[0].layout.bytes() + p.surfaces[1].layout.draw_offset(1));
+  EXPECT_EQ(p.surfaces[1].triangles(1), p.surfaces[0].layout.bytes() + p.surfaces[1].layout.index_offset(1));
 }
 
 TEST(View3dPrepare, RefusesLeavesOfAnotherShutterAndMissingCardResources) {

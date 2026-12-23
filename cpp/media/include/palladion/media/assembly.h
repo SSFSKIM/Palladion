@@ -7,13 +7,17 @@
 #include "palladion/media/video.h"
 
 #include <cstdint>
+#include <memory>
+#include <new>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace palladion::media {
 
-// A piece of recorded sound: any file the pinned ffmpeg decodes (decodeSound's is read without it). Its first sample plays at `start` (`from` 0), rounded to the
-// mix's 48 kHz sample; every whole frame at 24, 25, 30, 50 and 60 fps is one exactly.
+// A piece of recorded sound: any file the pinned ffmpeg decodes (decodeSound's is read without it). Its first sample
+// plays at `start` (`from` 0), rounded to the mix's 48 kHz sample; every whole frame at 24, 25, 30, 50 and 60 fps is one
+// exactly.
 struct Stem {
     std::string file;
     int64_t start = 0;                // Flicks from the video's first frame, >= 0
@@ -35,8 +39,23 @@ struct MixOptions {
     double mostGainDb = 30;
 };
 
+// Leaves what a vector grows by as it is: a long track is as much memory as a film's pictures, and is written in parallel.
+template <class T>
+struct Unfilled : std::allocator<T> {
+    template <class U>
+    struct rebind {
+        using other = Unfilled<U>;
+    };
+    using std::allocator<T>::allocator;
+    template <class U>
+    void construct(U* p) noexcept { ::new (static_cast<void*>(p)) U; }
+    template <class U, class... A>
+    void construct(U* p, A&&... a) { ::new (static_cast<void*>(p)) U(std::forward<A>(a)...); }
+};
+using Samples = std::vector<float, Unfilled<float>>;
+
 struct Mix {
-    std::vector<float> samples;  // interleaved, 48 kHz
+    Samples samples;             // interleaved, 48 kHz
     uint32_t channels = 1;       // 2 when a stem has more than one
     double loudnessIn = -1e9;    // LUFS of all but the effects before the gain; -1e9 for silence
     double loudness = -1e9;      // LUFS of the whole mix

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstring>
 #include <exception>
+#include <numeric>
 #include <stdexcept>
 #include <utility>
 
@@ -23,10 +24,10 @@ struct Residents::Content {
 
 struct Residents::Set final : ResidentSet {
   const Residents* store = nullptr;
-  std::shared_ptr<const ResidentLoader> loader;
   std::vector<std::shared_ptr<Content>> contents;  // by place, as `ranges.needs`
+  std::vector<std::shared_ptr<const ResidentLoader>> loaders;  // by place
   std::vector<std::uint32_t> places;               // by the request's index
-  ResidentRequest asked;                           // with no loader
+  std::vector<ResidentRequest> asked;              // with no loaders
   RangeSet ranges;
 
   std::size_t size() const override { return contents.size(); }
@@ -43,8 +44,15 @@ struct Residents::Set final : ResidentSet {
     }
     return out;
   }
-  bool serves(const ResidentRequest& r) const {
-    return asked.version == r.version && asked.usage == r.usage && asked.contents == r.contents && asked.layout == r.layout;
+  std::uint64_t handle(std::uint32_t p) const override {
+    const auto& range = contents.at(p)->range;
+    if (!range) throw std::logic_error("a handle asked of a set that no attempt has loaded");
+    return range->handle();
+  }
+  bool serves(std::span<const ResidentRequest> requests) const {
+    return std::ranges::equal(asked, requests, [](const ResidentRequest& a, const ResidentRequest& b) {
+      return a.version == b.version && a.usage == b.usage && a.contents == b.contents && a.layout == b.layout;
+    });
   }
 };
 
@@ -54,9 +62,12 @@ std::uint64_t word(const ir::Hash& h) {  // it is a BLAKE3 hash
   std::memcpy(&w, h.bytes.data(), sizeof w);
   return w;
 }
-std::uint64_t hashOf(const ResidentRequest& r) {
-  std::uint64_t h = std::hash<std::string>{}(r.layout) ^ (std::uint64_t(r.version) << 8 | std::uint64_t(r.usage));
-  for (const ir::Hash& c : r.contents) h = (h ^ word(c)) * 0x9e3779b97f4a7c15ull, h ^= h >> 32;
+std::uint64_t hashOf(std::span<const ResidentRequest> requests) {
+  std::uint64_t h = 0;
+  for (const ResidentRequest& r : requests) {
+    h = (h ^ std::hash<std::string>{}(r.layout) ^ (std::uint64_t(r.version) << 8 | std::uint64_t(r.usage))) * 0x9e3779b97f4a7c15ull;
+    for (const ir::Hash& c : r.contents) h = (h ^ word(c)) * 0x9e3779b97f4a7c15ull, h ^= h >> 32;
+  }
   return h;
 }
 template <class Table>
@@ -110,6 +121,8 @@ void Residents::measure(const ResidentLoader& loader, Content& c, bool wait) {
   std::exception_ptr threw;
   try {
     layout = loader.measure(c.key.content);
+    if (layout.texture.format != gpu::Format::Undefined && layout.bytes != gpu::textureBytes(layout.texture))
+      throw std::logic_error(c.key.layout + " " + loader.name(c.key.content) + ": a texture's bytes are its levels'");
     if (!layout.bytes) throw std::runtime_error(c.key.layout + " " + loader.name(c.key.content) + " has no bytes");
   } catch (...) {
     threw = std::current_exception();
@@ -124,7 +137,7 @@ void Residents::measure(const ResidentLoader& loader, Content& c, bool wait) {
 }
 
 // The set there is for a request, compared outside the lock, since a set never changes. With the lock held where none is.
-std::shared_ptr<const Residents::Set> Residents::known(const ResidentRequest& r, std::uint64_t h,
+std::shared_ptr<const Residents::Set> Residents::known(std::span<const ResidentRequest> r, std::uint64_t h,
                                                        std::unique_lock<std::mutex>& l) const {
   std::vector<std::shared_ptr<const Set>> others;
   for (;;) {
@@ -140,51 +153,55 @@ std::shared_ptr<const Residents::Set> Residents::known(const ResidentRequest& r,
   }
 }
 
-std::shared_ptr<const ResidentSet> Residents::request(const ResidentRequest& r) {
-  if (!r.contents.empty() && !r.loader) throw std::invalid_argument("a resident request without a loader");
-  const std::uint64_t h = hashOf(r);
+std::shared_ptr<const ResidentSet> Residents::request(std::span<const ResidentRequest> requests) {
+  for (const ResidentRequest& r : requests)
+    if (!r.contents.empty() && !r.loader) throw std::invalid_argument("a resident request without a loader");
+  const std::uint64_t h = hashOf(requests);
   auto set = std::make_shared<Set>();
   {
     std::unique_lock l(m_);
-    if (auto s = known(r, h, l)) return s;
-    set->places.reserve(r.contents.size());
+    if (auto s = known(requests, h, l)) return s;
     std::unordered_map<RangeId, std::uint32_t> places;
-    for (const ir::Hash& hash : r.contents) {
-      auto c = content(r, hash);
-      const auto [at, fresh] = places.try_emplace(c->id, std::uint32_t(set->contents.size()));
-      if (fresh) set->contents.push_back(std::move(c));
-      set->places.push_back(at->second);
-    }
+    for (const ResidentRequest& r : requests)
+      for (const ir::Hash& hash : r.contents) {
+        auto c = content(r, hash);
+        const auto [at, fresh] = places.try_emplace(c->id, std::uint32_t(set->contents.size()));
+        if (fresh) set->contents.push_back(std::move(c)), set->loaders.push_back(r.loader);
+        set->places.push_back(at->second);
+      }
     sweep(contents_, sweepContents_);
     set->ranges.id = ++lastSet_;
   }
   set->store = this;
-  set->loader = r.loader;
-  set->asked = {r.layout, r.version, r.usage, r.contents, nullptr};
+  for (const ResidentRequest& r : requests) set->asked.push_back({r.layout, r.version, r.usage, r.contents, nullptr});
   for (const bool wait : {false, true})
-    for (const auto& c : set->contents) measure(*r.loader, *c, wait);
-  const bool stage = staged();
+    for (std::size_t i = 0; i < set->contents.size(); ++i) measure(*set->loaders[i], *set->contents[i], wait);
+  const bool unmapped = staged();
   std::uint64_t bytes = 0, staging = 0;
   set->ranges.needs.reserve(set->contents.size());
   for (const auto& c : set->contents) {
     // What the layer charges: the range and its staged copy are each rounded alike.
     const std::uint64_t charge = dev_.stagingCharge(c->layout.bytes);
+    const bool stage = unmapped || c->layout.texture.format != gpu::Format::Undefined;
     set->ranges.needs.push_back({c->id, charge, stage, stage ? copyNs(charge) : 0});
     bytes += charge;
     if (stage) staging = std::max(staging, charge);
   }
   if (bytes + staging > limit_) {  // it will end its job: say of what it is made
-    std::vector<const Content*> largest;
-    for (const auto& c : set->contents) largest.push_back(c.get());
+    std::vector<std::size_t> largest(set->contents.size());
+    std::iota(largest.begin(), largest.end(), std::size_t(0));
     const std::size_t n = std::min<std::size_t>(3, largest.size());
-    std::partial_sort(largest.begin(), largest.begin() + n, largest.end(),
-                      [](const Content* a, const Content* b) { return a->layout.bytes > b->layout.bytes; });
-    for (std::size_t i = 0; i < n; ++i)
-      set->ranges.what += (i ? ", " : "") + r.layout + " " + r.loader->name(largest[i]->key.content) + " of " +
-                          std::to_string(largest[i]->layout.bytes) + " bytes";
+    std::partial_sort(largest.begin(), largest.begin() + n, largest.end(), [&](std::size_t a, std::size_t b) {
+      return set->contents[a]->layout.bytes > set->contents[b]->layout.bytes;
+    });
+    for (std::size_t i = 0; i < n; ++i) {
+      const Content& c = *set->contents[largest[i]];
+      set->ranges.what += (i ? ", " : "") + c.key.layout + " " + set->loaders[largest[i]]->name(c.key.content) + " of " +
+                          std::to_string(c.layout.bytes) + " bytes";
+    }
   }
   std::unique_lock l(m_);
-  if (auto s = known(r, h, l)) return s;  // another thread may have made it meanwhile: one set for both
+  if (auto s = known(requests, h, l)) return s;  // another thread may have made it meanwhile: one set for both
   sets_.emplace(h, set);
   sweep(sets_, sweepSets_);
   return set;
@@ -200,11 +217,12 @@ Residents::Load Residents::load(const ResidentSet& set, std::span<const RangeId>
   const Set& s = static_cast<const Set&>(set);
   Load out;
   std::size_t at = 0;
-  const bool stage = s.ranges.needs.front().staged;
   for (const RangeId id : ids) {
     if (stop()) return out;
     while (s.contents.at(at)->id != id) ++at;  // the ids come in the set's order
     Content& c = *s.contents[at];
+    const ResidentLoader& loader = *s.loaders[at];
+    const bool stage = s.ranges.needs[at].staged, texture = c.layout.texture.format != gpu::Format::Undefined;
     const std::uint64_t bytes = c.layout.bytes, charge = dev_.stagingCharge(bytes);
     const auto refuse = [&](const gpu::Refusal& why, std::string text, gpu::Lineage& of) {
       out.refused = why, out.text = std::move(text), out.asked = stage ? 2 * charge : charge;
@@ -212,7 +230,7 @@ Residents::Load Residents::load(const ResidentSet& set, std::span<const RangeId>
     };
     std::string label = c.key.layout + " " + c.key.content.hex();
     try {
-      label = c.key.layout + " " + s.loader->name(c.key.content);
+      label = c.key.layout + " " + loader.name(c.key.content);
     } catch (...) {
     }
     // A range and its staging are one ask, both had or neither. The range's own coming and going would call the staging's
@@ -232,7 +250,8 @@ Residents::Load Residents::load(const ResidentSet& set, std::span<const RangeId>
     std::unique_ptr<gpu::Staged> staged;
     std::span<std::byte> dst;
     for (int tries = 0;; ++tries) {
-      range = dev_.allocate(dev_.residentBudget(), bytes, label, std::exchange(c.lineage, {}), c.key.usage);
+      range = texture ? dev_.allocateTexture(dev_.residentBudget(), c.layout.texture, label, std::exchange(c.lineage, {}))
+                      : dev_.allocate(dev_.residentBudget(), bytes, label, std::exchange(c.lineage, {}), c.key.usage);
       if (range->state() == gpu::RangeState::Refused) {
         refuse(range->refused(), range->refusal(), c.lineage);
         return out;
@@ -252,8 +271,8 @@ Residents::Load Residents::load(const ResidentSet& set, std::span<const RangeId>
         return out;
       }
       // No room for both will come, or there is some and still none for the copy, of a memory no ticket here speaks for.
-      // This ends the job without the core's judgement of what other jobs hold. It may, only because every device we draw
-      // on maps its resident memory and never comes here: one that does not would want that judgement.
+      // This ends the job without the core's judgement of what other jobs hold: a device that maps its resident memory
+      // comes here for textures alone.
       if (out.final || tries == 2) {
         out.final = true, out.asked = 2 * charge, out.text = text;
         return out;
@@ -267,7 +286,7 @@ Residents::Load Residents::load(const ResidentSet& set, std::span<const RangeId>
     out.final = false;
     try {
       if (dst.empty()) throw std::logic_error("the device maps no resident memory, and the store was not told");
-      s.loader->write(c.key.content, c.layout, dst.first(bytes));
+      loader.write(c.key.content, c.layout, dst.first(bytes));
       if (!stage && !range->publish()) throw std::logic_error("the range could not be published");
     } catch (const std::exception& e) {
       out.threw = true, out.text = label + ": " + e.what();

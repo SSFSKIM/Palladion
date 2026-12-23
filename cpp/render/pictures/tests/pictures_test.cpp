@@ -1,0 +1,99 @@
+// The smaller copies of a picture: whose mean each texel is.
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <cstring>
+#include <vector>
+
+#include "palladion/ir/schema.h"
+#include "palladion/render/pictures/pictures.h"
+
+namespace {
+
+using namespace palladion;
+using render::pictures::Kind;
+using Bytes = std::vector<std::uint8_t>;
+
+double light(double b) { return b / 255 <= 0.04045 ? b / 255 / 12.92 : std::pow((b / 255 + 0.055) / 1.055, 2.4); }
+double encoded(double v) { return 255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * std::pow(v, 1 / 2.4) - 0.055); }
+
+/// All the copies' texels after the picture's own.
+Bytes copies(Kind kind, std::uint32_t w, std::uint32_t h, const Bytes& pixels) {
+  Bytes all(gpu::textureBytes(render::pictures::texture(kind, w, h)));
+  render::pictures::write(kind, w, h, pixels, std::as_writable_bytes(std::span(all)));
+  EXPECT_EQ(std::memcmp(all.data(), pixels.data(), pixels.size()), 0);
+  return Bytes(all.begin() + std::ptrdiff_t(pixels.size()), all.end());
+}
+
+TEST(Pictures, HalvesDownToOneTexel) {
+  const gpu::TextureDesc d = render::pictures::texture(Kind::Color, 7, 3);
+  EXPECT_EQ(d.levels, 3u);  // 7 x 3, 3 x 1, 1 x 1
+  EXPECT_EQ(gpu::textureBytes(d), (21u + 3u + 1u) * 4u);
+  EXPECT_EQ(render::pictures::texture(Kind::Numbers, 1, 1).levels, 1u);
+  EXPECT_EQ(render::pictures::texture(Kind::Numbers, 1024, 5).levels, 11u);
+}
+
+TEST(Pictures, AColourIsAMeanOfLightByItsAlpha) {
+  // Black and white: half the light, and not the code half way.
+  Bytes c = copies(Kind::Color, 2, 1, {0, 0, 0, 255, 255, 255, 255, 255});
+  EXPECT_EQ(c, (Bytes{188, 188, 188, 255}));
+  // Red at a quarter of blue's alpha, beside texels that are clear and green.
+  c = copies(Kind::Color, 2, 2, {255, 0, 0, 51, 0, 0, 255, 204, 0, 255, 0, 0, 0, 255, 0, 0});
+  EXPECT_NEAR(c[0], encoded(0.2), 0.51);
+  EXPECT_EQ(c[1], 0);
+  EXPECT_NEAR(c[2], encoded(0.8), 0.51);
+  EXPECT_EQ(c[3], 64);  // (51 + 204) / 4
+  // Clear everywhere: its colour stays.
+  c = copies(Kind::Color, 2, 1, {200, 10, 0, 0, 200, 10, 0, 0});
+  EXPECT_EQ(c, (Bytes{200, 10, 0, 0}));
+}
+
+TEST(Pictures, NumbersAreMeansOfNumbers) {
+  EXPECT_EQ(copies(Kind::Numbers, 2, 1, {0, 100, 255, 0, 255, 101, 255, 0}), (Bytes{128, 101, 255, 0}));
+}
+
+TEST(Pictures, ATexelAcrossAnEdgeCountsByItsShare) {
+  // Three into one, five into two: of five, each takes two and half of the middle.
+  Bytes five;
+  for (const int v : {10, 20, 100, 60, 90}) five.insert(five.end(), {std::uint8_t(v), std::uint8_t(v), std::uint8_t(v), 255});
+  const Bytes c = copies(Kind::Numbers, 5, 1, five);
+  ASSERT_EQ(c.size(), 12u);  // 2 x 1, 1 x 1
+  EXPECT_EQ(c[0], 32);       // (10 + 20 + 50) / 2.5
+  EXPECT_EQ(c[4], 80);
+  EXPECT_EQ(c[8], 56);
+  // The mean of the whole at every size, whatever the sides are.
+  for (const auto& [w, h] : {std::pair(13u, 7u), {64u, 64u}, {100u, 3u}, {1u, 31u}}) {
+    Bytes p;
+    double sum = 0, straight = 0;
+    for (std::uint32_t k = 0; k < w * h; ++k) {
+      const std::uint8_t v = std::uint8_t(k * 2654435761u >> 24);
+      sum += light(v), straight += v;
+      p.insert(p.end(), {v, v, v, 255});
+    }
+    const Bytes of_light = copies(Kind::Color, w, h, p), of_numbers = copies(Kind::Numbers, w, h, p);
+    EXPECT_NEAR(of_light[of_light.size() - 4], encoded(sum / (w * h)), 0.6) << w << " x " << h;
+    EXPECT_NEAR(of_numbers[of_numbers.size() - 4], straight / (w * h), 0.6) << w << " x " << h;
+  }
+}
+
+TEST(Pictures, TheStoreIsToldWhatItLoads) {
+  schema::ImageDataT image;
+  image.width = 2, image.height = 2;
+  image.pixels = Bytes(16, 255);
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(schema::ImageData::Pack(b, &image));
+  const ir::Hash id = ir::blake3({b.GetBufferPointer(), b.GetSize()});
+  const auto r = render::pictures::request(Kind::Color, {id}, [&](const ir::Hash& h) {
+    return h == id ? std::span<const std::uint8_t>(b.GetBufferPointer(), b.GetSize()) : std::span<const std::uint8_t>{};
+  });
+  EXPECT_EQ(r.layout, "picture.color");
+  const auto layout = r.loader->measure(id);
+  EXPECT_EQ(layout.bytes, 20u);
+  EXPECT_EQ(layout.texture.format, gpu::Format::RGBA8UnormSrgb);
+  Bytes to(20);
+  r.loader->write(id, layout, std::as_writable_bytes(std::span(to)));
+  EXPECT_EQ(to, Bytes(20, 255));
+  EXPECT_THROW(r.loader->measure(ir::Hash{}), std::runtime_error);
+}
+
+}  // namespace

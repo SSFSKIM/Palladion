@@ -427,6 +427,10 @@ void check_place(std::span<const std::int32_t> place, std::size_t owned);
 
 namespace palladion::scene {
 
+namespace detail {
+struct ShaderPlan;
+}
+
 struct OpenedScene::Impl {
   std::shared_ptr<const eval::OpenedPackage> package;
   const eval::SceneEvaluator* evaluator = nullptr;  // the package's
@@ -449,6 +453,8 @@ struct OpenedScene::Impl {
   // Tier 1's nodes, in node order: a Surface or a card's root (a node may be both), and lights.
   std::vector<std::uint32_t> tier1_nodes;
   std::vector<std::uint32_t> lights;
+  /// The scene's shaders (shaders.h); null in one without effects.
+  std::shared_ptr<const detail::ShaderPlan> shaders;
 
   // Paint order (D6). A mover is a node whose ZIndex or PaintRank step can vary; every other node
   // keeps the resident scene's rank at every instant. `paint_list` is the skeleton: every node in

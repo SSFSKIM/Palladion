@@ -20,6 +20,7 @@ set(PALLADION_DIRECTORIES
   cpp/rhi                                           # K2
   cpp/gpu                                           # N2
   cpp/graph                                         # N3 (C12)
+  cpp/shaderc                                       # N6 (C12)
   cpp/render/regions                                # N4 motion (C12)
   cpp/curve cpp/render/tier0                        # K5
   cpp/render/tier1 cpp/render/frame                 # K6
@@ -31,6 +32,8 @@ set(PALLADION_DIRECTORIES
   cpp/render/source                                 # N4 job source (C12)
   cpp/render/expr                                   # K8
   cpp/render/exprnodes                              # N4 expression nodes (C12)
+  cpp/render/pictures                               # a package's pictures as textures (C12 N6)
+  cpp/render/package                                # a package's shaders as nodes (C12 N6)
   cpp/render/delegate                               # K9
   cpp/media                                         # K7
   cpp/daemon/core cpp/daemon/ipc                    # K3
