@@ -33,6 +33,8 @@ TEST(Shutter, TakesTheFramesItDrawsAndLeavesTheOthersTheirSteps) {
   }
   EXPECT_FALSE(ran({.way = 0}, 8).contains(lookup)) << "nothing moves";
   EXPECT_FALSE(ran({}, 8, true, true).contains(lookup)) << "ids are of a step";
+  EXPECT_EQ(ran({.way = 0, .dims = true}, 8), ran({.way = 0}, 8)) << "the light's mean is one view";
+  EXPECT_NE(ran({.way = 0, .dims = true}, 8, false), ran({.way = 0}, 8));
 }
 
 TEST(Shutter, AFlatObjectsMotionIsThatOfItsPlane) {

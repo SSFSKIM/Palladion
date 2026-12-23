@@ -164,7 +164,7 @@ std::vector<Hit> contacts(const Elements& e, const eval::EvaluatedScene& s, cons
       const Box b = ink.box(s, i);
       if (b.empty()) continue;
       if (e.axes[i] >= 0 && past_edge(b) > -kMargin) running_off.insert(e.axes[i]);
-      if (!e.grid[i]) shapes.push_back({i, at, stroke >= kReadable, hiding(*e.nodes[i], n) >= kOpaque, eval::stroke_width(n), b});
+      if (!e.grid[i]) shapes.push_back({i, at, stroke >= kReadable, ink.hiding(s, i) >= kOpaque, eval::stroke_width(n), b});
     }
   }
   std::erase_if(texts, [](const auto& t) { return t.second.letters.empty(); });
@@ -357,7 +357,7 @@ void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, i
   };
   in_parallel(instants.count(), worker, [&](std::size_t k, Worker* w) {
     const std::int64_t first = instants.frame(k), last = std::min(frames, instants.frame(k + 1)) - 1;
-    const eval::EvaluatedScene s = evaluator.evaluate(grid.frame_start(first));
+    const eval::EvaluatedScene s = seen_at(evaluator, *c, grid.frame_start(first));
     for (const Hit& h : contacts(e, s, frame, w->ink))
       w->lasting[{code_of(h.kind), std::min(h.text, h.other), std::max(h.text, h.other)}].add({first, last, 1, h});
     look(s, frame, w->ink, w->seen);
@@ -460,7 +460,7 @@ void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, i
   // there, on an element that never reaches the frame, is not looked for: no instant had it painted.
   workers.clear();
   in_parallel(std::size_t(frames), worker, [&](std::size_t f, Worker* w) {
-    if (!instants.look_at(std::int64_t(f))) look(evaluator.evaluate(grid.frame_start(std::int64_t(f))), frame, w->ink, w->seen);
+    if (!instants.look_at(std::int64_t(f))) look(seen_at(evaluator, *c, grid.frame_start(std::int64_t(f))), frame, w->ink, w->seen);
   });
   for (const Worker& w : workers) seen.add(w.seen);
   unseen = by_line();

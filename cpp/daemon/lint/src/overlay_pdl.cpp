@@ -243,6 +243,7 @@ std::vector<std::uint8_t> overlay_pdl(const S::FrameSnapshot& snap, const Resour
   List list;
   const S::OverlayStep* step = ov->steps()->Get(0);
   const std::size_t n = step && step->draws() ? step->draws()->size() : 0;
+  if (step && step->groups() && step->groups()->size()) refuse("overlay.steps[0]", "groups of draws that show as one");
   std::vector<std::uint8_t> verbs;
   std::vector<double> local;  // x, y in path-local units
   std::vector<float> px;

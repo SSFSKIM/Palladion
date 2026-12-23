@@ -90,7 +90,7 @@ static_assert(sizeof(OverlayPush) == regions::shaders::push::shutter::put::size)
 constexpr U kOverlays = 8;  // the most that a shutter has
 constexpr Address kOverlayRef = 16;
 
-enum Param : U { Background, FrameSize, View, Scene, Steps };
+enum Param : U { Background, FrameSize, Look, View, Scene, Steps };
 enum Port : U { Surfaces, Overlay };
 // Each view's own, twice; then one raster for both, and the lookup's.
 enum ViewSlot : U { Uniforms, Records, Motions, Ow, S, Motion, Near, kViewSlots };
@@ -625,6 +625,9 @@ void upload(const CpuContext& c, U fits, const Member& member) {
   for (U v = 0; v < kViews; ++v) {
     const Part p = part(v, steps);
     raster_step::upload(c.frame, p.step, target(f.width(), f.height(), margin), c.stream[slot(v, Uniforms)], c.stream[slot(v, Records)]);
+    // Both by the light of the shutter's middle: a tile that holds still is the first view's alone, and beside one that
+    // moves and takes from both it would stand out where a lamp dims.
+    raster_step::light_at(c.frame, steps / 2, c.stream[slot(v, Uniforms)]);
     const auto& motions = f.producers.shutter->motions[v];
     if (!motions.empty()) std::memcpy(c.stream[slot(v, Motions)].data(), motions.data(), motions.size() * sizeof(DrawMotion));
     const auto& ends = f.producers.shutter->ends[v];
@@ -945,7 +948,7 @@ void register_shutter(Registry& r, U most, bool under) {
   k.stage = composite->stage;
   k.conversion = composite->conversion;
   k.inputs = {view->inputs.at(0), composite->inputs.at(1)};
-  k.params = {composite->params.at(0), composite->params.at(1), view->params.at(0), view->params.at(1), {"steps", ParamType::U32}};
+  k.params = {composite->params.at(0), composite->params.at(1), composite->params.at(2), view->params.at(0), view->params.at(1), {"steps", ParamType::U32}};
   k.output = composite->output;
   require(r.add_kind(std::move(k), &error));
 

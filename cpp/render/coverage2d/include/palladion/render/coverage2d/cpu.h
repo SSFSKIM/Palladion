@@ -5,6 +5,7 @@
 #include <memory>
 #include <mutex>
 
+#include "palladion/render/coverage2d/groups.h"
 #include "palladion/render/coverage2d/outline.h"
 #include "palladion/render/coverage2d/record.h"
 #include "palladion/scene/description.h"
@@ -23,12 +24,15 @@ struct CpuBytes {
 // What a reader of a tile's record will loop over, noted while it is drawn
 // and copied with it, so that nobody walks the records to find out.
 struct TileCounts {
+  static constexpr uint32_t kLevels = 2047;  // or more
   uint32_t entries : 31;
-  uint32_t edged : 1;  // any of them
-  uint16_t simple;     // pixels touched by one entry
-  uint16_t complex;    // complex pixels
-  uint32_t masks;      // over the complex pixels, the entries touching each
-  uint32_t deepest;    // the most of them at one pixel
+  uint32_t edged : 1;     // any of them
+  uint32_t simple : 10;   // pixels touched by one entry
+  uint32_t complex : 10;  // complex pixels
+  uint32_t levels : 11;   // the most held at once: 1 without a group, more by each and its mask
+  uint32_t grouped : 1;   // a group left something: a level, a clip with an edge here, or a draw that took it over
+  uint32_t masks;         // over the complex pixels, the entries touching each
+  uint32_t deepest;       // the most of them at one pixel
   bool operator==(const TileCounts&) const = default;
 };
 static_assert(sizeof(TileCounts) == 16);
@@ -37,7 +41,7 @@ class CpuStep {
  public:
   Coverage view() const & { return {width_, height_, index_, {words_.get(), word_count_}}; }
   Coverage view() const && = delete;
-  Paints paints() const & { return {paints_, gradients_, base_}; }
+  Paints paints() const & { return {paints_, gradients_, base_, groups_.groups.empty() ? nullptr : &groups_, pictures_}; }
   Paints paints() const && = delete;
   // By tile. Those of an empty tile are not set.
   std::span<const TileCounts> counts() const & { return {counts_.get(), index_.size()}; }
@@ -50,6 +54,7 @@ class CpuStep {
   size_t reused() const { return reused_; }
   size_t reused_draws() const { return reused_draws_; }
   CpuBytes bytes() const;
+  size_t kept_bytes() const;  // all that it holds
   // One copy in cpu, from the result retained in sizes. A zero-byte
   // stream may have a nonempty sentinel, which remains untouched.
   void copy_to(std::span<std::byte> index, std::span<std::byte> words, std::span<std::byte> paint) const;
@@ -66,7 +71,9 @@ class CpuStep {
   std::unique_ptr<uint32_t[]> words_;
   std::vector<Paint> paints_;
   std::vector<PlacedGradient> gradients_;
+  std::vector<PlacedPicture> pictures_;
   std::optional<C4> base_;
+  GroupTable groups_;
   std::unique_ptr<TileCounts[]> counts_;
 };
 
@@ -136,12 +143,15 @@ struct CpuProfile {
   std::vector<uint64_t> tile_ns;  // row-major, zero for empty tiles
 };
 
-// Workers can outlive a render, so the render's stores come with its frames.
+class SoftStore;  // soft.h
+
+// Workers can outlive a render, so the render's stores come with its frames. Without a store of blurred pictures a frame
+// that has them makes its own.
 class CpuFrame {
  public:
   CpuFrame(std::shared_ptr<const scene::FrameDescription>, int width, int height, CpuResources resources = {},
            float tolerance = .05f, Keys keys = Keys::Write, std::shared_ptr<CpuReuse> reuse = nullptr,
-           std::shared_ptr<OutlineStore> outlines = nullptr);
+           std::shared_ptr<OutlineStore> outlines = nullptr, SoftStore* soft = nullptr);
   ~CpuFrame();
   // Index into the description's overlay steps, not the expanded shutter.
   const CpuStep& sizes(size_t step, CpuExecutor& worker, CpuProfile* profile = nullptr) const &;
