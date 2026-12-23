@@ -38,7 +38,7 @@
 
 #include "../../gpu/src/derive.h"
 #include "../tests/exec_kinds.h"
-#include "../tests/test_kinds.h"
+#include "../tests/list_kinds.h"
 #include "palladion/gpu/trace.h"
 
 using namespace palladion;
@@ -458,92 +458,6 @@ int window_cmd(const Args& a) {
 
 // ---- A long list port ------------------------------------------------------------------------------------------
 
-constexpr std::uint64_t kLayerBytes = 64 << 10;
-
-/// The kinds of `list`: t.layer (shared; `content`, `scale`, `part`; one byte component, a table of records) and
-/// t.layers, which reads a list of them in one compute pass and asks for each one's address as it records. Its shape
-/// parameter `variant` changes which reads name the indirect stage as well, so one N has many shapes of one size.
-/// t.sheet and t.sheets are the same two typed as overlays, for the builder's rules on coverage.
-void register_list_kinds(Registry& r) {
-  const ProductType table{Domain::Data, Structure::Records, Coverage::None, test::frame_raster()};
-  const ProductType overlay{Domain::SrgbEncoded, Structure::PerPixel, Coverage::Overlay, test::frame_raster()};
-  Component c;
-  c.name = "bytes";
-  c.kind = gpu::SlotKind::Bytes;
-  c.record_bytes = 4;
-  c.memory = gpu::Memory::Scratch;
-  r.add_form({"t.layer.v1", {c}, "exact", false});
-  for (const bool cover : {false, true}) {
-    const ProductType& t = cover ? overlay : table;
-    NodeKind maker;
-    maker.id = cover ? "t.sheet" : "t.layer";
-    maker.stage = cover ? Stage::Layer : Stage::Data;
-    ParamDecl content;
-    content.name = "content";
-    content.type = ParamType::Hash;
-    maker.params = {content, test::f32("scale"), test::u32("part")};
-    maker.output = fixed(t);
-    maker.reuse = Reuse::Shared;
-    r.add_kind(maker);
-    Implementation m = test::impl(maker.id, maker.id, "", {"t.layer.v1", "", {}}, test::generic);
-    m.exec.outputs = [](const SizeContext&) { return std::vector<std::vector<std::uint64_t>>{{kLayerBytes}}; };
-    test::add(r, std::move(m));
-    test::line(r, maker.id, {maker.id});
-
-    NodeKind reader;
-    reader.id = cover ? "t.sheets" : "t.layers";
-    reader.stage = Stage::Frame;
-    if (cover) reader.conversion = Conversion::Composite;
-    PortDecl layers = test::port("layers", t);
-    layers.list = true;
-    reader.inputs = {layers};
-    ParamDecl variant = test::u32("variant");
-    variant.shape = true;
-    reader.params = {variant};
-    reader.output = fixed(test::display());
-    r.add_kind(reader);
-    Implementation x = test::impl(reader.id, reader.id, "", {"t.rgba16", "", {}},
-                                  [](std::span<const NodeShape> s, const PlanContext&) {
-                                    std::vector<UseTemplate> uses;
-                                    const std::uint32_t bits = s[0].param("variant")->u;
-                                    for (std::uint32_t e = 0; e < s[0].inputs[0].size(); ++e)
-                                      uses.push_back(test::use(SlotRef::input(0, std::int32_t(e)), gpu::Access::Read,
-                                                               gpu::kStageCompute | (e < 32 && (bits >> e & 1) ? gpu::kStageIndirect : 0u)));
-                                    uses.push_back(test::use(SlotRef::output(), gpu::Access::Write, gpu::kStageCompute));
-                                    Fragment f;
-                                    f.passes.push_back(test::pass("read", gpu::PassKind::Compute, std::move(uses)));
-                                    return f;
-                                  });
-    x.exec.record = [](RecordContext& rc) {
-      gpu::PassEncoder* e = rc.open();
-      if (!e) return;
-      std::uint64_t sum = 0;
-      for (const std::vector<std::uint32_t>& u : rc.uses)
-        for (const std::uint32_t i : u) sum += e->address(i);
-      sink = sink + sum;
-      e->dispatch(rc.pipelines[0], nullptr, 0, 1);
-      e->end();
-    };
-    test::add(r, std::move(x));
-    test::line(r, reader.id, {reader.id});
-  }
-}
-
-BuildResult list_graph(const RegistrySnapshot& r, std::uint32_t n, std::uint32_t variant, bool cover = false) {
-  GraphBuilder b(r);
-  std::vector<Input> layers;
-  layers.reserve(n);
-  for (std::uint32_t i = 0; i < n; ++i) {
-    ir::Hash content;
-    content.bytes[0] = std::uint8_t(i), content.bytes[1] = std::uint8_t(i >> 8), content.bytes[31] = 7;
-    layers.push_back(Input::of(b.add(cover ? "t.sheet" : "t.layer", {Value::of(content), Value::f32(1.5f), Value::u32(i % 4)})));
-  }
-  const NodeRef p = b.add(cover ? "t.sheets" : "t.layers", {Value::u32(variant)}, {std::move(layers)});
-  b.picture(p);
-  b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(p)}}));
-  return b.build();
-}
-
 /// Samples of one step, in nanoseconds.
 struct Samples {
   std::vector<double> ns;
@@ -586,7 +500,7 @@ int list_cmd(const Args& a) {
     const std::uint32_t n = counts[c];
     Registry registry;
     test::register_exec(registry);
-    register_list_kinds(registry);
+    test::register_list_kinds(registry);
     const std::shared_ptr<const RegistrySnapshot> snap = registry.freeze();
     std::string e;
     const std::optional<ResolvedPreset> preset = test::preset_for(registry, a.cls, {}, 1, 1920, 1080, &e);
@@ -628,7 +542,7 @@ int list_cmd(const Args& a) {
           return r;
         }
       };
-      BuildResult b = step("build the graph, hashes and keys", [&] { return list_graph(*snap, layers, variant); });
+      BuildResult b = step("build the graph, hashes and keys", [&] { return test::list_graph(*snap, layers, variant); });
       if (!b.graph) list_failed("the graph did not build: " + (b.errors.empty() ? "?" : b.errors[0].to_string()));
       const ShapedPlan p = step("find or lower the plan", [&] { return memo.get(*b.graph, *preset, *snap); });
       if (!p.plan) list_failed("lowering failed: " + p.error);
@@ -667,7 +581,7 @@ int list_cmd(const Args& a) {
 
     // Every layer made and stored, N + 1 of them, by one frame that publishes them.
     {
-      const BuildResult b = list_graph(*snap, n + 1, 0);
+      const BuildResult b = test::list_graph(*snap, n + 1, 0);
       if (!b.graph) list_failed("the graph did not build: " + (b.errors.empty() ? "?" : b.errors[0].to_string()));
       const ShapedPlan p = memo.get(*b.graph, *preset, *snap);
       if (!p.plan) list_failed("lowering failed: " + p.error);
@@ -688,7 +602,7 @@ int list_cmd(const Args& a) {
     }
 
     // Alone: what a step above holds, and the answers and rules a steady frame does not meet.
-    const BuildResult b = list_graph(*snap, n, 0);
+    const BuildResult b = test::list_graph(*snap, n, 0);
     const Graph& g = *b.graph;
     const ShapedPlan p = memo.get(g, *preset, *snap);
     const InstanceContext reads = context(g, p, stored), publishes = context(g, p, empty);
@@ -704,7 +618,7 @@ int list_cmd(const Args& a) {
       row("alone: layer: validate", c).time([&] { sink = sink + gpu::validate(u.graph).size(); });
       row("alone: layer: derive, validate in it", c).time([&] { return gpu::detail::derive(u.graph, api); });
       row("alone: build, the layers typed as overlays", c).time([&] {
-        BuildResult o = list_graph(*snap, n, 0, true);
+        BuildResult o = test::list_graph(*snap, n, 0, true);
         if (!o.graph) list_failed("the overlays did not build: " + (o.errors.empty() ? "?" : o.errors[0].to_string()));
         return o;
       });

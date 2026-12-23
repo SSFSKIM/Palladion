@@ -11,6 +11,7 @@
 #include <stdexcept>
 
 #include "palladion/graph/key.h"
+#include "list_kinds.h"
 #include "palladion/render/loop/engine.h"
 #include "made_ranges.h"
 #include "no_load_guard.h"
@@ -503,6 +504,86 @@ struct EngineTestPeer {
     e.doInstantiate(work, false);
     return path;
   }
+
+  // What the loop's own resolver adds to an instance of a long list port (pld-graph list's graph): the whole
+  // instantiation of one attempt, asked `times` over, of `n` makers all held in the store (`held`), or none held, each
+  // kept in the frame since no other position wants it. Microseconds.
+  static std::vector<double> listCost(unsigned n, bool held, unsigned times) {
+    graph::test::World w;
+    w.width = 1920, w.height = 1080;
+    gpu::DeviceOptions device;
+    device.reclaimThread = false;
+    w.td = gpu::trace::TraceDevice::create(w.cls, gpu::trace::factsFor(w.cls), device);
+    graph::test::register_list_kinds(w.r);
+    EngineJob job;
+    job.spec.id = 1;
+    job.spec.window = 1;
+    job.spec.streams = {{1, 0}};
+    job.registry = w.snapshot();
+    job.pipelines = w.pipelines();
+    job.preset = std::make_shared<graph::ResolvedPreset>(w.preset());
+    job.estimateNs = 1;
+    auto desc = std::make_shared<Described>();
+    desc->graph = std::make_shared<graph::Graph>(graph::test::built(graph::test::list_graph(*job.registry, n, 0)));
+    auto p = graph::test::plan_of(*desc->graph, *job.preset, w.r);
+    if (!p.plan) throw std::runtime_error(p.error);
+    desc->canonical = std::make_shared<graph::Canonical>(std::move(p.canonical));
+    desc->plan = p.plan;
+    auto& dev = w.td->device();
+    Engine::ProductProbe hooks;
+    hooks.before = [](Key) {};
+    hooks.after = [](auto&&...) {};
+    hooks.posted = [](const Event&) {};
+    EngineOptions options;
+    Engine e(dev, options, &hooks);
+    e.seedJob(job, 0, desc);
+    const auto layout = graph::stored_layout("t.layer.v1", job.preset->tuning("slot_bytes_limit").value_or(0));
+    for (const auto& node : desc->graph->nodes()) {
+      if (node.kind->id != "t.layer") continue;
+      const Key key = e.keyOf(graph::product_key(node.hash, graph::Port::Main, job.preset->key, job.renderEpoch, layout));
+      e.wants_.emplace(key, Engine::Where{1, 0, 0});
+      if (!held) continue;
+      auto& claim = e.core_.claims_[key];
+      claim.gen = 1;
+      claim.state = ClaimState::Trusted;
+      gpu::ComponentDesc c;
+      c.kind = gpu::SlotKind::Bytes;
+      c.bytes = graph::test::kLayerBytes;
+      e.products_[{key, 1}] = {dev.product(dev.derivedBudget(), {c}, "stored"), {1}, graph::test::kLayerBytes, 0};
+    }
+    std::vector<Effect> effects;
+    Event event;
+    event.kind = Event::Kind::AddJob;
+    event.spec = job.spec;
+    e.core_.step(event, effects);
+    event = {};
+    event.kind = Event::Kind::Described;
+    event.job = 1;
+    e.core_.step(event, effects);
+    const auto it = std::ranges::find(effects, Effect::Kind::Instantiate, &Effect::kind);
+    if (it == effects.end()) throw std::runtime_error("missing Instantiate");
+    const Effect work = *it;
+    std::vector<double> us;
+    for (unsigned i = 0; i <= times; ++i) {
+      const auto t0 = std::chrono::steady_clock::now();
+      e.doInstantiate(work, false);
+      const auto t1 = std::chrono::steady_clock::now();
+      Event answer;
+      if (!e.takePosted(answer) || answer.kind != Event::Kind::Instantiated) throw std::runtime_error("no answer");
+      if (!answer.text.empty() || answer.answer != Answer::Granted) throw std::runtime_error("refused: " + answer.text);
+      const auto& units = e.atts_.at(work.att)->rounds.back()->units;
+      std::size_t passes = 0;
+      for (const auto& u : units) passes += u.graph.passes.size();
+      if (units.size() != 1 || passes != (held ? 2 : n + 2)) throw std::runtime_error("not the answers this row is of");
+      if (i) us.push_back(std::chrono::duration<double, std::micro>(t1 - t0).count());
+    }
+    std::vector<Effect> tail;
+    Event cancel;
+    cancel.kind = Event::Kind::Cancel;
+    cancel.job = 1;
+    e.core_.step(cancel, tail);
+    return us;
+  }
 };
 
 namespace products {
@@ -514,6 +595,17 @@ Scenario flat(unsigned n) {
   s.bytes.fill(256);
   s.limit = n * 256;
   return s;
+}
+
+// By hand (no result to pass or fail): the row of the plan's planning cost that the frame loop adds to pld-graph list.
+TEST(ProductWalk, DISABLED_ListCost) {
+  for (bool held : {true, false})
+    for (unsigned n : {14u, 50u, 100u, 300u}) {
+      auto us = EngineTestPeer::listCost(n, held, 2000);
+      std::ranges::sort(us);
+      std::printf("the loop's instantiation, every layer %s | N = %u | %.2f (%.2f) us\n", held ? "read" : "kept", n,
+                  us[us.size() / 2], us[us.size() * 9 / 10]);
+    }
 }
 
 TEST(ProductWalk, DeviceCreation) {
