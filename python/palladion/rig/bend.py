@@ -200,7 +200,9 @@ def _error(marks: Marks, c: np.ndarray, reach: float, moves: Sequence[np.ndarray
     off = true - made
     if moves is None:
         return np.abs(off).sum(-1).max(1) * reach
-    return np.max([np.linalg.norm(off @ m, axis=-1).max(1) for m in moves], axis=0, initial=0.0)
+    if not len(moves):
+        return np.zeros(len(c))
+    return np.max([np.linalg.norm(off @ m, axis=-1).max(1) for m in moves], axis=0)
 
 
 def bendable(verbs, points, marks: Marks, *, reach: float | None = None, moves: Sequence[np.ndarray] | None = None,
@@ -210,7 +212,7 @@ def bendable(verbs, points, marks: Marks, *, reach: float | None = None, moves: 
     longer reach costs little, the pieces growing with its fourth root); or, where it is known how the marks move, under
     each of `moves` (marks x 2), which takes fewer pieces."""
     if reach is None:
-        reach = marks.spread / 4
+        reach = marks.spread / 4 if moves is None else 0.0
     out_verbs, out_points, pieces, weights = [], [], [], []
     for c, closed in cubics(verbs, points):
         if len(c) == 1 and np.all(c == c[0, 0]):

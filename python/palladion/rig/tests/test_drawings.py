@@ -81,6 +81,20 @@ def test_marks_that_come_later_and_marks_moved_by_hand() -> None:
     assert np.allclose(got["nose"], np.add(PLACES["quarter"]["nose"], (0, .25)))
     with pytest.raises(ValueError, match="no drawing shows a mark 'beard'"):
         keys.outline("front", DOTS, np.zeros((5, 2)), late=[["beard"]])
+    with pytest.raises(ValueError, match="no drawing shows a mark 'noze'"):
+        keys.outline("front", DOTS, np.zeros((5, 2)), hands=["noze"])
+    with pytest.raises(ValueError, match="'chin' is moved by hand: name it"):
+        o.points({"front": 1}, {"chin": (0, 1)})
+    side = keys.outline("side", DOTS, np.zeros((5, 2)), hands=["eyeR"])
+    assert np.array_equal(side.points({"side": 1}, {"eyeR": (1, 1)}), side.shape.points)  # it has no such eye to move
+
+
+def test_drawings_that_do_not_move_need_no_marks_that_do() -> None:
+    p = np.random.default_rng(3).uniform(-1, 1, (5, 2))
+    for keys in (DrawnKeys({"one": PLACES["front"]}), DrawnKeys({"calm": PLACES["front"], "angry": PLACES["front"]})):
+        o = keys.outline(keys.names[0], DOTS, p)
+        assert not o.ways and o.shape.pieces.max() == 1
+        assert np.array_equal(o.points({}), o.shape.points)
 
 
 def test_drawings_in_a_row_pass_one_another_smoothly_and_one_is_shown(pld_ir, tmp_path) -> None:  # noqa: F811

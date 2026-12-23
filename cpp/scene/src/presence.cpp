@@ -111,9 +111,6 @@ bool constant_tween(const eval::ClipEval& c, const eval::TrackEval& tr) {
   return true;
 }
 
-/// A step clip whose samples the evaluator copies, so that it changes only at Varies::cuts_of's instants.
-bool copied(const eval::ClipEval& c) { return c.kind == S::ClipContent::StepClip && c.copies && c.baked; }
-
 }  // namespace
 
 void Varies::index_presence(const EvaluatedScene& resident) {
@@ -173,7 +170,8 @@ void Varies::index_presence(const EvaluatedScene& resident) {
     std::vector<std::pair<std::int64_t, std::int64_t>> runs;
     for (std::size_t c = 0; c < tr.clips.size(); ++c) {
       const eval::ClipEval& ce = tr.clips[c];
-      if (ce.start < ce.end && !(c < own.constant.size() && own.constant[c]) && !constant_tween(ce, tr) && !copied(ce))
+      if (ce.start < ce.end && !(c < own.constant.size() && own.constant[c]) && !constant_tween(ce, tr) &&
+          !own.copied[c])
         runs.emplace_back(ce.start, ce.end);
     }
     std::sort(runs.begin(), runs.end());
@@ -262,7 +260,8 @@ void Varies::index_presence(const EvaluatedScene& resident) {
         std::vector<std::pair<std::int64_t, std::int64_t>> runs;
         for (std::size_t c = 0; c < tr.clips.size(); ++c) {
           const eval::ClipEval& ce = tr.clips[c];
-          if (ce.start < ce.end && !(c < own.constant.size() && own.constant[c]) && !constant_tween(ce, tr) && !copied(ce))
+          if (ce.start < ce.end && !(c < own.constant.size() && own.constant[c]) && !constant_tween(ce, tr) &&
+          !own.copied[c])
             runs.emplace_back(ce.start, ce.end);
         }
         std::sort(runs.begin(), runs.end());

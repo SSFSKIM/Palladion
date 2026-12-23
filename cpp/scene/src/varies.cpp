@@ -132,6 +132,7 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
     const bool parallel = pt && pt->clips() && pt->clips()->size() == tr.clips.size();
     Track& out = tracks_[t];
     out.constant.assign(tr.clips.size(), 0);
+    out.copied.assign(tr.clips.size(), 0);
     for (std::size_t c = 0; c < tr.clips.size(); ++c) {
       const eval::ClipEval& ce = tr.clips[c];
       out.bounds.push_back(ce.start);
@@ -148,7 +149,10 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
       }
       out.constant[c] = constant;
       if (constant || ce.start >= ce.end) continue;
-      if (ce.kind == S::ClipContent::StepClip && !trail_track[t] && step_runs(ce, tr, out)) continue;
+      if (ce.kind == S::ClipContent::StepClip && !trail_track[t] && step_runs(ce, tr, out)) {
+        out.copied[c] = ce.copies;
+        continue;
+      }
       out.moving.emplace_back(ce.start, ce.end);
     }
     std::sort(out.bounds.begin(), out.bounds.end());
@@ -293,7 +297,7 @@ bool Varies::own_changes(std::uint32_t slot, std::vector<Change>& out, std::vect
   const eval::NodePrep& p = e_.nodes[step.node];
   auto take_track = [&](std::int32_t t) {
     if (t < 0) return;
-    const auto& [ends, moving, stepped, constant] = tracks_[std::size_t(t)];
+    const auto& [ends, moving, stepped, constant, copied] = tracks_[std::size_t(t)];
     for (std::int64_t b : ends) out.push_back({b, b});
     for (const auto& [start, end] : moving) out.push_back({start, end});
     for (const Track::Stepped& c : stepped) out.push_back({c.first, c.last});
@@ -360,7 +364,7 @@ Varies::Scratch Varies::scratch() const {
 }
 
 bool Varies::step_runs(const eval::ClipEval& ce, const eval::TrackEval& tr, Track& out) const {
-  auto& [bounds, moving, stepped, constant] = out;
+  auto& [bounds, moving, stepped, constant, copied] = out;
   const std::int64_t F = frame_period_, n = (ce.end - ce.start) / F;
   const auto* v = ce.baked ? ce.baked->values() : nullptr;
   const std::size_t dims = tr.components;
@@ -395,7 +399,7 @@ bool Varies::step_runs(const eval::ClipEval& ce, const eval::TrackEval& tr, Trac
 }
 
 std::vector<std::int64_t> Varies::cuts_of(const Track& tr) const {
-  const auto& [bounds, moving, stepped, constant] = tr;
+  const auto& [bounds, moving, stepped, constant, copied] = tr;
   std::vector<std::int64_t> out = bounds;
   for (const Track::Stepped& c : stepped)
     for (std::int64_t t = c.first; t <= c.last; t += frame_period_) out.push_back(t);

@@ -96,9 +96,10 @@ class DrawnKeys:
         spread unless given)."""
         bend, own = self._bends[drawing], self.shown(drawing)
         groups = [frozenset(g) for g in late]
-        for a, g in enumerate(groups):
+        for g in (*groups, frozenset(hands)):
             if odd := g - set(self.marks):
                 raise ValueError(f"no drawing shows a mark {sorted(odd)[0]!r}; there are {', '.join(self.marks)}")
+        for a, g in enumerate(groups):
             if any(g & h for h in groups[:a]):
                 raise ValueError("a mark comes late in one way: it is in two of the sets")
         of = np.array([next((g + 1 for g, names in enumerate(groups) if m in names), 0) for m in own])
@@ -114,7 +115,7 @@ class DrawnKeys:
             if np.any(m):
                 columns.append(b.weights @ m)
                 at.append((i // len(others), others[i % len(others)]))
-        return DrawnOutline(drawing, b, columns, at, {m: b.weights[:, k] for m, k in held})
+        return DrawnOutline(drawing, b, columns, at, {m: b.weights[:, k] for m, k in held}, frozenset(hands))
 
 
 @dataclass(frozen=True)
@@ -127,6 +128,13 @@ class DrawnOutline:
     ways: list
     at: list
     hands: dict = field(default_factory=dict)
+    free: frozenset = frozenset()  #: The marks it was told are moved by hand; one of them this drawing may not show.
+
+    def _held(self, moved) -> list:
+        moved = moved or {}
+        if odd := set(moved) - self.free:
+            raise ValueError(f"the mark {sorted(odd)[0]!r} is moved by hand: name it in the outline's `hands`")
+        return [(m, by) for m, by in moved.items() if m in self.hands]
 
     def points(self, weights: Mapping[str, float] | Sequence[Mapping[str, float]], moved: Mapping[str, Place] | None = None):
         """Its points in numbers."""
@@ -134,9 +142,8 @@ class DrawnOutline:
         out = self.shape.points.copy()
         for way, (g, e) in zip(self.ways, self.at):
             out += way * sets[g if g < len(sets) else 0].get(e, 0.0)
-        for m, by in (moved or {}).items():
-            if m in self.hands:
-                out += np.outer(self.hands[m], tuple(by)[:2])
+        for m, by in self._held(moved):
+            out += np.outer(self.hands[m], tuple(by)[:2])
         return out
 
     def path(self, weights: Sequence[Mapping[str, object]], moved: Mapping[str, tuple] | None = None, **kw) -> LinearPath:
@@ -145,9 +152,8 @@ class DrawnOutline:
         if self.ways:
             values = [v for g, e in self.at for w in (weights[g][e],) for v in ((w, 0.0), (0.0, w))]
             terms.append((np.concatenate(self.ways, axis=1).astype(np.float32), values))
-        moved = {m: v for m, v in (moved or {}).items() if m in self.hands}
-        if moved:
-            terms.append((np.stack([self.hands[m] for m in moved], axis=1).astype(np.float32), list(moved.values())))
+        if held := self._held(moved):
+            terms.append((np.stack([self.hands[m] for m, _ in held], axis=1).astype(np.float32), [by for _, by in held]))
         return LinearPath(self.shape.verbs, terms, pieces=self.shape.pieces, **kw)
 
 

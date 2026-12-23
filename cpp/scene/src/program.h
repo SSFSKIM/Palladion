@@ -187,6 +187,7 @@ class Varies {
     };
     std::vector<Stepped> stepped;
     std::vector<char> constant;  // per clip of the evaluator's track: a ProgressClip constant over its run
+    std::vector<char> copied;    // per clip: its changes are all in `stepped` (step_runs read them)
   };
   struct ReadDeps {
     bool always = false;                 // a channel N1 has no rule for (D3)

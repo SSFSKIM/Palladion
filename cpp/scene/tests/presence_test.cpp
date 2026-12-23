@@ -310,5 +310,40 @@ TEST(ScenePresence, AStepClipIsStillWhereItsSamplesRepeat) {
   for (std::int64_t f : {2, 3, 4}) EXPECT_GT(pf.steps[std::size_t(f)], 0u) << "frame " << f;
 }
 
+/// A trail that draws a held step clip's track takes the whole clip as moving, and so does what reads the track to know
+/// whether it shows: a group shown from the frame its value changes on is there.
+TEST(ScenePresence, AHeldStepClipThatATrailDrawsIsNotTakenAtItsStart) {
+  Package s;
+  const auto iv = s.frames(12);
+  s.t().root = iv;
+  const auto x = tracker(s);
+  s.base(x, P::Value, constant({0, 0}));
+  s.step(x, P::Value, iv, {s.b.param(1).id, s.b.param(2).id});
+  const std::uint32_t track = std::uint32_t(s.pkg->composition->tracks.size() - 1);
+  s.pkg->composition->tracks[track]->clips.back()->content.AsStepClip()->sample_mode = S::SampleMode::Hold;
+  std::vector<std::uint32_t> groups;
+  for (int k = 0; k < 2; ++k) {
+    groups.push_back(s.group());
+    s.base(groups.back(), P::Visible,
+           expr({select(eq(read(s, x, C::Property, 0, P::Value), s.b.constant(k)), s.b.constant(1), s.b.constant(0)).id}));
+    square(s, groups.back(), 0, k);
+  }
+  S::StepTrailT trail;
+  trail.track = track;
+  S::PathSourceUnion source;
+  source.Set(std::move(trail));
+  styled(s, s.path2d(0, std::move(source), "Trail"));
+  auto b = build(s, [&](ir::PackageBuild& pb) {
+    std::vector<double> at;
+    for (int k = 0; k <= 12; ++k) at.insert(at.end(), {k < 5 ? 0.0 : 1.0, 0.1 * k});
+    samples(pb, s, x, P::Value, 2, at);
+  });
+  ASSERT_TRUE(b);
+  expect_same("held-and-drawn", *b);
+  const auto o = open(*b);
+  ASSERT_TRUE(o);
+  for (std::int64_t f = 5; f < 12; ++f) EXPECT_TRUE(o->impl().varies->present_at(groups[1], f)) << "frame " << f;
+}
+
 }  // namespace
 }  // namespace palladion::scene::test
