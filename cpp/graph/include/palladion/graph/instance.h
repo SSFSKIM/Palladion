@@ -372,8 +372,8 @@ struct InstanceContext {
   ///     (Component::defined_by): a frame-local product's, not carried in; and a published product's in the unit that
   ///     writes it, where it is bytes or a texture whose own usage lets a pass clear it (gpu::kTexColorTarget).
   /// The layer's poison (gpu::DeviceOptions::poison) covers bytes, on the CPU: a frame-local slot when it is bound, so
-  /// its first lifetime alone, unless it is carried in or Stream (which the CPU writes); a published product's component
-  /// when its first producer binds it; and a surface's plane. It fills no texture; it only makes a target Write that
+  /// its first lifetime alone, unless it is carried in or a stream region (which the CPU writes; a pass's table is
+  /// none); a published product's component when its first producer binds it; and a surface's plane. It fills no texture; it only makes a target Write that
   /// discards clear to its pattern, a transient texture's included. Neither fills a surface's texture plane, nor a
   /// published product's texture but one named above; DeviceOptions::poison lists what else its own fill misses.
   /// A byte slot's fill is a Fill with lifetime_fill_pattern(lifetime_fill, the lifetime's index in the slot), of whole

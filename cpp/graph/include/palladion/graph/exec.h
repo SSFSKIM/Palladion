@@ -759,7 +759,8 @@ struct RecordContext {
   /// passes need a halo between them keeps it inside the node, or is not regional (Executable::regional). Its first
   /// Write is partial and preserves other rows. Every rectangle of the node binds the same full-size own slot, as
   /// `sizes` gave it, and nothing passes from one rectangle to the next through it; a Stream slot is written once, by
-  /// the instance's CPU work before any pass, and read whole by every rectangle.
+  /// the instance's CPU work before any pass, and read whole by every rectangle; but of a table each rectangle's pass
+  /// writes and reads its own row (PassTemplate::table).
   Region region{};
   /// A pass with a CutAxis: the range of its axis this dispatch computes, [begin, end), its index among the pass's
   /// `count` chunks. A combine template: begin 0, end the axis's extent and `count` the chunks of the pass it combines.
