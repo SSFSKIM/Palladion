@@ -73,29 +73,36 @@ Rect tiles(Box a, float margin, Rect clip) {
 // over all verbs is checked before prefixing (int64 intermediate).
 struct Difference {
   int stride;
-  std::vector<int64_t> v;
-  Difference(int w,int h) : stride(w+1), v(size_t(w+1)*(h+1)) {}
+  std::vector<int64_t>& v;
+  Difference(int w,int h,std::vector<int64_t>& in) : stride(w+1), v(in) { v.assign(size_t(w+1)*(h+1),0); }
   void insert(Rect r,U n) {
     if (!r.size()) return;
     v[r.y*stride+r.x] += n; v[r.y*stride+r.r] -= n;
     v[r.b*stride+r.x] -= n; v[r.b*stride+r.r] += n;
   }
-  U read(int x,int y) {
-    auto i = y*stride+x;
-    if (x) v[i] += v[i-1];
-    if (y) v[i] += v[i-stride];
-    if (x && y) v[i] -= v[i-stride-1];
-    return sat(Wide(v[i]));
+  // The counts, instead of the differences, from here on.
+  void sum() {
+    const size_t w = size_t(stride), h = v.size()/w;
+    for (size_t y=0; y<h; ++y) {
+      int64_t* row = v.data()+y*w;
+      int64_t run = 0;
+      for (size_t x=0; x<w; ++x) row[x] = run += row[x];
+      if (y) for (size_t x=0; x<w; ++x) row[x] += row[x-w];
+    }
   }
+  U at(int x,int y) const { return sat(Wide(v[size_t(y)*size_t(stride)+size_t(x)])); }
 };
 
 // The bounds of eight curves that need nothing of `Summary::verb` but its
 // first case: whole within the view and one tile, with no line of the grid in
 // reach. That is most of a detailed frame. The same operations in the same
-// order, so the same chords. Of a lane not in `mask` nothing else is set.
+// order, so the same chords. `few`: those that lie within a few tiles instead,
+// of which w by h from (tx, ty) are the view's, and for one chord at most how
+// many `tiles` and row `visits`. Of a lane in neither mask nothing else is set.
 struct Easy {
-  U mask;
+  U mask, few;
   int32_t chords[PathWords::kLanes], tx[PathWords::kLanes], ty[PathWords::kLanes];
+  int32_t w[PathWords::kLanes], h[PathWords::kLanes], tiles[PathWords::kLanes], visits[PathWords::kLanes];
 };
 // The same for eight groups (PathWords): the tiles from (x, y) to before
 // (r, b) their chords can meet, how many `chords` there are and the `most` of
@@ -148,17 +155,39 @@ PLD_BIN_TARGET Easy bound8(const PathWords::Curves& c, const LastMap& m, const L
   const F8 steps = line ? zero : __builtin_elementwise_sqrt((d+off)/l.tol)*(1+0x1p-20f);
   const F8 margin = err+0x1p-9f+0x1p-22f*mag;
   const F8 lx = (x0-margin)*(1/16.f), hx = (x1+margin)*(1/16.f), ly = (y0-margin)*(1/16.f), hy = (y1+margin)*(1/16.f);
-  // Within the clip the values are not negative, so truncation is the floor.
-  const I8 within = (lx >= float(l.clip.x)) & (hx < float(l.clip.r)) & (ly >= float(l.clip.y)) & (hy < float(l.clip.b)) &
-                    (x0-err >= l.outer[0]) & (y0-err >= l.outer[1]) & (x1+err <= l.outer[2]) & (y1+err <= l.outer[3]) &
-                    (x0 <= l.right) & (y0 <= l.bottom) & (steps < float(curve::kMaxCurveSteps));
-  const I8 tx = __builtin_convertvector(within ? lx : zero,I8), ty = __builtin_convertvector(within ? ly : zero,I8);
-  const F8 fx = __builtin_convertvector(tx,F8), fy = __builtin_convertvector(ty,F8);
-  const I8 easy = within & (lx > fx) & (hx < fx+one) & (ly > fy) & (hy < fy+one);
-  const I8 chords = __builtin_convertvector(easy ? steps : zero,I8)+1;
+  const I8 whole = (x0-err >= l.outer[0]) & (y0-err >= l.outer[1]) & (x1+err <= l.outer[2]) & (y1+err <= l.outer[3]) &
+                   (steps < float(curve::kMaxCurveSteps));
+  const F8 fx = __builtin_elementwise_floor(whole ? lx : zero), fy = __builtin_elementwise_floor(whole ? ly : zero);
+  const F8 left = PLD_MAX(fx,zero+float(l.clip.x)), top = PLD_MAX(fy,zero+float(l.clip.y));
+  const I8 easy = whole & (left == fx) & (top == fy) & (hx < float(l.clip.r)) & (hy < float(l.clip.b)) & (x0 <= l.right) & (y0 <= l.bottom) &
+                  (lx > fx) & (hx < fx+one) & (ly > fy) & (hy < fy+one);
+  // The tiles in reach, and with them the lines of the grid between or beside them; and those of the clip.
+  const F8 w = __builtin_elementwise_floor(whole ? hx : zero)-fx+one, h = __builtin_elementwise_floor(whole ? hy : zero)-fy+one;
+  const F8 right = PLD_MIN(fx+w,zero+float(l.clip.r)), bottom = PLD_MIN(fy+h,zero+float(l.clip.b));
+  const I8 few = whole & ~easy & (w*h <= 12.f);
+  const I8 seen = (left < right) & (top < bottom);
+  const I8 tx = __builtin_convertvector(left,I8), ty = __builtin_convertvector(top,I8);
+  // A chord goes no farther along an axis than the curve's longest leg does, times its degree over
+  // the fewest chords the kernel takes: so many lines of the grid at most lie in its reach.
+  const F8 degree = line ? one : quad ? one+one : one+one+one;
+  const F8 least = PLD_MAX(one,line ? one : __builtin_elementwise_sqrt(PLD_MAX(d-off,zero)/l.tol)*(1-0x1p-20f));
+  const auto leg = [&](const F8* v) PLD_BIN_TARGET {
+    return PLD_MAX(__builtin_elementwise_abs(v[1]-v[0]),PLD_MAX(__builtin_elementwise_abs(v[2]-v[1]),__builtin_elementwise_abs(v[3]-v[2])));
+  };
+  const F8 far = degree/least*(1/16.f)*(1+0x1p-18f), slack = margin*(4/16.f);
+  const F8 v0 = PLD_MIN(__builtin_elementwise_floor(leg(x)*far+slack)+one,w-one+(lx <= fx ? one : zero));
+  const F8 h0 = PLD_MIN(__builtin_elementwise_floor(leg(y)*far+slack)+one,h-one+(ly <= fy ? one : zero));
+  const I8 chords = __builtin_convertvector(easy | few ? steps : zero,I8)+1;
+  const auto ints = [&](F8 v, int32_t* to) PLD_BIN_TARGET {
+    const I8 i = __builtin_convertvector(few ? v : zero,I8);
+    std::memcpy(to,&i,sizeof i);
+  };
   Easy e;
-  e.mask = 0;
-  for (int i=0; i<8; ++i) e.mask |= U(easy[i]&1) << i;
+  e.mask = e.few = 0;
+  for (int i=0; i<8; ++i) e.mask |= U(easy[i]&1) << i, e.few |= U(few[i]&1) << i;
+  ints(seen ? right-left : zero,e.w); ints(seen ? bottom-top : zero,e.h);
+  ints(seen ? PLD_MIN((v0+one)*(h0+one),one+2*(v0+h0)) : zero,e.tiles);
+  ints(top < bottom ? one+2*h0 : zero,e.visits);
   std::memcpy(e.chords,&chords,sizeof chords);
   std::memcpy(e.tx,&tx,sizeof tx);
   std::memcpy(e.ty,&ty,sizeof ty);
@@ -232,6 +261,12 @@ Eight eight_at_once() {
 #endif
 }
 
+// What one build after another writes in, of each thread its own.
+struct TileCounts {
+  std::vector<int64_t> draws, segments, clips;
+  std::vector<U> single;
+};
+
 struct Summary {
   Upload& out;
   Bounds& b;
@@ -247,12 +282,13 @@ struct Summary {
   float band, tol;
   U pieces = 0;
   Eight eight;
-  std::vector<U> single;  // segments of the easy curves, by tile
+  std::vector<U>& single;  // segments of the easy curves, by tile
 
-  Summary(Upload& u,int w,int h,float tolerance,bool lanes)
+  Summary(Upload& u,int w,int h,float tolerance,bool lanes,TileCounts& in)
       : out(u), b(u.bounds), frame{0,0,(w+15)/16,(h+15)/16},
-        draws(frame.r,frame.b), segments(frame.r,frame.b), clips(frame.r,frame.b), tol(tolerance),
-        eight(lanes ? eight_at_once() : Eight{}), single(frame.size()) {
+        draws(frame.r,frame.b,in.draws), segments(frame.r,frame.b,in.segments), clips(frame.r,frame.b,in.clips), tol(tolerance),
+        eight(lanes ? eight_at_once() : Eight{}), single(in.single) {
+    single.assign(frame.size(),0);
     auto& c = out.constants;
     c[C_TX] = frame.r; c[C_TY] = frame.b;
     int wa = (w+63)/64*64, ha = (h+3)/4*4;
@@ -547,7 +583,15 @@ struct Summary {
           sum += chords; met += chords; visits += chords; most = std::max(most,chords);
           put(U(e.tx[i]),U(e.ty[i]),chords);
         }
-        for (U left = ~e.mask&wanted; left; left &= left-1) one(N*k+U(std::countr_zero(left)));
+        for (U left = e.few&wanted; left; left &= left-1) {
+          const U i = U(std::countr_zero(left)), chords = U(e.chords[i]), all = U(e.tiles[i]), rows = U(e.visits[i]);
+          sum += chords; met += Wide(chords)*all; visits += Wide(chords)*rows; most = std::max(most,chords);
+          mostMet = std::max(mostMet,all); mostVisits = std::max(mostVisits,rows);
+          const Rect to{e.tx[i],e.ty[i],e.tx[i]+e.w[i],e.ty[i]+e.h[i]};
+          if (to.size() > 4) meet(to,chords);
+          else for (int y=to.y; y<to.b; ++y) for (int x=to.x; x<to.r; ++x) put(U(x),U(y),chords);
+        }
+        for (U left = ~(e.mask|e.few)&wanted; left; left &= left-1) one(N*k+U(std::countr_zero(left)));
       }
     }
     if (!sum) return;
@@ -604,7 +648,8 @@ struct Summary {
     const auto common = [](const Rect& a, const Rect& b) { return Rect{std::max(a.x,b.x),std::max(a.y,b.y),std::min(a.r,b.r),std::min(a.b,b.b)}; };
     const auto stays = staying(t,paints);
     std::vector<In> in(t.groups.size());
-    Difference borders(frame.r,frame.b), levels(frame.r,frame.b);
+    std::vector<int64_t> of_borders, of_levels;
+    Difference borders(frame.r,frame.b,of_borders), levels(frame.r,frame.b,of_levels);
     U border_words = 0;
     for (size_t g=0; g<t.groups.size(); ++g) {
       const Group& it = t.groups[g];
@@ -633,12 +678,13 @@ struct Summary {
       levels.insert(box,1);
       add(border_words,times(each,box.size()),"P5 steps");
     }
+    for (Difference* d : {&borders,&levels,&clips}) d->sum();
     // The tiles that can be held, summed from the frame's corner.
     const size_t stride = size_t(frame.r)+1;
     std::vector<U> held(stride*(size_t(frame.b)+1));
     for (int y=0; y<frame.b; ++y) for (int x=0; x<frame.r; ++x) {
-      if (borders.read(x,y)+draws.v[size_t(y)*size_t(draws.stride)+size_t(x)] > G2_MOST_STEPS) throw Refused{"P5 steps"};
-      const bool level = levels.read(x,y), clip = clips.read(x,y);
+      if (Wide(borders.at(x,y))+draws.at(x,y) > G2_MOST_STEPS) throw Refused{"P5 steps"};
+      const bool level = levels.at(x,y), clip = clips.at(x,y);
       const size_t at = size_t(y)*stride+size_t(x);
       held[at+stride+1] = held[at+stride]+held[at+1]-held[at]+(level || clip);
     }
@@ -683,11 +729,13 @@ struct Summary {
   void finish(const GroupTable& table, std::span<const Paint> paints, std::span<const Extent> extents) {
     auto& c = out.constants;
     U nd = c[C_ND] = U(out.draws.size()), nt = frame.size();
+    draws.sum();
+    segments.sum();
     for (int y=0; y<frame.b; ++y) for (int x=0; x<frame.r; ++x) {
-      U n = draws.read(x,y);
+      U n = draws.at(x,y);
       if (n > G2_MAX_ENT) throw Refused{"P6 entries"};
       b.max_entries = std::max(b.max_entries,n);
-      b.max_tile_segments = std::max(b.max_tile_segments,plus(segments.read(x,y),single[size_t(y)*frame.r+x]));
+      b.max_tile_segments = std::max(b.max_tile_segments,plus(segments.at(x,y),single[size_t(y)*frame.r+x]));
       add(b.rank_pairs,times(n,n),"P4 rank pairs");
     }
     b.max_path_segments = std::min(b.max_path_segments,b.max_tile_segments);
@@ -796,6 +844,25 @@ void put_groups(Upload& u, const GroupTable& t, std::span<const Paint> paints, s
     to.insert(to.end(),{it.first,it.last,it.mask_first,t.parent[g],flags,t.end[g],0,0});
   }
 }
+// The memory a thread's builds share, one after another.
+struct Member {
+  U at, clips;
+  Paint paint;
+};
+struct Scratch {
+  std::vector<Draw> shown;  // `path`: an index in `names`
+  std::vector<PathName> names;
+  std::vector<const scene::Path32*> sources;  // null: a resource not decoded
+  std::vector<U> bits, starts;  // all names' words, and where each begins
+  std::vector<U> named;         // a table of indices by the names' hashes
+  std::vector<Member> members;
+  std::vector<const PathEntry*> paths;
+  std::vector<U> older, offsets;
+  curve::Stroker stroker;
+  OutlineKey outline;
+  StrokePlan plan;
+  TileCounts tiles;
+};
 }  // namespace
 
 void write_paths(const Upload& u, std::span<std::byte> to) {
@@ -833,13 +900,11 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
   Upload u;
   const float px = float(width)/frame.view->frame_size[0];
 
-  // The shown draws and the paths they name, each path once: `named` is a
-  // table of indices by the names' hashes.
-  std::vector<Draw> shown;  // `path`: an index here
-  std::vector<PathName> names;
-  std::vector<const scene::Path32*> sources;  // null: a resource not decoded
-  std::vector<U> bits, starts;  // all names' words, and where each begins
-  std::vector<U> named(std::bit_ceil(2*s.draws.size()+2),UINT32_MAX);
+  // The shown draws and the paths they name, each path once.
+  static thread_local Scratch scratch;
+  auto& [shown, names, sources, bits, starts, named, members, paths, older, offsets, stroker, outline, plan, counts] = scratch;
+  shown.clear(), names.clear(), sources.clear(), bits.clear(), starts.clear(), members.clear(), older.clear();
+  named.assign(std::bit_ceil(2*s.draws.size()+2),UINT32_MAX);
   // The path of the name from `start` in `bits`, which goes if it is not new.
   const auto path_of = [&](size_t start, const scene::Path32* src) {
     const std::span<const U> words(bits.data()+start,bits.size()-start);
@@ -858,7 +923,6 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     sources.push_back(src);
     return named[i];
   };
-  StrokePlan plan;
   std::map<ir::Hash,scene::Path32> decoded;
   auto decode = [&](const ir::Hash& hash) {
     auto [it,fresh] = decoded.try_emplace(hash);
@@ -866,12 +930,7 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     return &it->second;
   };
   std::vector<PlacedGradient> gradients;
-  // With groups: by shown draw its place in the step, its paint, and as a clip its group's end.
-  struct Member {
-    U at, clips;
-    Paint paint;
-  };
-  std::vector<Member> members;
+  // With groups, `members`: by shown draw its place in the step, its paint, and as a clip its group's end.
   size_t group = 0;
   U hidden = 0;  // draws before this one lie in a group that lets nothing through
   if (s.base) {
@@ -927,20 +986,19 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
 
   for (size_t i=0; i<names.size(); ++i)
     names[i].words = std::span(bits).subspan(starts[i],(i+1 < starts.size() ? starts[i+1] : bits.size())-starts[i]);
-  std::vector<const PathEntry*> paths(names.size());
-  Chunks made;
+  paths.assign(names.size(),nullptr);
+  Chunks made, once(kept ? kept->pool() : nullptr);
   if (kept) {
-    std::vector<U> older;
     for (auto& table : kept->find(names,paths,older)) u.held.push_back(std::move(table));
     for (U i : older) paths[i] = made.copy(*paths[i]);  // into the present table
   }
-  curve::Stroker stroker;
-  OutlineKey outline;
   for (size_t i=0; i<paths.size(); ++i) {
     if (paths[i]) continue;
+    const bool generated = scene::GeometryRef::Kind(names[i].words[0]) != scene::GeometryRef::Kind::Resource;
+    Chunks& to = kept && generated && !kept->again(names[i]) ? once : made;
     if (is_stroke(names[i])) {
       outline_key(names[i],outline);
-      paths[i] = made.pack(names[i],outline_contours(outline,*sources[i],stroker));
+      paths[i] = to.pack(names[i],outline_contours(outline,*sources[i],stroker));
     } else {
       const scene::Path32* src = sources[i];
       if (!src) {
@@ -948,15 +1006,15 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
         std::memcpy(&hash,names[i].words.data()+1,sizeof hash);
         src = decode(hash);
       }
-      paths[i] = made.pack(names[i],*src);
+      paths[i] = to.pack(names[i],*src);
     }
   }
-  u.held.insert(u.held.end(),made.all().begin(),made.all().end());
+  for (const Chunks* in : {&made,&once}) u.held.insert(u.held.end(),in->all().begin(),in->all().end());
   if (kept) kept->keep(made);
 
-  Summary summary(u,width,height,tolerance,lanes);
+  Summary summary(u,width,height,tolerance,lanes,counts);
   constexpr U kNone = UINT32_MAX;
-  std::vector<U> offsets(paths.size(),kNone);
+  offsets.assign(paths.size(),kNone);
   u.draws.reserve(shown.size());
   std::vector<U> places;  // with groups, by draw: its place in the step
   std::vector<Paint> paints;

@@ -4,6 +4,9 @@
 #include <flatbuffers/flatbuffers.h>
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <thread>
+
 namespace palladion::render::coverage2d::bin {
 namespace {
 using namespace scene;
@@ -106,6 +109,43 @@ TEST(Bin, KeptPathsGiveTheSameUploadAndAreSharedAcrossFrames) {
   EXPECT_GT(small.bytes(), 0u);
 }
 
+TEST(Bin, ManyWorkersOnePathStore) {
+  // Frames that share most of their paths, some of one frame only, from tables that keep giving way.
+  std::vector<std::shared_ptr<const FrameDescription>> frames;
+  std::vector<std::vector<uint32_t>> fresh;
+  const auto words = [](const Upload& u) {
+    std::vector<uint32_t> w(u.path_words);
+    write_paths(u, std::as_writable_bytes(std::span(w)));
+    return w;
+  };
+  for (int i = 0; i < 40; ++i) {
+    std::vector<Draw2> draws;
+    for (int k = 0; k < 60; ++k) {
+      draws.push_back(box());
+      const float at = float(k % 6 ? k+i/8 : 1000+60*i+k);
+      draws.back().geometry = GeometryRef::generated(make_path32({0,2,1,4}, {{-9,at/64},{9,-9},{0,14},{at/128,3}}));
+      if (k % 3 == 0) draws.back().stroke = Stroke{1};
+    }
+    frames.push_back(frame(draws));
+    fresh.push_back(words(build(*frames.back(), 0, 64, 64)));
+  }
+  for (const size_t bytes : {size_t(1) << 26, size_t(60) << 10}) {
+    PathStore store(bytes);
+    std::vector<std::thread> team;
+    std::atomic<int> wrong{0};
+    for (int id = 0; id < 8; ++id)
+      team.emplace_back([&, id] {
+        for (int round = 0; round < 6; ++round)
+          for (size_t i = size_t(id) % 5; i < frames.size(); ++i)
+            wrong += words(build(*frames[i], 0, 64, 64, {}, .05f, &store)) != fresh[i];
+      });
+    for (auto& t : team) t.join();
+    EXPECT_EQ(wrong, 0);
+    EXPECT_GT(store.bytes(), 0u);
+    EXPECT_LE(store.bytes(), bytes);
+  }
+}
+
 TEST(Bin, AStrokeIsPackedAsItsOutlineIs) {
   // Two contours a ring, a ring that closes by its ends alone, one that stays open, and points a
   // Metal device would read as zero.
@@ -130,7 +170,10 @@ TEST(Bin, AStrokeIsPackedAsItsOutlineIs) {
   curve::Contours same;
   for (size_t i = 0, at = 0; i < outline.verbs.size(); ++i) {
     if (outline.verbs[i] == 4) same.ends.push_back(uint32_t(at));
-    else same.points.push_back({outline.points[at][0], outline.points[at][1]}), ++at;
+    else for (uint8_t left = std::max<uint8_t>(outline.verbs[i], 1); left; --left, ++at) {
+      same.points.push_back({outline.points[at][0], outline.points[at][1]});
+      same.controls.push_back(left > 1);
+    }
   }
   ASSERT_EQ(same.ends.size(), 5u);
   Chunks chunks;
