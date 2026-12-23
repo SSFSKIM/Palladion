@@ -31,7 +31,7 @@ constexpr A kTileHead = 64, kOwnHead = 32;  // bytes
 constexpr U kOwnCount = 3, kOwnRest = 4;    // words of the latter
 
 // What a pass uses, by Push's field or the product's component.
-enum class Of : U { Values, Tiles, Own, Spare, Between, Width, Seen, Edge, Report, Surfaces, Scene, Light, Rest };
+enum class Of : U { Values, Tiles, Own, Spare, Between, Width, Seen, Edge, Report, K, S, More, Others, Scene, Light, Rest };
 struct Used {
   Of what;
   gpu::Access access;
@@ -46,17 +46,17 @@ constexpr U kList = 1000;
 const std::vector<Step>& steps() {
   using enum Of;
   static const std::vector<Step> all{
-      {"first", "csFirst", 8, {{Values, Read}, {Surfaces, Read}, {Scene, Read}, {Tiles, ReadWrite}, {Own, ReadWrite}, {Spare, Write}, {Width, Write},
+      {"first", "csFirst", 8, {{Values, Read}, {K, Read}, {S, Read}, {More, Read}, {Others, Read}, {Scene, Read}, {Tiles, ReadWrite}, {Own, ReadWrite}, {Spare, Write}, {Width, Write},
                                {Seen, Write}, {Edge, Write}, {Light, Write}, {Rest, Write}}},
       {"need", "csNeed", 64, {{Values, Read}, {Seen, Read}, {Tiles, ReadWrite}}},
-      {"rest", "csRest", kList, {{Tiles, Read, true}, {Values, Read}, {Surfaces, Read}, {Scene, Read}, {Spare, Read}, {Width, Read}, {Edge, ReadWrite},
+      {"rest", "csRest", kList, {{Tiles, Read, true}, {Values, Read}, {K, Read}, {S, Read}, {More, Read}, {Others, Read}, {Scene, Read}, {Spare, Read}, {Width, Read}, {Edge, ReadWrite},
                                  {Light, ReadWrite}, {Rest, ReadWrite}}},
       {"edges", "csEdges", 64, {{Values, Read}, {Edge, Read}, {Tiles, ReadWrite}}},
-      {"alone", "csAlone", kList + 4, {{Tiles, Read, true}, {Values, Read}, {Surfaces, Read}, {Edge, Read}, {Own, ReadWrite}, {Light, Read}, {Rest, Read}}},
-      {"own", "csOwn", kList, {{Own, Read, true}, {Values, Read}, {Surfaces, Read}, {Scene, Read}, {Light, ReadWrite}, {Rest, ReadWrite}}},
-      {"across", "csAcross", kList + 8, {{Tiles, Read, true}, {Values, Read}, {Surfaces, Read}, {Edge, Read}, {Spare, ReadWrite}, {Between, Write},
+      {"alone", "csAlone", kList + 4, {{Tiles, Read, true}, {Values, Read}, {K, Read}, {More, Read}, {Others, Read}, {Edge, Read}, {Own, ReadWrite}, {Light, Read}, {Rest, Read}}},
+      {"own", "csOwn", kList, {{Own, Read, true}, {Values, Read}, {K, Read}, {S, Read}, {More, Read}, {Others, Read}, {Scene, Read}, {Light, ReadWrite}, {Rest, ReadWrite}}},
+      {"across", "csAcross", kList + 8, {{Tiles, Read, true}, {Values, Read}, {K, Read}, {More, Read}, {Others, Read}, {Edge, Read}, {Spare, ReadWrite}, {Between, Write},
                                          {Light, Read}, {Rest, Read}}},
-      {"down", "csDown", kList + 4, {{Tiles, Read, true}, {Values, Read}, {Surfaces, Read}, {Edge, Read}, {Spare, Read}, {Between, Read},
+      {"down", "csDown", kList + 4, {{Tiles, Read, true}, {Values, Read}, {K, Read}, {More, Read}, {Others, Read}, {Edge, Read}, {Spare, Read}, {Between, Read},
                                      {Light, ReadWrite}, {Rest, ReadWrite}}}};
   return all;
 }
@@ -74,7 +74,10 @@ std::vector<SlotTemplate> slots() {
 }
 SlotRef slot(Of what) {
   switch (what) {
-    case Of::Surfaces: return SlotRef::input(0);
+    case Of::K: return SlotRef::input(0, 0, view3d::SurfacesK);
+    case Of::S: return SlotRef::input(0, 0, view3d::SurfacesS);
+    case Of::More: return SlotRef::input(0, 0, view3d::SurfacesMore);
+    case Of::Others: return SlotRef::input(0, 0, view3d::SurfacesRest);
     case Of::Scene: return SlotRef::input(1);
     case Of::Light: return SlotRef::output(Port::Main, kLight);
     case Of::Rest: return SlotRef::output(Port::Main, kRest);
@@ -188,10 +191,10 @@ void record(RecordContext& c) {
       case Of::Seen: p.seen = e->handle(at[0]); break;
       case Of::Edge: p.edge = e->handle(at[0]); break;
       case Of::Report: break;
-      case Of::Surfaces:
-        p.k = e->handle(at[view3d::SurfacesK]), p.s = e->handle(at[view3d::SurfacesS]), p.more = e->handle(at[view3d::SurfacesMore]);
-        p.others = e->address(at[view3d::SurfacesRest]);
-        break;
+      case Of::K: p.k = e->handle(at[0]); break;
+      case Of::S: p.s = e->handle(at[0]); break;
+      case Of::More: p.more = e->handle(at[0]); break;
+      case Of::Others: p.others = e->address(at[0]); break;
       case Of::Scene: p.scene = e->handle(at[0]); break;
       case Of::Light: p.light = e->handle(at[0]); break;
       case Of::Rest: p.rest = e->address(at[0]); break;

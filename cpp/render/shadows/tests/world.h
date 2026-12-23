@@ -100,8 +100,10 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
     f.slots = {{"values", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"looks", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"seen"}};
     PassTemplate p, q;
     p.name = "check";
-    p.uses = {{SlotRef::own(0), Read, cs}, {SlotRef::own(1), Read, cs}, {SlotRef::own(2), Write, cs}, {SlotRef::input(0), Read, cs}, {SlotRef::input(1), Read, cs}};
-    for (U e = 0; e < n[0].inputs[2].size(); ++e) p.uses.push_back({SlotRef::input(2, std::int32_t(e)), Read, cs});
+    p.uses = {{SlotRef::own(0), Read, cs}, {SlotRef::own(1), Read, cs}, {SlotRef::own(2), Write, cs}, {SlotRef::input(1), Read, cs}};
+    for (U k = 0; k < 4; ++k) p.uses.push_back({SlotRef::input(0, 0, k), Read, cs});
+    for (U e = 0; e < n[0].inputs[2].size(); ++e)
+      for (U k = 0; k < 2; ++k) p.uses.push_back({SlotRef::input(2, std::int32_t(e), k), Read, cs});
     q.name = "back", q.kind = gpu::PassKind::Copy;
     q.uses = {{SlotRef::own(2), Read, copy}, {SlotRef::output(), Write, copy}};
     f.passes = {p, q};
@@ -148,15 +150,15 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
     auto* e = c.open();
     if (!e) return;
     const auto& d = *regions::FrameContext::from(c.frame).description;
-    const auto& in = c.uses[3];
+    const auto in = [&](U component) { return c.uses[4 + component][0]; };
     CheckPush p{};
-    p.k = e->handle(in[view3d::SurfacesK]), p.s = e->handle(in[view3d::SurfacesS]), p.more = e->handle(in[view3d::SurfacesMore]);
-    p.others = e->address(in[view3d::SurfacesRest]);
-    for (std::size_t j = 5; j < c.uses.size(); ++j) p.first[j - 5] = e->handle(c.uses[j][0]), p.rest[j - 5] = e->address(c.uses[j][1]);
+    p.k = e->handle(in(view3d::SurfacesK)), p.s = e->handle(in(view3d::SurfacesS)), p.more = e->handle(in(view3d::SurfacesMore));
+    p.others = e->address(in(view3d::SurfacesRest));
+    for (std::size_t j = 0; 8 + 2 * j < c.uses.size(); ++j) p.first[j] = e->handle(c.uses[8 + 2 * j][0]), p.rest[j] = e->address(c.uses[9 + 2 * j][0]);
     // By the place among those that cast, which the kernel counts by.
     for (U j = 0; j < casting_lamps(*d.scene3).size(); ++j) p.where |= (j + 1) << 4 * j;
     p.room = ~0u;
-    p.frame = e->address(c.uses[0][0]), p.looks = e->address(c.uses[1][0]), p.seen = e->address(c.uses[2][0]), p.scene = e->handle(c.uses[4][0]);
+    p.frame = e->address(c.uses[0][0]), p.looks = e->address(c.uses[1][0]), p.seen = e->address(c.uses[2][0]), p.scene = e->handle(c.uses[3][0]);
     if (ask->read)
       for (; p.row < c.height; p.row += ask->exact ? kBand : c.height)
         e->dispatch(c.pipelines[lets_through(*d.scene3).empty() ? 0 : 1], &p, sizeof p, (c.width + 7) / 8, ((ask->exact ? kBand : c.height) + 7) / 8);
