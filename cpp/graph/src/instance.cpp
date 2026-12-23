@@ -55,12 +55,20 @@ std::shared_ptr<gpu::Product> LocalResolver::find(const ir::Hash& key) const {
   return it == store_.end() ? nullptr : it->second.product;
 }
 
+/// Of one kind: the same texture, or as many bytes.
+static bool same_extent(const gpu::ComponentDesc& a, const gpu::ComponentDesc& b) {
+  return a.kind == gpu::SlotKind::Texture ? a.texture == b.texture : a.bytes == b.bytes;
+}
+static const char* kind_text(gpu::SlotKind k) {
+  return k == gpu::SlotKind::Texture ? "a texture" : k == gpu::SlotKind::Structure ? "structures" : "bytes";
+}
+
 static bool same_components(const gpu::Product& p, std::span<const gpu::ComponentDesc> c) {
   if (p.components() != c.size()) return false;
   for (std::size_t k = 0; k < c.size(); ++k) {
     const gpu::ComponentDesc& d = p.component(k);
     if (d.kind != c[k].kind) return false;
-    if (d.kind == gpu::SlotKind::Bytes ? d.bytes != c[k].bytes : !(d.texture == c[k].texture)) return false;
+    if (!same_extent(d, c[k])) return false;
   }
   return true;
 }
@@ -76,11 +84,15 @@ Resolution LocalResolver::resolve(const ProductRequest& r) {
   bool again = false;  // held and to be produced again: published whatever the policy
   if (auto it = store_.find(r.key); it != store_.end()) {
     Held& h = it->second;
+    const bool same = std::ranges::equal(h.names, r.names, [](const auto& a, const auto& b) { return a.lock() == b; });
     switch (h.product->state()) {
       case gpu::ProductState::Complete:
-      case gpu::ProductState::Producing: return {Answer::Read, h.product, h.split};
+      case gpu::ProductState::Producing:
+        if (same) return {Answer::Read, h.product, h.split};
+        again = true;
+        break;
       case gpu::ProductState::Empty:
-        if (same_components(*h.product, r.components)) {
+        if (same && same_components(*h.product, r.components)) {
           h.split = r.split;
           return {Answer::Publish, h.product, {}, own};
         }
@@ -94,7 +106,7 @@ Resolution LocalResolver::resolve(const ProductRequest& r) {
   if (!again && answer_absent() == Answer::Keep) return {Answer::Keep, nullptr, {}};
   auto p = device_->product(*budget_, r.components, r.label);
   if (p->state() == gpu::ProductState::Refused) return {Answer::Keep, nullptr, {}};
-  store_[r.key] = {p, r.split};
+  store_[r.key] = {p, r.split, {r.names.begin(), r.names.end()}};
   return {Answer::Publish, p, {}, own};
 }
 
@@ -409,7 +421,7 @@ void fill_lifetimes(Unit& u, const std::vector<std::uint32_t>& slot_of, const st
   for (std::uint32_t s = 0; s < g.slots.size(); ++s) {
     gpu::SlotDecl& d = g.slots[s];
     if (lifetimes[s].size() < (always[s] ? 1u : 2u) || d.memory != gpu::Memory::Scratch) continue;
-    if (d.kind == gpu::SlotKind::Bytes && d.bytes < 4) continue;
+    if (d.kind == gpu::SlotKind::Structure || (d.kind == gpu::SlotKind::Bytes && d.bytes < 4)) continue;
     if (d.kind == gpu::SlotKind::Texture)
       d.texture.usage |= d.texture.format == gpu::Format::Depth32Float ? gpu::kTexDepthTarget : gpu::kTexColorTarget;
     std::sort(lifetimes[s].begin(), lifetimes[s].end());
@@ -752,7 +764,9 @@ class Build {
     w.frame = frame_of(ctx_.plan->nodes[w.node].frame);
     std::tie(w.width, w.height) = raster(w.node);
     d.caps.clear();
-    for (const std::string& role : w.fragment->capacities) d.caps.push_back({kind_name, w.implementation, role, ctx_.preset->key});
+    const ir::Hash node = w.fragment->node_capacities ? w.nodes.back()->hash : ir::Hash{};
+    for (const std::string& role : w.fragment->capacities)
+      d.caps.push_back({kind_name, w.implementation, role, ctx_.preset->key, node});
   }
 
   /// A capacity's learned value: what a retry asked for, else (with `capacities` on) the table's, read once per
@@ -821,7 +835,7 @@ class Build {
       const Form* form = ctx_.registry->form(ctx_.plan->products[q].form);
       std::vector<std::uint64_t> bytes(form ? form->components.size() : 0, 0);
       for (const Piece& pc : pieces_of(q, w.shadow))
-        if (pc.desc.kind == gpu::SlotKind::Bytes && pc.component < bytes.size()) bytes[pc.component] += pc.desc.bytes;
+        if (pc.desc.kind != gpu::SlotKind::Texture && pc.component < bytes.size()) bytes[pc.component] += pc.desc.bytes;
       return bytes;
     };
     w.sizes.link_output_bytes.clear();
@@ -985,7 +999,8 @@ class Build {
     return {};
   }
 
-  std::string draft_node(std::uint32_t i, bool with_ids, Draft& d) {
+  /// `published`: its fragment for a published product, where it has one (Executable::plan_published).
+  std::string draft_node(std::uint32_t i, bool with_ids, Draft& d, bool published = false) {
     const PlanNode& pn = ctx_.plan->nodes[i];
     const std::uint32_t m = I_.picks[i];
     const Implementation* impl = ctx_.registry->implementation(pn.shape.kind, pn.members[m]);
@@ -994,7 +1009,9 @@ class Build {
     d.w.node = i;
     d.w.member = m;
     d.w.exec = &impl->exec;
-    d.w.fragment = with_ids ? &pn.ids_fragments[m] : &pn.fragments[m];
+    d.w.fragment = with_ids                                              ? &pn.ids_fragments[m]
+                   : published && has_published(pn, m) ? &*pn.published_fragments[m]
+                                                                         : &pn.fragments[m];
     d.w.ids = with_ids;
     d.w.links = {i};
     d.w.implementation = impl->id;
@@ -1063,13 +1080,13 @@ class Build {
   /// Why `x`, an implementation of node `links[0]` or a fused form over `links`, does not fit this frame, over each
   /// fragment the frame may record of it; none where it does.
   std::optional<Misfit> misfit(const Executable& x, const std::vector<std::uint32_t>& links, const Fragment& plain,
-                               const Fragment* with_ids) {
+                               const Fragment* with_ids, const Fragment* published = nullptr) {
     std::vector<const Node*> nodes;
     for (std::uint32_t v : links) nodes.push_back(gnode(v));
     const std::uint32_t node = links.back();
     const auto [w, h] = raster(node);
     const void* frame = frame_of(ctx_.plan->nodes[node].frame);
-    for (const Fragment* f : {&plain, with_ids}) {
+    for (const Fragment* f : {&plain, with_ids, published}) {
       if (!f) continue;
       const FitContext c{nodes, *f, w, h, frame, bound_ps_, ceiling_ps_, by_rows(x, node)};
       if (x.fits(c) && !c.misfit.defect) continue;
@@ -1223,7 +1240,8 @@ class Build {
       if (I_.settled[i].picked) continue;  // a retry keeps its pick, and asks nothing again
       const Implementation* x = checked_ ? ctx_.registry->implementation(pn.shape.kind, pn.members[m]) : nullptr;
       if (x && x->exec.fits)
-        if (std::optional<Misfit> why = misfit(x->exec, {i}, pn.fragments[m], pn.shape.ids ? &pn.ids_fragments[m] : nullptr)) {
+        if (std::optional<Misfit> why = misfit(x->exec, {i}, pn.fragments[m], pn.shape.ids ? &pn.ids_fragments[m] : nullptr,
+                                               has_published(pn, m) ? &*pn.published_fragments[m] : nullptr)) {
           if (why->defect) return refuse(Refusal::Kind::Defect, i, who(i) + ", implementation '" + x->id + "': " + why->text);
           unfit.push_back({x->id, std::move(*why)});
           continue;
@@ -1263,8 +1281,18 @@ class Build {
       if (!match_check_[c] || std::find(links.begin(), links.end(), i) == links.end()) continue;
       if (std::string e = check_match(c); !e.empty()) return e;
     }
+    return draft_own(i, true);
+  }
+
+  static bool has_published(const PlanNode& pn, std::uint32_t m) {
+    return m < pn.published_fragments.size() && pn.published_fragments[m];
+  }
+
+  /// The node's own draft and its products' pieces, with its fragment for a published product where it has one.
+  std::string draft_own(std::uint32_t i, bool published) {
+    const PlanNode& pn = ctx_.plan->nodes[i];
     Draft& d = draft_[i];
-    if (std::string e = draft_node(i, false, d); !e.empty()) return e;
+    if (std::string e = draft_node(i, false, d, published); !e.empty()) return e;
     d.outputs.clear();
     if (d.w.exec->outputs) {
       std::vector<std::optional<std::uint64_t>> l;
@@ -1275,6 +1303,14 @@ class Build {
       if (q)
         if (std::string e = layout(*q); !e.empty()) return e;
     return {};
+  }
+
+  /// The product at `q` is kept: its node's production is a private one's, laid out as such.
+  std::string keep(std::uint32_t q) {
+    const PlanProduct& pp = ctx_.plan->products[q];
+    I_.answers[q].answer = Answer::Keep;
+    if (pp.port != Port::Main || !has_published(ctx_.plan->nodes[pp.node], I_.picks[pp.node])) return {};
+    return draft_own(pp.node, false);
   }
 
   // ---- A product's pieces as this frame produces it: its form's components, a byte component cut into parts of at
@@ -1300,6 +1336,7 @@ class Build {
         layout_[q].push_back(pc);
         continue;
       }
+      const bool structures = comp.kind == gpu::SlotKind::Structure;
       std::uint64_t bytes = std::uint64_t(comp.record_bytes) * rw * rh;
       if (port < d.outputs.size() && c < d.outputs[port].size() && d.outputs[port][c])
         bytes = d.outputs[port][c];
@@ -1307,6 +1344,19 @@ class Build {
         return refuse(Refusal::Kind::Defect, pp.node,
                       who(pp.node) + ": it writes Records, and its implementation gives no size for component '" +
                           comp.name + "' (Executable::outputs): a table has no raster to size it by");
+      else if (structures)
+        return refuse(Refusal::Kind::Defect, pp.node,
+                      who(pp.node) + ": its implementation gives no size for component '" + comp.name +
+                          "' (Executable::outputs), which holds structures: only a structure's description says it");
+      if (structures) {
+        Piece pc;
+        pc.component = c;
+        pc.desc.kind = gpu::SlotKind::Structure;
+        pc.desc.bytes = bytes;
+        pc.desc.label = label;
+        layout_[q].push_back(pc);
+        continue;
+      }
       if (pp.port == Port::Main && ctx_.plan->nodes[pp.node].shape.type.structure == Structure::Records &&
           bytes % comp.record_bytes != 0)
         return refuse(Refusal::Kind::Defect, pp.node,
@@ -1395,6 +1445,13 @@ class Build {
         stack.pop_back();
         const std::uint32_t v = P.products[q].node;
         if (std::string e = ensure(v); !e.empty()) return e;
+        // Of structures that name its inputs', those first: what they are decides what it can be (Form::names_inputs).
+        for (const std::uint32_t in : named_by(q)) {
+          if (std::string e = ensure(P.products[in].node); !e.empty()) return e;
+          if (std::string e = ask(in); !e.empty()) return e;
+          const ProductAnswer& a = I_.answers[in];
+          if (a.asked && a.answer == Answer::Publish && !a.hosted && queued.insert(in).second) todo.push_back({in, {in}});
+        }
         if (std::string e = ask(q); !e.empty()) return e;
         const ProductAnswer& a = I_.answers[q];
         if (a.hosted && unit != kFrameUnit) return cannot_host(q, unit);
@@ -1432,22 +1489,44 @@ class Build {
     return q && !held_elided(*q) ? q : std::nullopt;
   }
 
+  /// The products whose structures those in product `q` name, each once, in its node's port order; none where its form
+  /// names none (Form::names_inputs).
+  std::vector<std::uint32_t> named_by(std::uint32_t q) const {
+    std::vector<std::uint32_t> out;
+    const PlanProduct& pp = ctx_.plan->products[q];
+    const Form* form = ctx_.registry->form(pp.form);
+    if (!form || !form->names_inputs || pp.port != Port::Main) return out;
+    for (const auto& port : ctx_.plan->nodes[pp.node].wiring)
+      for (const ShapeInput& in : port)
+        if (const std::optional<std::uint32_t> u = producer(in)) {
+          const std::uint32_t p = *ctx_.plan->nodes[*u].main;
+          const Form* f = ctx_.registry->form(ctx_.plan->products[p].form);
+          if (f && std::ranges::any_of(f->components, [](const Component& c) { return c.kind == gpu::SlotKind::Structure; }) &&
+              std::ranges::find(out, p) == out.end())
+            out.push_back(p);
+        }
+    return out;
+  }
+
   /// The resolver's answer for a product stored Shared, asked once.
   std::string ask(std::uint32_t q) {
     const Plan& P = *ctx_.plan;
     const PlanProduct& pp = P.products[q];
     ProductAnswer& a = I_.answers[q];
-    if (pp.storage != Storage::Shared || a.asked || a.carried || a.held) return {};
+    if (pp.storage != Storage::Shared || a.asked || a.carried || a.held || a.names_private) return {};
     a.offset_read = pp.offset_read;
     if (held_elided(q)) {  // a retry that comes to it is making its match's product, and takes that match again
       a.held = true;
-      a.answer = Answer::Keep;
-      return {};
+      return keep(q);
     }
     if (carried_anywhere(q)) {  // a retry: kept by a unit (the frame's or a producer's) and carried, so answered keep
       a.carried = true;
-      a.answer = Answer::Keep;
-      return {};
+      return keep(q);
+    }
+    const std::vector<std::uint32_t> names = named_by(q);
+    if (std::ranges::any_of(names, [&](std::uint32_t in) { return !I_.answers[in].product; })) {
+      a.names_private = true;
+      return keep(q);
     }
     a.key = asked_key(*ctx_.graph, *ctx_.canonical, P, *ctx_.preset, ctx_.render_epoch, q);
     ProductRequest req;
@@ -1459,6 +1538,7 @@ class Build {
     req.fresh = no_reuse_;
     req.offset_read = pp.offset_read;
     req.place_read = pp.place_read;
+    for (const std::uint32_t in : names) req.names.push_back(I_.answers[in].product);
     if (elidable_[q])
       if (std::string e = would_elide(q, req.elidable); !e.empty()) return e;
     Resolution r = ctx_.resolver->resolve(req);
@@ -1473,10 +1553,14 @@ class Build {
     // split that does not describe its product, a product to publish into other than the request's) is untyped.
     if (r.answer == Answer::Read) return adopt(q, r.split.empty() ? req.split : r.split);
     if (r.answer == Answer::Publish) return check_published(q);
-    return {};
+    return keep(q);
     return {};
   }
 
+  static std::string component_text(const gpu::ComponentDesc& c) {
+    if (c.kind == gpu::SlotKind::Texture) return texture_text(c.texture);
+    return std::to_string(c.bytes) + (c.kind == gpu::SlotKind::Structure ? " bytes of structures" : " bytes");
+  }
   static std::string texture_text(const gpu::TextureDesc& t) {
     std::string o = "format " + std::to_string(std::uint32_t(t.format)) + " at " + std::to_string(t.width) + "x" +
                     std::to_string(t.height);
@@ -1511,13 +1595,15 @@ class Build {
       const auto own = std::find_if(mine.begin(), mine.end(), [&](const Piece& x) { return x.component == c; });
       if (comp.kind == gpu::SlotKind::Texture && split[c] != 1)
         return what + ": " + cname + ", a texture, was stored in " + std::to_string(split[c]) + " slots";
+      if (comp.kind == gpu::SlotKind::Structure && split[c] != 1)
+        return what + ": " + cname + ", structures, was stored in " + std::to_string(split[c]) + " slots";
       if (comp.kind == gpu::SlotKind::Bytes && split[c] == 0) return what + ": " + cname + " was stored in no slot";
       for (std::uint32_t part = 0; part < split[c]; ++part, ++k) {
         const gpu::ComponentDesc& d = prod.component(k);
         if (d.kind != comp.kind)
           return refuse(Refusal::Kind::Defect, pp.node,
-                        what + ": " + cname + " is stored as " + (d.kind == gpu::SlotKind::Texture ? "a texture" : "bytes") +
-                            ", and this frame reads " + (comp.kind == gpu::SlotKind::Texture ? "a texture" : "bytes"));
+                        what + ": " + cname + " is stored as " + kind_text(d.kind) + ", and this frame reads " +
+                            kind_text(comp.kind));
         if (comp.kind == gpu::SlotKind::Texture) {
           if (!(d.texture == own->desc.texture))
             return refuse(Refusal::Kind::Defect, pp.node,
@@ -1554,12 +1640,10 @@ class Build {
     for (std::size_t k = 0; k < layout_[q].size(); ++k) {
       const gpu::ComponentDesc& d = prod.component(k);
       const gpu::ComponentDesc& want = layout_[q][k].desc;
-      const bool same = d.kind == want.kind && (d.kind == gpu::SlotKind::Bytes ? d.bytes == want.bytes : d.texture == want.texture);
+      const bool same = d.kind == want.kind && same_extent(d, want);
       if (!same)
         return what + ": its component " + std::to_string(k) + " ('" + want.label + "') is " +
-               (d.kind == gpu::SlotKind::Bytes ? std::to_string(d.bytes) + " bytes" : texture_text(d.texture)) +
-               ", and this frame produces " +
-               (want.kind == gpu::SlotKind::Bytes ? std::to_string(want.bytes) + " bytes" : texture_text(want.texture));
+               component_text(d) + ", and this frame produces " + component_text(want);
     }
     return {};
   }
@@ -2087,7 +2171,7 @@ class Build {
     if (shadow) {
       // A shadow production's main product: frame-local, read by other shadow productions only, never kept.
       d.own = gpu::Ownership::FrameLocal;
-      d.memory = d.kind == gpu::SlotKind::Bytes ? form->components[pc.component].memory : gpu::Memory::Scratch;
+      d.memory = form->components[pc.component].memory;
       auto key = product_slot_key(pp.node, pp.port, pc.component, pc.part, true);
       if (!key) {
         a.error = "product " + std::to_string(q) + "'s piece " + std::to_string(k) + kPastKeyRoom;
@@ -2123,7 +2207,7 @@ class Build {
       }
     } else {
       d.own = gpu::Ownership::FrameLocal;
-      d.memory = d.kind == gpu::SlotKind::Bytes ? form->components[pc.component].memory : gpu::Memory::Scratch;
+      d.memory = form->components[pc.component].memory;
       auto key = product_slot_key(pp.node, pp.port, pc.component, pc.part, false);
       if (!key) {
         a.error = "product " + std::to_string(q) + "'s piece " + std::to_string(k) + kPastKeyRoom;
@@ -2156,6 +2240,8 @@ class Build {
     if (st.kind == gpu::SlotKind::Bytes) {
       d.memory = st.memory;
       d.bytes = std::max<std::uint64_t>(work.sizes.slots[t], 4);
+    } else if (st.kind == gpu::SlotKind::Structure) {
+      d.bytes = std::max<std::uint64_t>(work.sizes.slots[t], 256);
     } else {
       const auto& ext = work.sizes.extents[t];
       d.texture = {st.format, ext[0] ? ext[0] : work.width, ext[1] ? ext[1] : work.height, 1, 1, st.samples, st.usage};
@@ -2191,6 +2277,7 @@ class Build {
     const SlotRef& r = u.slot;
     std::vector<std::pair<std::uint32_t, bool>> out;
     const bool per_rep = u.parts == UseTemplate::kPerRepetition;
+    const std::uint32_t u_stages = u.stages;  // `u` is a producer below
     const auto pieces = [&](std::uint32_t q, std::uint32_t component, bool shadow) {
       const std::vector<Piece>& all = bound_pieces(a, q, shadow);
       for (std::uint32_t k = 0; k < all.size(); ++k) {
@@ -2225,6 +2312,9 @@ class Build {
         } else {
           // A shadow production reads the main product this unit holds, else its producer's shadow production's.
           pieces(*prod.main, r.component, work.shadow && !main_here_[*u]);
+          // Rays asked of structures that name others read those too (Form::names_inputs).
+          if (u_stages & gpu::kStageCompute)
+            for (const std::uint32_t q : named_by(*prod.main)) pieces(q, SlotRef::kAll, false);
         }
         break;
       }
@@ -4937,6 +5027,7 @@ std::string Instance::print() const {
       const gpu::SlotDecl& d = g.slots[s];
       o += "  slot " + std::to_string(s) + " " + u.labels.slots[s] + " " + own_name(d.own) + " ";
       if (d.kind == gpu::SlotKind::Bytes) o += std::string(mem_name(d.memory)) + " " + std::to_string(d.bytes) + "B";
+      else if (d.kind == gpu::SlotKind::Structure) o += "structures " + std::to_string(d.bytes) + "B";
       else o += "tex " + std::to_string(d.texture.width) + "x" + std::to_string(d.texture.height) + " fmt " +
                 std::to_string(std::uint32_t(d.texture.format)) + " x" + std::to_string(d.texture.samples);
       if (d.own == gpu::Ownership::FrameLocal) o += " key " + std::to_string(d.key);
@@ -5001,9 +5092,9 @@ std::string Instance::print() const {
         o += "work " + std::to_string(w) + " node " + std::to_string(works[w].node) + " pass '" +
              works[w].fragment->passes[t].name + "': 0 chunks\n";
   for (std::size_t q = 0; q < answers.size(); ++q)
-    if (answers[q].asked || answers[q].carried || answers[q].held)
+    if (answers[q].asked || answers[q].carried || answers[q].held || answers[q].names_private)
       o += "product " + std::to_string(q) + " " + (answers[q].carried ? std::string("carried") : name(answers[q].answer)) +
-           (answers[q].elided ? " elided" : "") + (answers[q].offset_read ? " offset-read" : "") + "\n";
+           (answers[q].names_private ? " names-private" : "") + (answers[q].elided ? " elided" : "") + (answers[q].offset_read ? " offset-read" : "") + "\n";
   if (!chains.empty()) {
     o += "chains";
     for (std::uint32_t c : chains) o += " " + std::to_string(c);

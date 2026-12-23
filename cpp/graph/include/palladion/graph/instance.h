@@ -164,6 +164,10 @@ struct ProductRequest {
   /// Its place is read at an offset, so other frames' graphs likely read it too (a host node a neighbour reads).
   bool place_read = false;
   std::int32_t frame = 0;  // the frame of its node, as an offset from this frame
+  /// Of a form whose structures name its inputs' (Form::names_inputs): those inputs' products, as answered before it. A
+  /// stored one is an answer only if it was published with these very products, in this order; one that names others is
+  /// of no use to anybody and is replaced. Kept is always an answer.
+  std::vector<std::shared_ptr<gpu::Product>> names;
   /// Kept, it would be elided: a match that fits (Executable::fits) and that no answer so far rules out covers it, were
   /// every product not yet asked for kept too. Published, it is made by its node's own work and that match is not taken.
   bool elidable = false;
@@ -217,10 +221,12 @@ class FirstChooser final : public Chooser {
 
 /// A capacity's id: the kind, the implementation and the role, with the preset key, never the node, so what one frame
 /// needed serves the next, whose node has another hash, and never another output size. A fused form's kind is its
-/// links' kinds joined by '+', its implementation the fused form's id.
+/// links' kinds joined by '+', its implementation the fused form's id. `node` is the node's hash where the fragment
+/// says its capacities are the node's own (Fragment::node_capacities), and zero otherwise.
 struct CapacityId {
   std::string kind, implementation, role;
   ir::Hash preset;
+  ir::Hash node{};
   auto operator<=>(const CapacityId&) const = default;
 };
 
@@ -265,6 +271,7 @@ class LocalResolver final : public Resolver {
   struct Held {
     std::shared_ptr<gpu::Product> product;
     std::vector<std::uint32_t> split;
+    std::vector<std::weak_ptr<gpu::Product>> names;  // ProductRequest::names
   };
   gpu::Device* device_;
   gpu::Budget* budget_;
@@ -690,6 +697,7 @@ struct ProductAnswer {
   Answer answer = Answer::Keep;
   bool carried = false;      // a retry: kept by a unit of the previous instance and carried; answered keep, not asked
   bool held = false;         // a retry: a match an earlier attempt took elides it, and this one takes it; answered keep, not asked
+  bool names_private = false;  // its structures name one this frame keeps (Form::names_inputs); answered keep, not asked
   bool elided = false;       // kept, and a match the instance took covers it
   bool offset_read = false;  // a port with an offset reaches it (ProductRequest::offset_read)
   ir::Hash key;

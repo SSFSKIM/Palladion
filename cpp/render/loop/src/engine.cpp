@@ -526,11 +526,14 @@ struct Engine::StreamRt {
   std::thread th;      // changed under eM_: joined once its job is let go of. The rest stays: the core's index names it
 };
 
+static std::uint64_t componentBytes(const gpu::ComponentDesc& c) {
+  return c.kind == gpu::SlotKind::Texture ? gpu::textureBytes(c.texture) : c.bytes;
+}
 // What a product of these components charges the derived budget, as Core::productAccepted counts it.
 static std::uint64_t productCharge(const std::vector<gpu::ComponentDesc>& components) {
   std::uint64_t total = 0;
   for (const gpu::ComponentDesc& c : components)
-    total += ((c.kind == gpu::SlotKind::Bytes ? c.bytes : gpu::textureBytes(c.texture)) + 255) & ~std::uint64_t(255);
+    total += (componentBytes(c) + 255) & ~std::uint64_t(255);
   return total;
 }
 
@@ -546,7 +549,7 @@ class Engine::Resolver final : public graph::Resolver {
       const gpu::ComponentDesc& a = p.component(i);
       const gpu::ComponentDesc& b = r.components[i];
       if (a.kind != b.kind || a.bytes != b.bytes) return false;
-      if (a.kind != gpu::SlotKind::Bytes && !(a.texture == b.texture)) return false;
+      if (a.kind == gpu::SlotKind::Texture && !(a.texture == b.texture)) return false;
     }
     return true;
   }
@@ -632,8 +635,17 @@ class Engine::Resolver final : public graph::Resolver {
     if (const auto c = claims.find(k); c != claims.end()) {
       const auto it = e_.products_.find({k, c->second.gen});
       if (it != e_.products_.end()) {
+        const bool named = std::ranges::equal(it->second.names, r.names, [](const auto& a, const auto& b) { return a.lock() == b; });
+        const ClaimState at = c->second.state;
+        if (!named && !renewing && at != ClaimState::Failed && at != ClaimState::Abandoned) {
+          // What its structures name has been made again, so nobody can read it any more: left for a new one, or where
+          // an attempt still holds it, made privately here.
+          if (!e_.core_.evictProduct(k, c->second.gen)) return graph::Resolution{};
+          left = std::move(e_.products_.extract(it).mapped().product);
+          return std::nullopt;
+        }
         offer.stored = c->second.gen;
-        offer.sameLayout = sameLayout(*it->second.product, it->second.split, r);
+        offer.sameLayout = named && sameLayout(*it->second.product, it->second.split, r);
       }
     }
     auto s = e_.core_.productAsk(att_, walk, k, offer);
@@ -658,19 +670,19 @@ class Engine::Resolver final : public graph::Resolver {
                                 : "the derived budget refused product '" + r.label + "': " + p->refusal();
       }
       if (!s.saveLineage) e_.productLineage_.erase(k);
-      if (s.pin) e_.products_[{k, s.gen}] = {std::move(p), r.split, productCharge(r.components), 0};
+      if (s.pin)
+        e_.products_[{k, s.gen}] = {std::move(p), r.split, productCharge(r.components), 0, {r.names.begin(), r.names.end()}};
     }
     const auto reply = [&](graph::Resolution answer) {
       if (e_.productProbe_) e_.productProbe_->after(k, s.gen, answer, walk, waitOn);
       return answer;
     };
     if (!s.pin) return reply({});
-    auto& [p, split, charge, used] = e_.products_.at({k, s.gen});
+    auto& [p, split, charge, used, names] = e_.products_.at({k, s.gen});
     used = ++e_.useClock_;
     std::vector<std::uint64_t> bytes;
     for (std::size_t i = 0; i < p->components(); ++i) {
-      const auto& c = p->component(i);
-      bytes.push_back(c.kind == gpu::SlotKind::Bytes ? c.bytes : gpu::textureBytes(c.texture));
+      bytes.push_back(componentBytes(p->component(i)));
     }
     e_.core_.productAccepted(walk, k, s, bytes);
     if (s.answer == Resolved::Publish) {
@@ -2819,6 +2831,8 @@ bool Engine::remakeForRecord(const Effect& e, Event& r) {
         x->request.key = answer.key;
         x->request.label = answer.product->label();
         x->request.split = it->second.split;
+        for (const auto& n : it->second.names)
+          if (auto p = n.lock()) x->request.names.push_back(std::move(p));
         for (std::size_t i = 0; i < answer.product->components(); ++i)
           x->request.components.push_back(answer.product->component(i));
         for (std::uint32_t u = 0; u < fresh->units.size(); ++u) {
