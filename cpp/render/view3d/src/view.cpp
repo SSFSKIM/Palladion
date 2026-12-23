@@ -821,7 +821,7 @@ void join_cards(RecordContext& c) {
   auto* e = c.open();
   if (!e) return;
   const auto addr = [&](U i) { return e->address(c.uses[i][0]); };
-  e->bump({4, 0, U(c.sizes.slots[Nodes] / 4), 8 * U(f.pictures->cards.size()), 0, gpu::BumpForm::Guarded});
+  e->bump({4, 0, U(c.sizes.slots[Nodes] / 4), 8 * abi::kFlatNodes, 0, gpu::BumpForm::Guarded});
   abi::Resolve push{};
   push.step = addr(0), push.draws = addr(1), push.heads = addr(2), push.nodes = addr(3), push.report = addr(4) + offsetof(Report, samples);
   push.opaque_color = addr(5), push.opaque_draw = e->handle(c.uses[6][0]), push.opaque_depth = e->handle(c.uses[7][0]);

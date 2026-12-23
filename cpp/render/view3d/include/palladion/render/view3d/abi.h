@@ -48,6 +48,7 @@ static_assert(sizeof(SortCards) == 64);
 inline constexpr std::uint32_t kRunTiles = 16;  // the most tiles of one run
 inline constexpr std::uint32_t kRunBytes = 8, kCardDraws = 32;  // of a run, and of what follows the pictures' addresses
 inline constexpr std::uint32_t kBin = 8;  // px
+inline constexpr std::uint32_t kFlatNodes = 8;  // the most nodes that flat things joining a list ask for at once
 inline constexpr std::uint32_t kAddresses = 14;  // addresses.slang's, a dispatch
 struct Addresses {
   std::uint64_t to;

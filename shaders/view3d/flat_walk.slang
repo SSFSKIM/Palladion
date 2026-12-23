@@ -147,38 +147,39 @@ void flatsOver(int2 p, inout uint4 words[4]) {
         words[s] = uint4(packHalf2(o.r, o.g), packHalf2(o.b, left * ow.w), packHalf2(r.r, r.g), packHalf2(r.b, 0.0));
     }
 }
-// Where the pixel has a list they join it, in any order: how many links they add. The nodes are taken at once; their
-// counter lies before the report, and a negative step from a pointer reaches other memory on an L4, so its address is
-// worked out in 64 bits.
+// Where the pixel has a list they join it, in any order: how many links they add. The nodes are taken eight at a time
+// (abi.h's kFlatNodes); their counter lies before the report, and a negative step from a pointer reaches other memory on
+// an L4, so its address is worked out in 64 bits.
+static const uint kFlatNodes = 8u;
 uint flatsJoin(int2 p, uint pixel) {
     CardDraws* draws = cardDraws(gRes.shaded, cardPictures(gRes.shaded)[0]);
     if (draws->words == 0u) return 0u;
     FlatBits any = FlatBits(draws, p);
     if (!any.more()) return 0u;
     const FlatGround ground = FlatGround(p);
-    uint links = 0u, base = 0u;
-    [ForceUnroll] for (uint pass = 0u; pass < 2u; ++pass) {
-        uint n = 0u;
-        for (FlatBits bits = FlatBits(draws, p); bits.more();) {
-            const Flat f = flatAt(bits.next(), p, ground);
-            if (f.samples == 0u) continue;
-            if (pass == 1u) {
-                const float4 v = flatLight(f);
-                uint* w = gRes.nodes + base + 8u * n;
-                w[0] = n == 0u ? gRes.heads[pixel] : base / 8u + n;
-                w[1] = asuint(f.z.x), w[2] = asuint(f.z.y), w[3] = asuint(f.z.z);
-                w[4] = f.draw << 16, w[5] = packHalf2(v.r, v.g), w[6] = packHalf2(v.b, v.a), w[7] = f.samples;
+    uint all = 0u;
+    for (FlatBits bits = FlatBits(draws, p); bits.more();) all += flatAt(bits.next(), p, ground).samples != 0u ? 1u : 0u;
+    if (all == 0u) return 0u;
+    BumpCounter* pool = (BumpCounter*)(uint64_t(gRes.report) - 16ull);
+    uint n = 0u, base = 0u, head = gRes.heads[pixel];
+    for (FlatBits bits = FlatBits(draws, p); bits.more() && n < all;) {
+        const Flat f = flatAt(bits.next(), p, ground);
+        if (f.samples == 0u) continue;
+        if (n % kFlatNodes == 0u) {
+            const uint take = min(all - n, kFlatNodes);
+            base = bumpTakeGuarded(pool, 8u * take);
+            if (bumpRefused(base)) {  // the frame is drawn again with a pool for all of them
+                bumpRest(pool, 8u * (all - n - take));
+                break;
             }
-            ++n;
         }
-        if (pass == 0u) {
-            if (n == 0u) return 0u;
-            base = bumpTakeGuarded((BumpCounter*)(uint64_t(gRes.report) - 16ull), 8u * n);
-            if (bumpRefused(base)) return 0u;
-        } else {
-            links = n;
-        }
+        const float4 v = flatLight(f);
+        uint* w = gRes.nodes + base + 8u * (n % kFlatNodes);
+        w[0] = head, w[1] = asuint(f.z.x), w[2] = asuint(f.z.y), w[3] = asuint(f.z.z);
+        w[4] = f.draw << 16, w[5] = packHalf2(v.r, v.g), w[6] = packHalf2(v.b, v.a), w[7] = f.samples;
+        head = base / 8u + n % kFlatNodes + 1u;
+        ++n;
     }
-    gRes.heads[pixel] = base / 8u + links;
-    return links;
+    gRes.heads[pixel] = head;
+    return n;
 }
