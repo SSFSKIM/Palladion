@@ -3,8 +3,9 @@
 //
 //   words   P's records as they are (record.h; offsets in a record are local)
 //   paints  the table of paint_layout.h: a row per draw index, clear draws
-//           included, then one for the base if the step has one, then what
-//           the gradients' rows name
+//           included, then those of draws that took over a group (groups.h),
+//           then one for the base if the step has one, then what the
+//           gradients' rows name, then kEndWords for each of the groups' ends
 //   tiles   the lists below, one after another, each in ascending tile order
 //
 //   empty   a tile no draw reaches: its number. Y5 is the base's, or zero,
@@ -14,11 +15,16 @@
 //   values  a FlatValue each; tiles in a row with the same entries share one
 //   edged   a tile with an edged entry, or wholly inside a gradient: number,
 //           its record's first word in `words`
-//   complex an edged tile with a complex pixel, again: the same pair. The
+//   few     such a tile whose groups hold levels: two at most, so one below
+//           the one that is drawn into
+//   many    the same of more, up to kMostLevels
+//   complex, few_complex, many_complex
+//           those of the three with a complex pixel, again: the same pair. The
 //           record's kHasComplex alone does not put a tile here, since two
 //           edged entries set it even where no pixel is complex.
 //
-// Empty, flat and edged tiles together are all the frame's tiles, once each.
+// Empty, flat, edged, few and many tiles together are all the frame's tiles,
+// once each; the last three lists are one after another.
 // Where the lists begin is not in the stream; the node pushes it.
 #pragma once
 #include "palladion/render/coverage2d/cpu.h"
@@ -26,6 +32,9 @@
 namespace palladion::render::coverage2d {
 
 // Everything a kernel loops over in one tile, by its loops' trip counts.
+constexpr uint32_t kFewLevels = 2, kMostLevels = 16;
+constexpr uint32_t kEndWords = 4;  // the opacity in 2^-24 and as a float, blend | mask << 4, 0
+
 struct TileWork {
   uint32_t entries = 0;        // the record's, solids included
   uint32_t payload = 0;        // words: simple ones for the edged list, masks for the complex
@@ -51,15 +60,19 @@ struct ListWork {
 
 struct TileLists {
   uint32_t width = 0, height = 0, tiles_x = 0;
-  TileList empty, flat, values, edged, complex;
-  ListWork edged_work, complex_work;
+  TileList empty, flat, values, edged, few, many, complex, few_complex, many_complex;
+  ListWork edged_work, complex_work;  // of all three lists
+  uint64_t level_entries = 0;         // more in tiles with levels: a tile's entries and batch entries, by its levels
+  uint64_t most_level_entries = 0;    // of one tile
   std::vector<uint32_t> tiles;  // the stream
-  bool plain = true;            // Paints::plain
+  bool plain = true;            // Paints::plain, and no tile holds levels
   uint32_t base = 0;            // 1 + the row of the base; 0: none
   FlatValue nothing{};          // of a tile no draw reaches
   PaintTable paints;            // after the rows
+  uint32_t ends = 0;            // the first word of the groups' ends in the paint table
 };
 
+// Throws where a tile holds more than kMostLevels.
 TileLists tile_lists(const CpuStep& step);
 // Whether a tile has one value: no edge meets it, and no gradient covers it.
 bool one_value(const CpuStep& step, size_t tile);

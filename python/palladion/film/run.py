@@ -49,6 +49,11 @@ SAMPLES = 48_000  # a second of the mix: where music begins in its file
 INSIDE = R.FILM_SHOT  # in the environment of a film's scenes: a film there is refused
 
 
+def _environment(film: Film) -> dict[str, str]:
+    """Of a scene's own process."""
+    return {**os.environ, INSIDE: "1", R.FILM_LOOK: film.look or ""}
+
+
 def _say(text: str) -> None:
     print(f"palladion: {text}", file=sys.stderr, flush=True)
 
@@ -75,7 +80,7 @@ def pick(film: Film, flags: argparse.Namespace, argv: list[str] | None, script):
         only.add_argument("--scene")
         _, others = only.parse_known_args(argv)
         command = [sys.executable, *subprocess._args_from_interpreter_flags(), path, *names, *others]
-        environment = {**os.environ, INSIDE: "1"}
+        environment = _environment(film)
         if argv is not None:  # a test's, which is not to be replaced
             raise SystemExit(subprocess.run(command, env=environment).returncode)
         sys.stdout.flush()
@@ -88,6 +93,9 @@ def pick(film: Film, flags: argparse.Namespace, argv: list[str] | None, script):
     if isinstance(scene, Film) or not hasattr(scene, "to_wire"):
         _say(f"--scene {shot.name}: the function gave {type(scene).__name__}, not a scene")
         raise SystemExit(EXIT_USAGE)
+    core = getattr(scene, "core", scene)
+    if core.look is None:
+        core.look = film.look
     return scene
 
 
@@ -225,31 +233,25 @@ def music_rows(film: Film, shown: list[tuple[int, int]], rate: Fraction) -> tupl
     return rows, wrong
 
 
-def _music_blobs(music: tuple[Music, ...], script: Path, store) -> tuple[list[str], list[str]]:
-    """Each file's digest, once it is in `store`, by the rule for any file that a script names: inside the
-    film's project it is read as it is now, and one from outside it is in the film's lock directory, by
-    `palladion-materializer import`. And what is wrong, a line for each. MaterializerError where the
+def _music_blobs(music: tuple[Music, ...], script: Path, store) -> tuple[list[str | None], list[str]]:
+    """Each file's digest, once it is in `store`, and what is wrong, a line for each. MaterializerError where the
     project can't be told."""
-    from palladion_materializer.blobstore.resolve import resolve_asset
+    from palladion.sound import SoundFiles, why
     from palladion_materializer.codes import ASSET_NOT_IMPORTED, MaterializerError
     from palladion_materializer.formats import LockDirectory, find_project
     from palladion_materializer.formats.lockfile import lock_dir_for
 
-    project, directory = find_project(script), LockDirectory(lock_dir_for(script))
-    lock = directory.load() if directory.path.is_dir() else None
-    found: dict[str, str] = {}
-    wrong = []
+    files = SoundFiles(script.parent, find_project(script).root, LockDirectory(lock_dir_for(script)), store)
+    found, wrong = [], []
     for m in music:
-        path = os.path.join(script.parent, m.path)
         try:
-            if path not in found:
-                found[path] = resolve_asset(path, project.root, lock, store).removeprefix("sha256:")
+            found.append(files.digest(m.path))
         except (OSError, MaterializerError) as e:
             if isinstance(e, MaterializerError) and e.code != ASSET_NOT_IMPORTED:
                 raise
-            why = f"{path}: {e.strerror or e}" if isinstance(e, OSError) else e
-            wrong.append(f"{m.site[0]}:{m.site[1]}: music {m.name}: {why}")
-    return [found.get(os.path.join(script.parent, m.path)) for m in music], wrong
+            found.append(None)
+            wrong.append(f"{m.site[0]}:{m.site[1]}: music {m.name}: {why(os.path.join(script.parent, m.path), e)}")
+    return found, wrong
 
 
 def film_file(film: Film, built: list[Built], shown: list[tuple[int, int]], music: list[dict], out: Path) -> dict:
@@ -321,7 +323,7 @@ def _build(film: Film, flags: argparse.Namespace, script: Path, out: Path, build
 
     if ahead is not None:
         ahead.begin()
-    builder.run(list(runs.values()), ended, environment=dict(os.environ))
+    builder.run(list(runs.values()), ended, environment=_environment(film))
     return {name: runs[name] for name in film.scenes}
 
 
@@ -563,11 +565,13 @@ def _pictures(film: Film, flags: argparse.Namespace, runner: Runner, built: list
             if plan.rehearsed:
                 runner.report["rehearsal"] = plan.rehearsed
             cache = not flags.no_cache
-            ok = runner.encode(file, _video(flags, runner.out, runner.stem, bool(plan.rehearsed)), flags.preset, size,
-                               sink=flags.sink, bits=flags.bits, cache=cache, cache_write=cache and flags.cache_write,
-                               narrated=True, held=held) and ok  # `master` in the report is the join of a silent film too
-            if held is not None and held.failed:
-                runner.report["ahead"].update(used=False, why="it failed")
+            try:
+                ok = runner.encode(file, _video(flags, runner.out, runner.stem, bool(plan.rehearsed)), flags.preset, size,
+                                   sink=flags.sink, bits=flags.bits, cache=cache, cache_write=cache and flags.cache_write,
+                                   narrated=True, held=held) and ok  # `master` in the report is the join of a silent film too
+            finally:
+                if held is not None and held.failed:
+                    runner.report["ahead"].update(used=False, why="it failed")
     except (DaemonError, VerifyError) as e:
         _say(str(e))
         failed = isinstance(e, JobFailed)  # the daemon answered: the job's error

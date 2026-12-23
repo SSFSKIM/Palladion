@@ -401,7 +401,7 @@ def test_two_at_once_one_of_them_fresh(bench):
     assert package(scripts[0]) == package(scripts[1]) is not None
 
 
-def test_another_start_up_environment_or_a_changed_sdk_file_is_a_fresh_run_and_a_new_keeper(tmp_path):
+def test_another_start_up_environment_is_a_fresh_run_and_a_changed_sdk_file_is_the_one_used(tmp_path):
     """On a copy of the SDK, which the test may change."""
     b = Bench(tmp_path)
     copy = tmp_path / "sdk" / "python"
@@ -411,21 +411,23 @@ def test_another_start_up_environment_or_a_changed_sdk_file_is_a_fresh_run_and_a
     try:
         time.sleep(.2)  # the copy is older than the load
         b.spare_ready()
-        script = b.script("scene", DOT)
+        script = b.script("scene", "import palladion.chart.bars as bars\nprint(getattr(bars, 'ADDED', None))\n" + DOT)
 
-        def process():
-            code, _, err = b.preview(script)
+        def run():
+            code, said, err = b.preview(script)
             assert code == 0, err
-            return json.loads((script.parent / "scene.out/report.json").read_text())["builder"]["process"]
+            return json.loads((script.parent / "scene.out/report.json").read_text())["builder"]["process"], said
 
         b.env["PYTHONHASHSEED"] = "0"
-        assert process() == "fresh"
+        assert run() == ("fresh", "None\n")
         b.spare_ready()
         chart = copy / "palladion" / "chart" / "bars.py"
-        chart.write_text(chart.read_text() + "\n")
-        assert process() == "fresh"
-        time.sleep(.2)
-        b.spare_ready()
+        for n in range(3):
+            time.sleep(2 * (n > 0))  # the first write falls into the next spare's load, the others after it
+            chart.write_text(chart.read_text() + f"ADDED = {n}\n")
+            assert run()[1] == f"{n}\n"  # whichever process ran it
+            time.sleep(.2)
+            b.spare_ready()
     finally:
         b.close()
 

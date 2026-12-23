@@ -128,11 +128,36 @@ std::vector<std::array<uint64_t, 2>> row_hashes(const scene::FrameDescription& f
   if (s.base) Words{scratch}.all(base_colour(*s.base));
   scratch.push_back(2);  // the tiles' words end in 1
   std::vector<std::array<uint64_t, 2>> rows(size_t((height + kTile - 1) / kTile), hash(scratch));
-  for (const auto* d : s.draws) {
-    if (!(d->color[3] * d->opacity > 0) || !scene::composed_shows(*d, s.header)) continue;
+  // A draw in groups has them in its hash: which they are, their values, and whether it is their picture, clip or mask.
+  struct Open {
+    const scene::DrawGroup* group;
+    std::array<uint64_t, 2> id;
+    bool masks(size_t draw) const { return group->mask != scene::MaskKind::None && draw >= group->mask_first; }
+  };
+  std::vector<Open> open;
+  size_t next = 0;
+  for (size_t i = 0; i < s.draws.size(); ++i) {
+    const auto* d = s.draws[i];
+    while (!open.empty() && open.back().group->last <= i) open.pop_back();
+    for (; next < s.groups.size() && s.groups[next].first <= i; ++next) {
+      const auto& g = s.groups[next];
+      if (g.last <= i) continue;
+      const auto& [first, last, mask_first, mask, clipped, isolate, blend, opacity] = g;  // each field by name
+      scratch = {uint32_t(next), uint32_t(mask), clipped, isolate, uint32_t(blend), std::bit_cast<uint32_t>(opacity), !open.empty()};
+      if (!open.empty()) {
+        const auto& [around, id] = open.back();
+        scratch.push_back(open.back().masks(i));
+        for (const uint64_t v : id) scratch.insert(scratch.end(), {uint32_t(v), uint32_t(v >> 32)});
+      }
+      open.push_back({&g, hash(scratch)});
+    }
+    const bool clip = !open.empty() && open.back().group->clipped && open.back().group->first == i;
+    if ((!(d->color[3] * d->opacity > 0) && !clip) || !scene::composed_shows(*d, s.header)) continue;
     const auto [low, high] = reach(*d, s.header, px, height, resources);
     if (low > high || high < 0 || low >= height) continue;
-    const auto id = digest(*d, s.header, scratch);
+    auto id = digest(*d, s.header, scratch);
+    if (!open.empty())
+      for (size_t k = 0; k < 2; ++k) id[k] = mixed(mixed(id[k]) ^ open.back().id[k]) + 2 * open.back().masks(i) + clip;
     const size_t last = std::min(size_t(std::min(high, double(height))) / kTile, rows.size() - 1);
     for (size_t r = size_t(std::max(low, 0.)) / kTile; r <= last; ++r)
       for (size_t k = 0; k < 2; ++k) rows[r][k] = mixed(rows[r][k] ^ id[k]);  // in paint order
@@ -150,11 +175,13 @@ std::vector<std::array<uint64_t, 2>> row_hashes(const TileLists& lists, const Cp
   if (!step.keyed()) throw std::logic_error("coverage2d: the rows of a step drawn without keys");
   const Coverage v = step.view();
   const auto list = [&](const TileList& l) { return std::span(lists.tiles).subspan(l.first, 2 * size_t(l.count)); };
-  const auto flat = list(lists.flat), edged = list(lists.edged);
+  const auto flat = list(lists.flat);
+  const std::array edged{list(lists.edged), list(lists.few), list(lists.many)};
   std::vector<std::array<uint64_t, 2>> out(v.index.size() / lists.tiles_x);
   const Paints paints = step.paints();
   std::vector<uint32_t> words;
-  size_t f = 0, e = 0;
+  size_t f = 0;
+  std::array<size_t, 3> e{};
   for (size_t row = 0; row < out.size(); ++row) {
     const size_t end = (row + 1) * lists.tiles_x;
     words.assign(rest.begin(), rest.end());
@@ -168,13 +195,20 @@ std::vector<std::array<uint64_t, 2>> row_hashes(const TileLists& lists, const Cp
       words.insert(words.end(), value.begin(), value.end());
     }
     // An edged tile's key holds its place.
-    for (; e < edged.size() && edged[e] < end; e += 2) {
-      const size_t t = edged[e];
+    for (size_t k = 0; k < edged.size(); ++k)
+     for (; e[k] < edged[k].size() && edged[k][e[k]] < end; e[k] += 2) {
+      const size_t t = edged[k][e[k]];
       const Record r = v.tile(t);
       const auto entries = r.subspan(r[1] & kHasComplex ? 10 : 2, r[0]);
       words.insert(words.end(), v.index[t].key.begin(), v.index[t].key.end());
       words.push_back(r[0]);
       for (const uint32_t entry : entries) {
+        if (entry >= kBorder) {  // what kind it is, the key holds
+          if ((entry & ~kBorder) >> kBorderShift != 2) continue;
+          const auto& [fixed, opacity, blend, mask] = paints.groups->ends[entry & kEndMask];
+          words.insert(words.end(), {std::bit_cast<uint32_t>(opacity), blend | uint32_t(mask) << 4});
+          continue;
+        }
         const Paint& p = paints[entry & kIndexMask];
         for (const float c : p.color) words.push_back(std::bit_cast<uint32_t>(c));
         words.push_back(p.what);

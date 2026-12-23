@@ -9,8 +9,9 @@
 //   canonical encodings do (every field but the entity, scalars by their bits), a
 //   kernel's params per step slice. A node whose evaluation no later step runs again
 //   draws at each later step its step-0 draws, the same objects (Realizer::overlay).
-// - What is not per step (the background, exposure, lights, materials, which Tier-1
-//   draws and cards exist, a card's draws) is read at the shutter's opening, step 0.
+// - What is not per step (the background, exposure, materials, which Tier-1 draws and
+//   cards exist, a card's draws) is read at the shutter's opening, step 0. A lamp, the sky
+//   and the fill hold the distinct values they take over the steps (frame_light.h).
 // - Tier 1 is view-relative: the world's axes with the origin at the camera's
 //   position at step 0. A frame with no Tier-1 draw and no card holds the empty
 //   section, a zero exposure and the sentinel camera.
@@ -100,9 +101,12 @@
 #include <utility>
 
 #include "palladion/eval/curve_clip.h"
+#include "palladion/ir/draw_groups.h"
 #include "palladion/ir/hash.h"
 #include "palladion/ir/self_check.h"
 #include "palladion/ir/snapshot.h"
+#include "frame_light.h"
+#include "groups.h"
 #include "scene_impl.h"
 
 namespace palladion::eval {
@@ -220,8 +224,6 @@ void collapse(std::vector<S::Mat4f>& v) {
   if (std::all_of(v.begin(), v.end(), [&](const S::Mat4f& m) { return same(m, v[0]); })) v.resize(1);
 }
 
-double z_order(double z) { return std::isnan(z) ? 0.0 : z; }
-
 template <class T>
 bool same_bits(const T& a, const T& b) {
   return std::memcmp(&a, &b, sizeof(T)) == 0;
@@ -251,7 +253,7 @@ bool same_gradient(const S::GradientPaintT* a, const S::GradientPaintT* b) {
 }
 
 void set_blend(S::Draw2DT& d, const NodePrep& p) {
-  if (p.blend != S::BlendMode::Normal) d.blend = p.blend;
+  if (p.draw_blend() != S::BlendMode::Normal) d.blend = p.blend;
 }
 
 /// What `d` paints with, a draw of node `n` with this colour property and alpha, and how it blends; false where its
@@ -265,6 +267,7 @@ bool painted(S::Draw2DT& d, const EvaluatedNode& n, const NodePrep& p, S::Proper
     d.paint.Set(std::move(paint));
     return true;
   };
+  if (p.part == S::Part::Clip) return solid({}, 1);  // its paint shows nowhere, so it is always the same one
   const std::optional<EvaluatedGradient>* use =
       n.paints ? (color == S::PropertyId::FillColor ? &n.paints->fill : &n.paints->stroke) : nullptr;
   if (!use || !*use) return solid(n[color], alpha);
@@ -338,7 +341,9 @@ bool same_step(const S::OverlayStepT& a, const S::OverlayStepT& b) {
   if (a.draws.size() != b.draws.size()) return false;
   for (std::size_t k = 0; k < a.draws.size(); ++k)
     if (a.draws[k] != b.draws[k] && !same_draw(*a.draws[k], *b.draws[k])) return false;  // a shared draw is itself
-  return true;
+  return a.groups.size() == b.groups.size() &&
+         std::equal(a.groups.begin(), a.groups.end(), b.groups.begin(),
+                    [](const S::DrawGroup& x, const S::DrawGroup& y) { return same_bits(x, y); });
 }
 
 /// A draw that read a path that is not complete: the node, the step's time and why
@@ -422,12 +427,17 @@ class Realizer {
     S::FrameSnapshotT& s = frame.tree();
     s.tier1 = tier1();
     s.view = view(s.tier1->draws.empty() && s.tier1->cards.empty());
+    if (shows_light(*s.tier1)) s.view->look = e_.look;
     overlay(frame);
     // Draws that blend in a frame without 3D lie on the background (snapshot.fbs OverlayStep.base).
     if (e_.blends && s.tier1->draws.empty() && s.tier1->cards.empty() &&
         std::any_of(s.overlay->steps.begin(), s.overlay->steps.end(), [](const auto& step) {
-          return std::any_of(step->draws.begin(), step->draws.end(),
-                             [](const auto& d) { return d->blend.has_value(); });
+          return ir::blends_with_ground(
+              step->draws.size(), [&](std::size_t i) { return step->draws[i]->blend.value_or(S::BlendMode::Normal); },
+              [&](const auto& take) {
+                for (const S::DrawGroup& g : step->groups)
+                  take(g.first(), g.last(), ir::isolates(g.isolate(), g.opacity(), g.blend(), g.mask()), g.blend());
+              });
         }))
       for (auto& step : s.overlay->steps) step->base = std::make_unique<S::Vec3f>(*s.view->background);
   }
@@ -460,7 +470,7 @@ class Realizer {
     std::vector<std::uint32_t> order(siblings.begin(), siblings.end());
     const auto key = [&](std::uint32_t i) {
       const EvaluatedNode& n = steps_.node(k, i);
-      return std::pair{z_order(n[S::PropertyId::ZIndex][0]), z_order(n[S::PropertyId::PaintRank][0])};
+      return paint_key(prep(i).part, n[S::PropertyId::ZIndex][0], n[S::PropertyId::PaintRank][0]);
     };
     std::stable_sort(order.begin(), order.end(), [&](std::uint32_t a, std::uint32_t b) { return key(a) < key(b); });
     for (std::uint32_t i : order) {
@@ -686,16 +696,35 @@ class Realizer {
 
   /// A node's fill and stroke draws, path-local -> `frame` (an inverse world, or
   /// identity for the screen). `scene`, for an overlay draw: the state whose relative()
-  /// gives a node under the view group its scene map (Draw2D.scene_map).
+  /// gives a node under the view group its scene map (Draw2D.scene_map). A clip gives one draw whatever it is: where
+  /// nothing of it is left (no points, or none by the view), a path without points, inside which nothing shows.
   void draws(const EvaluatedNode& n, std::uint32_t i, std::int64_t time, const Mat4& transform,
              std::vector<std::unique_ptr<S::Draw2DT>>& out, const StepScene* scene = nullptr) const {
-    if (!opacity_shows(n.opacity)) return;
+    const std::size_t drawn = out.size(), refused = unresolved_.size();
+    drawn_by(n, i, time, transform, out, scene);
+    if (prep(i).part != S::Part::Clip || out.size() != drawn || unresolved_.size() != refused) return;
+    constexpr float identity[6] = {1, 0, 0, 1, 0, 0};
+    const S::Affine2f at(flatbuffers::span<const float, 6>{identity});
+    auto d = std::make_unique<S::Draw2DT>();
+    painted(*d, n, prep(i), S::PropertyId::FillColor, 1, nullptr);
+    d->entity = prep(i).entity;
+    d->geometry.Set(S::InlinePathT{});
+    d->transform = std::make_unique<S::Affine2f>(at);
+    if (scene && prep(i).in_view) d->scene_map = std::make_unique<S::Affine2f>(at);
+    d->fill_rule = prep(i).fill_rule;
+    d->opacity = 1;
+    out.push_back(std::move(d));
+  }
+  void drawn_by(const EvaluatedNode& n, std::uint32_t i, std::int64_t time, const Mat4& transform,
+                std::vector<std::unique_ptr<S::Draw2DT>>& out, const StepScene* scene) const {
+    const bool clip = prep(i).part == S::Part::Clip;  // its fill region alone, whatever its paint
+    if (!clip && !opacity_shows(n.opacity)) return;
     if (prep(i).lattice) return lattice(n, i, out, scene);
-    const float opacity = f32(clamp01(n.opacity));
-    const bool fills = fill_shows(n[S::PropertyId::FillOpacity][0]);
-    const bool strokes = stroke_shows(stroke_width(n), n[S::PropertyId::StrokeOpacity][0]);
+    const float opacity = clip ? 1.0f : f32(clamp01(n.opacity));
+    const bool fills = clip || fill_shows(n[S::PropertyId::FillOpacity][0]);
+    const bool strokes = !clip && stroke_shows(stroke_width(n), n[S::PropertyId::StrokeOpacity][0]);
     if (!fills && !strokes) return;
-    const float fill = f32(clamp01(n[S::PropertyId::FillOpacity][0]));
+    const float fill = clip ? 1.0f : f32(clamp01(n[S::PropertyId::FillOpacity][0]));
     const float width = f32(stroke_width(n));
     const float stroke = f32(clamp01(n[S::PropertyId::StrokeOpacity][0]));
     if (n.geometry.path && !n.geometry.path->complete) {
@@ -791,7 +820,7 @@ class Realizer {
       const StepScene sc = steps_.step(k);
       o->steps.push_back(std::make_unique<S::OverlayStepT>());
       S::OverlayStepT& step = *o->steps.back();
-      paint(k, e_.roots, [&](std::uint32_t i) {
+      const auto draw = [&](std::uint32_t i) {
         if (!prep(i).draws_2d() || prep(i).embedding != S::Embedding::Screen) return;
         const EvaluatedNode& n = steps_.node(k, i);
         if (held_node.empty() || !held_node[i]) return draws(n, i, sc.time, n.world, step.draws, &sc);
@@ -810,7 +839,19 @@ class Realizer {
         } else {  // not reached at step 0 (paint skipped it): drawn as its own
           draws(n, i, sc.time, n.world, step.draws, &sc);
         }
-      });
+      };
+      if (e_.grouped.empty()) {
+        paint(k, e_.roots, draw);
+      } else {
+        GroupRuns runs(e_);
+        paint(k, e_.roots, [&](std::uint32_t i) {
+          const std::size_t before = step.draws.size();
+          draw(i);
+          runs.add(e_.group_of[i], std::uint32_t(step.draws.size() - before));
+        });
+        step.groups = runs.made([&](std::uint32_t i) -> const EvaluatedNode& { return steps_.node(k, i); },
+                                [&](std::uint32_t i) { return steps_.node(k, i).visible; });
+      }
       if (reference_ && steps() > 1) {
         flatbuffers::FlatBufferBuilder fbb;
         fbb.ForceDefaults(true);
@@ -839,6 +880,12 @@ class Realizer {
 
   // -- Tier 1 ---------------------------------------------------------------------
 
+  /// Ink is drawn unlit: what light there is, and its look, shows on scene-referred draws and cards alone.
+  static bool shows_light(const S::Tier1SectionT& t) {
+    const auto lit = [](const auto& x) { return x->domain == S::RadiometricDomain::SceneReferred; };
+    return std::any_of(t.draws.begin(), t.draws.end(), lit) || std::any_of(t.cards.begin(), t.cards.end(), lit);
+  }
+
   std::unique_ptr<S::Tier1SectionT> tier1() const {
     auto t = std::make_unique<S::Tier1SectionT>();
     const EvaluatedScene& s0 = steps_.scenes[0];
@@ -852,30 +899,46 @@ class Realizer {
       if (p.card == std::int32_t(i))
         if (auto c = card(i)) t->cards.push_back(std::move(c));
     }
-    t->environment = std::make_unique<S::Vec3f>(0, 0, 0);
-    if (t->draws.empty() && t->cards.empty()) return t;
-    double env[3] = {0, 0, 0};
-    for (std::uint32_t i = 0; i < e_.nodes.size(); ++i) {
-      const EvaluatedNode& n = s0.nodes[i];
-      if (prep(i).kind != S::NodeKind::Light || !n.visible) continue;
-      const auto& color = n[S::PropertyId::LightColor];
-      const double strength = n[S::PropertyId::Illuminance][0];
-      if (prep(i).light == S::LightKind::Environment) {
-        for (int k = 0; k < 3; ++k) env[k] = env[k] + color[k] * strength;
-        continue;
+    if (!shows_light(*t)) return t;
+    std::vector<std::uint32_t> lights;
+    for (std::uint32_t i = 0; i < e_.nodes.size(); ++i)
+      if (prep(i).kind == S::NodeKind::Light) lights.push_back(i);
+    LightSteps steps(e_, lights);
+    for (std::size_t k = 0; k < steps_.size(); ++k)
+      steps.add(origin_, [&](std::uint32_t i) -> const EvaluatedNode& { return steps_.node(k, i); },
+                [&](std::uint32_t i) -> const Mat4& { return steps_.node(k, i).world; });
+    const FrameLight light = steps.done();
+    const auto vec = [](const std::array<float, 3>& v) { return S::Vec3f(v[0], v[1], v[2]); };
+    for (const FrameLight::Lamp& l : light.lamps) {
+      const NodePrep& p = prep(l.node);
+      auto lamp = std::make_unique<S::LampT>();
+      lamp->kind = p.light;
+      lamp->angular_size = p.angular_size;
+      lamp->width = p.width;
+      lamp->height = p.height;
+      lamp->two_sided = p.two_sided;
+      lamp->casts_shadows = p.casts_shadows;
+      for (const ir::LampValue& v : l.value.values) {
+        auto value = std::make_unique<S::LampValueT>();
+        value->direction = std::make_unique<S::Vec3f>(vec(v.direction));
+        if (p.light == S::LightKind::Rectangle) value->place = std::make_unique<S::Mat4f>(flatbuffers::span<const float, 16>(v.place));
+        value->color = std::make_unique<S::Vec3f>(vec(v.color));
+        value->strength = v.strength;
+        lamp->values.push_back(std::move(value));
       }
-      // Towards the light: the light shines along its local -Z.
-      double d[3] = {n.world[8], n.world[9], n.world[10]};
-      const double length = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-      if (length > 0)
-        for (double& v : d) v = v / length;
-      auto light = std::make_unique<S::DirectionalLightT>();
-      light->direction = std::make_unique<S::Vec3f>(f32(d[0]), f32(d[1]), f32(d[2]));
-      light->color = std::make_unique<S::Vec3f>(f32(color[0]), f32(color[1]), f32(color[2]));
-      light->illuminance = f32(strength);
-      t->lights.push_back(std::move(light));
+      lamp->steps = l.value.steps;
+      t->lamps.push_back(std::move(lamp));
     }
-    t->environment = std::make_unique<S::Vec3f>(f32(env[0]), f32(env[1]), f32(env[2]));
+    if (!light.sky.dark()) {
+      t->sky = std::make_unique<S::SkyLightT>();
+      for (const ir::SkyValue& v : light.sky.values) t->sky->values.push_back(S::SkyValue(vec(v.overhead), vec(v.horizon), vec(v.ground)));
+      t->sky->steps = light.sky.steps;
+    }
+    if (!light.fill.dark()) {
+      t->fill = std::make_unique<S::FillLightT>();
+      for (const auto& v : light.fill.values) t->fill->values.push_back(vec(v));
+      t->fill->steps = light.fill.steps;
+    }
     return t;
   }
 
@@ -921,6 +984,22 @@ class Realizer {
     d->material->metalness = f32(n[S::PropertyId::Metalness][0]);
     d->material->roughness = f32(n[S::PropertyId::Roughness][0]);
     d->material->emission = std::make_unique<S::Vec3f>(f32(emission[0]), f32(emission[1]), f32(emission[2]));
+    if (const float share = p.color_by ? f32(clamp01(n[S::PropertyId::ColorByShare][0])) : 0; share > 0) {
+      const NodePrep::ColorByPrep& by = *p.color_by;
+      if (share == 1) d->material->base_color = std::make_unique<S::Vec4f>(0, 0, 0, alpha);
+      auto c = std::make_unique<S::ValueColorT>();
+      c->value = by.value;
+      c->low = by.low;
+      c->high = by.high;
+      c->share = share;
+      c->stops = std::make_unique<S::GradientStopsT>();
+      c->stops->interpolation = by.interpolation;
+      for (const auto& [place, rgb] : by.stops) {
+        c->stops->places.push_back(place);
+        c->stops->colors.push_back(S::Vec4f(rgb[0], rgb[1], rgb[2], 1));
+      }
+      d->material->color_by = std::move(c);
+    }
     d->translucent = alpha < 1.0f;
     d->domain = p.domain == S::RadiometricDomain::Inherit ? S::RadiometricDomain::SceneReferred : p.domain;
     if (d->domain == S::RadiometricDomain::DisplayReferred) {  // drawn unlit: these show nothing
@@ -929,6 +1008,7 @@ class Realizer {
       d->material->emission = std::make_unique<S::Vec3f>(0, 0, 0);
     }
     d->double_sided = p.double_sided;
+    d->casts_shadows = p.casts_shadows && d->domain == S::RadiometricDomain::SceneReferred;
     return d;
   }
 

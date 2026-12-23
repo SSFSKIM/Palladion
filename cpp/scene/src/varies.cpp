@@ -179,7 +179,7 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
   auto subtree = [&](std::uint32_t root) {
     std::vector<std::uint32_t> out{root};
     for (std::size_t k = 0; k < out.size(); ++k)
-      for (std::uint32_t c : e.nodes[out[k]].children) out.push_back(c);
+      for (std::uint32_t c : e.content[out[k]]) out.push_back(c);
     return out;
   };
   // From `m` up to just below `frame` (kWorldFrame: to the root).

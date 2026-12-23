@@ -486,11 +486,11 @@ TEST(CoverageNode, EveryLoopHasAPrice) {
       names.insert(n.name);
     }
     EXPECT_EQ(names, (std::set<std::string>{kEdgedTiles, kEdgedEntries, kEdgedPayload, kEdgedDepth, kComplexTiles,
-                                            kComplexEntries, kComplexMasks, kComplexDepth}));
+                                            kComplexEntries, kComplexMasks, kComplexDepth, kLevelEntries}));
     EXPECT_GT(r.compose.fixed.value(), 0u);
     EXPECT_GT(r.compose.unit.value(), 0u);
     EXPECT_EQ(r.compose.provenance, graph::Cost::Provenance::Provisional);
-    EXPECT_EQ(r.compose.dispatches, 4u);
+    EXPECT_EQ(r.compose.dispatches, 8u);
     EXPECT_GT(r.ids.value(), 0u);
   }
   EXPECT_EQ(cost_rows().size(), std::size(kClasses));

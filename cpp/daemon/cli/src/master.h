@@ -27,8 +27,8 @@ struct MasterOptions {
   std::vector<std::filesystem::path> chunk_dirs;  // of chunks made elsewhere (PictureOptions::from)
   std::vector<std::string> accepted_builds;       // and the engine builds they may be of
   bool json = false;  // print the result as one JSON object, in place of the line for a reader
-  // Everything is made, but the finished files get their names only at the line "publish" on standard input. Any other
-  // line, or its end, is a refusal: the run stops, and `out` stays as it was.
+  // Everything is made, but the finished files get their names only at the line "publish" on standard input, which stays
+  // open after it. Any other line, or its end before they have them, is a refusal: the run stops, and `out` stays as it was.
   bool hold = false;
 };
 

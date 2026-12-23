@@ -195,6 +195,37 @@ TEST(SceneValidate, AFrameWithout3DThatBlendsLiesOnItsBackground) {
   EXPECT_TRUE(names(of(screen, background, true), "overlay.steps[0].base: present"));
 }
 
+TEST(SceneValidate, GroupsNestAndLieOnTheirOwnBase) {
+  const Vec3 background = {0.25f, 0.5f, 0.75f};
+  Draw2 screen = square(1);
+  screen.blend = S::BlendMode::Screen;
+  const auto of = [&](std::vector<DrawGroup> groups, std::optional<Vec3> base = std::nullopt, Draw2 fourth = square(3)) {
+    DescriptionBuilder b;
+    View v = sentinel_view();
+    v.background = background;
+    b.view(std::move(v));
+    b.overlay_step({square(0), square(1), square(2), std::move(fourth), square(4)}, std::nullopt, base, std::move(groups));
+    return validate_description(*b.finish(), 1);
+  };
+  const DrawGroup outer{.first = 1, .last = 5, .clipped = true}, masked{.first = 2, .last = 5, .mask_first = 4, .mask = MaskKind::Alpha};
+  EXPECT_EQ(messages(of({outer, masked, {.first = 4, .last = 5, .opacity = 0.5f}})), "");
+  EXPECT_TRUE(names(of({masked, outer}), "overlay.steps[0].groups[1]: not a run"));
+  EXPECT_TRUE(names(of({{.first = 1, .last = 6}}), "overlay.steps[0].groups[0]: not a run"));
+  EXPECT_TRUE(names(of({outer, {.first = 1, .last = 3}}), "overlay.steps[0].groups[1]: crosses groups[0]"));
+  EXPECT_TRUE(names(of({{.first = 0, .last = 3}, {.first = 2, .last = 4}}), "overlay.steps[0].groups[1]: crosses groups[0]"));
+  EXPECT_TRUE(names(of({masked, {.first = 3, .last = 5}}), "overlay.steps[0].groups[1]: crosses groups[0]"));
+  EXPECT_TRUE(names(of({{.first = 1, .last = 1, .clipped = true}}), "overlay.steps[0].groups[0].clipped: a clip without"));
+  EXPECT_TRUE(names(of({{.first = 1, .last = 3, .opacity = 1.5f}}), "overlay.steps[0].groups[0].opacity"));
+  EXPECT_TRUE(names(of({{.first = 1, .last = 3, .mask_first = 2}}), "overlay.steps[0].groups[0].mask_first"));
+  // What blends in an isolated group never meets what the group lies on; a clip alone doesn't isolate.
+  EXPECT_EQ(messages(of({{.first = 2, .last = 5, .isolate = true}}, std::nullopt, screen)), "");
+  EXPECT_TRUE(names(of({{.first = 2, .last = 5, .isolate = true}}, background, screen), "overlay.steps[0].base: present"));
+  EXPECT_TRUE(names(of({{.first = 2, .last = 5, .clipped = true}}, std::nullopt, screen), "overlay.steps[0].base: absent"));
+  EXPECT_EQ(messages(of({{.first = 2, .last = 5, .blend = S::BlendMode::Screen}}, background)), "");
+  EXPECT_TRUE(names(of({{.first = 1, .last = 5, .opacity = 0.5f}, {.first = 2, .last = 5, .blend = S::BlendMode::Screen}}, background),
+                    "overlay.steps[0].base: present"));
+}
+
 // A card's draws are placed by the card's plane: direct, and no other place (D18).
 TEST(SceneValidate, ACardsDrawsAreDirect) {
   const Mat4 identity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
@@ -270,6 +301,42 @@ TEST(SceneValidate, EveryHashIsItsRecords) {
   EXPECT_TRUE(names(y, "digest: its stored sections digest")) << messages(y);
 }
 
+TEST(SceneValidate, LightsOfTwoShuttersAreRefusedBeforeTheirHash) {
+  DescriptionBuilder b;
+  b.view(sentinel_view());
+  const auto given = b.finish();
+  const LampValue on{{0, 0, 1}, {}, {1, 1, 1}, 5};
+  for (const auto& [lamp, sky, fill] :
+       {std::tuple<std::vector<std::uint16_t>, std::vector<std::uint16_t>, std::vector<std::uint16_t>>{{0, 1, 1}, {0, 1}, {}},
+        {{0, 1}, {}, {0, 1, 0}}, {{0}, {0, 1}, {}}, {{0, 2}, {}, {}}}) {
+    auto d = std::make_shared<FrameDescription>(*given);
+    auto s = std::make_shared<Scene3>(*given->scene3);
+    s->lamps = {{.value = {{on, {}}, lamp}}};
+    if (!sky.empty()) s->sky = {{{{1, 1, 1}, {1, 1, 1}, {1, 1, 1}}, {}}, sky};
+    if (!fill.empty()) s->fill = {{{1, 1, 1}, {}}, fill};
+    d->scene3 = s;
+    EXPECT_EQ(light_steps(*s), std::nullopt);
+    const ir::Diagnostics v = validate_description(*d, 2);
+    EXPECT_TRUE(names(v, "tier1: its lights do not name their values at the same shutter steps")) << messages(v);
+  }
+}
+
+TEST(SceneSteps, LightOnlyDimsWhereEveryLampKeepsItsDirectionAndPlace) {
+  const LampValue on{{0, 0, 1}, {}, {1, 1, 1}, 5}, dim{{0, 0, 1}, {}, {1, 0, 0}, 2}, turned{{0, 1, 0}, {}, {1, 1, 1}, 5};
+  LampValue panel{{}, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}, {1, 1, 1}, 5}, moved = panel;
+  moved.place[12] = 1;
+  const auto dims = [](std::vector<LampValue> values) {
+    Scene3 s;
+    s.lamps = {{.value = {std::move(values), {}}}};
+    return only_dims(s);
+  };
+  EXPECT_TRUE(only_dims({}));
+  EXPECT_TRUE(dims({on, {}, dim}));
+  EXPECT_TRUE(dims({{}, on}));
+  EXPECT_FALSE(dims({on, {}, turned}));
+  EXPECT_FALSE(dims({panel, moved}));
+}
+
 TEST(SceneSteps, TheDistinct3DStepsAreOneUnlessAPerStepVectorHoldsMore) {
   const Mat4 identity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
   Mat4 moved = identity;
@@ -322,6 +389,15 @@ TEST(SceneSteps, TheDistinct3DStepsAreOneUnlessAPerStepVectorHoldsMore) {
     b.view(sentinel_view());
     b.card({identity, moved, identity}, S::RadiometricDomain::DisplayReferred, {});
     EXPECT_EQ(scene3_steps(*b.finish()), 3u);
+  }
+  {  // a lamp that dims, beside a sky that holds
+    DescriptionBuilder b;
+    b.view(sentinel_view());
+    b.environment({1, 1, 1});
+    b.lamp({.value = {{{{0, 0, 1}, {}, {1, 1, 1}, 5}, {}}, {0, 1, 1}}});
+    const auto d = b.finish();
+    EXPECT_EQ(scene3_steps(*d), 3u);
+    EXPECT_EQ(moving_steps(*d), 1u);
   }
   // The rich snapshot holds two steps everywhere.
   EXPECT_EQ(scene3_steps(*rich()), 2u);

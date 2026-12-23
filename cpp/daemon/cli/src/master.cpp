@@ -58,7 +58,7 @@ struct Plan {
   std::size_t music = 0;
   std::vector<std::string> digests;  // of the stems' files, in hex
   std::vector<media::Utterance> utterances;
-  std::size_t narrations = 0;
+  std::size_t narrations = 0, sounds = 0;
 };
 
 std::string number17(double v) {
@@ -171,6 +171,34 @@ bool add_shot(const MasterOptions& o, Film::Shot& shot, Plan& p, std::vector<std
       if (!resolve(o.blobs, hex, s.name, &s.file)) return false;
       p.digests.push_back(hex);
       p.stems.push_back(std::move(s));
+    }
+  if (const auto* sounds = comp->sounds())
+    for (std::uint32_t k = 0; k < sounds->size(); ++k) {
+      const S::SoundClip& c = *sounds->Get(k);
+      const auto* at = solved->Get(c.interval());
+      const std::int64_t event = (c.at_end() ? at->end() : at->start()) * frame + c.offset(), start = event + c.delay();
+      const std::int64_t end = frames * frame;
+      media::Stem s;
+      s.name = which + "sound " + (c.name() ? "\"" + c.name()->str() + "\"" : std::to_string(k));
+      if (start >= end)
+        std::fprintf(stderr, "palladion: warning: %s starts at %s s of its scene, which ends at %s s: it is not heard\n",
+                     s.name.c_str(), number(double(start) / media::kFlicksPerSecond).c_str(),
+                     number(double(end) / media::kFlicksPerSecond).c_str());
+      // It goes with the picture at its event, or where it starts when that is later: cut away, it takes the sound along;
+      // shown, the sound is heard over the shot before for what it begins ahead, and over the shot after as long as it
+      // rings. An event at the scene's end is the last picture's, for a sound that leads up to it.
+      const std::int64_t of = start >= end ? start : std::min(std::max(event, start), end - 1);
+      if (of < shot.first * frame || of >= shot.end * frame) continue;
+      s.effect = true;
+      s.gainDb = c.gain_db();
+      s.start = std::max<std::int64_t>(0, clock + start);
+      s.from = s.start - (clock + start);
+      if (s.from) s.fadeIn = media::kFlicksPerSecond / 200;  // begun before the video: no click where that is cut
+      const std::string hex = hex_of(std::span(pkg.blobs()->Get(c.blob())->digest()->bytes()->Data(), 32));
+      if (!resolve(o.blobs, hex, s.name, &s.file)) return false;
+      p.digests.push_back(hex);
+      p.stems.push_back(std::move(s));
+      ++p.sounds;
     }
   return true;
 }
@@ -296,18 +324,27 @@ double seconds_since(std::chrono::steady_clock::time_point t0) {
   return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
 }
 
-// The word this run's files wait for (MasterOptions::hold). It is read from the start: a refusal ends the process at once,
-// but not while it writes the finished files, which it takes away itself.
+// The word this run's files wait for (MasterOptions::hold). Its input is read from the start and until they get their
+// names: a refusal, before the word or after it, ends the process at once, but not while it writes the finished files,
+// which it takes away itself.
 class Word {
  public:
   explicit Word(bool wanted) : said_(wanted ? std::nullopt : std::optional(true)) {
     if (!wanted) return;
     std::thread([this] {
-      std::string line;
-      for (char c; ::read(0, &c, 1) == 1 && c != '\n';) line += c;
+      for (;;) {
+        std::string line;
+        char c = 0;
+        while (::read(0, &c, 1) == 1 && c != '\n') line += c;
+        if (line != "publish" || c != '\n') break;
+        std::lock_guard lock(m_);
+        said_ = true;
+        cv_.notify_all();
+      }
       std::lock_guard lock(m_);
-      said_ = line == "publish";
-      if (!*said_ && !writing_) {
+      if (naming_) return;
+      said_ = false;
+      if (!writing_) {
         if (!mine_.empty()) {
           // Under another name first: the sound's thread and the daemon's job go on, and would put new files in it
           // while it is emptied. Neither makes the directory itself.
@@ -334,12 +371,14 @@ class Word {
     std::lock_guard lock(m_);
     writing_ = true;
   }
+  // Waits for the word. When it is true the files get their names, whatever is said from then on.
   bool publish() {
     const auto t0 = std::chrono::steady_clock::now();
     std::unique_lock lock(m_);
     cv_.wait(lock, [&] { return said_.has_value(); });
     waited = seconds_since(t0);
-    return *said_;
+    naming_ = *said_;
+    return naming_;
   }
   // This run ends by itself: not before a refusal in hand has taken everything away, and ended it.
   void over() { std::lock_guard lock(m_); }
@@ -349,7 +388,7 @@ class Word {
   std::mutex m_;
   std::condition_variable cv_;
   std::optional<bool> said_;
-  bool writing_ = false;
+  bool writing_ = false, naming_ = false;
   fs::path mine_, in_;
 };
 
@@ -375,7 +414,7 @@ std::string sound_key(const Plan& plan, const std::string& file, double loudness
   for (std::size_t i = 0; i < plan.stems.size(); ++i)
     s += "\n" + plan.digests[i] + " " + std::to_string(plan.stems[i].start) + " " + std::to_string(plan.stems[i].duration) + " " +
          std::to_string(plan.stems[i].fadeOut) + " " + std::to_string(plan.stems[i].from) + " " +
-         std::to_string(plan.stems[i].fadeIn) + " " + number17(plan.stems[i].gainDb);
+         std::to_string(plan.stems[i].fadeIn) + " " + number17(plan.stems[i].gainDb) + (plan.stems[i].effect ? " effect" : "");
   return hex_of(ir::blake3({reinterpret_cast<const std::uint8_t*>(s.data()), s.size()}).bytes);
 }
 
@@ -610,7 +649,7 @@ bool master(Client& client, const MasterOptions& o) {
       if (ok && words) captions = captions_path.string();
     }
     join_seconds = seconds_since(t0) - word.waited;
-    if (sound && track.loudness < -1e8)
+    if (plan->narrations && track.loudness_in < -1e8)
       std::fprintf(stderr, "palladion: master: the narration is silent: is this a rehearsal's package?\n");
     // Nothing in a picture shows it.
     for (std::size_t i = 0; i < track.music.size(); ++i) {
@@ -643,7 +682,7 @@ bool master(Client& client, const MasterOptions& o) {
          (p.loop_refused.empty() ? "null" : escape(p.loop_refused)) + ", \"typeset_calls\": " + n(p.typeset_calls) + ", \"backend_errors\": " +
          n(p.backend_errors) + ", \"plan_seconds\": " + number(p.plan_seconds) + ", \"job_seconds\": " +
          number(p.job_seconds) + "}, \"master\": {\"out\": " + escape(o.out.string()) + ", \"captions\": " +
-         (captions.empty() ? "null" : escape(captions)) + ", \"shots\": " + n(plan->shots.size()) + ", \"narrations\": " + n(plan->narrations) +
+         (captions.empty() ? "null" : escape(captions)) + ", \"shots\": " + n(plan->shots.size()) + ", \"narrations\": " + n(plan->narrations) + ", \"sounds\": " + n(plan->sounds) +
          ", \"loudness\": " + (track.loudness < -1e8 ? "null" : number(track.loudness)) + ", \"loudness_in\": " +
          (track.loudness_in < -1e8 ? "null" : number(track.loudness_in)) + ", \"gain_db\": " + number(track.gain_db) +
          ", \"limited_db\": " + number(track.limited_db) + ", \"sound_kept\": " + (track.kept ? "true" : "false") +

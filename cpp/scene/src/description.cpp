@@ -58,7 +58,8 @@ std::shared_ptr<const OverlayStep> with_header(std::shared_ptr<const OverlayStep
   s->draws = step->draws;
   s->list = step->list;
   s->base = step->base;
-  s->hash = overlay_step_hash(s->header, s->list, nullptr, s->base);
+  s->groups = step->groups;
+  s->hash = overlay_step_hash(s->header, s->list, nullptr, s->base, s->groups);
   s->blocks.push_back(std::move(step));
   return s;
 }
@@ -67,9 +68,22 @@ std::shared_ptr<const OverlayStep> with_base(std::shared_ptr<const OverlayStep> 
   auto s = std::make_shared<OverlayStep>();
   s->header = step->header;
   s->base = base;
+  s->groups = step->groups;
   s->draws = step->draws;
   s->list = step->list;
-  s->hash = overlay_step_hash(s->header, s->list, nullptr, s->base);
+  s->hash = overlay_step_hash(s->header, s->list, nullptr, s->base, s->groups);
+  s->blocks.push_back(std::move(step));
+  return s;
+}
+
+std::shared_ptr<const OverlayStep> with_groups(std::shared_ptr<const OverlayStep> step, std::vector<DrawGroup> groups) {
+  auto s = std::make_shared<OverlayStep>();
+  s->header = step->header;
+  s->base = step->base;
+  s->groups = std::move(groups);
+  s->draws = step->draws;
+  s->list = step->list;
+  s->hash = overlay_step_hash(s->header, s->list, nullptr, s->base, s->groups);
   s->blocks.push_back(std::move(step));
   return s;
 }
@@ -84,7 +98,9 @@ std::vector<Section> sections(const FrameDescription& d) {
   return out;
 }
 
-std::size_t scene3_steps(const FrameDescription& d) {
+bool lit(const Scene3& s) { return !s.lamps.empty() || !s.sky.dark() || !s.fill.dark(); }
+
+std::size_t moving_steps(const FrameDescription& d) {
   std::size_t n = d.view ? std::max<std::size_t>(d.view->steps.size(), 1) : 1;
   if (d.scene3) {
     for (const Draw3& x : d.scene3->draws) {
@@ -98,6 +114,37 @@ std::size_t scene3_steps(const FrameDescription& d) {
   return n;
 }
 
+std::size_t scene3_steps(const FrameDescription& d) {
+  return std::max(moving_steps(d), d.scene3 ? light_steps(*d.scene3).value_or(1) : 1);
+}
+
+std::optional<std::size_t> light_steps(const Scene3& s) {
+  std::size_t n = 0;  // none names its steps yet
+  const auto add = [&](const auto& light) {
+    const auto& at = light.steps;
+    if (light.values.empty()) return false;
+    if (at.empty()) return true;
+    if (n && n != at.size()) return false;
+    n = at.size();
+    return std::all_of(at.begin(), at.end(), [&](std::uint16_t k) { return k < light.values.size(); });
+  };
+  bool whole = add(s.sky) && add(s.fill);
+  for (const Lamp& l : s.lamps) whole = whole && add(l.value);
+  return whole ? std::optional(std::max<std::size_t>(n, 1)) : std::nullopt;
+}
+
+bool only_dims(const Scene3& s) {
+  return std::all_of(s.lamps.begin(), s.lamps.end(), [](const Lamp& l) {
+    const LampValue* first = nullptr;
+    for (const LampValue& v : l.value.values) {
+      if (ir::same_light(v, LampValue{})) continue;
+      if (!first) first = &v;
+      if (v.direction != first->direction || v.place != first->place) return false;
+    }
+    return true;
+  });
+}
+
 // ---- DescriptionBuilder ------------------------------------------------------------------------
 
 void DescriptionBuilder::view(View v) {
@@ -105,9 +152,19 @@ void DescriptionBuilder::view(View v) {
   view_ = std::make_shared<View>(std::move(v));
 }
 
-void DescriptionBuilder::light(const Light& l) { scene3_->lights.push_back(l); }
+void DescriptionBuilder::lamp(Lamp l) { scene3_->lamps.push_back(std::move(l)); }
 
-void DescriptionBuilder::environment(const Vec3& e) { scene3_->environment = e; }
+void DescriptionBuilder::light(const Light& l) {
+  Lamp lamp;
+  lamp.value.values = {{l.direction, {}, l.color, l.illuminance}};
+  scene3_->lamps.push_back(std::move(lamp));
+}
+
+void DescriptionBuilder::sky(Within<SkyValue> s) { scene3_->sky = std::move(s); }
+
+void DescriptionBuilder::environment(const Vec3& e) { scene3_->sky = {{{e, e, e}}, {}}; }
+
+void DescriptionBuilder::fill(Within<Vec3> f) { scene3_->fill = std::move(f); }
 
 void DescriptionBuilder::draw3(Draw3 d) {
   seal(d);
@@ -129,13 +186,14 @@ void DescriptionBuilder::card(std::vector<Mat4> plane, schema::RadiometricDomain
 }
 
 void DescriptionBuilder::overlay_step(std::vector<Draw2> draws, std::optional<OverlayHeader> header,
-                                      std::optional<Vec3> base) {
+                                      std::optional<Vec3> base, std::vector<DrawGroup> groups) {
   auto block = std::make_shared<std::vector<Draw2>>(std::move(draws));
   std::vector<const Draw2*> order;
   order.reserve(block->size());
   for (const Draw2& d : *block) order.push_back(&d);
   overlay_.push_back(make_overlay_step(std::move(order), {std::shared_ptr<const void>(std::move(block))}, header));
   if (base) overlay_.back() = with_base(std::move(overlay_.back()), *base);
+  if (!groups.empty()) overlay_.back() = with_groups(std::move(overlay_.back()), std::move(groups));
 }
 
 void DescriptionBuilder::pin(std::shared_ptr<const void> p) { pins_.push_back(std::move(p)); }
@@ -151,7 +209,7 @@ std::shared_ptr<const FrameDescription> DescriptionBuilder::finish() {
   std::vector<Hash> steps;
   steps.reserve(d->overlay.size());
   for (const auto& s : d->overlay) steps.push_back(s->hash);
-  d->digest = sections_digest(d->view->hash, d->scene3->hash, steps);
+  d->digest = sections_digest(d->view->hash, d->scene3->hash, steps, nullptr, d->view->look);
   *this = DescriptionBuilder{};
   return d;
 }
@@ -159,8 +217,12 @@ std::shared_ptr<const FrameDescription> DescriptionBuilder::finish() {
 bool needs_base(const FrameDescription& d) {
   if (d.scene3 && !(d.scene3->draws.empty() && d.scene3->cards.empty())) return false;
   return std::any_of(d.overlay.begin(), d.overlay.end(), [](const auto& s) {
-    return s && std::any_of(s->draws.begin(), s->draws.end(),
-                            [](const Draw2* x) { return x && x->blend != schema::BlendMode::Normal; });
+    return s && ir::blends_with_ground(
+                    s->draws.size(),
+                    [&](std::size_t i) { return s->draws[i] ? s->draws[i]->blend : schema::BlendMode::Normal; },
+                    [&](const auto& take) {
+                      for (const DrawGroup& g : s->groups) take(g.first, g.last, g.isolated(), g.blend);
+                    });
   });
 }
 
@@ -199,6 +261,32 @@ class Integrity {
         if (!(c >= 0 && c <= 1)) fail(path + ".gradient.stops", "a colour outside [0, 1]");
     }
     check(path + ".gradient.stops", g.stops->hash, stop_list_hash(*g.stops), "hash");
+  }
+
+  void groups(const std::string& path, const OverlayStep& s) {
+    std::vector<std::size_t> open;
+    std::uint32_t from = 0;
+    for (std::size_t k = 0; k < s.groups.size(); ++k) {
+      const DrawGroup& g = s.groups[k];
+      const std::string at = path + ".groups[" + std::to_string(k) + "]";
+      if (g.first < from || g.last < g.first || g.last > s.draws.size()) return fail(at, "not a run of the draws in paint order");
+      from = g.first;
+      if (g.mask > MaskKind::Luminance) fail(at + ".mask", "not a kind of mask");
+      if (g.blend > schema::BlendMode::MAX) fail(at + ".blend", "not a blend mode");
+      if (!(g.opacity >= 0 && g.opacity <= 1)) fail(at + ".opacity", "outside [0, 1]");
+      if (g.clipped && g.first == g.last) return fail(at + ".clipped", "a clip without its draw");
+      if (g.clipped && s.draws[g.first] && s.draws[g.first]->stroke) fail(at + ".clipped", "a clip that is a stroke");
+      if (g.mask == MaskKind::None ? g.mask_first != 0 : g.mask_first < g.first + g.clipped || g.mask_first > g.last)
+        return fail(at + ".mask_first", "outside its group, or set without a mask");
+      while (!open.empty() && s.groups[open.back()].last <= g.first) open.pop_back();
+      if (!open.empty()) {
+        const DrawGroup& around = s.groups[open.back()];
+        if (g.last > around.last || g.first < around.first + around.clipped || 
+            (around.mask != MaskKind::None && g.first < around.mask_first && g.last > around.mask_first))
+          return fail(at, "crosses groups[" + std::to_string(open.back()) + "]");
+      }
+      open.push_back(k);
+    }
   }
 
   void draw2(const std::string& path, const Draw2& d) {
@@ -264,6 +352,10 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
         in.fail(at + ".geometry", "kind " + std::to_string(unsigned(t.draws[k].kind)) + " is not a Draw3 kind");
       in.check(at, t.draws[k].leaf, draw3_leaf(t.draws[k]), "leaf");
     }
+    for (std::size_t k = 0; k < t.lamps.size(); ++k)  // which a snapshot has no place for
+      for (const LampValue& v : t.lamps[k].value.values)
+        if (t.lamps[k].kind != schema::LightKind::Rectangle && v.place != Mat4{})
+          in.fail("tier1.lamps[" + std::to_string(k) + "].values", "a place on a lamp that is no Rectangle");
     for (std::size_t k = 0; k < t.cards.size(); ++k) {
       const Card& c = t.cards[k];
       const std::string at = "tier1.cards[" + std::to_string(k) + "]";
@@ -281,7 +373,10 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       in.check(at + ".draws", c.content->hash, card_content_hash(c.content->draws), "content hash");
       in.check(at, c.leaf, card_leaf(c), "leaf");
     }
-    in.check("tier1", t.hash, scene3_hash(t), "hash");
+    if (light_steps(t))
+      in.check("tier1", t.hash, scene3_hash(t), "hash");
+    else
+      in.fail("tier1", "its lights do not name their values at the same shutter steps");
   }
   std::vector<Hash> steps;
   bool steps_whole = true;
@@ -309,8 +404,9 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
     }
     if (whole) {
       in.check(at + ".list", s->list, overlay_list_hash(s->draws), "list hash");
-      in.check(at, s->hash, overlay_step_hash(s->header, s->list, nullptr, s->base), "hash");
+      in.check(at, s->hash, overlay_step_hash(s->header, s->list, nullptr, s->base, s->groups), "hash");
     }
+    in.groups(at, *s);
     for (std::size_t j = 0; j < s->draws.size(); ++j)
       if (s->draws[j] && s->draws[j]->place == Place::InView && !s->header)
         in.fail(at + ".draws[" + std::to_string(j) + "]", "a draw in view in a step with no header");
@@ -333,7 +429,7 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
   else if (n > 1 && steps_whole && std::all_of(steps.begin() + 1, steps.end(), [&](const Hash& h) { return h == steps[0]; }))
     count.fail("overlay.steps", std::to_string(n) + " bit-identical entries; store them once (one frame has one encoding)");
   if (d.view && d.scene3 && steps_whole)
-    in.check("digest", d.digest, sections_digest(d.view->hash, d.scene3->hash, steps), "sections digest");
+    in.check("digest", d.digest, sections_digest(d.view->hash, d.scene3->hash, steps, nullptr, d.view->look), "sections digest");
   if (out.items().empty()) {  // else the snapshot would read what is absent or misnamed
     ir::Diagnostics snap = ir::validate_snapshot(to_snapshot(d), shutter_steps, ir::SnapshotChecks::Full);
     std::swap(out, snap);
