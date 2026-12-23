@@ -236,7 +236,7 @@ class Cut:
                 else:
                     yield h, change.prop, tuple(self._map(h, change, item)), False
                 continue
-            if not historical and moves_what_swings(item, change):
+            if moves_what_swings(item, change):
                 yield h, change.prop, tuple(self._map(h, change, item)), False
                 continue
             yield h, change.prop, tuple(map(self._number, self._end(h, change))), False
