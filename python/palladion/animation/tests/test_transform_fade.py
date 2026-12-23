@@ -456,7 +456,7 @@ def test_an_equation_part_off_screen_is_introduced_alone_at_the_clean_up(cls_nam
     x = m.node("x")
     assert m.base[(x, vis)] == (0.0,) and not m.clips(x, vis)
     # above the triangle once on: a rank step where the play ends, or none where its rank before
-    # the timeline already puts it above (the model's order writer, C3 AD17 stage C)
+    # the timeline already puts it above
     placed = m.clips(m.node("own"), z)
     assert len(placed) <= 1 and all(_at_end(m, c.interval) for c in placed)
 

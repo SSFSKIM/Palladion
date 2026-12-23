@@ -490,7 +490,7 @@ class Animation(Item):
     # changes are composed into its group's one clip (its progress is the group's, mapped).
     during = None
 
-    # The class default is for stepped updaters, the historical clock and whether a
+    # The class default is for stepped updaters and whether a
     # writer may temporarily override a binding. Holding *other* bindings requires
     # an explicit request on the instance (see _expression_hold_roots).
     suspend_mobject_updating = True

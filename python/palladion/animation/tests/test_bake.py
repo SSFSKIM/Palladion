@@ -1,6 +1,6 @@
 """The Python stepped bake's first stage (M1's page, section 1a's stage 1; acceptance by
 stage, section 2): an updater the tracer cannot follow, run in Python by the loop (`record`)
-and played back from its samples by a second compile (`provide`), on the default frame clock.
+and played back from its samples by a second compile (`provide`).
 
 The built package is evaluated frame by frame (`golden.Evaluated`, which needs `pld-ir`), and
 the loop reads the build's solve (also `pld-ir`), so most of these tests need it."""
@@ -1237,7 +1237,7 @@ def test_a_bake_scene_builds_to_the_same_bytes_in_two_fresh_processes(pld_ir, tm
     assert any([v[1] for v in t] == ys for t in tracks)
 
 
-@pytest.mark.parametrize("target", ["scene", "children", "clock", "camera"])
+@pytest.mark.parametrize("target", ["scene", "children", "setting", "camera"])
 def test_admission_cannot_edit_the_score_even_if_caught(pld_ir, tmp_path, target):
     # No Do to bypass admission. A trace must not edit the script even once, and
     # a caught edit is fatal, not a reason to try the callback again in a bake.
@@ -1248,7 +1248,7 @@ def test_admission_cannot_edit_the_score_even_if_caught(pld_ir, tmp_path, target
     frame = s.camera.frame
     height = frame.height
     fn, args = {"scene": (s.clear, ()), "children": (root.add, (delayed,)),
-                "clock": (setattr, (s, "frame_clock", "manim")), "camera": (frame.scale, (2,))}[target]
+                "setting": (setattr, (s, "plane_lines", "manim")), "camera": (frame.scale, (2,))}[target]
 
     def step(m, dt):
         try:
@@ -1262,7 +1262,7 @@ def test_admission_cannot_edit_the_score_even_if_caught(pld_ir, tmp_path, target
     s.timeline = root
     with pytest.raises(DiagnosticError, match="BAKE_EDITS_TIMELINE"):
         s.to_wire()
-    assert root.items == [before] and s.frame_clock == "exact" and frame.height == height
+    assert root.items == [before] and s.plane_lines == "lattice" and frame.height == height
     # Admission reads every attachment (even a later-removed one). Take the
     # offending operation out of this callback, then build the very same scene.
     fn, args = abs, (1,)
@@ -1297,7 +1297,7 @@ def test_a_trace_can_read_but_not_edit_captured_group_timings(pld_ir, tmp_path, 
     assert len(timings) == 1
 
 
-@pytest.mark.parametrize("target", ["anchor", "timings", "clock", "animate", "layout"])
+@pytest.mark.parametrize("target", ["anchor", "timings", "setting", "animate", "layout"])
 def test_a_saved_method_or_alias_cannot_edit_retained_score_values(pld_ir, tmp_path, target):
     from palladion import Flex
 
@@ -1312,12 +1312,12 @@ def test_a_saved_method_or_alias_cannot_edit_retained_score_values(pld_ir, tmp_p
     timings = list(group.timings)
     extra = Flex(dot("b")).animate
     action = {"anchor": Do(setattr, cut, "which", "start"), "timings": Do(group.timings.clear),
-              "clock": Do(setattr, s, "frame_clock", "manim"), "animate": Do(anim.set_opacity, .25, family=False),
+              "setting": Do(setattr, s, "plane_lines", "manim"), "animate": Do(anim.set_opacity, .25, family=False),
               "layout": Do(extra.add, dot("c"))}[target]
     s.timeline = Sequential(first, action, group)
     with pytest.raises(DiagnosticError, match="BAKE_EDITS_TIMELINE"):
         bake.record(s)
-    assert cut.which == "end" and group.timings == timings and s.frame_clock == "exact"
+    assert cut.which == "end" and group.timings == timings and s.plane_lines == "lattice"
     s.timeline = Sequential(first, group)
     baked(s)
     ev = golden.Evaluated(pld_ir, s, tmp_path)

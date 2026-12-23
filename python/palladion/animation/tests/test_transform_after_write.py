@@ -69,7 +69,7 @@ def _families():
     return a, b
 
 
-def _scene(morph_cls, workaround: bool, clock):
+def _scene(morph_cls, workaround: bool):
     """`Write(a)`, then the morph of `a` into `b`; with `workaround`, the morph of a copy of
     `a` made before the timeline, `a` going on the morph's first frame (the owner's script)."""
     from palladion import FadeOut, Write
@@ -80,7 +80,7 @@ def _scene(morph_cls, workaround: bool, clock):
         m.node.key = f"a{i}"
     for i, m in enumerate(b):
         m.node.key = f"b{i}"
-    scene = Scene(fps=30) if clock is None else Scene(fps=30, frame_clock=clock)
+    scene = Scene(fps=30)
     if workaround:
         play = Parallel(morph_cls(src, b, run_time=0.5, key="m"),
                         FadeOut(a, run_time=0.5, rate_func=lambda t: 1.0))
@@ -90,16 +90,15 @@ def _scene(morph_cls, workaround: bool, clock):
     return scene
 
 
-@pytest.mark.parametrize("clock", [None, "manim"])
 @pytest.mark.parametrize("morph", ["TransformMatchingShapes", "ReplacementTransform"])
-def test_write_then_morph_draws_the_frames_of_the_owners_workaround(morph, clock, pld_ir, tmp_path) -> None:
+def test_write_then_morph_draws_the_frames_of_the_owners_workaround(morph, pld_ir, tmp_path) -> None:
     import numpy as np
 
     import palladion
 
     cls = getattr(palladion, morph)
-    fix = golden.Evaluated(pld_ir, _scene(cls, False, clock), tmp_path, name="fix")
-    work = golden.Evaluated(pld_ir, _scene(cls, True, clock), tmp_path, name="work")
+    fix = golden.Evaluated(pld_ir, _scene(cls, False), tmp_path, name="fix")
+    work = golden.Evaluated(pld_ir, _scene(cls, True), tmp_path, name="work")
     keys = sorted(k for k in fix.ids if k.startswith("m."))
     assert keys and keys == sorted(k for k in work.ids if k.startswith("m."))
     drew = 0
@@ -135,9 +134,8 @@ def _owners(kind: str):
     return a, TransformMatchingShapes(a, Text("hole"), run_time=1.8)
 
 
-@pytest.mark.parametrize("clock", [None, "manim"])
 @pytest.mark.parametrize("kind", ["equation", "label", "text"])
-def test_the_owners_write_then_morph_builds(kind, clock) -> None:
+def test_the_owners_write_then_morph_builds(kind) -> None:
     from palladion import Write
     from palladion.mobject import using_measure_provider
 
@@ -145,7 +143,7 @@ def test_the_owners_write_then_morph_builds(kind, clock) -> None:
 
     with using_measure_provider(signed()):
         a, morph = _owners(kind)
-        scene = Scene(fps=30) if clock is None else Scene(fps=30, frame_clock=clock)
+        scene = Scene(fps=30)
         scene.timeline = Sequential(Write(a), morph)
         assert scene.to_wire()
 
@@ -346,7 +344,6 @@ def test_write_by_its_default_lag_leaves_the_releases_paint_and_the_morph_takes_
     assert np.isfinite(want).all()
 
 
-@pytest.mark.parametrize("clock", [None, "manim"])
 @pytest.mark.parametrize("paint", ["half fill and stroke", "half fill, no stroke width"])
 def test_write_then_a_repeated_last_member_builds(paint, clock) -> None:
     """Write (its default lag), then TransformMatchingShapes into the same three shapes and a
@@ -362,7 +359,7 @@ def test_write_then_a_repeated_last_member_builds(paint, clock) -> None:
 
     a = VGroup(Circle(), Triangle(), square(0.5))
     b = VGroup(Circle(), Triangle(), square(1.0), square(1.0))
-    sc = Scene(fps=30) if clock is None else Scene(fps=30, frame_clock=clock)
+    sc = Scene(fps=30)
     sc.timeline = Sequential(Write(a), TransformMatchingShapes(a, b))
     assert sc.to_wire()
 

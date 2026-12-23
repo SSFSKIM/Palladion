@@ -43,7 +43,7 @@ def test_a_lagged_fade_refuses_a_carrier_that_paints() -> None:
 
 def _arrow_scene(how: str):
     """An Arrow whose end follows a tracker (Manim's `always_redraw` of an Arrow, the
-    expression form), in a group, faded in (`how`: "fade", or "shift", with
+    expression form), in a group, faded in held (`how`: "fade", or "shift", with
     `shift=0.5 * RIGHT`) while the tracker moves, or added before it moves ("add")."""
     from palladion import BLUE, RIGHT, Add, Arrow, FadeIn, ValueTracker, VGroup, linear
     from palladion.timeline import Parallel, Scene, Sequential, Wait
@@ -53,13 +53,14 @@ def _arrow_scene(how: str):
                   stroke_width=5, tip_length=0.2, max_tip_length_to_length_ratio=0.4,
                   max_stroke_width_to_length_ratio=40, key="arr")
     g = VGroup(arrow)
-    s = Scene(fps=30, frame_clock="manim")
+    s = Scene(fps=30)
     move = t.animate(run_time=0.8, rate_func=linear).set_value(-0.5)
     if how == "add":
         s.timeline = Sequential(Add(g), Parallel(move, Wait(0.8)), Wait(0.2))
     else:
         shift = {"shift": 0.5 * RIGHT} if how == "shift" else {}
-        s.timeline = Sequential(Parallel(FadeIn(g, run_time=0.8, rate_func=linear, **shift), move), Wait(0.2))
+        s.timeline = Sequential(Parallel(FadeIn(g, run_time=0.8, rate_func=linear, suspend_mobject_updating=True,
+                                              **shift), move), Wait(0.2))
     return s
 
 
@@ -108,7 +109,7 @@ def test_a_fade_holds_an_arrow_whose_end_follows_whole(how, dx, pld_ir, tmp_path
 
 
 def _grow_scene(moves: bool):
-    """The arrow of `_arrow_scene` grown (GrowArrow, linear) while its tracker moves (`moves`)
+    """The arrow of `_arrow_scene` grown held (GrowArrow, linear) while its tracker moves (`moves`)
     or stands still."""
     from palladion import BLUE, Arrow, GrowArrow, ValueTracker, linear
     from palladion.timeline import Parallel, Scene, Sequential, Wait
@@ -117,8 +118,8 @@ def _grow_scene(moves: bool):
     arrow = Arrow(np.zeros(3), np.array([0.0, t.get_value(), 0.0], dtype=object), buff=0, color=BLUE,
                   stroke_width=5, tip_length=0.2, max_tip_length_to_length_ratio=0.4,
                   max_stroke_width_to_length_ratio=40, key="arr")
-    s = Scene(fps=30, frame_clock="manim")
-    grow = GrowArrow(arrow, run_time=0.8, rate_func=linear)
+    s = Scene(fps=30)
+    grow = GrowArrow(arrow, run_time=0.8, rate_func=linear, suspend_mobject_updating=True)
     s.timeline = Sequential(Parallel(grow, t.animate(run_time=0.8, rate_func=linear).set_value(-0.5)) if moves
                             else grow, Wait(0.2))
     return s

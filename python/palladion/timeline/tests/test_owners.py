@@ -89,7 +89,7 @@ def _ev(text: str):
 def _fixed_family_wire(scene):
     """Exercise the guard for a consumer with precomputed family data.
 
-    These historical cases check the owner table and its diagnostics, not
+    These recorded cases check the owner table and its diagnostics, not
     whether today's FadeOut can rebind. Use the same capability as a
     prebuilt matching animation. Native replay against the actual occupants
     is checked frame by frame in test_slot_actions.
@@ -1107,7 +1107,7 @@ def _stop(name: str, tmp_path) -> tuple:
 # Scenes the padding guard (`scenelist._guard`) stops before the flow their tests follow (each in `BLOCKED`):
 # own0446's FadeTransform, met in its play by the matching beside it, records its source's family,
 # which that matching's source holds (`SceneList._matched_edit`). (own0844's replacement, after the
-# matching in a Succession, no longer meets it: on the default clock the two members play in turn.) The hand rows (`HAND_REMEDY`) keep each flow's end-to-end fixture.
+# matching in a Succession, no longer meets it: the two members play in turn.) The hand rows (`HAND_REMEDY`) keep each flow's end-to-end fixture.
 _MET_BESIDE_MATCHING = pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
     "padding guard: an alignment met by the matching beside it records its source, which the matching's "
     "source holds"))
@@ -1642,22 +1642,14 @@ def _inner_drawn(fixed: bool = False):
 
 
 def _in_play(fixed: bool = False):
-    """The read's (b) shape: the fade of `g` in the Succession that holds the replacement
-    of its member, after a wait; `fixed`: the fade after the Succession (of the replacement
-    alone, the wait after it, on that clock a remover not its last member being refused by
-    another name). On Manim's frame
-    clock, where the Succession cleans its members up at its own end (on the default clock
-    each member hands over at its own end, and the fade takes the replacement:
-    `test_succession_handoffs`)."""
+    """The read's (b) shape: the fade of `g` in the lagged group that holds the replacement of
+    its member and cleans both up at its own end; `fixed`: the fade after the group."""
     p, r, t = Square(), Circle(), Triangle()
     g = VGroup(p, r)
     rt = ReplacementTransform(p, t)
     out = FadeOut(g)
-    timeline = Sequential(Succession(rt, group=g), Wait(1), out) if fixed else Succession(rt, Wait(1), out, group=g)
-    s = TL.Scene(fps=30, frame_clock="manim")
-    s.add(g)
-    s.timeline = timeline
-    return s, dict(p=p, r=r, t=t, g=g), (rt, out, timeline)
+    timeline = Sequential(LaggedStart(rt), out) if fixed else LaggedStart(rt, out, lag_ratio=0.5)
+    return scene(g, timeline=timeline), dict(p=p, r=r, t=t, g=g), (rt, out, timeline)
 
 
 def _unordered_after_a_write(fixed: bool = False):
@@ -2365,29 +2357,16 @@ def test_the_tables_entries_are_per_member_as_of_each_items_start():
     assert tab.at(out)[id(hh)].members == (h["x"],)
 
 
-@pytest.mark.parametrize("clock", ["exact", "manim"])
-def test_a_successions_cleanup_and_a_removers_slots(clock):
-    """On the default clock a Succession's replacement hands over at its own end, so the
-    fade after it takes the target in its slot, as a Sequential's would. Manim's frame
-    clock defers the clean-up to the Succession's end: its fade, stale by then, is refused
-    rather than leave the replacement behind in a synthetic group."""
+def test_a_successions_cleanup_and_a_removers_slots():
+    """A Succession's replacement hands over at its own end, so the
+    fade after it takes the target in its slot, as a Sequential's would."""
     p, r, t = Square(), Circle(), Triangle()
     g = VGroup(p, r)
     rt, out = ReplacementTransform(p, t), FadeOut(g)
-    s = TL.Scene(fps=30, frame_clock=clock)
-    s.add(g)
-    s.timeline = Sequential(Succession(rt, out))
+    s = scene(g, timeline=Sequential(Succession(rt, out)))
     tab = table(s)
-    if clock == "exact":
-        assert tab.at(out)[id(g)].members == (t, r) and tab.at(out, "cleanup")[id(g)].members == (t, r)
-        s.to_wire()
-        return
-    # the fade begins before the Succession's clean-up writes t into g (the refusal by the
-    # owner's name is met in `_in_play`'s shape: here, a remover that is not the Succession's
-    # last member is refused first on that clock)
-    assert tab.entries(out) == {} and tab.at(out) == {}
-    with pytest.raises(NotImplementedError):
-        s.to_wire()
+    assert tab.at(out)[id(g)].members == (t, r) and tab.at(out, "cleanup")[id(g)].members == (t, r)
+    s.to_wire()
 
 
 def test_an_animation_groups_members_begin_together():
@@ -2483,7 +2462,7 @@ PINNED = _pinned_rows()
 
 
 @pytest.mark.parametrize("row", list(PINNED))
-def test_only_structural_slot_changes_affect_these_historical_rows(row, monkeypatch):
+def test_only_structural_slot_changes_affect_these_recorded_rows(row, monkeypatch):
     """8, 11 and 16 now address the same owner through hides or grouping.
     The native frame checks for these are in test_slot_actions."""
     s = PINNED[row]()
@@ -3588,10 +3567,10 @@ def test_every_refused_generated_scenes_remedy_as_worded_builds(tmp_path):
     """The timelines of the scene-list record and of the owner cases (`owners_manim.json`)
     that the SDK can write and that build today with no table, each
     as recorded and then with a fixed-family fade of each group at the end. Check
-    the guard and its remedy against the recorded occupants where the structural
-    and replay writes agree, and the structural table where they differ. The
-    frame-level slot tests check the latter independently of this guard."""
-    refused_scenes = remedies = judged = refused_fades = 0
+    the guard and its remedy against the structural table, whose slots are the recorded
+    occupants but in a few cases. The frame-level slot tests check the table independently of
+    this guard."""
+    refused_scenes = remedies = judged = refused_fades = as_manim = 0
     blocked: dict[str, Exception] = {}
     for case in [RECORD_CASES[n] for n in GENERATED] + MANIM["cases"]:
         name = case["name"]
@@ -3632,14 +3611,13 @@ def test_every_refused_generated_scenes_remedy_as_worded_builds(tmp_path):
             except (NotImplementedError, ValueError, TypeError):
                 continue  # refused elsewhere (not an owner's refusal): a fade the SDK does not build here
             judged += 1
-            # The fixed-family guard must agree with the projected slots,
-            # even where selection or visibility moved the historical write.
-            expected = manim
-            if slots.diverged:
-                expected = dict(authored)
-                for held in slots.final().values():
-                    if id(held.owner) in slot_names:
-                        expected[slot_names[id(held.owner)]] = [slot_names.get(id(h)) for h in held.members]
+            # The fixed-family guard must agree with the projected slots, which are Manim's
+            # members but where a selection or what is on screen moved Manim's write.
+            expected = dict(authored)
+            for held in slots.final().values():
+                if id(held.owner) in slot_names:
+                    expected[slot_names[id(held.owner)]] = [slot_names.get(id(h)) for h in held.members]
+            as_manim += expected == {n: manim[n] for n in expected}
             changed = [n for n in _family(case, group) if expected[n] != authored[n]]
             assert bool(met) == bool(changed), f"{name}: FadeOut({group}) refused {bool(met)}, changed {changed}"
             for label, e, ens in met:
@@ -3649,8 +3627,9 @@ def test_every_refused_generated_scenes_remedy_as_worded_builds(tmp_path):
                 assert owner in changed and [names.get(id(m)) for m in e.members] == expected[owner], f"{name}: {e}"
             refused_fades += bool(met)
     print(f"\n{refused_scenes} recorded scenes refused ({remedies} remedies), {judged} fades at the end judged, "
-          f"{refused_fades} refused; {len(blocked)} remedied scenes met another refusal of the SDK")
-    assert judged >= 500 and refused_fades >= 25
+          f"{refused_fades} refused, {as_manim} with Manim's members; {len(blocked)} remedied scenes met another "
+          "refusal of the SDK")
+    assert judged >= 500 and refused_fades >= 25 and as_manim >= 0.95 * judged
     for name, e in blocked.items():  # each remedied scene builds, but where a named limit of the SDK refuses it
         if getattr(e, "kind", None) == "unresolved":
             assert e.owner is not None and not e.members and "raises" in _recorded(name)["after"][-1]
