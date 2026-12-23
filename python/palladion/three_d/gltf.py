@@ -30,6 +30,7 @@ _LAYERS = {"clearcoat": ("clearcoatFactor", 0.0, 0.0), "transmission": ("transmi
            "diffuse_transmission": ("diffuseTransmissionFactor", 0.0, 0.0)}  # name, its default, without effect
 _READ = {"KHR_materials_emissive_strength", "KHR_mesh_quantization", "EXT_mesh_gpu_instancing", "KHR_texture_transform",
          "KHR_materials_specular", "KHR_lights_punctual", "KHR_materials_variants", "KHR_node_visibility",
+         "KHR_texture_basisu", "EXT_texture_webp", "EXT_texture_avif",
          *(f"KHR_materials_{name}" for name in _LAYERS), "KHR_materials_unlit", "KHR_materials_pbrSpecularGlossiness"}
 
 
