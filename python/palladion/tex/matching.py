@@ -67,7 +67,13 @@ fade: the two syntax trees, normalised (below), matched with S2's tie-breaks:
    such as a fraction bar or a radical, with the item's rule flag and its ordinal on
    its node), the k-th with the k-th in reading order. A key in `many` aligns all of
    its atoms on one side with all on the other instead, by Manim's distribution:
-   `x + x -> 2x` merges both `x` into one, `a(b + c) -> ab + ac` splits `a` into two.
+   `x + x -> 2x` merges both `x` into one, `a(b + c) -> ab + ac` splits `a` into two;
+4. big operators that are left (`_BIG`: a sum that becomes an integral), the k-th with the k-th, where
+   both sides have as many. Their limits have gone by the rules before, or fade.
+
+A pair the author gives (`part_pairs`) goes by the roles of its glyphs: an operator to an operator, what
+is above it to what is above, what is below to what is below, and so the base and the scripts of two
+parts that are each one scripted term. The rest go in order, as Manim's `Transform` aligns them.
 
 Two things keep it from taking apart what a reader sees as one:
 
@@ -146,7 +152,7 @@ class Pair:
     (Manim's `FadeTransformPieces`: the source moves onto the target while fading out,
     the target in from the source) rather than a morph of outlines. `rule` says which
     rule paired them: "part", "key_map", "mismatch" (stage 1), "term", "subtree",
-    "isolated", "atom" (stage 2)."""
+    "isolated", "atom", "operator" (stage 2)."""
 
     source: int | None
     target: int | None
@@ -720,6 +726,48 @@ def _trees(s: MatchSide, t: MatchSide, vs: _View, vt: _View, fs: set[int], ft: s
     _atoms(vs, vt, fs, ft, many, "atom", out)
 
 
+# Signs with limits, one shape each: the one becomes the other whole.
+_BIG = frozenset({"\\sum", "\\prod", "\\coprod", "\\int", "\\iint", "\\iiint", "\\oint", "\\oiint", "\\bigcup",
+                  "\\bigcap", "\\bigsqcup", "\\biguplus", "\\bigvee", "\\bigwedge", "\\bigoplus", "\\bigotimes",
+                  "\\bigodot"})
+
+
+def _operators(v: _View, items: set[int]) -> list[tuple[list[int], ...]]:
+    """The big operators among `items` in reading order: the sign, what is above it and what is below, of `items`."""
+    found = {k: ([k], [], []) for k in items if v.key.get(k, ("",))[0] in _BIG}
+    stack = [v.root]
+    while stack:
+        n = stack.pop()
+        stack.extend(n.children)
+        if n.kind == "attach" and len(n.children[0].items) == 1 and n.children[0].items[0] in found:
+            found[n.children[0].items[0]] = _roles(v, n, items)
+    return [found[k] for k in sorted(found, key=v.reading)]
+
+
+def _roles(v: _View, term: _VNode, items: set[int]) -> tuple[list[int], ...]:
+    """The base, the superscripts and the subscripts of an attach term, of `items`."""
+    return tuple(v.structure.in_order([k for k in part.items if k in items]) for part in term.children)
+
+
+def _pinned(vs: _View | None, vt: _View | None, a: list[int], b: list[int], fa: bool, fb: bool, out: list) -> None:
+    """A pair of parts the author gives (the module's docstring). `fa`, `fb`: it has gone to, or come from, another
+    part already."""
+    if vs is not None and vt is not None:
+        sa, sb = set(a), set(b)
+        x, y = ([_roles(v, n, items) for n in v.nodes if n.kind == "attach" and set(n.items) == items]
+                for v, items in ((vs, sa), (vt, sb)))
+        if not (x and y):
+            x, y = _operators(vs, sa), _operators(vt, sb)
+        if len(x) == len(y):
+            for one, other in zip(x, y):
+                for p, q in zip(one, other):
+                    _align(p, q, out, "pinned", False, fa, fb)
+                    sa.difference_update(p)
+                    sb.difference_update(q)
+            a, b = [k for k in a if k in sa], [k for k in b if k in sb]
+    _align(a, b, out, "pinned", False, fa, fb)
+
+
 # -- the function -------------------------------------------------------------------------
 
 
@@ -730,8 +778,9 @@ def match_tex(source: MatchSide, target: MatchSide, *, key_map: Mapping[str, str
     then (`trees`) the syntax trees over what that leaves; see the module docstring.
     `many`: atom keys (a character, or a command such as `\\alpha`) whose atoms align
     many-to-one or one-to-many in the tree stage. None aligns all repeated
-    atoms. Explicit pairs of part indices take priority over key matching; one with None
-    in place of an index keeps the part out of every match, so it fades."""
+    atoms. Explicit pairs of part indices take priority over key matching: a part in several of
+    them splits, or is what several merge into; one with None in place of an index keeps the part
+    out of every match, so it fades."""
     if trees:
         for name, side in (("source", source), ("target", target)):
             if not side.structure.syntax:
@@ -757,9 +806,12 @@ def match_tex(source: MatchSide, target: MatchSide, *, key_map: Mapping[str, str
         return groups
 
     part_pairs = tuple(part_pairs)
+    gone, met = set(), set()
     for i, j in part_pairs:
         if i is not None and j is not None:
-            _align(ordered(source, source.parts[i][1]), ordered(target, target.parts[j][1]), out, "pinned", False)
+            _pinned(vs, vt, ordered(source, source.parts[i][1]), ordered(target, target.parts[j][1]), i in gone, j in met, out)
+            gone.add(i)
+            met.add(j)
     alone_s = {k for i, j in part_pairs if j is None for k in source.parts[i][1]}
     alone_t = {k for i, j in part_pairs if i is None for k in target.parts[j][1]}
     smap = key_groups(source, {i for i, _ in part_pairs})
@@ -781,6 +833,11 @@ def match_tex(source: MatchSide, target: MatchSide, *, key_map: Mapping[str, str
                                        for side, left in ((source, free_s), (target, free_t))),
                      vs, vt, free_s, free_t, many, out)
         _trees(source, target, vs, vt, free_s, free_t, many, out)
+        signs_s, signs_t = ([k for (k,), _, _ in _operators(v, left)] for v, left in ((vs, free_s), (vt, free_t)))
+        if len(signs_s) == len(signs_t):
+            out.extend(Pair(a, b, "operator") for a, b in zip(signs_s, signs_t))
+            free_s.difference_update(signs_s)
+            free_t.difference_update(signs_t)
 
     if transform_mismatches or fade_transform_mismatches:
         def leftover(groups: dict[str, list[list[int]]], free: set[int], side: MatchSide) -> list:

@@ -640,6 +640,54 @@ def test_tool_a_part_kept_out_of_the_match_fades(tool) -> None:
     assert (m.fade_out, m.fade_in) == ((0,), (2,))
 
 
+SUM, INTEGRAL = (r"\sum_{i=1}^{n}", r"f(x_i)", r"\Delta x"), (r"\int_a^b", "f(x)", r"\,dx")
+
+
+def _signs(source: MathTex, target: MathTex, **options) -> set:
+    """The pairs in words, `None` for a point."""
+    s, t = MatchSide.of(source), MatchSide.of(target)
+
+    def word(side_, k):
+        if k is None:
+            return None
+        at = side_.structure.items[k].source
+        return side_.source.encode()[at[0]:at[1]].decode()
+
+    return {(word(s, p.source), word(t, p.target)) for p in match_tex(s, t, many=None, **options).pairs}
+
+
+def test_tool_a_big_operator_turns_into_another_as_one_shape(tool) -> None:
+    left, right = MathTex(*SUM), MathTex(*INTEGRAL)
+    assert (r"\sum", r"\int") in _signs(left, right)
+    assert not {a for a, b in _signs(left, right) if b in ("a", "b")}  # unasked, the limits fade
+    # pinned, limit to limit too, and none of it to the sign
+    assert {("n", "b"), ("i", "a"), ("=", "a"), ("1", "a")} <= _signs(left, right, part_pairs=[(0, 0)])
+    assert {a for a, b in _signs(left, right, part_pairs=[(0, 0)]) if b == r"\int"} == {r"\sum"}
+    # in one part with what it sums
+    whole = _signs(MathTex(r"\sum_{i=1}^{n} x_i"), MathTex(r"\int_a^b f"), part_pairs=[(0, 0)])
+    assert {a for a, b in whole if b == r"\int"} == {r"\sum"} and {a for a, b in whole if b == "f"} == {"x", "i"}
+    # a limit with no counterpart comes and goes in place
+    assert _signs(MathTex(r"\sum_i"), MathTex(r"\int_a^b"), part_pairs=[(0, 0)]) == {
+        (r"\sum", r"\int"), ("i", "a"), (None, "b")}
+    # two for one say nothing about which it is
+    assert not {b for a, b in _signs(MathTex(r"\sum_i\sum_j x"), MathTex(r"\int y")) if a == r"\sum"}
+
+
+def test_tool_a_scripted_term_goes_base_to_base_and_script_to_script(tool) -> None:
+    assert _signs(MathTex("x^2_1", "=c"), MathTex("=", "y^3"), part_pairs=[(0, 1)]) >= {("x", "y"), ("2", "3"), ("1", None)}
+
+
+def test_tool_one_part_goes_to_several_and_several_to_one(tool) -> None:
+    left, right = MathTex("k", "(a", "+", "b)"), MathTex("k", "a", "+", "k", "b")
+
+    def ends(source, target, pairs):
+        got = match_tex(MatchSide.of(source), MatchSide.of(target), part_pairs=pairs).pairs
+        return [(p.appears, p.vanishes) for p in got if p.rule == "pinned"]
+
+    assert ends(left, right, [(0, 0), (0, 3)]) == [(False, False), (True, False)]
+    assert ends(right, left, [(0, 0), (3, 0)]) == [(False, False), (False, True)]
+
+
 def _rules(order) -> MatchSide:
     """A node with two rules that differ only in ink, one above the other, in the given
     item order. (Rules drawn over each other would keep the typesetter's order, which is
