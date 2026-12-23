@@ -176,6 +176,7 @@ JobReply chunk_plan_job(const JobRequest& q) {
   const media::VideoFormat& format = maker.format;
   const PackagePlan all = plan_of(*pkg, maker.shutter, d);
   if (!all) return refused();
+  report_loose(*pkg, all->loose, d, first, end);
   const std::span<const ir::Hash> keys = std::span(all->keys).subspan(std::size_t(first), std::size_t(end - first));
   std::vector<std::int64_t> beats = beats_of(*pkg->container().package());
   for (std::int64_t& b : beats) b -= first;

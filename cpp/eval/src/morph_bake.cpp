@@ -986,8 +986,13 @@ bool take_endpoint(const SceneEvaluator& e, const S::Composition& comp, const Ev
               return report(d, ir::code("PLOT_TRIM_UNDER_WARP"), comp, node,
                             what + " is a curve whose partial trim is under a warp at the morph's instant: the "
                                    "trim is measured on the curve's parameter, which a warp does not keep");
+            const EvaluatedPath::Loose& at = n.geometry.path->loose;
+            char range[96];
+            std::snprintf(range, sizeof range, "from t = %.6g to %.6g", at.t0, at.t1);
             return report(d, ir::code("PLOT_UNRESOLVED"), comp, node,
-                          what + " is a curve whose sampling did not resolve at the morph's instant");
+                          what + " is a curve that is not resolved " + range + " at the morph's instant, and a morph takes "
+                                 "its points: end the curve's range before that, or plot it for the morph from a number of "
+                                 "points of your own (samples=)");
           }
           path = {n.geometry.path->verbs, n.geometry.path->points};
         }

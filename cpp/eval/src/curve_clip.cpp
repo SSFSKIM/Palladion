@@ -451,7 +451,7 @@ std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const Eval
                                                 std::vector<CutSeam>* seams) {
   if (cut_bounds) *cut_bounds = local_bounds;  // until a cut is made
   if (seams) seams->clear();
-  if (!path || !path->complete || local_bounds.empty()) return path;
+  if (!path || !path->drawable() || local_bounds.empty()) return path;
   const Affine m(world);
   // Wholly inside, in constant time (a static plot in view, every frame): an affine map
   // takes the box of the points into the parallelogram of its corners' images, which
@@ -465,6 +465,7 @@ std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const Eval
     if (v != std::uint8_t(S::PathVerb::MoveTo) && v != std::uint8_t(S::PathVerb::LineTo)) return path;
 
   auto out = std::make_shared<EvaluatedPath>();
+  out->complete = path->complete, out->loose = path->loose;
   const auto& pts = path->points;
   bool pen = false;  // the last point written ends the run being drawn
   // The cut's bounds, in the order its points are written, as a pass over the cut would take them
@@ -1071,7 +1072,7 @@ void fill(const Affine& m, const std::array<double, 2>& half, const Subpath& sp,
 EvaluatedPath view_cut(const EvaluatedPath& path, const Mat4& world, const std::array<double, 2>& half, ViewCut what,
                        ViewCutStats* stats, std::size_t* refused) {
   EvaluatedPath result;
-  if (!path.complete) return result;  // never made drawable here
+  if (!path.drawable()) return result;  // never made drawable here
   const Affine m(world);
   Out out{result};
   for (const Subpath& sp : subpaths(path)) {

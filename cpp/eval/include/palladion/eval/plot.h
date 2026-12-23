@@ -39,9 +39,11 @@ inline void retained_spans(double t0, double t1, std::span<const double> cuts, a
 struct PlotBreaks {
   /// Ascending and disjoint: on each, every output is continuous and defined.
   std::vector<PlotPiece> pieces;
-  /// The evaluation budget ran out before every flagged range was resolved; those
-  /// ranges are left out of the pieces rather than drawn across.
+  /// The evaluation budget ran out before every flagged range was resolved. A few of those in a
+  /// row are a break, wider than the resolution (`wide`); a longer row (more discontinuities than
+  /// were told apart) is kept as part of a piece, which then need not be continuous or defined.
   bool truncated = false;
+  std::vector<PlotPiece> wide;
 };
 
 struct PlotBreakOptions {
@@ -56,7 +58,8 @@ struct PlotBreakOptions {
 /// no output `may_jump` or `may_be_nan` over it, dropped when an output has no
 /// defined value on it, and bisected otherwise; a marked range narrower than the
 /// resolution is a break and is left out, so each piece ends within the resolution
-/// of a discontinuity. `context` gives the time and any further
+/// of a discontinuity. The ranges are bisected level by level, so that a budget that runs out
+/// does so everywhere at one width. `context` gives the time and any further
 /// parameters (its params[0] is replaced by each range).
 PlotBreaks plot_breaks(const Program& program, double t0, double t1, const Box& context,
                        const PlotBreakOptions& options = {});
@@ -75,16 +78,22 @@ PlotBreaks plot_breaks(const Program& program, double t0, double t1, const Box& 
 ///
 /// Points are joined only where plot_breaks finds the curve continuous and defined: a
 /// jump, a pole or a gap where it is undefined (tan x, 1/x, floor x, sqrt below 0)
-/// is left out, within plot_breaks' default resolution of it, and the next piece
+/// is left out, within plot_breaks' default resolution of it (or as `wide` a range as its budget
+/// ended at, which leaves the path incomplete where that shows), and the next piece
 /// starts a new run with a MoveTo, never a chord across it; so does a point that is
 /// not finite. A steep run beside a pole is kept, certified by its monotone box.
-/// `complete` is false, and the points then are not the curve within the tolerance,
-/// when a segment is still uncertified where its bisection stops: no double left
-/// strictly between its ends, the depth limit (60 bisections: deeper than a pole
-/// needs), or the piece's budget of 2^17 segment visits spent (a round of bisection
-/// that would pass it is not begun); or when the break search ran out of its budget.
-/// A piece is visited round by round, so where the sampling stops is a function of the
-/// curve and the tolerance alone.
+///
+/// `complete` is false where a stretch of the curve is not certified within the tolerance: no
+/// double left strictly between a segment's ends, the depth limit (60 bisections: deeper than a
+/// pole needs), or the piece's budget of 2^17 segment visits spent (the round that passes it is
+/// its last; a piece after one that stayed unresolved has less). The points are then the nearest
+/// this sampling came: each such segment is drawn through one more point of the curve, off the
+/// grid of the bisections, so that no oscillation whose period divides that grid's step looks
+/// like a smooth line; and where a pole may lie inside it, it is not joined. Of points that go to
+/// and fro within a quarter of a pixel only the outermost are kept (`thin`). `loose`
+/// says how far the curve may be from them by its enclosures, how far it was seen to be, and
+/// between which parameters. A piece is visited round by round, so where the sampling stops is a
+/// function of the curve and the tolerance alone.
 ///
 /// `params`, where given, is filled with each vertex's parameter, parallel to the
 /// verbs (C3 V7's plot reveal, path_ops.h apply_curve_ops): monotone along the

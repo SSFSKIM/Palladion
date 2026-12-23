@@ -2598,12 +2598,12 @@ TEST(SceneEvaluation, APoleUnderZoomResolvesWithinTheTolerance) {
     }
 }
 
-TEST(SceneEvaluation, ACurveThatExhaustsTheBudgetIsRefusedTheSameEachTime) {
+TEST(SceneEvaluation, ACurveThatExhaustsTheBudgetIsTheSameEachTime) {
   // sin(2^20 pi t) on [0, 1] needs some 10^8 segments; the budget of 2^17 visits a
-  // piece stops it, refused, after the same visits each time: two evaluators give
-  // the same bytes. The polyline holds the piece's first point and one per segment
+  // piece stops it, unresolved, after the same visits each time: two evaluators give
+  // the same bytes. The polyline holds the piece's first point and two for each segment
   // left at the end: its 64, and one more for each bisection, which is a visit, so at
-  // most the budget plus 65.
+  // most twice the budget plus 129.
   auto sampled = [] {
     return scaled_curve([](E t) { return std::pair{t, sin(t * std::ldexp(std::numbers::pi, 20))}; }, 0, 1, 1);
   };
@@ -2612,24 +2612,25 @@ TEST(SceneEvaluation, ACurveThatExhaustsTheBudgetIsRefusedTheSameEachTime) {
   EXPECT_FALSE(first->complete);
   EXPECT_EQ(first->verbs, second->verbs);
   EXPECT_EQ(first->points, second->points);
-  EXPECT_LE(first->verbs.size(), (1u << 17) + 65u);
+  EXPECT_LE(first->verbs.size(), (1u << 18) + 129u);
 }
 
 TEST(SceneEvaluation, AToleranceBelowTheParameterSpacingStillEnds) {
   // A parabola under a scale of 2^100: the local tolerance (2^-113) is below what a
   // chord between neighbouring doubles near 1 can be certified to, so the bisection
   // meets a segment with no double between its ends and stops there. The sampling
-  // ends, refused, within the budget.
+  // ends, unresolved, within the budget.
   const auto path = scaled_curve([](E t) { return std::pair{t, t * t}; }, 1, 2, 0x1p100);
   ASSERT_TRUE(path);
   EXPECT_FALSE(path->complete);
-  EXPECT_LE(path->verbs.size(), (1u << 17) + 65u);
+  EXPECT_LE(path->verbs.size(), (1u << 18) + 129u);
 }
 
-TEST(SceneEvaluation, ACurveBeyondTheSamplingLimitsIsNamedNotDrawnInPart) {
+TEST(SceneEvaluation, ACurveBeyondTheSamplingLimitsIsDrawnAndNamed) {
   // A curve is sampled at evaluation (its tolerance comes from its world transform),
-  // so the snapshot of a frame that draws it refuses it, whether or not it moves.
-  auto refusal = [](auto make, bool) {
+  // so the snapshot of a frame that draws it names it, whether or not it moves
+  // (loose_curves_test.cpp has the rest).
+  auto said = [](auto make, bool drawn) {
     Package s;
     const E t = s.b.param(0);
     const auto [x, y] = make(s, t);
@@ -2641,35 +2642,37 @@ TEST(SceneEvaluation, ACurveBeyondTheSamplingLimitsIsNamedNotDrawnInPart) {
     EXPECT_TRUE(e) << messages(d);
     if (!e) return messages(d);
     EXPECT_FALSE(e->evaluate(0).nodes[1].geometry.path->complete);
-    EXPECT_FALSE(e->snapshot(0, {1}, d));
+    EXPECT_EQ(e->snapshot(0, {1}, d).has_value(), drawn);
     return messages(d);
   };
   // An oscillation too fine for the budget of segment visits (2^19 periods: the
   // probes of the first ten bisections, the multiples of 2^-16, all meet a zero).
   const double f = std::ldexp(std::numbers::pi, 20);
-  const std::string fast = refusal([f](Package&, E t) { return std::pair{t, sin(t * f)}; }, false);
-  EXPECT_NE(fast.find("PLOT_UNRESOLVED"), std::string::npos) << fast;
+  const std::string fast = said([f](Package&, E t) { return std::pair{t, sin(t * f)}; }, true);
+  EXPECT_EQ(fast.find("PLOT_APPROXIMATE"), 0u) << fast;
   // The same, moving with time.
   const std::string moving =
-      refusal([f](Package& s, E t) { return std::pair{t, sin(t * f + s.b.time() * 0.0)}; }, true);
-  EXPECT_NE(moving.find("PLOT_UNRESOLVED"), std::string::npos) << moving;
+      said([f](Package& s, E t) { return std::pair{t, sin(t * f + s.b.time() * 0.0)}; }, true);
+  EXPECT_EQ(moving.find("PLOT_APPROXIMATE"), 0u) << moving;
   // More jumps than the break search's budget resolves.
-  const std::string stairs = refusal([](Package&, E t) { return std::pair{t, floor(t * 1e5)}; }, false);
-  EXPECT_NE(stairs.find("PLOT_UNRESOLVED"), std::string::npos) << stairs;
+  const std::string stairs = said([](Package&, E t) { return std::pair{t, floor(t * 1e5) - floor(t * 5e4) * 2.0}; }, true);
+  EXPECT_EQ(stairs.find("PLOT_APPROXIMATE"), 0u) << stairs;
+  // Nothing of it to draw.
+  const std::string none = said([](Package&, E t) { return std::pair{t, no_finite_point(t)}; }, false);
+  EXPECT_EQ(none.find("PLOT_UNRESOLVED"), 0u) << none;
 }
 
-TEST(FrameSnapshot, OnlyGeometryADrawUsesMustBeResolved) {
-  // A curve unresolved at a time no draw reads it: a zero-opacity overlay curve, and
+TEST(FrameSnapshot, OnlyGeometryADrawUsesMustBeDrawable) {
+  // A curve with nothing to draw at a time no draw reads it: a zero-opacity overlay curve, and
   // a card's curve at step 1 (a card's content is read at the shutter's opening).
   // Both frames snapshot; the same card curve unresolved at step 0 does not.
-  const double f = std::ldexp(std::numbers::pi, 20);
   auto snap = [&](bool on_card, double from_step) {
     Package s;
     s.camera();
     const E t = s.b.param(0);
-    // Unresolved from `from_step` (in 1/120 s steps) on: before it, a plain line.
+    // Without a point from `from_step` (in 1/120 s steps) on: before it, a plain line.
     const E on = floor(s.b.time() * 120.0 + 0.5) - (from_step - 1.0);
-    const E bad = sin(t * f) * max(on, s.b.constant(0.0));
+    const E bad = select(lt(s.b.constant(0.5), on), no_finite_point(t), t);
     const auto parent = on_card ? s.group(0, S::Embedding::PlanarInWorld) : 0u;
     const auto c = s.curve(parent, t, bad, 0, 1);
     if (!on_card) s.base(c, P::Opacity, constant({0}));
@@ -2678,9 +2681,9 @@ TEST(FrameSnapshot, OnlyGeometryADrawUsesMustBeResolved) {
     ir::Diagnostics d;
     return e->snapshot(0, {2}, d).has_value();
   };
-  EXPECT_TRUE(snap(false, 0));  // unresolved at both steps, but drawn at neither
-  EXPECT_TRUE(snap(true, 1));   // unresolved at step 1 only, read at step 0
-  EXPECT_FALSE(snap(true, 0));  // unresolved at step 0, drawn
+  EXPECT_TRUE(snap(false, 0));  // nothing at both steps, but drawn at neither
+  EXPECT_TRUE(snap(true, 1));   // nothing at step 1 only, read at step 0
+  EXPECT_FALSE(snap(true, 0));  // nothing at step 0, drawn
 }
 
 TEST(SceneEvaluation, AnUnboundedSurfaceHasInfiniteBoundsNotNone) {

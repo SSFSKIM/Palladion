@@ -38,6 +38,7 @@
 #include "caption.h"
 #include "encode_seam.h"
 #include "frame_files.h"
+#include "frame_keys.h"
 #include "png.h"
 #include "publish_order.h"
 #include "render_job.h"
@@ -1100,6 +1101,7 @@ JobReply encode_job(const JobRequest& q) {
   }
   refuse_on_backend_errors(g, errors, "encode");
   report_store_errors(stats, d);
+  report_loose(*pkg, stats.loose, d);
   // The old sidecar describes the old stream: it goes first, the stream takes its name, and the
   // new sidecar is written last, so a sidecar never describes another stream.
   const fs::path sidecar(out.string() + ".json");

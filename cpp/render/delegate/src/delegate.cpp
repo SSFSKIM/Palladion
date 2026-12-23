@@ -223,8 +223,9 @@ std::array<double, 2> PackageFrames::frame_size() const {
 }
 
 std::optional<std::vector<std::uint8_t>> PackageFrames::snapshot(std::int64_t frame, const eval::Shutter& shutter,
-                                                                 ir::Diagnostics& diagnostics) const {
-  return evaluator_->snapshot(frame, shutter, diagnostics);
+                                                                 ir::Diagnostics& diagnostics,
+                                                                 eval::LooseCurves* loose) const {
+  return evaluator_->snapshot(frame, shutter, diagnostics, loose);
 }
 
 std::span<const std::uint8_t> PackageFrames::resource(const ir::Hash& hash) const {
@@ -464,7 +465,7 @@ RenderStats render_frames(RenderDelegate& delegate, const PackageFrames& package
   try {
     for (std::int64_t f : frames) {
       ir::Diagnostics d;
-      std::optional<std::vector<std::uint8_t>> snap = package.snapshot(f, shutter, d);
+      std::optional<std::vector<std::uint8_t>> snap = package.snapshot(f, shutter, d, &stats.loose);
       if (!snap) throw std::runtime_error("frame " + std::to_string(f) + ": no snapshot: " + join(d));
       const std::optional<ir::Hash> key = ir::frame_key(*snap);
       if (!key) throw std::runtime_error("frame " + std::to_string(f) + ": the snapshot does not verify");

@@ -496,6 +496,7 @@ class Runner:
     # The usage status of a manifest refused while the body's raise was being reported
     # (`_constructed`): the run's status, as the exit hook's is, whatever the raise.
     refused: int | None = None
+    said: set = field(default_factory=set)  # the lines of diagnostics this run printed, or need not: the script accepts them
     # Held while a line is recorded and while a run attaches or detaches: a line from another
     # thread's measurement lands in exactly one run's report.
     _lines: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
@@ -580,8 +581,14 @@ class Runner:
         self.report["jobs"].append({"job": job, "ok": bool(outcome and outcome.Ok()), "seconds": round(seconds, 4),
                                     "diagnostics": diags, **extra})
         for d in diags if show else ():
-            print(_diagnostic_line(d), file=sys.stderr)
+            self._say(d)
         return diags
+
+    def _say(self, d: dict) -> None:
+        """Prints a diagnostic, once a run: several jobs of one run can find the same."""
+        if (line := _diagnostic_line(d)) not in self.said:
+            self.said.add(line)
+            print(line, file=sys.stderr)
 
     # ---------------------------------------------------------------- jobs
 
@@ -943,8 +950,10 @@ class Runner:
 
             diags = accept(diags, script, invocation.scene_lines)
         for d in diags[len(earlier):]:
-            if "accepted" not in d:
-                print(_diagnostic_line(d), file=sys.stderr)
+            if "accepted" in d:
+                self.said.add(_diagnostic_line({k: v for k, v in d.items() if k != "accepted"}))
+            else:
+                self._say(d)
         accepted = sum("accepted" in d for d in diags)
         errors = sum(d["severity"] == "error" for d in diags)
         warned = sum(d["severity"] == "warning" for d in diags) - accepted

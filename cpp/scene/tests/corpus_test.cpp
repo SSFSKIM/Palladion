@@ -1696,15 +1696,14 @@ TEST(SceneCorpus, ASpringZeroLengthStepsAndAReleasedClip) {
 }
 
 TEST(SceneCorpus, RefusedFrames) {
-  // A plot no sampling resolves (an oscillation past the budget: PLOT_UNRESOLVED), shown from frame
+  // A plot whose sampling finds nothing to draw (PLOT_UNRESOLVED), shown from frame
   // 5 on (its opacity tweened in over that frame; its sampling is constant, so it is made once),
   // and a scale past float32's range from frame 9 (a transform that is not finite: SNAPSHOT_INVALID).
   // Every mode refuses the same frames with the same messages.
   Package s;
   Spans span{s, {}};
-  const double f = std::ldexp(std::numbers::pi, 20);
   const E t = s.b.param(0);
-  const auto plot = s.curve(0, t, sin(t * f), 0, 1);
+  const auto plot = s.curve(0, t, no_finite_point(t), 0, 1);
   styled(s, plot, 0.02, 0);
   s.tween(plot, P::Opacity, span(5, 1), constant({0}), constant({1}));
   const auto big = s.path(0, unit_square());
@@ -1718,8 +1717,40 @@ TEST(SceneCorpus, RefusedFrames) {
   EXPECT_GT(results[0].refused_both, 0u);
 }
 
-TEST(SceneCorpus, AStrokeOnlyUnresolvedPlotInViewIsRefusedWhereProductionDrawsIt) {
-  // A stroke-only plot no sampling resolves, under a view group whose StrokeScale tweens to 0 and
+TEST(SceneCorpus, UnresolvedPlotsAreDrawnAndSaidAsProductionSaysThem) {
+  // An oscillation finer than the 64 doubles its parameter has, on a track that magnifies it, uncovered
+  // by a trim, and one that never varies, on the screen and on an in-world card: every frame stands, and
+  // every mode says of it what the snapshot says (expect_same compares the messages too).
+  for (const bool on_card : {false, true}) {
+    Package s;
+    Spans span{s, {}};
+    const E x = (s.b.param(0) - 1.0) * 0x1p46;
+    std::uint32_t parent = 0;
+    if (on_card) {
+      s.base(s.camera(), P::Translation, constant({0, -6, 1}));
+      parent = s.group(0, S::Embedding::PlanarInWorld);
+    }
+    styled(s, s.curve(parent, x, sin(x * 100.0), 1, 1 + 0x1p-46), 0.02, 0);
+    const auto moving = s.curve(parent, x, sin(x * 100.0 + s.b.time()), 1, 1 + 0x1p-46);
+    styled(s, moving, 0.02, 0);
+    s.tween(moving, P::Scale, span(0, 4), constant({1, 1, 1}), constant({3, 3, 1}));
+    s.tween(moving, P::TrimEnd, span(2, 4), constant({0.5}), constant({1}));
+    span.finish(8);
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    const auto results = expect_same(on_card ? "loose-on-a-card" : "loose", *built);
+    ASSERT_FALSE(results.empty());
+    EXPECT_EQ(results[0].refused_both, 0u);
+    ir::Diagnostics d;
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    EXPECT_TRUE(e->snapshot(3, {2}, d));
+    EXPECT_EQ(d.items().size(), 2u) << messages(d);
+  }
+}
+
+TEST(SceneCorpus, AStrokeOnlyPlotWithNothingToDrawIsRefusedWhereProductionDrawsIt) {
+  // A stroke-only plot whose sampling finds nothing to draw, under a view group whose StrokeScale tweens to 0 and
   // back: production draws it, and refuses the frame, only where its stroke shows at the width the
   // group's scale composes (Realizer::draws' gate before the unresolved check). Under a still camera
   // the scale's steps move the plot without writing it again, so its decision is read again at each
@@ -1732,9 +1763,8 @@ TEST(SceneCorpus, AStrokeOnlyUnresolvedPlotInViewIsRefusedWhereProductionDrawsIt
     if (pan) s.tween(view, P::Translation, span(0, 12), constant({0, 0, 0}), constant({1.5, -0.75, 0}));
     s.tween(view, P::StrokeScale, span(3, 2), constant({1}), constant({0}));
     s.tween(view, P::StrokeScale, span(8, 2), constant({0}), constant({1}));
-    const double f = std::ldexp(std::numbers::pi, 20);
     const E t = s.b.param(0);
-    const auto plot = s.curve(s.group(view), t, sin(t * f), 0, 1);
+    const auto plot = s.curve(s.group(view), t, no_finite_point(t), 0, 1);
     styled(s, plot, 0.02, 0);
     // A fill opacity on a track (0 throughout) makes it no clipped plot, so the group's scale moves
     // it (Impl::moves_only) rather than writing it again.
@@ -1750,22 +1780,21 @@ TEST(SceneCorpus, AStrokeOnlyUnresolvedPlotInViewIsRefusedWhereProductionDrawsIt
   }
 }
 
-TEST(SceneCorpus, AConstantUnresolvedPlotIsRefusedFromItsResidentRecords) {
-  // A plot no sampling resolves and that never varies: its records are made at open, flagged, and
+TEST(SceneCorpus, AConstantPlotWithNothingToDrawIsRefusedFromItsResidentRecords) {
+  // A plot whose sampling finds nothing to draw and that never varies: its records are made at open, flagged, and
   // every frame that draws it is refused with the snapshot's message at each shutter step's time;
   // alone (the whole overlay resident), and beside a node that moves (its records resident).
   // And on an in-world card, where Tier 1 names the frame's first instant (Realizer's scenes_[0]).
   for (int variant = 0; variant < 3; ++variant) {
     const bool moving = variant == 1, on_card = variant == 2;
     Package s;
-    const double f = std::ldexp(std::numbers::pi, 20);
     const E t = s.b.param(0);
     std::uint32_t parent = 0;
     if (on_card) {
       s.base(s.camera(), P::Translation, constant({0, -6, 1}));
       parent = s.group(0, S::Embedding::PlanarInWorld);
     }
-    styled(s, s.curve(parent, t, sin(t * f), 0, 1), 0.02, 0);
+    styled(s, s.curve(parent, t, no_finite_point(t), 0, 1), 0.02, 0);
     if (moving) {
       const auto m = s.path(0, unit_square());
       styled(s, m);

@@ -134,7 +134,8 @@ std::string effect_difference(const eval::EvaluatedNode& a, const eval::Evaluate
     return "geometry";
   if (a.geometry.path && a.geometry.path != b.geometry.path &&
       (a.geometry.path->verbs != b.geometry.path->verbs || a.geometry.path->complete != b.geometry.path->complete ||
-       (!a.geometry.path->complete && a.geometry.path->refusal != b.geometry.path->refusal) ||
+       (!a.geometry.path->complete &&
+        (a.geometry.path->refusal != b.geometry.path->refusal || a.geometry.path->loose != b.geometry.path->loose)) ||
        a.geometry.path->points.size() != b.geometry.path->points.size() ||
        std::memcmp(a.geometry.path->points.data(), b.geometry.path->points.data(),
                    a.geometry.path->points.size() * sizeof(double)) != 0))
@@ -261,7 +262,8 @@ std::string scene_difference(const Scene& a, std::size_t count, const EvaluatedS
     if (x.geometry.path && x.geometry.path != y.geometry.path &&
         (x.geometry.path->verbs != y.geometry.path->verbs || !bits(x.geometry.path->points, y.geometry.path->points) ||
          x.geometry.path->complete != y.geometry.path->complete ||
-         (!x.geometry.path->complete && x.geometry.path->refusal != y.geometry.path->refusal)))
+         (!x.geometry.path->complete &&
+          (x.geometry.path->refusal != y.geometry.path->refusal || x.geometry.path->loose != y.geometry.path->loose))))
       return at + "points";
   }
   if (a.reads.size() != b.reads.size()) return "read count";
@@ -799,12 +801,13 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, con
     ctx.inline_guess = &s.inline_guess;
     detail::Writer w(o, m, step, times, ctx);
     auto d = w.run(std::move(hold));
-    for (std::size_t u = 0; u < w.unresolved().size(); ++u) {
-      const auto& [node, time] = w.unresolved()[u];
-      const eval::PathRefusal why = eval::path_refusal(w.refusals()[u], time);
-      own.add(why.code, "frame " + std::to_string(frame) + ", node " + std::to_string(node) + ": " + why.text);
-    }
+    eval::settle_incomplete(w.unresolved(), frame, *o.e->pkg->composition(), ev.grid(), own);
     if (d) {
+      for (const eval::IncompleteDraw& x : w.unresolved()) {
+        const auto of = std::ranges::find(d->loose, x.node, &eval::IncompleteDraw::node);
+        if (of == d->loose.end()) d->loose.push_back(x);
+        else if (x.loose.bound > of->loose.bound) *of = x;
+      }
       // Every transform finite (validate_snapshot's rule); where one is not, the snapshot's own
       // check names it, with its message.
       bool ok = true;
@@ -846,7 +849,7 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, con
       if (const std::string d = detail::compare_with_oracle(*out, *oracle); !d.empty()) defect(frame, shutter.steps, d);
     }
   }
-  for (const ir::Diagnostic& x : own.items()) diagnostics.add(*x.code, x.message);
+  for (const ir::Diagnostic& x : own.items()) diagnostics.add(*x.code, {}) = x;
   return out;
 }
 

@@ -76,6 +76,10 @@ inline E manim_smooth(Builder& b, E t) {
   return select(inside, clipped, select(lt(t, b.constant(0.0)), b.constant(0.0), b.constant(1.0)));
 }
 
+/// The y of a curve with no point to draw (it overflows): it stays unresolved with nothing of it
+/// drawn (PLOT_UNRESOLVED).
+inline E no_finite_point(E t) { return exp(t + 1000.0); }
+
 /// A package under construction: node 0 is the root group.
 struct Package : Scene {
   std::vector<std::vector<std::uint8_t>> resources;

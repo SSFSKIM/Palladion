@@ -31,7 +31,8 @@ class LoopPictures final : public PicturePath {
   std::uint32_t errors() const override { return by_.errors(); }
 
   std::optional<std::vector<ir::Hash>> keys(std::span<const std::int64_t> frames, ir::Diagnostics& d) override {
-    const auto shown = describe(frames, d);
+    eval::LooseCurves loose;
+    const auto shown = describe(frames, d, loose);
     if (!shown) return std::nullopt;
     std::vector<ir::Hash> out;
     for (const Shown& s : *shown) out.push_back(s.key);
@@ -87,21 +88,29 @@ class LoopPictures final : public PicturePath {
   }
 
   // One frame by the worker that then draws it, which has its values at hand.
-  std::optional<std::vector<Shown>> describe(std::span<const std::int64_t> frames, ir::Diagnostics& d) {
-    if (frames.size() != 1) return describe_frames(scene()->scene, frames, by_.shutter, d);
-    const auto description = scene()->describe(frames[0], by_.shutter, d);
-    if (!description) return std::nullopt;
+  std::optional<std::vector<Shown>> describe(std::span<const std::int64_t> frames, ir::Diagnostics& d,
+                                             eval::LooseCurves& loose) {
+    if (frames.size() != 1) return describe_frames(scene()->scene, frames, by_.shutter, d, loose);
+    ir::Diagnostics said;
+    const auto description = scene()->describe(frames[0], by_.shutter, said);
+    if (!description) {
+      for (const ir::Diagnostic& i : said.items()) d.add(*i.code, {}) = i;
+      return std::nullopt;
+    }
+    add_loose(*description, frames[0], loose);
     return std::vector{shown_by(*description)};
   }
 
   dl::RenderStats drawn(std::span<const std::int64_t> frames, const PictureOrder& order,
                         const std::function<void(const Picture&)>& deliver, ir::Diagnostics& d) {
-    const auto shown = describe(frames, d);
+    eval::LooseCurves loose;
+    const auto shown = describe(frames, d, loose);
     if (!shown) {
       std::string why = "a frame has no description";
       for (const ir::Diagnostic& i : d.items()) why += "\n" + i.to_json();
       throw JobError(why);
     }
+    report_loose(package_, loose, d);
     by_.lap("description");
     // The frames the engine draws, and which picture each is; the ones between two of them repeat an earlier one.
     std::vector<std::int64_t> drawn, repeats(frames.size(), -1);

@@ -182,7 +182,7 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
   if (m > 1 && ctx_.inline_guess) guess = *ctx_.inline_guess;
   for (int pass = 0;; ++pass) {
     unresolved_.clear();
-    refusals_.clear();
+    incomplete_.clear();
     finite_ = true;
     steps_.clear();
     found.clear();
@@ -215,8 +215,10 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
       if (k == 0) overlay_first_ = unresolved_.size();
       overlay_at(k);
       for (std::size_t x = u; x < unresolved_.size(); ++x) {
-        const auto& path = node(*sc, unresolved_[x].first).geometry.path;
-        refusals_.push_back(path && !path->complete ? path->refusal : eval::EvaluatedPath::Refusal::Unresolved);
+        const auto& [i, time] = unresolved_[x];
+        const auto& path = node(*sc, i).geometry.path;
+        incomplete_.push_back(path && !path->complete ? eval::IncompleteDraw::of(i, time, *path)
+                                                      : eval::IncompleteDraw{.node = i, .time = time});
       }
     }
     std::sort(found.begin(), found.end());
@@ -238,7 +240,8 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
   ctx_.counts->sections_ns +=
       std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
   d->overlay = overlay();
-  if (!unresolved_.empty()) return nullptr;
+  if (std::any_of(incomplete_.begin(), incomplete_.end(), [](const eval::IncompleteDraw& x) { return !x.drawn; }))
+    return nullptr;
   if (e_.blends && needs_base(*d))
     for (auto& s : d->overlay) s = with_base(std::move(s), d->view->background);
   std::vector<Hash> steps;
@@ -845,11 +848,11 @@ void Writer::draws(const R& r, std::int64_t time, std::vector<Draw2>& out, const
       plain->per_step = true;
       return;
     }
-    // Production refuses what it draws: its gate is the stroke at the width the world composes
+    // Production records what it draws: its gate is the stroke at the width the world composes
     // (Realizer::draws), the group's stroke scale included, where a draw in view's record is
     // decided without it. A kept record in view reads this again at each step (Kept::Node::by_width).
     if (fills || eval::stroke_shows(stroke_width(r, Reader::W6), alpha)) unresolved_.emplace_back(i, time);
-    return;
+    if (!n.geometry.path->drawable()) return;
   }
   // K5.d's re-based form (D18's eighth property): past its switch, decided from the node's world
   // as production composes it, the draw is written per step in today's form, own (rebased_draws).
@@ -2332,7 +2335,8 @@ std::vector<std::shared_ptr<const OverlayStep>> Writer::overlay() {
     for (std::size_t u = first; u < last; ++u) {
       const std::uint32_t node = unresolved_[u].first;
       unresolved_.emplace_back(node, times_[k]);
-      refusals_.push_back(refusals_[u]);
+      incomplete_.push_back(incomplete_[u]);
+      incomplete_.back().time = times_[k];
     }
   return steps;
 }

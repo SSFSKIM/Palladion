@@ -981,7 +981,7 @@ struct RebaseInput {
   Bounds bounds;
   /// The source's doubles: exactly one of `path` (a drawn path) and `data` (a resource's PathData,
   /// read in place and copied only past the cull) is non-null; both null answers Plain, and so does
-  /// a path that is not complete (PLOT_UNRESOLVED), so the plain form records it unresolved.
+  /// a path that is not drawable (PLOT_UNRESOLVED), so the plain form records it.
   const EvaluatedPath* path = nullptr;
   const S::PathData* data = nullptr;
   /// A clipped plot's seams (clip_curve's `seams`, kept by the writer with the cut `path` is): the

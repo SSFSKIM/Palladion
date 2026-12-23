@@ -135,6 +135,17 @@ bool needs_lengths(const PathOpsPrep& ops) {
 
 using SourceSpline = PathOpsPrep::SourceSpline;
 
+/// `part`, made from `source`, is as near the curve as `source` is.
+void as_complete_as(const EvaluatedPath& source, EvaluatedPath& part) {
+  part.complete = source.complete;
+  part.refusal = source.refusal;
+  part.loose = source.loose;
+}
+/// A part with no line of a curve that is drawn is nothing to draw, and that is what it should be.
+void settle_empty(const EvaluatedPath& source, EvaluatedPath& part) {
+  if (!part.complete && !part.drawable() && source.drawable()) part.complete = true;
+}
+
 std::shared_ptr<const SourceSpline> spline_of(const PathOpsPrep& ops, const EvaluatedPath& source) {
   auto out = std::make_shared<SourceSpline>(SourceSpline{curve::Spline::of(curve::PathD{source.verbs, source.points}), {}});
   if (out->spline.size() && needs_lengths(ops)) out->lengths.emplace(out->spline);
@@ -154,8 +165,7 @@ std::shared_ptr<const EvaluatedPath> compute(const PathOpsPrep& ops, const Evalu
   b = std::max(a, std::clamp(b, 0.0, 1.0));
   const bool recount = ops.dash && ops.manim && ops.dash_length > 0;  // the count is the source's
   if (ops.dash && ops.manim && !recount && ops.manim_dash.count == 0) return out;  // no dashes: likewise
-  out->complete = source.complete;
-  out->refusal = source.refusal;
+  as_complete_as(source, *out);
   if (!ops.dash && a <= 0 && b >= 1) {  // curve::trim's whole range: the path itself
     out->verbs = source.verbs;
     out->points = source.points;
@@ -206,6 +216,7 @@ std::shared_ptr<const EvaluatedPath> compute(const PathOpsPrep& ops, const Evalu
     curve::draw_dashes(spline, dashes, span ? &*span : nullptr, drawn);
     out->verbs = std::move(drawn.verbs);
     out->points = std::move(drawn.points);
+    settle_empty(source, *out);
   } catch (const std::length_error&) {
     out->verbs.clear();
     out->points.clear();
@@ -332,8 +343,7 @@ CurveCut cut_ends(const EvaluatedPath& path, const std::vector<double>& params, 
 /// The undashed visible part (apply_curve_ops' contract).
 std::shared_ptr<const EvaluatedPath> undashed_cut(const EvaluatedPath& path, const CurveCut& cut) {
   auto out = std::make_shared<EvaluatedPath>();
-  out->complete = path.complete;
-  out->refusal = path.refusal;
+  as_complete_as(path, *out);
   auto put = [&](S::PathVerb verb, const double* xy) {
     const double x = xy[0], y = xy[1];  // read first: `xy` may point into out->points
     out->verbs.push_back(std::uint8_t(verb));
@@ -442,10 +452,13 @@ std::shared_ptr<const EvaluatedPath> apply_curve_ops(const PathOpsPrep& ops, con
     } else {
       *out = context.sample(ta, tb);
     }
-    result = std::move(out);
-  } else if (sampling.params->empty()) {  // no point to cut: the sampling as it is (every point not finite)
+    // A part that does not resolve either is cut from the whole curve's line, below: a reveal then
+    // uncovers the line that stays when it is over, not one that differs in every frame.
+    if (out->complete || !path.drawable()) result = std::move(out);
+  }
+  if (!result && sampling.params->empty()) {  // no point to cut: the sampling as it is (every point not finite)
     result = sampling.path;
-  } else {
+  } else if (!result) {
     const CurveCut cut = cut_ends(path, *sampling.params, descending, ta, tb, context);
     if (!ops.dash) {
       result = undashed_cut(path, cut);
@@ -570,8 +583,9 @@ EvaluatedPath apply_warp(const EvaluatedPath& start, const Mat4& m, const WarpMa
   constexpr double kTau = 0x1p-20;   // σ2 / σ1 above this: F0's inverse
   constexpr double kTiny = 0x1p-200;  // σ1 below this: no displacement comes back
   EvaluatedPath out;
-  out.complete = start.complete;
-  out.refusal = start.refusal;
+  as_complete_as(start, out);
+  // The map may stretch what lies between the points by any factor.
+  if (!start.complete) out.loose.bound = std::numeric_limits<double>::infinity();
   curve::PathD in{start.verbs, start.points};
   if (finite && s2 > kTau * s1) {
     for (std::size_t k = 0; k + 1 < in.points.size(); k += 2) {

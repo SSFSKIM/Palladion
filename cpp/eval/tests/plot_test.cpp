@@ -137,8 +137,9 @@ TEST(PlotBreaks, UndefinedRangesAreLeftOut) {
 }
 
 TEST(PlotBreaks, DenseDiscontinuitiesExhaustTheBudget) {
-  // floor(1/x) jumps infinitely often near 0: the budget ends the search, and what
-  // is unresolved is left out, never drawn across.
+  // floor(1/x) jumps 1000 times from 0.001 on, most of them near it: the budget ends the search.
+  // Where the jumps stand apart each is still left out; where they are too many to tell apart the
+  // range is one piece, up to where they do, and the search says that it ended.
   Builder b;
   const E x = b.param(0);
   const E y = floor(1.0 / x);
@@ -149,12 +150,22 @@ TEST(PlotBreaks, DenseDiscontinuitiesExhaustTheBudget) {
   const Interval params[1] = {};
   const auto r = plot_breaks(*p, 0.001, 1, Box{Interval::point(0), params}, {.budget = 4096});
   EXPECT_TRUE(r.truncated);
-  for (const PlotPiece& piece : r.pieces) EXPECT_EQ(std::floor(1 / piece.t0), std::floor(1 / piece.t1));
+  ASSERT_GT(r.pieces.size(), 10u);
+  EXPECT_EQ(r.pieces.front().t0, 0.001);  // nothing of the range is lost at its dense end
+  EXPECT_EQ(r.pieces.back().t1, 1);
+  std::size_t joined = 0;
+  for (const PlotPiece& piece : r.pieces) {
+    if (std::floor(1 / piece.t0) == std::floor(1 / piece.t1)) continue;
+    ++joined;
+    EXPECT_LT(piece.t0, 0.05);
+  }
+  EXPECT_GT(joined, 0u);
+  EXPECT_LT(joined, r.pieces.size() / 2);
 }
 
-/// The budget is checked before each evaluation: none runs past it, and work left
-/// over is reported as truncation.
-TEST(PlotBreaks, TheBudgetIsCheckedBeforeEvaluating) {
+/// The budget bounds the levels of the search, and what it leaves is looked at once more: a break
+/// that one or two ranges in a row hold is one, and work left over is reported as truncation.
+TEST(PlotBreaks, WhatTheBudgetLeavesIsLookedAtOnceMore) {
   Builder b;
   const E x = b.param(0);
   std::string error;
@@ -172,10 +183,11 @@ TEST(PlotBreaks, TheBudgetIsCheckedBeforeEvaluating) {
   ASSERT_EQ(one.pieces.size(), 1u);
   const auto cut = plot_breaks(*pj, 0, 3, box, {.budget = 1});  // the pole at pi/2 needs more
   EXPECT_TRUE(cut.truncated);
-  EXPECT_TRUE(cut.pieces.empty());
+  ASSERT_EQ(cut.pieces.size(), 1u);  // the half with no pole
+  EXPECT_EQ(cut.pieces[0].t0, 0);
+  EXPECT_EQ(cut.pieces[0].t1, 1.5);
 }
 
-/// A value computed from NaN operands that is a number everywhere is plotted whole.
 /// A curve whose weights are read from a table at the frame's time, drawn at a frame that lies on a
 /// sample and at its neighbours in time: as many chords, and resolved.
 TEST(SampledCurves, AFrameOnASampleDrawsNoMoreThanTheFrameBeside) {
@@ -206,6 +218,7 @@ TEST(SampledCurves, AFrameOnASampleDrawsNoMoreThanTheFrameBeside) {
   }
 }
 
+/// A value computed from NaN operands that is a number everywhere is plotted whole.
 TEST(PlotBreaks, ANumberFromNaNOperandsIsDrawn) {
   Builder b;
   const E x = b.param(0);

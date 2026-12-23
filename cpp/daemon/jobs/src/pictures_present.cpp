@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <mutex>
 
+#include "frame_keys.h"
 #include "palladion/ir/keys.h"
 #include "palladion/render/delegate/frame_bound.h"
 #include "picture_path.h"
@@ -28,8 +29,9 @@ class PresentPictures final : public PicturePath {
   std::optional<std::vector<ir::Hash>> keys(std::span<const std::int64_t> frames, ir::Diagnostics& d) override {
     std::vector<ir::Hash> out;
     const eval::Shutter shutter = eval::Shutter::of(*preset_.table.settings);
+    eval::LooseCurves loose;
     for (const std::int64_t f : frames) {
-      const auto snapshot = a_.package.snapshot(f, shutter, d);
+      const auto snapshot = a_.package.snapshot(f, shutter, d, &loose);
       if (!snapshot) return std::nullopt;
       out.push_back(*ir::frame_key(*snapshot));
     }
@@ -73,6 +75,7 @@ class PresentPictures final : public PicturePath {
     }
     refuse_on_backend_errors(g_, errors_, a_.job);
     report_store_errors(stats, d);
+    report_loose(a_.package, stats.loose, d);
     if (!kept.empty()) *order.later = [cache = *cache, kept = std::move(kept)] { store(cache, kept); };
     return stats;
   }

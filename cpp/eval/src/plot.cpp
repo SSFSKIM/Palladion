@@ -12,47 +12,67 @@ namespace palladion::eval {
 
 namespace {
 
-/// plot_breaks, its interval evaluation given: `marks(a, b, undefined, marked)` over [a, b].
-PlotBreaks break_search(double t0, double t1, const PlotBreakOptions& options, auto&& marks) {
+/// At the end of the search's budget, this many ranges in a row that hold a discontinuity are one
+/// break: a discontinuity at the end two ranges share marks them both.
+constexpr std::size_t kBreakCells = 2;
+
+struct Mark {
+  bool undefined = false, marked = false;
+};
+/// plot_breaks, its interval evaluation given: `look(ranges, marks)` sets the marks of each range.
+PlotBreaks break_search(double t0, double t1, const PlotBreakOptions& options, auto&& look) {
   PlotBreaks out;
   const double resolution = options.resolution > 0 ? options.resolution : (t1 - t0) * 0x1p-32;
-  std::uint32_t evaluations = 0;
-
-  auto keep = [&](double a, double b) {
-    if (!out.pieces.empty() && out.pieces.back().t1 == a)
-      out.pieces.back().t1 = b;
-    else
-      out.pieces.push_back({a, b});
-  };
-  // Depth first, left before right, so pieces come out in order.
-  std::vector<PlotPiece> stack{{t0, t1}};
-  while (!stack.empty()) {
-    if (evaluations >= options.budget) {  // ranges remain unresolved
+  std::size_t left = options.budget;
+  std::vector<PlotPiece> level{{t0, t1}}, next, kept, cells;
+  std::vector<Mark> marks;
+  // Level by level, so that where the budget ends, it ends everywhere at one width. The ranges it
+  // leaves are looked at once more, which most of them need no more than.
+  for (bool last = false; !level.empty() && !last; std::swap(level, next)) {
+    last = level.size() > left;
+    if (last && options.budget == 0) {
       out.truncated = true;
-      break;
+      return out;
     }
-    const PlotPiece r = stack.back();
-    stack.pop_back();
-    bool undefined = false, marked = false;
-    marks(r.t0, r.t1, undefined, marked);
-    ++evaluations;
-    if (undefined) continue;
-    if (!marked) {
-      keep(r.t0, r.t1);
-      continue;
+    left -= std::min(left, level.size());
+    marks.assign(level.size(), {});
+    look(std::span<const PlotPiece>(level), std::span<Mark>(marks));
+    next.clear();
+    for (std::size_t i = 0; i < level.size(); ++i) {
+      const PlotPiece& r = level[i];
+      if (marks[i].undefined) continue;
+      if (!marks[i].marked) {
+        kept.push_back(r);
+        continue;
+      }
+      if (r.t1 - r.t0 <= resolution) continue;  // a break
+      const double mid = r.t0 + (r.t1 - r.t0) * 0.5;
+      if (!(r.t0 < mid && mid < r.t1)) continue;  // no double between: a break at this width
+      if (last) {
+        cells.push_back(r);
+        continue;
+      }
+      next.push_back({r.t0, mid});
+      next.push_back({mid, r.t1});
     }
-    if (r.t1 - r.t0 <= resolution) continue;  // a break
-    const double mid = r.t0 + (r.t1 - r.t0) * 0.5;
-    if (!(r.t0 < mid && mid < r.t1)) continue;  // no double between: a break at this width
-    stack.push_back({mid, r.t1});
-    stack.push_back({r.t0, mid});
+  }
+  // Ranges in a row with a discontinuity in every one: more of them than are told apart.
+  out.truncated = !cells.empty();
+  for (std::size_t from = 0, to; from < cells.size(); from = to) {
+    for (to = from + 1; to < cells.size() && cells[to].t0 == cells[to - 1].t1;) ++to;
+    (to - from > kBreakCells ? kept : out.wide).push_back({cells[from].t0, cells[to - 1].t1});
+  }
+  std::sort(kept.begin(), kept.end(), [](const PlotPiece& a, const PlotPiece& b) { return a.t0 < b.t0; });
+  for (const PlotPiece& r : kept) {
+    if (!out.pieces.empty() && out.pieces.back().t1 == r.t0) out.pieces.back().t1 = r.t1;
+    else out.pieces.push_back(r);
   }
   return out;
 }
 
-void mark(const Interval& v, bool& undefined, bool& marked) {
-  undefined |= v.empty();
-  marked |= v.may_jump || v.may_be_nan;
+void mark(const Interval& v, Mark& to) {
+  to.undefined |= v.empty();
+  to.marked |= v.may_jump || v.may_be_nan;
 }
 
 }  // namespace
@@ -62,10 +82,12 @@ PlotBreaks plot_breaks(const Program& program, double t0, double t1, const Box& 
   std::vector<Interval> params(context.params.begin(), context.params.end());
   if (params.empty()) params.resize(1);
   std::vector<Interval> values(program.output_count());
-  return break_search(t0, t1, options, [&](double a, double b, bool& undefined, bool& marked) {
-    params[0] = Interval::of(a, b);
-    program.evaluate(Box{context.time, params, context.reads}, values);
-    for (const Interval& v : values) mark(v, undefined, marked);
+  return break_search(t0, t1, options, [&](std::span<const PlotPiece> ranges, std::span<Mark> marks) {
+    for (std::size_t i = 0; i < ranges.size(); ++i) {
+      params[0] = Interval::of(ranges[i].t0, ranges[i].t1);
+      program.evaluate(Box{context.time, params, context.reads}, values);
+      for (const Interval& v : values) mark(v, marks[i]);
+    }
   });
 }
 
@@ -75,8 +97,11 @@ namespace {
 double lerp(double a, double b, std::uint32_t i, std::uint32_t n) { return a + (b - a) * (double(i) / double(n)); }
 
 constexpr std::uint32_t kCurveSegments = 64;      // uniform segments per continuous piece
+constexpr std::size_t kManyPieces = 1u << 16;     // such segments of a curve with more breaks than were resolved
 constexpr int kCurveDepth = 60;                   // bisections of a segment at most: deeper than a pole needs
-constexpr std::uint32_t kCurveBudget = 1u << 17;  // segment visits per piece at most
+constexpr std::size_t kCurveBudget = 1u << 17;    // segment visits per piece before the last round
+constexpr std::size_t kLeastBudget = 1u << 10;    // of a piece after others that stayed unresolved
+constexpr double kStrip = 16;                     // tolerances: a quarter of a pixel, of 1080 lines (thin)
 
 /// How far g strays from 0 over an interval of length h where g is 0 at both ends
 /// and its slope lies in the finite interval `slope`: below the tent
@@ -101,6 +126,11 @@ struct Sample {
 };
 struct Segment {
   Sample a, b;
+};
+struct Vertex {
+  Sample at;
+  bool apart = false;  // nothing is drawn from the vertex before it
+  bool loose = false;  // what is drawn from the vertex before it is not certified
 };
 
 /// A program's two outputs along Param 0 at one instant: written out as a line (expr_line.h),
@@ -140,7 +170,7 @@ class Curve {
   std::vector<Interval> read_box_;
 };
 
-/// A point's distance from the chord ab (from a when the chord is a point).
+/// A point's distance from the line through a chord ab (from a when the chord is a point).
 double off(const Sample& a, const Sample& b, const Sample& q) {
   const double dx = b.xy[0] - a.xy[0], dy = b.xy[1] - a.xy[1];
   const double ex = q.xy[0] - a.xy[0], ey = q.xy[1] - a.xy[1];
@@ -148,12 +178,25 @@ double off(const Sample& a, const Sample& b, const Sample& q) {
   return length > 0 ? std::abs(dx * ey - dy * ex) / length : std::hypot(ex, ey);
 }
 
-/// Whether the chord ab, of finite ends, is within `tolerance` of the curve between a and b, by the
-/// enclosures of x and y over that range (above sample_curve).
-bool certified(const Sample& a, const Sample& b, const IntervalDual (&enclosure)[2], double tolerance) {
+double apart(const Sample& a, const Sample& b) { return std::hypot(b.xy[0] - a.xy[0], b.xy[1] - a.xy[1]); }
+/// A point's distance from the chord ab, a segment.
+double near(const Sample& a, const Sample& b, const Sample& q) {
+  const double dx = b.xy[0] - a.xy[0], dy = b.xy[1] - a.xy[1], l2 = dx * dx + dy * dy;
+  const double along = l2 > 0 ? std::clamp(((q.xy[0] - a.xy[0]) * dx + (q.xy[1] - a.xy[1]) * dy) / l2, 0.0, 1.0) : 0.0;
+  return std::hypot(q.xy[0] - a.xy[0] - along * dx, q.xy[1] - a.xy[1] - along * dy);
+}
+
+/// The farthest the curve between a and b can be from the chord ab, of finite ends, by the
+/// enclosures of x and y over that range (above sample_curve): infinite where they bound nothing.
+/// The first bound at or below `enough` is returned, else the least.
+double farthest(const Sample& a, const Sample& b, const IntervalDual (&enclosure)[2], double enough) {
+  double least = std::numeric_limits<double>::infinity();
   const double h = std::max(a.t, b.t) - std::min(a.t, b.t);
-  for (const IntervalDual& e : enclosure)
-    if (e.v.empty() || e.v.may_jump || e.v.may_be_nan) return false;
+  bool jumps = false;
+  for (const IntervalDual& e : enclosure) {
+    if (e.v.empty() || e.v.may_be_nan) return least;
+    jumps |= e.v.may_jump;
+  }
   // The chord, from the lower parameter's end.
   const Sample &p = a.t < b.t ? a : b, &q = a.t < b.t ? b : a;
   const double cx = q.xy[0] - p.xy[0], cy = q.xy[1] - p.xy[1], length = std::hypot(cx, cy);
@@ -161,19 +204,20 @@ bool certified(const Sample& a, const Sample& b, const IntervalDual (&enclosure)
   // box's farthest point from the chord (a convex set) is one of its corners.
   const Interval &bx = enclosure[0].v, &by = enclosure[1].v;
   if (std::isfinite(bx.lo) && std::isfinite(bx.hi) && std::isfinite(by.lo) && std::isfinite(by.hi)) {
-    double farthest = 0;
+    least = 0;
     for (double x : {bx.lo, bx.hi})
       for (double y : {by.lo, by.hi}) {
         const double ex = x - p.xy[0], ey = y - p.xy[1];
         const double along = length > 0 ? std::clamp((ex * cx + ey * cy) / (length * length), 0.0, 1.0) : 0.0;
-        farthest = std::max(farthest, std::hypot(ex - along * cx, ey - along * cy));
+        least = std::max(least, std::hypot(ex - along * cx, ey - along * cy));
       }
-    if (farthest <= tolerance) return true;
+    if (least <= enough) return least;
   }
+  if (jumps) return least;  // the box alone holds a curve that jumps
   // The derivative-based certificates need a derivative enclosure; the value box
   // above does not (a length through the origin holds 0 x inf in its derivative).
   for (const IntervalDual& e : enclosure)
-    if (e.d.empty() || e.d.may_be_nan) return false;
+    if (e.d.empty() || e.d.may_be_nan) return least;
   const Interval &dx = enclosure[0].d, &dy = enclosure[1].d;
   // The mean-value bound, where the derivative's enclosure is finite.
   double mean_value = std::numeric_limits<double>::infinity();
@@ -187,13 +231,64 @@ bool certified(const Sample& a, const Sample& b, const IntervalDual (&enclosure)
   } else if (bounded) {
     mean_value = std::hypot(tent(dx, h), tent(dy, h));
   }
-  if (mean_value <= tolerance) return true;
+  if (mean_value <= enough) return mean_value;
+  least = std::min(least, mean_value);
   auto monotone = [](const Interval& d) { return d.lo >= 0 || d.hi <= 0; };
   if (monotone(dx) && monotone(dy)) {
     const double w = std::abs(cx), v = std::abs(cy);
-    return w == 0 || v == 0 || w * v / std::hypot(w, v) <= tolerance;
+    least = std::min(least, w == 0 || v == 0 ? 0 : w * v / std::hypot(w, v));
   }
-  return false;
+  return least;
+}
+
+/// Fewer vertices for the stretches of `line` that nothing certifies, for the same picture: of those that
+/// go to and fro in a strip no wider than `width`, along x or along y, only the two farthest apart along the
+/// strip are kept, and of runs apart from each other in it none that lies beside what is kept. What is drawn
+/// then covers what `line` does within twice that width, and holds no line that `line` does not join.
+void thin(std::vector<Vertex>& line, double width) {
+  const auto finite = [](const Vertex& v) { return std::isfinite(v.at.xy[0]) && std::isfinite(v.at.xy[1]); };
+  std::size_t out = 0;
+  for (std::size_t i = 0; i < line.size();) {
+    if (!line[i].loose || !finite(line[i])) {
+      line[out++] = line[i++];
+      continue;
+    }
+    // The strip from i on.
+    double lo[2] = {line[i].at.xy[0], line[i].at.xy[1]}, hi[2] = {lo[0], lo[1]};
+    std::size_t end = i + 1;
+    for (; end < line.size() && line[end].loose && finite(line[end]); ++end) {
+      double l[2], h[2];
+      for (int k = 0; k < 2; ++k) l[k] = std::min(lo[k], line[end].at.xy[k]), h[k] = std::max(hi[k], line[end].at.xy[k]);
+      if (h[0] - l[0] > width && h[1] - l[1] > width) break;
+      for (int k = 0; k < 2; ++k) lo[k] = l[k], hi[k] = h[k];
+    }
+    const int along = hi[0] - lo[0] > hi[1] - lo[1] ? 0 : 1;
+    // What follows the last vertex of a stretch is certified from there.
+    const bool closes = end == line.size() || !line[end].loose;
+    double from = 0, to = -1;  // along the strip, what is kept of it covers
+    for (std::size_t a = i, b; a < end; a = b) {
+      std::size_t least = a, most = a;
+      for (b = a + 1; b < end && !line[b].apart; ++b) {
+        if (line[b].at.xy[along] < line[least].at.xy[along]) least = b;
+        if (line[b].at.xy[along] > line[most].at.xy[along]) most = b;
+      }
+      const double l = line[least].at.xy[along], h = line[most].at.xy[along];
+      const bool goes_on = b == end && end < line.size() && !line[end].apart, comes_in = !line[a].apart;
+      const bool alone = !goes_on && !comes_in && !(b == end && closes);
+      if (alone && (l == h || (from <= l && h <= to))) continue;
+      if (l <= to && from <= h) from = std::min(from, l), to = std::max(to, h);
+      else if (h - l >= to - from) from = l, to = h;
+      const bool apart = line[a].apart;
+      const std::size_t first = std::min(least, most), second = std::max(least, most), last = b - 1;
+      const std::size_t begins = out;
+      line[out++] = line[first];
+      if (second != first) line[out++] = line[second];
+      if (b == end && closes && last != second) line[out++] = line[last];
+      line[begins].apart = apart;
+    }
+    i = end;
+  }
+  line.resize(out);
 }
 
 }  // namespace
@@ -224,10 +319,9 @@ bool certified(const Sample& a, const Sample& b, const IntervalDual (&enclosure)
 // its parameters, to a depth no pole reaches (beside a pole only the monotone box
 // holds, and only on a segment no wider than the tolerance), within a budget of
 // kCurveBudget segment visits per piece (what 64 segments bisected 10 deep can
-// visit). A segment still uncertified when one of these stops it (an oscillation
-// finer than the budget reaches) leaves the path incomplete, as do those of a round of
-// bisection that would pass the budget, which are not probed, and a break search that ran
-// out of budget. A piece is bisected round by round, each round's points and enclosures
+// visit) before its last round. A segment still uncertified when one of these stops it (an
+// oscillation finer than the budget reaches) leaves the path incomplete and is drawn as
+// `draw_loose` says. A piece is bisected round by round, each round's points and enclosures
 // asked for together (expr_line.h), so where the sampling stops is a function of the
 // curve and the tolerance alone. A probe of the
 // midpoint off the chord by more than the tolerance splits at once: no certificate
@@ -241,13 +335,16 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
   // A descending range is drawn in its own direction, as a SampledCurve's is.
   const bool descending = t1 < t0;
   PlotBreaks breaks;
+  std::vector<double> from, to;  // the ends of the ranges enclosed at once
+  std::vector<IntervalDual> enclosures;
   retained_spans(t0, t1, cuts, [&](double lo, double hi) {
-    auto part = break_search(lo, hi, {}, [&](double a, double b, bool& undefined, bool& marked) {
-      IntervalDual e[2];
-      curve.enclose({&a, 1}, {&b, 1}, e);
-      for (const IntervalDual& v : e) mark(v.v, undefined, marked);
+    auto part = break_search(lo, hi, {}, [&](std::span<const PlotPiece> ranges, std::span<Mark> marks) {
+      const std::size_t n = ranges.size();
+      from.resize(n), to.resize(n), enclosures.resize(2 * n);
+      for (std::size_t i = 0; i < n; ++i) from[i] = ranges[i].t0, to[i] = ranges[i].t1;
+      curve.enclose(from, to, enclosures.data());
+      for (std::size_t i = 0; i < 2 * n; ++i) mark(enclosures[i].v, marks[i % n]);
     });
-    if (part.truncated) out.complete = false;
     // A declared endpoint belongs to the drawing even when the break search
     // stops short of it. Keep it separate from the neighboring run; the
     // writer drops a nonfinite point. Domain and trim ends get no such override.
@@ -262,6 +359,8 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
       breaks.pieces = std::move(part.pieces);
     else
       breaks.pieces.insert(breaks.pieces.end(), part.pieces.begin(), part.pieces.end());
+    breaks.truncated |= part.truncated;
+    breaks.wide.insert(breaks.wide.end(), part.wide.begin(), part.wide.end());
   });
 
   PolylineWriter writer{out};
@@ -272,18 +371,106 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
     writer.point(s.xy[0], s.xy[1]);
     if (params && out.verbs.size() != before) params->push_back(s.t);
   };
-  std::vector<double> ts, xy, lo, hi;
-  std::vector<IntervalDual> enclosures;
+  std::vector<double> ts, xy;
   auto probe = [&](std::span<const double> t, std::vector<Sample>& to) {
     xy.resize(2 * t.size());
     curve.points(t, xy.data());
     to.resize(t.size());
     for (std::size_t i = 0; i < t.size(); ++i) to[i] = {t[i], {xy[i], xy[t.size() + i]}};
   };
-  std::vector<Sample> middles, kept;
-  std::vector<Segment> level, next, asked;
+  std::vector<Sample> middles;
+  std::vector<Vertex> kept;
+  std::vector<Segment> level, next, loose;
   std::vector<std::uint32_t> asked_at;
   std::vector<std::uint8_t> holds;
+  const auto unresolved = [&](double t0, double t1, double bound, double seen) {
+    auto& all = out.loose;
+    if (out.complete) all = {0, 0, t0, t1};
+    out.complete = false;
+    all = {std::max(all.bound, bound), std::max(all.seen, seen), std::min(all.t0, t0), std::max(all.t1, t1)};
+  };
+  // The segments of a piece that nothing certified when their bisection stopped. Each is drawn through
+  // one more point of the curve, at another share of each: on the grid of the bisections alone, or at one
+  // share throughout, an oscillation whose period divides the step is drawn as a line that looks like a
+  // graph, or at a height that is not its own. How far the curve may be from what is drawn comes from the
+  // enclosures; how far it is seen to be, from the middle of each longer half. Whether that point was all
+  // they needed.
+  auto draw_loose = [&] {
+    bool resolved = true;
+    const std::size_t n = loose.size();
+    ts.resize(2 * n);
+    const auto share = [](std::size_t i) {
+      const double u = double(i) * 0.6180339887498949;
+      return 0.25 + 0.5 * (u - std::floor(u));
+    };
+    for (std::size_t i = 0; i < n; ++i) {
+      const double a = loose[i].a.t, h = loose[i].b.t - a, u = share(i);
+      ts[i] = a + h * u, ts[n + i] = a + h * (u < 0.5 ? 0.5 + 0.5 * u : 0.5 * u);
+    }
+    probe(ts, middles);
+    const auto finite = [](const Sample& s) { return std::isfinite(s.xy[0]) && std::isfinite(s.xy[1]); };
+    const auto halves = [&](auto&& visit) {
+      for (std::size_t i = 0; i < n; ++i) {
+        const bool drawn = finite(middles[i]), later = share(i) < 0.5;
+        visit(loose[i].a, middles[i], drawn && finite(loose[i].a), later ? nullptr : &middles[n + i]);
+        visit(middles[i], loose[i].b, drawn && finite(loose[i].b), later ? &middles[n + i] : nullptr);
+      }
+    };
+    from.clear(), to.clear();
+    halves([&](const Sample& a, const Sample& b, bool drawn, const Sample*) {
+      if (drawn) from.push_back(std::min(a.t, b.t)), to.push_back(std::max(a.t, b.t));
+    });
+    const std::size_t lines = from.size();
+    enclosures.resize(2 * lines);
+    if (lines > 0) curve.enclose(from, to, enclosures.data());
+    std::size_t next = 0;
+    halves([&](const Sample& a, const Sample& b, bool drawn, const Sample* seen) {
+      double most = std::numeric_limits<double>::infinity(), off = 0;
+      bool pole = false;
+      if (drawn) {
+        const IntervalDual e[2] = {enclosures[next], enclosures[lines + next]};
+        ++next;
+        most = farthest(a, b, e, tolerance);
+        // A pole may lie between the two: a line across it would look like the graph.
+        pole = !std::isfinite(most) && (e[0].v.may_jump || e[1].v.may_jump);
+        if (seen && finite(*seen)) off = pole ? std::min(apart(a, *seen), apart(*seen, b)) : near(a, b, *seen);
+      }
+      kept.push_back({b, pole, true});
+      if (most <= tolerance) return;
+      resolved = false;
+      unresolved(std::min(a.t, b.t), std::max(a.t, b.t), most, off);
+    });
+    return resolved;
+  };
+  // What a break left out that is wider than the search was to make it: as far as the curve goes on
+  // beside the one jump taken to be in it (its derivative over the range), without end beside a pole.
+  if (const std::size_t n = breaks.wide.size(); n > 0) {
+    from.resize(n), to.resize(n), enclosures.resize(2 * n), ts.resize(3 * n);
+    for (std::size_t i = 0; i < n; ++i) {
+      const PlotPiece& w = breaks.wide[i];
+      ts[i] = from[i] = w.t0, ts[n + i] = to[i] = w.t1, ts[2 * n + i] = w.t0 + (w.t1 - w.t0) * 0.3819660112501051;
+    }
+    curve.enclose(from, to, enclosures.data());
+    probe(ts, middles);
+    for (std::size_t i = 0; i < n; ++i) {
+      double most = 0;
+      for (int k = 0; k < 2; ++k) {
+        const IntervalDual& e = enclosures[k * n + i];
+        const double slope = e.d.empty() || e.d.may_be_nan ? std::numeric_limits<double>::infinity()
+                                                           : std::max(std::abs(e.d.lo), std::abs(e.d.hi));
+        const double by_slope = slope * (to[i] - from[i]), by_box = e.v.empty() ? 0 : e.v.hi - e.v.lo;
+        most = std::hypot(most, std::min(by_slope, by_box));
+      }
+      if (most <= tolerance) continue;
+      const double off = std::min(apart(middles[i], middles[2 * n + i]), apart(middles[2 * n + i], middles[n + i]));
+      unresolved(from[i], to[i], most, std::isfinite(off) ? off : 0);
+    }
+  }
+  bool thinned = false;
+  std::size_t budget = kCurveBudget;
+  const std::uint32_t segments =
+      breaks.truncated ? std::uint32_t(std::clamp<std::size_t>(kManyPieces / std::max<std::size_t>(breaks.pieces.size(), 1), 2, kCurveSegments))
+                       : kCurveSegments;
   for (std::size_t k = 0; k < breaks.pieces.size(); ++k) {
     const PlotPiece& piece = breaks.pieces[descending ? breaks.pieces.size() - 1 - k : k];
     if (!(piece.t0 < piece.t1)) {
@@ -298,62 +485,70 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
       }
       continue;
     }
-    const double from = descending ? piece.t1 : piece.t0, to = descending ? piece.t0 : piece.t1;
-    ts.resize(kCurveSegments + 1);
-    for (std::uint32_t i = 0; i <= kCurveSegments; ++i)
-      ts[i] = i == kCurveSegments ? to : lerp(from, to, i, kCurveSegments);
+    const double first = descending ? piece.t1 : piece.t0, last = descending ? piece.t0 : piece.t1;
+    ts.resize(segments + 1);
+    for (std::uint32_t i = 0; i <= segments; ++i) ts[i] = i == segments ? last : lerp(first, last, i, segments);
     probe(ts, middles);
     writer.lift();
     put(middles[0]);
     level.clear();
-    for (std::uint32_t i = 0; i < kCurveSegments; ++i) level.push_back({middles[i], middles[i + 1]});
-    kept.clear();
+    for (std::uint32_t i = 0; i < segments; ++i) level.push_back({middles[i], middles[i + 1]});
+    kept.clear(), loose.clear();
     // Level by level: every segment not yet certified is probed at its middle, then those whose
     // middle is near the chord are certified, then the rest are cut at it. Each segment's end is
     // a vertex once the segment is done with; their parameters put them in order.
     std::size_t visits = 0;
     for (int depth = 0; !level.empty(); ++depth) {
-      if (visits + level.size() > kCurveBudget) {  // the piece's budget is spent: nothing more is probed
-        out.complete = false;
-        for (const Segment& s : level) kept.push_back(s.b);
-        break;
-      }
+      const bool spent = visits + level.size() > budget;  // no segment is cut any more
       visits += level.size();
       ts.resize(level.size());
       for (std::size_t i = 0; i < level.size(); ++i) ts[i] = level[i].a.t + (level[i].b.t - level[i].a.t) * 0.5;
       probe(ts, middles);
-      asked_at.clear(), lo.clear(), hi.clear();
+      asked_at.clear(), from.clear(), to.clear();
       for (std::size_t i = 0; i < level.size(); ++i) {
         const Segment& s = level[i];
         if (off(s.a, s.b, middles[i]) > tolerance) continue;
         if (!std::isfinite(s.a.xy[0]) || !std::isfinite(s.a.xy[1]) || !std::isfinite(s.b.xy[0]) || !std::isfinite(s.b.xy[1]))
           continue;
         asked_at.push_back(static_cast<std::uint32_t>(i));
-        lo.push_back(std::min(s.a.t, s.b.t)), hi.push_back(std::max(s.a.t, s.b.t));
+        from.push_back(std::min(s.a.t, s.b.t)), to.push_back(std::max(s.a.t, s.b.t));
       }
-      enclosures.resize(2 * lo.size());
-      if (!lo.empty()) curve.enclose(lo, hi, enclosures.data());
+      enclosures.resize(2 * from.size());
+      if (!from.empty()) curve.enclose(from, to, enclosures.data());
       holds.assign(level.size(), 0);
-      for (std::size_t j = 0; j < asked_at.size(); ++j)
-        holds[asked_at[j]] = certified(level[asked_at[j]].a, level[asked_at[j]].b, {enclosures[j], enclosures[lo.size() + j]}, tolerance);
+      for (std::size_t j = 0; j < asked_at.size(); ++j) {
+        const Segment& s = level[asked_at[j]];
+        holds[asked_at[j]] = farthest(s.a, s.b, {enclosures[j], enclosures[from.size() + j]}, tolerance) <= tolerance;
+      }
       next.clear();
       for (std::size_t i = 0; i < level.size(); ++i) {
         const Segment& s = level[i];
         const Sample& m = middles[i];
-        if (!holds[i] && depth < kCurveDepth && s.a.t != m.t && m.t != s.b.t) {
+        if (!holds[i] && !spent && depth < kCurveDepth && s.a.t != m.t && m.t != s.b.t) {
           next.push_back({s.a, m});
           next.push_back({m, s.b});
           continue;
         }
-        if (!holds[i]) out.complete = false;
-        kept.push_back(s.b);
+        if (holds[i]) kept.push_back({s.b});
+        else loose.push_back(s);
       }
       std::swap(level, next);
     }
+    if (!loose.empty() && !draw_loose()) budget = std::max(budget / 2, kLeastBudget);
     std::sort(kept.begin(), kept.end(),
-              [&](const Sample& a, const Sample& b) { return descending ? b.t < a.t : a.t < b.t; });
-    for (const Sample& s : kept) put(s);
+              [&](const Vertex& a, const Vertex& b) { return descending ? b.at.t < a.at.t : a.at.t < b.at.t; });
+    // Where the curve is off by many such strips, one more is nothing to it; where it is off by less, each
+    // point counts.
+    if (!loose.empty() && out.loose.bound > 8 * kStrip * tolerance) {
+      thin(kept, kStrip * tolerance);
+      thinned = true;
+    }
+    for (const Vertex& v : kept) {
+      if (v.apart) writer.lift();
+      put(v.at);
+    }
   }
+  if (thinned) out.loose.bound += 2 * kStrip * tolerance;
   return out;
 }
 

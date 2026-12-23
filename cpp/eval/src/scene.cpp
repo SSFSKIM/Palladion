@@ -123,6 +123,14 @@ EvaluatedPath counted_sample(const Program& program, double t0, double t1, doubl
   g_curve_samplings.fetch_add(1, std::memory_order_relaxed);
   return sample_curve(program, t0, t1, seconds, reads, tolerance, params, cuts);
 }
+/// A sampling's distances (EvaluatedPath::Loose), from the curve's units into shares of the frame's
+/// height: `tolerance` is 2^-16 of it there, or down to half that (run_geometry's power of two).
+/// Read from the tolerance alone, never from the scale, which other frames that share the sampling
+/// do not.
+void in_frames(EvaluatedPath& path, double tolerance) {
+  path.loose.bound = path.loose.bound / tolerance * 0x1p-16;
+  path.loose.seen = path.loose.seen / tolerance * 0x1p-16;
+}
 }  // namespace
 
 PathRefusal path_refusal(EvaluatedPath::Refusal why, std::int64_t time) {
@@ -134,7 +142,7 @@ PathRefusal path_refusal(EvaluatedPath::Refusal why, std::int64_t time) {
                                           "does not keep through a warp"};
     case EvaluatedPath::Refusal::Unresolved: break;
   }
-  return {ir::code("PLOT_UNRESOLVED"), "its curve was not resolved within the sampling limits at " + at};
+  return {ir::code("PLOT_UNRESOLVED"), "its curve was not resolved within the sampling limits, and nothing of it can be drawn, at " + at};
 }
 
 namespace {
@@ -2241,8 +2249,10 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
     const bool by_param = p.ops.any && p.ops.mode == curve::TrimMode::Proportion;
     auto sample = [&](double t_seconds, std::span<const double> reads, NodePrep::Sampling& out) {
       std::vector<double> params;
-      out.path = std::make_shared<EvaluatedPath>(counted_sample(
+      auto path = std::make_shared<EvaluatedPath>(counted_sample(
           *p.curve, source.t_min(), source.t_max(), t_seconds, reads, tolerance, cuts, by_param ? &params : nullptr));
+      in_frames(*path, tolerance);
+      out.path = std::move(path);
       if (by_param) out.params = std::make_shared<const std::vector<double>>(std::move(params));
       out.bounds = path_bounds(*out.path);
     };
@@ -2355,8 +2365,10 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
             return xy;
           },
           [&](double t0, double t1) {
-            return counted_sample(*p.curve, t0, t1, curve_seconds, curve_reads, curve_tolerance_used,
-                                  cut_from.cuts);
+            EvaluatedPath part = counted_sample(*p.curve, t0, t1, curve_seconds, curve_reads, curve_tolerance_used,
+                                                cut_from.cuts);
+            in_frames(part, curve_tolerance_used);
+            return part;
           }};
       n.geometry.path = apply_curve_ops(p.ops, cut_from, context, n);
       local_bounds = n.geometry.path ? path_bounds(*n.geometry.path) : Bounds{};

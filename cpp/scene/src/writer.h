@@ -216,18 +216,15 @@ class Writer {
   Writer(const OpenedScene::Impl& o, std::size_t steps, Stepper step, std::span<const std::int64_t> times,
          FrameContext& ctx);
 
-  /// The frame's sections, or null with `unresolved()` set when a draw reads a curve that is not
-  /// resolved. `pin` is the description's one pin: what holds the opened scene and the generation
+  /// The frame's sections, or null where a draw reads a curve that is not resolved and cannot be
+  /// drawn (`unresolved()`). `pin` is the description's one pin: what holds the opened scene and the generation
   /// ctx.resident (a worker's detail::ResidentHold; the opened scene alone for the oracle, which
   /// reads no generation).
   std::shared_ptr<FrameDescription> run(std::shared_ptr<const void> pin);
-  /// The curves a draw of run() read while they were incomplete: (node, Flicks), in the order the
-  /// snapshot names them.
-  const std::vector<std::pair<std::uint32_t, std::int64_t>>& unresolved() const { return unresolved_; }
-  /// Why each curve named in unresolved() is not complete there (scene.h EvaluatedPath::Refusal),
-  /// parallel to it: read from the scene of that shutter step while it was the frame's (a held
+  /// The curves a draw of run() read while they were incomplete, in the order the snapshot names
+  /// them: each path read from the scene of its shutter step while it was the frame's (a held
   /// frame's one scene).
-  const std::vector<eval::EvaluatedPath::Refusal>& refusals() const { return refusals_; }
+  const std::vector<eval::IncompleteDraw>& unresolved() const { return incomplete_; }
   /// Whether every overlay draw's transform and scene map is finite (validate_snapshot's rule).
   bool overlay_finite() const { return finite_; }
 
@@ -426,7 +423,7 @@ class Writer {
   std::array<double, 3> origin_{};
   std::vector<std::uint32_t> inline_;  // of e_.ops_on_resources, those some step draws cut: ascending
   std::vector<std::pair<std::uint32_t, std::int64_t>> unresolved_;
-  std::vector<eval::EvaluatedPath::Refusal> refusals_;  // parallel to unresolved_
+  std::vector<eval::IncompleteDraw> incomplete_;  // parallel to unresolved_: what each reads
   // The frame's sections, taken step by step (run()).
   std::vector<std::shared_ptr<const OverlayStep>> steps_;
   std::size_t overlay_first_ = 0;  // unresolved_ before the overlay's first step

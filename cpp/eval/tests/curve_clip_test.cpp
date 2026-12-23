@@ -129,12 +129,19 @@ TEST(CurveClip, TheBoundsItReturnsAreAPassOverWhatItReturns) {
   EXPECT_FALSE(std::signbit(welded.min[0]));
 }
 
-TEST(CurveClip, AnIncompletePathPassesUntouched) {
-  // PLOT_UNRESOLVED stays so: the clip never makes such a path drawable.
-  const auto p = polyline({{V::MoveTo, {0, 0}}, {V::LineTo, {0, 1e12}}}, false);
+TEST(CurveClip, APathNotToBeDrawnPassesUntouched) {
+  // A path with nothing to draw stays so: the clip never makes it drawable.
+  auto not_kept = std::make_shared<EvaluatedPath>(*polyline({{V::MoveTo, {0, 0}}, {V::LineTo, {0, 1e12}}}, false));
+  not_kept->refusal = EvaluatedPath::Refusal::TrimUnderWarp;
+  const std::shared_ptr<const EvaluatedPath> p = not_kept;
   const auto out = clip_curve(p, bounds_of(*p), kIdentity, {10, 10});
   EXPECT_EQ(out.get(), p.get());
   EXPECT_FALSE(out->complete);
+  // An unresolved curve's line is cut as any is, and stays unresolved.
+  const auto line = polyline({{V::MoveTo, {0, 0}}, {V::LineTo, {0, 1e12}}}, false);
+  const auto cut = clip_curve(line, bounds_of(*line), kIdentity, {10, 10});
+  EXPECT_FALSE(cut->complete);
+  EXPECT_LT(cut->points.back(), 1e12);
 }
 
 TEST(CurveClip, ARunThatLeavesAndComesBackIsTwoRuns) {
@@ -2098,19 +2105,21 @@ TEST(CurveClip, APlotInsideTheBoxKeepsItsHeldSampling) {
 }
 
 TEST(CurveClip, AnUnresolvedPlotStaysUnresolved) {
-  // An oscillation the budget cannot resolve, a million units tall: refused whole, not
-  // drawn in part, the clip notwithstanding.
-  Package s;
-  const E t = s.b.param(0);
-  const auto plot = s.curve(0, t, sin(t * std::ldexp(std::numbers::pi, 20)) * 1e6, 0, 1);
-  auto b = build(s);
-  ASSERT_TRUE(b);
-  auto e = evaluator(*b);
-  ASSERT_TRUE(e);
-  EXPECT_FALSE(e->evaluate(0).nodes[plot].geometry.path->complete);
-  ir::Diagnostics d;
-  EXPECT_FALSE(e->snapshot(0, {1}, d));
-  EXPECT_NE(messages(d).find("PLOT_UNRESOLVED"), std::string::npos) << messages(d);
+  // An oscillation the budget cannot resolve, a million units tall: drawn with what is to be said of
+  // it, the clip notwithstanding, and refused where nothing of it is finite.
+  for (const bool drawn : {true, false}) {
+    Package s;
+    const E t = s.b.param(0);
+    const auto plot = s.curve(0, t, drawn ? sin(t * std::ldexp(std::numbers::pi, 20)) * 1e6 : no_finite_point(t), 0, 1);
+    auto b = build(s);
+    ASSERT_TRUE(b);
+    auto e = evaluator(*b);
+    ASSERT_TRUE(e);
+    EXPECT_FALSE(e->evaluate(0).nodes[plot].geometry.path->complete);
+    ir::Diagnostics d;
+    EXPECT_EQ(e->snapshot(0, {1}, d).has_value(), drawn);
+    EXPECT_NE(messages(d).find(drawn ? "PLOT_APPROXIMATE" : "PLOT_UNRESOLVED"), std::string::npos) << messages(d);
+  }
 }
 
 /// K5.d's three clipped-plot fixtures (k5d_clip_fixtures.h), frame by frame: the bounds drawn_path

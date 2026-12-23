@@ -21,16 +21,15 @@ presets all render 1 shutter step, so the 8-step rows have no whole frame. It ne
 the CPU build machine has no Vulkan device. --scene-test <pld_eval_scene_test> runs
 curve_clip_test.cpp's DISABLED_TheClipsTimePerCall for the clip's time per call on the same
 plots (entered once a frame: AStaticPlotIsCutOnceAFrame); clip_curve is the same function
-under the move, so a head's binary serves any tree. The refusal row cannot leave the process out (a refused
-curve has no second frame): it is the refused snapshot's time less a trivial scene's.
+under the move, so a head's binary serves any tree. The row of an unresolved curve cannot leave the
+process out (a tree that refuses it has no second frame): it is its snapshot's time less a trivial scene's.
 
 What is checked, untimed, before a row is timed: one snapshot of its first frame must
 draw the row's curves, each a stroke with a segment to draw (a pole plot cut to nothing,
-or a workload short of a curve, stops the run). A curve the tree refuses there
-(PLOT_UNRESOLVED: "before" samples tan at zoom 16 to a depth it cannot resolve) is timed
-as a refusal row instead, and the run goes on; any other failure stops it. Every timed
-invocation of a refusal row must refuse with PLOT_UNRESOLVED: a success or a crash there
-stops the run.
+or a workload short of a curve, stops the run). A curve the tree does not resolve there
+(PLOT_APPROXIMATE, or PLOT_UNRESOLVED from a tree that refuses such a frame) is timed
+as an unresolved row instead, and the run goes on; any other failure stops it. Every timed
+invocation of such a row must say so again: silence or a crash there stops the run.
 """
 
 from __future__ import annotations
@@ -77,9 +76,9 @@ def build(scene: Scene, d: str, name: str) -> str:
     return pldn
 
 
-def refused(p: subprocess.CompletedProcess) -> bool:
-    """A refusal of an unresolved curve: pld-ir's error status with PLOT_UNRESOLVED."""
-    return p.returncode == 1 and "PLOT_UNRESOLVED" in p.stderr
+def unresolved(p: subprocess.CompletedProcess) -> bool:
+    """A curve not resolved: drawn with PLOT_APPROXIMATE, or refused with PLOT_UNRESOLVED."""
+    return ("PLOT_UNRESOLVED" if p.returncode == 1 else "PLOT_APPROXIMATE") in p.stderr
 
 
 def drawn_strokes(snapshot) -> int:
@@ -106,9 +105,9 @@ def drawn_strokes(snapshot) -> int:
 
 def draws(pldn: str, strokes: int) -> bool:
     """Untimed: whether frame 0 draws `strokes` stroked curves with a segment each (True),
-    or refuses a curve with PLOT_UNRESOLVED (False). Anything else stops the run."""
+    or does not resolve one (False). Anything else stops the run."""
     p = subprocess.run([PLD_IR, "snapshot", pldn, "--frame", "0"], capture_output=True, text=True)
-    if refused(p):
+    if unresolved(p):
         return False
     if p.returncode != 0:
         raise RuntimeError(f"snapshot of {pldn}: status {p.returncode}: {p.stderr[:400]}")
@@ -118,18 +117,17 @@ def draws(pldn: str, strokes: int) -> bool:
     return True
 
 
-def best(cmd: list[str], runs: int, refusal: bool = False) -> float:
-    """The best time of `runs` invocations, each of which must succeed, or, for a
-    `refusal`, refuse with PLOT_UNRESOLVED."""
+def best(cmd: list[str], runs: int, loose: bool = False) -> float:
+    """The best time of `runs` invocations, each of which must succeed, or, where `loose`,
+    say that a curve is not resolved."""
     times = []
     for _ in range(runs):
         t = time.perf_counter()
         p = subprocess.run(cmd, capture_output=True, text=True)
         times.append(time.perf_counter() - t)
-        if refusal and not refused(p):
-            raise RuntimeError(f"{cmd}: expected a PLOT_UNRESOLVED refusal, got status {p.returncode}: "
-                               f"{p.stderr[:400]}")
-        if not refusal and p.returncode != 0:
+        if loose and not unresolved(p):
+            raise RuntimeError(f"{cmd}: expected an unresolved curve, got status {p.returncode}: {p.stderr[:400]}")
+        if not loose and p.returncode != 0:
             raise RuntimeError(f"{cmd}: {p.stderr[:400]}")
     return min(times) * 1000
 
@@ -185,19 +183,19 @@ def raw_write_ms(out: str, runs: int) -> float:
     return min(times) * 1000 / FRAMES
 
 
-def refusal_ms(pldn: str, trivial: str, runs: int) -> float:
-    """A refused snapshot's time less a trivial scene's (the process left out)."""
-    return best([PLD_IR, "snapshot", pldn, "--frame", "0"], runs, refusal=True) - \
-        best([PLD_IR, "snapshot", trivial, "--frame", "0"], runs)
+def unresolved_ms(pldn: str, trivial: str, runs: int) -> float:
+    """One frame's key with an unresolved curve, less a trivial scene's (the process left out)."""
+    return best([PLD_IR, "keys", pldn, "--frames", "0:1"], runs, loose=True) - \
+        best([PLD_IR, "keys", trivial, "--frames", "0:1"], runs)
 
 
 def timed(name: str, pldn: str, strokes: int, trivial: str, runs: int, steps: int = 1,
           whole: float | None = None, clip_us: float | None = None) -> None:
-    """A per-frame row, or a refusal row where the tree refuses the curve. `whole` (a whole
+    """A per-frame row, or a row of its own where the tree does not resolve the curve. `whole` (a whole
     frame's ms through the renderer) and `clip_us` (the clip's time per call, once a frame)
     are printed beside the evaluator's frame time, with the clip's share of each."""
     if not draws(pldn, strokes):
-        row(f"{name}, refused", refusal_ms(pldn, trivial, runs), "refused (PLOT_UNRESOLVED)")
+        row(f"{name}, unresolved", unresolved_ms(pldn, trivial, runs), "not resolved")
         return
     ms = per_frame(pldn, runs, steps)
     notes = []
@@ -245,7 +243,7 @@ def main() -> int:
         "x tan x [-7, 7]": (lambda t: (t, t * np.tan(t)), (-7.0, 7.0)),
     }
     with tempfile.TemporaryDirectory() as d:
-        # A trivial scene: what a refusal row leaves out (the process).
+        # A trivial scene: what an unresolved row leaves out (the process).
         s = Scene(fps=60)
         s.add(curve(lambda t: (t, t), (0.0, 1.0), varies=False))
         trivial = build(s, d, "trivial")
@@ -307,14 +305,13 @@ def main() -> int:
         s = Scene(fps=60)
         s.add(curve(integral, (-3.0, 3.0), varies=False))
         timed("antiderivative (50 trapezoids)", build(s, d, "integral"), 1, trivial, a.runs)
-        # The time to refuse a curve that fails in one narrow stretch (sin 1/x near 0), the
-        # process included, less a trivial scene's (a refused curve has no second frame).
+        # A curve that does not resolve in one narrow stretch (sin 1/x near 0), less a trivial scene's.
         s = Scene(fps=60)
         s.add(curve(lambda t: (t, np.sin(1.0 / t)), (-1.0, 1.0), varies=False))
-        unresolved = build(s, d, "refused")
-        if draws(unresolved, 1):
-            raise RuntimeError("sin(1/x) on [-1, 1] resolved: the refusal row has nothing to time")
-        row("refuse sin(1/x) [-1, 1], less a trivial scene", refusal_ms(unresolved, trivial, a.runs), "refused")
+        near_zero = build(s, d, "unresolved")
+        if draws(near_zero, 1):
+            raise RuntimeError("sin(1/x) on [-1, 1] resolved: the unresolved row has nothing to time")
+        row("sin(1/x) [-1, 1], less a trivial scene", unresolved_ms(near_zero, trivial, a.runs), "not resolved")
     return 0
 
 

@@ -550,13 +550,13 @@ TEST(CurveCuts, OnlyRetainedSpansSpendBreakSearchAndTheyKeepTheirOwnBreaks) {
 }
 
 TEST(CurveCuts, AnIncompleteWholeResamplesOnlyVisiblePiecesIncludingIsolatedEnds) {
-  // The jumps after t = 1/2 exhaust the whole sampling. Resampling [a,b] must still obey the
+  // The oscillation after t = 1/2 exhausts the whole sampling. Resampling [a,b] must still obey the
   // gap, even when only a single point is left of either run.
   Package s;
   const auto iv = s.frames(8);
   s.t().root = s.seq({iv, s.frames(1)});
   const E t = s.b.param(0);
-  const E y = floor(max(t - 0.5, s.b.constant(0)) * 8192.0 + 0.5);
+  const E y = sin(max(t - 0.5, s.b.constant(0)) * std::ldexp(std::numbers::pi, 20));
   const auto plot = s.curve(0, t, y, 0, 1, {0.125, 0.375});
   s.tween(plot, P::TrimStart, iv, constant({0}), constant({0.25}));
   s.tween(plot, P::TrimEnd, iv, constant({0.5}), constant({0.25}));
@@ -792,13 +792,14 @@ TEST(CurveTrim, ADashedCurvesDashesDoNotMoveAsTheTrimMoves) {
 // ------------------------------------------------------------------ an incomplete sampling (B8)
 
 TEST(CurveTrim, AWholeSamplingThatDoesNotResolveIsCutBySamplingTheVisibleRange) {
-  // floor(2048 t) / 2048 on [0, 1]: more breaks than the search resolves, so the whole plot is
-  // refused (PLOT_UNRESOLVED); its reveal to the first 1% samples that range and is drawn.
+  // sin(2^17 pi t) on [0, 1] is finer than its sampling reaches; its reveal to the first 1% samples
+  // that range alone, and is drawn within the tolerance.
   Package s;
   const auto iv = s.frames(60);
   s.t().root = s.seq({iv});
   const E t = s.b.param(0);
-  const auto plot = s.curve(0, t, floor(t * 2048.0) / 2048.0, 0, 1);
+  const auto wave = [](E u) { return sin(u * std::ldexp(std::numbers::pi, 17)) / 8.0; };
+  const auto plot = s.curve(0, t, wave(t), 0, 1);
   s.tween(plot, P::TrimEnd, iv, constant({0}), constant({0.01}));
   auto built = build(s);
   ASSERT_TRUE(built);
@@ -809,11 +810,34 @@ TEST(CurveTrim, AWholeSamplingThatDoesNotResolveIsCutBySamplingTheVisibleRange) 
     const auto p = path_at(*e, plot, f);
     EXPECT_TRUE(p->complete);
     EXPECT_GT(p->verbs.size(), 2u);
+    EXPECT_EQ(messages(d), "") << f;
   }
-  Trimmed whole([](Package&, E t) { return std::pair{t, floor(t * 2048.0) / 2048.0}; }, 0, 1, 0, 1);
+  Trimmed whole([&](Package&, E t) { return std::pair{t, wave(t)}; }, 0, 1, 0, 1);
   ir::Diagnostics d;
-  EXPECT_FALSE(whole.e->snapshot(0, {1}, d));
-  EXPECT_NE(messages(d).find("PLOT_UNRESOLVED"), std::string::npos) << messages(d);
+  EXPECT_TRUE(whole.e->snapshot(0, {1}, d));
+  EXPECT_EQ(messages(d).find("PLOT_APPROXIMATE"), 0u) << messages(d);
+}
+
+TEST(CurveTrim, AVisiblePartThatDoesNotResolveEitherIsCutFromTheWholeCurvesLine) {
+  // sin(2^20 pi t) is finer than the sampling of any part this large: sampled anew, each frame of a
+  // reveal would draw another line, and none the one that stays when it is over.
+  const auto wave = [](Package&, E t) { return std::pair{t, sin(t * std::ldexp(std::numbers::pi, 20))}; };
+  Trimmed whole(wave, 0, 1, 0, 1);
+  const auto all = path_at(*whole.e, whole.plot, 0);
+  ASSERT_FALSE(all->complete);
+  std::vector<double> before;
+  for (const double shown : {0.5, 0.625, 0.75}) {
+    Trimmed part(wave, 0, 1, 0, shown);
+    const auto p = path_at(*part.e, part.plot, 0);
+    EXPECT_FALSE(p->complete);
+    EXPECT_TRUE(p->drawable());
+    EXPECT_EQ(p->loose, all->loose);
+    ASSERT_GT(p->points.size(), before.size());
+    // All but the point it is cut at are the whole line's.
+    EXPECT_TRUE(std::equal(p->points.begin(), p->points.end() - 2, all->points.begin())) << shown;
+    EXPECT_NEAR(p->points[p->points.size() - 2], shown, 0x1p-9);  // on the line, whose strips are that wide
+    before = p->points;
+  }
 }
 
 // ------------------------------------------------------------------ a warp (B7)

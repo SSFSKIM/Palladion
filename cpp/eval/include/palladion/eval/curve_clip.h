@@ -343,9 +343,8 @@ struct CutSeam {
 bool same_seams(std::span<const CutSeam> a, std::span<const CutSeam> b);
 
 /// `path` cut to the box. `local_bounds` are `path`'s bounds (held with it): when
-/// their corners lie in the box through `world`, `path` itself is returned. An
-/// incomplete path (PLOT_UNRESOLVED) is returned as it is: the clip never makes one
-/// drawable. A run that leaves the box and comes back becomes two runs, except across a
+/// their corners lie in the box through `world`, `path` itself is returned. A path that is
+/// not drawable (scene.h EvaluatedPath) is returned as it is: the clip never makes one so. A run that leaves the box and comes back becomes two runs, except across a
 /// closed subpath's seam (the closure, above). Where
 /// `grown_box_drops` is given, it counts the segments dropped because a cut imaged beyond
 /// the grown box (for the sweep, which asserts there are none in the ordinary range).

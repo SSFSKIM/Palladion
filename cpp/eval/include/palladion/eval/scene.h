@@ -64,6 +64,7 @@
 // Inherit domain takes the parent's, and at a root the kind's own: SceneReferred for
 // a Surface, DisplayReferred for 2D content and in-world cards.
 #pragma once
+#include <algorithm>
 #include <array>
 #include <concepts>
 #include <cstdint>
@@ -129,15 +130,14 @@ Bounds world_bounds(const Bounds& local, const Mat4& m);
 struct EvaluatedPath {
   std::vector<std::uint8_t> verbs;
   std::vector<double> points;
-  /// False when the points are not what the package means: no snapshot draws them, and a bake
-  /// that takes them is refused (`refusal` says why; path_refusal names the diagnostic). A box
-  /// read takes them as they are.
+  /// False when the points are not shown to be what the package means, for `refusal`'s reason.
   bool complete = true;
   enum class Refusal : std::uint8_t {
     /// A curve's sampling ran out of its limits (plot.h sample_curve: a budget of segment
-    /// visits per piece, a depth of bisection, and no parameter left between a segment's ends):
-    /// the points are then not the curve (PLOT_UNRESOLVED). Whatever is made from such a path
-    /// keeps this.
+    /// visits per piece, a depth of bisection, and no parameter left between a segment's ends).
+    /// The points are the best it came to, `loose` says how good that is, and they are drawn, with
+    /// PLOT_APPROXIMATE for the frame (loose_curves.h); with nothing to draw the frame is refused (PLOT_UNRESOLVED).
+    /// Whatever is made from such a path keeps this.
     Unresolved,
     /// A ParametricCurve's partial trim under a Warp clip, active or held (C3 V7): the trim is
     /// measured on the curve's parameter (package.fbs TrimMode), which this evaluator does not
@@ -145,12 +145,31 @@ struct EvaluatedPath {
     TrimUnderWarp,
   };
   Refusal refusal = Refusal::Unresolved;  // read only where `complete` is false
+  /// Of an Unresolved curve: how far it is from its points, and where.
+  struct Loose {
+    /// The farthest the curve may be from the line drawn (infinite: no bound is known), and the
+    /// farthest it was found at the points looked at between those drawn. From sample_curve in the
+    /// curve's units; on an evaluated node as shares of the frame's height, up to twice too large
+    /// (the sampling is shared by every scale in an octave, and so is what it says).
+    double bound = 0, seen = 0;
+    double t0 = 0, t1 = 0;  // the curve's parameters between which every such part lies
+    bool operator==(const Loose&) const = default;
+  };
+  Loose loose;
+  /// Whether its points may be drawn: they are the curve, or as near as its sampling came.
+  bool drawable() const {
+    return complete || (refusal == Refusal::Unresolved &&
+                        std::any_of(verbs.begin(), verbs.end(),
+                                    [](std::uint8_t v) { return v != std::uint8_t(schema::PathVerb::MoveTo); }));
+  }
 };
 
-/// The diagnostic a frame is refused with where it draws a path that is not complete, for `why`
-/// at `time` (Flicks): its code, and its message after "frame F, node N: ". Every snapshot
-/// producer reports such a frame through it; morph_bake, which refuses an endpoint of a morph,
-/// names the same two codes in words of its own (morph_bake.h).
+class LooseCurves;  // loose_curves.h
+
+/// The diagnostic a frame is refused with where it reads a path that is not complete and not
+/// drawable, for `why` at `time` (Flicks): its code, and its message after "frame F, node N: "
+/// (loose_curves.h settle_incomplete). morph_bake, which refuses an endpoint of a morph, names the
+/// same two codes in words of its own (morph_bake.h).
 struct PathRefusal {
   const ir::DiagnosticCode& code;
   std::string text;
@@ -423,11 +442,13 @@ class SceneEvaluator {
   /// The FrameSnapshot of `frame` under the preset's `shutter`, serialized
   /// (root FrameSnapshot), which validate_snapshot accepts; nothing, with the
   /// diagnostics, otherwise: a frame out of range or a shutter at fault (SNAPSHOT_INVALID),
-  /// a plot not resolved (PLOT_UNRESOLVED), a transform that is not finite at this
-  /// frame (an overflowing scale, a camera of zero scale; SNAPSHOT_INVALID naming
-  /// the field), or else a defect of the evaluator.
+  /// a plot of which nothing can be drawn (PLOT_UNRESOLVED), a transform that is not finite at
+  /// this frame (an overflowing scale, a camera of zero scale; SNAPSHOT_INVALID naming
+  /// the field), or else a defect of the evaluator. The curves it drew unresolved go to `loose`
+  /// where given, to be reported over many frames, and are reported here otherwise
+  /// (PLOT_APPROXIMATE, loose_curves.h).
   std::optional<std::vector<std::uint8_t>> snapshot(std::int64_t frame, const Shutter& shutter,
-                                                    ir::Diagnostics& diagnostics) const;
+                                                    ir::Diagnostics& diagnostics, LooseCurves* loose = nullptr) const;
 
   /// Bytes a snapshot names by hash: a resource of the package, or a kernel the
   /// evaluator derived from it (an ExprGraph buffer). Nothing for any other hash.

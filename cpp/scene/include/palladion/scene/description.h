@@ -29,6 +29,7 @@
 #include <span>
 #include <vector>
 
+#include "palladion/eval/loose_curves.h"
 #include "palladion/ir/diagnostics.h"
 #include "palladion/ir/hash.h"
 #include "palladion/ir/schema.h"
@@ -253,6 +254,9 @@ struct FrameDescription {
   Hash digest;
   /// What the producer pins beyond the sections (the opened scene).
   std::vector<std::shared_ptr<const void>> pins;
+  /// The curves it draws unresolved, a node once, at the step where it is farthest off
+  /// (eval/loose_curves.h). Beside the sections, and in no hash.
+  std::vector<eval::IncompleteDraw> loose;
 };
 
 enum class SectionKind : std::uint8_t { View, Scene3, CardContent, Overlay };
