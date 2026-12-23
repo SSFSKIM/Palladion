@@ -3,7 +3,7 @@
 //   pld-sky-times PACKAGE FRAMES [WIDTH HEIGHT [STEPS [GROUP]]]
 //       FRAMES: first-last. STEPS: past 1, blurred as a film's
 //       frames are. GROUP: one of sky.h's qualities. A line of JSON on standard output: of the frames in which
-//       no key view was lit, each node's milliseconds, the middle of theirs, and each pass's of this module's nodes; and
+//       no key view was lit, each node's milliseconds, the middle of theirs, and each pass's of this module's nodes and the lamps'; and
 //       the middle of what the key views cost, where one was; the mean of all frames; and how many of each kind of
 //       structure and of key views were built in one; and each node by itself, where a frame has several of a kind.
 #include <iostream>
@@ -86,7 +86,7 @@ TEST(Package, Times) {
         const std::string node = name.substr(0, name.find('#')), pass = name.substr(std::min(name.find('.', name.find('#')), name.size()));
         of[node] += double(ns) / 1e6, sum += double(ns) / 1e6;
         own[name.substr(0, name.size() - pass.size())] += double(ns) / 1e6;
-        if (node == kSkyLight || node == kKeyLight) one[node + pass] += double(ns) / 1e6;
+        if (node == kSkyLight || node == kKeyLight || node.starts_with("engine.lamp_shares")) one[node + pass] += double(ns) / 1e6;
       }
       const bool lit = std::ranges::any_of(times, [](const auto& t) { return t.first.starts_with(kKeyLight); });
       for (const auto& [name, ms] : of) (lit ? keys : nodes)[name].push_back(ms);
