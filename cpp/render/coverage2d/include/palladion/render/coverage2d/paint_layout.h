@@ -3,7 +3,7 @@
 #pragma once
 
 // A row. Solid: its premultiplied colour in 2^-24, and 1 - alpha as binary32. A gradient: its place, its list, the
-// list's entries, and its opacity in 2^-24.
+// list's entries, and its opacity as binary32.
 #define PAINT_WORDS 8
 #define PAINT_KEEP 4
 #define PAINT_ENTITY 5
@@ -29,34 +29,34 @@
 #define SPREAD_REFLECT 1u
 #define SPREAD_REPEAT 2u
 
-// A place. Pixel (x, y)'s centre is (X, Y) = (2x + 1, 2y + 1). The three forms are A X + B Y + C, int64 low word first:
-// L with `guard` bits below 2^-30, U and V with 16 below their own unit. Then
-//   t = L +- isqrt(U^2 +- V^2) << shift, in 2^-30.
-#define PLACE_WORDS 28
-#define PLACE_FLAGS 0  // guard | shift << 8 | the bits below
-#define PLACE_MINUS 0x10000u      // the root is taken from L
-#define PLACE_OUTSIDE 0x20000u    // U^2 - V^2; nothing is painted where it is negative
-#define PLACE_BELOW 0x40000u      // nor where t > limit
-#define PLACE_ABOVE 0x80000u      // nor where t < limit
-#define PLACE_LIMIT 2   // int64, 2^-30
-#define PLACE_REACH 4   // int64: half of the most that t changes over a pixel
-#define PLACE_EXTENT 6  // int64: how much it does at every pixel; 0: to be found from its neighbours
-#define PLACE_L 8       // A, B, C
-#define PLACE_U 14
-#define PLACE_V 20
+// A gradient's place, binary32 but for the flags. A form is a x + b y + c for pixel (x, y), at its centre; then
+//   t = T +- sqrt(U^2 +- V^2).
+#define PLACE_WORDS 12
+#define PLACE_T 0
+#define PLACE_FLAGS 3
+#define PLACE_BITS(flags) (((flags) >> 8) & 15u)  // the list has 1 << that many cells
+#define PLACE_PLAIN 1u       // a pixel is its centre's colour, in every cell that has one
+#define PLACE_MINUS 2u       // the root is taken from T
+#define PLACE_OUTSIDE 4u     // U^2 - V^2; nothing is painted where it is negative
+#define PLACE_BELOW 8u       // nor where t > limit
+#define PLACE_ABOVE 16u      // nor where t < limit
+#define PLACE_U 4
+#define PLACE_REACH 7  // half of the most that t changes over a pixel
+#define PLACE_V 8
+#define PLACE_LIMIT 11
 
-// A list: the header, `entries` of them, then for each 2^31 times the integral of the colour up to it (4 uint64).
+// A list: the header; 1 << PLACE_BITS cells over [0, 1], four words each: the colours at a cell's ends, between which it
+// is straight; its entries; and for each cell the last entry at or before its start. Colours are as pictures' are,
+// premultiplied and encoded.
 #define LIST_HEADER 8
 #define LIST_ENTRIES 0
-#define LIST_FINE 1  // with a reach past this, a pixel is averaged at every entry, else at hard stops alone
-#define LIST_MEAN 4  // the colour over the whole period
+#define LIST_MEAN 4          // f32: the colour over the whole period
+#define CELL_NOT_PLAIN 0xffffu  // a cell of no single straight piece: red with no alpha, as no colour is
 #define ENTRY_WORDS 8
-#define ENTRY_PLACE 0  // 2^-30, never falling; the first 0, the last 2^30
-#define ENTRY_PER 1    // of the piece that starts here: shift << 26 | (2^56 - 1) / (length << shift), 0 without length
-#define ENTRY_LEFT 2   // to the nearest hard stop at or before it, and at or after it, over the ends as the spread has it
-#define ENTRY_RIGHT 3
-#define ENTRY_COLOR 4  // premultiplied, encoded, 2^-24
-#define ENTRY_SUM_WORDS 8
+#define ENTRY_PLACE 0  // f32, never falling; the first 0, the last 1
+#define ENTRY_PER 1    // f32: 1 / the length of the piece that starts here, 0 without length
+#define ENTRY_COLOR 2
+#define ENTRY_SUM 4    // f32: the integral of the colour up to it
 
 // A picture's place. Cells are 16 bits a channel, 65535 being one: an alpha alone two to a word, low half first, or
 // premultiplied in the blur's own light, red and green in a word, blue and alpha in the next. They follow in the table.

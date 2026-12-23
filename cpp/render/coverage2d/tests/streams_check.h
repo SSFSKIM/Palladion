@@ -87,7 +87,7 @@ inline Seen check_streams(const CpuStep& step) {
       hold(std::ranges::equal(std::span(paints).subspan(p[0], PLACE_WORDS), g.place), "a gradient's place differs");
       hold(std::ranges::equal(std::span(paints).subspan(p[1], g.list->words.size()), g.list->words) && p[2] == g.list->entries(),
            "a gradient's list differs");
-      hold(p[3] == tier0::to_fixed(draws[i].color[3]), "a gradient's opacity differs");
+      hold(p[3] == std::bit_cast<uint32_t>(draws[i].color[3]), "a gradient's opacity differs");
       continue;
     }
     for (size_t k = 0; k < 4; ++k) hold(p[k] == uint32_t(tier0::to_fixed(draws[i].color[k])), "a paint's colour differs");
