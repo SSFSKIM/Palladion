@@ -21,7 +21,8 @@ from palladion.ir import schema_fb as fb
 from .handle import Mobject
 from .membership import _PROBE, last_held, owner_of
 from .owner import LayoutOwner, Owner
-from .values import add, as_point, fold, is_expr
+from .frame import add
+from .values import fold, is_expr
 
 _MASK_BY = {"alpha": fb.MaskKind.Alpha, "luminance": fb.MaskKind.Luminance}
 

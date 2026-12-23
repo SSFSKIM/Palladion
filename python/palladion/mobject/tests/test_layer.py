@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 import palladion as P
+from palladion.core.tests.test_lights import package
 from palladion.ir import schema_fb as fb
 
 
@@ -57,9 +58,9 @@ def test_what_joins_or_leaves_stays_where_it_was_drawn() -> None:
     with pytest.raises(ValueError, match="follows a value"):
         moving.add(square(2))
     with pytest.raises(ValueError, match="layout"):
-        flex = P.Layer(square())
-        P.Row(flex, square())
-        flex.add(square(2))
+        item = P.Layer(square())
+        P.Flex(item, square())
+        item.add(square(2))
 
 
 def test_a_clip_and_a_mask_are_beside_the_parts() -> None:
@@ -70,8 +71,8 @@ def test_a_clip_and_a_mask_are_beside_the_parts() -> None:
     assert [c.group_part for c in node.children] == [fb.Part.Clip, fb.Part.Content, fb.Part.Mask]
     assert node.mask_kind == fb.MaskKind.Luminance and node.blend == fb.BlendMode.Screen
     assert np.isclose(layer.width, 1)
-    layer.set_color(P.RED).shift(P.UP)
-    assert iris.get_color() != P.RED and np.allclose(iris.get_center(), P.UP)
+    layer.set_color(P.BLUE).shift(P.UP)
+    assert iris.get_color() != P.BLUE == card.get_color() and np.allclose(iris.get_center(), P.UP)
     other = layer.copy()
     assert other.clip is not iris and other.clip.node.parent is other.node and other.clip.node is other.node.children[0]
     layer.set_clip(None)
@@ -84,8 +85,13 @@ def test_a_clip_and_a_mask_are_beside_the_parts() -> None:
         P.Layer(card.copy(), clip=square()).animate.set_clip(square())
 
 
-def clips(node, name: str) -> list:
-    return node.clips(name)
+def written(scene) -> dict:
+    """The properties the package moves of each type of node."""
+    c, out = package(scene).Composition(), {}
+    names = {v: k for k, v in vars(fb.PropertyId).items() if isinstance(v, int)}
+    for t in (c.Tracks(i) for i in range(c.TracksLength())):
+        out.setdefault(c.Nodes(t.Node()).TypeName().decode(), set()).add(names[t.Property()])
+    return out
 
 
 def test_a_layer_fades_moves_and_opens() -> None:
@@ -97,8 +103,9 @@ def test_a_layer_fades_moves_and_opens() -> None:
     scene.play(P.FadeOut(layer))
     scene.play(P.FadeIn(layer))
     assert layer.get_opacity() == .4
-    scene.to_wire()
-    assert clips(layer.node, "layer_opacity") and clips(layer.node, "opacity")
+    moved = written(scene)
+    assert {"Opacity", "LayerOpacity", "Translation"} <= moved["Layer"] and "Scale" in moved["Circle"]
+    assert not {"FillOpacity", "StrokeOpacity", "Opacity", "Translation"} & moved["Square"]
 
 
 def test_its_opacity_follows_a_value_and_is_read() -> None:
