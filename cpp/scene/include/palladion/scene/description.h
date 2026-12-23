@@ -458,7 +458,7 @@ class DescriptionBuilder {
   void draw3(Draw3 d);
   /// A card and its content, in paint order.
   void card(std::vector<Mat4> plane, schema::RadiometricDomain domain, std::vector<Draw2> content,
-            std::uint32_t entity = 0);
+            std::uint32_t entity = 0, bool still = false);
   /// The next shutter step's overlay, in resolved paint order, with its header.
   /// `over_scene`: whatever 3D the frame has (OverlayStep::over_scene).
   void overlay_step(std::vector<Draw2> draws, std::optional<OverlayHeader> header = std::nullopt,

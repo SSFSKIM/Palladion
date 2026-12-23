@@ -190,7 +190,7 @@ void DescriptionBuilder::draw3(Draw3 d) {
 }
 
 void DescriptionBuilder::card(std::vector<Mat4> plane, schema::RadiometricDomain domain, std::vector<Draw2> content,
-                              std::uint32_t entity) {
+                              std::uint32_t entity, bool still) {
   auto c = std::make_shared<CardContent>();
   c->draws = std::move(content);
   c->hash = card_content_hash(c->draws);
@@ -198,6 +198,7 @@ void DescriptionBuilder::card(std::vector<Mat4> plane, schema::RadiometricDomain
   card.plane = std::move(plane);
   card.domain = domain;
   card.content = std::move(c);
+  card.still = still;
   card.entity = entity;
   card.leaf = card_leaf(card);
   scene3_->cards.push_back(std::move(card));

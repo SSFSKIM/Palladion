@@ -107,6 +107,10 @@ inline std::shared_ptr<const RegistrySnapshot> registry(bool one_plane, bool ras
   loop::test::register_readback_forms(r);
   register_overlay(r, tiled);
   std::string why;
+  coverage2d::register_layer2d(r);
+  coverage2d::register_cards2d(r);
+  for (const char* kind : {coverage2d::kLayerKind, coverage2d::kCardsKind})
+    EXPECT_TRUE(r.prefer(kind, gpu::DeviceClass::VulkanCore, {coverage2d::kGroup}, &why)) << why;
   const auto add = [&](const Implementation& i) {
     EXPECT_TRUE(r.add_implementation(i, &why)) << why;
     for (auto cls : i.classes) EXPECT_TRUE(r.prefer(i.kind, cls, {i.id}, &why)) << why;
@@ -304,6 +308,7 @@ struct Ask {
   const char* transform = "AgX";
   std::vector<std::pair<std::string, A>> pools;  // of the views' lists, by the capacity's name
   std::string view;  // the member of engine.view3d to draw with, or the device's
+  enum class Cards { Paths, Pictures, PicturesUnordered } cards = Cards::Paths;  // the last: each pixel puts them in order
   const char* shutter = "shutter.lookup";  // the member of engine.shutter that the preset names
   std::function<Answer(const ProductRequest&)> store = [](const ProductRequest&) { return Answer::Keep; };
 };
@@ -378,11 +383,22 @@ inline void build_frame(gpu::Device& d, const std::shared_ptr<const RegistrySnap
                         const Ask& ask, Frame& f) {
   std::shared_ptr<const schema::PresetSettingsT> settings;
   ASSERT_NO_FATAL_FAILURE(preset_of(d, *reg, ask, {}, f.preset, &settings));
-  f.built = build_today(*desc, *reg, {{kind_of(ask.form)}, false, ask.ids, ask.two_views});
-  ASSERT_TRUE(f.built.graph) << f.built.errors.at(0).message;
   const ResourceFn resources = [&meshes](const ir::Hash& h) { return meshes(h); };
   regions::Producers producers;
-  producers.view = std::make_shared<const FrameData>(desc, *settings, resources, store);
+  std::shared_ptr<const CardPictures> pictures;
+  std::vector<Params> kept;
+  if (ask.cards != Ask::Cards::Paths) {
+    const auto layers = std::make_shared<coverage2d::LayerStore>();
+    pictures = card_pictures(*desc, ask.width, ask.height, resources, layers->cells(), {}, {}, ask.cards == Ask::Cards::Pictures);
+    ASSERT_TRUE(pictures);
+    for (const auto& name : pictures->layers.names) kept.push_back(coverage2d::layer_params(name));
+    producers.layers = coverage2d::LayerData::make(coverage2d::contents_of({&pictures->layers, 1}), layers);
+    producers.drawn = pictures->drawn;
+  }
+  const auto drawn = producers.drawn ? std::optional(producers.drawn->params()) : std::nullopt;
+  f.built = build_today(*desc, *reg, {{kind_of(ask.form)}, false, ask.ids, ask.two_views}, {}, kept, drawn ? &*drawn : nullptr);
+  ASSERT_TRUE(f.built.graph) << f.built.errors.at(0).message;
+  producers.view = std::make_shared<const FrameData>(desc, *settings, resources, store, std::vector<loop::ResidentRequest>{}, pictures);
   if (ask.two_views) producers.shutter = std::make_shared<const ShutterData>(producers.view);
   producers.expressions = exprnodes::FrameData::make(*desc, exprnodes::Package::open(resources, exprnodes::surfaces_of({&desc, 1})));
   f.data = std::make_shared<const regions::FrameContext>(desc, *settings, resources, producers);
@@ -438,7 +454,7 @@ inline void run(gpu::Device& d, gpu::trace::TraceDevice* trace, Frame& f, std::v
           again |= verdict.retry;
           EXPECT_FALSE(verdict.reject);
           for (const auto& [i, demand] : std::span(verdict.demands).first(verdict.count))
-            if (demands) demands->emplace_back(f.inst.instance->capacities.at(i).role, demand);
+            if (demands) demands->emplace_back(f.inst.instance->capacities.at(i).role, demand), f.capacities.learn(f.inst.instance->capacities.at(i), demand);
           const Work& w = f.inst.instance->works[j.work];
           for (const loop::RowCells& of : loop::kRowCells)
             if (rows && w.fragment->judged[j.point].name == of.point)

@@ -1,0 +1,227 @@
+// Cards read as pictures (card_pictures.h) on a GPU: frames of cards that stand still and that change, over, under and
+// between surfaces, against the same frames with the cards drawn from their paths, and both against the picture that a
+// frame of eight times as many pixels each way has where each of this one's lies.
+#include <array>
+#include <cmath>
+#include <numbers>
+
+#include "palladion/gpu/testkit.h"
+#include "raster_frames.h"
+
+namespace palladion::render::view3d::raster_test {
+namespace {
+namespace tk = gpu::testkit;
+constexpr U kFine = 8;
+
+struct Shot {
+  enum Which { Kept, Drawn, Both } which = Both;
+  U cards = 12;
+  bool surfaces = true, glass = false;
+  U pile = 0;         // cards over one another in one place, each letting some light through
+  bool turned = false;  // in their own plane; those that change are then drawn from their paths
+  U width = 192, height = 108;
+};
+
+scene::Draw2 shape(const std::vector<std::vector<scene::Vec2>>& loops, scene::Vec4 colour, float opacity = 1) {
+  scene::Draw2 d;
+  std::vector<std::uint8_t> verbs;
+  std::vector<scene::Vec2> points;
+  for (const auto& loop : loops) {
+    for (std::size_t i = 0; i < loop.size(); ++i) verbs.push_back(i ? 1 : 0), points.push_back(loop[i]);
+    verbs.push_back(4);
+  }
+  d.geometry = scene::GeometryRef::generated(scene::make_path32(verbs, points));
+  d.transform = {1, 0, 0, 1, 0, 0};
+  d.color = colour, d.opacity = opacity;
+  return d;
+}
+std::vector<scene::Vec2> round(float x, float y, float r, U sides = 40, float star = 1) {
+  std::vector<scene::Vec2> out;
+  for (U i = 0; i < sides; ++i) {
+    const float a = 2 * std::numbers::pi_v<float> * float(i) / float(sides), k = i % 2 ? r * star : r;
+    out.push_back({x + k * std::cos(a), y + k * std::sin(a)});
+  }
+  return out;
+}
+std::vector<scene::Vec2> box(float x0, float y0, float x1, float y1) { return {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}}; }
+
+// Of five looks: a disc with a hole under a star, hairlines at every slope, a panel that hides all behind it, letters, and
+// one large shape that lets light through.
+std::vector<scene::Draw2> content(U k) {
+  const scene::Vec4 a{.92f, .35f + .05f * float(k % 7), .2f, 1}, b{.2f, .55f, .9f, 1}, c{.98f, .95f, .85f, 1};
+  switch (k % 5) {
+    case 0: {
+      auto ring = shape({round(0, 0, .8f), round(.1f, 0, .45f)}, a);
+      ring.fill_rule = schema::FillRule::EvenOdd;
+      return {ring, shape({round(.3f, .2f, .5f, 14, .4f)}, b, .6f)};
+    }
+    case 1: {
+      std::vector<scene::Draw2> out;
+      for (U i = 0; i < 11; ++i) {
+        const float t = std::numbers::pi_v<float> * float(i) / 11, x = std::cos(t), y = std::sin(t);
+        auto line = shape({{{-x, -y}, {x, y}}}, i % 2 ? c : a);
+        line.stroke = scene::Stroke{.008f + .004f * float(i % 4), schema::LineJoin::Round, schema::LineCap::Round, 4};
+        out.push_back(line);
+      }
+      return out;
+    }
+    case 2: return {shape({box(-1.3f, -.9f, 1.3f, .9f)}, {.12f, .14f, .2f, 1}), shape({round(-.5f, 0, .5f)}, b), shape({box(.2f, -.6f, 1.1f, -.5f)}, c), shape({box(.2f, -.4f, .9f, -.37f)}, c)};
+    case 3: {
+      std::vector<scene::Draw2> out;
+      for (U i = 0; i < 24; ++i) {
+        const float x = -1 + .25f * float(i % 8), y = .4f - .4f * float(i / 8), s = .2f;
+        out.push_back(i % 3 ? shape({{{x, y}, {x + s, y}, {x + s, y + .25f * s}, {x + .3f * s, y + .25f * s}, {x + .3f * s, y + 1.4f * s}, {x, y + 1.4f * s}}}, c)
+                            : shape({{{x, y}, {x + .45f * s, y + 1.4f * s}, {x + .9f * s, y}, {x + .65f * s, y}, {x + .45f * s, y + .8f * s}, {x + .25f * s, y}}}, c));
+      }
+      return out;
+    }
+    default: return {shape({round(0, 0, 1.4f, 60)}, {.3f, .8f, .5f, 1}, .35f)};
+  }
+}
+
+std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, const Shot& s) {
+  scene::DescriptionBuilder b;
+  scene::View v;
+  v.background = {.13f, .27f, .41f};
+  v.frame_size = {8.f * float(s.width) / float(s.height), 8.f};
+  v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -9, 1}, schema::Projection::Perspective, .9f, 0, .1f, 100.f});
+  b.view(v);
+  const auto put = [&](const ir::Hash& mesh, float x, float y, float z, float size, float turn, scene::Vec4 colour, bool glass = false) {
+    scene::Draw3 d;
+    const float c = std::cos(turn) * size, q = std::sin(turn) * size;
+    d.mesh = mesh;
+    d.model = {{c, q, 0, 0, -q * .8f, c * .8f, .6f * size, 0, q * .6f, -c * .6f, .8f * size, 0, x, y, z, 1}};
+    d.domain = schema::RadiometricDomain::DisplayReferred;
+    d.material = {colour, 0, .45f, {}};
+    d.double_sided = mesh == meshes.fan, d.translucent = glass;
+    b.draw3(d);
+  };
+  if (s.surfaces) {
+    put(meshes.cube, -2.2f, .6f, 0, 1.1f, .4f, {.8f, .3f, .2f, 1});
+    put(meshes.cube, 2.4f, -.8f, .4f, 1.2f, 1.1f, {.2f, .7f, .4f, 1});
+    put(meshes.fan, .2f, .1f, .2f, 2.4f, .2f, {.95f, .85f, .1f, 1});
+  }
+  if (s.glass) put(meshes.cube, .4f, .2f, 1, 1.3f, .3f, {.5f, .6f, .9f, .4f}, true);
+  const auto card = [&](U k, float x, float y, float z, float size, float turn) {
+    const float c = size * std::cos(turn), q = size * std::sin(turn), flip = k % 7 == 3 ? -1.f : 1.f;
+    b.card({{flip * c, flip * q, 0, 0, -q, c, 0, 0, 0, 0, 1, 0, x, y, z, 1}}, schema::RadiometricDomain::DisplayReferred, content(k), 100 + k,
+           s.which == Shot::Kept || (s.which == Shot::Both && k % 2));
+  };
+  for (U k = 0; k < s.cards; ++k) {
+    const float a = 2.4f * float(k), r = 4.6f * std::sqrt((float(k) + .3f) / float(s.cards));  // some past the frame's edge
+    card(k, 1.5f * r * std::cos(a), .8f * r * std::sin(a), -3 + 5.5f * float(k * 7 % 16) / 16, .55f + .35f * float(k % 3), s.turned ? .4f * float(k) : 0);
+  }
+  for (U k = 0; k < s.pile; ++k) card(4 + 5 * k, .06f * float(k), -.04f * float(k), .1f * float(k * 5 % 11), .8f, 0);
+  return b.finish();
+}
+
+double linear_of(double e) { return e <= .04045 ? e / 12.92 : std::pow((e + .055) / 1.055, 2.4); }
+double encoded_of(double l) { return l <= .0031308 ? 12.92 * l : 1.055 * std::pow(l, 1 / 2.4) - .055; }
+
+struct Off {
+  double rms = 0, most = 0;
+  std::size_t far = 0;  // values more than 12 of 255 off
+  U x = 0, y = 0;
+};
+template <class A_, class B_>
+Off off(const std::vector<A_>& a, const std::vector<B_>& b, U width) {
+  Off o;
+  for (std::size_t i = 0; i < a.size(); ++i) {
+    if (i % 4 == 3) continue;
+    const double by = std::abs(double(a[i]) - double(b[i]));
+    o.rms += by * by, o.far += by > 12;
+    if (by > o.most) o.most = by, o.x = U(i / 4 % width), o.y = U(i / 4 / width);
+  }
+  o.rms = std::sqrt(o.rms / (.75 * double(a.size())));
+  return o;
+}
+
+struct Drawer {
+  gpu::Device& d;
+  const Meshes& meshes;
+  TestStore store;
+  std::shared_ptr<const RegistrySnapshot> reg = registry(false);
+  std::shared_ptr<const Pipelines> pl;
+  std::multiset<std::string> ran;
+  Drawer(gpu::Device& device, const Meshes& m) : d(device), meshes(m), store(device) {
+    std::string why;
+    pl = Pipelines::warm(*reg, d, nullptr, &why);
+    EXPECT_TRUE(pl) << why;
+  }
+  void operator()(const std::shared_ptr<const scene::FrameDescription>& desc, const Ask& ask, std::vector<std::uint8_t>& out) {
+    Frame known;  // what the attempts before asked for
+    for (U attempts = 1;; ++attempts) {
+      ASSERT_LE(attempts, 4u) << "drawn again with what it asked for, and that was too small";
+      Frame f;
+      f.capacities = known.capacities;
+      ASSERT_NO_FATAL_FAILURE(instantiate_frame(d, reg, pl, desc, meshes, store, ask, f));
+      std::vector<std::pair<std::string, A>> demands;
+      out.clear();
+      ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, out, nullptr, &demands));
+      if (demands.empty()) {
+        ran = f.ran();
+        ASSERT_EQ(out.size(), std::size_t(ask.width) * ask.height * 4);
+        return;
+      }
+      known.capacities = f.capacities;
+    }
+  }
+};
+
+TEST(CardsGpu, APictureIsAsNearTheExactFrameAsThePathsAre) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  for (const auto& [name, s] : {std::pair<const char*, Shot>{"kept", {.which = Shot::Kept}},
+                                {"drawn", {.which = Shot::Drawn}},
+                                {"both", {}},
+                                {"no surfaces", {.surfaces = false}},
+                                {"under glass", {.glass = true}},
+                                {"many", {.cards = 90, .width = 250, .height = 141}},
+                                {"turned", {.turned = true}},
+                                {"a pile", {.cards = 4, .pile = 14}},
+                                {"a pile under glass", {.cards = 0, .glass = true, .pile = 9}}}) {
+    SCOPED_TRACE(name);
+    const auto desc = describe(meshes, s);
+    std::vector<std::uint8_t> fine, paths, pictures, unordered;
+    ASSERT_NO_FATAL_FAILURE(draw(desc, {.width = s.width * kFine, .height = s.height * kFine}, fine));
+    ASSERT_NO_FATAL_FAILURE(draw(desc, {.width = s.width, .height = s.height}, paths));
+    ASSERT_NO_FATAL_FAILURE(draw(desc, {.width = s.width, .height = s.height, .cards = Ask::Cards::Pictures}, pictures));
+    EXPECT_EQ(draw.ran.contains("engine.cards2d") || std::ranges::any_of(draw.ran, [](const auto& i) { return i.starts_with("coverage2d"); }), true);
+    ASSERT_NO_FATAL_FAILURE(draw(desc, {.width = s.width, .height = s.height, .cards = Ask::Cards::PicturesUnordered}, unordered));
+    std::vector<float> exact(paths.size());
+    for (U y = 0; y < s.height; ++y)
+      for (U x = 0; x < s.width; ++x)
+        for (U c = 0; c < 3; ++c) {
+          double sum = 0;
+          for (U j = 0; j < kFine; ++j)
+            for (U i = 0; i < kFine; ++i) sum += linear_of(fine[(std::size_t(y * kFine + j) * s.width * kFine + x * kFine + i) * 4 + c] / 255.);
+          exact[(std::size_t(y) * s.width + x) * 4 + c] = float(255 * encoded_of(sum / (kFine * kFine)));
+        }
+    const Off today = off(paths, exact, s.width), now = off(pictures, exact, s.width), two = off(pictures, paths, s.width), ways = off(pictures, unordered, s.width);
+    std::printf("[cards] %-20s of 255, rms / most / far: paths %.3f %.0f %zu, pictures %.3f %.0f %zu at %u,%u; between them %.3f %.0f; the orders %.4f %.0f\n", name, today.rms,
+                today.most, today.far, now.rms, now.most, now.far, now.x, now.y, two.rms, two.most, ways.rms, ways.most);
+    if (const char* to = std::getenv("PLD_CARDS_OUT")) {
+      std::vector<std::uint8_t> rounded(exact.size(), 255);
+      for (std::size_t i = 0; i < exact.size(); ++i)
+        if (i % 4 < 3) rounded[i] = std::uint8_t(std::lround(exact[i]));
+      for (const auto& [what, bytes] : {std::pair{"exact", &rounded}, {"paths", &paths}, {"pictures", &pictures}, {"unordered", &unordered}}) {
+        std::string file = std::string(to) + "/" + name + "." + what + ".ppm";
+        std::ranges::replace(file, ' ', '-');
+        if (FILE* f = std::fopen(file.c_str(), "wb")) {
+          std::fprintf(f, "P6 %u %u 255\n", s.width, s.height);
+          for (std::size_t i = 0; i < bytes->size(); i += 4) std::fwrite(bytes->data() + i, 1, 3, f);
+          std::fclose(f);
+        }
+      }
+    }
+    EXPECT_LE(now.rms, today.rms * 1.1 + .1);
+    EXPECT_LE(now.most, today.most + 10);
+    EXPECT_LE(ways.most, 1);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+}  // namespace
+}  // namespace palladion::render::view3d::raster_test
