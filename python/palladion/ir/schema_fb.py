@@ -11587,8 +11587,15 @@ class PresetSettings(object):
             return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
         return 0
 
+    # PresetSettings
+    def ShutterAngle(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 360
+
 def PresetSettingsStart(builder):
-    builder.StartObject(8)
+    builder.StartObject(9)
 
 def PresetSettingsAddOutputWidth(builder, outputWidth):
     builder.PrependUint32Slot(0, outputWidth, 0)
@@ -11613,6 +11620,9 @@ def PresetSettingsAddExprEvaluator(builder, exprEvaluator):
 
 def PresetSettingsAddTier0Mode(builder, tier0Mode):
     builder.PrependUint8Slot(7, tier0Mode, 0)
+
+def PresetSettingsAddShutterAngle(builder, shutterAngle):
+    builder.PrependUint32Slot(8, shutterAngle, 360)
 
 def PresetSettingsEnd(builder):
     return builder.EndObject()

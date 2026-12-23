@@ -46,7 +46,7 @@ class SceneWorkers final {
   // The scene's surfaces given as a formula, lowered once here. A registry
   // for the scene takes the Kernel evaluator of them from it.
   const std::shared_ptr<const exprnodes::Package> formulas;
-  std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, std::uint32_t steps,
+  std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, const eval::Shutter& shutter,
                                                           ir::Diagnostics& diagnostics);
 
  private:
@@ -65,8 +65,8 @@ struct OverlayStores {
 };
 
 // Supply the same frozen registry and resolved preset as the EngineJob.
-// The store must serve all mesh requests synchronously. It owns their
-// budget charges; no RangeNeed is emitted for an already resident range.
+// The store is the engine's (loop::Engine::residents), so the engine is made
+// first. Describing a frame loads nothing.
 // `keys`: one for each of `frames`, equal only where the pictures are, such as
 // the descriptions' digests. They join more than the scene can prove: one that
 // reads its clock could change at any frame. No key says which entity a pixel

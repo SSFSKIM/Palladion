@@ -32,7 +32,7 @@ from __future__ import annotations
 import numpy as np
 
 from palladion import expr as X
-from palladion.theme.colors import BLACK, Color, _computed, linear_to_srgb, srgb_to_linear
+from palladion.theme.colors import BLACK, Color, _computed, _live, linear_to_srgb, srgb_to_linear
 from palladion.theme.colors import color as _color
 
 from . import manim_math as mm
@@ -40,6 +40,8 @@ from . import plain_reads
 from . import stepping as _stepping
 from .stepping import CALL
 from .values import fold, is_expr, pack
+from palladion.theme.default import current_theme
+from . import handle as _handle
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
@@ -69,6 +71,8 @@ def apply_style(node, *, color=None, fill_color=None, fill_opacity=None, stroke_
 
 
 def _paint_color(c) -> Color:
+    if _live(c):
+        return _color(c)
     if isinstance(c, (list, tuple)) and c and not isinstance(c, Color) and not isinstance(c[0], (int, float)):
         if len(c) == 1:
             return BLACK if c[0] is None else _color(c[0])
@@ -113,8 +117,6 @@ def undrawn_field(handle, prop):
 
 class StyleMixin:
     def _style_init(self) -> None:
-        from palladion.theme.default import current_theme
-
         t = current_theme()
         self._style = {"fill_color": t.color, "fill_opacity": t.fill_opacity, "stroke_color": t.color,
                        "stroke_width": 0.0 if self._material() else t.stroke_width,
@@ -162,11 +164,9 @@ class StyleMixin:
         return v
 
     def _set_paint(self, name: str, value) -> None:
-        from .handle import _guard_edit
-
         call = CALL.get() if _IN_CALL else None
         if call is None:
-            _guard_edit(self)
+            _handle._guard_edit(self)
         if name.endswith("color"):
             value = _paint_color(value)
         else:
@@ -197,6 +197,9 @@ class StyleMixin:
         node = self.node
         value = fold(value)  # a closed expression is its number
         if name == "fill_color":
+            if _live(value):
+                raise NotImplementedError(f"{type(self).__name__}: the colour of a lit surface does not follow a value "
+                                          "yet: give it one colour, or animate it with `.animate.set_color(...)`")
             node.base_color = srgb_to_linear(value)
             node.color_by = None  # one colour now, whatever it was coloured by
             self._style["material_color"] = value
@@ -365,6 +368,8 @@ class StyleMixin:
         return self
 
     def set_z_index(self, z_index_value, family: bool = True):
+        """What has the higher number lies in front, whenever it came on; the default is 0. Where the
+        numbers are equal, what came on later lies in front."""
         _guard_family(self, family)
         if family:
             for s in self._submobjects:
@@ -550,9 +555,7 @@ def _guard_family(handle, family: bool = True) -> None:
     call the primitive the edit reaches decides (`stepping.CALL`): it journals or refuses."""
     if _IN_CALL and CALL.get() is not None:
         return
-    from .handle import _guard_edit, guard_family
-
     if family:
-        guard_family(handle)
+        _handle.guard_family(handle)
     else:
-        _guard_edit(handle)
+        _handle._guard_edit(handle)

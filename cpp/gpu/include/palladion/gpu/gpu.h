@@ -1990,7 +1990,9 @@ public:
     // let memory go while a room ticket is out or it wants the memory returned to the device (nothing else frees it
     // before the device closes, and a wait on the device is served by the free, not by the drop). Called on a thread
     // that is recording, committing, submitting or delivering (inside a hook), it is refused: not allowed, nothing
-    // done, and an error counted. What it answers is Reclaimed.
+    // done, and an error counted. It returns once no free is in progress on another thread either (the reclaim thread's),
+    // but from a room ticket's call inside a step: what outstanding() then counts as a pending free waits for a submission
+    // not yet delivered, or began since. What it answers is Reclaimed, which counts this call's own releases alone.
     virtual Reclaimed reclaim() = 0;
     // What may still come back, or is still being made (Outstanding), from any thread: a snapshot under one hold of the
     // device's lock, which changes nothing.

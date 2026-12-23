@@ -597,16 +597,21 @@ class Scene:
             setattr(self, name, v)
 
     # -- output ------------------------------------------------------------------
-    def to_wire(self) -> bytes:
-        """The wire container for `pld-ir`."""
+    def to_wire(self, *, at=None) -> bytes:
+        """The wire container for `pld-ir`. `at`: seconds (a `Fraction`), for the wire of the frame on
+        screen then and no other (`core/reach.py`)."""
         if self._broken:
             raise RuntimeError(f"the scene is unusable: {self._broken}")
-        return _Emitter(self).emit()
+        return _Emitter(self, at).emit()
 
     def intervals(self) -> tuple[T.Interval, ...]:
         """The scene's intervals in wire order: element i is interval i of the timing table
         `to_wire` writes. A snapshot of the table as it stands, not a view of later writes."""
         return tuple(self._intervals)
+
+    def constraints(self) -> tuple[T.Constraint, ...]:
+        """The scene's constraints in wire order, a snapshot as `intervals` is."""
+        return tuple(self._constraints)
 
     def timing_fork(self, *, omit=()) -> Scene:
         """A timing table for a trial solve. It can add intervals, constraints
@@ -794,10 +799,14 @@ WRITTEN_CHECKS: list = []
 
 
 class _Emitter:
-    def __init__(self, scene: Scene):
-        self.s = scene
+    def __init__(self, scene: Scene, at=None):
+        self.s, self.at = scene, at
+        self.only = None  # what the frame `at` needs (`core/reach.py`), where the wire is that frame's alone
         self.b = builder(1 << 20)
         self.b.ForceDefaults(True)
+        # The compiled writer's own way with a property of numbers, None for any other: what `property` does
+        # with one, its sharing included.
+        self._constant = getattr(self.b, "ConstantProperty", None)
         self.graph = Graph()
         self.resources: list[bytes] = []
         self._resource_index: dict[bytes, int] = {}
@@ -860,11 +869,7 @@ class _Emitter:
         return fb.Value.ExprRef, self.expr_ref(tuple(lift(x) for x in v))
 
     def expr_ref(self, exprs) -> int:
-        b = self.b
-        vec = b.CreateNumpyVector(np.asarray([self.expr_index(e) for e in exprs], dtype=np.uint32))
-        fb.ExprRefStart(b)
-        fb.ExprRefAddOutputs(b, vec)
-        return fb.ExprRefEnd(b)
+        return self.graph.write_ref(self.b, exprs)
 
     @staticmethod
     def _flat_resource(start, fields, end) -> bytes:
@@ -1265,6 +1270,8 @@ class _Emitter:
         return fb.AvoidEnd(b)
 
     def property(self, pid: int, v) -> int:
+        if self._constant is not None and (off := self._constant(pid, v, fb.Value.Constant)) is not None:
+            return off
         key = None
         if not isinstance(v, N.FromCurrent) and all(isinstance(x, float) for x in v):
             key = ("prop", pid, struct.pack(f"<{len(v)}d", *v))  # exact bits: -0.0 is not 0.0
@@ -1361,8 +1368,11 @@ class _Emitter:
 
     def vector(self, start, offsets: list[int]) -> int:
         start(self.b, len(offsets))
-        for o in reversed(offsets):
-            self.b.PrependUOffsetTRelative(o)
+        if self._constant is not None:
+            self.b.PrependUOffsetTRelatives(offsets)  # the last first, as below
+        else:
+            for o in reversed(offsets):
+                self.b.PrependUOffsetTRelative(o)
         return self.b.EndVector()
 
     def anchor_index(self, p: T.TimePoint, c: T.Constraint) -> int:
@@ -1380,19 +1390,26 @@ class _Emitter:
         """The wire: the one place one is written. Every check of `WIRE_CHECKS` passes over
         the scene first, and every check of `WRITTEN_CHECKS` over the bytes written before
         they are returned. What a `WIRE_CHECKS` check returns only disarms what it armed: it
-        is called once the wire is written or not, each one whatever another raises."""
+        is called once the wire is written or not, each one whatever another raises. The wire
+        of one frame alone (`at`) leaves the checks of its bytes, which only refuse, to the whole
+        scene's."""
         with contextlib.ExitStack() as stack:
             for check in WIRE_CHECKS:
                 done = check(self.s)
                 if done is not None:
                     stack.callback(done)
+            if self.at is not None:
+                from .reach import of_frame
+
+                self.only = of_frame(self.s, self.at)
+                return self._emit()
             wire = self._emit()
             for check in WRITTEN_CHECKS:
                 check(self.s, wire, self.node_index)
             return wire
 
     def _emit(self) -> bytes:
-        s, b = self.s, self.b
+        s, b, only = self.s, self.b, self.only
         stack = [(s.root, -1)]
         order: list[tuple[N.Node, int]] = []
         while stack:  # preorder: parents before children, children in order
@@ -1400,7 +1417,7 @@ class _Emitter:
             self.node_index[id(n)] = len(order)
             idx = len(order)
             order.append((n, parent))
-            stack.extend((c, idx) for c in reversed(n.children))
+            stack.extend((c, idx) for c in reversed(n.children if only is None else only.children(n)))
         if s.default_lights:
             for lamp in lighting.default_lamps(order):
                 self.node_index[id(lamp)] = len(order)
@@ -1410,7 +1427,7 @@ class _Emitter:
         # its index among them (sorted by node, then property). Written after the nodes, as before.
         tracks: dict[tuple[int, int], list[N.Clip]] = {}
         for n, _ in order:
-            for c in n._clips:
+            for c in n._clips if only is None else only.written(n):
                 tracks.setdefault((self.node_index[id(n)], c.prop.pid), []).append(c)
         self.tracks = tracks
         self.track_index = {k: i for i, k in enumerate(sorted(tracks))}
@@ -1438,7 +1455,7 @@ class _Emitter:
         self.step_order = {id(c): ranks[id(c.updater)] for clips in tracks.values() for c in clips
                            if c.kind == "step"}
         track_offsets = [self.track(ni, pid, clips) for (ni, pid), clips in sorted(tracks.items())]
-        pose_offsets = [self.layout_pose(p) for p in s._layout_poses]
+        pose_offsets = [self.layout_pose(p) for p in (s._layout_poses if only is None else only.poses())]
 
         timing = self.timing()
         cue_offsets = []
@@ -1720,11 +1737,10 @@ class _Emitter:
 
     def expr_graph(self) -> int:
         b = self.b
-        for e in self.graph.nodes:
-            if e.op in (fb.ExprOp.LoopIndex, fb.ExprOp.LoopState) and e.owner is not None:
-                raise SceneInvalid("a loop variable is used outside its loop (kept by the body and used after it): "
-                                   "use `k` and the state only inside the body, and use what `loop(...)` returns "
-                                   "after it", self._holder_site(e))
+        if self.graph.unbound is not None:
+            raise SceneInvalid("a loop variable is used outside its loop (kept by the body and used after it): "
+                               "use `k` and the state only inside the body, and use what `loop(...)` returns "
+                               "after it", self._holder_site(self.graph.unbound))
         # A Sampled node's table is a resource of the package (K1.h): the same bytes as an
         # equal table's, or a SampledCurve's over the same samples, so stored once.
         tables = {t: self.resource(t.resource_bytes()) for t in self.graph.tables}

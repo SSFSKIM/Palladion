@@ -41,7 +41,7 @@ std::shared_ptr<const scene::OpenedScene> open(const std::string& file) {
 
 std::shared_ptr<const scene::FrameDescription> describe(scene::Worker& worker, size_t frame) {
   ir::Diagnostics diag;
-  auto f = worker.describe(int64_t(frame), 1, diag);
+  auto f = worker.describe(int64_t(frame), {1}, diag);
   require(f && !diag.has_errors() && f->overlay.size() == 1, "cannot describe a frame");
   return f;
 }

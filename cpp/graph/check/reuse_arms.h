@@ -17,6 +17,7 @@ namespace palladion::graph::check {
 ///                                dispatch, and .halves, two
 ///   g.over.u8.shared, g.lerp.h16.shared, g.mad.u8.shared   {p}
 ///   g.src.shared {p}             g.mad.h16.shared's arithmetic with one member, for a place other frames read
+///   g.shapes.shared {seed, cell}, g.blur.shared {radius}   two kinds with an ids port
 ///   g.part.records {in}          a shared picture as g.f32b records, laid out for the capacity "records" where the
 ///                                table holds more than the picture's
 ///   g.part.picture {in}          its reader, over whatever parts the stored product has
@@ -37,8 +38,10 @@ struct ReuseWorld {
 ReuseWorld reuse_world(const Exec& base, bool submit_waits, std::string* error);
 
 /// Reuse equals rendering again: compare_forms over the four fused forms (reuse.h lists the runs); F1 past its fit
-/// check, where a kept product is not elided and says so before the resolver answers; and one product stored at two
-/// splits, by the split size and, under one key, by a capacity its reader does not share.
+/// check, where a kept product is not elided and says so before the resolver answers; one product stored at two splits,
+/// by the split size and, under one key, by a capacity its reader does not share; and a frame whose shared products'
+/// ids are demanded, which gives the picture and the ids it gives keeping them where it publishes them from units of
+/// their own, drawing each again for its ids, and where its own unit hosts them, drawing each once.
 void reuse_arm(const Exec& base, bool submit_waits = false, std::vector<std::vector<std::uint8_t>>* captures = nullptr);
 
 /// Other frames: a scene of kWindowFrames whose every frame reads its place at the two frames either side, rendered in

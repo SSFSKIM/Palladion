@@ -74,6 +74,15 @@ def _where(site) -> str:
     return f"{site[0]}:{site[1]}"
 
 
+# Arguments of Manim's `Text` that this one does not take, and what to write instead.
+_PART = "the part after the text is made: `text = Text(...)`, then `text.chars[i:j].{}`, i and j counting letters without spaces"
+_MANIM_ARGUMENTS = {
+    "gradient": "`Text(...).set_color_by_gradient(a, b)`",
+    "t2g": _PART.format("set_color_by_gradient(a, b)"), "text2gradient": _PART.format("set_color_by_gradient(a, b)"),
+    "t2c": _PART.format("set_color(...)"), "text2color": _PART.format("set_color(...)"),
+}
+
+
 class Text(GlyphTypeset):
     """For reveals, glyph_trim_mode measures progress by curve count
     ("proportion") or distance along each letter ("arc_length")."""
@@ -86,7 +95,10 @@ class Text(GlyphTypeset):
                  "out of what a later animation acts on, use a VGroup of the letters wanted")
 
     def __init__(self, text: str, *, font_size: float = 48, color=WHITE, font: str = "", weight=NORMAL,
-                 slant=NORMAL, key: str | None = None, glyph_trim_mode: str = "proportion"):
+                 slant=NORMAL, key: str | None = None, glyph_trim_mode: str = "proportion", **manim):
+        for name in manim:  # Manim's other arguments: refused, by the form here where there is one
+            form = f": write {_MANIM_ARGUMENTS[name]}" if name in _MANIM_ARGUMENTS else ""
+            raise TypeError(f"Text takes no {name}={form}")
         if weight not in WEIGHTS:
             raise ValueError(f"weight is one of {', '.join(WEIGHTS)}, not {weight!r}")
         if slant not in SLANTS:

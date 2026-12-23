@@ -32,8 +32,9 @@ neither stationary hold. No frame-cache hits or repeat shortcuts.
 ## Clock boundaries
 
 - Before the clock: process launch, opening/verifying the package, device,
-  registry, pipelines, output buffers, the loop program's fixed mesh preload
-  and the rendered warm frames. The loop recreates the source for each
+  registry, pipelines, output buffers and the rendered warm frames, which load
+  their meshes; one that a measured frame is the first to draw loads inside.
+  The loop recreates the source for each
   job but reuses the scene workers, device, engine and capacity learning.
   The legacy delegate stays alive between warm-up and measurement. Neither
   renderer gets a prebuilt list of measured render commands or snapshots.

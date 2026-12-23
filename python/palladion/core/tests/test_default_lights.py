@@ -99,3 +99,19 @@ def test_a_camera_that_moves_counts_as_it_stands_at_the_start():
     assert seen(orbit(angle.read("value")), angle) == pytest.approx(want)
     assert seen(orbit(0.2), turned=0.5) == pytest.approx(want)  # and as the groups that hold it turn it
     assert seen(orbit(other.read_world(12)), other) == pytest.approx(seen((0.0, 0.0, 0.0, 1.0)))  # not in what is authored
+
+
+def test_a_frame_alone_is_lit_as_the_whole_scene_is():
+    def one(*nodes) -> int:
+        s = Scene()
+        s.timeline = s.beat(1)
+        off = Group(*(surface() for _ in range(40)))
+        off.visible = 0.0
+        s.add(surface(), Camera(), off, *nodes)
+        c = fb.ScenePackage.GetRootAs(container.read(s.to_wire(at=0)).ir).Composition()
+        assert c.NodesLength() < 20  # what is not shown is left out
+        return sum(c.Nodes(i).KindType() == fb.NodeKind.Light for i in range(c.NodesLength()))
+
+    lamp = Light()
+    lamp.visible = 0.0
+    assert one() == 4 and one(lamp) == 1  # one that is off is stated all the same

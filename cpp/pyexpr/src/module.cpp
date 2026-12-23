@@ -3,6 +3,8 @@
 //
 //   Node                   the base class of Expr: an immutable node, the same object for the same key, and the
 //                          arithmetic and comparison operators on numbers and nodes
+//   Graph                  the base class of palladion.expr.Graph: nodes numbered, operands first, and handed to the
+//                          compiled wire writer (cpp/pywire) as records
 //   const, lift, f64, boolean, unary, binary, compare    the module's functions of those names
 //   setup(cls, ops, types, slow_lift, slow_operator)    called once, with the class Expr
 //   made_beside            SHA-256 of the _nodes.py this was built beside
@@ -17,8 +19,12 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <new>
+#include <utility>
 #include <vector>
+
+#include "palladion/pywire/expr_record.h"
 
 namespace {
 
@@ -35,7 +41,7 @@ struct Node {
 Node* node(PyObject* o) { return reinterpret_cast<Node*>(o); }
 
 struct Ops {
-  int Const, Param, Time, Read, LoopIndex, LoopState, Loop, Add, Sub, Mul, Div, Pow, Neg, Abs, Lt, Le, Eq, Not;
+  int Const, Param, Time, Read, Sampled, LoopIndex, LoopState, Loop, Add, Sub, Mul, Div, Pow, Neg, Abs, Lt, Le, Eq, Not;
 };
 struct Types {
   int F64, Bool;
@@ -485,6 +491,270 @@ PyMemberDef node_members[] = {PLD_MEMBER(op), PLD_MEMBER(type), PLD_MEMBER(args)
                               {nullptr, 0, 0, 0, nullptr}};
 #undef PLD_MEMBER
 
+// ------------------------------------------------------------------ the graph
+
+/// Numbers by node, by identity: open addressing over the graph's own list of nodes, so a slot is four bytes.
+class Numbers {
+ public:
+  static constexpr std::uint32_t kNone = 0xFFFFFFFF;
+
+  std::uint32_t find(const std::vector<Node*>& nodes, const Node* n) const {
+    if (slots_.empty()) return kNone;
+    for (std::size_t i = start(n);; i = (i + 1) & (slots_.size() - 1))
+      if (const std::uint32_t at = slots_[i]; at == kNone || nodes[at] == n) return at;
+  }
+  /// The number of the last node of `nodes`, which has none yet.
+  void add(const std::vector<Node*>& nodes) {
+    if (nodes.size() * 2 > slots_.size()) {
+      slots_.assign(slots_.empty() ? 1024 : slots_.size() * 2, kNone);
+      for (std::size_t k = 0; k < nodes.size(); ++k) put(nodes[k], std::uint32_t(k));
+    } else {
+      put(nodes.back(), std::uint32_t(nodes.size() - 1));
+    }
+  }
+
+ private:
+  std::size_t start(const Node* n) const { return std::size_t(mix(0, std::uint64_t(reinterpret_cast<std::uintptr_t>(n)))) & (slots_.size() - 1); }
+  void put(const Node* n, std::uint32_t at) {
+    std::size_t i = start(n);
+    while (slots_[i] != kNone) i = (i + 1) & (slots_.size() - 1);
+    slots_[i] = at;
+  }
+  std::vector<std::uint32_t> slots_;
+};
+
+struct Step {
+  Node* n;
+  bool ready;  // its operands have their numbers
+};
+struct Numbered {
+  std::vector<Node*> nodes;  // each held
+  Numbers numbers;
+  std::vector<Step> stack;  // of a call, kept for the next
+};
+struct Graph {
+  PyObject_HEAD
+  Numbered* in;
+  State* state;
+  PyObject *reads, *tables;  // lists: the targets of Read leaves and the tables of Sampled nodes, by first use
+  PyObject *read_at, *table_at;  // the place of each in its list
+  PyObject* unbound;             // the first loop variable numbered that no loop has bound
+};
+Graph* graph(PyObject* o) { return reinterpret_cast<Graph*>(o); }
+
+/// Keeps `owner` in `list`, unless one equal to it is there.
+bool first_use(PyObject* list, PyObject* at, PyObject* owner) {
+  const int there = PyDict_Contains(at, owner);
+  if (there) return there > 0;
+  PyObject* i = PyLong_FromSsize_t(PyList_GET_SIZE(list));
+  const bool kept = i && PyDict_SetItem(at, owner, i) == 0 && PyList_Append(list, owner) == 0;
+  Py_XDECREF(i);
+  return kept;
+}
+
+bool number(Graph& g, Node* n) {
+  const Ops& op = g.state->op;
+  g.in->nodes.push_back(n);
+  Py_INCREF(n);
+  g.in->numbers.add(g.in->nodes);
+  if (n->code == op.Read) return first_use(g.reads, g.read_at, n->owner);
+  if (n->code == op.Sampled) return first_use(g.tables, g.table_at, n->owner);
+  if ((n->code == op.LoopIndex || n->code == op.LoopState) && n->owner != Py_None && g.unbound == Py_None)
+    Py_SETREF(g.unbound, Py_NewRef(reinterpret_cast<PyObject*>(n)));
+  return true;
+}
+
+/// The number of `o`, a node: the one it has, or the next after those of the operands it adds. kNone with an error set.
+std::uint32_t index_of(Graph& g, PyObject* o) {
+  if (!native(o)) {
+    PyErr_Format(PyExc_TypeError, "a graph's nodes are expressions, not %.200s", Py_TYPE(o)->tp_name);
+    return Numbers::kNone;
+  }
+  Numbered& in = *g.in;
+  if (const std::uint32_t at = in.numbers.find(in.nodes, node(o)); at != Numbers::kNone) return at;
+  std::vector<Step> stack = std::exchange(in.stack, {});  // taken: a read's target may run Python as it is looked up
+  stack.clear();
+  stack.push_back({node(o), false});
+  while (!stack.empty()) {
+    const Step s = stack.back();
+    if (!s.ready && in.numbers.find(in.nodes, s.n) != Numbers::kNone) {  // met again since it was put here
+      stack.pop_back();
+      continue;
+    }
+    if (!s.ready) {
+      stack.back().ready = true;
+      for (Py_ssize_t i = PyTuple_GET_SIZE(s.n->args); i-- > 0;)
+        if (Node* a = node(PyTuple_GET_ITEM(s.n->args, i)); in.numbers.find(in.nodes, a) == Numbers::kNone) stack.push_back({a, false});
+      if (stack.back().n != s.n) continue;
+    }
+    stack.pop_back();
+    if (in.nodes.size() >= Numbers::kNone) {
+      PyErr_SetString(PyExc_OverflowError, "a graph has at most 2^32 - 1 nodes");
+      return Numbers::kNone;
+    }
+    if (!number(g, s.n)) return Numbers::kNone;
+  }
+  in.stack = std::move(stack);
+  return in.numbers.find(in.nodes, node(o));
+}
+
+template <class F>
+PyObject* no_memory(F&& f) {
+  try {
+    return f();
+  } catch (const std::bad_alloc&) {
+    return PyErr_NoMemory();
+  }
+}
+
+PyObject* graph_index(PyObject* self, PyObject* e) {
+  return no_memory([&]() -> PyObject* {
+    const std::uint32_t at = index_of(*graph(self), e);
+    return at == Numbers::kNone ? nullptr : PyLong_FromUnsignedLong(at);
+  });
+}
+
+/// `index` of each of a tuple or list, as uint32 one after another.
+PyObject* graph_indices(PyObject* self, PyObject* exprs) {
+  return no_memory([&]() -> PyObject* {
+    PyObject* const all = PySequence_Tuple(exprs);
+    PyObject* made = all ? PyBytes_FromStringAndSize(nullptr, PyTuple_GET_SIZE(all) * 4) : nullptr;
+    for (Py_ssize_t i = 0; made && i < PyTuple_GET_SIZE(all); ++i) {
+      const std::uint32_t at = index_of(*graph(self), PyTuple_GET_ITEM(all, i));
+      if (at == Numbers::kNone) Py_CLEAR(made);
+      else std::memcpy(PyBytes_AS_STRING(made) + i * 4, &at, 4);
+    }
+    Py_XDECREF(all);
+    return made;
+  });
+}
+
+/// (the records, the loops' operands): expr_record.h.
+PyObject* graph_records(PyObject* self, PyObject* resources) {
+  using palladion::pywire::ExprRecord;
+  return no_memory([&]() -> PyObject* {
+    const Graph& g = *graph(self);
+    const Numbered& in = *g.in;
+    const Ops& op = g.state->op;
+    PyObject* made = PyBytes_FromStringAndSize(nullptr, Py_ssize_t(in.nodes.size() * sizeof(ExprRecord)));
+    if (!made) return nullptr;
+    char* out = PyBytes_AS_STRING(made);
+    std::vector<std::uint32_t> loops;
+    const auto u32 = [&](PyObject* v, std::uint32_t& to) {  // takes `v`
+      if (!v) return false;
+      const long long x = PyLong_AsLongLong(v);
+      const bool fits = x >= 0 && x <= 0xFFFFFFFFll;
+      if (!fits && (x != -1 || !PyErr_Occurred() || PyErr_ExceptionMatches(PyExc_OverflowError)))
+        PyErr_Format(PyExc_TypeError, "bad number %S for type uint32", v);
+      Py_DECREF(v);
+      to = std::uint32_t(x);
+      return fits;
+    };
+    for (const Node* n : in.nodes) {
+      ExprRecord r{std::uint8_t(n->code), std::uint8_t(n->kind), ExprRecord::None, 0, {Numbers::kNone, Numbers::kNone, Numbers::kNone},
+                   std::bit_cast<double>(n->bits), 0, 0};
+      const Py_ssize_t count = PyTuple_GET_SIZE(n->args);
+      const auto operand = [&](Py_ssize_t i) { return in.numbers.find(in.nodes, node(PyTuple_GET_ITEM(n->args, i))); };
+      if (n->code == op.Loop) {
+        r.extra = ExprRecord::Operands, r.resource = std::uint32_t(count);
+        for (Py_ssize_t i = 0; i < count; ++i) loops.push_back(operand(i));
+      } else {
+        for (Py_ssize_t i = 0; i < std::min<Py_ssize_t>(count, 3); ++i) r.operands[i] = operand(i);
+      }
+      bool good = true;
+      if (n->code == op.Read) {
+        good = u32(PyObject_GetItem(g.read_at, n->owner), r.index);
+      } else if (n->number >= 0 && n->number <= 0xFFFFFFFFll) {
+        r.index = std::uint32_t(n->number);
+      } else {
+        good = u32(Py_NewRef(n->index), r.index);  // refuses
+      }
+      if (good && n->code == op.Sampled) {
+        r.extra = ExprRecord::Resource;
+        good = u32(PyObject_GetItem(resources, n->owner), r.resource);
+      }
+      if (!good) {
+        Py_DECREF(made);
+        return nullptr;
+      }
+      std::memcpy(out, &r, sizeof r);
+      out += sizeof r;
+    }
+    return Py_BuildValue("(Ny#)", made, loops.empty() ? "" : reinterpret_cast<const char*>(loops.data()), Py_ssize_t(loops.size() * 4));
+  });
+}
+
+PyObject* graph_nodes(PyObject* self, void*) {
+  const std::vector<Node*>& nodes = graph(self)->in->nodes;
+  PyObject* out = PyList_New(Py_ssize_t(nodes.size()));
+  if (out)
+    for (std::size_t i = 0; i < nodes.size(); ++i) PyList_SET_ITEM(out, Py_ssize_t(i), Py_NewRef(reinterpret_cast<PyObject*>(nodes[i])));
+  return out;
+}
+
+PyObject* graph_new(PyTypeObject* cls, PyObject*, PyObject*) {
+  PyObject* m = PyType_GetModuleByDef(cls, &module);
+  PyObject* self = m ? cls->tp_alloc(cls, 0) : nullptr;
+  if (!self) return nullptr;
+  Graph& g = *graph(self);
+  g.state = &state_of(m);
+  ++g.state->held;
+  g.in = new (std::nothrow) Numbered;
+  g.reads = PyList_New(0), g.tables = PyList_New(0), g.read_at = PyDict_New(), g.table_at = PyDict_New();
+  g.unbound = Py_NewRef(Py_None);
+  if (g.in && g.reads && g.tables && g.read_at && g.table_at) return self;
+  if (!PyErr_Occurred()) PyErr_NoMemory();
+  Py_DECREF(self);
+  return nullptr;
+}
+
+int graph_traverse(PyObject* self, visitproc visit, void* arg) {
+  Graph& g = *graph(self);
+  Py_VISIT(Py_TYPE(self));
+  if (g.in)
+    for (Node* n : g.in->nodes) Py_VISIT(n);
+  Py_VISIT(g.reads);
+  Py_VISIT(g.tables);
+  Py_VISIT(g.read_at);
+  Py_VISIT(g.table_at);
+  Py_VISIT(g.unbound);
+  return 0;
+}
+
+int graph_clear(PyObject* self) {
+  Graph& g = *graph(self);
+  if (g.in) {
+    std::vector<Node*> nodes;
+    nodes.swap(g.in->nodes);
+    g.in->numbers = {};
+    for (std::size_t i = nodes.size(); i-- > 0;) Py_DECREF(nodes[i]);  // the last first: none ends its operands with it
+  }
+  for (PyObject** p : {&g.reads, &g.tables, &g.read_at, &g.table_at, &g.unbound}) Py_CLEAR(*p);
+  return 0;
+}
+
+void graph_dealloc(PyObject* self) {
+  PyObject_GC_UnTrack(self);
+  graph_clear(self);
+  delete graph(self)->in;
+  State* s = graph(self)->state;
+  PyTypeObject* type = Py_TYPE(self);
+  type->tp_free(self);
+  Py_DECREF(type);
+  if (s) release(s);
+}
+
+PyMemberDef graph_members[] = {{"reads", Py_T_OBJECT_EX, offsetof(Graph, reads), Py_READONLY, nullptr},
+                               {"tables", Py_T_OBJECT_EX, offsetof(Graph, tables), Py_READONLY, nullptr},
+                               {"unbound", Py_T_OBJECT_EX, offsetof(Graph, unbound), Py_READONLY, nullptr},
+                               {nullptr, 0, 0, 0, nullptr}};
+PyGetSetDef graph_attributes[] = {{"nodes", graph_nodes, nullptr, "The nodes by number, as a list of its own.", nullptr},
+                                  {nullptr, nullptr, nullptr, nullptr, nullptr}};
+PyMethodDef graph_methods[] = {{"index", graph_index, METH_O, nullptr},
+                               {"indices", graph_indices, METH_O, nullptr},
+                               {"records", graph_records, METH_O, nullptr},
+                               {nullptr, nullptr, 0, nullptr}};
+
 template <class F>
 void* slot(F* f) { return reinterpret_cast<void*>(f); }
 
@@ -502,6 +772,20 @@ PyObject* node_class(PyObject* m) {
   return PyType_FromModuleAndSpec(m, &spec, nullptr);
 }
 
+PyObject* graph_class(PyObject* m) {
+  PyType_Slot slots[] = {{Py_tp_doc, const_cast<char*>("The base class of palladion.expr.Graph.")},
+                         {Py_tp_new, slot(graph_new)}, {Py_tp_dealloc, slot(graph_dealloc)}, {Py_tp_traverse, slot(graph_traverse)},
+                         {Py_tp_clear, slot(graph_clear)}, {Py_tp_members, graph_members}, {Py_tp_getset, graph_attributes},
+                         {Py_tp_methods, graph_methods}, {0, nullptr}};
+  PyType_Spec spec = {"_palladion_expr.Graph", int(sizeof(Graph)), 0,
+                      unsigned(Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC), slots};
+  PyObject* cls = PyType_FromModuleAndSpec(m, &spec, nullptr);
+  PyObject* layout = cls ? PyLong_FromLong(palladion::pywire::kExprRecords) : nullptr;
+  if (!layout || PyObject_SetAttrString(cls, "expr_records", layout) < 0) Py_CLEAR(cls);
+  Py_XDECREF(layout);
+  return cls;
+}
+
 PyObject* setup(PyObject* m, PyObject* args) {
   State& s = state_of(m);
   PyObject *cls = nullptr, *ops = nullptr, *types = nullptr, *lift = nullptr, *operator_ = nullptr;
@@ -517,7 +801,7 @@ PyObject* setup(PyObject* m, PyObject* args) {
     return ok;
   };
 #define PLD_OP(NAME) number(ops, #NAME, s.op.NAME)
-  if (!(PLD_OP(Const) && PLD_OP(Param) && PLD_OP(Time) && PLD_OP(Read) && PLD_OP(LoopIndex) && PLD_OP(LoopState) && PLD_OP(Loop) &&
+  if (!(PLD_OP(Const) && PLD_OP(Param) && PLD_OP(Time) && PLD_OP(Read) && PLD_OP(Sampled) && PLD_OP(LoopIndex) && PLD_OP(LoopState) && PLD_OP(Loop) &&
         PLD_OP(Add) && PLD_OP(Sub) && PLD_OP(Mul) && PLD_OP(Div) && PLD_OP(Pow) && PLD_OP(Neg) && PLD_OP(Abs) && PLD_OP(Lt) &&
         PLD_OP(Le) && PLD_OP(Eq) && PLD_OP(Not) && number(types, "F64", s.type_of.F64) && number(types, "Bool", s.type_of.Bool)))
     return nullptr;
@@ -553,6 +837,10 @@ int executed(PyObject* m) {
   s->node_type = reinterpret_cast<PyTypeObject*>(cls);
   s->no_args = PyTuple_New(0);
   if (!cls || !s->no_args) return -1;
+  PyObject* graphs = graph_class(m);  // the module's alone
+  const int failed = graphs ? PyModule_AddObjectRef(m, "Graph", graphs) : -1;
+  Py_XDECREF(graphs);
+  if (failed) return -1;
   return PyModule_AddObjectRef(m, "Node", cls) < 0 || PyModule_AddStringConstant(m, "made_beside", PALLADION_MADE_BESIDE) < 0 ? -1 : 0;
 }
 State* held_by(PyObject* m) {  // null before it is executed

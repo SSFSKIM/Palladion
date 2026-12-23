@@ -475,7 +475,7 @@ TEST(Container, AWalkReportsTheFirstFaultInItsOrder) {
 }
 
 TEST(Container, NoSchemaHasAVectorOfUnions) {
-  // first_invalid_enum_or_union (reflect.cpp) checks a vector of unions' tags as
+  // first_invalid_enum_or_union (reflect.cpp, and walk_plan.cpp) checks a vector of unions' tags as
   // enum values but does not follow its values or find a tag without one. A schema
   // diff that adds such a field extends that walk, and this test, in the same diff.
   for (const reflection::Object* o : *schema().objects())

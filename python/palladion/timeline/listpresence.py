@@ -106,6 +106,7 @@ from typing import NamedTuple
 
 from . import replacements
 from . import scenelist as SL
+from .animation import played
 
 DECLARATIONS = ("introduces", "introduces_at_end", "removes", "replaces", "places", "places_at_end")
 
@@ -628,8 +629,6 @@ def _sdk_items(animations) -> list:
 
 def _leaves(items) -> list:
     """The leaf animations under the SDK's `items` (the items themselves where leaves)."""
-    from .animation import played
-
     out, stack = [], [played(x) for x in items]
     while stack:
         x = stack.pop()
