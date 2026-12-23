@@ -24,6 +24,12 @@
 #ifndef LAMPSN
 #define LAMPSN 1
 #endif
+#ifndef LEAST
+#define LEAST 0.5
+#endif
+#ifndef OWN
+#define OWN 16
+#endif
 #ifndef POINTS
 #define POINTS TAPS
 #endif
@@ -312,26 +318,63 @@ void csFilter(uint3 i : SV_DispatchThreadID) {
     }
 }
 
+// What a neighbour must agree with, small: depth, and the normal with the number of surfaces.
+RWTexture2DArray<uint2> outK;
+Texture2DArray<uint2> tK;
+uint packN(float3 n, uint c) { n /= abs(n.x) + abs(n.y) + abs(n.z); float2 e = n.z >= 0 ? n.xy : (1 - abs(n.yx)) * select(n.xy >= 0, 1, -1); uint2 u = uint2(saturate(e * .5 + .5) * 16383 + .5); return u.x | u.y << 14 | c << 28; }
+float3 unpackN(uint p) { float2 e = float2(p & 16383, p >> 14 & 16383) / 16383 * 2 - 1; float3 n = float3(e, 1 - abs(e.x) - abs(e.y)); if (n.z < 0) n.xy = (1 - abs(n.yx)) * select(n.xy >= 0, 1, -1); return normalize(n); }
+[shader("compute")][numthreads(8, 8, 1)]
+void csKeys(uint3 i : SV_DispatchThreadID) { uint n = tC[i.xy]; for (uint k = 0; k < 4; ++k) { if (k > 0 && k >= n) break; float4 g = tG[uint3(i.xy, k)]; outK[uint3(i.xy, k)] = n == 0 ? 0 : uint2(asuint(-dot(tP[uint3(i.xy, k)].xyz - P.eye.xyz, P.rz.xyz)), packN(g.xyz, n)); } }
+
+struct Near { float3 g; float d, tol; };  // the plane of a surface from the eye: dot(g, p - eye) = d
+Near near(Surf s) { Near m; m.g = s.g; m.d = dot(s.p - P.eye.xyz, s.g); m.tol = 1 / (length(s.dx) * 1.5 + 1e-4); return m; }
+// Which surface of pixel q lies on the plane: its number, or 4.
+uint match(Near m, int2 q, out float w) {
+    w = 0; uint2 a = tK[uint3(q, 0)]; uint n = a.y >> 28; float3 r = viewRay(float2(q) + .5);
+    for (uint j = 0; j < n; ++j) { if (j > 0) a = tK[uint3(q, j)]; if (dot(unpackN(a.y), m.g) > .9) { w = saturate(1 - abs(dot(r, m.g) * asfloat(a.x) - m.d) * m.tol); if (w > 0) return j; } }
+    return 4;
+}
+
 // How wide the edges are, by blocks of 4 x 4 pixels: a pixel whose own rays all passed learns it from its neighbours.
 RWTexture2D<float4> outW;
 Texture2D<float4> inW;
 [shader("compute")][numthreads(8, 8, 1)]
 void csBlockWidth(uint3 i : SV_DispatchThreadID) {
-    float4 a = 0, c = 0, most = 0; for (uint y = 0; y < 4; ++y) for (uint x = 0; x < 4; ++x) { uint2 q = i.xy * 4 + uint2(x, y); uint n = any(q >= P.size) ? 0 : tC[q]; for (uint k = 0; k < n; ++k) { float4 d = inD[uint3(q, k)]; most = max(most, inV[uint3(q, k)]); float4 h = select(d > 0, 1, 0); a += d * h; c += h; } }
+    float4 a = 0, c = 0, most = 0; for (uint y = 0; y < 4; ++y) for (uint x = 0; x < 4; ++x) { uint2 q = i.xy * 4 + uint2(x, y); uint n = any(q >= P.size) ? 0 : tK[uint3(q, 0)].y >> 28; for (uint k = 0; k < n; ++k) { float4 d = inD[uint3(q, k)]; most = max(most, inV[uint3(q, k)]); float4 h = select(d > 0, 1, 0); a += d * h; c += h; } }
     outW[i.xy] = select(most > 0, a / max(c, 1), 0);  // nothing to even out where all is lit, or all dark
+}
+float4 widthAt(int2 p) {
+    float4 wd = 0, wc = 0; int2 t = (p - 2) >> 2; for (int y = 0; y < 2; ++y) for (int x = 0; x < 2; ++x) { int2 q = clamp(t + int2(x, y), 0, (int2(P.size) + 3) / 4 - 1); float2 d = 1 - abs((float2(p) + .5) / 4 - (float2(q) + .5)); float4 v = inW[q], g = max(d.x * d.y, 1e-3) * select(v > 0, 1, 0); wd += v * g; wc += g; } return wd / max(wc, 1e-6);
+}
+// Where too few neighbours lie on a surface to complete the lamp's points, or the edge is too narrow to share them, the pixel asks more itself.
+RWTexture2DArray<float4> addV;
+[shader("compute")][numthreads(8, 8, 1)]
+void csMore(uint3 i : SV_DispatchThreadID) {
+    float4 wd = widthAt(i.xy); if (!any(wd > 0)) return; uint n = tK[uint3(i.xy, 0)].y >> 28;
+    for (uint k = 0; k < n; ++k) {
+        Surf s = surf(i.xy, k); Near m = near(s); float4 cover = 1;
+        for (uint ax = 0; ax < 2; ++ax) { int2 dir = ax == 0 ? int2(1, 0) : int2(0, 1); float px = length(ax == 0 ? s.dx : s.dy); float4 five = saturate(wd / px * .5 - 1), three = saturate(wd / px - .5), W = 2;
+            for (int x = -2; x <= 2; ++x) { if (x == 0) continue; int2 q = int2(i.xy) + dir * x; if (any(q < 0) || any(q >= int2(P.size))) continue; float w; if (match(m, q, w) < 4) W += w * (abs(x) == 1 ? three * (1 + five) : five); } cover *= W / 8; }
+        float4 v = addV[uint3(i.xy, k)]; uint g = G[F[s.tri * 3]]; bool did = false;
+        for (uint j = 0; j < P.lamps; ++j) { Lamp L = lamps[j]; if (wd[j] <= 0 || cover[j] >= LEAST || !faces(L, s)) continue; did = true;
+            float num = 0, den = 0;
+            for (uint t = 0; t < OWN; ++t) { Pat a = pat[t];  // the same points for every such pixel: neighbours with other points would leave a pattern of dots
+                float3 p = s.p + s.dx * a.px.x + s.dy * a.px.y; uint mo = uint(a.more.x * 8); if (g != 0) p = carry(p, g, P.moment, mo); float dist, w; float3 d = towards(L, p, lampPoint(L, a.lamp * .5 + .5), s.n, dist, w); if (w <= 0) continue; float hit; num += w * ray(p + s.g * lift(s), d, dist - .001, 1u << mo, hit); den += w; }
+            v[j] = den > 0 ? num / den : 1; }
+        if (did) { v.w = 2; addV[uint3(i.xy, k)] = v; }
+    }
 }
 // 1 2 2 2 1 across and down for shares of 4 x 4, 1 2 1 where the edge is narrow: every share weighs the same, so an even light leaves no pattern.
 [shader("compute")][numthreads(8, 8, 1)]
 void csGatherShares(uint3 i : SV_DispatchThreadID) {
-    uint n = tC[i.xy]; int2 dir = P.pass == 0 ? int2(1, 0) : int2(0, 1);
-    float4 wd = 0, wc = 0; { int2 t = (int2(i.xy) - 2) >> 2; for (int y = 0; y < 2; ++y) for (int x = 0; x < 2; ++x) { int2 q = clamp(t + int2(x, y), 0, (int2(P.size) + 3) / 4 - 1); float2 d = 1 - abs((float2(i.xy) + .5) / 4 - (float2(q) + .5)); float4 v = inW[q], g = max(d.x * d.y, 1e-3) * select(v > 0, 1, 0); wd += v * g; wc += g; } wd /= max(wc, 1e-6); }
+    uint n = tK[uint3(i.xy, 0)].y >> 28; int2 dir = P.pass == 0 ? int2(1, 0) : int2(0, 1); float4 wd = widthAt(i.xy);
     if (!any(wd > 0)) { for (uint k = 0; k < n; ++k) outV[uint3(i.xy, k)] = inV[uint3(i.xy, k)]; return; }
     for (uint k = 0; k < n; ++k) {
-        Surf s = surf(i.xy, k); float4 v0 = inV[uint3(i.xy, k)]; float px = length(P.pass == 0 ? s.dx : s.dy); float4 five = saturate(wd / px * .5 - 1), three = saturate(wd / px - .5); if (!any(three > 0)) { outV[uint3(i.xy, k)] = v0; continue; }
+        float4 v0 = inV[uint3(i.xy, k)]; if (v0.w > 1.5) { outV[uint3(i.xy, k)] = v0; continue; }  // it has asked for itself
+        Surf s = surf(i.xy, k); Near m = near(s); float px = length(P.pass == 0 ? s.dx : s.dy); float4 five = saturate(wd / px * .5 - 1), three = saturate(wd / px - .5);
         float4 sum = v0 * 2, W = 2;
-        for (int x = -2; x <= 2; ++x) { if (x == 0) continue; int2 q = int2(i.xy) + dir * x; if (any(q < 0) || any(q >= int2(P.size))) continue; uint c = tC[q];
-            for (uint j = 0; j < c; ++j) { float w; if (!same(s, q, j, w)) continue; float4 g = abs(x) == 1 ? three * (1 + five) : five; sum += inV[uint3(q, j)] * g; W += g; break; } }
-        outV[uint3(i.xy, k)] = sum / W;
+        for (int x = -2; x <= 2; ++x) { if (x == 0) continue; int2 q = int2(i.xy) + dir * x; if (any(q < 0) || any(q >= int2(P.size))) continue; float w; uint j = match(m, q, w); if (j == 4) continue; float4 g = w * (abs(x) == 1 ? three * (1 + five) : five); sum += inV[uint3(q, j)] * g; W += g; }
+        sum /= W; sum.w = 1; outV[uint3(i.xy, k)] = sum;
     }
 }
 

@@ -26,6 +26,7 @@ if __name__ == '__main__':
             if W.kind == 'points': S.setmoments(W.own)
             e = S.d.create_command_encoder(); [p(e) for p in W.parts.values()]; S.submit(e); S.d.wait_for_idle(); parts['pixels'] = lambda e: S.ask(e, W, S.v[0]); r = clock(S, parts); S.fr = dict(base)
             for k, v in r.items(): rows.append(dict(scene=a[1], size=h, way=n, part=k, best=v[0], mid=v[1]))
+            if W.k.get('more'): v = [S.v[1].to_numpy(layer=q)[..., 3] > 1.5 for q in range(4)]; print('   pixels that ask for themselves', round(float(np.any(v, 0).mean()) * 100, 2), '%, surfaces', round(float(np.sum(v) / np.size(v[0])) * 100, 2), '% of pixels')
             print(h, f'{n:8}', '  '.join(f'{k} {v[0]:.3f}/{v[1]:.3f}' for k, v in r.items()), flush=True)
         del S
     p = f'{ROOT}/times.jsonl'; f = open(p, 'a'); [f.write(json.dumps({**r, 'token': tok, 'load': os.getloadavg()[0], 'tag': os.environ.get('TAG', '')}) + '\n') for r in rows]

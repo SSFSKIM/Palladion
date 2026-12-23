@@ -114,7 +114,7 @@ class Study:
     def targets(s):
         f32, f16 = FM.rgba32_float, FM.rgba16_float
         s.ids = s.d.create_texture(type=spy.TextureType.texture_2d_ms, format=FM.r32_uint, width=s.w, height=s.h, sample_count=4, usage=TU.render_target | TU.shader_resource); s.dep = s.d.create_texture(type=spy.TextureType.texture_2d_ms, format=FM.d32_float, width=s.w, height=s.h, sample_count=4, usage=TU.depth_stencil)
-        s.tP, s.tG, s.tN, s.tC = s.tex(f32, 4), s.tex(f16, 4), s.tex(f16, 4), s.tex(FM.r32_uint); s.amb = s.tex(f16, 4); s.v = [s.tex(f16, 4) for _ in range(3)]; s.D = [s.tex(f16, 4) for _ in range(2)]; s.acc = s.tex(f32, 8); s.surf = dict(tP=s.tP, tG=s.tG, tN=s.tN, tC=s.tC)
+        s.tP, s.tG, s.tN, s.tC = s.tex(f32, 4), s.tex(f16, 4), s.tex(f16, 4), s.tex(FM.r32_uint); s.amb = s.tex(f16, 4); s.v = [s.tex(f16, 4) for _ in range(3)]; s.D = [s.tex(f16, 4) for _ in range(2)]; s.acc = s.tex(f32, 8); s.surf = dict(tP=s.tP, tG=s.tG, tN=s.tN, tC=s.tC); s.tK = s.tex(FM.rg32_uint, 4)
 
     # ---- running kernels
     def kernel(s, file, entry, **D):
@@ -161,7 +161,7 @@ class Study:
         p = s.pipe('vsView', 'fsView', 'picture.slang'.split('.')[0], targets=[dict(format=FM.r32_uint)], depth_stencil=dict(format=FM.d32_float, depth_test_enable=True, depth_write_enable=True, depth_func=spy.ComparisonFunc.greater), multisample=dict(sample_count=4))
         with e.begin_render_pass(dict(color_attachments=[dict(view=s.ids.create_view(), load_op=spy.LoadOp.clear, store_op=spy.StoreOp.store, clear_value=[0, 0, 0, 0])], depth_stencil_attachment=dict(view=s.dep.create_view(), depth_load_op=spy.LoadOp.clear, depth_store_op=spy.StoreOp.dont_care, depth_clear_value=0.))) as r:
             s.bind(spy.ShaderCursor(r.bind_pipeline(p)), dict(moment=moment), {}); r.set_render_state(dict(viewports=[spy.Viewport.from_size(s.w, s.h)], scissor_rects=[spy.ScissorRect.from_size(s.w, s.h)], index_buffer=s.ib, index_format=spy.IndexFormat.uint32)); r.draw_indexed(dict(vertex_count=len(s.F), instance_count=1))
-        s.go(e, s.kernel('picture', 'csSurfaces'), (s.w, s.h), dict(moment=moment), ids=s.ids, outP=s.tP, outG=s.tG, outN=s.tN, outC=s.tC)
+        s.go(e, s.kernel('picture', 'csSurfaces'), (s.w, s.h), dict(moment=moment), ids=s.ids, outP=s.tP, outG=s.tG, outN=s.tN, outC=s.tC); s.go(e, s.kernel('shadow', 'csKeys'), (s.w, s.h), dict(moment=moment), outK=s.tK, **s.surf)
 
     def pat(s, n, lampdisc=None):
         if n not in s.pats:
@@ -278,17 +278,18 @@ class Study:
         else:
             f = k.get('radius', 0); D.update(METHOD=9, SAMPLES=k['n'], SHARE=k.get('share', 0)); first = s.v[1] if f or k.get('share') else out
             s.go(e, s.kernel('shadow', 'csRays', **D), size, mo, tlas=s.tlas, pat=W.pat, blue=s.blue, outV=first, outD=s.D[0], **s.surf)
-            if k.get('share'): s.shares(e, out, mo)
+            if k.get('share'): s.shares(e, out, mo, k.get('more', 0.), W.pat, k.get('own', 16))
             if f:
                 F = dict(MAPSIZE=1, METHOD=9, RADIUS=f, MAXR=float(k.get('maxr', 32)), WIDTHSTEP=k.get('widthstep', 3)); s.go(e, s.kernel('shadow', 'csWidth', **F), size, mo, inD=s.D[0], outD=s.D[1], **s.surf)
                 ps = k.get('passes', 1); t = [s.v[1], s.v[2]]
                 for i in range(2 * ps): s.go(e, s.kernel('shadow', 'csFilter', **F), size, {**mo, 'pass': i % 2}, inV=t[i % 2], inD=s.D[1], outV=out if i == 2 * ps - 1 else t[1 - i % 2], **s.surf)
 
-    def shares(s, e, out, mo):
-        F = dict(MAPSIZE=1, METHOD=9); k = s.kernel('shadow', 'csGatherShares', **F)
+    def shares(s, e, out, mo, more=0., pat=None, own=16):
+        F = dict(MAPSIZE=1, METHOD=9, SHARE=4); k = s.kernel('shadow', 'csGatherShares', **F); z = (s.w, s.h)
         if not hasattr(s, 'tw'): s.tw = s.tex(FM.rgba16_float, w=(s.w + 3) // 4, h=(s.h + 3) // 4)
-        s.go(e, s.kernel('shadow', 'csBlockWidth', **F), (s.tw.width, s.tw.height), mo, inV=s.v[1], inD=s.D[0], outW=s.tw, **s.surf)
-        s.go(e, k, (s.w, s.h), {**mo, 'pass': 0}, inV=s.v[1], inW=s.tw, outV=s.v[2], **s.surf); s.go(e, k, (s.w, s.h), {**mo, 'pass': 1}, inV=s.v[2], inW=s.tw, outV=out, **s.surf)
+        s.go(e, s.kernel('shadow', 'csBlockWidth', **F), (s.tw.width, s.tw.height), mo, inV=s.v[1], inD=s.D[0], outW=s.tw, tK=s.tK)
+        if more: s.go(e, s.kernel('shadow', 'csMore', LEAST=more, OWN=own, **F), z, mo, inW=s.tw, addV=s.v[1], tK=s.tK, tlas=s.tlas, pat=pat, **s.surf)
+        s.go(e, k, z, {**mo, 'pass': 0}, inV=s.v[1], inW=s.tw, outV=s.v[2], tK=s.tK, **s.surf); s.go(e, k, z, {**mo, 'pass': 1}, inV=s.v[2], inW=s.tw, outV=out, tK=s.tK, **s.surf)
     def shade(s, e, vis, out, flags=0): s.go(e, s.kernel('picture', 'csShade'), (s.w, s.h), dict(flags=flags, moment=s.vm), tVis=vis, tAmb=s.amb, outA=out, tP=s.tP, tG=s.tG, tN=s.tN, tC=s.tC)
 
     def picture(s, t, ways, shutter=0., spp=1024, views=None, flags=0, amb=256, raw=False):
@@ -325,7 +326,7 @@ WAYS = {
     'again': Way('again', 'exact', spp=1024),
     'A': Way('A', 'filter', search=16, taps=32), 'Ap': Way('Ap', 'filter', search=16, taps=32, plane=1, BIAS=.3), 'Ah': Way('Ah', 'filter', search=32, taps=64, plane=1, BIAS=.3, map=4096), 'At': Way('At', 'filter', search=16, taps=32, turn=1),
     'B': Way('B', 'rays', n=1, radius=8, maxr=32, passes=1), 'C': Way('C', 'rays', n=4, radius=3, maxr=12), 'B0': Way('B0', 'rays', n=1), 'C0': Way('C0', 'rays', n=4),
-    **{f'D{n}': Way(f'D{n}', 'points', n=n) for n in (4, 8, 16, 32, 64)}, **{f'P{n}': Way(f'P{n}', 'points', n=n, plane=1, BIAS=.3) for n in (8, 16, 32, 64)}, **{f'E{n}': Way(f'E{n}', 'points', n=n, plane=1, BIAS=.3, early=8) for n in (16, 32, 64)}, **{f'W{n}{x}': Way(f'W{n}{x}', 'points', n=n, plane=1, BIAS=.3, early=8, WIDEN=c / n**.5) for n in (16, 32, 64) for x, c in (('a', .5), ('b', 1.), ('c', 2.))}, **{f'X{n}': Way(f'X{n}', 'points', n=n, plane=1, BIAS=.3, early=8, WIDEN=1 / n**.5, atlas=1) for n in (16, 64)}, **{f'Y{n}': Way(f'Y{n}', 'points', n=n, plane=1, BIAS=.3, atlas=1) for n in (16, 64)}, **{f'I{n}': Way(f'I{n}', 'rays', n=n, share=4) for n in (1, 2, 4)}, 'I8': Way('I8', 'rays', n=8, share=2), **{f'J{t}': Way(f'J{t}', 'points', n=16 * t, taps=t, share=4, plane=1, BIAS=.3) for t in (1, 2, 4)}, 'K1': Way('K1', 'points', n=16, taps=1, share=4, plane=1, BIAS=.3, atlas=1), 'K4': Way('K4', 'points', n=64, taps=4, share=4, plane=1, BIAS=.3, atlas=1), 'K44': Way('K44', 'points', n=16, taps=4, share=2, plane=1, BIAS=.3, atlas=1), **{f'F{n}': Way(f'F{n}', 'points', n=n, map=8192, mips=5) for n in (8, 16)}, **{f'S{n}': Way(f'S{n}', 'points', n=n, search=8) for n in (8, 16, 32, 64)},
+    **{f'D{n}': Way(f'D{n}', 'points', n=n) for n in (4, 8, 16, 32, 64)}, **{f'P{n}': Way(f'P{n}', 'points', n=n, plane=1, BIAS=.3) for n in (8, 16, 32, 64)}, **{f'E{n}': Way(f'E{n}', 'points', n=n, plane=1, BIAS=.3, early=8) for n in (16, 32, 64)}, **{f'W{n}{x}': Way(f'W{n}{x}', 'points', n=n, plane=1, BIAS=.3, early=8, WIDEN=c / n**.5) for n in (16, 32, 64) for x, c in (('a', .5), ('b', 1.), ('c', 2.))}, **{f'X{n}': Way(f'X{n}', 'points', n=n, plane=1, BIAS=.3, early=8, WIDEN=1 / n**.5, atlas=1) for n in (16, 64)}, **{f'Y{n}': Way(f'Y{n}', 'points', n=n, plane=1, BIAS=.3, atlas=1) for n in (16, 64)}, **{f'I{n}': Way(f'I{n}', 'rays', n=n, share=4) for n in (1, 2, 4)}, 'M4': Way('M4', 'rays', n=4, share=4, more=.5), 'M4h': Way('M4h', 'rays', n=4, share=4, more=.8), 'M4b': Way('M4b', 'rays', n=4, share=4, more=.5, own=32), 'M2': Way('M2', 'rays', n=2, share=4, more=.5), 'M8': Way('M8', 'rays', n=4, share=4, more=.5, own=8), 'I8': Way('I8', 'rays', n=8, share=2), **{f'J{t}': Way(f'J{t}', 'points', n=16 * t, taps=t, share=4, plane=1, BIAS=.3) for t in (1, 2, 4)}, 'K1': Way('K1', 'points', n=16, taps=1, share=4, plane=1, BIAS=.3, atlas=1), 'K4': Way('K4', 'points', n=64, taps=4, share=4, plane=1, BIAS=.3, atlas=1), 'K44': Way('K44', 'points', n=16, taps=4, share=2, plane=1, BIAS=.3, atlas=1), **{f'F{n}': Way(f'F{n}', 'points', n=n, map=8192, mips=5) for n in (8, 16)}, **{f'S{n}': Way(f'S{n}', 'points', n=n, search=8) for n in (8, 16, 32, 64)},
 }
 if __name__ == '__main__':
     import time

@@ -61,9 +61,19 @@ def dolly(t):
 
 class Scene:
     def __init__(s, name):
-        s.name = name; src = json.load(gzip.open(f'{ROOT}/mesh/{name}.json.gz')); s.bg = (0, 0, 0); s.kind = 0; s.lamps = lambda t: s.L; s.groups = [lambda t: move((0, 0, 0))]; s.look = dict(power=1.20, sat=1.18); s.glass = None
+        name, _, how = name.partition('@'); s.name = name; src = json.load(gzip.open(f'{ROOT}/mesh/{name}.json.gz')) if name != 's5_blinds' else []; s.bg = (0, 0, 0); s.kind = 0; s.lamps = lambda t: s.L; s.groups = [lambda t: move((0, 0, 0))]; s.look = dict(power=1.20, sat=1.18); s.glass = None
         objs = [(m['name'].split('#')[0], np.array(m['positions'], float).reshape(-1, 3), np.array(m['indices'], np.int64).reshape(-1, 3), m['color'], m.get('metal', 0.), m.get('rough', .6), m.get('alpha', 1), m.get('emission', (0, 0, 0)), m.get('domain') == 'display') for m in src]
         getattr(s, name)(objs)
+        if how in ('slow', 'lamp'):  # a tenth of the camera's pace; or the camera still and the first lamp drifting
+            cam = s.cam; s.cam = (lambda t: cam(2 + t * .1)) if how == 'slow' else (lambda t: cam(2.))
+            if how == 'lamp':
+                import copy
+                def drift(t, L=s.L):
+                    k = copy.copy(L[0])
+                    if k.sun: a = math.radians(.8 * (t - 2.5)); c, q = math.cos(a), math.sin(a); k.w, k.u, k.v = (np.array([c * v[0] - q * v[1], q * v[0] + c * v[1], v[2]]) for v in (k.w, k.u, k.v))
+                    else: k.at = k.at + k.u * .12 * (t - 2.5)
+                    return [k, *L[1:]]
+                s.lamps = drift
         V, F, N, G, M, C, mats = [], [], [], [], [], [], []; n = 0
         for (nm, v, f, col, metal, rough, al, em, disp), g, cast in s.objs:
             crease = 180 if nm.startswith(('ripple', 'desk', 'land')) else 35
@@ -142,6 +152,20 @@ class Scene:
             nm = o[0]; g = 1 if nm in ('sun', 'shaft', 'collar') else 2 if nm.startswith(('carrier', 'pin', 'hubring')) else 3 + int(nm[6]) if nm.startswith('planet') else 0
             if nm == 'cover': s.glass = o; continue
             s.objs.append((o, g, nm != 'desk'))
+
+
+    def s5_blinds(s, O):
+        """Slats in step before a square lamp, thin rods, a ball and a box on a floor before a wall."""
+        s.kind = 5; s.bg = (.1, .1, .12); s.cam = orbit((2.4, -3.6, 1.7), (.35, .4, .55), 6, math.radians(36)); s.ev = .2; s.sky = np.array((.2, .22, .28)); s.fill = np.array((.5, .6, .8)) * .35; s.reach = .6; s.L = [Rect((-4.0, -.2, 2.2), (0, .3, .4), (1.2, 1.2), 420, (1., .86, .66))]; s.objs = []; W = (.72, .70, .66)
+        def add(n, V, F, c, g=0, cast=True, metal=0., rough=.7): s.objs.append(((n, np.array(V, float), np.array(F, np.int64), c, metal, rough, 1, (0, 0, 0), False), g, cast))
+        def box(c, h, R=np.eye(3)): q = np.array([[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)], float) * h @ R.T + c; return q, np.array([(0, 1, 3), (0, 3, 2), (4, 6, 7), (4, 7, 5), (0, 4, 5), (0, 5, 1), (2, 3, 7), (2, 7, 6), (0, 2, 6), (0, 6, 4), (1, 5, 7), (1, 7, 3)])
+        add('floor', [(-6, -6, 0), (6, -6, 0), (6, 6, 0), (-6, 6, 0)], [(0, 1, 2), (0, 2, 3)], W, cast=False); add('wall', [(-6, 2, 0), (6, 2, 0), (6, 2, 5), (-6, 2, 5)], [(0, 1, 2), (0, 2, 3)], (.62, .66, .72), cast=False); add('side', [(2.6, -6, 0), (2.6, 2, 0), (2.6, 2, 5), (2.6, -6, 5)], [(0, 1, 2), (0, 2, 3)], W, cast=False)
+        V, F = [], []; tilt = math.radians(35); R = np.array([[math.cos(tilt), 0, math.sin(tilt)], [0, 1, 0], [-math.sin(tilt), 0, math.cos(tilt)]]); pitch = .055
+        for i in range(34): v, f = box((-1.5, .1, .35 + pitch * i), (.022, 1.1, .001), R); F += (f + 8 * i).tolist(); V += v.tolist()
+        add('slats', V, F, (.8, .8, .78), g=1); s.groups.append(lambda t: move((0, 0, pitch * .006 * 60 * t)))
+        def ball(c, r, n=48): a = np.linspace(0, math.pi, n + 1); b = np.linspace(0, 2 * math.pi, 2 * n, False); V = np.array([[r * math.sin(i) * math.cos(j), r * math.sin(i) * math.sin(j), r * math.cos(i)] for i in a for j in b]) + c; k = 2 * n; return V, np.array([t for i in range(n) for j in range(k) for t in ((i * k + j, (i + 1) * k + j, (i + 1) * k + (j + 1) % k), (i * k + j, (i + 1) * k + (j + 1) % k, i * k + (j + 1) % k))])
+        add('ball', *ball((.1, .3, .34), .34), (.75, .25, .18), rough=.4); v, f = box((1.0, .9, .3), (.28, .28, .3), rot((0, 0, 1), .5)[:, :3]); add('box', v, f, (.2, .42, .6))
+        for i, (x, y) in enumerate(((-.7, -.6), (-.55, .9), (1.5, -.1))): add(f'rod{i}', *box((x, y, .8), (.006, .006, .8), rot((0, 1, 0), .12 * i)[:, :3]), (.8, .8, .8), metal=.8, rough=.35)
 
 
 def ripple(x, y, t): r = x * x + y * y; return .75 * np.exp(-r / 4) * np.cos(3 * np.sqrt(r + .25) - 2.4 * t)

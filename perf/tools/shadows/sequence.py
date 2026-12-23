@@ -5,7 +5,7 @@ from study import *
 from PIL import Image, ImageDraw, ImageFont
 import imageio_ffmpeg
 
-LABEL = dict(exact='Exact: 1,024 rays', A='A: one map, filter', At='A, turned per pixel', B='B: 1 ray, wide filter', C='C: 4 rays, small filter', E16='D: 16 maps', E32='D: 32 maps', E64='D: 64 maps', K4='D: 64 maps, 4 reads a pixel', K44='D: 16 maps, 4 reads a pixel', J1='D: 16 maps, 1 read', I1='1 ray, points shared 4 x 4', I2='2 rays, points shared 4 x 4', I4='4 rays, points shared 4 x 4', again='Exact, other rays')
+LABEL = dict(exact='Exact: 1,024 rays', A='A: one map, filter', At='A, turned per pixel', B='B: 1 ray, wide filter', C='C: 4 rays, small filter', E16='D: 16 maps', E32='D: 32 maps', E64='D: 64 maps', K4='D: 64 maps, 4 reads a pixel', K44='D: 16 maps, 4 reads a pixel', J1='D: 16 maps, 1 read', I1='1 ray, points shared 4 x 4', I2='2 rays, points shared 4 x 4', M4='4 rays, points shared, 16 where alone', I4='4 rays, points shared 4 x 4', again='Exact, other rays')
 
 
 class Film:
@@ -20,7 +20,7 @@ def label(text, w=640, h=30):
 
 
 if __name__ == '__main__':
-    a = sys.argv; boxes = [tuple(map(int, x.split(','))) for x in a[a.index('--boxes') + 1:]] if '--boxes' in a else []; name, ways, n = a[1], [WAYS[k] for k in a[2].split(',')], int(a[3]); blur = 'blur' in a; tag = name[:2] + ('-blur' if blur else ''); full = os.environ.get('FULL', 'I4').split(',')
+    a = sys.argv; boxes = [tuple(map(int, x.split(','))) for x in a[a.index('--boxes') + 1:]] if '--boxes' in a else []; name, ways, n = a[1], [WAYS[k] for k in a[2].split(',')], int(a[3]); blur = 'blur' in a; tag = name[:2] + ('-' + name.split('@')[1] if '@' in name else '') + ('-blur' if blur else ''); full = os.environ.get('FULL', 'I4').split(',')
     S = Study(name); os.makedirs(f'{ROOT}/film', exist_ok=True); order = ['exact'] + [W.name for W in ways]; prev = None; rows = []; t0 = time.time()
     films = {f'{tag}-cut{i + 1}': Film(f'{ROOT}/film/{tag}-cut{i + 1}.mp4', 1920, 1080) for i in range(len(boxes))}; whole = {k: Film(f'{ROOT}/film/{tag}-{k}.mp4', 1920, 1080) for k in full if k in order}; lab = [label(LABEL.get(k, k)) for k in order[:6]]
     cmp_ = S.tex(FM.rgba32_float); old = {k: S.tex(FM.rgba16_float) for k in order}; oldP = S.tex(FM.rgba32_float)
@@ -29,7 +29,7 @@ if __name__ == '__main__':
         row = dict(frame=f)
         for k in order[1:]:
             e = S.d.create_command_encoder(); S.go(e, S.kernel('picture', 'csCompare'), (S.w, S.h), curC=S.fin[k], curR=S.fin['exact'], prevC=old[k], prevR=old['exact'], prevP=oldP, lin=S.lin, was=v4(w[0]), wrx=v4(w[1], ty * S.w / S.h), wry=v4(w[2], ty), wrz=v4(w[3]), outA=cmp_, tP=S.tP, tC=S.tC); S.submit(e); S.d.wait_for_idle(); m = cmp_.to_numpy(); d = m[..., 0]; row[k] = dict(mean=float(d.mean()) * 100, p99=float(np.quantile(d[::2, ::2], .99)) * 100)
-            if prev is not None: z = m[..., 1][m[..., 2] > 0]; row[k].update(move=float(z.mean()) * 100, move99=float(np.quantile(z[::4], .99)) * 100)
+            if prev is not None: z = m[..., 1][m[..., 2] > 0]; row[k].update(move=float(z.mean()) * 100, move99=float(np.quantile(z[::4], .99)) * 100, move999=float(np.quantile(z[::2], .999)) * 100, moved=float((z > .02).mean()) * 100)
         e = S.d.create_command_encoder(); [e.copy_texture(old[k], 0, 0, [0, 0, 0], S.fin[k], 0, 0, [0, 0, 0]) for k in order]; e.copy_texture(oldP, 0, 0, [0, 0, 0], S.tP, 0, 0, [0, 0, 0]); S.submit(e); prev = c; rows.append(row)
         for i, (x, y) in enumerate(boxes):
             G = np.zeros((1080, 1920, 3), np.float32) + .07
@@ -38,5 +38,5 @@ if __name__ == '__main__':
         for k in whole: whole[k].add(pics[k])
         if f % 60 == 0: print(f, f'{time.time() - t0:.0f} s', flush=True)
     [x.end() for x in [*films.values(), *whole.values()]]; json.dump(rows, open(f'{ROOT}/film/{tag}.json', 'w'))
-    print(f'{name} {n} frames{" blurred" if blur else ""}: OKLab x 100, mean over frames | error mean, 99th | what moves in the error between frames, on still surfaces: mean, 99th')
-    for k in order[1:]: g = lambda q: np.mean([r[k][q] for r in rows if q in r[k]]); print(f'  {k:6} {g("mean"):.3f} {g("p99"):.2f} | {g("move"):.3f} {g("move99"):.2f}', flush=True)
+    print(f'{name} {n} frames{" blurred" if blur else ""}: OKLab x 100, mean over frames | error mean, 99th | what moves in the error between frames, on still surfaces: mean, 99th, 99.9th, % of pixels by more than 2, worst frame of the 99.9th')
+    for k in order[1:]: g = lambda q: np.mean([r[k][q] for r in rows if q in r[k]]); print(f'  {k:6} {g("mean"):.3f} {g("p99"):.2f} | {g("move"):.3f} {g("move99"):.2f} {g("move999"):.2f} {g("moved"):.3f} {max(r[k].get("move999", 0) for r in rows):.1f}', flush=True)
