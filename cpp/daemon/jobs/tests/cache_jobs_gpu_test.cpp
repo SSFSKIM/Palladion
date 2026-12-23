@@ -648,6 +648,14 @@ TEST(CacheJobsGpu, APackageThatOnlyTheLoopDrawsIsTheLoops) {
   } catch (const std::exception& e) {
     EXPECT_NE(std::string(e.what()).find("painted by a gradient"), std::string::npos) << e.what();
   }
+  // Where the loop refuses it too, the author reads both reasons.
+  try {
+    const auto* drawn = s.frame(3, out, true, "", "shared");
+    EXPECT_FALSE(drawn->outcome()->ok());
+  } catch (const std::exception& e) {
+    for (const char* why : {"painted by a gradient", "; and the frame loop: ", "preset shared"})
+      EXPECT_NE(std::string(e.what()).find(why), std::string::npos) << why << ": " << e.what();
+  }
 }
 
 // While the frame loop makes a video, it draws the pictures asked for beside it too, and neither changes the other: what a

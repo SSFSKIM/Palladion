@@ -114,8 +114,8 @@ Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write, bo
   if (by_loop) {
     require_drawable(a, true);
     out.by = kLoop, out.bits = a.bits;
-    // A 2D function that was asked for by name is the loop's or nobody's, and so are samples of 10 bits and such packages.
-    out.may_refuse = by.empty() && !loop_alone && !deep && !needed && (overlay.empty() || overlay == ipc::kTodaysOverlay);
+    // A 2D function that was asked for by name is the loop's or nobody's, and so are samples of 10 bits.
+    out.may_refuse = by.empty() && !loop_alone && !deep && (overlay.empty() || overlay == ipc::kTodaysOverlay);
     try {
       out.path = loop_chunks(a);
       loop_makes_videos(true);

@@ -1,11 +1,14 @@
 """How far apart the two renderers' pictures of the same frames are, over every example and every shot of C11's library.
 
-    tools/env python3 -u -B -m perf.tools.two_renderers NEW_DIRECTORY [--presets preview,master-1080p] [--scenes flask,gears] [--frames 5]
+    tools/env python3 -u -B -m perf.tools.two_renderers NEW_DIRECTORY [--presets preview,master-1080p] [--scenes flask,gears] [--frames 5] [--exact 8]
 
 Each frame is drawn by the renderer it names, so a refusal is an error and is counted. A row a frame: the largest difference
 of a channel and where, pixels in a million over 2 and over 8 codes, the PSNR, and that of the worst tile of 32 pixels, which
 the materializer reads (perceptual.py: a paid clip whose input has a tile under 40 dB is stale). The pictures of the frames
-that differ by more than 8 codes stay in the directory. Untimed. It builds nothing but the packages: palladiond and
+that differ by more than 8 codes stay in the directory. Untimed. `--exact N` then says which renderer is right: it takes
+the N scenes with the largest differences, draws the worst frame of each four times as wide and high by both, averages that
+down as the exact picture (both agree to about 3 codes) and gives each renderer's error to it, over the frame and where the
+two differ by more than 8 codes. It builds nothing but the packages: palladiond and
 palladion must be there."""
 import argparse
 import json
@@ -81,12 +84,34 @@ def apart(a, b):
                 psnr=10*math.log10(255**2/mse) if mse else math.inf, tile=perceptual.min_tile_psnr(a[..., :3], b[..., :3]))
 
 
+def exact(row, out, env):
+    kind, name = row["scene"].split("/")
+    stem, i, scale = f"{kind}-{name}", row["frame"], 4
+    drawn = {r: pixels(out/f"{stem}-{row['preset']}-{i}-{r}.png")[..., :3].astype(float) for r in ("present", "loop")}
+    h, w = drawn["loop"].shape[:2]
+    large = []
+    for r in drawn:
+        png = out/"large.png"
+        subprocess.run([CLI, "frame", out/f"{stem}.pldn", "--preset", row["preset"], "--size", f"{w*scale}x{h*scale}", "--frame", str(i),
+                        "--png", png, "--no-cache"], env=dict(env, PALLADION_FRAME_PATH=r), capture_output=True, check=True)
+        large.append(pixels(png)[..., :3].astype(float).reshape(h, scale, w, scale, 3).mean(axis=(1, 3)))
+        png.unlink()
+    true = (large[0]+large[1])/2
+    far = np.abs(drawn["loop"]-drawn["present"]).max(axis=2) > 8
+    said = []
+    for r, a in drawn.items():
+        e = np.abs(a-true)
+        said.append(f"{r} {math.sqrt((e**2).mean()):.3f} rms, {e.max(axis=2)[far].mean():.1f} there and {e.max(axis=2)[far].max():.1f} at most")
+    print(f"exact  {row['scene']} {row['preset']} frame {i}, {int(far.sum())} pixels apart by over 8: {'; '.join(said)}", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--presets", default="preview,master-1080p")
     parser.add_argument("--scenes", help="names, comma separated")
     parser.add_argument("--frames", type=int, default=5)
+    parser.add_argument("--exact", type=int, default=0, metavar="N")
     a = parser.parse_args()
     a.directory.mkdir(parents=True)
     out = a.directory.resolve()
@@ -121,6 +146,12 @@ def main():
                             if row["max"] <= 8:
                                 for png in pngs:
                                     png.unlink()
+            worst = {}
+            for r in rows:
+                if r["max"] > 8 and r["max"] > worst.get(r["scene"], r | {"max": 0})["max"]:
+                    worst[r["scene"]] = r
+            for r in sorted(worst.values(), key=lambda r: -r["max"])[:a.exact]:
+                exact(r, out, env)
         finally:
             for renderer in ("present", "loop"):  # a daemon each
                 subprocess.run([CLI, "daemon", "stop"], env=dict(env, PALLADION_FRAME_PATH=renderer), capture_output=True)
