@@ -92,8 +92,7 @@ Outcome outcomeOf(gpu::Outcome o) { return Outcome(std::uint8_t(o)); }  // the s
 // A refusal the layer's contract excludes at an entry that answers only None, Wait or Never (an admission, a resident
 // range, a staged copy: gpu.h, Refusal), or a wait whose ticket the budget would not keep (those tickets are
 // root-scoped and always kept): the job ends by name rather than wait on nothing.
-std::string contractBreach(std::atomic<std::uint64_t>& faults, const char* entry, const gpu::Refusal& why, const std::string& text) {
-  ++faults;
+std::string contractBreach(const char* entry, const gpu::Refusal& why, const std::string& text) {
   std::string s = entry;
   if (why.waits())
     s += " waits on a ticket the budget would not keep";
@@ -706,7 +705,6 @@ Config configFor(gpu::Device& d, const EngineOptions& o) {
   c.reportedBudget = d.facts().limits.memoryBudget;  // diagnostics, never used to decide room
   c.firstAlone = o.narrowStart;
   c.mastersAhead = o.mastersAhead;
-  if (!c.editQuietNs) c.editQuietNs = 60'000'000'000;  // an editing session's pauses are shorter
   c.noLoanAdmission = true;  // Reservation::noLoan is honoured by this layer
   c.reclaimThread = d.options().reclaimThread;  // without one, the core asks for the reclaim step (gpu.h, "Release")
   if (!c.loadCeiling)
@@ -960,6 +958,28 @@ bool Engine::settle(std::chrono::milliseconds bound) {
     if (std::chrono::steady_clock::now() >= until) return false;
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
+}
+
+bool Engine::settle(JobId job, std::chrono::milliseconds bound) {
+  requireNonWorker("Engine::settle");
+  for (const auto until = std::chrono::steady_clock::now() + bound;;) {
+    {
+      std::lock_guard l(eM_);
+      if (std::ranges::find(accepted_, job) == accepted_.end()) return true;
+    }
+    if (std::chrono::steady_clock::now() >= until) return false;
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+}
+
+void Engine::fault(JobId job) {
+  std::lock_guard l(eM_);
+  faulted_.insert(job);
+}
+
+bool Engine::faulted(JobId job) const {
+  std::lock_guard l(eM_);
+  return faulted_.contains(job);
 }
 
 Failure Engine::failure(JobId job) {
@@ -1345,6 +1365,29 @@ void Engine::dropHolds(AttemptId att, KeptSet kept) {
     post(r);
   }
   if (ended) reapDue();
+}
+
+std::string Engine::placeOf(JobId job, std::uint32_t stream, std::uint32_t pos) const {
+  std::string name;
+  {
+    std::lock_guard l(eM_);
+    if (const auto j = jobs_.find(job); j != jobs_.end())
+      if (const auto d = j->second->described.find({stream, pos}); d != j->second->described.end()) name = d->second->name;
+  }
+  return "position " + std::to_string(pos) + (name.empty() ? "" : " (" + name + ")");
+}
+
+void Engine::failThrown(AttemptId att, const std::string& text) {
+  if (dead(att)) return;
+  Effect at;
+  {
+    std::lock_guard l(eM_);
+    const auto it = atts_.find(att);
+    if (it == atts_.end()) return;
+    at.job = it->second->job, at.stream = it->second->stream, at.pos = it->second->pos;
+  }
+  fault(at.job);
+  failJob(at.job, Failure::Instantiation, placeOf(at.job, at.stream, at.pos) + ": " + text, &at);
 }
 
 void Engine::failJob(JobId job, Failure f, const std::string& text, const Effect* at) {
@@ -2035,7 +2078,8 @@ void Engine::execSched(const Effect& e) {
       } else {
         // Never: the layer's text says why it is final. Anything else breaks the admission's contract (gpu.h).
         a.answer = Answer::Never;
-        a.text = adm.refused.never() ? adm.what : contractBreach(faults_, "an admission", adm.refused, adm.what);
+        a.text = adm.what;
+        if (!adm.refused.never()) fault(e.job), a.text = contractBreach("an admission", adm.refused, adm.what);
         post(a);
       }
       return;
@@ -2258,6 +2302,18 @@ void Engine::execSched(const Effect& e) {
 // ---- Pool-lane effects --------------------------------------------------------------------------------------------
 
 namespace {
+// What was thrown, for people; called in a handler. Nothing thrown may leave a pool task: it would end the process, with
+// every job in it.
+std::string thrown(const std::string& by) {
+  try {
+    throw;
+  } catch (const std::exception& x) {
+    return *x.what() ? x.what() : by + " threw an exception with no text";
+  } catch (...) {
+    return by + " threw something that is no std::exception";
+  }
+}
+
 // The source's description of a position, never null: what it throws, and a null return, become a refusal.
 std::shared_ptr<const Described> describe(JobSource& src, std::uint32_t stream, std::uint32_t pos) {
   Builders& own = builders();
@@ -2266,11 +2322,8 @@ std::shared_ptr<const Described> describe(JobSource& src, std::uint32_t stream, 
   try {
     if (std::shared_ptr<const Described> d = src.describe(stream, pos)) return d;
     why = "the job's source returned no description";
-  } catch (const std::exception& x) {
-    why = x.what();
-    if (why.empty()) why = "the job's source threw an exception with no text";
   } catch (...) {
-    why = "the job's source threw something that is no std::exception";
+    why = thrown("the job's source");
   }
   auto d = std::make_shared<Described>();
   d->refusal = std::move(why);
@@ -2338,7 +2391,7 @@ void Engine::execPool(const Effect& e) {
           in.job->described[{e.stream, e.pos}] = std::move(desc);  // one that comes after the job ended is the reaper's
         }
         if (!refusal.empty()) {
-          if (fault) ++faults_;
+          if (fault) this->fault(e.job);
           // Failed here, and never told to the core as described: an attempt at it could wait for a surface or room.
           failJob(e.job, Failure::Instantiation, "position " + std::to_string(e.pos) + ": " + refusal, &e);
           return;
@@ -2379,7 +2432,13 @@ void Engine::execPool(const Effect& e) {
       if (ok) {
         Builders& own = builders();
         const regions::WorkerScope scope(&own.strips, &own.shapes, &own.coverage);  // S12: around prepare, which runs the unit's CPU work
-        ok = PlacementCalls(e).prepare(*inst, e.unit, *frame, ctx, &err);  // N3 forwards the policy to stream
+        try {
+          ok = PlacementCalls(e).prepare(*inst, e.unit, *frame, ctx, &err);  // N3 forwards the policy to stream
+        } catch (...) {
+          ok = false;
+          err = thrown("a node's CPU work");
+          failThrown(e.att, err);  // first, so that the answer below finds its attempt dead and retries nothing
+        }
       } else {
         err = "no instance or frame";
       }
@@ -2416,7 +2475,7 @@ void Engine::doLoad(const Effect& e) {
   if (productProbe_ && r.loaded) productProbe_->resident = residents_->range(e.ranges.front());
   a.value = r.loaded;
   a.flag = r.threw;
-  if (r.threw) ++faults_;
+  if (r.threw) fault(e.job);
   a.text = std::move(r.text);
   a.demand = obstacle(r.refused.obstacle()) == Obstacle::Gate ? 0 : r.asked;  // another call is making memory: nothing goes
   if (r.refused.waits() || r.refused.never() || r.asked) {
@@ -2436,7 +2495,7 @@ void Engine::doLoad(const Effect& e) {
       // Never ends the job by name with the layer's reason (the device's final refusal, or a request larger than the
       // budget can ever hold); a state the range's contract excludes does too.
       a.answer = Answer::Never;
-      if (!r.refused.never() && !r.final) a.text = contractBreach(faults_, "a resident range", r.refused, a.text);
+      if (!r.refused.never() && !r.final) fault(e.job), a.text = contractBreach("a resident range", r.refused, a.text);
     }
   }
   post(a);
@@ -2450,7 +2509,14 @@ void Engine::doInstantiate(const Effect& e, bool retry) {
   // Returning the lease is the last access to the instance, including
   // worker-local references: a later shared_ptr drop cannot wake a ticket
   // when the store still owns the generation.
-  const gpu::RoomTicket ticket = buildInstance(e, retry, d);
+  gpu::RoomTicket ticket;
+  try {
+    ticket = buildInstance(e, retry, d);
+  } catch (...) {
+    if (!dead(e.att)) fault(e.job);
+    d.units.clear();
+    d.text = placeOf(e.job, e.stream, e.pos) + ": " + thrown("a node");
+  }
   if (ticket) registerPlacement(e.req, ticket, true);
   post(d);
   if (productProbe_) productProbe_->posted(d);
@@ -2475,7 +2541,7 @@ const graph::Form* surfaceRoot(const Described& d, const graph::RegistrySnapshot
   }
   if (n == 1) return found;
   *why = "the sink takes a surface of its ring for each frame, and the plan has " + (n ? std::to_string(n) : "no") +
-         " engine.out.surface root" + (n ? "s" : "") + " to write one";
+         " engine.out.surface or engine.out.surface10 root" + (n ? "s" : "") + " to write one";
   return nullptr;
 }
 }  // namespace
@@ -2594,17 +2660,17 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
     return {};
   }
   if (missing) {
-    if (!dead(e.att)) ++faults_, d.text = "the description of position " + std::to_string(e.pos) + " is gone";
+    if (!dead(e.att)) fault(e.job), d.text = "the description of position " + std::to_string(e.pos) + " is gone";
     return {};
   }
   if (!desc) {
-    ++faults_;
+    fault(e.job);
     d.text = "a retry of an attempt the engine does not hold";
     return {};
   }
   // A description with no graph or plan fails by name, before anything reads them.
   if (!desc->graph || !desc->canonical || !desc->plan) {
-    ++faults_;
+    fault(e.job);
     d.text = "the description of position " + std::to_string(e.pos) + " has no graph, canonical form or plan";
     return {};
   }
@@ -2636,7 +2702,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
     Builders& own = builders();
     const regions::WorkerScope scope(&own.strips, &own.shapes, &own.coverage);  // S12: around instantiate and retry, which run sizes
     if (retry && !prev) {
-      ++faults_;
+      fault(e.job);
       d.text = "a retry with no earlier instance";
       return {};
     }
@@ -2683,7 +2749,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
   }
   if (!made.instance) {
     // Without a type it is the caller's wiring (graph/plan.h, Refusal).
-    if (!made.refusal || made.refusal->kind == graph::Refusal::Kind::Defect) ++faults_;
+    if (!made.refusal || made.refusal->kind == graph::Refusal::Kind::Defect) fault(e.job);
     d.text = made.error.empty() ? "the instance could not be made" : made.error;
     return {};
   }
@@ -2991,8 +3057,17 @@ void Engine::doRecord(const Effect& e) {
   std::string err;
   const bool bound = rec->state() != gpu::RecordingState::Refused;
   bool ok = bound;
+  bool threw = false;
   if (ok) {
-    ok = graph::record(*inst, e.unit, *rec, dev_, ctx, &err);
+    try {
+      ok = graph::record(*inst, e.unit, *rec, dev_, ctx, &err);
+    } catch (...) {
+      ok = false, threw = true;
+      err = thrown("a node's recording");
+      failThrown(e.att, err);  // first: its attempt is dead when Recorded comes
+    }
+    // Half made, and nobody else drops it: its onDone answers for it.
+    if (!ok && rec->state() != gpu::RecordingState::Refused) rec->drop();
   } else {
     err = rec->refusal();
   }
@@ -3011,7 +3086,9 @@ void Engine::doRecord(const Effect& e) {
     const gpu::Refusal why = rec->refused();
     r.text = err.empty() ? rec->refusal() : err;
     r.passOpen = bound && rec->refusalKind() == gpu::RefusalKind::Physical;
-    if (dev_.errorCount() != before) {
+    if (threw) {
+      r.refusal = Refusal::BindNever;
+    } else if (dev_.errorCount() != before) {
       r.refusal = Refusal::Counted;
     } else if (why.waits()) {
       r.obstacle = obstacle(why.obstacle());
@@ -3033,7 +3110,8 @@ void Engine::doRecord(const Effect& e) {
     } else {
       // A refusal a placement's contract excludes (no state, or another own event): the job ends by name.
       r.refusal = Refusal::BindNever;
-      r.text = contractBreach(faults_, "a placement", why, r.text);
+      fault(e.job);
+      r.text = contractBreach("a placement", why, r.text);
     }
   } else {
     r.value = rec->id();
@@ -3214,14 +3292,25 @@ void Engine::execStream(StreamRt& s, const Effect& e) {
       Event d;
       d.kind = Event::Kind::DrainAnswer;
       d.req = e.req;
-      d.flag = s.sink && s.sink->drain();
+      try {
+        d.flag = s.sink && s.sink->drain();
+      } catch (...) {
+        failJob(s.job, Failure::Sink, thrown("the sink"));
+      }
       post(d);
       return;
     }
     case Effect::Kind::Finish: {
       if (s.sink) {
-        const std::uint32_t put = s.sink->finish();
-        if (std::string why = s.sink->failure(); !why.empty())
+        std::uint32_t put = 0;
+        std::string why;
+        try {
+          put = s.sink->finish();
+          why = s.sink->failure();
+        } catch (...) {
+          why = thrown("the sink");
+        }
+        if (!why.empty())
           failJob(s.job, Failure::Sink, why);
         else if (put != s.given && !stopped(s.job))
           failJob(s.job, Failure::Sink,
@@ -3313,6 +3402,7 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
     dropHolds(e.att, std::move(kept));
     return;
   }
+  std::string threw;
   if (s.sink) {
     // The output: of the latest round (and unit) that wrote it. The holds go when the sink's commit returns.
     const Held* output = nullptr;
@@ -3333,17 +3423,21 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
       held->h = output->hold.get();
       o.bytes = std::move(held);
     }
-    if (s.sink->ring() || s.sink->takesCounts()) {
-      o.position = s.given;
-      o.count = frames;
-      s.given += frames;
-      s.sink->commit(o);
-    } else {
-      // The run's frames one by one. The attempt's check stands for all of them; a stop or a failed write ends them.
-      for (std::uint32_t k = 0; k < frames && (!k || (s.sink->failure().empty() && !stopped(e.job))); ++k) {
-        o.position = s.given++;
+    try {
+      if (s.sink->ring() || s.sink->takesCounts()) {
+        o.position = s.given;
+        o.count = frames;
+        s.given += frames;
         s.sink->commit(o);
+      } else {
+        // The run's frames one by one. The attempt's check stands for all of them; a stop or a failed write ends them.
+        for (std::uint32_t k = 0; k < frames && (!k || (s.sink->failure().empty() && !stopped(e.job))); ++k) {
+          o.position = s.given++;
+          s.sink->commit(o);
+        }
       }
+    } catch (...) {
+      threw = thrown("the sink");
     }
     o.bytes.reset();
   }
@@ -3351,7 +3445,7 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
   if (s.sink) {
     // A failed I/O: the position is committed and never delivered; the job fails by name and nothing later of it is
     // committed (S7's sinks).
-    if (std::string why = s.sink->failure(); !why.empty()) {
+    if (std::string why = threw.empty() ? s.sink->failure() : threw; !why.empty()) {
       failJob(e.job, Failure::Sink, why);
       return;
     }

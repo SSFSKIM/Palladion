@@ -336,12 +336,8 @@ struct Checker {
     if (steps) w.steps.assign(steps->begin(), steps->end());
     if (const char* why = w.problem(n)) return fail(at, why);
     if (w.dark()) fail(at, "gives no light at any step; it is then not in the frame");
-    for (const V& v : w.values) {
-      std::array<float, sizeof(V) / sizeof(float)> x;
-      std::memcpy(x.data(), &v, sizeof v);
-      for (const float f : x)
-        if (!std::isfinite(f)) return fail(at, "holds a number that is not finite");
-    }
+    for (const V& v : w.values)
+      if (!finite_light(v)) return fail(at, "holds a number that is not finite");
   }
 
   void lamp(const At& at, const S::Lamp& l) {
@@ -376,12 +372,7 @@ struct Checker {
       if (panel) {
         std::memcpy(x.place.data(), v.place()->m()->data(), sizeof x.place);
         if (x.direction != std::array<float, 3>{}) fail(value(".direction"), other);
-        double along = 0, across = 0, up = 0;
-        for (std::size_t k = 0; k < 3; ++k) {
-          const double a = x.place[k], b = x.place[4 + k];
-          along += a * b, across += a * a, up += b * b;
-        }
-        if (along * along > 1e-9 * across * up) fail(value(".place"), "a sheared panel; its sides are at right angles");
+        if (!square_panel(x.place)) fail(value(".place"), "a sheared panel; its sides are at right angles");
       }
       const float light = std::max({std::fabs(x.color[0] * x.strength), std::fabs(x.color[1] * x.strength), std::fabs(x.color[2] * x.strength)});
       if (light == 0 && !same_light(x, LampValue{})) fail(value, "gives no light, and holds more than zeros");

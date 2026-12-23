@@ -21,6 +21,7 @@ struct Shutter {
   bool covered = false;   // a small still cube that the crossing one, going twice as far, hides in both views, not at its ends
   bool covered_shape = false;  // a small surface there that changes its shape and moves
   bool ortho = false;     // an orthographic camera with a long range, whose `pan` goes sideways: all of it moves alike
+  bool dims = false;      // the light goes out over the shutter, and changes its colour
   bool close = false;     // a slow wall, and right behind it a fast cube
 };
 
@@ -39,7 +40,18 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
                             schema::Projection::Perspective, .9f, 0, .1f, 100.f});
   }
   b.view(v);
-  b.light({{-.3f, -.5f, -1}, {1, .9f, .8f}, 3});
+  if (s.dims) {
+    scene::Lamp lamp;
+    std::vector<scene::LampValue> each;
+    for (U k = 0; k < s.steps; ++k) {
+      const float left = 1 - float(k) / float(s.steps - 1);
+      each.push_back(left > 0 ? scene::LampValue{{-.3f, -.5f, -1}, {}, {1, .9f * left, .8f}, 6 * left} : scene::LampValue{});
+    }
+    lamp.value = scene::Within<scene::LampValue>::of(each);
+    b.lamp(std::move(lamp));
+  } else {
+    b.light({{-.3f, -.5f, -1}, {1, .9f, .8f}, 3});
+  }
   b.environment({.05f, .06f, .08f});
   const auto put = [&](const ir::Hash& mesh, auto&& place, scene::Vec4 colour, bool lit = true, bool glass = false) {
     scene::Draw3 d;

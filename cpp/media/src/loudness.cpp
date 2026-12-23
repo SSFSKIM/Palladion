@@ -2,12 +2,10 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <cmath>
 #include <deque>
 #include <mutex>
 #include <numbers>
-#include <thread>
 #include <vector>
 
 namespace palladion::media {
@@ -49,27 +47,12 @@ const std::array<std::array<float, kTaps>, 3>& phases() {
     return table;
 }
 
-// What of a long track depends on the samples before is worked out in stretches of ten seconds side by side, each begun a
-// second early: by then the filters and the limiter's gain have forgotten how they began (what is left of a state after a
-// second is under a part in 10^20). The stretches depend on the length alone, never on the machine.
-constexpr size_t kStretch = 10 * size_t(kMixRate), kEarly = kMixRate;
+double lufs(double power) { return power > 0 ? -0.691 + 10 * std::log10(power) : -1e9; }
 
-template <class Work>  // work(first, end)
-void stretches(size_t n, const Work& work) {
-    const size_t count = (n + kStretch - 1) / kStretch;
-    std::atomic<size_t> next{0};
-    const auto run = [&] {
-        for (size_t i; (i = next++) < count;) work(i * kStretch, std::min(n, (i + 1) * kStretch));
-    };
-    std::vector<std::thread> threads;
-    for (size_t t = std::min<size_t>({16, count, std::max(1u, std::thread::hardware_concurrency())}); t-- > 1;)
-        threads.emplace_back(run);
-    run();
-    for (std::thread& t : threads) t.join();
-}
+}  // namespace
 
-// The true peak around each sample: the largest of it and the interpolated points up to the next one, over channels.
-// Each reads the samples around it and nothing else.
+// The largest of a sample and the interpolated points up to the next one. Each reads the samples around it and nothing
+// else.
 std::vector<float> peaks(std::span<const float> s, uint32_t channels) {
     const size_t n = s.size() / channels;
     std::vector<float> out(n);
@@ -102,15 +85,15 @@ std::vector<float> peaks(std::span<const float> s, uint32_t channels) {
     return out;
 }
 
-double lufs(double power) { return power > 0 ? -0.691 + 10 * std::log10(power) : -1e9; }
-
-}  // namespace
-
-Loudness measure(std::span<const float> s, uint32_t channels, bool truePeak) {
+Loudness measure(std::span<const float> s, uint32_t channels) {
     Loudness r;
+    for (float p : peaks(s, channels)) r.truePeak = std::max(r.truePeak, double(p));
+    r.integrated = integrated(s, channels);
+    return r;
+}
+
+double integrated(std::span<const float> s, uint32_t channels) {
     const size_t n = s.size() / channels;
-    if (truePeak)
-        for (float p : peaks(s, channels)) r.truePeak = std::max(r.truePeak, double(p));
     // Blocks of 400 ms, one every 100 ms, from sums over 100 ms.
     constexpr size_t kHop = kMixRate / 10;
     std::vector<double> hops(n / kHop);
@@ -139,21 +122,22 @@ Loudness measure(std::span<const float> s, uint32_t channels, bool truePeak) {
         return k ? sum / double(k) : 0.0;
     };
     const double ungated = gated(-70);
-    if (ungated > 0) r.integrated = lufs(gated(std::max(-70.0, lufs(ungated) - 10)));
-    return r;
+    return ungated > 0 ? lufs(gated(std::max(-70.0, lufs(ungated) - 10))) : -1e9;
 }
 
-double limit(std::span<float> s, uint32_t channels, double gain, double ceiling) {
+double limit(std::span<float> s, uint32_t channels, double gain, double ceiling, std::span<const float> peak) {
     stretches(s.size() / channels, [&](size_t first, size_t end) {
         for (size_t i = first * channels; i < end * channels; ++i) s[i] = float(s[i] * gain);
     });
-    const std::vector<float> peak = peaks(s, channels);
     const size_t n = peak.size();
     // The gain each sample needs, its minimum over the next kAhead samples (so it is down before the peak), recovering
     // exponentially, averaged over the last kAhead: at a peak every value averaged is at or under what the peak needs.
     constexpr size_t kAhead = kMixRate / 200;
     const double release = 1 - std::exp(-1.0 / (0.050 / 3 * kMixRate));
-    const auto need = [&](size_t i) { return peak[i] > ceiling ? ceiling / peak[i] : 1.0; };
+    const auto need = [&](size_t i) {
+        const double p = double(peak[i]) * gain;
+        return p > ceiling ? ceiling / p : 1.0;
+    };
     double lowest = 1;
     std::mutex m;
     stretches(n, [&](size_t first, size_t end) {

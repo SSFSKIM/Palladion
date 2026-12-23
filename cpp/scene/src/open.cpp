@@ -38,7 +38,7 @@ OpenedScene::~OpenedScene() = default;
 
 const eval::SceneEvaluator& OpenedScene::evaluator() const { return *impl_->evaluator; }
 std::int64_t OpenedScene::duration() const { return impl_->evaluator->duration(); }
-const ir::Hash& OpenedScene::package_hash() const { return impl_->container.package_hash; }
+const ir::Hash& OpenedScene::package_hash() const { return impl_->package->container().package_hash; }
 const OpenStages& OpenedScene::stages() const { return impl_->stages; }
 const OpenCounts& OpenedScene::counts() const { return impl_->counts; }
 
@@ -99,7 +99,13 @@ std::shared_ptr<const OpenedScene> OpenedScene::open_file(const std::filesystem:
 
 std::shared_ptr<const OpenedScene> OpenedScene::open(std::vector<std::uint8_t> bytes, ir::Diagnostics& diagnostics,
                                                      const OpenOptions& options) {
-  return open_bytes(std::move(bytes), false, diagnostics, options);
+  const auto t = Clock::now();
+  auto package = eval::OpenedPackage::open(std::move(bytes), diagnostics);
+  if (!package) return nullptr;
+  const double verify_ms = ms_since(t);
+  auto out = open(std::move(package), diagnostics, options);
+  if (out) const_cast<OpenStages&>(out->impl_->stages).verify_ms = verify_ms;  // before anyone shares it
+  return out;
 }
 
 namespace detail {
@@ -124,22 +130,14 @@ void check_place(std::span<const std::int32_t> place, std::size_t owned) {
 
 }  // namespace detail
 
-std::shared_ptr<const OpenedScene> OpenedScene::open_bytes(std::vector<std::uint8_t> bytes, bool verified,
-                                                           ir::Diagnostics& diagnostics, const OpenOptions& options) {
+std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval::OpenedPackage> package,
+                                                     ir::Diagnostics& diagnostics, const OpenOptions& options) {
   std::shared_ptr<OpenedScene> out(new OpenedScene());
   Impl& o = *out->impl_;
-  o.bytes = std::move(bytes);
+  o.package = std::move(package);
 
   auto t = Clock::now();
-  auto container = ir::parse_container(o.bytes, verified ? ir::Verify::Structure : ir::Verify::Full, diagnostics);
-  if (!container) return nullptr;
-  o.container = std::move(*container);
-  // The same bytes a full verification accepted: the evaluator need not verify them again.
-  if (verified && o.container.built()) o.container.verified = ir::Verify::Full;
-  o.stages.verify_ms = ms_since(t);
-
-  t = Clock::now();
-  o.evaluator = eval::SceneEvaluator::create(o.container, diagnostics);
+  o.evaluator = o.package->evaluator(diagnostics);
   if (!o.evaluator) return nullptr;
   o.stages.create_ms = ms_since(t);
   o.e = &eval::impl_of(*o.evaluator);

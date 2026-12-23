@@ -115,12 +115,34 @@ std::size_t moving_steps(const FrameDescription& d) {
 }
 
 std::size_t scene3_steps(const FrameDescription& d) {
-  std::size_t n = moving_steps(d);
-  if (d.scene3) {
-    for (const Lamp& l : d.scene3->lamps) n = std::max(n, l.value.steps.size());
-    n = std::max({n, d.scene3->sky.steps.size(), d.scene3->fill.steps.size()});
-  }
-  return n;
+  return std::max(moving_steps(d), d.scene3 ? light_steps(*d.scene3).value_or(1) : 1);
+}
+
+std::optional<std::size_t> light_steps(const Scene3& s) {
+  std::size_t n = 0;  // none names its steps yet
+  const auto add = [&](const auto& light) {
+    const auto& at = light.steps;
+    if (light.values.empty()) return false;
+    if (at.empty()) return true;
+    if (n && n != at.size()) return false;
+    n = at.size();
+    return std::all_of(at.begin(), at.end(), [&](std::uint16_t k) { return k < light.values.size(); });
+  };
+  bool whole = add(s.sky) && add(s.fill);
+  for (const Lamp& l : s.lamps) whole = whole && add(l.value);
+  return whole ? std::optional(std::max<std::size_t>(n, 1)) : std::nullopt;
+}
+
+bool only_dims(const Scene3& s) {
+  return std::all_of(s.lamps.begin(), s.lamps.end(), [](const Lamp& l) {
+    const LampValue* first = nullptr;
+    for (const LampValue& v : l.value.values) {
+      if (ir::same_light(v, LampValue{})) continue;
+      if (!first) first = &v;
+      if (v.direction != first->direction || v.place != first->place) return false;
+    }
+    return true;
+  });
 }
 
 // ---- DescriptionBuilder ------------------------------------------------------------------------
@@ -351,7 +373,10 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       in.check(at + ".draws", c.content->hash, card_content_hash(c.content->draws), "content hash");
       in.check(at, c.leaf, card_leaf(c), "leaf");
     }
-    in.check("tier1", t.hash, scene3_hash(t), "hash");
+    if (light_steps(t))
+      in.check("tier1", t.hash, scene3_hash(t), "hash");
+    else
+      in.fail("tier1", "its lights do not name their values at the same shutter steps");
   }
   std::vector<Hash> steps;
   bool steps_whole = true;

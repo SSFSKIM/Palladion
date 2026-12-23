@@ -145,8 +145,7 @@ Hash scene3_hash(const Scene3& s, Bytes* preimage) {
   e.f32s(s.sky.at(0).overhead);
   e.hash(draws).hash(cards);
   if (usual_light(s)) return e.done();  // the bytes from before the rest of it
-  std::size_t steps = std::max({std::size_t(1), s.sky.steps.size(), s.fill.steps.size()});
-  for (const Lamp& l : s.lamps) steps = std::max(steps, l.value.steps.size());
+  const std::size_t steps = light_steps(s).value_or(1);  // whoever takes light from outside asks this first
   e.u64(steps);
   for (std::size_t k = 0; k < steps; ++k) e.hash(light_step_hash(s, k));
   return e.done();

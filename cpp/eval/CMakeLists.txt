@@ -6,7 +6,7 @@ pld_library(pld_eval
   SOURCES src/expr_ops.cpp src/expr_graph.cpp src/expr_program.cpp src/expr_line.cpp
           src/formula_lanes.cpp src/formula_program.cpp src/formulas.cpp src/plot.cpp src/validate.cpp
           src/time.cpp src/timing.cpp src/timing_optimize.cpp src/properties.cpp src/tracks.cpp src/bake.cpp
-          src/scene.cpp src/frame_snapshot.cpp src/resources.cpp src/range.cpp
+          src/scene.cpp src/opened_package.cpp src/frame_snapshot.cpp src/resources.cpp src/range.cpp
           src/path_ops.cpp src/morph_bake.cpp src/glyph_nodes.cpp src/reads.cpp src/captures.cpp src/equal_steps.cpp
           src/expr_path.cpp
           src/static_path.cpp
@@ -33,7 +33,7 @@ pld_test(pld_eval_test
 
 # Scene evaluation, FrameSnapshot and keys (K1.d), and frame descriptors (frame_of, K9.c), on packages
 # built through K1's stages.
-pld_test(pld_eval_scene_test SOURCES tests/scene_test.cpp tests/reads_test.cpp tests/captures_test.cpp
+pld_test(pld_eval_scene_test SOURCES tests/scene_test.cpp tests/opened_package_test.cpp tests/reads_test.cpp tests/captures_test.cpp
   tests/sampled_scene_test.cpp tests/static_path_test.cpp tests/equal_steps_test.cpp tests/curve_reuse_test.cpp
   tests/curve_trim_test.cpp tests/paint_test.cpp tests/color_by_test.cpp tests/lights_test.cpp tests/group_test.cpp
   tests/curve_clip_test.cpp tests/frame_of_test.cpp tests/step_bake_test.cpp tests/external_step_test.cpp tests/subset_scene_test.cpp DEPS pld_ir_build)

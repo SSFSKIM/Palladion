@@ -5,8 +5,9 @@
 //   engine.overlay2d  per distinct overlay step with draws: the step's section hash; the view's frame_size by value, so
 //                     that an overlay under a moving 3D camera keeps its hash.
 //   engine.view3d     when the 3D section is not empty: the view section's hash, the 3D section's hash, and a step
-//                     selector (0 when scene3_steps is 1, else the step's index, or its middle: two_views). Its one input is a list of the
-//                     surfaces given as a formula, one element per such draw with a grid, in the draws' order.
+//                     selector (0 when scene3_steps is 1, else the step's index; under two_views also scene3_steps
+//                     itself, the mean of the steps' light). Its one input is a list of the surfaces given as a
+//                     formula, one element per such draw with a grid, in the draws' order.
 //   engine.expr_surface
 //                     per distinct surface: what its evaluation reads, over all shutter steps (expr_surface_params), so
 //                     every step's view reads one node, and a surface that only moves keeps its product. The kind is
@@ -15,9 +16,10 @@
 //                     keys), and per shutter step the 3D view's node and the overlay's node, each optional; a list of
 //                     one holds for every step. The picture node. It reads the ids of each port's first element only:
 //                     the entity buffer is composited at the shutter's first step.
-//   engine.out.rgba8, engine.out.nv12, engine.out.surface
+//   engine.out.rgba8, engine.out.nv12, engine.out.surface, engine.out.surface10
 //                     the output kinds, each a root reading the picture and nothing else, with no parameter; one fixed
-//                     form each (N4's): RGBA8 sRGB-encoded, NV12, an encoder's NV12 surface. engine.out.rgba8's product
+//                     form each (N4's): RGBA8 sRGB-encoded, NV12, an encoder's NV12 surface, an encoder's surface of
+//                     10-bit samples. engine.out.rgba8's product
 //                     is the frame cache's stored layout, so a cache write roots it (NodeKind::frame_cache). Which
 //                     outputs are asked for is outside the frame key and the render key.
 //
@@ -33,8 +35,8 @@
 
 namespace palladion::graph {
 
-/// The output kinds: engine.out.rgba8, engine.out.nv12, engine.out.surface.
-enum class OutputKind : std::uint8_t { Rgba8, Nv12, Surface };
+/// The output kinds: engine.out.rgba8, engine.out.nv12, engine.out.surface, engine.out.surface10.
+enum class OutputKind : std::uint8_t { Rgba8, Nv12, Surface, Surface10 };
 /// The output kind's id.
 const char* output_kind_id(OutputKind k);
 
@@ -51,7 +53,8 @@ struct TodayRoots {
   /// A shutter whose 3D view moves is looked up in two views of the scene (engine.shutter, cpp/render/view3d/shutter.h)
   /// instead of adding one for each step, where the description is one that takes it: four steps or a multiple of it, one
   /// overlay at most, and no ids asked for. What the node can draw beside is the caller's to ask first
-  /// (view3d::shutter_draws). Where only the light changes, one engine.view3d is enough: the shutter's middle step.
+  /// (view3d::shutter_draws). Where only the light changes, one engine.view3d is enough: under the steps' mean
+  /// light, or the middle step's where a lamp turns or moves.
   bool two_views = false;
 };
 

@@ -183,18 +183,25 @@ ir::Hash render_epoch(const ir::Hash& engine_build_id, const rhi::Caps& device) 
 // ------------------------------------------------------------------ PackageFrames
 
 std::unique_ptr<PackageFrames> PackageFrames::open(std::vector<std::uint8_t> bytes, ir::Diagnostics& diagnostics) {
-  std::unique_ptr<PackageFrames> p(new PackageFrames());
-  p->bytes_ = std::move(bytes);
-  std::optional<ir::Container> c = ir::parse_container(p->bytes_, ir::Verify::Full, diagnostics);
-  if (!c) return nullptr;
-  if (!c->built()) {
+  return open(eval::OpenedPackage::open(std::move(bytes), diagnostics), diagnostics);
+}
+
+std::unique_ptr<PackageFrames> PackageFrames::open(std::shared_ptr<const eval::OpenedPackage> package,
+                                                   ir::Diagnostics& diagnostics) {
+  if (!package) return nullptr;
+  if (!package->container().built()) {
     diagnostics.add(ir::code("PACKAGE_INVALID"), "a wire container, not a built package: build it first");
     return nullptr;
   }
-  p->container_ = std::move(*c);
-  p->evaluator_ = eval::SceneEvaluator::create(p->container_, diagnostics);
+  std::unique_ptr<PackageFrames> p(new PackageFrames());
+  p->evaluator_ = package->evaluator(diagnostics);
   if (!p->evaluator_) return nullptr;
+  p->package_ = std::move(package);
   return p;
+}
+
+PackageFrames::~PackageFrames() {
+  if (evaluator_) evaluator_->release_scratch();
 }
 
 std::unique_ptr<PackageFrames> PackageFrames::open(const std::filesystem::path& path, ir::Diagnostics& diagnostics) {
@@ -210,7 +217,7 @@ std::unique_ptr<PackageFrames> PackageFrames::open(const std::filesystem::path& 
 std::int64_t PackageFrames::frame_count() const { return evaluator_->duration(); }
 
 std::array<double, 2> PackageFrames::frame_size() const {
-  const schema::Composition* c = container_.package() ? container_.package()->composition() : nullptr;
+  const schema::Composition* c = container().package() ? container().package()->composition() : nullptr;
   const schema::Vec2* f = c ? c->frame_size() : nullptr;
   return f ? std::array<double, 2>{f->x(), f->y()} : std::array<double, 2>{0, 0};
 }

@@ -1045,18 +1045,17 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
                                      : std::min(props.limits.maxDrawIndexedIndexValue, kMaxDrawIndexValue);
     F.limits.timestampsPerSubmission = F.timestamps ? kQueriesPerList : 0;
     F.limits.timestampsInFlight = F.timestamps ? 1024 : 0;
-    F.limits.memoryBudget = localHeap;
+    F.limits.memoryBudget = localHeap;  // never the budget extension's reading: it is of one moment (memoryBudget())
+    uint64_t budgetNow = 0;
     if (budgetExt) {
         tellsBudget = true;
-        // VK_EXT_memory_budget: the device-local heap's budget, what the process may use of it now.
         VkPhysicalDeviceMemoryBudgetPropertiesEXT bp{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
         VkPhysicalDeviceMemoryProperties2 mp2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2};
         mp2.pNext = &bp;
         vkGetPhysicalDeviceMemoryProperties2(phys, &mp2);
-        uint64_t b = 0;
         for (uint32_t h = 0; h < memProps.memoryHeapCount; ++h)
-            if (memProps.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) b = std::max<uint64_t>(b, bp.heapBudget[h]);
-        if (b) F.limits.memoryBudget = b;
+            if (memProps.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
+                budgetNow = std::max<uint64_t>(budgetNow, bp.heapBudget[h]);
     }
     {
         std::ostringstream o;
@@ -1089,7 +1088,7 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
           << ",\"maxDrawIndexedIndexValue\":" << props.limits.maxDrawIndexedIndexValue
           << ",\"timestampPeriod\":" << props.limits.timestampPeriod
           << ",\"timestampValidBits\":" << qf[family].timestampValidBits << "},\"memory\":{\"deviceLocalHeap\":" << localHeap
-          << ",\"deviceLocalMapped\":" << mappedLocal << ",\"budget\":" << F.limits.memoryBudget << "}"
+          << ",\"deviceLocalMapped\":" << mappedLocal << ",\"budgetAtOpen\":" << budgetNow << "}"
           << ",\"floatControls\":{\"shaderRoundingModeRTEFloat16\":" << (F.roundingModeRTEFloat16 ? "true" : "false")
           << ",\"shaderDenormPreserveFloat16\":" << (F.denormPreserveFloat16 ? "true" : "false") << "}"
           << ",\"sampleCounts\":" << F.sampleCounts << ",\"msaa\":{\"targetDepth32Float\":" << F.msaa.targetDepth32Float

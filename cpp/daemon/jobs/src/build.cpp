@@ -67,7 +67,8 @@ std::chrono::duration<double> call_limit(std::size_t count) {
   return std::chrono::seconds(60) * double((count + 63) / 64);
 }
 
-// Watches one call from a thread of its own. The requests belong to the caller, whose finish() waits
+// Watches one call from a thread of its own. The limit is the library's time for the call, so it runs from when
+// one of its requests is first being set: until then they wait for the threads every call shares. The requests belong to the caller, whose finish() waits
 // for that thread, so nothing outlives them: a call that never returns keeps them.
 class CallWatch {
  public:
@@ -88,11 +89,16 @@ class CallWatch {
   }
 
  private:
+  static constexpr std::chrono::milliseconds kAsk{20};  // between two looks at whether it is being set
+
   void watch() {
     const std::chrono::duration<double> limit = call_limit(count_);
     {
       std::unique_lock lock(m_);
-      if (cv_.wait_for(lock, limit, [&] { return returned_; })) return;
+      const auto returned = [&] { return returned_; };
+      while (g_running.load()(requests_, nullptr, 0) == 0)
+        if (cv_.wait_for(lock, std::min<std::chrono::duration<double>>(kAsk, limit), returned)) return;
+      if (cv_.wait_for(lock, limit, returned)) return;
       reported_ = true;  // decided here: a return from now on is too late (finish)
     }
     report_(message(limit));
@@ -472,10 +478,7 @@ bool rewrite_typeset_results(ir::PackageBuild& build, std::span<const TypesetRew
 
 std::uint64_t typeset_calls() { return g_typeset_calls.load(std::memory_order_relaxed); }
 
-namespace detail {
-// Declared in session_build.h (the session build reports its own count, C3 bake session).
 std::uint64_t typeset_calls_on_this_thread() { return t_typeset_calls; }
-}  // namespace detail
 
 bool typeset_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics) {
   std::vector<Job> jobs;

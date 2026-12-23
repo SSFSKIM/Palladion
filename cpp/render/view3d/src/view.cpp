@@ -366,7 +366,7 @@ bool opaque_fits(const FitContext& c) {
 // Why the view's node is not the one that this frame's data was prepared for, or "".
 std::string mismatch(const SizeContext& c, const FrameData& f) {
   const auto& p = c.nodes.front()->params;
-  if (p[0].hash == f.source->view->hash && p[1].hash == f.source->scene3->hash && p[2].u < f.view3d.steps3d &&
+  if (p[0].hash == f.source->view->hash && p[1].hash == f.source->scene3->hash && p[2].u < f.view3d.steps.size() &&
       f.width == c.width && f.height == c.height)
     return c.nodes.front()->inputs.at(kSurfacePort).size() == f.view3d.surfaces.size()
                ? "" : "the view's list of surfaces does not match the prepared description";

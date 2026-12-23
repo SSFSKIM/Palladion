@@ -8,9 +8,12 @@
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <iterator>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <string>
+#include <type_traits>
 #include <unordered_map>
 
 #include "palladion/eval/bake.h"
@@ -272,15 +275,19 @@ class Preparer {
     return flatbuffers::GetRoot<T>(bytes.data());
   }
 
+  using Named = std::function<std::string()>;  // what a message names, put together only for one
   std::shared_ptr<const Program> compile(std::span<const std::uint32_t> outputs, std::uint32_t params,
-                                         const std::string& what, std::int32_t node) {
+                                         const Named& what, std::int32_t node) {
+    // A package's clips share many expressions, a rate above all: each is compiled once.
+    std::shared_ptr<const Program>& known = programs_[{params, {outputs.begin(), outputs.end()}}];
+    if (known) return known;
     std::string error;
-    auto p = Program::compile(e_.graph, outputs, params, error);
+    auto p = Program::compile(e_.graph, outputs, params, error, facts_);
     if (!p) {
-      invalid(what + ": " + error, node);
+      invalid(what() + ": " + error, node);
       return nullptr;
     }
-    return std::make_shared<const Program>(std::move(*p));
+    return known = std::make_shared<const Program>(std::move(*p));
   }
   /// Whether the value changes with time, or reads another node (whose value only an
   /// evaluation at an instant gives).
@@ -339,23 +346,23 @@ class Preparer {
 
   /// A Value of `components`: a constant, or an expression evaluated once when it
   /// does not depend on time.
-  bool value(S::Value type, const void* v, std::uint32_t components, ValueSource& out, const std::string& what,
+  bool value(S::Value type, const void* v, std::uint32_t components, ValueSource& out, const Named& what,
              std::int32_t node) {
     if (type == S::Value::Constant) {
       const auto* values = static_cast<const S::Constant*>(v)->values();
       if (!values || values->size() != components)
-        return invalid(what + ": " + std::to_string(values ? values->size() : 0) + " components, not " +
+        return invalid(what() + ": " + std::to_string(values ? values->size() : 0) + " components, not " +
                            std::to_string(components),
                        node);
       for (std::uint32_t j = 0; j < components; ++j) out.values[j] = values->Get(j);
       return true;
     }
-    if (type != S::Value::ExprRef || v == nullptr) return invalid(what + ": not a constant or an expression", node);
+    if (type != S::Value::ExprRef || v == nullptr) return invalid(what() + ": not a constant or an expression", node);
     const auto* o = static_cast<const S::ExprRef*>(v)->outputs();
     const std::vector<std::uint32_t> outputs =
         o ? std::vector<std::uint32_t>(o->begin(), o->end()) : std::vector<std::uint32_t>{};
     if (outputs.size() != components)
-      return invalid(what + ": " + std::to_string(outputs.size()) + " components, not " + std::to_string(components),
+      return invalid(what() + ": " + std::to_string(outputs.size()) + " components, not " + std::to_string(components),
                      node);
     auto program = compile(outputs, 0, what, node);
     if (!program) return false;
@@ -396,6 +403,7 @@ class Preparer {
   ir::Diagnostics& d_;
   const S::Composition* comp_ = nullptr;
   std::vector<NodeFacts> facts_;
+  std::map<std::pair<std::uint32_t, std::vector<std::uint32_t>>, std::shared_ptr<const Program>> programs_;  // by parameters and outputs
   std::optional<std::vector<NodeFacts>> through_;  // facts_ with reads' binding times (facts_through_reads)
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::int32_t> resolved_;  // (track, clip) -> predecessor
   std::map<std::pair<std::uint32_t, std::uint32_t>, const S::BakedTrackData*> bakes_;
@@ -577,7 +585,7 @@ bool Preparer::run() {
         auto& rate = rates[row.rate()];
         if (!rate) {
           const std::uint32_t outputs[1] = {row.rate()};
-          rate = compile(outputs, 1, what + " rate", at);
+          rate = compile(outputs, 1, [&] { return what + " rate"; }, at);
           if (!rate) return false;  // reads nothing: a baked sink's value does not, yet (validate.cpp)
         }
         tr.rate = rate;
@@ -604,17 +612,26 @@ bool Preparer::run() {
 
   // A property no node sets, tracks or reads has no step: it keeps the blank node's
   // unset value (and so no read waits on it).
+  const auto runs = [&](const EvalStep& step) {
+    if (step.kind == EvalStep::Kind::Gradient) return e_.nodes[step.node].uses_paint();
+    return step.kind != EvalStep::Kind::Property || e_.active[std::size_t(step.property)];
+  };
+  // Below, the clip graph takes the read graph and all its steps with it; without one they are this order's.
+  const bool parts = !graph->waits.empty() || e_.step_stage;
   e_.order_of.assign(graph->order.size(), -1);
-  for (std::size_t s = 0; s < graph->order.size(); ++s) {
-    const EvalStep& step = graph->order[s];
-    if (step.kind == EvalStep::Kind::Property && !e_.active[std::size_t(step.property)]) continue;
-    if (step.kind == EvalStep::Kind::Gradient && !e_.nodes[step.node].uses_paint()) continue;
-    e_.order_of[s] = std::int32_t(e_.order.size());
-    e_.order.push_back(step);
+  std::size_t running = 0;
+  for (std::size_t s = 0; s < graph->order.size(); ++s)
+    if (runs(graph->order[s])) e_.order_of[s] = std::int32_t(running++);
+  if (parts) {
+    e_.order.reserve(running);
+    std::copy_if(graph->order.begin(), graph->order.end(), std::back_inserter(e_.order), runs);
+  } else {
+    std::erase_if(graph->order, [&](const EvalStep& step) { return !runs(step); });
+    e_.order = std::move(graph->order);
   }
   for (std::uint32_t i = 0; i < graph->unplaced.size(); ++i) e_.nodes[i].unplaced = graph->unplaced[i] != 0;
   // Captures (captures.h): what a clip computes once runs a part of the scene.
-  if (!graph->waits.empty() || e_.step_stage) {  // the step stage computes starts and captures
+  if (parts) {  // the step stage computes starts and captures
     std::vector<Predecessor> preds;
     for (const auto& [at, pred] : resolved_) preds.push_back({at.first, at.second, pred});
     const auto* sv = baked ? baked->solved() : nullptr;
@@ -700,7 +717,7 @@ bool Preparer::node(std::uint32_t i) {
       const PropertyInfo* info = property_info(prop->id());
       if (info == nullptr) return invalid(node_name(i) + ": an unknown property", std::int32_t(i));
       if (!value(prop->value_type(), prop->value(), info->components, p.base[std::size_t(prop->id())],
-                 node_name(i) + "." + std::string(info->name), std::int32_t(i)))
+                 [&] { return node_name(i) + "." + std::string(info->name); }, std::int32_t(i)))
         return false;
     }
 
@@ -995,7 +1012,7 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
         return unsupported(name + ": a 3D curve (z set) needs Curve3D, which is not evaluated yet",
                            std::int32_t(i));
       const std::uint32_t outputs[2] = {c.x(), c.y()};
-      auto program = compile(outputs, 1, name + "'s curve", std::int32_t(i));
+      auto program = compile(outputs, 1, [&] { return name + "'s curve"; }, std::int32_t(i));
       if (!program) return false;
       p.curve_source = &c;
       p.curve = std::move(program);
@@ -1051,7 +1068,7 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
       const auto bytes = e_.container->resource(src.verbs()->index());
       const auto* verbs = flatbuffers::GetRoot<S::PathVerbs>(bytes.data())->verbs();
       if (verbs) x.verbs.assign(verbs->begin(), verbs->end());
-      x.program = compile(x.points, 0, name + "'s points", std::int32_t(i));
+      x.program = compile(x.points, 0, [&] { return name + "'s points"; }, std::int32_t(i));
       if (!x.program) return false;
       // A read's value only an instant gives, and time: realized per instant;
       // otherwise once, here.
@@ -1187,7 +1204,7 @@ bool Preparer::surface(std::uint32_t i, const S::ParametricSurface& s) {
   if (s.u_samples() < 2 || s.v_samples() < 2)
     return invalid(name + ": a parametric surface has at least 2 samples along u and along v", std::int32_t(i));
   const std::uint32_t outputs[3] = {s.x(), s.y(), s.z()};
-  p.surface = compile(outputs, 2, name + "'s surface", std::int32_t(i));
+  p.surface = compile(outputs, 2, [&] { return name + "'s surface"; }, std::int32_t(i));
   if (!p.surface) return false;
   p.surface_varies = varies(outputs);
   p.surface_time = timed(outputs);
@@ -1226,7 +1243,7 @@ bool Preparer::tracks() {
     NodePrep& node = e_.nodes[tr.node()];  // check_tracks checked the reference
     node.track[std::size_t(tr.property())] = std::int32_t(t);
     std::map<std::uint32_t, std::int32_t> preds;
-    const std::string where = node_name(tr.node()) + "." + std::string(info->name);
+    const auto where = [&] { return node_name(tr.node()) + "." + std::string(info->name); };
     for (std::uint32_t c = 0; tr.clips() && c < tr.clips()->size(); ++c) {
       const S::Clip& clip = *tr.clips()->Get(c);
       ClipEval ce;
@@ -1236,7 +1253,7 @@ bool Preparer::tracks() {
       ce.absolute = clip.mode() == S::ClipMode::Absolute;
       ce.released = clip.release();
       ce.kind = clip.content_type();
-      const std::string what = where + " clip " + std::to_string(c);
+      const auto what = [&] { return where() + " clip " + std::to_string(c); };
       switch (ce.kind) {
         case S::ClipContent::Tween: {
           const S::Tween& tw = *clip.content_as_Tween();
@@ -1244,18 +1261,20 @@ bool Preparer::tracks() {
           if (ce.from_current) {
             auto it = resolved_.find({t, c});
             if (it == resolved_.end())
-              return invalid(what + ": from_current() was not resolved; the package skipped the track stage",
+              return invalid(what() + ": from_current() was not resolved; the package skipped the track stage",
                              std::int32_t(tr.node()));
             preds[c] = it->second;
-          } else if (!value(tw.from_type(), tw.from(), out.components, ce.from, what + " from",
+          } else if (!value(tw.from_type(), tw.from(), out.components, ce.from, [&] { return what() + " from"; },
                             std::int32_t(tr.node()))) {
             return false;
           }
-          if (!value(tw.to_type(), tw.to(), out.components, ce.to, what + " to", std::int32_t(tr.node()))) return false;
+          if (!value(tw.to_type(), tw.to(), out.components, ce.to, [&] { return what() + " to"; },
+                     std::int32_t(tr.node())))
+            return false;
           ce.reads = ce.from.reads || ce.to.reads;
           if (tw.rate() != kNone) {
             const std::uint32_t rate[1] = {tw.rate()};
-            ce.rate = compile(rate, 1, what + " rate", std::int32_t(tr.node()));
+            ce.rate = compile(rate, 1, [&] { return what() + " rate"; }, std::int32_t(tr.node()));
             if (!ce.rate) return false;
             ce.reads = ce.reads || reads(rate);
           }
@@ -1266,7 +1285,7 @@ bool Preparer::tracks() {
               clip.content_as_ExprClip()->value() ? clip.content_as_ExprClip()->value()->outputs() : nullptr;
           const std::vector<std::uint32_t> outputs =
               o ? std::vector<std::uint32_t>(o->begin(), o->end()) : std::vector<std::uint32_t>{};
-          if (outputs.size() != out.components) return invalid(what + ": component count", std::int32_t(tr.node()));
+          if (outputs.size() != out.components) return invalid(what() + ": component count", std::int32_t(tr.node()));
           ce.expr = compile(outputs, 1, what, std::int32_t(tr.node()));
           if (!ce.expr) return false;
           ce.reads = reads(outputs);
@@ -1280,7 +1299,7 @@ bool Preparer::tracks() {
           const std::vector<std::uint32_t> outputs =
               o ? std::vector<std::uint32_t>(o->begin(), o->end()) : std::vector<std::uint32_t>{};
           if (outputs.size() != (warp ? 2u : out.components))
-            return invalid(what + ": component count", std::int32_t(tr.node()));
+            return invalid(what() + ": component count", std::int32_t(tr.node()));
           // A ProgressClip: progress, the current value, elapsed seconds (C3 AD13).
           ce.expr = compile(outputs, warp ? 3 : 2 + out.components, what, std::int32_t(tr.node()));
           if (!ce.expr) return false;
@@ -1294,7 +1313,7 @@ bool Preparer::tracks() {
           } else {
             auto it = resolved_.find({t, c});
             if (it == resolved_.end())
-              return invalid(what + ": the current value was not resolved; the package skipped the track stage",
+              return invalid(what() + ": the current value was not resolved; the package skipped the track stage",
                              std::int32_t(tr.node()));
             preds[c] = it->second;
           }
@@ -1304,7 +1323,7 @@ bool Preparer::tracks() {
           auto it = bakes_.find({t, c});
           if (it != bakes_.end()) {
             if (it->second->dims() != out.components)
-              return invalid(what + ": its bake's dimensions", std::int32_t(tr.node()));
+              return invalid(what() + ": its bake's dimensions", std::int32_t(tr.node()));
             ce.baked = it->second;
           } else if (e_.defer_missing_bakes) {
             // Nothing stands in for the bake (EvaluatorOptions): NaN, refused where reached.
@@ -1317,7 +1336,7 @@ bool Preparer::tracks() {
             ce.baked = flatbuffers::GetRoot<S::BakedTrackData>(e_.nan_bakes.back().data());
             e_.unbaked.push_back({tr.node(), t, c, tr.property()});
           } else {
-            return invalid(what + ": the Spring has no bake; the package skipped the bake stage",
+            return invalid(what() + ": the Spring has no bake; the package skipped the bake stage",
                            std::int32_t(tr.node()));
           }
           auto r = resolved_.find({t, c});
@@ -1346,7 +1365,7 @@ bool Preparer::tracks() {
             const auto* o = step ? step->outputs() : nullptr;
             const std::vector<std::uint32_t> outputs =
                 o ? std::vector<std::uint32_t>(o->begin(), o->end()) : std::vector<std::uint32_t>{};
-            if (outputs.size() != out.components) return invalid(what + ": component count", std::int32_t(tr.node()));
+            if (outputs.size() != out.components) return invalid(what() + ": component count", std::int32_t(tr.node()));
             ce.expr = compile(outputs, 3 + out.components, what, std::int32_t(tr.node()));
             if (!ce.expr) return false;
             ce.store = std::int32_t(e_.step_samples.size());
@@ -1365,25 +1384,25 @@ bool Preparer::tracks() {
             break;
           }
           if (it == bakes_.end())
-            return invalid(what + ": the StepClip has no bake; the package skipped the bake stage",
+            return invalid(what() + ": the StepClip has no bake; the package skipped the bake stage",
                            std::int32_t(tr.node()));
           const S::BakedTrackData& data = *it->second;
-          if (data.dims() != out.components) return invalid(what + ": its bake's dimensions", std::int32_t(tr.node()));
+          if (data.dims() != out.components) return invalid(what() + ": its bake's dimensions", std::int32_t(tr.node()));
           const std::int64_t F = e_.grid.frame_start(1);
           if (data.step() != F)
-            return invalid(what + ": its bake's samples are " + std::to_string(data.step()) +
+            return invalid(what() + ": its bake's samples are " + std::to_string(data.step()) +
                                " Flicks apart, not a frame's " + std::to_string(F),
                            std::int32_t(tr.node()));
           const std::int64_t frames = (ce.end - ce.start) / F, samples = data.values()->size() / data.dims();
           if (samples != frames + 1)
-            return invalid(what + ": its bake has " + std::to_string(samples) + " samples, not one per frame of its " +
+            return invalid(what() + ": its bake has " + std::to_string(samples) + " samples, not one per frame of its " +
                                std::to_string(frames) + " and its start (" + std::to_string(frames + 1) + ")",
                            std::int32_t(tr.node()));
           ce.baked = &data;
           break;
         }
         default:
-          return invalid(what + ": no content", std::int32_t(tr.node()));
+          return invalid(what() + ": no content", std::int32_t(tr.node()));
       }
       out.clips.push_back(std::move(ce));
     }
@@ -1391,12 +1410,12 @@ bool Preparer::tracks() {
     // clip's predecessor, whatever the clip's kind: it holds nothing to start from.
     for (std::uint32_t c = 0; c < out.clips.size(); ++c)
       if (out.clips[c].released && out.clips[c].end == out.clips[c].start)
-        return invalid(where + ": clip " + std::to_string(c) + " is released and has zero length",
+        return invalid(where() + ": clip " + std::to_string(c) + " is released and has zero length",
                        std::int32_t(tr.node()));
     for (auto it = resolved_.lower_bound({t, 0}); it != resolved_.end() && it->first.first == t; ++it)
       if (it->second >= 0 && std::uint32_t(it->second) < out.clips.size() &&
           out.clips[std::uint32_t(it->second)].released)
-        return invalid(where + ": clip " + std::to_string(it->first.second) + "'s predecessor, clip " +
+        return invalid(where() + ": clip " + std::to_string(it->first.second) + "'s predecessor, clip " +
                            std::to_string(it->second) + ", is released: it holds nothing to start from",
                        std::int32_t(tr.node()));
     std::vector<std::int64_t> starts, ends;
@@ -1413,7 +1432,7 @@ bool Preparer::tracks() {
       const ClipEval& a = out.clips[out.index.by_start[k - 1]];
       const ClipEval& b = out.clips[out.index.by_start[k]];
       if (b.start < a.end)
-        return invalid(where + ": absolute clips " + std::to_string(out.index.by_start[k - 1]) + " and " +
+        return invalid(where() + ": absolute clips " + std::to_string(out.index.by_start[k - 1]) + " and " +
                            std::to_string(out.index.by_start[k]) + " overlap",
                        std::int32_t(tr.node()));
     }
@@ -2616,6 +2635,19 @@ std::vector<std::int64_t> SceneEvaluator::step_times(std::int64_t frame, const S
   std::vector<std::int64_t> out;
   for (std::uint32_t s = 0; s < shutter.steps; ++s) out.push_back(step_time(impl_->grid, frame, shutter, s));
   return out;
+}
+
+void SceneEvaluator::release_scratch() const {
+  const auto drop = [](std::mutex& mutex, auto& kept) {
+    std::remove_reference_t<decltype(kept)> gone;  // freed outside the lock
+    const std::lock_guard lock(mutex);
+    gone.swap(kept);
+  };
+  drop(impl_->states.mutex, impl_->states.kept);
+  drop(impl_->scratch.mutex, impl_->scratch.free);
+  drop(impl_->scratch.mutex, impl_->scratch.free_done);
+  drop(impl_->step_scratch.mutex, impl_->step_scratch.free);
+  drop(impl_->builder_scratch.mutex, impl_->builder_scratch.free);
 }
 
 std::optional<std::span<const std::uint8_t>> SceneEvaluator::resource(const ir::Hash& hash) const {

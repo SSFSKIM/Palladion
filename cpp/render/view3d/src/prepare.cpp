@@ -405,6 +405,30 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
   for (size_t i = 0; i < margins.size(); ++i) pad_box(p.glyphs[i].box, margins[i]);
 }
 
+// The steps' mean light, for one picture of a scene in which nothing else changes.
+void add_mean_light(PreparedView& p) {
+  StepUniforms mean = p.steps[0];
+  double env[3]{}, e[kMaxLights][3]{};
+  for (const StepUniforms& u : p.steps)
+    for (size_t c = 0; c < 3; ++c) {
+      env[c] += u.env[c];
+      for (size_t l = 0; l < p.lights; ++l) e[l][c] += u.lightE[l][c];
+    }
+  for (size_t c = 0; c < 3; ++c) {
+    mean.env[c] = float(env[c] / p.steps3d);
+    for (size_t l = 0; l < p.lights; ++l) mean.lightE[l][c] = float(e[l][c] / p.steps3d);
+  }
+  for (size_t l = 0; l < p.lights; ++l)
+    for (const StepUniforms& u : p.steps)  // a step at which it is out has no direction
+      if (u.lightDir[l][0] != 0 || u.lightDir[l][1] != 0 || u.lightDir[l][2] != 0) {
+        std::copy_n(u.lightDir[l], 3, mean.lightDir[l]);
+        break;
+      }
+  p.steps.push_back(mean);
+  p.records.resize(p.records.size() + p.record_count);
+  std::copy_n(p.records.begin(), p.record_count, p.records.end() - p.record_count);
+}
+
 PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSettingsT& settings,
                      const ResourceFn& resources, SlugCache& shapes) {
   const auto& s = *desc.scene3;
@@ -446,6 +470,7 @@ PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSe
   }
   const auto slots = pack_cards(p, s, resources, shapes);
   write_records(p, s, *desc.view, slots, width, height);
+  if (p.steps3d > 1 && scene::moving_steps(desc) == 1 && scene::only_dims(s)) add_mean_light(p);
   return p;
 }
 
