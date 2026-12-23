@@ -1,6 +1,6 @@
 # A table of rows: many of one kind under one record
 
-Format page for the ledger's row "A table of rows with columns" (settled 2026-12-24 by the schema's owner). Written by `C5-3d-content`, for reading by `C2-shapes-svg` (2D), `gpu-driven-rendering`, `3d-light`, `C12-package-shaders` and `cinematic-rendering` before it is frozen. Status: **proposed**, second draft: read by `gpu-driven-rendering`, `cinematic-rendering` and `C12-package-shaders` (2026-12-24), whose changes are in; what this page adds to the ledger's row is marked **new**.
+Format page for the ledger's row "A table of rows with columns" (settled 2026-12-24 by the schema's owner). Written by `C5-3d-content`, for reading by `C2-shapes-svg` (2D), `gpu-driven-rendering`, `3d-light`, `C12-package-shaders` and `cinematic-rendering` before it is frozen. Status: **read by all of them and `C4-frame-output` (2026-12-24), their changes in; to be frozen with the schema change that brings it.** What this page adds to the ledger's row is marked **new**.
 
 ## What it is for
 
@@ -23,7 +23,7 @@ enum ColumnKind : ubyte {
   Number = 0,  // width 1 to 4; linear
   Place = 1,   // width 2 or 3, in the coordinates of its user; linear
   Turn = 2,    // width 4, a quaternion x, y, z, w; the shorter way round, of length 1
-  Color = 3,   // width 3 or 4, sRGB-encoded with straight alpha, as 2D colours are; mixed as light
+  Color = 3,   // width 3 or 4, sRGB-encoded with straight alpha, as 2D colours are; linear in the encoded values, as a clip on FillColor mixes them
   Light = 4,   // width 3 or 4, linear light, as a material's colours are; linear
   Whole = 5,   // width 1 to 4; not mixed: the earlier sample's. Which of several shapes, whether it is shown, a category
 }
@@ -75,15 +75,14 @@ In `expr.fbs`: `ExprOp.Column = 41`: `index` names the ColumnRead. Without `a` i
 
 | Kind | Mixed |
 |---|---|
-| Number, Place | x + (y - x) w |
+| Number, Place, Color | x + (y - x) w |
 | Turn | y or -y, whichever has a dot product with x that is not negative; the linear mix, divided by its length |
 | Light | of width 4 by its alpha: the mix of the colours times their alphas, over the mix of the alphas; where that is 0, x's colour |
-| Color | as Light, on the decoded colours, and encoded again: the leaf gives encoded values |
 | Whole | x |
 
 **`sample_time` (new)** plays a simulation slower, backwards, or holds it, without touching its bytes. A simulation at 24 a second in a film of 60 needs only its `sample_step`.
 
-**Formulas** take `Param` 0 the row and 1 the author's number, both exact in 32 bits (how many rows there are never changes, so a writer puts it in as a constant); time; reads, not captured; and the table's other columns or another table's. They are worked out at each moment of the shutter by itself. A crowd that goes from one arrangement to another is `a + (b - a) * tracker`, and needs no clip on a table. Columns that go round in a circle are refused, which also rules out a sum that runs along the rows: such a column is worked out in the script, as constants or samples.
+**Formulas** take `Param` 0 the row and 1 the author's number, both exact in 32 bits (how many rows there are never changes, so a writer puts it in as a constant); time; reads, not captured; and the table's other columns or another table's. They are worked out at each moment of the shutter by itself. A crowd that goes from one arrangement to another is `a + (b - a) * tracker`, and needs no clip on a table. Columns that go round in a circle are refused, which also rules out a sum that runs along the rows: such a column is worked out in the script, as constants or samples. Charts will want a column made from all the rows of another, a running sum, a total, a rank; it is expected as a fourth ColumnSource, so nobody should build it beside the table.
 
 **Reading another row (new).** An edge of a network reads the places of the two nodes it joins, a bar the one before it, and a label or a camera follows one copy. All are the one leaf with `a`. A script's `field[1042]` is turned into its row when the package is written.
 
@@ -99,23 +98,24 @@ Not part of the table; here to test that it fits.
 
 | User | What a row is | What it says beside the table |
 |---|---|---|
-| `Copies`, 3D and 2D (one node) | a copy of one of its children | the columns for place, turn, size (one or per axis), shown, which child, and in 2D the paint order; the row's order where none is given |
-| Letters moved one by one | an item of a Text or an Equation, in reading order | shift, turn, size, opacity and colour as expressions with the leaf |
-| Labels beside the copies | a copy whose child is a Text, screen-facing, at the same table's places | the words by "which child", or a number by the leaf |
+| `Copies`, 3D and 2D (one node) | a copy of one of its children | the columns for place, turn (a `Turn`, or in 2D one angle, a `Number` of width 1, which may go round more than once), size (one or per axis), shown, which child. In 2D also the paint order, a column of any source, sorted for each frame, ties by the row; without one it is the row's order. A copy is painted whole before the next |
+| Letters, words and lines moved one by one | a glyph, a word, a line or a named part, as the user says: a typeset item brings the numbers of all of them, and the leaf with `a` reads the row | shift, turn, size, opacity and colour as expressions with the leaf; an item whose row does not exist stays as it is |
+| Labels beside the copies | a line of one Text, which takes its place from its row; 200 names are one node | for copies in 3D the place on the screen by `scene.camera.project(...)`, which takes the row's three numbers as expressions. Icons are copies, by which child |
 | Edges of a network | an edge, in a table of its own | its two ends by the leaf with `a` over the nodes' table |
 | Point clouds, later | a point | place, width, colour |
 | A `P1` simulation or an import (USD's `PointInstancer`) | a body, a particle | one TableSample a step |
 
-`casts_shadows`, two-sidedness and whether a thing is transparent belong to what is copied. At first `Copies` refuses a lamp in it, and a change of shape for each copy.
+`casts_shadows`, two-sidedness and whether a thing is transparent belong to what is copied. At first `Copies` refuses, as not drawn yet, a change of shape for each copy, an opacity for each copy in 3D (size or shown takes one away), and a lamp in what is copied, which the street's lamps will want: place and shown from the table, brightness by the leaf.
 
 ## For the engine
 
 Advisory.
 
-- **A row keeps its place.** The rows that are not there are not left out by closing the ranks: a copy's triangles are numbered by its row, so that a triangle has one number at a shutter's opening, middle and closing, in motion, in a pick and at a ray's hit. One function of row and moment gives a row's values and whether it is there, for raster, rays and motion alike; what leaves rows out comes after it. "There" is a bit of its own and no NaN, which neither backend's compiler promises to keep, and "not finite" is asked of the bits.
+- **A row keeps its place.** The rows that are not there are not left out by closing the ranks: a copy's triangles are numbered by its row, so that a triangle has one number at a shutter's opening, middle and closing, in motion, in a pick and at a ray's hit. In the ray structure it keeps its slot and is masked out moment by moment. One function of row and moment gives a row's values and whether it is there, for raster, rays and motion alike; what leaves rows out comes after it. "There" is a bit of its own and no NaN, which neither backend's compiler promises to keep, and "not finite" is asked of the bits.
 - **From a row to its values in a sample** that names its rows: a bit for each row and a count every 32 rows, made as the resource is loaded. One read, no search.
-- **Layout:** a column is `width` words of 32 bits a row, with an offset, a stride and a stride from step to step; constants lie once and samples stream by the frame. Places are kept from one origin a table, the middle of its bound, fixed as it is loaded: one that followed the camera would write every place again each frame. A table too large for that is cut into parts with an origin each.
-- **A bound** over all rows and the mean colour by area are needed on the processor before a frame is recorded; for constants and samples the build can work them out.
+- **Layout:** a column is `width` words of 32 bits a row, with an offset, a stride and a stride from step to step; constants lie once and samples stream by the frame. Places are kept from one origin a table, the middle of its bound rounded to 64 m, fixed as it is loaded: one that followed the camera would write every place again each frame. The ray structure's own origin is the camera's place rounded to 64 m, so what lies between the two is exact in 32 bits, and raster and rays make the same one addition. A table too large for that is cut into parts with an origin each.
+- **A hash for each column** of its values in the frame. The user says which columns are shape (place, turn, size, shown, which child) and which are look, so that a tint that changes makes no shadow and no structure again. And of the shape columns, asked ahead without working out a row, the times at which they change: constants never, samples where two differ, a formula where what it reads changes. One answer for the whole table is enough at first.
+- **A bound** over all rows and the mean colour by area are needed on the processor before a frame is recorded; for constants and samples the build can work them out, and a formula's colour is taken over all rows at the scene's start.
 - **Another row of a formula column** is that column's formula, written in at row `a`, in the same pass.
 - **The leaf in a copied surface's formula** makes the shape one of each copy's own: 1,000 copies are 1,000 evaluations. What differs only in place, turn, size or colour says so there.
 - **Limits of today, refused by name:** 2^22 values a step for a stored result; rows times triangles below 2^32 for solid things and 2^28 for see-through ones.
@@ -137,9 +137,3 @@ scene.add(view.label("the oldest", at=field[17]))
 ## Refusals
 
 `TABLE_INVALID`, with the table's and the column's name: no rows or over 2^24; a name that is empty or used twice; a width that the kind does not have; a source without its data, or with another's; data of another length than its rows times its width; numbers that are not unique; a sample's rows that are not ascending or not among the table's; values that are not finite; formulas in a circle; a leaf without a row where there is no copy; a ColumnRead of no table, column or component. `NOT_DRAWN_YET`: a user or a use of the leaf that the engine does not have yet.
-
-## Open
-
-1. `C2-shapes-svg`: is the row's order as paint order, or a column that the user names, enough for crowds that overlap? Is an item's place in reading order the right row for letters, also where the text itself changes?
-2. `C4-frame-output`: a label's place on the screen from a row's place is the camera's projection applied to three numbers, as `ReadChannel.Seen` applies it to a node. Can an expression have it for a row?
-3. `3d-light`: is one function of row and moment what the ray structure wants?
