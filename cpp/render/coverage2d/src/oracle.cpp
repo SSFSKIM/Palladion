@@ -1019,8 +1019,10 @@ namespace {
 // y whose bit k is set in `same`, which all have the walk's value; an empty tile's only where the step lies on a base.
 // Pixels of a row without an edge that the same draws of one colour each cover are walked once. This also checks that a stored record is sufficient: no flatten, winding, cut or classification
 // here. With `split`, a pixel that one edge meets is walked as two fragments, the samples of kInside inside it and the
-// others outside, which weigh by the edge's coverage (`split` of the sink, 2^-16) and not by their count.
+// others outside, which weigh by the edge's coverage (`split` of the sink, 2^-16) and not by their count; of any other
+// pixel it is kByCount.
 constexpr uint64_t kInside = 0xffffffffu;
+constexpr uint32_t kByCount = UINT32_MAX;
 template <class Sink>
 void walk_record(Coverage coverage, const Paints& paints, bool split, Sink&& sink) {
   const GroupTable none;
@@ -1091,7 +1093,7 @@ void walk_record(Coverage coverage, const Paints& paints, bool split, Sink&& sin
       done |= same;
       const bool complex = cx && ((cx[q/32] >> (q%32)) & 1);
       const bool two = split && !complex && std::ranges::any_of(list, [&](const Cursor& c) { return c.rows && c.rows[q/16] >> (16 + q%16) & 1; });
-      uint32_t inside = 65536;
+      uint32_t inside = kByCount;
       walk.start(complex || two, paints.base);
       for (auto& cmd : list) {
         if (cmd.entry >= kBorder) {
@@ -1112,7 +1114,7 @@ void walk_record(Coverage coverage, const Paints& paints, bool split, Sink&& sin
         } else if (complex || two) walk.samples(paint, ~0ull);
         else walk.area(paint, 65536, 15);
       }
-      if (y < h && (same &= in_frame)) sink(left, y, same, walk, two ? inside : 65536u);
+      if (y < h && (same &= in_frame)) sink(left, y, same, walk, inside);
     }
   }
 }
@@ -1153,7 +1155,7 @@ Cells cells_of(Coverage coverage, const Paints& paints, const CellMean& how) {
       };
       if (const Frags* f = walk.fragments()) {
         for (int k = 0; k < kFragments; ++k)
-          if (const uint64_t m = f->fm[k]) add(f->fc[k], inside == 65536 ? uint32_t(std::popcount(m)) << 10 : m & kInside ? inside : 65536 - inside);
+          if (const uint64_t m = f->fm[k]) add(f->fc[k], inside == kByCount ? uint32_t(std::popcount(m)) << 10 : m & kInside ? inside : 65536 - inside);
       } else add(walk.color(), 65536);
       for (size_t k = 0; k < 4; ++k) c[k] = uint32_t((lit[k] + 32768) >> 16);
       if (how.encoded) {
