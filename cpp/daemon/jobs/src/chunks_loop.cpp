@@ -76,7 +76,7 @@ class LastScene {
  public:
   using Workers = std::shared_ptr<source::SceneWorkers>;
   Workers get(std::uint32_t package, const ChunkPackage& from,
-              const std::shared_ptr<const render::exprnodes::Package>& formulas) {
+              const source::Brought& brought) {
     std::promise<Workers> opened;
     std::shared_future<Workers> scene;
     bool here = false;
@@ -86,7 +86,7 @@ class LastScene {
       scene = scene_;
     }
     if (here) try {
-        opened.set_value(std::make_shared<source::SceneWorkers>(opened_scene(from.file), formulas));
+        opened.set_value(std::make_shared<source::SceneWorkers>(opened_scene(from.file), brought));
       } catch (...) {
         opened.set_exception(std::current_exception());
       }
@@ -258,8 +258,8 @@ class LoopChunks final : public ChunkPath {
         source::Shot s;
         if (a_.packages.size() > 1) s.name = of.file.path.string();
         s.duration = of.facts.frames;
-        s.open = [scenes = scenes_, package = f.package, of, formulas = order.plans[f.package]->formulas] {
-          return scenes->get(package, of, formulas);
+        s.open = [scenes = scenes_, package = f.package, of, brought = order.plans[f.package]->brought] {
+          return scenes->get(package, of, brought);
         };
         shots.push_back(std::move(s));
         out.packages.push_back(f.package);
@@ -283,16 +283,16 @@ class LoopChunks final : public ChunkPath {
     return out;
   }
 
-  // The formulas of every package that files are made of, for the one registry a job has.
-  static std::shared_ptr<const render::exprnodes::Package> formulas_of(const ChunkOrder& order) {
-    std::vector<std::shared_ptr<const render::exprnodes::Package>> all;
+  // What every package that files are made of brings, for the one registry a job has.
+  static source::Brought brought_by(const ChunkOrder& order) {
+    std::vector<source::Brought> all;
     for (const PackagePlan& p : order.plans)
-      if (p) all.push_back(p->formulas);
-    return all.size() == 1 ? all[0] : render::exprnodes::Package::join(all);
+      if (p) all.push_back(p->brought);
+    return source::join(all);
   }
 
   void drawn(const ChunkOrder& order, ChunkCounts& out) {
-    const LoopRequest::Making by = by_.make(formulas_of(order));
+    const LoopRequest::Making by = by_.make(brought_by(order));
     if (a_.sink == "hardware") hardware(order, by, out);
     else readback(order, by, out);
   }

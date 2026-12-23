@@ -31,6 +31,7 @@
 #include "path_hasher.h"
 #include "program.h"
 #include "readers.h"
+#include "shaders.h"
 
 namespace palladion::scene::detail {
 
@@ -274,6 +275,8 @@ class Writer {
   const std::vector<eval::EvaluatedPath::Refusal>& refusals() const { return refusals_; }
   /// Whether every overlay draw's transform and scene map is finite (validate_snapshot's rule).
   bool overlay_finite() const { return finite_; }
+  /// Whether every value of an effect is a finite number.
+  bool effects_finite() const { return effects_finite_; }
 
  private:
   static constexpr std::size_t kResident = std::size_t(-1);  // a scene index: the resident scene
@@ -528,6 +531,8 @@ class Writer {
   std::vector<Placed> cards3_;  // parallel to scene3_'s cards
   std::vector<CameraStep> camera_steps_;
   float exposure_ = 0;
+  std::vector<std::shared_ptr<const ShaderCall>> effects_;  // at the frame's instant
+  bool effects_finite_ = true;
   std::optional<eval::LightSteps> light_;  // a frame with a 3D draw or card: its light, step by step
   std::vector<std::optional<EvaluatedScene>> own_full_;  // full_node's, by scene, when the frame lends none
   std::vector<std::uint32_t> chain_;  // exact_values' scratch: a node and its ancestors below the group
