@@ -178,11 +178,14 @@ struct Resolution {
   /// instance to host it: the frame's unit writes it into the store and reads it there, so the frame's works share
   /// scratch with its producer's. Another frame that reads it then waits for the whole of this one. Whatever it is, the
   /// product is a published one to everything but its unit: no match elides it, it is neither recycled nor granted a
-  /// region, and no run of regional nodes goes through it. An instance refuses, by name, one it cannot host: a product a
-  /// producer unit of its own reads (that unit comes before the frame's); any in a retry whose frame unit completed; and
-  /// any of a frame whose judged works, kept ones included, can report more capacities than one verdict holds
-  /// (kMaxCapacitiesPerSegment), since a unit that hosts is one judged segment.
+  /// region, and no run of regional nodes goes through it. It is a permission: the instance decides, once, which of
+  /// these the frame's unit writes, and any may still be given a unit of its own (L4 has the rules). Unit::products is
+  /// the only record of what it hosts.
   bool own_unit = true;
+  /// Read: whether the product was trusted when this was answered: every submission that wrote it is final and clean. It
+  /// never goes back. An instance hosts (own_unit) only if every product it reads from the store was; false is always
+  /// safe and costs only the hosting. Not read on Publish and Keep.
+  bool trusted = false;
 };
 
 /// Read it, produce it here and publish it, or produce it here and keep it; with single flight, the store's budget and
@@ -254,6 +257,9 @@ class LocalResolver final : public Resolver {
   std::function<Answer(const ProductRequest&)> policy;
   /// Resolution::own_unit of what it publishes; empty: every product has a unit of its own.
   std::function<bool(const ProductRequest&)> own_unit;
+  /// Test-only: where it says false, a Read is answered not trusted (Resolution::trusted). Empty, or true: trusted once
+  /// the product is complete, as it is here: its verdict was given before it settled.
+  std::function<bool(const ProductRequest&)> trusted;
   std::shared_ptr<gpu::Product> find(const ir::Hash& key) const;
   /// Every key asked, in order (a test's record of what was asked again).
   const std::vector<ir::Hash>& asked() const { return asked_; }

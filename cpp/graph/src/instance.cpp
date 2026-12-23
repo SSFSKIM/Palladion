@@ -77,7 +77,7 @@ Resolution LocalResolver::resolve(const ProductRequest& r) {
   if (auto it = store_.find(r.key); it != store_.end()) {
     Held& h = it->second;
     switch (h.product->state()) {
-      case gpu::ProductState::Complete:
+      case gpu::ProductState::Complete: return {Answer::Read, h.product, h.split, true, !trusted || trusted(r)};
       case gpu::ProductState::Producing: return {Answer::Read, h.product, h.split};
       case gpu::ProductState::Empty:
         if (same_components(*h.product, r.components)) {
