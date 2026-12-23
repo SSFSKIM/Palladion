@@ -79,7 +79,7 @@ void upload(const CpuContext& c) {
   const auto& f = *regions::FrameContext::from(c.frame).producers.view;
   const auto& steps = f.source->view->steps;
   const U k = c.nodes.front()->params[2].u;
-  const SurfaceCamera camera = surface_camera(steps[std::min<std::size_t>(k, steps.size() - 1)], f.width, f.height);
+  const SurfaceCamera camera = surface_camera(steps[std::min<std::size_t>(k, steps.size() - 1)], f.width, f.height, raster_step::target_of(f, c.width, c.height).margin);
   std::memcpy(c.stream[0].data() + sizeof(StepUniforms), &camera, sizeof camera);
   const gpu::BumpCounterWords pool{0, U(c.sizes.output_bytes[0][SurfacesRest] / 4), 0, 0};
   std::memcpy(c.stream[Initial].data(), &pool, sizeof pool);
@@ -127,7 +127,7 @@ std::vector<std::uint32_t> chunk_draws(const FrameData& f) {
 }
 
 namespace {
-void add_kind(Registry& r, std::string id, U divide, Reuse reuse) {
+void add_kind(Registry& r, std::string id, Grid grid, Reuse reuse, bool wide = false) {
   const NodeKind* view = r.kind("engine.view3d");
   if (!view) throw std::logic_error("register_surfaces_kind: after the engine's kinds");
   NodeKind k;
@@ -136,8 +136,20 @@ void add_kind(Registry& r, std::string id, U divide, Reuse reuse) {
   k.inputs = view->inputs;
   k.params = view->params;
   Raster raster;
-  raster.grid = Grid::frame(1, divide);
+  raster.grid = grid;
   k.output = fixed({Domain::Data, Structure::PerPixel, Coverage::None, raster});
+  if (wide) {
+    for (const char* side : {"width", "height"}) {
+      ParamDecl p;
+      p.name = side, p.type = ParamType::U32, p.shape = true;
+      k.params.push_back(p);
+    }
+    k.output = [raster](const TypeArgs& a) {
+      ProductType t{Domain::Data, Structure::PerPixel, Coverage::None, raster};
+      t.raster.grid = Grid::extent(a.params[3].u, a.params[4].u);
+      return t;
+    };
+  }
   k.reuse = reuse;
   std::string error;
   if (!r.add_kind(std::move(k), &error)) throw std::logic_error("register_surfaces_kind: " + error);
@@ -154,7 +166,8 @@ void register_surfaces_kind(Registry& r) {
                       {texture("k", gpu::Format::RG32Uint, ""), texture("s", gpu::Format::RG32Uint, "k"), texture("more", gpu::Format::R32Uint, "k"),
                        {"rest", gpu::SlotKind::Bytes, gpu::Format::Undefined, 0, 16, gpu::Memory::Scratch, "k"}},
                       "", false}, &error));
-  add_kind(r, kSurfaces, 1, Reuse::Shared);
+  add_kind(r, kSurfaces, Grid::frame(), Reuse::Shared);
+  add_kind(r, kWideSurfaces, Grid::frame(), Reuse::Frame, true);
 }
 
 namespace {
@@ -184,11 +197,11 @@ void implement(Registry& r, std::string kind) {
 }
 }  // namespace
 
-void register_surfaces(Registry& r) { implement(r, kSurfaces); }
+void register_surfaces(Registry& r) { implement(r, kSurfaces), implement(r, kWideSurfaces); }
 
 std::string key_surfaces(U divide) { return kKeySurfaces + std::to_string(divide); }
 void register_key_surfaces(Registry& r) {
-  for (U k = 1; k <= kMostDivide; ++k) add_kind(r, key_surfaces(k), k, Reuse::Frame), implement(r, key_surfaces(k));
+  for (U k = 1; k <= kMostDivide; ++k) add_kind(r, key_surfaces(k), Grid::frame(1, k), Reuse::Frame), implement(r, key_surfaces(k));
 }
 
 }  // namespace palladion::render::view3d

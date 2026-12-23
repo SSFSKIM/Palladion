@@ -82,25 +82,25 @@ Bytes bytes(const FrameData& f) {
          (lobes(f) ? light::lobe_table().size_bytes() : 0);
 }
 
-void put(const FrameData& f, U k, std::byte* to) {
+void put(const FrameData& f, U k, U light, U width, std::byte* to) {
   const auto& cameras = f.source->view->steps;
-  const SurfaceCamera camera = surface_camera(cameras[std::min<std::size_t>(k, cameras.size() - 1)], f.width, f.height);
+  const SurfaceCamera camera = surface_camera(cameras[std::min<std::size_t>(k, cameras.size() - 1)], f.width, f.height, (width - f.width) / 2);
   std::memcpy(to, &camera, sizeof camera);
   to += sizeof camera;
   // The step's own light, exposed as the step has it, with the size that the scene gives the lamp.
-  const StepUniforms& step = f.view3d.steps.at(k);
+  const StepUniforms& step = f.view3d.steps.at(light);
   for (U l = 0; l < f.view3d.lights; ++l) {
     const auto& d = step.lightDir[l];
     const auto& e = step.lightE[l];
     const scene::Lamp& of = f.source->scene3->lamps[l];
     const light::LampRecord lamp =
         of.kind == schema::LightKind::Rectangle
-            ? light::rectangle(of.value.at(std::min(k, f.view3d.steps3d - 1)).place, of.width, of.height, of.two_sided, {e[0], e[1], e[2]}, 1, 1)
+            ? light::rectangle(of.value.at(std::min(light, f.view3d.steps3d - 1)).place, of.width, of.height, of.two_sided, {e[0], e[1], e[2]}, 1, 1)
             : light::directional({d[0], d[1], d[2]}, {e[0], e[1], e[2]}, 1, of.angular_size, 1);
     std::memcpy(to, &lamp, sizeof lamp);
     to += sizeof lamp;
   }
-  if (!f.view3d.around.empty()) std::memcpy(to, &f.view3d.around.at(k), sizeof(AroundLight)), to += sizeof(AroundLight);
+  if (!f.view3d.around.empty()) std::memcpy(to, &f.view3d.around.at(light), sizeof(AroundLight)), to += sizeof(AroundLight);
   if (const auto table = light::lobe_table(); lobes(f)) std::memcpy(to, table.data(), table.size_bytes());
 }
 
@@ -161,7 +161,17 @@ void register_lit_kind(Registry& r) {
   k.inputs = {view->inputs.at(0), seen, shares, around};
   k.params = view->params, k.output = view->output;
   k.ids = view->ids, k.reuse = view->reuse;
+  NodeKind wide = k;
   require(r.add_kind(std::move(k), &error));
+  const NodeKind* surfaces = r.kind(kWideSurfaces);
+  wide.id = kWideLit;
+  wide.stage = surfaces->stage, wide.conversion = surfaces->conversion;
+  wide.output = as_port(lit_step::Seen);
+  ParamDecl lit_as;
+  lit_as.name = "light", lit_as.type = ParamType::U32;
+  wide.params.push_back(lit_as);
+  wide.ids = false, wide.reuse = surfaces->reuse;
+  require(r.add_kind(std::move(wide), &error));
 }
 
 }  // namespace palladion::render::view3d

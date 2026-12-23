@@ -40,15 +40,9 @@ bool any_of(std::uint64_t bits, std::span<const P> ids) {
 
 /// validate's binding times over the graph, a read a leaf: what has a Time leaf of its own.
 struct OwnTime {
-  std::vector<eval::NodeFacts> facts;
-  bool ok = false;
-  explicit OwnTime(const EvalImpl& e) {
-    std::string error;
-    facts = eval::validate(e.graph, error);
-    ok = error.empty();
-  }
+  const std::vector<eval::NodeFacts>& facts;
+  explicit OwnTime(const EvalImpl& e) : facts(e.facts) {}
   bool of(std::span<const std::uint32_t> outputs) const {
-    if (!ok) return true;
     for (std::uint32_t o : outputs)
       if (o >= facts.size() || facts[o].has_time) return true;
     return false;
@@ -135,7 +129,7 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
         const S::Clip& clip = *pt->clips()->Get(std::uint32_t(c));
         const auto* pc = clip.content_as_ProgressClip();
         const auto* o = pc && pc->value() ? pc->value()->outputs() : nullptr;
-        if (o && own.ok) {
+        if (o) {
           const std::vector<std::uint32_t> outputs(o->begin(), o->end());
           constant = !eval::progress_clip_varies(*e.pkg, e.graph, own.facts, outputs, tr.components);
         }

@@ -2112,8 +2112,8 @@ bool check_deferred_choices(const ir::Container& package, std::span<const std::u
 
 namespace {
 bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics, const WalkPlan& plan,
-                          std::vector<NodeFacts>* through_out, const PackageResources* resources = nullptr,
-                          std::vector<std::uint32_t>* deferred = nullptr, std::optional<ReadGraph>* order_out = nullptr);
+                          CheckedExpressions* made, const PackageResources* resources = nullptr,
+                          std::vector<std::uint32_t>* deferred = nullptr);
 
 /// The schema's own rule (SinkRule), planned once.
 const WalkPlan& schema_plan() {
@@ -2131,15 +2131,16 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
                           std::optional<ReadGraph>* order) {
   if (deferred) deferred->clear();
   if (order) order->reset();
-  return validate_expressions(pkg, diagnostics, schema_plan(), nullptr, &resources, deferred, order);
+  CheckedExpressions made;
+  const bool ok = validate_expressions(pkg, diagnostics, schema_plan(), &made, &resources, deferred);
+  if (order) *order = std::move(made.order);
+  return ok;
 }
 
 bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics,
-                          std::vector<NodeFacts>& through, const PackageResources* resources,
-                          std::optional<ReadGraph>* order) {
-  through.clear();
-  if (order) order->reset();
-  return validate_expressions(pkg, diagnostics, schema_plan(), &through, resources, nullptr, order);
+                          CheckedExpressions& made, const PackageResources* resources) {
+  made = {};
+  return validate_expressions(pkg, diagnostics, schema_plan(), &made, resources);
 }
 
 bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics, const SinkRule& is_sink) {
@@ -2148,8 +2149,8 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
 
 namespace {
 bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics, const WalkPlan& plan,
-                          std::vector<NodeFacts>* through_out, const PackageResources* resources,
-                          std::vector<std::uint32_t>* deferred, std::optional<ReadGraph>* order_out) {
+                          CheckedExpressions* made, const PackageResources* resources,
+                          std::vector<std::uint32_t>* deferred) {
   const schema::Composition* comp = pkg.composition();
   if (comp == nullptr) return true;
   // V2's checks, and the node kinds a trim or a choice may sit on (validate.h).
@@ -2168,22 +2169,24 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   // one the set names, and every obstacle avoidance names exists.
   if (!check_layout(pkg, diagnostics)) return false;
   if (!check_view_group(pkg, diagnostics)) return false;
-  const Graph graph = from_schema(comp->expr());
+  CheckedExpressions here;
+  CheckedExpressions& to = made ? *made : here;
+  to.graph = from_schema(comp->expr());
+  const Graph& graph = to.graph;
   std::string error;
-  const std::vector<NodeFacts> own = validate(graph, error);
-  if (own.empty() && !graph.nodes.empty()) {
+  to.facts = validate(graph, error);
+  if (to.facts.empty() && !graph.nodes.empty()) {
     diagnostics.add(ir::code("PACKAGE_INVALID"), error);
     return false;
   }
   // Binding times through reads (reads.h), and the order they need: a cycle of
   // reads is EXPR_READ_CYCLE.
-  auto through = facts_through_reads(pkg, graph, own, diagnostics);
+  auto through = facts_through_reads(pkg, graph, to.facts, diagnostics);
   if (!through) return false;
-  std::optional<ReadGraph> order = read_graph(pkg, graph, diagnostics);
-  if (!order) return false;
-  if (order_out) *order_out = std::move(order);
-  const std::vector<NodeFacts>& facts = *through;
-  if (through_out) *through_out = facts;
+  to.through = std::move(*through);
+  to.order = read_graph(pkg, graph, diagnostics);
+  if (!to.order) return false;
+  const std::vector<NodeFacts>& facts = to.through;
   bool ok = check_choices(pkg, graph, facts, diagnostics, resources, deferred);
   // Per expression node, whether it reaches a captured read (C3 AD7: valid only where
   // a clip's start is), in one pass: operands precede their users (validate()).

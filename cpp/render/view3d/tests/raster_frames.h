@@ -133,6 +133,9 @@ struct Scene {
   bool formula = false;  // three rings, two of them the same surface in two places
   float camera = 0;  // where the camera is on its way
   U steps = 1;
+  float fov = .9f;
+  bool lamp_goes = false;           // the first lamp turns, and it and the sky brighten from step to step
+  U camera_step = 0, lamp_step = 0;  // what the first step shows
 };
 
 /// Lit and display-referred draws over one another, some mirrored, behind and past the frame's edge, over a background
@@ -144,11 +147,25 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
   v.frame_size = {8.f * float(width) / float(height), 8.f};
   for (U k = 0; k < scene.steps; ++k)
     v.steps.push_back({{std::cos(scene.camera), 0, std::sin(scene.camera), 0, 0, 1, 0, 0, -std::sin(scene.camera), 0,
-                        std::cos(scene.camera), 0, .01f * float(k) + 3.7f * scene.camera, scene.camera, -9, 1}, schema::Projection::Perspective, .9f, 0, .1f, 100.f});
+                        std::cos(scene.camera), 0, .01f * float(k + scene.camera_step) + 3.7f * scene.camera, scene.camera, -9, 1}, schema::Projection::Perspective, scene.fov, 0, .1f, 100.f});
   b.view(v);
-  b.light({{-.3f, -.5f, -1}, {1, .9f, .8f}, 3});
+  if (!scene.lamp_goes) {
+    b.light({{-.3f, -.5f, -1}, {1, .9f, .8f}, 3});
+  } else {
+    std::vector<scene::LampValue> goes;
+    for (U k = 0; k < scene.steps; ++k) goes.push_back({{-.3f + .3f * float(k + scene.lamp_step), -.5f, -1}, {}, {1, .9f, .8f}, 3 + float(k + scene.lamp_step)});
+    scene::Lamp lamp;
+    lamp.value = scene::Within<scene::LampValue>::of(goes);
+    b.lamp(lamp);
+    std::vector<scene::SkyValue> sky;
+    for (U k = 0; k < scene.steps; ++k) {
+      const float e = .05f + .1f * float(k + scene.lamp_step);
+      sky.push_back({{e, e, e}, {e, e, e}, {e, e, e}});
+    }
+    b.sky(scene::Within<scene::SkyValue>::of(sky));
+  }
   b.light({{1, .2f, -.4f}, {.3f, .5f, 1}, 40});  // far past white
-  b.environment({.05f, .06f, .08f});
+  if (!scene.lamp_goes) b.environment({.05f, .06f, .08f});
   const auto put = [&](const ir::Hash& mesh, float x, float y, float z, float size, float turn, bool lit, scene::Vec4 colour,
                        float mirror = 1, bool translucent = false) {
     scene::Draw3 d;
@@ -320,7 +337,8 @@ inline void instantiate_frame(gpu::Device& d, const std::shared_ptr<const Regist
 /// Records and submits every unit; `out` gets the last Readback slot that a pass of the output kind or its form wrote.
 /// The pools must hold what they are asked for, or `demands` gets those that did not, and nothing after them is run.
 inline void run(gpu::Device& d, gpu::trace::TraceDevice* trace, Frame& f, std::vector<std::uint8_t>& out,
-                regions::ProducerCounts* counts = nullptr, std::vector<std::pair<std::string, A>>* demands = nullptr) {
+                regions::ProducerCounts* counts = nullptr, std::vector<std::pair<std::string, A>>* demands = nullptr,
+                loop::RowHashes* rows = nullptr) {  // what the frame's linear plane told of its rows
   const regions::CounterScope scope(counts);
   std::string why;
   for (U n = 0; n < f.inst.instance->units.size(); ++n) {
@@ -341,6 +359,10 @@ inline void run(gpu::Device& d, gpu::trace::TraceDevice* trace, Frame& f, std::v
           EXPECT_FALSE(verdict.reject);
           for (const auto& [i, demand] : std::span(verdict.demands).first(verdict.count))
             if (demands) demands->emplace_back(f.inst.instance->capacities.at(i).role, demand);
+          const Work& w = f.inst.instance->works[j.work];
+          for (const loop::RowCells& of : loop::kRowCells)
+            if (rows && w.fragment->judged[j.point].name == of.point)
+              *rows = loop::fold_row_cells(of, raw->readback(j.readbacks.at(0)), w.width, w.height);
         }
       for (U i = 0; i < unit.slots.size(); ++i) {
         if (unit.graph.slots[i].memory != gpu::Memory::Readback || unit.slots[i].role != SlotSite::Role::Product) continue;

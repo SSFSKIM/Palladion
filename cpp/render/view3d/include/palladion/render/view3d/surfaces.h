@@ -38,9 +38,16 @@ static_assert(sizeof(Surfaces) == 32);
 /// every frame that has the product's key.
 std::vector<std::uint32_t> chunk_draws(const FrameData&);
 
-/// The kind and its form; after register_today_kinds.
+/// The same view with a margin round the frame, for a reader that needs what is about to come into the picture. Two more
+/// parameters give its size in pixels, the frame's and as much more on every side, and what is made from it takes its own
+/// size from there: the margin is half of what it has more than the frame. A pixel (x, y) of the frame is its (x + margin,
+/// y + margin), seen along the same line, and the camera that its readers upload is surface_camera's with that margin.
+/// Never kept for another frame: only one that moves asks.
+inline constexpr char kWideSurfaces[] = "engine.surfaces.wide";
+
+/// The kinds and their form; after register_today_kinds.
 void register_surfaces_kind(graph::Registry&);
-/// Its implementation, for Vulkan alone.
+/// Their implementation, for Vulkan alone.
 void register_surfaces(graph::Registry&);
 
 /// The same nodes under another name, over a view of its own and a grid of its own: the surfaces of a key view

@@ -96,6 +96,23 @@ def test_a_failed_restore_makes_the_scene_unusable(monkeypatch) -> None:
         s.to_wire()
 
 
+def test_the_last_transaction_keeps_nothing_and_ends_the_scene(monkeypatch) -> None:
+    s, stray = scene(), Group(key="stray")
+    monkeypatch.setattr(s, "_save", lambda also: pytest.fail("saved"))
+    with s.compiling(last=True):
+        s.enroll(stray)
+        s.add(stray)
+        assert s.to_wire()
+    with pytest.raises(RuntimeError, match="unusable.*last"):
+        s.to_wire()
+    other = scene()
+    with pytest.raises(Boom):
+        with other.compiling(last=True):
+            raise Boom()
+    with pytest.raises(RuntimeError, match="unusable.*last"):
+        other.to_wire()
+
+
 def every_node_class() -> list[type]:
     out, todo = [], [N.Node]
     while todo:

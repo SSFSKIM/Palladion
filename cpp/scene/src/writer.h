@@ -28,6 +28,7 @@
 #include "memo.h"
 #include "palladion/scene/leaf4.h"
 #include "palladion/scene/pictures.h"
+#include "path_hasher.h"
 #include "program.h"
 #include "readers.h"
 
@@ -101,26 +102,34 @@ struct KeptPicture {
 /// locals strictly below the view group (Impl::relative), so it holds while no property step of a
 /// node on that chain ran since it was made (a local reads only its node's properties) and no node
 /// there has a layout pose or travel (which read the time with no step). A zoom then makes no map.
+///
+/// Where a record's memory is (D20): written, it is in the block of the frame it was written for (`block`, that
+/// frame's serial). The worker holds its last frame's block until its next frame is written, and the first frame that
+/// keeps the record moves it to memory of its own (`block` 0), so no record holds a frame's block. A record in an
+/// older frame's block (its node was hidden since) is gone, and is written again (Writer::there).
 struct Kept {
   struct Node {
-    std::shared_ptr<const std::vector<Draw2>> block;  // null: none written yet, or no draw
-    bool written = false;
-    bool unresolved = false;
-    bool inline_ = false;
-    bool finite = true;
-    bool rebased = false;     // written where K5.d's plain test failed (its form read the world): per step
-    bool by_width = false;    // an unresolved curve in view, refused by the composed stroke width: per step
-    bool in_view = false;          // a draw of its block is in view (Writer::header_of)
-    bool by_range = false;  // written own at exceptional values (compare.h's range): per step
-    bool has_map = false;     // `map` holds the scene map made at advance `map_at`
-    /// D19: the node's world is not exact, and `block` is its plain form (decided per step), held in
+    std::shared_ptr<const Draw2> draws;  // `count` of them; holds them where `block` is 0. Null: none written, or no draw
+    std::uint32_t count = 0;
+    bool written : 1 = false;
+    bool unresolved : 1 = false;
+    bool inline_ : 1 = false;
+    bool finite : 1 = true;
+    bool rebased : 1 = false;   // written where K5.d's plain test failed (its form read the world): per step
+    bool by_width : 1 = false;  // an unresolved curve in view, refused by the composed stroke width: per step
+    bool in_view : 1 = false;   // a draw of them is in view (Writer::header_of)
+    bool by_range : 1 = false;  // written own at exceptional values (compare.h's range): per step
+    bool has_map : 1 = false;   // `map` holds the scene map made at advance `map_at`
+    /// D19: the node's world is not exact, and `draws` are its plain form (decided per step), held in
     /// Kept::plains; and whether the step before took its exact draws in its place (so the list's
     /// leaves differ).
-    bool plain = false;
-    bool exact_shown = false;
+    bool plain : 1 = false;
+    bool exact_shown : 1 = false;
+    std::uint64_t block = 0;    // the serial of the frame whose block holds them; 0: their own memory, or no draw
     std::uint64_t made_at = 0;  // the scene's advance (Clock) in which its records were written
     std::uint64_t map_at = 0;
     eval::Mat4 map{};
+    std::span<const Draw2> records() const { return {draws.get(), count}; }
   };
   // Every walk and advance strides this array (one entry per draw slot per shutter step), so it holds
   // only what every package reads: D19's plain forms live apart, in `plains`. Grown here, it slowed a
@@ -219,6 +228,13 @@ struct FrameContext {
   Memos* memos = nullptr;          // null: no memo
   WorkerCounts* counts = nullptr;
   Leaf4Hasher* leaves = nullptr;   // the worker's; null: the writer makes one per step
+  /// D20: the worker's blocks (null: every record on the heap, as the oracle's), this frame's, taken when the first
+  /// thing is written into it, and its serial. The worker holds the block of the serial before. With them, the
+  /// worker's hasher of the paths written into it.
+  FrameBlocks* blocks = nullptr;
+  PathHasher* paths = nullptr;
+  std::shared_ptr<FrameBlock> block;
+  std::uint64_t block_serial = 0;
   bool check = false;              // the self-check: a memo hit is made again and compared
   /// The description's oracle (D4, D18): every record written from the frame's full evaluations,
   /// in the sort-everything paint order, with nothing kept, no memo and no resident record.
@@ -371,12 +387,29 @@ class Writer {
   /// values, when the decision made them (exact_draws then writes from them rather than fold again).
   bool exceptional(std::uint32_t i, std::size_t k, const PlainForm& pf, bool certified = false,
                    std::optional<ExactValues>* made = nullptr);
-  /// Node i's draws at step k from its exact values (production's whole order), into a new block,
+  /// Node i's draws at step k from its exact values (production's whole order), into the frame's block,
   /// read from the scene's own node with those values in place (NodeRef::x). `made`: the values
   /// exceptional() made; `pf`: its plain form, whose record range and width below the group (its
   /// own factors below the group, unchanged since it was made) the draw reads rather than make again.
-  std::shared_ptr<std::vector<Draw2>> exact_draws(std::uint32_t i, std::size_t k, const PlainForm& pf,
-                                                  std::optional<ExactValues>* made = nullptr);
+  std::span<const Draw2> exact_draws(std::uint32_t i, std::size_t k, const PlainForm& pf,
+                                     std::optional<ExactValues>* made = nullptr);
+  /// D20: the frame's block, taken at first need; the geometry of a draw of scene k, in it (on the heap for a record
+  /// that is no frame's); made_, moved into it; and an overlay step's order, copied there.
+  FrameBlock& block();
+  std::optional<GeometryRef> generated_at(std::size_t k, const S::InlinePathT& path);
+  std::optional<GeometryRef> generated_at(std::size_t k, const eval::EvaluatedPath& path);
+  std::span<const Draw2> into_block();
+  std::span<const Draw2* const> order_in_block(const std::vector<const Draw2*>& list);
+  /// Makes the hashes of the paths this step wrote into the block, all at once (path_hasher.h), and gives them to its
+  /// draws. Until the walk's end neither has one, and nothing reads it: a kept record is an earlier step's.
+  void hash_paths();
+  /// Whether a kept record's memory is still there: its own, or in this frame's block or the last's.
+  bool there(const Kept::Node& kn) const { return !kn.block || kn.block + 1 >= ctx_.block_serial; }
+  /// made_ as `kn`'s record, in the frame's block.
+  void written(Kept::Node& kn, bool cut);
+  /// Moves a record this frame keeps, or takes from the step before, out of the last frame's block into memory of its
+  /// own: where the step before (`before`) kept the same record, that one's.
+  void keep(Kept::Node& kn, const Kept::Node* before);
   /// The plain form's q for node i (compare.h certifies_plain), from the locals below the group.
   template <class R>
   std::array<double, 4> switch_q(const R& r, const Scene& sc) const;
@@ -546,6 +579,9 @@ class Writer {
   };
   std::unordered_map<std::uint32_t, Cut> cuts_;
   std::vector<std::pair<const Scene*, detail::HeaderRange>> header_range_;  // header_in_range's answers, by scene, this step
+  std::vector<Draw2> made_;      // the draws of the node being written, before they go into the block
+  std::vector<Draw2*> unhashed_;  // the step's draws in the block whose path is the block's (hash_paths)
+  S::InlinePathT narrow_;        // generated_at's scratch
   bool form_only_ = false;       // draws() stops at the plain form (make_form)
   bool drew_by_range_ = false;   // the last draws() wrote a draw in view own at exceptional values
   bool step_header_ok_ = true;   // the step overlay_step writes: its header within its budget

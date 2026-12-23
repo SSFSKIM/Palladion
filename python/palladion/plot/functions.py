@@ -408,6 +408,13 @@ class ParametricFunction(Mobject):
         return SampledCurve(lambda i: rows[int(i)], (0, len(rows) - 1), len(rows), key=key, type_name=name,
                             **stroke)
 
+    def _settle_form(self, compiler) -> None:
+        """Settles nothing: says of a filled curve the engine would fill in pieces."""
+        if isinstance(self.node, CoreCurve):
+            from ._area_edge import check_fill
+
+            check_fill(self, compiler)
+
     # -- the reveal (C3 AD8; the kernel's `_reveal`, V5's reveals) -------------------------
     def _has_own_points(self) -> bool:
         """A plot draws its curve whatever its points read (a value that varies leaves no

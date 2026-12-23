@@ -338,6 +338,7 @@ struct Worker::State {
   static constexpr std::uint8_t kLevels = 6;
   std::vector<Gate> gates;
   Leaf4Hasher leaves;  // the Draw2 lists' leaves of four (D18), its accumulators kept across frames
+  detail::PathHasher paths;  // the hashes of the paths written into a block (D20), its accumulators likewise
   detail::ResidentView resident_view;  // the resident scene, read through a view (D6)
   // This worker's hold on the generation of the resident slots it last read (detail::ResidentHold),
   // and that generation's epoch: weak, so emptied slots are freed once no frame or description pins
@@ -345,6 +346,11 @@ struct Worker::State {
   // reference, on this hold's own lines, and its description keeps it.
   std::weak_ptr<const detail::ResidentHold> hold;
   std::uint64_t epoch = ~std::uint64_t(0);
+  /// D20: this worker's blocks; its last frame's, whose records its next frame may keep (Writer::keep), held until
+  /// that frame is written; and that frame's serial.
+  std::shared_ptr<FrameBlocks> blocks = std::make_shared<FrameBlocks>();
+  std::shared_ptr<FrameBlock> last_block;
+  std::uint64_t block_serial = 0;
   std::int64_t frame = 0;  // the frame being described, for a defect's message
   std::uint32_t steps = 0;
 
@@ -379,7 +385,11 @@ struct Worker::State {
     memos.cut.bound(options.memo_entries, options.memo_bytes);
     memos.lattice.bound(options.memo_entries, options.memo_bytes);
   }
-  ~State() { o.release(hold); }
+  ~State() {
+    last_block.reset();
+    blocks->close();
+    o.release(hold);
+  }
   State(const State&) = delete;
   State& operator=(const State&) = delete;
 
@@ -629,6 +639,7 @@ WorkerCounts Worker::counts() const {
   c.narrow = s_->memos.narrow.counts();
   c.cut = s_->memos.cut.counts();
   c.lattice = s_->memos.lattice.counts();
+  c.blocks = s_->blocks->counts();
   return c;
 }
 
@@ -651,7 +662,7 @@ void Worker::empty_memos() {
 
 std::size_t Worker::state_bytes() const {
   const StateParts p = state_parts();
-  return p.fixed + p.nodes + p.node_paths + p.slots + p.records + p.record_paths + p.lists;
+  return p.fixed + p.nodes + p.node_paths + p.slots + p.records + p.record_paths + p.lists + p.blocks;
 }
 
 Worker::StateParts Worker::state_parts() const {
@@ -675,7 +686,7 @@ Worker::StateParts Worker::state_parts() const {
   auto once = [&](const void* p) { return p && counted.insert(p).second; };
   // The state itself, its scenes' slots, and the resident view's own tables (its time, reads and
   // framed products, which the view keeps apart from the published scene).
-  out.fixed = sizeof(State) - sizeof(Leaf4Hasher) + s_->leaves.bytes() + s_->kept.capacity() * sizeof(detail::Kept) +
+  out.fixed = sizeof(State) - sizeof(Leaf4Hasher) + s_->leaves.bytes() - sizeof(detail::PathHasher) + s_->paths.bytes() + s_->kept.capacity() * sizeof(detail::Kept) +
               s_->inline_guess.capacity() * sizeof(std::uint32_t) + s_->table.bytes() +
               s_->expected.capacity() * sizeof(std::int64_t);
   const EvaluatedScene& shell = s_->resident_view.shell;
@@ -689,10 +700,10 @@ Worker::StateParts Worker::state_parts() const {
                  k.leaves.capacity() * sizeof(std::vector<ir::Hash>);
     for (const std::vector<ir::Hash>& l : k.leaves) out.lists += l.capacity() * sizeof(ir::Hash);
     for (const detail::Kept::Node& n : k.nodes) {
-      if (!n.block || !once(n.block.get())) continue;
-      out.records += sizeof(std::vector<Draw2>) + n.block->capacity() * sizeof(Draw2);
-      out.kept_records += n.block->size();
-      for (const Draw2& x : *n.block)
+      if (n.block || !once(n.draws.get())) continue;  // in the last frame's block, or an older one that is gone
+      out.records += sizeof(std::vector<Draw2>) + n.count * sizeof(Draw2);
+      out.kept_records += n.count;
+      for (const Draw2& x : n.records())
         if (const Path32* p = x.geometry.path.get(); once(p))
           out.record_paths += sizeof(Path32) + p->verbs.capacity() + p->points.capacity() * sizeof(Vec2);
     }
@@ -717,6 +728,7 @@ Worker::StateParts Worker::state_parts() const {
     kept_bytes(k);
   }
   kept_bytes(s_->none);
+  out.blocks = (s_->last_block ? s_->last_block->used() : 0) + s_->blocks->counts().spare_bytes;
   const detail::Varies::Scratch& x = s_->scratch;
   out.fixed += x.properties.capacity() * sizeof(x.properties[0]) + x.geometry.capacity() * sizeof(x.geometry[0]) + x.transform.capacity() + x.paint.capacity() +
                x.transform_carried.capacity() + x.paint_carried.capacity() + x.paint_vo.capacity() + x.step.capacity() + x.read.capacity() + x.touched_reads.capacity() * sizeof(std::uint32_t) +
@@ -896,6 +908,9 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
     ctx.memos = &s.memos;
     ctx.counts = &s.counts;
     ctx.leaves = &s.leaves;
+    ctx.blocks = s.blocks.get();
+    ctx.paths = &s.paths;
+    ctx.block_serial = ++s.block_serial;
     ctx.check = ir::self_check();
     ctx.time = s.time_steps;
     ctx.stretch_bound = s.stretch_bound;
@@ -905,6 +920,11 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
     ctx.pictures = s.pictures;
     ctx.inline_guess = &s.inline_guess;
     detail::Writer w(o, m, step, times, ctx);
+    // The frame's block is the worker's until its next frame, whatever comes of this one: its records may be in it.
+    struct Last {
+      std::shared_ptr<FrameBlock>&last, &made;
+      ~Last() { last = std::move(made); }
+    } last{s.last_block, ctx.block};
     auto d = w.run(std::move(hold));
     for (std::size_t u = 0; u < w.unresolved().size(); ++u) {
       const auto& [node, time] = w.unresolved()[u];

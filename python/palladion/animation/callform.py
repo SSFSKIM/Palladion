@@ -82,6 +82,7 @@ class Call:
         self.unserved: BaseException | None = None  # the first read the source did not serve
         self.order = itertools.count()
         self.lowering = False  # the bake's own lowering of the call's changes (`lowered`)
+        self.gives: dict = {}  # id(node) -> whether the call gave it a fill or took it
         self.carry: dict = {}  # id(handle) -> (handle, {name: value}): undrawn state left for later calls
 
     # -- the journal --------------------------------------------------------------------
@@ -176,6 +177,21 @@ class Call:
     def _note_unserved(self, what: str) -> None:
         if self.unserved is None:
             self.unserved = self._unserved(what)
+
+    def fills(self, h) -> bool:
+        """Whether `h` has a fill for the updater that is running: as the call has said, else as `fill_spans` has it."""
+        from . import bake, fill_spans
+
+        if id(h.node) in self.gives:
+            return self.gives[id(h.node)]
+        try:
+            return fill_spans.fills(h, getattr(bake._STEP, "fn", None))
+        except UpdaterRefused as e:
+            self.refuse(e)
+
+    def says_fill(self, h, filled: bool) -> None:
+        """`set_fill` in the call gives `h` a fill, or takes it."""
+        self.gives[id(h.node)] = filled or not h._stroked()
 
     # -- reads ----------------------------------------------------------------------------
     def read(self, node, prop: str) -> tuple:

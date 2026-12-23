@@ -4506,7 +4506,7 @@ bool prepare(const Instance& inst, std::uint32_t ui, gpu::Frame& frame, [[maybe_
     std::vector<std::span<std::byte>> stream(work.fragment->slots.size());
     for (std::uint32_t t = 0; t < stream.size(); ++t)
       if (auto it = regions.find({w, t}); it != regions.end()) stream[t] = it->second;
-    CpuContext cc{work.nodes, work.sizes, stream, work.frame};
+    CpuContext cc{work.nodes, work.sizes, stream, work.frame, work.width, work.height};
     work.exec->cpu(cc);
   }
   return true;

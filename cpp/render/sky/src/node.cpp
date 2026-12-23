@@ -215,7 +215,8 @@ Sizes sizes(const SizeContext& c) {
     const auto& view = view_of(c.frame);
     const Node& n = *c.nodes[0];
     const bool key = form_of(n) == Form::Key;
-    if (view.width != c.width || view.height != c.height) throw std::invalid_argument("sky: the node's data is of another size");
+    const U margin = key || c.width < view.width ? 0 : (c.width - view.width) / 2;  // engine.surfaces.wide's
+    if (c.width != view.width + 2 * margin || c.height != view.height + 2 * margin) throw std::invalid_argument("sky: the node's data is of another size");
     if (!key && (!view.source->around || view.source->around->keys.size() < n.inputs[Keys].size())) throw std::invalid_argument("sky: the frame's light from all round is not the node's");
     const A chunks = key ? 0 : view3d::chunk_draws(view).size();
     const A through = n.params[kThrough].hash != ir::Hash{} ? view.source->scene3->draws.size() : 0;
@@ -367,7 +368,7 @@ void put_frame(const CpuContext& c, const Quality& quality) {
     }
     put_values(d, step, n.params[kWhole].u != 0, w, h, open, form == Form::Moving, f);
   }
-  f.camera = view3d::surface_camera(views[std::min<std::size_t>(step, views.size() - 1)], view.width, view.height);
+  f.camera = view3d::surface_camera(views[std::min<std::size_t>(step, views.size() - 1)], view.width, view.height, (c.width - view.width) / 2);
   f.rays = quality.shared, f.own = quality.own;
   f.room = form == Form::Key ? U((c.sizes.output_bytes[0][KeyRest] / 4 - (A(view.width) * view.height + 3) / 4 * 4) / 4) : U(c.sizes.output_bytes[0][view3d::AroundRest] / 8);
   f.list = U((c.sizes.slots[U(Of::Own)] - kOwnHead) / 8);
