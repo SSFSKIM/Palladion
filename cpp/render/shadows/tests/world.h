@@ -63,7 +63,7 @@ struct Ask {
   bool read = true;  // whether anything is computed and read back beside the shares
   U step = 0;
   bool whole = false;
-  Rays rays;
+  Rays rays = kRays[0];
 };
 
 inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
@@ -125,7 +125,7 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
     const auto lamps = casting_lamps(*d.scene3);
     Frame f{};
     f.camera = view3d::surface_camera(d.view->steps[std::min<std::size_t>(ask->step, d.view->steps.size() - 1)], ask->width, ask->height);
-    put_lamps(d, {{lamps.begin(), lamps.begin() + std::min<std::size_t>(lamps.size(), kNodeLamps)}, ask->step, ask->whole, ask->rays}, f);
+    put_lamps(d, {{lamps.begin(), lamps.begin() + std::min<std::size_t>(lamps.size(), kNodeLamps)}, ask->step, ask->whole}, f);
     std::memcpy(c.stream[0].data(), &f, sizeof f);
     if (const auto through = lets_through(*d.scene3); !through.empty()) std::memcpy(c.stream[0].data() + sizeof f, through.data(), through.size() * 4);
     Looks l{};
@@ -210,6 +210,8 @@ struct World {
     p->settings->shutter_angle = steps > 1 ? 180 : p->settings->shutter_angle;
     p->settings->output_width = ask->width, p->settings->output_height = ask->height;
     p->settings->samples_3d = 4;
+    for (auto& line : p->class_preferences)
+      if (line->node == kLampSharesKind) line->implementations = {group_of(ask->rays)};
     settings = std::make_shared<const schema::PresetSettingsT>(*p->settings);
     preset = resolve_preset(*p, *registry, d.deviceClass(), d.facts(), &why);
     ASSERT_TRUE(preset) << why;
@@ -230,7 +232,7 @@ struct World {
     const auto surfaces = b.add(view3d::kSurfaces, {Value::of(desc->view->hash), Value::of(desc->scene3->hash), Value::u32(ask->step)}, {products});
     const auto scene = rays::add_scene(b, *casters);
     std::vector<Input> shares;
-    for (const NodeRef n : add_shares(b, *desc, surfaces, scene, ask->step, ask->whole, ask->rays)) shares.push_back(Input::of(n));
+    for (const NodeRef n : add_shares(b, *desc, surfaces, scene, ask->step, ask->whole)) shares.push_back(Input::of(n));
     b.picture(b.add(kCheck, {Value::u32(0)}, {{Input::of(surfaces)}, {Input::of(scene)}, shares}));
     auto built = b.build();
     ASSERT_TRUE(built.graph) << built.errors.at(0).to_string();

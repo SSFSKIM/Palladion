@@ -17,7 +17,7 @@ using U = std::uint32_t;
 using A = std::uint64_t;
 using enum gpu::Access;
 
-enum : U { kLamps, kThrough, kFirst, kStep, kWhole, kShared, kOwn };  // parameters
+enum : U { kLamps, kThrough, kFirst, kStep, kWhole };  // parameters
 constexpr U kLight = view3d::LampSharesLight, kRest = view3d::LampSharesRest;
 
 // shared_rays.slang's.
@@ -124,7 +124,7 @@ Asked asked_of(const scene::Scene3& s, const Node& n) {
   Asked a;
   for (std::size_t k = p[kFirst].u; k < lamps.size() && a.lamps.size() < kNodeLamps; ++k) a.lamps.push_back(lamps[k]);
   if (a.lamps.empty()) throw std::invalid_argument("shadows: the frame's lamps are not the node's");
-  a.step = p[kStep].u, a.whole = p[kWhole].u != 0, a.rays = {p[kShared].u, p[kOwn].u};
+  a.step = p[kStep].u, a.whole = p[kWhole].u != 0;
   return a;
 }
 
@@ -143,7 +143,7 @@ Sizes sizes(const SizeContext& c) {
   return s;
 }
 
-void upload(const CpuContext& c) {
+void upload(const CpuContext& c, const Rays& rays) {
   const auto& d = *regions::FrameContext::from(c.frame).description;
   const Node& n = *c.nodes[0];
   const Asked a = asked_of(*d.scene3, n);
@@ -153,7 +153,8 @@ void upload(const CpuContext& c) {
   if (!view) throw std::invalid_argument("shadows: the frame context holds no view");
   f.camera = view3d::surface_camera(views[std::min<std::size_t>(a.step, views.size() - 1)], view->width, view->height);
   put_lamps(d, a, f);
-  put_points(a.rays.shared, f);
+  put_points(rays.shared, f);
+  f.rays = rays.shared, f.own = rays.own;
   f.room = U(c.sizes.output_bytes[0][kRest] / 4);
   f.list = U((c.sizes.slots[U(Of::Own)] - kOwnHead) / 8);
   std::memcpy(c.stream[0].data(), &f, sizeof f);
@@ -226,9 +227,7 @@ ir::Hash hash_of(const void* data, std::size_t bytes) { return ir::blake3({stati
 
 }  // namespace
 
-std::vector<NodeRef> add_shares(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, NodeRef scene, U step, bool whole,
-                                const Rays& rays) {
-  if (const std::string why = refusal(rays); !why.empty()) throw std::invalid_argument(why);
+std::vector<NodeRef> add_shares(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, NodeRef scene, U step, bool whole) {
   const std::vector<U> lamps = casting_lamps(*d.scene3);
   if (lamps.size() > kMostNodes * kNodeLamps) throw std::invalid_argument("shadows: more than " + std::to_string(kMostNodes * kNodeLamps) + " lamps that cast");
   if (scene::scene3_steps(d) > kMoments)
@@ -237,7 +236,7 @@ std::vector<NodeRef> add_shares(GraphBuilder& b, const scene::FrameDescription& 
   std::vector<NodeRef> out;
   for (U first = 0; first < lamps.size(); first += kNodeLamps) {
     Frame f{};
-    Asked a{{lamps.begin() + first, lamps.begin() + std::min<std::size_t>(first + kNodeLamps, lamps.size())}, step, whole, rays};
+    Asked a{{lamps.begin() + first, lamps.begin() + std::min<std::size_t>(first + kNodeLamps, lamps.size())}, step, whole};
     put_lamps(d, a, f);
     // What put_lamps gives, but for the camera and the points: the mask says which step of how many.
     std::vector<std::uint8_t> values(sizeof f.lamp + 8);
@@ -246,7 +245,7 @@ std::vector<NodeRef> add_shares(GraphBuilder& b, const scene::FrameDescription& 
     std::memcpy(values.data() + sizeof f.lamp + 4, &f.lamps, 4);
     out.push_back(b.add(kLampSharesKind,
                         {Value::of(hash_of(values.data(), values.size())), Value::of(through.empty() ? ir::Hash{} : hash_of(through.data(), through.size() * 4)),
-                         Value::u32(first), Value::u32(step), Value::boolean(whole), Value::u32(rays.shared), Value::u32(rays.own)},
+                         Value::u32(first), Value::u32(step), Value::boolean(whole)},
                         {{Input::of(surfaces)}, {Input::of(scene)}}));
   }
   return out;
@@ -269,28 +268,32 @@ void register_shadows(Registry& r) {
     k.params.push_back(p);
   };
   param("lamps", ParamType::Hash), param("through", ParamType::Hash), param("first", ParamType::U32), param("step", ParamType::U32);
-  param("whole", ParamType::Bool), param("shared", ParamType::U32), param("own", ParamType::U32);
+  param("whole", ParamType::Bool);
   k.output = as_port(0);  // as large as the surfaces
   // Its records lie where the surfaces' product has its own, which another making of the same surfaces may order in
   // another way: the two are read together, so this one is not kept for a frame that would make the surfaces again.
   k.reuse = Reuse::Frame;
   require(r.add_kind(std::move(k), &error));
 
-  Implementation i;
-  i.kind = kLampSharesKind;
-  i.id = "shared_rays";
-  i.classes = {gpu::DeviceClass::VulkanCore};
-  i.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
-  i.forms = {kLampSharesForm, "", {{view3d::kSurfacesForm}, {rays::kSceneForm}}};
-  auto& x = i.exec;
-  x.modules = {shaders::shared_rays(), shaders::shared_rays_glass()};
-  for (const auto& module : x.modules)
-    for (const Step& s : steps()) x.pipelines.push_back(gpu::ComputePipelineDesc{module, s.entry, std::string("shadows.") + s.name});
-  x.plan = plan;
-  x.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, rest_room(c) * 4}}; };
-  x.sizes = sizes, x.cpu = upload, x.record = record, x.judge = judge;
-  require(r.add_implementation(std::move(i), &error));
-  require(r.prefer(kLampSharesKind, gpu::DeviceClass::VulkanCore, {"shared_rays"}, &error));
+  for (const Rays& asked : kRays) {
+    Implementation i;
+    i.kind = kLampSharesKind;
+    i.id = group_of(asked);
+    i.classes = {gpu::DeviceClass::VulkanCore};
+    i.needs = {{"rays", [](const gpu::DeviceFacts& f) { return f.rays.enabled; }}};
+    i.forms = {kLampSharesForm, "", {{view3d::kSurfacesForm}, {rays::kSceneForm}}};
+    auto& x = i.exec;
+    x.modules = {shaders::shared_rays(), shaders::shared_rays_glass()};
+    for (const auto& module : x.modules)
+      for (const Step& s : steps()) x.pipelines.push_back(gpu::ComputePipelineDesc{module, s.entry, std::string("shadows.") + s.name});
+    x.plan = plan;
+    x.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, rest_room(c) * 4}}; };
+    x.cpu = [asked](const CpuContext& c) { upload(c, asked); };
+    x.sizes = sizes, x.record = record, x.judge = judge;
+    require(r.add_implementation(std::move(i), &error));
+  }
+  const std::string first = group_of(kRays[0]);
+  require(r.prefer(kLampSharesKind, gpu::DeviceClass::VulkanCore, {first}, &error));
 }
 
 }  // namespace palladion::render::shadows
