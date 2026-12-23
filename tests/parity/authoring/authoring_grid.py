@@ -262,7 +262,7 @@ def drawn_alike(pld_ir: str, a: dict, b: dict) -> str | None:
     if a["picture"] == b["picture"]:
         return "structure"
     frames = [json.loads(p["picture"]) for p in (a, b)]
-    if any(_formulas_out(f) for f in frames):
+    if sum([_formulas_out(f) for f in frames]):
         return "structure" if frames[0] == frames[1] else None
     exe = Path(pld_ir).resolve()  # a build tree's cpp/ir/pld-ir has its tools in bin/; an installed one, beside it
     places = [exe.parent] + ([exe.parents[2] / "bin"] if len(exe.parents) > 2 else []) + \
