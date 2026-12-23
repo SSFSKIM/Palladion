@@ -64,9 +64,9 @@ inline uint64_t chunkSize(uint64_t bytes) {
 }
 }  // namespace framepool
 
-// Memory of no owner kept for reuse (gpu.h, "Release"): resident byte ranges, products' byte components, idle staging.
+// Memory of no owner kept for reuse (gpu.h, "Release"): resident byte ranges, products' components but textures, idle staging.
 namespace kept {
-// The size a resident byte range or a product's byte component takes of the device: eight a doubling, at most 12.5%
+// The size a resident byte range or a product's component of bytes or structures takes of the device: eight a doubling, at most 12.5%
 // over, so that sizes that differ from frame to frame find what was kept. Up to 2 KiB, where the steps are the
 // alignment, its bytes aligned. The rounding is no budget's: each is charged its aligned bytes, since an owner adds up
 // what it asked for and compares that with the budget's limit, and a wait for room that its own rounding takes would
