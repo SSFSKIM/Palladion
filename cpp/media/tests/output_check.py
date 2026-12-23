@@ -5,8 +5,8 @@ Flat patches of every colour of the SDK's palette and of 4,096 random ones, draw
 (`PlanarInWorld`), are made into a video in sRGB, Rec.709, Display P3 and PQ, decoded by the pinned ffmpeg to its own
 samples, and taken back to CIE XYZ here, by the standards' formulas and by nothing but the tags that the file states:
 
-- each patch is within a CIEDE2000 of 1 of the authored colour, PQ's by its white of 203 cd/m2. PQ's 10 bits cannot hold
-  every colour so near: where the nearest codes are themselves more than 0.5 away, a patch is within 0.5 of what they show;
+- each patch is within a CIEDE2000 of 1 of the authored colour, PQ's by its white of 203 cd/m2, or as near as the output's
+  10 bits hold it: of all sRGB's colours one in 2,000, light and nearly grey, is up to 1.4 from the nearest codes of PQ;
 - ffprobe reads each output's tags in the .mp4 and in its stream alone, and of PQ the mastering display and the light level;
 - in the stream those two messages stand once in each key frame, and in no other picture;
 - no chunk of one output is another's;
@@ -275,7 +275,7 @@ def main() -> int:
                 measured[what] = {"bytes": result["encode"]["bitstream_bytes"], "past_99_of_100": float(np.percentile(far, 99)),
                                   "most": float(far.max()), "mean": float(far.mean()), "palette_most": float(far[:len(palette)].max()),
                                   "at": codes[worst], "past_1": int((far >= 1).sum()), "nearest_codes_most": float(best.max())}
-                hold((far < np.maximum(1, best + 0.5)).all() and (far.max() < 1 or output == "PQ"),
+                hold((far < np.maximum(1, best + 0.01)).all(),
                      f"{what}: {len(codes)} colours, {len(palette)} the palette's, are within {far.max():.3f} of the authored one (CIEDE2000; "
                      f"{far.mean():.3f} on average, {far[:len(palette)].max():.3f} at most of the palette's), the farthest {codes[worst]}; the nearest codes are "
                      f"within {best.max():.3f}, and {(far >= 1).sum()} colours are past 1")
