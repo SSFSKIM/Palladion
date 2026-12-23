@@ -3,11 +3,11 @@ import json, subprocess
 from study import *
 
 
-def clock(S, parts, n=48):
+def clock(S, parts, n=48, held=64):
     """Each part n times, timed by itself, submitted without waiting so that the clocks stay up."""
     out = {}; q = S.d.create_query_pool(spy.QueryType.timestamp, 2 * n)
     for name, f in parts.items():
-        for i in range(n): e = S.d.create_command_encoder(); e.write_timestamp(q, 2 * i); f(e); e.write_timestamp(q, 2 * i + 1); S.submit(e); S.framekeep_ = getattr(S, 'framekeep_', [])[-64:] + [getattr(S, 'framekeep', None)]
+        for i in range(n): e = S.d.create_command_encoder(); e.write_timestamp(q, 2 * i); f(e); e.write_timestamp(q, 2 * i + 1); S.submit(e); S.framekeep_ = getattr(S, 'framekeep_', [])[-held:] + [getattr(S, 'framekeep', None)]; S.d.wait_for_idle() if held < 8 else 0
         S.d.wait_for_idle(); t = np.array(q.get_timestamp_results(0, 2 * n)); t = np.sort((t[1::2] - t[0::2]) * 1e3); out[name] = (float(t[0]), float(np.median(t)))
     return out
 

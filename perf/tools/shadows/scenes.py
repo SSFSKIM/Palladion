@@ -61,7 +61,7 @@ def dolly(t):
 
 class Scene:
     def __init__(s, name):
-        name, _, how = name.partition('@'); s.name = name; src = json.load(gzip.open(f'{ROOT}/mesh/{name}.json.gz')) if name != 's5_blinds' else []; s.bg = (0, 0, 0); s.kind = 0; s.lamps = lambda t: s.L; s.groups = [lambda t: move((0, 0, 0))]; s.look = dict(power=1.20, sat=1.18); s.glass = None
+        name, _, how = name.partition('@'); s.name = name; src = json.load(gzip.open(f'{ROOT}/mesh/{name}.json.gz')) if name not in ('s5_blinds', 's6_wires') else []; s.bg = (0, 0, 0); s.kind = 0; s.lamps = lambda t: s.L; s.groups = [lambda t: move((0, 0, 0))]; s.look = dict(power=1.20, sat=1.18); s.glass = None
         objs = [(m['name'].split('#')[0], np.array(m['positions'], float).reshape(-1, 3), np.array(m['indices'], np.int64).reshape(-1, 3), m['color'], m.get('metal', 0.), m.get('rough', .6), m.get('alpha', 1), m.get('emission', (0, 0, 0)), m.get('domain') == 'display') for m in src]
         getattr(s, name)(objs)
         if how in ('slow', 'lamp'):  # a tenth of the camera's pace; or the camera still and the first lamp drifting
@@ -76,6 +76,9 @@ class Scene:
                 s.lamps = drift
         V, F, N, G, M, C, mats = [], [], [], [], [], [], []; n = 0
         for (nm, v, f, col, metal, rough, al, em, disp), g, cast in s.objs:
+            if nm.startswith('ripple') and int(os.environ.get('FINE', 1)) > 1:  # each triangle cut in FINE x FINE: what bends, finer
+                k = int(os.environ['FINE']); A, B, C_ = (v[f[:, q]] for q in range(3)); at = lambda i, j: A + (B - A) * i / k + (C_ - A) * j / k; T = [np.stack([at(i, j), at(i + 1, j), at(i, j + 1)], 1) for i in range(k) for j in range(k - i)] + [np.stack([at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)], 1) for i in range(k) for j in range(k - 1 - i)]
+                q = np.concatenate(T).reshape(-1, 3); _, first, inv = np.unique(np.round(q, 6), axis=0, return_index=True, return_inverse=True); v, f = q[first], inv.reshape(-1, 3)
             crease = 180 if nm.startswith(('ripple', 'desk', 'land')) else 35
             v, f, nn, ok = normals(v, f, crease); g = np.full(len(f), g) if np.ndim(g) == 0 else g[ok]
             V.append(v); N.append(nn); F.append(f + n); vg = np.zeros(len(v), np.uint32); vg[f.ravel()] = np.repeat(g, 3); G.append(vg)
@@ -166,6 +169,19 @@ class Scene:
         def ball(c, r, n=48): a = np.linspace(0, math.pi, n + 1); b = np.linspace(0, 2 * math.pi, 2 * n, False); V = np.array([[r * math.sin(i) * math.cos(j), r * math.sin(i) * math.sin(j), r * math.cos(i)] for i in a for j in b]) + c; k = 2 * n; return V, np.array([t for i in range(n) for j in range(k) for t in ((i * k + j, (i + 1) * k + j, (i + 1) * k + (j + 1) % k), (i * k + j, (i + 1) * k + (j + 1) % k, i * k + (j + 1) % k))])
         add('ball', *ball((.1, .3, .34), .34), (.75, .25, .18), rough=.4); v, f = box((1.0, .9, .3), (.28, .28, .3), rot((0, 0, 1), .5)[:, :3]); add('box', v, f, (.2, .42, .6))
         for i, (x, y) in enumerate(((-.7, -.6), (-.55, .9), (1.5, -.1))): add(f'rod{i}', *box((x, y, .8), (.006, .006, .8), rot((0, 1, 0), .12 * i)[:, :3]), (.8, .8, .8), metal=.8, rough=.35)
+
+    def s6_wires(s, O):
+        """Wires of 1, 2, 4 and 8 mm at three heights over a floor, one row swinging, in a small sun and a lamp half a metre wide: shadows under a pixel wide or faint."""
+        s.kind = 6; s.bg = (.1, .1, .12); s.cam = orbit((1.2, -3.4, 2.3), (0, .1, .1), 6, math.radians(36)); s.ev = .1; s.sky = np.array((.3, .33, .4)); s.fill = np.array((.5, .6, .8)) * .3; s.reach = .6; s.objs = []
+        s.L = [Sun((-.45, -.35, .82), .53, 9, (1., .9, .78)), Rect((2.6, .4, 3.0), (0, 0, 0), (.5, .5), 160, (.7, .82, 1.))]
+        s.objs.append((('floor', np.array([(-6, -6, 0), (6, -6, 0), (6, 6, 0), (-6, 6, 0)], float), np.array([(0, 1, 2), (0, 2, 3)]), (.72, .70, .66), 0., .7, 1, (0, 0, 0), False), 0, False))
+        def wire(a, b, r, n=10):
+            a, b = np.array(a, float), np.array(b, float); w = nrm(b - a); u = nrm(np.cross(w, (0.3, .2, 1.))); v = np.cross(w, u); q = np.arange(n) * 2 * math.pi / n; c = (np.cos(q)[:, None] * u + np.sin(q)[:, None] * v) * r; return np.concatenate([a + c, b + c]), np.array([t for k in range(n) for t in ((k, (k + 1) % n, n + k), ((k + 1) % n, n + (k + 1) % n, n + k))])
+        for i, h in enumerate((.08, .5, 1.3)):
+            for j, r_ in enumerate((.0005, .001, .002, .004)): y = -.9 + .75 * i + .16 * j; v, f = wire((-1.6, y, h), (1.6, y + .25, h + .05), r_); s.objs.append(((f'wire{i}{j}', v, f, (.5, .5, .52), .3, .4, 1, (0, 0, 0), False), 0, True))
+        V, F = [], []
+        for j in range(9): v, f = wire((-1.2 + .3 * j, 1.1, 0.), (-1.2 + .3 * j, 1.1, 1.2), .001 + .0004 * j); F += (f + 20 * j).tolist(); V += v.tolist()
+        s.objs.append((('swing', np.array(V), np.array(F), (.8, .3, .2), 0., .5, 1, (0, 0, 0), False), 1, True)); s.groups.append(lambda t: rot((1, 0, 0), .25 * math.sin(2 * t), (0, 1.1, 1.2)))
 
 
 def ripple(x, y, t): r = x * x + y * y; return .75 * np.exp(-r / 4) * np.cos(3 * np.sqrt(r + .25) - 2.4 * t)

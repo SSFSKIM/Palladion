@@ -16,6 +16,9 @@
 #ifndef KEEN
 #define KEEN 0.5
 #endif
+#ifndef ALL  // every ray in every tile: to see what leaving them out does
+#define ALL 0
+#endif
 #ifndef TILED
 #define TILED 0
 #endif
@@ -79,6 +82,16 @@ void ask(Lamp L, Surf s, uint g, Pat a, inout float num, inout float den, inout 
     float hit, v = ray(p + s.g * (5e-4 + s.z * 1e-4), d, dist - .001, 1u << m, hit); num += w * v; den += w;
     if (hit > 0) { wide += L.at.w > 0 ? hit * L.u.w * 2 : max(L.u.w, L.v.w) * 2 * hit / max(dist - hit, .05); met++; }
 }
+// The sky and the fill instead of lamps, from one ray over the half sphere by the cosine. x: the sky is seen; y: how far the way is free, up to the reach.
+#ifndef SKY
+#define SKY 0
+#endif
+void askSky(Surf s, uint g, float3 t, float3 b, Pat a, inout float3 o, inout float3 wide, inout float3 met) {
+    float3 p = s.p + s.dx * a.px.x + s.dy * a.px.y; uint m = uint(a.more.x * 8); if (g != 0) p = carry(p, g, P.moment, m); float2 u = a.lamp * .5 + .5; float r = sqrt(u.x), f = 2 * kPi * u.y;
+    RayDesc q; q.Origin = p + s.g * (5e-4 + s.z * 1e-4); q.Direction = normalize(t * (r * cos(f)) + b * (r * sin(f)) + s.n * sqrt(1 - u.x)); q.TMin = 0; q.TMax = 1e4;
+    RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES | RAY_FLAG_FORCE_OPAQUE> c; c.TraceRayInline(tlas, RAY_FLAG_NONE, 1u << m, q); c.Proceed(); if (c.CommittedStatus() != COMMITTED_TRIANGLE_HIT) { o += float3(1, 1, 0); return; }
+    float h = c.CommittedRayT(); bool in_ = h < P.fill.w; o.y += in_ ? h / P.fill.w * .5 : 1; wide += float3(h, in_ ? h : 0, 0); met += float3(1, in_ ? 1 : 0, 0);
+}
 uint2 tileOf(uint3 id, uint3 group, uint3 lane) {
 #if TILED
     uint t = tiles[group.x + P.n]; return uint2(t & 0xffff, t >> 16) * 8 + lane.xy;
@@ -104,12 +117,27 @@ void csFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lan
     uint q = (lane.x >> 2) | (lane.y >> 2) << 1; if (bits != 0) InterlockedOr(seen[q], bits); GroupMemoryBarrierWithGroupSync();
     if (at < 4) { uint2 b = group.xy * 2 + uint2(at & 1, at >> 1); if (all(b < (P.size + 3) / 4)) { outB[b] = seen[at]; outW[b] = 0; } }
 }
+// All of a pixel's rays to the sky.
+[shader("compute")][numthreads(8, 8, 1)]
+void csSkyAll(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : SV_GroupIndex) {
+    uint2 i = id.xy; float3 lo = 1, hi = 0, W = 0, M = 0;
+    if (all(i < P.size)) {
+        uint2 a = tK[uint3(i, 0)]; uint n = a.y >> 28, sh = share(i);
+        for (uint k = 0; k < n; ++k) {
+            if (k > 0) a = tK[uint3(i, k)]; uint g; Surf s = surf(i, k, a, g); float3 o = 0, wide = 0, met = 0, t, b; basis(s.n, t, b); for (uint q = 0; q < SAMPLES; ++q) askSky(s, g, t, b, pat[sh * SAMPLES + q], o, wide, met); o /= SAMPLES;
+            outV[uint3(i, k)] = float4(o, 0); lo = min(lo, o); hi = max(hi, o); W += wide / max(met, 1); M += select(met > 0, 1.0, 0.0);
+        }
+    }
+    gLo[at] = lo; gHi[at] = hi; gWide[at] = W; gMet[at] = M; GroupMemoryBarrierWithGroupSync();
+    if (at < 4) { lo = 1; hi = 0; W = 0; M = 0; uint2 c = uint2(at & 1, at >> 1) * 4; for (uint y = 0; y < 4; ++y) for (uint x = 0; x < 4; ++x) { uint q = c.x + x + (c.y + y) * 8; lo = min(lo, gLo[q]); hi = max(hi, gHi[q]); W += gWide[q]; M += gMet[q]; }
+        uint2 b = group.xy * 2 + uint2(at & 1, at >> 1); if (all(b < (P.size + 3) / 4)) outW[b] = float4(select(hi - lo > 2e-3, W / max(M, 1), 0), 0); }
+}
 [shader("compute")][numthreads(1, 1, 1)] void csZero(uint3 i : SV_DispatchThreadID) { for (uint k = 0; k < 16; ++k) args[k] = (k & 3) == 0 ? 0 : 1; }
 // The tiles where first rays near by disagree.
 [shader("compute")][numthreads(8, 8, 1)]
 void csNeed(uint3 i : SV_DispatchThreadID) {
     uint2 tn = (P.size + 7) / 8; if (any(i.xy >= tn)) return; int2 b = int2(i.xy) * 2, lim = int2((P.size + 3) / 4) - 1; uint m = 0; for (int y = -1; y <= 2; ++y) for (int x = -1; x <= 2; ++x) m |= inB[clamp(b + int2(x, y), 0, lim)];
-    if ((m & m >> 4 & 15) != 0) { uint o; InterlockedAdd(args[0], 1, o); list[o] = i.x | i.y << 16; }
+    if (ALL || (m & m >> 4 & 15) != 0) { uint o; InterlockedAdd(args[0], 1, o); list[o] = i.x | i.y << 16; }
 }
 // The other rays there, and how wide the edges are by 4 x 4 pixels.
 [shader("compute")][numthreads(8, 8, 1)]
@@ -173,6 +201,9 @@ void csAlone(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lan
 [shader("compute")][numthreads(64, 1, 1)]
 void csOwn(uint3 id : SV_DispatchThreadID) {
     if (id.x >= args[8]) return; uint e = owns[id.x]; uint2 i = uint2(e & 8191, e >> 13 & 8191); uint k = e >> 26 & 3, g; Surf s = surf(i, k, tK[uint3(i, k)], g); float3 v = outV[uint3(i, k)].xyz;
+#if SKY
+    { float3 o = 0, wide = 0, met = 0, t, b; basis(s.n, t, b); for (uint q = 0; q < OWN; ++q) askSky(s, g, t, b, pat[q], o, wide, met); outV[uint3(i, k)] = float4(o / OWN, 1); return; }
+#endif
     for (uint j = 0; j < LAMPS; ++j) { if ((e >> (28 + j) & 1) == 0) continue; Lamp L = lamps[j]; if (!faces(L, s)) continue; float num = 0, den = 0, wide = 0, met = 0; for (uint t = 0; t < OWN; ++t) ask(L, s, g, pat[t], num, den, wide, met); v[j] = den > 0 ? num / den : 1; }
     outV[uint3(i, k)] = float4(v, 1);
 }
