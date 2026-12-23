@@ -391,7 +391,10 @@ inline Pixels run(NodeFrame& f, const graph::Instance& in, std::string& error, s
         std::memcpy(&pack, bytes.data(), sizeof pack);
         if (pack.overflowed(gpu::BumpForm::Unguarded)) p.layer_words = std::max(p.layer_words, pack.demand(gpu::BumpForm::Unguarded));
       } else if (u.slots[i].role == graph::SlotSite::Role::Own && bytes.size() == 4 * K_WORDS && (of_layer || f.fronted(in))) {
-        const auto said = f.ic.registry->implementation(kKind, kFront)->exec.judge(0, std::span(&bytes, 1));
+        const gpu::BumpCounterWords fits{};  // a layer's judge asks for the pack pass's report too, which is read above
+        const std::array words{bytes, std::as_bytes(std::span(&fits, 1))};
+        const auto said = of_layer ? f.ic.registry->implementation(kLayerKind, "coverage2d.layer")->exec.judge(0, words)
+                                   : f.ic.registry->implementation(kKind, kFront)->exec.judge(0, std::span(&bytes, 1));
         if (said.broken)
           judged = std::string(said.broken->what.text()) + ": " + std::to_string(said.broken->reported) + " for " +
                    std::to_string(said.broken->promised);
@@ -524,7 +527,7 @@ inline constexpr uint64_t kFinestNs = 8'000'000;
 inline Options finest(Options o = {}) {
   graph::Cost c;
   c.unit = graph::Cost::Fs::fs(kFinestNs * 1'000'000);
-  c.dispatches = 8;
+  c.dispatches = 9;
   o.costs = {{gpu::DeviceClass::AppleTile, c}, {gpu::DeviceClass::VulkanCore, c}};
   return records(std::move(o));
 }

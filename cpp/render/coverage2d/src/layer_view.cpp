@@ -8,6 +8,8 @@
 #include <stdexcept>
 
 #include "maps.h"
+#include "palladion/render/coverage2d/transfer.h"
+#include "palladion/render/tier0/strips.h"
 #include "palladion/scene/compose.h"
 
 namespace palladion::render::coverage2d {
@@ -64,6 +66,23 @@ namespace {
 std::array<float, 3> parabola(float x) { return {(.5f * (x - 1.f)) * (x - 2.f), x * (2.f - x), (.5f * x) * (x - 1.f)}; }
 }  // namespace
 
+// As the front passes leave them, whose overlay holds halves: a cell is 65535 times a half.
+Cells drawn_cells(const CellsJob& job, const CpuResources& resources, SoftStore& soft) {
+  const CpuFrame frame(cells_frame(job, resources), int(job.width), int(job.height), resources, tier0::kFlattenTolerance, Keys::Skip, nullptr, nullptr, &soft);
+  CpuExecutor by;
+  const Overlay all = frame.sizes(0, by).finish();
+  Cells out;
+  out.width = job.width, out.height = job.height, out.colour = true;
+  out.words.resize(size_t(out.pitch()) * out.height);
+  const auto wide = [](uint32_t two, int at) { return uint32_t(std::clamp(from_half(uint16_t(two >> at)), 0.f, 1.f) * 65535.f + .5f) << at; };
+  for (size_t y = 0; y < out.height; ++y)
+    for (size_t x = 0; x < out.width; ++x) {
+      const Y5& p = all.pixels[y * out.width + x];
+      for (size_t k = 0; k < 2; ++k) out.words[y * out.pitch() + 2 * x + k] = wide(p[k], 0) | wide(p[k], 16);
+    }
+  return out;
+}
+
 LayerWords pack_layer(const Cells& cells, const LayerPlace& at) {
   constexpr int B = LAYER_BORDER, P = LAYER_PITCH, T = LAYER_TILE;
   if (!cells.colour || cells.width != T * at.drawn_across || cells.height != T * at.drawn_down) throw std::invalid_argument("coverage2d: another part's cells");
@@ -107,7 +126,10 @@ LayerWords pack_layer(const Cells& cells, const LayerPlace& at) {
       put(least), put(span);
       for (const auto& c : own) {
         uint32_t w = 0;
-        for (size_t i = 0; i < 4; ++i) w |= uint32_t(float(c[i] - least[i]) * (255.f / float(std::max<uint16_t>(span[i], 1))) + .5f) << (8 * i);
+        for (size_t i = 0; i < 4; ++i) {
+          const uint32_t of = std::max<uint16_t>(span[i], 1);
+          w |= (uint32_t(c[i] - least[i]) * 510 + of) / (2 * of) << (8 * i);
+        }
         out.push_back(w);
       }
     }
@@ -169,7 +191,7 @@ std::shared_ptr<const LayerWords> LayerCells::words(const LayerName& name, const
     const auto all = box(*content, resources);
     const auto place = all ? layer_place(*all, name.cells, name.x, name.y) : std::nullopt;
     if (!place) throw std::invalid_argument("coverage2d: a part of a layer that shows nothing");
-    entry->words = std::make_shared<const LayerWords>(pack_layer(draw_cells(layer_job(content, name.cells, *place), resources, impl_->soft), *place));
+    entry->words = std::make_shared<const LayerWords>(pack_layer(drawn_cells(layer_job(content, name.cells, *place), resources, impl_->soft), *place));
     std::lock_guard lock(impl_->mutex);
     impl_->held += entry->words->size() * 4;
     if (impl_->held <= impl_->limit) return;

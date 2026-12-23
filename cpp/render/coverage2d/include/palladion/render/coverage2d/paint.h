@@ -81,6 +81,7 @@ struct Paint {
   uint32_t kind() const { return what & 15u; }
   uint32_t blend() const { return PAINT_BLEND(what); }
   bool pictured() const { return kind() >= PAINT_PICTURE; }
+  bool whole() const { return kind() == PAINT_PICTURE || kind() == PAINT_LAYER; }  // drawn where it reaches, by a draw without a shape of its own
   bool plain() const { return !(what & 255u); }  // solid and normal
   bool opaque() const { return plain() ? color[3] == 1 : (what & PAINT_OPAQUE) != 0; }
 };

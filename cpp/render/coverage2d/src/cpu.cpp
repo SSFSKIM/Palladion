@@ -1413,7 +1413,7 @@ struct CpuExecutor::Impl {
                                       layers ? layers->of(d) : nullptr);
       if (d.geometry.kind != scene::GeometryRef::Kind::Whole) continue;
       auto& path = wholes.emplace_back();  // whole pixels, so it has no edge that shows
-      if (out.paints_[i].pictured()) path = whole_path(out.pictures_[out.paints_[i].gradient]);
+      if (out.paints_[i].whole()) path = whole_path(out.pictures_[out.paints_[i].gradient]);
       inputs[i].path = &path;
     }
     const int grain = ND >= size_t(pool.size()) * 64 ? 8 : 1;

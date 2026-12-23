@@ -40,6 +40,7 @@ std::optional<LayerPlace> layer_place(const std::array<double, 4>& box, std::arr
 std::vector<std::array<int32_t, 2>> layer_parts(const std::array<double, 4>& box, std::array<float, 2> cells);  // that show something
 CellsJob layer_job(std::shared_ptr<const scene::PictureContent> content, std::array<float, 2> cells, const LayerPlace& place);
 
+Cells drawn_cells(const CellsJob& job, const CpuResources&, SoftStore&);
 // A part's words, as the pack pass writes them (coverage2d_pack.slang) but for the order that tiles take theirs in.
 LayerWords pack_layer(const Cells& cells, const LayerPlace& place);
 
