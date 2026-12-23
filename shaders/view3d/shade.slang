@@ -31,34 +31,51 @@ uint drawOf(Shaded* v, uint id) { return v->chunks[(id - 1u) >> v->bits].draw; }
 float3 words3(uint* from) { return float3(asfloat(from[0]), asfloat(from[1]), asfloat(from[2])); }
 float3 clipOf(DrawRec d, float3 p) { return (d.mvp[0] * p.x + d.mvp[1] * p.y + d.mvp[2] * p.z + d.mvp[3]).xyw; }
 
+// A triangle's corners, and how a place in the picture falls between them.
+struct Corners {
+    uint* a;  // six words each: a position and a normal
+    uint* b;
+    uint* c;
+    float3 pa, pb, pc;
+    float3 bc, ca, ab;  // of the corners' clip positions, crossed
+    bool front;         // it winds as front faces do
+    // The corners' shares of the point of the triangle's plane at a place, in pixels: homogeneous, so that no corner is
+    // divided by its own w, which may be behind the camera.
+    float3 shares(float2 place) {
+        const float2 size = float2(SHADED->step[0].size.xy);
+        const float3 to = float3(place / size * float2(2.0, -2.0) + float2(-1.0, 1.0), 1.0);
+        const float3 w = float3(dot(bc, to), dot(ca, to), dot(ab, to));
+        return w / (w.x + w.y + w.z);
+    }
+    float3 point(float3 w) { return pa * w.x + pb * w.y + pc * w.z; }
+    float3 normal(float3 w) { return words3(a + 3) * w.x + words3(b + 3) * w.y + words3(c + 3) * w.z; }
+};
+Corners cornersOf(uint id, Chunk chunk, DrawRec d) {
+    Corners t;
+    uint* mesh = ((MeshWords*)(SHADED + 1))[chunk.mesh].words;
+    uint* at = mesh + chunk.indices + 3u * ((id - 1u) & ((1u << SHADED->bits) - 1u));
+    uint* vertices = mesh + chunk.vertices;
+    t.a = vertices + 6u * at[0], t.b = vertices + 6u * at[1], t.c = vertices + 6u * at[2];
+    t.pa = words3(t.a), t.pb = words3(t.b), t.pc = words3(t.c);
+    const float3 a = clipOf(d, t.pa), b = clipOf(d, t.pb), c = clipOf(d, t.pc);
+    t.bc = cross(b, c), t.ca = cross(c, a), t.ab = cross(a, b);
+    t.front = dot(a, t.bc) > 0.0;
+    return t;
+}
+float3 worldPoint(DrawRec d, float3 at) { return (d.model[0] * at.x + d.model[1] * at.y + d.model[2] * at.z + d.model[3]).xyz; }
+float3 worldNormal(DrawRec d, float3 n) { return (d.normal[0] * n.x + d.normal[1] * n.y + d.normal[2] * n.z).xyz; }
+
 // Radiance with alpha 1, or display-linear light with alpha 0, rounded to halves as a target would keep them.
 float4 triangleColour(uint id, int2 p) {
     const Chunk chunk = chunkOf(SHADED, id);
     DrawRec d = SHADED->draws[chunk.draw];
     const bool display = (d.meta.x & kFlagDisplay) != 0u;
     if (display && d.meta.w == 0u) return float4(roundHalf3(d.base.rgb), 0.0);
-    uint* mesh = ((MeshWords*)(SHADED + 1))[chunk.mesh].words;
-    uint* at = mesh + chunk.indices + 3u * ((id - 1u) & ((1u << SHADED->bits) - 1u));
-    uint* vertices = mesh + chunk.vertices;
-    uint* a = vertices + 6u * at[0];
-    uint* b = vertices + 6u * at[1];
-    uint* c = vertices + 6u * at[2];
-    const float3 pa = words3(a), pb = words3(b), pc = words3(c);
-    // Where the pixel's centre is on the triangle's plane: homogeneous, so that no corner is divided by its own w, which
-    // may be behind the camera.
-    const float3 ca = clipOf(d, pa), cb = clipOf(d, pb), cc = clipOf(d, pc);
-    const float2 size = float2(SHADED->step[0].size.xy);
-    const float3 to = float3((float2(p) + 0.5) / size * float2(2.0, -2.0) + float2(-1.0, 1.0), 1.0);
-    const float3 bc = cross(cb, cc);
-    float3 w = float3(dot(bc, to), dot(cross(cc, ca), to), dot(cross(ca, cb), to));
-    w /= w.x + w.y + w.z;
-    const float3 at3 = pa * w.x + pb * w.y + pc * w.z;
-    d.base.rgb = surfaceColour(d, d.meta.w == 0u ? 0.0 : dot(d.base.rgb, at3) + d.params.y);
+    const Corners t = cornersOf(id, chunk, d);
+    const float3 w = t.shares(float2(p) + 0.5), at = t.point(w);
+    d.base.rgb = surfaceColour(d, d.meta.w == 0u ? 0.0 : dot(d.base.rgb, at) + d.params.y);
     if (display) return float4(roundHalf3(d.base.rgb), 0.0);
-    const float3 world = (d.model[0] * at3.x + d.model[1] * at3.y + d.model[2] * at3.z + d.model[3]).xyz;
-    const float3 n = words3(a + 3) * w.x + words3(b + 3) * w.y + words3(c + 3) * w.z;
-    const float3 normal = (d.normal[0] * n.x + d.normal[1] * n.y + d.normal[2] * n.z).xyz;
-    return float4(roundHalf3(sceneRadiance<kLightsDynamic>(d, world, normal, dot(ca, bc) > 0.0)), 1.0);
+    return float4(roundHalf3(sceneRadiance<kLightsDynamic>(d, worldPoint(d, at), worldNormal(d, t.normal(w)), t.front)), 1.0);
 }
 
 // The colours of a pixel's four samples; `background`, which is display-linear, where nothing opaque is drawn.

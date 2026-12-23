@@ -6,7 +6,7 @@ widest value its `value_range` allows and is that room itself: what is placed by
 placed by, is a box that no value changes.
 
 The room has one source. Its corners are a path of the line's own node that nothing draws
-(`_Room`), so the engine's box of the line, and of whatever holds it, is the room in every read it
+(`rooms.Room`), so the engine's box of the line, and of whatever holds it, is the room in every read it
 answers (`.live`, `.always`, `.animate`); a read in Python gives the same corners (`_room_now`)."""
 
 from __future__ import annotations
@@ -18,13 +18,13 @@ import numpy as np
 from palladion.core import Group as _CoreGroup
 from palladion.core import Tracker
 from palladion.expr import Expr
+from palladion.mobject.copying import SHADOW
 from palladion.mobject.frame import frame_of
 from palladion.mobject.handle import Mobject, is_taken, is_view
 from palladion.mobject.membership import held, owner_of
 from palladion.mobject.owner import Owner
 from palladion.mobject.typeset import Typeset
 from palladion.mobject.values import fold
-from palladion.mobject.vmobject import VMobject
 from palladion.tex.numbers import DecimalNumber
 from palladion.text import Text
 from palladion.text.text import EM_PER_FONT_SIZE
@@ -32,6 +32,7 @@ from palladion.theme.colors import WHITE
 from palladion.theme.constants import DL, UR
 
 from .fitting import _scene_scale
+from .rooms import Room, corners
 
 SPACE, TOUCH = .28, .07  # of an em: between two parts, and where the words written end without a space
 MIDDLE = .34             # of an em above the baseline: where a drawing among the words has its middle
@@ -50,8 +51,8 @@ class Readout(Owner):
     ends with a space there is a space, and where it does not, the parts touch.
 
     A number that follows a value states how far it goes, `value_range=(low, high)`: the line keeps
-    the room of its widest value and is placed by that room. A number keeps its left edge, and what
-    comes after it moves only where the count of its digits changes. `readout[0]`, `readout[1]`, ...
+    the room of its widest value and is placed by that room. Its digits have one width, so the number
+    and what comes after it move only where the count of its digits changes. `readout[0]`, `readout[1]`, ...
     are the parts, each animated by itself; to change a value animate the tracker it reads.
 
     The strings are as large as the first number, equation or text given with them, or of
@@ -79,17 +80,18 @@ class Readout(Owner):
         a = np.array(boxes)
         x0, y0, x1, y1 = a[:, 0].min(), a[:, 1].min(), a[:, 2].max(), a[:, 3].max()
         middle = np.array([(x0 + x1) / 2, (y0 + y1) / 2, 0.])
+        self._base = -middle[1]  # of its line, in its own coordinates
         members = [line.mob for line in lines]
-        lacks, self._gaps = 0., []  # a store of what each number lacks of its widest, and the most it lacks
+        lacks, self._gaps = 0., _Gaps()
         for line in lines:  # what comes after a number of fewer digits than it has room for closes up to it
             line.mob.shift((lacks - middle[0], -middle[1], 0.))
             if line.lacks is not None:
                 now, most = line.lacks
                 gap = Tracker(label="gap")
                 gap.value = (now, 0.)
-                self._gaps.append((gap, most))
+                self._gaps.most[gap] = most
                 lacks = lacks + gap.read("value", 0)
-        self._room = _Room()
+        self._room = Room()
         self._room._parents[id(self)] = weakref.ref(self)
         super().__init__(_CoreGroup(key=key, type_name="Readout"), *members)
         self._keep()
@@ -101,10 +103,14 @@ class Readout(Owner):
     def _copied(self) -> None:
         super()._copied()
         self._room._parents[id(self)] = weakref.ref(self)
+        self._played = SHADOW[0] > 0
+
+    def _still_edited(self) -> bool:
+        return not (is_taken(self) or self.__dict__.get("_played"))
 
     def _keep(self) -> None:
         """Writes the room the parts need now into the path that holds it."""
-        if not is_taken(self):
+        if self._still_edited():
             self._room.hold(self._needed())
 
     def _has_own_points(self) -> bool:
@@ -131,7 +137,7 @@ class Readout(Owner):
                 if room is None:
                     raise ValueError(f"P.Readout: {part!r} changes and was added to a line that is made: give the "
                                      "line all its numbers as it is made, P.Readout(\"words \", number, ...)")
-                groups = part._typeset_frame().map_groups([(_corners(*room), (None, None, None))])
+                groups = part._typeset_frame().map_groups([(corners(*room), (None, None, None))])
             elif part._owns_members() and not part.RIGID:
                 groups = part._drawn_groups(False, placed=True)
             else:
@@ -149,11 +155,11 @@ class Readout(Owner):
         """An offset of a part as every number shows its widest value, or (`least`) its narrowest."""
         if v is None:
             return 0.
-        gaps = {id(t): lack for t, lack in self._gaps}
+        most = self._gaps.most
         from palladion.plot.regions import at_base
 
         def value(node, prop):
-            return (gaps[id(node)] if least else 0., 0.) if id(node) in gaps else node.current(prop)
+            return (most[node] if least else 0., 0.) if node in most else node.current(prop)
 
         try:
             return float(at_base(v, "P.Readout", value))
@@ -164,16 +170,19 @@ class Readout(Owner):
     def _room_now(self) -> np.ndarray:
         """The room it was made with or edited to, and what a play has moved out of it."""
         needed = self._needed()
-        if not is_taken(self):
+        if self._still_edited():
             self._room.hold(needed)
             return needed
         kept = self._room.box
         return np.concatenate([np.minimum(kept[:2], needed[:2]), np.maximum(kept[2:], needed[2:])])
 
+    def _line_base(self) -> float:
+        return float(self._base)
+
     # Its box is read through these three alike (`plot.regions.MovingRegion` has the contract): the
     # room's corners, where its node is drawn.
     def _point_groups(self, anchors: bool) -> list:
-        return frame_of(self).map_groups([(_corners(*self._room_now()), (None, None, None))])
+        return frame_of(self).map_groups([(corners(*self._room_now()), (None, None, None))])
 
     def _placed_local_groups(self, anchors: bool) -> list:
         return self._point_groups(anchors)
@@ -184,30 +193,12 @@ class Readout(Owner):
         return (at.min(axis=0) + by).tolist(), (at.max(axis=0) + by).tolist()
 
 
-class _Room(VMobject):
-    """The corners of a readout's room, a path nothing draws: the engine's box of a node takes in
-    what is not visible (package.fbs, `ReadChannel.AnchorBox`). Its readout places it, and it is no
-    member the author has."""
+class _Gaps:
+    """For each store of what a number of a line lacks of its widest value: the most it lacks. A copy of
+    the line shares them, as the places of its parts read them."""
 
     def __init__(self) -> None:
-        super().__init__(stroke_width=0., stroke_opacity=0., fill_opacity=0.)
-        self.node.visible = 0.
-        self.box = np.zeros(4)
-
-    def hold(self, box) -> None:
-        if len(self._points) and np.array_equal(box, self.box):
-            return
-        self.box = np.asarray(box, dtype=float)
-        corners = _corners(*self.box)
-        a, b = corners, np.roll(corners, -1, axis=0)
-        self._set_points(np.stack([a, a + (b - a) / 3, a + 2 * (b - a) / 3, b], axis=1).reshape(-1, 3))
-
-    def _reveal(self, start, end) -> list:
-        return []
-
-
-def _corners(x0, y0, x1, y1) -> np.ndarray:
-    return np.array([[x0, y0, 0.], [x1, y0, 0.], [x1, y1, 0.], [x0, y1, 0.]])
+        self.most: dict = {}
 
 
 def _at_start(v) -> float:

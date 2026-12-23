@@ -293,6 +293,7 @@ TEST(SceneCorpus, PicturesOfNodes) {
     ASSERT_TRUE(o) << messages(d);
     Worker w(o);
     struct Seen {
+      std::shared_ptr<const FrameDescription> held;  // whose block the pictures' uses are in
       std::vector<Draw2> pictures;
       const PictureUse& operator[](std::size_t k) const { return *pictures[k].picture; }
     };
@@ -303,6 +304,7 @@ TEST(SceneCorpus, PicturesOfNodes) {
       if (desc)
         for (const Draw2* x : desc->overlay[0]->draws)
           if (x->picture) out.pictures.push_back(*x);
+      out.held = desc;
       return out;
     };
     const Seen first = at(0), walked = at(8), waved = at(12), faded = at(14), gone = at(17);
