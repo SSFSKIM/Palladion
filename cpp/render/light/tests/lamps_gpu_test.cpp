@@ -375,9 +375,15 @@ TEST_F(LampsGpu, ARectangleInGgxAgainstBruteForce) {
 TEST_F(LampsGpu, ASunHasItsWidth) {
   Random r;
   std::vector<Case> cases;
-  std::vector<ref::Answer> want;
+  std::vector<double> want;
   std::vector<double> peak;
   constexpr int each = 24;
+  // Summed over whichever is the wider, the highlight's slopes or the disc: the other is a point between its samples.
+  auto highlight = [](const ref::Surface& s, V l, double angle, int n) {
+    if (s.a > angle) return ref::under_disc(s, l, angle, n).mirrored;
+    const double low = std::cos(angle / 2);
+    return ref::mirrored(s, n, [&](V w) { return ref::dot(w, l) >= low ? 1 / (2 * ref::pi * (1 - low)) : 0.; });
+  };
   const std::vector<double> angles{.0093, .05, .2}, roughs{0, .1, .2, .4, .8};
   for (double angle : angles)
     for (double rough : roughs)
@@ -388,16 +394,15 @@ TEST_F(LampsGpu, ASunHasItsWidth) {
         const V l = ref::unit(m + r.way() * (1.5 * r.in(0, 1) * (s.s.a + angle / 2)));
         s.c.lamp = directional(single(l), {1, 1, 1}, 1, angle, 1);
         cases.push_back(s.c);
-        want.push_back(ref::under_disc(s.s, twice(s.c.lamp.at), angle, 300));
-        const auto top = ref::under_disc(s.s, m, angle, 120);
-        peak.push_back(top.mirrored);
+        want.push_back(highlight(s.s, twice(s.c.lamp.at), angle, 300));
+        peak.push_back(highlight(s.s, m, angle, 120));
       }
   const auto got = run(cases);
   std::size_t j = 0;
   for (double angle : angles)
     for (double rough : roughs) {
       Errors e;
-      for (int i = 0; i < each; ++i, ++j) e.add((got[j].mirrored[0] - want[j].mirrored) / peak[j]);
+      for (int i = 0; i < each; ++i, ++j) e.add((got[j].mirrored[0] - want[j]) / peak[j]);
       std::printf("[lamps] a sun %.4f wide, roughness %.1f: highlight rms %.3f, most %.3f of its middle\n", angle, rough, e.rms(), e.most);
       // A disc a tenth as wide as it is far does not have one Fresnel or one shadowing; the real sun does.
       EXPECT_LT(e.rms(), angle < .1 ? .1 : .15);
