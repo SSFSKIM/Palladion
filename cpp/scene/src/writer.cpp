@@ -279,11 +279,8 @@ eval::Mat4 Writer::relative(const eval::Mat4& m) const {
 void Writer::sections_at(const Scene& sc) {
   for (Placed3& p : placed3_) p.per_step.push_back(mat4f(relative(world(at(sc, p.node), Reader::W9))));
   for (Kernel3& kd : kernels3_) {
-    const eval::KernelInfo& kn = prep(kd.node).kernel;
     std::vector<float> slice;
-    for (std::uint32_t leaf : kn.leaves)
-      slice.push_back(
-          f32(leaf == eval::kTimeLeaf ? eval::FrameGrid::seconds(sc.time) : sc.reads[leaf & ~eval::kReadLeaf]));
+    for (double v : eval::leaf_values(prep(kd.node).kernel, sc.time, sc.reads)) slice.push_back(f32(v));
     kd.slices.push_back(std::move(slice));
   }
   if (scene3_ && (!scene3_->draws.empty() || !scene3_->cards.empty())) {

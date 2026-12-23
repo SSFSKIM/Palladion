@@ -231,10 +231,12 @@ std::vector<NodeFacts> validate(const Graph& graph, std::string& error) {
     // Facts.
     f.has_time = n.op == ExprOp::Time;
     f.has_read = n.op == ExprOp::Read;
+    f.sampled = n.op == ExprOp::Sampled;
     f.params = n.op == ExprOp::Param ? n.index + 1 : 0;
     for (std::uint32_t o : ops) {
       f.has_time |= facts[o].has_time;
       f.has_read |= facts[o].has_read;
+      f.sampled |= facts[o].sampled;
       f.params = std::max(f.params, facts[o].params);
     }
     if (n.op == ExprOp::LoopIndex || n.op == ExprOp::LoopState) {
