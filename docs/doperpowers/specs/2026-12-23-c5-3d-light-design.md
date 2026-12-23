@@ -198,6 +198,8 @@ Textures and depth of field are C5-3d-content's. Haze and shafts wait for a scen
 - **The first idea to try: weak lamps from key views.** How much of a still lamp arrives at a still surface doesn't change with the camera, as with the sky, and it is one 8-bit number a lamp, which leaves a lamp's level and colour free to change for nothing. Near and strong lamps get rays in the frame, where their shadow edges are sharp; the others are read from the key views, which are half the side. A list for each tile says which is which, by how much a lamp gives there against all the light there, faded over so that nothing steps. Picking a few lamps by chance in each pixel is the other candidate; without earlier frames to lean on it would crawl.
 - **It needs a change of the schema**: the two kinds, a cone, a radius, and the bound on their number.
 
+**What the next change of the schema gathers from this design:** the local lamps above; `Card.casts_shadows`, false when absent, with a card's picture for light made at a size that follows from the card alone (C12-cards, rule 10 of its design); in the render preset, the rays, the side of the key views and their spacing, which are constants of the engine until then.
+
 ## Contracts this touches
 
 - **Schema 41**, one change if it can be: new lamp kinds and their members, what casts, the sky and the fill, the look, a mesh's colours. Its shape goes to the ledger of Phase 1's interfaces (palladion-architecture-design) when it settles, and in through the schema owner (palladion-e4), after `P`'s schema 40. What needs no schema change (normals of a mesh, which the form already carries) does not wait for it.
