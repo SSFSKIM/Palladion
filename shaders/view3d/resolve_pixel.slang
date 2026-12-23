@@ -1,6 +1,9 @@
 // What a pixel of a stored view keeps, from its four samples' words. Every resolve ends here: pixels.slang's one thread a
 // pixel, a list's four, and a long list's group.
 #pragma once
+#ifdef VIEW_GLASS
+#include "glass_pixel.slang"
+#else
 #ifdef VIEW_IDS
 // The words of a pixel's opaque samples, shaded: what every pixel stores before any list of it is folded.
 void opaqueSamples(int2 p, out uint4 words[4], out uint front) {
@@ -71,3 +74,4 @@ void storePixel(uint4 words[4], int2 p, uint front, bool again = false) {
         gRes.outEntity.Store(p, front != kNoDraw ? gRes.entities[entitySlot(front)] : 0u);
     if (!again) gRes.outDepth.Store(p, loadMS(gRes.opaqueDepth, p, 0));
 }
+#endif

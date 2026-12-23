@@ -13,8 +13,8 @@ struct Flat {
 // order of P5's scatter; paint order is that of their draws.
 Flat flatOf(uint tile) {
   const uint at0 = gWork[at(R_TOFF,1u,tile,0u)], n = gWork[at(R_TCNT,1u,tile,0u)]&0xffffu, ents = at(R_ENT,G2_ENT_WORDS,0u,0u);
-  uint4 colour = uint4(0u);
-  float keep = 1.0f;
+  uint4 colour = baseColor();
+  float keep = baseKeep();
   Flat r;
   r.entity = 0u;
   if (n != 0u) {
@@ -29,8 +29,9 @@ Flat flatOf(uint tile) {
       [ForceUnroll] for (uint i=0u; i<G2_MAX_FLAT; ++i) if (draws[i] >= next) d = min(d,draws[i]);
       next = d+1u;
       const uint db = d*G2_DRAW_WORDS;
-      colour = over(colour,fixedColor(db));
-      keep *= 1.0f-asfloat(gDraws[db+14u]);
+      const Drawn one = drawn(gDraws,fixedColor(db),1.0f-asfloat(gDraws[db+14u]),whatOf(db),uint2(0u));
+      colour = blend(one.mode,colour,one.color);
+      keep *= one.keep;
       r.entity = gDraws[db+15u];
     }
   }
@@ -39,8 +40,9 @@ Flat flatOf(uint tile) {
 }
 // The same of a tile in P6's list that shows no edge: all its edges lie
 // below an opaque solid, or it has none but more than G2_MAX_FLAT solids.
+// Of any other, `y5` is where its pixels are.
 bool covered(uint tile, out uint4 y5) {
-  y5 = uint4(0u);
+  y5 = uint4(OVERLAY_STORED,placeOf(tile),0u,0u);
   const uint at0 = gWork[at(R_TOFF,1u,tile,0u)], n = gWork[at(R_TOFF,1u,tile+1u,0u)]-at0, ents = at(R_ENT,G2_ENT_WORDS,at0,0u);
   uint solid = 0u, edge = 0u;  // the last opaque one's draw, plus one
   for (uint i=0u; i<n; ++i) {
@@ -48,9 +50,16 @@ bool covered(uint tile, out uint4 y5) {
     if (gWork[at(R_PT,G2_PT_WORDS,pt,0u)] != 0u) edge = max(edge,d+1u);
     else if ((gDraws[d*G2_DRAW_WORDS+10u]&2u) != 0u) solid = max(solid,d+1u);
   }
+  if (PAINTS != 0 && (solid != 0u || cU(C_BASE+3) != 0u)) y5.x = OVERLAY_OPAQUE;
   if (edge > solid) return false;
-  uint4 colour = uint4(0u);
-  float keep = 1.0f;
+#if PAINTS
+  for (uint i=0u; i<n; ++i) {
+    const uint d = gWork[ents+G2_ENT_WORDS*i];
+    if (d+1u >= solid && graded(d*G2_DRAW_WORDS)) return false;  // its pixels differ
+  }
+#endif
+  uint4 colour = baseColor();
+  float keep = baseKeep();
   // From that opaque one on, or from the first; each the least not yet done.
   for (uint from = solid == 0u ? 0u : solid-1u;;) {
     uint next = ~0u;
@@ -60,8 +69,9 @@ bool covered(uint tile, out uint4 y5) {
     }
     if (next == ~0u) break;
     const uint db = next*G2_DRAW_WORDS;
-    colour = over(colour,fixedColor(db));
-    keep *= 1.0f-asfloat(gDraws[db+14u]);
+    const Drawn one = drawn(gDraws,fixedColor(db),1.0f-asfloat(gDraws[db+14u]),whatOf(db),uint2(0u));
+    colour = blend(one.mode,colour,one.color);
+    keep *= one.keep;
     from = next+1u;
   }
   y5 = packY5(colour,float4(keep));
@@ -76,7 +86,7 @@ void tileRecords(uint3 tid : SV_DispatchThreadID) {
   if (g.fault == 3u && tid.x == 0u) return;
   uint4 y5;
   if (isFlat(tid.x)) y5 = flatOf(tid.x).y5;
-  else if (!covered(tid.x,y5)) y5 = uint4(OVERLAY_STORED,placeOf(tid.x),0u,0u);
+  else covered(tid.x,y5);
   g.tiles[tid.x] = y5;
 }
 

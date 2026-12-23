@@ -7,6 +7,7 @@ import palladion.graph.forms;
 // The display-linear value of a texel inside the picture.
 interface IPicture {
     uint3 codeAt(uint2 xy);  // finalCode of the display-linear picture there
+    uint lumaAt(VideoRows m, uint2 xy, float3 value);  // lumaCode of `value`, codeValue of codeAt there
 }
 
 // ---- The sRGB code ------------------------------------------------------------------------------------------------
@@ -59,6 +60,10 @@ uint2 chromaCode(VideoRows m, float3 sum4) {
 // The R'G'B' of texel (x, y) of the even extent: the picture's, its last column and row repeated past an odd edge.
 float3 paddedValue<P : IPicture>(P picture, uint2 source, uint x, uint y) {
     return codeValue(picture.codeAt(min(uint2(x, y), source - 1u)));
+}
+
+uint paddedLuma<P : IPicture>(P picture, VideoRows m, uint2 source, uint x, uint y, float3 value) {
+    return picture.lumaAt(m, min(uint2(x, y), source - 1u), value);
 }
 
 // ---- NV12 in words ------------------------------------------------------------------------------------------------
@@ -117,8 +122,8 @@ void nv12Block<P : IPicture>(P picture, uint2 source, VideoRows m, uint* bytes, 
         const float3 a = paddedValue(picture, source, x, y), b = paddedValue(picture, source, x, y + 1u);
         const float3 c = paddedValue(picture, source, x + 1u, y), d = paddedValue(picture, source, x + 1u, y + 1u);
         const uint2 cc = chromaCode(m, (a + b) + (c + d));
-        top |= (lumaCode(m, a) | (lumaCode(m, c) << 8)) << (8u * i);
-        bottom |= (lumaCode(m, b) | (lumaCode(m, d) << 8)) << (8u * i);
+        top |= (paddedLuma(picture, m, source, x, y, a) | (paddedLuma(picture, m, source, x + 1u, y, c) << 8)) << (8u * i);
+        bottom |= (paddedLuma(picture, m, source, x, y + 1u, b) | (paddedLuma(picture, m, source, x + 1u, y + 1u, d) << 8)) << (8u * i);
         uv |= (cc.x | (cc.y << 8)) << (8u * i);
     }
     bytes[2u * p * stride + t] = top;
@@ -150,6 +155,14 @@ void planesBlock<P : IPicture>(P picture, uint2 source, VideoRows m, RWTexture2D
             luma[at] = unorm8Value(lumaCode(m, c));
             sum += c;
         }
+    const uint2 cc = chromaCode(m, sum);
+    chroma[block] = float2(unorm8Value(cc.x), unorm8Value(cc.y));
+}
+
+// planesBlock's CbCr pair alone, of a picture whose texels are at hand.
+void planesChroma<P : IPicture>(P picture, uint2 source, VideoRows m, RWTexture2D<float2> chroma, uint2 block) {
+    float3 sum = float3(0, 0, 0);
+    for (uint k = 0; k < 4; ++k) sum += paddedValue(picture, source, block.x * 2u + (k & 1u), block.y * 2u + (k >> 1u));
     const uint2 cc = chromaCode(m, sum);
     chroma[block] = float2(unorm8Value(cc.x), unorm8Value(cc.y));
 }

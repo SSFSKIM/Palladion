@@ -113,6 +113,18 @@ std::shared_ptr<const Package> Package::open(
   return p;
 }
 
+std::shared_ptr<const Package> Package::join(std::span<const std::shared_ptr<const Package>> packages) {
+  auto out = std::make_shared<Package>();
+  std::set<ir::Hash> structures;
+  for (const auto& p : packages)
+    for (const Surface& s : p->surfaces_) {
+      if (!out->index_.try_emplace({s.key.kernel, s.outputs_hash}, out->surfaces_.size()).second) continue;
+      if (s.lowered && structures.insert(s.structure).second) out->structures_.push_back(s.structure);
+      out->surfaces_.push_back(s);
+    }
+  return out;
+}
+
 const Surface* Package::find(const ir::Hash& kernel, const ir::Hash& outputs) const {
   auto it = index_.find({kernel, outputs});
   return it == index_.end() ? nullptr : &surfaces_[it->second];

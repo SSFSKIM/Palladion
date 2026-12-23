@@ -17,7 +17,7 @@ struct MasterOptions {
   std::filesystem::path cache_root;    // chunks/ beneath it keeps what is encoded (media/store.h)
   std::string package_hash;            // refused unless the file holds this package; empty: whatever it holds
   std::string build_id;                // refused through a daemon of another build; empty: any
-  std::string preset, sink;
+  std::string preset, look, sink;
   std::uint32_t width = 0, height = 0;
   std::uint32_t shutter_angle = 0, shutter_steps = 0;  // as given; 0: not
   bool cache = true;         // false: neither the frame cache nor the chunk store is read or written

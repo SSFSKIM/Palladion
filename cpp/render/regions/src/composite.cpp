@@ -240,7 +240,7 @@ Sizes sizes_for(U views, std::size_t passes, const SizeContext& c) {
   // Without a view all contributions have zero radiometric weight:
   // closeRun never calls toneMap, even across a multi-step shutter.
   const bool view = present(0);
-  s.slots = {16 + (view && frame->view() >= 2 ? kOcio.table_floats * sizeof(float) : 0),
+  s.slots = {view ? composite_step::table_bytes(*frame) : 16,
              std::max<Address>(4, frame->tiles().size_bytes())};
   if (views > 1) s.slots.push_back(views * sizeof(StepRef));
   if (frame->steps() > views) s.slots.push_back(frame->run_bytes());
@@ -525,6 +525,8 @@ Sizes sizes(const SizeContext& c) {
   if (s.error.empty()) s.slots.resize(1);
   return s;
 }
+
+Address table_bytes(const CompositeFrame& f) { return 16 + (f.view() >= 2 ? kOcio.table_floats * sizeof(float) : 0); }
 
 void upload(const CpuContext& c, U slot) {
   const Address bytes = upload_tables(*c.nodes[0], c.stream[slot].first(c.sizes.slots[slot]));

@@ -7,7 +7,10 @@
 mod clip;
 pub mod document;
 mod import;
+pub mod lower;
+mod noise;
 mod print;
+mod raise;
 mod source;
 mod sweep;
 mod write;
@@ -75,6 +78,14 @@ impl Fonts {
 
 /// The nesting a stack must hold: usvg's converter goes this deep before it refuses.
 const STACK: usize = 256 << 20;
+
+/// Runs `f` on a stack that holds a file's nesting.
+fn deep<T: Send>(f: impl FnOnce() -> T + Send) -> T {
+    std::thread::scope(|scope| {
+        let worker = std::thread::Builder::new().stack_size(STACK).spawn_scoped(scope, f).expect("a thread");
+        worker.join().unwrap_or_else(|fault| std::panic::resume_unwind(fault))
+    })
+}
 
 /// Reads an SVG file, compressed or not.
 pub fn import(data: &[u8], fonts: &Fonts) -> Result<Import, Unreadable> {

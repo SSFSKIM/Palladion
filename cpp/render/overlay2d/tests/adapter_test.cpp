@@ -42,6 +42,34 @@ TEST(Adapter, ListsEqualTodaysPerLogicalStep) {
   }
 }
 
+// A gradient, a blend mode and a base are refused by name, as today's overlay_lists refuses them (overlay_test.cpp).
+TEST(Adapter, RefusesTheGradientsAndBlendModesItDoesNotDraw) {
+  scene::Draw2 plain;
+  plain.geometry = scene::GeometryRef::generated(scene::make_path32({0, 1, 1, 4}, {{0, 0}, {1, 0}, {0, 1}}));
+  plain.color = {1, 1, 1, 1};
+  plain.opacity = 1;
+  const auto says = [](scene::Draw2 d, std::optional<scene::Vec3> base) -> std::string {
+    scene::DescriptionBuilder b;
+    b.overlay_step({std::move(d)}, std::nullopt, base);
+    PathCache cache;
+    StepList out;
+    try {
+      display_list(*b.finish()->overlay[0], 0, {16, 9}, 320, 180, {}, cache, 0.25f, out);
+    } catch (const std::invalid_argument& e) {
+      return e.what();
+    }
+    return "";
+  };
+  EXPECT_EQ(says(plain, std::nullopt), "");
+  scene::Draw2 graded = plain, blended = plain;
+  graded.paint = scene::PaintKind::Linear;
+  graded.gradient = std::make_shared<scene::Gradient>();
+  blended.blend = schema::BlendMode::Plus;
+  EXPECT_NE(says(graded, std::nullopt).find("overlay.steps[0].draws[0]: is painted by a gradient"), std::string::npos);
+  EXPECT_NE(says(blended, std::nullopt).find("overlay.steps[0].draws[0]: blends by Plus"), std::string::npos);
+  EXPECT_NE(says(blended, scene::Vec3{1, 1, 1}).find("overlay.steps[0]: lies on a base"), std::string::npos);
+}
+
 TEST(Adapter, TheBridgeCollapsesTheFixtureItShould) {
   PathStore res;
   for (const Fixture& f : fixtures(res)) {

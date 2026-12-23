@@ -38,16 +38,13 @@ void csFusedPlanes(uint3 t : SV_DispatchThreadID) {
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csShadedPlanes(uint3 gid : SV_GroupID, uint3 at : SV_GroupThreadID, uint lane : SV_GroupIndex) {
-#if PQ_BLOCKS
-    const uint2 b = 8u * gid.xy + at.xy;
-    if (b.y >= high(g.chunk) || b.x * 2u >= even().x) return;
-    const Composed direct = {};
-    planesBlock(direct, source(), videoRows(), g.luma, g.chroma, uint2(b.x, low(g.chunk) + b.y));
-    return;
-#endif
-    const Coded picture = codeSquare(gid.xy, at.xy);
+    const VideoRows rows = videoRows();
+    uint luma;
+    const Coded picture = codeSquare(gid.xy, at.xy, rows, luma);
+    const uint2 own = 8u * gid.xy + at.xy;  // from the chunk's first row
+    if (own.y < 2u * high(g.chunk) && own.x < even().x) g.luma[own + uint2(0u, 2u * low(g.chunk))] = unorm8Value(luma);
     const uint2 t = uint2(4u * gid.x + (lane & 3u), 4u * gid.y + (lane >> 2));
     if (lane >= 16u || t.y >= high(g.chunk) || t.x * 2u >= even().x) return;
-    planesBlock(picture, source(), videoRows(), g.luma, g.chroma, uint2(t.x, low(g.chunk) + t.y));
+    planesChroma(picture, source(), rows, g.chroma, uint2(t.x, low(g.chunk) + t.y));
 }
 #endif
