@@ -1263,7 +1263,14 @@ def _linear_number(v, what: str) -> float:
 def _outlines_follow(handle, what: str) -> None:
     """Lets the points of every path of `handle` follow values (`VMobject._bend`), for an edit that no node's turn and
     size say; refused, before anything changes, where the build draws an outline."""
+    from .handle import is_view
+
     carriers = handle._carriers()
+    if is_view(handle):  # an animation's: it moves points that follow values, and makes none
+        if any(not getattr(m, "_expression_path", False) for m in carriers):
+            raise TypeError(f"{what}, under `.animate`: an animation ends at numbers. Write it before the film, and play what "
+                            "the values follow (`tracker.animate.set_value(...)`)")
+        return
     for m in carriers:
         if not getattr(m, "_PATH", False):
             raise TypeError(f"{what} would bend the outline of {m!r}, which the build draws: give it a turn and a size "

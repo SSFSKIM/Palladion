@@ -308,8 +308,8 @@ class Move:
             if prop == "scale" and i in found:
                 return node.read(prop, i, captured=True)
             v = fold(_components(self.base(node, prop))[i])
-            if not isinstance(v, X.Expr):
-                return v
+            if not isinstance(v, X.Expr):  # what an earlier move left there, which a clip holds and no binding
+                return node.read(prop, i, captured=True) if node.clips(prop) else v
             if (node, prop, i) not in inputs:
                 inputs.append((node, prop, i))
             return X.param(inputs.index((node, prop, i)) + 1)
@@ -464,21 +464,18 @@ def _drawn_about_origin(node) -> bool:
 
 def _anchor_middle(node, pts) -> np.ndarray:
     """The middle of the box of a path's anchors: the point each verb ends on."""
-    takes = np.array([N.ExprPath._CONSUMES[int(v)] for v in node.verbs])
+    takes = np.array([N.ExprPath.POINTS_TAKEN[int(v)] for v in node.verbs])
     anchors = pts[np.cumsum(takes)[takes > 0] - 1]
     return (anchors.min(0) + anchors.max(0)) / 2
 
 
-def swings(node) -> bool:
-    """Whether a value turns or sizes `node` about a point that is not the middle of what it draws, so that its turn
-    moves it, where no value moves the node itself."""
+def moves_what_swings(writer, c) -> bool:
+    """Whether `c`, a change `writer` makes, moves by the middle of what its node draws a node that a value turns or sizes
+    about another point: then where the node stands follows that value too, though nothing says so before the move."""
     from palladion.mobject.frame import numbers
 
-    return not numbers(node) and not _drawn_about_origin(node)
-
-
-def places_itself(c) -> bool:
-    """Whether the change `c` of a node's translation reads where the node stands as it starts."""
+    if c.prop != "translation" or not maps(writer, c.prop) or numbers(c.node) or _drawn_about_origin(c.node):
+        return False
     out = c.value(X.param(), tuple(X.param(i + 1) for i in range(3)))
     own = {id(m) for m in _subtree(c.node)}
     return any(r.captured and id(r.node) in own and _is_place(r) for r in _read_targets(

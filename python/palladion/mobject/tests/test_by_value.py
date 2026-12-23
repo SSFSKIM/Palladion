@@ -173,6 +173,61 @@ def test_an_arrow_meets_what_a_value_sizes(pld_ir):
     assert [ev.points("a1", i)[:, 0].min() for i in (0, 1)] == pytest.approx([.5, 1.])
 
 
+PLAYS = {"to": lambda x, at, by: x.animate.move_to(at), "shift": lambda x, at, by: x.animate.shift(at), "turn": lambda x, at, by: P.Rotate(x, by),
+         "turn about": lambda x, at, by: P.Rotate(x, by, about_point=at), "size": lambda x, at, by: x.animate.scale(1 + by / 4),
+         "size about": lambda x, at, by: x.animate.scale(1 + by / 4, about_point=at), "chain": lambda x, at, by: x.animate.rotate(by).shift(at),
+         "next to": lambda x, at, by: x.animate.next_to(P.Dot(at), P.UP), "along": lambda x, at, by: P.MoveAlongPath(x, P.Line((0, 0, 0), at))}
+
+
+def played(seed, kind, k, live=True, plays=(*PLAYS, "value")):
+    """A scene of four plays of `kind`, which `k` places, turns or sizes, or (`live` False) the number it starts as."""
+    rng = np.random.default_rng([seed, list(KINDS).index(kind)])
+    value = k.value if live else AT[0]
+    x = KINDS[kind]()
+    for name in rng.choice(["turn", "size", "place"], 2, replace=False):
+        about = tuple(np.round(rng.uniform(-1, 1, 2), 2))
+        x = {"turn": lambda: x.rotate(.3 + value, about_point=about), "size": lambda: x.scale(1.2 + .2 * value, about_point=about),
+             "place": lambda: x.shift((value / 2, about[0], 0))}[name]()
+    x, s, said = key(x, "x"), P.Scene(fps=10), []
+    s.add(k, x)
+    for name in rng.choice([n for n in plays if kind != "arrow" or "size" not in n], 4):  # its tips keep their size
+        at, by = (*np.round(rng.uniform(-2, 2, 2), 2), 0.), float(np.round(rng.uniform(-1.5, 1.5), 2))
+        said.append(str(name))
+        s.play(k.animate.set_value(by) if name == "value" else PLAYS[name](x, at, by), run_time=.2)
+    return s, x, said
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("seed", range(12))
+def test_plays_do_to_it_what_they_do_to_its_number(pld_ir, kind, seed):
+    (s, x, said), (t, y, _) = (played(seed, kind, P.ValueTracker(AT[0]), live, tuple(PLAYS)) for live in (True, False))
+    a, b = (Evaluated(pld_ir.exe, scene, pld_ir.tmp, name) for scene, name in ((s, "value"), (t, "number")))
+    for f in range(len(a.frames)):
+        for p, q in zip(drawn(a, x, f), drawn(b, y, f), strict=True):
+            np.testing.assert_allclose(p, q, atol=1e-6, err_msg=f"{said} at {f}")
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("seed", range(12))
+def test_after_plays_it_is_read_and_copied_where_it_stands(pld_ir, kind, seed):
+    """What Python answers after a few plays is what is drawn then; and a copy made there goes on as the original does."""
+    k = P.ValueTracker(AT[0])
+    s, x, said = played(seed, kind, k)
+    read, y, frame = np.array([x.get_corner(P.UL), x.get_corner(P.DR)]), key(x.copy(), "y"), 8
+    s.play(P.Add(y))
+    s.wait(.1)
+    s.play(k.animate.set_value(.4), run_time=.2)
+    s.play(k.animate.set_value(-1.), run_time=.2)
+    s.wait(.1)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    ends = np.concatenate([p[[i for i in range(len(p)) if i % 4 in (0, 3)], :2] for p in drawn(ev, x, frame)])
+    np.testing.assert_allclose(read[:, :2], [[ends[:, 0].min(), ends[:, 1].max()], [ends[:, 0].max(), ends[:, 1].min()]], atol=1e-5,
+                               err_msg=str(said))
+    for f in range(frame, len(ev.frames)):
+        for a, b in zip(drawn(ev, x, f), drawn(ev, y, f), strict=True):
+            np.testing.assert_allclose(a, b, atol=1e-6, err_msg=f"{said} at {f - frame}")
+
+
 def still(x):
     s = P.Scene(fps=10)
     s.add(key(x, "y"))

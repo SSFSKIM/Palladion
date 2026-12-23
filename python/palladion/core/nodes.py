@@ -893,7 +893,7 @@ class ExprPath(_Path2D):
     with MoveTo (when there are any) and consume one point each (MoveTo, LineTo),
     two (QuadTo), three (CubicTo) or none (Close)."""
 
-    _CONSUMES = {fb.PathVerb.MoveTo: 1, fb.PathVerb.LineTo: 1, fb.PathVerb.QuadTo: 2, fb.PathVerb.CubicTo: 3,
+    POINTS_TAKEN = {fb.PathVerb.MoveTo: 1, fb.PathVerb.LineTo: 1, fb.PathVerb.QuadTo: 2, fb.PathVerb.CubicTo: 3,
                  fb.PathVerb.Close: 0}
 
     def __init__(self, verbs, points, *children: Node, **kw):
@@ -908,7 +908,7 @@ class ExprPath(_Path2D):
         flat = raw.reshape(-1)
         if raw.dtype.kind == "f" and not bool(np.all(np.isfinite(flat) & (flat == np.floor(flat)))):
             raise ValueError("verbs are PathVerb values")
-        if any(int(v) not in self._CONSUMES for v in flat):
+        if any(int(v) not in self.POINTS_TAKEN for v in flat):
             raise ValueError("verbs are PathVerb values")
         self.verbs = _array(raw, np.uint8, "verbs").reshape(-1)  # a scalar is a stream of one
         if self.verbs.size and self.verbs[0] != fb.PathVerb.MoveTo:
@@ -916,7 +916,7 @@ class ExprPath(_Path2D):
         pts = [tuple(p) for p in points]
         if any(len(p) != 2 for p in pts):
             raise ValueError("points are (x, y) pairs")
-        used = sum(self._CONSUMES[int(v)] for v in self.verbs)
+        used = sum(self.POINTS_TAKEN[int(v)] for v in self.verbs)
         if used != len(pts):
             raise ValueError(f"the verbs consume {used} points, and {len(pts)} are given")
         self.points = tuple(lift(c) for p in pts for c in p)

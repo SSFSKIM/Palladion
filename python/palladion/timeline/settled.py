@@ -15,12 +15,12 @@ from palladion.mobject import plain_reads
 from palladion.mobject.animate import AnimationBuilder, _StyleRead
 from palladion.mobject.handle import settling
 from palladion.mobject.frame import add, linear_of, matmul3, mul
-from palladion.mobject.membership import reachable, scene_affine, scene_linear
+from palladion.mobject.membership import owner_of, reachable, scene_affine, scene_linear
 from palladion.mobject.style import undrawn_field
 from palladion.mobject.typeset import Typeset
 
 from .animation import TRANSFORM, Parallel
-from .mapped import Move, maps
+from .mapped import Move, maps, moves_what_swings
 
 _UNKNOWN = plain_reads._NotNumbers
 _HELD = ("moves a live value that another animation of its play holds (suspend_mobject_updating=True), and "
@@ -49,6 +49,20 @@ def _world(h, component):
     for k in range(3):
         value = add(value, mul(A[row, k], t[k]))
     return value
+
+
+def _own(h, t):
+    node = h.node
+    if t.channel == "world":
+        col, row = divmod(t.component, 4)
+        return linear_of(node)[row, col]
+    held = {p: node.base(p) for p in TRANSFORM}
+    try:
+        node.translation, node.rotation, node.angle, node.scale = (0., 0., 0.), (0., 0., 0., 1.), 0., (1., 1., 1.)
+        return plain_reads._box_component(h, t.channel, t.component)
+    finally:
+        for p, v in held.items():
+            setattr(node, p, v if len(_components(v)) > 1 else _components(v)[0])
 
 
 class Cut:
@@ -81,9 +95,13 @@ class Cut:
         if not t.captured:
             return None  # resolve live controls together, including those in captured boxes
         h = self.handles.get(id(t.node))
-        if t.frame is not None or h is None:
+        if h is None:
             raise _UNKNOWN
         start = self.state.state(h)
+        own = t.frame is not None  # what the node itself holds: its turn and size, or its box in its own coordinates
+        if own and not (t.frame is t.node.parent and t.component < 12 if t.channel == "world" else
+                        t.frame is t.node and owner_of(start) is None):
+            raise _UNKNOWN
         if t.channel == "property":
             prop = t.node.property_names()[t.property]
             mark = self.state.unknown.get(id(h))
@@ -105,7 +123,9 @@ class Cut:
         if not linear and (placed := _placed(h)) is not None and not _moves_whole(self.item.mobjects[0], placed):
             self.reason = _placed_why(h, placed)
             raise _UNKNOWN
-        if world:
+        if own:
+            value = _own(start, t)
+        elif world:
             value = _world(start, t.component)
         elif t.channel in ("points_box", "anchor_box"):
             value = plain_reads._box_component(start, t.channel, t.component)
@@ -216,6 +236,9 @@ class Cut:
                     yield h, change.prop, (None,) * len(_components(change.node.base(change.prop))), False
                 else:
                     yield h, change.prop, tuple(self._map(h, change, item)), False
+                continue
+            if not historical and moves_what_swings(item, change):
+                yield h, change.prop, tuple(self._map(h, change, item)), False
                 continue
             yield h, change.prop, tuple(map(self._number, self._end(h, change))), False
 
