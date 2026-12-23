@@ -4,7 +4,8 @@
 # map lose their input values and nothing else (frame_snapshot.cpp, facts_through_reads, run_geometry, warp).
 # C2 read (schema 40): what a draw is painted by and how it blends (writer.cpp painted, varies, presence), a
 # gradient's step in the read graph, and the paint box a geometry step leaves (the memo's GeometryEffect).
-frame_snapshot.cpp	437bdc214a22f6004ce56f57f07596f9
+# C5 read (schema 41): a material's colour by value (writer.cpp kept_list, the description's ValueColor).
+frame_snapshot.cpp	152586aa21668e6227ee1d9dc887fa7d
 static_path.cpp	42a6ccc89bc1304e8cc1370d8419e1dd
 read_dependencies	88555a6e1f2b6186be1a965f3ca0149b
 progress_clip_varies	5bcc5ed5579282b70a74feb53d830ae9

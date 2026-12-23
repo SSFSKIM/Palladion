@@ -2024,7 +2024,13 @@ std::vector<std::uint8_t> rich_snapshot(Package& s, std::unique_ptr<Built>& b, s
   const auto env = s.light(0, S::LightKind::Environment);
   s.base(env, P::LightColor, constant({0.2, 0.3, 0.4}));
   const E u = s.b.param(0), v = s.b.param(1);
-  s.surface(0, u, v, sin(u * 0.5 + s.b.time()));
+  const auto valued = s.surface(0, u, v, sin(u * 0.5 + s.b.time()));
+  auto by = std::make_unique<S::ColorByT>();
+  by->value = S::SurfaceValue::Z;
+  by->palette = {S::PaletteStop(0, S::Vec3(0, 0, 1)), S::PaletteStop(1, S::Vec3(1, 0.5, 0))};
+  by->automatic = false, by->low = -1, by->high = 1;
+  s.pkg->composition->nodes[valued]->kind.AsSurface()->color_by = std::move(by);
+  s.base(valued, P::ColorByShare, constant({0.5}));
   const auto mesh = s.mesh(0);
   s.base(mesh, P::Opacity, constant({0.5}));
   s.base(mesh, P::Emission, constant({1, 2, 3}));

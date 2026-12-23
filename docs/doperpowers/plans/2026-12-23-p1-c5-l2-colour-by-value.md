@@ -30,20 +30,20 @@ Later, on 3D axes, "height", `color_range` and the value of a pair are the axes'
 
 As it stands on the branch, in `cpp/ir/schema/`:
 
-- `common.fbs`: `enum SurfaceValue : ubyte { X = 0, Y = 1, Z = 2, Formula = 3, Vertex = 4 }`.
+- `common.fbs`: `enum SurfaceValue : ubyte { X = 0, Y = 1, Z = 2, Formula = 3, Vertex = 4 }`, and `PropertyId.ColorByShare = 35`: one component, 1 when unset, animated as any property is. It is how much of the surface's colour is `color_by`'s, the rest being `BaseColor`'s, mixed in linear light. A surface without `color_by` has none.
 - `package.fbs`:
   - `struct PaletteStop { place:double; color:Vec3; }`, sRGB-encoded.
   - `table ColorBy { value:SurfaceValue (0); formula:uint = 0xFFFFFFFF (1); palette:[PaletteStop] (2); interpolation:Interpolation = OkLab (3); automatic:bool (4); low:double (5); high:double (6); }`.
   - `Surface.color_by:ColorBy (id: 3)`; absent is today's BaseColor.
   - `struct ColorRange { node:uint; low:double; high:double; }` and `Baked.color_ranges:[ColorRange] (id: 8)`, by node, one for each `automatic`.
 - `resources.fbs`: `MeshData.values:[double] (id: 4)`, one a vertex or empty; `MeshData.colors:[float] (id: 5)`, linear r, g, b a vertex or empty.
-- `snapshot.fbs`: `table ValueColor { value:SurfaceValue (0); low:float (1); high:float (2); stops:GradientStops (3); }` and `Material.color_by:ValueColor (id: 4)`. `GradientStops` is schema 40's.
+- `snapshot.fbs`: `table ValueColor { value:SurfaceValue (0); low:float (1); high:float (2); stops:GradientStops (3); share:float (4); }` and `Material.color_by:ValueColor (id: 4)`. `GradientStops` is schema 40's.
 
 Rules:
 
 - `formula` is an expression sink of two parameters (`direct_refs` in `validate.cpp`), present exactly for `Formula`, and `Formula` needs a `ParametricSurface`, `Vertex` a mesh with `values`.
 - Places rise in [0, 1], colours are in [0, 1], a palette has one stop at least, `low` and `high` are finite, and zero when `automatic`. `low > high` turns the palette round. Refusal: `SURFACE_COLOR_INVALID` (`c5.toml`).
-- Canonical form: where `color_by` is present, a frame's `base_color` holds zero r, g, b, so that a colour nobody sees changes no key. The frame hash gains bytes only when the member is present, so every other draw keeps its hash.
+- Canonical form: a frame's `share` is over 0 and at most 1. At 0 the frame holds no `ValueColor`; at 1 its `base_color` holds zero r, g, b. A colour nobody sees then changes no key. The frame hash gains bytes only when the member is present, so every other draw keeps its hash.
 - An `automatic` surface without its row in `color_ranges` is refused by `finish`, as a Morph without its bake is.
 
 Who reads it: `pld_eval` (the evaluator, and the bake in `color_range.cpp`), `pld_scene` (the frame description, its hash, the bridge), `view3d` and `tier1` (the draw record), and the SDK.
@@ -55,6 +55,6 @@ Not in the branch, and worth a place in the same change if it is still open:
 
 ## Built, and open
 
-Built on the branch: X, Y and Z on formula surfaces and on meshes, in both renderers; the bake of the range; the palettes; the names above. `set_fill` on such a surface gives it one colour, and an animation from its colours to one is refused by name.
+Built on the branch: X, Y and Z on formula surfaces and on meshes, in both renderers; the bake of the range; the palettes; the names above. `set_fill` on such a surface gives it one colour, and `animate.set_fill` goes there by `ColorByShare`, from 1 to 0.
 
 Refused by name until built: `Formula`, a mesh's `Vertex` values, and its colours. The number a vertex carries can come two ways: as a fourth output of the surface's kernel, which both emitters and the tape must learn; or as a second kernel over the same grid whose first output is the value, which needs no new code generation and evaluates the shared part of the formula twice. The first is right if `L3` keeps the pre-pass.

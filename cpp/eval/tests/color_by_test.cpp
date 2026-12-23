@@ -115,7 +115,7 @@ TEST(ColorBy, WhatCannotBeReadIsRefusedByName) {
   const Case cases[] = {
       {"has no colours", [](S::ColorByT& c) { c.palette.clear(); }},
       {"before the one it follows", [](S::ColorByT& c) { std::swap(c.palette[0], c.palette[1]); }},
-      {"outside [0, 1]", [](S::ColorByT& c) { c.palette[1].mutable_color().mutate_x(1.5); }},
+      {"outside [0, 1]", [](S::ColorByT& c) { c.palette[1] = S::PaletteStop(1, S::Vec3(1.5, 0, 0)); }},
       {"not finite", [](S::ColorByT& c) { c.automatic = false, c.high = std::nan(""); }},
       {"beside the build's", [](S::ColorByT& c) { c.high = 1; }},
       {"has no formula", [](S::ColorByT& c) { c.value = V::Formula; }},
