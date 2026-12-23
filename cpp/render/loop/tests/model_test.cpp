@@ -3159,6 +3159,7 @@ TEST(Mutant, PackedAgain) { expectRed(twoRejectionsInAPack(), Mutation::PackedAg
 TEST(Mutant, RefundDebt) { expectRed(debtRide(Debt::Oversized), Mutation::RefundDebt, "credit"); }
 TEST(Mutant, DebtBlocksCarrier) { expectRed(debtRide(Debt::Oversized), Mutation::DebtBlocksCarrier, "progress"); }
 TEST(Mutant, IgnoreRetry) { expectRed(fitsOnlyCold(), Mutation::IgnoreRetry, "clean"); }
+TEST(Mutant, PrepareWhileRunning) { expectRed(fitsOnlyCold(), Mutation::PrepareWhileRunning, "frame data"); }
 TEST(Mutant, PrepareBeforeProducer) {
   expectRed(lateErrorSeedsReader(), Mutation::PrepareBeforeProducer, "order");
 }

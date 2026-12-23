@@ -1819,6 +1819,10 @@ void World::execPool(Core& core, const Effect& e) {
             recorded |= rr.att == e.att && rr.round == e.round && rr.unit == k && rr.state != Rec::State::Refused;
           if (!recorded && violation.empty()) violation = "order: a unit prepared before its round's producer unit recorded";
         }
+      // graph::prepare writes what the frame's passes read on the GPU, and the layer waits for nobody.
+      for (const Rec& rr : recs)
+        if (rr.frame == e.frame && rr.submitted > rr.delivered && violation.empty())
+          violation = "frame data: a unit is prepared on a frame whose submitted work has not completed";
       preparing.push_back(e);
       break;
     }

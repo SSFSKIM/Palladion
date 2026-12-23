@@ -118,6 +118,7 @@ const char* name(Mutation m) {
     case Mutation::LayoutEndsJob: return "layout-ends-job";
     case Mutation::SpareEndsJob: return "spare-ends-job";
     case Mutation::WaitSkipsRestart: return "wait-skips-restart";
+    case Mutation::PrepareWhileRunning: return "prepare-while-running";
     case Mutation::DryStreamEnds: return "dry-stream-ends";
     case Mutation::KeepFinishedClaims: return "keep-finished-claims";
     case Mutation::GenerationStartsOver: return "generation-starts-over";
@@ -3340,6 +3341,15 @@ void Core::onSubmitted(const Event& e) {
     a->outstanding.insert(e.serial);
     a->serials.insert(e.serial);
     jobs.insert(a->job);
+    if (config_.mutation == Mutation::PrepareWhileRunning) {
+      Effect x;
+      x.kind = Effect::Kind::Prepare;
+      x.att = en.att, x.unit = en.unit, x.round = en.round;
+      x.frame = u.frame;
+      x.req = next();
+      ++a->leases;
+      emit(x);
+    }
     if (u.spec.publishes)
       for (const auto& [key, gen] : a->claims)
         if (key == *u.spec.publishes) {
