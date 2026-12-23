@@ -332,6 +332,35 @@ bool sameButSize(std::span<const uint8_t> a, const Sps& s, std::span<const uint8
            equal(s.sizeEnd, payloadBits(a), t.sizeEnd, payloadBits(b));
 }
 
+uint32_t withPictureBuffer(std::span<const uint8_t> nal, uint32_t pictures, std::vector<uint8_t>& out) {
+    if (nal.size() < 3) return 0;
+    uint64_t at = 0;
+    if (nalType(nal[0]) == kSps) {
+        Sps s;
+        Failure ignored;
+        if (nal[2] >> 1 & 7 || !parse(nal, s, ignored)) return 0;
+        at = s.orderBitsEnd + 1;
+    } else if (nalType(nal[0]) == kVps) {
+        BitReader r(nal);
+        r.u(28);
+        if (r.u(3)) return 0;
+        r.u(17);
+        skipProfileTierLevel(r, 0);
+        at = r.bits() + 1;
+    } else {
+        return 0;
+    }
+    BitReader field = readerAt(nal, at);
+    const uint32_t stated = field.ue() + 1;
+    if (!field.ok() || stated > 16) return 0;
+    BitWriter w(out);
+    w.copy(BitReader(nal), at);
+    w.ue(pictures - 1);
+    w.copy(field, payloadBits(nal) - field.bits());
+    w.trailing();
+    return stated;
+}
+
 size_t nextUnit(std::span<const uint8_t> b, size_t from) {
     for (size_t at = from + 2; at < b.size(); ++at) {
         const void* one = std::memchr(b.data() + at, 1, b.size() - at);

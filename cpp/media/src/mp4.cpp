@@ -55,6 +55,7 @@ struct Chunk {
     Mapped file;
     size_t opening = 0;               // the bytes up to the end of its first picture
     std::vector<Bytes> sets;          // its opening parameter sets
+    uint32_t buffer = 0;              // the most pictures they have a decoder keep
     std::vector<Bytes> units;         // the pictures', the parameter sets left out: the index has them
     std::vector<Picture> pictures;
 };
@@ -119,6 +120,19 @@ std::string read(const std::string& name, Chunk& c) {
     }
     close(b.size());
     return c.pictures.empty() ? "chunk " + name + " cannot be read: it has no picture" : std::string();
+}
+
+// The parameter sets apart from how many pictures a decoder keeps, which two Macs' encoders state differently for the same
+// stream (11 on an M1 Max, 5 on an M4) and no slice depends on: the video states the most of any chunk.
+std::vector<std::vector<uint8_t>> meaning(Chunk& c) {
+    std::vector<std::vector<uint8_t>> out;
+    for (const Bytes set : c.sets) {
+        out.emplace_back();
+        const uint32_t kept = hevc::withPictureBuffer(set, 1, out.back());
+        if (!kept) out.back().assign(set.begin(), set.end());
+        c.buffer = std::max(c.buffer, kept);
+    }
+    return out;
 }
 
 // Boxes, each one's length written when it ends.
@@ -365,10 +379,15 @@ bool writeMp4(const Mp4Request& q, std::string* error) {
     described.join();
     for (const std::string& why : wrong)
         if (!why.empty()) return fail(error, why);
-    for (size_t i = 1; i < chunks.size(); ++i)
-        if (!std::ranges::equal(chunks[i].sets, chunks[0].sets, [](Bytes a, Bytes b) { return std::ranges::equal(a, b); }))
+    const std::vector<std::vector<uint8_t>> all = meaning(chunks[0]);
+    size_t widest = 0;
+    for (size_t i = 1; i < chunks.size(); ++i) {
+        if (meaning(chunks[i]) != all)
             return fail(error, "chunk " + q.chunks[i] + " was encoded with other parameters than " + q.chunks[0] +
                                    ", so they cannot be joined without encoding again");
+        if (chunks[i].buffer > chunks[widest].buffer) widest = i;
+    }
+    if (widest && !describe(chunks[widest], q, &entry, error)) return false;
 
     Track video, sound;
     struct Place {
