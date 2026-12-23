@@ -123,30 +123,31 @@ class FrameBlocks : public std::enable_shared_from_this<FrameBlocks> {
   bool closed_ = false;
 };
 
-/// The allocator of a path's arrays (description.h Path32): the heap's, or a frame block's, whose memory goes with the
-/// block. A copy is the heap's, whatever it was copied from, so a path copied out of a block does not need it.
+/// The allocator of an array a frame may write into its block (a Path32's points, a run's 3D draws):
+/// the heap's, or a frame block's, whose memory goes with the block. A copy is the heap's, whatever it
+/// was copied from, so what is copied out of a block does not need it.
 template <class T>
-struct PathAllocator {
+struct BlockAllocator {
   using value_type = T;
   using propagate_on_container_move_assignment = std::true_type;
   using propagate_on_container_swap = std::true_type;
   using is_always_equal = std::false_type;
 
-  PathAllocator() = default;
-  explicit PathAllocator(FrameBlock* b) : block(b) {}
+  BlockAllocator() = default;
+  explicit BlockAllocator(FrameBlock* b) : block(b) {}
   template <class U>
-  PathAllocator(const PathAllocator<U>& o) : block(o.block) {}
-  PathAllocator select_on_container_copy_construction() const { return {}; }
+  BlockAllocator(const BlockAllocator<U>& o) : block(o.block) {}
+  BlockAllocator select_on_container_copy_construction() const { return {}; }
 
   T* allocate(std::size_t n) { return block ? block->array<T>(n) : std::allocator<T>{}.allocate(n); }
   void deallocate(T* p, std::size_t n) {
     if (!block) std::allocator<T>{}.deallocate(p, n);
   }
-  bool operator==(const PathAllocator&) const = default;
+  bool operator==(const BlockAllocator&) const = default;
 
   FrameBlock* block = nullptr;
 };
 template <class T>
-using PathArray = std::vector<T, PathAllocator<T>>;
+using BlockArray = std::vector<T, BlockAllocator<T>>;
 
 }  // namespace palladion::scene

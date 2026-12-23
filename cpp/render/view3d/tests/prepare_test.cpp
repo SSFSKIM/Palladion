@@ -49,7 +49,7 @@ TEST(View3dPrepare, W3dKeepsBothCoplanarDrawsAndReusesTheLabelOutlines) {
     ASSERT_EQ(p.draw_count, 22u);
     ASSERT_EQ(p.double_sided.size(), p.draw_count);
     for (uint32_t i = 0; i < p.meshes.size(); ++i) {
-      EXPECT_EQ(p.meshes[i], s.draws[i].mesh);
+      EXPECT_EQ(p.meshes[i], s.draw(i).mesh);
       EXPECT_FALSE(reads.contains(p.meshes[i]));
       EXPECT_EQ(p.entities[i], i + 1);
       EXPECT_EQ(bool(p.double_sided[i]), i >= 5);
@@ -147,7 +147,7 @@ TEST(View3dPrepare, AColourByValueStaysOnTheSurfaceWhateverItsModel) {
                                            schema::Interpolation::Linear, false);
   scene::Draw3 d;
   d.domain = RadiometricDomain::SceneReferred;
-  d.model = {identity, {0, 2, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 3, -4, 5, 1}};
+  d.model = {identity, scene::Mat4{0, 2, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 3, -4, 5, 1}};
   d.material.base_color = {0, 0, 0, 1};
   d.color_by = scene::ValueColor{schema::SurfaceValue::Z, -2, 6, stops};
   b.draw3(d);
@@ -189,8 +189,8 @@ TEST(View3dPrepare, WindingIncludesTheViewAndTheMovingModel) {
   scene::Draw3 d;
   d.domain = RadiometricDomain::SceneReferred;
   d.model = {identity, identity};
-  d.model[1][0] = -2;
-  d.model[1][4] = 1;  // shear: the normal matrix must be the inverse *transpose*
+  d.model[1].turn[0] = -2;
+  d.model[1].turn[4] = 1;  // shear: the normal matrix must be the inverse *transpose*
   d.material = {{1, 0, 0, 1}, 0.25f, 0.75f, {0, 0, 3}};
   b.draw3(d);
   b.overlay_step({});
@@ -255,7 +255,8 @@ TEST(View3dPrepare, ALampsStepsAreItsOwnAndTheirMeanFollowsWhereItOnlyDims) {
     aside[12] = 1;
     scene::Draw3 d;
     d.domain = RadiometricDomain::SceneReferred;
-    d.model = moves ? std::vector{identity, aside, identity, aside} : std::vector{identity};
+    d.model = {identity};
+    if (moves) d.model = {identity, aside, identity, aside};
     b.draw3(d);
     b.overlay_step({});
     const auto desc = b.finish();

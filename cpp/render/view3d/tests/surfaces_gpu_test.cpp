@@ -134,8 +134,9 @@ struct Reader {
     ASSERT_NO_FATAL_FAILURE(preset_of(d, *reg, {.width = width, .height = height, .dispatch_ns = dispatch_ns}, {}, f.preset, &settings));
     GraphBuilder b(*reg);
     std::vector<Input> formulas;
-    for (const auto& draw : desc->scene3->draws)
+    desc->scene3->each_draw([&](U, const scene::Draw3& draw) {
       if (draw.kind == scene::Draw3::Kind::Kernel) formulas.push_back(Input::of(b.add(kExprSurface, expr_surface_params(draw.kernel))));
+    });
     Params view{Value::of(desc->view->hash), Value::of(desc->scene3->hash), Value::u32(0)};
     const U across = width + 2 * margin, down = height + 2 * margin;
     if (margin) view.push_back(Value::u32(across)), view.push_back(Value::u32(down));
@@ -199,7 +200,7 @@ struct Oracle {
     for (int a = 0; a < 3; ++a) eye[a] = f.view3d.steps[0].camPos[a];
     for (const U draw : f.view3d.opaque) {
       const DrawRecord& r = f.view3d.records[draw];
-      const auto* mesh = flatbuffers::GetRoot<schema::MeshData>(meshes(f.source->scene3->draws[draw].mesh).data());
+      const auto* mesh = flatbuffers::GetRoot<schema::MeshData>(meshes(f.source->scene3->draw(draw).mesh).data());
       const auto& p = *mesh->positions();
       const auto& at = *mesh->indices();
       for (U t = 0; t < at.size(); t += 3) {
@@ -348,7 +349,7 @@ TEST(SurfacesGpu, APixelHasTheSurfacesThatItsSamplesSee) {
           if (shade < .95) fail(px, py, "its shading normal is another's");
           if (g.depth < nearest * (1 - 2e-4) || g.depth > farthest * (1 + 2e-4)) fail(px, py, "its depth is past its samples'");
           if (dot(flat, oracle.eye - at) < 0) fail(px, py, "its flat normal looks away");
-          const bool lit = read.data->source->scene3->draws[g.draw].domain == schema::RadiometricDomain::SceneReferred;
+          const bool lit = read.data->source->scene3->draw(g.draw).domain == schema::RadiometricDomain::SceneReferred;
           if (bool(g.lit) != lit) fail(px, py, "whether it is lit");
           unlit += !lit;
           double middle[2]{};

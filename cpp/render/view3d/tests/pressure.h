@@ -57,7 +57,7 @@ inline PressureShot pressure(std::uint32_t width, std::uint32_t height, std::uin
   draw.material.base_color = {1,0,0,.25f};
   for (U i = 0; i < draws; ++i) {
     draw.entity = i + 1;
-    draw.model[0][14] = i * sheets / 1024.f;
+    draw.model[0].at[2] = i * sheets / 1024.f;
     b.draw3(draw);
   }
   b.overlay_step({});

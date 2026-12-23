@@ -268,13 +268,13 @@ bool same_draw(const scene::Kernel& a, const scene::Kernel& b) {
 std::vector<Drawn> inventory(const scene::FrameDescription& d) {
   std::vector<Drawn> out;
   if (!d.scene3) return out;
-  for (const scene::Draw3& draw : d.scene3->draws) {
-    if (draw.kind != scene::Draw3::Kind::Kernel) continue;
+  d.scene3->each_draw([&](std::uint32_t, const scene::Draw3& draw) {
+    if (draw.kind != scene::Draw3::Kind::Kernel) return;
     const scene::Kernel& k = draw.kernel;
-    if (std::uint64_t(k.u_samples) * k.v_samples == 0) continue;
-    if (std::any_of(out.begin(), out.end(), [&](const Drawn& x) { return same_draw(*x.k, k); })) continue;
+    if (std::uint64_t(k.u_samples) * k.v_samples == 0) return;
+    if (std::any_of(out.begin(), out.end(), [&](const Drawn& x) { return same_draw(*x.k, k); })) return;
     out.push_back({&k, k.leaf_count ? std::uint32_t(k.params.size() / k.leaf_count) : 1u});
-  }
+  });
   return out;
 }
 
@@ -982,8 +982,8 @@ TEST_F(Check, SweepFitsAnUpperEnvelope) {
     for (std::size_t i = 0; i < shapes.size(); ++i) {
       const Shape& sh = shapes[i];
       const StreamsLayout l = streams_layout(sh.u, sh.v, sh.steps);
-      const Surface* surface = pkg->find(frames[i]->scene3->draws[0].kernel.kernel,
-                                         outputs_hash(frames[i]->scene3->draws[0].kernel.outputs));
+      const Surface* surface = pkg->find(frames[i]->scene3->draw(0).kernel.kernel,
+                                         outputs_hash(frames[i]->scene3->draw(0).kernel.outputs));
       ASSERT_TRUE(surface && surface->error.empty());
       const std::uint64_t ops = ev == Evaluator::Tape ? surface->tape_operations : surface->operations;
       const auto counts = counts_of(l, ops);

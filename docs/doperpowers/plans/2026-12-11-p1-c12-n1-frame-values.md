@@ -81,7 +81,7 @@ A difference aborts, naming the frame and the node or source. For a package with
 
 ### D5: what varies
 
-The frame program holds, per evaluation step, whether its value can differ between two instants, however far apart and in either order. It is `static_path.cpp`'s pass with four differences:
+The frame program holds, per evaluation step, whether its value can differ between two instants, however far apart and in either order. It is `static_path.cpp`'s pass with five differences:
 
 1. **A read is followed, not flagged.** A step varies when its own inputs vary, when a structural input varies as `static_path.cpp` has it, or when a live read varies. A read varies by its channel, and the rule is what its value is computed from in `scene.cpp`, not only the steps `read_graph` orders it after:
    - a property: that property's step (and a morph style's `MorphProgress`);
@@ -95,6 +95,7 @@ The frame program holds, per evaluation step, whether its value can differ betwe
 2. **A clip's class is `N1`'s.** Constant over its run: a `ProgressClip` for which `progress_clip_varies` is false on those facts. Stepped: a `StepClip` of a discrete property, which changes at a frame's start and holds inside a frame. Moving: every other clip.
 3. Over all time it gives the resident set: a node none of whose steps can vary is resident.
 4. Between a worker's previous instant and the next it gives the steps to run again.
+5. A value that a table plays over the time changes where the table's samples do (`D22`); there it changes at every instant.
 
 Soundness: with every step treated as varying, the descriptions are the same bytes on every fixture.
 
@@ -234,42 +235,81 @@ The table covers `cpp/eval` and `cpp/scene`, the only code that can reach a work
 
 What a frame writes for each shape (its changed records, their generated paths, the gradient or picture that paints each, the overlay steps' orders) goes into one block, bumped from front to back, which the description pins and which goes back whole to the worker that made it when the last holder lets go (`frame_block.h`). Why: a frame of 950 changing shapes made about 10 small allocations a shape on one thread and freed them on another. On `raindrop` that was 40% of a described frame's CPU time, most of it the cold memory each piece came back as and not the allocator's own work.
 
-- **Nothing kept holds a frame's block.** The first later frame that keeps a record moves it, with its generated path, to memory of its own, where it stays for as long as it is kept. The worker holds its last frame's block until its next frame is written, since the move reads it. A record says whose memory it is in by that frame's serial, and one in an older block (its node was hidden since) counts as not written. A memo's outputs, the generation's, a stop list and a blurred picture are never in a block: what shares one holds it, and is destroyed when the block is let go.
+- **Nothing kept holds a frame's block.** The first later frame that keeps a record moves it, with its generated path, to memory of its own, where it stays for as long as it is kept. The worker holds its last frame's block until its next frame is written, since the move reads it, but not one without a 2D record. A record says whose memory it is in by that frame's serial, and one in an older block (its node was hidden since) counts as not written. A memo's outputs, the generation's, a stop list and a blurred picture are never in a block: what shares one holds it, and is destroyed when the block is let go.
 - **A pointer into a block holds nothing** (`holds_nothing`, `description.h`). So a consumer that wants a record's path or paint past its description copies what it points at (`Path32`, whose copy owns its arrays, `Gradient`, `PictureUse`): a copy of the `Draw2` alone is not enough.
-- **What a frame makes once, or once a step, stays on the heap:** its view, its 3D section with the light, a step's groups. Those are a few allocations whatever the frame shows. The 3D draws each hold vectors of their own and would gain as the 2D records did; no film we have shows enough of them.
+- **What a frame makes once, or once a step, stays on the heap:** its view, its 3D section with the light, a step's groups. Those are a few allocations whatever the frame shows. The 3D draws a frame writes for itself are in the block (`D21`).
 - **The bound.** Blocks held by frames and blocks kept for reuse are counted apart (`WorkerCounts::blocks`). A worker keeps 8 spare blocks and 64 MB at most, the last let go first, and a block four times too large for its last two frames is made again smaller. Blocks belong to the worker and not to the scene, so taking one writes no line another worker writes (`D7`).
 - **A step's paths are hashed together** (`path_hasher.h`): a path in the block, and a draw that names it, has no hash until the step's walk ends. Then all of them are made side by side, before the leaves, which hold them. BLAKE3's many-input routine takes every block of a path but the last. Nothing reads a hash in between: what a step keeps or takes from the step before was finished then.
 - **The address sanitizer** sees what no frame has taken as out of bounds, so the corpus under `unit-sanitize` finds a read past a frame's life.
 - **Refused:** a pool of records, each reused with its arrays (it keeps a count and a visit per record when a frame is let go, and scatters a frame's records over memory); a block that kept records pin (one record that holds still would hold every other record of its frame).
 
+### D21: 3D objects stand in runs that frames share
+
+A `Draw3` held its matrix relative to the camera's place, so a moving camera changed the record of every object that stands still, and each frame wrote and hashed all of them again: 11 ms of a thread for 16,000 still objects. Now **a draw holds its place in the world** (the matrix without its translation in binary32, the translation in binary64: `Pose`) **and the scene holds the camera's position once** (`Scene3::origin`), **and still objects stand in runs that every frame shares** (`Run3`). `seen_from` is the only definition of the view-relative matrix, and gives production's floats bit for bit.
+
+- **What a run is follows from the package alone** (`Parts3`): the 3D objects in node order are cut into parts once, at open, and every frame has the same borders, which is what lets frames share. A run is what shows of a part.
+  - At least 4 objects in a row of which nothing ever varies are a part, of any length.
+  - All others go together in order, at most 32 to a part. A frame in which one of them moves writes its whole part, and still and moving objects that alternate do not make a run an object. Timed on 16,000 objects: parts of 4, 8, 16 and 32 describe the same fields alike, so the longest is taken, which leaves readers the fewest runs; 8 or 16 still objects as the shortest stretch cost a field in which one in ten moves 2 to 3 times more.
+- **No hash of a frame tells the borders.** They follow from what varies anywhere in the package, and a frame's key may not (the root spec's frame key rule: a late animation re-keys no earlier frame). So the 3D section hashes its draws as one flat list, `C` below, whose cuts follow from the draws' own hashes. A run keeps its draws' hashes and, of a shared one, the pieces of the list that lie whole in it, so 16,000 still objects cost a frame about 125 hashes to read and not 16,000. A key case holds it: an object that begins to move late, and one that shows late, among 90.
+- **When a part can change** is found once, at open, by following every step its objects' records read to that step's own changes (`presence.cpp`, step 5; changes, not epochs, since an epoch also ends where something else begins to move). Over a stretch of time in which nothing of it changes, every frame has the same run. So an object that has come to rest costs what a still one does.
+  - Where the changes are too many to follow, or presence is off, the frame writes the part itself. That costs time and changes nothing else.
+- **Who holds a run.** The generation keeps each part's last stretch (`Shared3`): the first worker that needs it makes it and the others wait. A worker keeps the last it had of each part behind a count of its own, so a frame that has the same stretch as the worker's last one writes no line another worker writes (`D7`). A frame's own run is in its block.
+  - A worker that jumps between two stretches of a part makes the run again each time, at the price of a frame's own; one stretch a part is what is kept.
+- **`Run3` says what a reader would otherwise walk the draws for** (its counts, meshes, whether one casts, is lit, is display-referred, is a formula, is coloured by value, its steps, its reach). `reach` lets the frame's check for finite matrices pass a whole run by one comparison.
+- **A frame's own draws are hashed side by side** (`path_hasher.h`), as its paths are: a draw's preimage is whole 64-byte blocks, so the many-input routine takes all of it.
+- **Refused:** a moving object as a run of its own (16,000 runs of one draw where still and moving ones alternate, each with a hash, an owner and a place in the reader's loop); the runs' hashes in the frame's hash, though simpler (an edit that moves a border would re-key every frame that shows its objects); `L2` over the draws, whose groups are by position (all 16,000 hashes read in every frame, or kept from the frame before).
+- **Kept possible:** a node that is a field of copies (columns of places) is one more kind of run.
+
+### D22: a value played from a table changes where its samples do
+
+An author who works a shot out frame by frame reads every value from a table at the scene's time (`X.sampled(table, X.time())`), and most of such a table repeats one sample. The rule took any value with a Time leaf as changing at every instant. In `saddle`, a shot by an author new to the library, 494 of 4,500 objects a frame stood in shared runs, though three of the land's four quarters move for 10 s of 58 and the fourth never does.
+
+- **The rule** (`time_changes.h`). Over a stretch of equal samples the value is that sample, bit for bit, by the evaluator's own arithmetic: `v + f * 0`. Everywhere else it changes, the way from one sample to the next included, since a read interpolates. An expression changes where any of its operands does, and one that takes the time in another way changes at every instant, as before.
+- **A reader's clock is its own.** The time may reach the table through sums, differences, products and quotients with constants. Each rounds monotonely, so the instants at which a stretch begins and ends are found by a search that runs the reader's own arithmetic, to the Flick. One table with several clocks has an answer for each.
+- **Zeros of either sign are one sample inside the domain,** where the value is 0, and not at its two ends, where a sample is given as it is. Tables have them: a depth times 0 is -0.
+- **A stretch counts from 4 frames on,** and a value keeps its 256 longest, so a table that differs in every frame costs one interval.
+- A visibility that a table plays is still taken as shown at all times where presence asks (`#745`): its objects are looked at, and their records are not made again. What presence would gain is unmeasured.
+
+### D23: when what some nodes draw stays as it is
+
+A picture of a card, or of a run of overlay draws that stand still, serves many frames if it is made once, and is a waste if it is made for one. Who chooses must know how long the content stands, for a list of nodes and the node in whose space they are drawn, and the choice must be the frame's own function.
+
+- **Followed, not compared** (`still.h`). The content's changes are those of every step its draws are computed from, found by `Varies`' rules followed downwards, once for a content. A frame's answer is then a search in a short list.
+- **The space's own place is no change,** nor is what is above it: a card that flies holds its content. What the content takes from the scene does count: a read of a place there, and a curve's scale, by which it is sampled.
+- **An answer looks a fixed number of frames to either side.** An edit farther off changes no word of a frame's key. All frames of a still stretch are told more than `reach` frames, or none is, so a choice by that length does not change within a stretch, and frames that were equal stay so.
+
 ## Contracts (`NX1`, `NX2`, `NX9`)
 
 Read by `N3`, `N4`, `N5`, `C2`, `C4` and `C5`. A change to one is an epoch change and goes through the composite's writer.
 
-**Records (`NX1`).** The records (`Path32`, `GeometryRef`, `Draw2`, `Draw3`, `Card`, `View`, `Scene3`, `OverlayStep`, `FrameDescription`) and their fields are in `description.h`. A description is a `FrameSnapshot` field for field, with four differences: a draw's geometry is a reference by content hash; every section carries its hash, and a `Draw2` stores none; entity ids sit beside the records and enter no hash; and a draw in view factors its transform and stroke width into the step's header and its own `placement` and `width_in_view`, which only `compose.h` puts back together (`D18`). The snapshot's one-encoding rules hold of it: a per-step vector has one entry or the preset's count, a value a frame cannot show holds its one value, and a draw that cannot show is absent, but for a stroke in view that fails `composed_shows`, which every consumer skips.
+**Records (`NX1`).** The records (`Path32`, `GeometryRef`, `Draw2`, `Draw3`, `Run3`, `Card`, `View`, `Scene3`, `OverlayStep`, `FrameDescription`) and their fields are in `description.h`. A description is a `FrameSnapshot` field for field, with five differences: a draw's geometry is a reference by content hash; every section carries its hash, a run of 3D draws its own and its draws', and a `Draw2` stores none; entity ids sit beside the records and enter no hash; a draw in view factors its transform and stroke width into the step's header and its own `placement` and `width_in_view`, which only `compose.h` puts back together (`D18`); and a 3D draw holds its place in the world, in a run, and `seen_from` gives its matrix as the camera has it (`D21`). The snapshot's one-encoding rules hold of it: a per-step vector has one entry or the preset's count, a value a frame cannot show holds its one value, and a draw that cannot show is absent, but for a stroke in view that fails `composed_shows`, which every consumer skips.
 
 **Sections.** The view; the 3D scene; one content section per in-world card; one overlay section per shutter step. A boundary is semantic, never a grouping the engine chose. Overlay steps collapse to one exactly when their hashes are all equal. A `C2` isolated group enters as a leaf of its own kind in the list that holds it, under a new domain string, and a later record kind the same way.
 
 **An overlay step's order is not its own.** `OverlayStep::draws` is a span over an order that the step's blocks or the frame's block hold; steps that differ only by the camera share one, and a resident overlay's is shared with every frame. Hold the `FrameDescription` until its frame completes, and read sections, spans and draw pointers only while it is held: the resident records a step points into, and those written for the frame, are pinned by the description alone (its generation, its block: `D20`), so keeping a step, a record or a path, even by `shared_ptr`, does not keep them alive. A step copied out of a description owns nothing, and a cache over steps is keyed by hash value and never by address.
 
+**The 3D draws.** `Scene3::runs` in order, each with its first draw's number; `each_draw` for whoever wants them all. A number is a frame's own, since a draw that does not show is in no run; what must hold from frame to frame names a draw by its run and its place there. What a reader makes of a run's look is kept by its `hash`, and what it makes of the entity ids by its `serial`, never by its address. A shared run lives as long as whoever points to it, and a frame's own (`serial` 0) as long as its description.
+
 **Hashes (`NX2`).** BLAKE3-256. `H(domain, parts…)` hashes the domain string behind its length as 8 little-endian bytes, then the parts in order: `u8`; `u32` and `u64` little-endian; `f32` and `f64` by their bytes, nothing normalised; an enum or a bool as `u8`; a hash as its 32 bytes; `opt(x)` a presence byte and then `x`; `vec(x)` a `u64` count and then the elements. The encoder is public (`encoder.h`), so nobody writes a second one. **A domain string never changes meaning: a hash whose form changes takes a new string.** Goldens fix each one.
 
 - `L2(domain, leaves)`, for a list that grows with the scene, is `H(domain, u64 leaf count, vec(group hash))`. The leaves are cut into groups of 512 by position, and a group's hash is `H("palladion.scene.leaf-group.v1", vec(leaf))`. It is a function of the list alone: what can vary, what is resident and which worker made it never enter, or an edit that makes a constant node vary would re-key every frame.
+- `C(domain, leaves)`, for a list put together from stretches that are made apart, is `H(domain, u64 leaf count, vec(piece hash))`. The list is cut after every leaf whose first byte's low seven bits are zero, one in 128 by chance, and a piece's hash is `H("palladion.scene.leaf-piece.v1", its leaves one after another)`. It is a function of the list alone, as `L2` is, and a stretch can keep the pieces that lie whole in it.
 - `Q(records)`, for a `Draw2` list, takes the records four at a time by position. A leaf is BLAKE3's keyed hash, under the key `BLAKE3("palladion.scene.draw2-leaf4.v1")`, of a `u32` record count, then per record a `u32` byte length and its encoding, then zeros to whole 64-byte blocks. A consumer that hashes a set of records of its own uses the same framing.
 
 | Name | Definition (`hashes.h` and `leaf4.h` give each record's parts in order) |
 |---|---|
 | a `Path32` | `H("palladion.scene.path32.v1", verbs, points)` |
 | one `Draw2` | `H("palladion.scene.draw2.v2", its encoding)`: a function a consumer may call, stored nowhere |
-| a `Draw3` | `H("palladion.scene.draw3.v1", …)`; a mesh contributes its hash alone |
+| a `Draw3` | `H("palladion.scene.draw3.v2", …)`, zeros to whole 64-byte blocks; a mesh contributes its hash alone |
+| a run of 3D draws | `H("palladion.scene.run3.v1", vec(Draw3 hash))`: for whoever keeps what it makes of one; no section holds it |
 | a card's content | `L2("palladion.scene.card-content.v3", Q(its records in paint order))` |
 | a `Card` | `H("palladion.scene.card.v1", planes, domain, content)` |
 | the view section | `H("palladion.scene.view.v1", …)` |
-| the 3D section | `H("palladion.scene.scene3.v2", lights, environment, L2("palladion.scene.draw3-list.v1", Draw3 hashes), L2("palladion.scene.card-list.v1", Card hashes))` |
+| the 3D section | `H("palladion.scene.scene3.v3", lights, environment, origin, C("palladion.scene.draw3-list.v2", Draw3 hashes), L2("palladion.scene.card-list.v1", Card hashes))` |
 | an overlay step | `H("palladion.scene.overlay-step.v3", opt(header), list)`, `list = L2("palladion.scene.draw2-list.v1", Q(its records in paint order))`; both are exposed, so shutter steps that differ only by the camera have equal `list` |
 | `sections_digest` | `H("palladion.scene.sections.v1", view, 3D, vec(overlay step))` |
 
-Retired and never reused: `draw2.v1`, `card-content.v1` and `.v2`, `scene3.v1`, `overlay-step.v1` and `.v2`.
+Retired and never reused: `draw2.v1`, `draw3.v1`, `draw3-list.v1`, `card-content.v1` and `.v2`, `scene3.v1` and `.v2`, `overlay-step.v1` and `.v2`.
 
 **What `N3` gets.** `N1` defines no function called a frame key. It exposes every section's kind and hash and `sections_digest`, which is injective on the section list; `N3`'s frame key is its graph's Merkle hash over those. `pld_scene_key_contract` is a library of key cases that take the key as a function from a description to a hash, and `N3`'s tests link it with theirs. `scene3_steps` selects the 3D side's shutter steps and is no count of distinct values: 1 when every per-step vector of the view and the 3D section holds one step, otherwise the preset's count. Each such vector (the camera's steps, each model, each card's plane, each kernel's `params` in slices of `leaf_count`) collapses on its own, by bits, to one entry only when all its entries are equal. A partly repeated sequence is never deduplicated, since a consumer indexes it by shutter step.
 
@@ -279,7 +319,7 @@ Retired and never reused: `draw2.v1`, `card-content.v1` and `.v2`, `scene3.v1`, 
 
 ## Architectural Notes / Pitfalls (advisory)
 
-- Tier 1 is view-relative to the camera's position at step 0, so a 3D camera's translation changes every 3D record.
+- The view, the lamps and the cards are relative to the camera's position at step 0, so a 3D camera's translation changes all of them; a 3D draw's record holds none of it (`D21`).
 - Link layout alone moves these paths by up to 30% between links of one source. Compare two heads by the report's `M4` protocol.
 - On arm64 a sum of per-step clock pairs is no time: the tick is 41.67 ns. Take a clock pair around the whole loop.
 

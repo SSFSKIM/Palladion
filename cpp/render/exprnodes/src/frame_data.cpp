@@ -49,14 +49,17 @@ std::shared_ptr<const FrameData> FrameData::make(const scene::FrameDescription& 
   f->package_ = std::move(package);
   // Nodes of equal parameters, bit for bit, are one node.
   if (d.scene3)
-    for (const scene::Draw3& draw : d.scene3->draws) {
-      if (draw.kind != scene::Draw3::Kind::Kernel) continue;
-      if (std::uint64_t(draw.kernel.u_samples) * draw.kernel.v_samples == 0) continue;
-      Described n = describe(draw.kernel);
-      const Values v = values_of(n.params);
-      f->leaves_.try_emplace(v.leaves, n.leaves.begin(), n.leaves.end());
-      if (std::any_of(f->nodes_.begin(), f->nodes_.end(), [&](const Node& m) { return same_bits(m.params, n.params); })) continue;
-      f->nodes_.push_back({std::move(n.params), job_record(v)});
+    for (const auto& placed : d.scene3->runs) {
+      if (!placed.run->formula) continue;
+      for (const scene::Draw3& draw : placed.run->draws) {
+        if (draw.kind != scene::Draw3::Kind::Kernel) continue;
+        if (std::uint64_t(draw.kernel.u_samples) * draw.kernel.v_samples == 0) continue;
+        Described n = describe(draw.kernel);
+        const Values v = values_of(n.params);
+        f->leaves_.try_emplace(v.leaves, n.leaves.begin(), n.leaves.end());
+        if (std::any_of(f->nodes_.begin(), f->nodes_.end(), [&](const Node& m) { return same_bits(m.params, n.params); })) continue;
+        f->nodes_.push_back({std::move(n.params), job_record(v)});
+      }
     }
   return f;
 }

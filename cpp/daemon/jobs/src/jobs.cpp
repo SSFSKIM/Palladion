@@ -162,6 +162,7 @@ void refuse_on_backend_errors(Gpu& g, std::uint32_t before, const char* job) {
 std::string preset_name(const W::RenderSettings* s) {
   return s && s->preset() && s->preset()->size() ? s->preset()->str() : "preview";
 }
+bool finished(const W::RenderSettings* s) { return preset_name(s).starts_with("master-"); }
 
 std::string overlay_name(const W::RenderSettings* s) { return s && s->overlay() ? s->overlay()->str() : ""; }
 

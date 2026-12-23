@@ -573,7 +573,7 @@ TEST(ExprNode, ATapeUnderTheBoundInOneDispatchIsAdmitted) {
   const E u = b.param(0), v = b.param(1);
   const E z = b.loop(4'450, {u}, [&](E, std::span<const E>) -> std::vector<E> { return {v}; })[0];
   World w({make_case("boundary tape", std::move(b), {u.id, v.id, z.id}, 8, 8, {0, 1, 0, 1}, {0.0f})});
-  const Surface* s = w.pkg->find(w.d->scene3->draws[0].kernel.kernel, outputs_hash(w.d->scene3->draws[0].kernel.outputs));
+  const Surface* s = w.pkg->find(w.d->scene3->draw(0).kernel.kernel, outputs_hash(w.d->scene3->draw(0).kernel.outputs));
   ASSERT_TRUE(s && s->error.empty());
   const StreamsLayout l = streams_layout(8, 8, 1);
   const Coefficients c = coefficients(DeviceClass::AppleTile, Evaluator::Tape);

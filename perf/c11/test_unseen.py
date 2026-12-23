@@ -1,5 +1,9 @@
 import json
 from math import log10
+import os
+from pathlib import Path
+import subprocess
+import sys
 
 import pytest
 
@@ -67,10 +71,31 @@ def test_a_shot_whose_passes_disagree_stands_with_the_second_quickest_of_four():
         unseen.settle(reading(a=10.), "x", [reading(a=12.)])
 
 
+def test_the_busiest_thread_is_the_one_that_worked_meanwhile():
+    old, plan, done = ("1", "1", "palladiond"), ("1", "9", "plan"), ("2", "2", "ffmpeg")
+    # An old thread's earlier hours don't count, and one that came and went between two looks does.
+    assert unseen.busiest([{old: 5000.}, {old: 5000.5, plan: 1., done: 2.}, {old: 5001., plan: 3.}]) == (3., "plan")
+    assert unseen.busiest([{}, {}]) == (0, None)
+
+
+@pytest.mark.skipif(not Path("/proc/stat").exists(), reason="Linux counts what each thread worked")
+def test_a_watched_video_says_what_the_machine_did(tmp_path, monkeypatch):
+    fake = tmp_path/"nvidia-smi"
+    fake.write_text("#!/bin/sh\necho 10, 90, 50.5, 2000\necho 30, 100, 60.5, 1000\necho Unable to\nexec sleep 60\n")
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    with unseen.load() as found:
+        subprocess.run([sys.executable, "-c", "import time\nwhile time.process_time() < .8: pass"], check=True)
+    assert {k: found[k] for k in ("gpu", "encoder", "watts", "mhz", "looks")} == dict(gpu=20, encoder=95, watts=55.5, mhz=1500, looks=2)
+    assert found["thread_share"] > .1 and found["processors"] > .1 and found["thread"]
+    row = dict(load=dict(found, seconds=1.25))
+    assert "| `a`, 1080p | 1.2 | 20% | 95% | 56 | 1500 |" in unseen.loads(dict(sizes={"1920x1080": dict(a=row, b={})}))[-1]
+
+
 def test_the_first_sets_page_says_what_its_record_holds():
     record, seen = (json.loads((unseen.SETS/"1"/f).read_text()) for f in ("reading.json", "pictures.json"))
     raw = unseen.SETS.with_name("unseen-1.md").read_text()
-    page = " ".join(raw.split())
+    page = " ".join(raw.replace("**", "").split())
     for table in (unseen.families(record), unseen.table(record), unseen.compared(record, seen)):
         assert "\n".join(table) in raw
     small, large = (unseen.score(record, s) for s in ("1920x1080", "3840x2160"))
@@ -90,7 +115,9 @@ def test_the_first_sets_page_says_what_its_record_holds():
     assert f"{port(wide)} s a video against {port(rows)}" in page
     script = lambda r: r["wall_s"] - r["plan_s"] - r["draw_s"] - r["join_s"]
     slow = {n: script(r["nothing"]) for n, r in rows.items() if "nothing" in r and script(r["nothing"]) > 5}
-    assert set(slow) == {"forces", "saddle", "reading_room", "container_port"} and f"wait {min(slow.values()):.0f} to {max(slow.values()):.0f} s" in page
+    again = [script(rows[n]["changed"]) for n in slow]
+    assert set(slow) == {"forces", "saddle", "reading_room", "container_port"}
+    assert f"wait {min(slow.values()):.0f} to {max(slow.values()):.0f} s before a picture is drawn, and {min(again):.0f} to {max(again):.0f} after a small change" in page
     changed = [r["changed"]["kept"] for r in rows.values() if "changed" in r]
     assert (len(changed), changed.count(0)) == (12, 6) and rows["cats"]["changed"]["kept"] == rows["cats"]["masters"][0]["frames"]
     assert record["passes"]["kirchhoff"] == [151.9, 152.4, 156.2, 209.9] and [round(v) for v in record["passes"]["reading_room"]] == [183, 183, 188, 255]

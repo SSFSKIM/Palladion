@@ -938,7 +938,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   } else {
     register_view3d(r, storage, counts);
   }
-  if (cycle.tail != tail_control::Trial::Off) register_other_tail32(r, counts);
+  if (cycle.tail != tail_control::Trial::Off) register_other_tail_sort(r, counts);
   if (arithmetic == Arithmetic::Default) {
     regions::testing::default_contraction(r);
   } else {
@@ -1262,7 +1262,9 @@ void check_movers(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   auto desc = scene::describe_snapshot(bytes, diagnostics);
   ASSERT_TRUE(desc);
   ASSERT_FALSE(scene::validate_description(*desc, steps).has_errors());
-  ASSERT_EQ(std::ranges::count_if(desc->scene3->draws, [](auto& draw) { return draw.model.size() == steps; }), 4);
+  int movers = 0;
+  desc->scene3->each_draw([&](U, const scene::Draw3& draw) { movers += draw.model.size() == steps; });
+  ASSERT_EQ(movers, 4);
   TestStore cache(d);
   ShapeCache shapes;
   if (trace) {
@@ -1374,12 +1376,12 @@ void check_opacity(gpu::Device& d, gpu::trace::TraceDevice* trace) {
       scene::DescriptionBuilder b;
       b.view(*shot.frame->view);
       b.light({{0, 0, -1}, {1, 1, 1}, 2});
-      for (auto draw : shot.frame->scene3->draws) {
+      for (auto draw : shot.frame->scene3->runs.front().run->draws) {
         draw.translucent = !opaque;
         draw.material.base_color[0] = .5f + float(frame) / 8;
         draw.material.base_color[3] = opaque ? 1.f : .25f;
         draw.model.resize(motion ? steps : 1, draw.model.front());
-        for (U k = 0; k < draw.model.size(); ++k) draw.model[k][12] = .5f + float(k) / 8;
+        for (U k = 0; k < draw.model.size(); ++k) draw.model[k].at[0] = .5f + float(k) / 8;
         b.draw3(draw);
       }
       b.overlay_step({});
@@ -1461,16 +1463,14 @@ void check_region_pools(gpu::Device& d, gpu::trace::TraceDevice* trace, bool emp
   auto shot = testing::pressure(width, height, 9, 1);
   scene::DescriptionBuilder b;
   b.view(*shot.frame->view);
-  for (auto draw : shot.frame->scene3->draws) b.draw3(draw);
-  auto mover = shot.frame->scene3->draws.front();
+  for (auto draw : shot.frame->scene3->runs.front().run->draws) b.draw3(draw);
+  auto mover = shot.frame->scene3->draw(0);
   mover.entity = 10;
   mover.model.resize(steps, mover.model.front());
   for (U k = 0; k < steps; ++k) {
     auto& m = mover.model[k];
-    m[0] = m[5] = 1.f / 16;
-    m[12] = (empty ? 300.f : 32.f) + float(k) / 8;
-    m[13] = -30;
-    m[14] = 10;
+    m.turn[0] = m.turn[5] = 1.f / 16;
+    m.at = {(empty ? 300.f : 32.f) + float(k) / 8, -30, 10};
   }
   b.draw3(mover);
   b.overlay_step({});
@@ -1978,11 +1978,11 @@ void check_tail(gpu::Device& d, gpu::trace::TraceDevice* trace) {
     auto shot = testing::pressure(width, height, n, 1);
     scene::DescriptionBuilder builder;
     builder.view(*shot.frame->view);
-    for (auto draw : shot.frame->scene3->draws) {
+    for (auto draw : shot.frame->scene3->runs.front().run->draws) {
       auto& m = draw.model.front();
-      m[0] = m[5] = .125f;
-      m[2] = draw.entity % 2 ? .01f : -.01f;
-      m[14] = -.5f * m[2] / m[0];
+      m.turn[0] = m.turn[5] = .125f;
+      m.turn[2] = draw.entity % 2 ? .01f : -.01f;
+      m.at[2] = -.5f * m.turn[2] / m.turn[0];
       draw.material.base_color = {float(draw.entity) / 64, .5f, float(draw.entity % 3) / 4, .125f};
       builder.draw3(draw);
     }

@@ -217,10 +217,7 @@ inline std::shared_ptr<const scene::FrameDescription> frame_of(std::vector<scene
   v.frame_size = {64, 36};
   v.steps.assign(1, scene::CameraStep{});
   b.view(v);
-  for (scene::Draw3& d : draws) {
-    scene::seal(d);
-    b.draw3(std::move(d));
-  }
+  for (scene::Draw3& d : draws) b.draw3(std::move(d));
   (void)steps;
   return b.finish();
 }

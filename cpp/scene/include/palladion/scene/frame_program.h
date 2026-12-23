@@ -84,6 +84,8 @@ struct OpenCounts {
   bool paint_order_static = false;   // no ZIndex or PaintRank can vary
   bool overlay_resident = false;     // nothing of the overlay can vary: it is realized once, at first use
   std::uint32_t memo_nodes = 0;      // nodes whose geometry step goes through the worker's memo
+  std::uint32_t objects3 = 0;        // the 3D objects,
+  std::uint32_t parts3 = 0;          // and the parts they make: the most runs a frame has (D21)
   std::size_t resident_scene_bytes = 0;
   /// D19: whether a camera move leaves the nodes under the view group resident, and when the package
   /// has a view group and it is off, why (the first reason found, named in `carry_why`).
@@ -179,6 +181,9 @@ class OpenedScene {
   };
   std::vector<Formula> formulas() const;
 
+  /// Whether something of the scene may lie in the 3D pass, at whatever frame: a surface, or content on a plane in the world.
+  bool draws_3d() const;
+
   /// Whether frames `a` and `b` under `shutter` have the same description because nothing
   /// the frame program evaluates can vary from the first shutter step of the earlier to the last
   /// of the later (a run of identical frames found without describing them). False when a frame
@@ -255,6 +260,9 @@ struct WorkerCounts {
   /// Frames written again from their first step: a resource under path operations drawn inline at a
   /// later shutter step only, which the first writing did not know (Writer::run).
   std::uint64_t frames_written_again = 0;
+  /// D21, of the 3D runs its frames held: those it had from its last frame, those another worker had made, those it made
+  /// for all, and those a frame wrote for itself, with their draws.
+  std::uint64_t runs3_kept = 0, runs3_found = 0, runs3_made = 0, runs3_written = 0, draws3_written = 0;
   std::uint64_t scene_maps_kept = 0;  // scene maps taken from the previous instant, not made again
   /// Geometry steps run past the memo by its gate (worker.cpp's State::Gate): their node missed it eight times running.
   std::uint64_t memo_gated = 0;

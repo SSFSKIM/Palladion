@@ -267,7 +267,7 @@ CalDesign calibration_design(gpu::Device& dev, const std::vector<Evaluator>& eva
       auto f = frame_of({kernel_draw(c, r, lc)}, steps_of(c));
       auto pkg = Package::open(r.fn(), surfaces_of(std::vector{f}));
       if (!pkg) return std::nullopt;
-      const Surface* s = pkg->find(f->scene3->draws[0].kernel.kernel, outputs_hash(f->scene3->draws[0].kernel.outputs));
+      const Surface* s = pkg->find(f->scene3->draw(0).kernel.kernel, outputs_hash(f->scene3->draw(0).kernel.outputs));
       if (!s || !s->error.empty()) return std::nullopt;
       return ev == Evaluator::Tape ? s->tape_operations : s->operations;
     };

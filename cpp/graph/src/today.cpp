@@ -124,20 +124,22 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   const scene::Scene3& s3 = *d.scene3;
 
   // The 3D view: one node, or one per step when anything 3D varies inside the shutter.
-  const bool has3d = !s3.draws.empty() || !s3.cards.empty() || scene::lit(s3);
+  const bool has3d = !s3.runs.empty() || !s3.cards.empty() || scene::lit(s3);
   const std::size_t all = has3d ? scene::scene3_steps(d) : 1;
   // A caller that takes two views for a shutter takes one where only light changes in it: under the mean of its steps,
   // which is what their pictures would add up to, or as it is in the middle where a lamp turns or moves. Not under an
   // overlay that changes too: what it covers at a step is of that step's light (I4).
-  const bool lamps_alone = roots.two_views && !roots.ids && all > 1 && scene::moving_steps(d) == 1 && d.overlay.size() <= 1;
+  const bool still = all > 1 && scene::moving_steps(d) == 1, one_overlay = d.overlay.size() <= 1;
+  const bool lamps_alone = roots.two_views && !roots.ids && still && one_overlay;
   const std::size_t light = scene::only_dims(s3) ? all : all / 2;
   const std::size_t steps3 = lamps_alone ? 1 : all;
   std::vector<std::optional<NodeRef>> v3(steps3);
   std::vector<Input> surfaces;
-  for (const scene::Draw3& draw : s3.draws)
-    if (draw.kind == scene::Draw3::Kind::Kernel && draw.kernel.u_samples && draw.kernel.v_samples)
-      surfaces.push_back(Input::of(b.add(kExprSurface, expr_surface_params(draw.kernel))));
-  const bool pair = roots.two_views && !roots.ids && steps3 >= 4 && steps3 % 4 == 0 && d.overlay.size() <= 1;
+  for (const auto& placed : s3.runs)
+    for (const scene::Draw3& draw : placed.run->formula ? std::span(placed.run->draws) : std::span<const scene::Draw3>())
+      if (draw.kind == scene::Draw3::Kind::Kernel && draw.kernel.u_samples && draw.kernel.v_samples)
+        surfaces.push_back(Input::of(b.add(kExprSurface, expr_surface_params(draw.kernel))));
+  const bool pair = roots.two_views && !roots.ids && steps3 >= 4 && steps3 % 4 == 0 && (one_overlay || (!still && d.overlay.size() == steps3 && steps3 <= 8));
   if (has3d && !pair)
     for (std::size_t k = 0; k < steps3; ++k) {
       const Params what{Value::of(view.hash), Value::of(s3.hash), Value::u32(std::uint32_t(lamps_alone ? light : steps3 == 1 ? 0 : k))};
@@ -179,7 +181,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   if (pair) {
     comp = b.add("engine.shutter", {Value::f32s(view.background), Value::f32s(view.frame_size), look, Value::of(view.hash),
                                     Value::of(s3.hash), Value::u32(std::uint32_t(steps3))},
-                 {surfaces, {ov.empty() ? Input::absent() : at(ov, 0)}});
+                 {surfaces, ov.size() > 1 ? overlay_in : std::vector<Input>{overlay_in[0]}});
   } else {
     comp = b.add("engine.composite", {Value::f32s(view.background), Value::f32s(view.frame_size), look},
                  {std::move(view_in), std::move(overlay_in)});

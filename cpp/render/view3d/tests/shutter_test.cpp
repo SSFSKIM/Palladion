@@ -26,7 +26,7 @@ TEST(Shutter, TakesTheFramesItDrawsAndLeavesTheOthersTheirSteps) {
   EXPECT_TRUE(ran({.steps = 4}, 4).contains(lookup));
   EXPECT_FALSE(ran({.steps = 6}, 6).contains(lookup)) << "no step lies in the middle of its half";
   EXPECT_TRUE(ran({.overlay = true}, 8).contains(lookup));
-  EXPECT_FALSE(ran({.moving_overlay = true}, 8).contains(lookup));
+  EXPECT_TRUE(ran({.moving_overlay = true}, 8).contains(lookup));
   for (const Shutter& s : {Shutter{.glass = true}, {.cards = true}, {.shapes = true}}) {
     EXPECT_TRUE(ran(s, 8).contains(glass));
     EXPECT_FALSE(ran(s, 8).contains(lookup)) << "a transparent surface or a card has another member";
@@ -49,7 +49,7 @@ TEST(Shutter, AFlatObjectsMotionIsThatOfItsPlane) {
   d.mesh = meshes.cube;
   const float c = std::sqrt(.5f);
   // The projection of space onto the plane x + y = 0, z free, then shifted.
-  for (float x : {0.f, .5f, 1.f}) d.model.push_back({.5f, -.5f, 0, 0, -.5f, .5f, 0, 0, 0, 0, 1, 0, x, 0, 0, 1});
+  for (float x : {0.f, .5f, 1.f}) d.model.push_back(scene::Mat4{.5f, -.5f, 0, 0, -.5f, .5f, 0, 0, 0, 0, 1, 0, x, 0, 0, 1});
   d.material = {{c, c, c, 1}, 0, .5f, {}};
   b.draw3(d);
   const auto motion = prepare_motion(*b.finish(), 100, 100, 1, 0, 2);
