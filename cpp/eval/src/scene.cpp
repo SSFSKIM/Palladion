@@ -141,29 +141,14 @@ namespace {
 
 constexpr Mat4 kIdentity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 
-/// T * R * Rz(angle) * S from the node's evaluated properties (package.fbs).
+/// T * R * Rz(angle) * K * S from the node's evaluated properties (package.fbs), its rotation at unit length (evaluate).
 Mat4 local_transform(const EvaluatedNode& n) {
   const Vec4& t = n[S::PropertyId::Translation];
-  const Vec4& q = n[S::PropertyId::Rotation];  // unit length (evaluate)
-  const double angle = n[S::PropertyId::Angle][0];
-  const Vec4& s = n[S::PropertyId::Scale];
-  const double x = q[0], y = q[1], z = q[2], w = q[3];
-  // R, row-major.
-  const double r[3][3] = {
-      {1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)},
-      {2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)},
-      {2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)},
-  };
-  const Turn turn = turn_of(angle);  // one compiled function with the range evaluator (properties.h)
-  const double c = turn.cos, sn = turn.sin;
-  const double rz[3][3] = {{c, -sn, 0}, {sn, c, 0}, {0, 0, 1}};
+  const Linear linear = linear_part(n[S::PropertyId::Rotation], n[S::PropertyId::Angle][0], n[S::PropertyId::Skew],
+                                    n[S::PropertyId::Scale]);
   Mat4 m = kIdentity;
   for (int row = 0; row < 3; ++row)
-    for (int col = 0; col < 3; ++col) {
-      double v = 0;
-      for (int k = 0; k < 3; ++k) v = v + (r[row][k] * rz[k][col]);
-      m[col * 4 + row] = v * s[col];
-    }
+    for (int col = 0; col < 3; ++col) m[col * 4 + row] = linear[row][col];
   m[12] = t[0];
   m[13] = t[1];
   m[14] = t[2];
@@ -538,6 +523,8 @@ bool Preparer::run() {
   for (std::uint32_t i = 0; i < count; ++i) ok = node(i) && ok;
   if (!ok) return false;
   for (std::uint32_t i = 0; i < count; ++i) paints(i);
+  e_.ordered = ordered_nodes(*comp_);
+  for (const Ordered& o : e_.ordered) e_.nodes[o.node].ordered = &o;
   if (baked && baked->layout()) {
     for (const S::LayoutBox* box : *baked->layout()) {
       if (box->node() >= count) return invalid("a layout box names a node out of range");
@@ -671,6 +658,8 @@ bool Preparer::run() {
           e_.snapshot_nodes.insert(e_.snapshot_nodes.end(), use->stops.begin(), use->stops.end());
         }
     }
+    for (const Ordered& o : e_.ordered)  // where it is painted, and whether what holds that place shows
+      e_.snapshot_nodes.insert(e_.snapshot_nodes.end(), o.reach.begin(), o.reach.end());
     if (three_d) {
       e_.snapshot_nodes.push_back(std::uint32_t(e_.camera));
       for (std::uint32_t i = 0; i < count; ++i)
@@ -2132,6 +2121,8 @@ void SceneEvaluator::Impl::run_step(const StepScene& scene, std::size_t s, std::
     case EvalStep::Kind::Paint: {
       const EvaluatedNode* parent = p.parent >= 0 ? &scene.node(std::uint32_t(p.parent)) : nullptr;
       n.visible = (!parent || parent->visible) && n[S::PropertyId::Visible][0] != 0.0;
+      if (p.ordered && n.visible)
+        n.visible = place_shows(nodes, *p.ordered, [&](std::uint32_t k) -> const EvaluatedNode& { return scene.node(k); });
       n.opacity = parent ? parent->opacity * n[S::PropertyId::Opacity][0] : n[S::PropertyId::Opacity][0];
       n.stroke_scale =
           parent ? parent->stroke_scale * n[S::PropertyId::StrokeScale][0] : n[S::PropertyId::StrokeScale][0];

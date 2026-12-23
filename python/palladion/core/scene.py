@@ -1221,6 +1221,7 @@ class _Emitter:
         prov = self.provenance(n.site)
         item = self.layout_table("LayoutItem", n.layout_item) if n.layout_item else None
         avoid = self.avoid(n) if n.avoid is not None else None
+        order_by = self.order_by(n) if n.order_by else None
         fb.NodeStart(b)
         fb.NodeAddId(b, 0)
         fb.NodeAddParent(b, parent)
@@ -1239,7 +1240,19 @@ class _Emitter:
             fb.NodeAddLayoutItem(b, item)
         if avoid is not None:
             fb.NodeAddAvoid(b, avoid)
+        if order_by is not None:
+            fb.NodeAddOrderBy(b, order_by)
         return fb.NodeEnd(b)
+
+    def order_by(self, n: N.Node) -> int:
+        """The nodes `n` can be drawn beside, by node index, and which side of each."""
+        for o, _ in n.order_by:
+            if id(o) not in self.node_index:
+                raise SceneInvalid(self._absent(f"a node {_named(n)} is drawn beside", o), n.site)
+        fb.NodeStartOrderByVector(self.b, len(n.order_by))
+        for o, behind in reversed(n.order_by):
+            fb.CreateOrderBy(self.b, self.node_index[id(o)], fb.OrderSide.Behind if behind else fb.OrderSide.InFront)
+        return self.b.EndVector()
 
     def avoid(self, n: N.Node) -> int:
         """Node `n`'s Avoid: its candidates, its obstacles by node index, its clearance."""

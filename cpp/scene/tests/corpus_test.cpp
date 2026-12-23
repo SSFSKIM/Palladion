@@ -1581,6 +1581,155 @@ TEST(SceneCorpus, AMoverInsideACardsContent) {
   expect_same("mover-in-a-card", *built);
 }
 
+/// Nodes drawn beside others by name (package.fbs Node.order_by, Order), at rest and changed by steps, with ranks and
+/// visibility that change too, in random trees (eval's order_scene.h, whose own test holds the snapshot to the rule).
+TEST(SceneCorpus, NodesDrawnBesideOthersInRandomTrees) {
+  const std::uint32_t seeds = kSanitized ? 6 : 60;
+  std::size_t movers = 0, at_rest = 0;
+  for (std::uint32_t seed = 1; seed <= seeds; ++seed) {
+    OrderScene o = order_scene(1000 + seed, 6 + seed % 30, 8, seed % 3 == 0, seed % 5 == 0);
+    auto built = build(*o.package);
+    ASSERT_TRUE(built) << seed;
+    expect_same("orders-" + std::to_string(seed), *built);
+    ir::Diagnostics d;
+    const auto opened = OpenedScene::open(built->file, d);
+    ASSERT_TRUE(opened) << messages(d);
+    movers += !opened->counts().paint_order_static;
+    at_rest += opened->counts().paint_order_static;
+  }
+  EXPECT_GT(movers, 0u);
+  EXPECT_GT(at_rest, 0u);
+}
+
+/// An order that never changes is part of the paint order made at open: where nothing else varies the overlay is one
+/// resident realization, as without it.
+TEST(SceneCorpus, AnOrderAtRestCostsNoWalk) {
+  Package s;
+  Spans span{s, {}};
+  const auto hand = s.group();
+  const auto thumb = s.path(hand, unit_square()), palm = s.path(hand, unit_square());
+  const auto sword = s.path(0, unit_square());
+  for (const auto n : {thumb, palm, sword}) styled(s, n);
+  s.pkg->composition->nodes[sword]->order_by.emplace_back(thumb, S::OrderSide::InFront);
+  s.base(sword, P::Order, constant({1}));
+  span.finish(4);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("an-order-at-rest", *built);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  EXPECT_TRUE(o->counts().paint_order_static);
+  EXPECT_TRUE(o->counts().overlay_resident);
+  Worker w(o);
+  ir::Diagnostics x;
+  const auto desc = w.describe(0, {1}, x);
+  ASSERT_TRUE(desc) << messages(x);
+  std::vector<std::uint32_t> drawn;
+  for (const Draw2* one : desc->overlay[0]->draws)
+    if (drawn.empty() || drawn.back() != one->entity) drawn.push_back(one->entity);
+  const auto e = [&](std::uint32_t n) { return o->evaluator().entity(n); };
+  EXPECT_EQ(drawn, (std::vector<std::uint32_t>{e(thumb), e(sword), e(palm)}));
+}
+
+/// An order that changes between two frames is placed at those two and at no other; one that an expression changes
+/// inside a frame's shutter is drawn as it is at each step; and one whose named node is hidden, or whose named node's
+/// parent is, as the evaluator has it.
+TEST(SceneCorpus, AnOrderIsPlacedWhereItChanges) {
+  Package s;
+  Spans span{s, {}};
+  const auto hand = s.group();
+  std::vector<std::uint32_t> fingers;
+  for (int k = 0; k < 5; ++k) {
+    fingers.push_back(s.path(hand, unit_square()));
+    styled(s, fingers.back());
+  }
+  const auto sword = s.group();
+  for (int k = 0; k < 3; ++k) styled(s, s.path(sword, unit_square()));
+  auto& by = s.pkg->composition->nodes[sword]->order_by;
+  by.emplace_back(fingers[0], S::OrderSide::InFront);
+  by.emplace_back(fingers[3], S::OrderSide::Behind);
+  const auto pick = [&](std::int64_t f, double k) {
+    const auto iv = s.fixed(0);
+    span.roots.push_back(s.seq({s.frames(f), iv}));
+    s.tween(sword, P::Order, iv, constant({k}), constant({k}));
+  };
+  pick(6, 1);
+  pick(12, 2);
+  s.tween(fingers[3], P::Visible, span(16, 1), constant({1}), constant({0}));  // its place stands
+  s.tween(hand, P::Visible, span(20, 1), constant({1}), constant({0}));        // hidden with the picture it stands in
+  span.finish(24);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("an-order-that-changes", *built);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  for (std::int64_t f = 0; f < 24; ++f) {
+    const std::uint64_t placed = w.counts().movers_placed;
+    ir::Diagnostics x;
+    const auto desc = w.describe(f, {1}, x);
+    ASSERT_TRUE(desc) << messages(x);
+    EXPECT_EQ(w.counts().movers_placed - placed, f == 0 || f == 6 || f == 12 ? 1u : 0u) << "frame " << f;
+    if (f >= 21) EXPECT_TRUE(desc->overlay[0]->draws.empty()) << "frame " << f;
+  }
+}
+
+/// What stands beside a node in a group that fades is not written again as the group fades: only whether the group
+/// shows is in its place, and the fade in the group's own.
+TEST(SceneCorpus, AFadeOfTheNamedNodesGroupWritesNothingOfWhatStandsBesideIt) {
+  Package s;
+  Spans span{s, {}};
+  const auto hand = s.group();
+  const auto thumb = s.path(hand, unit_square());
+  const auto sword = s.group();
+  styled(s, thumb);
+  for (int k = 0; k < 3; ++k) styled(s, s.path(sword, unit_square()));
+  s.pkg->composition->nodes[sword]->order_by.emplace_back(thumb, S::OrderSide::InFront);
+  s.base(sword, P::Order, constant({1}));
+  s.tween(hand, P::Opacity, span(2, 8), constant({1}), constant({0.25}));
+  s.tween(hand, P::Visible, span(14, 1), constant({1}), constant({0}));  // and hides the sword with it
+  span.finish(18);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("a-fade-beside-an-order", *built);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  for (std::int64_t f = 0; f < 18; ++f) {
+    const std::uint64_t made = w.counts().records_made;
+    ir::Diagnostics x;
+    const auto desc = w.describe(f, {1}, x);
+    ASSERT_TRUE(desc) << messages(x);
+    if (f > 2 && f < 10) EXPECT_EQ(w.counts().records_made - made, 2u) << "frame " << f << ": the thumb's fill and stroke";
+    EXPECT_EQ(desc->overlay[0]->draws.empty(), f >= 15) << "frame " << f;
+  }
+}
+
+TEST(SceneCorpus, AnOrderAnExpressionChangesInsideAFrame) {
+  Package s;
+  Spans span{s, {}};
+  std::vector<std::uint32_t> n;
+  for (int k = 0; k < 4; ++k) {
+    n.push_back(s.path(0, unit_square()));
+    styled(s, n.back());
+  }
+  auto& by = s.pkg->composition->nodes[n[0]]->order_by;
+  by.emplace_back(n[1], S::OrderSide::InFront);
+  by.emplace_back(n[2], S::OrderSide::InFront);
+  const E swing = sin(s.b.time() * 90.0);
+  s.base(n[0], P::Order, expr({select(lt(swing, s.b.constant(-0.3)), s.b.constant(1.0),
+                                      select(lt(swing, s.b.constant(0.3)), s.b.constant(2.0), s.b.constant(0.0))).id}));
+  s.pkg->composition->nodes[n[3]]->order_by.emplace_back(n[0], S::OrderSide::Behind);  // and one that goes along
+  s.base(n[3], P::Order, constant({1}));
+  span.finish(12);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("an-order-inside-a-frame", *built);
+}
+
 /// Many movers under one parent, crossing each other and constant siblings: 715 squares whose
 /// ZIndex tweens from k to 714 - k, among 64 constant ones. Ordering movers at one position is a
 /// sort of them; the walk equals the sort-everything walk at every step (the self-check) and the

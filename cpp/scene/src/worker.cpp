@@ -398,12 +398,12 @@ struct Worker::State {
     } else {
       o.e->run_step(sc, s, t, {}, &table);
     }
-    // A rank's step moves its node in the paint order and nothing a record or a local holds (D6):
-    // no field of a Draw2 reads ZIndex or PaintRank, which only the paint order reads
-    // (frame_snapshot.cpp's paint(), and range.cpp's analysis), so its records and scene maps hold
-    // and its mover is placed again from the scene. The self-check's from-scratch comparison of
+    // A rank's or an order's step moves its node in the paint order and nothing a record or a local
+    // holds (D6): no field of a Draw2 reads ZIndex, PaintRank or Order, which only the paint order
+    // reads (eval/paint_order.h; and Order the node's visibility, its paint step's), so its records
+    // and scene maps hold and its mover is placed again from the scene. The self-check's from-scratch comparison of
     // every description holds this to the oracle (AFrameWhereOnlyARankMovesKeepsItsRecords).
-    if (step.kind == eval::EvalStep::Kind::Property && (step.property == P::ZIndex || step.property == P::PaintRank)) {
+    if (step.kind == eval::EvalStep::Kind::Property && (step.property == P::ZIndex || step.property == P::PaintRank || step.property == P::Order)) {
       if (const std::int32_t m = o.mover_at[i]; m >= 0) clock.movers[std::size_t(m)].dirty = true;
       return;
     }
