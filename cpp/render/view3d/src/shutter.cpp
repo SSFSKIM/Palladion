@@ -671,7 +671,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
   if (pass == GlassResolve) {
     const bool display = display_glass(c.frame);
     glass_step::Layer l;
-    l.across = c.width;
+    l.extent = c.height << 16 | c.width;
     l.flags = margin | (display ? glass_step::kDisplay : 0) | (view ? 0 : glass_step::kSharp) | (one && !display ? glass_step::kOne : 0);
     l.raster = handle(Color), l.light = handle(glass.layer(view, Light)), l.near = handle(glass.layer(view, GlassNear));
     if (display) l.display = handle(glass.layer(view, Display));

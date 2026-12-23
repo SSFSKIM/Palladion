@@ -426,8 +426,14 @@ Hit place<let layer : uint, let again : bool, let compare : bool>(uint k, uint t
         Motions all = motionsOf(slot, count);
         if (look<layer>(o, at, past(o, t), slot, count, all, hit)) {
             from = j;
+            // A transparent surface that this view would show, since nothing solid is before it there, is not there.
+            if (layer == 1u && nearAt<0>(r, at - f * hit.motion) < hit.near) hit.near = -2.0;
             return hit;
         }
+    }
+    if (layer == 1u && r.near1.Load(clamped(at)).y == 0.0) {  // `here` is of what lies behind: no transparent surface is known of
+        hit.near = -2.0;
+        return hit;
     }
     hit.at = at - f * here;
     const float2 beside = motionAt<layer>(r, hit.at);

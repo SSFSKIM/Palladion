@@ -17,7 +17,7 @@ struct Resolve {
     uint width;
     uint4* overlay;       // the shutter's one overlay, or null
     uint4* overlayTiles;  // (../regions/overlay_record.slang)
-    uint across;          // px of the frame, which begins `margin` px in
+    uint extent;          // px of the frame, its height in the high half; it begins `margin` px in
     uint flags;           // the margin in the low half, then GLASS_*
     DescriptorHandle<Texture2DMS<float4>> raster;
     DescriptorHandle<WTexture2D<float4>> light;    // radiance and the coverage of what has it

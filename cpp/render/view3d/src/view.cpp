@@ -1071,7 +1071,7 @@ struct Resolve {
   Bytes step, draws, heads, nodes, report;
   U first_row, width;
   Bytes overlay, overlay_tiles;
-  U across, flags;
+  U extent, flags;
   Bytes raster, light, display, near, sharp_ow, sharp_s;
 };
 static_assert(sizeof(Resolve) == shaders::push::view_glass_lists::gScene::size && sizeof(Resolve) <= gpu::kPushBytes);
@@ -1081,7 +1081,7 @@ void record_resolve(RecordContext& c, gpu::PassEncoder& e, std::span<gpu::Pipeli
   const auto page = q.page(c.repetition);
   const auto addr = [&](U i) { return e.address(c.uses[i][0]); };
   const Resolve push{addr(1), addr(2), addr(3), addr(4), addr(5) + view * sizeof(Header) + kReport, page.count,
-                     page.count ? U(tail::scratch_words(pixels) + 2 * page.first) : 0, l.overlay, l.overlay_tiles, l.across, l.flags,
+                     page.count ? U(tail::scratch_words(pixels) + 2 * page.first) : 0, l.overlay, l.overlay_tiles, l.extent, l.flags,
                      l.raster, l.light, l.display, l.near, l.sharp_ow, l.sharp_s};
   e.dispatchIndirect(pipelines[3 + page.bucket], &push, sizeof push, c.uses[0][0], Bytes(c.repetition) * 12);
 }

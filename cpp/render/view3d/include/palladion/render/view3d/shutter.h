@@ -15,6 +15,12 @@
 // the second's, where both have the background. No pixel there knows of it, and that much of it, at most as wide as a
 // quarter of its motion, is missing for one frame.
 //
+// Transparent surfaces and cards are each view's layer of their own (glass_step.h): their light, what they take of the light
+// behind them, and the nearest one's motion and nearness, by which the whole layer goes at a pixel. So behind a thin leg of
+// a table a faint line may show in glass, and of two panes at one pixel that move differently the farther one's edge is
+// blurred as the nearer one is. A surface given as a formula that changes its shape is drawn once more in each view for
+// the motion of its corners (shape.slang).
+//
 // Its picture is another one than engine.composite's, so it is a kind with keys of its own, and a builder asks for it by
 // the frame's description alone (graph::TodayRoots::two_views, shutter_draws).
 #pragma once
@@ -45,8 +51,8 @@ struct ShutterData {
   std::vector<DrawEnds> ends[2];        // theirs
 };
 
-/// Whether the node draws the frame at this size: nothing translucent and no card, no surface that changes its shape
-/// during the shutter, and a picture of no more tiles than one dispatch takes.
+/// Whether the node draws the frame at this size: no more draws and cards than kCodedDraws, and a picture of no more tiles
+/// than one dispatch takes.
 bool shutter_draws(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height);
 
 /// The kind and its implementation. After regions::register_composite, whose picture and overlay forms it uses. On

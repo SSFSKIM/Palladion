@@ -13,11 +13,11 @@ uint4 endSample(inout Acc acc, int2 p, uint s) {
 
 void storePixel(uint4 words[4], int2 p, uint front) {
     const int margin = int(gRes.flags & 0xffffu);
-    const int2 out = p - margin;
+    const int2 out = p - margin, extent = int2(gRes.extent & 0xffffu, gRes.extent >> 16u);
     float4 shares = float4(0.25);
-    if ((gRes.flags & GLASS_SHARP) != 0u && gRes.overlay != nullptr && all(out >= 0) && out.x < int(gRes.across) && out.y < int(gScene.step[0].size.y) - margin) {
+    if ((gRes.flags & GLASS_SHARP) != 0u && gRes.overlay != nullptr && all(out >= 0) && all(out < extent)) {
         // What the overlay lets through at each sample (regions/compose_step.slang's sampleShares).
-        const uint4 over = overlayRecord(gRes.overlay, gRes.overlayTiles, uint2(out), gRes.across);
+        const uint4 over = overlayRecord(gRes.overlay, gRes.overlayTiles, uint2(out), uint(extent.x));
         const float4 q = float4(1) - float4(unpackHalf2(over.z), unpackHalf2(over.w));
         const float total = q.x + q.y + q.z + q.w;
         if (total > 0.0) shares = q / total;

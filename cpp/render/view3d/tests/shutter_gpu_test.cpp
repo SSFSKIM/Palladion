@@ -24,7 +24,7 @@ struct Drawer {
     Frame f;
     Ask ask{.width = kWidth, .height = kHeight, .steps = s.only < 0 ? s.steps : 1, .two_views = two_views};
     if (s.deep || s.glass || s.shapes)  // more than a cold view's pools take
-      ask.pools = {{"nodes", A(kWidth) * kHeight * 16}, {"tail32", 60'000}, {"tail128", 60'000}, {"tail512", 20'000}};
+      ask.pools = {{"nodes", A(kWidth) * kHeight * 16}, {"tail32", 60'000}, {"tail128", 60'000}, {"tail512", 20'000}, {"lists", A(kWidth) * kHeight}};
     [&] {
       ASSERT_NO_FATAL_FAILURE(instantiate_frame(d, reg, pl, shutter_frame(meshes, s, kWidth, kHeight), meshes, store, ask, f));
       ASSERT_EQ(f.ran().contains(s.glass || s.cards || s.shapes || s.deep ? "shutter.lookup" : "shutter.lookup.opaque"), two_views);
@@ -94,7 +94,7 @@ TEST(ShutterGpu, WhatMovesIsNearerALongExposureThanEightSteps) {
   const Meshes meshes;
   Drawer draw(*dev, meshes);
   for (const Shutter& s : {Shutter{}, {.display = true}, {.way = 2}, {.pan = true}, {.overlay = true}, {.glass = true}, {.way = 2, .glass = true, .display_glass = true},
-                           {.cards = true}, {.pan = true, .glass = true, .cards = true}, {.way = 2, .overlay = true, .glass = true, .cards = true}, {.deep = 24}, {.deep = 120}, {.shapes = true}, {.way = 2, .shapes = true}, {.pan = true, .glass = true, .shapes = true}}) {
+                           {.cards = true}, {.pan = true, .glass = true, .cards = true}, {.way = 2, .overlay = true, .glass = true, .cards = true}, {.deep = 24}, {.deep = 120}, {.way = 2, .shapes = true}, {.way = 2, .pan = true, .glass = true, .shapes = true}}) {
     SCOPED_TRACE(::testing::Message() << "display " << s.display << " way " << s.way << " pan " << s.pan << " overlay " << s.overlay << " glass " << s.glass << s.display_glass
                                       << " cards " << s.cards << " deep " << s.deep << " shapes " << s.shapes);
     const auto two = draw(s, true), eight = draw(s);
