@@ -1,4 +1,5 @@
 import json
+from statistics import median
 import subprocess
 import sys
 
@@ -41,6 +42,24 @@ def test_the_figures_leave_out_the_first_unchanged_run_of_each_sitting():
     assert film_edit.told([sitting, sitting], "python", "unchanged")["slowest"] == 3.
     found = film_edit.told([sitting], "python", "picture")
     assert (found["edits"], found["own"], found["scenes"], found["whole"], found["missed"]) == (2, 2.5, 3., 6., 1)
+
+
+def test_the_page_says_what_the_record_holds():
+    record, page = json.loads(film_edit.RECORD.read_text()), film_edit.RECORD.with_suffix(".md").read_text()
+    assert "\n".join(film_edit.tables(record)) == "\n\n".join(p.strip("\n") for p in page.split("\n\n") if p.startswith("| Seconds"))
+    said = " ".join(page.replace("*", "").split())
+    new = {size: {k: film_edit.told(record["48th"][size], "preview", k) for k in film_edit.SAYS} for size in film_edit.film.PRESETS}
+    whole = {size: {k: t["whole"] for k, t in at.items()} for size, at in new.items()}
+    assert "again: {:.2f} s at 1080p, {:.2f} at 4K".format(*(w["picture"] for w in whole.values())) in said
+    assert {f"{w[k]:.1f}" for w in whole.values() for k in ("longer", "words")} == {"1.7", "1.8", "1.9"} and not any(t["missed"] for at in new.values() for t in at.values())
+    rows = [r for s in record["48th"]["1920x1080"] for r in s["rows"] if r["edited"]]
+    over = {n: median(r["scenes"][n]["over"] for r in rows if r["command"] == "preview") for n in film_edit.SHOTS}
+    assert round(over.pop("physics"), 1) == .7 and round(max(over.values()), 1) == .5
+    assert max(r["master"]["rendered"] for r in rows if r["kind"] != "picture") < 90
+    assert {r["master"]["rendered"] for r in rows if r["kind"] == "picture"} == {459, 218, 1029, 448, 352, 440}
+    slow = [max((r for r in s["rows"] if r["edited"] and r["command"] == "preview"), key=lambda r: r["whole"]-9*(r["kind"] != "picture")) for at in record["48th"].values() for s in at]
+    assert {r["edited"] for r in slow} == {"physics"} and [round(r["whole"], 1) for r in slow] == [1.6, 1.6, 4.0] and round(slow[-1]["master"]["job"], 1) == 3.1
+    assert [round(r["whole"], 1) for at in record["48th"].values() for s in at for r in s["rows"] if (r["command"], r["kind"]) == ("preview", "nothing")] == [5.3, 5.3, 9.7]
 
 
 @needs_tools

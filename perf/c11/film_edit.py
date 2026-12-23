@@ -114,7 +114,7 @@ def run(which, script, out, env, size, change=lambda: None):
         for part, name in (("expression_nodes", "nodes"), ("wire_writer", "writer")):  # Python's own are several times slower
             require(own[part][name] == "compiled", f"timed without the build's compiled {name}: {own[part].get('reason')}")
         build = next(j for j in own["jobs"] if j["job"] == "build")
-        scenes[s["name"]] = dict(over=after(there.st_mtime_ns), script=own["builder_seconds"], build=build["job_seconds"])
+        scenes[s["name"]] = dict(over=after(there.st_mtime_ns), compiled=own["builder_seconds"], build=build["job_seconds"])
     jobs = {j["job"]: j for j in report["jobs"]}
     return dict(whole=round(whole, 3), scenes=scenes, film_file=after((out/"film.film.json").stat().st_mtime_ns),
                 video_written=after(video.st_mtime_ns), video_named=after(video.st_ctime_ns), ahead=report.get("ahead"),
