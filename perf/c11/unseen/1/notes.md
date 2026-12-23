@@ -20,7 +20,7 @@ messages are quoted. Nothing here was checked against the code but what says so.
 ## What the guide doesn't say
 
 - **3D at all:** cameras, lamps, surfaces, meshes, cards in the scene, unlit
-  colour. Eight of thirteen shots use it and learned it from `examples/` and
+  colour. Seven of the thirteen shots use it, and their authors learned it from `examples/` and
   docstrings. The missing shadows were found out by trying.
 - Which fonts and weights there are (`MEDIUM` and `LIGHT` look like `NORMAL`,
   without a warning), and `Scene(background=)`.
