@@ -370,7 +370,7 @@ std::unique_ptr<S::Draw2DT> draw2d(const Draw2& r) {
     d->geometry.Set(std::move(g));
   } else if (r.geometry.path) {
     S::InlinePathT g;
-    g.verbs = r.geometry.path->verbs;
+    g.verbs.assign(r.geometry.path->verbs.begin(), r.geometry.path->verbs.end());
     g.points.resize(r.geometry.path->points.size());
     if (!g.points.empty()) std::memcpy(g.points.data(), r.geometry.path->points.data(), g.points.size() * sizeof(Vec2));
     d->geometry.Set(std::move(g));

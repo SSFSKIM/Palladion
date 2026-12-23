@@ -45,6 +45,7 @@ enum class Format : uint32_t {
     R16Float, RG16Float, RGBA16Float,
     R32Uint, R32Float, RG32Float, RGBA32Float,
     Depth32Float,
+    RG32Uint,
 };
 
 enum TextureUsage : uint32_t {

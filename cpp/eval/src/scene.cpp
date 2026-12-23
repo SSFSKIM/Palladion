@@ -402,8 +402,16 @@ class Preparer {
   SceneEvaluator::Impl& e_;
   ir::Diagnostics& d_;
   const S::Composition* comp_ = nullptr;
-  std::vector<NodeFacts> facts_;
-  std::map<std::pair<std::uint32_t, std::vector<std::uint32_t>>, std::shared_ptr<const Program>> programs_;  // by parameters and outputs
+  const std::vector<NodeFacts>& facts_ = e_.facts;
+  using ProgramKey = std::pair<std::uint32_t, std::vector<std::uint32_t>>;  // parameters and outputs
+  struct ProgramKeyHash {
+    std::size_t operator()(const ProgramKey& k) const {
+      std::uint64_t h = k.first;
+      for (const std::uint32_t o : k.second) h = (h ^ o) * 0x9E3779B97F4A7C15u, h ^= h >> 32;
+      return std::size_t(h);
+    }
+  };
+  std::unordered_map<ProgramKey, std::shared_ptr<const Program>, ProgramKeyHash> programs_;
   std::optional<std::vector<NodeFacts>> through_;  // facts_ with reads' binding times (facts_through_reads)
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::int32_t> resolved_;  // (track, clip) -> predecessor
   std::map<std::pair<std::uint32_t, std::uint32_t>, const S::BakedTrackData*> bakes_;
@@ -448,16 +456,17 @@ bool Preparer::run() {
   const std::optional<PathPointsMemo> points = hashed_points_memo(*e_.container);
   const PackageResources resources{[&](std::uint32_t r) { return e_.container->resource(r); },
                                    std::uint32_t(e_.container->resources.size()), points ? &*points : nullptr};
-  std::vector<NodeFacts> through;  // facts through reads, as validation computed them
-  std::optional<ReadGraph> graph;  // reads (C3 AD6): the order of evaluation's steps, and what each read reads
-  if (!validate_expressions(pkg, d_, through, &resources, &graph) || !check_tracks(pkg, d_) ||
+  // The graph, its facts, those through reads (C3 AD6) and the order of evaluation's steps are validation's.
+  CheckedExpressions checked;
+  std::optional<ReadGraph>& graph = checked.order;
+  if (!validate_expressions(pkg, d_, checked, &resources) || !check_tracks(pkg, d_) ||
       !check_sampled_expressions(pkg, resources.count, resources.bytes, d_))
     return false;
-  e_.graph = package_graph(pkg, resources);  // from_schema's nodes, indexed as `through` is
-  std::string error;
-  facts_ = validate(e_.graph, error);
-  if (facts_.empty() && !e_.graph.nodes.empty()) return invalid(error);
-  if (through.size() == facts_.size()) through_ = std::move(through);  // else every value is taken as timed
+  e_.graph = std::move(checked.graph);
+  bind_tables(e_.graph, resources);
+  if (const std::string error = sampled_error(e_.graph); !error.empty()) return invalid(error);
+  e_.facts = std::move(checked.facts);
+  if (checked.through.size() == facts_.size()) through_ = std::move(checked.through);  // else every value is taken as timed
 
   if (const S::Vec3* bg = comp_->background()) e_.background = {bg->x(), bg->y(), bg->z()};
   e_.look = comp_->look();
@@ -730,16 +739,16 @@ bool Preparer::node(std::uint32_t i) {
   p.track.fill(-1);
 
   // Base values; every property unset by the node holds its unset value.
-  for (const PropertyInfo& info : properties())
-    std::copy(info.unset.begin(), info.unset.begin() + info.components, p.base[std::size_t(info.id)].values.begin());
-  if (const auto* props = n.properties())
+  if (const auto* props = n.properties()) {
+    p.base.reserve(props->size());
     for (const S::Property* prop : *props) {
       const PropertyInfo* info = property_info(prop->id());
       if (info == nullptr) return invalid(node_name(i) + ": an unknown property", std::int32_t(i));
-      if (!value(prop->value_type(), prop->value(), info->components, p.base[std::size_t(prop->id())],
+      if (!value(prop->value_type(), prop->value(), info->components, p.base.set(std::size_t(prop->id())),
                  [&] { return node_name(i) + "." + std::string(info->name); }, std::int32_t(i)))
         return false;
     }
+  }
 
   // Embedding and domain, resolved through the parents.
   const NodePrep* parent = p.parent >= 0 ? &e_.nodes[std::size_t(p.parent)] : nullptr;
@@ -2008,6 +2017,26 @@ double SceneEvaluator::Impl::read_value(const ReadEntry& e, const StepScene& sce
       return relative(scene, e.node, e.frame, activation)[e.component];
     default: return read_box(e, scene, activation)[e.component];
   }
+}
+
+const BaseValues::Unset& BaseValues::unset() {
+  static const Unset values = [] {
+    Unset out{};
+    for (const PropertyInfo& info : properties())
+      std::copy(info.unset.begin(), info.unset.begin() + info.components, out[std::size_t(info.id)].values.begin());
+    return out;
+  }();
+  return values;
+}
+
+ValueSource& BaseValues::set(std::size_t property) {
+  static_assert(kPropertyCount < 255, "BaseValues holds a property's place in a byte");
+  std::uint8_t& at = at_[property];
+  if (at == 0) {
+    set_.push_back((*unset_)[property]);
+    at = std::uint8_t(set_.size());
+  }
+  return set_[at - 1];
 }
 
 void SceneEvaluator::Impl::blank_into(std::int64_t t, EvaluatedScene& scene) const {

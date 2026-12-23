@@ -181,7 +181,7 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
   regions::Producers data;
   const auto& nodes = built.graph->nodes();
   const bool in_3d = std::ranges::any_of(
-      nodes, [](const auto& n) { return n.kind->id == "engine.view3d" || n.kind->id == view3d::kShutter; });
+      nodes, [](const auto& n) { return view3d::reads_view(n.kind->id); });
   const auto light = in_3d ? coverage2d::LightSteps::Cpu : coverage2d::LightSteps::Gpu;
   try {
     for (const auto& node : nodes) {
@@ -195,7 +195,7 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
       }
       if (node.kind->id == graph::kExprSurface && !data.expressions)
         data.expressions = exprnodes::FrameData::make(*description, workers_->formulas);
-      if ((node.kind->id == "engine.view3d" || node.kind->id == view3d::kShutter) && !data.view)
+      if (view3d::reads_view(node.kind->id) && !data.view)
         data.view = std::make_shared<const view3d::FrameData>(description, settings, resources, *store_);
       if (node.kind->id == view3d::kShutter) data.shutter = std::make_shared<const view3d::ShutterData>(data.view);
     }

@@ -625,7 +625,7 @@ Starts startsOf<let kind : uint>(uint k, uint tile, uint2 xy) {
     from.own = kind == PLAIN ? 1u : g.lists[slot].n & 0xffu;
     from.ownGlass = kind == GLASS ? g.lists[slotGlass].n & 0xffu : 0u;
     if (kind != PLAIN) from.solid = motionsOf(slot, from.own);
-    if (kind == GLASS) { from.glassy = motionsOf(slotGlass, from.ownGlass); from.hereGlass = motionAt<1>(r, at); }
+    if (kind == GLASS && (g.kinds[tile] & kSees) != 0u) { from.glassy = motionsOf(slotGlass, from.ownGlass); from.hereGlass = motionAt<1>(r, at); }
     return from;
 }
 // The transparent layer's light at a place, and what it takes of the light behind it.
@@ -637,9 +637,17 @@ Layer layerOf(float4 light, float4 display) {
     to.through = 1.0 - ((g.flags & DISPLAY_GLASS) != 0u ? display.w : light.w);
     return to;
 }
-// A view's solid surfaces about a place, and over those no nearer than `near` the transparent layer that was found there.
-void underLayer(ViewRef r, float2 at, Layer layer, float near, out float4 c, out float3 d) {
+// What lies over a view's solid surfaces about a place.
+//   Layer: the transparent layer that was found there, over those no nearer than `near`.
+//   Own: each pixel's own layer, where nothing was found there or nothing that can be read. It may be that something solid
+//   hides the layer there, and beside that thing's edge it goes on. `near`: the nearness of what is seen at the pixel
+//   itself, or more than any where the layer is known to be there.
+//   Nothing: they are seen as they are.
+enum Over { Nothing, Found, Own };
+void lightUnder(ViewRef r, float2 at, Over over, Layer layer, float near, out float4 c, out float3 d) {
     const Cubic q = cubicAt(at);
+    if (over == Over.Own)
+        for (uint j = 0; j < 4u; ++j) near = max(near, r.near0.Load(texel(q, 5u + (j & 1u) + 4u * (j >> 1u))).x);
     Read sum = reading();
     for (uint j = 0; j < 16u; ++j) {
         const int3 on = texel(q, j);
@@ -647,33 +655,17 @@ void underLayer(ViewRef r, float2 at, Layer layer, float near, out float4 c, out
         float3 b = float3(0);
         if (!oneLight()) b = r.s.Load(on).xyz;
         apart(a, b);
-        if (r.near0.Load(on).x <= near) {
-            a = layer.through * a + layer.ow;
-            b = layer.through * b + layer.s;
+        bool covered = over == Over.Found && r.near0.Load(on).x <= near;
+        if (over == Over.Own) {
+            const float its = r.near1.Load(on).x;
+            covered = its > 0.0 && its < near;
+            if (covered) {
+                float4 display = float4(0);
+                if ((g.flags & DISPLAY_GLASS) != 0u) display = r.display.Load(on);
+                layer = layerOf(r.glass.Load(on), display);
+            }
         }
-        add<true>(sum, q, j, a, b);
-    }
-    close<true>(sum, c, d);
-}
-// A view about a place where the transparent layer was found to have nothing, or nothing that can be read. It may be that
-// something solid hides it there, and beside that thing's edge it goes on: such a pixel is read with its own layer.
-// `hides`: the nearness of what is seen at the pixel itself, or more than any where the layer is known to be there.
-void withLayer(ViewRef r, float2 at, float hides, out float4 c, out float3 d) {
-    const Cubic q = cubicAt(at);
-    float nearest = hides;
-    for (uint j = 0; j < 4u; ++j) nearest = max(nearest, r.near0.Load(texel(q, 5u + (j & 1u) + 4u * (j >> 1u))).x);
-    Read sum = reading();
-    for (uint j = 0; j < 16u; ++j) {
-        const int3 on = texel(q, j);
-        float4 a = r.ow.Load(on);
-        float3 b = float3(0);
-        if (!oneLight()) b = r.s.Load(on).xyz;
-        apart(a, b);
-        const float near = r.near1.Load(on).x;
-        if (near > 0.0 && near < nearest) {
-            float4 display = float4(0);
-            if ((g.flags & DISPLAY_GLASS) != 0u) display = r.display.Load(on);
-            const Layer layer = layerOf(r.glass.Load(on), display);
+        if (covered) {
             a = layer.through * a + layer.ow;
             b = layer.through * b + layer.s;
         }
@@ -696,47 +688,37 @@ bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, fl
     moved = moved || from != k || any(abs(hit.motion) > kStill);
     if (!again && from == 2u) return false;
     Hit on = {at, kNone, float2(0)};
-    if (kind == GLASS) {
+    if (kind == GLASS && (g.kinds[tile] & kSees) != 0u) {  // csHiddenGlass and csOverGlass come to other tiles too
         on = place<1, again>(k, tile, at, t, starts.ownGlass, starts.glassy, starts.hereGlass, fromGlass);
         moved = moved || fromGlass != k || any(abs(on.motion) > kStill);
     }
-    // A branch for each view: a texture's handle has to be the same for every thread that uses it.
-    if (kind == GLASS && on.near != kNone) {
-        float4 e, o = float4(0);
-        bool none;
-        if (fromGlass == k) {
-            const Shares q = sharesOf(r, bilinear(on.at), on.near);
+    // A turn for each view, since a texture's handle has to be the same for every thread that uses it. In a loop, and not
+    // a branch for each, the reads are compiled once: they are most of what these kernels take to compile.
+    Over over = Over.Nothing;
+    Layer layer = {float4(0), float3(0), 1.0};
+    float near = on.near;
+    if (kind == GLASS && near != kNone) {
+        bool none = false;
+        [loop] for (uint v = 0; v < g.p->views; ++v) {
+            if (v != fromGlass) continue;
+            const ViewRef of = g.views[v];
+            const Shares q = sharesOf(of, bilinear(on.at), near);
+            float4 display = float4(0);
+            if ((g.flags & DISPLAY_GLASS) != 0u) display = read(of.display, q);
+            layer = layerOf(read(of.glass, q), display);
             none = q.none;
-            e = read(r.glass, q);
-            if ((g.flags & DISPLAY_GLASS) != 0u) o = read(r.display, q);
-        } else {
-            const ViewRef other = g.views[1u - k];
-            const Shares q = sharesOf(other, bilinear(on.at), on.near);
-            none = q.none;
-            e = read(other.glass, q);
-            if ((g.flags & DISPLAY_GLASS) != 0u) o = read(other.display, q);
         }
-        const Layer layer = layerOf(e, o);
-        if (from == 2u) underLayer(g.views[2], hit.at, layer, on.near, c, d);
-        else if (from == k) {
-            if (none) withLayer(r, hit.at, 1e30, c, d);
-            else underLayer(r, hit.at, layer, on.near, c, d);
-        } else {
-            if (none) withLayer(g.views[1u - k], hit.at, 1e30, c, d);
-            else underLayer(g.views[1u - k], hit.at, layer, on.near, c, d);
-        }
-        return true;
+        over = none && from != 2u ? Over.Own : Over.Found;
+        if (over == Over.Own) near = 1e30;
+    } else if (kind == GLASS && from != 2u) {
+        over = Over.Own;
+        near = nearAt<0>(r, at);
     }
-    if (kind == GLASS && from != 2u) {
-        const float hides = nearAt<0>(r, at);
-        if (from == k) withLayer(r, hit.at, hides, c, d);
-        else withLayer(g.views[1u - k], hit.at, hides, c, d);
-        return true;
+    [loop] for (uint v = 0; v < (again ? 3u : 2u); ++v) {
+        if (v != from) continue;
+        if (kind == GLASS) lightUnder(g.views[v], hit.at, over, layer, near, c, d);
+        else lightOf(g.views[v], hit.at, c, d);
     }
-    if (from == k) lightOf(r, hit.at, c, d);
-    else if (!again || from != 2u) lightOf(g.views[1u - k], hit.at, c, d);
-    else lightOf(g.views[2], hit.at, c, d);
-    if (kind == GLASS) apart(c, d);
     return true;
 }
 uint instants(uint k, uint tile) { return g.kinds[tile] >> (8u * k) & 0xffu; }
@@ -763,32 +745,30 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
     const float2 at = float2(xy) + 0.5;
     float4 ow = float4(0);
     float3 s = float3(0);
-    if (kind == STILL || (g.kinds[tile] & 0xffffu) == 0u) {
-        sharp<kind == GLASS>(xy, ov, ow, s);
-        g.picture[out] = float4(closeRun(ow, float4(s, 1), ov), 1);
-        return;
-    }
-    bool hidden = false, moved = false;
-    for (uint k = 0; k < g.p->views; ++k) {
-        const ViewRef r = g.views[k];
-        const float share = r.time.z - r.time.y;
-        const uint n = instants(k, tile);
-        Starts starts = startsOf<kind>(k, tile, xy);
-        float4 a = float4(0);
-        float3 b = float3(0);
-        for (uint i = 0; i < n; ++i) {
-            float4 c;
-            float3 d;
-            if (!lightAt<kind, again>(k, tile, at, r.time.y + share * (float(i) + 0.5) / float(n), starts, moved, c, d)) hidden = true;
-            a += c;
-            b += d;
+    bool moved = false;
+    if (kind != STILL && (g.kinds[tile] & 0xffffu) != 0u) {
+        bool hidden = false;
+        for (uint k = 0; k < g.p->views; ++k) {
+            const ViewRef r = g.views[k];
+            const float share = r.time.z - r.time.y;
+            const uint n = instants(k, tile);
+            Starts starts = startsOf<kind>(k, tile, xy);
+            float4 a = float4(0);
+            float3 b = float3(0);
+            for (uint i = 0; i < n; ++i) {
+                float4 c;
+                float3 d;
+                if (!lightAt<kind, again>(k, tile, at, r.time.y + share * (float(i) + 0.5) / float(n), starts, moved, c, d)) hidden = true;
+                a += c;
+                b += d;
+            }
+            ow += share / float(n) * a;
+            s += share / float(n) * b;
         }
-        ow += share / float(n) * a;
-        s += share / float(n) * b;
-    }
-    if (!again && hidden) {
-        hide(xy);
-        return;
+        if (!again && hidden) {
+            hide(xy);
+            return;
+        }
     }
     // Over the shutter's mean, which has no samples: at an overlay's edge they are kept apart only where nothing moved.
     if (!moved) sharp<kind == GLASS>(xy, ov, ow, s);
@@ -869,12 +849,8 @@ void shadeListed<let glass : bool, let again : bool>(uint* from, uint i) {
     if (i >= from[3]) return;
     const uint2 xy = uint2(from[kHiddenHead + i] & 0xffffu, from[kHiddenHead + i] >> 16u);
     const uint tile = xy.y / kTile * g.p->tiles.x + xy.x / kTile;
-    const bool see = glass && (g.kinds[tile] & kSees) != 0u;
-    if (!again) {
-        if (see) shadeOver<GLASS, false>(tile, xy);
-        else shadeOver<GENERAL, false>(tile, xy);
-    } else if (see) shade<GLASS, true>(tile, xy);
-    else shade<GENERAL, true>(tile, xy);
+    if (again) shade<glass ? GLASS : GENERAL, true>(tile, xy);
+    else shadeOver<glass ? GLASS : GENERAL, false>(tile, xy);
 }
 [shader("compute")]
 [numthreads(256, 1, 1)]

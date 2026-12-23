@@ -57,6 +57,9 @@ struct TodayRoots {
   /// engine.view3d is enough: under the steps' mean light, or the middle step's where a lamp turns or moves. Under one that
   /// changes too, each step's light has its own view, as without two views.
   bool two_views = false;
+  /// The 3D views are engine.lit3d's, which can be in shadow (cpp/render/view3d/lit.h), each over an engine.surfaces of its
+  /// own; not those of engine.shutter.
+  bool lit = false;
 };
 
 /// The parameters of a surface's engine.expr_surface node, in the order cpp/render/exprnodes' kind.h declares.
