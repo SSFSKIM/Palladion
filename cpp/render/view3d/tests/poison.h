@@ -6,6 +6,7 @@
 
 #include "palladion/graph/graph.h"
 #include "palladion/render/view3d/view.h"
+#include "palladion/shaders/pld_view3d_control_exact_shaders.h"
 #include "palladion/shaders/pld_view3d_control_shaders.h"
 
 namespace palladion::render::view3d::testing {
@@ -14,9 +15,9 @@ namespace palladion::render::view3d::testing {
 // share a module; leave the tail kernels and the other producers alone.
 inline void poison_exterior(graph::Implementation& copy, bool shrink) {
   auto& exec = copy.exec;
-  auto shallow = std::ranges::find_if(exec.modules, [](const auto& m) { return m->id.ends_with("::view_shallow"); });
+  auto shallow = std::ranges::find_if(exec.modules, [](const auto& m) { return m->id.ends_with("::view_shallow") || m->id.ends_with("::view_shade"); });
   if (shallow == exec.modules.end()) throw std::logic_error("missing view3d shallow module");
-  const auto poison = check::view_poison();
+  const auto poison = (*shallow)->id.ends_with("::view_shade") ? check::view_poison_shade() : check::view_poison();
   for (auto& pipeline : exec.pipelines) {
     auto* p = std::get_if<gpu::ComputePipelineDesc>(&pipeline);
     if (p && p->module == *shallow) p->module = poison;

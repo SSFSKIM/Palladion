@@ -178,7 +178,8 @@ inline void bracket(graph::Instance& inst, const gpu::Device& d, Meter& meter) {
       } else {
         ASSERT_EQ(node.kind->id, "engine.view3d");
         step = node.params[2].u;
-        if (name == "opaque") {
+        if (name == "addresses") stage = Opaque;  // what its shading reads
+        else if (name == "opaque") {
           stage = Opaque;
           auto& work = meter.work(step);
           if (meter.proxy != Proxy::Empty) {
