@@ -290,7 +290,8 @@ def _parser(strict: bool) -> _Parser:
     p.add_argument("--shutter-steps", type=_up_to(8), default=0, metavar="N",
                    help="plain steps, 1 to 8, for a certain number of them: over --shutter-angle, or 180 degrees; 1 is no blur")
     p.add_argument("--out", default=None, help="output directory (default <stem>.out beside the script)")
-    p.add_argument("--no-cache", action="store_true", help="read and write neither the frame cache, the chunk store nor the results P.cached keeps")
+    p.add_argument("--no-cache", action="store_true",
+                   help="read and write neither the frame cache, the chunk store nor the results P.cached keeps")
     p.add_argument("--cache-write", action="store_true",
                    help="--encode also writes the frame cache (it reads it whenever the cache is on)")
     p.add_argument("--sink", choices=("hardware", "readback"), default="hardware",
