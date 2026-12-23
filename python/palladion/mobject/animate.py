@@ -67,7 +67,8 @@ from palladion.theme.colors import _computed, srgb_to_linear
 from palladion.theme.colors import color as _color
 from palladion.timeline.animation import Animation, Change, _length
 
-from .frame import add, affine_vector
+from .frame import add, affine_vector, mul
+from . import baseline
 from . import constant_points as CP
 from . import manim_math as mm
 from .edits import name as _named
@@ -1113,10 +1114,9 @@ class _View:
             return CP.mapped_rows(CP.world(self), [p])[0]
         return super()._world_point(p)
 
-    def _box(self, which: str, *, role=None) -> tuple[list, list]:
-        """The box (`"anchor"` or `"points"`) of this carrier's node and descendants as the
-        chain has it so far: captured at the start, then the recorded edits, its own and the
-        moves of the owners it is drawn inside, in the order written."""
+    def _edits_so_far(self) -> list:
+        """The chain's edits that carry this carrier's box, in the order written: its own and the moves of the
+        owners it is drawn inside. Refuses those after which no box of it is known."""
         from .membership import owner_of
 
         tree, h = set(), self._real
@@ -1142,6 +1142,28 @@ class _View:
                                           "hold; write the member's edit as an animation of its own after this one, "
                                           "or read the member's box")
         ops.sort(key=lambda op: op[-1])
+        return ops
+
+    def _words_height(self, rise: float):
+        """`Placement._words_height` as the chain has it so far: where the engine has the node, then the edits."""
+        real, y, em = baseline.words_of(self._real)
+        words = self._vs.view(real)
+        ops, node, c = words._edits_so_far(), real.node, self._vs.captured
+        if words._turned:
+            raise NotImplementedError(f"next_to(align=\"baseline\") after a turn in one `.animate` chain of {self._real!r}: "
+                                      "write the turn as an animation of its own before this one")
+        at = Lin.of(add(node.read_world(13, captured=c), mul(node.read_world(5, captured=c), y + rise * em)))
+        for op in ops:
+            if op[0] == "ends":
+                raise _after_ends(self._real)
+            at = _lin_add(at, op[1][1]) if op[0] == "shift" else _lin_affine(at, fold(op[1][1, 1]), op[2][1])
+        return at.value()
+
+    def _box(self, which: str, *, role=None) -> tuple[list, list]:
+        """The box (`"anchor"` or `"points"`) of this carrier's node and descendants as the
+        chain has it so far: captured at the start, then the recorded edits, its own and the
+        moves of the owners it is drawn inside, in the order written."""
+        ops, node = self._edits_so_far(), self._real.node
         if self._turned:
             return self._turned_box(which, ops)
         c = self._vs.captured

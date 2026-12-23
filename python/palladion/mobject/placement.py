@@ -29,6 +29,7 @@ from palladion import expr as X
 from palladion.theme import constants as C
 from palladion.theme.default import current_theme
 
+from . import baseline
 from . import manim_math as mm
 from . import plain_reads
 from .frame import Placed, add, affine_vector, inverse, less, mul, taken_in, turned
@@ -70,6 +71,17 @@ def _own_reads_against(target):
         yield
     finally:
         OWN_READS_LIVE.reset(token)
+
+
+def _check_line(align, beside, direction, aligned_edge) -> None:
+    """Refuses a `next_to(..., align=)` that names no line the two could stand on."""
+    if align != "baseline":
+        raise ValueError(f"next_to(align={align!r}): the one there is, \"baseline\", puts words on one line; to line up an "
+                         "edge write `aligned_edge=P.UP`")
+    d = _direction(direction)
+    if not isinstance(beside, Placement) or d[0] == 0 or d[1] or d[2] or np.any(_direction(aligned_edge)):
+        raise ValueError("next_to(align=\"baseline\") puts a thing on one line with another it stands to the left or the "
+                         "right of: give it that object, `P.LEFT` or `P.RIGHT`, and no `aligned_edge`")
 
 
 def _among_themselves(arrange):
@@ -281,6 +293,11 @@ class Placement:
         if not groups:
             return np.zeros(3)
         return point([_extremum(groups, d, direction[d]).value() for d in range(3)])
+
+    def _words_height(self, rise: float):
+        """How high the first line of its words is in the scene, or `rise` ems above that line."""
+        h, y, em = baseline.words_of(self)
+        return baseline.height_in_scene(h, y + rise * em)
 
     def get_edge_center(self, direction):
         return self.get_critical_point(direction)
@@ -701,7 +718,12 @@ class Placement:
 
     def next_to(self, mobject_or_point, direction=C.RIGHT, buff=C.DEFAULT_MOBJECT_TO_MOBJECT_BUFFER,
                 aligned_edge=C.ORIGIN, submobject_to_align=None, index_of_submobject_to_align=None,
-                coor_mask=np.array([1, 1, 1])) -> Placement:
+                coor_mask=np.array([1, 1, 1]), align: str | None = None) -> Placement:
+        """Manim's. `align="baseline"` puts what stands to the left or the right on one line with it, as in a
+        sentence, where the middles of "up" and "gap" level would not: words with words by their baselines (of
+        several lines the first), and a dot or an arrow with words at the middle of their small letters."""
+        if align is not None:
+            _check_line(align, mobject_or_point, direction, aligned_edge)
         np_direction = _direction(direction)
         np_aligned_edge = _direction(aligned_edge)
         if isinstance(mobject_or_point, Placement):
@@ -720,9 +742,13 @@ class Placement:
             aligner = self
         with _own_reads_against(target_point):
             point_to_align = aligner.get_critical_point(np_aligned_edge - np_direction)
+            if align is not None:
+                own, target = baseline.level(aligner, target_aligner)
         # Componentwise, so an expression buff adds nothing along a direction or mask of 0 (no depth from a
         # horizontal move): `mul` keeps 0 * x = 0
         d, mask = target_point - point_to_align, np.broadcast_to(np.asarray(coor_mask), (3,))  # as numpy broadcasts
+        if align is not None:
+            d = [d[0], less(target, own), d[2]]
         self._put(point([mul(add(d[i], mul(np_direction[i], buff)), mask[i]) for i in range(3)]))
         self._at_plot_point(mobject_or_point, coor_mask)
         return self
