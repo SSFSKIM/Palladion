@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <list>
@@ -54,6 +55,17 @@ std::array<double, 2> widths(double a, double b, double c, double d) {  // of a 
   const double A = a * a + c * c, C = b * b + d * d, B = a * b + c * d, h = std::hypot((A - C) / 2, B);
   return {std::sqrt((A + C) / 2 + h), std::sqrt(std::max(0., (A + C) / 2 - h))};
 }
+
+thread_local std::array<double, 3> spent{};
+class Spend {
+ public:
+  explicit Spend(size_t on) : on_(on) {}
+  ~Spend() { spent[on_] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - at_).count(); }
+
+ private:
+  size_t on_;
+  std::chrono::steady_clock::time_point at_ = std::chrono::steady_clock::now();
+};
 
 uint32_t whole(double v) { return uint32_t(std::floor(v * 65536 + .5)); }
 
@@ -128,6 +140,9 @@ void put64(std::array<uint32_t, PICTURE_WORDS>& w, size_t at, double v) {
 
 }  // namespace
 
+void SoftTimes::reset() { spent = {}; }
+std::array<double, 3> SoftTimes::read() { return spent; }
+
 std::optional<Box> content_box(const scene::PictureContent& content, const CpuResources& resources) {
   std::optional<Box> all;
   std::vector<uint8_t> shown(content.draws.size(), 1);
@@ -180,6 +195,7 @@ ir::Hash CellsJob::name() const {
 
 Cells blurred(const Cells& from, std::span<const Tap> taps) {
   if (taps.empty()) return from;
+  const Spend spend(2);
   Cells to;
   to.width = from.width, to.height = from.height, to.colour = from.colour;
   to.words.resize(from.words.size());
@@ -289,8 +305,14 @@ Cells draw_cells(const CellsJob& job, const CpuResources& resources, SoftStore& 
   }
   if (!executor) executor = std::make_unique<CpuExecutor>();
   const CpuFrame frame(b.finish(), int(job.width), int(job.height), resources, tier0::kFlattenTolerance, Keys::Skip, nullptr, nullptr, &inner);
-  const CpuStep& step = frame.sizes(0, *executor);
-  Cells out = cells_of(step.view(), step.paints(), job.mean);
+  const CpuStep& step = [&]() -> const CpuStep& {
+    const Spend spend(0);
+    return frame.sizes(0, *executor);
+  }();
+  Cells out = [&] {
+    const Spend spend(1);
+    return cells_of(step.view(), step.paints(), job.mean);
+  }();
   std::lock_guard lock(s.mutex);
   s.idle.push_back(std::move(executor));
   return out;

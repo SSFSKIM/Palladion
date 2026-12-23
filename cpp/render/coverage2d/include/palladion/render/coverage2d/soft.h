@@ -57,6 +57,12 @@ class SoftStore {
   std::unique_ptr<Impl> impl_;
 };
 
+// Milliseconds spent on this thread since `reset`: the coverage, the cells from its record, the two passes.
+struct SoftTimes {
+  static void reset();
+  static std::array<double, 3> read();
+};
+
 // A content's cells, unblurred, then blurred.
 Cells draw_cells(const CellsJob& job, const CpuResources& resources, SoftStore& inner);
 Cells blurred(const Cells& cells, std::span<const Tap> taps);
