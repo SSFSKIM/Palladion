@@ -29,7 +29,7 @@ static_assert(sizeof(Find) == shaders::push::find_surfaces::g::size && sizeof(Fi
 constexpr U kRecordWords = 4;
 
 enum Slot : U { Initial = id_step::kSlots, Pool, Report };
-enum Pass : U { Addresses, Raster, Initialize, FindSurfaces, Keep };
+enum Pass : U { Addresses, Numbers, Initialize, FindSurfaces, Keep };
 
 Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
   constexpr U cs = gpu::kStageCompute, copy = gpu::kStageCopy;
@@ -44,7 +44,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
   for (auto& use : id_step::uses(nodes.front())) find.uses.push_back(use);
   find.cut = CutAxis{"rows", 1, std::nullopt};
   // Provisional: the study's took 1.74 ms at 4K on an L4, which is 210 ps a pixel.
-  find.cost = Cost{Cost::Fs::fs(20'000'000), {}, {{"pixels", Cost::Fs::fs(400'000)}}};
+  find.cost = Cost{Cost::Fs::fs(20'000'000), {}, {{"pixels", Cost::Fs::fs(400'000)}}, {}};
   f.passes = {id_step::addresses_pass(nodes.front()), id_step::pass(pc.device_class, nodes.front()),
               {"initialize pool", gpu::PassKind::Copy, 0, Axis::None, {{SlotRef::own(Initial), Read, copy}, {SlotRef::own(Pool), Write, copy}}, {}, {}},
               std::move(find),
@@ -87,7 +87,7 @@ void upload(const CpuContext& c) {
 void record(RecordContext& c) {
   switch (c.template_index) {
     case Addresses: return id_step::record_addresses(c, c.pipelines[0]);
-    case Raster: return id_step::record(c, c.pipelines[1]);
+    case Numbers: return id_step::record(c, c.pipelines[1]);
     case Initialize:
     case Keep: c.list.copy(c.pass, 0, 0, sizeof(gpu::BumpCounterWords)); return;
     default: break;
