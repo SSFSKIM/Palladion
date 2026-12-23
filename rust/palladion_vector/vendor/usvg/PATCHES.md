@@ -49,6 +49,14 @@ data; cargo runs it only with the crate as a workspace of its own.
 
 `use` took the first and `url()` the last. Browsers take the first for both.
 
+## 7. Another font for what a font lacks, and for no more (`shape_text`)
+
+One character a font lacks had the whole text set in the next font where that one has all of it: bold sans with a
+"≤" came out in the monospace the sign is taken from. Now each stretch the font lacks is shaped by itself in the next
+font, as browsers do. A character that shaping puts together from parts counts as lacking where another font has it
+whole ("≠", for an equals sign with a loose stroke), and a character no font has doesn't stop the search for the
+others.
+
 ## Checked
 
 resvg's own suite, drawn from the patched tree on palladion-cpu, 2026-12-23: 1,821 of 1,829 tests pass. The other

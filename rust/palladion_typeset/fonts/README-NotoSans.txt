@@ -27,10 +27,13 @@ outlines and metrics are read):
 Why these. Noto Sans and Noto Sans Mono are the sans and the monospace face a
 text can name ("sans-serif" and "monospace" mean them). The other two hold what
 those and Noto Serif lack: check marks, stars and signs in Symbols 2, arrows,
-relations and the root in Noto Sans Math, whose strokes are as heavy as the
-text's. Palladion Math has most of these characters too, but its strokes are
-Computer Modern's thin ones and its root hangs below the line, waiting for a
-formula to place it, so it comes after them (`FALLBACK` in src/world.rs).
+operators and relations in Noto Sans Math, whose strokes are as heavy as a
+regular text's; bold text takes the operators Noto Sans Mono has from its bold.
+Palladion Math has most of these characters too, but its strokes are Computer Modern's thin
+ones and its root hangs below the line, waiting for a formula to place it, so it
+comes last (`FALLBACK` in src/world.rs, `fonts` in src/text.rs). The minus sign
+of Noto Sans's two italics is the hyphen's outline, so italic text takes the
+monospace's.
 
 Noto Serif stays the older release that Manim's text is measured against
 (README-NotoSerif.txt). It lacks the minus sign; Noto Sans has one.

@@ -12,20 +12,36 @@ enum Class {
     Mono,
 }
 
-/// The families of each class, and after them those that lend a character: the ones the typesetting library
-/// sets text in, and its order (`FALLBACK` in rust/palladion_typeset/src/world.rs).
+/// The families of each class, and those that lend a character after Noto Sans: the ones the typesetting
+/// library sets text in, and its order (`fonts` in rust/palladion_typeset/src/text.rs).
 const SERIF: &str = "Noto Serif";
 const SANS: &str = "Noto Sans";
 const MONO: &str = "Noto Sans Mono";
-const LENDERS: [&str; 4] = [SANS, "Noto Sans Symbols 2", "Noto Sans Math", "Palladion Math"];
+const LENDERS: [&str; 3] = ["Noto Sans Symbols 2", "Noto Sans Math", "Palladion Math"];
 
-/// Parts of names of families that have serifs, and of those with one width. Any other family is taken for a
-/// sans, as most in illustrations are.
+/// Words, or how they begin, in names of families that have serifs, and of those with one width. Any other family
+/// is taken for a sans, as most in illustrations are.
 const SERIFS: [&str; 16] = [
     "serif", "times", "roman", "georgia", "garamond", "palatino", "bookman", "cambria", "schoolbook", "baskerville",
     "caslon", "didot", "bodoni", "minion", "antiqua", "charter",
 ];
-const MONOS: [&str; 7] = ["mono", "courier", "consol", "menlo", "typewriter", "code", "terminal"];
+const MONOS: [&str; 8] = ["mono", "courier", "consol", "inconsolata", "menlo", "typewriter", "code", "terminal"];
+
+/// A name's words, in small letters: "DejaVuSansMono-Bold" has five. What follows a hyphen names the style
+/// ("HelveticaNeue-Roman") and is the second part.
+fn words(name: &str) -> (Vec<String>, String) {
+    let (family, style) = name.split_once('-').unwrap_or((name, ""));
+    let mut words = vec![String::new()];
+    let mut small = false;
+    for c in family.chars() {
+        if c == ' ' || c == '_' || small && c.is_uppercase() {
+            words.push(String::new());
+        }
+        small = c.is_lowercase();
+        words.last_mut().unwrap().extend(c.to_lowercase().filter(|c| !matches!(c, ' ' | '_')));
+    }
+    (words, style.to_lowercase())
+}
 
 fn plain(name: &str) -> String {
     name.chars().filter(|c| !matches!(c, ' ' | '-' | '_')).flat_map(char::to_lowercase).collect()
@@ -38,11 +54,13 @@ impl Class {
             FontFamily::Monospace => Class::Mono,
             FontFamily::SansSerif | FontFamily::Cursive | FontFamily::Fantasy => Class::Sans,
             FontFamily::Named(name) => {
-                let name = plain(name);
-                let has = |parts: &[&str]| parts.iter().any(|p| name.contains(p));
+                let (words, _) = words(name);
+                let has = |parts: &[&str]| {
+                    words.iter().any(|w| w != "monotype" && parts.iter().any(|p| w.starts_with(p)))
+                };
                 if has(&MONOS) {
                     Class::Mono
-                } else if has(&SERIFS) && !name.contains("sans") {
+                } else if has(&SERIFS) && !has(&["sans"]) {
                     Class::Serif
                 } else {
                     Class::Sans
@@ -132,9 +150,10 @@ impl FontResolver for Faces {
             return self.key(self.select(name, font, false, false)?);
         }
         let first = families.first()?;
-        let said = if let FontFamily::Named(name) = first { plain(name) } else { String::new() };
-        let bold = ["bold", "black", "heavy"].iter().any(|w| said.contains(w));
-        let slanted = ["italic", "oblique"].iter().any(|w| said.contains(w));
+        let (mut said, style) = if let FontFamily::Named(name) = first { words(name) } else { Default::default() };
+        said.push(style);
+        let says = |words: &[&str]| words.iter().any(|w| said.iter().any(|s| s.contains(w)));
+        let (bold, slanted) = (says(&["bold", "black", "heavy"]), says(&["italic", "oblique"]));
         let stand_in = self.named(Class::of(first).family());
         let name = stand_in.or_else(|| Some(self.db.face(*self.ids.first()?)?.families.first()?.0.as_str()))?;
         self.key(self.select(name, font, bold, slanted)?)
@@ -144,9 +163,11 @@ impl FontResolver for Faces {
         // As heavy and as slanted as the face it stands beside, whatever the text asked for.
         let beside = self.db.face(self.id(*used.first()?)?)?;
         let (bold, slanted) = (beside.weight >= Weight::BOLD, beside.style != Style::Normal);
-        // The faces for symbols and mathematics have one weight; the monospace's operators have the bold.
-        let operator = bold && ('\u{2200}'..='\u{22ff}').contains(&c);
-        let order = LENDERS[..1].iter().chain(operator.then_some(&MONO)).chain(&LENDERS[1..]);
+        // The faces for symbols and mathematics have one weight; the monospace's operators have the bold. Noto
+        // Sans's italics have the hyphen's outline for the minus sign.
+        let minus = slanted && c == '\u{2212}';
+        let mono = minus || bold && ('\u{2200}'..='\u{22ff}').contains(&c);
+        let order = (!minus).then_some(&SANS).into_iter().chain(mono.then_some(&MONO)).chain(&LENDERS);
         let lent = order.filter_map(|name| self.select(self.named(name)?, font, bold, slanted));
         let fit = |id: &ID| !self.key(*id).is_some_and(|k| used.contains(&k)) && self.draws(*id, c);
         self.key(lent.chain(self.ids.iter().copied()).find(fit)?)

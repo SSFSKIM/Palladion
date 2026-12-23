@@ -128,8 +128,8 @@ pub(crate) fn is_latex_family(family: &str) -> bool {
 /// Whether a face a request in `family` can draw from has a glyph for `c`: a LaTeX
 /// family's world holds only the two LaTeX faces (`Shared::world`), so equations,
 /// `\text{}` and Palladion Text never reach another face; text in any other family names the
-/// families it falls back to (`FALLBACK`). A family's styles cover the same characters, so
-/// its regular face answers.
+/// families it falls back to (`FALLBACK`). A family's regular face answers for its styles:
+/// they cover the same characters, but for three rare ones Noto Sans's italics lack.
 pub(crate) fn covered(c: char, family: &str) -> bool {
     if is_latex_family(family) {
         own_glyph(c, MATH_FAMILY) || own_glyph(c, TEXT_FAMILY)

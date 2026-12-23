@@ -148,44 +148,63 @@ fn family(t: &TextRequest) -> Result<&'static str, TsError> {
 /// characters from, and nothing past them.
 ///
 /// Bold text takes operators and relations from Noto Sans Mono's bold before the maths face,
-/// which has one weight; its arrows it does not, since they are small to fit a cell.
-fn fonts(family: &str, weight: u16, text: &str) -> String {
+/// which has one weight. Its arrows it doesn't, since they are small to fit a cell.
+fn fonts(family: &str, weight: u16, italic: bool, text: &str) -> String {
     if world::is_latex_family(family) {
         return format!("\"{family}\"");
     }
-    let mut list = entry(family, text);
-    for next in world::FALLBACK.into_iter().filter(|f| *f != family) {
-        if next == "Noto Sans Symbols 2" && weight > 550 && text.contains(OPERATORS) {
-            list += &format!(", (name: \"{}\", covers: regex(\"[\\u{{2200}}-\\u{{22ff}}]\"))", world::MONO_FAMILY);
-        }
-        list += ", ";
-        list += &entry(next, text);
+    let mut list = vec![entry(family, italic, text)];
+    if family != SANS {
+        list.push(entry(SANS, italic, text));
     }
-    format!("({list}), fallback: false")
+    // 550 is where Typst goes from a family's 400 to its 700
+    let mono = |c: &char| {
+        (weight > 550 && ('\u{2200}'..='\u{22ff}').contains(c) || *c == MINUS)
+            && world::own_glyph(*c, world::MONO_FAMILY)
+            && !draws(SANS, italic, *c)
+    };
+    if let Some(class) = class(text.chars().filter(mono)) {
+        list.push(format!("(name: \"{}\", covers: regex(\"[{class}]\"))", world::MONO_FAMILY));
+    }
+    list.extend(world::FALLBACK.into_iter().filter(|f| ![family, SANS].contains(f)).map(|f| entry(f, italic, text)));
+    // Typst draws the empty box, which is how a character no face has is found out, only in a
+    // family without `covers`
+    list.push(format!("\"{family}\""));
+    format!("({}), fallback: false", list.join(", "))
 }
 
-/// Unicode's block of mathematical operators.
-const OPERATORS: fn(char) -> bool = |c| ('\u{2200}'..='\u{22ff}').contains(&c);
+const SANS: &str = world::FALLBACK[0];
+const MINUS: char = '\u{2212}';
+
+/// Whether `family` has a character, but for the minus sign of Noto Sans's two italics, which
+/// has the hyphen's outline there.
+fn draws(family: &str, italic: bool, c: char) -> bool {
+    world::own_glyph(c, family) && !(italic && c == MINUS && family == SANS)
+}
 
 /// A family in a font list. Shaping draws a character the family lacks from the characters
 /// it decomposes to where the family has those: ≠ as an equals sign with a loose stroke over
 /// it. Where another family of the list has the character whole, it is left to that one. Only
 /// characters `text` has are named, since Typst compiles the pattern with each document
-/// (about 0.2 ms).
-fn entry(family: &str, text: &str) -> String {
-    let composed = |c: char| {
-        let mut whole = true;
-        decompose_canonical(c, |d| whole &= d == c);
-        !whole && !world::own_glyph(c, family) && world::covered(c, family)
+/// (about 0.3 ms).
+fn entry(family: &str, italic: bool, text: &str) -> String {
+    let left_out = |c: char| {
+        let mut parts = 0;
+        decompose_canonical(c, |_| parts += 1);
+        let has = world::own_glyph(c, family);
+        !draws(family, italic, c) && (has || parts > 1 && world::covered(c, family))
     };
-    let mut left: Vec<char> = text.chars().filter(|&c| !c.is_ascii() && composed(c)).collect();
-    left.sort_unstable();
-    left.dedup();
-    if left.is_empty() {
-        return format!("\"{family}\"");
+    match class(text.chars().filter(|&c| !c.is_ascii() && left_out(c))) {
+        Some(left) => format!("(name: \"{family}\", covers: regex(\"[^{left}]\"))"),
+        None => format!("\"{family}\""),
     }
-    let left: String = left.iter().map(|c| format!("\\u{{{:x}}}", u32::from(*c))).collect();
-    format!("(name: \"{family}\", covers: regex(\"[^{left}]\"))")
+}
+
+/// Characters as a pattern's class holds them, each once; `None` where there are none.
+fn class(chars: impl Iterator<Item = char>) -> Option<String> {
+    let chars: std::collections::BTreeSet<char> = chars.collect();
+    let class: String = chars.iter().map(|c| format!("\\u{{{:x}}}", u32::from(*c))).collect();
+    (!class.is_empty()).then_some(class)
 }
 
 fn document(t: &TextRequest, wrap: Option<f64>) -> Result<(String, Option<Vec<Piece>>), TsError> {
@@ -232,7 +251,7 @@ fn document(t: &TextRequest, wrap: Option<f64>) -> Result<(String, Option<Vec<Pi
     let head = format!(
         "{}#set smartquote(enabled: false)\n#set text(font: {}, weight: {weight}, style: \"{style}\")\n{lines}",
         page_setup(),
-        fonts(family, weight, t.text)
+        fonts(family, weight, t.italic, t.text)
     );
     let at = head.len() + placed.find(&body).expect("the body is placed");
     for p in pieces.iter_mut().flatten() {

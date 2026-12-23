@@ -55,8 +55,8 @@
  * never draw from the others: a character the chosen face lacks is taken from the other
  * when that has it (Greek small letters in \text{} come from Palladion Math). Text in any
  * other family takes a character it lacks from the first of these that has it: Noto Sans,
- * Noto Sans Symbols 2, Noto Sans Math, Palladion Math; bold text takes a mathematical
- * operator from Noto Sans Mono's bold before the last three. A character no face
+ * Noto Sans Mono (a bold text's mathematical operators alone), Noto Sans Symbols 2, Noto
+ * Sans Math, Palladion Math. A character no face
  * the request can draw from has fails the request with PLD_TS_ERR_GLYPH instead of
  * drawing an empty box. The LaTeX faces cover Latin scripts and Greek; the Noto text faces cover
  * Latin, Greek and Cyrillic; no linked face covers CJK.

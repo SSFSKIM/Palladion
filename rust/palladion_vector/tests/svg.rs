@@ -272,10 +272,11 @@ fn text_is_its_outlines_and_says_what_its_font_lacks() {
 /// A text set in the face it should have has the outlines of one that names that face.
 #[test]
 fn a_family_that_is_not_here_gives_way_to_its_own_kind() {
-    const FILES: [&str; 11] = [
+    const FILES: [&str; 12] = [
         "NotoSans-Bold.ttf", "NotoSans-BoldItalic.ttf", "NotoSans-Italic.ttf", "NotoSans-Regular.ttf",
         "NotoSansMath-Regular.ttf", "NotoSansMono-Bold.ttf", "NotoSansMono-Regular.ttf",
-        "NotoSansSymbols2-Regular.ttf", "NotoSerif-Bold.ttf", "NotoSerif-Regular.ttf", "PalladionMath-Regular.otf",
+        "NotoSansSymbols2-Regular.ttf", "NotoSerif-Bold.ttf", "NotoSerif-Italic.ttf", "NotoSerif-Regular.ttf",
+        "PalladionMath-Regular.otf",
     ];
     let fonts = Fonts::new(FILES.map(|f| std::fs::read(format!("../palladion_typeset/fonts/{f}")).unwrap()));
     let set = |family: &str, more: &str, text: &str| {
@@ -298,6 +299,11 @@ fn a_family_that_is_not_here_gives_way_to_its_own_kind() {
         ("DejaVuSans-Bold", "", "Noto Sans", r#"font-weight="bold""#),
         ("DejaVuSans-Oblique", "", "Noto Sans", r#"font-style="italic""#),
         ("Arial, serif", "", "Noto Serif", ""),
+        ("Lucida Sans Unicode", "", "Noto Sans", ""),
+        ("Monotype Corsiva", "", "Noto Sans", ""),
+        ("HelveticaNeueLTStd-Roman", "", "Noto Sans", ""),
+        ("TimesNewRomanPS-BoldMT", "", "Noto Serif", r#"font-weight="bold""#),
+        ("DejaVuSansMono", "", "Noto Sans Mono", ""),
     ] {
         let (got, said) = set(asked, more, "Rag 1");
         assert_eq!(got, set(here, plain, "Rag 1").0, "{asked}");
@@ -314,13 +320,28 @@ fn a_family_that_is_not_here_gives_way_to_its_own_kind() {
     for (family, more, c, from, theirs) in [
         ("serif", "", "\u{2212}", "Noto Sans", ""),
         ("serif", bold, "\u{2212}", "Noto Sans", bold),
+        ("Times", r#"font-style="italic""#, "\u{2212}", "Noto Sans Mono", ""),
         ("Arial", "", "\u{2264}", "Noto Sans Math", ""),
+        ("Arial", "", "\u{2211}", "Noto Sans Math", ""),
         ("Arial", bold, "\u{2264}", "Noto Sans Mono", bold),
         ("Arial", bold, "\u{2192}", "Noto Sans Math", ""),
+        ("Arial", "", "\u{2260}", "Noto Sans Math", ""),
         ("Arial", "", "\u{2713}", "Noto Sans Symbols 2", ""),
         ("Arial", "", "\u{2460}", "Palladion Math", ""),
     ] {
         assert_eq!(set(family, more, c).0, set(from, theirs, c).0, "{family} {more} {c}");
+        // And it alone: the letters around it stay in their own.
+        let shape = |family: &str, more: &str, text: &str| -> Vec<String> {
+            let glyphs = set(family, more, text).0.concat();
+            let contours = glyphs.split_inclusive('Z').map(|c| {
+                let p = kurbo::BezPath::from_svg(c).unwrap();
+                format!("{:.2}", p.bounding_box().size())
+            });
+            contours.collect()
+        };
+        let around = format!("Rag {c} 1");
+        let want = [shape(family, more, "Rag"), shape(from, theirs, c), shape(family, more, "1")].concat();
+        assert_eq!(shape(family, more, &around), want, "{family} {more} {around}");
     }
 }
 
