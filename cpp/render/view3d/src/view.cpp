@@ -206,7 +206,7 @@ TriangleIds number_triangles(std::span<const std::pair<std::uint32_t, std::uint3
   TriangleIds ids;
   ids.first.resize(draws);
   if (!most) return ids;
-  const auto chunks_of = [](std::uint32_t n, std::uint32_t bits) { return std::uint32_t((std::uint64_t(n) + (1u << bits) - 1) >> bits); };
+  const auto chunks_of = [](std::uint32_t n, std::uint32_t bits) { return std::uint32_t((std::uint64_t(n) + (std::uint64_t(1) << bits) - 1) >> bits); };
   // What a chunk costs beside its triangles, as so many vertex shaders' runs for one that is none.
   constexpr std::uint64_t kChunk = 8;
   std::uint64_t least = UINT64_MAX;
@@ -512,7 +512,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
   if (shaded) {
     auto& shades = f.passes[lists ? U(Resolve) : lit ? 1u : 2u];
     use_surfaces(shades, nodes.front(), cs);
-    f.passes.insert(f.passes.begin(), id_step::addresses_pass(nodes.front(), {Step, Draws, Shaded}));
+    f.passes.insert(f.passes.begin(), id_step::addresses_pass(nodes.front(), {Step, Draws, Shaded, Meshes}));
     if (lit) lit_step::uses(f.passes[0], nodes.front()), lit_step::uses(f.passes[lists ? Resolve + 1 : 2], nodes.front());
   }
   return f;
