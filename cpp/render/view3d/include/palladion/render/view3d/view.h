@@ -71,8 +71,8 @@ inline const char* view_implementation(gpu::DeviceClass cls, CountLinks counts) 
 // are the same. The list member that carries the group's own name uses the device's sort. The second is not yet timed
 // on Apple.
 enum class TailSort { Serial, Parallel };
-inline TailSort device_tail_sort(gpu::DeviceClass cls) {
-  return cls == gpu::DeviceClass::VulkanCore ? TailSort::Parallel : TailSort::Serial;
+inline TailSort device_tail_sort(gpu::DeviceClass) {
+  return TailSort::Parallel;
 }
 inline std::string tail_implementation(gpu::DeviceClass cls, CountLinks counts, TailSort sort) {
   std::string id = view_implementation(cls, counts);
