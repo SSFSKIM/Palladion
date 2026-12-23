@@ -346,7 +346,7 @@ class Placement:
                         best, best_score = cand, score
                     continue
                 take = score.value() > best_score.value()
-                best = [b if isinstance(b, (int, float)) and b == c else fold(X.where(take, c, b))
+                best = [b if b is c or not (is_expr(b) or is_expr(c)) and b == c else fold(X.where(take, c, b))
                         for c, b in zip(cand, best)]
                 best_score = Lin.of(X.where(take, score.value(), best_score.value()))
         return point(best)
@@ -868,7 +868,8 @@ class Placement:
             raise TypeError("put_start_and_end_on: an end that is an expression is placed in the plane of the screen "
                             "(the turn about an axis that varies has no linear form); give the start and the end "
                             "the same z as the path's")
-        _outlines_follow(self, "put_start_and_end_on by ends that follow values")
+        if any(map(is_expr, (*c, *t))):
+            _outlines_follow(self, "put_start_and_end_on by ends that follow values")
         cc = add(mul(c[0], c[0]), mul(c[1], c[1]))
         if not is_expr(cc) and cc == 0:
             raise ValueError("put_start_and_end_on: the start and the end coincide, so there is no direction "

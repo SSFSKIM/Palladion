@@ -100,7 +100,7 @@ class StealthTip(ArrowTip):
 
 class ArrowTriangleTip(ArrowTip, Triangle):
     @classified(expression=("length", "width", "start_angle"), inert=("fill_opacity", "stroke_width"))
-    def __init__(self, fill_opacity: float | None = None, stroke_width: float = 3, length: float = DEFAULT_ARROW_TIP_LENGTH,
+    def __init__(self, fill_opacity: float = 0, stroke_width: float = 3, length: float = DEFAULT_ARROW_TIP_LENGTH,
                  width: float = DEFAULT_ARROW_TIP_LENGTH, start_angle: float = PI, **kwargs) -> None:
         Triangle.__init__(self, fill_opacity=fill_opacity, stroke_width=stroke_width, start_angle=start_angle,
                           **kwargs)
@@ -132,7 +132,7 @@ class ArrowTriangleFilledTip(ArrowTriangleTip):
 
 class ArrowCircleTip(ArrowTip, Circle):
     @classified(expression=("length", "start_angle"), inert=("fill_opacity", "stroke_width"))
-    def __init__(self, fill_opacity: float | None = None, stroke_width: float = 3, length: float = DEFAULT_ARROW_TIP_LENGTH,
+    def __init__(self, fill_opacity: float = 0, stroke_width: float = 3, length: float = DEFAULT_ARROW_TIP_LENGTH,
                  start_angle: float = PI, **kwargs) -> None:
         self.start_angle = start_angle
         Circle.__init__(self, fill_opacity=fill_opacity, stroke_width=stroke_width, **kwargs)
@@ -148,7 +148,7 @@ class ArrowCircleFilledTip(ArrowCircleTip):
 
 class ArrowSquareTip(ArrowTip, Square):
     @classified(expression=("length", "start_angle"), inert=("fill_opacity", "stroke_width"))
-    def __init__(self, fill_opacity: float | None = None, stroke_width: float = 3, length: float = DEFAULT_ARROW_TIP_LENGTH,
+    def __init__(self, fill_opacity: float = 0, stroke_width: float = 3, length: float = DEFAULT_ARROW_TIP_LENGTH,
                  start_angle: float = PI, **kwargs) -> None:
         self.start_angle = start_angle
         Square.__init__(self, fill_opacity=fill_opacity, stroke_width=stroke_width, side_length=length, **kwargs)

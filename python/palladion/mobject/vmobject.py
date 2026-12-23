@@ -230,7 +230,13 @@ class VMobject(VectorFamily, Mobject):
         self.set_stroke(stroke_color, stroke_width, stroke_opacity, family=False)
         if z_index:
             self.z_index = z_index
-        self.generate_points()
+        self._unlowered = True  # its node is given the points once, when they are made
+        try:
+            self.generate_points()
+        finally:
+            del self._unlowered
+        if len(self._pts):
+            self._lower_to_node()
         if self._submobjects:
             self._paint_members()
 
@@ -590,6 +596,8 @@ class VMobject(VectorFamily, Mobject):
         return out.view(Vector)
 
     def _lower_to_node(self) -> None:
+        if "_unlowered" in self.__dict__:
+            return
         _guard_edit(self)
         node = self.node
         verbs, points = self._lower()
