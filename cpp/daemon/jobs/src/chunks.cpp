@@ -105,9 +105,11 @@ Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write, bo
   const bool its_overlay = !overlay.empty() && overlay != ipc::kTodaysOverlay;  // a 2D function asked for by name: the loop's or nobody's
   // The frame cache is the present renderer's.
   const bool needed = std::ranges::any_of(a.packages, [](const ChunkPackage& p) { return !p.facts.loop_only.empty(); });
-  const bool sooner = !its_overlay && std::ranges::all_of(a.packages, [](const ChunkPackage& p) { return p.facts.sooner_by_present; });
+  const bool ten = a.sink == "hardware" && finished(a.settings);  // its samples' bits, unless the request says
+  const bool sooner = !its_overlay && !(ten && chosen_here && !kPresentStreamsTen) &&  // not at the price of two bits
+                      std::ranges::all_of(a.packages, [](const ChunkPackage& p) { return p.facts.sooner_by_present; });
   const bool by_loop = by == kLoop || loop_alone || (by.empty() && (deep || needed || !(cache_write || sooner)));
-  if (chosen_here) a.bits = a.sink == "hardware" && finished(a.settings) && (by_loop || kPresentStreamsTen) ? 10 : 8;
+  if (chosen_here) a.bits = ten && (by_loop || kPresentStreamsTen) ? 10 : 8;
   out.may_shorten = chosen_here && a.bits == 10;
   if (by_loop) {
     require_drawable(a, true);
