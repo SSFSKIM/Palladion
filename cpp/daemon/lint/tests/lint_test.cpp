@@ -476,14 +476,18 @@ TEST(Lint, ALabelThatDipsPastTheEdgeAndComesBackIsCut) {
   EXPECT_EQ(dips(7, true), "TEXT_PAST_FRAME");
   EXPECT_EQ(dips(7, false), "");
   EXPECT_EQ(dips(6.2, true), "");
-  EXPECT_EQ(dips(6.35, true), "");  // a third of its height
+  EXPECT_EQ(dips(6.35, true), "");        // under half of its last letter
+  EXPECT_EQ(dips(6.45, true), "TEXT_PAST_FRAME");  // most of it, and little of the text
 }
 
 TEST(Lint, NumbersAlongALineThatRunsOutOfTheFrameAreNoLoss) {
-  const auto labels = [](const std::vector<double>& places, const std::string& says, bool grouped = true) {
+  const auto labels = [](const std::vector<double>& places, const std::string& says, bool grouped = true, double end = 40,
+                         const char* in = "VGroup") {
     et::Package p;
     p.t().root = p.seq({p.frames(60)});
+    line(p, -5, -0.5, end, -0.5);
     const std::uint32_t row = p.group(), other = p.group();
+    p.pkg->composition->nodes[row]->type_name = in;
     std::vector<et::HandEquation> all;
     for (const double x : places) {
       all.push_back(et::three_items(p, false));
@@ -504,7 +508,9 @@ TEST(Lint, NumbersAlongALineThatRunsOutOfTheFrameAreNoLoss) {
   EXPECT_EQ(labels({-4, 0, 4, 20, 30}, "123"), "");
   EXPECT_EQ(labels({0, 4, 20}, "123"), "OFF_FRAME");           // two are no row
   EXPECT_EQ(labels({-4, 0, 4, 20}, "abc"), "OFF_FRAME");       // a word is lost
-  EXPECT_EQ(labels({-4, 0, 4, 20}, "123", false), "OFF_FRAME");  // another line's
+  EXPECT_EQ(labels({-4, 0, 4, 20}, "123", false), "OFF_FRAME");  // another group's
+  EXPECT_EQ(labels({-4, 0, 4, 20}, "123", true, 5), "OFF_FRAME");  // the line ends in the frame
+  EXPECT_EQ(labels({-4, 0, 4, 20}, "123", true, 40, "Table"), "OFF_FRAME");
 }
 
 TEST(Lint, ATextThatFadesOrGrowsAsItGoesIsNotCut) {

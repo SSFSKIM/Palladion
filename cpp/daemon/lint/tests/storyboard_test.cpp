@@ -85,7 +85,7 @@ void opacity(et::Package& p, std::uint32_t node, std::uint32_t during, double fr
 TEST(Storyboard, AtAnEvenStepEveryPictureIsThatFarFromTheLast) {
   for (const auto& [every, frames] : {std::pair{1.0, std::vector<std::int64_t>{0, 29, 59, 74}},  // 29.97 a second
                                       std::pair{2.5, std::vector<std::int64_t>{0, 74}},
-                                      std::pair{0.01, std::vector<std::int64_t>{}}}) {
+                                      std::pair{1e-12, std::vector<std::int64_t>{}}}) {
     et::Package p(30000, 1001);
     p.path(0, et::unit_square());
     p.t().root = p.seq({p.frames(75)});
@@ -97,7 +97,7 @@ TEST(Storyboard, AtAnEvenStepEveryPictureIsThatFarFromTheLast) {
     } else {
       EXPECT_EQ(board.frames, frames);
     }
-    EXPECT_NE(board.markdown.find("one each"), std::string::npos);
+    EXPECT_NE(board.markdown.find(every == 2.5 ? "one each 2.5 s" : "one each 1"), std::string::npos);
   }
 }
 
