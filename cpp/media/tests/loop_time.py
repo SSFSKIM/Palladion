@@ -106,8 +106,9 @@ def main() -> int:
                         try:
                             for turn in ("first", "again"):
                                 t = time.perf_counter()
+                                # sharp: only the loop has motion blur by default
                                 p = subprocess.run([str(BIN / "palladion"), "master", str(package), "--preset", preset,
-                                                    "--no-cache", "--out", str(scratch / "video.mp4"), "--json",
+                                                    "--shutter-steps", "1", "--no-cache", "--out", str(scratch / "video.mp4"), "--json",
                                                     *(["--bits", path.split("-")[1]] if "-" in path else [])], env=env,
                                                    check=False, capture_output=True, text=True)
                                 wall = time.perf_counter() - t

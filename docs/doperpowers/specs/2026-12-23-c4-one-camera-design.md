@@ -64,6 +64,21 @@ The names are `C3`'s (2026-12-23). `distance` and not `depth`, which in Manim is
 
 **Blend modes above white.** Today's formulas hold up to white; beyond it `screen`, `overlay` and `soft light` turn over (2 on 2 gives 0). The rule: each colour is split into its part up to white and the rest. The formula takes the first parts, and the rest is added to the result (for `overlay` and `soft light` the backdrop's rest times the source's first part; `multiply`, `darken`, `lighten` and `plus` need no split, but `plus` stops at white today and must stop at the brighter of white and the backdrop). Checked on a grid from 0 to 4: equal bytes up to white, never negative, never darker for a brighter backdrop.
 
+## What the shot showed
+
+Shot 3 of `cinematic-2d`'s four (a square in Syene at noon: 70 drawn layers, a run of 13 metres through them, a 3D well with drawn hands on its rim), drawn by the prototype in [`spikes/c4-camera`](../../../spikes/c4-camera/README.md), whole and with each part left out; and shot 2, a lamp at night, for the light. The owner judges them in `cinematic-2d`'s set. What is an engineering result already:
+
+- **The draughtsman's layers landed on the camera without a change,** each given by a distance, a scale and the pixel at the world's origin. Layers moved by hand give the same movement, so the camera's gain is the work saved and the shared space with 3D, and the visible gain comes from the lens.
+- **Drawn figures stay sharp under the shutter by default; scenery blurs.** The blur ate a flying bird's outline and a child's face. An author may choose otherwise for any layer (rule 7).
+- **Layers seen through the camera mix as light.** Mixed as displayed values, a dark leaf out of focus spreads far over the bright square behind it; as light it is thin at its edge, as through a lens. Between sharp layers no difference was seen. Text and diagrams, which are flat, keep today's mixing.
+- **How light above white reaches a screen.** Holding the hue and paling it turned a flame white. Each channel bending towards the peak by itself, after a small part of the excess runs over into the others, takes a flame from orange through yellow to white and paper to white. Colours up to white pass unchanged on either screen.
+- **Glow needs true brightness.** A flame painted at 8 times white gave almost none, at 70 times a lamp's. So the guide must tell authors to give a light its brightness, and leave the glow to the finish.
+- **Two choices keep a finish from dulling a bright drawing** (`cinematic-2d`'s finding on the first grade, where noon turned grey). Glow can come from all the light, as in a real lens, which veils the blacks, or only from what is brighter than a level; for ink on white paper it is the second. Contrast needs a pivot the author can move: about middle grey it bleaches a bright picture, near white it keeps the paper white and deepens every colour below. All of them, exposure too, move during a shot.
+- **At noon, light above white shows little;** the lamp at night shows it.
+- **Work asked for:** 4 screens of layers laid down in an average frame and 16 in the busiest, 2 screens blurred by the lens. Estimated on an L4, not measured: 5 ms an average frame at 1080p, 10 to 15 ms the busiest, four times that at 4K.
+
+**The order of the finish,** agreed with `C12-package-shaders`: the composed picture, bloom and halation, grade, an author's own effects, grain, what is fixed to the frame, the conversion for the output. Effects read and return light that is not clamped.
+
 ## Order of building
 
 1. Standing layers with depth, `camera.frame`, travel, aperture and focus, 2D alone.
@@ -74,7 +89,7 @@ The names are `C3`'s (2026-12-23). `distance` and not `depth`, which in Manim is
 
 | | |
 |---|---|
-| Which node carries the two properties, the constant distance and the movable one; refused under a clip, a mask or an isolated group | the schema's owner, number 46, once `C3` and `C4` have the shape |
+| Which node carries the two properties, the constant distance and the movable one; refused under a clip, a mask or an isolated group | the schema's owner, a number of its own after `C3`'s 46, once `C3` and `C4` have the shape |
 | Which layers does the shutter blur by default? Flat 2D is sharp and finished 3D is blurred, by the owner's rulings; this lies between. The proposal: scenery yes, drawn figures no | the owner, on the shot: all, scenery alone, none |
 | A lamp for layers: from their distances, the shadow one throws on the next is one more read of its kept blur, by `cinematic-2d`'s derivation | `light-transport`, with these distances |
 | Haze that thickens with distance: one colour and one length for the scene | step 1, if the shot shows its worth |
