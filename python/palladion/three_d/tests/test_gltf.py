@@ -205,10 +205,10 @@ def test_a_materials_images_come_with_their_places_and_the_meshs_coordinates():
     m.doc["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"] = [1, 1, 1, .8]
     got = read(m)
     assert set(got.lacks) == {"a third set of texture coordinates"}
-    (material,) = {p.material.name: p.material for p in pieces(got)}.values()
+    material = got.parts[0].pieces[0].material
     assert np.isclose(material.cut, .5 / .8) and material.opacity == 1 and not any(i.alpha for i in material.images)
     m.doc["materials"][0]["alphaCutoff"] = .9  # over all that the image can have: nothing of it is left
-    (material,) = {p.material.name: p.material for p in pieces(read(m))}.values()
+    material = read(m).parts[0].pieces[0].material
     assert material.cut == 0 and material.opacity == 0
 
 
