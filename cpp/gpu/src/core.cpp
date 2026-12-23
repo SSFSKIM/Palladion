@@ -1304,6 +1304,22 @@ public:
     bool copyFailed = false;  // its staged copy did not complete cleanly (retire() does not hide it from readers)
 };
 
+class GroupImpl final : public ResidentGroup {
+public:
+    GroupImpl(DeviceImpl* d, std::vector<std::shared_ptr<RangeImpl>> of) : dev_(d), ranges(std::move(of)) {
+        for (const auto& r : ranges) addresses.push_back(r->alloc.address), allocations->push_back(r->alloc.id);
+    }
+    uint32_t size() const override { return uint32_t(ranges.size()); }
+
+    DeviceImpl* dev_;
+    const std::vector<std::shared_ptr<RangeImpl>> ranges;
+    std::vector<uint64_t> addresses;
+    // The count of the device's retirements at which every range was last found Published, which ends only in a
+    // retirement: at that count they still are. 0: never.
+    std::atomic<uint64_t> published{0};
+    const std::shared_ptr<std::vector<uint64_t>> allocations = std::make_shared<std::vector<uint64_t>>();
+};
+
 class StagedImpl final : public Staged {
 public:
     StagedImpl(DeviceImpl* d, std::shared_ptr<RangeImpl> r) : dev_(d), range_(std::move(r)) {}
@@ -1714,6 +1730,8 @@ public:
     uint32_t segments() const override { return uint32_t(segs.size()); }
     List* list(uint32_t i) override { return i < lists_.size() ? lists_[i].get() : nullptr; }
     Pin pin(const std::shared_ptr<ResidentRange>&) override;
+    std::span<const uint64_t> pin(const std::shared_ptr<ResidentGroup>&) override;
+    static std::string unpinnable(const RangeImpl*, RangeState);
     void onSegment(std::function<void(SegmentEvent&)> fn) override;
     void onDone(std::function<void(const Completion&)> fn) override;
     std::span<const std::byte> readback(uint32_t slot) const override;
@@ -1825,6 +1843,7 @@ public:
     mutable LeafMutex pinM_;
     std::vector<std::shared_ptr<RangeImpl>> pins;
     std::vector<std::shared_ptr<RangeImpl>> uploadingPins;
+    std::vector<std::shared_ptr<GroupImpl>> groups;  // each once
     // The pinned Index ranges by their buffer (Pin::location), for an indexed draw's source: held by `pins`. On a device
     // with rays, every pinned byte range too, for a build's sources.
     std::unordered_map<uint64_t, RangeImpl*> indexPins, buildPins;
@@ -2035,6 +2054,7 @@ public:
                                             ResidentUsage usage) override;
     std::shared_ptr<ResidentRange> allocateTexture(Budget&, const TextureDesc&, std::string label,
                                                    Lineage retryOf = {}) override;
+    std::shared_ptr<ResidentGroup> group(std::span<const std::shared_ptr<ResidentRange>>, std::string* why) override;
     std::unique_ptr<Staged> stage(const std::shared_ptr<ResidentRange>&, Lineage retryOf = {}) override;
     Serial flushUploads() override;
     std::shared_ptr<Product> product(Budget&, std::vector<ComponentDesc>, std::string label,
@@ -3082,7 +3102,7 @@ public:
         std::unique_lock<std::mutex> l(k.m);
         if (!k.armed) return;
         // Only the first arrival is held at these: a test holds one call there and goes on with the rest.
-        if ((p == ParkPoint::PipelineCreate || p == ParkPoint::Commit || p == ParkPoint::Pin || p == ParkPoint::Growth ||
+        if ((p == ParkPoint::PipelineCreate || p == ParkPoint::Commit || p == ParkPoint::Pin || p == ParkPoint::GroupCheck || p == ParkPoint::Growth ||
              p == ParkPoint::Create || p == ParkPoint::Made || p == ParkPoint::Freed || p == ParkPoint::Driven ||
              p == ParkPoint::Exiting) &&
             k.parked)
@@ -3146,6 +3166,7 @@ public:
     DeviceClass class_;
     Api api_;
     std::unique_ptr<BudgetImpl> resident_, derived_, frame_, surface_;
+    std::atomic<uint64_t> retirements_{1};  // of resident ranges, and one (GroupImpl::published)
     std::unordered_map<uint64_t, std::weak_ptr<SurfaceImpl>> imports_;  // surfaces over other APIs' memory, by its key
     std::map<Serial, std::unique_ptr<SubmissionState>> subs_;  // made and not yet delivered
     // Delivered completions (core.h, completions; gpu.h, Device::wait), in memory made once: the whole Completion of
@@ -3166,7 +3187,7 @@ public:
         std::atomic<bool> armed{false};
         bool parked = false;
     };
-    Park parks_[size_t(ParkPoint::Freeing) + 1];  // by ParkPoint
+    Park parks_[size_t(ParkPoint::GroupCheck) + 1];  // by ParkPoint
     // The reclaim step's state (under the lock).
     std::vector<Retired> retired_;
     Serial heldNext_ = 0;  // the smallest `after` of what the backend held (0: none): its delivery wakes the reclaim step
@@ -4539,6 +4560,7 @@ void RangeImpl::retire() {
     DeviceLock l(dev_->m_);
     retired = true;
     if (state_ != RangeState::Refused) state_ = RangeState::Retired;
+    ++dev_->retirements_;
 }
 
 StagedImpl::~StagedImpl() {
@@ -4980,15 +5002,18 @@ void RecordingImpl::releaseHeld(Deferred& d) {
     // Taken under the leaf and let go after it: a range's last handle takes the device's lock as it goes, which no
     // leaf may be held under.
     std::vector<std::shared_ptr<RangeImpl>> gonePins, goneUploading;
+    std::vector<std::shared_ptr<GroupImpl>> goneGroups;
     {
         TimedLock<LeafMutex> l(pinM_);
         gonePins.swap(pins);
         goneUploading.swap(uploadingPins);
+        goneGroups.swap(groups);
         indexPins.clear();
         buildPins.clear();
     }
     gonePins.clear();
     goneUploading.clear();
+    goneGroups.clear();
 #if PALLADION_GPU_PIPELINE_GUARD
     for (auto& li : lists_)
         if (li) releasePipelineUses(li->guardUses), li->guardLast = nullptr;
@@ -5033,6 +5058,17 @@ void RecordingImpl::maybeDone(Deferred& d) {
     dev->cv_.notify_all();
 }
 
+// Why range `r`, found in state `st`, cannot be pinned, or "".
+std::string RecordingImpl::unpinnable(const RangeImpl* r, RangeState st) {
+    if (r && !r->retired && (st == RangeState::Uploading || st == RangeState::Published)) return {};
+    std::string why = "range '" + (r ? r->label_ : std::string("?")) + "' cannot be pinned: ";
+    if (r && st == RangeState::Refused) why += r->refusal_;
+    else if (r && st == RangeState::Failed) why += "its upload failed";
+    else if (r && r->retired) why += "it is retired";
+    else why += "it is neither uploading nor published";
+    return why;
+}
+
 // On any thread, without the device's lock: a range's state and retirement are atomic, and its memory and table entry
 // are fixed once it is allocated. A range published between the read and the push is waited on by a submission that
 // needs no wait; one retired after it stays pinned, as a pin made a moment earlier would.
@@ -5045,12 +5081,7 @@ Pin RecordingImpl::pin(const std::shared_ptr<ResidentRange>& range) {
         return p;
     }
     const RangeState st = r ? r->state_.load() : RangeState::Refused;
-    if (!r || r->retired || (st != RangeState::Uploading && st != RangeState::Published)) {
-        std::string why = "range '" + (r ? r->label_ : std::string("?")) + "' cannot be pinned: ";
-        if (r && st == RangeState::Refused) why += r->refusal_;
-        else if (r && st == RangeState::Failed) why += "its upload failed";
-        else if (r && r->retired) why += "it is retired";
-        else why += "it is neither uploading nor published";
+    if (const std::string why = unpinnable(r.get(), st); !why.empty()) {
         refuseOnRecorder(why, false);
         return p;
     }
@@ -5073,6 +5104,40 @@ Pin RecordingImpl::pin(const std::shared_ptr<ResidentRange>& range) {
         p.handle = dev->backend_->textureHandle(r->alloc.texture, false);
     }
     return p;
+}
+
+std::span<const uint64_t> RecordingImpl::pin(const std::shared_ptr<ResidentGroup>& group) {
+    auto g = std::static_pointer_cast<GroupImpl>(group);
+    if (!live()) return {};
+    if (!g || g->dev_ != dev) {
+        refuseOnRecorder(g ? "a group of ranges cannot be pinned: it is another device's" : "no group of ranges to pin", false);
+        return {};
+    }
+    std::vector<std::shared_ptr<RangeImpl>> uploading;
+    // Read before the ranges are: one retired while they are read makes the count another, and the next pin reads them all
+    // again. A count read after them would keep a range pinned for good that went meanwhile.
+    const uint64_t count = dev->retirements_.load();
+    if (g->published.load() != count) {
+        for (const auto& r : g->ranges) {
+            const RangeState st = r->state_.load();
+            if (const std::string why = unpinnable(r.get(), st); !why.empty()) {
+                refuseOnRecorder(why, false);
+                return {};
+            }
+            if (st == RangeState::Uploading) uploading.push_back(r);
+        }
+        dev->parkAt(DeviceImpl::ParkPoint::GroupCheck);  // testing: its ranges read, that answer not yet kept
+        if (uploading.empty())  // an uploading one can fail with no retirement: asked again each time until it is over
+            for (uint64_t was = g->published.load(); was < count && !g->published.compare_exchange_weak(was, count);) {}
+    }
+    dev->parkAt(DeviceImpl::ParkPoint::Pin);
+    {
+        TimedLock<LeafMutex> l(pinM_);  // live again under it, as for one range
+        if (!live()) return {};
+        if (std::find(groups.begin(), groups.end(), g) == groups.end()) groups.push_back(g);
+        uploadingPins.insert(uploadingPins.end(), uploading.begin(), uploading.end());
+    }
+    return g->addresses;
 }
 
 // A replaced hook's target is destroyed after the lock is let go: what its captures release may call into the layer.
@@ -8204,6 +8269,7 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
                     std::lock_guard<LeafMutex> pl(r->pinM_);
                     st.uploads = r->uploadingPins;
                     for (auto& p : r->pins) sr.pinned.push_back(p->alloc.id);
+                    for (auto& g : r->groups) sr.pinnedGroups.push_back(g->allocations);
                 }
                 sr.recording = r->id_, sr.frame = r->frame ? r->frame->seq_ : 0, sr.segment = seg, sr.graph = r->graph;
                 for (const SlotBind& sb : r->slots) sr.slotPlace.push_back({sb.buffer, sb.offset});
@@ -8716,6 +8782,25 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocate(Budget& budget, uint64_t byt
     r->refused_ = deviceAnswer(guard.entry, at, b, size, 0, nullptr);
     r->refusal_ = r->refused_.never() ? deviceFinal("range '" + r->label_ + "' was") : deviceRefused();
     return r;
+}
+
+std::shared_ptr<ResidentGroup> DeviceImpl::group(std::span<const std::shared_ptr<ResidentRange>> of, std::string* why) {
+    std::vector<std::shared_ptr<RangeImpl>> ranges;
+    ranges.reserve(of.size());
+    const auto refuse = [&](std::string text) {
+        if (why) *why = "a group of ranges: " + std::move(text);
+        return nullptr;
+    };
+    if (of.empty()) return refuse("it names none");
+    for (const auto& range : of) {
+        auto r = std::static_pointer_cast<RangeImpl>(range);
+        if (!r) return refuse("one of them is null");
+        if (r->dev_ != this) return refuse("'" + r->label_ + "' is another device's");
+        if (r->texture_) return refuse("'" + r->label_ + "' is a texture");
+        if (!r->alloc.address) return refuse("'" + r->label_ + "' has no memory");
+        ranges.push_back(std::move(r));
+    }
+    return std::make_shared<GroupImpl>(this, std::move(ranges));
 }
 
 // As allocate: reserved, made (the texture and its table entry) with no lock held, published.

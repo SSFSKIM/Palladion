@@ -23,11 +23,8 @@ class TestStore final : public loop::ResidentStore {
     std::uint32_t place(std::size_t i) const override { return places.at(i); }
     const loop::ResidentKey& key(std::uint32_t p) const override { return entries.at(p)->key; }
     const loop::ResidentLayout& layout(std::uint32_t p) const override { return entries.at(p)->layout; }
-    std::vector<gpu::Pin> pin(const graph::RecordContext& c) const override {
-      std::vector<gpu::Pin> out;
-      for (const auto& e : entries) out.push_back(c.pin(e->range));
-      return out;
-    }
+    std::shared_ptr<gpu::ResidentGroup> group;
+    std::span<const std::uint64_t> pin(const graph::RecordContext& c) const override { return group ? c.pin(group) : std::span<const std::uint64_t>{}; }
     gpu::Pin pin(const graph::RecordContext& c, std::uint32_t p) const override { return c.pin(entries.at(p)->range); }
   };
 
@@ -41,6 +38,9 @@ class TestStore final : public loop::ResidentStore {
       set->places.push_back(std::uint32_t(at - set->entries.begin()));
       if (at == set->entries.end()) set->entries.push_back(e);
     }
+    std::vector<std::shared_ptr<gpu::ResidentRange>> ranges;
+    for (const auto& e : set->entries) ranges.push_back(e->range);
+    if (std::string why; !ranges.empty() && !(set->group = device_.group(ranges, &why))) throw std::runtime_error(why);
     return set;
   }
   static const auto& range(const loop::ResidentSet& set, std::uint32_t place = 0) {

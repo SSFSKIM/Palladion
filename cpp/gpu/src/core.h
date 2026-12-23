@@ -982,7 +982,8 @@ struct SegmentRec {
     uint32_t segment = 0;
     std::shared_ptr<const PassGraph> graph;
     std::vector<Location> slotPlace;   // per slot: the backend buffer and offset of its memory (buffer 0: none)
-    std::vector<uint64_t> pinned;      // allocation ids of the resident ranges pinned when it was submitted
+    std::vector<uint64_t> pinned;      // allocation ids of the resident ranges pinned when it was submitted, one by one
+    std::vector<std::shared_ptr<const std::vector<uint64_t>>> pinnedGroups;  // and of those pinned together
     std::vector<std::vector<Command>> lists;
     std::vector<Command> end;
     std::vector<std::shared_ptr<NativeList>> native;  // per list: its native recording (null on the trace device)
@@ -1333,10 +1334,11 @@ public:
     // Claimed: a chunk made for a call's retry (makeChunk) published under the lock, the lock released, the retry not
     // yet begun. Reserved: a placement's fresh chunk reserved in its pool (takeChunk), its make (makeChunk) not begun.
     // Exiting: a placement call's retries done (the exit armed, if anything was met), its exit's hold not yet taken.
+    // GroupCheck: a group's ranges read for a pin of it, that they were all Published not yet kept.
     // PassRefused: a pass's open refused for memory by the driver, its refusal not yet recorded under the lock.
     enum class ParkPoint : uint8_t {
         Submission, Growth, Delivery, PipelineCreate, Finished, Commit, Pin, Create, Made, Freed, Driven, Claimed,
-        Reserved, Exiting, PassRefused, Freeing,
+        Reserved, Exiting, PassRefused, Freeing, GroupCheck,
     };
     virtual void armPark(ParkPoint) = 0;
     virtual bool waitParked(ParkPoint, uint32_t ms) = 0;  // a thread is held there

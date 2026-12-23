@@ -838,6 +838,8 @@ struct RecordContext {
   /// Refused, naming the range; `record` then fails with that refusal. A context that holds no recording (one not made
   /// by `record`) refuses every pin the same way, naming the range and the cause in refusal().
   gpu::Pin pin(const std::shared_ptr<gpu::ResidentRange>& range) const;
+  /// The same of a group's every range at once (gpu::Recording::pin): their addresses in its order, none where refused.
+  std::span<const std::uint64_t> pin(const std::shared_ptr<gpu::ResidentGroup>& group) const;
   /// The refusal of a pin this context could not take for want of a recording, or of a bump the checking encoder
   /// refused (below), by name ("" when none was refused).
   ///

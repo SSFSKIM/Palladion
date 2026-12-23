@@ -89,9 +89,9 @@ class ResidentSet {
   virtual std::uint32_t place(std::size_t i) const = 0;        // where the request's i-th content is among them
   virtual const ResidentKey& key(std::uint32_t place) const = 0;
   virtual const ResidentLayout& layout(std::uint32_t place) const = 0;
-  // Pins every range of the set for this recording (N3's RecordContext::pin), by place. An address is valid only inside
-  // that recording.
-  virtual std::vector<gpu::Pin> pin(const graph::RecordContext&) const = 0;
+  // Pins every range of the set for this recording at once (N3's RecordContext::pin of a group), and gives their
+  // addresses by place; none where that is refused. They are valid only inside that recording.
+  virtual std::span<const std::uint64_t> pin(const graph::RecordContext&) const = 0;
   virtual gpu::Pin pin(const graph::RecordContext&, std::uint32_t place) const = 0;  // of one alone
 };
 

@@ -58,6 +58,7 @@ class Residents final : public ResidentStore {
   struct Content;
   struct Set;
   std::shared_ptr<const Set> known(const ResidentRequest&, std::uint64_t hash, std::unique_lock<std::mutex>&) const;
+  std::vector<std::shared_ptr<const Set>> known() const;                      // every one there is; under m_
   std::shared_ptr<Content> content(const ResidentRequest&, const ir::Hash&);  // under m_
   void measure(const ResidentLoader&, Content&, bool wait);
   std::string learnStaged();  // empty, or why it is not known yet

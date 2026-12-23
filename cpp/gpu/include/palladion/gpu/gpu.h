@@ -679,8 +679,19 @@ public:
     virtual TableIndex index() const = 0;  // a table entry's index once published (kNoTableIndex before, or for bytes)
     // A mapped write is complete: Allocated -> Published.
     virtual bool publish() = 0;
-    // The owner is done with it: no new pin; its memory goes when the last pin is released.
+    // The owner is done with it: no new pin; its memory and its charge go when the last pin is released and no handle of
+    // its owner's or of a ResidentGroup that names it is left.
     virtual void retire() = 0;
+};
+
+// Resident byte ranges of one device, one at least, that recordings pin together (Device::group), in an order that never
+// changes. It holds them as an owner's handles do: a range retired keeps its memory and its charge while a group names it,
+// though no pin of it is taken again, and one whose owner dropped every handle without retiring it can still be pinned
+// through the group. So whoever retires a range lets go of the groups that name it.
+class ResidentGroup {
+public:
+    virtual ~ResidentGroup() = default;
+    virtual uint32_t size() const = 0;
 };
 
 // Mapped staging memory for one resident range's copy. Empty bytes(): refused (refused()), and the range stays as it
@@ -1910,6 +1921,12 @@ public:
     // Pins a resident range this recording's passes read, and returns its address and handle. A pin of a range that
     // is not Uploading or Published is refused: the recording becomes Refused at once, naming the range.
     virtual Pin pin(const std::shared_ptr<ResidentRange>&) = 0;
+    // The same of every range of a group, at once, and returns their addresses in its order, the group's own and valid as
+    // long as it is; none where one of them would be refused, which it names. Its cost does not grow with the group while
+    // no range of the device has been retired since every one of the group was last found Published, and a recording keeps
+    // a group once, however many of its passes pin it. It gives no Pin: a pass that asks for one, for an indexed draw or a
+    // build, pins the range by itself.
+    virtual std::span<const uint64_t> pin(const std::shared_ptr<ResidentGroup>&) = 0;
     // Called at the completion of each submitted segment, in segment order, on the completion thread. The segment is
     // settled when it returns, not before: a graph that carries a Readback slot this segment last wrote, and writes it,
     // is not submitted from inside the hook (nor by a thread the hook hands it to before returning) but after the hook
@@ -2212,6 +2229,9 @@ public:
                                                     ResidentUsage usage) = 0;
     virtual std::shared_ptr<ResidentRange> allocateTexture(Budget&, const TextureDesc&, std::string label,
                                                            Lineage retryOf = {}) = 0;
+    // A group of byte ranges of this device, each of which was given its memory; one may come more than once. Null, with
+    // why, for anything else.
+    virtual std::shared_ptr<ResidentGroup> group(std::span<const std::shared_ptr<ResidentRange>>, std::string* why = nullptr) = 0;
     // Mapped staging memory for a range's copy (counted against the resident budget until the copy completes).
     virtual std::unique_ptr<Staged> stage(const std::shared_ptr<ResidentRange>&, Lineage retryOf = {}) = 0;
     // Submits the queued copies alone and returns the serial that covers them (a mark() when none is queued): an owner

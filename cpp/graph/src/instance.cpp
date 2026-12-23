@@ -4880,6 +4880,12 @@ gpu::Pin RecordContext::pin(const std::shared_ptr<gpu::ResidentRange>& range) co
   }
   return recording.recording_->pin(range);
 }
+std::span<const std::uint64_t> RecordContext::pin(const std::shared_ptr<gpu::ResidentGroup>& group) const {
+  if (recording.recording_) return recording.recording_->pin(group);
+  if (recording.refusal_.empty())
+    recording.refusal_ = "pin of a group of resident ranges refused: the record context holds no recording (it was not made by record)";
+  return {};
+}
 
 bool record(const Instance& inst, std::uint32_t ui, gpu::Recording& rec, const gpu::Device& device,
             const InstanceContext& ctx, std::string* error) {

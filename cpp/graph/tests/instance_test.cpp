@@ -828,6 +828,7 @@ struct Tap {
       return lists_[i].get();
     }
     gpu::Pin pin(const std::shared_ptr<gpu::ResidentRange>& r) override { return in->pin(r); }
+    std::span<const std::uint64_t> pin(const std::shared_ptr<gpu::ResidentGroup>& g) override { return in->pin(g); }
     void onSegment(std::function<void(gpu::SegmentEvent&)> fn) override { in->onSegment(std::move(fn)); }
     void onDone(std::function<void(const gpu::Completion&)> fn) override { in->onDone(std::move(fn)); }
     std::span<const std::byte> readback(std::uint32_t s) const override { return in->readback(s); }
@@ -3566,6 +3567,9 @@ class CountingDevice : public gpu::Device {
                                                       gpu::Lineage retryOf = {}) override {
     ++created;
     return d_->allocateTexture(b, t, std::move(l), retryOf);
+  }
+  std::shared_ptr<gpu::ResidentGroup> group(std::span<const std::shared_ptr<gpu::ResidentRange>> r, std::string* why = nullptr) override {
+    return d_->group(r, why);
   }
   std::unique_ptr<gpu::Staged> stage(const std::shared_ptr<gpu::ResidentRange>& r, gpu::Lineage retryOf = {}) override {
     return d_->stage(r, retryOf);
