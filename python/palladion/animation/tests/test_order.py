@@ -89,6 +89,34 @@ def test_what_fades_into_anothers_place_lies_there(change, pld_ir, tmp_path):
     assert seen(ev, 5).split()[-1] == "b" and seen(ev, 21) == "new b late"
 
 
+@pytest.mark.parametrize("change", [P.FadeTransform, P.TransformMatchingShapes])
+def test_what_fades_from_something_that_is_gone_stays_where_it_came_on(change, pld_ir, tmp_path):
+    s = P.Scene(fps=10)
+    a, b, c, new = (shape(k) for k in ("a", "b", "c", "new"))
+    s.add(a, b)
+    s.play(P.ReplacementTransform(a, c, key="m"))
+    s.play(change(a, new, key="n"))
+    s.wait(.2)
+    ev = film(pld_ir, tmp_path, s)
+    during = [box for box, _ in look(ev, 15)]
+    assert len(during) == 3 and seen(ev, 21) == "c b new"
+
+
+def test_a_group_faded_into_another_leaves_its_members_places_alone(pld_ir, tmp_path):
+    s = P.Scene(fps=10)
+    a, b, c, d = (shape(k) for k in "abcd")
+    s.add(a, b)
+    s.play(P.FadeTransform(P.VGroup(a, b), P.VGroup(c, d)))
+    s.play(P.FadeIn(b))  # c and d lay over it
+    s.wait(.2)
+    s.play(P.FadeOut(b))
+    s.bring_to_front(b)
+    s.play(P.FadeIn(b))
+    s.wait(.2)
+    ev = film(pld_ir, tmp_path, s)
+    assert (seen(ev, 21), seen(ev, 44)) == ("b c d", "c d b")
+
+
 def test_overlapping_branches_and_a_spoken_word_are_ordered_by_their_times(pld_ir, tmp_path):
     from palladion_materializer.blobstore import BlobStore
 

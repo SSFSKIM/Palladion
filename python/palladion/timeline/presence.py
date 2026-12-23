@@ -493,16 +493,15 @@ class PresenceMixin:
         def introduce(h, item: Item, iv, which: str, order: int, source=None, *, stays: bool = False) -> None:
             """`h` comes on, in `source`'s place where one is given; `stays`: which stays on under it."""
             src = self._nodes_at(item, source) if source is not None else []
-            slot = src[-1 if stays else 0] if src else None
+            slot = its = src[-1 if stays else 0] if src else None
             while slot is not None and slot.parent is not None and slot.parent is not self.core.root:
                 slot = slot.parent
-            inner = slot is not None and slot is not src[0]
+            inner = slot is not its
             instant = (id(self.item_of[id(iv)]), which, order)
             # Only a real member is anchored by its parent. A top-level drawing
             # that once borrowed a parent's band can have left in the meantime.
             if which == "start" and slot is not None and not inner and not self._manim_clock() and not (
-                    self._verdict_at(id(slot) in self.present, changes_of.get(id(slot), []), ("in", self.item_of[id(iv)], which, order)) if stays
-                    else on_screen(slot, ("out", *instant))):
+                    here_at(slot, (self.item_of[id(iv)], which, order)) if stays else on_screen(slot, ("out", *instant))):
                 slot = None
             of_several = {id(top_of(n)): top_of(n) for n in src} if stays or which == "start" and isinstance(
                 item, Morphing) else {}
@@ -600,6 +599,10 @@ class PresenceMixin:
                 verdicts[id(top)] = self._on_screen(id(top) in self.present, changes_of.get(id(top), []))
             return verdicts[id(top)][key]
 
+        def here_at(top: Node, instant: tuple) -> bool:
+            """Whether `top` is on screen when what comes on at `instant` (an item, its edge, the order) does."""
+            return self._verdict_at(id(top) in self.present, changes_of.get(id(top), []), ("in", *instant))
+
         def on_screen_at(top: Node, end_iv, order: int) -> bool:
             """Whether `top` is on screen at the end edge `end_iv` (the item whose interval it
             is, as the recorded changes name it, `order` among what happens there), before
@@ -686,8 +689,13 @@ class PresenceMixin:
                 introduce(h, item, start_iv, "start", start_order, source)
             # what fades into another's place: what it brings on lies directly over that one, and leaves its order alone
             whose = None if self._manim_clock() else getattr(item, "_takes_place_of", lambda: None)()
-            for h in of(item, "introduces"):
+            brought = of(item, "introduces")
+            for h in brought:
                 introduce(h, item, start_iv, "start", start_order, whose, stays=whose is not None)
+            brought = [] if whose is None else [*brought, *(h for h, _ in of(item, "replaces"))]
+            if brought and not any(here_at(
+                    top_of(n), (self.item_of[id(start_iv)], "start", start_order)) for n in self._nodes_at(item, whose)):
+                whose = brought[-1]  # that one isn't there: what came on in its stead has a place of its own
             for h, source in of(item, "introduces_at_end"):
                 group = self.item_of.get(id(end_iv))
                 if end_iv is not self.intervals.get(id(item)) and group is not None:  # a cleanup deferred
