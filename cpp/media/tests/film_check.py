@@ -185,30 +185,35 @@ def main() -> int:
              f"two workers, cut inside a shot, made {[x['chunks'] for x in told]} chunks; their film draws nothing")
 
         # A daemon whose loop has room for a frame of shapes and not for one of a lit surface: that shot alone goes to the
-        # present renderer, and its chunks join with the loop's.
+        # present renderer, and its chunks join with the loop's, in the 10 bits of a finished video too.
         if whole_by == "loop" and "PALLADION_FRAME_PATH" not in os.environ:
             out_of([sys.executable, ROOT / "examples/expr_surface/scene.py", "--build", "--out", scratch / "curved"], env=env)
             curved = shot("curved", scratch / "curved/scene.pldn", 0, 60)
-            path, mixed, tried = film("mixed", [quiet, curved, dense]), scratch / "mixed.mp4", []
+            path, mixed = film("mixed", [quiet, curved, dense]), scratch / "mixed.mp4"
             tight = env | {"PALLADION_RUNTIME_DIR": str(runtime / "tight"), "PALLADION_CACHE_DIR": str(scratch / "tight")}
             (runtime / "tight").mkdir(mode=0o700)
-            for mb in (8, 12, 16, 20, 24, 28, 32, 40, 48, 64, 96):
-                shutil.rmtree(scratch / "tight", ignore_errors=True)
-                tight["PALLADION_LOOP_FRAMES_MB"] = str(mb)
-                try:
-                    in_part, theirs, _ = b.master(path, mixed, size="1280x720", env=tight)
-                finally:
-                    subprocess.run([str(BIN / "palladion"), "daemon", "stop"], env=tight, capture_output=True)
-                drawn = [s["renderer"] for s in theirs["shots"]]
-                tried.append((mb, drawn))
-                if drawn == ["loop", "present", "loop"]:
-                    break
-            parts = [next((scratch / "tight/chunks" / c["render_epoch"][:16] / c["key"]).glob("stream.*")) for c in theirs["chunks"]]
-            hold(drawn == ["loop", "present", "loop"] and theirs["shots"][1]["loop_refused"] and
-                 len({c["render_epoch"] for c in theirs["chunks"]}) == 2 and
-                 in_part["encode"]["jobs"] <= 4 and frame_md5(mixed) == [h for f in parts for h in frame_md5(f)],
-                 f"in {mb} MB the loop refuses the shot between two others: drawn by {drawn} in {in_part['encode']['jobs']} jobs, and the video is its chunks"
-                 + ("" if drawn[1] != drawn[0] else f" {tried}"))
+            for preset, bits in (("preview", 8), ("master-1080p", 10)):
+                tried, bench = [], Bench(scratch, env, preset, "1280x720")
+                for mb in (8, 12, 16, 20, 24, 28, 32, 40, 48, 64, 96):
+                    shutil.rmtree(scratch / "tight", ignore_errors=True)
+                    tight["PALLADION_LOOP_FRAMES_MB"] = str(mb)
+                    try:
+                        told, theirs, _ = bench.master(path, mixed, env=tight)
+                    finally:
+                        subprocess.run([str(BIN / "palladion"), "daemon", "stop"], env=tight, capture_output=True)
+                    drawn = [s["renderer"] for s in theirs["shots"]]
+                    tried.append((mb, drawn))
+                    if drawn == ["loop", "present", "loop"]:
+                        break
+                parts = [next((scratch / "tight/chunks" / c["render_epoch"][:16] / c["key"]).glob("stream.*")) for c in theirs["chunks"]]
+                has = out_of([tool("ffprobe"), "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=pix_fmt",
+                              "-of", "csv=p=0", mixed]).stdout.decode().strip()
+                hold(drawn == ["loop", "present", "loop"] and theirs["shots"][1]["loop_refused"] and
+                     len({c["render_epoch"] for c in theirs["chunks"]}) == 2 and
+                     frame_md5(mixed) == [h for f in parts for h in frame_md5(f)] and
+                     told["encode"]["bits"] == bits and told["encode"]["jobs"] <= 4 and has == {8: "yuv420p", 10: "yuv420p10le"}[bits],
+                     f"in {mb} MB the loop refuses the shot between two others: drawn by {drawn} in {told['encode']['jobs']} jobs, in {bits} bits, and the video "
+                     "is its chunks" + ("" if drawn[1] != drawn[0] else f" {tried}"))
 
         # What a film cannot be.
         def refused(name: str, says: list[str], shots: list[dict], music: list[dict] = (), **more) -> None:
