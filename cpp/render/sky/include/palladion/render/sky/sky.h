@@ -12,7 +12,7 @@
 // from them. So a frame's light is a function of the frame, whoever draws it and whatever is still kept.
 //
 //   const Lit lit = Lit::of(description, preset);  // throws std::invalid_argument for one that cannot be drawn
-//   roots.around = [&](GraphBuilder& b, NodeRef surfaces, std::uint32_t step, bool whole) { return lit.add(b, surfaces, step, whole); };
+//   roots.around = [&](GraphBuilder& b, NodeRef surfaces, std::uint32_t step, bool whole, float opacity) { return lit.add(b, surfaces, step, whole, opacity); };
 //   ... build the graph, make the frame's data, then
 //   described.others = lit.contexts(graph, view, resources, kept);
 //
@@ -68,8 +68,9 @@ class Lit {
  public:
   /// Of a frame with an Around.
   static Lit of(std::shared_ptr<const scene::FrameDescription>, const graph::ResolvedPreset&);
-  /// The node of a view over `surfaces`, an engine.surfaces; none where nothing is in any light's way.
-  std::optional<graph::NodeRef> add(graph::GraphBuilder&, graph::NodeRef surfaces, std::uint32_t step, bool whole);
+  /// The node of a view over `surfaces`, an engine.surfaces or one of the like; none where nothing is in any light's way.
+  /// `opacity`: the most of any of these surfaces: a thin veil asks fewer rays.
+  std::optional<graph::NodeRef> add(graph::GraphBuilder&, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity = 1);
   /// The data of the nodes that are not made from the frame's own (loop::Described::others), once the graph is built.
   /// `kept`: the key views' data by what they are of, for frames near one another to share.
   using Contexts = std::map<ir::Hash, std::shared_ptr<const regions::FrameContext>>;

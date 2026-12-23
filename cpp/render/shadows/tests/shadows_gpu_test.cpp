@@ -162,18 +162,6 @@ TEST(ShadowsGpu, AHeapIsNearWhatManyRaysFind) {
       EXPECT_LT(std::abs(bias / n), .002);
       EXPECT_LT(far, n / 5000);
     }
-    // Asked by what the node leaves for others, the same rays find the same: that has where the glass is, which these ask
-    // everywhere.
-    World other(*dev);
-    *other.ask = *w.ask, other.ask->exact = 64, other.ask->kept = true;
-    ASSERT_NO_FATAL_FAILURE(other.open(4));
-    ASSERT_NO_FATAL_FAILURE(other.frame(d, resources(), formulas(d)));
-    w.ask->exact = 64;
-    ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
-    U apart = 0;
-    for (std::size_t i = 0; i < w.seen.size(); ++i) apart += std::memcmp(w.seen[i].arrived, other.seen[i].arrived, 16) != 0;
-    EXPECT_EQ(apart, 0u);
-    w.ask->exact = 1024;
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

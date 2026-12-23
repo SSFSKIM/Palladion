@@ -157,7 +157,7 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
     } catch (const std::invalid_argument& e) {
       return refuse(e.what());
     }
-    roots.around = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole) { return lit->add(b, surfaces, step, whole); };
+    roots.around = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity) { return lit->add(b, surfaces, step, whole, opacity); };
   }
   if (registry_->kind(view3d::kLit) && description->scene3 && (shadows::shadowed(*description) || view3d::needs_lit(*description->scene3))) {
     roots.lit = true;
@@ -170,10 +170,10 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
       casters = rays::Scenes::of(description, settings.shutter_steps, choice).all();
     }
     if (!casters.empty())
-      roots.shares = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole) {
+      roots.shares = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole, float opacity) {
         if (scenes.empty())
           for (const auto& c : casters) scenes.push_back(rays::add_scene(b, *c));
-        return shadows::add_shares(b, *description, surfaces, scenes, step, whole);
+        return shadows::add_shares(b, *description, surfaces, scenes, step, whole, opacity);
       };
   }
   graph::BuildResult built;

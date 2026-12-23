@@ -115,6 +115,7 @@ struct Casters {
 };
 
 /// About as much of meshes' content as one group holds: some million triangles, which an L4 builds in 3 to 4 ms.
+/// Smaller groups cost rays: at 16 MiB the classroom's shadows took 7 % longer, at 4 a third (examples/, 1080p).
 inline constexpr std::size_t kTogether = 32u << 20;
 
 /// Adds the scene's node, and those it reads, to a graph over `casters`' frame.

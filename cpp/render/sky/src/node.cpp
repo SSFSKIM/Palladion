@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -22,7 +23,7 @@ using A = std::uint64_t;
 using enum gpu::Access;
 
 // Parameters: of a key view's node the first two; of a frame's all.
-enum : U { kThrough, kReach, kValues, kStep, kWhole, kDivide };
+enum : U { kThrough, kReach, kValues, kStep, kWhole, kDivide, kOpacity };
 enum Port : U { Seen, Scenes, Keys };  // a key view has no third
 
 // around.slang's, by what a module is built for.
@@ -369,7 +370,10 @@ void put_frame(const CpuContext& c, const Quality& quality) {
     put_values(d, step, n.params[kWhole].u != 0, w, h, open, form == Form::Moving, f);
   }
   f.camera = view3d::surface_camera(views[std::min<std::size_t>(step, views.size() - 1)], view.width, view.height, (c.width - view.width) / 2);
-  f.rays = quality.shared, f.own = quality.own;
+  // A veil's light counts by its opacity, and so does what is wrong with it.
+  const float opacity = form == Form::Key ? 1 : n.params[kOpacity].f[0];
+  f.rays = opacity < .5f ? std::min(quality.shared, 2u) : quality.shared;
+  f.own = std::clamp(U(std::ceil(float(quality.own) * opacity)), std::min(4u, quality.own), quality.own);
   f.room = form == Form::Key ? U((c.sizes.output_bytes[0][KeyRest] / 4 - (A(view.width) * view.height + 3) / 4 * 4) / 4) : U(c.sizes.output_bytes[0][view3d::AroundRest] / 8);
   f.list = U((c.sizes.slots[U(Of::Own)] - kOwnHead) / 8);
   put_points(f);
@@ -437,7 +441,7 @@ Lit Lit::of(std::shared_ptr<const scene::FrameDescription> d, const ResolvedPres
   return l;
 }
 
-std::optional<NodeRef> Lit::add(GraphBuilder& b, NodeRef surfaces, U step, bool whole) {
+std::optional<NodeRef> Lit::add(GraphBuilder& b, NodeRef surfaces, U step, bool whole, float opacity) {
   if (!all_) return std::nullopt;
   if (!all_at_) all_at_ = rays::add_scene(b, *all_);
   const NodeRef all = *all_at_;
@@ -476,7 +480,7 @@ std::optional<NodeRef> Lit::add(GraphBuilder& b, NodeRef surfaces, U step, bool 
   std::ranges::copy(d_->around->still, values.begin() + sizeof f);
   return b.add(kSkyLight,
                {Value::of(through), Value::f32(d_->around->reach), Value::of(hash_of(values.data(), values.size())),
-                Value::u32(step), Value::boolean(whole), Value::u32(divide_)},
+                Value::u32(step), Value::boolean(whole), Value::u32(divide_), Value::f32(opacity)},
                {{Input::of(surfaces)}, scenes, keys});
 }
 
@@ -573,7 +577,7 @@ void register_sky(Registry& r) {
       k.params.push_back(p);
     };
     param("through", ParamType::Hash), param("reach", ParamType::F32);
-    if (!key) param("values", ParamType::Hash), param("step", ParamType::U32), param("whole", ParamType::Bool), param("divide", ParamType::U32);
+    if (!key) param("values", ParamType::Hash), param("step", ParamType::U32), param("whole", ParamType::Bool), param("divide", ParamType::U32), param("opacity", ParamType::F32);
     k.output = as_port(0);  // as large as the surfaces
     // A frame's has records beside its surfaces' own, which another making of them may order in another way: the two are
     // read together. A key view's has its surfaces in it.

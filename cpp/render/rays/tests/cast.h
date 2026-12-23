@@ -265,7 +265,9 @@ struct World {
   void make(Made& m, loop::ResidentStore& meshes, const std::shared_ptr<const scene::FrameDescription>& desc,
             const regions::ResourceFn& resources, std::shared_ptr<const exprnodes::Package> formulas, U camera, bool streams, U moments,
             bool output = false) const {
-    const auto casters = Casters::of(desc, steps, moments);
+    Casters::Choice choice;
+    choice.bytes = [&](const ir::Hash& mesh) { return resources(mesh).size(); };
+    const auto casters = Casters::of(desc, steps, moments, choice);
     ASSERT_TRUE(casters);
     m.casters = casters;
     GraphBuilder b(*registry);
