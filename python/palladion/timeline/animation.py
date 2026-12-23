@@ -462,6 +462,13 @@ class Change:
     # It says what the property is to be (the turn and the size of a line whose ends are set), not by how much it
     # changes: a value it followed is let go, as a place is by a placement (`timeline.mapped`).
     places: bool = False
+    # What says how a move goes with others of its node that overlap it (`timeline.moves`). The part of its clip's
+    # progress that is its own: another member of its group can start later or end earlier.
+    window: tuple = (0.0, 1.0)
+    # It is a displacement, on top of what the moves before it give, whatever it reads: that stays as its clip found it.
+    adds: bool = False
+    # The writer (an animation) whose moves of this node stand still from this change's start, as far as they have come.
+    stops: object = None
 
 
 TRANSFORM = frozenset(("translation", "angle", "rotation", "scale"))

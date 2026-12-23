@@ -36,7 +36,7 @@ even a pin to the child's own start.
 from __future__ import annotations
 
 import contextlib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum, auto
 from fractions import Fraction
 from functools import cached_property, cmp_to_key
@@ -48,7 +48,7 @@ from palladion.core import timing as T
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import ExprOp
 
-from .animation import _STAND_INS, Animation, Change, Hold, Item, Parallel, Sequential, TimePoint, played
+from .animation import _STAND_INS, TRANSFORM, Animation, Change, Hold, Item, Parallel, Sequential, TimePoint, played
 from .composition import AnimationGroup, Succession, _finish_of, _has_sequence, _reads_live, _written
 from .fixed_points import FixedPoints
 from .replacements import _ACTIVE as _REPLACEMENTS
@@ -58,7 +58,7 @@ from . import late_cues
 from . import mapped
 from . import owners
 from . import solve
-from . import moments, trails
+from . import moments, moves, trails
 from .presence import PresenceMixin, _Event, _name
 from .presence import _site as _item_site
 from palladion.expr import Expr
@@ -230,6 +230,7 @@ class Compiler(PresenceMixin):
         self.authors: dict[tuple, list] = {}  # (node id, property) -> the animations that write it (`writers`)
         self._group_conflict = None
         self.maps = mapped.Maps()
+        self.moves = moves.Moves()
         self.only = None  # the one frame this compile writes (`oneframe.OneFrame`); None: the scene
         self._linear_changes: dict[tuple, set] = {}  # (writer id, node id) -> channels sharing a pivot
         self.written: dict[tuple, list] = {}  # (node id, property) -> (leaf, authors, end, begin) per clip
@@ -670,6 +671,7 @@ class Compiler(PresenceMixin):
         self._write_generated()
         self._updaters("_plan_updaters")
         self.emit_leaves()
+        self.moves.make_one(self)  # the clips of a place that overlap, before anything reads them
         self._updaters("_emit_updaters")
         self._check_clocked()
         self._check_stretches()
@@ -1919,6 +1921,8 @@ class Compiler(PresenceMixin):
             start, end, rate = c.tween
             clip = node.tween(c.prop, start=start, to=end, during=interval, rate=rate, release=release, site=site)
             self._exprs(clip)
+            if not release and c.prop in TRANSFORM:
+                self.moves.record(self, c, interval, clip, lambda p, *cur: tuple(c.value(p, cur)))
             self._clip_written(node, c.prop, c.by, None if release else _tween_end(start, end, rate, c.prop),
                                begin=_tween_at(FROM_CURRENT if start is None else start, end, rate, c.prop, 0.0))
             return
@@ -1946,6 +1950,8 @@ class Compiler(PresenceMixin):
             self.maps.record(self, c, interval, fn)
         else:
             clip = self._exprs(node.progress(c.prop, fn, during=interval, release=release, site=site))
+            if mode is _Write.PERSIST and c.prop in TRANSFORM:
+                self.moves.record(self, c, interval, clip, fn)
             if relative:
                 self.maps.offsets.append((node, clip, clip.expr and delta))  # `fn` leaves delta where it is traced
         self._clip_written(node, c.prop, c.by, None if release else (lambda cur: fn(1.0, *cur)))
@@ -2895,9 +2901,8 @@ class Compiler(PresenceMixin):
             self.current = a
             for c in changes[id(a)]:
                 # it ends on its finish, not on the last sample of the group's clock
-                self.change(Change(c.node, c.prop, g.member_value(k, span, c), finish=_finish_of(c),
-                                   stretches=c.stretches, from_scene=c.from_scene, chain=c.chain,
-                                   deepens=c.deepens, rigid=c.rigid, by=c.by), iv)
+                self.change(replace(c, value=g.member_value(k, span, c), finish=_finish_of(c), tween=None,
+                                    destination=None), iv)
         for group, run in runs.values():
             self._emit_folded(group, run, changes)
         for a, iv in self.member_clips:  # a lagged group's member, on its own interval

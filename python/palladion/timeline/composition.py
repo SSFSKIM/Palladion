@@ -19,13 +19,14 @@ from __future__ import annotations
 
 import copy
 import math
+from dataclasses import replace
 from fractions import Fraction
 
 from palladion import expr as X
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.rate import linear
 
-from .animation import Animation, Change, Wait, played
+from .animation import TRANSFORM, Animation, Change, Wait, played
 
 
 class LiveMemberRefused(DiagnosticError, NotImplementedError):
@@ -318,6 +319,12 @@ class AnimationGroup(Animation):
         for key in order:
             ws = writers[key]
             node, prop = ws[0][1].node, ws[0][1].prop
+            if prop in TRANSFORM:  # moves that overlap are made one with every other of the node (`moves.py`)
+                for k, c in ws:
+                    self._holds(k, c)
+                    out.append(replace(c, value=self._composed([(k, c)]), finish=_finish_of(c), tween=None, destination=None,
+                                       by=c.by or (members[k],), window=self._window(k, c)))
+                continue
             conflict = ws[0][1].conflict
             if len(ws) > 1:
                 a, b = (self.animations[k] for k, _ in ws[:2])
@@ -334,6 +341,21 @@ class AnimationGroup(Animation):
                               deepens=any(c.deepens for _, c in ws), rigid=any(c.rigid for _, c in ws),
                               chain=_one_chain_of(ws), by=by, conflict=conflict))
         return out
+
+    def _window(self, k: int, c: Change) -> tuple:
+        """The part of the group's progress over which member `k` makes the change `c`."""
+        starts, ends, total = self._float_timings()
+        return tuple(self._reaches((starts[k] + w * (ends[k] - starts[k])) / total) if total else w for w in c.window)
+
+    def _reaches(self, share: float) -> float:
+        """The first progress at which `share` of the group's time is over."""
+        if self._linear() or not 0 < share < 1:
+            return share
+        lo, hi = 0.0, 1.0
+        for _ in range(50):
+            mid = (lo + hi) / 2
+            lo, hi = (lo, mid) if float(self.rate_func(mid)) >= share else (mid, hi)
+        return hi
 
     def _turns_after_stretch(self, writers: dict) -> None:
         """Refuses one member stretching a node unevenly and another turning it: inside
