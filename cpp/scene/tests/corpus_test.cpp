@@ -263,7 +263,7 @@ TEST(SceneCorpus, PicturesOfNodes) {
     const auto inner = s.group(walker);
     shape(inner), shape(inner);
     s.base(inner, P::LayerOpacity, constant({0.5}));
-    s.paint_with(shadow, true, s.soft_picture(walker, {0.2, 0.1}, true), S::PaintUnit::User, std::array<double, 6>{1, 0, 0, 1, 0.5, -0.5});
+    s.paint_with(shadow, true, s.soft_picture(walker, {0.2, 0.1}, true, false, view), S::PaintUnit::User, std::array<double, 6>{1, 0, 0, 1, 0.5, -0.5});
     s.base(shadow, P::FillColor, constant({0.1, 0, 0.2}));
     const auto window = shape(stage);
     s.paint_with(window, true, s.soft_picture(walker, {0.1, 0.1}, true, true));
@@ -282,7 +282,7 @@ TEST(SceneCorpus, PicturesOfNodes) {
     s.whole_picture(badge, blur);
     s.tween(badge, P::Translation, span(10, 4), constant({0, 0, 0}), constant({-3, 0, 0}));
     const auto photo = shape(view);
-    s.paint_with(photo, true, s.image_paint(eval::test::image_data(2, 1, {255, 0, 0, 255, 0, 0, 255, 128})), S::PaintUnit::Box);
+    s.paint_with(photo, true, s.image_paint(eval::test::image_data(2, 1, {255, 0, 0, 255, 0, 0, 255, 128}), false, view), S::PaintUnit::Box);
     span.finish(20);
     auto built = build(s);
     ASSERT_TRUE(built);

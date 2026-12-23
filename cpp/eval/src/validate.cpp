@@ -607,6 +607,9 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
                kind(std::uint32_t(up)) != K::GridContainer)
         refuse(ir::code("GROUP_INVALID"), i, name(i) + ", a source for pictures, lies under " + name(std::uint32_t(up)) +
                                                  "; it is a root, or a child of a Group, FlexContainer or GridContainer");
+      else if (solid_in[i] >= 0)
+        refuse(ir::code("GROUP_UNSUPPORTED"), i, name(i) + ", a source for pictures, holds 3D content, " +
+                                                     name(std::uint32_t(solid_in[i])) + ", which no 2D picture can hold");
       continue;
     }
     const bool clips = n.part() == schema::Part::Clip;
@@ -627,7 +630,8 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     held = i;
     if (!shows_in_2d(kind(i)))
       refuse(ir::code("GROUP_INVALID"), i, what + " draws nothing in 2D");
-    else if (clips && (kind(i) != K::Path2D || n.kind_as_Path2D()->source_type() == schema::PathSource::LatticeLines))
+    else if (clips && (kind(i) != K::Path2D || n.kind_as_Path2D()->source_type() == schema::PathSource::LatticeLines ||
+                       n.kind_as_Path2D()->source_type() == schema::PathSource::NONE))
       refuse(ir::code("GROUP_INVALID"), i, what + " is no one path; make several shapes, or a text, the group's mask");
     if (n.blend() != schema::BlendMode::Normal || (clips && (n.isolate() || layered[i])))
       refuse(ir::code("GROUP_INVALID"), i,
@@ -1660,6 +1664,8 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       case schema::NodeKind::StopList:
       case schema::NodeKind::LinearGradient:
       case schema::NodeKind::RadialGradient:
+      case schema::NodeKind::SoftPicture:
+      case schema::NodeKind::ImagePaint:
       case schema::NodeKind::FlexContainer:
       case schema::NodeKind::GridContainer:
         break;

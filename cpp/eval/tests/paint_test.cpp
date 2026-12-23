@@ -192,6 +192,16 @@ TEST(Pictures, WhatAPictureCannotBeOfIsRefusedByName) {
     const auto stops = s.stop_list({{0, kRed}});
     s.pkg->composition->nodes[stops]->part = S::Part::Source;
   });
+  says("a source for pictures, holds 3D content", [&](Pkg& s, std::uint32_t) {
+    const auto g = s.group();
+    s.pkg->composition->nodes[g]->part = S::Part::Source;
+    s.mesh(g);
+    s.base(s.camera(), P::Translation, constant({0, -5, 0}));
+  });
+  says("is no one path", [&](Pkg& s, std::uint32_t) {
+    const auto g = s.group();
+    s.pkg->composition->nodes[s.whole_picture(g, s.soft_picture(square(s), {1, 1}))]->part = S::Part::Clip;
+  });
   says("it is a root, or a child of a Group", [&](Pkg& s, std::uint32_t n) {
     s.pkg->composition->nodes[square(s, n)]->part = S::Part::Source;
   });
