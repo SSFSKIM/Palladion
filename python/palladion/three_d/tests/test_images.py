@@ -201,8 +201,10 @@ def test_an_image_stays_in_place_as_create_uncovers_the_surface():
     scene = P.Scene()
     scene.play(P.Create(sheet()))
     assert scene.to_wire()
+    turned = P.Scene()
     with pytest.raises(DiagnosticError, match="turned"):
-        P.Scene().play(P.Create(sheet(angle=1)))
+        turned.play(P.Create(sheet(angle=1)))
+        turned.to_wire()
 
 
 @pytest.mark.parametrize("ending", ["tga", "tiff", "exr", "png"])
