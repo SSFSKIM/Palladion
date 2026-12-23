@@ -18,4 +18,4 @@
 #     (ColorBy, SurfaceValue, PaletteStop, ColorByShare, Baked.color_ranges), its lines, and a mesh's values and colours
 #     per vertex. A frame's light holds its distinct values within the shutter (snapshot.fbs Lamp, SkyLight, FillLight).
 version = 41
-fingerprint = "dc0268038728235ee0f851bd9cadc6665fcc3eb986f8b53b9a7516224b003c2d"
+fingerprint = "ae7f383083ad61279927d6b5e9d603da794c702d6cb59ec8de2a357b8fbc1fb4"
