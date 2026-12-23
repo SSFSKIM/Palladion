@@ -5,7 +5,8 @@ the size, the side, the area's type scale, the warnings and the refusals are the
 takes the object there by one scale and one move, read against where the object is when it starts;
 what no scale and move of the whole makes (a text on other lines, a container's items set out anew)
 is refused by name. So is a motion whose object is, when it starts, no longer the one that was
-fitted, only moved and scaled: a part changed after the line (`check`)."""
+fitted, only moved and scaled: a part changed after the line (`check`), or an updater may have moved
+or sized one (`check_updaters`)."""
 
 from __future__ import annotations
 
@@ -35,10 +36,11 @@ _MARKS = "_area_scale", "_area_fit"
 class Placed:
     """Where a call takes an object: the world scale and place of the first of its nodes that stands still
     by itself (`index` in its family), and what each member then knows of its fit (`_MARKS`). `stood`: the
-    room of each of its parts at the author's line, and `where`, the area."""
+    room of each of its parts at the author's line, `where`, the area, and `since`, the plays before that line."""
 
-    def __init__(self, index: int, size: float, at, marks: list, stood: list, where: str):
+    def __init__(self, index: int, size: float, at, marks: list, stood: list, where: str, since: int):
         self.index, self.size, self.at, self.marks, self.stood, self.where = index, size, at, marks, stood, where
+        self.since = since
 
     def settle(self, state, real) -> None:
         """Gives the script's state of the object, after the play, what a placement at rest leaves."""
@@ -128,6 +130,28 @@ def check(state, item, by=None) -> None:
     refuse_changed(item, by, known=now is not None)
 
 
+def check_updaters(state, leaf, order) -> None:
+    """Refuses the same where an updater runs between that line and the start of the motion, and says where a part
+    of it is, or how large."""
+    from palladion.animation.updaters import ITEMS, _updater_name
+    from palladion.mobject.plain_reads import Off
+    from palladion.timeline.script_state import _where
+
+    item = leaf.item
+    placed, real = vars(item)["_placed_in"][0], item.mobjects[0]
+    with Off():
+        got = state.moved_by(real, state.updated_since(real, placed.since, leaf, order))
+    if got is None:
+        return
+    carrier, fn, site, known = got
+    raise ValueError(
+        f"place_in({fitting.label(real)}) at {_where(item.site)}: its size and place in {placed.where} were worked out from "
+        f"how its parts stood at that line, and {_updater_name(fn)}, attached at {_where(site)}, runs before it starts and "
+        f"{'moves or sizes' if known else 'may move or size'} {fitting.label(carrier)}, so it could end outside. Place it "
+        f"first and attach the updater after it: `scene.play(mob.animate.place_in(area))`, then "
+        f"`scene.play({ITEMS['add']}(part, fn))`")
+
+
 def refuse_changed(item, by, *, known: bool) -> None:
     from palladion.timeline.script_state import _where, _written
 
@@ -156,8 +180,7 @@ def check_timeline(scene) -> None:
 
 def _settle(real, before: list, area, align, breaks) -> Placed:
     """Places a copy as it stands now, after the chain's calls so far, and tells the motion there."""
-    with shadowing():
-        copy = real.copy()
+    copy, since = _as_it_stands(real)
     family, drawn = copy.get_family(), _drawn(copy)
     then, stood = _boxes(drawn), _rooms(drawn)
     still = [(i, w) for i, h in enumerate(_themselves(real, family)) if h.node is not None and h._carries()
@@ -180,7 +203,21 @@ def _settle(real, before: list, area, align, breaks) -> Placed:
                                   "animation of its own before this one")
     k, b = whole
     return Placed(index, k * size, k * at[:2] + b, [{k: h.__dict__[k] for k in _MARKS if k in h.__dict__} for h in family],
-                  stood, area._label())
+                  stood, area._label(), since)
+
+
+def _as_it_stands(real) -> tuple:
+    """A copy of `real` as the script's line finds it, to be measured, and how many plays are before that line."""
+    from palladion.mobject import plain_reads
+
+    state = plain_reads.HOOK[0]
+    if state is not None and state.plays:
+        with plain_reads.Off():
+            if state.has_updaters(real) and state.moved_by(real, state.updated_since(real, 0)) is None \
+                    and (copy := state.standing(real)) is not None:
+                return copy, state.plays  # they have only painted it
+    with shadowing():
+        return real.copy(), 0 if state is None else state.plays
 
 
 def _inside(real, copy, area, drawn, now) -> None:
