@@ -498,6 +498,7 @@ table ChunkPlanRequest {
   // `first` counts from the first of them.
   packages: [PackageRef];
   mixed: [MixedFrame];
+  passages: bool = false;  // it is of a film that has such frames: the daemon's choice is the loop however long that takes
 }
 table ChunkPlanReply {
   outcome: Outcome;
@@ -568,6 +569,7 @@ table ChunkEncodeRequest {
   // Where not empty, in place of `package` and `package_hash`: all at one rate, each fitting the settings' size.
   packages: [PackageRef];
   bits: ubyte = 0;       // as in the plan's request; 8 where the plan has 8
+  passages: bool = false;  // as in the plan's request
   // In place of `chunks` and `render_epoch`: a film, planned while it is drawn. Each part is cut into the chunks that
   // chunk_plan would give for it; the first are drawn while later frames are still described. One that is found is read,
   // and made again where it is damaged. `out` is then a directory over one for each render epoch, named by its first 16 hex
@@ -604,8 +606,9 @@ table ChunkEncodeReply {
   refused_package: uint;
   // It refuses only the 10 bits, which were the daemon's choice: the client asks for the plan of 8.
   refused_bits: bool;
-  // It refuses a frame made of two pictures, which nobody else draws, and nothing of either package's own frames.
-  refused_mixed: bool;
+  // The key of the chunk with the frame it refuses, where it is one frame's. Of a chunk whose frames are made of two
+  // pictures, which nobody else draws, `refused` is about that one, and nothing of either package's own frames.
+  refused_chunk: string;
   // Of a request with `parts`, whose `done` has the chunks that this job made and no others:
   parts: [PlannedPart];      // as many of each one's frames and chunks as it came to
   maker: ChunkMaker;

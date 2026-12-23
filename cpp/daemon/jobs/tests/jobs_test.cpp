@@ -18,6 +18,7 @@
 
 #include <flatbuffers/flatbuffers.h>
 
+#include "chunk_path.h"
 #include "frame_files.h"
 #include "frame_keys.h"
 #include "jobs_fixture.h"
@@ -412,6 +413,17 @@ TEST(Jobs, ASheetOfPartsThatCannotBeShownIsRefusedByName) {
   std::ifstream old(out);
   EXPECT_EQ(std::string(std::istreambuf_iterator<char>(old), {}), "the old sheet");
   EXPECT_FALSE(fs::exists(daemon.dir / "sheet.png.json"));
+}
+
+// Where no renderer is named. By time alone no shot of a film with a passage may go to the present renderer, since the
+// passage beside it is then refused.
+TEST(Jobs, TimeDecidesNothingInAFilmWithPassages) {
+  using palladion::daemon::jobs::detail::the_loops;
+  EXPECT_TRUE(the_loops({}));
+  EXPECT_FALSE(the_loops({.sooner_by_present = true}));
+  EXPECT_TRUE(the_loops({.sooner_by_present = true, .passages = true}));
+  EXPECT_TRUE(the_loops({.needed = true, .cache_write = true, .sooner_by_present = true}));
+  EXPECT_FALSE(the_loops({.cache_write = true, .passages = true})) << "asked for, and said as the reason";
 }
 
 // A film's passage, by the jobs that show one: what is wrong with the request is said before a device is opened. Film-check

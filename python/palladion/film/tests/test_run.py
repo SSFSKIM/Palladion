@@ -276,11 +276,13 @@ def test_the_pictures_of_a_passage(bench, monkeypatch, capsys):
     assert [p["at"] for p in report["passages"]] == [15, 37] and report["at"]["weight"] == [7, 16]
     assert run("--at", "1.7") == 0 and "of #ffffff over it" in capsys.readouterr().err
 
-    # The daemon says that nothing draws one yet: the run says it, and the film's file stays.
+    # The daemon draws one where the frame loop has a device, and says so where it has none.
     monkeypatch.undo()
     for k, v in bench.env.items():
         monkeypatch.setenv(k, v)
-    assert run("--at", ".7") == 1 and "not drawn yet" in capsys.readouterr().err and (out / "both.film.json").exists()
+    status, said = run("--at", ".7"), capsys.readouterr().err
+    assert (out / "both.film.json").exists() and (out / "both.frame.png").exists() == (status == 0)
+    assert status == 0 or "the frame loop has no device on this host" in said, said
 
 
 def test_music_is_a_file_of_the_project_or_one_imported(bench):

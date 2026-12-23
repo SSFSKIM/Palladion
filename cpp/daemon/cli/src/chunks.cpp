@@ -150,7 +150,7 @@ std::unique_ptr<Shoot> planned(Client& client, const PictureOptions& options, co
     const char *const package = mixed ? nullptr : o.packages[0].path.c_str(), *const hash = mixed ? nullptr : o.packages[0].hash.c_str();
     b.Finish(W::CreateChunkPlanRequestDirect(b, jobs::kJobsSchemaId, package, hash, settings(b, o), o.sink.c_str(), renderer.c_str(),
                                              o.cache_write, o.first, o.end, std::uint8_t(o.bits), mixed ? &refs : nullptr,
-                                             mixed ? &o.mixed : nullptr));
+                                             mixed ? &o.mixed : nullptr, o.passages));
     const Reply reply = client.call("chunk_plan", bytes(b));
     const auto* r = reply_as<W::ChunkPlanReply>(reply);
     collect(r->outcome(), p.diagnostics);
@@ -262,7 +262,7 @@ Asked encode(Client& client, const std::vector<Shoot*>& shoots) {
   b.Finish(W::CreateChunkEncodeRequestDirect(b, jobs::kJobsSchemaId, nullptr, nullptr, settings(b, first.o), first.o.sink.c_str(),
                                              first.p.render_epoch.c_str(), &specs, first.out.c_str(), first.o.store.c_str(),
                                              first.o.cache, first.o.cache_write, first.renderer.c_str(), &refs,
-                                             std::uint8_t(first.o.bits)));
+                                             std::uint8_t(first.o.bits), first.o.passages));
   const Reply reply = client.call("chunk_encode", bytes(b));
   const auto* r = reply_as<W::ChunkEncodeReply>(reply);
   Asked out;
@@ -299,11 +299,13 @@ Asked encode(Client& client, const std::vector<Shoot*>& shoots) {
   all.job_seconds += r->job_seconds();
   tell_store_error(r->store_error());
   if (out.refused.empty()) return out;
-  // Every part of the refused package that still misses a chunk, or the first that does; of a passage's frame the passage.
-  const std::string package = r->refused_package() < packages.size() ? packages[r->refused_package()].hash : "";
+  // The passages that show the refused chunk; of a shot's frame, every shot of its package that still misses a chunk. Else
+  // the first part that does.
+  const std::string package = r->refused_package() < packages.size() ? packages[r->refused_package()].hash : "", chunk = text(r->refused_chunk());
+  const auto about = asked.find(chunk);
+  const bool mixed = about != asked.end() && !about->second->o.mixed.empty();
   for (Shoot* s : shoots)
-    if (!s->todo.empty() && std::ranges::count(s->o.packages, package, &PictureOptions::Package::hash) &&
-        (!r->refused_mixed() || !s->o.mixed.empty())) out.who.push_back(s);
+    if (!s->todo.empty() && (mixed ? s->wanted.contains(chunk) : s->o.mixed.empty() && s->o.packages[0].hash == package)) out.who.push_back(s);
   for (Shoot* s : shoots)
     if (out.who.empty() && !s->todo.empty()) out.who.push_back(s);
   return out;
@@ -444,10 +446,12 @@ std::optional<std::vector<Picture>> at_once(Client& client, const std::vector<Pi
   }
 }
 
-// Why a passage beside this shot, which the present renderer is to draw, cannot be made.
-std::string not_the_loops(const Film::Shot& shot, const std::string& refused) {
+// Why a passage beside this shot, which the present renderer is to draw, cannot be made. `refused`: by the loop; else that
+// renderer was asked for, by name or for its frame cache.
+std::string not_the_loops(const Film::Shot& shot, const std::string& refused, const std::string& renderer) {
   return "only the frame loop mixes two pictures, and the present renderer draws shot \"" + shot.name + "\": " +
-         (refused.empty() ? "it is this host's default, or asked for by PALLADION_FRAME_PATH or --cache-write" : "the frame loop refuses it: " + refused);
+         (!refused.empty() ? "the frame loop refuses it: " + refused
+                           : std::string(renderer == "present" ? "PALLADION_FRAME_PATH=present" : "--cache-write") + " asks for it");
 }
 
 // make_pictures with one choice of bits. Where a shot does not get the 10 that are the daemon's choice, `eight` says why
@@ -475,6 +479,7 @@ std::optional<std::vector<Picture>> pictures_of(Client& client, const PictureOpt
   const auto options_of = [&](std::size_t i) {
     const Film::Part& part = parts[i];
     PictureOptions o = options;
+    o.passages = !film.passages.empty();
     if (part.passage) {
       const Film::Passage& p = film.passages[part.index];
       const std::size_t one = p.before ? std::size_t(p.after) : 0;  // the first shot it shows
@@ -532,7 +537,7 @@ std::optional<std::vector<Picture>> pictures_of(Client& client, const PictureOpt
     for (const std::size_t k : {i - 1, i + 1})  // none is beside another
       if (k < parts.size() && shoots[k] && shoots[k]->p.renderer != "loop") {
         std::fprintf(stderr, "palladion: %s cannot be made: %s\n", called(i).c_str(),
-                     not_the_loops(shot_of(k), shoots[k]->p.loop_refused).c_str());
+                     not_the_loops(shot_of(k), shoots[k]->p.loop_refused, renderer).c_str());
         return false;
       }
     return true;
@@ -573,7 +578,7 @@ std::optional<std::vector<Picture>> pictures_of(Client& client, const PictureOpt
       if (!parts[i].passage) continue;
       std::string why;
       for (const std::size_t k : {i - 1, i + 1})
-        if (why.empty() && k < parts.size() && refused(k)) why = not_the_loops(shot_of(k), asked.refused);
+        if (why.empty() && k < parts.size() && refused(k)) why = not_the_loops(shot_of(k), asked.refused, renderer);
       if (why.empty() && refused(i)) why = "the frame loop refuses it: " + asked.refused;
       if (why.empty()) continue;
       std::fprintf(stderr, "palladion: %s cannot be made: %s\n", called(i).c_str(), why.c_str());

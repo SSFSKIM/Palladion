@@ -433,7 +433,7 @@ def main() -> int:
              "nothing said of a shutter: a finished video with 3D has " + ("180 degrees" if by_views else "none"))
         _, _, flat = finished("shapes", *SHARP)
         hold(np.array_equal(finished("shapes")[2], flat), "and one of shapes none")
-        (scratch / "mixed.film.json").write_text(json.dumps({"format": "palladion.film/1", "rate": [60, 1], "music": [], "shots": [
+        (scratch / "mixed.film.json").write_text(json.dumps({"format": "palladion.film/2", "rate": [60, 1], "music": [], "passages": [], "shots": [
             {"name": n, "package": os.path.relpath(packages[n], scratch), "package_hash": package_hash(packages[n]),
              "first": 0, "end": lengths[n]} for n in ("shapes", "both")]}))
         mixed, _, _ = film.master(scratch / "mixed.film.json", video, "--sink", "readback", "--no-cache")

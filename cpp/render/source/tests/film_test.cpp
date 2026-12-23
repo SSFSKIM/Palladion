@@ -18,11 +18,13 @@
 #include <thread>
 #include <vector>
 
+#include "palladion/daemon/jobs/build.h"
 #include "palladion/gpu/trace.h"
 #include "palladion/graph/key.h"
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/exprnodes/package.h"
 #include "palladion/render/loop/mix.h"
+#include "palladion/render/package/node.h"
 #include "palladion/render/source/film.h"
 #include "palladion/render/source/setup.h"
 #include "palladion/scene/description.h"
@@ -51,8 +53,9 @@ Scene shot_scene(double far, int moves, int rests, float beside = 0) {
   return opened;
 }
 
-// A square that does the same, and nothing in 3D: a trace device draws no view that the loop would take for one.
-Scene flat_shot(int moves, int rests) {
+// A square that does the same, and nothing in 3D: a trace device draws no view that the loop would take for one. With
+// `ink`, an author's shader brings the picture halfway to a grey of that value.
+Scene flat_shot(int moves, int rests, std::optional<double> ink = {}) {
   using eval::test::constant;
   eval::test::Package p;
   const auto span = p.frames(moves);
@@ -60,9 +63,23 @@ Scene flat_shot(int moves, int rests) {
   const auto square = p.path(0, eval::test::unit_square());
   p.base(square, schema::PropertyId::StrokeWidth, constant({.1}));
   p.tween(square, schema::PropertyId::Translation, span, constant({0, 0, 0}), constant({3, 0, 0}));
-  auto package = eval::test::build(p);
   ir::Diagnostics diag;
-  auto opened = package ? scene::OpenedScene::open(std::move(package->file), diag) : nullptr;
+  if (ink) {
+    const std::string text = "import palladion.shader;\n"
+                             "struct Ink : IFrameEffect {\n"
+                             "    struct Params { float to; };\n"
+                             "    static float4 eval(Params p, FramePoint at, float4 c, uint seed) { return float4(lerp(c.rgb, float3(p.to), 0.5), c.a); }\n"
+                             "};\n// " + std::to_string(*ink) + "\n";
+    const auto shader = p.shader(schema::ShaderPoint::FrameEffect, "Ink", text);
+    p.shader_value(shader, "to", {*ink});
+    p.pkg->composition->effects = {shader};
+  }
+  std::shared_ptr<const scene::OpenedScene> opened;
+  if (ink) {
+    if (auto package = daemon::jobs::build_package(p.wire(), diag)) opened = scene::OpenedScene::open(std::move(package->file), diag);
+  } else if (auto package = eval::test::build(p)) {
+    opened = scene::OpenedScene::open(std::move(package->file), diag);
+  }
   EXPECT_TRUE(opened) << eval::test::messages(diag);
   return opened;
 }
@@ -521,6 +538,43 @@ TEST_F(FilmTest, ADissolveDrawsAStillShotOnce) {
   EXPECT_EQ(drawn[loop::kMixImplementation], kFrames);
   EXPECT_GE(drawn["motion.composite"], kFrames + 1);
   EXPECT_LE(drawn["motion.composite"], kFrames + 2);
+}
+
+// So it is with the shaders that shots bring: each picture under a mix is drawn by its own package's, or by none, and the
+// one preset of the frame has them all.
+TEST_F(FilmTest, APassageShowsShotsWithShadersOfTheirOwn) {
+  ::unsetenv("PALLADION_LOAD_CEILING");
+  const std::array<Scene, 3> scenes{flat_shot(5, 5), flat_shot(5, 5, 0.25), flat_shot(5, 5, 0.75)};
+  ASSERT_TRUE(scenes[0] && scenes[1] && scenes[2]);
+  std::vector<Brought> all;
+  for (const Scene& s : scenes) all.push_back(SceneWorkers(s).brought);
+  EXPECT_FALSE(all[0].shaders);
+  const Brought brought = join(all);
+  ASSERT_EQ(brought.shaders->shaders().size(), 2u);
+  with.registry = add_shaders(*with.registry, brought.shaders);
+  const std::vector<Shot> shots{shot("plain", scenes[0], 0, 0), shot("dark", scenes[1], 0, 0), shot("light", scenes[2], 0, 0)};
+  const auto mix = [](std::uint32_t a, std::optional<std::uint32_t> b) {
+    return Mix{Mix::Frame{a, 2}, b ? std::optional(Mix::Frame{*b, 3}) : std::nullopt, {}, 1, 3};
+  };
+  const Passage p{3, {mix(0, 1), mix(1, 0), mix(1, 2), mix(2, {}), mix(0, {})}};
+  FilmSource film(shots, mixing(), {p});
+  for (std::uint32_t pos = 0; pos < p.frames.size(); ++pos) {
+    SCOPED_TRACE(pos);
+    const auto got = film.describe(0, pos);
+    ASSERT_EQ(got->refusal, "");
+    ASSERT_EQ(got->contexts.size(), p.frames[pos].second ? 2u : 1u);
+    for (std::size_t c = 0; c < got->contexts.size(); ++c) {
+      const std::uint32_t shown = (c ? p.frames[pos].second : p.frames[pos].first)->shot;
+      const auto& shaders = got->contexts[c]->producers.shaders;
+      ASSERT_EQ(bool(shaders), shown != 0);
+      if (shaders) {
+        EXPECT_EQ(shaders->package().shaders().at(0).program, all[shown].shaders->shaders().at(0).program);
+      }
+    }
+  }
+  auto drawn = run(shots, p);
+  EXPECT_EQ(drawn[loop::kMixImplementation], p.frames.size());
+  EXPECT_EQ(drawn["package.effect"], 5u) << "one for each picture with a shader";
 }
 
 // One job has one registry, so it takes the kernels of all its shots' surfaces, each once.

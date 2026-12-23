@@ -195,7 +195,7 @@ class LoopChunks final : public ChunkPath {
         if (!again) freed = drop_present_renderers(), freed |= by_.let_go();
         if (!freed) {
           LoopRefusal said(by_.in_job(e), e.package, e.of_bits);
-          said.of_mixed = e.of_mixed;
+          said.file = e.file;
           throw said;
         }
         std::fprintf(stderr, "palladiond: the frame loop tries again without what earlier jobs left: %s\n", e.what());
@@ -302,6 +302,7 @@ class LoopChunks final : public ChunkPath {
   struct Film {
     std::shared_ptr<source::FilmSource> source;
     std::vector<std::uint32_t> packages;  // of each of its shots
+    std::vector<const ChunkFile*> files;  // by position, the one that its first frame is in
     // As Running's; a refusal is about the package of the position that met it.
     void refuse_failure(const Running& run, loop::JobId id) const {
       try {
@@ -310,7 +311,7 @@ class LoopChunks final : public ChunkPath {
         const std::optional<std::uint32_t> at = run.engine.failedAt(id);
         const std::size_t shot = at ? source->shot_at(*at) : 0;
         LoopRefusal said(e.what(), shot < packages.size() ? packages[shot] : 0, e.of_bits);  // a colour alone is of none
-        said.of_mixed = at && source->in_passage(*at);
+        if (at) said.file = files.at(*at);
         throw said;
       }
     }
@@ -321,7 +322,7 @@ class LoopChunks final : public ChunkPath {
     with.registry = by.registry, with.preset = by.preset, with.flat = by.flat, with.store = engine.residents();
     with.roots = {{kind}, false, false, by_.drawing.two_views};
     with.kept = g_.overlay;
-    return {std::make_shared<source::FilmSource>(std::move(with)), {}};
+    return {std::make_shared<source::FilmSource>(std::move(with)), {}, {}};
   }
   // One more, a shot of its own, or a passage with the shots whose pictures it shows; the film's positions now.
   std::uint32_t append(Film& film, ChunkSupply& from, const Bring& brought, ChunkFile& f) const {
@@ -353,6 +354,7 @@ class LoopChunks final : public ChunkPath {
     const std::uint32_t now = film.source->append(std::move(shots), std::move(passages));
     // A run of equal frames is drawn at its first.
     f.sources.clear();
+    film.files.resize(now, &f);
     for (std::uint32_t pos = had; pos < now; ++pos)
       for (std::uint32_t k = 0; k < film.source->frames(0, pos); ++k)
         f.sources.push_back(k ? W::ChunkFrameSource::Reused : W::ChunkFrameSource::Rendered);
