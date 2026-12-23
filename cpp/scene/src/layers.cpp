@@ -162,8 +162,8 @@ LayerRule::Standing LayerRule::standing(const Listed& l, const OverlayStep& step
   const bool in_view = std::uint32_t(m) == e_.view_group || e_.nodes[std::size_t(m)].in_view;
   if (p.in_view != in_view) return {};
   if (strokes) {
-    if (in_view && (!step.header || !even_size(step.header->transform) ||
-                    std::fabs(*even_size(step.header->transform) - step.header->stroke_scale) > 1e-9 * step.header->stroke_scale))
+    const auto grown = in_view && step.header ? even_size(step.header->transform) : std::nullopt;
+    if (in_view && !(grown && std::fabs(*grown / step.header->stroke_scale - 1) <= 1e-9))
       return {};
     for (std::int32_t a = m; a >= 0 && std::uint32_t(a) != (in_view ? e_.view_group : eval::kWorldFrame); a = e_.nodes[std::size_t(a)].parent) {
       out.frames = both(out.frames, about(times_.sizes[std::size_t(a)], sizes_[std::size_t(a)], frame));
