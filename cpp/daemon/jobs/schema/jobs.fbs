@@ -110,6 +110,18 @@ table RenderReply {
 // sheet: a contact sheet of `cells` frames spread evenly from the first to the last, in a grid
 // of `columns`, each cell `cell_width` wide, or over `first_frame` to `last_frame`, or of the frames `frames` names, as a PNG at `out` (and `out` + ".json" naming each
 // cell's frame), by atomic rename. Replay::Yes.
+//
+// With `parts` the cells are frames of several packages: the parts' frames, in order, part after part. `package`,
+// `package_hash`, `cells`, `frames`, `first_frame` and `last_frame` are then left out; a request that sets one is
+// refused. The packages are opened one at a time and drawn at one output size, which must have the shape of every one's
+// frame. A part that cannot be shown refuses the whole sheet. The .json names each cell's package too, as asked for,
+// and its label.
+table SheetPart {
+  package: string;      // one package may be in several parts
+  package_hash: string;
+  frames: [long];       // at least one, on the package's own frame grid
+  labels: [string];     // one a frame, or absent: what the cell's caption says in place of its number, frame and time
+}
 table SheetRequest {
   jobs_schema: string;
   package: string;
@@ -125,6 +137,7 @@ table SheetRequest {
   first_cell: uint = 1;    // the number of the first cell in a caption (a later page's go on)
   first_frame: long = 0;   // with last_frame: the even cells run over these frames, both shown, and
   last_frame: long = -1;   // are no more than there are frames; -1: the scene's last. Read when `frames` is absent
+  parts: [SheetPart];
 }
 table SheetReply {
   outcome: Outcome;
@@ -427,6 +440,9 @@ table ChunkPlanRequest {
   // choice (ipc/frame_path.h), which takes the present one where the loop refuses, or for cache_write.
   renderer: string;
   cache_write: bool = false;  // the encode request's
+  // The frames planned, [first, end), as a video of their own: a shot of a film may be cut. 0 and 0: all.
+  first: long;
+  end: long;
 }
 table ChunkPlanReply {
   outcome: Outcome;
@@ -437,8 +453,8 @@ table ChunkPlanReply {
   rate_num: uint;
   rate_den: uint;
   device: string;
-  frame_keys: [ubyte];   // 32 bytes for each frame, in order: its description's digest (cpp/scene)
-  chunks: [ChunkSpec];   // in order, covering every frame once
+  frame_keys: [ubyte];   // 32 bytes for each frame planned, in order: its description's digest (cpp/scene)
+  chunks: [ChunkSpec];   // in order, covering every frame planned once; `first` counts from the package's own frame 0
   job_seconds: double;
   // What a chunk made here records of its maker (media/store.h's facts): a chunk made elsewhere
   // joins with these only when the same (D8).

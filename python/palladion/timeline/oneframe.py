@@ -40,7 +40,7 @@ class OneFrame:
         """The read targets of what the frame reaches (`PresenceMixin.trackers`)."""
         core = self.compiler.core
         frames, end = interval_frames(core, solve.solved_frames)
-        at = min(int(self.at * core.frame_rate), end - 1)
+        at = max(min(int(self.at * core.frame_rate), end - 1), 0)  # one of no length has its first frame
         self.reached = Reached(core, frames, at, traced=(TraceNode,), drawings=self._drawings)
         self.reached.shown()
         view = self.compiler.s.__dict__.get("_view")  # the camera's group: whether it moves is read from its clips

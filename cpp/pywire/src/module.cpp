@@ -1,6 +1,8 @@
 // The compiled writer's Python face: `_palladion_wire`, which python/palladion/ir/builder.py loads from the build.
 //
-//   Builder(size)          the methods of flatbuffers.Builder the SDK writes a scene with (builder.h has the bytes)
+//   Builder(size)          the methods of flatbuffers.Builder the SDK writes a scene with (builder.h has the bytes), and
+//                          the parts of a scene there are most of, whole: ExprGraph(records, operands) and
+//                          ExprRef(indices) from what the compiled nodes hand over, ConstantProperty(id, values, type)
 //   install(schema_fb)     replaces the module's one-call field functions by compiled ones; each keeps the function it
 //                          replaces and calls it when it is given any other builder (flatbuffers' own)
 //   schema_module          SHA-256 of the schema_fb.py the field table was read from
@@ -11,15 +13,19 @@
 // Python.h comes first, as its documentation asks.
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <map>
 #include <new>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "palladion/pywire/builder.h"
+#include "palladion/pywire/expr_record.h"
 
 namespace {
 
@@ -41,9 +47,11 @@ struct Row {
 };
 #include "fields.inc"
 
+using Constants = std::map<std::pair<std::uint16_t, std::vector<std::uint64_t>>, Builder::Offset>;
 struct PyBuilder {
   PyObject_HEAD
   Builder* b;
+  Constants* constants;  // the properties of numbers written, by id and exact bits
 };
 struct Field {
   PyObject_HEAD
@@ -340,6 +348,126 @@ PyObject* create_numpy_vector(Builder& b, PyObject* const* a) {
   return number(b.scalar_vector(data, element));
 }
 
+/// The field table's row of this name, found as the module is compiled: a schema that renames a field ends the build.
+consteval const Row& row(std::string_view name) {
+  for (const Row& r : kRows)
+    if (name == r.name) return r;
+  throw "no such field function";
+}
+template <class T>
+void field(Builder& b, const Row& r, T v) {
+  if (!b.forces_defaults() && (std::is_floating_point_v<T> ? double(v) == r.fallback.d : std::int64_t(v) == r.fallback.i)) return;
+  b.prepend(v);
+  b.slot(r.slot);
+}
+
+/// An ExprRef of the node numbers in `a[0]`.
+PyObject* expr_ref(Builder& b, PyObject* const* a) {
+  std::span<const std::uint8_t> numbers;
+  if (!bytes_of(a[0], numbers)) return PyErr_Format(PyExc_TypeError, "ExprRef takes the bytes of uint32 numbers");
+  const Builder::Offset outputs = b.scalar_vector(numbers, 4);
+  b.start_object(row("ExprRefStart").slot);
+  b.prepend_offset(outputs);
+  b.slot(row("ExprRefAddOutputs").slot);
+  return number(b.end_object());
+}
+
+/// A Property whose value is a Constant, written once for equal numbers; None where a value is not a float.
+PyObject* constant_property(PyObject* self, PyObject* const* a, Py_ssize_t n) {
+  if (n != 3) return PyErr_Format(PyExc_TypeError, "ConstantProperty takes an id, its values and the union's type");
+  if (!PyTuple_Check(a[1])) return none();
+  return checked([&]() -> PyObject* {
+    const Py_ssize_t count = PyTuple_GET_SIZE(a[1]);
+    Constants::key_type key{integer<std::uint16_t>(a[0]), {}};
+    key.second.reserve(std::size_t(count));
+    for (Py_ssize_t i = 0; i < count; ++i) {
+      PyObject* const v = PyTuple_GET_ITEM(a[1], i);
+      if (!PyFloat_Check(v)) return none();
+      key.second.push_back(std::bit_cast<std::uint64_t>(PyFloat_AS_DOUBLE(v)));
+    }
+    Constants& written = *reinterpret_cast<PyBuilder*>(self)->constants;
+    if (const auto at = written.find(key); at != written.end()) return number(at->second);
+    Builder& b = self_of(self);
+    const auto values = b.scalar_vector({reinterpret_cast<const std::uint8_t*>(key.second.data()), key.second.size() * 8}, 8);
+    b.start_object(row("ConstantStart").slot);
+    b.prepend_offset(values);
+    b.slot(row("ConstantAddValues").slot);
+    const auto constant = b.end_object();
+    static_assert(row("PropertyAddId").op == Op::Uint16 && row("PropertyAddValueType").op == Op::Uint8);
+    b.start_object(row("PropertyStart").slot);
+    field(b, row("PropertyAddId"), key.first);
+    field(b, row("PropertyAddValueType"), integer<std::uint8_t>(a[2]));
+    b.prepend_offset(constant);
+    b.slot(row("PropertyAddValue").slot);
+    return number(written.emplace(std::move(key), b.end_object()).first->second);
+  });
+}
+
+/// PrependUOffsetTRelative of each of a list, the last first.
+PyObject* prepend_offsets(Builder& b, PyObject* const* a) {
+  if (!PyList_Check(a[0])) return PyErr_Format(PyExc_TypeError, "PrependUOffsetTRelatives takes a list");
+  for (Py_ssize_t i = PyList_GET_SIZE(a[0]); i-- > 0;) b.prepend_offset(offset_of(PyList_GET_ITEM(a[0], i)));
+  return none();
+}
+
+struct Bytes {
+  Py_buffer v{};
+  explicit Bytes(PyObject* o) {
+    if (PyObject_GetBuffer(o, &v, PyBUF_SIMPLE) != 0) throw Raised{};
+  }
+  ~Bytes() { PyBuffer_Release(&v); }
+  Bytes(const Bytes&) = delete;
+};
+
+/// What palladion.expr.Graph.write writes node by node, from the nodes' records and the loops' operands.
+PyObject* expr_graph(Builder& b, PyObject* const* a) {
+  using palladion::pywire::ExprRecord;
+  static constexpr const Row &kStart = row("ExprNodeStart"), &kOp = row("ExprNodeAddOp"), &kType = row("ExprNodeAddType"),
+                             &kValue = row("ExprNodeAddValue"), &kIndex = row("ExprNodeAddIndex"), &kArgs = row("ExprNodeAddArgs"),
+                             &kResource = row("ExprNodeAddResource"), &kGraph = row("ExprGraphStart"), &kNodes = row("ExprGraphAddNodes");
+  static constexpr const Row* kOperands[] = {&row("ExprNodeAddA"), &row("ExprNodeAddB"), &row("ExprNodeAddC")};
+  static_assert(kOp.op == Op::Uint16 && kType.op == Op::Uint8 && kValue.op == Op::Float64 && kIndex.op == Op::Uint32 &&
+                kOperands[0]->op == Op::Uint32 && kOperands[1]->op == Op::Uint32 && kOperands[2]->op == Op::Uint32);
+  const Bytes records(a[0]), operands(a[1]);
+  const std::uint8_t* const loops = static_cast<const std::uint8_t*>(operands.v.buf);
+  const std::size_t n = std::size_t(records.v.len) / sizeof(ExprRecord), size = std::size_t(operands.v.len);
+  std::vector<Builder::Offset> at(n);
+  std::size_t used = 0;
+  for (std::size_t i = 0; i < n; ++i) {
+    ExprRecord r;
+    std::memcpy(&r, static_cast<const char*>(records.v.buf) + i * sizeof r, sizeof r);
+    Builder::Offset list = 0;
+    if (r.extra == ExprRecord::Operands) {
+      const std::size_t bytes = std::size_t(r.resource) * 4;
+      if (bytes > size - used) throw BuilderError(BuilderError::Kind::Offset, "an expression graph's loops have more operands than were given");
+      list = b.scalar_vector({loops + used, bytes}, 4);
+      used += bytes;
+    }
+    b.start_object(kStart.slot);
+    field(b, kOp, std::uint16_t(r.op));
+    field(b, kType, r.type);
+    for (int k = 0; k < 3; ++k) field(b, *kOperands[k], r.operands[k]);
+    field(b, kValue, r.value);
+    field(b, kIndex, r.index);
+    if (r.extra == ExprRecord::Operands) {
+      b.prepend_offset(list);
+      b.slot(kArgs.slot);
+    } else if (r.extra == ExprRecord::Resource) {
+      b.prep(4, 4);  // a ResourceRef
+      b.prepend(r.resource);
+      b.struct_slot(kResource.slot, b.offset());
+    }
+    at[i] = b.end_object();
+  }
+  b.start_vector(4, n, 4);
+  for (std::size_t i = n; i-- > 0;) b.prepend_offset(at[i]);
+  const Builder::Offset nodes = b.end_vector();
+  b.start_object(kGraph.slot);
+  b.prepend_offset(nodes);
+  b.slot(kNodes.slot);
+  return number(b.end_object());
+}
+
 PyObject* finish(PyObject* self, PyObject* args, PyObject* kw) {
   static const char* names[] = {"rootTable", "file_identifier", nullptr};
   PyObject *root = nullptr, *identifier = Py_None;
@@ -379,6 +507,10 @@ PyMethodDef builder_methods[] = {
     {"CreateString", as_method<method<1, create_string>>(), METH_FASTCALL, nullptr},
     {"CreateByteVector", as_method<method<1, create_byte_vector>>(), METH_FASTCALL, nullptr},
     {"CreateNumpyVector", as_method<method<1, create_numpy_vector>>(), METH_FASTCALL, nullptr},
+    {"PrependUOffsetTRelatives", as_method<method<1, prepend_offsets>>(), METH_FASTCALL, nullptr},
+    {"ConstantProperty", as_method<constant_property>(), METH_FASTCALL, nullptr},
+    {"ExprRef", as_method<method<1, expr_ref>>(), METH_FASTCALL, nullptr},
+    {"ExprGraph", as_method<method<2, expr_graph>>(), METH_FASTCALL, nullptr},
     {"Finish", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(finish)), METH_VARARGS | METH_KEYWORDS, nullptr},
     {"Output", as_method<method<0, output>>(), METH_FASTCALL, nullptr},
     {nullptr, nullptr, 0, nullptr}};
@@ -392,6 +524,7 @@ PyObject* builder_new(PyTypeObject* type, PyObject* args, PyObject* kw) {
   PyObject* self = type->tp_alloc(type, 0);
   if (!self) return nullptr;
   PyObject* ok = checked([&]() -> PyObject* {
+    reinterpret_cast<PyBuilder*>(self)->constants = new Constants;
     reinterpret_cast<PyBuilder*>(self)->b = new Builder(size < 0 ? Builder::kMaxSize + 1 : std::size_t(size));
     return self;
   });
@@ -401,6 +534,7 @@ PyObject* builder_new(PyTypeObject* type, PyObject* args, PyObject* kw) {
 
 void builder_dealloc(PyObject* self) {
   delete reinterpret_cast<PyBuilder*>(self)->b;
+  delete reinterpret_cast<PyBuilder*>(self)->constants;
   Py_TYPE(self)->tp_free(self);
 }
 
@@ -485,6 +619,10 @@ static PyObject* load() {
   Py_DECREF(numpy);
   if (!ndarray) return nullptr;
   if (PyType_Ready(&BuilderType) || PyType_Ready(&FieldType)) return nullptr;
+  PyObject* layout = PyLong_FromLong(palladion::pywire::kExprRecords);
+  const int failed = layout ? PyDict_SetItemString(BuilderType.tp_dict, "expr_records", layout) : -1;
+  Py_XDECREF(layout);
+  if (failed) return nullptr;
   PyObject* m = PyModule_Create(&definition);
   if (!m) return nullptr;
   if (PyModule_AddObjectRef(m, "Builder", reinterpret_cast<PyObject*>(&BuilderType)) ||

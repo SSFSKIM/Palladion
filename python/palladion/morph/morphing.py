@@ -72,7 +72,7 @@ import numpy as np
 from palladion.animation._base import ManimAnimation
 from palladion.core import Group as CoreGroup
 from palladion.core import Morph, Path
-from palladion.core.nodes import _Shape
+from palladion.core.nodes import _Shape, Tracked
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.handle import Mobject, family_nodes, read_only
@@ -1265,8 +1265,6 @@ def _ancestors_opacity(node, held=None, record: dict | None = None) -> float | N
 def _faded_by_clip(node) -> bool:
     """Whether a clip written so far writes `node`'s opacity (the property then reads as
     the core's `Tracked`)."""
-    from palladion.core.nodes import Tracked
-
     return isinstance(node.opacity, Tracked)
 
 

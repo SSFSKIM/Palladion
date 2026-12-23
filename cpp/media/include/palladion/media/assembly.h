@@ -12,12 +12,13 @@
 
 namespace palladion::media {
 
-// A piece of recorded sound: any file the pinned ffmpeg decodes. Its first sample plays at `start`, rounded to the
+// A piece of recorded sound: any file the pinned ffmpeg decodes. Its first sample plays at `start` (`from` 0), rounded to the
 // mix's 48 kHz sample; every whole frame at 24, 25, 30, 50 and 60 fps is one exactly.
 struct Stem {
     std::string file;
     int64_t start = 0;                // Flicks from the video's first frame, >= 0
-    int64_t duration = 0;             // Flicks of it to play; 0: all of it
+    int64_t from = 0;                 // Flicks of the file passed over: its sample there is the one that plays at `start`
+    int64_t duration = 0;             // Flicks of it to play; 0: all that is left
     double gainDb = 0;                // on top of what the whole mix gets
     int64_t fadeIn = 0, fadeOut = 0;  // Flicks, linear
     std::string name;                 // for messages; `file` when empty
@@ -37,6 +38,7 @@ struct Mix {
     double loudnessIn = -1e9, loudness = -1e9;  // LUFS before and after; -1e9 for silence
     double gainDb = 0;           // the one gain
     double limitedDb = 0;        // the most the limiter took, <= 0
+    std::vector<double> played;  // seconds each stem's file had for its place
     uint64_t frames() const { return samples.size() / channels; }
 };
 

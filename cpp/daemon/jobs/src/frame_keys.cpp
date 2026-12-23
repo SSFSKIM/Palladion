@@ -85,6 +85,7 @@ FrameKeys frame_keys(const dl::PackageFrames& frames_of, const eval::Shutter& sh
     eval::Shutter shutter;
     FrameKeys keys;  // 32 bytes a frame
   };
+  constexpr std::size_t kFramesKept = std::size_t(1) << 20;  // nearly five hours at 60 a second, a film's shots among them
   static std::mutex m;
   static std::vector<Kept> kept;  // the last used first
   const auto find = [&]() -> FrameKeys {
@@ -107,7 +108,8 @@ FrameKeys frame_keys(const dl::PackageFrames& frames_of, const eval::Shutter& sh
   std::lock_guard lock(m);
   if (FrameKeys other = find()) return other;
   kept.insert(kept.begin(), {package, shutter, std::move(keys)});
-  if (kept.size() > 8) kept.pop_back();
+  std::size_t total = 0;
+  std::erase_if(kept, [&](const Kept& k) { return (total += k.keys->size()) > kFramesKept && k.package != package; });
   return kept.front().keys;
 }
 

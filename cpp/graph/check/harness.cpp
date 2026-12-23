@@ -238,6 +238,7 @@ Outcome execute(const Exec& ex, const Run& run) {
   const Plan& plan = *lowered.plan;
 
   LocalResolver resolver(dev, dev.derivedBudget());
+  resolver.policy = ex.policy, resolver.own_unit = ex.own_unit;
   Pick chooser(run.pick);
   CheckFrame frame_data{run.width, run.height};
   InstanceContext ctx;
@@ -386,7 +387,7 @@ Outcome execute(const Exec& ex, const Run& run) {
     }
 
     // The instance's reservation: Device::need of its graph (InstanceContext::device).
-    // A Wait waits for room and retries (frame_admit.h); a timed reading that spans the wait is the caller's to void.
+    // A Wait waits for room and retries (frame_admit.h); a timed reading that spans the wait is the caller's to refuse (take.h).
     Admitted adm = admitWaiting(dev, dev.frameBudget(), u.reservation, "unit " + std::to_string(ui));
     out.room_waits += adm.waits;
     if (!adm.frame) return fail(adm.error);

@@ -160,7 +160,8 @@ enum class RecycleReads : std::uint8_t {
   Honest,    // the same, stated
   Lying,     // the same, and recycle_stated's smaller rectangle stated
 };
-void register_recycle(Registry& r, bool declare, RecycleReads reads = RecycleReads::Whole);
+/// `shared`: the views' kinds are Reuse::Shared.
+void register_recycle(Registry& r, bool declare, RecycleReads reads = RecycleReads::Whole, bool shared = false);
 /// The rectangle a fold reads of step `step`'s view of a frame of width by height (at least 64 by 64), but under
 /// RecycleReads::Whole: the whole at step 0, nothing at step 1, a rectangle of its own at each later one.
 Region recycle_read(std::uint32_t step, std::uint32_t width, std::uint32_t height);

@@ -82,6 +82,27 @@ def test_a_strip_asks_for_even_frames_of_its_run_and_the_sheet_for_the_scenes(tm
     assert asked == [(832, 870, 0, 12, True, 1), (0, -1, 0, 12, False, 1)]
 
 
+def test_a_sheet_of_parts_asks_for_each_packages_frames_under_its_labels(tmp_path, monkeypatch):
+    r = runner.Runner(out=tmp_path, stem="film", project=tmp_path)
+    asked = []
+
+    def job(name, payload, resources=(), root=""):
+        runner._check(payload, "SheetRequest")
+        q = J.SheetRequest.GetRootAs(payload, 0)
+        assert (name, q.Package(), q.PackageHash(), q.FramesLength()) == ("sheet", None, None, 0)
+        assert (q.Out().decode(), q.Captions(), q.FirstCell()) == (str(tmp_path / "film.sheet.png"), True, 25)
+        for p in (q.Parts(i) for i in range(q.PartsLength())):
+            labels = None if p.LabelsIsNone() else [p.Labels(i).decode() for i in range(p.LabelsLength())]
+            asked.append((p.Package().decode(), p.PackageHash().decode(), [p.Frames(i) for i in range(p.FramesLength())],
+                          labels))
+        return _reply("SheetReply"), 0.1
+
+    monkeypatch.setattr(r, "_job", job)
+    parts = [("a.pldn", "0" * 64, [40, 8], ["a 0:01.3", "a 0:00.2"]), ("b.pldn", "1" * 64, [3], None)]
+    assert r.sheet_of_parts(parts, tmp_path / "film.sheet.png", "preview", (0, 0), first_cell=25)
+    assert asked == parts
+
+
 @pytest.mark.parametrize("text", ["12", "9-3", "-3-9", "3-", "3-9,12", "3-99999999999"])
 def test_a_strip_is_a_first_and_a_last_frame(text):
     assert runner.main_flags(["--strip", "3-3"]).strip == "3-3"

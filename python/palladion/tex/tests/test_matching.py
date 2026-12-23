@@ -597,6 +597,49 @@ def test_tool_letters_of_text_pair_by_letter(tool) -> None:
     assert not m.fade_out and not m.fade_in
 
 
+def _homes(source, target, **options) -> dict:
+    """(the source's part, the target's part) -> the glyphs that go from the one to the other."""
+    s, t = (MatchSide.of(MathTex(x) if isinstance(x, str) else x) for x in (source, target))
+
+    def part(side_, k):
+        return next(i for i, (_, items) in enumerate(side_.parts) if k in items)
+
+    out: dict = {}
+    for p in match_tex(s, t, many=None, **options).pairs:
+        at = s.structure.items[p.source].source
+        out.setdefault((part(s, p.source), part(t, p.target)), []).append(s.source[at[0]:at[1]])
+    return {k: "".join(v) for k, v in out.items()}
+
+
+ILL, WELL, SICK = (rf"\text{{{w}}}" for w in ("ill", "well", "positive"))
+
+
+def test_tool_a_term_goes_whole_into_the_part_that_holds_it(tool) -> None:
+    """`P(positive)`, with no equal opposite, is all in `P(positive | well)`: none of it goes to `P(well)`."""
+    got = _homes(r"\frac{1}{ {{P(%s)}} }" % SICK, r"\frac{1}{ {{P(%s)}} \times {{P(%s\mid %s)}} }" % (WELL, SICK, WELL))
+    assert {j: v for (i, j), v in got.items() if i == 1} == {3: "P(positive)"}
+    assert _homes("{{P(E)}} = 1", "{{P(E|H)}} {{P(H)}} + {{P(E|G)}} {{P(G)}} = 1")[0, 0] == "P(E)"
+    assert _homes("{{P(E|H)}} {{P(H)}} = 1", "{{P(E)}} = 1")[0, 0] == "P(E)"  # and back
+    split = _homes("{{a(b+c)}} = 1", "{{ab}} + {{ac}} = 1")  # no part holds it all: it splits
+    assert split[0, 0] == "ab" and "c" in split[0, 2]
+
+
+def test_tool_letters_pair_only_between_texts_that_share_most_of_them(tool) -> None:
+    assert _homes(r"\text{well}", r"\text{before}") == {}
+    assert _homes(r"\text{the}", r"\text{then}") == {(0, 0): "the"}
+    assert _homes(MathTex(r"\text{lowest}", "=", "b"), MathTex("b", "=", r"\sum w")) == {(1, 1): "=", (2, 0): "b"}
+    assert _homes(r"\text{Step 1}", r"\text{Step 2}") == {(0, 0): "Step"}
+
+
+def test_tool_a_part_kept_out_of_the_match_fades(tool) -> None:
+    source, target = MathTex("a", "+", "b"), MathTex("b", "+", "a")
+    assert _homes(source, target) == {(0, 2): "a", (1, 1): "+", (2, 0): "b"}
+    assert _homes(source, target, part_pairs=[(0, None)]) == {(1, 1): "+", (2, 0): "b"}
+    assert _homes(source, target, part_pairs=[(None, 2), (None, 1)]) == {(2, 0): "b"}
+    m = match_tex(MatchSide.of(source), MatchSide.of(target), part_pairs=[(0, None)])
+    assert (m.fade_out, m.fade_in) == ((0,), (2,))
+
+
 def _rules(order) -> MatchSide:
     """A node with two rules that differ only in ink, one above the other, in the given
     item order. (Rules drawn over each other would keep the typesetter's order, which is

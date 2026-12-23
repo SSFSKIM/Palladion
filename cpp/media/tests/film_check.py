@@ -1,0 +1,243 @@
+"""C7's `film-check`: `palladion master` of a film, a list of packages (docs/doperpowers/specs/2026-12-22-film-of-shots-design.md).
+
+- the lossless film's frames are those of its shots' own videos, cut where the film cuts them, byte for byte;
+- a line runs on under the next shot, one starts under the shot before its picture, and music plays from inside its file:
+  each on its sample; the captions say every word once, at its time in the film; the whole film is at one loudness;
+- a shot that stands twice is drawn once; shots in another order, and one that is cut elsewhere, encode nothing that the
+  store has; an edited shot leaves the others alone;
+- two workers' chunks join to the same video;
+- one shot that the frame loop refuses goes to the present renderer alone, and the video still joins (where the loop is
+  the default);
+- what a film cannot be is refused by the shot's name, and no file is left.
+
+    python3 cpp/media/tests/film_check.py --out DIR [--preset preview] [--size 320x180]
+
+Runs daemons of its own. Writes DIR/film-check.json. Exit 0 when everything holds.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import numpy as np
+from chunk_check import Bench, frame_md5, made
+from master_check import BIN, FLICKS, RATE, ROOT, clips, lag, out_of, pcm, tool, write_scene
+
+FRAME = FLICKS // 60
+
+
+def package_hash(package: Path) -> str:
+    sys.path.insert(0, str(ROOT / "python"))
+    from palladion.ir.container import read
+    return read(package.read_bytes()).package_hash.hex()
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", required=True, type=Path)
+    ap.add_argument("--preset", default="preview")
+    ap.add_argument("--size", default="320x180")
+    a = ap.parse_args()
+    a.out.mkdir(parents=True, exist_ok=True)
+    scratch = Path(tempfile.mkdtemp(prefix="pld-film-"))
+    runtime = Path(tempfile.mkdtemp(prefix="pld-run-", dir="/tmp"))
+    env = {**os.environ, "PALLADION_RUNTIME_DIR": str(runtime), "PALLADION_CACHE_DIR": str(scratch / "cache"),
+           "PALLADION_DAEMON": str(BIN / "palladiond")}
+    b = Bench(scratch, env, a.preset, a.size)
+    failed: list[str] = []
+    measured: dict = {}
+
+    def hold(ok: bool, what: str) -> None:
+        print(("ok    " if ok else "FAIL  ") + what, flush=True)
+        if not ok:
+            failed.append(what)
+
+    def shot(name: str, package: Path, first: int, end: int) -> dict:
+        digest = package_hash(package)
+        return {"name": name, "package": os.path.relpath(package, scratch), "package_hash": digest, "first": first, "end": end}
+
+    def film(name: str, shots: list[dict], music: list[dict] = (), **more) -> Path:
+        path = scratch / f"{name}.film.json"
+        path.write_text(json.dumps({"format": "palladion.film/1", "rate": [60, 1], "shots": shots, "music": list(music), **more}))
+        return path
+
+    try:
+        # Two narrated scenes, each one take from its first frame on, and two silent ones.
+        packages, lengths, spoken = {}, {}, {}
+        for i, name in enumerate(("seams", "area")):
+            write_scene(scratch / name, 2)
+            plan = json.loads((scratch / name / "plan.json").read_text())
+            (scratch / name / "plan.json").write_text(json.dumps([plan[i]]))
+            if i:
+                shutil.copy(scratch / name / "scene.lock/assets/narr/s01.json", scratch / name / "scene.lock/assets/narr/s00.json")
+            packages[name] = b.build(scratch / name)
+            lengths[name], _, spoken[name] = clips(packages[name])
+        packages["quiet"], lengths["quiet"] = b.beats("quiet", [(1, 200), (2, 90), (3, 130)]), 420
+        packages["dense"], lengths["dense"] = b.beats("dense", [(n, 9) for n in range(10, 60)]), 450
+        seams = shot("question", packages["seams"], 0, lengths["seams"] - 150)  # the take ends 21 frames before its scene
+        quiet = shot("quiet", packages["quiet"], 30, 420)
+        area = shot("area", packages["area"], 90, lengths["area"])
+        dense = shot("dense", packages["dense"], 0, 450)
+        shots = [seams, quiet, area, dense, {**quiet, "name": "quiet-2"}]
+        starts = np.cumsum([0] + [s["end"] - s["first"] for s in shots]).tolist()
+        total = starts[-1]
+
+        # Music: noise of its own at every sample, so that where it plays from can be told.
+        noise = scratch / "noise.wav"
+        out_of([tool("ffmpeg"), "-v", "error", "-f", "lavfi", "-i", "anoisesrc=d=20:a=0.5:seed=9:r=48000", "-c:a", "pcm_s16le", noise])
+        store = Path(out_of([BIN / "palladion", "blob-root"], env=env).stdout.decode().strip())
+        env["PALLADION_BLOB_ROOT"] = str(scratch / "blobs")
+        digest = hashlib.sha256(noise.read_bytes()).hexdigest()
+        for d in {digest} | {c[1] for s in spoken.values() for c in s}:
+            at = scratch / "blobs/sha256" / d[:2] / d
+            at.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(noise if d == digest else store / "sha256" / d[:2] / d, at)
+        tune = {"name": "theme", "blob": digest, "start": starts[3] + 60, "end": starts[3] + 400, "offset": [7, 2],
+                "gain_db": -6.0, "fade_in": 30, "fade_out": 60}
+
+        whole = film("whole", shots, [tune])
+        video = scratch / "whole.mkv"
+        result, listing, _ = b.master(whole, video, "--sink", "readback")
+        measured["whole"], whole_by = result, result["encode"]["renderer"]
+        own = {}
+        for name in packages:
+            b.master(packages[name], scratch / f"{name}.mkv", "--sink", "readback")
+            own[name] = frame_md5(scratch / f"{name}.mkv")
+        named = {"question": "seams", "quiet-2": "quiet"}
+        want = [h for s in shots for h in own[named.get(s["name"], s["name"])][s["first"]:s["end"]]]
+        hold(len(want) == total and frame_md5(video) == want and [f["frame"] for f in listing["frames"]] == list(range(total)),
+             f"{len(shots)} shots, {total} frames: each its own video's, byte for byte ({result['encode']['renderer']})")
+        hold([(s["name"], s["at"], s["first"], s["end"]) for s in listing["shots"]] ==
+             [(s["name"], x, s["first"], s["end"]) for s, x in zip(shots, starts, strict=False)] and
+             all(any(c["first"] == x for c in listing["chunks"]) for x in starts[:-1]),
+             "the list names the shots, and each starts a chunk")
+        by_first = {s["name"]: [c["key"] for c in listing["chunks"] if x <= c["first"] < x + s["end"] - s["first"]]
+                    for s, x in zip(shots, starts, strict=False)}
+        hold(by_first["quiet"] == by_first["quiet-2"] and not any(c["made"] for c in listing["chunks"] if c["first"] >= starts[4]),
+             "a shot that stands twice has the same chunks, drawn once")
+
+        sound = pcm(video)
+        clock = {"seams": starts[0], "area": starts[2] - 90}
+        lags = []
+        for name in clock:
+            for start, d, _, _ in spoken[name]:
+                lags.append(lag(sound, pcm(scratch / "blobs/sha256" / d[:2] / d), round((start + clock[name] * FRAME) * RATE / FLICKS)))
+        theme, begun = pcm(noise), (starts[3] + 60) * RATE // 60
+        near = sound[begun + RATE - 500:begun + 2 * RATE + 500]
+        off = int(np.argmax(np.correlate(near, theme[int(4.5 * RATE):int(5.5 * RATE)], "valid"))) - 500
+        hold(all(abs(x) <= 1 for x in lags) and abs(off) <= 1,
+             f"speech over the cut after it, and before its own picture, off by {lags} samples; music from 3.5 s into its file, by {off}")
+        body = lambda s, e: float(np.sqrt(np.mean(sound[round(s * RATE):round(e * RATE)] ** 2)))  # noqa: E731
+        t = (starts[3] + 60) / 60
+        hold(body(t + 0.02, t + 0.1) < 0.4 * body(t + 1, t + 3) > body(t + 5.55, t + 5.65) and body(t + 5.7, t + 6.2) < 1e-4,
+             "the music fades in and out, and is over at its end")
+        meter = out_of([tool("ffmpeg"), "-hide_banner", "-nostats", "-i", video, "-map", "0:a:0", "-af",
+                        "ebur128=framelog=quiet", "-f", "null", "-"]).stderr.decode()
+        loud = float(re.findall(r"I:\s*(-?[\d.]+) LUFS", meter)[-1])
+        hold(abs(loud + 14) <= 0.5, f"{loud} LUFS over the film")
+        text = Path(f"{video}.vtt").read_text()
+        cues = re.findall(r"(\d\d):(\d\d):(\d\d)\.(\d{3}) --> [^\n]*\n((?:.+\n)+)", text)
+        words = [(start + clock[n] * FRAME + t0, line[c0:c1]) for n in clock for start, _, ws, line in spoken[n] for c0, c1, t0, _ in ws]
+        k, worst = 0, 0.0
+        for h, m, s, ms, lines in cues:
+            worst = max(worst, abs(int(h) * 3600 + int(m) * 60 + int(s) + int(ms) / 1000 - words[k][0] / FLICKS))
+            k += len(lines.split())
+        hold([w for *_, lines in cues for w in lines.split()] == [w for _, w in words] and worst <= 0.00051,
+             f"{len(cues)} captions say the {len(words)} words in order, each at its time in the film")
+
+        # The finished video, and what later films of the same shots cost.
+        first, before, _ = b.master(whole, scratch / "whole.mp4")
+        moved, after, _ = b.master(film("moved", [dense, seams, quiet, area]), scratch / "moved.mp4")
+        hold(not made(after) and moved["encode"]["rendered"] == 0 and len(frame_md5(scratch / "moved.mp4")) == total - 390,
+             f"the shots in another order, one of them once: {len(after['chunks'])} chunks, none encoded")
+        cut, after, _ = b.master(film("cut", [dense | {"end": 330}, seams, quiet, area]), scratch / "cut.mp4")
+        hold(all(c["first"] < 330 for c in made(after)) and len(made(after)) <= 2,
+             f"a shot cut 2 s earlier: {len(made(after))} chunks encoded, its own last")
+        edited = shot("dense", b.beats("edited", [(n, 9) for n in range(10, 59)] + [(99, 9)]), 0, 450)
+        edit, after, _ = b.master(film("edit", [seams, quiet, area, edited]), scratch / "edit.mp4")
+        hold(made(after) and all(c["first"] >= starts[3] for c in made(after)) and len(made(after)) <= 2,
+             f"the last shot edited: {len(made(after))} of {len(after['chunks'])} chunks encoded, its own")
+        measured.update(finished=first["encode"], moved=moved["encode"], cut=cut["encode"], edit=edit["encode"])
+
+        # Workers over the film's frames.
+        dirs, ranges, told = [], [(0, starts[1] + 100), (starts[1] + 100, total)], []
+        for i, (x, y) in enumerate(ranges):
+            dirs += ["--chunks", str(scratch / f"worker{i}")]
+            p = out_of([BIN / "palladion", "chunks", whole, "--preset", a.preset, "--size", a.size, "--no-cache", "--frame-range",
+                        f"{x}:{y}", "--out", scratch / f"worker{i}"], env=env)
+            told.append(json.loads(p.stdout))
+        joined, theirs, _ = b.master(whole, scratch / "joined.mp4", "--no-cache", *dirs)
+        hold(joined["encode"]["chunks_made"] == 0 and joined["encode"]["rendered"] == 0 and
+             [(c["first"], c["key"]) for c in theirs["chunks"]] == [(c["first"], c["key"]) for c in before["chunks"]] and
+             sum(x["frames"] for x in told) == total,
+             f"two workers, cut inside a shot, made {[x['chunks'] for x in told]} chunks; their film draws nothing")
+
+        # A daemon whose loop has room for a frame of shapes and not for one of a lit surface: that shot alone goes to the
+        # present renderer, and its chunks join with the loop's.
+        if whole_by == "loop" and "PALLADION_FRAME_PATH" not in os.environ:
+            out_of([sys.executable, ROOT / "examples/expr_surface/scene.py", "--build", "--out", scratch / "curved"], env=env)
+            curved = shot("curved", scratch / "curved/scene.pldn", 0, 60)
+            path, mixed, tried = film("mixed", [quiet, curved, dense]), scratch / "mixed.mp4", []
+            tight = env | {"PALLADION_RUNTIME_DIR": str(runtime / "tight"), "PALLADION_CACHE_DIR": str(scratch / "tight")}
+            (runtime / "tight").mkdir(mode=0o700)
+            for mb in (8, 12, 16, 20, 24, 28, 32, 40, 48, 64, 96):
+                shutil.rmtree(scratch / "tight", ignore_errors=True)
+                tight["PALLADION_LOOP_FRAMES_MB"] = str(mb)
+                try:
+                    _, theirs, _ = b.master(path, mixed, size="1280x720", env=tight)
+                finally:
+                    subprocess.run([str(BIN / "palladion"), "daemon", "stop"], env=tight, capture_output=True)
+                drawn = [s["renderer"] for s in theirs["shots"]]
+                tried.append((mb, drawn))
+                if drawn == ["loop", "present", "loop"]:
+                    break
+            parts = [next((scratch / "tight/chunks" / c["render_epoch"][:16] / c["key"]).glob("stream.*")) for c in theirs["chunks"]]
+            hold(drawn == ["loop", "present", "loop"] and theirs["shots"][1]["loop_refused"] and
+                 len({c["render_epoch"] for c in theirs["chunks"]}) == 2 and
+                 frame_md5(mixed) == [h for f in parts for h in frame_md5(f)],
+                 f"in {mb} MB the loop refuses the shot between two others: drawn by {drawn}, and the video is its chunks"
+                 + ("" if drawn[1] != drawn[0] else f" {tried}"))
+
+        # What a film cannot be.
+        def refused(name: str, says: list[str], shots: list[dict], music: list[dict] = (), **more) -> None:
+            out = scratch / "no.mp4"
+            p = subprocess.run(b.command(film("no", shots, music, **more), out), env=env, capture_output=True, text=True)
+            hold(p.returncode == 1 and all(s in p.stderr for s in says) and not out.exists(),
+                 f"{name}: refused, {p.stderr.strip().splitlines()[-1][:230] if p.stderr.strip() else p.returncode}")
+
+        refused("two lines at once", ['shot "area"', 'shot "question"'], [seams | {"end": 600}, area])
+        refused("speech before the film", ['shot "area"', "before the film"], [area])
+        refused("speech past the film's end", ['shot "question"', "the film ends"], [quiet, seams | {"end": 600}])
+        refused("a cut past the scene's end", ['shot "quiet"', "420"], [quiet | {"end": 421}])
+        refused("another rate", ['shot "quiet"', "30/1"], [quiet], rate=[30, 1])
+        refused("another package", ['shot "quiet"', "PACKAGE_CHANGED"], [quiet | {"package_hash": "ab" * 32}])
+        refused("two shots of one name", ['"quiet"', "another shot"], [quiet, quiet])
+        refused("a field of a later engine", ['"wipe"'], [quiet | {"wipe": 3}])
+        refused("a later format", ["palladion.film/2"], [quiet], format="palladion.film/2")
+        refused("music that is not there", ['music "theme"', "blob store"], [quiet], [tune | {"start": 0, "end": 100, "blob": "ab" * 32}])
+        refused("music from after its file's end", ['music "theme"', "20 s", "past the end"], [quiet],
+                [tune | {"start": 0, "end": 100, "offset": [20, 1]}])
+        over = film("over", [quiet], [tune | {"start": 60, "end": 390, "offset": [18, 1]}])
+        says = [(result["master"]["sound_kept"], 'music "theme" is over at 3 s of the film, and its place in it ends at 6.5 s' in warned)
+                for result, _, warned in (b.master(over, scratch / "over.mp4") for _ in range(2))]
+        hold(says == [(False, True), (True, True)], "music that is over before its place is: said each time, by a sound that was kept too")
+        (a.out / "film-check.json").write_text(json.dumps({**measured, "failed": failed}, indent=2) + "\n")
+    finally:
+        subprocess.run([str(BIN / "palladion"), "daemon", "stop"], env=env, capture_output=True)
+        shutil.rmtree(scratch, ignore_errors=True)
+        shutil.rmtree(runtime, ignore_errors=True)
+    print("failed: " + "; ".join(failed) if failed else "film-check: all held")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
