@@ -5,6 +5,7 @@
 #include <span>
 
 #include "palladion/graph/preset.h"
+#include "palladion/render/exprnodes/groups.h"
 
 namespace palladion::graph {
 
@@ -105,15 +106,11 @@ const char* output_kind_id(OutputKind k) {
   return "?";
 }
 
-Params expr_surface_params(const scene::Kernel& k) {
-  static_assert(std::endian::native == std::endian::little);
-  const auto hash = [](const auto& words) {
-    const auto bytes = std::as_bytes(std::span(words));
-    return ir::blake3({reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()});
-  };
-  const std::uint32_t steps = k.leaf_count ? std::uint32_t(k.params.size() / k.leaf_count) : 1;
-  return {Value::of(k.kernel),       Value::of(hash(k.outputs)), Value::u32(k.u_samples), Value::u32(k.v_samples),
-          Value::f32s(k.domain),     Value::u32(k.leaf_count),   Value::u32(steps),       Value::of(hash(k.params))};
+std::vector<Input> formula_surfaces(GraphBuilder& b, const scene::Scene3& s) {
+  std::vector<Input> out;
+  for (const render::exprnodes::Group& g : render::exprnodes::groups_of(s))
+    out.push_back(Input::of(b.add(kExprSurface, {Value::of(render::exprnodes::group_hash(s, g))})));
+  return out;
 }
 
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots) {
@@ -132,11 +129,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   const std::size_t light = scene::only_dims(s3) ? all : all / 2;
   const std::size_t steps3 = lamps_alone ? 1 : all;
   std::vector<std::optional<NodeRef>> v3(steps3);
-  std::vector<Input> surfaces;
-  for (const auto& placed : s3.runs)
-    for (const scene::Draw3& draw : placed.run->formula ? std::span(placed.run->draws) : std::span<const scene::Draw3>())
-      if (draw.kind == scene::Draw3::Kind::Kernel && draw.kernel.u_samples && draw.kernel.v_samples)
-        surfaces.push_back(Input::of(b.add(kExprSurface, expr_surface_params(draw.kernel))));
+  const std::vector<Input> surfaces = formula_surfaces(b, s3);
   const bool pair = roots.two_views && !roots.ids && steps3 >= 4 && steps3 % 4 == 0 && (one_overlay || (!still && d.overlay.size() == steps3 && steps3 <= 8));
   if (has3d && !pair)
     for (std::size_t k = 0; k < steps3; ++k) {

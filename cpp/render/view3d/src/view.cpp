@@ -264,7 +264,7 @@ void use_surfaces(PassTemplate& pass, const NodeShape& view, U stage = gpu::kSta
     if (surfaces[e].first_same == e)
       pass.uses.push_back({SlotRef::input(kSurfacePort, std::int32_t(e)), Read, stage});
 }
-// Which of a pass's uses each surface's product is, the first being use `first`.
+// Which of a pass's uses each element of the list is, the first being use `first`.
 std::vector<U> surface_uses(const RecordContext& c, U first) {
   const auto& list = c.nodes.front()->inputs.at(kSurfacePort);
   std::vector<U> use(list.size());
@@ -445,7 +445,7 @@ std::string mismatch(const SizeContext& c, const FrameData& f) {
   const U margin = raster_step::target_of(f, c.width, c.height).margin;
   if (p[0].hash == f.source->view->hash && p[1].hash == f.source->scene3->hash && p[2].u < f.view3d.steps.size() &&
       light_of(*c.nodes.front()) < f.view3d.steps.size() && c.width >= f.width && c.width == f.width + 2 * margin && c.height == f.height + 2 * margin)
-    return c.nodes.front()->inputs.at(kSurfacePort).size() == f.view3d.surfaces.size()
+    return c.nodes.front()->inputs.at(kSurfacePort).size() == f.view3d.surface_groups
                ? "" : "the view's list of surfaces does not match the prepared description";
   return "view does not match the prepared description, step or preset";
 }
@@ -453,7 +453,7 @@ std::string mismatch(const SizeContext& c, const FrameData& f) {
 // Where a kernel shades: the bytes of the records with the chunks after them, and of the addresses.
 Bytes numbered_records(const FrameData& f) { return f.view3d.record_count * sizeof(DrawRecord) + f.triangle_ids().chunks * sizeof(abi::Chunk); }
 Bytes address_bytes(const FrameData& f) {
-  return sizeof(abi::Shaded) + ((f.residents() ? f.residents()->size() : 0) + f.view3d.surfaces.size()) * sizeof(Bytes);
+  return sizeof(abi::Shaded) + ((f.residents() ? f.residents()->size() : 0) + f.view3d.surface_groups) * sizeof(Bytes);
 }
 constexpr U kMostDispatches = 4700;  // of the pass that writes the addresses: enough for a mesh to each of the most draws
 std::string too_many_addresses(const FrameData& f) {
@@ -468,8 +468,8 @@ void put_chunks(const FrameData& f, U step, std::byte* to) {
     abi::Chunk chunk{draw, 0, 0, 0};
     if (const auto* s = f.view3d.surface(draw)) {
       const U k = std::min(step, s->layout.steps - 1);
-      chunk.mesh = meshes + U(s - f.view3d.surfaces.data());
-      chunk.vertices = U(s->layout.draw_offset(k) / 4), chunk.indices = U(s->layout.index_offset(k) / 4);
+      chunk.mesh = meshes + s->group;
+      chunk.vertices = U(s->vertices(k) / 4), chunk.indices = U(s->triangles(k) / 4);
     } else {
       chunk.mesh = f.mesh(draw).place, chunk.indices = U(f.mesh(draw).index_offset / 4);
     }
@@ -694,10 +694,10 @@ bool draw_meshes(RecordContext& c, gpu::PassEncoder& e, gpu::Pipeline* pipeline,
     push.double_sided = v.double_sided[draw];
     push.first_id = f.triangle_ids().first[draw];
     if (const auto* s = v.surface(draw)) {
-      const auto streams = e.address(c.uses[use[std::size_t(s - v.surfaces.data())]][0]);
+      const auto streams = e.address(c.uses[use[s->group]][0]);
       const U step = std::min(k, s->layout.steps - 1);
-      push.vertices = streams + s->layout.draw_offset(step);
-      push.indices = streams + s->layout.index_offset(step);
+      push.vertices = streams + s->vertices(step);
+      push.indices = streams + s->triangles(step);
     } else {
       const auto& mesh = f.mesh(draw);
       const gpu::Pin& pin = pins[mesh.place];

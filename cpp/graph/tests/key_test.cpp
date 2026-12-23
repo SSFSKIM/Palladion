@@ -33,16 +33,10 @@ void register_surface_kind(Registry& r) {
   NodeKind surface;
   surface.id = kExprSurface;
   surface.stage = Stage::Data;
-  for (const auto& [name, type, count] : {std::tuple{"kernel", ParamType::Hash, 1}, {"outputs", ParamType::Hash, 1},
-                                          {"u_samples", ParamType::U32, 1}, {"v_samples", ParamType::U32, 1},
-                                          {"domain", ParamType::F32, 4}, {"leaf_count", ParamType::U32, 1},
-                                          {"leaf_steps", ParamType::U32, 1}, {"leaves", ParamType::Hash, 1}}) {
-    ParamDecl p;
-    p.name = name;
-    p.type = type;
-    p.count = std::uint8_t(count);
-    surface.params.push_back(p);
-  }
+  ParamDecl surfaces;
+  surfaces.name = "surfaces";
+  surfaces.type = ParamType::Hash;
+  surface.params = {surfaces};
   surface.output = fixed(ProductType{Domain::Data, Structure::Records, Coverage::None, {}});
   surface.reuse = Reuse::Shared;
   std::string error;
@@ -480,7 +474,8 @@ TEST(TodaysGraph, LightAloneThatChangesTakesOneViewWhereAShutterTakesTwo) {
   EXPECT_EQ(selectors(*frame({}, false, 4), true), each) << "a label that moves covers each step's own light";
 }
 
-// Surfaces given as a formula: one node per distinct evaluation, one list element per draw that has a grid.
+// Surfaces given as a formula: one node for those with leaves and one for those without, whatever stands where, read by
+// every step's view.
 TEST(TodaysGraph, SurfacesAreNodesOfTheirOwnReadByEveryStepsView) {
   const auto frame = [](float camera) {
     constexpr scene::Mat4 identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
@@ -499,19 +494,19 @@ TEST(TodaysGraph, SurfacesAreNodesOfTheirOwnReadByEveryStepsView) {
     scene::Draw3 d;
     d.kind = scene::Draw3::Kind::Kernel;
     d.kernel.outputs = {0, 1, 2};
-    d.kernel.leaf_count = 1;
     const auto draw = [&](std::uint32_t samples, std::vector<float> leaves, scene::BlockArray<scene::Pose> model) {
       d.kernel.u_samples = d.kernel.v_samples = samples;
+      d.kernel.leaf_count = leaves.empty() ? 0 : 1;
       d.kernel.params = std::move(leaves);
       d.model = std::move(model);
       b.draw3(d);
     };
     auto moved = identity;
-    moved[12] = 1;
+    moved[12] = camera;
     draw(4, {1}, {identity});
-    draw(0, {1}, {identity});         // an empty grid: nothing to evaluate or to read
-    draw(4, {1, 2}, {identity});      // its leaves change inside the shutter
-    draw(4, {1}, {identity, moved});  // the first's evaluation, moving
+    draw(0, {1}, {identity});        // an empty grid: nothing to evaluate or to read
+    draw(4, {1, 2}, {identity});     // its leaves change inside the shutter
+    draw(4, {}, {identity, moved});  // it only moves
     b.overlay_step({});
     return b.finish();
   };
@@ -530,10 +525,8 @@ TEST(TodaysGraph, SurfacesAreNodesOfTheirOwnReadByEveryStepsView) {
     if (n.kind->id != "engine.view3d") continue;
     ASSERT_EQ(n.inputs.size(), 1u);
     const auto& list = n.inputs[0];
-    ASSERT_EQ(list.size(), 3u);
-    EXPECT_EQ(a.nodes()[list[0].node.index].params[6].u, 1u);
-    EXPECT_EQ(a.nodes()[list[1].node.index].params[6].u, 2u);
-    EXPECT_EQ(list[2].node, list[0].node);
+    ASSERT_EQ(list.size(), 2u);
+    EXPECT_NE(list[0].node, list[1].node);
   }
 
   Registry none;
