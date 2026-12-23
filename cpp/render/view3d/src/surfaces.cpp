@@ -141,7 +141,7 @@ void register_surfaces_kind(Registry& r) {
   k.stage = Stage::Sample;
   k.inputs = view->inputs;
   k.params = view->params;
-  Raster raster;
+  graph::Raster raster;
   raster.grid = Grid::frame();
   k.output = fixed({Domain::Data, Structure::PerPixel, Coverage::None, raster});
   k.reuse = Reuse::Shared;

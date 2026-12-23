@@ -45,8 +45,7 @@ std::vector<std::uint32_t> casting_lamps(const scene::Scene3& s) {
   std::vector<std::uint32_t> out;
   for (std::uint32_t k = 0; k < s.lamps.size(); ++k) {
     const scene::Lamp& l = s.lamps[k];
-    const bool shines = std::ranges::any_of(l.value.values, [](const auto& v) { return !ir::same_light(v, scene::LampValue{}); });
-    if (l.casts_shadows && shines && (l.kind == schema::LightKind::Directional || l.kind == schema::LightKind::Rectangle)) out.push_back(k);
+    if (l.casts_shadows && !l.value.dark() && (l.kind == schema::LightKind::Directional || l.kind == schema::LightKind::Rectangle)) out.push_back(k);
   }
   return out;
 }
