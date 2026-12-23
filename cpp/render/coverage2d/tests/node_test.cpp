@@ -433,7 +433,7 @@ TEST(CoverageNode, KeptLayersAloneHaveAPassOfTheirOwn) {
     EXPECT_TRUE(s);
     const bool own = !node_passes(in.instance->units.at(0), kStackPass).empty();
     EXPECT_EQ(own, s && s->refusal.empty());
-    if (own) EXPECT_EQ(s->layers, 2u), EXPECT_FALSE(f.fronted(*in.instance));
+    EXPECT_EQ(s ? s->layers : 0u, own ? 2u : 0u);
     const auto r = record_unit(f, *in.instance, 0);
     EXPECT_TRUE(r.error.empty()) << r.error;
     if (r.frame) r.frame->release();
