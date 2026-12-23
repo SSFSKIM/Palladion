@@ -17,7 +17,10 @@ It is also where the engine's shading gets the form that later steps need: refle
 - [x] (2026-12-23) `L3`'s two numbers (gpu-driven-rendering, `scratch/n4-id-raster`): the classroom's stored opaque view at 4K on the L4, today's form against ids and compute shading: 2.73 to 2.12 ms with one lamp, 2.92 to 2.65 with eight, 12.0 to 7.6 with 64, and never slower down to triangles cut in 256. The drawing alone falls from 1.89 to 0.83 ms, because it writes a third of the bytes. The picture is today's but for 1 to 3 bytes in 150,000, by one code. First member for the 48th landing. Today's member stays only until a frame of one step is timed with the output kernel reading the ids and shading in place; shadow lookups, glass, formula surfaces and Apple are not timed yet.
 - [x] (2026-12-23) `L6`'s first form: the four scenes on the SDK, moving, with today's light (draft #805). 1080p / 4K frames a second as whole files without blur: classroom 814 / 336, ripple 886 / 391, diorama 468 / 149, gearbox 478 / 123 (the last to be taken again).
 - [x] (2026-12-23) Architectural review, once: sound, ten places of the text changed (what a kept product covers, lamps per shutter step, the blur's own part, the defaults as a table, the material as a description of scattering).
-- [ ] `L1`'s first half: the looks through the preset and `--look`, film by default. Built, in test.
+- [x] (2026-12-23) `L1`'s first half: the three looks through the preset and `--look`, film by default (#806, frozen at 004ed50f6, in the 47th landing's tree). Every look is within one 8-bit code of its reference on the L4; Metal is run with the landing's tree.
+- [x] (2026-12-23) `L5`'s functions, before their use: `shaders/light/lamps.slang` on `c5/lamps` holds the scattering, a sun with a width and rectangle lamps, with today's lamps to the same bits. Beside a brute-force picture the rectangles cannot be told apart by eye. Three rectangles cost about 0.25 ms at 1080p on an L4 that others were using, to be timed again on a quiet one. `L3` calls them as they are.
+- [ ] `L2`: a mesh's own or smooth normals, the stand-in lamps and colour by value. On `c5/surface-colour`, in test.
+- [ ] The shadow comparison: drawn, being timed on the L4.
 
 ## Acceptance
 
