@@ -1483,6 +1483,7 @@ TEST(TraceLoop, EachThreadLeasesItsOwnBuilders) {
   constexpr std::uint32_t kPositions = 6;
   Rig r(/*jitterUs=*/100, /*shuffle=*/3, /*threads=*/2, 0, {}, false, {}, log.options());
   r.source = std::make_shared<LeasingSource>(log, std::make_shared<TodaySource>(r.g, r.canonical, r.plan));
+  r.reopen([](EngineOptions& o) { o.poolThreads = 2, o.narrowStart = false; });  // the two wait for each other at the start
   r.start(kPositions, 3);
   ASSERT_EQ(r.end(), Failure::None) << r.failureText();
   ASSERT_TRUE(r.engine->settle(10s));
@@ -1677,6 +1678,22 @@ struct Refusals {
   }
 };
 
+// Describes the later positions once the first has claimed what they share, so that it makes it.
+struct HeadClaimsFirst final : JobSource {
+  Rig& r;
+  std::shared_ptr<JobSource> rest;
+  explicit HeadClaimsFirst(Rig& rig) : r(rig), rest(std::make_shared<TodaySource>(rig.g, rig.canonical, rig.plan)) {}
+  std::shared_ptr<const Described> describe(std::uint32_t s, std::uint32_t pos) override {
+    const auto claimed = [&] {
+      bool on = false;
+      r.engine->read([&](const Core& c) { on = !c.claims().empty(); });
+      return on;
+    };
+    for (int i = 0; pos && i < 5000 && !claimed(); ++i) std::this_thread::sleep_for(1ms);
+    return rest->describe(s, pos);
+  }
+};
+
 TEST(TraceLoop, ARefusedPreparationIsMadeAgain) {
   Refusals::Drawn plain;
   for (const std::uint32_t times : {0u, 1u}) {
@@ -1684,13 +1701,20 @@ TEST(TraceLoop, ARefusedPreparationIsMadeAgain) {
     Refusals f;
     Rig r;
     f.open(r, kJob, times);
+    r.source = std::make_shared<HeadClaimsFirst>(r);
     r.start(2, 2);
     ASSERT_EQ(r.end(), Failure::None) << r.failureText();
     checkCommitted(r, 2);
     ASSERT_EQ(f.refused.size(), times);
     f.check(r);
     EXPECT_EQ(f.produced, 2u);  // the view and the overlay, each made once for both positions
-    r.engine->read([&](const Core& c) { EXPECT_EQ(counters(c).cold, times); });
+    // Refused once and no more. An attempt may start again beside that: after the refusal both positions claim the products
+    // again, and the second gives them up to the head. What was submitted (above, below) tells that none is made twice.
+    r.engine->read([&](const Core& c) {
+      std::uint32_t refused = 0;
+      for (const auto& [id, a] : c.attemptRecords()) refused += a.cause == Cause::RefusedBeforeRecord;
+      EXPECT_EQ(refused, times);
+    });
     if (times) EXPECT_EQ(f.drawn, plain);
     else plain = f.drawn;
     checkLetGo(r);
