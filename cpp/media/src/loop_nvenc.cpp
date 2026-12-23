@@ -538,6 +538,11 @@ private:
         if (leaving_) return;
         const auto t = Clock::now();
         std::string why = openFailure_.empty() ? openStripSessions() : openFailure_;
+        if (!why.empty()) {  // none is of use without the others, and a driver that limits them has room for another encoder's
+            Current c(cuda_);
+            for (size_t i = 1; i < sessions_.size(); ++i)
+                if (void* enc = std::exchange(sessions_[i].enc, nullptr)) fl_.nvEncDestroyEncoder(enc);
+        }
         std::lock_guard l(openM_);
         stripsFailure_ = std::move(why);
         stripsOpen_ = true;
