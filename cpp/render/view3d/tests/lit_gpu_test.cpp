@@ -183,10 +183,10 @@ struct Reader {
       if (draw.kind == scene::Draw3::Kind::Kernel) formulas.push_back(Input::of(b.add(kExprSurface, expr_surface_params(draw.kernel))));
     Params view{Value::of(desc->view->hash), Value::of(desc->scene3->hash), Value::u32(ask.step)};
     const U across = ask.width + 2 * ask.margin, down = ask.height + 2 * ask.margin;
-    if (ask.margin) view.push_back(Value::u32(across)), view.push_back(Value::u32(down));
-    const auto found = b.add(ask.margin ? kWideSurfaces : kSurfaces, view, {formulas});
+    Params wide = view;
+    if (ask.margin) wide.push_back(Value::u32(across)), wide.push_back(Value::u32(down)), view.push_back(Value::u32(ask.light));
+    const auto found = b.add(ask.margin ? kWideSurfaces : kSurfaces, wide, {formulas});
     if (ask.shares) shares.push_back(Input::of(b.add(kShares, {Value::u32(*ask.shares)}, {{Input::of(found)}})));
-    if (ask.margin) view.push_back(Value::u32(ask.light));
     const auto drawn = ask.lit ? b.add(ask.margin ? kWideLit : kLit, view, {formulas, {Input::of(found)}, shares}) : b.add("engine.view3d", view, {formulas});
     b.picture(b.add(ask.margin ? kReadWide : kRead, {}, {{Input::of(drawn)}, {Input::of(found)}}));
     f.built = b.build();

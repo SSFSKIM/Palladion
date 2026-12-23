@@ -127,14 +127,14 @@ void register_lit_kind(Registry& r) {
   k.ids = view->ids, k.reuse = view->reuse;
   NodeKind wide = k;
   require(r.add_kind(std::move(k), &error));
-  const NodeKind* seen_wide = r.kind(kWideSurfaces);
+  const NodeKind* surfaces = r.kind(kWideSurfaces);
   wide.id = kWideLit;
-  wide.stage = seen_wide->stage, wide.conversion = seen_wide->conversion;
-  wide.params = seen_wide->params, wide.output = seen_wide->output;
+  wide.stage = surfaces->stage, wide.conversion = surfaces->conversion;
+  wide.output = as_port(lit_step::Seen);
   ParamDecl lit_as;
   lit_as.name = "light", lit_as.type = ParamType::U32;
   wide.params.push_back(lit_as);
-  wide.ids = false, wide.reuse = seen_wide->reuse;
+  wide.ids = false, wide.reuse = surfaces->reuse;
   require(r.add_kind(std::move(wide), &error));
 }
 

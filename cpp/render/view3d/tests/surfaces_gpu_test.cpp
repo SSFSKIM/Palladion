@@ -284,7 +284,7 @@ TEST(SurfacesGpu, APixelHasTheSurfacesThatItsSamplesSee) {
     const double pixel = surface_camera(read.data->source->view->steps[0], frame_width, frame_height, margin).pixel;
     std::array<U, 5> counts{};
     std::set<U> indices;
-    U checked = 0, wrong = 0, named = 0, unlit = 0, skipped = 0, parted = 0, joined = 0, rest = 0, behind = 0;
+    U checked = 0, wrong = 0, named = 0, exact = 0, unlit = 0, skipped = 0, parted = 0, joined = 0, rest = 0, behind = 0;
     const auto fail = [&](U px, U py, const std::string& what) {
       if (++wrong <= 8) ADD_FAILURE() << "at " << px << "," << py << ": " << what;
     };
@@ -338,6 +338,11 @@ TEST(SurfacesGpu, APixelHasTheSurfacesThatItsSamplesSee) {
                 ++joined;
                 if (dot(hits[a].normal, hits[b].normal) < .6 || std::abs(dot(hits[a].at - hits[b].at, hits[a].flat)) > 6 * near) fail(px, py, "two surfaces in one");
               }
+          bool plane = p.count > 1;  // of one triangle, at a pixel of several surfaces: the point is on it, not only near
+          U one = ~0u;
+          for (U s = 0; s < 4; ++s)
+            if (g.samples >> s & 1) plane &= one == ~0u || one == hits[s].triangle, one = hits[s].triangle;
+          if (plane && ++exact && off > .05 * near) fail(px, py, "its point is " + std::to_string(off / near) + " px off its triangle");
           if (off > .8 * near) fail(px, py, "its point is " + std::to_string(off / near) + " px off");
           if (tilt < .9) fail(px, py, "its flat normal is another's");
           if (shade < .95) fail(px, py, "its shading normal is another's");
@@ -366,6 +371,7 @@ TEST(SurfacesGpu, APixelHasTheSurfacesThatItsSamplesSee) {
     EXPECT_GT(counts[1], 100u);
     EXPECT_GT(counts[2], 100u);
     EXPECT_GT(unlit, 100u);
+    EXPECT_GT(exact, 500u);
     if (scene.back) EXPECT_GT(behind, 100u);
     if (scene.hills) EXPECT_GT(joined, 100u);
     if (!indices.empty()) EXPECT_EQ(*indices.rbegin() + 1, indices.size()) << "the list has holes";

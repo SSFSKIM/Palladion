@@ -434,7 +434,7 @@ bool opaque_fits(const FitContext& c) {
   return c.within(counts);
 }
 
-constexpr std::size_t kLightParam = 5;  // lit.h's kWideLit alone has it: the step that lights the view
+constexpr std::size_t kLightParam = 3;  // lit.h's kWideLit alone has it: the step that lights the view
 
 // Why the view's node is not the one that this frame's data was prepared for, or "".
 std::string mismatch(const SizeContext& c, const FrameData& f) {
