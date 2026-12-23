@@ -194,7 +194,8 @@ def read(which, directory, sizes, names=None, watched=False, sharp=False):
                     print(size, name, json.dumps(rows[name]), flush=True)
                 for name, row in rows.items() if size in WHOLE else ():  # once more, now that this daemon has made all the others
                     if len(row.get("masters", ())) == 2:
-                        row["used"] = video(directory/size/name/"written"/row["package"], directory/size/name/"master.mp4", env, size, *flags)
+                        for _ in range(2):  # the first opens its scene anew, as the first of all did
+                            row["used"] = video(directory/size/name/"written"/row["package"], directory/size/name/"master.mp4", env, size, *flags)
                         print(size, name, "after all the others", row["used"]["seconds"], flush=True)
             finally:
                 executor.stop_private(suite.BIN/"palladion", env)
