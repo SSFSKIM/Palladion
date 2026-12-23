@@ -18,12 +18,16 @@ import numpy as np
 from palladion.core import Group as GroupNode
 from palladion.ir import schema_fb as fb
 
+from . import stepping as _stepping
 from .handle import Mobject
 from .membership import _PROBE, last_held, owner_of
 from .owner import LayoutOwner, Owner
+from .stepping import CALL
 from .frame import add
 from .values import fold, is_expr
 
+_IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
+_stepping.register(globals())
 _MASK_BY = {"alpha": fb.MaskKind.Alpha, "luminance": fb.MaskKind.Luminance}
 
 
@@ -139,10 +143,9 @@ class Layer(Owner):
         return self
 
     def _edited(self, what: str) -> None:
-        from .handle import is_view, _guard_edit
-        from .stepping import CALL
+        from .handle import _guard_edit, is_view
 
-        if is_view(self) or CALL.get() is not None:
+        if is_view(self) or _IN_CALL and CALL.get() is not None:
             raise NotImplementedError(f"{self!r}: {what} does not change to another object during the scene: animate the one "
                                       "it has, `layer.clip.animate` or `layer.mask.animate`, or lay two layers and fade "
                                       "from one to the other")
