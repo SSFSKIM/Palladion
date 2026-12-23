@@ -77,7 +77,7 @@ TEST(PackageShader, WhatAShaderNamesIsHeldToItsPoint) {
     const char* says;
   };
   const Case cases[] = {
-      {[](Look& l) { l.s.shader_of(l.effect).point = At(9); }, "called at point 9"},
+      {[](Look& l) { l.s.shader_of(l.effect).point = At(9); }, "9, not a member of ShaderPoint"},
       {[](Look& l) { l.s.shader_of(l.effect).type_name.clear(); }, "names no type"},
       {[](Look& l) { l.s.shader_of(l.effect).source.reset(); }, "has no source"},
       {[](Look& l) { l.s.shader_of(l.effect).width = 4; }, "makes none"},

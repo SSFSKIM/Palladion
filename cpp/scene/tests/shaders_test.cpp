@@ -148,7 +148,9 @@ TEST(SceneShaders, TheKeyTakesTheSourceTheModuleAndTheCompilerAndTheSeedTheSourc
 TEST(SceneShaders, AValueThatIsNoNumberRefusesItsFrame) {
   Film f = film();
   const E t = f.s.b.time();
-  f.s.base(f.s.shader_value(f.blur, "spare", {0}), P::ShaderElement, expr({(1.0 / (t - t)).id, t.id, t.id, t.id}));
+  const auto spare = f.s.shader_value(f.blur, "spare", {0});
+  f.s.pkg->composition->nodes[spare]->properties.clear();
+  f.s.base(spare, P::ShaderElement, expr({(1.0 / (t - t)).id, t.id, t.id, t.id}));
   auto with = types();
   with["Blur"].push_back(shader_field("spare", T::Float));
   const auto b = eval::test::build(f.s, [&](ir::PackageBuild& pb) { eval::test::add_shaders(pb, with); }, true);

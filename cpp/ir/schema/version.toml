@@ -25,4 +25,4 @@
 # 45: shaders the package brings with it: Shader and ShaderValue with ShaderElement and ShaderReach, their source and code
 #     as resources, Composition.effects, Baked.shaders and Baked.shader_build.
 version = 45
-fingerprint = "ee53a7d8dc68374bd8f2f8b5afc183249cece3136e6cbfdfc713c7ff96f7a3a9"
+fingerprint = "1315d84576ab2f31bce6c8e824e37e414641b1a58c8cc41da1b8742c8a3d8d1d"

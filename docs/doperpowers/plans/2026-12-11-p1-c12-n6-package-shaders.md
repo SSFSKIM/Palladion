@@ -15,7 +15,8 @@ Two things decide whether that is true for an author. **The rules they must know
 - [x] (2026-12-23) `shaders/package/palladion/shader.slang` with the data texel, frame effect, frame filter and surface material, compiled for both targets in compute, the material in a fragment stage too; tests in `tools/shaders/tests/test_shader_module.py`. The engine's wrappers stay in `shaders/graph/palladion/graph/package.slang`, which exports the module on, so `N3`'s kernels are unchanged.
 - [x] (2026-12-23) This plan read by `C12`'s writer: accepted with four additions, which are in the text; it writes the changes to the composite.
 - [x] (2026-12-23) Read once for buildability: twelve findings, all taken. They moved the frame points to a record, closed five gaps in the key and widened the scan.
-- [ ] M1 rest: schema 45.
+- [x] (2026-12-23) The interface landed in the 48th (#846).
+- [ ] M1 rest: schema 45, on `c12/n6-schema`: the tables, their validation, the frame's description and its hashes are written; it goes in with M2's first half, which makes `Baked.shaders`.
 - [ ] M2 to M6.
 
 ## Measured so far
@@ -74,22 +75,24 @@ With light-transport, render-research and C2-shapes-svg:
 
 ## The resource kind (schema 45)
 
-The number and this form are agreed with palladion-architecture-design, whose the first and third points are.
+The number and the form are agreed with palladion-architecture-design, whose the first and third points are. `cpp/ir/schema/package.fbs` states each table; here is why they are so.
 
-- **A shader is a node that defines and paints nothing, as a gradient is**: `Shader { point; source; type_name; textures; identity; reach; repeat }`. Its uses name it: the composition's ordered frame effects and filters (`Composition`, id 14) now, a paint, a material or a look as each point is added. `point` is an enum that grows, and a reader refuses one it does not know by name.
-- **Each value is a child node, `ShaderValue { field; element }`, with one property of four components**, as a gradient's stop is. Clips reach a (node, property) pair and nothing inside a kind's table, so tweens, springs, `from_current()` and rates work on a shader's values with nothing added. `element` is a matrix's column or an array's entry; a long table is a data texel's job. A tween on an integer field rounds to nearest, and on a `bool` acts as on `Visible`. `identity`, `reach` and `repeat` read a field by the `Read` that exists.
+- **A shader is a node that defines and paints nothing, as a gradient is** (`Shader`). Its uses name it: the scene's ordered frame effects and filters (`Composition.effects`) now, a paint, a material or a look as each point is added. `point` is an enum that grows, and a reader refuses one it does not know by name.
+- **Each value is a child node, `ShaderValue { field; element; size }`, with one property of four components**, as a gradient's stop is. Clips reach a (node, property) pair and nothing inside a kind's table, so tweens, springs, `from_current()` and rates work on a shader's values with nothing added. `element` is what Slang writes `m[element]`: a matrix's row or an array's entry; a long table is a data texel's job. `size` is how many numbers the scene gave, so that three given to a `float4` is an error and no guess.
+- **Reach and identity are properties of the `Shader` too, and no expressions of their own kind.** `ShaderReach` holds the reach, in the frame's units or in pixels (`reach_unit`), and the node's own `Visible` is the identity: at 0 the effect is left out of the frame. An expression that reads the values reads them as any other does. So both are evaluated, enclosed and checked for cycles by what exists, and the frame key takes the reach's value and no expression.
 - **Textures and samplers are lists on the `Shader`**, since no clip moves them: a texture field with an image resource, or with another `Shader` node that is a data texel; a sampler field with its filter and its wrap for u and v. Whether an image holds colours or numbers is the field's `[Color]`, so it is in the source: an image resource is sRGB-encoded, and a normal map decoded as colour bends every normal.
 - **A data texel's format and extent are on its own node**: one node, one product, one key.
-- **`source` is a resource holding every file the shader is made of**: the author's, what those import, the published module as it was, and the compiler's version. The published module has to be in it: its functions decide pixels, so a package built against another version of it must not share a key. The same goes for one file that holds two types.
-- **`Baked.generator`** is the identity of what turned the source into code: the builder's text of the wrappers and the unpacking, `package.slang`, `forms.slang`, the compiler's options and the rewrite that pins contraction. See rule 2.
-- **`Baked.shaders`** holds what the build adds for each distinct (source, type): the reflected fields with their names, types, marks and places, what a material or paint reads, and the code: one resource for each (target, form, output rounding), and with a specialised one the engine build it was compiled against. Code never enters a frame key.
+- **`source` holds what the author wrote alone**: the file with the type and every file it imports. What compiled it is one for the package (`Baked.shader_build`): the published module's text, the compiler's version, and `generator`, the identity of the builder's text round each shader, `package.slang`, `forms.slang`, the options and the rewrite that pins contraction. The frame key takes the source with the module and the compiler (`shader_program_hash`), the seed the source alone, and the render key the generator. See rule 2.
+- **`Baked.shaders`** holds what the build adds for each distinct (source, type): the reflected fields with their names, types and marks, what a material or paint reads, and the code: one resource for each (kernel, target), and with a specialised one the engine build it was compiled against. Code never enters a frame key.
+- **A frame's description lists what is done to the whole frame** (`FrameDescription::effects`, `ShaderCall`): each with the words of its fields in the order of `Params`, integers rounded and ranges applied, so that two frames whose values land on the same bits are one picture. Its values are those at the frame's first instant, whatever the shutter.
 - The builder writes the text of a kernel; the daemon never composes one.
+- **A repeated kernel's fields come with M5**, which adds its count and its previous-pass binding to `Shader`. Nothing before it could be tested against them.
 
 ## Binding rules of this child
 
 1. **No frame waits for a package's shaders and none is disturbed by them.** Loading goes by the one route `N3` left (a registry over the base snapshot, `add_implementation`, `freeze`, then warming), on an Owner thread. A shader that hangs or fails ends its own job with a message.
 2. **No key is silently wrong.** What can change a package kernel's output, and where it enters:
-   - *The frame key, through the node's hash:* `point`; the source closure and the type's name; every value; every bound texture and sampler; a data texel's format and extent; and the canonical expressions of identity, reach and repeat with their stated maxima. The reach is in it because a filter's loads are clamped to it. An expression that reads the output's extent enters as the expression and not as its value, or the preset would enter the frame key.
+   - *The frame key, through the node's hash:* `point`; the source closure and the type's name; every value; every bound texture and sampler; a data texel's format and extent; and a filter's reach with its unit, since its loads are clamped to it. A repeat count that reads the output's extent (M5) enters as its expression and not as its value, or the preset would enter the frame key.
    - *The render key:* `Baked.generator`, for a frame whose graph holds a package kernel. The render epoch covers the daemon's build, and this code was made by whatever build made the package; without it, a rebuilt package would be answered with the frames of a wrapper since repaired. It is not in the frame key, which names the picture and not the tool.
    - *The seed* is taken from the author's own files and the type's name alone. With the published module and the compiler in it, each point added to that module would change the grain of every existing film.
    - *Nothing else can be read.* The scan refuses, in the SPIR-V: any pointer, binding, group memory or input the shader was not given; a texture or sampler whose handle does not come from `Params` or, for a filter, from the frame it was handed; any other use of a handle's bits, which are a table's index on one backend and a resource id on the other; and an undefined value. In the author's source it refuses what makes code differ by target or bypasses the compiler (`__target_switch`, `__intrinsic_asm`, `spirv_asm` and their kin), since only the SPIR-V is scanned.
@@ -125,6 +128,7 @@ Each milestone is a landing. `C2`, `C4` and `C5` add their points from M1 on; wh
 |---|---|---|
 | A set of values over 80 bytes, or an animated one (left open in `N6`) | Authors have no limit. The builder pushes what fits, and otherwise the wrapper reads the values from the frame's own memory. M3 times that against a pushed block before it is the only way; a texture packed by the builder is what replaces it if it loses | Both keep the author's type the same, so the author's rule can be fixed now and the mechanism later |
 | Compile by running `slangc` | A process that stays, on the same pinned library | 0.1 s against 0.43 s for each run |
+| Identity, reach and repeat as expressions carried on the shader (4.11) | Reach is a property, identity is `Visible`; the repeat's count alone needs an expression of its own | They read the shader's values, which are properties already: evaluation, intervals, cycles and keys are then the ones that exist |
 | `Texel` conforms to the engine's rounding interface | The wrapper requires it, the published interface does not | Rounding is the engine's; an author should not meet it |
 
 ## Changes asked of the composite
@@ -149,5 +153,6 @@ Asked after the buildability read, and accepted the same day:
 
 ## Open
 
+- A paint's place in its shape's undeformed space, beside the place on the shape: cinematic-2d asks for it for every paint. Additive to `PaintPoint`, once a deformed shape keeps it.
 - One store of kept pictures for a paint's picture, a layer that only moves and a layer filter's input: with render-research and light-transport when they come to it.
 - How a texture is named, stored and reached: C5-3d-content's proposal. `Tex2D` and `Sampler` stay the author's words.

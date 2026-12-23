@@ -100,12 +100,11 @@ class Check {
   void field(std::uint32_t node, const std::string& what) { add(ir::code("SHADER_FIELD"), node, name_of(comp_, node) + " " + what); }
 
   void shader(std::uint32_t i, const S::Shader& s) {
-    if (s.point() < P::MIN || s.point() > P::MAX) return wrong(i, "is called at point " + std::to_string(int(s.point())) + ", which this engine does not have; build the package with the engine that draws it");
     if (text(s.type_name()).empty()) wrong(i, "names no type of its source");
     if (!s.source()) wrong(i, "has no source");
     const bool data = s.point() == P::DataTexel;
     constexpr std::uint32_t kLargest = 16384;  // what every device takes
-    if (data ? s.format() < S::TexelFormat::MIN || s.format() > S::TexelFormat::MAX || !s.width() || !s.height() || s.width() > kLargest || s.height() > kLargest
+    if (data ? !s.width() || !s.height() || s.width() > kLargest || s.height() > kLargest
              : s.width() || s.height() || s.format() != S::TexelFormat::Half)
       wrong(i, data ? "makes a texture of " + std::to_string(s.width()) + " x " + std::to_string(s.height()) + " texels; each side is 1 to " + std::to_string(kLargest)
                     : "states a texture's size or format, and makes none");
@@ -131,10 +130,7 @@ class Check {
         if (!from || from->point() != P::DataTexel) field(i, what + name_of(comp_, t->node()) + ", which makes no texture; only a DataTexel Shader does");
       }
     if (s.samplers())
-      for (const S::ShaderSampler* t : *s.samplers()) {
-        once(text(t->field()));
-        if (t->wrap_u() > S::TextureWrap::MAX || t->wrap_v() > S::TextureWrap::MAX) field(i, "gives its sampler " + quoted(text(t->field())) + " a wrap this engine does not have");
-      }
+      for (const S::ShaderSampler* t : *s.samplers()) once(text(t->field()));
     std::set<std::pair<std::string_view, std::uint32_t>> given;
     for (const std::uint32_t v : values_[i]) {
       const S::ShaderValue& x = *nodes_.Get(v)->kind_as_ShaderValue();
