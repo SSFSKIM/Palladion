@@ -191,7 +191,9 @@ TEST(ShaderStage, AFaultIsToldWhereItIs) {
   holds(refused(film(with(": IFrameEffect", ": IFrameEfect"))), "SHADER_SOURCE look.slang:7 undefined identifier 'IFrameEfect'");
   holds(refused(film(with("p.paper.SampleLevel(p.smp, at.position, 0.0)", "p.paper.Sample(p.smp, at.position)"))), "SHADER_SOURCE look.slang:10 takes a derivative");
   holds(refused(film(with("c.rgb, p.ink * t.x, p.amount)", "c.rgb, p.ink * t.x, sqrt(-p.amount))"))), "SHADER_SOURCE look.slang:11 \"Grade\" returns what is no number (NaN), from the square root of a negative number");
-  holds(refused(film(with("k <= n; ++k", "k <= n; k += 0"))), "SHADER_SOURCE look.slang:19 \"Smear\" did not end within");
+  holds(refused(film(with("k <= n; ++k", "k <= n; k += 0"))), "SHADER_SOURCE look.slang:19 goes round a loop that nothing counts");
+  const std::string idle = refused(film(with("k <= n; ++k", "k <= n; k += 0")));  // the compiler's own word on it, once for the file
+  EXPECT_EQ(idle.find("not modifiying variable"), idle.rfind("not modifiying variable")) << idle;
   Film f = film();
   f.s.pkg->composition->nodes[f.smear]->properties.clear();
   f.s.base(f.smear, P::ShaderReach, et::constant({0.02}));
