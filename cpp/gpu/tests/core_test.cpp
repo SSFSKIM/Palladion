@@ -1673,8 +1673,8 @@ TEST(Record, NothingANativeListNamesIsFreedWhileItIsRecordedOrInFlight) {
         ASSERT_EQ(f.t->lifetimeViolations(), 0u) << f.t->lastLifetimeViolation();
         ASSERT_EQ(f.t->badFrees(), 0u);
         // Everything is let go once it is over (gpu.h, "Release"): after the reclaim step nothing is retired, no frame
-        // holds a chunk, the only allocations left are the frame pool's idle chunks, and the only textures placed are
-        // its kept images.
+        // holds a chunk, the only allocations left are the frame pool's idle chunks and the products' memory kept for
+        // the next, and the only textures placed are its kept images.
         f.d().reclaim();
         const detail::ReclaimStats rs = detail::coreOf(f.d()).reclaimStats();
         const detail::FramePoolStats fp = detail::coreOf(f.d()).framePool();
@@ -1682,7 +1682,9 @@ TEST(Record, NothingANativeListNamesIsFreedWhileItIsRecordedOrInFlight) {
         ASSERT_EQ(rs.framesInFlight, 0u);
         ASSERT_EQ(fp.bytes, fp.idleBytes) << "a frame holds a chunk";
         ASSERT_EQ(f.t->placedTextures(), rs.keptImages) << "a placed texture that is no kept image";
-        ASSERT_EQ(f.t->liveAllocations(), baseline + fp.chunks) << "everything else is freed once it is over";
+        ASSERT_EQ(f.d().derivedBudget().used(), 0u);
+        ASSERT_EQ(f.t->liveAllocations(), baseline + fp.chunks + f.d().outstanding().spareRanges)
+            << "everything else is freed once it is over";
     }
 }
 
@@ -1732,10 +1734,9 @@ TEST(Record, AResizedComponentsOldMemoryStaysChargedUntilItsLastHolderGoes) {
         held[i]->list(0)->end();  // its list ends: the generation it held goes, and its charge with it
         EXPECT_EQ(derived.used(), (held.size() - i) * 4 * KiB);
     }
-    // Credited at once; freed by the reclaim step (gpu.h, "Release": a list's thread frees nothing while a frame is in
-    // flight, so the generations wait on the retire list).
+    // Credited at once, and with a frame in flight kept for the next of their size (gpu.h, "Release").
     f.d().reclaim();
-    EXPECT_EQ(f.t->liveAllocations(), live0);
+    EXPECT_EQ(f.t->liveAllocations(), live0 + f.d().outstanding().spareRanges);
     held.clear();
     p.reset();
     EXPECT_EQ(derived.used(), 0u);
@@ -12994,7 +12995,9 @@ TEST(Device, RangesWhoseBytesComeToTheLimitAreAllServed) {
 // with no allocation and no free: each component its own, two of one size too, for a resize as well. It is charged what
 // it asked for. A texture component's memory goes back to the device, and a product with one is made whole.
 TEST(Device, ADroppedProductsMemoryServesTheNextOfItsSizes) {
-    Fixture f(DeviceClass::VulkanCore);
+    DeviceOptions o;
+    o.budgets.derived = 1 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
     Budget& b = f.d().derivedBudget();
     const auto bytes = [](uint64_t n) { return ComponentDesc{SlotKind::Bytes, n, {}, "bytes"}; };
     const auto made = [] { return detail::instruments().backendAllocs[size_t(detail::MemKind::Product)]; };
@@ -13042,6 +13045,50 @@ TEST(Device, ADroppedProductsMemoryServesTheNextOfItsSizes) {
     ASSERT_TRUE(f.d().reclaim());
     EXPECT_EQ(freed(), 1u);
     frame->release();
+}
+
+// The memory of a product its owner dropped, or resized, serves no other while a list that names it is open or a
+// submission that names it is in flight; once they have ended it does.
+TEST(Device, AProductsMemoryServesNoOtherWhileWorkNamesIt) {
+    for (const bool submitted : {false, true})
+        for (const bool byResize : {false, true}) {
+            if (submitted && byResize) continue;  // only a product whose producer failed is resized
+            SCOPED_TRACE(submitted ? "dropped in flight" : byResize ? "resized under a list" : "dropped under a list");
+            Fixture f;
+            const auto make = [&] {
+                return f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 4 * KiB, {}, "p"}}, "p");
+            };
+            auto other = f.admit(256);  // in flight throughout, so that what is let go is kept
+            auto p = make();
+            const uint64_t was = p->location(0).buffer;
+            Builder b;
+            b.compute({{b.product(true, 4 * KiB), W, kStageCompute}});
+            auto r = f.d().record(f.admit(256), b.build(), Bindings{{{p, 0, nullptr, 0}}});
+            ASSERT_EQ(r->refusal(), "");
+            PassEncoder* e = r->list(0)->compute(0);
+            ASSERT_TRUE(e);
+            if (submitted) {
+                e->end();
+                ASSERT_TRUE(r->list(0)->end());
+                ASSERT_NE(f.submitAll(r), 0u);
+            } else {
+                r->drop();
+            }
+            if (byResize) {
+                ASSERT_TRUE(resized(p->resize(0, 4 * KiB)));
+                EXPECT_NE(p->location(0).buffer, was);
+            } else {
+                p.reset();
+            }
+            auto meanwhile = make();
+            ASSERT_EQ(meanwhile->state(), ProductState::Empty) << meanwhile->refusal();
+            EXPECT_NE(meanwhile->location(0).buffer, was);
+            EXPECT_EQ(f.d().outstanding().spareRanges, 0u);
+            if (submitted) f.t->completeAll();
+            else r->list(0)->end();
+            EXPECT_EQ(f.d().outstanding().spareRanges, 1u);
+            EXPECT_EQ(make()->location(0).buffer, was);
+        }
 }
 
 // A full budget from which products are dropped by their bytes has room for a new one of as many: at the limit exactly,
@@ -14797,9 +14844,9 @@ TEST(Release, NothingOutlivesTheHandlesToIt) {
     // What was let go while a frame was in flight waits on the retire list for the reclaim step (an idle point now).
     EXPECT_GT(detail::coreOf(f.d()).reclaimStats().retired, 0u);
     ASSERT_TRUE(f.d().reclaim());
-    // Every allocation is gone but the frame pool's idle chunks, which no frame holds.
+    // Every allocation is gone but the frame pool's idle chunks, which no frame holds, and what is kept for reuse.
     EXPECT_EQ(f.t->framePool().chunks, f.t->framePool().idleChunks);
-    EXPECT_EQ(f.t->liveAllocations(), before + f.t->framePool().idleChunks);
+    EXPECT_EQ(f.t->liveAllocations(), before + f.t->framePool().idleChunks + f.d().outstanding().spareRanges);
     EXPECT_EQ(f.d().frameBudget().used(), 0u);
     EXPECT_EQ(f.d().derivedBudget().used(), 0u);
 }
