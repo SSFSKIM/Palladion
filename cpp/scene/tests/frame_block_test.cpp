@@ -130,9 +130,11 @@ TEST(FrameBlocks, WhatIsKeptForReuseIsBoundedAndCountedApart) {
   EXPECT_EQ(blocks->counts().held, 0u);
   EXPECT_EQ(blocks->counts().held_bytes, 0u);
   EXPECT_EQ(blocks->counts().spare, FrameBlocks::kSpare);
-  hold(FrameBlocks::kSpare, FrameBlocks::kSpareBytes / 2 - 100'000);  // by bytes
-  EXPECT_EQ(blocks->counts().spare, 2u);
-  EXPECT_LE(blocks->counts().spare_bytes, FrameBlocks::kSpareBytes);
+  for (int frame = 0; frame < 3; ++frame) {  // by bytes
+    hold(FrameBlocks::kSpare, FrameBlocks::kSpareBytes / 3);
+    EXPECT_LE(blocks->counts().spare_bytes, FrameBlocks::kSpareBytes);
+  }
+  EXPECT_EQ(blocks->counts().spare, 2u) << "each holds its last frame's and a quarter more";
   for (int frame = 0; frame < 8; ++frame) hold(4, 1000);  // small frames after the large ones
   EXPECT_LE(blocks->counts().spare_bytes, FrameBlocks::kSpare * 100'000);
 }
