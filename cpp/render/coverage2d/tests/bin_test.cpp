@@ -252,6 +252,7 @@ TEST(Bin, ACurveOutOfViewIsOneChordInLanesToo) {
       points.push_back({x-325, -315.f+150*k});
     }
     d.geometry = GeometryRef::generated(make_path32(std::move(verbs), std::move(points)));
+    d.transform = {64/650., 0, 0, 64/650., 0, 0};  // the frame is 64 across
     const auto f = frame({d});
     const auto lanes = build(*f, 0, 650, 650), each = build(*f, 0, 650, 650, {}, .05f, nullptr, false);
     ASSERT_TRUE(lanes && each);
