@@ -10,6 +10,7 @@ Two things decide whether that is true for an author. **The rules they must know
 
 ## Progress
 
+- [x] (2026-12-23) The 2D paint's signature agreed with the sessions of `C2` and `N5`, and published.
 - [x] (2026-12-23) The material's signature agreed with 3d-light, C5-3d-content and gpu-driven-rendering.
 - [x] (2026-12-23) `shaders/package/palladion/shader.slang` with the data texel, frame effect, frame filter and surface material, compiled for both targets in compute, the material in a fragment stage too; tests in `tools/shaders/tests/test_shader_module.py`. The engine's wrappers stay in `shaders/graph/palladion/graph/package.slang`, which exports the module on, so `N3`'s kernels are unchanged.
 - [ ] This plan read by `C12`'s writer, and once for buildability.
@@ -42,8 +43,19 @@ The names Python authors write (`P.Shader(...)` and where it is accepted) are se
 |---|---|---|
 | Data texel, frame effect, frame filter | `IDataTexel`, `IFrameEffect`, `IFrameFilter` | published; signatures as `N3` built them |
 | Surface material | `ISurfaceMaterial` | published; below |
-| 2D paint, layer filter | — | `C2`'s to add. Its one hard question: a step that the CPU's 2D executor draws needs the paint's colours, and the daemon runs no Slang on the CPU |
-| Look | — | `C4`'s to add |
+| 2D paint | `IPaint` | published; below. `C2` draws it |
+| Layer filter | — | light-transport's to add, over a layer's kept picture (render-research), with a declared reach |
+| Look | — | `C4`'s to add once its HDR work has a picture the owner chose. A function of the colour and the screen's peak, no position and no seed. Compiled into the composite and not made a table: `K6.b` measured a 65³ one up to 39 codes off |
+
+### The 2D paint, as agreed
+
+With light-transport, render-research and C2-shapes-svg:
+
+- **A paint has a kernel of its own that writes a picture, and the draw reads it one to one.** No package code runs in the 2D compose kernels: a driver gives a kernel the registers of its worst path at every pixel, and splitting rare paints out of them took one scene from 3.94 to 2.64 ms (light-transport). So a paint has no specialised form.
+- **It works the same wherever the coverage is computed.** The CPU's 2D member finds coverage only; colours are always the GPU's, on a Mac too. The exception is content that is blurred, painted on the CPU today: a package's paint inside it is refused by name until blurs are made on the GPU.
+- **It is not told where on the screen it is**, so every paint can be kept in its shape's space and read again as the shape moves. One fixed to the screen is a paint on a shape as large as the frame.
+- **It must answer outside the shape too,** and fade detail finer than the step it is given (`resolved`).
+- **On a stroke it can be told where along the stroke it is** (`kReadsStroke`), for hand-drawn lines. Refused by name until the renderer supplies it.
 
 ### The surface material (`B14`), as agreed
 
@@ -51,7 +63,7 @@ The names Python authors write (`P.Shader(...)` and where it is accepted) are se
 - **It is told a `MaterialPoint`**: position in the scene and in the surface's own space, normals, the eye's direction, two sets of (u, v), a colour and a value per vertex, and the change of each that a pattern needs filtering by. No lamp, shadow, sky, time, seed or pixel number. The record is not a memory format: its `float3`s have no common layout.
 - **It declares what it reads of the mesh** (`reads`), because the engine fetches only that, and a mesh without it is refused by name.
 - **It is handed on in 16 bytes** (`Material::packed`), pre-exposed. Bits that later kinds of material use are 0 today, and more parts go to a second block, so old records stay valid. The engine's own materials are never packed.
-- **`spread` travels with a normal**: how much the normals it stands for differ inside the pixel. `tangentNormal` finds it from how much shorter an averaged normal is, and leaves out what the rounding of 8 bits alone does.
+- **`spread` travels with a normal**: how much the normals it stands for differ inside the pixel. `tangentNormal` finds it from how much shorter an averaged normal is, and leaves out what the rounding of 8 bits alone does. The engine adds it to the square of the highlight's width, after the clamp of what the footprint gives (3d-light).
 - **Holes are no function.** A surface that cuts takes a texture over (u, v) and a threshold, which shadow rays and the raster of triangle numbers sample themselves (3d-light). A package's material on a transparent surface is refused by name until glass is shaded where its lists are folded.
 - **It runs between `engine.surfaces` and the lighting** (gpu-driven-rendering), over the tiles that hold its surfaces. A frame without such a material has no such pass.
 - **A stylised look of the light itself** (toon steps) is another point with another name, which a path tracer cannot serve. Not in this child.
@@ -70,7 +82,7 @@ Proposed shape; the number and the final spelling go through palladion-architect
 1. **No frame waits for a package's shaders and none is disturbed by them.** Loading goes by the one route `N3` left (a registry over the base snapshot, `add_implementation`, `freeze`, then warming), on an Owner thread. A shader that hangs or fails ends its own job with a message.
 2. **The key is never silently wrong.** Everything that can change a package kernel's output is in its node's hash: source as above, values, bound textures, seed. The scan refuses code that could read more: any pointer, binding, group memory or input it was not given, and a texture handle that did not come from `Params`.
 3. **The scan reads code that holds only the author's.** Where the engine's wrapper loads values through an address, the scanned build is one whose values are pushed; block size is no limit to a module that is never run.
-4. **Two forms, one picture.** A pointwise shader has a separate form that runs on any engine build and a specialised one inside the engine's pass, contraction off in both. **Which one runs is the engine's choice by time measured on that machine** and enters no key. A specialised form shares its registers with the engine's pass, and on NVIDIA a kernel that spills runs several times slower, so fusing is not assumed to win.
+4. **Two forms, one picture.** A frame effect has a separate form that runs on any engine build and a specialised one inside the engine's pass, contraction off in both. **Which one runs is the engine's choice by time measured on that machine** and enters no key. A specialised form shares its registers with the engine's pass, and on NVIDIA a kernel that spills runs several times slower, so fusing is not assumed to win.
 5. **A material has two forms for the same reason** (3d-light): one compiled against the engine's own layouts, for the build it was made with, and one that reads points the engine has written in a published packed layout, for any other. Until the second exists, a package from another engine build is refused by name, with the command that rebuilds it.
 6. **Nothing an author cannot see is left for them to choose.** A limit that remains (a texture's size, a repeat's maximum) is refused with the number and the line.
 
@@ -106,9 +118,8 @@ Each milestone is a landing. `C2`, `C4` and `C5` add their points from M1 on; wh
 2. 4.12, "The key": "the hash of its source" becomes the hash of its source closure and the type's name.
 3. 4.11, the checker's part 2: a handle must come from `Params`.
 4. Stage 2 of the table of insertion points: fixed, by `ISurfaceMaterial`.
+5. 4.11's "two compiled forms of a pointwise extension" and `N6`'s acceptance line "Specialised form": a 2D paint has its separate form alone, so the specialised one is the frame effect's (M4) and no longer `N5`'s to show.
 
 ## Open
 
-- How a paint reaches a step that the CPU draws (`C2`: light-transport, C2-shapes-svg, render-research).
-- Whether the look is a function of colour alone. If it is, the build could turn it into a table that costs the composite the same for every look (`C4`).
 - How a texture is named, stored and reached: C5-3d-content's proposal. `Tex2D` and `Sampler` stay the author's words.

@@ -6,13 +6,19 @@
 //    last. The scene gives each its value; one that moves is an expression of time there, so a shader never sees the time.
 //  - A function returns the same for the same arguments. It has no pointer, no global and no binding, and no derivative
 //    either (ddx, Sample): what a pixel covers is passed in.
-//  - `seed` is a random number's only source, and stays the same while the picture does.
+//  - `seed` is a random number's only source. It is the same in every frame that shows the same values: what should
+//    flicker takes a value that moves.
+//  - A pattern finer than a pixel has to fade to its mean, or it shimmers when it moves:
+//        lerp(mean, pattern, resolved(period, length(at.positionX)))
 //  - Colours are linear light in the sRGB primaries unless a point says otherwise.
 module shader;
 
 public typealias Tex2D = DescriptorHandle<Texture2D<float4>>;
 public typealias Tex2DUint = DescriptorHandle<Texture2D<uint>>;
 public typealias Sampler = DescriptorHandle<SamplerState>;
+
+// 1 where a pattern that repeats every `period` can be drawn by pixels `step` apart, 0 where it is as fine as they are.
+public float resolved(float period, float step) { return saturate(0.5 * period / max(step, 1e-30) - 1.0); }
 
 // ---- Data: one texel of a field, a generated texture, or a table of instances --------------------------------------
 
@@ -56,6 +62,29 @@ public interface IFrameFilter {
     static float4 eval(Params p, float2 pos, FrameIn frame, uint seed);
 }
 
+// ---- A 2D paint --------------------------------------------------------------------------------------------------------
+
+// A point of a shape. ...X and ...Y are the change to the next pixel to the right and below. The engine also asks for
+// points outside the shape, and may keep what it gets and move or scale it with the shape.
+public struct PaintPoint {
+    public float2 position, positionX, positionY;  // in the shape's own coordinates, y up
+    public float2 box, boxX, boxY;                 // (0, 0) to (1, 1) is its box, from its lowest x and y
+    // kReadsStroke: on a stroke, how far along the path the point lies, the path's length, and how far from the stroke's
+    // middle, as a share of its width: -0.5 to 0.5, to the left of the path positive. The steps are per pixel to the
+    // right and below. All 0 on a fill.
+    public float along, length, across;
+    public float2 alongStep, acrossStep;
+}
+public static const uint kReadsStroke = 16u;
+
+// The colour is sRGB-encoded and premultiplied, 0 to 1; the shape's opacity is the engine's to apply. `reads` is
+// kReadsStroke or 0.
+public interface IPaint {
+    associatedtype Params;
+    static const uint reads;
+    static float4 eval(Params p, PaintPoint at, uint seed);
+}
+
 // ---- A surface's material -----------------------------------------------------------------------------------------
 
 // What a material reads of the mesh beyond its shape. A mesh that lacks one is refused by name when the film is built.
@@ -64,8 +93,8 @@ public static const uint kReadsUv2 = 2u;
 public static const uint kReadsColor = 4u;
 public static const uint kReadsValue = 8u;
 
-// A normal, and how much the ones it stands for differ inside the pixel: the mean square of their angle to it. A
-// polished surface whose spread is left out sparkles.
+// A normal, and how much the ones it stands for differ inside the pixel: the mean square of their angle to it, over all
+// directions. A polished surface whose spread is left out sparkles.
 public struct SpreadNormal {
     public float3 direction;  // in the scene; its length does not matter
     public float spread;
@@ -91,22 +120,24 @@ public struct MaterialPoint {
     public float4 sample2(Tex2D texture, Sampler sampler) { return texture.SampleGrad(sampler, uv2, uv2X, uv2Y); }
 
     // The normal a normal map gives: `n` is its texel times 2 minus 1, x along u and y along falling v (glTF's), `scale`
-    // its strength.
+    // its strength. The map belongs to the front: from behind, what rises there sinks.
     public SpreadNormal tangentNormal(float3 n, float scale = 1.0) {
+        const float side = front ? 1.0 : -1.0;
         float3 t = tangent.xyz, b;
-        if (tangent.w != 0.0) b = cross(normal, t) * tangent.w;
+        if (tangent.w != 0.0) b = cross(normal * side, t) * tangent.w;
         else {
-            // From how position and (u, v) change across the pixel.
+            // How u and v rise along the surface, from their change across the pixel. The sign is that of the pixel's own
+            // turn about the normal, so a mirrored (u, v) needs nothing more.
             const float3 across = cross(positionY, normal), down = cross(normal, positionX);
             t = across * uvX.x + down * uvY.x;
             b = -(across * uvX.y + down * uvY.y);
             const float size = max(dot(t, t), dot(b, b));
-            const float inverse = size > 0.0 ? rsqrt(size) : 0.0;
+            const float inverse = size > 0.0 ? (dot(positionX, across) < 0.0 ? -rsqrt(size) : rsqrt(size)) : 0.0;
             t *= inverse;
             b *= inverse;
         }
         SpreadNormal o;
-        const float3 turned = t * (n.x * scale) + b * (n.y * scale) + normal * n.z;
+        const float3 turned = (t * n.x + b * n.y) * (scale * side) + normal * n.z;
         o.direction = dot(turned, turned) > 1e-12 ? turned : normal;
         // Normals that were averaged are shorter. Less than kRoundingOfMap is only the rounding of 8 bits.
         o.spread = saturate(2.0 * (1.0 - length(n)) - kRoundingOfMap) * scale * scale;
@@ -132,11 +163,12 @@ public struct Material {
         m.emit(light);
         return m;
     }
-    // Another normal than the point's.
+    // Another normal than the point's; one without a direction leaves the point's.
     public Material withNormal(SpreadNormal n) {
+        const float size = dot(n.direction, n.direction);
         Material m = this;
         m.bent = n;
-        m.bends = true;
+        m.bends = size > 1e-30 && size < 1e30;  // and so not for what is no number
         return m;
     }
     public Material withNormal(float3 direction, float spread = 0.0) {
@@ -156,7 +188,7 @@ public struct Material {
     // For the engine: the 16 bytes a surface's material is handed on in, `exposure` times its radiance.
     public uint4 packed(float exposure) {
         const uint3 b = uint3(sqrt(base) * 1023.0 + 0.5);
-        const uint4 u = uint4(float4(metal, roughness, sqrt(saturate(bent.spread)), open) * 255.0 + 0.5);
+        const uint4 u = uint4(float4(metal, roughness, bends ? sqrt(saturate(bent.spread)) : 0.0, open) * 255.0 + 0.5);
         const uint flags = bends ? kBends : 0u;
         return uint4(b.x | b.y << 10 | b.z << 20 | (flags & 3u) << 30, u.x | u.y << 8 | u.z << 16 | u.w << 24,
                      sharedExponent(radiance * exposure), (bends ? octahedral(bent.direction) : 0u) | (flags >> 2) << 28);

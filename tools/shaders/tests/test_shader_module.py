@@ -132,6 +132,37 @@ def test_a_material_compiles_for_both_targets(tmp_path, name, text):
     assert 87 not in ops, "a sample without its level or gradient"
 
 
+PAINT = """
+import palladion.shader;
+struct HatchParams { float4 ink; float period; };
+struct Hatch : IPaint {
+    typealias Params = HatchParams;
+    static const uint reads = kReadsStroke;
+    static float4 eval(HatchParams p, PaintPoint at, uint seed) {
+        const float wave = 0.5 + 0.5 * sin(6.2831853 * (at.position.x + at.along) / p.period);
+        return p.ink * lerp(0.5, wave, resolved(p.period, length(float2(at.positionX.x, at.positionY.x))));
+    }
+}
+struct PaintPush { HatchParams params; float4 at; uint seed; DescriptorHandle<RWTexture2D<float4>> picture; };
+[[vk::push_constant]] ConstantBuffer<PaintPush> g;
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csPaint(uint3 t : SV_DispatchThreadID) {
+    PaintPoint at = {};
+    at.position = g.at.xy + float2(t.xy) * float2(g.at.z, -g.at.z);
+    at.positionX = float2(g.at.z, 0.0);
+    at.positionY = float2(0.0, -g.at.z);
+    if (Hatch::reads == kReadsStroke) at.along = g.at.w;
+    g.picture[t.xy] = Hatch::eval(g.params, at, g.seed);
+}
+"""
+
+
+def test_a_paint_compiles_for_both_targets(tmp_path):
+    spv, metal = gpu(tmp_path, "paint", PAINT)
+    assert spv and "[[" in metal
+
+
 MISUSE = """
 import palladion.shader;
 struct NoParams { float x; };
@@ -188,14 +219,18 @@ export __extern_cpp void roundTrip(float* in, float* out, uint* words) {
 """
 
 
-def test_a_packed_material_reads_back(tmp_path):
-    src = tmp_path / "round.slang"
-    src.write_text(ROUND_TRIP)
-    lib = tmp_path / "libround.so"
+def on_the_cpu(tmp_path: Path, text: str, name: str):
+    """The function `name` of a Slang module, compiled for this processor."""
+    src, lib = tmp_path / f"{name}.slang", tmp_path / f"lib{name}.so"
+    src.write_text(text)
     r = subprocess.run([SLANGC, str(src), "-I", str(MODULES), "-target", "shader-sharedlib", "-o", str(lib)],
                        capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
-    call = ctypes.CDLL(str(lib)).roundTrip
+    return getattr(ctypes.CDLL(str(lib)), name)
+
+
+def test_a_packed_material_reads_back(tmp_path):
+    call = on_the_cpu(tmp_path, ROUND_TRIP, "roundTrip")
 
     def through(values: list[float]) -> tuple[list[float], list[int]]:
         i, o, w = (ctypes.c_float * 14)(*values), (ctypes.c_float * 14)(), (ctypes.c_uint32 * 4)()
@@ -235,6 +270,63 @@ def test_a_packed_material_reads_back(tmp_path):
             n = [sign * float(k == axis) for k in range(3)]
             o, _ = through([0.5] * 5 + [0] * 3 + n + [0, 1, 1])
             assert o[8:11] == n
+    # No direction, or none that is a number: the point's own normal.
+    for n in ([0.0] * 3, [math.nan, 0.0, 1.0], [math.inf, 0.0, 0.0]):
+        o, w = through([0.5] * 5 + [0] * 3 + n + [0.5, 1, 1])
+        assert o[8:12] == [0.0, 0.0, 1.0, 0.0] and w[3] == 0
     # What lies outside a value's meaning is held to it, and light past the largest the record holds is the largest.
     o, _ = through([-1, 2, 0.5, 3, -1, 1e9, -5, 0, 0, 0, 1, 9, 7, 1])
     assert o[:2] == [0.0, 1.0] and o[3:8] == [1.0, 0.0, 65408.0, 0.0, 0.0] and o[11:13] == [1.0, 1.0]
+
+
+TANGENT = """
+import palladion.shader;
+export __extern_cpp void tangentNormal(float* in, float* out) {
+    MaterialPoint p = {};
+    p.positionX = float3(in[0], in[1], in[2]);
+    p.positionY = float3(in[3], in[4], in[5]);
+    p.normal = float3(in[6], in[7], in[8]);
+    p.uvX = float2(in[9], in[10]);
+    p.uvY = float2(in[11], in[12]);
+    p.tangent = float4(in[13], in[14], in[15], in[16]);
+    p.front = in[17] != 0.0;
+    const SpreadNormal n = p.tangentNormal(float3(in[18], in[19], in[20]), 1.0);
+    const float3 d = normalize(n.direction);
+    out[0] = d.x; out[1] = d.y; out[2] = d.z; out[3] = n.spread;
+}
+"""
+
+
+def test_a_normal_map_turns_the_normal_the_way_its_uv_lies(tmp_path):
+    """A plane seen from anywhere, its (u, v) turned, scaled and mirrored, with and without the mesh's own tangent, from
+    in front and from behind: x of the map leans along rising u, y along falling v, and the back is the front reversed."""
+    call = on_the_cpu(tmp_path, TANGENT, "tangentNormal")
+    rnd = random.Random(7)
+    dot = lambda a, b: sum(x * y for x, y in zip(a, b))
+    cross = lambda a, b: [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    unit = lambda a: [x / math.sqrt(dot(a, a)) for x in a]
+    for case in range(2000):
+        n = unit([rnd.gauss(0, 1) for _ in range(3)])  # the front's normal
+        u = unit(cross(n, [rnd.gauss(0, 1) for _ in range(3)]))
+        hand = rnd.choice((1.0, -1.0))
+        minus_v = [hand * x for x in cross(n, u)]  # along falling v
+        front = case % 3 != 0
+        shown = n if front else [-x for x in n]
+        # The camera looks against the shown normal, slanted, its pixels right and down.
+        eye = unit([a + 0.6 * b for a, b in zip(shown, unit([rnd.gauss(0, 1) for _ in range(3)]))])
+        right = unit(cross([rnd.gauss(0, 1) for _ in range(3)], eye))
+        down = cross(right, eye)
+        assert dot(cross(right, down), eye) < 0
+        on_plane = lambda d: [1e-3 * (a - b * dot(d, n) / dot(eye, n)) for a, b in zip(d, eye)]
+        px, py = on_plane(right), on_plane(down)
+        scale = rnd.uniform(0.2, 9.0)
+        uv = lambda d: (scale * dot(d, u), -scale * dot(d, minus_v))
+        m = unit([rnd.uniform(-1, 1), rnd.uniform(-1, 1), 1.5])
+        want = [m[0] * a + m[1] * b + m[2] * c for a, b, c in zip(u, minus_v, n)]
+        if not front:
+            want = [-x for x in want]
+        tangent = [*u, hand] if case % 2 else [0.0] * 4
+        out = (ctypes.c_float * 4)()
+        call((ctypes.c_float * 21)(*px, *py, *shown, *uv(px), *uv(py), *tangent, float(front), *m), out)
+        assert math.dist(want, out[:3]) < 2e-3, (case, front, tangent, want, out[:3])
+        assert out[3] == 0.0  # a map's texel of length 1 stands for one normal
