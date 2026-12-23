@@ -44,7 +44,9 @@ bool casts(const scene::FrameDescription&);
 
 /// How many rays a surface asks for each lamp: those that it shares with neighbours (2 or 4), and those of its own where it
 /// has none to share with. It is the preset's choice, by the group that it names for the kind: kRays, the first where a
-/// preset names none.
+/// preset names none. At 4K 2 shared rays leave the picture as near to many as 4 do (OKLab times 100, mean: classroom .075 and
+/// .075, diorama .019 and .017, gearbox .073 and .072), at 1080p a sixth further off, so a preset of more than 1440 lines
+/// takes 2 (source::make_preset).
 struct Rays {
   std::uint32_t shared, own;
 };

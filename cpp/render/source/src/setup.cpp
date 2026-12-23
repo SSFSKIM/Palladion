@@ -96,6 +96,12 @@ std::shared_ptr<const graph::ResolvedPreset> make_preset(std::string_view name, 
     throw std::runtime_error("no built-in preset \"" + std::string(name) + "\" (built-in:" + known + ")");
   }
   if (change) change(*preset);
+  // Where a pixel is that small two shared rays are as near the truth as four (shadows.h's kRays), whatever a preset's name.
+  if (std::uint64_t(preset->settings->output_width) * preset->settings->output_height > 2560 * 1440)
+    for (auto& line : preset->class_preferences)
+      if ((line->node == shadows::kLampSharesKind || line->node == shadows::kLampSharesFromFirst) &&
+          line->implementations == std::vector{shadows::group_of(shadows::kRays[0])})
+        line->implementations = {shadows::group_of({2, 16})};
   std::string why;
   auto resolved = graph::resolve_preset(*preset, registry, device.deviceClass(), device.facts(), &why);
   if (!resolved) throw std::runtime_error(why);
