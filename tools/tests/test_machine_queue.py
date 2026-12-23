@@ -85,7 +85,7 @@ def test_waiters_start_in_order_of_arrival_and_a_landing_before_them(tmp_path):
     assert q.waiting() == [] and q.running() == []
 
 
-def test_a_short_job_takes_the_next_gap_and_the_next_short_one_waits_for_a_long(tmp_path, clock):
+def test_short_jobs_take_the_next_gap_until_they_have_used_it_up(tmp_path, clock):
     q = queue(tmp_path, clock)
     short = lambda run, **kw: mq.Who(run, "j", mq.SHORT_MIN, arrived=clock.now(), **kw)  # noqa: E731
     with q.ticket(who(clock, "long")) as long:
@@ -94,9 +94,18 @@ def test_a_short_job_takes_the_next_gap_and_the_next_short_one_waits_for_a_long(
             assert q.waiting(s) == [land, s, long]
         assert not q.goes_first(short("s", timed=True)) and not q.goes_first(short("s", landing=True))
         assert not q.goes_first(who(clock, "s", limit=mq.SHORT_MIN + 1))
-        q.take(short("one"), quiet).close()
+        for used in range(0, mq.SHORT_RUN_S, 100):
+            assert q.goes_first(short("next")) and q.short_used() == used
+            s = q.take(short("one"), quiet)
+            clock.sleep(30)  # it waits for a CI job: not its own time
+            s.begin()
+            clock.sleep(100)
+            s.close()
+            clock.sleep(5)
         assert not q.goes_first(short("two"))
-    # a second one has only its place by arrival until a while after the first, and then moves up
+        (q.q / "short").write_text(json.dumps({"end": clock.now()}))  # an older checkout's: one was the whole gap
+        assert not q.goes_first(short("two"))
+    # the next one has only its place by arrival until a while after the last, and then moves up
     order = []
     held = q.try_slot(who(clock, "busy"))
     with q.ticket(who(clock, "long")) as long:
@@ -272,9 +281,10 @@ def test_a_landing_waits_for_no_turn_and_ends_one(tmp_path, clock):
 
 def test_short_jobs_stand_in_order_of_arrival(tmp_path, clock):
     q, at = queue(tmp_path, clock), lambda s: mq.Who("s", "j", 1, arrived=clock.now() + s)
+    up = mq.Who("up", "j", 1, arrived=clock.now() + 20, ahead_h=3)
     with q.ticket(at(9), True) as c, q.ticket(at(-9000), True) as a, q.ticket(at(0), True) as b, \
-            q.ticket(at(-86400)) as long:
-        assert q.waiting() == [a, b, c, long]
+            q.ticket(at(-86400)) as long, q.ticket(up, True) as moved:
+        assert q.waiting() == [moved, a, b, c, long]
 
 
 def test_a_job_moved_up_goes_before_earlier_ones_but_after_landings_and_short_jobs(tmp_path, clock):

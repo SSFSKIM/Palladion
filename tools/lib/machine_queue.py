@@ -11,8 +11,8 @@ while it runs, and the next one starts as it ends. Every waiter leaves a ticket 
   slots/queue/stretch     since when the other projects' CI has been held off without a break
 
 Places. A landing's jobs come first, then arrival order; nothing that runs is interrupted. An untimed
-job of at most SHORT_MIN takes the next gap instead of waiting hours behind long ones, one such job
-to a gap (SHORT_GAP_S), so it costs those in line at most SHORT_MIN each time. A ticket
+job of at most SHORT_MIN takes the next gap instead of waiting hours behind long ones. Such jobs
+follow one another there until they have run for SHORT_RUN_S together; then a long one has its turn. A ticket
 is flocked by its waiter from before it can be seen, so one whose process is gone is recognised and
 removed by whoever looks next (a suspended one is passed over until it looks again), and a waiter keeps its place for as long as its process lives on the
 machine: a gate node runs detached there, so neither a dropped link nor a sleeping driver costs it.
@@ -55,7 +55,8 @@ POLL_S = 2.0
 FIRST_POLL_S = 0.25  # the first in line's: a gate from before the queue takes no ticket and looks every 3 s
 STALL_S = 60  # a waiter that has not looked for this long is suspended: others go past it
 SHORT_MIN = 2  # an untimed job with a limit up to this is short ...
-SHORT_GAP_S = 60  # ... and goes first, unless another short one ended this recently: then it is a long one's turn
+SHORT_RUN_S = 600  # ... and goes first, until those before it in this gap have run for this long together:
+SHORT_GAP_S = 60  # then it is a long one's turn, for this long after the last of them
 KEEP_S = 60  # how long a landing keeps the machine between two of its jobs
 TURN_LOOK_S = 180  # a CI turn with no job seen by then is over: nothing was waiting
 TURN_GAP_S = 90  # nor is one between two of its jobs: the next follows within seconds, or a minute for a guest
@@ -190,9 +191,8 @@ class Queue:
         name then sorts so for every waiter, those that know no short jobs included. Its number is in
         seconds and the others' in milliseconds, so it is the smaller, and the earlier short job's
         smaller still."""
-        name = (f"{0 if who.landing else 1}-"
-                f"{int(who.arrived) if first else int((who.arrived - 3600 * who.ahead_h) * 1000):015d}-"
-                f"{os.getpid()}-{secrets.token_hex(4)}")
+        at = who.arrived - 3600 * who.ahead_h
+        name = f"{0 if who.landing else 1}-{int(at if first else at * 1000):015d}-{os.getpid()}-{secrets.token_hex(4)}"
         tmp = self.q / f".{name}.tmp"
         with open(tmp, "w") as f:
             fcntl.flock(f, fcntl.LOCK_EX)  # before it has its name: a ticket seen unlocked is a dead one
@@ -232,8 +232,14 @@ class Queue:
         return sorted(out, key=lambda n: (not kept or read_json(self.q / n).get("run") != kept, n))
 
     def goes_first(self, who: Who) -> bool:
-        """Whether a short job takes the next gap: not when another one has just had one."""
-        return who.short and not 0 <= self.now() - float(read_json(self.q / "short").get("end", 0)) < SHORT_GAP_S
+        """Whether a short job takes the next gap: not when short ones have just used one up."""
+        return who.short and self.short_used() < SHORT_RUN_S
+
+    def short_used(self) -> float:
+        """How long short jobs have run in this gap, in seconds: 0 once none has ended for SHORT_GAP_S.
+        An older checkout's says no `used` and counts as the whole gap, as it takes it to be."""
+        st = read_json(self.q / "short")
+        return float(st.get("used", SHORT_RUN_S)) if 0 <= self.now() - float(st.get("end", 0)) < SHORT_GAP_S else 0
 
     def kept(self) -> str:
         """The landing the machine is kept for just now, between two of its jobs, or ""."""
@@ -257,10 +263,13 @@ class Queue:
         return None
 
     def left(self, s: Slot) -> None:
+        began = float(read_json(self.q / f"running-{s.i}").get("began", self.now()))
         with contextlib.suppress(FileNotFoundError):
             (self.q / f"running-{s.i}").unlink()
         if s.who.short:
-            write_json(self.q / "short", {"end": self.now()})
+            st = read_json(self.q / "short")  # measured from when it began: the gap may have been over by its end
+            used = float(st.get("used", SHORT_RUN_S)) if 0 <= began - float(st.get("end", 0)) < SHORT_GAP_S else 0
+            write_json(self.q / "short", {"end": self.now(), "used": used + self.now() - began})
         if s.who.landing and self.slots == 1 and self.announce_file and not s.run_over:
             write_json(self.q / "landing", {"run": s.who.run, "until": self.now() + KEEP_S})
         if self.turn:
