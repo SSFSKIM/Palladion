@@ -34,7 +34,7 @@ std::shared_ptr<PackageSource> FilmSource::open(std::size_t shot) const {
   if (!workers || workers->scene->duration() != s.duration)
     throw std::runtime_error("its package is not the one that its " + std::to_string(s.duration) + " frames were planned from");
   return std::make_shared<PackageSource>(workers, s.frames, with_.registry, with_.preset, with_.store, with_.roots,
-                                         ViewBounds::Whole, Positions::Runs, s.keys, with_.kept, plans_);
+                                         ViewBounds::Whole, Positions::Runs, s.keys, with_.kept, plans_, with_.flat);
 }
 
 FilmSource::Opening FilmSource::opening(std::size_t shot) {

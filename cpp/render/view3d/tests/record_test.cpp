@@ -462,12 +462,12 @@ TEST(View3dRecord, TailSortFollowsTheDeviceWithinTheSamePreset) {
     register_graph_tuning(r);
     register_view3d(r, ViewStorage::Recyclable, count);
     const auto base = r.freeze();
-    register_other_tail32(r, count);
+    register_other_tail_sort(r, count);
     const auto expanded = r.freeze();
     for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
       const bool vulkan = cls == gpu::DeviceClass::VulkanCore;
       const std::string id = view_implementation(cls, count);
-      const std::string other = vulkan ? ".serial32" : ".parallel32";
+      const std::string other = vulkan ? ".serial" : ".parallel";
       const auto facts = gpu::trace::factsFor(cls);
       const auto p = builtin_preset("preview", *base);
       ASSERT_TRUE(p);

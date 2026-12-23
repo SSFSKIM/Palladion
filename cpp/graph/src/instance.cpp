@@ -123,6 +123,12 @@ constexpr std::uint32_t kFrameUnit = ~0u;
 
 std::uint64_t align256(std::uint64_t b) { return (b + 255) / 256 * 256; }
 
+/// Whether a slot is one of the frame's stream regions, which CPU work writes before the recording: a Stream slot but a
+/// table (PassTemplate::table), which each recording holds and writes itself.
+bool stream_region(const gpu::SlotDecl& d) {
+  return d.own == gpu::Ownership::FrameLocal && d.kind == gpu::SlotKind::Bytes && d.memory == gpu::Memory::Stream && !d.recorded;
+}
+
 constexpr const char* kPastKeyRoom =
     " is past the slot key's room (a frame holds at most 65,534 nodes, a form 8 components, a component 1,024 parts, a "
     "fragment 16,384 slot templates: instance.h, above SlotSite)";
@@ -2263,8 +2269,11 @@ class Build {
     s.node = work.node;
     s.index = w;
     s.component = t;
-    if (st.kind == gpu::SlotKind::Bytes && st.memory == gpu::Memory::Stream)
+    if (st.kind == gpu::SlotKind::Bytes && st.memory == gpu::Memory::Stream) {
       s.reserve = work.sizes.reserve[t] ? work.sizes.reserve[t] : d.bytes;
+      // A table: one row so far; lay_tables gives it its rows, once every pass is emitted.
+      d.recorded = std::ranges::any_of(work.fragment->passes, [&](const PassTemplate& p) { return p.table == t; });
+    }
     const std::uint32_t slot = add_slot(a, d, s, {}, ctx_.plan->nodes[work.node].shape.kind + "#" +
                                                          std::to_string(work.node) + (work.shadow ? ".shadow." : ".") + st.role);
     a.own[{w, t}] = slot;
@@ -3453,6 +3462,7 @@ class Build {
       u.labels.passes.push_back(pd.label);
       u.passes.push_back(std::move(pd.site));
     }
+    if (std::string e = lay_tables(u); !e.empty()) return e;
     u.empty_bracket = ctx_.empty_bracket ? (ctx_.handover_bracket ? 2 : 0) : -1;
     {
       std::size_t start = 0;
@@ -3707,6 +3717,34 @@ class Build {
                           [&](std::uint32_t q) { return I_.answers[q].product == u.bindings.slots[s].product; }) &&
               std::find(u.after.begin(), u.after.end(), v) == u.after.end())
             u.after.push_back(v);
+    }
+    return {};
+  }
+
+  /// The tables of the unit's works (PassTemplate::table), once its passes stand: each pass that names one gets the next
+  /// row of it, and each table the bytes of its rows.
+  std::string lay_tables(Unit& u) {
+    std::vector<std::uint32_t> rows(u.graph.slots.size());
+    for (std::uint32_t p = 0; p < u.passes.size(); ++p) {
+      PassSite& site = u.passes[p];
+      if (site.kind != PassSite::Kind::Work) continue;
+      const PassTemplate& pt = I_.works[site.work].fragment->passes[site.tmpl];
+      if (!pt.table) continue;
+      for (std::size_t t = 0; t < pt.uses.size(); ++t)
+        if (pt.uses[t].slot.space == SlotRef::Space::Own && pt.uses[t].slot.index == *pt.table)
+          site.row = rows[u.graph.uses[u.graph.passes[p].firstUse + site.uses[t].at(0)].slot]++;
+    }
+    for (std::uint32_t s = 0; s < rows.size(); ++s) {
+      if (!rows[s]) continue;
+      gpu::SlotDecl& d = u.graph.slots[s];
+      const std::uint64_t row = I_.works[u.slots[s].index].sizes.slots[u.slots[s].component], stride = table_stride(row);
+      const std::uint64_t most = limit_ ? limit_ : std::numeric_limits<std::uint64_t>::max();
+      if (stride < row || stride > most / rows[s])
+        return refuse(Refusal::Kind::Unsizable, u.slots[s].node,
+                      "table " + u.labels.slots[s] + ": " + std::to_string(rows[s]) + " passes read a row of " +
+                          std::to_string(row) + " bytes each, together more than one slot holds (" + std::to_string(most) + ")");
+      d.bytes = std::max<std::uint64_t>(stride * rows[s], 4);
+      u.slots[s].reserve = d.bytes;
     }
     return {};
   }
@@ -4358,7 +4396,7 @@ bool prepare(const Instance& inst, std::uint32_t ui, gpu::Frame& frame, [[maybe_
   std::set<std::uint32_t> fresh;  // works with a Stream slot the units it continues did not leave written as it would
   for (std::uint32_t s = 0; s < u.graph.slots.size(); ++s) {
     const gpu::SlotDecl& d = u.graph.slots[s];
-    if (d.own != gpu::Ownership::FrameLocal || d.kind != gpu::SlotKind::Bytes || d.memory != gpu::Memory::Stream) continue;
+    if (!stream_region(d)) continue;
     const auto was = u.continues ? u.written.find(d.key) : u.written.end();
     if (was != u.written.end() && was->second.bytes != d.bytes) {
       if (error)
@@ -4405,6 +4443,7 @@ class CountingEncoder final : public gpu::PassEncoder {
   std::uint64_t address(std::uint32_t use) const override { return inner->address(use); }
   std::uint64_t handle(std::uint32_t use) const override { return inner->handle(use); }
   gpu::Location location(std::uint32_t use) const override { return inner->location(use); }
+  std::span<std::byte> stream(std::uint32_t use) const override { return inner->stream(use); }
   void dispatch(gpu::Pipeline* pl, const void* push, std::uint32_t bytes, std::uint32_t x, std::uint32_t y,
                 std::uint32_t z) override {
     if (x && y && z) ++*dispatches;  // a dispatch of zero groups records nothing
@@ -4487,6 +4526,7 @@ class CheckedEncoder final : public gpu::PassEncoder {
   std::uint64_t address(std::uint32_t use) const override { return in_->address(use); }
   std::uint64_t handle(std::uint32_t use) const override { return in_->handle(use); }
   gpu::Location location(std::uint32_t use) const override { return in_->location(use); }
+  std::span<std::byte> stream(std::uint32_t use) const override { return in_->stream(use); }
   void dispatch(gpu::Pipeline* p, const void* push, std::uint32_t bytes, std::uint32_t x, std::uint32_t y,
                 std::uint32_t z) override {
     in_->dispatch(p, push, bytes, x, y, z);
@@ -4541,13 +4581,16 @@ class CheckedEncoder final : public gpu::PassEncoder {
   const RecordingReach* reach_;
 };
 
-/// The list a unit with a slot that holds no header hands its record callbacks (RecordContext::list): its compute,
-/// render and native passes open a CheckedEncoder over the layer's; every other call is the layer's list's.
+/// The list a unit with a slot that holds no header hands its record callbacks (RecordContext::list), and under
+/// InstanceContext::lifetime_fill any unit: its compute, render and native passes open a CheckedEncoder over the
+/// layer's; every other call is the layer's list's.
 class CheckedList final : public gpu::List {
  public:
-  CheckedList(gpu::List& in, const Unit& u) : in_(&in), u_(&u) {}
+  CheckedList(gpu::List& in, const Unit& u, std::uint32_t fill) : in_(&in), u_(&u), fill_(fill) {}
   /// The context of the pass being recorded, whose refusal a refused bump is.
   const RecordingReach* reach = nullptr;
+  /// That context, whose row of a table a pass opens filled with the pattern under lifetime_fill.
+  const RecordContext* context = nullptr;
   gpu::PassEncoder* compute(std::uint32_t pass) override { return checked(in_->compute(pass), pass); }
   gpu::PassEncoder* render(std::uint32_t pass, std::span<const gpu::Attachment> a, gpu::RenderArea area) override {
     return checked(in_->render(pass, a, area), pass);
@@ -4570,11 +4613,17 @@ class CheckedList final : public gpu::List {
  private:
   gpu::PassEncoder* checked(gpu::PassEncoder* e, std::uint32_t pass) {
     if (!e || !reach) return e;
+    if (fill_ && context) {
+      const std::span<std::byte> row = context->table(*e).bytes;
+      const std::uint32_t word = lifetime_fill_pattern(fill_, context->row);
+      for (std::size_t k = 0; k < row.size(); k += 4) std::memcpy(row.data() + k, &word, std::min<std::size_t>(4, row.size() - k));
+    }
     encoder_.emplace(*e, *u_, pass, *reach);  // a list's passes are open one at a time
     return &*encoder_;
   }
   gpu::List* in_;
   const Unit* u_;
+  std::uint32_t fill_;
   std::optional<CheckedEncoder> encoder_;
 };
 
@@ -4596,9 +4645,10 @@ bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::R
   if (l >= g.lists.size()) return fail("list " + std::to_string(l) + " is not one of the unit's " + std::to_string(g.lists.size()));
   gpu::List* list = rec.list(l);
   if (!list) return fail("list " + std::to_string(l) + " is not open");
-  // Only a unit with a slot that holds no header hands its callbacks a checking list; any other, the layer's.
+  // Only a unit with a slot that holds no header hands its callbacks a checking list; any other, the layer's (and all
+  // of them under lifetime_fill, for the rows of their tables).
   std::optional<detail::CheckedList> checked;
-  if (!u.no_header.empty()) checked.emplace(*list, u);
+  if (!u.no_header.empty() || ctx.lifetime_fill) checked.emplace(*list, u, ctx.lifetime_fill);
   gpu::List& handed = checked ? static_cast<gpu::List&>(*checked) : *list;
   for (std::uint32_t p = g.lists[l].firstPass; p < g.lists[l].firstPass + g.lists[l].passCount; ++p) {
     const PassSite& site = u.passes[p];
@@ -4644,7 +4694,8 @@ bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::R
       rc.region = site.region;
       rc.chunk = site.chunk;
       rc.needed = site.needed;
-      if (checked) checked->reach = &rc.recording;
+      rc.row = site.row;
+      if (checked) checked->reach = &rc.recording, checked->context = &rc;
       work.exec->record(rc);
       if (!rc.refusal().empty()) {
         if (refusal) *refusal = Refusal{Refusal::Kind::Defect, work.node};
@@ -4681,7 +4732,8 @@ bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::R
         rc.region = site.region;
         rc.chunk = site.chunk;
         rc.needed = site.needed;
-        if (checked) checked->reach = &rc.recording;
+        rc.row = site.row;
+        if (checked) checked->reach = &rc.recording, checked->context = &rc;
         gpu::PassEncoder* enc = rc.open();
         if (!enc) return fail(pass_name(u, p) + " was refused");
         enc->end();
@@ -4784,11 +4836,7 @@ std::optional<std::uint32_t> cutoff(const UnitOutcome& outcome) {
   return std::nullopt;
 }
 
-std::uint64_t growth(const Unit& u, const gpu::Frame& f) {
-  const std::uint64_t need = u.reservation.total();
-  const std::uint64_t free = f.reserved() > f.used() ? f.reserved() - f.used() : 0;
-  return need > free ? need - free : 0;
-}
+std::uint64_t growth(const Unit& u, const gpu::Frame& f) { return f.shortfall(u.graph); }
 
 namespace {
 
@@ -4982,7 +5030,7 @@ Instantiated retry(const Instance& prev, std::span<const UnitOutcome> outcomes, 
         std::any_of(outcomes[ui].begin(), outcomes[ui].end(), [](const SegmentOutcome& o) { return o.submitted; });
     for (std::uint32_t s = 0; s < u.graph.slots.size(); ++s) {
       const gpu::SlotDecl& d = u.graph.slots[s];
-      if (d.own != gpu::Ownership::FrameLocal || d.kind != gpu::SlotKind::Bytes || d.memory != gpu::Memory::Stream) continue;
+      if (!stream_region(d)) continue;
       if (prepared) written[d.key] = stream_write(prev.works[u.slots[s].index], d.bytes);
       else written.erase(d.key);
     }
@@ -5046,6 +5094,7 @@ std::string Instance::print() const {
                 std::to_string(std::uint32_t(d.texture.format)) + " x" + std::to_string(d.texture.samples);
       if (d.own == gpu::Ownership::FrameLocal) o += " key " + std::to_string(d.key);
       o += std::string(d.carried ? " carried" : "") + (d.kept ? " kept" : "") + (d.produced ? " produced" : "") +
+           (d.recorded ? " table" : "") +
            " last-seg " + std::to_string(u.slots[s].last_segment) + "\n";
     }
     for (std::size_t sg = 0; sg < g.segments.size(); ++sg) {

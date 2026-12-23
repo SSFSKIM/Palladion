@@ -76,7 +76,8 @@ std::uint64_t declared_filter_ps(gpu::DeviceClass c, std::uint32_t radius, std::
 // makes (count, and the same modules and entries in the same order as the warmed set holds them), on each class.
 TEST_P(Trace, WarmDeclarationsAreWhatWarmingMakes) {
   const std::vector<PipelineDecl> decls = warm_declarations(*world(), td_->device());
-  ASSERT_EQ(decls.size(), ex_.pipelines->created());
+  ASSERT_EQ(decls.size(), ex_.pipelines->size());
+  EXPECT_EQ(ex_.pipelines->created() + repeated_pipelines(*world(), td_->device()).size(), decls.size());
   std::vector<std::pair<const gpu::ShaderModule*, std::string>> warmed, declared;
   const auto add = [](auto& to, const std::vector<gpu::Pipeline*>& ps) {
     for (const gpu::Pipeline* p : ps) to.push_back({&p->module(), p->label()});
@@ -94,8 +95,8 @@ TEST_P(Trace, WarmDeclarationsAreWhatWarmingMakes) {
   EXPECT_LT(distinct_modules(decls), decls.size());  // modules are shared: the count is not the pipelines'
 }
 
-// What a Vulkan first process of graph-cost's persistent-cache arm finds in its own empty cache: one pipeline the class
-// names twice, the byte encode's kernel, which g.tobytes and then g.encode both declare.
+// What warming makes once for two: one pipeline the class names twice, the byte encode's kernel, which g.tobytes and then
+// g.encode both declare.
 TEST_P(Trace, OnePipelineIsDeclaredTwice) {
   const std::vector<RepeatedPipeline> r = repeated_pipelines(*world(), td_->device());
   ASSERT_EQ(r.size(), 1u);
@@ -1421,6 +1422,9 @@ TEST_P(Trace, TheCutWriteArmRuns) { cut_write_arm(ex_); }
 // GraphCheck.DefinedByAnother's arm on the trace device: its runs complete, and a fill goes before each ink's pixels.
 TEST_P(Trace, TheDefinedArmRuns) { defined_arm(ex_); }
 
+// GraphCheck.TableAPassWritesAsItIsRecorded's arm on the trace device: its runs complete, the sum cut into chunks.
+TEST_P(Trace, TheTableArmRuns) { table_arm(ex_); }
+
 // GraphCheck.Recycle's arm on the trace device: every gpu_subset() cell of the class plans, instantiates, records and
 // completes recycled and staged, recycling every view of the recycled run in one group in each attempt, and an
 // overflow cell is retried once. The trace device runs no kernel, so the hook writes what a view's resolve writes on a
@@ -2396,7 +2400,7 @@ TEST_P(Trace, TheSaltedWorldIsTheWorldOnSaltedCode) {
   }
   const Dispatched u = dispatch_every(ex_);
   EXPECT_EQ(u.error, "");
-  EXPECT_EQ(u.distinct, u.held);
+  EXPECT_EQ(u.distinct, ex_.pipelines->created());
   EXPECT_EQ(u.by_all, u.held);
   std::string missing;
   for (const std::string& l : u.undispatched) missing += " " + l;
