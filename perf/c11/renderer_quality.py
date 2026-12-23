@@ -219,12 +219,16 @@ if __name__ == "__main__":
     elif args.films:
         films(args.films, shots())
     elif args.solids:
-        for name in solids():
+        found = {}
+        for name in solids():  # one at a time: a shot's lossless 4K files are many gigabytes
             package(name, args.solids)
-        films(args.solids, solids(), "--sink", "readback", suffix="mkv")
-        tasks = [(n, h) for n in solids() for h in HEIGHTS]
-        with ProcessPoolExecutor(args.jobs) as pool:
-            found = {f"{n} {h}": rows for (n, h), rows in zip(tasks, pool.map(alike, tasks, repeat(args.solids)))}
+            films(args.solids, [name], "--sink", "readback", suffix="mkv")
+            with ProcessPoolExecutor(len(HEIGHTS)) as pool:
+                for h, rows in zip(HEIGHTS, pool.map(alike, [(name, h) for h in HEIGHTS], repeat(args.solids))):
+                    found[f"{name} {h}"] = rows
+                    print(name, h, "least", round(min(10*log10(255**2/max(r[0], 1e-9)) for r in rows), 1), "dB, worst pixel", max(r[1] for r in rows), flush=True)
+            for file in args.solids.glob(f"{name}-*.mkv"):
+                file.unlink()
         (args.solids/"solids.json.gz").write_bytes(gzip.compress(json.dumps(found, sort_keys=True).encode(), mtime=0))
     elif args.measure:
         rows = study(args.measure, args.files, args.jobs)
