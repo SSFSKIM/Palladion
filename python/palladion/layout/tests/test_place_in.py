@@ -265,3 +265,89 @@ def test_a_shrink_is_said_as_a_placement_says_it() -> None:
         m.animate.place_in(P.Area(0, 0, 2, 2, "small"))
     assert [w.category for w in said] == [AreaFitWarning] and "0.40 of its size to fit area 'small'" in str(said[0].message)
     assert said[0].filename == __file__
+
+
+# -- an object with updaters --------------------------------------------------------------------------
+def dimmed(v, **_):
+    """Its updater only paints it."""
+    q = P.Square(1, key="sq")
+    return P.VGroup(q.add_updater(lambda m: m.set_stroke(opacity=1 - v.get_value())), P.Circle(.3, key="ci").next_to(q, P.RIGHT))
+
+
+def labelled(v, attached=True):
+    """Its label keeps itself beside it."""
+    q = P.Square(1, key="sq")
+    c = P.Circle(.3, key="ci").next_to(q, P.RIGHT)
+    return P.VGroup(q, c.add_updater(lambda m: m.next_to(q, P.RIGHT)) if attached else c)
+
+
+def carried(make, items, declared):
+    s, v = P.Scene(fps=10), P.ValueTracker(0)
+    g = make(v)
+    s.add(g, v)
+    if declared:
+        s.timeline = P.Sequential(*items(g, v))
+    else:
+        for x in items(g, v):
+            s.play(x)
+    return s
+
+
+HERE = P.Area(-6, -3, -1, 0, "here")
+
+
+def drawn_inside(s, tmp_path, pld_ir) -> None:  # noqa: F811
+    ev = _run(s, tmp_path, pld_ir)
+    p = np.concatenate([ev.points(k, len(ev.frames) - 1)[:, :2] for k in ("sq", "ci")])
+    assert (p >= [HERE.x0 - 1e-6, HERE.y0 - 1e-6]).all() and (p <= [HERE.x1 + 1e-6, HERE.y1 + 1e-6]).all()
+
+
+@pytest.mark.parametrize("declared", [False, True])
+@pytest.mark.parametrize("make, before", [(dimmed, False), (dimmed, True), (labelled, False)],
+                         ids=["painted", "painted before", "a label that follows"])
+def test_an_updater_that_has_moved_nothing_yet_is_no_matter(make, before, declared, pld_ir, tmp_path) -> None:
+    s = carried(make, lambda g, v: [*([v.animate.set_value(.5)] if before else []), g.animate.place_in(HERE)], declared)
+    drawn_inside(s, tmp_path, pld_ir)
+
+
+@pytest.mark.parametrize("declared", [False, True])
+def test_an_updater_that_runs_before_it_starts_is_refused_at_its_line(declared, pld_ir, tmp_path) -> None:
+    with pytest.raises(ValueError, match=r"place_in.* the updater at .*, attached at test_place_in.py:\d+, runs before it starts "
+                                         r"and moves or sizes Circle 'ci', so it could end outside\. Place it first"):
+        carried(labelled, lambda g, v: [P.Wait(.5), g.animate.place_in(HERE)], declared).to_wire()
+    s = carried(lambda v: labelled(v, attached=False), lambda g, v: [
+        P.Wait(.5), g.animate.place_in(HERE), P.AddUpdater(g[1], lambda m: m.next_to(g[0], P.RIGHT)),
+        g[0].animate.shift(P.UP)], declared)
+    ev = _run(s, tmp_path, pld_ir)
+    sq, ci = (ev.points(k, len(ev.frames) - 1) for k in ("sq", "ci"))
+    np.testing.assert_allclose(ci[:, 0].min() - sq[:, 0].max(), P.DEFAULT_MOBJECT_TO_MOBJECT_BUFFER, atol=1e-6)
+
+
+@pytest.mark.parametrize("off", [False, True], ids=["", "and is off"])
+def test_an_updater_that_has_moved_a_part_before_the_line_is_refused_at_its_line(off) -> None:
+    s, g = P.Scene(fps=10), labelled(None)
+    s.add(g)
+    s.wait(.5)
+    if off:
+        s.play(P.ClearUpdaters(g[1]))
+    with pytest.raises(ValueError, match=r"place_in.* attached at test_place_in.py:\d+, has moved or sized Circle 'ci' in a "
+                                         r"play before it\. Place it first"):
+        g.animate.place_in(HERE)
+    wait = P.Scene(fps=10)  # what the message names
+    g = labelled(None, attached=False)
+    wait.add(g)
+    wait.play(g.animate.place_in(HERE))
+    wait.play(P.AddUpdater(g[1], lambda m: m.next_to(g[0], P.RIGHT)))
+    wait.wait(.5)
+    wait.to_wire()
+
+
+def test_an_updater_attached_after_it_or_with_no_time_between(pld_ir, tmp_path) -> None:
+    def follow(g):
+        return P.AddUpdater(g[1], lambda m: m.next_to(g[0], P.RIGHT))
+
+    for name, items in {"after": lambda g, v: [P.Wait(.5), g.animate.place_in(HERE), follow(g), P.Wait(.2)],
+                        "just before": lambda g, v: [P.Wait(.5), follow(g), g.animate.place_in(HERE)]}.items():
+        (tmp_path / name).mkdir()
+        s = carried(lambda v: labelled(v, attached=False), items, True)
+        drawn_inside(s, tmp_path / name, pld_ir)

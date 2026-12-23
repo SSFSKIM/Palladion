@@ -4,6 +4,7 @@ whatever way it is written, and whatever came before it. What it hides, it shows
 from __future__ import annotations
 
 import re
+import warnings
 from collections import Counter
 
 import numpy as np
@@ -186,60 +187,221 @@ def test_an_animation_written_before_the_line_that_fills_what_it_shows_is_refuse
         s.to_wire()
 
 
-def test_an_updater_goes_by_the_lines_before_it(tmp_path, pld_ir):  # noqa: F811
+def test_a_step_goes_by_what_it_has_said_of_the_fill_itself():
     from palladion.animation import bake
-    from palladion.animation.updaters import UpdaterRefused
 
-    def dim(m, dt):
-        m.set_opacity(.2)
-
-    def written(m, fn=dim):
-        got = bake.Builder(bake._Working(None)).call(m, [(fn, .1)], 0)
+    def written(fn):
+        got = bake.Builder(bake._Working(None)).call(ring(), [(fn, .1)], 0)
         return {name: tuple(v) for (_, name), (_, v, *_) in got.items() if name == "fill_opacity"}
 
-    early, late = ring(), ring()
-    early.add_updater(dim)
-    for m in (early, late):
-        m.animate.set_fill(opacity=.5)
-    P.AddUpdater(late, dim)
-    assert written(late) == {"fill_opacity": (.2,)}
-    with pytest.raises(UpdaterRefused, match="no fill where the updater was attached, and a later line of the script fills it"):
-        written(early)
-    assert written(ring(), lambda m, dt: m.set_fill(opacity=.5).set_opacity(0).set_opacity(.4)) == {"fill_opacity": (.4,)}
-
-    s = P.Scene(fps=10)
-    r, v = ring(), P.ValueTracker(1)
-    s.add(r, v)
-    s.play(r.animate.set_fill(opacity=.9))
-    s.play(P.AddUpdater(r, lambda m: m.set_opacity(v.get_value())))
-    s.play(v.animate.set_value(.4))
-    assert frames(s, tmp_path, pld_ir)[-1] == Counter({(.4, .4): 1})
+    assert written(lambda m, dt: m.set_fill(opacity=.5).set_opacity(0).set_opacity(.4)) == {"fill_opacity": (.4,)}
+    assert written(lambda m, dt: m.set_fill(opacity=.5).set_fill(opacity=0).set_opacity(.4)) == {"fill_opacity": (0,)}
 
 
-def test_an_updater_before_the_line_that_fills_is_refused_at_its_line():
-    s = P.Scene(fps=10)
-    r, v = ring(), P.ValueTracker(1)
-    s.add(r.add_updater(lambda m: m.set_opacity(v.get_value())), v)
-    s.play(v.animate.set_value(.5))
-    s.play(r.animate.set_fill(opacity=1))
-    with pytest.raises(P.ir.diagnostics.DiagnosticError, match="a later line of the script fills it") as e:
-        s.to_wire()
+# -- on an object with an updater ------------------------------------------------------------------
+class Followed:
+    """A scene of a ring, a disc and trackers `v` and `w` (at 1); `dims` follows `v` by `set_opacity`, `fills`
+    follows `w` by `set_fill`."""
+
+    def __init__(self, *play):
+        self.s, self.r, self.d = P.Scene(fps=10), ring(), disc()
+        self.v, self.w = v, w = P.ValueTracker(1), P.ValueTracker(1)
+        self.s.add(self.r, self.d, self.v, self.w)
+        self.dims = lambda m: m.set_opacity(v.get_value())
+        self.fills = lambda m: m.set_fill(opacity=w.get_value())
+        for x in play:
+            self.s.play(x(self))
+
+    def last(self, tmp_path, pld_ir, key="ring", at=-1):  # noqa: F811
+        ev = _run(self.s, tmp_path, pld_ir)
+        return tuple(round(float(ev.prop(key, p, range(len(ev.frames))[at])[0]), 4) for p in ("fill_opacity", "stroke_opacity"))
+
+
+def to(tracker, x):
+    return lambda f: getattr(f, tracker).animate.set_value(x)
+
+
+def on(what, who="r"):
+    return lambda f: P.AddUpdater(getattr(f, who), getattr(f, what))
+
+
+def off(what, who="r"):
+    return lambda f: P.RemoveUpdater(getattr(f, who), getattr(f, what))
+
+
+FILLS = {"set_fill": lambda f: f.r.animate.set_fill(P.BLUE, 1), "Transform": lambda f: P.Transform(f.r, P.Square(fill_opacity=1)),
+         "Transform to a text": lambda f: P.Transform(f.r, P.Text("a")),
+         "ReplacementTransform": lambda f: P.ReplacementTransform(f.r, P.Square(fill_opacity=1))}
+
+
+@pytest.mark.parametrize("fill", FILLS.values(), ids=list(FILLS))
+@pytest.mark.parametrize("end", [off("dims"), lambda f: P.ClearUpdaters(f.r), lambda f: P.SuspendUpdating(f.r)],
+                         ids=["removed", "cleared", "suspended"])
+def test_what_fills_it_once_its_updater_is_gone(end, fill, tmp_path, pld_ir):  # noqa: F811
+    ev = _run(Followed(on("dims"), to("v", .3), end, fill).s, tmp_path, pld_ir)
+    assert drawn(ev, 10) == Counter({(0, .3): 1, (.8, 1): 1}) and any(fill == 1 for fill, _ in drawn(ev))
+
+
+@pytest.mark.parametrize("handle", [False, True], ids=["", "first on the handle"])
+@pytest.mark.parametrize("end, again", [(off("dims"), on("dims")), (lambda f: P.ClearUpdaters(f.r), on("dims")),
+                                        (lambda f: P.SuspendUpdating(f.r), lambda f: P.ResumeUpdating(f.r))],
+                         ids=["removed", "cleared", "suspended"])
+def test_an_updater_in_force_again_after_the_fill(end, again, handle, tmp_path, pld_ir):  # noqa: F811
+    f = Followed()
+    if handle:
+        f.r.add_updater(f.dims)
+    for x in ([] if handle else [on("dims")]) + [to("v", .3), end, FILLS["set_fill"], again, to("v", .6)]:
+        f.s.play(x(f))
+    assert f.last(tmp_path, pld_ir, at=10) == (0, .3)
+    (tmp_path / "end").mkdir()
+    assert f.last(tmp_path / "end", pld_ir) == (.6, .6)
+
+
+@pytest.mark.parametrize("fill", FILLS.values(), ids=list(FILLS))
+def test_what_fills_it_while_its_updater_runs_is_refused_and_the_way_out(fill, tmp_path, pld_ir):  # noqa: F811
+    if fill is not FILLS["set_fill"]:  # a morph of what an updater writes has refusals of its own
+        with pytest.raises((NotImplementedError, P.ir.diagnostics.DiagnosticError)):
+            Followed(on("dims"), to("v", .5), fill, to("v", .2)).s.to_wire()
+        return
+    with pytest.raises(P.ir.diagnostics.DiagnosticError, match="has no fill when the updater starts, and .* fills it") as e:
+        Followed(on("dims"), to("v", .5), fill, to("v", .2)).s.to_wire()
     assert e.value.code == "MANIM_FORM_UNSUPPORTED" and e.value.file == __file__
+    f = Followed(on("dims"), to("v", .5), off("dims"), fill, on("dims"), to("v", .2))
+    assert f.last(tmp_path, pld_ir) == (.2, .2)
 
 
-def test_a_fill_an_updater_wrote_is_not_left_behind():
-    s = P.Scene(fps=10)
-    r, v = ring(), P.ValueTracker(1)
+def test_a_play_that_takes_the_fill_while_its_updater_runs_is_refused_and_the_way_out(tmp_path, pld_ir):  # noqa: F811
+    def take(f):
+        return f.d.animate.set_fill(opacity=0)
 
-    def fill(m):
-        m.set_fill(opacity=v.get_value())
+    with pytest.raises(P.ir.diagnostics.DiagnosticError, match="has a fill when the updater starts, and .* takes its fill"):
+        Followed(on("dims", "d"), take, to("v", .2)).s.to_wire()
+    f = Followed(on("dims", "d"), off("dims", "d"), take, on("dims", "d"), to("v", .2))
+    assert f.last(tmp_path, pld_ir, "disc") == (0, .2)
 
-    s.add(r.add_updater(fill), v)
-    s.play(v.animate.set_value(.6))
-    s.play(P.RemoveUpdater(r, fill))
-    s.play(r.animate.set_opacity(.3))
-    with pytest.raises(NotImplementedError, match="made without a fill, meets one that an updater has written"):
-        s.to_wire()
+
+def test_a_fill_that_a_first_updater_wrote_goes_with_the_second(tmp_path, pld_ir):  # noqa: F811
+    f = Followed(on("fills"), to("w", .8), off("fills"), on("dims"), to("v", 0))
+    assert f.last(tmp_path, pld_ir) == (0, 0)
+    for name, more, want in (("shown", [to("v", .5)], (.5, .5)), ("hidden", [], (0, 0))):
+        (tmp_path / name).mkdir()
+        f = Followed(on("fills"), to("w", 0), off("fills"), on("dims"), to("v", 0), *more)
+        assert f.last(tmp_path / name, pld_ir) == want  # filled and hidden, not made bare
+
+
+def test_updaters_that_run_together(tmp_path, pld_ir):  # noqa: F811
+    """`set_fill` writes the fill at each frame, and `set_opacity` after it writes over it, as in Manim."""
+    for name, order, want in (("over", ("fills", "dims"), (.3, .3)), ("under", ("dims", "fills"), (.8, .3))):
+        (tmp_path / name).mkdir()
+        f = Followed(*map(on, order), to("v", .3), to("w", .8))
+        assert f.last(tmp_path / name, pld_ir) == want
+
+
+def test_a_fill_an_updater_gives_after_the_play(tmp_path, pld_ir):  # noqa: F811
+    f = Followed(lambda f: f.r.animate.set_opacity(.5), on("fills"), to("w", .7))
+    assert f.last(tmp_path, pld_ir, at=5)[0] == 0
+    (tmp_path / "after").mkdir()
+    assert f.last(tmp_path / "after", pld_ir) == (.7, .5)
+    f = Followed()
+    r, w = f.r, f.w
+    f.s.timeline = P.Sequential(r.animate.set_opacity(.5), P.AddUpdater(r, f.fills), w.animate.set_value(.7))
+    (tmp_path / "declared").mkdir()
+    assert f.last(tmp_path / "declared", pld_ir) == (.7, .5)
+
+
+def test_a_fill_an_updater_has_given_before_the_play(tmp_path, pld_ir):  # noqa: F811
+    """`set_opacity` was written for a shape without a fill, so it would leave the one an updater gave."""
+    before = on("fills"), to("w", .6), off("fills")
+    for chain in (lambda f: f.r.animate.set_opacity(.3), lambda f: P.VGroup(f.r, f.d).animate.set_opacity(.3),
+                  lambda f: P.AnimationGroup(f.r.animate.set_opacity(.3))):
+        with pytest.raises(NotImplementedError, match="made without a fill, would leave the one that the updater at "
+                                                      r"test_set_opacity.py:\d+ has given it") as e:
+            Followed(*before, chain).s.to_wire()
+        assert "`.animate.set_stroke(opacity=...).set_fill(opacity=...)`" in str(e.value)
+    ways = {"both": (lambda f: f.r.animate.set_stroke(opacity=.3).set_fill(opacity=.3), (.3, .3)),
+            "left": (lambda f: f.r.animate.set_stroke(opacity=.3), (.6, .3)),
+            "bare": (lambda f: f.r.animate.set_fill(opacity=0).set_opacity(.3), (0, .3))}
+    for name, (way, want) in ways.items():
+        (tmp_path / name).mkdir()
+        f = Followed(*before, way)
+        assert f.last(tmp_path / name, pld_ir) == want
+    (tmp_path / "said since").mkdir()
+    f = Followed(*before, lambda f: f.r.animate.set_fill(opacity=1), lambda f: f.r.animate.set_opacity(.3))
+    assert f.last(tmp_path / "said since", pld_ir) == (.3, .3)
+
+
+def test_an_animation_that_shows_by_opacity_after_an_updater_gave_a_fill(tmp_path, pld_ir):  # noqa: F811
+    before = on("fills"), to("w", .6), off("fills")
+
+    def show(f):
+        return P.ShowIncreasingSubsets(P.VGroup(f.r, f.d))
+
+    with pytest.raises(NotImplementedError, match=r"Say first what its fill is.*run_time=0\).set_fill"):
+        Followed(*before, show).s.to_wire()
+    f = Followed(*before, lambda f: f.r.animate(run_time=0).set_fill(opacity=.6), show)
+    assert f.last(tmp_path, pld_ir) == (1, 1)
+
+
+def test_a_play_under_an_updater_that_fills_all_through_it(tmp_path, pld_ir):  # noqa: F811
+    f = Followed(on("fills"), to("w", .6), lambda f: f.r.animate.set_opacity(.3), to("w", .9))
+    assert f.last(tmp_path, pld_ir) == (.9, .3)
+
+
+# -- a paint that follows a value ---------------------------------------------------------------------
+LIVE = {"opacity": (lambda v: P.Dot().set_opacity(v.value), lambda m: m.animate.set_opacity(.2), "the fill opacity and the stroke opacity"),
+        "always": (lambda v: (d := P.Dot(), d.always.set_opacity(v.value))[0], lambda m: m.animate.set_opacity(.2),
+                   "the fill opacity and the stroke opacity"),
+        "fill": (lambda v: P.Square(fill_opacity=v.value), lambda m: m.animate.set_opacity(.2), "the fill opacity"),
+        "colour": (lambda v: P.Dot(color=P.interpolate_color(P.RED, P.BLUE, v.value)), lambda m: P.FadeToColor(m, P.GREEN),
+                   "the fill color"),
+        "width": (lambda v: P.Square().set_stroke(width=5 * v.value), lambda m: m.animate.set_stroke(width=1), "the stroke width")}
+
+
+def live(make, *plays):
+    s, v = P.Scene(fps=10), P.ValueTracker(.8)
+    m = make(v)
+    s.add(v, P.VGroup(m, disc()))
+    for play in plays:
+        s.play(play(m))
+    s.wait(.2)
+    return s
+
+
+@pytest.mark.parametrize("kind", LIVE)
+def test_a_play_of_a_paint_that_follows_a_value_says_it_goes_back(kind):
+    from palladion.timeline.compile import PaintComesBackWarning
+
+    make, play, what = LIVE[kind]
+    with pytest.warns(PaintComesBackWarning, match=f"{what}.* a value, and .* holds only while it plays.*set_value") as got:
+        live(make, play).to_wire()
+    line = play.__code__.co_firstlineno
+    assert [(w.filename, line <= w.lineno <= line + 1) for w in got if w.category is PaintComesBackWarning] == [(__file__, True)]
+
+
+def test_a_change_of_no_time_to_a_paint_that_follows_a_value_says_it_never_shows():
+    from palladion.timeline.compile import PaintComesBackWarning
+
+    with pytest.warns(PaintComesBackWarning, match="takes no time, so what it sets never shows"):
+        live(LIVE["opacity"][0], lambda m: m.animate(run_time=0).set_opacity(.2)).to_wire()
+
+
+@pytest.mark.parametrize("play", [lambda m: m.animate(rate_func=P.there_and_back).set_opacity(.2), P.Indicate, P.FadeOut,
+                                  lambda m: m.animate.shift(P.UP), lambda m: m.animate(suspend_mobject_updating=False).set_opacity(.2)],
+                         ids=["there and back", "Indicate", "FadeOut", "a move", "the value wins"])
+def test_a_play_that_ends_where_a_value_has_it_says_nothing(play):
+    from palladion.timeline.compile import PaintComesBackWarning
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", PaintComesBackWarning)
+        live(LIVE["opacity"][0], play).to_wire()
+
+
+def test_the_value_animated_in_place_of_the_paint_stays(tmp_path, pld_ir):  # noqa: F811
+    s, v = P.Scene(fps=10), P.ValueTracker(.8)
+    s.add(v, ring().set_stroke(opacity=v.value))
+    s.play(v.animate.set_value(.2))
+    s.wait(.2)
+    assert frames(s, tmp_path, pld_ir)[-1] == Counter({(0, .2): 1})
 
 
 def test_the_opacity_of_a_group_is_that_of_what_it_draws():

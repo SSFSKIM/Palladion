@@ -67,9 +67,8 @@ class Call:
     """The context of one handle call or admitted `Do` (`mobject.stepping.CALL`), from entry to
     return, refusal or exception. `who()` names the updater (or the `Do`) for refusals."""
 
-    def __init__(self, source: running.Source, who, chain, *, role_change=None, carrier=None):
+    def __init__(self, source: running.Source, who, chain, *, role_change=None):
         self.role_change = role_change
-        self.carrier = carrier  # the handle whose updaters it runs; None for a `Do`
         self.reads = running.ConcreteReads(source)
         self.who = who
         self.builder = chain  # the lowering's `Change.chain` (an updater's edit, taken whole)
@@ -83,6 +82,7 @@ class Call:
         self.unserved: BaseException | None = None  # the first read the source did not serve
         self.order = itertools.count()
         self.lowering = False  # the bake's own lowering of the call's changes (`lowered`)
+        self.gives: dict = {}  # id(node) -> whether the call gave it a fill or took it
         self.carry: dict = {}  # id(handle) -> (handle, {name: value}): undrawn state left for later calls
 
     # -- the journal --------------------------------------------------------------------
@@ -179,13 +179,19 @@ class Call:
             self.unserved = self._unserved(what)
 
     def fills(self, h) -> bool:
-        """Whether `h` has a fill for the updater that is running (`updaters.fills_for`)."""
-        from . import bake, updaters
+        """Whether `h` has a fill for the updater that is running: as the call has said, else as `fill_spans` has it."""
+        from . import bake, fill_spans
 
+        if id(h.node) in self.gives:
+            return self.gives[id(h.node)]
         try:
-            return updaters.fills_for(h, self.carrier, getattr(bake._STEP, "fn", None))
+            return fill_spans.fills(h, getattr(bake._STEP, "fn", None))
         except UpdaterRefused as e:
             self.refuse(e)
+
+    def says_fill(self, h, filled: bool) -> None:
+        """`set_fill` in the call gives `h` a fill, or takes it."""
+        self.gives[id(h.node)] = filled or not h._stroked()
 
     # -- reads ----------------------------------------------------------------------------
     def read(self, node, prop: str) -> tuple:
