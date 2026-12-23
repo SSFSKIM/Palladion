@@ -101,6 +101,24 @@ A frame drawn alone, in a shard or in a preview takes the same path to the same 
 - **Tiles that hold layers alone** are a list of their own, whose kernel goes from the front and stops at the first opaque one. Laid that way in binary32, a pixel is not bit for bit what the other tiles' order gives, so the CPU does the same for the same tiles (`lay_front_first`), and where a group or another draw is in a tile a layer is one more paint.
 - **The CPU** packs its own cells into the same words, so frames of both are compared word for word (`layers_test.cpp`, `pld-n5-compose`). `pld-n5-layer-frames` runs whole frames with their products kept as a render keeps them.
 
+## Whole frames, measured (2026-12-23, NVIDIA L4, clocks held, `pld-n5-layer-frames`)
+
+The 14 layers as one step, in a pan, a zoom and turning, at 1080p: every word is the CPU's, a frame drawn alone has the same bytes, and a frame whose parts are all stored makes and lays out none. The time to read them is not yet the trial's:
+
+| a pan, ms | 1080p | 4K |
+|---|---|---|
+| the trial's kernel, which only reads | 0.52 | 1.39 |
+| the front member: all of it | 1.64 | 4.04 |
+| of that, compositing | 1.06 | 2.70 |
+| of that, binning the layers' boxes into tiles | 0.57 | 1.34 |
+| the records member | 1.07 | 2.65 |
+| the host's preparation with it, against about 4 with the front member (the test's own set-up counted in both) | 19 | 47 |
+
+A step with few path points is given to the records member today, so as it stands kept layers would cost the host more than they save. What follows from it, in this order:
+
+1. **A member for a step of layers alone**, before the other two: no binning and no lists, since a layer says by its own tiles where it shows. One dispatch, a group a tile. The group first finds, from the layers' tile words, which of them show anything in its 16 x 16 pixels, from the front to the first that is opaque in all of it; its pixels then go through those alone. That is the same bytes, since a tile that shows nothing adds nothing. A tile whose last layer is opaque throughout can be stored as opaque, at half the bytes.
+2. **Layers under other draws**, the ordinary film frame (figures over a kept background): the run of layers at the bottom of a step is what its other draws lie on, read where a pixel needs it, and not binned. Tiles that no other draw touches are the first case.
+
 ## Open, and what settles it
 
 | | |
