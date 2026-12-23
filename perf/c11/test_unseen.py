@@ -1,3 +1,8 @@
+import json
+from math import log10
+
+import pytest
+
 from perf.c11 import suite, unseen
 
 
@@ -25,3 +30,19 @@ def test_a_shot_without_a_video_of_the_new_renderer_is_named_and_not_averaged_in
     s = unseen.score(dict(shots=about, sizes=dict(x=rows)), "x")["science"]
     assert s["shots"] == 2 and s["missing"] == ["c", "d"]
     assert s["seconds"] == 18000*(3+9)/5400 and s["distinct"] == .5 and s["changed"] == 9.
+
+
+def test_a_film_is_measured_in_each_of_its_shots_where_it_stands_in_the_video(tmp_path):
+    assert unseen.parts(tmp_path, 1800) == [(tmp_path/"scene.pldn", 0, 1800)]
+    (tmp_path/"scene.film.json").write_text(json.dumps(dict(shots=[dict(name="a", package="a/a.pldn", first=0, end=600), dict(name="b", package="b/b.pldn", first=600, end=1500)])))
+    assert unseen.parts(tmp_path, 1500) == [(tmp_path/"a/a.pldn", 0, 600), (tmp_path/"b/b.pldn", 600, 900)]
+
+
+def test_flat_pictures_are_pooled_by_family_and_the_two_files_told_apart():
+    pass_ = dict(mse=1., worst=3., over=0, step_mse=1., step_worst=1., step_over=0, delta_e=1.)
+    row = lambda luma: dict(frame=1, height=1080, passes=dict(tier0=dict(pass_, mse=2.), coverage2d=dict(pass_, file=[luma, 1., 1.]), eight_bits=dict(file=[4*luma, 1., 1.])))
+    about = dict(shots=dict(a=dict(family="science"), b=dict(family="science"), c=dict(family="3D with light")))
+    seen = [dict(shot="a", rows=[row(1.)]), dict(shot="b", rows=[row(3.), dict(row(9.), height=2160)]), dict(shot="c", rows=[dict(frame=1, height=1080, refused="pld-both-passes")])]
+    found = unseen.accuracy(about, seen, "1920x1080")
+    assert list(found) == ["science"] and found["science"]["shots"] == found["science"]["better"] == 2
+    assert found["science"]["coverage2d"]["luma"] == pytest.approx(10*log10(255**2/2)) and found["science"]["eight_bits"]["luma"] == pytest.approx(10*log10(255**2/8))

@@ -23,7 +23,9 @@ outdoors.
 the SDK's docstrings and the topic. It chooses what to show, how many parts it
 has and how it moves, looks at its pictures as any author would, and stops when
 it would publish it. It is told nothing of speed, of aims, of this page or of
-what was measured before, and reads neither `perf/` nor the specifications.
+what was measured before, and reads neither `perf/` nor the specifications. It does get
+the project's instructions, as every agent here does, and they name speed beside
+picture quality as what the project is for.
 When its shot is done it is asked for the change that a viewer would most
 likely want.
 
@@ -38,7 +40,9 @@ goes down as something the guide lacks.
   with 8 bits, as the library's earlier figures are;
 - how many of its frames are distinct pictures, and which renderer drew it;
 - the whole command, from nothing and after the writer's change;
-- for flat shots, the picture against [the exact area](renderer-quality.md).
+- for flat shots, six moments of each against [the exact area](renderer-quality.md)
+  (`unseen.py pictures`, untimed): both renderers' pictures, and the finished
+  files of 10 and of 8 bits. 3D has no exact picture, so it is looked at.
 
 Each family's figure is the sum of its shots' seconds over the sum of their
 frames, scaled to five minutes at 60 fps, beside the same figure of the library's

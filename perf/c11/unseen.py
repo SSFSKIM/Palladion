@@ -2,17 +2,21 @@
 
     python3 -B -m perf.c11.unseen draw TREE [--used TOPIC ...]
     tools/env tools/measure --quiet-gpu python3 -u -B -m perf.c11.unseen read SET NEW_DIRECTORY
-    python3 -B -m perf.c11.unseen score READING.json
+    tools/env python3 -B -m perf.c11.unseen pictures DIRECTORY    # untimed, on any machine: that reading's flat pictures against the exact area
+    python3 -B -m perf.c11.unseen score DIRECTORY
 
 A set is unseen/SET/set.json, {"tree": ..., "shots": {NAME: {"family": ..., "topic": ...}}}, and for each name a directory with
 scene.py as its writer left it and changed.py, the same after the change they were asked for."""
 import argparse
+from concurrent.futures import ProcessPoolExecutor
 from hashlib import sha256
 import json
+from math import log10
 import os
 from pathlib import Path
 import re
 import shutil
+from statistics import mean
 import subprocess
 import tempfile
 import time
@@ -77,10 +81,12 @@ def shot(source, directory, env, size):
     whole = lambda r: {k: r[k] for k in ("wall_s", "plan_s", "draw_s", "join_s", "rendered", "kept")}
     try:
         row["nothing"] = whole(film.finish(script, directory/"out", env, size))
-        package, = [p for p in (directory/"out/scene.film.json", directory/"out/scene.pldn") if p.exists()][:1]
+        kept = directory/"written"  # the change is built into the same place
+        shutil.copytree(directory/"out", kept, ignore=shutil.ignore_patterns("*.mp4"))
+        package, = [p for p in (kept/"scene.film.json", kept/"scene.pldn") if p.exists()][:1]
         # That command made this very video in this daemon, so each of these is a later one.
         row["masters"] = [video(package, directory/"master.mp4", env, size) for _ in range(2)]
-        row["eight_bits"] = video(package, directory/"master.mp4", env, size, "--bits", "8")
+        row["eight_bits"] = video(package, directory/"eight_bits.mp4", env, size, "--bits", "8")
         shutil.copyfile(source/"changed.py", script)
         row["changed"] = whole(film.finish(script, directory/"out", env, size))
     except (ValueError, subprocess.SubprocessError, OSError) as e:
@@ -110,6 +116,55 @@ def read(which, directory, sizes):
     (directory/"reading.json").write_text(json.dumps(record, indent=1) + "\n")
 
 
+def parts(kept, frames):
+    """The packages of a shot and where each stands in its video: [(package, its first frame there, its frames)]."""
+    film = kept/"scene.film.json"
+    if not film.exists():
+        return [(kept/"scene.pldn", 0, frames)]
+    return [(kept/s["package"], s["first"], s["end"]-s["first"]) for s in json.loads(film.read_text())["shots"]]
+
+
+def against(task):
+    """One moment of a flat shot against its exact area: both renderers' pictures, and the finished files."""
+    from . import renderer_quality as quality
+    directory, package, first, at, fps, h = task
+    movies = {n: quality.decoded(directory/f, at+first, fps, h*16//9, h, bits=b)
+              for n, f, b in (("coverage2d", "master.mp4", 10), ("eight_bits", "eight_bits.mp4", 8))}
+    with tempfile.TemporaryDirectory(prefix="c11-unseen-") as tmp:
+        try:
+            return dict(frame=at+first, height=h, passes=quality.error(package, first, h, Path(tmp), dict(os.environ), movies))
+        except subprocess.CalledProcessError as e:  # 3D has no exact picture
+            return dict(frame=at+first, height=h, refused=Path(e.cmd[0]).name)
+
+
+def pictures(directory, jobs):
+    """Six moments of each package at each size, drawn as renderer_quality.py draws them."""
+    from . import renderer_quality as quality
+    record, tasks = json.loads((directory/"reading.json").read_text()), []
+    for size, rows in record["sizes"].items():
+        for name, row in rows.items():
+            if len(row.get("masters", ())) == 2:
+                for i, (package, at, frames) in enumerate(parts(directory/size/name/"written", row["masters"][0]["frames"])):
+                    tasks += [(name, (directory/size/name, package, first, at, row["masters"][0]["fps"], int(size.split("x")[1])))
+                              for first in quality.moments(f"{name}/{i}", frames)]
+    with ProcessPoolExecutor(jobs) as pool:
+        done = list(zip((n for n, _ in tasks), pool.map(against, [t for _, t in tasks])))
+    rows = [dict(shot=n, rows=[r for m, r in done if m == n]) for n in record["shots"]]
+    (directory/"pictures.json").write_text(json.dumps(rows, sort_keys=True) + "\n")
+
+
+def accuracy(record, pictures, size):
+    """{family: renderer_quality.py's figures over its flat shots, with the 8-bit file's beside the delivered one's}."""
+    from . import renderer_quality as quality
+    height, families = int(size.split("x")[1]), {n: about["family"] for n, about in record["shots"].items()}
+    out = quality.score(pictures, height, families)
+    for family, found in out.items():
+        rows = [r["passes"]["eight_bits"]["file"][0] for s in pictures if families[s["shot"]] == family
+                for r in s["rows"] if r["height"] == height and "passes" in r]
+        found["eight_bits"] = dict(luma=10*log10(255**2/mean(rows)))
+    return out
+
+
 def score(record, size):
     """{family: how many shots gave a video of the present renderer's, seconds for five minutes at 60 fps by the sum of their frames,
     the share of distinct pictures, the longest wait after a change; and which shots gave none}."""
@@ -136,14 +191,20 @@ if __name__ == "__main__":
     p.add_argument("set")
     p.add_argument("directory", type=Path)
     p.add_argument("--sizes", nargs="+", default=["1920x1080", "3840x2160"])
+    p = sub.add_parser("pictures", help="untimed: a reading's flat pictures against the exact area")
+    p.add_argument("directory", type=Path)
+    p.add_argument("--jobs", type=int, default=6)
     p = sub.add_parser("score", help="a reading's figures by family")
-    p.add_argument("reading", type=Path)
+    p.add_argument("directory", type=Path)
     args = parser.parse_args()
     if args.command == "draw":
         for family, topics in draw(args.tree, args.used).items():
             print(family, *topics, sep="\n  ")
     elif args.command == "read":
         read(args.set, args.directory.resolve(), args.sizes)
+    elif args.command == "pictures":
+        pictures(args.directory.resolve(), args.jobs)
     else:
-        record = json.loads(args.reading.read_text())
-        print(json.dumps({size: score(record, size) for size in record["sizes"]}, indent=1))
+        record, seen = json.loads((args.directory/"reading.json").read_text()), args.directory/"pictures.json"
+        print(json.dumps({size: dict(speed=score(record, size), **(dict(pictures=accuracy(record, json.loads(seen.read_text()), size)) if seen.exists() else {}))
+                          for size in record["sizes"]}, indent=1))
