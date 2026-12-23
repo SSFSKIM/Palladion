@@ -5220,6 +5220,41 @@ TEST(ResidentStore, SlowWritesShareTheThreads) {
   EXPECT_EQ(countersOf(r).loadTasks, 4u);
 }
 
+// Frame 0's contents are known only when frame 1's are being written already: they go before what is left of frame 1's.
+TEST(ResidentStore, TheNearestFrameIsLoadedFirst) {
+  Reading reading;
+  reading.loader->writeNs = 2'000'000;  // a task each
+  std::mutex m;
+  std::condition_variable cv;
+  std::vector<std::uint64_t> writes;
+  bool open = false;
+  reading.loader->onWrite = [&](Made made) {
+    std::unique_lock l(m);
+    writes.push_back(made.id);
+    cv.notify_all();
+    EXPECT_TRUE(cv.wait_for(l, 20s, [&] { return open; }));
+  };
+  Rig r(0, 0, 0, 0, {}, false, {}, reading.options());
+  r.reopen([](EngineOptions& o) { o.poolThreads = 2, o.narrowStart = false; });
+  reading.add(r, 1, Class::Master, 2, 2, [&](std::uint32_t pos) {
+    if (pos) return contentsFrom(11, 4);
+    std::unique_lock l(m);
+    EXPECT_TRUE(cv.wait_for(l, 20s, [&] { return !writes.empty(); }));
+    return contentsFrom(1, 2);
+  });
+  for (int i = 0; i < 2000 && countersOf(r).loadTasks < 6; ++i) std::this_thread::sleep_for(5ms);
+  {
+    std::lock_guard l(m);
+    open = true;
+  }
+  cv.notify_all();
+  ASSERT_TRUE(r.engine->wait(1, 60s));
+  EXPECT_EQ(r.engine->failure(1), Failure::None) << r.engine->failureText(1);
+  ASSERT_EQ(writes.size(), 6u);
+  // The thread that described frame 0 may take one more of frame 1's before frame 0's are queued.
+  EXPECT_EQ((std::set(writes.begin(), writes.begin() + 4)), (std::set<std::uint64_t>{11, 12, 1, 2}));
+}
+
 // What a frame costs, whatever its scene holds: a set that is there is one count to the core, and one lookup to the
 // store when the frame names the same contents as a frame before it.
 TEST(ResidentStore, AFrameCostsTheSameWhateverItReads) {
