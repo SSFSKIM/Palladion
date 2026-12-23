@@ -429,6 +429,8 @@ class LoopChunks final : public ChunkPath {
       if (!stats.stripsRefused.empty())
         std::fprintf(stderr, "palladiond: %s: whole pictures alone, which is slower: no sessions for strips: %s\n", a_.job,
                      stats.stripsRefused.c_str());
+      std::fprintf(stderr, "trial: commit waited %.0f ms, strips opened in %.0f, waited %.0f, in strips %llu of %llu, coded %llu\n", stats.openWaitNs / 1e6,
+                   stats.stripsOpenNs / 1e6, stats.stripsWaitNs / 1e6, (unsigned long long)stats.inStrips, (unsigned long long)stats.coded, (unsigned long long)stats.strips);
       out.bitstream_bytes += stats.bitstreamBytes;
     }
     if (!stopped && made != order.files.size())
