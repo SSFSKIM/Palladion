@@ -48,6 +48,11 @@ SAMPLES = 48_000  # a second of the mix: where music begins in its file
 INSIDE = "PALLADION_FILM_SHOT"  # in the environment of a film's scenes: a film there is refused
 
 
+def _environment(film: Film) -> dict[str, str]:
+    """Of a scene's own process."""
+    return {**os.environ, INSIDE: "1", R.FILM_LOOK: film.look or ""}
+
+
 def _say(text: str) -> None:
     print(f"palladion: {text}", file=sys.stderr, flush=True)
 
@@ -74,7 +79,7 @@ def pick(film: Film, flags: argparse.Namespace, argv: list[str] | None, script):
         only.add_argument("--scene")
         _, others = only.parse_known_args(argv)
         command = [sys.executable, *subprocess._args_from_interpreter_flags(), path, *names, *others]
-        environment = {**os.environ, INSIDE: "1"}
+        environment = _environment(film)
         if argv is not None:  # a test's, which is not to be replaced
             raise SystemExit(subprocess.run(command, env=environment).returncode)
         sys.stdout.flush()
@@ -87,6 +92,9 @@ def pick(film: Film, flags: argparse.Namespace, argv: list[str] | None, script):
     if isinstance(scene, Film) or not hasattr(scene, "to_wire"):
         _say(f"--scene {shot.name}: the function gave {type(scene).__name__}, not a scene")
         raise SystemExit(EXIT_USAGE)
+    core = getattr(scene, "core", scene)
+    if core.look is None:
+        core.look = film.look
     return scene
 
 
@@ -308,7 +316,7 @@ def _build(film: Film, flags: argparse.Namespace, script: Path, out: Path, build
         (out / name / "report.json").unlink(missing_ok=True)  # what is read there is this run's
         runs[name] = Run(path, [*names, "--out", str(out / name), *_shot_flags(flags)])
     names = {id(run): name for name, run in runs.items()}
-    builder.run(list(runs.values()), lambda run: _show(names[id(run)], run), environment={**os.environ, INSIDE: "1"})
+    builder.run(list(runs.values()), lambda run: _show(names[id(run)], run), environment=_environment(film))
     return runs
 
 

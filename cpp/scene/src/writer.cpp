@@ -2404,7 +2404,7 @@ std::shared_ptr<const Scene3> Writer::tier1() {
     eval::FrameLight light = light_->done();
     for (eval::FrameLight::Lamp& l : light.lamps) {
       const eval::NodePrep& p = prep(l.node);
-      t.lamps.push_back({p.light, p.sun_angle, p.width, p.height, p.two_sided, p.casts, std::move(l.value)});
+      t.lamps.push_back({p.light, p.angular_size, p.width, p.height, p.two_sided, p.casts_shadows, std::move(l.value)});
     }
     t.sky = std::move(light.sky);
     t.fill = std::move(light.fill);
@@ -2455,7 +2455,7 @@ std::optional<Draw3> Writer::draw3d(std::uint32_t i) {
     d.material.emission = {0, 0, 0};
   }
   d.double_sided = p.double_sided;
-  d.casts = p.casts && d.domain == S::RadiometricDomain::SceneReferred;
+  d.casts_shadows = p.casts_shadows && d.domain == S::RadiometricDomain::SceneReferred;
   return d;
 }
 

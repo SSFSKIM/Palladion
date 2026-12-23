@@ -91,7 +91,7 @@ Hash draw3_leaf(const Draw3& d, Bytes* preimage) {
   e.count(d.model).raw(d.model.data(), sizeof(Mat4) * d.model.size());
   const Material& m = d.material;
   e.f32s(m.base_color).f32(m.metalness).f32(m.roughness).f32s(m.emission);
-  const bool shadowless = !d.casts && d.domain == schema::RadiometricDomain::SceneReferred;
+  const bool shadowless = !d.casts_shadows && d.domain == schema::RadiometricDomain::SceneReferred;
   e.u8(d.translucent ? 1 : 0).u8(std::uint8_t(d.domain)).u8(std::uint8_t((d.double_sided ? 1 : 0) | (shadowless ? 2 : 0)));
   if (const auto& c = d.color_by)  // absent: the bytes from before it
     e.u8(std::uint8_t(c->value)).f32(c->low).f32(c->high).hash(c->stops ? c->stops->hash : Hash{}).f32(c->share);
@@ -124,7 +124,7 @@ namespace {
 /// Suns of the real one's width that cast, and one even sky, all of them still.
 bool usual_light(const Scene3& s) {
   const auto usual = [](const Lamp& l) {
-    return l.kind == schema::LightKind::Directional && l.angle == float(ir::kSunAngle) && l.casts && l.value.steps.empty();
+    return l.kind == schema::LightKind::Directional && l.angular_size == float(ir::kSunAngularSize) && l.casts_shadows && l.value.steps.empty();
   };
   const SkyValue& sky = s.sky.at(0);
   return std::all_of(s.lamps.begin(), s.lamps.end(), usual) && s.sky.steps.empty() && s.fill.dark() &&
@@ -156,7 +156,7 @@ Hash light_step_hash(const Scene3& s, std::size_t step, Bytes* preimage) {
   e.count(s.lamps);
   for (const Lamp& l : s.lamps) {
     const LampValue& v = l.value.at(step);
-    e.u8(std::uint8_t(l.kind)).f32(l.angle).f32(l.width).f32(l.height).u8(l.two_sided ? 1 : 0).u8(l.casts ? 1 : 0);
+    e.u8(std::uint8_t(l.kind)).f32(l.angular_size).f32(l.width).f32(l.height).u8(l.two_sided ? 1 : 0).u8(l.casts_shadows ? 1 : 0);
     e.f32s(v.direction).f32s(v.place).f32s(v.color).f32(v.strength);
   }
   const SkyValue& sky = s.sky.at(step);

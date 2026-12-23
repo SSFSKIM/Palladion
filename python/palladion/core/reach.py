@@ -163,7 +163,7 @@ class Reached:
 
     def leave_the_rest(self, *roots) -> None:
         """Takes out of the trees of `roots` what is not needed; `Scene.compiling` puts it back."""
-        self.core.settle_default_lamps()  # by the whole scene, so that the frame is lit as the film is
+        self.core.settle_light()  # by the whole scene, so that the frame is lit as the film is
         stack = list(roots)
         while stack:
             n = stack.pop()

@@ -723,8 +723,8 @@ bool Preparer::node(std::uint32_t i) {
     case S::NodeKind::Light: {
       const S::Light& l = *n.kind_as_Light();
       p.light = l.kind();
-      p.casts = l.casts();
-      if (p.light == S::LightKind::Directional) p.sun_angle = float(l.angle());
+      p.casts_shadows = l.casts_shadows();
+      if (p.light == S::LightKind::Directional) p.angular_size = float(l.angular_size());
       p.width = float(l.width()), p.height = float(l.height());
       p.two_sided = l.two_sided();
       if (const S::Vec3* c = l.mean_color(); c && l.automatic()) p.surfaces = {true, {c->x(), c->y(), c->z()}, l.area()};
@@ -897,7 +897,7 @@ bool Preparer::geometry(std::uint32_t i) {
     case S::NodeKind::Surface: {
       const S::Surface& s = *n.kind_as_Surface();
       p.double_sided = s.double_sided();
-      p.casts = s.casts();
+      p.casts_shadows = s.casts_shadows();
       if (s.color_by() && !color_by(i, *s.color_by())) return false;
       if (const S::ParametricSurface* ps = s.source_as_ParametricSurface()) return surface(i, *ps);
       if (const S::MeshResource* mr = s.source_as_MeshResource()) {

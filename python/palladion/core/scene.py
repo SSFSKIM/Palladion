@@ -101,7 +101,7 @@ class Scene:
 
     def __init__(self, fps=60, *, background=(0.0, 0.0, 0.0), frame_height: float = 8.0,
                  aspect=Fraction(16, 9), key: str | None = None, default_lights: bool = True,
-                 _register: bool = True):
+                 look: str | None = None, fill_light: float | None = None, _register: bool = True):
         rate = Fraction(*fps) if isinstance(fps, tuple) else Fraction(fps)
         if not 1 <= rate <= 1000:
             raise ValueError(f"the frame rate is between 1 and 1000 fps, got {rate}")
@@ -112,8 +112,14 @@ class Scene:
             raise TypeError("Scene.background: the background is one constant colour for the scene (FD9)")
         self.background = bg
         self.frame_size = (float(frame_height) * float(aspect), float(frame_height))
+        self.look = lighting.look(look)  # None: the film's, else "film"
+        if fill_light not in (None, 0):
+            raise TypeError(f"Scene(fill_light={fill_light!r}): fill_light=0 leaves out the fill that a scene with a lamp gets; state one "
+                            'of your own as a Light(kind="fill", color=...)')
+        self.fill_light = fill_light  # None: `lighting.DEFAULT_FILL`'s, where a lamp and nothing from all round is stated
         self.default_lights = bool(default_lights)  # `lighting.default_lamps` where no Light is stated
-        self._default_lamps: list[N.Light] | None = None  # once settled (`settle_default_lamps`)
+        self._default_lamps: list[N.Light] | None = None  # once settled (`settle_light`)
+        self._surfaces: tuple | None = None  # what an automatic fill reads of them, once settled
         self.root = N.Group(key=key, type_name="Scene")
         self.timeline: T.Interval | None = None
         self._intervals: list[T.Interval] = []
@@ -399,19 +405,26 @@ class Scene:
         """The lamps the wire adds to those stated: as settled, else by the whole tree (`order`, where it was walked)."""
         if self._default_lamps is not None or not self.default_lights:
             return self._default_lamps or []
-        return lighting.default_lamps(lighting.preorder(self.root) if order is None else order)
+        return lighting.default_lamps(lighting.preorder(self.root) if order is None else order, self.fill_light)
 
-    def settle_default_lamps(self) -> None:
-        """Decides them on the tree as it stands: called before a compile of one frame takes the rest out of it."""
+    def _surfaces_lit(self) -> tuple:
+        """What an automatic fill reads of the scene's surfaces (`lighting.surfaces`)."""
+        return self._surfaces or lighting.surfaces(lighting.preorder(self.root))
+
+    def settle_light(self) -> None:
+        """Decides both on the tree as it stands: called before a compile of one frame takes the rest out of it."""
         self._default_lamps = self._lamps_to_write()
+        order = lighting.preorder(self.root)
+        if any(isinstance(n, N.Light) and n.automatic for n in (*(n for n, _ in order), *self._default_lamps)):
+            self._surfaces = lighting.surfaces(order)
 
     # -- transactions ------------------------------------------------------------
     # The scene's own state a compile may change, restored by `compiling()`; the rest
     # of its attributes are fixed at construction (tests enumerate both).
     _RESTORED = ("timeline", "background", "frame_size", "_intervals", "_grouped", "_constraints", "_cues",
                  "_blobs", "_narrations", "_generated", "_layout_poses", "_view_group",
-                 "_default_lamps")
-    _FIXED = ("_frame", "_frame_rate", "root", "default_lights", "_compiling", "_saved", "_broken")
+                 "_default_lamps", "_surfaces")
+    _FIXED = ("_frame", "_frame_rate", "root", "default_lights", "look", "fill_light", "_compiling", "_saved", "_broken")
 
     @contextlib.contextmanager
     def compiling(self, also=()):
@@ -1036,12 +1049,25 @@ class _Emitter:
                 fb.MeshResourceAddData(b, fb.CreateResourceRef(b, r))
                 st, src = fb.SurfaceSource.MeshResource, fb.MeshResourceEnd(b)
             by = self.color_by(n.color_by) if n.color_by is not None else None
+            lines = None
+            if n.lines is not None:
+                fb.SurfaceLinesStart(b)
+                fb.SurfaceLinesAddU(b, n.lines.u)
+                fb.SurfaceLinesAddV(b, n.lines.v)
+                fb.SurfaceLinesAddColor(b, fb.CreateVec3(b, *n.lines.color))
+                fb.SurfaceLinesAddOpacity(b, n.lines.opacity)
+                fb.SurfaceLinesAddWidth(b, n.lines.width)
+                lines = fb.SurfaceLinesEnd(b)
             fb.SurfaceStart(b)
             fb.SurfaceAddSourceType(b, st)
             fb.SurfaceAddSource(b, src)
             fb.SurfaceAddDoubleSided(b, n.double_sided)
             if by is not None:
                 fb.SurfaceAddColorBy(b, by)
+            if lines is not None:
+                fb.SurfaceAddLines(b, lines)
+            if not n.casts_shadows:
+                fb.SurfaceAddCastsShadows(b, False)
             return fb.NodeKind.Surface, fb.SurfaceEnd(b)
         if isinstance(n, N.Camera):
             fb.CameraStart(b)
@@ -1069,8 +1095,23 @@ class _Emitter:
             fb.TrackerStart(b)
             return fb.NodeKind.Tracker, fb.TrackerEnd(b)
         if isinstance(n, N.Light):
+            surfaces = self.s._surfaces_lit() if n.automatic else None
             fb.LightStart(b)
             fb.LightAddKind(b, n.light_kind)
+            # What is not stated has no field, so such a light's bytes are what they were.
+            if n.angular_size != N.SUN_SIZE:
+                fb.LightAddAngularSize(b, n.angular_size)
+            if n.size is not None:
+                fb.LightAddWidth(b, n.size[0])
+                fb.LightAddHeight(b, n.size[1])
+            if n.two_sided:
+                fb.LightAddTwoSided(b, True)
+            if not n.casts_shadows:
+                fb.LightAddCastsShadows(b, False)
+            if surfaces is not None:
+                fb.LightAddAutomatic(b, True)
+                fb.LightAddMeanColor(b, fb.CreateVec3(b, *surfaces[0]))
+                fb.LightAddArea(b, surfaces[1])
             return fb.NodeKind.Light, fb.LightEnd(b)
         fb.GroupStart(b)
         return fb.NodeKind.Group, fb.GroupEnd(b)
@@ -1234,7 +1275,10 @@ class _Emitter:
 
     def node(self, n: N.Node, parent: int) -> int:
         b = self.b
-        props = tuple(self.property(pid, n._props[pid]) for pid in sorted(n._props))
+        stated = n._props
+        if isinstance(n, N.Light) and n.light_kind == fb.LightKind.Sky:
+            stated = {p.pid: p.followed(n) for p in (N.Light.horizon, N.Light.ground)} | stated
+        props = tuple(self.property(pid, stated[pid]) for pid in sorted(stated))
         props_vec = self._shared.get(("props", props))
         if props_vec is None:
             props_vec = self._shared[("props", props)] = self.vector(fb.NodeStartPropertiesVector, list(props))
@@ -1588,6 +1632,8 @@ class _Emitter:
             fb.CompositionAddGenerated(b, generated_vec)
         if s._view_group is not None:  # none: no field, as before the member
             fb.CompositionAddViewGroup(b, view_group)
+        if s.look is not None and s.look != "film":
+            fb.CompositionAddLook(b, lighting.LOOKS[lighting.look(s.look)])
         composition = fb.CompositionEnd(b)
 
         entries = []

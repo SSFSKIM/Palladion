@@ -214,12 +214,12 @@ class Reader {
   std::optional<Lamp> lamp(const S::Lamp& l, const std::string& path) {
     Lamp r;
     r.kind = l.kind();
-    r.angle = l.angle(), r.width = l.width(), r.height = l.height();
+    r.angular_size = l.angular_size(), r.width = l.width(), r.height = l.height();
     const auto& table = reinterpret_cast<const flatbuffers::Table&>(l);
     const auto two_sided = flag(table, S::Lamp::VT_TWO_SIDED, path + ".two_sided");
-    const auto casts = flag(table, S::Lamp::VT_CASTS, path + ".casts");
-    if (!two_sided || !casts) return std::nullopt;
-    r.two_sided = *two_sided, r.casts = *casts;
+    const auto casts_shadows = flag(table, S::Lamp::VT_CASTS_SHADOWS, path + ".casts_shadows");
+    if (!two_sided || !casts_shadows) return std::nullopt;
+    r.two_sided = *two_sided, r.casts_shadows = *casts_shadows;
     r.value.values.clear();
     if (const auto* values = l.values())
       for (flatbuffers::uoffset_t k = 0; k < values->size(); ++k) {
@@ -300,9 +300,9 @@ class Reader {
     const auto& table = reinterpret_cast<const flatbuffers::Table&>(d);  // a table's private base
     const auto translucent = flag(table, S::Tier1Draw::VT_TRANSLUCENT, path + ".translucent");
     const auto double_sided = flag(table, S::Tier1Draw::VT_DOUBLE_SIDED, path + ".double_sided");
-    const auto casts = flag(table, S::Tier1Draw::VT_CASTS, path + ".casts");
-    if (!translucent || !double_sided || !casts) return std::nullopt;
-    r.casts = *casts;
+    const auto casts_shadows = flag(table, S::Tier1Draw::VT_CASTS_SHADOWS, path + ".casts_shadows");
+    if (!translucent || !double_sided || !casts_shadows) return std::nullopt;
+    r.casts_shadows = *casts_shadows;
     r.translucent = *translucent;
     r.domain = d.domain();
     r.double_sided = *double_sided;
@@ -499,8 +499,8 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
     for (const Lamp& l : t->lamps) {
       auto lamp = std::make_unique<S::LampT>();
       lamp->kind = l.kind;
-      lamp->angle = l.angle, lamp->width = l.width, lamp->height = l.height;
-      lamp->two_sided = l.two_sided, lamp->casts = l.casts;
+      lamp->angular_size = l.angular_size, lamp->width = l.width, lamp->height = l.height;
+      lamp->two_sided = l.two_sided, lamp->casts_shadows = l.casts_shadows;
       for (const LampValue& v : l.value.values) {
         auto value = std::make_unique<S::LampValueT>();
         value->direction = vec3f(v.direction);
@@ -560,7 +560,7 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
       draw->translucent = r.translucent;
       draw->domain = r.domain;
       draw->double_sided = r.double_sided;
-      draw->casts = r.casts;
+      draw->casts_shadows = r.casts_shadows;
       s.tier1->draws.push_back(std::move(draw));
     }
     for (const Card& c : t->cards) {

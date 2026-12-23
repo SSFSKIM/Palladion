@@ -10,8 +10,8 @@
 
 namespace palladion::ir {
 
-/// The real sun's disc, radians across: Light.angle where none is stated.
-inline constexpr double kSunAngle = 0.0093;
+/// The real sun's disc, radians across: Light.angular_size where none is stated.
+inline constexpr double kSunAngularSize = 0.0093;
 
 /// A lamp's light at one shutter step (snapshot.fbs LampValue).
 struct LampValue {

@@ -135,7 +135,7 @@ Hash view_hash(const View& v, Bytes* preimage = nullptr);
 ///   of them still, vec(light_step_hash) over the steps follows.
 Hash scene3_hash(const Scene3& s, Bytes* preimage = nullptr);
 
-/// H("palladion.scene.light-step.v1", vec(u8 kind, f32 angle, f32 width, f32 height, u8 two_sided, u8 casts, f32x3
+/// H("palladion.scene.light-step.v1", vec(u8 kind, f32 angular_size, f32 width, f32 height, u8 two_sided, u8 casts_shadows, f32x3
 ///   direction, f32x16 place, f32x3 color, f32 strength), f32x9 sky, f32x3 fill): the light at one shutter step, by the
 ///   values it has there and not by their places among the frame's, so that two steps' are equal exactly when their
 ///   light is.

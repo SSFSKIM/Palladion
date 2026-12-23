@@ -361,8 +361,8 @@ struct NodePrep {
   bool double_sided = false;
   S::Projection projection = S::Projection::Perspective;
   S::LightKind light = S::LightKind::Directional;
-  bool casts = false;  // a Surface or a Light: package.fbs
-  float sun_angle = 0, width = 0, height = 0;
+  bool casts_shadows = false;  // a Surface or a Light: package.fbs
+  float angular_size = 0, width = 0, height = 0;
   bool two_sided = false;
   struct {
     bool automatic = false;

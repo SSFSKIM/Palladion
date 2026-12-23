@@ -689,7 +689,7 @@ table Surface {
   color_by:ColorBy (id: 3);           // refused beside a mesh's colours per vertex, which replace BaseColor
   lines:SurfaceLines (id: 4);
   /// Throws a shadow. Display-referred content neither throws nor takes one, whatever it says.
-  casts:bool = true (id: 5);
+  casts_shadows:bool = true (id: 5);
 }
 
 enum Projection : ubyte { Perspective = 0, Orthographic = 1 }
@@ -743,11 +743,11 @@ table Camera { projection:Projection (id: 0); }
 table Light {
   kind:LightKind (id: 0);
   /// Directional: the whole width of its disc, in radians; the real sun's unless stated.
-  angle:double = 0.0093 (id: 1);
+  angular_size:double = 0.0093 (id: 1);
   width:double (id: 2);                 // Rectangle: metres
   height:double (id: 3);
   two_sided:bool (id: 4);               // Rectangle: it shines along its local +Z too, with half of Power each way
-  casts:bool = true (id: 5);            // Directional, Rectangle: what it lights has shadows
+  casts_shadows:bool = true (id: 5);    // Directional, Rectangle: what it lights has shadows
   /// Fill: its light is what the composition's surfaces send on of what its suns and rectangles give at that instant,
   /// from the surfaces' two constants below, times its Illuminance; its LightColor counts for nothing.
   automatic:bool (id: 6);

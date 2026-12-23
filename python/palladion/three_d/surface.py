@@ -15,12 +15,11 @@ from __future__ import annotations
 
 from palladion.core import Surface
 from palladion.core.nodes import surface_counts
-from palladion.mobject.handle import Mobject
 
-from .coloring import surface_color
+from .coloring import SurfaceHandle, surface_color
 
 
-class ParametricSurface(Mobject):
+class ParametricSurface(SurfaceHandle):
     """`fn(u, v)` over a grid, coloured by its height.
 
     `color=` gives it one colour. `color_by=` names the number a point is coloured by: "height" (its

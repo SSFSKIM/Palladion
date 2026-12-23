@@ -4334,7 +4334,7 @@ class Surface(object):
 
     # Throws a shadow. Display-referred content neither throws nor takes one, whatever it says.
     # Surface
-    def Casts(self):
+    def CastsShadows(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
         if o != 0:
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
@@ -4358,8 +4358,8 @@ def SurfaceAddColorBy(builder, colorBy):
 def SurfaceAddLines(builder, lines):
     builder.PrependUOffsetTRelativeSlot(4, flatbuffers.number_types.UOffsetTFlags.py_type(lines), 0)
 
-def SurfaceAddCasts(builder, casts):
-    builder.PrependBoolSlot(5, casts, 1)
+def SurfaceAddCastsShadows(builder, castsShadows):
+    builder.PrependBoolSlot(5, castsShadows, 1)
 
 def SurfaceEnd(builder):
     return builder.EndObject()
@@ -4644,7 +4644,7 @@ class Light(object):
 
     # Directional: the whole width of its disc, in radians; the real sun's unless stated.
     # Light
-    def Angle(self):
+    def AngularSize(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
         if o != 0:
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
@@ -4672,7 +4672,7 @@ class Light(object):
         return False
 
     # Light
-    def Casts(self):
+    def CastsShadows(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
         if o != 0:
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
@@ -4711,8 +4711,8 @@ def LightStart(builder):
 def LightAddKind(builder, kind):
     builder.PrependUint8Slot(0, kind, 0)
 
-def LightAddAngle(builder, angle):
-    builder.PrependFloat64Slot(1, angle, 0.0093)
+def LightAddAngularSize(builder, angularSize):
+    builder.PrependFloat64Slot(1, angularSize, 0.0093)
 
 def LightAddWidth(builder, width):
     builder.PrependFloat64Slot(2, width, 0.0)
@@ -4723,8 +4723,8 @@ def LightAddHeight(builder, height):
 def LightAddTwoSided(builder, twoSided):
     builder.PrependBoolSlot(4, twoSided, 0)
 
-def LightAddCasts(builder, casts):
-    builder.PrependBoolSlot(5, casts, 1)
+def LightAddCastsShadows(builder, castsShadows):
+    builder.PrependBoolSlot(5, castsShadows, 1)
 
 def LightAddAutomatic(builder, automatic):
     builder.PrependBoolSlot(6, automatic, 0)
@@ -10068,7 +10068,7 @@ class Lamp(object):
         return 0
 
     # Lamp
-    def Angle(self):
+    def AngularSize(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
         if o != 0:
             return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
@@ -10096,7 +10096,7 @@ class Lamp(object):
         return False
 
     # Lamp
-    def Casts(self):
+    def CastsShadows(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
         if o != 0:
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
@@ -10159,8 +10159,8 @@ def LampStart(builder):
 def LampAddKind(builder, kind):
     builder.PrependUint8Slot(0, kind, 0)
 
-def LampAddAngle(builder, angle):
-    builder.PrependFloat32Slot(1, angle, 0.0)
+def LampAddAngularSize(builder, angularSize):
+    builder.PrependFloat32Slot(1, angularSize, 0.0)
 
 def LampAddWidth(builder, width):
     builder.PrependFloat32Slot(2, width, 0.0)
@@ -10171,8 +10171,8 @@ def LampAddHeight(builder, height):
 def LampAddTwoSided(builder, twoSided):
     builder.PrependBoolSlot(4, twoSided, 0)
 
-def LampAddCasts(builder, casts):
-    builder.PrependBoolSlot(5, casts, 0)
+def LampAddCastsShadows(builder, castsShadows):
+    builder.PrependBoolSlot(5, castsShadows, 0)
 
 def LampAddValues(builder, values):
     builder.PrependUOffsetTRelativeSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(values), 0)
@@ -10920,9 +10920,9 @@ class Tier1Draw(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
-    # Throws a shadow: Surface.casts, and false for a DisplayReferred draw.
+    # Throws a shadow: Surface.casts_shadows, and false for a DisplayReferred draw.
     # Tier1Draw
-    def Casts(self):
+    def CastsShadows(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
         if o != 0:
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
@@ -10958,8 +10958,8 @@ def Tier1DrawAddDomain(builder, domain):
 def Tier1DrawAddDoubleSided(builder, doubleSided):
     builder.PrependBoolSlot(7, doubleSided, 0)
 
-def Tier1DrawAddCasts(builder, casts):
-    builder.PrependBoolSlot(8, casts, 0)
+def Tier1DrawAddCastsShadows(builder, castsShadows):
+    builder.PrependBoolSlot(8, castsShadows, 0)
 
 def Tier1DrawEnd(builder):
     return builder.EndObject()

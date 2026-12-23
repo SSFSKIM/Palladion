@@ -14,8 +14,8 @@
 # 40: gradients as nodes (GradientStop, StopList, LinearGradient, RadialGradient and their three properties), their
 #     use as a Path2D's fill and stroke (PaintUse), and Node.blend.
 # 41: light on 3D scenes. Lamps with a size, skies and fills (LightKind, Light, Power, HorizonColor, GroundColor), what
-#     casts (Light.casts, Surface.casts) and the look (Composition.look); a surface's colour by value (ColorBy,
-#     SurfaceValue, PaletteStop, ColorByShare, Baked.color_ranges), its lines, and a mesh's values and colours per
-#     vertex. A frame's light holds its distinct values within the shutter (snapshot.fbs Lamp, SkyLight, FillLight).
+#     casts shadows (casts_shadows of a Light and a Surface) and the look (Composition.look); a surface's colour by value
+#     (ColorBy, SurfaceValue, PaletteStop, ColorByShare, Baked.color_ranges), its lines, and a mesh's values and colours
+#     per vertex. A frame's light holds its distinct values within the shutter (snapshot.fbs Lamp, SkyLight, FillLight).
 version = 41
 fingerprint = "dc0268038728235ee0f851bd9cadc6665fcc3eb986f8b53b9a7516224b003c2d"

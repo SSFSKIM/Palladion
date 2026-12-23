@@ -309,15 +309,15 @@ struct Checker {
   void lamp(const At& at, const S::Lamp& l) {
     if (!one_of(at(".kind"), l.kind(), {S::LightKind::Directional, S::LightKind::Rectangle})) return;
     boolean(at(".two_sided"), l, S::Lamp::VT_TWO_SIDED);
-    boolean(at(".casts"), l, S::Lamp::VT_CASTS);
+    boolean(at(".casts_shadows"), l, S::Lamp::VT_CASTS_SHADOWS);
     const bool panel = l.kind() == S::LightKind::Rectangle;
     const char* other = "a value on a lamp of another kind; it holds zero";
     if (panel) {
-      if (!zero_bits(l.angle())) fail(at(".angle"), other);
+      if (!zero_bits(l.angular_size())) fail(at(".angular_size"), other);
       if (!(l.width() > 0) || !std::isfinite(l.width())) fail(at(".width"), "not finite and above 0");
       if (!(l.height() > 0) || !std::isfinite(l.height())) fail(at(".height"), "not finite and above 0");
     } else {
-      if (!(l.angle() >= 0) || !std::isfinite(l.angle())) fail(at(".angle"), "not finite and at least 0");
+      if (!(l.angular_size() >= 0) || !std::isfinite(l.angular_size())) fail(at(".angular_size"), "not finite and at least 0");
       if (!zero_bits(l.width())) fail(at(".width"), other);
       if (!zero_bits(l.height())) fail(at(".height"), other);
       if (l.two_sided()) fail(at(".two_sided"), other);
@@ -423,9 +423,9 @@ struct Checker {
     domain(at(".domain"), d.domain());
     boolean(at(".translucent"), d, S::Tier1Draw::VT_TRANSLUCENT);
     boolean(at(".double_sided"), d, S::Tier1Draw::VT_DOUBLE_SIDED);
-    boolean(at(".casts"), d, S::Tier1Draw::VT_CASTS);
-    if (d.casts() && d.domain() == S::RadiometricDomain::DisplayReferred)
-      fail(at(".casts"), "set on a display-referred draw, which throws no shadow; it holds false");
+    boolean(at(".casts_shadows"), d, S::Tier1Draw::VT_CASTS_SHADOWS);
+    if (d.casts_shadows() && d.domain() == S::RadiometricDomain::DisplayReferred)
+      fail(at(".casts_shadows"), "set on a display-referred draw, which throws no shadow; it holds false");
     const At material = at(".material");
     if (const S::Material* m = d.material(); present(material, m)) {
       present(material(".base_color"), m->base_color());
@@ -474,8 +474,8 @@ struct Checker {
 
 std::unique_ptr<S::LampT> still_sun(const std::array<float, 3>& direction, const std::array<float, 3>& color, float lux) {
   auto lamp = std::make_unique<S::LampT>();
-  lamp->angle = float(kSunAngle);
-  lamp->casts = true;
+  lamp->angular_size = float(kSunAngularSize);
+  lamp->casts_shadows = true;
   auto value = std::make_unique<S::LampValueT>();
   value->direction = std::make_unique<S::Vec3f>(direction[0], direction[1], direction[2]);
   value->color = std::make_unique<S::Vec3f>(color[0], color[1], color[2]);

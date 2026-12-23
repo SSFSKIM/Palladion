@@ -60,8 +60,8 @@ bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     const K kind = l->kind();
     const std::string name = S::EnumNameLightKind(kind);
     if (kind == K::Directional) {
-      if (!(l->angle() >= 0 && l->angle() <= std::numbers::pi)) wrong("LIGHT_INVALID", "is a sun whose angle is not from 0 to pi radians");
-    } else if (l->angle() != ir::kSunAngle) {
+      if (!(l->angular_size() >= 0 && l->angular_size() <= std::numbers::pi)) wrong("LIGHT_INVALID", "is a sun whose angular_size is not from 0 to pi radians");
+    } else if (l->angular_size() != ir::kSunAngularSize) {
       wrong("LIGHT_INVALID", "states an angle, which a Directional light has and " + name + " has not");
     }
     if (kind == K::Rectangle) {
@@ -70,8 +70,8 @@ bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     } else if (l->width() != 0 || l->height() != 0 || l->two_sided()) {
       wrong("LIGHT_INVALID", "states a size or a second side, which a Rectangle has and " + name + " has not");
     }
-    if (!l->casts() && kind != K::Directional && kind != K::Rectangle)
-      wrong("LIGHT_INVALID", "states casts, which a Directional light and a Rectangle have and " + name + " has not");
+    if (!l->casts_shadows() && kind != K::Directional && kind != K::Rectangle)
+      wrong("LIGHT_INVALID", "states casts_shadows, which a Directional light and a Rectangle have and " + name + " has not");
     const S::Vec3* c = l->mean_color();
     if (l->automatic()) {
       const auto share = [](double v) { return v >= 0 && std::isfinite(v); };
@@ -107,7 +107,7 @@ bool check_drawn(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     if (const S::Light* l = n.kind_as_Light()) {
       if (l->kind() == K::Rectangle || l->kind() == K::Sky || l->kind() == K::Fill)
         undrawn(std::string("is a ") + S::EnumNameLightKind(l->kind()) + " light, which is not drawn yet; a Directional and an Environment are");
-      else if (l->angle() != ir::kSunAngle && l->angle() != 0)
+      else if (l->angular_size() != ir::kSunAngularSize && l->angular_size() != 0)
         undrawn("is a sun of a stated width, which is not drawn yet: every sun's shadows and highlights are those of angle 0");
     }
   });

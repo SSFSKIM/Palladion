@@ -180,7 +180,7 @@ struct Draw3 {
   bool translucent = false;
   schema::RadiometricDomain domain = schema::RadiometricDomain::DisplayReferred;
   bool double_sided = false;
-  bool casts = false;  // it throws a shadow; never a display-referred draw
+  bool casts_shadows = false;  // it throws a shadow; never a display-referred draw
   std::uint32_t entity = 0;
   Hash leaf;
 };
@@ -225,9 +225,9 @@ using ir::Within;
 /// A sun or a panel (snapshot.fbs Lamp): what it is stands once, what it gives a value at a time.
 struct Lamp {
   schema::LightKind kind = schema::LightKind::Directional;
-  float angle = float(ir::kSunAngle);  // a Directional's; else zero, as a field that is another kind's always is
+  float angular_size = float(ir::kSunAngularSize);  // a Directional's; else zero, as a field that is another kind's always is
   float width = 0, height = 0;
-  bool two_sided = false, casts = true;
+  bool two_sided = false, casts_shadows = true;
   Within<LampValue> value;
 };
 

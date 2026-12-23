@@ -26,7 +26,8 @@
 // zero for every other field, since no camera is observable. An empty overlay is
 // present with one step and no draws. Every struct, sub-table and
 // union field below is required too, except Draw2D.stroke, whose absence means a
-// fill, LampValue.place, and Tier1Section's sky and fill, absent where they give no light: an absent field would encode the same pixels as some present value. Absent
+// fill, LampValue.place, and Tier1Section's sky and fill, absent where they give no light:
+// an absent field would encode the same pixels as some present value. Absent
 // scalars, strings and vectors need no rule: the canonical encoding already reads
 // them as their default and as empty. These are not `(required)` attributes, since
 // the FlatBuffers verifier would then refuse the buffer before the validator could
@@ -117,11 +118,11 @@ table LampValue {
 /// A Directional or a Rectangle light (common.fbs LightKind, package.fbs Light).
 table Lamp {
   kind:LightKind (id: 0);
-  angle:float (id: 1);          // radians; zero but for a Directional
+  angular_size:float (id: 1);   // radians; zero but for a Directional
   width:float (id: 2);          // metres; zero but for a Rectangle, as height
   height:float (id: 3);
   two_sided:bool (id: 4);       // false but for a Rectangle
-  casts:bool (id: 5);
+  casts_shadows:bool (id: 5);
   values:[LampValue] (id: 6);
   steps:[ushort] (id: 7);
 }
@@ -209,8 +210,8 @@ table Tier1Draw {
   domain:RadiometricDomain (id: 6);
   /// Draw back faces too (Surface.double_sided); otherwise back faces are culled.
   double_sided:bool (id: 7);
-  /// Throws a shadow: Surface.casts, and false for a DisplayReferred draw.
-  casts:bool (id: 8);
+  /// Throws a shadow: Surface.casts_shadows, and false for a DisplayReferred draw.
+  casts_shadows:bool (id: 8);
 }
 
 /// A path resource (PathData) in its local units.

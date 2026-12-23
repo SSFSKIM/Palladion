@@ -871,11 +871,11 @@ class Realizer {
       const NodePrep& p = prep(l.node);
       auto lamp = std::make_unique<S::LampT>();
       lamp->kind = p.light;
-      lamp->angle = p.sun_angle;
+      lamp->angular_size = p.angular_size;
       lamp->width = p.width;
       lamp->height = p.height;
       lamp->two_sided = p.two_sided;
-      lamp->casts = p.casts;
+      lamp->casts_shadows = p.casts_shadows;
       for (const ir::LampValue& v : l.value.values) {
         auto value = std::make_unique<S::LampValueT>();
         value->direction = std::make_unique<S::Vec3f>(vec(v.direction));
@@ -966,7 +966,7 @@ class Realizer {
       d->material->emission = std::make_unique<S::Vec3f>(0, 0, 0);
     }
     d->double_sided = p.double_sided;
-    d->casts = p.casts && d->domain == S::RadiometricDomain::SceneReferred;
+    d->casts_shadows = p.casts_shadows && d->domain == S::RadiometricDomain::SceneReferred;
     return d;
   }
 

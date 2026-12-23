@@ -6,11 +6,25 @@ import math
 
 from palladion.core import ColorBy
 from palladion.expr import call_site
+from palladion.mobject.handle import Mobject
 from palladion.theme.colors import srgb_to_linear
 from palladion.theme.colors import color as _color
 from palladion.theme.palettes import DEFAULT_PALETTE, palette_stops
 
 _AXES = {"height": "z", "x": "x", "y": "y", "z": "z"}
+
+
+class SurfaceHandle(Mobject):
+    """A lit surface."""
+
+    @property
+    def casts_shadows(self) -> bool:
+        """Whether it throws a shadow."""
+        return self.node.casts_shadows
+
+    @casts_shadows.setter
+    def casts_shadows(self, value) -> None:
+        self.node.casts_shadows = bool(value)
 
 
 def _refuse(message: str):
