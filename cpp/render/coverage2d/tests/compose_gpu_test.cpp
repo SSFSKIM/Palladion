@@ -282,6 +282,15 @@ void each_real(F&& f) {
   });
 }
 
+// A painted pixel is worked out in binary32, whose operations the kernels ask to be rounded each by itself (NoContraction).
+// KosmicKrisp, the Vulkan driver over Metal that no film is made on, does not keep to that: a half float may be one off.
+bool rounds_alike(uint32_t a, uint32_t b) {
+  if (a == b) return true;
+  static const bool loose = gpu::testkit::executor() == "kosmickrisp";
+  const auto near = [](uint32_t x, uint32_t y) { return x + 1 >= y && y + 1 >= x; };
+  return loose && near(a & 0xffffu, b & 0xffffu) && near(a >> 16, b >> 16);
+}
+
 struct Differences {
   uint64_t frames = 0, fronted = 0, colour = 0, points = 0, records = 0, ids = 0;
   std::string first;
@@ -300,7 +309,7 @@ void compare(const std::string& name, const Pixels& got, const Pixels& want, Dif
     d.first = s;
   };
   for (uint64_t i = 0; i < got.y5.size(); ++i)
-    if (got.y5[i] != want.y5[i]) ++(i % 4 < 2 ? d.colour : d.points), miss(i % 4 < 2 ? "colour" : "point alpha", i / 4, got.y5[i], want.y5[i]);
+    if (!rounds_alike(got.y5[i], want.y5[i])) ++(i % 4 < 2 ? d.colour : d.points), miss(i % 4 < 2 ? "colour" : "point alpha", i / 4, got.y5[i], want.y5[i]);
   ASSERT_EQ(got.records.size(), want.records.size()) << name;
   for (uint64_t i = 0; i < got.records.size(); ++i)
     if (got.records[i] != want.records[i]) {
