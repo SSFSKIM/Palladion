@@ -136,7 +136,8 @@ TEST(Order, RandomTreesAreDrawnAsTheRuleSortsThem) {
       const auto bytes = snapshot_of(*e, f, 2);
       ASSERT_EQ(messages(ir::validate_snapshot(bytes, 2)), "") << "seed " << seed << " frame " << f;
       std::vector<std::uint32_t> got;
-      for (const S::Draw2D* d : *root(bytes).overlay()->steps()->Get(0)->draws()) got.push_back(d->entity());
+      if (const auto* draws = root(bytes).overlay()->steps()->Get(0)->draws())
+        for (const S::Draw2D* d : *draws) got.push_back(d->entity());
       std::vector<std::uint32_t> entities;
       for (std::uint32_t i : want) entities.push_back(e->entity(i));
       ASSERT_EQ(got, entities) << "seed " << seed << " frame " << f;

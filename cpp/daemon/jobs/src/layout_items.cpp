@@ -466,8 +466,8 @@ std::optional<double> Items::container_scale(std::uint32_t node, ir::Diagnostics
   if (const std::optional<double> s = uniform_scale3(m)) return s;
   at_node(d, pkg_, node,
           "a container nested in another is laid out under a positive uniform scale only (the same in x, y and z), "
-          "and this one's constant base Rotation, Angle, Skew or Scale turns, slants, stretches, mirrors or collapses it (a named "
-          "limit): "
+          "and this one's constant base Rotation, Angle, Skew or Scale turns, slants, stretches, mirrors or collapses "
+          "it (a named limit): "
           "turn or stretch its items instead, give a row the other direction, or place the container outside the "
           "layout, where a root container is placed by its own transform");
   return std::nullopt;

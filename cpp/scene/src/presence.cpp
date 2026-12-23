@@ -12,11 +12,13 @@
 // 3. What a frame reads directly: every step of a node that is not a Screen 2D node outside cards (3D, lights, cards, the
 //    camera, the view group and its ancestors), at every frame; of a Screen 2D node, what the paint walk reads where it
 //    is present (its Visible, its paint step's visibility, its ZIndex, PaintRank and Order, these three where a node
-//    that may be ordered by it is too), and, for one that draws, every step where it is present. Where a node is not present the walk takes it as hidden without reading its visibility (the
-//    walk's epochs skip an outermost one, and a nested one is asked of present()), and places no mover that is not.
+//    that may be ordered by it is too), and, for one that draws, every step where it is present. Where a node is not
+//    present the walk takes it as hidden without reading its visibility (the walk's epochs skip an outermost one, and a
+//    nested one is asked of present()), and places no mover that is not.
 // 4. Closed under what a step reads (its live reads, the read graph's waits, and what varies.cpp's step_varies follows:
 //    a node's own properties, its parent's transform or paint, the visibility of the parents of the nodes it may be
-//    ordered by, its own transform for its geometry), so a step needed at a frame finds everything it reads up to date there.
+//    ordered by, its own transform for its geometry), so a step needed at a frame finds everything it reads up to date
+//    there.
 // 5. Epochs: maximal runs of frames needing the same steps, consecutive epochs never equal.
 //
 // Where a step's reads cannot be followed (a read N1 has no rule for, one of a step not yet reached), presence is off:

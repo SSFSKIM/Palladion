@@ -15,8 +15,8 @@
 //   position at step 0. A frame with no Tier-1 draw and no card holds the empty
 //   section, a zero exposure and the sentinel camera.
 // - 2D draws, in paint order (siblings by z_index, then by paint_rank, ties in node order;
-//   a node before its children; a node its order places beside another there: paint_order.h): a fill when its alpha is above zero, then a stroke when its width
-//   and alpha are. A stroke draw holds NonZero whatever the path's rule; a fill keeps
+//   a node before its children; a node its order places beside another there: paint_order.h):
+//   a fill when its alpha is above zero, then a stroke when its width and alpha are. A stroke draw holds NonZero whatever the path's rule; a fill keeps
 //   the path's. A path resource of the package (a Path2D's, a Glyph's outline, or typeset
 //   outlines) goes out as PathGeometry, by its hash (a re-based draw excepted, below); a path
 //   evaluated for the frame (a curve, or a resource trimmed or dashed) inline, its verbs kept.

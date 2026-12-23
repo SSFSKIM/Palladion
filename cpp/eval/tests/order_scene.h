@@ -104,8 +104,9 @@ struct OrderScene {
 
 /// A tree of up to `count` groups and squares over `frames` frames: ranks that tie often, visibility, ranks and orders
 /// at rest and changed by steps, and lists of up to three nodes to be drawn beside, none of them refused.
-/// `view`: some of it under the composition's view group, which pans and, by its scale, changes its strokes' width.
-inline OrderScene order_scene(std::uint32_t seed, std::uint32_t count, std::int64_t frames, bool view = false) {
+/// `view`: some of it under the composition's view group, which pans. `still`: nothing changes but the view.
+inline OrderScene order_scene(std::uint32_t seed, std::uint32_t count, std::int64_t frames, bool view = false,
+                              bool still = false) {
   using P = S::PropertyId;
   OrderScene out;
   out.frames = frames;
@@ -151,7 +152,7 @@ inline OrderScene order_scene(std::uint32_t seed, std::uint32_t count, std::int6
     double v = pick(2) ? unset : any();
     if (v != unset) s.base(i, id, constant({v}));
     at.assign(std::size_t(frames), v);
-    if (pick(3)) return;
+    if (still || pick(3)) return;
     std::set<std::int64_t> when;
     for (std::uint32_t k = 1 + pick(3); k-- > 0;) when.insert(1 + pick(std::uint32_t(frames - 1)));
     for (std::int64_t f : when) {

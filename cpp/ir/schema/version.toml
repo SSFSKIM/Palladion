@@ -16,4 +16,4 @@
 # 46: Skew, the three numbers that make a node's transform any linear map, and a place in the paint order beside a named
 #     node (Node.order_by, OrderBy, Order).
 version = 46
-fingerprint = "f66e8d0af2c842c7c64a840ff985f2de4df89fc55f34421cad31593dd8fec149"
+fingerprint = "76c5a284d007dd48f00829e3c1cd6f718b74fd04d5dd8cfdd2f303426265fb76"

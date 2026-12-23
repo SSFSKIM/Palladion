@@ -158,7 +158,10 @@ class _Start(_Eval):
                              [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
                              [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
             c, s = np.cos(a), np.sin(a)
-            return turn @ np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]]) @ np.array([[1, xy, xz], [0, 1, yz], [0, 0, 1]]) * scale
+            turned = turn @ np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
+            if xy or xz or yz:
+                turned = turned @ np.array([[1, xy, xz], [0, 1, yz], [0, 0, 1]])
+            return turned * scale
 
 
 def _shining_from(azimuth: float, elevation: float) -> tuple[float, float, float, float]:

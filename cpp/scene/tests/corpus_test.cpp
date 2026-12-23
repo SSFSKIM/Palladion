@@ -1587,7 +1587,7 @@ TEST(SceneCorpus, NodesDrawnBesideOthersInRandomTrees) {
   const std::uint32_t seeds = kSanitized ? 6 : 60;
   std::size_t movers = 0, at_rest = 0;
   for (std::uint32_t seed = 1; seed <= seeds; ++seed) {
-    OrderScene o = order_scene(1000 + seed, 6 + seed % 30, 8, seed % 3 == 0);
+    OrderScene o = order_scene(1000 + seed, 6 + seed % 30, 8, seed % 3 == 0, seed % 5 == 0);
     auto built = build(*o.package);
     ASSERT_TRUE(built) << seed;
     expect_same("orders-" + std::to_string(seed), *built);

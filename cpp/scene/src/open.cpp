@@ -458,7 +458,8 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
     }
   }
   // The presence row's walk (Impl::walk_ranges, Impl::walk_movers): per epoch of the outermost Check items' presence
-  // and the movers' (Varies::placed), every item but those of them absent over it, each with its subtree, and the movers there.
+  // and the movers' (Varies::placed), every item but those of them absent over it, each with its subtree, and the movers
+  // there.
   {
     using Walk = Impl::Walk;
     using Range = Impl::WalkRange;

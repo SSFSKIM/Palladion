@@ -6,14 +6,17 @@
 # D2 read (#783, schema 39): the shutter's angle and steps choose the instants; what an instant writes is the same.
 # C2 read (schema 40): what a draw is painted by and how it blends (writer.cpp painted, varies, presence), a
 # gradient's step in the read graph, and the paint box a geometry step leaves (the memo's GeometryEffect).
-frame_snapshot.cpp	9dd336e3a73fa25431c6834cefbe882c
-static_path.cpp	42a6ccc89bc1304e8cc1370d8419e1dd
+# C3 (schema 46; N1's read of it is owed): the paint order is eval's one walk (paint_order.h), which the writer's full
+# walk calls too and its kept one is checked against; a paint step waits for the parents of the nodes its own may be
+# ordered by, and varies and is needed with them; Skew is one more property of the transform.
+frame_snapshot.cpp	956089b9e78422220198cddd25173b53
+static_path.cpp	bf45b52ad06bd3d7eb9e42d914ad6e6f
 read_dependencies	88555a6e1f2b6186be1a965f3ca0149b
 # This branch: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.
 progress_clip_varies	cc6e7060033d0c08750a2305370c3f0d
 facts_through_reads	e263ba77e4044ca561ab6cb44817aed2
-read_graph	0669a81d77867d842d016e0a7ded8f6b
+read_graph	8ebe39fb757a770b0a78f5da838c8a36
 point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
