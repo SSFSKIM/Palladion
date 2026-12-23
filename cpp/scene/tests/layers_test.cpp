@@ -148,13 +148,13 @@ TEST(SceneLayers, WhatSlidesTogetherIsOnePictureAndRestsDrawn) {
   const Told t = told(s, span, 80);
   const auto got = frames_of(t, "hills");
   ASSERT_EQ(got.size(), 80u);
-  // It rests for five frames, too few to be drawn otherwise, and for good from the 35th on.
-  for (std::int64_t f = 0; f < 35; ++f) EXPECT_EQ(got[std::size_t(f)], Sizes{3}) << f;
-  for (std::int64_t f = 36; f < 80; ++f) EXPECT_EQ(got[std::size_t(f)], Sizes{}) << f;
+  for (std::int64_t f = 0; f < 5; ++f) EXPECT_EQ(got[std::size_t(f)], Sizes{}) << f;
+  for (std::int64_t f = 5; f < 35; ++f) EXPECT_EQ(got[std::size_t(f)], Sizes{3}) << f;
+  for (std::int64_t f = 35; f < 80; ++f) EXPECT_EQ(got[std::size_t(f)], Sizes{}) << f;
 
   Worker w(t.scene);
   std::set<Hash> pictures;
-  for (const std::int64_t f : {0, 7, 20, 34})
+  for (const std::int64_t f : {5, 7, 20, 34})
     for (const Draw2* d : described(w, f, true)->overlay[0]->draws)
       if (kept(*d)) pictures.insert(d->picture->soft->hash);
   EXPECT_EQ(pictures.size(), 1u) << "one picture for the whole move";
@@ -214,19 +214,18 @@ TEST(SceneLayers, WholeGroupsGoAndWhatBlendsWithTheGroundStays) {
     s.base(inner, P::LayerOpacity, constant({0.5}));
     nodes[inner]->isolate = true;
     nodes[sheet(s, inner)]->blend = S::BlendMode::Multiply;
-    return std::pair{cut, inner};
+    return inner;
   };
   sheet(s, world);
   person();
-  const auto [cut, inner] = person();
+  const auto inner = person();
   nodes[sheet(s, world)]->blend = S::BlendMode::Multiply;
   sheet(s, world), sheet(s, world);
   s.tween(inner, P::LayerOpacity, span(30, 5), constant({0.5}), constant({0.1}));
   const auto got = frames_of(told(s, span, 60), "groups");
   ASSERT_EQ(got.size(), 60u);
-  // Inside the second person the multiplied sheet lies in no group that is always apart, but its own is.
-  EXPECT_EQ(got[10], Sizes{2}) << "the draws behind the multiplied one alone";
-  (void)cut;
+  EXPECT_EQ(got[10], (Sizes{9, 2}));
+  EXPECT_EQ(got[32], (Sizes{5, 2})) << "the person whose arm fades is drawn, all of it";
 }
 
 TEST(SceneLayers, AChangeFartherOffThanTheReachChangesNoFrame) {

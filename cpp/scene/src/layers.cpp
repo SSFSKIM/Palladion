@@ -269,19 +269,15 @@ std::shared_ptr<const OverlayStep> LayerRule::layered(const std::shared_ptr<cons
       if (also.space != at.space || at.frames.length() <= kReach) at.space = -1;
     }
     if (at.space >= 0) {
-      // Whether what its draws do to what is below them stays inside the layer.
-      bool apart = false;
-      if (g >= 0) {
-        const std::uint32_t root = e_.grouped[std::size_t(g)];
-        const eval::NodePrep& p = e_.nodes[root];
-        apart = p.isolate;
-        if (p.blend != S::BlendMode::Normal || inside(at.space, root)) at.space = -1;
-      }
-      for (std::size_t x = n; x < end && at.space >= 0 && !apart; ++x) {
-        for (const Draw2* d : step->draws.subspan(all[x].first, all[x].count))
-          if (d->blend != S::BlendMode::Normal) at.space = -1;
-        for (std::int32_t h = g < 0 ? -1 : e_.group_of[all[x].node]; h >= 0; h = e_.group_up[std::size_t(h)])
-          if (e_.nodes[e_.grouped[std::size_t(h)]].blend != S::BlendMode::Normal) at.space = -1;
+      if (g >= 0 && inside(at.space, e_.grouped[std::size_t(g)])) at.space = -1;  // the group is more than what moves
+      // Any but a normal blend stays in a group that is always apart.
+      for (std::size_t x = n; x < end && at.space >= 0; ++x) {
+        bool normal = std::ranges::all_of(step->draws.subspan(all[x].first, all[x].count), [](const Draw2* d) { return d->blend == S::BlendMode::Normal; });
+        for (std::int32_t h = g < 0 ? -1 : e_.group_of[all[x].node]; h >= 0; h = e_.group_up[std::size_t(h)]) {
+          const eval::NodePrep& p = e_.nodes[e_.grouped[std::size_t(h)]];
+          normal = (normal || p.isolate) && p.blend == S::BlendMode::Normal;
+        }
+        if (!normal) at.space = -1;
       }
     }
     if (at.space < 0) {
