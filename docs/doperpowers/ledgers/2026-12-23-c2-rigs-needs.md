@@ -1,0 +1,45 @@
+# What a film-level character needs from the core (2026-12-23)
+
+Found by `C2`'s rigs before anything of theirs was built, on the owner's word that day: "report any dependency, and avoid building from imperfact base". Measured on the closed forty-seventh (d69579b24) on palladion-cpu, whose load was 20 to 37 of 64 cores, so the times are good to a factor and not to a few percent. The probes are in `perf/tools/rigs/` on `c2/rigs`.
+
+## Ready: the engine that evaluates a scene
+
+Joints, inverse kinematics, limbs that bend without creasing and springs were written with what the core has, expressions and step clips, and no new engine code.
+
+| At 60 frames a second | Script | Build | Description of a frame |
+|---|---|---|---|
+| One character: 40 joints, 200 rigid parts, 40 bent parts of 121 points, 30 springs | 0.2 s | 0.1 s | 0.29 ms |
+| Four of them | 1.2 s | 0.4 s | 1.4 ms |
+| One without bent parts, for two minutes | 0.05 s | 0.16 s | 0.10 ms |
+| Frame-by-frame drawing at 24 a second: 240 drawings of 40 shapes | 0.9 s | 0.2 s | 0.07 ms |
+
+So the two engine members I had proposed, a bend on `Node` and a stroke whose width varies, are **withdrawn**: both come out as paths of expressions. Not measured: what drawing such a frame costs the GPU.
+
+## Not ready: needed before rigs are built on it
+
+| Need | Today | Whose | Until then |
+|---|---|---|---|
+| **1. A part keeps a turn, a place and a size of its own that follow values.** An upper arm turns about a shoulder that moves | The core's nodes do it. The SDK's objects refuse: `rotate by an expression ... makes the points vary` | `C3`; for imported parts `C2-shapes-svg`, whose parts have nodes of their own | Rigs wait. Going round the SDK's objects to the core's nodes would make rig parts that don't answer as other objects do |
+| **2. Depth that changes during a shot.** An arm passes from behind the body to in front of it, inside one character | A `z_index` that follows a value works among siblings. `.animate.set_z_index` is refused, and entering or leaving changes the order | `C3`, whose design of what lies in front comes on 2026-12-24 | Rigs take that rule and add none |
+| **3. Layers and clips in the SDK.** Shade cut to an arm; a character that fades as one | In the engine from schema 42; its authoring is being built | `C2-shapes-svg` | Light on form waits |
+| **4. Gradients that bend with a part** | No gradient in the SDK on this tree | `C2-shapes-svg`; its ends take values, so a rig can carry them | – |
+
+## Missing, and nobody's yet
+
+| Need | Why | Today |
+|---|---|---|
+| **5. A picture that bends.** The owner: "Both, on one rig" | Painted layers on the same bones as vector parts | An image as paint is placed by one affine map and can't bend. It needs a paint read through a mesh, in the 2D function and in the package |
+| **6. A line with texture along it** | The living hand-drawn line | Its varying width needs nothing. Charcoal or dry ink needs a paint that knows its place along the line and across it |
+| **7. A blur of something that bends** | Soft shade on a moving arm | Blurred again on every frame. Right, but its cost in a frame full of characters is not known |
+| **8. A held drawing under motion blur** | Motion on twos with a moving camera | The package can hold a value for a whole frame (`SampleMode.Hold`); the core's `step` doesn't offer it. Small |
+
+## What the research changed
+
+*Klaus* was "all hand-drawn frame by frame" (its director), and *Wolfwalkers* used rigs for crowds and props. A rig that only moves parts smoothly is what reads as a puppet. So a rig here makes one drawing for each exposure: its outline may be replaced by a drawn one at any moment, and corrections drawn at a pose stay on top when the motion is changed. The table above shows the core can carry a character drawn anew every other frame. Who makes such drawings (an agent in code, an image model whose pictures become shapes) is open, and belongs with `cinematic-2d`'s study.
+
+## Order
+
+1. Now, without the core: the arithmetic and its checks, and test clips for the owner.
+2. When 1 and 2 stand: `P.Rig`, poses, limbs, `reach`, walks, springs, in Python alone.
+3. When 3 and 4 stand: light on form, imported characters.
+4. 5 and 6 need an owner and a design in the renderer; painted characters wait for 5.

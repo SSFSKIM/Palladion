@@ -48,7 +48,8 @@ def chain(root, angle, lengths, bends):
 
 def two_bones(root, target, l1, l2, bend=1, soft=.06, stretch=0.0):
     """The joints (root, middle, end) that bring the end to `target`. `bend` is the side of the middle joint
-    (+1 left of the line from root to target).
+    (+1 left of the line from root to target); between -1 and 1 the limb is seen turned about that line, so its
+    bones are foreshortened as a drawing of it would be, and the side can change without a jump.
 
     `soft`: over this share of the full length before straight, the end falls behind the target by an
     exponential, so the middle joint never snaps straight. `stretch`: how much of what is then missing the bones
@@ -184,16 +185,18 @@ class Spine:
         d = np.where(x > _FREE, _unhold(np.minimum(x, 1 - 1e-9)) / np.where(x > _FREE, k, 1), d)
         return s, d
 
-    def band(self, r, a=-1.0, b=1.0, s0=0.0, s1=None, n=96, caps=True):
+    def band(self, r, a=-1.0, b=1.0, s0=0.0, s1=None, n=96, caps=True, volume=.5):
         """The outline of the part of a limb between d = a r(s) and d = b r(s), as a closed polygon. `r` is a
         number or a function of s / length. The whole limb with round ends is `band(r)`; a shade, a stripe or a
-        rim is a narrower one, `a` and `b` numbers or functions of (s / length)."""
+        rim is a narrower one, `a` and `b` numbers or functions of (s / length). A bone drawn out by k is thinner by
+        k ** -volume: 1 keeps the area drawn, .5 the volume of a round limb."""
         L = self.length
         s1 = L if s1 is None else s1
         near = [self.S[j] + self.h[j - 1] * np.linspace(-1, 1, 49) ** 3 for j in range(1, len(self.L))]  # most where it turns most
         s = np.unique(np.clip(np.concatenate([np.linspace(s0, s1, n), *near]), s0, s1))
         f = lambda g: np.broadcast_to(g(s / L) if callable(g) else float(g), s.shape)
-        R, lo, hi = f(r), f(a), f(b)
+        mid = (self.S[:-1] + self.S[1:]) / 2  # a bone's stretch, going smoothly over to its neighbour's
+        R, lo, hi = f(r) * np.interp(s, mid, self.k) ** -volume, f(a), f(b)
         up, down = self.at(s, hi * R), self.at(s, lo * R)
         if not caps:
             return np.concatenate([down, up[::-1]])
