@@ -155,6 +155,17 @@ def test_turning_head():
     assert np.abs(R.turned(sp, .4, {}) - R.globe(pts, (0, 0), (.4, .45), .4)[0]).max() < 1e-12
 
 
+def test_lamp_keys_and_exposures():
+    keys = [0.3, 2.0, 4.1]
+    for i, k in enumerate(keys):
+        assert np.allclose(R.around(k + 2 * math.pi, keys), np.eye(3)[i])
+    W = np.stack([R.around(a, keys) for a in np.linspace(0, 2 * math.pi, 721)])
+    assert np.abs(W.sum(1) - 1).max() < 1e-12 and np.abs(W[0] - W[-1]).max() < 1e-12 and np.abs(np.diff(W, axis=0)).max() < .01
+    e = R.Exposures([(0, 2), (1, 3), (1.25, 1)], 24)  # twos, a hold of three, then ones
+    shown = [round(e(f / 24) * 24) for f in range(33)]
+    assert shown[:4] == [0, 0, 2, 2] and shown[24:33] == [24, 24, 24, 27, 27, 27, 30, 31, 32]
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"):

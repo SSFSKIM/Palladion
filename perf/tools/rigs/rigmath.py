@@ -246,6 +246,20 @@ def between(x, keys):
     return A([hermite(keys, np.eye(len(keys))[i], float(x)) for i in range(len(keys))])
 
 
+def around(angle, keys):
+    """The weights of drawings that stand at `keys` round a full turn, at `angle`: light shapes drawn for a few
+    directions of the lamp, so that a lamp can circle a face and each shape is met exactly at its own direction."""
+    keys = A(keys, float)
+    order = np.argsort(keys % (2 * math.pi))
+    k = (keys % (2 * math.pi))[order]
+    n = len(k)
+    long = np.concatenate([k - 2 * math.pi, k, k + 2 * math.pi])
+    w = A([hermite(long, np.tile(np.eye(n)[i], 3), angle % (2 * math.pi)) for i in range(n)])
+    out = np.zeros(n)
+    out[order] = w
+    return out
+
+
 def globe(points, centre, radii, yaw, pitch=0.0, depth=None, lift=0.0):
     """Features drawn on the front of a head, turned: each is lifted onto an ellipsoid, turned with it and seen
     from the front, so it travels on an arc and is foreshortened. `lift` raises a nose or an ear off it, a share
@@ -340,6 +354,26 @@ class Act:
 def on_twos(t, fps, held=2):
     """The instant a drawing held for `held` frames shows at `t`."""
     return math.floor(math.floor(t * fps + 1e-6) / held) * held / fps
+
+
+class Exposures:
+    """When a new drawing is shown: a list of (seconds, frames held), each in force from its time on. A figure may go
+    from twos into a held pose and out of it on ones, and a face may have a list of its own. `Exposures(...)(t)` is the
+    instant whose drawing shows at t. What is solved from frame to frame (springs) still runs on every frame, and a
+    planted foot stays planted only if the body's place is taken at the same instant as its pose."""
+
+    def __init__(self, changes, fps):
+        self.fps, self.starts = fps, []
+        spans = [(round(t * fps), n) for t, n in changes]
+        for i, (f, n) in enumerate(spans):
+            self.starts.append((f, n, spans[i + 1][0] if i + 1 < len(spans) else None))
+
+    def __call__(self, t):
+        f = math.floor(t * self.fps + 1e-6)
+        for start, held, end in reversed(self.starts):
+            if f >= start:
+                return (start + (f - start) // held * held) / self.fps
+        return t
 
 
 def spring_step(x, v, u0, u1, dt, frequency, damping):

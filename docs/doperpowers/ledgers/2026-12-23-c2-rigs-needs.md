@@ -13,7 +13,7 @@ Joints, inverse kinematics, limbs that bend without creasing and springs were wr
 | One without bent parts, for two minutes | 0.05 s | 0.16 s | 0.10 ms |
 | Frame-by-frame drawing at 24 a second: 240 drawings of 40 shapes | 0.9 s | 0.2 s | 0.07 ms |
 
-So the two engine members I had proposed, a bend on `Node` and a stroke whose width varies, are **withdrawn**: both come out as paths of expressions. Not measured: what drawing such a frame costs the GPU.
+So the two engine members I had proposed for limbs, a bend on `Node` and a stroke whose width varies, are **withdrawn**: a limb comes out as a filled path of expressions. (The *drawn line* is another matter, need 6.) Not measured: what drawing such a frame costs the GPU.
 
 ## Not ready: needed before rigs are built on it
 
@@ -31,7 +31,9 @@ So the two engine members I had proposed, a bend on `Node` and a stroke whose wi
 | Need | Why | Today |
 |---|---|---|
 | **5. A picture that bends.** The owner: "Both, on one rig" | Painted layers on the same bones as vector parts | An image as paint is placed by one affine map and can't bend. It needs a paint read through a mesh, in the 2D function and in the package: one draw whose paint holds a mesh of 300 to 550 triangles for an arm (`perf/tools/rigs/mesh_count.py`), its corners values, the part's edge still a vector path |
-| **6. A line with texture along it** | The living hand-drawn line | Its varying width needs nothing. Charcoal or dry ink needs a paint that knows its place along the line and across it |
+| **6. A line with texture along it** | The living hand-drawn line | The renderer turns a stroke into a filled outline first, which can carry neither a brush nor a tapered end. It needs a stroke that stays one: a width along it, and a paint that knows its place along it and across it |
+| **9. The place on the undrawn body.** Paper grain, brush marks and patterns that stick to a bending arm | Texture that sticks is what separates a painted film from a filter over a video (`cinematic-2d`'s research, its first decision) | A paint knows its place through one affine map of the draw. A bent part's points have lost where they were at rest. 5 gives it for pictures; every other paint needs it too |
+| **10. A clock for each part.** A face on ones, the body on twos, a pose held for three frames | Drawing rate belongs to a part and a moment (the same research, on Spider-Verse) | A rig can hold its own values, with nothing new. But kept pictures and motion blur must know the held moment too, which no design says yet |
 | **7. A blur of something that bends** | Soft shade on a moving arm | Blurred again on every frame. Right, but its cost in a frame full of characters is not known |
 | **8. A held drawing under motion blur** | Motion on twos with a moving camera | The package can hold a value for a whole frame (`SampleMode.Hold`); the core's `step` doesn't offer it. Small |
 
