@@ -50,6 +50,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <functional>
@@ -60,6 +61,7 @@
 #include <thread>
 #include <type_traits>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -533,7 +535,7 @@ public:
     std::vector<std::pair<uint32_t, uint32_t>> timestamps;  // (pass, query)
     uint32_t queries = 0;
     uint32_t sizesAsked = 0;                            // of set.sizes
-    std::vector<std::shared_ptr<VkStructure>> structures;  // the objects its commands name
+    std::unordered_set<std::shared_ptr<VkStructure>> structures;  // the objects its commands name
 };
 
 class VkBackend final : public BackendImpl {
@@ -1594,6 +1596,14 @@ bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
     VkBufferDeviceAddressInfo ai{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
     ai.buffer = out.buffer;
     out.address = vkGetBufferDeviceAddress(dev, &ai);
+    // What gpu.h ("Rays", Buffers) says of every slot and component rests on it: a build's scratch and its instances'
+    // records are aligned by their addresses, and a slot's place is aligned in its buffer.
+    // Memory of its own starts at a page on every driver met, so another answer is a driver to look at.
+    if (facts_.rays.enabled && rayUsage(kind) && out.address % facts_.rays.structureAlign) {
+        std::fprintf(stderr, "palladion gpu: a buffer for acceleration structures starts at 0x%llx, no multiple of %u\n",
+                     (unsigned long long)out.address, facts_.rays.structureAlign);
+        std::abort();
+    }
     return true;
 }
 
@@ -2503,9 +2513,7 @@ std::shared_ptr<VkStructure> VkBackend::structureOver(const StructureView& v) {
 VkStructure* VkList::structure(const StructureView& v) {
     auto s = b.structureOver(v);
     if (!s) return nullptr;
-    // One list names few, and mostly the last again.
-    if (std::find(structures.rbegin(), structures.rend(), s) == structures.rend()) structures.push_back(s);
-    return s.get();
+    return structures.insert(std::move(s)).first->get();
 }
 
 uint64_t VkList::structureHandle(const StructureView& v) {
@@ -2545,9 +2553,13 @@ void VkList::buildBottom(std::span<const BottomView> builds) {
 
 void VkList::buildTop(const TopView& v) {
     static_assert(sizeof(VkAccelerationStructureInstanceKHR) == 64);
+    const VkStructure* s = nullptr;
     for (size_t i = 0; i < v.instances.size(); ++i) {
         const Instance& in = v.instances[i];
-        const VkStructure* s = structure(v.structures[i]);
+        // Instances of one mesh mostly follow one another.
+        if (const StructureView &x = v.structures[i], &y = v.structures[i ? i - 1 : 0];
+            !s || x.slot.buffer != y.slot.buffer || x.slot.offset + x.offset != y.slot.offset + y.offset || x.bytes != y.bytes)
+            s = structure(x);
         if (!s) return;  // noted
         VkAccelerationStructureInstanceKHR r{};
         std::memcpy(&r.transform, in.transform, sizeof r.transform);  // three rows of four, as the layer's

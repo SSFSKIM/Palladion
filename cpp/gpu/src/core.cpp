@@ -1495,7 +1495,8 @@ public:
     // A Build pass's calls (gpu.h, "Rays"): whether one may record, and each thing it names, resolved; the answer is
     // what is wrong (empty: nothing).
     bool building(const char* call);
-    std::string structureAt(const StructurePlace&, bool write, const std::string& what, StructureView& out) const;
+    // `what`, and its index `at` where it is one of many: words only a refusal spells, for a scene names thousands.
+    std::string structureAt(const StructurePlace&, bool write, const char* what, StructureView& out, int64_t at = -1) const;
     std::string bytesAt(uint32_t use, uint64_t offset, uint64_t align, uint64_t bytes, const std::string& what,
                         bool scratch, BuildBytes& out) const;
     std::string sourceAt(const BuildSource&, uint64_t align, uint64_t bytes, const std::string& what, BuildBytes& out) const;
@@ -5369,9 +5370,22 @@ void PassImpl::settleBuild(const char* call) const {
                        LayerRule::Pass, memory ? RefusalKind::Physical : RefusalKind::None);
 }
 
-std::string PassImpl::structureAt(const StructurePlace& at, bool write, const std::string& what, StructureView& out) const {
+std::string PassImpl::structureAt(const StructurePlace& at, bool write, const char* name, StructureView& out,
+                                  int64_t index) const {
     RecordingImpl& r = *list->rec;
     const PassDecl& pd = r.graph->passes[pass];
+    const uint32_t align = r.dev->facts_.rays.structureAlign;
+    if (at.use < pd.useCount) {
+        const UseDecl& u = r.graph->uses[pd.firstUse + at.use];
+        const SlotDecl& sd = r.graph->slots[u.slot];
+        if (sd.kind == SlotKind::Structure && u.access != (write ? Access::Read : Access::Write) && at.offset % align == 0 &&
+            at.bytes && at.offset <= sd.bytes && at.bytes <= sd.bytes - at.offset) {
+            out = {view(at.use), at.offset, at.bytes, false};
+            return {};
+        }
+    }
+    std::string what = name;
+    if (index >= 0) what = what.substr(0, what.find('#')) + std::to_string(index) + what.substr(what.find('#') + 1);
     if (at.use >= pd.useCount) return what + " names no use of the pass";
     const UseDecl& u = r.graph->uses[pd.firstUse + at.use];
     const SlotDecl& sd = r.graph->slots[u.slot];
@@ -5379,14 +5393,10 @@ std::string PassImpl::structureAt(const StructurePlace& at, bool write, const st
     if (sd.kind != SlotKind::Structure) return what + " is in " + slot + ", which holds no structures (SlotKind::Structure)";
     if (u.access == (write ? Access::Read : Access::Write))
         return what + " is in " + slot + ", which the pass does not " + (write ? "write" : "read");
-    if (at.offset % r.dev->facts_.rays.structureAlign)
-        return what + " is at " + std::to_string(at.offset) + " of " + slot + ", not a multiple of " +
-               std::to_string(r.dev->facts_.rays.structureAlign);
-    if (!at.bytes || at.offset > sd.bytes || at.bytes > sd.bytes - at.offset)
-        return what + ", " + std::to_string(at.bytes) + " bytes at " + std::to_string(at.offset) + ", is not within " + slot +
-               " (" + std::to_string(sd.bytes) + " bytes)";
-    out = {view(at.use), at.offset, at.bytes, false};
-    return {};
+    if (at.offset % align)
+        return what + " is at " + std::to_string(at.offset) + " of " + slot + ", not a multiple of " + std::to_string(align);
+    return what + ", " + std::to_string(at.bytes) + " bytes at " + std::to_string(at.offset) + ", is not within " + slot +
+           " (" + std::to_string(sd.bytes) + " bytes)";
 }
 
 std::string PassImpl::bytesAt(uint32_t use, uint64_t offset, uint64_t align, uint64_t bytes, const std::string& what,
@@ -5459,8 +5469,8 @@ void PassImpl::buildBottom(std::span<const BottomBuild> builds) {
         // A refit may be into a compacted copy's bytes: only the copy's maker knows them.
         else if (!b.from && b.into.bytes < z.structure)
             why = me + " is given " + std::to_string(b.into.bytes) + " bytes and takes " + std::to_string(z.structure);
-        if (why.empty()) why = structureAt(b.into, true, me, v.into);
-        if (why.empty() && b.from) why = structureAt(*b.from, false, me + "'s source", v.from.emplace());
+        if (why.empty()) why = structureAt(b.into, true, "structure #", v.into, int64_t(i));
+        if (why.empty() && b.from) why = structureAt(*b.from, false, "structure #'s source", v.from.emplace(), int64_t(i));
         if (why.empty() && b.from && b.into.bytes < b.from->bytes)
             why = me + " is given " + std::to_string(b.into.bytes) + " bytes and what it is refitted from has " +
                   std::to_string(b.from->bytes);
@@ -5529,15 +5539,18 @@ void PassImpl::buildTop(const TopBuild& b) {
     const bool product = why.empty() && g.slots[slotOf(b.into)].own == Ownership::SharedDerived;
     std::vector<StructureView> structures(b.instances.size());
     std::set<uint32_t> slotsNamed;
+    std::vector<bool> usesNamed(pd.useCount);
     for (size_t i = 0; i < b.instances.size() && why.empty(); ++i) {
         const Instance& in = b.instances[i];
         if (in.index >> 24) {
             why = "instance " + std::to_string(i) + "'s index is " + std::to_string(in.index) + ", past 24 bits";
             break;
         }
-        why = structureAt(in.structure, false, "instance " + std::to_string(i) + "'s structure", structures[i]);
-        if (why.empty()) slotsNamed.insert(slotOf(in.structure.use));
+        why = structureAt(in.structure, false, "instance #'s structure", structures[i], int64_t(i));
+        if (why.empty()) usesNamed[in.structure.use] = true;
     }
+    for (uint32_t u = 0; u < pd.useCount && why.empty(); ++u)
+        if (usesNamed[u]) slotsNamed.insert(slotOf(u));
     std::vector<StructureContents::Named> named;
     for (uint32_t s : slotsNamed) {
         if (!why.empty()) break;
@@ -5568,7 +5581,7 @@ void PassImpl::compactedSizes(std::span<const StructurePlace> from, uint32_t use
     std::vector<StructureView> out(from.size());
     std::string why;
     for (size_t i = 0; i < from.size() && why.empty(); ++i)
-        why = structureAt(from[i], false, "structure " + std::to_string(i), out[i]);
+        why = structureAt(from[i], false, "structure #", out[i], int64_t(i));
     if (why.empty() && (use >= pd.useCount || !(r.graph->uses[pd.firstUse + use].stages & kStageCopy)))
         why = "the sizes' use is not a Write of a byte slot at kStageCopy";
     BuildBytes to;

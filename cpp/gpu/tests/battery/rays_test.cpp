@@ -374,12 +374,16 @@ TEST(Rays, MeetWhatTheTrianglesThemselvesSay) {
     if (!testkit::runsKernels(*d)) GTEST_SKIP() << testkit::kRunsNoKernels;
 }
 
-TEST(Rays, TheDerivedBarriersGiveTheOraclesBytes) {
+TEST(Rays, TheDerivedBarriersGiveTheOraclesBytesAndNothingReadsWhatNothingWrote) {
     PLD_GPU_OPEN(d, withRays());
     PLD_NEEDS_RAYS(d);
     PLD_GPU_COMPARES_KERNEL_BYTES(*d);
     // The words of a hit alone: how a structure is laid out is the driver's.
-    EXPECT_TRUE(testkit::derivedEqualsOracle([](Device& x) { return askScene(x, Scene(), 0xFF); }, withRays()));
+    const testkit::Case scene = [](Device& x) { return askScene(x, Scene(), 0xFF); };
+    EXPECT_TRUE(testkit::derivedEqualsOracle(scene, withRays()));
+    bool equal = false;
+    EXPECT_TRUE(testkit::poisonRuns(scene, equal, withRays()));
+    EXPECT_TRUE(equal) << "a build or a ray read memory nothing had written";
 }
 
 // ---- A limb that bends -------------------------------------------------------------------------------------------------
@@ -904,6 +908,82 @@ TEST(RaysCost, AMeshOfAHundredThousandTriangles) {
         EXPECT_GT(counts[0], 0u);
         EXPECT_GT(counts[1], 0u);
     }
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// What a scene of many things costs a frame: 4096 instances of 64 meshes, the top-level structure over them built each
+// frame: the CPU's time in buildTop, and the GPU's.
+TEST(RaysCost, AFramesTopLevelStructureOfManyInstances) {
+    const char* ask = std::getenv("PALLADION_GPU_RAYS_COST");
+    if (!ask || std::string(ask) != "1") GTEST_SKIP() << "PALLADION_GPU_RAYS_COST=1 runs the timed row";
+    DeviceOptions o = withRays();
+    o.validation = false;
+    PLD_GPU_OPEN(d, o);
+    PLD_NEEDS_RAYS(d);
+    ASSERT_TRUE(testkit::unvalidated(*d));
+    if (!d->facts().timestamps) GTEST_SKIP() << "no timestamps";
+    constexpr uint32_t kMeshes = 64, kInstances = 4096;
+    const Mesh m = limb(10, 8);
+    auto range = upload(*d, m);
+    const Built b = describe(*d, {.triangles = {m.desc()}}), top = describeTop(*d, kInstances);
+    const uint64_t each = up(b.size.build, 256), records = uint64_t(kInstances) * d->facts().rays.instanceBytes;
+    auto meshes = d->product(d->derivedBudget(), {{SlotKind::Structure, kMeshes * b.size.structure, {}, "structures"}}, "meshes");
+    std::vector<double> cpu, gpu;
+    for (int run = -1; run < 24; ++run) {
+        Builder g;
+        const uint32_t bottoms = g.structureProduct(run < 0, kMeshes * b.size.structure);
+        const uint32_t scratch = g.scratch(run < 0 ? kMeshes * each : top.size.build);
+        if (run < 0) {
+            g.build({{bottoms, W, kStageStructure}, {scratch, W, kStageStructure}}, kPassBuildPinned);
+        } else {
+            g.timestamp();
+            g.build({{g.structure(top.size.structure), W, kStageStructure}, {bottoms, R, kStageStructure}, {scratch, W, kStageStructure},
+                     {g.stream(records), R, kStageStructure}});
+            g.timestamp();
+        }
+        const PassGraph graph = g.build();
+        auto f = testkit::admit(*d, graph);
+        ASSERT_TRUE(f);
+        if (run >= 0) f->stream(graph.slots.back().key, records);
+        Bindings bind;
+        bind.slots.resize(graph.slots.size());
+        bind.slots[bottoms].product = meshes;
+        auto r = d->record(f, graph, bind);
+        ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+        const Pin p = r->pin(range);
+        double ms = 0;
+        const Serial s = recordAndSubmit(*d, r, graph, 0, *f, [&](List& l, uint32_t pass, Frame&) {
+            if (graph.passes[pass].kind == PassKind::Timestamp) return l.timestamp(pass);
+            PassEncoder* e = l.build(pass);
+            if (!e) return false;
+            if (run < 0) {
+                const TriangleData from[1] = {pinned(p, m)};
+                std::vector<BottomBuild> all(kMeshes);
+                for (uint32_t i = 0; i < kMeshes; ++i)
+                    all[i] = {&b.desc, from, {0, i * b.size.structure, b.size.structure}, {}, 1, i * each};
+                e->buildBottom(all);
+            } else {
+                std::vector<Instance> in(kInstances);
+                for (uint32_t i = 0; i < kInstances; ++i) {
+                    in[i] = placed(i, 0xFF, 1, float(i), float(i % 64) * 3, float(i / 64) * 3, 0);
+                    in[i].structure = {1, i * 7 % kMeshes * b.size.structure, b.size.structure};
+                }
+                const auto t0 = std::chrono::steady_clock::now();
+                e->buildTop({&top.desc, 0, 2, 0, 3, 0, in});
+                ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            }
+            e->end();
+            return true;
+        });
+        ASSERT_NE(s, 0u) << r->refusal();
+        ASSERT_EQ(outcomeSaying(*d, s, "a frame of many instances"), Outcome::Completed);
+        f->release();
+        if (run >= 4) cpu.push_back(ms), gpu.push_back(double(r->timestamp(2).value_or(0) - r->timestamp(0).value_or(0)) / 1e6);
+    }
+    std::sort(cpu.begin(), cpu.end()), std::sort(gpu.begin(), gpu.end());
+    std::printf("[rays] %u instances of %u meshes, no two in a row of one: buildTop %.3f ms of the CPU, the build %.3f ms of the GPU, "
+                "%.2f MiB\n",
+                kInstances, kMeshes, cpu[cpu.size() / 2], gpu[gpu.size() / 2], double(top.size.structure) / (1 << 20));
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 
