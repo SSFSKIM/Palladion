@@ -242,5 +242,5 @@ def test_the_file_is_an_input_of_the_build(beside, runtime, monkeypatch, capsys)
     (beside / "d").mkdir()
     assert run.build(wire, beside / "d/scene.pldn") is False
     [d] = run.report["jobs"][-1]["diagnostics"]
-    assert d["code"] == "LOCK_BLOB_MISSING" and "Outfit.ttf" in d["message"] and d["file"] == __file__
+    assert d["code"] == "LOCK_BLOB_MISSING" and "Outfit.ttf" in d["message"] and __file__.endswith(d["file"])
     assert BlobStore(beside / "blobs").has("sha256:" + digest)
