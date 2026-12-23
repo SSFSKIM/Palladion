@@ -682,9 +682,7 @@ void prepare_step(const CpuContext& c, bool apple, bool lists, bool lit, TileRes
     std::memset(to.data() + tiles.size_bytes(), 0xff, to.size() - tiles.size_bytes());
     written += to.size();
   }
-  const auto records = std::as_bytes(std::span(v.records).subspan(std::size_t(k) * v.record_count, v.record_count));
-  put(Draws, records);
-  if (!apple) put_chunks(f, k, c.stream[Draws].data() + records.size()), written += numbered_records(f) - records.size();
+  if (const Bytes records = v.record_count * sizeof(DrawRecord); !apple) put_chunks(f, k, c.stream[Draws].data() + records), written += numbered_records(f) - records;
   if (lit) lit_step::put(f, k, light, c.width, c.stream[Draws].data() + numbered_records(f)), written += lit_step::bytes(f);
   put(Glyphs, std::span(v.glyphs));
   put(Curves, std::span(v.curves));
