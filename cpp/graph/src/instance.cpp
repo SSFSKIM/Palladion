@@ -3292,8 +3292,11 @@ class Build {
         if (hosts || (seg_bound && at >= *seg_bound)) continue;
         std::size_t start = std::size_t(at + 1);
         // A surface goes to its encoder with what wrote it: a hand-off is no work, and alone it would be a submission more.
-        const auto past_handoff = [&] { start += start < m && seq[start].site.kind == PassSite::Kind::HandOff; };
-        past_handoff();
+        const auto past_handoffs = [&](std::size_t k) {
+          while (k < m && seq[k].site.kind == PassSite::Kind::HandOff) ++k;
+          return k;
+        };
+        start = past_handoffs(start);
         // Keep a closing stamp with its writer, never take the next opening stamp. A node bracket
         // can end on a report copy, whereas dispatch and pass brackets never cover a copy or fill.
         if (at >= 0 && start < m && seq[start].site.kind == PassSite::Kind::Timestamp &&
@@ -3301,18 +3304,18 @@ class Build {
           const auto kind = seq[std::size_t(at)].decl.kind;
           if ((!each && !per_pass) || (kind != gpu::PassKind::Copy && kind != gpu::PassKind::Fill)) ++start;
         }
-        past_handoff();  // it follows a dispatch's own closing stamp, and is before a node's
-        const std::size_t end = run_end[start];
+        start = past_handoffs(start);  // they follow a dispatch's own closing stamp, and are before a node's
+        const std::size_t moved = run_end[start], end = past_handoffs(moved);
         // Moved to the run's end when the segment rules permit: no segment after the bound (a producer's product's
         // last write, a Readback root's).
-        if (end != start && seg_bound && std::int64_t(end) > *seg_bound)
+        if (moved != start && seg_bound && std::int64_t(moved) > *seg_bound)
           return refuse(Refusal::Kind::Defect, work.node,
                         who(work.node) + ", implementation '" + work.implementation + "': judged point '" + j.name +
                             "' ends its segment inside a run of render passes on the same attachments (" +
                             run_names(start) +
                             "), where a tile GPU takes no list boundary, and the segment cannot move to the run's end, "
                             "past " + seg_bound_what);
-        if (end != start) ++u.moved_judged;
+        if (moved != start) ++u.moved_judged;
         seg_starts.insert(end);
       }
     }
