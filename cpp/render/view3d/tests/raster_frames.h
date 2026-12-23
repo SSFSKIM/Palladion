@@ -40,6 +40,7 @@ struct OverlayPush {
   A records;
   U width, height;
   A tiles;  // of motion.overlay.v2; the other kernel has none
+  U shift = 0, pad = 0;
 };
 static_assert(sizeof(OverlayPush) == loop::check::push::check::gOverlay::size);
 
@@ -71,7 +72,11 @@ inline void register_overlay(Registry& r, bool tiled) {
     auto* e = c.open();
     if (!e) return;
     const auto& u = c.uses[0];
-    const OverlayPush p{e->address(u[tiled ? U(regions::OverlayPixels) : 0]), c.width, c.height, tiled ? e->address(u[regions::OverlayTiles]) : 0};
+    // A step's overlay goes three px for each hundredth that its first draw is less opaque.
+    U shift = 0;
+    for (const auto& o : regions::FrameContext::from(c.frame).description->overlay)
+      if (o->hash == c.nodes.front()->params[0].hash && !o->draws.empty()) shift = 3 * U(std::lround(100 * (1 - o->draws[0]->opacity)));
+    const OverlayPush p{e->address(u[tiled ? U(regions::OverlayPixels) : 0]), c.width, c.height, tiled ? e->address(u[regions::OverlayTiles]) : 0, shift};
     const U group = tiled ? regions::kOverlayTile : 8;
     e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + group - 1) / group, (c.height + group - 1) / group);
     e->end();
