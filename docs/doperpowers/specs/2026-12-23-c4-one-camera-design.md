@@ -74,7 +74,7 @@ The names are `C3`'s (2026-12-23). `distance` and not `depth`, which in Manim is
 
 | | |
 |---|---|
-| Which node carries the two properties, the constant distance and the movable one; refused under a clip, a mask or an isolated group | the schema's owner, number 46, once `C3` and `C4` have the shape |
+| Which node carries the two properties, the constant distance and the movable one; refused under a clip, a mask or an isolated group | the schema's owner, a number of its own after `C3`'s 46, once `C3` and `C4` have the shape |
 | Which layers does the shutter blur by default? Flat 2D is sharp and finished 3D is blurred, by the owner's rulings; this lies between. The proposal: scenery yes, drawn figures no | the owner, on the shot: all, scenery alone, none |
 | A lamp for layers: from their distances, the shadow one throws on the next is one more read of its kept blur, by `cinematic-2d`'s derivation | `light-transport`, with these distances |
 | Haze that thickens with distance: one colour and one length for the scene | step 1, if the shot shows its worth |
