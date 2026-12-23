@@ -783,10 +783,17 @@ TEST_F(PackageTest, AnAppleJobKeepsTheFoldOfOneView) {
   }
 }
 
+TEST(SceneWorkersPick, TheNearestAtOrBelowGoesThenTheNearestAbove) {
+  EXPECT_EQ(pick_distance(7, 7), 0u);                   // the frame itself
+  EXPECT_LT(pick_distance(6, 7), pick_distance(2, 7));  // nearer below
+  EXPECT_LT(pick_distance(0, 7), pick_distance(8, 7));  // below, however far, before above
+  EXPECT_LT(pick_distance(9, 7), pick_distance(40, 7));  // nearer above
+  EXPECT_LT(pick_distance(1000000, 0), pick_distance(1000001, 0));
+}
+
 TEST(SceneWorkersPick, EachFrameHasItsBytesWhicheverIdleWorkerTakesIt) {
-  // Four threads describe a film's frames twice over in a shuffled order. Each frame goes to the idle worker nearest
-  // at or below it, else nearest above, so workers jump forward and back by any distance, and one is taken from the
-  // middle of the idle list as often as from its end: every frame's digest is the one a fresh worker gives it.
+  // Four threads describe a film's frames twice over in a shuffled order, so workers jump forward and back by any
+  // distance: every frame's digest is the one a fresh worker gives it (which worker goes is the test above's).
   using eval::test::constant;
   eval::test::Package p;
   const auto span = p.frames(48);

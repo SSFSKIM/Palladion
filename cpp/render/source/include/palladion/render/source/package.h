@@ -42,6 +42,12 @@ enum class Rows { None, Hashed };
 // goes to the idle worker whose last frame is nearest at or below it (else
 // nearest above): a worker keeps what held since its last instant, so the
 // nearer that instant, the fewer steps it runs and records it writes.
+// How far a worker whose last frame is `last` stands from `frame`, for SceneWorkers::describe's choice (the least goes):
+// at or below the frame by how far below, then above it by how far above.
+inline std::uint64_t pick_distance(std::int64_t last, std::int64_t frame) {
+  return last <= frame ? std::uint64_t(frame - last) : (std::uint64_t(1) << 63) + std::uint64_t(last - frame);
+}
+
 class SceneWorkers final {
  public:
   explicit SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened);

@@ -40,13 +40,9 @@ std::shared_ptr<const scene::FrameDescription> SceneWorkers::describe(std::int64
   {
     std::lock_guard lock(mutex_);
     if (!idle_.empty()) {
-      // At or below the frame by how far below; above it, after all of those, by how far above.
-      const auto distance = [frame](std::int64_t last) {
-        return last <= frame ? std::uint64_t(frame - last) : (std::uint64_t(1) << 63) + std::uint64_t(last - frame);
-      };
       std::size_t pick = 0;
       for (std::size_t k = 1; k < idle_.size(); ++k)
-        if (distance(idle_[k].last) < distance(idle_[pick].last)) pick = k;
+        if (pick_distance(idle_[k].last, frame) < pick_distance(idle_[pick].last, frame)) pick = k;
       worker.emplace(std::move(idle_[pick].worker));
       if (pick + 1 != idle_.size()) idle_[pick] = std::move(idle_.back());
       idle_.pop_back();
