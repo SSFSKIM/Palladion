@@ -16,6 +16,7 @@ from palladion.animation.tests.golden import Evaluated
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import plain_reads
 from palladion.mobject.owner import Owner
+from palladion.timeline.animation import Animation, Change
 from palladion.core.nodes import Group as CoreGroup
 
 FPS = 10
@@ -189,3 +190,86 @@ def test_members_of_one_group_that_overlap_are_taken_so_too(pld_ir, tmp_path, se
     for frame in range(0, round(20 * lag + 10), 2):
         for k in "abc":
             np.testing.assert_allclose(corners(k, frame), oracle.corners(k, frame), atol=1e-6, err_msg=f"{k} {frame}")
+
+
+# -- what another animation says of its own moves (`Change.adds`, `Change.stops`) -------------------------------------
+class Way(Animation):
+    """Goes `by` while another move of its object may be on, and stops that of `stops`."""
+
+    def __init__(self, mobject, by, stops=None, back=False, **kw):
+        super().__init__(mobject, **kw)
+        self.by, self.stops, self.back = by, stops, back
+
+    def changes(self):
+
+
+        def value(p, cur):
+            r = self.rate_func(p)
+            return tuple(c + ((r - 1 if self.back else r)) * d for c, d in zip(cur, self.by, strict=True))
+
+        return [Change(self.mobject.node, "translation", value, adds=True, stops=self.stops)]
+
+
+def _middles(pld_ir, s, tmp_path, key="a"):
+    ev = Evaluated(pld_ir.exe, s, tmp_path)
+    return [np.mean(_box(ev.points(key, f)[:, :2]), 0) for f in range(len(ev.frames))]
+
+
+def test_a_displacement_comes_on_top_from_where_it_starts(pld_ir, tmp_path):
+    s, a = P.Scene(fps=FPS), P.Square(key="a")
+    s.add(a)
+    s.play(a.animate(run_time=1, rate_func=P.linear).shift(P.UP),
+           P.Sequential(P.Wait(.5), Way(a, P.RIGHT, back=True, run_time=.5, rate_func=P.linear)))
+    s.wait(.1)
+    at = _middles(pld_ir, s, tmp_path)
+    np.testing.assert_allclose(at[4], (0, .4), atol=1e-6)  # before its start it adds nothing
+    np.testing.assert_allclose(at[5], (-1, .5), atol=1e-6)  # then it comes back from where it says
+    np.testing.assert_allclose(at[-1], (0, 1), atol=1e-6)
+
+
+def test_a_move_that_is_stopped_stays_as_far_as_it_had_come(pld_ir, tmp_path):
+    s, a = P.Scene(fps=FPS), P.Square(key="a")
+    s.add(a)
+    walk = a.animate(run_time=1, rate_func=P.linear).shift(P.UP)
+    s.play(walk, P.Sequential(P.Wait(.5), Way(a, P.RIGHT, stops=walk, run_time=.5, rate_func=P.linear)))
+    s.wait(.1)
+    at = _middles(pld_ir, s, tmp_path)
+    np.testing.assert_allclose(at[4], (0, .4), atol=1e-6)
+    np.testing.assert_allclose(at[8], (.6, .5), atol=1e-6)
+    np.testing.assert_allclose(at[-1], (1, .5), atol=1e-6)
+
+
+# -- cases by hand ----------------------------------------------------------------------------------------------------
+def test_a_figure_walks_and_is_squashed_while_its_arm_turns(pld_ir, tmp_path):
+    s, body, arm = P.Scene(fps=FPS), _part("body"), _part("arm", (1, 1))
+    figure = P.VGroup(body, arm)
+    s.add(figure)
+    s.play(figure.animate.shift(P.RIGHT * 3), P.Rotate(arm, 1.), figure.animate.scale(.5))
+    corners = _drawn(pld_ir.exe, s, tmp_path)
+    middle = np.mean(_box(np.concatenate([CORNERS, CORNERS + [1, 1]])), 0)
+    own = np.mean(_box(CORNERS + [1, 1]), 0)
+    for frame in range(10):
+        r = _smooth(frame / 10)
+        turned = (CORNERS + [1, 1] - own) @ _turn(r).T + own
+        want = middle + [3 * r, 0] + (1 - r / 2) * (turned - middle)
+        np.testing.assert_allclose(corners("arm", frame), want, atol=1e-6)
+
+
+def test_a_read_after_moves_that_overlap_is_the_last_frame(pld_ir, tmp_path):
+    s, a, b = P.Scene(fps=FPS), _part("a"), _part("b", (3, 1))
+    both = P.VGroup(a, b)
+    s.add(both)
+    s.play(both.animate.shift(P.UP), P.Rotate(a, 2.), both.animate.next_to(P.LEFT, P.LEFT), a.animate.scale(2), P.Indicate(b))
+    got = {k: np.array(m.get_vertices())[:, :2] for k, m in (("a", a), ("b", b))}
+    s.wait(.1)
+    corners = _drawn(pld_ir.exe, s, tmp_path)
+    for k in "ab":
+        np.testing.assert_allclose(got[k][:3], corners(k, 10)[:3], atol=1e-6)
+
+
+def test_a_place_by_a_box_that_turns_in_space_inside_a_turned_figure_is_refused():
+    s, a = P.Scene(fps=FPS), _part("a")
+    s.add(Figure(a, _part("b", (3, 1))).rotate(.5))
+    s.play(P.Rotate(a, 1., axis=P.RIGHT), a.animate.next_to(P.LEFT, P.LEFT))
+    with pytest.raises(DiagnosticError, match="how large it will be there is known only as the film plays"):
+        s.to_wire()
