@@ -536,10 +536,10 @@ TEST_F(FilmTest, APassageShowsShotsWithShadersOfTheirOwn) {
   ASSERT_EQ(brought.shaders->shaders().size(), 2u);
   with.registry = add_shaders(*with.registry, brought.shaders);
   const std::vector<Shot> shots{shot("plain", scenes[0], 0, 0), shot("dark", scenes[1], 0, 0), shot("light", scenes[2], 0, 0)};
-  const auto mix = [](std::uint32_t a, std::optional<std::uint32_t> b) {
-    return Mix{Mix::Frame{a, 2}, b ? std::optional(Mix::Frame{*b, 3}) : std::nullopt, {}, 1, 3};
+  const auto mix = [](std::int64_t frame, std::uint32_t a, std::optional<std::uint32_t> b) {
+    return Mix{Mix::Frame{a, frame}, b ? std::optional(Mix::Frame{*b, frame}) : std::nullopt, {}, 1, 3};
   };
-  const Passage p{3, {mix(0, 1), mix(1, 0), mix(1, 2), mix(2, {}), mix(0, {})}};
+  const Passage p{3, {mix(0, 0, 1), mix(1, 1, 0), mix(2, 1, 2), mix(3, 2, {}), mix(4, 0, {})}};  // no picture twice
   FilmSource film(shots, mixing(), {p});
   for (std::uint32_t pos = 0; pos < p.frames.size(); ++pos) {
     SCOPED_TRACE(pos);
@@ -557,8 +557,7 @@ TEST_F(FilmTest, APassageShowsShotsWithShadersOfTheirOwn) {
   }
   auto drawn = run(shots, p);
   EXPECT_EQ(drawn[loop::kMixImplementation], p.frames.size());
-  EXPECT_GE(drawn["package.effect"], 4u) << "one for each picture with a shader";
-  EXPECT_LE(drawn["package.effect"], 5u) << "and the one that two frames show may be found";
+  EXPECT_EQ(drawn["package.effect"], 5u) << "one for each picture with a shader";
 }
 
 // One job has one registry, so it takes the kernels of all its shots' surfaces, each once.
