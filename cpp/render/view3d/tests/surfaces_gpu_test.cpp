@@ -378,6 +378,11 @@ TEST(SurfacesGpu, APixelHasTheSurfacesThatItsSamplesSee) {
       return words;
     };
     ASSERT_NO_FATAL_FAILURE(read(describe(meshes, scene, frame_width, frame_height), meshes, frame_width, frame_height, got, ns, margin, of));
+    if (of == Of::Front || of == Of::Glass) {  // of describe()'s six see-through things, by the first one's number
+      const U first = U(read.data->source->scene3->draws.size()) - 6;
+      const auto drawn = read.data->front(of == Of::Glass);
+      EXPECT_EQ(std::set<U>(drawn.begin(), drawn.end()), of == Of::Glass ? (std::set<U>{first + 1, first + 3}) : (std::set<U>{first, first + 2}));
+    }
     const Oracle oracle(*read.data, meshes, frame_width, frame_height, margin, of, of == Of::Under ? &nearest : nullptr);
     const U width = oracle.width, height = oracle.height;
     const double pixel = surface_camera(read.data->source->view->steps[0], frame_width, frame_height, margin).pixel;
