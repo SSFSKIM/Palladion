@@ -12820,6 +12820,69 @@ TEST(Device, ALoopThatUploadsBesideAFullBudgetKeepsItsStagingBuffer) {
     frame->release();
 }
 
+// A loop that lets its range go between two frames, with none in flight (its host was late, or it has one frame at a
+// time), finds the memory again. What an owner let go so and nobody took goes once the device has had nothing to do for
+// as long as memory is kept, under the floor of the idle trim too and long before its time.
+TEST(Device, ARangeLetGoBetweenFramesServesTheNextUntilAPauseEndsIt) {
+    const auto resident = [](const uint64_t (&by)[detail::kMemKinds]) { return by[size_t(detail::MemKind::Resident)]; };
+    {
+        Fixture f;
+        detail::resetInstruments();
+        for (int i = 0; i < 20; ++i) {
+            auto frame = f.admit(256);
+            auto range = f.d().allocate(f.d().residentBudget(), 8 * KiB, "mesh");
+            ASSERT_EQ(range->state(), RangeState::Allocated) << range->refusal();
+            frame->release(), frame.reset();
+            range.reset();
+            EXPECT_EQ(f.d().outstanding().spareRanges, 1u);
+            EXPECT_TRUE(f.d().reclaim());
+        }
+        EXPECT_EQ(resident(detail::instruments().backendAllocs), 1u);
+        EXPECT_EQ(resident(detail::instruments().backendFrees), 0u);
+    }
+    DeviceOptions o;
+    o.reclaimKeptMs = 300, o.reclaimIdleMs = 3'600'000;
+    Fixture f(DeviceClass::VulkanCore, o, /*reclaimThread=*/true);
+    const uint64_t before = f.t->liveAllocations();
+    f.d().allocate(f.d().residentBudget(), 8 * KiB, "scene").reset();
+    EXPECT_TRUE(within10s([&] { return f.t->liveAllocations() == before; })) << "kept through a pause";
+}
+
+// An upload that finds no staging idle makes one while an earlier upload's comes back. The pool then holds both, since
+// both were wanted at once, and the next time as many are wanted none is made.
+TEST(Device, StagingThatComesBackWhileAnotherIsMadeStays) {
+    using detail::Core;
+    constexpr uint64_t kEach = 4 * MiB, kFew = 5;  // past the floor of 16 MiB
+    DeviceOptions o;
+    o.budgets.resident = 256 * MiB, o.reclaimThread = false;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto& core = detail::coreOf(f.d());
+    Budget& b = f.d().residentBudget();
+    auto frame = f.admit(256);
+    std::vector<std::shared_ptr<ResidentRange>> ranges;
+    for (uint64_t i = 0; i <= kFew; ++i) ranges.push_back(f.d().allocate(b, kEach, "mesh"));
+    const auto made = [] { return detail::instruments().backendAllocs[size_t(detail::MemKind::Staging)]; };
+    detail::resetInstruments();
+    std::vector<std::unique_ptr<Staged>> staged;
+    for (uint64_t i = 0; i < kFew; ++i) staged.push_back(f.d().stage(ranges[i]));
+    ASSERT_EQ(made(), kFew);
+    core.armPark(Core::ParkPoint::Made);
+    std::unique_ptr<Staged> last;
+    std::thread upload([&] { last = f.d().stage(ranges[kFew]); });
+    const bool parked = core.waitParked(Core::ParkPoint::Made, 5000);
+    staged.front().reset();
+    core.releasePark(Core::ParkPoint::Made);
+    upload.join();
+    ASSERT_TRUE(parked);
+    ASSERT_FALSE(last->bytes().empty()) << last->refusal();
+    EXPECT_TRUE(f.d().reclaim());
+    EXPECT_EQ(detail::instruments().backendFrees[size_t(detail::MemKind::Staging)], 0u) << "made one and freed one";
+    EXPECT_EQ(core.reclaimStats().stagingIdleBytes, kEach);
+    staged.front() = f.d().stage(ranges[0]);
+    EXPECT_EQ(made(), kFew + 1) << "as many uploads as before made staging again";
+    frame->release();
+}
+
 // Submits with no gap between them, one always in: a free waits for those that were in as it asked and for none that
 // came after, and one that would rather have a quiet moment gives up on it after its rounds.
 TEST(Device, SubmitsWithNoGapBetweenThemHoldNoFreeUp) {

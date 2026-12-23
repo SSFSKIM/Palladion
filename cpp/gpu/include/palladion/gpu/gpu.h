@@ -831,13 +831,10 @@ struct SurfaceAnswer {
 // that uploads makes again what more frames at once used longer ago than DeviceOptions::reclaimKeptMs). Nor does a
 // thread that lets go of what it owns (a range, a texture, a product, a surface, a frame), whether a frame is in flight
 // or not: everything let go goes to a retire list, and the letting-go thread pays for no driver call. A plain resident
-// range is the exception to the list, not to the rule, unless a wait on the device stands or an owner's thread lets it
-// go at an idle point (a thread that is not admitting, recording, committing, submitting or delivering, with no frame
-// in flight): then it is retired like the rest and its memory returns to the device. Otherwise, let go with a frame in
-// flight, or on one of those threads whether a frame is in flight or not (a completion callback's drop, say), it is
-// kept for the next allocation of its size class and kind (Device::allocate; reused, never freed on the thread either),
-// and counts among the kept ranges the reasons below reach; a device's refusal gives them all up at the next step
-// (Room: a kept range is memory that can come back). Only the reclaim step frees, and what it frees depends on what it
+// range is the exception to the list, not to the rule, unless a wait on the device stands: then it is retired like the
+// rest and its memory returns to the device. Otherwise it is kept for the next allocation of its size class and kind
+// (Device::allocate; reused, never freed on the thread either), and counts among the kept ranges the reasons below
+// reach; a device's refusal gives them all up at the next step (Room: a kept range is memory that can come back). Only the reclaim step frees, and what it frees depends on what it
 // is. What is retired is asked of the backend at the reclaim thread's next step, with frames in flight or not (nothing
 // reuses it, so waiting gains nothing). The backend frees it then unless a submission still uses it; then it answers
 // with that submission's serial, the entry is asked again once that serial is delivered, and the backend may answer
@@ -861,6 +858,9 @@ struct SurfaceAnswer {
 //    they held at once lately, or within 16 MiB, so that a loop's uploads find theirs again however full the resident
 //    budget is. And what was kept for DeviceOptions::reclaimKeptMs without being reused goes at the next step; an idle
 //    device's time does not count, so a pause ages nothing. A root with no limit is bounded by the age alone.
+//  - an owner done with it: what was let go with no frame in flight, on a thread that is not admitting, recording,
+//    committing, submitting or delivering, is a loop's between two frames or an owner's last use, and a pause tells
+//    which. It goes once nothing has been in flight for DeviceOptions::reclaimKeptMs, with no floor.
 //  - the system short of memory, other programs' use included, where the backend hears it (Metal: the system's memory
 //    pressure, read as the device opens and followed from then; Vulkan: a budget that leaves little room is the warning
 //    level, Room, "The system's budget"); the more severe where both speak. At its warning level the time above is at
