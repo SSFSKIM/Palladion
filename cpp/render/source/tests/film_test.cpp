@@ -24,6 +24,7 @@
 #include "palladion/media/loop_sinks.h"
 #include "palladion/render/exprnodes/package.h"
 #include "palladion/render/loop/mix.h"
+#include "palladion/render/package/node.h"
 #include "palladion/render/source/film.h"
 #include "palladion/render/source/setup.h"
 #include "palladion/scene/description.h"
@@ -73,8 +74,12 @@ Scene flat_shot(int moves, int rests, std::optional<double> ink = {}) {
     p.shader_value(shader, "to", {*ink});
     p.pkg->composition->effects = {shader};
   }
-  auto package = ink ? daemon::jobs::build_package(p.wire(), diag) : eval::test::build(p);
-  auto opened = package ? scene::OpenedScene::open(std::move(package->file), diag) : nullptr;
+  std::shared_ptr<const scene::OpenedScene> opened;
+  if (ink) {
+    if (auto package = daemon::jobs::build_package(p.wire(), diag)) opened = scene::OpenedScene::open(std::move(package->file), diag);
+  } else if (auto package = eval::test::build(p)) {
+    opened = scene::OpenedScene::open(std::move(package->file), diag);
+  }
   EXPECT_TRUE(opened) << eval::test::messages(diag);
   return opened;
 }

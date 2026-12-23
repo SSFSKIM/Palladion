@@ -153,7 +153,7 @@ def test_a_dissolve_brings_a_shots_speech_nearer_the_films_start():
     speech = built("b", speech=[("early", 0)])
     assert "its speech 'early' would start 0.3 s before the film does" in cuts(film, [built(), speech])[1][0]
     assert cuts(P.Film(*film.shots), [built(), speech])[1] == []
-    longer = P.Film(P.Shot("a.py"), P.Dissolve(5), P.Shot("b.py"))  # than all that is before it
+    longer = P.Film(P.Shot("a.py", until=2), P.Dissolve(5), P.Shot("b.py"))  # than all that is before it
     (line,) = cuts(longer, [built(), built("b", 400, speech=[("late", 100)])])[1]
     assert "a passage is shorter than a shot's picture" in line
 

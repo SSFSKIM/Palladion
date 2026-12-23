@@ -3077,7 +3077,8 @@ TEST(TraceLoop, ASurfaceIsStoredWhenTheViewOverItIsEdited) {
   registerSurface(w.r.w.r);
   std::uint32_t drawn = 0;
   for (JobId job = 1; job <= 3; ++job) {
-    const auto sink = w.add(job, Class::Master, 1, kPositions, 1, named("camera " + std::to_string(job)), kMoving, 64, {}, {}, named("surface"));
+    const std::string of = std::to_string(job) + " ";
+    const auto sink = w.add(job, Class::Master, 1, kPositions, 1, named("camera " + of), [&](std::uint32_t p) { return of + kMoving(p); }, 64, {}, {}, named("surface"));
     w.delivered(job, *sink, kPositions);
     EXPECT_EQ(w.stored(job), (job == 2 ? Stored{{"check.surface", 1}, {"standin.abuf", 1}} : Stored{{"standin.abuf", 1}})) << "camera " << job;
     if (job == 2) drawn = w.draws("check.surface");
