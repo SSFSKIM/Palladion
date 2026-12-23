@@ -68,7 +68,7 @@ from . import _fit
 from ._values import (contains_expr, difference, dot, expr_batch, has_expr, interpolate, merge_dicts_recursively,
                       normalize)
 from .live_range import LiveRange
-from .numbers import InWords, decimal_number, resize
+from .numbers import InWords, beside, decimal_number, resize
 from .scale import LinearBase, LogBase
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
@@ -235,8 +235,8 @@ class NumberLine(Line):
             numbers_with_elongated_ticks = []
         self.font = font
         if label_constructor is None:
-            font = current_theme().number_font if font is None else font
-            label_constructor = _math_tex() if font is None else InWords(font)
+            face = current_theme().number_font if font is None else font
+            label_constructor = _math_tex() if face is None else InWords(face, by_theme=font is None)
         if scaling is None:
             scaling = LinearBase()
         fit = None
@@ -646,6 +646,7 @@ class NumberLine(Line):
         face = {k: number_config_merged.pop(k) for k in ("font", "weight", "slant") if k in number_config_merged}
         if face:
             label_constructor = InWords(**{"font": self.font, **face})
+        label_constructor = beside(label_constructor, number_config_merged.get("unit"))
         num_mob = decimal_number(x, font_size=font_size, mob_class=label_constructor, key=key,
                                  **number_config_merged)
         num_mob.next_to(self.number_to_point(x), direction=direction, buff=buff)

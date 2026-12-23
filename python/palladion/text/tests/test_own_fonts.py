@@ -5,6 +5,7 @@ crate's test font (rust/palladion_typeset/tests/fonts)."""
 from __future__ import annotations
 
 import shutil
+import struct
 import warnings
 
 import pytest
@@ -124,17 +125,67 @@ def test_a_file_that_is_no_font_or_is_not_there_is_named_with_what_to_do(beside)
     (fonts / "mixed").mkdir()
     shutil.copy(VARIABLE, fonts / "mixed")
     shutil.copy(CRATE / "fonts/NotoSerif-Bold.ttf", fonts / "mixed")
+    whole = VARIABLE.read_bytes()
+    for part in (.3, .6, .9, .99):  # a download that ended early, whose names and measures are all there
+        (fonts / "half.ttf").write_bytes(whole[:int(len(whole) * part)])
+        with pytest.raises(ValueError, match="'fonts/half.ttf' cannot be read as a font: it is cut short or damaged"):
+            P.Font("fonts/half.ttf")
+    (fonts / "none.ttc").write_bytes(b"ttcf\0\1\0\0" + b"\0" * 60)
     for name, said in [
+        ("fonts/none.ttc", "'fonts/none.ttc' cannot be read as a font"),
         ("fonts/Outfitt.ttf", "no font 'fonts/Outfitt.ttf': .*Beside it is Outfit.ttf"),
         ("fonts/page.woff2", "'fonts/page.woff2' is a web font"),
         ("fonts/notes.ttf", "'fonts/notes.ttf' is no TrueType or OpenType font"),
         ("fonts/cut.ttf", "'fonts/cut.ttf' cannot be read as a font"),
         ("fonts/empty", "no font files in 'fonts/empty'"),
-        ("fonts/mixed", "'fonts/mixed' holds more than one typeface, .*give each a folder of its own"),
+        ("fonts/mixed", "'fonts/mixed' holds more than one typeface, 'Noto Serif', 'Outfit': name the one, P.Font"),
         ("Outfit", 'no font family "Outfit" here: .*fonts/Outfit.ttf is beside the script: write font="fonts/Outfit.ttf"'),
     ]:
         with pytest.raises(ValueError, match=said):
             P.Text("a", font=name)
+
+
+def collection(*faces: bytes) -> bytes:
+    """A .ttc of whole font files, each with its tables after it."""
+    head, out, at = b"ttcf" + struct.pack(">HHI", 1, 0, len(faces)), b"", []
+    start = len(head) + 4 * len(faces)
+    for data in faces:
+        base = start + len(out)
+        at.append(base)
+        count, = struct.unpack_from(">H", data, 4)
+        records = bytearray(data[:12 + 16 * count])
+        for k in range(count):
+            o = 12 + 16 * k + 8
+            struct.pack_into(">I", records, o, struct.unpack_from(">I", data, o)[0] + base)
+        out += bytes(records) + data[len(records):]
+        out += b"\0" * (-len(out) % 4)
+    return head + struct.pack(f">{len(faces)}I", *at) + out
+
+
+@needs_daemon
+def test_one_typeface_of_a_collection_or_a_folder_is_named(beside, measured):  # noqa: F811
+    fonts = beside / "fonts"
+    (fonts / "two.ttc").write_bytes(collection(VARIABLE.read_bytes(), *((CRATE / f"fonts/NotoSerif-{s}.ttf").read_bytes() for s in ("Regular", "Bold"))))
+    with pytest.raises(ValueError, match=r"'fonts/two.ttc' holds more than one typeface, 'Outfit', 'Noto Serif': name the one, "
+                                         r"P.Font\('fonts/two.ttc', family='Outfit'\)"):
+        P.Text("a", font="fonts/two.ttc")
+    with pytest.raises(ValueError, match="'fonts/two.ttc' holds no typeface 'Arial': it has 'Outfit', 'Noto Serif'"):
+        P.Font("fonts/two.ttc", family="Arial")
+    serif = P.Font("fonts/two.ttc", family="noto serif")
+    for weight in (P.NORMAL, P.BOLD):
+        assert box(P.Text("Vol 1931", font=serif, weight=weight)) == box(P.Text("Vol 1931", font="serif", weight=weight))
+
+
+def test_what_is_lent_is_as_heavy_as_what_it_stands_beside(beside):
+    """Whether the fallback has a file for each weight or an axis."""
+    for name, weight, file in (("Bold", P.NORMAL, "Bold"), ("Regular", P.NORMAL, "Regular"), ("Bold", P.BOLD, "Bold")):
+        for fallback in ("fonts/Sans", "fonts/Outfit.ttf"):
+            t = P.Text("a", font=P.Font(f"fonts/Sans/NotoSans-{name}.ttf", fallback=fallback), weight=weight)
+            assert t.node.style.weight == (700 if file == "Bold" else 400)
+            assert fallback.endswith("ttf") or says(t).count(f"NotoSans-{file}.ttf") == 2
+    with pytest.warns(FontWeightWarning, match="BOLD is drawn as NORMAL"):
+        t = P.Text("a", font=P.Font("fonts/Sans/NotoSans-Regular.ttf", fallback="fonts/Sans"), weight=P.BOLD)
+    assert says(t).count("NotoSans-Regular.ttf") == 2 and t.node.style.weight == 400
 
 
 def test_a_font_is_a_value(beside):
@@ -156,6 +207,10 @@ def test_one_line_sets_every_text_and_one_more_every_number(beside, measured):  
     brace = P.BraceText(P.Square(), "ab")
     texts = [ax.x_name, *ax.x_axis.numbers, *ax.y_axis.numbers, *line, *table.get_entries(), brace.label, P.Integer(12)]
     assert len(texts) > 18 and all(outfit in says(t) for t in texts)
+    degrees = P.NumberLine([0, 90, 45], length=6, include_numbers=True, decimal_number_config={"unit": r"^\circ", "num_decimal_places": 0})
+    assert [t.node.source for t in degrees.numbers] == [r"0^\circ", r"45^\circ", r"90^\circ"]
+    with pytest.raises(ValueError, match="have a unit in words"):
+        P.NumberLine([0, 90, 45], length=6, include_numbers=True, font="serif", decimal_number_config={"unit": r"^\circ"})
     # an equation, and a number with a unit in TeX, keep the faces of LaTeX
     assert says(P.MathTex("x")) == says(P.DecimalNumber(3, unit=r"^\\circ")) == ""
     assert says(P.Variable(3, "x").value) == ""

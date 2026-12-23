@@ -44,8 +44,23 @@ pub(crate) fn add(file: Digest, bytes: &[u8]) -> Result<(), String> {
         return Ok(());
     }
     let count = ttf_parser::fonts_in_collection(bytes).unwrap_or(1);
+    if count == 0 {
+        return Err("it holds no face".into());
+    }
     for i in 0..count {
-        ttf_parser::Face::parse(bytes, i).map_err(|e| format!("it is no TrueType or OpenType font: {e}"))?;
+        let face = ttf_parser::Face::parse(bytes, i).map_err(|e| format!("it is no TrueType or OpenType font: {e}"))?;
+        // The parser leaves a table that ends past the file out, and a text would lose its letters.
+        let end = |t: ttf_parser::TableRecord| u64::from(t.offset) + u64::from(t.length);
+        if face.raw_face().table_records.into_iter().any(|t| end(t) > bytes.len() as u64) {
+            return Err("it is cut short: a table of it ends past the end of the file".into());
+        }
+        let tables = face.tables();
+        if tables.glyf.is_none() && tables.cff.is_none() && tables.cff2.is_none() {
+            return Err("it has no outlines that can be read".into());
+        }
+        if tables.cmap.is_none() {
+            return Err("it says no character's glyph (its cmap table cannot be read)".into());
+        }
     }
     let hex: String = file.iter().map(|b| format!("{b:02x}")).collect();
     let bytes: &'static [u8] = Box::leak(bytes.to_vec().into_boxed_slice());

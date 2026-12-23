@@ -117,6 +117,20 @@ fn joined_and_stacked_scripts_are_set_as_the_face_has_them() {
 }
 
 #[test]
+fn a_mark_over_a_letter_does_not_move_the_line() {
+    // The accent over Q is a glyph of its own, which the face raises over the letter; so are Devanagari's.
+    let y = |c: &Content, i: usize| c.items[i].transform[5];
+    for (font, text) in [("Noto Serif", "Q\u{302}a"), ("Noto Sans", "\u{1ec6}\u{302}a"), ("Palladion Text", "Q\u{302}a")] {
+        for (text, wrap) in [(text.to_string(), None), (format!("{text}\n{text}"), None), (format!("{text} {text}"), Some(0.9))] {
+            let b = typeset_batch(&[Request::Text(TextRequest { text: &text, family: Some(font), wrap, ..Default::default() })]);
+            let Ok(Output::Content(c)) = &b.results[0] else { panic!("{:?}", b.results[0]) };
+            let a = c.items.iter().position(|i| &text[i.source.0 as usize..i.source.1 as usize] == "a").unwrap();
+            assert!(c.items.iter().any(|i| i.transform[5] > 0.05) && y(c, a).abs() < 1e-5, "{font} {text:?}: {}", y(c, a));
+        }
+    }
+}
+
+#[test]
 fn what_a_face_lacks_is_borrowed_after_the_fonts_its_author_names() {
     let alone = format!("font-family: {}", file(OUTFIT));
     assert_eq!(faces(&alone, "aΩ⚠"), ["Outfit-Thin", "NotoSans-Regular", "NotoSansSymbols2-Regular"]);
@@ -173,7 +187,9 @@ fn what_cannot_be_set_is_refused_by_the_files_name() {
         let e = refused(&font, "ab");
         assert!(e.kind == ErrorKind::Invalid && e.message.contains(says), "{font}: {}", e.message);
     }
-    for bytes in [&b"no font"[..], &std::fs::read(format!("{}/tests/fonts/Outfit-subset.ttf", common::crate_dir())).unwrap()[..900]] {
-        assert!(add_font([9; 32], bytes).is_err());
+    // a file cut short anywhere is refused, and never set as a text with letters missing
+    let whole = std::fs::read(format!("{}/tests/fonts/Outfit-subset.ttf", common::crate_dir())).unwrap();
+    for end in (0..whole.len()).step_by(97) {
+        assert!(add_font([9; 32], &whole[..end]).is_err(), "cut at {end}");
     }
 }

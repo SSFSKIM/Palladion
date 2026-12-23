@@ -57,7 +57,8 @@ class InWords:
     """What makes the numbers of an axis that has a font, in place of `MathTex`: of the TeX an axis writes, a `Text`
     in that face, as large as an equation of the same `font_size` looks."""
 
-    def __init__(self, font=None, weight=None, slant: str | None = None):
+    def __init__(self, font=None, weight=None, slant: str | None = None, *, by_theme: bool = False):
+        self.by_theme = by_theme
         self.font, self.weight, self.slant = font_of(font or current_theme().font), weight or NORMAL, slant or NORMAL
 
     def __call__(self, tex: str, font_size: float = DEFAULT_FONT_SIZE, **given):
@@ -71,6 +72,19 @@ class InWords:
         text = Text(s, font_size=WORDS * font_size, font=self.font, weight=self.weight, slant=self.slant, **given)
         text._beside_numbers = WORDS
         return text
+
+
+def beside(constructor, unit: str | None):
+    """What makes a number with `unit`: where that is TeX, an equation, as `DecimalNumber` is, unless the axis's
+    author gave it a font."""
+    from palladion.tex import MathTex
+    from palladion.tex.numbers import is_tex
+
+    if not isinstance(constructor, InWords) or not is_tex(unit):
+        return constructor
+    if not constructor.by_theme:
+        raise ValueError(f"numbers in a text's face have a unit in words, such as unit=\" °C\" or unit=\"%\", not TeX ({unit!r})")
+    return MathTex
 
 
 def resize(label, font_size: float) -> None:

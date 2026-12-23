@@ -82,14 +82,15 @@ class Font:
     `features` are OpenType features by name, `("tnum", "ss01")`; `{"liga": 0}` turns one off. `axes` places a
     variable font on its other axes; its optical size, `opsz`, follows the text's `font_size` unless given.
     `fallback`, one font or a list, is where a character is looked for that the typeface lacks, before the linked faces:
-    a Korean face for a Latin one."""
+    a Korean face for a Latin one. It is drawn as heavy as the typeface is. `family` names one of several that a folder or
+    a collection (.ttc) holds."""
 
     __slots__ = ("family", "faces", "features", "axes", "fallback", "_key")
 
-    def __init__(self, *files, features=(), axes=None, fallback=()):
+    def __init__(self, *files, family: str | None = None, features=(), axes=None, fallback=()):
         if not files:
             raise TypeError('P.Font needs a typeface: P.Font("fonts/Recoleta.otf"), a folder, or a linked family\'s name')
-        self.family, self.faces = _typeface(files)
+        self.family, self.faces = _typeface(files, family)
         asked = {features: 1} if isinstance(features, str) else dict(features) if isinstance(features, dict) else \
             dict.fromkeys(features, 1)
         there = frozenset.intersection(*(f.features for f in self.faces)) | {"kern"}
@@ -185,7 +186,8 @@ class Font:
         plain = self.is_linked and not (self.features or self.fallback)
         if plain and line_height is None:
             return self.family, round(min(weight, 900)), leans != NORMAL, "; ".join(lacks)
-        stack = [(self, face, drawn)] + [(f, *f.face(weight, slant)) for f in _flat(self.fallback)]
+        # what is lent is as heavy and as upright as what it stands beside
+        stack = [(self, face, drawn)] + [(f, *f.face(drawn, leans)) for f in _flat(self.fallback)]
         axes = dict(self.axes)
         if "opsz" not in axes and any("opsz" in f.axes for _, f, _ in stack):
             axes["opsz"] = float(size)
@@ -240,23 +242,43 @@ def font_of(font) -> Font:
 
 
 # -- where a typeface's faces come from --------------------------------------------------------
-def _typeface(given: tuple) -> tuple[str, tuple[Face, ...]]:
-    """The typeface's name for a message, and its faces."""
+def _typeface(given: tuple, family: str | None) -> tuple[str, tuple[Face, ...]]:
+    """The typeface's name for a message, and its faces: those of `family`, where it is named."""
     names = [os.fspath(g) if isinstance(g, (str, os.PathLike)) else None for g in given]
     if None in names or "" in names:
         raise TypeError(f"P.Font takes font files, a folder of them, or one linked family's name, not {given[names.index(None if None in names else '')]!r}")
     if len(names) == 1 and (linked := _LINKED.get(names[0].casefold())) is not None:
+        if family is not None:
+            raise ValueError(f"P.Font({names[0]!r}, family={family!r}): a linked family is one typeface: leave out family=")
         return linked, FAMILIES[linked]
     script = files.beside(call_site()[0])
+    name = names[0]
     if len(names) == 1:
-        name = names[0]
         place = script.parent / os.path.expanduser(name)
         if place.is_dir():
-            return name, _folder(name, place, script)
+            return _of_one(name, _folder(name, place, script), family)
         if "/" not in name and os.sep not in name and Path(name).suffix.lower() not in SUFFIXES + _WEB:
             raise ValueError(_no_family(name, script.parent))
-    faces = tuple(f for name in names for f in _file(name, script))
-    return names[0] if len(names) == 1 else f"{names[0]} (and {len(names) - 1} more)", faces
+        return _of_one(name, _file(name, script), family)
+    parts = [_file(n, script) for n in names]
+    whole = f"{name} (and {len(names) - 1} more)"
+    if family is not None:
+        return _of_one(whole, tuple(f for p in parts for f in p), family)
+    return whole, tuple(f for n, p in zip(names, parts) for f in _of_one(n, p, None)[1])  # their author lists them as one
+
+
+def _of_one(name: str, faces: tuple[Face, ...], family: str | None) -> tuple[str, tuple[Face, ...]]:
+    """The faces of one typeface, of what a folder or a collection holds."""
+    there = list({f.family.casefold(): f.family for f in reversed(faces)}.values())[::-1]
+    says = ", ".join(map(repr, there[:8])) + (f" and {len(there) - 8} more" if len(there) > 8 else "")
+    if family is None:
+        if len(there) > 1:
+            raise ValueError(f"{name!r} holds more than one typeface, {says}: name the one, P.Font({name!r}, family={there[0]!r})")
+        return name, faces
+    chosen = tuple(f for f in faces if f.family.casefold() == family.casefold())
+    if not chosen:
+        raise ValueError(f"{name!r} holds no typeface {family!r}: it has {says}")
+    return f"{chosen[0].family} of {name}", chosen
 
 
 def _no_family(name: str, directory: Path) -> str:
@@ -283,14 +305,7 @@ def _folder(name: str, place: Path, script: Path) -> tuple[Face, ...]:
         raise ValueError(f"no font files in {name!r} ({place})" + (
             f": those of {', '.join(below)} in it are a typeface, font={os.path.join(name, below[0])!r}" if below else
             f": {web[0].name} is a web font; a typeface's .ttf or .otf files are what a text is set from" if web else ""))
-    faces = tuple(f for p in found for f in _file(os.path.join(name, p.name), script))
-    families = {f.family.casefold(): f for f in reversed(faces)}
-    if len(families) > 1:
-        a, b = list(families.values())[:2]
-        raise ValueError(f"{name!r} holds more than one typeface, {b.family} ({os.path.basename(b.file)}) and {a.family} "
-                         f"({os.path.basename(a.file)}): give each a folder of its own, or list one's files, "
-                         f"font=P.Font({b.file!r}, ...)")
-    return faces
+    return tuple(f for p in found for f in _file(os.path.join(name, p.name), script))
 
 
 def _file(name: str, script: Path) -> tuple[Face, ...]:
@@ -329,16 +344,23 @@ def _faces(blob: Path) -> tuple[Face, ...]:
         starts = struct.unpack_from(f">{struct.unpack_from('>I', data, 8)[0]}I", data, 12) if kind == b"ttcf" else (0,)
         if kind not in (b"ttcf", b"\0\1\0\0", b"OTTO", b"true"):
             raise _Unfit("is no TrueType or OpenType font")
-        return tuple(_read(data, at, i, blob.name) for i, at in enumerate(starts))
+        if faces := tuple(_read(data, at, i, blob.name) for i, at in enumerate(starts)):
+            return faces
     except (struct.error, IndexError, UnicodeError):
-        raise _Unfit("cannot be read as a font: it is cut short or damaged, so fetch it again") from None
+        pass
+    raise _Unfit("cannot be read as a font: it is cut short or damaged, so fetch it again")
 
 
 def _read(data: bytes, at: int, index: int, digest: str) -> Face:
     def u16(o: int) -> int:
         return struct.unpack_from(">H", data, o)[0]
 
-    tables = {data[o:o + 4]: struct.unpack_from(">I", data, o + 8)[0] for o in range(at + 12, at + 12 + 16 * u16(at + 4), 16)}
+    tables = {}
+    for o in range(at + 12, at + 12 + 16 * u16(at + 4), 16):
+        start, length = struct.unpack_from(">2I", data, o + 8)
+        if start + length > len(data):
+            raise IndexError
+        tables[data[o:o + 4]] = start
     if not tables.keys() & {b"glyf", b"CFF ", b"CFF2"}:
         raise _Unfit("has no outlines, only pictures of its characters, and a text is drawn from outlines")
     if missing := {b"head", b"cmap", b"hmtx", b"maxp"} - tables.keys():

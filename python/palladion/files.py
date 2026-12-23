@@ -32,6 +32,15 @@ def kept(name: str | os.PathLike, script: Path) -> Path:
     from palladion_materializer.formats.lockfile import lock_dir_for
 
     path = script.parent / Path(os.path.expanduser(os.fspath(name)))
+    scope = build_scope.get()
+    store = BlobStore.default(scope.blob_root if scope is not None else None)
+    try:
+        st = os.stat(path)
+        seen = str(path), str(script), str(store.root), st.st_ino, st.st_size, st.st_mtime_ns
+        if (blob := _SEEN.get(seen)) is not None and blob.is_file():
+            return blob
+    except OSError:
+        seen = None  # of a file that isn't here, an import may tell
     try:
         try:
             root = project_of_directory(script.parent).root
@@ -40,15 +49,6 @@ def kept(name: str | os.PathLike, script: Path) -> Path:
                 raise
             root = script.parent
         held = LockDirectory(lock_dir_for(named(script)))
-        scope = build_scope.get()
-        store = BlobStore.default(scope.blob_root if scope is not None else None)
-        try:
-            st = os.stat(path)
-            seen = str(path), str(script), str(store.root), st.st_ino, st.st_size, st.st_mtime_ns
-            if (blob := _SEEN.get(seen)) is not None and blob.is_file():
-                return blob
-        except OSError:
-            seen = None  # of a file that isn't here, an import may tell
         blob = store.get(resolve_asset(path, root, held.load() if held.path.is_dir() else None, store))
     except MaterializerError as e:
         raise FileUnread(str(e)) from None

@@ -313,12 +313,14 @@ pub(crate) fn typeset_at(t: &TextRequest, wrap: Option<f64>) -> Result<Typeset, 
     let mut first = None;
     let mut right = 0.0f64;
     metrics(page, Point::zero(), &mut first, &mut right);
-    if pieces.is_some() {
-        // a raised script's run is not the first line's baseline: the box or block that
-        // holds the text states that line's
-        let held = page.items().find_map(|(p, it)| if let FrameItem::Group(g) = it { Some((p, g)) } else { None });
-        if let Some((p, g)) = held.filter(|(_, g)| g.frame.has_baseline()) {
-            first = Some((p.y + g.frame.baseline()).to_pt());
+    // The highest run is not on the first line's baseline where it is a raised script, or a mark
+    // that its face stands over a letter or over another mark: the box or block that holds the text
+    // states that line's.
+    let held = page.items().find_map(|(p, it)| if let FrameItem::Group(g) = it { Some((p, g)) } else { None });
+    if let Some((p, g)) = held.filter(|(_, g)| g.frame.has_baseline()) {
+        let line = (p.y + g.frame.baseline()).to_pt();
+        if pieces.is_some() || first.is_none_or(|y| (y - line).abs() > 1e-6) {
+            first = Some(line);
         }
     }
     let base = first.unwrap_or(0.0);
