@@ -279,11 +279,12 @@ std::optional<std::vector<Picture>> make_pictures(Client& client, const PictureO
       return std::nullopt;
     }
     const auto drawn = std::ranges::find_if(out, [](const Picture& x) { return x.width != 0; });
-    // One film has one depth: where the encoder does not take the default 10 bits, every shot is made with 8. It is asked
-    // by the first shot that is encoded, so as a rule nothing is made twice.
-    if (!p->bits_refused.empty()) {
-      bits_refused = p->bits_refused;
-      if (drawn != out.end()) {
+    // One film has one depth: where one shot does not get the default 10 bits, every shot is made with 8. The encoder is
+    // asked by the first shot that is encoded, so as a rule nothing is made twice.
+    const bool differs = drawn != out.end() && p->bits != drawn->bits;
+    if (!p->bits_refused.empty() || differs) {
+      bits_refused = !p->bits_refused.empty() ? p->bits_refused : "shot \"" + (p->bits == 8 ? s.name : shots[0].name) + "\" has 8";
+      if (differs) {
         out.clear(), i = std::size_t(-1);
         continue;
       }
@@ -295,6 +296,8 @@ std::optional<std::vector<Picture>> make_pictures(Client& client, const PictureO
     }
     out.push_back(std::move(*p));
   }
+  for (Picture& p : out)
+    if (p.width) p.bits_refused = bits_refused;
   return out;
 }
 

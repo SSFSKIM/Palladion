@@ -50,9 +50,9 @@
 // Both take a film as well (cpp/daemon/cli/film.h), a list of packages: one video, its frames counted from the first
 // shot's first, its sound mixed once.
 // --bits: of the video's samples. 10 (HEVC Main 10) shows slow gradients without bands, on players that know it, and is
-// drawn so by the frame loop alone. Without the option a hardware video of preset master-1080p or master-4k has 10, and
-// every other one 8. What the loop refuses then has the present renderer's pictures of 8 bits in a stream of 10, and on a
-// Mac 8. TEN_BITS_REFUSED says why one of 10 became one of 8, and --json's "bits" what it has. Asked for by name, 10 bits
+// drawn so by the frame loop alone. Without the option a hardware video of preset master-1080p or master-4k has 10, but
+// for a Mac's present renderer, and every other one 8. What the loop refuses then has the present renderer's pictures of 8
+// bits in a stream of 10. TEN_BITS_REFUSED says why one of 10 became one of 8, and --json's "bits" what it has. Asked for by name, 10 bits
 // are the loop's or fail.
 // The frame loop draws master's video, or the present renderer where the loop does not (FRAME_LOOP_REFUSED says why, and
 // --json's "renderer" who drew); $PALLADION_FRAME_PATH=loop or =present names one, and chunks goes by the same rule

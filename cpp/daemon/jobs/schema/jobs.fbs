@@ -431,7 +431,8 @@ table ChunkPlanRequest {
   first: long;
   end: long;
   // Of the video's samples: 8, or 10 (HEVC Main 10, from the frame loop's hardware sink). 0: the daemon's choice, 10 for
-  // the hardware video of a finished preset, else 8. The present renderer's pictures have 8 bits in a stream of 10 too.
+  // the hardware video of a finished preset, else 8. The present renderer's pictures have 8 bits in a stream
+  // of 10 too, and on a Mac in one of 8.
   bits: ubyte = 0;
 }
 table ChunkPlanReply {
