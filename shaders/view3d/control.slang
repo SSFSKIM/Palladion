@@ -73,11 +73,11 @@ void csGlass(uint3 t : SV_DispatchThreadID) {
 // What the readers of a view's surfaces (surfaces.slang) get, kSurfaceWords a surface after a pixel's count.
 #include "surfaces.slang"
 struct SurfacesArgs {
-    Surfaces surfaces;
     SurfaceCamera* camera;
     uint* chunks;
     uint* words;
     uint2 size;
+    Surfaces surfaces;
 };
 [[vk::push_constant]] ConstantBuffer<SurfacesArgs> gSurfaces;
 
