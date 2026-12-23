@@ -154,6 +154,8 @@ def shot(source, directory, env, size, watched=False, flags=()):
         row["package"] = package.name
         if size not in WHOLE:
             row["first"] = video(package, directory/"master.mp4", env, size, *flags)
+        elif flags:  # the command gave a video without them
+            row["first"] = video(package, directory/"master.mp4", env, size, *flags)
         # The command, or that one, made this very video in this daemon, so each of these is a later one.
         row["masters"] = [video(package, directory/"master.mp4", env, size, *flags) for _ in range(2)]
         if watched:
