@@ -112,7 +112,9 @@ def refuse_unknown(anim, arrow, factor) -> None:
             if any(is_expr(fold(x)) for x in (tuple(v) if isinstance(v, tuple) else (v,))):
                 raise NotImplementedError(
                     f"{head}, and the {prop} of its {_name(m.node)} follows an expression, so the arrow it starts "
-                    "from is not known when the scene is written. Give the arrow's place as numbers")
+                    "from is not known when the scene is written. Give the arrow's place as numbers"
+                    + ("" if type(anim).__name__ == "Indicate" else ", or write `GrowArrow(arrow)`, which grows an arrow "
+                       "that follows a value from its start"))
     mapped = {id(m) for m in _mapped(arrow)}
     others = [m for m in arrow.family_members_with_points() if id(m) not in mapped]
     if others:

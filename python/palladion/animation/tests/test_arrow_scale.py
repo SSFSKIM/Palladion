@@ -321,3 +321,38 @@ def test_recorded_refusals_stand() -> None:
     with pytest.raises(NotImplementedError, match=r"^<Arrow>: its points are no turn, scale and move of its "
                                                   r"node's own"):
         s.to_wire()
+
+
+@pytest.mark.parametrize("held", ["", "by itself", "by its group"])
+@pytest.mark.parametrize("kind", ["Arrow", "Vector", "CurvedArrow", "DoubleArrow"])
+def test_an_arrow_that_follows_a_value_grows_from_its_start_to_wherever_its_end_is(kind, held, pld_ir, tmp_path) -> None:
+    """At each frame it is the arrow of that frame's value, scaled about its start by the progress; of the value it
+    started with, while its updating is suspended."""
+    import palladion as P
+
+    from .test_fading import _extents
+
+    def ends(u):
+        return (P.ORIGIN if kind == "Vector" else P.LEFT + u * P.UP), 2 * P.RIGHT + u * (P.UP - .5 * P.RIGHT)
+
+    def arrow(u, **kw):
+        a, b = ends(u)
+        return P.Vector(b, key="a", **kw) if kind == "Vector" else getattr(P, kind)(a, b, key="a", **kw)
+
+    v = P.ValueTracker(0)
+    film = P.Scene(fps=30)
+    grow = P.GrowArrow(arrow(v.value), run_time=1, rate_func=P.linear,
+                       **({"suspend_mobject_updating": True} if held == "by itself" else {}))
+    if held == "by its group":
+        grow = P.AnimationGroup(grow, rate_func=P.linear, suspend_mobject_updating=True)
+    film.play(grow, v.animate(run_time=1, rate_func=P.linear).set_value(1))
+    film.wait(.2)
+    frames = (6, 15, 24, 33)
+    for k, got in zip(frames, _extents(pld_ir, film, tmp_path, "film", frames), strict=True):
+        a = min(k / 30, 1)
+        still = arrow(0 if held and k < 30 else a)
+        x, y = np.asarray(still.get_start(), dtype=float)[:2]
+        parts = [np.asarray(m.points, dtype=float)[:, :2] for m in still.family_members_with_points()]
+        want = sorted((x + a * (l - x), x + a * (r - x), y + a * (b - y), y + a * (t - y))
+                      for (l, b), (r, t) in ((q.min(axis=0), q.max(axis=0)) for q in parts))
+        assert np.allclose(sorted(got.values()), want, atol=1e-5), (k, got, want)
