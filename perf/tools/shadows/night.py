@@ -17,7 +17,8 @@ class Panel:
         s.sun = False; s.kind = -1.; s.at = np.array(at, float); s.w = nrm(axis); s.u = nrm(np.cross(s.w, along)); s.v = np.cross(s.u, s.w); s.half = np.array(size, float) / 2; s.clear, s.level = clear, level; s.rim = (0., 0.); c = np.array(color, float); c = c / (c @ (.2126, .7152, .0722)); s.E = c * lumens / (math.pi * size[0] * size[1]); s.most = lumens / math.pi
 def record(L, t, x, eps):
     """The kernels' 112 bytes of one lamp at time t. It has faded to nothing where a white surface facing it would show less than `eps` of the picture's white; nobody states a reach."""
-    if L.sun: return [0, 0, 0, 1, *L.u, L.half[0], *L.v, L.half[1], *L.w, 0, 0, 0, 0, 0, *L.E, 0, 0, 0, 0, 1]
+    if L.sun: return [0, 0, 0, 1, *L.u, L.half[0], *L.v, L.half[1], *L.w, 0, 0, 0, 0, 0, *(L.E / 1.2), 0, 0, 0, 0, 1]
+    if not hasattr(L, 'kind'): return [*L.at, 0, *L.u, L.half[0], *L.v, L.half[1], *L.w, 0, 0, 0, 0, 0, *L.E, 0, 0, 0, 0, 1]  # the first study's rectangles
     q = float(L.level(t)); return [*L.at, L.kind, *L.u, L.half[0], *L.v, L.half[1], *L.w, 0, *L.rim, math.sqrt(L.most * q * x / (math.pi * eps)) if eps else 0, L.clear, *(L.E * q), 0, 0, 0, 0, q]
 
 

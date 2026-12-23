@@ -5,12 +5,25 @@ from study import *
 import night
 from timing import clock
 
-WAYS = {'m4': dict(n=4), 'm2': dict(n=2), 'm1': dict(n=1), 'm8': dict(n=8), 'a4': dict(n=4, ALLC=1), 'a2': dict(n=2, ALLC=1), 'old2': dict(old=2), 'old4': dict(old=4), 'none': dict(none=1)}
-OPTS = dict(own=16, keen=.5, least=.8, calm=16)
+WAYS = {'m4': dict(n=4), 'm2': dict(n=2), 'm1': dict(n=1), 'm8': dict(n=8), 'a8': dict(n=8, ALLC=1), 'a4': dict(n=4, ALLC=1), 'a2': dict(n=2, ALLC=1), 'old2': dict(old=2), 'old4': dict(old=4), 'none': dict(none=1)}
+OPTS = dict(own=16, keen=.5, least=.8, calm=16, FLAT=.5)
 def way(name):
     a = name.split(':'); k = {**OPTS, **WAYS[a[0]]}
     for x in a[1:]: q, v = x.split('='); k[q] = float(v) if '.' in v else int(v)
     k['name'] = name; return k
+
+
+def points(seed=0):
+    """A lamp's points for a pixel: 4 blocks of 4 x 4 pixels, 16 places in a block, 4 points a place, as (block * 16 + place) * 4 + r. The r-th points of a block's 16 places lie one in each of 4 x 4 cells of the lamp,
+    a place's four in its four quarters, four places after one another (2 x 2 pixels) in four quarters too: so a lamp that gets one ray a pixel is as evenly asked as one that gets four, and all four blocks differ."""
+    from study import nested
+    X = nested(64, 4, seed); out = np.zeros((256, 5)); q = lambda i: (i & 1, i >> 1 & 1)
+    for b in range(4):
+        Y = X[b * 64:(b + 1) * 64]; cell = np.floor(Y[:, 0] * 4).astype(int) + 4 * np.floor(Y[:, 1] * 4).astype(int); at = [list(np.flatnonzero(cell == c)) for c in range(16)]
+        for p in range(16):
+            (hx, hy), (lx, ly) = q(p & 3), q(p >> 2)
+            for r in range(4): rx, ry = q(r); c = (hx ^ rx) * 2 + (lx ^ hy) + 4 * ((hy ^ ry) * 2 + (ly ^ hx)); out[(b * 16 + p) * 4 + r] = Y[at[c][(r + p + (p >> 2)) & 3]]
+    return out
 
 
 class Many(Study):
@@ -24,8 +37,11 @@ class Many(Study):
         s.frame(t, shutter); s.vm = moment; e = s.d.create_command_encoder(); s.rays(e); s.view(e, moment); s.submit(e)
         if not hasattr(s, 'f') or 'Sh' not in s.f: s.f = s.room()
         e = s.d.create_command_encoder(); s.pack(e); s.submit(e)
+    def lamppat(s):
+        if 'many' not in s.pats: X = points(); a = np.zeros((256, 8), np.float32); a[:, :2] = X[:, :2] * 2 - 1; a[:, 2:4] = X[:, 2:4] - .5; a[:, 4] = X[:, 4]; s.pats['many'] = s.d.create_buffer(usage=U.shader_resource, struct_size=32, data=a)
+        return s.pats['many']
     def many(s, e, k):
-        f = s.f; z = (s.w, s.h); tn = ((s.w + 7) // 8, (s.h + 7) // 8); cap = tn[0] * tn[1]; mo = dict(moment=s.vm); n = k['n']; pat, _ = s.sharepat(max(n, 1) * 16, n, False, True) if n > 1 else s.sharepat(16, 4, False, True)
+        f = s.f; z = (s.w, s.h); tn = ((s.w + 7) // 8, (s.h + 7) // 8); cap = tn[0] * tn[1]; mo = dict(moment=s.vm); n = k['n']; pat = s.lamppat()
         D = dict(SAMPLES=n, OWN=k['own'], KEEN=k['keen'], LEAST=k['least'], CALM=k['calm'], NEAREST=1, GLASS=int(s.glassA > 0), GLASSALPHA=s.glassA, **{q: v for q, v in k.items() if q.isupper()}); K = lambda name, **x: s.kernel('many', name, **D, **x); T = lambda o: (f['args'], o); keys = dict(tK=f['K'], tS=f['S']); tl = dict(tileActive=f['active'], inTile=f['tile']); rest = {**mo, 'n': 0}
         s.go(e, K('csZero'), (1,), args=f['args'])
         s.go(e, K('csMFirst'), z, mo, tlas=s.tlas, pat=pat, outActive=f['active'], outSeen=f['seen'], outW=f['W'], **keys); s.go(e, K('csMNeed'), tn, mo, inSeen=f['seen'], tileActive=f['active'], outTile=f['tile']); s.go(e, K('csMNear'), tn, mo, inTile=f['tile'], args=f['args'], list=f['list'])
