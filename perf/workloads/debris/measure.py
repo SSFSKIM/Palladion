@@ -1,16 +1,17 @@
 """What many 3D objects cost, from the Python script to finished frames (scene.py's fields of debris).
 
-    tools/env python3 perf/workloads/debris/measure.py --out DIR [--fields SPEC...] [--rows REGEX] [--takes 3] [--list]
+    tools/env python3 perf/workloads/debris/measure.py --out DIR [--fields SPEC... [--sizes 1080p 4k]] [--rows REGEX] [--takes 3] [--list]
     tools/env python3 perf/workloads/debris/measure.py --out DIR --table
 
 Every row is one measurement of one field. The machine's lock is held (`tools/measure --quiet-gpu`) for some rows at a
 time, so that other sessions' runs come between them. A row that met another program's work on
 the CPU (over half a processor), or on the GPU, is taken again and never recorded. DIR/rows.jsonl keeps the rows; a
 second start goes on where the first ended, and a file DIR/stop ends the first after its row. --table prints what is there as Markdown. Needs the release build of
-palladion, palladiond, pld-ir, pld-frame-stages and the SDK's compiled parts.
+palladion, palladiond, pld-ir, pld-scene, pld-frame-stages and the SDK's compiled parts.
 
     python     the script: its nodes and its wire (scene.py --wire), its memory
     build      pld-ir build: the package from the wire, its bytes and the build's memory
+    describe   pld-scene describe over the whole shot, as the plan of a video does it, on 1, 2 and all threads
     cpu        pld-frame-stages cpu: opening, describing, hashing, preparing, on one thread
     rate       the frame loop with no encoder, every picture drawn; its threads, its GPU
     held       the same with every frame described and prepared before the clock starts, the GPU's clocks held at their most
@@ -43,9 +44,9 @@ SHARP, BLUR = "1", "8"
 OTHERS = .5  # processors that other programs may use beside a row
 
 
-def plan(fields: list[str] = []) -> list[tuple]:
+def plan(fields: list[str] = [], sizes: tuple = ("1080p",)) -> list[tuple]:
     """(row, field, options), in the order they are taken: what the first conclusions need comes first. Of `fields`
-    alone, at 1080p, where there are any."""
+    alone, at `sizes`, where there are any."""
     rows: list[tuple] = []
 
     def whole(spec: str, sizes=("1080p", "4k"), steps=(SHARP, BLUR), user=True):
@@ -53,6 +54,7 @@ def plan(fields: list[str] = []) -> list[tuple]:
         rows.append(("build", spec, {}))
         for s in steps:
             rows.append(("cpu", spec, {"steps": s}))
+            rows.append(("describe", spec, {"steps": s}))
         for size in sizes:
             for s in steps:
                 for row in ("rate", *(("held",) if size == "1080p" else ()), "passes", *(("master",) if user else ())):
@@ -62,24 +64,25 @@ def plan(fields: list[str] = []) -> list[tuple]:
 
     if fields:
         for spec in fields:
-            whole(spec, sizes=("1080p",))
+            whole(spec, sizes=sizes)
         return list(dict.fromkeys((r, s, tuple(sorted(o.items()))) for r, s, o in rows))
     for count in (4000, 16000):
         whole(f"copies:{count},moving=1")
         whole(f"distinct:{count},moving=1", sizes=("1080p",))
-    whole("copies:10,moving=1")
-    for count in (1000, 64000):
-        whole(f"copies:{count},moving=1")
-        whole(f"distinct:{count},moving=1", sizes=("1080p",))
     for moving in ("moving=0,camera=moves", "moving=one", "moving=0.1", "moving=1,camera=moves"):
         whole(f"copies:16000,{moving}", sizes=("1080p",))
+    whole("copies:64000,moving=1")
+    whole("copies:10,moving=1")
+    whole("distinct:64000,moving=1", sizes=("1080p",))
+    whole("copies:64000,moving=0,camera=moves", sizes=("1080p",))
+    whole("copies:1000,moving=1", sizes=("1080p",))
+    whole("copies:16000,moving=1,triangles=5120000", user=False)
+    whole("copies:16000,moving=1,triangles=320000", user=False)
     whole("copies:10,moving=1,triangles=5120000", user=False)
-    whole("copies:16000,moving=1,triangles=5120000", sizes=("1080p",), user=False)
-    whole("copies:16000,moving=1,triangles=320000", sizes=("1080p",), user=False)
-    whole("copies:4000,moving=1,glass=0.3", sizes=("1080p",), user=False)
-    whole("copies:16000,moving=1,glass=0.3", sizes=("1080p",))
+    whole("distinct:1000,moving=1", sizes=("1080p",), user=False)
+    whole("copies:16000,moving=1,glass=0.3", sizes=("1080p",), user=False)
     for count in (1000, 4000, 16000):  # around the one mesh of two million triangles
-        whole(f"mixed:{count},moving=1", sizes=("1080p",), user=count == 16000)
+        whole(f"mixed:{count},moving=1", sizes=("1080p",), user=False)
     rows.append(("python", "copies:16000,moving=1,handles=1", {}))
     # From two views, on both sides of the most draws that takes (view3d/shutter.h, kCodedDraws = 30,720).
     for spec in ("copies:16000,moving=1", "copies:30000,moving=1,triangles=600000", "copies:31000,moving=1,triangles=620000"):
@@ -240,6 +243,15 @@ def one(row: str, spec: str, options: dict, out: Path) -> dict:
             return {"seconds": statistics.median(took), "bytes": made.stat().st_size, "mb": most}
     at = package(out, spec)
     count = int(spec.split(":")[1].split(",")[0])
+    if row == "describe":  # by one thread, by as many as a plan of 240 frames has today, and by all
+        got = {}
+        for threads, block in ((1, 1), (2, 128), (os.cpu_count(), 8)):
+            d = json.loads(run([BIN / "pld-scene", "describe", at, "--steps", steps, "--frames", "0:240", "--threads", threads, "--block", block,
+                                *(["--shutter-angle", "180"] if steps != SHARP else [])]))
+            got |= {f"cpu_ms_{threads}": d["cpu_ms_per_frame"], f"wall_ms_{threads}": d["wall_ms"] / 240}
+            if threads == 1:
+                got |= {"advance_ms": d["advance_ms"], "varies_ms": d["varies_ms"]}
+        return got
     if row in ("cpu", "rate", "held", "passes"):
         many = 12 if row == "cpu" else 24 if row == "passes" else 48 if row == "held" else 200
         clocks = [ROOT / "perf/tools/hold_clocks.sh"] if row in ("held", "passes") and LINUX else []
@@ -361,6 +373,7 @@ def main() -> int:
     a.add_argument("--out", type=Path, required=True)
     a.add_argument("--rows", default="", help="only the rows whose name has this pattern")
     a.add_argument("--fields", nargs="+", default=[], metavar="SPEC", help="these fields and not the list below")
+    a.add_argument("--sizes", nargs="+", default=["1080p"], choices=SIZES, help="of --fields")
     a.add_argument("--takes", type=int, default=1, help="how often each row is wanted in all")
     a.add_argument("--list", action="store_true")
     a.add_argument("--table", action="store_true")
@@ -370,7 +383,7 @@ def main() -> int:
     o.out = o.out.resolve()
     if o.hold:
         return inner([(r, s, tuple(map(tuple, x))) for r, s, x in json.loads(o.hold)], o.out, o.minutes)
-    rows = [k for k in plan(o.fields) if re.search(o.rows, label(k))]
+    rows = [k for k in plan(o.fields, tuple(o.sizes)) if re.search(o.rows, label(k))]
     if o.list:
         print("\n".join(map(label, rows)))
         return 0
