@@ -14,8 +14,9 @@ fixed on 2026-12-22, when the renderer's sessions said they had neither
 timed nor tuned it on the untouched ones:
 
 - **Tuned:** `linearity`, `recap`, `projectile`, `illustration`. The authors
-  used native cuts of the first three, of the same length; these are the
-  originals.
+  used [native cuts](library/native-cuts.md) of the first three, which the
+  library now has under these names. The rows here, of these three and of six
+  untouched shots, are of the scripts that the native cuts replaced.
 - **Untouched:** 14 of the library's other development math and
   illustration shots, from 12 source projects.
 - **3D and mixed:** its five shots with 3D in them.

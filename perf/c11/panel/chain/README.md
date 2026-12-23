@@ -72,8 +72,9 @@ the record. Thin strokes make overlap sensitive to small displacements.
 | [Moving listener](controls.json) | 1,094 | 1 | 0 | 84.12% |
 
 The last two are old 30 Hz development deliveries **rebuilt**
-on this engine, not new timings or more sampled movies. Use
-`recap`, not its native successor. Motion agreement alone would hide
+on this engine, not new timings or more sampled movies. Recap is
+the script its [native cut](../../library/recap/README.md) has replaced
+since. Motion agreement alone would hide
 the poor overlap on recap. At 993 its finished card covers almost
 the same number of pixels (65,075 vs 65,198) but only 31.4% of the
 union is common. The peak circular cross-correlation of those binary
@@ -89,6 +90,8 @@ quiet vs local transitions; its lowest overlap is 91.4% at 1125.
 Attempted every development port in the earlier [hold audit](../holds.jsonl)
 as checked in at `729068e66`. Two inputs have changed since that audit:
 `physics` and `recap` use the [Noto Serif revisions](../../screen30/noto/README.md).
+[Native cuts](../../library/native-cuts.md) have replaced nine of the
+scripts since.
 The reference movies are unchanged. [Eleven of twelve built](controls.json),
 18,494 positions. The missing one, `flask` (1,520 positions), failed
 at build: the pressure gauge's DecimalNumber follows an unanimated
@@ -104,8 +107,9 @@ Seven of the eleven match movies in the unfiltered development
 changes match, with two extras; four of the seven have none in either
 version. In `linearity` the port drops below the broad threshold at
 527–528 and 1018–1020 despite 98.91% pooled ink overlap. The high
-pooled ratios in `standing_wave` and `projectile` also do not exclude
-the [known local differences](../../library/README.md).
+pooled ratios in `standing_wave` and `projectile` did not exclude local
+differences either: in the fades arrowheads came off their shafts, and the
+ball reappeared at the other end of its path.
 
 After the [library setup](../../library/README.md), replay with the
 local reference set (`$REF` contains the chapter directories):

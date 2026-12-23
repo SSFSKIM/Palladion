@@ -25,8 +25,10 @@ and measures no time.
 ## The changes
 
 - **Same length:** the ordinary edit of each of the 26 development
-  timelines the library had at `ee693b418` (math, illustration, 3D and mixed; the native cut
-  where there is one). They were chosen as probes, not drawn from what
+  timelines the library had at `ee693b418` (math, illustration, 3D and
+  mixed). The record has nine of them, the [native
+  cuts](library/native-cuts.md), under the names that end in `_native`.
+  They were chosen as probes, not drawn from what
   authors change.
 - **Other arguments:** the six [native revisions](native-panel.md). Four
   change the length. All are under ten seconds.
