@@ -96,6 +96,8 @@ The importer keeps what a file says; the renderer's 2D function draws what `docs
 
 *Closes when* 1 to 3 hold over the 2,697 files, the runner gives the rates that `P`, `G` and `B` close on, and the design's two Commons files come out of `palladion master`.
 
+*Judged on new files* (the owner's rule of 2026-12-23: what a part was tuned on closes nothing). The 880 illustrations and the two Commons files have been looked at and fixed for, so they are regression tests from now on. Once the import is frozen, a session that did not build it takes 30 illustrations from sources other than `S2`'s manifest, of several drawing programs and styles, and each comes out of `palladion master` beside a browser's picture. One that makes the importer or the engine change becomes a regression test, and another replaces it. The public suite of `resvg` and the formulas are outside the rule.
+
 ## Waiting for `C12`
 
 SDK entries for all of this; the schema change; drawing gradients, clips, masks, patterns, blends and filters; shape operations animated per frame in the evaluator, with the C interface they need; layers, the compositor, themes, rigs, image layers and the text family.
