@@ -65,7 +65,7 @@ struct TileLists {
   uint64_t level_entries = 0;         // more in tiles with levels: a tile's entries and batch entries, by its levels
   uint64_t most_level_entries = 0;    // of one tile
   std::vector<uint32_t> tiles;  // the stream
-  bool plain = true;            // Paints::plain
+  bool plain = true;            // Paints::plain, and no tile holds levels
   uint32_t base = 0;            // 1 + the row of the base; 0: none
   FlatValue nothing{};          // of a tile no draw reaches
   PaintTable paints;            // after the rows

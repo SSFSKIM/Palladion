@@ -38,7 +38,9 @@
 //    taken off.
 //  * In each level the last opaque solid drops all before it.
 //  * An unmasked group of opacity 1 and normal blending vanishes where all of
-//    its level blends normally, or where its level begins with an opaque solid.
+//    its level blends normally and is one entry or adds no light, or where its
+//    level begins with an opaque solid. Light has more colour than alpha, and
+//    what lies below would saturate under a part of it before the rest is there.
 //  * An unmasked group whose level is one entry, of normal blending, hands it
 //    its opacity and its blend mode: the entry then has another paint, or
 //    another end, that has taken them in (GroupTable). Beside the same group as

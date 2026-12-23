@@ -1121,10 +1121,10 @@ struct CpuExecutor::Impl {
         if (have_acc) lk->add_range(acc, p.ka, p.kb, int32_t(e.dir));
       }
       done_col = c + 1;
+      // the edges meeting the pixel: the active list, kept along the row (added at clo, wanted or not, dropped after chi)
+      for (uint32_t k = astart[c]; k < astart[c + 1]; ++k) act.push_back(s.act_src[k]);
       if (!((T >> c) & 1)) continue;
       const int64_t Xp0 = L + int64_t(c) * kGrid, Xp1 = Xp0 + kGrid;
-      // the edges meeting the pixel: the active list, kept along the row (added at clo, dropped after chi)
-      for (uint32_t k = astart[c]; k < astart[c + 1]; ++k) act.push_back(s.act_src[k]);
       {
         size_t m = 0;
         for (size_t k = 0; k < act.size(); ++k)
@@ -1613,10 +1613,11 @@ struct CpuExecutor::Impl {
           if (!std::ranges::equal(copy, std::span(s.region).subspan(ix.offset)))
             throw std::logic_error("coverage2d: a reused tile differs");
           s.region.resize(ix.offset);
-          if (out.counts_[size_t(t)] != from->step->counts_[size_t(t)])
-            throw std::logic_error("coverage2d: a reused tile's counts differ");
         }
-        out.counts_[size_t(t)] = from->step->counts_[size_t(t)];
+        TileCounts counts = from->step->counts_[size_t(t)];
+        counts.grouped = entries.fold != nullptr;  // the record can be one from before a group's fade began, or ended
+        if (check && counts != out.counts_[size_t(t)]) throw std::logic_error("coverage2d: a reused tile's counts differ");
+        out.counts_[size_t(t)] = counts;
         owner[t] = -1;  // pack copies it from the earlier step
         ix.length = uint32_t(old.size());
         ++s.copied;

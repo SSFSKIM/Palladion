@@ -40,7 +40,7 @@ void Fold::run(std::span<const Entry> all, const GroupTable& groups, std::span<c
         steps.resize(level.first);
         level = {level.first, 1, true, true, paint.kind() == PAINT_SOLID && paint.color == std::array{1.f, 1.f, 1.f, 1.f}};
       } else {
-        ++level.items, level.normal &= paint.blend() == BLEND_NORMAL;
+        ++level.items, level.normal &= paint.blend() == BLEND_NORMAL, level.light |= paint.blend() == BLEND_PLUS;
       }
       steps.push_back({Draw, i, 0, clip});
       ++i;
@@ -87,13 +87,13 @@ void Fold::close(const GroupTable& groups) {
   }
   const bool normal = g.blend == BLEND_NORMAL;
   const auto move = [&](uint32_t to) { steps.erase(steps.begin() + to, steps.begin() + content.first); };
-  if (!masked && g.opacity == 1 && normal && (content.normal || content.solid)) {
+  if (!masked && g.opacity == 1 && normal && (content.solid || (content.normal && (!content.light || content.items == 1)))) {
     if (content.solid) {
       move(below.first);
-      below = {below.first, content.items, content.normal, true, content.white};
+      below = {below.first, content.items, content.normal, true, content.white, content.light};
     } else {
       move(begin);
-      below.items += content.items, below.normal &= content.normal;
+      below.items += content.items, below.light |= content.light;  // and all normal
     }
     return;
   }
@@ -103,7 +103,7 @@ void Fold::close(const GroupTable& groups) {
   } else {
     steps.push_back({End, o.group});
   }
-  ++below.items, below.normal &= normal;
+  ++below.items, below.normal &= normal, below.light |= content.lit() || g.blend == BLEND_PLUS;
 }
 
 // Keeps the clips that a draw left is under, and counts the levels.

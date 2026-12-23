@@ -85,6 +85,56 @@ TEST(CoverageCpuGroups, RandomScenes) {
 
 // A scene that holds, one that changes a colour, a group's opacity, a clip or
 // a shape, and the first again: what is taken over is what would be drawn.
+// Many edges in a row of pixels, some of which begin where the clip has let nothing through.
+TEST(CoverageCpuGroups, ALongRowUnderAClipKeepsItsEdges) {
+  CpuExecutor worker(1);
+  for (uint32_t seed = 0; seed < 60; ++seed) {
+    SCOPED_TRACE(seed);
+    std::mt19937 rng(seed);
+    const auto f = [&](float a, float b) { return std::uniform_real_distribution<float>(a, b)(rng); };
+    const auto comb = [&] {
+      std::vector<curve::Point> p;
+      for (int k = 0; k < 60; ++k) p.push_back({f(-4, 44), 4 + .5f * float(k) + f(-1, 1)});
+      return testing::poly(p);
+    };
+    const auto wedge = [&] { return testing::poly({{f(4, 30), f(-8, 4)}, {f(40, 60), f(-8, 50)}, {f(4, 30), f(36, 50)}}); };
+    Scene s(40, 40);
+    s.open({.clipped = true}, seed % 2 ? comb() : wedge());
+    s.draw(seed % 2 ? wedge() : comb(), {.9f, .5f, .3f, .5f});
+    if (seed % 4 > 1) s.draw(wedge(), {.2f, .5f, .9f, 1});
+    s.close();
+    const auto d = frame_of(s);
+    CpuFrame frame(d, s.width, s.height);
+    same(frame.sizes(0, worker), reference(s, *d));
+    if (HasFatalFailure()) return;
+  }
+}
+
+// A group of one draw leaves the same record at every opacity: at 1 with the draw's own paint, and under it with another.
+TEST(CoverageCpuGroups, AFadeReusesTilesFromBothSidesOfItsEnds) {
+  for (const auto mode : {CpuReuse::Mode::Copy, CpuReuse::Mode::Check}) {
+    CpuExecutor worker(1);
+    const auto reuse = std::make_shared<CpuReuse>(mode);
+    Scene s(40, 40);
+    s.draw(testing::box(-9, -9, 60, 60), {.2f, .4f, .9f, 1});
+    s.open({});
+    s.draw(testing::poly({{3, 4}, {36, 9}, {20, 37}}), {.9f, .5f, .3f, .5f});
+    s.close();
+    for (const float opacity : {1.f, 1.f, 1.f, .5f, .25f, 1.f, 1.f, 1.f, .5f, 1.f}) {
+      SCOPED_TRACE(opacity);
+      s.groups[0].opacity = opacity;
+      const auto f = frame_of(s);
+      const Output ref = reference(s, *f);
+      CpuFrame frame(f, s.width, s.height, {}, .05f, Keys::Write, reuse);
+      const CpuStep& step = frame.sizes(0, worker);
+      same(step, ref);
+      bool grouped = false;
+      for (size_t t = 0; t < step.view().index.size(); ++t) grouped |= step.view().index[t].length && step.counts()[t].grouped;
+      EXPECT_EQ(grouped, opacity < 1);
+    }
+  }
+}
+
 TEST(CoverageCpuGroups, ReuseGivesTheSame) {
   CpuExecutor worker(1);
   size_t reused = 0, grouped = 0;

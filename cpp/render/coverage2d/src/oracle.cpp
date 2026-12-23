@@ -324,6 +324,7 @@ class Folder {
     uint32_t blend;
     bool solid = false;  // an opaque one, over the whole tile
     bool white = false;
+    bool light = false;  // it adds light, or can have more colour than alpha
   };
   static void append(std::vector<Step>& to, const std::vector<Step>& from) { to.insert(to.end(), from.begin(), from.end()); }
 
@@ -346,7 +347,8 @@ class Folder {
         const auto& paint = work_[draw].paint;
         const bool solid = !all_[i].edged && clip < 0 && paint.opaque;
         out.push_back({{{Step::Draw, uint32_t(i), 0, clip}}, paint.paint.blend(), solid,
-                       solid && paint.paint.color == std::array{1.f, 1.f, 1.f, 1.f} && paint.paint.kind() == PAINT_SOLID});
+                       solid && paint.paint.color == std::array{1.f, 1.f, 1.f, 1.f} && paint.paint.kind() == PAINT_SOLID,
+                       paint.paint.blend() == BLEND_PLUS});
         ++i;
         continue;
       }
@@ -377,21 +379,22 @@ class Folder {
       if (mask.empty()) return;
       if (mask.size() == 1 && mask[0].solid && (g.mask == MaskKind::Alpha || mask[0].white)) masked = false;
     }
+    const bool light = (!content[0].solid && std::ranges::any_of(content, &Item::light)) || g.blend == BLEND_PLUS;
     if (on_ && !masked) {
       const bool normal = std::ranges::all_of(content, [](const Item& it) { return it.blend == BLEND_NORMAL; });
-      if (g.opacity == 1 && g.blend == BLEND_NORMAL && (normal || content[0].solid)) {
+      if (g.opacity == 1 && g.blend == BLEND_NORMAL && ((normal && (!light || content.size() == 1)) || content[0].solid)) {
         for (auto& it : content) out.push_back(std::move(it));
         return;
       }
       if (normal && content.size() == 1) {
         Item& it = content[0];
         ++it.steps.back().taken;
-        it.blend = g.blend, it.solid = it.white = false;
+        it.blend = g.blend, it.solid = it.white = false, it.light = light;
         out.push_back(std::move(it));
         return;
       }
     }
-    Item it{{{Step::Begin, index}}, g.blend};
+    Item it{{{Step::Begin, index}}, g.blend, false, false, light};
     for (const auto& c : content) append(it.steps, c.steps);
     if (masked) {
       it.steps.push_back({Step::Mask, index});

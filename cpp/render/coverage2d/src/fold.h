@@ -50,6 +50,8 @@ class Fold {
     uint32_t first, items = 0;
     bool normal = true;                // every item blends normally
     bool solid = false, white = false;  // the first one is opaque over the whole tile; and white
+    bool light = false;                // one adds light: unless solid, the level can have more colour than alpha
+    bool lit() const { return light && !solid; }
   };
   struct Open {
     uint32_t group, last;

@@ -217,6 +217,23 @@ TEST(Coverage2dGroups, OneEdgeTakesSamplesUnderALuminanceMask) {
   EXPECT_GT(s.complex, 10u);  // no pixel has two edges
 }
 
+// Light in a group within has no alpha: over a bright ground the outer group's sum saturates once, not part by part.
+TEST(Coverage2dGroups, AGroupWithLightInItStays) {
+  for (const bool solid : {false, true}) {
+    Scene s(16, 16);
+    s.base = C4{15099494, 15099494, 15099494, t0::kFixedOne};
+    s.open({.isolate = true});
+    if (solid) s.draw(box(-9, -9, 30, 30), {.1f, .1f, .1f, 1});
+    s.open({.isolate = true});
+    s.draw(box(-9, -9, 30, 30), {.81f, .5f, .2f, 1}, BLEND_PLUS);
+    s.close();
+    s.draw(box(-9, -9, 30, 30), {.4f, .4f, .4f, .5f});
+    s.close();
+    s.check();
+    EXPECT_EQ(s.deepest, solid ? 2u : 3u);
+  }
+}
+
 // Darken of a mean is no mean of darkens: one edge under it needs samples.
 TEST(Coverage2dGroups, OneEdgeTakesSamplesUnderABlendThatIsNotLinear) {
   for (const uint32_t mode : {BLEND_PLUS, BLEND_DARKEN, BLEND_LIGHTEN, BLEND_OVERLAY, BLEND_SOFT_LIGHT}) {
