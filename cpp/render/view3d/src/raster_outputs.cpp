@@ -71,7 +71,7 @@ FusedForm raster_output(FusedOutput o, gpu::DeviceClass cls, CountLinks links) {
     s.error = composite.error.empty() ? fused::refusal(o, c) : composite.error;
     if (!s.error.empty()) return s;
     s.slots.push_back(composite.slots.at(0));
-    if (loop::linear(o)) s.slots.push_back(loop::row_cells_bytes(c.width, c.height));
+    if (loop::linear(o)) s.slots.push_back(loop::row_cells_bytes(loop::kWideCells, c.width, c.height));
     s.counts = counts(o, c.frame, c.width, c.height);
     return s;
   };

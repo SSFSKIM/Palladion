@@ -19,7 +19,7 @@ std::vector<gpu::ComputePipelineDesc> pipelines(FusedOutput o, const std::shared
                                                 const std::string& id);
 /// The pass: `inputs`, then its writes of link `link`'s product. Cut on the output kind's axis.
 graph::PassTemplate pass(FusedOutput o, gpu::DeviceClass c, std::vector<graph::UseTemplate> inputs, std::uint32_t link);
-/// For a linear plane, the slot of its cells (outputs.h, kRowCellsPoint): the fragment's last own one, written by its last
+/// For a linear plane, the slot of its cells (outputs.h, RowCells): the fragment's last own one, written by its last
 /// pass, which is `pass`'s, and judged. The form's judge is judge_row_cells and its sizes give the slot row_cells_bytes.
 void tell_rows(FusedOutput o, graph::Fragment& f);
 /// The counts its cost and its cut name.

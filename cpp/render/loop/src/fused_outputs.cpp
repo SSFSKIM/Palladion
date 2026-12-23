@@ -96,7 +96,7 @@ Sizes sizes(FusedOutput o, const SizeContext& c) {
   if (s.error.empty()) s.error = fused_pass::refusal(o, c);
   if (s.error.empty()) {
     s.counts = fused_pass::counts(o, c.width, c.height);
-    if (linear(o)) s.slots.push_back(row_cells_bytes(c.width, c.height));
+    if (linear(o)) s.slots.push_back(row_cells_bytes(kWideCells, c.width, c.height));
   }
   return s;
 }
@@ -134,17 +134,17 @@ PassTemplate pass(FusedOutput o, gpu::DeviceClass cls, std::vector<UseTemplate> 
   if (planar(o)) write(0), write(1);
   else write(SlotRef::kAll);
   p.cost = fused_output_cost(o, cls);
-  p.cut = CutAxis{output_axis(kind_of(o)), linear(o) ? kRowCellPairs : 1, std::nullopt};
+  p.cut = CutAxis{output_axis(kind_of(o)), linear(o) ? kWideCells.pairs() : 1, std::nullopt};
   return p;
 }
 
 void tell_rows(FusedOutput o, Fragment& f) {
   if (!linear(o)) return;
   const U slot = U(f.slots.size());
-  f.slots.push_back(row_cells_slot());
+  f.slots.push_back(row_cells_slot(kWideCells));
   auto& uses = f.passes.back().uses;
   uses.insert(uses.end() - 1, {SlotRef::own(slot), gpu::Access::Write, gpu::kStageCompute});  // the product stays last
-  f.judged.push_back({kRowCellsPoint, {slot}});
+  f.judged.push_back({kWideCells.point, {slot}});
 }
 
 std::vector<Count> counts(FusedOutput o, U width, U height) {
