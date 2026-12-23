@@ -368,11 +368,12 @@ bool validate_stage(PackageBuild& build, Diagnostics& diagnostics) {
       diagnostics);
   const bool narrations = eval::check_narrations(build.view(), diagnostics);
   const bool generated = eval::check_generated(build.view(), diagnostics);
+  const bool sounds = eval::check_sounds(build.view(), diagnostics);
   // Before any bake: a spring's track that reads a morph (C3 AD8) or a stepped value (C3 AD13):
   // springs bake before both.
   const bool springs = eval::check_springs_before_morphs(build.view(), diagnostics);
   const bool steps = eval::check_springs_before_steps(build.view(), diagnostics);
-  return expressions && tracks && resources && narrations && generated && springs && steps;
+  return expressions && tracks && resources && narrations && generated && sounds && springs && steps;
 }
 
 bool solve_stage(PackageBuild& build, Diagnostics& diagnostics) {

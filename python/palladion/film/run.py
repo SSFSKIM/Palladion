@@ -224,31 +224,25 @@ def music_rows(film: Film, shown: list[tuple[int, int]], rate: Fraction) -> tupl
     return rows, wrong
 
 
-def _music_blobs(music: tuple[Music, ...], script: Path, store) -> tuple[list[str], list[str]]:
-    """Each file's digest, once it is in `store`, by the rule for any file that a script names: inside the
-    film's project it is read as it is now, and one from outside it is in the film's lock directory, by
-    `palladion-materializer import`. And what is wrong, a line for each. MaterializerError where the
+def _music_blobs(music: tuple[Music, ...], script: Path, store) -> tuple[list[str | None], list[str]]:
+    """Each file's digest, once it is in `store`, and what is wrong, a line for each. MaterializerError where the
     project can't be told."""
-    from palladion_materializer.blobstore.resolve import resolve_asset
+    from palladion.sound import SoundFiles, why
     from palladion_materializer.codes import ASSET_NOT_IMPORTED, MaterializerError
     from palladion_materializer.formats import LockDirectory, find_project
     from palladion_materializer.formats.lockfile import lock_dir_for
 
-    project, directory = find_project(script), LockDirectory(lock_dir_for(script))
-    lock = directory.load() if directory.path.is_dir() else None
-    found: dict[str, str] = {}
-    wrong = []
+    files = SoundFiles(script.parent, find_project(script).root, LockDirectory(lock_dir_for(script)), store)
+    found, wrong = [], []
     for m in music:
-        path = os.path.join(script.parent, m.path)
         try:
-            if path not in found:
-                found[path] = resolve_asset(path, project.root, lock, store).removeprefix("sha256:")
+            found.append(files.digest(m.path))
         except (OSError, MaterializerError) as e:
             if isinstance(e, MaterializerError) and e.code != ASSET_NOT_IMPORTED:
                 raise
-            why = f"{path}: {e.strerror or e}" if isinstance(e, OSError) else e
-            wrong.append(f"{m.site[0]}:{m.site[1]}: music {m.name}: {why}")
-    return [found.get(os.path.join(script.parent, m.path)) for m in music], wrong
+            found.append(None)
+            wrong.append(f"{m.site[0]}:{m.site[1]}: music {m.name}: {why(os.path.join(script.parent, m.path), e)}")
+    return found, wrong
 
 
 def film_file(film: Film, built: list[Built], shown: list[tuple[int, int]], music: list[dict], out: Path) -> dict:

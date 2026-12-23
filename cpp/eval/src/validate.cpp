@@ -2243,4 +2243,31 @@ bool check_generated(const schema::ScenePackage& pkg, ir::Diagnostics& diagnosti
   return ok;
 }
 
+// ---------------------------------------------------------------- sound effects (C7)
+
+bool check_sounds(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics) {
+  const schema::Composition* comp = pkg.composition();
+  const auto* sounds = comp ? comp->sounds() : nullptr;
+  if (sounds == nullptr || sounds->size() == 0) return true;
+  const std::vector<char> under = intervals_under_root(comp->timing());
+  // Longer than any video: the sum with a solved time stays far inside 64 bits.
+  constexpr std::int64_t kMostOffset = 1'000'000 * kFlicksPerSecond;
+  bool ok = true;
+  for (std::uint32_t k = 0; k < sounds->size(); ++k) {
+    const schema::SoundClip* c = sounds->Get(k);
+    auto fail = [&](const std::string& why) {
+      diagnostics.add(ir::code("PACKAGE_INVALID"),
+                      "sound " + std::to_string(k) + (c->name() ? " \"" + c->name()->str() + "\"" : "") + ": " + why);
+      ok = false;
+    };
+    if (!pkg.blobs() || c->blob() >= pkg.blobs()->size())
+      fail("its blob " + std::to_string(c->blob()) + " is not in the package's blob table");
+    if (c->interval() >= under.size() || !under[c->interval()])
+      fail("its interval " + std::to_string(c->interval()) + " is not an interval under the timing's root");
+    if (c->offset() < -kMostOffset || c->offset() > kMostOffset) fail("its offset is longer than any video");
+    if (!(c->gain_db() >= -100 && c->gain_db() <= 40)) fail("its gain is not a number of decibels from -100 to 40");
+  }
+  return ok;
+}
+
 }  // namespace palladion::eval

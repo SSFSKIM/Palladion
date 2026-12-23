@@ -55,7 +55,7 @@ struct Plan {
   std::size_t music = 0;
   std::vector<std::string> digests;  // of the stems' files, in hex
   std::vector<media::Utterance> utterances;
-  std::size_t narrations = 0;
+  std::size_t narrations = 0, sounds = 0;
 };
 
 std::string number17(double v) {
@@ -168,6 +168,32 @@ bool add_shot(const MasterOptions& o, Film::Shot& shot, Plan& p, std::vector<std
       if (!resolve(o.blobs, hex, s.name, &s.file)) return false;
       p.digests.push_back(hex);
       p.stems.push_back(std::move(s));
+    }
+  if (const auto* sounds = comp->sounds())
+    for (std::uint32_t k = 0; k < sounds->size(); ++k) {
+      const S::SoundClip& c = *sounds->Get(k);
+      const auto* at = solved->Get(c.interval());
+      const std::int64_t event = (c.at_end() ? at->end() : at->start()) * frame, start = event + c.offset();
+      media::Stem s;
+      s.name = which + "sound " + (c.name() ? "\"" + c.name()->str() + "\"" : std::to_string(k));
+      if (start >= frames * frame)
+        std::fprintf(stderr, "palladion: warning: %s starts at %s s of its scene, which ends at %s s: it is not heard\n",
+                     s.name.c_str(), number(double(start) / media::kFlicksPerSecond).c_str(),
+                     number(double(frames * frame) / media::kFlicksPerSecond).c_str());
+      // It goes with the picture of its event: one that is cut away takes it along, and one that is shown keeps what is
+      // heard before it, over the shot before. What it rings on for is heard over the shot after.
+      const auto shown = [&](std::int64_t t) { return t >= shot.first * frame && t < shot.end * frame; };
+      if (!shown(start) && !(c.offset() < 0 && shown(event))) continue;
+      s.effect = true;
+      s.gainDb = c.gain_db();
+      s.start = std::max<std::int64_t>(0, clock + start);
+      s.from = s.start - (clock + start);
+      if (s.from) s.fadeIn = media::kFlicksPerSecond / 200;  // begun before the video: no click where that is cut
+      const std::string hex = hex_of(std::span(pkg.blobs()->Get(c.blob())->digest()->bytes()->Data(), 32));
+      if (!resolve(o.blobs, hex, s.name, &s.file)) return false;
+      p.digests.push_back(hex);
+      p.stems.push_back(std::move(s));
+      ++p.sounds;
     }
   return true;
 }
@@ -315,7 +341,7 @@ std::string sound_key(const Plan& plan, const std::string& file, double loudness
   for (std::size_t i = 0; i < plan.stems.size(); ++i)
     s += "\n" + plan.digests[i] + " " + std::to_string(plan.stems[i].start) + " " + std::to_string(plan.stems[i].duration) + " " +
          std::to_string(plan.stems[i].fadeOut) + " " + std::to_string(plan.stems[i].from) + " " +
-         std::to_string(plan.stems[i].fadeIn) + " " + number17(plan.stems[i].gainDb);
+         std::to_string(plan.stems[i].fadeIn) + " " + number17(plan.stems[i].gainDb) + (plan.stems[i].effect ? " effect" : "");
   return hex_of(ir::blake3({reinterpret_cast<const std::uint8_t*>(s.data()), s.size()}).bytes);
 }
 
@@ -543,7 +569,7 @@ bool master(Client& client, const MasterOptions& o) {
       if (ok && words) captions = captions_path.string();
     }
     join_seconds = seconds_since(t0);
-    if (sound && track.loudness < -1e8)
+    if (plan->narrations && track.loudness_in < -1e8)
       std::fprintf(stderr, "palladion: master: the narration is silent: is this a rehearsal's package?\n");
     // Nothing in a picture shows it.
     for (std::size_t i = 0; i < track.music.size(); ++i) {
@@ -576,7 +602,7 @@ bool master(Client& client, const MasterOptions& o) {
          (p.loop_refused.empty() ? "null" : escape(p.loop_refused)) + ", \"typeset_calls\": " + n(p.typeset_calls) + ", \"backend_errors\": " +
          n(p.backend_errors) + ", \"plan_seconds\": " + number(p.plan_seconds) + ", \"job_seconds\": " +
          number(p.job_seconds) + "}, \"master\": {\"out\": " + escape(o.out.string()) + ", \"captions\": " +
-         (captions.empty() ? "null" : escape(captions)) + ", \"shots\": " + n(plan->shots.size()) + ", \"narrations\": " + n(plan->narrations) +
+         (captions.empty() ? "null" : escape(captions)) + ", \"shots\": " + n(plan->shots.size()) + ", \"narrations\": " + n(plan->narrations) + ", \"sounds\": " + n(plan->sounds) +
          ", \"loudness\": " + (track.loudness < -1e8 ? "null" : number(track.loudness)) + ", \"loudness_in\": " +
          (track.loudness_in < -1e8 ? "null" : number(track.loudness_in)) + ", \"gain_db\": " + number(track.gain_db) +
          ", \"limited_db\": " + number(track.limited_db) + ", \"sound_kept\": " + (track.kept ? "true" : "false") +
