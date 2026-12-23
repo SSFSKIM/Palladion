@@ -42,9 +42,10 @@ struct Simple {
     bool mask;
 };
 
-void levelsTile<let N : uint>(uint3 group, uint q) {
-    const uint slot = slotOf(group);
-    if (slot >= g.count) return;
+void levelsTile<let N : uint>(uint3 group, uint lane) {
+    const bool value = g.one != 0u;
+    const uint slot = value ? 256u * group.x + lane : slotOf(group), q = value ? 0u : lane;
+    if (slot >= (value ? g.tiles[g.one] : g.count)) return;
     let pair = g.tiles + g.list + 2u * (g.begin + slot);
     const uint tile = pair[0];
     const uint2 p = pixelOf(tile, q);
@@ -110,7 +111,9 @@ void levelsTile<let N : uint>(uint3 group, uint q) {
             }
             if (any(c != 0u)) top.color = blend(mode, top.color, c);
         }
-        if (inside(p)) store<true>(tile, q, p, packY5(top.color, top.at.keep), top.at.entity, opaqueTile(w.record));
+        const uint4 y5 = packY5(top.color, top.at.keep);
+        if (value) g.records[tile] = y5;
+        else if (inside(p)) store<true>(tile, q, p, y5, top.at.entity, opaqueTile(w.record));
     }
 #ifdef COVERAGE2D_FOUND
     foundAdd(trips, read, read, 0u);

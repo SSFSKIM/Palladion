@@ -19,6 +19,8 @@
 #     per vertex. A frame's light holds its distinct values within the shutter (snapshot.fbs Lamp, SkyLight, FillLight).
 # 42: groups that show as one: Node.part (a clip or a mask), Node.isolate, Node.mask_kind and LayerOpacity, Node.blend
 #     on any 2D node, and a snapshot step's groups.
+# 43: pictures as paint: SoftPicture (the blurred picture of a node, by BlurSigma), ImagePaint with its ImageData, a node
+#     that only pictures show (Part.Source), and a Path2D without a source.
 # 44: Composition.sounds (SoundClip): sound effects placed at events of the timeline.
 version = 44
-fingerprint = "5e857898779cbc9e79ee51a6dbd214915ca69ff22d492c8634b8c19266c10d3c"
+fingerprint = "ee53a7d8dc68374bd8f2f8b5afc183249cece3136e6cbfdfc713c7ff96f7a3a9"

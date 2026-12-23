@@ -909,7 +909,9 @@ Resolution FixedResolver::resolve(const ProductRequest& r) {
   }
   if (it == store_.end())
     it = store_.emplace(r.key, Held{device_->product(device_->derivedBudget(), r.components, r.label), r.split}).first;
-  return {a, it->second.product, a == Answer::Read ? it->second.split : std::vector<std::uint32_t>{}, !own_unit || own_unit(r)};
+  if (a == Answer::Publish) return {a, it->second.product, {}, !own_unit || own_unit(r)};
+  const bool done = it->second.product->state() == gpu::ProductState::Complete;
+  return {a, it->second.product, it->second.split, true, trusted ? trusted(r) : done};
 }
 
 std::shared_ptr<gpu::Product> FixedResolver::find(const ir::Hash& key) const {

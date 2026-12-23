@@ -214,6 +214,7 @@ class PropertyId(object):
     HorizonColor = 37
     GroundColor = 38
     LayerOpacity = 39
+    BlurSigma = 40
 
 
 # What a Read reads of a node (C3 AD6), at the instant being evaluated.
@@ -397,6 +398,8 @@ class NodeKind(object):
     StopList = 20
     LinearGradient = 21
     RadialGradient = 22
+    SoftPicture = 23
+    ImagePaint = 24
 
 
 # How 2D content sits in the frame. Inherit takes the parent's; a root that
@@ -421,6 +424,9 @@ class Part(object):
     # The group's picture is multiplied by the picture of this node and its subtree (Node.mask_kind). No Opacity or
     # LayerOpacity above it reaches it.
     Mask = 2
+    # It is not painted: only the SoftPictures that name it, or a node under it, show it. It counts in its group's box and
+    # layout as Content does, and may be a root.
+    Source = 3
 
 
 # Duration bounds are integer Flicks (1/705,600,000 s); a bound of
@@ -2693,6 +2699,161 @@ def RadialGradientEnd(builder):
 
 
 
+# The blurred picture of what node `source` and its subtree draw, as a paint: a shadow, a glow and a blur are each a
+# path painted with one. It is a definition as a gradient is.
+#
+# In it: the draws, groups, clips and masks from the source down, as they stand in the source's own space, with the
+# stroke widths the source's StrokeScale and those below it give. Not in it: the source's own transform, Opacity,
+# LayerOpacity and blend mode, and whatever lies above the source, so what moves, turns or is zoomed in on whole keeps
+# one picture.
+#
+# It lies where its source lies: the source's place is carried into the user's coordinates at every instant through the
+# nearest node above both (the user itself, where it holds the source), and PaintUse.place acts after that, in the
+# user's coordinates; its unit is User. The Opacity and LayerOpacity of the source and of the nodes above it, up to
+# that nearest node, multiply its alpha; where one of these is not visible nothing is painted. A clip, a mask or a
+# blend mode above the source does not act on it.
+#
+# On a Path2D without a source, as the fill, one that is not inverse is painted whole, as far as it reaches. Such a path
+# has no box and takes no part in a layout.
+#
+# Refused: a source that holds the user, directly or through other pictures; one with 3D content or LatticeLines, or
+# that is a clip; a user on an in-world card; the interpolation OkLab.
+class SoftPicture(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = SoftPicture()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsSoftPicture(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def SoftPictureBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # SoftPicture
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # SoftPicture
+    def Source(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # SoftPicture
+    def Tinted(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+    # SoftPicture
+    def Inverse(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+    # The values whose weighted mean a blur takes: the sRGB-encoded ones, or the linear light they stand for.
+    # SoftPicture
+    def Interpolation(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+def SoftPictureStart(builder):
+    builder.StartObject(4)
+
+def SoftPictureAddSource(builder, source):
+    builder.PrependUint32Slot(0, source, 4294967295)
+
+def SoftPictureAddTinted(builder, tinted):
+    builder.PrependBoolSlot(1, tinted, 0)
+
+def SoftPictureAddInverse(builder, inverse):
+    builder.PrependBoolSlot(2, inverse, 0)
+
+def SoftPictureAddInterpolation(builder, interpolation):
+    builder.PrependUint8Slot(3, interpolation, 0)
+
+def SoftPictureEnd(builder):
+    return builder.EndObject()
+
+
+
+# An image as a paint: it fills (0, 0) to (1, 1) of its own space upright, its first row along y = 1. PaintUse.place and
+# unit act as on a gradient. Past its edge its outermost pixels go on.
+class ImagePaint(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = ImagePaint()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsImagePaint(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def ImagePaintBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # ImagePaint
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # ImagePaint
+    def Data(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = ResourceRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # ImagePaint
+    def Pixelated(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+    # ImagePaint
+    def Tinted(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+def ImagePaintStart(builder):
+    builder.StartObject(3)
+
+def ImagePaintAddData(builder, data):
+    builder.PrependStructSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(data), 0)
+
+def ImagePaintAddPixelated(builder, pixelated):
+    builder.PrependBoolSlot(1, pixelated, 0)
+
+def ImagePaintAddTinted(builder, tinted):
+    builder.PrependBoolSlot(2, tinted, 0)
+
+def ImagePaintEnd(builder):
+    return builder.EndObject()
+
+
+
 # A use of a definition: `place` takes its coordinates on, before `unit` does (absent: as they are).
 class PaintUse(object):
     __slots__ = ['_tab']
@@ -2757,7 +2918,7 @@ def PaintUseEnd(builder):
 
 
 
-# A 2D path. The order on a path (C3 AD8): the source's points, then warps (Warp
+# A 2D path. It has a source, but for one whose fill is a whole SoftPicture. The order on a path (C3 AD8): the source's points, then warps (Warp
 # clips on Geometry); the dash pattern is laid along the whole path, and the trim
 # cuts what it leaves. Absent `dash` draws the path whole.
 class Path2D(object):
@@ -2846,7 +3007,7 @@ class Path2D(object):
             return obj
         return None
 
-    # A gradient in place of FillColor, or of StrokeColor; FillOpacity and StrokeOpacity still apply. As SVG has it, a
+    # A gradient, a SoftPicture or an ImagePaint in place of FillColor, or of StrokeColor; FillOpacity and StrokeOpacity still apply. As SVG has it, a
     # gradient of one stop, one whose ends are the same point, or a radial one whose end radius is 0 paints its last
     # colour, and one with no stop, or in a Box without width or height, paints nothing.
     # Path2D
@@ -9543,6 +9704,91 @@ def MeshDataStartColorsVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
 
 def MeshDataEnd(builder):
+    return builder.EndObject()
+
+
+
+# An image, decoded where it was imported: 8 bits of sRGB-encoded red, green and blue and of straight alpha per pixel,
+# rows from the top, without padding.
+class ImageData(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = ImageData()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsImageData(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def ImageDataBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # ImageData
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # ImageData
+    def Width(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # ImageData
+    def Height(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # ImageData
+    def Pixels(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 1))
+        return 0
+
+    # ImageData
+    def PixelsAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint8Flags, o)
+        return 0
+
+    # ImageData
+    def PixelsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # ImageData
+    def PixelsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        return o == 0
+
+def ImageDataStart(builder):
+    builder.StartObject(3)
+
+def ImageDataAddWidth(builder, width):
+    builder.PrependUint32Slot(0, width, 0)
+
+def ImageDataAddHeight(builder, height):
+    builder.PrependUint32Slot(1, height, 0)
+
+def ImageDataAddPixels(builder, pixels):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(pixels), 0)
+
+def ImageDataStartPixelsVector(builder, numElems):
+    return builder.StartVector(1, numElems, 1)
+
+def ImageDataEnd(builder):
     return builder.EndObject()
 
 

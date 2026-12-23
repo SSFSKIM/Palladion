@@ -6,6 +6,7 @@
 
 #include "palladion/scene/bridge.h"
 #include "palladion/scene/hashes.h"
+#include "palladion/scene/pictures.h"
 #include "palladion/scene/testing/key_contract.h"
 
 namespace palladion::scene {
@@ -173,6 +174,117 @@ TEST(SceneValidate, AGradientHasStopsInOrderAndNoColourOfItsOwn) {
   g->stops = l;
   d.gradient = g;
   EXPECT_TRUE(names(of(d), at + ".gradient.stops: its stored hash")) << messages(of(d));
+}
+
+Draw2 pictured(std::vector<Draw2> content, std::optional<Vec4> tint, bool whole = true) {
+  Draw2 d = square(0);
+  if (whole) d.geometry = GeometryRef::whole();
+  paint_with(d, make_soft_picture(make_picture_content(std::move(content)), {0.5, 0.25}, S::Interpolation::Linear, tint.has_value()),
+             {2, 0, 0, 2, 1, 0}, tint);
+  return d;
+}
+
+TEST(SceneValidate, APictureIsMadeForWhatItPaints) {
+  const auto of = [](Draw2 d) {
+    DescriptionBuilder b;
+    b.view(sentinel_view());
+    b.overlay_step({std::move(d), square(1)});
+    return validate_description(*b.finish(), 1);
+  };
+  const auto with = [](Draw2 d, auto change) {
+    auto u = std::make_shared<PictureUse>(*d.picture);
+    change(*u);
+    d.picture = u;
+    return d;
+  };
+  const std::string at = "overlay.steps[0].draws[0]";
+  Draw2 red = square(1), blue = square(2);
+  red.color = {1, 0, 0, 1};
+  blue.color = {0, 0, 1, 1};
+  const Draw2 colours = pictured({red, blue}, std::nullopt), shadow = pictured({red, blue}, Vec4{0, 0, 0.5f, 0.5f});
+  EXPECT_EQ(messages(of(colours)), "");
+  EXPECT_EQ(messages(of(shadow)), "");
+  Draw2 d = colours;
+  d.color = {1, 0, 0, 1};
+  EXPECT_TRUE(names(of(d), at + ".color")) << messages(of(d));
+  d = shadow;
+  d.paint = PaintKind::Solid;
+  EXPECT_TRUE(names(of(d), at + ".picture: present")) << messages(of(d));
+  d = square(0);
+  d.geometry = GeometryRef::whole();
+  EXPECT_TRUE(names(of(d), at + ".geometry")) << messages(of(d));
+  d = with(shadow, [](PictureUse& u) { u.inverse = true; });
+  EXPECT_TRUE(names(of(d), at + ".geometry")) << messages(of(d));  // it has no end
+  d.geometry = square(0).geometry;
+  EXPECT_EQ(messages(of(d)), "");
+  d = with(colours, [](PictureUse& u) { u.inverse = true; });
+  EXPECT_TRUE(names(of(d), at + ".picture.inverse")) << messages(of(d));
+  d = with(shadow, [](PictureUse& u) { u.tinted = false; });
+  EXPECT_TRUE(names(of(d), at + ".picture.tinted")) << messages(of(d));
+  d = with(shadow, [](PictureUse& u) { u.pixelated = true; });
+  EXPECT_TRUE(names(of(d), at + ".picture: a blurred")) << messages(of(d));
+  d = with(shadow, [](PictureUse& u) { u.soft = nullptr; });
+  EXPECT_TRUE(names(of(d), at + ".picture: neither")) << messages(of(d));
+  d = with(shadow, [](PictureUse& u) {
+    auto p = std::make_shared<SoftPicture>(*u.soft);
+    p->sigma[1] = -1;
+    u.soft = p;
+  });
+  EXPECT_TRUE(names(of(d), at + ".picture.sigma")) << messages(of(d));
+  EXPECT_TRUE(names(of(d), at + ".picture: its stored hash")) << messages(of(d));
+  Draw2 own = square(1);
+  own.place = Place::Own;
+  own.scene_map = Affine2{1, 0, 0, 1, 0, 0};
+  d = pictured({own}, Vec4{0, 0, 0, 1});
+  EXPECT_TRUE(names(of(d), at + ".picture.content.draws[0].place")) << messages(of(d));
+  d = pictured({pictured({red, blue}, std::nullopt), red}, std::nullopt);  // one inside another
+  EXPECT_EQ(messages(of(d)), "");
+}
+
+TEST(ScenePictures, ContentsThatShowTheSameAreOnePicture) {
+  const auto soft = [](std::vector<Draw2> draws, bool tinted, std::vector<DrawGroup> groups = {}) {
+    return make_soft_picture(make_picture_content(std::move(draws), std::move(groups)), {1, 1}, S::Interpolation::Linear, tinted);
+  };
+  Draw2 red = square(1), blue = square(1), white = square(2);
+  red.color = {1, 0, 0, 0.5f};
+  blue.color = {0, 0, 1, 0.5f};
+  white.color = {1, 1, 1, 1};
+  // One colour: its alpha, and the colour beside it.
+  EXPECT_EQ(soft({red}, false).picture->hash, soft({blue}, false).picture->hash);
+  EXPECT_EQ(soft({red}, false).picture->hash, soft({red}, true).picture->hash);
+  EXPECT_TRUE(soft({red}, false).picture->alpha);
+  EXPECT_EQ(soft({red}, false).colour, (Vec3{1, 0, 0}));
+  // Several: a picture of colours, which a shadow of the same content is not.
+  EXPECT_FALSE(soft({red, white}, false).picture->alpha);
+  EXPECT_NE(soft({red, white}, false).picture->hash, soft({blue, white}, false).picture->hash);
+  EXPECT_EQ(soft({red, white}, true).picture->hash, soft({blue, white}, true).picture->hash);
+  EXPECT_FALSE(soft({red, white}, true).colour);
+  // Alpha counts, as does a colour that a blend mode mixes with itself.
+  Draw2 fainter = red;
+  fainter.color[3] = 0.25f;
+  EXPECT_NE(soft({red}, true).picture->hash, soft({fainter}, true).picture->hash);
+  Draw2 screen = red;
+  screen.blend = S::BlendMode::Screen;
+  EXPECT_FALSE(soft({red, screen}, false).picture->alpha);
+  // A gradient's alphas count, its colours do not.
+  EXPECT_EQ(soft({graded({{0, {1, 0, 0, 1}}, {1, {0, 0, 1, 0}}})}, true).picture->hash,
+            soft({graded({{0, {0, 1, 0, 1}}, {1, {0, 1, 1, 0}}})}, true).picture->hash);
+  EXPECT_NE(soft({graded({{0, {1, 0, 0, 1}}, {1, {0, 0, 1, 0}}})}, true).picture->hash,
+            soft({graded({{0, {1, 0, 0, 1}}, {1, {0, 0, 1, 1}}})}, true).picture->hash);
+  // What a mask by luminance holds counts whole; a mask by alpha is no colour of the picture.
+  const auto masked = [&](Draw2 mask, MaskKind kind) {
+    return soft({red, std::move(mask)}, false, {{.first = 0, .last = 2, .mask_first = 1, .mask = kind}});
+  };
+  EXPECT_EQ(masked(white, MaskKind::Luminance).colour, (Vec3{1, 0, 0}));
+  EXPECT_NE(masked(white, MaskKind::Luminance).picture->hash, masked(blue, MaskKind::Luminance).picture->hash);
+  Draw2 yellow = white;
+  yellow.color = {1, 1, 0, 1};
+  EXPECT_EQ(masked(white, MaskKind::Alpha).picture->hash, masked(yellow, MaskKind::Alpha).picture->hash);
+  // One of one colour inside another is a colour of it, and only its alpha is ever kept.
+  Draw2 inside = pictured({red}, std::nullopt);
+  EXPECT_EQ(soft({inside, red}, false).colour, (Vec3{1, 0, 0}));
+  EXPECT_FALSE(soft({inside, white}, false).colour);
+  EXPECT_EQ(soft({pictured({red, white}, std::nullopt)}, true).picture->hash, soft({pictured({blue, white}, std::nullopt)}, true).picture->hash);
 }
 
 TEST(SceneValidate, AFrameWithout3DThatBlendsLiesOnItsBackground) {

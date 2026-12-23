@@ -422,12 +422,12 @@ int open_table(const Args& a) {
   std::printf(
       "{\"package\": \"%s\", \"nodes\": %u, \"steps\": %u, \"varying_steps\": %u, \"varying_nodes\": %u, "
       "\"resident_nodes\": %u, \"memo_nodes\": %u, \"paint_order_static\": %s, \"overlay_resident\": %s, "
-      "\"resident_scene_bytes\": %zu, \"duration\": %lld,\n"
+      "\"resident_scene_bytes\": %zu, \"held_bytes\": %zu, \"duration\": %lld,\n"
       " \"production_ms\": {\"read\": %.3f, \"verify\": %.3f, \"create\": %.3f},\n"
       " \"n1_ms\": {\"read\": %.3f, \"verify\": %.3f, \"create\": %.3f, \"analysis\": %.3f, \"resident\": %.3f, "
       "\"records\": %.3f, \"presence\": %.3f}",
       path.c_str(), c.nodes, c.steps, c.varying_steps, c.varying_nodes, c.resident_nodes, c.memo_nodes,
-      c.paint_order_static ? "true" : "false", c.overlay_resident ? "true" : "false", c.resident_scene_bytes,
+      c.paint_order_static ? "true" : "false", c.overlay_resident ? "true" : "false", c.resident_scene_bytes, opened->held_bytes(),
       static_cast<long long>(opened->duration()), p_read, p_verify, p_create, s.read_ms,
       s.verify_ms, s.create_ms, s.analysis_ms, s.resident_ms, s.records_ms, s.presence_ms);
   std::printf(",\n %s", d19_json(c).c_str());

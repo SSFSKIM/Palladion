@@ -81,7 +81,7 @@ std::vector<std::vector<std::uint32_t>> content_of(const S::Composition& comp) {
   std::vector<std::vector<std::uint32_t>> out(count);
   for (std::uint32_t i = 0; i < count; ++i)
     if (const std::int32_t parent = comp.nodes()->Get(i)->parent();
-        parent >= 0 && std::uint32_t(parent) < i && comp.nodes()->Get(i)->part() == S::Part::Content)
+        parent >= 0 && std::uint32_t(parent) < i && takes_room(comp.nodes()->Get(i)->part()))
       out[std::size_t(parent)].push_back(i);
   return out;
 }

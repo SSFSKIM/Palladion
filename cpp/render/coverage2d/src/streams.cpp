@@ -47,7 +47,7 @@ bool one_value(const CpuStep& step, size_t tile) {
   if (!v.index[tile].length) return true;
   const TileCounts& c = step.counts()[tile];
   const Paints paints = step.paints();
-  return !c.edged && (paints.gradients.empty() || std::ranges::none_of(v.tile(tile).subspan(2, c.entries), [&](uint32_t e) {
+  return !c.edged && ((paints.gradients.empty() && paints.pictures.empty()) || std::ranges::none_of(v.tile(tile).subspan(2, c.entries), [&](uint32_t e) {
     return e < kBorder && paints[e & kIndexMask].kind() != PAINT_SOLID;
   }));
 }
@@ -60,10 +60,12 @@ TileLists tile_lists(const CpuStep& step) {
   require(v.index.size() == size_t(out.tiles_x) * size_t((v.height + kTile - 1) / kTile), "coverage2d: incomplete directory");
 
   const Paints paints = step.paints();
-  out.plain = paints.plain();
+  // Levels are drawn by the paints' kernels, which pack an opaque tile as only the paints' records say. Whether some are left
+  // is not asked, so that a step with groups has the same records from the front passes.
+  out.plain = paints.plain() && !paints.groups;
   out.base = paints.base ? uint32_t(paints.size()) + 1 : 0;
   out.nothing = composite_solids({}, paints);
-  out.paints = paint_table(paints.gradients, (paints.size() + (paints.base ? 1 : 0)) * PAINT_WORDS);
+  out.paints = paint_table(paints, (paints.size() + (paints.base ? 1 : 0)) * PAINT_WORDS);
 
   out.ends = uint32_t((paints.size() + (paints.base ? 1 : 0)) * PAINT_WORDS + out.paints.words.size());
 
@@ -116,8 +118,6 @@ TileLists tile_lists(const CpuStep& step) {
   out.values = append(value_words, 5);
   out.edged = append(with_edges[0], 2), out.few = append(with_edges[1], 2), out.many = append(with_edges[2], 2);
   out.complex = append(with_complex[0], 2), out.few_complex = append(with_complex[1], 2), out.many_complex = append(with_complex[2], 2);
-  // Levels are drawn by the paints' kernels, which pack an opaque tile as only the paints' records say.
-  out.plain = out.plain && !out.few.count && !out.many.count;
   return out;
 }
 
@@ -140,7 +140,7 @@ void write_streams(const TileLists& lists, const CpuStep& step, std::span<std::b
     at += bytes;
   };
   for (const Paint& p : from.draws) {
-    const auto row = paint_row(p, from.gradients, lists.paints);
+    const auto row = paint_row(p, from, lists.paints);
     put(row.data(), sizeof row);
   }
   if (from.base) {

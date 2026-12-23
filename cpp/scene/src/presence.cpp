@@ -134,7 +134,8 @@ void Varies::index_presence(const EvaluatedScene& resident) {
       case Kind::Transform: transform_step[step.node] = std::int32_t(s); break;
       case Kind::Paint: paint_step[step.node] = std::int32_t(s); break;
       case Kind::Geometry: geometry_step[step.node] = std::int32_t(s); break;
-      case Kind::Gradient: break;  // nothing reads it but its node's draws
+      case Kind::Gradient:
+      case Kind::Content: break;  // the read graph's waits alone lead to them
     }
   }
   std::vector<std::int32_t> slot_of(e_.order.size(), -1);
@@ -420,6 +421,7 @@ void Varies::index_presence(const EvaluatedScene& resident) {
       if (opacity_of[j] >= 0) need[std::size_t(opacity_of[j])] = all;
       continue;
     }
+    if (p.sourced) continue;  // no frame paints it: what the pictures that show it need alone
     const bool walked = step.kind == Kind::Paint || (step.kind == Kind::Property && (step.property == P::Visible ||
                                                                                      step.property == P::ZIndex ||
                                                                                      step.property == P::PaintRank));
@@ -485,6 +487,7 @@ void Varies::index_presence(const EvaluatedScene& resident) {
         at(transform_step[n]);
         for (P q : kGeometryProps) prop(q);
         break;
+      case Kind::Content: break;  // the graph's waits, above
       case Kind::Gradient:
         if (p.in_paint_box()) at(geometry_step[n]);
         for (const auto& use : {p.fill_paint, p.stroke_paint}) {

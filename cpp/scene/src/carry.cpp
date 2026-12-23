@@ -30,6 +30,8 @@ bool allowed_under_group(const eval::NodePrep& p) {
     case S::NodeKind::StopList:
     case S::NodeKind::LinearGradient:
     case S::NodeKind::RadialGradient:
+    case S::NodeKind::SoftPicture:
+    case S::NodeKind::ImagePaint:
     case S::NodeKind::FlexContainer:
     case S::NodeKind::GridContainer:
       return p.embedding == S::Embedding::Screen;
