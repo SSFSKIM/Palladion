@@ -1,0 +1,174 @@
+// frame_keys.h.
+#include "frame_keys.h"
+
+#include <algorithm>
+#include <atomic>
+#include <exception>
+#include <functional>
+#include <list>
+#include <mutex>
+#include <numeric>
+#include <thread>
+#include <utility>
+
+#include "palladion/daemon/ipc/frame_path.h"
+#include "palladion/ir/container.h"
+#include "palladion/render/source/package.h"
+#include "palladion/scene/scene_cache.h"
+
+namespace palladion::daemon::jobs::detail {
+
+namespace {
+
+std::shared_ptr<const scene::OpenedScene> opened(const std::function<std::shared_ptr<const scene::OpenedScene>(
+                                                     scene::SceneCache&, ir::Diagnostics&)>& open) {
+  static scene::SceneCache cache(2);
+  ir::Diagnostics d;
+  std::shared_ptr<const scene::OpenedScene> scene = open(cache, d);
+  if (scene) return scene;
+  std::string why = "the package's scene cannot be opened";
+  for (const ir::Diagnostic& i : d.items()) why += "\n" + i.to_json();
+  throw JobError(why);
+}
+
+}  // namespace
+
+std::shared_ptr<const scene::OpenedScene> opened_scene(const dl::PackageFrames& package) {
+  return opened([&](scene::SceneCache& cache, ir::Diagnostics& d) { return cache.open(package.container(), d); });
+}
+
+std::shared_ptr<const scene::OpenedScene> opened_scene(const PackageFile& file) {
+  std::string error;
+  const std::optional<std::vector<std::uint8_t>> bytes = ir::read_file(file.path, error);
+  if (!bytes) throw JobError(file.path.string() + ": " + error);
+  auto scene = opened([&](scene::SceneCache& cache, ir::Diagnostics& d) { return cache.open(*bytes, d); });
+  if (scene->package_hash() != file.hash)
+    throw JobError("the package at " + file.path.string() + " is another one than its video was planned from");
+  return scene;
+}
+
+Shown shown_by(const scene::FrameDescription& d) {
+  return {scene::sections_digest(d), !d.scene3->draws.empty() || !d.scene3->cards.empty()};
+}
+
+// Shared out among threads in blocks, since a shot's frames cost many times another's; a worker describes a frame by what
+// changed since its last one, so a block of a film's frames is long. A sheet's lie far apart: each is a block of its own.
+std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const scene::OpenedScene>& scene,
+                                                  std::span<const std::int64_t> frames, const eval::Shutter& shutter,
+                                                  ir::Diagnostics& d) {
+  const std::size_t block = !frames.empty() && std::size_t(frames.back() - frames.front()) >= 2 * frames.size() ? 1 : 128;
+  std::vector<Shown> out(frames.size());
+  const std::size_t n = std::clamp<std::size_t>((frames.size() + block - 1) / block, 1, std::max(1u, std::thread::hardware_concurrency()));
+  std::vector<std::exception_ptr> thrown(n);
+  std::vector<ir::Diagnostics> said(n);
+  std::atomic<std::size_t> next{0};
+  std::atomic<bool> failed{false};
+  const auto describe = [&](std::size_t t) {
+    try {
+      scene::Worker worker(scene, {.memo_entries = 1024, .memo_bytes = std::size_t(8) << 20});
+      for (std::size_t first; !failed && (first = next.fetch_add(block)) < frames.size();)
+        for (std::size_t i = first; i < std::min(first + block, frames.size()) && !failed; ++i) {
+          if (i > first && scene->holds_between(frames[i - 1], frames[i], shutter))
+            out[i] = out[i - 1];
+          else if (const auto description = worker.describe(frames[i], shutter, said[t]))
+            out[i] = shown_by(*description);
+          else
+            failed = true;
+        }
+    } catch (...) {
+      thrown[t] = std::current_exception();
+      failed = true;
+    }
+  };
+  std::vector<std::thread> threads;
+  for (std::size_t t = 1; t < n; ++t) threads.emplace_back(describe, t);
+  describe(0);
+  for (std::thread& t : threads) t.join();
+  for (const std::exception_ptr& e : thrown)
+    if (e) std::rethrow_exception(e);
+  if (!failed) return out;
+  for (const ir::Diagnostics& x : said)
+    for (const ir::Diagnostic& i : x.items()) d.add(*i.code, i.message);
+  return std::nullopt;
+}
+
+namespace {
+
+constexpr std::size_t kFramesKept = std::size_t(1) << 20;  // nearly five hours at 60 a second, a film's shots among them
+constexpr std::size_t kPackagesKept = 4096;
+constexpr std::size_t kFormulaFrames = 256;  // what a formula counts for: 8 kB
+
+struct Facts {
+  std::mutex m;
+  std::list<std::pair<ir::Hash, PackageFacts>> kept;  // the last planned first
+};
+Facts& facts() {
+  static Facts f;
+  return f;
+}
+
+PackagePlan plan_of(const ir::Hash& package, const std::function<std::shared_ptr<const scene::OpenedScene>()>& open,
+                    const eval::Shutter& shutter, ir::Diagnostics& d) {
+  struct Kept {
+    ir::Hash package;
+    eval::Shutter shutter;
+    PackagePlan plan;
+    std::size_t frames() const { return plan->keys.size() + kFormulaFrames * plan->formulas->surfaces().size(); }
+  };
+  static std::mutex m;
+  static std::vector<Kept> kept;  // the last used first
+  const auto find = [&]() -> PackagePlan {
+    const auto it = std::ranges::find_if(kept, [&](const Kept& k) { return k.package == package && k.shutter == shutter; });
+    if (it == kept.end()) return nullptr;
+    std::rotate(kept.begin(), it, it + 1);
+    return kept.front().plan;
+  };
+  {
+    std::lock_guard lock(m);
+    if (PackagePlan plan = find()) return plan;
+  }
+  const std::shared_ptr<const scene::OpenedScene> scene = open();
+  std::vector<std::int64_t> frames(std::size_t(scene->duration()));
+  std::iota(frames.begin(), frames.end(), std::int64_t(0));
+  const std::optional<std::vector<Shown>> shown = describe_frames(scene, frames, shutter, d);
+  if (!shown) return nullptr;
+  auto plan = std::make_shared<PlannedFrames>();
+  for (const Shown& s : *shown) plan->keys.push_back(s.key);
+  plan->formulas = render::source::formulas_of(scene);
+  std::lock_guard lock(m);
+  if (PackagePlan other = find()) return other;
+  kept.insert(kept.begin(), {package, shutter, std::move(plan)});
+  std::size_t remembered = 0;
+  std::erase_if(kept, [&](const Kept& k) { return (remembered += k.frames()) > kFramesKept && k.package != package; });
+  return kept.front().plan;
+}
+
+}  // namespace
+
+PackageFacts facts_of(const dl::PackageFrames& package) {
+  const PackageFacts out{package.frame_count(), package.frame_size(), rate_of(package)};
+  const ir::Hash hash = package.container().package_hash;
+  Facts& f = facts();
+  std::lock_guard lock(f.m);
+  std::erase_if(f.kept, [&](const auto& k) { return k.first == hash; });
+  f.kept.emplace_front(hash, out);
+  if (f.kept.size() > kPackagesKept) f.kept.pop_back();
+  return out;
+}
+
+std::optional<PackageFacts> facts_of(const ir::Hash& package) {
+  Facts& f = facts();
+  std::lock_guard lock(f.m);
+  const auto it = std::ranges::find(f.kept, package, &std::pair<ir::Hash, PackageFacts>::first);
+  return it == f.kept.end() ? std::nullopt : std::optional(it->second);
+}
+
+PackagePlan plan_of(const dl::PackageFrames& package, const eval::Shutter& shutter, ir::Diagnostics& d) {
+  return plan_of(package.container().package_hash, [&] { return opened_scene(package); }, shutter, d);
+}
+
+PackagePlan plan_of(const PackageFile& file, const eval::Shutter& shutter, ir::Diagnostics& d) {
+  return plan_of(file.hash, [&] { return opened_scene(file); }, shutter, d);
+}
+
+}  // namespace palladion::daemon::jobs::detail

@@ -16,8 +16,11 @@ path = "src/bin/pld-vector.rs"
 
 [dependencies]
 base64 = "0.23"
+# feTurbulence as resvg computes it.
+filtra_kernels = { version = "0.1.1", default-features = false, features = ["turbulence"] }
 kurbo = "=0.13.2"
 linesweeper = "=0.5.0"
+png = "0.18"
 smallvec = "1"
 simplecss = "0.2.2"
 svgtypes = "0.16.2"

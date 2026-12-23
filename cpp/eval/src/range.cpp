@@ -823,6 +823,10 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
     case S::NodeKind::FlexContainer:
     case S::NodeKind::GridContainer:
     case S::NodeKind::Tracker:
+    case S::NodeKind::GradientStop:
+    case S::NodeKind::StopList:
+    case S::NodeKind::LinearGradient:
+    case S::NodeKind::RadialGradient:
     case S::NodeKind::Camera:
     case S::NodeKind::Light:
       p.geo = Geo::None;
@@ -1598,6 +1602,9 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
     case S::PropertyId::Visible:
     case S::PropertyId::ZIndex:
     case S::PropertyId::PaintRank:
+    case S::PropertyId::StopOffset:
+    case S::PropertyId::GradientFrom:
+    case S::PropertyId::GradientTo:
     case S::PropertyId::FillColor:
     case S::PropertyId::FillOpacity:
     case S::PropertyId::StrokeColor:
@@ -1896,6 +1903,9 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
     case S::PropertyId::Visible:
     case S::PropertyId::ZIndex:
     case S::PropertyId::PaintRank:
+    case S::PropertyId::StopOffset:
+    case S::PropertyId::GradientFrom:
+    case S::PropertyId::GradientTo:
     case S::PropertyId::FillColor:
     case S::PropertyId::FillOpacity:
     case S::PropertyId::StrokeColor:

@@ -2,14 +2,18 @@
 // passes are priced and checked by. Three streams of 32-bit words:
 //
 //   words   P's records as they are (record.h; offsets in a record are local)
-//   paints  a StreamPaint per draw index, clear draws included
+//   paints  the table of paint_layout.h: a row per draw index, clear draws
+//           included, then one for the base if the step has one, then what
+//           the gradients' rows name
 //   tiles   the lists below, one after another, each in ascending tile order
 //
-//   empty   a tile no draw reaches: its number. Y5 and entity are zero.
-//   flat    a tile whose entries are all solids: number, index into `values`
+//   empty   a tile no draw reaches: its number. Y5 is the base's, or zero,
+//           and entity is zero.
+//   flat    a tile whose entries are all solids of one colour: number, index
+//           into `values`
 //   values  a FlatValue each; tiles in a row with the same entries share one
-//   edged   a tile with an edged entry: number, its record's first word in
-//           `words`
+//   edged   a tile with an edged entry, or wholly inside a gradient: number,
+//           its record's first word in `words`
 //   complex an edged tile with a complex pixel, again: the same pair. The
 //           record's kHasComplex alone does not put a tile here, since two
 //           edged entries set it even where no pixel is complex.
@@ -20,13 +24,6 @@
 #include "palladion/render/coverage2d/cpu.h"
 
 namespace palladion::render::coverage2d {
-
-struct StreamPaint {
-  std::array<uint32_t, 4> fixed;  // premultiplied, in 2^-24; opaque is alpha 2^24
-  float keep;                     // 1 - alpha
-  uint32_t entity;
-};
-static_assert(sizeof(StreamPaint) == 24);
 
 // Everything a kernel loops over in one tile, by its loops' trip counts.
 struct TileWork {
@@ -57,9 +54,15 @@ struct TileLists {
   TileList empty, flat, values, edged, complex;
   ListWork edged_work, complex_work;
   std::vector<uint32_t> tiles;  // the stream
+  bool plain = true;            // Paints::plain
+  uint32_t base = 0;            // 1 + the row of the base; 0: none
+  FlatValue nothing{};          // of a tile no draw reaches
+  PaintTable paints;            // after the rows
 };
 
 TileLists tile_lists(const CpuStep& step);
+// Whether a tile has one value: no edge meets it, and no gradient covers it.
+bool one_value(const CpuStep& step, size_t tile);
 
 struct StreamBytes {
   size_t tiles, words, paints;

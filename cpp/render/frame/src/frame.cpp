@@ -80,7 +80,7 @@ const std::vector<ViewTransformEntry>& views() {
          "per channel clamp(x (1 + x/16) / (1 + x), 0, 1) of pre-exposed radiance x: TM(4) = 1, TM(2) = 0.75"}};
     for (size_t k = 0; k < detail::kOcio.count; ++k) {
       const detail::OcioViewRecord& r = detail::kOcio.views[k];
-      e.push_back({r.name, ViewTransformKind::OpenColorIO, r.shader_id, r.source});
+      e.push_back({r.name, r.ocio ? ViewTransformKind::OpenColorIO : ViewTransformKind::Formula, r.shader_id, r.source});
     }
     return e;
   }();

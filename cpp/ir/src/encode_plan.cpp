@@ -1,6 +1,6 @@
 // The canonical encoding by plan (encode_plan.h). The plan is compiled once from
 // the binary schema, so it follows the schema by construction: a field added to any
-// table a snapshot reaches is in the plan with no code here, and encode_plan_test
+// table a snapshot or a package reaches is in the plan with no code here, and encode_plan_test
 // checks every planned table's field list and bytes against the reflective encoder
 // (hash.cpp), which stays the definition of the encoding.
 //
@@ -232,6 +232,7 @@ const Compiler& compiled() {
   static const Compiler* c = [] {
     auto* out = new Compiler();
     out->reach(object("palladion.schema.FrameSnapshot"));
+    out->reach(object("palladion.schema.ScenePackage"));
     return out;
   }();
   return *c;

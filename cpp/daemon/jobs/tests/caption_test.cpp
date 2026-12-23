@@ -4,6 +4,8 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <set>
+#include <string>
 #include <vector>
 
 namespace jobs = palladion::daemon::jobs;
@@ -26,4 +28,26 @@ TEST(Caption, StaysInItsStrip) {
       EXPECT_TRUE(x >= x0 && x < x0 + width && y >= y0 && y < y0 + jobs::caption_height()) << x << "," << y;
     }
   EXPECT_GT(lit, 50u);
+}
+
+namespace {
+std::vector<std::uint8_t> drawn(std::string_view text) {
+  std::vector<std::uint8_t> strip(std::size_t(200) * jobs::caption_height() * 3, 48);
+  jobs::draw_caption(text, strip, 200, 0, 0, 200);
+  return strip;
+}
+}  // namespace
+
+// What a film's shot may be called.
+TEST(Caption, EveryLetterOfANameLooksLikeNoOther) {
+  std::string all = "_-#:.";
+  for (char c = '0'; c <= '9'; ++c) all += c;
+  for (char c = 'a'; c <= 'z'; ++c) all += {c, char(c - 'a' + 'A')};
+  std::set<std::vector<std::uint8_t>> seen = {drawn(" ")};
+  for (char c : all) EXPECT_TRUE(seen.insert(drawn(std::string(1, c))).second) << c;
+}
+
+TEST(Caption, ACharacterTheFaceLacksIsOneBlank) {
+  EXPECT_EQ(drawn("a\u00e9b"), drawn("a b"));
+  EXPECT_EQ(drawn("a\uac00b"), drawn("a b"));
 }

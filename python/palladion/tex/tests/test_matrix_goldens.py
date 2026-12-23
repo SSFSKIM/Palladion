@@ -15,8 +15,15 @@ GB = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(GB)
 
 CASES = GB.golden("v6_matrices")
+# Named differences: the label of a sloped brace stands straight out from its tip (`Brace.put_at_tip`), where
+# Manim puts the label's corner; `geometry/tests/test_brace.py` says where it is.
+DIFFERS = {"BraceLabel turned": r"b\[2\].center"}
 
 
 @pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
 def test_case_equals_manims(case) -> None:
+    if (differs := DIFFERS.get(case["name"])) is not None:
+        with pytest.raises(AssertionError, match=differs):
+            GB.run_case(case)
+        return
     GB.run_case(case)

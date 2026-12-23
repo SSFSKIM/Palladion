@@ -125,6 +125,25 @@ Draw2 in_view_draw() {
   return d;
 }
 
+/// A stroke in view painted by a radial gradient, blending by SoftLight (7), every number of it its own.
+Draw2 gradient_draw() {
+  Draw2 d = in_view_draw();
+  d.paint = PaintKind::Radial;
+  d.color = {0, 0, 0, 0.625f};
+  d.blend = S::BlendMode::SoftLight;
+  auto g = std::make_shared<Gradient>();
+  g->stops = make_stop_list({{0.25f, {0.125f, 0.25f, 0.5f, 1}}, {0.75f, {1, 0.75f, 0.0625f, 0.5f}}},
+                            S::Interpolation::OkLab, true);
+  g->spread = S::Spread::Repeat;
+  g->place = {1.0 / 3, 0.1, -0.2, 0.7, 1e-9 + 3, -4.000000001};
+  g->from = {0.1, -0.3};
+  g->to = {1.0 / 7, 2.0 / 7};
+  g->from_radius = 0.05;
+  g->to_radius = 1.0 / 9;
+  d.gradient = std::move(g);
+  return d;
+}
+
 OverlayHeader header() { return {{0.5, 0.125, -0.25, 0.5, 1.0 / 7, -3.5}, 0.3}; }
 
 Mat4 translation(float x, float y, float z) { return {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1}; }
@@ -163,7 +182,7 @@ View view() {
 }
 
 struct World {
-  Draw2 a = resource_draw(), b = generated_draw(), c = in_view_draw();
+  Draw2 a = resource_draw(), b = generated_draw(), c = in_view_draw(), g = gradient_draw();
   Draw3 m = mesh_draw(), k = kernel_draw();
   Card card;
   View v = view();
@@ -199,6 +218,13 @@ Pre path32_pre(const std::vector<std::uint8_t>& verbs, const std::vector<Vec2>& 
   return p;
 }
 
+Pre stop_list_pre(const StopList& l) {
+  Pre p("palladion.scene.stop-list.v1");
+  p.u8(std::uint8_t(l.interpolation)).u8(l.premultiplied).u64(l.stops.size());
+  for (const GradientStop& s : l.stops) p.f32(s.place).f32s(s.color);
+  return p;
+}
+
 Pre draw2_pre(const Draw2& d) {
   Pre p("palladion.scene.draw2.v2");
   p.u8(std::uint8_t(d.geometry.kind)).hash(d.geometry.hash).u8(std::uint8_t(d.place));
@@ -218,7 +244,14 @@ Pre draw2_pre(const Draw2& d) {
   } else {
     p.u8(0);
   }
-  p.u8(0).f32s(d.color).f32(d.opacity);  // paint kind 0: solid
+  // The paint kind (0 solid, 1 linear, 2 radial), the blend mode in the high four bits (0 Normal).
+  p.u8(std::uint8_t(std::uint8_t(d.paint) + 16 * std::uint8_t(d.blend))).f32s(d.color).f32(d.opacity);
+  if (d.gradient) {
+    const Gradient& g = *d.gradient;
+    p.hash(ir::blake3(stop_list_pre(*g.stops).bytes())).u8(std::uint8_t(g.spread));
+    for (double v : g.place) p.f64(v);
+    p.f64(g.from[0]).f64(g.from[1]).f64(g.to[0]).f64(g.to[1]).f64(g.from_radius).f64(g.to_radius);
+  }
   return p;
 }
 
@@ -351,6 +384,8 @@ std::map<std::string, Computed> computed(const World& w, std::map<std::string, B
   put("draw2-v2-direct", draw2_pre(w.a), [&](Bytes* b) { return draw2_hash(w.a, b); });
   put("draw2-v2-own", draw2_pre(w.b), [&](Bytes* b) { return draw2_hash(w.b, b); });
   put("draw2-v2-in-view", draw2_pre(w.c), [&](Bytes* b) { return draw2_hash(w.c, b); });
+  put("draw2-v2-gradient", draw2_pre(w.g), [&](Bytes* b) { return draw2_hash(w.g, b); });
+  put("stop-list", stop_list_pre(*w.g.gradient->stops), [&](Bytes* b) { return stop_list_hash(*w.g.gradient->stops, b); });
   put("draw3-mesh", draw3_pre(w.m), [&](Bytes* b) { return draw3_leaf(w.m, b); });
   put("draw3-kernel", draw3_pre(w.k), [&](Bytes* b) { return draw3_leaf(w.k, b); });
   put("card-content-v3", leaves_pre("palladion.scene.card-content.v3", q_leaves({w.a, w.b})),
@@ -377,6 +412,17 @@ std::map<std::string, Computed> computed(const World& w, std::map<std::string, B
     for (double v : h.transform) p.f64(v);
     p.f64(h.stroke_scale).hash(list);
     put("overlay-step-v3", p, [&](Bytes* b) { return overlay_step_hash(h, list, b); });
+  }
+  {  // on a base: bit 1 of the first byte, the base before the list; under a header or none
+    const OverlayHeader h = header();
+    const Vec3 base = {0.1f, 0.2f, 0.3f};
+    Pre p("palladion.scene.overlay-step.v3"), bare("palladion.scene.overlay-step.v3");
+    p.u8(3);
+    for (double v : h.transform) p.f64(v);
+    p.f64(h.stroke_scale).f32s(base).hash(list);
+    put("overlay-step-v3-base", p, [&](Bytes* b) { return overlay_step_hash(h, list, b, base); });
+    bare.u8(2).f32s(base).hash(list);
+    put("overlay-step-v3-bare-base", bare, [&](Bytes* b) { return overlay_step_hash(std::nullopt, list, b, base); });
   }
   // L2 at the edges of its groups: none, one leaf, one whole group, one leaf past it, two groups
   // and one leaf past them.
@@ -414,7 +460,7 @@ TEST(SceneHashes, EachPreimageIsTheContractsAndHashesToItsHash) {
   Draw2 a = w.a;
   a.entity = 12345;
   EXPECT_EQ(draw2_hash(a), draw2_hash(w.a));
-  for (const Draw2* d : {&w.a, &w.b, &w.c}) {
+  for (const Draw2* d : {&w.a, &w.b, &w.c, &w.g}) {
     std::uint8_t buf[kRecordMax];
     const std::size_t n = encode_draw2(*d, buf);
     EXPECT_EQ(hex(Bytes(buf, buf + n)), hex(encoding(*d)));

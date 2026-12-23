@@ -174,18 +174,12 @@ Measured<double> time_graph_once(gpu::Device& d, const gpu::PassGraph& g, const 
   return M::ok(double(*t.value) / kReps);
 }
 
-/// One timed sample of the graph (take.h): accepted, or failed by name; a sample that waited for room is void and
-/// re-taken, and the voided count is printed beside the case's timing.
+/// One timed sample of the graph (take.h).
 Taken<double> time_graph(gpu::Device& d, const gpu::PassGraph& g, const Recorder& rec,
                          const std::function<void(gpu::Frame&)>& stream = {}) {
-  Taken<double> t = take<double>("graph-cost timed sample", [&](std::uint64_t& waits) {
+  return take<double>("graph-cost timed sample", [&](std::uint64_t& waits) {
     return time_graph_once(d, g, rec, stream, waits);
   });
-  if (t.voided) {
-    std::printf("graph-cost timed sample: %u voided (its admission or placement waited for room), re-taken\n", t.voided);
-    std::fflush(stdout);
-  }
-  return t;
 }
 
 std::uint32_t groups(std::uint32_t n, std::uint32_t s) { return s ? (n + s - 1) / s : 0; }
@@ -693,15 +687,11 @@ double ms_since(std::chrono::steady_clock::time_point t0) {
 }
 
 /// A wall time of work that admits no frame (pipeline or library creation), as one take (take.h), so that every printed
-/// figure is a take's: it asks for no room, so its waits are 0 and nothing voids it, and it is never re-taken (bound 0:
-/// a second creation would be warm). `fn` does the work and answers its wall time, or its failure by name, every check
-/// made inside it.
+/// figure is a take's: it asks for no room, so it waits for none. `fn` does the work and answers its wall time, or its
+/// failure by name, every check made inside it.
 template <class M>
 Taken<M> take_creation(const std::string& what, const std::function<Measured<M>()>& fn) {
-  return take<M>(what, [&](std::uint64_t& waits) {
-    waits = 0;  // no frame is admitted or recorded: there is no room to wait for
-    return fn();
-  }, 0);
+  return take<M>(what, [&](std::uint64_t&) { return fn(); });
 }
 
 /// Pipelines::warm of `w`'s registry on `d`, timed as a creation take.

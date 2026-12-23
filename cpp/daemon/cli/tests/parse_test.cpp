@@ -8,9 +8,12 @@
 
 #include "args.h"
 #include "json.h"
+#include "palladion/daemon/cli/film.h"
 
 namespace args = palladion::daemon::cli::args;
 namespace json = palladion::daemon::cli::json;
+using palladion::daemon::cli::looks_like_film;
+using palladion::daemon::cli::parse_film;
 
 namespace {
 
@@ -112,6 +115,70 @@ TEST(CliJson, SurrogatePairsDecodeToOneCodePoint) {
   EXPECT_EQ(v->text, "\xF0\x9F\x98\x80 \xC3\xA9");
   for (const char* bad : {R"("\ud83d")", R"("\ud83dx")", R"("\ude00")", R"("\ud83dA")", R"("\u12g4")", R"("\u12")"})
     EXPECT_FALSE(json::parse(bad, e)) << bad;
+}
+
+const std::string kHash(64, 'a');
+
+std::string shot(const std::string& name, int first, int end, const std::string& more = "") {
+  return R"({"name": ")" + name + R"(", "package": "shots/)" + name + R"(.pldn", "package_hash": ")" + kHash +
+         R"(", "first": )" + std::to_string(first) + R"(, "end": )" + std::to_string(end) + more + "}";
+}
+std::string film(const std::string& shots, const std::string& music = "", const std::string& more = "") {
+  return R"({"format": "palladion.film/1", "rate": [30000, 1001], "shots": [)" + shots + R"(], "music": [)" + music + "]" + more + "}";
+}
+std::string music(const std::string& end, const std::string& offset) {
+  return R"({"name": "theme", "blob": ")" + kHash + R"(", "start": 5, "end": )" + end + R"(, "offset": )" + offset +
+         R"(, "gain_db": -18.5, "fade_in": 2, "fade_out": 3})";
+}
+
+TEST(CliFilm, ReadsShotsWhereTheOnesBeforeEnd) {
+  std::string e;
+  const auto f = parse_film(film(shot("one", 0, 40) + "," + shot("two", 15, 25), music("50", "[7, 2]")), "/films/x", e);
+  ASSERT_TRUE(f) << e;
+  EXPECT_EQ(f->rate_num, 30000u);
+  EXPECT_EQ(f->rate_den, 1001u);
+  ASSERT_EQ(f->shots.size(), 2u);
+  EXPECT_EQ(f->shots[1].package, "/films/x/shots/two.pldn");
+  EXPECT_EQ(f->shots[1].at, 40);
+  EXPECT_EQ(f->shots[1].clock(), 25) << "its sound before frame 15 is under the shot before";
+  EXPECT_EQ(f->frames(), 50);
+  ASSERT_EQ(f->music.size(), 1u);
+  EXPECT_EQ(f->music[0].offset_num, 7);
+  EXPECT_EQ(f->music[0].gain_db, -18.5);
+  // 3.3 s as Python's Fraction(3.3) has it.
+  const auto exact = parse_film(film(shot("one", 0, 40), music("40", "[3715469692580659, 1125899906842624]")), "/films/x", e);
+  ASSERT_TRUE(exact) << e;
+  EXPECT_EQ(double(exact->music[0].offset_num) / double(exact->music[0].offset_den), 3.3);
+  EXPECT_TRUE(looks_like_film(film("")));
+  EXPECT_FALSE(looks_like_film("PLDN"));
+}
+
+TEST(CliFilm, RefusesByName) {
+  const std::string one = shot("one", 0, 40);
+  const struct { std::string text, says; } cases[] = {
+      {"{", ""},
+      {"[]", "format"},
+      {R"({"format": "palladion.film/2", "sound": 1})", "palladion.film/2"},
+      {film(""), "no shot"},
+      {film(one, "", R"(, "title": "x")"), "\"title\""},
+      {film(shot("one", 0, 40, R"(, "wipe": 1)")), "shot 1 has a field this engine does not know: \"wipe\""},
+      {film(one + "," + one), "shot 2 \"one\": another shot has this name"},
+      {film(shot("one", 40, 40)), "shows no frame"},
+      {film(shot("one", -1, 40)), "\"first\""},
+      {film(R"({"name": "one", "package": "x", "package_hash": "ab", "first": 0, "end": 1})"), "64 hex digits"},
+      {film(R"({"name": "one", "package": "x", "first": 0, "end": 1})"), "no \"package_hash\""},
+      {film(one, music("41", "[0, 1]")), "music 1 \"theme\" plays from frame 5 up to 41"},
+      {film(one, music("20", "[0, 0]")), "\"offset\""},
+      {film(one, music("20", "[0.5, 1]")), "\"offset\""},
+      {film(one, music("20", "[9000000000000000000, 1]")), "past the end of any file"},
+      {film(one, music("9", "[0, 1]")), "fades are longer"},
+  };
+  for (const auto& c : cases) {
+    std::string e;
+    EXPECT_FALSE(parse_film(c.text, "/films", e)) << c.text;
+    EXPECT_FALSE(e.empty()) << c.text;
+    EXPECT_NE(e.find(c.says), std::string::npos) << c.text << "\n" << e;
+  }
 }
 
 }  // namespace

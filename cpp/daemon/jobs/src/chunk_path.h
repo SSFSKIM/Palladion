@@ -10,7 +10,9 @@
 #include <string>
 #include <vector>
 
+#include "frame_keys.h"
 #include "palladion/daemon/jobs/wire/jobs_generated.h"
+#include "palladion/eval/scene.h"
 #include "palladion/ir/hash.h"
 #include "palladion/media/video.h"
 #include "render_job.h"
@@ -23,14 +25,15 @@ struct ChunkMaker {
   std::string backend, device;
   std::string stream;  // streamSettings: files of equal streams join
   media::VideoFormat format;
-  std::uint32_t shutter_steps = 1;
+  eval::Shutter shutter;  // as it is drawn
 };
 
 struct ChunkFile {
-  std::int64_t first = 0, count = 0;  // frames
+  std::int64_t first = 0, count = 0;  // frames of its package
   std::filesystem::path path;         // where it goes; its directory is there
   std::span<const ir::Hash> keys;     // of its frames: equal ones show the same picture
   std::vector<W::ChunkFrameSource> sources;  // where each frame came from: draw() writes it
+  std::uint32_t package = 0;          // of the request's
 };
 
 struct ChunkCounts {
@@ -40,18 +43,14 @@ struct ChunkCounts {
 
 struct ChunkOrder {
   std::span<ChunkFile> files;  // at least one
+  std::span<const PackagePlan> plans;  // by package; null for one that no file is of
   bool cache = true, cache_write = false;
-  // Called on draw()'s thread for each file, in order and once it is whole. The backend had reported no error by then.
-  // The file stays good whatever comes after it.
+  // Called on draw()'s thread for each file once it is whole, in any order, but the first before make_room is asked. The
+  // backend had reported no error by then, and the file stays good whatever comes after it.
   std::function<void(std::size_t)> whole;
-  // Asked after a whole file: whether to make room for another job, which ends the draw there.
+  // Asked after a whole file: whether to make room for another job, which ends the draw there. What is whole then may have
+  // a gap before it; the same request again finds those files, and makes the rest.
   std::function<bool()> make_room;
-};
-
-// What the frame loop does not draw, by its device, the preset, the sink or the scene: nothing failed, and the present
-// renderer may draw it. Anything else that a loop's job throws is a failure, which no other renderer covers up.
-struct LoopRefusal : JobError {
-  using JobError::JobError;
 };
 
 // One request's.
@@ -66,11 +65,15 @@ class ChunkPath {
   virtual ChunkCounts draw(const ChunkOrder&, ir::Diagnostics&) = 0;
 };
 
+struct ChunkPackage {
+  PackageFile file;
+  PackageFacts facts;
+};
+
 struct ChunkAsk {
   const JobRequest& q;
   const char* job;  // which opens the messages
-  const dl::PackageFrames& package;
-  std::filesystem::path package_file;
+  std::span<const ChunkPackage> packages;  // at least one, all at one rate; the present renderer takes one
   const W::RenderSettings* settings;
   std::string sink;  // "hardware" or "readback"
 };

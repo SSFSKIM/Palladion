@@ -351,6 +351,17 @@ def laid_out_base(node: Node, prop: str):
     return node.base(prop) if kept is None or prop not in kept else kept[prop]
 
 
+def keep_laid_out_path(node: Path) -> None:
+    """`keep_laid_out` for a path's own geometry, before a play that moves its points one by one."""
+    vars(node).setdefault(_BEFORE_PLAYS, {}).setdefault("path", (node.verbs, node.points))
+
+
+def laid_out_path(node: Path) -> tuple:
+    """The verbs and points of `node` the build's layout measures: the author's, under any play."""
+    kept = vars(node).get(_BEFORE_PLAYS)
+    return (node.verbs, node.points) if kept is None or "path" not in kept else kept["path"]
+
+
 def forget_plays(node: Node) -> None:
     """An author's copy is laid out as it stands."""
     vars(node).pop(_BEFORE_PLAYS, None)
@@ -441,7 +452,7 @@ def _group_extent(n: Node, item_of: Node, typeset_handles) -> GroupExtent:
         if isinstance(c, (Equation, Text)):
             typeset.append((_node_request(c) if h is None else h._request(), float(c.style.font_size), a))
         elif isinstance(c, Path):
-            for x, y in c.points.reshape(-1, 2):
+            for x, y in laid_out_path(c)[1].reshape(-1, 2):
                 px, py = _put(a, float(x), float(y))
                 xs.append(px)
                 ys.append(py)
@@ -504,7 +515,7 @@ def _describe(root) -> tuple[LayoutRequest, list[Node]]:
             out[me] = LayoutNode(parent, typeset=_node_request(n) if h is None else h._request(),
                                  em=float(n.style.font_size), item=item, linear=linear)
         elif isinstance(n, Path):
-            p = n.points.reshape(-1, 2)
+            p = laid_out_path(n)[1].reshape(-1, 2)
             if len(p):
                 (x0, y0), (x1, y1) = p.min(axis=0), p.max(axis=0)
                 box = (float(x1 - x0), float(y1 - y0), float(-x0), float(y1))

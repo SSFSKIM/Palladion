@@ -182,7 +182,7 @@ struct DrawName {
     // Every field by name: one added to either struct stops the build here
     // until it is in the name or known not to matter.
     [[maybe_unused]] const auto& [geometry, place, transform, scene_map, placement, fill_rule, stroke, width_in_view,
-                                  paint, color, opacity, entity] = d;
+                                  paint, color, opacity, gradient, blend, entity] = d;
     std::byte* at = reinterpret_cast<std::byte*>(words.data());
     auto put = [&](const auto& v) { std::memcpy(at, &v, sizeof v), at += sizeof v; };
     put(geometry.hash.bytes);
@@ -1141,6 +1141,9 @@ struct CpuExecutor::Impl {
     if (draws.size() < ND) draws.resize(ND);
     if (heads.size() < ND) heads.resize(ND);
     out.paints_.resize(ND);
+    out.base_ = step.base ? std::optional(base_colour(*step.base)) : std::nullopt;
+    for (size_t i = 0; i < ND; ++i)  // few, and they grow a list
+      if (const auto& d = *inputs[i].draw; d.gradient) out.paints_[i] = paint_of(d, to_pixels(d, step.header, scale, W, H), W, H, out.gradients_);
     const int grain = ND >= size_t(pool.size()) * 64 ? 8 : 1;
     for (auto& s : scratch) s.entries = s.strokes = s.built = s.held = 0;
     pool.parallel_for(int((ND + grain - 1) / grain), [&](int ch, int tid) {
@@ -1149,13 +1152,9 @@ struct CpuExecutor::Impl {
         auto& w = draws[i];
         const auto& d = *inputs[i].draw;
         const auto* p = inputs[i].path;
-        const auto& c = d.color;
-        for (float v : {c[0], c[1], c[2], c[3], d.opacity})  // false for NaN; replay's to_fixed needs the range
-          if (!(v >= 0 && v <= 1)) throw std::invalid_argument("coverage2d: color or opacity outside [0, 1]");
-        const float a = c[3] * d.opacity;
-        out.paints_[i] = {{c[0]*a, c[1]*a, c[2]*a, a}, d.entity};
+        if (!d.gradient) out.paints_[i] = paint_of(d, {}, W, H, out.gradients_);
         w.visible = false;
-        w.opaque = a == 1;
+        w.opaque = out.paints_[i].opaque();
         auto& s = scratch[tid];
         auto* const mine = keep ? &keep->draws[i] : nullptr;
         const auto take = [&] {
@@ -1517,7 +1516,7 @@ size_t CpuFrame::retained_bytes() const {
 }
 
 CpuBytes CpuStep::bytes() const {
-  return {view().index.size_bytes(), view().words.size_bytes(), paints().size_bytes()};
+  return {view().index.size_bytes(), view().words.size_bytes(), paints_.size() * sizeof(Paint)};
 }
 
 void CpuStep::copy_to(std::span<std::byte> index, std::span<std::byte> words, std::span<std::byte> paint) const {

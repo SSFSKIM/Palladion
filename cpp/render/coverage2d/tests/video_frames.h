@@ -36,7 +36,7 @@ struct Video {
   }
   std::shared_ptr<const scene::FrameDescription> frame(int index, uint32_t steps = 1) {
     ir::Diagnostics diag;
-    auto d = worker->describe(index, steps, diag);
+    auto d = worker->describe(index, {steps}, diag);
     if (!d || diag.has_errors()) throw std::runtime_error("cannot describe frame " + std::to_string(index));
     return d;
   }

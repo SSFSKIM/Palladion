@@ -148,6 +148,25 @@ def test_a_replaced_function_still_serves_a_python_builder(compiled):
         fb.ClipAddInterval(compiled.Builder())
 
 
+def test_a_scene_of_numbers_that_look_alike(compiled, monkeypatch):
+    """Properties of numbers are written once for equal bits (the compiled writer does it itself)."""
+    from palladion.core import Path as Shape
+    from palladion.core import Scene
+
+    s, nan = Scene(fps=30), float(np.array(0x7FF8000000000123, "u8").view("f8"))
+    s.timeline = s.beat(1.)
+    values = [0., -0., 0, np.float64(0.), True, nan, float("nan"), np.float32(.1), 1e300]
+    for i, x in enumerate(values * 2):
+        n = Shape([0, 1], [(0., 0.), (1., 1.)], key=f"n{i}")
+        n.translation, n.scale, n.opacity = (x, values[i // 2], 0.), (x, 1., 1.), 0.
+        s.add(n)
+    wires = []
+    for make in (flatbuffers.Builder, compiled.Builder):
+        monkeypatch.setattr(W, "_make", make)
+        wires.append(s.to_wire())
+    assert wires[0] == wires[1]
+
+
 # ------------------------------------------------------------------ the choice
 
 

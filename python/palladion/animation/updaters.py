@@ -369,6 +369,7 @@ from ._base import ManimAnimation
 from .schedule import (_PLANS, Schedule, Span, _Clock, _edge_text, _Lists, _Piece, _Planned, _Pt, _gaps, _meets,
                        _runs, _segments, _span, _suspension_reads, _unproved, check_writers, classify, suspended,
                        suspenders, suspension_spans)
+from palladion.timeline.animation import played
 
 # -- what V3 has not built: one seam each ------------------------------------------------
 
@@ -2560,8 +2561,6 @@ def _declare_steps(h, compiler) -> None:
     at = {id(k): i for i, k in enumerate(kids)}
 
     def index(edge) -> int:
-        from palladion.timeline.animation import played
-
         return at[id(played(edge.child))]
 
     spans = []

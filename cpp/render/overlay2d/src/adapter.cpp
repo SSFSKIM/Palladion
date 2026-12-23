@@ -108,6 +108,7 @@ void display_list(const scene::OverlayStep& step, std::uint32_t index, const sce
   const float s = float(width) / frame_size[0];
   const curve::Affine view_px{s, 0, 0, -s, float(width) * 0.5f, float(height) * 0.5f};
   const std::string step_at = "overlay.steps[" + std::to_string(index) + "]";
+  if (step.base) fail(step_at, "lies on a base, for draws that blend, which Tier 0 does not draw");
   std::uint32_t di = 0;  // the draw's index in the snapshot's step, after composing
   for (const scene::Draw2* record : step.draws) {
     std::optional<scene::Draw2> composed;
@@ -117,6 +118,9 @@ void display_list(const scene::OverlayStep& step, std::uint32_t index, const sce
     }
     const scene::Draw2& d = composed ? *composed : *record;
     const std::string at = step_at + ".draws[" + std::to_string(di++) + "]";
+    if (d.gradient) fail(at, "is painted by a gradient; Tier 0 draws solid paints only");
+    if (d.blend != schema::BlendMode::Normal)
+      fail(at, std::string("blends by ") + schema::EnumNameBlendMode(d.blend) + "; Tier 0 draws Normal alone");
 
     const curve::Path* local = nullptr;
     if (d.geometry.kind == scene::GeometryRef::Kind::Resource) {

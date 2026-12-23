@@ -35,7 +35,7 @@ TEST(Preset, BuiltinsCarryTheirSettingsAndTheRegistrysLines) {
     EXPECT_EQ(p->settings->samples_3d, 4u);
     EXPECT_EQ(p->settings->shutter_steps, 1u);
     EXPECT_EQ(p->settings->expr_evaluator, schema::ExprEvaluator::Kernel);
-    EXPECT_EQ(p->settings->view_transform, "AgX");
+    EXPECT_EQ(p->settings->view_transform, "AgX film");
     EXPECT_EQ(p->settings->output_transform, "sRGB");
     ASSERT_EQ(p->preferences.size(), 2u);
     EXPECT_EQ(p->preferences[1]->variants, (std::vector<std::string>{"tile", "abuf_px_cs"}));

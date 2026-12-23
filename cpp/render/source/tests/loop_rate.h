@@ -24,7 +24,6 @@
 #include "palladion/render/loop/outputs.h"
 #include "palladion/render/loop/tally_view.h"
 #include "palladion/render/regions/context.h"
-#include "palladion/render/source/meshes.h"
 #include "palladion/render/source/package.h"
 
 namespace palladion::render::source::rate {
@@ -399,31 +398,8 @@ inline void run(gpu::Device& device, loop::EngineJob base, const std::shared_ptr
   if (first < warm) throw std::invalid_argument("need " + std::to_string(warm) + " preceding warm frames");
   const auto count = base.spec.streams.at(0).positions;
   const bool surface = arm.starts_with("surface");
-  auto store = std::make_shared<PreloadedStore>(device);
   auto workers = std::make_shared<SceneWorkers>(scene);
-  auto source = [&](std::uint32_t start, std::uint32_t n) {
-    std::vector<std::int64_t> frames(n);
-    std::iota(frames.begin(), frames.end(), std::int64_t(start));
-    return std::make_shared<PackageSource>(workers, std::move(frames), base.registry, base.preset, store,
-        graph::TodayRoots{{surface ? graph::OutputKind::Surface : graph::OutputKind::Rgba8}}, arm == "regions" ? ViewBounds::Swept : ViewBounds::Whole,
-        Positions::Frames);
-  };
-  {
-    auto preload = source(first - warm, warm + count);
-    std::uint32_t local = 0, single = 0;
-    for (std::uint32_t i = 0; i < warm + count; ++i) {
-      auto frame = preload->describe(0, i);
-      if (!frame->refusal.empty()) throw std::runtime_error(frame->refusal);
-      if (i >= warm) {
-        local += frame->context->local();
-        single += frame->context->single_run();
-      }
-    }
-    std::cerr << arm << " preflight: " << count << " frames, local folds=" << local
-              << " single-run folds=" << single << '\n';
-  }
   loop::EngineOptions options;
-  options.core.residentLimit = store->seal();
   options.poolThreads = pool;
   options.core.tq = std::uint64_t(queueMs) * 1'000'000;
   options.mastersAhead = ahead;
@@ -441,6 +417,27 @@ inline void run(gpu::Device& device, loop::EngineJob base, const std::shared_ptr
   loop::Engine engine(device, options);
   names.engine_made(engine.poolThreads());
   if (facts) facts->attach(engine);
+  auto source = [&](std::uint32_t start, std::uint32_t n) {
+    std::vector<std::int64_t> frames(n);
+    std::iota(frames.begin(), frames.end(), std::int64_t(start));
+    return std::make_shared<PackageSource>(workers, std::move(frames), base.registry, base.preset, engine.residents(),
+        graph::TodayRoots{{surface ? graph::OutputKind::Surface : graph::OutputKind::Rgba8}}, arm == "regions" ? ViewBounds::Swept : ViewBounds::Whole,
+        Positions::Frames);
+  };
+  {
+    auto preload = source(first - warm, warm + count);
+    std::uint32_t local = 0, single = 0;
+    for (std::uint32_t i = 0; i < warm + count; ++i) {
+      auto frame = preload->describe(0, i);
+      if (!frame->refusal.empty()) throw std::runtime_error(frame->refusal);
+      if (i >= warm) {
+        local += frame->context->local();
+        single += frame->context->single_run();
+      }
+    }
+    std::cerr << arm << " preflight: " << count << " frames, local folds=" << local
+              << " single-run folds=" << single << '\n';
+  }
   auto submit = [&](std::uint32_t id, std::uint32_t start, std::uint32_t n, Capture& capture, std::uint32_t inFlight) {
     loop::EngineJob job = base;
     job.spec.id = id;
