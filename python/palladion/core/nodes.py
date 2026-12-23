@@ -987,7 +987,7 @@ class LinearPath(_Path2D):
         self.terms = tuple(self._term(k, rows, *t) for k, t in enumerate(terms))
         if rows and not self.terms:
             raise ValueError(f"the verbs consume {rows} points, and no term gives them")
-        self.pieces = None if pieces is None else self._pieces(pieces)
+        self.pieces = None if pieces is None else self._cuts(pieces)
 
     @staticmethod
     def _term(k: int, rows: int, matrix, values) -> tuple[np.ndarray, tuple[Expr, ...]]:
@@ -1002,7 +1002,7 @@ class LinearPath(_Path2D):
             raise ValueError(f"term {k} has {m.shape[1]} columns: give it one (x, y) for each, not {len(pairs)}")
         return m, tuple(lift(c) for v in pairs for c in v)
 
-    def _pieces(self, pieces) -> np.ndarray:
+    def _cuts(self, pieces) -> np.ndarray:
         out = _array(pieces, np.uint32, "pieces").reshape(-1)
         want = iter(out)
         left = 0
