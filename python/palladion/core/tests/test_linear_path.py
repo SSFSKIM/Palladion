@@ -93,9 +93,11 @@ def pages() -> tuple[Scene, Tracker]:
 def test_a_choice_that_follows_a_value_shows_one_drawing_a_frame(film) -> None:  # noqa: F811
     s, _ = pages()
     draws = film(s)
-    sizes = {f: [len(d["path"]["points"]) if "path" in d else None for _, d in draws(f)] for f in (0, 3, 4, 7)}
-    assert sizes[0] == sizes[3] == [None]  # the first is stored once, by name
-    assert len(sizes[4]) == 1 and sizes[4][0] and sizes[7][0] != sizes[4][0]
+    kinds = [draws(f)[0][1]["geometry"]["type"] for f in range(10)]
+    # floor(0.2997 f) + 1: the first drawing, stored once and drawn by name; then the bent one, then the curve
+    assert kinds == ["PathGeometry"] * 4 + ["InlinePath"] * 6
+    points = {f: len(draws(f)[0][1]["geometry"]["value"]["points"]) for f in range(4, 10)}
+    assert points[4] == points[5] == points[6] == 4 and min(points[f] for f in (7, 8, 9)) > 4
     for f in range(10):  # one frame's own wire draws the same
         assert film(s, at=Fraction(f, 10))(f) == draws(f), f
 
