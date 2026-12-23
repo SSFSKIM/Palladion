@@ -111,25 +111,35 @@ void cardsOver(int2 p, inout uint4 words[4]) {
 // Where the pixel has a list: the cards join it. How many links they add.
 uint cardsJoin(int2 p, uint pixel) {
     CardWalk walk = CardWalk(p);
-    if ((walk.cards[0].pad & 2u) != 0u) return 0u;
-    if (!walk.more()) return 0u;
+    const uint trial = walk.cards[0].pad;
+    if ((trial & 2u) != 0u) return 0u;
+    const uint words = min(walk.words, 8u);
+    uint links = 0u, any = 0u;
+    for (uint w = 0u; w < words; ++w) any |= walk.bins[w];
+    if (any == 0u) return 0u;
     walk.loadOpaque(p);
-    uint links = 0u;
-    while (walk.more()) {
-        const CardPicture c = walk.cards[walk.next()];
-        const LayerSpot spot = cardSpot(gRes.shaded, walk.cards, c, uint2(p));
-        if ((spot.word & 7u) == LAYER_EMPTY) continue;
-        const float3 z = cardPlaneAt(c.draw, p);
-        const uint m = walk.shown(c, z);
-        if (m == 0u) continue;
-        const float4 v = cardLight(spot);
-        const uint at = bumpTakeGuarded((BumpCounter*)((uint*)gRes.report - 4), 8u);
-        if (bumpRefused(at)) continue;
-        uint* n = gRes.nodes + at;
-        n[0] = gRes.heads[pixel], n[1] = asuint(z.x), n[2] = asuint(z.y), n[3] = asuint(z.z);
-        n[4] = c.draw << 16, n[5] = packHalf2(v.r, v.g), n[6] = packHalf2(v.b, v.a), n[7] = m;
-        gRes.heads[pixel] = at / 8u + 1u;
-        ++links;
+    for (uint w = 0u; w < words; ++w) {
+        uint bits = walk.bins[w];
+        for (uint k = 0u; k < 32u && bits != 0u; ++k) {
+            const uint card = 32u * w + firstbitlow(bits);
+            bits &= bits - 1u;
+            const CardPicture c = walk.cards[card];
+            const LayerSpot spot = cardSpot(gRes.shaded, walk.cards, c, uint2(p));
+            if ((spot.word & 7u) == LAYER_EMPTY) continue;
+            const float3 z = cardPlaneAt(c.draw, p);
+            const uint m = walk.shown(c, z);
+            if (m == 0u) continue;
+            const float4 v = (trial & 64u) != 0u ? float4(0.1) : cardLight(spot);
+            if ((trial & 128u) != 0u) continue;
+            const uint at = bumpTakeGuarded((BumpCounter*)((uint*)gRes.report - 4), 8u);
+            if (bumpRefused(at)) continue;
+            uint* n = gRes.nodes + at;
+            n[0] = gRes.heads[pixel], n[1] = asuint(z.x), n[2] = asuint(z.y), n[3] = asuint(z.z);
+            n[4] = c.draw << 16, n[5] = packHalf2(v.r, v.g), n[6] = packHalf2(v.b, v.a), n[7] = m;
+            if ((trial & 256u) != 0u) continue;
+            gRes.heads[pixel] = at / 8u + 1u;
+            ++links;
+        }
     }
     return links;
 }
