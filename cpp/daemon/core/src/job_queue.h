@@ -3,8 +3,9 @@
 // sockets (server.cpp), and the channel of a job that calls its client.
 //
 // The lanes (Lane, in jobs.h). Each worker belongs to one lane and runs one job at a time: the
-// device's lane has one worker, the processor's several, so what needs no GPU never waits for
-// what does. One queue holds every job in arrival order. A worker takes the first job that
+// device's lane has one worker, the pictures' one, the processor's several, so what needs no GPU never
+// waits for what does. A job of the pictures' lane is one of the device's unless pictures go beside the
+// device's job now, which is asked at every turn. One queue holds every job in arrival order. A worker takes the first job that
 // waits in its lane, so jobs of a lane start in the order they arrived (but for the patient ones,
 // below); a job of Lane::Alone starts when it is the first of all and no worker has work, and
 // what is behind it starts when it is over. Each worker has its own passage through the states below:
@@ -54,6 +55,9 @@
 // that waits for their lane itself is then an edit to them, so the picture of one still waits for a cut at
 // most, and beside work in the other lane alone they have half of the device at worst. The count is the
 // queue's, not a job's: a master that yields and asks again goes on where it was.
+//
+// While pictures go beside the device's job (Beside) no edit holds a master up: it hears of none, only of another
+// patient job. Such a master (Patient::BesidePictures) starts at once too, a picture that waits already going before it.
 #pragma once
 #include <chrono>
 #include <condition_variable>
@@ -201,7 +205,9 @@ class JobQueue {
  public:
   // `wake` tells the loop that events are waiting; it is called from the workers and from
   // session threads. `processors`: how many jobs of Lane::Processor run at once.
-  JobQueue(std::string build_id, std::function<void()> wake, std::size_t processors, Turns turns = {});
+  // `pictures_beside`: JobRegistry's.
+  JobQueue(std::string build_id, std::function<void()> wake, std::size_t processors, Turns turns = {},
+           std::function<Beside()> pictures_beside = {});
   ~JobQueue();
 
   // Loop thread.
@@ -243,6 +249,7 @@ class JobQueue {
     SteadyClock::time_point since{};  // and when it took it
     bool free() const { return state == State::Idle && !finishing; }
   };
+  Beside pictures_beside() const { return pictures_beside_ ? pictures_beside_() : Beside::No; }
   // The admission rule, whole, in three questions. Which lane a queued job waits in now: asked again
   // whenever a worker is free, so an answer may depend on what runs.
   Lane lane_locked(const QueuedJob& job) const;
@@ -271,6 +278,7 @@ class JobQueue {
   const std::string build_id_;
   const std::function<void()> wake_;
   const Turns turns_;
+  const std::function<Beside()> pictures_beside_;
   std::mutex m_;
   std::condition_variable cv_;
   std::deque<QueuedJob> queue_;

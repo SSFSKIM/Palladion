@@ -75,6 +75,7 @@ Gpu& present_gpu() {
 
 bool drop_present_renderers() {
   Gpu& g = present_gpu();
+  const std::lock_guard l(g.use);
   if (g.delegates.empty()) return false;
   g.delegates.clear();
   return true;
@@ -85,6 +86,8 @@ Gpu& gpu() {
     throw JobError("this daemon draws through the frame loop (PALLADION_FRAME_PATH=loop), which has no pick and no encode "
                    "of its own yet: unset the variable for this command");
   static Gpu& g = present_gpu();
+  static std::mutex making;
+  const std::lock_guard l(making);
   if (!g.device) {
 #ifdef __APPLE__
     const rhi::Backend backend = rhi::Backend::Metal;
@@ -524,8 +527,45 @@ std::string frame_name(std::int64_t f) {
   return b;
 }
 
-std::unique_ptr<PicturePath> pictures(const PictureAsk& a) {
-  return ipc::frame_path_from_env() == ipc::FramePath::Loop ? loop_pictures(a) : present_pictures(a);
+enum class Painter { Present, Loop };
+
+std::unique_ptr<PicturePath> pictures(Painter by, const PictureAsk& a) {
+  return by == Painter::Loop ? loop_pictures(a) : present_pictures(a);
+}
+
+bool loop_alone() { return ipc::frame_path_from_env() == ipc::FramePath::Loop; }
+
+Painter daemons_own() { return loop_alone() ? Painter::Loop : Painter::Present; }
+
+const char* name(Painter by) { return by == Painter::Loop ? "loop" : "present"; }
+
+// The present renderer's picture, drawn beside the frame loop's video: its memory is the video's again once it is over.
+JobReply beside_the_video(const JobRequest& q, JobReply (*job)(const JobRequest&)) {
+  const auto leave = [] {
+    if (loop_beside() == Beside::Now) drop_present_renderers();
+  };
+  try {
+    JobReply reply = job(q);
+    leave();
+    return reply;
+  } catch (...) {
+    leave();
+    throw;
+  }
+}
+
+// A picture that somebody waits for, with who draws it: the present renderer, but the loop while it makes a video
+// (loop_draws_pictures), and always in a daemon of its own. What the loop does not draw beside a video the present renderer
+// does: the job begins again, and writes over what it had written.
+template <JobReply (*Job)(const JobRequest&, Painter)>
+JobReply painted(const JobRequest& q) {
+  if (loop_alone()) return Job(q, Painter::Loop);
+  if (loop_draws_pictures()) try {
+      return Job(q, Painter::Loop);
+    } catch (const LoopRefusal& e) {
+      std::fprintf(stderr, "palladiond: the present renderer draws beside the frame loop's video: %s\n", e.what());
+    }
+  return beside_the_video(q, [](const JobRequest& r) { return Job(r, Painter::Present); });
 }
 
 std::string source_name(dl::FrameSource source, std::int64_t repeats) {
@@ -613,7 +653,9 @@ JobReply build_job(const JobRequest& q) {
 
 // ------------------------------------------------------------------ render
 
+// By the daemon's own renderer, whatever runs beside it: the frames are named by the keys that `keys` gives.
 JobReply render_job(const JobRequest& q) {
+  const Painter by = daemons_own();
   const auto job_start = std::chrono::steady_clock::now();
   const W::RenderRequest& r = request<W::RenderRequest>(q);
   const std::uint64_t calls = typeset_calls_on_this_thread();
@@ -629,8 +671,8 @@ JobReply render_job(const JobRequest& q) {
   }
   require_frames(*pkg, "render");
   const fs::path out = resolve(q, r.out(), "output directory");
-  require_drawable(r.settings(), *pkg);
-  const std::unique_ptr<PicturePath> path = pictures({q, "render", *pkg, r.settings(), r.entity()});
+  require_drawable(r.settings(), *pkg, by == Painter::Loop);
+  const std::unique_ptr<PicturePath> path = pictures(by, {q, "render", *pkg, r.settings(), r.entity()});
   const PictureMaker& maker = path->maker();
   const std::vector<std::int64_t> frames = frames_of(r.frames(), *pkg);
   path->ready(d);
@@ -732,6 +774,8 @@ auto naming(const W::SheetPart* part, F&& f) {
   if (!part) return f();
   try {
     return f();
+  } catch (const LoopRefusal& e) {
+    throw LoopRefusal(part->package()->str() + ": " + e.what());
   } catch (const JobError& e) {
     throw JobError(part->package()->str() + ": " + e.what());
   }
@@ -795,7 +839,7 @@ struct SheetGrid {
   std::uint32_t y(std::uint32_t cell) const { return kGap + cell / columns * (cell_h + strip + kGap); }
 };
 
-JobReply sheet_job(const JobRequest& q) {
+JobReply sheet_job(const JobRequest& q, Painter by) {
   const auto job_start = std::chrono::steady_clock::now();
   const W::SheetRequest& r = request<W::SheetRequest>(q);
   const std::uint64_t calls = typeset_calls_on_this_thread();
@@ -861,10 +905,10 @@ JobReply sheet_job(const JobRequest& q) {
       std::vector<std::int64_t> f = part    ? frames_of(part->frames(), *pkg)
                                     : named ? frames_of(r.frames(), *pkg)
                                             : spread(last - first + 1, cells, first);
-      require_drawable(r.settings(), *pkg);
+      require_drawable(r.settings(), *pkg, by == Painter::Loop);
       return f;
     });
-    path = pictures({q, "sheet", *pkg, r.settings()});
+    path = pictures(by, {q, "sheet", *pkg, r.settings()});
     if (!grid) grid.emplace(cells, columns, cw, r.captions() ? caption_height() : 0, path->maker());
     naming(part, [&] { path->ready(d); });  // only a sheet that can be made takes (or evicts) a renderer
     if (sheet.empty()) sheet.assign(std::size_t(grid->width) * grid->height * 3, 48);
@@ -956,6 +1000,7 @@ JobReply encode_job(const JobRequest& q) {
     throw JobError("encode: sink " + sink_kind + " is not \"hardware\", \"readback\" or \"nv12\"");
   require_drawable(r.settings(), *pkg);
   Gpu& g = gpu();
+  const std::lock_guard alone(g.use);
   const std::uint32_t errors = backend_errors(g);
   dl::RenderDelegate& delegate = delegate_for(g, resolve_preset(g, r.settings()), d);
   const media::VideoFormat format = video_format(*pkg, *delegate.preset().table.settings, "encode");
@@ -1105,7 +1150,7 @@ JobReply encode_job(const JobRequest& q) {
 
 // ------------------------------------------------------------------ frame
 
-JobReply frame_job(const JobRequest& q) {
+JobReply frame_job(const JobRequest& q, Painter by) {
   const auto job_start = std::chrono::steady_clock::now();
   Laps laps;
   const W::FrameRequest& r = request<W::FrameRequest>(q);
@@ -1130,10 +1175,10 @@ JobReply frame_job(const JobRequest& q) {
     return reply_of(fbb, b.Finish());
   }
   const fs::path out = resolve(q, r.out(), "PNG");
-  require_drawable(r.settings(), *pkg);
+  require_drawable(r.settings(), *pkg, by == Painter::Loop);
   laps("package");
   const std::unique_ptr<PicturePath> path =
-      pictures({.q = q, .job = "frame", .package = *pkg, .settings = r.settings(), .laps = &laps});
+      pictures(by, {.q = q, .job = "frame", .package = *pkg, .settings = r.settings(), .laps = &laps});
   const PictureMaker& maker = path->maker();
   path->ready(d);
   std::vector<std::uint8_t> png;
@@ -1162,7 +1207,7 @@ JobReply frame_job(const JobRequest& q) {
   const auto rk = fbb.CreateString(render_key.hex());
   const auto ep = fbb.CreateString(maker.render_epoch.hex());
   const auto pk = fbb.CreateString(maker.preset_key.hex());
-  const auto src = fbb.CreateString(source);
+  const auto src = fbb.CreateString(source), painter = fbb.CreateString(name(by));
   W::FrameReplyBuilder b(fbb);
   b.add_outcome(oc);
   b.add_job_seconds(seconds_since(job_start));
@@ -1178,6 +1223,7 @@ JobReply frame_job(const JobRequest& q) {
   b.add_height(maker.height);
   b.add_typeset_calls(typeset_calls_on_this_thread() - calls);
   b.add_backend_errors(path->errors());
+  b.add_renderer(painter);
   JobReply reply = reply_of(fbb, b.Finish());
   reply.after = std::move(later);
   return reply;
@@ -1205,9 +1251,13 @@ JobReply keys_job(const JobRequest& q) {
     return reply_of(fbb, b.Finish());
   }
   const std::vector<std::int64_t>& frames = *resolved;
-  require_drawable(r.settings(), *pkg);
+  const std::string asked = r.renderer() ? r.renderer()->str() : "";
+  if (!asked.empty() && asked != name(Painter::Loop) && asked != name(Painter::Present))
+    throw JobError("keys: renderer " + asked.substr(0, 40) + " is not \"loop\" or \"present\"");
+  const Painter by = asked == name(Painter::Loop) ? Painter::Loop : daemons_own();
+  require_drawable(r.settings(), *pkg, by == Painter::Loop);
   // Keys draw nothing, so path->ready() is not asked.
-  const std::unique_ptr<PicturePath> path = pictures({q, "keys", *pkg, r.settings()});
+  const std::unique_ptr<PicturePath> path = pictures(by, {q, "keys", *pkg, r.settings()});
   const PictureMaker& maker = path->maker();
   const std::optional<std::vector<ir::Hash>> keys = path->keys(frames, d);
   if (!keys) {
@@ -1340,6 +1390,7 @@ JobReply pick_job(const JobRequest& q) {
   if (!r.points() || r.points()->size() % 2) throw JobError("pick takes points as x, y pairs");
   require_drawable(r.settings(), *pkg);
   Gpu& g = gpu();
+  const std::lock_guard alone(g.use);
   const std::uint32_t errors = backend_errors(g);
   dl::RenderDelegate& delegate = delegate_for(g, resolve_preset(g, r.settings()), d);
   const auto& settings = *delegate.preset().table.settings;
@@ -1474,24 +1525,27 @@ void register_k9_jobs(JobRegistry& registry) { register_jobs(registry); }
 
 }  // namespace
 
-// Lane::Processor is said of what opens no device; the rest is Lane::Device. `keys` and `chunk_plan` draw
-// nothing, but a render epoch holds what the device says of itself.
+// Lane::Processor is said of what opens no device; the rest need it. `keys` and `chunk_plan` draw nothing, but a render epoch
+// holds what the device says of itself. What an author waits for is Lane::Picture; `render` and `encode` may be a whole
+// video, so they take turns with the masters.
 void register_jobs(JobRegistry& registry) {
   registry.add_flatbuffer<W::BuildRequest>("build", Replay::Yes, build_job, Lane::Processor);
-  registry.add_flatbuffer<W::RenderRequest>("render", Replay::Yes, render_job);
-  registry.add_flatbuffer<W::SheetRequest>("sheet", Replay::Yes, sheet_job);
-  registry.add_flatbuffer<W::KeysRequest>("keys", Replay::Yes, keys_job);
+  registry.pictures_beside(loop_beside);
+  registry.add_flatbuffer<W::RenderRequest>("render", Replay::Yes, render_job, Calls::No, Patient::Yes);
+  registry.add_flatbuffer<W::SheetRequest>("sheet", Replay::Yes, painted<sheet_job>, Lane::Picture);
+  registry.add_flatbuffer<W::KeysRequest>("keys", Replay::Yes, keys_job, Lane::Picture);
   registry.add_flatbuffer<W::LintRequest>("lint", Replay::Yes, lint_job, Lane::Processor);
   // No: a dump writes each node's provenance (file, line), which the package hash leaves out,
   // so the request's hash does not fix the bytes it writes (Y8's condition for Replay::Yes).
   registry.add_flatbuffer<W::DumpRequest>("dump", Replay::No, dump_job, Lane::Processor);
   registry.add_flatbuffer<W::StoryboardRequest>("storyboard", Replay::No, storyboard_job, Lane::Processor);  // as a dump
   registry.add_flatbuffer<W::BlobsRequest>("blobs", Replay::Yes, blobs_job, Lane::Processor);
-  registry.add_flatbuffer<W::PickRequest>("pick", Replay::Yes, pick_job);
+  registry.add_flatbuffer<W::PickRequest>("pick", Replay::Yes,
+                                             [](const JobRequest& q) { return beside_the_video(q, pick_job); }, Lane::Picture);
   // No: a hardware encoder's bytes are not fixed by the request.
-  registry.add_flatbuffer<W::EncodeRequest>("encode", Replay::No, encode_job);
+  registry.add_flatbuffer<W::EncodeRequest>("encode", Replay::No, encode_job, Calls::No, Patient::Yes);
   detail::register_chunk_jobs(registry);
-  registry.add_flatbuffer<W::FrameRequest>("frame", Replay::Yes, frame_job);
+  registry.add_flatbuffer<W::FrameRequest>("frame", Replay::Yes, painted<frame_job>, Lane::Picture);
 }
 
 PALLADION_DAEMON_JOBS(register_k9_jobs);

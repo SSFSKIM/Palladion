@@ -410,7 +410,7 @@ def growth(n):
     scene = P.Scene(fps=30)
     page = P.Grid(width=13, height=6, columns=("1fr", 4.5), column_gap=.6, areas=["plot sum"])
     ax = P.Axes(x_range=(0, 1), y_range=(0, 3), within=page.area("plot"), names=("year", "dollars"), numbers=True)
-    line = ax.plot_line_graph([k/n for k in range(n + 1)], money, line_color=P.YELLOW)
+    line = ax.plot_line_graph([k/n for k in range(n + 1)], money, line_color=P.YELLOW, add_vertex_dots=n < 50)
     total = page.area("sum").place(P.MathTex(rf"\left(1+\frac{{1}}{{{n}}}\right)^{{{n}}} = {money[-1]:.3f}"))
     scene.play(P.FadeIn(ax, total), P.Create(line))
     scene.wait(1)
@@ -424,8 +424,9 @@ if __name__ == "__main__":
 
 Now try `COUNTS = (1, 2, 12, 365)`: another shot, and the others stay as they were.
 
-- **Work on one scene:** `python3 interest.py --scene growth4 --storyboard`, or `palladion preview interest.py --scene growth4 --at 1.5`. After an edit only that scene is built and drawn again. Without `--scene` the script makes the whole film; `--sheet` shows every shot.
+- **Work on one scene:** `python3 interest.py --scene growth4 --storyboard`, or `palladion preview interest.py --scene growth4 --at 1.5`. After an edit only that scene is built and drawn again. Without `--scene` the script makes the whole film: `--encode` its video with its sound, `--sheet` a picture of every shot.
 - **A scene in a file of its own** is `P.Shot("shots/area.py")`. `until=41.5` ends its picture there while its last sentence runs on under the next shot; `picture_from=.8` lets its voice begin under the one before.
+- **Music under the whole film:** `P.Film(..., music=P.Music("theme.mp3", gain_db=-18, fade_out=2))`. It starts and ends where you say, in seconds of the film or at a shot, `P.Music("theme.mp3", start=ask.start + 1)` with `ask = P.Shot(question)`, and goes on under the cuts.
 - **What must be seen across the change belongs in one scene:** a morph, a cross-fade, an object that travels on. Scenes know nothing of each other. What they share, colours, data, a function that draws the same axes, stands above them in the file or in a module, and an object that both put in the same place seems to stay through the cut. Give such axes a typed range, as here, or each scene takes its own.
 
 ## Review the whole film
