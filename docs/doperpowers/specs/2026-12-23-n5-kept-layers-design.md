@@ -52,10 +52,12 @@ So a turn is read as well as a pan, and the border stays at 3 cells. The contras
 
 | 14 layers | parts | tiles | full | held | room asked for | remade once for room |
 |---|---|---|---|---|---|---|
-| 1080p | 41 | 200,000 | 32% | 134 MB | 227 MB | 9 parts |
-| 4K | 63 | 778,000 | 31% | 475 MB | 844 MB | 12 parts |
+| 1080p | 41 | 200,000 | 24% | 99 MB | 211 MB | 4 parts, all of the sky |
+| 4K, before smooth tiles allowed for the overlay's halves | 63 | 778,000 | 31% | 475 MB | 844 MB | 12 parts |
 
 This is all of each layer; a frame of the pan sees about half.
+
+What the graph asks of a layer in every frame (whether it folds, its counts, place and room) is kept by the layer's name across frames, so a frame that only reads one lays nothing out (N3's lead, 2026-12-23). The scratch for a part's cells is 16 bytes each, so the first frame of a 4K shot needs up to about 1.6 GB for what is in view: to check on a 16 GB Mac.
 
 ## The design
 
