@@ -13,6 +13,7 @@
 
 #include <array>
 #include <atomic>
+#include <barrier>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -550,6 +551,133 @@ TEST(EntriesCostPages, KeptUntilRefused) {
     }
   }
   while (!flying.empty()) d->wait(flying.front().serial), flying.pop_front();
+}
+
+// What the driver's frees and makes cost a submit beside them: kWorkers threads, each a frame every 2 ms (2,000 a second
+// in all) that makes a page, writes it, submits and lets go of the page of two frames before, so that a make, a free and
+// a submit meet at any moment. The threads stop together every kRound frames.
+enum class Frees {
+  None,    // no pages: each frame writes 64 KB of its own memory
+  Beside,  // the reclaim thread frees each page as it is let go
+  Apart,   // no reclaim thread: the frees wait for the stop, when no thread is in a submit
+  AtOnce,  // each thread keeps a round's pages and lets go of them together, a sweep beside the others' submits
+};
+constexpr std::uint32_t kWorkers = 4, kRound = 8, kRounds = 60, kWarmRounds = 6;
+
+void submits_row(gpu::Device& d, std::uint64_t bytes, Frees frees) {
+  struct Worker {
+    std::deque<std::pair<InFlight, std::shared_ptr<gpu::Product>>> flying;
+    std::vector<std::shared_ptr<gpu::Product>> kept;
+    Row submit, make;
+    std::string error;
+  };
+  std::vector<Worker> workers(kWorkers);
+  Clock::time_point start = Clock::now();
+  Row stop;
+  std::atomic<bool> failed{false};
+  std::barrier sync(kWorkers, [&]() noexcept {
+    if (frees == Frees::Apart) {
+      const auto t0 = Clock::now();
+      d.reclaim();
+      stop.add(entries::ns_since(t0));
+    }
+    start = Clock::now();
+  });
+  const std::uint64_t written = frees == Frees::None ? 65536 : bytes;
+  const auto work = [&](std::uint32_t t) {
+    Worker& w = workers[t];
+    const gpu::PassGraph g = frame_graph(written, frees != Frees::None, {});
+    const auto land = [&] {
+      d.wait(w.flying.front().first.serial);
+      if (frees == Frees::AtOnce) w.kept.push_back(std::move(w.flying.front().second));
+      w.flying.pop_front();  // the recording and the frame, then the page's last hold
+    };
+    const auto frame = [&](bool keep) -> std::string {
+      std::shared_ptr<gpu::Product> page;
+      if (frees != Frees::None) {
+        const auto t0 = Clock::now();
+        page = d.product(d.derivedBudget(), {{gpu::SlotKind::Bytes, bytes, {}, "page"}}, "page");
+        if (keep) w.make.add(entries::ns_since(t0));
+        if (!page->refusal().empty()) return page->refusal();
+      }
+      gpu::Bindings b;
+      b.slots.resize(g.slots.size());
+      b.slots[0].product = page;
+      Admitted a = admitWaiting(d, d.frameBudget(), d.need(g), "the submitting frame");
+      if (!a.frame) return a.error;
+      const Readmit again{&d.frameBudget(), d.need(g), nullptr, {}};
+      Recorded rec = recordWaiting(d, a.frame, g, b, {}, "the submitting frame", &again);
+      if (!rec.rec) return rec.error;
+      gpu::List* l = rec.rec->list(0);
+      l->timestamp(0), l->fill(1, 0, written, 1), l->timestamp(2);
+      if (!l->end()) return "the list did not end: " + rec.rec->refusal();
+      const gpu::SegmentRef ref{rec.rec, 0};
+      const auto t1 = Clock::now();
+      const gpu::Serial serial = d.submit({&ref, 1});
+      if (keep) w.submit.add(entries::ns_since(t1));
+      if (!serial) return "not submitted: " + rec.rec->refusal();
+      w.flying.push_back({{std::move(a.frame), std::move(rec.rec), serial}, std::move(page)});
+      if (w.flying.size() > 2) land();
+      return {};
+    };
+    for (std::uint32_t round = 0; round < kRounds; ++round) {
+      sync.arrive_and_wait();
+      for (std::uint32_t i = 0; i < kRound && !failed; ++i) {
+        const auto due = start + i * kPeriod + t * kPeriod / kWorkers;
+        while (Clock::now() < due) {}
+        if (frees == Frees::AtOnce && i == kRound / 2) w.kept.clear();
+        w.error = frame(round >= kWarmRounds);
+        if (!w.error.empty()) failed = true;
+      }
+    }
+    while (!w.flying.empty()) land();
+  };
+  std::vector<std::thread> threads;
+  for (std::uint32_t t = 0; t < kWorkers; ++t) threads.emplace_back(work, t);
+  for (std::thread& t : threads) t.join();
+  Row submit, make;
+  for (Worker& w : workers) {
+    ASSERT_EQ(w.error, "");
+    submit.ns.insert(submit.ns.end(), w.submit.ns.begin(), w.submit.ns.end());
+    make.ns.insert(make.ns.end(), w.make.ns.begin(), w.make.ns.end());
+  }
+  workers.clear();
+  if (frees == Frees::Apart) d.reclaim();
+  std::size_t slow = 0;
+  for (const std::uint64_t ns : submit.ns) slow += ns > 100'000;
+  const char* what = frees == Frees::None     ? "no pages"
+                     : frees == Frees::Beside ? "frees beside"
+                     : frees == Frees::Apart  ? "frees held apart"
+                                              : "8 frees a thread at once";
+  std::printf("entries-cost submits, %s, %llu KB, %u threads, %s: submit %s, %zu of %zu over 100 us",
+              testkit::executor().c_str(), (unsigned long long)(written >> 10), kWorkers, what, submit.text().c_str(),
+              slow, submit.ns.size());
+  if (frees != Frees::None) std::printf("; made %s", make.text().c_str());
+  if (frees == Frees::Apart) std::printf("; %u freed at each stop %s", kWorkers * kRound, stop.text().c_str());
+  std::printf("\n");
+  std::fflush(stdout);
+}
+
+TEST(EntriesCostPages, SubmitsBesideFrees) {
+  const auto options = [](bool thread) {
+    gpu::DeviceOptions o = page_options(thread);
+    o.budgets.derived = std::uint64_t(2) << 30;  // a round of 32 MB pages held by each thread
+    return o;
+  };
+  PLD_GRAPH_OPEN(beside, options(true));
+  PLD_GRAPH_OPEN(apart, options(false));
+  ASSERT_TRUE(testkit::unvalidated(*beside));
+  for (int pass = 0; pass < 2; ++pass) {
+    submits_row(*beside, 65536, Frees::None);
+    for (const std::uint64_t n : {64ull << 10, 1ull << 20, 16ull << 20, 32ull << 20}) {
+      submits_row(*beside, n, Frees::Beside);
+      submits_row(*beside, n, Frees::AtOnce);
+      submits_row(*apart, n, Frees::Apart);
+      if (HasFatalFailure()) return;
+    }
+  }
+  EXPECT_TRUE(testkit::noErrors(*beside));
+  EXPECT_TRUE(testkit::noErrors(*apart));
 }
 
 // A frame that finds everything: 16 pages bound to read, against none.
