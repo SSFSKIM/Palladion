@@ -83,6 +83,11 @@ struct PackageResources {
 Graph package_graph(const schema::ScenePackage& package, const PackageResources& resources);
 /// Binds the tables of from_schema's graph of a package's Composition.expr: package_graph's second half.
 void bind_tables(Graph& graph, const PackageResources& resources);
+/// The part of `graph` that `outputs` reach, as it is with nothing else in the scene: each node after its operands, in the
+/// order the outputs name them (the SDK's own). `leaf` is given every node as it is placed and may number it anew: a
+/// read's index is its place in the scene, which says nothing of the part. `renumbered`: the outputs in it.
+Graph part_of(const Graph& graph, std::span<const std::uint32_t> outputs, std::vector<std::uint32_t>& renumbered,
+              const std::function<void(ExprNode&)>& leaf);
 /// The schema object of a graph, for packing into a package or a kernel resource.
 std::unique_ptr<schema::ExprGraphT> to_schema(const Graph& graph);
 /// A graph as a FlatBuffers buffer whose root is ExprGraph (the kernel-resource form).
@@ -91,7 +96,7 @@ std::vector<std::uint8_t> serialize(const Graph& graph);
 /// What validation learns about every node of a valid graph.
 struct NodeFacts {
   bool has_time = false;           // its binding time (root I2: Constant or Time), transitive
-  bool has_read = false;           // reads another node (a Read leaf, C3 AD6), transitive
+  bool has_read = false;           // reads another node (a Read or a Column leaf, C3 AD6), transitive
   bool free = false;               // depends on a loop leaf not bound inside it
   std::uint32_t params = 0;        // 1 + the highest Param index it reads, or 0
   std::uint32_t states = 0;        // Loop: its state count m
@@ -128,6 +133,9 @@ class Builder {
   E param(std::uint32_t i);
   /// A read of another node (C3 AD6): entry `index` of Composition.reads.
   E read(std::uint32_t index);
+  /// A value of a table of rows: entry `index` of Composition.column_reads, of this row or of the one nearest to `row`.
+  E column(std::uint32_t index);
+  E column(std::uint32_t index, E row);
   /// Component `component` of `table` at `x`, the table bound as resource `resource`
   /// (a resource index names one table: the first bound to it stays).
   E sampled(std::shared_ptr<const SampledTable> table, std::uint32_t resource, E x, std::uint32_t component = 0);

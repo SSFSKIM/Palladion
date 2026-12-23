@@ -889,6 +889,69 @@ table Light {
   area:double (id: 8);
 }
 
+/// How the values of two samples of a Column mix, x the earlier's, y the later's and w the way between them, and what
+/// they are to whoever reads them.
+enum ColumnKind : ubyte {
+  Number = 0,  // width 1 to 4: x + (y - x) w
+  Place = 1,   // width 2 or 3, in the coordinates of its user: as a Number
+  Turn = 2,    // width 4, a quaternion x, y, z, w, made of length 1 as it is read: y or -y, whichever has a dot product with x
+               // that is not negative, mixed as a Number and divided by its length
+  Color = 3,   // width 3 or 4, sRGB-encoded with straight alpha, as 2D colours are: as a Number, in the encoded values
+  Light = 4,   // width 3 or 4, linear light, as a material's colours are: as a Number; with an alpha, the colours times their
+               // alphas are mixed and divided by the mixed alpha, and where that is 0 it is x's colour
+  Whole = 5,   // width 1 to 4: x. Which of several shapes, whether it is shown, a category
+}
+enum ColumnSource : ubyte { Constant = 0, Sampled = 1, Formula = 2 }
+
+/// A value of each row of a Table.
+table Column {
+  name:string (id: 0);            // unique in its table, not empty
+  kind:ColumnKind (id: 1);
+  width:ubyte = 1 (id: 2);
+  source:ColumnSource (id: 3);
+  data:ResourceRef (id: 4);       // Constant: a ColumnData of rows * width values
+  formula:ExprRef (id: 5);        // Formula: `width` outputs, of Param 0 the row and Param 1 the author's number of it. It is
+                                  // worked out at each instant; its reads are not captured
+  /// Of a Sampled Number, Place or Turn: the Sampled Number column of this table that holds its change per second along the
+  /// samples, as wide as it is, a Turn's 3 wide, the angular velocity about the axes that the turn is given in. The mix is
+  /// then the cubic Hermite through the two values with these slopes (a Turn's is (velocity, 0) q / 2, y's with the sign that
+  /// y was given, and the result is divided by its length).
+  rate:uint = 4294967295 (id: 6);
+}
+
+/// Samples of a Table's Sampled columns that follow one another and have the same rows. The entries of a Table go on
+/// from one another; a new one begins where the rows change, and elsewhere as loading wants it, which changes no frame.
+table TableSamples {
+  rows:ResourceRef (id: 0);       // a RowList: the rows that are there, ascending; absent: all
+  values:[ResourceRef] (id: 1);   // a ColumnData for each Sampled column in their order: `count` samples one after another, each
+                                  // with a value for every row that is there
+  count:uint = 1 (id: 2);
+}
+
+/// Many of one kind under one record: `rows` rows, each with a value in every column. A definition, as a StopList is: it
+/// draws nothing, has no box, no place in the paint order, and no transform, opacity or visibility above it reaches it.
+/// Several users may name one, and each says what the columns are to it.
+///
+/// At s seconds along the samples, to the nearest flick, k is the last at or before s; before the first it is the first and
+/// after the last the last. The rows that are there are k's, and a row that is in k + 1 too has the two values mixed by the
+/// column's kind; one that is not keeps k's until the moment of k + 1, when it is gone. Without samples every row is there.
+table Table {
+  rows:uint (id: 0);              // 1 to 2^24: all that there ever are
+  numbers:ResourceRef (id: 1);    // a RowList: the author's number of each row, unique, below 2^24; absent: 0, 1, 2, ...
+  columns:[Column] (id: 2);
+  samples:[TableSamples] (id: 3); // with a Sampled column one at least
+  sample_step:long (id: 4);       // flicks from one sample to the next, over 0 where there are samples
+  sample_time:ExprRef (id: 5);    // one output: seconds along the samples, the first at 0; absent: the scene's time
+}
+
+/// What a Column leaf (expr.fbs) reads, a component of a column. A component of 0xFFFFFFFE is the row itself and one of
+/// 0xFFFFFFFF its author's number, of any column.
+table ColumnRead {
+  table:uint (id: 0);             // the node
+  column:uint (id: 1);
+  component:uint (id: 2);
+}
+
 // Reserved for Phases 2-5 (root I2): tagged slots, empty until their phase.
 table SubdivMesh {}
 table VolumeField {}
@@ -902,7 +965,7 @@ union NodeKind {
   Group, Path2D, Text, Equation, FlexContainer, GridContainer, Surface, Camera, Light,
   SubdivMesh, VolumeField, PointSplatCloud, ImplicitExpr, Sliced4D, SpaceDescriptor, AudioStemNode,
   Tracker, Glyph, GradientStop, StopList, LinearGradient, RadialGradient, SoftPicture, ImagePaint,
-  Shader, ShaderValue,
+  Shader, ShaderValue, Table,
 }
 
 /// How 2D content sits in the frame. Inherit takes the parent's; a root that
@@ -1413,6 +1476,8 @@ table Composition {
   sounds:[SoundClip] (id: 13);
   /// What is done to the whole frame once it is drawn, in this order: Shader nodes, each a FrameEffect or a FrameFilter.
   effects:[uint] (id: 14);
+  /// What the scene's Column leaves read, by their `index`.
+  column_reads:[ColumnRead] (id: 15);
 }
 
 /// A resource of the package. Its bytes live in the container; `hash` is their

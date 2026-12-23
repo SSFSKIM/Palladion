@@ -162,6 +162,7 @@ enum OpFlag : std::uint32_t {
   kLoop = 1u << 3,        // part of the loop construct (LoopIndex, LoopState, Loop, LoopResult)
   kVariadic = 1u << 4,    // operands in ExprNode.args (Loop)
   kResource = 1u << 5,    // reads a resource the graph binds (Sampled): CPU evaluation only
+  kOfRow = 1u << 6,       // Column, a leaf that may have an operand all the same, the row that it asks for
 };
 
 struct OpRow {

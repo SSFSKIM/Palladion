@@ -1,0 +1,609 @@
+#include "palladion/eval/tables.h"
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <functional>
+#include <limits>
+#include <set>
+#include <string_view>
+
+#include "palladion/eval/time.h"
+
+namespace palladion::eval {
+
+namespace S = palladion::schema;
+
+namespace {
+
+constexpr std::uint32_t kMostRows = 1u << 24;  // a row and a number are exact in 32 bits of floating point
+
+template <class T>
+const T* verified(const S::ResourceRef* ref, const PackageResources& resources) {
+  if (!ref || ref->index() >= resources.count) return nullptr;
+  const auto bytes = resources.bytes(ref->index());
+  flatbuffers::Verifier verifier(bytes.data(), bytes.size());
+  return verifier.VerifyBuffer<T>(nullptr) ? flatbuffers::GetRoot<T>(bytes.data()) : nullptr;
+}
+
+template <class V>
+std::uint32_t size_of(const V* v) { return v ? v->size() : 0; }
+
+bool fits(S::ColumnKind kind, std::uint32_t width) {
+  switch (kind) {
+    case S::ColumnKind::Number:
+    case S::ColumnKind::Whole: return width >= 1 && width <= 4;
+    case S::ColumnKind::Place: return width == 2 || width == 3;
+    case S::ColumnKind::Turn: return width == 4;
+    case S::ColumnKind::Color:
+    case S::ColumnKind::Light: return width == 3 || width == 4;
+  }
+  return false;
+}
+
+std::string named(const S::Composition& comp, std::uint32_t node) {
+  const auto* nodes = comp.nodes();
+  if (node >= size_of(nodes)) return "node " + std::to_string(node) + ", which the composition does not have,";
+  const S::Node& n = *nodes->Get(node);
+  const std::string type = n.type_name() ? n.type_name()->str() : S::EnumNameNodeKind(n.kind_type());
+  return type + (n.key() ? "[" + n.key()->str() + "]" : "") + " (node " + std::to_string(node) + ")";
+}
+std::string column_name(const S::Table& t, std::uint32_t c) {
+  const auto* name = t.columns()->Get(c)->name();
+  return "column " + (name && name->size() ? "\"" + name->str() + "\"" : std::to_string(c));
+}
+
+void refuse(ir::Diagnostics& d, const ir::DiagnosticCode& code, const S::Composition& comp, std::uint32_t node, const std::string& what) {
+  ir::Diagnostic& x = d.add(code, what);
+  if (node >= size_of(comp.nodes())) return;
+  x.node_id = comp.nodes()->Get(node)->id();
+  if (const auto* p = comp.nodes()->Get(node)->provenance()) {
+    if (p->file()) x.file = p->file()->str();
+    x.line = p->line();
+  }
+}
+
+/// The bytes of a hash, part after part.
+class Preimage {
+ public:
+  explicit Preimage(std::string_view domain) { u32(std::uint32_t(domain.size())).raw(domain.data(), domain.size()); }
+  Preimage& u32(std::uint32_t v) { return raw(&v, 4); }
+  Preimage& f64(double v) { return raw(&v, 8); }
+  Preimage& hash(const ir::Hash& h) { return raw(h.bytes.data(), h.bytes.size()); }
+  Preimage& raw(const void* p, std::size_t n) {
+    const auto* b = static_cast<const std::uint8_t*>(p);
+    bytes_.insert(bytes_.end(), b, b + n);
+    return *this;
+  }
+  ir::Hash done() const { return ir::blake3(bytes_); }
+
+ private:
+  std::vector<std::uint8_t> bytes_;
+};
+
+ir::Hash hash_of(std::span<const std::uint32_t> v) { return ir::blake3({reinterpret_cast<const std::uint8_t*>(v.data()), v.size_bytes()}); }
+
+using Turn4 = std::array<double, 4>;
+/// (w, 0) q / 2: the change of the quaternion q per second that turns at w about the outer axes.
+Turn4 turning(const double* w, const Turn4& q) {
+  return {0.5 * (w[0] * q[3] + w[1] * q[2] - w[2] * q[1]), 0.5 * (w[1] * q[3] + w[2] * q[0] - w[0] * q[2]),
+          0.5 * (w[2] * q[3] + w[0] * q[1] - w[1] * q[0]), -0.5 * (w[0] * q[0] + w[1] * q[1] + w[2] * q[2])};
+}
+double length(const Turn4& q) { return std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]); }
+
+/// x to y, a share w of the way; with slopes, each times the seconds between the two, the cubic Hermite.
+double between(double x, double y, double w) { return x + (y - x) * w; }
+double between(double x, double y, double w, double from, double to) {
+  return x + (y - x) * (w * w * (3 - 2 * w)) + w * (1 - w) * (from * (1 - w) - to * w);
+}
+
+}  // namespace
+
+// ------------------------------------------------------------------ what a package may state
+
+bool check_tables(const S::ScenePackage& pkg, ir::Diagnostics& d) {
+  const S::Composition* comp = pkg.composition();
+  const auto* nodes = comp ? comp->nodes() : nullptr;
+  bool ok = true;
+  for (std::uint32_t i = 0; i < size_of(nodes); ++i) {
+    const S::Node& n = *nodes->Get(i);
+    const auto wrong = [&](const std::string& what) {
+      refuse(d, ir::code("TABLE_INVALID"), *comp, i, named(*comp, i) + " " + what);
+      ok = false;
+    };
+    if (n.parent() >= 0 && n.parent() < std::int32_t(i) && nodes->Get(std::uint32_t(n.parent()))->kind_as_Table())
+      wrong("lies under a Table, which holds nothing");
+    const S::Table* t = n.kind_as_Table();
+    if (!t) continue;
+    if (t->rows() == 0 || t->rows() > kMostRows)
+      wrong("has " + std::to_string(t->rows()) + " rows; a table has 1 to 2^24");
+    std::uint32_t sampled = 0;
+    std::set<std::string_view> names;
+    for (std::uint32_t c = 0; c < size_of(t->columns()); ++c) {
+      const S::Column& x = *t->columns()->Get(c);
+      const auto bad = [&](const std::string& what) { wrong("has " + column_name(*t, c) + ", " + what); };
+      const std::string_view name = x.name() ? x.name()->string_view() : std::string_view();
+      if (name.empty()) bad("which has no name");
+      else if (!names.insert(name).second) bad("whose name another column has too");
+      if (x.kind() > S::ColumnKind::MAX || x.source() > S::ColumnSource::MAX) {
+        bad("of an unknown kind or source");
+        continue;
+      }
+      if (!fits(x.kind(), x.width()))
+        bad(std::to_string(x.width()) + " wide, which a " + S::EnumNameColumnKind(x.kind()) + " is not");
+      const bool constant = x.source() == S::ColumnSource::Constant, formula = x.source() == S::ColumnSource::Formula;
+      sampled += x.source() == S::ColumnSource::Sampled;
+      if (constant != (x.data() != nullptr) || formula != (x.formula() != nullptr))
+        bad("which is " + std::string(S::EnumNameColumnSource(x.source())) + " and has " +
+            (x.data() ? "data" : constant ? "no data" : x.formula() ? "a formula" : "no formula"));
+      if (formula && x.formula() && size_of(x.formula()->outputs()) != x.width())
+        bad(std::to_string(x.width()) + " wide with a formula of " + std::to_string(size_of(x.formula()->outputs())) + " values");
+      if (x.rate() == kNone) continue;
+      const S::Column* r = x.rate() < t->columns()->size() ? t->columns()->Get(x.rate()) : nullptr;
+      const bool moves = x.kind() == S::ColumnKind::Number || x.kind() == S::ColumnKind::Place || x.kind() == S::ColumnKind::Turn;
+      if (x.source() != S::ColumnSource::Sampled || !moves)
+        bad("which has a rate; only a sampled Number, Place or Turn has one");
+      else if (!r || r->source() != S::ColumnSource::Sampled || r->kind() != S::ColumnKind::Number ||
+               r->width() != (x.kind() == S::ColumnKind::Turn ? 3 : x.width()))
+        bad("whose rate, " + (r ? column_name(*t, x.rate()) : "column " + std::to_string(x.rate())) +
+            ", is no sampled Number " + std::to_string(x.kind() == S::ColumnKind::Turn ? 3 : x.width()) + " wide");
+    }
+    std::uint64_t total = 0;
+    for (std::uint32_t e = 0; e < size_of(t->samples()); ++e) {
+      const S::TableSamples& s = *t->samples()->Get(e);
+      total += s.count();
+      if (s.count() == 0) wrong("has samples[" + std::to_string(e) + "], which holds none");
+      if (size_of(s.values()) != sampled)
+        wrong("has samples[" + std::to_string(e) + "] with values for " + std::to_string(size_of(s.values())) + " columns, and " +
+              std::to_string(sampled) + " that are sampled");
+    }
+    if (total > std::numeric_limits<std::uint32_t>::max()) wrong("has more than 2^32 samples");
+    if (sampled && total == 0) wrong("has a sampled column and no samples");
+    if (total && t->sample_step() <= 0) wrong("has samples " + std::to_string(t->sample_step()) + " flicks apart");
+    if (t->sample_time() && (total == 0 || size_of(t->sample_time()->outputs()) != 1))
+      wrong(total ? "has a sample_time that is not one value" : "has a sample_time and no samples");
+  }
+  return ok;
+}
+
+bool check_column_reads(const S::ScenePackage& pkg, const Graph& graph, ir::Diagnostics& d) {
+  const S::Composition* comp = pkg.composition();
+  const auto* nodes = comp ? comp->nodes() : nullptr;
+  const auto* reads = comp ? comp->column_reads() : nullptr;
+  bool ok = true;
+  const auto wrong = [&](std::uint32_t node, const std::string& what) {
+    refuse(d, ir::code("TABLE_INVALID"), *comp, node, what);
+    ok = false;
+  };
+  for (std::uint32_t r = 0; r < size_of(reads); ++r) {
+    const S::ColumnRead& x = *reads->Get(r);
+    const S::Table* t = x.table() < size_of(nodes) ? nodes->Get(x.table())->kind_as_Table() : nullptr;
+    const std::string what = "Composition.column_reads[" + std::to_string(r) + "] ";
+    if (!t) {
+      wrong(x.table(), what + "reads " + named(*comp, x.table()) + " which is no Table");
+    } else if (x.column() >= size_of(t->columns()) && x.component() != kRowItself && x.component() != kRowNumber) {
+      wrong(x.table(), what + "reads column " + std::to_string(x.column()) + " of " + named(*comp, x.table()) + ", which has " +
+                           std::to_string(size_of(t->columns())));
+    } else if (x.component() != kRowItself && x.component() != kRowNumber && x.component() >= t->columns()->Get(x.column())->width()) {
+      wrong(x.table(), what + "reads component " + std::to_string(x.component()) + " of " + named(*comp, x.table()) + "'s " +
+                           column_name(*t, x.column()) + ", which is " + std::to_string(t->columns()->Get(x.column())->width()) + " wide");
+    }
+  }
+  for (std::uint32_t i = 0; i < graph.nodes.size(); ++i)
+    if (graph.nodes[i].op == ExprOp::Column && graph.nodes[i].index >= size_of(reads))
+      wrong(kNone, "expression node " + std::to_string(i) + " reads Composition.column_reads[" + std::to_string(graph.nodes[i].index) +
+                       "], which does not exist");
+  if (!ok) return false;
+
+  // What each formula reads, and from there the circles.
+  using Place = std::pair<std::uint32_t, std::uint32_t>;  // a table's node and a column
+  std::map<Place, std::vector<Place>> leads;
+  std::vector<std::uint32_t> mark(graph.nodes.size(), 0), stack;
+  std::uint32_t walk = 0;
+  for (std::uint32_t i = 0; i < size_of(nodes); ++i) {
+    const S::Table* t = nodes->Get(i)->kind_as_Table();
+    for (std::uint32_t c = 0; t && c < size_of(t->columns()); ++c) {
+      const S::ExprRef* f = t->columns()->Get(c)->formula();
+      if (!f || !f->outputs()) continue;
+      ++walk;
+      auto& to = leads[{i, c}];
+      stack.assign(f->outputs()->begin(), f->outputs()->end());
+      while (!stack.empty()) {
+        const std::uint32_t x = stack.back();
+        stack.pop_back();
+        if (x >= graph.nodes.size() || mark[x] == walk) continue;
+        mark[x] = walk;
+        const ExprNode& n = graph.nodes[x];
+        for (std::uint32_t o : n.operands()) stack.push_back(o);
+        if (n.op != ExprOp::Column) continue;
+        const S::ColumnRead& r = *reads->Get(n.index);
+        if (n.a == kNone && r.table() != i)
+          wrong(i, named(*comp, i) + "'s " + column_name(*t, c) + " reads " + named(*comp, r.table()) +
+                       " and names no row of it; only a table's own row goes without saying");
+        if (r.component() != kRowItself && r.component() != kRowNumber) to.push_back({r.table(), r.column()});
+      }
+    }
+  }
+  std::map<Place, int> state;  // 1 while its own reads are followed, 2 after
+  for (const auto& [from, all] : leads) {
+    if (state[from]) continue;
+    std::vector<std::pair<Place, std::size_t>> path{{from, 0}};
+    state[from] = 1;
+    while (!path.empty()) {
+      auto& [at, next] = path.back();
+      const auto found = leads.find(at);
+      if (found == leads.end() || next >= found->second.size()) {
+        state[at] = 2;
+        path.pop_back();
+        continue;
+      }
+      const Place to = found->second[next++];
+      int& there = state[to];
+      if (there == 2) continue;
+      if (there == 0) {
+        there = 1;
+        path.push_back({to, 0});
+        continue;
+      }
+      std::string round;
+      for (auto x = std::find_if(path.begin(), path.end(), [&](const auto& p) { return p.first == to; }); x != path.end(); ++x)
+        round += column_name(*nodes->Get(x->first.first)->kind_as_Table(), x->first.second) + " reads ";
+      wrong(to.first, named(*comp, to.first) + " works a column out from itself: " + round +
+                          column_name(*nodes->Get(to.first)->kind_as_Table(), to.second) +
+                          ". Work it out in the script, as constants or samples");
+      return false;
+    }
+  }
+  return ok;
+}
+
+std::string table_data_problem(const S::Table& t, const PackageResources& resources) {
+  std::string why;
+  const auto numbers = [&](const S::ResourceRef* ref, const S::Column& c, std::uint64_t each, const std::string& what) {
+    const auto* data = verified<S::ColumnData>(ref, resources);
+    if (!data) return why = what + " is no ColumnData resource", false;
+    const std::uint64_t count = each * c.width(), f = size_of(data->singles()), g = size_of(data->doubles());
+    if ((f && g) || f + g != count)
+      return why = what + " holds " + std::to_string(f + g) + " values" + (f && g ? " in both widths" : "") + " in place of " +
+                   std::to_string(count), false;
+    const auto at = [&](std::size_t k) { return f ? double(data->singles()->Get(k)) : data->doubles()->Get(k); };
+    for (std::size_t k = 0; k < count; ++k)
+      if (!std::isfinite(at(k))) return why = what + " holds a value that is not finite, value " + std::to_string(k), false;
+    if (c.kind() == S::ColumnKind::Turn)
+      for (std::size_t k = 0; k < count; k += 4)
+        if (const Turn4 q{at(k), at(k + 1), at(k + 2), at(k + 3)}; !(length(q) > 0) || !std::isfinite(length(q)))
+          return why = what + " holds a quaternion without a length, turn " + std::to_string(k / 4), false;
+    return true;
+  };
+  const auto list = [&](const S::ResourceRef* ref, const std::string& what) -> const flatbuffers::Vector<std::uint32_t>* {
+    static const flatbuffers::Vector<std::uint32_t>* const none = flatbuffers::EmptyVector<flatbuffers::Vector<std::uint32_t>>();
+    const auto* data = verified<S::RowList>(ref, resources);
+    if (!data) why = what + " is no RowList resource";
+    return !data ? nullptr : data->rows() ? data->rows() : none;
+  };
+  if (t.numbers()) {
+    const auto* v = list(t.numbers(), "numbers");
+    if (!v) return why;
+    if (v->size() != t.rows()) return "numbers holds " + std::to_string(v->size()) + " in place of " + std::to_string(t.rows());
+    std::vector<std::uint32_t> sorted(v->begin(), v->end());
+    std::sort(sorted.begin(), sorted.end());
+    if (sorted.back() >= kMostRows) return "numbers holds " + std::to_string(sorted.back()) + ", and a number is below 2^24";
+    if (const auto twice = std::adjacent_find(sorted.begin(), sorted.end()); twice != sorted.end())
+      return "numbers holds " + std::to_string(*twice) + " twice";
+  }
+  std::vector<const S::Column*> sampled;
+  std::vector<std::string> names;
+  for (std::uint32_t c = 0; c < size_of(t.columns()); ++c) {
+    const S::Column& x = *t.columns()->Get(c);
+    if (x.source() == S::ColumnSource::Sampled) sampled.push_back(&x), names.push_back(column_name(t, c));
+    if (x.source() == S::ColumnSource::Constant && !numbers(x.data(), x, t.rows(), column_name(t, c))) return why;
+  }
+  for (std::uint32_t e = 0; e < size_of(t.samples()); ++e) {
+    const S::TableSamples& s = *t.samples()->Get(e);
+    const std::string what = "samples[" + std::to_string(e) + "]";
+    std::uint32_t present = t.rows();
+    if (s.rows()) {
+      const auto* v = list(s.rows(), what + ".rows");
+      if (!v) return why;
+      for (std::uint32_t k = 0; k < v->size(); ++k)
+        if (v->Get(k) >= t.rows() || (k && v->Get(k) <= v->Get(k - 1)))
+          return what + ".rows is not ascending or names a row past the table's " + std::to_string(t.rows()) + ", at " + std::to_string(k);
+      present = v->size();
+    }
+    for (std::uint32_t k = 0; k < sampled.size(); ++k)
+      if (const S::ResourceRef ref = *s.values()->Get(k); !numbers(&ref, *sampled[k], std::uint64_t(present) * s.count(), what + "'s " + names[k]))
+        return why;
+  }
+  return {};
+}
+
+// ------------------------------------------------------------------ constants and samples
+
+RowTable::RowTable(const S::Table& t, const PackageResources& resources) : rows_(t.rows()), step_(t.sample_step()) {
+  const auto numbers = [&](const S::ResourceRef* ref) {
+    const auto* data = flatbuffers::GetRoot<S::ColumnData>(resources.bytes(ref->index()).data());
+    Numbers out;
+    if (size_of(data->singles())) out.f = data->singles()->data();
+    else if (data->doubles()) out.d = data->doubles()->data();
+    return out;
+  };
+  const auto list = [&](const S::ResourceRef* ref) {
+    const auto* v = flatbuffers::GetRoot<S::RowList>(resources.bytes(ref->index()).data())->rows();
+    return v ? std::span<const std::uint32_t>(v->data(), v->size()) : std::span<const std::uint32_t>();
+  };
+  if (t.numbers()) numbers_ = list(t.numbers());
+  numbers_key_ = hash_of(numbers_);
+  std::uint32_t sampled = 0;
+  for (std::uint32_t c = 0; c < size_of(t.columns()); ++c) {
+    const S::Column& x = *t.columns()->Get(c);
+    Column out{x.kind(), x.width(), x.rate(), kNone, {}, {}};
+    if (x.source() == S::ColumnSource::Sampled) out.sampled = sampled++;
+    if (x.source() == S::ColumnSource::Constant) {
+      out.constant = numbers(x.data());
+      out.constant_key = ir::blake3(resources.bytes(x.data()->index()));
+    }
+    columns_.push_back(out);
+  }
+  for (std::uint32_t e = 0; e < size_of(t.samples()); ++e) {
+    const S::TableSamples& s = *t.samples()->Get(e);
+    Entry out;
+    out.first = samples_;
+    if (s.rows()) out.list = list(s.rows()), out.all = out.list.size() == rows_;  // ascending and below: every row
+    if (!out.all) out.rows_key = hash_of(out.list);
+    for (std::uint32_t k = 0; k < sampled; ++k) {
+      const S::ResourceRef ref = *s.values()->Get(k);
+      out.values.push_back(numbers(&ref));
+    }
+    samples_ += s.count();
+    entries_.push_back(std::move(out));
+  }
+}
+
+RowTable::Moment RowTable::at(std::int64_t flicks) const {
+  if (samples_ == 0 || flicks <= 0) return {};
+  const std::int64_t k = flicks / step_;
+  if (k >= std::int64_t(samples_) - 1) return {samples_ - 1, 0};
+  return {std::uint32_t(k), double(flicks % step_) / double(step_)};
+}
+
+const RowTable::Entry& RowTable::entry(std::uint32_t k) const {
+  return *(std::upper_bound(entries_.begin(), entries_.end(), k, [](std::uint32_t at, const Entry& e) { return at < e.first; }) - 1);
+}
+
+std::uint32_t RowTable::place(std::uint32_t k, std::uint32_t row) const {
+  const Entry& e = entry(k);
+  if (e.all) return row < rows_ ? row : kNone;
+  const auto at = std::lower_bound(e.list.begin(), e.list.end(), row);
+  return at != e.list.end() && *at == row ? std::uint32_t(at - e.list.begin()) : kNone;
+}
+
+double RowTable::seconds() const { return double(step_) / double(kFlicksPerSecond); }
+
+void RowTable::value(std::uint32_t column, std::uint32_t row, Moment m, std::span<double> out) const {
+  const Column& c = columns_[column];
+  const auto of = [&](const Column& x, std::uint32_t k, std::uint32_t at, double* to) {
+    const Entry& e = entry(k);
+    const std::size_t each = e.all ? rows_ : e.list.size();
+    for (std::uint32_t j = 0; j < x.width; ++j) to[j] = e.values[x.sampled][((k - e.first) * each + at) * x.width + j];
+  };
+  Turn4 x{}, y{};
+  if (c.sampled == kNone)
+    for (std::uint32_t j = 0; j < c.width; ++j) x[j] = c.constant[std::size_t(row) * c.width + j];
+  else
+    of(c, m.k, place(m.k, row), x.data());
+  const bool turn = c.kind == S::ColumnKind::Turn;
+  const auto unit = [](Turn4& q) {
+    const double l = length(q);
+    for (double& v : q) v /= l;
+  };
+  if (turn) unit(x);
+  const std::uint32_t after = c.sampled != kNone && m.share > 0 && c.kind != S::ColumnKind::Whole ? place(m.k + 1, row) : kNone;
+  if (after != kNone) {
+    of(c, m.k + 1, after, y.data());
+    if (turn) {
+      unit(y);
+      if (x[0] * y[0] + x[1] * y[1] + x[2] * y[2] + x[3] * y[3] < 0)
+        for (double& v : y) v = -v;
+    }
+    Turn4 from{}, to{};
+    if (c.rate != kNone) {
+      of(columns_[c.rate], m.k, place(m.k, row), from.data());
+      of(columns_[c.rate], m.k + 1, after, to.data());
+      if (turn) from = turning(from.data(), x), to = turning(to.data(), y);
+      for (double& v : from) v *= seconds();
+      for (double& v : to) v *= seconds();
+    }
+    const bool light = c.kind == S::ColumnKind::Light && c.width == 4;
+    const double alpha = light ? between(x[3], y[3], m.share) : 0;
+    for (std::uint32_t j = 0; j < c.width; ++j) {
+      if (light && j < 3) {
+        if (alpha != 0) x[j] = between(x[j] * x[3], y[j] * y[3], m.share) / alpha;
+      } else if (c.rate != kNone) {
+        x[j] = between(x[j], y[j], m.share, from[j], to[j]);
+      } else {
+        x[j] = between(x[j], y[j], m.share);
+      }
+    }
+    if (turn) unit(x);
+  }
+  for (std::uint32_t j = 0; j < c.width; ++j) out[j] = x[j];
+}
+
+RowTable::Slice RowTable::slice(const Column& c, std::uint32_t k) const {
+  const std::pair at{c.sampled, k};
+  {
+    std::lock_guard hold(kept_->lock);
+    if (const auto found = kept_->slices.find(at); found != kept_->slices.end()) return found->second;
+  }
+  const Entry& e = entry(k);
+  const std::size_t each = (e.all ? rows_ : e.list.size()) * c.width, from = (k - e.first) * each;
+  const Numbers& v = e.values[c.sampled];
+  Slice out;
+  out.hash = Preimage(v.f ? "singles" : "doubles")
+                 .hash(v.f ? ir::blake3({reinterpret_cast<const std::uint8_t*>(v.f + from), each * 4})
+                       : v.d ? ir::blake3({reinterpret_cast<const std::uint8_t*>(v.d + from), each * 8}) : ir::Hash{})
+                 .done();
+  out.zero = true;
+  for (std::size_t j = 0; out.zero && j < each; ++j) out.zero = v[from + j] == 0;
+  std::lock_guard hold(kept_->lock);
+  return kept_->slices.emplace(at, out).first->second;
+}
+
+ir::Hash RowTable::key(std::uint32_t column, Moment m) const {
+  const Column& c = columns_[column];
+  Preimage p("palladion.table.column");
+  p.u32(rows_).u32(std::uint32_t(c.kind)).u32(c.width);
+  if (c.sampled == kNone) return p.u32(0).hash(c.constant_key).done();
+  const Slice x = slice(c, m.k);
+  p.hash(entry(m.k).rows_key).hash(x.hash);
+  if (m.share == 0 || c.kind == S::ColumnKind::Whole) return p.u32(1).done();
+  const Slice y = slice(c, m.k + 1);
+  const bool same = y.hash == x.hash && entry(m.k + 1).rows_key == entry(m.k).rows_key;
+  std::optional<Slice> from, to;
+  if (c.rate != kNone) from = slice(columns_[c.rate], m.k), to = slice(columns_[c.rate], m.k + 1);
+  if (same && (!from || (from->zero && to->zero))) return p.u32(1).done();
+  p.u32(from ? 3 : 2).hash(entry(m.k + 1).rows_key).hash(y.hash).f64(m.share);
+  if (from) p.hash(from->hash).hash(to->hash).f64(seconds());
+  return p.done();
+}
+
+ir::Hash RowTable::rows_key(Moment m) const {
+  return Preimage("palladion.table.rows").u32(rows_).hash(samples_ ? entry(m.k).rows_key : ir::Hash{}).done();
+}
+
+// ------------------------------------------------------------------ formulas
+
+struct RowTables::Values final : ColumnValues {
+  const RowTables& tables;
+  const Instant& at;
+  std::uint32_t row;
+  Values(const RowTables& t, const Instant& i, std::uint32_t r) : tables(t), at(i), row(r) {}
+
+  double value(std::uint32_t index, const double* of) const override {
+    const S::ColumnReadT& r = tables.reads_[index];
+    std::uint32_t which = row;
+    if (of) {
+      const double near = std::floor(*of + 0.5);
+      if (!(near >= 0 && near < double(kMostRows))) return NAN;
+      which = std::uint32_t(near);
+    }
+    const Held& t = tables.tables_.at(r.table);
+    if (r.component == kRowItself || r.component == kRowNumber) {
+      if (which >= t.rows->rows() || !t.rows->there(which, tables.moment(r.table, at))) return NAN;
+      return r.component == kRowItself ? which : t.rows->number(which);
+    }
+    double out[4];
+    return tables.value(r.table, r.column, which, at, {out, t.widths[r.column]}) ? out[r.component] : NAN;
+  }
+};
+
+std::optional<RowTables> RowTables::open(const S::ScenePackage& pkg, const Graph& graph, const PackageResources& resources,
+                                         std::string& error) {
+  RowTables out;
+  const S::Composition* comp = pkg.composition();
+  const auto* nodes = comp ? comp->nodes() : nullptr;
+  for (std::uint32_t r = 0; comp && r < size_of(comp->column_reads()); ++r) {
+    const S::ColumnRead& x = *comp->column_reads()->Get(r);
+    S::ColumnReadT& to = out.reads_.emplace_back();
+    to.table = x.table(), to.column = x.column(), to.component = x.component();
+  }
+  const auto compile = [&](const S::ExprRef& f, std::uint32_t params) -> std::shared_ptr<const Program> {
+    auto program = Program::compile(graph, {f.outputs()->data(), f.outputs()->size()}, params, error);
+    return program ? std::make_shared<const Program>(std::move(*program)) : nullptr;
+  };
+  for (std::uint32_t i = 0; i < size_of(nodes); ++i) {
+    const S::Table* t = nodes->Get(i)->kind_as_Table();
+    if (!t) continue;
+    if (error = table_data_problem(*t, resources); !error.empty()) {
+      error = named(*comp, i) + ": " + error;
+      return std::nullopt;
+    }
+    Held& held = out.tables_[i];
+    held.rows = std::make_unique<RowTable>(*t, resources);
+    if (t->sample_time() && !(held.along = compile(*t->sample_time(), 0))) return std::nullopt;
+    for (std::uint32_t c = 0; c < size_of(t->columns()); ++c) {
+      const S::Column& x = *t->columns()->Get(c);
+      held.kinds.push_back(x.kind()), held.widths.push_back(x.width());
+      auto& formula = held.formulas.emplace_back();
+      if (x.source() != S::ColumnSource::Formula) continue;
+      formula.emplace();
+      if (!(formula->program = compile(*x.formula(), 2))) return std::nullopt;
+      std::vector<std::uint32_t> renumbered;
+      const Graph part = part_of(graph, {x.formula()->outputs()->data(), x.formula()->outputs()->size()}, renumbered, [&](ExprNode& n) {
+        Leaf leaf{Leaf::Kind::Time, 0, {}};
+        switch (n.op) {
+          case ExprOp::Param: formula->numbers |= n.index == 1; return;
+          case ExprOp::Time: break;
+          case ExprOp::Read: leaf = {Leaf::Kind::Read, n.index, {}}; break;
+          case ExprOp::Column: leaf = {Leaf::Kind::Column, n.index, {}}; break;
+          case ExprOp::Sampled: leaf = {Leaf::Kind::Table, 0, ir::blake3(resources.bytes(n.resource))}; break;
+          default: return;
+        }
+        (n.op == ExprOp::Sampled ? n.resource : n.index) = std::uint32_t(formula->leaves.size());
+        formula->leaves.push_back(leaf);
+      });
+      Preimage whole("palladion.table.formula");
+      for (std::uint32_t o : renumbered) whole.u32(o);
+      formula->graph = whole.hash(ir::blake3(serialize(part))).done();
+    }
+  }
+  return out;
+}
+
+const RowTable* RowTables::table(std::uint32_t node) const {
+  const auto found = tables_.find(node);
+  return found == tables_.end() ? nullptr : found->second.rows.get();
+}
+
+RowTable::Moment RowTables::moment(std::uint32_t node, const Instant& at) const {
+  const Held& t = tables_.at(node);
+  if (!t.along) return t.rows->at(at.flicks);
+  double s = 0;
+  t.along->evaluate(Point{.time = FrameGrid::seconds(at.flicks), .params = {}, .reads = at.reads}, std::span(&s, 1));
+  // To the nearest flick, so that a sample asked for by its time is itself.
+  const double flicks = std::nearbyint(s * double(kFlicksPerSecond));
+  return t.rows->at(!(flicks > 0) ? 0 : flicks >= 0x1p62 ? std::int64_t(1) << 62 : std::int64_t(flicks));
+}
+
+bool RowTables::value(std::uint32_t node, std::uint32_t column, std::uint32_t row, const Instant& at, std::span<double> out) const {
+  const Held& t = tables_.at(node);
+  const RowTable::Moment m = moment(node, at);
+  if (row >= t.rows->rows() || !t.rows->there(row, m)) return false;
+  if (!t.formulas[column]) {
+    t.rows->value(column, row, m, out);
+    return true;
+  }
+  const double params[2] = {double(row), double(t.rows->number(row))};
+  const Values values(*this, at, row);
+  t.formulas[column]->program->evaluate(Point{.time = FrameGrid::seconds(at.flicks), .params = params, .reads = at.reads, .columns = &values}, out);
+  return true;
+}
+
+ir::Hash RowTables::key(std::uint32_t node, std::uint32_t column, const Instant& at) const {
+  const Held& t = tables_.at(node);
+  if (!t.formulas[column]) return t.rows->key(column, moment(node, at));
+  const Formula& f = *t.formulas[column];
+  Preimage p("palladion.table.worked_out");
+  p.u32(t.rows->rows()).u32(std::uint32_t(t.kinds[column])).u32(t.widths[column]).hash(f.graph);
+  if (f.numbers) p.hash(t.rows->numbers_key());
+  for (const Leaf& leaf : f.leaves) {
+    p.u32(std::uint32_t(leaf.kind));
+    switch (leaf.kind) {
+      case Leaf::Kind::Time: p.f64(FrameGrid::seconds(at.flicks)); break;
+      case Leaf::Kind::Read: p.f64(at.reads[leaf.index]); break;
+      case Leaf::Kind::Table: p.hash(leaf.hash); break;
+      case Leaf::Kind::Column: {
+        const S::ColumnReadT& r = reads_[leaf.index];
+        p.u32(r.component).hash(rows_key(r.table, at));
+        if (r.component == kRowNumber) p.hash(tables_.at(r.table).rows->numbers_key());
+        else if (r.component != kRowItself) p.hash(key(r.table, r.column, at));
+        break;
+      }
+    }
+  }
+  return p.done();
+}
+
+ir::Hash RowTables::rows_key(std::uint32_t node, const Instant& at) const { return tables_.at(node).rows->rows_key(moment(node, at)); }
+
+}  // namespace palladion::eval

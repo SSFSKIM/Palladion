@@ -87,6 +87,8 @@ constexpr LowerRow kRows[] = {
     {ExprOp::Sampled, "Sampled", T::None, F::CpuOnly, 0, "none",
      "a sampled function reads a package resource and is evaluated on the CPU only: the build refuses it in a "
      "parametric surface (EXPR_SAMPLED_IN_KERNEL), and lower() refuses it in any graph it is given"},
+    {ExprOp::Column, "Column", T::None, F::CpuOnly, 0, "none",
+     "a value of a table of rows: validation refuses it in a parametric surface, and lower() in any graph it is given"},
 };
 
 }  // namespace

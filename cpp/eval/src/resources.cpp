@@ -10,6 +10,7 @@
 
 #include "palladion/eval/expr_path.h"
 #include "palladion/eval/shaders.h"
+#include "palladion/eval/tables.h"
 
 namespace palladion::eval {
 
@@ -236,6 +237,17 @@ bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t coun
       if (const auto* m = s->source_as_MeshResource()) check(m->data(), "mesh", mesh_data_problem);
     } else if (const S::ImagePaint* image = n.kind_as_ImagePaint()) {
       check(image->data(), "image", image_data_problem);
+    } else if (const S::Table* table = n.kind_as_Table()) {
+      if (const std::string why = table_data_problem(*table, {resource, count}); !why.empty()) {
+        ir::Diagnostic& d = diagnostics.add(ir::code("TABLE_INVALID"), (n.type_name() ? n.type_name()->str() : "Table") +
+                                                (n.key() ? "[" + n.key()->str() + "]" : "") + " (node " + std::to_string(i) + "): " + why);
+        d.node_id = n.id();
+        if (const auto* pv = n.provenance()) {
+          if (pv->file()) d.file = pv->file()->str();
+          d.line = pv->line();
+        }
+        ok = false;
+      }
     } else if (const S::Shader* shader = n.kind_as_Shader()) {
       check(shader->source(), "shader source", shader_source_problem);
       if (shader->textures())

@@ -1559,6 +1559,8 @@ constexpr std::array kTable = {
     // rounded t may fall just below it, giving the left segment at f just under 1.
     OpRow{ExprOp::Sampled, "Sampled", 1, kF1, O::F64, kResource, v_sampled, d_sampled, i_sampled, b_sampled, nullptr,
           di_sampled},
+    // A value of a table of rows, which the caller works out (Point::columns). Over a box it is any number.
+    OpRow{ExprOp::Column, "Column", 0, kNone3, O::F64, kLeaf | kOfRow, v_leaf, d_leaf, i_leaf, b_sampled, nullptr, di_pass},
 };
 
 #undef LEAF

@@ -256,7 +256,8 @@ struct Walker {
         case ExprOp::Not: r.v = T.un(Un::Not, A->v); break;
         case ExprOp::And: r.v = T.bin(Bin::And, A->v, B->v); break;
         case ExprOp::Or: r.v = T.bin(Bin::Or, A->v, B->v); break;
-        case ExprOp::Sampled: break;  // CPU only: lower() refused it
+        case ExprOp::Sampled:
+        case ExprOp::Column: break;  // CPU only: lower() refused it
         case ExprOp::Select:
           r.v = T.sel(A->v, B->v, C->v);
           for (std::uint32_t k = 0; k < L.params; ++k)

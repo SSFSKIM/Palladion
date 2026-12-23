@@ -43,6 +43,18 @@ table ImageData {
   pixels:[ubyte] (id: 2);
 }
 
+/// Values of a Column (package.fbs), row after row and in a row component after component: one of the two, the other empty.
+/// All are finite.
+table ColumnData {
+  singles:[float] (id: 0);
+  doubles:[double] (id: 1);
+}
+
+/// Rows of a Table, or the author's numbers of them (package.fbs Table.numbers, TableSamples.rows).
+table RowList {
+  rows:[uint] (id: 0);
+}
+
 /// A file of a shader's source. `path` is as an import finds it, with forward slashes (`noise/cells.slang` for
 /// `import noise.cells;`): never where the author's copy lies.
 table ShaderFile {

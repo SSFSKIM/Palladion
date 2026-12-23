@@ -792,6 +792,7 @@ bool Preparer::node(std::uint32_t i) {
     case S::NodeKind::ImagePaint:
     case S::NodeKind::Shader:
     case S::NodeKind::ShaderValue:
+    case S::NodeKind::Table:
       return true;
     case S::NodeKind::Camera:
       p.projection = n.kind_as_Camera()->projection();
@@ -1249,45 +1250,18 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
   }
 }
 
-/// The part of `graph` that `outputs` reach, as it is with nothing else in the scene: each node after its operands,
-/// in the order the outputs name them (the SDK's own), and a read's index its place in `leaves`, which has the scene's
-/// (KernelInfo). A frame's key has its bytes, and a frame draws one function whatever else its scene holds: the whole
-/// scene numbers its nodes and reads by all of it, one frame's own package (core/reach.py) by what that frame needs.
+/// The part of `graph` that a kernel's `outputs` reach (part_of), a read's index its place in `leaves`, which has the
+/// scene's (KernelInfo). A frame's key has its bytes, and a frame draws one function whatever else its scene holds: the
+/// whole scene numbers its nodes and reads by all of it, one frame's own package (core/reach.py) by what that frame needs.
 Graph extract(const Graph& graph, std::span<const std::uint32_t> outputs, std::vector<std::uint32_t>& renumbered,
               std::vector<std::uint32_t>& leaves) {
-  NodeMarks placed(graph.nodes.size());  // each with its place in the part
-  std::vector<std::uint32_t> stack;
-  Graph out;
-  constexpr std::uint32_t kWaits = kNone;  // met, its operands not yet all placed
-  for (std::uint32_t output : outputs) {
-    stack.push_back(output);
-    while (!stack.empty()) {
-      const std::uint32_t x = stack.back();
-      const ExprNode& from = graph.nodes[x];
-      if (placed.mark(x)) {
-        placed.value(x) = kWaits;
-        const ExprNode::Operands operands = from.operands();
-        for (std::size_t k = operands.size(); k-- > 0;) stack.push_back(operands[k]);  // the first on top
-        continue;
-      }
-      stack.pop_back();
-      if (placed.value(x) != kWaits) continue;
-      placed.value(x) = std::uint32_t(out.nodes.size());
-      ExprNode n = from;
-      for (std::uint32_t* o : {&n.a, &n.b, &n.c})
-        if (*o != kNone) *o = placed.value(*o);
-      for (std::uint32_t& o : n.args) o = placed.value(o);
-      if (n.op == ExprOp::Time) leaves.push_back(kTimeLeaf);
-      if (n.op == ExprOp::Read) {
-        n.index = std::uint32_t(leaves.size());
-        leaves.push_back(kReadLeaf | from.index);
-      }
-      out.nodes.push_back(std::move(n));
-    }
-  }
-  renumbered.clear();
-  for (std::uint32_t o : outputs) renumbered.push_back(placed.value(o));
-  return out;
+  return part_of(graph, outputs, renumbered, [&](ExprNode& n) {
+    if (n.op == ExprOp::Time) leaves.push_back(kTimeLeaf);
+    if (n.op != ExprOp::Read) return;
+    const std::uint32_t of = n.index;
+    n.index = std::uint32_t(leaves.size());
+    leaves.push_back(kReadLeaf | of);
+  });
 }
 
 /// check_colors (validate.cpp) holds what a ColorBy may be; here is what this version draws of it.
