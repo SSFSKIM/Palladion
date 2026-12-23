@@ -113,7 +113,7 @@ TEST(CoverageCpu, GradientsAndBlendsAreTheModels) {
     const float px = float(scene.width) / scene.frame->view->frame_size[0];
     for (const auto* d : from.draws) {
       const auto map = to_pixels(*d, from.header, px, scene.width, scene.height);
-      draws.push_back(d->picture ? paint_picture(*d, map, scene.width, scene.height, testing::scene_images, soft, seen) : paint_of(*d, map, scene.width, scene.height, placed));
+      draws.push_back(d->picture ? paint_picture(*d, map, scene.width, scene.height, testing::scene_images, soft, seen, from.over_scene) : paint_of(*d, map, scene.width, scene.height, placed));
       if (draws.back().kind() == PAINT_PICTURE) {
         const auto& at = seen[draws.back().gradient].reach;
         const auto box = picture_box(*d, map, testing::scene_images);

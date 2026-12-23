@@ -185,7 +185,7 @@ void levelsComplexTile<let N : uint, let RARE : bool>(uint3 group, uint lane) {
                     [ForceUnroll] for (uint f = 0u; f < kFragments; ++f) {
                         const uint seen = readMask(top.f.color[f], e.luminance);
                         m[f] = seen == kOne ? uint2(0u) : top.f.mask[f];
-                        d[f] = Drawn(uint4(seen), 1.0f, BLEND_SCALE);
+                        d[f] = Drawn(uint4(seen), float4(1.0f), BLEND_SCALE);
                         const uint bits = pointBits(top.f.mask[f]);
                         if (e.luminance) let = select(bool4((bits & 1u) != 0u, (bits & 2u) != 0u, (bits & 4u) != 0u, (bits & 8u) != 0u),
                                                       float4(float(seen) * asfloat(0x33800000u)), let);
@@ -212,7 +212,7 @@ void levelsComplexTile<let N : uint, let RARE : bool>(uint3 group, uint lane) {
                     [ForceUnroll] for (uint f = 0u; f < kFragments; ++f) {
                         const uint4 c = mulFixed4(top.f.color[f], e.fixed);
                         m[f] = any(c != 0u) ? top.f.mask[f] : uint2(0u);
-                        d[f] = Drawn(c, 1.0f, e.blend);
+                        d[f] = Drawn(c, float4(1.0f), e.blend);
                     }
                     top = below[--depth];
                 }

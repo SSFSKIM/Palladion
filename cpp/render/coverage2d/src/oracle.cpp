@@ -412,7 +412,7 @@ class Folder {
 
 WalkPaint walk_paint(const Paint& paint, const Paints& of, int x, int y) {
   const C4 color = colour_at(paint, of, x, y);
-  return {color, keep_of(paint, color), paint.blend(), paint.entity};
+  return {color, keep_of(paint, of, color, x, y), paint.blend(), paint.entity};
 }
 
 void step(PixelWalk& walk, uint32_t border, const GroupTable& groups) {
@@ -1144,7 +1144,9 @@ Cells cells_of(Coverage coverage, const Paints& paints, const CellMean& how) {
   const bool linear = how.colour && how.linear;
   walk_record(coverage, paints, linear, [&](int left, int y, uint32_t same, const PixelWalk& walk, uint32_t inside) {
     C4 c;
-    if (!linear) {
+    if (how.points) {
+      for (size_t k = 0; k < 4; ++k) c[k] = uint32_t((1 - double(walk.keep()[k])) * 65535 + .5);
+    } else if (!linear) {
       c = walk.color();
       for (uint32_t& v : c) v = sixteen(v);
     } else {

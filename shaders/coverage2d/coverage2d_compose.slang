@@ -107,14 +107,14 @@ struct Points {
         keep = float4(based() ? 0.0f : 1.0f);
         entity = 0u;
     }
-    [mutating] void cover(uint bits, float k, Row row) {
+    [mutating] void cover(uint bits, float4 k, Row row) {
         if ((bits & 1u) != 0u) {
-            keep.x *= k;
+            keep.x *= k.x;
             entity = row.entity();
         }
-        if ((bits & 2u) != 0u) keep.y *= k;
-        if ((bits & 4u) != 0u) keep.z *= k;
-        if ((bits & 8u) != 0u) keep.w *= k;
+        if ((bits & 2u) != 0u) keep.y *= k.y;
+        if ((bits & 4u) != 0u) keep.z *= k.z;
+        if ((bits & 8u) != 0u) keep.w *= k.w;
     }
 };
 

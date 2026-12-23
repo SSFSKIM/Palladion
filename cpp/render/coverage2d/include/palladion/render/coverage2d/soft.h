@@ -10,6 +10,8 @@
 //    blur more than kUneven times as wide as it is narrow (0 along one axis) has no grid of its own and is always narrow.
 //  * A blur in linear light is done there; its cells are then encoded, so they are read as all others are. The narrow
 //    one's mean goes back to the frame's own as the blur goes to nothing.
+//  * Over 3D (`points`) a picture's alpha is also read at the four positions of a pixel's samples: from the kept one at
+//    those places, from cells of their own beside the narrow one's.
 //  * A picture inside another content lies in that one's cells as in a frame's pixels.
 #pragma once
 #include <memory>
@@ -41,6 +43,11 @@ struct CellsJob {
   CellMean mean;
   std::vector<Tap> along, across;  // the two passes; none: no blur
   bool kept = false;               // to be read through the spline
+  struct Points {
+    std::vector<Tap> along, across;
+    uint32_t sharp;  // 2^-16
+  };
+  std::optional<Points> points;  // instead of the picture, its alphas at the four positions of 3D samples (points_of)
   ir::Hash name() const;
 };
 
@@ -82,7 +89,7 @@ std::optional<std::array<double, 4>> picture_box(const scene::Draw2& draw, const
 // A draw painted by a blurred picture or an image (paint_image), as paint_of's others. `px` takes the draw's geometry to pixels, y down. Where the
 // picture shows nothing, or no part of it is in the frame, the paint is clear.
 Paint paint_picture(const scene::Draw2& draw, const scene::Affine2d& px, int width, int height, const CpuResources& resources,
-                    SoftStore& store, std::vector<PlacedPicture>& pictures);
+                    SoftStore& store, std::vector<PlacedPicture>& pictures, bool points = false);
 
 // The pixels it can show in, as a path in pixels, y down: the geometry of a draw that is the whole of it.
 scene::Path32 whole_path(const PlacedPicture& picture);

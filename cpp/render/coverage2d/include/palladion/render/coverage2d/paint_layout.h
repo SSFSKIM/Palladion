@@ -20,7 +20,7 @@
 #define PAINT_SPREAD(what) (((what) >> 8) & 3u)
 #define PAINT_OPAQUE 1024u
 // Its colour takes what few draws need: a gradient a pixel's mean or no colour somewhere, a blurred picture several
-// reads, an image. A kernel that knew how would hold registers for it at every pixel and draw all others slowly, so tiles
+// reads or four alphas, an image. A kernel that knew how would hold registers for it at every pixel and draw all others slowly, so tiles
 // with such a paint are drawn by a kernel of their own.
 #define PAINT_RARE 2048u
 #define PAINT_BITS(what) (((what) >> 12) & 15u)  // a gradient's list has 1 << that many cells
@@ -33,6 +33,7 @@
 // A blurred picture's:
 #define PICTURE_COLOUR 0x10000u   // four channels, not an alpha alone
 #define PICTURE_INVERSE 0x20000u  // one less the alpha
+#define PICTURE_POINTS 0x40000u   // over 3D: what it lets through differs at the four positions of its samples
 
 // schema::BlendMode and schema::Spread.
 #define BLEND_NORMAL 0u
@@ -71,7 +72,7 @@
 // A blurred picture's place. Cells are 16 bits a channel, 65535 being one: an alpha alone two to a word, low half first, or
 // premultiplied and encoded, red and green in a word, blue and alpha in the next; each row begins a word. They
 // follow in the table. What a pixel of a kept picture needs comes first, four words at a time. Binary32 unless said.
-#define PICTURE_WORDS 20
+#define PICTURE_WORDS 24
 #define PICTURE_KEPT 0     // the word of the kept picture's cells; 0: none, and PICTURE_SHARE is not read
 #define PICTURE_SIZE 1     // its width | its height << 16
 #define PICTURE_FROM 2     // u and v, in its cells, at pixel 0's first read, less a cell
@@ -84,6 +85,11 @@
 #define PICTURE_STEP 16    // along u and v: from one read to the next
 #define PICTURE_READS 18   // whole: of the kept picture, along the pixel's longer side
 #define PICTURE_PER 19     // 1 / reads
+#define PICTURE_POINTS_AT 20  // with PICTURE_POINTS, the word of the narrow one's alphas at the positions: as many cells, of four channels
+
+// The four positions of a pixel's 3D samples, from its middle.
+#define POINTS_X {-0.125f, 0.375f, -0.375f, 0.125f}
+#define POINTS_Y {-0.375f, -0.125f, 0.125f, 0.375f}
 
 // An image's place. Its copies follow in the table, each half as wide and high as the one before
 // it, rounded up: a pixel a word, premultiplied, encoded, eight bits a channel from red up, with IMAGE_BEFORE pixels of

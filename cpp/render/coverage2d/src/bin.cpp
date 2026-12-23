@@ -981,7 +981,7 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     U original = index++;
     const auto to_px = d->gradient || d->picture ? to_pixels(*d,s.header,px,width,height) : scene::Affine2d{};
     if (d->picture && !soft) soft = &own.emplace();
-    const Paint paint = d->picture ? paint_picture(*d,to_px,width,height,resources,*soft,pictures) : paint_of(*d,to_px,width,height,gradients);
+    const Paint paint = d->picture ? paint_picture(*d,to_px,width,height,resources,*soft,pictures,s.over_scene) : paint_of(*d,to_px,width,height,gradients);
     if ((d->color[3]*d->opacity == 0 && !clips) || at < hidden) continue;
     plain = plain && paint.plain();
     const auto& ref = d->geometry;

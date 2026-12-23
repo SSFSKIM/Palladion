@@ -162,7 +162,7 @@ class PaintScenes {
     view.background = {.1f, .3f, .2f};
     view.frame_size = {float(width), float(height)};
     db.view(view);
-    db.overlay_step(std::move(all), std::nullopt, any && !three ? std::optional(view.background) : std::nullopt);
+    db.overlay_step(std::move(all), std::nullopt, any && !three ? std::optional(view.background) : std::nullopt, {}, three);
     return {std::move(name), db.finish(), width, height};
   }
 

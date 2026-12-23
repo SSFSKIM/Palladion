@@ -65,6 +65,7 @@ struct ImageCopy;  // image.h
 struct PlacedPicture {
   std::array<uint32_t, IMAGE_WORDS> place{};    // PICTURE_WORDS of them, or an image's; the words of the table in it are the table's to fill
   std::shared_ptr<const Cells> kept, narrow;    // either may be missing
+  std::shared_ptr<const Cells> points;          // the narrow one's alphas at the four positions, with PICTURE_POINTS
   std::array<std::shared_ptr<const ImageCopy>, 2> copies;  // of an image, whose place it then is
   std::array<int, 4> reach{};                   // the pixels it can show in: from, up to
 };
@@ -121,8 +122,8 @@ C4 to_linear(const C4& encoded);
 C4 to_encoded(const C4& linear);
 C4 blend(uint32_t mode, const C4& below, const C4& colour);
 inline bool replaces(uint32_t mode, const C4& colour) { return mode == BLEND_NORMAL && colour[3] == 1u << 24; }
-// What it lets through of the 3D scene where it covers.
-float keep_of(const Paint& paint, const C4& colour);
+// What it lets through of the 3D scene where it covers, at the four positions of a pixel's samples.
+std::array<float, 4> keep_of(const Paint& paint, const Paints& of, const C4& colour, int x, int y);
 
 // What follows the `row_words` of a table's rows: each gradient's place and each list once.
 struct PaintTable {

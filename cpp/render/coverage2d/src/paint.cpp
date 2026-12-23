@@ -699,6 +699,42 @@ std::array<float, 4> read(const PlacedPicture& p, uint32_t what, int x, int y) {
   return out;
 }
 
+// A picture's alphas at the four positions of 3D samples.
+std::array<float, 4> alphas(const PlacedPicture& p, int x, int y) {
+  const std::span<const uint32_t> w = p.place;
+  const auto real = [&](size_t at) { return std::bit_cast<float>(w[at]); };
+  constexpr std::array<float, 4> kx POINTS_X, ky POINTS_Y;
+  constexpr std::array<float, 3> kPoint{};
+  const float share = p.kept ? real(PICTURE_SHARE) : 0.f;
+  std::array<float, 4> out{};
+  if (p.kept) {
+    const std::array<uint32_t, 2> size{p.kept->width, p.kept->height};
+    const float middle = .5f * float(w[PICTURE_READS] - 1);
+    std::array<float, 2> at;
+    for (size_t i = 0; i < 2; ++i)
+      at[i] = ((real(PICTURE_TURN + i) * float(x) + real(PICTURE_TURN + 2 + i) * float(y)) + real(PICTURE_FROM + i)) + middle * real(PICTURE_STEP + i);
+    for (size_t j = 0; j < 4; ++j) {
+      std::array<uint32_t, 2> first;
+      std::array<float, 2> part;
+      for (size_t i = 0; i < 2; ++i) {
+        const float to = (at[i] + real(PICTURE_TURN + i) * kx[j]) + real(PICTURE_TURN + 2 + i) * ky[j], whole = std::floor(to);
+        first[i] = uint32_t(std::clamp(whole, 0.f, float(size[i] - 3))), part[i] = to - whole;
+      }
+      out[j] = spline(*p.kept, first[0], first[1], part[0], part[1], kPoint, 3);
+    }
+  }
+  if (share != 1) {
+    const int64_t nx = int64_t(x) - int32_t(w[PICTURE_CORNER]), ny = int64_t(y) - int32_t(w[PICTURE_CORNER + 1]);
+    const bool inside = p.points && nx >= 0 && ny >= 0 && nx < p.points->width && ny < p.points->height;
+    for (uint32_t j = 0; j < 4; ++j) {
+      const float own = inside ? cell(p.points->at(uint32_t(nx), uint32_t(ny), j)) : 0.f;
+      out[j] = share == 0 ? own : share * out[j] + (1.f - share) * own;
+    }
+  }
+  for (float& c : out) c = std::clamp(c * kWhole, 0.f, 1.f);
+  return out;
+}
+
 }  // namespace
 
 C4 to_linear(const C4& c) { return straight(c, light_of); }
@@ -722,8 +758,15 @@ C4 colour_at(const Paint& p, const Paints& of, int x, int y) {
   return gradient_at(p.what, gradients[p.gradient], p.color[3], x, y);
 }
 
-float keep_of(const Paint& p, const C4& c) {
-  return p.plain() ? 1.f - p.color[3] : p.blend() == BLEND_PLUS ? 1.f : float(kOne - c[3]) * 0x1p-24f;
+std::array<float, 4> keep_of(const Paint& p, const Paints& of, const C4& c, int x, int y) {
+  const auto all = [](float v) { return std::array{v, v, v, v}; };
+  if (p.plain()) return all(1.f - p.color[3]);
+  if (p.blend() == BLEND_PLUS) return all(1);
+  const auto rest = [](uint32_t alpha) { return float(kOne - alpha) * 0x1p-24f; };
+  if (p.kind() != PAINT_PICTURE || !(p.what & PICTURE_POINTS)) return all(rest(c[3]));
+  auto r = alphas(of.pictures[p.gradient], x, y);
+  for (float& v : r) v = rest(fixed((p.what & PICTURE_INVERSE ? 1.f - v : v) * p.color[3]));
+  return r;
 }
 
 namespace {
@@ -829,6 +872,7 @@ PaintTable paint_table(const Paints& paints, size_t row_words) {
       w[to] = it->second, w[to + 1] = c->width | c->height << 16;
     };
     put(p.kept, PICTURE_KEPT), put(p.narrow, PICTURE_NARROW);
+    put(p.points, PICTURE_POINTS_AT);  // and their extent, the narrow one's
     t.pictures.push_back(place(PICTURE_WORDS));
     std::ranges::copy(std::span(w).first(PICTURE_WORDS), t.words.begin() + ptrdiff_t(t.pictures.back() - row_words));
   }

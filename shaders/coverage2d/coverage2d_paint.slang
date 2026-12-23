@@ -14,16 +14,16 @@
 // A draw at a pixel.
 struct Drawn {
     uint4 color;
-    float keep;  // what it lets through of a 3D sample it covers
+    float4 keep;  // what it lets through of a 3D sample it covers, by position
     uint mode;   // BLEND_*
     bool replaces() { return (PAINTS == 0 || mode == BLEND_NORMAL) && color.w == kOne; }
 };
 
 // A solid's: `v` its colour, `keep` 1 less its alpha.
 Drawn solidOf(uint4 v, float keep, uint what) {
-    Drawn r = { v, keep, BLEND_NORMAL };
+    Drawn r = { v, float4(keep), BLEND_NORMAL };
     if (PAINTS != 0) r.mode = PAINT_BLEND(what);
-    if (r.mode != BLEND_NORMAL) r.keep = r.mode == BLEND_PLUS ? 1.0f : float(kOne - v.w) * asfloat(0x33800000u);
+    if (r.mode != BLEND_NORMAL) r.keep = float4(r.mode == BLEND_PLUS ? 1.0f : float(kOne - v.w) * asfloat(0x33800000u));
     return r;
 }
 
@@ -343,6 +343,41 @@ uint4 pictureAt<let RARE : bool>(uint* table, Row row, uint2 pixel) {
     return fixed4Of(c * tint);
 }
 
+// What it paints with at the four positions of a pixel's 3D samples, with the draw's opacity.
+uint4 alphasAt(uint* table, Row row, uint2 pixel) {
+    static const float kx[4] = POINTS_X, ky[4] = POINTS_Y;
+    uint4* place = (uint4*)(table + row.at());
+    const uint what = row.what();
+    const bool colour = (what & PICTURE_COLOUR) != 0u;
+    const uint4 head = place[0];
+    const float share = head.x != 0u ? asfloat(place[PICTURE_SPREAD / 4].w) : 0.0f;
+    float4 a = float4(0.0f);
+    if (head.x != 0u) {
+        const float4 turn = asfloat(place[PICTURE_TURN / 4]);
+        const uint4 steps = place[PICTURE_STEP / 4];
+        const float2 middle = ((turn.xy * float(pixel.x) + turn.zw * float(pixel.y)) + asfloat(head.zw)) + (0.5f * float(steps.z - 1u)) * asfloat(steps.xy);
+        const float2 last = float2(float((head.y & 0xFFFFu) - 3u), float((head.y >> 16) - 3u));
+        const uint2 rows = rowsOf(head.x, head.y, colour);
+        [loop] for (uint j = 0u; j < 4u; ++j) {
+            const float2 at = (middle + turn.xy * kx[j]) + turn.zw * ky[j], whole = floor(at);
+            const uint2 cell = uint2(clamp(whole, float2(0.0f), last));
+            const Weights w = Weights(at - whole, float3(0.0f));
+            const float one = colour ? colourMean(table, rows, cell, w).w : alphaMean(table, rows, cell, w);
+            [ForceUnroll] for (uint k = 0u; k < 4u; ++k) if (k == j) a[k] = one;
+        }
+    }
+    if (share != 1.0f) {
+        const uint4 narrow = place[PICTURE_NARROW / 4];
+        const uint2 at = pixel - narrow.zw, points = place[PICTURE_POINTS_AT / 4].xy;
+        float4 own = float4(0.0f);
+        if (at.x < (points.y & 0xFFFFu) && at.y < (points.y >> 16)) own = colourOf(table, points.x + 2u * (at.y * (points.y & 0xFFFFu) + at.x));
+        a = share == 0.0f ? own : share * a + (1.0f - share) * own;
+    }
+    a = clamp(a * kWhole, float4(0.0f), float4(1.0f));
+    if ((what & PICTURE_INVERSE) != 0u) a = 1.0f - a;
+    return fixed4Of(a * asfloat(row.color.w));
+}
+
 #include "coverage2d_image.slang"
 
 uint4 blend(uint mode, uint4 d, uint4 s) {
@@ -392,12 +427,16 @@ Drawn drawnBy<let RARE : bool>(uint* table, Row row, uint2 pixel) {
     Drawn r;
     const uint what = row.what(), kind = what & 15u;
     r.color = row.color;
-    r.keep = row.keep();
+    r.keep = float4(row.keep());
     r.mode = PAINT_BLEND(what);
     if (kind == PAINT_PICTURE) r.color = pictureAt<RARE>(table, row, pixel);
     else if (RARE && kind == PAINT_IMAGE) r.color = imageAt(table, row, pixel);
     else if (kind != PAINT_SOLID) r.color = gradientAt<RARE>(table, row, pixel);
-    if ((what & 255u) != 0u) r.keep = r.mode == BLEND_PLUS ? 1.0f : float(kOne - r.color.w) * asfloat(0x33800000u);
+    if ((what & 255u) != 0u) {
+        uint4 alpha = uint4(r.color.w);
+        if (RARE && kind == PAINT_PICTURE && (what & PICTURE_POINTS) != 0u) alpha = alphasAt(table, row, pixel);
+        r.keep = r.mode == BLEND_PLUS ? float4(1.0f) : float4(kOne - alpha) * asfloat(0x33800000u);
+    }
     return r;
 }
 #else

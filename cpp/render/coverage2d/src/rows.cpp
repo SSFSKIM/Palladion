@@ -137,7 +137,7 @@ std::vector<std::array<uint64_t, 2>> row_hashes(const scene::FrameDescription& f
   const float px = float(width) / frame.view->frame_size[0];
   std::vector<uint32_t> scratch(rest.begin(), rest.end());
   if (s.base) Words{scratch}.all(base_colour(*s.base));
-  scratch.push_back(2);  // the tiles' words end in 1
+  scratch.push_back(2 + 2 * s.over_scene);  // the tiles' words end in 1
   std::vector<std::array<uint64_t, 2>> rows(size_t((height + kTile - 1) / kTile), hash(scratch));
   // A draw in groups has them in its hash: which they are, their values, and whether it is their picture, clip or mask.
   struct Open {

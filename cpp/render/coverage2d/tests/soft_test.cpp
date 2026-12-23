@@ -8,6 +8,7 @@
 #include <random>
 
 #include "palladion/render/coverage2d/soft.h"
+#include "palladion/render/tier0/pattern.h"
 #include "palladion/scene/pictures.h"
 
 namespace palladion::render::coverage2d {
@@ -42,13 +43,13 @@ Draw2 soft(std::vector<Draw2> content, std::array<double, 2> sigma, const scene:
   return d;
 }
 // A frame whose units are pixels, the origin in its middle, y up.
-Overlay draw(std::vector<Draw2> draws, int W, int H, SoftStore* store = nullptr, std::vector<scene::DrawGroup> groups = {}) {
+Overlay draw(std::vector<Draw2> draws, int W, int H, SoftStore* store = nullptr, std::vector<scene::DrawGroup> groups = {}, bool over_scene = false) {
   scene::DescriptionBuilder b;
   scene::View v;
   v.frame_size = {float(W), float(H)};
   v.steps.emplace_back();
   b.view(std::move(v));
-  b.overlay_step(std::move(draws), std::nullopt, std::nullopt, std::move(groups));
+  b.overlay_step(std::move(draws), std::nullopt, std::nullopt, std::move(groups), over_scene);
   const CpuFrame frame(b.finish(), W, H, {}, .05f, Keys::Write, nullptr, nullptr, store);
   CpuExecutor by;
   return frame.sizes(0, by).finish();
@@ -173,6 +174,41 @@ TEST(Soft, LinearLightIsTheGaussianOfLight) {
     }
     EXPECT_LT(most, 1) << px;
   }
+}
+
+// The most that the alpha at one of the four positions of 3D samples is off, in codes of 255.
+double worst_point(const Case& c) {
+  const auto& r = c.rect;
+  const Overlay got = draw({soft({box(float(r[0]), float(r[1]), float(r[2]), float(r[3]))}, c.sigma, c.m, Vec4{0, 0, 0, 1})}, 96, 64, nullptr, {}, true);
+  constexpr std::array<float, 4> kx POINTS_X, ky POINTS_Y;
+  double most = 0;
+  for (int y = 0; y < 64; ++y)
+    for (int x = 0; x < 96; ++x) {
+      const Y5& p = got.pixels[size_t(y) * 96 + size_t(x)];
+      for (size_t j = 0; j < 4; ++j) {
+        const double alpha = half(p[2 + j / 2] >> (16 * (j % 2)) & 0xffff);
+        most = std::max(most, std::fabs(alpha - c.at(x + .5 + double(kx[j]) - 48, 32 - y - .5 - double(ky[j]))) * 255);
+      }
+    }
+  return most;
+}
+
+TEST(Soft, OverASceneItsAlphaIsReadAtTheSamples) {
+  constexpr std::array<float, 4> kx POINTS_X, ky POINTS_Y;
+  for (size_t j = 0; j < 4; ++j) {
+    EXPECT_EQ(kx[j] + .5f, tier0::standard_4x()[j].x);
+    EXPECT_EQ(ky[j] + .5f, tier0::standard_4x()[j].y);
+  }
+  const auto at = [](double px, double degrees) { return Case{{-20.3, -9.1, 15.2, 11.4}, {1, 1}, turned(degrees, px, px, .37, .21)}; };
+  for (const double degrees : {0., 25.})
+    for (const double px : {1.3, 2., 5.}) EXPECT_LT(worst_point(at(px, degrees)), 1) << px << " px, " << degrees << " degrees";
+  // The narrow one's few taps, a pixel apart, are what is left.
+  EXPECT_LT(worst_point(at(1, 0)), 10);
+  EXPECT_LT(worst_point(at(1.1, 25)), 10);
+  EXPECT_LT(worst_point(at(.6, 0)), 25);
+  EXPECT_LT(worst_point(at(.3, 25)), 60);
+  // Without a blur each position is in or out.
+  EXPECT_EQ(worst_point({{-20.3, -9.1, 15.2, 11.4}, {0, 0}, turned(0, 1, 1, 0, 0)}), 0);
 }
 
 TEST(Soft, AGroupsOpacityReachesThePicture) {

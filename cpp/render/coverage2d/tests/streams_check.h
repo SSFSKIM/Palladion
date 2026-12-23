@@ -91,8 +91,8 @@ inline Seen check_streams(const CpuStep& step) {
         hold(w[at] % 4 == 0 && w[at + 1] == (c->width | c->height << 16), "a picture's extent differs");
         hold(std::ranges::equal(std::span(paints).subspan(w[at], c->words.size()), c->words), "a picture's cells differ");
       };
-      cells(picture.kept, PICTURE_KEPT), cells(picture.narrow, PICTURE_NARROW);
-      hold(std::equal(w + PICTURE_FROM, w + PICTURE_NARROW, picture.place.begin() + PICTURE_FROM) && std::equal(w + PICTURE_CORNER, w + PICTURE_WORDS, picture.place.begin() + PICTURE_CORNER), "a picture's place differs");
+      cells(picture.kept, PICTURE_KEPT), cells(picture.narrow, PICTURE_NARROW), cells(picture.points, PICTURE_POINTS_AT);
+      hold(std::equal(w + PICTURE_FROM, w + PICTURE_NARROW, picture.place.begin() + PICTURE_FROM) && std::equal(w + PICTURE_CORNER, w + PICTURE_POINTS_AT, picture.place.begin() + PICTURE_CORNER), "a picture's place differs");
       continue;
     }
     if (draws[i].kind() != PAINT_SOLID) {
