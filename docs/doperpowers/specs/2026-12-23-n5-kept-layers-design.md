@@ -108,12 +108,12 @@ The 14 layers as one step. A frame drawn alone has the same bytes, and a frame w
 | ms | 1080p | 4K |
 |---|---|---|
 | the trial's kernel, which only reads (a pan) | 0.52 | 1.39 |
-| a pan | 0.46 to 0.53 | 1.5 to 1.65 |
-| a zoom | 0.46 to 0.70 | 1.5 |
-| turning | 0.92 | |
+| a pan | 0.48 | 1.54 |
+| a pan in which the picture's figures are drawn anew, between ten layers and three; their coverage by the CPU | 0.72 | 2.07 |
+| the same, their coverage by the GPU | 1.09 | 2.89 |
 | a pan before, the layers binned as other draws are | 1.64 | 4.04 |
 
-The clocks fell below their hold at times in this run, so these are upper bounds.
+With clocks that fell below their hold at times, a zoom took 0.46 to 0.70 and turning 0.92 at 1080p.
 
 ## Open, and what settles it
 

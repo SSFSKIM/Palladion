@@ -34,7 +34,6 @@ std::shared_ptr<const LayerStack> layer_stack(const std::shared_ptr<const scene:
     ++set_apart.at(g.first), --set_apart.at(g.last);
     open.push_back(g.last);
   }
-  SoftStore none;  // a kept layer's paint asks it nothing
   int apart = 0, clips = 0;
   for (size_t i = 0; i < s.draws.size(); ++i) {
     const scene::Draw2& d = *s.draws[i];
@@ -46,9 +45,9 @@ std::shared_ptr<const LayerStack> layer_stack(const std::shared_ptr<const scene:
     }
     if (!(d.color[3] * d.opacity > 0) || !scene::composed_shows(d, s.header)) continue;
     if (auto view = layers.of(d); view && d.blend == schema::BlendMode::Normal) {
-      const bool turned = view->place[LAYER_TURNED] != 0;
-      paints[i] = paint_picture(d, {}, 0, 0, {}, none, out->pictures, false, std::move(view));
-      if (paints[i].kind() == PAINT_LAYER) what[i] = Layer, out->turned = out->turned || turned;
+      if (!view->shows()) continue;
+      what[i] = Layer, out->turned = out->turned || view->place[LAYER_TURNED] != 0;
+      paints[i] = paint_layer(d, std::move(view), out->pictures);
       continue;
     }
     what[i] = Other;
