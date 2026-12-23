@@ -2403,6 +2403,7 @@ class Build {
       else if (pp.reads != 1 || found != 1) why = "it has " + std::to_string(pp.reads) + " readers, not one";
       else if (pp.root) why = "it is a root";
       else if (pp.offset_read || pp.place_read) why = "it is read at an offset, by other frames";
+      else if (pp.context_read) why = "it is read as a whole picture, which its reader's frame says nothing of";
       else if (ans.asked && ans.answer != Answer::Keep) why = std::string("it is stored shared (") + name(ans.answer) + ")";
       else if (carried_anywhere(q)) why = "a retry carries it";
       else if (!whole_pieces(q)) why = "it is in parts";

@@ -177,6 +177,10 @@ class GraphBuilder {
   /// are), the reader's frame plus the element's offset for another frame's node and its own inputs.
   NodeRef add(std::string_view kind, Params params, std::vector<std::vector<Input>> inputs = {}, std::string place = {},
               std::int32_t frame = 0);
+  /// Adds what the picture of `g` reads, and the picture itself, which it gives back for any node to read. `g` is a graph
+  /// of this builder's registry; its roots, and the outputs under them, are left out. One that holds a node of another
+  /// frame is refused when this graph is built: equal nodes are merged in it, and their places and frames are lost.
+  NodeRef graft(const Graph& g);
   void picture(NodeRef n) { picture_ = n; }
   void root(RootKind kind, NodeRef n) { roots_.push_back({kind, n.index}); }
   BuildResult build() const;
@@ -191,6 +195,7 @@ class GraphBuilder {
   };
   const RegistrySnapshot* registry_;
   std::vector<Added> added_;
+  bool grafted_neighbours_ = false;  // a graph given to graft held a node of another frame
   std::optional<NodeRef> picture_;
   std::vector<Root> roots_;
 };

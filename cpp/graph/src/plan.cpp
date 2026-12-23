@@ -768,7 +768,7 @@ std::string Plan::print() const {
     o += "product " + std::to_string(i) + " node " + std::to_string(p.node) + (p.port == Port::Ids ? " ids" : " main") +
          " form " + p.form + " " + storage_name(p.storage) + " reads " + std::to_string(p.reads) +
          (p.root ? " root" : "") + (p.offset_read ? " offset-read" : "") + (p.place_read ? " place-read" : "") +
-         (p.recyclable ? " recyclable" : "") + "\n";
+         (p.context_read ? " context-read" : "") + (p.recyclable ? " recyclable" : "") + "\n";
   }
   for (std::size_t i = 0; i < chains.size(); ++i) {
     o += "chain " + std::to_string(i) + " " + chains[i].id + " nodes";
@@ -883,7 +883,7 @@ void runs(Plan& P, const GraphShape& s, const std::vector<const NodeKind*>& kind
     for (std::size_t k = 0; k + 1 < nodes.size(); ++k) {
       const std::uint32_t q = *P.nodes[nodes[k]].main;
       const PlanProduct& pp = P.products[q];
-      if (pp.reads != 1 || pp.root || pp.offset_read) continue;
+      if (pp.reads != 1 || pp.root || pp.offset_read || pp.context_read) continue;
       run.order.push_back(q);
       if (pp.storage == Storage::Shared) run.shared.push_back(q);
     }
@@ -1173,7 +1173,8 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
     m.reads = std::uint32_t(readers[i].size());
     m.offset_read = sn.offset_read;
     m.place_read = sn.place_read;
-    const bool shared = kinds[i]->reuse == Reuse::Shared || sn.offset_read || sn.place_read;
+    for (const auto& [r, p, e] : readers[i]) m.context_read |= kinds[r]->inputs[p].other_contexts;
+    const bool shared = kinds[i]->reuse == Reuse::Shared || sn.offset_read || sn.place_read || m.context_read;
     m.storage = shared ? Storage::Shared : Storage::Local;
     if (const Form* f = reg.form(m.form); f && f->surface) m.storage = Storage::Local;
     pn.main = std::uint32_t(P.products.size());
@@ -1203,7 +1204,8 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistryS
       const auto q = *P.nodes[node].main;
       const auto& product = P.products[q];
       const Form* form = reg.form(product.form);
-      if (product.reads != 1 || product.root || product.offset_read || !form || form->surface || form->rounding.empty())
+      if (product.reads != 1 || product.root || product.offset_read || product.context_read || !form || form->surface ||
+          form->rounding.empty())
         return false;
       c.elides.push_back(q);
       if (product.storage == Storage::Shared) c.shared.push_back(q);

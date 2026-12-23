@@ -364,6 +364,44 @@ std::vector<std::string> ids_keys_of(const Graph& g) {
   return out;
 }
 
+// What a picture reads, added to another graph, is the same nodes under the same hashes: with the roots of the graph it
+// came from, the same graph. A node nothing under the picture reads stays behind, and one that both have is one node.
+TEST(TodaysGraph, AGraftedPictureIsTheSamePicture) {
+  const RegistrySnapshot& r = registry();
+  const Graph g = eight_step_graph(r);
+  GraphBuilder b(r);
+  const NodeRef c = b.graft(g);
+  b.picture(c);
+  add_roots(b, c, {{OutputKind::Rgba8}, true, true});
+  const BuildResult again = b.build();
+  ASSERT_TRUE(again.graph) << all(again);
+  EXPECT_EQ(keys_of(*again.graph), keys_of(g));
+
+  GraphBuilder twice(r);
+  const NodeRef one = twice.graft(g), two = twice.graft(g);
+  twice.picture(two);
+  const BuildResult both = twice.build();
+  ASSERT_TRUE(both.graph) << all(both);
+  EXPECT_EQ(both.graph->resolved(one), both.graph->resolved(two));
+  EXPECT_EQ(both.graph->nodes().size(), g.nodes().size() - 1) << "all but its output";
+}
+
+TEST(TodaysGraph, AGraftedPictureReadsNoOtherFrame) {
+  GraphBuilder g(registry());
+  const auto at = [&](std::int32_t frame, float radius) {
+    return g.add("t.blur", {Value::f32(radius)}, {{Input::of(g.add("t.fill", {Value::u32(1)}, {}, {}, frame))}}, "src", frame);
+  };
+  const NodeRef now = at(0, 1), before = at(-1, 2);
+  g.picture(g.add("t.temporal", {Value::f32(1)}, {{Input::of(now)}, {Input::frame(-1, "src", before)}, {Input::absent()}}));
+  const BuildResult built = g.build();
+  ASSERT_TRUE(built.graph) << all(built);
+  GraphBuilder b(registry());
+  b.picture(b.graft(*built.graph));
+  const BuildResult refused = b.build();
+  EXPECT_FALSE(refused.graph);
+  EXPECT_NE(all(refused).find("another frame's node"), std::string::npos) << all(refused);
+}
+
 // Which list elements' ids a kind reads (kind.h, PortDecl::ids_reads) enters no hash. A compatibility test, which passes
 // on the commit before the declaration existed as after it: the eight-step graph's node hashes, frame key and main
 // product keys are pinned at that commit, and each ids port's product key beside them.

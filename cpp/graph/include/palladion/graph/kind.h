@@ -91,6 +91,11 @@ struct PortDecl {
   /// Reads products of other frames, each element at a stated offset in frames (never zero, B19). A frame outside the
   /// scene's own frame range has no product: the element is then absent, whatever range a job asks for.
   bool other_frames = false;
+  /// Reads whole pictures, which may be made apart from the frame that reads them. What it reads has shared storage
+  /// whatever its own kind says (plan.h, Storage): the resolver is asked, and frames that read an equal one draw it once.
+  /// No fused form reaches through the port, and no region is granted through it: a work takes its data from its last
+  /// link's frame. It reads no ids, declares `All`, and is no port that reads other frames.
+  bool other_contexts = false;
   /// The elements whose ids the kind reads, where its own ids are demanded. The walk that demands ids follows only
   /// these from a node (plan.h), and an implementation is bound the ids of these alone: a fragment naming another
   /// element's ids is refused when it is lowered, and on the Step axis an undeclared element's ids are bound to nothing.

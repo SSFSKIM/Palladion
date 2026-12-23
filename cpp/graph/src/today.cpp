@@ -116,6 +116,14 @@ Params expr_surface_params(const scene::Kernel& k) {
           Value::f32s(k.domain),     Value::u32(k.leaf_count),   Value::u32(steps),       Value::of(hash(k.params))};
 }
 
+void add_roots(GraphBuilder& b, NodeRef picture, const TodayRoots& roots) {
+  // One node per output asked for; the cache write roots the rgba8 node, the frames output's when both are asked (one
+  // node: equal hashes merge).
+  for (OutputKind o : roots.outputs) b.root(RootKind::Output, b.add(output_kind_id(o), {}, {{Input::of(picture)}}));
+  if (roots.cache_write) b.root(RootKind::CacheWrite, b.add(output_kind_id(OutputKind::Rgba8), {}, {{Input::of(picture)}}));
+  if (roots.ids) b.root(RootKind::Ids, picture);
+}
+
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots) {
   GraphBuilder b(registry);
   const scene::View& view = *d.view;
@@ -179,11 +187,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
                  {std::move(view_in), std::move(overlay_in)});
   }
   b.picture(comp);
-  // One node per output asked for, each reading the picture; the cache write roots the rgba8 node, the frames output's
-  // when both are asked (one node: equal hashes merge).
-  for (OutputKind o : roots.outputs) b.root(RootKind::Output, b.add(output_kind_id(o), {}, {{Input::of(comp)}}));
-  if (roots.cache_write) b.root(RootKind::CacheWrite, b.add(output_kind_id(OutputKind::Rgba8), {}, {{Input::of(comp)}}));
-  if (roots.ids) b.root(RootKind::Ids, comp);
+  add_roots(b, comp, roots);
   return b.build();
 }
 

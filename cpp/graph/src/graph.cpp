@@ -217,6 +217,30 @@ NodeRef GraphBuilder::add(std::string_view kind, Params params, std::vector<std:
   return {std::uint32_t(added_.size() - 1)};
 }
 
+NodeRef GraphBuilder::graft(const Graph& g) {
+  const std::vector<Node>& nodes = g.nodes();
+  // Inputs come before their reader, so one walk back from the picture finds what it reads, and one forward adds it.
+  std::vector<std::uint8_t> read(g.picture_index() + 1, 0);
+  read.back() = 1;
+  for (std::uint32_t i = g.picture_index() + 1; i-- > 0;)
+    if (read[i])
+      for (const auto& port : nodes[i].inputs)
+        for (const Input& in : port)
+          if (const auto from = producer(in)) read[*from] = 1;
+  std::vector<NodeRef> added(read.size());
+  for (std::uint32_t i = 0; i < read.size(); ++i) {
+    if (!read[i]) continue;
+    const Node& n = nodes[i];
+    grafted_neighbours_ |= n.frame != 0;
+    std::vector<std::vector<Input>> inputs = n.inputs;
+    for (auto& port : inputs)
+      for (Input& in : port)
+        if (producer(in)) in.node = added[in.node.index];
+    added[i] = add(n.kind->id, n.params, std::move(inputs), n.place, n.frame);
+  }
+  return added.back();
+}
+
 BuildResult GraphBuilder::build() const {
   BuildResult result;
   std::vector<GraphError>& errors = result.errors;
@@ -230,6 +254,7 @@ BuildResult GraphBuilder::build() const {
   };
 
   // Wiring: every node names a registered kind and matches its declaration; inputs read earlier nodes.
+  if (grafted_neighbours_) wiring(std::nullopt, {}, "a grafted picture reads another frame's node");
   std::vector<const NodeKind*> kinds(added_.size(), nullptr);
   std::map<std::pair<std::string, std::int32_t>, std::uint32_t> places;  // (place, frame) -> the node
   for (std::uint32_t i = 0; i < added_.size(); ++i) {
