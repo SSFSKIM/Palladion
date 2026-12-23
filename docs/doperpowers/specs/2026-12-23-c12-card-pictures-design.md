@@ -47,7 +47,7 @@ Of 29 cards in `branch`, 17 never change their content and hold nearly all the a
 
 **9. What is asked of the package.** The snapshot's card gains its groups, in the form an overlay step has them, and the word of rule 2. Then strokes, gradients, pictures, blends, clips, masks and groups on a card are no longer refused. A screen-width line or grain fixed to the screen makes a card one that changes.
 
-**10. Its shadow.** The picture's alpha is the card's shape for light as well: opaque tiles are geometry to a shadow, the partly covered ones let through what the alpha at the hit does. That reader has no footprint on the screen and takes the picture's nearest cell. `3d-light` builds it; the format reserves nothing more for it.
+**10. Its shadow.** The picture's alpha is the card's shape for light as well, but not the camera's picture: that one follows the camera's distance and holds only what is in view, so a shadow made of it would have blocks, change with the camera, and miss a card behind it. A card that casts has a picture for light: whole, at cells that follow from the card's size alone (512 along the longer side to begin with), made when its content changes. It is another name of `engine.layer2d`, in the same words. A ray stops at the card's one quad, reads the tile's word and, where that is neither empty nor opaque, the alpha there; a shadow map drops what is below a level. `3d-light` builds that reader and asks for the mean alpha a tile. Which cards cast is the author's to say (`casts_shadows`, not unless asked).
 
 **11. Entities.** An entry has the card's entity. A frame asked for its entities (selection, checks) draws them as today, path by path, beside the picture.
 
