@@ -111,6 +111,28 @@ def test_curl_and_keys():
     assert abs(w.sum() - 1) < 1e-12 and np.allclose(R.between(.5, [0, .5, 1]), [0, 1, 0])
 
 
+def test_walk_plants_its_feet():
+    for D in (.5, 1, 3.7, -4.2, 9):
+        w = R.Walk(D)
+        Q = np.linspace(0, w.end, 6001)
+        for side in (0, 1):
+            a, pitch = zip(*[w.foot(side, q) for q in Q])
+            a, pitch = np.stack(a), np.array(pitch)
+            way = 1 if D > 0 else -1
+            p = pitch * way
+            sole = lambda x: a + np.stack([way * (x * np.cos(p) + w.ankle * np.sin(p)), x * np.sin(p) - w.ankle * np.cos(p)], -1)
+            heel, ball = sole(-w.heel), sole(w.ball)
+            low = np.minimum(heel[:, 1], ball[:, 1])
+            assert low.min() > -1e-9, (D, side, low.min())
+            assert np.abs(np.diff(a, axis=0)).max() < .02 * max(1, abs(w.S)), (D, side)  # no jump
+            for part in (heel, ball):  # what touches the ground does not slide
+                on = (part[:-1, 1] < 1e-9) & (part[1:, 1] < 1e-9)
+                assert np.abs(np.diff(part[:, 0]))[on].max(initial=0) < 1e-9, (D, side)
+            assert abs(a[0, 0]) < 1e-9 and abs(a[-1, 0] - D) < 1e-9
+        b = np.array([w.body(q) for q in Q])
+        assert abs(b[-1] - D) < 1e-9 and np.diff(b, 2).max() < 1e-4
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"):

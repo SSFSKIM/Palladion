@@ -389,3 +389,101 @@ class LooseChain:
                 b, w = p, d
         self.root, self.way = root, angle
         return np.concatenate([[root], self.P])
+
+
+# -- walking ------------------------------------------------------------------------------------
+
+
+@dataclass
+class Walk:
+    """A walk of `distance` along the ground from standing to standing, as a function of `q`, the steps taken so far:
+    0 at the start, `steps + 1` at the end (the last one closes the feet). Nothing here is a function of time, so any
+    ease of q in time keeps the planted foot planted.
+
+    A foot is given by its heel's and ball's ground line: `foot(side, q)` returns the ankle and the foot's pitch
+    (positive: toes up). It lands on the heel, rolls flat, stands, rolls up over the ball and swings."""
+
+    distance: float
+    stride: float = .9         # the length of one step
+    ankle: float = .12         # its height over the sole
+    heel: float = .09          # from the ankle back to the heel, along the sole
+    ball: float = .16          # and forward to the ball
+    lift: float = .13          # the sole's height at the top of a swing
+    toes_up: float = .38       # the pitch at contact
+    toes_off: float = -.75     # and when the toes leave
+    bounce: float = .05        # how far the hips sink after a contact, and rise as the legs pass
+    lean: float = .07
+    swing: float = .5          # the arms' swing, to either side
+    double: float = .24        # the share of a step with both feet on the ground
+
+    def __post_init__(self):
+        self.steps = max(1, round(abs(self.distance) / self.stride))
+        self.S = self.distance / self.steps
+        self.end = self.steps + 1.0
+
+    def body(self, q):
+        """How far the body has come: at rest at both ends, midway between the feet at each contact."""
+        n, q = self.steps, min(max(q, 0.0), self.end)
+        if q < 1:
+            return self.S * q * q / 2
+        if q > n:
+            return self.S * (n - (n + 1 - q) ** 2 / 2)
+        return self.S * (q - .5)
+
+    def _swing(self, side, q):
+        """The swing in progress or next of the foot that takes steps side+1, side+3, ...: its number, its share
+        done, and where it starts and ends."""
+        q = min(max(q, 0.0), self.end)
+        k = side + 1
+        while k + 2 <= self.end and q >= k + .5:  # it has come down flat: its next one is ahead
+            k += 2
+        a, b = max(k - 2, 0), min(k, self.steps)
+        return k, a * self.S, b * self.S
+
+    def foot(self, side, q):
+        k, x0, x1 = self._swing(side, q)
+        roll, off, on = k - 1 - .25, k - 1 + self.double, float(k)  # the heel rises, the toes leave, the heel lands
+        if k == 1:
+            roll = 0.0
+        far = abs(x1 - x0) / max(2 * abs(self.S), 1e-9)  # the first and last swings are shorter
+        up, down = self.toes_up * (.35 + .65 * far), self.toes_off * (.35 + .65 * far)
+        if k > self.steps:
+            up = 0.0
+        if q <= off:
+            x = x0
+            u = min(max((q - roll) / (off - roll), 0), 1)
+            pitch = down * u * u * (3 - 2 * u)
+            if k > 2 and q < k - 2 + .22:  # still coming down from its contact
+                u = max(q - (k - 2), 0) / .22
+                pitch = self.toes_up * (1 - u) ** 2 if k - 2 <= self.steps else 0.0
+            height = 0.0
+        elif q < on:
+            u = (q - off) / (on - off)
+            e = u * u * u * (10 - 15 * u + 6 * u * u)
+            x = x0 + (x1 - x0) * e
+            pitch = hermite([0, .35, .8, 1], [down, down * .35, up, up], u) + 0.0
+            height = self.lift * (.4 + .6 * far) * float(hermite([0, .32, .75, 1], [0, 1, .35, 0], u))
+        else:
+            u = min((q - on) / .22, 1)
+            x, height, pitch = x1, 0.0, up * (1 - u) ** 2
+        # the sole turns about the heel while the toes are up, about the ball while the heel is
+        way = 1.0 if self.S >= 0 else -1.0
+        px = -self.heel if pitch > 0 else self.ball
+        c, s = math.cos(pitch), math.sin(pitch)
+        ax, ay = px + (-px) * c - self.ankle * s, (-px) * s + self.ankle * c
+        return A([x + way * ax, height + ay]), way * float(pitch)
+
+    def amount(self, q):
+        """How much of the walk's manner there is: none standing, all of it from the first contact on."""
+        u = min(max(min(q, self.end - q), 0), 1)
+        return u * u * (3 - 2 * u)
+
+    def manner(self, q):
+        """The hips' rise, the body's lean, and the swing of the arm on either side (forward positive), each to be
+        added to the standing pose."""
+        m = self.amount(q)
+        way = 1.0 if self.S >= 0 else -1.0
+        rise = -self.bounce * m * (.6 + math.cos(2 * math.pi * (q - .2)))
+        lean = -way * m * (self.lean + .025 * math.cos(2 * math.pi * (q - .1)))
+        arm = self.swing * m * math.cos(math.pi * q)
+        return rise, lean, (-arm, arm)
