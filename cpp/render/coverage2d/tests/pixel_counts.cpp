@@ -1,5 +1,6 @@
 // What the compose kernels do for each pixel of a step, counted on its records: FILE.wire or FILE.draws, at 1080p and 4K.
 // And how many tiles without an edge are smooth enough to be painted at every second or fourth pixel, and straight between.
+// And the runs of draws that cover a tile, between two edges or borders of groups: how many, and how long.
 // By list (edged, few, many; streams.h), and in each the simple and the complex pixels: how many pixels there are, and
 // for one of them on average
 //   walked    the entries of its tile's record
@@ -54,13 +55,19 @@ void count(const std::string& name, const std::shared_ptr<const scene::FrameDesc
   std::printf("%s %dx%d: empty %u, flat %u\n", name.c_str(), w, h, lists.empty.count, lists.flat.count);
   for (const auto& [label, list] : {std::pair{"edged", lists.edged}, {"few", lists.few}, {"many", lists.many}}) {
     Count of[2];
-    uint64_t covered = 0, smooth[2][2]{};
+    uint64_t covered = 0, smooth[2][2]{}, runs = 0, in_runs = 0, in_long = 0, of_all = 0;
     for (uint32_t t = 0; t < list.count; ++t) {
       const uint32_t* r = words.data() + tiles[list.first + 2 * t + 1];
       const uint32_t n = r[0], first = r[1] & 1 ? 10 : 2;
       bool any = false, complex_tile = false;
       for (uint32_t j = 0; j < n; ++j) any |= r[first + j] >> 31 && r[first + j] >> 30 != 3;
       covered += !any;
+      for (uint32_t j = 0, length = 0; j <= n; ++j) {
+        const bool draws = j < n && r[first + j] >> 30 != 3;
+        of_all += draws;
+        if (draws && !(r[first + j] >> 31)) ++length;
+        else runs += length != 0, in_runs += length, in_long += length >= 4 ? length : 0, length = 0;
+      }
       for (uint32_t k : {0, 1}) {
         const float off = any ? 1e9f : apart(tiles[list.first + 2 * t], 2 << k);
         smooth[k][0] += off <= 65535.f / 4092, smooth[k][1] += off <= 65535.f / 1023;
@@ -115,6 +122,9 @@ void count(const std::string& name, const std::shared_ptr<const scene::FrameDesc
     }
     std::printf("  %-6s tiles %u, without an edge %llu; smooth at 2 pixels %llu, at 4 %llu; to a step of ten bits, not a quarter of one, %llu and %llu\n", label, list.count,
                 (unsigned long long)covered, (unsigned long long)smooth[0][0], (unsigned long long)smooth[1][0], (unsigned long long)smooth[0][1], (unsigned long long)smooth[1][1]);
+    if (list.count)
+      std::printf("         runs of draws that cover it: %.2f a tile of %.2f draws each; %.0f%% of its %.2f draws lie in some, %.0f%% in one of four or more\n", double(runs) / list.count,
+                  double(in_runs) / double(std::max<uint64_t>(runs, 1)), 100. * double(in_runs) / double(of_all), double(of_all) / list.count, 100. * double(in_long) / double(of_all));
     for (int k : {0, 1}) {
       const Count& c = of[k];
       if (!c.pixels) continue;
