@@ -322,11 +322,11 @@ def one(row: str, spec: str, options: dict, out: Path) -> dict:
     at = package(out, spec)
     count = int(spec.split(":")[1].split(",")[0])
     if row == "describe":  # by one thread, by as many as a plan of 240 frames has today, and by all
-        got = {}
-        for threads, block in ((1, 1), (2, 128), (os.cpu_count(), 8)):
-            d = json.loads(run([BIN / "pld-scene", "describe", at, "--steps", steps, "--frames", "0:240", "--threads", threads, "--block", block,
+        got, frames = {}, 240 if int(re.search(r":(\d+)", spec)[1]) <= 16000 else 48
+        for threads, block in ((1, 1), (2, frames // 2), (os.cpu_count(), 8 if frames > 48 else 3)):
+            d = json.loads(run([BIN / "pld-scene", "describe", at, "--steps", steps, "--frames", f"0:{frames}", "--threads", threads, "--block", block,
                                 *(["--shutter-angle", "180"] if steps != SHARP else [])]))
-            got |= {f"cpu_ms_{threads}": d["cpu_ms_per_frame"], f"wall_ms_{threads}": d["wall_ms"] / 240}
+            got |= {f"cpu_ms_{threads}": d["cpu_ms_per_frame"], f"wall_ms_{threads}": d["wall_ms"] / frames}
             if threads == 1:
                 got |= {"advance_ms": d["advance_ms"], "varies_ms": d["varies_ms"]}
         return got
