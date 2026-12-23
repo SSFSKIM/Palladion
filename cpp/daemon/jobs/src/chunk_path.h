@@ -2,6 +2,7 @@
 // chunks.cpp has the rest for both paths: the cut, the frame keys and their check, the store, and what is published
 // when. chunks_present.cpp is the present renderer, chunks_loop.cpp the frame loop.
 #pragma once
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -54,6 +55,24 @@ struct ChunkOrder {
   std::function<bool()> make_room;
 };
 
+// Files for a draw that goes on while they are being planned (plan_ahead.h). The draw's thread asks it, but for description().
+class ChunkSupply {
+ public:
+  virtual ~ChunkSupply() = default;
+  // By package; null for one that no file is of. It may wait until they are all open.
+  virtual std::vector<std::shared_ptr<const render::exprnodes::Package>> formulas() = 0;
+  // Those that came since the last call, which stay where they are; waits for one where there is none, `most` at the
+  // longest. None any more once over().
+  virtual std::vector<ChunkFile*> take(std::chrono::milliseconds most) = 0;
+  virtual bool over() const = 0;
+  // Now and then: how many pictures of the files taken are still to be drawn.
+  virtual void to_draw(std::size_t pictures) = 0;
+  // A frame's description where it was planned by one and that is kept, once; else null. From any thread.
+  virtual std::shared_ptr<const scene::FrameDescription> description(std::uint32_t package, std::int64_t frame) = 0;
+  virtual void whole(ChunkFile&) = 0;  // as ChunkOrder's two
+  virtual bool make_room() = 0;
+};
+
 // One request's.
 class ChunkPath {
  public:
@@ -64,6 +83,8 @@ class ChunkPath {
   // Makes the first file at least. JobError when a frame or a file fails, or the backend reports an error. LoopRefusal
   // may come after some files are whole.
   virtual ChunkCounts draw(const ChunkOrder&, ir::Diagnostics&) = 0;
+  // The same of files that come meanwhile, by the hardware sink: the loop's alone. It makes none where none comes.
+  virtual ChunkCounts draw_planned(ChunkSupply&) { throw JobError("this renderer draws no video while it is planned"); }
 };
 
 struct ChunkPackage {

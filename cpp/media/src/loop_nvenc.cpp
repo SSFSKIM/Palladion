@@ -311,6 +311,10 @@ public:
         opened_.wait(l, [&] { return open_; });
         return openFailure_;
     }
+    bool ready() const override {
+        std::lock_guard l(openM_);
+        return open_;
+    }
     std::string refused() const override {
         std::lock_guard l(openM_);
         return openFailure_.empty() ? stripsFailure_ : openFailure_;
