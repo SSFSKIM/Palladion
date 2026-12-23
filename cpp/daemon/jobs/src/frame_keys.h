@@ -62,5 +62,6 @@ using PackagePlan = std::shared_ptr<const PlannedFrames>;
 // again, resumed, or made at another size does not describe a long video twice. Nothing where a frame has no description.
 PackagePlan plan_of(const dl::PackageFrames&, const eval::Shutter&, ir::Diagnostics&);
 PackagePlan plan_of(const PackageFile&, const eval::Shutter&, ir::Diagnostics&);
+PackagePlan planned(const ir::Hash& package, const eval::Shutter&);  // where it is remembered; else nothing
 
 }  // namespace palladion::daemon::jobs::detail

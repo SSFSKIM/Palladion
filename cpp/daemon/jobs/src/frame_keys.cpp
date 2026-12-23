@@ -116,26 +116,30 @@ Facts& facts() {
   return f;
 }
 
-PackagePlan plan_of(const ir::Hash& package, const std::function<std::shared_ptr<const scene::OpenedScene>()>& open,
-                    const eval::Shutter& shutter, ir::Diagnostics& d) {
+struct Plans {
   struct Kept {
     ir::Hash package;
     eval::Shutter shutter;
     PackagePlan plan;
     std::size_t frames() const { return plan->keys.size() + kFormulaFrames * plan->formulas->surfaces().size(); }
   };
-  static std::mutex m;
-  static std::vector<Kept> kept;  // the last used first
-  const auto find = [&]() -> PackagePlan {
+  std::mutex m;
+  std::vector<Kept> kept;  // the last used first
+  PackagePlan find(const ir::Hash& package, const eval::Shutter& shutter) {
     const auto it = std::ranges::find_if(kept, [&](const Kept& k) { return k.package == package && k.shutter == shutter; });
     if (it == kept.end()) return nullptr;
     std::rotate(kept.begin(), it, it + 1);
     return kept.front().plan;
-  };
-  {
-    std::lock_guard lock(m);
-    if (PackagePlan plan = find()) return plan;
   }
+};
+Plans& plans() {
+  static Plans p;
+  return p;
+}
+
+PackagePlan plan_of(const ir::Hash& package, const std::function<std::shared_ptr<const scene::OpenedScene>()>& open,
+                    const eval::Shutter& shutter, ir::Diagnostics& d) {
+  if (PackagePlan plan = planned(package, shutter)) return plan;
   const std::shared_ptr<const scene::OpenedScene> scene = open();
   std::vector<std::int64_t> frames(std::size_t(scene->duration()));
   std::iota(frames.begin(), frames.end(), std::int64_t(0));
@@ -144,12 +148,13 @@ PackagePlan plan_of(const ir::Hash& package, const std::function<std::shared_ptr
   auto plan = std::make_shared<PlannedFrames>();
   for (const Shown& s : *shown) plan->keys.push_back(s.key);
   plan->formulas = render::source::formulas_of(scene);
-  std::lock_guard lock(m);
-  if (PackagePlan other = find()) return other;
-  kept.insert(kept.begin(), {package, shutter, std::move(plan)});
+  Plans& p = plans();
+  std::lock_guard lock(p.m);
+  if (PackagePlan other = p.find(package, shutter)) return other;
+  p.kept.insert(p.kept.begin(), {package, shutter, std::move(plan)});
   std::size_t remembered = 0;
-  std::erase_if(kept, [&](const Kept& k) { return (remembered += k.frames()) > kFramesKept && k.package != package; });
-  return kept.front().plan;
+  std::erase_if(p.kept, [&](const Plans::Kept& k) { return (remembered += k.frames()) > kFramesKept && k.package != package; });
+  return p.kept.front().plan;
 }
 
 // The solved edges of the intervals that hold no others.
@@ -185,6 +190,12 @@ std::optional<PackageFacts> facts_of(const ir::Hash& package) {
   std::lock_guard lock(f.m);
   const auto it = std::ranges::find(f.kept, package, &std::pair<ir::Hash, PackageFacts>::first);
   return it == f.kept.end() ? std::nullopt : std::optional(it->second);
+}
+
+PackagePlan planned(const ir::Hash& package, const eval::Shutter& shutter) {
+  Plans& p = plans();
+  std::lock_guard lock(p.m);
+  return p.find(package, shutter);
 }
 
 PackagePlan plan_of(const dl::PackageFrames& package, const eval::Shutter& shutter, ir::Diagnostics& d) {

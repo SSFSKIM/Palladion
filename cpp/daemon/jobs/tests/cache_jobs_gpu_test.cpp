@@ -479,21 +479,25 @@ TEST(CacheJobsGpu, TheLookAskedForIsInThePresetKey) {
 TEST(CacheJobsGpu, APlanMadeBeforeOpensNoPackage) {
   if (!have_device()) GTEST_SKIP();
   Scene s(two_beats());
-  const auto plan = [&](const std::string& hash) {
+  const auto plan = [&](const std::string& hash, std::uint32_t shutter_angle = 0) {
     flatbuffers::FlatBufferBuilder b;
     b.Finish(W::CreateChunkPlanRequestDirect(b, schema_id(), s.pkg.c_str(), hash.c_str(),
-                                             W::CreateRenderSettingsDirect(b, "preview", kW, kH), "readback", "loop"));
+                                             W::CreateRenderSettingsDirect(b, "preview", kW, kH, nullptr, shutter_angle),
+                                             "readback", "loop"));
     const auto* r = s.daemon.call<W::ChunkPlanReply>("chunk_plan", b);
     std::vector<std::string> chunks;
     if (r->outcome()->ok())
       for (const auto* c : *r->chunks()) chunks.push_back(std::to_string(c->first()) + " " + c->key()->str());
+    else
+      EXPECT_TRUE(has_code(r->outcome(), "PACKAGE_INVALID")) << diagnostics(r->outcome());
     return chunks;
   };
   const auto first = plan(s.hash);
   EXPECT_EQ(first.size(), 2u);  // cut at the beat
   fs::remove(s.pkg);
   EXPECT_EQ(plan(s.hash), first);
-  EXPECT_TRUE(plan("").empty());  // without the hash the file has to say what it is
+  EXPECT_TRUE(plan("").empty());           // without the hash the file has to say what it is
+  EXPECT_TRUE(plan(s.hash, 180).empty());  // and another shutter's frames are described from it
 }
 
 // The chunk jobs (C7): a chunk made before the sink failed is kept, here and in the store, and the next request makes

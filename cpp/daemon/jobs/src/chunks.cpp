@@ -134,15 +134,15 @@ Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write, bo
   return out;
 }
 
-// One of a request's packages, which is not opened where its plan was made here: whoever draws it opens the file, and
-// says so where that is another package's by then. `opened`: it, where it was. Nothing, with the reason, where the file is
-// not what the request says.
+// One of a request's packages, which is not opened where its plan was made here: whoever describes or draws it opens the
+// file, and says so where that is another package's by then. `opened`: it, where it was. Nothing, with the reason, where
+// the file is not what the request says.
 std::optional<ChunkPackage> package_of(const JobRequest& q, const flatbuffers::String* path, const flatbuffers::String* hash,
                                        ir::Diagnostics& d, std::unique_ptr<dl::PackageFrames>* opened = nullptr) {
   const fs::path file = resolve(q, path, "package");
   if (const std::optional<ir::Hash> h = hash ? ir::Hash::from_hex(hash->str()) : std::nullopt)
     if (const std::optional<PackageFacts> known = facts_of(*h)) return ChunkPackage{{file, *h}, *known};
-  std::unique_ptr<dl::PackageFrames> pkg = dl::PackageFrames::open(file, d);
+  std::unique_ptr<dl::PackageFrames> pkg = dl::PackageFrames::open(opened_packages().open(file, d), d);
   if (!pkg || !same_package(hash, pkg->container().package_hash, d)) return std::nullopt;
   ChunkPackage out{{file, pkg->container().package_hash}, facts_of(*pkg)};
   if (opened) *opened = std::move(pkg);
@@ -175,8 +175,11 @@ JobReply chunk_plan_job(const JobRequest& q) {
   if (!drawn.refused.empty()) d.add(ir::code("FRAME_LOOP_REFUSED"), drawn.refused);
   const ChunkMaker& maker = drawn.path->maker();
   const media::VideoFormat& format = maker.format;
-  const PackagePlan all = pkg ? plan_of(*pkg, maker.shutter, d) : plan_of(packages[0].file, maker.shutter, d);
-  if (!all) return refused();
+  PackagePlan all = planned(packages[0].file.hash, maker.shutter);
+  if (!all) {
+    if (!pkg && !(pkg = open_package(q, r, d))) return refused();  // known, but not under this shutter
+    if (!(all = plan_of(*pkg, maker.shutter, d))) return refused();
+  }
   const std::span<const ir::Hash> keys = std::span(all->keys).subspan(std::size_t(first), std::size_t(end - first));
   std::vector<std::int64_t> beats = facts.beats;
   for (std::int64_t& b : beats) b -= first;
