@@ -2268,7 +2268,11 @@ class Always:
     (`b.live`), so `a` follows `b` at every instant. `a`'s own reads are its base: it
     keeps the offset from `b` that the method gives its base shape (Manim's updater
     re-reads `a` each frame, which differs only if something else also changes `a`),
-    except a box that follows a value, which is read at each instant (`OWN_READS_LIVE`)."""
+    except a box that follows a value, which is read at each instant (`OWN_READS_LIVE`).
+
+    It returns `a`, so it can stand where `a` is made: `label = Text("mass").always.next_to(ball)`.
+    What follows in the chain is an edit like any other (`.shift(UP)` puts `a` that far from its
+    place beside `b`); for a second thing to follow, write `.always` again."""
 
     def __init__(self, handle):
         self._handle = handle
@@ -2285,7 +2289,7 @@ class Always:
                 method(*[views.viewed(a) for a in args], **{k: views.viewed(v) for k, v in kwargs.items()})
             finally:
                 OWN_READS_LIVE.reset(token)
-            return self
+            return self._handle
 
         update.__code__ = update.__code__.replace(co_name=name)  # read as the author's method (`_caller_name`)
         return update

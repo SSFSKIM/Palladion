@@ -94,3 +94,25 @@ def test_a_group_of_live_views_reads_its_members_boxes_as_the_live_group_does() 
     assert "Min" in str(got[0]) and "-2" in str(got[0])
     with pytest.raises(NotImplementedError, match="points"):  # a read of points stays refused
         M.VGroup(a.live, b.live).get_all_points()
+
+
+def test_always_gives_back_the_object_where_it_is_made() -> None:
+    import palladion as P
+
+    def film(make) -> bytes:
+        k = P.ValueTracker(0)
+        ball = P.Dot((k.value, 0, 0), key="ball")
+        s = P.Scene(fps=30)
+        s.add(ball)
+        s.play(P.FadeIn(make(ball)), k.animate.set_value(2))
+        return s.to_wire()
+
+    def in_two_lines(ball):
+        label = P.Square(.4, key="label")
+        label.always.next_to(ball, P.UP)
+        label.shift(P.UP)
+        return label
+
+    made = P.Square()
+    assert made.always.next_to(P.Dot(), P.UP) is made
+    assert film(lambda b: P.Square(.4, key="label").always.next_to(b, P.UP).shift(P.UP)) == film(in_two_lines)
