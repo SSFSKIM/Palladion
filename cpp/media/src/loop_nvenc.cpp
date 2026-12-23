@@ -339,7 +339,7 @@ public:
     }
 
     // Has the strips' sessions open, on the opening thread. Eight of them delay a daemon's first video, and one whose
-    // commits do not say what is in their rows never needs them.
+    // pictures all move everywhere never needs them (StripRule::leans).
     void openStripsSoon() {
         std::lock_guard l(openM_);
         if (std::exchange(stripsAsked_, true)) return;
@@ -755,8 +755,8 @@ public:
                 encode(q, key, false, 0);
                 continue;
             }
-            if (o.rows) encoder_->openStripsSoon();
             rule_->add(q, o.rows, key, q.ends, planned_);
+            if (rule_->leans()) encoder_->openStripsSoon();
             encodePlanned();
         }
     }
