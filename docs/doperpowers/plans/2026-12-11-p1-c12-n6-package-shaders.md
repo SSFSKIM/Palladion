@@ -33,7 +33,13 @@ Two things decide whether that is true for an author. **The rules they must know
 | The same, tried at 424 pixels of the scene's values and its ranges | 11 ms, 135,000 steps | same |
 | The heavy example's two targets: a fork of a warm session / a fresh session in a warm process | 159 / 295 ms | same |
 
-So one target takes about 0.1 s warm on that machine and both by `slangc` 0.84 s. This is a heavy example (a normal map, three generated blocks); a plain effect and the author's Mac are not timed yet.
+| The driver's pipeline from new SPIR-V: the vignette / a blur / 18 octaves of noise with a grade | 18 / 19 / 130 ms, medians of 14 | palladion-l4, driver 615.71.10, its disk cache off |
+| Metal's front end from new text, as the layer had it / as Metal 3.0 | 600 to 770 / 60 to 80 ms | mini, M2 Pro, busy |
+| Metal's pipeline from that library | 18 / 25 / 38 ms | same |
+
+One target takes about 0.1 s warm on that machine and both by `slangc` 0.84 s. For a light effect, from an edited file to a pipeline, that makes 0.12 s where Vulkan draws and 0.2 s on a Mac; what is left is mostly Slang's front end.
+
+**Metal's texture classes were most of a Mac's loop.** `texture2d` and its kin in Metal's headers cost 170 ms for each access a module names, at the newest language version, and 13 at 3.0. The layer now names 3.0 for every module (#871), which takes the engine's own 175 from 57.6 s to 12.5 s; the code is the same operation for operation.
 
 ## The author's side
 
@@ -113,7 +119,8 @@ The number and the form are agreed with palladion-architecture-design, whose the
 
 ## Binding rules of this child
 
-1. **No frame waits for a package's shaders and none is disturbed by them.** Loading goes by the one route `N3` left (a registry over the base snapshot, `add_implementation`, `freeze`, then warming), on an Owner thread. A shader that hangs or fails ends its own job with a message.
+1. **No frame waits for a package's shaders and none is disturbed by them.** Loading goes by the one route `N3` left (a registry over the base snapshot, `add_implementation`, `freeze`, then warming), on an Owner thread. A shader that fails ends its own job with a message.
+   **None can hang, by its form.** Every loop counts towards a limit, by a constant step; the limit is a constant or comes from `Params`, the pixel's place and the sizes, and never from what is read or computed on the way. Anything else is refused at its line, with how to write it (`for (int i = 0; i < 200 && more; ++i)`). A lost device ends the daemon, so a watchdog in it would not keep a hang from other jobs, and a probe in a process of its own would hold a second device and make each preview wait for it. The engine's own kernels keep the same rule (4.6). How long a shader may take is then a matter of cost: the check counts its steps, and its dispatches are cut by them as every node's are.
 2. **No key is silently wrong.** What can change a package kernel's output, and where it enters:
    - *The frame key, through the node's hash:* `point`; the source closure and the type's name; every value; every bound texture and sampler; a data texel's format and extent; and a filter's reach with its unit, since its loads are clamped to it. A repeat count that reads the output's extent (M5) enters as its expression and not as its value, or the preset would enter the frame key.
    - *The render key:* `Baked.generator`, for a frame whose graph holds a package kernel. The render epoch covers the daemon's build, and this code was made by whatever build made the package; without it, a rebuilt package would be answered with the frames of a wrapper since repaired. It is not in the frame key, which names the picture and not the tool.
@@ -142,13 +149,21 @@ The number and the form are agreed with palladion-architecture-design, whose the
 - **One kernel for each shader**: a frame effect and a filter write binary16 (the frame's product), a data texel its own format, so the rounding follows from the node. The scene's frame height is a constant in the kernel's text: the pushed block has no room for it, and the frame's view is in the key with it.
 - **The generated block is flat**: plain words, then the handles; past 80 bytes the address of both stands in their place, and the code that is read is the pushed one (rule 3).
 
-**M3. Loading and drawing.** The three published points on both backends from a package opened by the daemon; parts 3 (against the GPU) and 4 (the probe on a small target) before its first full frame, remembered by code, driver and device. *Done when* the acceptance's "same pictures" holds and other jobs' frame times do not move while a package opens.
+**M3. Loading and drawing.** The three published points on both backends from a package opened by the daemon. *Done when* the acceptance's "same pictures" holds, against the checker's own run too, and other jobs' frame times do not move while a package opens.
+
+*How it is built* (`cpp/render/package`, named beside `exprnodes`, which used the route first):
+- **A node for each call, whose one parameter is the call's hash** (`ShaderCall::hash`: program, values, textures, reach). What it holds comes from the frame's data. Its inputs are the picture and, in the order of its fields, the textures that other shaders make; a data texel's product is shared between frames, so one that holds still is made once.
+- **The kinds are the engine's, and hold in every registry**: `package.effect`, `package.filter`, and a data texel for each of its nine formats, since a form belongs to an implementation. A scene's registry adds one implementation to each, with a pipeline for each of its shaders. So the preset's key is the same for every package.
+- **The picture they write is binary16** (`package.picture.v1`), rounded by the form's own function; the output kinds read it beside the composite's own.
+- **Pictures of files are resident textures** in the loop's one store, asked for with the frame's meshes since a frame reads one set. The smaller copies are made by one library (`cpp/render/pictures`) for surfaces and shaders alike. The samplers are the layer's fixed eighteen; `squares` is nearest where enlarged.
+- **`Baked.generator` enters the render epoch of a package's jobs** where it has shaders, all of them: finer than that saves nothing, since another generator comes with another engine build, which changes the epoch anyway.
+- **The checker's comparison with the GPU, and the cost on that machine, wait for M4**, whose probe needs the same small target. No picture waits for them. That a backend draws what the checker's run gives is a test of the engine's, on every host.
 
 **M4. Specialised forms.** The frame effect inside the encode, the choice of rule 4, and its record. *Done when* both forms give the same bytes on every device class, and the chosen one is the faster of the two on the L4 and the mini for a light effect and for one that needs many registers.
 
 **M5. The repeated kernel**, as the composite states it.
 
-**M6. The loop.** From saving the Slang file to the picture, timed whole on the MacBook and on a Linux host, with what it is made of. *Target:* 0.1 s for a frame effect at the preview's size. The heavy material above already takes 0.14 s of compiling where Metal is needed, so the target asks for a light shader or a quicker front end. **The driver's pipeline creation is timed first, as soon as M3 can make one** (palladion-e4): nobody has a number for it, and if it is most of the loop the preview wants the smallest wrapper (the separate form, one output form) and the driver's cache instead.
+**M6. The loop.** From saving the Slang file to the picture, timed whole on the MacBook and on a Linux host, with what it is made of. *Target:* 0.1 s for a frame effect at the preview's size. The heavy material above already takes 0.14 s of compiling where Metal is needed, so the target asks for a light shader or a quicker front end. **The driver's share is timed** ("Measured so far"): 18 ms for a light effect, so the compiler's front end is what is left to shorten, and the rounding functions that a kernel does not call are the first thing to leave out of its module.
 
 Each milestone is a landing. `C2`, `C4` and `C5` add their points from M1 on; what they need drawn waits for M3.
 
@@ -160,6 +175,7 @@ Each milestone is a landing. `C2`, `C4` and `C5` add their points from M1 on; wh
 | Compile by running `slangc` | A process that stays, on the same pinned library | 0.1 s against 0.43 s for each run |
 | Identity, reach and repeat as expressions carried on the shader (4.11) | Reach is a property, identity is `Visible`; the repeat's count alone needs an expression of its own | They read the shader's values, which are properties already: evaluation, intervals, cycles and keys are then the ones that exist |
 | The CPU run by Slang's CPU target (4.11, part 3) | The engine interprets the SPIR-V that ships | M2, "How it is built" |
+| The probe on a small target under a watchdog before a package's first full frame (4.11, part 4) | No shader that could hang is built; the probe measures, after the first picture | Rule 1 |
 | `Texel` conforms to the engine's rounding interface | The wrapper requires it, the published interface does not | Rounding is the engine's; an author should not meet it |
 
 ## Changes asked of the composite
@@ -181,6 +197,10 @@ Asked after the buildability read, and accepted the same day:
 10. `B19`, for package kernels: the seed as rule 2 has it, in place of the first bytes of the node's hash.
 11. The render key takes `Baked.generator` (rule 2).
 12. `B14` and 4.11, "renders the same pixels, slower": for a material, true from its second form on (rule 5).
+
+Told to `C12`'s writer on 2026-12-23, with M3:
+
+13. 4.11, the checker's part 4: a loop that may not end is an error at the build and no warning; the probe is for cost and comparison and no picture waits for it (rule 1).
 
 ## Open
 
