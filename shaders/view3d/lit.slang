@@ -33,7 +33,7 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
         }
         float3 leant;
         if (hasImages(d) && wearImages(d, SHADED->draws, t, float2(p) + f.place, pictureSize(), leant)) {
-            normal = normalize(worldNormal(d, leant));
+            normal = normalize(leant);
             if (t.front == (d.meta.y != 0u)) normal = -normal;
         }
     }

@@ -33,6 +33,7 @@ struct FrameData final {
   // The meshes the frame reads, each once and in the order of their names, so that frames which draw the same ones in
   // another order or number read the same set; after them `also`, and then the images on its surfaces. Null: it reads none.
   const std::shared_ptr<const loop::ResidentSet>& residents() const { return residents_; }
+  std::size_t first_also() const { return first_also_; }  // of `also`'s contents, among residents()'s
   struct Mesh : PackedMesh {
     std::uint32_t place;  // in residents()
   };
@@ -47,6 +48,7 @@ struct FrameData final {
 
  private:
   std::shared_ptr<const loop::ResidentSet> residents_;
+  std::size_t first_also_ = 0;
   std::vector<Mesh> meshes_;
   TriangleIds ids_;
   std::vector<std::pair<std::uint32_t, abi::ImageHead>> heads_;  // by entry

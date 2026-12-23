@@ -1,5 +1,7 @@
 """Images on surfaces: where they lie, what each names, and what is refused."""
 
+import subprocess
+
 import numpy as np
 import pytest
 
@@ -10,6 +12,7 @@ from palladion.ir import container
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.three_d import shapes
+from palladion.three_d.images import uncover
 
 from .gltf_maker import png
 
@@ -184,3 +187,28 @@ def test_roughness_and_metalness_are_animated_as_numbers():
                      lambda: ball.animate.set(normal=P.ImagePaint(picture()))):
         with pytest.raises(NotImplementedError, match="image"):
             animated()
+
+
+def test_an_image_stays_in_place_as_create_uncovers_the_surface():
+    def sheet(**given):
+        return P.ParametricSurface(lambda u, v: (u, v, 0), color=P.ImagePaint(picture(), **given), resolution=(4, 4))
+
+    node = sheet(repeat=(2, 1), offset=(.5, 0)).node
+    uncover(node, "it", .25, .75)
+    paint = node.maps[0].paint.node  # from its own unit square to the shown half's
+    for x in (0, 1):
+        assert np.isclose(.25 + .5 * (paint.translation[0] + x * paint.scale[0]), (x + .5) / 2)
+    scene = P.Scene()
+    scene.play(P.Create(sheet()))
+    assert scene.to_wire()
+    with pytest.raises(DiagnosticError, match="turned"):
+        P.Scene().play(P.Create(sheet(angle=1)))
+
+
+@pytest.mark.parametrize("ending", ["tga", "tiff", "exr", "png"])
+def test_a_file_of_a_kind_that_only_its_name_tells(tmp_path, monkeypatch, ending):
+    monkeypatch.setattr("palladion.files.beside", lambda site: tmp_path / "scene.py")
+    (tmp_path / "it.png").write_bytes(png(picture()))
+    made = tmp_path / f"it2.{ending}"
+    subprocess.run(["ffmpeg", "-v", "error", "-i", tmp_path / "it.png", made], check=True)
+    assert P.ImagePaint(made.name).pixels.shape == (2, 4, 4)

@@ -44,7 +44,7 @@ float4 cornerTangent(ImageHead h, uint* vertices, uint i) {
 }
 
 // `d` gets what its images say at `place`, in pixels of a picture of `size`; params.z the share of the light from all
-// sides that does not arrive. `normal`, before the model, is the normal there: true where an image leans it.
+// sides that does not arrive. True where an image leans the surface: `normal` is then its normal in the scene.
 bool wearImages(inout DrawRec d, DrawRec* draws, Corners t, float2 place, float2 size, out float3 normal) {
     // The corners' shares, w = n / s, and what they change by from this pixel to the next: n and s are linear in the place.
     const float3 to = float3(place / size * float2(2.0, -2.0) + float2(-1.0, 1.0), 1.0);
@@ -55,7 +55,7 @@ bool wearImages(inout DrawRec d, DrawRec* draws, Corners t, float2 place, float2
     const float3 wx = (nx - w * (nx.x + nx.y + nx.z)) * s, wy = (ny - w * (ny.x + ny.y + ny.z)) * s;
     w = max(w, 0.0);  // a pixel's centre may lie outside of what it sees
     w /= max(w.x + w.y + w.z, 1e-30);
-    normal = t.normal(w);
+    normal = 0.0;
 
     SurfaceImage* entry = (SurfaceImage*)draws + (d.meta.x >> 8);
     const ImageHead head = *(ImageHead*)entry;
@@ -89,11 +89,17 @@ bool wearImages(inout DrawRec d, DrawRec* draws, Corners t, float2 place, float2
                 const float3 lean = c.rgb * 2.0 - 1.0;
                 const float4 a = cornerTangent(head, t.vertices, t.at.x), b = cornerTangent(head, t.vertices, t.at.y),
                              e = cornerTangent(head, t.vertices, t.at.z);
-                const float3 up = normalize(normal);
-                float3 along = a.xyz * w.x + b.xyz * w.y + e.xyz * w.z;
+                // In the scene, so that a surface that is stretched unevenly leans as far as another.
+                const float3 upright = t.normal(w), on = a.xyz * w.x + b.xyz * w.y + e.xyz * w.z;
+                const float3 up = normalize((d.normal[0] * upright.x + d.normal[1] * upright.y + d.normal[2] * upright.z).xyz);
+                float3 along = (d.model[0] * on.x + d.model[1] * on.y + d.model[2] * on.z).xyz;
                 along -= up * dot(up, along);
                 along /= max(length(along), 1e-30);
-                normal = (along * lean.x + cross(up, along) * (a.w * lean.y)) * m.strength + up * lean.z;
+                const float side = dot(cross(d.model[0].xyz, d.model[1].xyz), d.model[2].xyz) < 0.0 ? -a.w : a.w;
+                // The image's two ways, by u and v: it leans along them, however it lies.
+                const float2 right = m.u.xy / max(length(m.u.xy), 1e-30), upwards = m.v.xy / -max(length(m.v.xy), 1e-30);
+                const float2 by = (right * lean.x + upwards * lean.y) * m.strength;
+                normal = along * by.x + cross(up, along) * (side * by.y) + up * lean.z;
                 // Where a pixel covers many of the image's normals their mean is short by as much as they differ, and
                 // the surface as much rougher (Toksvig). A little is left out: 8 bits do not hold a length of one.
                 const float2 texels = float2((m.bits >> 2 & 16383u) + 1u, (m.bits >> 16 & 16383u) + 1u);

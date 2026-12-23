@@ -242,7 +242,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     if (data.view) result->residents = data.view->residents();
     else if (asked) result->residents = store_->request(also);
     if (!description->effects.empty())
-      data.shaders = std::make_shared<const package::FrameData>(*description, shaders, result->residents, asked ? result->residents->size() - asked : 0, *store_);
+      data.shaders = std::make_shared<const package::FrameData>(*description, shaders, result->residents, data.view ? data.view->first_also() : 0, *store_);
     // A held overlay folds with half the general fold's record per pixel. Without bounds a moving view folds whole.
     const auto bounds = data.view && bounds_ == ViewBounds::Swept ? view3d::footprint(data.view) : regions::Footprint{};
     result->context = std::make_shared<const regions::FrameContext>(description, settings, std::move(resources),

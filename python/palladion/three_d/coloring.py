@@ -17,7 +17,7 @@ from palladion.theme.colors import color as _color
 from palladion.theme.palettes import DEFAULT_PALETTE, palette_stops
 
 from . import placing
-from .images import ImagePaint, lay, lean, shine, shone, worn
+from .images import ImagePaint, lay, lean, shine, shone, uncover, worn
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 stepping.register(globals())
@@ -89,6 +89,7 @@ class SurfaceHandle(Mobject):
         shares = self.__dict__.get("_shares")
         if shares is None:
             shares = ValueTracker(0), ValueTracker(1)
+            uncover(self.node, repr(self), *(s.value for s in shares))
             part = X.trace(self._part(shares[0].value, shares[1].value), 2)
             self._whole, self._shares, self.node.components = self.node.components, shares, part
         return [Change(t.node, "value", lambda p, cur, f=f: (f(p), 0.0))

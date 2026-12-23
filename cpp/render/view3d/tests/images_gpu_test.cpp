@@ -279,6 +279,44 @@ TEST(ImagesGpu, ANormalLeansTheSurface) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// An image's slopes are those of the surface in the scene: on one that is stretched unevenly it leans as far, and one that is
+// turned or mirrored on the surface leans it the way it then lies.
+TEST(ImagesGpu, ANormalLeansAStretchedSurfaceAsFarAndTurnsWithItsImage) {
+  PLD_GPU_OPEN(dev, tk::options());
+  Films films(*dev);
+  Sheets s;
+  const double x = 191 / 127.5 - 1, y = 77 / 127.5 - 1, z = std::sqrt(1 - x * x - y * y);
+  const auto image = s.plain(191, 77, U(std::lround((z + 1) * 127.5)));
+  const auto mesh = s.square({0, 0, 1}, true);
+  struct Lie {
+    const char* name;
+    scene::Affine2 to_image;
+    double x, y;  // where the image's lean then points
+  };
+  // The image's place from u and v: its own right and its rows downwards.
+  const Lie lies[] = {{"as it is", {1, 0, 0, -1, 0, 1}, x, y},
+                      {"a quarter turn", {0, 1, 1, 0, 0, 0}, -y, x},
+                      {"half a turn, three times", {-3, 0, 0, 3, 0, 0}, -x, -y},
+                      {"mirrored", {-1, 0, 0, -1, 1, 1}, -x, y}};
+  for (const Path& path : paths(*dev))
+    for (const Lie& lie : lies) {
+      SCOPED_TRACE(std::string(path.name) + " " + lie.name);
+      scene::Draw3 a = sheet(mesh);
+      a.material = {{.9f, .5f, .3f, 1}, .3f, .4f, {}};
+      a.translucent = path.lists;
+      scene::Draw3 b = a;
+      a.model[0][0] = 2, a.model[0][5] = 1.1f, a.model[0][10] = .1f;
+      b.model[0][0] = 2, b.model[0][5] = 1.1f, b.model[0][10] = 1;
+      // The corners' normals are taken through the inverse of the stretch.
+      b.mesh = s.square({lie.x * 2, lie.y * 1.1, z}, false);
+      auto m = on(Kind::Normal, image);
+      m.to_image = lie.to_image, m.wrap_u = m.wrap_v = schema::Spread::Repeat;
+      a.maps.push_back(m);
+      EXPECT_LE(most(films.picture(s, {a}, path.how), films.picture(s, {b}, path.how)), 2);
+    }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // A surface given as a formula has u and v from 0 to 1 over its domain: the ring's image has the colour of its place.
 TEST(ImagesGpu, AFormulasSurfaceHasItsOwnPlaces) {
   PLD_GPU_OPEN(dev, tk::options());

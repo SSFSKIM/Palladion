@@ -77,8 +77,7 @@ void wearAt(inout DrawRec d, inout VSOut i) {
     uint* at = gScene.indices + 3u * i.triangle;
     const Corners t = cornersAt((uint*)gScene.vertices, uint3(at[0], at[1], at[2]), d);
     float3 n;
-    if (wearImages(d, gScene.draws, t, floor(i.pos.xy) + 0.5, float2(gScene.step.size.xy), n))
-        i.nrm = (d.normal[0] * n.x + d.normal[1] * n.y + d.normal[2] * n.z).xyz;
+    if (wearImages(d, gScene.draws, t, floor(i.pos.xy) + 0.5, float2(gScene.step.size.xy), n)) i.nrm = n;
 }
 
 // A fragment's premultiplied colour:""")

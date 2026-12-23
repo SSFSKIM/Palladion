@@ -83,16 +83,18 @@ def pixels(path: Path, what: str) -> np.ndarray:
 
 @functools.lru_cache(maxsize=16)
 def _decoded(path: Path, _changed: int, _size: int, what: str) -> np.ndarray:
-    return decoded(path.read_bytes(), what)
+    return decoded(path, what)
 
 
-def decoded(data: bytes, what: str) -> np.ndarray:
-    """A picture file's bytes as `pixels` gives them."""
+def decoded(file: Path | bytes, what: str) -> np.ndarray:
+    """A picture's file as `pixels` gives it, or its bytes, where it lies in another file. ffmpeg knows some kinds (TGA, TIFF,
+    EXR) by the name alone."""
+    named = isinstance(file, Path)
     # The toolchain's own ffmpeg, whose arithmetic these flags fix, so that every machine builds the same package.
-    asked = ["ffmpeg", "-v", "error", "-i", "pipe:0", "-frames:v", "1", "-sws_flags",
+    asked = ["ffmpeg", "-v", "error", "-i", f"file:{file}" if named else "pipe:0", "-frames:v", "1", "-sws_flags",
              "accurate_rnd+full_chroma_int+full_chroma_inp+bitexact", "-pix_fmt", "rgba", "-c:v", "pam", "-f", "image2pipe", "-"]
     try:
-        run = subprocess.run(asked, input=data, capture_output=True, check=False)
+        run = subprocess.run(asked, input=b"" if named else file, capture_output=True, check=False)
     except FileNotFoundError:
         raise FileNotFoundError(f"{what}: a picture's file is read by ffmpeg, which is not on the path; tools/env puts it "
                                 "there") from None

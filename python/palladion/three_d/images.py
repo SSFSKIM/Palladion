@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import os
+import tempfile
 from dataclasses import replace
+from pathlib import Path
 
 import numpy as np
 
@@ -88,9 +90,12 @@ def _pixels(image, site: str) -> np.ndarray:
         try:
             data = files.read(image, files.beside(site))
         except files.FileUnread as e:
-            _refuse(f"ImagePaint({str(image)!r}): {e}", "Name a picture beside the script, or by its whole path.")
+            _refuse(f"ImagePaint({str(image)!r}): {e}", "Put the picture beside the script, or in a directory there.")
         try:
-            return source.decoded(data, f"ImagePaint({str(image)!r})")
+            with tempfile.TemporaryDirectory() as d:  # under its own ending, by which ffmpeg knows some kinds
+                file = Path(d) / f"image{Path(image).suffix}"
+                file.write_bytes(data)
+                return source.decoded(file, f"ImagePaint({str(image)!r})")
         except ValueError as e:
             _refuse(str(e), "Save it as a PNG or a JPEG.")
     try:
@@ -211,6 +216,17 @@ def tidy(node) -> None:
     used = {id(m.paint.node) for m in node.maps}
     for c in [c for c in node.children if isinstance(c, ImageNode) and id(c) not in used]:
         node.children.remove(c)
+
+
+def uncover(node, who: str, start, end) -> None:
+    """Keeps `node`'s images in place where its u runs only from share `start` of its range to `end`."""
+    width = X.maximum(end - start, 1e-6)
+    for paint in {id(m.paint.node): m.paint.node for m in node.maps}.values():
+        if is_live(paint.angle) or paint.angle:
+            _refuse(f"{who} is drawn on bit by bit, and wears an image that is turned", "Turn the picture itself, or bring the "
+                    "surface in with FadeIn or GrowFromCenter.")
+        (x, y, z), (across, up, deep) = paint.base("translation"), paint.base("scale")
+        paint.translation, paint.scale = (fold((x - start) / width), y, z), (fold(across / width), up, deep)
 
 
 def refuse_flat(who: str) -> None:

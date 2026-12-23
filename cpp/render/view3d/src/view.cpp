@@ -59,7 +59,7 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
     if (draws[i].kind == scene::Draw3::Kind::Mesh) named.push_back(view3d.meshes[i]);
   std::ranges::sort(named);
   named.erase(std::ranges::unique(named).begin(), named.end());
-  // The images on surfaces come last, so that who asked for `also` finds its own where it does without them.
+  first_also_ = named.size();
   using pictures::Kind;
   constexpr std::array kinds{Kind::Color, Kind::Numbers, Kind::Normals};
   const auto kind_of = [](schema::SurfaceMapKind k) {
