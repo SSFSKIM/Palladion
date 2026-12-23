@@ -173,6 +173,16 @@ def test_the_subpaths_of_an_unbroken_path_are_found_as_any_others(monkeypatch, p
     assert all_same(xy, np.concatenate(want).reshape(-1) if want else np.zeros(0))
 
 
+def test_a_class_that_joins_its_curves_its_own_way() -> None:
+    class Apart(VMobject):
+        def consider_points_equals(self, p0, p1):
+            return False
+
+    given = corners((0, 0), (1, 0), (1, 1)).astype(object)
+    given[0, 0] = T
+    assert [len(kind(expression_points=True)._set_points(given).get_subpaths()) for kind in (VMobject, Apart)] == [1, 2]
+
+
 def test_a_path_keeps_its_verbs_from_another_of_as_many_curves() -> None:
     a, b = P.Square(), P.Square()
     a.node.verbs[0] = 9

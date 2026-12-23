@@ -153,7 +153,7 @@ def setup(expr, ops, types, lift_, operator_) -> None:
     _INTERN = weakref.WeakValueDictionary()  # a class's own: no node of an Expr reloaded since
     Expr, Op, Type, slow_lift, slow_operator = expr, ops, types, lift_, operator_
     _NUMBERS_OF.update({Op.Mul: operator.mul, Op.Add: operator.add, Op.Sub: operator.sub})
-    _FOLDING.update({Op.Mul: lambda a, b: 0.0 if a == 0 or b == 0 and a != 1 else a * b,
+    _FOLDING.update({Op.Mul: lambda a, b: _ZERO if a == 0 else b if a == 1 else _ZERO if b == 0 else a if b == 1 else a * b,
                      Op.Add: lambda a, b: b if a == 0 else a if b == 0 else a + b})
 
 
@@ -205,13 +205,14 @@ def pairwise(op: int, xs: list, ys: list, other, folding: bool) -> list:
     """`x <op> y` for each pair, `op` a sum, a product or a difference: of two floats, their number; of an
     expression that reads the time and such another or a float, the node, or what it comes to where a 0 or a 1 makes
     the operation an identity. `other(x, y)` answers for every other pair. `folding`: a 0 and a 1 make an identity of a
-    sum or a product of two floats too (0 * inf is 0, 0 + -0.0 and 1 * -0.0 are -0.0)."""
+    sum or a product of two floats too (0 * inf is 0, 0 + -0.0 and 1 * -0.0 are -0.0). An identity gives the operand
+    itself, and a product by 0 the one 0: what a value is by identity does not hang on which of the two made it."""
     if len(xs) != len(ys) or op not in (Op.Mul, Op.Add) and (op != Op.Sub or folding):
         raise ValueError("pairwise: a sum, a product or a difference of two lists of one length")
     plain = _FOLDING[op] if folding else _NUMBERS_OF[op]
     # What an operation with an expression comes to for some numbers on its left and on its right, None standing for the
     # expression.
-    left = {Op.Mul: {0.0: 0.0, 1.0: None}, Op.Add: {0.0: None}, Op.Sub: {}}[op]
+    left = {Op.Mul: {0.0: _ZERO, 1.0: None}, Op.Add: {0.0: None}, Op.Sub: {}}[op]
     right = {0.0: None} if op != Op.Mul else left
     out = []
     for a, b in zip(xs, ys):
@@ -230,6 +231,7 @@ def pairwise(op: int, xs: list, ys: list, other, folding: bool) -> list:
     return out
 
 
+_ZERO = 0.0
 _NUMBERS_OF: dict = {}  # by op, the operation on two floats, and the one that folds: `setup` fills them in
 _FOLDING: dict = {}
 

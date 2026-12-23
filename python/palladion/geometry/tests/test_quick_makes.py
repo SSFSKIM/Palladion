@@ -3,11 +3,17 @@ arguments looked at by their types."""
 
 from __future__ import annotations
 
+import json
+import os
+import subprocess
+import sys
+
 import numpy as np
 import pytest
 
 import palladion as P
 from palladion import expr as X
+from palladion.expr import _nodes
 from palladion.geometry import _params, arc
 from palladion.mobject import VMobject
 
@@ -70,6 +76,53 @@ def test_an_arc_whose_class_takes_a_step_its_own_way(name) -> None:
     Mine = type("Mine", (P.Arc,), {name: step})
     P.Arc()  # the unit arc is known
     assert np.array_equal(Mine()._pts, P.Arc()._pts) and asked
+
+
+CENTRES = """
+import hashlib, json
+import palladion as P
+from palladion import expr as E
+from palladion.timeline import Scene
+def wire(edit):
+    arc = P.Arc(radius=1 + E.time(), angle=1.0, key="arc")
+    edit(arc)
+    dot = P.Dot(key="dot")
+    dot.move_to(arc.get_arc_center())
+    s = Scene(key="s"); s.add(arc, dot)
+    return hashlib.sha256(s.to_wire()).hexdigest()
+plain, eq = [], E.eq
+def noted(a, b):
+    if not any(isinstance(v, E.Expr) and v.has_time for v in (a, b)): plain.append([repr(a), repr(b)])
+    return eq(a, b)
+E.eq = noted
+edits = (lambda a: a, lambda a: a.scale(2), lambda a: a.rotate(.5), lambda a: a.stretch(3, 0),
+         lambda a: a.shift(P.UP), lambda a: a.flip())
+got = [wire(f) for f in edits]
+print(json.dumps([E._nodes.report()["nodes"], plain, got]))
+"""
+
+
+def test_the_centre_of_an_arc_asks_nothing_of_plain_numbers() -> None:
+    """Whether its curve's ends meet hangs on what varies, not on two equal numbers being one object."""
+    def centre(z0, z1):
+        a = P.Arc(radius=1 + X.time(), angle=1.0)
+        a._pts[0, 2], a._pts[3, 2] = z0, z1
+        return a.get_arc_center()
+
+    zero = 0.0
+    one, two = centre(zero, zero), centre(float("0"), float("0"))
+    assert all(a is b if isinstance(a, X.Expr) else a == b for a, b in zip(one, two))
+
+
+def test_the_centre_of_an_arc_is_the_same_from_either_kind_of_nodes() -> None:
+    said = {}
+    for kind in ("python", "compiled") if _nodes.compiled()[0] is not None else ("python",):
+        p = subprocess.run([sys.executable, "-c", CENTRES], capture_output=True, text=True,
+                           env={**os.environ, "PALLADION_EXPR_NODES": kind})
+        assert p.returncode == 0, p.stderr
+        used, plain, said[kind] = json.loads(p.stdout)
+        assert used == kind and plain == []
+    assert len(set(map(tuple, said.values()))) == 1 and len(set(said["python"])) == 6
 
 
 def looked_at(monkeypatch) -> list:
