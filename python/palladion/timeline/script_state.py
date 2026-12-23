@@ -485,6 +485,7 @@ class ScriptState:
         self.plays = 0  # the plays applied
         self.frame = None  # the camera's frame after them, `((x, y), height)`; None: as authored
         self.frame_unknown = None  # `(the animation, why)` where that is not known
+        self._framing = False  # whether the play being taken moves it
         self._answers: dict[int, tuple] = {}  # id(handle) -> (weakref, version, what a read of it answers)
         self._temps: dict[int, weakref.ref] = {}  # copies made for one read, read as shadows (`_temporary`)
 
@@ -761,6 +762,7 @@ class ScriptState:
         writing = set()
         if (self.controls or self.shows) and len(acting) > 1:
             writing = {id(h.node) for leaf in acting for h in reachable(_touched(leaf.item))}
+            writing.update(id(t.node) for leaf in acting if (t := vars(leaf.item).get("tracker")) is not None)
         for leaf in acting:
             if leaf.tangle is not None and isinstance(leaf.item, ReplacementTransform):
                 self._slots(leaf, False)  # the others may meet either shape, whichever is taken first
@@ -833,6 +835,7 @@ class ScriptState:
         from .view import frame_of
 
         moves = [leaf for leaf in leaves if isinstance(leaf.item, FrameAnimation)]
+        self._framing = bool(moves)
         if not moves or self.frame_unknown is not None:
             return
         order = Order(play, self._scene().core) if len(moves) > 1 else None
@@ -1582,9 +1585,11 @@ class ScriptState:
     # -- the value a number shows ------------------------------------------------------
     def shown(self, number) -> float | None:
         """The value a read of `number`'s box goes by: the one the plays left it, at the script's line, or
-        (in a `cut`) where an edit starts. None where it is read as it was made: one that no play
-        has taken, whose value is not known here, as it is itself put in its place. Any other read of a
-        value not known here is refused."""
+        (in a `cut`) where an edit starts. None where it is read as it was made: one that no play has
+        taken, whose value is not known here. It was put in its place by that box, so what is placed by it
+        before it is shown agrees with it; that it can change is said at the line, unless the number (or
+        what holds it) is itself being put in its place. Any other read of a value not known here is
+        refused."""
         from palladion.mobject import plain_reads
         from palladion.mobject.handle import is_taken
         from palladion.plot.regions import at_base
@@ -1596,16 +1601,25 @@ class ScriptState:
             why = str(e)
         at_base(value, type(number).__name__)  # where Python cannot tell its start either, it is read at each instant
         h, name, itself = plain_reads.asked() or (number, "get_center", False)
-        if itself and not any(is_taken(x) for x in _following(h)):
+        numbers = _following(h)
+        made_here = bool(numbers) and not any(is_taken(x) for x in numbers)
+        if made_here and itself:
             return None
         if self.cut is not None:
             self.cut.reason = self.cut.reason or f"reads {number!r}, and {why}"
             raise plain_reads._NotNumbers
-        _refuse_value(h, name, number, why)
+        if not made_here:
+            _refuse_value(h, name, number, why)
+        _say_as_made(h, name, number, why)
+        return None
 
     def _left_at(self, node, prop: str):
         """What the plays left `node`'s property at."""
         from palladion.animation.updaters import UPDATED
+        from palladion.core import Tracker
+
+        if node is self._scene().__dict__.get("_view"):
+            return self._view_at(node, prop)
 
         by_node, n = self._over
         for h in self.pinned[n:]:
@@ -1624,12 +1638,29 @@ class ScriptState:
             if event is not None or self.plays > self.updated.get(id(h), self.plays):
                 where = "" if event is None else f" at {_where(event.site)}"
                 raise _ValueUnknown(f"an updater{where} changes its value at every frame")
-            if self.cut is not None and id(h.node) in self.cut.writing:
-                raise _ValueUnknown("another animation of the play changes its value")
+        if self.cut is not None and id(node) in self.cut.writing:
+            raise _ValueUnknown("another animation of the play changes its value")
         if node.clips(prop):
             raise _ValueUnknown("its value is changed by a clip written on its node")
         left = self.memo.get(id(node))
+        if left is None and not isinstance(node, Tracker) and id(node) not in self._sources and id(node) not in by_node:
+            raise _ValueUnknown("its value follows what no play here is known to have left as it was")
         return (node if left is None else left).current(prop)
+
+    def _view_at(self, view, prop: str):
+        """The same of the camera's own node, whose scale is the zoom (`view.zoom_of`)."""
+        from .view import frame_height
+
+        if self.cut is not None and self._framing:
+            raise _ValueUnknown("its value follows the camera's frame, which another animation of the play moves")
+        if self.frame_unknown is not None:
+            item, why = self.frame_unknown
+            raise _ValueUnknown(f"its value follows the camera's frame, whose animation at {_where(item.site)} {why}")
+        if self.frame is None:
+            return view.current(prop)
+        if prop != "scale":
+            raise _ValueUnknown("its value follows where the camera's frame is, which a play moved")
+        return (frame_height(self._scene()) / self.frame[1],) * 3
 
     def _when(self, e) -> float:
         """The time (or the seconds since an action) `e` where a box is read."""
@@ -2052,6 +2083,19 @@ def _refuse_value(h, name: str, number, why: str) -> None:
     raise DiagnosticError(
         CODE, f"{h!r}.{_read(name)}{whose} is read after a play, and {why}, so what the number shows at this line, and how "
               f"wide that is, is not known here. {_remedy(h, name)}.", file, line)
+
+
+def _say_as_made(h, name: str, number, why: str) -> None:
+    import warnings
+
+    from palladion.mobject.plain_reads import CODE as SAID, PlainReadWarning
+
+    whose = "" if number is h else f" goes by {number!r}, and"
+    warnings.warn_explicit(PlainReadWarning(
+        SAID, f"{h!r}.{_read(name)}{whose} is read here at the value the number starts with: {why}, so what it shows at "
+              f"this line is not known here. What is placed by it stays where that value puts it, and the number may "
+              f"grow over it. To follow it, read `{h!r}.live.{_read(name)}`; to keep room for its widest value, write "
+              f"it in a P.Readout"), PlainReadWarning, *_read_site(name))
 
 
 def _refuse_placed(h, name: str, x) -> None:

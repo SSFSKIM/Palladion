@@ -15,6 +15,7 @@ from palladion import expr as X
 from palladion.expr import time
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.layout.tests.test_number_items import measured  # noqa: F401
+from palladion.mobject.plain_reads import PlainReadWarning
 from palladion.runner.tests.test_runner import needs_daemon, runtime  # noqa: F401
 
 pytestmark = [needs_daemon, pytest.mark.usefixtures("measured")]
@@ -96,6 +97,37 @@ def test_a_value_that_follows_others() -> None:
     s.play(b.animate.set_value(40))
     assert n.width == pytest.approx(width_at(1300.), abs=1e-5)
     assert unseen.width == pytest.approx(width_at(7777.), abs=1e-5)  # of a value no play has named
+
+
+@pytest.mark.parametrize("beside", [False, True])
+def test_a_number_that_shows_the_size_of_the_frame(beside) -> None:
+    s, dot = P.Scene(fps=10), P.Dot()
+    n = number(s.camera.frame.live.width)
+    s.add(n, dot)
+    wide = n.width
+    s.play(s.camera.frame.animate.scale(12), *([dot.animate.next_to(n, P.RIGHT)] if beside else []))
+    assert n.width == pytest.approx(width_at(12 * 128 / 9), abs=1e-5) and n.width > wide + .2
+    if beside:
+        with pytest.raises(DiagnosticError, match="camera's frame"):
+            dot.get_center()
+
+
+def test_a_number_edited_beside_another_animation_is_read_where_it_ends() -> None:
+    v, a, dot = P.ValueTracker(3.), P.Square(), P.Dot()
+    n = number(v)
+    s = started(n, a, dot)
+    s.play(n.animate.next_to(a, P.UP), dot.animate.shift(P.UP))
+    np.testing.assert_allclose(n.get_bottom(), a.get_top() + .25 * P.UP, atol=1e-5)
+    s.play(n.animate.scale(2), dot.animate.shift(P.UP))
+    assert n.width == pytest.approx(2 * width_at(3.), abs=1e-5)
+
+
+def test_what_goes_by_a_number_another_animation_changes_is_refused() -> None:
+    n, dot = P.DecimalNumber(5., value_range=(0, 1000)), P.Dot()
+    s = started(n, dot)
+    s.play(P.ChangeDecimalToValue(n, 900), dot.animate.next_to(n, P.RIGHT))
+    with pytest.raises(DiagnosticError):
+        dot.get_center()
 
 
 def test_what_was_read_before_the_play_does_not_change() -> None:
@@ -203,9 +235,14 @@ def test_a_number_made_there_is_put_in_its_place_as_it_was_made(why) -> None:
     n = number(v, value_range=(0, 100)).to_edge(P.UP)
     group = P.VGroup(P.Text("t ="), number(v, value_range=(0, 100))).arrange(P.RIGHT).to_corner(P.UL)
     P.Area(1, 1, 5, 3).place(P.VGroup(P.Text("t ="), number(v, value_range=(0, 100))).arrange(P.RIGHT))
+    s.play(P.FadeIn(group))
+    with pytest.warns(PlainReadWarning, match=r"value the number starts with(?s:.)*\.live\.") as said:
+        beside = P.Dot().next_to(n, P.DOWN)
+    assert {w.filename for w in said} == {__file__}
+    np.testing.assert_allclose(beside.get_x(), n.base.get_center()[0], atol=1e-9)  # as `n` was put in its place
+    s.play(P.FadeIn(n))
     with pytest.raises(DiagnosticError, match="what the number shows at this line"):
         P.Dot().next_to(n)
-    s.play(P.FadeIn(n), P.FadeIn(group))
 
 
 def test_an_edit_that_goes_by_a_number_with_no_known_value_leaves_no_known_end() -> None:
