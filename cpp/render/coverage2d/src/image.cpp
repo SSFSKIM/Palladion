@@ -18,7 +18,7 @@ namespace palladion::render::coverage2d {
 namespace {
 
 using namespace maps;
-static_assert(PICTURE_WORDS == 32 && IMAGE_SHARP + 4 == PICTURE_WORDS);
+static_assert(IMAGE_WORDS % 4 == 0 && IMAGE_SHARP + 4 == IMAGE_WORDS && PICTURE_WORDS <= IMAGE_WORDS);
 
 constexpr double kLongest = 15;  // sides of a pixel's parallelogram, one to the other, before it is read blurred
 
@@ -278,11 +278,12 @@ Paint paint_image(const scene::Draw2& d, const Affine2d& px, int width, int heig
     const double across = (std::fabs(t[i]) + std::fabs(t[i + 2])) * unit;
     w[IMAGE_SHARP + i] = real(std::max(1., 1 / across)), w[IMAGE_SHARP + 2 + i] = real(std::max(1., 2 / across));
   }
-  for (size_t i = 0; i < 4; ++i) w[IMAGE_TINT + i] = std::bit_cast<uint32_t>(use.tinted && i < 3 ? d.color[i] * a : a);
+  for (size_t i = 0; i < 4; ++i) p.color[i] = use.tinted && i < 3 ? d.color[i] * a : a;
   at.copies[0] = store.copy(use.image, k, resources);
   if (share > 0) at.copies[1] = store.copy(use.image, k + 1, resources);
   at.reach = {0, 0, width, height};
   if (opaque && a == 1 && p.blend() == BLEND_NORMAL) p.what |= PAINT_OPAQUE;
+  p.what |= PAINT_RARE;
   p.gradient = uint32_t(pictures.size());
   pictures.push_back(std::move(at));
   return p;
@@ -320,7 +321,7 @@ uint32_t fixed(float v) { return (std::bit_cast<uint32_t>(v + 1.f) - 0x3f800000u
 
 }  // namespace
 
-C4 image_at(const PlacedPicture& p, int x, int y) {
+C4 image_at(const PlacedPicture& p, const std::array<float, 4>& tint, int x, int y) {
   const auto& w = p.place;
   const auto real = [&](size_t at) { return std::bit_cast<float>(w[at]); };
   const auto wide = [&](size_t at) { return int64_t(uint64_t(w[at + 1]) << 32 | w[at]); };
@@ -347,7 +348,7 @@ C4 image_at(const PlacedPicture& p, int x, int y) {
   C4 out;
   for (size_t i = 0; i < 4; ++i) {
     const float c = flags & IMAGE_TINTED ? (flags & IMAGE_INVERSE ? 1.f - alpha : alpha) : i == 3 ? alpha : std::clamp(sum[i], 0.f, alpha);
-    out[i] = fixed(c * real(IMAGE_TINT + i));
+    out[i] = fixed(c * tint[i]);
   }
   return out;
 }

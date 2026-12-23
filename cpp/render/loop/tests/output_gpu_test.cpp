@@ -174,6 +174,7 @@ reference::Picture picture(U width, U height, U seed) {
 
 struct Captured {
   std::map<std::string, std::vector<std::uint8_t>> bytes;  // per output kind
+  std::map<std::string, std::vector<std::uint8_t>> cells;  // of each linear plane
   U chunks = 0;                                            // the output kinds' sites
 };
 
@@ -232,7 +233,7 @@ void run(gpu::Device& dev, const std::shared_ptr<const RegistrySnapshot>& reg, c
         const auto bytes = raw->readback(i);
         if (bytes.empty()) continue;
         const std::string& kind = lowered.plan->nodes[unit.slots[i].node].shape.kind;
-        auto& to = out.bytes[kind];
+        auto& to = (unit.slots[i].role == SlotSite::Role::Product ? out.bytes : out.cells)[kind];
         to.resize(bytes.size());
         std::memcpy(to.data(), bytes.data(), bytes.size());
       }
@@ -351,6 +352,8 @@ TEST(OutputKindsGpu, TheLinearSurfacesRowsEqualTheReference) {
       std::vector<std::uint8_t> want(samples.size() * 2);
       std::memcpy(want.data(), samples.data(), want.size());
       EXPECT_EQ(first_difference(rows(ten, 2 * e.width, e.height, surface_pitch(x.width, 10)), want), "") << "10 bits";
+      EXPECT_EQ(first_difference(got.cells["engine.out.surface"], test::cells_of(linear, x.width, x.height, 8)), "");
+      EXPECT_EQ(first_difference(got.cells["engine.out.surface10"], test::cells_of(ten, x.width, x.height, 10)), "");
     }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

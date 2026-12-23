@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import pytest
+
 from palladion.core import Scene
 from palladion.core import nodes as N
 from palladion.core import reach
+from palladion.core import timing as T
 from palladion.expr import Op
 
 
@@ -120,3 +123,65 @@ def test_a_deferred_clip_is_traced_at_its_first_read_and_ends_as_a_value() -> No
     assert 0 not in params  # the progress
     assert len(clip.expr) == 3 and clip.expr is clip.expr and len(calls) == 2
     assert type(n.progress("translation", turn, during=during)) is N.Clip
+
+
+def _solves(core) -> tuple:
+    from palladion.timeline.solve import solved_frames, tool
+
+    if tool() is None:
+        pytest.skip("pld-ir is not built, and it answers the solve")
+    asked = solved_frames(core.timing_wire())
+    return {id(iv): tuple(x) for iv, x in zip(core._intervals, asked.intervals, strict=True)}, asked.frames
+
+
+def _pinned_scene(*extra) -> tuple:
+    """Two beats in turn, a step at the end of the first and one of a frame at the start of the second; then `extra`."""
+    s, (first, second) = _scene(2)
+    for point, frames in ((first.end, 0), (second.start, 1)):
+        s.constrain(point, s.beat(T.Flicks(frames * s.frame)).start, lo=0, hi=0)
+    for more in extra:
+        more(s, first, second)
+    return s, first
+
+
+def test_steps_pinned_to_the_timelines_points_need_no_solve() -> None:
+    s, first = _pinned_scene()
+    got = reach.interval_frames(s, lambda: pytest.fail("solved"))
+    assert got == _solves(s) and [got[0][id(iv)] for iv in s._intervals[-2:]] == [(10, 10), (10, 11)]
+
+
+@pytest.mark.parametrize("extra", [
+    lambda s, a, b: s.beat(1),  # pinned to nothing
+    lambda s, a, b: s.constrain(a.start, b.start, lo=1, hi=1),  # a requirement of the timeline's own
+    lambda s, a, b: s.constrain(a.start, s.beat(1).start, lo=.5, hi=.5),
+    lambda s, a, b: s.constrain(a.start, s.beat(1).start, lo=0),
+    lambda s, a, b: s.constrain(a.start, s.beat(1).start, hi=0),
+    lambda s, a, b: s.constrain(a.start, s.beat(1).end, lo=0, hi=0),
+    lambda s, a, b: s.constrain(a.start, s.seq(s.beat(1)).start, lo=0, hi=0),
+    lambda s, a, b: [s.constrain(a.start, x.start, lo=0, hi=0) for beat in [s.beat(1)] for x in (beat, s.seq(beat))],
+    lambda s, a, b: s.constrain(s._intervals[-1].end, s.beat(1).start, lo=0, hi=0),  # to what is itself pinned
+    lambda s, a, b: s.constrain(a.start, s.beat(T.Flicks(7)).start, lo=0, hi=0),  # no whole frame
+])
+def test_what_is_not_such_a_step_is_solved(extra) -> None:
+    s, _ = _pinned_scene(extra)
+
+    class Solved(Exception):
+        pass
+
+    def solve():
+        raise Solved
+
+    with pytest.raises(Solved):
+        reach.interval_frames(s, solve)
+
+
+def test_an_earlier_solve_serves_what_was_appended_since() -> None:
+    """Where only the solve gives the timeline's lengths: the table solved before, and a step pinned after it."""
+    s = Scene(fps=10)
+    a, b = s.beat(1), s.beat(.5, max=2)
+    s.timeline = s.seq(a, b)
+    s.constrain(a.start, b.end, lo=1.8)
+    known = (*_solves(s), len(s._constraints))
+    s.constrain(b.end, s.beat(T.Flicks(s.frame)).start, lo=0, hi=0)
+    got = reach.interval_frames(s, lambda: pytest.fail("solved"), lambda: known)
+    assert got == _solves(s) and got[0][id(s._intervals[-1])] == (18, 19)

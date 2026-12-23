@@ -12,8 +12,8 @@
 // aren't solid and normal: with more passes, and the records member's kernels
 // composite those tiles.
 // kRecords (G.1), which takes every step, is described here. As the bytes are
-// the same, the choice is in no key; it reads the frame's description and what
-// the job asks for, so a render repeats it.
+// the same, the choice is in no key; it reads the frame's description alone,
+// so a render repeats it.
 //
 // P draws the coverage on the CPU, and one pass composites its records on
 // the GPU: a dispatch for the tiles' records and one for each

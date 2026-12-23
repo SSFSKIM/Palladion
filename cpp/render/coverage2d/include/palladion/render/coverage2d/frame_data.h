@@ -44,8 +44,7 @@ struct FrontData {
 
 // Who draws a step of fewer path points than CostRow::front_from, where the
 // front passes could. The pixels are the same. Cpu: where the frame's 3D view
-// is what the GPU is busy with, or where the rows that changed are asked for,
-// which the CPU's tiles name closer than the draws do.
+// is what the GPU is busy with.
 enum class LightSteps : uint8_t { Cpu, Gpu };
 
 class FrameData {

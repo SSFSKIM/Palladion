@@ -69,36 +69,38 @@ inline Seen check_streams(const CpuStep& step) {
   for (size_t i = 0; i < draws.size(); ++i) {
     const uint32_t* p = paints.data() + PAINT_WORDS * i;
     hold(p[PAINT_ENTITY] == draws[i].entity && p[PAINT_WHAT] == draws[i].what, "a paint differs");
+    const bool tinted = std::ranges::equal(std::span(p, 4), draws[i].color, {}, {}, [](float f) { return std::bit_cast<uint32_t>(f); });
     if (draws[i].kind() == PAINT_IMAGE) {
       const auto& image = draws.pictures[draws[i].gradient];
-      const uint32_t* w = paints.data() + p[0];
-      hold(p[0] % 4 == 0 && p[3] == 1u << 24 && image.copies[0], "an image's row differs");
+      const uint32_t* w = paints.data() + p[PAINT_AT];
+      hold(p[PAINT_AT] % 4 == 0 && tinted && image.copies[0], "an image's row differs");
       for (size_t k = 0; k < 2; ++k) {
         const uint32_t* c = w + IMAGE_COPIES + 2 * k;
         if (!image.copies[k]) hold(c[0] == 0 && w[IMAGE_SHARE] == 0, "an image's copy that is not there");
         else hold(c[0] % 4 == 0 && c[1] == image.copies[k]->pitch() && std::ranges::equal(std::span(paints).subspan(c[0], image.copies[k]->words.size()), image.copies[k]->words), "an image's pixels differ");
       }
-      hold(std::equal(w + IMAGE_TURN, w + PICTURE_WORDS, image.place.begin() + IMAGE_TURN), "an image's place differs");
+      hold(std::equal(w + IMAGE_TURN, w + IMAGE_WORDS, image.place.begin() + IMAGE_TURN), "an image's place differs");
       continue;
     }
     if (draws[i].kind() == PAINT_PICTURE) {
       const auto& picture = draws.pictures[draws[i].gradient];
-      const uint32_t* w = paints.data() + p[0];
-      hold(p[0] % 4 == 0 && p[3] == 1u << 24, "a picture's row differs");
+      const uint32_t* w = paints.data() + p[PAINT_AT];
+      hold(p[PAINT_AT] % 4 == 0 && tinted, "a picture's row differs");
       const auto cells = [&](const std::shared_ptr<const Cells>& c, size_t at) {
         if (!c) return hold(w[at] == 0, "a picture that is not there");
-        const uint32_t less = at == PICTURE_KEPT ? 3 : 0;
-        hold(w[at] % 4 == 0 && w[at + 1] + less == c->width && w[at + 2] + less == c->height && w[at + 3] == c->pitch(), "a picture's extent differs");
+        hold(w[at] % 4 == 0 && w[at + 1] == (c->width | c->height << 16), "a picture's extent differs");
         hold(std::ranges::equal(std::span(paints).subspan(w[at], c->words.size()), c->words), "a picture's cells differ");
       };
-      cells(picture.kept, PICTURE_KEPT), cells(picture.narrow, PICTURE_NARROW);
-      hold(std::equal(w + PICTURE_TURN, w + PICTURE_NARROW, picture.place.begin() + PICTURE_TURN), "a picture's place differs");
+      cells(picture.kept, PICTURE_KEPT), cells(picture.narrow, PICTURE_NARROW), cells(picture.points, PICTURE_POINTS_AT);
+      hold(std::equal(w + PICTURE_FROM, w + PICTURE_NARROW, picture.place.begin() + PICTURE_FROM) && std::equal(w + PICTURE_CORNER, w + PICTURE_POINTS_AT, picture.place.begin() + PICTURE_CORNER), "a picture's place differs");
       continue;
     }
     if (draws[i].kind() != PAINT_SOLID) {
       const auto& g = draws.gradients[draws[i].gradient];
-      hold(std::ranges::equal(std::span(paints).subspan(p[0], PLACE_WORDS), g.place), "a gradient's place differs");
-      hold(std::ranges::equal(std::span(paints).subspan(p[1], g.list->words.size()), g.list->words) && p[2] == g.list->entries(),
+      hold(std::ranges::equal(std::span(p, 3), g.form, {}, {}, [](float f) { return std::bit_cast<uint32_t>(f); }), "a gradient's form differs");
+      if (draws[i].kind() == PAINT_LINEAR) hold(p[PAINT_MORE] == std::bit_cast<uint32_t>(g.reach), "a gradient's reach differs");
+      else hold(std::ranges::equal(std::span(paints).subspan(p[PAINT_MORE], PLACE_WORDS), g.place), "a gradient's place differs");
+      hold(std::ranges::equal(std::span(paints).subspan(p[PAINT_AT], g.list->words.size()), g.list->words),
            "a gradient's list differs");
       hold(p[3] == std::bit_cast<uint32_t>(draws[i].color[3]), "a gradient's opacity differs");
       continue;
@@ -165,14 +167,17 @@ inline Seen check_streams(const CpuStep& step) {
   for (size_t i = 0; i < edged[kind].size() / 2; ++i) {
     const uint32_t t = take(edged[kind], i, 2);
     const uint32_t levels = step.counts()[t].levels;
-    hold(kind == (levels == 1 ? 0 : levels == 2 ? 1 : 2), "a tile in the list of other levels");
+    const auto r = v.tile(t);
+    const bool rare = std::ranges::any_of(r.subspan(r[1] & kHasComplex ? 10 : 2, r[0]),
+                                          [&](uint32_t e) { return e < kBorder && (draws[e & kIndexMask].what & PAINT_RARE); });
+    hold(kind == (rare || levels > 2 ? 2 : levels - 1), "a tile in the list of other levels");
     const auto w = plain_work(v.tile(t));
     const auto entries = v.tile(t).subspan(2, w.any_edged ? 0 : v.tile(t)[0]);
     const bool graded = std::ranges::any_of(entries, [&](uint32_t e) { return e < kBorder && draws[e & kIndexMask].kind() != PAINT_SOLID; });
     hold((w.any_edged || graded) && edged[kind][i * 2 + 1] == v.index[t].offset, "an edged tile's record differs");
     hold(edged_work(step, t) == w.edged && complex_work(step, t) == w.complex, "a tile's work differs");
     add(simple, w.edged);
-    if (levels > 1) level_entries += levels * (w.edged.entries + w.complex.batch_entries);
+    if (kind) level_entries += std::max(levels, 2u) * (w.edged.entries + w.complex.batch_entries);
     if (!w.any_complex) continue;
     hold(c * 2 < complex[kind].size() && complex[kind][c * 2] == t && complex[kind][c * 2 + 1] == v.index[t].offset, "a complex tile is missing");
     add(mask, w.complex);
@@ -190,7 +195,7 @@ inline Seen check_streams(const CpuStep& step) {
       hold(w[0] == uint32_t(tier0::to_fixed(e.opacity)) && std::bit_cast<float>(w[1]) == e.opacity && w[2] == (e.blend | uint32_t(e.mask) << 4),
            "a group's end differs");
     }
-  hold(n.paints == (size_t(lists.ends) + (draws.groups ? draws.groups->ends.size() * kEndWords : 0)) * 4, "the paints' size differs");
+  hold(n.paints == (size_t(lists.ends) + (draws.groups ? draws.groups->ends.size() * kEndWords : 0) + lists.paints.pixel_words) * 4, "the paints' size differs");
   return seen;
 }
 

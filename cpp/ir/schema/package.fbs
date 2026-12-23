@@ -1212,6 +1212,21 @@ table GeneratedClip {
   last:uint = 4294967295 (id: 6);
 }
 
+/// A sound effect on the timeline (C7; the SDK's `scene.add_sound`). Its event is the solved start of `interval`, or its
+/// solved end with `at_end`, plus `offset`; the file's first sample plays `delay` after that, to the audio sample.
+/// `interval` is any interval under Timing.root and only read: a sound is no leaf, so it never moves or lengthens the
+/// timeline, and what of it lies outside the video is not heard. Sounds may overlap each other and narrations. The muxer
+/// reads it; no picture does.
+table SoundClip {
+  blob:uint (id: 0);      // an index into ScenePackage.blobs
+  interval:uint (id: 1);
+  at_end:bool (id: 2);
+  offset:long (id: 3);    // Flicks, of either sign
+  delay:long (id: 4);     // Flicks; negative where the sound begins ahead of its event, with which a film's cut keeps or drops it
+  gain_db:double (id: 5); // beside the narration, finite, in [-100, 40]
+  name:string (id: 6, non_semantic);
+}
+
 // ---------------------------------------------------------------- layout poses
 
 union LayoutState { FlexContainer, GridContainer, LayoutItem }
@@ -1299,6 +1314,8 @@ table Composition {
   view_group:uint = 4294967295 (id: 11);
   /// How the scene's light becomes colour, unless the render asks for another look.
   look:Look (id: 12);
+  /// The scene's sound effects, in the order the script adds them.
+  sounds:[SoundClip] (id: 13);
 }
 
 /// A resource of the package. Its bytes live in the container; `hash` is their

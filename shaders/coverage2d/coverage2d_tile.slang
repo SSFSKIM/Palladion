@@ -216,7 +216,7 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
       const uint db = gWork[e]*G2_DRAW_WORDS, pt = at(R_PT,G2_PT_WORDS,gWork[e+1u],0u);
       sEnt[lid] = uint4(db,gWork[pt],gWork[pt+3u],0u);
       sBackdrop[lid] = int(gWork[pt+2u]);
-      sColor[lid] = paintWords(db);
+      sColor[lid] = fixedColor(db);
       sKeep[lid] = 1.0f-asfloat(gDraws[db+14u]);
     }
     GroupMemoryBarrierWithGroupSync();
@@ -502,7 +502,7 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
     uint at = slot;
     for (uint b=visible|covered; b!=0u; b&=b-1u) {
       const uint s = firstbitlow(b);
-      const Drawn d = drawn(gDraws,sColor[s],sKeep[s],0u,p);
+      const Drawn d = solidOf(sColor[s],sKeep[s],0u);
       uint points = 15u;
       if (((visible>>s)&1u) == 0u) {
         if (complex) fragments.applyAll(d);
@@ -518,7 +518,7 @@ void fineTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
         points = v>>17;
       }
       if ((points&1u) != 0u) entity = gDraws[sEnt[s].x+15u];
-      const float f = d.keep;
+      const float f = d.keep.x;
       keep *= float4((points&1u) != 0u ? f : 1.0f,(points&2u) != 0u ? f : 1.0f,
                      (points&4u) != 0u ? f : 1.0f,(points&8u) != 0u ? f : 1.0f);
     }

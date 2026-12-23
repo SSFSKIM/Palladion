@@ -19,8 +19,11 @@ read_dependencies	88555a6e1f2b6186be1a965f3ca0149b
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.
 progress_clip_varies	cc6e7060033d0c08750a2305370c3f0d
+# C2 read (schema 42): a box read counts its group's content, no clip or mask of it; both regions take content_of.
 facts_through_reads	3007718338d95498b6e17a0c6cad8901
-read_graph	15b751126d7fb4d1ced3adc4a51b73fd
+# N1 D2 read (c12/n1-eval-open): read_graph orders its steps through earliest_ready_order, the heap's order exactly,
+# and walks only the roots that reach a read; every edge, every step's reads and the order are the same.
+read_graph	8ad3faebc6762ce333d3e44d72ccc85e
 point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b

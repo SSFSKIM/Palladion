@@ -1392,7 +1392,6 @@ struct CpuExecutor::Impl {
       inputs.push_back({d, path});
     }
     const size_t ND = inputs.size();
-    std::erase_if(groups, [](const Group& g) { return !g.clipped && !g.isolated(); });  // such a one does nothing
     out.groups_ = group_table(groups, uint32_t(ND));  // checks how many paints there are
     if (draws.size() < ND) draws.resize(ND);
     if (heads.size() < ND) heads.resize(ND);
@@ -1409,7 +1408,7 @@ struct CpuExecutor::Impl {
         continue;
       }
       if (!soft && !own) own = std::make_unique<SoftStore>();
-      out.paints_[i] = paint_picture(d, px, W, H, resources, soft ? *soft : *own, out.pictures_);
+      out.paints_[i] = paint_picture(d, px, W, H, resources, soft ? *soft : *own, out.pictures_, step.over_scene);
       if (d.geometry.kind != scene::GeometryRef::Kind::Whole) continue;
       auto& path = wholes.emplace_back();  // whole pixels, so it has no edge that shows
       if (out.paints_[i].kind() == PAINT_PICTURE) path = whole_path(out.pictures_[out.paints_[i].gradient]);

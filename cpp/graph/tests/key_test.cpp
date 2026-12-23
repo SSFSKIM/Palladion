@@ -439,14 +439,19 @@ TEST(TodaysGraph, AnOverlayUnderAMovingCameraKeepsItsHash) {
 // shutter, under the steps' mean where the light only dims and as it is in the middle where a lamp turns.
 TEST(TodaysGraph, LightAloneThatChangesTakesOneViewWhereAShutterTakesTwo) {
   const scene::LampValue on{{0, 0, 1}, {}, {1, 1, 1}, 5}, turned{{0, 1, 0}, {}, {1, 1, 1}, 5};
-  const auto frame = [&](const scene::LampValue& between, bool moves) {
+  const auto frame = [&](const scene::LampValue& between, bool moves, std::size_t labels = 0) {
     scene::DescriptionBuilder b;
     b.view(*golden_description()->view);
     b.lamp({.value = {{on, between}, {0, 1, 1, 0}}});
     scene::Draw3 mesh = golden_description()->scene3->draws[0];
     if (moves) mesh.model.resize(4, mesh.model[0]), mesh.model[3][12] = 1;
     b.draw3(mesh);
-    b.overlay_step({});
+    if (!labels) b.overlay_step({});
+    for (std::size_t k = 0; k < labels; ++k) {
+      scene::Draw2 label = *golden_description()->overlay[0]->draws[0];
+      label.transform[4] += float(k);
+      b.overlay_step({label});
+    }
     return b.finish();
   };
   const auto selectors = [&](const scene::FrameDescription& d, bool two_views, bool ids = false) {
@@ -471,6 +476,8 @@ TEST(TodaysGraph, LightAloneThatChangesTakesOneViewWhereAShutterTakesTwo) {
     EXPECT_EQ(selectors(*still, true), Steps{between.direction[1] != 0 ? 2u : 4u});
   }
   EXPECT_EQ(selectors(*frame({}, true), false), each);
+  EXPECT_EQ(selectors(*frame({}, false, 1), true), Steps{4}) << "a label that holds still is over the mean as over each step";
+  EXPECT_EQ(selectors(*frame({}, false, 4), true), each) << "a label that moves covers each step's own light";
 }
 
 // Surfaces given as a formula: one node per distinct evaluation, one list element per draw that has a grid.

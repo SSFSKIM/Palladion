@@ -162,7 +162,7 @@ bool Flight::instantiate() {
       a.place = subject_.graph->nodes()[canonical_.graph_node[n]].place;
       a.frame = plan_->nodes[n].frame;
       a.elided = I.answers[q].elided;
-      a.hosted = I.answers[q].hosted;
+      a.hosted = I.hosts(q);
     }
   }
   frames_.resize(I.units.size());

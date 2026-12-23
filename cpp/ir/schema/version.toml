@@ -21,5 +21,6 @@
 #     on any 2D node, and a snapshot step's groups.
 # 43: pictures as paint: SoftPicture (the blurred picture of a node, by BlurSigma), ImagePaint with its ImageData, a node
 #     that only pictures show (Part.Source), and a Path2D without a source.
-version = 43
-fingerprint = "96af63b77ffc96d22927d600fe704f034b7be31832a41e08f49acf7146ce362e"
+# 44: Composition.sounds (SoundClip): sound effects placed at events of the timeline.
+version = 44
+fingerprint = "ee53a7d8dc68374bd8f2f8b5afc183249cece3136e6cbfdfc713c7ff96f7a3a9"

@@ -14,17 +14,23 @@ namespace palladion::render::loop::fused_pass {
 
 /// The module of `o` that reads a view's opaque raster in the stored view's place (fused_picture.slang, FUSED_RASTER).
 std::shared_ptr<const gpu::ShaderModule> raster_module(FusedOutput o);
+/// How the pass's kernel gets a pixel's backdrop: read, or shaded there (fused_picture.slang, FUSED_SHADED).
+enum class Backdrop : std::uint8_t { Read, Shaded };
 /// The pass's pipelines, from `module`. `record` takes them from the form's, at the index where they start.
 std::vector<gpu::ComputePipelineDesc> pipelines(FusedOutput o, const std::shared_ptr<const gpu::ShaderModule>& module,
-                                                const std::string& id);
+                                                const std::string& id, Backdrop = Backdrop::Read);
 /// The pass: `inputs`, then its writes of link `link`'s product. Cut on the output kind's axis.
 graph::PassTemplate pass(FusedOutput o, gpu::DeviceClass c, std::vector<graph::UseTemplate> inputs, std::uint32_t link);
+/// For a linear plane, the slot of its cells (outputs.h, kRowCellsPoint): the fragment's last own one, written by its last
+/// pass, which is `pass`'s, and judged. The form's judge is judge_row_cells and its sizes give the slot row_cells_bytes.
+void tell_rows(FusedOutput o, graph::Fragment& f);
 /// The counts its cost and its cut name.
 std::vector<graph::Count> counts(FusedOutput o, std::uint32_t width, std::uint32_t height);
 /// Why it cannot write a picture of this extent, or "".
 std::string refusal(FusedOutput o, const graph::SizeContext& c);
 /// `inputs` reads the uses that `pass` was given.
 void record(FusedOutput o, graph::RecordContext& c, std::size_t first_pipeline,
-            const std::function<regions::composite_step::Inputs(const graph::RecordContext&, const gpu::PassEncoder&)>& inputs);
+            const std::function<regions::composite_step::Inputs(const graph::RecordContext&, const gpu::PassEncoder&)>& inputs,
+            Backdrop = Backdrop::Read);
 
 }  // namespace palladion::render::loop::fused_pass

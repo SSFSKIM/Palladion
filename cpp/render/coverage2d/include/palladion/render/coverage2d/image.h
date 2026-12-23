@@ -52,6 +52,6 @@ class ImageStore {
 Paint paint_image(const scene::Draw2& draw, const scene::Affine2d& px, int width, int height, const CpuResources& resources,
                   ImageStore& store, std::vector<PlacedPicture>& pictures);
 // Its colour at pixel (x, y), tint and opacity in it.
-C4 image_at(const PlacedPicture& image, int x, int y);
+C4 image_at(const PlacedPicture& image, const std::array<float, 4>& tint, int x, int y);
 
 }  // namespace palladion::render::coverage2d

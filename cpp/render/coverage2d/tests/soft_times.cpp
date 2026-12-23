@@ -59,9 +59,8 @@ int main(int argc, char** argv) {
       };
       pixels = {};
       for (const auto& p : placed) {
-        const uint32_t flags = p.place[PICTURE_FLAGS];
         const double area = double(std::max(p.reach[2] - p.reach[0], 0)) * std::max(p.reach[3] - p.reach[1], 0) * 1e-6;
-        pixels[!p.kept ? 3 : p.narrow || p.place[PICTURE_READS] > 1 ? 2 : flags & PICTURE_COLOUR ? 1 : 0] += area;
+        pixels[!p.kept ? 3 : p.narrow || p.place[PICTURE_READS] > 1 ? 2 : p.kept->colour ? 1 : 0] += area;
       }
       for (const auto& p : placed) count(p.kept, kept, kept_cells), count(p.narrow, narrow, narrow_cells);
     }

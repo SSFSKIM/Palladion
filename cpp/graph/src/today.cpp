@@ -125,8 +125,9 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   const bool has3d = !s3.draws.empty() || !s3.cards.empty() || scene::lit(s3);
   const std::size_t all = has3d ? scene::scene3_steps(d) : 1;
   // A caller that takes two views for a shutter takes one where only light changes in it: under the mean of its steps,
-  // which is what their pictures would add up to, or as it is in the middle where a lamp turns or moves.
-  const bool lamps_alone = roots.two_views && !roots.ids && all > 1 && scene::moving_steps(d) == 1;
+  // which is what their pictures would add up to, or as it is in the middle where a lamp turns or moves. Not under an
+  // overlay that changes too: what it covers at a step is of that step's light (I4).
+  const bool lamps_alone = roots.two_views && !roots.ids && all > 1 && scene::moving_steps(d) == 1 && d.overlay.size() <= 1;
   const std::size_t light = scene::only_dims(s3) ? all : all / 2;
   const std::size_t steps3 = lamps_alone ? 1 : all;
   std::vector<std::optional<NodeRef>> v3(steps3);

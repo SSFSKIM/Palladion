@@ -120,12 +120,13 @@ struct Worst {
   int x = 0, y = 0;
 };
 // The most a pixel is from what is expected: the centre's colour, or the mean, whichever is nearer.
-Worst worst(const Case& c, int width, int height, int step = 1) {
+Worst worst(const Case& c, int width, int height, int step = 1, std::optional<double> but = {}) {  // but beside that place
   std::vector<PlacedGradient> placed;
   const Paint p = paint_of(draw_of(c), c.px, width, height, placed);
   Worst w;
   for (int y = 0; y < height; y += step)
     for (int x = 0; x < width; x += step) {
+      if (but && std::fabs(at(c, x + .5, y + .5).value_or(9) - *but) < 1. / 64) continue;
       const C4 got = colour_at(p, placed, x, y);
       const auto e = expected(c, x, y, got);
       double mean = 0, centre = 0;
@@ -160,8 +161,10 @@ TEST(CoveragePaint, ASmoothLinearGradientIsItsColoursAtThePixelsCentre) {
       auto list = kSky;
       list.back().color[3] = .3f;
       const Case c{linear(stops(list, space, premultiplied), 10, 20, 300, 160), false, {1, 0, 0, 1, 0, 0}};
-      const auto w = worst(c, 320, 180);
+      const auto w = worst(c, 320, 180, 1, .4);
       EXPECT_LT(w.off, kQuarter) << w.x << " " << w.y;
+      const auto corner = worst(c, 320, 180);  // which the cell of a stop cuts
+      EXPECT_LT(corner.off, 1. / 1023) << corner.x << " " << corner.y;
     }
 }
 
@@ -270,6 +273,7 @@ TEST(CoveragePaint, AtOnceFarAndNear) {
     for (int k = 0; k < 40; ++k) {
       const C4 got = colour_at(p, placed, int(rng() % 3856), int(rng() % 2176));
       std::string words;
+      if (!placed.empty()) for (const float f : placed[0].form) words += std::to_string(f) + " ";
       if (!placed.empty()) for (const uint32_t w : placed[0].place) words += std::to_string(w) + " ";
       ASSERT_LE(std::max({got[0], got[1], got[2]}), got[3]) << i << " kind " << p.kind() << " place " << words << " size " << size << " far " << far;
       ASSERT_LE(got[3], 1u << 24) << i;

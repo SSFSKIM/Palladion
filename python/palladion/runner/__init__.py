@@ -154,6 +154,9 @@ from .measured import Measured, _code
 
 SCHEMA = Path(__file__).resolve().parents[3] / "cpp" / "daemon" / "jobs" / "schema" / "jobs.fbs"
 EXIT_OK, EXIT_ERROR, EXIT_USAGE, EXIT_DAEMON, EXIT_UNBOUND = 0, 1, 2, 3, 4
+# In the environment of a film's scenes (palladion/film/run.py). Where the film has a video: "first" for those it waits
+# for, "again" for one that seems not to have changed; else "1".
+FILM_SHOT = "PALLADION_FILM_SHOT"
 
 # Seconds a build may run before its daemon is taken for hung and killed, which ends every job on it. A
 # 30-minute film built in 2 minutes on a 16-core host. The daemon itself bounds each typesetting call, the
@@ -197,12 +200,14 @@ def preload() -> tuple[str, ...]:
     from palladion.client import protocol
     from palladion.client.verify import daemon_schema
     from palladion.expr import _NODES
-    from palladion.ir import _VERSION_FILE, builder, diagnostics
+    from palladion.ir import _VERSION_FILE, builder, diagnostics, schema_fb
     from palladion.timeline.solve import in_process
 
     _schema_id(), _schema(), diagnostics.registry(), protocol.protocol_id(), daemon_schema(protocol.SCHEMA_DIR)
     _parser(True), _parser(False), _code()
     compiled, _ = builder._compiled(builder.DIRECTORY)
+    if compiled is not None:  # whichever writer the run then chooses (`builder._choose`)
+        compiled.install(schema_fb)
     codes, wire = diagnostics.DEFAULT_DIR, protocol.SCHEMA_DIR
     return tuple(map(str, (SCHEMA, _VERSION_FILE, _NODES.__file__, codes, *codes.glob("*.toml"),
                            wire / "daemon.fbs", wire / "measure.fbs",
@@ -510,6 +515,7 @@ class Runner:
                 blobs = blob_root(self.blob_root)
             client = Client(roots=Roots.for_project(self.project, output=self.out, blobs=blobs),
                             report=self._client_line)
+            client.no_edit = os.environ.get(FILM_SHOT) == "again"
             self._same_build(client)
             self.client = client.connect()
         return self.client
@@ -871,12 +877,56 @@ class Runner:
         return self.frame(package, out, preset, size, at, cache=cache)
 
     def encode(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, narrated: bool,
-               sink: str = "hardware", bits: int | None = None, cache: bool = True, cache_write: bool = False) -> bool:
+               sink: str = "hardware", bits: int | None = None, cache: bool = True, cache_write: bool = False,
+               held: Held | None = None) -> bool:
         """The finished video: the native `palladion master`, beside this client's palladiond, which needs
         no Python and does the whole of it (the picture in chunks, the sound, the captions). The report has
         its picture as `encode` and, for a narrated scene, the sound and the join as `master`.
         `package` may be a film's file, whose shots' packages it names itself: then there is no hash to
-        give, and `package_hash` is empty."""
+        give, and `package_hash` is empty. `held` is this same call's, begun before (`encode_ahead`):
+        one that failed may have done so only for that, so it says nothing and the video is made now."""
+        t0 = time.perf_counter()
+        done = held.publish(package) if held is not None else None
+        if done is not None:
+            t0 = held.began
+        else:
+            cmd, env = self._master(package, out, preset, size, sink=sink, bits=bits, cache=cache, cache_write=cache_write)
+            t0 = time.perf_counter()
+            try:
+                done = subprocess.run(cmd, env=env, stdout=subprocess.PIPE,
+                                      text=True)  # its lines for the author go to this process's standard error
+            except FileNotFoundError as e:
+                raise DaemonError(f"no {cmd[0]} to finish the video with: build it (cmake --build --preset release "
+                                  "--target palladion)") from e
+        seconds = time.perf_counter() - t0
+        if done.returncode == EXIT_DAEMON:
+            raise DaemonError("palladion master could not reach the daemon or lost its job (its message is above)")
+        try:
+            result = json.loads(done.stdout)
+        except ValueError:  # refused before the encode: its message is on standard error
+            result = {"ok": False, "encode": None, "master": {}}
+        ok = bool(result["ok"]) and done.returncode == EXIT_OK
+        encode, master = result["encode"], result["master"]
+        seconds -= master.get("held_seconds", 0)
+        if not narrated:  # one job: the picture, joined
+            join = {"join_seconds": master["join_seconds"]} if "join_seconds" in master else {}
+            self.report["jobs"].append({"job": "encode", "diagnostics": [], **(encode or {}), **join, "ok": ok,
+                                        "seconds": round(seconds, 4)})
+            return ok
+        if encode:
+            self.report["jobs"].append({"job": "encode", **encode})
+        self.report["jobs"].append({"job": "master", "ok": ok, "seconds": round(seconds, 4), "diagnostics": [], **master})
+        return ok
+
+    def encode_ahead(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, sink: str = "hardware",
+                     bits: int | None = None, cache: bool = True, cache_write: bool = False) -> Held:
+        """Begins `encode`, whose files get their names only when `encode` is called with what this returns."""
+        cmd, env = self._master(package, out, preset, size, sink=sink, bits=bits, cache=cache, cache_write=cache_write)
+        return Held([*cmd, "--hold"], env, package)
+
+    def _master(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, sink: str,
+                bits: int | None, cache: bool, cache_write: bool) -> tuple[list[str], dict[str, str]]:
+        """`palladion master`'s command and environment. This process's clients hang up."""
         c = self.connect()
         cmd = [str(c.daemon.with_name("palladion")), "master", str(package), "--json", "--out", str(out),
                "--build-id", c.build_id, "--project", str(self.project),
@@ -893,31 +943,7 @@ class Runner:
         for r in (self, self.peer, _measuring):  # they ask for nothing meanwhile, and the daemon would wait a while to be sure
             if r is not None and r.client is not None:
                 r.client.close()  # the next call connects again
-        t0 = time.perf_counter()
-        try:
-            done = subprocess.run(cmd, env={**os.environ, "PALLADION_DAEMON": str(c.daemon)}, stdout=subprocess.PIPE,
-                                  text=True)  # its lines for the author go to this process's standard error
-        except FileNotFoundError as e:
-            raise DaemonError(f"no {cmd[0]} to finish the video with: build it (cmake --build --preset release "
-                              "--target palladion)") from e
-        seconds = time.perf_counter() - t0
-        if done.returncode == EXIT_DAEMON:
-            raise DaemonError("palladion master could not reach the daemon or lost its job (its message is above)")
-        try:
-            result = json.loads(done.stdout)
-        except ValueError:  # refused before the encode: its message is on standard error
-            result = {"ok": False, "encode": None, "master": {}}
-        ok = bool(result["ok"]) and done.returncode == EXIT_OK
-        encode, master = result["encode"], result["master"]
-        if not narrated:  # one job: the picture, joined
-            join = {"join_seconds": master["join_seconds"]} if "join_seconds" in master else {}
-            self.report["jobs"].append({"job": "encode", "diagnostics": [], **(encode or {}), **join, "ok": ok,
-                                        "seconds": round(seconds, 4)})
-            return ok
-        if encode:
-            self.report["jobs"].append({"job": "encode", **encode})
-        self.report["jobs"].append({"job": "master", "ok": ok, "seconds": round(seconds, 4), "diagnostics": [], **master})
-        return ok
+        return cmd, {**os.environ, "PALLADION_DAEMON": str(c.daemon)}
 
     def lint(self, package: Path, out: Path, script: Path | None = None, *, strict: bool = False) -> bool:
         """The daemon's checks, with the builder's and the build's own diagnostics, into `out`;
@@ -977,6 +1003,53 @@ class Runner:
     def write_report(self) -> None:
         self.out.mkdir(parents=True, exist_ok=True)
         _write_atomic(self.out / "report.json", json.dumps(self.report, indent=2) + "\n")
+
+
+class Held:
+    """A `palladion master --hold`: it makes everything, and waits for the word that lets its files have
+    their names. Until they have them it goes when this process does, and leaves nothing: by the end of its
+    standard input, which lets it take away what it has written. So it is in a process group of its own, which
+    no Ctrl-C and no signal to this one's reaches."""
+
+    failed = False
+
+    def __init__(self, command: list[str], environment: dict[str, str], package: Path):
+        self.began, self.package = time.perf_counter(), package
+        self._said = tempfile.TemporaryFile("w+")  # shown only if it is the run's
+        try:
+            self._process = subprocess.Popen(command, env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                             stderr=self._said, text=True, process_group=0)
+        except BaseException:
+            self._said.close()
+            raise
+
+    def publish(self, package: Path) -> subprocess.CompletedProcess | None:
+        """Gives the word, and waits for its end; `package` is the name its messages should have for its own.
+        None when it failed."""
+        p = self._process
+        with contextlib.suppress(BrokenPipeError):  # it has failed
+            p.stdin.write("publish\n")
+            p.stdin.flush()
+        text = p.stdout.read()  # its input stays open: the end of it, if this process goes now, is a refusal still
+        p.wait()
+        p.stdout.close()
+        with contextlib.suppress(BrokenPipeError):
+            p.stdin.close()
+        self.failed = p.returncode != EXIT_OK
+        if not self.failed:
+            self._said.seek(0)
+            sys.stderr.write(self._said.read().replace(str(self.package), str(package)))
+            sys.stderr.flush()
+        self._said.close()
+        if self.failed:
+            return None
+        return subprocess.CompletedProcess(p.args, p.returncode, text)
+
+    def refuse(self) -> None:
+        if self._process.poll() is None:
+            with contextlib.suppress(subprocess.TimeoutExpired):  # it goes by itself then: killed, it would leave its files
+                self._process.communicate(timeout=20)  # the end of its standard input
+        self._said.close()
 
 
 class _Never(Exception):
@@ -1437,7 +1510,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
                           "look": runner.look,
                           "shutter_angle": flags.shutter_angle, "shutter_steps": flags.shutter_steps, "cache": cache,
                           "builder": invocation.builder()})
-    status = EXIT_OK
+    status, began = EXIT_OK, time.perf_counter()
     from palladion.mobject.typeset import TypesetMeasureError, current_measure_provider, set_measure_provider
 
     # A provider already in the slot stays: the script's own, or the default the script's
@@ -1484,7 +1557,8 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
                 set_measure_provider(DaemonMeasure(runner.connect, runner.measured(script_path)))
             to_wire = functools.partial(scene.to_wire, for_build=True) if scene is not core else scene.to_wire
             if flags.at is not None:
-                runner.first_frame(to_wire, out / f"{stem}.frame.png", flags.preset, size, flags.at, cache=cache)
+                alone = to_wire if scene is core else functools.partial(to_wire, last=True)  # its copy ends with it
+                runner.first_frame(alone, out / f"{stem}.frame.png", flags.preset, size, flags.at, cache=cache)
             t0 = time.perf_counter()
             wire = to_wire()
         runner.report["builder_seconds"] = round(time.perf_counter() - t0, 4)
@@ -1564,6 +1638,11 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
         if runner.client is not None:
             runner.client.close()
     _finish(runner, status)
+    if os.environ.get(FILM_SHOT) in ("first", "again"):
+        from palladion.film.ahead import note
+
+        note(out, script_path.with_name(runner.report["script"]), runner.report["builder"]["script_seconds"]
+             + time.perf_counter() - began)
     if argv is not None:
         return status
     sys.exit(status)

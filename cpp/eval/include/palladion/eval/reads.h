@@ -187,6 +187,11 @@ struct StepLists {
   bool operator==(const StepLists&) const = default;
 };
 
+/// Kahn's order of the steps `deps` lists (with `users`, its transpose): among the steps ready, the earliest first, as a
+/// heap of them gives it, in about linear time where nearly every step becomes ready in its natural place. Fewer than
+/// every step where the lists hold a cycle.
+std::vector<std::uint32_t> earliest_ready_order(const StepLists& deps, const StepLists& users);
+
 struct ReadGraph {
   /// Every step, dependencies first.
   std::vector<EvalStep> order;

@@ -7094,6 +7094,111 @@ def GeneratedClipEnd(builder):
 
 
 
+# A sound effect on the timeline (C7; the SDK's `scene.add_sound`). Its event is the solved start of `interval`, or its
+# solved end with `at_end`, plus `offset`; the file's first sample plays `delay` after that, to the audio sample.
+# `interval` is any interval under Timing.root and only read: a sound is no leaf, so it never moves or lengthens the
+# timeline, and what of it lies outside the video is not heard. Sounds may overlap each other and narrations. The muxer
+# reads it; no picture does.
+class SoundClip(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = SoundClip()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsSoundClip(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def SoundClipBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # SoundClip
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # SoundClip
+    def Blob(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # SoundClip
+    def Interval(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # SoundClip
+    def AtEnd(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+    # SoundClip
+    def Offset(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
+        return 0
+
+    # SoundClip
+    def Delay(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
+        return 0
+
+    # SoundClip
+    def GainDb(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # SoundClip
+    def Name(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+def SoundClipStart(builder):
+    builder.StartObject(7)
+
+def SoundClipAddBlob(builder, blob):
+    builder.PrependUint32Slot(0, blob, 0)
+
+def SoundClipAddInterval(builder, interval):
+    builder.PrependUint32Slot(1, interval, 0)
+
+def SoundClipAddAtEnd(builder, atEnd):
+    builder.PrependBoolSlot(2, atEnd, 0)
+
+def SoundClipAddOffset(builder, offset):
+    builder.PrependInt64Slot(3, offset, 0)
+
+def SoundClipAddDelay(builder, delay):
+    builder.PrependInt64Slot(4, delay, 0)
+
+def SoundClipAddGainDb(builder, gainDb):
+    builder.PrependFloat64Slot(5, gainDb, 0.0)
+
+def SoundClipAddName(builder, name):
+    builder.PrependUOffsetTRelativeSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(name), 0)
+
+def SoundClipEnd(builder):
+    return builder.EndObject()
+
+
+
 # One assignment of a pose: on `node`, the members of `state` named in `fields` take
 # the values `state` gives them, and every other member keeps the value in force.
 # `fields` holds field ids of `state`'s table, strictly ascending; a Value member is
@@ -7590,8 +7695,33 @@ class Composition(object):
             return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
         return 0
 
+    # The scene's sound effects, in the order the script adds them.
+    # Composition
+    def Sounds(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(30))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = SoundClip()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Composition
+    def SoundsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(30))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Composition
+    def SoundsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(30))
+        return o == 0
+
 def CompositionStart(builder):
-    builder.StartObject(13)
+    builder.StartObject(14)
 
 def CompositionAddNodes(builder, nodes):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(nodes), 0)
@@ -7652,6 +7782,12 @@ def CompositionAddViewGroup(builder, viewGroup):
 
 def CompositionAddLook(builder, look):
     builder.PrependUint8Slot(12, look, 0)
+
+def CompositionAddSounds(builder, sounds):
+    builder.PrependUOffsetTRelativeSlot(13, flatbuffers.number_types.UOffsetTFlags.py_type(sounds), 0)
+
+def CompositionStartSoundsVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
 
 def CompositionEnd(builder):
     return builder.EndObject()

@@ -87,26 +87,24 @@ std::vector<Tap> pass(const std::vector<double>& side, bool down, double slope) 
   return out;
 }
 
-const std::vector<Tap>& kept_pass(bool down) {
+// The pass of a kept picture, three cells wide less what the spline adds to it; `whole`: with that.
+const std::vector<Tap>& kept_pass(bool down, bool whole) {
   constexpr std::array<uint32_t, ir::kSoftTaps + 1> side{8874, 8379, 7049, 5285, 3531, 2102, 1116, 528, 222, 83, 28, 8};
-  static const auto both = [&] {
-    std::array<std::vector<Tap>, 2> t;
+  static const auto all = [&] {
+    std::array<std::vector<Tap>, 4> t;
     for (int n = -ir::kSoftTaps; n <= ir::kSoftTaps; ++n)
       t[0].push_back({n, 0, side[size_t(std::abs(n))]}), t[1].push_back({0, n, side[size_t(std::abs(n))]});
+    const auto line = bell(ir::kSoftCells * ir::kSoftCells, double(ir::kSoftTaps) / ir::kSoftCells);
+    t[2] = pass(line, false, 0), t[3] = pass(line, true, 0);
     return t;
   }();
-  return both[down];
+  return all[size_t(down) + 2 * size_t(whole)];
 }
 
 int reach_of(std::span<const Tap> taps, bool y) {
   int r = 0;
   for (const Tap& t : taps) r = std::max(r, std::abs(y ? t.y : t.x));
   return r;
-}
-
-void put64(std::array<uint32_t, PICTURE_WORDS>& w, size_t at, double v) {
-  const uint64_t bits = uint64_t(std::llround(v));
-  w[at] = uint32_t(bits), w[at + 1] = uint32_t(bits >> 32);
 }
 
 // One row of a pass: out[i] is the mean of from[k][i] by the weights, two by two in a word of `pairs`. Both are cells
@@ -246,13 +244,15 @@ std::optional<Box> content_box(const scene::PictureContent& content, const CpuRe
 }
 
 ir::Hash CellsJob::name() const {
-  scene::Encoder e("palladion.coverage2d.cells.v1");
+  scene::Encoder e("palladion.coverage2d.cells.v2");
   e.hash(content->hash).raw(to.data(), sizeof to).u32(width).u32(height);
-  e.u32(uint32_t(mean.colour) | uint32_t(mean.linear) << 1).u32(mean.encoded);
-  for (const auto* taps : {&along, &across}) {
-    e.u32(uint32_t(taps->size()));
-    for (const Tap& t : *taps) e.u32(uint32_t(t.x)).u32(uint32_t(t.y)).u32(t.weight);
-  }
+  e.u32(uint32_t(mean.colour) | uint32_t(mean.linear) << 1 | uint32_t(kept) << 2 | uint32_t(bool(points)) << 3).u32(mean.encoded);
+  const auto add = [&](const std::vector<Tap>& taps) {
+    e.u32(uint32_t(taps.size()));
+    for (const Tap& t : taps) e.u32(uint32_t(t.x)).u32(uint32_t(t.y)).u32(t.weight);
+  };
+  add(along), add(across);
+  if (points) add(points->along), add(points->across), e.u32(points->sharp);
   return e.done();
 }
 
@@ -294,6 +294,29 @@ Cells blurred(Cells cells, std::span<const Tap> along, std::span<const Tap> acro
            });
   for (Around* a : {&first, &second})
     if (a->space.capacity() > size_t(1) << 24) a->space = {};
+  return cells;
+}
+
+Cells encoded(Cells cells, bool kept) {
+  const auto pack = [](uint32_t v) { return uint32_t((uint64_t(v) * 65535 + (1u << 23)) >> 24); };
+  const auto wide = [](uint32_t v) { return uint32_t(((uint64_t(v) << 24) + 32767) / 65535); };
+  const size_t W = cells.width, H = cells.height;
+  for (size_t i = 0; i < 2 * W * H; i += 2) {
+    uint32_t* w = &cells.words[i];
+    if (!(w[0] | (w[1] & 0xffffu))) continue;
+    const C4 c = to_encoded({wide(w[0] & 0xffffu), wide(w[0] >> 16), wide(w[1] & 0xffffu), wide(w[1] >> 16)});
+    w[0] = pack(c[0]) | pack(c[1]) << 16, w[1] = pack(c[2]) | w[1] & 0xffff0000u;
+  }
+  if (!kept || W < 3 || H < 3) return cells;
+  // Less an eighth of the second differences, which is what the spline adds; the outermost cells are 0.
+  static_assert(std::endian::native == std::endian::little);
+  const std::vector<uint32_t> before = cells.words;
+  const auto* from = reinterpret_cast<const uint16_t*>(before.data());
+  auto* to = reinterpret_cast<uint16_t*>(cells.words.data());
+  const size_t row = 4 * W;
+  for (size_t y = 1; y + 1 < H; ++y)
+    for (size_t i = y * row + 4; i < (y + 1) * row - 4; ++i)
+      to[i] = uint16_t(std::clamp((12 * int32_t(from[i]) - from[i - 4] - from[i + 4] - from[i - row] - from[i + row] + 4) >> 3, 0, 65535));
   return cells;
 }
 
@@ -376,7 +399,7 @@ std::shared_ptr<const scene::FrameDescription> cells_frame(const CellsJob& job, 
   scene::View view;
   view.frame_size = {float(job.width), float(job.height)};
   b.view(std::move(view));
-  b.overlay_step(std::move(draws), header, std::nullopt, job.content->groups);
+  b.overlay_step(std::move(draws), header, std::nullopt, job.content->groups, job.mean.points);
   return b.finish();
 }
 
@@ -402,9 +425,43 @@ Cells draw_cells(const CellsJob& job, const CpuResources& resources, SoftStore& 
   return out;
 }
 
+// The alphas of a narrow picture at the four positions of 3D samples: the means over a pixel's square about each, under
+// a blur less that square's own width, and of a blur narrower than the square `sharp` of what the content has there.
+Cells points_of(const CellsJob& job, const CpuResources& resources, SoftStore& inner) {
+  constexpr std::array<float, 4> kx POINTS_X, ky POINTS_Y;
+  const CellsJob::Points& how = *job.points;
+  Cells out;
+  out.width = job.width, out.height = job.height, out.colour = true;
+  out.words.resize(size_t(out.pitch()) * out.height);
+  std::array<Cells, 5> of;  // the squares', then the points
+  CellsJob one = job;
+  one.points.reset();
+  one.mean = {.colour = true, .points = true};
+  if (how.sharp) of[4] = blurred(draw_cells(one, resources, inner), job.along, job.across);
+  one.mean = {};
+  if (how.sharp < 65536)
+    for (size_t j = 0; j < 4; ++j) {
+      one.to[4] = job.to[4] - double(kx[j]), one.to[5] = job.to[5] - double(ky[j]);
+      of[j] = blurred(draw_cells(one, resources, inner), how.along, how.across);
+    }
+  for (uint32_t y = 0; y < out.height; ++y)
+    for (uint32_t x = 0; x < out.width; ++x)
+      for (uint32_t j = 0; j < 4; ++j) {
+        const uint64_t square = how.sharp < 65536 ? of[j].at(x, y, 3) : 0, point = how.sharp ? of[4].at(x, y, j) : 0;
+        const uint32_t v = uint32_t((square * (65536 - how.sharp) + point * how.sharp + 32768) >> 16);
+        out.words[size_t(y) * out.pitch() + 2 * x + j / 2] |= v << (16 * (j & 1));
+      }
+  return out;
+}
+
 std::shared_ptr<const Cells> SoftStore::get(const CellsJob& job, const CpuResources& resources) {
   Impl& s = *impl_;
   const ir::Hash name = job.name();
+  const auto make = [&]() -> Cells {
+    if (job.points) return points_of(job, resources, *this);
+    Cells made = blurred(draw_cells(job, resources, *this), job.along, job.across);
+    return job.mean.linear ? encoded(std::move(made), job.kept) : std::move(made);
+  };
   std::shared_ptr<Impl::Entry> entry;
   {
     std::lock_guard lock(s.mutex);
@@ -414,7 +471,7 @@ std::shared_ptr<const Cells> SoftStore::get(const CellsJob& job, const CpuResour
     entry = it->second;
   }
   std::call_once(entry->once, [&] {
-    auto cells = std::make_shared<Cells>(blurred(draw_cells(job, resources, *this), job.along, job.across));
+    auto cells = std::make_shared<Cells>(make());
     cells->name = name;
     entry->cells = std::move(cells);
     ++s.made;
@@ -444,7 +501,7 @@ std::optional<Box> picture_box(const scene::Draw2& d, const Affine2d& px, const 
 }
 
 Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int height, const CpuResources& resources,
-                    SoftStore& store, std::vector<PlacedPicture>& pictures) {
+                    SoftStore& store, std::vector<PlacedPicture>& pictures, bool points) {
   for (const float v : {d.color[0], d.color[1], d.color[2], d.color[3], d.opacity})
     if (!(v >= 0 && v <= 1)) throw std::invalid_argument("coverage2d: color or opacity outside [0, 1]");
   if (d.blend > schema::BlendMode::MAX) throw std::invalid_argument("coverage2d: an unknown blend mode");
@@ -458,7 +515,6 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
     p.color = {}, p.what = BLEND_PLUS << 4;
     return p;
   };
-  const auto tint = [&](float of) { return std::bit_cast<uint32_t>(use.tinted ? of * a : a); };
   const auto everywhere = [&] {  // the inverse of nothing
     if (!use.inverse) return nothing();
     p.color = {d.color[0] * a, d.color[1] * a, d.color[2] * a, a}, p.what = uint32_t(d.blend) << 4;
@@ -481,10 +537,10 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
   // To 2^-20, so that no rounding of a map asks for a picture that nothing is seen of.
   const double share = even ? std::round(std::clamp((wide - kKeptFrom) / (kKeptAlone - kKeptFrom), 0., 1.) * 0x1p20) * 0x1p-20 : 0;
   const bool colour = !soft.alpha, linear = colour && soft.light == schema::Interpolation::Linear;
-  w[PICTURE_FLAGS] = (colour ? PICTURE_COLOUR : 0) | (linear ? PICTURE_LINEAR : 0) | (use.inverse ? PICTURE_INVERSE : 0);
+  p.what |= (colour ? PICTURE_COLOUR : 0) | (use.inverse ? PICTURE_INVERSE : 0);
   w[PICTURE_SHARE] = real(share);
   w[PICTURE_READS] = 1;
-  for (size_t k = 0; k < 4; ++k) w[PICTURE_TINT + k] = k == 3 ? std::bit_cast<uint32_t>(a) : tint(d.color[k]);
+  for (size_t k = 0; k < 3; ++k) p.color[k] = use.tinted ? d.color[k] * a : a;
   const Box frame{0, 0, double(width), double(height)};
   Box reach{INFINITY, INFINITY, -INFINITY, -INFINITY};
   const auto shows = [&](const Box& b) { reach = {std::min(reach[0], b[0]), std::min(reach[1], b[1]), std::max(reach[2], b[2]), std::max(reach[3], b[3])}; };
@@ -508,23 +564,30 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
     const double W = cells[2] - cells[0], H = cells[3] - cells[1];
     if (W >= 1 && H >= 1) {
       if (W * H > 0x1p26 || W > 65535 || H > 65535) throw std::invalid_argument("coverage2d: a blurred picture of more than 2^26 cells in view");
-      CellsJob job{soft.content, {1 / u, 0, 0, -1 / v, -cells[0], -cells[1]}, uint32_t(W), uint32_t(H), {colour, linear, 0}, kept_pass(false), kept_pass(true)};
+      CellsJob job{soft.content, {1 / u, 0, 0, -1 / v, -cells[0], -cells[1]}, uint32_t(W), uint32_t(H), {colour, linear, 0}, kept_pass(false, linear), kept_pass(true, linear), true};
       at.kept = store.get(job, resources);
       const Affine2d& t = to_cells;
       const double A = t[0] * t[0] + t[2] * t[2], B = t[0] * t[1] + t[2] * t[3], C = t[1] * t[1] + t[3] * t[3];
       const double most = (A + C) / 2 + std::hypot((A - C) / 2, B), turn = .5 * std::atan2(2 * B, A - C);
-      const double lx = std::cos(turn) * std::sqrt(most), ly = std::sin(turn) * std::sqrt(most);
-      const double reads = std::clamp(std::ceil(std::sqrt(most) / 4 - 1e-6), 1., 16.), less = (1 - 1 / (reads * reads)) / 24;
-      // A pixel's extent is below 2^(30 - bits) cells. One of more than 2^14 has nothing left to see.
-      const int bits = std::clamp(30 - std::max(0, std::ilogb(std::sqrt(most)) + 1), 16, 30);
-      const auto put = [&](size_t to, double v) { w[to] = uint32_t(int32_t(std::llround(std::clamp(std::ldexp(v, bits), -0x1p31, 0x1p31 - 1)))); };
-      w[PICTURE_FLAGS] |= uint32_t(bits) << 8;
-      w[PICTURE_READS] = uint32_t(reads), w[PICTURE_PER] = real(1 / reads);
+      // Of a pixel longer than four cells several reads along its longer side, a read a stretch of up to four, weighed by
+      // how much of the pixel lies there: both its sides seen along that line, one over the other.
+      const double dx = std::cos(turn), dy = std::sin(turn), one = std::fabs(t[0] * dx + t[1] * dy), other = std::fabs(t[2] * dx + t[3] * dy);
+      const double reads = std::sqrt(most) <= 4 * (1 + 1e-6) ? 1 : std::clamp(std::ceil((one + other) / 4), 2., 256.);
+      const double length = one + other, lx = dx * length, ly = dy * length;
+      const double half = .5 * reads, flat = reads * std::max(std::min(one, other) / length, 1e-6);
+      double sum = 0, square = 0;
+      for (int k = 0; k < int(reads); ++k) {
+        const double at = k - .5 * (reads - 1), w = std::clamp(half - std::fabs(at), 0., flat);
+        sum += w, square += w * at * at;
+      }
+      const double less = reads == 1 ? 0 : square / sum / (2 * reads * reads);  // half of what the reads' places vary by, in lengths
+      const auto put = [&](size_t to, double v) { w[to] = real(std::fabs(v) < 0x1p-60 ? 0 : v); };
+      w[PICTURE_READS] = uint32_t(reads), w[PICTURE_PER] = real(1 / sum), w[PICTURE_HALF] = real(half), w[PICTURE_FLAT] = real(flat);
       for (size_t k = 0; k < 2; ++k) {
         const double step = (k ? ly : lx) / reads, from = .5 * (t[k] + t[k + 2]) + t[k + 4] - cells[k] - .5 * (reads - 1) * step - 1;
         if (!(std::fabs(from) < 0x1p29)) throw std::invalid_argument("coverage2d: a picture placed too far away");
         put(PICTURE_TURN + k, t[k]), put(PICTURE_TURN + 2 + k, t[k + 2]), put(PICTURE_STEP + k, step);
-        put64(w, PICTURE_FROM + 2 * k, std::ldexp(from, bits));
+        put(PICTURE_FROM + k, from);
       }
       const auto part = [&](size_t k, double v) { w[PICTURE_SPREAD + k] = real(std::fabs(v) < 1e-6 ? 0 : std::clamp(v, -.7, .7)); };
       part(0, A / 24 - less * lx * lx), part(1, C / 24 - less * ly * ly), part(2, B / 12 - 2 * less * lx * ly);
@@ -535,15 +598,19 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
   if (share < 1) {
     // Down the wider axis along a slanted line, and across it first, less what the line's steps between two pixels add.
     const double A = ax * ax + cx * cx, C = ay * ay + cy * cy, B = ax * ay + cx * cy;
-    const bool swap = A > C;
-    const double most = std::max(A, C), slope = most > 0 ? B / most : 0;
-    const auto line = bell(most, 3);
-    double lost = 0;
-    for (int n = 1 - int(line.size()); n < int(line.size()); ++n) {
-      const double x = n * slope, q = x - std::floor(x);
-      lost += line[size_t(std::abs(n))] * q * (1 - q);
-    }
-    CellsJob job{soft.content, m, 0, 0, {colour, linear, 0}, pass(bell(std::max(0., std::min(A, C) - B * slope - lost), 3), swap, 0), pass(line, !swap, slope)};
+    const auto passes = [](double A, double C, double B) {
+      const bool swap = A > C;
+      const double most = std::max(A, C), slope = most > 0 ? B / most : 0;
+      const auto line = bell(most, 3);
+      double lost = 0;
+      for (int n = 1 - int(line.size()); n < int(line.size()); ++n) {
+        const double x = n * slope, q = x - std::floor(x);
+        lost += line[size_t(std::abs(n))] * q * (1 - q);
+      }
+      return std::pair{pass(bell(std::max(0., std::min(A, C) - B * slope - lost), 3), swap, 0), pass(line, !swap, slope)};
+    };
+    auto [along, across] = passes(A, C, B);
+    CellsJob job{soft.content, m, 0, 0, {colour, linear, 0}, std::move(along), std::move(across)};
     const double s = std::min(1., wide);
     if (linear) job.mean.encoded = 65536 - whole(s * s * (3 - 2 * s));
     const double rx = reach_of(job.along, false) + reach_of(job.across, false), ry = reach_of(job.along, true) + reach_of(job.across, true);
@@ -551,8 +618,16 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
     Box cells{std::floor(std::max(own[0], -rx)), std::floor(std::max(own[1], -ry)), std::ceil(std::min(own[2], width + rx)), std::ceil(std::min(own[3], height + ry))};
     if (cells[0] < cells[2] && cells[1] < cells[3]) {
       job.to[4] -= cells[0], job.to[5] -= cells[1];
+      if (cells[2] - cells[0] > 65535 || cells[3] - cells[1] > 65535) throw std::invalid_argument("coverage2d: a blurred picture of more than 65535 pixels a side");
       job.width = uint32_t(cells[2] - cells[0]), job.height = uint32_t(cells[3] - cells[1]);
       at.narrow = store.get(job, resources);
+      if (points) {
+        constexpr double kSquare = 1. / 12;  // the variance of a pixel's square
+        const double least = widths(ax, ay, cx, cy)[1], a = std::max(0., A - kSquare), c = std::max(0., C - kSquare), b = std::sqrt(a * c);
+        const auto less = passes(a, c, std::clamp(B, -b, b));
+        job.mean = {}, job.points = {less.first, less.second, whole(std::max(0., 1 - least * least / kSquare))};
+        at.points = store.get(job, resources);
+      }
       w[PICTURE_CORNER] = uint32_t(int32_t(cells[0])), w[PICTURE_CORNER + 1] = uint32_t(int32_t(cells[1]));
       shows(cells);
     }
@@ -561,6 +636,8 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
   at.reach = {int(std::clamp(std::floor(reach[0]), 0., frame[2])), int(std::clamp(std::floor(reach[1]), 0., frame[3])),
               int(std::clamp(std::ceil(reach[2]), 0., frame[2])), int(std::clamp(std::ceil(reach[3]), 0., frame[3]))};
   if (!use.inverse && (at.reach[0] >= at.reach[2] || at.reach[1] >= at.reach[3])) return nothing();
+  if (points) p.what |= PICTURE_POINTS;
+  if (w[PICTURE_READS] != 1 || points) p.what |= PAINT_RARE;
   p.gradient = uint32_t(pictures.size());
   pictures.push_back(std::move(at));
   return p;
