@@ -707,7 +707,7 @@ ROWS = (
         'classification-classes.txt:263'),
     Row('Restore', 'animations', 'transforms', 'general', 'tween', 'raise',
         'top', 'call', 'V3',
-        "`save_state` and `Restore` raise MANIM_IDIOM. Keep the values to come back to and animate `mob` back to them by the properties the scene changed (`mob.animate.move_to(p).scale_to_fit_width(w).set_color(c)`, with `p`, `w` and `c` the kept centre, width and colour), so `mob` stays on screen, as Manim's `Restore`, a transform of `mob` itself, keeps it. A copy holds `mob`'s state before the timeline, not a pose an animation reached: `saved = mob.copy()` where `save_state()` was serves only for a pose set before the timeline, and a pose reached by animation is kept as its values, written out. A morph back to a copy (`ReplacementTransform`) replaces `mob`, which is not what `Restore` does",
+        "`save_state` and `Restore` raise MANIM_IDIOM. Write `saved = mob.copy()` where `save_state()` was and `Transform(mob, saved)` where `Restore(mob)` was: `mob` goes back to what it was at the copy's line, a pose an earlier play left included, and stays on screen under its own name, so it can be brought back again from the same `saved`. For an object whose place or paint follows a value, whose copy follows it too, write `ReplacementTransform(mob, saved)`, and `saved` is its name from there on",
         'classification-classes.txt:264'),
     Row('CyclicReplace', 'animations', 'transforms', 'same', 'CyclicReplace', 'construct',
         'top', 'call', 'V5',
@@ -2707,23 +2707,23 @@ ROWS = (
         'classification-vocabulary.txt:26'),
     Row('generate_target', 'methods', 'state', 'general', 'tween', 'raise',
         'Mobject', 'call', 'V3',
-        'saved and target copies are hidden state: `generate_target` + `target` + `MoveToTarget` are written as one `mob.animate.<...>`; for `save_state` + `Restore`, `mob` is animated back by `mob.animate.<...>` to the values of the properties the scene changed, kept by the author (a copy, `mob.copy()`, holds them only for a pose set before the timeline), so `mob` stays on screen',
+        "saved and target copies are hidden state: `generate_target` + `target` + `MoveToTarget` are written as one `mob.animate.<...>`; for `save_state` + `Restore`, `saved = mob.copy()` where `save_state()` was and `Transform(mob, saved)` where `Restore(mob)` was, which brings `mob` back to what it was at the copy's line and keeps it on screen under its own name (`ReplacementTransform(mob, saved)`, and `saved` from there on, where `mob` follows a value)",
         'classification-vocabulary.txt:27'),
     Row('target', 'methods', 'state', 'general', 'tween', 'raise',
         'Mobject', 'get', 'V3',
-        'saved and target copies are hidden state: `generate_target` + `target` + `MoveToTarget` are written as one `mob.animate.<...>`; for `save_state` + `Restore`, `mob` is animated back by `mob.animate.<...>` to the values of the properties the scene changed, kept by the author (a copy, `mob.copy()`, holds them only for a pose set before the timeline), so `mob` stays on screen',
+        "saved and target copies are hidden state: `generate_target` + `target` + `MoveToTarget` are written as one `mob.animate.<...>`; for `save_state` + `Restore`, `saved = mob.copy()` where `save_state()` was and `Transform(mob, saved)` where `Restore(mob)` was, which brings `mob` back to what it was at the copy's line and keeps it on screen under its own name (`ReplacementTransform(mob, saved)`, and `saved` from there on, where `mob` follows a value)",
         'classification-vocabulary.txt:27'),
     Row('save_state', 'methods', 'state', 'general', 'tween', 'raise',
         'Mobject', 'call', 'V3',
-        'saved and target copies are hidden state: `generate_target` + `target` + `MoveToTarget` are written as one `mob.animate.<...>`; for `save_state` + `Restore`, `mob` is animated back by `mob.animate.<...>` to the values of the properties the scene changed, kept by the author (a copy, `mob.copy()`, holds them only for a pose set before the timeline), so `mob` stays on screen',
+        "saved and target copies are hidden state: `generate_target` + `target` + `MoveToTarget` are written as one `mob.animate.<...>`; for `save_state` + `Restore`, `saved = mob.copy()` where `save_state()` was and `Transform(mob, saved)` where `Restore(mob)` was, which brings `mob` back to what it was at the copy's line and keeps it on screen under its own name (`ReplacementTransform(mob, saved)`, and `saved` from there on, where `mob` follows a value)",
         'classification-vocabulary.txt:27'),
     Row('saved_state', 'methods', 'state', 'general', 'tween', 'raise',
         'Mobject', 'get', 'V3',
-        'saved and target copies are hidden state: `generate_target` + `target` + `MoveToTarget` are written as one `mob.animate.<...>`; for `save_state` + `Restore`, `mob` is animated back by `mob.animate.<...>` to the values of the properties the scene changed, kept by the author (a copy, `mob.copy()`, holds them only for a pose set before the timeline), so `mob` stays on screen',
+        "saved and target copies are hidden state: `generate_target` + `target` + `MoveToTarget` are written as one `mob.animate.<...>`; for `save_state` + `Restore`, `saved = mob.copy()` where `save_state()` was and `Transform(mob, saved)` where `Restore(mob)` was, which brings `mob` back to what it was at the copy's line and keeps it on screen under its own name (`ReplacementTransform(mob, saved)`, and `saved` from there on, where `mob` follows a value)",
         'classification-vocabulary.txt:27'),
     Row('restore', 'methods', 'state', 'general', 'tween', 'raise',
         'Mobject', 'call', 'V3',
-        'saved and target copies are hidden state: `generate_target` + `target` + `MoveToTarget` are written as one `mob.animate.<...>`; for `save_state` + `Restore`, `mob` is animated back by `mob.animate.<...>` to the values of the properties the scene changed, kept by the author (a copy, `mob.copy()`, holds them only for a pose set before the timeline), so `mob` stays on screen',
+        "saved and target copies are hidden state: `generate_target` + `target` + `MoveToTarget` are written as one `mob.animate.<...>`; for `save_state` + `Restore`, `saved = mob.copy()` where `save_state()` was and `Transform(mob, saved)` where `Restore(mob)` was, which brings `mob` back to what it was at the copy's line and keeps it on screen under its own name (`ReplacementTransform(mob, saved)`, and `saved` from there on, where `mob` follows a value)",
         'classification-vocabulary.txt:27'),
     Row('become', 'methods', 'become', 'general', 'morph', 'raise',
         'Mobject', 'call', 'V3',
@@ -3972,4 +3972,4 @@ ROWS = (
 )
 
 
-SAVE_STATE_FRAME = '`save_state` and `Restore` on the camera frame raise MANIM_IDIOM. Keep the centre and height to come back to (`c, h = frame.get_center(), frame.height`) and play `frame.animate.move_to(c).set(height=h)`.'
+SAVE_STATE_FRAME = '`save_state` and `Restore` on the camera frame raise MANIM_IDIOM. Keep the centre and height to come back to (`c, h = frame.get_center(), frame.height`) and play `frame.animate.move_to(c).set(height=h)`, or keep `saved = frame.copy()` and play `Transform(frame, saved)`: both come back to the frame as the plays so far left it.'

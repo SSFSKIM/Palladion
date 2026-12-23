@@ -29,7 +29,7 @@ from __future__ import annotations
 
 from palladion.core import Glyph
 from palladion.ir.diagnostics import DiagnosticError
-from palladion.mobject.handle import family_nodes, is_view
+from palladion.mobject.handle import Mobject, family_nodes, is_view
 from palladion.rate import smooth
 from palladion.theme.constants import OUT
 
@@ -99,11 +99,20 @@ class Transform(Morphing):
     Later items see the aligned paths held at this animation's last progress.
     The target never comes on screen. Use ReplacementTransform when the next
     item should instead address the target's original family.
+
+    `saved = m.copy()` after a play keeps `m` as that play leaves it, and `Transform(m, saved)`
+    brings `m` back to it (Manim's `save_state` and `Restore`); the camera's frame too,
+    `saved = frame.copy()` and `Transform(frame, saved)`.
     """
 
     _positional_alignment = True
 
     def __new__(cls, *args, replace_mobject_with_target_in_scene: bool = False, **kwargs):
+        if len(args) == 2 and cls is Transform and not isinstance(args[0], Mobject):
+            from palladion.plot.camera import CameraFrame, SavedFrame
+
+            if isinstance(args[0], CameraFrame) and isinstance(args[1], SavedFrame):
+                return args[0].animate(**kwargs).back_to(args[1])
         if replace_mobject_with_target_in_scene:  # Manim's ReplacementTransform, which it is
             return ReplacementTransform(*args, **kwargs)
         return super().__new__(cls)
@@ -348,7 +357,6 @@ class Transform(Morphing):
         where nothing else places it; where an item shows it (`FadeIn(b)`, a replacement
         into it) or `scene.add` holds it, presence puts it on the scene and this leaves it,
         so the target never has two parents and stays the author's."""
-        from palladion.mobject.handle import Mobject
         from palladion.timeline.animation import Animation
 
         nodes = self._target.nodes
