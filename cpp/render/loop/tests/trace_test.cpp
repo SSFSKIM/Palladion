@@ -5198,6 +5198,28 @@ TEST(ResidentStore, AJoinedSetNamesTheClientsContent) {
   EXPECT_EQ(run(3), "");
 }
 
+// Four small contents that each take long to write go to four threads: none returns before all of them write.
+TEST(ResidentStore, SlowWritesShareTheThreads) {
+  Reading reading;
+  reading.loader->writeNs = 2'000'000;
+  std::mutex m;
+  std::condition_variable cv;
+  std::set<std::thread::id> threads;
+  bool together = true;
+  reading.loader->onWrite = [&](Made) {
+    std::unique_lock l(m);
+    threads.insert(std::this_thread::get_id());
+    cv.notify_all();
+    if (!cv.wait_for(l, 10s, [&] { return threads.size() >= 4 || !together; })) together = false, cv.notify_all();
+  };
+  Rig r(0, 0, /*threads=*/4, 0, {}, false, {}, reading.options());
+  reading.add(r, 1, Class::Master, 2, 1, [](std::uint32_t) { return contentsFrom(1, 4); });
+  ASSERT_TRUE(r.engine->wait(1, 60s));
+  EXPECT_EQ(r.engine->failure(1), Failure::None) << r.engine->failureText(1);
+  EXPECT_TRUE(together) << threads.size() << " threads wrote";
+  EXPECT_EQ(countersOf(r).loadTasks, 4u);
+}
+
 // What a frame costs, whatever its scene holds: a set that is there is one count to the core, and one lookup to the
 // store when the frame names the same contents as a frame before it.
 TEST(ResidentStore, AFrameCostsTheSameWhateverItReads) {
