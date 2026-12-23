@@ -28,35 +28,14 @@ using namespace graph;
 using namespace shutter_step;
 using enum gpu::Access;
 
-// motion.slang's.
-struct MotionPush {
-  Address draws;
-  U width, height;
-  float scale, tolerance;
-  Address own;
-  Address heads = 0, queues = 0, seen = 0;  // csMotionGlass'
-  U target_width = 0, target_height = 0;
-  float range = 0;
-  U pad = 0;
-  Address color, depth, ow, s, motion, near, shapes = 0;
-};
 static_assert(sizeof(MotionPush) == shaders::push::view_motion::g::size && sizeof(MotionPush) <= gpu::kPushBytes);
-struct GlassPush {
-  Address draws;
-  U width, height;
-  float scale, tolerance;
-  Address own, seen;
-  float range;
-  U pad;
-  Address near, solid, motion, shapes = 0;
-};
 static_assert(sizeof(GlassPush) == shaders::push::view_motion::layer::size);
 // shape.slang's.
 struct ShapePush {
   Address clip, ends, now, from, to, indices;
   float scale, code;
   U cull, under;
-  Address nearest = 0;
+  Address nearest = 0, given = 0;
 };
 static_assert(sizeof(ShapePush) == shaders::push::view_shape::g::size);
 
@@ -140,12 +119,6 @@ enum Pipeline : U { DrawView, CsMotion, CsMotionOne, DrawUnder, DrawOpen, CsUnde
 U overlays_pipeline(bool glass) { return glass ? GlassStep + glass_step::kPipelines : U(CsMotionGlass); }
 constexpr const char* kKernels[] = {"csRefs", "csSweep", "csClear", "csAgain", "csLists", "csKinds", "csStill", "csPlain", "csGeneral", "csGlass", "csHidden", "csHiddenGlass", "csOver", "csOverGlass"};
 
-// Whether some transparent surface or card is display-referred.
-bool display_glass(const void* frame) {
-  const auto& s = *regions::FrameContext::from(frame).description->scene3;
-  const auto display = [](const auto& d) { return d.domain == schema::RadiometricDomain::DisplayReferred; };
-  return std::ranges::any_of(s.cards, display) || std::ranges::any_of(s.draws, [&](const scene::Draw3& d) { return d.translucent && display(d); });
-}
 bool has_glass(const void* frame) {
   const auto& v = regions::FrameContext::from(frame).producers.view->view3d;
   return !v.translucent.empty() || !v.glyphs.empty();
@@ -153,7 +126,7 @@ bool has_glass(const void* frame) {
 // draw_code.slang's: a normal half, as a float.
 float draw_code(U draw) { return std::ldexp(1.f + float(draw % 1024) / 1024, int(draw / 1024) - 14); }
 constexpr float kChanges = 1e30f;  // DrawMotion's mark (moves.slang)
-constexpr U kDisplayGlass = 16, kSharpOne = 32;  // shutter.slang's
+constexpr U kSharpOne = 32;  // shutter.slang's
 
 // The views' textures have one of two sizes, whatever the frame's margin is, so that a shot whose motion changes keeps
 // taking the ones it has.
@@ -592,7 +565,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     case ClearSeen: c.list.fill(c.pass, 0, 16, 0); return;
     case ShapesOf:
     case ShapesOfGlass: return record_shapes(c, c.pipelines[DrawShape], view, steps, width, height, pass == ShapesOfGlass);
-    case ShapesUnder: return record_shapes(c, c.pipelines[DrawShape], 0, steps, width, height, false, true);
+    case ShapesUnder: return record_shapes(c, c.pipelines[DrawShape], 0, steps, width, height, false, 1);
     case BuildGlass:
       if (!glassy) {
         const gpu::Attachment extent{.use = 10, .discard = true, .store = false};
@@ -775,6 +748,11 @@ bool one_light(const void* frame) {
   const auto display = [](const auto& d) { return d.domain == schema::RadiometricDomain::DisplayReferred; };
   return std::ranges::none_of(s.draws, display) && std::ranges::none_of(s.cards, display);
 }
+bool display_glass(const void* frame) {
+  const auto& s = *regions::FrameContext::from(frame).description->scene3;
+  const auto display = [](const auto& d) { return d.domain == schema::RadiometricDomain::DisplayReferred; };
+  return std::ranges::any_of(s.cards, display) || std::ranges::any_of(s.draws, [&](const scene::Draw3& d) { return d.translucent && display(d); });
+}
 bool changes(const scene::Draw3& d) {
   if (d.kind != scene::Draw3::Kind::Kernel) return false;
   const auto& k = d.kernel;
@@ -823,7 +801,7 @@ gpu::RenderPipelineDesc shape_pipeline() {
   p.module = shaders::view_shape(), p.vertex = "vsShape", p.fragment = "fsShape";
   return p;
 }
-void record_shapes(RecordContext& c, gpu::Pipeline* pipeline, U view, U steps, U width, U height, bool translucent, bool under) {
+void record_shapes(RecordContext& c, gpu::Pipeline* pipeline, U view, U steps, U width, U height, bool translucent, U under) {
   const auto& f = regions::FrameContext::from(c.frame);
   const auto& s = *f.producers.shutter;
   const auto& data = *f.producers.view;
@@ -844,7 +822,7 @@ void record_shapes(RecordContext& c, gpu::Pipeline* pipeline, U view, U steps, U
     const ShapePush push{e->address(c.uses[3][0]) + draw * sizeof(DrawRecord), e->address(c.uses[2][0]) + s.motions[view].size() * sizeof(DrawMotion) + i * sizeof(DrawEnds),
                          streams + surface->layout.draw_offset(p.step), streams + surface->layout.draw_offset(p.from), streams + surface->layout.draw_offset(p.to),
                          streams + surface->layout.index_offset(p.step), p.scale, draw_code(draw),
-                         data.view3d.double_sided[draw] ? 0u : 1u + data.view3d.mirrored(p.step, draw), under, nearest};
+                         data.view3d.double_sided[draw] ? 0u : 1u + data.view3d.mirrored(p.step, draw), under, under == 1 ? nearest : 0, under == 2 ? nearest : 0};
     e->draw(pipeline, &push, sizeof push, surface->indices());
   }
   e->end();

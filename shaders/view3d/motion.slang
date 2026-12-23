@@ -137,6 +137,14 @@ void csMotionGlass(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i 
 [numthreads(16, 16, 1)]
 void csMotionGlassOne(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) { tile<true, true>(gid.xy, lid.xy, i); }
 
+// The tickets by themselves, for a view that is given (engine.shutter.glass): of a raster of g.size.
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void csRoute(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i : SV_GroupIndex) {
+    const uint2 xy = gid.xy * 16u + lid.xy;
+    route(xy, all(xy < g.size), i, gid.y * ((g.size.x + 15u) / 16u) + gid.x);
+}
+
 // The transparent layer's motions, once glass_pixel.slang has said which of its surfaces is nearest, in the tiles that have
 // one; where a pixel has none, the solid one's is listed.
 struct GlassPush {

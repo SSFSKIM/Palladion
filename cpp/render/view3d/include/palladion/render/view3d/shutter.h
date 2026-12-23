@@ -73,24 +73,34 @@ struct ShutterData {
 ///                 distance along the view's axis, as a float's bits
 ///   then for the lookup alone: the second view's `near`, each view's motions, and the lists and kinds of the tiles
 ///
+/// With transparent surfaces or cards there is an engine.shutter.glass over each of the two lit views: their layer by itself,
+/// lit as engine.lit3d lights what is transparent. Its ports and parameters are engine.lit3d.wide's, its list of surfaces
+/// empty as long as nothing says how much light arrives at a pane, and one port more, that view. Its product, in form
+/// kGlassForm, of the views' size:
+///   light, display  the layer's radiance with the coverage of what has it, and its display-linear light with all that it
+///                   takes of the light behind it (`display` holds nothing where all of the layer is lit)
+///   near            the nearest surface's depth, as draw_code.slang keeps it, and its draw's code; 0 where there is none;
+///                   and at the edge of something solid before the layer -2 with a code
+///   tiles           {count, 1, 1, 0}, a dispatch's, then the tiles that have some of it, as their places in the rows
+///   ow to store     the pixels that have some of it, whole, as a stored view has them; nothing elsewhere
+///
 /// engine.shutter.lookup: engine.shutter's parameters. Inputs: the formulas; engine.shutter.motion's product; the two views'
-/// light and then, or not at all, the light of the layer under the first; that layer's surfaces; and the overlays, as
-/// engine.shutter has them. What stands still is the mean of the two views, which differ there only by a shadow that moves.
-inline constexpr const char *kShutterMotion = "engine.shutter.motion", *kShutterLookup = "engine.shutter.lookup";
+/// light and then, or not at all, the light of the layer under the first; that layer's surfaces; the overlays, as
+/// engine.shutter has them; and the two views' engine.shutter.glass, or none. What stands still is the mean of the two views, which differ there only by a shadow that moves.
+inline constexpr const char *kShutterMotion = "engine.shutter.motion", *kShutterLookup = "engine.shutter.lookup", *kShutterGlass = "engine.shutter.glass";
+inline constexpr char kGlassForm[] = "shutter_glass.v1";
+enum ShutterGlassComponent : std::uint32_t { GlassLight, GlassDisplay, GlassNear, GlassTiles, GlassOw, GlassS, GlassEdge, GlassStore };
 enum ShutterMotionComponent : std::uint32_t { MotionTiles, MotionNear, MotionNear1, Motion0, Motion1, MotionLists, MotionKinds, MotionQueue };
 
 /// Whether the node draws the frame at this size: no more draws and cards than kCodedDraws, a picture of no more tiles than
 /// one dispatch takes, and under overlays that differ one of at most about 8,000 px a side.
 bool shutter_draws(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height);
-/// The same of engine.shutter.lookup, which so far takes no transparent surface, no card and none that changes its shape.
-bool lookup_draws(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height);
-
 /// The kind and its implementation. After regions::register_composite, whose picture and overlay forms it uses. On
 /// VulkanCore alone, until it has been timed on a Mac. `fits`: how many motions a tile is given before it takes them
 /// again in an order that does not depend on timing; fewer than the default only in a test. `under`: whether
 /// what both views hide is looked up too; false only where a test or a timing asks what that is worth.
 void register_shutter(graph::Registry&, std::uint32_t fits = 64, bool under = true);
-/// The two other kinds and engine.surfaces.under.wide with the form it reads; after register_shutter, register_surfaces and
+/// The three other kinds and engine.surfaces.under.wide with the form it reads; after register_shutter, register_surfaces and
 /// register_lit. The same `fits`.
 void register_shutter_lookup(graph::Registry&, std::uint32_t fits = 64);
 

@@ -60,7 +60,8 @@ void uses(PassTemplate& pass, const NodeShape& node) {
   const auto read = [&](U port, U element, U component) {
     pass.uses.push_back({SlotRef::input(port, std::int32_t(element), component), gpu::Access::Read, gpu::kStageCompute});
   };
-  for (const U component : {SurfacesK, SurfacesS, SurfacesMore, SurfacesRest}) read(Seen, 0, component);
+  if (!node.inputs.at(Seen).empty())
+    for (const U component : {SurfacesK, SurfacesS, SurfacesMore, SurfacesRest}) read(Seen, 0, component);
   for (U e = 0; e < node.inputs.at(Shares).size(); ++e)
     for (const U component : {LampSharesLight, LampSharesRest}) read(Shares, e, component);
   if (!node.inputs.at(AllRound).empty())
@@ -122,8 +123,9 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
   const auto& cameras = f.source->view->steps;
   const auto& eye = cameras[std::min<std::size_t>(c.nodes.front()->params[2].u, cameras.size() - 1)];
   std::ranges::copy(raster_depth(eye), lit.depth);
-  lit.surfaces = {e.address(use(Seen, 0, SurfacesRest)), e.handle(use(Seen, 0, SurfacesK)), e.handle(use(Seen, 0, SurfacesS)),
-                  e.handle(use(Seen, 0, SurfacesMore))};
+  if (!c.nodes.front()->inputs.at(Seen).empty())
+    lit.surfaces = {e.address(use(Seen, 0, SurfacesRest)), e.handle(use(Seen, 0, SurfacesK)), e.handle(use(Seen, 0, SurfacesS)),
+                    e.handle(use(Seen, 0, SurfacesMore))};
   const U nodes = U(c.nodes.front()->inputs.at(Shares).size());  // no more than `refusal` lets by
   lit.shares.room = nodes ? std::numeric_limits<U>::max() : 0;
   if (nodes) lit.shares.where = shares_where(*f.source->scene3);

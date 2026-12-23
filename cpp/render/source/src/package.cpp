@@ -225,7 +225,7 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
   };
   // How far a moving frame's two views reach past it is known before they are nodes.
   if (looked_up(*description, roots) && (roots.lit || roots.wide[0]) && registry_->kind(view3d::kShutterLookup) &&
-      view3d::lookup_draws(*description, settings.output_width, settings.output_height)) {
+      view3d::shutter_draws(*description, settings.output_width, settings.output_height)) {
     try {
       data.shutter = std::make_shared<const view3d::ShutterData>(view_of(), true);
       roots.wide = {settings.output_width + 2 * data.shutter->margin, settings.output_height + 2 * data.shutter->margin};
