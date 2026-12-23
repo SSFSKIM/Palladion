@@ -271,43 +271,66 @@ void edgedTile<let IDS : bool>(uint3 group, uint q) {
 }
 
 #if PAINTS
-// The same, a block of pixels a lane.
-void edgedBlocks<let IDS : bool>(uint3 group, uint lane) {
-    const uint slot = slotOf(group);
-    if (slot >= g.count) return;
-    let pair = g.tiles + g.list + 2u * (g.begin + slot);
-    const uint tile = pair[0];
-    const uint2 corner = blockAt(lane), origin = pixelOf(tile, 0u) + corner;
-    uint* record = g.words + pair[1];
-    const uint entries = record[0];
-    const bool block = (record[1] & 1u) != 0u;
-    const uint first = block ? 10u : 2u, chunks = first + entries, two = corner.y >> 1, start = corner.x + 16u * (corner.y & 1u);
-    const uint complex = block ? record[2u + two] : 0u;
-    // A block lies in one pair of rows; pixel k's bit there is start + shift(k).
-    uint mine = 0u;
-    Block c;
+uint shift(uint k) { return inBlock(k).x + 16u * inBlock(k).y; }
+// A block's bits, of a pair of rows' from its first on.
+uint compact(uint rows) {
+    uint r = 0u;
+    [ForceUnroll] for (uint y = 0u; y < kDown; ++y) r |= ((rows >> (16u * y)) & ((1u << kAcross) - 1u)) << (kAcross * y);
+    return r;
+}
+// What a block's pixels have so far, or a level of them.
+struct Pixels {
+    Block color;
     float4 keep[kBlock];
     uint entity[kBlock];
-    const uint4 base = baseColor();
-    [ForceUnroll] for (uint k = 0u; k < kBlock; ++k) {
-        if (inside(origin + inBlock(k)) && ((complex >> (start + shift(k))) & 1u) == 0u) mine |= 1u << k;
-        c.color[k] = base;
-        keep[k] = float4(based() ? 0.0f : 1.0f);
-        entity[k] = 0u;
+    static Pixels of(uint4 c, float keep, uint entity) {
+        Pixels r;
+        [ForceUnroll] for (uint k = 0u; k < kBlock; ++k) {
+            r.color.color[k] = c;
+            r.keep[k] = float4(keep);
+            r.entity[k] = entity;
+        }
+        return r;
     }
-    uint edged = 0u;
-    for (uint j = 0u; j < entries; ++j) {
-        const uint entry = record[first + j];
+    static Pixels base() { return of(baseColor(), based() ? 0.0f : 1.0f, 0u); }
+};
+// A record as a block of simple pixels walks it, a lane a block.
+struct BlockWalk {
+    uint* record;
+    uint2 corner, origin;  // the block's first pixel in the tile and in the frame
+    uint entries, first, chunks;
+    uint pair, start;      // it lies in one pair of rows; pixel k's bit there is start + shift(k)
+    uint complex, mine;    // that pair's complex pixels, and which of the block's this kernel draws
+    uint edged;
+
+    __init(uint offset, uint tile, uint lane) {
+        record = g.words + offset;
+        corner = blockAt(lane);
+        origin = pixelOf(tile, 0u) + corner;
+        entries = record[0];
+        const bool block = (record[1] & 1u) != 0u;
+        first = block ? 10u : 2u;
+        chunks = first + entries;
+        pair = corner.y >> 1;
+        start = corner.x + 16u * (corner.y & 1u);
+        complex = block ? record[2u + pair] : 0u;
+        mine = 0u;
+        [ForceUnroll] for (uint k = 0u; k < kBlock; ++k)
+            if (inside(origin + inBlock(k)) && ((complex >> (start + shift(k))) & 1u) == 0u) mine |= 1u << k;
+        edged = 0u;
+    }
+    // Draws an entry over `to`.
+    [mutating] void draw(uint entry, inout Pixels to) {
         uint touched = 0u, met = mine, chunk = 0u;
         if ((entry >> 31) != 0u) {
-            chunk = record[chunks + 8u * edged + two];
+            chunk = record[chunks + 8u * edged + pair];
             ++edged;
-            if (chunk == 0u) continue;
+            if (chunk == 0u) return;
             const uint r0 = record[chunk], r1 = record[chunk + 1u];
             touched = (r0 >> 16) | (r1 & 0xFFFF0000u);
             met &= compact((touched | (r0 & 0xFFFFu) | (r1 << 16)) >> start);
         }
-        if (met == 0u) continue;
+        if (met == 0u) return;
         const Row row = rowOf(entry);
         const uint what = row.what();
         Block s = Block::of(g.paints, row.color, what, origin, met);
@@ -323,31 +346,36 @@ void edgedBlocks<let IDS : bool>(uint3 group, uint lane) {
                 s.color[k] = scaled(s.color[k], v & 0x1FFFFu);
                 points &= ~(((~v >> 17) & 15u) << (4u * k));
             }
-        c.lay(PAINT_BLEND(what), s, met);
+        to.color.lay(PAINT_BLEND(what), s, met);
         [ForceUnroll] for (uint k = 0u; k < kBlock; ++k) {
             if (((met >> k) & 1u) == 0u) continue;
             const uint bits = points >> (4u * k);
             if ((bits & 1u) != 0u) {
-                keep[k].x *= through[k];
-                entity[k] = row.entity();
+                to.keep[k].x *= through[k];
+                to.entity[k] = row.entity();
             }
-            if ((bits & 2u) != 0u) keep[k].y *= through[k];
-            if ((bits & 4u) != 0u) keep[k].z *= through[k];
-            if ((bits & 8u) != 0u) keep[k].w *= through[k];
+            if ((bits & 2u) != 0u) to.keep[k].y *= through[k];
+            if ((bits & 4u) != 0u) to.keep[k].z *= through[k];
+            if ((bits & 8u) != 0u) to.keep[k].w *= through[k];
         }
     }
-    const bool opaque = opaqueTile(record);
-    [ForceUnroll] for (uint k = 0u; k < kBlock; ++k) {
-        const uint2 at = corner + inBlock(k);
-        if (((mine >> k) & 1u) != 0u) store<IDS>(tile, at.x + 16u * at.y, origin + inBlock(k), packY5(c.color[k], keep[k]), entity[k], opaque);
+    void put<let IDS : bool>(uint tile, Pixels of) {
+        const bool opaque = opaqueTile(record);
+        [ForceUnroll] for (uint k = 0u; k < kBlock; ++k) {
+            const uint2 at = corner + inBlock(k);
+            if (((mine >> k) & 1u) != 0u) store<IDS>(tile, at.x + 16u * at.y, origin + inBlock(k), packY5(of.color.color[k], of.keep[k]), of.entity[k], opaque);
+        }
     }
-}
-uint shift(uint k) { return inBlock(k).x + 16u * inBlock(k).y; }
-// A block's bits, of a pair of rows' from its first on.
-uint compact(uint rows) {
-    uint r = 0u;
-    [ForceUnroll] for (uint y = 0u; y < kDown; ++y) r |= ((rows >> (16u * y)) & ((1u << kAcross) - 1u)) << (kAcross * y);
-    return r;
+};
+// The same as edgedTile, a block of pixels a lane.
+void edgedBlocks<let IDS : bool>(uint3 group, uint lane) {
+    const uint slot = slotOf(group);
+    if (slot >= g.count) return;
+    let pair = g.tiles + g.list + 2u * (g.begin + slot);
+    BlockWalk w = BlockWalk(pair[1], pair[0], lane);
+    Pixels all_ = Pixels::base();
+    for (uint j = 0u; j < w.entries; ++j) w.draw(w.record[w.first + j], all_);
+    w.put<IDS>(pair[0], all_);
 }
 #endif
 

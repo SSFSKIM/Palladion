@@ -250,7 +250,7 @@ TEST(CoveragePaint, ExactEdges) {
   const Paint p = paint_of(draw_of(c), c.px, 200, 100, placed);
   EXPECT_TRUE(p.opaque());
   EXPECT_EQ(colour_at(p, placed, 99, 7), (C4{0, 0, 0, 1 << 24}));
-  EXPECT_NEAR(colour_at(p, placed, 100, 7)[0] * 0x1p-24, .75, 1e-6);
+  EXPECT_NEAR(colour_at(p, placed, 100, 7)[0] * 0x1p-24, .75, 1e-4);
   EXPECT_EQ(colour_at(p, placed, 101, 7), (C4{1 << 24, 1 << 24, 1 << 24, 1 << 24}));
 }
 

@@ -24,7 +24,6 @@ bool linearBlend(uint mode) { return PAINTS == 0 || mode == BLEND_NORMAL || mode
 
 #if PAINTS
 static const uint BLEND_SCALE = 8u;  // no draw's: the colour below times the alpha (a mask)
-static const int64_t kPeriod = int64_t(1) << 30;  // t = 1
 
 int64_t word64(uint2 p) { return int64_t(uint64_t(p.x) | (uint64_t(p.y) << 32)); }
 
@@ -42,175 +41,180 @@ uint isqrt(uint64_t v) {
     return uint(r);
 }
 
-// The table is read four words at a time, as paint.cpp holds it to be laid out.
-
-struct List {
-    uint4* w;
-    uint n;
-    uint spread;
-
-    uint4 entry(uint i) { return w[LIST_HEADER / 4u + 2u * i]; }  // its first four words
-    uint place(uint i) { return entry(i).x; }
-    uint4 color(uint i) { return w[LIST_HEADER / 4u + 2u * i + 1u]; }
-    uint find(uint q) {
-        uint lo = 0u, hi = n - 1u;
-        while (lo < hi) {
-            const uint mid = (lo + hi + 1u) >> 1;
-            if (place(mid) <= q) lo = mid;
-            else hi = mid - 1u;
-        }
-        return lo;
-    }
-    uint4 at(uint i, uint q) {
-        const uint4 e = entry(i);
-        const uint per = e.y;
-        const uint f = uint((uint64_t((q - e.x) << (per >> 26)) * uint64_t(per & 0x3FFFFFFu)) >> 32);
-        const uint4 a = color(i), b = color(min(i + 1u, n - 1u));
-        uint4 r;
-        [ForceUnroll] for (uint k = 0u; k < 4u; ++k)
-            r[k] = uint(((uint64_t(a[k]) << 24) + uint64_t(int64_t(int(b[k] - a[k])) * int64_t(int(f))) + uint64_t(kOne / 2u)) >> 24);
-        return r;
-    }
-    uint64_t whole(uint i, uint k) {
-        const uint4 v = w[(LIST_HEADER + n * ENTRY_WORDS + i * ENTRY_SUM_WORDS) / 4u + k / 2u];
-        return uint64_t(word64((k & 1u) != 0u ? v.zw : v.xy));
-    }
-    void add(inout uint64_t to[4], uint q0, uint q1) {
-        const uint i = find(q0), j = find(q1);
-        const uint4 a = at(i, q0), b = at(j, q1);
-        if (i == j) {
-            [ForceUnroll] for (uint k = 0u; k < 4u; ++k) to[k] += uint64_t(a[k] + b[k]) * uint64_t(q1 - q0);
-            return;
-        }
-        const uint4 c = color(i + 1u), d = color(j);
-        const uint64_t first = uint64_t(place(i + 1u) - q0), last = uint64_t(q1 - place(j));
-        [ForceUnroll] for (uint k = 0u; k < 4u; ++k)
-            to[k] += uint64_t(a[k] + c[k]) * first + (whole(j, k) - whole(i + 1u, k)) + uint64_t(d[k] + b[k]) * last;
-    }
-    void add(inout uint64_t to[4], int64_t period, uint f0, uint f1) {
-        const bool back = spread == SPREAD_REFLECT && (period & 1l) != 0l;
-        add(to, back ? uint(kPeriod) - f1 : f0, back ? uint(kPeriod) - f0 : f1);
-    }
-    uint4 mean(int64_t t, uint64_t extent) {
-        const int64_t a = t - int64_t(extent >> 1), b = a + int64_t(extent);
-        const bool pad = spread == SPREAD_PAD;
-        if (!pad && (extent >> 34) != 0ul) return w[LIST_MEAN / 4u];
-        // One stretch, or the last of a's period and the first of b's.
-        const int64_t p0 = pad ? 0l : a >> 30, p1 = pad ? 0l : b >> 30;
-        const uint lo = pad ? uint(clamp(a, 0l, kPeriod)) : uint(a & (kPeriod - 1l));
-        const uint hi = pad ? uint(clamp(b, 0l, kPeriod)) : uint(b & (kPeriod - 1l));
-        uint64_t s[4] = { 0ul, 0ul, 0ul, 0ul };
-        const uint shift = (extent >> 36) != 0ul ? 8u : 0u;
-        const uint64_t inner = uint64_t(hi - lo);
-        const uint stretches = p0 != p1 ? 2u : pad && (inner >> shift) == 0ul ? 0u : 1u;
-        [loop] for (uint i = 0u; i < stretches; ++i)
-            add(s, i == 0u ? p0 : p1, i == 0u ? lo : 0u, i + 1u == stretches ? hi : uint(kPeriod));
-        uint4 r;
-        const uint64_t over_ = pad ? max(inner, 1ul) : extent;
-        [ForceUnroll] for (uint k = 0u; k < 4u; ++k) {
-            if (p0 != p1) s[k] += uint64_t(p1 - p0 - 1l) * whole(n - 1u, k);
-            r[k] = uint((s[k] + over_) / (2ul * over_));
-        }
-        if (!pad) return r;
-        const uint64_t before = uint64_t(max(min(b, 0l) - a, 0l)) >> shift, after = uint64_t(max(b - max(a, kPeriod), 0l)) >> shift;
-        const uint64_t in_ = inner >> shift, all_ = before + in_ + after;
-        const uint4 first = color(0u), last = color(n - 1u);
-        [ForceUnroll] for (uint k = 0u; k < 4u; ++k)
-            r[k] = uint((uint64_t(first[k]) * before + uint64_t(r[k]) * in_ + uint64_t(last[k]) * after + (all_ >> 1)) / all_);
-        return r;
-    }
-};
-
-struct Place {
-    uint4* w;
-    uint2 pair(uint at) {
-        const uint4 v = w[at / 4u];
-        return (at & 2u) != 0u ? v.zw : v.xy;
-    }
-    // a p for p below 2^16
-    int64_t times(uint2 a, int64_t p) { return int64_t(uint64_t(a.x) * uint64_t(uint(p)) + (uint64_t(a.y * uint(p)) << 32)); }
-    int64_t form(uint at, uint guard, int64_t2 p) {
-        return (times(pair(at), p.x) + times(pair(at + 2u), p.y) + word64(pair(at + 4u)) + (int64_t(1) << (guard - 1u))) >> guard;
-    }
-    bool coordinate(bool radial, int64_t2 p, out int64_t t) {
-        const uint flags = w[0].x;
-        t = form(PLACE_L, flags & 255u, p);
-        if (!radial) return true;
-        const int64_t u = form(PLACE_U, 16u, p), v = form(PLACE_V, 16u, p);
-        const int64_t square = (flags & PLACE_OUTSIDE) != 0u ? u * u - v * v : u * u + v * v;
-        if (square < 0l) return false;
-        const int64_t root = int64_t(isqrt(uint64_t(square))) << ((flags >> 8) & 255u);
-        t += (flags & PLACE_MINUS) != 0u ? -root : root;
-        if ((flags & (PLACE_BELOW | PLACE_ABOVE)) == 0u) return true;
-        const int64_t limit = word64(pair(PLACE_LIMIT));
-        return !(((flags & PLACE_BELOW) != 0u && t > limit) || ((flags & PLACE_ABOVE) != 0u && t < limit));
-    }
-    uint64_t extent(int64_t2 p, int64_t t) {
-        const int64_t e = word64(pair(PLACE_EXTENT));
-        if (e != 0l) return uint64_t(e);
-        // From the pixel's right and left, then its lower and upper half.
-        uint64_t dx = 0ul, dy = 0ul;
-        int64_t a = 0l;
-        bool has = false;
-        [loop] for (uint i = 0u; i < 4u; ++i) {
-            const int64_t d = (i & 1u) == 0u ? 1l : -1l;
-            int64_t b;
-            const bool had = coordinate(true, p + (i < 2u ? int64_t2(d, 0l) : int64_t2(0l, d)), b);
-            if ((i & 1u) == 0u) {
-                a = b;
-                has = had;
-                continue;
-            }
-            const int64_t r = has && had ? a - b : has ? 2l * (a - t) : had ? 2l * (t - b) : 0l;
-            const uint64_t size = uint64_t(r < 0l ? -r : r);
-            if (i < 2u) dx = size;
-            else dy = size;
-        }
-        const uint64_t most = max(dx, dy);
-        const uint high = uint(most >> 31);  // t changes by less than 2^43 over a pixel
-        const uint shift = high == 0u ? 0u : firstbithigh(high) + 1u;
-        dx >>= shift;
-        dy >>= shift;
-        return max(uint64_t(isqrt(dx * dx + dy * dy)) << shift, 1ul);
-    }
-};
-
-uint4 gradientAt(uint* table, uint4 v, uint what, uint2 pixel) {
-    const Place place = { (uint4*)(table + v.x) };
-    const List list = { (uint4*)(table + v.y), v.z, PAINT_SPREAD(what) };
-    const int64_t2 p = int64_t2(2u * pixel + 1u);
-    int64_t t;
-    if (!place.coordinate((what & 15u) == PAINT_RADIAL, p, t)) return uint4(0u);
-    const int64_t reach = word64(place.pair(PLACE_REACH));
-    const bool every = reach > int64_t(list.w[0].y);
-    // The entries on either side; past an end of `pad` that end alone.
-    uint i, next;
-    uint q = 0u;
-    int64_t left, right;
-    const bool before = list.spread == SPREAD_PAD && t < 0l, after = list.spread == SPREAD_PAD && t >= kPeriod;
-    if (before) {
-        i = next = 0u;
-    } else if (after) {
-        i = next = list.n - 1u;
-        q = uint(kPeriod);
-    } else {
-        q = uint(t & (list.spread == SPREAD_REFLECT ? 2l * kPeriod - 1l : kPeriod - 1l));
-        if (q > uint(kPeriod)) q = 2u * uint(kPeriod) - q;
-        i = list.find(q);
-        next = min(i + 1u, list.n - 1u);
-    }
-    left = every ? 0l : int64_t(list.entry(i).z);
-    right = every ? 0l : int64_t(list.entry(next).w);
-    left += after ? t - kPeriod : int64_t(q - list.place(i));
-    right += before ? -t : int64_t(list.place(next) - q);
-    if ((!before && left < reach) || (!after && right < reach)) return list.mean(t, place.extent(p, t));
-    return before ? list.color(0u) : list.at(i, q);
-}
-
-// Pictures are read in binary32, in the operations and the order of paint.cpp's `spline` and `read`.
+// Gradients and pictures are read in binary32, in the operations and the order of paint.cpp's words.
 float partOf(uint bits23) { return asfloat(bits23 | 0x3F800000u) - 1.0f; }
 float2 cellsOf(uint pair) { return float2(partOf((pair & 0xFFFFu) << 7), partOf((pair >> 16) << 7)); }
+float4 cellsOf(uint2 pairs) { return float4(cellsOf(pairs.x), cellsOf(pairs.y)); }
 uint fixedOf(float v) { return (asuint(v + 1.0f) - 0x3F800000u) << 1; }
+uint4 fixed4Of(float4 v) { return uint4(fixedOf(v.x), fixedOf(v.y), fixedOf(v.z), fixedOf(v.w)); }
+static const float kWhole = 1.0000152587890625f;  // a cell's 65535 to one
+
+float inverse(float v) {  // 1 / v
+    float y = asfloat(0x7EF311C7u - asuint(v));
+    [ForceUnroll] for (uint i = 0u; i < 3u; ++i) y = y * (2.0f - v * y);
+    return y;
+}
+float inverseRoot(float v) {  // 1 / sqrt(v)
+    const float half_ = 0.5f * v;
+    float y = asfloat(0x5F3759DFu - (asuint(v) >> 1));
+    [ForceUnroll] for (uint i = 0u; i < 3u; ++i) y = y * (1.5f - (half_ * y) * y);
+    return y;
+}
+float rootOf(float v) { return v * inverseRoot(v); }
+
+// The table is read four words at a time, as paint.cpp holds it to be laid out.
+struct Piece {
+    float from_, per, to_;
+    float4 c0, c1;
+    float4 at(float q) { return c0 + ((q - from_) * per) * (c1 - c0); }
+};
+struct List {
+    uint4* w;
+    uint n, bits, spread;
+
+    static List of(uint* table, uint4 v, uint flags, uint what) {
+        const List l = { (uint4*)(table + v.y), v.z, PLACE_BITS(flags), PAINT_SPREAD(what) };
+        return l;
+    }
+    uint4 entry(uint i) { return w[LIST_HEADER / 4u + (1u << bits) + 2u * i]; }
+    float4 integral(uint i) { return asfloat(w[LIST_HEADER / 4u + (1u << bits) + 2u * i + 1u]); }
+    uint cellAt(float q) { return min(uint(q * float(1u << bits)), (1u << bits) - 1u); }
+    // Where t lies in the period.
+    float within(float t) {
+        if (spread == SPREAD_PAD) return clamp(t, 0.0f, 1.0f);
+        if (spread == SPREAD_REPEAT) return t - floor(t);
+        const float q = t - 2.0f * floor(0.5f * t);
+        return q > 1.0f ? 2.0f - q : q;
+    }
+    // The colour at t, where its cell is plain.
+    bool plain(float t, out float4 c) {
+        const float q = within(t);
+        const uint i = cellAt(q);
+        const uint4 ends = w[LIST_HEADER / 4u + i];
+        const float4 c0 = cellsOf(ends.xy), c1 = cellsOf(ends.zw);
+        c = c0 + (q * float(1u << bits) - float(i)) * (c1 - c0);
+        return ends.x != CELL_NOT_PLAIN || ends.y != 0u;
+    }
+    uint find(float q, out Piece p) {
+        const uint k = cellAt(q);
+        uint i = w[LIST_HEADER / 4u + (1u << bits) + 2u * n + k / 4u][k & 3u];
+        uint4 e = entry(i), next = entry(min(i + 1u, n - 1u));
+        while (i + 1u < n && asfloat(next.x) <= q) {
+            ++i;
+            e = next;
+            next = entry(min(i + 1u, n - 1u));
+        }
+        p.from_ = asfloat(e.x);
+        p.per = asfloat(e.y);
+        p.to_ = asfloat(next.x);
+        p.c0 = cellsOf(e.zw);
+        p.c1 = cellsOf(next.zw);
+        return i;
+    }
+    float4 sum(float q0, float q1) {
+        Piece p, o;
+        const uint i = find(q0, p), j = find(q1, o);
+        const float4 a = p.at(q0), b = o.at(q1);
+        if (i == j) return (0.5f * (a + b)) * (q1 - q0);
+        const float4 r = (0.5f * (a + p.c1)) * (p.to_ - q0) + (0.5f * (o.c0 + b)) * (q1 - o.from_);
+        return j == i + 1u ? r : r + (integral(j) - integral(i + 1u));
+    }
+    float4 mean(float t, float extent) {
+        const bool pad = spread == SPREAD_PAD;
+        if (!pad && extent >= 16.0f) return asfloat(w[LIST_MEAN / 4u]);
+        const float middle = pad ? clamp(t, -extent, 1.0f + extent) : t;
+        const float from_ = middle - 0.5f * extent, base = pad ? 0.0f : floor(from_), a = from_ - base, b = a + extent;
+        const float periods = pad || b <= 1.0f ? 0.0f : floor(b), rest = b - periods;
+        const bool two = periods != 0.0f;
+        const bool reflect = spread == SPREAD_REFLECT;
+        const bool odd = reflect && base - 2.0f * floor(0.5f * base) != 0.0f;
+        const bool other = reflect && periods - 2.0f * floor(0.5f * periods) != 0.0f;
+        const float lo = pad ? clamp(a, 0.0f, 1.0f) : a, hi = two ? 1.0f : pad ? clamp(b, 0.0f, 1.0f) : b;
+        // One stretch, or the last of a's period and the first of b's.
+        float4 s = float4(0.0f);
+        [loop] for (uint i = 0u; i < (two ? 2u : 1u); ++i) {
+            const float q0 = i == 0u ? lo : 0.0f, q1 = i == 0u ? hi : rest;
+            const bool back = i == 0u ? odd : odd != other;
+            const float4 one = sum(back ? 1.0f - q1 : q0, back ? 1.0f - q0 : q1);
+            if (i == 0u) s = one;
+            else s = s + one;
+        }
+        if (pad) {
+            const float before = max(min(b, 0.0f) - a, 0.0f), after = max(b - max(a, 1.0f), 0.0f);
+            const float4 first = cellsOf(entry(0u).zw), last = cellsOf(entry(n - 1u).zw);
+            return ((before * first + s) + after * last) * inverse((before + (hi - lo)) + after);
+        }
+        if (!two) return s * inverse(b - a);
+        const float between = periods - 1.0f;
+        return (s + between * asfloat(w[LIST_MEAN / 4u])) * inverse(((1.0f - a) + rest) + between);
+    }
+};
+
+// A gradient's coordinate.
+struct Place {
+    float4 t, u, v;  // a form in the first three
+    uint flags;
+    bool radial;
+    __init(uint* table, uint4 row, uint what) {
+        uint4* w = (uint4*)(table + row.x);
+        const uint4 head = w[0];
+        t = asfloat(head);
+        flags = head.w;
+        radial = (what & 15u) == PAINT_RADIAL;
+        u = v = float4(0.0f);
+        if (radial) {
+            u = asfloat(w[PLACE_U / 4]);
+            v = asfloat(w[PLACE_V / 4]);
+        }
+    }
+    static float form(float4 f, float2 p) { return (f.x * p.x + f.y * p.y) + f.z; }
+    // False where nothing is painted. at: U, V and the root's square.
+    bool coordinate(uint2 pixel, out float r, out float3 at) {
+        const float2 p = float2(pixel);
+        r = form(t, p);
+        at = float3(0.0f);
+        if (!radial) return true;
+        const float x = form(u, p), y = form(v, p);
+        const float square = (flags & PLACE_OUTSIDE) != 0u ? (x - y) * (x + y) : x * x + y * y;
+        at = float3(x, y, square + asfloat(0x21800000u));  // 2^-60
+        const float root = rootOf(at.z);
+        r = (flags & PLACE_MINUS) != 0u ? r - root : r + root;
+        return !(square < 0.0f) && !((flags & PLACE_BELOW) != 0u && r > v.w) && !((flags & PLACE_ABOVE) != 0u && r < v.w);
+    }
+    float extent(uint* table, uint4 row, float3 at) {
+        if (!radial) return max(2.0f * asfloat(table[row.x + PLACE_REACH]), asfloat(0x35800000u));  // 2^-20
+        const bool outside = (flags & PLACE_OUTSIDE) != 0u;
+        const float sign_ = outside ? -1.0f : 1.0f;
+        const float2 d = at.x * u.xy + sign_ * (at.y * v.xy);
+        float2 per = float2(0.0f);
+        if (!outside) per = float2(inverseRoot(at.z));
+        else [loop] for (uint k = 0u; k < 2u; ++k) {
+            const float by = abs(k == 0u ? d.x : d.y);
+            const float one = 2.0f * inverse(rootOf(at.z + by) + rootOf(at.z < by ? at.z : at.z - by));
+            if (k == 0u) per.x = one;
+            else per.y = one;
+        }
+        if ((flags & PLACE_MINUS) != 0u) per = -per;
+        const float2 e = t.xy + per * d;
+        const float slope = (e.x * e.x + e.y * e.y) + asfloat(0x21800000u);
+        return max(min(rootOf(slope), 2.0f * u.w), asfloat(0x35800000u));
+    }
+};
+uint4 shown(float4 c, uint what, float opacity) {
+    const float alpha = (what & PAINT_OPAQUE) != 0u ? 1.0f : clamp(c.w * kWhole, 0.0f, 1.0f);
+    return fixed4Of(float4(clamp(c.xyz * kWhole, float3(0.0f), float3(alpha)), alpha) * opacity);
+}
+
+uint4 gradientAt(uint* table, uint4 row, uint what, uint2 pixel) {
+    const Place place = Place(table, row, what);
+    const List list = List.of(table, row, place.flags, what);
+    float t;
+    float3 at;
+    if (!place.coordinate(pixel, t, at)) return uint4(0u);
+    float4 c = float4(0.0f);
+    if ((place.flags & PLACE_PLAIN) == 0u || !list.plain(t, c)) c = list.mean(t, place.extent(table, row, at));
+    return shown(c, what, asfloat(row.w));
+}
 
 // The weights of three by three cells and of their slopes.
 struct Weights {
@@ -254,8 +258,7 @@ float alphaMean(uint* table, uint4 cells, uint2 at, Weights w) {
         word += cells.w;)
 }
 float4 colourOf(uint* table, uint word) {
-    const uint2 c = *(uint2*)(table + word);
-    return float4(cellsOf(c.x), cellsOf(c.y));
+    return cellsOf(*(uint2*)(table + word));
 }
 float4 colourMean(uint* table, uint4 cells, uint2 at, Weights w) {
     uint word = cells.x + at.y * cells.w + 2u * at.x;
@@ -311,7 +314,6 @@ struct Kept {
         return Weights(float2(partOf((uint(at.x) << (32u - bits)) >> 9), partOf((uint(at.y) << (32u - bits)) >> 9)), spread);
     }
 };
-static const float kWhole = 1.0000152587890625f;  // a cell's 65535 to one
 
 // A blurred picture as the draw's paint, whose tint and opacity are in the place.
 uint4 pictureAt(uint* table, uint first, uint2 pixel) {
@@ -350,12 +352,11 @@ uint4 pictureAt(uint* table, uint first, uint2 pixel) {
     } else {
         c = clamp(c * kWhole, float4(0.0f), float4(1.0f));
         if ((flags & PICTURE_LINEAR) != 0u) {
-            const uint4 e = toEncoded(table + head.w, uint4(fixedOf(c.x), fixedOf(c.y), fixedOf(c.z), fixedOf(c.w)));
+            const uint4 e = toEncoded(table + head.w, fixed4Of(c));
             return mulFixed4(e, fixedOf(tint.w));  // it is not tinted
         }
     }
-    c = c * tint;
-    return uint4(fixedOf(c.x), fixedOf(c.y), fixedOf(c.z), fixedOf(c.w));
+    return fixed4Of(c * tint);
 }
 
 uint4 blend(uint mode, uint4 d, uint4 s) {
@@ -409,7 +410,6 @@ Drawn drawn(uint* table, uint4 v, float keep, uint what, uint2 pixel) {
     if ((what & 15u) != PAINT_SOLID) {
         if ((what & 15u) == PAINT_PICTURE) r.color = pictureAt(table, v.x, pixel);
         else r.color = gradientAt(table, v, what, pixel);
-        if (v.w != kOne) r.color = mulFixed4(r.color, v.w);
     }
     if ((what & 255u) != 0u) r.keep = r.mode == BLEND_PLUS ? 1.0f : float(kOne - r.color.w) * asfloat(0x33800000u);
     return r;
@@ -440,10 +440,26 @@ struct Block {
                 const int64_t2 at = kept.at(origin + inBlock(k));
                 float alpha = clamp(alphaMean(table, kept.cells, kept.cell(at), kept.weights(at)) * kWhole, 0.0f, 1.0f);
                 if (inverse) alpha = 1.0f - alpha;
-                const float4 c = alpha * tint;
-                s.color[k] = uint4(fixedOf(c.x), fixedOf(c.y), fixedOf(c.z), fixedOf(c.w));
+                s.color[k] = fixed4Of(alpha * tint);
             }
             return s;
+        }
+        if (kind != PAINT_PICTURE) {
+            const Place at = Place(table, v, what);
+            if ((at.flags & PLACE_PLAIN) != 0u) {
+                // Centres' colours: nearly all pixels.
+                const List list = List.of(table, v, at.flags, what);
+                uint rest = 0u;
+                [ForceUnroll] for (uint k = 0u; k < kBlock; ++k) {
+                    float t;
+                    float3 of;
+                    float4 c;
+                    const bool painted = at.coordinate(origin + inBlock(k), t, of);
+                    if (!list.plain(t, c) && painted) rest |= 1u << k;
+                    s.color[k] = painted ? shown(c, what, asfloat(v.w)) : uint4(0u);
+                }
+                met &= rest;
+            }
         }
         [loop] for (uint i = 0u; i < kBlock; ++i) {
             if (((met >> i) & 1u) == 0u) continue;
