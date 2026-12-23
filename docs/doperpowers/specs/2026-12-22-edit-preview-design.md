@@ -28,7 +28,7 @@
 
 - **What is left is the script,** a third to two thirds of every row; then the compile of the lesson scenes. Building the package and drawing the frame are 10 ms together on most.
 - About 20 to 30 ms belong to none of the four. About 12 of them are the hand-over from the save to the script's first line, traced on the mini: half of it is starting the command, 3 to 6 the ready process's copy, 2 the keeper's look at the files. At most 4 or 5 of those could go, for more parts to go wrong, so they stay.
-- The contact sheet is there 70 to 100 ms after the picture (illustration 180, the shapes 220).
+- The contact sheet is there 60 to 100 ms after the picture (illustration 180, the shapes 220).
 - A film of eleven shots (11 minutes) builds in 0.81 s, its sheet in 1.04 and one frame of it in 0.84; the shots one by one take 3.7 s.
 
 **On the quiet L4 host,** two days older, before the 46th landing's last rows and the 47th's:
