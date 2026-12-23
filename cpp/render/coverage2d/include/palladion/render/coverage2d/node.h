@@ -59,7 +59,6 @@ inline constexpr char kComplexTiles[] = "complex_tiles";
 inline constexpr char kComplexEntries[] = "complex_entries";  // batches x entries
 inline constexpr char kComplexMasks[] = "complex_masks";
 inline constexpr char kComplexDepth[] = "complex_depth";
-inline constexpr char kPictures[] = "pictures";              // whose places are written
 inline constexpr char kLevelEntries[] = "level_entries";  // TileLists::level_entries
 
 struct ComposePush {

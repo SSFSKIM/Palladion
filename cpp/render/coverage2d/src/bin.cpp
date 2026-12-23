@@ -980,10 +980,12 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     if (clips && d->stroke) throw std::invalid_argument("coverage2d: a group's clip is not a fill");
     if (!scene::composed_shows(*d,s.header)) continue;
     U original = index++;
+    const bool nothing = (d->color[3]*d->opacity == 0 && !clips) || at < hidden;
+    if (nothing && d->picture) continue;  // so that none is made for it
     const auto to_px = d->gradient || d->picture ? to_pixels(*d,s.header,px,width,height) : scene::Affine2d{};
     if (d->picture && !soft) soft = &own.emplace();
     const Paint paint = d->picture ? paint_picture(*d,to_px,width,height,resources,*soft,pictures,s.over_scene) : paint_of(*d,to_px,width,height,gradients);
-    if ((d->color[3]*d->opacity == 0 && !clips) || at < hidden) continue;
+    if (nothing) continue;
     plain = plain && paint.plain();
     const auto& ref = d->geometry;
     const scene::Path32* src = ref.path.get();

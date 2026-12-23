@@ -2,9 +2,10 @@
 // By list (edged, few, many; streams.h), and in each the simple and the complex pixels: how many pixels there are, and
 // for one of them on average
 //   walked    the entries of its tile's record
-//   drawn     the draws that reach it, which are painted, and of these those by kind of paint
+//   drawn     the draws that reach it, which are painted, and of these those by kind of paint (images as pictures)
 //   shown     of those, what is left after the last one at the bottom level, or at its own, that hides all before it
 //   groups    levels begun, and of these those in which nothing reaches the pixel (`idle`)
+#include <algorithm>
 #include <bit>
 #include <cstdio>
 #include <stdexcept>
@@ -82,7 +83,7 @@ void count(const std::string& name, const std::shared_ptr<const scene::FrameDesc
           const uint32_t* row = table.data() + PAINT_WORDS * size_t(e & 0x3fffffff);
           const uint32_t what = row[PAINT_WHAT];
           const bool hides = cover == 2 && PAINT_BLEND(what) == BLEND_NORMAL && ((what & 15) == PAINT_SOLID ? row[3] == kOne : (what & PAINT_OPAQUE) != 0);
-          ++c.drawn, ++c.kinds[what & 3], c.covers += cover == 1;
+          ++c.drawn, ++c.kinds[std::min(what & 15u, PAINT_PICTURE)], c.covers += cover == 1;
           if (hides) at.back().shown = 0;
           ++at.back().shown, ++at.back().drawn;
         }

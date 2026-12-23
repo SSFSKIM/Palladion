@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <numbers>
 #include <random>
 
@@ -296,6 +297,57 @@ TEST(Soft, AStrokeIsBentWithItsPicture) {
   double across = 0;
   for (int x = 0; x < 64; ++x) across += pixel(got, 64, x, 32)[3];
   EXPECT_NEAR(across, 6, .02);
+}
+
+TEST(Soft, ABellsWeightsAddUpToOne) {
+  for (const double slope : {0., .3, -.7})
+    for (double width : {.3, 1., 2.6, 17., 300., 541., 553., 700., 1360.}) {
+      const auto taps = bell_pass(width * width, false, slope);
+      uint64_t all = 0;
+      double square = 0;
+      std::map<std::array<int, 2>, uint32_t> at;
+      for (const Tap& t : taps) all += t.weight, square += double(t.weight) * t.x * t.x, at[{t.x, t.y}] += t.weight;
+      EXPECT_EQ(all, 65536u) << width << " " << slope;
+      EXPECT_NEAR(std::sqrt(square / 65536), width, .005 * width + .01) << slope;
+      for (const auto& [p, w] : at) {
+        ASSERT_LE(w, 65536u) << width;
+        ASSERT_EQ(w, (at[{-p[0], -p[1]}])) << width << " " << p[0];
+      }
+    }
+}
+
+// Of a very large picture the cells near the frame are kept: however few are left at its edge, a read stays inside them.
+TEST(Soft, AWindowHoldsAReadOrIsNotThere) {
+  SoftStore store;
+  size_t kept = 0;
+  for (int edge = -400; edge < 400; ++edge)
+    for (const bool inverse : {false, true}) {
+      const Draw2 d = soft({box(-9000, -9000, 0, 9000)}, {6, 6}, {1, 0, 0, 1, double(edge), 0}, Vec4{0, 0, 0, 1}, S::Interpolation::Encoded, inverse);
+      std::vector<PlacedPicture> placed;
+      paint_picture(d, {1, 0, 0, -1, 64 + double(edge), 48}, 128, 96, {}, store, placed);
+      for (const auto& p : placed) {
+        if (!p.kept) continue;
+        ++kept;
+        EXPECT_TRUE(p.kept->width >= 3 && p.kept->height >= 3) << edge << " " << p.kept->width << " x " << p.kept->height;
+      }
+    }
+  EXPECT_GT(kept, 400u);
+}
+
+TEST(Soft, AGroupThatLetsNothingThroughMakesNoPictures) {
+  for (const float opacity : {0.f, .5f}) {
+    scene::DescriptionBuilder b;
+    scene::View v;
+    v.frame_size = {128, 96};
+    v.steps.emplace_back();
+    b.view(std::move(v));
+    const Draw2 one = soft({box(-10, -10, 10, 10)}, {4, 4}, {1, 0, 0, 1, 0, 0}, Vec4{0, 0, 0, 1});
+    scene::DrawGroup g;
+    g.first = 0, g.last = 1, g.opacity = opacity;
+    b.overlay_step({one, one}, std::nullopt, std::nullopt, {g});
+    SoftStore store;
+    EXPECT_EQ(pictures_of(*b.finish(), 0, 128, 96, {}, store).size(), opacity ? 2u : 1u);
+  }
 }
 
 TEST(Soft, APassIsTheMeanByItsWeights) {

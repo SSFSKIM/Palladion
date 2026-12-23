@@ -30,6 +30,8 @@ class Residents final : public ResidentStore {
   std::shared_ptr<const ResidentSet> request(const ResidentRequest&) override;
   std::shared_ptr<const ResidentSet> join(std::span<const std::shared_ptr<const ResidentSet>> parts) override;
 
+  std::uint64_t limit() const override { return limit_; }
+
   // The core's name for a set, which keeps the set. Null for a set of another store.
   std::shared_ptr<const RangeSet> rangeSet(const std::shared_ptr<const ResidentSet>&) const;
 

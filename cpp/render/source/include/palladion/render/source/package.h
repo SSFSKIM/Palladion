@@ -54,13 +54,14 @@ class SceneWorkers final {
 
 // The strokes' outlines, the packed paths and the blurred pictures that N5's overlay has made, named by content alone: a
 // program that lives on keeps one set for all its sources, of any package and size, beside each other too, and then an edit's first picture
-// makes only what is new in it. Bounded (32, 128 and 256 MB), what was not used lately leaving first. The same bytes with or
+// makes only what is new in it. Bounded (32, 128 and 256 MB, and 512 MB of images), what was not used lately leaving first. The same bytes with or
 // without them.
 struct OverlayStores {
   std::shared_ptr<coverage2d::OutlineStore> outlines;
   std::shared_ptr<coverage2d::bin::PathStore> paths;
   std::shared_ptr<coverage2d::SoftStore> soft;
   static OverlayStores make();
+  std::size_t bytes() const;  // held now
 };
 
 // Supply the same frozen registry and resolved preset as the EngineJob.

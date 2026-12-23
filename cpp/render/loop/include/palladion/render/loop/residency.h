@@ -53,10 +53,13 @@ struct ResidentKeyHash {
   }
 };
 
-// What a content takes on the device. Both fields are deterministic functions of the key.
+// What a content takes on the device, and to load. Every field is a deterministic function of the key: none is measured.
 struct ResidentLayout {
   std::uint64_t bytes = 0;                 // exact size of the one range
   std::array<std::byte, 64> metadata{};    // the client's: index offset, counts, bounds
+  // About how long write() takes on an idle core beyond copying the bytes: a picture's decode, say. It only decides how a
+  // set is shared out among the loop's threads (Config::loadNs), so a rough figure serves, and 0 is right for a copy.
+  std::uint64_t writeNs = 0;
 };
 
 // Loads a client's contents. A set keeps it for as long as anything may load that set again, so it owns what it reads
@@ -110,6 +113,9 @@ class ResidentStore {
     (void)parts;
     throw std::logic_error("this resident store joins no sets");
   }
+  // The most that one frame's sets may come to, with the staging of one range beside them. More ends the job, so a client
+  // that can also do without asks for less.
+  virtual std::uint64_t limit() const { return ~std::uint64_t{0}; }
 };
 
 }  // namespace palladion::render::loop

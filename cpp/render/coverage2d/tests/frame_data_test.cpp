@@ -205,6 +205,24 @@ TEST(CoverageFrameData, KeepsThePicturesThatStand) {
       }
     }
   }
+  {  // with less room than they need some go with the frame
+    PictureHistory fresh;
+    const KeepPictures less{store, fresh, 128, 96, {}, 40000};
+    const auto f = glows(0);
+    const auto data = FrameData::make(f, nullptr, nullptr, nullptr, LightSteps::Gpu, nullptr, &less);
+    const auto ctx = context(f, data);
+    const FrontData* front = data->front(f->overlay[0]->hash, ctx);
+    ASSERT_TRUE(front && front->upload) << front->upload.refusal;
+    EXPECT_GT(front->upload.paints.own_words, 0u);
+    uint64_t taken = 0;
+    ASSERT_TRUE(data->residents());
+    for (uint32_t i = 0; i < data->residents()->size(); ++i) {
+      taken += data->residents()->layout(i).bytes;
+      EXPECT_GT(data->residents()->layout(i).writeNs, 0u);
+    }
+    EXPECT_GT(taken, 0u);
+    EXPECT_LE(taken, 40000u);
+  }
   EXPECT_EQ(own[0], 0u);
   EXPECT_GT(own[1], 0u);
   EXPECT_EQ(own[1], own[2]);

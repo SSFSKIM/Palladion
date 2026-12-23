@@ -62,15 +62,16 @@ class PictureWords {
   virtual std::shared_ptr<const std::vector<uint32_t>> make() const = 0;  // `words` of them; not kept here
   const ir::Hash name;
   const size_t words;
+  const uint32_t nanos;  // about what a byte of it takes a core to make
 
  protected:
-  PictureWords(const ir::Hash& n, size_t w) : name(n), words(w) {}
+  PictureWords(const ir::Hash& n, size_t w, uint32_t ns) : name(n), words(w), nanos(ns) {}
 };
 template <class T>
 class Later final : public PictureWords {
  public:
   Later(const ir::Hash& name, uint32_t w, uint32_t h, size_t words, std::function<std::shared_ptr<const T>()> from)
-      : PictureWords(name, words), width(w), height(h), from_(std::move(from)) {}
+      : PictureWords(name, words, T::kNanos), width(w), height(h), from_(std::move(from)) {}
   std::shared_ptr<const std::vector<uint32_t>> make() const override {
     auto made = from_();
     return {made, &made->words};
@@ -94,6 +95,7 @@ class Later final : public PictureWords {
 
 // A blurred picture's cells (soft.h makes them).
 struct Cells {
+  static constexpr uint32_t kNanos = 4;  // PictureWords::nanos, with the drawing of its content
   uint32_t width = 0, height = 0;
   bool colour = false;
   std::vector<uint32_t> words;  // paint_layout.h

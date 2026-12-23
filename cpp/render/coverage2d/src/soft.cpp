@@ -72,24 +72,27 @@ std::vector<double> bell(double variance, double reach) {
   return out;
 }
 
-// A pass along a line that steps by one along one axis and by `slope` along the other, between two cells there.
+// A pass along a line that steps by one along one axis and by `slope` along the other, between two cells there. What is
+// rounded is the sum from the middle outward, of both sides at once, so no tap is negative and they add up to one.
 std::vector<Tap> pass(const std::vector<double>& side, bool down, double slope) {
   std::vector<Tap> out;
-  int64_t rest = 65536;
+  const auto put = [&](int along, int aside, uint32_t weight) {
+    if (weight) out.push_back(down ? Tap{aside, along, weight} : Tap{along, aside, weight});
+  };
   const int R = int(side.size()) - 1;
-  size_t middle = 0;
-  for (int n = -R; n <= R; ++n) {
-    const double at = n * slope, floor = std::floor(at), part = at - floor, w = side[size_t(std::abs(n))];
-    for (int k = 0; k < 2; ++k) {
-      const uint32_t v = whole(w * (k ? part : 1 - part));
-      if (n == 0 && k == 0) middle = out.size();
-      else if (!v) continue;
-      const int32_t aside = int32_t(floor) + k;
-      out.push_back(down ? Tap{aside, n, v} : Tap{n, aside, v});
-      rest -= v;
-    }
+  double sum = side[0];
+  uint32_t half = uint32_t(std::floor(sum * 32768 + .5));  // of the sum so far, rounded
+  put(0, 0, 2 * half);
+  for (int n = 1; n <= R; ++n) {
+    sum += 2 * side[size_t(n)];
+    const uint32_t upto = n == R ? 32768 : std::clamp(uint32_t(std::floor(sum * 32768 + .5)), half, 32768u), w = upto - half;
+    half = upto;
+    const double at = n * slope, floor = std::floor(at);
+    const uint32_t second = uint32_t(std::floor(w * (at - floor) + .5));
+    const int aside = int(floor);
+    put(n, aside, w - second), put(n, aside + 1, second);
+    put(-n, -aside, w - second), put(-n, -aside - 1, second);
   }
-  out[middle].weight = uint32_t(int64_t(out[middle].weight) + rest);
   if (out.size() == 1) out.clear();
   return out;
 }
@@ -207,6 +210,9 @@ void run_pass(Around& from, int64_t width, int64_t each, std::span<const Tap> ta
 }
 
 }  // namespace
+
+std::vector<Tap> bell_pass(double variance, bool down, double slope) { return pass(bell(variance, 3), down, slope); }
+
 
 void SoftTimes::reset() { spent = {}; }
 std::array<double, 3> SoftTimes::read() { return spent; }
@@ -580,7 +586,7 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
       }
     }
     const double W = cells[2] - cells[0], H = cells[3] - cells[1];
-    if (W >= 1 && H >= 1) {
+    if (W >= kEmptyAround && H >= kEmptyAround) {  // else all of it is empty, or not in the frame
       if (W * H > 0x1p26 || W > 65535 || H > 65535) throw std::invalid_argument("coverage2d: a blurred picture of more than 2^26 cells in view");
       CellsJob job{soft.content, {1 / u, 0, 0, -1 / v, -cells[0], -cells[1]}, uint32_t(W), uint32_t(H), {colour, linear, 0}, kept_pass(false, linear), kept_pass(true, linear), true};
       w[PICTURE_SIZE] = job.width | job.height << 16;
@@ -669,8 +675,13 @@ std::vector<DrawnPicture> pictures_of(const scene::FrameDescription& frame, size
   if (!frame.view || !frame.overlay.at(step)) return out;
   const scene::OverlayStep& s = *frame.overlay[step];
   std::vector<PlacedPicture> one;
-  for (const auto& d : s.draws) {
-    if (!d->picture || !scene::composed_shows(*d, s.header)) continue;
+  size_t group = 0;
+  uint32_t hidden = 0;  // draws before this one lie in a group that lets nothing through
+  for (size_t at = 0; at < s.draws.size(); ++at) {
+    const auto& d = s.draws[at];
+    for (; group < s.groups.size() && s.groups[group].first <= at; ++group)
+      if (s.groups[group].opacity == 0) hidden = std::max(hidden, s.groups[group].last);
+    if (!d->picture || at < hidden || !scene::composed_shows(*d, s.header)) continue;
     one.clear();
     try {
       paint_picture(*d, to_pixels(*d, s.header, float(width) / frame.view->frame_size[0], width, height), width, height, resources, store, one, s.over_scene);
