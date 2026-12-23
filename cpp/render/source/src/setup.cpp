@@ -87,6 +87,12 @@ std::shared_ptr<const graph::RegistrySnapshot> add_kernels(const graph::Registry
   return r.freeze();
 }
 
+std::shared_ptr<const graph::RegistrySnapshot> add_two_views(const graph::RegistrySnapshot& base) {
+  graph::Registry r(base);
+  view3d::register_shutter(r);
+  return r.freeze();
+}
+
 std::shared_ptr<const graph::ResolvedPreset> make_preset(std::string_view name, const graph::RegistrySnapshot& registry,
                                                          gpu::Device& device,
                                                          const std::function<void(schema::PresetT&)>& change) {

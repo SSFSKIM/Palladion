@@ -92,8 +92,8 @@ class LoopPictures final : public PicturePath {
 
   // One frame by the worker that then draws it, which has its values at hand.
   std::optional<std::vector<Shown>> describe(std::span<const std::int64_t> frames, ir::Diagnostics& d) {
-    if (frames.size() != 1) return describe_frames(scene()->scene, frames, by_.shutter, d);
-    const auto description = scene()->describe(frames[0], by_.shutter, d);
+    if (frames.size() != 1) return describe_frames(scene()->scene, frames, by_.blur, d);
+    const auto description = scene()->describe(frames[0], by_.blur, d);
     if (!description) return std::nullopt;
     return std::vector{shown_by(*description)};
   }
@@ -159,7 +159,7 @@ class LoopPictures final : public PicturePath {
     Running run(by_);
     const auto s = std::make_shared<source::PackageSource>(scene(), std::move(drawn), by.registry, by.preset,
                                                            run.engine.residents(),
-                                                           graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false},
+                                                           graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false, by_.drawing.two_views},
                                                            source::ViewBounds::Whole, source::Positions::Frames,
                                                            std::span<const ir::Hash>{}, by_.g.overlay);
     by_.lap("engine");

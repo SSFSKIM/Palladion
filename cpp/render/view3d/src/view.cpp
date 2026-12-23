@@ -1295,7 +1295,7 @@ Judgement judge(U views, std::span<const std::byte> report) {
   return all;
 }
 
-// The arguments of a page whose first class sorts four lists to a group (tail_fours.slang), as VulkanCore does.
+// The arguments for tail_fours.slang's groups in the first two classes, as VulkanCore has them.
 std::vector<std::shared_ptr<const gpu::ShaderModule>> modules() {
   return {shaders::view_glass_build(), shaders::view_glass_card_build(), shaders::tail_args(), shaders::view_glass_tail_32(),
           shaders::view_glass_tail_128(), shaders::view_glass_tail_512(), shaders::view_glass_tail_4096(), shaders::view_glass_lists()};
@@ -1367,21 +1367,16 @@ void declare_queues(gpu::PassEncoder& e, U use, U view, const Sizes& s) {
 struct Resolve {
   Bytes step, draws, heads, nodes, report;
   U first_row, width;
-  Bytes overlay, overlay_tiles;
-  U extent, flags;
-  float range;
-  U pad;
-  Bytes raster, light, display, near, sharp_ow, sharp_s;
+  Bytes layer;
 };
 static_assert(sizeof(Resolve) == shaders::push::view_glass_lists::gScene::size && sizeof(Resolve) <= gpu::kPushBytes);
 
-void record_resolve(RecordContext& c, gpu::PassEncoder& e, std::span<gpu::Pipeline* const> pipelines, U view, Bytes pixels, const Layer& l) {
+void record_resolve(RecordContext& c, gpu::PassEncoder& e, std::span<gpu::Pipeline* const> pipelines, U view, Bytes pixels, Bytes layer) {
   const auto q = pages(c.sizes);
   const auto page = q.page(c.repetition);
   const auto addr = [&](U i) { return e.address(c.uses[i][0]); };
   const Resolve push{addr(1), addr(2), addr(3), addr(4), addr(5) + view * sizeof(Header) + kReport, page.count,
-                     page.count ? U(tail::scratch_words(pixels) + 2 * page.first) : 0, l.overlay, l.overlay_tiles, l.extent, l.flags, l.range, 0,
-                     l.raster, l.light, l.display, l.near, l.sharp_ow, l.sharp_s};
+                     page.count ? U(tail::scratch_words(pixels) + 2 * page.first) : 0, layer};
   e.dispatchIndirect(pipelines[3 + page.bucket], &push, sizeof push, c.uses[0][0], Bytes(c.repetition) * 12);
 }
 
@@ -1396,6 +1391,11 @@ static gpu::ComputePipelineDesc tail32_pipeline(TailSort sort, bool shaded) {
   if (sort == TailSort::Parallel)
     return {shaded ? shaders::view_shaded_tail_parallel32() : shaders::view_tail_parallel32(), "csTail", "view3d.tail.parallel32"};
   return {shaded ? shaders::view_shaded_tail_32() : shaders::view_tail_32(), "csTail", "view3d.tail0"};
+}
+static gpu::ComputePipelineDesc tail128_pipeline(TailSort sort, bool shaded) {
+  if (sort == TailSort::Parallel)
+    return {shaded ? shaders::view_shaded_tail_parallel128() : shaders::view_tail_parallel128(), "csTail", "view3d.tail.parallel128"};
+  return {shaded ? shaders::view_shaded_tail_128() : shaders::view_tail_128(), "csTail", "view3d.tail1"};
 }
 
 static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStorage storage, CountLinks counts,
@@ -1420,11 +1420,11 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   exprnodes::ensure_streams_form(r);
   i.forms = {graph::kY10, graph::kIds, {std::vector<std::string>{exprnodes::kForm}}};
   if (lit) i.forms.inputs.insert(i.forms.inputs.end(), {{kSurfacesForm}, {kLampSharesForm}, {kAroundForm}});
-  const auto tail32 = tail32_pipeline(device_tail_sort(cls), shaded);
+  const auto tail32 = tail32_pipeline(device_tail_sort(cls), shaded), tail128 = tail128_pipeline(device_tail_sort(cls), shaded);
   auto& x = i.exec;
   x.modules = {shaded ? shaders::view_ids() : shaders::view_opaque(), metal ? shaders::view_count_build_metal() : shaders::view_count_build(),
                metal ? shaders::view_count_card_build_metal() : shaders::view_count_card_build(), lit ? shaders::view_lit() : shaded ? shaders::view_shade() : shaders::view_shallow(),
-               shaders::tail_args(), tail32.module, shaded ? shaders::view_shaded_tail_128() : shaders::view_tail_128(),
+               shaders::tail_args(), tail32.module, tail128.module,
                shaded ? shaders::view_shaded_tail_512() : shaders::view_tail_512(),
                shaded ? shaders::view_shaded_tail_4096() : shaders::view_tail_4096()};
   const bool requested = counts == CountLinks::Requested;
@@ -1449,7 +1449,8 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[3], "csPixels", "view3d.resolve"});
   x.pipelines.push_back(arguments_pipeline(device_tail_sort(cls)));
   x.pipelines.push_back(tail32);
-  for (U k = 1; k < 4; ++k)
+  x.pipelines.push_back(tail128);
+  for (U k = 2; k < 4; ++k)
     x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[5 + k], "csTail", "view3d.tail" + std::to_string(k)});
   // The folds are contracted as they were; shading is not, for a form that shades by itself (raster_outputs.h).
   if (shaded) x.modules.push_back(shaders::view_shaded_lists());
@@ -1523,7 +1524,7 @@ void register_lit(graph::Registry& r, ViewStorage storage, TileResolve tiles) {
     throw std::logic_error("register_lit: " + error);
 }
 
-void register_other_tail32(graph::Registry& r, CountLinks counts) {
+void register_other_tail_sort(graph::Registry& r, CountLinks counts) {
   for (auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) {
     const auto* own = r.implementation("engine.view3d", view_implementation(cls, counts));
     if (!own) throw std::logic_error("the other tail sort needs the matching view3d lists");
@@ -1531,13 +1532,16 @@ void register_other_tail32(graph::Registry& r, CountLinks counts) {
     const auto sort = device_tail_sort(cls) == TailSort::Parallel ? TailSort::Serial : TailSort::Parallel;
     member.group = own->group_id();
     member.id = tail_implementation(cls, counts, sort);
-    auto& pipeline = std::get<gpu::ComputePipelineDesc>(member.exec.pipelines.at(FirstTail));
     auto& modules = member.exec.modules;
-    const auto it = std::ranges::find(modules, pipeline.module);
-    if (it == modules.end()) throw std::logic_error("missing view3d tail module");
-    pipeline = tail32_pipeline(sort, shades(cls));
+    U at = FirstTail;
+    for (const auto& other : {tail32_pipeline(sort, shades(cls)), tail128_pipeline(sort, shades(cls))}) {
+      auto& pipeline = std::get<gpu::ComputePipelineDesc>(member.exec.pipelines.at(at++));
+      const auto it = std::ranges::find(modules, pipeline.module);
+      if (it == modules.end()) throw std::logic_error("missing view3d tail module");
+      *it = other.module;
+      pipeline = other;
+    }
     member.exec.pipelines.at(MakeArguments) = arguments_pipeline(sort);
-    *it = pipeline.module;
     std::string error;
     if (!r.add_implementation(std::move(member), &error)) throw std::logic_error(error);
   }

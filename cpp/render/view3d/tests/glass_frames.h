@@ -266,6 +266,7 @@ class Oracle {
       const Plane* plane;
     };
     std::vector<const Plane*> near;
+    double solid[2] = {2, -2};  // the samples' opaque surfaces, the farthest and the nearest
     for (const Plane& p : planes_)
       if (px + 1 > p.lo[0] && px < p.hi[0] && py + 1 > p.lo[1] && py < p.hi[1]) near.push_back(&p);
     for (const auto& place : places) {
@@ -284,6 +285,8 @@ class Oracle {
       std::ranges::sort(hits, [](const Hit& a, const Hit& b) { return a.z != b.z ? a.z > b.z : a.plane->draw > b.plane->draw; });
       double through = 1;
       bool first = true;
+      if (const auto it = std::ranges::find_if(hits, [](const Hit& h) { return h.plane->opaque; }); it != hits.end())
+        solid[0] = std::min(solid[0], it->z), solid[1] = std::max(solid[1], it->z);
       for (std::size_t i = 0; i < hits.size(); ++i) {
         if (i + 1 < hits.size() && hits[i].z != hits[i + 1].z && hits[i].z - hits[i + 1].z < 2e-6) return std::nullopt;
         const Plane& p = *hits[i].plane;
@@ -298,6 +301,12 @@ class Oracle {
         ++out.layers;
       }
       out.display[3] += (1 - through) / 4;
+    }
+    // The edge of something solid in front of the glass: the pixel is the solid thing's (glass_pixel.slang).
+    if (out.draw && solid[1] > out.near) {
+      if (solid[0] < out.near + half_step(out.near)) return std::nullopt;  // whose depth the pixel keeps is not known here
+      out.light = out.display = {};
+      out.near = -2;
     }
     return out;
   }
