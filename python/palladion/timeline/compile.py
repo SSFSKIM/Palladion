@@ -2464,7 +2464,7 @@ class Compiler(PresenceMixin):
         def intent(writer):
             if by is not None and prop == "translation" and writer._local_translation(node):
                 return _Write.OFFSET
-            return _Write.OVERRIDE if writer.suspend_mobject_updating else _Write.SKIP
+            return _Write.OVERRIDE if writer.suspend_mobject_updating or writer._takes_over else _Write.SKIP
 
         modes = {intent(a) for a in by or (item,)}
         if len(modes) != 1:

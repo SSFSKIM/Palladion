@@ -390,9 +390,10 @@ def test_a_change_of_no_time_to_a_paint_that_follows_a_value_says_it_never_shows
 def test_a_play_that_bends_an_outline_that_follows_a_value_says_it_goes_back(make):
     from palladion.timeline.compile import PaintComesBackWarning
 
-    with pytest.warns(PaintComesBackWarning, match="the outline follows a value, and ApplyMatrix.* holds only while") as got:
-        live(make, lambda m: P.ApplyMatrix([[1, .3], [0, 1]], m)).to_wire()
-    assert sum(w.category is PaintComesBackWarning for w in got) == 1
+    for play in (lambda m: P.ApplyMatrix([[1, .3], [0, 1]], m), lambda m: P.PhaseFlow(lambda p: np.array([1 + p[0], p[1], 0]), m)):
+        with pytest.warns(PaintComesBackWarning, match="the outline follows a value, and .* holds only while") as got:
+            live(make, play).to_wire()
+        assert sum(w.category is PaintComesBackWarning for w in got) == 1
     with warnings.catch_warnings():
         warnings.simplefilter("error", PaintComesBackWarning)
         live(make, P.ApplyWave).to_wire()
