@@ -49,10 +49,9 @@ def hanging(bones: Sequence, root: Sequence, turn, how: Loose = Loose(), *, duri
         (a, b), (c, d) = (tuple(map(float, row)) for row in over(dt, f, how.damping_ratio))
         # One updater's writes read each other at the frame before: where the base was, and how fast it went.
         u, was, went, swung = Updater(), Tracker(key=f"{key} base {i}"), Tracker(key=f"{key} speed {i}"), Tracker(key=f"{key} {i}")
-        was.value = went.value = swung.value = (0.0, 0.0)
-        first = lambda s: s.elapsed < .5 * dt  # noqa: E731
-        going = tuple((base[k] - was.read("value", k)) / dt for k in (0, 1))
         way = carrier * (1 - how.weight)
+        was.value, went.value, swung.value = base, (0.0, 0.0), (way, 0.0)  # it begins at rest, where it hangs
+        going = tuple((base[k] - was.read("value", k)) / dt for k in (0, 1))
 
         def swing(s, base=base, going=going, way=way, went=went, i=i):
             t, speed = s.value
@@ -68,10 +67,10 @@ def hanging(bones: Sequence, root: Sequence, turn, how: Loose = Loose(), *, duri
             off = t - to
             off, speed = a * off + b * speed, c * off + d * speed
             still = (abs(off) < SETTLED) & (abs(speed) < SETTLED)
-            return X.where(first(s), way, X.where(still, to, to + off)), X.where(first(s) | still, 0.0, speed)
+            return X.where(still, to, to + off), X.where(still, 0.0, speed)
 
         swung.step("value", swing, during=during, updater=u)
-        went.step("value", lambda s, going=going: tuple(X.where(first(s), 0.0, v) for v in going), during=during, updater=u)
+        went.step("value", lambda s, going=going: going, during=during, updater=u)
         was.step("value", lambda s, base=base: base, during=during, updater=u)
         for t in (was, went, swung):
             keep(t)
