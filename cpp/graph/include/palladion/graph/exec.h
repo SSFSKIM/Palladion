@@ -732,7 +732,9 @@ struct TableRow {
   /// Of Sizes::slots' bytes, starting at a multiple of kTableAlign. Empty where there is none to write: the template
   /// names no table, or the recording has stopped, which leaves nothing to record.
   std::span<std::byte> bytes;
-  /// Its first byte as the kernel reads it, to push; 0 where `bytes` is empty.
+  /// Its first byte as the kernel reads it, to push; 0 where `bytes` is empty. A kernel that reads texture handles from
+  /// a row declares the address in its push as a uint64_t and casts it to a DescriptorHandle<T>* where it reads: Metal
+  /// refuses a pushed pointer to textures, and only when a device compiles the kernel (shaders/graph/table.slang).
   std::uint64_t address = 0;
 };
 /// Every row starts at a multiple of this, which any block a shader reads by address may start at.

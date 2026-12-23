@@ -30,11 +30,10 @@ struct Frame {
   std::uint32_t apart;  // rays that ask it apart from what is opaque, or 0
   float glass_hi[3];
   std::uint32_t moves;  // bytes from here to put_after's second part
-  std::uint32_t board, pad[3];
   CastLamp lamp[kMoments][kNodeLamps];
   CastPoint point[2][kPoints];
 };
-static_assert(sizeof(Frame) == 64 + 80 + 64 * 24 + 32 * 512);
+static_assert(sizeof(Frame) == 64 + 64 + 64 * 24 + 32 * 512);
 
 /// A lamp as it stands at a shutter step.
 CastLamp cast_lamp(const scene::Lamp&, std::size_t step);
