@@ -139,6 +139,35 @@ def test_the_film_file(bench):
     assert not (out / "lesson.film.json").exists()
 
 
+def test_a_films_look_is_that_of_the_scenes_that_state_none(bench):
+    from palladion.ir import container
+    from palladion.ir import schema_fb as fb
+
+    dot = "import palladion as P\ns = P.Scene(fps=30{})\ns.add(P.Dot(key='a'))\ns.wait(.1)\nif __name__ == '__main__':\n    P.run(s)\n"
+    bench.write("shots/plain.py", dot.format(""))
+    bench.write("shots/own.py", dot.format(", look='soft'"))
+    script = lesson(bench, "question, 'shots/plain.py', 'shots/own.py', look='vivid'")
+
+    def look(package: Path) -> int:
+        return fb.ScenePackage.GetRootAs(container.read(package.read_bytes()).ir).Composition().Look()
+
+    out = bench.root / "looks"
+    p = bench.python(script, "--out", out)
+    assert p.returncode == 0, p.stderr
+    packages = {s["name"]: out / s["package"] for s in film_of(out)["shots"]}
+    assert {n: look(at) for n, at in packages.items()} == {
+        "question": fb.Look.Vivid, "plain": fb.Look.Vivid, "own": fb.Look.Soft}
+    for name in ("question", "plain"):  # a scene by itself, through the film, and the script alone
+        p = bench.python(script, "--scene", name, "--out", out / "one")
+        assert p.returncode == 0, p.stderr
+        assert look(next((out / "one").glob("*.pldn"))) == fb.Look.Vivid
+        shutil.rmtree(out / "one")
+    assert bench.python(bench.root / "shots/plain.py", "--out", out / "one").returncode == 0
+    assert look(next((out / "one").glob("*.pldn"))) == fb.Look.Film
+    with pytest.raises(ValueError, match="'film', 'vivid', 'soft'"):
+        P.Film("shots/plain.py", look="noir")
+
+
 def test_scene_names_everything_after_itself(bench):
     script = lesson(bench, "question, struck, tall")
     p = bench.python(script, "--scene", "struck", "--strict")

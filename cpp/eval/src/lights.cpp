@@ -39,57 +39,58 @@ bool zero(const S::Vec3* v) { return !v || (v->x() == 0 && v->y() == 0 && v->z()
 
 bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
   using K = S::LightKind;
+  constexpr const ir::DiagnosticCode &kLines = ir::code("SURFACE_LINES_INVALID"), &kLight = ir::code("LIGHT_INVALID");
   bool ok = true;
   std::int64_t environment = -1, sky = -1, fill = -1;  // the first of each
   each_node(pkg, [&](std::uint32_t i, const S::Node& n) {
-    const auto wrong = [&](const char* code, const std::string& what) {
-      refuse(d, ir::code(code), pkg, i, what);
+    const auto wrong = [&](const ir::DiagnosticCode& code, const std::string& what) {
+      refuse(d, code, pkg, i, what);
       ok = false;
     };
     if (const S::Surface* s = n.kind_as_Surface(); s && s->lines()) {
       const S::SurfaceLines& l = *s->lines();
       const auto unit = [](double v) { return v >= 0 && v <= 1; };
-      if (!s->source_as_ParametricSurface()) wrong("SURFACE_LINES_INVALID", "has lines, and a mesh has no u and v to draw them by");
-      if (!l.u() && !l.v()) wrong("SURFACE_LINES_INVALID", "has lines, of which there are none along u or v");
+      if (!s->source_as_ParametricSurface()) wrong(kLines, "has lines, and a mesh has no u and v to draw them by");
+      if (!l.u() && !l.v()) wrong(kLines, "has lines, of which there are none along u or v");
       if (!l.color() || !unit(l.color()->x()) || !unit(l.color()->y()) || !unit(l.color()->z()) || !unit(l.opacity()))
-        wrong("SURFACE_LINES_INVALID", "has lines whose colour or opacity is outside [0, 1]");
-      if (!(l.width() > 0) || !std::isfinite(l.width())) wrong("SURFACE_LINES_INVALID", "has lines whose width is not a finite number above 0");
+        wrong(kLines, "has lines whose colour or opacity is outside [0, 1]");
+      if (!(l.width() > 0) || !std::isfinite(l.width())) wrong(kLines, "has lines whose width is not a finite number above 0");
     }
     const S::Light* l = n.kind_as_Light();
     if (!l) return;
     const K kind = l->kind();
     const std::string name = S::EnumNameLightKind(kind);
     if (kind == K::Directional) {
-      if (!(l->angular_size() >= 0 && l->angular_size() <= std::numbers::pi)) wrong("LIGHT_INVALID", "is a sun whose angular_size is not from 0 to pi radians");
+      if (!(l->angular_size() >= 0 && l->angular_size() <= std::numbers::pi)) wrong(kLight, "is a sun whose angular_size is not from 0 to pi radians");
     } else if (l->angular_size() != ir::kSunAngularSize) {
-      wrong("LIGHT_INVALID", "states an angular_size, which a Directional light has and " + name + " has not");
+      wrong(kLight, "states an angular_size, which a Directional light has and " + name + " has not");
     }
     if (kind == K::Rectangle) {
       if (!(l->width() > 0 && l->height() > 0) || !std::isfinite(l->width()) || !std::isfinite(l->height()))
-        wrong("LIGHT_INVALID", "is a rectangle whose width and height are not both finite and above 0");
+        wrong(kLight, "is a rectangle whose width and height are not both finite and above 0");
     } else if (l->width() != 0 || l->height() != 0 || l->two_sided()) {
-      wrong("LIGHT_INVALID", "states a size or a second side, which a Rectangle has and " + name + " has not");
+      wrong(kLight, "states a size or a second side, which a Rectangle has and " + name + " has not");
     }
     if (!l->casts_shadows() && kind != K::Directional && kind != K::Rectangle)
-      wrong("LIGHT_INVALID", "states casts_shadows, which a Directional light and a Rectangle have and " + name + " has not");
+      wrong(kLight, "states casts_shadows, which a Directional light and a Rectangle have and " + name + " has not");
     const S::Vec3* c = l->mean_color();
     if (l->automatic()) {
       const auto share = [](double v) { return v >= 0 && std::isfinite(v); };
-      if (kind != K::Fill) wrong("LIGHT_INVALID", "is automatic, which only a Fill can be");
+      if (kind != K::Fill) wrong(kLight, "is automatic, which only a Fill can be");
       else if (!c || !share(c->x()) || !share(c->y()) || !share(c->z()) || !share(l->area()))
-        wrong("LIGHT_INVALID", "is an automatic Fill without the surfaces' mean colour and area, or with one that is not finite and at least 0");
+        wrong(kLight, "is an automatic Fill without the surfaces' mean colour and area, or with one that is not finite and at least 0");
     } else if (!zero(c) || l->area() != 0) {
-      wrong("LIGHT_INVALID", "holds what an automatic Fill reads of the surfaces, and is none");
+      wrong(kLight, "holds what an automatic Fill reads of the surfaces, and is none");
     }
     const auto second = [&](std::int64_t& first, const char* what) {
       if (first < 0) first = i;
-      else wrong("LIGHT_INVALID", std::string("is a second ") + what + "; a scene has one, and node " + std::to_string(first) + " is it");
+      else wrong(kLight, std::string("is a second ") + what + "; a scene has one, and node " + std::to_string(first) + " is it");
     };
     if (kind == K::Sky) second(sky, "Sky");
     if (kind == K::Fill) second(fill, "Fill");
     if (kind == K::Environment && environment < 0) environment = i;
     if ((kind == K::Sky && environment >= 0) || (kind == K::Environment && sky >= 0))
-      wrong("LIGHT_INVALID", "stands beside node " + std::to_string(kind == K::Sky ? environment : sky) +
+      wrong(kLight, "stands beside node " + std::to_string(kind == K::Sky ? environment : sky) +
                                  ": a Sky and an Environment both say what comes from all round; state one of them");
   });
   return ok;
