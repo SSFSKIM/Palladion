@@ -16,10 +16,10 @@
 //    nothing back: the core's pools recycle memory.
 //  * Rays (gpu.h, "Rays"). On a device opened for them an allocation of a kind that may hold structures (rayMemory) is a
 //    placement heap with one buffer over the whole of it, in private storage, which alone takes structures: the CPU
-//    does not see that memory, as on a discrete GPU, and all else of it is as before; a structure is an MTLAccelerationStructure placed in that heap at its
-//    slot's bytes, a handle with no memory of its own (src/structures.h). The heap alone joins the residency set, and
-//    with it whatever is placed there. A structure's reference in an instance record and in a pushed block is its
-//    gpuResourceID. Queries run on the Metal 4 queue like any kernel. Builds cannot below Apple9 ("Metal Feature Set
+//    does not see that memory, as on a discrete GPU, and all else of it is as before. A structure is an
+//    MTLAccelerationStructure placed in that heap at its slot's bytes, a handle with no memory of its own
+//    (src/structures.h). The heap alone joins the residency set, and with it whatever is placed there. A structure's
+//    reference in an instance record and in a pushed block is its gpuResourceID. Queries run on the Metal 4 queue like any kernel. Builds cannot below Apple9 ("Metal Feature Set
 //    Tables", address-driven acceleration structure builds), so on every family what a Build pass records goes into a
 //    command buffer of a second queue of Metal's older kind, which ends the list's own as a Timestamp pass does
 //    (Piece::built); consecutive Build passes share one, and one that records nothing for the GPU takes none. Two values
@@ -389,7 +389,7 @@ public:
     id<MTLAccelerationStructureCommandEncoder> buildEncoder();
     void endBuildEncoder();
     void endBuilds();  // the command buffer of builds, into `pieces`
-    void dropUncommitted();    // of `pieces`
+    void dropUncommitted();  // of `pieces`
 
     void beginEncoder(Encoder kind, const PassOpen&);
     void endEncoder();
@@ -2039,7 +2039,8 @@ void MtlList::open(const PassOpen& po) {
     if (po.kind != PassKind::BuildStructures) endBuilds();
     // After another Build pass, which the encoder's own barrier orders (buildEncoder), there is no encoder of the
     // Metal 4 queue to say it in; what follows the builds begins one anew, after their turn.
-    if (!built) for (const Command& c : po.lowered) {
+    for (const Command& c : po.lowered) {
+        if (built) break;
         if (c.kind == Command::BeginEncoder) beginEncoder(c.encoder, po);
         else if (c.kind == Command::Barrier) barrier(c.barrier);
     }
@@ -2610,7 +2611,7 @@ bool MtlBackend::keepsBack(const std::vector<Commit>& commits) const {
             if (start > 0) from = from > 0 ? std::min(from, start) : start, to = std::max(to, end);
         longest = std::max(longest, to - from);
     }
-    return !seen || longest * double(flights.size() + 1) > 1.0;
+    return !seen || longest * double(flights.size() + 1) > 2.0;
 }
 
 void MtlBackend::commit(Serial serial, const std::vector<Commit>& commits, bool lose) {
