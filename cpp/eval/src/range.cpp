@@ -960,8 +960,9 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
           return refused(ir::code("LAYOUT_UNSUPPORTED"),
                          "a redraw slot (PathChoice) draws the alternate its Choice selects at each instant, a "
                          "StepClip's sample, which the bake stage makes after layout; its points are not enclosed");
-        case S::PathSource::NONE:  // filled with a whole SoftPicture: no geometry
-          p.geo = Geo::None;
+        case S::PathSource::NONE:
+          if (!path.fill_paint()) return refused(ir::code("PACKAGE_INVALID"), "a Path2D with no source");
+          p.geo = Geo::None;  // filled with a whole SoftPicture: no geometry
           return;
       }
       static_assert(S::PathSource::MAX == S::PathSource::PathChoice, "Impl::geometry: a new PathSource member");

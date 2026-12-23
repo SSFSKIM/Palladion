@@ -254,7 +254,7 @@ TEST(SceneCorpus, PicturesOfNodes) {
       return n;
     };
     const auto stage = s.group(view);
-    const auto shadow = s.whole_picture(stage, 0);  // painted under what it is of
+    const auto shadow = s.whole_picture(stage, 0, 0.5);  // painted under what it is of
     const auto walker = s.group(stage);
     const auto body = shape(walker), arm = shape(walker);
     s.base(body, P::StrokeScale, constant({2}));
@@ -265,7 +265,6 @@ TEST(SceneCorpus, PicturesOfNodes) {
     s.base(inner, P::LayerOpacity, constant({0.5}));
     s.paint_with(shadow, true, s.soft_picture(walker, {0.2, 0.1}, true), S::PaintUnit::User, std::array<double, 6>{1, 0, 0, 1, 0.5, -0.5});
     s.base(shadow, P::FillColor, constant({0.1, 0, 0.2}));
-    s.base(shadow, P::FillOpacity, constant({0.5}));
     const auto window = shape(stage);
     s.paint_with(window, true, s.soft_picture(walker, {0.1, 0.1}, true, true));
     s.tween(walker, P::Translation, span(1, 7), constant({0, 0, 0}), constant({4, 1, 0}));

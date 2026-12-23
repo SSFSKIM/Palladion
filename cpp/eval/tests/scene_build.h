@@ -174,11 +174,11 @@ struct Package : Scene {
     return add(std::move(k), parent, "ImagePaint");
   }
   /// A path without a source, filled with a whole SoftPicture.
-  std::uint32_t whole_picture(std::uint32_t parent, std::uint32_t picture) {
+  std::uint32_t whole_picture(std::uint32_t parent, std::uint32_t picture, double alpha = 1) {
     S::NodeKindUnion k;
     k.Set(S::Path2DT{});
     const std::uint32_t i = add(std::move(k), parent, "Picture");
-    base(i, S::PropertyId::FillOpacity, constant({1}));
+    base(i, S::PropertyId::FillOpacity, constant({alpha}));
     paint_with(i, true, picture);
     return i;
   }
