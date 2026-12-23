@@ -34,6 +34,7 @@
 #include <string_view>
 #include <vector>
 
+#include "palladion/eval/opened_package.h"
 #include "palladion/eval/scene.h"
 #include "palladion/ir/container.h"
 #include "palladion/ir/diagnostics.h"
@@ -102,8 +103,12 @@ class PackageFrames {
   /// evaluator's codes) and returns nothing on error.
   static std::unique_ptr<PackageFrames> open(std::vector<std::uint8_t> bytes, ir::Diagnostics& diagnostics);
   static std::unique_ptr<PackageFrames> open(const std::filesystem::path& path, ir::Diagnostics& diagnostics);
+  /// The same of a package opened before.
+  static std::unique_ptr<PackageFrames> open(std::shared_ptr<const eval::OpenedPackage> package,
+                                             ir::Diagnostics& diagnostics);
 
-  const ir::Container& container() const { return container_; }
+  const std::shared_ptr<const eval::OpenedPackage>& package() const { return package_; }
+  const ir::Container& container() const { return package_->container(); }
   const eval::SceneEvaluator& evaluator() const { return *evaluator_; }
   /// The scene's frames, 0 to frame_count() - 1.
   std::int64_t frame_count() const;
@@ -120,9 +125,8 @@ class PackageFrames {
 
  private:
   PackageFrames() = default;
-  std::vector<std::uint8_t> bytes_;
-  ir::Container container_;
-  std::optional<eval::SceneEvaluator> evaluator_;
+  std::shared_ptr<const eval::OpenedPackage> package_;
+  const eval::SceneEvaluator* evaluator_ = nullptr;  // the package's
 };
 
 // ------------------------------------------------------------------ the render side

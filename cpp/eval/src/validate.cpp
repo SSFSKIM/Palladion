@@ -42,19 +42,6 @@ const reflection::Field* field_named(const reflection::Object& o, std::string_vi
   return o.fields()->LookupByKey(name.data());
 }
 
-/// The union's hidden type field (id - 1) and the member object of a value.
-const reflection::Object* union_member(const reflection::Schema& s, const reflection::Object& o,
-                                       const reflection::Field& f, const flatbuffers::Table& t) {
-  for (const reflection::Field* tf : *o.fields()) {
-    if (tf->id() + 1 != f.id() || tf->type()->base_type() != reflection::UType) continue;
-    const std::uint8_t type = t.GetField<std::uint8_t>(tf->offset(), 0);
-    const reflection::EnumVal* v = s.enums()->Get(f.type()->index())->values()->LookupByKey(type);
-    if (v == nullptr || type == 0) return nullptr;
-    return s.objects()->Get(v->union_type()->index());
-  }
-  return nullptr;
-}
-
 /// The tables whose fields name ExprGraph nodes directly, with their domains.
 struct DirectRef {
   std::string_view table;
@@ -63,7 +50,8 @@ struct DirectRef {
   bool last_optional;  // a 2D curve's z, a linear tween's rate: `none` when absent
 };
 const std::vector<DirectRef>& direct_refs() {
-  static const std::vector<DirectRef> refs = {
+  // Never destroyed, as the set below: a daemon may be opening a package on a thread at its process's end.
+  static const auto& refs = *new std::vector<DirectRef>{
       {"ParametricCurve", {"x", "y", "z"}, 1, true},
       {"ParametricSurface", {"x", "y", "z"}, 2, false},
       {"Tween", {"rate"}, 1, true},
@@ -75,144 +63,229 @@ const std::vector<DirectRef>& direct_refs() {
 
 /// Where a value sits: for diagnostics and for its consumer's rules.
 struct Context {
-  std::string path;
+  /// One step from the package down to the value: a field, and the item or the union's member it holds.
+  struct Step {
+    const Step* up = nullptr;
+    std::string_view field;
+    std::int64_t item = -1;
+    std::string_view member;
+  };
+  const Step* at = nullptr;  // steps on the walk's stack: a path is written out only where a diagnostic says it
   std::int64_t node = -1;
   const flatbuffers::Table* provenance = nullptr;
-  std::string sink;          // "Table.field" of the enclosing baked sink, if any
+  const std::string* sink = nullptr;  // "Table.field" of the enclosing baked sink, if any
   std::uint32_t params = 0;  // the domain parameters an ExprRef here may read
   std::uint32_t components = 0;  // inside a Track: its property's component count
   bool captures = false;  // a ProgressClip's value, a WarpClip's map or a StepClip's step: a captured read may stand here
+
+  /// "field.field[item].field<Member>"
+  std::string path() const {
+    std::vector<const Step*> steps;
+    for (const Step* s = at; s; s = s->up) steps.push_back(s);
+    std::string out;
+    for (auto s = steps.rbegin(); s != steps.rend(); ++s) {
+      if (!out.empty()) out += '.';
+      out += (*s)->field;
+      if ((*s)->item >= 0) out += "[" + std::to_string((*s)->item) + "]";
+      if (!(*s)->member.empty()) out += "<" + std::string((*s)->member) + ">";
+    }
+    return out;
+  }
 };
 
-/// Walks a package by the binary schema, calling `ref` on every expression it names:
-/// each ExprRef table (with the parameters its consumer defines) and the raw node
-/// indices of ParametricCurve, ParametricSurface and the rates (Tween, LayoutPose, LayoutTravel).
-class Walker {
+/// What the walk below needs of the binary schema, read from it once: of each table the fields that name an
+/// expression, and those under which a table that names one can lie. Every other field is never looked at.
+class WalkPlan {
  public:
-  using Visit = std::function<void(std::span<const std::uint32_t> outputs, const Context&)>;
+  struct Table;
+  struct Index {  // a field that names an ExprGraph node itself (DirectRef)
+    const reflection::Field* field;
+    std::uint32_t params;
+    bool optional;
+    std::string sink;  // "Table.field" when the field is a baked sink
+  };
+  struct Field {
+    enum class Kind : std::uint8_t { Table, Tables, Union } kind = Kind::Table;
+    const reflection::Field* field = nullptr;
+    const Table* table = nullptr;                // Table and Tables
+    std::uint16_t type_offset = 0;               // Union: its hidden type field's
+    std::vector<const Table*> members;           // Union: by type; null for one that leads to no expression
+    std::optional<std::uint32_t> params;         // the parameters this field defines
+    bool with_components = false;                // and the property's components
+    bool captures = false;
+    std::string sink;
+  };
+  struct Table {
+    const reflection::Object* object;
+    std::string_view name;
+    bool is_ref = false, is_node = false, is_track = false;
+    bool leads = false;  // to an expression
+    const reflection::Field* provenance = nullptr;
+    const reflection::Field* node = nullptr;     // the node a table that is not one is about
+    const reflection::Field* outputs = nullptr;  // an ExprRef's
+    std::string outputs_sink;
+    std::vector<Index> indices;
+    std::vector<Field> fields;
+  };
 
-  Walker(Visit visit, SinkRule is_sink)
-      : s_(ir::schema()),
-        expr_ref_(&ir::object("palladion.schema.ExprRef")),
-        node_(&ir::object("palladion.schema.Node")),
-        expr_clip_(&ir::object("palladion.schema.ExprClip")),
-        progress_clip_(&ir::object("palladion.schema.ProgressClip")),
-        warp_clip_(&ir::object("palladion.schema.WarpClip")),
-        step_clip_(&ir::object("palladion.schema.StepClip")),
-        track_(&ir::object("palladion.schema.Track")),
-        visit_(std::move(visit)),
-        is_sink_(std::move(is_sink)) {}
-
-  void table(const reflection::Object& o, const flatbuffers::Table& t, Context ctx) {
-    if (&o == expr_ref_) {
-      const reflection::Field* of = field_named(o, "outputs");
-      const auto* outputs = t.GetPointer<const flatbuffers::Vector<std::uint32_t>*>(of->offset());
-      std::vector<std::uint32_t> out;
-      if (outputs) out.assign(outputs->begin(), outputs->end());
-      if (ctx.sink.empty() && is_sink_(o, *of)) ctx.sink = "ExprRef.outputs";
-      visit_(out, ctx);
-      return;
-    }
-    if (const reflection::Field* pf = field_named(o, "provenance");
-        pf && pf->type()->base_type() == reflection::Obj)
-      if (const auto* p = t.GetPointer<const flatbuffers::Table*>(pf->offset())) ctx.provenance = p;
-    if (&o != node_)
-      if (const reflection::Field* nf = field_named(o, "node"); nf && flatbuffers::IsInteger(nf->type()->base_type())) {
-        const std::int64_t v = flatbuffers::GetAnyFieldI(t, *nf);
-        if (v >= 0) ctx.node = v;
-      }
-    raw_indices(o, t, ctx);
-    if (&o == track_) {
-      const auto& track = reinterpret_cast<const schema::Track&>(t);
-      const PropertyInfo* info = property_info(track.property());
-      ctx.components = info ? info->components : 0;
-    }
-
-    for (const reflection::Field* f : ir::fields_by_id(o)) {
-      Context c = ctx;
-      c.path += "." + f->name()->str();
-      if (c.sink.empty() && is_sink_(o, *f)) c.sink = std::string(short_name(o)) + "." + f->name()->str();
-      if (&o == expr_clip_ && f->name()->string_view() == "value") c.params = 1;  // clip-local time
-      // Progress, then the current value's components (C3 AD7).
-      if (&o == progress_clip_ && f->name()->string_view() == "value") {
-        c.params = 2 + ctx.components;  // and elapsed seconds (C3 AD13)
-        c.captures = true;
-      }
-      if (&o == warp_clip_ && f->name()->string_view() == "map") {
-        c.params = 3;  // progress, x, y
-        c.captures = true;
-      }
-      // Progress, the previous sample's components, elapsed seconds, the frame period (C3 AD13).
-      if (&o == step_clip_ && f->name()->string_view() == "step") {
-        c.params = 3 + ctx.components;
-        c.captures = true;
-      }
-      const reflection::Type& type = *f->type();
-      switch (type.base_type()) {
-        case reflection::Obj: {
-          const reflection::Object& sub = *s_.objects()->Get(type.index());
-          if (sub.is_struct()) break;
-          if (const auto* st = t.GetPointer<const flatbuffers::Table*>(f->offset())) table(sub, *st, c);
-          break;
-        }
-        case reflection::Vector: {
-          if (type.element() != reflection::Obj) break;
-          const reflection::Object& sub = *s_.objects()->Get(type.index());
-          if (sub.is_struct()) break;
-          const auto* v = t.GetPointer<const flatbuffers::VectorOfAny*>(f->offset());
-          if (v == nullptr) break;
-          for (std::size_t i = 0; i < v->size(); ++i) {
-            Context e = c;
-            e.path += "[" + std::to_string(i) + "]";
-            if (&sub == node_) e.node = static_cast<std::int64_t>(i);
-            table(sub, *flatbuffers::GetAnyVectorElemPointer<const flatbuffers::Table>(v, i), e);
-          }
-          break;
-        }
-        case reflection::Union: {
-          const reflection::Object* member = union_member(s_, o, *f, t);
-          const auto* st = t.GetPointer<const flatbuffers::Table*>(f->offset());
-          if (member == nullptr || st == nullptr) break;
-          c.path += "<" + std::string(short_name(*member)) + ">";
-          table(*member, *st, c);
-          break;
-        }
-        default: break;
+  explicit WalkPlan(const SinkRule& is_sink) {
+    const auto* objects = ir::schema().objects();
+    tables_.resize(objects->size());
+    for (std::uint32_t i = 0; i < objects->size(); ++i) add(*objects->Get(i), tables_[i], is_sink);
+    for (bool more = true; more;) {  // tables hold one another, in circles too
+      more = false;
+      for (Table& t : tables_) {
+        if (t.leads) continue;
+        t.leads = std::any_of(t.fields.begin(), t.fields.end(), [](const Field& f) {
+          return (f.table && f.table->leads) ||
+                 std::any_of(f.members.begin(), f.members.end(), [](const Table* m) { return m && m->leads; });
+        });
+        more = more || t.leads;
       }
     }
+    for (Table& t : tables_) {
+      for (Field& f : t.fields)
+        for (const Table*& m : f.members)
+          if (m && !m->leads) m = nullptr;
+      std::erase_if(t.fields, [](const Field& f) {
+        return !(f.table && f.table->leads) &&
+               std::none_of(f.members.begin(), f.members.end(), [](const Table* m) { return m != nullptr; });
+      });
+    }
+  }
+  WalkPlan(const WalkPlan&) = delete;  // its tables point at one another
+  WalkPlan& operator=(const WalkPlan&) = delete;
+  const Table& of(const reflection::Object& o) const {
+    return *std::find_if(tables_.begin(), tables_.end(), [&](const Table& t) { return t.object == &o; });
   }
 
  private:
-  /// Fields that name ExprGraph nodes directly, with their domains.
-  void raw_indices(const reflection::Object& o, const flatbuffers::Table& t, const Context& ctx) {
-    const std::string_view name = short_name(o);
+  void add(const reflection::Object& o, Table& t, const SinkRule& is_sink) {
+    const reflection::Schema& s = ir::schema();
+    t.object = &o;
+    t.name = short_name(o);
+    if (o.is_struct()) return;
+    const auto sink = [&](const reflection::Field& f) {
+      return is_sink(o, f) ? std::string(t.name) + "." + f.name()->str() : std::string();
+    };
+    t.is_node = &o == &ir::object("palladion.schema.Node");
+    t.is_track = &o == &ir::object("palladion.schema.Track");
+    if (&o == &ir::object("palladion.schema.ExprRef")) {
+      t.is_ref = t.leads = true;
+      t.outputs = field_named(o, "outputs");
+      t.outputs_sink = sink(*t.outputs);
+      return;
+    }
+    if (const reflection::Field* f = field_named(o, "provenance"); f && f->type()->base_type() == reflection::Obj)
+      t.provenance = f;
+    if (!t.is_node)
+      if (const reflection::Field* f = field_named(o, "node"); f && flatbuffers::IsInteger(f->type()->base_type()))
+        t.node = f;
     for (const DirectRef& r : direct_refs()) {
-      if (r.table != name) continue;
-      for (const char* fname : r.fields) {
-        const reflection::Field* f = field_named(o, fname);
-        const auto v = static_cast<std::uint32_t>(flatbuffers::GetAnyFieldI(t, *f));
-        if (v == kNone && r.last_optional && fname == r.fields.back()) continue;
-        Context c = ctx;
-        c.path += std::string(".") + fname;
-        c.params = r.params;
-        if (c.sink.empty() && is_sink_(o, *f)) c.sink = std::string(name) + "." + fname;
-        const std::uint32_t one[1] = {v};
-        visit_(one, c);
+      if (r.table != t.name) continue;
+      for (const char* name : r.fields) {
+        const reflection::Field* f = field_named(o, name);
+        t.indices.push_back({f, r.params, r.last_optional && name == r.fields.back(), sink(*f)});
       }
+      t.leads = true;
+    }
+    for (const reflection::Field* f : ir::fields_by_id(o)) {
+      const reflection::Type& type = *f->type();
+      Field out;
+      out.field = f;
+      if (type.base_type() == reflection::Union) {
+        out.kind = Field::Kind::Union;
+        for (const reflection::Field* tf : *o.fields())
+          if (tf->id() + 1 == f->id() && tf->type()->base_type() == reflection::UType) out.type_offset = tf->offset();
+        if (out.type_offset == 0) continue;
+        for (const reflection::EnumVal* v : *s.enums()->Get(type.index())->values()) {
+          if (v->value() == 0 || v->union_type()->base_type() != reflection::Obj) continue;
+          out.members.resize(std::max(out.members.size(), std::size_t(v->value()) + 1));
+          out.members[std::size_t(v->value())] = &tables_[std::size_t(v->union_type()->index())];
+        }
+      } else if (type.base_type() == reflection::Obj ||
+                 (type.base_type() == reflection::Vector && type.element() == reflection::Obj)) {
+        if (s.objects()->Get(type.index())->is_struct()) continue;
+        if (type.base_type() == reflection::Vector) out.kind = Field::Kind::Tables;
+        out.table = &tables_[std::size_t(type.index())];
+      } else {
+        continue;
+      }
+      out.sink = sink(*f);
+      const std::string_view field = f->name()->string_view();
+      if (t.name == "ExprClip" && field == "value") out.params = 1;  // clip-local time
+      // Progress, then the current value's components (C3 AD7), and elapsed seconds (C3 AD13).
+      if (t.name == "ProgressClip" && field == "value") out.params = 2, out.with_components = out.captures = true;
+      if (t.name == "WarpClip" && field == "map") out.params = 3, out.captures = true;  // progress, x, y
+      // Progress, the previous sample's components, elapsed seconds, the frame period (C3 AD13).
+      if (t.name == "StepClip" && field == "step") out.params = 3, out.with_components = out.captures = true;
+      t.fields.push_back(std::move(out));
     }
   }
 
-  const reflection::Schema& s_;
-  const reflection::Object* expr_ref_;
-  const reflection::Object* node_;
-  const reflection::Object* expr_clip_;
-  const reflection::Object* progress_clip_;
-  const reflection::Object* warp_clip_;
-  const reflection::Object* step_clip_;
-  const reflection::Object* track_;
-  Visit visit_;
-  SinkRule is_sink_;
+  std::vector<Table> tables_;  // as the schema's objects, which hold one another by index
 };
+
+/// Walks a package by the plan, calling `visit` on every expression it names: each ExprRef table
+/// (with the parameters its consumer defines) and the raw node indices of ParametricCurve,
+/// ParametricSurface and the rates (Tween, LayoutPose, LayoutTravel).
+template <class Visit>
+void walk(const WalkPlan::Table& o, const flatbuffers::Table& t, Context ctx, const Visit& visit) {
+  if (o.is_ref) {
+    const auto* outputs = t.GetPointer<const flatbuffers::Vector<std::uint32_t>*>(o.outputs->offset());
+    if (!ctx.sink && !o.outputs_sink.empty()) ctx.sink = &o.outputs_sink;
+    visit(outputs ? std::span<const std::uint32_t>(outputs->data(), outputs->size()) : std::span<const std::uint32_t>(), ctx);
+    return;
+  }
+  if (o.provenance)
+    if (const auto* p = t.GetPointer<const flatbuffers::Table*>(o.provenance->offset())) ctx.provenance = p;
+  if (o.node)
+    if (const std::int64_t v = flatbuffers::GetAnyFieldI(t, *o.node); v >= 0) ctx.node = v;
+  for (const WalkPlan::Index& x : o.indices) {
+    const std::uint32_t one[1] = {static_cast<std::uint32_t>(flatbuffers::GetAnyFieldI(t, *x.field))};
+    if (one[0] == kNone && x.optional) continue;
+    const Context::Step step{ctx.at, x.field->name()->string_view(), -1, {}};
+    Context c = ctx;
+    c.at = &step;
+    c.params = x.params;
+    if (!c.sink && !x.sink.empty()) c.sink = &x.sink;
+    visit(one, c);
+  }
+  if (o.is_track) {
+    const PropertyInfo* info = property_info(reinterpret_cast<const schema::Track&>(t).property());
+    ctx.components = info ? info->components : 0;
+  }
+  for (const WalkPlan::Field& f : o.fields) {
+    const auto* held = t.GetPointer<const flatbuffers::Table*>(f.field->offset());
+    if (held == nullptr) continue;
+    Context::Step step{ctx.at, f.field->name()->string_view(), -1, {}};
+    Context c = ctx;
+    c.at = &step;
+    if (!c.sink && !f.sink.empty()) c.sink = &f.sink;
+    if (f.params) c.params = *f.params + (f.with_components ? ctx.components : 0);
+    c.captures = c.captures || f.captures;
+    switch (f.kind) {
+      case WalkPlan::Field::Kind::Table: walk(*f.table, *held, c, visit); break;
+      case WalkPlan::Field::Kind::Tables: {
+        const auto& v = *reinterpret_cast<const flatbuffers::Vector<flatbuffers::Offset<flatbuffers::Table>>*>(held);
+        for (std::uint32_t i = 0; i < v.size(); ++i) {
+          step.item = i;
+          if (f.table->is_node) c.node = i;
+          walk(*f.table, *v.Get(i), c, visit);
+        }
+        break;
+      }
+      case WalkPlan::Field::Kind::Union: {
+        const std::uint8_t type = t.GetField<std::uint8_t>(f.type_offset, 0);
+        const WalkPlan::Table* member = type < f.members.size() ? f.members[type] : nullptr;
+        if (member == nullptr) break;
+        step.member = member->name;
+        walk(*member, *held, c, visit);
+        break;
+      }
+    }
+  }
+}
 
 bool baked_sink_attribute(const reflection::Object&, const reflection::Field& f) {
   return ir::has_attribute(f, "baked_sink");
@@ -1319,7 +1392,7 @@ std::optional<PathPointsMemo> hashed_points_memo(const ir::Container& container)
     std::mutex mutex;
     std::set<ir::Hash> finite;
   };
-  static Set set;
+  static Set& set = *new Set;
   const ir::Container* c = &container;
   return PathPointsMemo{
       [c](std::uint32_t r) {
@@ -1666,35 +1739,45 @@ bool check_deferred_choices(const ir::Container& package, std::span<const std::u
 }
 
 namespace {
-bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics, const SinkRule& is_sink,
+bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics, const WalkPlan& plan,
                           std::vector<NodeFacts>* through_out, const PackageResources* resources = nullptr,
-                          std::vector<std::uint32_t>* deferred = nullptr);
+                          std::vector<std::uint32_t>* deferred = nullptr, std::optional<ReadGraph>* order_out = nullptr);
+
+/// The schema's own rule (SinkRule), planned once.
+const WalkPlan& schema_plan() {
+  static const WalkPlan plan(baked_sink_attribute);
+  return plan;
+}
 }  // namespace
 
 bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics) {
-  return validate_expressions(pkg, diagnostics, baked_sink_attribute, nullptr);
+  return validate_expressions(pkg, diagnostics, schema_plan(), nullptr);
 }
 
 bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics,
-                          const PackageResources& resources, std::vector<std::uint32_t>* deferred) {
+                          const PackageResources& resources, std::vector<std::uint32_t>* deferred,
+                          std::optional<ReadGraph>* order) {
   if (deferred) deferred->clear();
-  return validate_expressions(pkg, diagnostics, baked_sink_attribute, nullptr, &resources, deferred);
+  if (order) order->reset();
+  return validate_expressions(pkg, diagnostics, schema_plan(), nullptr, &resources, deferred, order);
 }
 
 bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics,
-                          std::vector<NodeFacts>& through, const PackageResources* resources) {
+                          std::vector<NodeFacts>& through, const PackageResources* resources,
+                          std::optional<ReadGraph>* order) {
   through.clear();
-  return validate_expressions(pkg, diagnostics, baked_sink_attribute, &through, resources);
+  if (order) order->reset();
+  return validate_expressions(pkg, diagnostics, schema_plan(), &through, resources, nullptr, order);
 }
 
 bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics, const SinkRule& is_sink) {
-  return validate_expressions(pkg, diagnostics, is_sink, nullptr);
+  return validate_expressions(pkg, diagnostics, WalkPlan(is_sink), nullptr);
 }
 
 namespace {
-bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics, const SinkRule& is_sink,
+bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics, const WalkPlan& plan,
                           std::vector<NodeFacts>* through_out, const PackageResources* resources,
-                          std::vector<std::uint32_t>* deferred) {
+                          std::vector<std::uint32_t>* deferred, std::optional<ReadGraph>* order_out) {
   const schema::Composition* comp = pkg.composition();
   if (comp == nullptr) return true;
   // V2's checks, and the node kinds a trim or a choice may sit on (validate.h).
@@ -1720,7 +1803,10 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   // Binding times through reads (reads.h), and the order they need: a cycle of
   // reads is EXPR_READ_CYCLE.
   auto through = facts_through_reads(pkg, graph, own, diagnostics);
-  if (!through || !read_graph(pkg, graph, diagnostics)) return false;
+  if (!through) return false;
+  std::optional<ReadGraph> order = read_graph(pkg, graph, diagnostics);
+  if (!order) return false;
+  if (order_out) *order_out = std::move(order);
   const std::vector<NodeFacts>& facts = *through;
   if (through_out) *through_out = facts;
   bool ok = check_choices(pkg, graph, facts, diagnostics, resources, deferred);
@@ -1738,9 +1824,9 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
       holds_capture[i] = h;
     }
   }
-  Walker walker([&](std::span<const std::uint32_t> outputs, const Context& ctx) {
+  const auto visit = [&](std::span<const std::uint32_t> outputs, const Context& ctx) {
     auto invalid = [&](const std::string& what) {
-      ir::Diagnostic& d = diagnostics.add(ir::code("PACKAGE_INVALID"), ctx.path.substr(1) + ": " + what);
+      ir::Diagnostic& d = diagnostics.add(ir::code("PACKAGE_INVALID"), ctx.path() + ": " + what);
       locate(d, pkg, ctx);
       ok = false;
     };
@@ -1767,18 +1853,18 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
                        ", but this field defines " + std::to_string(ctx.params) + " parameter(s)");
       // The bake that reads the scene: C3 V1, M4. A StepClip's step reads it by design
       // (C3 AD13): the step stage evaluates its reads, so it is no baked sink.
-      if (!ctx.sink.empty() && f.has_read) {
+      if (ctx.sink && f.has_read) {
         ir::Diagnostic& d = diagnostics.add(
             ir::code("SCHEMA_MEMBER_UNIMPLEMENTED"),
-            ctx.sink + " is baked at build, and its value (" + ctx.path.substr(1) +
+            *ctx.sink + " is baked at build, and its value (" + ctx.path() +
                 ") reads another node, which a bake does not evaluate yet (C3 V1, M4)");
         locate(d, pkg, ctx);
         ok = false;
         return;
       }
     }
-  }, is_sink);
-  walker.table(ir::object_of<schema::ScenePackage>(), reinterpret_cast<const flatbuffers::Table&>(pkg), Context{});
+  };
+  walk(plan.of(ir::object_of<schema::ScenePackage>()), reinterpret_cast<const flatbuffers::Table&>(pkg), Context{}, visit);
   return ok && refuse_spring_reads(pkg, diagnostics);
 }
 }  // namespace

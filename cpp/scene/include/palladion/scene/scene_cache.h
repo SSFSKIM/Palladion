@@ -3,10 +3,10 @@
 // is in the key: it is another scene of the package.
 //
 // Only a built package is kept (a wire container's package hash is zero: it is opened uncached),
-// and the lookup comes after the bytes offered are known to hash to its key: a container already
-// verified in full by whoever hashed it, or the cache's own full verification of the bytes first,
-// whose cost a second open still pays (counts().last_verify_ms). An opened scene owns a copy of
-// its bytes, so the caller's buffer may be freed as soon as open returns.
+// and the lookup comes after the bytes offered are known to hash to its key: a package already
+// verified in full by whoever opened it, or the cache's own full verification of the bytes first,
+// whose cost a second open still pays (counts().last_verify_ms). An opened scene shares the package
+// it was opened from; of bytes it owns a copy, so the caller's buffer may be freed as soon as open returns.
 //
 // Bounded by entries (least recently used first out), emptied by clear(), counted: what it opened
 // (an evaluator created each), reused and evicted. Eviction drops the cache's reference only; a
@@ -22,6 +22,7 @@
 #include <mutex>
 #include <span>
 
+#include "palladion/eval/opened_package.h"
 #include "palladion/ir/container.h"
 #include "palladion/ir/diagnostics.h"
 #include "palladion/scene/frame_program.h"
@@ -61,9 +62,9 @@ class SceneCache {
   /// Nothing, with the diagnostics, when they or the evaluator refuse them (D15).
   std::shared_ptr<const OpenedScene> open(std::span<const std::uint8_t> bytes, ir::Diagnostics& diagnostics,
                                           const OpenOptions& options = {});
-  /// The same from a container its caller already verified in full (Verify::Full): looked up with
-  /// no verification; on a miss its bytes are copied.
-  std::shared_ptr<const OpenedScene> open(const ir::Container& verified, ir::Diagnostics& diagnostics,
+  /// The same from a package its caller opened, verified in full: looked up with no verification; on a
+  /// miss the scene shares it.
+  std::shared_ptr<const OpenedScene> open(std::shared_ptr<const eval::OpenedPackage> package, ir::Diagnostics& diagnostics,
                                           const OpenOptions& options = {});
 
   /// Drops every scene it keeps (the control).
@@ -71,8 +72,9 @@ class SceneCache {
   SceneCacheCounts counts() const;
 
  private:
-  std::shared_ptr<const OpenedScene> lookup_or_open(const ir::Hash& package, std::span<const std::uint8_t> bytes,
-                                                    ir::Diagnostics& diagnostics, const OpenOptions& options);
+  std::shared_ptr<const OpenedScene> lookup_or_open(
+      const ir::Hash& package, const OpenOptions& options, ir::Diagnostics& diagnostics,
+      const std::function<std::shared_ptr<const OpenedScene>(ir::Diagnostics&)>& opened);
   mutable std::mutex mutex_;
   std::size_t bound_;
   std::list<ir::Hash> lru_;  // most recent first

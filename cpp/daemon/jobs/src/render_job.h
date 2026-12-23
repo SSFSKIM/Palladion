@@ -24,6 +24,7 @@
 #include "palladion/media/sink.h"
 #include "palladion/media/video.h"
 #include "palladion/render/delegate/delegate.h"
+#include "opened_packages.h"
 
 namespace palladion::daemon::jobs::detail {
 
@@ -126,7 +127,8 @@ bool same_package(const flatbuffers::String* want, const ir::Hash& have, ir::Dia
 // The package of a render-side request, or the outcome that says why there is none.
 template <class R>
 std::unique_ptr<dl::PackageFrames> open_package(const JobRequest& q, const R& r, ir::Diagnostics& d) {
-  std::unique_ptr<dl::PackageFrames> pkg = dl::PackageFrames::open(resolve(q, r.package(), "package"), d);
+  std::unique_ptr<dl::PackageFrames> pkg =
+      dl::PackageFrames::open(opened_packages().open(resolve(q, r.package(), "package"), d), d);
   if (pkg && !same_package(r.package_hash(), pkg->container().package_hash, d)) return nullptr;
   return pkg;
 }

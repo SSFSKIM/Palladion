@@ -68,9 +68,11 @@ class Program {
  public:
   /// Compiles what `outputs` (graph node indices) reach. Fails, naming the node, on
   /// an invalid graph, an output that is a Loop or depends on an unbound loop leaf,
-  /// or a Param at or above `param_count`.
+  /// or a Param at or above `param_count`. With `facts`, validate's of this graph, its nodes are not
+  /// checked again: for a caller that compiles many expressions of one graph.
   static std::optional<Program> compile(const Graph& graph, std::span<const std::uint32_t> outputs,
-                                        std::uint32_t param_count, std::string& error);
+                                        std::uint32_t param_count, std::string& error,
+                                        std::span<const NodeFacts> facts = {});
 
   std::size_t output_count() const { return outputs_.size(); }
   std::uint32_t param_count() const { return param_count_; }
