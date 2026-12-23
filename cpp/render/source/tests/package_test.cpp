@@ -612,6 +612,20 @@ std::shared_ptr<const scene::OpenedScene> disc_scene(std::size_t points, double 
   return opened;
 }
 
+// Where the GPU has a 3D view to draw, or the rows that changed are asked for, the CPU keeps the light steps.
+TEST_F(PackageTest, TheGpuDrawsLightStepsWhereNothingElseKeepsItAndNoRowsAreAsked) {
+  const auto flat = flat_scene();
+  ASSERT_TRUE(flat);
+  const auto light = [&](const std::shared_ptr<const scene::OpenedScene>& scene, Rows rows) {
+    const auto f = with_rows(scene, {1}, {.rows = rows})[0];
+    EXPECT_TRUE(f->context && f->context->producers.coverage) << f->refusal;
+    return f->context && f->context->producers.coverage ? f->context->producers.coverage->light_steps() : coverage2d::LightSteps::Cpu;
+  };
+  EXPECT_EQ(light(flat, Rows::None), coverage2d::LightSteps::Gpu);
+  EXPECT_EQ(light(flat, Rows::Hashed), coverage2d::LightSteps::Cpu);
+  EXPECT_EQ(light(opened, Rows::None), coverage2d::LightSteps::Cpu);
+}
+
 TEST_F(PackageTest, RowsHoldTheBackground) {
   const auto rows = [&](std::size_t points, double background) {
     const auto scene = disc_scene(points, background);
