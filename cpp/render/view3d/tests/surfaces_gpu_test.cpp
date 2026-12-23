@@ -32,9 +32,9 @@ struct Pixel {
 };
 static_assert(sizeof(Got) == 17 * 4 && sizeof(Pixel) == 69 * 4);
 struct Push {
-  Surfaces surfaces;
   A camera, chunks, words;
   U size[2];
+  Surfaces surfaces;
 };
 static_assert(sizeof(Push) == check::push::control::gSurfaces::size);
 constexpr char kRead[] = "check.read_surfaces", kWords[] = "check.words";
@@ -89,12 +89,15 @@ void register_reader(Registry& r) {
     std::memcpy(c.stream[1].data(), chunks.data(), chunks.size() * 4);
   };
   i.exec.record = [](RecordContext& c) {
-    if (c.template_index) return c.list.copy(c.pass, 0, 0, c.sizes.slots[2]);
+    if (c.template_index) {
+      c.list.copy(c.pass, 0, 0, c.sizes.slots[2]);
+      return;
+    }
     auto* e = c.open();
     if (!e) return;
     const auto& in = c.uses[3];
-    const Push push{{e->handle(in[SurfacesK]), e->handle(in[SurfacesS]), e->handle(in[SurfacesMore]), e->address(in[SurfacesRest])},
-                    e->address(c.uses[0][0]), e->address(c.uses[1][0]), e->address(c.uses[2][0]), {c.width, c.height}};
+    const Push push{e->address(c.uses[0][0]), e->address(c.uses[1][0]), e->address(c.uses[2][0]), {c.width, c.height},
+                    {e->address(in[SurfacesRest]), e->handle(in[SurfacesK]), e->handle(in[SurfacesS]), e->handle(in[SurfacesMore])}};
     e->dispatch(c.pipelines[0], &push, sizeof push, (c.width + 7) / 8, (c.height + 7) / 8);
     e->end();
   };

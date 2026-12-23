@@ -26,8 +26,8 @@ enum SurfacesComponent : std::uint32_t { SurfacesK, SurfacesS, SurfacesMore, Sur
 
 // surfaces.slang's.
 struct Surfaces {
-  std::uint64_t k = 0, s = 0, more = 0;  // handles
   std::uint64_t rest = 0;                // an address
+  std::uint64_t k = 0, s = 0, more = 0;  // handles
 };
 static_assert(sizeof(Surfaces) == 32);
 // Its SurfaceCamera is prepare.h's, and surface_camera fills it.

@@ -29,7 +29,7 @@ static_assert(sizeof(Find) == shaders::push::find_surfaces::g::size && sizeof(Fi
 constexpr U kRecordWords = 4;
 
 enum Slot : U { Initial = id_step::kSlots, Pool, Report };
-enum Pass : U { Addresses, Raster, Initialize, FindSurfaces, Keep };
+enum Pass : U { Addresses, Numbers, Initialize, FindSurfaces, Keep };
 
 Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
   constexpr U cs = gpu::kStageCompute, copy = gpu::kStageCopy;
@@ -87,7 +87,7 @@ void upload(const CpuContext& c) {
 void record(RecordContext& c) {
   switch (c.template_index) {
     case Addresses: return id_step::record_addresses(c, c.pipelines[0]);
-    case Raster: return id_step::record(c, c.pipelines[1]);
+    case Numbers: return id_step::record(c, c.pipelines[1]);
     case Initialize:
     case Keep: c.list.copy(c.pass, 0, 0, sizeof(gpu::BumpCounterWords)); return;
     default: break;
