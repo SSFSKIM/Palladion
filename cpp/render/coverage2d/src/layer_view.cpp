@@ -269,9 +269,9 @@ StepLayers step_layers(const scene::FrameDescription& frame, size_t step, int wi
         put(LAYER_TURN + i, t[i]), put(LAYER_TURN + 2 + i, t[i + 2]);
         put(LAYER_FROM + i, .5 * (t[i] + t[i + 2]) + t[i + 4] - double(range[i]) * kPart);
       }
-      const double c = t[0] / r[0], n = t[1] / r[0], reach = (.5 * r[0] + 1.5) * (std::fabs(c) + std::fabs(n));
+      const double c = t[0] / r[0], n = t[1] / r[0], wide = (.5 * r[0] + 1.5) * (std::fabs(c) + std::fabs(n));
       put(LAYER_WIDE, r[0]), put(LAYER_PER, 1 / r[0]), put(LAYER_AXES, c), put(LAYER_AXES + 1, n);
-      put(LAYER_REACH, turned ? reach : r[1]), put(LAYER_REACH + 1, turned ? reach : 1 / r[1]);
+      put(LAYER_REACH, turned ? wide : r[1]), put(LAYER_REACH + 1, turned ? wide : 1 / r[1]);
       w[LAYER_ACROSS] = across, w[LAYER_ACROSS + 1] = down, w[LAYER_TURNED] = turned;
       view->reach = reach;
       view->words = [cells, content, k, resources, across, x0 = int32_t(range[0]), y0 = int32_t(range[1])](uint32_t part) {
