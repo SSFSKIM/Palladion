@@ -5,6 +5,7 @@
 //
 //   pld-n5-layer-frames LAPS HEIGHT pan|zoom|turn FRAME,... LAYER.wire...
 //
+// PLD_N5_FRONT or PLD_N5_RECORDS names the member that reads, else the frame's own choice.
 // LAPS 0: the pixels alone, no times. Times mean something on a machine of its own with its clocks held and without
 // validation (tools/measure --hold-clocks, PALLADION_GPU_NO_VALIDATION=1).
 #include <algorithm>
@@ -79,7 +80,7 @@ int main(int argc, char** argv) try {
   const auto device = gpu::testkit::open(gpu::testkit::options(), &why);
   if (!device) throw std::runtime_error("no device: " + why);
   Options o;
-  o.members = Options::Members::Both, o.front_from = 0;
+  o.members = std::getenv("PLD_N5_FRONT") ? Options::Members::Front : std::getenv("PLD_N5_RECORDS") ? Options::Members::Records : Options::Members::Both;
   const auto reg = test::registry(o, kGroup);
   const auto pipelines = graph::Pipelines::warm(*reg, *device, nullptr, &why);
   if (!pipelines) throw std::runtime_error(why);
@@ -98,6 +99,7 @@ int main(int argc, char** argv) try {
     if (!out->error.empty()) throw std::runtime_error(out->error);
     return out;
   };
+  std::map<std::string, double> each;  // the least time of each pass that reads
   const auto draw = [&](test::NodeFrame& f, size_t& made, double* time) {
     std::string error;
     const auto in = graph::instantiate(f.ic);
@@ -114,10 +116,17 @@ int main(int argc, char** argv) try {
     if (!error.empty()) throw std::runtime_error(error);
     if (time)
       for (const auto& [label, ns] : p.times)
-        if (label.find("capture") == std::string::npos) *time += double(ns) / 1000;
+        if (label.find("capture") == std::string::npos) {
+          *time += double(ns) / 1000;
+          if (f.ic.time_each_pass) {
+            auto& t = each.try_emplace(label.substr(label.find('.', label.find('#')) + 1), 1e30).first->second;
+            t = std::min(t, double(ns) / 1000);
+          }
+        }
     return p;
   };
   for (const int f : frames) {
+    each.clear();
     const uint64_t laid = store->laid_out();
     double start = now_us();
     auto at = frame_of(f, store);
@@ -138,12 +147,21 @@ int main(int argc, char** argv) try {
       const auto p = draw(*next, again, &t);
       if (const auto n = differ(p, pixels)) std::printf("{\"frame\": %d, \"lap\": %d, \"differs_from_first\": %llu}\n", f, lap, (unsigned long long)n);
       read = std::min(read, t);
+      if (laps) {
+        auto apart = frame_of(f, store, true);
+        apart->ic.resolver = &products, apart->ic.demands = demands, apart->ic.time_each_pass = true;
+        draw(*apart, again, &t);
+      }
     }
     std::printf("{\"way\": \"%s\", \"height\": %d, \"frame\": %d, \"parts\": %zu, \"made\": %zu, \"laid_out\": %llu, \"made_again\": %zu", way.c_str(), H, f,
                 at->parts, made, (unsigned long long)laid_here, again);
-    if (laps)
-      std::printf(", \"read_us\": %.0f, \"host_first_us\": %.0f, \"host_us\": %.0f", read, host_first, host);
-    else {
+    if (laps) {
+      const auto d = describe(f);
+      double naming = 1e30;
+      for (int k = 0; k < 5; ++k) start = now_us(), frame_layers(*d, W, H, resources, store->cells()), naming = std::min(naming, now_us() - start);
+      std::printf(", \"read_us\": %.0f, \"host_first_us\": %.0f, \"host_us\": %.0f, \"naming_us\": %.0f", read, host_first, host, naming);
+      for (const auto& [name, t] : each) std::printf(", \"%s\": %.0f", name.c_str(), t);
+    } else {
       const auto lone = frame_of(f, std::make_shared<LayerStore>());
       const auto by_itself = draw(*lone, alone_made, nullptr);
       std::printf(", \"differs_alone\": %llu, \"made_alone\": %zu", (unsigned long long)differ(by_itself, pixels), alone_made);
