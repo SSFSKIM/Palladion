@@ -59,7 +59,7 @@ EXTRAS = ("palladion.runner.measure", "palladion.runner.first", "palladion.timel
           "palladion.timeline.lens", "palladion.animation.running", "palladion.animation.entropy",
           "palladion.animation.bake", "palladion.mobject.copying", "palladion.graph", "palladion.chart",
           "palladion_materializer.formats", "palladion_materializer.blobstore",
-          "palladion.copies", "palladion.film.run")
+          "palladion.copies", "palladion.film.ahead", "palladion.film.run")
 
 
 def _ours(name):

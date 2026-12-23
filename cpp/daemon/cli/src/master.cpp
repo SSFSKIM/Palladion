@@ -292,6 +292,10 @@ bool publish(const fs::path& out, const fs::path& video, const fs::path& list, c
   return rename(video, out) && rename(list, list_path) && (!captions || rename(*captions, captions_path));
 }
 
+double seconds_since(std::chrono::steady_clock::time_point t0) {
+  return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+}
+
 // The word this run's files wait for (MasterOptions::hold). It is read from the start: a refusal ends the process at once,
 // but not while it writes the finished files, which it takes away itself.
 class Word {
@@ -303,35 +307,45 @@ class Word {
       for (char c; ::read(0, &c, 1) == 1 && c != '\n';) line += c;
       std::lock_guard lock(m_);
       said_ = line == "publish";
-      if (!*said_ && !writing_) ::raise(SIGTERM);
+      if (!*said_ && !writing_) {
+        std::error_code e;
+        if (!mine_.empty()) fs::remove_all(mine_, e);
+        if (!in_.empty()) fs::remove(in_, e);
+        ::raise(SIGTERM);
+      }
       cv_.notify_all();
     }).detach();
+  }
+  // The directory that goes with this run, and the one it is in, where that goes too once it is empty.
+  void owns(const fs::path& directory, const fs::path& in) {
+    std::lock_guard lock(m_);
+    mine_ = directory, in_ = in;
   }
   void writing() {
     std::lock_guard lock(m_);
     writing_ = true;
   }
   bool publish() {
+    const auto t0 = std::chrono::steady_clock::now();
     std::unique_lock lock(m_);
     cv_.wait(lock, [&] { return said_.has_value(); });
+    waited = seconds_since(t0);
     return *said_;
   }
+  double waited = 0;  // seconds, for the word, with everything made
 
  private:
   std::mutex m_;
   std::condition_variable cv_;
   std::optional<bool> said_;
   bool writing_ = false;
+  fs::path mine_, in_;
 };
 
 // The captions of the video `out`: scene.vtt for scene.mp4, the name players look for, and scene.mkv.vtt for the lossless
 // scene.mkv, so that each of the two keeps the captions of its own version.
 fs::path captions_of(const fs::path& out) {
   return out.extension() == ".mp4" ? fs::path(out).replace_extension(".vtt") : fs::path(out.string() + ".vtt");
-}
-
-double seconds_since(std::chrono::steady_clock::time_point t0) {
-  return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
 }
 
 // The finished sound track: its file among the run's own entries, and what the mix measured.
@@ -525,6 +539,7 @@ bool master(Client& client, const MasterOptions& o) {
   std::string error;
   const std::unique_ptr<media::WorkDir> work = media::WorkDir::make(works, &error);
   if (!work) return say(error);
+  word.owns(work->path(), o.cache ? fs::path() : works);
   const media::EntryDir mine(work->path(), false);
   const media::EntryDir sounds = media::soundStore(chunks);
 
@@ -580,7 +595,7 @@ bool master(Client& client, const MasterOptions& o) {
       ok = publish(o.out, beside.finished, beside.list, words ? &beside.captions : nullptr, captions_path);
       if (ok && words) captions = captions_path.string();
     }
-    join_seconds = seconds_since(t0);
+    join_seconds = seconds_since(t0) - word.waited;
     if (sound && track.loudness < -1e8)
       std::fprintf(stderr, "palladion: master: the narration is silent: is this a rehearsal's package?\n");
     // Nothing in a picture shows it.
@@ -617,7 +632,7 @@ bool master(Client& client, const MasterOptions& o) {
          ", \"loudness\": " + (track.loudness < -1e8 ? "null" : number(track.loudness)) + ", \"loudness_in\": " +
          (track.loudness_in < -1e8 ? "null" : number(track.loudness_in)) + ", \"gain_db\": " + number(track.gain_db) +
          ", \"limited_db\": " + number(track.limited_db) + ", \"sound_kept\": " + (track.kept ? "true" : "false") +
-         ", \"mix_seconds\": " + number(track.seconds) + ", \"join_seconds\": " + number(join_seconds) + "}}")
+         ", \"mix_seconds\": " + number(track.seconds) + ", \"join_seconds\": " + number(join_seconds) + (o.hold ? ", \"held_seconds\": " + number(word.waited) : "") + "}}")
             .c_str());
   } else if (ok) {
     std::printf("%s: %llu frames at %ux%u, %u/%u fps on %s by the %s", o.out.c_str(), (unsigned long long)plan->frames, p.width,

@@ -27,13 +27,13 @@ import os
 import re
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from fractions import Fraction
 from pathlib import Path
 
 from palladion import copies
 from palladion import runner as R
-from palladion.client import DaemonError, JobFailed
+from palladion.client import DaemonError, JobFailed, default_daemon
 from palladion.client.verify import VerifyError
 from palladion.copies import Builder, Run
 from palladion.core import invocation
@@ -41,11 +41,12 @@ from palladion.core.timing import FLICKS_PER_SECOND, frame_flicks, to_flicks
 from palladion.film import Film, Music, Shot, ShotPoint
 from palladion.runner import EXIT_DAEMON, EXIT_ERROR, EXIT_OK, EXIT_UNBOUND, EXIT_USAGE, Runner
 
+from . import ahead as guess
 from . import sheet
 
 FORMAT = "palladion.film/1"
 SAMPLES = 48_000  # a second of the mix: where music begins in its file
-INSIDE = "PALLADION_FILM_SHOT"  # in the environment of a film's scenes: a film there is refused
+INSIDE = R.FILM_SHOT  # in the environment of a film's scenes: a film there is refused
 
 
 def _say(text: str) -> None:
@@ -300,16 +301,132 @@ def _show(name: str, run: Run) -> None:
         _say(f"{name}: ended by signal {-run.status}")
 
 
-def _build(film: Film, flags: argparse.Namespace, script: Path, out: Path, builder: Builder) -> dict[str, Run]:
-    """Every scene's run, by its name."""
+def _build(film: Film, flags: argparse.Namespace, script: Path, out: Path, builder: Builder, ahead: _Ahead | None
+           ) -> dict[str, Run]:
+    """Every scene's run, by its name; `ahead` is told of each as it ends, and which go first."""
     runs = {}
-    for name, shot in film.scenes.items():
+    for name in ahead.order if ahead is not None else film.scenes:
+        shot = film.scenes[name]
         path, names = _scene_command(film, shot, script)
         (out / name / "report.json").unlink(missing_ok=True)  # what is read there is this run's
-        runs[name] = Run(path, [*names, "--out", str(out / name), *_shot_flags(flags)])
+        runs[name] = Run(path, [*names, "--out", str(out / name), *_shot_flags(flags)],
+                         {INSIDE: "1" if ahead is None else "again" if name in ahead.last else "first"})
     names = {id(run): name for name, run in runs.items()}
-    builder.run(list(runs.values()), lambda run: _show(names[id(run)], run), environment={**os.environ, INSIDE: "1"})
-    return runs
+
+    def ended(run: Run) -> None:
+        name = names[id(run)]
+        _show(name, run)
+        if ahead is not None:
+            ahead.ended(name, run)
+
+    if ahead is not None:
+        ahead.begin()
+    builder.run(list(runs.values()), ended, environment=dict(os.environ))
+    return {name: runs[name] for name in film.scenes}
+
+
+@dataclass
+class _Plan:
+    """The film that its scenes' packages make, or why they make none."""
+
+    status: int = EXIT_OK
+    wrong: list[str] = field(default_factory=list)  # a line for each
+    refused: bool = False  # by its cuts
+    error: str | None = None  # the materializer's
+    shown: list[tuple[int, int]] = field(default_factory=list)
+    text: str = ""  # the film file's
+    blobs: str | None = None  # the store
+    rehearsed: list[str] = field(default_factory=list)  # the places whose speech is silence
+
+
+def _plan(film: Film, flags: argparse.Namespace, script: Path, out: Path, built: list[Built]) -> _Plan:
+    p = _Plan()
+    p.shown, p.wrong = cuts(film, built)
+    p.refused = bool(p.wrong)
+    if not p.wrong:
+        music, p.wrong = music_rows(film, p.shown, built[0].rate)
+        p.blobs, one_store = _store(film, flags, built)
+        p.wrong += [one_store] if one_store else []
+        if film.music and not p.wrong:
+            p.status, p.wrong, p.error = _find_music(film, p.blobs, script, music)
+        p.text = json.dumps(film_file(film, built, p.shown, music, out), indent=1) + "\n"
+    p.rehearsed = [place for b, place in zip(built, film.places) if b.rehearsed]
+    p.status = worst([p.status, EXIT_ERROR if p.wrong else EXIT_OK])
+    return p
+
+
+class _Ahead:
+    """The film's video, begun of the packages that an edit seems not to touch (palladion/film/ahead.py)."""
+
+    def __init__(self, film: Film, flags: argparse.Namespace, script: Path, out: Path, runner: Runner):
+        self.film, self.flags, self.script, self.out = film, flags, script, out
+        self.runner = Runner(out=out, stem=runner.stem, project=runner.project, shutter=runner.shutter, look=runner.look)
+        self.file = out / f".{runner.stem}.{os.getpid()}.film.json"
+        self.held: R.Held | None = None
+        self.plan: _Plan | None = None
+        touched = guess.touched(film, script, out, default_daemon())
+        # The packages of the scenes that are to run last, as their last runs left them.
+        self.last = {n: b for n in film.scenes if n not in touched and (b := _built(out / n)) is not None}
+        self.awaited = {n for n in film.scenes if n not in self.last}
+        self.order = [*(n for n in film.scenes if n in self.awaited), *self.last]
+        self.first = sorted(self.awaited)
+        self.built = dict(self.last)
+
+    def begin(self) -> None:
+        if self.last and not self.awaited:
+            self._start()
+
+    def ended(self, name: str, run: Run) -> None:
+        if name not in self.awaited or not self.last:
+            return
+        self.awaited.remove(name)
+        if run.status != EXIT_OK or (built := _built(self.out / name)) is None:
+            self.last = {}  # it is no film
+            return
+        self.built[name] = built
+        if not self.awaited:
+            self._start()
+
+    def _start(self) -> None:
+        self.plan = _plan(self.film, self.flags, self.script, self.out, [self.built[s.name] for s in self.film.shots])
+        if self.plan.status != EXIT_OK:  # said once every scene has run, if it is so still
+            return
+        try:
+            self.file.write_text(self.plan.text)
+            self.runner.blob_root = Path(self.plan.blobs) if self.plan.blobs else None
+            self.runner.needs_blobs = bool(self.film.music)
+            self.held = self.runner.encode_ahead(self.file, _video(self.flags, self.out, self.runner.stem, bool(self.plan.rehearsed)),
+                                                 self.flags.preset, R._size(self.flags.size), sink=self.flags.sink,
+                                                 cache=not self.flags.no_cache,
+                                                 cache_write=self.flags.cache_write and not self.flags.no_cache)
+        except (DaemonError, OSError):  # met again where the video is made
+            self.held = None
+
+    def judge(self, plan: _Plan | None, report: dict) -> R.Held | None:
+        """What was begun, if it is the film `plan`; else that is thrown away. `plan` is None where a scene failed."""
+        report["client"] += self.runner.report["client"]
+        if self.held is None:
+            return None
+        why = None
+        if plan is None or plan.status != EXIT_OK:
+            why = "there is no film"
+        elif (plan.text, plan.blobs, plan.rehearsed) != (self.plan.text, self.plan.blobs, self.plan.rehearsed):
+            new, old = (json.loads(p.text)["shots"] for p in (plan, self.plan))
+            other = [a["name"] for a, b in zip(new, old) if a != b]
+            why = f"another package: {', '.join(other)}" if other else "other music, or another store"
+        report["ahead"] = {"first": self.first, "used": why is None, **({"why": why} if why else {})}
+        held = self.held
+        if why:
+            self.close()
+            return None
+        self.held = None
+        return held
+
+    def close(self) -> None:
+        if self.held is not None:
+            self.held.refuse()
+            self.held = None
+        self.file.unlink(missing_ok=True)
 
 
 def run_film(film: Film, argv: list[str] | None, script) -> int:
@@ -327,39 +444,20 @@ def run_film(film: Film, argv: list[str] | None, script) -> int:
                     shutter=(flags.shutter_angle, flags.shutter_steps), look=flags.look or "")
     runner.report.update({"script": script_path.name, "preset": flags.preset, "size": list(size), "look": runner.look,
                           "shots": []})
-    with copies.builder() as builder:
-        out.mkdir(parents=True, exist_ok=True)
-        runs = _build(film, flags, script_path, out, builder)
-    status = worst([r.status for r in runs.values()])
-    built = {name: _built(out / name) if r.status == EXIT_OK else None for name, r in runs.items()}
-    for name, r in runs.items():
-        if r.status == EXIT_OK and built[name] is None:
-            _say(f"{name}: {r.script} built no scene: it ends in palladion.run(scene)")
-            status = worst([status, EXIT_ERROR])
-    for shot, place in zip(film.shots, film.places):
-        r = runs[shot.name]
-        runner.report["shots"].append({
-            "name": place, "script": r.script, "scene": shot.scene if shot.path is not None else shot.name,
-            "status": r.status, "seconds": round(r.seconds, 4), "report": f"{shot.name}/report.json"})
-    if status == EXIT_OK:
-        of_shots = [built[s.name] for s in film.shots]
-        shown, wrong = cuts(film, of_shots)
-        if wrong:
-            runner.report["cuts_refused"] = wrong
-        else:
-            for entry, (first, end) in zip(runner.report["shots"], shown):
-                entry.update(first=first, end=end)
-            music, wrong = music_rows(film, shown, of_shots[0].rate)
-            one_store = _store(film, flags, runner, of_shots)
-            wrong += [one_store] if one_store else []
-            if film.music and not wrong:
-                status, wrong = _find_music(film, runner, script_path, music)
-        for line in wrong:
-            _say(line)
-        status = worst([status, EXIT_ERROR if wrong else EXIT_OK])
-    if status == EXIT_OK:
-        R._write_atomic(file, json.dumps(film_file(film, of_shots, shown, music, out), indent=1) + "\n")
-        status = _pictures(film, flags, runner, of_shots, shown, size, file)
+    ahead = None
+    try:
+        with copies.builder() as builder:
+            out.mkdir(parents=True, exist_ok=True)
+            if flags.encode or flags.all:
+                ahead = _Ahead(film, flags, script_path, out, runner)
+                text = guess.text_of(script_path)
+            runs = _build(film, flags, script_path, out, builder, ahead)
+            if ahead is not None:
+                guess.keep_text(out, script_path, text)
+        status = _film(film, flags, runner, script_path, file, runs, size, ahead)
+    finally:
+        if ahead is not None:
+            ahead.close()
     encoded = any(j["job"] == "master" and j["ok"] for j in runner.report["jobs"])
     if (flags.encode or flags.all) and not encoded:  # a scene that wasn't built doesn't say if it was rehearsed
         for video in dict.fromkeys(_video(flags, out, stem, rehearsed) for rehearsed in (False, flags.rehearse)):
@@ -371,32 +469,70 @@ def run_film(film: Film, argv: list[str] | None, script) -> int:
     sys.exit(status)
 
 
-def _store(film: Film, flags: argparse.Namespace, runner: Runner, built: list[Built]) -> str | None:
-    """Gives the runner the blob store of the film's scenes, or says why it has none: a film's sheet, its
-    video and its music have one."""
+def _film(film: Film, flags: argparse.Namespace, runner: Runner, script: Path, file: Path, runs: dict[str, Run],
+          size: tuple[int, int], ahead: _Ahead | None) -> int:
+    """The film of these runs, its file, pictures and video: the run's status."""
+    status = worst([r.status for r in runs.values()])
+    built = {name: _built(runner.out / name) if r.status == EXIT_OK else None for name, r in runs.items()}
+    for name, r in runs.items():
+        if r.status == EXIT_OK and built[name] is None:
+            _say(f"{name}: {r.script} built no scene: it ends in palladion.run(scene)")
+            status = worst([status, EXIT_ERROR])
+    for shot, place in zip(film.shots, film.places):
+        r = runs[shot.name]
+        runner.report["shots"].append({
+            "name": place, "script": r.script, "scene": shot.scene if shot.path is not None else shot.name,
+            "status": r.status, "seconds": round(r.seconds, 4), "report": f"{shot.name}/report.json"})
+    plan = None
+    if status == EXIT_OK:
+        of_shots = [built[s.name] for s in film.shots]
+        plan = _plan(film, flags, script, runner.out, of_shots)
+        if plan.refused:
+            runner.report["cuts_refused"] = plan.wrong
+        else:
+            for entry, (first, end) in zip(runner.report["shots"], plan.shown):
+                entry.update(first=first, end=end)
+        if plan.error:
+            runner.report["requests_error"] = plan.error
+        for line in plan.wrong:
+            _say(line)
+        status = plan.status
+    held = ahead.judge(plan, runner.report) if ahead is not None else None
+    if status == EXIT_OK:
+        runner.blob_root = Path(plan.blobs) if plan.blobs else None
+        runner.needs_blobs = bool(film.music)
+        try:
+            R._write_atomic(file, plan.text)
+            return _pictures(film, flags, runner, of_shots, plan, size, file, held)
+        except BaseException:
+            if held is not None:
+                held.refuse()
+            raise
+    return status
+
+
+def _store(film: Film, flags: argparse.Namespace, built: list[Built]) -> tuple[str | None, str | None]:
+    """The blob store of the film's scenes, or why it has none: a film's sheet, its video and its music
+    have one."""
     stores = {b.blobs: place for b, place in zip(built, film.places) if b.blobs is not None}
     if len(stores) > 1 and (flags.sheet or flags.encode or flags.all or film.music):
         (a, of_a), (b, of_b) = list(stores.items())[:2]
-        return f"{of_a} reads its blobs from {a} and {of_b} from {b}: a film has one store (--blob-root)"
-    root = flags.blob_root or next(iter(stores), None)
-    runner.blob_root = Path(root) if root else None
-    runner.needs_blobs = bool(film.music)
-    return None
+        return None, f"{of_a} reads its blobs from {a} and {of_b} from {b}: a film has one store (--blob-root)"
+    return flags.blob_root or next(iter(stores), None), None
 
 
-def _find_music(film: Film, runner: Runner, script: Path, rows: list[dict]) -> tuple[int, list[str]]:
-    """Gives each row its blob: the run's status, and what is wrong."""
+def _find_music(film: Film, store: str | None, script: Path, rows: list[dict]) -> tuple[int, list[str], str | None]:
+    """Gives each row its blob: the run's status, what is wrong, and the materializer's error."""
     from palladion_materializer.blobstore import BlobStore
     from palladion_materializer.codes import MaterializerError
 
     try:
-        blobs, wrong = _music_blobs(film.music, script, BlobStore.default(runner.blob_root))
+        blobs, wrong = _music_blobs(film.music, script, BlobStore.default(Path(store) if store else None))
     except MaterializerError as e:
-        runner.report["requests_error"] = str(e)
-        return EXIT_USAGE, [str(e)]
+        return EXIT_USAGE, [str(e)], str(e)
     for row, blob in zip(rows, blobs):
         row["blob"] = blob
-    return EXIT_OK, wrong
+    return EXIT_OK, wrong, None
 
 
 # ------------------------------------------------------------------ its pictures and its video
@@ -406,23 +542,23 @@ def _video(flags: argparse.Namespace, out: Path, stem: str, rehearsed: bool) -> 
     return out / f"{stem}{'.rehearsal' if rehearsed else ''}.{'mkv' if flags.sink == 'readback' else 'mp4'}"
 
 
-def _pictures(film: Film, flags: argparse.Namespace, runner: Runner, built: list[Built], shown: list[tuple[int, int]],
-              size: tuple[int, int], file: Path) -> int:
-    """The frame of `--at`, the sheet of `--sheet` and the video of `--encode`: the run's status."""
-    ok = True
+def _pictures(film: Film, flags: argparse.Namespace, runner: Runner, built: list[Built], plan: _Plan,
+              size: tuple[int, int], file: Path, held: R.Held | None) -> int:
+    """The frame of `--at`, the sheet of `--sheet` and the video of `--encode`, which `held` has begun: the run's
+    status."""
+    ok, shown = True, plan.shown
     try:
         if flags.at is not None:
             ok = _frame(film, flags, runner, built, shown, size)
         if flags.sheet or flags.all:
             ok = _sheet(film, flags, runner, built, shown, size) and ok
         if flags.encode or flags.all:
-            rehearsed = [place for b, place in zip(built, film.places) if b.rehearsed]
-            if rehearsed:
-                runner.report["rehearsal"] = rehearsed
+            if plan.rehearsed:
+                runner.report["rehearsal"] = plan.rehearsed
             cache = not flags.no_cache
-            ok = runner.encode(file, _video(flags, runner.out, runner.stem, bool(rehearsed)), flags.preset, size,
+            ok = runner.encode(file, _video(flags, runner.out, runner.stem, bool(plan.rehearsed)), flags.preset, size,
                                sink=flags.sink, cache=cache, cache_write=cache and flags.cache_write,
-                               narrated=True) and ok  # `master` in the report is the join of a silent film too
+                               narrated=True, held=held) and ok  # `master` in the report is the join of a silent film too
     except (DaemonError, VerifyError) as e:
         _say(str(e))
         failed = isinstance(e, JobFailed)  # the daemon answered: the job's error

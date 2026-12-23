@@ -9,6 +9,7 @@
 - two workers' chunks join to the same video;
 - one shot that the frame loop refuses goes to the present renderer alone, and the video still joins (where the loop is
   the default);
+- a held video gets its names at the word, and without it, before the picture or after, nothing is left;
 - what a film cannot be is refused by the shot's name, and no file is left.
 
     python3 cpp/media/tests/film_check.py --out DIR [--preset preview] [--size 320x180]
@@ -27,6 +28,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import numpy as np
@@ -170,6 +172,27 @@ def main() -> int:
         hold(made(after) and all(c["first"] >= starts[3] for c in made(after)) and len(made(after)) <= 2,
              f"the last shot edited: {len(made(after))} of {len(after['chunks'])} chunks encoded, its own")
         measured.update(finished=first["encode"], moved=moved["encode"], cut=cut["encode"], edit=edit["encode"])
+
+        # Held: the files have their names at the word alone, and a refusal leaves nothing of the run.
+        def held(word: bytes | None, wait_for: str | None, *more: str) -> tuple[int, list, float, bytes]:
+            out = scratch / "held"
+            shutil.rmtree(out, ignore_errors=True)
+            out.mkdir()
+            p = subprocess.Popen([*map(str, b.command(whole, out / "held.mp4")), "--hold", *more], env=env, stdin=subprocess.PIPE,
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            end = time.monotonic() + 120
+            while wait_for and not list(out.glob(wait_for)) and p.poll() is None and time.monotonic() < end:
+                time.sleep(.01)
+            named, t0 = (out / "held.mp4").exists(), time.monotonic()
+            said, _ = p.communicate(word)
+            return p.returncode, [named, *sorted(f.name for f in out.iterdir())], time.monotonic() - t0, said
+
+        code, left, _, said = held(b"publish\n", ".held.*.vtt")
+        hold(code == 0 and left == [False, "held.mp4", "held.mp4.json", "held.vtt"] and "held_seconds" in json.loads(said)["master"]
+             and frame_md5(scratch / "held/held.mp4") == frame_md5(scratch / "whole.mp4"), f"a held video gets its names at the word: {left}")
+        early, late = held(None, None, "--no-cache"), held(b"no\n", ".held.*.vtt")
+        hold(early[0] != 0 != late[0] and early[1] == late[1] == [False] and early[2] < 5,
+             f"without the word nothing is left, at once ({early[2]:.2f} s) or with all made: {early[:2]} {late[:2]}")
 
         # Workers over the film's frames.
         dirs, ranges, told = [], [(0, starts[1] + 100), (starts[1] + 100, total)], []
