@@ -113,7 +113,8 @@ Not built here until `N2` and `N4` are on main: encoder sessions and several at 
 - [ ] (2026-12-22) `M4` is on main but for interpolation (#684, in the 44th; one review, five findings, all taken): the reader, cadence, colour, match and identity (`pld_media_clip`), schema 38 with the SDK's and the materializer's side of it, and clip sound in the mix. What `C2`'s draw needs is there; its acceptance in a frame waits for that draw.
 - [x] (2026-12-22) On main (#735, in the 45th): the chunk plan of a long video of real shots (`C11`'s film: 20,271 frames, eleven shots) is remembered. On the L4, `palladion chunks` of its first chunk took 22.6 s on every run, nearly all of it frame keys. It now takes 7.2 s the first time after an edit and 2.1 s for a package the daemon has seen.
 - [x] (2026-12-22) On main (#741, in the 45th): the mix's loudness and limiter over threads, and `palladion master` names a generated clip whose picture it leaves out.
-- [ ] (2026-12-23) Shorter pieces of sound for a short track (`D14`): #761, for the 46th.
+- [x] (2026-12-23) On main (#761, in the 46th): shorter pieces of sound for a short track (`D14`). `master-check` holds on the L4 and the mini.
+- [ ] (2026-12-23) A film of shots (`D15`): #799, in the 47th's tree; one review, three findings, all taken. `film-check`, `chunk-check`, `master-check` and `worker-check` hold on the L4; the mini's run is in its queue. On top of it are #800 (the SDK's `P.Film`, with music) and #808 (one job over all shots). With 10-bit videos (#798), a shot that the frame loop refuses is written in 10 bits too.
 - [x] (2026-12-22) `M5`'s peaks on the 8.91-minute video from nothing, at the `preview` preset on the L4 (resident memory; the frame cache is not written by `--encode`):
 
   | | daemon | client | ffmpeg | GPU | disk, the video included | time |
