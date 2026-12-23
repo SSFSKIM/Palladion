@@ -25,7 +25,6 @@ void csSortCards(uint3 t : SV_DispatchThreadID) {
     const CardPicture card = cards[g.card];
     CardDraws* draws = cardDraws(g.shaded, card);
     if (all(t == 0u)) draws->bins = g.bins;
-    if ((card.pad & 8u) != 0u) return;
     const uint first = g.shown.x + kRun * t.x, y = g.shown.y + t.y;
     if (y >= g.shown.w || first >= g.shown.z) return;
     uint* words = ((MeshWords*)(g.shaded + 1))[card.products + g.product].words;
@@ -53,7 +52,15 @@ void csSortCards(uint3 t : SV_DispatchThreadID) {
             if (all(lo <= hi)) {
                 const uint2 b0 = uint2(lo) / 8u, b1 = uint2(hi) / 8u;
                 for (uint v = b0.y; v <= b1.y; ++v)
-                    for (uint u = b0.x; u <= b1.x; ++u) InterlockedOr(g.bins[(v * wide + u) * perBin + g.card / 32u], bit);
+                    for (uint u = b0.x; u <= b1.x; ++u) {
+                        const uint at = v * wide + u;
+                        if (perBin == 1u) {
+                            InterlockedOr(g.bins[at], bit);
+                        } else {
+                            InterlockedOr(g.bins[at * (perBin + 1u)], 1u << (g.card / 32u));
+                            InterlockedOr(g.bins[at * (perBin + 1u) + 1u + g.card / 32u], bit);
+                        }
+                    }
             }
         }
         kind = now, from = x;

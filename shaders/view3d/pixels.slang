@@ -12,7 +12,7 @@ void resolvePixel(int2 p, bool alone = false) {
 #ifdef VIEW_IDS
     opaqueSamples(p, words, front);
 #ifdef VIEW_CARDS
-    if (alone) cardsOver(p, words);
+    if (alone) flatsOver(p, words);
 #endif
 #else
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {
@@ -150,7 +150,7 @@ void csJoinCards(uint3 t : SV_DispatchThreadID) {
     const uint pixels = size.x * size.y, pixel = p.y * size.x + p.x;
     const uint links = gRes.heads[pixels + pixel];
     if (links == 0u) return;
-    const uint more = cardsJoin(int2(p), pixel);
+    const uint more = flatsJoin(int2(p), pixel);
     if (more != 0u) gRes.heads[pixels + pixel] = links + more;
 }
 #endif

@@ -27,7 +27,12 @@ struct CardPictures {
     std::uint32_t table = 0;                // the first word of its place (LayerView::table) in `words`
     std::vector<Shown> shown;
   };
-  std::vector<Card> cards;                  // from the nearest, of equal ones the later
+  // At most kMost. Where `ordered` they are in the order of depth at every pixel, the nearest first; else the last of the
+  // scene's comes first. Of two at the same depth the later one is in front, either way.
+  static constexpr std::size_t kMost = 32 * 32;
+  std::vector<Card> cards;
+  bool ordered = true;
+  std::uint32_t spare = 0;                  // trial: words of bits beyond those needed
   std::vector<std::uint32_t> words;         // the places, one after another
   coverage2d::StepLayers layers;            // the names, in the order of the view's list of pictures, and the contents
   std::uint64_t tiles = 0;                  // of all that is shown

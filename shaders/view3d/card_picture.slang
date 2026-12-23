@@ -19,9 +19,9 @@ struct CardPicture {
 // What sort_cards.slang writes beside the runs.
 struct CardDraws {
     uint draw[4];   // the indirect draw of the opaque runs
-    uint* bins;     // a bit for each card in the order of its record, `words` for each 8 x 8 pixels: whether a tile there is partly covered
-    uint words;
-    uint pad;
+    uint* bins;     // a bit for each card in the order of its record, for each 8 x 8 pixels: whether a tile there is partly covered
+    uint words;     // of them there; of more than one, a word goes before them that says which are not zero. None: no card shows
+    uint ordered;   // whether the records are in the order of depth at every pixel, the nearest first
 };
 CardDraws* cardDraws(Shaded* v, CardPicture first) { return (CardDraws*)((uint64_t*)(v + 1) + first.rest); }
 CardPicture* cardPictures(Shaded* v) { return (CardPicture*)(v->chunks + v->count); }

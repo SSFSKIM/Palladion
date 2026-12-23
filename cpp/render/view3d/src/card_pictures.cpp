@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstdlib>
 
 #include "palladion/render/view3d/prepare.h"
 
@@ -18,8 +19,13 @@ std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&
     const auto m = card_clip(d, c, width, height);
     order.push_back({-m[14] / m[15], ~c});
   }
-  std::ranges::sort(order);  // depth is greatest near by
+  // Trial: CARD_WALK=1 puts them in order at each pixel, 2 with more words of bits than it takes.
+  static const int walk = std::getenv("CARD_WALK") ? std::atoi(std::getenv("CARD_WALK")) : 0;
+  out->ordered = !(walk & 1), out->spare = walk & 2 ? 3 : 0;
+  if (out->ordered) std::ranges::sort(order);  // depth is greatest near by
+  else std::ranges::reverse(order);
   for (const auto& [depth, not_card] : order) {
+    if (out->cards.size() == CardPictures::kMost) break;
     const std::uint32_t c = ~not_card;
     const auto& card = d.scene3->cards[c];
     if (card.domain != schema::RadiometricDomain::DisplayReferred || card.content->draws.empty()) continue;
