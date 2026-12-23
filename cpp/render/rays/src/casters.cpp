@@ -318,6 +318,28 @@ FrameData::FrameData(std::vector<std::shared_ptr<const Casters>> s, std::shared_
       for (std::uint32_t k = std::uint32_t(of.size()); k <= p.more.size(); ++k) of.push_back(mesh(p.draw_of(k)));
     }
   }
+  constexpr float kFar = 1e30f;
+  translucent_.lo.fill(kFar), translucent_.hi.fill(-kFar);
+  for (const auto& c : scenes)
+    for (const Placed& at : c->placed) {
+      const Casters::Part& p = c->parts[c->structures[at.what & 0xffffff].part];
+      if (p.opaque) continue;
+      regions::Box local;
+      if (p.mesh) local = meshes_.at(p.meshes)[0].bounds;
+      else local.lo.fill(-kFar), local.hi.fill(kFar);
+      for (int r = 0; r < 3; ++r) {
+        const float* m = at.transform + 4 * r;
+        double lo = m[3], hi = m[3];
+        for (int k = 0; k < 3; ++k) {
+          const double a = double(m[k]) * local.lo[k], b = double(m[k]) * local.hi[k];
+          lo += std::min(a, b), hi += std::max(a, b);
+        }
+        // What a ray's floats and the device's own are out by, and never without a thickness.
+        const double more = 1e-4 * std::max({std::abs(lo), std::abs(hi), hi - lo}) + 1e-6;
+        translucent_.lo[r] = std::min(translucent_.lo[r], float(std::max(lo - more, -double(kFar))));
+        translucent_.hi[r] = std::max(translucent_.hi[r], float(std::min(hi + more, double(kFar))));
+      }
+    }
 }
 
 const Casters& FrameData::casters(const ir::Hash& key) const {

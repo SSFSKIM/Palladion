@@ -37,6 +37,10 @@ struct ShadowFrame {
     uint list;     // surfaces that may ask for themselves
     uint turning;  // whether the lamps differ from moment to moment
     uint solid;    // whether anything opaque casts, where something translucent does
+    float3 glassLo; // what everything translucent that casts lies within
+    float pad0;
+    float3 glassHi;
+    float pad1;
     CastLamp lamp[kNodeLamps * kMoments];
     CastPoint point[2][kPoints];  // for a sun, over a disc; for a rectangle
 };
@@ -125,6 +129,10 @@ float arriving(CastScene scene, CastScene glass, ShadowFrame* f, float3 from, fl
     }
     float through = 1.0;
 #ifdef GLASS
+    // Most rays pass by what is translucent, and asking its scene costs them as much as the other did.
+    const float3 slope = select(abs(way) < 1e-12, float3(1e-12), way);
+    const float3 a = (f->glassLo - from) / slope, b = (f->glassHi - from) / slope, near = min(a, b), beyond = max(a, b);
+    if (max(max(near.x, near.y), max(near.z, 0.0)) > min(min(beyond.x, beyond.y), min(beyond.z, far))) return 1.0;
     RayQuery<RAY_FLAG_NONE> q;
     q.TraceRayInline(glass, RAY_FLAG_NONE, mask, r);
     while (q.Proceed())

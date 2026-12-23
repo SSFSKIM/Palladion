@@ -141,9 +141,13 @@ struct FrameData final {
   const std::shared_ptr<const loop::ResidentSet> residents;
   const Casters& casters(const ir::Hash& key) const;    // of a scene (Casters::key); throws for any other
   std::span<const Mesh> meshes(const ir::Hash&) const;  // of a part (Casters::Part::meshes); throws for any other
+  /// What the translucent casters of all scenes lie within, at every moment, and a little more; without end where one of
+  /// them is a formula surface, whose reach the CPU does not know. Where there are none, it holds nothing.
+  const regions::Box& translucent_box() const { return translucent_; }
 
  private:
   std::map<ir::Hash, std::vector<Mesh>> meshes_;
+  regions::Box translucent_;
 };
 
 /// The kinds, their forms and their implementations. A formula surface of several steps is built at one and refitted to

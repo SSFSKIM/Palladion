@@ -160,6 +160,9 @@ void upload(const CpuContext& c, const Rays& rays) {
   put_points(rays.shared, f);
   f.rays = rays.shared, f.own = rays.own;
   f.solid = n.inputs.at(1).size() == 2 || n.params[kThrough].hash == ir::Hash{};
+  const auto& rays_of = regions::FrameContext::from(c.frame).producers.rays;
+  const regions::Box glass = rays_of ? rays_of->translucent_box() : regions::Box{};
+  std::ranges::copy(glass.lo, f.glass_lo), std::ranges::copy(glass.hi, f.glass_hi);
   f.room = U(c.sizes.output_bytes[0][kRest] / 4);
   f.list = U((c.sizes.slots[U(Of::Own)] - kOwnHead) / 8);
   std::memcpy(c.stream[0].data(), &f, sizeof f);

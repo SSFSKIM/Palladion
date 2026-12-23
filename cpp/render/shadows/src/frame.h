@@ -24,10 +24,11 @@ static_assert(sizeof(CastPoint) == 32);
 struct Frame {
   view3d::SurfaceCamera camera;
   std::uint32_t lamps, rays, own, mask, room, list, turning, solid;
+  float glass_lo[3], pad0, glass_hi[3], pad1;  // what everything translucent that casts lies within
   CastLamp lamp[kMoments][kNodeLamps];
   CastPoint point[2][kPoints];
 };
-static_assert(sizeof(Frame) == 64 + 32 + 64 * 24 + 32 * 512);
+static_assert(sizeof(Frame) == 64 + 64 + 64 * 24 + 32 * 512);
 
 /// A lamp as it stands at a shutter step.
 CastLamp cast_lamp(const scene::Lamp&, std::size_t step);
