@@ -424,10 +424,8 @@ class _ShadowUnavailable(Exception):
     """A handle cannot stand in an independent snapshot of this play."""
 
 
-def _following(h, *, whole: bool = False) -> list:
-    """The numbers in `h` that follow a value, whose box a shadow gives at the value they start with: those
-    the box of `h` goes by (a `Readout` and a layout are rooms, which no value changes), or `whole`, all."""
-    from palladion.mobject.owner import LayoutOwner
+def _following(h) -> list:
+    """The numbers in `h` that follow a value."""
     from palladion.tex.numbers import DecimalNumber
 
     out, stack, seen = [], [h], set()
@@ -438,7 +436,7 @@ def _following(h, *, whole: bool = False) -> list:
         seen.add(id(x))
         if isinstance(x, DecimalNumber) and x.value_tracker is not None:
             out.append(x)
-        elif whole or not (isinstance(x, LayoutOwner) or getattr(x, "KEEPS_ROOM", False) and not getattr(x, "LAYS_OUT", False)):
+        else:
             stack.extend(x._placed_members())
     return out
 
@@ -448,14 +446,13 @@ def _shadow_family(h) -> list:
     shadow shares the stores that place them, which the number itself makes."""
     from palladion.mobject.copying import _handles
 
-    if numbers := _following(h, whole=True):
-        for x in numbers:
-            x._declare()
+    for x in _following(h):
+        x._declare()
     return _handles(h)
 
 
-def _no_shadow(numbers) -> _ShadowUnavailable:
-    return _ShadowUnavailable(numbers[0]._copy_refusal())
+class _ValueUnknown(Exception):
+    """What a value is where a box is read is not known (`ScriptState.shown`), and why."""
 
 
 class ScriptState:
@@ -467,6 +464,7 @@ class ScriptState:
         self._introductions = []
         self._replacements: dict[int, list] = {}  # unresolved member -> possible later occupants
         self.controls = {}
+        self.shows: dict[int, object] = {}  # id(the node of a number's own value) -> the number
         self._sources = {}  # nodes taken by the scene or a play, not by a selection read
         self._updater_seen = False
         self.reading = False
@@ -478,9 +476,9 @@ class ScriptState:
         # id(layout container) -> why an item's is not. Its other items keep their slots, so
         # only a read of the container itself is refused for it.
         self.item_unknown: dict[int, _Unknown] = {}
-        # id(a number that follows a value) -> why its box is not known: a play moved it, and its shadow
-        # shows the value it starts with (`_following`). The rest of what the play moved is known.
-        self.following: dict[int, _Unknown] = {}
+        self.cut = None  # the edit being taken (`settled.Cut`): a box is then read where it starts
+        self._over: tuple = ({}, 0)  # the pinned objects by the ids of their nodes, and how many of them are in it
+        self._lengths: list = []  # how many flicks each play lasts, or None (`_time`)
         self.updated: dict[int, int] = {}  # id(real) -> the play an `AddUpdater` attached it at
         self.replaced: dict[int, _Unknown] = {}  # datasets invalidated by a drawing replacement
         self.worn: set[int] = set()  # ids of the sources whose shadow is a copy of their target
@@ -488,6 +486,7 @@ class ScriptState:
         self.line = 0  # where the last one stands in the order the script made things (`making_order`)
         self.frame = None  # the camera's frame after them, `((x, y), height)`; None: as authored
         self.frame_unknown = None  # `(the animation, why)` where that is not known
+        self._framing = False  # whether the play being taken moves it
         self._answers: dict[int, tuple] = {}  # id(handle) -> (weakref, version, what a read of it answers)
         self._temps: dict[int, weakref.ref] = {}  # copies made for one read, read as shadows (`_temporary`)
 
@@ -541,6 +540,8 @@ class ScriptState:
                 self._sources[id(h.node)] = h.node
             if isinstance(h, ValueTracker):
                 self.controls[id(h.node)] = h
+            if (follow := vars(h).get("_follow")) is not None:
+                self.shows[id(follow.value.node)] = h
             if _carries_updater(h) is not None:
                 self._updater_seen = True
         return reach if cold else None
@@ -763,17 +764,20 @@ class ScriptState:
         # captured at this leaf's start. Use its held literal only if the
         # entire play leaves it alone (irrespective of argument order).
         writing = set()
-        if self.controls and len(acting) > 1:
+        if (self.controls or self.shows) and len(acting) > 1:
             writing = {id(h.node) for leaf in acting for h in reachable(_touched(leaf.item))}
+            writing.update(id(t.node) for leaf in acting if (t := vars(leaf.item).get("tracker")) is not None)
         for leaf in acting:
             if leaf.tangle is not None and isinstance(leaf.item, ReplacementTransform):
                 self._slots(leaf, False)  # the others may meet either shape, whichever is taken first
+        waiting = self._fits(acting, order)
         filled = self._filled()
         for unit in units:
             if self._filled() != filled:  # an earlier leaf filled a slot
                 unit = [self._refilled(leaf) for leaf in unit]
             for leaf in unit:
                 leaf.held = self._held(leaf, holds, order)
+                self._fits_now(leaf, waiting)
             if len(unit) > 1 and self._from_one_start(unit, writing):
                 continue
             for leaf in unit:
@@ -786,6 +790,47 @@ class ScriptState:
                         cut.publish()
         self._answers.clear()
 
+    def _fits(self, acting, order) -> dict:
+        """Checks each motion into an area (`layout/moving_in.py`) that starts from what stands before the play.
+        Gives those that another animation of the play may come before, `{id(its fits): that one}`."""
+        from palladion.layout import moving_in
+        from palladion.mobject.membership import reachable
+
+        out = {}
+        for leaf in acting:
+            if not (placed := vars(leaf.item).get("_placed_in")):
+                continue
+            family = {id(x) for x in reachable(leaf.item.mobjects)}
+            from_start = not leaf.sealed and not any(g.lag_ratio for g in leaf.groups)
+            first = next((x for x in acting if x is not leaf and not family.isdisjoint(map(id, reachable(_touched(x.item))))
+                          and not (from_start and order.no_sooner(leaf.place, x.place))), None)
+            if first is None:
+                moving_in.check(self, leaf.item)
+            else:
+                out[id(placed)] = first
+        return out
+
+    def _fits_now(self, leaf, waiting: dict) -> None:
+        from palladion.layout import moving_in
+
+        first = waiting.pop(id(vars(leaf.item).get("_placed_in")), None)
+        if first is None:
+            return
+        if leaf.tangle is not None:
+            moving_in.refuse_changed(leaf.item, leaf.tangle[0].item, known=False)
+        moving_in.check(self, leaf.item, first.item)
+
+    def standing(self, h):
+        """A copy of `h` as what has been carried out leaves it, to be measured; None where that is not known."""
+        from palladion.mobject.membership import reachable
+
+        family = reachable([h])
+        if any(mark.refuses("get_corner", h, x) for x, mark in self._marks(family)) or any(
+                self.plays > self.updated.get(id(x), self.plays) or _carries_updater(x) is not None
+                for x in _contributors(family)):
+            return None
+        return self._made_for_read(h, family, {})
+
     def _framed(self, play, leaves) -> None:
         """The camera's frame at the end of `play`: each of its animations in time order."""
         from palladion.plot.camera import FrameAnimation
@@ -794,6 +839,7 @@ class ScriptState:
         from .view import frame_of
 
         moves = [leaf for leaf in leaves if isinstance(leaf.item, FrameAnimation)]
+        self._framing = bool(moves)
         if not moves or self.frame_unknown is not None:
             return
         order = Order(play, self._scene().core) if len(moves) > 1 else None
@@ -1432,15 +1478,10 @@ class ScriptState:
             family = reachable([h])
         except ValueError:
             family = []
-        for mark in [*(m for _, m in self._marks(family)), *(m for _, m in self._followed(h))]:
+        for _, mark in self._marks(family):
             return (f"an earlier play left unknown (the {_written(mark.item)} at "
                     f"{_where(getattr(mark.item, 'site', None))}), and its end is not known here either")
         return ""
-
-    def _followed(self, h, *, whole: bool = False) -> list:
-        """The numbers a play moved that a read of `h` goes by (`whole`: one of more than its box), each with why."""
-        return [(x, self.following[id(x)]) for x in _following(h, whole=whole) if id(x) in self.following] if \
-            self.following else []
 
     def _marked(self, h, *, whole, operand=False) -> bool:
         """Whole-pose readers need every field. A cut checks its own inputs."""
@@ -1450,7 +1491,7 @@ class ScriptState:
             family = reachable([h])
         except ValueError:
             return True
-        if any(whole or mark.fields is None for _, mark in self._marks(family)) or self._followed(h):
+        if any(whole or mark.fields is None for _, mark in self._marks(family)):
             return True
         for x in _contributors(family):
             if operand and (id(x) in self.updated or _carries_updater(x) is not None):
@@ -1470,17 +1511,11 @@ class ScriptState:
                 self.mark_unknown(d.subject, leaf.item, f"reads {target!r}, and {_placed_why(target, placed)}",
                                   reads=_PLACING)
             return
-        if (numbers := _following(d.subject)) and not _only_shifts(leaf.item):  # the edit goes by a box that changes
-            raise _no_shadow(numbers)
         self.touch(d.subject)
-        for x in _following(d.subject, whole=True):
-            self.following[id(x)] = _Unknown(leaf.item, f"has no independent snapshot at the script's line "
-                                                        f"({x._copy_refusal()})")
-            self.pinned.append(x)
         if d.kind == _POINTS_MOVED:
             return _Moved(self, d.subject, leaf.item)
         try:
-            return Cut(self, leaf.item, writing, leaf.held)
+            return Cut(self, leaf, writing)
         except Exception as e:  # noqa: BLE001 - a cut which needs the solve cannot answer here
             self.mark_unknown(d.subject, leaf.item, f"could not be followed at the script's line "
                                                     f"({type(e).__name__}: {e})")
@@ -1536,8 +1571,8 @@ class ScriptState:
         source, target = item.mobjects[0], item.target_mobject
         with Off():
             at_start = self.state(target)
-            if numbers := _following(at_start, whole=True):
-                raise _no_shadow(numbers)
+            if numbers := _following(at_start):
+                raise _ShadowUnavailable(numbers[0]._copy_refusal())
             worn = copy_placed(at_start, {})
         mark = _Unknown(item, f"leaves {source!r} wearing {target!r}'s points, whose members and owners are not as "
                               f"they were: read {target!r}")
@@ -1550,6 +1585,117 @@ class ScriptState:
         self.memo[id(source)] = worn
         self.worn.add(id(source))
         self.pinned.append(source)
+
+    # -- the value a number shows ------------------------------------------------------
+    def shown(self, number) -> float | None:
+        """The value a read of `number`'s box goes by: the one the plays left it, at the script's line, or
+        (in a `cut`) where an edit starts. None where it is read as it was made: one that no play has
+        taken, whose value is not known here. It was put in its place by that box, so what is placed by it
+        before it is shown agrees with it; that it can change is said at the line, unless the number (or
+        what holds it) is itself being put in its place. Any other read of a value not known here is
+        refused."""
+        from palladion.mobject import plain_reads
+        from palladion.mobject.handle import is_taken
+        from palladion.plot.regions import at_base
+
+        value = number.value_tracker.node.read("value")
+        try:
+            return float(at_base(value, "", self._left_at, self._when))
+        except _ValueUnknown as e:
+            why = str(e)
+        at_base(value, type(number).__name__)  # where Python cannot tell its start either, it is read at each instant
+        h, name, itself = plain_reads.asked() or (number, "get_center", False)
+        numbers = _following(h)
+        made_here = bool(numbers) and not any(is_taken(x) for x in numbers)
+        if made_here and itself:
+            return None
+        if self.cut is not None:
+            self.cut.reason = self.cut.reason or f"reads {number!r}, and {why}"
+            raise plain_reads._NotNumbers
+        if not made_here:
+            _refuse_value(h, name, number, why)
+        _say_as_made(h, name, number, why)
+        return None
+
+    def _left_at(self, node, prop: str):
+        """What the plays left `node`'s property at."""
+        from palladion.animation.updaters import UPDATED
+        from palladion.core import Tracker
+
+        if node is self._scene().__dict__.get("_view"):
+            return self._view_at(node, prop)
+
+        by_node, n = self._over
+        for h in self.pinned[n:]:
+            if h.node is not None:
+                by_node.setdefault(id(h.node), []).append(h)
+        self._over = by_node, len(self.pinned)
+        for h in (*by_node.get(id(node), ()), self.controls.get(id(node)), self.shows.get(id(node))):
+            if h is None:
+                continue
+            mark = self.unknown.get(id(h))
+            if mark is not None and mark.reads is None or mark is not None and prop in (mark.fields or ()):
+                raise _ValueUnknown(f"the {_written(mark.item)} at {_where(getattr(mark.item, 'site', None))}, which its "
+                                    f"value goes by, {mark.why}")
+            of, *carriers = h.node.__dict__.get(UPDATED, (None,))
+            event = next((e for c in (h, *(carriers if of is h.node else ())) if (e := _carries_updater(c))), None)
+            if event is not None or self.plays > self.updated.get(id(h), self.plays):
+                where = "" if event is None else f" at {_where(event.site)}"
+                raise _ValueUnknown(f"an updater{where} changes its value at every frame")
+        if self.cut is not None and id(node) in self.cut.writing:
+            raise _ValueUnknown("another animation of the play changes its value")
+        if node.clips(prop):
+            raise _ValueUnknown("its value is changed by a clip written on its node")
+        left = self.memo.get(id(node))
+        if left is None and not isinstance(node, Tracker) and id(node) not in self._sources and id(node) not in by_node:
+            raise _ValueUnknown("its value follows what no play here is known to have left as it was")
+        return (node if left is None else left).current(prop)
+
+    def _view_at(self, view, prop: str):
+        """The same of the camera's own node, whose scale is the zoom (`view.zoom_of`)."""
+        from .view import frame_height
+
+        if self.cut is not None and self._framing:
+            raise _ValueUnknown("its value follows the camera's frame, which another animation of the play moves")
+        if self.frame_unknown is not None:
+            item, why = self.frame_unknown
+            raise _ValueUnknown(f"its value follows the camera's frame, whose animation at {_where(item.site)} {why}")
+        if self.frame is None:
+            return view.current(prop)
+        if prop != "scale":
+            raise _ValueUnknown("its value follows where the camera's frame is, which a play moved")
+        return (frame_height(self._scene()) / self.frame[1],) * 3
+
+    def _when(self, e) -> float:
+        """The time (or the seconds since an action) `e` where a box is read."""
+        from palladion import expr as X
+
+        if e.op == X.Op.Time:
+            if self.cut is not None and not self.cut.first:
+                raise _ValueUnknown("its value follows the time, which is not known where this animation starts")
+            return self._time()
+        if e.op == X.SINCE:
+            of = getattr(e.owner, "item", None) or getattr(e.owner, "narration", None)
+            if "_play_site" not in vars(of):
+                return 0.0  # as `since` begins (`expr.time`)
+            raise _ValueUnknown("its value follows the seconds since an action, which only the build knows")
+        raise _ValueUnknown("its value follows what another was a moment ago, which only the build knows")
+
+    def _time(self) -> float:
+        """The scene's time at the end of the plays so far."""
+        from palladion.core.timing import FLICKS_PER_SECOND
+
+        from .order import length
+
+        scene = self._scene()
+        plays = scene._plays
+        for play in plays[len(self._lengths):]:
+            self._lengths.append(length(play, scene.core.frame) if scene.frame_clock != "manim" else None)
+        if None in self._lengths:
+            item = plays[self._lengths.index(None)]
+            raise _ValueUnknown(f"its value follows the time, and only the build knows how long the {_written(item)} at "
+                                f"{_where(getattr(item, 'site', None))} lasts")
+        return sum(self._lengths) / FLICKS_PER_SECOND
 
     # -- a read ------------------------------------------------------------------------
     def answer(self, h, name: str, *, inside_edit: bool = False, copy_memo=None):
@@ -1608,10 +1754,7 @@ class ScriptState:
         items = self._items_apart(h) if copy_memo is None and self.item_unknown and _category(name) == "box" else None
         if items:
             return self._made_for_read(h, _handles(h), {}, base=items)
-        partly = bool(followed := self._followed(h, whole=True))  # a mark that leaves this read answered: the
-        if followed and _category(name) != "paint":  # answer is not kept for another read
-            for x, mark in followed if _category(name) != "box" else self._followed(h):
-                _refuse_unknown(h, name, x, mark)
+        partly = False  # a mark that leaves this read answered: the answer is not kept for another read
         placed = taken = False
         whole = False  # a read a placement leaves answered, of an object it moves as a whole
         for x, mark in self._marks(family):
@@ -1724,7 +1867,7 @@ class ScriptState:
         from palladion.mobject.copying import copy_at_poses, shadowing
         from palladion.mobject.plain_reads import Off
 
-        with Off(), contextlib.nullcontext() if authored or _following(h) else shadowing():
+        with Off(), contextlib.nullcontext() if authored else shadowing():
             poses = {k: v for k, v in self.memo.items() if (k[-1] if type(k) is tuple else k) not in base} if base else \
                 self.memo
             return copy_at_poses(h, family if authored else _shadow_family(h), poses, memo, self.line)
@@ -1936,6 +2079,27 @@ def _refuse_unknown(h, name: str, x, mark: _Unknown) -> None:
     raise DiagnosticError(
         CODE, f"{h!r}.{_read(name)} is read after the {what} at {site}{whose}, which {mark.why}, so this line cannot "
               f"read where Manim's script would. {mark.remedy}{_remedy(h, name)}.", file, line)
+
+
+def _refuse_value(h, name: str, number, why: str) -> None:
+    whose = "" if number is h else f" goes by {number!r} and"
+    file, line = _read_site(name)
+    raise DiagnosticError(
+        CODE, f"{h!r}.{_read(name)}{whose} is read after a play, and {why}, so what the number shows at this line, and how "
+              f"wide that is, is not known here. {_remedy(h, name)}.", file, line)
+
+
+def _say_as_made(h, name: str, number, why: str) -> None:
+    import warnings
+
+    from palladion.mobject.plain_reads import CODE as SAID, PlainReadWarning
+
+    whose = "" if number is h else f" goes by {number!r}, and"
+    warnings.warn_explicit(PlainReadWarning(
+        SAID, f"{h!r}.{_read(name)}{whose} is read here at the value the number starts with: {why}, so what it shows at "
+              f"this line is not known here. What is placed by it stays where that value puts it, and the number may "
+              f"grow over it. To follow it, read `{h!r}.live.{_read(name)}`; to keep room for its widest value, write "
+              f"it in a P.Readout"), PlainReadWarning, *_read_site(name))
 
 
 def _refuse_placed(h, name: str, x) -> None:

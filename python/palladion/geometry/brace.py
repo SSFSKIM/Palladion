@@ -258,7 +258,6 @@ class Brace(VMobject):
             axis = np.round(np.array([np.sin(angle), -np.cos(angle), 0.0]), 12)
             self._built_axis = axis if np.count_nonzero(axis) == 1 else None
         self._built_pts = self._pts
-        goes_with(self, mobject)
 
     def _measure(self, mobject, direction):
         """The lower left corner and the width of the target turned by `-angle` about the

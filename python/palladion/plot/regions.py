@@ -70,9 +70,9 @@ class _AtBase(X._Eval):
     """An expression's value with every read at its base value (the value authored for
     the property it reads, itself evaluated so) and time at the scene's start."""
 
-    def __init__(self, who: str, held=None) -> None:
+    def __init__(self, who: str, held=None, when=None) -> None:
         super().__init__()
-        self.who, self.other = who, held
+        self.who, self.other, self.when = who, held, when
         self.reading: set = set()
         self.held: list = []
 
@@ -82,6 +82,8 @@ class _AtBase(X._Eval):
             if v is None:
                 v = self.memo[id(e)] = self._read(e.owner, frame)
             return v
+        if self.when is not None and e.op in (Op.Time, X.AT, X.SINCE):
+            return np.float64(self.when(e))
         if e.op == Op.Time:
             return np.float64(0.0)
         return super().value(e, frame)
@@ -110,10 +112,10 @@ class _AtBase(X._Eval):
             self.reading.discard(target)
 
 
-def at_base(values, who: str, held=None) -> np.ndarray:
+def at_base(values, who: str, held=None, when=None) -> np.ndarray:
     """`values` (numbers and expressions, any shape) with every read at its base value, or at the
-    one `held(node, property)` gives."""
-    ev = _AtBase(who, held)
+    one `held(node, property)` gives, at the scene's start, or at the time `when(expression)` gives."""
+    ev = _AtBase(who, held, when)
     a = np.asarray(values, dtype=object)
     with np.errstate(all="ignore"):
         out = [float(ev.value(v, None)) if isinstance(v, Expr) else float(v) for v in a.reshape(-1)]

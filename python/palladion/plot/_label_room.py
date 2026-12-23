@@ -17,6 +17,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from palladion import expr as X
+from palladion.mobject.plain_reads import placing
 from palladion.theme.constants import DL, UR
 
 from ._fit import TOUCH
@@ -144,7 +145,8 @@ class Room:
 
         k, across = self.along, 1 - self.along
         try:
-            low, high = at_base([label.get_corner(DL)[k], label.get_corner(UR)[k]], "get_bar_labels")
+            with placing(label):
+                low, high = at_base([label.get_corner(DL)[k], label.get_corner(UR)[k]], "get_bar_labels")
         except (NotImplementedError, ValueError):
             return
         middle, width = (low + high) / 2, high - low + _growth(label, k)

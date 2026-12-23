@@ -33,7 +33,9 @@ from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import VGroup
 from palladion.mobject.frame import frame_of
 from palladion.mobject.handle import Mobject, family_nodes, is_view
+from palladion.mobject.in_frame import goes_with
 from palladion.mobject.membership import owner_of, scene_linear
+from palladion.mobject.plain_reads import placing
 from palladion.mobject.values import as_point, fold, is_expr
 from palladion.tex.matrix import KeyedGroup
 from palladion.tex.numbers import DecimalNumber
@@ -139,6 +141,7 @@ class LabelColumn(KeyedGroup):
         super().__init__(key=key)
         self._plan = _Plan(_pairs(labels), side, within, gap, buff, leaders)
         self.add(*self._plan.build(dict(leader_style or {}), self.child_key))
+        goes_with(self, *(m.mark for m in self._plan.marks if isinstance(m.mark, Mobject)))
 
     def __getitem__(self, which):
         if isinstance(which, (int, np.integer, slice)):
@@ -642,7 +645,8 @@ def _extent(label, dim: int) -> float:
     from palladion.plot.regions import at_base
 
     try:
-        size = float(at_base(label.length_over_dim(dim), "LabelColumn"))
+        with placing(label):
+            size = float(at_base(label.length_over_dim(dim), "LabelColumn"))
     except (NotImplementedError, TypeError, ValueError):
         size = 0.
     if not math.isfinite(size) or size <= 0:
@@ -682,10 +686,12 @@ def _growths(number, dim: int) -> tuple[float, float]:
     from palladion.tex.following import CHOICE
 
     number._declare()
-    at, wide = float(at_base(number.get_value(), "LabelColumn")), float(at_base(number.length_over_dim(dim), "LabelColumn"))
+    with placing(number):
+        at, held = number._value_now(), number._stands_at()
+        wide = float(at_base(number.length_over_dim(dim), "LabelColumn"))
     follow, (own, sign) = number._follow, _reading(number, dim)
     if follow.even:
-        low, high = at_base(follow.layout.box, "LabelColumn")[2 * own:2 * own + 2]
+        low, high = at_base(follow.layout.box, "LabelColumn", held)[2 * own:2 * own + 2]
         room, _ = number._slots_room(at)
         before, after = (float(v) * wide / (high - low) for v in (low - room[own], room[own + 2] - high))
         return (before, after) if sign > 0 else (after, before)

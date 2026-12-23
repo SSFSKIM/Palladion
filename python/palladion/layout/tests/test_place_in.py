@@ -93,6 +93,101 @@ def test_a_chain_places_what_its_calls_before_have_made() -> None:
         m.animate.rotate(.5).place_in(areas.area("a"))
 
 
+def two():
+    return P.VGroup(P.Square(key="sq"), P.Circle(key="ci").shift(3 * P.RIGHT))
+
+
+APART = {
+    "in a sequence": lambda g, a: P.Sequential(g[1].animate.shift(3 * P.RIGHT), g.animate.place_in(a)),
+    "in a succession": lambda g, a: P.Succession(g[0].animate.scale(2), g.animate.place_in(a)),
+    "one after the other in a lag": lambda g, a: P.LaggedStart(g[1].animate.shift(P.UP), g.animate.place_in(a), lag_ratio=1),
+    "beside, and first": lambda g, a: P.Parallel(g[1].animate(run_time=1).shift(P.UP), P.Sequential(P.Wait(1), g.animate.place_in(a))),
+    "left unknown": lambda g, a: P.Sequential(P.ApplyWave(g[1], rate_func=lambda t: t / 2), g.animate.place_in(a)),
+}
+
+
+@pytest.mark.parametrize("declared", [False, True])
+@pytest.mark.parametrize("play", APART.values(), ids=list(APART))
+def test_a_part_that_changes_between_the_line_and_the_start_is_refused(play, declared) -> None:
+    s, g = P.Scene(fps=10), two()
+    s.add(g)
+    with pytest.raises(ValueError, match=r"(?s)place_in\(VGroup of 2.*in area 'a' were worked out.*first, in a play of its own"):
+        if declared:
+            s.timeline = play(g, page().area("a"))
+            s.to_wire()
+        else:
+            s.play(play(g, page().area("a")))
+
+
+WHOLE = {
+    "moved": lambda g, a: P.Sequential(g.animate.shift(P.UP).scale(.5), g.animate.place_in(a)),
+    "shown": lambda g, a: P.Sequential(P.FadeIn(g, shift=P.UP), g.animate.place_in(a)),
+    "painted": lambda g, a: P.Sequential(g[1].animate.set_color(P.RED), g.animate.place_in(a)),
+    "placed twice": lambda g, a: P.Sequential(g.animate.place_in(P.Area(1, 1, 3, 3, "x")), g.animate.place_in(a)),
+    "a part changed after": lambda g, a: P.Sequential(g.animate.place_in(a), g[1].animate.shift(3 * P.RIGHT)),
+}
+
+
+@pytest.mark.parametrize("declared", [False, True])
+@pytest.mark.parametrize("play", WHOLE.values(), ids=list(WHOLE))
+def test_what_moves_as_one_first_still_ends_in_the_area(play, declared, pld_ir, tmp_path, monkeypatch) -> None:
+    def made():
+        s, g = P.Scene(fps=10), two()
+        s.add(g)
+        if declared:
+            s.timeline = play(g, page().area("a"))
+        else:
+            s.play(play(g, page().area("a")))
+        return s
+
+    ev = _run(made(), tmp_path, pld_ir)
+    p = np.concatenate([ev.points(k, len(ev.frames) - 1) for k in ("sq", "ci")])[:, :2]
+    rest = box(page().area("a").place(two()))
+    if play is not WHOLE["a part changed after"]:
+        np.testing.assert_allclose([*p.min(axis=0), *p.max(axis=0)], rest, atol=1e-6)
+    wire = made().to_wire()
+    monkeypatch.setattr("palladion.layout.moving_in.check", lambda *a, **k: None)
+    monkeypatch.setattr("palladion.layout.moving_in.check_timeline", lambda scene: None)
+    assert made().to_wire() == wire
+
+
+def ends_inside(parts, area) -> None:
+    a = np.array([box(m) for m in parts])
+    assert (a[:, :2] >= [area.x0 - 1e-3, area.y0 - 1e-3]).all() and (a[:, 2:] <= [area.x1 + 1e-3, area.y1 + 1e-3]).all()
+
+
+@pytest.mark.parametrize("words", [False, True])
+@pytest.mark.parametrize("change", [lambda m: m.animate.scale(1.5), lambda m: m.animate.shift(.3 * P.RIGHT), lambda m: m.animate.scale(.5)],
+                         ids=["larger", "moved", "smaller"])
+@pytest.mark.parametrize("align", [P.UL, P.ORIGIN, P.DR])
+def test_a_layout_with_an_item_a_play_changed_ends_inside(words, change, align, pld_ir, tmp_path) -> None:
+    items = [P.Text("two words", font_size=24) if words else P.Square(1), P.Square(1, key="sq")]
+    s, row, area = P.Scene(fps=10), P.Flex(*items, gap=.2), P.Area(-6, -3, -2, 3, "a")
+    s.add(row)
+    s.play(change(row[1]))
+    s.play(row.animate.place_in(area, align=align))
+    ends_inside(row, area)
+    said = box(row[1])
+    p = _run(s, tmp_path, pld_ir).points("sq", 20)[:, :2]
+    np.testing.assert_allclose([*p.min(axis=0), *p.max(axis=0)], said, atol=1e-6)
+
+
+def test_the_items_of_a_layout_go_there_as_they_stand(pld_ir, tmp_path) -> None:
+    area = P.Area(-6, -3, -3, 3, "a")
+    s, row = P.Scene(fps=10), P.Flex(P.Square(1, key="first"), P.Square(1, key="second"), gap=.2)
+    s.add(row)
+    s.play(row[1].animate.scale(3))
+    with pytest.raises(ValueError, match=r"Square in it would end .* past area 'a': a play has enlarged.*`P\.Group\(\*mob\[0\]\)"):
+        P.Group(row).animate.place_in(area)
+    s.play(P.Group(*row).animate.place_in(area))
+    ends_inside(row, area)
+    said = [box(m) for m in row]
+    ev = _run(s, tmp_path, pld_ir)
+    for key, there in zip(("first", "second"), said):
+        p = ev.points(key, 20)[:, :2]
+        np.testing.assert_allclose([*p.min(axis=0), *p.max(axis=0)], there, atol=1e-6)
+
+
 def test_a_number_that_changes_goes_with_what_it_stands_beside(pld_ir, tmp_path) -> None:
     v = P.ValueTracker(1., key="v")
 
