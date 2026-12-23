@@ -187,9 +187,6 @@ class _Moments:
     def _solve(self):
         c = self.compiler
         if self.solved is None:
-            if c._manim_clock():
-                raise NotImplementedError("ago(...) and time(since=...) read when the timeline plays each thing, which "
-                                          "is not solved under Manim's frame clock: drop frame_clock=\"manim\"")
             if c.root_item is None:
                 raise ValueError("time(since=...): this scene has no timeline, so nothing starts in it")
             self.solved = c.require_solve()

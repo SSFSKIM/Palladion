@@ -9,10 +9,9 @@ boxed master formula shrinking to the corner, and f(x) = sqrt(x).
 
 Translated line by line, as a Manim author would, with the SDK's own forms:
 
-- Built on Manim's frame clock (`Scene(fps=30, frame_clock="manim")`): each play and wait of
-  the root `Sequential` takes the release's count of frames, so the animations take their
-  plain run times (`rt`) and the `Beat` shim only keeps the release's `renderer.time` for the
-  cue arithmetic (a play adds 1/fps a frame; a frozen wait adds int(d*fps)/fps at once).
+- Every play starts on the frame the release's 30 fps film starts it on: each run time here is a
+  whole number of frames, and `Beat.cue` waits to the last frame at or before its cue, where
+  Manim's own waits, cut to whole frames, end.
 - No play-level `run_time`: the play's `run_time=` goes to each of its animations (`rt`).
 - `Transform(rad_lab, MathTex("f(x)"))` raises MANIM_IDIOM (known): it is
   `ReplacementTransform(rad_lab, fx_lab)`, and the later `FadeOut(rad_lab)` fades `fx_lab`,
@@ -31,13 +30,14 @@ Translated line by line, as a Manim author would, with the SDK's own forms:
 
 from __future__ import annotations
 
+from fractions import Fraction
+
 import numpy as np
 
 import palladion
 from palladion import *  # noqa: F403
 
 FPS = 30
-DT = 1 / FPS
 
 # ---------------------------------------------------------------- style.py
 CURVE_C = BLUE_B        # the function y = f(x)
@@ -122,7 +122,7 @@ def region_under(ax, curve, colour=REGION_C, opacity=0.5):
     return r
 
 
-# ---------------------------------------------------------------- style.py: cues, on the release's clock
+# ---------------------------------------------------------------- style.py: cues
 # The owner's cues_for("S04_Formula") and BEATS (storyboard.md, audio/durations.json), computed
 # by style.py's own code; written out so the scene runs on the host without the source.
 CUES = [0.3, 2.1487499999999997, 13.549375, 21.560624999999998, 26.79875, 30.49625, 38.815625,
@@ -131,13 +131,13 @@ TARGET = 83.0
 
 
 class Beat:
-    """BeatMixin on the release's clock: `time` is the release's `renderer.time`."""
+    """BeatMixin, counting frames: `frames` is where the score has got to."""
     # Each play goes onto the root as it is made (not collected and wrapped at the end), so a base
     # edit written between plays raises BASE_EDIT_AFTER_TIMELINE instead of applying from frame 0.
 
     def __init__(self):
-        self.scene = Scene(fps=FPS, frame_clock="manim")
-        self.items, self.time, self.started = [], 0.0, False
+        self.scene = Scene(fps=FPS)
+        self.started = False
         self.root = Sequential()
         self.scene.timeline = self.root
         self.c = CUES
@@ -151,35 +151,25 @@ class Beat:
             self.scene.add(*mobjects)
 
     def play(self, *animations):
-        r = max(float(a.run_time) for a in animations)
-        frames = len(np.arange(0, r, DT))
         self.root.add(animations[0] if len(animations) == 1 else Parallel(*animations))
         self.started = True
-        self.frames += frames
-        for _ in range(frames):  # the release adds 1/fps a frame (CairoRenderer.add_frame)
-            self.time += DT
-
-    def wait(self, seconds):
-        frames = int(seconds / DT)  # a frozen wait: freeze_current_frame
-        if frames:
-            self.root.add(Wait(seconds))
-            self.started = True
-        self.frames += frames
-        self.time += frames * DT
+        self.frames += round(max(float(a.run_time) for a in animations) * FPS)
 
     def cue(self, k):
         t = self.c[k] if isinstance(k, int) else float(k)
-        if t > self.time:
-            self.wait(t - self.time)
+        frames = int(t * FPS) - self.frames
+        if frames > 0:
+            self.root.add(Wait(Fraction(frames, FPS)))
+            self.started = True
+            self.frames += frames
 
     def hold(self):
-        if self.target > self.time + 1e-3:
-            self.wait(self.target - self.time)
+        self.cue(self.target)
 
 
 def rt(r, rate_func=None):
     """Manim's `play(..., run_time=r)` for one of its animations (the SDK has no play-level
-    run time); Manim's frame clock gives the play the release's frames for `r`."""
+    run time)."""
     kw = {"run_time": r}
     if rate_func is not None:
         kw["rate_func"] = rate_func
@@ -319,7 +309,7 @@ def construct(self: Beat):
 def build() -> Scene:
     beat = Beat()
     construct(beat)
-    print(f"S04_Formula: {beat.frames} frames on the release's clock (owner's render: 2490)")
+    print(f"S04_Formula: {beat.frames} frames (owner's render: 2490)")
     return beat.scene
 
 

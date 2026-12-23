@@ -3,7 +3,7 @@ the ratchet over every recorded case the SDK can write.
 
 Two hand rows of the scene-list record: one the SDK draws as Manim does at every play boundary,
 and one where a replacement's source stays on Manim's list through a second group that holds it
-(row9: `p` in `g` and `h`, `ReplacementTransform(p, t)`), which trunk takes off.
+(row9: `p` in `g` and `h`, `ReplacementTransform(p, t)`), which the SDK takes off.
 
 **The ratchet.** Every case is read (`listdiff.reading`) and compared with the committed list
 (`listdiff_residue.json`: each case that does not match at every boundary, with why: refused by
@@ -29,14 +29,9 @@ def test_a_row_drawn_as_manim_draws_it_matches_at_every_boundary() -> None:
 
 
 def test_a_source_another_group_still_holds_is_a_difference_in_presence() -> None:
-    """On native presence: the historical comparison still draws `p` as Manim does
-    (`test_listpresence`)."""
-    from palladion.timeline.listpresence import TREE
-
-    scene = LD.scene_of(CASES["row9"])
-    (_, _, _, w0, g0), (_, kind, _, w, g) = LD.compare(CASES["row9"], scene, scene._to_wire(TREE))
+    (_, _, _, w0, g0), (_, kind, _, w, g) = LD.compare(CASES["row9"])
     assert LD.kind_of(g0, w0) == "match"
-    assert kind == "end" and LD.kind_of(g, w) == "presence" and "p" in w and "p" not in g
+    assert kind == "end" and LD.kind_of(g, w) == "presence" and "p" in w and "p" not in g and "t" in g
 
 
 def test_manims_side_is_read_from_the_records_at_every_boundary() -> None:
@@ -115,13 +110,9 @@ def test_the_ratchet_holds_on_the_windows_route_with_every_case_built(windows_ro
         return subprocess.run([pld_ir.exe, "build", str(tmp / "case.wire"), "-o", str(tmp / "case.pldn")],
                               capture_output=True).returncode == 0
 
-    from palladion.timeline.listpresence import TREE
-
-    listed, cases = LD.listed(windows=True), LD.cases()
+    listed = LD.listed(windows=True)
     assert {n: listed.get(n) for n in RANK_UNSETTLED_ON_WINDOWS} == {
         "own0108": {"rejected": True},
     }
-    on_tree = {n: LD.reading(cases[n], build, TREE) for n in RANK_UNSETTLED_ON_WINDOWS}
-    assert all(r == {"rejected": True} for r in on_tree.values()), on_tree
     wrong = _ratchet(build)
     assert not wrong, f"{len(wrong)} cases moved (rewrite the list with the change that moved them): {wrong[:10]}"

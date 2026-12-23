@@ -404,8 +404,6 @@ def _exprs_of(node, name) -> tuple:
 # -- what a trail refuses ---------------------------------------------------------------------
 def _check(compiler, h) -> None:
     node, site = h.node, h.node.site
-    if compiler._manim_clock():
-        refuse(site, f'{h!r}: a trail is not available under Scene(frame_clock="manim"): leave frame_clock out')
     if any(isinstance(n, N.Camera) for n in _tree(compiler.core.root)):
         refuse(site, f"{h!r} is drawn flat, in the plane of the screen, and this scene has a 3D camera: a trail in "
                      "3D is not available yet. Draw the path itself, `ParametricFunction(f, t_range=(0, t.value))` "

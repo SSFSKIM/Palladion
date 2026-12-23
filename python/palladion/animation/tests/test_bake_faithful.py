@@ -20,7 +20,6 @@ import pytest
 from palladion import Add, AddUpdater, Dot, RemoveUpdater, ResumeUpdating, SuspendUpdating, VGroup, VMobject
 from palladion.animation import bake
 from palladion.animation.do import Do
-from palladion.animation.schedule import BODY_RESUME
 from palladion.animation.updaters import UpdaterRefused
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.theme import constants as C
@@ -125,25 +124,23 @@ _BLOCKED = (r"is under VGroup\(<Dot key='c'>\), whose own updating the suspend_u
             r"suspended: Manim's update of VGroup\(<Dot key='c'>\) returns before it reaches <Dot key='c'>")
 
 
-@pytest.mark.parametrize("clock", ["exact", "manim"])
-def test_an_updater_under_an_ancestor_suspended_alone_is_refused(pld_ir, clock):
+def test_an_updater_under_an_ancestor_suspended_alone_is_refused(pld_ir):
     c = dot("c")
     a = VGroup(c)
     c.add_updater(shift_right)
     a.suspend_updating(recursive=False)
-    s = Scene(fps=FPS, frame_clock=clock)
+    s = Scene(fps=FPS)
     s.add(a)
     s.timeline = Sequential(Wait(0.3))
     with bake.forced(s), pytest.raises(UpdaterRefused, match=_BLOCKED):
         bake.record(s)
 
 
-@pytest.mark.parametrize("clock", ["exact", "manim"])
-def test_a_suspend_updating_item_on_an_ancestor_alone_is_refused(pld_ir, clock):
+def test_a_suspend_updating_item_on_an_ancestor_alone_is_refused(pld_ir):
     c = dot("c")
     a = VGroup(c)
     c.add_updater(shift_right)
-    s = Scene(fps=FPS, frame_clock=clock)
+    s = Scene(fps=FPS)
     s.add(a)
     s.timeline = Sequential(Wait(0.1), SuspendUpdating(a, recursive=False), Wait(0.2))
     with bake.forced(s), pytest.raises(UpdaterRefused, match=r"SuspendUpdating\(VGroup\(<Dot key='c'>\)\) at test_bake_faithful"
@@ -152,13 +149,12 @@ def test_a_suspend_updating_item_on_an_ancestor_alone_is_refused(pld_ir, clock):
         bake.record(s)
 
 
-@pytest.mark.parametrize("clock", ["exact", "manim"])
-def test_the_family_suspended_together_builds(pld_ir, clock):
+def test_the_family_suspended_together_builds(pld_ir):
     c = dot("c")
     a = VGroup(c)
     c.add_updater(shift_right)
     a.suspend_updating()
-    s = Scene(fps=FPS, frame_clock=clock)
+    s = Scene(fps=FPS)
     s.add(a)
     s.timeline = Sequential(Wait(0.3))
     with bake.forced(s):
@@ -336,11 +332,11 @@ def _stateful():
 
 
 _CALL_UPDATER = (r"AddUpdater\(<Dot key='d'>, count, call_updater=True\) at test_bake_faithful\.py:\d+: Manim calls "
-                 r"the updater count once when it is attached, a zero step between two plays, which the default "
-                 r"clock does not make\. Write AddUpdater\(<Dot key='d'>, count\) without call_updater=True\.$")
+                 r"the updater count once when it is attached, a zero step between two plays, which this "
+                 r"timeline does not make\. Write AddUpdater\(<Dot key='d'>, count\) without call_updater=True\.$")
 
 
-def test_call_updater_on_the_default_clock_is_refused_in_a_bake_scene(pld_ir):
+def test_call_updater_is_refused_in_a_bake_scene(pld_ir):
     d = dot("d")
     count = _stateful()
     s = scene(d, timeline=Sequential(Wait(0.2), AddUpdater(d, count, call_updater=True), Wait(0.2)))
@@ -348,7 +344,7 @@ def test_call_updater_on_the_default_clock_is_refused_in_a_bake_scene(pld_ir):
         bake.record(s)
 
 
-def test_call_updater_on_the_default_clock_is_refused_beside_a_do(pld_ir):
+def test_call_updater_is_refused_beside_a_do(pld_ir):
     d = dot("d")
     count = _stateful()
     s = scene(d, timeline=Sequential(Wait(0.2), AddUpdater(d, count, call_updater=True), Do(lambda: None),
@@ -365,54 +361,9 @@ def test_the_item_without_call_updater_bakes(pld_ir):
     assert xs(got) == ((2, 4), pytest.approx([0.1, 0.2, 0.3]))
 
 
-_NO_FRAMES = (r"AddUpdater\(<Dot key='d'>, to_three, call_updater=True\) at test_bake_faithful\.py:\d+: Manim calls "
-              r"the updater to_three once there, at frame 2, and it runs no frame of its own after that call \(it "
-              r"is removed or suspended first\), so a bake has no samples to hold what the call writes\.")
-
-
-def _to_three(m):
-    m.set_x(3.0)
-
-
-_to_three.__name__ = "to_three"
-
-
-def test_call_updater_with_no_frames_of_its_own_on_the_frame_clock_is_refused(pld_ir):
-    d = dot("d")
-    d.add_updater(_stateful())
-    s = Scene(fps=FPS, frame_clock="manim")
-    s.add(d)
-    s.timeline = Sequential(Wait(0.2), AddUpdater(d, _to_three, call_updater=True), RemoveUpdater(d, _to_three),
-                            Wait(0.2))
-    with bake.forced(s), pytest.raises(UpdaterRefused, match=_NO_FRAMES):
-        bake.record(s)
-
-
-def test_call_updater_while_suspended_on_the_frame_clock_is_refused(pld_ir):
-    d = dot("d")
-    d.add_updater(_stateful())
-    d.suspend_updating()
-    s = Scene(fps=FPS, frame_clock="manim")
-    s.add(d)
-    s.timeline = Sequential(Wait(0.2), AddUpdater(d, _to_three, call_updater=True), Wait(0.2))
-    with bake.forced(s), pytest.raises(UpdaterRefused, match=_NO_FRAMES):
-        bake.record(s)
-
-
-def test_call_updater_whose_updater_runs_after_it_on_the_frame_clock_builds(pld_ir):
-    d = dot("d")
-    d.add_updater(_stateful())
-    s = Scene(fps=FPS, frame_clock="manim")
-    s.add(d)
-    s.timeline = Sequential(Wait(0.2), AddUpdater(d, _to_three, call_updater=True), Wait(0.2))
-    with bake.forced(s):
-        baked(s)
-        s.to_wire()
-
-
 # -- a recursive resume before the timeline: Manim's order -------------------------------------------
 
-def _resumed(clock):
+def _resumed():
     ticks = []
     p, c = dot("p"), dot("c", 1.0)
     p.add(c)
@@ -427,14 +378,14 @@ def _resumed(clock):
     p.add_updater(shade)
     p.suspend_updating()
     p.resume_updating()
-    s = Scene(fps=FPS, frame_clock=clock)
+    s = Scene(fps=FPS)
     s.add(p)
     s.timeline = Sequential(Wait(0.2))
     return s, p, ticks
 
 
 def test_a_recursive_resume_at_the_line_calls_members_first_as_manim_does(pld_ir, tmp_path):
-    s, p, ticks = _resumed("manim")
+    s, p, ticks = _resumed()
     assert ticks == [0, 1]  # Manim's order: the member, then the object, then the member again
     assert p.node.base("fill_opacity") == 0.5
     with bake.forced(s):
@@ -444,11 +395,11 @@ def test_a_recursive_resume_at_the_line_calls_members_first_as_manim_does(pld_ir
 
 
 def test_the_line_calls_of_a_recursive_resume_follow_manims_order(pld_ir, monkeypatch):
-    """The default clock's frame-0 calls at the line, which the loop matches against those the
+    """The frame-0 calls at the line, which the loop matches against those the
     line made: the member, the object, the member again."""
     from palladion.animation.schedule import Schedule
 
-    s, p, _ = _resumed("exact")
+    s, p, _ = _resumed()
     c = p.submobjects[0]
     seen = []
     real = Schedule._line_calls
@@ -779,11 +730,11 @@ _LEFT_SUSPENDED = (r"shift_right, attached to <Dot key='c'> at test_bake_faithfu
                    r"Manim's update of VGroup\(<Dot key='c'>\) returns before it reaches <Dot key='c'>")
 
 
-def _member_resumed(clock, how, resume):
+def _member_resumed(how, resume):
     c = dot("c")
     p = VGroup(c)
     c.add_updater(shift_right)
-    s = Scene(fps=FPS, frame_clock=clock)
+    s = Scene(fps=FPS)
     s.add(p)
     if how == "line":
         p.suspend_updating()
@@ -794,19 +745,17 @@ def _member_resumed(clock, how, resume):
 
 
 @pytest.mark.parametrize("how", ["item", "line"])
-@pytest.mark.parametrize("clock", ["exact", "manim"])
-def test_a_member_resumed_alone_under_an_ancestor_left_suspended_is_refused(pld_ir, clock, how):
+def test_a_member_resumed_alone_under_an_ancestor_left_suspended_is_refused(pld_ir, how):
     """Manim's update of a suspended object returns before its members, however its suspension
     began (an item on the timeline, or a call before it, which head 1's check names): a
     member's own resume does not bring its updater back while the ancestor stays suspended."""
-    s = _member_resumed(clock, how, lambda p, c: ResumeUpdating(c))
+    s = _member_resumed(how, lambda p, c: ResumeUpdating(c))
     with bake.forced(s), pytest.raises(UpdaterRefused, match=_LEFT_SUSPENDED if how == "item" else _BLOCKED):
         bake.record(s)
 
 
-@pytest.mark.parametrize("clock", ["exact", "manim"])
-def test_the_ancestor_resumed_with_its_family_builds(pld_ir, clock):
-    s = _member_resumed(clock, "item", lambda p, c: ResumeUpdating(p))
+def test_the_ancestor_resumed_with_its_family_builds(pld_ir):
+    s = _member_resumed("item", lambda p, c: ResumeUpdating(p))
     with bake.forced(s):
         got = baked(s)
     assert [t.frames for t in got.tracks if t.prop == "translation"] == [(0, 2), (4, 6)]
@@ -814,28 +763,27 @@ def test_the_ancestor_resumed_with_its_family_builds(pld_ir, clock):
 
 # -- a working value on the frame of an instant edit -------------------------------------------------
 
-def _instant(edit, clock="exact"):
+def _instant(edit):
     d, e = dot("d"), dot("e", 1.0)
     d.add_updater(shift_right)
     cache = []
 
-    def follow(m, dt):  # takes dt, so Manim's waits are not static
+    def follow(m, dt):
         if not cache:
             cache.append(d.get_x())  # read once, on its first call: the frame of the edit
         m.set_y(cache[0])
 
-    s = Scene(fps=FPS, frame_clock=clock)
+    s = Scene(fps=FPS)
     s.add(d, e)
     s.timeline = Sequential(Wait(0.2), RemoveUpdater(d, shift_right), Wait(0.1), edit(d), AddUpdater(e, follow),
                             Wait(0.2))
     return s
 
 
-@pytest.mark.parametrize("clock", ["exact", "manim"])
-def test_a_read_after_an_instant_edit_of_a_baked_property_is_refused(pld_ir, clock):
+def test_a_read_after_an_instant_edit_of_a_baked_property_is_refused(pld_ir):
     """The instant edit at the frame where the reader's window opens comes before the reader's
     first call there, so the bake's value from before it is not the release's."""
-    s = _instant(lambda d: d.animate(run_time=0).set_x(4.0), clock)
+    s = _instant(lambda d: d.animate(run_time=0).set_x(4.0))
     with bake.forced(s), pytest.raises(DiagnosticError, match=ANIMATED_READ):
         bake.record(s)
 
@@ -846,168 +794,6 @@ def test_a_read_after_an_instant_edit_of_another_property_builds(pld_ir):
         got = baked(s)
     (t,) = [t for t in got.tracks if t.prop == "translation" and t.frames[0] == 3]
     assert [v[1] for v in t.values] == pytest.approx([0.2, 0.2, 0.2])
-
-
-def _instant_and_call(edit_first):
-    """`follow`, attached by an item that also calls it at the instant (Manim's clock), caches
-    d's x on that call; the instant edit of d stands before or after the item."""
-    d, e = dot("d"), dot("e", 1.0)
-    d.add_updater(shift_right)
-    cache = []
-
-    def follow(m, dt):  # takes dt, so Manim's waits are not static
-        if not cache:
-            cache.append(d.get_x())
-        m.set_y(cache[0])
-
-    edit, item = d.animate(run_time=0).set_x(4.0), AddUpdater(e, follow, call_updater=True)
-    s = Scene(fps=FPS, frame_clock="manim")
-    s.add(d, e)
-    s.timeline = Sequential(Wait(0.2), RemoveUpdater(d, shift_right), Wait(0.1),
-                            *((edit, item) if edit_first else (item, edit)), Wait(0.2))
-    return s
-
-
-def test_a_call_an_item_makes_after_an_instant_edit_of_what_it_reads_is_refused(pld_ir):
-    s = _instant_and_call(edit_first=True)
-    with bake.forced(s), pytest.raises(DiagnosticError, match=ANIMATED_READ):
-        bake.record(s)
-
-
-def test_a_call_an_item_makes_before_an_instant_edit_reads_the_value_before_it(pld_ir):
-    s = _instant_and_call(edit_first=False)
-    with bake.forced(s):
-        got = baked(s)
-    (d_x,) = [t for t in got.tracks if t.prop == "translation" and t.frames[0] == 0]
-    (e_y,) = [t for t in got.tracks if t.prop == "translation" and t.frames[0] == 3]
-    assert [v[1] for v in e_y.values] == pytest.approx([d_x.values[-1][0]] * 3)  # d's x before the edit
-
-
-def test_a_resume_after_an_instant_edit_is_not_one_call_with_the_frames_call_before_it(pld_ir):
-    """Manim's clock: e's after-loop call stands before the boundary's instant edit of d, and the
-    resume's call after it; the two are two calls, so the resume reads d after the edit."""
-    d, e = dot("d"), dot("e", 1.0)
-    d.add_updater(shift_right)
-
-    def follow(m):
-        m.set_y(d.get_x())
-
-    e.add_updater(follow)
-    s = Scene(fps=FPS, frame_clock="manim")
-    s.add(d, e)
-    s.timeline = Sequential(Wait(0.2), RemoveUpdater(d, shift_right), Wait(0.2, frozen_frame=False),
-                            d.animate(run_time=0).set_x(4.0), ResumeUpdating(e), Wait(0.2, frozen_frame=True))
-    with bake.forced(s), pytest.raises(DiagnosticError, match=ANIMATED_READ):
-        bake.record(s)
-
-
-def test_a_resume_before_an_instant_edit_stands_at_its_own_item_not_every_calling_items(pld_ir, trace):
-    """Manim's clock: e's resume, the instant edit of d, then an item calling f's updater: e's
-    call stands at its own item, before the edit, so it reads d's x from before it (all the
-    calling items' indices together straddled the edit, whose order was then not known). e reads
-    d at its resume call alone, the only one of its calls the finding is about: the instant's
-    calls after the edit read d's edited x, which the bake refuses (the test above)."""
-    d, e, f = dot("d"), dot("e", 1.0), dot("f", 2.0)
-    d.add_updater(shift_right)
-    calls, seen = [], []
-
-    def follow(m):
-        calls.append(None)
-        # e's calls: two at frame 0, one each at frames 1 and 2, then at the instant after the
-        # suspended wait its resume (the fifth), two after the edit, and one each at frames 5, 6
-        if len(calls) == 5:
-            seen.append(d.get_x())
-            m.set_y(seen[-1])
-
-    def tick(m, dt):
-        m.shift(C.UP * dt)
-
-    e.add_updater(follow)
-    s = Scene(fps=FPS, frame_clock="manim")
-    s.add(d, e, f)
-    s.timeline = Sequential(Wait(0.2), RemoveUpdater(d, shift_right), SuspendUpdating(e), Wait(0.2),
-                            ResumeUpdating(e), d.animate(run_time=0).set_x(4.0),
-                            AddUpdater(f, tick, call_updater=True), Wait(0.2))
-    with bake.forced(s):
-        got = baked(s)
-    d_x = [t for t in got.tracks if t.prop == "translation" and t.frames[0] == 0 and t.values[0][0] != 1.0]
-    assert [c for c in trace if c[0] is e][4][1:] == (4, BODY_RESUME)  # the fifth call is frame 4's resume
-    assert d_x and seen == [pytest.approx(d_x[0].values[-1][0])]  # d's x before the edit
-
-
-@pytest.fixture
-def trace(monkeypatch):
-    """The bake's calls in the order it makes them: `(handle, frame, phase)` each."""
-    got, real = [], bake._Loop._calls
-
-    def _calls(self, calls, index, k, side):
-        got.extend((run.handle, k, c.phase) for run, c in calls)
-        return real(self, calls, index, k, side)
-
-    monkeypatch.setattr(bake._Loop, "_calls", _calls)
-    return got
-
-
-def test_a_group_resume_calls_its_member_twice_both_at_the_resume_item(pld_ir, trace):
-    """A recursive `ResumeUpdating` of a group calls its member's updater twice (the member's
-    own resume, then the group's update of its family), both at the resume's place among the
-    instant's items: before the instant edit of d after it, so both read d's x from before it."""
-    d, e, f = dot("d"), dot("e", 1.0), dot("f", 2.0)
-    g = VGroup(e)
-    d.add_updater(shift_right)
-    calls, seen = [], []
-
-    def follow(m):
-        calls.append(None)
-        if len(calls) in (5, 6):  # the resume's two calls
-            seen.append(d.get_x())
-            m.set_y(seen[-1])
-
-    def tick(m, dt):
-        m.shift(C.UP * dt)
-
-    e.add_updater(follow)
-    s = Scene(fps=FPS, frame_clock="manim")
-    s.add(d, g, f)
-    s.timeline = Sequential(Wait(0.2), RemoveUpdater(d, shift_right), SuspendUpdating(g), Wait(0.2),
-                            ResumeUpdating(g), d.animate(run_time=0).set_x(4.0),
-                            AddUpdater(f, tick, call_updater=True), Wait(0.2))
-    with bake.forced(s):
-        got = baked(s)
-    assert [c[1:] for c in trace if c[0] is e][4:6] == [(4, BODY_RESUME)] * 2
-    d_x = [t for t in got.tracks if t.prop == "translation" and t.frames[0] == 0 and t.values[0][0] != 1.0]
-    assert d_x and seen == [pytest.approx(d_x[0].values[-1][0])] * 2  # d's x before the edit, twice
-
-
-@pytest.mark.parametrize("reader", [5, 6], ids=["first-resume", "second-resume"])
-def test_two_resumes_around_an_instant_edit_keep_their_own_places(pld_ir, trace, reader):
-    """Manim's clock: `ResumeUpdating(e)`, the instant edit of d, `ResumeUpdating(e)` again (a
-    resume of an object not suspended still updates it). The first resume's call stands before
-    the edit and reads d's x from before it; the second's stands after it, where d's x is the
-    edited, animated value, which the bake refuses: it is not served the x from before the edit."""
-    d, e = dot("d"), dot("e", 1.0)
-    d.add_updater(shift_right)
-    calls, seen = [], []
-
-    def follow(m):
-        calls.append(None)
-        if len(calls) == reader:  # e's calls: four in the first wait, then the two resumes
-            seen.append(d.get_x())
-            m.set_y(seen[-1])
-
-    e.add_updater(follow)
-    s = Scene(fps=FPS, frame_clock="manim")
-    s.add(d, e)
-    s.timeline = Sequential(Wait(0.2), RemoveUpdater(d, shift_right), SuspendUpdating(e), Wait(0.2),
-                            ResumeUpdating(e), d.animate(run_time=0).set_x(4.0), ResumeUpdating(e), Wait(0.2))
-    with bake.forced(s):
-        if reader == 6:
-            with pytest.raises(DiagnosticError, match=ANIMATED_READ):
-                bake.record(s)
-        else:
-            baked(s)
-            assert seen == [pytest.approx(0.1)]  # d's x before the edit
-    assert [c[1:] for c in trace if c[0] is e][4:6] == [(4, BODY_RESUME)] * 2
 
 
 # -- a generator's seed: the call's own arguments over a partial's ------------------------------------

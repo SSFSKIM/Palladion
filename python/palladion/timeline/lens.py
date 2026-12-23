@@ -567,7 +567,7 @@ class Lens:
                                 continue  # list edits do not change the owner's own paint
                             if not before(item, edge.item):
                                 candidates[id(node), id(edge)] = (node, edge, paint)
-                if not compiler._manim_clock() and not read.captured and read.channel in ("anchor_box", "points_box"):
+                if not read.captured and read.channel in ("anchor_box", "points_box"):
                     continue  # role boxes are rebound after framing; raw boxes keep their authored node
                 for play in self._live_sources.get(id(read.node), ()):
                     if item is not None and (item is play or compiler.before(item, play)):

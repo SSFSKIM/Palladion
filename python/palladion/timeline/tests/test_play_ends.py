@@ -169,8 +169,6 @@ CASES = {
     "two_writers_last_finishes_first": lambda s, o: [[o.a.animate(run_time=2).shift(T.RIGHT),
                                                       o.a.animate(run_time=1).shift(T.UP).set_color(T.RED)]],
     "two_paint_writers": lambda s, o: [[o.a.animate.set_color(T.RED), o.a.animate.set_color(T.BLUE)]],
-    "two_paint_writers_keys_differ": lambda s, o: [[o.f.animate.set_stroke(opacity=0.35),
-                                                    o.f.animate.set_fill(opacity=0.35)]],
     "succession_fade_after_move": lambda s, o: [[T.Succession(T.FadeIn(o.dot), T.MoveAlongPath(o.dot, o.path),
                                                               T.FadeOut(o.dot))]],
     "lagged_group_fade_after_move": lambda s, o: [[T.AnimationGroup(T.FadeIn(o.dot), T.MoveAlongPath(o.dot, o.path),
@@ -232,14 +230,13 @@ SEVERAL = {
     "race_edit_then_fade": ("a",),
     "two_writers_last_finishes_first": ("a",),
     "two_paint_writers": ("a",),
-    "two_paint_writers_keys_differ": ("f",),
     "together_operand": ("b",),
     "together_mobject_operand": ("a",),  # a mobject argument is an operand, a point read at the line is not
     "together_nested": ("a", "b"),  # the fade's family holds a: Manim's fade, listed later, undoes the shift
     "tfc_source_faded_in": ("b",),  # another animation touches the source the copy is taken from
     "tfc_source_written": ("b",),
 }
-PAINT_ONLY = {"two_paint_writers", "two_paint_writers_keys_differ"}
+PAINT_ONLY = {"two_paint_writers"}
 PAINT_FIELDS = {"fill_opacity", "stroke_opacity", "stroke_color"}
 # Refused where the base is right but a replay of the edit is not: the release's remap of a
 # ChangeSpeed under smooth (whose value at 1 is the int 1) leaves `a` where it began; under
@@ -252,10 +249,7 @@ ANSWERED = sorted(set(CASES) - set(REFUSED) - set(SEVERAL) - set(UNDONE) - NATIV
 
 
 def _play(case: str):
-    # The release drops the first of two disjoint paint writes. Keep
-    # that record on its historical clock; test_settled_cut checks both
-    # writes against the native package.
-    s = Scene(fps=10, frame_clock="manim" if case == "two_paint_writers_keys_differ" else "exact")
+    s = Scene(fps=10)
     o = _Objects()
     s.add(o.a, o.b, o.c, o.line, o.dot, o.path, o.f)
     before = {n: _reads(getattr(o, n), n) for n in NAMES}
@@ -589,7 +583,7 @@ _LIVE_POINTS = {"get_center", "get_critical_point", "get_edge_center", "get_corn
 def test_each_live_form_a_refusal_offers_builds(pld_ir, name):
     """Every `.live` read a refusal offers serves where the object is as the timeline plays:
     another object placed by it (`dot.move_to(sq.live.get_center())`) follows it, and builds."""
-    s = Scene(fps=10, frame_clock="exact")
+    s = Scene(fps=10)
     sq, other = P.Square(), P.Dot()
     args = _LIVE_ARGS.get(name, ())
     v = getattr(sq.live, name)

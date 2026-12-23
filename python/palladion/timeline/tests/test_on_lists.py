@@ -114,31 +114,11 @@ def test_where_the_model_stops_a_span_open_there_ends_stopped_and_one_not_begun_
                                                                                           on_b.stop.fact)
 
 
-def test_on_lists_before_the_declaration_pass_is_an_internal_error() -> None:
+def test_on_lists_before_the_intervals_are_made_is_an_internal_error() -> None:
     from palladion.timeline.compile import Compiler
 
-    with pytest.raises(RuntimeError, match="on_lists is asked before the frame clock's declaration pass"):
+    with pytest.raises(RuntimeError, match="on_lists is asked before the timeline's intervals are made"):
         Compiler.on_lists(type("C", (), {})(), P.Square())
-
-
-def test_on_lists_answers_from_the_declaration_pass_before_any_interval(monkeypatch) -> None:
-    """Asked from a handle's `_declare_steps(compiler)`, before `item(root)`: the same answer
-    `Animation._plan` gets, and no interval made yet."""
-    s = TL.Scene(fps=30)
-    a, b = P.Square(), P.Circle()
-    s.add(a)
-    wait, fade = TL.Wait(1), P.FadeIn(b)
-    s.timeline = TL.Sequential(wait, fade)
-    early: dict = {}
-
-    def declare(compiler) -> None:
-        assert "leaves" not in compiler.__dict__ and not compiler.intervals
-        early[id(a)], early[id(b)] = compiler.on_lists(a), compiler.on_lists(b)
-
-    a._declare_steps = declare
-    late = _lists(monkeypatch, s, a, b)
-    assert [early[id(a)], early[id(b)]] == late
-    assert late[1] == OnLists((Span(Edge(fade, fade, "begin"), None),), None)
 
 
 def test_an_edges_child_is_the_root_child_with_nested_sequentials_flattened(monkeypatch) -> None:
@@ -224,13 +204,13 @@ def test_a_wrappers_root_child_has_one_identity_in_every_edge(monkeypatch) -> No
 def test_a_stops_fact_is_a_clause_another_message_can_quote() -> None:
     """Every stop the model gives over the recorded cases: no final period, no second
     sentence, so it reads inside parentheses."""
-    from .test_listpresence import _verdicts
+    from .test_listpresence import _verdicts_of
 
     facts = set()
     for case in LD.cases().values():
         try:
-            v = _verdicts(case)
-        except Exception:  # noqa: BLE001 (refused by the SDK: no verdicts)
+            v = _verdicts_of(LD.scene_of(case))
+        except (Exception, pytest.fail.Exception):  # noqa: BLE001 (refused by the SDK: no verdicts)
             continue
         if v.stop is not None:
             facts.add(v.fact)
@@ -301,3 +281,35 @@ def test_on_lists_agrees_with_presences_run_over_the_supported_examples(monkeypa
             compiled += 1
     print(f"on_lists: {compiled} supported examples compiled, {len(asked)} handles asked")
     assert compiled and asked
+
+
+@pytest.mark.parametrize("route", ["solved", "windows"])
+def test_a_remover_shorter_than_a_frame_is_one_stop_while_planning_and_at_presence(route, request) -> None:
+    """Such a remover is classified once, before anything is planned, so an answer given while
+    planning and presence's run of the model see the one stop, whether or not a solver places the
+    Parallel of unequal ends beside it."""
+    request.getfixturevalue("needs_solver" if route == "solved" else "windows_route")
+    seen: list = []
+
+    class Asks(TL.Animation):
+        def _plan(self, compiler) -> None:
+            super()._plan(compiler)
+            seen.append(compiler.on_lists(self.mobject).stop)
+
+    s = TL.Scene(fps=10)
+    x, y = P.Square(), P.Circle()
+    s.add(x, y)
+    s.timeline = TL.Sequential(Asks(y), P.FadeOut(x, run_time=.04), TL.Parallel(TL.Wait(.5), TL.Wait(1)))
+    s.to_wire()
+    assert len(seen) == 1 and "authored duration is under one frame" in str(seen[0])
+
+
+def test_the_replay_does_not_run_where_nothing_asks(monkeypatch) -> None:
+    runs: list = []
+    monkeypatch.setattr(LP, "entries", lambda compiler: runs.append(compiler))
+    s = TL.Scene(fps=10)
+    x, y = P.Square(), P.Circle()
+    s.add(x)
+    s.timeline = TL.Sequential(P.FadeIn(y), P.ReplacementTransform(x, P.Star()), P.FadeOut(y))
+    s.to_wire()
+    assert runs == []

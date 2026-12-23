@@ -1,10 +1,9 @@
-"""Explicit holds on the native timeline, and the historical clock's implicit
-updater suspension: while a holding animation plays, the properties of its
-subjects' families that follow an expression (`always`, a `live` read) stop following
-it, and follow it again from the animation's end. The lowering is V1's `Clip.release`:
+"""Explicit holds (`suspend_mobject_updating=True`): while a holding animation plays, the
+properties of its subjects' families that follow an expression (`always`, a `live` read) stop
+following it, and follow it again from the animation's end. The lowering is V1's `Clip.release`:
 the animation's clip of such a property is released (it holds nothing from its end), and
 a property it does not write is held at its current value by a released clip over the
-play (under the default frame clock, the animation's own interval: a direct member of a
+play (the animation's own interval: a direct member of a
 Parallel is frozen over its own run, not the Parallel's). A path whose points follow an
 expression is held whole by a released identity warp, where what its points read may move
 during the play (`Compiler._moves_during`)."""
@@ -79,19 +78,14 @@ def near(got: dict, want: dict) -> None:
         np.testing.assert_allclose(got[f], want[f], atol=1e-4, err_msg=f"frame {f}")
 
 
-def three_steps(second, frame_clock="exact"):
+def three_steps(second):
     a, b = pair()
-    s = TL.Scene(fps=30, frame_clock=frame_clock)
+    s = TL.Scene(fps=30)
     s.add(a, b)
     s.timeline = TL.Sequential(keyed(b.animate(rate_func=linear).shift(C.RIGHT), "b1"),
                                keyed(a.animate(rate_func=linear).shift(C.LEFT), "a1"),
                                keyed(second(a, b), "x2"))
     return s, a, b
-
-
-def test_the_historical_clock_still_releases_a_following_translation() -> None:
-    s, a, _ = three_steps(lambda a, b: b.animate(rate_func=linear).shift(C.DOWN), "manim")
-    assert releases(s, a, P.Translation) == [True]
 
 
 @pytest.mark.parametrize("move_anchor", [True, False])
@@ -106,14 +100,6 @@ def test_a_shift_of_an_attachment_survives_the_next_play(pld_ir, move_anchor) ->
         pts = ev.points("label", f)[:, :2]
         got[f] = (pts.min(0) + pts.max(0)) / 2
     near(got, {15: (4.0, 1.75), 45: (4.0, 1.75), 60: (3.5, 1.75), 75: (3.5, 1.25), 90: (3.5, .75)})
-
-
-def test_a_chain_releases_only_the_property_that_follows_on_the_historical_clock() -> None:
-    a, b = pair()
-    s = TL.Scene(fps=30, frame_clock="manim")
-    s.add(a, b)
-    s.timeline = TL.Sequential(a.animate.shift(C.LEFT).set_fill(opacity=0.5))
-    assert releases(s, a, P.Translation) == [True] and releases(s, a, P.FillOpacity) == [False]
 
 
 @pytest.mark.parametrize("group", [TL.Parallel, TL.AnimationGroup])
@@ -489,7 +475,7 @@ def test_suspenders_names_each_suspending_item_with_the_interval_its_clips_are_w
     _WRITTEN.clear()
     s.to_wire()
     assert [x for x, _ in probe.got] == [probe, beside]  # not `other` (b's), not the unsuspending writer
-    for item, span in probe.got:  # under the default clock: the animation's own interval, as an anchor pair
+    for item, span in probe.got:  # the animation's own interval, as an anchor pair
         assert span is _WRITTEN[id(item)]
     assert probe.got[1][1] is not probe.compiler.intervals[id(play)]  # the member's own, not its play's
     assert probe.compiler.suspenders(b.node) == [(other, _WRITTEN[id(other)])]
@@ -619,17 +605,14 @@ def _held(scene, handle) -> bool:
 
 
 def _faded_beside(target, beside, *, run_time=0.8, mobjects=(), after=()):
-    """`target` faded in over `run_time` beside `beside`, in one play under Manim's clock."""
+    """`target` faded in over `run_time`, held, beside `beside`, in one play."""
     import palladion as PL
 
-    s = TL.Scene(fps=30, frame_clock="manim")
+    s = TL.Scene(fps=30)
     s.add(*mobjects)
-    s.timeline = TL.Sequential(TL.Parallel(PL.FadeIn(target, run_time=run_time), beside), *after)
+    s.timeline = TL.Sequential(TL.Parallel(PL.FadeIn(target, run_time=run_time, suspend_mobject_updating=True),
+                                           beside), *after)
     return s
-
-
-def _follows_again(name: str) -> str:
-    return f"what {name} follows and FadeIn does not write would follow again from FadeIn's end"
 
 
 @pytest.mark.parametrize("moves", [True, False])
@@ -660,27 +643,23 @@ def test_a_path_ending_at_a_traced_curve_is_held_where_the_curves_shape_moves(mo
     assert _held(s, arrow) is moves
 
 
-def test_a_short_item_reading_an_objects_place_builds_while_only_its_member_moves() -> None:
+def test_a_path_reading_an_objects_place_is_held_where_the_object_moves_not_its_member() -> None:
     """A world transform is the object's and its parents': its member's move leaves it, so the
-    short fade holds nothing that moves and builds; a read of the member's place is refused."""
+    fade holds nothing that moves; a read of the member's place is held."""
     import palladion as PL
 
-    for read, ok in (("owner", True), ("member", False)):
+    for read in ("owner", "member"):
         a, b = PL.Square(), PL.Circle().shift(2 * C.RIGHT)
         a.add(b)
         at = (a if read == "owner" else b).node.read_world(12)
         line = PL.Line(np.zeros(3), np.array([at, 1.0, 0.0], dtype=object), key="held")
         s = _faded_beside(line, b.animate(run_time=1).shift(C.RIGHT), run_time=0.5, mobjects=(a,))
-        if ok:
-            assert not _held(s, line)
-        else:
-            with pytest.raises(NotImplementedError, match=_follows_again("Line 'held'")):
-                s.to_wire()
+        assert _held(s, line) is (read == "member")
 
 
 def test_a_value_followed_through_another_object_moves_only_where_its_source_moves() -> None:
     """A dot placed by a tracker that a later play moves stands still under the short fade of
-    a line reading it, which builds; beside the tracker's move the fade is refused."""
+    a line reading it, which is not held; beside the tracker's move it is."""
     import palladion as PL
 
     for later in (True, False):
@@ -694,9 +673,7 @@ def test_a_value_followed_through_another_object_moves_only_where_its_source_mov
             s = _faded_beside(line, TL.Wait(1), run_time=0.5, mobjects=(dot,), after=(move,))
             assert not _held(s, line)
         else:
-            s = _faded_beside(line, move, run_time=0.5, mobjects=(dot,))
-            with pytest.raises(NotImplementedError, match=_follows_again("Line 'held'")):
-                s.to_wire()
+            assert _held(_faded_beside(line, move, run_time=0.5, mobjects=(dot,)), line)
 
 
 def test_a_path_reading_whether_another_object_shows_is_held_over_its_removal() -> None:
@@ -751,16 +728,15 @@ class ShiftWarp(Animation):
 
 
 def _scaled_arrow(scale, play: str = "fade", *, rotation=None, then=None, before=lambda a, g: (),
-                  after=lambda a, g: (), beside=None, with_it=lambda a, g: (), exact: bool = False):
-    """An Arrow whose end follows a tracker, keyed "held", its node's scale set to `scale`
+                  after=lambda a, g: (), beside=None, with_it=lambda a, g: ()):
+    """An Arrow whose end follows a tracker, keyed "held" (every play here holds it), its node's scale set to `scale`
     (None: unset) and its rotation to `rotation`, then `then(arrow)` (an author's change
     before the play), played by `play` ("fade", "indicate" of a
     group holding it, "grow", "grow there and back" or "warp", a `ShiftWarp`) beside the
     tracker's move (and the plays `with_it(arrow, group)` makes), after the plays
     `before(arrow, group)` makes and before those
     `after(arrow, group)` makes; `beside(arrow, group)` makes an animation started with
-    `before`'s and run beside them and the play (on the default clock: under Manim's, a
-    sequence below a parallel play is refused; so with `exact`)."""
+    `before`'s and run beside them and the play."""
     import palladion as PL
     from palladion.rate import there_and_back
 
@@ -774,19 +750,20 @@ def _scaled_arrow(scale, play: str = "fade", *, rotation=None, then=None, before
         then(arrow)
     g = PL.VGroup(arrow)
     move = t.animate(run_time=0.8).set_value(-0.5)
-    s = TL.Scene(fps=30, frame_clock="manim") if beside is None and not exact else TL.Scene(fps=30)
+    s, hold = TL.Scene(fps=30), dict(run_time=0.8, suspend_mobject_updating=True)
     if play == "fade":
-        it = PL.FadeIn(arrow, run_time=0.8)
+        it = PL.FadeIn(arrow, **hold)
     elif play == "grow":
-        it = PL.GrowArrow(arrow, run_time=0.8)
+        it = PL.GrowArrow(arrow, **hold)
     elif play == "grow there and back":
-        it = PL.GrowArrow(arrow, run_time=0.8, rate_func=there_and_back)
+        it = PL.GrowArrow(arrow, rate_func=there_and_back, **hold)
     elif play == "warp":
         s.add(g)
         it = ShiftWarp(arrow, run_time=0.8)
+        it.suspend_mobject_updating = True
     else:  # Indicate of a group holding it (of the Arrow itself it is refused: the tip follows an expression)
         s.add(g)
-        it = PL.Indicate(g, run_time=0.8, suspend_mobject_updating=True)
+        it = PL.Indicate(g, **hold)
     plays = TL.Sequential(*before(arrow, g), TL.Parallel(it, *with_it(arrow, g), move), *after(arrow, g), TL.Wait(0.2))
     s.timeline = plays if beside is None else TL.Parallel(beside(arrow, g), plays)
     return s
@@ -822,9 +799,8 @@ def test_what_the_frame_does_where_the_capture_does_not_see_it_leaves_the_path_h
         s = _scaled_arrow(None, "fade", after=lambda a, g: (_scale_to(a, (0.0, 0.0, 1.0)),))
     elif case == "indicated before":  # there and back: it ends where it started
         s = _scaled_arrow(None, "indicate", before=lambda a, g: (PL.Indicate(g, run_time=0.5),))
-    elif case == "scaled beside it":  # a sibling suspending it, scaling it from the same instant (on the default
-        # clock: under Manim's, two writers of what the arrow draws in one root child are refused)
-        s = _scaled_arrow(None, "indicate", exact=True,
+    elif case == "scaled beside it":  # a sibling suspending it, scaling it from the same instant
+        s = _scaled_arrow(None, "indicate",
                           with_it=lambda a, g: (_scale_to(a, (2.0, 2.0, 1.0), run_time=0.8),))
     elif case == "chained to one":
         s = _scaled_arrow(None, "indicate", before=lambda a, g: (
@@ -839,8 +815,8 @@ def test_what_the_frame_does_where_the_capture_does_not_see_it_leaves_the_path_h
         arrow = PL.Arrow(np.zeros(3), np.array([0.0, t.get_value(), 0.0], dtype=object), buff=0, key="held")
         card = InWorld(PL.VGroup(arrow))
         card.node.scale = (k.get_value(), k.get_value(), 1.0)
-        s = TL.Scene(fps=30, frame_clock="manim")  # faded in: what a card scaled by an expression holds is not moved
-        s.timeline = TL.Sequential(TL.Parallel(PL.FadeIn(card, run_time=0.8),
+        s = TL.Scene(fps=30)  # faded in: what a card scaled by an expression holds is not moved
+        s.timeline = TL.Sequential(TL.Parallel(PL.FadeIn(card, run_time=0.8, suspend_mobject_updating=True),
                                                t.animate(run_time=0.8).set_value(-0.5)), TL.Wait(0.2))
     assert _no_warning(s)
 
@@ -949,10 +925,10 @@ def _frame_case(case: str):
     card.node.scale = (k.get_value(), k.get_value(), 1.0)
     camera = Camera()
     camera.translation = (0.0, 0.0, 5.0)
-    s = TL.Scene(fps=30, frame_clock="manim")
+    s = TL.Scene(fps=30)
     s.add(Mobject(camera))
-    s.timeline = TL.Sequential(TL.Parallel(PL.FadeIn(card, run_time=0.8), t.animate(run_time=0.8).set_value(-0.5)),
-                               TL.Wait(0.2))
+    s.timeline = TL.Sequential(TL.Parallel(PL.FadeIn(card, run_time=0.8, suspend_mobject_updating=True),
+                                           t.animate(run_time=0.8).set_value(-0.5)), TL.Wait(0.2))
     return s, 0
 
 
