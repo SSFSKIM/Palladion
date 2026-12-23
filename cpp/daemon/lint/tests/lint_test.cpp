@@ -562,6 +562,10 @@ TEST(Lint, ASheetOverTheWholePictureIsToldOfOnce) {
   EXPECT_EQ(codes(street(-1)), "");
   EXPECT_EQ(codes(street(1, 0.9)), "");       // a dark glass
   EXPECT_EQ(codes(street(1, 1, 5)), "COVERED");  // only the text is all under it
+  et::Package tint;  // it darkens what it lies on
+  shape(tint, 0, 0, 1, 1);
+  tint.pkg->composition->nodes[shape(tint, 0, 0, 14.3, 8.1)]->blend = S::BlendMode::Multiply;
+  EXPECT_EQ(codes(held(tint)), "");
 }
 
 TEST(Lint, WhatIsSeenForAFrameOrBesideItsCoverIsNotCovered) {

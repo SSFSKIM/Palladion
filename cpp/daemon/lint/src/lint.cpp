@@ -147,7 +147,7 @@ void look(const Elements& e, const std::vector<std::uint32_t>& line, const eval:
   for (std::size_t k = 0; k < order.size(); ++k) {
     const std::uint32_t i = order[k];
     place[i] = k;
-    if (e.text[i] >= 0 || !flat(s.nodes[i]) || alpha_of(s.nodes[i], false) < kSolid) continue;
+    if (e.text[i] >= 0 || !flat(s.nodes[i]) || hiding(*e.nodes[i], s.nodes[i]) < kSolid) continue;
     if (const Box b = ink.box(s, i); b.width() > 0 && b.height() > 0) covers.push_back({i, k, b});
   }
   // The largest first: a thing under a full-frame sheet and a card is told of the sheet.
