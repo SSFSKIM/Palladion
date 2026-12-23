@@ -71,6 +71,12 @@ def test_a_shot_whose_passes_disagree_stands_with_the_second_quickest_of_four():
         unseen.settle(reading(a=10.), "x", [reading(a=12.)])
 
 
+def test_a_shot_that_the_ones_before_it_slow_is_named():
+    row = lambda seconds, used: dict(masters=[dict(seconds=seconds)]*2, used=dict(seconds=used))
+    found = unseen.slowed(dict(sizes={"1920x1080": dict(orbits=row(5.3, 9.7), rotation=row(1.75, 1.85), quicker=row(3., 2.), ivt=dict(failed="no video")), "3840x2160": dict(orbits=dict(masters=[]))}))
+    assert found == dict(orbits=(5.3, 9.7), quicker=(3., 2.))
+
+
 def test_only_what_was_worked_meanwhile_counts():
     # The daemon's earlier hours don't, nor twice what its threads did; a thread and a process that came and went between two looks do.
     first = {("1",): 5000., ("1", "1"): 5000.}

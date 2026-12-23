@@ -151,6 +151,7 @@ def shot(source, directory, env, size, watched=False, flags=()):
         kept = directory/"written"  # the change is built into the same place
         shutil.copytree(directory/"out", kept, ignore=shutil.ignore_patterns("*.mp4"))
         package, = [p for p in (kept/"scene.film.json", kept/"scene.pldn") if p.exists()][:1]
+        row["package"] = package.name
         if size not in WHOLE:
             row["first"] = video(package, directory/"master.mp4", env, size, *flags)
         # The command, or that one, made this very video in this daemon, so each of these is a later one.
@@ -191,6 +192,10 @@ def read(which, directory, sizes, names=None, watched=False, sharp=False):
                     rows[name] = shot(SETS/which/name, directory/size/name, dict(env, TMPDIR=str(own)), size, watched, flags)
                     (directory/"reading.json").write_text(json.dumps(record, indent=1) + "\n")
                     print(size, name, json.dumps(rows[name]), flush=True)
+                for name, row in rows.items() if size in WHOLE else ():  # once more, now that this daemon has made all the others
+                    if len(row.get("masters", ())) == 2:
+                        row["used"] = video(directory/size/name/"written"/row["package"], directory/size/name/"master.mp4", env, size, *flags)
+                        print(size, name, "after all the others", row["used"]["seconds"], flush=True)
             finally:
                 executor.stop_private(suite.BIN/"palladion", env)
     record["complete"] = True
@@ -338,6 +343,13 @@ def table(record):
     return out
 
 
+def slowed(record):
+    """{shot: seconds of its videos, and of the one after all the other shots} where the two are more than a tenth apart: the
+    daemon keeps something of what it made before, and the reading depends on its order."""
+    pairs = {n: (mean(m["seconds"] for m in r["masters"]), r["used"]["seconds"]) for n, r in record["sizes"].get(WHOLE[0], {}).items() if "used" in r}
+    return {n: (round(a, 2), b) for n, (a, b) in pairs.items() if max(a, b) > 1.1*min(a, b)}
+
+
 def loads(record):
     """What each shot leaves idle, where a reading watched it."""
     rows = [(size, n, r["load"]) for size, shots in record["sizes"].items() for n, r in shots.items() if "load" in r]
@@ -395,5 +407,6 @@ if __name__ == "__main__":
         if len(record["sizes"]) == 2:
             print(*families(record), "", *table(record), "", *(compared(record, json.loads(seen.read_text())) if seen.exists() else ()), sep="\n")
         print(*loads(record), "", sep="\n")
+        print("After all the other shots a tenth slower or quicker:", slowed(record) or "none", "\n")
         print(json.dumps({size: dict(speed=score(record, size), **(dict(pictures=accuracy(record, json.loads(seen.read_text()), size)) if seen.exists() else {}))
                           for size in record["sizes"]}, indent=1))

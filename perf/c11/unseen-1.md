@@ -38,7 +38,7 @@ library takes 13 s for mathematics, 20 for science, 43 for plain 3D and 61 for t
   thousand of its pictures take 25 s, of `raindrop` 1.6. It is the one shot that takes longer to make than to watch: 1.5 times its length at 1080p, 6.3 times at 4K.
 - **`container_port` is made faster at 4K than at 1080p,** 35 s a video against 54.
   And `kirchhoff` leaves the GPU nearly idle. So part of these figures isn't the
-  price of the pictures.
+  price of the pictures. What was found since stands [below](#what-was-found-since).
 
 ## What each author waits for
 
@@ -79,6 +79,20 @@ passes before the renderer is asked for a picture. At 4K only the videos were ti
   forty-eighth has, it is finished but takes 15 s, 90 for five minutes: with it, the
   mathematics would stand at 32 s, not 14.
 
+## What was found since
+
+[What limits each shot](../../docs/doperpowers/ledgers/2026-12-23-unseen-shots-causes.md) was
+taken apart within the day. Two of the causes change how this page is read:
+
+- **`kirchhoff` and `container_port` waited for bookkeeping.** Every formula surface of a
+  frame was looked up in a list of its own. #869, in the forty-eighth, ends that: 3.4 and 8.9 s a video
+  on the same machine, where they took 38 and 52.
+- **And a daemon that had made `kirchhoff` was slower from then on.** `orbits` takes 5.3 s in a
+  daemon of its own, 6.4 after one video of `kirchhoff`, and took 9.7 after eight of them and
+  other shots; `container_port` 36 in fresh daemons and 52 in the used one. One daemon made all shots of this
+  reading, so those after `kirchhoff` (`forces`, `rotation`, all 3D and `cats`) stand here for an author
+  whose daemon has made such a shot. With #869 `orbits` takes 5.2 s after it.
+
 ## Are the pictures right?
 
 | Against the exact area | Shots, pictures | the 2D pass before | **2D pass** | pixels more than 8 codes off, in a million | finished file, luma | the same with 8 bits |
@@ -106,7 +120,8 @@ CPUs booked for it, two later videos of one daemon for each figure. Every shot w
 two passes, since at the end of the first another program stood on the GPU. They agree within a tenth but for
 `kirchhoff` (156 and 210 s) and `reading_room` (255 and 188). Those two were read twice
 more (152 and 152, 183 and 183) and stand with the second quickest of four.
-The rest are from the second pass. What slowed the two wasn't found.
+The rest are from the second pass. What slowed the two wasn't found; that a daemon grew slower
+with what it had made is likely a part of it.
 `reading_room`'s waits are from the first pass: its script keeps the light it computed
 in `/tmp`, so only there it had to compute it. Until 2026-12-23 16Z this page gave the later
 64 and 52 s for them, not 128 and 82.
