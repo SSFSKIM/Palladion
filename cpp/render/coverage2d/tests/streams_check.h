@@ -93,7 +93,7 @@ inline Seen check_streams(const CpuStep& step) {
     hold(std::bit_cast<float>(p[PAINT_KEEP]) == 1.f - draws[i].color[3], "a paint differs");
     hold((p[3] == 1u << 24) == (draws[i].color[3] == 1), "a paint's opacity differs");
   }
-  hold((lists.base != 0) == draws.base.has_value() && lists.plain == (draws.plain() && !lists.few.count && !lists.many.count), "the step's kind differs");
+  hold((lists.base != 0) == draws.base.has_value() && lists.plain == (draws.plain() && !draws.groups), "the step's kind differs");
   if (draws.base) hold(std::ranges::equal(std::span(paints).subspan(PAINT_WORDS * (lists.base - 1), 4), *draws.base), "the base differs");
 
   const Overlay pixels = step.finish();

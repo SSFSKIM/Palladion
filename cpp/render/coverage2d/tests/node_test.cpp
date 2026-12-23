@@ -344,15 +344,16 @@ TEST(CoverageNode, ARetryDrawsAndSendsNothingAgain) {
   one.frame->release();
 }
 
-// Both members, as production registers them: the front passes take what
+// All members, as production registers them: the front passes take what
 // they can prove, and the CPU's records the rest.
 TEST(CoverageNode, TheFrontPassesDrawWhatFitsThem) {
   const auto reg = registry(fronted());
   const auto members = reg->members(kKind, kGroup);
-  ASSERT_EQ(members.size(), 2u);
+  ASSERT_EQ(members.size(), 3u);
   EXPECT_EQ(members[0]->id, kFront);
-  EXPECT_EQ(members[0]->forms, members[1]->forms);
-  for (const auto& module : members[0]->exec.modules) EXPECT_TRUE(module->noContract) << module->id;
+  EXPECT_EQ(members[1]->id, kFrontGroups);
+  for (const auto* m : members) EXPECT_EQ(m->forms, members[0]->forms);
+  for (const auto& module : members[1]->exec.modules) EXPECT_TRUE(module->noContract) << module->id;
   const scene::Draw2 one = square(9, {1, 0, 0, 1, 0, 0}, {1, 1, 1, 1}, 1);
   const Frame shallow = frame({{one}}), deep = frame({std::vector<scene::Draw2>(G2_MAX_ENT + 1, one)});
   for (const DeviceClass c : kClasses)
@@ -369,6 +370,19 @@ TEST(CoverageNode, TheFrontPassesDrawWhatFitsThem) {
       EXPECT_TRUE(r.error.empty()) << r.error;
       if (r.frame) r.frame->release();
     }
+  // A group that neither clips nor sets its draws apart is none; one that does has passes of its own.
+  for (const float opacity : {1.f, .5f}) {
+    scene::DescriptionBuilder b;
+    b.view(overlay2d::test::view(160, 96));
+    b.overlay_step({one, one}, std::nullopt, std::nullopt, {{.last = 2, .opacity = opacity}});
+    auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
+    NodeFrame f(*dev, reg, b.finish(), nothing(), {160, 96});
+    ASSERT_TRUE(f.error.empty()) << f.error;
+    const auto in = graph::instantiate(f.ic);
+    ASSERT_TRUE(in.instance) << in.error;
+    EXPECT_TRUE(f.fronted(*in.instance));
+    EXPECT_EQ(node_passes(in.instance->units.at(0), "coverage2d.fold").size(), opacity < 1 ? 1u : 0u);
+  }
   // Nor a tile's segments past what its slowest kernel is let have.
   for (const uint32_t points : {4000u, 40000u}) {
     auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);

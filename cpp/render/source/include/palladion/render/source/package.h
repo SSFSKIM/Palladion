@@ -17,6 +17,7 @@
 namespace palladion::render::coverage2d {
 class CpuReuse;
 class OutlineStore;
+class SoftStore;
 namespace bin { class PathStore; }
 }  // namespace palladion::render::coverage2d
 namespace palladion::render::exprnodes { class Package; }
@@ -54,13 +55,14 @@ class SceneWorkers final {
   std::vector<scene::Worker> idle_;
 };
 
-// The strokes' outlines and the packed paths that N5's overlay has made, named by content alone: a program that lives on
-// keeps one pair for all its sources, of any package and size, beside each other too, and then an edit's first picture
-// makes only what is new in it. Bounded (32 and 128 MB), what was not used lately leaving first. The same bytes with or
+// The strokes' outlines, the packed paths and the blurred pictures that N5's overlay has made, named by content alone: a
+// program that lives on keeps one set for all its sources, of any package and size, beside each other too, and then an edit's first picture
+// makes only what is new in it. Bounded (32, 128 and 256 MB), what was not used lately leaving first. The same bytes with or
 // without them.
 struct OverlayStores {
   std::shared_ptr<coverage2d::OutlineStore> outlines;
   std::shared_ptr<coverage2d::bin::PathStore> paths;
+  std::shared_ptr<coverage2d::SoftStore> soft;
   static OverlayStores make();
 };
 
@@ -106,6 +108,7 @@ class PackageSource final : public loop::JobSource {
   std::shared_ptr<coverage2d::OutlineStore> outlines_;
   std::shared_ptr<coverage2d::CpuReuse> reuse_;
   std::shared_ptr<coverage2d::bin::PathStore> paths_;
+  std::shared_ptr<coverage2d::SoftStore> soft_;
 };
 
 }  // namespace palladion::render::source
