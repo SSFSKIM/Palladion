@@ -100,10 +100,10 @@ Built partial_coverage() {
 }
 
 // The shading model of tier1.h for a dielectric of roughness 1 lit head-on (n = l = v): F = f0 = 0.04, D = 1 / pi,
-// V = 1 / 4, and what bounces more than once multiplies that by 1 + f0 (1 / W - 1), where W = 1 - ln 2.
+// V = 1 / 4, and what bounces more than once multiplies that by m, of W = 1 - ln 2.
 double head_on_radiance(double albedo, double illuminance) {
   const double pi = 3.14159265358979323846, f0 = 0.04;
-  const double bounces = 1.0 + f0 * (1.0 / (1.0 - std::log(2.0)) - 1.0);
+  const double W = 1.0 - std::log(2.0), bounces = 1.0 + f0 * (1.0 / W - 1.0) * std::sqrt(W) / (1.0 - f0 * (1.0 - std::sqrt(W)));
   return ((1.0 - f0) * albedo / pi + f0 / pi * 0.25 * bounces) * illuminance;
 }
 

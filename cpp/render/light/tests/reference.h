@@ -93,7 +93,8 @@ double mirrored(const Surface& s, int n, Light&& light) {
 inline double bounces(Surface s) {
   const double f0 = s.f0;
   s.f0 = 1;
-  return 1 + f0 * (1 / mirrored(s, 160, [](V) { return 1.; }) - 1);
+  const double whole = mirrored(s, 160, [](V) { return 1.; }), leaves = std::sqrt(whole);
+  return 1 + f0 * (1 / whole - 1) * leaves / (1 - f0 * (1 - leaves));
 }
 
 // The diffuse part under a rectangle of luminance one, over n x n points of it.

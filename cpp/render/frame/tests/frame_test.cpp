@@ -204,7 +204,7 @@ TEST(K6Fixtures, TheGreyCardLandsOnItsCode) {
   const double pi = 3.14159265358979323846;
   // 18% grey at 1000 lux: diffuse 0.96 x 0.18 / pi plus the specular of a head-on dielectric, 0.04 x (1 / pi) x 0.25,
   // times what it bounces more than once.
-  const double L = (0.96 * 0.18 / pi + 0.04 / pi * 0.25 * (1 + 0.04 * (1 / (1 - std::log(2.0)) - 1))) * 1000.0;
+  const double L = (0.96 * 0.18 / pi + 0.04 / pi * 0.25 * 1.05096) * 1000.0;
   const double x = L / (1.2 * 64.0);
   const double expected = std::clamp(x * (1 + x / 16) / (1 + x), 0.0, 1.0);
   EXPECT_NEAR(b.expect.linear[size_t(H / 2) * W + W / 2][1], expected, 1e-6);

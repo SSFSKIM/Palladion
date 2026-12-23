@@ -37,10 +37,15 @@ MirrorShares mirrorShares(float nv, float width) {
 [ForceInline]
 float3 mirroredOnce(MirrorShares m, float3 f0) { return f0 * (m.whole - m.edge) + m.edge; }
 
-// What to multiply the mirrored part of any light by for what bounces more than once between the slopes of a rough surface
-// (Turquin, "Practical multiple scattering compensation for microfacet models", 2019): a metal then sends back what it
-// gets, tinted at every bounce. One for a polished surface.
+// What to multiply the mirrored part of any light by for what bounces more than once between the slopes of a rough surface:
+// one for a polished surface; for a white metal just what makes it send back all that it gets. The first bounce leaves
+// 1 - whole to go on, tinted once more at each bounce; of that the share `leaves` gets out each time and the rest goes round
+// again: f0 leaves + f0^2 (1 - leaves) leaves + ... sqrt(whole) for it meets rays that bounce until they leave within 0.008
+// of the light (rms; light/check_bounces.py). All of it (Turquin's compensation) makes a rough coloured metal up to 0.06 too pale.
 [ForceInline]
-float3 manyBounces(MirrorShares m, float3 f0) { return 1.0 + f0 * (1.0 / m.whole - 1.0); }
+float3 manyBounces(MirrorShares m, float3 f0) {
+    const float leaves = sqrt(m.whole);
+    return 1.0 + f0 * (1.0 / m.whole - 1.0) * leaves / (1.0 - f0 * (1.0 - leaves));
+}
 
 #endif
