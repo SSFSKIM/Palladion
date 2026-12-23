@@ -627,7 +627,7 @@ TEST(LampsTime, PerLamp) {
       std::vector<double> ms;
       for (int k = 0; k < 24; ++k) {
         std::uint64_t ns = 0;
-        compute(*d, {scratch(std::uint64_t(w) * h * 16), stream(std::span<const LampRecord>(lamps)), stream(lobe_table())}, nullptr,
+        compute(*d, {scratch(std::uint64_t(w) * h * 8), stream(std::span<const LampRecord>(lamps)), stream(lobe_table())}, nullptr,
                 [&](gpu::PassEncoder& e) {
                   const struct {
                     std::uint64_t pixels, lamps, lobes;

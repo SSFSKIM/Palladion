@@ -273,7 +273,7 @@ void csPicture(uint3 id : SV_DispatchThreadID) {
 // A pixel's shading alone: its surface is made up from its place, near enough to a scene's in how it varies, and every
 // lamp is lit. The lamps' kinds are known to the kernel, as they are to one built for a frame.
 struct CostPush {
-    float4* pixels;
+    uint2* pixels;  // halves: today's stored form of a view, which a shading pass writes
     Lamp* lamps;
     uint4* lobes;
     uint2 extent;
@@ -297,7 +297,7 @@ void cost<let KINDS : uint, let LOBE : bool>(uint2 pixel) {
     }
     float3 sum = 0.0;
     for (uint j = 0; j < gCost.lampCount; ++j) sum += lampLight<KINDS>(s, lobe, gCost.lamps[j]).total();
-    gCost.pixels[pixel.y * gCost.extent.x + pixel.x] = float4(sum, 1.0);
+    gCost.pixels[pixel.y * gCost.extent.x + pixel.x] = uint2(f32tof16(sum.x) | f32tof16(sum.y) << 16, f32tof16(sum.z) | 0x3C000000u);
 }
 [shader("compute")] [numthreads(8, 8, 1)]
 void csCostDirectional(uint3 id : SV_DispatchThreadID) { cost<1u << kLampDirectional, false>(id.xy); }
