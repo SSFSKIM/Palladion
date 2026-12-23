@@ -128,7 +128,7 @@ PackageSource::PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<
       runs_.push_back({frames[at], 1});
     } else {
       while (end < frames.size() && follows(frames[end - 1], frames[end], duration)) ++end;
-      const auto runs = workers_->scene->runs(frames[at], frames[end - 1] + 1, maker_.blur().shutter);
+      const auto runs = workers_->scene->runs(frames[at], frames[end - 1] + 1, eval::Shutter::of(maker_.settings()));
       runs_.insert(runs_.end(), runs.begin(), runs.end());
     }
     at = end;
@@ -156,7 +156,9 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
   }
   return maker_.make(
       name,
-      [&](ir::Diagnostics& diagnostics) { return workers_->describe(frame, maker_.blur(), diagnostics); },
+      [&](ir::Diagnostics& diagnostics) {
+        return workers_->describe(frame, {eval::Shutter::of(maker_.settings()), maker_.flat()}, diagnostics);
+      },
       resources_of(workers_->scene), workers_->formulas);
 }
 
@@ -164,8 +166,8 @@ FrameMaker::FrameMaker(std::shared_ptr<const graph::RegistrySnapshot> registry,
                        std::shared_ptr<const graph::ResolvedPreset> preset, std::shared_ptr<loop::ResidentStore> store,
                        graph::TodayRoots roots, ViewBounds bounds, OverlayStores kept, std::shared_ptr<graph::PlanMemo> plans,
                        std::shared_ptr<const graph::ResolvedPreset> flat)
-    : registry_(std::move(registry)), preset_(std::move(preset)), flat_(std::move(flat)), store_(std::move(store)), roots_(std::move(roots)),
-      bounds_(bounds), plans_(plans ? std::move(plans) : std::make_shared<graph::PlanMemo>()) {
+    : registry_(std::move(registry)), preset_(std::move(preset)), flat_(std::move(flat)), store_(std::move(store)),
+      roots_(std::move(roots)), bounds_(bounds), plans_(plans ? std::move(plans) : std::make_shared<graph::PlanMemo>()) {
   if (!registry_ || !preset_ || !preset_->table.settings || !store_)
     throw std::invalid_argument("a frame is made with a registry, preset settings and a resident store");
   if (preset_->group("engine.overlay2d") == coverage2d::kGroup) {

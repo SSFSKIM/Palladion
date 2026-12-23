@@ -101,8 +101,8 @@ class FrameMaker final {
       regions::ResourceFn resources, const std::shared_ptr<const exprnodes::Package>& formulas) const;
 
   const graph::TodayRoots& roots() const { return roots_; }
-  // What a frame is described under.
-  Blur blur() const { return {eval::Shutter::of(*preset_->table.settings), flat_ != nullptr}; }
+  const schema::PresetSettingsT& settings() const { return *preset_->table.settings; }
+  bool flat() const { return flat_ != nullptr; }  // whether frames with nothing in the 3D pass have a preset of their own
   const std::shared_ptr<coverage2d::OutlineStore>& outlines() const { return outlines_; }
 
  private:

@@ -8,6 +8,10 @@
 // Each fixture is drawn with the fused forms that production takes and again without any (the graph's tuning `unfused`),
 // and the two must be the same bytes; the registry's run() judges them. Its entity ids are drawn beside, by a job of their
 // own, because production asks for none and a frame that does takes other forms.
+// Not drawn: engine.shutter, by which a finished video on Vulkan takes a moving 3D shutter of four steps or more from two
+// views. It sweeps what moves through the whole shutter, and a fixture's expectation is of steps that stand still, as
+// a number of steps asked for is drawn (`--shutter-steps`): c9-label-on-emitter's red ends 10 px further. It needs a closed form
+// of its own.
 // One fixture is known to miss, by a bound that nothing else fits in (known_miss, below).
 // Writes DIR/frames/<name>.png, for the comparison between hosts, and DIR/results.json. On the device that
 // $PALLADION_GPU_ADAPTER names, or the host's GPU, always under its validation: on Metal export MTL_DEBUG_LAYER=1
@@ -332,6 +336,8 @@ int run(int argc, char** argv) {
       unjudged += " " + f->id;
   if (!unjudged.empty()) std::printf("no fixture took%s\n", unjudged.c_str());
 
+  if (names.empty() && loop.device->deviceClass() == gpu::DeviceClass::VulkanCore)
+    std::printf("not judged here: engine.shutter, a video's moving 3D shutter from two views (no fixture has its closed form)\n");
   loop.device->wait(loop.device->mark());
   const auto errors = loop.device->errorCount();
   for (const gpu::Incident& i : loop.device->errors(0).incidents)
