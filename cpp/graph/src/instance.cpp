@@ -3920,7 +3920,8 @@ float lifetime_fill_texel(std::uint32_t fill, std::uint32_t lifetime, gpu::Forma
   const std::uint32_t n = fill * 64 + lifetime;
   switch (format) {
     case gpu::Format::R32Uint:
-    case gpu::Format::RG32Uint: return 0;
+    case gpu::Format::RG32Uint:
+    case gpu::Format::RGBA32Uint: return 0;
     case gpu::Format::R16Float:
     case gpu::Format::RG16Float:
     case gpu::Format::RGBA16Float:
@@ -3931,6 +3932,7 @@ float lifetime_fill_texel(std::uint32_t fill, std::uint32_t lifetime, gpu::Forma
     case gpu::Format::R8Unorm:
     case gpu::Format::RG8Unorm:
     case gpu::Format::RGBA8Unorm:
+    case gpu::Format::RGBA8UnormSrgb:
     case gpu::Format::BGRA8Unorm:
     case gpu::Format::R16Unorm:
     case gpu::Format::RG16Unorm:
@@ -4784,11 +4786,7 @@ std::optional<std::uint32_t> cutoff(const UnitOutcome& outcome) {
   return std::nullopt;
 }
 
-std::uint64_t growth(const Unit& u, const gpu::Frame& f) {
-  const std::uint64_t need = u.reservation.total();
-  const std::uint64_t free = f.reserved() > f.used() ? f.reserved() - f.used() : 0;
-  return need > free ? need - free : 0;
-}
+std::uint64_t growth(const Unit& u, const gpu::Frame& f) { return f.shortfall(u.graph); }
 
 namespace {
 

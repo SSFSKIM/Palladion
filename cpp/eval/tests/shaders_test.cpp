@@ -1,0 +1,162 @@
+// The shaders a package brings with it (package.fbs Shader; C12 N6): what a scene may state of one, what it has to give
+// each field, and what a build has to have made.
+#include <gtest/gtest.h>
+
+#include <functional>
+#include <limits>
+#include <string>
+
+#include "palladion/eval/shaders.h"
+#include "scene_build.h"
+
+namespace palladion::eval::test {
+namespace {
+
+using P = S::PropertyId;
+using At = S::ShaderPoint;
+using T = S::ShaderFieldType;
+
+struct Look {
+  Package s;
+  std::uint32_t paper, effect, amount;
+};
+const std::map<std::string, std::vector<S::ShaderFieldT>> kTypes{
+    {"Paper", {shader_field("cell", T::Float)}},
+    {"Tint", {shader_field("amount", T::Float), shader_field("ink", T::Float, 3), shader_field("turn", T::Float, 2, 2),
+              shader_field("paper", T::Texture), shader_field("photo", T::Texture), shader_field("smooth", T::Sampler)}},
+};
+
+/// A tint of the whole frame over a paper it reads, every field given.
+Look look() {
+  Look l;
+  Package& s = l.s;
+  l.paper = s.shader(At::DataTexel, "Paper", "paper");
+  s.shader_value(l.paper, "cell", {2});
+  l.effect = s.shader(At::FrameEffect, "Tint", "tint");
+  l.amount = s.shader_value(l.effect, "amount", {0.5});
+  s.shader_value(l.effect, "ink", {1, 0, 0});
+  s.shader_value(l.effect, "turn", {1, 0}, 0);
+  s.shader_value(l.effect, "turn", {0, 1}, 1);
+  s.shader_texture(l.effect, "paper", {}, l.paper);
+  s.shader_texture(l.effect, "photo", image_data(1, 1, {1, 2, 3, 255}));
+  s.shader_of(l.effect).samplers.push_back(std::make_unique<S::ShaderSamplerT>());
+  s.shader_of(l.effect).samplers[0]->field = "smooth";
+  s.pkg->composition->effects = {l.effect};
+  s.t().root = s.frames(10);
+  return l;
+}
+
+/// What refuses a scene, with its fields compiled where it gets so far.
+std::string refused(const std::function<void(Look&)>& change, bool undrawn = true) {
+  Look l = look();
+  change(l);
+  ir::Diagnostics d;
+  const auto wire = l.s.wire();  // the build reads its resources there
+  auto pb = ir::PackageBuild::from_wire(wire, d);
+  if (!pb) return messages(d);
+  pb->allow_undrawn = undrawn;
+  if (ir::validate_stage(*pb, d) && ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d) && ir::bake_stage(*pb, d) && ir::entity_stage(*pb, d)) {
+    add_shaders(*pb, kTypes);
+    pb->finish(d);
+  }
+  return messages(d);
+}
+
+TEST(PackageShader, AWholeOneBuilds) {
+  EXPECT_EQ(refused([](Look&) {}), "");
+  EXPECT_EQ(refused([](Look&) {}, false), "");  // and is drawn
+  // Without the stage that compiles it there is no package.
+  Look l = look();
+  ir::Diagnostics d;
+  EXPECT_FALSE(ir::build_package(l.s.wire(), d, {.allow_undrawn = true}));
+  EXPECT_NE(messages(d).find("no stage of this build compiled"), std::string::npos) << messages(d);
+}
+
+TEST(PackageShader, WhatAShaderNamesIsHeldToItsPoint) {
+  struct Case {
+    std::function<void(Look&)> change;
+    const char* says;
+  };
+  const Case cases[] = {
+      {[](Look& l) { l.s.shader_of(l.effect).point = At(9); }, "9, not a member of ShaderPoint"},
+      {[](Look& l) { l.s.shader_of(l.effect).type_name.clear(); }, "names no type"},
+      {[](Look& l) { l.s.shader_of(l.effect).source.reset(); }, "has no source"},
+      {[](Look& l) { l.s.shader_of(l.effect).width = 4; }, "makes none"},
+      {[](Look& l) { l.s.shader_of(l.paper).height = 0; }, "64 x 0 texels"},
+      {[](Look& l) { l.s.shader_of(l.paper).width = 16385; }, "1 to 16384"},
+      {[](Look& l) { l.s.pkg->composition->effects = {l.paper}; }, "makes a texture; an effect is"},
+      {[](Look& l) { l.s.pkg->composition->effects = {0}; }, "is no Shader"},
+      {[](Look& l) { l.s.pkg->composition->effects = {99}; }, "does not have"},
+      {[](Look& l) { l.s.base(l.effect, P::ShaderReach, constant({1})); }, "reads no pixel round its own"},
+      {[](Look& l) { l.s.shader_of(l.effect).point = At::FrameFilter; }, "how far from a pixel does it read?"},
+      {[](Look& l) { l.s.base(l.paper, P::ShaderReach, constant({1})); }, "states a reach, and is no effect"},
+      {[](Look& l) { l.s.base(l.paper, P::Visible, constant({0})); }, "no effect to leave out"},
+      {[](Look& l) { l.s.base(l.amount, P::ShaderReach, constant({1})); }, "is a Shader's"},
+      {[](Look& l) { l.s.base(l.effect, P::ShaderElement, constant({1, 0, 0, 0})); }, "what a ShaderValue gives"},
+      {[](Look& l) { l.s.pkg->composition->nodes[l.amount]->parent = 0; }, "lies under no Shader"},
+      {[](Look& l) { l.s.group(l.amount); }, "lies under a ShaderValue"},
+      {[](Look& l) { l.s.shader_texture(l.paper, "own", {}, l.paper); }, "made from its own"},
+      {[](Look& l) { l.s.shader_of(l.effect).textures[0]->node = l.effect; }, "makes no texture"},
+      {[](Look& l) { l.s.shader_of(l.effect).textures[1]->node = l.paper; }, "an image and a node"},
+      {[](Look& l) { l.s.shader_of(l.effect).textures[0]->node = 0xFFFFFFFFu; }, "neither an image nor a node"},
+      {[](Look& l) { l.s.shader_of(l.effect).textures[1]->field = "paper"; }, "\"paper\" twice"},
+      {[](Look& l) { l.s.shader_value(l.effect, "amount", {1}); }, "a second time"},
+      {[](Look& l) { l.s.shader_value(l.effect, "paper", {1}); }, "a texture or a sampler"},
+      {[](Look& l) { l.s.resources[l.s.shader_of(l.effect).source->index()] = shader_source({{"/tmp/look.slang", ""}}); }, "not a path an import finds"},
+      {[](Look& l) { l.s.resources[l.s.shader_of(l.effect).source->index()] = shader_source({{"a", ""}, {"c", ""}, {"b", ""}}); }, "in order of their paths"},
+      {[](Look& l) { l.s.resources[l.s.shader_of(l.effect).source->index()] = {1, 2, 3}; }, "not a ShaderSource"},
+  };
+  for (const Case& c : cases) {
+    const std::string said = refused(c.change);
+    EXPECT_NE(said.find(c.says), std::string::npos) << "wanted: " << c.says << "\nsaid: " << said;
+  }
+}
+
+TEST(PackageShader, EachFieldIsGivenOnceInAsManyNumbersAsItsTypeHas) {
+  struct Case {
+    std::function<void(Look&)> change;
+    const char* says;
+  };
+  const auto value = [](Look& l, std::uint32_t k) -> S::ShaderValueT& { return *l.s.pkg->composition->nodes[k]->kind.AsShaderValue(); };
+  const Case cases[] = {
+      {[&](Look& l) { value(l, l.amount).field = "amonut"; }, "gives a value for \"amonut\", which \"Tint\"'s Params does not have as one; its fields are amount, ink, turn, paper, photo, smooth"},
+      {[&](Look& l) { value(l, l.amount).field = "amonut"; }, "gives no value for \"amount\", a float"},
+      {[&](Look& l) { value(l, l.amount + 1).size = 2; }, "gives \"ink\", a float3 in 2 numbers, not 3"},
+      {[&](Look& l) { value(l, l.amount + 3).element = 2; }, "gives turn[2], and \"turn\", a float2[2] has 2 elements"},
+      {[&](Look& l) { value(l, l.amount + 3).field = "spare"; }, "gives no value for turn[1] of \"turn\", a float2[2]"},
+      {[](Look& l) { l.s.shader_of(l.effect).textures.pop_back(); }, "gives no texture for \"photo\", a Tex2D"},
+      {[](Look& l) { l.s.shader_of(l.effect).samplers.clear(); }, "gives no sampler for \"smooth\""},
+      {[](Look& l) { l.s.shader_of(l.paper).format = S::TexelFormat::Uint; }, "a texture of whole numbers"},
+      {[](Look& l) { l.s.shader_texture(l.effect, "more", {}, l.paper); }, "gives a texture for \"more\""},
+  };
+  for (const Case& c : cases) {
+    const std::string said = refused(c.change);
+    EXPECT_NE(said.find("SHADER_FIELD"), std::string::npos);
+    EXPECT_NE(said.find(c.says), std::string::npos) << "wanted: " << c.says << "\nsaid: " << said;
+  }
+}
+
+TEST(PackageShader, ANumberOfTheSceneAsAFieldHoldsIt) {
+  EXPECT_EQ(field_bits(T::Float, 0.5), 0x3f000000u);
+  EXPECT_EQ(field_bits(T::Float, -0.0), 0u);
+  EXPECT_EQ(field_bits(T::Int, -2.6), std::uint32_t(-3));
+  EXPECT_EQ(field_bits(T::Int, 1e12), 0x7fffffffu);
+  EXPECT_EQ(field_bits(T::Uint, 4294967295.0), 0xffffffffu);
+  EXPECT_EQ(field_bits(T::Uint, -4), 0u);
+  EXPECT_EQ(field_bits(T::Bool, 0.25), 1u);
+  EXPECT_EQ(field_bits(T::Bool, 0), 0u);
+}
+
+TEST(PackageShader, OthersTexturesComeFirst) {
+  Look l = look();
+  const auto cells = l.s.shader(At::DataTexel, "Paper");
+  l.s.shader_texture(l.paper, "cells", {}, cells);
+  l.s.shader(At::FrameEffect, "Unused");
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.Finish(S::Composition::Pack(fbb, l.s.pkg->composition.get()));
+  EXPECT_EQ(shaders_in_use(*flatbuffers::GetRoot<S::Composition>(fbb.GetBufferPointer())),
+            (std::vector<std::uint32_t>{cells, l.paper, l.effect}));
+}
+
+}  // namespace
+}  // namespace palladion::eval::test

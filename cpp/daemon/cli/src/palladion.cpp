@@ -27,8 +27,9 @@
 //
 // BLUR is [--shutter-angle DEGREES] [--shutter-steps N]. --shutter-angle draws motion blur of that shutter length, 1 to
 // 360 degrees: 180 is a film camera's, 360 the whole frame. --shutter-steps, 1 to 8, asks for plain steps instead, for
-// whoever wants a certain number of them: over the angle, or over 180 degrees with none given. Neither, or one step, is
-// no blur.
+// whoever wants a certain number of them: over the angle, or over 180 degrees with none given. One step is no blur. With
+// neither, master and chunks of a finished preset (master-1080p, master-4k) draw the frames that have 3D in them with 180
+// degrees, what lies over the 3D included, where the frame loop draws them on Linux. All else is sharp.
 //
 // render writes raw frames to DIR/frames/ and DIR/frames.json (default <package>.render/).
 // Each entry of frames.json names its frame, file, frame_key, render_key and BLAKE3 (with "same_as" for a
@@ -160,7 +161,8 @@ const char* kUsageText =
     "       palladion daemon start|stop|status [--wait SECONDS]\n"
     "LOOK:  [--look film|vivid|soft] how 3D light becomes colour (default: each scene's own); flat 2D colours are the same in all\n"
     "BLUR:  [--shutter-angle DEGREES] motion blur of that shutter length, 1 to 360 (360: the whole frame)\n"
-    "       [--shutter-steps N] plain steps, 1 to 8, for a certain number of them (over 180 degrees without an angle)\n";
+    "       [--shutter-steps N] plain steps, 1 to 8, for a certain number of them (over 180 degrees without an angle);\n"
+    "       1: no blur. With neither, frames with 3D have 180 degrees in a video of a master preset on Linux, and nothing else has any\n";
 
 struct Usage : std::runtime_error {
   using std::runtime_error::runtime_error;
