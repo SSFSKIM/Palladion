@@ -73,6 +73,7 @@ from . import manim_math as mm
 from .edits import name as _named
 from .lag import is_typeset, lag_index, lag_units
 from . import stepping as _stepping
+from . import style as _style
 from .lowering import _check_move, _composed, _from_current, _placement_changes, _toward, _toward_arc
 from .placement import OWN_READS_LIVE
 from .style import STROKE_WIDTH_UNIT, _is_zero, _one_value, _paint_color, undrawn_field
@@ -833,6 +834,14 @@ class _Views:
         """Whether `real` has a fill for what these views record (`_View._fills`)."""
         return fills(real, getattr(self.builder, "_made_seq", None))
 
+    def says_fill(self, real, filled: bool, *, shown: bool) -> None:
+        """What these views record gives `real` a fill or takes it; `shown`: writes the one it has. Kept at
+        the chain's line, for the lines after it (`fills`) and the updaters that run after it
+        (`animation.fill_spans`)."""
+        line = getattr(self.builder, "_made_seq", None)
+        if line is not None and not (shown and real._made_filled() and not real.__dict__.get("_fill_said")):
+            say_fill(real, line, filled)
+
     def viewed(self, arg):
         """An argument as a method of a view takes it: a handle (or a list of them) as its view."""
         from .handle import Mobject
@@ -1532,10 +1541,6 @@ class _View:
         raise _membership(self._real, "add_background_rectangle", ".animate" if self._vs.builder is not None
                           else ".live")
 
-    def _line(self) -> int | None:
-        """The chain's place in the order the script made things; None for an updater's, and `.live`."""
-        return getattr(self._vs.builder, "_made_seq", None)
-
     def _fills(self) -> bool:
         """Whether it has a fill where the chain stands: as the chain last said, else as the lines
         before it leave it."""
@@ -1545,11 +1550,8 @@ class _View:
 
     def _say_fill(self, filled: bool) -> None:
         filled = filled or not self._stroked()  # hidden, not left to its stroke (`StyleMixin._made_filled`)
-        if self._fills() == filled:
-            return
         self.__dict__["_unfilled"] = not filled
-        if (line := self._line()) is not None:  # the lines after this one read it (`fills`)
-            self._real.__dict__["_fill_said"] = {**self._real.__dict__.get("_fill_said", {}), line: filled}
+        self._vs.says_fill(self._real, filled, shown=_style._SHOWING)
 
     def _stroked(self) -> bool:
         return not _is_zero(self._paint["stroke_width"]) if "stroke_width" in self._paint else self._real._stroked()
@@ -1822,6 +1824,15 @@ def fills(real, line: int | None = None) -> bool:
     return said[max(before)] if before else real._made_filled()
 
 
+def say_fill(real, line: int, filled: bool) -> None:
+    """The item made at `line` gives `real` a fill, or takes it."""
+    real.__dict__["_fill_said"] = {**real.__dict__.get("_fill_said", {}), line: filled}
+
+
+def _line_of(site) -> str:
+    return f"{site[0].rsplit('/', 1)[-1]}:{site[1]}" if site and site[1] else "its line"
+
+
 def refuse_filled_since(compiler, item, handles, what: str, *, chain: bool = False) -> None:
     """Refuses `item`, which gives `handles` an opacity and was written while they had no fill, where one of
     them has a fill when it plays: that fill would keep the opacity it has."""
@@ -1829,14 +1840,23 @@ def refuse_filled_since(compiler, item, handles, what: str, *, chain: bool = Fal
 
     both = "`.animate.set_stroke(opacity=...).set_fill(opacity=...)`"
     for h in handles:
-        if not h._paints():
-            continue
-        base = {"base": h.paint("fill_opacity")} if isinstance(h, Result) else {}
-        held = compiler.held(h.node, "fill_opacity", at=item, **base)
-        if held is None and any(c.kind == "step" for c in h.node.clips("fill_opacity")):
+        if not h._paints() or (steps := compiler.steps_about(h.node, "fill_opacity", item)) is None:
+            continue  # an updater writes its fill all through the item, whatever the item says of it
+        met, after = steps
+        if met:
+            held = compiler.held_since(h.node, "fill_opacity", met, at=item)
+        else:
+            base = {"base": h.paint("fill_opacity")} if isinstance(h, Result) else {}
+            held = compiler.held(h.node, "fill_opacity", at=item, beyond=len(after), **base)
+        if met and held is None:
+            of = "that shape" if chain and h is not item.mobjects[0] else "it"
             raise NotImplementedError(
-                f"{what} of {h!r}, which was made without a fill, meets one that an updater has written, and leaves it "
-                f"as it is. Say both: {both}")
+                f"{what} of {h!r}, which was made without a fill, would leave the one that the updater at "
+                f"{_line_of(met[-1][-1])} has given it as it is. " + (
+                    f"To change that fill too, say both, in a chain of {of} alone: {both}; to leave it, "
+                    "`.animate.set_stroke(opacity=...)`" if chain else
+                    "Say first what its fill is, in a play before this one: "
+                    "`scene.play(shape.animate(run_time=0).set_fill(opacity=...))`"))
         if held is not None and held[0] > 0:
             raise NotImplementedError(
                 f"{what} of {h!r} was written while it had no fill, and it has one, of opacity {held[0]:g}, when this "

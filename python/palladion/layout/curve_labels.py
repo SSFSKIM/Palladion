@@ -454,7 +454,9 @@ class _Plan:
         if brief:
             return said
         names = [n or f"the edge of {self._where()}" for n, _ in e.blocks[:3]]
-        if e.alone:
+        if e.why:
+            why = e.why
+        elif e.alone:
             why = "it has places, but the labels of " + _listed(names) + " need them"
         elif names:
             why = "in its way are " + _listed(names)

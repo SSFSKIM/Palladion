@@ -50,6 +50,9 @@ _BOX_READS = frozenset({
     "length_over_dim", "get_width", "get_height", "get_depth", "get_coord", "get_x", "get_y", "get_z",
     "width", "height", "depth"})
 _PAINT, _POINTS = frozenset({"paint"}), frozenset({"points"})
+# The properties of a node that say nothing of where it is, how large or of what shape.
+_PAINTED = frozenset({"fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width", "opacity",
+                      "base_color", "visible", "z_index"})
 _PLACING = frozenset({"box", "points"})  # what a placement moves: every read but paint
 # The reads a translation leaves as they were: on an object placed by avoidance as a whole (it,
 # or an owner above it, avoids) they answer, since a placement only translates (package.fbs Avoid).
@@ -480,6 +483,8 @@ class ScriptState:
         self._over: tuple = ({}, 0)  # the pinned objects by the ids of their nodes, and how many of them are in it
         self._lengths: list = []  # how many flicks each play lasts, or None (`_time`)
         self.updated: dict[int, int] = {}  # id(real) -> the play an `AddUpdater` attached it at
+        self._taken: list = []  # the plays, in order
+        self._schedule: list = []  # (the play, the item) of each updater item, in order
         self.replaced: dict[int, _Unknown] = {}  # datasets invalidated by a drawing replacement
         self.worn: set[int] = set()  # ids of the sources whose shadow is a copy of their target
         self.plays = 0  # the plays applied
@@ -722,6 +727,7 @@ class ScriptState:
         from palladion.mobject.making_order import SEQ
 
         self.plays += 1
+        self._taken.append(item)
         self.line = next(SEQ)
         self._play = item
         leaves: list[_Leaf] = []
@@ -804,6 +810,7 @@ class ScriptState:
             from_start = not leaf.sealed and not any(g.lag_ratio for g in leaf.groups)
             first = next((x for x in acting if x is not leaf and not family.isdisjoint(map(id, reachable(_touched(x.item))))
                           and not (from_start and order.no_sooner(leaf.place, x.place))), None)
+            moving_in.check_updaters(self, leaf, order)
             if first is None:
                 moving_in.check(self, leaf.item)
             else:
@@ -821,15 +828,101 @@ class ScriptState:
         moving_in.check(self, leaf.item, first.item)
 
     def standing(self, h):
-        """A copy of `h` as what has been carried out leaves it, to be measured; None where that is not known."""
+        """A copy of `h` as what has been carried out leaves it, to be measured; None where that is not known
+        (what its updaters move is `moved_by`'s to say)."""
         from palladion.mobject.membership import reachable
 
         family = reachable([h])
-        if any(mark.refuses("get_corner", h, x) for x, mark in self._marks(family)) or any(
-                self.plays > self.updated.get(id(x), self.plays) or _carries_updater(x) is not None
-                for x in _contributors(family)):
+        if any(mark.refuses("get_corner", h, x) for x, mark in self._marks(family)):
             return None
         return self._made_for_read(h, family, {})
+
+    def has_updaters(self, h) -> bool:
+        from palladion.mobject.membership import reachable
+
+        return any(id(x) in self.updated or "_updaters" in vars(x) for x in _contributors(reachable([h])))
+
+    def updated_since(self, h, since: int, leaf=None, order=None) -> list:
+        """The updaters that may have run on what a box of `h` goes by between the line that follows play
+        `since` and now, or the start of `leaf` in the play being taken (`order`, its): `(carrier, function,
+        site)` each."""
+        from palladion.animation.updaters import _events
+        from palladion.mobject.membership import reachable
+
+        from .order import Order, length
+
+        frame = self._scene().core.frame
+        now = self.plays - (leaf is not None)
+        if leaf is not None and order is None:
+            order = Order(self._play, self._scene().core)
+
+        def passes(play: int, item, end: int, at) -> bool:
+            """Whether time may pass from the line after `play`, or `item` of the play being taken, to the line
+            after `end`, or the start of `at` in the play being taken."""
+            if item is None and any(length(x, frame) != 0 for x in self._taken[max(play, since):end]):
+                return True
+            return at is not None and not order.no_sooner(at, self._play if item is None else item)
+
+        out = []
+        for x in _contributors(reachable([h])):
+            on, held = [], False  # what is attached, and whether it is suspended, as its calls and the items leave it
+            for play, kind, fn, site, item in (*((0, e.kind, e.fn, e.site, None) for e in _events(x)),
+                                               *self._items_on(x)):
+                here = item if play > now else None  # an item of the play being taken
+                if here is not None and order.listed(leaf.place, item):
+                    break
+                if kind == "add":
+                    on.append((x, fn, site, play, here))
+                elif kind == "resume":
+                    held, on = False, [(*u[:3], play, here) for u in on]
+                else:
+                    gone = [u for u in on if kind != "remove" or u[1] == fn]
+                    if play > since and not held:  # it ran until then
+                        out += [u for u in gone if passes(*u[3:], now if here is not None else play - 1, here)]
+                    if kind == "suspend":
+                        held = True
+                    else:
+                        on = [u for u in on if not any(u is g for g in gone)]
+            if not held:
+                lagged = leaf is not None and any(g.lag_ratio for g in leaf.groups)
+                out += [u for u in on if lagged or passes(*u[3:], now, None if leaf is None else leaf.place)]
+        return [u[:3] for u in out]
+
+    def _items_on(self, x):
+        """`(play, kind, function, site, item)` of each updater item that acts on `x`."""
+        from palladion.animation.updaters import _family
+
+        for play, item in self._schedule:
+            whole = item.kind in ("clear", "suspend", "resume") and item.recursive
+            if any(m is x for m in _family(item.mobject, whole)):
+                yield play, item.kind, item.update_function, item.site, item
+
+    def moved_by(self, h, updaters: list):
+        """The first of `updaters` that writes, or may write, where a part of `h` is, its size or its points:
+        `(carrier, function, site, whether that is known)`; None where they only paint."""
+        from palladion.animation.updaters import trace
+        from palladion.core.timing import FLICKS_PER_SECOND
+        from palladion.mobject.membership import reachable
+
+        family = reachable([h])
+        parts = {id(x.node) for x in family if x.node is not None}
+        above = {id(x.node) for x in _contributors(family)} - parts
+        for x, fn, site in updaters:
+            try:
+                writes = trace([fn], x, dt=self._scene().core.frame / FLICKS_PER_SECOND).writes.values()
+            except Exception:  # noqa: BLE001 - one that is only known as it runs
+                return x, fn, site, False
+            for w in writes:
+                if w.prop in _PAINTED:
+                    continue
+                node = w.node
+                if id(node) in above:
+                    return x, fn, site, True
+                while node is not None:
+                    if id(node) in parts:
+                        return x, fn, site, True
+                    node = node.parent
+        return None
 
     def _framed(self, play, leaves) -> None:
         """The camera's frame at the end of `play`: each of its animations in time order."""
@@ -1218,6 +1311,7 @@ class ScriptState:
             self._leaves(held, out, end=0.0, place=here)
             return
         if isinstance(item, _updaters._UpdaterItem):
+            self._schedule.append((self.plays, item))
             if isinstance(item, _updaters._AddUpdater):
                 from palladion.mobject.membership import reachable
 
