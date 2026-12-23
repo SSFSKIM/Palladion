@@ -381,8 +381,8 @@ TEST(TodaysGraph, TheIdsAKindReadsMoveNoNodeHashFrameKeyOrProductKey) {
                 "engine.view3d 6220f4a36fa9203514e250aada51b342c68254e1d7b185f8e1b9865607a5a739",
                 "engine.view3d be9848157b0faef8adc905cb286bfebbe262877433d58a36a9d4149c5f34042a",
                 "engine.view3d bc17c8324515dc0d4af1ab9bb752c6f1a29199f36ada76d433343486551c89a4",
-                "engine.composite 9c2b4b06bdbc7c4a1bdfad6463703aa547db8f25a9583f3ccacab74c0454c051",
-                "engine.out.rgba8 b9fb058408e66f3dd9b1c5179069a6dadb95e34abe47fd2f7fc61e612178e682",
+                "engine.composite afb4dd63c48243ffddf3c1e555ded2cafc892fbbe2e255ed25c0a2d9ea3c2f20",
+                "engine.out.rgba8 baa97b7f432465070b5cdf611ef06be78aa8dc28b111fa7e1386735d058b01ae",
                 "frame ccd80c08f25bb6ec3470d393570b4b70bce08b68fa811f3ab9dbb11bd2ed3ff8",
                 "product 2fcb57b0f8f92bceb7665c218405c930b8cd9eb716ec13818875b3f7c915b5e0",
                 "product d25b34ba87858f22685e06ce1549fe8263e10cd5a1b2f0173e1110aef9575e9a",
@@ -407,7 +407,7 @@ TEST(TodaysGraph, TheIdsAKindReadsMoveNoNodeHashFrameKeyOrProductKey) {
                 "engine.view3d c9b81b88c5ad016aa5640fb0d2709dff1c1445fa5efee50a54b037b94668298d",
                 "engine.view3d 410eb3b5784be7f7c28c9a56bfafd10e897a180d164d26c8d8126e28da2ed2ca",
                 "engine.view3d f2b901e540d62ba887e65400d2a261984654edbdef54da7f52881c98421ceeb6",
-                "engine.composite 65b86cabe357741a236e8c051e19025a469b85bb5840065596f77e0a49f079ed",
+                "engine.composite 3c1756e74583b3f536c71b50c0ae16dcf6545122cffc66c12a6ad2d645cc614e",
             }));
 }
 
