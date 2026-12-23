@@ -127,6 +127,7 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
     f.camera = view3d::surface_camera(d.view->steps[std::min<std::size_t>(ask->step, d.view->steps.size() - 1)], ask->width, ask->height);
     put_lamps(d, {{lamps.begin(), lamps.begin() + std::min<std::size_t>(lamps.size(), kNodeLamps)}, ask->step, ask->whole}, f);
     const auto through = lets_through(*d.scene3);
+    std::ranges::fill(f.glass_lo, -1e30f), std::ranges::fill(f.glass_hi, 1e30f);  // asked everywhere: it is what the box is checked by
     f.solid = through.empty() || c.nodes[0]->inputs.at(1).size() == 2;
     std::memcpy(c.stream[0].data(), &f, sizeof f);
     if (!through.empty()) std::memcpy(c.stream[0].data() + sizeof f, through.data(), through.size() * 4);

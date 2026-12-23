@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <vector>
 
+#include "palladion/render/rays/rays.h"
 #include "palladion/render/shadows/shadows.h"
 #include "palladion/render/view3d/prepare.h"
 
@@ -41,6 +42,8 @@ struct Asked {
 };
 void put_lamps(const scene::FrameDescription&, const Asked&, Frame&);
 void put_points(std::uint32_t shared, Frame&);
+/// Where what is translucent lies: of a frame's casters, by the CPU's data of them.
+void put_glass(const rays::FrameData*, Frame&);
 /// By draw, what a translucent caster lets through; empty where none is.
 std::vector<float> lets_through(const scene::Scene3&);
 
