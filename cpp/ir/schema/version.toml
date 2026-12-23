@@ -16,4 +16,4 @@
 # 41: a Surface's colour by value (ColorBy, SurfaceValue, PaletteStop, Baked.color_ranges), and a mesh's values and
 #     colours per vertex.
 version = 41
-fingerprint = "66fb707038c494723b4c4c41b0b000608ea655f293c93000589f6ab8af8e4941"
+fingerprint = "dc0268038728235ee0f851bd9cadc6665fcc3eb986f8b53b9a7516224b003c2d"
