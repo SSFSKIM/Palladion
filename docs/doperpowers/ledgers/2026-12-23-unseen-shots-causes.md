@@ -16,7 +16,7 @@ Seconds are wall time of `palladion master` for the whole shot, 1080p, `--no-cac
 | `container_port` | 54 | 38 | About 200 formula surfaces a frame, each a shared product of its own. The loop looks each one up in a list while it holds both engine locks (`Engine::keeps`, `cpp/render/loop/src/engine.cpp:1665` on the 47th) | One node for all of a frame's formula surfaces | cinematic-rendering | #869 | **8.8** |
 | `kirchhoff` | 41 | 31 | The same, 178 to 363 formula surfaces a frame. Here the graph's instantiation and the lookups cost more than the list | The same | cinematic-rendering | #869 | **3.5** |
 | `reading_room` | 35 | 32 | 490 to 664 see-through surfaces a frame, most of them films of light at opacity 0.01, since the scene has no lamps. The GPU lists and sorts every one | Light that only adds needs no list; or true lamps | none yet | none | 31, unchanged. Limits: 1.0 to 1.2 ms a frame instead of 9.7, about 4 s |
-| `saddle` | 15 | – | A few see-through surfaces take the whole picture off the fused path (about 0.8 ms), then lists and sorting. Behind it, 4,400 opaque objects a frame that are recorded and described one by one | Keep tiles without see-through surfaces on the fused path; still objects in shared runs | none yet; #870 for the objects | none; #870 is meant for the 49th | 12.6 on the 48th. Limits: 1.4 to 1.6 ms a frame, about 5 s |
+| `saddle` | 15 | – | See-through surfaces, 111 to 173 a frame over few pixels: they take the whole picture off the fused path (about 0.8 ms), then come lists and sorting. Behind it, 4,400 opaque objects a frame that are recorded and described one by one | Keep tiles without see-through surfaces on the fused path; still objects in shared runs | none yet; #870 for the objects | none; #870 is meant for the 49th | 12.6 on the 48th. Limits: 1.4 to 1.6 ms a frame, about 5 s |
 | `hub_gear` | 12 | – | See-through surfaces: 100 rings of road glow over most of the screen, then the fading bicycles | As for `reading_room` | none yet | none | Not timed after. Limits: 0.9 to 1.2 ms a frame, about 4 s |
 | `forces` | 8.5 | – | See-through electron clouds in about half of the shot: 1.8 to 1.9 ms a frame there, 0.7 to 0.9 elsewhere | As for `saddle` | none yet | none | 5.8 on the 48th. Limits: about 3 s |
 | `orbits` | 5.5 | – | The GPU draws the planet's stack of about 200 shapes in every picture (`coverage2d.batches`, 0.52 to 0.63 of 1.2 to 1.5 ms). Not tested by removing it | Keep still 2D layers between pictures | 2D renderer | none | 5.2 on the 48th |
@@ -29,7 +29,7 @@ What the authors wrote is fair in every shot. Formula surfaces, stacked transluc
 
 ## The causes across shots
 
-The weight of a cause is how far its shots lie over their aim, scaled to five minutes of video. For the four 3D shots the aim is the 60 s set for light with motion blur, though these shots have neither shadows nor blur, so their weight is understated.
+The weight of a cause is how far its shots lie over their aim, scaled to five minutes of video. For the four 3D shots the aim is the 60 s set for light with motion blur, though neither is built yet, so their weight is understated.
 
 | Cause | Shots | Over the aim, reading | Still over, after what is measured above |
 |---|---|---:|---:|
