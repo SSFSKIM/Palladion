@@ -304,6 +304,7 @@ class CaptureList final : public gpu::List {
   gpu::PassEncoder* native(std::uint32_t, gpu::NativeSafety) override { return nullptr; }
   bool copy(std::uint32_t, std::uint64_t, std::uint64_t, std::uint64_t, std::uint32_t, std::uint32_t) override { return false; }
   bool fill(std::uint32_t, std::uint64_t, std::uint64_t, std::uint32_t) override { return false; }
+  gpu::PassEncoder* build(std::uint32_t) override { return nullptr; }
   bool handOff(std::uint32_t) override { return false; }
   bool timestamp(std::uint32_t) override { return false; }
   bool end() override { return true; }

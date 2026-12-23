@@ -91,7 +91,8 @@ EncoderUse encoderUseOf(const PassGraph& g, uint32_t pass, DeviceClass c) {
     switch (g.passes[pass].kind) {
         case PassKind::Compute:
         case PassKind::Copy:
-        case PassKind::Fill: return EncoderUse::SharesCompute;
+        case PassKind::Fill:
+        case PassKind::Build: return EncoderUse::SharesCompute;
         case PassKind::Render: return EncoderUse::OwnRender;
         case PassKind::Native: return nativeIsRender(g, pass) ? EncoderUse::OwnRender : EncoderUse::OwnCompute;
         case PassKind::Timestamp: return EncoderUse::EndsEncoder;
@@ -139,10 +140,10 @@ private:
         uint32_t next = 0;
         for (uint32_t p = 0; p < g_.passes.size(); ++p) {
             const PassDecl& d = g_.passes[p];
-            if (uint32_t(d.kind) > uint32_t(PassKind::Timestamp)) return fail(0, pass(p) + " has an unknown kind");
+            if (uint32_t(d.kind) > uint32_t(PassKind::Build)) return fail(0, pass(p) + " has an unknown kind");
             if (d.firstUse != next) return fail(0, pass(p) + "'s uses do not follow the previous pass's");
             if (uint64_t(d.firstUse) + d.useCount > g_.uses.size()) return fail(0, pass(p) + "'s uses run past the graph's");
-            if (d.flags & ~uint32_t(kPassNoAddress | kPassIndexPinned)) return fail(0, pass(p) + " has an unknown flag");
+            if (d.flags & ~uint32_t(kPassNoAddress | kPassIndexPinned | kPassBuildPinned)) return fail(0, pass(p) + " has an unknown flag");
             next = d.firstUse + d.useCount;
         }
         if (next != g_.uses.size()) return fail(0, "a use belongs to no pass");
@@ -154,14 +155,16 @@ private:
                 return fail(8, "use " + std::to_string(i) + " of " + slot(u.slot) +
                                    " names kStageIndex: an indexed draw reads its indices from a pinned resident range "
                                    "(kPassIndexPinned); its slot source is not built");
-            if (u.stages & ~kStagesPhase1)
+            if (u.stages & ~(kStagesPhase1 | kStageStructure))
                 return fail(8, "use " + std::to_string(i) + " of " + slot(u.slot) + " names a stage Phase 1 does not have");
         }
         for (uint32_t s = 0; s < g_.slots.size(); ++s) {
             const SlotDecl& d = g_.slots[s];
-            if (uint32_t(d.own) > uint32_t(Ownership::EncoderSurface) || uint32_t(d.kind) > uint32_t(SlotKind::Texture) ||
+            if (uint32_t(d.own) > uint32_t(Ownership::EncoderSurface) || uint32_t(d.kind) > uint32_t(SlotKind::Structure) ||
                 uint32_t(d.memory) > uint32_t(Memory::Readback))
                 return fail(0, slot(s) + " has an unknown ownership, kind or memory");
+            if (d.kind == SlotKind::Structure && d.own == Ownership::EncoderSurface)
+                return fail(0, slot(s) + " is an encoder surface that holds acceleration structures");
             if (d.memory != Memory::Scratch && !(d.own == Ownership::FrameLocal && d.kind == SlotKind::Bytes))
                 return fail(0, slot(s) + " names a memory, which only a frame-local byte slot has");
         }
@@ -222,18 +225,31 @@ private:
                     return void(fail(8, where + ": a target stage needs a texture slot"));
                 if ((x.stages & kStageIndirect) && (x.access != Access::Read || s.kind != SlotKind::Bytes))
                     return void(fail(8, where + ": indirect arguments are a Read of a byte slot"));
+                if ((x.stages & kStageStructure) && d.kind != PassKind::Build)
+                    return void(fail(8, where + ": the structure stage is a Build pass's only"));
+                if (s.kind == SlotKind::Structure && d.kind != PassKind::Build &&
+                    (x.stages != kStageCompute || x.access != Access::Read))
+                    return void(fail(8, where + ": outside a Build pass an acceleration structure is a Read at the "
+                                                "compute stage (rays are asked from compute kernels only)"));
+                if (d.kind == PassKind::Build && (x.stages & kStageCopy) &&
+                    (x.stages != kStageCopy || x.access != Access::Write || s.kind != SlotKind::Bytes))
+                    return void(fail(8, where + ": at the copy stage a Build pass writes compacted sizes, a Write of a "
+                                                "byte slot at that stage alone"));
                 uint32_t allowed = kStagesPhase1;
                 switch (d.kind) {
                     case PassKind::Compute: allowed = kStageCompute | kStageIndirect; break;
                     case PassKind::Render: allowed = kRenderStages; break;
                     case PassKind::Copy:
                     case PassKind::Fill: allowed = kStageCopy; break;
+                    case PassKind::Build: allowed = kStageStructure | kStageCopy; break;
                     default: break;
                 }
                 if (x.stages & ~allowed) return void(fail(8, where + " names a stage its pass's kind does not have"));
             }
             if ((d.flags & kPassIndexPinned) && d.kind != PassKind::Render)
                 return void(fail(8, pass(p) + " is flagged kPassIndexPinned: only a Render pass draws indexed"));
+            if ((d.flags & kPassBuildPinned) && d.kind != PassKind::Build)
+                return void(fail(8, pass(p) + " is flagged kPassBuildPinned: only a Build pass builds"));
             if (d.kind == PassKind::Timestamp && d.useCount != 0) return void(fail(8, pass(p) + ": a timestamp has no use"));
             if (d.kind == PassKind::Fill &&
                 (d.useCount != 1 || u[0].access != Access::Write || g_.slots[u[0].slot].kind != SlotKind::Bytes))

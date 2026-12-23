@@ -745,7 +745,7 @@ public:
     //    flight (a ticket on the root's marks, which that resize moves as it returns, however it returns, so it is
     //    called then). A resize called from a callback the first resize's return runs (a waiter it calls) finds no
     //    resize in flight: its exit has ended by then;
-    //  - Never: the product is Complete or Refused, the component is not a byte component, the size is zero, more
+    //  - Never: the product is Complete or Refused, the component is a texture, the size is zero, more
     //    than the budget can ever hold, or the device's final refusal.
     virtual Refusal resize(size_t component, uint64_t bytes, Lineage retryOf = {}) = 0;
 };
@@ -1435,6 +1435,8 @@ struct BottomBuild;  // a Build pass's work (Rays, below)
 struct TopBuild;
 struct StructurePlace;
 
+constexpr uint32_t kCompactedSizesPerList = 1024;
+
 // One open pass. Opening a pass records the dependency derived for it.
 class PassEncoder {
 public:
@@ -1495,7 +1497,8 @@ public:
     virtual void buildBottom(std::span<const BottomBuild>) = 0;
     virtual void buildTop(const TopBuild&) = 0;
     // The bytes each of `from`, built with StructureDesc::compact, takes once compacted: a uint64 each, in order, from
-    // `offset` (a multiple of 8) of `use`, a Write of a byte slot at kStageCopy (a Readback slot, normally).
+    // `offset` (a multiple of 8) of `use`, a Write of a byte slot at kStageCopy (a Readback slot, normally). At most
+    // kCompactedSizesPerList in one list.
     virtual void compactedSizes(std::span<const StructurePlace> from, uint32_t use, uint64_t offset) = 0;
     // A copy of `from` that takes `into.bytes`, at least its compacted size; `from` may go once this pass has run. A
     // bottom-level structure built with StructureDesc::refit can still be refitted from its copy.
@@ -1628,10 +1631,11 @@ struct IndexSource {
 // orders it or keeps their memory. The layer refuses a segment one of whose passes leaves one out, by both names.
 //
 // A top-level structure holds its bottom-level ones' addresses. One kept beyond its graph (a kept slot, a product)
-// stays true because the layer remembers what it names: a graph that reads it is refused unless it binds the same
-// memory. So its owner keeps the bottom-level products as long as the top-level one. A product may name products
-// only. Building or refitting a bottom-level structure where it stands makes every top-level one that names it stale:
-// build that again before asking it.
+// stays true because the layer remembers what it names, by identity and not by address: a graph that asks rays of it is
+// refused unless it binds the very products and kept slots it was built from. Another product in the same memory, or
+// the same one produced again, is not that. So its owner keeps those as long as it, and a product's structure may name
+// products' only. A kept slot that a later graph writes no longer holds what was named, whichever structure in it was
+// written: build the top-level one again. Inside one graph that is the graph's to do, and the layer does not see it.
 //
 // Hits. How a structure is laid out inside may differ from build to build, and so may the order in which a query meets
 // triangles that are not opaque. The nearest hit's distance does not depend on it. Which of two triangles at exactly
@@ -1639,8 +1643,17 @@ struct IndexSource {
 // query offers each triangle that is not opaque once a ray at most, some of them past the nearest hit found in the end:
 // what adds up over them must not depend on their order.
 //
+// Buffers. On a device opened for rays every buffer of the kinds a structure or a build may use is made for it: a
+// frame's scratch and products can hold structures and feed builds, and resident ranges of either usage and Stream
+// memory can feed them. So memory passes from one use to another by kind and size as it does without rays. Every such
+// buffer starts at a multiple of structureAlign, and so does every slot and component in it.
+//
 // On Metal, when it is built: a structure is an object placed in a heap, not a range of a buffer, which is why it is
 // named by place and never by address, why its alignment is a fact, and why no pass copies or fills it.
+
+// Why a device with these facts has no rays, by name (empty where it has them): for a pass that states its need of them
+// as its preset is resolved, and the text of every refusal above.
+std::string rayRefusal(const DeviceFacts&);
 
 // One set of triangles, as its build's size depends on it.
 struct TriangleDesc {

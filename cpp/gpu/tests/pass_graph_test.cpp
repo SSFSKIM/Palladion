@@ -501,8 +501,44 @@ TEST(Validate, TheIndexPinnedFlagIsARenderPasssOnly) {
     EXPECT_EQ(validate(graph(PassKind::Render, kPassIndexPinned | kPassNoAddress)), "");
     expectRule(graph(PassKind::Compute, kPassIndexPinned), 8);
     expectRule(graph(PassKind::Native, kPassIndexPinned), 8);
-    expectRule(graph(PassKind::Render, 1u << 2), 0);  // still an unknown flag
+    expectRule(graph(PassKind::Render, 1u << 3), 0);  // still an unknown flag
     EXPECT_NE(shapeOf(graph(PassKind::Render, kPassIndexPinned)), shapeOf(graph(PassKind::Render, 0)));
+}
+
+TEST(Validate, BuildPassesAndStructureSlots) {
+    auto graph = [](PassKind k, std::initializer_list<U> uses, uint32_t flags = 0) {
+        Builder b;  // 0, 1: structures; 2, 3: bytes; all written first
+        b.structure(), b.structure(), b.scratch(), b.scratch();
+        b.build({{0, W, kStageStructure}, {1, W, kStageStructure}, {2, W, kStageStructure}, {3, W, kStageStructure}});
+        b.pass(k, uses, flags);
+        return b.build();
+    };
+    expectValid(graph(PassKind::Build, {{0, W, kStageStructure}, {1, R, kStageStructure}, {2, R, kStageStructure}, {3, RW, kStageStructure}}));
+    expectValid(graph(PassKind::Build, {{0, RW, kStageStructure}}, kPassBuildPinned));
+    expectValid(graph(PassKind::Build, {{0, R, kStageStructure}, {2, W, kStageCopy}}));
+    expectValid(graph(PassKind::Compute, {{0, R, kStageCompute}, {2, W, kStageCompute}}));
+    expectRule(graph(PassKind::Compute, {{0, W, kStageCompute}}), 8);
+    expectRule(graph(PassKind::Compute, {{0, R, kStageCompute}}, kPassBuildPinned), 8);
+    expectRule(graph(PassKind::Compute, {{2, R, kStageStructure}}), 8);
+    expectRule(graph(PassKind::Render, {{0, R, kStageFragment}}), 8);
+    expectRule(graph(PassKind::Copy, {{0, R, kStageCopy}, {2, W, kStageCopy}}), 8);
+    expectRule(graph(PassKind::Build, {{0, W, kStageStructure}, {2, R, kStageCompute}}), 8);
+    expectRule(graph(PassKind::Build, {{0, W, kStageStructure}, {2, R, kStageCopy}}), 8);
+    expectRule(graph(PassKind::Build, {{0, W, kStageCopy}}), 8);
+    // A structure is no more read before it was built than a byte slot is before it was written.
+    Builder unbuilt;
+    unbuilt.compute({{unbuilt.structure(), R, kStageCompute}});
+    expectRule(unbuilt.build(), 3);
+    PassGraph surface = graph(PassKind::Compute, {{0, R, kStageCompute}});
+    surface.slots[1].own = Ownership::EncoderSurface;
+    expectRule(surface, 0);
+    PassGraph memory = graph(PassKind::Compute, {{0, R, kStageCompute}});
+    memory.slots[0].memory = Memory::Readback;
+    expectRule(memory, 0);
+    PassGraph bytes = graph(PassKind::Compute, {{0, R, kStageCompute}});
+    bytes.slots[1].kind = SlotKind::Bytes;
+    EXPECT_NE(shapeOf(graph(PassKind::Compute, {{0, R, kStageCompute}})), shapeOf(bytes));
+    EXPECT_EQ(encoderUseOf(graph(PassKind::Build, {{0, W, kStageStructure}}), 1, DeviceClass::AppleTile), EncoderUse::SharesCompute);
 }
 
 }  // namespace

@@ -44,6 +44,16 @@ public:
         s.texture.format = f, s.texture.width = w, s.texture.height = h, s.texture.usage = kTexStorage | kTexColorTarget;
         return add(s);
     }
+    uint32_t structure(uint64_t bytes = 256, uint32_t key = ~0u) {
+        SlotDecl s;
+        s.kind = SlotKind::Structure, s.bytes = bytes, s.key = key == ~0u ? nextKey_++ : key;
+        return add(s);
+    }
+    uint32_t structureProduct(bool produced, uint64_t bytes = 256) {
+        const uint32_t s = product(produced, bytes);
+        slot(s).kind = SlotKind::Structure;
+        return s;
+    }
     uint32_t add(const SlotDecl& s) {
         g.slots.push_back(s);
         return uint32_t(g.slots.size() - 1);
@@ -60,6 +70,7 @@ public:
     }
     uint32_t compute(std::initializer_list<U> uses, uint32_t flags = 0) { return pass(PassKind::Compute, uses, flags); }
     uint32_t render(std::initializer_list<U> uses, uint32_t flags = 0) { return pass(PassKind::Render, uses, flags); }
+    uint32_t build(std::initializer_list<U> uses, uint32_t flags = 0) { return pass(PassKind::Build, uses, flags); }
     uint32_t copy(uint32_t from, uint32_t to) {
         return pass(PassKind::Copy, {{from, Access::Read, kStageCopy}, {to, Access::Write, kStageCopy}});
     }
