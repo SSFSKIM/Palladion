@@ -1,5 +1,6 @@
 // What a draw paints a pixel with, and how that meets what lies below: the scalar definition, which the kernels repeat
-// in coverage2d_paint.slang. Integers only, so that every executor has the same bits.
+// in coverage2d_paint.slang. Coverage and blends are integers; a gradient and a picture are read in binary32 by single
+// operations that every device rounds alike, in one order. So every executor has the same bits.
 //
 //  * A draw has one colour at a pixel, taken at its centre and scaled by the opacity. A gradient's is its list's, straight
 //    between two entries. Where the pixel, seen along the gradient, meets a hard stop (or any entry, for a gradient
@@ -30,10 +31,11 @@ struct ColourList {
   std::vector<uint32_t> words;
   ir::Hash stops;
   schema::Spread spread;
-  bool opaque = false;
+  bool opaque = false, hard = false;  // has it a hard stop?
+  uint32_t bits = 0;                  // PLACE_BITS
+  float fine = 0;                     // with a reach past this a pixel needs the mean at every corner, else at hard stops alone
+  C4 first, last, mean;               // before the first stop, after the last, and over the whole period
   uint32_t entries() const { return words[LIST_ENTRIES]; }
-  C4 end(bool last) const;  // before the first stop or after the last
-  C4 mean() const;
 };
 // The straight pieces keep within a quarter of a code of 1023 of the colours between two stops. Kept for the lists used
 // last, so a list that holds still is made once. Any thread.
