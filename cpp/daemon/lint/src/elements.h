@@ -22,9 +22,12 @@ inline bool one_of(std::string_view name, std::initializer_list<std::string_view
 // What of the package the checks need, by node index.
 struct Elements {
   const flatbuffers::Vector<flatbuffers::Offset<S::Node>>& nodes;
-  std::vector<std::vector<std::uint32_t>> children;  // but for clips and masks, whose ink nobody sees
+  // What is painted: but for clips, masks and the sources of pictures, whose own ink nobody sees.
+  std::vector<std::vector<std::uint32_t>> children;
   std::vector<std::uint32_t> roots;
+  std::vector<char> unpainted;  // is, or lies in, one of those: it shows in what it does to others
   std::vector<std::int32_t> text;  // the text a node is ink of (its own index for a whole one), or -1
+  std::vector<std::int32_t> whole; // the same, and for a box a text was given that text
   std::vector<std::int32_t> axes;  // the outermost axes or number line it belongs to, or -1
   std::vector<char> grid;          // a line of a plane's grid
   std::vector<char> into_text;     // a morph that ends as part of a text
@@ -35,6 +38,8 @@ struct Elements {
     const std::uint32_t n = nodes.size();
     children.resize(n);
     text.assign(n, -1);
+    whole.assign(n, -1);
+    unpainted.assign(n, 0);
     axes.assign(n, -1);
     grid.assign(n, 0);
     into_text.assign(n, 0);
@@ -42,16 +47,18 @@ struct Elements {
     for (std::uint32_t i = 0; i < n; ++i) {
       const S::Node& x = *nodes[i];
       const std::int32_t up = x.parent();
-      if (up < 0)
-        roots.push_back(i);
-      else if (x.part() == S::Part::Content)
-        children[std::size_t(up)].push_back(i);
+      unpainted[i] = x.part() != S::Part::Content || (up >= 0 && unpainted[std::size_t(up)]);
+      if (x.part() == S::Part::Content) up < 0 ? roots.push_back(i) : children[std::size_t(up)].push_back(i);
       const std::string_view type = x.type_name() ? x.type_name()->string_view() : "";
       if (up >= 0) text[i] = text[std::size_t(up)], axes[i] = axes[std::size_t(up)];
       // A number is a group of digits, a paragraph a group of lines: the outermost is the text.
       if (text[i] < 0 && (x.kind_type() == S::NodeKind::Text || x.kind_type() == S::NodeKind::Equation ||
                           one_of(type, {"DecimalNumber", "Integer", "Variable", "Paragraph", "MathTex", "Tex", "Text"})))
         text[i] = std::int32_t(i);
+      whole[i] = text[i];
+      // A box a text was given is a shape: letters are not struck where it is, but hidden from what is behind.
+      if (text[i] >= 0 && text[i] != std::int32_t(i) && x.kind_type() == S::NodeKind::Path2D && type.ends_with("Rectangle"))
+        text[i] = -1;
       const bool line = one_of(type, {"NumberLine", "UnitInterval"});
       if (axes[i] < 0 && (line || one_of(type, {"Axes", "ThreeDAxes", "NumberPlane", "ComplexPlane", "PolarPlane"})))
         axes[i] = std::int32_t(i);
@@ -73,7 +80,7 @@ struct Elements {
         if (const auto* m = path->source_as_Morph()) {
           help(i), help(m->source()), help(m->target());
           // What a transform into a text draws, and goes on drawing after it, is that text.
-          if (m->target() < n && text[m->target()] >= 0) text[i] = text[m->target()], into_text[i] = 1;
+          if (m->target() < n && text[m->target()] >= 0) text[i] = whole[i] = text[m->target()], into_text[i] = 1;
         }
       if (const auto* a = nodes[i]->avoid(); a && a->obstacles())
         for (std::uint32_t o : *a->obstacles()) help(o);
@@ -82,16 +89,29 @@ struct Elements {
       if (nodes[i]->parent() >= 0 && helper[std::size_t(nodes[i]->parent())] == 2) helper[i] = 2;
   }
 
+  // Whether a text of an axis is its name and not one of the numerals along it.
+  bool names_axis(std::uint32_t i) const {
+    return axes[i] >= 0 && nodes[i]->parent() >= 0 && one_of(type_of(nodes[i]->parent()), {"Axes", "ThreeDAxes"}) &&
+           !one_of(type_of(std::int32_t(i)), {"DecimalNumber", "Integer"});
+  }
+
   std::string_view type_of(std::int32_t i) const {
     const auto* t = nodes[std::uint32_t(i)]->type_name();
     return t ? t->string_view() : std::string_view("element");
   }
 
+  // Whether a text is a number that may show other digits than its source's first.
+  bool live(std::uint32_t i) const {
+    return std::any_of(children[i].begin(), children[i].end(), [&](std::uint32_t g) {
+      const auto* glyph = nodes[g]->kind_as_Glyph();
+      return glyph && glyph->alternates() && glyph->alternates()->size();
+    });
+  }
+
   // What a text says, as its source has it. Empty for a live number, whose source holds every digit
   // it may show, and for what is no text.
   std::string words(std::uint32_t i) const {
-    for (std::uint32_t g : children[i])
-      if (const auto* glyph = nodes[g]->kind_as_Glyph(); glyph && glyph->alternates() && glyph->alternates()->size()) return "";
+    if (live(i)) return "";
     if (const auto* t = nodes[i]->kind_as_Text(); t && t->source()) return t->source()->str();
     if (const auto* e = nodes[i]->kind_as_Equation(); e && e->source()) return e->source()->str();
     return "";

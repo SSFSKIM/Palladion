@@ -63,6 +63,7 @@ gpu::PassEncoder* RecordContext::open() const {
   switch (p.kind) {
     case gpu::PassKind::Compute: return list.compute(pass);
     case gpu::PassKind::Native: return list.native(pass);
+    case gpu::PassKind::BuildStructures: return list.build(pass);
     case gpu::PassKind::Render: {
       // In fixed storage: recording runs on many threads at once, and a pass has at most one attachment per use.
       std::array<gpu::Attachment, 16> fixed;

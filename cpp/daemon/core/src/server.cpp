@@ -160,6 +160,7 @@ class Server {
   std::uint64_t next_conn_ = 1;
   Clock::time_point last_activity_ = Clock::now();
   bool stopping_ = false;
+  bool begun_ = false;  // JobRegistry::beside_the_first_job
   const char* stopping_why_ = "the shutdown job";
   // After a job that did not end: how long its client may take to read the answer. The daemon must
   // go, since what is stuck in it still uses a core.
@@ -260,6 +261,10 @@ void Server::dispatch(std::uint64_t id, Conn& c, Pending p) {
       send_result(c, p.request, wire::JobStatus::BadPayload, "a root that is not absolute: " + root->native(), nullptr);
       return;
     }
+  }
+  if (!begun_ && !p.roots.cache.empty()) {
+    begun_ = true;
+    if (const auto& begin = o_.jobs->at_first_job()) begin(p.roots.cache, o_.build_id);
   }
   c.request = p.request;
   c.withdrew = false;
