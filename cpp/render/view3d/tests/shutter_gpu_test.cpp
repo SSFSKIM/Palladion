@@ -106,7 +106,7 @@ TEST(ShutterGpu, AStillSceneUnderALightThatDimsIsOneViewUnderItsMean) {
     }
     std::printf("[shutter] dimming light: %zu of %zu values differ, at most by %d\n", differ, one.size(), most);
     EXPECT_LE(most, 1);  // the steps' radiances are each rounded once
-    EXPECT_GT(rms(one, draw(held)), 1.);
+    EXPECT_GT(rms(one, draw(held)), 5.);  // the light shows
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
