@@ -62,6 +62,7 @@ EM_PER_FONT_SIZE = 1 / 72
 # Manim's default `line_spacing`, which the typesetting library sets lines at, and the size Manim counts it
 # in, `font_size / 4.8` points where an em is `font_size / 3.6` (`MANIM_LINE_GAP`, text.rs).
 _LINE_SPACING, _SIZE_PER_EM = .3, 3.6 / 4.8
+_STYLE = frozenset(("fill_color", "fill_opacity", "stroke_color", "stroke_width", "stroke_opacity"))
 
 
 class TextGlyph(TypesetGlyph):
@@ -107,8 +108,9 @@ class Text(GlyphTypeset):
                  "out of what a later animation acts on, use a VGroup of the letters wanted")
 
     def __init__(self, text: str, *, font_size: float = 48, color=WHITE, font: str = "", weight=NORMAL,
-                 slant=NORMAL, line_spacing: float = -1, key: str | None = None,
+                 slant=NORMAL, line_spacing: float = -1, z_index: float = 0, key: str | None = None,
                  glyph_trim_mode: str = "proportion", **manim):
+        style = {name: manim.pop(name) for name in _STYLE & manim.keys()}
         for name in manim:  # Manim's other arguments: refused, by the form here where there is one
             form = f": write {_MANIM_ARGUMENTS[name]}" if name in _MANIM_ARGUMENTS else ""
             raise TypeError(f"Text takes no {name}={form}")
@@ -132,6 +134,10 @@ class Text(GlyphTypeset):
         self._parts = []
         self._selections_hear = True
         self._self_ref = Ref(self)
+        if style:
+            self.set_style(**style)
+        if z_index:
+            self.z_index = z_index
         self.line_spacing = line_spacing
         self._space_lines()
         if "\n" in text and self._further():

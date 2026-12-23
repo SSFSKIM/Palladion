@@ -81,3 +81,14 @@ def test_a_container_that_breaks_the_text_by_its_own_width_refuses_the_distance_
     for text in (WORDS, "nab\nnab"):
         with pytest.raises(ValueError, match=r"line_spacing=1 is not kept there: place it in an area"):
             column(text, width=5)
+
+
+def test_a_text_takes_its_layer_and_its_outline_where_it_is_made():
+    """`MathTex` took `z_index=`; `Text` refused every one of these."""
+    t = P.Text("nab", z_index=2, fill_opacity=.5, stroke_color=P.RED, stroke_width=2, stroke_opacity=.7)
+    assert t.z_index == 2 and t.node.z_index == 2
+    assert (t.get_fill_opacity(), t.get_stroke_width(), t.get_stroke_opacity()) == (.5, 2, .7)
+    assert t[0].node.z_index == 2 and t[0].get_stroke_width() == 2
+    assert P.Text("nab", color=P.RED, fill_color=P.BLUE).get_fill_color() == P.Color(P.BLUE)
+    with pytest.raises(TypeError, match="Text takes no line_width"):
+        P.Text("nab", line_width=2)
