@@ -78,7 +78,11 @@ void storePixel(uint4 words[4], int2 p, uint front, bool again = false) {
         }
     }
     gRes.outOW.Store(p, ow);
+#ifdef VIEW_LIT
+    gRes.outS.Store(p, float4(sm, ow.w));  // for a reader of light alone, the coverage beside it (regions/shutter.slang)
+#else
     gRes.outS.Store(p, float4(sm, 0.0));
+#endif
     gRes.outEdge.Store(p, edge);
     if (gRes.entities != nullptr && !(again && front == kNoDraw))
         gRes.outEntity.Store(p, front != kNoDraw ? gRes.entities[entitySlot(front)] : 0u);

@@ -203,6 +203,37 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
         return shadows::add_shares(b, *description, surfaces, scenes, step, whole);
       };
   }
+  regions::ResourceFn resources = resources_of(workers_->scene);
+  regions::Producers data;
+  const auto failed = [&](const std::exception& e) {
+    // The mesh's loader names the content. Add its package draw(s) to the
+    // diagnostic only; never use diagnostic text to decide what to run.
+    std::string why = e.what();
+    const auto& draws = description->scene3->draws;
+    for (std::size_t i = 0; i < draws.size(); ++i)
+      if (draws[i].kind == scene::Draw3::Kind::Mesh && why.contains(draws[i].mesh.hex()))
+        why += " (draw " + std::to_string(i) + ", entity " + std::to_string(draws[i].entity) + ")";
+    // What the frame holds is refused by the first two and by std::runtime_error.
+    result->fault = !dynamic_cast<const std::invalid_argument*>(&e) && !dynamic_cast<const std::length_error*>(&e) &&
+                    !dynamic_cast<const std::runtime_error*>(&e);
+    return refuse("frame preparation failed: " + why);
+  };
+  const auto view_of = [&] {
+    if (!data.view) data.view = std::make_shared<const view3d::FrameData>(description, settings, resources, *store_);
+    return data.view;
+  };
+  // How far a moving frame's two views reach past it is known before they are nodes.
+  if (looked_up(*description, roots) && (roots.lit || roots.wide[0]) && registry_->kind(view3d::kShutterLookup) &&
+      view3d::lookup_draws(*description, settings.output_width, settings.output_height)) {
+    try {
+      data.shutter = std::make_shared<const view3d::ShutterData>(view_of(), true);
+      roots.wide = {settings.output_width + 2 * data.shutter->margin, settings.output_height + 2 * data.shutter->margin};
+    } catch (const std::exception& e) {
+      return failed(e);
+    }
+  } else {
+    roots.wide = {};
+  }
   graph::BuildResult built;
   try {
     built = graph::build_today(*description, *registry_, roots);
@@ -218,8 +249,6 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
   result->fault = !shaped.plan;  // every refusal of the lowering is a defect (graph/plan.h, Lowered)
   if (!shaped.plan) return refuse("graph lowering failed: " + shaped.error);
 
-  regions::ResourceFn resources = resources_of(workers_->scene);
-  regions::Producers data;
   const auto& nodes = built.graph->nodes();
   const bool in_3d = std::ranges::any_of(
       nodes, [](const auto& n) { return view3d::reads_view(n.kind->id); });
@@ -236,8 +265,7 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
       }
       if (node.kind->id == graph::kExprSurface && !data.expressions)
         data.expressions = exprnodes::FrameData::make(*description, workers_->formulas);
-      if (view3d::reads_view(node.kind->id) && !data.view)
-        data.view = std::make_shared<const view3d::FrameData>(description, settings, resources, *store_);
+      if (view3d::reads_view(node.kind->id)) view_of();
       if (node.kind->id == view3d::kShutter) data.shutter = std::make_shared<const view3d::ShutterData>(data.view);
     }
     if (!casters.empty())
@@ -252,17 +280,7 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
     result->context = std::make_shared<const regions::FrameContext>(description, settings, std::move(resources),
                                                                    std::move(data), bounds, true);
   } catch (const std::exception& e) {
-    // The mesh's loader names the content. Add its package draw(s) to the
-    // diagnostic only; never use diagnostic text to decide what to run.
-    std::string why = e.what();
-    const auto& draws = description->scene3->draws;
-    for (std::size_t i = 0; i < draws.size(); ++i)
-      if (draws[i].kind == scene::Draw3::Kind::Mesh && why.contains(draws[i].mesh.hex()))
-        why += " (draw " + std::to_string(i) + ", entity " + std::to_string(draws[i].entity) + ")";
-    // What the frame holds is refused by the first two and by std::runtime_error.
-    result->fault = !dynamic_cast<const std::invalid_argument*>(&e) && !dynamic_cast<const std::length_error*>(&e) &&
-                    !dynamic_cast<const std::runtime_error*>(&e);
-    return refuse("frame preparation failed: " + why);
+    return failed(e);
   }
   result->graph = std::make_shared<const graph::Graph>(std::move(*built.graph));
   result->canonical = std::move(shaped.canonical);

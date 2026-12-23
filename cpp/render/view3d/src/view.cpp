@@ -100,6 +100,7 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
 
 bool reads_view(std::string_view kind) {
   return kind == "engine.view3d" || kind == kShutter || kind == kSurfaces || kind == kLit || kind == kWideSurfaces || kind == kWideLit ||
+         kind == kShutterMotion || kind == kShutterLookup ||
          kind == kFrontSurfaces || kind == kWideFrontSurfaces || kind == kWideUnderSurfaces ||
          kind.starts_with(kKeySurfaces);
 }

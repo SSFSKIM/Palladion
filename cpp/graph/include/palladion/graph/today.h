@@ -26,6 +26,7 @@
 // None has an identity condition: the description already leaves out what cannot show and gives an empty section one
 // form, so on today's content the frame key's equal classes match ir::frame_key's in both directions.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -59,8 +60,12 @@ struct TodayRoots {
   /// changes too, each step's light has its own view, as without two views.
   bool two_views = false;
   /// The 3D views are engine.lit3d's, which can be in shadow (cpp/render/view3d/lit.h), each over an engine.surfaces of its
-  /// own; not those of engine.shutter.
+  /// own; not those of engine.shutter, for which such a frame takes `wide`, or a view for each step.
   bool lit = false;
+  /// The width and height of the two views that `two_views` takes, margin and all, where they are nodes of their own
+  /// (view3d::ShutterData, made with `wide`): engine.shutter.lookup draws the frame then, `lit` or not, over
+  /// engine.lit3d.wide's views. Zeros: engine.shutter draws them itself.
+  std::array<std::uint32_t, 2> wide{};
   /// Where `lit`: adds, for the view over `surfaces`, an engine.surfaces, the nodes that say how much of each lamp arrives
   /// there (cpp/render/shadows), in the order engine.lit3d reads them. The view is that of a step of the 3D section, or
   /// `whole`: of all of them at once, where only lamps change. None: everything arrives.
@@ -72,6 +77,9 @@ struct TodayRoots {
 
 /// The parameters of a surface's engine.expr_surface node, in the order cpp/render/exprnodes' kind.h declares.
 Params expr_surface_params(const scene::Kernel& k);
+
+/// Whether a description's shutter is one that `two_views` looks up in two views, as far as the graph tells.
+bool looked_up(const scene::FrameDescription& d, const TodayRoots& roots);
 
 /// Today's graph of a description, with the roots asked for.
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots = {});

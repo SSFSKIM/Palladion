@@ -21,15 +21,18 @@ struct Drawer {
     pl = Pipelines::warm(*reg, d, nullptr, &why);
     EXPECT_TRUE(pl) << why;
   }
+  bool wide = false;  // two views by engine.shutter.lookup
   std::vector<std::uint8_t> operator()(const Shutter& s, bool two_views = false) {
     std::vector<std::uint8_t> out;
     Frame f;
-    Ask ask{.width = kWidth, .height = kHeight, .steps = s.only < 0 ? s.steps : 1, .two_views = two_views};
+    Ask ask{.width = kWidth, .height = kHeight, .steps = s.only < 0 ? s.steps : 1, .two_views = two_views, .wide = wide};
     if (s.deep || s.glass || s.edges || s.beside || s.shapes || s.covered_shape)  // more than a cold view's pools take
       ask.pools = {{"nodes", A(kWidth) * kHeight * 16}, {"tail32", 60'000}, {"tail128", 60'000}, {"tail512", 20'000}, {"lists", A(kWidth) * kHeight}};
     [&] {
       ASSERT_NO_FATAL_FAILURE(instantiate_frame(d, reg, pl, shutter_frame(meshes, s, kWidth, kHeight), meshes, store, ask, f));
-      ASSERT_EQ(f.ran().contains(s.glass || s.edges || s.beside || s.cards || s.shapes || s.covered_shape || s.deep ? "shutter.lookup" : "shutter.lookup.opaque"), two_views && !s.dims);
+      if (wide) {
+        ASSERT_EQ(f.ran().contains("shutter.given.opaque"), two_views && !s.dims);
+      } else ASSERT_EQ(f.ran().contains(s.glass || s.edges || s.beside || s.cards || s.shapes || s.covered_shape || s.deep ? "shutter.lookup" : "shutter.lookup.opaque"), two_views && !s.dims);
       ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, out));
     }();
     EXPECT_EQ(out.size(), std::size_t(kWidth) * kHeight * 4);
@@ -276,6 +279,35 @@ TEST(ShutterGpu, WhatBothViewsHideIsFoundUnderWhatHidesIt) {
   EXPECT_LT(away, .7 * bare_away);
   EXPECT_LT(ours, 1.1);
   EXPECT_LT(without, .8);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// From views that other nodes draw and light the picture is nearly the same: only their shading, once a surface and not once
+// a triangle, is another.
+TEST(ShutterGpu, ViewsThatOtherNodesDrawGiveTheSamePicture) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer own(*dev, meshes), given(*dev, meshes);
+  given.wide = true;
+  for (Shutter s : {Shutter{}, {.display = true}, {.way = 2}, {.pan = true}, {.way = 2, .pan = true}, {.overlay = true}, {.display = true, .overlay = true}, {.moving_overlay = true},
+                    {.way = 2, .turn = 0, .covered = true}, {.moving_overlay = true, .turn = 0, .covered = true}, {.ortho = true}, {.way = 2, .ortho = true, .close = true}, {.valued = true}}) {
+    SCOPED_TRACE(::testing::Message() << "display " << s.display << " way " << s.way << " pan " << s.pan << " overlay " << s.overlay << s.moving_overlay << " covered " << s.covered << " ortho " << s.ortho
+                                      << " close " << s.close << " valued " << s.valued);
+    const auto a = own(s, true), b = given(s, true);
+    Shutter many = s;
+    many.steps = 64;
+    const auto exposure = own(many);
+    std::size_t differ = 0;
+    int most = 0;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+      const int by = std::abs(int(a[i]) - b[i]);
+      differ += by > 1, most = std::max(most, by);
+    }
+    std::printf("[shutter] given views: %zu values differ by more than one code, at most by %d, rms %.3f; from 64 steps %.3f, own views %.3f\n", differ, most, rms(a, b),
+                rms(b, exposure), rms(a, exposure));
+    EXPECT_LT(rms(b, exposure), rms(a, exposure) + .1);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
