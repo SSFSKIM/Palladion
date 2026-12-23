@@ -537,6 +537,22 @@ TEST_F(Assembly, ALongSoundIsTheSameTrackThroughItsJoins) {
         EXPECT_LT(join, 1.1 * elsewhere);
         for (size_t i = 12000; i < n; i += 24000) EXPECT_EQ(loudest(s, i - 200, i + 200), i);
     }
+    // Silence between two lines, longer than what neighbours share: the cut that falls there is where the second begins.
+    {
+        Mix m;
+        const size_t n = 20 * 48000, cut = 2 * 234 * 1024;
+        m.samples.resize(n, 0.0f);
+        for (size_t i = 0; i < n; ++i)
+            if (i < cut - 90000 || i > cut + 90000) m.samples[i] = float(0.2 * std::sin(2 * M_PI * 330 * double(i) / 48000) * std::sin(double(i) / 3000));
+        EXPECT_EQ(encode(m, at("lines.aac")), 4u) << "four pieces, all joined";
+        const std::vector<float> s = track(at("lines.aac"));
+        ASSERT_GE(s.size(), n);
+        for (size_t b = 0; b < n / 3000; ++b) {
+            double e = 0;
+            for (size_t i = b * 3000; i < (b + 1) * 3000; ++i) e += std::pow(double(s[i]) - m.samples[i], 2);
+            EXPECT_LT(std::sqrt(e / 3000), 0.01) << b;
+        }
+    }
     // Two neighbours that never choose the same windows are one piece: here since the encoder that heard the clicks on the
     // left keeps to short windows in the silence after them, and the one that begins there does not.
     {

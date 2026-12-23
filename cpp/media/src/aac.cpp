@@ -147,9 +147,17 @@ bool encodeAacTrack(std::span<const float> samples, uint32_t channels, std::stri
     const int64_t n = int64_t(samples.size() / channels);
     // Longer ones for a long track: past what the threads share out, each piece only costs a start and an overlap.
     const int64_t piece = std::max(kPiece, n / kPacket / kMostPieces);
-    // The last is between a half and one and a half as long.
-    std::vector<Piece> pieces(size_t(std::max<int64_t>(1, (n / kPacket + piece / 2) / piece)));
-    for (size_t i = 0; i < pieces.size(); ++i) pieces[i].cut = int64_t(i) * piece;
+    const auto silent = [&](int64_t k) {
+        return std::ranges::all_of(samples.subspan(size_t(k * kPacket) * channels, size_t(kPacket) * channels), [](float x) { return x == 0; });
+    };
+    // None is under half as long. A cut in silence is where the next sound begins: gone over into
+    // silence the encoder keeps to short windows for as long as it lasts, and begun there it has long ones.
+    std::vector<Piece> pieces(1);
+    for (int64_t next = piece; next + piece / 2 <= n / kPacket; next += piece) {
+        int64_t cut = next;
+        while (cut < n / kPacket && silent(cut)) ++cut;
+        if (cut - pieces.back().cut >= piece / 2 && cut + piece / 2 <= n / kPacket) pieces.push_back({.cut = cut, .aac = {}});
+    }
     std::vector<int64_t> joins;  // where each piece's packets begin, and the end of the last's
     for (bool joined = false; !joined;) {
         if (!encodeMissing(samples, channels, pieces, encodes, error)) return false;
