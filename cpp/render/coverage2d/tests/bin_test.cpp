@@ -240,6 +240,26 @@ TEST(Bin, APathInUseStaysWhileOthersComeAndGo) {
   EXPECT_EQ(read, 1);
 }
 
+TEST(Bin, ACurveOutOfViewIsOneChordInLanesToo) {
+  // Beside the view the kernel takes a curve in one chord, which meets every row it passes; here nothing else does.
+  for (const float x : {-20.f, 670.f}) for (const float bend : {10.f, 60.f}) {
+    auto d = box();
+    std::vector<uint8_t> verbs{0};
+    std::vector<Vec2> points{{x-325, -317}};
+    for (int k = 1; k < 4; ++k) {
+      verbs.push_back(2);
+      points.push_back({x-325+(x < 0 ? -bend : bend), -317.f+190*k-95});
+      points.push_back({x-325, -317.f+190*k});
+    }
+    d.geometry = GeometryRef::generated(make_path32(std::move(verbs), std::move(points)));
+    const auto f = frame({d});
+    const auto lanes = build(*f, 0, 650, 650), each = build(*f, 0, 650, 650, {}, .05f, nullptr, false);
+    ASSERT_TRUE(lanes && each);
+    EXPECT_GE(lanes.bounds.max_row_visits, each.bounds.max_row_visits);
+    EXPECT_GE(lanes.bounds.row_visits, each.bounds.row_visits);
+  }
+}
+
 // Whether the kernels stay within them is bin_gpu_test.cpp's to say.
 TEST(Bin, EightCurvesAtOnceAreBoundedNoCloserThanEachByItself) {
   // Curves of each degree at every scale: inside a tile, across several,
@@ -278,6 +298,8 @@ TEST(Bin, EightCurvesAtOnceAreBoundedNoCloserThanEachByItself) {
       EXPECT_GE(x.*of, y.*of) << size;
       EXPECT_LE(x.*of, 4*uint64_t(y.*of)) << size;
     }
+    EXPECT_GE(x.max_row_visits, y.max_row_visits) << size;
+    EXPECT_GE(x.max_incidences, y.max_incidences) << size;
     if (size < 1000) EXPECT_TRUE(each) << each.refusal;
   }
 }

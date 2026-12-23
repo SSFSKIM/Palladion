@@ -115,7 +115,7 @@ struct Near {
   int32_t x[PathWords::kLanes], y[PathWords::kLanes], r[PathWords::kLanes], b[PathWords::kLanes];
 };
 struct Limits {
-  float outer[4], right, bottom, tol;  // the view ends within the last tiles
+  float outer[4], view[4], tol;  // the view ends within the last tiles
   Rect clip;
 };
 using Bound = Easy (*)(const PathWords::Curves&, const LastMap&, const Limits&);
@@ -161,7 +161,7 @@ PLD_BIN_TARGET Easy bound8(const PathWords::Curves& c, const LastMap& m, const L
                    (steps < float(curve::kMaxCurveSteps));
   const F8 fx = __builtin_elementwise_floor(whole ? lx : zero), fy = __builtin_elementwise_floor(whole ? ly : zero);
   const F8 left = PLD_MAX(fx,zero+float(l.clip.x)), top = PLD_MAX(fy,zero+float(l.clip.y));
-  const I8 easy = whole & (left == fx) & (top == fy) & (hx < float(l.clip.r)) & (hy < float(l.clip.b)) & (x0 <= l.right) & (y0 <= l.bottom) &
+  const I8 easy = whole & (left == fx) & (top == fy) & (hx < float(l.clip.r)) & (hy < float(l.clip.b)) & (x0 <= l.view[2]) & (y0 <= l.view[3]) &
                   (lx > fx) & (hx < fx+one) & (ly > fy) & (hy < fy+one);
   // The tiles in reach, and with them the lines of the grid between or beside them; and those of the clip.
   const F8 w = __builtin_elementwise_floor(whole ? hx : zero)-fx+one, h = __builtin_elementwise_floor(whole ? hy : zero)-fy+one;
@@ -170,9 +170,11 @@ PLD_BIN_TARGET Easy bound8(const PathWords::Curves& c, const LastMap& m, const L
   const I8 seen = (left < right) & (top < bottom);
   const I8 tx = __builtin_convertvector(left,I8), ty = __builtin_convertvector(top,I8);
   // A chord goes no farther along an axis than the curve's longest leg does, times its degree over
-  // the fewest chords the kernel takes: so many lines of the grid at most lie in its reach.
+  // the fewest chords the kernel takes: so many lines of the grid at most lie in its reach. A curve
+  // out of view is one chord there; one that is nearly so counts as such.
   const F8 degree = line ? one : quad ? one+one : one+one+one;
-  const F8 least = PLD_MAX(one,line ? one : __builtin_elementwise_sqrt(PLD_MAX(d-off,zero)/l.tol)*(1-0x1p-20f));
+  const I8 away = (x1-margin < l.view[0]) | (x0+margin > l.view[2]) | (y1-margin < l.view[1]) | (y0+margin > l.view[3]);
+  const F8 least = PLD_MAX(one,line | away ? one : __builtin_elementwise_sqrt(PLD_MAX(d-off,zero)/l.tol)*(1-0x1p-20f));
   const auto leg = [&](const F8* v) PLD_BIN_TARGET {
     return PLD_MAX(__builtin_elementwise_abs(v[1]-v[0]),PLD_MAX(__builtin_elementwise_abs(v[2]-v[1]),__builtin_elementwise_abs(v[3]-v[2])));
   };
@@ -552,7 +554,7 @@ struct Summary {
       return;
     }
     constexpr U N = PathWords::kLanes;
-    const Limits limits{{outer.x0,outer.y0,outer.x1,outer.y1},view.x1,view.y1,tol,r};
+    const Limits limits{{outer.x0,outer.y0,outer.x1,outer.y1},{view.x0,view.y0,view.x1,view.y1},tol,r};
     // The most the map lengthens anything.
     const float scale = .5f*(std::hypot(m.a+m.d,m.b-m.c)+std::hypot(m.a-m.d,m.b+m.c))*(1+0x1p-18f);
     Wide sum = 0, visits = 0, met = 0;

@@ -424,6 +424,7 @@ struct Fit {
   double r;
   Node first, last;
   double t0, dt;
+  double bends;  // 1 or -1: the way it turns between them
   int m;
   // Of each step its end and tangent there, and the control points of its left and right offsets.
   double px[kMost + 3], py[kMost + 3], tx[kMost + 3], ty[kMost + 3], c[2][2][kMost + 3];
@@ -466,7 +467,9 @@ PLD_INLINE inline double steps_lanes(Fit& f) {
     const D4 lto = dot4(to, to), lon = dot4(on, on), turn = cross4(u, v);
     const L4 line = __builtin_elementwise_abs(turn) < 0x1p-30;
     const D4 over = 1.0 / (line ? none + 1.0 : turn);
-    good &= (dot4(u, v) >= .5) & (dot4(u, w) >= .5) & (lto > 0) & (lon > 0);
+    // Turning the other way, but for rounding, it has gone all but round.
+    good &= (dot4(u, v) >= .5) & (dot4(u, w) >= .5) & (lto > 0) & (lon > 0) &
+            (cross4(u, w) * f.bends >= -0x1p-44) & (cross4(w, v) * f.bends >= -0x1p-44);
     D4 miss = none;
     for (int side = 0; side < 2; ++side) {
       const double r = side ? -f.r : f.r;
@@ -517,7 +520,7 @@ class Fitter {
     const V2 h0 = v2(cp[1]) - v2(cp[0]), h1 = v2(cp[2]) - v2(cp[1]), h2 = n == 4 ? v2(cp[3]) - v2(cp[2]) : V2{};
     auto& c = f_.curve;
     c.p0 = v2(cp[0]);
-    double cut[4] = {0, 1, 1, 1};
+    double cut[4] = {0, 1, 1, 1}, ab = 0, ac = 0;
     int cuts = 1;
     if (n == 3) {  // the derivative's half
       c.da = {}, c.db = h1 - h0, c.dc = h0;
@@ -526,7 +529,8 @@ class Fitter {
       c.da = h0 - h1 * 2.0 + h2, c.db = (h1 - h0) * 2.0, c.dc = h0;
       c.a = c.da, c.b = c.db * 1.5, c.c = h0 * 3.0;
       // Where the curvature's sign, that of -((ab t + 2 ac) t + bc), changes.
-      const double ab = cross(c.da, c.db), ac = cross(c.da, c.dc), bc = cross(c.db, c.dc), disc = ac * ac - ab * bc;
+      ab = cross(c.da, c.db), ac = cross(c.da, c.dc);
+      const double bc = cross(c.db, c.dc), disc = ac * ac - ab * bc;
       double root[2];
       int roots = 0;
       if (disc > 0) {
@@ -543,6 +547,8 @@ class Fitter {
     const size_t before = to.v.size();
     f_.first = {c.p0, start};
     for (int i = 0; i < cuts; ++i) {
+      const double middle = .5 * (cut[i] + cut[i + 1]);
+      f_.bends = (ab * middle + 2 * ac) * middle + cross(c.db, c.dc) < 0 ? 1 : -1;
       f_.last = i + 1 == cuts ? Fit::Node{v2(cp[n - 1]), end} : c.at(cut[i + 1]);
       if (!stretch(cut[i], cut[i + 1], i > 0 || i + 1 < cuts)) {
         to.v.resize(before);

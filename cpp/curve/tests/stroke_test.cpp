@@ -353,6 +353,8 @@ TEST(Stroke, TightTurnsNearAnEndStayWithinTheTrueStroke) {
   // its first stretch sweep behind the cap line; the true stroke there is only what they sweep.
   const float tol = 0.05f;
   std::vector<std::pair<Curve, double>> cases = {
+      // All but straight, past an end and back, turning all but round there.
+      {Curve{{{36.18388f, -368.64743f}, {91.31218f, -344.61423f}, {-175.39081f, -460.88345f}, {519.56659f, -157.91666f}}}, 1.5},
       {Curve{{{8, 5}, {8, 6.5f}, {18, 5}}}, 2},  // round 2's probe
       {Curve{{{0, 0}, {0.2f, 1}, {6, 0.5f}}}, 3},
       {Curve{{{0, 0}, {0, 2}, {1, 2}, {5, -3}}}, 2.5},
