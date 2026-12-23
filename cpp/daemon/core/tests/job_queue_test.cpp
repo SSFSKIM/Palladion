@@ -333,6 +333,25 @@ TEST(Turns, InAMastersTurnAPictureWaitsForOneChunkAndTheTurnGoesOn) {
   q.end("c1");
 }
 
+// As long as the masters were held up, and no longer: the chunk that runs then hears of the edits again, and the next
+// one waits as before.
+TEST(Turns, AMastersTurnEndsWhenItIsPaid) {
+  Queue q({.quiet = kNever, .grace = kNever, .bound = 300ms});
+  q.do_at_once(kMaster, "chunk", "a1");
+  q.do_at_once(kEditor, "text", "t1");
+  q.ask(kMaster, "chunk", "a2");
+  q.wait_started("a2");
+  std::this_thread::sleep_for(310ms);
+  EXPECT_EQ(q.waiting(), pd::Waiting::Edit);
+  q.end("a2");
+  q.wait_done("a2");
+  const auto asked = pd::SteadyClock::now();
+  q.ask(kMaster, "chunk", "a3");
+  q.wait_started("a3");
+  EXPECT_GE(q.started_at("a3") - asked, 290ms);
+  q.end("a3");
+}
+
 // Many short waits hold a master up as one long one does.
 TEST(Turns, WhatAMasterIsOwedAddsUpOverItsChunks) {
   Queue q({.quiet = 200ms, .grace = 0ms, .bound = 700ms});
