@@ -8,6 +8,7 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <future>
 #include <memory>
@@ -70,12 +71,18 @@ class FilmSource final : public loop::JobSource {
   // With passages, `with`'s registry has the mixing node (add_mix). Throws std::invalid_argument for a passage that is
   // none, as for a shot that is no shot.
   FilmSource(std::vector<Shot> shots, With with, std::vector<Passage> passages = {});
+  explicit FilmSource(With with);  // none yet: append() brings them
   ~FilmSource() override;  // waits for a shot that is being opened
+
+  // More of the film behind what it has, while that is drawn: what was given stays as it is. `before` counts from the film's
+  // first shot; a passage goes behind the shots that were there, and shows none of them. The positions there are now, which
+  // the engine is told of afterwards (Engine::extend). Throws as the constructor does, and leaves the film as it was then.
+  std::uint32_t append(std::vector<Shot> shots, std::vector<Passage> passages = {});
 
   std::shared_ptr<const loop::Described> describe(std::uint32_t stream, std::uint32_t pos) override;
   std::uint32_t frames(std::uint32_t stream, std::uint32_t pos) const override;
   // Each is a run of equal frames of one shot, or one mix.
-  std::uint32_t positions() const { return ends_.empty() ? 0 : ends_.back(); }
+  std::uint32_t positions() const;
   // The index of the shot that a position shows, of two the first; of a colour alone, the one it leads to.
   std::size_t shot_at(std::uint32_t pos) const;
 
@@ -93,26 +100,28 @@ class FilmSource final : public loop::JobSource {
     Part part;
     std::uint32_t place = 0;  // of the position in it
   };
+  // Under m_, the three:
   At at(std::uint32_t pos) const;
-  Opening opening(std::size_t shot);  // under m_
-  void open_ahead(std::uint32_t pos, std::size_t next);  // likewise: shots from `next` on that are soon needed
-  Opened open(std::size_t shot) const;
+  Opening opening(std::size_t shot);
+  void open_ahead(std::uint32_t pos, std::size_t next);  // shots from `next` on that are soon needed
+  Opened open(const Shot&, const std::vector<std::int64_t>& asked) const;
   // A frame of a shot, which the shot is let go of after its last.
   std::shared_ptr<loop::Described> frame_of(std::size_t shot, bool mixed, std::uint32_t place, std::uint32_t pos);
-  std::shared_ptr<loop::Described> mixed(const Passage&, std::uint32_t place, std::uint32_t pos);
+  std::shared_ptr<loop::Described> mixed(const Passage&, const std::array<std::uint32_t, 2>& places, std::uint32_t place,
+                                         std::uint32_t pos);
 
-  const std::vector<Shot> shots_;
   const With with_;
-  std::vector<Passage> passages_;
   const std::shared_ptr<graph::PlanMemo> plans_ = std::make_shared<graph::PlanMemo>();
+  mutable std::mutex m_;  // over all of the rest; what stands in a deque stays there, and may be read without it
+  std::deque<Shot> shots_;
+  std::deque<Passage> passages_;
   std::vector<Part> parts_;
   std::vector<std::uint32_t> ends_;     // the position after each part's last
   std::vector<std::uint32_t> lengths_;  // of each position's run
-  std::vector<std::vector<std::int64_t>> asked_;  // by shot, the frames of it that passages show
+  std::deque<std::vector<std::int64_t>> asked_;  // by shot, the frames of it that passages show
   // By passage and frame, where among those its two pictures are.
-  std::vector<std::vector<std::array<std::uint32_t, 2>>> places_;
+  std::deque<std::vector<std::array<std::uint32_t, 2>>> places_;
   std::vector<std::uint32_t> needed_;   // by shot, the first position that shows it
-  std::mutex m_;
   std::vector<Opening> open_;        // by shot; none where it is not open
   std::vector<std::uint32_t> left_;  // the positions of each not described yet
 };

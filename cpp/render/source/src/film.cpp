@@ -10,59 +10,85 @@
 
 namespace palladion::render::source {
 
-FilmSource::FilmSource(std::vector<Shot> shots, With with, std::vector<Passage> passages)
-    : shots_(std::move(shots)), with_(std::move(with)), passages_(std::move(passages)) {
+FilmSource::FilmSource(With with) : with_(std::move(with)) {
   if (with_.roots.ids) throw std::invalid_argument("a film's source gives no entity ids");
-  if (!passages_.empty() && !with_.registry->kind(loop::kMix))
+}
+
+FilmSource::FilmSource(std::vector<Shot> shots, With with, std::vector<Passage> passages) : FilmSource(std::move(with)) {
+  append(std::move(shots), std::move(passages));
+}
+
+std::uint32_t FilmSource::append(std::vector<Shot> shots, std::vector<Passage> passages) {
+  if (!passages.empty() && !with_.registry->kind(loop::kMix))
     throw std::invalid_argument("a film with passages is drawn with a registry that mixes pictures (add_mix)");
-  asked_.resize(shots_.size());
-  left_.resize(shots_.size());
-  open_.resize(shots_.size());
-  for (Passage& p : passages_) {
-    if (p.before > shots_.size() || (&p != passages_.data() && p.before < (&p)[-1].before))
+  const std::lock_guard l(m_);
+  const std::size_t had = shots_.size(), all = had + shots.size();
+  std::vector<std::vector<std::int64_t>> asked(shots.size());
+  std::vector<std::vector<std::array<std::uint32_t, 2>>> places;
+  for (Passage& p : passages) {
+    if (p.before < had || p.before > all || (&p != passages.data() && p.before < (&p)[-1].before))
       throw std::invalid_argument("a film's passages stand in its order, each before a shot or after the last");
-    auto& places = places_.emplace_back();
+    auto& its = places.emplace_back();
     for (Mix& m : p.frames) {
       if (!m.weight || m.weight > m.of) throw std::invalid_argument("a mix weighs its second picture by more than 0 and at most 1");
       if (m.weight == m.of) m.first.reset();  // nothing of it would show
-      auto& at = places.emplace_back();
+      auto& at = its.emplace_back();
       for (const int side : {0, 1}) {
         const std::optional<Mix::Frame>& shown = side ? m.second : m.first;
         if (!shown) continue;
-        if (shown->shot >= shots_.size()) throw std::invalid_argument("a mix shows shot " + std::to_string(shown->shot) + ", which the film has not");
-        at[side] = std::uint32_t(asked_[shown->shot].size());
-        asked_[shown->shot].push_back(shown->frame), ++left_[shown->shot];
+        if (shown->shot < had || shown->shot >= all)
+          throw std::invalid_argument("a mix shows shot " + std::to_string(shown->shot) + ", which did not come with it");
+        at[side] = std::uint32_t(asked[shown->shot - had].size());
+        asked[shown->shot - had].push_back(shown->frame);
       }
     }
   }
-  needed_.assign(shots_.size(), ~0u);
+  std::vector<std::vector<scene::OpenedScene::Run>> runs;
+  for (std::size_t i = 0; i < shots.size(); ++i) {
+    const Shot& s = shots[i];
+    if (!s.open || (s.frames.empty() && asked[i].empty()))
+      throw std::invalid_argument(s.name + " has no frames, or no way to open it");
+    runs.push_back(PackageSource::runs_of(s.frames, s.keys, s.duration));
+  }
+
+  for (const auto& its : asked) left_.push_back(std::uint32_t(its.size()));
+  for (auto& its : asked) asked_.push_back(std::move(its));
+  for (auto& its : places) places_.push_back(std::move(its));
+  open_.resize(all);
+  needed_.resize(all, ~0u);
   const auto needs = [&](std::size_t shot) { needed_[shot] = std::min(needed_[shot], std::uint32_t(lengths_.size())); };
-  auto passage = passages_.begin();
   const auto put = [&](Part part) { parts_.push_back(part), ends_.push_back(std::uint32_t(lengths_.size())); };
-  for (std::size_t i = 0; i <= shots_.size(); ++i) {
-    for (; passage != passages_.end() && passage->before == i; ++passage) {
+  auto passage = passages.begin();
+  for (std::size_t i = had; i <= all; ++i) {
+    for (; passage != passages.end() && passage->before == i; ++passage) {
       for (const Mix& m : passage->frames) {
         if (m.first) needs(m.first->shot);
         if (m.second) needs(m.second->shot);
         lengths_.push_back(1);
       }
-      put({true, std::uint32_t(passage - passages_.begin())});
+      passages_.push_back(std::move(*passage));
+      put({true, std::uint32_t(passages_.size() - 1)});
     }
-    if (i == shots_.size()) break;
-    const Shot& s = shots_[i];
-    if (!s.open || (s.frames.empty() && asked_[i].empty()))
-      throw std::invalid_argument(s.name + " has no frames, or no way to open it");
-    const auto runs = PackageSource::runs_of(s.frames, s.keys, s.duration);
-    if (!runs.empty()) needs(i);
-    for (const auto& run : runs) lengths_.push_back(std::uint32_t(run.length));
-    left_[i] += std::uint32_t(runs.size());
+    if (i == all) break;
+    shots_.push_back(std::move(shots[i - had]));
+    const auto& its = runs[i - had];
+    if (!its.empty()) needs(i);
+    for (const auto& run : its) lengths_.push_back(std::uint32_t(run.length));
+    left_[i] += std::uint32_t(its.size());
     put({false, std::uint32_t(i)});
   }
+  return std::uint32_t(lengths_.size());
 }
 
 FilmSource::~FilmSource() = default;  // a future of std::async's waits for its thread
 
+std::uint32_t FilmSource::positions() const {
+  const std::lock_guard l(m_);
+  return std::uint32_t(lengths_.size());
+}
+
 std::uint32_t FilmSource::frames(std::uint32_t stream, std::uint32_t pos) const {
+  const std::lock_guard l(m_);
   return stream == 0 && pos < lengths_.size() ? lengths_[pos] : 1;
 }
 
@@ -72,6 +98,7 @@ FilmSource::At FilmSource::at(std::uint32_t pos) const {
 }
 
 std::size_t FilmSource::shot_at(std::uint32_t pos) const {
+  const std::lock_guard l(m_);
   const At a = at(pos);
   if (!a.part.passage) return a.part.index;
   const Passage& p = passages_[a.part.index];
@@ -80,23 +107,23 @@ std::size_t FilmSource::shot_at(std::uint32_t pos) const {
   return std::min<std::size_t>(p.before, shots_.size() - 1);
 }
 
-FilmSource::Opened FilmSource::open(std::size_t shot) const {
-  const Shot& s = shots_[shot];
+FilmSource::Opened FilmSource::open(const Shot& s, const std::vector<std::int64_t>& asked) const {
   const std::shared_ptr<SceneWorkers> workers = s.open();
   if (!workers || workers->scene->duration() != s.duration)
     throw std::runtime_error("its package is not the one that its " + std::to_string(s.duration) + " frames were planned from");
   // What its two sources keep is one, where the caller keeps nothing.
-  const OverlayStores kept = with_.kept.outlines || asked_[shot].empty() ? with_.kept : OverlayStores::make();
+  const OverlayStores kept = with_.kept.outlines || asked.empty() ? with_.kept : OverlayStores::make();
   const auto source = [&](const std::vector<std::int64_t>& frames, Positions positions, std::span<const ir::Hash> keys) {
     return frames.empty() ? nullptr
                           : std::make_shared<PackageSource>(workers, frames, with_.registry, with_.preset, with_.store, with_.roots,
                                                             ViewBounds::Whole, positions, keys, kept, plans_, with_.flat);
   };
-  return {source(s.frames, Positions::Runs, s.keys), source(asked_[shot], Positions::Frames, {})};
+  return {source(s.frames, Positions::Runs, s.keys), source(asked, Positions::Frames, {})};
 }
 
 FilmSource::Opening FilmSource::opening(std::size_t shot) {
-  if (!open_[shot].valid()) open_[shot] = std::async(std::launch::async, [this, shot] { return open(shot); }).share();
+  if (!open_[shot].valid())
+    open_[shot] = std::async(std::launch::async, [this, &s = shots_[shot], &asked = asked_[shot]] { return open(s, asked); }).share();
   return open_[shot];
 }
 
@@ -108,8 +135,10 @@ void FilmSource::open_ahead(std::uint32_t pos, std::size_t next) {
 
 std::shared_ptr<loop::Described> FilmSource::frame_of(std::size_t shot, bool mixed, std::uint32_t place, std::uint32_t pos) {
   Opening source;
+  const Shot* s = nullptr;
   {
     std::lock_guard l(m_);
+    s = &shots_[shot];
     source = opening(shot);
     open_ahead(pos, shot + 1);
   }
@@ -121,7 +150,7 @@ std::shared_ptr<loop::Described> FilmSource::frame_of(std::size_t shot, bool mix
     out->refusal = e.what();
     out->fault = true;  // a package that does not open is nobody's to draw
   }
-  if (const std::string& name = shots_[shot].name; !name.empty()) {
+  if (const std::string& name = s->name; !name.empty()) {
     out->name = name + ", " + out->name;
     if (!out->refusal.empty()) out->refusal = name + ": " + out->refusal;
   }
@@ -131,9 +160,9 @@ std::shared_ptr<loop::Described> FilmSource::frame_of(std::size_t shot, bool mix
   return out;
 }
 
-std::shared_ptr<loop::Described> FilmSource::mixed(const Passage& p, std::uint32_t place, std::uint32_t pos) {
+std::shared_ptr<loop::Described> FilmSource::mixed(const Passage& p, const std::array<std::uint32_t, 2>& places, std::uint32_t place,
+                                                   std::uint32_t pos) {
   const Mix& m = p.frames[place];
-  const auto& places = places_[std::size_t(&p - passages_.data())][place];
   if (m.second && !m.first && m.weight == m.of) return frame_of(m.second->shot, true, places[1], pos);  // it is all that shows
   auto out = std::make_shared<loop::Described>();
   // The shots' own pictures, whole, each a context of its own; the mix over them, and the outputs over that.
@@ -181,13 +210,20 @@ std::shared_ptr<loop::Described> FilmSource::mixed(const Passage& p, std::uint32
 }
 
 std::shared_ptr<const loop::Described> FilmSource::describe(std::uint32_t stream, std::uint32_t pos) {
-  if (stream != 0 || pos >= positions()) {
-    auto none = std::make_shared<loop::Described>();
-    none->refusal = "no frame of the film at stream " + std::to_string(stream) + ", position " + std::to_string(pos);
-    return none;
+  At a;
+  const Passage* passage = nullptr;
+  std::array<std::uint32_t, 2> places = {};
+  {
+    std::lock_guard l(m_);
+    if (stream != 0 || pos >= lengths_.size()) {
+      auto none = std::make_shared<loop::Described>();
+      none->refusal = "no frame of the film at stream " + std::to_string(stream) + ", position " + std::to_string(pos);
+      return none;
+    }
+    a = at(pos);
+    if (a.part.passage) passage = &passages_[a.part.index], places = places_[a.part.index][a.place];
   }
-  const At a = at(pos);
-  return a.part.passage ? mixed(passages_[a.part.index], a.place, pos) : frame_of(a.part.index, false, a.place, pos);
+  return passage ? mixed(*passage, places, a.place, pos) : frame_of(a.part.index, false, a.place, pos);
 }
 
 }  // namespace palladion::render::source

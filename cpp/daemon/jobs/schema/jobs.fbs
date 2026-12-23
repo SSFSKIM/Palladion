@@ -529,6 +529,29 @@ table ChunkPlanReply {
 // Replay::Yes: every effect is content-addressed.
 // The chunks of a film's shots are one request, each shot's plan having been asked for (chunk_plan) with the same settings
 // and sink: neither the frame loop nor its encoder stops at a cut then. The present renderer takes one package a request.
+// A part of a film (chunk_encode's `parts`): a shot's frames, or a passage's.
+table ChunkPart {
+  package: uint;         // whose frames, by the request's `packages`
+  first: long;           // [first, end); 0 and 0: all
+  end: long;
+  mixed: [MixedFrame];   // in place of them, by `packages`
+}
+// Who made a video's chunks, as ChunkPlanReply says it. The frame loop.
+table ChunkMaker {
+  render_epoch: string;
+  preset_key: string;
+  width: uint;
+  height: uint;
+  rate_num: uint;
+  rate_den: uint;
+  device: string;
+  bits: ubyte;
+}
+// What chunk_plan says of a part.
+table PlannedPart {
+  frame_keys: [ubyte];
+  chunks: [ChunkSpec];
+}
 table ChunkEncodeRequest {
   jobs_schema: string;
   package: string;
@@ -545,6 +568,12 @@ table ChunkEncodeRequest {
   // Where not empty, in place of `package` and `package_hash`: all at one rate, each fitting the settings' size.
   packages: [PackageRef];
   bits: ubyte = 0;       // as in the plan's request; 8 where the plan has 8
+  // In place of `chunks` and `render_epoch`: a film, planned while it is drawn. Each part is cut into the chunks that
+  // chunk_plan would give for it; the first are drawn while later frames are still described. One that is found is read,
+  // and made again where it is damaged. `out` is then a directory over one for each render epoch, named by its first 16 hex
+  // digits, which the job makes. For the frame loop's hardware sink: the reply says `by_plans` where that is not who draws.
+  parts: [ChunkPart];
+  look: bool = false;    // with `parts`: makes nothing, and says in `frames_left` how many frames may have to be made
 }
 enum ChunkFrameSource : ubyte { Rendered, Reused, Cached }
 table ChunkDone {
@@ -575,4 +604,13 @@ table ChunkEncodeReply {
   refused_package: uint;
   // It refuses only the 10 bits, which were the daemon's choice: the client asks for the plan of 8.
   refused_bits: bool;
+  // Of a request with `parts`, whose `done` has the chunks that this job made and no others:
+  parts: [PlannedPart];      // as many of each one's frames and chunks as it came to
+  maker: ChunkMaker;
+  unfinished: bool;          // it made room for another job: the same request again goes on from there
+  damaged: [string];         // chunks found and made again
+  failed_part: int = -1;     // with an outcome that is not ok: the part with a frame that cannot be drawn
+  // Nothing is wrong, but the film is not to be had so: the client asks for each part's plan, and then for its chunks.
+  by_plans: bool;
+  frames_left: ulong;        // of a `look`: those of chunks that are not in the store, and of parts not planned yet
 }

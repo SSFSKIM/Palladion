@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <deque>
 #include <filesystem>
 #include <memory>
 #include <mutex>
@@ -16,6 +17,7 @@
 #include "palladion/daemon/jobs/build.h"
 #include "palladion/ir/keys.h"
 #include "palladion/media/store.h"
+#include "plan_ahead.h"
 #include "render_job.h"
 
 namespace palladion::daemon::jobs {
@@ -176,7 +178,7 @@ std::vector<W::MixedFrame> mixed_of(const std::string& what, const flatbuffers::
 
 // A plan is there for each package that one of `mixed` is of.
 std::vector<ir::Hash> keys_of(std::span<const W::MixedFrame> mixed, std::span<const PackagePlan> plans) {
-  const auto key = [&](std::uint32_t package, std::int64_t frame) { return plans[package]->keys[std::size_t(frame)]; };
+  const auto key = [&](std::uint32_t package, std::int64_t frame) { return plans[package]->keys()[std::size_t(frame)]; };
   std::vector<ir::Hash> out;
   for (const W::MixedFrame& m : mixed)
     out.push_back(mixed_key(m, key(m.package(), m.frame()), m.over() == W::Over::Picture ? key(m.over_package(), m.over_frame()) : ir::Hash{}));
@@ -230,7 +232,7 @@ JobReply chunk_plan_job(const JobRequest& q) {
   }
   const std::vector<ir::Hash> made = keys_of(mixed, plans);
   const std::span<const ir::Hash> keys =
-      mixing ? std::span<const ir::Hash>(made) : std::span<const ir::Hash>(plans[0]->keys).subspan(std::size_t(first), std::size_t(end - first));
+      mixing ? std::span<const ir::Hash>(made) : plans[0]->keys().subspan(std::size_t(first), std::size_t(end - first));
   std::vector<std::int64_t> beats = mixing ? std::vector<std::int64_t>() : facts.beats;
   for (std::int64_t& b : beats) b -= first;
   std::vector<flatbuffers::Offset<W::ChunkSpec>> specs;
@@ -272,6 +274,239 @@ JobReply chunk_plan_job(const JobRequest& q) {
   return reply_of(fbb, b.Finish());
 }
 
+// The parts of a film that is planned while it is drawn (plan_ahead.h). Nothing where one is not of its packages.
+std::vector<PlanAhead::Part> parts_of(const W::ChunkEncodeRequest& r, const std::vector<ChunkPackage>& packages) {
+  std::vector<PlanAhead::Part> out;
+  for (std::uint32_t i = 0; i < r.parts()->size(); ++i) {
+    const W::ChunkPart& p = *r.parts()->Get(i);
+    const std::string which = "chunk_encode: part " + std::to_string(i);
+    PlanAhead::Part part{.package = p.package(), .first = p.first(), .count = 0, .mixed = {}};
+    if (p.mixed() && p.mixed()->size()) {
+      part.mixed = mixed_of(which, *p.mixed(), packages);
+      part.count = std::int64_t(part.mixed.size());
+    } else {
+      const std::int64_t frames = p.package() < packages.size() ? packages[p.package()].facts.frames : 0;
+      const std::int64_t end = p.end() ? p.end() : frames;
+      if (p.first() < 0 || p.first() >= end || end > frames)
+        throw JobError(which + ": the frames from " + std::to_string(p.first()) + " to " + std::to_string(end) +
+                       " are not all of its package, which has " + std::to_string(frames));
+      part.count = end - p.first();
+    }
+    out.push_back(std::move(part));
+  }
+  return out;
+}
+
+// What a chunk's files are published under, and where: the run's directory, and the store beside it.
+struct Shelf {
+  const JobRequest& q;
+  const ChunkMaker& maker;
+  const std::string epoch;
+  const std::string file;  // of an entry
+  media::EntryDir mine;
+  std::optional<media::EntryDir> kept;
+  std::string store_error;  // the first one's
+
+  void publish(media::EntryDir::Staged staged, const std::string& key, std::int64_t frames) {
+    const auto n = [](auto v) { return std::to_string(v); };
+    const media::VideoFormat& format = maker.format;
+    media::Facts facts = {{"frames", n(frames)},
+                          {"size", n(format.width) + "x" + n(format.height)},
+                          {"rate", format.rate.str()},
+                          {"settings", maker.stream},
+                          {"preset_key", maker.preset_key.hex()},
+                          {"render_epoch", epoch},
+                          {"engine_build", std::string(q.build_id)},
+                          {"shader_pack", maker.shader_pack.hex()},
+                          {"colour_config", maker.colour_config.hex()},
+                          {"backend", maker.backend},
+                          {"device", maker.device}};
+    std::string error;
+    if (!mine.publish(std::move(staged), key, file, std::move(facts), &error)) throw JobError("chunk_encode: " + error);
+    std::string why;
+    if (kept && !kept->link(mine, key, &why) && store_error.empty()) store_error = key + ": " + why;
+  }
+};
+
+// Whether the job that makes chunks is to leave after the one it is on, for another that waits.
+bool makes_room(const JobRequest& q, Clock::time_point start) {
+  const Waiting who = q.waiting ? (*q.waiting)() : Waiting::Nobody;
+  return who == Waiting::Edit || (who == Waiting::PatientJob && seconds_since(start) > kBeforeYielding);
+}
+
+// The planner's chunks as the draw's files.
+class PlannedFiles final : public ChunkSupply {
+ public:
+  PlannedFiles(PlanAhead& plan, const std::vector<PlanAhead::Part>& parts, Shelf& shelf, std::function<bool()> room)
+      : plan_(plan), parts_(parts), shelf_(shelf), room_(std::move(room)) {}
+  struct Made : ChunkFile {
+    const PlanAhead::Chunk* chunk = nullptr;
+    media::EntryDir::Staged staged;
+    bool published = false;
+  };
+  const std::deque<Made>& made() const { return files_; }
+
+  std::vector<std::shared_ptr<const render::exprnodes::Package>> formulas() override { return plan_.formulas(); }
+  std::vector<ChunkFile*> take(std::chrono::milliseconds most) override {
+    std::vector<ChunkFile*> out;
+    for (const PlanAhead::Chunk* c : plan_.take(most)) {
+      const PlanAhead::Part& part = parts_[c->part];
+      std::string error;
+      std::optional<media::EntryDir::Staged> staged = shelf_.mine.stage(&error);
+      if (!staged) throw JobError("chunk_encode: " + error);
+      Made& m = files_.emplace_back();
+      m.chunk = c, m.staged = std::move(*staged);
+      m.first = part.first + c->first, m.count = c->count, m.package = part.package, m.keys = c->keys;
+      m.path = m.staged.path() / shelf_.file;
+      if (!part.mixed.empty()) m.mixed = std::span(part.mixed).subspan(std::size_t(c->first), std::size_t(c->count));
+      out.push_back(&m);
+    }
+    return out;
+  }
+  bool over() const override { return plan_.over(); }
+  void to_draw(std::size_t pictures) override { plan_.to_draw(pictures); }
+  std::shared_ptr<const scene::FrameDescription> description(std::uint32_t package, std::int64_t frame) override {
+    return plan_.description(package, frame);
+  }
+  void whole(ChunkFile& f) override {
+    Made& m = static_cast<Made&>(f);
+    shelf_.publish(std::move(m.staged), m.chunk->key, m.count);
+    m.published = true;
+  }
+  bool make_room() override { return room_(); }
+
+ private:
+  PlanAhead& plan_;
+  const std::vector<PlanAhead::Part>& parts_;
+  Shelf& shelf_;
+  const std::function<bool()> room_;
+  std::deque<Made> files_;  // where the draw has them
+};
+
+// A request of `parts`.
+JobReply film_encode_job(const JobRequest& q, const W::ChunkEncodeRequest& r) {
+  const auto start = Clock::now();
+  const std::uint64_t calls = typeset_calls_on_this_thread();
+  ir::Diagnostics d;
+  flatbuffers::FlatBufferBuilder fbb;
+  const auto short_reply = [&](bool ok, const auto& more) {
+    const auto oc = outcome(fbb, ok, d);
+    W::ChunkEncodeReplyBuilder b(fbb);
+    b.add_outcome(oc);
+    b.add_job_seconds(seconds_since(start));
+    more(b);
+    return reply_of(fbb, b.Finish());
+  };
+  const auto by_plans = [&] { return short_reply(true, [](auto& b) { b.add_by_plans(true); }); };
+  if (!r.packages() || r.packages()->empty()) throw JobError("chunk_encode: the request has parts, and no packages");
+  const std::optional<std::vector<ChunkPackage>> packages = packages_of(q, *r.packages(), d);
+  if (!packages) return short_reply(false, [](auto&) {});
+  const std::vector<PlanAhead::Part> parts = parts_of(r, *packages);
+  if (sink_of(r.sink(), "chunk_encode") != "hardware" || r.cache_write()) return by_plans();
+  const ChunkAsk asked{q, "chunk_encode", *packages, r.settings(), "hardware", r.bits(),
+                       std::ranges::any_of(parts, [](const PlanAhead::Part& p) { return !p.mixed.empty(); })};
+  const Drawn drawn = path_of(asked, r.renderer(), false, false);
+  if (!drawn.path || drawn.by != std::string_view(kLoop)) return by_plans();
+  ChunkPath& path = *drawn.path;
+  const ChunkMaker& maker = path.maker();
+  const std::string epoch = maker.render_epoch.hex();
+  const media::CutRule rule = media::CutRule::at(maker.format.rate);
+  const auto name = [&](std::span<const ir::Hash> keys) { return media::chunkKey(maker.stream, maker.preset_key, keys).hex(); };
+
+  const fs::path out = resolve(q, r.out(), "output directory") / epoch.substr(0, 16);
+  Shelf shelf{q, maker, epoch, "stream.hevc", media::EntryDir(out, false), std::nullopt, {}};
+  if (r.store() && r.store()->size()) shelf.kept = media::chunkStore(resolve(q, r.store(), "store"), epoch);
+
+  if (r.look()) {  // by what is remembered of the packages
+    std::int64_t left = 0;
+    for (const PlanAhead::Part& p : parts) {
+      const PackagePlan plan = p.mixed.empty() ? planned((*packages)[p.package].file.hash, maker.blur) : nullptr;
+      if (!plan) {
+        left += p.count;
+        continue;
+      }
+      std::vector<std::int64_t> beats = (*packages)[p.package].facts.beats;
+      for (std::int64_t& b : beats) b -= p.first;
+      const auto keys = plan->keys().subspan(std::size_t(p.first), std::size_t(p.count));
+      for (const media::ChunkRange& c : media::chunkRanges(keys, beats, rule))
+        if (const std::string key = name(keys.subspan(std::size_t(c.first), std::size_t(c.count))); !shelf.kept || !shelf.kept->find(key))
+          left += c.count;
+    }
+    return short_reply(true, [&](auto& b) { b.add_frames_left(std::uint64_t(left)); });
+  }
+
+  if (std::error_code ec; fs::create_directory(out, ec), ec) throw JobError("chunk_encode: cannot create " + out.string() + ": " + ec.message());
+  std::mutex m;
+  std::vector<std::string> damaged;
+  // First in the run's own directory, then read there: what is joined is what was read, whatever becomes of the store.
+  const auto there = [&](const PlanAhead::Chunk& c) {
+    std::optional<media::Entry> e = shelf.mine.find(c.key);
+    if (!e && shelf.kept) e = shelf.mine.link(*shelf.kept, c.key, nullptr);
+    if (!e || media::EntryDir::intact(*e)) return e.has_value();
+    shelf.mine.remove(c.key);
+    if (shelf.kept) shelf.kept->remove(c.key);
+    std::lock_guard l(m);
+    damaged.push_back(c.key);
+    return false;
+  };
+
+  std::optional<PlanAhead> plan;
+  plan.emplace(PlanAhead::With{.packages = *packages, .parts = parts, .blur = maker.blur, .rule = rule, .name = name, .there = there,
+                               .give_way = loop_draws_for_authors});
+  PlannedFiles files(*plan, parts, shelf, [&] { return makes_room(q, start); });
+  ChunkCounts counts;
+  try {
+    counts = path.draw_planned(files);
+  } catch (const LoopRefusal& e) {
+    // Every part's plan is asked for next, and then the loop again, which refuses it by name and says whose frames it is about.
+    const bool shorter = e.of_bits && drawn.may_shorten;
+    if (!shorter && !drawn.may_refuse) throw;
+    return by_plans();
+  }
+  std::optional<std::uint32_t> failed;
+  if (plan->over()) failed = plan->failed(d);
+  if (failed) return short_reply(false, [&](auto& b) { b.add_failed_part(std::int32_t(*failed)); });
+
+  std::vector<flatbuffers::Offset<W::ChunkDone>> done;
+  bool unfinished = false;
+  for (const PlannedFiles::Made& f : files.made()) {
+    unfinished |= !f.published;
+    if (f.published) done.push_back(W::CreateChunkDoneDirect(fbb, f.chunk->key.c_str(), false, &f.sources));
+  }
+  std::vector<flatbuffers::Offset<W::PlannedPart>> plans;
+  for (std::size_t i = 0; i < parts.size(); ++i) {
+    unfinished |= !plan->whole(i);
+    std::vector<flatbuffers::Offset<W::ChunkSpec>> chunks;
+    for (const PlanAhead::Chunk* c : plan->chunks(i))
+      chunks.push_back(W::CreateChunkSpecDirect(fbb, parts[i].first + c->first, c->count, c->key.c_str()));
+    const std::span<const ir::Hash> keys = plan->keys(i);
+    std::uint8_t* raw = nullptr;
+    const auto kv = fbb.CreateUninitializedVector(keys.size() * 32, &raw);
+    for (std::size_t k = 0; k < keys.size(); ++k) std::copy(keys[k].bytes.begin(), keys[k].bytes.end(), raw + k * 32);
+    plans.push_back(W::CreatePlannedPart(fbb, kv, fbb.CreateVector(chunks)));
+  }
+  const auto hurt = fbb.CreateVectorOfStrings(damaged);
+  const auto by = W::CreateChunkMakerDirect(fbb, epoch.c_str(), maker.preset_key.hex().c_str(), maker.format.width, maker.format.height,
+                                            maker.format.rate.num, maker.format.rate.den, maker.device.c_str(), std::uint8_t(drawn.bits));
+  const auto dv = fbb.CreateVector(done);
+  const auto pv = fbb.CreateVector(plans);
+  const auto se = fbb.CreateString(shelf.store_error);
+  return short_reply(true, [&](auto& b) {
+    b.add_done(dv);
+    b.add_parts(pv);
+    b.add_maker(by);
+    b.add_damaged(hurt);
+    b.add_unfinished(unfinished);
+    b.add_frames(counts.frames);
+    b.add_rendered(counts.rendered);
+    b.add_reused(counts.reused);
+    b.add_bitstream_bytes(counts.bitstream_bytes);
+    b.add_typeset_calls(typeset_calls_on_this_thread() - calls);
+    b.add_backend_errors(path.errors());
+    b.add_store_error(se);
+  });
+}
+
 struct Chunk {
   std::int64_t first = 0, count = 0;
   std::string key;
@@ -286,6 +521,7 @@ struct Chunk {
 JobReply chunk_encode_job(const JobRequest& q) {
   const auto start = Clock::now();
   const W::ChunkEncodeRequest& r = request<W::ChunkEncodeRequest>(q);
+  if (r.parts() && r.parts()->size()) return film_encode_job(q, r);
   const std::uint64_t calls = typeset_calls_on_this_thread();
   ir::Diagnostics d;
   flatbuffers::FlatBufferBuilder fbb;
@@ -347,37 +583,15 @@ JobReply chunk_encode_job(const JobRequest& q) {
     throw JobError("chunk_encode: the plan was made under render epoch " +
                    (r.render_epoch() ? r.render_epoch()->str() : "(none)") + ", and this daemon's is " + epoch);
 
-  const media::EntryDir mine(resolve(q, r.out(), "output directory"), false);
-  std::optional<media::EntryDir> kept;
-  if (r.store() && r.store()->size()) kept = media::chunkStore(resolve(q, r.store(), "store"), epoch);
-  std::string error, store_error;
+  Shelf shelf{q, maker, epoch, sink_kind == "hardware" ? "stream.hevc" : "stream.mkv",
+              media::EntryDir(resolve(q, r.out(), "output directory"), false), std::nullopt, {}};
+  if (r.store() && r.store()->size()) shelf.kept = media::chunkStore(resolve(q, r.store(), "store"), epoch);
+  std::string error;
   std::vector<Chunk*> todo;
   for (Chunk& c : chunks) {
-    c.found = mine.find(c.key) || (kept && mine.link(*kept, c.key, nullptr));
+    c.found = shelf.mine.find(c.key) || (shelf.kept && shelf.mine.link(*shelf.kept, c.key, nullptr));
     if (!c.found) todo.push_back(&c);
   }
-
-  const media::VideoFormat& format = maker.format;
-  const std::string file = sink_kind == "hardware" ? "stream.hevc" : "stream.mkv";
-  const auto publish = [&](Chunk& c) {
-    const auto n = [](auto v) { return std::to_string(v); };
-    media::Facts facts = {{"frames", n(c.count)},
-                          {"size", n(format.width) + "x" + n(format.height)},
-                          {"rate", format.rate.str()},
-                          {"settings", maker.stream},
-                          {"preset_key", maker.preset_key.hex()},
-                          {"render_epoch", epoch},
-                          {"engine_build", std::string(q.build_id)},
-                          {"shader_pack", maker.shader_pack.hex()},
-                          {"colour_config", maker.colour_config.hex()},
-                          {"backend", maker.backend},
-                          {"device", maker.device}};
-    if (!mine.publish(std::move(c.staged), c.key, file, std::move(facts), &error))
-      throw JobError("chunk_encode: " + error);
-    c.published = true;
-    std::string why;
-    if (kept && !kept->link(mine, c.key, &why) && store_error.empty()) store_error = c.key + ": " + why;
-  };
 
   ChunkCounts counts;
   if (!todo.empty()) {
@@ -396,7 +610,7 @@ JobReply chunk_encode_job(const JobRequest& q) {
       c->mixed_keys = keys_of(c->mixed, plans);
     }
     const auto keys_of = [&](const Chunk& c) {
-      return c.mixed.empty() ? std::span<const ir::Hash>(plans[c.package]->keys).subspan(std::size_t(c.first), std::size_t(c.count))
+      return c.mixed.empty() ? plans[c.package]->keys().subspan(std::size_t(c.first), std::size_t(c.count))
                              : std::span<const ir::Hash>(c.mixed_keys);
     };
     // A chunk under a key its frames do not have is never made.
@@ -406,10 +620,10 @@ JobReply chunk_encode_job(const JobRequest& q) {
 
     std::vector<ChunkFile> files;
     for (Chunk* c : todo) {
-      std::optional<media::EntryDir::Staged> s = mine.stage(&error);
+      std::optional<media::EntryDir::Staged> s = shelf.mine.stage(&error);
       if (!s) throw JobError("chunk_encode: " + error);
       c->staged = std::move(*s);
-      files.push_back({c->first, c->count, c->staged.path() / file, keys_of(*c), {}, c->package, c->mixed});
+      files.push_back({c->first, c->count, c->staged.path() / shelf.file, keys_of(*c), {}, c->package, c->mixed});
     }
     const auto keep_sources = [&] {
       for (std::size_t i = 0; i < files.size(); ++i) todo[i]->sources = std::move(files[i].sources);
@@ -419,11 +633,11 @@ JobReply chunk_encode_job(const JobRequest& q) {
                            .plans = plans,
                            .cache = r.cache(),
                            .cache_write = r.cache_write(),
-                           .whole = [&](std::size_t i) { publish(*todo[i]); },
-                           .make_room = [&] {
-                             const Waiting who = q.waiting ? (*q.waiting)() : Waiting::Nobody;
-                             return who == Waiting::Edit || (who == Waiting::PatientJob && seconds_since(start) > kBeforeYielding);
-                           }},
+                           .whole = [&](std::size_t i) {
+                             shelf.publish(std::move(todo[i]->staged), todo[i]->key, todo[i]->count);
+                             todo[i]->published = true;
+                           },
+                           .make_room = [&] { return makes_room(q, start); }},
                           d);
     } catch (const LoopRefusal& e) {
       if (e.of_bits && drawn.may_shorten) {
@@ -445,7 +659,7 @@ JobReply chunk_encode_job(const JobRequest& q) {
   }
   const auto dv = fbb.CreateVector(done);
   const auto oc = outcome(fbb, true, d);
-  const auto se = fbb.CreateString(store_error);
+  const auto se = fbb.CreateString(shelf.store_error);
   W::ChunkEncodeReplyBuilder b(fbb);
   b.add_outcome(oc);
   b.add_done(dv);

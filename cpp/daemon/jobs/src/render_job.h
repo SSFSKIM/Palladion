@@ -68,6 +68,8 @@ bool drop_present_renderers();
 void drop_loop_memory();
 /// Whether the loop makes a video, or did a moment ago. From any thread, as the next two.
 bool loop_draws_pictures();
+/// Whether the loop is at a picture that somebody waits for.
+bool loop_draws_for_authors();
 /// The queue's answer for the videos' jobs: Now while the loop makes one, ahead of whose frames it draws pictures, and Soon
 /// where the next one is expected to be the loop's.
 Beside loop_beside();

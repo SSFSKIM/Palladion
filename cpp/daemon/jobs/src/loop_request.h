@@ -53,6 +53,7 @@ class Presence {
   void enter(bool video);
   void leave(bool video);
   std::uint32_t videos() const { return videos_; }
+  std::uint32_t pictures() const { return pictures_; }
   // Alone at once, or not at all: from outside, or from a request (`inside`), which stays in.
   bool try_alone(bool inside);
   // From outside: alone once those in it have left, or not at all where one of them makes a video.
@@ -73,6 +74,7 @@ class Presence {
   std::mutex m_;
   std::condition_variable cv_;
   std::uint32_t in_ = 0, wanted_ = 0;
+  std::atomic<std::uint32_t> pictures_{0};
   std::atomic<std::uint32_t> videos_{0};  // one that is out for a moment is one still
   bool alone_ = false;
 };
