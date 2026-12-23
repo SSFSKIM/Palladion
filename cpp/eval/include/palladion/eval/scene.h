@@ -189,14 +189,16 @@ struct NodeGeometry {
   Bounds window_bounds{};
 };
 
-/// A gradient as its user paints with it at an instant (package.fbs PaintUse), its degenerate cases taken as SVG 2 has
-/// them.
-struct EvaluatedGradient {
+/// A definition as its user paints with it at an instant (package.fbs PaintUse), a gradient's degenerate cases taken as
+/// SVG 2 has them.
+struct EvaluatedPaint {
   enum class Kind : std::uint8_t {
     None,   // nothing is painted
     Solid,  // one colour everywhere: `color`
     Linear,
     Radial,
+    Soft,   // the blurred picture of node `source`, whose space `place` takes on
+    Image,  // the image `image`, whose unit square `place` takes on
   };
   struct Stop {
     double place = 0;              // in [0, 1], never falling
@@ -211,10 +213,17 @@ struct EvaluatedGradient {
   bool premultiplied = false;
   std::array<double, 6> place{1, 0, 0, 1, 0, 0};  // the gradient's coordinates to the node's local ones
   std::array<double, 3> from{}, to{};              // x, y, radius (0 for a Linear)
+  // Of a Soft and an Image. `interpolation` is a Soft's too.
+  std::uint32_t source = 0;
+  std::array<double, 2> sigma{};
+  double alpha = 1;  // what its source's fades leave of it
+  bool tinted = false, inverse = false, pixelated = false;
+  ir::Hash image;
+  std::array<std::uint32_t, 2> size{};  // the image's, in pixels
 };
 /// What a node's fill and stroke use, each absent where its own colour paints it.
 struct NodePaints {
-  std::optional<EvaluatedGradient> fill, stroke;
+  std::optional<EvaluatedPaint> fill, stroke;
 };
 
 struct EvaluatedNode {

@@ -166,6 +166,9 @@ class OpenedScene {
   const ir::Hash& package_hash() const;
   const OpenStages& stages() const;
   const OpenCounts& counts() const;
+  /// About what this holds in memory, its package among it whoever else shares that. For a bound, not a measure: the heap
+  /// held 0.9 to 2.7 times it on seven packages of 0.2 to 23 MB, 1.05 on the largest.
+  std::size_t held_bytes() const;
 
 
   /// The formulas of the scene's surfaces, each once, in node order: what a draw's Kernel names of them.

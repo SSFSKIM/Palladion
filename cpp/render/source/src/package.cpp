@@ -12,7 +12,6 @@
 #include "palladion/graph/preset.h"
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/coverage2d/node.h"
-#include "palladion/render/coverage2d/rows.h"
 #include "palladion/render/exprnodes/frame_data.h"
 #include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/view3d/shutter.h"
@@ -94,11 +93,11 @@ PackageSource::PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<
                              std::shared_ptr<const graph::RegistrySnapshot> registry,
                              std::shared_ptr<const graph::ResolvedPreset> preset,
                              std::shared_ptr<loop::ResidentStore> store, graph::TodayRoots roots, ViewBounds bounds,
-                             Positions positions, std::span<const ir::Hash> keys, Rows rows,
+                             Positions positions, std::span<const ir::Hash> keys,
                              OverlayStores kept, std::shared_ptr<graph::PlanMemo> plans,
                              std::shared_ptr<const graph::ResolvedPreset> flat)
     : workers_(std::move(workers)), registry_(std::move(registry)), preset_(std::move(preset)), flat_(std::move(flat)),
-      store_(std::move(store)), roots_(std::move(roots)), bounds_(bounds), rows_(rows),
+      store_(std::move(store)), roots_(std::move(roots)), bounds_(bounds),
       plans_(plans ? std::move(plans) : std::make_shared<graph::PlanMemo>()) {
   if (!workers_ || !registry_ || !preset_ || !preset_->table.settings || !store_)
     throw std::invalid_argument("package source requires an opened scene, registry, preset settings and resident store");
@@ -128,42 +127,6 @@ PackageSource::PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<
 
 std::uint32_t PackageSource::frames(std::uint32_t stream, std::uint32_t pos) const {
   return stream == 0 && pos < runs_.size() ? std::uint32_t(runs_[pos].length) : 1;
-}
-
-std::shared_ptr<const loop::RowHashes> PackageSource::rows_of(const graph::Graph& graph,
-                                                              const regions::FrameContext& context) const {
-  static_assert(loop::kRowBand == coverage2d::kTile);
-  if (rows_ == Rows::None || !outlines_ || roots_.ids || context.description->overlay.size() > 1) return nullptr;
-  // Everything between the overlay and the output is in these nodes' parameters. A node of any other kind: not known.
-  std::vector<std::uint32_t> rest;
-  bool overlay = false;  // one step has one such node at the most
-  for (const auto& node : graph.nodes()) {
-    if (node.kind->id == coverage2d::kKind) {
-      overlay = true;
-    } else if (node.kind->id == "engine.composite") {
-      for (const auto& value : node.params) {
-        if (value.type != graph::ParamType::F32) return nullptr;
-        for (std::uint32_t k = 0; k < value.count; ++k) rest.push_back(std::bit_cast<std::uint32_t>(value.f[k]));
-      }
-    } else if (!node.kind->id.starts_with("engine.out.") || !node.params.empty()) {
-      return nullptr;
-    }
-  }
-  if (!overlay) {
-    const auto rows = (context.settings.output_height + loop::kRowBand - 1) / loop::kRowBand;
-    return std::make_shared<const loop::RowHashes>(coverage2d::row_hashes(rows, rest));
-  }
-  const auto& step = context.description->overlay.front()->hash;
-  const auto& data = *context.producers.coverage;
-  const auto& settings = context.settings;
-  const auto cls = preset_->table.device_class;
-  for (const auto& row : coverage2d::cost_rows())  // a step that its front passes draw has no coverage here
-    if (graph::schema_class(row.device_class) == cls && row.front_from && data.points(step, context) >= row.front_from)
-      return std::make_shared<const loop::RowHashes>(coverage2d::row_hashes(
-          *context.description, 0, int(settings.output_width), int(settings.output_height), context.resources, rest));
-  const auto* drawn = data.build(step, context);
-  if (!drawn || !drawn->drawn) return nullptr;  // the node will say why
-  return std::make_shared<const loop::RowHashes>(coverage2d::row_hashes(drawn->lists, *drawn->drawn, rest));
 }
 
 std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t stream, std::uint32_t pos) {
@@ -211,7 +174,7 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
   const auto& nodes = built.graph->nodes();
   const bool in_3d = std::ranges::any_of(
       nodes, [](const auto& n) { return n.kind->id == "engine.view3d" || n.kind->id == view3d::kShutter; });
-  const auto light = in_3d || rows_ != Rows::None ? coverage2d::LightSteps::Cpu : coverage2d::LightSteps::Gpu;
+  const auto light = in_3d ? coverage2d::LightSteps::Cpu : coverage2d::LightSteps::Gpu;
   try {
     for (const auto& node : nodes) {
       // Empty until the node's own preparation: a section already published is never built
@@ -245,11 +208,6 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
     result->fault = !dynamic_cast<const std::invalid_argument*>(&e) && !dynamic_cast<const std::length_error*>(&e) &&
                     !dynamic_cast<const std::runtime_error*>(&e);
     return refuse("frame preparation failed: " + why);
-  }
-  try {
-    result->rows = rows_of(*built.graph, *result->context);
-  } catch (const std::exception&) {  // the node meets the same, and names it
-    result->rows = nullptr;
   }
   result->graph = std::make_shared<const graph::Graph>(std::move(*built.graph));
   result->canonical = std::move(shaped.canonical);

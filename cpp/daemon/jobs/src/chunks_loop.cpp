@@ -249,7 +249,7 @@ class LoopChunks final : public ChunkPath {
   };
 
   Film film_of(const ChunkOrder& order, const LoopRequest::Making& by, const loop::Engine& engine, std::span<ChunkFile> files,
-               graph::OutputKind kind, source::Rows rows = source::Rows::None) {
+               graph::OutputKind kind) {
     Film out;
     std::vector<source::Shot> shots;
     for (const ChunkFile& f : files) {
@@ -271,7 +271,7 @@ class LoopChunks final : public ChunkPath {
     source::FilmSource::With with;
     with.registry = by.registry, with.preset = by.preset, with.flat = by.flat, with.store = engine.residents();
     with.roots = {{kind}, false, false, by_.drawing.two_views};
-    with.rows = rows, with.kept = g_.overlay;
+    with.kept = g_.overlay;
     out.source = std::make_shared<source::FilmSource>(std::move(shots), std::move(with));
     // Where each file's frames came from: a run of equal frames is drawn at its first.
     std::size_t file = 0;
@@ -393,8 +393,7 @@ class LoopChunks final : public ChunkPath {
     };
     const auto surface = m_.format.bits == 10 ? graph::OutputKind::Surface10 : graph::OutputKind::Surface;
     for (Share& s : shares) {
-      const source::Rows rows = s.encoder.takesRows() ? source::Rows::Hashed : source::Rows::None;
-      s.film = film_of(order, by, run.engine, s.files, surface, rows);
+      s.film = film_of(order, by, run.engine, s.files, surface);
       s.id = run.add(by_.job_of(by, s.film.source, s.film.source->positions(), s.sink));
     }
     bool stopped = false;
@@ -429,7 +428,7 @@ class LoopChunks final : public ChunkPath {
     for (const Share& s : shares) {
       if (!s.sink->failure().empty()) throw JobError("the hardware sink failed: " + s.sink->failure());
       const media::LoopEncoderStats stats = s.sink->stats();
-      if (s.encoder.takesRows() && !stats.stripsRefused.empty())
+      if (!stats.stripsRefused.empty())
         std::fprintf(stderr, "palladiond: %s: whole pictures alone, which is slower: no sessions for strips: %s\n", a_.job,
                      stats.stripsRefused.c_str());
       out.bitstream_bytes += stats.bitstreamBytes;

@@ -47,7 +47,9 @@
 // (scene.vtt for scene.mp4, scene.mkv.vtt for scene.mkv). It needs the package's narration in the blob store. --json prints
 // what it did as one JSON object; --project names the project whose cache it uses (default: the
 // package's); --package-hash refuses a file that holds another package than the caller built, and
-// --build-id a palladiond of another build.
+// --build-id a palladiond of another build. --hold makes everything and gives the files their names only at the line
+// "publish" on standard input, which stays open; at any other, or at its end before that, the run stops and an earlier
+// video stays (master.h).
 // Both take a film as well (cpp/daemon/cli/film.h), a list of packages: one video, its frames counted from the first
 // shot's first, its sound mixed once.
 // --bits: of the video's samples. 10 (HEVC Main 10) shows slow gradients without bands, on players that know it, and is
@@ -69,7 +71,7 @@
 // "frame_key", "render_key", "render_epoch", "preset_key", "source", "tier1"}; DESCRIPTOR is an
 // index or a descriptor of the index form {"v": 1, "frame": N} (an anchor is resolved by keys,
 // whose row gives its index; no command renders by anchor).
-// LOOK is [--look NAME]: 3D light by another look than the preset's: film (every preset's own), vivid or soft
+// LOOK is [--look NAME]: 3D light by this look, whatever the package or its film states: film, vivid or soft
 // (palladion/ir/look.h). Flat 2D colours are the same bytes in all of them.
 // --no-cache: the job neither reads nor writes the frame cache under the cache root (FD14), nor
 // master the chunk store beside it, <cache root>/chunks, which holds at most 8 GB
@@ -139,7 +141,7 @@ const char* kUsageText =
     "       palladion encode <package> [--preset NAME] [--size WxH] [LOOK] [BLUR] [--out FILE] [--sink hardware|readback|nv12] "
     "[--frames LIST] [--no-cache] [--cache-write]\n"
     "       palladion master <package|film> [--preset NAME] [--size WxH] [LOOK] [BLUR] [--out FILE] [--sink hardware|readback] "
-    "[--bits 8|10] [--loudness LUFS] [--no-cache] [--cache-write] [--json] [--project DIR] [--package-hash HEX] [--build-id HEX] "
+    "[--bits 8|10] [--loudness LUFS] [--no-cache] [--cache-write] [--json] [--hold] [--project DIR] [--package-hash HEX] [--build-id HEX] "
     "[--chunks DIR ...] [--accept-build HEX ...]\n"
     "       palladion chunks <package|film> --out DIR [--frame-range A:B] [--preset NAME] [--size WxH] [LOOK] [BLUR] "
     "[--sink hardware|readback] [--bits 8|10] [--no-cache] [--cache-write] [--package-hash HEX]\n"
@@ -153,7 +155,7 @@ const char* kUsageText =
     "       palladion preview <script> [--at SECONDS] [--no-sheet] [the script's other flags]\n"
     "       palladion blob-root\n"
     "       palladion daemon start|stop|status [--wait SECONDS]\n"
-    "LOOK:  [--look film|vivid|soft] how 3D light becomes colour (default film); flat 2D colours are the same in all\n"
+    "LOOK:  [--look film|vivid|soft] how 3D light becomes colour (default: each scene's own); flat 2D colours are the same in all\n"
     "BLUR:  [--shutter-angle DEGREES] motion blur of that shutter length, 1 to 360 (360: the whole frame)\n"
     "       [--shutter-steps N] plain steps, 1 to 8, for a certain number of them (over 180 degrees without an angle);\n"
     "       1: no blur. With neither, a finished video's frames with 3D have 180 degrees on Linux, and nothing else has any\n";
@@ -180,6 +182,7 @@ struct Args {
   std::string expected_build;     // master
   double loudness = -14;          // master
   bool json = false;              // master
+  bool hold = false;              // master
   std::vector<fs::path> chunk_dirs;          // master
   std::vector<std::string> accepted_builds;  // master
   std::optional<std::pair<std::int64_t, std::int64_t>> range;  // chunks
@@ -219,6 +222,7 @@ Args parse(int argc, char** argv) {
     else if (s == "--package-hash") a.expected_hash = value();
     else if (s == "--build-id") a.expected_build = value();
     else if (s == "--json") a.json = true;
+    else if (s == "--hold") a.hold = true;
     else if (s == "--chunks") a.chunk_dirs.push_back(fs::absolute(value()).lexically_normal());
     else if (s == "--accept-build") a.accepted_builds.push_back(value());
     else if (s == "--frame-range") {
@@ -758,7 +762,7 @@ int main(int argc, char** argv) {
       m.preset = a.preset, m.look = a.look, m.width = a.width, m.height = a.height;
       m.shutter_angle = a.shutter_angle, m.shutter_steps = a.shutter_steps, m.bits = a.bits;
       m.sink = a.sink, m.cache = a.cache, m.cache_write = a.cache_write;
-      m.loudness = a.loudness, m.json = a.json;
+      m.loudness = a.loudness, m.json = a.json, m.hold = a.hold;
       m.chunk_dirs = a.chunk_dirs, m.accepted_builds = a.accepted_builds;
       return cli::master(c, m) ? kOk : kError;
     }
