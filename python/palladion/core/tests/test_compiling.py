@@ -16,6 +16,7 @@ from palladion.core import (Camera, Dash, Equation, ExprPath, Flex, Glyph, Grid,
                             Morph, ParametricCurve, Path, SampledCurve, Scene, Surface, Text, Tracker)
 from palladion.core import nodes as N
 from palladion.core import timing as T
+from palladion.core.tables import Table
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
 from palladion.timeline.trails import TraceNode
@@ -131,6 +132,15 @@ def _in_a_test(cls: type) -> bool:
     return ".tests." in mod or mod.rsplit(".", 1)[-1].startswith("test_")
 
 
+def a_table() -> Table:
+    t = Table(2, numbers=[4, 7], step=100, along=E.time() * 2)
+    t.constant("size", [1.0, 2.0])
+    t.sampled("place", 2, "place")
+    t.sample({"place": [(0, 0), (1, 1)]}, rows=[0, 1])
+    t.formula("twice", t.read("size") * 2)
+    return t
+
+
 def one_of(cls: type) -> N.Node:
     """An instance of each node class: a class missing here fails the test below."""
     s = Scene()
@@ -152,6 +162,7 @@ def one_of(cls: type) -> N.Node:
         N.SoftPicture: lambda: N.SoftPicture(Path(*SQUARE)),
         N.WholePicture: lambda: N.WholePicture(N.SoftPicture(Path(*SQUARE))),
         N.ImagePaint: lambda: N.ImagePaint(np.zeros((2, 3, 4), np.uint8)),
+        Table: lambda: a_table(),
     }
     assert cls in makers, f"{cls.__name__}: add it here, and check compiling() restores what it holds"
     return makers[cls]()

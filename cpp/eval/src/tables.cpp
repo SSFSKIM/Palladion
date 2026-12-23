@@ -275,17 +275,17 @@ std::string table_data_problem(const S::Table& t, const PackageResources& resour
           return why = what + " holds a quaternion without a length, turn " + std::to_string(k / 4), false;
     return true;
   };
-  const auto list = [&](const S::ResourceRef* ref, const std::string& what) -> const flatbuffers::Vector<std::uint32_t>* {
-    static const flatbuffers::Vector<std::uint32_t>* const none = flatbuffers::EmptyVector<flatbuffers::Vector<std::uint32_t>>();
+  const auto list = [&](const S::ResourceRef* ref, const std::string& what, std::span<const std::uint32_t>& out) {
     const auto* data = verified<S::RowList>(ref, resources);
-    if (!data) why = what + " is no RowList resource";
-    return !data ? nullptr : data->rows() ? data->rows() : none;
+    if (!data) return why = what + " is no RowList resource", false;
+    if (data->rows()) out = {data->rows()->data(), data->rows()->size()};
+    return true;
   };
   if (t.numbers()) {
-    const auto* v = list(t.numbers(), "numbers");
-    if (!v) return why;
-    if (v->size() != t.rows()) return "numbers holds " + std::to_string(v->size()) + " in place of " + std::to_string(t.rows());
-    std::vector<std::uint32_t> sorted(v->begin(), v->end());
+    std::span<const std::uint32_t> v;
+    if (!list(t.numbers(), "numbers", v)) return why;
+    if (v.size() != t.rows()) return "numbers holds " + std::to_string(v.size()) + " in place of " + std::to_string(t.rows());
+    std::vector<std::uint32_t> sorted(v.begin(), v.end());
     std::sort(sorted.begin(), sorted.end());
     if (sorted.back() >= kMostRows) return "numbers holds " + std::to_string(sorted.back()) + ", and a number is below 2^24";
     if (const auto twice = std::adjacent_find(sorted.begin(), sorted.end()); twice != sorted.end())
@@ -303,12 +303,12 @@ std::string table_data_problem(const S::Table& t, const PackageResources& resour
     const std::string what = "samples[" + std::to_string(e) + "]";
     std::uint32_t present = t.rows();
     if (s.rows()) {
-      const auto* v = list(s.rows(), what + ".rows");
-      if (!v) return why;
-      for (std::uint32_t k = 0; k < v->size(); ++k)
-        if (v->Get(k) >= t.rows() || (k && v->Get(k) <= v->Get(k - 1)))
+      std::span<const std::uint32_t> v;
+      if (!list(s.rows(), what + ".rows", v)) return why;
+      for (std::size_t k = 0; k < v.size(); ++k)
+        if (v[k] >= t.rows() || (k && v[k] <= v[k - 1]))
           return what + ".rows is not ascending or names a row past the table's " + std::to_string(t.rows()) + ", at " + std::to_string(k);
-      present = v->size();
+      present = std::uint32_t(v.size());
     }
     for (std::uint32_t k = 0; k < sampled.size(); ++k)
       if (const S::ResourceRef ref = *s.values()->Get(k); !numbers(&ref, *sampled[k], std::uint64_t(present) * s.count(), what + "'s " + names[k]))
