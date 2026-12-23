@@ -33,7 +33,7 @@ struct World {
     std::vector<scene::Draw3> draws;
     for (const SurfaceCase& c : cases) {
       draws.push_back(kernel_draw(c, res, leaf_count_of(c)));
-      draws.back().model[0][12] = x;
+      draws.back().model[0].at[0] = x;
     }
     d = frame_of(std::move(draws));
     pkg = Package::open(res.fn(), surfaces_of(std::span(&d, 1)));
