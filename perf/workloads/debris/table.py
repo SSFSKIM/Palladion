@@ -36,6 +36,10 @@ def table(rows: list[dict]) -> str:
                  [[s, k, *(of(s, "cpu", steps=k, key=x) for x in ("describe_ms", "seal_ms", "graph_ms", "frame_data_ms")),
                    of(s, "cpu", steps=k, key="motions_ms") if k == "8v" else None, *(of(s, "cpu", steps=k, key=x) for x in ("records_mb", "description_mb", "worker_mb"))]
                   for s in specs for k in ("1", "8", "8v") if (s, "cpu", None, k) in got])
+    out += ["", "### Describing every frame of the shot before the first is drawn (the plan of a video), ms of a frame", ""]
+    out += lines(["field", "steps", "CPU, 1 thread", "of it moving the objects", "CPU, 2 threads", "CPU, all threads", "wall, 2 threads", "wall, all threads"],
+                 [[s, k, *(of(s, "describe", steps=k, key=x) for x in ("cpu_ms_1", "advance_ms", "cpu_ms_2", "cpu_ms_16", "wall_ms_2", "wall_ms_16"))]
+                  for s in specs for k in ("1", "8") if (s, "describe", None, k) in got])
     raster = lambda k: k.endswith(".opaque") and "resolve" not in k  # noqa: E731
     out += ["", "### A frame in the loop, ms", ""]
     out += lines(["field", "size", "steps", "a frame", "described before", "pool's CPU", "write", "place + encode", "GPU", "of it raster", "GPU MHz", "frames' GPU MB", "meshes' GPU MB"],
@@ -51,6 +55,11 @@ def table(rows: list[dict]) -> str:
                    next((r.get("first_renderer") for r in got.get((s, "master", z, k), [])), None), of(s, "master", z, k, key="daemon_mb"), of(s, "master", z, k, key="gpu_mb"),
                    of(s, "preview", z, k, key="first"), of(s, "preview", z, k, key="edit"), of(s, "preview", z, k, key="move")]
                   for s in specs for z in ("1080p", "4k") for k in ("1", "8") if (s, "master", z, k) in got or (s, "preview", z, k) in got])
+    if any(row == "seen" for _, row, *_ in got):
+        out += ["", "### Fields all round the camera: rocks", ""]
+        out += lines(["field", "outside the picture", "hidden by others", "seen", "share of the picture covered", "pixels that differ without the first", "without both"],
+                     [[s, *(of(s, "seen", key=k) for k in ("outside", "hidden", "seen", "covered", "pixels_other_without_outside", "pixels_other_without_unseen"))]
+                      for s in specs if (s, "seen", None, None) in got])
     failed = [r for r in rows if "failed" in r]
     if failed:
         out += ["", "### Refused or failed", "", *(f"- {r['row']} {r['spec']} {r.get('size', '')} {r.get('steps', '')}: {r['failed'].strip().splitlines()[-1]}" for r in failed)]
