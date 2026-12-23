@@ -378,7 +378,7 @@ struct Engine::UnitTrack {
   // the engine (kept_), or the commit or DiscardHold takes them.
   std::vector<OutputSlot> outputs;
   std::vector<Held> holds;
-  std::shared_ptr<const RowHashes> rows;  // of the surface it wrote, where its pass said them (outputs.h, kRowCellsPoint)
+  std::shared_ptr<const RowHashes> rows;  // of the surface it wrote, where its pass said them (outputs.h, RowCells)
   FrameId frame = 0;
   bool noLoan = false;               // its frame was admitted without a loan
   bool frameReleased = false;        // no hook takes a hold from then: nothing would account it
@@ -392,10 +392,11 @@ std::shared_ptr<const RowHashes> rowsOf(const graph::Instance& inst, std::uint32
                                         const gpu::Recording& rec) {
   for (const graph::JudgedSegment& j : inst.units[unit].judged) {
     const graph::Work& w = inst.works[j.work];
-    if (j.segment != segment || w.fragment->judged[j.point].name != kRowCellsPoint) continue;
+    const auto* of = std::ranges::find_if(kRowCells, [&](const RowCells& c) { return w.fragment->judged[j.point].name == c.point; });
+    if (j.segment != segment || of == std::end(kRowCells)) continue;
     const auto cells = rec.readback(j.readbacks.at(0));  // none where the layer has a reason; a hook may not throw
-    if (cells.size() < row_cells_bytes(w.width, w.height)) return nullptr;
-    return std::make_shared<const RowHashes>(fold_row_cells(cells, w.width, w.height));
+    if (cells.size() < row_cells_bytes(*of, w.width, w.height)) return nullptr;
+    return std::make_shared<const RowHashes>(fold_row_cells(*of, cells, w.width, w.height));
   }
   return nullptr;
 }
