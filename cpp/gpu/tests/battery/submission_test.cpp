@@ -303,9 +303,10 @@ TEST(Hooks, ALostCompletionSignalEndsInTheWatchdog) {
     EXPECT_TRUE(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT) << "status " << status << "\n" << out;
     EXPECT_NE(out.find("watchdog"), std::string::npos) << out;
     EXPECT_GE(seconds, 19.0);
-    // Its work ended, though the signal was lost, so its one mark is done (Vulkan's: watchdog.h, marksAsked).
+    // Its work ended, though the signal was lost, so its one mark is done (Vulkan's where a timestamp follows its work:
+    // watchdog.h, marksAsked).
     const size_t marks = out.find("] marks: submission 1: 1 of 1 done\n");
-    if (testkit::executor() == "metal") EXPECT_EQ(marks, std::string::npos) << out;
+    if (testkit::executor() == "metal" || testkit::executor() == "kosmickrisp") EXPECT_EQ(marks, std::string::npos) << out;
     else EXPECT_LT(marks, out.find("] watchdog: submission 1 ")) << "the marks come before the watchdog's line\n" << out;
     std::printf("[gpu-battery] %s: the watchdog ended the child after %.1f s\n", testkit::executor().c_str(), seconds);
 }

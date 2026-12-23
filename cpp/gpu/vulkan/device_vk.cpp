@@ -659,7 +659,7 @@ private:
     void complete();  // the completion thread
     void watch();     // the watchdog thread
     void reportMarks();
-    void readMarks();
+    void readMarks(const std::function<void(std::string)>& say);
 
     DeviceFacts facts_;
     std::string manifest_;
@@ -985,15 +985,6 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
             transferFamily = true;
     }
     if (family == n) return fail(std::string("no graphics and compute queue on ") + props.deviceName);
-    if (marksAsked()) {
-        // A mark's query is reset on the host: a reset recorded in the command buffer would not have run where the
-        // device stalled before it, and the query would still read as its last use left it, written.
-        marksOn = have.f12.hostQueryReset && qf[family].timestampValidBits > 0;
-        if (marksOn) want.f12.hostQueryReset = VK_TRUE;
-        else std::fprintf(stderr, "[gpu][vulkan] marks: PALLADION_MARKS is ignored: %s has no timestamps or no "
-                                  "hostQueryReset\n", props.deviceName);
-    }
-
     // The facts (NX8), and the manifest.
     DeviceFacts& F = facts_;
     F.backend = Backend::Vulkan;
@@ -1064,6 +1055,14 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     F.encoderInterop = props.vendorID == 0x10DE && exportFacts_.surfaces ? kInteropNvenc : 0;
     // KosmicKrisp's timestamps do not bracket the work (cpp/rhi measured it): a device of an Apple GPU reports none.
     F.timestamps = props.limits.timestampComputeAndGraphics && qf[family].timestampValidBits > 0 && !F.appleGpu;
+    if (marksAsked()) {
+        // A mark's query is reset on the host: a reset recorded in the command buffer would not have run where the
+        // device stalled before it, and the query would still read as its last use left it, written.
+        marksOn = F.timestamps && have.f12.hostQueryReset;
+        if (marksOn) want.f12.hostQueryReset = VK_TRUE;
+        else std::fprintf(stderr, "[gpu][vulkan] marks: PALLADION_MARKS is ignored: %s has no timestamps that tell what "
+                                  "has ended, or no hostQueryReset\n", props.deviceName);
+    }
     tsPeriod = props.limits.timestampPeriod;
     F.shaderFloat16 = have.f12.shaderFloat16 == VK_TRUE;  // read, never enabled
     F.roundingModeRTEFloat16 = p12.shaderRoundingModeRTEFloat16 == VK_TRUE;
@@ -2633,24 +2632,40 @@ void VkBackend::observe() {
 
 // The marks of what is outstanding, on the watchdog's way to its abort. They are read on a thread of their own, given two
 // seconds: that thread takes `m` and calls the driver, and either may be held by whatever is stuck, while this one must
-// go on to abort whatever they do.
+// go on to abort whatever they do. It alone writes, what the other has read by then: two writers would race for the mode
+// of fd 2 (watchdogWrite), and one of them could then wait on a full pipe.
 void VkBackend::reportMarks() {
-    const auto done = std::make_shared<std::atomic<bool>>(false);
+    struct Read {
+        std::mutex m;  // held for an append or a move only
+        std::string text;
+        bool done = false;
+    };
+    const auto read = std::make_shared<Read>();
     try {
-        std::thread([this, done] {
-            readMarks();
-            *done = true;
+        std::thread([this, read] {
+            readMarks([&](std::string s) {
+                std::lock_guard<std::mutex> l(read->m);
+                read->text += s;
+            });
+            std::lock_guard<std::mutex> l(read->m);
+            read->done = true;
         }).detach();
     } catch (const std::system_error&) {
         return;  // no thread to be had: the abort's own line alone
     }
-    for (int i = 0; i < 40 && !*done; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    static constexpr char kLate[] = "[gpu][vulkan] marks: not read within 2 s (the backend's lock or the driver)\n";
-    if (!*done) watchdogWrite(kLate, sizeof kLate - 1);
+    std::string text;
+    bool done = false;
+    for (int i = 0; i < 40 && !done; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        std::lock_guard<std::mutex> l(read->m);
+        done = read->done;
+        if (done || i == 39) text = std::move(read->text);
+    }
+    if (!done) text += "[gpu][vulkan] marks: not read within 2 s (the backend's lock or the driver)\n";
+    watchdogWrite(text.data(), text.size());
 }
 
-void VkBackend::readMarks() {
-    const auto say = [](const std::string& s) { watchdogWrite(s.data(), s.size()); };
+void VkBackend::readMarks(const std::function<void(std::string)>& say) {
     // Under `m` a flight whose serial the timeline has not reached still has its command sets: the completion thread
     // takes `m` between its wait and their return (complete()). One it has reached is left out: its sets may be another
     // list's by now.
