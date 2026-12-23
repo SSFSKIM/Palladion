@@ -35,7 +35,7 @@ static std::shared_ptr<const exprnodes::Package> lower_formulas(const std::share
 SceneWorkers::SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened)
     : scene(std::move(opened)), formulas(lower_formulas(scene)) {}
 
-std::shared_ptr<const scene::FrameDescription> SceneWorkers::describe(std::int64_t frame, std::uint32_t steps,
+std::shared_ptr<const scene::FrameDescription> SceneWorkers::describe(std::int64_t frame, const eval::Shutter& shutter,
                                                                      ir::Diagnostics& diagnostics) {
   std::optional<scene::Worker> worker;
   {
@@ -47,7 +47,7 @@ std::shared_ptr<const scene::FrameDescription> SceneWorkers::describe(std::int64
   }
   if (!worker) worker.emplace(scene);
   // Don't return a worker that threw partway through advancing the scene.
-  auto description = worker->describe(frame, steps, diagnostics);
+  auto description = worker->describe(frame, shutter, diagnostics);
   {
     std::lock_guard lock(mutex_);
     idle_.push_back(std::move(*worker));
@@ -86,7 +86,7 @@ PackageSource::PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<
       runs_.push_back({frames[at], std::int64_t(end - at)});
     } else {
       while (end < frames.size() && follows(frames[end - 1], frames[end])) ++end;
-      const auto runs = workers_->scene->runs(frames[at], frames[end - 1] + 1, preset_->table.settings->shutter_steps);
+      const auto runs = workers_->scene->runs(frames[at], frames[end - 1] + 1, eval::Shutter::of(*preset_->table.settings));
       runs_.insert(runs_.end(), runs.begin(), runs.end());
     }
     at = end;
@@ -140,8 +140,9 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
     return result;
   }
   const auto frame = runs_[pos].first;
+  result->name = "scene frame " + std::to_string(frame);
   auto refuse = [&](const std::string& why) {
-    result->refusal = "scene frame " + std::to_string(frame) + ": " + why;
+    result->refusal = result->name + ": " + why;
     return result;
   };
   if (frame < 0 || frame >= workers_->scene->duration()) return refuse("outside package duration");
@@ -151,7 +152,7 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
     return refuse("FRAME_OUTPUT_TRANSFORM_UNAVAILABLE: output transform '" + settings.output_transform +
                   "'; the output kinds encode sRGB only");
   ir::Diagnostics diagnostics;
-  auto description = workers_->describe(frame, settings.shutter_steps, diagnostics);
+  auto description = workers_->describe(frame, eval::Shutter::of(settings), diagnostics);
   if (!description || diagnostics.has_errors()) {
     std::string why = "frame description failed";
     for (const auto& item : diagnostics.items()) why += "\n" + item.to_json();
@@ -187,12 +188,13 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
         data.view = std::make_shared<const view3d::FrameData>(description, settings, resources, *store_);
       if (node.kind->id == view3d::kShutter) data.shutter = std::make_shared<const view3d::ShutterData>(data.view);
     }
+    if (data.view) result->residents = data.view->residents();
     // A held overlay folds with half the general fold's record per pixel. Without bounds a moving view folds whole.
     const auto bounds = data.view && bounds_ == ViewBounds::Swept ? view3d::footprint(data.view) : regions::Footprint{};
     result->context = std::make_shared<const regions::FrameContext>(description, settings, std::move(resources),
                                                                    std::move(data), bounds, true);
   } catch (const std::exception& e) {
-    // acquire_mesh names the content. Add its package draw(s) to the
+    // The mesh's loader names the content. Add its package draw(s) to the
     // diagnostic only; never use diagnostic text to decide what to run.
     std::string why = e.what();
     const auto& draws = description->scene3->draws;

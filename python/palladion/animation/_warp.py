@@ -321,6 +321,30 @@ def smoothing_keeps(members) -> bool:
     return True
 
 
+FINE = 0.5  # scene units: a line cut into pieces no longer than this bends the same smoothed or not
+
+
+def finely_cut_lines(members) -> bool:
+    """Whether every one of `members` (a receiver's family with points) is a straight line cut
+    into curves no longer than `FINE`, as `NumberPlane.prepare_for_nonlinear_transform` leaves a
+    plane's lines. Manim's smoothing after the map has no corner to round there: its handles are
+    those of a spline through points of the bent line that stand this close, which the map's own
+    handles follow within a part of a pixel."""
+    for m in members:
+        if not getattr(m, "_PATH", False):
+            return False
+        pts = np.asarray(m.points)
+        if pts.dtype == object or len(pts) < 8 or len(pts) % 4:
+            return False
+        a, b = pts[0::4], pts[3::4]
+        along = pts[-1] - pts[0]
+        length = float(np.linalg.norm(along))
+        if length == 0 or float(np.max(np.linalg.norm(b - a, axis=1))) > FINE \
+                or float(np.max(np.linalg.norm(np.cross(pts - pts[0], along / length), axis=1))) > 1e-9 * max(1.0, length):
+            return False
+    return True
+
+
 def affine_map(roots) -> bool:
     """Whether the traced map `roots` (expressions of the point's parameters 0, 1 and 3) is
     affine in the point: each a sum of the coordinates times values that do not read them,

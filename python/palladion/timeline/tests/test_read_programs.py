@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 import palladion as P
+from palladion import expr as X
 from palladion.animation.tests.golden import Evaluated
 from palladion.client import Client, Roots
 from palladion.ir.diagnostics import DiagnosticError
@@ -300,3 +301,32 @@ def test_a_long_play_is_ordered_without_comparing_every_pair(monkeypatch, how):
     if how != "beside a long one":
         assert a.get_x() == pytest.approx(.01 * n)
     assert calls < 5 * n
+
+
+def test_a_read_given_a_value_that_changes_follows_the_object_too_where_the_play_left_it():
+    """The author's `x` made the answer change, so nobody holds a number of it: were `k` and the range
+    then kept as the play left them, the point would leave the curve as soon as either moved again,
+    which no one asked for. Read of a number, the same read is of the play's end, in numbers. (Before,
+    what the axes and the curve follow was held in both.)"""
+    s, x, k, view = P.Scene(fps=10), P.ValueTracker(0), P.ValueTracker(1), P.LiveRange((0, 4), (1, 3))
+    ax = P.Axes(x_range=view, y_range=(0, 4), x_length=8, y_length=4)
+    curve = ax.plot(lambda v: k.value * v, x_range=(0, 4))
+    s.add(x, k, ax, curve)
+    s.play(view.to(1), k.animate.set_value(2), P.VGroup(ax, curve).animate.shift(P.UP))
+
+    def at(point, value, slope, low, high):
+        """`point` where `x` is `value`, the slope `slope` and the range `low` to `high`."""
+        now = {(x.node, 0): value, (k.node, 0): slope, (view._bounds, 0): low, (view._bounds, 1): high}
+        return [float(c) for c in X.replace_leaves(tuple(point), lambda e: now[e.owner.node, e.owner.component]
+                                                   if e.op == X.Op.Read else None)]
+
+    for low, high in ((1, 3), (0, 4)):
+        def across(v):
+            return 8 * (v - low) / (high - low) - 4
+
+        for slope in (2, 1):
+            np.testing.assert_allclose(at(ax.c2p(x.value, 1), 2.5, slope, low, high), (across(2.5), 0, 0), atol=1e-9)
+            np.testing.assert_allclose(at(ax.i2gp(x.value + 1, curve), .5, slope, low, high),
+                                       (across(1.5), 1.5 * slope - 1, 0), atol=1e-9)
+    np.testing.assert_allclose(np.asarray(ax.i2gp(1.5, curve), dtype=float), (-2, 2, 0), atol=1e-9)
+    np.testing.assert_allclose(np.asarray(ax.c2p(2, 3), dtype=float), (0, 2, 0), atol=1e-9)

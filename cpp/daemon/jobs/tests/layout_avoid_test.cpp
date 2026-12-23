@@ -296,7 +296,7 @@ TEST(LayoutAvoid, TheFixtureKeepsTheClearanceAtEveryShutterStep) {
   ASSERT_TRUE(seen.e);
   double least = std::numeric_limits<double>::infinity();
   for (std::int64_t f = 0; f <= 228; ++f)
-    for (const std::int64_t t : seen.e->step_times(f, 8)) {
+    for (const std::int64_t t : seen.e->step_times(f, {8})) {
       const ev::EvaluatedScene sc = seen.e->evaluate(t);
       const double g = gap(seen.box(sc, s.label), seen.box(sc, s.probe));
       least = std::min(least, g);
@@ -318,7 +318,7 @@ TEST(LayoutAvoid, TheControlWithoutAvoidanceMeetsTheProbe) {
   ASSERT_TRUE(seen.e);
   std::int64_t first = -1;
   for (std::int64_t f = 0; f <= 228 && first < 0; ++f) {
-    const ev::EvaluatedScene sc = seen.e->evaluate(seen.e->step_times(f, 1)[0]);
+    const ev::EvaluatedScene sc = seen.e->evaluate(seen.e->step_times(f, {1})[0]);
     if (gap(seen.box(sc, s.label), seen.box(sc, s.probe)) < 0) first = f;
   }
   EXPECT_EQ(first, 68);
@@ -347,7 +347,7 @@ TEST(LayoutAvoid, AnObstacleThatCrossesBetweenFramesIsSeen) {
   Seen seen(*x);
   ASSERT_TRUE(seen.e);
   for (std::int64_t f = 0; f <= 60; ++f) {
-    const ev::EvaluatedScene sc = seen.e->evaluate(seen.e->step_times(f, 1)[0]);
+    const ev::EvaluatedScene sc = seen.e->evaluate(seen.e->step_times(f, {1})[0]);
     const auto ob = seen.box(sc, o);
     const std::array<double, 4> ur{0.3, 0.3, 0.7, 0.7};
     EXPECT_GE(gap(ur, ob), 0.48) << "frame " << f;
@@ -2696,7 +2696,7 @@ TEST(ViewGroupLayout, WithoutAViewGroupAFramedReadIsOrderedAsTrunkAndEnclosed) {
 
   std::vector<std::int64_t> instants;
   for (std::int64_t fr = 0; fr <= 10; ++fr)
-    for (const std::int64_t t : seen.e->step_times(fr, 8)) instants.push_back(t);
+    for (const std::int64_t t : seen.e->step_times(fr, {8})) instants.push_back(t);
   const auto whole = r->property(o, P::Translation, 0, 0, instants.back() + 1, d);
   ASSERT_TRUE(whole) << et::messages(d);
   // Whether candidate c keeps the clearance from the obstacle's box at every instant, the

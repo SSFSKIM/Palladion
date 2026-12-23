@@ -35,7 +35,8 @@ Hash blake3(std::span<const std::uint8_t> bytes);
 /// Two encoders write it. The reflective one walks the binary schema at every table
 /// and is the definition. A plan compiled once from the same schema serves every
 /// table a FrameSnapshot reaches (its sections, steps and draws as roots too), since
-/// a frame's key is taken from it on every frame; under self_check() each such call
+/// a frame's key is taken from it on every frame, and every table a ScenePackage
+/// reaches, which each build and each open hashes; under self_check() each such call
 /// also runs the reflective encoder and aborts unless the bytes are equal.
 std::vector<std::uint8_t> canonical_encoding(const reflection::Object& type, const flatbuffers::Table& table);
 

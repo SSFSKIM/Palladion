@@ -793,7 +793,7 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data) : view(std::move
       for (U draw : *draws) {
         const auto& m = motions[k][draw];
         if (still(m) && !changes(f.source->scene3->draws[draw])) continue;
-        if (!f.mesh(draw).entry) unknown = true;
+        if (v.surface(draw)) unknown = true;
         else longest = std::max(longest, longest_motion(f.mesh(draw).bounds, v.records[std::size_t(p.step) * v.record_count + draw].mvp, m, p.scale, f.width, f.height));
       }
     for (const auto& card : v.cards) {

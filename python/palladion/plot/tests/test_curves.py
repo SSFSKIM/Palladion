@@ -132,7 +132,7 @@ def test_a_graph_of_a_tracker_is_traced_and_its_points_are_not_numbers() -> None
     k = Tracker().read("value")
     g = ax.plot(lambda x: k * np.sin(x))
     assert isinstance(g.node, CoreCurve) and any(leaf is k for c in g.node.components for leaf in X.leaves(c))
-    with pytest.raises(TypeError, match=r"axes\.i2gp\(x, graph\)"):
+    with pytest.raises(TypeError, match=r"axes\.live\.i2gp\(x, graph\)"):
         g.get_center()
     for v in (0.5, 2.0):
         np.testing.assert_allclose(at(ax.i2gp(1.0, g), v), ax.c2p(1.0, v * math.sin(1.0)), atol=1e-12)
@@ -342,7 +342,7 @@ def test_a_range_end_that_varies_reveals_the_plot() -> None:
         np.testing.assert_allclose(_traced(g, u, 2.0), ax.c2p(4.0 * u / 2, math.sin(2.0 * u))[:2], atol=1e-12)
     p = ParametricFunction(lambda t: np.array([t, t * t, 0.0]), t_range=(0, end))
     np.testing.assert_allclose(_traced(p, 0.5, 2.0), (1.0, 1.0), atol=1e-12)
-    with pytest.raises(TypeError, match=r"axes\.i2gp"):
+    with pytest.raises(TypeError, match=r"axes\.live\.i2gp"):
         g.get_start()
     with pytest.raises(NotImplementedError, match="range whose end varies"):
         ax.plot(np.sin, x_range=(0, end), samples=16)

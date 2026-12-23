@@ -172,11 +172,11 @@ class OpenedScene {
   };
   std::vector<Formula> formulas() const;
 
-  /// Whether frames `a` and `b` under `shutter_steps` have the same description because nothing
+  /// Whether frames `a` and `b` under `shutter` have the same description because nothing
   /// the frame program evaluates can vary from the first shutter step of the earlier to the last
   /// of the later (a run of identical frames found without describing them). False when a frame
-  /// is out of range or shutter_steps is 0.
-  bool holds_between(std::int64_t a, std::int64_t b, std::uint32_t shutter_steps) const;
+  /// is out of range or the shutter is at fault.
+  bool holds_between(std::int64_t a, std::int64_t b, const eval::Shutter& shutter) const;
 
   /// Frames [first, end) as the longest runs holds_between proves, in order and without a gap (a frame that
   /// equals neither neighbour is a run of one). One pass over the frames and over what changes in the scene.
@@ -184,7 +184,7 @@ class OpenedScene {
     std::int64_t first = 0, length = 0;
     bool operator==(const Run&) const = default;
   };
-  std::vector<Run> runs(std::int64_t first, std::int64_t end, std::uint32_t shutter_steps) const;
+  std::vector<Run> runs(std::int64_t first, std::int64_t end, const eval::Shutter& shutter) const;
 
   /// Every mesh a frame of the scene can draw (Draw3::mesh), each once, in node order: what a renderer
   /// that keeps meshes on the device can load before its first frame.
@@ -222,6 +222,9 @@ struct WorkerOptions {
   /// For measurement only (D19's fourth property): K5.d's switch tested on each kept stretch's bound
   /// first (true), or on every node's own bound (false). The same bytes either way.
   bool stretch_bound = true;
+  /// For measurement only: the geometry memo's gate per node (worker.cpp's State::Gate). Off, every geometry step
+  /// asks the memo. The same bytes either way.
+  bool memo_gate = true;
 };
 
 /// What a worker did, counted since it was made.
@@ -238,6 +241,8 @@ struct WorkerCounts {
   /// later shutter step only, which the first writing did not know (Writer::run).
   std::uint64_t frames_written_again = 0;
   std::uint64_t scene_maps_kept = 0;  // scene maps taken from the previous instant, not made again
+  /// Geometry steps run past the memo by its gate (worker.cpp's State::Gate): their node missed it eight times running.
+  std::uint64_t memo_gated = 0;
   std::uint64_t resident_reads = 0;  // resident realizations read from their slots
   /// D19: plain forms made without their records (a resident node's whose world is not exact), and
   /// resident nodes appended one by one in a run whose records are not realized whole (a short span
@@ -306,18 +311,18 @@ class Worker {
   Worker(Worker&&) noexcept;
   Worker& operator=(Worker&&) noexcept;
 
-  /// The description of `frame` under the preset's `shutter_steps`, or nothing with the
+  /// The description of `frame` under the preset's `shutter`, or nothing with the
   /// diagnostics SceneEvaluator::snapshot gives for the frame (D15): SNAPSHOT_INVALID for a frame
-  /// out of range or zero steps, PLOT_UNRESOLVED, SNAPSHOT_INVALID for a transform that is not
+  /// out of range or a shutter at fault, PLOT_UNRESOLVED, SNAPSHOT_INVALID for a transform that is not
   /// finite.
-  std::shared_ptr<const FrameDescription> describe(std::int64_t frame, std::uint32_t shutter_steps,
+  std::shared_ptr<const FrameDescription> describe(std::int64_t frame, const eval::Shutter& shutter,
                                                    ir::Diagnostics& diagnostics);
 
   /// The description's oracle (D4, D18): the frame's full evaluation at every shutter step, written
   /// by the same writer with nothing kept, no memo and no resident record, in the paint order of
   /// the sort-everything walk. Nothing for a frame describe() refuses before evaluating, or one the
   /// writer refuses; describe() equals it byte for byte, entities included.
-  std::shared_ptr<const FrameDescription> describe_oracle(std::int64_t frame, std::uint32_t shutter_steps) const;
+  std::shared_ptr<const FrameDescription> describe_oracle(std::int64_t frame, const eval::Shutter& shutter) const;
 
   /// Its counters, the memos' included.
   WorkerCounts counts() const;

@@ -208,14 +208,13 @@ def test_a_triangle_tips_base_is_manims_where_it_is_symmetric_about_its_axis() -
 @pytest.mark.parametrize("build, says", [
     (lambda: G.Brace(G.Square(side_length=1.0).live, direction=[1, 1, 0]), "quarter turns only"),
     (lambda: G.Line(G.Square(side_length=V), [3, 0, 0]), "met at its boundary"),
-    (lambda: G.Cutout(G.Square(side_length=V), G.Circle(radius=0.5)), "`main_shape` is given a mobject that varies"),
     (lambda: G.ArcPolygonFromArcs(G.Arc(radius=V), G.Arc(start_angle=2)), "`arcs` is given a mobject that varies"),
     (lambda: G.ArcPolygonFromArcs(G.Arc().live, G.Arc(start_angle=2)), "`arcs` is given a mobject that varies"),
     (lambda: G.ArcBrace(G.Arc(angle=V)), "`arc` is given a mobject that varies"),
     (lambda: G.ArcBetweenPoints([0, 0, 0], [V, 1, 0], radius=2.0), "given a `radius` and ends that vary"),
     (lambda: G.Underline(G.Square(1.0), buff=V, path_arc=1.0), "pulled in by `buff` along an arc"),
     (lambda: G.ArrowTriangleTip(length=V, width=1.0, start_angle=0.3).base, "symmetric about its axis"),
-], ids=["Brace of a live view off an axis", "Line met at a boundary", "Cutout", "ArcPolygonFromArcs",
+], ids=["Brace of a live view off an axis", "Line met at a boundary", "ArcPolygonFromArcs",
         "ArcPolygonFromArcs of a live view", "ArcBrace", "ArcBetweenPoints by a radius", "Underline curved",
         "a triangle tip turned off the axes"])
 def test_what_has_no_expression_form_is_refused_naming_why(build, says) -> None:
@@ -255,22 +254,23 @@ def test_a_brace_whose_place_or_size_varies_puts_a_mobject_at_its_tip_as_the_num
     lambda r: G.Brace(G.Square(side_length=1 + r)).scale(-1),
     lambda r: G.BraceBetweenPoints((0, 0, 0), (2 + r, 1, 0)),
 ], ids=["oblique, resized", "resized, then turned", "resized, then flipped", "between points that vary"])
-def test_where_the_direction_varies_the_rounded_placement_refuses_and_the_direct_one_follows(make) -> None:
+def test_where_the_direction_varies_a_mobject_at_the_tip_follows_as_beside_the_numeric_brace(make) -> None:
+    for use_next_to in (True, False):
+        for at in (0.5, 1.5):
+            got, expected = _placed(make, use_next_to, at)
+            np.testing.assert_allclose(got, expected, atol=1e-9)
     brace, mark = make(V), G.Square(side_length=0.3)
     before = np.array(mark.get_center(), dtype=float)
-    with pytest.raises(TypeError, match="use_next_to=False"):
-        brace.put_at_tip(mark)
+    with pytest.raises(TypeError, match="use_next_to=False"):  # which edge to align has no one answer
+        brace.put_at_tip(mark, aligned_edge=(1.0, 0.0, 0.0))
     np.testing.assert_array_equal(np.asarray(mark.get_center(), dtype=float), before)  # refused before it moved
-    for at in (0.5, 1.5):
-        got, expected = _placed(make, False, at)
-        np.testing.assert_allclose(got, expected, atol=1e-9)
 
 
 def test_the_rounded_side_refuses_where_a_translation_would_decide_it() -> None:
     # A side of exactly a half: the numeric brace rounds it by the translation's own last bits.
     tilted = G.Brace(G.Square()).rotate(np.pi / 3, axis=(1.0, 0.0, 0.0), about_point=(0.0, 0.0, 0.0))
     with pytest.raises(TypeError, match="use_next_to=False"):
-        tilted.shift((0, V, 0)).put_at_tip(G.Square(side_length=0.3))
+        tilted.shift((0, V, 0)).put_at_tip(G.Square(side_length=0.3), aligned_edge=(1.0, 0.0, 0.0))
 
 
 def test_the_built_axis_is_only_a_standard_braces() -> None:
@@ -280,4 +280,18 @@ def test_the_built_axis_is_only_a_standard_braces() -> None:
             self.apply_matrix([[1, 3], [0, 1]])
 
     with pytest.raises(TypeError, match="use_next_to=False"):
-        Sheared(G.Square(side_length=1 + V)).put_at_tip(G.Square(side_length=0.3))
+        Sheared(G.Square(side_length=1 + V)).put_at_tip(G.Square(side_length=0.3), aligned_edge=(1.0, 0.0, 0.0))
+
+
+def test_a_cutouts_hole_may_vary_and_its_fill_then_reads_no_direction() -> None:
+    """Which way a varying hole turns is not known when the shape is made: its points are appended as
+    they are, and the even-odd rule leaves out what lies in two of the shapes."""
+    from palladion.core.nodes import FILL_RULES
+
+    still = G.Cutout(G.Square(side_length=4), G.Square(side_length=1))
+    moving = G.Cutout(G.Square(side_length=4), G.Square(side_length=V))
+    assert still.node.fill_rule == FILL_RULES["nonzero"] and moving.node.fill_rule == FILL_RULES["evenodd"]
+    with bound(1.0):
+        got = np.asarray(moving.points, dtype=float)
+    np.testing.assert_allclose(got[:16], np.asarray(still.points, dtype=float)[:16])
+    np.testing.assert_allclose(got[16:], G.Square(side_length=1).points)

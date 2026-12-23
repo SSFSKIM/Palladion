@@ -79,7 +79,7 @@ struct PositionPlan {
   std::optional<UnitPlan> least{};  // ... made with the implementations that need the least (Effect::lastAsk)
   std::vector<Key> reads;          // products it reads: produced in its own instance when the resolver says Publish
   std::vector<Key> beside{};       // ... of these, the ones its frame unit does not read (an ids root's product)
-  std::vector<RangeNeed> ranges;   // resident ranges it pins
+  std::vector<RangeNeed> ranges;   // the resident ranges it needs, its set
   bool refuseBeforeRecordOnce = false;  // its first prepare is refused (short of its reservation)
   bool bindRefusedAfterGrowth = false;  // a growth granted in aggregate whose bind is refused (no arena of the kind)
 };
@@ -115,7 +115,13 @@ struct WorldConfig {
   // state before the arrival is never final. Every run has one k in 0..loadSpikes, so the sub-worlds cover the world.
   int spikesBeforeArrival = -1;
   std::uint32_t jobCancels = 0;        // a client's cancel of a whole job (Engine::cancel), at any point after it arrives
+  std::uint32_t letGoes = 0;           // a client asks for every range in no use to go (Engine::letGoResidents), at any point
   JobId cancelOnly = 0;                // the job such a cancel names (0: any)
+  JobId badWriter = 0;                 // the job whose loader fails on `badRange`
+  RangeId badRange = 0;
+  std::uint64_t foreignResident = 0;   // of the resident budget, another owner's: given back at any point
+  std::uint64_t loadsAtMost = ~0ull;   // ranges loaded over a run that ends
+  bool noWaste = false;                // no range is evicted before a frame has read it
   std::uint32_t uncommittableCopies = 0;  // a Staged::commit() that finds nothing to commit
   // A growth that would wait refused inside grow, before it returns (the circle rule's synchronous refusal: gpu.h, grow).
   std::uint32_t syncGrowRefusals = 0;
@@ -211,7 +217,9 @@ struct Action {
     Learn,  // another frame's overflow teaches the larger sizes (WorldConfig::learnedSizes): later walks ask at them
     ReclaimStep,  // the reclaim thread's own step frees the idle chunks (the device's pressure, or idlePoint)
     SchedIdlePoint,  // the core's own Device::reclaim() finds that the idle time has passed (idlePoint)
+    ForeignResident,  // another owner's resident memory comes back (WorldConfig::foreignResident)
     EndQuiet,  // editQuietNs pass since the last edit job, at any point while a master job runs
+    LetGoIdle,  // Engine::letGoResidents (WorldConfig::letGoes)
   };
   Kind kind = Kind::CoreStep;
   std::uint32_t index = 0;
@@ -236,7 +244,6 @@ struct Witness {
                 siblingWaits = 0, dependencyStopFailed = 0,
                 cancelledHoldingSurface = 0,  // an attempt cancelled while it held a ring surface
                 ringRace = 0,  // a death while another kind's dead attempt still held a surface, this one holding one
-                mappedFallbacks = 0,
                 // M2
                 editTakeovers = 0, inheritedSubmits = 0, inheritedEstimate = 0, droppedUnits = 0, droppedEstimate = 0,
                 reclaims = 0, idleWaits = 0, lateJobs = 0, editFirstCommits = 0, masterBehindEdit = 0,
@@ -274,7 +281,8 @@ struct Witness {
                 holdsEndedByName = 0, holdsStopped = 0, holdsDisplaced = 0, madeByWinner = 0, revokedAgain = 0,
                 mostRevocations = 0,
                 deviceAdmitWaits = 0,  // admissions the device refused
-                deviceRangeWaits = 0, deviceStageWaits = 0,  // ... ranges, and their staging copies
+                deviceLoadWaits = 0, budgetLoadWaits = 0,  // ... loads, and those the resident budget refused
+                evictions = 0, reloads = 0, badWrites = 0,
                 lastAsks = 0,          // instances made as a position's last ask
                 editSubmitsWhileMasterRecorded = 0;  // the last field (merge's end marker)
   std::set<std::string> ends;  // every distinct final outcome
@@ -389,6 +397,7 @@ class World {
     std::uint64_t holdChunk = 0;
     std::uint64_t holdRemainder = 0;
     std::vector<std::pair<std::uint32_t, std::uint64_t>> outputs;
+    std::vector<std::pair<RangeId, std::uint32_t>> ranges;  // what it pins, by generation
     std::int32_t surface = -1;
     std::uint32_t stream = 0;
     bool doneSent = false;
@@ -420,12 +429,14 @@ class World {
     Serial by = 0;
   };
   struct Range {
-    bool allocated = false, staged = false, published = false, failed = false, tainted = false;
+    bool staged = false, published = false, failed = false;
+    bool counted = false;  // the error count was read after its copy's final completion
     std::uint64_t bytes = 0, staging = 0;
+    std::uint32_t gen = 0;  // the times it was loaded
+    bool read = false;      // ... and recorded with since (WorldConfig::noWaste)
     Req copy;
     Serial carrier = 0;
     bool queued = false;
-    AttemptId maker = 0;
   };
   struct Incident {
     std::set<JobId> owners;       // truth
@@ -528,8 +539,7 @@ class World {
   // the mark of each live one.
   std::set<AttemptId> notLastAsks;
   std::set<Req> deviceAdmits;  // admissions the device refused: called on a return to it, or detached
-  std::set<Req> deviceRanges;  // ... ranges and staging copies
-  std::map<Req, RangeId> rangeAsks;  // of these, the ones whose call or detachment the core has not heard
+  std::set<Req> deviceLoads;   // ... loads
   std::set<Req> deviceProducts;  // typed device refusals, kept independently of the core's routing
   // At device close, a detached callback can run on the last resident
   // drop after the inbox dies. A weak callback cannot enter then.
@@ -538,7 +548,12 @@ class World {
   std::set<Req> resolving;  // partial insts whose next key has not been asked yet
   std::set<std::pair<Key, std::uint64_t>> evictedTrusted;  // settled evidence, not resident memory
   std::vector<std::vector<Surface>> surfaces;  // per stream
-  std::map<RangeId, Range> ranges;
+  std::map<RangeId, Range> ranges;  // those there
+  std::map<RangeId, std::uint32_t> loadedTimes;
+  std::set<std::pair<RangeId, std::uint32_t>> failedRanges;  // by generation
+  std::set<Core::PositionKey> described;  // the core has heard of them
+  std::uint64_t foreignResident = 0;
+  std::set<Req> triedBesideFree;  // device tickets sampled beside a free on its way back
   std::uint64_t residentUsed = 0;
   std::vector<Req> queuedCopies;
   std::uint64_t errorCount = 0, injected = 0;
@@ -563,8 +578,9 @@ class World {
   // cancel check's verdict on it can still change); once it is gone its cause and its death are final (recordStep).
   std::set<AttemptId> cancelTaken;
   std::vector<std::pair<Req, Serial>> markTrusts;  // onComplete(mark()) waiting: the mark's serial
+  std::map<Req, RangeId> markRanges;               // ... of a range's copy
   std::uint32_t usedSubmissionFaults = 0, usedLateFaults = 0, usedRecordingErrors = 0, usedIdle = 0, usedEarly = 0,
-                usedRevokes = 0, usedCancels = 0, usedUncommittable = 0, usedDone = 0, usedJobCancels = 0, usedLoadSpikes = 0, usedSyncGrow = 0;
+                usedRevokes = 0, usedCancels = 0, usedUncommittable = 0, usedDone = 0, usedJobCancels = 0, usedLetGoes = 0, usedLoadSpikes = 0, usedSyncGrow = 0;
   bool loadHigh = false;  // the last load sample the world gave was above the ceiling
   bool spun = false;      // WorldConfig::spin's bit
   bool eagerGuards = true;  // guard writes run with their step when no commit is queued (they commute otherwise)
@@ -588,7 +604,7 @@ class World {
     bool growth;
     std::uint64_t generation;
     Req request;
-    RangeId range = 0;  // a range's or its staging copy's
+    bool load = false;
   };
   std::map<Req, Ticket> tickets;
   std::map<Req, Ticket> retryTurns;  // actual queued retries, through their answer
@@ -598,7 +614,7 @@ class World {
   AttemptId turnOf = 0;
   bool turnDevice = false;
   FrameId turnFrame = 0;
-  RangeId turnRange = 0;
+  bool turnLoad = false;
   bool walksOnly = false;  // the turn is a creation's
   std::set<Req> walksBefore;
   // S4's hold as the world derives it: the positions that lost to the winner's position while it waited on the device.
@@ -629,7 +645,8 @@ class World {
   bool collectProducts(Core&, std::optional<std::uint32_t> spontaneous = {});
   bool workerRuns(const Core&, const Effect&) const;
   void observeWait(const Core&, const Event&);
-  std::optional<Ticket> winnerRange(const Core&) const;
+  bool inSetOf(const Core&, AttemptId, RangeId) const;
+  void loadChecks(const Core&, const std::vector<Effect>& out);
   void stranded(const Core& core, const Ticket& t, unsigned rung, bool cold);
   unsigned mode(const Ticket&) const;
   bool enabled(const Core&, const Ticket&, bool judging) const;
@@ -656,6 +673,8 @@ class World {
   // A committed copy's master estimate: its range's (r.copy names the copy, set once), 0 for an edit job's range.
   std::uint64_t copyEstimate(Req c) const;
   std::uint64_t rangeEstimate(RangeId id) const;
+  const RangeNeed& needOf(RangeId id) const;
+  std::shared_ptr<const RangeSet> setOf(const PositionPlan&) const;
   void residentReturned();
   bool liveAnything() const;
   std::uint64_t masterUsed() const;

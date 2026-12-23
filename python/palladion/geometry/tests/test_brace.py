@@ -35,6 +35,19 @@ def test_get_text_is_put_at_the_tip_and_unkeyed() -> None:
         assert text.get_bottom()[1] == pytest.approx(brace.get_tip()[1] + 0.4)
 
 
+@pytest.mark.parametrize("angle", [0.1, 0.46, 0.8, 1.5, 2.2, -2.9])
+@pytest.mark.parametrize("length", [1.0, 6.0])
+def test_a_label_stands_straight_out_from_the_tip_of_a_sloped_brace_and_off_it(angle, length) -> None:
+    along = np.array([np.cos(angle), np.sin(angle), 0.0])
+    brace = G.BraceBetweenPoints(-along * length / 2, along * length / 2)
+    label = G.Rectangle(width=1.6, height=0.4)
+    brace.put_at_tip(label, buff=0.1)
+    off = label.get_center() - brace.get_tip()
+    assert abs(off @ along) < 1e-9 and off @ (along[1], -along[0], 0.0) > 0  # on the line through the middle, outside
+    corners = np.array([label.get_corner((x, y, 0.0)) for x in (-1, 1) for y in (-1, 1)]) - brace.get_tip()
+    assert (corners @ (along[1], -along[0], 0.0)).min() >= 0.1 - 1e-9  # clear of the brace by `buff` at least
+
+
 def test_a_typeset_target_is_left_where_it_was() -> None:
     with using_measure_provider(RecordedBoxes(default=(0.0, -0.25, 2.0, 0.75))):
         target = MathTex("a + b").shift((1.0, 0.5, 0.0))

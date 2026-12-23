@@ -27,6 +27,7 @@ import numpy as np
 import pytest
 
 import palladion
+from palladion.compat.missing import MISSING
 from palladion.compat.table import ROWS
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import RecordedBoxes, VMobject, using_measure_provider
@@ -289,7 +290,7 @@ def _instance(receiver: str):
         return getattr(palladion, "ValueTracker", _MISSING)
     if receiver.startswith("class:"):
         name = receiver[len("class:"):]
-        return _construct(name) if hasattr(palladion, name) else _MISSING
+        return _construct(name) if hasattr(palladion, name) and name not in MISSING["top"] else _MISSING
     raise AssertionError(receiver)
 
 
@@ -313,7 +314,8 @@ def _missing(row) -> str | None:
         return f"animate.{row.name}" if _animated(row.name) is _MISSING else None
     if row.receiver == "top":
         name = row.counterpart if row.check in ("construct", "call", "name", "covered") else row.name
-        return None if hasattr(palladion, name) else f"palladion.{name}"
+        there = hasattr(palladion, name) and (name not in MISSING["top"] or row.check == "raise")
+        return None if there else f"palladion.{name}"
     if row.receiver in _BASES:
         return None
     target = _instance(row.receiver)

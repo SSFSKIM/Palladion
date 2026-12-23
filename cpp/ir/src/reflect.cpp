@@ -2,13 +2,16 @@
 
 #include <cinttypes>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <string>
 #include <unordered_set>
 #include <vector>
 
+#include "palladion/ir/self_check.h"
 #include "walk.h"
+#include "walk_plan.h"
 
 namespace palladion::ir {
 
@@ -197,7 +200,7 @@ class Dumper {
 
 class RefWalker {
  public:
-  explicit RefWalker(const std::function<void(std::uint32_t&)>& visit)
+  explicit RefWalker(const std::function<void(std::uint8_t*)>& visit)
       : s_(schema()), ref_(&object("palladion.schema.ResourceRef")), visit_(visit) {}
 
   void table(const reflection::Object& o, flatbuffers::Table& t) {
@@ -242,12 +245,7 @@ class RefWalker {
  private:
   void structure(const reflection::Object& o, std::uint8_t* p) {
     if (&o == ref_) {
-      if (seen_.insert(p).second) {  // a shared sub-table is rewritten once
-        std::uint32_t index;
-        std::memcpy(&index, p, 4);
-        visit_(index);
-        std::memcpy(p, &index, 4);
-      }
+      visit_(p);
       return;
     }
     for (const reflection::Field* f : fields_by_id(o)) {
@@ -263,8 +261,7 @@ class RefWalker {
 
   const reflection::Schema& s_;
   const reflection::Object* ref_;
-  const std::function<void(std::uint32_t&)>& visit_;
-  std::unordered_set<const std::uint8_t*> seen_;
+  const std::function<void(std::uint8_t*)>& visit_;
 };
 
 }  // namespace
@@ -430,14 +427,53 @@ class EnumWalker {
 
 }  // namespace
 
-std::string first_invalid_enum_or_union(const reflection::Object& type, const flatbuffers::Table& table) {
+std::string reflective_first_invalid_enum_or_union(const reflection::Object& type, const flatbuffers::Table& table) {
   EnumWalker w;
   return w.table(type, table) ? w.path() : std::string();
 }
 
+std::string first_invalid_enum_or_union(const reflection::Object& type, const flatbuffers::Table& table) {
+  // The plan says whether there is one; only a table that has one is walked for its path.
+  const bool invalid = detail::planned_has_invalid_enum_or_union(type, table);
+  if (!invalid && !self_check()) return {};
+  std::string at = reflective_first_invalid_enum_or_union(type, table);
+  if (invalid == at.empty()) {
+    std::fprintf(stderr, "palladion: the planned check of %s's enums differs from the reflective one (%s)\n",
+                 type.name()->c_str(), invalid ? "it found a value that is not there" : at.c_str());
+    std::abort();
+  }
+  return at;
+}
+
+std::vector<const std::uint8_t*> reflective_resource_refs(const reflection::Object& type,
+                                                          const flatbuffers::Table& table) {
+  std::vector<const std::uint8_t*> out;
+  RefWalker([&](std::uint8_t* p) { out.push_back(p); }).table(type, const_cast<flatbuffers::Table&>(table));
+  return out;
+}
+
+std::vector<const std::uint8_t*> resource_refs(const reflection::Object& type, const flatbuffers::Table& table) {
+  std::vector<const std::uint8_t*> out;
+  detail::planned_resource_refs(type, const_cast<flatbuffers::Table&>(table),
+                                [&](std::uint8_t* p) { out.push_back(p); });
+  return out;
+}
+
 void for_each_resource_ref(const reflection::Object& type, flatbuffers::Table& table,
                            const std::function<void(std::uint32_t& index)>& visit) {
-  RefWalker(visit).table(type, table);
+  if (self_check() && resource_refs(type, table) != reflective_resource_refs(type, table)) {
+    std::fprintf(stderr, "palladion: the planned walk of %s's resource references differs from the reflective one\n",
+                 type.name()->c_str());
+    std::abort();
+  }
+  std::unordered_set<const std::uint8_t*> seen;  // a shared sub-table is rewritten once
+  detail::planned_resource_refs(type, table, [&](std::uint8_t* p) {
+    if (!seen.insert(p).second) return;
+    std::uint32_t index;
+    std::memcpy(&index, p, 4);
+    visit(index);
+    std::memcpy(p, &index, 4);
+  });
 }
 
 }  // namespace palladion::ir

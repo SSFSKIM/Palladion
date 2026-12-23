@@ -32,6 +32,7 @@ import bisect
 from dataclasses import dataclass, replace
 
 from . import scenelist as SL
+from palladion.mobject.membership import members_now
 
 
 class OwnerRefused(ValueError):
@@ -117,8 +118,6 @@ class Held:
 def _members_now(h) -> tuple:
     if isinstance(h, SL.Made):
         return h.members
-    from palladion.mobject.membership import members_now
-
     return tuple(members_now(h))
 
 

@@ -364,10 +364,25 @@ std::optional<ir::Hash> Writer::source_identity(std::uint32_t i, std::size_t k) 
   if (k >= scenes_.size() || ctx_.oracle || !ctx_.memos) return std::nullopt;
   if (o_.constant_geometry[i]) return constant_identity(i);
   const std::int32_t g = o_.geometry_slot[i];
-  if (g >= 0 && ctx_.clock && std::size_t(g) < ctx_.clock->identity.size() &&
-      !ctx_.clock->identity[std::size_t(g)].is_zero())
-    return ctx_.clock->identity[std::size_t(g)];
+  if (g >= 0 && ctx_.clock && std::size_t(g) < ctx_.clock->identity.size())
+    if (const ir::Hash& id = identity_of(g, k); !id.is_zero()) return id;
   return std::nullopt;
+}
+
+const ir::Hash& Writer::identity_of(std::int32_t g, std::size_t k) const {
+  Clock& clock = *ctx_.clock;
+  ir::Hash& id = clock.identity[std::size_t(g)];
+  // A path the gate ran past while its step kept running has no key; once it holds, its key is made from the
+  // scene's instant: the step did not run since, so what it read then it reads now (D3), and a run here would
+  // write that path.
+  if (id.is_zero() && std::size_t(g) < clock.unkeyed_step.size() && clock.unkeyed_step[std::size_t(g)] &&
+      clock.unkeyed_at[std::size_t(g)] != clock.advance && k < scenes_.size()) {
+    const eval::EvalStep& step = e_.order[clock.unkeyed_step[std::size_t(g)] - 1];
+    if (!step.reads.empty()) e_.take_reads(step, *scenes_[k], {});
+    id = geometry_key(o_, *scenes_[k], step, times_[k]);
+    clock.unkeyed_step[std::size_t(g)] = 0;
+  }
+  return id;
 }
 
 bool Writer::drawn_inline(std::uint32_t i) const {
@@ -403,9 +418,8 @@ std::optional<GeometryRef> Writer::geometry(const R& r, std::size_t k, const cur
     if (memos && memos->narrow.on()) return narrowed(r, constant_identity(i), true, map);
   } else if (memos && memos->narrow.on()) {
     const std::int32_t g = o_.geometry_slot[i];
-    if (g >= 0 && ctx_.clock && std::size_t(g) < ctx_.clock->identity.size() &&
-        !ctx_.clock->identity[std::size_t(g)].is_zero())
-      return narrowed(r, ctx_.clock->identity[std::size_t(g)], clipped, map);
+    if (g >= 0 && ctx_.clock && std::size_t(g) < ctx_.clock->identity.size())
+      if (const ir::Hash& id = identity_of(g, k); !id.is_zero()) return narrowed(r, id, clipped, map);
   }
   const std::shared_ptr<const eval::EvaluatedPath> drawn = drawn_once(r, map, nullptr, source_identity(i, k));
   if (!drawn) return std::nullopt;

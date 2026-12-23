@@ -2,7 +2,8 @@
 from one set of bars to another.
 
 **Cells.** A bar owns the stretch of the axis half a spacing to each side of its value, its
-cell, and is drawn `width` of it wide. Where the gaps that leaves are finer than a picture
+cell, and is drawn `width` of it wide. The spacing is that of the bars the axis was made for
+(`bar_range`), where these are some of them, else the least distance between two of them. Where the gaps that leaves are finer than a picture
 shows (`FINE`), bars side by side in one colour are one outline, each as wide as its cell. The
 members of `Bars` are its bars, or its outlines; `_runs` says which cells each draws, and a
 selection inside an outline cuts it there.
@@ -19,6 +20,7 @@ go by name."""
 
 from __future__ import annotations
 
+import bisect
 import math
 import numbers
 import weakref
@@ -35,11 +37,12 @@ from palladion.geometry import Polygon
 from palladion.mobject import VGroup
 from palladion.mobject import manim_math as mm
 from palladion.mobject.handle import is_taken
+from palladion.mobject.placement import OWN_READS_LIVE
 from palladion.mobject.values import fold
 from palladion.tex.matrix import KeyedGroup
 from palladion.theme.colors import BLUE, Color
 from palladion.theme.constants import DL, SMALL_BUFF, UP, UR
-from palladion.timeline.animation import Change
+from palladion.timeline.animation import Change, manim_flags
 
 from ._ranges import BarRange, _tidy
 from ._values import contains_expr, difference
@@ -128,6 +131,20 @@ def _places_of(axes, names: list[str], says: str) -> dict[str, float]:
     return places
 
 
+def _spacing(axes, d: _Data) -> float:
+    """The spacing of bars that stand at numbers: that of the set the axis was made for which they are
+    some of, so that every bar is as wide as there, else their own."""
+    tiny, found = 1e-6 * d.step, []
+    for places, step in axes._bar_sets:
+        nearest = [min(abs(places[i] - x) for i in (k - 1, k) if 0 <= i < len(places))
+                   for x in d.at for k in [bisect.bisect_left(places, x)]]
+        if max(nearest) <= tiny:
+            if len(places) == len(d.at):
+                return d.step
+            found.append(step)
+    return max(found, default=d.step)
+
+
 def _few(keys) -> str:
     keys = list(keys)
     return ", ".join(map(repr, keys[:4])) + (f", ..., {keys[-1]!r}" if len(keys) > 4 else "")
@@ -194,6 +211,7 @@ def bar_range(values, at=None, *, trim: float = 0.) -> BarRange:
     out = BarRange(low, high, coarse.step)
     out.at = tuple(sorted({x for d in sets for x in d.at if low < x < high}))
     out.first, out.trim, out.places = coarse.at[0], float(trim), places
+    out.sets = () if places is not None else tuple((tuple(d.at), d.step) for d in sets)
     out.names = None if places is None else {x: n for n, x in places.items() if low < x < high}
     return out
 
@@ -206,6 +224,8 @@ class Bars(KeyedGroup):
         scene.play(P.GrowBars(bars))
         scene.play(bars[3].animate.set_color(P.YELLOW))                      # the bar at 3
         scene.play(bars.select(lambda k: k > 6).animate.set_opacity(.3))     # a range
+
+    Bars may be given for some of the places the axis has (`P.bar_range`): the others stay empty.
 
     `bars[key]` is the bar at a value or with a name. `bars.select(...)` takes a test of the key,
     or a list of keys, and gives the group of those bars. `bars.values[key]` is the value it is
@@ -232,6 +252,8 @@ class Bars(KeyedGroup):
         if d.names is not None:
             places = _places_of(axes, d.names, says)
             d = _placed(d, places)
+        else:
+            d.step = _spacing(axes, d)
         if not (isinstance(width, numbers.Real) and 0 < width <= 1):
             raise ValueError(f"{says}: width={width!r} is a share of the distance between bars, above 0 and up to 1")
         self.axes, self.keys, self._share = axes, tuple(d.keys), float(width)
@@ -411,8 +433,10 @@ class Bars(KeyedGroup):
 
         `write` makes a label of a value in its place, `write=lambda v: f"{100 * v:.0f}%"`, where
         the values do not move. Leave room for the labels, `P.data_range(values, zero=True,
-        headroom=.15)`. Labels that would touch are refused; those of values that move are
-        compared as they stand at the start.
+        headroom=.15)`. Labels that would touch are refused. Those of values that move may pass
+        over each other on the way, as over bars that grow together from 0, and where the values stop
+        between two plays. They are refused where they touch once the values have come to rest for
+        good: bring them on after, or label fewer.
 
         `ReplacementTransform` of the labels goes with one of the bars where both sets have the
         same bars. Where bars come or go, fade the old labels out and the new ones in: a transform
@@ -443,21 +467,36 @@ class Bars(KeyedGroup):
             down = not isinstance(v, Expr) and v < self.baseline
             label.next_to(self.top(key), -up if down else up, buff=buff)
             if isinstance(v, Expr):  # to the other side of the end while the bar goes down
+                sizes = label.width, label.height, 0.
+                if self.axes.y_axis.x_min < self.baseline:  # as large as the number is then
+                    sizes = _size_then(label, up)
                 label.shift([X.where(v < self.baseline, -(2 * buff * u + np.sign(u) * size), 0.) if u else 0.
-                             for u, size in zip(up, (label.width, label.height, 0.))])
+                             for u, size in zip(up, sizes)])
             made.append(label)
-        self._refuse_touching(made, chosen)
+        touching = self._touching(made, chosen)
+        moving = any(isinstance(self.values[self.keys[i]], Expr) for i in chosen)
+        if touching is not None:
+            pair, said = touching
+            if not any(isinstance(self.values[self.keys[i]], Expr) for i in pair):
+                raise ValueError(said)
+        if moving:
+            self._settle_later(made, chosen, None if touching is None else touching[1])
         return VGroup(*made)
 
-    def _refuse_touching(self, labels, chosen) -> None:
-        """Compares the labels where they stand at the start, each with those it lies under or over."""
+    def _touching(self, labels, chosen, held=None) -> tuple | None:
+        """Two bars whose labels touch, each compared with those it lies under or over, and what to say
+        of them: at the values the labels start at, or those `held` gives (`regions.at_base`), each
+        number as wide as it is then."""
         from ._fit import TOUCH
         boxes = []
         for m, i in zip(labels, chosen):
+            token = OWN_READS_LIVE.set(held is not None)
             try:
-                x0, y0, x1, y1 = at_base([*m.get_corner(DL)[:2], *m.get_corner(UR)[:2]], "get_bar_labels")
+                x0, y0, x1, y1 = at_base([*m.get_corner(DL)[:2], *m.get_corner(UR)[:2]], "get_bar_labels", held)
             except (NotImplementedError, ValueError):  # placed by what only the engine knows
                 continue
+            finally:
+                OWN_READS_LIVE.reset(token)
             boxes.append((x0, x1, y0, y1, i))
         boxes.sort()
         for n, (_, right, low, high, i) in enumerate(boxes):
@@ -465,8 +504,41 @@ class Bars(KeyedGroup):
                 if left >= right + TOUCH:
                     break
                 if bottom < high + TOUCH and low < top + TOUCH:
-                    raise ValueError(f"get_bar_labels: the labels of the bars {self.keys[i]!r} and {self.keys[j]!r} touch: "
-                                     "label fewer, keys=[...], or make them smaller, font_size=")
+                    return (i, j), (f"get_bar_labels: the labels of the bars {self.keys[i]!r} and {self.keys[j]!r} touch: "
+                                    "label fewer, keys=[...], or make them smaller, font_size=")
+        return None
+
+    def _settle_later(self, labels, chosen, said: str | None) -> None:
+        """Labels of values that move: refused at the compile where those the scene shows touch as the
+        values come to rest, or where they touch at the start (`said`) and no one can say where that
+        is. A label that has left the screen before its value moves again is not compared."""
+        from palladion.layout.ink import Reads, Unread
+
+        def gone(compiler, reads, label, value) -> bool:
+            nodes = {id(h.node) for h in label.get_family() if h.node is not None}
+            writers = [w for node, prop, _ in reads.followed([value]) for w in compiler.writers(node, prop)]
+            return any(compiler.before(item, w) for item in compiler.items if writers and manim_flags(item)[1] and any(
+                id(h.node) in nodes for m in item.mobjects for h in m.get_family()) for w in writers)
+
+        def settle(compiler) -> None:
+            asked = vars(compiler).setdefault("_bar_labels_settled", set())
+            if id(settle) in asked:
+                return
+            asked.add(id(settle))
+            held, reads = {id(h) for h in compiler._declaring_handles()}, Reads(compiler)
+            shown = [(m, i) for m, i in zip(labels, chosen) if id(m) in held] or zip(labels, chosen)  # or only copies
+            try:
+                shown = [(m, i) for m, i in shown if not gone(compiler, reads, m, self.values[self.keys[i]])]
+                found = self._touching(*zip(*shown), reads.rest) if shown else None
+            except Unread as e:
+                if said is not None:
+                    raise ValueError(f"{said}. They touch as they start, and {e}") from None
+                return
+            if found is not None:
+                raise ValueError(found[1])
+
+        for m in labels:
+            m._settle_form = settle
 
     def _up(self, i: int) -> np.ndarray:
         """The way a positive bar goes, in the scene: across the line the bars stand on."""
@@ -623,6 +695,15 @@ class GrowBars(GrowFromPoint):
 
 
 # -- from one set of bars to another -------------------------------------------------------
+def _size_then(label, up) -> tuple:
+    """The size of a number that changes along `up`, at each instant."""
+    token = OWN_READS_LIVE.set(True)
+    try:
+        return label.width if up[0] else 0., label.height if up[1] else 0., 0.
+    finally:
+        OWN_READS_LIVE.reset(token)
+
+
 def _pieces(old: Bars, new: Bars) -> list:
     """What is drawn between two sets of bars: `(member of old, member of new, pieces)`, either
     member None where that set has no bar, each piece the cell and the stretch of it on either

@@ -69,14 +69,56 @@ def test_the_page_with_items_and_a_page_in_a_page_are_solved_by_the_layout():
 
 @pytest.mark.parametrize("more, said", [
     (dict(columns=("auto", "1fr")), "columns are sized by what they hold"),
-    (dict(columns=2), "columns are sized by what they hold"),
-    (dict(areas=["title title", "math plot"]), "rows are sized by what they hold"),
+    (dict(rows=(1, "auto"), areas=["title title", "math plot"]), "rows are sized by what they hold"),
     (dict(width=None), "no `width`"),
+    (dict(width=None, columns=2), "columns are sized by what they hold.*give `columns=` as lengths or shares"),
     (dict(height=None), "no `height`"),
 ])
 def test_an_area_no_stated_length_fixes_is_refused(more, said):
     with pytest.raises(ValueError, match=said):
         page(**more).area("math")
+
+
+def test_columns_and_rows_that_are_only_counted_share_an_empty_page_equally():
+    g = P.Grid(width=12, height=6, rows=4, areas=["title title", "math plot", "math plot", "note note"])
+    assert rect(g.area("title")) == (-6, 1.5, 6, 3) and rect(g.area("plot")) == (0, -1.5, 6, 1.5)
+    assert rect(P.Grid(width=12, height=6, rows=(1, "1fr"), areas=["a b c", "d d d"]).area("b")) == (-2, 2, 2, 3)
+    assert rect(P.Grid(width=12, height=6, areas=["one", "two"]).area("two")) == (-6, -3, 6, 0)
+    filled = P.Grid(P.Square(1), P.Square(3), width=12, height=6, columns=2, areas=["a b"])
+    with pytest.raises(ValueError, match="columns are sized by what they hold"):
+        filled.area("a")
+
+
+def test_a_grid_that_says_nothing_of_its_columns_is_told_the_three_ways():
+    with pytest.raises(TypeError, match=r"columns=2.*columns=\(5, \"1fr\"\).*areas=\["):
+        P.Grid(width=12, height=6)
+    with pytest.raises(ValueError, match="every row names every column"):
+        P.Grid(areas=["a b", "c"])
+
+
+def test_an_area_of_a_plot_whose_range_moves_is_where_the_axes_show_it_at_that_line():
+    view = P.LiveRange((0, 7), (3, 8))
+    ax = P.Axes(x_range=view, y_range=(0, 9), within=P.Area(-5, -3, 5, 3), numbers=True)
+    left = ax.x_axis.get_start()[0]
+    s = P.Scene(fps=30)
+    s.add(ax)
+
+    def part():
+        return P.Area(*ax.c2p(4, 0)[:2], *ax.c2p(7, 3)[:2])
+
+    right = part().x1  # 7, the end of the range
+    assert np.allclose(part().x0, left + 4 / 7 * (right - left))
+    s.play(view.to(1))
+    assert np.allclose(part().x0, left + 1 / 5 * (right - left)) and np.allclose(part().x1, left + 4 / 5 * (right - left))
+    edge = P.ValueTracker(5.)
+    assert np.allclose(P.Area(*ax.c2p(4, 0)[:2], *ax.c2p(edge.value, 3)[:2]).x1, left + 2 / 5 * (right - left))
+
+
+@pytest.mark.parametrize("edge", [lambda: P.expr.time(), lambda: P.ValueTracker(P.expr.time()).value])
+def test_an_edge_that_follows_the_time_is_refused_shortly(edge):
+    with pytest.raises(ValueError, match="an edge follows a value that has no number known at this line") as said:
+        P.Area(0, 0, 1 + edge(), 3)
+    assert len(str(said.value)) < 500
 
 
 def test_an_unknown_area_and_a_turned_page_are_refused():
@@ -531,6 +573,47 @@ def test_letters_may_pass_the_line_of_a_slot_as_high_as_it():
     stack = P.Flex(word, P.Text("Ájp"), direction="column")
     stack.layout(word, height=.48)
     assert misfit(page().area("math").place(stack)) is None
+
+
+def members_shown(made):
+    """An object placed in an area too small for it, dropped, and one of its members."""
+    whole, member = made()
+    P.Area(0, 0, 1, 1).place(whole)
+    return member
+
+
+def paired(make):
+    def made():
+        long, short = P.Text("incomprehensibilities"), P.Text("b")
+        return make(long, short), long
+    return made
+
+
+def labelled(long):
+    brace = P.BraceLabel(P.Line(P.LEFT, P.RIGHT), long, label_constructor=P.Text)
+    return brace, brace.label
+
+
+def tabled():
+    table = P.Table([["incomprehensibilities", "b"], ["c", "d"]])
+    return table, table.get_entries()[1]
+
+
+@pytest.mark.parametrize("made", [
+    paired(lambda a, b: P.VGroup(a, b).arrange(P.DOWN)), paired(lambda a, b: P.Group(a, b).arrange(P.DOWN)),
+    paired(lambda a, b: P.VGroup(P.VGroup(a), b).arrange(P.DOWN)), paired(lambda a, b: P.Flex(a, b, direction="column")),
+    paired(lambda a, b: P.Grid(a, b, columns=1)), tabled, lambda: labelled("incomprehensibilities"),
+    lambda: ((v := P.Variable(3, P.Text("incomprehensibilities"))), v.value)],
+    ids=["group", "Group", "nested", "flex", "grid", "table", "brace label", "variable"])
+def test_a_misfit_is_said_when_only_members_of_what_was_placed_are_shown(made):
+    import gc
+
+    member = members_shown(made)
+    gc.collect()
+    s = P.Scene(fps=30)
+    s.timeline = P.Sequential(P.Add(member), P.Wait(.1))
+    with pytest.raises(DiagnosticError, match=r"AREA_MISFIT: 1 object does not fit its area\.\n.*wide where there is 1\.00"):
+        s.to_wire()
 
 
 def test_a_misfit_is_not_looked_for_once_it_is_gone():

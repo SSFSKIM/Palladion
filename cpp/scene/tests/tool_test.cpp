@@ -57,7 +57,7 @@ TEST(SceneTool, CostAndRecordFormMeasureAnEmptyOverlayStep) {
   const auto o = OpenedScene::open(built->file, d);
   ASSERT_TRUE(o) << messages(d);
   Worker w(o);
-  const auto desc = w.describe(5, 1, d);
+  const auto desc = w.describe(5, {1}, d);
   ASSERT_TRUE(desc) << messages(d);
   ASSERT_EQ(desc->overlay.size(), 1u);
   ASSERT_TRUE(desc->overlay[0]->draws.empty());
