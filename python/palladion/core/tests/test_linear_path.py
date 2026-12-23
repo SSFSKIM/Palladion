@@ -83,7 +83,8 @@ def pages() -> tuple[Scene, Tracker]:
     square = np.array(SQUARE[1], dtype=float)
     bent = LinearPath(SQUARE[0], [(outline_columns(square), AT_REST), (np.array([[0], [.5], [1], [.25]], np.float32), [at])])
     circle = ParametricCurve(lambda u: (u * at[0], u * u), (0, 1))
-    n = s.add(shown(PathSwitch([Path(*SQUARE), bent, circle], key="page")))
+    n = shown(PathSwitch([Path(*SQUARE), bent, circle], key="page"))
+    s.add(n)
     n.choice = 1
     n.step("choice", lambda _: 1 + floor(t.read("value", 0) * .999), during=first)
     return s, t
