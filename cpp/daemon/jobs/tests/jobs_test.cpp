@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <thread>
@@ -16,6 +17,7 @@
 #include <flatbuffers/flatbuffers.h>
 
 #include "frame_files.h"
+#include "frame_keys.h"
 #include "jobs_fixture.h"
 #include "palladion/graph/key.h"
 #include "palladion/ir/keys.h"
@@ -586,6 +588,40 @@ TEST(Jobs, AReusedFrameIsALinkOrItsOwnBytes) {
   EXPECT_EQ(read(daemon.dir / "000002.rgba"), bytes);
   EXPECT_FALSE(fs::equivalent(first, daemon.dir / "000002.rgba"));
   EXPECT_FALSE(fs::exists(daemon.dir / "000002.rgba.link.tmp"));
+}
+
+// What sends a package to the frame loop whatever the platform's default is: each kind of thing that the present renderer
+// refuses, by the node that holds it. Nothing where there is none, or every scene of a Mac's would change its renderer.
+TEST(LoopOnly, NamesWhatThePresentRendererDoesNotDraw) {
+  const auto what = [](const std::function<void(et::Package&, std::uint32_t)>& change) {
+    et::Package p;
+    const std::uint32_t square = p.path(0, et::unit_square());
+    p.pkg->composition->nodes[square]->key = "it";
+    change(p, square);
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(S::ScenePackage::Pack(b, p.pkg.get()));
+    return palladion::daemon::jobs::detail::loop_only(*flatbuffers::GetRoot<S::ScenePackage>(b.GetBufferPointer()));
+  };
+  const auto node = [](et::Package& p, std::uint32_t i) -> S::NodeT& { return *p.pkg->composition->nodes[i]; };
+  const auto light = [](S::LightKind kind) {
+    return [kind](et::Package& p, std::uint32_t) {
+      S::LightT l;
+      l.kind = kind;
+      S::NodeKindUnion k;
+      k.Set(std::move(l));
+      p.add(std::move(k), 0, "Light");
+    };
+  };
+  EXPECT_EQ(what([](et::Package&, std::uint32_t) {}), "");
+  EXPECT_EQ(what(light(S::LightKind::Directional)), "");
+  EXPECT_NE(what(light(S::LightKind::Rectangle)).find("is a Rectangle light"), std::string::npos);
+  EXPECT_NE(what([&](et::Package& p, std::uint32_t i) { node(p, i).blend = S::BlendMode::Multiply; }).find("('it') blends by Multiply"),
+            std::string::npos);
+  EXPECT_NE(what([&](et::Package& p, std::uint32_t i) { node(p, i).part = S::Part::Clip; }), "");
+  EXPECT_NE(what([&](et::Package& p, std::uint32_t i) { node(p, i).isolate = true; }), "");
+  EXPECT_NE(what([](et::Package& p, std::uint32_t i) { p.base(i, S::PropertyId::LayerOpacity, et::constant({0.5})); }), "");
+  EXPECT_EQ(what([](et::Package& p, std::uint32_t i) { p.base(i, S::PropertyId::LayerOpacity, et::constant({1})); }), "");
+  EXPECT_NE(what([](et::Package& p, std::uint32_t i) { p.paint_with(i, false, 0); }).find("is painted by"), std::string::npos);
 }
 
 }  // namespace

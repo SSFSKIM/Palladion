@@ -50,9 +50,15 @@ struct PackageFacts {
   std::array<double, 2> frame_size = {};
   std::array<std::int64_t, 2> rate = {};  // as the package has it (rate_of)
   std::vector<std::int64_t> beats = {};   // the frames where one starts or ends
+  std::string loop_only = {};             // what it holds that only the frame loop draws (loop_only below); "": nothing
 };
 PackageFacts facts_of(const dl::PackageFrames&);
 std::optional<PackageFacts> facts_of(const ir::Hash& package);  // one of the last few thousand
+// The first thing in a package that the present renderer refuses to draw and the frame loop draws, as "node 3 ('sky') is
+// painted by a gradient"; "" where there is none. It asks the package and no frame, so one such node anywhere is enough.
+// What the frame loop alone learns to draw is added here, and so is what the present renderer would leave out without a word
+// (a shadow, once the loop draws them: Tier 1 never reads who casts one).
+std::string loop_only(const schema::ScenePackage&);
 
 struct PlannedFrames {
   std::vector<ir::Hash> keys;  // of every frame (Shown::key)

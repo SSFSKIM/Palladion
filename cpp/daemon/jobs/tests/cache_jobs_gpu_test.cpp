@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cstdlib>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -612,6 +613,40 @@ TEST(CacheJobsGpu, APicturesRendererIsTheOneItNamesOrTheDefaults) {
       EXPECT_NE(std::string(e.what()).find("preset shared"), std::string::npos) << e.what();
     }
   EXPECT_THROW(s.frame(3, out, true, "another"), std::exception);
+}
+
+// What only the loop draws goes to it wherever nobody names a renderer, on a Mac too: pictures, a video, and `render` with
+// `keys`, which have to agree. The present renderer, asked for by name, says so before it draws.
+TEST(CacheJobsGpu, APackageThatOnlyTheLoopDrawsIsTheLoops) {
+  if (!have_device()) GTEST_SKIP();
+  Scene s(sliding_square(8, {}, true));
+  const fs::path out = s.daemon.dir / "a.png";
+  const auto* p = s.frame(3, out, true, "");
+  ASSERT_TRUE(p->outcome()->ok()) << diagnostics(p->outcome());
+  EXPECT_EQ(p->renderer()->str(), "loop");
+  const std::string key = p->render_key()->str();
+  EXPECT_EQ(s.keys({3})->render_keys()->Get(0)->str(), key);
+  const auto* sheet = s.sheet(s.daemon.dir / "sheet.png", "");
+  ASSERT_TRUE(sheet->outcome()->ok()) << diagnostics(sheet->outcome());
+  EXPECT_EQ(sheet->renderer()->str(), "loop");
+  const auto* all = s.render(s.daemon.dir / "all");
+  ASSERT_TRUE(all->outcome()->ok()) << diagnostics(all->outcome());
+  EXPECT_EQ(all->render_epoch()->str(), p->render_epoch()->str());
+  const auto* plan = s.chunk_plan("");
+  ASSERT_TRUE(plan->outcome()->ok()) << diagnostics(plan->outcome());
+  EXPECT_EQ(plan->renderer()->str(), "loop");
+  const auto* made = s.chunk_encode(*plan, s.daemon.dir / "chunks", "");
+  ASSERT_TRUE(made->outcome()->ok()) << diagnostics(made->outcome());
+  EXPECT_EQ(made->rendered(), 8u);
+  for (const auto& ask : std::initializer_list<std::function<void()>>{[&] { s.frame(3, out); }, [&] { s.chunk_plan("present"); }}) {
+    try {
+      ask();
+      ADD_FAILURE() << "drawn";
+    } catch (const std::exception& e) {
+      EXPECT_NE(std::string(e.what()).find("is painted by a gradient or a picture, which only the frame loop draws"),
+                std::string::npos) << e.what();
+    }
+  }
 }
 
 // While the frame loop makes a video, it draws the pictures asked for beside it too, and neither changes the other: what a

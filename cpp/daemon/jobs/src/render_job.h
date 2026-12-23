@@ -57,6 +57,12 @@ struct LoopRefusal : JobError {
   bool of_bits;           // no encoder for a stream of 10 bits, by either renderer: one of 8 may do
 };
 
+/// The other way round: the package holds what the present renderer does not draw and the loop does (frame_keys.h's
+/// loop_only). Thrown before it draws a frame of it.
+struct LoopOnly : JobError {
+  explicit LoopOnly(const std::string& what) : JobError(what + ", which only the frame loop draws") {}
+};
+
 /// The present renderer's device, created by the first job that needs it. JobError in a daemon of the frame loop alone,
 /// whose device is loop_request.cpp's.
 Gpu& gpu();
@@ -82,9 +88,7 @@ void refuse_on_backend_errors(Gpu& g, std::uint32_t before, const char* job);
 std::string preset_name(const W::RenderSettings* s);
 std::string overlay_name(const W::RenderSettings* s);  // as asked for: empty where it was not
 void require_drawable(const W::RenderSettings* s, const std::array<double, 2>& frame_size, bool by_loop = false);
-inline void require_drawable(const W::RenderSettings* s, const dl::PackageFrames& pkg, bool by_loop = false) {
-  require_drawable(s, pkg.frame_size(), by_loop);
-}
+void require_drawable(const W::RenderSettings* s, const dl::PackageFrames& pkg, bool by_loop = false);  // LoopOnly too
 /// The request's shutter written into a preset's settings (eval::choose_shutter), for the resolvers of both renderers.
 void set_shutter(schema::PresetSettingsT& settings, const W::RenderSettings* s);
 /// The same of the look, where the request names one.

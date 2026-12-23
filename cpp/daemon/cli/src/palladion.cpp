@@ -61,6 +61,8 @@
 // (ipc/frame_path.h). --cache-write asks for the present one, whose frame cache it fills.
 // frame, sheet and storyboard go by that rule too, and leave the present renderer's keys and cache to render and keys: on
 // Linux the render_key that frame prints is the loop's, and keys gives the same with PALLADION_FRAME_PATH=loop alone.
+// A package with something that only the loop draws (a gradient, a group that shows as one, ...) is the loop's in every one
+// of these, on a Mac too.
 // chunks is a worker's half of master: it encodes into DIR the chunks of the video that start in
 // frames A to B - 1 (default: all), so ranges that meet cover every chunk once wherever they are
 // cut, and prints {"chunks", "made", "frames", "drawn", "seconds", "package_hash", "renderer", "bits"}. It keeps no

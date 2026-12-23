@@ -202,8 +202,39 @@ std::vector<std::int64_t> beats_of(const schema::ScenePackage& p) {
 
 }  // namespace
 
+std::string loop_only(const schema::ScenePackage& package) {
+  const auto* nodes = package.composition() ? package.composition()->nodes() : nullptr;
+  const auto name = [&](std::uint32_t i) {
+    const schema::Node& n = *nodes->Get(i);
+    return "node " + std::to_string(i) + (n.key() ? " ('" + n.key()->str().substr(0, 60) + "')" : "");
+  };
+  const auto is_one = [](const schema::Property& p) {  // and makes no group (ir::isolates)
+    const auto* c = p.value_as_Constant();
+    return c && c->values() && c->values()->size() == 1 && c->values()->Get(0) == 1;
+  };
+  for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
+    const schema::Node& n = *nodes->Get(i);
+    if (n.blend() != schema::BlendMode::Normal) return name(i) + " blends by " + schema::EnumNameBlendMode(n.blend());
+    if (n.part() != schema::Part::Content || n.isolate()) return name(i) + " is of a group that shows as one picture";
+    if (const auto* p = n.kind_as_Path2D(); p && (p->fill_paint() || p->stroke_paint()))
+      return name(i) + " is painted by a gradient or a picture";
+    if (const auto* l = n.kind_as_Light())
+      if (l->kind() != schema::LightKind::Directional && l->kind() != schema::LightKind::Environment)
+        return name(i) + " is a " + schema::EnumNameLightKind(l->kind()) + " light";
+    if (n.properties())
+      for (const schema::Property* p : *n.properties())
+        if (p->id() == schema::PropertyId::LayerOpacity && !is_one(*p)) return name(i) + " fades what it holds as one picture";
+  }
+  if (const auto* tracks = nodes ? package.composition()->tracks() : nullptr)
+    for (const schema::Track* t : *tracks)
+      if (t->property() == schema::PropertyId::LayerOpacity && t->node() < nodes->size())
+        return name(t->node()) + " fades what it holds as one picture";
+  return {};
+}
+
 PackageFacts facts_of(const dl::PackageFrames& package) {
-  const PackageFacts out{package.frame_count(), package.frame_size(), rate_of(package), beats_of(*package.container().package())};
+  const schema::ScenePackage& scene = *package.container().package();
+  const PackageFacts out{package.frame_count(), package.frame_size(), rate_of(package), beats_of(scene), loop_only(scene)};
   const ir::Hash hash = package.container().package_hash;
   Facts& f = facts();
   std::lock_guard lock(f.m);

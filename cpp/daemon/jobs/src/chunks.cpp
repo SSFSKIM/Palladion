@@ -72,6 +72,7 @@ std::string at(const ChunkAsk& a, const ChunkPackage& p) {
 void require_drawable(const ChunkAsk& a, bool by_loop) {
   for (const ChunkPackage& p : a.packages) {
     try {
+      if (!by_loop && !p.facts.loop_only.empty()) throw LoopOnly(p.facts.loop_only);
       detail::require_drawable(a.settings, p.facts.frame_size, by_loop);
     } catch (const JobError& e) {
       throw JobError(at(a, p) + e.what());
@@ -103,7 +104,12 @@ Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write, bo
   const bool loop_alone = ipc::frame_path_from_env() == ipc::FramePath::Loop;
   const std::string overlay = overlay_name(a.settings);
   // The frame cache is the present renderer's.
-  const bool by_loop = by == kLoop || loop_alone || (by.empty() && (deep || (ipc::kLoopByDefault && !cache_write)));
+  // What only the loop draws goes to it on a Mac too, and of a film's shots those that hold it.
+  const auto only = std::ranges::find_if(a.packages, [](const ChunkPackage& p) { return !p.facts.loop_only.empty(); });
+  const bool needed = only != a.packages.end();
+  const bool by_loop = by == kLoop || loop_alone || (by.empty() && (deep || needed || (ipc::kLoopByDefault && !cache_write)));
+  if (needed && by.empty() && !ipc::kLoopByDefault)
+    std::fprintf(stderr, "palladiond: the frame loop draws this video: %s\n", LoopOnly(only->facts.loop_only).what());
   if (chosen_here) a.bits = a.sink == "hardware" && finished(a.settings) && (by_loop || kPresentStreamsTen) ? 10 : 8;
   out.may_shorten = chosen_here && a.bits == 10;
   if (by_loop) {
@@ -124,8 +130,8 @@ Drawn path_of(ChunkAsk a, const flatbuffers::String* asked, bool cache_write, bo
   }
   out.by = kPresent, out.bits = a.bits, out.may_refuse = false, out.may_shorten &= a.bits == 10;
   loop_makes_videos(false);
-  require_drawable(a, false);
   try {
+    require_drawable(a, false);
     out.path = present_chunks(a);
   } catch (const JobError& e) {
     if (out.refused.empty()) throw;
