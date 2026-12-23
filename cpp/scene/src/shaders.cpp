@@ -80,7 +80,7 @@ std::vector<std::shared_ptr<const ShaderCall>> effects_at(const ShaderPlan& plan
       for (std::uint32_t x = 0; x < v.size; ++x) {
         double given = value(v.node, S::PropertyId::ShaderElement, x);
         finite = finite && std::isfinite(given) && (v.type != S::ShaderFieldType::Float || std::isfinite(float(given)));
-        if (v.held) given = std::clamp(given, v.low, v.high);
+        if (v.held) given = std::isnan(given) ? v.low : std::clamp(given, v.low, v.high);  // the checker counted loops by it
         c->values.push_back(std::isfinite(given) ? eval::field_bits(v.type, given) : 0);
       }
     for (std::size_t t = 0; t < p.made.size(); ++t)
