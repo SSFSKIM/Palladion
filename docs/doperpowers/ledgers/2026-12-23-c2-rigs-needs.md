@@ -17,6 +17,8 @@ So the two engine members I had proposed for limbs, a bend on `Node` and a strok
 
 ## Not ready: needed before rigs are built on it
 
+`C3`'s design of the core (`docs/doperpowers/specs/2026-12-23-c3-core-design.md`, on `main` the same day) meets 1 and 2 in its first two steps, for every object. Asked of those steps besides: values that a layer owns, so that a copied character has joints of its own; an outline, and whether a thing is there, that follow values on any object after it was made. Need 10 is its rule 7: any layer, nested, a list of holds, and stated in the package.
+
 | Need | Today | Whose | Until then |
 |---|---|---|---|
 | **1. A part keeps a turn, a place and a size of its own that follow values.** An upper arm turns about a shoulder that moves | The core's nodes do it. The SDK's objects refuse: `rotate by an expression ... makes the points vary` | `C3`; for imported parts `C2-shapes-svg`, whose parts have nodes of their own | Rigs wait. Going round the SDK's objects to the core's nodes would make rig parts that don't answer as other objects do |
