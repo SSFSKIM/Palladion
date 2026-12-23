@@ -1667,7 +1667,7 @@ struct TriangleDesc {
 };
 
 struct StructureDesc {
-    std::vector<TriangleDesc> triangles;  // a bottom-level structure's; the index in it is a hit's geometry index
+    std::vector<TriangleDesc> triangles = {};  // a bottom-level structure's; the index in it is a hit's geometry index
     uint32_t instances = 0;               // a top-level structure's most instances; it has no triangles
     bool top = false;
     bool fastBuild = false;  // built sooner and traced slower
