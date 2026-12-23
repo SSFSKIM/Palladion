@@ -1,5 +1,6 @@
 // A package's frames through the frame loop, with their light from all round: for the tests and for pld-sky-frames.
 #pragma once
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <functional>
@@ -30,6 +31,7 @@ struct FramesMade {
   double seconds = 0;             // from the job's start to its end
   std::vector<ir::Hash> bytes;    // of each frame
   std::uint32_t key_lights = 0;   // key views lit
+  std::uint64_t room = 0;         // bytes of the frame pool that the largest of the frames took, all of its units
 };
 
 inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source::SceneWorkers>& workers, const std::vector<std::int64_t>& frames, const FramesAsk& ask) {
@@ -54,10 +56,12 @@ inline FramesMade make_frames(gpu::Device& device, const std::shared_ptr<source:
   std::mutex m;
   options.onInstance = [&](loop::JobId, std::uint32_t, bool, const graph::Instance& i) {
     std::uint32_t lit = 0;
+    std::uint64_t room = 0;
+    for (const graph::Unit& u : i.units) room += u.reservation.total();
     for (const graph::Unit& u : i.units)
       for (const std::uint32_t w : u.works) lit += !i.works[w].nodes.empty() && i.works[w].nodes[0]->kind->id == kKeyLight;
     const std::lock_guard lock(m);
-    out.key_lights += lit;
+    out.key_lights += lit, out.room = std::max(out.room, room);
   };
   loop::Engine engine(device, options);
   auto source = std::make_shared<source::PackageSource>(workers, frames, job.registry, job.preset, engine.residents(),
