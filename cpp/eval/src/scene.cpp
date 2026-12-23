@@ -220,6 +220,21 @@ Bounds surface_bounds(const Program& surface, const KernelInfo& k, double second
   return b;
 }
 
+/// The points a parametric surface is drawn by, x, y and z of each: its formula over its grid.
+void surface_points(const Program& surface, const KernelInfo& k, double seconds, std::span<const double> reads,
+                    std::vector<double>& out) {
+  out.clear();
+  out.reserve(3 * std::size_t(k.u_samples) * k.v_samples);
+  for (std::uint32_t j = 0; j < k.v_samples; ++j)
+    for (std::uint32_t i = 0; i < k.u_samples; ++i) {
+      const double params[2] = {k.domain[0] + (k.domain[1] - k.domain[0]) * i / (k.u_samples - 1),
+                                k.domain[2] + (k.domain[3] - k.domain[2]) * j / (k.v_samples - 1)};
+      double xyz[3];
+      surface.evaluate(Point{seconds, params, reads}, std::span<double>(xyz, 3));
+      out.insert(out.end(), xyz, xyz + 3);
+    }
+}
+
 // ------------------------------------------------------------------ preparation
 
 class Preparer {
@@ -1037,6 +1052,7 @@ bool Preparer::geometry(std::uint32_t i) {
         for (std::size_t k = 0; k < vertices; ++k)
           extend(p.local_bounds, mesh->positions()->Get(std::uint32_t(3 * k)),
                  mesh->positions()->Get(std::uint32_t(3 * k + 1)), mesh->positions()->Get(std::uint32_t(3 * k + 2)));
+        p.mesh = mesh;
         p.geometry = {NodeGeometry::Kind::Mesh, hash, nullptr};
         return true;
       }
@@ -1975,10 +1991,17 @@ std::array<double, 6> SceneEvaluator::Impl::read_box(const ReadEntry& e, const S
   // frame: R(m) of each node of the subtree, one product of locals per node
   // (relative continues from its parent's, which this state holds).
   if (!box_masked.empty() && box_masked[e.node]) return {nan, nan, nan, nan, nan, nan};
+  std::vector<double> grid;  // a formula surface's points, until the next node's
   return subtree_box(
       e.node, e.channel == S::ReadChannel::AnchorBox, scene, content,
       [&](std::uint32_t m) -> std::optional<LocalPath> {
         const NodeGeometry& g = scene.node(m).geometry;
+        if (g.kind == NodeGeometry::Kind::Mesh && nodes[m].mesh && nodes[m].mesh->positions())
+          return LocalPath{{}, {}, {nodes[m].mesh->positions()->data(), nodes[m].mesh->positions()->size()}};
+        if (g.kind == NodeGeometry::Kind::Kernel && nodes[m].surface) {
+          surface_points(*nodes[m].surface, nodes[m].kernel, FrameGrid::seconds(scene.time), scene.reads, grid);
+          return LocalPath{{}, {}, grid};
+        }
         if (g.kind == NodeGeometry::Kind::Path && g.path) return LocalPath{g.path->verbs, g.path->points};
         if (g.kind == NodeGeometry::Kind::Trail && nodes[m].trail && nodes[m].trail->baked)
           return LocalPath{{}, nodes[m].trail->points};  // its whole polyline; the box takes the range's
