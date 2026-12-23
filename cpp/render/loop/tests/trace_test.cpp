@@ -5006,6 +5006,10 @@ struct Reading {
   gpu::ResidentUsage usage = gpu::ResidentUsage::Bytes;
   std::mutex m;
   std::map<std::uint32_t, std::shared_ptr<const ResidentSet>> sets;  // by the position its frame's context names
+  // A second client's contents, asked for with a loader of its own and joined to the first's.
+  Of besides;
+  std::shared_ptr<MadeLoader> second = std::make_shared<MadeLoader>("second ");
+  std::map<std::uint32_t, std::shared_ptr<const ResidentSet>> seconds, joined;
   Engine* engine = nullptr;
   bool staged = false;
   std::atomic<std::uint64_t> checked{0};
@@ -5022,12 +5026,18 @@ struct Reading {
     return o;
   }
   void read(graph::RecordContext& c) {
-    std::shared_ptr<const ResidentSet> set;
+    std::vector<std::shared_ptr<const ResidentSet>> its;
     {
       std::lock_guard l(m);
-      if (const auto it = sets.find(test::position_of(regions::FrameContext::from(c.frame))); it != sets.end()) set = it->second;
+      for (const auto* of : {&sets, &seconds})
+        if (const auto it = of->find(test::position_of(regions::FrameContext::from(c.frame))); it != of->end())
+          its.push_back(it->second);
     }
-    if (!set) return;
+    for (const auto& set : its) check(c, *set);
+    if (!its.empty()) ++checked;
+  }
+  void check(graph::RecordContext& c, const ResidentSet& of) {
+    const ResidentSet* set = &of;
     const std::vector<gpu::Pin> pins = set->pin(c);
     ASSERT_EQ(pins.size(), set->size());
     for (std::uint32_t p = 0; p < set->size(); ++p) {
@@ -5036,14 +5046,15 @@ struct Reading {
       EXPECT_EQ(range->usage(), set->key(p).usage);
       const Made made = madeOf(set->key(p).content);
       EXPECT_EQ(range->bytes(), made.bytes);
-      if (staged) continue;  // the trace device makes no copy
+      const bool texture = set->layout(p).texture.format != gpu::Format::Undefined;
+      EXPECT_EQ(set->handle(p) != 0, texture);
+      if (staged || texture) continue;  // the trace device makes no copy
       for (std::uint64_t i = 0; i < made.bytes; ++i)
         if (range->cpu()[i] != madeByte(made, i)) {
           ADD_FAILURE() << "content " << made.id << " differs at " << i;
           break;
         }
     }
-    ++checked;
   }
   struct Source final : JobSource {
     Reading& reading;
@@ -5054,9 +5065,14 @@ struct Reading {
       auto d = std::make_shared<Described>(*rest->describe(s, pos));
       ResidentRequest q = madeRequest(of(pos), reading.loader);
       q.usage = reading.usage;
-      d->residents = reading.engine->residents()->request(q);
+      const auto store = reading.engine->residents();
+      const auto first = store->request(q);
+      std::shared_ptr<const ResidentSet> second;
+      if (reading.besides) second = store->request(madeRequest(reading.besides(pos), reading.second));
+      d->residents = store->join(std::array{first, second});
       std::lock_guard l(reading.m);
-      reading.sets[pos] = d->residents;
+      reading.sets[pos] = first;
+      if (second) reading.seconds[pos] = second, reading.joined[pos] = d->residents;
       return d;
     }
   };
@@ -5282,6 +5298,161 @@ TEST(ResidentStore, AThrowingLoaderEndsItsJobAlone) {
   reading.add(r, 2, Class::Master, 4, 2, of);
   ASSERT_TRUE(r.engine->wait(2, 30s));
   EXPECT_EQ(r.engine->failure(2), Failure::None) << r.engine->failureText(2);
+}
+
+// Two clients in one frame, each with its loader: every frame reads both sets, a content that both name is loaded once, and
+// equal frames name one joined set, so a second job loads and makes nothing.
+TEST(ResidentStore, TwoClientsInOneFrame) {
+  Reading reading;
+  reading.besides = [](std::uint32_t pos) { return std::vector<Made>{{3, 256}, {4 + pos / 6 % 2, 5000}, {3, 256}}; };
+  Rig r(/*jitterUs=*/50, /*shuffle=*/3, /*threads=*/4, 0, {}, false, {}, reading.options());
+  const auto run = [&](JobId id) {
+    const auto sink = reading.add(r, id, Class::Master, 24, 6, [](std::uint32_t) { return std::vector<Made>{{1, 1000}, {3, 256}}; });
+    ASSERT_TRUE(r.engine->wait(id, 30s));
+    ASSERT_EQ(r.engine->failure(id), Failure::None) << r.engine->failureText(id);
+    ASSERT_TRUE(r.engine->settle(10s));
+    EXPECT_EQ(sink->committed().size(), 24u);
+  };
+  run(1);
+  EXPECT_GE(reading.checked, 24u);
+  EXPECT_EQ(reading.loader->written, 2u);
+  EXPECT_EQ(reading.second->written, 2u);
+  const auto first = reading.joined.at(0);
+  ASSERT_EQ(first->size(), 3u);
+  EXPECT_EQ(madeOf(first->key(0).content).id, 1u);
+  EXPECT_EQ(madeOf(first->key(2).content).id, 4u);
+  EXPECT_NE(reading.joined.at(6), first);
+  EXPECT_EQ(reading.joined.at(12), first);
+  run(2);
+  EXPECT_EQ(reading.joined.at(0), first);
+  EXPECT_EQ(countersOf(r).rangeLoads, 4u);
+  EXPECT_EQ(reading.loader->measured + reading.second->measured, 4u);
+
+  const auto store = r.engine->residents();
+  const auto a = reading.sets.at(0), b = reading.seconds.at(0);
+  using Parts = std::vector<std::shared_ptr<const ResidentSet>>;
+  EXPECT_EQ(store->join(Parts{a, nullptr}), a);
+  EXPECT_EQ(store->join(Parts{a, a}), a);
+  EXPECT_EQ(store->join(Parts{first, b}), first);
+  EXPECT_EQ(store->join(Parts{nullptr}), nullptr);
+  Rig other;
+  EXPECT_THROW(other.engine->residents()->join(Parts{a, b}), std::invalid_argument);
+}
+
+// One client's contents are textures and the other's plain ranges, on a device that maps its resident memory: the textures
+// alone are staged, and each client reads its own handles from its own set (Reading::check).
+TEST(ResidentStore, TexturesBesidePlainRanges) {
+  Reading reading;
+  reading.second->texture = {gpu::Format::RGBA8Unorm, 16, 16, 1, 1, 1, gpu::kTexSampled};
+  const std::uint64_t bytes = gpu::textureBytes(reading.second->texture);
+  reading.besides = [&](std::uint32_t pos) { return std::vector<Made>{{4 + pos % 2, bytes}, {6, bytes}}; };
+  Rig r(0, 0, 3, 0, {}, false, {}, reading.options());
+  const auto sink = reading.add(r, 1, Class::Master, 8, 4, [](std::uint32_t) { return std::vector<Made>{{1, 1000}, {2, 256}}; });
+  ASSERT_TRUE(r.engine->wait(1, 30s));
+  ASSERT_EQ(r.engine->failure(1), Failure::None) << r.engine->failureText(1);
+  EXPECT_EQ(sink->committed().size(), 8u);
+  EXPECT_GE(reading.checked, 8u);
+  EXPECT_EQ(countersOf(r).rangeLoads, 5u);
+  ASSERT_TRUE(r.engine->settle(10s));
+  const ResidentSet& all = *reading.joined.at(0);
+  ASSERT_EQ(all.size(), 4u);
+  for (std::uint32_t p = 0; p < 4; ++p)  // a submission carried the staged ones
+    EXPECT_EQ(EngineTestPeer::resident(*r.engine, all, p)->uploadSerial() != 0, p >= 2) << "place " << p;
+}
+
+// What ends a job names the client's own content, whichever of the two it is: a loader that throws, and a set that the
+// budget never holds.
+TEST(ResidentStore, AJoinedSetNamesTheClientsContent) {
+  Reading reading;
+  std::atomic<bool> torn{true};
+  reading.second->onWrite = [&](Made m) {
+    if (m.id == 9 && torn) throw std::runtime_error("the picture is torn");
+  };
+  std::atomic<std::uint64_t> bytes{512};
+  reading.besides = [&](std::uint32_t) { return std::vector<Made>{{8, 256}, {9, bytes}}; };
+  Rig r(0, 0, 3, 0, {}, false, budgetsOf(0, 1 << 20), reading.options());
+  const auto run = [&](JobId id) {
+    reading.add(r, id, Class::Master, 4, 2, [](std::uint32_t) { return std::vector<Made>{{1, 512}}; });
+    EXPECT_TRUE(r.engine->wait(id, 30s));
+    return r.engine->failureText(id);
+  };
+  const std::string threw = run(1);
+  EXPECT_EQ(r.engine->failure(1), Failure::Instantiation);
+  EXPECT_NE(threw.find("test.made second content 9: the picture is torn"), std::string::npos) << threw;
+  torn = false;
+  bytes = 2 << 20;
+  const std::string large = run(2);
+  EXPECT_EQ(r.engine->failure(2), Failure::Impossible);
+  EXPECT_NE(large.find("test.made second content 9 of 2097152 bytes, test.made content 1 of 512 bytes"), std::string::npos) << large;
+  bytes = 512;
+  EXPECT_EQ(run(3), "");
+}
+
+// Four small contents that each take long to write go to four threads: none returns before all of them write.
+TEST(ResidentStore, SlowWritesShareTheThreads) {
+  Reading reading;
+  reading.loader->writeNs = 2'000'000;
+  std::mutex m;
+  std::condition_variable cv;
+  std::set<std::thread::id> threads;
+  bool together = true;
+  reading.loader->onWrite = [&](Made) {
+    std::unique_lock l(m);
+    threads.insert(std::this_thread::get_id());
+    cv.notify_all();
+    if (!cv.wait_for(l, 10s, [&] { return threads.size() >= 4 || !together; })) together = false, cv.notify_all();
+  };
+  Rig r(0, 0, /*threads=*/4, 0, {}, false, {}, reading.options());
+  reading.add(r, 1, Class::Master, 2, 1, [](std::uint32_t) { return contentsFrom(1, 4); });
+  ASSERT_TRUE(r.engine->wait(1, 60s));
+  EXPECT_EQ(r.engine->failure(1), Failure::None) << r.engine->failureText(1);
+  EXPECT_TRUE(together) << threads.size() << " threads wrote";
+  EXPECT_EQ(countersOf(r).loadTasks, 4u);
+}
+
+// Frame 0's contents are known only when frame 1's are being written already: they go before what is left of frame 1's.
+TEST(ResidentStore, TheNearestFrameIsLoadedFirst) {
+  Reading reading;
+  reading.loader->writeNs = 2'000'000;  // a task each
+  std::mutex m;
+  std::condition_variable cv;
+  std::vector<std::uint64_t> writes;
+  bool open = false;
+  reading.loader->onWrite = [&](Made made) {
+    std::unique_lock l(m);
+    writes.push_back(made.id);
+    cv.notify_all();
+    // The first write keeps its thread to the end, so that one thread takes all the others, in the pool's order.
+    EXPECT_TRUE(cv.wait_for(l, 20s, [&] { return made.id == 11 ? writes.size() == 6 : open; }));
+  };
+  Rig r(0, 0, 0, 0, {}, false, {}, reading.options());
+  r.reopen([](EngineOptions& o) { o.poolThreads = 2, o.narrowStart = false; });
+  reading.add(r, 1, Class::Master, 2, 2, [&](std::uint32_t pos) {
+    if (pos) return contentsFrom(11, 4);
+    std::unique_lock l(m);
+    EXPECT_TRUE(cv.wait_for(l, 20s, [&] { return !writes.empty(); }));
+    return contentsFrom(1, 2);
+  });
+  // Asked for, and then queued: a step's tasks are queued before the next step.
+  EXPECT_TRUE(within(20s, [&] { return countersOf(r).loadTasks == 6; }));
+  const auto steps = [&] {
+    std::uint64_t n = 0;
+    r.engine->read([&](const Core& c) { n = c.processed(); });
+    return n;
+  };
+  const std::uint64_t asked = steps();
+  r.engine->sampleLoad(0);
+  EXPECT_TRUE(within(20s, [&] { return steps() > asked; }));
+  {
+    std::lock_guard l(m);
+    open = true;
+  }
+  cv.notify_all();
+  ASSERT_TRUE(r.engine->wait(1, 60s));
+  EXPECT_EQ(r.engine->failure(1), Failure::None) << r.engine->failureText(1);
+  ASSERT_EQ(writes.size(), 6u);
+  // It may take one more of frame 1's before frame 0's are queued.
+  EXPECT_EQ((std::set(writes.begin(), writes.begin() + 4)), (std::set<std::uint64_t>{11, 12, 1, 2}));
 }
 
 // What a frame costs, whatever its scene holds: a set that is there is one count to the core, and one lookup to the
