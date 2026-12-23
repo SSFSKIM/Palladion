@@ -1023,7 +1023,7 @@ sets draws apart, and 33 have 12,000 points or more. Of those 33, 19 hold such
 a group, so all 19 went to the CPU's records. Now every one of the 880 is the
 front passes' but two, for their number of draws or segments in one tile, and
 in none does laying out the input cost the CPU more than the coverage did. At
-4K two are refused as well: one for its draws in a tile, one for its slot.
+4K one is refused, for its draws in a tile.
 
 The dearest with groups, at 1080p. CPU: one thread's milliseconds for a picture
 with nothing kept, on `palladion-cpu`. GPU: least of 11 on a third L4 host,
@@ -1045,8 +1045,18 @@ where the records member asks for 0.52.
 The three new kernels add 1.2 s to a cold compile of 38 s on one thread; the
 levels' kernels are the records member's and are compiled once.
 
+**A moving film of them.** Six of the illustrations with groups, drifting over each
+other at their own sizes: 300 pictures, all different (its tool needs #816), drawn
+without an encoder by 14 workers on the third L4 host. Least of six runs at 1080p and of
+five at 4K, in seconds; the host was shared, so read them for their order:
 
-FILM
+| | 1080p | 4K |
+|---|---|---|
+| CPU's records: the film, and its CPU time | 10.2, 133 | 16.8, 215 |
+| front passes: the film, and its CPU time | 3.1, 10.4 | 4.5, 14.5 |
+
+With validation both give the same bytes at both sizes. At 4K the front passes take
+2.7 GB of GPU memory for the 26 pictures on their way.
 
 ## What gets admitted
 
