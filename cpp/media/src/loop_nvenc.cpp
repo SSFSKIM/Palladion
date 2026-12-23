@@ -949,7 +949,7 @@ private:
             strips_ = HevcStrips::create(encoder_->wholeSets(), encoder_->strips, &noStrips);
             if (strips_)
                 rule_.emplace(encoder_->format().width, encoder_->format().height, encoder_->strips, ahead(encoder_->ring()),
-                              stripCut(encoder_->format().height).under);
+                              uint32_t(trial("PLD_STRIP_BELOW", int32_t(stripCut(encoder_->format().height).under))));
         }
         begun_ = why.empty();
         std::lock_guard l(m_);

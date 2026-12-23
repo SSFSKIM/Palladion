@@ -6,6 +6,8 @@
 #include "palladion/render/loop/sink.h"
 
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -43,9 +45,10 @@ public:
     // What is decided by then is appended to `out`.
     void add(T picture, Rows rows, bool key, bool ends, std::vector<Planned>& out) {
         if (rows && rows->size() != bands_) rows = nullptr;
-        if (key) decide(out);
+        if (key) decide(out), tell();
         const uint32_t changed = key ? all() : changes(rows.get());
         const uint64_t c = costOf(changed);
+        if (!key && c) partStrips_ += c, partWhole_ += wholeCost_, ++partMoves_;
         full_ = key ? 0 : 4 * c > 3 * allCost_ ? full_ + 1 : c ? 0 : full_;
         const bool known = bool(rows);
         last_ = std::move(rows);
@@ -74,6 +77,15 @@ public:
         }
         held_.clear();
     }
+    // The trial's (spikes/quality): what each part cost as strips and as whole pictures, and what was chosen for it.
+    void tell() {
+        if (std::getenv("PLD_RULE_LOG") && partWhole_)
+            std::fprintf(stderr, "rule: %u moved, strips at %.0f%% of whole pictures, seen at %.0f%%, chose %s\n", partMoves_, 100.0 * partStrips_ / partWhole_,
+                         seenWhole_ ? 100.0 * seenStrips_ / seenWhole_ : 0.0, inStrips_ ? "strips" : "whole");
+        partStrips_ = partWhole_ = 0, partMoves_ = 0;
+    }
+    ~StripRule() { tell(); }
+    StripRule(const StripRule&) = delete;
     size_t held() const { return held_.size(); }
     // The newest picture while it is held: equal ones after it can join it. Null: it is decided.
     T* newest() { return held_.empty() ? nullptr : &held_.back().picture; }
@@ -113,6 +125,8 @@ private:
     std::vector<Planned> held_;
     bool choosing_ = false, inStrips_ = false, refused_ = false;
     uint64_t seenStrips_ = 0, seenWhole_ = 0;
+    uint64_t partStrips_ = 0, partWhole_ = 0;
+    uint32_t partMoves_ = 0;
     uint32_t full_ = 0;  // pictures in a row that changed nearly everything
 };
 
