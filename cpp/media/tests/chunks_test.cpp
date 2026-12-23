@@ -176,6 +176,9 @@ TEST(Chunks, APrefixOfTheKeysGivesTheFirstOfTheSameRanges) {
                 ASSERT_GE(some.size(), had);
                 ASSERT_LE(some.size(), whole.size());
                 for (size_t i = 0; i < some.size(); ++i) ASSERT_EQ(some[i], whole[i]) << known << " of " << n;
+                const auto more = chunkRangesSoFar(std::span(v.keys).first(size_t(known)), n, v.boundaries, r,
+                                                   had ? whole[had - 1].first + whole[had - 1].count : 0);
+                ASSERT_EQ(more, std::vector(some.begin() + long(had), some.end())) << known << " of " << n;
                 if (!some.empty()) ASSERT_LE(some.back().first + some.back().count, known);
                 had = some.size();
                 // No later than two windows after its end: one in which a rival may stand, one in which the two may be alike.

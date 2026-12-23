@@ -1,0 +1,352 @@
+// plan_ahead.h.
+#include "plan_ahead.h"
+
+#include <algorithm>
+#include <utility>
+
+#include "mixed.h"
+#include "palladion/render/loop/engine.h"
+
+namespace palladion::daemon::jobs::detail {
+
+namespace source = palladion::render::source;
+using namespace std::chrono_literals;
+
+namespace {
+
+// Frames that one thread describes at a time, one after another: the first costs the most, since the others are described
+// by what changed. Under a chunk's length over the threads, so that the first chunk is soon there.
+constexpr std::int64_t kBlock = 24;
+// Pictures still to be drawn of the chunks that the draw has, for it not to wait for the next: some windows of the engine's.
+constexpr std::size_t kEnough = 128;
+
+// What a description holds outside its block, about: the 3D section, which has vectors of its own.
+std::size_t bytes_of(const scene::FrameDescription& d) {
+  std::size_t out = sizeof d;
+  if (!d.scene3) return out;
+  out += sizeof *d.scene3 + d.scene3->lamps.capacity() * sizeof(scene::Lamp);
+  for (const scene::Draw3& x : d.scene3->draws)
+    out += sizeof x + x.model.capacity() * sizeof(x.model[0]) + x.kernel.params.capacity() * sizeof(float);
+  for (const scene::Card& c : d.scene3->cards)
+    out += sizeof c + c.plane.capacity() * sizeof(c.plane[0]) + (c.content ? c.content->draws.capacity() * sizeof(scene::Draw2) : 0);
+  return out;
+}
+
+}  // namespace
+
+class PlanAhead::Describing {
+ public:
+  Describing(std::uint32_t of, std::shared_ptr<const scene::OpenedScene> opened, const source::Blur& blur)
+      : package(of), scene(std::move(opened)), worker(scene, {.memo_entries = 1024, .memo_bytes = std::size_t(8) << 20}),
+        proves(blur.only_3d && !scene->draws_3d() ? eval::Shutter{} : blur.shutter) {}
+  const std::uint32_t package;
+  const std::shared_ptr<const scene::OpenedScene> scene;
+  source::Describer worker;
+  const eval::Shutter proves;  // of frames that need not all be under the shutter, what the frame's start alone would
+};
+
+PlanAhead::PlanAhead(With with)
+    : with_(std::move(with)), processors_(render::loop::usableCpus()), few_(std::max<std::size_t>(1, processors_ / 4)),
+      most_held_(memory_share()), plans_(with_.packages.size()) {
+  for (const Part& p : with_.parts) {
+    Progress at;
+    at.of = p;
+    const auto part = std::uint32_t(parts_.size());
+    const auto shows = [&](std::uint32_t package, std::int64_t frame) {
+      if (!stretches_.empty())
+        if (Stretch& s = stretches_.back(); s.part == part && s.package == package && frame == s.first + s.count) return void(++s.count);
+      stretches_.push_back({part, package, frame, 1});
+    };
+    if (p.mixed.empty()) {
+      for (const std::int64_t b : with_.packages[p.package].facts.beats) at.beats.push_back(b - p.first);
+      stretches_.push_back({part, p.package, p.first, p.count});
+    } else {
+      at.mixed.resize(p.mixed.size());
+      for (const W::MixedFrame& m : p.mixed) shows(m.package(), m.frame());
+      for (const W::MixedFrame& m : p.mixed)
+        if (m.over() == W::Over::Picture) shows(m.over_package(), m.over_frame());
+    }
+    parts_.push_back(std::move(at));
+  }
+  for (std::size_t t = 0; t < processors_; ++t) threads_.emplace_back([this, t] { work(t); });
+}
+
+PlanAhead::~PlanAhead() {
+  {
+    std::lock_guard l(m_);
+    stop_ = true;
+  }
+  moved_.notify_all();
+  for (std::thread& t : threads_) t.join();
+}
+
+std::span<const ir::Hash> PlanAhead::keys_of(const Progress& p) const {
+  if (!p.of.mixed.empty()) return p.mixed;
+  const std::shared_ptr<PlannedFrames>& plan = plans_[p.of.package];
+  return plan ? plan->keys().subspan(std::size_t(p.of.first), std::size_t(p.of.count)) : std::span<const ir::Hash>();
+}
+
+bool PlanAhead::planned() const {
+  if (!looks_.empty() || busy_) return false;
+  return failure_ || first_part_ == parts_.size();
+}
+
+std::size_t PlanAhead::held() const {
+  std::size_t out = 0;
+  for (const auto& b : blocks_) out += b->counts().held_bytes;
+  std::lock_guard l(kept_m_);
+  return out + kept_bytes_;
+}
+
+void PlanAhead::fail(Failure f) {
+  if (!failure_ || f.order < failure_->order) failure_ = std::move(f);
+}
+
+std::optional<PlanAhead::Block> PlanAhead::next(std::size_t thread) {
+  if (stretch_ == stretches_.size() || failure_) return std::nullopt;  // those before the failure are under way
+  Stretch& s = stretches_[stretch_];
+  if (!plans_[s.package]) return std::nullopt;
+  const std::size_t to_draw = to_draw_ + ready_pictures_;
+  if (thread >= (to_draw < kEnough ? processors_ : few_)) return std::nullopt;
+  std::erase_if(blocks_, [](const auto& b) { return b.use_count() == 1 && !b->counts().held; });
+  const bool full = held() >= most_held_;
+  if (full && to_draw) return std::nullopt;  // the draw makes room
+  Block b;
+  static_cast<Stretch&>(b) = {s.part, s.package, s.first + at_, std::min(kBlock, s.count - at_)};
+  b.order = order_, b.keep = !full;
+  order_ += std::uint64_t(b.count);
+  last_part_ = std::max<std::size_t>(last_part_, s.part);
+  if ((at_ += b.count) == s.count) ++stretch_, at_ = 0;
+  return b;
+}
+
+void PlanAhead::advance() {
+  for (std::size_t i = first_part_; i < parts_.size() && i <= last_part_; ++i) {
+    Progress& p = parts_[i];
+    if (p.cut == p.of.count) {
+      if (i == first_part_) ++first_part_;
+      continue;
+    }
+    const auto known = [&](std::uint32_t package, std::int64_t frame) { return plans_[package] && plans_[package]->known(std::size_t(frame)); };
+    for (; p.known < p.of.count; ++p.known) {
+      if (p.of.mixed.empty()) {
+        if (!known(p.of.package, p.of.first + p.known)) break;
+        continue;
+      }
+      const W::MixedFrame& m = p.of.mixed[std::size_t(p.known)];
+      const bool two = m.over() == W::Over::Picture;
+      if (!known(m.package(), m.frame()) || (two && !known(m.over_package(), m.over_frame()))) break;
+      p.mixed[std::size_t(p.known)] = mixed_key(m, plans_[m.package()]->keys()[std::size_t(m.frame())],
+                                                two ? plans_[m.over_package()]->keys()[std::size_t(m.over_frame())] : ir::Hash{});
+    }
+    // A cut needs what follows it for a window or two, so a few frames more seldom settle one.
+    if (p.known == p.looked || (p.known < p.of.count && p.known - p.looked < with_.rule.window / 4)) continue;
+    p.looked = p.known;
+    const std::span<const ir::Hash> keys = keys_of(p);
+    for (const media::ChunkRange& r : media::chunkRangesSoFar(keys.first(std::size_t(p.known)), p.of.count, p.beats, with_.rule, p.cut)) {
+      Chunk c{.part = std::uint32_t(i), .first = r.first, .count = r.count, .keys = keys.subspan(std::size_t(r.first), std::size_t(r.count)), .key = {}};
+      c.key = with_.name(c.keys);
+      for (std::size_t k = 0; k < c.keys.size(); ++k) c.pictures += !k || c.keys[k] != c.keys[k - 1];
+      Chunk& made = p.chunks.emplace_back(std::move(c));
+      p.cut = r.first + r.count;
+      if (named_.emplace(made.key, &made).second) looks_.push_back(&made);
+      else settle(made, true);
+    }
+    if (i == first_part_ && p.cut == p.of.count) ++first_part_;
+  }
+}
+
+void PlanAhead::settle(Chunk& c, bool there) {
+  c.there = there;
+  let_go(parts_[c.part], c);
+  if (there) return;
+  ready_.push_back(&c);
+  ready_pictures_ += c.pictures;
+}
+
+void PlanAhead::let_go(const Progress& p, const Chunk& c) {
+  std::vector<Kept> gone;  // freed outside the lock
+  std::lock_guard l(kept_m_);
+  const auto drop = [&](std::uint32_t package, std::int64_t frame) {
+    const auto it = kept_.find({package, frame});
+    if (it == kept_.end()) return;
+    kept_bytes_ -= it->second.bytes;
+    gone.push_back(std::move(it->second));
+    kept_.erase(it);
+  };
+  for (std::int64_t k = 0; k < c.count; ++k) {
+    // A run of equal frames is drawn at its first.
+    if (p.of.mixed.empty()) {
+      if (c.there || (k && c.keys[std::size_t(k)] == c.keys[std::size_t(k - 1)])) drop(p.of.package, p.of.first + c.first + k);
+      continue;
+    }
+    const W::MixedFrame& m = p.of.mixed[std::size_t(c.first + k)];
+    if (!c.there) continue;
+    drop(m.package(), m.frame());
+    if (m.over() == W::Over::Picture) drop(m.over_package(), m.over_frame());
+  }
+}
+
+std::shared_ptr<const scene::FrameDescription> PlanAhead::description(std::uint32_t package, std::int64_t frame) {
+  std::lock_guard l(kept_m_);
+  const auto it = kept_.find({package, frame});
+  if (it == kept_.end()) return nullptr;
+  kept_bytes_ -= it->second.bytes;
+  auto out = std::move(it->second.description);
+  kept_.erase(it);
+  return out;
+}
+
+void PlanAhead::open(std::uint32_t package) {
+  auto plan = begun_plan(with_.packages[package].file, with_.blur);
+  std::lock_guard l(m_);
+  plans_[package] = std::move(plan);
+}
+
+bool PlanAhead::describe(const Block& b, std::unique_ptr<Describing>& at, Failure& f) {
+  PlannedFrames* plan = nullptr;
+  {
+    std::lock_guard l(m_);
+    plan = plans_[b.package].get();
+  }
+  std::optional<ir::Hash> last;  // of the frame before, if this block has it
+  for (std::int64_t frame = b.first; frame < b.first + b.count && !stop_; ++frame) {
+    if (plan->known(std::size_t(frame))) {
+      last = plan->keys()[std::size_t(frame)];
+      continue;
+    }
+    while (with_.give_way && with_.give_way() && !stop_) std::this_thread::sleep_for(1ms);
+    if (!at || at->package != b.package) {
+      at.reset();
+      at = std::make_unique<Describing>(b.package, opened_scene(with_.packages[b.package].file), with_.blur);
+      std::lock_guard l(m_);
+      blocks_.push_back(at->worker.blocks());
+    }
+    if (last && at->scene->holds_between(frame - 1, frame, at->proves)) {
+      plan->tell(std::size_t(frame), *last);
+      continue;
+    }
+    const auto description = at->worker.describe(frame, with_.blur, f.said);
+    if (!description) {
+      f.part = b.part, f.package = b.package, f.order = b.order + std::uint64_t(frame - b.first);
+      return false;
+    }
+    const ir::Hash key = shown_by(*description).key;
+    if (b.keep && key != last) {
+      const std::size_t bytes = bytes_of(*description);
+      std::lock_guard l(kept_m_);
+      if (kept_.try_emplace({b.package, frame}, Kept{description, bytes}).second) kept_bytes_ += bytes;
+    }
+    // Last: from here on the frame may be settled, and its description asked for.
+    plan->tell(std::size_t(frame), key);
+    last = key;
+  }
+  return true;
+}
+
+void PlanAhead::work(std::size_t thread) {
+  std::unique_ptr<Describing> at;
+  std::unique_lock l(m_);
+  const auto unlocked = [&](std::uint64_t order, const auto& f) {
+    ++busy_;
+    l.unlock();
+    Failure failed;
+    failed.order = order;
+    bool well = false;
+    try {
+      well = f(failed);
+    } catch (...) {
+      failed.thrown = std::current_exception();
+    }
+    l.lock();
+    --busy_;
+    if (!well) fail(std::move(failed));
+    advance();
+    moved_.notify_all();
+    return well;
+  };
+  while (!stop_ && !planned()) {
+    if (opening_ < plans_.size()) {
+      const std::uint32_t package = opening_++;
+      unlocked(0, [&](Failure& f) {
+        f.package = package;
+        open(package);
+        return true;
+      });
+      ++open_;
+      moved_.notify_all();
+    } else if (!looks_.empty()) {
+      Chunk& c = *looks_.front();
+      looks_.pop_front();
+      bool there = false;
+      unlocked(~std::uint64_t(0), [&](Failure&) {
+        there = with_.there(c);
+        return true;
+      });
+      settle(c, there);
+      moved_.notify_all();
+    } else if (const std::optional<Block> b = next(thread)) {
+      unlocked(b->order, [&](Failure& f) { return describe(*b, at, f); });
+    } else {
+      // Some of what it waits for is told by nobody: memory the draw let go of, and frames that another request describes.
+      moved_.wait_for(l, 10ms);
+      advance();
+    }
+  }
+  moved_.notify_all();
+}
+
+std::vector<std::shared_ptr<const render::exprnodes::Package>> PlanAhead::formulas() {
+  std::unique_lock l(m_);
+  moved_.wait(l, [&] { return open_ == plans_.size() || (planned() && failure_); });
+  std::vector<std::shared_ptr<const render::exprnodes::Package>> out;
+  for (const auto& p : plans_)
+    if (p) out.push_back(p->formulas);
+  return out;
+}
+
+std::vector<const PlanAhead::Chunk*> PlanAhead::take(std::chrono::milliseconds most) {
+  std::unique_lock l(m_);
+  moved_.wait_for(l, most, [&] { return !ready_.empty() || planned(); });
+  ready_pictures_ = 0;
+  return std::exchange(ready_, {});
+}
+
+bool PlanAhead::over() const {
+  std::lock_guard l(m_);
+  return ready_.empty() && planned();
+}
+
+std::optional<std::uint32_t> PlanAhead::failed(ir::Diagnostics& d) const {
+  std::lock_guard l(m_);
+  if (!failure_) return std::nullopt;
+  if (failure_->thrown) try {
+      std::rethrow_exception(failure_->thrown);
+    } catch (const JobError& e) {
+      if (with_.packages.size() == 1) throw;
+      throw JobError(with_.packages[failure_->package].file.path.string() + ": " + e.what());
+    }
+  for (const ir::Diagnostic& i : failure_->said.items()) d.add(*i.code, i.message);
+  return failure_->part;
+}
+
+std::span<const ir::Hash> PlanAhead::keys(std::size_t part) const {
+  std::lock_guard l(m_);
+  const Progress& p = parts_[part];
+  const std::span<const ir::Hash> all = keys_of(p);
+  return all.first(std::min(all.size(), std::size_t(p.known)));
+}
+
+std::vector<const PlanAhead::Chunk*> PlanAhead::chunks(std::size_t part) const {
+  std::lock_guard l(m_);
+  std::vector<const Chunk*> out;
+  for (const Chunk& c : parts_[part].chunks) out.push_back(&c);
+  return out;
+}
+
+bool PlanAhead::whole(std::size_t part) const {
+  std::lock_guard l(m_);
+  return parts_[part].cut == parts_[part].of.count;
+}
+
+}  // namespace palladion::daemon::jobs::detail

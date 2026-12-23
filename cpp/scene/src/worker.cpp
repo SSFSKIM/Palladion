@@ -619,6 +619,8 @@ Worker::~Worker() = default;
 Worker::Worker(Worker&&) noexcept = default;
 Worker& Worker::operator=(Worker&&) noexcept = default;
 
+std::shared_ptr<const FrameBlocks> Worker::blocks() const { return s_->blocks; }
+
 WorkerCounts Worker::counts() const {
   WorkerCounts c = s_->counts;
   c.geometry = s_->memos.geometry.counts();

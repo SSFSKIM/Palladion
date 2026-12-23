@@ -350,6 +350,8 @@ class Worker {
 
   /// Its counters, the memos' included.
   WorkerCounts counts() const;
+  /// The memory of its frames' descriptions (D20), which outlives it where they do.
+  std::shared_ptr<const FrameBlocks> blocks() const;
   /// Empties the worker's memos (the control of D7); its scenes and kept records stay.
   void empty_memos();
   /// The bytes of the worker's state: the state itself, its scenes (nodes, reads, framed products,

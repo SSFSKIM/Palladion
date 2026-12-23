@@ -20,12 +20,12 @@ std::vector<ChunkRange> chunkRanges(std::span<const ir::Hash> keys, std::span<co
 }
 
 std::vector<ChunkRange> chunkRangesSoFar(std::span<const ir::Hash> keys, int64_t n, std::span<const int64_t> boundaries,
-                                         const CutRule& rule) {
+                                         const CutRule& rule, int64_t from) {
     const int64_t known = std::min(int64_t(keys.size()), n);
     std::vector<int64_t> at;
     for (int64_t b : boundaries)
         if (b > 0 && b < n) at.push_back(b);
-    std::sort(at.begin(), at.end());
+    if (!std::is_sorted(at.begin(), at.end())) std::sort(at.begin(), at.end());
     at.erase(std::unique(at.begin(), at.end()), at.end());
 
     // A boundary a frame or two after another opens nothing of its own (a one-frame step, the end of a set-up).
@@ -61,7 +61,7 @@ std::vector<ChunkRange> chunkRangesSoFar(std::span<const ir::Hash> keys, int64_t
     };
 
     std::vector<ChunkRange> out;
-    int64_t first = 0;
+    int64_t first = from;
     // Up to `end`, which is a cut or, not `settled`, the first place where one may be: the frames known give a range as
     // long as nothing that may still come changes it. False: that is as far as they go.
     const auto up_to = [&](int64_t end, bool settled) {
@@ -74,7 +74,7 @@ std::vector<ChunkRange> chunkRangesSoFar(std::span<const ir::Hash> keys, int64_t
         }
         return settled;
     };
-    for (size_t i = 0; i < at.size(); ++i)
+    for (size_t i = size_t(std::upper_bound(at.begin(), at.end(), from) - at.begin()); i < at.size(); ++i)
         if (const Is cut = is_cut(i); cut != Is::No && !up_to(at[i], cut == Is::Yes)) return out;
     up_to(n, true);
     return out;

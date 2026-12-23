@@ -2,11 +2,13 @@
 // it has planned. For chunks.cpp on both paths, and for pictures_loop.cpp.
 #pragma once
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "palladion/ir/diagnostics.h"
@@ -33,6 +35,9 @@ struct PackageFile {
 };
 // The same from there. JobError too where it is not open and the file is another package's by now.
 std::shared_ptr<const scene::OpenedScene> opened_scene(const PackageFile&);
+
+// What such a cache may take of the host's memory: a thirty-second, from half a gigabyte to four.
+std::size_t memory_share();
 
 struct Shown {
   // The description's digest. Frames share one when their pictures are the same; their snapshots then differ at most in
@@ -71,15 +76,33 @@ std::string loop_only(const schema::ScenePackage&);
 // so far: the ones in doubt lie under many see-through 3D surfaces, on a Mac.
 bool sooner_by_present(const schema::ScenePackage&);
 
-struct PlannedFrames {
-  std::vector<ir::Hash> keys;  // of every frame (Shown::key)
-  std::shared_ptr<const render::exprnodes::Package> formulas;  // render/source's formulas_of
+// What the frames of a package show, by the shutter that they are drawn under: all of them, or as many as someone has
+// described so far (chunk_plan.h describes while others are drawn). A key once known stays.
+class PlannedFrames {
+ public:
+  PlannedFrames(std::size_t frames, std::shared_ptr<const render::exprnodes::Package> of)
+      : formulas(std::move(of)), keys_(frames), state_(frames) {}
+  const std::shared_ptr<const render::exprnodes::Package> formulas;  // render/source's formulas_of
+  // Shown::key of every frame; one that is not known() is not to be read.
+  std::span<const ir::Hash> keys() const { return keys_; }
+  bool known(std::size_t frame) const { return state_[frame].load(std::memory_order_acquire) == kKnown; }
+  bool whole() const { return known_.load(std::memory_order_acquire) == keys_.size(); }
+  // From any thread, two of the same frame too: both say the same.
+  void tell(std::size_t frame, const ir::Hash& key);
+
+ private:
+  enum : std::uint8_t { kUnknown, kTelling, kKnown };
+  std::vector<ir::Hash> keys_;
+  std::vector<std::atomic<std::uint8_t>> state_;
+  std::atomic<std::size_t> known_{0};
 };
 using PackagePlan = std::shared_ptr<const PlannedFrames>;
 // Remembered for some five hours of frames: they follow from the package and the shutter as it is drawn, so a master run
 // again, resumed, or made at another size does not describe a long video twice. Nothing where a frame has no description.
 PackagePlan plan_of(const dl::PackageFrames&, const render::source::Blur&, ir::Diagnostics&);
 PackagePlan plan_of(const PackageFile&, const render::source::Blur&, ir::Diagnostics&);
-PackagePlan planned(const ir::Hash& package, const render::source::Blur&);  // where it is remembered; else nothing
+PackagePlan planned(const ir::Hash& package, const render::source::Blur&);  // where all of it is remembered; else nothing
+// The same with whatever is known of it, for who describes the rest: opens the package where nothing is.
+std::shared_ptr<PlannedFrames> begun_plan(const PackageFile&, const render::source::Blur&);
 
 }  // namespace palladion::daemon::jobs::detail

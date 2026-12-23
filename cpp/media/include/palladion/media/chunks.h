@@ -37,9 +37,9 @@ std::vector<ChunkRange> chunkRanges(std::span<const ir::Hash> frameKeys, std::sp
 // The first of those ranges, of a video of `frames` frames of which only the first `known.size()` keys are known: all
 // that no later key can change, and whose own keys are known. With every key known they are chunkRanges'. A range that
 // ends at a cut is certain about a window after it; one that divides a long stretch as soon as its own keys are there, or,
-// where beats come soon after it, once none of them is a cut.
+// where beats come soon after it, once none of them is a cut. `from`: only those after the end of one given before.
 std::vector<ChunkRange> chunkRangesSoFar(std::span<const ir::Hash> known, int64_t frames,
-                                         std::span<const int64_t> boundaries, const CutRule&);
+                                         std::span<const int64_t> boundaries, const CutRule&, int64_t from = 0);
 
 // A chunk's key: how it is encoded (`settings`: every option that shapes the stream, the frame rate among them), the
 // preset its frames are drawn under, and their frame keys in order. The render epoch is not in it (D8): it names the

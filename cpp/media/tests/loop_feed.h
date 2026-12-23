@@ -5,6 +5,7 @@
 #include "palladion/media/loop_encoder.h"
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -39,6 +40,7 @@ public:
     uint32_t run(std::span<const uint8_t> nv12, const std::string& output, Fault, std::string* failure,
                  std::span<const uint32_t> counts = {});
     LoopEncoderSinkOptions sink;  // each run's, beside `output`
+    std::function<void(LoopEncoderSink&, uint32_t frame)> before;  // each commit, by the first of its frames; null: nothing
     std::vector<std::shared_ptr<const render::loop::RowHashes>> rows;  // each run's: of its frames, where there are any
     // Of the last run's releases, those that came before the surface was free again. The rule says none.
     uint32_t wokenEarly() const { return wokenEarly_; }

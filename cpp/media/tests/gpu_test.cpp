@@ -1493,6 +1493,25 @@ TEST_F(Encode, TheLoopsSinkWritesPartsThatStandAlone) {
             at += parts[i];
         }
 
+        // The same parts, none of them there at the start and each told of only when a frame of it is next.
+        {
+            std::vector<std::vector<uint8_t>> grown(parts.size());
+            uint32_t next = 0, told = 0;
+            written.clear();
+            feeder.sink.parts.clear(), feeder.sink.growing = true;
+            feeder.sink.bytes = [&](uint32_t part, std::span<const uint8_t> b) {
+                grown.at(part).insert(grown.at(part).end(), b.begin(), b.end());
+            };
+            feeder.before = [&, i = size_t(0)](LoopEncoderSink& sink, uint32_t frame) mutable {
+                for (const uint32_t end = frame + counts[i++]; told < end; ++next) sink.addPart(parts[next]), told += parts[next];
+            };
+            EXPECT_EQ(feeder.run(pictures, "", loopfeed::Fault::None, &failure, counts), 185u);
+            EXPECT_EQ(failure, "");
+            EXPECT_EQ(written, (std::vector<uint32_t>{0, 1, 2, 3, 4}));
+            EXPECT_TRUE(grown == got);
+            feeder.before = nullptr;
+        }
+
         // Stopped inside the third part, and given more than the parts hold: what was told of stays good.
         for (const bool over : {false, true}) {
             SCOPED_TRACE(over);

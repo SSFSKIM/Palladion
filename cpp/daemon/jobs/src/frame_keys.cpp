@@ -10,7 +10,6 @@
 #include <functional>
 #include <list>
 #include <mutex>
-#include <numeric>
 #include <thread>
 #include <utility>
 
@@ -24,15 +23,13 @@ namespace palladion::daemon::jobs::detail {
 
 namespace {
 
-// Its bound is a thirty-second of the host's memory, from half a gigabyte to four: a film's shots beside a few authors'
+// Its bound is memory_share(): a film's shots beside a few authors'
 // scenes. A heavy flat scene of 15,000 nodes holds some 230 MB, a lesson's shot some 10. Once nobody has asked for one in
 // ten minutes, it keeps 256 MB of them.
 std::atomic<std::chrono::steady_clock::duration> scenes_asked{};  // when one was last
 scene::SceneCache& scenes() {
   static scene::SceneCache& cache = []() -> scene::SceneCache& {
-    const std::size_t memory = std::size_t(sysconf(_SC_PHYS_PAGES)) * std::size_t(sysconf(_SC_PAGESIZE));
-    const std::size_t bytes = std::clamp(memory / 32, std::size_t(512) << 20, std::size_t(4) << 30);
-    auto& made = *new scene::SceneCache(1024, bytes);  // never destroyed: a package may be being opened at the process's end
+    auto& made = *new scene::SceneCache(1024, memory_share());  // never destroyed: a package may be being opened at the process's end
     // Ahead of the request only where the loop draws the pictures too: elsewhere few builds are followed by a video.
     if (ipc::frame_path_from_env() == ipc::FramePath::Loop)
       opened_packages().ahead([&made](const std::shared_ptr<const eval::OpenedPackage>& next) {
@@ -79,6 +76,19 @@ std::shared_ptr<const scene::OpenedScene> opened_scene(const PackageFile& file) 
   if (package && package->container().package_hash != file.hash)
     throw JobError("the package at " + file.path.string() + " is another one than its video was planned from");
   return opened(package, d);
+}
+
+std::size_t memory_share() {
+  const std::size_t memory = std::size_t(sysconf(_SC_PHYS_PAGES)) * std::size_t(sysconf(_SC_PAGESIZE));
+  return std::clamp(memory / 32, std::size_t(512) << 20, std::size_t(4) << 30);
+}
+
+void PlannedFrames::tell(std::size_t frame, const ir::Hash& key) {
+  std::uint8_t was = kUnknown;
+  if (!state_[frame].compare_exchange_strong(was, kTelling)) return;
+  keys_[frame] = key;
+  state_[frame].store(kKnown, std::memory_order_release);
+  known_.fetch_add(1, std::memory_order_acq_rel);
 }
 
 Shown shown_by(const scene::FrameDescription& d) {
@@ -150,12 +160,12 @@ struct Plans {
   struct Kept {
     ir::Hash package;
     render::source::Blur blur;
-    PackagePlan plan;
-    std::size_t frames() const { return plan->keys.size() + kFormulaFrames * plan->formulas->surfaces().size(); }
+    std::shared_ptr<PlannedFrames> plan;
+    std::size_t frames() const { return plan->keys().size() + kFormulaFrames * plan->formulas->surfaces().size(); }
   };
   std::mutex m;
   std::vector<Kept> kept;  // the last used first
-  PackagePlan find(const ir::Hash& package, const render::source::Blur& blur) {
+  std::shared_ptr<PlannedFrames> find(const ir::Hash& package, const render::source::Blur& blur) {
     const auto it = std::ranges::find_if(kept, [&](const Kept& k) { return k.package == package && k.blur == blur; });
     if (it == kept.end()) return nullptr;
     std::rotate(kept.begin(), it, it + 1);
@@ -167,24 +177,35 @@ Plans& plans() {
   return p;
 }
 
-PackagePlan plan_of(const ir::Hash& package, const std::function<std::shared_ptr<const scene::OpenedScene>()>& open,
-                    const render::source::Blur& blur, ir::Diagnostics& d) {
-  if (PackagePlan plan = planned(package, blur)) return plan;
-  const std::shared_ptr<const scene::OpenedScene> scene = open();
-  std::vector<std::int64_t> frames(std::size_t(scene->duration()));
-  std::iota(frames.begin(), frames.end(), std::int64_t(0));
-  const std::optional<std::vector<Shown>> shown = describe_frames(scene, frames, blur, d);
-  if (!shown) return nullptr;
-  auto plan = std::make_shared<PlannedFrames>();
-  for (const Shown& s : *shown) plan->keys.push_back(s.key);
-  plan->formulas = render::source::formulas_of(scene);
+using Opener = std::function<std::shared_ptr<const scene::OpenedScene>()>;
+
+std::shared_ptr<PlannedFrames> begun(const ir::Hash& package, const Opener& open, const render::source::Blur& blur) {
   Plans& p = plans();
+  {
+    std::lock_guard lock(p.m);
+    if (auto plan = p.find(package, blur)) return plan;
+  }
+  const std::shared_ptr<const scene::OpenedScene> scene = open();
+  auto plan = std::make_shared<PlannedFrames>(std::size_t(scene->duration()), render::source::formulas_of(scene));
   std::lock_guard lock(p.m);
-  if (PackagePlan other = p.find(package, blur)) return other;
+  if (auto other = p.find(package, blur)) return other;
   p.kept.insert(p.kept.begin(), {package, blur, std::move(plan)});
   std::size_t remembered = 0;
   std::erase_if(p.kept, [&](const Plans::Kept& k) { return (remembered += k.frames()) > kFramesKept && k.package != package; });
   return p.kept.front().plan;
+}
+
+PackagePlan plan_of(const ir::Hash& package, const Opener& open, const render::source::Blur& blur, ir::Diagnostics& d) {
+  const std::shared_ptr<PlannedFrames> plan = begun(package, open, blur);
+  if (plan->whole()) return plan;
+  std::vector<std::int64_t> frames;
+  for (std::size_t i = 0; i < plan->keys().size(); ++i)
+    if (!plan->known(i)) frames.push_back(std::int64_t(i));
+  const std::optional<std::vector<Shown>> shown = describe_frames(open(), frames, blur, d);
+  if (!shown) return nullptr;
+  for (std::size_t i = 0; i < frames.size(); ++i) plan->tell(std::size_t(frames[i]), (*shown)[i].key);
+  while (!plan->whole()) std::this_thread::yield();  // another request's thread is writing the same key
+  return plan;
 }
 
 // The solved edges of the intervals that hold no others.
@@ -258,7 +279,12 @@ std::optional<PackageFacts> facts_of(const ir::Hash& package) {
 PackagePlan planned(const ir::Hash& package, const render::source::Blur& blur) {
   Plans& p = plans();
   std::lock_guard lock(p.m);
-  return p.find(package, blur);
+  const PackagePlan plan = p.find(package, blur);
+  return plan && plan->whole() ? plan : nullptr;
+}
+
+std::shared_ptr<PlannedFrames> begun_plan(const PackageFile& file, const render::source::Blur& blur) {
+  return begun(file.hash, [&] { return opened_scene(file); }, blur);
 }
 
 PackagePlan plan_of(const dl::PackageFrames& package, const render::source::Blur& blur, ir::Diagnostics& d) {

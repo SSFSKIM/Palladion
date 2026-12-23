@@ -33,8 +33,8 @@ std::shared_ptr<const exprnodes::Package> formulas_of(const std::shared_ptr<cons
 }
 
 SceneWorkers::SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened,
-                           std::shared_ptr<const exprnodes::Package> lowered)
-    : scene(std::move(opened)), formulas(lowered ? std::move(lowered) : formulas_of(scene)) {}
+                           std::shared_ptr<const exprnodes::Package> lowered, Ahead ahead)
+    : scene(std::move(opened)), formulas(lowered ? std::move(lowered) : formulas_of(scene)), ahead_(std::move(ahead)) {}
 
 bool has_3d(const scene::FrameDescription& d) { return d.scene3 && (!d.scene3->draws.empty() || !d.scene3->cards.empty()); }
 
@@ -61,6 +61,8 @@ std::shared_ptr<const scene::FrameDescription> Describer::describe(std::int64_t 
 
 std::shared_ptr<const scene::FrameDescription> SceneWorkers::describe(std::int64_t frame, const Blur& blur,
                                                                      ir::Diagnostics& diagnostics) {
+  if (ahead_)
+    if (auto made = ahead_(frame)) return made;
   std::optional<Describer> worker;
   {
     std::lock_guard lock(mutex_);

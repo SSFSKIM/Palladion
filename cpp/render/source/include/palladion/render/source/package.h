@@ -4,6 +4,7 @@
 // job's stream is positions() long and not one for each frame.
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <span>
@@ -45,6 +46,8 @@ class Describer {
  public:
   explicit Describer(std::shared_ptr<const scene::OpenedScene> scene, const scene::WorkerOptions& options = {});
   std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, const Blur&, ir::Diagnostics&);
+  // The memory of its descriptions, to count once it is gone too.
+  std::shared_ptr<const scene::FrameBlocks> blocks() const { return worker_.blocks(); }
 
  private:
   std::shared_ptr<const scene::OpenedScene> scene_;
@@ -57,15 +60,19 @@ class Describer {
 // the high-water mark of concurrent evaluations survives for reuse.
 class SceneWorkers final {
  public:
-  // `lowered`: formulas_of() the same scene, by who has them already.
+  // A frame's description by who made it ahead, or null.
+  using Ahead = std::function<std::shared_ptr<const scene::FrameDescription>(std::int64_t frame)>;
+  // `lowered`: formulas_of() the same scene, by who has them already. `ahead`: asked before a frame is described here; it
+  // has them under the blur that describe() is asked for.
   explicit SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened,
-                        std::shared_ptr<const exprnodes::Package> lowered = nullptr);
+                        std::shared_ptr<const exprnodes::Package> lowered = nullptr, Ahead ahead = {});
   const std::shared_ptr<const scene::OpenedScene> scene;
   // formulas_of(scene), once.
   const std::shared_ptr<const exprnodes::Package> formulas;
   std::shared_ptr<const scene::FrameDescription> describe(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics);
 
  private:
+  const Ahead ahead_;
   std::mutex mutex_;
   std::vector<Describer> idle_;
 };

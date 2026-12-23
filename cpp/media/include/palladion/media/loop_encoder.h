@@ -132,6 +132,9 @@ struct LoopEncoderStats {
 class LoopEncoderSink : public render::loop::Sink {
 public:
     virtual LoopEncoderStats stats() const = 0;
+    // One part more, of so many frames, of a sink made with LoopEncoderSinkOptions::growing: from any thread, before the
+    // job learns of a position of it (Engine::extend).
+    virtual void addPart(uint32_t frames) = 0;
 };
 
 // One MP4 file (HEVC Main, 8-bit, or Main 10, 4:2:0, kVideoTags) from segments of its time, which several sinks write side by side,
@@ -180,6 +183,8 @@ struct LoopEncoderSinkOptions {
     // frames across a cut is encoded again after it. A part's bytes can differ a little with what came before it: NVENC's
     // motion search remembers. Empty: one part of any length.
     std::vector<uint32_t> parts;
+    // `parts` are the first ones, or none, and addPart() tells of more: the stream ends with its job (StreamSpec::open).
+    bool growing = false;
     // The stream's bytes as they are written, a picture at a time with its part, HEVC in Annex B; and each part of `parts`
     // once its last picture was: it is then good, whatever comes after it. Both on the collecting thread. Without `parts`
     // the bytes are good once finish() returned the job's length and failure() is empty.

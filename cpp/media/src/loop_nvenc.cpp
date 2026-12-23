@@ -2,6 +2,7 @@
 // input gives one bitstream on both. CUDA and NVENC are loaded at run time through FFmpeg's nv-codec-headers. On Linux
 // NVENC runs in synchronous mode: a picture is submitted on one thread, and its bitstream collected with a blocking lock
 // on another, in the order they were submitted.
+#include "loop_parts.h"
 #include "palladion/gpu/export.h"
 #include "palladion/media/hevc_repeats.h"
 #include "palladion/media/hevc_strips.h"
@@ -20,7 +21,6 @@
 #include <cstring>
 #include <deque>
 #include <mutex>
-#include <numeric>
 #include <optional>
 #include <span>
 #include <thread>
@@ -708,8 +708,8 @@ private:
 class NvencLoopSink final : public LoopEncoderSink {
 public:
     NvencLoopSink(std::shared_ptr<NvencLoopEncoder> e, std::shared_ptr<LoopFile> file, const LoopEncoderSinkOptions& o)
-        : encoder_(std::move(e)), file_(std::move(file)), shared_(o.file != nullptr), segment_(o.segment), parts_(o.parts),
-          tap_(o.bytes), written_(o.written), partEnd_(parts_.empty() ? UINT32_MAX : parts_[0]),
+        : encoder_(std::move(e)), file_(std::move(file)), shared_(o.file != nullptr), segment_(o.segment), parts_(o.parts, o.growing),
+          tap_(o.bytes), written_(o.written),
           repeats_([this](const HevcAccessUnit& u) { return putOut(u); }) {
         collector_ = std::thread([this] { collect(); });
     }
@@ -739,8 +739,8 @@ public:
             else if (encoder_->slots[size_t(o.surface)].surface->state() != gpu::SurfaceState::ConsumerHeld)
                 failure_ = "position " + std::to_string(o.position) +
                            " came with a surface its frame did not write (does its graph have an engine.out.surface root, or engine.out.surface10 for 10 bits?)";
-            else if (!parts_.empty() && o.count > total_ - next_)
-                failure_ = "position " + std::to_string(o.position) + " runs past the last part's end, " + std::to_string(total_);
+            else if (const auto all = parts_.frames(); all && o.count > *all - next_)
+                failure_ = "position " + std::to_string(o.position) + " runs past the last part's end, " + std::to_string(*all);
             next_ += o.count;
             if (finishing_ || !failure_.empty()) why = "refused";
         }
@@ -752,10 +752,9 @@ public:
         const uint32_t most = encoder_->repeats() ? kReach : 1;
         for (uint32_t at = 0, n = 0; at < o.count; at += n) {
             const uint32_t first = o.position + at;
-            const bool cut = first == partEnd_;
-            if (cut) partEnd_ += parts_[++part_];
-            n = std::min({o.count - at, most, partEnd_ - first});
-            Queued q{index, first, n, 0, at != 0, at + n == o.count, first + n == partEnd_};
+            const auto [end, cut] = parts_.of(first);
+            n = std::min({o.count - at, most, end - first});
+            Queued q{index, first, n, 0, at != 0, at + n == o.count, first + n == end};
             const bool key = !any_ || cut || first - key_ >= encoder_->interval || first + n - last_ > kReach ||
                              (rule_ && rule_->restarts());
             // Frames whose keys differ and whose pictures don't: only their rows can tell.
@@ -816,6 +815,7 @@ public:
         std::lock_guard l(m_);
         return stats_;
     }
+    void addPart(uint32_t frames) override { parts_.add(frames); }
 
 private:
     struct Queued {
@@ -1074,8 +1074,7 @@ private:
     const std::shared_ptr<LoopFile> file_;
     const bool shared_;
     const uint32_t segment_;
-    const std::vector<uint32_t> parts_;
-    const uint32_t total_ = std::accumulate(parts_.begin(), parts_.end(), 0u);
+    LoopParts parts_;
     const std::function<void(uint32_t, std::span<const uint8_t>)> tap_;
     const std::function<void(uint32_t)> written_;
     mutable std::mutex m_;
@@ -1086,7 +1085,6 @@ private:
     uint32_t next_ = 0;
     uint32_t key_ = 0, last_ = 0;  // the first frames of the last key picture and of the last picture; the committer's own
     std::shared_ptr<const render::loop::RowHashes> shownRows_;  // the last picture's; the committer's own
-    uint32_t part_ = 0, partEnd_;  // the committer's own: the part it is in, and the first frame after it
     uint32_t writing_ = 0;         // the collecting thread's own: the part it is in
     uint64_t slotsBefore_ = 0;     // the committer's own
     // The committer's own too: the choice of strips, and what it has let go for the encoder.
