@@ -250,11 +250,27 @@ table Tier1Section {
   cards:[InWorldCard] (id: 3);
 }
 
-/// `base`, the sRGB-encoded background, is present exactly when the frame has no 3D draw and no card and a draw of any
-/// of its steps blends otherwise than normally: the draws then lie on it.
+/// A run of a step's draws, [first, last), that shows as one (scene/description.h DrawGroup): its picture is faded,
+/// blended, clipped and masked whole. A clip is its first draw, a fill whose paint shows nowhere; a mask its last draws,
+/// from `mask_first` on (0 without a mask).
+struct DrawGroup {
+  first:uint;
+  last:uint;
+  mask_first:uint;
+  mask:MaskKind;
+  clipped:bool;
+  isolate:bool;
+  blend:BlendMode;
+  opacity:float;
+}
+
+/// `base`, the sRGB-encoded background, is present exactly when the frame has no 3D draw and no card and a draw or a
+/// group of any of its steps blends otherwise than normally outside every isolated group: the draws then lie on it.
+/// `groups`: in paint order, an outer one before those inside it, none without a draw or without an effect.
 table OverlayStep {
   draws:[Draw2D] (id: 0);
   base:Vec3f (id: 1);
+  groups:[DrawGroup] (id: 2);
 }
 
 /// Screen content, display-referred, in frame units (origin at the centre, +Y up).

@@ -30,6 +30,7 @@
 #include <vector>
 
 #include "palladion/ir/diagnostics.h"
+#include "palladion/ir/draw_groups.h"
 #include "palladion/ir/hash.h"
 #include "palladion/ir/schema.h"
 
@@ -225,7 +226,7 @@ struct OverlayHeader {
   bool operator==(const OverlayHeader&) const = default;
 };
 
-enum class MaskKind : std::uint8_t { None = 0, Alpha = 1, Luminance = 2 };
+using MaskKind = schema::MaskKind;
 
 /// A run of a step's draws, [first, last), that shows as one: its picture is faded, blended, clipped and masked whole. A
 /// clip is the first draw of its group, a fill whose paint shows nowhere. A mask is its last draws, from `mask_first` on
@@ -240,7 +241,7 @@ struct DrawGroup {
 
   /// Whether its draws meet nothing but one another before it is laid down. A clip alone does not do that.
   bool isolated() const {
-    return isolate || opacity < 1 || blend != schema::BlendMode::Normal || mask != MaskKind::None;
+    return ir::isolates(isolate, opacity, blend, mask);
   }
   bool operator==(const DrawGroup&) const = default;
 };

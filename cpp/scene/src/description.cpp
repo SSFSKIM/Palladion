@@ -174,18 +174,12 @@ std::shared_ptr<const FrameDescription> DescriptionBuilder::finish() {
 bool needs_base(const FrameDescription& d) {
   if (d.scene3 && !(d.scene3->draws.empty() && d.scene3->cards.empty())) return false;
   return std::any_of(d.overlay.begin(), d.overlay.end(), [](const auto& s) {
-    if (!s) return false;
-    std::size_t apart = 0;  // the draws below this lie in an isolated group already seen
-    auto g = s->groups.begin();
-    for (std::size_t i = 0; i < s->draws.size(); ++i) {
-      for (; g != s->groups.end() && g->first <= i; ++g) {
-        if (i < apart || !g->isolated() || g->last <= g->first) continue;
-        if (g->blend != schema::BlendMode::Normal) return true;
-        apart = g->last;
-      }
-      if (i >= apart && s->draws[i] && s->draws[i]->blend != schema::BlendMode::Normal) return true;
-    }
-    return false;
+    return s && ir::blends_with_ground(
+                    s->draws.size(),
+                    [&](std::size_t i) { return s->draws[i] ? s->draws[i]->blend : schema::BlendMode::Normal; },
+                    [&](const auto& take) {
+                      for (const DrawGroup& g : s->groups) take(g.first, g.last, g.isolated(), g.blend);
+                    });
   });
 }
 
@@ -387,19 +381,7 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
   if (d.view && d.scene3 && steps_whole)
     in.check("digest", d.digest, sections_digest(d.view->hash, d.scene3->hash, steps), "sections digest");
   if (out.items().empty()) {  // else the snapshot would read what is absent or misnamed
-    FrameDescription bare = d;  // a snapshot has no groups yet
-    if (std::any_of(d.overlay.begin(), d.overlay.end(), [](const auto& s) { return !s->groups.empty(); })) {
-      const auto without = [&](const OverlayStep& s, bool on_base) {
-        auto out = std::make_shared<OverlayStep>(s);
-        out->groups.clear();
-        out->base = on_base ? std::optional(d.view->background) : std::nullopt;
-        return out;
-      };
-      for (auto& s : bare.overlay) s = without(*s, false);
-      if (needs_base(bare))
-        for (auto& s : bare.overlay) s = without(*s, true);
-    }
-    ir::Diagnostics snap = ir::validate_snapshot(to_snapshot(bare), shutter_steps, ir::SnapshotChecks::Full);
+    ir::Diagnostics snap = ir::validate_snapshot(to_snapshot(d), shutter_steps, ir::SnapshotChecks::Full);
     std::swap(out, snap);
   }
   for (const ir::Diagnostic& c : counted.items())  // once, when the snapshot said it too
