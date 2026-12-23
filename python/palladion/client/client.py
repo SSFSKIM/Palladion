@@ -1682,7 +1682,7 @@ class Client:
 
     def shape(self, op: str, paths: Sequence[vector.Path], *, distance: float = 0.0, join: str = "round",
               miter_limit: float = 4.0, radii: float | Sequence[float] = (),
-              deadline: float | None = 60.0) -> vector.Shape:
+              deadline: float | None = 150.0) -> vector.Shape:
         """An operation on filled paths, with exact curves. `op` is "union", "intersection", "difference" (the
         first without the others) or "exclusion" of any number of them; or, of one, "outset" by
         `distance` (inward below 0), with `join` "round", "bevel" or "miter" at the corners that open; or

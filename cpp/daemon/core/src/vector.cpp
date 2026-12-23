@@ -105,7 +105,7 @@ JobReply import_svg(const JobRequest& q) {
   if (q.resources.size() != 1) throw JobError("import_svg takes one file as its only resource");
   const Pictures::Key key = Pictures::key(q);
   if (const auto kept = pictures.find(key)) return {.payload = {}, .resources = *kept, .after = {}};
-  JobReply reply = ask_alone("import_svg", kUnreadable, q.payload, q.resources);
+  JobReply reply = ask_alone(q, kUnreadable, read_svg);
   pictures.keep(key, reply.resources);
   return reply;
 }
@@ -149,7 +149,7 @@ JobReply shape(const JobRequest& q) {
   std::size_t doubles = 0;
   if (const auto* paths = flatbuffers::GetRoot<wire::ShapeRequest>(q.payload.data())->paths())
     for (const wire::ShapePath* p : *paths) doubles += p->points() ? p->points()->size() : 0;
-  return doubles <= 2 * kSmall ? make_shape(q) : ask_alone("shape", kFailed, q.payload, q.resources);
+  return doubles <= 2 * kSmall ? make_shape(q) : ask_alone(q, kFailed, make_shape);
 }
 
 // The library's numbers are the wire's.

@@ -109,6 +109,8 @@ pub(super) struct Out<'a> {
     images: HashMap<(*const u8, usize), u32>,
     /// Unpacked so far.
     pixels: u64,
+    /// A picture was refused only for those before it.
+    pub limited: bool,
     keys: HashSet<(At, String)>,
     pub refused: Vec<Remark>,
 }
@@ -201,6 +203,7 @@ impl<'a> Out<'a> {
             lists: Vec::new(),
             images: HashMap::new(),
             pixels: 0,
+            limited: false,
             keys: HashSet::new(),
             refused: Vec::new(),
         }
@@ -702,7 +705,10 @@ impl Out<'_> {
         if let Some(at) = self.images.get(&file) {
             return Some(*at);
         }
-        let image = decode(p.media_type, &p.data, PIXELS - self.pixels)?;
+        let Some(image) = decode(p.media_type, &p.data, PIXELS - self.pixels) else {
+            self.limited |= self.pixels > 0;
+            return None;
+        };
         self.pixels += u64::from(image.width) * u64::from(image.height);
         let at = self.resource(Data::Image { width: image.width, height: image.height, pixels: image.pixels });
         self.images.insert(file, at);
