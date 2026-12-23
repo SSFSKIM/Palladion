@@ -116,6 +116,9 @@ enum class Lane : std::uint8_t {
   // The daemon's GPU: all that draws, encodes, or reads what the device says of itself (a render
   // epoch). One at a time, so what these jobs share needs no lock against each other. The default.
   Device,
+  // The GPU too, for what somebody waits to see: it waits with the device's jobs, but goes beside the one that runs while
+  // that one's renderer draws pictures ahead of its own frames (Beside). One at a time then as well.
+  Picture,
   // The processor alone: never waits for the device. Several at once, beside each other and beside
   // the device's job, so such a job shares only what is made for several threads, opens no device,
   // and publishes a file so that the latest request's stays (publish_in_order, in the jobs library).
@@ -125,11 +128,19 @@ enum class Lane : std::uint8_t {
   Alone,
 };
 
+// Whether pictures go beside the device's job.
+enum class Beside : std::uint8_t {
+  No,
+  Soon,  // no; but the next Patient::BesidePictures job is one that lets them
+  Now,
+};
+
 // Whether a job gives way to the jobs that do not. For the parts of a long piece of work nobody watches,
 // a master's: an author who edits meanwhile sees a picture without waiting for the master. A patient job
 // starts when no other waits in its lane and no client is in the middle of an edit; once the masters have been
 // held up for 10 s they have a turn as long, in which only a job for their lane goes first (Turns, job_queue.h).
-enum class Patient : bool { No, Yes };
+// BesidePictures: the same, but where pictures go beside it (Beside) no edit holds it up.
+enum class Patient : std::uint8_t { No, Yes, BesidePictures };
 
 // One read query of a call: its index within the call and what it reads, (read, state):
 // `read` in the job's own encoding, `state` a tag of the job's closed set. The daemon
@@ -212,12 +223,18 @@ class JobRegistry {
     add_flatbuffer<T>(std::move(name), replay, std::move(run), Calls::No, Patient::No, lane);
   }
 
+  // Who answers Beside. The queue asks at every turn, under its lock, from any thread, so it returns at once. No, where
+  // nobody is set.
+  void pictures_beside(std::function<Beside()> when) { pictures_beside_ = std::move(when); }
+  Beside pictures_beside() const { return pictures_beside_ ? pictures_beside_() : Beside::No; }
+
   const Job* find(std::string_view name) const;
   std::vector<std::string> names() const;             // sorted
   std::vector<std::string> replayable_names() const;  // sorted, the Replay::Yes ones
 
  private:
   std::map<std::string, Job, std::less<>> jobs_;
+  std::function<Beside()> pictures_beside_;
 };
 
 // A verifier for a job whose payload is empty or raw bytes it checks itself.

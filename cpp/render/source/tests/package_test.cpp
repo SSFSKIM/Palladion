@@ -445,12 +445,13 @@ TEST_F(PackageTest, TheCallersKeysJoinWhatTheSceneCannotProve) {
 }
 
 // A square that moves for five frames in front of one that stays, both filled and stroked.
-std::shared_ptr<const scene::OpenedScene> flat_scene() {
+std::shared_ptr<const scene::OpenedScene> flat_scene(bool over_a_mesh = false) {
   using eval::test::constant;
   using schema::PropertyId;
   eval::test::Package p;
   const auto span = p.frames(10);
   p.t().root = span;
+  if (over_a_mesh) p.camera(), p.mesh(0);
   const auto still = p.path(0, eval::test::unit_square()), moving = p.path(0, eval::test::unit_square());
   p.base(still, PropertyId::StrokeWidth, constant({.1}));
   p.base(moving, PropertyId::StrokeWidth, constant({.2}));
@@ -610,6 +611,20 @@ std::shared_ptr<const scene::OpenedScene> disc_scene(std::size_t points, double 
   auto opened = scene::OpenedScene::open(std::move(package->file), diag);
   EXPECT_TRUE(opened) << eval::test::messages(diag);
   return opened;
+}
+
+// Where the GPU has a 3D view to draw, or the rows that changed are asked for, the CPU keeps the light steps.
+TEST_F(PackageTest, TheGpuDrawsLightStepsWhereNothingElseKeepsItAndNoRowsAreAsked) {
+  const auto flat = flat_scene(), over_a_mesh = flat_scene(true);
+  ASSERT_TRUE(flat && over_a_mesh);
+  const auto light = [&](const std::shared_ptr<const scene::OpenedScene>& scene, Rows rows) {
+    const auto f = with_rows(scene, {1}, {.rows = rows})[0];
+    EXPECT_TRUE(f->context && f->context->producers.coverage) << f->refusal;
+    return f->context && f->context->producers.coverage ? f->context->producers.coverage->light_steps() : coverage2d::LightSteps::Cpu;
+  };
+  EXPECT_EQ(light(flat, Rows::None), coverage2d::LightSteps::Gpu);
+  EXPECT_EQ(light(flat, Rows::Hashed), coverage2d::LightSteps::Cpu);
+  EXPECT_EQ(light(over_a_mesh, Rows::None), coverage2d::LightSteps::Cpu);
 }
 
 TEST_F(PackageTest, RowsHoldTheBackground) {
