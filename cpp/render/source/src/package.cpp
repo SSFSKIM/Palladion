@@ -92,6 +92,7 @@ PackageSource::PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<
     paths_ = kept.paths ? std::move(kept.paths) : std::make_shared<coverage2d::bin::PathStore>();
     soft_ = kept.soft ? std::move(kept.soft) : std::make_shared<coverage2d::SoftStore>();
     reuse_ = std::make_shared<coverage2d::CpuReuse>();
+    pictures_ = std::make_shared<coverage2d::PictureHistory>();
   }
   if (!keys.empty() && keys.size() != frames.size()) throw std::invalid_argument("package source: one key for each frame");
   const std::int64_t duration = workers_->scene->duration();
@@ -164,10 +165,12 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
       // Empty until the node's own preparation: a section already published is never built
       // (N5's may still have the input of its front passes laid out, which says which member would draw it).
       if (node.kind->id == "engine.overlay2d" && !data.overlay && !data.coverage) {
-        if (outlines_)
-          data.coverage = coverage2d::FrameData::make(description, outlines_, reuse_, paths_, light, soft_);
-        else
+        if (outlines_) {
+          const coverage2d::KeepPictures keep{*store_, *pictures_, int(settings.output_width), int(settings.output_height), resources};
+          data.coverage = coverage2d::FrameData::make(description, outlines_, reuse_, paths_, light, soft_, in_3d ? nullptr : &keep);
+        } else {
           data.overlay = overlay2d::FrameData::make(*description);
+        }
       }
       if (node.kind->id == graph::kExprSurface && !data.expressions)
         data.expressions = exprnodes::FrameData::make(*description, workers_->formulas);
@@ -176,6 +179,7 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
       if (node.kind->id == view3d::kShutter) data.shutter = std::make_shared<const view3d::ShutterData>(data.view);
     }
     if (data.view) result->residents = data.view->residents();
+    else if (data.coverage) result->residents = data.coverage->residents();
     // A held overlay folds with half the general fold's record per pixel. Without bounds a moving view folds whole.
     const auto bounds = data.view && bounds_ == ViewBounds::Swept ? view3d::footprint(data.view) : regions::Footprint{};
     result->context = std::make_shared<const regions::FrameContext>(description, settings, std::move(resources),

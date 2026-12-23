@@ -120,8 +120,9 @@ struct Upload {
   // Of a step that folds, after them: the rows of further paints, of all paints again as record.h's readers take them,
   // and the base's; what the painted ones' rows name; the groups' ends, and what folding reads (bin_layout.h).
   std::vector<uint32_t> tables;
-  PaintTable paints;  // whose words are in `tables`, and whose pictures' own follow them
-  size_t table_words() const { return tables.size() + paints.pixel_words; }
+  PaintTable paints;  // whose words are in `tables`, and whose pictures follow them
+  size_t table_words() const { return tables.size() + paints.picture_words(); }
+  size_t places_at() const { return draws.size() * sizeof(Draw) + 4 * tables.size(); }  // the byte of the pictures' places
   bool folds = false;  // groups that clip or set draws apart, a draw that isn't solid and normal, or a base
   uint32_t rows = 0;   // paints, the further ones included
   std::vector<Path> paths;  // those a draw names, by offset
@@ -134,7 +135,8 @@ struct Upload {
 };
 // `lanes`: off, every curve is bounded by itself, so more closely.
 Upload build(const scene::FrameDescription&, size_t step, int width, int height, const CpuResources& = {},
-             float tolerance = .05f, PathStore* kept = nullptr, bool lanes = true, SoftStore* soft = nullptr);
+             float tolerance = .05f, PathStore* kept = nullptr, bool lanes = true, SoftStore* soft = nullptr,
+             const ResidentPlaces* resident = nullptr);
 // The points of the step's drawn paths, a path once a draw: what drawing it
 // costs the CPU grows with them. Read from the description alone, so that a
 // frame gives one figure whatever was drawn before it. An unreadable path has none.

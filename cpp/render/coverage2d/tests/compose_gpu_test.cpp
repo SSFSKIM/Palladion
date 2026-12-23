@@ -17,6 +17,7 @@
 #include <set>
 #include <sstream>
 
+#include "../../view3d/tests/store.h"
 #include "cpu_corpus.h"
 #include "draws_file.h"
 #include "groups_fixture.h"
@@ -263,6 +264,7 @@ struct Arm {
   Options options = records();
   Tuning tuning;
   bool stepped = false;  // the stepped capture, which has no ids
+  bool resident = false;  // the pictures lie in resident memory
 };
 
 // One registry and its pipelines on a device, for many frames.
@@ -273,15 +275,17 @@ struct Bench {
   Tuning tuning;
   bool stepped;
   std::string error;
+  std::optional<view3d::TestStore> store;
 
   Bench(gpu::Device& d, const Arm& arm) : device(d), reg(registry(arm.options, kGroup, arm.stepped)), tuning(arm.tuning), stepped(arm.stepped) {
+    if (arm.resident) store.emplace(device);
     pipelines = graph::Pipelines::warm(*reg, device, nullptr, &error);
   }
   // Runs one frame; `after` sees the frame's data too.
   template <class F>
   void frame(const Input& in, F&& after) {
     ASSERT_TRUE(pipelines) << error;
-    NodeFrame f(device, reg, in.frame, in.resources, in.size, in.steps, tuning, nullptr, pipelines, !stepped);
+    NodeFrame f(device, reg, in.frame, in.resources, in.size, in.steps, tuning, nullptr, pipelines, !stepped, LightSteps::Cpu, store ? &*store : nullptr);
     ASSERT_TRUE(f.error.empty()) << in.name << ": " << f.error;
     const auto made = graph::instantiate(f.ic);
     ASSERT_TRUE(made.instance) << in.name << ": " << made.error;
@@ -337,6 +341,30 @@ TEST(CoverageCompose, TheFrontPassesGiveTheCpusPixelsAndIds) {
   const Differences diff = against_cpu(*d, "front", arm, true);
   EXPECT_EQ(diff.all(), 0u);
   EXPECT_EQ(diff.fronted != 0, d->deviceClass() == gpu::DeviceClass::VulkanCore);
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
+// Pictures that lie in the device's resident memory are read as those that come with the frame.
+TEST(CoverageCompose, TheResidentPicturesGiveTheSameBytes) {
+  PLD_GPU_OPEN(d, tk::options());
+  PLD_GPU_COMPARES_KERNEL_BYTES(*d);
+  for (const Options& options : {records(), fronted()}) {
+    Arm arm;
+    arm.options = options;
+    arm.resident = true;
+    Bench bench(*d, arm);
+    Differences diff;
+    size_t ranges = 0;
+    for (const Input& in : made())
+      if (std::ranges::any_of(in.frame->overlay, [](const auto& o) { return o && std::ranges::any_of(o->draws, [](const auto& x) { return bool(x->picture); }); }))
+        bench.frame(in, [&](const NodeFrame& f, const graph::Instance&, const Pixels& got) {
+          compare(in.name, got, finished(f), diff);
+          if (const auto& set = f.data->residents()) ranges += set->size();
+        });
+    EXPECT_GT(diff.frames, 20u);
+    EXPECT_GT(ranges, 20u);
+    EXPECT_EQ(diff.all(), 0u) << diff.first;
+  }
   EXPECT_TRUE(tk::noErrors(*d));
 }
 

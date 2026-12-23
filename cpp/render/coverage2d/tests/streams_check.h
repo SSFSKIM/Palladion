@@ -70,29 +70,22 @@ inline Seen check_streams(const CpuStep& step) {
     const uint32_t* p = paints.data() + PAINT_WORDS * i;
     hold(p[PAINT_ENTITY] == draws[i].entity && p[PAINT_WHAT] == draws[i].what, "a paint differs");
     const bool tinted = std::ranges::equal(std::span(p, 4), draws[i].color, {}, {}, [](float f) { return std::bit_cast<uint32_t>(f); });
-    if (draws[i].kind() == PAINT_IMAGE) {
-      const auto& image = draws.pictures[draws[i].gradient];
-      const uint32_t* w = paints.data() + p[PAINT_AT];
-      hold(p[PAINT_AT] % 4 == 0 && tinted && image.copies[0], "an image's row differs");
-      for (size_t k = 0; k < 2; ++k) {
-        const uint32_t* c = w + IMAGE_COPIES + 2 * k;
-        if (!image.copies[k]) hold(c[0] == 0 && w[IMAGE_SHARE] == 0, "an image's copy that is not there");
-        else hold(c[0] % 4 == 0 && c[1] == image.copies[k]->pitch() && std::ranges::equal(std::span(paints).subspan(c[0], image.copies[k]->words.size()), image.copies[k]->words), "an image's pixels differ");
-      }
-      hold(std::equal(w + IMAGE_TURN, w + IMAGE_WORDS, image.place.begin() + IMAGE_TURN), "an image's place differs");
-      continue;
-    }
-    if (draws[i].kind() == PAINT_PICTURE) {
+    if (draws[i].kind() == PAINT_IMAGE || draws[i].kind() == PAINT_PICTURE) {
       const auto& picture = draws.pictures[draws[i].gradient];
-      const uint32_t* w = paints.data() + p[PAINT_AT];
-      hold(p[PAINT_AT] % 4 == 0 && tinted, "a picture's row differs");
-      const auto cells = [&](const std::shared_ptr<const Cells>& c, size_t at) {
-        if (!c) return hold(w[at] == 0, "a picture that is not there");
-        hold(w[at] % 4 == 0 && w[at + 1] == (c->width | c->height << 16), "a picture's extent differs");
-        hold(std::ranges::equal(std::span(paints).subspan(w[at], c->words.size()), c->words), "a picture's cells differ");
-      };
-      cells(picture.kept, PICTURE_KEPT), cells(picture.narrow, PICTURE_NARROW), cells(picture.points, PICTURE_POINTS_AT);
-      hold(std::equal(w + PICTURE_FROM, w + PICTURE_NARROW, picture.place.begin() + PICTURE_FROM) && std::equal(w + PICTURE_CORNER, w + PICTURE_POINTS_AT, picture.place.begin() + PICTURE_CORNER), "a picture's place differs");
+      hold(p[PAINT_AT] == draws[i].gradient * (PICTURE_WORDS / 4) && tinted, "a picture's row differs");
+      const uint32_t* places = paints.data() + lists.places;
+      hold(std::equal(picture.place.begin(), picture.place.end(), places + PICTURE_WORDS * draws[i].gradient), "a picture's place differs");
+      // Its addresses, as bytes from the first word behind the places.
+      const uint32_t* own = places + PICTURE_WORDS * draws.pictures.size();
+      const auto at = lists.paints.addresses(draws[i].gradient, 1 << 20, {});
+      for (size_t k = 0; const auto& of : picture.sources()) {
+        const uint64_t to = at[k++];
+        if (!of) {
+          hold(to == 0, "the address of a picture that is not there");
+          continue;
+        }
+        hold(to % 16 == 0 && to >= 1 << 20 && std::ranges::equal(std::span(own + (to - (1 << 20)) / 4, of->words), *of->make()), "a picture's words differ");
+      }
       continue;
     }
     if (draws[i].kind() != PAINT_SOLID) {

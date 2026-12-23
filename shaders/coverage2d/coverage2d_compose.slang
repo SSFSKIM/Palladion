@@ -18,6 +18,7 @@ struct Compose {
     uint* paints;    // the paint table
     uint4* pixels;   // the overlay's: a stored tile's 256 places are together (an opaque one's, by halves)
     uint4* records;  // the overlay's: one a tile
+    uint4* places;   // the pictures' (coverage2d_places.slang)
     uint* found;     // the check build: eight words a tile
     uint width;
     uint height;
@@ -91,7 +92,7 @@ Row rowOf(uint entry) {
     uint4* at = (uint4*)g.paints + PAINT_WORDS / 4 * (entry & 0x3FFFFFFFu);
     return Row(at[0], at[1]);
 }
-Drawn drawnAt<let RARE : bool>(Row row, uint2 pixel) { return drawnBy<RARE>(g.paints, row, pixel); }
+Drawn drawnAt<let RARE : bool>(Row row, uint2 pixel) { return drawnBy<RARE>(g.paints, g.places, row, pixel); }
 bool based() { return PAINTS != 0 && (g.base & 0x7FFFFFFFu) != 0u; }
 uint4 baseColor() {
     if (!based()) return uint4(0u);
