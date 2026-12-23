@@ -56,7 +56,8 @@ note = P.Layer(card, words, picture, shadow=True)                               
 scene.play(note.animate.set_opacity(.4))                                                      # faded as one picture
 ```
 
-- `shadow=True`, `P.Shadow(color=, opacity=, blur=, offset=)`, or a list of them. `P.Shadow(..., inner=True)` falls inside. The offset is the scene's: a card that turns keeps its shadow on the same side. It is a shadow of what is drawn: of the outline where there is no fill, and one under a half-transparent object shows through it, unless both are in a `Layer` that is faded as one. Lengths are units; `blur` is the Gaussian's standard deviation.
+- `shadow=True`, `P.Shadow(color=, opacity=, blur=, offset=)`, or a list of them. `P.Shadow(..., inner=True)` falls inside. The offset is the scene's: a card that turns keeps its shadow on the same side. It is a shadow of what is drawn: of the outline where there is no fill. An object fades with what it casts as one picture, so a card at `set_opacity(.4)` shows no shadow through itself; one painted with `fill_opacity=.4` does. Lengths are units; `blur` is the Gaussian's standard deviation.
+- `obj.set_blur(.2)` puts any 2D object out of focus, and what it casts with it.
 - **`P.Layer(*mobs)`** is a `VGroup` drawn as one picture: `opacity=` fades it without its parts showing through one another, `clip=shape`, `mask=anything` (`mask_by="alpha" | "luminance"`), `blur=`, `blend=`, `shadow=`, `glow=`. Everything but `blend` and `mask_by` animates; `layer.clip` and `layer.mask` are the objects themselves, so an iris is `layer.clip.animate.scale(20)` and a pull of focus `layer.animate.set_blur(0)`. An object is in one layer.
 - A shadow and a glow don't count in the object's box: `width`, `next_to`, layouts and `area.place` go by the shape.
 - A plain `VGroup` has no picture of its own, so `shadow`, `glow` and `blur` on one are refused, naming `Layer`.
@@ -79,13 +80,12 @@ scene.play(fox.select(".fur").animate.set_fill("#7a8ba8"), P.Transform(fox["mout
 - What the file marks hidden is carried as parts that aren't shown: the other mouths and hands are there to swap in.
 - Colours, gradients, shadows, clips are the file's; `fox["hat"].set_fill(...)` replaces one. `fill_color=` in the constructor paints the whole file, as in Manim.
 - What the file has that could not be carried is said once, by the element's name and line. `strict=True` stops there.
-- `palladion parts art/fox.svg` prints the same tree and draws the file with its parts named, for choosing them.
-- `P.ImageMobject("lake.png", height=4)` takes a file or an array. `fill_color=P.ImagePaint("paper.png", width=3)` fills a shape with one.
+- `P.ImageMobject("lake.png", height=4)` takes a file or an array.
 
 ### A badge made of combined shapes
 
 ```python
-shield = P.Union(P.Circle(1.2), P.Square(2.4).shift(1.2*P.UP)).round_corners(.2)
+shield = P.Union(P.Circle(1.2), P.Square(2.4).shift(1.2*P.UP)).round_corners(.2)   # inner_radius=.1: only where they meet
 face = P.Difference(shield, P.Star(5, outer_radius=.7), fill_color=P.LinearGradient(P.GOLD, P.ORANGE), fill_opacity=1)
 rim = P.Outset(shield, .15, color=P.WHITE)            # .15 outside; a negative amount is inside
 badge = P.Layer(rim, face, shadow=True)
@@ -105,11 +105,9 @@ scene.play(P.Create(rim), P.FadeIn(face), P.Transform(shield, face))
 ## Order
 
 1. Gradients, `blend=`, a list of colours.
-2. `SVGMobject` and its parts, `ImageMobject`, `ImagePaint`, `palladion parts`.
-3. `Layer`, shadows, glows, blur.
-4. `Union` and its kin, `Outset`, `round_corners`; then moving operands.
-
-The importer's own groups, clips and shadows need the nodes of step 3, so the handles for those are built with step 2 and opened to authors with step 3.
+2. `SVGMobject` and its parts, `Layer`, `ImageMobject`; shadows, glows, blur; `Union` and its kin, `Outset`, `round_corners`: one branch.
+3. `trace(picture)`: a painted or drawn picture as shapes, its areas closed and its lines as strokes along their middle, in a `Layer` of parts (asked for by `cinematic-2d` and `C2-rigs`).
+4. Moving operands; `fill_color=P.ImagePaint("paper.png", width=3)`; a picture of an artwork with its parts named, for choosing them (`fox.parts()` prints the tree).
 
 ## Open, for the owner, with pictures from the engine
 
