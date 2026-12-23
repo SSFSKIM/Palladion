@@ -5,6 +5,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <unordered_map>
+#include <utility>
 
 #include "modules.h"
 #include "palladion/shaderc/spirv.h"
@@ -13,7 +15,8 @@
 namespace palladion::shaderc {
 namespace {
 
-// An invocation this long could be drawn by no GPU: at 1920 x 1080 it is 8e12 steps a frame. And all of a check's.
+// An invocation this long could be drawn by no GPU: at 1920 x 1080 it is 8e12 steps a frame. And all of a check's, with
+// those of the textures it reads: a shader that takes them all is tried at fewer places and on less of its ranges.
 constexpr std::uint64_t kMostSteps = 4'000'000, kAllSteps = 40'000'000;
 
 /// The same numbers on every machine.
@@ -65,25 +68,12 @@ class Shader {
     Fault why;
     module_ = parse(words, why);
     if (!module_) return;
-    given_ = {block_.handles_from(), block_.leaves(), {"pld_wrapper.slang"}};
-    for (const EngineModule& m : modules()) given_.engine_files.emplace_back(m.path.substr(m.path.find_last_of('/') + 1));
+    given_ = {block_.handles_from(), block_.leaves(), {}};
+    for (const EngineModule& m : modules()) given_.engine_files.emplace_back(m.path);
     runner_ = std::make_unique<Runner>(*module_, given_);
     // Its resources, by its handles, then the frame.
-    std::size_t texture = 0, sampler = 0;
-    for (const auto& f : q.fields) {
-      if (f->type <= kBool) continue;
-      RunResource r;
-      if (f->type == kSampler) {
-        if (sampler < q.samplers.size()) r.sampler = {q.samplers[sampler]->smooth, q.samplers[sampler]->wrap_u, q.samplers[sampler]->wrap_v};
-        ++sampler;
-      } else {
-        const wire::CheckT* maker = texture < q.textures.size() ? q.textures[texture]->maker.get() : nullptr;
-        r.texture = maker ? made(*maker) : image(std::uint32_t(texture));
-        ++texture;
-      }
-      resources_.push_back(std::move(r));
-    }
-    frame_ = std::uint32_t(resources_.size());
+    frame_ = block_.handles;
+    resources_.resize(frame_);
     resources_.push_back({RunTexture{q.width, q.height, 1,
                                      [this](std::uint32_t, std::uint32_t x, std::uint32_t y) {
                                        far_x_ = std::max(far_x_, std::abs(std::int64_t(x) - at_[0]));
@@ -95,6 +85,27 @@ class Shader {
   explicit operator bool() const { return runner_ != nullptr; }
   bool effect() const { return q_.point != kDataTexel; }
 
+  /// The textures and samplers of one moment, for what runs after.
+  void give(const wire::CheckValuesT& moment) {
+    if (&moment == given_from_ || !runner_) return;
+    given_from_ = &moment;
+    std::size_t texture = 0, sampler = 0, k = 0;
+    for (const auto& f : q_.fields) {
+      if (f->type <= kBool) continue;
+      RunResource r;
+      if (f->type == kSampler) {
+        if (sampler < moment.samplers.size()) r.sampler = {moment.samplers[sampler]->smooth, moment.samplers[sampler]->wrap_u, moment.samplers[sampler]->wrap_v};
+        ++sampler;
+      } else {
+        const wire::CheckT* maker = texture < moment.textures.size() ? moment.textures[texture]->maker.get() : nullptr;
+        r.texture = maker ? made(*maker) : image(std::uint32_t(texture));
+        ++texture;
+      }
+      resources_[k++] = std::move(r);
+    }
+  }
+
+  /// Its steps are with those of the textures it had made.
   Outcome at(const std::vector<std::uint32_t>& words, std::uint32_t reach, std::uint32_t x, std::uint32_t y, std::uint32_t colour) {
     std::vector<std::uint32_t> push(block_.leaves());
     push[2] = q_.width;  // the region: the whole
@@ -110,7 +121,9 @@ class Shader {
     at_ = {x, y};
     colour_ = colour;
     far_x_ = far_y_ = 0;
-    return runner_->run(push, {x, y, 0}, resources_, kMostSteps);
+    Outcome o = runner_->run(push, {x, y, 0}, resources_, kMostSteps);
+    o.steps += std::exchange(*making_, 0);
+    return o;
   }
   std::int64_t farthest() const { return std::max(far_x_, far_y_); }
 
@@ -124,11 +137,24 @@ class Shader {
               return o;
             }};
   }
-  // A texture another shader makes: that shader, where it is read.
-  static RunTexture made(const wire::CheckT& q) {
+  // A texture another shader makes: that shader, where it is read, once for each texel. What its format lacks reads as 0,
+  // and as 1 in alpha.
+  RunTexture made(const wire::CheckT& q) {
     auto from = std::make_shared<Shader>(q);
-    return {q.width, q.height, 1, [from, &q](std::uint32_t, std::uint32_t x, std::uint32_t y) {
-              return *from && !q.scene.empty() ? from->at(q.scene[0]->words, 0, x, y, 0).bits : Bits{};
+    if (!*from || q.scene.empty()) return {q.width, q.height, 1, [](std::uint32_t, std::uint32_t, std::uint32_t) { return Bits{}; }};
+    from->give(*q.scene[0]);
+    auto had = std::make_shared<std::unordered_map<std::uint64_t, Bits>>();
+    const std::size_t parts = std::size_t(1) << q.format % 3;
+    const std::uint32_t one = q.format >= 6 ? 1u : bits(1.0f);
+    return {q.width, q.height, 1, [from, &q, had, parts, one, making = making_](std::uint32_t, std::uint32_t x, std::uint32_t y) {
+              const auto [t, fresh] = had->try_emplace(std::uint64_t(y) << 32 | x);
+              if (fresh) {
+                const Outcome o = from->at(q.scene[0]->words, 0, x, y, 0);
+                *making += o.steps;
+                t->second = o.bits;
+                for (std::size_t k = parts; k < 4; ++k) t->second[k] = k == 3 ? one : 0;
+              }
+              return t->second;
             }};
   }
 
@@ -138,6 +164,8 @@ class Shader {
   Given given_;
   std::unique_ptr<Runner> runner_;
   std::vector<RunResource> resources_;
+  const wire::CheckValuesT* given_from_ = nullptr;
+  std::shared_ptr<std::uint64_t> making_ = std::make_shared<std::uint64_t>(0);  // the steps of textures made for this run
   std::uint32_t frame_ = 0, colour_ = 0;
   std::array<std::int64_t, 2> at_{};
   std::int64_t far_x_ = 0, far_y_ = 0;
@@ -155,18 +183,26 @@ class Check {
     // The corners and the middle, then anywhere; each on another colour.
     std::vector<std::array<std::uint32_t, 2>> places = {{q_.width / 2, q_.height / 2}, {0, 0}, {q_.width - 1, q_.height - 1}, {q_.width - 1, 0}, {0, q_.height - 1}};
     while (places.size() < 40) places.push_back({random_.below(q_.width), random_.below(q_.height)});
-    for (const auto& moment : q_.scene) {
-      for (std::uint32_t k = 0; k < places.size(); ++k) one(moment->words, moment->reach, places[k], shader_.effect() ? k % 10 : 0, "");
-      if (q_.point == kFrameFilter) reach(*moment);
-    }
-    std::vector<std::uint32_t> words;
     const bool any = std::any_of(q_.fields.begin(), q_.fields.end(), [](const auto& f) { return f->ranged; });
+    // Every moment at a few places before any at more, and the ranges have a part of the steps for themselves.
+    most_ = any ? kAllSteps / 4 * 3 : kAllSteps;
+    constexpr std::uint32_t kFirst = 5;
+    for (const std::uint32_t from : {0u, kFirst})
+      for (const auto& moment : q_.scene) {
+        shader_.give(*moment);
+        for (std::uint32_t k = from; k < (from ? places.size() : kFirst); ++k) one(moment->words, moment->reach, places[k], shader_.effect() ? k % 10 : 0, "");
+        if (!from && q_.point == kFrameFilter) reach(*moment);
+      }
+    most_ = kAllSteps;
+    std::vector<std::uint32_t> words;
     for (std::uint32_t round = 0; any && round < 64; ++round) {
-      words = q_.scene[round % q_.scene.size()]->words;
+      const auto& moment = *q_.scene[round % q_.scene.size()];
+      shader_.give(moment);
+      words = moment.words;
       const std::string with = ranged(words, round);
       for (std::uint32_t k = 0; k < 6; ++k) {
         const std::uint32_t p = round * 6 + k;
-        one(words, q_.scene[round % q_.scene.size()]->reach, places[p % places.size()], shader_.effect() ? p % 10 : 0, with);
+        one(words, moment.reach, places[p % places.size()], shader_.effect() ? p % 10 : 0, with);
       }
     }
     return std::move(out_);
@@ -193,7 +229,7 @@ class Check {
   }
 
   void one(const std::vector<std::uint32_t>& words, std::uint32_t reach, std::array<std::uint32_t, 2> p, std::uint32_t colour, const std::string& with) {
-    if (out_->steps > kAllSteps || out_->messages.size() >= 8) return;
+    if (out_->steps > most_ || out_->messages.size() >= 8) return;
     const Outcome o = shader_.at(words, reach, p[0], p[1], colour);
     out_->steps += o.steps;
     ++out_->runs;
@@ -236,6 +272,7 @@ class Check {
   const wire::CheckT& q_;
   Shader shader_;
   std::unique_ptr<wire::CheckedT> out_;
+  std::uint64_t most_ = kAllSteps;
   Random random_;
 };
 

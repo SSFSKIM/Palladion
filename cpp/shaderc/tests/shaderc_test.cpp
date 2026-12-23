@@ -79,17 +79,18 @@ wire::RequestT check(const wire::CompiledT& c, std::vector<std::uint32_t> words,
   q.check->point = c.point;
   q.check->type_file = "look.slang";
   q.check->type_line = 3;
+  auto given = std::make_unique<wire::CheckValuesT>();
+  given->words = std::move(words);
+  given->reach = reach;
   for (const auto& f : c.fields) {
     q.check->fields.push_back(std::make_unique<wire::FieldT>(*f));
-    if (f->type == 4 || f->type == 5) q.check->textures.push_back(std::make_unique<wire::CheckTextureT>());
-    if (f->type == 6) q.check->samplers.push_back(std::make_unique<wire::CheckSamplerT>());
+    if (f->type == 4 || f->type == 5) given->textures.push_back(std::make_unique<wire::CheckTextureT>());
+    if (f->type == 6) given->samplers.push_back(std::make_unique<wire::CheckSamplerT>());
   }
   q.check->width = 640;
   q.check->height = 360;
   q.check->seed = 7;
-  q.check->scene.push_back(std::make_unique<wire::CheckValuesT>());
-  q.check->scene[0]->words = std::move(words);
-  q.check->scene[0]->reach = reach;
+  q.check->scene.push_back(std::move(given));
   return q;
 }
 
@@ -191,6 +192,8 @@ TEST(Shaderc, AFaultIsToldAtTheAuthorsLine) {
   EXPECT_NE(compiled_says(effect("return c;", "double x;")).find("look.slang:3: Params' field \"x\" is a double; a field is float"), std::string::npos);
   EXPECT_NE(compiled_says(effect("return c;", "Tex2D x[3];")).find("textures and samplers are fields of their own"), std::string::npos);
   EXPECT_NE(compiled_says(effect("return c;", "[Range(2.0, 1.0)] float x;")).find("ends before it begins"), std::string::npos);
+  EXPECT_NE(compiled_says(effect("return c;", "[Range(0.0, 1.0 / 3.0)] float x;")).find("something else than two plain numbers"), std::string::npos);
+  EXPECT_EQ(compiled_says(effect("return c * p.x * __HALF__;", "[Range(-2, 1.5)] float x;", "#define __HALF__ 0.5\n")), "");
   // A file that marks what is public marks the shader too.
   EXPECT_NE(compiled_says("module look;\nimport palladion.shader;\nstruct E : IFrameEffect { struct Params { float x; }; static float4 eval(Params p, FramePoint at, float4 c, uint s) { return c; } };\n").find("public"), std::string::npos);
   EXPECT_NE(compiled_says(effect("return c;", "float x;", "import palladion.graph.package;\n")).find("the engine's own"), std::string::npos);
@@ -245,6 +248,21 @@ TEST(Shaderc, AShaderIsRunBeforeAGpuSeesIt) {
   found(checked_says(effect("return c * float(uint(at.position.x) & 1u);")), "into a uint, which cannot hold it", 5);
   found(checked_says(effect("return float4(c.rgb, c.a * 1.5);")), "returns an alpha of 1.5; it is 0 to 1", 3);
   found(checked_says(effect("return saturate(c * sqrt(-p.x));")), "is no number (NaN)", 5);
+  found(checked_says(effect("const float v = sqrt(-p.x);\n return v > 0.5 ? c : c * 0.5;")), "compares or clamps what is no number", 6);
+}
+
+TEST(Shaderc, AFileIsToldByItsPath) {
+  // Two files of one name, and one named as the engine's module is.
+  wire::RequestT q = compile("import palladion.shader;\nimport a.shader;\nimport b.shader;\nstruct E : IFrameEffect {\n struct Params { float x; };\n static float4 eval(Params p, FramePoint at, float4 c, uint seed) { return first(c) * second(p.x); }\n};\n", "E");
+  q.compile->files[0]->path = "shader.slang";
+  for (const auto& [path, text] : {std::pair<std::string, std::string>{"a/shader.slang", "float4 first(float4 c) { return c; }\n"}, {"b/shader.slang", "\n\nfloat second(float x) { return sqrt(-x); }\n"}}) {
+    q.compile->files.push_back(std::make_unique<wire::FileT>());
+    q.compile->files.back()->path = path, q.compile->files.back()->text = text;
+  }
+  const auto r = client().ask(q);
+  ASSERT_EQ(said(r->compiled->messages), "");
+  const std::string s = said(client().ask(check(*r->compiled, {bits(1)}))->checked->messages);
+  EXPECT_TRUE(s.starts_with("b/shader.slang:3: returns what is no number")) << s;
 }
 
 TEST(Shaderc, AFilterReadsNoFurtherThanItSays) {

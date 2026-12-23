@@ -44,6 +44,8 @@ table Compiled {
 table CheckValues {
   words:[uint];     // every number of Params, in the order of its fields
   reach:uint;       // in pixels of the check's extent
+  textures:[CheckTexture];  // by the order of the fields that are textures
+  samplers:[CheckSampler];  // likewise
 }
 table CheckTexture {
   /// The shader that makes it, or none for an image.
@@ -62,8 +64,7 @@ table Check {
   height:uint;
   seed:uint;
   scene:[CheckValues];      // what the scene gives, at moments of it: one at least
-  textures:[CheckTexture];  // by the order of the fields that are textures
-  samplers:[CheckSampler];  // likewise
+  format:ubyte;             // a DataTexel's, TexelFormat
 }
 table Checked { messages:[Message]; steps:ulong; runs:uint; }
 

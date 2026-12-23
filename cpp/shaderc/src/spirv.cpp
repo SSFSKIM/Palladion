@@ -72,9 +72,7 @@ std::optional<Module> parse(std::span<const std::uint32_t> words, Fault& error, 
       case spv::OpLabel: break;
       case spv::OpFunctionEnd: file = line = 0; break;
       case spv::OpString: {
-        std::string s = string_at(o);  // name:hash of the text
-        if (const auto c = s.rfind(':'); c != s.npos && s.size() - c == 17) s.resize(c);
-        m.strings[x.result] = s.substr(s.find_last_of('/') + 1);
+        m.strings[x.result] = string_at(o);
         break;
       }
       case spv::OpName: m.names[o[0]] = string_at(o.subspan(1)); break;
@@ -215,7 +213,7 @@ class Scan {
 
   void author_line(const Instruction& i) {
     if (i.op == spv::OpFunction) at_ = {};
-    if (i.file && std::find(g_.engine_files.begin(), g_.engine_files.end(), m_.strings[i.file]) == g_.engine_files.end())
+    if (i.file && !g_.is_engines(m_.strings[i.file]))
       at_ = {m_.strings[i.file], i.line};
   }
   void say(std::string what) {

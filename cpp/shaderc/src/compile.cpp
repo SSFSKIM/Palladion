@@ -6,10 +6,12 @@
 #include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <filesystem>
 #include <map>
 #include <regex>
 #include <set>
 #include <stdexcept>
+#include <utility>
 
 #include "modules.h"
 #include "palladion/shaderc/spirv.h"
@@ -23,7 +25,6 @@ using slang::TypeReflection;
 
 constexpr const char* kWrapperFile = "pld_wrapper.slang";
 
-std::string file_name(std::string_view path) { return std::string(path.substr(path.find_last_of('/') + 1)); }
 
 std::string blob_text(slang::IBlob* b) { return b ? std::string(static_cast<const char*>(b->getBufferPointer()), b->getBufferSize()) : std::string(); }
 
@@ -137,14 +138,13 @@ class Job {
 
   /// What a shader's text may not say: the code of a target of its own, which is read in the SPIR-V alone.
   bool words() {
-    static const std::set<std::string> fine = {"__init", "__subscript", "__include", "__exported", "__generic", "__LINE__", "__FILE__"};
-    static const std::regex word("\\b(__[A-Za-z0-9_]+|spirv_asm)\\b");
+    static const std::regex word("\\b(__(target|stage_switch|specialized|intrinsic|require|magic|glsl|spirv|metal|hlsl|wgsl|cuda)[A-Za-z0-9_]*|spirv_asm)\\b");
     bool ok = !q_.files.empty() || say("has no source");
     for (const auto& f : q_.files) {
       if (f->path.starts_with("palladion/")) ok = say("is named as a module of the engine's", f->path);
       const std::string code = code_of(f->text);
       for (std::sregex_iterator i(code.begin(), code.end(), word), end; i != end; ++i)
-        if (!fine.count(i->str())) ok = say("uses " + i->str() + ", which can make one backend's code another's; a package's shader is one text for both", f->path, line_at(code, std::size_t(i->position())));
+        ok = say("uses " + i->str() + ", which can make one backend's code another's; a package's shader is one text for both", f->path, line_at(code, std::size_t(i->position())));
     }
     return ok;
   }
@@ -252,9 +252,9 @@ class Job {
           else f->color = true;
         } else if (is == "Range") {
           float low = 0, high = 0;
-          mark->getArgumentValueFloat(0, &low);
-          mark->getArgumentValueFloat(1, &high);
+          const bool plain = SLANG_SUCCEEDED(mark->getArgumentValueFloat(0, &low)) && SLANG_SUCCEEDED(mark->getArgumentValueFloat(1, &high));
           if (f->type > kUint) refuse("[Range] is for numbers");
+          else if (!plain) refuse("its [Range] is written as something else than two plain numbers");
           else if (!(low <= high)) refuse("its [Range] ends before it begins");
           else f->ranged = true, f->low = low, f->high = high;
         }
@@ -298,6 +298,14 @@ class Job {
     return blob_text(code);
   }
 
+  std::string metal_text(slang::IComponentType* program) {
+    auto before = std::exchange(out_->messages, {});
+    std::string text = emit(program, 1);
+    if (!out_->messages.empty() && out_->messages[0]->error) text.clear();
+    out_->messages = std::move(before);
+    return text;
+  }
+
   void code() {
     const Block block = block_of(out_->fields);
     const auto pushed = linked(false);
@@ -311,9 +319,7 @@ class Job {
       metal = ::fork();
       if (metal == 0) {
         ::close(fd[0]);
-        out_->messages.clear();
-        std::string text = emit(shipping, 1);
-        if (!out_->messages.empty() && out_->messages[0]->error) text.clear();
+        const std::string text = metal_text(shipping);
         for (std::size_t k = 0; k < text.size();) {
           const ssize_t n = ::write(fd[1], text.data() + k, text.size() - k);
           if (n <= 0) ::_exit(1);
@@ -322,6 +328,7 @@ class Job {
         ::_exit(0);
       }
       ::close(fd[1]);
+      if (metal < 0) ::close(fd[0]);
     }
     const std::string spirv = emit(pushed, 0);
     std::vector<std::uint32_t> words(spirv.size() / 4);
@@ -359,7 +366,11 @@ class Job {
       ::close(fd[0]);
       int status = 0;
       ::waitpid(metal, &status, 0);
-      if (text.empty() || status) say("does not compile for Metal, and does for Vulkan");
+      if (status) text.clear();
+      if (text.empty()) say(kNoMetal);
+      else push(true, "#pragma METAL fp contract(off)\n" + text);
+    } else if (q_.metal) {  // the machine makes no more processes
+      if (const std::string text = metal_text(shipping); text.empty()) say(kNoMetal);
       else push(true, "#pragma METAL fp contract(off)\n" + text);
     }
   }
@@ -373,21 +384,19 @@ class Job {
   }
 
   void fault(const Fault& f) {
-    std::string path;
-    for (const auto& x : q_.files)
-      if (file_name(x->path) == f.at.file) path = x->path;
-    if (path.empty()) say(f.what);
-    else say(f.what, path, f.at.line);
+    if (f.at.file.empty()) say(f.what);
+    else say(f.what, f.at.file, f.at.line);
   }
 
  public:
   static Given given(const Block& b) {
-    Given g{b.handles_from(), b.leaves(), {kWrapperFile}};  // with the output and the frame
-    for (const EngineModule& m : modules()) g.engine_files.push_back(file_name(m.path));
+    Given g{b.handles_from(), b.leaves(), {}};  // with the output and the frame
+    for (const EngineModule& m : modules()) g.engine_files.emplace_back(m.path);
     return g;
   }
 
  private:
+  static constexpr const char* kNoMetal = "does not compile for Metal, and does for Vulkan";
   static constexpr const char* kSlope = "takes a derivative (ddx, Sample), and neighbouring pixels are not together where it runs; what a pixel covers is passed in, for SampleGrad or resolved()";
 
   slang::ISession& session_;
@@ -406,7 +415,8 @@ class Job {
 }  // namespace
 
 /// The only files there are: the engine's modules and those of the request.
-class Compiler::Files final : public ISlangFileSystem {
+/// A file is its path, in the code's lines too: Slang's own way with a plain file system names one by its last part.
+class Compiler::Files final : public ISlangFileSystemExt {
  public:
   std::map<std::string, std::string, std::less<>> all;
 
@@ -417,14 +427,36 @@ class Compiler::Files final : public ISlangFileSystem {
   uint32_t SLANG_MCALL addRef() override { return 1; }
   uint32_t SLANG_MCALL release() override { return 1; }
   void* SLANG_MCALL castAs(const SlangUUID& u) override {
-    return u == ISlangFileSystem::getTypeGuid() || u == ISlangCastable::getTypeGuid() || u == ISlangUnknown::getTypeGuid() ? this : nullptr;
+    return u == ISlangFileSystemExt::getTypeGuid() || u == ISlangFileSystem::getTypeGuid() || u == ISlangCastable::getTypeGuid() || u == ISlangUnknown::getTypeGuid() ? this : nullptr;
   }
   SlangResult SLANG_MCALL loadFile(char const* path, ISlangBlob** out) override {
-    std::string_view p = path;
-    while (p.starts_with("./")) p.remove_prefix(2);
-    const auto at = all.find(p);
+    const auto at = all.find(plain(path));
     if (at == all.end()) return SLANG_E_NOT_FOUND;
     *out = slang_createBlob(at->second.data(), at->second.size());
+    return SLANG_OK;
+  }
+  SlangResult SLANG_MCALL getFileUniqueIdentity(const char* path, ISlangBlob** out) override {
+    const std::string p = plain(path);
+    return all.count(p) ? give(p, out) : SLANG_E_NOT_FOUND;
+  }
+  SlangResult SLANG_MCALL calcCombinedPath(SlangPathType from_type, const char* from, const char* path, ISlangBlob** out) override {
+    const std::filesystem::path base(from);
+    return give(plain(((from_type == SLANG_PATH_TYPE_FILE ? base.parent_path() : base) / path).generic_string()), out);
+  }
+  SlangResult SLANG_MCALL getPathType(const char* path, SlangPathType* out) override {
+    if (!all.count(plain(path))) return SLANG_E_NOT_FOUND;
+    *out = SLANG_PATH_TYPE_FILE;
+    return SLANG_OK;
+  }
+  SlangResult SLANG_MCALL getPath(PathKind, const char* path, ISlangBlob** out) override { return give(plain(path), out); }
+  void SLANG_MCALL clearCache() override {}
+  SlangResult SLANG_MCALL enumeratePathContents(const char*, FileSystemContentsCallBack, void*) override { return SLANG_E_NOT_IMPLEMENTED; }
+  OSPathKind SLANG_MCALL getOSPathKind() override { return OSPathKind::None; }
+
+ private:
+  static std::string plain(std::string_view path) { return std::filesystem::path(path).lexically_normal().generic_string(); }
+  static SlangResult give(const std::string& s, ISlangBlob** out) {
+    *out = slang_createBlob(s.c_str(), s.size() + 1);  // with its zero, which Slang reads to
     return SLANG_OK;
   }
 };

@@ -43,7 +43,9 @@ std::optional<ShaderPlan> shader_plan(const EvalImpl& e, ir::Diagnostics& diagno
     c.format = s.format(), c.width = s.width(), c.height = s.height();
     c.reach_unit = s.reach_unit();
     // check_shaders has held every field to its one giver.
-    for (const S::ShaderField* f : *e.pkg->baked()->shaders()->Get(std::uint32_t(row))->fields()) {
+    const auto* fields = e.pkg->baked()->shaders()->Get(std::uint32_t(row))->fields();  // null for a Params of nothing
+    for (std::uint32_t k = 0; fields && k < fields->size(); ++k) {
+      const S::ShaderField* f = fields->Get(k);
       const std::string_view name = text(f->name());
       if (f->type() == S::ShaderFieldType::Sampler) {
         for (const S::ShaderSampler* t : *s.samplers())
@@ -144,6 +146,7 @@ std::uint32_t reach_pixels(const ShaderCall& call, std::uint32_t height, double 
 std::vector<std::uint32_t> params_words(const S::BakedShader& shader, const ShaderCall& call) {
   std::vector<std::uint32_t> out = call.values;
   std::size_t at = 0;
+  if (!shader.fields()) return out;
   for (const S::ShaderField* f : *shader.fields()) {
     if (!eval::holds_numbers(f->type())) continue;
     const std::size_t n = std::size_t(f->size()) * f->elements();

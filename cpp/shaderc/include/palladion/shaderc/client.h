@@ -32,7 +32,7 @@ class Client {
   /// Answers from any thread, side by side. Throws std::runtime_error where there is no compiler to ask; what a shader does
   /// to it is in the reply (Ended).
   std::unique_ptr<wire::ReplyT> ask(const wire::RequestT& request);
-  /// The compiler's version, starting it.
+  /// The compiler's version, starting it the first time.
   std::string version();
   /// The process's id, or -1.
   int process() const;
@@ -44,6 +44,7 @@ class Client {
   std::string program_;
   mutable std::mutex m_;
   std::shared_ptr<Link> link_;
+  std::string version_;
 };
 
 }  // namespace palladion::shaderc

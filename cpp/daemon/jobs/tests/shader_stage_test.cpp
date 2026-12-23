@@ -153,6 +153,35 @@ TEST(ShaderStage, ABuildAsksNothingItHasAnswersFor) {
   EXPECT_EQ(jobs::detail::ShaderStage::asked(), before + 1);
 }
 
+TEST(ShaderStage, AShaderOfNoFieldsIsOne) {
+  Film f;
+  const std::uint32_t e = f.s.shader(At::FrameEffect, "Invert", "import palladion.shader;\nstruct Invert : IFrameEffect {\n struct Params {};\n static float4 eval(Params p, FramePoint at, float4 c, uint seed) { return float4(1.0 - c.rgb, c.a); }\n};\n");
+  f.s.pkg->composition->effects = {e};
+  ir::Diagnostics d;
+  EXPECT_TRUE(build(f, d)) << said(d);
+}
+
+TEST(ShaderStage, EachUseIsTriedWithItsOwnTextures) {
+  // Paper of no cells divides by 0 only where the second effect reads it.
+  const std::string both = with("return random(seed, 0, int3(int2(xy) / p.cells, 0)) * float2(1.0, 0.5);", "return float2(p.cells);");
+  std::string divides = both;
+  const std::string from = "lerp(c.rgb, p.ink * t.x, p.amount)";
+  divides.replace(divides.find(from), from.size(), "c.rgb * p.ink * p.amount / t.x");
+  Film h = film(divides);
+  h.s.pkg->composition->effects = {h.grade};
+  ir::Diagnostics d;
+  EXPECT_TRUE(build(h, d)) << said(d);
+  Film i = film(divides);
+  const std::uint32_t none = i.s.shader(At::DataTexel, "Paper", divides);
+  i.s.shader_value(none, "cells", {0});
+  const std::uint32_t second = i.s.shader(At::FrameEffect, "Grade", divides);
+  i.s.shader_value(second, "amount", {0.5});
+  i.s.shader_value(second, "ink", {1, 0, 0, 1});
+  i.s.shader_texture(second, "paper", {}, none);
+  i.s.pkg->composition->effects = {i.grade, second};
+  EXPECT_NE(refused(std::move(i)).find("from a division"), std::string::npos);
+}
+
 TEST(ShaderStage, AFaultIsToldWhereItIs) {
   const auto holds = [](const std::string& s, const std::string& what) { EXPECT_NE(s.find(what), s.npos) << "wanted: " << what << "\nsaid: " << s; };
   // The five parts of the checker, each at the shader's line.

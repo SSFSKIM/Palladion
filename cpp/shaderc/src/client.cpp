@@ -110,7 +110,9 @@ struct Client::Link {
     }
     int status = 0;
     while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
-    ::close(fd);
+  }
+  ~Link() {  // once nobody can write to it any more
+    if (fd >= 0) ::close(fd);
   }
 };
 
@@ -167,6 +169,7 @@ std::shared_ptr<Client::Link> Client::link() {
   std::unique_lock lock(l->m);
   l->cv.wait_for(lock, std::chrono::minutes(2), [&] { return l->ended || !l->ready.empty(); });
   if (l->ready.empty()) {
+    if (!l->ended) ::kill(pid, SIGKILL);  // it does not read its socket yet; not waited for, so the id is still its own
     ::shutdown(l->fd, SHUT_RDWR);
     throw std::runtime_error("the shader compiler " + program_ + " ended before it was ready; its reason is in the daemon's log");
   }
@@ -174,6 +177,7 @@ std::shared_ptr<Client::Link> Client::link() {
     ::shutdown(l->fd, SHUT_RDWR);
     throw std::runtime_error("the shader compiler " + program_ + " is of another build than this daemon: build both (cmake --build)");
   }
+  version_ = l->ready.substr(kGenerator.size());
   link_ = l;
   return l;
 }
@@ -193,6 +197,7 @@ std::unique_ptr<wire::ReplyT> Client::ask(const wire::RequestT& request) {
     }
     const bool sent = l->send(id, body);
     std::unique_lock lock(l->m);
+    if (!sent) l->ended = true;  // the next try is another process's
     if (sent) l->cv.wait(lock, [&] { return l->ended || l->replies[id]; });
     const std::optional<std::string> reply = std::move(l->replies[id]);
     l->replies.erase(id);
@@ -205,9 +210,13 @@ std::unique_ptr<wire::ReplyT> Client::ask(const wire::RequestT& request) {
 }
 
 std::string Client::version() {
-  const auto l = link();
-  const std::lock_guard lock(l->m);
-  return l->ready.substr(kGenerator.size());
+  {
+    const std::lock_guard lock(m_);
+    if (!version_.empty()) return version_;
+  }
+  link();
+  const std::lock_guard lock(m_);
+  return version_;
 }
 
 int Client::process() const {

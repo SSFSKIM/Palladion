@@ -168,7 +168,11 @@ struct RunnerOps {
   }
   template <class F>
   void compare(F f) {
-    words2([&](std::uint32_t a, std::uint32_t b) { return f(as_float(a), as_float(b)); });
+    const std::uint32_t a = m.words[i->at + first], b = m.words[i->at + first + 1];
+    lanes([&](std::uint32_t k) {
+      const float x = real(a, k), y = real(b, k);
+      return Leaf{std::uint32_t(f(x, y)), 0};
+    });
   }
 
   std::pair<std::uint32_t, std::uint32_t> along(std::uint32_t type, std::uint32_t k) const {
@@ -363,7 +367,7 @@ void RunnerOps::standard(std::uint32_t f) {
     case GLSLstd450NMax: return reals2([](float a, float b) { return a < b ? b : a; });
     case GLSLstd450FClamp:
     case GLSLstd450NClamp:
-      if (i->file && m.strings[i->file] == "forms.slang")  // the engine rounds what the shader returned
+      if (i->file && m.strings[i->file] == "palladion/graph/forms.slang")  // the engine rounds what the shader returned
         for (std::uint32_t k = 0; k < n; ++k)
           if (const Leaf l = read(o[0], k); odd_bits(l.v)) throw Runner::Stop{std::string(std::isnan(as_float(l.v)) ? "returns what is no number (NaN), from " : "returns an infinite number, from ") + cause(l), l.from};
       return lanes([&](std::uint32_t k) { return number(std::min(std::max(real(o[0], k), real(o[1], k)), real(o[2], k)), read(o[0], k), read(o[1], k), read(o[2], k)); });
@@ -465,7 +469,7 @@ void RunnerOps::standard(std::uint32_t f) {
 
 Runner::Runner(const Module& m, const Given& given) : m_(m), engines_(m.strings.size()), reg_(m.where.size()), memory_of_(m.where.size()), function_(m.where.size()) {
   for (std::size_t k = 0; k < m.strings.size(); ++k)
-    engines_[k] = m.strings[k].empty() || std::find(given.engine_files.begin(), given.engine_files.end(), m.strings[k]) != given.engine_files.end();
+    engines_[k] = given.is_engines(m.strings[k]);
   std::uint32_t regs = 0, last = 0;
   for (std::uint32_t k = 0; k < m.instructions.size(); ++k) {
     const Instruction& i = m.instructions[k];

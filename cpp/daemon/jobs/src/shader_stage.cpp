@@ -250,17 +250,18 @@ bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const
     q->width = texel ? c.width : wide;
     q->height = texel ? c.height : kHeight;
     q->seed = c.seed;
+    q->format = std::uint8_t(c.format);
+    W::CheckValuesT& given = *q->scene.emplace_back(std::make_unique<W::CheckValuesT>());
     for (const auto& t : c.textures) {
-      q->textures.push_back(std::make_unique<W::CheckTextureT>());
-      if (t.made) q->textures.back()->maker = self(self, *t.made);
+      given.textures.push_back(std::make_unique<W::CheckTextureT>());
+      if (t.made) given.textures.back()->maker = self(self, *t.made);
     }
     for (const auto& s : c.samplers) {
-      q->samplers.push_back(std::make_unique<W::CheckSamplerT>());
-      q->samplers.back()->smooth = s.smooth, q->samplers.back()->wrap_u = std::uint8_t(s.u), q->samplers.back()->wrap_v = std::uint8_t(s.v);
+      given.samplers.push_back(std::make_unique<W::CheckSamplerT>());
+      given.samplers.back()->smooth = s.smooth, given.samplers.back()->wrap_u = std::uint8_t(s.u), given.samplers.back()->wrap_v = std::uint8_t(s.v);
     }
-    q->scene.push_back(std::make_unique<W::CheckValuesT>());
-    q->scene[0]->words = scene::params_words(row_of(c), c);
-    q->scene[0]->reach = scene::reach_pixels(c, q->height, frame_height);
+    given.words = scene::params_words(row_of(c), c);
+    given.reach = scene::reach_pixels(c, q->height, frame_height);
     return q;
   };
   struct Asked {

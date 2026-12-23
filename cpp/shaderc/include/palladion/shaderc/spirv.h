@@ -3,6 +3,7 @@
 // the lines it was compiled from, so what is wrong is told at the author's line, and one reference stands for both
 // backends without a compiler for this processor.
 #pragma once
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -66,7 +67,11 @@ std::optional<Module> parse(std::span<const std::uint32_t> words, Fault& error, 
 /// of the module's files are the engine's own, whose lines mean nothing to an author.
 struct Given {
   std::uint32_t handles_from = 0, handles_to = 0;
-  std::vector<std::string> engine_files;
+  std::vector<std::string> engine_files;  // beside the wrapper made for the shader
+
+  bool is_engines(const std::string& file) const {
+    return file.empty() || file.ends_with("pld_wrapper.slang") || std::find(engine_files.begin(), engine_files.end(), file) != engine_files.end();
+  }
 };
 
 /// Part 2: every fault the module holds, each once. It reads its pushed block, and textures and samplers through the
