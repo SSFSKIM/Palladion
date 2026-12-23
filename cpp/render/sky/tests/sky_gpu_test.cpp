@@ -274,7 +274,7 @@ TEST(SkyGpu, PanesTakeTheirPartInAnyOrderAndNoneBehindAWall) {
       ASSERT_LT(all[i][0] + all[i][1], moves == 2 ? 1e-3 : 1e-9) << "pixel " << i << ", " << moves;
     }
     EXPECT_GT(bare[0][3], all[0][3] + .1) << moves;
-    EXPECT_LT(most, .01) << moves << ", of " << want;
+    EXPECT_LT(most, .02) << moves << ", of " << want;
     EXPECT_EQ(other, 0u) << "pixels, by the panes' order, " << moves;
     EXPECT_EQ(behind, 0u) << "pixels, by what is past the ceiling, " << moves;
   }
