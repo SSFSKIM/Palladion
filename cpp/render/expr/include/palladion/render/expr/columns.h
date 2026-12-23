@@ -2,8 +2,8 @@
 // auxiliary data (abi.h's `aux`), beside the constants or the tape.
 //
 // A column is one component of a table, its samples one after another in f32. Its header is four words of the surface's
-// own, {at, count, min, scale}: where its samples start, in words from the header's own buffer start; how many there are;
-// and the table's domain, as its minimum and (count - 1) / (max - min), f32 bits. One header per Sampled node, in the order
+// own, {at, count, min, scale}: where its samples start, in words from the header's own buffer start; how many there are,
+// with kCorners where the table has corners; and the table's domain, as its minimum and (count - 1) / (max - min), f32 bits. One header per Sampled node, in the order
 // of Lowered::columns, behind the constants (a kernel) or the instructions (a tape); a kernel takes count, min and scale
 // from the first header of the same table (Column::domain). Surfaces that read one column point at the same samples.
 #pragma once
@@ -15,6 +15,7 @@
 namespace palladion::render::expr {
 
 inline constexpr std::uint32_t kColumnHeader = 4;  // words
+inline constexpr std::uint32_t kCorners = 0x80000000u;
 
 /// The samples of a column, f32 bits.
 std::vector<std::uint32_t> samples_of(const Column& column);

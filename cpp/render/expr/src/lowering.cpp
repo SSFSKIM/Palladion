@@ -88,7 +88,8 @@ constexpr LowerRow kRows[] = {
      "a column of a table (columns.h): s = (a - min) scale held to [0, n - 1], i = min(floor(s), n - 2), f = s - i, "
      "v[i] + f (v[i+1] - v[i]), v[i+1] where f is 1, NaN where a is not finite. The tangent is not that line's: "
      "the slopes at its two samples, each the mean of the segments beside it, mixed by f, so that a surface over a "
-     "smooth function's samples is lit as smooth, as a mesh of them is; the first and last segment's own at the ends, 0 outside"},
+     "smooth function's samples is lit as smooth, as a mesh of them is; the first and last segment's own at the ends, 0 outside. "
+     "A table with corners has its segment's own slope"},
 };
 
 }  // namespace

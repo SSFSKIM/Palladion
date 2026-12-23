@@ -18,7 +18,7 @@ void put_headers(std::vector<std::uint32_t>& aux, const Lowered& l) {
   for (const Column& c : l.columns) {
     const eval::SampledTable& t = *c.table;
     const double scale = double(t.count() - 1) / (t.domain_max - t.domain_min);
-    aux.insert(aux.end(), {0, t.count(), std::bit_cast<std::uint32_t>(static_cast<float>(t.domain_min)),
+    aux.insert(aux.end(), {0, t.count() | (t.corners ? kCorners : 0), std::bit_cast<std::uint32_t>(static_cast<float>(t.domain_min)),
                            std::bit_cast<std::uint32_t>(static_cast<float>(scale))});
   }
 }

@@ -88,15 +88,16 @@ float tanhValue(float x) { return (isnan(x) || x == 0.0) ? x : tanh(clamp(x, -10
 // between the two samples beside it, held at the ends. `slope`: the slopes at those samples, each the mean of the segments
 // beside it, mixed; the first and last segment's own at the ends, where `x` may be a rounding outside, and 0 outside.
 float sampledValue(uint h, float x, out float slope) {
-    uint at = gExpr.aux[h], count = gExpr.aux[h + 1u];
+    uint at = gExpr.aux[h], count = gExpr.aux[h + 1u] & 0x7FFFFFFFu;
+    bool smooth = gExpr.aux[h + 1u] == count;  // else the table has corners: its segment's own slope
     float scale = asfloat(gExpr.aux[h + 3u]), last = float(count) - 1.0;
     float free = (x - asfloat(gExpr.aux[h + 2u])) * scale;
     float s = 0.0 < free ? (free < last ? free : last) : 0.0;
     float whole = floor(s), low = whole < last ? whole : last - 1.0, f = s - low;
     uint i = uint(low);
     float a = asfloat(gExpr.aux[at + i]), b = asfloat(gExpr.aux[at + i + 1u]), rise = b - a;
-    float before = i == 0u ? rise : 0.5 * (b - asfloat(gExpr.aux[at + i - 1u]));
-    float after = i + 2u < count ? 0.5 * (asfloat(gExpr.aux[at + i + 2u]) - a) : rise;
+    float before = smooth && i > 0u ? 0.5 * (b - asfloat(gExpr.aux[at + i - 1u])) : rise;
+    float after = smooth && i + 2u < count ? 0.5 * (asfloat(gExpr.aux[at + i + 2u]) - a) : rise;
     bool inside = abs(free - s) <= 0x1p-20 * (last + abs(x) * scale);
     slope = inside ? (before + f * (after - before)) * scale : 0.0;
     return finite_(x) ? (f < 1.0 ? a + f * rise : b) : kNaN;

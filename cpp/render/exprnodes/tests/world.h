@@ -186,7 +186,7 @@ struct Resources {
     for (const auto& [index, t] : g.tables) {
       flatbuffers::FlatBufferBuilder fbb;
       fbb.ForceDefaults(true);
-      fbb.Finish(schema::CreateSampledFunctionDirect(fbb, t->domain_min, t->domain_max, t->dims, &t->values));
+      fbb.Finish(schema::CreateSampledFunctionDirect(fbb, t->domain_min, t->domain_max, t->dims, &t->values, t->corners));
       std::vector<std::uint8_t> table(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
       if (kernel.contents.size() <= index) kernel.contents.resize(index + 1);
       kernel.contents[index] = ir::blake3(table);

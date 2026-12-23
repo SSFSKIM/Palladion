@@ -93,6 +93,7 @@ struct SampledTable {
   double domain_min = 0, domain_max = 1;
   std::uint32_t dims = 1;
   std::vector<double> values;
+  bool corners = false;  // a surface over it is lit as folded at its samples, not as smooth: K8's tangent
   std::uint32_t count() const { return dims ? static_cast<std::uint32_t>(values.size() / dims) : 0; }
 };
 
@@ -130,7 +131,7 @@ struct OpContext {
 /// values at the box's ends and every sample whose knot is inside it, NaN possible where
 /// an end is infinite (NaN only for a box of one infinity); its interval derivative also holds both sides of a knot at either end of
 /// the box (a corner, wherever the rounded s puts it); its f32 bound is of K8's
-/// form: this line, and as its tangent the samples' slopes mixed (lowering.cpp's row).
+/// form: this line, and as its tangent the samples' slopes mixed, unless the table has corners (lowering.cpp's row).
 ///
 /// Mod's CPU value is fmod(a, b), exact where a and b share a sign; where fmod is nonzero
 /// with b's opposite sign, fmod + b, rounded once (so it can equal b: -1e-20 mod 1 is 1);

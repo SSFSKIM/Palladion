@@ -10402,8 +10402,17 @@ class SampledFunction(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
         return o == 0
 
+    # Its segments are straight and meet in corners (a folded strip, steps), and a surface over them is lit so. Without it
+    # they stand for a smooth curve, and the surface is lit as one. The values are the same.
+    # SampledFunction
+    def Corners(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def SampledFunctionStart(builder):
-    builder.StartObject(4)
+    builder.StartObject(5)
 
 def SampledFunctionAddDomainMin(builder, domainMin):
     builder.PrependFloat64Slot(0, domainMin, 0.0)
@@ -10419,6 +10428,9 @@ def SampledFunctionAddValues(builder, values):
 
 def SampledFunctionStartValuesVector(builder, numElems):
     return builder.StartVector(8, numElems, 8)
+
+def SampledFunctionAddCorners(builder, corners):
+    builder.PrependBoolSlot(4, corners, 0)
 
 def SampledFunctionEnd(builder):
     return builder.EndObject()

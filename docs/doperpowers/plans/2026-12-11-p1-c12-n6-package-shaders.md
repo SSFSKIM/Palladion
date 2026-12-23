@@ -23,7 +23,8 @@ Two things decide whether that is true for an author. **The rules they must know
 - [x] (2026-12-23) M3 on `c12/n6-draw`: drawn by the frame loop on an L4, on lavapipe and on an M2 Pro. Each picture equals what the checker reads in the same code, within one step of a half (2/256 where a texture is filtered), and is the same drawn whole and in parts. C5's textures and samplers pass on all three. Example `examples/print`, and "A look of your own" in `docs/authoring.md`. Reviewed: a film whose shots share a shader but not a frame height drew the second shot with the first one's code; that, a remembered plan that held its whole scene, and the resident store's count for sets of meshes and textures are closed, the first and the last with tests.
 - [ ] Left of M3: whether a neighbour's frames stall while a package's pipelines are made (below), on a quiet L4. Values read from memory cost next to nothing more than pushed ones, so that way stays.
 - [x] (2026-12-24) M4's measurements on `c12/n6-forms`, and the specialised form put off by them (Milestones, M4). What a shader costs is measured (`shader-cost`, `cpp/render/package/tests/shader_cost.cpp`) and stands in the node's cost and the checker's limits. A shader too much for a Mac's GPU at the frame's size is refused by its name. The wrapper calls the rounding by its own name, which takes about 8 ms off a compile.
-- [ ] Next, by the advisor's order and not of this child: a table read inside a surface's position where its argument varies over the surface (`EXPR_SAMPLED_IN_KERNEL`; cinematic-rendering takes the case where it does not). Then M5 and M6.
+- [x] (2026-12-24) By the advisor's order and not of this child, on `c12/n6-table`: a surface's formula reads a table along itself (`EXPR_SAMPLED_IN_KERNEL`, which is gone). Below, "A table along a surface". cinematic-rendering did the case where the place in the table is the same for the whole surface (#901).
+- [ ] M5 and M6.
 
 ## Measured so far
 
@@ -191,6 +192,14 @@ The number and the form are agreed with palladion-architecture-design, whose the
 **M5. The repeated kernel**, as the composite states it.
 
 **M6. The loop.** From saving the Slang file to the picture, timed whole on the MacBook and on a Linux host, with what it is made of. *Target:* 0.1 s for a frame effect at the preview's size. The heavy material above already takes 0.14 s of compiling where Metal is needed, so the target asks for a light shader or a quicker front end. **The driver's share is timed** ("Measured so far"): 18 ms for a light effect, so the compiler's front end is what is left to shorten, and the rounding functions that a kernel does not call are the first thing to leave out of its module.
+
+## A table along a surface
+
+`expr.sampled(table, x)` in a `ParametricSurface`'s position, with `x` depending on `u` or `v`, is worked out on the GPU by both evaluators (`cpp/render/expr`, `columns.h`). What was decided:
+
+- **The kernel's resource names its tables by hash** (`ExprGraph.tables`, schema 46). A frame's key has the kernel's hash and so what the tables hold, and no number that counts within one package.
+- **A table is data, as a constant is.** What it holds, how long it is, its domain and the component read are words of the auxiliary block, so surfaces that differ only in these share one compiled kernel. The samples of a node's tables lie once in its stream, behind the tapes or constants, whoever reads them.
+- **The place is the operation table's rule in f32, the lighting is not.** That rule's derivative has a step at every sample, and a vase turned from 14 samples would be lit as 14 bands. The GPU's tangent mixes the slopes at the two samples, each the mean of the segments beside it. A table that means its corners says so (`SampledTable(..., corners=True)`), and each segment then has its own slope. At a table's two ends the slope is the end segment's from inside, so a surface that ends with its table is lit there as beside it.
 
 Each milestone is a landing. `C2`, `C4` and `C5` add their points from M1 on; what they need drawn waits for M3.
 

@@ -27,7 +27,8 @@ struct Walker {
   V leaf_base, u, v;
   // Where an argument lies among a table's samples: columns of one table at one argument share it.
   struct Place {
-    V i, f, last, scale, slope;  // the sample before it, how far past that, the last sample; `slope`: whether it has one
+    V i, f, last, scale;  // the sample before it, how far past that, the last sample
+    V slope, smooth;      // whether it has a slope, and whether that is the samples' or the segment's
   };
   std::map<std::array<std::uint32_t, 3>, Place> places;  // by scope, the table's first column, the argument
 
@@ -134,7 +135,7 @@ struct Walker {
     const auto [at, fresh] = places.try_emplace({s, domain, L.graph.nodes[argument].op == ExprOp::Const ? kNone - k : argument});
     Place& p = at->second;
     if (fresh) {
-      const V count = T.load(Buf::Aux, word(domain, 1));
+      const V words = T.load(Buf::Aux, word(domain, 1)), count = T.bin(Bin::UMod, words, T.ulit(kCorners));
       p.last = T.bin(Bin::FSub, T.un(Un::UToF, count), one);
       p.scale = bits_at(word(domain, 3));
       const V free = T.bin(Bin::FMul, T.bin(Bin::FSub, x.v, bits_at(word(domain, 2))), p.scale);
@@ -144,6 +145,7 @@ struct Walker {
       p.i = T.un(Un::FToU, low);
       p.f = T.bin(Bin::FSub, held, low);
       if (any(x)) {
+        p.smooth = T.bin(Bin::ULt, words, T.ulit(kCorners));
         // At the domain's two ends the argument may be a rounding outside: the end's own slope holds there.
         const V reach = T.bin(Bin::FAdd, p.last, T.bin(Bin::FMul, T.un(Un::FAbs, x.v), p.scale));
         p.slope = T.bin(Bin::FLe, T.un(Un::FAbs, T.bin(Bin::FSub, free, held)), T.bin(Bin::FMul, T.flit(0x1p-20f), reach));
@@ -155,11 +157,11 @@ struct Walker {
     const V broken = T.bin(Bin::Or, T.un(Un::IsNan, x.v), T.un(Un::IsInf, x.v));
     const V value = T.sel(broken, T.flit(std::nanf("")), line);
     if (!any(x)) return {value, {}};
-    const V none = T.bin(Bin::UEq, p.i, T.ulit(0));
-    const V before = bits_at(T.sel(none, start, whole(start, 0xFFFFFFFFu)));
-    const V more = T.bin(Bin::FLt, T.un(Un::UToF, whole(p.i, 1)), p.last);
+    const V one_before = T.bin(Bin::And, p.smooth, T.bin(Bin::ULt, T.ulit(0), p.i));
+    const V before = bits_at(T.sel(one_before, whole(start, 0xFFFFFFFFu), start));
+    const V more = T.bin(Bin::And, p.smooth, T.bin(Bin::FLt, T.un(Un::UToF, whole(p.i, 1)), p.last));
     const V after = bits_at(T.sel(more, whole(start, 2), start));
-    const V m0 = T.sel(none, rise, T.bin(Bin::FMul, half, T.bin(Bin::FSub, b, before)));
+    const V m0 = T.sel(one_before, T.bin(Bin::FMul, half, T.bin(Bin::FSub, b, before)), rise);
     const V m1 = T.sel(more, T.bin(Bin::FMul, half, T.bin(Bin::FSub, after, a)), rise);
     const V slope = T.bin(Bin::FMul, T.bin(Bin::FAdd, m0, T.bin(Bin::FMul, p.f, T.bin(Bin::FSub, m1, m0))), p.scale);
     return chain(x, value, T.sel(p.slope, slope, zero()));

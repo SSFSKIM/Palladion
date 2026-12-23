@@ -57,9 +57,9 @@ inline SurfaceCase make_case(std::string name, pe::Builder&& b, std::array<std::
 }
 
 /// Samples of (sin 3x, cos 5x) over [-1, 1].
-inline std::shared_ptr<const pe::SampledTable> wave_table(std::uint32_t count) {
+inline std::shared_ptr<const pe::SampledTable> wave_table(std::uint32_t count, bool corners = false) {
   auto t = std::make_shared<pe::SampledTable>();
-  t->domain_min = -1, t->domain_max = 1, t->dims = 2;
+  t->domain_min = -1, t->domain_max = 1, t->dims = 2, t->corners = corners;
   for (std::uint32_t k = 0; k < count; ++k) {
     const double x = -1 + 2.0 * k / (count - 1);
     t->values.insert(t->values.end(), {std::sin(3 * x), std::cos(5 * x)});
@@ -125,7 +125,8 @@ inline std::vector<SurfaceCase> op_surfaces() {
       {"Read", -1, 1, [](pe::Builder& b, E x) { return x * b.read(0) + pe::sin(b.read(1) * x); }},
       {"Sampled", -1.25, 1.25,
        [](pe::Builder& b, E x) {
-         return b.sampled(wave_table(17), 0, x, 1) + 0.5 * b.sampled(wave_table(17), 0, x, 0) + b.sampled(wave_table(400), 1, x * x);
+         return b.sampled(wave_table(17), 0, x, 1) + 0.5 * b.sampled(wave_table(17), 0, x, 0) + b.sampled(wave_table(400), 1, x * x) +
+                b.sampled(wave_table(9, true), 2, x);
        }},
       {"Loop", -1, 1,
        [](pe::Builder& b, E x) {

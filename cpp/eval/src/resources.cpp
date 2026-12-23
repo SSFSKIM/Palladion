@@ -85,6 +85,7 @@ std::optional<SampledTable> sampled_table(std::span<const std::uint8_t> bytes) {
   t.domain_max = f->domain_max();
   t.dims = f->dims();
   t.values.assign(f->values()->begin(), f->values()->end());
+  t.corners = f->corners();
   return t;
 }
 

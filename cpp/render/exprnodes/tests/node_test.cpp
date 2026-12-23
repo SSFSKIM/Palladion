@@ -255,6 +255,61 @@ TEST(ExprNode, EachOrderOfOneGraphHasItsOwnLoweringAndAuxiliaryData) {
   }
 }
 
+// The tables that surfaces read along themselves lie in the region once, whoever reads them, and each surface's headers
+// say where, counted from its own words. Another component is other samples and the same kernel.
+TEST(ExprNode, SurfacesShareTheTablesThatTheyRead) {
+  std::vector<SurfaceCase> cases;
+  const auto coarse = wave_table(17), fine = wave_table(400);
+  for (std::uint32_t i = 0; i < 6; ++i) {
+    pe::Builder b;
+    const auto x = b.param(0), y = b.param(1);
+    const auto z = b.sampled(i % 2 ? coarse : fine, 0, x * double(i + 1), i / 2 % 2);
+    cases.push_back(make_case("reader", std::move(b), {x.id, y.id, z.id}, 4, 4, {-1, 1, 0, 1}, {}));
+  }
+  World w(cases);
+  EXPECT_EQ(w.pkg->structures().size(), 1u);
+  std::map<const std::vector<std::uint32_t>*, int> columns;
+  for (const Surface& s : w.pkg->surfaces()) {
+    ASSERT_EQ(s.columns.size(), 1u) << s.error;
+    ++columns[s.columns[0].get()];
+  }
+  EXPECT_EQ(columns.size(), 4u);
+  for (Evaluator ev : {Evaluator::Tape, Evaluator::Kernel}) {
+    SCOPED_TRACE(ev == Evaluator::Tape ? "tape" : "kernel");
+    auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
+    FrameSetup f(*dev, ev == Evaluator::Tape ? tape_registry() : kernel_registry(w.pkg), w.d, w.pkg);
+    ASSERT_TRUE(f.error.empty()) << f.error;
+    const Instantiated in = instantiate(f.ic);
+    ASSERT_TRUE(in.instance) << in.error;
+    const Unit& u = in.instance->units[0];
+    auto a = dev->admit(dev->frameBudget(), u.reservation);
+    ASSERT_TRUE(a.frame) << a.what;
+    std::string error;
+    ASSERT_TRUE(prepare(*in.instance, 0, *a.frame, f.ic, &error)) << error;
+    for (const gpu::SlotDecl& sd : u.graph.slots) {
+      if (sd.memory != gpu::Memory::Stream) continue;
+      std::vector<std::uint32_t> packed(sd.bytes / 4);
+      std::memcpy(packed.data(), a.frame->stream(sd.key, sd.bytes).bytes.data(), sd.bytes);
+      const auto& entries = f.data->groups()[0].entries;
+      std::size_t needed = entries.size() * sizeof(Record) / 4 + 2 * (17 + 400);
+      for (std::size_t i = 0; i < entries.size(); ++i) {
+        Record r;
+        std::memcpy(&r, packed.data() + i * sizeof r / 4, sizeof r);
+        const Surface& s = *entries[i].surface;
+        const std::vector<std::uint32_t>& own = ev == Evaluator::Tape ? s.tape : s.constants;
+        needed += own.size();
+        const std::uint32_t* header = &packed[r.aux + (ev == Evaluator::Tape ? s.tape_headers : s.headers)];
+        const std::vector<std::uint32_t>& samples = *s.columns[0];
+        EXPECT_EQ(header[1], samples.size());
+        ASSERT_LE(r.aux + std::size_t(header[0]) + samples.size(), packed.size());
+        EXPECT_TRUE(std::equal(samples.begin(), samples.end(), packed.begin() + r.aux + header[0]));
+      }
+      EXPECT_EQ(packed.size(), needed);
+    }
+    a.frame->release();
+  }
+}
+
 // D21 and D23: every unit of every pass is dispatched once, however the passes are cut: at the finest chunk, by chunks that
 // straddle a step's main and seam units, its steps and the surfaces, uncut, and uncut past kFold (the fold: x = kFold,
 // y = 2, the second row partly filled). A chunk is one dispatch, or in the Kernel evaluator's evaluate pass one for each
