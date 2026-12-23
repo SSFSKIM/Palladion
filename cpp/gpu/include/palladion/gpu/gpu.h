@@ -844,12 +844,14 @@ struct SurfaceAnswer {
 //  - time: nothing in flight (no frame, no submission) for DeviceOptions::reclaimIdleMs, never a count of submissions.
 //    Each pool is trimmed to a floor of 16 MiB, its most recently used chunks staying, and the staging and kept ranges
 //    together to another.
-//  - the kept memory's own bound and age, with frames in flight or not. The kept ranges and the idle staging are held
-//    beside what the budgets are charged, so a root's never exceed what its limit leaves of it: a charge, a credit or a
-//    lowered limit that puts them past it sends the longest kept to their free at once, on no thread but the reclaim
-//    step's, and no request is refused or waits for it (the device holds more than the limit until that step, by what
-//    was sent). And what was kept for DeviceOptions::reclaimKeptMs without being reused goes at the next step; an idle
-//    device's time does not count, so a pause ages nothing. A root with no limit is bounded by the age alone.
+//  - the kept memory's own bound and age, with frames in flight or not. The kept ranges are held beside what the
+//    budgets are charged, so a root's never exceed what its limit leaves of it: a charge, a credit or a lowered
+//    limit that puts them past it sends the longest kept to their free at once, on no thread but the reclaim step's,
+//    and no request is refused or waits for it (the device holds more than the limit until that step, by what was
+//    sent). Idle staging is no budget's: it is held to 16 MiB, or to twice its largest buffer, so that a loop's
+//    uploads find theirs again however full the resident budget is. And what was kept for
+//    DeviceOptions::reclaimKeptMs without being reused goes at the next step; an idle device's time does not count,
+//    so a pause ages nothing. A root with no limit is bounded by the age alone.
 //  - the system short of memory, other programs' use included, where the backend hears it (Metal: the system's memory
 //    pressure, read as the device opens and followed from then; Vulkan: a budget that leaves little room is the warning
 //    level, Room, "The system's budget"); the more severe where both speak. At its warning level the time above is at

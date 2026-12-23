@@ -12763,6 +12763,46 @@ TEST(Device, ARangeReplacedEveryFrameKeepsItsTwoMemories) {
     }
 }
 
+// A loop that uploads every frame beside a resident budget with room for one upload and no more: its staging buffer is
+// made once and found again, since idle staging is no budget's. And what is idle of it has a bound of its own.
+TEST(Device, ALoopThatUploadsBesideAFullBudgetKeepsItsStagingBuffer) {
+    const uint64_t bytes = 100 * KiB, held = 512 * KiB;
+    DeviceOptions o;
+    o.budgets.resident = held + detail::kept::sizeClass(bytes) + detail::charges::staging(bytes);
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget& b = f.d().residentBudget();
+    const auto meshes = f.d().allocate(b, held, "meshes");
+    ASSERT_EQ(meshes->state(), RangeState::Allocated) << meshes->refusal();
+    detail::resetInstruments();
+    std::shared_ptr<ResidentRange> mesh;
+    const auto upload = [&](uint64_t n) {
+        auto frame = f.admit(256);
+        mesh.reset();
+        mesh = f.d().allocate(b, n, "mesh");
+        ASSERT_EQ(mesh->state(), RangeState::Allocated) << mesh->refusal();
+        auto staged = f.d().stage(mesh);
+        ASSERT_TRUE(staged->commit()) << staged->refusal();
+        staged.reset();
+        f.d().flushUploads();
+        f.t->completeAll();
+        ASSERT_TRUE(f.d().reclaim());
+        frame->release();
+    };
+    for (int i = 0; i < 50 && !HasFatalFailure(); ++i) upload(bytes);
+    const detail::Instruments in = detail::instruments();
+    EXPECT_EQ(in.backendAllocs[size_t(detail::MemKind::Staging)], 1u);
+    EXPECT_EQ(in.backendFrees[size_t(detail::MemKind::Staging)], 0u);
+    // Uploads of many sizes, up to 6 MiB: the longest idle go, down to the bound.
+    b.setLimit(64 * MiB);
+    for (uint64_t n = 6 * MiB; n > 1 * MiB && !HasFatalFailure(); n -= n / 7) upload(n);
+    EXPECT_GT(detail::coreOf(f.d()).reclaimStats().stagingIdleBytes, 8 * MiB);
+    EXPECT_LE(detail::coreOf(f.d()).reclaimStats().stagingIdleBytes, 16 * MiB);
+    // Larger ones find theirs again too: one idle, and one more.
+    detail::resetInstruments();
+    for (int i = 0; i < 4 && !HasFatalFailure(); ++i) upload(20 * MiB);
+    EXPECT_EQ(detail::instruments().backendAllocs[size_t(detail::MemKind::Staging)], 1u);
+}
+
 // Ranges whose size changes every frame, with frames always in flight (graph-entries-cost's case at a 32nd of its size:
 // 32 MB in a budget of 1 GiB). What the layer keeps for reuse stays within what the live ones leave of the budget, by
 // frees that are the reclaim step's alone; nothing is refused, and most ranges find memory of their size class.

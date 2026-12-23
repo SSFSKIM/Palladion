@@ -898,14 +898,15 @@ public:
     using Time = std::chrono::steady_clock::time_point;
     struct Entry {
         Allocation alloc;
-        BudgetImpl* root = nullptr;  // the root it was charged to: its `kept` counts it
+        BudgetImpl* root = nullptr;  // the root it was charged to, whose `kept` counts it; none for idle staging
         Time since;                  // by the device's active clock (DeviceImpl::activeNow)
     };
     void push(const Allocation& a, BudgetImpl* root, Time since);
     bool take(MemKind k, uint64_t bytes, Allocation& out);
     const Entry* oldest() const { return byAge_.empty() ? nullptr : &byAge_.front(); }
-    // Takes out the oldest of a root's.
+    // Takes out the oldest of a root's (none: of the staging).
     bool takeOldest(const BudgetImpl* root, Allocation& out);
+    uint64_t largest(MemKind k) const;  // the size of the largest kept of a kind; 0: none
     // Takes out each entry `goes(alloc, since)` says, the most recently kept asked first.
     template <class F>
     void takeOut(F&& goes, std::vector<Allocation>& out) {
@@ -1176,7 +1177,7 @@ KeptMemory::Place KeptMemory::remove(Place it) {
     // Of an exact size, which may never come back, nothing stays behind; a class has few sizes.
     if (places.empty() && kept::sizeClass(it->alloc.bytes) != it->alloc.bytes)
         bySize_.erase({int(it->alloc.kind), it->alloc.bytes});
-    it->root->kept -= it->alloc.bytes;
+    if (it->root) it->root->kept -= it->alloc.bytes;
     bytes_ -= it->alloc.bytes, by_[size_t(it->alloc.kind)] -= it->alloc.bytes;
     const Place next = std::next(it);
     free_.splice(free_.begin(), byAge_, it);
@@ -1189,7 +1190,7 @@ void KeptMemory::push(const Allocation& a, BudgetImpl* root, Time since) {
     places.push_back(free_.begin());  // the last that can throw
     free_.front() = {a, root, since};
     byAge_.splice(byAge_.end(), free_, free_.begin());
-    root->kept += a.bytes;
+    if (root) root->kept += a.bytes;
     bytes_ += a.bytes, by_[size_t(a.kind)] += a.bytes;
 }
 
@@ -1200,6 +1201,13 @@ bool KeptMemory::take(MemKind k, uint64_t bytes, Allocation& out) {
     out = it->alloc;
     remove(it);
     return true;
+}
+
+uint64_t KeptMemory::largest(MemKind k) const {
+    for (auto it = bySize_.lower_bound({int(k) + 1, 0}); it != bySize_.begin();)
+        if (--it; it->first.first != int(k)) break;
+        else if (!it->second.empty()) return it->first.second;
+    return 0;
 }
 
 bool KeptMemory::takeOldest(const BudgetImpl* root, Allocation& out) {
@@ -2743,7 +2751,7 @@ public:
     // Pool chunks put on the retire list since the reclaim step last took it: the reclaim thread runs a step for them.
     bool poolRetired_ = false;
     // Staging memory (the staging pool): taken at Device::stage on the caller's thread, returned at the copy's
-    // completion; idle staging is no budget's, trimmed by the reclaim step.
+    // completion; idle staging is no budget's: giveStaging bounds it, and it ages as kept ranges do.
     static uint64_t stagingClass(uint64_t bytes);
     bool takeStaging(uint64_t size, Allocation& out);  // from the pool (under the lock)
     void giveStaging(const Allocation& a);
@@ -3297,7 +3305,7 @@ void BudgetImpl::credit(uint64_t bytes) {
     if (!bytes) return;
     uncharge(bytes);
     roomCameBack();
-    boundKept();  // staging is kept in its size class, which its charge was not
+    boundKept();  // what was let go under a limit lowered past it
 }
 
 void BudgetImpl::boundKept() {
@@ -6107,8 +6115,16 @@ bool DeviceImpl::takeStaging(uint64_t size, Allocation& out) {
 
 void DeviceImpl::giveStaging(const Allocation& a) {
     if (!a.id) return;
-    kept_.push(a, resident_.get(), activeNow());
+    kept_.push(a, nullptr, activeNow());
     stagingIdle_ += a.bytes;
+    // Its bound: twice the largest of it, so that a loop's uploads of any size find theirs again beside a second in
+    // flight, and small ones of many sizes the floor a trim leaves.
+    const uint64_t bound = std::max(framepool::kFloorBytes, satAdd(kept_.largest(MemKind::Staging), kept_.largest(MemKind::Staging)));
+    if (stagingIdle_ > bound) {
+        for (Allocation old; stagingIdle_ > bound && kept_.takeOldest(nullptr, old);) retireKept(old, false, retired_);
+        dueHeld_ = true;
+        reclaimCv_.notify_all();
+    }
     if (idleLocked() || kept_.size() == 1) reclaimCv_.notify_all();  // its trim, or its age, is the thread's to wait for
 }
 
