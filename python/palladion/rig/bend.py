@@ -190,20 +190,25 @@ def _rows(marks: Marks, c: np.ndarray) -> np.ndarray:
     return np.stack([w[:n], h[:n], h[n:], w[n:]], axis=1)
 
 
-def _error(marks: Marks, c: np.ndarray) -> np.ndarray:
-    """For each cubic, the most that a bend can miss the true bent curve by, for marks that move by 1 at most: the sum
-    over the marks of how far the cubic of a weight is from that weight along the curve."""
+def _error(marks: Marks, c: np.ndarray, reach: float, moves: Sequence[np.ndarray] | None) -> np.ndarray:
+    """For each cubic, the most that a bend misses the true bent curve by: under each of `moves`, or for marks that move by
+    `reach` at most, the sum over the marks of how far the cubic of a weight is from that weight along the curve."""
     basis = np.stack([(1 - _AT) ** 3, 3 * _AT * (1 - _AT) ** 2, 3 * _AT ** 2 * (1 - _AT), _AT ** 3], axis=1)
     on = np.einsum("tk,nkd->ntd", basis, c).reshape(-1, 2)
     true = marks.weights(on).reshape(len(c), len(_AT), -1)
     made = np.einsum("tk,nkm->ntm", basis, _rows(marks, c))
-    return np.abs(true - made).sum(-1).max(1)
+    off = true - made
+    if moves is None:
+        return np.abs(off).sum(-1).max(1) * reach
+    return np.max([np.linalg.norm(off @ m, axis=-1).max(1) for m in moves], axis=0, initial=0.0)
 
 
-def bendable(verbs, points, marks: Marks, *, reach: float | None = None, tolerance: float = TOLERANCE) -> Bendable:
+def bendable(verbs, points, marks: Marks, *, reach: float | None = None, moves: Sequence[np.ndarray] | None = None,
+             tolerance: float = TOLERANCE) -> Bendable:
     """The outline ready to bend by `marks`: no curve of it misses the true bent one by more than `tolerance` while no mark
-    has moved farther than `reach` (a quarter of the marks' spread unless given: about as far as a drawing bends well, and a longer
-    reach costs little, the pieces growing with its fourth root)."""
+    has moved farther than `reach` (a quarter of the marks' spread unless given: about as far as a drawing bends well, and a
+    longer reach costs little, the pieces growing with its fourth root); or, where it is known how the marks move, under
+    each of `moves` (marks x 2), which takes fewer pieces."""
     if reach is None:
         reach = marks.spread / 4
     out_verbs, out_points, pieces, weights = [], [], [], []
@@ -213,7 +218,7 @@ def bendable(verbs, points, marks: Marks, *, reach: float | None = None, toleran
         else:
             n = np.ones(len(c), dtype=int)
             for _ in range(8):  # an error falls with the fourth power of the count: two or three rounds settle it
-                e = np.maximum.reduceat(_error(marks, _cut(c, n)), np.r_[0, np.cumsum(n)[:-1]]) * reach
+                e = np.maximum.reduceat(_error(marks, _cut(c, n), reach, moves), np.r_[0, np.cumsum(n)[:-1]])
                 more = (e > tolerance) & (n < MOST)
                 if not more.any():
                     break

@@ -1,0 +1,196 @@
+"""Several drawings of one thing, and what stands between two of them: each drawing bends by its marks toward where the
+others have theirs, and one of them is shown.
+
+**What says how a thing stands is one weight a drawing**, together 1. At 1 on one drawing that drawing is seen as it was
+drawn, bit for bit. Between two, each mark stands between its places on the two, and the drawing with the larger weight is
+shown, bent there; where the weights pass each other the marks stand halfway, neither drawing is bent farther than that,
+and the two change places. A weight above 1 goes on past a drawing, as an anticipation or an overshoot does. Weights add
+and mix, so poses do, and whatever moves a value moves them: a play, a spring, a callback, another value.
+
+**A mark that a drawing doesn't show** (the far eye in profile) is left out of what bends it. Where another drawing goes
+toward this one, such a mark goes where the rest of that drawing carries it, or to the place given for it, a guess at
+where it stands behind the others (`unseen`).
+
+An outline of drawing d is then `rest + sum over the others e of w_e B_e`, B_e how far each of its points goes when d is
+bent all the way to e's places: a core `LinearPath` with two columns for each other drawing, however many marks there
+are. Marks that come later than the rest (a beard on a spring) take weights of their own, and a mark that is moved by
+hand adds a column. Until one is moved its weight costs nothing."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Iterable, Mapping, Sequence
+
+import numpy as np
+
+from palladion.core import LinearPath
+from palladion.core.linear import AT_REST, outline_columns
+from palladion.expr import lift, where
+
+from .bend import TOLERANCE, Bendable, Marks, bendable
+
+Place = Sequence[float]
+
+
+class DrawnKeys:
+    """The drawings of one thing by name, each with the places of the same named marks: `places[drawing][mark]`, all in one
+    space, in which the thing stands still. `unseen[drawing]` names marks whose place there is only a guess at something
+    the drawing doesn't show; a mark without a place there may be left out."""
+
+    def __init__(self, places: Mapping[str, Mapping[str, Place]], *, unseen: Mapping[str, Iterable[str]] | None = None):
+        if not places:
+            raise ValueError("drawings: give at least one, by name")
+        self.names = tuple(places)
+        self.places = {d: {m: np.array(tuple(p)[:2], dtype=np.float64) for m, p in places[d].items()} for d in self.names}
+        self.unseen = {d: frozenset((unseen or {}).get(d, ())) for d in self.names}
+        if extra := set(unseen or {}) - set(self.names):
+            raise ValueError(f"unseen: no drawing is called {sorted(extra)[0]!r}; there are {', '.join(map(repr, self.names))}")
+        for d in self.names:
+            if odd := self.unseen[d] - self.places[d].keys():
+                raise ValueError(f"unseen: the drawing {d!r} has no mark {sorted(odd)[0]!r}; leave out what it has no place for")
+        #: Every mark some drawing shows, in the order they are named.
+        self.marks = tuple(dict.fromkeys(m for d in self.names for m in self.shown(d)))
+        self._bends = {d: Marks({m: self.places[d][m] for m in self.shown(d)}) for d in self.names}
+        self._to = {d: self._aims(d) for d in self.names}
+
+    def __len__(self) -> int:
+        return len(self.names)
+
+    def shown(self, drawing: str) -> tuple[str, ...]:
+        """The marks that bend this drawing."""
+        return tuple(m for m in self.places[drawing] if m not in self.unseen[drawing])
+
+    def bend(self, drawing: str) -> Marks:
+        return self._bends[drawing]
+
+    def moves(self, drawing: str, other: str) -> np.ndarray:
+        """How far each mark that `drawing` shows goes to stand as `other` has it: marks x 2."""
+        return self._to[drawing][self.names.index(other)]
+
+    def _aims(self, d: str) -> np.ndarray:
+        own, rest = self.shown(d), self._bends[d].rest
+        out = np.zeros((len(self.names), len(own), 2))
+        for e, name in enumerate(self.names):
+            if name == d:
+                continue
+            both = [k for k, m in enumerate(own) if m in self.places[name]]
+            if not both:
+                raise ValueError(f"the drawings {d!r} and {name!r} have no mark in common")
+            goes = np.array([self.places[name][own[k]] for k in both]) - rest[both]
+            if len(both) == len(own):
+                out[e] = goes
+            else:  # the rest of the drawing carries the others: a mark so placed changes nothing in the bend
+                out[e] = Marks({own[k]: rest[k] for k in both}).weights(rest) @ goes
+                out[e][both] = goes
+        return out
+
+    def farthest(self, drawing: str, others: Iterable[str] | None = None) -> float:
+        """The longest way a mark of this drawing goes to another's places."""
+        return max((float(np.linalg.norm(self.moves(drawing, e), axis=1).max()) for e in others or self.names if e != drawing),
+                   default=0.0)
+
+    def outline(self, drawing: str, verbs, points, *, late: Sequence[Iterable[str]] = (), hands: Sequence[str] = (),
+                reach: float | None = None, tolerance: float = TOLERANCE) -> "DrawnOutline":
+        """One outline of a drawing, in the marks' space, ready to follow the weights. `late`: sets of marks that take
+        weights of their own. `hands`: the marks that are moved by hand besides, as far as `reach` (a quarter of the marks'
+        spread unless given)."""
+        bend, own = self._bends[drawing], self.shown(drawing)
+        groups = [frozenset(g) for g in late]
+        for a, g in enumerate(groups):
+            if odd := g - set(self.marks):
+                raise ValueError(f"no drawing shows a mark {sorted(odd)[0]!r}; there are {', '.join(self.marks)}")
+            if any(g & h for h in groups[:a]):
+                raise ValueError("a mark comes late in one way: it is in two of the sets")
+        of = np.array([next((g + 1 for g, names in enumerate(groups) if m in names), 0) for m in own])
+        others = [e for e in self.names if e != drawing]
+        moves = [np.where(of[:, None] == g, self.moves(drawing, e), 0) for g in range(len(groups) + 1) for e in others]
+        held = [(m, own.index(m)) for m in hands if m in own]
+        reach = bend.spread / 4 if reach is None else reach
+        by_hand = [np.eye(len(own))[k][:, None] * (np.array(way) * reach) for _, k in held for way in ((1, 0), (0, 1))]
+        whole = [sum(moves[g * len(others) + e] for g in range(len(groups) + 1)) for e in range(len(others))]
+        b = bendable(verbs, points, bend, moves=[m for m in (*moves, *whole, *by_hand) if np.any(m)], tolerance=tolerance)
+        columns, at = [], []
+        for i, m in enumerate(moves):
+            if np.any(m):
+                columns.append(b.weights @ m)
+                at.append((i // len(others), others[i % len(others)]))
+        return DrawnOutline(drawing, b, columns, at, {m: b.weights[:, k] for m, k in held})
+
+
+@dataclass(frozen=True)
+class DrawnOutline:
+    """An outline of one drawing: at rest `shape.points`, and `ways[i]` more (points x 2) for the weight that `at[i]` says,
+    (which set of weights, 0 or a late one's number, and which drawing's), and `hands[mark]` times a mark's own move."""
+
+    drawing: str
+    shape: Bendable
+    ways: list
+    at: list
+    hands: dict = field(default_factory=dict)
+
+    def points(self, weights: Mapping[str, float] | Sequence[Mapping[str, float]], moved: Mapping[str, Place] | None = None):
+        """Its points in numbers."""
+        sets = [weights] if isinstance(weights, Mapping) else list(weights)
+        out = self.shape.points.copy()
+        for way, (g, e) in zip(self.ways, self.at):
+            out += way * sets[g if g < len(sets) else 0].get(e, 0.0)
+        for m, by in (moved or {}).items():
+            if m in self.hands:
+                out += np.outer(self.hands[m], tuple(by)[:2])
+        return out
+
+    def path(self, weights: Sequence[Mapping[str, object]], moved: Mapping[str, tuple] | None = None, **kw) -> LinearPath:
+        """The core's node. `weights`: one set for the marks and one for each late set, a value for each drawing."""
+        terms = [(outline_columns(self.shape.points), AT_REST)]
+        if self.ways:
+            values = [v for g, e in self.at for w in (weights[g][e],) for v in ((w, 0.0), (0.0, w))]
+            terms.append((np.concatenate(self.ways, axis=1).astype(np.float32), values))
+        moved = {m: v for m, v in (moved or {}).items() if m in self.hands}
+        if moved:
+            terms.append((np.stack([self.hands[m] for m in moved], axis=1).astype(np.float32), list(moved.values())))
+        return LinearPath(self.shape.verbs, terms, pieces=self.shape.pieces, **kw)
+
+
+def largest(weights: Sequence):
+    """Which of the values is the largest, counted from 0; the first of several that are equal."""
+    best, at = lift(weights[0]), lift(0.0)
+    for i, w in enumerate(weights[1:], 1):
+        more = lift(w) > best
+        at, best = where(more, float(i), at), where(more, w, best)
+    return at
+
+
+def along(x, places: Sequence[float]) -> list:
+    """The drawings' weights where they stand in a row at `places` and `x` says where between them: 1 on a drawing at its
+    place, together 1 anywhere, without a corner as `x` passes a drawing, and on past the first and the last on the straight
+    way there."""
+    k = np.asarray(places, dtype=np.float64)
+    n = len(k)
+    if n == 1:
+        return [lift(1.0)]
+    if not np.all(np.diff(k) > 0):
+        raise ValueError(f"the drawings' places along the row must rise, not {tuple(places)}")
+    d = np.diff(k)
+    slope = np.zeros((n, n))  # of every weight at every place: the slope of the parabola through three neighbours
+    unit = np.eye(n)
+    chord = (unit[1:] - unit[:-1]) / d[:, None]
+    slope[1:-1] = (chord[:-1] * d[1:, None] + chord[1:] * d[:-1, None]) / (d[:-1] + d[1:])[:, None]
+    slope[0], slope[-1] = chord[0], chord[-1]
+    x = lift(x)
+    out = []
+    for w in range(n):
+        def line(j):  # on past the place j
+            return float(unit[j, w]) + (x - float(k[j])) * float(slope[j, w]) if slope[j, w] else lift(float(unit[j, w]))
+
+        value = line(n - 1)
+        for j in reversed(range(n - 1)):
+            a, b, m0, m1 = unit[j, w], unit[j + 1, w], slope[j, w] * d[j], slope[j + 1, w] * d[j]
+            c = (a, m0, 3 * (b - a) - 2 * m0 - m1, 2 * (a - b) + m0 + m1)
+            if any(c):
+                u = (x - float(k[j])) / float(d[j])
+                part = ((float(c[3]) * u + float(c[2])) * u + float(c[1])) * u + float(c[0])
+            else:
+                part = lift(0.0)
+            value = where(x < float(k[j + 1]), part, value)
+        out.append(where(x < float(k[0]), line(0), value))
+    return out
