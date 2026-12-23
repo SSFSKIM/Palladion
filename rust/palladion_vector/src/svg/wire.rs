@@ -50,9 +50,21 @@ struct Schema {
     version: u32,
 }
 
+/// The structs that [`Val`] holds, as they are laid out here.
+const STRUCTS: [&str; 6] = [
+    "struct Hash256 { bytes:[ubyte:32]; }",
+    "struct Rational { num:long; den:long; }",
+    "struct Vec2 { x:double; y:double; }",
+    "struct Vec3 { x:double; y:double; z:double; }",
+    "struct Affine2d { m:[double:6]; }",
+    "struct ResourceRef { index:uint; }",
+];
+
 static SCHEMA: LazyLock<Schema> = LazyLock::new(|| {
+    const COMMON: &str = include_str!("../../../../cpp/ir/schema/common.fbs");
+    STRUCTS.iter().for_each(|s| assert!(COMMON.contains(s), "the schema says otherwise: {s}"));
     let mut s = Schema { tables: HashMap::new(), enums: HashMap::new(), version: 0 };
-    s.read(include_str!("../../../../cpp/ir/schema/common.fbs"));
+    s.read(COMMON);
     s.read(include_str!("../../../../cpp/ir/schema/resources.fbs"));
     s.read(include_str!("../../../../cpp/ir/schema/package.fbs"));
     let version = include_str!("../../../../cpp/ir/schema/version.toml");
@@ -81,7 +93,12 @@ impl Schema {
                 let mut words = line.split_whitespace();
                 let (Some(what @ ("table" | "enum" | "union")), Some(name)) = (words.next(), words.next()) else { continue };
                 let (head, body) = line.split_once('{').unwrap_or_else(|| panic!("{name} opens on another line"));
-                open = Some((what, name, if head.contains("ushort") { 2 } else { 1 }, String::new()));
+                let size = match (what, head.split_once(':').map(|(_, of)| of.trim())) {
+                    ("enum", Some("ushort")) => 2,
+                    ("enum", Some("ubyte")) | ("table" | "union", None) => 1,
+                    _ => panic!("{head}: of no size known here"),
+                };
+                open = Some((what, name, size, String::new()));
                 rest = body;
             }
             let (code, ends) = rest.split_once('}').map_or((rest, false), |(code, _)| (code, true));
@@ -113,11 +130,13 @@ fn fields(body: &'static str) -> HashMap<&'static str, (usize, &'static str)> {
 
 fn values(body: &'static str, union: bool) -> HashMap<&'static str, u64> {
     let names = body.split(',').map(str::trim).filter(|n| !n.is_empty());
-    let one = |(i, v): (usize, &'static str)| match v.split_once('=') {
-        Some((name, n)) => (name.trim(), n.trim().parse().expect("a number")),
-        None => (v, i as u64 + u64::from(union)),
+    let mut next = u64::from(union);
+    let one = |v: &'static str| {
+        let (name, n) = v.split_once('=').map_or((v, next), |(v, n)| (v.trim(), n.trim().parse().expect("a number")));
+        next = n + 1;
+        (name, n)
     };
-    names.enumerate().map(one).collect()
+    names.map(one).collect()
 }
 
 /// A finished buffer whose root is `table`, with the package's identifier if it has one.

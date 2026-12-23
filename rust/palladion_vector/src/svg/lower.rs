@@ -66,6 +66,8 @@ pub enum Ground {
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Ramped {
+    /// The [`Kind::Gradient`] it is.
+    pub node: NodeId,
     pub ends: Ends,
     /// Maps the space of the ends to the draw's own.
     pub place: Affine,
@@ -294,7 +296,7 @@ impl Lower<'_> {
         }
         let (ends, spread, linear_light) = (g.ends, g.spread, g.linear_light);
         let (place, stops) = (self.doc.gradient_map(u, user)?, self.doc.ramp(u.node));
-        (!stops.is_empty()).then_some((Ground::Gradient(Ramped { ends, place, spread, linear_light, stops }), opacity))
+        (!stops.is_empty()).then_some((Ground::Gradient(Ramped { node: u.node, ends, place, spread, linear_light, stops }), opacity))
     }
 
     /// What a filter makes of its graphic. Both in the space of the filtered node, which `to` maps to the
@@ -566,7 +568,7 @@ fn placed(node: NodeId, map: Affine, items: Vec<Item>) -> Vec<Item> {
 }
 
 /// The map and the items of a group that only maps.
-fn unplaced(items: &[Item]) -> Option<(Affine, &[Item])> {
+pub(super) fn unplaced(items: &[Item]) -> Option<(Affine, &[Item])> {
     let [Item::Group(g)] = items else { return None };
     let plain = g.clip.is_none() && g.mask.is_none() && g.opacity == 1.0 && g.blend == Blend::Normal && !g.isolate;
     plain.then_some((g.place, &g.items))

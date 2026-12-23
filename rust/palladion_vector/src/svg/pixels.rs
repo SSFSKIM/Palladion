@@ -23,6 +23,15 @@ pub fn decode(media_type: &str, data: &[u8]) -> Option<Decoded> {
 
 type Picture = (u32, u32, Vec<u8>);
 
+/// Pixels of a picture, half as many again as a camera's largest: what a file claims is not to be believed.
+const MOST: u64 = 1 << 28;
+
+/// Whether a picture of that size is one to make room for.
+fn sane(width: impl Into<u64>, height: impl Into<u64>) -> Option<()> {
+    let (w, h): (u64, u64) = (width.into(), height.into());
+    w.checked_mul(h).filter(|n| (1..=MOST).contains(n)).map(drop)
+}
+
 /// Pixels of one to four bytes (grey, grey and alpha, colour, colour and alpha) as four.
 fn spread(pixels: &[u8], each: usize) -> Vec<u8> {
     let one = |p: &[u8]| match *p {
@@ -39,6 +48,7 @@ fn png(data: &[u8]) -> Option<Picture> {
     let mut decoder = png::Decoder::new(Cursor::new(data));
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = decoder.read_info().ok()?;
+    sane(reader.info().width, reader.info().height)?;
     let mut pixels = vec![0; reader.output_buffer_size()?];
     let info = reader.next_frame(&mut pixels).ok()?;
     pixels.truncate(info.buffer_size());
@@ -49,8 +59,10 @@ fn jpeg(data: &[u8]) -> Option<Picture> {
     use zune_jpeg::zune_core::{colorspace::ColorSpace, options::DecoderOptions};
     let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGBA);
     let mut decoder = zune_jpeg::JpegDecoder::new_with_options(Cursor::new(data), options);
-    let pixels = decoder.decode().ok()?;
+    decoder.decode_headers().ok()?;
     let info = decoder.info()?;
+    sane(info.width, info.height)?;
+    let pixels = decoder.decode().ok()?;
     Some((info.width.into(), info.height.into(), pixels))
 }
 
@@ -58,13 +70,15 @@ fn gif(data: &[u8]) -> Option<Picture> {
     let mut options = gif::DecodeOptions::new();
     options.set_color_output(gif::ColorOutput::RGBA);
     let mut decoder = options.read_info(data).ok()?;
+    sane(decoder.width(), decoder.height())?;
     let [width, height] = [decoder.width(), decoder.height()].map(usize::from);
     let frame = decoder.read_next_frame().ok()??;
     // It may cover a part of the picture.
     let mut pixels = vec![0; width * height * 4];
     let [left, top, w] = [frame.left, frame.top, frame.width].map(usize::from);
-    for (y, row) in frame.buffer.chunks_exact(4 * w.max(1)).enumerate().take(height.saturating_sub(top)) {
-        let n = 4 * w.min(width.saturating_sub(left));
+    let n = 4 * w.min(width.saturating_sub(left));
+    let rows = if n > 0 { height.saturating_sub(top) } else { 0 };
+    for (y, row) in frame.buffer.chunks_exact(4 * w.max(1)).enumerate().take(rows) {
         let at = 4 * ((top + y) * width + left);
         pixels[at..at + n].copy_from_slice(&row[..n]);
     }
@@ -73,8 +87,36 @@ fn gif(data: &[u8]) -> Option<Picture> {
 
 fn webp(data: &[u8]) -> Option<Picture> {
     let mut decoder = image_webp::WebPDecoder::new(Cursor::new(data)).ok()?;
+    let (width, height) = decoder.dimensions();
+    sane(width, height)?;
     let mut pixels = vec![0; decoder.output_buffer_size()?];
     decoder.read_image(&mut pixels).ok()?;
-    let (width, height) = decoder.dimensions();
     Some((width, height, spread(&pixels, if decoder.has_alpha() { 4 } else { 3 })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decode;
+
+    /// A GIF of one white pixel at `left` on a screen of that size.
+    fn gif(width: u16, height: u16, left: u16) -> Vec<u8> {
+        let mut file = b"GIF89a".to_vec();
+        file.extend([width.to_le_bytes(), height.to_le_bytes()].concat());
+        file.extend([0x80, 0, 0, 255, 255, 255, 0, 0, 0, b',']);
+        file.extend([left.to_le_bytes(), [0; 2], [1, 0], [1, 0]].concat());
+        file.extend([0, 2, 2, 0x44, 1, 0, b';']);
+        file
+    }
+
+    #[test]
+    fn a_frame_may_lie_anywhere_and_a_size_be_a_lie() {
+        assert_eq!(decode("image/gif", &gif(2, 1, 1)).unwrap().pixels, [0, 0, 0, 0, 255, 255, 255, 255]);
+        assert_eq!(decode("image/gif", &gif(1, 1, 2)).unwrap().pixels, [0; 4]);
+        assert!(decode("image/gif", &gif(65535, 65535, 0)).is_none());
+        // The head of a PNG of 100,000 by 2,147,483,647 pixels.
+        let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+        png.extend([&100_000u32.to_be_bytes()[..], &0x7fff_ffffu32.to_be_bytes(), &[8, 6, 0, 0, 0]].concat());
+        assert!(decode("image/png", &png).is_none());
+        assert!(decode("image/jpeg", b"\xff\xd8").is_none());
+    }
 }

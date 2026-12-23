@@ -89,9 +89,10 @@ struct Out<'a> {
     nodes: Vec<Made>,
     definitions: Vec<Made>,
     resources: Vec<Vec<u8>>,
-    /// Resources and definitions that are there already.
     known: HashMap<Vec<u8>, u32>,
-    lists: Vec<(Ramp, At)>,
+    defined: HashMap<(NodeId, String), At>,
+    /// Of each stop list, whose it is.
+    lists: Vec<(NodeId, Ramp, At)>,
     images: HashMap<(*const u8, usize), u32>,
     keys: HashSet<(At, String)>,
     refused: Vec<Remark>,
@@ -110,6 +111,7 @@ impl Document {
                 definitions: Vec::new(),
                 resources: Vec::new(),
                 known: HashMap::new(),
+                defined: HashMap::new(),
                 lists: Vec::new(),
                 images: HashMap::new(),
                 keys: HashSet::new(),
@@ -263,14 +265,14 @@ impl<'a> Out<'a> {
             }
             match &items[i] {
                 Item::Group(g) => self.group(g, under),
-                Item::Draw(d) => match (&d.paint, &shared) {
-                    (Ground::Soft(s), Some(by)) if by.pictures.contains(&i) => {
+                Item::Draw(d) => match (&d.paint, shared.iter().flat_map(|s| &s.pictures).find(|p| p.0 == i)) {
+                    (Ground::Soft(s), Some(&(_, by, strength))) => {
                         let node = self.add(Some(under.node), Is::Group, "Picture");
                         self.name(node, d.node, under.of);
                         self.place(node, under.carry);
-                        let moved = self.up(d.place);
-                        shown.push(self.picture(node, d, s, moved));
-                        self.set(node, "FillOpacity", [(d.opacity / by.opacity).min(1.0)]);
+                        let (outline, by) = (self.up(d.place), self.up(Affine::translate(by)));
+                        shown.push(self.picture(node, d, s, outline, by));
+                        self.set(node, "FillOpacity", [strength]);
                     }
                     (Ground::Soft(s), _) => self.soft(d, s, under),
                     _ => {
@@ -391,42 +393,71 @@ impl<'a> Out<'a> {
 /// Pictures in a list that show what else is in it.
 struct Shared {
     graphic: std::ops::Range<usize>,
-    /// What the pictures leave out of the graphic, where it is one thing that is not opaque.
-    opacity: f64,
-    pictures: Vec<usize>,
+    /// Of the list, with what the graphic moves by to get to its picture, and how strongly it shows it.
+    pictures: Vec<(usize, Vec2, f64)>,
+}
+
+/// The items without the plain groups around them and the opacity they have as one: that, the map of the groups, and
+/// what is left.
+fn bare(items: &[Item]) -> (f64, Affine, Vec<Item>) {
+    let (mut opacity, mut map, mut items) = (1.0, Affine::IDENTITY, items.to_vec());
+    loop {
+        if let [Item::Draw(Draw { opacity: o, .. }) | Item::Group(Group { opacity: o, .. })] = &mut items[..] {
+            opacity *= std::mem::replace(o, 1.0);
+        }
+        match unplaced(&items) {
+            Some((first, inner)) => (map, items) = (map * first, inner.to_vec()),
+            None => return (opacity, map, items),
+        }
+    }
+}
+
+/// How many items are left of them then.
+fn bare_len(mut items: &[Item]) -> usize {
+    while let [Item::Group(g)] = items {
+        let plain = Group { opacity: 1.0, items: Vec::new(), clip: None, mask: None, ..*g };
+        match unplaced(&[Item::Group(plain)]) {
+            Some(_) if g.clip.is_none() && g.mask.is_none() => items = &g.items,
+            _ => break,
+        }
+    }
+    items.len()
 }
 
 /// The shadows and glows of a graphic beside it: they are pictures of it, not of a copy, and follow it.
 fn shared(items: &[Item]) -> Option<Shared> {
+    /// Graphics that are looked at. Filters written to be a burden have thousands that could be.
+    const TRIES: usize = 8;
     let soft = |i: usize| match &items[i] {
-        Item::Draw(Draw { paint: Ground::Soft(s), place, .. }) if moved(*place).is_some() => Some(s),
+        Item::Draw(d @ Draw { paint: Ground::Soft(s), .. }) => Some((d, s)),
         _ => None,
     };
     let softs: Vec<usize> = (0..items.len()).filter(|&i| soft(i).is_some()).collect();
+    let sizes: HashSet<usize> = softs.iter().filter_map(|&i| Some(bare_len(&soft(i)?.1.content))).collect();
     let after = softs.iter().map(|i| i + 1..items.len());
     let before = softs.iter().map(|&i| 0..i);
     let between = softs.windows(2).map(|w| w[0] + 1..w[1]);
-    let most = |a: &std::ops::Range<usize>| std::cmp::Reverse(a.len());
     let mut graphics: Vec<_> = after.chain(before).chain(between).filter(|g| !g.is_empty()).collect();
-    graphics.sort_by_key(most);
-    graphics.into_iter().find_map(|graphic| {
-        let mut opacity = 1.0;
-        let mut whole = |mut items: Vec<Item>| {
-            if let [Item::Draw(Draw { opacity: o, .. }) | Item::Group(Group { opacity: o, .. })] = &mut items[..] {
-                opacity = std::mem::replace(o, 1.0);
-            }
-            items
-        };
-        let own = whole(items[graphic.clone()].to_vec());
-        let shape = whole(recolored(&items[graphic.clone()], BLACK, false));
+    graphics.sort_by_key(|g| std::cmp::Reverse(g.len()));
+    graphics.dedup();
+    graphics.into_iter().filter(|g| sizes.contains(&bare_len(&items[g.clone()]))).take(TRIES).find_map(|graphic| {
+        let (opacity, own_map, own) = bare(&items[graphic.clone()]);
+        let shape = recolored(&own, BLACK, false);
         let shows = |&i: &usize| {
-            let strength = if let Item::Draw(d) = &items[i] { d.opacity } else { 0.0 };
-            !graphic.contains(&i)
-                && strength <= opacity
-                && soft(i).is_some_and(|s| s.content == *if s.tint.is_some() { &shape } else { &own })
+            let (d, s) = soft(i).filter(|_| !graphic.contains(&i))?;
+            let same = if s.tint.is_some() { &shape } else { &own };
+            if bare_len(&s.content) != same.len() {
+                return None;
+            }
+            let (faded, map, content) = bare(&s.content);
+            let strength = d.opacity * faded / opacity;
+            // A picture blurred after another turn or stretch is another one.
+            let (there, here) = (moved(d.place)? + map.translation(), own_map.translation());
+            let turned = map.with_translation(Vec2::ZERO) != own_map.with_translation(Vec2::ZERO);
+            (!turned && content == *same && strength <= 1.0).then_some((i, there - here, strength))
         };
-        let pictures: Vec<usize> = softs.iter().copied().filter(shows).collect();
-        (!pictures.is_empty()).then_some(Shared { graphic, opacity, pictures })
+        let pictures: Vec<_> = softs.iter().filter_map(shows).collect();
+        (!pictures.is_empty()).then_some(Shared { graphic, pictures })
     })
 }
 
@@ -452,9 +483,9 @@ fn whole(d: &Draw, s: &Soft) -> bool {
 }
 
 impl Out<'_> {
-    /// Makes `at` the path that shows a picture, with what the draw's space becomes in the node's. Its definition's
-    /// source is still to be said.
-    fn picture(&mut self, at: At, d: &Draw, s: &Soft, m: Affine) -> At {
+    /// Makes `at` the path that shows a picture, with what the draw's space and the picture's become in the node's. Its
+    /// definition's source is still to be said.
+    fn picture(&mut self, at: At, d: &Draw, s: &Soft, m: Affine, by: Affine) -> At {
         let Ink::Fill(rule) = d.ink else { unreachable!("a blurred picture shows in a fill") };
         let kind = Is::Soft { source: 0, tinted: s.tint.is_some(), inverse: s.inverse, linear: s.linear_light };
         let mut picture = Made::new(None, kind, "SoftPicture");
@@ -467,7 +498,7 @@ impl Out<'_> {
         self.nodes[at].kind = Is::Path(Form {
             outline: if whole(d, s) { None } else { Some(self.path(&d.outline, m)) },
             even_odd: rule == FillRule::EvenOdd,
-            fill_paint: Some((picture, m)),
+            fill_paint: Some((picture, by)),
             ..Form::default()
         });
         self.set(at, "StrokeOpacity", [0.0]);
@@ -489,7 +520,7 @@ impl Out<'_> {
         let own = Affine::IDENTITY;
         self.items(&s.content, Under { node: source, of: d.node, carry: own, within: own });
         let at = self.add(Some(holder), Is::Group, "Picture");
-        let picture = self.picture(at, d, s, rest);
+        let picture = self.picture(at, d, s, rest, rest);
         self.set(at, "FillOpacity", [d.opacity]);
         if let Is::Soft { source: of, .. } = &mut self.definitions[picture].kind {
             *of = source;
@@ -508,7 +539,7 @@ impl Out<'_> {
                     return None;
                 };
                 let kind = Is::Image { data, pixelated: p.pixelated, tinted: p.tint.is_some() };
-                let at = self.define(Made::new(None, kind, "ImagePaint"));
+                let (at, _) = self.define(Made::new(None, kind, "ImagePaint"), self.doc.root);
                 let [w, h] = p.size.map(|v| v * self.unit);
                 let place = rest * self.up(p.place) * Affine::new([w, 0.0, 0.0, h, 0.0, -h]);
                 Some((encoded(p.tint.unwrap_or(BLACK)), Some((at, place))))
@@ -540,20 +571,27 @@ impl Out<'_> {
                 (end(focus, focus_radius), end(center, radius), true, m)
             }
         };
-        let stops = self.stops(&g.stops);
+        let stops = self.stops(g.node, &g.stops);
         let kind = Is::Gradient { stops, circles, spread: g.spread, linear: g.linear_light };
         let mut made = Made::new(None, kind, if circles { "RadialGradient" } else { "LinearGradient" });
         made.properties = vec![("GradientFrom", from.to_vec()), ("GradientTo", to.to_vec())];
-        (self.define(made), place)
+        let (at, new) = self.define(made, g.node);
+        if new {
+            self.title(at, g.node, "");
+        }
+        (at, place)
     }
 
-    fn stops(&mut self, ramp: &Ramp) -> At {
-        if let Some((_, at)) = self.lists.iter().find(|(r, _)| r == ramp) {
+    /// The stops of a gradient of the file. Those that the file shares stay shared.
+    fn stops(&mut self, of: NodeId, ramp: &Ramp) -> At {
+        let list = if let Kind::Gradient(g) = &self.doc.nodes[of].kind { g.stops } else { of };
+        if let Some((.., at)) = self.lists.iter().find(|(l, r, _)| *l == list && r == ramp) {
             return *at;
         }
         self.definitions.push(Made::new(None, Is::StopList, "StopList"));
         let at = self.definitions.len() - 1;
-        self.lists.push((ramp.clone(), at));
+        self.title(at, of, " stops");
+        self.lists.push((list, ramp.clone(), at));
         for s in ramp {
             let mut stop = Made::new(Some(at), Is::Stop, "GradientStop");
             stop.properties =
@@ -563,14 +601,27 @@ impl Out<'_> {
         at
     }
 
-    /// One definition for all that would say the same.
-    fn define(&mut self, made: Made) -> At {
-        let next = self.definitions.len() as u32;
-        let at = *self.known.entry(format!("{:?} {:?}", made.kind, made.properties).into_bytes()).or_insert(next);
+    /// Names a definition by the one of the file it says, unless another has the name: a gradient that several shapes
+    /// use in their own boxes is one for each.
+    fn title(&mut self, at: At, of: NodeId, more: &str) {
+        let Some(id) = self.doc.nodes[of].source.as_ref().and_then(|s| s.id.as_ref()).filter(|id| !id.is_empty()) else {
+            return;
+        };
+        let name = format!("{id}{more}");
+        self.definitions[at].label = Some(name.clone());
+        if self.keys.insert((At::MAX, name.clone())) {
+            self.definitions[at].key = Some(name);
+        }
+    }
+
+    /// One definition for all uses of `of` that would say the same, and whether it is new.
+    fn define(&mut self, made: Made, of: NodeId) -> (At, bool) {
+        let next = self.definitions.len();
+        let at = *self.defined.entry((of, format!("{:?} {:?}", made.kind, made.properties))).or_insert(next);
         if at == next {
             self.definitions.push(made);
         }
-        at as At
+        (at, at == next)
     }
 
     fn image(&mut self, p: &Pixels) -> Option<u32> {

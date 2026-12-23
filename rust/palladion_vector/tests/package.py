@@ -19,6 +19,8 @@ SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 90">
     <rect id="body" width="20" height="10" fill="#f80"/>
     <circle id="eye" cx="15" cy="5" r="2" fill="#fff"/>
   </g>
+  <g id="den" filter="url(#shade)"><g id="cub" transform="translate(30 50) rotate(90) scale(2)">
+    <rect width="2" height="10" fill="#840"/><rect x="2" width="3" height="10" fill="#f80"/></g></g>
   <path id="ring" d="M50 10h20v20h-20z" fill="#0ff" stroke="#000" stroke-width="4"/>
   <g id="cut" clip-path="url(#half)"><rect x="90" y="10" width="40" height="20" fill="#c0c"/></g>
   <rect id="lean" x="0" y="0" width="20" height="20" transform="translate(120 5) skewX(45)" fill="url(#fade)"/>
@@ -34,6 +36,8 @@ SEEN = {
     (12, 7): (255, 136, 0),  # the fox
     (25, 10): (255, 255, 255),  # its eye
     (20, 32): (127, 195, 127),  # its shadow, half of a green
+    (20, 57): (255, 136, 0),  # its cub, on its side
+    (20, 75): (127, 195, 127),  # and that one's shadow
     (50, 20): (0, 0, 0),  # the ring's stroke, two units to each side of its edge
     (47, 20): (255, 255, 255),
     (60, 20): (0, 255, 255),
@@ -58,17 +62,18 @@ def main(vector, ir, draw):
         wire = file.with_suffix(".wire")
         nodes = json.loads(subprocess.run([ir, "dump", wire], check=True, capture_output=True).stdout)["composition"]["nodes"]
         keys = {n["key"]: n for n in nodes if "key" in n}
-        assert {"fox", "body", "eye", "ring", "cut", "lean", "ghost", "masked", "times"} <= keys.keys(), keys.keys()
+        assert {"fox", "body", "eye", "ring", "cut", "lean", "ghost", "masked", "times", "cub", "fade"} <= keys.keys(), keys.keys()
         # A fill below a stroke is one path; the shadow is of what the group shows, not of a copy.
-        assert sum(n["type_name"] == "rect" for n in nodes) == 9, [n["type_name"] for n in nodes]
-        soft, = (n["kind"]["value"] for n in nodes if n["kind"]["type"] == "SoftPicture")
-        above = [soft["source"]]
-        while above[-1] >= 0:
-            above.append(nodes[above[-1]]["parent"])
-        body = nodes.index(keys["body"])
-        while body not in above:
-            body = nodes[body]["parent"]
-        assert body == soft["source"], "the shadow's source holds the body"
+        assert sum(n["type_name"] == "rect" for n in nodes) == 11, [n["type_name"] for n in nodes]
+        # The source of each shadow holds what casts it.
+        sources = [n["kind"]["value"]["source"] for n in nodes if n["kind"]["type"] == "SoftPicture"]
+        assert len(sources) == 2, sources
+        for name in ("body", "cub"):
+            up, above = nodes.index(keys[name]), []
+            while up >= 0:
+                above.append(up)
+                up = nodes[up]["parent"]
+            assert any(s in above for s in sources), name
         subprocess.run([ir, "build", wire, "-o", Path(at, "scene.pldn")], check=True, capture_output=True)
         subprocess.run([draw, "160", wire], check=True)
         head, pixels = wire.with_suffix(".pam").read_bytes().split(b"ENDHDR\n", 1)
