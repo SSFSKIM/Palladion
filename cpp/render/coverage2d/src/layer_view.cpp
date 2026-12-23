@@ -257,4 +257,20 @@ StepLayers step_layers(const scene::FrameDescription& frame, size_t step, int wi
   return out;
 }
 
+std::shared_ptr<const std::vector<StepLayers>> frame_layers(const scene::FrameDescription& frame, int width, int height, const CpuResources& resources,
+                                                            const std::shared_ptr<LayerCells>& cells) {
+  std::vector<StepLayers> out;
+  for (size_t k = 0; k < frame.overlay.size(); ++k) out.push_back(step_layers(frame, k, width, height, resources, cells));
+  if (std::ranges::all_of(out, [](const auto& s) { return s.views.empty(); })) return nullptr;
+  return std::make_shared<const std::vector<StepLayers>>(std::move(out));
+}
+
+std::vector<std::shared_ptr<const scene::PictureContent>> contents_of(std::span<const StepLayers> steps) {
+  std::vector<std::shared_ptr<const scene::PictureContent>> out;
+  for (const auto& s : steps)
+    for (const auto& c : s.contents)
+      if (std::ranges::none_of(out, [&](const auto& have) { return have->hash == c->hash; })) out.push_back(c);
+  return out;
+}
+
 }  // namespace palladion::render::coverage2d

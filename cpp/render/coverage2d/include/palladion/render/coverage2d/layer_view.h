@@ -68,5 +68,9 @@ struct StepLayers {
 // A function of the package, the frame and its size alone. `cells` and what `resources` captures must outlive the views.
 StepLayers step_layers(const scene::FrameDescription& frame, size_t step, int width, int height, const CpuResources& resources,
                        const std::shared_ptr<LayerCells>& cells);
+// Of every step; null: none reads a layer. And their contents, once each.
+std::shared_ptr<const std::vector<StepLayers>> frame_layers(const scene::FrameDescription& frame, int width, int height, const CpuResources& resources,
+                                                            const std::shared_ptr<LayerCells>& cells);
+std::vector<std::shared_ptr<const scene::PictureContent>> contents_of(std::span<const StepLayers> steps);
 
 }  // namespace palladion::render::coverage2d

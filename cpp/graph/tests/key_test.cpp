@@ -247,8 +247,8 @@ Graph golden_graph() {
   return std::move(*r.graph);
 }
 
-// Re-pinned when engine.view3d gained its list of surfaces, and when engine.composite gained the frame's look: the
-// hashes of the kind, and of what reads one, moved.
+// Re-pinned when engine.view3d gained its list of surfaces, when engine.composite gained the frame's look, and when
+// engine.overlay2d gained its list of kept layers: the hashes of the kind, and of what reads one, moved.
 TEST(TodaysGraph, GoldenNodeHashesAndFrameKey) {
   const Graph g = golden_graph();
   std::map<std::string, std::string> by_kind;
@@ -267,7 +267,7 @@ TEST(TodaysGraph, GoldenNodeHashesAndFrameKey) {
   EXPECT_EQ(frame_key(g).hex(), "a6f663abe84b46c90bb1711790340d06d61b83a31853cc1ce65d95c7299eea0c");
 
   // The overlay node's preimage, written out by hand from graph.h's definition: the domain, the kind as text,
-  // vec(parameter) (the step's hash, frame_size as two f32), and vec(port) with no port.
+  // vec(parameter) (the step's hash, frame_size as two f32), and vec(port): the one list of kept layers, with none.
   Bytes want;
   const auto u64 = [&](std::uint64_t v) {
     for (int k = 0; k < 8; ++k) want.push_back(std::uint8_t(v >> (8 * k)));
@@ -286,6 +286,7 @@ TEST(TodaysGraph, GoldenNodeHashesAndFrameKey) {
     std::memcpy(b, &f, 4);
     want.insert(want.end(), b, b + 4);
   }
+  u64(1);
   u64(0);
   const auto f32 = [&](float f) {
     std::uint8_t b[4];

@@ -20,6 +20,7 @@
 #include "cpu_corpus.h"
 #include "draws_file.h"
 #include "groups_fixture.h"
+#include "kept_scenes.h"
 #include "node_fixture.h"
 #include "paint_scenes.h"
 #include "palladion/gpu/testkit.h"
@@ -86,6 +87,8 @@ std::vector<Input> made() {
                         {float(i % 11) / 11, float(i % 13) / 13, float(i % 17) / 17, i % 2 ? .01f : .3f}, i + 1));
   one("deep", std::move(deep), {33, 32});
   for (auto& s : testing::PaintScenes::all())
+    out.push_back({s.name, s.frame, 1, {uint32_t(s.width), uint32_t(s.height)}, testing::scene_images});
+  for (auto& s : testing::KeptScenes::all())
     out.push_back({s.name, s.frame, 1, {uint32_t(s.width), uint32_t(s.height)}, testing::scene_images});
   for (uint32_t seed = 0; seed < 80; ++seed) {
     const testing::Scene s = testing::random_scene(seed);
@@ -229,7 +232,7 @@ void each_real(F&& f) {
 }
 
 struct Differences {
-  uint64_t frames = 0, fronted = 0, colour = 0, points = 0, records = 0, ids = 0;
+  uint64_t frames = 0, fronted = 0, parts = 0, colour = 0, points = 0, records = 0, ids = 0;
   std::string first;
   uint64_t all() const { return colour + points + records + ids; }
 };
@@ -283,18 +286,24 @@ struct Bench {
     ASSERT_TRUE(pipelines) << error;
     NodeFrame f(device, reg, in.frame, in.resources, in.size, in.steps, tuning, nullptr, pipelines, !stepped);
     ASSERT_TRUE(f.error.empty()) << in.name << ": " << f.error;
-    const auto made = graph::instantiate(f.ic);
+    auto made = graph::instantiate(f.ic);
     ASSERT_TRUE(made.instance) << in.name << ": " << made.error;
     std::string why;
-    const Pixels got = run(f, *made.instance, why);
+    Pixels got = run(f, *made.instance, why);
+    if (got.layer_words) {
+      room_for_layers(f, got.layer_words);
+      made = graph::instantiate(f.ic), why.clear();
+      ASSERT_TRUE(made.instance) << in.name << ": " << made.error;
+      got = run(f, *made.instance, why);
+    }
     ASSERT_TRUE(why.empty()) << in.name << ": " << why;
     after(f, *made.instance, got);
   }
 };
 
 void say(const char* arm, const Differences& d, double seconds) {
-  std::printf("{\"arm\": \"%s\", \"frames\": %llu, \"fronted\": %llu, \"colour_words\": %llu, \"point_words\": %llu, \"record_words\": %llu, \"ids\": %llu, \"seconds\": %.1f}\n",
-              arm, (unsigned long long)d.frames, (unsigned long long)d.fronted, (unsigned long long)d.colour, (unsigned long long)d.points,
+  std::printf("{\"arm\": \"%s\", \"frames\": %llu, \"fronted\": %llu, \"layer_parts\": %llu, \"colour_words\": %llu, \"point_words\": %llu, \"record_words\": %llu, \"ids\": %llu, \"seconds\": %.1f}\n",
+              arm, (unsigned long long)d.frames, (unsigned long long)d.fronted, (unsigned long long)d.parts, (unsigned long long)d.colour, (unsigned long long)d.points,
               (unsigned long long)d.records,
               (unsigned long long)d.ids, seconds);
   if (!d.first.empty()) std::printf("{\"arm\": \"%s\", \"first\": \"%s\"}\n", arm, d.first.c_str());
@@ -308,7 +317,7 @@ Differences against_cpu(gpu::Device& device, const char* name, const Arm& arm, b
   const auto one = [&](const Input& in) {
     bench.frame(in, [&](const NodeFrame& f, const graph::Instance& in_, const Pixels& got) {
       compare(in.name, got, finished(f), d);
-      d.fronted += f.fronted(in_);
+      d.fronted += f.fronted(in_), d.parts += f.parts;
       if (arm.options.members != Options::Members::Both || device.deviceClass() != gpu::DeviceClass::VulkanCore) return;
       for (const auto& step : in.frame->overlay)
         if (const FrontData* front = step ? f.data->find_front(step->hash) : nullptr)  // none for a step that draws nothing

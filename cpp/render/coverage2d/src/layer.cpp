@@ -139,6 +139,14 @@ const LayerInput* LayerData::find(const LayerName& name) const {
   return nullptr;
 }
 
+void ensure_layer_form(graph::Registry& r) {
+  if (r.form(kLayerForm)) return;
+  graph::Component words;
+  words.name = "words", words.kind = gpu::SlotKind::Bytes, words.record_bytes = 4;
+  std::string error;
+  if (!r.add_form({kLayerForm, {words}, ""}, &error)) throw std::logic_error("coverage2d: " + error);
+}
+
 void register_layer2d(graph::Registry& r, const Options& options) {
   using namespace graph;
   std::string error;
@@ -157,9 +165,7 @@ void register_layer2d(graph::Registry& r, const Options& options) {
   k.output = fixed(ProductType{Domain::Data, Structure::Records, graph::Coverage::None, {}});
   k.reuse = Reuse::Shared;
   require(r.add_kind(std::move(k), &error));
-  Component words;
-  words.name = "words", words.kind = gpu::SlotKind::Bytes, words.record_bytes = 4;
-  require(r.add_form({kLayerForm, {words}, ""}, &error));
+  ensure_layer_form(r);
   for (const bool folds : {false, true}) require(r.add_implementation(parts::layer_member(options, folds), &error));
 }
 

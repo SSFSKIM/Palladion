@@ -284,6 +284,7 @@ uint32_t parts::point_samples() {
 void register_coverage2d(Registry& r, const Options& o) {
   if (!r.form(regions::kOverlayTiled)) throw std::logic_error("coverage2d: register the composite first, with its overlay forms");
   if (o.found && !o.module) throw std::logic_error("coverage2d: the counts found need the check build");
+  ensure_layer_form(r);
   const auto module = o.module ? o.module : shaders::coverage2d_compose();
   // First, so that it is the group's choice wherever it fits.
   std::string error;

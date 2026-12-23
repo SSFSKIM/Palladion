@@ -82,5 +82,7 @@ class LayerData {
 // The kind, its form and its two members: the front passes of engine.overlay2d, for solid steps and for those that fold,
 // drawing into scratch, and the pass that packs it.
 void register_layer2d(graph::Registry& r, const Options& options = {});
+// kLayerForm, where the registry has it not yet: the overlay's members name it, whether or not the kind is there.
+void ensure_layer_form(graph::Registry& r);
 
 }  // namespace palladion::render::coverage2d
