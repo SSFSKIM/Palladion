@@ -158,7 +158,7 @@ LampLight directionLight(Scattering s, float3 bounces, float3 l, float3 illumina
     float3 F = s.f0 + (1.0 - s.f0) * pow(1.0 - vh, 5.0);
     LampLight o;
     o.diffuse = (1.0 - F) * s.diffuse / kLampPi;
-    o.mirrored = F * (ggxHeight(nh, s.width) * ggxVisible(s.nv, nl, s.width)) * bounces;
+    o.mirrored = withBounces(F * (ggxHeight(nh, s.width) * ggxVisible(s.nv, nl, s.width)), bounces);
     o.light = illuminance;
     o.cosine = behind ? 0.0 : nl;
     return o;
@@ -452,7 +452,7 @@ LampLight rectangleLight(Scattering s, Lobe lobe, float3 middle, float3 x, float
 LampLight evenLight(Scattering s, Lobe lobe, float3 radiance) {
     LampLight o;
     o.diffuse = s.diffuse * (1.0 - lobe.reflected);
-    o.mirrored = mirroredInAll(lobe.reflected, lobe.bounces);
+    o.mirrored = withBounces(lobe.reflected, lobe.bounces);
     o.light = radiance;
     o.cosine = 1.0;
     return o;
