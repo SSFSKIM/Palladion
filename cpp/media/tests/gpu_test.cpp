@@ -1107,10 +1107,10 @@ TEST_F(Encode, TheLoopsSinkWritesTheSameWholePicturesBesideStrips) {
     LoopEncoderOptions shorter = o;
     shorter.ring = 16;
     EXPECT_NE(streamSettings(o), streamSettings(shorter)) << "a shorter ring looks less far ahead";
-    o.format.height = 1080, o.format.width = 1920;
+    o.format.height = 720, o.format.width = 1280;
     LoopEncoderOptions small = o;
     small.strips = false;
-    EXPECT_EQ(streamSettings(o), streamSettings(small)) << "there are no strips below 2,112 lines";
+    EXPECT_EQ(streamSettings(o), streamSettings(small)) << "there are no strips below 1080p";
 }
 
 // A run past what one picture can be repeated for is encoded again, as a key frame.

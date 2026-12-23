@@ -210,11 +210,11 @@ struct Session {
 };
 
 // The strips of a picture this high, from the top down: eight of whole rows of 32, the taller ones first and the last one
-// to the picture's end. None below the height at which one session uses two engines.
-constexpr uint32_t kStrips = 8, kStripBlock = 32;
+// to the picture's end. None below 1080p, where what a strip costs whatever its size is most of a picture's.
+constexpr uint32_t kStrips = 8, kStripBlock = 32, kStripsFrom = 1080;
 std::vector<uint32_t> stripRows(const LoopEncoderOptions& o) {
     std::vector<uint32_t> rows;
-    if (!o.strips || o.format.height < kSplitFrom) return rows;
+    if (!o.strips || o.format.height < kStripsFrom) return rows;
     const uint32_t blocks = (o.format.height + kStripBlock - 1) / kStripBlock;
     for (uint32_t i = 0; i < kStrips; ++i) rows.push_back((blocks / kStrips + (i < blocks % kStrips)) * kStripBlock);
     rows.back() -= blocks * kStripBlock - o.format.height;
