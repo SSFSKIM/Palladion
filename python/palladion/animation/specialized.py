@@ -36,6 +36,7 @@ class _Restore(Recorded):
     the focal point (its base paint is the start's) to the copy at full size there (the
     end's paint recorded on the chain)."""
 
+    _SAID = "Broadcast"
     focal_point = ScoreValue(vector=True)
 
     def __init__(self, copy, focal_point, initial_width: float, final_opacity: float, fill: bool, remover: bool):

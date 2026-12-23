@@ -2437,10 +2437,12 @@ void Engine::execPool(const Effect& e) {
       std::shared_ptr<gpu::Frame> frame;
       graph::InstanceContext ctx;
       std::shared_ptr<const Described> keep;  // the context ctx points into
+      JobId job = 0;
       {
         std::lock_guard l(eM_);
         auto it = atts_.find(e.att);
         if (it != atts_.end() && e.round < it->second->rounds.size()) {
+          job = it->second->job;
           inst = it->second->rounds[e.round];
           ctx = it->second->ctx;
           keep = it->second->described;
@@ -2449,7 +2451,15 @@ void Engine::execPool(const Effect& e) {
       }
       std::string err;
       bool ok = inst && frame;
-      if (ok) {
+      if (ok && options_.refusePrepare && options_.refusePrepare(job, e.att, inst->units[e.unit])) {
+        ok = false;
+        err = "refused by the test";
+      } else if (ok) {
+        // A stream region can be refused for room here, but only to the kept frame of a retry. A fresh frame was admitted
+        // with one chunk for all its unit's regions, and nothing else is in it. A retry that must draw what another unit
+        // made before (that product was rejected, and the store has no room for a new one) needs regions its kept frame
+        // never had, and grow charges the budget for them without making the memory. The attempt then starts again cold,
+        // and its fresh frame waits at admission until it has them all. So this costs a position one of its retries.
         Builders& own = builders();
         const regions::WorkerScope scope(&own.strips, &own.shapes, &own.coverage);  // S12: around prepare, which runs the unit's CPU work
         try {

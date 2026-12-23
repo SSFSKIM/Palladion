@@ -268,7 +268,7 @@ Graph overlay_per_step(const RegistrySnapshot& r, std::uint32_t steps) {
     overlays.push_back(Input::of(
         b.add("engine.overlay2d", {Value::of(hashed("overlay step " + std::to_string(k))), Value::f32s(size)})));
   }
-  const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size)},
+  const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size), Value::u32(0)},
                              {std::move(views), std::move(overlays)});
   b.picture(comp);
   b.root(RootKind::Output, b.add("engine.out.rgba8", {}, {{Input::of(comp)}}));
@@ -2591,6 +2591,18 @@ TEST(Reads, TheLocalResolverNeverReadsWhatNobodyProducedOrIsProducing) {
   ASSERT_TRUE(third.instance) << third.error;
   for (std::int32_t f : {0, 1}) EXPECT_EQ(tint_answer(*third.instance, *p.plan, f).answer, Answer::Read) << f;
   run.release();
+  // Complete, it is read as trusted, unless a test says it is not; the hook is asked of nothing else.
+  for (const bool says : {true, false}) {
+    res.trusted = says ? std::function<bool(const ProductRequest&)>{} : [](const ProductRequest&) { return false; };
+    for (std::int32_t f : {0, 1}) {
+      ProductRequest again;
+      again.key = tint_answer(*third.instance, *p.plan, f).key;
+      ASSERT_EQ(res.find(again.key)->state(), gpu::ProductState::Complete) << f;
+      const Resolution read = res.resolve(again);
+      EXPECT_EQ(read.answer, Answer::Read) << f;
+      EXPECT_EQ(read.trusted, says) << f;
+    }
+  }
 }
 
 TEST(Reads, AReadOfAProductNothingProducedIsRefusedByNameBeforeRecording) {
@@ -3150,7 +3162,7 @@ TEST(OutputKinds, NoOutputStillProducesThePicture) {
     GraphBuilder b(*s.snapshot());
     const std::array<float, 2> size{64, 64};
     const NodeRef ov = b.add("engine.overlay2d", {Value::of(ir::blake3({})), Value::f32s(size)});
-    const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size)},
+    const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size), Value::u32(0)},
                                {{Input::absent()}, {Input::of(ov)}});
     b.picture(comp);
     if (ids) b.root(RootKind::Ids, comp);
@@ -7164,21 +7176,24 @@ struct TwoShared {
   }
 };
 
-// The frame's unit comes after every producer's, so a product a producer reads is not one it can host: refused by name,
-// untyped, as the resolver's answer out of contract. The other way round it can: the producer is done first.
-TEST(HostedProducts, OneAProducerReadsIsRefusedByNameAndOneThatReadsAProducersIsNot) {
+// The frame's unit comes after every producer's, so a product a producer reads has a unit of its own, whatever the
+// resolver permits. The other way round it is hosted: the producer is done first.
+TEST(HostedProducts, OneAProducerReadsHasAUnitOfItsOwnAndOneThatReadsAProducersIsHosted) {
   TwoShared f;
   ASSERT_TRUE(f.p.plan) << f.p.error;
   const std::uint32_t tinted = f.q("t.tint_shared"), pooled = f.q("t.pool_shared");
   f.tint_own = false;
   const Instantiated in = instantiate(f.ctx);
-  EXPECT_FALSE(in.instance);
-  EXPECT_FALSE(in.refusal) << "no unit or node of the plan is at fault";
-  for (const std::string& part : {"product " + std::to_string(tinted) + " of ", std::string("t.tint_shared"),
-                                 std::string("published it with no unit of its own"),
-                                 "the unit of product " + std::to_string(pooled) + " of ", std::string("t.pool_shared"),
-                                 std::string("comes before the frame's unit")})
-    EXPECT_NE(in.error.find(part), std::string::npos) << part << ": " << in.error;
+  ASSERT_TRUE(in.instance) << in.error;
+  ASSERT_EQ(in.instance->units.size(), 3u);
+  EXPECT_TRUE(in.instance->units.back().products.empty());
+  EXPECT_FALSE(in.instance->hosts(tinted));
+  ASSERT_EQ(in.instance->reports.size(), 1u);
+  EXPECT_EQ(in.instance->reports[0], "hosting: product " + std::to_string(tinted) + " of node " +
+                                         std::to_string(node_of(f.p, "t.tint_shared")) +
+                                         " (t.tint_shared), permitted in the frame's unit, has a unit of its own: the unit of product " +
+                                         std::to_string(pooled) + " of node " + std::to_string(node_of(f.p, "t.pool_shared")) +
+                                         " (t.pool_shared) reads it");
 
   std::swap(f.tint_own, f.pool_own);
   const Instantiated other = instantiate(f.ctx);
@@ -7191,6 +7206,8 @@ TEST(HostedProducts, OneAProducerReadsIsRefusedByNameAndOneThatReadsAProducersIs
   EXPECT_EQ(other.instance->units[1].after, std::vector<std::uint32_t>{0});
   EXPECT_EQ(other.instance->answers[tinted].unit, std::optional<std::uint32_t>(0));
   EXPECT_EQ(other.instance->answers[pooled].unit, std::optional<std::uint32_t>(1));
+  EXPECT_TRUE(other.instance->hosts(pooled) && !other.instance->hosts(tinted));
+  EXPECT_TRUE(other.instance->reports.empty());
   Runner run(*f.w.td);
   run.pipelined = true;
   std::string e;
@@ -7200,8 +7217,9 @@ TEST(HostedProducts, OneAProducerReadsIsRefusedByNameAndOneThatReadsAProducersIs
   for (const std::uint32_t q : {tinted, pooled}) EXPECT_EQ(other.instance->answers[q].product->state(), gpu::ProductState::Complete);
 }
 
-// In a retry whose frame's unit completed there is no unit left to host a product: the resolver's answer is refused.
-TEST(HostedProducts, OneInARetryWhoseFrameCompletedIsRefusedByName) {
+// In a retry whose frame's unit completed there is no unit left to host a product: it has its own, the instance the
+// resolver's asking for one gives.
+TEST(HostedProducts, OneInARetryWhoseFrameCompletedHasAUnitOfItsOwn) {
   TwoShared f;
   ASSERT_TRUE(f.p.plan) << f.p.error;
   const Instantiated in = instantiate(f.ctx);
@@ -7219,17 +7237,20 @@ TEST(HostedProducts, OneInARetryWhoseFrameCompletedIsRefusedByName) {
   for (const Unit& u : same.instance->units) EXPECT_EQ(u.kind, Unit::Kind::Producer) << "the frame's unit is done";
   f.pool_own = false;
   const Instantiated rt = retry(*in.instance, out, f.ctx);
-  EXPECT_FALSE(rt.instance);
-  EXPECT_FALSE(rt.refusal);
-  for (const std::string& part : {"product " + std::to_string(pooled) + " of ", std::string("t.pool_shared"),
-                                 std::string("the frame's unit, which would write it, completed in an earlier attempt")})
-    EXPECT_NE(rt.error.find(part), std::string::npos) << part << ": " << rt.error;
+  ASSERT_TRUE(rt.instance) << rt.error;
+  ASSERT_EQ(rt.instance->reports.size(), 1u);
+  EXPECT_NE(rt.instance->reports[0].find("t.pool_shared), permitted in the frame's unit, has a unit of its own: the frame's unit completed in an earlier attempt"),
+            std::string::npos)
+      << rt.instance->reports[0];
+  EXPECT_FALSE(rt.instance->hosts(pooled));
+  Instance quiet = *rt.instance;
+  quiet.reports.clear();
+  EXPECT_EQ(quiet.print(), same.instance->print());
 }
 
-// A hosting unit is one segment however many judged points it holds, and its verdict holds sixteen capacities: a unit
-// whose hosted products can report more is refused, and the refusal says the unit is one segment because it hosts.
-// Units of their own have a verdict each.
-TEST(HostedProducts, MoreCapacitiesThanAVerdictHoldsAreRefusedSayingTheUnitHosts) {
+// A hosting unit is one segment however many judged points it holds, and its verdict holds sixteen capacities: a frame
+// whose works can report more has a unit for each product, with a verdict each.
+TEST(HostedProducts, MoreCapacitiesThanAVerdictHoldsAreInUnitsOfTheirOwn) {
   World w;
   std::vector<std::pair<std::string, Params>> mids;
   for (std::uint32_t k = 0; k <= kMaxCapacitiesPerSegment; ++k) {
@@ -7263,10 +7284,10 @@ TEST(HostedProducts, MoreCapacitiesThanAVerdictHoldsAreRefusedSayingTheUnitHosts
       EXPECT_EQ(check_unit(u, w.cls), "");
       continue;
     }
-    EXPECT_FALSE(in.instance);
-    EXPECT_FALSE(in.refusal) << "the resolver's answer, not a defect: with units of their own the frame is made";
-    for (const std::string part : {"L5.readback", "can report 17 capacities", "the unit hosts products, so it is one segment"})
-      EXPECT_NE(in.error.find(part), std::string::npos) << part << ": " << in.error;
+    ASSERT_TRUE(in.instance) << in.error;
+    EXPECT_EQ(in.instance->units.size(), pools + 1);
+    EXPECT_EQ(in.instance->reports.size(), pools);
+    for (const std::string& r : in.instance->reports) EXPECT_NE(r.find("could report 17 capacities"), std::string::npos) << r;
   }
 }
 

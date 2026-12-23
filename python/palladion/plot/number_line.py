@@ -54,11 +54,13 @@ from palladion.geometry.arc import TipableVMobject
 from palladion.geometry.line import Line
 from palladion.mobject import Mobject, Typeset, VGroup, as_point
 from palladion.mobject.handle import MEMBERSHIP, is_view
+from palladion.mobject.in_frame import keeps_with_it
 from palladion.mobject.membership import owner_of
 from palladion.mobject import stepping as _stepping
 from palladion.mobject.stepping import CALL
 from palladion.mobject.owner import Owner
 from palladion.mobject.placement import Placement
+from palladion.mobject.plain_reads import HOOK
 from palladion.mobject.vmobject import VMobject
 from palladion.theme.constants import DEFAULT_ARROW_TIP_LENGTH, DOWN, LEFT, MED_SMALL_BUFF, ORIGIN, OUT, RIGHT, UP
 from palladion.theme.default import current_theme
@@ -198,6 +200,7 @@ def _same_state(a: list, b: list) -> bool:
     return True
 
 
+@keeps_with_it
 class NumberLine(Line):
     """A number line with ticks, an optional tip and numbers (Manim's `NumberLine`).
 
@@ -264,6 +267,7 @@ class NumberLine(Line):
             x_range = [round(-r), round(r), 1]
         elif len(x_range) == 2:
             x_range = [*x_range, 1]
+        self._own_decimals = "num_decimal_places" not in (decimal_number_config or {})  # its author gave none
         if decimal_number_config is None:
             decimal_number_config = {"num_decimal_places": self._decimal_places_from_step(x_range[2])}
 
@@ -338,10 +342,11 @@ class NumberLine(Line):
         if x_range is None:
             r = current_theme().frame_x_radius
             x_range = [round(-r), round(r)]
-        listed = config["numbers_to_include"]
+        listed, wanted = config["numbers_to_include"], config["include_numbers"]
+        wanted = wanted if callable(wanted) else bool(wanted)
         plan = _fit.Plan if view is None else view._plan
         return _fit.LineFit(says, [plan(
-            says, "x_range", int(up), x_range, config, bool(config["include_numbers"]) if listed is None else list(listed),
+            says, "x_range", int(up), x_range, config, wanted if listed is None else list(listed),
             exclude=exclude, choose=_fit.chooses(x_range), smaller="font_size=...")], area)
 
     def _size_to_length(self) -> None:
@@ -491,6 +496,21 @@ class NumberLine(Line):
                 kept[i] = value.copy()
         return value
 
+    def _ends_of_numbers(self):
+        """The placed start and end, where both are kept for the line as it stands: one look at it in place of one
+        for each read of each. None where they are not, or a read of them is to be answered otherwise."""
+        if (not _ON[0] or _IN_CALL or HOOK[0] is not None or "_guard_plain_read" in self.__dict__ or is_view(self)
+                or self._range_view is not None or type(self).number_to_point is not NumberLine.number_to_point):
+            return None
+        kept = _ENDS.get(self)
+        if kept is None or kept[1] is None or kept[2] is None:
+            return None
+        state = _placement_state(self)  # None, too, where its class reads its ends its own way
+        if state is None or not _same_state(kept[0], state):
+            return None
+        HITS[0] += 2
+        return kept[1], kept[2]
+
     _range_view = None
 
     def _follow(self, plan, fit):
@@ -527,12 +547,16 @@ class NumberLine(Line):
             # Manim's shape, a row per number, each converted alone.
             return expr_batch([list(self.number_to_point(n if isinstance(n, Expr) else float(n)))
                                for n in np.asarray(number, dtype=object).reshape(-1)])
+        return self._point_between(number, self.get_start(), self.get_end())
+
+    def _point_between(self, number, start, end):
+        """`number_to_point` of numbers, on the line from `start` to `end`."""
         number = np.asarray(number)
         scalar = number.ndim == 0
         number = self.scaling.inverse_function(number)
         alphas = (number - self.x_range[0]) / (self.x_range[1] - self.x_range[0] + self._over)
         alphas = float(alphas) if scalar else np.vstack(alphas)
-        return interpolate(self.get_start(), self.get_end(), alphas)
+        return interpolate(start, end, alphas)
 
     def _visibility(self, alpha):
         # Endpoint marks stay solid; fade over a tenth of a scene unit just beyond.
@@ -604,7 +628,7 @@ class NumberLine(Line):
         return self._number_mobject(x, direction, buff, font_size, label_constructor, None, **number_config)
 
     def _number_mobject(self, x, direction, buff, font_size, label_constructor, key, **number_config):
-        number_config_merged = merge_dicts_recursively(self.decimal_number_config, number_config)
+        number_config_merged = merge_dicts_recursively(self.decimal_number_config, self._in_full([x], number_config))
         if direction is None:
             direction = self.label_direction
         if buff is None:
@@ -621,9 +645,21 @@ class NumberLine(Line):
             num_mob.shift(_leading_width(num_mob, label_constructor, font_size) * LEFT / 2)
         return num_mob
 
+    def _in_full(self, values, given: dict) -> dict:
+        """`given` with the decimals `values` need, where the author gave none and the line's own
+        are fewer: Manim counts its step's, and writes .5, 1.5 and 2.5 at a step of 1 as 0, 2, 2."""
+        if not self._own_decimals or "num_decimal_places" in given or type(self.scaling) is not LinearBase \
+                or not all(isinstance(v, (int, float, np.number)) for v in values):
+            return given
+        near = self.x_step or max((abs(v) for v in values), default=1.0) or 1.0
+        places = _fit._places(values, near)
+        return {**given, "num_decimal_places": places} if places > self.decimal_number_config.get("num_decimal_places", 2) \
+            else given
+
     def get_number_mobjects(self, *numbers: float, **kwargs) -> VGroup:
         if len(numbers) == 0:
             numbers = self.default_numbers_to_display()
+        kwargs = self._in_full(numbers, kwargs)
         return VGroup([self.get_number_mobject(number, **kwargs) for number in numbers])
 
     def default_numbers_to_display(self) -> list:
@@ -649,10 +685,11 @@ class NumberLine(Line):
             font_size = self.font_size
         if label_constructor is None:
             label_constructor = self.label_constructor
-        kwargs = dict(kwargs)
+        x_values = [x for x in x_values if x not in excluding]
+        kwargs = dict(self._in_full(x_values, kwargs))
         direction, buff = kwargs.pop("direction", None), kwargs.pop("buff", None)
         made = [self._number_mobject(x, direction, buff, font_size, label_constructor, self._part_key("number"),
-                                     **kwargs) for x in x_values if x not in excluding]
+                                     **kwargs) for x in x_values]
         numbers = VGroup(*made)
         self.add(numbers)
         self.numbers = numbers

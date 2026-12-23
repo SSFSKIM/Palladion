@@ -107,7 +107,7 @@ loop::EngineJob prepare(gpu::Device& d, const media::VideoFormat& format, const 
     settings.output_width = format.width;
     settings.output_height = format.height;
     settings.shutter_steps = shutter_steps();
-    require(settings.samples_3d == 4 && settings.view_transform == "AgX film" && settings.output_transform == "sRGB",
+    require(settings.samples_3d == 4 && settings.view_transform.empty() && settings.output_transform == "sRGB",
             "expected 4x AgX to sRGB");
     if (passes) rate::time_nodes(preset);
   }, parts);

@@ -237,6 +237,7 @@ struct Pools {
   bool restart = false;
   U failed = UINT32_MAX, nodes = 0, edges = 0, tickets = 0;
   U carried = 3;  // the views a stored retry carries (check_replay's carried_views)
+  U chunks = 0;   // of triangle numbers, after the records where a kernel shades
 
   void inject(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Instance& instance,
               const PreparedView& view, bool replay) {
@@ -271,8 +272,8 @@ struct Pools {
               ? std::as_bytes(std::span(view.steps).subspan(k, 1))
               : std::as_bytes(std::span(view.records).subspan(std::size_t(k) * view.record_count, view.record_count));
           const auto actual = trace.bytes(rec, i);
-          ASSERT_EQ(actual.size(), expected.size());
-          EXPECT_EQ(std::memcmp(actual.data(), expected.data(), actual.size()), 0) << role << " of step " << k;
+          ASSERT_EQ(actual.size(), expected.size() + (role == "draws" ? chunks * sizeof(abi::Chunk) : 0));
+          EXPECT_EQ(std::memcmp(actual.data(), expected.data(), expected.size()), 0) << role << " of step " << k;
           ++uploads;
         }
       }
@@ -416,6 +417,41 @@ std::string tail32_label(const RegistrySnapshot& r, const std::string& id) {
   for (const auto& p : member->exec.pipelines)
     if (const auto* c = std::get_if<gpu::ComputePipelineDesc>(&p); c && c->label.starts_with("view3d.tail")) return c->label;
   return "no tail";
+}
+
+// Every number leads back to its draw and triangle the way shade.slang takes it, in as few chunks as 32 bits allow.
+TEST(TriangleIds, ANumberLeadsToItsDrawAndTriangle) {
+  using Draws = std::vector<std::pair<std::uint32_t, std::uint32_t>>;
+  const auto check = [](const Draws& draws, std::size_t count) {
+    const TriangleIds ids = number_triangles(draws, count);
+    std::vector<std::pair<std::uint32_t, std::uint64_t>> chunks;  // the draw, and its first triangle there
+    for (const auto& [draw, n] : draws)
+      for (std::uint64_t t = 0; t < n; t += std::uint64_t(1) << ids.bits) chunks.emplace_back(draw, t);
+    EXPECT_EQ(chunks.size(), ids.chunks);
+    for (const auto& [draw, n] : draws) {
+      if (!n) EXPECT_EQ(ids.first[draw], 0u);
+      for (const std::uint64_t t : {std::uint64_t(0), std::uint64_t(n / 2), std::uint64_t(n) - 1}) {
+        if (t >= n) continue;
+        const std::uint64_t id = ids.first[draw] + t;
+        EXPECT_GT(id, 0u);
+        EXPECT_LE(id, UINT32_MAX);
+        const auto [owner, first] = chunks.at((id - 1) >> ids.bits);
+        EXPECT_EQ(owner, draw);
+        EXPECT_EQ(first + ((id - 1) & ((1u << ids.bits) - 1)), t);
+      }
+    }
+    return ids;
+  };
+  EXPECT_EQ(check({}, 0).chunks, 0u);
+  EXPECT_EQ(check({{0, 1}}, 1).bits, 0u);
+  EXPECT_EQ(check({{2, 12}, {0, 1}, {3, 0}, {1, 4096}}, 5).chunks, 3u) << "a chunk each";
+  // One draw has so many triangles that a chunk of its size for every other one would pass 32 bits: they share it out.
+  Draws many{{0, 40'000'000}};
+  for (std::uint32_t k = 1; k < 5000; ++k) many.emplace_back(k, 2);
+  const auto ids = check(many, many.size());
+  EXPECT_LT(ids.bits, 26u);
+  EXPECT_GT(ids.chunks, 5000u);
+  EXPECT_THROW(check({{0, 3'000'000'000u}, {1, 3'000'000'000u}}, 2), std::invalid_argument);
 }
 
 TEST(View3dRecord, TailSortFollowsTheDeviceWithinTheSamePreset) {
@@ -1226,6 +1262,12 @@ void check_rows(const Instance& instance, std::uint64_t bound_ps, bool split, bo
           EXPECT_EQ(pass.name, "tail");
           EXPECT_FALSE(instance.reports.empty());
         }
+        if (pass.name == "addresses") {  // before anything that reads them
+          EXPECT_TRUE(vulkan);
+          EXPECT_EQ(site.tmpl, 0u);
+          EXPECT_EQ(row, 0u);
+          continue;
+        }
         if (pass.name != "resolve") {
           EXPECT_EQ(row, work.height);
           continue;
@@ -1515,6 +1557,7 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
     carried_views = std::min(failed_step, before_pick);
     Pools pools{fault, failed_step, restart};
     pools.carried = carried_views;
+    if (cls == gpu::DeviceClass::VulkanCore) pools.chunks = frame->producers.view->triangle_ids().chunks;
     for (bool replay : {false, true}) {
       SCOPED_TRACE(replay ? "replay" : "original");
       const auto& instance = *inst.instance;
@@ -1536,7 +1579,8 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool contr
       // but carry view 0's opening IDs if their segment succeeded.
       const auto each = sizeof(StepUniforms) + sizeof(DrawRecord) * view.record_count +
                         sizeof(CardGlyph) * view.glyphs.size() + sizeof(float) * view.curves.size() +
-                        sizeof(U) * view.words.size() + 30 * sizeof(U);  // seven guarded counters and diagnostics
+                        sizeof(U) * view.words.size() + 30 * sizeof(U) +  // seven guarded counters and diagnostics
+                        pools.chunks * sizeof(abi::Chunk);
       EXPECT_EQ(attempt.view_stream_bytes, each * (8 - prefix) +
                 (edges_only || (replay && failed_step > 0 && before_pick > 0) ? 0 : sizeof(U) * view.entities.size()));
       EXPECT_EQ(attempt.view_prepares, 0u);

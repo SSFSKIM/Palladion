@@ -27,6 +27,8 @@ equals for moves, scales and stretches. Differences, named:
   reads boxes, and the box of a turned shape is not the turn of its box. So are edits
   of control points (a warp's, AD8), `z_index`, and a change of a collection's
   members, which is not a value of progress (`Add`, `FadeIn`, `FadeOut`).
+- `lag_ratio` starts the letters of one text one after another, and the members of a
+  collection, a text among them whole, where Manim counts every letter of it (`lag.py`).
 - `put_start_and_end_on` and `Line.set_angle` read the line's two ends themselves (its
   own points under its node's world transform captured at the start) and move them
   along Manim's chords, the family following by the similarity that carries the ends
@@ -50,6 +52,7 @@ import functools
 import itertools
 import numbers
 from collections.abc import Mapping, MutableMapping, MutableSequence, Sequence, Set
+from contextvars import ContextVar
 from dataclasses import dataclass
 
 import numpy as np
@@ -68,10 +71,12 @@ from .frame import add, affine_vector
 from . import constant_points as CP
 from . import manim_math as mm
 from .edits import name as _named
+from .lag import is_typeset, lag_index, lag_units
 from . import stepping as _stepping
+from . import style as _style
 from .lowering import _check_move, _composed, _from_current, _placement_changes, _toward, _toward_arc
 from .placement import OWN_READS_LIVE
-from .style import STROKE_WIDTH_UNIT, _one_value, _paint_color, undrawn_field
+from .style import STROKE_WIDTH_UNIT, _is_zero, _one_value, _paint_color, undrawn_field
 from .values import Lin, as_point, fold, is_expr, lin_mid, lin_reduce, point, split_constant
 from .membership import members_now
 from .handle import Mobject
@@ -95,6 +100,7 @@ POINTWISE_FORMS = {"apply_function": "ApplyPointwiseFunction", "apply_complex_fu
 # has its handles rebound to the chain's views, `_Views._make`). A typeset's own paint (`_own_paint`)
 # is copied once: the chain's own record, whose later edits the real one's does not follow.
 VIEW_BOOKKEEPING = frozenset(("_submobjects", "_parents", "_taken_by", "_read_only", "_style", "_background", "_pts",
+                              "_unfilled", "_fill_said",
                               "_points", "_z_index", "_visible", "node", "_vs", "_real", "_ops", "_paint", "_values",
                               "_turned", "_members_seen", "_made_from", "_on_demand", "_drawn_whole",
                               "_members_view", "_own_paint"))
@@ -108,8 +114,10 @@ NODE_ONLY = frozenset((
     "rotate_about_origin", "flip", "stretch", "stretch_about_point", "apply_matrix", "rescale_to_fit",
     "scale_to_fit_width", "scale_to_fit_height", "scale_to_fit_depth", "stretch_to_fit_width",
     "stretch_to_fit_height", "stretch_to_fit_depth", "set_width", "set_height", "set_depth", "match_dim_size",
-    "match_width", "match_height", "match_depth", "replace", "surround"))
+    "match_width", "match_height", "match_depth", "replace", "surround", "place_in"))
 _TOL = 1e-12
+# What `place_in` found where a chain was written, for its calls recorded again (`_replay_views`).
+PLACED_AGAIN: ContextVar = ContextVar("palladion_place_in_again", default=())
 # A surface's fill is its material's (`StyleMixin._set_material`): the paint's name -> the node's property.
 MATERIAL_PAINT = {"fill_color": "base_color", "fill_opacity": "opacity"}
 
@@ -159,6 +167,9 @@ class AnimationBuilder(Animation):
     On the native timeline, shift, turn, stretch and scale map a live place,
     even after the play. To replace it instead, use `mob.animate.move_to(point)`
     (or `set_x` for x alone). An explicit hold resumes the binding at the cut.
+
+    `text.animate(lag_ratio=.2).shift(UP)` starts its letters one after another;
+    `group.animate(lag_ratio=.2)` its members, a text among them one member whole.
     """
 
     _mapped_props = ("translation", "angle", "rotation", "scale")
@@ -186,8 +197,13 @@ class AnimationBuilder(Animation):
 
         real = operand(self.mobject)
         replay = AnimationBuilder(real)(lag_ratio=self.lag_ratio)
-        for name, args, kwargs in self._calls:
-            getattr(replay, name)(*operand(args), **{k: operand(v) for k, v in kwargs.items()})
+        vars(replay)["_made_seq"] = self._made_seq  # the author's line, where `fills` answers
+        token = PLACED_AGAIN.set(tuple(self.__dict__.get("_placed_in", ())))
+        try:
+            for name, args, kwargs in self._calls:
+                getattr(replay, name)(*operand(args), **{k: operand(v) for k, v in kwargs.items()})
+        finally:
+            PLACED_AGAIN.reset(token)
         self._views = replay._views
         self._views.builder = self
         self._ends_nodes = replay._ends_nodes
@@ -206,6 +222,7 @@ class AnimationBuilder(Animation):
         it (`_own_paint_read_before`)."""
         self._collapsed_owners(compiler)
         self._own_paint_read_before(compiler)
+        refuse_filled_since(compiler, self, self._left_unfilled(), "`.animate.set_opacity`", chain=True)
         for node in dict.fromkeys(self._ends_nodes):
             for w in compiler.writers(node, "geometry"):
                 if w is not self and not compiler.before(self, w):
@@ -214,6 +231,11 @@ class AnimationBuilder(Animation):
                         f"`.animate.put_start_and_end_on` (or `set_angle`) of {self.mobjects[0]!r} reads its ends from "
                         f"its own points, and {type(w).__name__}{where} writes its geometry before it or beside it: "
                         "the ends it read are not where the line is. Write the ends' change before the geometry's")
+
+    def _left_unfilled(self) -> list:
+        """The handles whose fill a `set_opacity` of the chain left alone."""
+        return [v._real for v in self._views.views.values()
+                if v.__dict__.get("_unfilled") and "stroke_opacity" in v._paint and "fill_opacity" not in v._paint]
 
     def _collapsed_owners(self, compiler) -> None:
         """Refuses an edit of a member whose owners' map is singular when it starts: a node
@@ -414,6 +436,10 @@ class AnimationBuilder(Animation):
         if layout is not None and layout(name):
             def pose(*args, **kwargs):
                 self._guard_recording(name)
+                if self.lag_ratio:
+                    raise NotImplementedError(
+                        f"`.animate(lag_ratio={self.lag_ratio:g}).{name}(...)` on {real!r}: a layout moves all its items to "
+                        "their new places together, so a lag starts nothing later; give it none")
                 self._pose_members(name, args, kwargs)  # asks presence first: a refusal records nothing
                 args, kwargs = _recorded(args), _recorded(kwargs)  # the values of this call, not the author's objects
                 self._layout_calls.append((name, args, kwargs))
@@ -425,12 +451,21 @@ class AnimationBuilder(Animation):
             return pose
         if name in FAMILY_METHODS:
             raise _membership(real, name)
-        if self.lag_ratio and "_order" not in self.__dict__:  # the family as Manim's target copy has it, for
-            # lag_ratio only: an equation's glyphs are not declared for a chain that does not stagger
-            _resolve_family(self._views.view(real))
-            self._order = [m._real for m in self._views.view(real).family_members_with_points()
-                           if not (m._real._owns_members() and m._real._carries())]  # drawn parts, no carrier
-        method = getattr(self._views.view(real), name)  # AttributeError, as Manim's getattr on the target
+        if name == "place" and not hasattr(type(real), name):
+            raise AttributeError(f"`.animate.place(...)` of {real!r}: in motion `area.place(mob)` is "
+                                 "`mob.animate.place_in(area)`", name=name, obj=self)
+        subject = real
+        if self.lag_ratio:  # what the lag goes over (`lag.lag_units`), taken once: the family as Manim's
+            # target copy has it; an equation's glyphs are not declared for a chain that does not stagger
+            if "_order" not in self.__dict__:
+                self._order = [m for m in lag_units(real) if is_typeset(m) or not (m._owns_members() and m._carries())]
+            if is_typeset(real) and (name in NODE_ONLY or name == "set"):  # the letters move one after another, as their collection
+                if "_letters" not in self.__dict__:
+                    from .collection import VGroup
+
+                    self._letters = VGroup(*self._order)
+                subject = self._letters
+        method = getattr(self._views.view(subject), name)  # AttributeError, as Manim's getattr on the target
         if not callable(method):
             raise TypeError(f"`.animate.{name}`: {name} of {type(real).__name__} is not a method: call one of its "
                             "methods")
@@ -652,17 +687,17 @@ class AnimationBuilder(Animation):
 
         self._local_placements = set()
         ordered = self.__dict__.get("_order", [])
-        count = len(ordered)
+        count, place = len(ordered), lag_index(ordered)
         out: list[Change] = []
         painted = []  # (view, its index): views whose paint may be drawn by other nodes
         for h in self._chain_order():
             v = self._views.views[id(h)]
             if self.lag_ratio and count > 1 and v._ops and h._owns_members() and h._carries() \
-                    and any(m is not h for m in h.get_family() if any(m is o for o in ordered)):
+                    and id(h) not in place and any(id(m) in place for m in h.get_family()):
                 raise NotImplementedError(f"`.animate(lag_ratio=...)` staggers the members of {h!r}, whose node carries "
                                           "them as one: one transform cannot stagger what it carries; animate it "
                                           "without a lag_ratio, or stagger animations of its own members")
-            index = next((i for i, m in enumerate(ordered) if m is h), 0)
+            index = place.get(id(h), 0)
             out.extend(v._changes(self, index, count))
             if v._ops and not v.__dict__.get("_fixed_pivot") and all(op[0] == "affine" for op in v._ops):
                 self._local_placements.add(id(h.node))
@@ -734,20 +769,6 @@ def _family_ids(real) -> set:
     return family
 
 
-def _resolve_family(v) -> None:
-    """Every handle of a view's family that declares members on demand declares them (a
-    stagger orders the drawn members throughout the family)."""
-    stack, seen = [v], set()
-    while stack:
-        x = stack.pop()
-        if id(x) in seen:
-            continue
-        seen.add(id(x))
-        if x.__dict__["_on_demand"] or x._real.__dict__.get("_lazy"):
-            x._resolve_for_view()
-        stack.extend(x._submobjects)
-
-
 def _declares_on_demand(real) -> bool:
     return type(real)._resolve_for_view is not Mobject._resolve_for_view
 
@@ -809,6 +830,18 @@ class _Views:
             v = self._make(handle)
         return v
 
+    def fills(self, real) -> bool:
+        """Whether `real` has a fill for what these views record (`_View._fills`)."""
+        return fills(real, getattr(self.builder, "_made_seq", None))
+
+    def says_fill(self, real, filled: bool, *, shown: bool) -> None:
+        """What these views record gives `real` a fill or takes it; `shown`: writes the one it has. Kept at
+        the chain's line, for the lines after it (`fills`) and the updaters that run after it
+        (`animation.fill_spans`)."""
+        line = getattr(self.builder, "_made_seq", None)
+        if line is not None and not (shown and real._made_filled() and not real.__dict__.get("_fill_said")):
+            say_fill(real, line, filled)
+
     def viewed(self, arg):
         """An argument as a method of a view takes it: a handle (or a list of them) as its view."""
         from .handle import Mobject
@@ -836,6 +869,7 @@ class _Views:
         d.pop("_taken_by", None)
         d.pop("_read_only", None)  # its edits are recorded: a clip on a read-only node is the compile's to refuse
         d.pop("_members_view", None)  # the real handle's bound list: the view binds its own when read
+        d.pop("_unfilled", None)  # asked of the real one, at the chain's line (`_View._fills`)
         for k in ("_style", "_background"):
             if k in d:
                 d[k] = dict(d[k])
@@ -865,11 +899,16 @@ class _Views:
         """The view's attributes from the real handle's `d`, each handle in them as its
         view (named, nested and keyed members, `self.icon`, VDict's), but those unchanged
         since `made` (what the view last copied)."""
-        family = _family_ids(real)
+        family, mine = None, v.__dict__
         for k, val in d.items():
-            if k not in VIEW_BOOKKEEPING and (k not in made or made[k] is not val):
-                v.__dict__[k] = val if type(val) in _HOLDS_NOTHING else self._rebound(val, None if not k.startswith("_") else family)
-        v.__dict__["_made_from"] = dict(real.__dict__)
+            if type(val) in _HOLDS_NOTHING:
+                if mine.get(k, v) is not val and k not in VIEW_BOOKKEEPING and (k not in made or made[k] is not val):
+                    mine[k] = val
+            elif k not in VIEW_BOOKKEEPING and (k not in made or made[k] is not val):
+                if family is None and k.startswith("_"):
+                    family = _family_ids(real)
+                mine[k] = self._rebound(val, family if k.startswith("_") else None)
+        mine["_made_from"] = dict(real.__dict__)
 
     def _catch_up(self, v) -> None:
         """A view of a handle whose members are declared on demand, after the real one
@@ -1474,6 +1513,13 @@ class _View:
             m._affine_own(*m._affine_in(lambda points: points, L, about, local_pivot=local_pivot))
         return self
 
+    def place_in(self, area, align=C.UL, *, breaks=None):
+        """What `area.place(mob, align)` does at rest, in motion (`layout.moving_in`)."""
+        from palladion.layout.moving_in import record
+
+        record(self, area, align, breaks)
+        return self
+
     def flip(self, axis=C.UP, *, about_point=None, about_edge=None):
         """Manim's flip under `.animate` interpolates the points along chords: a flip about an
         axis in the plane along x or y is a stretch by -1 across both other axes (z too, which
@@ -1499,6 +1545,21 @@ class _View:
         is read (a typeset's would centre its real node on its ink)."""
         raise _membership(self._real, "add_background_rectangle", ".animate" if self._vs.builder is not None
                           else ".live")
+
+    def _fills(self) -> bool:
+        """Whether it has a fill where the chain stands: as the chain last said, else as the lines
+        before it leave it."""
+        if "_unfilled" not in self.__dict__:
+            self.__dict__["_unfilled"] = not self._vs.fills(self._real)
+        return not self.__dict__["_unfilled"]
+
+    def _say_fill(self, filled: bool) -> None:
+        filled = filled or not self._stroked()  # hidden, not left to its stroke (`StyleMixin._made_filled`)
+        self.__dict__["_unfilled"] = not filled
+        self._vs.says_fill(self._real, filled, shown=_style._SHOWING)
+
+    def _stroked(self) -> bool:
+        return not _is_zero(self._paint["stroke_width"]) if "stroke_width" in self._paint else self._real._stroked()
 
     # A paint of the handle alone (`family=False`) on one whose members are declared on
     # demand: Manim's has no points of its own, so the paint stays its own, drawn by none
@@ -1749,6 +1810,8 @@ class _View:
             if material:
                 name = MATERIAL_PAINT[name]
                 if name == "base_color":
+                    if self.node.color_by is not None:  # its colours give way to the one
+                        out.append(("color_by_share", (0.0,)))
                     target = tuple(srgb_to_linear(target))
             out.append((name, target))
         return out
@@ -1757,6 +1820,54 @@ class _View:
         """The paint this view recorded, written on `node` (one that draws the handle's
         paint, `Mobject._paint_nodes`), each from that node's own value at the start."""
         return _toward_changes(builder, index, count, node, self._paint_targets())
+
+
+def fills(real, line: int | None = None) -> bool:
+    """Whether `real` has a fill for the item made at `line` (its `_made_seq`; None: as the script
+    stands): as the last item made before it says (`_View._say_fill`, a `Transform`'s target), else as it
+    was made. Asked again at the build it answers the same, whatever the script says later."""
+    said = real.__dict__.get("_fill_said", {})
+    before = [at for at in said if line is None or at < line]
+    return said[max(before)] if before else real._made_filled()
+
+
+def say_fill(real, line: int, filled: bool) -> None:
+    """The item made at `line` gives `real` a fill, or takes it."""
+    real.__dict__["_fill_said"] = {**real.__dict__.get("_fill_said", {}), line: filled}
+
+
+def _line_of(site) -> str:
+    return f"{site[0].rsplit('/', 1)[-1]}:{site[1]}" if site and site[1] else "its line"
+
+
+def refuse_filled_since(compiler, item, handles, what: str, *, chain: bool = False) -> None:
+    """Refuses `item`, which gives `handles` an opacity and was written while they had no fill, where one of
+    them has a fill when it plays: that fill would keep the opacity it has."""
+    from palladion.morph.results import Result
+
+    both = "`.animate.set_stroke(opacity=...).set_fill(opacity=...)`"
+    for h in handles:
+        if not h._paints() or (steps := compiler.steps_about(h.node, "fill_opacity", item)) is None:
+            continue  # an updater writes its fill all through the item, whatever the item says of it
+        met, after = steps
+        if met:
+            held = compiler.held_since(h.node, "fill_opacity", met, at=item)
+        else:
+            base = {"base": h.paint("fill_opacity")} if isinstance(h, Result) else {}
+            held = compiler.held(h.node, "fill_opacity", at=item, beyond=len(after), **base)
+        if met and held is None:
+            of = "that shape" if chain and h is not item.mobjects[0] else "it"
+            raise NotImplementedError(
+                f"{what} of {h!r}, which was made without a fill, would leave the one that the updater at "
+                f"{_line_of(met[-1][-1])} has given it as it is. " + (
+                    f"To change that fill too, say both, in a chain of {of} alone: {both}; to leave it, "
+                    "`.animate.set_stroke(opacity=...)`" if chain else
+                    "Say first what its fill is, in a play before this one: "
+                    "`scene.play(shape.animate(run_time=0).set_fill(opacity=...))`"))
+        if held is not None and held[0] > 0:
+            raise NotImplementedError(
+                f"{what} of {h!r} was written while it had no fill, and it has one, of opacity {held[0]:g}, when this "
+                f"plays. Write the line after the one that fills it{f', or say both here: {both}' if chain else ''}")
 
 
 def _keeps_own_paint(real) -> bool:
@@ -1920,7 +2031,7 @@ class _LiveView(_View):
                         f"{self._real!r} itself (before the timeline), or write its `.animate` form on the timeline")
 
     _shift_own = _affine_own = _frame_edit = _set_members = _lower_to_node = _set_tracked = _refuse_points = _refuse
-    put_start_and_end_on = set_angle = _kernel_put_start_and_end_on = _kernel_set_angle = _refuse
+    put_start_and_end_on = place_in = set_angle = _kernel_put_start_and_end_on = _kernel_set_angle = _refuse
 
     # `.live`'s reads of the engine, refused in a stepped bake's call when they run: a view made
     # before the call (a saved `m.live.get_center`) reads the source alone, around the call's edits

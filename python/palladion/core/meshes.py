@@ -6,9 +6,9 @@ import math
 
 import numpy as np
 
-from palladion.expr import call_site
+from palladion.expr import call_site, packed
 
-SMOOTH = math.radians(30)  # `smooth=True`: what a modeller's "shade smooth by angle" starts from
+SMOOTH = math.radians(30)  # `normals="smooth"`: what a modeller's "shade smooth by angle" starts from
 
 
 def refuse(message: str):
@@ -18,9 +18,19 @@ def refuse(message: str):
     raise DiagnosticError("SURFACE_MESH_INVALID", message, file, line)
 
 
+def as_array(values, width: int) -> np.ndarray:
+    """`np.asarray(values)`, quicker for a list of numbers or of rows of `width` of them."""
+    got = packed(values, width) if type(values) is list else None
+    if got is None:
+        return np.asarray(values)
+    data, ints, in_rows = got
+    a = np.frombuffer(data, np.int64 if ints else np.float64)
+    return a.reshape(-1, width) if in_rows else a
+
+
 def numbers(values, what: str, each: int, of: str) -> np.ndarray:
     """`values` as float64 rows of `each`, finite."""
-    a = np.asarray(values)
+    a = as_array(values, each)
     if a.dtype == object or not np.issubdtype(a.dtype, np.number) or np.issubdtype(a.dtype, np.complexfloating):
         raise TypeError(f"{what}: a numeric array (the package stores numbers, never objects)")
     if a.size % each or (a.ndim > 1 and a.shape[-1] != each):
@@ -33,7 +43,7 @@ def numbers(values, what: str, each: int, of: str) -> np.ndarray:
 
 
 def triangles(indices, vertices: int) -> np.ndarray:
-    a = np.asarray(indices)
+    a = as_array(indices, 3)
     if a.dtype == object or not (np.issubdtype(a.dtype, np.integer) or a.size == 0):
         raise TypeError("indices: an array of whole numbers, three vertices a triangle")
     if a.size % 3 or (a.ndim > 1 and a.shape[-1] != 3):
@@ -67,15 +77,15 @@ def author_normals(normals, positions: np.ndarray, tri: np.ndarray) -> np.ndarra
     n = numbers(normals, "normals", 3, "x, y, z for each position")
     if len(n) != len(positions):
         refuse(f"Surface(normals=...) has {len(n)} normals for {len(positions)} positions: give one for each. A corner "
-               "that needs a normal on each side of a crease is a position written twice, or give smooth= instead "
-               "and have them computed")
+               "that needs a normal on each side of a crease is a position written twice, or give "
+               'normals="smooth" and have them computed')
     n = _unit(n)
     face = _faces(positions, tri)
     used = np.unique(tri[face.any(1)])  # a vertex of triangles without area alone lights nothing
     zero = used[~n[used].any(1)]
     if zero.size:
         refuse(f"Surface(normals=...)[{zero[0]}] is zero, and a normal has a direction: leave normals= out, or give "
-               "smooth= to have them computed")
+               'normals="smooth" to have them computed')
     # A triangle's front is the side it runs counter-clockwise on, and shading turns a normal over on the back.
     # Clearly most: a shell given with both its sides has as many on either.
     agree = np.einsum("ij,ij->i", face, n[tri].sum(1))
@@ -86,15 +96,11 @@ def author_normals(normals, positions: np.ndarray, tri: np.ndarray) -> np.ndarra
     return n
 
 
-def crease_angle(smooth) -> float | None:
-    if smooth is None or smooth is False:
-        return None
-    if smooth is True:
-        return SMOOTH
-    angle = float(smooth)
+def crease_angle(crease) -> float:
+    angle = SMOOTH if crease is None else float(crease)
     if not 0 < angle <= math.pi:
-        refuse(f"Surface(smooth={smooth!r}): the sharpest crease drawn smooth, in radians, above 0 and up to pi "
-               "(True for 30 degrees)")
+        refuse(f"Surface(crease={crease!r}): the sharpest crease drawn smooth, in radians, above 0 and up to pi "
+               "(30 degrees unless stated)")
     return angle
 
 
@@ -177,7 +183,7 @@ def smoothed(positions: np.ndarray, tri: np.ndarray, angle: float) -> tuple[np.n
     tri = tri[(np.abs(side).max(2) > near).all(1)]  # one with two corners in one place is an edge
     face = _faces(positions, tri)
     if not face.any():
-        refuse("Surface(smooth=...): no triangle of the mesh has an area, so none has a normal")
+        refuse('Surface(normals="smooth"): no triangle of the mesh has an area, so none has a normal')
     count = 3 * len(tri)
     start, end = tri.reshape(-1), np.roll(tri, -1, 1).reshape(-1)
     of, flat = np.repeat(np.arange(len(tri)), 3), _unit(face)
