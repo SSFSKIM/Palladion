@@ -1672,7 +1672,8 @@ class GraphMethods:
         fifths of the x axis, where it is not given). `x_range=(low, high)` says where it starts and
         ends in x instead, `(x.value - 1, x.value + 1)` or the whole of the axis. It is the tangent of
         the curve as drawn, on axes of any units and scales, and stands upright where the curve does.
-        Its middle is `ax.i2gp(x, graph)`. On a parametric or polar plot `x` is the parameter.
+        Its middle is `ax.i2gp(x, graph)`. On a parametric or polar plot `x` is the parameter. On a
+        `LiveRange` it is cut where the axes end, as the curve is.
 
         `tangent.slope` is dy/dx in the axes' units, a number to show or to compute with."""
         reader = _line_reader(graph, self, "get_tangent_line")
