@@ -980,6 +980,12 @@ std::string Engine::failureText(JobId job) {
   return core_.failureText(job);
 }
 
+std::optional<std::uint32_t> Engine::failedAt(JobId job) {
+  std::lock_guard l(coreM_);
+  const auto at = core_.failedAt(job);
+  return at && at->first == 0 ? std::optional(at->second) : std::nullopt;
+}
+
 void Engine::read(const std::function<void(const Core&)>& f) const {
   std::lock_guard l(coreM_);
   f(core_);
@@ -1341,7 +1347,7 @@ void Engine::dropHolds(AttemptId att, KeptSet kept) {
   if (ended) reapDue();
 }
 
-void Engine::failJob(JobId job, Failure f, const std::string& text) {
+void Engine::failJob(JobId job, Failure f, const std::string& text, const Effect* at) {
   JobRt* j = nullptr;
   {
     std::lock_guard l(eM_);
@@ -1356,6 +1362,7 @@ void Engine::failJob(JobId job, Failure f, const std::string& text) {
   x.job = job;
   x.value = std::uint64_t(f);
   x.text = text;
+  if (at) x.flag = true, x.stream = at->stream, x.pos = at->pos;
   post(x);
 }
 
@@ -2333,7 +2340,7 @@ void Engine::execPool(const Effect& e) {
         if (!refusal.empty()) {
           if (fault) ++faults_;
           // Failed here, and never told to the core as described: an attempt at it could wait for a surface or room.
-          failJob(e.job, Failure::Instantiation, "position " + std::to_string(e.pos) + ": " + refusal);
+          failJob(e.job, Failure::Instantiation, "position " + std::to_string(e.pos) + ": " + refusal, &e);
           return;
         }
       }
@@ -3299,7 +3306,7 @@ void Engine::doCommit(StreamRt& s, const Effect& e) {
   c.ns = now();
   // What the consumer would read is another frame's or none: the job ends by name, and the sink never hears of it.
   if (notGiven)
-    failJob(e.job, Failure::Sink, "position " + std::to_string(e.pos) + ": its surface was not given to the sink: " + *notGiven);
+    failJob(e.job, Failure::Sink, "position " + std::to_string(e.pos) + ": its surface was not given to the sink: " + *notGiven, &e);
   post(c);
   if (c.commit != CommitResult::Done) return;
   if (notGiven) {

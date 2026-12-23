@@ -27,7 +27,8 @@ class PresentChunks final : public ChunkPath {
  public:
   explicit PresentChunks(const ChunkAsk& a)
       : a_(a), g_(gpu()), errors_(backend_errors(g_)), preset_(resolve_preset(g_, a.settings)) {
-    m_.format = video_format(a.package, *preset_.table.settings, a.job);
+    if (a.packages.size() != 1) throw JobError(std::string(a.job) + ": the present renderer draws one package's chunks at a time");
+    m_.format = video_format(a.packages[0].facts.rate, *preset_.table.settings, a.job);
     m_.format.bits = a.bits;  // the stream's: its pictures have 8
     m_.stream = a.sink == "hardware" ? media::streamSettings(g_.device->caps().backend, hardware(m_.format))
                                      : media::streamSettings(lossless(m_.format));
@@ -45,6 +46,10 @@ class PresentChunks final : public ChunkPath {
 
   ChunkCounts draw(const ChunkOrder& order, ir::Diagnostics& d) override {
     const bool hard = a_.sink == "hardware";
+    const std::unique_ptr<dl::PackageFrames> package = dl::PackageFrames::open(a_.packages[0].file.path, d);
+    if (!package || package->container().package_hash != a_.packages[0].file.hash)
+      throw JobError(std::string(a_.job) + ": the package at " + a_.packages[0].file.path.string() +
+                     (package ? " is another one than its video was planned from" : " cannot be opened"));
     dl::RenderDelegate& delegate = delegate_for(g_, preset_, d);
     const std::optional<dl::FrameCache> cache = cache_of(a_.q, order.cache, m_.render_epoch);
     dl::RenderOptions opts = render_options(g_, errors_, m_.render_epoch, cache);
@@ -91,7 +96,7 @@ class PresentChunks final : public ChunkPath {
       if (sink && encode_sink_wrapper()) sink = encode_sink_wrapper()(std::move(sink));
       if (sink) return;
       const std::string why = std::string(a_.job) + ": no " + a_.sink + " sink on this device: " + error;
-      if (m_.format.bits == 10) throw LoopRefusal(why, true);  // one of 8 bits may open
+      if (m_.format.bits == 10) throw LoopRefusal(why, 0, true);  // one of 8 bits may open
       throw JobError(why);
     };
     const auto close_sink = [&] {
@@ -112,7 +117,7 @@ class PresentChunks final : public ChunkPath {
         if (!sink) open_sink(i, hard ? order.files.size() : i + 1);
         frames.resize(std::size_t(c.count));
         for (std::int64_t f = 0; f < c.count; ++f) frames[std::size_t(f)] = c.first + f;
-        const dl::RenderStats s = dl::render_frames(delegate, a_.package, frames, [&](const dl::FrameResult& f) {
+        const dl::RenderStats s = dl::render_frames(delegate, *package, frames, [&](const dl::FrameResult& f) {
           c.sources.push_back(f.source == dl::FrameSource::Rendered ? W::ChunkFrameSource::Rendered
                               : f.source == dl::FrameSource::Reused ? W::ChunkFrameSource::Reused
                                                                     : W::ChunkFrameSource::Cached);
@@ -140,7 +145,7 @@ class PresentChunks final : public ChunkPath {
       sink.reset();
       feed.release();
       drop_renderers_on_backend_errors(g_, errors_);
-      if (const auto* refusal = dynamic_cast<const LoopRefusal*>(&e)) throw LoopRefusal(refusal->what(), refusal->of_bits);
+      if (const auto* refusal = dynamic_cast<const LoopRefusal*>(&e)) throw LoopRefusal(refusal->what(), refusal->package, refusal->of_bits);
       throw JobError(e.what());
     }
     refuse_on_backend_errors(g_, errors_, a_.job);
