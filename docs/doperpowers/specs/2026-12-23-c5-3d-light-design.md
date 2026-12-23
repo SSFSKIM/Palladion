@@ -18,8 +18,8 @@ It is also where the engine's shading gets the form that later steps need: refle
 - [x] (2026-12-23) `L6`'s first form: the four scenes on the SDK, moving, with today's light (draft #805). 1080p / 4K frames a second as whole files without blur: classroom 814 / 336, ripple 886 / 391, diorama 468 / 149, gearbox 478 / 123 (the last to be taken again).
 - [x] (2026-12-23) Architectural review, once: sound, ten places of the text changed (what a kept product covers, lamps per shutter step, the blur's own part, the defaults as a table, the material as a description of scattering).
 - [x] (2026-12-23) `L1`'s first half: the three looks through the preset and `--look`, film by default (#806, frozen at 004ed50f6, in the 47th landing's tree). Every look is within one 8-bit code of its reference on the L4; Metal is run with the landing's tree.
-- [x] (2026-12-23) `L5`'s functions, before their use: `shaders/light/lamps.slang` on `c5/lamps` holds the scattering, a sun with a width and rectangle lamps, with today's lamps to the same bits. Beside a brute-force picture the rectangles cannot be told apart by eye. Three rectangles cost about 0.25 ms at 1080p on an L4 that others were using, to be timed again on a quiet one. A review then found faults (a rectangle with an edge in the surface's plane went black at some points; a sun with a width was wrong at low views), which are being fixed; `L3` waits for that head.
-- [ ] `L2`: a mesh's own or smooth normals and the stand-in lamps (#803); colour by value, with height as a formula surface's default (#810, on schema 40's branch). Both reviewed once; the fixes are in test. Not begun: the thin lines, a formula as the value, values and colours for each vertex.
+- [x] (2026-12-23) `L5`'s functions, before their use: `shaders/light/lamps.slang` on `c5/lamps` holds the scattering, a sun with a width and rectangle lamps, with today's lamps to the same bits. Beside a brute-force picture the rectangles cannot be told apart by eye. Three rectangles cost about 0.25 ms at 1080p on an L4 that others were using, to be timed again on a quiet one. A review then found faults (a rectangle with an edge in the surface's plane went black at some points; a sun with a width was wrong at low views), all fixed at 4d97cca70 (#813, for the 48th). On an M2 Pro three rectangles cost 2.3 ms at 1080p, where the study had assumed 0.9; the reason is not known yet.
+- [ ] `L2`: a mesh's own or smooth normals and the stand-in lamps (#803); colour by value, with height as a formula surface's default (#810, on schema 40's branch). Both reviewed once and fixed; #803 is in the 47th's tree, #810 is the base of schema 41. Not begun: the thin lines, a formula as the value, values and colours for each vertex.
 - [ ] The shadow comparison: drawn, being timed on the L4.
 
 ## Acceptance
@@ -89,12 +89,12 @@ It is also where the engine's shading gets the form that later steps need: refle
 | The author states | Light | Shadow and fill |
 |---|---|---|
 | No lamp | the clean set | the set's own |
-| A lamp | that lamp | it casts; an automatic fill, darkened by occlusion (`fill=0` turns it off) |
+| A lamp | that lamp | it casts; an automatic fill, darkened by occlusion (`fill_light=0` turns it off) |
 | A lamp and `Light(kind="environment")` | both; the environment is a sky equal on all sides | the lamp casts, occlusion darkens the sky; no automatic fill |
 | `Light(kind="environment")` alone | that sky | occlusion darkens it |
 | A sky with a direction, or a fill | what is stated | occlusion darkens it; no automatic fill |
 
-  Today's picture comes back with `look="soft"`, a lamp that does not cast, occlusion off, `fill=0`, and a stated colour without lines on a formula surface. Film contrast ships first, by the owner's ruling. Every other default changes with the part that brings it, named in that landing's note.
+  Today's picture comes back with `look="soft"`, a lamp that does not cast, occlusion off, `fill_light=0`, and a stated colour without lines on a formula surface. Film contrast ships first, by the owner's ruling. Every other default changes with the part that brings it, named in that landing's note.
 
 ### Advisory: the shape of the work
 
@@ -164,32 +164,32 @@ After this step, in the study's order: reflections by ray, water and glass, ligh
 
 ## Schema 41: the proposed shape
 
-Proposed by `3d-light`, 2026-12-23; read by palladion-e4, incremental-animation and palladion-architecture-design, whose remarks are in it; the names wait for C3-Manim-Advisor. It follows schemas 39 (motion blur's options) and 40 (2D paints). The surfaces' half is below, from `L2`.
+Proposed by `3d-light`, 2026-12-23; read by palladion-e4, incremental-animation and palladion-architecture-design, whose remarks are in it; the names are settled with C3-Manim-Advisor. It follows schemas 39 (motion blur's options) and 40 (2D paints). The surfaces' half is below, from `L2`.
 
 **In the package.** `LightKind` gains `Rectangle`, `Sky` and `Fill`.
 
 | Kind | Animated properties | Constant fields | What it is |
 |---|---|---|---|
-| `Directional` (today's) | direction by its rotation, colour, illuminance in lux | `angle`, the disc's width in radians, 0.0093 (the real sun) when absent | a sun |
+| `Directional` (today's) | direction by its rotation, colour, illuminance in lux | `angular_size`, the disc's width in radians, 0.0093 (the real sun) when absent | a sun |
 | `Environment` (today's) | colour, scale | | a sky equal on all sides |
 | `Rectangle` | place, direction and size by its transform (its scale counts), colour, `Power` in lumens (a property of its own; `Illuminance` stays lux) | `width`, `height` in metres; `two_sided` | a softbox: it shines along its local -Z, with the same luminance everywhere on it. The power is the whole lamp's, so `two_sided` splits it |
 | `Sky` | the colours overhead, at the horizon and below it, and a scale | | light that depends on height above the horizon alone, so that what a matte or a rough surface gets from it is a function of one number and needs no cube map |
 | `Fill` | colour, scale | | an artist's light, equal on all sides, darkened by near occlusion only; a path tracer leaves it out |
 
-- `Light.casts` and `Surface.casts`: true unless stated.
+- `Light.casts_shadows` and `Surface.casts_shadows`: true unless stated.
 - `Composition` gains `look`, an enum (`Film` when absent).
 - An automatic fill has two halves. The surfaces' half is constant over the scene: the area-weighted mean of their base colours and their area, taken at build from the whole scene as it stands at its start, and stored with the `Fill`. The lamps' half is read in each frame: the evaluator multiplies the stored half by the light the lamps give at that instant, so that the fill dims with a lamp that dims and is gone when the last one is off. The frame's description holds the resulting colour as a plain `Fill`. The surfaces' half is found before a build of one frame leaves anything out, so a frame drawn alone has the film's fill. A colour found from a picture would make every frame depend on that picture's instant, and an edit there would leave stale frames under unchanged keys. If the closed form looks wrong on the four scenes, the author's stated colour is the way out, not a picture.
 - Suns and rectangles count towards the limit of eight; the sky and the fill do not. At most one sky or one environment, not both, and one fill. A picture as a sky comes with textures.
 - Bounds, refused by name: width and height finite and above 0, a sun's angle at least 0, a rectangle under a transform with shear. Its size follows its transform's scale, a parent's included.
 - A look at an output with high dynamic range is refused by name until `C4` defines it there: Khronos PBR Neutral is a curve for ordinary screens.
-- A kind that no renderer draws yet is refused by name until its part lands. The landing that starts to draw shadows moves the render epoch, since `casts` is true by default and the keys would otherwise serve frames without shadows.
+- A kind that no renderer draws yet is refused by name until its part lands. The landing that starts to draw shadows moves the render epoch, since `casts_shadows` is true by default and the keys would otherwise serve frames without shadows.
 
 **In the frame description** (`NX1`; palladion-e4 read it on 2026-12-23).
 
-- Each lamp, sky and fill holds its distinct values within the shutter in order of first appearance, and each step names one of them for each lamp. A lamp with one entry is still, so motion blur can tell which lamp of eight moved. A step's hash covers the values it names, never their index, so two steps are equal exactly when their lamps are, and a still view is still drawn once a frame. An entry has the transform as a whole matrix (a rectangle can turn within the shutter), the colour and the power. Kind and constants (`angle`, `width`, `height`, `two_sided`, `casts`) stand once, outside the sets.
-- What an author left out is resolved before anything is hashed: the sun's width, `casts`, the look, the automatic fill. That a fill is automatic is kept in the package for tools and left out of the description.
+- Each lamp, sky and fill holds its distinct values within the shutter in order of first appearance, and each step names one of them for each lamp. A lamp with one entry is still, so motion blur can tell which lamp of eight moved. A step's hash covers the values it names, never their index, so two steps are equal exactly when their lamps are, and a still view is still drawn once a frame. An entry has the transform as a whole matrix (a rectangle can turn within the shutter), the colour and the power. Kind and constants (`angular_size`, `width`, `height`, `two_sided`, `casts_shadows`) stand once, outside the sets.
+- What an author left out is resolved before anything is hashed: the sun's width, `casts_shadows`, the look, the automatic fill. That a fill is automatic is kept in the package for tools and left out of the description.
 - The look is a value of the view section that the composite alone reads. It is in the frame key and not in the 3D scene's section or the view node's hash, so another look costs one composite and draws no view again.
-- What a frame cannot show holds one value: without scene-referred 3D the look is a fixed one, and there are no lamps, no sky and no fill; ink's `casts` is fixed too. So another look keys no 2D frame again.
+- What a frame cannot show holds one value: without scene-referred 3D the look is a fixed one, and there are no lamps, no sky and no fill; ink's `casts_shadows` is fixed too. So another look keys no 2D frame again.
 - Whether a surface casts is a value of its draw. It leaves the camera view's hash once shadows are products of their own.
 
 **The surfaces' half** (`L2`; built on `c5/surface-value`, #810, with a provisional number). The exact fields and rules are in that branch's plan, `docs/doperpowers/plans/2026-12-23-p1-c5-l2-colour-by-value.md`; in short:
@@ -202,7 +202,7 @@ Proposed by `3d-light`, 2026-12-23; read by palladion-e4, incremental-animation 
 
 **Which look wins.** The command's `--look`, then the shot's own, then its film's, then `film`. A film's look is written at build into each shot that states none, so a shot drawn alone looks as it does in the film. The preset's `view_transform` is then empty unless somebody asks for another, or it would beat every package.
 
-**What an author writes** (names to be settled): `Light(kind="rectangle", size=(3, 2))`, `lamp.aim(at=point, illuminance=3)`, which finds the rotation and the power that give 3 lux there, `Light(kind="sky", color=..., horizon=..., ground=...)`, `Light(kind="fill", color=...)`, `Scene(look="vivid")`, `surface.casts = False`.
+**What an author writes** (names settled with C3-Manim-Advisor, 2026-12-23): `Light(kind="rectangle", size=(3, 2))`; `Light(kind="directional", angular_size=...)`; `lamp.aim(point, illuminance=3)`, which turns a lamp to the point and, for a rectangle, finds the power that gives 3 lux there, once, for where both stand at that call (a live point is refused by name); `Light(kind="sky", color=..., horizon=..., ground=...)`, where `color` is the colour overhead and the other two follow from it when left out; `Light(kind="fill", color=...)`; `Scene(look="vivid", fill_light=0)`; `casts_shadows=False` on a surface or a lamp; `Surface(normals="smooth" | "flat" | an array, crease=...)`, which replaces the `smooth=` of the 47th. A lamp's colour takes what every colour in the SDK takes and is converted to linear light.
 
 ## Risks
 
