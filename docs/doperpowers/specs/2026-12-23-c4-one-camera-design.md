@@ -38,7 +38,7 @@ The names are `C3`'s (2026-12-23). `distance` and not `depth`, which in Manim is
 
 **6. Focus is a place, and the aperture is a width in units.** Focus is a depth, a point or a drawing, and may move. `aperture` is how large, in the frame's units, a far point of light becomes when the frame plane is in focus; 0, the default, is no blur. A drawing at distance `d` with focus at `s` is blurred over `aperture · |d − s| / d`, measured at the focus. *(In f-stops the blur would need the scene's real size: a frame 8 metres high at f/2 has almost none, and one on a desk a great deal. Stops can be offered as a conversion that asks for that size.)*
 
-**7. The shutter, then the lens, layer by layer.** A layer is added up over the instants of the shutter as it and the camera move, in as many instants as it moves pixels; that picture is blurred by the lens as it stands in the middle of the shutter; then the layers are combined. Two shapes that must stay joined while they move belong in one layer.
+**7. The shutter, then the lens, layer by layer.** A layer is added up over the instants of the shutter as it and the camera move, in as many instants as it moves pixels; that picture is blurred by the lens as it stands in the middle of the shutter; then the layers are combined. Two shapes that must stay joined while they move belong in one layer. The shutter is a choice per layer: a drawing held on twos does not move inside it, and *Spider-Verse* and *Wish* used little or no blur on drawn figures. In place of blur a layer may split its colours apart, by its speed or its softness; built after the shutter and lens themselves.
 
 **8. A layer the camera comes close to grows, softens and fades out** over the last stretch before the lens, by default from 1 unit to half a unit away. It never vanishes from one frame to the next.
 
@@ -54,8 +54,9 @@ The names are `C3`'s (2026-12-23). `distance` and not `depth`, which in Manim is
 
 - **Each layer is blurred by itself, before layers are combined.** What a sharp layer hides is still there when the thing before it goes soft, which a blur of the finished picture by its depth cannot give. A standing layer's blur is one shape everywhere.
 - **A layer that only moves is drawn once and sampled** (`render-research`; its first trial of a push to 1.6 is 0.11 of 255 from exact frames on average, not yet looked at in motion). So what makes a layer's picture holds neither camera nor depth. A layer blurred by `r` pixels is kept at `r/4` to `r/8` pixels a cell, so a soft layer is cheaper than a sharp one, and a focus pull or a leaning layer mixes two blurred copies of a ladder.
-- **Two things break that and are said per paint or stroke:** a texture fixed to the screen (paper, halftone) and a line that keeps its width in pixels. Such a layer is drawn afresh.
-- **A drawing's clock is not the camera's:** a figure held on twos moves under a camera on ones.
+- **A texture that keeps its size on the screen (paper, halftone) is put on when the layer is laid down,** not into its kept picture: the kept colours and the texture are read together, the texture by points fixed in the layer (Burley and others, 2024, used on *Wish*). So such a layer stays kept. A flat layer has one scale everywhere, so two sizes of the texture, mixed, are enough. Only a line that keeps its width in pixels is drawn afresh.
+- **How a kept layer is read decides a slow pan.** In `cinematic-2d`'s test a bilinear read at one cell a pixel lost up to 28% of the fine contrast and got it back once every pixel it slid; a nine-cell spline at 1.5 cells lost 2%. The density and the filter are `render-research`'s; a slow pan that breathes is a failure of step 1.
+- **There are several clocks.** The camera, each part of a figure, boil and effects hold their own times, and a kept picture is named by the held time.
 - **3D without a cut that shows** (`C5-3d-content`'s objection: a surface cut at a layer's plane leaves half-covered pixels on both sides, and a thin line of background between). A layer that needs no blur is a card in the 3D pass, tested sample by sample. For a blurred one, all the 3D is drawn, the layer is laid on it, and what stands before the plane is drawn again on top, so on the cut the same surface lies under itself. Glass before such a layer is cut or refused by name. Shadows, sky and fill are always the whole scene's.
 - **A soft floor spreads over the feet of who stands on it.** After a standing layer, the part of a leaning one that lies before it is laid on again where it is blurred, over the same floor, so that no cut shows. The prototype does this.
 - **The lens works on light, above white too.** A small bright thing becomes a bright disc.
@@ -74,6 +75,8 @@ The names are `C3`'s (2026-12-23). `distance` and not `depth`, which in Manim is
 | | |
 |---|---|
 | Which node carries the two properties, the constant distance and the movable one; refused under a clip, a mask or an isolated group | the schema's owner, number 46, once `C3` and `C4` have the shape |
-| Is a layered 2D scene blurred by the shutter by default? Flat 2D is sharp and finished 3D is blurred, by the owner's rulings; this lies between | the owner, on the shot with and without |
+| Which layers does the shutter blur by default? Flat 2D is sharp and finished 3D is blurred, by the owner's rulings; this lies between. The proposal: scenery yes, drawn figures no | the owner, on the shot: all, scenery alone, none |
+| A lamp for layers: from their distances, the shadow one throws on the next is one more read of its kept blur, by `cinematic-2d`'s derivation | `light-transport`, with these distances |
+| Haze that thickens with distance: one colour and one length for the scene | step 1, if the shot shows its worth |
 | How much each rule is worth to the eye | the owner, on the shot |
 | A camera that breathes like a held one | later, an animation helper |

@@ -60,6 +60,8 @@ An overlay that adds light saturates at white today, which on PQ would darken a 
 
 Whole-frame effects of the engine's own, at stage 6 (display-linear, white at 1, not clamped): bloom, halation, a grade whose values may change over a scene, grain last. Up to white a flat colour passes the screen's step unchanged; above it light rolls off towards white and pales, on an ordinary screen at once and on a PQ one up to 1,000 nits.
 
+**Bloom must not flicker.** The usual chain of halved pictures does: `cinematic-2d` found a test in which a small light that moved by a pixel changed the result by up to 98 of 255 codes, and by 0.13 in a careful version at about the same cost. So the judgement moves a small bright light by fractions of a pixel and compares the glow, shifted back; a still picture does not show it.
+
 **Clean edges where 2D meets glowing 3D** *(the rule `I4` leaves open; proposed)*. Bloom is split in two: `(1 − k)` of the sharp light and `k` of the spread light. The sharp part keeps `I4`'s rule sample by sample, so an edge along a bright outline has no fringe. The spread part is smooth across a pixel, so adding it once a pixel errs by no more than `k` times its own slope there. The shot shows it: a drawn ray over the sun in the well.
 
 ## 2D motion blur
@@ -73,7 +75,7 @@ For layers it is rule 7 of the camera's page: a layer is added up over as many i
 | `M0` | **The shot.** Shot 3 of the owner's set with `cinematic-2d` (Syene at noon, through palms and people to a well), drawn by a prototype outside the engine: all four parts, the Phase 1 list alone, and each part left out; mixing as light and as displayed values, per use; with and without the shutter; in HDR too | the owner |
 | `M1` | **The fixtures on the frame loop.** Every closed-form fixture through the loop's own source, engine and outputs, one pass and unfused, on both GPUs; each view against OpenColorIO there. New: `PlanarInWorld` colour, a 12-layer stack | within 1 code of the CPU's expectation and across GPUs, the exact pixels exact. In the gate |
 | `M2` | **The camera, first part:** standing layers with a distance, travel, focus, aperture, the shutter layer by layer | against a reference that adds up samples over lens and shutter; a scene without distances: same bytes, same time; the time of a layered frame on an L4 beside its picture |
-| `M3` | **The finish** | each effect against its definition on the CPU, on both GPUs; a frame that asks for none pays nothing; the edge rule on the closed-form fixtures with a glow added |
+| `M3` | **The finish** | each effect against its definition on the CPU, on both GPUs; a light moved by fractions of a pixel changes its glow, shifted back, by 1 code at most; a frame that asks for none pays nothing; the edge rule on the closed-form fixtures with a glow added |
 | `M4` | **`Rec.709`, `Display P3`, `PQ`** to the finished file on NVENC and VideoToolbox | samples equal to a CPU reference on both GPUs, stored and fused; in the decoded file ΔE2000 under 1 for flat colours, on 4,096 random ones and every palette colour; tags and mastering data read back by a parser that is not ours |
 | `M5` | **The looks on PQ** | the GPU within one 10-bit code of the curve's CPU definition; the owner's choice |
 | `M6` | **The camera, second part:** leaning layers, 3D in the same space, views | a leaning layer against the reference; no line at a layer's plane; a view at the scene's own camera equals the frame without it; two unseen scenes, a zoomed inset and a split screen |
