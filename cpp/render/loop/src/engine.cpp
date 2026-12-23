@@ -2459,7 +2459,7 @@ void Engine::execPool(const Effect& e) {
         d.text = desc->name;
         std::vector<Key> wants;
         if (refusal.empty())
-          for (const ir::Hash& key : sharedKeys(*desc, preset.get(), epoch)) wants.push_back(keyOf(key));
+          for (const ir::Hash& key : sharedKeys(*desc, desc->preset ? desc->preset.get() : preset.get(), epoch)) wants.push_back(keyOf(key));
         {
           std::lock_guard l(eM_);
           if (!in.job->ended) {
@@ -2680,7 +2680,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
         c.canonical = ds.canonical.get();
         c.plan = ds.plan.get();
         c.registry = j.job.registry;
-        c.preset = j.job.preset.get();
+        c.preset = ds.preset ? ds.preset.get() : j.job.preset.get();
         c.resolver = rt->resolver.get();
         rt->chooser = std::make_unique<ViewsChooser>(severalSteps(c));
         c.chooser = rt->chooser.get();

@@ -36,9 +36,32 @@ SceneWorkers::SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened,
                            std::shared_ptr<const exprnodes::Package> lowered)
     : scene(std::move(opened)), formulas(lowered ? std::move(lowered) : formulas_of(scene)) {}
 
-std::shared_ptr<const scene::FrameDescription> SceneWorkers::describe(std::int64_t frame, const eval::Shutter& shutter,
+bool has_3d(const scene::FrameDescription& d) { return d.scene3 && (!d.scene3->draws.empty() || !d.scene3->cards.empty()); }
+
+Describer::Describer(std::shared_ptr<const scene::OpenedScene> scene, const scene::WorkerOptions& options)
+    : scene_(std::move(scene)), worker_(scene_, options) {}
+
+std::shared_ptr<const scene::FrameDescription> Describer::describe(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics) {
+  if (!blur.only_3d) return worker_.describe(frame, blur.shutter, diagnostics);
+  // What lies in the 3D pass is read at the frame's start under any shutter, so both descriptions answer alike.
+  if (!scene_->draws_3d()) return worker_.describe(frame, {}, diagnostics);
+  if (!flat_) {
+    ir::Diagnostics later;  // what is wrong at a later step than the first is nothing to a frame that has the first alone
+    auto out = worker_.describe(frame, blur.shutter, later);
+    if (out && has_3d(*out)) {
+      for (const ir::Diagnostic& i : later.items()) diagnostics.add(*i.code, i.message);
+      return out;
+    }
+  }
+  auto out = worker_.describe(frame, {}, diagnostics);
+  flat_ = out && !has_3d(*out);
+  if (!out || flat_) return out;
+  return worker_.describe(frame, blur.shutter, diagnostics);
+}
+
+std::shared_ptr<const scene::FrameDescription> SceneWorkers::describe(std::int64_t frame, const Blur& blur,
                                                                      ir::Diagnostics& diagnostics) {
-  std::optional<scene::Worker> worker;
+  std::optional<Describer> worker;
   {
     std::lock_guard lock(mutex_);
     if (!idle_.empty()) {
@@ -48,7 +71,7 @@ std::shared_ptr<const scene::FrameDescription> SceneWorkers::describe(std::int64
   }
   if (!worker) worker.emplace(scene);
   // Don't return a worker that threw partway through advancing the scene.
-  auto description = worker->describe(frame, shutter, diagnostics);
+  auto description = worker->describe(frame, blur, diagnostics);
   {
     std::lock_guard lock(mutex_);
     idle_.push_back(std::move(*worker));
@@ -79,8 +102,9 @@ PackageSource::PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<
                              std::shared_ptr<const graph::ResolvedPreset> preset,
                              std::shared_ptr<loop::ResidentStore> store, graph::TodayRoots roots, ViewBounds bounds,
                              Positions positions, std::span<const ir::Hash> keys,
-                             OverlayStores kept, std::shared_ptr<graph::PlanMemo> plans)
-    : workers_(std::move(workers)), registry_(std::move(registry)), preset_(std::move(preset)),
+                             OverlayStores kept, std::shared_ptr<graph::PlanMemo> plans,
+                             std::shared_ptr<const graph::ResolvedPreset> flat)
+    : workers_(std::move(workers)), registry_(std::move(registry)), preset_(std::move(preset)), flat_(std::move(flat)),
       store_(std::move(store)), roots_(std::move(roots)), bounds_(bounds),
       plans_(plans ? std::move(plans) : std::make_shared<graph::PlanMemo>()) {
   if (!workers_ || !registry_ || !preset_ || !preset_->table.settings || !store_)
@@ -127,26 +151,29 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
   };
   if (frame < 0 || frame >= workers_->scene->duration()) return refuse("outside package duration");
 
-  const auto& settings = *preset_->table.settings;
-  if (settings.output_transform != "sRGB")
-    return refuse("FRAME_OUTPUT_TRANSFORM_UNAVAILABLE: output transform '" + settings.output_transform +
+  if (const std::string& transform = preset_->table.settings->output_transform; transform != "sRGB")
+    return refuse("FRAME_OUTPUT_TRANSFORM_UNAVAILABLE: output transform '" + transform +
                   "'; the output kinds encode sRGB only");
   ir::Diagnostics diagnostics;
-  auto description = workers_->describe(frame, eval::Shutter::of(settings), diagnostics);
+  auto description = workers_->describe(frame, {eval::Shutter::of(*preset_->table.settings), flat_ != nullptr}, diagnostics);
   if (!description || diagnostics.has_errors()) {
     std::string why = "frame description failed";
     for (const auto& item : diagnostics.items()) why += "\n" + item.to_json();
     return refuse(why);
   }
+  if (flat_ && !has_3d(*description)) result->preset = flat_;
+  const graph::ResolvedPreset& preset = result->preset ? *result->preset : *preset_;
+  const auto& settings = *preset.table.settings;
   auto roots = roots_;
-  roots.two_views = roots.two_views && view3d::shutter_draws(*description, settings.output_width, settings.output_height);
+  roots.two_views = roots.two_views && !preset_->group(view3d::kShutter).empty() &&
+                    view3d::shutter_draws(*description, settings.output_width, settings.output_height);
   auto built = graph::build_today(*description, *registry_, roots);
   if (!built.graph) {
     std::string why = "graph construction failed";
     for (const auto& error : built.errors) why += "\n" + error.to_string();
     return refuse(why);
   }
-  auto shaped = plans_->get(*built.graph, *preset_, *registry_);
+  auto shaped = plans_->get(*built.graph, preset, *registry_);
   result->fault = !shaped.plan;  // every refusal of the lowering is a defect (graph/plan.h, Lowered)
   if (!shaped.plan) return refuse("graph lowering failed: " + shaped.error);
 
