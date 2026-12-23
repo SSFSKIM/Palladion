@@ -81,6 +81,12 @@ std::vector<Input> made() {
       veils.push_back(star(400.f, .1f * float(i), 0, 0, {.02f * float(i), .5f, .9f, opaque && i == 7 ? 1.f : .06f}, i + 2));
     one(opaque ? "covered" : "veils", std::move(veils), {50, 40});
   }
+  // Draws outside the frame, by the hundred between two that show a tile each.
+  std::vector<scene::Draw2> away;
+  for (uint32_t i = 0; i < 900; ++i)
+    away.push_back(star(5.f, .1f * float(i), i % 150 < 3 ? float(i % 40) - 20 : 4000.f, i % 150 < 3 ? 6.f - float(i % 13) : -900.f,
+                        {.3f, float(i % 7) / 7, .8f, .6f}, i + 1));
+  one("draws outside the frame", std::move(away), {50, 40});
   // More segments in a tile than the fast kernels take, and in its pixels.
   out.push_back({"knot", knots(1500), 1, {1920, 1080}, std::cref(paths)});
   std::vector<scene::Draw2> deep;

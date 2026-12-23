@@ -680,15 +680,15 @@ void binPlace(uint3 tid : SV_DispatchThreadID) {
   uint d = draw_of(first,5u), next = 0u, base = 0u, bw = 1u, corner = 0u, rule = 0u;
   [ForceUnroll] for (uint k = 0u; k < G2_PLACE_TILES; ++k) {
     const uint t = min(first+k,all-1u);
-    [loop] for (bool fresh = k == 0u; fresh || t >= next; fresh = false) {  // the draw it is of
-      if (!fresh) ++d;
-      const uint xb = at(R_DRAWX, G2_DX_WORDS, min(d,cU(C_ND)-1u), 0u);
+    // The draw it is of: most often the next one, and past any number that show no tile.
+    [loop] for (uint tried = 0u; tried < 2u && (k == 0u ? tried == 0u : t >= next); ++tried) {
+      if (k != 0u) d = tried == 0u ? min(d+1u,cU(C_ND)-1u) : draw_of(t,5u);
+      const uint xb = at(R_DRAWX, G2_DX_WORDS, d, 0u);
       bw = max(gWork[xb+2u],1u);
       base = gWork[xb+5u];
       next = base+gWork[xb+2u]*gWork[xb+3u];
       corner = gWork[xb+1u]*TX+gWork[xb];
-      rule = gDraws[min(d,cU(C_ND)-1u)*G2_DRAW_WORDS+10u]&1u;
-      if (d >= cU(C_ND)) break;
+      rule = gDraws[d*G2_DRAW_WORDS+10u]&1u;
     }
     draw[k] = d;
     tile[k] = corner+(t-base)/bw*TX+(t-base)%bw;
