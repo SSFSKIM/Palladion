@@ -44,11 +44,12 @@ def speech(shots, seconds):
     return out
 
 
-def stage(root, names=SHOTS, *, edit=None, longer=0, clock="scene", form="scene"):
+def stage(root, names=SHOTS, *, edit=None, longer=0, words=False, clock="scene", form="scene"):
     """An author's project: the film's script, the shots' own scripts, and the narration's lock. `edit` names a shot to
     revise; `longer` holds the first shot's last picture that many frames more, so that everything after it moves;
     `clock="own"` gives each shot a clock of its own, driven by an animation, in place of the scene's. `form="list"` writes
-    the same lesson as a list of shots, each a scene of its own with what is said over it."""
+    the same lesson as a list of shots, each a scene of its own with what is said over it. `words` has the shorter take
+    spoken in place of the longer one, once, in the middle of the film; no other line moves."""
     require(form == "scene" or clock == "scene", "a shot of a list has a clock of its own already")
     takes = {name: json.loads(path.read_text()) for name, path in TAKES.items()}
     data = suite.catalog(list(names))
@@ -62,6 +63,10 @@ def stage(root, names=SHOTS, *, edit=None, longer=0, clock="scene", form="scene"
     shots[0].update(frames=shots[0]["frames"] + longer, held=longer)
     said = speech(shots, {k: t["media"]["duration_flicks"]/FLICKS for k, t in takes.items()})
     require(said, "no shot is long enough for a take")
+    if words:
+        short, long = sorted(takes, key=lambda k: takes[k]["media"]["duration_flicks"])
+        near = [n for n in said if n["take"] == long]
+        near[len(near)//2]["take"] = short
     project, starts = "palladion-c11-film", np.cumsum([0, *(s["frames"] for s in shots)]).tolist()
     for n in said:
         spec = dict(takes[n["take"]]["request"]["spec"])
@@ -303,15 +308,20 @@ def sitting(directory, size, names=SHOTS, edits=SHOTS, form="scene"):
     """The film from nothing, again unchanged, after one edit in each shot, and an edited film from nothing."""
     with takes(directory, size, names, form) as take:
         projects = {}
-        for name in (None, *edits):
+        # Eleven edits leave every line where it is. A shot a second longer moves the lines after it, and another line's words
+        # change one: then the film's sound is made again.
+        for name in (None, *edits, "longer", "words"):
             projects[name] = directory/"projects"/(name or "original")
             projects[name].mkdir()
-            projects[name], _ = stage(projects[name], names, edit=name, form=form)
+            how = dict(longer=FPS) if name == "longer" else dict(words=True) if name == "words" else dict(edit=name)
+            projects[name], _ = stage(projects[name], names, form=form, **how)
         original = projects[None]
         take("first", original)
         take("again", original)
         for name in edits:
             take(f"edit-{name}", projects[name])
+        for name in ("longer", "words"):
+            take(name, projects[name])
         take("again-last", original)
         take("whole", projects[edits[0]], "--no-cache")
 

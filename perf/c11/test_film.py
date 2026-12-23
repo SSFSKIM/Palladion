@@ -103,6 +103,21 @@ def test_keys_taken_in_stretches_are_the_whole_videos():
         assert film.keys(built.film, 625, 3) == film.keys(built.film, 625, 1)
 
 
+@needs_takes
+def test_the_edits_of_the_sound_move_the_lines_after_or_change_one(tmp_path):
+    names, lines = ("recap_native", "worked", "physics"), {}
+    for name, how in dict(before={}, longer=dict(longer=30), words=dict(words=True)).items():
+        (tmp_path/name).mkdir()
+        film.stage(tmp_path/name, names, form="list", **how)
+        lines[name] = json.loads((tmp_path/name/"film.json").read_text())["narration"]
+    at = lambda name, *keys: [tuple(n[k] for k in keys) for n in lines[name]]
+    assert [b - a for (a,), (b,) in zip(at("before", "frame"), at("longer", "frame")) if a >= 1439] == [30]*sum(n["frame"] >= 1439 for n in lines["before"])
+    assert at("words", "frame") == at("before", "frame")
+    changed = [(a, b) for a, b in zip(lines["before"], lines["words"]) if a != b]
+    (a, b), = changed
+    assert a["take"] != b["take"] and a["text"] != b["text"]
+
+
 def test_a_timed_run_needs_the_compiled_sdk(tmp_path):
     script = tmp_path/"scene.py"
     script.write_text("import json, pathlib, sys\nout = pathlib.Path(sys.argv[sys.argv.index('--out') + 1]); out.mkdir()\n"
