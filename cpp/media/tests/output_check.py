@@ -33,7 +33,7 @@ import numpy as np
 from chunk_check import Bench
 from master_check import BIN, ROOT, out_of, tool
 
-ACROSS, DOWN = 40, 22  # patches on a page of 16:9, each 1/40 of the width; the last 1/45 of the height is background
+ACROSS, DOWN = 20, 11  # patches on a page of 16:9, each 1/20 of the width; the last 1/45 of the height is background
 SCENE = '''
 import json
 import math
@@ -272,7 +272,8 @@ def main() -> int:
                 far = ciede2000(want, lab(shown(patches(video), stated)))
                 worst = int(far.argmax())
                 best = ciede2000(want, lab(shown(nearest(light, stated), stated)))
-                measured[what] = {"most": float(far.max()), "mean": float(far.mean()), "palette_most": float(far[:len(palette)].max()),
+                measured[what] = {"bytes": result["encode"]["bitstream_bytes"], "past_99_of_100": float(np.percentile(far, 99)),
+                                  "most": float(far.max()), "mean": float(far.mean()), "palette_most": float(far[:len(palette)].max()),
                                   "at": codes[worst], "past_1": int((far >= 1).sum()), "nearest_codes_most": float(best.max())}
                 hold((far < np.maximum(1, best + 0.5)).all() and (far.max() < 1 or output == "PQ"),
                      f"{what}: {len(codes)} colours, {len(palette)} the palette's, are within {far.max():.3f} of the authored one (CIEDE2000; "

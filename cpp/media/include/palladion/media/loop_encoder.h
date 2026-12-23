@@ -68,7 +68,7 @@ struct LoopEncoderOptions {
     uint32_t keyframeInterval = 0;
     // sink.h's HardwareSinkOptions (B18), each encoder's own scale:
     double quality = 0.9;           // VideoToolbox's kVTCompressionPropertyKey_Quality, in speed-priority mode
-    uint32_t qp = 20;               // NVENC's constant QP, at preset P1
+    uint32_t qp = 20;               // NVENC's constant QP, at preset P1; PQ's is 6 below it
     uint32_t ring = 16;             // surfaces
     // A frame that shows what the frame before it does is a repeat of its picture and is not encoded: the later ones of a
     // run, and a commit whose rows are those of the commit before (Output::rows).
