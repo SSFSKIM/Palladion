@@ -114,7 +114,8 @@ TEST(SceneRaysGpu, AMeshIsCompactedToTheSameSizeEveryTime) {
     EXPECT_EQ(stored(), compact);
     w.resolver.forget();
   }
-  EXPECT_LT(compact, whole * 6 / 10);
+  EXPECT_LE(compact, whole);
+  if (dev->facts().executor == gpu::Executor::Hardware) EXPECT_LT(compact, whole * 6 / 10);  // lavapipe's leave no room
   std::printf("[rays] 28,800 triangles: %.2f MiB as built, %.2f MiB kept\n", double(whole) / 1048576, double(compact) / 1048576);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
