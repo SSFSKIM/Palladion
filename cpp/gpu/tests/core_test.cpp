@@ -16077,6 +16077,54 @@ TEST(Budget, AGrowthForAGraphSeesAnOutgrownStreamRegionReturn) {
     }
 }
 
+// A growth for a graph that waits is served as its stream regions find room on the frame itself. A recording lets go of a
+// region that the graph outgrows, and gives the frame nothing else back: the graph's second region fits where it was.
+TEST(Budget, AWaitingGrowthForAGraphIsServedWhenARecordingLetsGoOfAnOutgrownRegion) {
+    Fixture f(DeviceClass::VulkanCore, units());
+    auto frame = f.admit(1 * kUnit, 16 * kUnit);
+    ASSERT_FALSE(frame->stream(101, 4 * kUnit).bytes.empty());
+    Builder first;
+    const uint32_t s = first.stream(4 * kUnit, 101), out = first.scratch(kUnit);
+    first.slot(out).kept = true;
+    first.compute({{s, R, kStageCompute}, {out, W, kStageCompute}});
+    auto live = f.record(frame, first.build());
+    ASSERT_EQ(live->state(), RecordingState::Recording) << live->refusal();
+    f.submitAll(live);
+    auto other = f.admit(4 * kUnit);
+    f.d().frameBudget().setLimit(f.d().frameBudget().used());
+    Builder g;
+    g.stream(12 * kUnit, 101), g.stream(4 * kUnit, 102);
+    const PassGraph graph = g.build();
+    ASSERT_EQ(frame->shortfall(graph), 4 * kUnit);
+    std::vector<bool> calls;
+    ASSERT_EQ(frame->grow(graph, [&](bool ok, const std::string&) { calls.push_back(ok); }), Grow::Waiting);
+    f.t->completeAll();
+    EXPECT_EQ(calls, (std::vector<bool>{true}));
+    EXPECT_EQ(frame->reserved(), 17 * kUnit) << "granted with nothing charged";
+    EXPECT_EQ(frame->shortfall(graph), 0u);
+    other->release();
+}
+
+// Or its owner places the graph's second region first, where it fits exactly: what the first one lacks is then less, and
+// the budget has that much.
+TEST(Budget, AWaitingGrowthForAGraphIsServedWhenItsOwnerPlacesARegion) {
+    Fixture f(DeviceClass::VulkanCore, units());
+    auto frame = f.admit(1 * kUnit, 4 * kUnit);
+    auto other = f.admit(4 * kUnit);
+    f.d().frameBudget().setLimit(f.d().frameBudget().used() + 3 * kUnit);
+    Builder g;
+    g.stream(3 * kUnit, 101), g.stream(4 * kUnit, 102);
+    const PassGraph graph = g.build();
+    ASSERT_EQ(frame->shortfall(graph), 4 * kUnit);
+    std::vector<bool> calls;
+    ASSERT_EQ(frame->grow(graph, [&](bool ok, const std::string&) { calls.push_back(ok); }), Grow::Waiting);
+    ASSERT_FALSE(frame->stream(102, 4 * kUnit).bytes.empty());
+    EXPECT_EQ(calls, (std::vector<bool>{true}));
+    EXPECT_EQ(frame->reserved(), 8 * kUnit);
+    EXPECT_EQ(frame->shortfall(graph), 0u);
+    other->release();
+}
+
 // Any frame and any graph: once its growth is granted, its stream regions and then the graph place with nothing charged.
 // Sizes on both sides of 1 MiB, where a chunk may take a size class above its block.
 TEST(Budget, AfterItsGrowthAGraphAndItsStreamRegionsChargeNothing) {

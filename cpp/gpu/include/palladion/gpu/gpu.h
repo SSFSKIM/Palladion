@@ -1638,7 +1638,8 @@ class ReadbackHold;
 // Why a Refused recording was refused, in a form its owner routes on (refusal()'s text is for people):
 // - Placement: a frame-local slot found no room in the frame's reservation, or its budget had none for the new chunk
 //   (the record-time charge); refusalShortfall() is the graph's shortfall then (Frame::shortfall), which one grow
-//   answers (Frame::grow(graph)).
+//   answers (Frame::grow(graph)), the regions of the graph's Stream slots asked for before the next record, as the
+//   figure places them.
 // - Physical: the device or the frame pool refused memory the reservation and the budget had room for, a driver out
 //   of memory at a pass's open (an attachment view) among them. No growth answers it and it carries no shortfall:
 //   memory comes back as frames finish and the reclaim step frees idle chunks.

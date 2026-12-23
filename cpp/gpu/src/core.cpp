@@ -3894,7 +3894,11 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
 }
 
 void FrameImpl::unhold(Block* b, bool own) {
-    if (--b->holders > 0) return;
+    if (--b->holders > 0) {
+        // The frame's own hold is left on a stream region: outgrown, it is room for the growth for a graph that waits.
+        if (waitForGraph && b->kind == MemKind::Stream) dev_->m_.changed();
+        return;
+    }
     if (!own) roomChanged();  // a usable block returned to the frame (not a recording's own unwind)
     // Kept placed where it sits, for a later frame's slot of its place and description (a chunk's images go when the
     // reclaim step frees the chunk).
@@ -4017,6 +4021,7 @@ Frame::StreamAnswer FrameImpl::streamOnce(uint32_t key, uint64_t bytes, Growth* 
         unhold(cur);
     }
     streams[key] = b;
+    if (waitForGraph) dev_->m_.changed();  // the figure its growth for a graph waits with may count this region
     // Live recordings whose Stream slot of this key waits for a region bind to this one.
     for (auto& r : liveOfFrame()) {
         for (uint32_t s = 0; s < r->slots.size(); ++s) {
