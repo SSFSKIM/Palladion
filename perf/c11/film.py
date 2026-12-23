@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+from statistics import median
 import subprocess
 import sys
 import tempfile
@@ -336,6 +337,51 @@ def alone(directory, size, names=SHOTS):
             take(f"edit-{shot['name']}", script)
 
 
+# film-files.json's sittings, as film.md shows them: the landing it was timed on, and how the film was written.
+RECORD = Path(__file__).with_name("film-files.json")
+COLUMNS = {"old renderer, one scene": ("old", "film"), "46th landing": ("46th", "film"), "47th": ("47th", "film"), "47th, a list of shots": ("47th", "list")}
+
+
+def seconds(rows, *names):
+    """What an edit of each kind took, in the page's order."""
+    edits = [rows[f"edit-{s}"]["wall_s"] for s in SHOTS]
+    found = dict(first=rows["first"]["wall_s"], median=median(edits), quickest=min(edits), slowest=max(edits),
+                 **{k: rows[k]["wall_s"] for k in ("longer", "words", "again") if k in rows})
+    return [found.get(n) for n in names]
+
+
+def parts(rows, name=None):
+    """Where a command's seconds went, by the reports of its jobs: one row's, or the median over the eleven edits, each part
+    for itself. Shots that are built side by side count as the longest of them."""
+    of = [rows[name]] if name else [rows[f"edit-{s}"] for s in SHOTS]
+    split = [dict(script=r["built_s"] if r.get("built_s") else r["script_s"] + r["build_s"], plan=r["plan_s"], draw=r["draw_s"],
+                  sound=r["sound_s"], join=r["join_s"]) for r in of]
+    for r, s in zip(of, split):
+        s["rest"] = r["wall_s"] - sum(s.values())
+    return {k: median(s[k] for s in split) for k in split[0]}
+
+
+def tables(record):
+    """The page's, as lines."""
+    def line(label, cells, digits=1):
+        return f"| {label} | " + " | ".join("–" if c is None else f"{c:.{digits}f}" for c in cells) + " |"
+
+    out = []
+    for size, title in zip(PRESETS, ("1080p", "4K"), strict=True):
+        at = {c: record[landing][kind][size]["rows"] for c, (landing, kind) in COLUMNS.items()}
+        out += ["", f"| Seconds, {title} | " + " | ".join(COLUMNS) + " |", "|---"+"|---:"*len(COLUMNS)+"|"]
+        for name, label in dict(first="from nothing", median="one shot's picture edited, median of the eleven", quickest="the quickest of them",
+                                slowest="the slowest", longer="one shot a second longer", words="one line spoken in other words",
+                                again="nothing changed").items():
+            out.append(line(label, [seconds(rows, name)[0] for rows in at.values()]))
+    at = {c: parts(record[landing][kind]["1920x1080"]["rows"]) for c, (landing, kind) in COLUMNS.items()}
+    out += ["", "| Seconds of an edit, 1080p | " + " | ".join(COLUMNS) + " |", "|---"+"|---:"*len(COLUMNS)+"|"]
+    for name, label in dict(script="the scripts, compiled and built", plan="chunk plan", draw="draw and encode", join="join",
+                            rest="Python's start and exit, and what no job reports").items():
+        out.append(line(label, [p[name] for p in at.values()]))
+    return out[1:]
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -345,6 +391,7 @@ if __name__ == "__main__":
     p = sub.add_parser("check", help="compare each shot's pictures in the film with its own alone")
     p = sub.add_parser("cost", help="what a frame costs to describe, alone and in films of growing length")
     p.add_argument("out", type=Path)
+    sub.add_parser("files", help="the page's tables of finished files, from their record")
     sub.add_parser("hold", help="frames, not times: what a longer hold in the first shot encodes again")
     for name, text in dict(sitting="the film to a finished file, and again after edits",
                            alone="each shot as a scene of its own, to a finished file, and after its edit").items():
@@ -370,6 +417,8 @@ if __name__ == "__main__":
                 print(name, len(rows), "frames have another key,", sum(r[1] > 0 for r in rows), "of them another picture:", rows)
     elif args.command == "hold":
         print(json.dumps(hold(clock=args.clock), indent=1))
+    elif args.command == "files":
+        print("\n".join(tables(json.loads(RECORD.read_text()))))
     elif args.command == "encoded":
         tests = suite.ROOT/"cpp/render/source/tests"
         require((tests/"encoded.py").exists(), "this checkout has no encoded.py: it comes with C12's encoder sink (#711)")

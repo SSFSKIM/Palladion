@@ -1,15 +1,10 @@
 # One long video of real shots
 
-**As one scene, an eleven-minute video takes 229 s to a finished 1080p
-file. Its eleven shots made one by one take 82 s. After an edit to one
-shot the video takes 49 s, and that shot alone 4.5 s.** Today's renderer
-plans, compiles and describes the whole scene for whatever it draws. No
-single shot shows it: they last 6 to 100 seconds, and C7's nine-minute
-test video repeats a few simple squares.
-
-**[The new renderer](#on-the-new-renderer) makes the same video from its
-built package in 19.6 s where today's takes 182, and about as fast as its
-shots one by one.** An edit hasn't been timed on it yet.
+**An eleven-minute video takes 16 s from its scripts to a finished 1080p
+file, and 4.7 s after an edit to one of its eleven shots. Before the
+[forty-sixth landing](#on-the-new-renderer) it took 229 s and 49 s.** So it is
+when the film is written as a list of shots, each a scene of its own. As one
+long scene it takes 21 s, and 10 after an edit.
 
 [`film.py`](film.py) puts eleven of the library's 2D shots into one
 narrated scene, one after another: 20,271 frames at 30 fps, 11.3
@@ -24,11 +19,80 @@ of its 1,110: it puts up a tally mark when the clock reaches a frame's
 time exactly, and counted from the shot's start that time rounds to
 either side. In 64 of them a mark is a frame early or late.
 
+## To a finished file, and again after an edit
+
+The whole command, `scene.py --encode`, as an author runs it: from the start
+of Python to its exit, with the video, its sound and its captions in place.
+
+| Seconds, 1080p | old renderer, one scene | 46th landing | 47th | 47th, a list of shots |
+|---|---:|---:|---:|---:|
+| from nothing | 229.1 | 29.9 | 21.0 | 16.1 |
+| one shot's picture edited, median of the eleven | 48.9 | 13.3 | 9.8 | 4.7 |
+| the quickest of them | 43.6 | 12.8 | 9.3 | 4.2 |
+| the slowest | 68.2 | 14.9 | 11.2 | 6.4 |
+| one shot a second longer | – | – | 12.2 | 7.7 |
+| one line spoken in other words | – | – | 11.9 | 7.6 |
+| nothing changed | 39.4 | 10.3 | 8.5 | 3.9 |
+
+| Seconds, 4K | old renderer, one scene | 46th landing | 47th | 47th, a list of shots |
+|---|---:|---:|---:|---:|
+| from nothing | 266.4 | 42.8 | 20.7 | 24.4 |
+| one shot's picture edited, median of the eleven | 50.0 | 14.2 | 9.1 | 6.0 |
+| the quickest of them | 43.7 | 13.3 | 8.7 | 5.2 |
+| the slowest | 71.6 | 17.5 | 10.7 | 13.1 |
+| one shot a second longer | – | – | – | 8.7 |
+| one line spoken in other words | – | – | – | 8.4 |
+| nothing changed | 40.1 | 10.7 | 8.2 | 4.9 |
+
+[Record](film-files.json), and the commit of each sitting in it: an NVIDIA L4
+host with 16 CPUs, hardware HEVC, a warm daemon, one take of each row,
+2026-12-22 and 23. The old renderer's are from before the forty-sixth landing. The
+47th's are from its branch, not from the landing itself.
+
+- **The list saves 5 s,** at every edit and from nothing. 3.8 of them are time that no
+  job of the one long scene reports.
+- **An edit that touches the sound costs 3 s more:** the film's loudness is measured
+  over the whole of it, so all of its sound is mixed and encoded again.
+- **4K costs little more after an edit** and half as much again from nothing.
+- **The renderer is no longer what an author waits for.** After the median edit it
+  draws and encodes for 0.3 s of 4.7:
+
+| Seconds of an edit, 1080p | old renderer, one scene | 46th landing | 47th | 47th, a list of shots |
+|---|---:|---:|---:|---:|
+| the scripts, compiled and built | 10.4 | 3.9 | 2.4 | 1.7 |
+| chunk plan | 21.5 | 1.7 | 0.8 | 0.2 |
+| draw and encode | 9.4 | 1.8 | 0.4 | 0.3 |
+| join | 1.2 | 1.1 | 1.1 | 1.2 |
+| Python's start and exit, and what no job reports | 6.5 | 4.7 | 4.9 | 1.1 |
+
+A row is a median of its own over the eleven edits, so they don't add up
+exactly. Shots built side by side count as the longest of them.
+
+**One by one, the shots took 82 s from nothing and 4.5 s after an edit on the
+old renderer, and 30 s and 1.8 s at the forty-sixth landing** (medians, 1080p,
+silent, their files not joined).
+
+## On the new renderer
+
+Until the forty-sixth landing a finished video was drawn by the old renderer, which
+described every frame from the whole film. Nearly the same 12,946 frames took it 187
+s in the film and 60 s in the shots alone. The new one pays for what is on screen:
+at the landing, `palladion master` made the video from its built package in 19.6 s
+where the old one took 182, and in 1.1 times what its shots took one by one
+([record](film-master.json), `c135a5271`).
+
+The pictures were compared at `ee693b418`, with the old 2D pass in the new
+frame loop: every one of the 20,271 decoded pictures against the old file. The
+lowest is at 50.3 dB, the median at 66. The new file is 4% smaller at the
+same settings. The new 2D pass was compared [shot by
+shot](renderer-quality.md), and every shot of the list draws the frames it draws
+alone.
+
 ## What a frame takes to describe
 
-**Today's renderer needs 14 times as long for a frame in the film as in
-its shot. The new one needed 10 times as long, and 1.8 times since N1
-leaves out what isn't on screen.**
+**Why one long scene was slow: the old renderer needs 14 times as long for a frame
+in the film as in its shot. The new one needed 10 times as long, and 1.8 times
+since N1 leaves out what isn't on screen.**
 
 Elapsed time on one thread of an x86-64 build host, one process at a
 time, the middle 200 frames of each shot scaled to the shot's length.
@@ -100,75 +164,6 @@ also halved the new renderer's description (table above). Comparing it with a
 frame's exact time still rounds: `physics` differs at 16 frames. Compare
 half a frame earlier.
 
-## To a finished file, and again after an edit
-
-`sitting` runs `scene.py --encode`, as an author does, on today's
-renderer. `alone` does the same for each shot as a silent scene of its
-own. The clock is the whole command's, from start to exit.
-
-| | Film, 1080p | Shots alone, 1080p | Film, 4K | Shots alone, 4K |
-|---|---:|---:|---:|---:|
-| from nothing | 229 s | 82 s | 266 s | 111 s |
-| after one shot's edit, median | 48.9 s | 4.5 s | 50.0 s | 5.3 s |
-| the quickest edit | 43.6 s | 1.8 s | 43.7 s | 2.2 s |
-| the slowest edit | 68.3 s | 12.1 s | 71.6 s | 16.7 s |
-| nothing changed | 39.4 s | – | 40.1 s | – |
-
-*From nothing* adds up eleven commands on the shots' side, and doesn't
-join their files. [Record](film-files.json): one NVIDIA L4 host with 16
-CPUs, 2026-12-22, hardware HEVC, a warm daemon, one take of each. The
-film is timed at `28cb0639a`, the shots at `fd1774b39`, which differs
-only in Python under `perf/` and in documents. C7's branch, before #735
-(plan) and #693, #727 and #737 (compile).
-
-**At 1080p an edit costs the film about 10 times what it costs its shot**
-(median of the eleven, 5 to 24 times), though nearly the same frames are
-encoded again. The film adds 42 to 58 s to each, so the cheapest edits
-suffer most. Medians of the eleven edits:
-
-| Seconds | Film | Shot alone |
-|---|---:|---:|
-| chunk plan | 21.5 | 0.2 |
-| draw and encode | 9.4 | 2.4 |
-| the SDK's compile | 8.5 | 0.6 |
-| the scripts, Python's start and exit | 6.5 | 0.7 |
-| build job | 1.9 | 0.1 |
-| join | 1.2 | 0.1 |
-
-Each row is a median of its own, so they don't add up exactly. The
-sound is kept after an edit; the first time it takes 8.6 s, beside the
-pictures.
-
-**Nearly the same 12,946 frames take 187 s to draw in the film and
-60 s alone.** Today's renderer describes each frame from the whole film, and
-that sets the pace: 4K costs the film only 1.2 times 1080p.
-
-## On the new renderer
-
-`palladion master` on the film's built package, 1080p, the same host, two
-takes of each at `c135a5271` ([record](film-master.json)). Neither
-Python nor the build job is in this clock.
-
-| Whole command | The old renderer | The new one |
-|---|---:|---:|
-| in a daemon that has just made it | 182 s | **19.6 s** |
-| a daemon's first video | 183 s | 21.6 s |
-| its eleven shots, each a video of its own | 61 s | 17.6 s |
-
-**9 times the old one's speed, and a film no longer costs much more than
-its shots.** As one scene they take the old renderer three times as long as
-one by one, and the new one 1.1 times: a frame costs it what is on
-screen, not the whole film. The last row adds up eleven commands from
-[another page's record](renderer-transfer.md) of the finished landing,
-native cuts replaced by their originals of the same length.
-
-The pictures were compared at `ee693b418`, with the old 2D pass in the new
-frame loop: every one of the 20,271 decoded pictures against the old file. The
-lowest is at 50.3 dB, the median at 66. The new file is 4% smaller at the
-same settings. N5's pictures were compared [shot by
-shot](renderer-quality.md), not in the film, and an edit through the new one
-hasn't been timed.
-
 ## Limits
 
 - An author would write one scene's shots with shared parts and fades
@@ -180,8 +175,8 @@ hasn't been timed.
   on import. Nothing in the film is 3D.
 - The speech is two takes repeated, unrelated to the pictures.
 - C7 tunes its chunk plan on this film (from 2026-12-22), C12 its
-  description of a frame, and the SDK its compile. It isn't a held-out
-  workload.
+  description of a frame, and the SDK its compile. So by [Phase 1's
+  rule](unseen.md) it shows what changed and closes nothing.
 - One take of each file on one shared-use host, booked for the run.
 
 ## Replay
@@ -193,6 +188,7 @@ tools/env python3 -B -m perf.c11.film cost "$NEW.json"
 tools/env python3 -B -m perf.c11.film hold
 # On a booked device, with the SDK's compiled parts, which a sitting requires (its own commit had none):
 tools/env cmake --build --preset release --target palladion_expr palladion_wire
-tools/env tools/measure --quiet-gpu python3 -u -B -m perf.c11.film sitting "$NEW_DIRECTORY" --size 1920x1080  # and 3840x2160
+tools/env tools/measure --quiet-gpu python3 -u -B -m perf.c11.film sitting "$NEW_DIRECTORY" --size 1920x1080  # and 3840x2160; --form list
+tools/env python3 -B -m perf.c11.film files  # the tables, from the record
 tools/env tools/measure --quiet-gpu python3 -u -B -m perf.c11.film alone "$NEW_DIRECTORY" --size 1920x1080
 ```

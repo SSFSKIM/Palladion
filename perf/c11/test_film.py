@@ -54,24 +54,22 @@ def test_the_recorded_costs_are_the_pages():
 
 
 def test_the_recorded_files_are_the_pages():
-    record = json.loads((suite.ROOT/"perf/c11/film-files.json").read_text())
+    record = json.loads(film.RECORD.read_text())
     page = (suite.ROOT/"perf/c11/film.md").read_text()
-    sizes, kinds = ("1920x1080", "3840x2160"), ("film", "alone")
-    edits = {(size, kind): [record[kind][size]["rows"][f"edit-{s}"] for s in film.SHOTS] for size in sizes for kind in kinds}
-    def stated(row):
-        return [float(c.split()[0]) for c in next(l for l in page.splitlines() if l.startswith(f"| {row} |")).split("|")[2:-1] if c.strip() != "–"]
-    def first(size, kind):
-        rows = record[kind][size]["rows"]
-        return rows["first"]["wall_s"] if kind == "film" else sum(rows[f"first-{s}"]["wall_s"] for s in film.SHOTS)
-    assert stated("from nothing") == pytest.approx([first(*at) for at in edits], abs=.6)
-    for row, pick in (("after one shot's edit, median", median), ("the quickest edit", min), ("the slowest edit", max)):
-        assert stated(row) == pytest.approx([pick(r["wall_s"] for r in rows) for rows in edits.values()], abs=.051), row
-    assert stated("nothing changed") == pytest.approx([record["film"][s]["rows"]["again"]["wall_s"] for s in sizes], abs=.051)
-    parts = dict([("chunk plan", "plan_s"), ("draw and encode", "draw_s"), ("the SDK's compile", "script_s"), ("build job", "build_s"), ("join", "join_s")])
-    for row, field in parts.items():
-        assert stated(row) == pytest.approx([median(r[field] for r in edits["1920x1080", k]) for k in kinds], abs=.051), row
-    rest = [median(r["wall_s"] - sum(r[f] for f in parts.values()) for r in edits["1920x1080", k]) for k in kinds]
-    assert stated("the scripts, Python's start and exit") == pytest.approx(rest, abs=.051)
+    assert "\n".join(film.tables(record)) == "\n\n".join(p.strip("\n") for p in page.split("\n\n") if p.startswith("| Seconds"))
+    said = " ".join(page.replace("*", "").split())
+    def whole(landing, kind, *names):
+        return [round(x, 1 if x < 9.5 else None) for x in film.seconds(record[landing][kind]["1920x1080"]["rows"], *names)]
+    assert "takes {} s from its scripts to a finished 1080p file, and {} s after an edit".format(*whole("47th", "list", "first", "median")) in said
+    assert "it took {} s and {} s. So".format(*whole("old", "film", "first", "median")) in said
+    assert "one long scene it takes {} s, and {} after an edit".format(*whole("47th", "film", "first", "median")) in said
+    def alone(landing):
+        rows = record[landing]["alone"]["1920x1080"]["rows"]
+        return round(sum(rows[f"first-{s}"]["wall_s"] for s in film.SHOTS)), round(median(rows[f"edit-{s}"]["wall_s"] for s in film.SHOTS), 1)
+    assert "took {} s from nothing and {} s after an edit on the old renderer, and {} s and {} s at".format(*alone("old"), *alone("46th")) in said
+    drawn = [record["old"][kind]["1920x1080"]["rows"] for kind in ("film", "alone")]
+    assert "took it {} s in the film and {} s in the shots alone".format(
+        round(drawn[0]["first"]["draw_s"]), round(sum(drawn[1][f"first-{s}"]["draw_s"] for s in film.SHOTS))) in said
 
 
 @needs_tools
@@ -153,13 +151,11 @@ def test_the_new_renderers_film_is_what_the_page_says():
     record, page = (suite.ROOT/"perf/c11/film-master.json").read_text(), (suite.ROOT/"perf/c11/film.md").read_text()
     record = json.loads(record)
     wall = {p: {t: median(v) for t, v in turns.items()} for p, turns in record["master"]["wall_s"].items()}
-    assert "| 182 s | **19.6 s** |" in page and [round(wall[p]["again"], 1) for p in ("present", "n5")] == [181.9, 19.6]
-    assert "| 183 s | 21.6 s |" in page and [round(wall[p]["first"], 1) for p in ("present", "n5")] == [183.2, 21.6]
+    assert "in 19.6 s\nwhere the old one took 182, and in 1.1 times" in page and [round(wall[p]["again"], 1) for p in ("present", "n5")] == [181.9, 19.6]
     alone = json.loads(gzip.decompress(renderer_transfer.RECORD.read_bytes()))["master-1080p"]
     alone = [alone[n.removesuffix("_native")] for n in film.SHOTS]
     assert sum(s["frames"] for s in alone) == record["master"]["frames"]
-    assert "| 61 s | 17.6 s |" in page
-    assert [round(sum(mean(s["seconds"][p]["again"]) for s in alone), 1) for p in renderer_transfer.RENDERERS] == [61.0, 17.6]
+    assert round(wall["n5"]["again"]/sum(mean(s["seconds"]["default"]["again"]) for s in alone), 1) == 1.1
     pictures = record["pictures"]
     assert pictures["compared"] == 20271 and (pictures["least_db"], round(pictures["median_db"])) == (50.31, 66)
     assert round(1 - pictures["bytes"]["loop"]/pictures["bytes"]["today"], 2) == .04
