@@ -877,7 +877,7 @@ void Preparer::groups() {
   }
   for (std::uint32_t i = count; i-- > 0;) {  // parents precede children
     const NodePrep& p = e_.nodes[i];
-    if (p.parent >= 0 && (p.blend != S::BlendMode::Normal || (p.mixes && !p.isolate))) e_.nodes[std::size_t(p.parent)].mixes = true;
+    if (p.parent >= 0 && ((p.blend != S::BlendMode::Normal && p.blend != S::BlendMode::Plus) || (p.mixes && !p.isolate))) e_.nodes[std::size_t(p.parent)].mixes = true;
   }
   if (e_.grouped.empty()) return;
   e_.group_of.assign(count, -1);

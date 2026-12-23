@@ -369,8 +369,8 @@ struct NodePrep {
   S::MaskKind mask_kind = S::MaskKind::Alpha;
   bool picture = false, isolate = false;
   /// A Group that isolates: its Opacity, and what reaches it from above, fades its picture and not each draw of it.
-  /// `mixes`: something under it, in no other group that isolates, blends otherwise than normally, so that isolating it
-  /// shows.
+  /// `mixes`: something under it, in no other group that isolates, blends in a mode that isolating it changes: any but
+  /// Normal, and Plus, which covers nothing, so its light adds to what lies below the group as well.
   bool fades = false, mixes = false;
   std::int32_t clip = -1, mask = -1;
   S::BlendMode draw_blend() const { return picture ? S::BlendMode::Normal : blend; }

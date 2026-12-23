@@ -16,6 +16,11 @@ under it, so each animates like any property. `tie` writes how the picture follo
   coordinates. So its angle and scale are the offset's direction and length, and `place` moves the picture one to the right.
 - A glow brighter than one picture is several draws of the same one, each adding light.
 
+An object and what it casts fade as one picture: else the shadow would show through a card that fades. Everything that
+writes and reads an object's opacity knows its node, so they become one only when the package is written (`gather`): a group
+round them takes the node's opacity, its place in the paint order and its blend. The engine draws no picture for such a
+group while nothing about it fades.
+
 A blurred object is not drawn itself (its node is a source, `Part.Source`): its picture is drawn in its stead."""
 
 from __future__ import annotations
@@ -25,12 +30,13 @@ from dataclasses import dataclass, fields, replace
 from typing import NamedTuple
 
 from palladion import expr as X
-from palladion.core import PaintUse, SoftPicture, Tracker, WholePicture
+from palladion.core import Group, PaintUse, SoftPicture, Tracker, WholePicture
 from palladion.ir import schema_fb as fb
 from palladion.theme.colors import ManimColor
 
 from .values import fold, is_expr
 
+_WHOLE = {int(p.pid): name for name in ("opacity", "layer_opacity", "z_index", "paint_rank") for p in [getattr(Group, name)]}
 _SOLID = frozenset((fb.NodeKind.Surface, fb.NodeKind.SubdivMesh, fb.NodeKind.VolumeField, fb.NodeKind.PointSplatCloud,
                     fb.NodeKind.ImplicitExpr, fb.NodeKind.Sliced4D, fb.NodeKind.Camera, fb.NodeKind.Light,
                     fb.NodeKind.Tracker))
@@ -146,6 +152,7 @@ def _made(source, kind: str, spec=None, share: int = 0) -> Cast:
     paint = SoftPicture(source, tinted=tinted, mix=spec.mix if kind == "glow" else "srgb")
     first = _node(paint, fb.BlendMode.Plus if kind == "glow" else fb.BlendMode.Normal)
     first.add(paint, lengths, *([offset] if offset is not None else ()))
+    first.casts = kind
     cast = Cast(kind, (first,), lengths, offset, share, fixed)
     if spec is not None:
         for n, prop, v in _values(cast, replace(spec, **{"opacity" if kind == "shadow" else "strength": 0.0})):
@@ -162,6 +169,7 @@ def _enough(cast: Cast, strength) -> Cast:
     first, count = cast.draws[0], _draws(strength, cast.share)
     more = [_node(first.fill_paint.node, fb.BlendMode.Plus) for _ in range(count - len(cast.draws))]
     for n in more:
+        n.casts = "glow"
         n.fill_color = first.base("fill_color")
     return cast._replace(draws=(*cast.draws, *more)) if more else cast
 
@@ -192,12 +200,7 @@ def tie(h) -> None:
     casts = h.__dict__.get("_casts")
     if not casts or h.node is None:
         return
-    src, focus = h.node, None
-    if (blur := casts.get("blur")) is not None:
-        focus, = blur.draws
-        if src.group_part != fb.Part.Source:
-            focus.group_part, src.group_part = src.group_part, fb.Part.Source
-        focus.blend = src.blend
+    src, blur = h.node, casts.get("blur")
     size = [X.maximum(abs(src.read("scale", k)), _LEAST) for k in (0, 1)]
     away = None
     for cast in _all(casts):
@@ -216,8 +219,71 @@ def tie(h) -> None:
             first.angle, first.scale = X.arctan2(y, x), (length, length, 1.0)
             if first.fill_paint.place is None:
                 first.fill_paint = PaintUse(first.fill_paint.node, (1.0, 0.0, 0.0, 1.0, 1.0, 0.0), "user")
-        for n in cast.draws:
-            n.z_index = src.base("z_index")
+
+
+def gather(root) -> None:
+    """Puts each object under `root` that casts something, and what it casts, in a group that fades as one, as the last
+    thing before the package is written."""
+    from palladion.expr import Op
+
+    from palladion.timeline.view import _replace_reads
+
+    lifted, stack = {}, [root]
+    while stack:
+        up = stack.pop()
+        stack.extend(up.children)
+        at = {id(c): c for c in up.children}
+        cast: dict[int, list] = {}  # by the node it is of
+        for c in up.children:
+            if isinstance(c, WholePicture) and c.fill_paint is not None and isinstance(c.fill_paint.node, SoftPicture):
+                src = c.fill_paint.node.source
+                if id(src) in at and src.group_part in (fb.Part.Content, fb.Part.Mask):
+                    cast.setdefault(id(src), []).append(c)
+        if not cast:
+            continue
+        mine = {id(c) for cs in cast.values() for c in cs}
+        out = []
+        for c in up.children:
+            if id(c) in mine:
+                continue
+            if id(c) not in cast:
+                out.append(c)
+                continue
+            group = _together(c, up, [n for n in up.children if n is c or any(n is x for x in cast[id(c)])])
+            lifted[id(c)] = group
+            out.append(group)
+        up.children[:] = out
+    if not lifted:
+        return
+
+    def leaf(e):
+        if e.op == Op.Read and e.owner.channel == "property" and e.owner.property in _WHOLE and \
+                (group := lifted.get(id(e.owner.node))) is not None:
+            return group.read(_WHOLE[e.owner.property], e.owner.component, captured=e.owner.captured)
+        return None
+
+    _replace_reads(root, leaf)
+
+
+def _together(src, up, nodes: list) -> Group:
+    group = Group(type_name="Whole")
+    group.site, group.isolate, group.layout_item = src.site, True, src.layout_item
+    group.group_part, group.blend = src.group_part, src.blend
+    blurred = any(getattr(n, "casts", None) == "blur" for n in nodes)
+    src.group_part, src.blend, src.layout_item = fb.Part.Source if blurred else fb.Part.Content, fb.BlendMode.Normal, None
+    for pid, name in _WHOLE.items():
+        if pid in src._props:
+            group._props[pid] = src._props.pop(pid)
+        for n in nodes:
+            n._props.pop(pid, None)
+            for clip in n.clips(name):
+                n.drop_clip(clip)
+                if n is src:
+                    group._clips.append(clip)
+    for n in nodes:
+        n.parent = group
+    group.children[:], group.parent = nodes, up
+    return group
 
 
 def _above(node) -> tuple | None:

@@ -97,3 +97,41 @@ def test_what_cannot_be_is_named() -> None:
     P.Layer(card(), clip=clip)
     with pytest.raises(ValueError, match="mask="):
         clip.set_blur(.2)
+
+
+def compiled(scene, seen) -> None:
+    """Calls `seen` with the core scene as its package is written."""
+    from palladion.core import Scene
+
+    write = Scene.to_wire
+
+    def to_wire(core, *a, **kw):
+        seen(core)
+        return write(core, *a, **kw)
+
+    Scene.to_wire = to_wire
+    try:
+        scene.to_wire()
+    finally:
+        Scene.to_wire = write
+
+
+def test_it_fades_with_what_it_casts() -> None:
+    scene = P.Scene()
+    a, b = card(shadow=True), card()
+    b.set_blur(.1)
+    layer = P.Layer(b, mask=P.Circle(1, fill_opacity=1).set_blur(.2))
+    scene.play(P.FadeIn(a, shift=P.UP, scale=.5), P.FadeIn(layer))
+    scene.play(P.FadeOut(a), layer.mask.animate.shift(P.UP))
+
+    def seen(core):
+        whole = a.node.parent
+        assert whole.type_name == "Whole" and whole.isolate and whole.children == [*a._beneath, a.node]
+        assert len(whole.clips("opacity")) == 2 and not a.node.clips("opacity") and a.node.clips("scale")
+        assert {c.prop.name for n in a._beneath for c in n.clips()} == {"visible"}
+        assert b.node.group_part == fb.Part.Source and b.node.parent.group_part == fb.Part.Content
+        assert layer.mask.node.parent.group_part == fb.Part.Mask and layer.mask.node.parent.parent is layer.node
+
+    compiled(scene, seen)
+    assert a.node.parent is not None and a.node.parent.type_name == "Scene" or a.node.parent is None
+    assert b.node.group_part == fb.Part.Content
