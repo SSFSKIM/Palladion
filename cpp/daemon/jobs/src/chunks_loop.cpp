@@ -195,8 +195,8 @@ class LoopChunks final : public ChunkPath {
     if (!g_.host) g_.host = media::createLoopEncoderHost(*g_.device, why);  // or a draw that failed left none
     if (!g_.host) return false;
     const media::LoopEncoderOptions o = session();
-    // Room for two rings by name, for two encoders or for one that takes another's place: the default is a share of what
-    // other processes left of the device's memory when the daemon started.
+    // Room for two rings by name, for two encoders or for one that takes another's place: the default is a share of the
+    // device's memory, which a small device's would not fit.
     const std::uint64_t surface = loop::linear_surface_bytes(o.format.width, o.format.height, o.format.bits) + (1u << 20);
     gpu::Budget& surfaces = g_.device->surfaceBudget();
     const std::uint64_t most = std::strtoull(setting("PALLADION_LOOP_RINGS_MB").c_str(), nullptr, 10) << 20;
