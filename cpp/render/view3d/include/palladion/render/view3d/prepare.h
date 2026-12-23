@@ -28,6 +28,18 @@ struct StepUniforms {
 };
 static_assert(sizeof(StepUniforms) == 352);
 
+// Where a pixel's lines of sight run in the scene's space: surfaces.slang's.
+struct SurfaceCamera {
+  float origin[3], perspective;
+  float ahead[3];
+  std::uint32_t width;
+  float across[3];
+  std::uint32_t height;
+  float down[3], pixel;
+};
+static_assert(sizeof(SurfaceCamera) == 64);
+SurfaceCamera surface_camera(const scene::CameraStep&, std::uint32_t width, std::uint32_t height);
+
 struct DrawRecord {
   float mvp[16];
   float model[16];

@@ -1,0 +1,37 @@
+// engine.surfaces: what a view's pixels show of opaque things, for whatever asks for light there before it is shaded: the
+// shadow passes, and engine.view3d's member that shades from it. The scene is drawn as triangle numbers, and one pass reads
+// each triangle once.
+//
+// Kind: inputs and parameters are engine.view3d's own (the scene's surfaces given as a formula; the view's hash, the 3D
+// section's, the step). One product, Pixels of data, in form kSurfacesForm.
+//
+// A reader's kernel includes shaders/view3d/surfaces.slang and takes a Surfaces and the address of a SurfaceCamera, which it
+// uploads itself. A frame that needs more of `rest` than it was given is drawn again.
+#pragma once
+#include <cstdint>
+
+#include "palladion/graph/registry.h"
+#include "palladion/render/view3d/view.h"
+
+namespace palladion::render::view3d {
+
+inline constexpr char kSurfaces[] = "engine.surfaces";
+/// k     RG32Uint  a pixel's first surface: its depth; its flat normal, and how many surfaces the pixel has
+/// s     RG32Uint  the shading normal, the samples, the triangle; where k counts any
+/// more  R32Uint   where the pixel's other surfaces begin in `rest`; where k counts more than one
+/// rest  16-byte records, k's and s's words of a surface
+inline constexpr char kSurfacesForm[] = "surfaces.v1";
+enum SurfacesComponent : std::uint32_t { SurfacesK, SurfacesS, SurfacesMore, SurfacesRest };
+
+// surfaces.slang's.
+struct Surfaces {
+  std::uint64_t k = 0, s = 0, more = 0;  // handles
+  std::uint64_t rest = 0;                // an address
+};
+static_assert(sizeof(Surfaces) == 32);
+// Its SurfaceCamera is prepare.h's, and surface_camera fills it.
+
+/// The kind and its form; after register_today_kinds. Its implementations are added apart.
+void register_surfaces_kind(graph::Registry&);
+
+}  // namespace palladion::render::view3d
