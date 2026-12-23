@@ -78,7 +78,7 @@ std::shared_ptr<const scene::FrameDescription> show(std::vector<scene::Draw3> dr
   // 4 units high at the squares' depth, so a pixel is 1 / 16.
   for (U k = 0; k < steps; ++k) v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -1e-4f * float(k), 0, -4, 1}, schema::Projection::Orthographic, 1, 4, .1f, 100.f});
   b.view(v);
-  b.light({{-.3f, -.5f, -1}, {1, .9f, .8f}, 3});
+  b.light({{.3f, .5f, 1}, {1, .9f, .8f}, 3});  // from in front
   b.environment({.35f * sky, .3f * sky, .4f * sky});
   for (auto& d : draws) scene::seal(d), b.draw3(d);
   return b.finish();
@@ -99,12 +99,17 @@ class Films {
   Bytes picture(const Meshes& meshes, std::vector<scene::Draw3> draws, How how) {
     Frame f;
     Bytes out;
-    const Ask ask{.width = kWidth, .height = kHeight, .steps = how.steps, .fused = how.fused, .two_views = how.two_views, .transform = "Khronos PBR Neutral"};
+    Ask ask;
+    ask.width = kWidth, ask.height = kHeight, ask.steps = how.steps, ask.fused = how.fused, ask.two_views = how.two_views;
+    ask.transform = "Khronos PBR Neutral";
+    // More than a first view of so few pixels is given, so that a surface in the lists is whole at once.
+    ask.pools = {{"nodes", A(kWidth) * kHeight * 16}, {"tail32", 60'000}, {"lists", A(kWidth) * kHeight}};
     [&] {
       ASSERT_NO_FATAL_FAILURE(instantiate_frame(dev_, reg_, pl_, show(std::move(draws), how.steps, how.sky), meshes, store_, ask, f));
       ASSERT_NO_FATAL_FAILURE(run(dev_, nullptr, f, out));
     }();
     EXPECT_EQ(out.size(), kWidth * kHeight * 4u);
+    if (const char* at = std::getenv("C5DUMP")) { static int n = 0; if (FILE* o = std::fopen((std::string(at) + std::to_string(n++) + ".rgba").c_str(), "wb")) std::fwrite(out.data(), 1, out.size(), o), std::fclose(o); }  // DEBUG
     return out;
   }
 
@@ -159,7 +164,7 @@ TEST(ImagesGpu, AColourIsTheImageAtEachPlace) {
         const Bytes got = films.picture(s, {d}, path.how);
         ASSERT_FALSE(got.empty());
         // The square is 48 px a side round the middle of the frame.
-        int worst = 0;
+        int worst = 0;  // how many are off
         for (int y = 9; y < 55; ++y)
           for (int x = 25; x < 71; ++x) {
             const double u = (x + .5 - 24) / 48, v = 1 - (y + .5 - 8) / 48;
@@ -176,10 +181,13 @@ TEST(ImagesGpu, AColourIsTheImageAtEachPlace) {
                   want += (k & 1 ? fx : 1 - fx) * (k & 2 ? fy : 1 - fy) * linear_of(texel(wrapped(wrap, i + (k & 1)), wrapped(wrap, j + (k >> 1)), c) / 255.);
                 want = encoded(want);
               }
-              worst = std::max(worst, int(std::lround(std::abs(want * 255 - got[(std::size_t(y) * kWidth + std::size_t(x)) * 4 + std::size_t(c)]) - .5)));
+              const double have = got[(std::size_t(y) * kWidth + std::size_t(x)) * 4 + std::size_t(c)] / 255., code = .75 / 255;
+              // Half a code, and in linear light the filter's weights, of 8 bits each way.
+              const double room = squares ? 0 : 1 / 256.;
+              worst += have > encoded(linear_of(want) + room) + code || have < encoded(std::max(linear_of(want) - room, 0.)) - code;
             }
           }
-        EXPECT_LE(worst, 2);  // the filter's weights have 8 bits
+        EXPECT_EQ(worst, 0);
       }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
@@ -191,7 +199,7 @@ TEST(ImagesGpu, EachKindIsAsTheMaterialWithItsNumbers) {
   const auto bare = s.square({0, 0, 1}, false), mesh = s.square({0, 0, 1}, true), flat = s.square({0, 0, 1}, true, true);
   const auto code = [](double c) { return linear_of(c / 255); };
   scene::Draw3 base = sheet(bare);
-  base.material = {{.9f, .8f, .7f, 1}, .8f, .9f, {.5f, .4f, .2f}};
+  base.material = {{.45f, .35f, .25f, 1}, .8f, .9f, {.1f, .08f, .04f}};
   struct Look {
     const char* name;
     std::vector<scene::SurfaceMap> maps;
@@ -204,9 +212,9 @@ TEST(ImagesGpu, EachKindIsAsTheMaterialWithItsNumbers) {
   auto alpha = on(Kind::Color, s.plain(255, 255, 255, 102));
   alpha.alpha = true;
   const std::vector<Look> looks = {
-      {"colour", {second}, [&](auto& d) { d.material.base_color = {float(.9 * code(188)), float(.8 * code(100)), float(.7 * code(220)), 1}; }},
+      {"colour", {second}, [&](auto& d) { d.material.base_color = {float(.45 * code(188)), float(.35 * code(100)), float(.25 * code(220)), 1}; }},
       {"metal and roughness", {on(Kind::MetalRoughness, s.plain(9, 128, 64))}, [](auto& d) { d.material.roughness *= 128 / 255.f, d.material.metalness *= 64 / 255.f; }},
-      {"emission", {on(Kind::Emission, s.plain(50, 200, 255))}, [&](auto& d) { d.material.emission = {float(.5 * code(50)), float(.4 * code(200)), .2f}; }},
+      {"emission", {on(Kind::Emission, s.plain(50, 200, 255))}, [&](auto& d) { d.material.emission = {float(.1 * code(50)), float(.08 * code(200)), .04f}; }},
       {"a level normal", {on(Kind::Normal, s.plain(128, 128, 255))}, [](auto&) {}},
       {"no alpha", {[&] { auto m = alpha; m.alpha = false; return m; }()}, [](auto&) {}},
       {"alpha", {alpha}, [](auto& d) { d.material.base_color[3] = .4f, d.translucent = true; }},
@@ -297,8 +305,9 @@ TEST(ImagesGpu, AFormulasSurfaceHasItsOwnPlaces) {
       for (U px = 0; px < kWidth; ++px) {
         const auto* p = got.data() + (std::size_t(y) * kWidth + px) * 4;
         const bool first = std::abs(p[0] - 230) < 3 && std::abs(p[2] - 40) < 3, last = std::abs(p[0] - 20) < 3 && std::abs(p[2] - 220) < 3;
-        if (first) EXPECT_LT(y, kHeight / 2 + 1), ++upper;
-        if (last) EXPECT_GE(y, kHeight / 2 - 1), ++lower;
+        upper += first, lower += last;
+        EXPECT_FALSE(first && y > kHeight / 2);
+        EXPECT_FALSE(last && y + 1 < kHeight / 2);
       }
     EXPECT_GT(upper, 300u);
     EXPECT_GT(lower, 300u);

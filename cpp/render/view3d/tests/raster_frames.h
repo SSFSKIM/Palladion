@@ -293,6 +293,7 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
           m.to_image = {1, 0, 0, -1, 0, 1};
           m.wrap_u = m.wrap_v = schema::Spread::Repeat;
           if (kind == schema::SurfaceMapKind::Emission) d.material.emission = {.2f, .1f, .3f};
+          d.material.roughness = 1;  // which the image takes to a quarter: no highlight that a hair's breadth moves
           if (kind != schema::SurfaceMapKind::Cut) d.maps.push_back(m);
         }
       scene::seal(d);
