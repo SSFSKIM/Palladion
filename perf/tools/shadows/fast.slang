@@ -405,18 +405,19 @@ SamplerState pointS, linS;
 struct Key { float4 eye, rx, ry, rz; };
 Texture2DArray<uint2> keyK[2]; Texture2DArray<float4> keyA[2]; StructuredBuffer<Key> keys; RWStructuredBuffer<uint> count;
 // What view j holds of a surface: xyz the light times the weight found, w the weight; at: 0 seen, 1 outside its picture, 2 hidden there.
+// P.b.xy: the key views' size.
 float4 fromKey(uint j, Surf s, float tol, bool light, out uint at) {
-    Key v = keys[j]; float3 d = s.p - v.eye.xyz; float z = -dot(d, v.rz.xyz); at = 1; if (z <= 0) return 0; float2 u = (float2(dot(d, v.rx.xyz) / (z * v.rx.w), -dot(d, v.ry.xyz) / (z * v.ry.w)) * .5 + .5) * float2(P.size) - .5; if (any(u < -.5) || any(u > float2(P.size) - .5)) return 0;
+    float2 kp = P.b.xy; Key v = keys[j]; float3 d = s.p - v.eye.xyz; float z = -dot(d, v.rz.xyz); at = 1; if (z <= 0) return 0; float2 u = (float2(dot(d, v.rx.xyz) / (z * v.rx.w), -dot(d, v.ry.xyz) / (z * v.ry.w)) * .5 + .5) * kp - .5; if (any(u < -.5) || any(u > kp - .5)) return 0;
     int2 b = int2(floor(u)); float2 f = u - b; float4 sum = 0;
 #if QUICK
     // Four pixels of one surface, as nearly everywhere: two gathers and one filtered read.
-    if (light && all(b >= 0) && all(b + 1 < int2(P.size))) {
-        float2 mid = float2(b + 1) / float2(P.size); uint4 zz = keyK[j].GatherRed(pointS, float3(mid, 0)), nn = keyK[j].GatherGreen(pointS, float3(mid, 0)); float4 dd; static const int2 at4[4] = { int2(0, 1), int2(1, 1), int2(1, 0), int2(0, 0) }; bool same = all(nn >= 1u << 28);
-        for (int c = 0; c < 4; ++c) { float2 ru = (float2(b + at4[c]) + .5) / float2(P.size) * 2 - 1; float3 r = v.rx.xyz * ru.x * v.rx.w - v.ry.xyz * ru.y * v.ry.w - v.rz.xyz; dd[c] = dot(r, s.g) * asfloat(zz[c]) - dot(d, s.g); }
-        if (same && all(abs(dd) * tol < .8)) { bool flat = all((nn & 0xfffffff) == (nn.x & 0xfffffff)); same = dot(unoct(nn.x & 0xfffffff, 14), s.g) > .9; if (!flat) for (int c = 1; c < 4; ++c) same = same && dot(unoct(nn[c] & 0xfffffff, 14), s.g) > .9; if (same) { at = 0; return float4(keyA[j].SampleLevel(linS, float3((u + .5) / float2(P.size), 0), 0).xyz, 1); } }
+    if (light && all(b >= 0) && all(b + 1 < int2(kp))) {
+        float2 mid = float2(b + 1) / kp; uint4 zz = keyK[j].GatherRed(pointS, float3(mid, 0)), nn = keyK[j].GatherGreen(pointS, float3(mid, 0)); float4 dd; static const int2 at4[4] = { int2(0, 1), int2(1, 1), int2(1, 0), int2(0, 0) }; bool same = all(nn >= 1u << 28);
+        for (int c = 0; c < 4; ++c) { float2 ru = (float2(b + at4[c]) + .5) / kp * 2 - 1; float3 r = v.rx.xyz * ru.x * v.rx.w - v.ry.xyz * ru.y * v.ry.w - v.rz.xyz; dd[c] = dot(r, s.g) * asfloat(zz[c]) - dot(d, s.g); }
+        if (same && all(abs(dd) * tol < .8)) { bool flat = all((nn & 0xfffffff) == (nn.x & 0xfffffff)); same = dot(unoct(nn.x & 0xfffffff, 14), s.g) > .9; if (!flat) for (int c = 1; c < 4; ++c) same = same && dot(unoct(nn[c] & 0xfffffff, 14), s.g) > .9; if (same) { at = 0; return float4(keyA[j].SampleLevel(linS, float3((u + .5) / kp, 0), 0).xyz, 1); } }
     }
 #endif
-    for (int c = 0; c < 4; ++c) { int2 q = b + int2(c & 1, c >> 1); if (any(q < 0) || any(q >= int2(P.size))) continue; float wb = ((c & 1) != 0 ? f.x : 1 - f.x) * ((c >> 1) != 0 ? f.y : 1 - f.y); if (wb < .02) continue; uint2 o = keyK[j][uint3(q, 0)]; uint on = o.y >> 28; float2 ru = (float2(q) + .5) / float2(P.size) * 2 - 1; float3 r = v.rx.xyz * ru.x * v.rx.w - v.ry.xyz * ru.y * v.ry.w - v.rz.xyz;
+    for (int c = 0; c < 4; ++c) { int2 q = b + int2(c & 1, c >> 1); if (any(q < 0) || any(q >= int2(kp))) continue; float wb = ((c & 1) != 0 ? f.x : 1 - f.x) * ((c >> 1) != 0 ? f.y : 1 - f.y); if (wb < .02) continue; uint2 o = keyK[j][uint3(q, 0)]; uint on = o.y >> 28; float2 ru = (float2(q) + .5) / kp * 2 - 1; float3 r = v.rx.xyz * ru.x * v.rx.w - v.ry.xyz * ru.y * v.ry.w - v.rz.xyz;
         for (uint l = 0; l < on; ++l) { if (l > 0) o = keyK[j][uint3(q, l)]; float w = saturate(1 - abs(dot(r * asfloat(o.x) - d, s.g)) * tol); if (w > 0 && dot(unoct(o.y & 0xfffffff, 14), s.g) > .9) { sum += float4(light ? keyA[j][uint3(q, l)].xyz : 0, 1) * wb * w; break; } } }
     at = sum.w > .2 ? 0 : 2; return sum;
 }
@@ -452,7 +453,7 @@ void csFromKeys(uint3 i : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at
 #if MOVED
             m = moved[q].xy; if (g != 0) { outV[q] = float4(m, 0, 1); continue; }
 #endif
-            float tol = 1 / (length(s.dx) * 1.5 + 1e-4); uint x, y; float4 u = 0, v = 0;
+            float tol = 1 / (length(s.dx) * 1.5 * max(P.size.x / P.b.x, 1) + 1e-4); uint x, y; float4 u = 0, v = 0;
 #if KEYS
             u = fromKey(0, s, tol, true, x); v = fromKey(1, s, tol, true, y);
 #else

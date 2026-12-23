@@ -47,7 +47,7 @@ Times are ms on a quiet L4 (the best tenth of 40 frames), one view, 2 rays a pix
 
 Groups of 16 x 16 pixels in place of 8 x 8 were tried. The first rays, the one pass here over the whole picture with shared memory and a barrier, were 7 to 8 % slower with them in the classroom and no faster in the gearbox, with the threads row by row in the classroom and with 8 x 8 after 8 x 8 in both scenes. All passes stay at 8 x 8.
 
-Own rays may be 32 instead of 16: the thinnest stripes of light on a floor, a pixel wide, then lose nearly all of their dashes (0.81 codes of error there against 1.25). It adds 0.45 ms at 1080p and 0.76 at 4K in the classroom, 0.64 and 1.35 in the gearbox, once a blurred frame.
+The number of own rays is a value of the preset: 16 unless it says otherwise, and 32 can be chosen: the thinnest stripes of light on a floor, a pixel wide, then lose nearly all of their dashes (0.81 codes of error there against 1.25). It adds 0.45 ms at 1080p and 0.76 at 4K in the classroom, 0.64 and 1.35 in the gearbox, once a blurred frame.
 
 Pass 1 is not in the sums. It repeats the vertex fetch that shading from triangle numbers does, so fold the two; left as a pass of its own it costs a blurred frame 0.9 ms at 1080p and 3.5 at 4K.
 
@@ -106,36 +106,57 @@ Times on the L4, for the number of reads only (the filter is the older, slower o
 
 The last two rows are the L4 running out of cache, and the reason it should use rays. Nothing has been timed on a Mac. Its reads a pixel are 4 gathers a lamp, twice that where something moves, and 8 to 16 neighbours for the filter.
 
-## The sky
+## The sky: from key views
 
-The light of the sky, and the reach-limited light that fills corners, come from one set of rays over the half sphere by the cosine, shared and filtered as above, a hit's distance standing for the width. Asked at every pixel (4 rays) that costs 3.4 ms at 1080p and 12.7 at 4K for the classroom. The settled form asks coarsely:
+The light of the sky, and the reach-limited light that fills corners, come from one set of rays over the half sphere by the cosine. The still scene's share of it does not change while the camera moves, so it is lit at a few fixed times and carried. Code: `keyviews.py`, and `csNear`, `csFromKeys`, `csChosen` in `fast.slang`.
 
-1. **Coarse picture**: one pixel in 2 x 2 at 1080p, in 4 x 4 at 4K, takes the surface of one of its middle pixels: the nearest and the farthest in turn, like a chessboard, so that both sides of an edge have one near by. It keeps which pixel that was, and asks from there.
-2. **4 rays** each, then passes 5 to 8 on the coarse picture, 16 own rays where a coarse pixel is alone. In o.z it keeps the share of hits nearer than 2 coarse pixels.
-3. **Up**: every surface of the picture takes the up to 4 coarse pixels on its plane.
-4. **Own rays**, 16, where it found none, or where over a quarter of the hits were that near: contacts.
+**A key view** is the still scene, drawn without what moves from the camera of its own time, unblurred, in the buffers K and S, and lit at every pixel: 4 rays, then passes 5 to 8. K and the light are kept. It depends on the scene and its time alone.
 
-The second view of a blurred frame takes the sky with the lamps' light in the same pass: 0.13 ms more at 1080p, 0.33 at 4K.
+**A frame** takes its light from the key view before it and the one after:
 
-Quiet L4, ms. "Blurred" is the sky's whole price in a blurred frame; "all light" adds one sun and the second view:
+1. **What moves** (only where something does): tiles where a mover shows, or can cover more than a tenth of a surface's half sphere. A still surface there sends 4 rays into a structure that holds the movers alone. A ray that meets one goes into the still scene as well, and what it would have brought there is the light lost. A mover's own surface asks for all of its light. Then passes 5 to 8.
+2. **From the key views**: each still surface looks up its place in both, among 4 pixels, by plane and normal, as the second view of a blurred frame does. Found in both: `a + (b - a) * w`, w the frame's place in time between them, each weighted by how much of the 4 pixels it found. Found in one: that one. Then the lost light is taken off.
+3. **What neither shows** asks for itself with 4 rays in the tiles that hold such surfaces, then passes 5 to 8, where the light carried over stands beside it as neighbours. So no edge shows between carried and fresh light (seen at 10 times the contrast in the sideways move).
+4. The second view of a blurred frame takes all of it from the first in the lamps' pass, as before.
 
-| | sky | blurred | all light | error of the sky's share, of the fill's |
-|---|---|---|---|---|
-| classroom 1080p, 2 x 2 | 1.42 | 1.55 | 2.91 | 0.7 %, 1.6 % |
-| classroom 4K, 4 x 4 | 3.01 | 3.35 | 7.02 | 0.7 %, 1.6 % |
-| diorama 1080p, 2 x 2 | 0.86 | 0.96 | 2.06 | 0.9 %, 0.6 % |
-| diorama 4K, 4 x 4 | 1.77 | 2.0 | 4.61 | 0.9 %, 0.5 % |
+**Size**: the picture's at 1080p, half of each side at 4K. Half at 1080p is a sound cheaper choice.
 
-The aim was 0.6 and 2.5 ms for a blurred frame. The classroom misses it. What was left out:
+**When**: a key view where the camera starts to move and one where it stops. Between them the next one stands at the first frame where frames times metres gone since the last passes 9, or the camera has turned 25 degrees, or 64 frames have passed. Count from the start of the scene or the last cut. The product is a constant because what neither view shows grows with the way between them (3 to 6 % of the picture a metre in the classroom) and is paid every frame, while a key view is paid once in N frames; the sum is least there. It gives 12 to 25 frames in the classroom's dolly and 42 in the diorama. The 9 is for things a few metres away; a scene of another size needs it scaled with its distances.
 
-- 4 x 4 at 1080p: 0.89 ms (0.59 with fewer own rays). Ragged contacts and broken black gaps that crawl.
-- 4 x 4 at 4K with 8 coarse own rays and none for contacts: 2.05 ms, 2.4 blurred, inside the aim. Rows of dots in narrow gaps, dashes on thin lines.
-- 2 rays in 2 x 2: 0.85 ms at 1080p. Streaks near contacts.
-- 8 rays in place of 4: the error hardly moves, so the places are too far apart, not the rays too few.
-- Short rays at every pixel (20 cm) and a coarse part for the rest: 2.9 ms at 1080p, 8.1 at 4K, and no better: the short part has edges of its own and needs the whole filter.
-- Kept maps of directions for the sky's own light with short rays for the fill: not built as one. The maps alone cost 1.7 ms at 1080p, more than this whole form, and rays cut at the fill's reach save only a quarter of the rays' time.
-- One filter for the sky and the lamps: not built. On the coarse picture the sky's filter is 0.13 ms at 1080p and as much at 4K; there is little left to join.
+**Holds**: with the camera still both key views are the same bytes and so is every frame. Checked: 10 of 10 and 14 of 14 frames equal; and six moving frames the same drawn forwards, backwards and each by a renderer of its own.
 
-Without rays: 64 kept maps of 1024 x 1024, one a direction, evenly over the upper half sphere, 4 read a pixel and shared (134 MB). Filter what arrives and what could arrive apart, then divide. Error of the sky's share: 1.0 % in the classroom, where the light comes through windows, 0.9 % in the diorama. Everything must be drawn into them, also what is marked as casting no shadow, or the light comes in through the walls. **They cannot give the reach-limited part**: a map keeps what is nearest the sky, which indoors is the ceiling.
+Quiet L4, ms, middle of 40. "Blurred" is the sky's whole price a frame: both reads, fresh light, the key views' share and the second view (0.13 at 1080p and 0.33 at 4K in the classroom, 0.10 and 0.23 in the diorama, taken from the earlier measurement of that pass; the gearbox is given the diorama's).
 
-Screen-space horizons cannot see windows: indoors they give 60 to 80 % of the sky where 2 % arrives. They may stand for the reach-limited part alone.
+| | movers | from the key views | fresh | key views' share | blurred | one frame alone |
+|---|---|---|---|---|---|---|
+| classroom 1080p, three times of the dolly | | 0.41, 0.34, 0.21 | 0.27, 0.19, 0.19 | 0.39, 0.46, 0.33 | 1.20, 1.12, 0.86 | 8 to 13 |
+| the same, key views of half the side | | 0.37, 0.29, 0.18 | 0.25, 0.19, 0.19 | 0.10, 0.11, 0.07 | 0.85, 0.72, 0.57 | 2 to 4 |
+| classroom 4K, half the side | | 1.25, 1.05, 0.81 | 0.75, 0.56, 0.65 | 0.37, 0.45, 0.33 | 2.7, 2.4, 2.1 | 9 to 14 |
+| diorama 1080p | 0.38 | 0.32 | 0.05 | 0.10 | 0.95 | 9 |
+| diorama 4K, half the side | 1.07 | 0.99 | 0.20 | 0.10 | 2.6 | 11 |
+| gearbox 1080p | 1.08 | 0.30 | 0.07 | 0.09 | 1.6 | 9 |
+| gearbox 4K, full size | 4.65 | 1.08 | 0.13 | 0.35 | 6.4 | 37 |
+
+The aim was 0.4 and 2.5 ms. 4K meets it in most of the dolly; 1080p does not. Of a read's time 0.05 ms at 1080p and 0.39 at 4K is the pass itself (K and S in, light out), so folding the read into the shading pass saves about that. Full-size key views at 4K cost 1.4 to 1.75 ms a frame in the classroom.
+
+Error and crawl are in RESULTS.md: the error is that of 4 rays at every pixel or a little better, the crawl a third of it in the classroom's dolly and the diorama, close to what the exact picture has with other rays.
+
+**Moving things**
+- Losing light by a second ray is exact on average. Multiplying the still light by the movers' open share is not: the teeth behind the gears came out more than 10 codes too bright.
+- The tenth fades to full at 0.3. Fading from 0.01 to 0.03, or from 0.2 to 0.5, changed the error in neither the diorama nor the gearbox, so nothing is seen to stop. The bound is the mover's box: its area seen from the surface over that area plus pi times the squared distance to it, cut by its height above the horizon.
+- The tiles near movers are 8 % of the picture in the diorama and 46 % in the gearbox.
+- The test runs over every mover's box at every pixel: 0.13 ms at 1080p for a handful. With hundreds of movers, list them by place first or take every tile.
+- Where everything moves, nothing is carried: the price is 4 rays at every pixel, 3.4 ms at 1080p and 12.7 at 4K in the classroom.
+- "Still" must mean the same thing in a key view for both of its neighbours. The study calls a thing moving for the whole shot if it ever moves. A thing that moves once would better get a key view at its start and its stop; not built.
+
+**What to store**: the light is linear in the sky's colours, so a number each for overhead, horizon and ground, and one for the fill, let the colours change for nothing. The study kept two numbers (sky, fill). 8 bits do not do: at 1 % of the sky, as deep in a room, a step is 39 % of the value, 10 bits 10 %, 10 bits of the square root 2 %, 16-bit float 0.1 %. Four 16-bit floats, 8 bytes, are the safe choice; read by the filtering hardware they need no unpacking. With K that is 16 bytes a surface: 33 MB a key view at 1080p, also for 4K at half the side, before the few pixels with more surfaces. Rendered with 8, 10 and 16 bits the classroom's error is 0.246, 0.242 and 0.242: its light is too bright to tell them apart.
+
+**Not tried**: glass in the sky's rays; scenes that bend all over; the filter of the key view as wide as its long life would pay for. 8 rays in place of 4 take the error from 0.27 to 0.22 and add 0.15 ms a frame at 1080p.
+
+### Without key views
+
+The earlier form asked coarsely each frame: 4 rays at one pixel in 2 x 2 (4 x 4 at 4K), brought up by plane, 16 own rays at contacts; blurred 1.55 and 3.35 ms in the classroom, 0.96 and 2.0 in the diorama, where at 4K it is the cheaper one. It leaves streaks on flat walls and ragged foot lines, and crawls four times as much. It remains the cheaper one for a single frame drawn alone.
+
+Kept maps of directions: 64 of 1024 x 1024, evenly over the upper half sphere, 4 read a pixel and shared (134 MB). Error of the sky's share 1.0 % in the classroom and 0.9 % in the diorama; 1.7 ms at 1080p. Everything must be drawn into them, also what is marked as casting no shadow, or light comes in through the walls. **They cannot give the reach-limited part**: a map keeps what is nearest the sky, which indoors is the ceiling.
+
+Screen-space horizons cannot see windows: indoors they give 60 to 80 % of the sky where 2 % arrives.

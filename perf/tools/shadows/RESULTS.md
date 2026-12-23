@@ -74,3 +74,62 @@ The sky's light alone beside 2,048 rays, the lamps' shadows the same in all: OKL
 | 4 rays, every pixel | 0.13, 1.9 | 0.03, 2.3 |
 
 The 1080p classroom runs over 90 frames, the 4K one over its first 40, where the camera starts slowly: their crawl is not to be compared.
+
+## The sky from key views
+
+What neither of a frame's two key views shows, in 100 pixels: mean, and the worst frame. A key view every 8, 16 or 32 frames.
+
+| | 8 | 16 | 32 |
+|---|---|---|---|
+| classroom, dolly | 1.2, 3.2 | 2.6, 7.4 | 5.0, 12 |
+| 90 degrees of turn in a second | 0.04, 0.1 | 0.2, 0.6 | 0.9, 2.2 |
+| 2.5 m sideways in a second | 1.6, 3.5 | 3.7, 8.4 | 7.9, 17 |
+| diorama | 0.01, 0.02 | 0.02, 0.02 | 0.02, 0.02 |
+
+The sky's light alone, as above, over 50 to 60 frames of full movement at 1080p. Key views are spaced by the camera's path.
+
+| | error | crawl |
+|---|---|---|
+| classroom, dolly: 4 rays in 2 x 2 | 0.39, 3.1 | 0.30, 5.0 |
+| 4 rays, every pixel | 0.29, 2.2 | 0.22, 3.5 |
+| **key views of 4 rays** | 0.27, 1.9 | 0.08, 1.8 |
+| key views of 8 rays | 0.22, 1.9 | 0.08, 1.8 |
+| exact, other rays | 0.06, 0.3 | 0.08, 0.6 |
+| the turn: 4 rays, every pixel | 0.25, 1.9 | 0.19, 3.0 |
+| **key views of 4 rays** | 0.24, 1.7 | 0.07, 1.3 |
+| the sideways move: 4 rays, every pixel | 0.25, 1.7 | 0.12, 2.4 |
+| **key views of 4 rays** | 0.24, 1.6 | 0.07, 1.3 |
+| diorama: 4 rays, every pixel | 0.13, 1.9 | 0.03, 2.3 |
+| **key views of 4 rays** | 0.12, 1.7 | 0.01, 0.8 |
+| gearbox turning: 4 rays, every pixel | 0.08, 1.1 | 0.02, 1.0 |
+| **key views of 4 rays** | 0.07, 1.0 | 0.02, 0.6 |
+
+Key views of half the side, over 10 to 16 frames: classroom 1080p 0.36 against 0.28 at full size, 4K 0.29 against 0.24 (4 rays at every pixel: 0.25); diorama 4K 0.12 against 0.09 (0.10). The crawl is the same in all of them.
+
+## Thousands of moving rocks
+
+`debris.py`; the field is `perf/workloads/debris`: 1.28 million triangles in all, rocks over three quarters of the picture. 1080p, quiet L4, 2 rays a pixel, one view, the shutter open 1/60 s, best and middle of the runs in ms. The sun is 1 degree wide; the lamps are 16 x 12 m, 60 m and more away. The error is of the share of light, in 100, beside 1,024 rays (which differ by 0.1 to 0.2 for the sun and 0.5 to 0.6 for the lamps from another 1,024).
+
+**Rays.** One top structure holds the moving rocks once a moment, told apart by the mask; all rocks share one bottom structure (320 triangles 21 KiB, 80 triangles 7 KiB; the body of 2 million triangles 133 MiB).
+
+| rocks, moving | records at 8 moments, at 2 | memory, MiB | build at 8 | build at 2 | trace and filter, sun | three lamps | error, sun: 8, 2, 1 moments |
+|---|---|---|---|---|---|---|---|
+| 4,000, a tenth | 6,800, 4,400 | 2.0, 1.3 | 0.18, 0.19 | 0.17, 0.17 | 3.1, 4.0 | 9.0, 11.7 | 0.79, 0.82, 0.94 |
+| 4,000, all | 32,000, 8,000 | 9.2, 2.3 | 0.27, 0.29 | 0.17, 0.18 | 3.2, 4.1 | 9.6, 12.4 | 0.93, 1.18, 2.31 |
+| 16,000, a tenth | 27,207, 17,601 | 7.8, 5.1 | 0.26, 0.27 | 0.22, 0.23 | 5.0, 6.5 | 14.0, 18.1 | 1.24, 1.25, 1.33 |
+| 16,000, all | 128,000, 32,000 | 36.8, 9.2 | 0.66, 0.68 | 0.28, 0.28 | 5.1, 6.6 | 15.2, 19.5 | 1.38, 1.55, 2.44 |
+| 16,000, all, and the body | 128,001, 32,001 | 36.8, 9.2 | 0.67, 0.69 | 0.28, 0.29 | 4.8, 6.3 | 14.8, 19.0 | 1.00, 1.14, 1.87 |
+
+The build at 8 moments is not what costs; the trace is, because nearly every tile of this picture holds an edge. Two moments save 0.4 ms at most and trace at most 8 % faster. A structure for each of 8 moments costs 1.3 to 1.7 ms to build, with the still rocks in every one, and is traced up to half again as slowly. The records of the instances (64 bytes each, 8 MiB at 128,000) were written beforehand: an engine writes them on the GPU each frame, which is not in these times. Nor is the scratch memory of the build in the memory.
+
+**Maps.** 16 of 2048 x 2048 for the sun, 64 of 1024 x 1024 for each lamp; five levels, each drawn.
+
+| rocks, moving | what moves, drawn each frame: sun | three lamps | reading and filter: sun, lamps | still maps, once: sun, lamps | error: sun, lamps |
+|---|---|---|---|---|---|
+| 4,000, a tenth | 2.1 | 13.7 | 2.1, 36 | 9.6, 94 | 3.5, 4.7 |
+| 4,000, all | 10.8 | 104 | 2.0, 35 | none | 3.6, 4.7 |
+| 16,000, a tenth | 2.0 | 12.9 | 2.9, 44 | 9.0, 89 | 3.4, 4.8 |
+| 16,000, all | 10.3 | 99 | 2.6, 38 | none | 3.5, 4.9 |
+| 16,000, all, and the body | 12.1 | 100 | 2.6, 36 | 23, 282 | 3.7, 5.3 |
+
+The triangles do it, not the draws or the count of rocks: 4,000 and 16,000 rocks of the same triangles cost the same, and a draw for each of 16,000 rocks in place of one draw for all adds 0.2 ms of 3.5 in the first level (what recording them costs the processor is not in it). The first level is about a third of the time for the sun and a fifth for the lamps. For a sun the maps' whole price passes the rays' somewhere between 0.13 and 1.28 million moving triangles; for three large lamps they are the dearer at every count tried, by their reading alone. Their error is that of the texel: the field is 70 m wide. These are the L4's times and say nothing of a Mac's.
