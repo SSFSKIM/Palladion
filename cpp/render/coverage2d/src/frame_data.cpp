@@ -98,7 +98,7 @@ const FrontData* FrameData::front(const ir::Hash& step, const regions::FrameCont
       u = {};
       u.refusal = *e.what() ? e.what() : "coverage2d: a step could not be laid out";
     }
-    s->bytes += u.draws.capacity() * sizeof(bin::Draw) + u.gradients.capacity() * 4 + u.paths.capacity() * sizeof(bin::Path);
+    s->bytes += u.draws.capacity() * sizeof(bin::Draw) + u.tables.capacity() * 4 + u.paths.capacity() * sizeof(bin::Path);
     s->front_ready.store(true, std::memory_order_release);
   });
   return &s->front;

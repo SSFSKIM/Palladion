@@ -34,6 +34,8 @@ struct PathWords {
   };
   std::span<const uint32_t> words;
   std::span<const Groups> groups;
+  // How far its curves can go along each axis, summed, both ways: a step with groups bounds its edges' pixels by it.
+  float across = 0, down = 0;
   uint32_t blocks() const { return (words[0]+kLanes-1)/kLanes; }
   bool curves(size_t block, Curves&) const;  // whether they are all lines
 };
@@ -97,11 +99,19 @@ struct Bounds {
   uint32_t row_visits{}, max_row_visits{}, max_incidences{}, scan_blocks[2]{};
   uint32_t chords{}, max_chords{};
   std::array<uint32_t,7> groups{};
+  // Of a step with groups: what its folded lists take, and by path tile the
+  // edges whose coverage is taken by itself, their pixels, and the records
+  // made of them (bin_layout.h).
+  uint32_t step_words{}, held{}, covers{}, pixels{}, heads{}, chunk_words{}, cover_words{};
 };
 struct Upload {
   std::vector<Draw> draws;
-  std::vector<uint32_t> gradients;  // the paint table after them
-  bool plain = true;                // Paints::plain
+  // After them: with groups the rows of further paints, of all paints again as record.h's readers take them, and the
+  // base's; what the gradients' rows name; with groups their ends, and what folding reads (bin_layout.h).
+  std::vector<uint32_t> tables;
+  bool plain = true;     // Paints::plain, and the step has no groups
+  bool grouped = false;  // some that clip or set draws apart
+  uint32_t rows = 0;     // paints, the further ones included
   std::vector<Path> paths;  // those a draw names, by offset
   std::vector<std::shared_ptr<const void>> held;  // what the paths lie in
   uint32_t path_words = 0;

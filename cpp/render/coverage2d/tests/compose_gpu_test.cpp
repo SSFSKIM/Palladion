@@ -6,6 +6,8 @@
 //   PLD_N5_PDL     capture files, by ':'; none: the made frames alone
 //   PLD_N5_VIDEOS  the directory of packages.py's packages: the frames of
 //                  video_frames.h at 1080p and 4K, and three at eight steps
+//   PLD_N5_DRAWS   lists of draws (draws_file.h), by ':', at 1080p
+//   PLD_N5_ONLY    of the made frames those with one of these, by '|', in their names
 //   PLD_N5_SCALES  of the captures: 1 is 1080p (default "1,2")
 //   PLD_N5_FRAMES  most frames of a capture, spread over it (default 2)
 #include <chrono>
@@ -15,6 +17,7 @@
 #include <sstream>
 
 #include "cpu_corpus.h"
+#include "draws_file.h"
 #include "groups_fixture.h"
 #include "node_fixture.h"
 #include "paint_scenes.h"
@@ -127,6 +130,13 @@ std::vector<Input> made() {
     s.close();
     out.push_back({"groups, light and a mask", testing::frame_of(s), 1, {40, 40}, std::cref(paths)});
   }
+  if (const char* only = std::getenv("PLD_N5_ONLY"))
+    std::erase_if(out, [&](const Input& in) {
+      std::stringstream names(only);
+      for (std::string name; std::getline(names, name, '|');)
+        if (in.name.find(name) != std::string::npos) return false;
+      return true;
+    });
   return out;
 }
 
@@ -177,6 +187,10 @@ template <class F>
 void each_real(F&& f) {
   each_capture(f);
   each_video_frame(f);
+  each_word("PLD_N5_DRAWS", "", ':', [&](const std::string& file) {
+    f(Input{file.substr(file.rfind('/') + 1), testing::read_draws(file, 1920, 1080), 1, {1920, 1080},
+            [](const ir::Hash&) { return std::span<const uint8_t>{}; }});
+  });
 }
 
 struct Differences {

@@ -33,6 +33,8 @@ struct Compose {
     uint base;       // 1 + the row that the draws lie on; 0: on nothing. With PAINTS, whose kernels write the ids or not as
                      // this says and are made once, the highest bit is that they do
     uint ends;       // the groups' ends' first word in `paints`
+    uint one;        // of the levels' kernels, not 0: the list's tiles have one value each, which goes to `records`, 256 tiles
+                     // a group; and this is the word of `tiles` that says how many
     DescriptorHandle<WTexture2D<uint>> ids;
 };
 [[vk::push_constant]] ConstantBuffer<Compose> g;

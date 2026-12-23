@@ -4,10 +4,11 @@
 // names the empty and the flat tiles, where today's is motion.overlay.v1; its
 // ids are ids.v1. No preset names the group; tests prefer it.
 //
-// Two members, which give the same pixels, ids and records. kFront (G.2) draws
+// Three members, which give the same pixels, ids and records. kFront (G.2) draws
 // a step wholly on the GPU, from the draws' paths (front.cpp): one it can prove
 // the size of, with paths enough that their coverage would cost the CPU more
-// than the front passes cost the GPU (CostRow::front_from). kRecords (G.1),
+// than the front passes cost the GPU (CostRow::front_from); kFrontGroups does so
+// for a step whose groups clip or set draws apart, with more passes. kRecords (G.1),
 // which takes every step, is described here. As the bytes are the same, the
 // choice is in no key; it reads the step's description alone, so a render
 // repeats it.
@@ -39,6 +40,7 @@ namespace palladion::render::coverage2d {
 
 inline constexpr char kKind[] = "engine.overlay2d";
 inline constexpr char kFront[] = "coverage2d.front";
+inline constexpr char kFrontGroups[] = "coverage2d.front.groups";
 inline constexpr char kRecords[] = "coverage2d.records";
 
 inline constexpr char kComposePass[] = "coverage2d.compose";
@@ -62,7 +64,7 @@ struct ComposePush {
   uint32_t begin = 0, count = 0;
   uint32_t list = 0, values = 0, empties = 0, flats = 0, edged = 0;
   uint32_t points = 0, columns = 0, base = 0;
-  uint32_t ends = 0, pad = 0;
+  uint32_t ends = 0, one = 0;
   uint64_t ids = 0;
 };
 static_assert(sizeof(ComposePush) == 112);
