@@ -148,4 +148,4 @@ scene.play(coat.animate.set_fill(P.ImagePaint("art/tweed.png", width=.8, angle=4
 
 ## Later
 
-`across=` takes a rig, so that light falls across a body and not each part (`C2-rigs`). A line whose width and texture vary along it, and large painted backgrounds (the cinematic bar).
+`across=` takes a rig, so that light falls across a body and not each part (`C2-rigs`). Lines whose width and texture vary, and edges soft in one place and hard in another: `docs/doperpowers/specs/2026-12-24-c2-edge-paint-design.md`. Large painted backgrounds (the cinematic bar).
