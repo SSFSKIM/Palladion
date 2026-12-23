@@ -349,7 +349,7 @@ from fractions import Fraction
 
 import numpy as np
 
-from palladion.expr import Expr, call_site
+from palladion.expr import Expr, call_site, leaves
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.making_order import SEQ
 from palladion.mobject.stepping import TRACING as _STEPPING
@@ -842,6 +842,57 @@ def _attached_now(handle) -> list:
     return [] if suspended else fns
 
 
+def _held_value(fn, things) -> object | None:
+    """The one of `things` the function `fn` holds: in what it closes over, among its bound arguments, or by a name of its
+    module that it uses."""
+    stack, seen = [fn], set()
+    while stack:
+        v = stack.pop()
+        if id(v) in seen:
+            continue
+        seen.add(id(v))
+        if any(v is t for t in things):
+            return v
+        if isinstance(v, Expr):
+            stack += [t for t in things if any(getattr(e.owner, "node", None) is t.node for e in leaves(v))]
+        elif isinstance(v, functools.partial):
+            stack += [v.func, *v.args, *v.keywords.values()]
+        elif isinstance(v, types.MethodType):
+            stack += [v.__func__, v.__self__]
+        elif isinstance(v, types.CodeType):
+            stack += v.co_consts
+        elif isinstance(v, types.FunctionType):
+            codes = [v.__code__]
+            for code in codes:
+                codes += [c for c in code.co_consts if isinstance(c, types.CodeType)]
+            stack += [v.__globals__[n] for code in codes for n in code.co_names if n in v.__globals__]
+            stack += [_contents(c) for c in v.__closure__ or ()]
+            stack += [*(v.__defaults__ or ()), *(v.__kwdefaults__ or {}).values()]
+        elif isinstance(v, (tuple, list)):
+            stack += v
+        elif isinstance(v, dict):
+            stack += v.values()
+    return None
+
+
+def refuse_held(handle, family, values) -> None:
+    """Refuses a copy of `handle` where a function its `family` is updated by holds one of `values`, which the copy has
+    one of its own of: the function would go on reading the first."""
+    from palladion.timeline.authored import receiver
+
+    for h in family:
+        for e in _events(h):
+            if e.kind != "add" or not any(e.fn == f for f in _attached_now(h)) or \
+                    (held := _held_value(e.fn, values)) is None:
+                continue
+            mob = receiver(e.site, "add_updater") or repr(h)
+            raise UpdaterRefused(
+                f"{e.site[0]}:{e.site[1]}: the updater of {mob} reads {held!r}, a value that belongs to what is copied. The copy "
+                "has one of its own, and a function goes on reading the first. Write what follows it as a value: "
+                f"`{mob}.rotate(tracker.value)`, `{mob}.shift(tracker.value * RIGHT)`; or leave the value out of the group, "
+                "and both follow it")
+
+
 def refuse_idle(compiler, nodes) -> None:
     """Refuses a scene that reads one of `nodes` whose updater never runs: it is on an object
     the scene does not reach, a tracker above all, which a scene that reads it puts on itself.
@@ -1001,6 +1052,7 @@ class _Chain:
     """What a view's lowering asks of the `.animate` chain that owns it (`mobject.animate`):
     an updater's edit is taken whole, at progress 1."""
 
+    WHOLE = True  # nothing travels: a turn may be given as its matrix
     rate_func = staticmethod(lambda p: p)
     lag_ratio = 0.0
     site = ("<updater>", 0)
@@ -1536,7 +1588,7 @@ def _bound(fn, capture, arg_family, split):
     parameter's path (Manim's copy rebinds it to the play's copy: the plan's path rule),
     a handle as its view in the argument's family, an author's object as a stand-in whose
     handles are views there."""
-    from palladion.mobject.handle import Mobject
+    from palladion.mobject.handle import Mobject, is_view
 
     name = getattr(fn, "__name__", "the updater")
     if not isinstance(fn, types.MethodType):
@@ -1544,7 +1596,7 @@ def _bound(fn, capture, arg_family, split):
     own = fn.__self__
     capture.check(own, "self", _site_of(fn))
     if isinstance(own, Mobject):
-        me = arg_family.view(own)
+        me = own if is_view(own) else arg_family.view(own)
     elif _author_object(own) or type(own) is types.SimpleNamespace:
         me = capture.made[id(own)][1] if id(own) in capture.made else _Stand(own, capture, "self", arg_family)
         capture.made[id(own)] = (own, me)

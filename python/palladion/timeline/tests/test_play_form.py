@@ -639,10 +639,10 @@ def test_play_preflights_every_argument_before_overriding_any():
     from palladion.rate import smooth
 
     s = Scene()
-    played = Wait()
+    played = Wait().at(0.5)  # held to one moment of the scene, so it can't be played again
     s.play(played)
     fresh = AnimationGroup(Wait())
-    with pytest.raises(DiagnosticError, match="PLAY_SCRIPT_EDIT"):
+    with pytest.raises(ValueError, match="has been played"):
         s.play(fresh, played, run_time=3, rate_func=smooth)
     assert (fresh.run_time, fresh.rate_func) == (1, linear)
     s.play(fresh)

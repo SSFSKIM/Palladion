@@ -10,6 +10,9 @@ A move is a function of the pose it finds, and that pose stays live. Two rules s
   about its centre leaves the centre on its driver, and a placement (`move_to`, `set_x`, `next_to`,
   a line's ends) cancels the driver on the axes it sets, where it stands in the chain. A collection
   has no place of its own: the box and the pivot of a group are the ones the move found.
+  Where a value turns or sizes it, its place is where its middle is (`_middle`), which its node's
+  translation alone does not say: the middle travels, and the turn goes on about it. What says how
+  large it is to be (`set_width`, a line's ends) cancels the driver of its size, as a placement does.
 - A coordinate that something else in the same move already moves is not moved again.
 
 Both are asked of the expressions, on numbers (`Move._kinds`, `_Moved`), not of the names called.
@@ -38,7 +41,7 @@ class MoveRefused(DiagnosticError, NotImplementedError):
 
 
 def maps(writer, prop):
-    return prop in writer._mapped_props and writer.suspend_mobject_updating
+    return prop in writer._mapped_props and (writer.suspend_mobject_updating or writer._takes_over)
 
 
 def _components(value) -> tuple:
@@ -205,29 +208,27 @@ class Move:
         inputs = [(node, prop, i) for i in range(n)]
         live = tuple(X.param(i + 1) for i in range(n))
         out = tuple(map(X.lift, fn(progress, *live)))
+        if let_go := self._let_go(c):
+            return tuple(map(X.lift, fn(progress, *(node.read(prop, i, captured=True) if i in let_go else v
+                                                    for i, v in enumerate(live))))), inputs
         already = self._already(node, prop)
         if already.any():
             self._check_apart(c, out, already)
         if prop == "translation" and not already.all():
-            out, more = self._own_place(node, fn, progress, out)
-            inputs += more
+            out = self._own_place(node, fn, progress, out, inputs)
         held = live
         if prop == "translation" and already.any() and len(self.moves[id(node)][1]) > 1:
-            held = self._in_place(node, fn, progress, live)
+            held = self._in_place(node, fn, progress, live, inputs)
         return tuple(x if a else v for x, v, a in zip(held, out, already, strict=True)), inputs
 
-    def _in_place(self, node, fn, progress, live) -> tuple:
+    def _in_place(self, node, fn, progress, live, inputs) -> tuple:
         """Where `node` goes when the move turns or sizes it and something it follows places it: its
         centre stays where it follows, so a shape drawn away from its node's origin is brought back."""
-        if isinstance(node, N.Path) and not node.children and len(node.points) and all(
-                isinstance(v, (int, float)) or getattr(v, "ndim", None) == 0 for v in node.points):
-            pts = np.asarray(node.points, dtype=float).reshape(-1, 2)
-            if np.abs(pts.min(0) + pts.max(0)).max() < 1e-9:
-                return live
-        middle = [(node.read_box("anchor", i, captured=True, frame=node)
-                   + node.read_box("anchor", i + 3, captured=True, frame=node)) * .5 for i in range(3)]
-        arm = [sum(node.read_world(4 * j + i, captured=True, frame=node.parent) * middle[j] for j in range(3))
-               for i in range(3)]
+        if _drawn_about_origin(node):
+            return live
+        middle = _middle_read(node)
+        M = self._linear_now(node, inputs) if self._turns(node) else _linear_found(node)
+        arm = [sum(M[i][j] * middle[j] for j in range(3)) for i in range(3)]
         return tuple(x + (a - (m - o)) for x, a, m, o in
                      zip(live, arm, fn(progress, *arm), fn(progress, 0., 0., 0.), strict=True))
 
@@ -275,32 +276,119 @@ class Move:
             f"Turn the group without {name}, or let {name} follow in every direction "
             "(`label.always.next_to(dot)`, `P.Dot(dot.live.get_center())`)", *self.writer.site[:2])
 
+    # -- a turn and a size that follow a value
+    def _turns(self, node) -> bool:
+        """Whether a value turns or sizes `node`, as the move finds it."""
+        return any(isinstance(v, X.Expr) for prop in _LINEAR for v in _components(self.base(node, prop)))
+
+    def _let_go(self, c) -> list:
+        """Which components of `c.prop` the move says anew: they start from what it found, whatever was driving them."""
+        if c is None or not self._turns(c.node):
+            return []
+        if c.places:
+            return [*range(getattr(type(c.node), c.prop).components)]
+        if c.prop != "scale" or _is_collection(self.writer.mobjects[0]):
+            return []
+        own = {id(m) for n, _ in self.moves.values() for m in _subtree(n)}
+
+        def sizes(r) -> bool:  # the size the move found it at, which it divides by
+            return r.captured and (id(r.node) in own and r.channel not in ("property", "world")
+                                   or r.node is c.node and r.channel == "world" and r.component // 4 < 3)
+
+        out = c.value(X.param(), tuple(X.param(i + 1) for i in range(3)))
+        return [i for i, v in enumerate(out) if isinstance(v, X.Expr) and any(map(sizes, _read_targets([v])))]
+
+    def _linear_now(self, node, inputs, found=()) -> np.ndarray:
+        """The linear part of `node` as the move finds it at each instant, of parameters added to `inputs`; its sizes in
+        `found` as they were captured."""
+        from palladion.mobject.frame import matmul3, matrix
+        from palladion.mobject.values import fold
+
+        def now(prop, i):
+            if prop == "scale" and i in found:
+                return node.read(prop, i, captured=True)
+            v = fold(_components(self.base(node, prop))[i])
+            if not isinstance(v, X.Expr):  # what an earlier move left there, which a clip holds and no binding
+                return node.read(prop, i, captured=True) if node.clips(prop) else v
+            if (node, prop, i) not in inputs:
+                inputs.append((node, prop, i))
+            return X.param(inputs.index((node, prop, i)) + 1)
+
+        a = now("angle", 0)
+        c, s = X.cos(a), X.sin(a)
+        turn = np.array([[c, -s, 0.], [s, c, 0.], [0., 0., 1.]], dtype=object)
+        return matmul3(matmul3(matrix([now("rotation", i) for i in range(4)]), turn),
+                       np.diag(np.array([now("scale", i) for i in range(3)], dtype=object)))
+
+    def _middle(self, main) -> list | None:
+        """The middle of the object whose node is `main`, as a point `main` carries; None where that is its origin. Of
+        an object of one node, how that draws it. Of several, the middle of their box as the move finds it: a node reads
+        no box of one beside it in its own coordinates."""
+        from palladion.mobject.frame import affine_vector, inverse
+        from palladion.mobject.membership import _is_root
+
+        beside = [n for n, _ in self.moves.values() if n.parent is main.parent]
+        if len(beside) < 2:
+            return None if _drawn_about_origin(main) else _middle_read(main)
+        frame = None if main.parent is None or _is_root(main.parent) else main.parent
+        middle = []
+        for i in range(3):
+            lo, hi = ([n.read_box("anchor", i + side, captured=True, frame=frame) for n in beside] for side in (0, 3))
+            low, high = lo[0], hi[0]
+            for a, b in zip(lo[1:], hi[1:]):
+                low, high = X.minimum(low, a), X.maximum(high, b)
+            middle.append((low + high) * .5)
+        at = [m - main.read("translation", i, captured=True) for i, m in enumerate(middle)]
+        return affine_vector(inverse(_linear_found(main)), at, (0., 0., 0.))
+
     # -- an object's own place
-    def _own_place(self, node, fn, progress, out) -> tuple:
+    def _own_place(self, node, fn, progress, out, inputs) -> tuple:
         """`out`, an edit of `node`'s translation, with the captured place of the object it is part
-        of made live; and the inputs that takes beside `node`'s own."""
+        of made live; what that takes beside `node`'s own is added to `inputs`."""
+        from palladion.mobject.frame import add, affine_vector, less
+
         subject = self.writer.mobjects[0]
         own = {id(m) for n, _ in self.moves.values() for m in _subtree(n)}
         if _is_collection(subject) or not any(
                 r.captured and id(r.node) in own and _is_place(r) for r in _read_targets(out)):
-            return out, []
+            return out
         main = self._main(subject, node)
         if main is None:
-            return out, []
+            return out
         mine = [X.param(i + 1) for i in range(3)]
+        if main is not node:
+            inputs += [(main, "translation", i) for i in range(3)]
         driven = mine if main is node else [X.param(i + 4) for i in range(3)]
-        inputs = [] if main is node else [(main, "translation", i) for i in range(3)]
         since = [x - main.read("translation", i, captured=True) for i, x in enumerate(driven)]
-        full = X.replace_leaves(out, _travels(node, own, since))
         rest = [node.read("translation", i, captured=True) if main is node else mine[i] - since[i] for i in range(3)]
-        placed, added = self._kinds(full, main, mine, driven, progress)
+        entering = mine  # the translation the move is given
+        middle = self._middle(main) if self._turns(main) else None
+        if middle is not None:
+            def arm(M):
+                return affine_vector(M, middle, (0., 0., 0.))
+
+            found, now = arm(_linear_found(main)), arm(self._linear_now(main, inputs))
+            since = [add(s, less(b, a)) for s, a, b in zip(since, found, now)]
+            if main is not node:
+                rest = [mine[i] - since[i] for i in range(3)]
+            else:
+                sizes = self._let_go(self.moves[id(node)][1].get("scale"))
+                given = arm(self._linear_now(node, inputs, sizes)) if sizes else now
+                rest = [add(r, less(a, b)) for r, a, b in zip(rest, found, given)]
+                if sizes:
+                    entering = [add(x, less(a, b)) for x, a, b in zip(mine, now, given)]
+        away = [X.param(len(inputs) + 1 + i) for i in range(3)]
+        placed, added = self._kinds(X.replace_leaves(out, _travels(node, own, away)), main, mine, driven, away, progress)
+        full = X.replace_leaves(out, _travels(node, own, since))
+        if entering is not mine:
+            full = X.substitute(full, {i + 1: x for i, x in enumerate(entering)})
         if not (placed.any() or added.any()):
-            return full, inputs
+            return full
         held = tuple(fn(progress, *rest))  # from the place as it was captured
         out = []
-        for x, v, s, f, p, a in zip(mine, held, rest, full, placed, added, strict=True):
+        for x, v, s, f, p, a in zip(entering, held, rest, full, placed, added, strict=True):
             out.append(X.lift(v) if p else f if not a else x if v is s else x + (v - s))
-        return tuple(out), inputs
+        return tuple(map(X.lift, out))
 
     def _main(self, subject, node):
         """The node whose binding is the object's place: its own where it moves, else any of its
@@ -323,8 +411,9 @@ class Move:
             return own if live and own.parent is node.parent else None
         return node if all(alike(n, node) for n, _ in self.moves.values()) else None
 
-    def _kinds(self, full, main, mine, driven, progress) -> tuple:
-        """Which components of the edit `full` end free of the driver, and which it only adds to."""
+    def _kinds(self, full, main, mine, driven, away, progress) -> tuple:
+        """Which components of the edit `full`, of an object `away` from where the move found it, end free of the driver,
+        and which it only adds to."""
         placed, added = np.ones(3, dtype=bool), np.ones(3, dtype=bool)
         starts = {main.read("translation", i, captured=True).owner._key(): i for i in range(3)}
         for seed, p in enumerate((*(_CLOCK if isinstance(progress, X.Expr) else ()), 1., 1., 1.)):
@@ -337,6 +426,8 @@ class Move:
                         return some.leaf(e) if i is None else some(("start", i))
                     if e.op != X.Op.Param or e.index == 0:
                         return p if e.op == X.Op.Param else some.leaf(e)
+                    if any(e is x for x in away):
+                        return since * some(("since", e.index - away[0].index))
                     i = (e.index - 1) % 3
                     return some(("start" if e is driven[i] else "part", i)) + since * some(("since", i))
 
@@ -348,6 +439,76 @@ class Move:
             if p == 1.:
                 placed &= ~_apart(a, b)
         return placed, added
+
+
+def _linear_found(node) -> np.ndarray:
+    """The linear part of `node` as the move found it."""
+    return np.array([[node.read_world(4 * j + i, captured=True, frame=node.parent) for j in range(3)] for i in range(3)],
+                    dtype=object)
+
+
+def _middle_read(node) -> list:
+    """The middle of what `node` draws, in its own coordinates, as the move found it."""
+    return [(node.read_box("anchor", i, captured=True, frame=node)
+             + node.read_box("anchor", i + 3, captured=True, frame=node)) * .5 for i in range(3)]
+
+
+def _drawn_about_origin(node) -> bool:
+    """Whether `node` is a path of numbers that lies about its own origin."""
+    if not isinstance(node, N.Path) or node.children or not len(node.points) or not all(
+            isinstance(v, (int, float)) or getattr(v, "ndim", None) == 0 for v in node.points):
+        return False
+    pts = np.asarray(node.points, dtype=float).reshape(-1, 2)
+    return bool(np.abs(pts.min(0) + pts.max(0)).max() < 1e-9 or np.abs(_anchor_middle(node, pts)).max() < 1e-9)
+
+
+def _anchor_middle(node, pts) -> np.ndarray:
+    """The middle of the box of a path's anchors: the point each verb ends on."""
+    takes = np.array([N.POINTS_TAKEN[int(v)] for v in node.verbs])
+    anchors = pts[np.cumsum(takes)[takes > 0] - 1]
+    return (anchors.min(0) + anchors.max(0)) / 2
+
+
+def moves_what_swings(writer, c) -> bool:
+    """Whether `c`, a change `writer` makes, moves a node that a value turns or sizes about another point than the middle
+    of what it draws. A move by that middle leaves a place that follows the value, though nothing said so before it, so
+    all such moves are maps; but one that needs no middle stays a clip after a clip that holds (a spring's)."""
+    return c.prop == "translation" and maps(writer, c.prop) and swings(c.node) and (
+        not _held_clips(c.node) or _by_middle(c))
+
+
+def ends_as_it_starts(c) -> bool:
+    """Whether the edit `c` leaves its property as it found it, whatever that is: an entrance, an accent."""
+    for seed in (1, 2):
+        some = _Some(seed)
+        cur = tuple(some(i) for i in range(getattr(type(c.node), c.prop).components))
+        try:
+            end = c.value(1., cur) if c.finish is None else c.finish(cur)
+            if _apart(_numbers(end if isinstance(end, (tuple, list)) else [end], some.leaf), np.array(cur)).any():
+                return False
+        except (TypeError, ValueError, AttributeError, ArithmeticError):
+            return False  # an end that no numbers stand in for
+    return True
+
+
+def swings(node) -> bool:
+    """Whether a value turns or sizes `node` about another point than the middle of what it draws."""
+    from palladion.mobject.frame import numbers
+
+    return not numbers(node) and not _drawn_about_origin(node)
+
+
+def _held_clips(node) -> list:
+    """The clips that leave `node` at a place of numbers, over whatever its binding says."""
+    return [clip for clip in node.clips("translation") if not clip.release and not clip.additive]
+
+
+def _by_middle(c) -> bool:
+    """Whether the edit `c` of a place reads where its own node stands or how large that is."""
+    out = c.value(X.param(), tuple(X.param(i + 1) for i in range(3)))
+    own = {id(m) for m in _subtree(c.node)}
+    return any(r.captured and id(r.node) in own and _is_place(r) for r in _read_targets(
+        [e for e in out if isinstance(e, X.Expr)]))
 
 
 def _is_collection(h) -> bool:
@@ -681,6 +842,7 @@ class Maps:
         lens = compiler.__dict__.get("lens")
         drawings = lens.box_drawings if lens is not None else None
         self._check_order(compiler)
+        self._check_seen(compiler)
         core = compiler.core
         if core._constraints and any(iv.min == 0 and id(iv) in compiler.fixed_flicks and id(iv) not in compiler.brief
                                      for iv in core._intervals):
@@ -741,6 +903,21 @@ class Maps:
             return *((solved and compiler._interval_frames(iv, solved)) or (0, 0)), listed[id(iv)]
 
         return sorted(out.values(), key=when)
+
+    def _check_seen(self, compiler) -> None:
+        """Refuses a move of a binding that an earlier clip covers: a clip that holds is drawn over what it says."""
+        from .compile import _name
+
+        for item, c, _, _ in (e for _, edits in self.edits.values() for e in edits if e[1].prop == "translation"):
+            for clip in _held_clips(c.node):
+                earlier = compiler.item_of.get(id(clip.interval))
+                if earlier is None or not compiler.before(item, earlier):
+                    who, name = type(earlier).__name__ if earlier else "an earlier clip", _name(c.node)
+                    raise MoveRefused(
+                        "MANIM_FORM_UNSUPPORTED",
+                        f"{type(item).__name__} moves {name} by its middle, which swings as a value turns or sizes it, and "
+                        f"{who} left {name} at a place that follows nothing. Write the earlier move with `.animate` "
+                        "(`x.animate.shift(...)`), alone at its time, which keeps what the value does", *item.site[:2])
 
     def _check_order(self, compiler) -> None:
         """Refuses two edits of one binding that no time puts apart. They are writers of the same

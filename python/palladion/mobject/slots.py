@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from .frame import add, affine_vector, authored
+from .frame import add, affine_vector, authored, mul
 from .values import is_expr, split_constant
 
 _NONE = (0.0, 0.0, 0.0)
@@ -32,7 +32,7 @@ def _stands(handle) -> tuple:
 
     t = authored(handle.node, "translation")
     centring = handle._correction_now() if isinstance(handle, Typeset) else None
-    return tuple(t) if centring is None else tuple(add(a, -float(c)) for a, c in zip(t, centring, strict=True))
+    return tuple(t) if centring is None else tuple(add(a, mul(-1.0, c)) for a, c in zip(t, centring, strict=True))
 
 
 def _less(a, b) -> float | None:

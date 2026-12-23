@@ -8,7 +8,8 @@ tests the scene's, so a gap within tolerance before a scale and beyond it after 
 as closed (a constant path's `is_closed` reads its points with the node's constant transform
 applied: the fixture's `r1 node-scaled seam (constant)`). The head keeps every read; what
 changed is drawn: the stroke's join (the engine's, in scene units), the joining of a pattern's
-dashes across an expression path's seam, and the chord count `EMITTED` names."""
+dashes across an expression path's seam, and the chord count `EMITTED` names; and a path of
+values may be appended to any path."""
 
 from __future__ import annotations
 
@@ -84,6 +85,10 @@ def test_every_closure_read_answers_as_trunk(name) -> None:
             for read in sorted(set(g) | set(w)):
                 if (name, i, read) in EMITTED:
                     assert (w.get(read), g.get(read)) == EMITTED[(name, i, read)]
+                elif read == "append" and str(w[read]).startswith("raise:"):  # trunk refused a path of values here
+                    assert sum(g[read]) == sum(g["subpaths"]) + 4 and g[read][-1] >= 4
+                elif read in ("points", "subpaths", "close_path", "make_smooth") and str(w[read]).startswith("raise:"):
+                    assert not isinstance(g[read], str)  # under a size by a value: `test_by_value.py` says to what
                 else:
                     got_read, want_read = _compared(read, g.get(read), w.get(read))
                     assert got_read == want_read, f"{name}: path {i}, {read}"

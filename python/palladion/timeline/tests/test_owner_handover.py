@@ -225,20 +225,20 @@ def test_an_owner_above_a_handle_only_read_is_handed_over_whole_and_its_refusals
             assert counts == [2]  # the root and the dot
 
 
-def test_an_animated_tracker_hands_its_owners_other_members_over() -> None:
-    """The compile puts an animated tracker's tree on the scene: a label beside it in a
-    card never added is drawn, so it is centred as when the card is added."""
+def test_an_animated_tracker_does_not_put_its_owner_on_screen() -> None:
+    """A value belongs to the card it is added to and draws nothing: animating it brings neither the card nor the
+    label beside it into a scene they were never added to."""
     from palladion.mobject.tracker import ValueTracker
 
     with using_measure_provider(FakeStructures()):
-        labels = []
         for add in (False, True):
             tracker, label = ValueTracker(0.0), MathTex("a^2", "+", "b^2")
             card = InWorld(tracker, label)
-            _built(card, TL.Sequential(tracker.animate.set_value(1.0)), add_whole=add)
-            labels.append(_translation(label.node))
-        np.testing.assert_allclose(labels[0], labels[1], rtol=0, atol=1e-12)
-        assert np.abs(labels[1]).max() > 1e-3
+            s = _built(card, TL.Sequential(tracker.animate.set_value(1.0)), add_whole=add)
+            top = label.node
+            while top.parent is not None:
+                top = top.parent
+            assert (top is s.core.root) is add
 
 
 def test_an_introduction_a_prepare_makes_hands_its_owners_other_members_over() -> None:
