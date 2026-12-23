@@ -446,14 +446,11 @@ TEST(EntriesCostPages, Steady) {
   EXPECT_TRUE(testkit::noErrors(*d));
 }
 
-// What reuse would give: a resident byte range let go with frames in flight is kept for the next of its size (gpu.h),
-// which a product is not. Sizes as they come, then rounded up to classes. Nothing bounds what is kept but the device's
-// refusal: a budget is credited at the drop. So each row has a device of its own, and sizes as they come, which hardly
-// ever meet again, stop at 4 MB (0.7 GB kept by the row's end; 5.3 GB at 32 MB).
+// Resident byte ranges beside the pages of Steady: both are kept for the next of their size class (gpu.h, "Release").
+// Sizes as they come, then rounded up to classes here. Each row has a device of its own, and says what it kept.
 TEST(EntriesCostPages, KeptForReuse) {
   for (const std::uint64_t n : kSizes)
     for (const bool classes : {false, true}) {
-      if (!classes && n > (4 << 20)) continue;
       PLD_ENTRIES_DEVICE(d, true);
       pages_row(*d, {Made::Range, n, true, classes}, false);
       if (HasFatalFailure()) return;
@@ -678,6 +675,87 @@ TEST(EntriesCostPages, SubmitsBesideFrees) {
   }
   EXPECT_TRUE(testkit::noErrors(*beside));
   EXPECT_TRUE(testkit::noErrors(*apart));
+}
+
+// A sweep of 32 frees beside threads that submit small frames every 0.3 ms, with no make beside it: what it is worth
+// that a submit goes before the next free. The pages go by a lowered limit, so that none of them is kept.
+TEST(EntriesCostPages, SubmitsBesideASweep) {
+  gpu::DeviceOptions o = page_options(true);
+  const std::uint64_t limit = std::uint64_t(2) << 30;
+  o.budgets.derived = limit;
+  PLD_GRAPH_OPEN(d, o);
+  ASSERT_TRUE(testkit::unvalidated(*d));
+  const auto sweep_row = [&](std::uint32_t submitters, std::uint64_t bytes) {
+    Row submit, sweep;
+    std::mutex m;
+    std::string error;
+    for (int round = 0; round < 60; ++round) {
+      std::vector<std::shared_ptr<gpu::Product>> pages;
+      for (int i = 0; bytes && i < 32; ++i) {
+        pages.push_back(d->product(d->derivedBudget(), {{gpu::SlotKind::Bytes, bytes, {}, "page"}}, "page"));
+        ASSERT_EQ(pages.back()->refusal(), "");
+      }
+      std::atomic<bool> stop{false};
+      std::barrier go(submitters + 1);
+      const auto submits = [&] {
+        const gpu::PassGraph g = frame_graph(65536, false, {});
+        std::deque<InFlight> flying;
+        std::vector<std::uint64_t> mine;
+        std::string why;
+        go.arrive_and_wait();
+        const auto began = Clock::now();
+        for (int i = 0; (!stop || i < 2) && why.empty(); ++i) {
+          while (Clock::now() < began + i * std::chrono::microseconds(300)) {}
+          gpu::Bindings b;
+          b.slots.resize(g.slots.size());
+          Admitted a = admitWaiting(*d, d->frameBudget(), d->need(g), "the submitting frame");
+          if (!a.frame) { why = a.error; break; }
+          Recorded rec = recordWaiting(*d, a.frame, g, b, {}, "the submitting frame", nullptr);
+          if (!rec.rec) { why = rec.error; break; }
+          gpu::List* l = rec.rec->list(0);
+          l->timestamp(0), l->fill(1, 0, 65536, 1), l->timestamp(2);
+          if (!l->end()) { why = "the list did not end: " + rec.rec->refusal(); break; }
+          const gpu::SegmentRef ref{rec.rec, 0};
+          const bool during = !stop;
+          const auto t0 = Clock::now();
+          const gpu::Serial serial = d->submit({&ref, 1});
+          if (during) mine.push_back(entries::ns_since(t0));
+          if (!serial) why = "not submitted: " + rec.rec->refusal();
+          flying.push_back({std::move(a.frame), std::move(rec.rec), serial});
+          if (flying.size() > 2) d->wait(flying.front().serial), flying.pop_front();
+        }
+        while (!flying.empty()) d->wait(flying.front().serial), flying.pop_front();
+        std::lock_guard l(m);
+        submit.ns.insert(submit.ns.end(), mine.begin(), mine.end());
+        if (error.empty()) error = why;
+      };
+      std::vector<std::thread> threads;
+      for (std::uint32_t t = 0; t < submitters; ++t) threads.emplace_back(submits);
+      go.arrive_and_wait();
+      const auto t0 = Clock::now();
+      pages.clear();
+      if (bytes) d->derivedBudget().setLimit(1);
+      else std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      while (d->outstanding().pendingFrees) std::this_thread::sleep_for(std::chrono::microseconds(50));
+      sweep.add(entries::ns_since(t0));
+      stop = true;
+      for (std::thread& t : threads) t.join();
+      d->derivedBudget().setLimit(limit);
+      ASSERT_EQ(error, "");
+    }
+    std::printf("entries-cost sweep, %s, %u submitting: submit %s of %zu", testkit::executor().c_str(), submitters,
+                submit.text().c_str(), submit.ns.size());
+    if (bytes) std::printf("; 32 frees of %llu KB in %s\n", (unsigned long long)(bytes >> 10), sweep.text().c_str());
+    else std::printf("; no frees\n");
+    std::fflush(stdout);
+  };
+  for (int pass = 0; pass < 2; ++pass)
+    for (const std::uint32_t submitters : {1u, 3u})
+      for (const std::uint64_t n : {0ull, 64ull << 10, 1ull << 20, 16ull << 20}) {
+        sweep_row(submitters, n);
+        if (HasFatalFailure()) return;
+      }
+  EXPECT_TRUE(testkit::noErrors(*d));
 }
 
 // A frame that finds everything: 16 pages bound to read, against none.
