@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <map>
@@ -274,6 +275,95 @@ TEST(Turns, AChunkIsNotHeldUpForEver) {
   }
   q.end(running);
   EXPECT_GE(q.started_at("a2") - asked, 200ms);
+}
+
+// An editor who never pauses, with work that needs no device: a master's chunks, one after another on one connection,
+// have the device about half of the time, and none of them waits longer than `bound`.
+TEST(Turns, BesideWorkInTheOtherLaneAMasterHasHalfOfTheDevice) {
+  Queue q({.quiet = kNever, .grace = kNever, .bound = 500ms});
+  q.do_at_once(kMaster, "chunk", "a0");
+  q.do_at_once(kEditor, "text", "t");
+  const auto began = pd::SteadyClock::now();
+  pd::SteadyClock::duration ran{}, longest{};
+  int chunks = 0;
+  while (pd::SteadyClock::now() - began < 4s) {
+    const std::string name = "a" + std::to_string(++chunks);
+    const auto asked = pd::SteadyClock::now();
+    q.ask(kMaster, "chunk", name);
+    q.wait_started(name);
+    longest = std::max(longest, q.started_at(name) - asked);
+    while (pd::SteadyClock::now() - q.started_at(name) < 50ms && q.waiting() == pd::Waiting::Nobody)
+      std::this_thread::sleep_for(1ms);
+    q.end(name);
+    q.wait_done(name);
+    ran += pd::SteadyClock::now() - q.started_at(name);
+  }
+  const auto share = std::chrono::duration<double>(ran) / (pd::SteadyClock::now() - began);
+  EXPECT_GT(share, 0.35) << chunks << " chunks";
+  EXPECT_LT(share, 0.65) << "the editor has the other half";
+  EXPECT_LT(longest, 1s);
+}
+
+// In that turn a picture still goes before every chunk, and the turn goes on after it.
+TEST(Turns, InAMastersTurnAPictureWaitsForOneChunkAndTheTurnGoesOn) {
+  Queue q({.quiet = kNever, .grace = kNever, .bound = 2s});
+  q.do_at_once(kMaster, "chunk", "a1");
+  q.do_at_once(kEditor, "text", "t1");
+  q.ask(kMaster, "chunk", "a2");
+  q.wait_started("a2");
+  q.do_at_once(kEditor, "text", "t2");
+  EXPECT_EQ(q.waiting(), pd::Waiting::Nobody) << "the turn is the master's: a text needs no device";
+  q.ask(kEditor, "edit", "picture");
+  EXPECT_EQ(q.waiting(), pd::Waiting::Edit);
+  q.ask(kOther, "chunk", "b1");
+  q.end("a2");
+  q.wait_started("picture");
+  q.ask(kMaster, "chunk", "a3");
+  for (const char* n : {"b1", "a3"}) q.end(n);
+  const auto drawn = pd::SteadyClock::now();
+  q.end("picture");
+  q.wait_done("a3");
+  EXPECT_LT(q.started_at("a3") - drawn, 1s) << "a new wait";
+  EXPECT_EQ(q.order(), (Order{"a1", "t1", "a2", "t2", "picture", "b1", "a3"}));
+  q.hang_up(kMaster), q.hang_up(kOther);
+  q.do_at_once(4, "text", "t3");
+  q.ask(5, "chunk", "c1");
+  std::this_thread::sleep_for(50ms);
+  EXPECT_FALSE(q.started("c1")) << "a turn ends with the masters it was for";
+  q.end("c1");
+}
+
+// Many short waits hold a master up as one long one does.
+TEST(Turns, WhatAMasterIsOwedAddsUpOverItsChunks) {
+  Queue q({.quiet = 200ms, .grace = 0ms, .bound = 700ms});
+  q.do_at_once(kMaster, "chunk", "a0");
+  int rounds = 0;
+  for (bool turn = false; !turn; ++rounds) {
+    ASSERT_LT(rounds, 20);
+    const std::string n = std::to_string(rounds + 1);
+    q.do_at_once(kEditor, "text", "t" + n);
+    q.ask(kMaster, "chunk", "a" + n);
+    q.wait_started("a" + n);
+    q.do_at_once(kEditor, "text", "u" + n);
+    turn = q.waiting() == pd::Waiting::Nobody;
+    q.end("a" + n);
+    q.wait_done("a" + n);
+  }
+  EXPECT_GE(rounds, 3);
+}
+
+// Masters that wait for each other are held up by no edit.
+TEST(Turns, AWaitForAnotherMastersChunkIsOwedToNobody) {
+  Queue q({.quiet = kNever, .grace = 0ms, .bound = 300ms});
+  q.ask(kMaster, "chunk", "a1");
+  q.wait_started("a1");
+  q.ask(kOther, "chunk", "b1");
+  std::this_thread::sleep_for(400ms);
+  q.end("a1");
+  q.wait_started("b1");
+  q.do_at_once(kEditor, "text", "t1");
+  EXPECT_EQ(q.waiting(), pd::Waiting::Edit);
+  q.end("b1");
 }
 
 // `scene.py --encode` alone: its build's connection stays open while its master is made.
