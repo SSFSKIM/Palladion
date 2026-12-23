@@ -401,7 +401,7 @@ landing is admitted on.
 3. Land: `tools/land <branch> --message "<body, ending with your session line>"`. It refuses:
    - a main checkout with changes, or a local `main` ahead of `origin/main`;
    - a head missing any green premerge context;
-   - a head that lacks a commit of `origin/main` touching anything outside `docs/`.
+   - a head that lacks a commit of `origin/main` touching anything outside `docs/` and the root's `CLAUDE.md`.
    It merges with a merge commit pinned to the tested head.
    If `tools/land` stops at `ci/hosts.toml: bad host … or keys ['announce_file']`,
    the checkout predates the gate's announcement on the mini. Merge `main`, which landing needs

@@ -26,6 +26,7 @@ using namespace graph;
 using Address = std::uint64_t;
 
 constexpr U kGroup = 8;
+constexpr U kWideGroup = 16;  // compose_views.slang's on Vulkan, px
 constexpr U groups(U pixels) { return 1 + (pixels - 1) / kGroup; }
 
 // Tier 0 buckets by four-row strip, including the strip containing the
@@ -493,7 +494,10 @@ void views_record(U views, RecordContext& c) {
   }
   if (bound(next)) p.flags |= HasView;
   if (bound(next + (held ? 1 : end - k) * kViewComponents)) p.flags |= HasOverlay;
-  e->dispatch(c.pipelines[f.single_run()], &p, sizeof p, groups(rect.x1) - rect.x0 / kGroup, groups(rect.y1) - rect.y0 / kGroup);
+  const bool wide = c.device.deviceClass() == gpu::DeviceClass::VulkanCore;
+  const U side = wide ? kWideGroup / kGroup : 1;  // a group's, in tiles; the first begins at the rectangle's first tile
+  const U across = groups(rect.x1) - rect.x0 / kGroup, down = groups(rect.y1) - rect.y0 / kGroup;
+  e->dispatch(c.pipelines[(wide ? 3 : 0) + f.single_run()], &p, sizeof p, (across + side - 1) / side, (down + side - 1) / side);
   e->end();
 }
 
@@ -738,7 +742,9 @@ void register_composite_views(graph::Registry& r, ViewReads reads) {
     i.exec.modules = {module};
     i.exec.pipelines = {gpu::ComputePipelineDesc{module, "csCompositeViews", i.id},
                         gpu::ComputePipelineDesc{module, "csSingleRunViews", i.id + ".single"},
-                        gpu::ComputePipelineDesc{module, "csViews", i.id + ".steps"}};
+                        gpu::ComputePipelineDesc{module, "csViews", i.id + ".steps"},
+                        gpu::ComputePipelineDesc{module, "csCompositeViews16", i.id + ".wide"},
+                        gpu::ComputePipelineDesc{module, "csSingleRunViews16", i.id + ".single.wide"}};
     i.exec.plan = [views](std::span<const NodeShape> nodes, const PlanContext& pc) { return views_plan(views, nodes, pc); };
     i.exec.sizes = [views](const SizeContext& c) { return sizes_for(views, c.fragment.passes.size(), c); };
     i.exec.record = [views](RecordContext& c) { views_record(views, c); };
