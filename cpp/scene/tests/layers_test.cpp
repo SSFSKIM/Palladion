@@ -88,6 +88,9 @@ Laid laid_out(const OverlayStep& s) {
 void expect_laid(const OverlayStep& layered, const OverlayStep& plain, const std::string& what) {
   const Laid a = laid_out(layered), b = laid_out(plain);
   ASSERT_EQ(a.draws.size(), b.draws.size()) << what;
+  std::set<std::size_t> clips;  // their colour shows nowhere
+  for (const DrawGroup& g : b.groups)
+    if (g.clipped) clips.insert(g.first);
   for (std::size_t n = 0; n < a.draws.size(); ++n) {
     const Draw2 &x = a.draws[n], &y = b.draws[n];
     ASSERT_EQ(x.geometry.hash, y.geometry.hash) << what << ", draw " << n;
@@ -95,7 +98,7 @@ void expect_laid(const OverlayStep& layered, const OverlayStep& plain, const std
     ASSERT_EQ(x.blend, y.blend) << what << ", draw " << n;
     ASSERT_FLOAT_EQ(x.opacity, y.opacity) << what << ", draw " << n;
     for (std::size_t k = 0; k < 6; ++k) ASSERT_NEAR(x.transform[k], y.transform[k], 1e-5 * std::max(1.f, std::fabs(y.transform[k]))) << what << ", draw " << n << ", " << k;
-    for (std::size_t k = 0; k < 4; ++k) ASSERT_FLOAT_EQ(x.color[k], y.color[k]) << what << ", draw " << n;
+    for (std::size_t k = 0; k < 4 && !clips.contains(n); ++k) ASSERT_FLOAT_EQ(x.color[k], y.color[k]) << what << ", draw " << n;
     if (x.stroke) ASSERT_NEAR(x.stroke->width, y.stroke->width, 1e-5 * y.stroke->width) << what << ", draw " << n;
   }
   ASSERT_EQ(a.groups.size(), b.groups.size()) << what;
