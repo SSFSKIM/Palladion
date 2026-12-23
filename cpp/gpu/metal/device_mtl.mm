@@ -1030,7 +1030,7 @@ MtlBackend::~MtlBackend() {
         for (auto& h : tsHeaps) h = nil;
         archive = nil, serializer = nil, taskOptions = nil;
         fill32 = nil, tsWait = nil, tsEvent = nil, event = nil, resourceTable = nil;
-        for (id<MTLSamplerState>& s : samplers) s = nil;
+        for (size_t k = 0; k < std::size(samplers); ++k) samplers[k] = nil;
         residency = nil, compiler = nil, queue = nil, device = nil;
     }
 }

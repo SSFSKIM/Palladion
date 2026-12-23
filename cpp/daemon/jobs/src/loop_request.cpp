@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <set>
 #include <thread>
 #include <utility>
 
@@ -395,6 +396,11 @@ LoopRequest::Making LoopRequest::make(const source::Brought& brought) {
     out.pipelines = source::warm_pipelines(*out.registry, *out.preset, *g.device, out.pipelines.get());
     std::fprintf(stderr, "palladiond: the package's shaders' %zu pipelines were ready in %.3f s\n", out.pipelines->created(), seconds_since(start));
     lap("shaders");
+    std::string names;
+    std::set<std::string> had;
+    for (const auto& s : brought.shaders->shaders())
+      if (had.insert(s.name).second) names += (names.empty() ? "" : ", ") + s.name;
+    std::fprintf(stderr, "palladiond: drawing with the package's shaders %s\n", names.c_str());  // the clients read it (lost_the_gpu)
   }
   return out;
 }
