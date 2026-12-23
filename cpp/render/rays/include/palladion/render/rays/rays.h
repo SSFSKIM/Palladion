@@ -14,7 +14,10 @@
 //
 // Opaque meshes that lie under one transform through the whole shutter (what stands in the world as it was made, the parts
 // of one moving thing) are one structure, or a ray would go down into each whose box it crosses: such an instance is the
-// first of its draws, and a hit's geometry says which of them it met (Casters::Part::draw_of).
+// first of its draws, and a hit's geometry says which of them it met (Casters::Part::draw_of). When a thing leaves such a
+// group or joins it, the group is built again, so none is without bounds: a large mesh stays alone, and many are cut into
+// groups of about kTogether by what the meshes are, so that the cuts stay where they are as things come and go. No hit
+// changes with the grouping: a mesh is met through the same corners and the same transform.
 //
 // Both sides of every triangle are hit. In-world cards are not here: a card's shape is a curve's coverage, which only a
 // kernel that draws it knows.
@@ -96,6 +99,7 @@ struct Casters {
   struct Choice {
     bool blockers = false;
     std::span<const std::uint8_t> only{};
+    std::function<std::size_t(const ir::Hash&)> bytes{};  // of a mesh's content; without it none counts as large
   };
   static bool blocks(const scene::Draw3&, bool blockers);
   /// Null where there are none. `steps`: the preset's shutter steps.
@@ -105,6 +109,9 @@ struct Casters {
     return of(std::move(d), steps, moments, Choice{});
   }
 };
+
+/// About as much of meshes' content as one group holds: some million triangles, which an L4 builds in 3 to 4 ms.
+inline constexpr std::size_t kTogether = 32u << 20;
 
 /// Adds the scene's node, and those it reads, to a graph over `casters`' frame.
 graph::NodeRef add_scene(graph::GraphBuilder&, const Casters& casters);

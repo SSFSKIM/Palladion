@@ -152,7 +152,9 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
       if (!registry_->kind(shadows::kLampSharesKind))
         return refuse(std::string(kNoShadows) + ": a lamp casts shadows, which this device does not draw yet; "
                       "the lamp's casts_shadows=False leaves them out");
-      casters = rays::Casters::of(description, settings.shutter_steps);
+      rays::Casters::Choice choice;
+      choice.bytes = [resources = resources_of(workers_->scene)](const ir::Hash& mesh) { return resources(mesh).size(); };
+      casters = rays::Casters::of(description, settings.shutter_steps, rays::kMoments, choice);
     }
     if (casters)
       roots.shares = [&](graph::GraphBuilder& b, graph::NodeRef surfaces, std::uint32_t step, bool whole) {

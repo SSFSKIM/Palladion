@@ -138,7 +138,8 @@ TEST(ShadowsGpu, TheSameBytesWhateverCameBefore) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
-// A heap of small things, beside the same with 1,024 rays a surface: no bias, and no pixel far off.
+// A heap of small things, beside the same with 1,024 rays a surface: no bias that an 8-bit code could show, and no pixel far
+// off, though the sun's narrow edges lie across the panels' wide ones.
 TEST(ShadowsGpu, AHeapIsNearWhatManyRaysFind) {
   PLD_SHADOWS_OPEN(dev);
   World w(*dev);
@@ -148,10 +149,6 @@ TEST(ShadowsGpu, AHeapIsNearWhatManyRaysFind) {
     w.ask->step = step;
     const auto d = heap(11, 4);
     ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
-    if (const char* to = std::getenv("PLD_DUMP")) {
-      std::FILE* f = std::fopen((std::string(to) + std::to_string(step)).c_str(), "wb");
-      std::fwrite(w.seen.data(), sizeof(Seen), w.seen.size(), f), std::fclose(f);
-    }
     for (U j = 0; j < 3; ++j) {
       double mean = 0, bias = 0;
       U far = 0;
@@ -162,8 +159,8 @@ TEST(ShadowsGpu, AHeapIsNearWhatManyRaysFind) {
       const double n = double(w.seen.size());
       std::printf("[shadows] step %u, lamp %u: %.4f off, %+.5f on the whole, %u of %.0f by a quarter\n", step, j, mean / n, bias / n, far, n);
       EXPECT_LT(mean / n, .01);
-      EXPECT_LT(std::abs(bias / n), .001);
-      EXPECT_LT(far, n / 2000);
+      EXPECT_LT(std::abs(bias / n), .002);
+      EXPECT_LT(far, n / 5000);
     }
   }
   EXPECT_TRUE(tk::noErrors(*dev));

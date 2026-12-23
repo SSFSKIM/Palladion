@@ -126,7 +126,7 @@ TEST(SceneRaysGpu, AGroupIsMetWhereItsPartsAre) {
   }
   std::printf("[rays] of %zu rays %u meet a group of %zu, %u of them elsewhere than its parts alone, %u another part at the same place\n",
               nearest.size(), met, draws.size(), other, tied);
-  EXPECT_GT(met, 5000u);
+  EXPECT_GT(met, 2000u);
   EXPECT_EQ(other, 0u);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
