@@ -426,6 +426,8 @@ float3 weightAt(Reach r, int a) {
 }
 
 static const float kFull = .8;     // of the filter's window along a line pair: under it a surface asks for itself
+static const float kWhole = .7;
+static const uint kSliver = 1u << 7;
 static const uint kCalm = 16u;     // rays that all agree are enough to ask no more
 
 [shader("compute")]
@@ -466,12 +468,16 @@ void csAlone(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
         if (!any(asks)) continue;
         // A floor seen flat has its neighbours along its rows, a leg along its columns: it goes on sharing that way.
         const bool row = all(part[0] >= .9 || !asks), column = all(part[1] >= .9 || !asks);
+        // Beside an edge that is a pixel or two wide some neighbour is lit whole and some not at all. Where none is, light falls
+        // through a slit, or by a wire, that hides or leaves only some of the lamp: a few rays then tell a tenth of the light
+        // from a fifth by chance, in dots that crawl along the beam.
+        const bool3 sliver = asks && (high < kWhole || low > 1.0 - kWhole) && width < 3.0 * max(side.x, side.y);
         uint o;
         InterlockedAdd(g.own[kOwnCount], 1u, o);
         if (o >= g.frame->list) continue;
         if ((o & 63u) == 0u) InterlockedAdd(g.own[0], 1u);
         g.own[kOwnHead + 2u * o] = id.x | id.y << 16;
-        g.own[kOwnHead + 2u * o + 1u] = k | (asks.x ? 4u : 0u) | (asks.y ? 8u : 0u) | (asks.z ? 16u : 0u) | (row ? 1u : column ? 2u : 3u) << 5;
+        g.own[kOwnHead + 2u * o + 1u] = k | (asks.x ? 4u : 0u) | (asks.y ? 8u : 0u) | (asks.z ? 16u : 0u) | (row ? 1u : column ? 2u : 3u) << 5 | (any(sliver) ? kSliver : 0u);
     }
 }
 
@@ -484,7 +490,7 @@ void csOwn(uint3 id : SV_DispatchThreadID) {
     const uint at = g.own[kOwnHead + 2u * id.x], what = g.own[kOwnHead + 2u * id.x + 1u];
     const uint2 px = uint2(at & 0xffffu, at >> 16);
     const int2 p = int2(px);
-    const uint goes = what >> 5, set = goes == 1u ? px.x & 3u : goes == 2u ? px.y & 3u : 0u;
+    const uint goes = what >> 5 & 3u, asks = (what & kSliver) != 0u ? min(4u * f->own, 64u) : f->own, set = goes == 1u ? px.x & 3u : goes == 2u ? px.y & 3u : 0u;
     const Surface s = surfaceIn(pixelAt(p), p, what & 3u);
     if (!s.lit) return;
     const Spot spot = spotOf(f, px, s);
@@ -496,12 +502,12 @@ void csOwn(uint3 id : SV_DispatchThreadID) {
 #ifdef GLASS
         if (f->apart != 0u) {
             Asked by = {};
-            for (uint t = 0; t < f->own; ++t) ask<Asks::Opaque>(g.scene, g.glass, f, j, spot, f->point[table][(16u * set + t) & (64u * f->rays - 1u)], o);
+            for (uint t = 0; t < asks; ++t) ask<Asks::Opaque>(g.scene, g.glass, f, j, spot, f->point[table][(16u * set + t) & (64u * f->rays - 1u)], o);
             for (uint t = 0; t < f->apart; ++t) ask<Asks::Glass>(g.scene, g.glass, f, j, spot, f->point[table][(16u * set + t) & (64u * f->rays - 1u)], by);
             if (by.sent > 0.0) o.arrived *= by.arrived / by.sent;
         } else
 #endif
-        for (uint t = 0; t < f->own; ++t) ask(g.scene, g.glass, f, j, spot, f->point[table][(16u * set + t) & (64u * f->rays - 1u)], o);
+        for (uint t = 0; t < asks; ++t) ask(g.scene, g.glass, f, j, spot, f->point[table][(16u * set + t) & (64u * f->rays - 1u)], o);
         light[j] = o.sent > 0.0 ? o.arrived / o.sent : 1.0;
     }
     if (g.spare == nullptr) return keepLight(p, s.index, packLight(light));  // a second view's (from_first.slang)
