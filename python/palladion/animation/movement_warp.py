@@ -39,6 +39,7 @@ clamped progress there (0 before its start, a start between two frames included)
 from __future__ import annotations
 
 from palladion import expr as X
+from palladion.mobject.lag import lagged
 from palladion.rate import smooth
 
 from ._base import ManimAnimation
@@ -99,17 +100,16 @@ class Homotopy(ManimAnimation):
                     plane_only=self._plane_only)
 
     def _set_up(self):
-        # Manim's drawn members, in its order (the units a lag staggers), each with whether
-        # its handles are smoothed after the map.
+        # Manim's drawn members, in its order, each with its place in the lag and whether its
+        # handles are smoothed after the map.
         what = type(self).__name__
-        return [(m, self._smooth_handles or member_smooths(m, what))
-                for m in warped(self, self.mobject.family_members_with_points())]
+        members = warped(self, self.mobject.family_members_with_points())
+        return [(m, i, n, self._smooth_handles or member_smooths(m, what))
+                for m, i, n in lagged(self.mobject, members, self.lag_ratio)]
 
     def _write_clips(self, compiler, interval) -> None:
-        members = self._ready()
-        n = len(members)
-        for i, (member, smooth) in enumerate(members):
-            def fn(p, x, y, i=i, member=member):  # the traced map, its time the member's alpha
+        for member, i, n, smooth in self._ready():
+            def fn(p, x, y, i=i, n=n, member=member):  # the traced map, its time the member's alpha
                 return point_map(self._map, member, x, y, {2: self.alpha(p, i, n)}, type(self).__name__)
 
             compiler.warp(member.node, fn, during=compiler.clock(self), smooth_handles=smooth)

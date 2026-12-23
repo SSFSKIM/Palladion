@@ -458,6 +458,13 @@ class Change:
     destination: tuple | None = None
 
 
+    def of(self, value: Callable) -> Change:
+        """This change with another `value`: `dataclasses.replace`, for one of every member."""
+        new = object.__new__(type(self))
+        new.__dict__.update(self.__dict__, value=value)
+        return new
+
+
 TRANSFORM = frozenset(("translation", "angle", "rotation", "scale"))
 
 
