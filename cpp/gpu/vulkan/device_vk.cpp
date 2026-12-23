@@ -514,6 +514,7 @@ public:
     void drawIndexed(Pipeline&, const void*, uint32_t, const SlotView&, uint64_t, uint32_t, uint32_t) override;
     void buildBottom(std::span<const BottomView>) override;
     void buildTop(const TopView&) override;
+    void references(std::span<const StructureView>, std::byte* to) override;
     void compactedSizes(std::span<const StructureView>, const BuildBytes& to) override;
     void compact(const StructureView& from, const StructureView& into) override;
     uint64_t structureHandle(const StructureView&) override;
@@ -2562,7 +2563,11 @@ void VkList::buildBottom(std::span<const BottomView> builds) {
 }
 
 void VkList::buildTop(const TopView& v) {
-    static_assert(sizeof(VkAccelerationStructureInstanceKHR) == 64);
+    static_assert(sizeof(VkAccelerationStructureInstanceKHR) == sizeof(InstanceRecord) &&
+                  offsetof(VkAccelerationStructureInstanceKHR, accelerationStructureReference) ==
+                      offsetof(InstanceRecord, structure) &&
+                  VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR == 1 &&
+                  VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR == 4 && VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR == 8);
     const VkStructure* s = nullptr;
     for (size_t i = 0; i < v.instances.size(); ++i) {
         const Instance& in = v.instances[i];
@@ -2571,26 +2576,33 @@ void VkList::buildTop(const TopView& v) {
             !s || x.slot.buffer != y.slot.buffer || x.slot.offset + x.offset != y.slot.offset + y.offset || x.bytes != y.bytes)
             s = structure(x);
         if (!s) return;  // noted
-        VkAccelerationStructureInstanceKHR r{};
-        std::memcpy(&r.transform, in.transform, sizeof r.transform);  // three rows of four, as the layer's
-        r.instanceCustomIndex = in.index;
-        r.mask = in.mask;
-        VkGeometryInstanceFlagsKHR f = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
-        if (in.opacity == Instance::Opacity::Opaque) f |= VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR;
-        if (in.opacity == Instance::Opacity::NonOpaque) f |= VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR;
-        r.flags = f & 0xFF;
-        r.accelerationStructureReference = s->address;
+        InstanceRecord r;
+        std::memcpy(r.transform, in.transform, sizeof r.transform);
+        r.index = in.index | uint32_t(in.mask) << 24;
+        r.flags = instanceFlags(in.opacity) << 24;
+        r.structure = s->address;
         std::memcpy(v.recordsCpu + i * sizeof r, &r, sizeof r);
     }
+    if (!v.recordsCpu)
+        for (const StructureView& x : v.structures)
+            if (!structure(x)) return;  // noted; the list keeps each until its submission has ended
     const VkStructure* into = structure(v.into);
     if (!into) return;
     const VkAccelerationStructureGeometryKHR g = instanceGeometry(v.records.address());
     VkAccelerationStructureBuildGeometryInfoKHR info = buildInfo(*v.desc, &g, 1);
     info.dstAccelerationStructure = into->object;
     info.scratchData.deviceAddress = v.scratch.address();
-    const VkAccelerationStructureBuildRangeInfoKHR range{uint32_t(v.instances.size()), 0, 0, 0};
+    const VkAccelerationStructureBuildRangeInfoKHR range{v.count, 0, 0, 0};
     const VkAccelerationStructureBuildRangeInfoKHR* ranges = &range;
     b.ray.build(set.cb, 1, &info, &ranges);
+}
+
+void VkList::references(std::span<const StructureView> from, std::byte* to) {
+    for (const StructureView& v : from) {
+        const VkStructure* s = structure(v);
+        if (!s) return;
+        std::memcpy(to, &s->address, 8), to += 8;
+    }
 }
 
 void VkList::compactedSizes(std::span<const StructureView> from, const BuildBytes& to) {

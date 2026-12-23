@@ -294,6 +294,7 @@ class CaptureEncoder final : public gpu::PassEncoder {
   void bump(const gpu::BumpPool&) override {}
   void buildBottom(std::span<const gpu::BottomBuild>) override {}
   void buildTop(const gpu::TopBuild&) override {}
+  void references(std::span<const gpu::StructurePlace>, std::uint32_t, std::uint64_t) override {}
   void compactedSizes(std::span<const gpu::StructurePlace>, std::uint32_t, std::uint64_t) override {}
   void compact(const gpu::StructurePlace&, const gpu::StructurePlace&) override {}
   void* native() override { return nullptr; }

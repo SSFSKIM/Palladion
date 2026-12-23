@@ -789,7 +789,7 @@ class Build {
       l.push_back(learned(id));
       dm.push_back(I_.demands.count(id) != 0);
     }
-    return SizeContext{w.nodes, *w.fragment, w.width, w.height, limit_, dispatch_, l, w.frame, bound_ps_, dm};
+    return SizeContext{w.nodes, *w.fragment, w.width, w.height, limit_, dispatch_, l, w.frame, bound_ps_, dm, ctx_.device};
   }
 
   /// Sizes a recorded work, once: called for each work a unit holds, after every answer, so a node under a hit is never
@@ -1610,7 +1610,7 @@ class Build {
                           what + ": " + cname + " is stored as " + texture_text(d.texture) +
                               ", and this frame reads it as " + texture_text(own->desc.texture) +
                               " (the extent is the preset's output size, in its key)");
-        } else if (!d.bytes || d.bytes % comp.record_bytes || (split[c] > 1 && (!limit_ || d.bytes > limit_))) {
+        } else if (comp.kind == gpu::SlotKind::Bytes && (!d.bytes || d.bytes % comp.record_bytes || (split[c] > 1 && (!limit_ || d.bytes > limit_)))) {
           return refuse(Refusal::Kind::Defect, pp.node,
                         what + ": part " + std::to_string(part) + " of " + cname + " holds " + std::to_string(d.bytes) +
                             " bytes, which are not whole records of " + std::to_string(comp.record_bytes) +
@@ -4419,6 +4419,9 @@ class CountingEncoder final : public gpu::PassEncoder {
   void bump(const gpu::BumpPool& pool) override { inner->bump(pool); }
   void buildBottom(std::span<const gpu::BottomBuild> b) override { inner->buildBottom(b); }
   void buildTop(const gpu::TopBuild& b) override { inner->buildTop(b); }
+  void references(std::span<const gpu::StructurePlace> from, std::uint32_t use, std::uint64_t at) override {
+    inner->references(from, use, at);
+  }
   void compactedSizes(std::span<const gpu::StructurePlace> from, std::uint32_t use, std::uint64_t offset) override {
     inner->compactedSizes(from, use, offset);
   }
@@ -4498,6 +4501,9 @@ class CheckedEncoder final : public gpu::PassEncoder {
   }
   void buildBottom(std::span<const gpu::BottomBuild> b) override { in_->buildBottom(b); }
   void buildTop(const gpu::TopBuild& b) override { in_->buildTop(b); }
+  void references(std::span<const gpu::StructurePlace> from, std::uint32_t use, std::uint64_t at) override {
+    in_->references(from, use, at);
+  }
   void compactedSizes(std::span<const gpu::StructurePlace> from, std::uint32_t use, std::uint64_t offset) override {
     in_->compactedSizes(from, use, offset);
   }

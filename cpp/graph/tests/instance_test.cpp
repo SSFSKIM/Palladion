@@ -750,6 +750,9 @@ struct Tap {
     }
     void buildBottom(std::span<const gpu::BottomBuild> b) override { in->buildBottom(b); }
     void buildTop(const gpu::TopBuild& b) override { in->buildTop(b); }
+    void references(std::span<const gpu::StructurePlace> from, std::uint32_t use, std::uint64_t at) override {
+      in->references(from, use, at);
+    }
     void compactedSizes(std::span<const gpu::StructurePlace> from, std::uint32_t use, std::uint64_t at) override {
       in->compactedSizes(from, use, at);
     }

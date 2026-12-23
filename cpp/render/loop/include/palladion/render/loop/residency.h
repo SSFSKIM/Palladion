@@ -92,6 +92,7 @@ class ResidentSet {
   // Pins every range of the set for this recording (N3's RecordContext::pin), by place. An address is valid only inside
   // that recording.
   virtual std::vector<gpu::Pin> pin(const graph::RecordContext&) const = 0;
+  virtual gpu::Pin pin(const graph::RecordContext&, std::uint32_t place) const = 0;  // of one alone
 };
 
 // One per device, shared by every job. Thread-safe. Passed by reference to each producer's FrameData constructor,

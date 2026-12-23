@@ -1,0 +1,117 @@
+// The scene for rays: what throws a shadow in a frame, as nodes of its graph that give one structure to ask rays of.
+//
+//   const auto casters = rays::Casters::of(*description, shutter_steps);       // null: nothing throws a shadow
+//   if (casters) inputs = {{Input::of(rays::add_scene(builder, *casters))}};   // a port of Data, Records
+//
+// A kernel's implementation reads the port in form kSceneForm, by one use, a Read at kStageCompute. That use alone also
+// covers the structures the scene names (graph::Form::names_inputs), and PassEncoder::handle gives what the kernel
+// takes. A frame that adds no scene has none of this in its graph.
+//
+// Which. Every scene-referred draw that casts (scene::Draw3::casts_shadows), a translucent one too. Ink never does. A
+// hit's instance (Slang: InstanceID) is the draw's index in scene::Scene3::draws, so whatever the kernel needs of the
+// draw, its alpha first (material.base_color[3]), it reads from its own stream by that index: no value of a draw's look
+// is in a structure or in a key here. A translucent draw's triangles are not opaque, and are each offered once a ray.
+// Both sides of every triangle are hit. In-world cards are not here: a card's shape is a curve's coverage, which only a
+// kernel that draws it knows.
+//
+// When. The shutter has kMoments moments, and a ray belongs to one: its mask is 1 << moment. Moment m shows the scene
+// as the frame's step moment_step(m, steps) does. What stands still in the shutter is there once, for every ray; what
+// moves is there once for each place it takes. Without blur a ray may use any mask but 0.
+//
+// Nodes, all of data and all Shared, so that a frame or a worker reads what another built:
+//   kMeshRays     a mesh's structure, by the mesh's hash: compacted where it is published and large enough to be worth
+//                 the frame's one retry that this costs the first time.
+//   kSurfaceRays  a formula surface's structures, one for each step that a moment shows, by its kernel's node.
+//   kSceneRays    the structure over both, by where each caster is, so a camera, a lamp or a colour builds nothing.
+// Every implementation needs the device's rays (gpu::RayFacts): a preset without them is refused by that name.
+#pragma once
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "palladion/graph/graph.h"
+#include "palladion/graph/registry.h"
+#include "palladion/render/loop/residency.h"
+#include "palladion/render/view3d/mesh.h"
+#include "palladion/scene/description.h"
+
+namespace palladion::render::rays {
+
+inline constexpr char kMeshRays[] = "engine.mesh_rays";
+inline constexpr char kSurfaceRays[] = "engine.surface_rays";
+inline constexpr char kSceneRays[] = "engine.scene_rays";
+inline constexpr char kPartForm[] = "rays.parts.v1";    // bottom-level structures, one after another
+inline constexpr char kSceneForm[] = "rays.scene.v1";   // a top-level structure
+
+inline constexpr std::uint32_t kMoments = 8;
+/// The step, of `steps` in the shutter, that shows moment `m`: the one its middle falls in. Where only `moments` of them
+/// are told apart (1, 2, 4 or all), that of the middle of the moments it is one with.
+constexpr std::uint32_t moment_step(std::uint32_t m, std::uint32_t steps, std::uint32_t moments = kMoments) {
+  return (2 * (m * moments / kMoments) + 1) * steps / (2 * moments);
+}
+/// The steps that moments show, ascending, each once.
+std::vector<std::uint32_t> moment_steps(std::uint32_t steps, std::uint32_t moments = kMoments);
+
+/// One instance as the frame's stream holds it, for scene.slang's csPlace.
+struct Placed {
+  float transform[12];  // object to world: three rows of four
+  std::uint32_t index;  // the draw's, and the moments' mask in the upper 8 bits
+  std::uint32_t what;   // its structure's place in Casters::structures, and gpu::instanceFlags in the upper 8 bits
+};
+static_assert(sizeof(Placed) == 56);
+
+/// What casts in a frame, from its description alone.
+struct Casters {
+  struct Part {  // a node of bottom-level structures
+    std::uint32_t draw = 0;       // the first caster that it is the shape of
+    bool mesh = true;             // else a formula surface
+    bool opaque = true;
+    std::uint32_t structures = 1;  // in its product
+  };
+  struct Structure {
+    std::uint32_t part = 0, ordinal = 0;
+  };
+  std::uint32_t moments = kMoments;  // of the shutter, that are told apart
+  std::vector<Part> parts;
+  std::vector<Structure> structures;
+  std::vector<Placed> placed;
+  std::shared_ptr<const scene::FrameDescription> description;
+  /// Null where nothing casts. `steps`: the preset's shutter steps.
+  static std::shared_ptr<const Casters> of(std::shared_ptr<const scene::FrameDescription>, std::uint32_t steps,
+                                           std::uint32_t moments = kMoments);
+};
+
+/// Adds the scene's node, and those it reads, to a graph over `casters`' frame.
+graph::NodeRef add_scene(graph::GraphBuilder&, const Casters& casters);
+
+/// The frame's data for the nodes (regions::Producers::rays): the casters and their meshes, resident.
+struct FrameData final {
+  struct Mesh : view3d::PackedMesh {
+    std::uint32_t place = 0;  // in `residents`
+  };
+  /// `mesh` gives a mesh draw's by the draw's index (view3d::FrameData::mesh).
+  FrameData(std::shared_ptr<const Casters>, std::shared_ptr<const loop::ResidentSet> residents,
+            const std::function<Mesh(std::uint32_t draw)>& mesh);
+  const std::shared_ptr<const Casters> casters;
+  const std::shared_ptr<const loop::ResidentSet> residents;
+  const Mesh& mesh(const ir::Hash&) const;  // of a caster; throws for any other
+
+ private:
+  std::map<ir::Hash, Mesh> meshes_;
+};
+
+/// The kinds, their forms and their implementations. A formula surface of several steps is built at one and refitted to
+/// the others (kRefitted, the first of its group), or built at each (kRebuilt); rays meet the same either way.
+inline constexpr char kRefitted[] = "surface_rays.refitted";
+inline constexpr char kRebuilt[] = "surface_rays.rebuilt";
+void register_rays(graph::Registry&);
+
+/// The smallest structure worth compacting, before it is.
+inline constexpr std::uint64_t kCompactFrom = 64 * 1024;
+
+}  // namespace palladion::render::rays

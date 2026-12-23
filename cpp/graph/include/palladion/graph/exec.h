@@ -486,6 +486,9 @@ struct SizeContext {
   /// Per capacity, indexed as `learned`: nonzero where this frame's demands (a retry's carried demands, or those a fresh
   /// instance was given, reseeded ones included) hold a value for it. Read through demanded().
   std::span<const std::uint8_t> demands;
+  /// The device the instance is sized for, for what only it can answer (gpu::Device::structureSizes); null for an instance
+  /// made to inspect.
+  const gpu::Device* device = nullptr;
   /// Whether capacity `capacity` has a demand this frame (fresh, carried or reseeded): true iff one exists; when it is
   /// true, `learned` is this frame's demand; history is not consulted. False for history alone, for no value, and for an
   /// index outside the fragment's capacities: a history value never reads true.

@@ -582,6 +582,14 @@ struct TraceList final : detail::NativeList {
         if (!structure(v.into)) return;
         note(v.scratch.slot), note(v.records.slot);
     }
+    void references(std::span<const detail::StructureView> from, std::byte* to) override {
+        std::lock_guard<std::mutex> l(b_->m);
+        for (const detail::StructureView& s : from) {
+            if (!structure(s)) return;
+            const uint64_t at = s.slot.address + s.offset;
+            std::memcpy(to, &at, 8), to += 8;
+        }
+    }
     void compactedSizes(std::span<const detail::StructureView> from, const detail::BuildBytes& to) override {
         std::lock_guard<std::mutex> l(b_->m);
         for (const detail::StructureView& s : from)
