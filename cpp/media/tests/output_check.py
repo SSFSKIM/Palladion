@@ -5,7 +5,8 @@ Flat patches of every colour of the SDK's palette and of 4,096 random ones, draw
 (`PlanarInWorld`), are made into a video in sRGB, Rec.709, Display P3 and PQ, decoded by the pinned ffmpeg to its own
 samples, and taken back to CIE XYZ here, by the standards' formulas and by nothing but the tags that the file states:
 
-- each patch is within a CIEDE2000 of 1 of the authored colour, PQ's by its white of 203 cd/m2;
+- each patch is within a CIEDE2000 of 1 of the authored colour, PQ's by its white of 203 cd/m2. PQ's 10 bits cannot hold
+  every colour so near: where the nearest codes are themselves more than 0.5 away, a patch is within 0.5 of what they show;
 - ffprobe reads each output's tags in the .mp4 and in its stream alone, and of PQ the mastering display and the light level;
 - in the stream those two messages stand once in each key frame, and in no other picture;
 - no chunk of one output is another's;
@@ -35,9 +36,11 @@ from master_check import BIN, ROOT, out_of, tool
 ACROSS, DOWN = 40, 22  # patches on a page of 16:9, each 1/40 of the width; the last 1/45 of the height is background
 SCENE = '''
 import json
+import math
 from pathlib import Path
 
 import palladion as P
+from palladion import core
 
 plan = json.loads(Path(__file__).with_name("plan.json").read_text())
 s = P.Scene(fps=60)
@@ -49,6 +52,10 @@ for k, page in enumerate(plan["pages"]):
     # A later page lies over the ones before it, on cards by a hair.
     held = P.InWorld(*patches).shift(0.001 * k * P.OUT) if plan["world"] else P.Group(*patches)
     steps.append(P.Sequential(P.Add(held), P.Wait(4 / 60)))
+if plan["world"]:  # ten units before the cards, and as wide there as the frame
+    camera = core.Camera(key="camera")
+    camera.translation, camera.vertical_fov = (0.0, 0.0, 10.0), 2 * math.atan(0.4)
+    s.add(P.Mobject(camera))
 s.timeline = P.Sequential(*steps)
 if __name__ == "__main__":
     P.run(s)
@@ -59,7 +66,7 @@ from palladion import core
 
 s = P.Scene(fps=60)
 sheet = core.Surface(positions=[(-1.0, -1.0, 0.0), (1.0, -1.0, 0.0), (0.0, 1.0, 0.0)], indices=[(0, 1, 2)], key="sheet")
-s.add(P.Mobject(sheet))
+s.add(P.Mobject(sheet), P.Mobject(core.Camera(key="camera")))
 s.timeline = P.Wait(0.1)
 if __name__ == "__main__":
     P.run(s)
@@ -103,6 +110,17 @@ def shown(ycc: np.ndarray, tags: dict[str, str]) -> np.ndarray:
     r, b = y + 2 * (1 - kr) * cr, y + 2 * (1 - kb) * cb
     rgb = np.stack([r, (y - kr * r - kb * b) / (1 - kr - kb), b], 1)
     return LIGHT[tags["color_transfer"]](rgb) @ to_xyz(tags["color_primaries"]).T
+
+
+def nearest(xyz: np.ndarray, tags: dict[str, str]) -> np.ndarray:
+    """The codes nearest to it, by the same tags."""
+    light = np.maximum(xyz @ np.linalg.inv(to_xyz(tags["color_primaries"])).T, 0)
+    p = (light * 203 / 10000) ** (2610 / 16384)
+    v = {"iec61966-2-1": lambda: np.where(light <= 0.0031308, light * 12.92, 1.055 * light ** (1 / 2.4) - 0.055), "bt709": lambda: light ** (1 / 2.4),
+         "smpte2084": lambda: ((3424 / 4096 + 2413 / 128 * p) / (1 + 2392 / 128 * p)) ** (2523 / 32)}[tags["color_transfer"]]()
+    kr, kb = WEIGHTS[tags["color_space"]]
+    y = v @ (kr, 1 - kr - kb, kb)
+    return np.round(np.stack([64 + 876 * y, 512 + 896 * (v[:, 2] - y) / 2 / (1 - kb), 512 + 896 * (v[:, 0] - y) / 2 / (1 - kr)], 1))
 
 
 def lab(xyz: np.ndarray) -> np.ndarray:
@@ -199,7 +217,8 @@ def main() -> int:
     per = ACROSS * DOWN
     pages = [codes[k:k + per] for k in range(0, len(codes), per)]
     authored = np.array([[int(c[i:i + 2], 16) for i in (1, 3, 5)] for c in codes]) / 255
-    want = lab(srgb_light(authored) @ to_xyz("bt709").T)
+    light = srgb_light(authored) @ to_xyz("bt709").T
+    want = lab(light)
     side = width / ACROSS
 
     def patches(video: Path) -> np.ndarray:
@@ -231,7 +250,7 @@ def main() -> int:
                 what = f"{output}, {'PlanarInWorld' if world else 'Screen'}"
                 video = scratch / f"{scene.name}-{output.replace(' ', '')}.mp4"
                 result, listing, _ = b.master(package, video, "--output-transform", output)
-                hold(result["bits"] == 10 and result["renderer"] == "loop", f"{what}: 10 bits by the frame loop")
+                hold(result["encode"]["bits"] == 10 and result["encode"]["renderer"] == "loop", f"{what}: 10 bits by the frame loop")
                 stated, display = told(video)
                 stream = video.with_suffix(".hevc")
                 out_of([tool("ffmpeg"), "-v", "error", "-y", "-i", video, "-map", "0:v:0", "-c", "copy", "-f", "hevc", stream])
@@ -248,9 +267,13 @@ def main() -> int:
                      f"{max(s for _, _, s in units)} slices a picture")
                 far = ciede2000(want, lab(shown(patches(video), stated)))
                 worst = int(far.argmax())
-                measured[what] = {"most": float(far.max()), "mean": float(far.mean()), "palette_most": float(far[:len(palette)].max()), "at": codes[worst]}
-                hold(far.max() < 1, f"{what}: {len(codes)} colours, {len(palette)} the palette's, are within {far.max():.3f} of the authored one "
-                                    f"(CIEDE2000; {far.mean():.3f} on average), the farthest {codes[worst]}")
+                best = ciede2000(want, lab(shown(nearest(light, stated), stated)))
+                measured[what] = {"most": float(far.max()), "mean": float(far.mean()), "palette_most": float(far[:len(palette)].max()),
+                                  "at": codes[worst], "past_1": int((far >= 1).sum()), "nearest_codes_most": float(best.max())}
+                hold((far < np.maximum(1, best + 0.5)).all() and (far.max() < 1 or output == "PQ"),
+                     f"{what}: {len(codes)} colours, {len(palette)} the palette's, are within {far.max():.3f} of the authored one (CIEDE2000; "
+                     f"{far.mean():.3f} on average, {far[:len(palette)].max():.3f} at most of the palette's), the farthest {codes[worst]}; the nearest codes are "
+                     f"within {best.max():.3f}, and {(far >= 1).sum()} colours are past 1")
                 keys.setdefault(output, set()).update(c["key"] for c in listing["chunks"])
         hold(len(set.union(*keys.values())) == sum(map(len, keys.values())), "no chunk of one output is another's")
         lit = scratch / "lit"
