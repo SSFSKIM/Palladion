@@ -81,14 +81,14 @@ def srgb(hex_color):
     return tuple(int(h[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
 
 
-def signed_rgb(d, pos=DET_C, neg=NEG_C):
-    """The owner's `DET_C if d >= 0 else NEG_C` for a value that varies."""
+def signed_paint(m, d, pos=DET_C, neg=NEG_C, fill=True, stroke=True):
+    """The owner's `DET_C if d >= 0 else NEG_C` for a value that varies: on the node."""
     p, n = srgb(pos), srgb(neg)
-    return tuple(np.where(d >= -1e-9, p[i], n[i]) for i in range(3))
-
-
-def signed_paint(m, d):
-    m.node.fill_color = m.node.stroke_color = signed_rgb(d)  # SDK: a colour that varies, on the node (1.)
+    rgb = tuple(np.where(d >= -1e-9, p[i], n[i]) for i in range(3))
+    if fill:
+        m.node.fill_color = rgb
+    if stroke:
+        m.node.stroke_color = rgb
     return m
 
 
@@ -130,7 +130,7 @@ def para(plane, r1, r2, color=None, opacity=PARA_OPACITY):
     pts = [plane.c2p(0, 0), p2(plane, r1), p2(plane, np.add(r1, r2)), p2(plane, r2)]
     if color is None and varies(d):
         poly = Polygon(*pts, stroke_color=DET_C, stroke_width=2, fill_color=DET_C, fill_opacity=opacity)
-        return signed_paint(poly, d)
+        return signed_paint(poly, d)  # SDK: a colour that varies, on the node (1.)
     if color is None:
         color = DET_C if d >= -1e-9 else NEG_C
     return Polygon(*pts, stroke_color=color, stroke_width=2, fill_color=color, fill_opacity=opacity)
@@ -204,7 +204,7 @@ def readout(label_tex, getter, decimals=2, font_size=40, signed_color=True, star
         v = np.where(abs(v) < 0.005, 0.0, v)
         num.set_value(v)
         if signed_color:
-            num.set_color(signed_rgb(v))  # a number's own node draws nothing
+            signed_paint(num, v, stroke=False)
     grp.follow = follow
     return grp
 
