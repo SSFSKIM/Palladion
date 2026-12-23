@@ -465,9 +465,9 @@ TEST(Lint, AnAxissNamePastTheEdgeIsNoNumeral) {
 
 TEST(Lint, ALabelThatDipsPastTheEdgeAndComesBackIsCut) {
   // From inside to `far`, and back or gone; the ink is 1.8 wide and the frame ends at 7.11.
-  auto dips = [](double far, bool back) {
+  auto dips = [](double far, bool back, int going = 30) {
     et::Package p;
-    const std::uint32_t t = text(p, 5, 0), out = p.frames(30), home = p.frames(30), after = p.frames(60);
+    const std::uint32_t t = text(p, 5, 0), out = p.frames(going), home = p.frames(going), after = p.frames(60);
     p.t().root = p.seq({p.frames(30), out, home, after});
     p.tween(t, P::Translation, out, constant({5, 0, 0}), constant({far, 0, 0}));
     p.tween(t, P::Translation, home, constant({far, 0, 0}), constant({back ? 5.0 : 2 * far - 5, 0, 0}));
@@ -476,8 +476,8 @@ TEST(Lint, ALabelThatDipsPastTheEdgeAndComesBackIsCut) {
   EXPECT_EQ(dips(7, true), "TEXT_PAST_FRAME");
   EXPECT_EQ(dips(7, false), "");
   EXPECT_EQ(dips(6.2, true), "");
-  EXPECT_EQ(dips(6.35, true), "");        // under half of its last letter
-  EXPECT_EQ(dips(6.45, true), "TEXT_PAST_FRAME");  // most of it, and little of the text
+  EXPECT_EQ(dips(6.35, true, 100), "");                 // under half of its last letter
+  EXPECT_EQ(dips(6.45, true, 100), "TEXT_PAST_FRAME");  // most of it, and little of the text
 }
 
 TEST(Lint, NumbersAlongALineThatRunsOutOfTheFrameAreNoLoss) {
