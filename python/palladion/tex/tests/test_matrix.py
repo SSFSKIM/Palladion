@@ -63,6 +63,20 @@ def test_a_brace_labels_colour_is_its_labels(boxes) -> None:
         assert b.change_label("y").label.get_color() == RED
 
 
+def test_brace_text_takes_its_direction_where_brace_label_does(boxes) -> None:
+    from palladion.theme.constants import LEFT
+
+    s = Square()
+    for made in (BraceLabel, BraceText):
+        b, named = made(s, "x", LEFT), made(s, "x", brace_direction=LEFT)
+        assert b.brace.get_right()[0] < s.get_left()[0] and b.label.get_right()[0] < b.brace.get_left()[0]
+        assert np.allclose(b.label.get_center(), named.label.get_center())
+        assert type(b.label) is (MathTex if made is BraceLabel else Text)
+    as_manim = BraceText(s, "x", MathTex)  # Manim's third argument, the label's constructor
+    assert type(as_manim.label) is MathTex and as_manim.brace.get_top()[1] < s.get_bottom()[1]
+    assert type(BraceText(s, "x", MathTex, brace_direction=LEFT).label) is MathTex
+
+
 def test_a_brace_label_keys_its_brace_and_label_and_shift_brace_keeps_drawing_the_old_brace(boxes) -> None:
     s = Square()
     b = BraceLabel(s, "x", key="b")
