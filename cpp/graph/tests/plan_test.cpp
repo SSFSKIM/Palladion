@@ -1592,9 +1592,9 @@ TEST(FirstSame, TheShapeHashMemoKeyAndPlanHashAreAsBefore) {
   // `dispatch_ns` joined the tuning and the registry's tuning names (the memo key's tuning and registry parts moved);
   // the plan hash is taken without it and without the passes' estimates, and holds, as do the shape and preset parts.
   EXPECT_EQ(got, (std::vector<std::string>{
-                     "moving overlay, one view d16864337ed1c931 key d1686433ab33b9b77aa385d3477002c6 d03414fefbc940b9",
-                     "today 3d at eight steps d81a73a193e5e8b2 key d81a73a1ab33b9b77aa385d3477002c6 bb63161642ed5973",
-                     "partial repeat 07cd47e7d98a3985 key 07cd47e7ab33b9b77aa385d3477002c6 024af1a0438a05c6",
+                     "moving overlay, one view d16864337ed1c931 key d1686433ab33b9b77aa385d3ec76342a d03414fefbc940b9",
+                     "today 3d at eight steps d81a73a193e5e8b2 key d81a73a1ab33b9b77aa385d3ec76342a bb63161642ed5973",
+                     "partial repeat 07cd47e7d98a3985 key 07cd47e7ab33b9b77aa385d3ec76342a 024af1a0438a05c6",
                      "other frames, still 373907566b37022b key 373907563f4f26fd7aa385d35691c4dc 839c7032862f8dd7",
                  }));
 }
