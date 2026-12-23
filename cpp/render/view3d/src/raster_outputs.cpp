@@ -42,6 +42,7 @@ void shade(FusedForm& f, FusedOutput o) {
   f.exec.modules = {shaders::addresses(), shaders::view_ids(), kernel};
   f.exec.pipelines = {id_step::addresses_pipeline(), id_step::pipeline(f.id + ".view")};
   for (auto& p : fused::pipelines(o, kernel, f.id, fused::Backdrop::Shaded)) f.exec.pipelines.push_back(std::move(p));
+  f.exec.pipelines.push_back(raster_step::cut(id_step::pipeline(f.id + ".view")));
   f.exec.plan = [o, id = f.id](std::span<const NodeShape> nodes, const PlanContext& pc) {
     Fragment g;
     g.cpu = true;
@@ -57,7 +58,7 @@ void shade(FusedForm& f, FusedOutput o) {
   };
   f.exec.record = [o](RecordContext& c) {
     if (c.template_index == Addresses) return id_step::record_addresses(c, c.pipelines[0]);
-    if (c.template_index == Raster) return id_step::record(c, c.pipelines[1]);
+    if (c.template_index == Raster) return id_step::record(c, {c.pipelines[1], c.pipelines.back()});
     fused::record(o, c, 2, [](const RecordContext& r, const gpu::PassEncoder& e) {
       auto in = step::raster_inputs(r, e);
       const auto it = std::ranges::find(r.tmpl.uses, SlotRef::own(id_step::kAddresses), &UseTemplate::slot);
@@ -75,6 +76,7 @@ void take_colours(FusedForm& f, FusedOutput o) {
   f.exec.modules = {shaders::view_opaque(), kernel};
   f.exec.pipelines = {raster_step::pipeline(f.id + ".view")};
   for (auto& p : fused::pipelines(o, kernel, f.id)) f.exec.pipelines.push_back(std::move(p));
+  f.exec.pipelines.push_back(raster_step::cut(raster_step::pipeline(f.id + ".view")));
   f.exec.plan = [o, id = f.id](std::span<const NodeShape> nodes, const PlanContext& pc) {
     Fragment g;
     g.cpu = true;
@@ -86,7 +88,7 @@ void take_colours(FusedForm& f, FusedOutput o) {
     return g;
   };
   f.exec.record = [o](RecordContext& c) {
-    if (c.template_index == Raster) raster_step::record(c, c.pipelines[0]);
+    if (c.template_index == Raster) raster_step::record(c, {c.pipelines[0], c.pipelines.back()});
     else fused::record(o, c, 1, step::raster_inputs);
   };
 }

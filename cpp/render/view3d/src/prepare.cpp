@@ -349,7 +349,8 @@ void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& v
       auto* to = reinterpret_cast<std::byte*>(p.records.data() + size_t(k) * p.record_count) + size_t(on.first) * sizeof(abi::SurfaceImage);
       for (const scene::SurfaceMap& m : s.draws[on.draw].maps) {
         const auto& t = m.to_image;
-        const abi::SurfaceImage e{{t[0], t[2], t[4]}, m.strength, {t[1], t[3], t[5]}, (m.uv_set ? 1u : 0u) | (m.alpha ? 2u : 0u), 0, 0};
+        const float strength = m.kind == schema::SurfaceMapKind::Cut ? (float(least_alpha(s.draws[on.draw].cut)) - .5f) / 255 : m.strength;
+        const abi::SurfaceImage e{{t[0], t[2], t[4]}, strength, {t[1], t[3], t[5]}, (m.uv_set ? 1u : 0u) | (m.alpha ? 2u : 0u), 0, 0};
         std::memcpy(to += sizeof e, &e, sizeof e);
       }
     }
@@ -491,6 +492,8 @@ PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSe
     }
     (d.translucent ? p.translucent : p.opaque).push_back(i);
   }
+  // What an image cuts holes into is drawn last, by a pipeline of its own.
+  std::ranges::stable_partition(p.opaque, [&](uint32_t i) { return !s.draws[i].cut; });
   for (const exprnodes::Group& group : exprnodes::groups_of(s)) {
     for (const exprnodes::Member& m : group.members) p.surfaces.push_back({m.draw, m.layout, p.surface_groups, m.offset});
     ++p.surface_groups;

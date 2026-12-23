@@ -21,3 +21,10 @@ uint fsId(IdOut i, bool front : SV_IsFrontFace) : SV_Target0 {
     if (culled(gScene.draw, front)) discard;
     return i.id;
 }
+// Of a draw that an image cuts holes into.
+[shader("fragment")]
+uint fsIdCut(IdOut i, bool front : SV_IsFrontFace, out uint cover : SV_Coverage) : SV_Target0 {
+    cover = culled(gScene.draw, front) ? 0u : coverAt(i.id - gScene.firstId, i.pos);
+    if (cover == 0u) discard;
+    return i.id;
+}

@@ -118,12 +118,45 @@ void copies(std::uint32_t width, std::uint32_t height, std::span<const std::uint
   }
 }
 
+/// The copies of a Cut: how much of each texel's area is no hole, of the picture as it is seen from near, between its texels.
+void shares(std::uint32_t width, std::uint32_t height, std::span<const std::uint8_t> pixels, std::uint8_t cut, std::uint8_t* to) {
+  const auto alpha = [&](std::int64_t x, std::int64_t y) {
+    return float(pixels[(std::size_t(std::clamp<std::int64_t>(y, 0, height - 1)) * width + std::size_t(std::clamp<std::int64_t>(x, 0, width - 1))) * 4 + 3]);
+  };
+  std::vector<float> had(std::size_t(width) * height), made;
+  for (std::uint32_t y = 0; y < height; ++y)
+    for (std::uint32_t x = 0; x < width; ++x) {
+      const float own = alpha(x, y) * (9.f / 16);
+      int in = 0;
+      for (const int i : {-1, 1})
+        for (const int j : {-1, 1})
+          in += own + (alpha(x + i, y) + alpha(x, y + j)) * (3.f / 16) + alpha(x + i, y + j) * (1.f / 16) >= float(cut) - .5f;
+      had[std::size_t(y) * width + x] = float(in) / 4;
+    }
+  while (width > 1 || height > 1) {
+    const std::uint32_t w = std::max(1u, width / 2), h = std::max(1u, height / 2);
+    const std::vector<Cover> across = covers(width, w), down = covers(height, h);
+    made.assign(std::size_t(w) * h, 0);
+    for (std::uint32_t y = 0; y < h; ++y)
+      for (std::uint32_t x = 0; x < w; ++x) {
+        float& out = made[std::size_t(y) * w + x];
+        for (std::uint32_t j = 0; j < down[y].count; ++j)
+          for (std::uint32_t i = 0; i < across[x].count; ++i) out += had[std::size_t(down[y].from + j) * width + across[x].from + i] * across[x].share[i] * down[y].share[j];
+        *to++ = std::uint8_t(std::clamp(out, 0.0f, 1.0f) * 255.0f + 0.5f);
+      }
+    std::swap(had, made);
+    width = w, height = h;
+  }
+}
+
 constexpr std::uint32_t kVersion = 1;
-const char* layout_name(Kind k) { return k == Kind::Color ? "picture.color" : k == Kind::Normals ? "picture.normals" : "picture.numbers"; }
+std::string layout_name(Kind k, std::uint8_t cut) {
+  return k == Kind::Cut ? "picture.cut." + std::to_string(cut) : k == Kind::Color ? "picture.color" : k == Kind::Normals ? "picture.normals" : "picture.numbers";
+}
 
 class Loader final : public loop::ResidentLoader {
  public:
-  Loader(Kind kind, ResourceFn resources) : kind_(kind), resources_(std::move(resources)) {}
+  Loader(Kind kind, ResourceFn resources, std::uint8_t cut) : kind_(kind), cut_(cut), resources_(std::move(resources)) {}
   loop::ResidentLayout measure(const ir::Hash& id) const override {
     const auto bytes = resources_ ? resources_(id) : std::span<const std::uint8_t>{};
     flatbuffers::Verifier v(bytes.data(), bytes.size());
@@ -141,12 +174,13 @@ class Loader final : public loop::ResidentLoader {
   void write(const ir::Hash& id, const loop::ResidentLayout& layout, std::span<std::byte> to) const override {
     if (to.size() != layout.bytes) throw std::invalid_argument("picture " + id.hex() + ": memory of another size");
     const auto& image = *flatbuffers::GetRoot<schema::ImageData>(resources_(id).data());
-    pictures::write(kind_, image.width(), image.height(), {image.pixels()->data(), image.pixels()->size()}, to);
+    pictures::write(kind_, image.width(), image.height(), {image.pixels()->data(), image.pixels()->size()}, to, cut_);
   }
 
  private:
   static constexpr std::uint32_t kMostSide = 16384;  // what every device of ours has
   const Kind kind_;
+  const std::uint8_t cut_;
   const ResourceFn resources_;
 };
 
@@ -154,14 +188,19 @@ class Loader final : public loop::ResidentLoader {
 
 gpu::TextureDesc texture(Kind kind, std::uint32_t width, std::uint32_t height) {
   gpu::TextureDesc d;
-  d.format = kind == Kind::Color ? gpu::Format::RGBA8UnormSrgb : gpu::Format::RGBA8Unorm;
+  d.format = kind == Kind::Color ? gpu::Format::RGBA8UnormSrgb : kind == Kind::Cut ? gpu::Format::R8Unorm : gpu::Format::RGBA8Unorm;
   d.width = width, d.height = height;
   d.levels = std::uint32_t(std::bit_width(std::max(width, height)));
   d.usage = gpu::kTexSampled | gpu::kTexCopyDst;
   return d;
 }
 
-void write(Kind kind, std::uint32_t width, std::uint32_t height, std::span<const std::uint8_t> pixels, std::span<std::byte> to) {
+void write(Kind kind, std::uint32_t width, std::uint32_t height, std::span<const std::uint8_t> pixels, std::span<std::byte> to, std::uint8_t cut) {
+  if (kind == Kind::Cut) {
+    auto* texel = reinterpret_cast<std::uint8_t*>(to.data());
+    for (std::size_t i = 3; i < pixels.size(); i += 4) *texel++ = pixels[i];
+    return shares(width, height, pixels, cut, texel);
+  }
   std::memcpy(to.data(), pixels.data(), pixels.size());
   auto* rest = reinterpret_cast<std::uint8_t*>(to.data()) + pixels.size();
   if (kind == Kind::Normals) {
@@ -176,12 +215,12 @@ void write(Kind kind, std::uint32_t width, std::uint32_t height, std::span<const
   else copies<Kind::Numbers>(width, height, pixels, rest);
 }
 
-loop::ResidentRequest request(Kind kind, std::vector<ir::Hash> pictures, ResourceFn resources) {
+loop::ResidentRequest request(Kind kind, std::vector<ir::Hash> pictures, ResourceFn resources, std::uint8_t cut) {
   loop::ResidentRequest r;
-  r.layout = layout_name(kind);
+  r.layout = layout_name(kind, cut);
   r.version = kVersion;
   r.contents = std::move(pictures);
-  r.loader = std::make_shared<Loader>(kind, std::move(resources));
+  r.loader = std::make_shared<Loader>(kind, std::move(resources), cut);
   return r;
 }
 

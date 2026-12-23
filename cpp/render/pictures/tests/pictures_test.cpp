@@ -65,6 +65,24 @@ TEST(Pictures, ANormalMapsTexelsAreUnitAndItsCopiesAsShortAsTheyDiffer) {
   EXPECT_EQ(all[3], 9);
 }
 
+TEST(Pictures, AnImageWithHolesSaysInItsCopiesHowMuchIsNone) {
+  // Four by two: the left half clear, and of the right one texel under the threshold.
+  Bytes px;
+  for (const int a : {0, 0, 200, 200, 0, 0, 90, 200}) px.insert(px.end(), {1, 2, 3, std::uint8_t(a)});
+  Bytes all(gpu::textureBytes(render::pictures::texture(Kind::Cut, 4, 2)));
+  ASSERT_EQ(all.size(), 8u + 2u + 1u);
+  render::pictures::write(Kind::Cut, 4, 2, px, std::as_writable_bytes(std::span(all)), 128);
+  EXPECT_EQ(Bytes(all.begin(), all.begin() + 8), (Bytes{0, 0, 200, 200, 0, 0, 90, 200}));
+  // Between two texels the edge lies where the alpha passes 128: past the quarter of a texel that a texel is asked at.
+  EXPECT_EQ(all[8], 0);
+  EXPECT_GT(all[9], 160);
+  EXPECT_LT(all[9], 224);
+  EXPECT_NEAR(all[10], all[9] / 2., 1);
+  // One threshold up to which all is seen.
+  render::pictures::write(Kind::Cut, 4, 2, px, std::as_writable_bytes(std::span(all)), 1);
+  EXPECT_EQ(all[9], 255);
+}
+
 TEST(Pictures, ATexelAcrossAnEdgeCountsByItsShare) {
   // Three into one, five into two: of five, each takes two and half of the middle.
   Bytes five;
