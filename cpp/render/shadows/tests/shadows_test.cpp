@@ -31,15 +31,20 @@ TEST(Shadows, OnlyAFrameWithALampAndASurfaceThatCastHasAny) {
 TEST(Shadows, ALampsRecordIsWhereItsLightComesFrom) {
   const CastLamp s = cast_lamp(sun({3, 0, 4}, .02f), 0);
   EXPECT_EQ(s.kind, 0u);
-  EXPECT_FLOAT_EQ(s.away[0], -.6f), EXPECT_FLOAT_EQ(s.away[2], -.8f);
+  EXPECT_FLOAT_EQ(s.away[0], -.6f);
+  EXPECT_FLOAT_EQ(s.away[2], -.8f);
   EXPECT_FLOAT_EQ(s.half_u, std::tan(.01f));
   EXPECT_GT(cast_lamp(sun({0, 0, 1}, 0), 0).half_u, 0);  // an edge without a width is one that nobody looks for
   auto l = panel(2, 1, .5f);
   l.value.values[0].place = {0, 3, 0, 0, -1, 0, 0, 0, 0, 0, 2, 0, 5, 6, 7, 1};
   const CastLamp p = cast_lamp(l, 0);
   EXPECT_EQ(p.kind, 1u);
-  EXPECT_FLOAT_EQ(p.half_u, 1.5f), EXPECT_FLOAT_EQ(p.half_v, .25f);
-  EXPECT_FLOAT_EQ(p.u[1], 1), EXPECT_FLOAT_EQ(p.v[0], -1), EXPECT_FLOAT_EQ(p.away[2], -1), EXPECT_FLOAT_EQ(p.at[1], 6);
+  EXPECT_FLOAT_EQ(p.half_u, 1.5f);
+  EXPECT_FLOAT_EQ(p.half_v, .25f);
+  EXPECT_FLOAT_EQ(p.u[1], 1);
+  EXPECT_FLOAT_EQ(p.v[0], -1);
+  EXPECT_FLOAT_EQ(p.away[2], -1);
+  EXPECT_FLOAT_EQ(p.at[1], 6);
   l.two_sided = true;
   EXPECT_EQ(cast_lamp(l, 0).kind, 2u);
 }
