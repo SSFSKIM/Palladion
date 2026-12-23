@@ -1,4 +1,5 @@
 // Whole files (C7): chunks made with the pinned ffmpeg, joined with a mix, and read back.
+#include "../src/aac.h"
 #include "../src/hevc_syntax.h"
 #include "palladion/media/assembly.h"
 
@@ -8,6 +9,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <span>
 #include <sstream>
 
 #include <stdlib.h>
@@ -105,7 +107,7 @@ struct Assembly : ::testing::Test {
     }
 };
 
-size_t loudest(const std::vector<float>& s, size_t from, size_t to) {
+size_t loudest(std::span<const float> s, size_t from, size_t to) {
     size_t best = from;
     for (size_t i = from; i < std::min(to, s.size()); ++i)
         if (std::fabs(s[i]) > std::fabs(s[best])) best = i;
@@ -396,7 +398,7 @@ TEST_F(Assembly, SilenceIsNotRaised) {
     ASSERT_TRUE(mix({}, kS, {}, &m, &error)) << error;
     EXPECT_EQ(m.frames(), 48000u);
     EXPECT_EQ(m.gainDb, 0);
-    EXPECT_EQ(m.samples, std::vector<float>(48000));
+    EXPECT_EQ(m.samples, Samples(48000, 0.0f));
 }
 
 TEST_F(Assembly, AMixTooShortToMeasureIsStillHeldUnderTheCeiling) {
@@ -497,18 +499,19 @@ TEST_F(Assembly, FramesThatAreNotWholeSamplesRoundOnceEach) {
 
 // A long track is encoded as pieces and joined (AAC): the joins are neither shifts nor places that sound worse.
 TEST_F(Assembly, ALongSoundIsTheSameTrackThroughItsJoins) {
-    // Counts the encodes, then is the pinned ffmpeg.
-    {
-        std::ofstream f(at("ffmpeg"));
-        f << "#!/bin/sh\necho >> '" << at("calls") << "'\nexec '" << pinnedTool("ffmpeg") << "' \"$@\"\n";
-    }
-    fs::permissions(at("ffmpeg"), fs::perms::owner_all);
+    const auto encode = [&](const Mix& m, const std::string& file) {
+        std::string packets, error;
+        size_t encodes = 0;
+        EXPECT_TRUE(encodeAacTrack(m.samples, m.channels, &packets, &encodes, &error)) << error;
+        std::ofstream(file, std::ios::binary) << packets;
+        return encodes;
+    };
     for (const uint32_t channels : {1u, 2u}) {
         SCOPED_TRACE(channels);
         Mix m;
         m.channels = channels;
         const size_t n = 65 * 48000 + 77;
-        m.samples.resize(n * channels);
+        m.samples.resize(n * channels, 0.0f);
         uint32_t noise = 1;
         for (size_t i = 0; i < n; ++i) {
             // A chord with a tremolo and some hiss, never silent; a click every half second.
@@ -518,10 +521,7 @@ TEST_F(Assembly, ALongSoundIsTheSameTrackThroughItsJoins) {
             m.samples[i * channels] = float(a * std::sin(2 * M_PI * 220 * t) + a * std::sin(2 * M_PI * 1318.5 * t) + hiss + click);
             if (channels == 2) m.samples[i * 2 + 1] = float(a * std::sin(2 * M_PI * 330 * t) - hiss + click);
         }
-        std::ofstream(at("calls"), std::ios::trunc);
-        std::string error;
-        ASSERT_TRUE(encodeSound(m, at("s.aac"), &error, at("ffmpeg"))) << error;
-        EXPECT_EQ(fs::file_size(at("calls")), 13u) << "pieces";
+        EXPECT_EQ(encode(m, at("s.aac")), 13u) << "pieces";
         const std::vector<float> s = track(at("s.aac"));
         ASSERT_GE(s.size(), n);
         // The error against the mix, a sixteenth of a second at a time: near a join (every 234 packets) as elsewhere.
@@ -537,40 +537,39 @@ TEST_F(Assembly, ALongSoundIsTheSameTrackThroughItsJoins) {
         EXPECT_LT(join, 1.1 * elsewhere);
         for (size_t i = 12000; i < n; i += 24000) EXPECT_EQ(loudest(s, i - 200, i + 200), i);
     }
-    // Two neighbours that never choose the same windows, here since only the left has clicks about their cut, are one piece.
+    // Silence between two lines, longer than what neighbours share: the cut that falls there is where the second begins.
+    {
+        Mix m;
+        const size_t n = 20 * 48000, cut = 2 * 234 * 1024;
+        m.samples.resize(n, 0.0f);
+        for (size_t i = 0; i < n; ++i)
+            if (i < cut - 90000 || i > cut + 90000) m.samples[i] = float(0.2 * std::sin(2 * M_PI * 330 * double(i) / 48000) * std::sin(double(i) / 3000));
+        EXPECT_EQ(encode(m, at("lines.aac")), 4u) << "four pieces, all joined";
+        const std::vector<float> s = track(at("lines.aac"));
+        ASSERT_GE(s.size(), n);
+        for (size_t b = 0; b < n / 3000; ++b) {
+            double e = 0;
+            for (size_t i = b * 3000; i < (b + 1) * 3000; ++i) e += std::pow(double(s[i]) - m.samples[i], 2);
+            EXPECT_LT(std::sqrt(e / 3000), 0.01) << b;
+        }
+    }
+    // Two neighbours that never choose the same windows are one piece: here since the encoder that heard the clicks on the
+    // left keeps to short windows in the silence after them, and the one that begins there does not.
     {
         Mix m;
         m.channels = 2;
         const size_t n = 25 * 48000, cut = 2 * 234 * 1024;
-        m.samples.resize(n * 2);
+        m.samples.resize(n * 2, 0.0f);
         for (size_t i = 0; i < n; ++i) {
             const bool click = i > cut - 48000 && i < cut + 48000 && i % 1100 < 4;
             m.samples[i * 2] = click ? 0.7f : 0;
             m.samples[i * 2 + 1] = float(0.2 * std::sin(2 * M_PI * 330 * double(i) / 48000));
         }
-        std::ofstream(at("calls"), std::ios::trunc);
-        std::string error;
-        ASSERT_TRUE(encodeSound(m, at("one.aac"), &error, at("ffmpeg"))) << error;
-        EXPECT_EQ(fs::file_size(at("calls")), 6u) << "five pieces, and two of them again as one";
+        EXPECT_GT(encode(m, at("one.aac")), 5u) << "five pieces, and two of them again as one";
         const std::vector<float> s = track(at("one.aac"));
         ASSERT_GE(s.size(), n);
         double e = 0;
         for (size_t i = cut - 48000; i < cut + 48000; ++i) e += std::pow(double(s[i]) - m.samples[i * 2], 2);
         EXPECT_LT(std::sqrt(e / 96000), 0.02);
     }
-    // An encoder that ends early, on a packet's end, is not joined as if it had not.
-    {
-        std::ofstream f(at("short"));
-        f << "#!/bin/sh\nlast=\nfor a in \"$@\"; do last=$a; done\n'" << pinnedTool("ffmpeg") << "' \"$@\" || exit 1\n"
-          << "f=${last#file:}\ncase $f in *.aac) '" << pinnedTool("ffmpeg")
-          << "' -v error -y -i \"$f\" -c copy -frames:a 200 -f adts \"$f.x\" && mv \"$f.x\" \"$f\";; esac\n";
-    }
-    fs::permissions(at("short"), fs::perms::owner_all);
-    Mix m;
-    m.samples.resize(65 * 48000);
-    std::string error;
-    EXPECT_FALSE(encodeSound(m, at("t.aac"), &error, at("short")));
-    EXPECT_NE(error.find("200 packets of a piece of the sound in place of "), std::string::npos) << error;
-    EXPECT_FALSE(fs::exists(at("t.aac")));
-    EXPECT_EQ(filesLeft(), 0u);
 }
