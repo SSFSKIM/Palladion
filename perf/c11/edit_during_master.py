@@ -159,15 +159,15 @@ def line(cell):
 
 
 def table(record):
-    """Seconds: the picture with the daemon to itself, then while a master is made, before and now, and the master."""
-    now = {(c["renderer"], c["film"], tuple(c["editors"])): summary(c) for c in record["now"]["cells"]}
-    before = {(c["renderer"], c["film"], tuple(c["editors"])): summary(c) for c in record["before"]["cells"]}
+    """Seconds: the picture with the daemon to itself, then while a master is made, before and now; and the master alone and
+    beside the edits, of each daemon's own tree."""
+    now, before = ({(c["renderer"], c["film"], tuple(c["editors"])): summary(c) for c in record[which]["cells"]} for which in ("now", "before"))
     form = lambda v: "–" if v is None else f"{v:.0f}" if v >= 20 else f"{v:.1f}" if v >= 2 else f"{v:.2f}"
-    took = lambda s: ">"*s["starved"] + form(s["beside"])
+    took = lambda s: f"{form(s['master'])} → {'>'*s['starved']}{form(s['beside'])}"
     for key, n in now.items():
         b = before[key]
         yield (f"| {key[1]} | {' and '.join(f'`{e}`' for e in key[2])} | {form(n['idle'])} | {form(b['during'])} ({form(b['worst'])}) | "
-               f"{form(n['during'])} ({form(n['worst'])}) | {form(n['master'])} | {took(b)} | {took(n)} | {form(n['lost'])} |")
+               f"{form(n['during'])} ({form(n['worst'])}) | {took(b)} | {took(n)} | {form(n['lost'])} |")
 
 
 def main():
