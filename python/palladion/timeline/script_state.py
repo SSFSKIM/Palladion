@@ -279,9 +279,11 @@ def _touched(item) -> list:
 
 
 def _written(item) -> str:
-    """An animation's name as the author wrote it (`.animate` for a builder)."""
+    """An animation's name as the author wrote it (`.animate` for a builder, `scale(...)` for a line after a play)."""
     from palladion.mobject.animate import AnimationBuilder
 
+    if (line := vars(item).get("_written_as")) is not None:
+        return line
     return ".animate" if isinstance(item, AnimationBuilder) else type(item).__name__
 
 

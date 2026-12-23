@@ -35,6 +35,8 @@ class Follows(ManimAnimation):
 
     def _plan(self, compiler):
         """Whom the sets fall to: what draws the object now, which after a morph is not its own node."""
+        from palladion.morph.transform import FollowsRefused
+
         def draws(h) -> list:
             return [m.node for m in compiler.lens.at(self, h).members if m.node is not None]
 
@@ -49,15 +51,18 @@ class Follows(ManimAnimation):
                 by = tuple(v.by if isinstance(v, From) else lift(v) - w for v, w in zip(value, had))
                 said += [(n, prop, lambda p, cur, by=by: tuple(c + d for c, d in zip(cur, by)), by) for n in drawn]
             elif node is h.node and prop == "translation":
-                raise NotImplementedError(
+                raise FollowsRefused(
+                    "MANIM_FORM_UNSUPPORTED",
                     f"{self._method}(...) has {h!r}, which a morph drew, follow something from this line on, and the "
                     "script does not know where it stands here, after a turn or a size in a group with what follows "
-                    "something. Write this before that one")
+                    "something. Write this before that one", *self.site[:2])
             else:
-                raise NotImplementedError(
-                    f"{self._method}(...) gives {h!r}'s {prop} a value to go by from this line on, and what draws "
-                    "it now is a morph's shape, which only its place can be given to. Write "
-                    f"ReplacementTransform(x, y) for that morph, and give y the {prop}")
+                raise FollowsRefused(
+                    "MANIM_FORM_UNSUPPORTED",
+                    f"{self._method}(...) gives {h!r}'s {prop} a value to go by from this line on, and what draws it now "
+                    "is a shape that a morph, or an edit after a play, drew anew: only its place follows. Give that "
+                    f"shape and the {prop} to an object y of its own, and put y in this one's place: scene.replace(x, y) "
+                    "here, or ReplacementTransform(x, y) for that morph", *self.site[:2])
         for node, prop, _, value in said:
             compiler.bindings.say(self, node, prop, value)
 

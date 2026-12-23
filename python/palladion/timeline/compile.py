@@ -2654,6 +2654,8 @@ class Compiler(PresenceMixin):
         is proved to come before every turn: the two in one Sequential or Succession, the
         stretch's branch listed first (a straight run of the timeline keeps its order;
         under any other parent the order is left to the solve, and refused)."""
+        from .script_state import _written
+
         for nid, writers in self.stretchers.items():
             for node, a in writers:
                 others = [t for t in self.turners.get(nid, ()) if t is not a and not self.before(a, t)]
@@ -2661,7 +2663,7 @@ class Compiler(PresenceMixin):
                     beside = "" if self.before(others[0], a) else (
                         " Or, to stretch it first: " + self.put_in_order(a, others[0]))
                     raise NotImplementedError(
-                        f"{type(a).__name__} stretches {_name(node)} unevenly, and {type(others[0]).__name__} turns "
+                        f"{_written(a)} stretches {_name(node)} unevenly, and {_written(others[0])} turns "
                         "it: along the scene's axes the stretch of a turned node is a shear, which a node's transform "
                         "cannot hold. Stretch it before the timeline (a base edit), or write the shear as a warp "
                         f"(ApplyMatrix, V5).{beside}")
@@ -2679,6 +2681,8 @@ class Compiler(PresenceMixin):
         that transform draws, and is not refused."""
         from palladion.mobject.lowering import _chain
 
+        from .script_state import _written
+
         changes = [(nid, a, a_chain, "turns {} about OUT") for nid, ws in self.scene_turners.items()
                    for a, a_chain in ws]
         changes += [(nid, a, a_chain, "stretches {} in depth") for nid, ws in self.deepeners.items()
@@ -2691,7 +2695,7 @@ class Compiler(PresenceMixin):
                 if later:
                     whose = "its rotation" if n is node else f"the rotation of {_name(n)}, which draws it"
                     raise NotImplementedError(
-                        f"{type(a).__name__} {what.format(_name(node))}, and {type(later[0]).__name__} writes "
+                        f"{_written(a)} {what.format(_name(node))}, and {_written(later[0])} writes "
                         f"{whose}, which may turn it out of the plane, before it or beside it: that change of a "
                         "node turned out of the plane is not available yet (its angle would turn it about its own "
                         "normal, its depth scale stretch it along a tilted axis). Make the change before the "
@@ -2709,10 +2713,12 @@ class Compiler(PresenceMixin):
         (`lowering._in_start_frame`)."""
         from palladion.mobject.lowering import _chain
 
+        from .script_state import _written
+
         def refuse(inner, node, outer, owner, what):
             raise NotImplementedError(
-                f"{type(inner).__name__} {what[0].format(_name(node))}, drawn inside {_name(owner)}, and "
-                f"{type(outer).__name__} {what[1].format(_name(owner))}: through the owner's transform the member's "
+                f"{_written(inner)} {what[0].format(_name(node))}, drawn inside {_name(owner)}, and "
+                f"{_written(outer)} {what[1].format(_name(owner))}: through the owner's transform the member's "
                 "change is a shear, which its node cannot hold. Change the member first in a Sequential, or animate "
                 "the owner")
 

@@ -685,16 +685,11 @@ class _Before:
         if r.channel == "property":
             parts.append((r.node, (r.node.property_names()[r.property],)))
         else:
-            box = r.channel != "world"
             above, n = r.frame is None or r.frame is not r.node, r.node
-            if above:
-                turn = r.channel == "world" and r.component // 4 == 3
-                parts.append((n, ("translation",) if turn else _LINEAR if not box else _PLACE))
+            while n is not None and above and n is not r.frame:  # a matrix is captured whole, whatever part is read
+                parts.append((n, _PLACE))
                 n = n.parent
-            while n is not None and above and n is not r.frame:
-                parts.append((n, _PLACE if box or r.component // 4 == 3 else _LINEAR))
-                n = n.parent
-            if box:
+            if r.channel != "world":
                 for top in self.drawings(r):
                     parts += [(m, (*(_PLACE if m is not r.node else ()), *_SHAPE)) for m in _subtree(top)]
         for node, props in parts:
@@ -1041,7 +1036,9 @@ class Maps:
         """Refuses a move of a binding that an earlier clip covers: a clip that holds is drawn over what it says."""
         from .compile import _name
 
-        for item, c, _, _ in (e for _, edits in self.edits.values() for e in edits if e[1].prop == "translation"):
+        for item, c, _, _, mode in (e for _, edits in self.edits.values() for e in edits):
+            if c.prop != "translation" or mode != "MAP":
+                continue
             for clip in _held_clips(c.node):
                 earlier = compiler.item_of.get(id(clip.interval))
                 if earlier is None or not compiler.before(item, earlier):

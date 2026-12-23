@@ -256,6 +256,13 @@ class Transform(Morphing):
                 continue
             props = ([p for p in compiler.followed(n, self) if p != "visible"]  # presence carries that on
                      + (["points"] if _follows(n, "geometry") else []) + (["its function"] if _function_follows(n) else []))
+            if props and (line := self.__dict__.get("_read_at_line")):  # an edit after a play, played as this
+                raise FollowsRefused(
+                    "MANIM_FORM_UNSUPPORTED",
+                    f"{line}(...) draws {self.mobject!r} anew from this line on, and it follows something ({', '.join(props)}), "
+                    f"which the new drawing would not keep. Write {line}(...) before the first play, or give a second object "
+                    "that shape and what it follows, and put it in the place of this one here (`scene.replace(x, y)`)",
+                    *self.site[:2])
             if props:
                 raise FollowsRefused(
                     "MANIM_FORM_UNSUPPORTED",
