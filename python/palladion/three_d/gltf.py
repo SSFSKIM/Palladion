@@ -70,6 +70,25 @@ class Contents(NamedTuple):
     parts: tuple  # the roots of the file's scene
     lacks: dict  # what it has and the renderer does not draw yet: what -> where
     left: dict  # what it has and a model does not bring: what -> where
+    motions: tuple = ()  # the names of its animations
+    motion: Callable | None = None  # number of one, what to leave out -> Motion
+
+
+class Curve(NamedTuple):
+    """How one quantity of a part goes over a motion's share from 0 to 1: samples evenly spread between knots, each
+    stretch with as many."""
+
+    number: int  # of the part, among the file's nodes
+    prop: str  # translation, rotation, scale
+    knots: np.ndarray
+    samples: np.ndarray
+    steps: bool  # each sample holds until the next; otherwise straight between them
+
+
+class Motion(NamedTuple):
+    seconds: float
+    curves: tuple
+    lacks: dict  # what it moves that is not drawn moving yet: what -> where
 
 
 def read(data: bytes, fetch: Callable[[str], bytes], *, without=()) -> Contents:
@@ -90,6 +109,7 @@ class _File:
         self._buffers: dict = {}
         self._meshes: dict = {}
         self._materials: dict = {}
+        self.skinned: list = []  # (a node with a mesh on a skeleton, its joints)
         asset = self._at(self.doc, "asset", dict, "asset")
         version = str(asset.get("version"))
         if version.split(".")[0] != "2" or str(asset.get("minVersion", "2.0")) not in ("2.0", "2"):
@@ -301,7 +321,7 @@ class _File:
                 if depth[c] > DEEP:
                     raise GltfError(f"its parts hang from one another {DEEP} deep")
                 order.append(c)
-        self.children, self.shown = children, set(order)
+        self.above, self.shown = above, set(order)
         self.world: dict = {}
         for i in order:
             place = _matrix(*self._place(i))
@@ -312,10 +332,93 @@ class _File:
         made: dict = {}
         for i in reversed(order):
             made[i] = self._part(i, tuple(made[c] for c in children[i]))
-        for i, a in enumerate(self._list(self.doc, "animations")):
-            name = a.get("name") if isinstance(a, dict) else None
-            self._note(self.left, "animations", str(name) if name else f"animation {i}")
-        return Contents(tuple(made[r] for r in roots), self.lacks, self.left)
+        motions = [a.get("name") if isinstance(a, dict) else None for a in self._list(self.doc, "animations")]
+        return Contents(tuple(made[r] for r in roots), self.lacks, self.left, tuple(
+            n if isinstance(n, str) and n.strip() else f"animation {i}" for i, n in enumerate(motions)), self.motion)
+
+    # -- its animations ---------------------------------------------------------------------------------------------------
+    def motion(self, i: int, without=()) -> Motion:
+        """One of the file's animations, from its first key to its last."""
+        a, at = self._entry("animations", i, "animations"), f"animations[{i}]"
+        samplers = self._list(a, "samplers", f"{at}.")
+        read, moves, lacks = {}, {}, {}
+        for k, c in enumerate(self._list(a, "channels", f"{at}.")):
+            here = f"{at}.channels[{k}]"
+            if not isinstance(c, dict):
+                raise GltfError(f"{here} is not an object")
+            target = self._dict(c, "target", here)
+            node, path = target.get("node"), target.get("path")
+            if path == "pointer":
+                self._note(lacks, "materials", None)
+                continue
+            if node is None:
+                continue
+            self._entry("nodes", node, f"{here}.target.node")
+            if node not in self.shown:
+                continue
+            n = self.doc["nodes"][node]
+            called = n.get("name") if isinstance(n.get("name"), str) and n["name"].strip() else f"node {node}"
+            if path == "weights":
+                self._note(lacks, "morph targets", called)
+                continue
+            if path not in _PATHS:
+                raise GltfError(f"{here}.target.path is {str(path)[:20]!r}")
+            if self._holds_a_shape(node):
+                self._note(lacks, "skeletons", called)
+                if "skeletons" in without:
+                    continue
+            if (node, path) in moves:
+                raise GltfError(f"{at} moves the {path} of nodes[{node}] twice")
+            if "matrix" in n:
+                raise GltfError(f"{here} moves nodes[{node}], which is placed by a matrix")
+            s = c.get("sampler")
+            if isinstance(s, bool) or not isinstance(s, int) or not 0 <= s < len(samplers) or not isinstance(samplers[s], dict):
+                raise GltfError(f"{here}.sampler is not one of the {len(samplers)} there")
+            if (s, path) not in read:
+                read[s, path] = self._keys(samplers[s], path, f"{at}.samplers[{s}]")
+            moves[node, path] = read[s, path]
+        if not moves:
+            return Motion(0.0, (), lacks)
+        start, end = min(k[0][0] for k in moves.values()), max(k[0][-1] for k in moves.values())
+        made: dict = {}
+        curves = []
+        for (node, path), keys in moves.items():
+            if id(keys) not in made:
+                made[id(keys)] = _even(*keys, path, start, end)
+            curves.append(Curve(node, path, *made[id(keys)]))
+        return Motion(float(end - start), tuple(curves), lacks)
+
+    def _holds_a_shape(self, node: int) -> bool:
+        """Whether moving that part bends a mesh on a skeleton: some of the joints go with it and not the mesh, or not all."""
+        def below(i) -> bool:
+            while i is not None and i != node:
+                i = self.above.get(i)
+            return i is not None
+
+        return any(len({below(i), *map(below, joints)}) > 1 for i, joints in self.skinned)
+
+    def _keys(self, s: dict, path: str, at: str) -> tuple:
+        """Its keys' times, rising, its values in the scene's axes (with the slopes in and out of each), and its kind."""
+        times = self.accessor(s.get("input"), "SCALAR", f"{at}.input")[:, 0]
+        kind = s.get("interpolation", "LINEAR")
+        if kind not in ("LINEAR", "STEP", "CUBICSPLINE"):
+            raise GltfError(f"{at}.interpolation is {str(kind)[:20]!r}")
+        values = self.accessor(s.get("output"), "VEC4" if path == "rotation" else "VEC3", f"{at}.output")
+        each = 3 if kind == "CUBICSPLINE" else 1
+        if not len(times) or len(values) != each * len(times):
+            raise GltfError(f"{at} has {len(times)} times and {len(values)} values")
+        if (np.diff(times) <= 0).any():
+            raise GltfError(f"{at}.input: its times do not rise")
+        order, signs = _PATHS[path]
+        values = values[:, order] * signs
+        if path == "rotation":
+            middle = values[each // 2::each]
+            size = np.linalg.norm(middle, axis=1)
+            if size.min() < 1e-6:
+                raise GltfError(f"{at}.output holds a turn of length 0")
+            if kind == "LINEAR":
+                values = values / size[:, None]
+        return times, values, kind
 
     def _links(self, n, i: int) -> list:
         if not isinstance(n, dict):
@@ -491,6 +594,7 @@ class _File:
         if abs(np.linalg.det(own[:3, :3])) <= 1e-12 * np.prod(np.linalg.norm(own[:3, :3], axis=0)):
             raise GltfError(f"nodes[{i}] is of size 0 and held by a skeleton")
         self._note(self.left, "skeletons", called)
+        self.skinned.append((i, joints))
         moved = np.linalg.inv(own) @ np.stack([self.world[j] for j in joints]) @ back if joints else back
         blend, k = np.zeros((len(points), 4, 4)), 0
         while f"JOINTS_{k}" in given:
@@ -570,6 +674,88 @@ class _File:
                        m.get("doubleSided") is True)
         self._materials[key] = out
         return out
+
+
+# In which order glTF's numbers are the scene's, and their signs.
+_PATHS = {"translation": ([0, 2, 1], (1, -1, 1)), "rotation": ([0, 2, 1, 3], (1, -1, 1, 1)), "scale": ([0, 2, 1], (1, 1, 1))}
+_FINE = 1e-4  # how far a motion's samples may lie from the file's curve: of the way it goes, or radians
+_MANY = 1 << 13  # samples of a curve, at most
+_KNOTS = 32  # keys off any even grid that a curve is still divided at
+_WHOLE = np.array([0.0, 1.0])
+
+
+def _at(times: np.ndarray, values: np.ndarray, kind: str, path: str, t: np.ndarray) -> np.ndarray:
+    """The file's curve at the moments `t`, as glTF defines it."""
+    k = np.clip(np.searchsorted(times, t, "right") - 1, 0, max(len(times) - 2, 0))
+    if kind == "STEP" or len(times) == 1:
+        last = np.clip(np.searchsorted(times, t, "right") - 1, 0, len(times) - 1)
+        return values[last if kind != "CUBICSPLINE" else 3 * last + 1]
+    span = times[k + 1] - times[k]
+    u = np.clip((t - times[k]) / span, 0.0, 1.0)[:, None]
+    if kind == "CUBICSPLINE":
+        span = span[:, None]
+        out = ((2 * u**3 - 3 * u**2 + 1) * values[3 * k + 1] + (u**3 - 2 * u**2 + u) * span * values[3 * k + 2]
+               + (3 * u**2 - 2 * u**3) * values[3 * k + 4] + (u**3 - u**2) * span * values[3 * k + 3])
+        if path == "rotation":
+            size = np.linalg.norm(out, axis=1)[:, None]
+            out = np.where(size > 1e-9, out / np.maximum(size, 1e-9), (0.0, 0.0, 0.0, 1.0))
+        return out
+    a, b = values[k], values[k + 1]
+    if path == "rotation":
+        dot = (a * b).sum(1, keepdims=True)
+        b, dot = np.where(dot < 0, -b, b), np.minimum(np.abs(dot), 1.0)
+        turn = np.arccos(dot)
+        near = turn < 1e-4
+        sine = np.where(near, 1.0, np.sin(turn))
+        return np.where(near, a + (b - a) * u, (np.sin((1 - u) * turn) * a + np.sin(u * turn) * b) / sine)
+    return a + (b - a) * u
+
+
+def _even(times, values, kind: str, path: str, start: float, end: float) -> tuple:
+    """`(knots, samples, whether each holds until the next)` of the curve from `start` to `end`: as many samples in each
+    stretch between knots, evenly spread, as it takes to stay within `_FINE` of it. The knots are the ends alone where the
+    keys lie on an even grid, as an animation program writes them, or are many; else the keys."""
+    if end <= start or len(times) == 1:
+        return _WHOLE, _at(times, values, kind, path, np.array([start, start])), False
+    share = np.clip((times - start) / (end - start), 0.0, 1.0)
+    knots, n, gaps = _WHOLE, 1, np.diff(times)
+    parts = (end - start) / gaps.min()
+    for m in (len(times) - 1, (end - start) / np.median(gaps), *(parts * k for k in range(1, 5))):
+        m = round(min(m, _MANY + 1))
+        off = np.abs(share * m - np.round(share * m)).max()  # of a step
+        if 0 < m <= _MANY and off < .1 and off * (end - start) / m < 1e-3 and (np.diff(np.round(share * m)) > 0).all():
+            share, n = np.round(share * m) / m, m  # a program's rounding of its times, less than a millisecond, is undone
+            times = start + (end - start) * share
+            break
+    else:
+        if len(times) <= _KNOTS:
+            knots = np.unique([0.0, *share, 1.0])
+        else:
+            n = _MANY if kind == "STEP" else round(min(parts, _MANY))
+    if kind == "STEP":
+        u = np.interp(np.arange((len(knots) - 1) * n + 1) / n, np.arange(len(knots)), knots)
+        return knots, _at(times, values, kind, path, start + (end - start) * (u + 1e-3 * np.append(np.diff(u), 0.0))), True
+    much = np.ptp(values[1::3] if kind == "CUBICSPLINE" else values, axis=0).max()
+    fine, whole = _FINE * (1.0 if path == "rotation" else max(much, 1e-4 * np.abs(values).max(), 1e-9)), len(knots) - 1
+    while True:
+        u = np.interp(np.arange(whole * n + 1) / n, np.arange(whole + 1), knots)
+        even = _at(times, values, kind, path, start + (end - start) * u)
+        if path == "rotation":  # neighbours on one side, so that the way between them is the short one
+            even[1:] *= np.cumprod(np.where((even[1:] * even[:-1]).sum(1) < 0, -1.0, 1.0))[:, None]
+        if whole * n * 2 > _MANY:
+            return knots, even, False
+        at = np.unique([*np.interp(np.arange(whole * n * 4 + 1) / (4 * n), np.arange(whole + 1), knots), *share])
+        want = _at(times, values, kind, path, start + (end - start) * at)
+        got = np.stack([np.interp(at, u, c) for c in even.T], 1)
+        if path == "rotation":
+            got /= np.maximum(np.linalg.norm(got, axis=1), 1e-9)[:, None]
+            got *= np.where((got * want).sum(1) < 0, -1.0, 1.0)[:, None]
+            off = 2 * np.linalg.norm(got - want, axis=1).max()
+        else:
+            off = np.abs(got - want).max()
+        if off <= fine:
+            return knots, even, False
+        n *= 2
 
 
 _UPRIGHT = np.array([[1.0, 0, 0, 0], [0, 0, -1, 0], [0, 1, 0, 0], [0, 0, 0, 1]])

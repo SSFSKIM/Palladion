@@ -15,6 +15,7 @@ from palladion.mobject.owner import Owner
 from palladion.theme import constants as C
 
 from . import gltf
+from .motion import ModelMotion
 from .solids import _Closed
 
 # What `without=` may name: what a file can have and is not drawn yet.
@@ -22,6 +23,17 @@ _LACKS = ("textures", "vertex colors", "points", "lines", "unlit materials", "sp
           *(x.replace("_", " ") for x in gltf._LAYERS))
 _HELD = {"skeletons": "held as the file is saved", "morph targets": "held as the file is saved",
          "hidden parts": "which `.set_opacity(1)` shows"}
+
+
+# What a motion moves that is not drawn moving yet.
+_HELD_STILL = ("skeletons", "morph targets", "materials")
+
+
+class _Motions:
+    """The animations of a file, read when asked for; a model's copies share them."""
+
+    def __init__(self, names: tuple, read):
+        self.names, self.read = names, read
 
 
 class ModelWarning(UserWarning):
@@ -41,12 +53,12 @@ def _refuse(code: str, message: str, fix: str | None = None):
     raise DiagnosticError(code, message, *call_site(), fix=fix)
 
 
-def _listed(found: dict) -> str:
+def _listed(found: dict, held: bool = True) -> str:
     def places(names):
         more = f" and {len(names) - 4} more" if len(names) > 4 else ""
         return f" ({', '.join(names[:4])}{more})" if names else ""
 
-    return ", ".join(what + places(names) + (f", {_HELD[what]}" if what in _HELD else "") for what, names in found.items())
+    return ", ".join(what + places(names) + (f", {_HELD[what]}" if held and what in _HELD else "") for what, names in found.items())
 
 
 def _near(word: str, names: list) -> list:
@@ -62,6 +74,7 @@ class _Named:
     """A part of a model: found by its name, and those it holds by theirs."""
 
     _name: str | None = None
+    _number: int | None = None  # among the file's nodes
 
     @property
     def name(self) -> str | None:
@@ -171,6 +184,7 @@ def _made(part: gltf.Part, key: str, hidden: bool = False):
         held += [_made(p, k, hidden) for p, k in zip(part.children, keys[len(held):])]
         made = ModelPart(Group(key=key, type_name="ModelPart"), *held)
         made._name = name
+    made._number = part.number
     node = made.node
     node.translation, node.rotation, node.scale = part.translation, part.rotation, part.scale
     return made
@@ -185,7 +199,9 @@ class Model(ModelPart):
 
     What a file holds and is not drawn yet stops the build; `without=("textures",)` brings the model without it, each
     material in its plain colour, with no metal and no light of its own where an image says how much. Its cameras and
-    lamps are not brought: the scene has its own."""
+    lamps are not brought: the scene has its own.
+
+    `scene.play(robot.motion("walk"))` plays an animation of the file; `print(robot.motions())` lists them."""
 
     def __init__(self, file: str | os.PathLike, *, height=None, width=None, depth=None, without=(), key: str | None = None):
         without = (without,) if isinstance(without, str) else tuple(without)
@@ -207,12 +223,60 @@ class Model(ModelPart):
         super().__init__(Group(key=key, type_name="Model"), *(_made(p, k) for p, k in zip(found.parts, kept)))
         if not any(isinstance(m, ModelSurface) for m in self.get_family()):
             _refuse("MODEL_INVALID", f"Model({name!r}): it holds nothing that is drawn.")
-        self._name = Path(name).stem
+        self._name, self._motions = Path(name).stem, _Motions(found.motions, found.motion)
         self._sized(name, width=width, depth=depth, height=height)
         if found.left:
             from palladion.ir.diagnostics import warn_at
 
             warn_at(ModelWarning(f"Model({name!r}): not brought from the file: {_listed(found.left)}."), *call_site())
+
+    def motions(self) -> str:
+        """The file's animations by name, with their lengths in seconds, as text to print."""
+        said = []
+        for i, n in enumerate(_keys(self._motions.names)):
+            m = self._read_motion(i, n, _HELD_STILL)
+            said.append(f"{n} ({m.seconds:.4g} s)" + (
+                f": moves {_listed(m.lacks, held=False)}, not drawn moving yet" if m.lacks else ""))
+        return "\n".join(said)
+
+    def motion(self, name: str | None = None, *, run_time=None, times=1, without=(), **kwargs) -> ModelMotion:
+        """The file's animation of that name (which may go unsaid where there is one), to play:
+        `scene.play(robot.motion("walk", times=3), robot.animate.shift(4*P.RIGHT))`.
+
+        It takes as long as in the file; `run_time=` says otherwise, and `times=` plays it that often in that time.
+        It places the parts as the file does, whatever moved them before, and they stay as it leaves them.
+
+        One that bends a mesh on a skeleton, or from shape to shape, stops the build, since that is not drawn yet;
+        `without=("skeletons",)` plays the rest of it."""
+        names = _keys(self._motions.names)
+        without = (without,) if isinstance(without, str) else tuple(without)
+        if unknown := [w for w in without if w not in _HELD_STILL]:
+            raise ValueError(f"motion(without={unknown[0]!r}): one of {', '.join(map(repr, _HELD_STILL))}")
+        if not names:
+            _refuse("MODEL_PART_UNKNOWN", f"{self._name!r} has no animations in its file.")
+        if name is None and len(names) == 1:
+            name = names[0]
+        if name not in names:
+            _refuse("MODEL_PART_UNKNOWN", (f"no animation is named {name!r}" if name is not None else
+                                           f"{self._name!r} has {len(names)} animations")
+                    + f"; there is {_some(names, _near(str(name), names))}", "Take a name that `print(model.motions())` lists.")
+        if not times > 0:
+            raise ValueError(f"motion(times={times!r}): a number above 0")
+        m = self._read_motion(names.index(name), name, without)
+        if kept := {w: v for w, v in m.lacks.items() if w not in without}:
+            words = tuple(kept)
+            _refuse("MODEL_NOT_DRAWN_YET", f"the animation {name!r} moves {_listed(kept, held=False)}, which is not drawn moving "
+                    "yet.", f"Write without={words!r} for the rest of it, or move the parts yourself.")
+        if not m.curves:
+            _refuse("MODEL_NOT_DRAWN_YET", f"the animation {name!r} moves nothing else.")
+        return ModelMotion(self, name, m.curves, times=times,
+                           run_time=run_time if run_time is not None else max(m.seconds, 1e-3) * times, **kwargs)
+
+    def _read_motion(self, i: int, name: str, without) -> gltf.Motion:
+        try:
+            return self._motions.read(i, without)
+        except gltf.GltfError as e:
+            _refuse("MODEL_INVALID", f"{self._name!r}, animation {name!r}: {e}.")
 
     def _sized(self, name: str, **sizes) -> None:
         given = {k: v for k, v in sizes.items() if v is not None}

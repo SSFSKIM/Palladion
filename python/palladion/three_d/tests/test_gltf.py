@@ -161,7 +161,7 @@ def test_what_is_not_drawn_yet_is_said_by_name_and_left_out_when_asked():
     m.add("animations", name="open", channels=[], samplers=[])
     found = read(m)
     assert found.lacks == {"clearcoat": ["lacquer"], "textures": ["wood"], "vertex colors": ["flag"], "lines": ["wire"]}
-    assert found.left == {"cameras": ["base"], "lights": ["wire"], "animations": ["open"]}
+    assert found.left == {"cameras": ["base"], "lights": ["wire"]} and found.motions == ("open",)
     assert not read(m, without=("clearcoat", "textures", "vertex colors", "lines")).lacks
 
 
@@ -323,7 +323,12 @@ def test_a_mutated_file_is_read_or_refused_in_words():
         "EXT_mesh_gpu_instancing": {"attributes": {"TRANSLATION": m.rows(points)}}})
     m.add("skins", joints=[0, 2], inverseBindMatrices=m.rows(np.tile(np.identity(4), (2, 1, 1)).reshape(2, 16)))
     m.add("scenes", nodes=[0])
-    m.add("animations", name="go", channels=[], samplers=[])
+    times, turns = m.rows([0, .5, 1.3]), m.rows([(0, 0, 0, 1), (1, 0, 0, 0), (0, 1, 0, 0)])
+    slopes = m.rows(np.random.default_rng(1).normal(size=(9, 3)))
+    m.add("animations", name="go", samplers=[{"input": times, "output": turns},
+                                             {"input": times, "output": slopes, "interpolation": "CUBICSPLINE"}],
+          channels=[{"sampler": 0, "target": {"node": 0, "path": "rotation"}},
+                    {"sampler": 1, "target": {"node": 2, "path": "scale"}}])
     m.doc |= {"extensionsUsed": ["EXT_mesh_gpu_instancing", "OTHER"], "extensionsRequired": ["EXT_mesh_gpu_instancing"]}
     read(m)
     rng, whole = np.random.default_rng(20261223), m.glb()
@@ -342,7 +347,9 @@ def test_a_mutated_file_is_read_or_refused_in_words():
                 data[rng.integers(len(data))] = rng.integers(256)
             data = bytes(data[:rng.integers(len(data)) if rng.random() < .1 else None])
         try:
-            gltf.read(data, none)
+            made = gltf.read(data, none)
+            for i in range(len(made.motions)):
+                made.motion(i)
             good += 1
         except gltf.GltfError:
             pass
