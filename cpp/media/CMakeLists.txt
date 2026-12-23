@@ -10,7 +10,7 @@ target_compile_options(pld_media_io PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_D
 
 # Final assembly (C7): encoded chunks joined, the narration mixed once, the captions. No device and no daemon: the
 # native command line links it.
-pld_library(pld_media_assembly SOURCES src/assembly.cpp src/captions.cpp src/loudness.cpp src/mp4.cpp PUBLIC_DEPS pld_media_io)
+pld_library(pld_media_assembly SOURCES src/assembly.cpp src/captions.cpp src/loudness.cpp src/sound_work.cpp src/mp4.cpp PUBLIC_DEPS pld_media_io)
 target_compile_options(pld_media_assembly PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 
 # Media in (C7 D10): which frame of a locked clip is shown when, what its planes mean, and reading them. No device.

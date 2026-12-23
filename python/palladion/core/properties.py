@@ -16,7 +16,8 @@ P = fb.PropertyId
 # components: only a warp clip writes it (C3 AD8). A glyph draws its own item, choice 0
 # (C3 AD9). A paint rank of 0: node order decides. A stop at 0, and a gradient along the
 # first unit of x, its circles without radius. A lamp of one lumen, and a sky white at the
-# horizon and below it.
+# horizon and below it. A picture that
+# isn't faded or blurred.
 UNSET: dict[int, tuple[float, ...]] = {
     P.Translation: (0.0, 0.0, 0.0),
     P.Rotation: (0.0, 0.0, 0.0, 1.0),
@@ -57,6 +58,8 @@ UNSET: dict[int, tuple[float, ...]] = {
     P.Power: (1.0,),
     P.HorizonColor: (1.0, 1.0, 1.0),
     P.GroundColor: (1.0, 1.0, 1.0),
+    P.LayerOpacity: (1.0,),
+    P.BlurSigma: (0.0, 0.0),
 }
 
 # The discrete properties (C3 AD13): a step clip's samples of them are held for the

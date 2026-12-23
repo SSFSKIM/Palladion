@@ -101,10 +101,12 @@
 #include <utility>
 
 #include "palladion/eval/curve_clip.h"
+#include "palladion/ir/draw_groups.h"
 #include "palladion/ir/hash.h"
 #include "palladion/ir/self_check.h"
 #include "palladion/ir/snapshot.h"
 #include "frame_light.h"
+#include "groups.h"
 #include "scene_impl.h"
 
 namespace palladion::eval {
@@ -222,8 +224,6 @@ void collapse(std::vector<S::Mat4f>& v) {
   if (std::all_of(v.begin(), v.end(), [&](const S::Mat4f& m) { return same(m, v[0]); })) v.resize(1);
 }
 
-double z_order(double z) { return std::isnan(z) ? 0.0 : z; }
-
 template <class T>
 bool same_bits(const T& a, const T& b) {
   return std::memcmp(&a, &b, sizeof(T)) == 0;
@@ -253,7 +253,7 @@ bool same_gradient(const S::GradientPaintT* a, const S::GradientPaintT* b) {
 }
 
 void set_blend(S::Draw2DT& d, const NodePrep& p) {
-  if (p.blend != S::BlendMode::Normal) d.blend = p.blend;
+  if (p.draw_blend() != S::BlendMode::Normal) d.blend = p.blend;
 }
 
 /// What `d` paints with, a draw of node `n` with this colour property and alpha, and how it blends; false where its
@@ -267,11 +267,12 @@ bool painted(S::Draw2DT& d, const EvaluatedNode& n, const NodePrep& p, S::Proper
     d.paint.Set(std::move(paint));
     return true;
   };
-  const std::optional<EvaluatedGradient>* use =
+  if (p.part == S::Part::Clip) return solid({}, 1);  // its paint shows nowhere, so it is always the same one
+  const std::optional<EvaluatedPaint>* use =
       n.paints ? (color == S::PropertyId::FillColor ? &n.paints->fill : &n.paints->stroke) : nullptr;
   if (!use || !*use) return solid(n[color], alpha);
-  using K = EvaluatedGradient::Kind;
-  const EvaluatedGradient& g = **use;
+  using K = EvaluatedPaint::Kind;
+  const EvaluatedPaint& g = **use;
   if (g.kind == K::None) return false;
   if (g.kind == K::Solid) return solid(g.color, f32(g.color[3] * alpha));
   auto out = std::make_unique<S::GradientPaintT>();
@@ -340,7 +341,9 @@ bool same_step(const S::OverlayStepT& a, const S::OverlayStepT& b) {
   if (a.draws.size() != b.draws.size()) return false;
   for (std::size_t k = 0; k < a.draws.size(); ++k)
     if (a.draws[k] != b.draws[k] && !same_draw(*a.draws[k], *b.draws[k])) return false;  // a shared draw is itself
-  return true;
+  return a.groups.size() == b.groups.size() &&
+         std::equal(a.groups.begin(), a.groups.end(), b.groups.begin(),
+                    [](const S::DrawGroup& x, const S::DrawGroup& y) { return same_bits(x, y); });
 }
 
 /// A draw that read a path that is not complete: the node, the step's time and why
@@ -429,8 +432,12 @@ class Realizer {
     // Draws that blend in a frame without 3D lie on the background (snapshot.fbs OverlayStep.base).
     if (e_.blends && s.tier1->draws.empty() && s.tier1->cards.empty() &&
         std::any_of(s.overlay->steps.begin(), s.overlay->steps.end(), [](const auto& step) {
-          return std::any_of(step->draws.begin(), step->draws.end(),
-                             [](const auto& d) { return d->blend.has_value(); });
+          return ir::blends_with_ground(
+              step->draws.size(), [&](std::size_t i) { return step->draws[i]->blend.value_or(S::BlendMode::Normal); },
+              [&](const auto& take) {
+                for (const S::DrawGroup& g : step->groups)
+                  take(g.first(), g.last(), ir::isolates(g.isolate(), g.opacity(), g.blend(), g.mask()), g.blend());
+              });
         }))
       for (auto& step : s.overlay->steps) step->base = std::make_unique<S::Vec3f>(*s.view->background);
   }
@@ -463,11 +470,11 @@ class Realizer {
     std::vector<std::uint32_t> order(siblings.begin(), siblings.end());
     const auto key = [&](std::uint32_t i) {
       const EvaluatedNode& n = steps_.node(k, i);
-      return std::pair{z_order(n[S::PropertyId::ZIndex][0]), z_order(n[S::PropertyId::PaintRank][0])};
+      return paint_key(prep(i).part, n[S::PropertyId::ZIndex][0], n[S::PropertyId::PaintRank][0]);
     };
     std::stable_sort(order.begin(), order.end(), [&](std::uint32_t a, std::uint32_t b) { return key(a) < key(b); });
     for (std::uint32_t i : order) {
-      if (!steps_.node(k, i).visible) continue;
+      if (prep(i).part == S::Part::Source || !steps_.node(k, i).visible) continue;
       emit(i);
       paint(k, prep(i).children, emit);
     }
@@ -689,16 +696,35 @@ class Realizer {
 
   /// A node's fill and stroke draws, path-local -> `frame` (an inverse world, or
   /// identity for the screen). `scene`, for an overlay draw: the state whose relative()
-  /// gives a node under the view group its scene map (Draw2D.scene_map).
+  /// gives a node under the view group its scene map (Draw2D.scene_map). A clip gives one draw whatever it is: where
+  /// nothing of it is left (no points, or none by the view), a path without points, inside which nothing shows.
   void draws(const EvaluatedNode& n, std::uint32_t i, std::int64_t time, const Mat4& transform,
              std::vector<std::unique_ptr<S::Draw2DT>>& out, const StepScene* scene = nullptr) const {
-    if (!opacity_shows(n.opacity)) return;
+    const std::size_t drawn = out.size(), refused = unresolved_.size();
+    drawn_by(n, i, time, transform, out, scene);
+    if (prep(i).part != S::Part::Clip || out.size() != drawn || unresolved_.size() != refused) return;
+    constexpr float identity[6] = {1, 0, 0, 1, 0, 0};
+    const S::Affine2f at(flatbuffers::span<const float, 6>{identity});
+    auto d = std::make_unique<S::Draw2DT>();
+    painted(*d, n, prep(i), S::PropertyId::FillColor, 1, nullptr);
+    d->entity = prep(i).entity;
+    d->geometry.Set(S::InlinePathT{});
+    d->transform = std::make_unique<S::Affine2f>(at);
+    if (scene && prep(i).in_view) d->scene_map = std::make_unique<S::Affine2f>(at);
+    d->fill_rule = prep(i).fill_rule;
+    d->opacity = 1;
+    out.push_back(std::move(d));
+  }
+  void drawn_by(const EvaluatedNode& n, std::uint32_t i, std::int64_t time, const Mat4& transform,
+                std::vector<std::unique_ptr<S::Draw2DT>>& out, const StepScene* scene) const {
+    const bool clip = prep(i).part == S::Part::Clip;  // its fill region alone, whatever its paint
+    if (!clip && !opacity_shows(n.opacity)) return;
     if (prep(i).lattice) return lattice(n, i, out, scene);
-    const float opacity = f32(clamp01(n.opacity));
-    const bool fills = fill_shows(n[S::PropertyId::FillOpacity][0]);
-    const bool strokes = stroke_shows(stroke_width(n), n[S::PropertyId::StrokeOpacity][0]);
+    const float opacity = clip ? 1.0f : f32(clamp01(n.opacity));
+    const bool fills = clip || fill_shows(n[S::PropertyId::FillOpacity][0]);
+    const bool strokes = !clip && stroke_shows(stroke_width(n), n[S::PropertyId::StrokeOpacity][0]);
     if (!fills && !strokes) return;
-    const float fill = f32(clamp01(n[S::PropertyId::FillOpacity][0]));
+    const float fill = clip ? 1.0f : f32(clamp01(n[S::PropertyId::FillOpacity][0]));
     const float width = f32(stroke_width(n));
     const float stroke = f32(clamp01(n[S::PropertyId::StrokeOpacity][0]));
     if (n.geometry.path && !n.geometry.path->complete) {
@@ -794,7 +820,7 @@ class Realizer {
       const StepScene sc = steps_.step(k);
       o->steps.push_back(std::make_unique<S::OverlayStepT>());
       S::OverlayStepT& step = *o->steps.back();
-      paint(k, e_.roots, [&](std::uint32_t i) {
+      const auto draw = [&](std::uint32_t i) {
         if (!prep(i).draws_2d() || prep(i).embedding != S::Embedding::Screen) return;
         const EvaluatedNode& n = steps_.node(k, i);
         if (held_node.empty() || !held_node[i]) return draws(n, i, sc.time, n.world, step.draws, &sc);
@@ -813,7 +839,19 @@ class Realizer {
         } else {  // not reached at step 0 (paint skipped it): drawn as its own
           draws(n, i, sc.time, n.world, step.draws, &sc);
         }
-      });
+      };
+      if (e_.grouped.empty()) {
+        paint(k, e_.roots, draw);
+      } else {
+        GroupRuns runs(e_);
+        paint(k, e_.roots, [&](std::uint32_t i) {
+          const std::size_t before = step.draws.size();
+          draw(i);
+          runs.add(e_.group_of[i], std::uint32_t(step.draws.size() - before));
+        });
+        step.groups = runs.made([&](std::uint32_t i) -> const EvaluatedNode& { return steps_.node(k, i); },
+                                [&](std::uint32_t i) { return steps_.node(k, i).visible; });
+      }
       if (reference_ && steps() > 1) {
         flatbuffers::FlatBufferBuilder fbb;
         fbb.ForceDefaults(true);
@@ -1458,6 +1496,11 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
   if (!impl_->grid.frame_in_range(frame)) {
     diagnostics.add(ir::code("SNAPSHOT_INVALID"),
                     "frame " + std::to_string(frame) + " is outside the Flicks range: its span does not fit in int64");
+    return std::nullopt;
+  }
+  if (impl_->pictures) {
+    diagnostics.add(ir::code("PAINT_UNSUPPORTED"),
+                    "a FrameSnapshot holds no SoftPicture and no ImagePaint; the frame program (cpp/scene) describes this package's frames");
     return std::nullopt;
   }
   // A spring or morph without its bake that the frame reaches (EvaluatorOptions::defer_missing_bakes).

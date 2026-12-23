@@ -49,11 +49,25 @@ data; cargo runs it only with the crate as a workspace of its own.
 
 `use` took the first and `url()` the last. Browsers take the first for both.
 
+## 7. Another font for what a font lacks, and for no more (`shape_text`)
+
+One character a font lacks had the whole text set in the next font where that one has all of it: bold sans with a
+"≤" came out in the monospace the sign is taken from. Now each stretch the font lacks is shaped by itself in the next
+font, as browsers do. A character that shaping puts together from parts counts as lacking where another font has it
+whole ("≠", for an equals sign with a loose stroke), and a character no font has doesn't stop the search for the
+others. The stretch keeps the direction and the neighbours it has in the whole text, so a bracket in Hebrew turns
+round and an Arabic letter joins.
+
+Spans of a text in different fonts are put together by the same pieces (`overwrite`). It went by the length of a
+letter in bytes where it needed its number of glyphs, which lost the letters after "ị" typed as "i" and a mark, or
+stopped the program. A text is shaped once for all spans that differ in paint alone.
+
 ## Checked
 
-resvg's own suite, drawn from the patched tree on palladion-cpu, 2026-12-23: 1,821 of 1,829 tests pass. The other
-8 turn text or markers and differ by at most 7 pixels each, from part 5 alone: with tiny-skia's rotation all
-passed. The import's own check: the document written back as SVG and drawn by the unpatched resvg
+resvg's own suite, drawn from the patched tree on palladion-cpu, 2026-12-23: 1,819 of 1,829 tests pass. Of the other
+10, 8 turn text or markers and differ by at most 7 pixels each, from part 5: with tiny-skia's rotation all
+passed. Two are part 7's: in one a Devanagari word gets the joined form its font has, which resvg left apart, and in
+one the spaces of an Arabic text stay in the text's own font. The import's own check: the document written back as SVG and drawn by the unpatched resvg
 equals the original in 878 of 880 illustrations (the other two repeat ids, part 6) and in 1,814 of the suite's
 1,817 readable files (the other three have an edge on a pixel boundary, and are equal at another size).
 Not reported upstream.

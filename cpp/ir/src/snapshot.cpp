@@ -3,11 +3,13 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <initializer_list>
 #include <string>
 #include <vector>
 
+#include "palladion/ir/draw_groups.h"
 #include "palladion/ir/hash.h"
 #include "palladion/ir/light.h"
 #include "palladion/ir/self_check.h"
@@ -210,7 +212,44 @@ struct Checker {
       for (const float v : {c->x(), c->y(), c->z(), c->w()})
         if (!(v >= 0 && v <= 1)) return fail(path(".stops")(".colors"), "a colour outside [0, 1]");
   }
-  bool blends = false;  // a draw read so far does
+
+  /// The groups of a step's draws: runs that nest, each with an effect, and no border of a mask crossed.
+  void groups(const At& path, const S::OverlayStep& s) {
+    const auto* v = s.groups();
+    if (!v) return;
+    const std::uint32_t draws = s.draws() ? s.draws()->size() : 0;
+    std::vector<const S::DrawGroup*> open;
+    std::uint32_t from = 0;
+    for (flatbuffers::uoffset_t k = 0; k < v->size(); ++k) {
+      const S::DrawGroup& g = *v->Get(k);
+      const At at = path[k];
+      if (g.first() < from || g.last() <= g.first() || g.last() > draws)
+        return fail(at, "not a run of the draws, in paint order");
+      from = g.first();
+      one_of(at(".mask"), g.mask(), {S::MaskKind::None, S::MaskKind::Alpha, S::MaskKind::Luminance});
+      one_of(at(".blend"), g.blend(),
+             {S::BlendMode::Normal, S::BlendMode::Plus, S::BlendMode::Screen, S::BlendMode::Multiply, S::BlendMode::Darken,
+              S::BlendMode::Lighten, S::BlendMode::Overlay, S::BlendMode::SoftLight});
+      std::uint8_t flags[2];  // read as they are stored: the accessor takes any byte but 0 as true
+      std::memcpy(flags, reinterpret_cast<const std::uint8_t*>(&g) + 13, 2);
+      if (flags[0] > 1 || flags[1] > 1) fail(at, "a bool is stored as 0 or 1");
+      if (!(g.opacity() >= 0 && g.opacity() <= 1)) fail(at(".opacity"), "outside [0, 1]");
+      if (!g.clipped() && !isolates(g.isolate(), g.opacity(), g.blend(), g.mask()))
+        fail(at, "a group without an effect, which is absent");
+      if (g.clipped() && s.draws()->Get(g.first())->stroke()) fail(at(".clipped"), "a clip that is a stroke");
+      if (g.mask() == S::MaskKind::None ? g.mask_first() != 0
+                                        : g.mask_first() < g.first() + g.clipped() || g.mask_first() > g.last())
+        return fail(at(".mask_first"), "outside its group, or set without a mask");
+      while (!open.empty() && open.back()->last() <= g.first()) open.pop_back();
+      if (!open.empty()) {
+        const S::DrawGroup& around = *open.back();
+        if (g.last() > around.last() || g.first() < around.first() + around.clipped() ||
+            (around.mask() != S::MaskKind::None && g.first() < around.mask_first() && g.last() > around.mask_first()))
+          return fail(at, "crosses the group around it");
+      }
+      open.push_back(&g);
+    }
+  }
 
   void draw2d(const At& path, const S::Draw2D& d) {
     if (member(path(".geometry"), d.geometry_type(), d.geometry(),
@@ -229,7 +268,6 @@ struct Checker {
       one_of(path(".blend"), *d.blend(),
              {S::BlendMode::Plus, S::BlendMode::Screen, S::BlendMode::Multiply, S::BlendMode::Darken,
               S::BlendMode::Lighten, S::BlendMode::Overlay, S::BlendMode::SoftLight});
-    blends = blends || d.blend().has_value();
     if (const S::Stroke* st = d.stroke()) {
       const At stroke = path(".stroke");
       one_of(stroke(".join"), st->join(), {S::LineJoin::Miter, S::LineJoin::Round, S::LineJoin::Bevel});
@@ -456,8 +494,10 @@ struct Checker {
   void overlay(const At& at, const S::OverlaySection& o) {
     tables<S::OverlayStep>(at(".steps"), o.steps());
     if (const auto* steps = o.steps())
-      for (flatbuffers::uoffset_t i = 0; i < steps->size(); ++i)
+      for (flatbuffers::uoffset_t i = 0; i < steps->size(); ++i) {
         draws2d(at(".steps")[i](".draws"), steps->Get(i)->draws());
+        groups(at(".steps")[i](".groups"), *steps->Get(i));
+      }
   }
 };
 
@@ -500,12 +540,20 @@ Diagnostics validate_snapshot(const S::FrameSnapshot& snapshot, std::uint32_t sh
   if (c.present(view, snapshot.view())) c.view(view, *snapshot.view(), tier1_empty, lit);
   if (c.present(tier1, t)) c.tier1(tier1, *t, lit);
   if (c.present(overlay, snapshot.overlay())) {
-    c.blends = false;  // a card's draws are not the overlay's
     c.overlay(overlay, *snapshot.overlay());
-    if (const auto* steps = snapshot.overlay()->steps())
+    if (const auto* steps = snapshot.overlay()->steps()) {
+      const bool based = tier1_empty && std::any_of(steps->begin(), steps->end(), [](const S::OverlayStep* s) {
+        return blends_with_ground(
+            s->draws() ? s->draws()->size() : 0,
+            [&](std::size_t k) { return s->draws()->Get(unsigned(k))->blend().value_or(S::BlendMode::Normal); },
+            [&](const auto& take) {
+              if (s->groups())
+                for (const S::DrawGroup* g : *s->groups())
+                  take(g->first(), g->last(), isolates(g->isolate(), g->opacity(), g->blend(), g->mask()), g->blend());
+            });
+      });
       for (flatbuffers::uoffset_t i = 0; i < steps->size(); ++i) {
         const S::Vec3f* base = steps->Get(i)->base();
-        const bool based = c.blends && tier1_empty;
         if ((base != nullptr) != based)
           c.fail(overlay(".steps")[i](".base"),
                  based ? "absent in a frame without 3D that blends" : "present in a frame that has 3D or does not blend");
@@ -513,6 +561,7 @@ Diagnostics validate_snapshot(const S::FrameSnapshot& snapshot, std::uint32_t sh
                  std::memcmp(base, snapshot.view()->background(), sizeof *base) != 0)
           c.fail(overlay(".steps")[i](".base"), "is not the view's background");
       }
+    }
   }
   return out;
 }
