@@ -45,6 +45,10 @@ Times are ms on a quiet L4 (the best tenth of 40 frames), one view, 2 rays a pix
 | second view from the first | 0.26 | 0.89 | 0.26 | 0.76 |
 | structure, rigid movers at 8 moments | none | none | 0.13 | 0.13 |
 
+Groups of 16 x 16 pixels in place of 8 x 8 were tried on the keys, the first rays, the second view and the way up from the coarse sky: 3 to 8 % slower on each, at both sizes, so all stay at 8 x 8. The pixels of these passes cost very different amounts and the groups keep little memory, which may be why.
+
+Own rays may be 32 instead of 16: the thinnest stripes of light on a floor, a pixel wide, then lose nearly all of their dashes (0.81 codes of error there against 1.25). It adds 0.45 ms at 1080p and 0.76 at 4K in the classroom, 0.64 and 1.35 in the gearbox, once a blurred frame.
+
 Pass 1 is not in the sums. It repeats the vertex fetch that shading from triangle numbers does, so fold the two; left as a pass of its own it costs a blurred frame 0.9 ms at 1080p and 3.5 at 4K.
 
 What bends, ms a moment of the shutter, by its triangles:
@@ -76,6 +80,8 @@ Two moments are enough for a sheet that bends slowly beside the shutter; a struc
 - **Any-hit rays make the picture depend on the shape of the ray structure**: which blocker is met first sets the edge's width. Nearest hit costs about a tenth more and does not. With nearest hit a refit should give the picture of a rebuild (reasoned, not tested); still, refit from one structure at rest, not from the last frame's.
 - **The first of each four points must turn from pixel to pixel**: consecutive Sobol points visit the lamp's quarters in turn, so "the first of four" is one quarter of the lamp everywhere, and shadows from the other three are missed.
 - **A surface's plane is asked at the middle of the samples it covers**, not at the pixel's centre, which may lie off a thin thing.
+- **Where parts pass through one another the middle of the samples may lie inside one of them**, and every ray from there is blocked: a black pixel, in the exact picture as well. So when a surface's samples lie more than a tenth of a pixel apart along its normal, take the sample's own place and triangle that is nearest the middle instead. An engine that asks once a pixel at a mean of samples has the same fault; one that shades each sample at its own place does not.
+- **A point of a lamp under the surface's horizon must be replaced, not left out.** With a lamp half under the horizon some pixels hold no point that can light them; "nothing asked" then goes into the average as full light, in stripes. Take the next point of the run that the surface sees.
 - **Rays start 0.5 mm and 1/10,000 of the depth off the surface** along the triangle's normal, not the shading normal.
 - **The list of own surfaces needs a bound.** The study gives it 2 entries a pixel; the most seen is 0.14.
 - **Glass** is a triangle that is not opaque: the ray goes on and multiplies what each layer lets through, and the layer's distance counts as a blocker's for the width. The answer does not depend on the order of the layers.

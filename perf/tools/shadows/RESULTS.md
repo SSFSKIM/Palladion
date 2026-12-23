@@ -2,6 +2,8 @@
 
 Frames of 1920 x 1080, first-step lighting, film look. Error is the distance to 1,024 rays a pixel in OKLab times 100, about 2 of which is just visible in a flat field: mean and 99th of 100 pixels. "Crawl" is how much that error moves from a frame to the next along still surfaces: mean, and the 99.9th of 100 in the average frame. The exact picture against itself with other rays gives the floor. Times are ms on an L4 for the lamps' light of one view, 1080p and 4K.
 
+**What is older than the code.** The tables of the two ways left, the films and the times were made before two later changes: a lamp's point under the horizon is replaced, and rays leave from a seen place where parts pass through one another. Repeated single frames after both: classroom 0.052 before and after, gearbox 0.037 and 0.038, ripple 0.018 and 0.019, diorama 0.022 and 0.022; times within 4 %. The changes matter under a lamp half below a surface's horizon (the classroom under three lamps close to its ceiling: 0.064 without, 0.055 with) and at single pixels. The numbers by class of neighbours are older still, from before a pixel that asks for itself shared along an axis, and are marked so.
+
 ## Ways left out, and why (error in 8-bit codes, one frame, classroom; the chosen way there: 0.21)
 
 | way | error | time | why not |
@@ -47,6 +49,10 @@ Two views of a blurred frame, mean and 99th: 2 rays each 0.050, 1.24 classroom, 
 ## Where the error of the shared rays sits
 
 By surfaces, before own rays shared on along an axis: with every neighbour there, 0.03 to 0.05 in the gearbox and the ripple, 0.24 in the blinds and the diorama, 0.28 in the classroom (99th of 100 under 1.2 but for the classroom, 2.5). A surface that asked for itself: 0.12 to 0.22. Taking the filter over a quarter of an edge instead of half of it took nearly a third off the classroom's error; 256 points for wide edges took more than half off the blinds'.
+
+## The thinnest stripes, in motion
+
+One line of pixels from 60 frames on end, across the classroom's stripes of light, frames stacked. While the camera is still the lines stand still. While it moves, the stripes that are a pixel wide show short dashes that change from frame to frame: they belong to the pixels, not to the floor. The exact picture steps from pixel to pixel in the same places, more softly. Along these lines the error's change between frames is 0.55 to 0.78 codes. 32 own rays take most of the dashes away.
 
 ## Rays left out where first rays agree
 
