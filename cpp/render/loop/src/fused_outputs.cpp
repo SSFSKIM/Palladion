@@ -108,11 +108,10 @@ std::shared_ptr<const gpu::ShaderModule> raster_module(FusedOutput o) {
 std::vector<gpu::ComputePipelineDesc> pipelines(FusedOutput o, const std::shared_ptr<const gpu::ShaderModule>& module,
                                                 const std::string& id, Backdrop backdrop) {
   if (backdrop == Backdrop::Shaded) {
-    if (o == FusedOutput::Rgba8) return {{module, "csFusedRgba8", id}};
+    if (o == FusedOutput::Rgba8) return {{module, "csFusedRgba32", id}};
     if (planar(o)) return {{module, bits_of(o) == 10 ? "csShadedPlanes10" : "csShadedPlanes", id}};
-    std::vector<gpu::ComputePipelineDesc> out{{module, bits_of(o) == 10 ? "csShadedBlocks10" : "csShadedBlocks", id}};
-    if (o == FusedOutput::Nv12) out.push_back({module, "csFusedWords", id + ".words"});
-    return out;
+    if (o == FusedOutput::Nv12) return {{module, "csFusedBlocks32", id}, {module, "csFusedWords", id + ".words"}};
+    return {{module, bits_of(o) == 10 ? "csShadedBlocks10" : "csShadedBlocks", id}};
   }
   const char* entry = o == FusedOutput::Rgba8    ? "csFusedRgba8"
                       : o == FusedOutput::Planes ? "csFusedPlanes"
@@ -191,14 +190,15 @@ void record(FusedOutput o, RecordContext& c, std::size_t first,
     const abi::FusedBytes p{e->address(c.uses.back()[0]), in.tables, in.samples, in.overlay, rows, in.overlay_tiles, extent, chunk,
                             stride, in.flags, in.records, 0, in.ow, in.s, in.edge};
     const bool words = o == FusedOutput::Nv12 && !whole_words(x.width);
-    const bool wide = !shaded && (linear(o) || (!words && c.device.deviceClass() == gpu::DeviceClass::VulkanCore));
+    const bool square = shaded && linear(o);
+    const bool wide = !square && (linear(o) || (!words && c.device.deviceClass() == gpu::DeviceClass::VulkanCore));
     const auto& group = wide                      ? abi::kFusedWideGroup
                         : o == FusedOutput::Rgba8 ? abi::kFusedRgba8Group
                         : words                   ? abi::kFusedWordsGroup
-                        : shaded                  ? abi::kShadedBlocksGroup
+                        : square                  ? abi::kShadedBlocksGroup
                                                   : abi::kFusedBlocksGroup;
     const std::uint64_t threads = o == FusedOutput::Rgba8 ? c.width : words ? nv12_threads(x.width) : groups(x.width, 4);
-    const U pipeline = linear(o) ? 0 : wide ? kWide : words ? (shaded ? kWords - kWide : kWords) : 0;
+    const U pipeline = linear(o) ? 0 : shaded ? U(words) : wide ? kWide : words ? kWords : 0;
     e->dispatch(c.pipelines[first + pipeline], &p, sizeof p, groups(threads, group[0]), groups(units, group[1]));
   }
   e->end();

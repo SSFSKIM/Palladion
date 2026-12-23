@@ -4,8 +4,8 @@
 //                  and engine.out.surface's linear plane.
 //   csFusedBlocks10  engine.out.surface10's linear plane.
 //   csFusedWords   engine.out.nv12 at any other even width: every texel is composed twice or more.
-//   csShadedBlocks, csShadedBlocks10  the two linear planes, and engine.out.nv12 as csFusedBlocks, where the kernel shades
-//                  too (FUSED_SHADED).
+//   csShadedBlocks, csShadedBlocks10  the two linear planes where the kernel shades too (FUSED_SHADED). The bytes that go to
+//                  memory of the host keep the wide groups, whose neighbouring words it takes together.
 // csFusedRgba32 and csFusedBlocks32 are the first two for Vulkan, in groups 32 threads wide (kFusedWideGroup).
 struct FusedBytesPush {
     uint* bytes;      // the product
@@ -51,20 +51,21 @@ void fusedBlocks(uint3 t) {
 }
 
 [shader("compute")]
-[numthreads(8, 8, 1)]
-void csFusedRgba8(uint3 t : SV_DispatchThreadID) { fusedRgba8(t); }
-
-[shader("compute")]
 [numthreads(32, 2, 1)]
 void csFusedRgba32(uint3 t : SV_DispatchThreadID) { fusedRgba8(t); }
 
 [shader("compute")]
-[numthreads(8, 4, 1)]
-void csFusedBlocks(uint3 t : SV_DispatchThreadID) { fusedBlocks(t); }
-
-[shader("compute")]
 [numthreads(32, 2, 1)]
 void csFusedBlocks32(uint3 t : SV_DispatchThreadID) { fusedBlocks(t); }
+
+#ifndef FUSED_SHADED
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csFusedRgba8(uint3 t : SV_DispatchThreadID) { fusedRgba8(t); }
+
+[shader("compute")]
+[numthreads(8, 4, 1)]
+void csFusedBlocks(uint3 t : SV_DispatchThreadID) { fusedBlocks(t); }
 
 [shader("compute")]
 [numthreads(32, 2, 1)]
@@ -81,6 +82,7 @@ void csFusedBlocks10(uint3 t : SV_DispatchThreadID) {
     const Composed picture = {};
     p010Block(picture, source(), rows, g.bytes, g.stride, e.y * g.stride, pair, t.x);
 }
+#endif
 
 [shader("compute")]
 [numthreads(64, 1, 1)]

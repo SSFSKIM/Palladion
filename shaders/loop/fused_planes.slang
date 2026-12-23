@@ -22,6 +22,7 @@ struct FusedPlanesPush {
 [[vk::push_constant]] ConstantBuffer<FusedPlanesPush> g;
 #include "fused_picture.slang"
 
+#ifndef FUSED_SHADED
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csFusedPlanes(uint3 t : SV_DispatchThreadID) {
@@ -50,8 +51,7 @@ void csFusedPlanes10(uint3 t : SV_DispatchThreadID) {
     const Composed picture = {};
     planes10Block(picture, source(), rows, g.luma, g.chroma, block);
 }
-
-#ifdef FUSED_SHADED
+#else
 // The 2x2 block of a thread of a group, once the group has its square.
 bool blockOf(uint2 group, uint lane, out uint2 block) {
     const uint2 t = SQUARE / 2u * group + uint2(lane % (SQUARE / 2u), lane / (SQUARE / 2u));
