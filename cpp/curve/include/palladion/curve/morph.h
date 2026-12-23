@@ -1,6 +1,5 @@
-// Morph alignment (C3 V2, composite AD8): two shapes made into one list of verbs and two arrays
-// of points that fit it, which interpolate point by point. The build's morph stage bakes the
-// three; the evaluator interpolates the points by a progress and draws them under the verbs.
+// Two shapes made into one list of verbs and two arrays of points that fit it, which mix point by point (C3 AD8): what
+// the build captures of a change of shape (eval/outline_capture.h).
 //
 // The shapes come in Manim's layout (shape_key.h): four control points per cubic, x and y
 // interleaved, a subpath being a run of curves each starting where the last ended. The result is
@@ -38,28 +37,35 @@ enum class MorphRule : std::uint8_t { Manim = 0, Topology = 1 };
 struct Aligned {
   std::vector<std::uint8_t> verbs;     // Verb values: Move, Cubic..., and Close on a closed contour
   std::vector<double> source, target;  // x, y per point as the verbs take them; equal sizes
+  /// How many of the curves each pair of curves is, in order; empty where every pair is one.
+  std::vector<std::uint32_t> pieces;
   friend bool operator==(const Aligned&, const Aligned&) = default;
 };
 
-// `source` and `target` in Manim's layout. A count of points that is not a multiple of four
-// throws std::invalid_argument, and so does a coordinate that is not finite under the Topology
-// rule (Manim's rule carries what it is given, as Manim does), and more than 8192 contours in either
-// under the Topology rule, whose cost grows with the product of the two counts.
+// `source` and `target` in Manim's layout, their pieces where their curves were cut into shorter ones (package.fbs
+// PathVerbs.pieces): how many of a side's curves, in order, each curve its author drew became, equal parts of its
+// parameter; empty: every curve is the author's.
+//
+// The rules pair the curves the authors drew. A pair of which either was cut is then cut under Manim's rule into the
+// fewest equal parts of its parameter that hold both sides' cuts, so that a proportion of the result counts pairs and
+// runs evenly along each. The topology rule cuts by length wherever either side has an anchor or a cut. Without pieces
+// the points are the rules' own, bit for bit.
+//
+// A count of points that is not a multiple of four throws std::invalid_argument, and so does a coordinate that is not
+// finite under the Topology rule (Manim's rule carries what it is given, as Manim does), more than 8192 contours in
+// either under the Topology rule, whose cost grows with the product of the two counts, and pieces that do not add up to
+// the side's curves or run over the end of a subpath.
 //
 // A contour of the result is closed when both its sides end on their start, within Manim's
 // tolerance for equal points (atol 1e-6 and rtol 1e-5 on each axis); a null side does. A curve
 // after a contour's first is drawn from the end of the one before, as every renderer draws it,
 // so the start Manim's layout repeats there is not in the result.
-Aligned align(std::span<const double> source, std::span<const double> target, MorphRule rule);
+Aligned align(std::span<const double> source, std::span<const double> target, MorphRule rule,
+              std::span<const std::uint32_t> source_pieces = {}, std::span<const std::uint32_t> target_pieces = {});
 
-// The aligned points at progress t along Manim's straight path: (1 - t) * source + t * target
-// for each coordinate, which is the source at 0 and the target at 1 exactly. With the aligned
-// verbs they are the path at t.
-std::vector<double> morph_points(const Aligned& aligned, double t);
-
-// Manim's layout of a path drawn under aligned verbs (a morph's at some progress, C3 AD15): a
+// Manim's layout of a path drawn under aligned verbs (a mixture of the two sides, C3 AD15): a
 // curve per Cubic, from the pen, a Move setting the pen and a Close dropped. It is the inverse of
-// the result's layout above, so a morph's points at a progress come back as Manim's transformed
+// the result's layout above, so the points of a change of shape come back as Manim's transformed
 // object holds them, padding included: Manim's object holds no closing curve, where
 // manim_points (shape_key.h), reading an SVG path, adds one to a contour whose ends differ. A
 // Line or a Quad (a trim of the drawn path can expose a closing edge as a line) is raised to a

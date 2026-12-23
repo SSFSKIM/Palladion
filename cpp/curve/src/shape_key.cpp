@@ -11,8 +11,11 @@
 
 namespace palladion::curve {
 
-std::vector<double> manim_points(const PathD& path) {
+std::vector<double> manim_points(const PathD& path, std::vector<std::uint32_t>* pieces) {
   std::vector<double> out;
+  std::vector<std::uint32_t> cut;  // the pieces of the curves in `out`
+  std::size_t next = 0;            // the next of the path's
+  std::uint32_t left = 0;          // what the current one still has to come
   if (path.points.size() % 2) throw std::invalid_argument("path: an odd count of coordinates");
   double mx = 0, my = 0, tx = 0, ty = 0;  // last_move (the pen), last_true_move
   std::size_t k = 0;
@@ -20,6 +23,9 @@ std::vector<double> manim_points(const PathD& path) {
     out.insert(out.end(), {sx, sy, ax, ay, bx, by, ex, ey});
     mx = ex;
     my = ey;
+    if (!pieces) return;
+    if (left == 0) cut.push_back(left = pieces->at(next++));
+    --left;
   };
   auto at = [&](std::size_t i) { return path.points.at(2 * i); };
   auto at_y = [&](std::size_t i) { return path.points.at(2 * i + 1); };
@@ -48,14 +54,17 @@ std::vector<double> manim_points(const PathD& path) {
         break;
       case Verb::Close: {
         const double dx = mx - tx, dy = my - ty;
-        if (std::sqrt(dx * dx + dy * dy) > 0.0001)
+        if (std::sqrt(dx * dx + dy * dy) > 0.0001) {
+          if (pieces) cut.push_back(left = 1);
           cubic(mx, my, (mx + mx + tx) / 3, (my + my + ty) / 3, (mx + tx + tx) / 3, (my + ty + ty) / 3, tx, ty);
+        }
         break;
       }
       default: throw std::invalid_argument("path: an unknown verb");
     }
   }
   if (2 * k != path.points.size()) throw std::invalid_argument("path: its points do not match its verbs");
+  if (pieces) *pieces = std::move(cut);
   return out;
 }
 
