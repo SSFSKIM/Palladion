@@ -244,11 +244,6 @@ severity = "warning"
 summary = "A scene was made while another scene that played (s.play, s.wait) had not been handed over: one scene's script is read at a time, so from that line a plain read of the first scene's objects answers where they are before its timeline, not where its plays leave them."
 fix = "Build one scene per script, or hand the first scene over (first.to_wire(), or run it) before making the next; the message names the first scene's class, the line that made it and its first play."
 
-[PLAY_COWRITE]
-severity = "error"
-summary = "Two animations write one object in the same play under Manim's frame clock (Scene(frame_clock=\"manim\")). On Manim's frame clock this build cannot draw both writers in release order: a later transform can overwrite an earlier change from its own starting copy. The refusal names an alternative where one is proved to keep Manim's frames."
-fix = "To show both animations, put them in separate plays, one after the other in a root Sequential. This changes the frames. Or use the default clock to compose independent channels in parallel."
-
 [GROUP_INSTANT_JOIN]
 severity = "error"
 summary = "An instant edit in a remapped or staggered group needs a separate interval to settle before other members take their start state."
@@ -288,3 +283,10 @@ fix = "Write `samples=(nu, nv)` on the core node, or `ParametricSurface(resoluti
 severity = "error"
 summary = "Content placed in areas of the frame (Area.place) does not fit them: an equation or text is too wide or too tall on any lines at the type size allowed, a later one needs smaller type than the area has, or a stack is too tall. The message lists every one with its area and what is lacking."
 fix = "Where the message names a type scale, give it to the area (page.area(name, type_scale=...)); else shorten the content, break it (breaks=[...] for an equation), or give its area more of the page."
+
+# -- Drawing order beside a named object (package.fbs Node.order_by, Order).
+
+[ORDER_INVALID]
+severity = "error"
+summary = "An object is ordered beside one it cannot stand beside (itself, one it holds, one that holds it, one that is ordered by it in turn, or anything that is not 2D content of the picture), or its order picks none of the objects it lists."
+fix = "Name a 2D object outside it that is not itself ordered by it, and change the order by steps; the message says which of these it is."

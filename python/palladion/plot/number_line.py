@@ -313,8 +313,8 @@ class NumberLine(Line):
         elif self.include_numbers or self.numbers_to_include is not None:
             if self.scaling.custom_labels:
                 tick_range = self.get_tick_range()
-                custom_labels = self._custom_labels(
-                    tick_range, unit_decimal_places=decimal_number_config["num_decimal_places"])
+                custom_labels = self._custom_labels(tick_range, unit_decimal_places=decimal_number_config.get(
+                    "num_decimal_places", self._decimal_places_from_step(self.x_range[2])))
                 self.add_labels(dict(zip(tick_range, custom_labels, strict=True)))
             else:
                 self.add_numbers(x_values=self.numbers_to_include, excluding=self.numbers_to_exclude,
@@ -379,7 +379,21 @@ class NumberLine(Line):
         labels = list(self.scaling.get_custom_labels(tick_range, **kwargs))
         for label in labels:
             label.node.key = self._part_key("label")
+            self._dressed(label, True)
         return labels
+
+    def _dressed(self, label, coloured: bool = False):
+        """`label`, which stands for a number, with the look `decimal_number_config` gives the numbers: its background
+        and its paint order, and with `coloured` its colour."""
+        given = self.decimal_number_config
+        if coloured and given.get("color") is not None:
+            label.set_color(given["color"])
+        if given.get("z_index") is not None:
+            label.z_index = given["z_index"]
+        if given.get("include_background_rectangle") and getattr(label, "background_rectangle", None) is None:
+            label.add_background_rectangle()
+            label.background_rectangle.z_index = label.z_index
+        return label
 
     def _part_key(self, role: str) -> str | None:
         """The key of the next part in `role` this line makes: `<key>.<role><i>`."""
@@ -549,6 +563,8 @@ class NumberLine(Line):
         if np.ndim(point) == 2 and (contains_expr(point) or self._moved_by_expr()):
             # Manim's shape, a number per point, each converted alone.
             return expr_batch([self.point_to_number(as_point(row, "p2n")) for row in point])
+        if np.shape(point) == (2,):
+            point = as_point(point, "p2n")
         if not has_expr(point):
             point = np.asarray(point)
         start, end = self.get_start_and_end()

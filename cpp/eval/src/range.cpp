@@ -41,7 +41,7 @@
 //   value the clip has once the bake exists, where clip_memo would refuse.
 // - Progress, clip-local seconds and time: one ulp outward at each end, then no
 //   further than their real values reach ([0, 1]; at or above 0).
-// - The transform (run_step): local_transform's T * R * Rz(angle) * S, a layout
+// - The transform (run_step): local_transform's T * R * Rz(angle) * K * S, a layout
 //   origin added to its translation (at each frame of the range the travel over it,
 //   from + (to - from) * rate(p) with p and the rate as intervals, else the pose in
 //   force; or a trial's origin), world = parent world * local, all mirrored op for op through
@@ -88,6 +88,7 @@
 #include "palladion/eval/captures.h"
 #include "palladion/eval/expr_graph.h"
 #include "palladion/eval/expr_path.h"
+#include "palladion/eval/linear_path.h"
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/glyph_nodes.h"
 #include "palladion/eval/lattice_lines.h"
@@ -208,8 +209,8 @@ Mat4i multiply(const Mat4i& a, const Mat4i& b) {
   return out;
 }
 
-/// scene.cpp's local_transform: T * R * Rz(angle) * S, `q` a unit quaternion.
-Mat4i local_transform(const Vec4i& t, const Vec4i& q, const Interval& angle, const Vec4i& s) {
+/// scene.cpp's local_transform, over intervals: T * R * Rz(angle) * K * S, `q` a unit quaternion.
+Mat4i local_transform(const Vec4i& t, const Vec4i& q, const Interval& angle, const Vec4i& skew, const Vec4i& s) {
   const Interval &x = q[0], &y = q[1], &z = q[2], &w = q[3];
   const Interval one = Interval::point(1), two = Interval::point(2), zero = Interval::point(0);
   const Interval r[3][3] = {
@@ -224,12 +225,22 @@ Mat4i local_transform(const Vec4i& t, const Vec4i& q, const Interval& angle, con
   const Interval rz[3][3] = {{c, neg(sn), zero}, {sn, c, zero}, {zero, zero, one}};
   Mat4i m;
   for (int k = 0; k < 16; ++k) m[std::size_t(k)] = Interval::point(k % 5 == 0 ? 1 : 0);
-  for (int row = 0; row < 3; ++row)
+  // linear_part leaves K out where it is the identity: so does this where it is that throughout.
+  const bool skewed = !std::all_of(skew.begin(), skew.begin() + 3, [](const Interval& k) {
+    return k.is_point() && k.lo == 0 && !k.may_be_nan;
+  });
+  for (int row = 0; row < 3; ++row) {
+    Interval v[3];
     for (int col = 0; col < 3; ++col) {
-      Interval v = zero;
-      for (int k = 0; k < 3; ++k) v = add(v, mul(r[row][k], rz[k][col]));
-      m[std::size_t(col * 4 + row)] = mul(v, s[std::size_t(col)]);
+      v[col] = zero;
+      for (int k = 0; k < 3; ++k) v[col] = add(v[col], mul(r[row][k], rz[k][col]));
     }
+    if (skewed) {
+      v[2] = add(add(mul(v[0], skew[1]), mul(v[1], skew[2])), v[2]);
+      v[1] = add(mul(v[0], skew[0]), v[1]);
+    }
+    for (int col = 0; col < 3; ++col) m[std::size_t(col * 4 + row)] = mul(v[col], s[std::size_t(col)]);
+  }
   m[12] = t[0];
   m[13] = t[1];
   m[14] = t[2];
@@ -302,11 +313,45 @@ struct RangePath {
   }
 };
 
+/// The sum of a LinearPath (linear_path.h) over intervals of its values: the evaluator's own points where every value is
+/// one number, else each rounded sum enclosed (a product or a sum of doubles lies within one step of the exact one).
+std::vector<Interval> linear_enclosure(const LinearPathPrep& sum, std::span<const Interval> values) {
+  const std::size_t rows = sum.rows;
+  std::vector<Interval> out(2 * rows, Interval::point(0));
+  if (std::all_of(values.begin(), values.end(), [](const Interval& v) { return v.is_point() && !v.may_be_nan; })) {
+    std::vector<double> at, points(2 * rows);
+    for (const Interval& v : values) at.push_back(v.lo);
+    linear_sum(sum.terms, at, rows, points);
+    for (std::size_t i = 0; i < points.size(); ++i) out[i] = Interval::point(points[i]);
+    return out;
+  }
+  constexpr double inf = std::numeric_limits<double>::infinity();
+  const auto down = [](double v) { return std::nextafter(v, -inf); };
+  const auto up = [](double v) { return std::nextafter(v, inf); };
+  const Interval* v = values.data();
+  for (const LinearColumns& t : sum.terms)
+    for (std::uint32_t k = 0; k < t.columns; ++k, v += 2)
+      for (std::size_t c = 0; c < 2; ++c) {
+        if (v[c].is_point() && v[c].lo == 0 && !v[c].may_be_nan) continue;
+        for (std::size_t i = 0; i < rows; ++i) {
+          const double m = t.wide ? t.wide[k * rows + i] : double(t.narrow[k * rows + i]);
+          const double a = m * v[c].lo, b = m * v[c].hi;
+          Interval& o = out[2 * i + c];
+          o.lo = down(o.lo + down(std::min(a, b)));
+          o.hi = up(o.hi + up(std::max(a, b)));
+          o.may_be_nan = o.may_be_nan || v[c].may_be_nan;
+          o.may_jump = o.may_jump || v[c].may_jump;
+        }
+      }
+  return out;
+}
+
 /// Where a node's points come from, for a box read and a footprint.
 enum class Geo : std::uint8_t {
   None,      // no geometry: a group, container, tracker, camera or light; a typeset node drawn by glyphs
   Resource,  // path data of the package: a Path2D's PathResource, a Text's or Equation's outlines
-  Expr,      // an ExprPath: fixed points, or the program of their x, y outputs
+  Expr,      // an ExprPath: fixed points, or the program of their x, y outputs; a LinearPath: fixed points, or the
+             // program of its values, whose sum they are
   Sampled,   // a SampledCurve: the polyline of its SampledFunction resource
   Curve,     // a ParametricCurve of its parameter alone: its footprint from chords sampled here
   Lattice,   // a LatticeLines path (C3 V7): its constant read path (level 0's lines) for a box read; a
@@ -336,6 +381,7 @@ struct NodeInfo {
   std::string refusal;
   std::span<const std::uint8_t> verbs;  // Resource and Expr: the package's; Sampled and Lattice: polyline's
   std::span<const double> points;
+  std::unique_ptr<const LinearPathPrep> linear;  // Expr of a LinearPath: `expr`'s outputs are its values, and it their sum
   std::unique_ptr<Source> expr;  // Expr: the varying points' program and reads (no four-component limit)
   EvaluatedPath polyline;  // Sampled; Lattice: the read path; Expr: fixed coordinates
   bool lattice_moves = false;  // Lattice: its drawn lines depend on the view (a marked view group, follows_view)
@@ -935,6 +981,39 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
           }
           return;
         }
+        case S::PathSource::LinearPath: {  // linear_path.h: as an ExprPath, whose points the sum gives
+          const auto& src = *path.source_as_LinearPath();
+          const auto bytes = [&](std::uint32_t r) { return container->resource(r); };
+          if (auto why = linear_path_refusal(src, std::uint32_t(container->resources.size()), bytes); !why.empty())
+            return refused(ir::code("PACKAGE_INVALID"), why);
+          LinearPathPrep sum = prepare_linear_path(src, bytes);
+          if (const auto* v = flatbuffers::GetRoot<S::PathVerbs>(bytes(src.verbs()->index()).data())->verbs())
+            p.verbs = {v->data(), v->size()};
+          p.geo = Geo::Expr;
+          if (!sum.rows) return;
+          std::string error;
+          auto program = Program::compile(graph, sum.values, 0, error);
+          if (!program) return refused(ir::code("PACKAGE_INVALID"), "its LinearPath: " + error);
+          Source v;
+          reached(sum.values, v.live, v.captured);
+          if (!v.captured.empty()) return refused(ir::code("PACKAGE_INVALID"), "its LinearPath holds a captured read");
+          sum.program = std::make_shared<const Program>(std::move(*program));
+          if (!v.live.empty() || expr_path_varies(facts, sum.values)) {
+            v.v.program = sum.program;
+            p.expr = std::make_unique<Source>(std::move(v));
+            p.linear = std::make_unique<const LinearPathPrep>(std::move(sum));
+          } else {
+            p.polyline.points = realize_linear_path(sum, 0, {})->points;
+            p.points = p.polyline.points;
+            for (double x : p.points)
+              if (!std::isfinite(x)) return refused(ir::code("LAYOUT_UNSUPPORTED"), "its LinearPath is not finite");
+          }
+          return;
+        }
+        case S::PathSource::PathSwitch:
+          return refused(ir::code("LAYOUT_UNSUPPORTED"),
+                         "a PathSwitch draws the alternate its Choice selects at each instant, which may be a StepClip's "
+                         "sample, made by the bake stage after layout; its points are not enclosed");
         case S::PathSource::Morph:
           return refused(ir::code("BAKE_INPUT_UNAVAILABLE"),
                          "a Morph's geometry is the morph stage's output, which runs after layout");
@@ -959,7 +1038,7 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
         case S::PathSource::NONE:
           return refused(ir::code("PACKAGE_INVALID"), "a Path2D with no source");
       }
-      static_assert(S::PathSource::MAX == S::PathSource::PathChoice, "Impl::geometry: a new PathSource member");
+      static_assert(S::PathSource::MAX == S::PathSource::PathSwitch, "Impl::geometry: a new PathSource member");
       return refused(ir::code("LAYOUT_UNSUPPORTED"), "a path source this file does not know");
     }
     case S::NodeKind::Text:
@@ -1597,11 +1676,13 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
   switch (id) {
     case S::PropertyId::Translation:
     case S::PropertyId::Angle:
+    case S::PropertyId::Skew:
     case S::PropertyId::Scale:
     case S::PropertyId::Opacity:
     case S::PropertyId::Visible:
     case S::PropertyId::ZIndex:
     case S::PropertyId::PaintRank:
+    case S::PropertyId::Order:
     case S::PropertyId::StopOffset:
     case S::PropertyId::GradientFrom:
     case S::PropertyId::GradientTo:
@@ -1684,8 +1765,7 @@ bool RangeEvaluator::Impl::instant_world(std::uint32_t node, const At& at, std::
   const Link link(chain, "the world transform of " + name(node));
   if (nodes[node].kind == S::NodeKind::Glyph)
     return unsupported(d, node, "a Glyph's placement is its typeset item's, which is not enclosed yet");
-  for (S::PropertyId id : {S::PropertyId::Translation, S::PropertyId::Rotation, S::PropertyId::Angle,
-                           S::PropertyId::Scale})
+  for (S::PropertyId id : kTransformProps)
     if (!instant_property(node, id, at, d)) return false;
   if (nodes[node].parent >= 0 && !instant_world(std::uint32_t(nodes[node].parent), at, stop, d)) return false;
   checked.insert(key);
@@ -1898,11 +1978,13 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
   switch (id) {
     case S::PropertyId::Translation:
     case S::PropertyId::Angle:
+    case S::PropertyId::Skew:
     case S::PropertyId::Scale:
     case S::PropertyId::Opacity:
     case S::PropertyId::Visible:
     case S::PropertyId::ZIndex:
     case S::PropertyId::PaintRank:
+    case S::PropertyId::Order:
     case S::PropertyId::StopOffset:
     case S::PropertyId::GradientFrom:
     case S::PropertyId::GradientTo:
@@ -2071,9 +2153,11 @@ std::optional<Mat4i> RangeEvaluator::Impl::authored(std::uint32_t node, std::int
   if (!q) return std::nullopt;
   auto angle = property(node, S::PropertyId::Angle, a, b, d);
   if (!angle) return std::nullopt;
+  auto skew = property(node, S::PropertyId::Skew, a, b, d);
+  if (!skew) return std::nullopt;
   auto s = property(node, S::PropertyId::Scale, a, b, d);
   if (!s) return std::nullopt;
-  return local_transform(*t, *q, (*angle)[0], *s);
+  return local_transform(*t, *q, (*angle)[0], *skew, *s);
 }
 
 std::optional<Mat4i> RangeEvaluator::Impl::local(std::uint32_t node, std::int64_t a, std::int64_t b,
@@ -2132,6 +2216,7 @@ bool RangeEvaluator::Impl::path_of(std::uint32_t node, std::int64_t a, std::int6
         const Link link(chain, "the ExprPath points of " + n.name);
         out.varying.resize(n.expr->v.program->output_count());
         if (!evaluate_source(*n.expr, out.varying, node, "its ExprPath", a, b, d)) return false;
+        if (n.linear) out.varying = linear_enclosure(*n.linear, out.varying);
         for (const Interval& v : out.varying)
           if (!finite(v)) return unsupported(d, node, "its ExprPath may have a non-finite point over the range");
         if (trimmed && n.ops) {
@@ -2477,7 +2562,7 @@ std::string RangeEvaluator::Impl::view_group_stroke_problem() const {
   // package's structure and at every instant:
   // - every ancestor of the group adds nothing: its StrokeScale a constant 1 and its linear part
   //   a similarity of magnification 1 (a constant Scale whose x and y are 1 or -1, a Rotation
-  //   about z alone, any Angle), nothing writing its StrokeScale or Scale, and none a Glyph (whose
+  //   about z alone, any Angle, no Skew), nothing writing its StrokeScale or Scale, and none a Glyph (whose
   //   transform takes in its selected typeset item's linear part, which its Scale does not show);
   // - the group's transform is a similarity of magnification |g|, g its Scale's x: its Scale's x
   //   and y are one expression's output (or one constant) in its base and in every clip that
@@ -2590,6 +2675,11 @@ std::string RangeEvaluator::Impl::view_group_stroke_problem() const {
     return true;
   };
 
+  const auto unskewed = [&](std::uint32_t n) {
+    const Vec4* k = constant(n, S::PropertyId::Skew);
+    return k && (*k)[0] == 0 && (*k)[1] == 0 && (*k)[2] == 0 && !written(n, S::PropertyId::Skew);
+  };
+
   // A Glyph's local transform takes in its selected item's linear part (scene.cpp local_of), a
   // magnification its own Scale does not state: refused by name rather than read off every item.
   const auto glyph = [&](std::uint32_t n) { return comp->nodes()->Get(n)->kind_type() == S::NodeKind::Glyph; };
@@ -2605,10 +2695,12 @@ std::string RangeEvaluator::Impl::view_group_stroke_problem() const {
     const Vec4* sc = constant(n, S::PropertyId::Scale);
     if (!ss || (*ss)[0] != 1 || written(n, S::PropertyId::StrokeScale))
       return group + " lies under " + name(n) + ", whose stroke_scale is not a constant 1" + kRemedy;
+    if (!unskewed(n)) return group + " lies under " + name(n) + ", whose skew is not a constant 0" + kRemedy;
     if (!sc || std::abs((*sc)[0]) != 1 || std::abs((*sc)[1]) != 1 || written(n, S::PropertyId::Scale) || !about_z(n))
       return group + " lies under " + name(n) + ", whose scale or rotation is not a constant of magnification 1" +
              kRemedy;
   }
+  if (!unskewed(g)) return group + "'s skew is not a constant 0" + kRemedy;
   if (!about_z(g))
     return group + "'s rotation is not a turn about z alone by structure (x and y a constant 0 in its base and in "
                    "every tween's ends and clip's value; a Spring or a StepClip is not checked)" + kRemedy;
@@ -2928,7 +3020,9 @@ std::optional<Presence> RangeEvaluator::Impl::visible(std::uint32_t node, std::i
   // the steps of their tracks, so that a parent hiding where its child shows is never
   // read as both shown. A Glyph draws nothing at the empty choice (a Choice that is not an
   // integer k with 0 <= k < its choices), so it is always visible over a piece only where
-  // its Choice is one such integer over all of it (cut at its track's steps too).
+  // its Choice is one such integer over all of it (cut at its track's steps too). A node that may be
+  // ordered by others hides where the parents of the one its Order picks do: it is not claimed always
+  // visible over a piece unless its Order is one value there and picks none.
   std::vector<std::uint32_t> path;
   std::vector<std::int64_t> cuts = {a, b};
   for (std::int64_t i = node; i >= 0; i = nodes[std::size_t(i)].parent) {
@@ -2953,6 +3047,11 @@ std::optional<Presence> RangeEvaluator::Impl::visible(std::uint32_t node, std::i
       always = always && (x.empty() ? x.may_be_nan : !(x.lo <= 0 && 0 <= x.hi));
       out.may_jump = out.may_jump || x.may_jump;
       out.may_be_nan = out.may_be_nan || x.may_be_nan;
+      if (const auto* by = comp->nodes()->Get(i)->order_by(); by && by->size() && always) {
+        ir::Diagnostics why;
+        const auto order = property(i, S::PropertyId::Order, cuts[p], cuts[p + 1], why);
+        always = order && (*order)[0].is_point() && !(*order)[0].may_be_nan && (*order)[0].lo == 0;
+      }
     }
     if (glyph && always) {
       // `may` does not read the Choice; where it is refused here, `always` is not claimed.

@@ -32,6 +32,9 @@ class Add(ManimAnimation):
             from palladion.mobject import Group
 
             mobject = Group(*mobjects)
+            if mobject.trackers:  # a value is put on the scene as an object is, and belongs to none of them
+                mobject.trackers = ()
+                mobject._set_members(list(dict.fromkeys(mobjects)))
         super().__init__(mobject, run_time=run_time, introducer=True, **kwargs)
         self.suspend_mobject_updating = False
 

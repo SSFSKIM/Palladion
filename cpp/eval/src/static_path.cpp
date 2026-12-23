@@ -41,6 +41,7 @@ static_assert(kPropertyCount <= 64, "NodeVaries holds a property per bit");
 struct NodeVaries {
   std::uint64_t properties = 0;  // by PropertyId bit
   bool transform = false, paint = false, geometry = false;
+  bool shows = false;  // of its paint, whether it is visible
   bool has(S::PropertyId p) const { return properties >> std::uint32_t(p) & 1u; }
   bool any(std::span<const S::PropertyId> ids) const {
     for (S::PropertyId p : ids)
@@ -49,13 +50,6 @@ struct NodeVaries {
   }
 };
 
-// A Glyph's Choice: the chosen item's placement is in its transform (reads.h); on any other kind
-// it is refused at build, so it never varies there.
-constexpr S::PropertyId kTransformProps[] = {S::PropertyId::Translation, S::PropertyId::Rotation,
-                                             S::PropertyId::Angle, S::PropertyId::Scale,
-                                             S::PropertyId::Choice};
-constexpr S::PropertyId kPaintProps[] = {S::PropertyId::Visible, S::PropertyId::Opacity,
-                                         S::PropertyId::StrokeScale};
 // A Glyph's Choice also picks its outline, which its geometry step reads whether or not its
 // transform step has run before it (an unplaced node's, reads.h): it is in both lists.
 constexpr S::PropertyId kGeometryProps[] = {S::PropertyId::TrimStart, S::PropertyId::TrimEnd,
@@ -120,7 +114,7 @@ bool own_varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span span) 
     case Kind::Gradient:
       return false;
     case Kind::Geometry: {
-      if ((p.curve && p.curve_time) || (p.surface && p.surface_time) || p.expr_path_time) return true;
+      if (p.source_timed() || (p.surface && p.surface_time)) return true;
       // A StepTrail's range (trail.h) grows every frame a clip of its track runs, whatever the values:
       // the track holds only StepClips of 2 or more components (check_trails), none of which holds
       // (ClipEval::holds), so clips_vary counts every clip of the track running over the span.
@@ -148,11 +142,18 @@ bool varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span span, std:
       if (out) v.properties |= std::uint64_t(1) << std::uint32_t(step.property);
       return out;
     case Kind::Transform:
-      out = out || v.any(kTransformProps) || (parent && parent->transform);
+      // A Glyph's Choice: the chosen item's placement is in its transform (reads.h); on any other kind but a
+      // redraw slot it is refused at build.
+      out = out || v.any(kTransformProps) || v.has(S::PropertyId::Choice) || (parent && parent->transform);
       v.transform = out;
       return out;
     case Kind::Paint:
-      out = out || v.any(kPaintProps) || (parent && parent->paint);
+      v.shows = out || v.has(S::PropertyId::Visible) || (parent && parent->shows) ||
+                (p.ordered && place_follows(
+                                  e.nodes, *p.ordered,
+                                  [&](std::uint32_t i) { return varies[i].has(S::PropertyId::Order); },
+                                  [&](std::uint32_t i) { return varies[i].shows; }));
+      out = v.shows || v.any(kPaintProps) || (parent && parent->paint);
       v.paint = out;
       return out;
     case Kind::Geometry:
@@ -163,7 +164,7 @@ bool varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span span, std:
       // and any other node's points hold while it moves, its world bounds following its
       // transform step (run_step). So a moving parent (a 2D camera's view group) reruns no
       // geometry but a curve's.
-      out = out || (v.transform && p.curve) || v.any(kGeometryProps);
+      out = out || (v.transform && p.samples_curve()) || v.any(kGeometryProps);
       v.geometry = out;
       return out;
     case Kind::Gradient:

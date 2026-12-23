@@ -102,7 +102,9 @@ def _mapped(arrow) -> list:
 def _following(anim, arrow, node, prop: str):
     return NotImplementedError(
         f"{_head(anim, arrow)}, and the {prop} of its {_name(node)} follows an expression, so the arrow it starts "
-        "from is not known when the scene is written. Give the arrow's place as numbers")
+        "from is not known when the scene is written. Give the arrow's place as numbers"
+        + ("" if type(anim).__name__ == "Indicate" else ", or write `GrowArrow(arrow)`, which grows an arrow that "
+           "follows a value from its start"))
 
 
 def refuse_unknown(anim, arrow, factor) -> None:

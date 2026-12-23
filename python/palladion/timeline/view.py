@@ -502,9 +502,8 @@ def frame_changes(scene, *, center=None, height=None, factor=None, by=None, rate
     `(1 - r) h0 + r h1` stays between two positive ones. The group's scale is `(k, k, 1)`
     and its translation `-k · c`, the start read from the group's current values (its
     scale captured at the start). A camera that follows a value keeps its centre on it,
-    at the magnification in effect. On the native clock, compose a pan into
-    that expression; only the historical clock drops the pan as the pinned
-    updater did. One of the camera's calls: the values its
+    at the magnification in effect; a pan is composed into that expression.
+    One of the camera's calls: the values its
     changes give are marked as the camera's."""
     from .animation import Change
 
@@ -520,7 +519,7 @@ def frame_changes(scene, *, center=None, height=None, factor=None, by=None, rate
     c1 = None if center is None else (float(center[0]), float(center[1]))
     f1 = None if factor is None else _factor(factor)
     d1 = None if by is None else (float(by[0]), float(by[1]))
-    if (c1 is not None or d1 is not None) and scene.frame_clock != "manim":
+    if c1 is not None or d1 is not None:
         refuse_pan(scene)
     if h1 is not None:
         _magnification(scene, h1)

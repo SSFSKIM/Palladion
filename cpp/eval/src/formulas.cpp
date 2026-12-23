@@ -304,6 +304,7 @@ void FormulaTable::evaluate(const Formulas::Group& g, Values& v) {
       if (!path || path.use_count() != 1) {
         path = std::make_shared<EvaluatedPath>();
         path->verbs = prep.verbs;
+        path->pieces = prep.pieces;
         path->points.resize(prep.points.size());
       }
       points[l] = path->points.data();

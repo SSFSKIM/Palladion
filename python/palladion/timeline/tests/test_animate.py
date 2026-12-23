@@ -202,10 +202,8 @@ def test_animation_arguments_come_once_before_the_methods() -> None:
 @pytest.mark.parametrize("write, match", [
     (lambda sq: sq.animate.get_start(), "reads the points"),
     (lambda sq: sq.animate.apply_function(lambda p: p), "a map of the points.*ApplyPointwiseFunction"),
-    (lambda sq: sq.animate.rotate(1.0, C.UP), "about an axis other than OUT"),
     (lambda sq: sq.animate.rotate(0.5).stretch(2, 0, about_point=C.ORIGIN), "shear"),
-], ids=["a point read", "a function of the points", "a turn out of the plane",
-        "a stretch after a turn"])
+], ids=["a point read", "a function of the points", "a stretch after a turn"])
 def test_what_is_not_a_value_of_progress_is_refused_at_the_authors_line(write, match) -> None:
     sq = square()
     with pytest.raises((NotImplementedError, TypeError), match=match):
@@ -1842,7 +1840,7 @@ def test_a_surfaces_fill_is_animated_on_its_material() -> None:
     from palladion.three_d import ParametricSurface
     from palladion.theme.colors import srgb_to_linear
 
-    s = ParametricSurface(lambda u, v: (u, v, 0))
+    s = ParametricSurface(lambda u, v: (u, v, 0), color=BLUE)
     s.set_fill(opacity=0.6)
     targets = {c.prop: c.tween[1] for c in s.animate.set_fill(RED, opacity=0.2).changes()}
     assert targets == {"base_color": pytest.approx(srgb_to_linear(RED)), "opacity": 0.2}

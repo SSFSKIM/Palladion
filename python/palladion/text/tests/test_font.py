@@ -5,6 +5,8 @@ LaTeX faces whatever the theme says."""
 
 from __future__ import annotations
 
+import re
+import warnings
 from dataclasses import replace
 
 import pytest
@@ -12,7 +14,11 @@ import pytest
 from palladion.mobject.typeset import TypesetRequest
 from palladion.tex import MathTex, Tex
 from palladion.text import Text
+from palladion.text.text import FontWeightWarning
 from palladion.theme import BOLD, DEFAULT_THEME, Theme, current_theme, set_theme
+from palladion.theme.text import FAMILIES, WEIGHTS
+
+from .conftest import ROOT
 
 
 @pytest.fixture
@@ -66,3 +72,40 @@ def test_equations_keep_the_latex_faces(theme) -> None:
     for eq in (MathTex(r"\text{area} = x^2"), Tex(r"area under $f$")):
         assert eq.node.style.font_family == ""
         assert eq._request().font_family == ""
+
+
+def test_a_family_that_is_not_bundled_is_refused_where_it_is_written_with_those_there_are() -> None:
+    said = r'no bundled font family "Noto Sans": there are "Noto Serif", .*"Palladion Text".*Both have serifs: a sans is `MathTex'
+    for write in (lambda: Text("Area", font="Noto Sans"), lambda: Theme(font="Noto Sans")):
+        with pytest.raises(ValueError, match=said):
+            write()
+    assert family(Text("Area", font="noto serif")) == "noto serif", "the typesetting library reads it so"
+
+
+def test_the_families_named_are_those_the_typesetting_library_has() -> None:
+    faces = re.findall(r'postscript: "(\w+)-(\w+)"', (ROOT / "rust/palladion_typeset/src/world.rs").read_text())
+    there = {}
+    for name, style in faces:
+        there.setdefault(re.sub(r"(?<=[a-z])(?=[A-Z])", " ", name), set()).add(style)
+    assert there == {name: {"Regular", "Bold", "Italic", "BoldItalic"} if len(weights) == 2 else {"Regular"}
+                     for name, weights in FAMILIES.items()}
+
+
+@pytest.mark.parametrize("weight", [w for w in WEIGHTS if w not in ("NORMAL", "BOLD")])
+def test_a_weight_the_face_lacks_says_what_it_is_drawn_as(tool, weight) -> None:
+    """Each was drawn as one of the two without a word, and ULTRAHEAVY was refused by a number."""
+    drawn = "NORMAL" if WEIGHTS[weight] < 550 else "BOLD"
+    with pytest.warns(FontWeightWarning, match=f"^{weight} is drawn as {drawn}: Noto Serif is there in NORMAL and "
+                                               "BOLD only") as given:
+        t = Text("Area", weight=weight)
+    assert given[0].filename == __file__
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert t.width == Text("Area", weight=drawn).width != Text("Area", weight={"NORMAL": BOLD}.get(drawn, "NORMAL")).width
+
+
+def test_the_sans_and_the_typewriter_face_the_refusal_names_are_drawn(tool) -> None:
+    sans, code = MathTex(r"\mathsf{your\ words}"), Tex(r"\texttt{iiwwii}")
+    assert len(sans[0]) == 9 and sans.width != pytest.approx(MathTex(r"\mathrm{your\ words}").width, rel=.02)
+    steps = [b.item.origin[0] - a.item.origin[0] for a, b in zip(code[0], code[0][1:])]
+    assert steps == pytest.approx([steps[0]] * 5), "every letter as wide as the next"

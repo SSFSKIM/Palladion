@@ -41,7 +41,7 @@ why = "the cart stands still between cues and cuts to where it has got to, as in
 [[finding]]
 scene = "perf/c11/library/projectile"
 code = "JUMPS"
-says = "Dot jumps"
+says = 'Dot "replay-ball" jumps'
 why = "the slow replay is cut to the landing point, as in the film it reproduces"
 
 [[finding]]

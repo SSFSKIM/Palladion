@@ -100,6 +100,8 @@ void each_look(const S::Composition& c, const eval::SceneEvaluator& evaluator, s
     if (nodes[i]->kind_type() == S::NodeKind::Camera || nodes[i]->kind_type() == S::NodeKind::Light) view.push_back(i);
   }
 
+  const std::vector<eval::Ordered> ordered = eval::ordered_nodes(c);
+
   const eval::FrameGrid& grid = evaluator.grid();
   struct Own {
     Ink ink;
@@ -119,7 +121,7 @@ void each_look(const S::Composition& c, const eval::SceneEvaluator& evaluator, s
         for (double v : s.nodes[i][p]) seen_from = mix(seen_from, v);
     }
     std::vector<std::pair<std::uint32_t, Box>> under;  // flat nodes painted so far
-    for (std::uint32_t i : paint_order(children, roots, s)) {
+    for (std::uint32_t i : paint_order(children, roots, ordered, s)) {
       const eval::EvaluatedNode& x = s.nodes[i];
       std::uint64_t h = look(x);
       if (!h) continue;

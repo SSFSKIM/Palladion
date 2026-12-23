@@ -158,22 +158,11 @@ def run(entry, render=False, keep=None):
                         measure.write_png(pathlib.Path(keep) / f"{entry['scene']}-{k:04d}.png", image[:, :, :3])
             state["k"] += num_frames
 
-        play, plays = renderer.play, []
-
-        def counted(scene_, *a, **k):
-            start = state["k"]
-            play(scene_, *a, **k)
-            plays.append(state["k"] - start)
-
-        renderer.add_frame, renderer.play = add_frame, counted
+        renderer.add_frame = add_frame
         renderer.update_frame, renderer.save_static_frame_data = update_frame, save_static_frame_data
         scene.render()
     if state["k"] != entry["frames"]["count"]:
         raise SystemExit(f"{entry['scene']}: {state['k']} frames, registered {entry['frames']['count']}")
-    if "plays" in entry:  # Manim's frame clock: the frames of each play and wait are registered
-        if plays != entry["plays"]:
-            raise SystemExit(f"{entry['scene']}: plays of {plays} frames, registered {entry['plays']}")
-        case["clock"], case["plays"] = entry["clock"], plays
     return case
 
 

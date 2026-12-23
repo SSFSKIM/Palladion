@@ -777,7 +777,7 @@ class ScriptState:
             self._introduced(item)
         scene = self._scene()
         if (type(item) is ReplacementTransform and ordered and not self._replacements
-                and scene.frame_clock != "manim" and not scene._manim.members):
+                and not scene._manim.members):
             if self._occupants is None:
                 self._occupants = SequentialSlots(scene._manim, self)
             try:
@@ -1167,7 +1167,7 @@ class ScriptState:
         An instant, wrapper or operand can require the solve's ordering."""
         from .animation import Parallel
 
-        if self._scene().frame_clock == "manim" or type(play) is not Parallel:
+        if type(play) is not Parallel:
             return False
         direct = {id(member) for member in play.items}
         return all(leaf.decision.kind == _EDIT and not leaf.decision.operands and leaf.place._at is None
@@ -1380,10 +1380,9 @@ class ScriptState:
             # Manim's group begins every member at its own begin (a Succession each when it
             # is reached) and finishes each at its own end, whatever the group's rate
             # function (`AnimationGroup.finish`): play_ends_manim.json["group_there_and_back"].
-            own = place is None and (isinstance(item, Succession) or
-                                     item.lag_ratio >= 1 and self._scene().frame_clock != "manim")
+            own = place is None and (isinstance(item, Succession) or item.lag_ratio >= 1)
             try:
-                shown = compiled(item, self._scene().frame_clock)
+                shown = compiled(item)
             except NotImplementedError:
                 shown = item  # the build refuses it
             for a in item.animations:
@@ -1941,7 +1940,7 @@ class ScriptState:
         scene = self._scene()
         plays = scene._plays
         for play in plays[len(self._lengths):]:
-            self._lengths.append(length(play, scene.core.frame) if scene.frame_clock != "manim" else None)
+            self._lengths.append(length(play, scene.core.frame))
         if None in self._lengths:
             item = plays[self._lengths.index(None)]
             raise _ValueUnknown(f"its value follows the time, and only the build knows how long the {_written(item)} at "

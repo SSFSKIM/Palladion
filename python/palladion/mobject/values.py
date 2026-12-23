@@ -342,6 +342,35 @@ def _split(v: Expr, memo: dict) -> tuple[Expr | None, float]:
     return out
 
 
+def settled(v, _memo: dict | None = None):
+    """The number `v` is whatever the values it follows are, else `v`: `x.value * UP` leaves a 0 times `x` in the
+    two coordinates it has none of, which no fold of a constant takes for 0."""
+    v = fold(v)
+    if not isinstance(v, Expr) or not v.args:
+        return v
+    memo = {} if _memo is None else _memo
+    got = memo.get(id(v))
+    if got is None:
+        got, a = v, [settled(x, memo) for x in v.args]
+        known = [not isinstance(x, Expr) for x in a]
+        if v.op == ExprOp.Mul and any(k and x == 0 for k, x in zip(known, a, strict=True)) \
+                or v.op == ExprOp.Div and known[0] and a[0] == 0:
+            got = 0.0
+        elif v.op == ExprOp.Select:
+            got = a[1] if known[1] and known[2] and a[1] == a[2] else v
+        elif all(known) and all(x.type == X.Type.F64 for x in v.args):
+            got = fold(Expr(v.op, v.type, tuple(map(X.lift, a)), v.value, v.index, v.owner))
+        memo[id(v)] = got
+    return got
+
+
+def in_plane(p, what: str = "a point"):
+    """`p` as a point whose z is `settled`: one built with a changing multiple of `UP` or `RIGHT` is in the plane."""
+    p = as_point(p, what)
+    z = settled(p[2])
+    return p if z is p[2] else point([p[0], p[1], z])
+
+
 class Lin:
     """The value `c + e`: a number plus an expression (or `None`)."""
 
@@ -392,4 +421,4 @@ def lin_sub(a: Lin, b: Lin) -> Lin:
 
 
 __all__ = ["Vector", "pack", "point", "as_point", "fold", "constant", "is_expr", "split_constant", "Lin", "lin_reduce",
-           "lin_mid", "lin_sub"]
+           "lin_mid", "lin_sub", "settled", "in_plane"]

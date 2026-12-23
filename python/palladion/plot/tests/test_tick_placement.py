@@ -241,7 +241,7 @@ def test_the_differential_sees_a_tick_built_at_its_final_ends() -> None:
     assert old[0] != new[0] and old[1] != new[1]
 
 
-def test_a_tick_is_placed_without_reading_its_centre() -> None:
+def test_a_tick_is_placed_without_reading_its_centre(monkeypatch) -> None:
     """The ticks of a line are turned about the origin and shifted: no `move_to`, and the
     line's angle read once."""
     from palladion.mobject.placement import Placement
@@ -257,9 +257,7 @@ def test_a_tick_is_placed_without_reading_its_centre() -> None:
         calls["get_angle"] += 1
         return get_angle(self)
 
-    Placement.move_to, NumberLine.get_angle = counted_move_to, counted_angle
-    try:
-        NumberLine(x_range=[0, 40, 1], rotation=0.3)
-    finally:
-        Placement.move_to, NumberLine.get_angle = move_to, get_angle
+    monkeypatch.setattr(Placement, "move_to", counted_move_to)
+    monkeypatch.setattr(NumberLine, "get_angle", counted_angle)  # inherited: put back by hand, it stays the class's own
+    NumberLine(x_range=[0, 40, 1], rotation=0.3)
     assert calls == {"move_to": 0, "get_angle": 1}

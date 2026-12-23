@@ -46,7 +46,7 @@ import numpy as np
 from palladion import expr as X
 from palladion.expr import Expr
 from palladion.mobject import VGroup, VMobject
-from palladion.mobject.values import Vector, as_point
+from palladion.mobject.values import Vector, as_point, in_plane
 from palladion.theme.colors import BLACK, BLUE, RED, WHITE
 from palladion.theme.constants import (DEFAULT_ARROW_TIP_LENGTH, DEFAULT_DOT_RADIUS, LEFT, ORIGIN, OUT, PI, RIGHT,
                                        SMALL_BUFF, TAU, UP)
@@ -70,12 +70,12 @@ def _linspace(start, stop, num: int):
 
 def _choose(cond, if_true, if_false):
     """`where(cond, if_true, if_false)` per coordinate of two point arrays; a coordinate
-    the two hold as one number stays that number."""
+    the two hold as one number, but for rounding, stays that number."""
     a, b = np.asarray(if_true, dtype=object), np.asarray(if_false, dtype=object)
     out = np.empty(np.broadcast_shapes(a.shape, b.shape), dtype=object)
     for i, (x, y) in enumerate(zip(np.broadcast_to(a, out.shape).flat, np.broadcast_to(b, out.shape).flat,
                                     strict=True)):
-        out.flat[i] = x if (x is y or (not varies(x) and not varies(y) and x == y)) else X.where(cond, x, y)
+        out.flat[i] = x if (x is y or (not varies(x) and not varies(y) and abs(x - y) <= 1e-12)) else X.where(cond, x, y)
     return out.view(Vector)
 
 
@@ -196,7 +196,8 @@ class TipableVMobject(VMobject):
         else:
             handle = self.get_last_handle()
             anchor = self.get_end()
-        angles = cartesian_to_spherical(handle - anchor)
+        angles = cartesian_to_spherical(in_plane(handle - anchor) if varies(handle) or varies(anchor)
+                                        else handle - anchor)
         azimuth = angles[1] - PI - tip.tip_angle
         if varies(azimuth):  # Manim's turn about the tip's centre, as a matrix (rotate takes a number)
             c, s = np.cos(azimuth), np.sin(azimuth)
@@ -392,7 +393,7 @@ class Arc(TipableVMobject):
             return np.array(ORIGIN)
 
     def move_arc_center_to(self, point):
-        self.shift(point - self.get_arc_center())
+        self.shift(as_point(point) - self.get_arc_center())
         return self
 
     def stop_angle(self) -> float:
@@ -409,6 +410,9 @@ class ArcBetweenPoints(Arc):
         structural={"radius": "which side the arc bows to (the radius's sign) and whether it can join the points"},
     )
     def __init__(self, start, end, angle: float = TAU / 4, radius: float | None = None, **kwargs) -> None:
+        start, end = as_point(start, "start"), as_point(end, "end")
+        if varies(start) or varies(end):
+            start, end = in_plane(start), in_plane(end)
         if radius is not None:
             if varies(start) or varies(end):
                 refuse_varying(
@@ -431,7 +435,7 @@ class ArcBetweenPoints(Arc):
         if isinstance(angle, Expr):
             # Scene points: the translation the arc's centre installed is cleared first.
             self._T = (None, None, None)
-            self._set_points(_arc_between(as_point(start), as_point(end), angle, self.num_components - 1))
+            self._set_points(_arc_between(start, end, angle, self.num_components - 1))
         else:
             if angle == 0:
                 self.set_points_as_corners(np.array([LEFT, RIGHT]))
@@ -543,8 +547,8 @@ class Circle(Arc):
 
     @staticmethod
     def from_three_points(p1, p2, p3, **kwargs) -> Circle:
-        center = line_intersection(perpendicular_bisector([np.asarray(p1), np.asarray(p2)]),
-                                   perpendicular_bisector([np.asarray(p2), np.asarray(p3)]))
+        p1, p2, p3 = map(as_point, (p1, p2, p3))
+        center = line_intersection(perpendicular_bisector([p1, p2]), perpendicular_bisector([p2, p3]))
         radius = float(np.linalg.norm(p1 - center))
         return Circle(radius=radius, **kwargs).shift(center)
 

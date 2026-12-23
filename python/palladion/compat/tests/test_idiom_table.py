@@ -80,7 +80,7 @@ def test_points_read_on_a_path_and_raise_when_assigned():
     sq = VMobject().set_points_as_corners([(0, 0, 0), (1, 0, 0)])
     assert np.array_equal(sq.points[0], (0, 0, 0))
     _raises(lambda: setattr(sq, "points", np.zeros((4, 3))), "path methods")
-    _raises(lambda: sq.set_points(np.zeros((4, 3))), "path methods")
+    assert not np.any(sq.set_points(np.zeros((4, 3))).points)
     _raises(lambda: setattr(VGroup(sq), "points", np.zeros((4, 3))), "path methods")
     _raises(lambda: VGroup(sq).points, "path methods")  # a collection has no path of its own
 
@@ -369,3 +369,35 @@ def test_manims_arguments_of_a_text_name_the_form_here(name, form):
         palladion.Text("abc", **{name: {}})
     with pytest.raises(TypeError, match="no colour=$"):
         palladion.Text("abc", colour="red")
+
+
+# -- arguments of Manim's frame clock, gone from the SDK ---------------------------------------
+
+@pytest.mark.parametrize("op,want", [
+    (lambda: Scene(fps=30, frame_clock="manim"),
+     "`Scene(frame_clock=...)` is gone: a scene has one timeline, and plays at its own times. "
+     "Fix: Leave frame_clock out."),
+    (lambda: Scene(frame_clock="exact"), "Leave frame_clock out."),
+    (lambda: Scene(frame_clock=None), "Leave frame_clock out."),
+    (lambda: Wait(1, frozen_frame=True),
+     "`Wait(frozen_frame=...)` is gone: a wait lets its time pass, and what follows a value goes on following it. "
+     "Fix: Leave frozen_frame out; to hold a thing still, hold the value it follows."),
+    (lambda: Wait(1, frozen_frame=False), "Leave frozen_frame out"),
+    (lambda: palladion.Wait(1, frozen_frame=None), "Leave frozen_frame out"),
+    (lambda: Scene().wait(1, frozen_frame=True), "Leave frozen_frame out"),
+])
+def test_an_argument_of_manims_frame_clock_says_it_is_gone_and_what_to_write(op, want):
+    """Any value of it, `None` among them, at the author's own line, and a TypeError as an
+    unknown keyword is."""
+    assert isinstance(_raises(op, want), TypeError)
+
+
+@pytest.mark.parametrize("op,name", [
+    (lambda: Scene(clock="manim"), "clock"),
+    (lambda: Wait(1, frozen=True), "frozen"),
+    (lambda: Scene().wait(1, frozen=True), "frozen"),
+])
+def test_any_other_unknown_argument_is_pythons_own_type_error(op, name):
+    with pytest.raises(TypeError, match=f"unexpected keyword argument '{name}'$") as info:
+        op()
+    assert not isinstance(info.value, DiagnosticError)

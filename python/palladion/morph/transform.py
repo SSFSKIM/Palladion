@@ -97,7 +97,7 @@ class ReplacementTransform(Morphing):
         self.__dict__["_own_changes"] = None if draw is None else draw(self)
         if self._own_changes is None:
             return super()._set_up()
-        self._one_band(family_nodes([self._replaced()], type(self).__name__))
+        self._between = self._stands_between(family_nodes([self._replaced()], type(self).__name__))
         return []
 
     def changes(self) -> list:

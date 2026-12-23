@@ -164,7 +164,7 @@ scene.add(axes, title, dot, stray, Mobject(camera), Mobject(sun), Mobject(sky))
 scene.timeline = Parallel(
     narration,
     Sequential(
-        FadeIn(curve, run_time=1.0, key="curve_in").at(narration.cue("curve")),
+        FadeIn(curve, run_time=1.0, key="curve_in").at(narration.cue("curve", 1)),
         FadeIn(stairs, run_time=1.0, key="stairs_in").at(narration.cue("thin vertical strips")),
         FadeIn(table, run_time=1.0, key="table_in").at(narration.cue("four strips")),
         FadeIn(caption, run_time=(1.0, 8.0), key="caption_in").at(narration.cue("eight strips")),

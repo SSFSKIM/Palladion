@@ -208,21 +208,11 @@ class FadeTransform(ManimAnimation):
 
     def _takes_place_of(self):
         """Whose place what this brings on takes: the source keeps it, and the copy and then the target lie
-        directly over it. (On the "manim" clock `places` and `places_at_end` bring both to the top.)"""
+        directly over it."""
         return self.mobject
-
-    def places(self):
-        # Manim's play adds the group of the two at the top: the source above what it was
-        # below, the copy above the source
-        return ((self.mobject, "front"), *((c, "front") for c in self._copies()))
 
     def introduces_at_end(self):
         return [(self.target_mobject, None)]  # Manim's clean-up: `scene.add(target)`, the original
-
-    def places_at_end(self):
-        # the clean-up's `scene.add(target)` re-adds a target already on screen at the top
-        # (the kernel's `places_at_end`; one that lacks it leaves the target in its place)
-        return [(self.target_mobject, "front")]
 
     def removes(self):
         return (self.mobject, *self._copies())

@@ -64,6 +64,29 @@ TEST(LayoutStage, RowOfBoxesCentredOnTheContainer) {
       << dump;
 }
 
+// A skew at rest is part of what an item measures, as its size and its turn are; one that moves acts on top of the
+// layout and takes no room.
+TEST(LayoutStage, AnItemsSkewIsInItsBox) {
+  for (const bool moves : {false, true}) {
+    et::Package p;
+    const std::uint32_t row = flex(p, 0, et::constant({0.5}));
+    const std::uint32_t a = p.path(row, et::unit_square());
+    const std::uint32_t iv = p.frames(3);
+    p.t().root = iv;
+    if (moves)
+      p.base(a, S::PropertyId::Skew, et::expr({p.b.time().id, p.b.constant(0).id, p.b.constant(0).id}));
+    else
+      p.base(a, S::PropertyId::Skew, et::constant({0.5, 0, 0}));
+    ir::Diagnostics d;
+    auto l = build(p, d);
+    ASSERT_TRUE(l) << et::messages(d);
+    const double half = moves ? 1 : 1.5;  // x + 0.5 y over the square
+    EXPECT_NEAR(l->of(a)[0]->min()->x(), -half, 1e-5);
+    EXPECT_NEAR(l->of(a)[0]->max()->x(), half, 1e-5);
+    EXPECT_NEAR(l->of(a)[0]->max()->y(), 1, 1e-5);
+  }
+}
+
 // An equation's origin is the left end of its baseline: its box's top less its height.
 TEST(LayoutStage, TypesetItemsSitOnTheirBaseline) {
   et::Package p;

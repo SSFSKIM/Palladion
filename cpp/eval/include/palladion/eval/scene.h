@@ -58,9 +58,10 @@
 // live reads in S2, with the steps it reads applied. The reading clip is always left
 // out.
 //
-// The local transform is T * R * Rz(angle) * S (package.fbs PropertyId), the world
+// The local transform is T * R * Rz(angle) * K * S (package.fbs PropertyId), the world
 // transform parent world * local. Opacity multiplies down the tree; a Visible of 0
-// hides a subtree. An Inherit embedding takes the parent's, Screen at a root; an
+// hides a subtree, and so does a hidden parent of the node it is ordered by (package.fbs
+// Node.order_by). An Inherit embedding takes the parent's, Screen at a root; an
 // Inherit domain takes the parent's, and at a root the kind's own: SceneReferred for
 // a Surface, DisplayReferred for 2D content and in-world cards.
 #pragma once
@@ -145,6 +146,9 @@ struct EvaluatedPath {
     TrimUnderWarp,
   };
   Refusal refusal = Refusal::Unresolved;  // read only where `complete` is false
+  /// Where its curves were cut into shorter ones, how many each became (package.fbs PathVerbs.pieces); null where none
+  /// was. Only the path operations read it (path_ops.h), and what they make has none.
+  std::shared_ptr<const std::vector<std::uint32_t>> pieces = nullptr;
 };
 
 /// The diagnostic a frame is refused with where it draws a path that is not complete, for `why`

@@ -125,43 +125,7 @@ s.play(c.animate.shift(DOWN))  # later lines name c
 s.to_wire()
 ```
 
-## The frame clock
-
-Use the default clock (`"exact"`). The same solver places plays and waits as an explicit
-timeline: `s.play(a, b)` makes a `Parallel(a, b)`, followed by the next play in sequence.
-At 30 fps a fade of `23 / 30` seconds takes 23 frames, even if you append narration later.
-A constraint on that motion, such as a cue that ends an elastic beat, can retime it.
-
-`Scene(frame_clock="manim")` is temporary, for historical comparisons that require the
-release's frame counts. It cannot place narration, cue anchors or elastic durations.
-A refusal never retries the scene on a different clock.
-
-```python
-from palladion import *
-
-s = Scene()
-d = Dot()
-d.add_updater(lambda m, dt: m.shift(RIGHT * dt))
-s.add(d)
-s.wait(1)
-s.to_wire()
-```
-
 ## Traps already met
-
-- **Frozen waits.** A native wait advances the timeline and keeps updates running.
-  Omit `frozen_frame`: both `True` and `False` belong only to the historical frame
-  loop and are refused on the native timeline. To keep a wait running you need no
-  dummy updater:
-
-  ```python
-  from palladion import *
-
-  s = Scene()
-  s.play(Create(Square()))
-  s.wait(1)
-  s.to_wire()
-  ```
 
 - **An updated object under its own animation.** Manim draws the two kinds differently:
   - An object with `add_updater` is drawn, during an animation of it, from the animation's

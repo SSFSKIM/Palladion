@@ -1,4 +1,4 @@
-"""The updater emitter at the compile (C3 AD7, AD13; V5 head 1, the default frame clock):
+"""The updater emitter at the compile (C3 AD7, AD13; V5 head 1):
 a handle's updaters become step clips, one step a frame, in Manim's update order; under an
 animation on their object they step through it where its copies are live and are split
 around it where they are frozen; three refusals under live copies, each with its remedy
@@ -19,6 +19,7 @@ import functools
 import gc
 import inspect
 import itertools
+import math
 import os
 import queue
 import random
@@ -1074,7 +1075,7 @@ def test_call_updater_during_the_scene_is_refused_at_the_items_line_and_the_reme
     f = mover()
     with pytest.raises(UpdaterRefused, match=r"^AddUpdater\(.*, move, call_updater=True\) at "
                                              r"test_updater_emit\.py:\d+: Manim calls the updater move once when it "
-                                             r"is attached, a zero step between two plays, which the default clock "
+                                             r"is attached, a zero step between two plays, which this timeline "
                                              r"does not make\. Write AddUpdater\(.*, move\) without "
                                              r"call_updater=True\.$"):
         scene(d, timeline=Sequential(Wait(0.5), AddUpdater(d, f, call_updater=True), Wait(0.5))).to_wire()
@@ -1084,7 +1085,7 @@ def test_call_updater_during_the_scene_is_refused_at_the_items_line_and_the_reme
 
 
 def test_a_first_write_shows_one_frame_after_the_attachment(emitting, pld_ir, tmp_path):
-    """A named difference of the default clock: Manim draws an absolute follower's first
+    """A named difference from Manim, which draws an absolute follower's first
     write on its attachment's frame; here it shows at the next."""
     d = dot("d")
     d.add_updater(lambda m: m.set_x(3.0))
@@ -1110,13 +1111,44 @@ def test_a_views_refusal_names_the_updaters_call(emitting):
     sq = Square(0.5)
 
     def tilt(m, dt):
-        m.rotate(dt, axis=C.UP)
+        m.rotate(.5).stretch(1 + dt, 0)
 
     sq.add_updater(tilt)
     with pytest.raises(NotImplementedError) as e:
         scene(sq, timeline=Sequential(Wait(0.5))).to_wire()
     assert str(e.value).startswith("the updater tilt calls rotate at test_updater_emit.py:")
     assert ".animate" not in str(e.value)
+
+
+def _turning(m, dt):
+    m.apply_matrix([[1.02 * math.cos(.1), -1.02 * math.sin(.1)], [1.02 * math.sin(.1), 1.02 * math.cos(.1)]],
+                   about_point=C.UP)
+
+
+def _turning_said(m, dt):
+    m.rotate(.1, about_point=C.UP).scale(1.02, about_point=C.UP)
+
+
+def test_a_turn_and_a_size_given_as_a_matrix_step_as_rotate_and_scale(emitting, pld_ir, tmp_path):
+    a, b = (Square(0.5).shift(C.RIGHT) for _ in range(2))
+    a.node.key, b.node.key = "a", "b"
+    a.add_updater(_turning)
+    b.add_updater(_turning_said)
+    ev = golden.Evaluated(pld_ir, scene(a, b, timeline=Sequential(Wait(0.5))), tmp_path)
+    for frame in range(int(FPS / 2)):
+        np.testing.assert_allclose(ev.points("a", frame), ev.points("b", frame), atol=1e-9)
+    assert abs(ev.prop("a", "angle", 3)[0]) > .2
+
+
+@pytest.mark.parametrize("matrix", [[[1, .1], [0, 1]], [[0, 1], [1, 0]]], ids=["a lean", "a mirror aslant"])
+def test_a_matrix_no_node_holds_is_refused_by_name_in_an_updater(emitting, matrix):
+    sq = Square(0.5)
+    if matrix[0][0]:
+        sq.add_updater(lambda m, dt: m.apply_matrix([[1, .1], [0, 1]]))
+    else:
+        sq.add_updater(lambda m, dt: m.apply_matrix([[0, 1], [1, 0]]))
+    with pytest.raises(UpdaterRefused, match="leans or mirrors it aslant.*`rotate`.*`ApplyMatrix"):
+        scene(sq, timeline=Sequential(Wait(0.5))).to_wire()
 
 
 def test_an_object_never_on_the_scene_is_not_updated(emitting, steps):
@@ -2952,122 +2984,6 @@ def test_a_captured_follower_is_refused_by_clause_1(suspending):
                                               Wait(1))), 1)
 
 
-def _manim_clock(text: str) -> str:
-    return _site(f"{text} Manim's frame clock (frame_clock='manim'), whose zero steps, boundary calls and "
-                 "first-frame call this build does not write for updaters. Build the scene without "
-                 "frame_clock='manim'.")
-
-
-@pytest.mark.parametrize("by", ["call", "AddUpdater"])
-def test_an_updater_under_manims_frame_clock_is_refused_and_the_remedy_builds(emitting, by):
-    """Under `Scene(frame_clock="manim")` every updater is refused, attached by a call on the
-    handle or by an updater item: Manim steps it by zero at a play's first frame and calls it
-    at each boundary, which no step clip writes (an updater attached by a call over two
-    waits draws a step ahead of the release from the second wait on,
-    `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/updater_manim_clock.out`). The
-    remedy as worded, the same scene without `frame_clock='manim'`, builds."""
-
-    def build(**clock):
-        d, move = dot("d"), mover()
-        if by == "call":
-            d.add_updater(move)
-        s = Scene(fps=FPS, **clock)
-        s.add(d)
-        s.timeline = Sequential(Wait(0.5), *([AddUpdater(d, move)] if by == "AddUpdater" else []), Wait(0.5))
-        return s
-
-    text = ("the updater move on <Dot key='d'> would run under" if by == "call"
-            else "AddUpdater(<Dot key='d'>, move) at @ changes <Dot key='d'>'s updaters under")
-    with pytest.raises(UpdaterRefused, match=_manim_clock(text)):
-        build(frame_clock="manim").to_wire()
-    build().to_wire()
-
-
-@pytest.mark.parametrize("waits", [1, 2])
-def test_the_manim_clock_remedy_names_each_frozen_frame_wait_and_builds_as_worded(emitting, waits):
-    """Under Manim's frame clock with a `Wait(frozen_frame=False)`, the default clock refuses
-    the argument (`Compiler._check_frame_clock`), so the remedy drops both: the option and
-    each Wait's `frozen_frame=...`, by site. The scene as the remedy words it builds (its frames
-    are not claimed to be the release's: this build's limit is what the refusal states)."""
-
-    def build(frozen, **clock):
-        d, move = dot("d"), mover()
-        d.add_updater(move)
-        s = Scene(fps=FPS, **clock)
-        s.add(d)
-        kw = {"frozen_frame": False} if frozen else {}
-        s.timeline = Sequential(Wait(0.5), *[Wait(0.5, **kw) for _ in range(waits)])
-        return s
-
-    sites = "the Wait at @" if waits == 1 else "each Wait at @ and @"
-    text = _site("the updater move on <Dot key='d'> would run under Manim's frame clock (frame_clock='manim'), whose "
-                 "zero steps, boundary calls and first-frame call this build does not write for updaters. Build the "
-                 f"scene without frame_clock='manim', and drop frozen_frame=... from {sites}.")
-    with pytest.raises(UpdaterRefused, match=text):
-        build(True, frame_clock="manim").to_wire()
-    build(False).to_wire()
-
-
-@pytest.mark.parametrize("frozen", [True, False, None])
-def test_the_manim_clock_remedy_says_the_updaters_step_over_a_wait_frozen_frame_true_held(emitting, frozen):
-    """Dropping an explicit `frozen_frame=True` changes the scene: Manim holds the updaters over
-    that wait, and the default clock steps them. So where a Wait that is a play of its own
-    carries `frozen_frame=True` the remedy says so, and only there (not for `False`, nor with no
-    argument)."""
-    d, move = dot("d"), mover()
-    d.add_updater(move)
-    s = Scene(fps=FPS, frame_clock="manim")
-    s.add(d)
-    kw = {} if frozen is None else {"frozen_frame": frozen}
-    s.timeline = Sequential(Wait(0.5), Wait(0.5, **kw))
-    with pytest.raises(UpdaterRefused) as got:
-        s.to_wire()
-    clause = "on the default clock the updaters step over the Wait at"
-    assert (clause in str(got.value)) is (frozen is True), str(got.value)
-    if frozen is True:
-        assert str(got.value).endswith("which frozen_frame=True holds them over in Manim."), str(got.value)
-
-
-@pytest.mark.parametrize("frozen", [True, False, None])
-def test_the_manim_clock_remedy_says_nothing_of_stepping_over_a_wait_inside_a_play(emitting, frozen):
-    """`frozen_frame` holds the updaters only over a wait that is itself a play: beside a
-    `FadeIn` in a `Parallel`, Manim calls the updater over the wait whatever its argument
-    (`docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/frozen_in_group.out`, the
-    three runs "beside FadeIn"). So the remedy still drops every explicit `frozen_frame`, but
-    says the updaters step over a wait only where a `True` wait is a play of its own."""
-    d, e, move = dot("d"), dot("e", (1.0, 0.0, 0.0)), mover()
-    d.add_updater(move)
-    s = Scene(fps=FPS, frame_clock="manim")
-    s.add(d, e)
-    kw = {} if frozen is None else {"frozen_frame": frozen}
-    s.timeline = Sequential(Wait(0.5), Parallel(Wait(0.5, **kw), FadeIn(e, run_time=0.3)))
-    with pytest.raises(UpdaterRefused) as got:
-        s.to_wire()
-    text = str(got.value)
-    assert "step over" not in text, text
-    assert ("drop frozen_frame=... from the Wait at" in text) is (frozen is not None), text
-
-
-@pytest.mark.parametrize("by", ["RemoveUpdater", "ClearUpdaters"])
-def test_a_removal_under_manims_frame_clock_is_refused_by_name_and_the_remedy_builds(emitting, by):
-    """A removal item is refused under Manim's frame clock all the same, with no attachment
-    before it, named as the author wrote it; the same scene without `frame_clock='manim'`
-    builds."""
-
-    def build(**clock):
-        d, move = dot("d"), mover()
-        s = Scene(fps=FPS, **clock)
-        s.add(d)
-        item = RemoveUpdater(d, move) if by == "RemoveUpdater" else ClearUpdaters(d)
-        s.timeline = Sequential(Wait(0.5), item, Wait(0.5))
-        return s
-
-    text = f"{by}(<Dot key='d'>{', move' if by == 'RemoveUpdater' else ''}) at @ changes <Dot key='d'>'s updaters under"
-    with pytest.raises(UpdaterRefused, match=_manim_clock(text)):
-        build(frame_clock="manim").to_wire()
-    build().to_wire()
-
-
 @pytest.mark.parametrize("truth", ["false", "raising"])
 def test_an_updater_item_names_a_callable_whose_truth_is_false_or_raises(emitting, truth):
     """An updater item names its function by whether one is given, never by its truth: a
@@ -3086,11 +3002,8 @@ def test_an_updater_item_names_a_callable_whose_truth_is_false_or_raises(emittin
             return False
 
     d = dot("d")
-    s = Scene(fps=FPS, frame_clock="manim")
-    s.add(d)
-    s.timeline = Sequential(Wait(0.5), RemoveUpdater(d, Step()), Wait(0.5))
-    with pytest.raises(UpdaterRefused, match=_manim_clock("RemoveUpdater(<Dot key='d'>, step) at @ changes "
-                                                          "<Dot key='d'>'s updaters under")):
+    s = scene(d, timeline=Sequential(Wait(0.5), Parallel(RemoveUpdater(d, Step()), Wait(0.5))))
+    with pytest.raises(UpdaterRefused, match=r"Put RemoveUpdater\(<Dot key='d'>, step\) between two children "):
         s.to_wire()
 
 
@@ -3219,7 +3132,7 @@ def StepSince(m):
 
 PROGRAM = {f.__name__: f for f in (FollowArg, FollowCaptured, StepIn, StepOutArg, StepCapturedShift, StepSince)}
 
-# The cases of head 1 (the default clock): one object's updater under one play's animation,
+# The cases of head 1: one object's updater under one play's animation,
 # live and frozen, the frozen split, a captured incremental write.
 HEAD_ONE = [
     "argument writer under a top-level FadeOut: x follows, the animation shows on what it does not write",
@@ -3779,7 +3692,7 @@ def test_feedback_across_one_carriers_updaters_is_cut_to_the_lists_as_one_update
     the release (`feedback.out`, `feedback_build.out` in
     `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/`): equal while `d` is off, one
     halving behind from its entry, both alike. That is the named first-write difference, in the
-    module's words: "On the default clock, an updater's first write in a window shows one frame
+    module's words: "An updater's first write in a window shows one frame
     after the window starts, whether by its attachment or by its object's entry onto the scene's
     lists". So frames 0 to 9 equal the release's, frame 10 is the first write (shown at 11), and
     from frame 11 the build's frame k is the release's frame k - 1."""
@@ -3926,9 +3839,8 @@ def test_segments_keep_attachment_windows_apart_across_a_clear(emitting, monkeyp
 
 
 def test_a_no_dt_recurrence_over_a_lone_wait_steps_every_frame(emitting, pld_ir, tmp_path):
-    """A named difference of the default clock (`docs/doperpowers/plans/2026-12-11-p1-c3-frame-clock.md`):
-    it keeps true time and steps the updater every frame of a lone `Wait`, where Manim's
-    wait, static, calls it on none."""
+    """A named difference from Manim: time is kept over a lone `Wait`, and the updater stepped on
+    every frame of it, where Manim's wait, static, calls it on none."""
     d = dot("d")
     d.add_updater(lambda m: m.shift(C.RIGHT * 0.1))
     ev = golden.Evaluated(pld_ir, scene(d, timeline=Sequential(Wait(1))), tmp_path)

@@ -54,8 +54,10 @@ Named differences from Manim 0.20.1:
   animation of the value that are numbers; outside it, the number shows a comparison
   sign with all nines, or with the smallest value (`digits.py`). A constant shows its
   own digits, up to 15 with the decimal places;
-- `mob_class` other than `MathTex` (Manim's `Text` digits), complex values and NaN or
-  infinite values are not available, nor is `set_value` on a number made with
+- in a text's face (`mob_class=Text`, `font=`) it is spaced as the text is, each digit as wide as
+  the next, where Manim arranges the ink of its letters, and its unit is words in that face, where
+  Manim's stays TeX;
+- complex values and NaN or infinite values are not available, nor is `set_value` on a number made with
   `include_background_rectangle` (Manim makes the new rectangle in the same rebuild,
   which here would join its one change of the tree). That rectangle has the background's
   paint, and of a number that follows a value it follows the width of what is shown;
@@ -84,11 +86,15 @@ from __future__ import annotations
 
 import math
 import numbers
+import re
+from dataclasses import replace
 
 import numpy as np
 
 from palladion.core import Glyph
+from palladion.core import Text as CoreText
 from palladion.expr import Expr, Type, call_site
+from palladion.glyphs.structure import ask_structure
 from palladion.glyphs.typeset import _restore, _snapshot
 from palladion.mobject import at_line, plain_reads
 from palladion.mobject.placement import OWN_READS_LIVE
@@ -96,12 +102,15 @@ from palladion.mobject.collection import VGroup
 from palladion.mobject.frame import frame_of
 from palladion.mobject.handle import _guard_edit, is_taken, is_view, settling, take_with
 from palladion.mobject.tracker import ValueTracker
+from palladion.text.text import Text, text_style
 from palladion.theme.constants import DEFAULT_FONT_SIZE, LEFT, RIGHT
+from palladion.theme.default import current_theme
+from palladion.theme.text import NORMAL
 
 from .arrangement import GLYPHS, digit_cell, lay_even, lay_out
 from .digits import (EXPRESSIONS, MAX_DIGITS, NUMBERS, NumberFormat, check_range, digits_needed, rounded,
                      slots_for_range)
-from .following import CHOICE, TEXT, TrackerRegisters, compose, group
+from .following import CHOICE, TEXT, TrackerRegisters, compose, group, words
 from .mathtex import MathTex, SingleStringMathTex, _part_finder
 from .parts import TexGlyph, TexSelection
 from .resolution import resolve
@@ -115,6 +124,34 @@ _PLATE_REMEDY = ("make the number of a tracker's value, `t = ValueTracker(...)` 
 # A glyph node's paint, which a number's own paint sets on every glyph.
 _PAINT_KEYS = frozenset(("fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width",
                          "z_index", "sheen_factor", "sheen_direction"))
+
+
+_SPACES = {",": 1 / 6, "thinspace": 1 / 6, ":": 2 / 9, ">": 2 / 9, "medspace": 2 / 9, ";": 5 / 18, "thickspace": 5 / 18,
+           "!": -1 / 6, "negthinspace": -1 / 6, "enspace": .5, "quad": 1., "qquad": 2., " ": 1 / 3, "space": 1 / 3}
+_WORDS = 1 / 3  # of an em, the space between two words
+_LEADS = re.compile(r"\\hspace\*?\s*\{\s*(?P<em>-?[\d.]+)\s*em\s*\}|\\kern\s*(?P<kern>-?[\d.]+)\s*em"
+                    r"|\\(?P<text>text[a-z]*)\s*\{|\\math[a-z]+\s*\{|\\(?P<name>[a-zA-Z]+|.)|(?P<tie>~)|(?P<blank>\s+)|\{")
+
+
+def leading_space(tex: str) -> float:
+    """The space `tex` begins with, in ems. A number's glyphs are placed by their ink, which has none: `unit=r"\\,m"`
+    stands off by this. A blank before a unit is the space it has between words, which TeX's mathematics drops."""
+    wide, at, text = 0.0, 0, False
+    while (m := _LEADS.match(tex, at)) is not None:
+        if m["em"] or m["kern"]:
+            wide += float(m["em"] or m["kern"])
+        elif m["name"]:
+            if m["name"] not in _SPACES:
+                break
+            wide += _SPACES[m["name"]]
+        elif m["tie"]:
+            wide += _WORDS
+        elif m["blank"]:
+            wide += _WORDS if text else 0.0
+        else:
+            text = bool(m["text"])
+        at = m.end()
+    return wide or (_WORDS if tex[:1].isspace() else 0.0)
 
 
 def _constant(value):
@@ -155,17 +192,23 @@ def _arranged(glyphs) -> dict:
 _PAINTS = ("get_fill_color", "get_fill_opacity", "get_stroke_color", "get_stroke_width", "get_stroke_opacity")
 
 
+def _edge(low: float, high: float, side: float) -> float:
+    """The end or the middle of an extent that `side` (of `edge_to_fix`) means."""
+    return low if side < 0 else high if side > 0 else (low + high) / 2
+
+
 class _Follow:
     """The following form's state (`following.py`): its format and composed source,
     the value tracker its first register reads, the anchor its layout keeps (None:
     Manim's constructor, centred on the origin at every frame) with `edge_to_fix`, and,
     once declared, its registers, its layout and its nodes. With `even` its digits have one
-    width (`arrangement.lay_even`), and `anchor` is on their baseline."""
+    width (`arrangement.lay_even`), and `anchor` is on their baseline. `words`: its source is a text's
+    (`following.words`)."""
 
-    def __init__(self, fmt: NumberFormat, value: ValueTracker, anchor, edge, even: bool = False):
+    def __init__(self, fmt: NumberFormat, value: ValueTracker, anchor, edge, even: bool = False, words=None):
         self.fmt, self.value, self.anchor, self.edge = fmt, value, anchor, tuple(None if c is None else float(c) for c in edge)
         self.even = even
-        self.composition = compose(fmt)
+        self.composition = compose(fmt, words)
         self.registers: list = []
         self.layout = None
         self.nodes: list = []
@@ -252,19 +295,35 @@ class DecimalNumber(SingleStringMathTex):
     value. It grows away from `edge_to_fix`, its left edge by default. `unit` is TeX;
     `unit_buff_per_font_unit=.005` sets it a little apart. In a line of words use `P.Readout`.
 
+    Its digits are an equation's. `font=`, `weight=` and `slant=`, as `P.Text` takes them, or
+    `mob_class=P.Text` set it in a text's face and size, each digit as wide as the next, and its
+    unit is words: `P.DecimalNumber(v.value, font="Noto Serif", weight=P.BOLD, unit=" °C")`.
+
     A constant one made with `include_background_rectangle=True` refuses `set_value`: make a new
     number instead."""
 
     _PARTS = True
+    ONE_LINE = True  # a width does not set it on more
 
     def __init__(self, number: float = 0, num_decimal_places: int = 2, mob_class=MathTex, include_sign: bool = False,
                  group_with_commas: bool = True, digit_buff_per_font_unit: float = DIGIT_BUFF, show_ellipsis: bool = False,
                  unit: str | None = None, unit_buff_per_font_unit: float = 0,
                  include_background_rectangle: bool = False, edge_to_fix=LEFT, font_size: float = DEFAULT_FONT_SIZE,
-                 stroke_width: float = 0, fill_opacity: float = 1.0, *, value_range=None, **kwargs):
-        if mob_class not in (MathTex, SingleStringMathTex):
-            raise NotImplementedError(f"DecimalNumber(mob_class={getattr(mob_class, '__name__', mob_class)}): digits "
-                                      "set as text are not available yet; the digits are MathTex")
+                 stroke_width: float = 0, fill_opacity: float = 1.0, *, value_range=None, font: str | None = None,
+                 weight: str | None = None, slant: str | None = None, **kwargs):
+        self._words = None
+        if mob_class is Text or (font, weight, slant) != (None, None, None):
+            self._KIND, self._face = "text", dict(font=font or "", weight=weight or NORMAL, slant=slant or NORMAL)
+            self._words = words(font or current_theme().font)
+        elif mob_class not in (MathTex, SingleStringMathTex):
+            raise NotImplementedError(f"DecimalNumber(mob_class={getattr(mob_class, '__name__', mob_class)}): its digits "
+                                      "are an equation's, or a text's with mob_class=Text; give the face as font=")
+        if self._words:
+            if unit is not None and re.search(r"\\|\^|\$.*\$", unit):
+                raise ValueError(f"{type(self).__name__} in a text's face: its unit is words in that face, such as "
+                                 f"unit=\" °C\" or unit=\"%\", not TeX ({unit!r})")
+            if kwargs.get("engine", "typst") != "typst":
+                raise ValueError(f"{type(self).__name__} in a text's face is no equation: give it no engine=")
         self.num_decimal_places = num_decimal_places
         self.mob_class = mob_class
         self.include_sign = include_sign
@@ -296,7 +355,7 @@ class DecimalNumber(SingleStringMathTex):
                 # number with that edge kept, as `set_value(expr)` makes it.
                 shown = self._shown(start)
                 self.number = start
-                self._setup([group(t) for _, t in shown], "", None, font_size=font_size, stroke_width=stroke_width,
+                self._setup(self._written(shown), "", None, font_size=font_size, stroke_width=stroke_width,
                             fill_opacity=fill_opacity, **kwargs)
                 self._waive_centring()
                 self._place(start, shown, None)
@@ -306,7 +365,8 @@ class DecimalNumber(SingleStringMathTex):
                 return
             # A start Python cannot evaluate (another node's geometry): laid out
             # about the origin at every frame, Manim's constructor at each value.
-            follow = _Follow(self._following_format(), ValueTracker(number), None, (-1.0, 0.0, 0.0))
+            follow = _Follow(self._following_format(), ValueTracker(number), None,
+                             (0.0 if self._words else -1.0, 0.0, 0.0), self._words, self._words)
             self._PARTS = False  # its members are its glyph nodes, one per slot
             self._setup([follow.composition.source], "", None, font_size=font_size, stroke_width=stroke_width,
                         fill_opacity=fill_opacity, **kwargs)
@@ -316,11 +376,21 @@ class DecimalNumber(SingleStringMathTex):
             self._add_plate(include_background_rectangle)
             return
         shown = self._shown(value)
-        self._setup([group(t) for _, t in shown], "", None, font_size=font_size, stroke_width=stroke_width,
+        self._setup(self._written(shown), "", None, font_size=font_size, stroke_width=stroke_width,
                     fill_opacity=fill_opacity, **kwargs)
         self._waive_centring()  # the glyphs are placed where Manim's constructor puts them
         self._place(value, shown, None)
         self._add_plate(include_background_rectangle)
+
+    def _new_node(self, font_size: float, **given):
+        if not self._words:
+            return super()._new_node(font_size, **given)
+        return CoreText(self._source.source, style=text_style(font_size, **self._face), key=given["key"],
+                        type_name=given["type_name"])
+
+    def _written(self, shown) -> list[str]:
+        """The source of each glyph of `_shown`."""
+        return [self._words.get(t, t) if self._words else group(t) for _, t in shown]
 
     def _add_plate(self, wanted: bool) -> None:
         """`include_background_rectangle`: the rectangle `add_background_rectangle` gives. It
@@ -449,6 +519,8 @@ class DecimalNumber(SingleStringMathTex):
         registers, its layout and its nodes."""
         regs, em, (buff, gap) = TrackerRegisters(), self.node.style.font_size, self._buffs()
         what = follow.fmt, follow.composition, structure, follow.value.get_value()
+        if follow.even and (follow.anchor is None or follow.anchor[0] is None):
+            follow.anchor = self._even_anchor(follow, structure)
         if follow.even:
             encoded, layout = CHOICE.encode_even(*what, em=em, store=regs, **self._even_places(follow))
         else:
@@ -465,27 +537,48 @@ class DecimalNumber(SingleStringMathTex):
         return {"spread": buff - DIGIT_BUFF * self._font_size, "unit_gap": gap - buff, "anchor": follow.anchor,
                 "edge": follow.edge[0]}
 
-    def _set_evenly(self, anchor=None):
+    def _even_anchor(self, follow: _Follow, structure) -> tuple[float, float]:
+        """Where one in a text's face stands: about its origin, or where what it shows as it starts has the
+        edge it keeps at `follow.at`."""
+        cells, set_at = CHOICE.cells(follow.fmt, follow.composition, structure, self.node.style.font_size)
+        if follow.anchor is None:
+            digit = digit_cell(cells)
+            return 0.0, -(digit.bottom + digit.top) / 2
+        start = self._start_value(follow.value.get_value())
+        shown = lay_even(NUMBERS, float(self.number) if start is None else start,
+                         CHOICE.layout_format(follow.fmt, follow.composition, structure), cells, set_at,
+                         **{**self._even_places(follow), "anchor": (0.0, follow.anchor[1])})
+        return follow.at - _edge(*shown.box[:2], follow.edge[0]), follow.anchor[1]
+
+    def _set_evenly(self, anchor=None, side: float | None = None):
         """Gives the digits of a following number one width, as figures in a line of words have, so that
         nothing in it or after it moves but with the count of its digits. The slots have the edge it
-        keeps (`edge_to_fix`) and the foot of its digits, whichever digits show now; or their left end is
-        at `anchor`. It keeps Manim's spacing where a change would leave something behind: its box at each
-        instant was read, or it is the timeline's. Returns what undoes it, None where nothing changed."""
+        keeps (`edge_to_fix`, or `side` of it: -1 left, 0 the middle, 1 right) and the foot of its digits,
+        whichever digits show now; or their left end is at `anchor`. It keeps Manim's spacing where a change
+        would leave something behind: its box at each instant was read, or it is the timeline's. Returns what
+        undoes it, None where nothing changed."""
         from palladion.plot.regions import at_base
 
         follow = self.__dict__.get("_follow")
-        if follow is None or self.__dict__.get("_shadow") or (follow.even and anchor is None):
+        if follow is None or self.__dict__.get("_shadow") or \
+                (follow.even and anchor is None and (not self._words or side in (None, follow.edge[0]))):
             return None
         if follow.read or is_taken(self) or is_taken(follow.value):
             return None
-        side = -1.0
-        if anchor is None:
-            if follow.anchor is None or self._start_value(self.get_value()) is None:
-                return None
+        at = None
+        if anchor is not None:
+            side = -1.0
+        elif follow.anchor is None or self._start_value(self.get_value()) is None:
+            return None
+        elif follow.even:
+            at = _edge(*(float(at_base(x, "DecimalNumber")) for x in follow.layout.box[:2]), side)
+            anchor = None, follow.anchor[1]
+        else:
             # Its digits stand where they did at the value it was made at, which no play changes.
-            side, foot = follow.edge[0], next(p.y for p in follow.layout.placed if p.role == "digit")
+            side, foot = follow.edge[0] if side is None else side, next(p.y for p in follow.layout.placed if p.role == "digit")
             anchor = follow.anchor[0], float(at_base(foot, "DecimalNumber")) - digit_cell(self._even_cells(follow)[0]).bottom
-        fresh = _Follow(follow.fmt, follow.value, anchor, (side, None, 0.0), even=True)
+        fresh = _Follow(follow.fmt, follow.value, anchor, (side, None, 0.0), True, self._words)
+        fresh.at = at
         saved = follow, self._arranged, [(g.node, g.node.stated_properties()) for g in self._glyphs]
         with settling():
             for g, (_, choice, (tx, ty)) in zip(self._glyphs, self._encoded(fresh, self._structure), strict=True):
@@ -659,9 +752,20 @@ class DecimalNumber(SingleStringMathTex):
         return self._format(need, True, unit)
 
     def _buffs(self) -> tuple[float, float]:
-        """Manim's: the digits' buff and the unit's gap, at the font size it was made at."""
-        f = self._font_size
-        return self.digit_buff_per_font_unit * f, (self.unit_buff_per_font_unit + self.digit_buff_per_font_unit) * f
+        """Manim's: the digits' buff and the unit's gap, at the font size it was made at; and the space the unit
+        begins with, which Manim drops."""
+        f, space = self._font_size, self._unit_space() * self.node.style.font_size if self.unit else 0.0
+        return self.digit_buff_per_font_unit * f, (self.unit_buff_per_font_unit + self.digit_buff_per_font_unit) * f + space
+
+    def _unit_space(self) -> float:
+        """The space its unit begins with, in ems."""
+        if not self._words:
+            return leading_space(self.unit)
+        blanks = len(self.unit) - len(self.unit.lstrip())
+        if not blanks:
+            return 0.0
+        a, b, c = (i.origin[0] for i in ask_structure(replace(self._request(), source="0 00")).items)
+        return blanks * ((b - a) - (c - b))
 
     def _shown(self, value: float) -> list[tuple[str, str]]:
         """Each glyph Manim makes for `value`, in order, as its role and its TeX: each
@@ -732,6 +836,8 @@ class DecimalNumber(SingleStringMathTex):
                          max(b[2] for b in boxes) * em, max(b[3] for b in boxes) * em) if boxes else None)
         drawn = [(part, (role, text), ink) for part, (role, text), ink in zip(self._parts, shown, inks, strict=True)
                  if ink is not None]
+        if self._words:
+            return self._arrange_words(drawn, anchor)
         measured = dict.fromkeys(GLYPHS, _NAN_BOX)  # a glyph this value does not show is never measured
         for _, (role, text), ink in drawn:
             key = role if role in ("dots", "unit") else text
@@ -742,6 +848,26 @@ class DecimalNumber(SingleStringMathTex):
         layout = lay_out(NUMBERS, value, fmt, measured, buff=buff, unit_gap=gap, anchor=anchor, edge=self.edge_to_fix)
         placed = [p for p in layout.placed if p.shown]
         return [(part, [p.x - ink[0], p.y - ink[1], 0.0]) for (part, _, ink), p in zip(drawn, placed, strict=True)]
+
+    def _arrange_words(self, drawn, anchor) -> list:
+        """`_arrange` in a text's face: as the text sets it, and by what its author's buffs are more than
+        Manim's own; its baseline is where it was."""
+        f, out = self._font_size, []
+        for k, (part, (role, _), ink) in enumerate(drawn):
+            x = k * (self.digit_buff_per_font_unit - DIGIT_BUFF) * f + (self.unit_buff_per_font_unit * f if role == "unit" else 0)
+            out.append((part, x, ink))
+        l, r = min(x + ink[0] for _, x, ink in out), max(x + ink[2] for _, x, ink in out)
+        e = 0.0 if anchor is None else self.edge_to_fix[0]
+        by = (0.0 if anchor is None else anchor[0]) - _edge(l, r, e)
+        y = -(min(ink[1] for *_, ink in out) + max(ink[3] for *_, ink in out)) / 2 if anchor is None else anchor[1]
+        return [(part, [x + by, y, 0.0]) for part, x, _ in out]
+
+    def _kept_point(self) -> tuple[float, float]:
+        """The critical point of `edge_to_fix` of a constant number, in its own coordinates; the height of
+        one in a text's face is its baseline's."""
+        l, r, b, t = self._own_box()
+        e = self.edge_to_fix
+        return _edge(l, r, e[0]), self._digits_bottom() if self._words else _edge(b, t, e[1])
 
     def _own_box(self) -> tuple[float, float, float, float]:
         """The box of its family as it stands, in its own coordinates: its glyphs and what
@@ -759,8 +885,10 @@ class DecimalNumber(SingleStringMathTex):
     def _digits_bottom(self) -> float:
         """The height a constant number's digits stand on, in its own coordinates."""
         self._declare()
-        first = next(i for i, (role, _) in enumerate(self._shown(float(self.number))) if role == "digit")
-        return min(float(a[:, 1].min()) for a, _ in self._glyphs[first]._local_groups())
+        first = self._glyphs[next(i for i, (role, _) in enumerate(self._shown(float(self.number))) if role == "digit")]
+        if self._words:  # what is round goes a little below the line all stand on
+            return float(first._local_groups()[0][0][0, 1]) - first.item.ink[1] * first._em()
+        return min(float(a[:, 1].min()) for a, _ in first._local_groups())
 
     def _stands_at(self):
         """`held` of `at_base` for a read of its box: its value as the plays so far left it
@@ -873,12 +1001,10 @@ class DecimalNumber(SingleStringMathTex):
             self.number = number
             return self
         self._refuse_other_holders()
-        l, r, b, t = self._own_box()
-        e = self.edge_to_fix
-        anchor = (l if e[0] < 0 else r if e[0] > 0 else (l + r) / 2, b if e[1] < 0 else t if e[1] > 0 else (b + t) / 2)
+        anchor = self._kept_point()
         self._check_source()
         shown = self._shown(value)
-        parts = [group(t) for _, t in shown]
+        parts = self._written(shown)
         saved = _snapshot(self)  # the handle and its node, for a refusal of the change of the tree itself
         old = self._revision
         try:
@@ -946,11 +1072,9 @@ class DecimalNumber(SingleStringMathTex):
             tracker = follow.value if tracker is None else tracker
             cover = (*cover, *(c for c in (follow.value.node.base("value")[0],) if isinstance(c, float)))
         else:
-            l, r, b, t = self._own_box()
-            e = self.edge_to_fix
-            anchor = (l if e[0] < 0 else r if e[0] > 0 else (l + r) / 2,
-                      b if e[1] < 0 else t if e[1] > 0 else (b + t) / 2)
-            edge, even = e, False
+            anchor, edge, even = self._kept_point(), self.edge_to_fix, self._words
+            if even:
+                at, anchor = anchor[0], (None, anchor[1])
             current = float(self.number)
             cover = (*cover, current)
             tracker = ValueTracker(current) if tracker is None else tracker
@@ -961,7 +1085,9 @@ class DecimalNumber(SingleStringMathTex):
         try:
             with self._rebuilding():
                 self._revision = old + 1
-                self._follow = _Follow(fmt, tracker, anchor, edge, even)
+                self._follow = _Follow(fmt, tracker, anchor, edge, even, self._words)
+                if follow is None and even:
+                    self._follow.at = at
                 self._PARTS = False
                 self._source = Source([self._follow.composition.source], "")
                 self._resolution = resolve(self._source, ())

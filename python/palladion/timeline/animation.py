@@ -453,6 +453,9 @@ class Change:
     # it are not turned out of the plane, so the compile refuses it after a rotation writer;
     # a turn about OUT keeps it.
     deepens: bool = False
+    # A turn about any axis taken from the scene's coordinates into those of the owners the node is drawn inside
+    # (`mobject.spin`): right only while none of them is stretched unevenly, in depth included.
+    rigid: bool = False
     # The animations whose changes this one composes (a lagged group's members that write
     # this property, at any depth), empty for an animation's own: who `Compiler.writers` names.
     by: tuple = ()
@@ -462,6 +465,9 @@ class Change:
     # A recorded absolute target at full eased progress. Unlike the
     # interpolant, it doesn't require a known outgoing value at the cut.
     destination: tuple | None = None
+    # It says what the property is to be (the turn and the size of a line whose ends are set), not by how much it
+    # changes: a value it followed is let go, as a place is by a placement (`timeline.mapped`).
+    places: bool = False
 
 
 TRANSFORM = frozenset(("translation", "angle", "rotation", "scale"))
@@ -496,7 +502,7 @@ class Animation(Item):
     # changes are composed into its group's one clip (its progress is the group's, mapped).
     during = None
 
-    # The class default is for stepped updaters, the historical clock and whether a
+    # The class default is for stepped updaters and whether a
     # writer may temporarily override a binding. Holding *other* bindings requires
     # an explicit request on the instance (see _expression_hold_roots).
     suspend_mobject_updating = True
@@ -506,6 +512,7 @@ class Animation(Item):
     _translation_offset = False
     # A native edit holds its map on these channels, not their values.
     _mapped_props = ()
+    _takes_over = False  # it moves what follows a value too, though it suspends no updater
 
     def _local_translation(self, node) -> bool:
         """Whether this writer supplies a displacement from the subject's own pose."""
@@ -569,14 +576,6 @@ class Animation(Item):
     def removes(self):
         """The handles this animation takes off screen at its end."""
         return ()
-
-    def _ends_invisible(self) -> bool:
-        """Whether this animation draws nothing of what it removes at its end, by
-        construction and under this instance's rate function (the frame-clock guard's G3
-        exemption: a remover invisible at its end may leave before its play does). False
-        by default; a fade-out class overrides it where its rate function ends at 1 and
-        is not reversed."""
-        return False
 
     def replaces(self):
         """`(handle, source)` pairs: at this animation's start `source` goes off screen and
@@ -785,8 +784,6 @@ def _stand_in(item, held):
     if isinstance(item, Animation):  # a group of the timeline has no length or rate of its own
         stand.length = item.length
         stand.rate_func = item._stand_in_rate(item.rate_func)
-        if hasattr(stand, "_run_time_given"):  # a group's run time is now the wrapper's (`_manim_timings`)
-            stand._run_time_given = True
     stand._at, stand._until = item._at, item._until
     stand.key = item.key if getattr(item, "key", None) is not None else getattr(held, "key", None)
     stand.site = item.site
@@ -812,26 +809,15 @@ class _WaitConditionRefused(DiagnosticError, TypeError):
 
 
 class Wait(Animation):
-    """Advance by `run_time` seconds. Live expressions keep evaluating.
+    """Advance by `run_time` seconds. Live expressions keep evaluating."""
 
-    `frozen_frame` is Manim's argument with Manim's meaning (`Wait`'s, which
-    `Scene.pause` passes as True): None leaves it to Manim's static test (no time-based
-    updater in the scene's family), True and False override it. It takes effect under
-    `Scene(frame_clock="manim")` alone, and there on a wait played alone (a root child),
-    where a static wait takes `int(d / (1/fps))` frames and steps no updater
-    (`Compiler.static`); beside other animations it has none, as in Manim. Under the
-    default clock the compile refuses it, naming the option."""
-
-    def __init__(self, run_time=1.0, *, frozen_frame: bool | None = None, key: str | None = None,
-                 stop_condition=None):
+    def __init__(self, run_time=1.0, *, key: str | None = None, stop_condition=None, **gone):
+        idioms.refuse_arguments("Wait", gone)
         if stop_condition is not None:
             file, line = call_site()
             raise _WaitConditionRefused("MANIM_IDIOM", f"`Wait(stop_condition=...)`: {idioms.row('top', 'Wait').form}.",
                                         file, line)
-        if frozen_frame is not None and not isinstance(frozen_frame, bool):
-            raise TypeError(f"Wait(frozen_frame={frozen_frame!r}): True, False or None")
         super().__init__(run_time=run_time, rate_func=linear, key=key)
-        self.frozen_frame = frozen_frame
 
 
 class Hold(Animation):
@@ -932,6 +918,39 @@ def held(item) -> list:
     out = [*item.items] if "items" in d or _states(cls, "items") else []
     if "animations" in d or _states(cls, "animations"):
         out += item.animations
+    return out
+
+
+def played_again(item, seen: set | None = None):
+    """`item`, with a copy in the place of whatever in it has a place on the timeline already: an animation played a second
+    time plays again. One held to a moment of the scene can't."""
+    seen = set() if seen is None else seen
+    if "_play_site" in item.__dict__ or id(item) in seen:
+        if getattr(item, "placed_twice", None) is not None:  # a generated video, which says so itself
+            return item
+        new = item.copy()
+        inside = {id(it) for it in _walk(new)}
+        for it in _walk(new):
+            vars(it)["_made_seq"] = next(SEQ)
+            for name, point in (("at", it._at), ("until", it._until)):
+                if point is not None and id(getattr(point, "item", None) or getattr(point, "narration", None)) not in inside:
+                    what, (_, line) = type(it).__name__, it.site[:2]
+                    raise ValueError(f"the {what} of line {line} has been played, and `.{name}(...)` holds it to one moment of "
+                                     f"the scene. To play it again, hold a copy to another: `again = first.copy().{name}(...)`")
+        return new
+    seen.add(id(item))
+    for name in _SCORE_LISTS:
+        values = item.__dict__.get(name)
+        for k, it in enumerate(values if isinstance(values, list) else ()):
+            if isinstance(it, Item) and (new := played_again(it, seen)) is not it:
+                list.__setitem__(values, k, new)
+    return item
+
+
+def _walk(item: Item) -> list:
+    out = [item]
+    for it in out:
+        out += [c for c in held(it) if isinstance(c, Item)]
     return out
 
 

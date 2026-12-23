@@ -206,6 +206,8 @@ ARGUMENTS = {
 CALLS = {
     "Mobject.apply_complex_function": lambda m: m(lambda z: z * (1 + 0.5j)),
     "Mobject.shift": lambda m: m(np.array((1.0, 0.0, 0.0))),
+    "Mobject.set_points": lambda m: m([(0, 0), (1, 0), (1, 1), (0, 1)]),
+    "Mobject.append_points": lambda m: m([(0, 0), (1, 0), (1, 1), (0, 1)]),
     "Mobject.set_color_by_gradient": lambda m: m(palladion.RED, palladion.BLUE),
     "Mobject.set_submobject_colors_by_gradient": lambda m: m(palladion.RED, palladion.BLUE),
     "Mobject.proportion_from_point": lambda m: m(np.array((1.0, 0.5, 0.0))),
@@ -353,7 +355,7 @@ def _op(row):
 # Methods the SDK has under Manim's name whose work another child builds: (receiver,
 # name) -> that child. Each raises NotImplementedError until then (a strict xfail, so a
 # built one passes the gate only once it leaves this list).
-DEFERRED = {("Mobject", "set_sheen"): "C2", ("Mobject", "set_cap_style"): "V1",
+DEFERRED = {("Mobject", "set_sheen"): "C2",
             # `.animate` refuses these, naming V5's animation (owners.ROW_CHILD)
             ("animate", "apply_function"): "V5", ("animate", "apply_complex_function"): "V5"}
 

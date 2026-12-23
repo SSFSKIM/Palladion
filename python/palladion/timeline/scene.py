@@ -51,7 +51,6 @@ _made: list = []
 
 
 _PLANE_LINES = ("lattice", "manim")  # `Scene(plane_lines=)`'s values
-_FRAME_CLOCKS = ("exact", "manim")  # `Scene(frame_clock=)`'s values
 
 
 def scenes() -> list:
@@ -74,7 +73,7 @@ class Scene:
 
     # The SDK's declarations and settings are part of the score. A scene subclass
     # can still carry its author's own Python state between callbacks.
-    _SETTINGS = ("plane_lines", "frame_clock", "core", "lock_dir", "blob_store", "rehearse", "narrations", "generated")
+    _SETTINGS = ("plane_lines", "core", "lock_dir", "blob_store", "rehearse", "narrations", "generated")
 
     def __setattr__(self, name, value):
         if name in self._SETTINGS:
@@ -87,28 +86,21 @@ class Scene:
         super().__delattr__(name)
 
     def __init__(self, fps=60, *, background=None, frame_height: float | None = None, aspect=None,
-                 key: str | None = None, plane_lines: str = "lattice", frame_clock: str | None = None,
-                 default_lights: bool = True):
+                 key: str | None = None, plane_lines: str = "lattice", default_lights: bool = True, **gone):
         """`background`, `frame_height` and `aspect` not given are the current theme's
         (in the default theme BLACK, 8.0 and 16:9). The frame is the theme's, which
         placement reads (`to_edge`, ...): a frame given here must be the theme's, and
         another one is refused, naming how to set it on the theme. `plane_lines` is how
         the scene's NumberPlanes draw their lines (`plot/plane.py`, which reads it):
         "lattice", lines generated for the camera's view where a plane can be, or "manim",
-        Manim's fixed lines for every plane. The default frame clock ("exact") places
-        both `play`/`wait` and an explicit `timeline` on the solved timeline. Explicit
-        `frame_clock="manim"` is retained for historical comparisons only: each root
-        child takes the release's frame count (`Compiler.frames`). A scene with surfaces and
-        no `Light` gets a set of lamps for its first view (`core/lighting.py`); stating any
-        lamp, or `default_lights=False`, leaves the light to you."""
+        Manim's fixed lines for every plane. A scene with surfaces and no `Light` gets a set
+        of lamps for its first view (`core/lighting.py`); stating any lamp, or
+        `default_lights=False`, leaves the light to you."""
+        idioms.refuse_arguments("Scene", gone)
         if plane_lines not in _PLANE_LINES:
             raise ValueError(f"Scene(plane_lines={plane_lines!r}): plane_lines is one of "
                              f"{', '.join(repr(v) for v in _PLANE_LINES)}")
-        if frame_clock is not None and (not isinstance(frame_clock, str) or frame_clock not in _FRAME_CLOCKS):
-            raise ValueError(f"Scene(frame_clock={frame_clock!r}): frame_clock is one of "
-                             f"{', '.join(repr(v) for v in _FRAME_CLOCKS)}")
         self.plane_lines = plane_lines
-        self.frame_clock = "exact" if frame_clock is None else frame_clock
         # The play form (`play`, `wait`): the plays in script order, the root they make at the
         # hand-over (kept while no play is added), and the state each object is in at the
         # script's line, which a plain read after a play answers (`script_state`).
@@ -266,11 +258,12 @@ class Scene:
             raise TypeError(f"scene.timeline is a Sequential, Parallel or animation, not {type(item).__name__}")
         if self._plays:
             _refuse_both(self._plays[0]._play_site, call_site(), played_first=True)
-        self._timeline = item
         if item is not None:
-            from .animation import _take_tree
+            from .animation import _take_tree, played_again
 
+            item = played_again(item)
             _take_tree(item)
+        self._timeline = item
 
     @property
     def root(self) -> Node:
@@ -285,12 +278,12 @@ class Scene:
         """Append one item to the scene's `Sequential` timeline. Multiple arguments
         make a `Parallel`; `run_time` and `rate_func` override each animation's own.
         A scene plays or sets `timeline`, never both (PLAY_AND_TIMELINE). An edit on a
-        line after a play happens there, as a play of no length (`mobject.at_line`)."""
+        line after a play happens there, as a play of no length (`mobject.at_line`). An animation
+        that has been played plays again."""
         _guard_score("Scene.play")  # before overriding even the first argument's length or rate
         from palladion.mobject.handle import Mobject
 
-        from .animation import Animation, Parallel, Sequential, _length
-        from .composition import AnimationGroup
+        from .animation import Animation, Parallel, Sequential, _length, played_again
 
         self._require_active_script("play")  # before applying overrides to the arguments
         site = call_site()
@@ -308,6 +301,9 @@ class Scene:
                 raise TypeError(f"s.play({a!r}): play takes animations; to change {a!r}, write `{a!r}.animate.<method>(...)`")
             if not isinstance(a, Item):
                 raise TypeError(f"s.play takes animations, Sequential and Parallel, not {type(a).__name__}")
+        seen: set = set()
+        animations = [played_again(a, seen) for a in animations]
+        for a in animations:
             if (run_time is not None or rate_func is not None) and not isinstance(a, Animation):
                 given = "run_time=" if run_time is not None else "rate_func="
                 inner = ", ".join(type(x).__name__ + "(...)" for x in getattr(a, "items", ()))
@@ -320,14 +316,12 @@ class Scene:
         for a in animations:
             if run_time is not None:
                 a.length = _length(run_time, "s.play(run_time=)")
-                if isinstance(a, AnimationGroup):
-                    a._run_time_given = True
             if rate_func is not None:
                 a.rate_func = rate_func
         item = animations[0] if len(animations) == 1 else Parallel(*animations)
         self._append(item, site)
 
-    def wait(self, duration=1.0, stop_condition=None, frozen_frame=None) -> None:
+    def wait(self, duration=1.0, stop_condition=None, **gone) -> None:
         """Append a `Wait` to the same timeline as `play`.
         A `stop_condition` is Python asked each frame, which a package does not run: refused,
         naming its form."""
@@ -335,14 +329,14 @@ class Scene:
 
         from .animation import Wait
 
+        idioms.refuse_arguments("scene.wait", gone)
         self._require_active_script("wait")
         if stop_condition is not None:
-            r = idioms.scene_row(self, idioms.row("Scene", "wait_until"))
-            file, line = call_site()
-            raise DiagnosticError("MANIM_IDIOM", f"`scene.wait(stop_condition=...)`: {r.form}.", file, line)
+            form = idioms.row("Scene", "wait_until").form
+            raise DiagnosticError("MANIM_IDIOM", f"`scene.wait(stop_condition=...)`: {form}.", *call_site())
         if self._timeline is not None:
             _refuse_both(call_site(), None, played_first=False)
-        self._append(Wait(duration, frozen_frame=frozen_frame), call_site())
+        self._append(Wait(duration), call_site())
 
     def _require_active_script(self, method: str) -> None:
         # Reinstalling a dropped hook here is too late: the arguments may
@@ -824,9 +818,7 @@ class Scene:
         with scene_scope(self):
             return self._to_wire(for_build=for_build, at=at)
 
-    def _to_wire(self, arm=None, *, for_build: bool = False, at=None) -> bytes:
-        """`to_wire`, with presence drawn by `arm` (`compile.wire`): a test's way to run both
-        arms of presence over one scene (C3 AD17); `to_wire` always takes the default."""
+    def _to_wire(self, *, for_build: bool = False, at=None) -> bytes:
         self._refuse_incomplete()
         self._run_construct()
         from palladion.layout.fitting import refuse_misfits
@@ -836,11 +828,11 @@ class Scene:
                 refuse_misfits(lambda: [*self._handles, *self._timeline_handles()])
                 if self._timeline is not None:
                     check_timeline(self)
-                return self._handed_over(arm, for_build=for_build, at=at)
+                return self._handed_over(for_build=for_build, at=at)
         finally:  # the script is over: another scene's reads are its own
             self._let_script_go()
 
-    def _handed_over(self, arm, *, for_build: bool, at=None) -> bytes:
+    def _handed_over(self, *, for_build: bool, at=None) -> bytes:
         from palladion.narration.narration import MalformedLockEntry, UnboundSpeech
 
         malformed = [d for d in self._declared if d.malformed is not None]
@@ -869,7 +861,7 @@ class Scene:
         try:
             self._hand_over(adopted, for_build=for_build)
             with emitting():
-                out = wire(self, arm, for_build=for_build, at=at)
+                out = wire(self, for_build=for_build, at=at)
         except BaseException as e:  # a failed compile changes nothing: what this hand-over adopted is let go
             for err in self._let_go(adopted):
                 e.add_note(f"and undoing an adoption after it failed raised {err!r}")

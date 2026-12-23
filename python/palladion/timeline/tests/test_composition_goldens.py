@@ -192,14 +192,17 @@ UPDATED = [c for c in GOLDEN["cases"] if c["kind"] == "updated"]
 
 @pytest.mark.parametrize("case", UPDATED, ids=[c["name"] for c in UPDATED])
 def test_a_followed_object_is_suspended_where_manims_updaters_are(case) -> None:
-    """Manim suspends a mobject's updaters from its animation's begin to its finish: an
-    AnimationGroup's members finish at the group's end, a Succession's at each hand-off."""
+    """`suspend_mobject_updating=True` holds as Manim suspends a mobject's updaters, from its
+    animation's begin to its finish: an AnimationGroup's members finish at the group's end, a
+    Succession's at each hand-off."""
     from .test_animate import Played
 
     objs = PROGRAMS.run(case["steps"], namespace(), Color, lambda step, v: None)
     group = objs[case["play"]]
     f, lead = objs["f"], objs["lead"]
-    s = TL.Scene(fps=case["fps"], frame_clock="manim")
+    for a in (group, *group.animations):
+        a.suspend_mobject_updating = True
+    s = TL.Scene(fps=case["fps"])
     s.add(f, lead)
     s.timeline = group
     n = case["frames"]

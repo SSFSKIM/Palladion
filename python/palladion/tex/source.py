@@ -75,6 +75,29 @@ def prepare_tex_strings(tex_strings) -> list[str]:
     return [s for s in out if len(s) > 0]
 
 
+# LaTeX's own commands for its name and TeX's, in what the typesetting library sets (latex.ltx: the A is
+# script size with its top at the T's, the E half an ex low). \raisebox counts in ems of what it raises.
+_TEX = r"\mathrm{T}\kern-.1667em\raisebox{-.2155em}{$\mathrm{E}$}\kern-.125em\mathrm{X}"
+_LOGOS = {"TeX": "{" + _TEX + "}",
+          "LaTeX": r"{\mathrm{L}\kern-.36em\raisebox{.26em}{$\scriptstyle\mathrm{A}$}\kern-.15em" + _TEX + "}"}
+_LOGO = re.compile(r"(\\[^A-Za-z])|(\$)|\\(LaTeX|TeX)(?![A-Za-z])\s*")
+
+
+def spell_logos(tex: str, paragraph: bool = False) -> str:
+    """`tex` with `\\TeX` and `\\LaTeX` spelled out, in mathematics or in a paragraph's words."""
+    words = paragraph
+
+    def spelled(m) -> str:
+        nonlocal words
+        if m[3]:
+            return f"${_LOGOS[m[3]]}$" if words else _LOGOS[m[3]]
+        if paragraph and (m[2] or m[0] in (r"\(", r"\)", r"\[", r"\]")):
+            words = not words
+        return m[0]
+
+    return _LOGO.sub(spelled, tex) if "TeX" in tex else tex
+
+
 @dataclass(frozen=True)
 class Span:
     start: int
@@ -169,7 +192,7 @@ class Source:
     def occurrences(self, tex: str) -> list[Span]:
         """Where `tex` occurs in the author's string, left to right and not overlapping, as
         source spans."""
-        needle = tex.encode()
+        needle = spell_logos(tex).encode()
         out, i = [], 0
         if not needle:
             return out
@@ -188,4 +211,4 @@ class Source:
         return best
 
 
-__all__ = ["Source", "Span", "prepare_tex_strings", "split_double_braces"]
+__all__ = ["Source", "Span", "prepare_tex_strings", "spell_logos", "split_double_braces"]

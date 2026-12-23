@@ -31,6 +31,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from .colors import BLACK, WHITE, Color, color
+from .text import weights_of
 
 
 @dataclass(frozen=True)
@@ -51,10 +52,15 @@ class Theme:
     def __post_init__(self) -> None:
         if not isinstance(self.font, str) or not self.font:
             raise ValueError(f"a theme's font is a family's name, not {self.font!r}")
+        weights_of(self.font)
         # An author's paint, checked and coerced as a style keyword is (`color()`): a number
         # tuple outside [0, 1] is refused here, not read back later as a computed colour.
         for name in ("background", "color"):
             object.__setattr__(self, name, color(getattr(self, name)))
+
+    def filled(self, fill_color) -> float:
+        """The fill opacity of a shape that is given none: one given a colour for its fill is filled."""
+        return self.fill_opacity if fill_color is None else self.fill_opacity or 1.0
 
     @property
     def frame_width(self) -> float:

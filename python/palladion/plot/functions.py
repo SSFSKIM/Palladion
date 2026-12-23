@@ -57,6 +57,7 @@ from palladion import expr as X
 from palladion.expr import Expr
 from palladion.mobject import Mobject, VMobject
 from palladion.mobject.frame import frame_of
+from palladion.mobject.values import settled
 from palladion.theme.colors import PURE_YELLOW
 from palladion.theme.default import current_theme
 
@@ -83,7 +84,7 @@ def _planar(p, name: str) -> tuple:
     (the engine draws 2D curves), on every path alike."""
     seq = list(p) if not isinstance(p, Expr) else [p]
     if len(seq) == 3:
-        z = constant(seq[2])
+        z = constant(settled(seq[2]))
         if z is None or z != 0:
             raise _z_refused(name)
         seq = seq[:2]
@@ -284,13 +285,14 @@ class ParametricFunction(Mobject):
         self._init_style(**style)
 
     def _init_style(self, fill_color=None, fill_opacity=None, stroke_color=None, stroke_opacity=None,
-                    stroke_width=None, *, color=None, z_index=0) -> None:
+                    stroke_width=None, *, color=None, cap_style=None, joint_type=None, z_index=0) -> None:
         """VMobject's keywords and defaults (the current theme's paint)."""
         theme = current_theme()
         self.set_color(theme.color if color is None else color, family=False)
-        self.set_fill(fill_color, theme.fill_opacity if fill_opacity is None else fill_opacity, family=False)
+        self.set_fill(fill_color, theme.filled(fill_color) if fill_opacity is None else fill_opacity, family=False)
         self.set_stroke(stroke_color, theme.stroke_width if stroke_width is None else stroke_width,
                         theme.stroke_opacity if stroke_opacity is None else stroke_opacity, family=False)
+        self._init_stroke_form(cap_style, joint_type)
         if z_index:
             self.z_index = z_index
 

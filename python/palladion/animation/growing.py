@@ -19,12 +19,16 @@ from __future__ import annotations
 
 import numpy as np
 
+from palladion import expr as X
+from palladion.mobject.frame import add
+from palladion.mobject.values import fold, is_expr
 from palladion.theme import constants as C
 from palladion.timeline.animation import Change
 
 from . import _arrow as A
 from . import _direct as D
 from ._base import ScoreValue
+from ._warp import captured
 from .recorded import Recorded
 
 _IDENTITY = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
@@ -155,7 +159,8 @@ class GrowFromEdge(GrowFromPoint):
 
 class GrowArrow(GrowFromPoint):
     """Puts `arrow` on screen and grows it from its start toward its tip, its stroke
-    widening from nothing as Manim's `Arrow.scale(0, scale_tips=True)` leaves it."""
+    widening from nothing as Manim's `Arrow.scale(0, scale_tips=True)` leaves it. An arrow
+    that follows a value grows from where its start is at each moment to where its end is."""
 
     _OWN_SCALE = None
 
@@ -166,28 +171,80 @@ class GrowArrow(GrowFromPoint):
         arrow = self.mobjects[0]
         # `Arrow.scale(0, scale_tips=True, about_point=...)` is Mobject's scale of the whole
         # family (tips too), then the arrow's stroke set from its length, now 0.
-        target.apply_points_function_about_point(lambda points: 0 * points, _start_of(arrow), None,
-                                                 linear=np.zeros((3, 3)))
+        if not _moves(arrow):  # else its place is written directly (`changes`): the start moves meanwhile
+            target.apply_points_function_about_point(lambda points: 0 * points, _start_of(arrow), None,
+                                                     linear=np.zeros((3, 3)))
         if hasattr(arrow, "_set_stroke_width_from_length"):  # an Arrow's own stroke follows its length, now 0
             target.set_stroke(width=0, family=False)
 
+    def _more(self) -> dict:
+        arrow = self.mobjects[0]
+        return {"nodes": D.placed(arrow, type(self).__name__, D.drawn(arrow, self.lag_ratio))} \
+            if _moves(arrow) else {}
 
-def _start_of(arrow) -> list:
-    """Manim's `get_start()` when the animation starts: the first point of the path (of
-    its start tip's, if it has one), a constant of its node's coordinates, under the
-    node's world transform captured then."""
+    def _plan(self, compiler) -> None:
+        """Whether the arrow's updating is suspended while it grows, by this or by a group it is in: then it
+        grows as it stood when the play started."""
+        asked = [vars(x).get("suspend_mobject_updating") for x in (self, *compiler._ancestors(self))]
+        self.__dict__["_held"] = any(asked)
+        super()._plan(compiler)
+
+    def changes(self) -> list[Change]:
+        out = super().changes()
+        nodes = self._ready().get("nodes")
+        if not nodes:
+            return out
+        source, first = _first_point(self.mobjects[0])
+        held = captured if vars(self).get("_held") else tuple
+        for node, i, n, frame in nodes:
+            # From the node's own place to the arrow's start, as both follow the value: the
+            # parts of one arrow are drawn in the same coordinates.
+            away = held([X.lift(add(add(s, -t), r)) for s, t, r in zip(
+                source.base("translation"), node.base("translation"), frame.vector(_turned(source, first)), strict=True)])
+
+            def translation(p, cur, i=i, n=n, away=away):
+                a = self.alpha(p, i, n)
+                return tuple(add(c, (1 - a) * d) for c, d in zip(cur, away, strict=True))
+
+            def scale(p, cur, i=i, n=n):
+                a = self.alpha(p, i, n)
+                return tuple(a * c for c in cur)
+
+            out += [Change(node, "translation", translation), Change(node, "scale", scale)]
+        return out
+
+
+def _moves(arrow) -> bool:
+    """Whether the points or the place of a part of `arrow` follow a value."""
+    return any(is_expr(fold(c)) for m in arrow.family_members_with_points() if m.node is not None
+               for c in (*m.node.base("translation"), *(np.ravel(m._local_points(False)) if m.expression_points else ())))
+
+
+def _first_point(arrow):
+    """The node of the arrow's path (of its start tip's, if it has one) and its first point there."""
     has_start_tip = getattr(arrow, "has_start_tip", None)
     src = arrow.start_tip if has_start_tip is not None and has_start_tip() else arrow
-    p = src._local_points(False)[0]
-    node = src.node
+    return src.node, [fold(c) for c in src._local_points(False)[0]]
+
+
+def _turned(node, p, place=(0.0, 0.0, 0.0)) -> list:
+    """`place` and the vector `p` of `node`'s coordinates, as the node is turned and scaled when
+    the animation starts."""
     out = []
     for row in range(3):
-        acc = node.read_world(12 + row, captured=True)
+        acc = place[row]
         for col in range(3):
-            if p[col]:
-                acc = node.read_world(4 * col + row, captured=True) * float(p[col]) + acc
+            if is_expr(p[col]) or p[col]:
+                acc = node.read_world(4 * col + row, captured=True) * p[col] + acc
         out.append(acc)
     return out
+
+
+def _start_of(arrow) -> list:
+    """Manim's `get_start()` when the animation starts: the arrow's first point under its
+    node's world transform captured then."""
+    node, first = _first_point(arrow)
+    return _turned(node, first, [node.read_world(12 + row, captured=True) for row in range(3)])
 
 
 class SpinInFromNothing(GrowFromCenter):

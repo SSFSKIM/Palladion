@@ -47,11 +47,10 @@ def test_each_block_of_the_guide_builds_as_written(line, code):
 
 
 def test_the_cue_form_the_guide_names_builds(tmp_path):
-    """`FadeIn(x).at(n.cue("word"))`, in a scene that plays (the exact clock, unwarned)."""
+    """`FadeIn(x).at(n.cue("word"))`, in a scene that plays."""
     from palladion import FadeIn, Square
     from palladion.timeline.tests.test_timeline import narrated
 
     s, n, _ = narrated(tmp_path)
     s.play(n, FadeIn(Square()).at(n.cue("curve")))
     s.to_wire()
-    assert s.frame_clock == "exact"

@@ -97,7 +97,7 @@ Carry carry_of(const EvalImpl& e, const OpenOptions& options) {
   // no read node has a parent whose world is not exact).
   for (std::uint32_t i = 0; i < count; ++i) {
     const eval::NodePrep& p = e.nodes[i];
-    if (!c.under[i] || !(p.curve || p.clipped_curve || p.lattice)) continue;
+    if (!c.under[i] || !(p.samples_curve() || p.clipped_curve || p.lattice)) continue;
     for (std::int32_t m = std::int32_t(i); m >= 0 && std::uint32_t(m) != c.group && !c.read_node[std::size_t(m)];
          m = e.nodes[std::size_t(m)].parent)
       c.read_node[std::size_t(m)] = 1;

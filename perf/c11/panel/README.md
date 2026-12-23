@@ -170,8 +170,10 @@ tools/env python3 -I -B perf/c11/panel/cadence.py "$REF" | diff -u perf/c11/pane
 
 ## Do the executable shots preserve holds?
 
-The original audit uses pre-Noto keys. New [CPU identities](../screen30/noto/README.md)
-do not update this historical join or repeat the source movie decode.
+The audit uses pre-Noto keys, and for nine of the 12 development shots those
+of the script that a [native cut](../library/native-cuts.md) has replaced
+since. New [CPU identities](../screen30/noto/README.md) do not update this
+historical join or repeat the source movie decode.
 
 [Hold audit](holds.jsonl), SDK inputs at `82ab68e85`, release tools
 from `353c4da2c` on arm64. Compare adjacent **positions**, never across
@@ -203,11 +205,12 @@ inspection, not proven translation errors. Conversely only 54 of the
 For each of the two longest `longest_quiet_change` runs in development,
 include the preceding position and rasterize the port. Neither the
 movie's threshold nor the key sequence alone tells us what can be reused.
+The native cuts of both shots have the same keys at every position.
 
 - [mvt](../library/mvt/scene.py), 1139–1198: 60 keys, **60 distinct**
   1080p CPU Hybrid64 RGB8 images. No adjacent channel changed by more
   than four codes. Round clipped float RGB with `floor(255*x+0.5)`.
-- [linearity](../library/linearity/scene.py#L258), 621–666: 46 keys,
+- [linearity](../library/linearity/scene.py#L129), 621–666: 46 keys,
   **one image** within each of four checks: CPU exact area and Hybrid64
   at 1920×1080 and 3840×2160. Every float RGBA byte repeated within
   each check. Position 620 differs in all four. The zoomed dashed

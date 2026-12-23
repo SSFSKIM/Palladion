@@ -520,21 +520,8 @@ class TransformMatchingShapes(ManimAnimation):
     def _takes_place_of(self):  # `FadeTransform._takes_place_of`
         return self.mobject
 
-    def places(self):
-        # Manim's play brings every member's subject to the top, in the group's order
-        stand, inner = self._parts()
-        out = [(stand, "front")] if stand is not None else []
-        for a in inner:
-            out.extend(a.places() if isinstance(a, FadeTransformPieces) else [(a.mobject, "front")])
-        return out
-
     def introduces_at_end(self):
-        return [(self.target_mobject, None)]  # Manim's clean-up adds the target at the top
-
-    def places_at_end(self):
-        # the clean-up's `scene.add(target)` re-adds a target already on screen at the top
-        # (the kernel's `places_at_end`; one that lacks it leaves the target in its place)
-        return [(self.target_mobject, "front")]
+        return [(self.target_mobject, None)]  # Manim's clean-up: `scene.add(target)`
 
     def removes(self):
         stand, inner = self._parts()

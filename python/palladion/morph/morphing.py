@@ -72,7 +72,7 @@ import numpy as np
 from palladion.animation._base import ManimAnimation
 from palladion.core import Group as CoreGroup
 from palladion.core import Morph, Path
-from palladion.core.nodes import _Shape, Tracked
+from palladion.core.nodes import _Path2D, _Shape, Tracked
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.handle import Mobject, family_nodes, read_only
@@ -156,8 +156,7 @@ class Morphing(ManimAnimation):
         self._nodes: list[Morph] = []  # each pair's morph node, by index, kept across hand-overs
         self._points: Mobject | None = None  # the hidden group of the points' nodes, where an end is a point
         self._ghosts: dict = {}  # a point's node, by the handle it is the point of (None: an animation's group)
-        self._between: list = []  # objects of the members' band between them in the scene's order (`_one_band`)
-        self._bands: list = []
+        self._between: list = []  # what lies between the members in the scene's order (`_stands_between`)
         self._read: dict = {}  # end node (its paint: (node, prop)) -> the number `changes` read for it (`_check_as`)
         self._compiler, self._held_at = None, None  # the compile asking, and the item that plays this (`_plan_as`)
         self._marked: list[Mobject] = []  # a read-only handle on each pair's node, which keeps its node's mark
@@ -245,7 +244,7 @@ class Morphing(ManimAnimation):
         replaced = family_nodes([self._replaced()], what)
         band = replaced[0].base("z_index") if replaced else 0.0
         if grouped:
-            self._one_band(replaced)
+            self._between = self._stands_between(replaced)
         if self._points is not None:  # the points of this hand-over only
             for g in list(self._points.node.children):
                 self._points.node.children.remove(g)
@@ -263,6 +262,11 @@ class Morphing(ManimAnimation):
             for attr in ("fill_rule", "join", "cap", "miter_limit"):  # the stroke the bake does not carry
                 if drawn is not None and hasattr(drawn, attr):
                     setattr(node, attr, getattr(drawn, attr))
+            worn = _drawn_node(t)
+            if isinstance(worn, _Path2D) and not _unstroked(t):  # the target's ends and corners from the first
+                node.cap = worn.cap  # frame on, since the picture keeps them when the morph has ended
+                if node.join != worn.join:
+                    node.join, node.miter_limit = worn.join, worn.miter_limit
             if grouped:  # its member's band, among the pairs
                 node.z_index = _band(self._subject(s, t))
             pairs.append(_Pair(s, t, node.source, node.target, node))
@@ -301,45 +305,21 @@ class Morphing(ManimAnimation):
                 self._marked.append(h)
             read_only(h, owner=self._owner(), why=self._why())
 
-    def _one_band(self, replaced: list) -> None:
-        """The `z_index` bands of a replaced family drawn by scene objects (the root's children, or nodes
-        on no parent yet), and what is drawn between them, for `_check_adjacent`. Inside an owner the band
-        orders the owner's children only, and each pair's node keeps its member's."""
-        self._between, self._bands = [], []
-        tops, seen = [], set()
+    def _stands_between(self, replaced: list) -> list:
+        """What lies between the nodes `replaced`, members of the scene, in its order before the film, with the
+        `z_index` they have. Inside an owner each pair's node keeps its member's place."""
+        tops: dict = {}
         for n in replaced:
             while n.parent is not None and not _is_root(n.parent):  # up to a child of the root
                 n = n.parent
-            if id(n) not in seen:
-                seen.add(id(n))
-                tops.append(n)
-        bands = []
-        for n in tops:
-            z = n.base("z_index")
-            if not any(z is b or (isinstance(z, (int, float)) and isinstance(b, (int, float)) and z == b)
-                       for b in bands):
-                bands.append(z)
-        self._bands = bands
-        roots = {id(n.parent): n.parent for n in tops if n.parent is not None and _is_root(n.parent)}
-        if len(tops) > 1 and len(roots) == 1:  # members of the scene: drawn next to each other?
-            order = list(next(iter(roots.values())).children)
-            ids = {id(n) for n in tops}
-            at = [i for i, n in enumerate(order) if id(n) in ids]
-            self._between = [n for n in order[min(at):max(at) + 1]
-                             if id(n) not in ids and _same_band(n, bands[0])]
-
-    def _check_adjacent(self, compiler, item) -> None:
-        """On Manim's clock, whether `item` draws together what lies apart when it starts (`apart`; else presence
-        tells, `_Presence._refuse_apart`): not an object `item` acts on itself (a part a matching fades), nor one
-        an animation before it took off screen and none brought back."""
-        if len(self._bands) < 2 and not self._between or not compiler._manim_clock():
-            return
-        if len(self._bands) > 1:
-            raise apart(item, self._replaced(), bands=self._bands)
-        own = {id(n) for n in item.subjects()}
-        between = [n for n in self._between if id(n) not in own and not _taken_off(compiler, item, n)]
-        if between:
-            raise apart(item, self._replaced(), between=between[0])
+            tops[id(n)] = n
+        roots = {id(n.parent): n.parent for n in tops.values() if n.parent is not None and _is_root(n.parent)}
+        if len(tops) < 2 or len(roots) != 1:
+            return []
+        order = list(next(iter(roots.values())).children)
+        at = [i for i, n in enumerate(order) if id(n) in tops]
+        band = next(iter(tops.values())).base("z_index")
+        return [n for n in order[min(at):max(at) + 1] if id(n) not in tops and _same_band(n, band)]
 
     def _refuse_no_points(self, bare: list):
         """SUBJECT_GEOMETRY_UNAVAILABLE at the author's line for the ends of a pair
@@ -668,7 +648,6 @@ class Morphing(ManimAnimation):
     def _check_as(self, compiler, item) -> None:
         """`_check` for the timeline's item `item`, which plays these pairs (this
         animation, or one that holds it)."""
-        self._check_adjacent(compiler, item)
         writers, before = compiler.writers, compiler.before
         what, site = type(item).__name__, item.site
         seen: set[int] = set()
@@ -1220,27 +1199,6 @@ def apart(item, family, *, bands=(), between=None):
         "morph's drawn node paints in one slot, which would move the later members below it: morph each "
         "run of adjacent members separately (one morph per run, in an AnimationGroup), or bring the members "
         "next to each other (`scene.bring_to_front(x)`)")
-
-
-def _taken_off(compiler, item, node) -> bool:
-    """Whether an animation the timeline ends before `item` starts takes `node` off screen,
-    and none ordered after it and before `item` brings it back."""
-    from palladion.mobject.handle import family_nodes
-    from palladion.timeline.animation import Animation
-
-    def holds(handles) -> bool:
-        hs = [h for h in handles if h is not None]
-        return bool(hs) and any(n is node for n in family_nodes(hs, type(item).__name__))
-
-    off, on = [], []
-    for a in compiler.items:
-        if not isinstance(a, Animation) or a is item or not compiler.before(a, item):
-            continue
-        if holds(a.removes()):
-            off.append(a)
-        if holds([*a.introduces(), *(h for h, _ in a.introduces_at_end())]):
-            on.append(a)
-    return any(not any(compiler.before(r, i) for i in on) for r in off)
 
 
 def _same_band(node, band) -> bool:
