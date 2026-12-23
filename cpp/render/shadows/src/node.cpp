@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -17,7 +18,7 @@ using U = std::uint32_t;
 using A = std::uint64_t;
 using enum gpu::Access;
 
-enum : U { kLamps, kThrough, kFirst, kStep, kWhole, kKept, kFrom };  // parameters
+enum : U { kLamps, kThrough, kFirst, kStep, kWhole, kKept, kOpacity, kFrom };  // parameters
 constexpr U kLight = view3d::LampSharesLight, kRest = view3d::LampSharesRest, kAsked = view3d::LampSharesAsked;
 
 // shared_rays.slang's.
@@ -163,8 +164,11 @@ A upload(const CpuContext& c, const Rays& rays, std::size_t scenes, U own) {
   if (!view) throw std::invalid_argument("shadows: the frame context holds no view");
   f.camera = view3d::surface_camera(views[std::min<std::size_t>(a.step, views.size() - 1)], view->width, view->height, (c.width - view->width) / 2);
   put_lamps(d, a, f);
-  put_points(rays.shared, f);
-  f.rays = rays.shared, f.own = rays.own;
+  // A veil's light counts by its opacity, and so does what its shadows are off by.
+  const float opacity = n.params[kOpacity].f[0];
+  f.rays = opacity < .5f ? std::min(rays.shared, 2u) : rays.shared;
+  f.own = std::clamp(U(std::ceil(float(rays.own) * opacity)), 4u, rays.own);
+  put_points(f.rays, f);
   f.solid = scenes == 2 || !some_glass(n);
   put_glass(regions::FrameContext::from(c.frame).producers.rays.get(), f);
   f.room = U(c.sizes.output_bytes[0][kRest] / 4);
@@ -350,7 +354,7 @@ struct Taken {
   U step;
 };
 std::vector<NodeRef> add(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, std::span<const NodeRef> scenes, U step, bool whole,
-                         bool kept, const Taken* taken) {
+                         bool kept, float opacity, const Taken* taken) {
   const std::vector<U> lamps = casting_lamps(*d.scene3);
   if (lamps.size() > kMostNodes * kNodeLamps) throw std::invalid_argument("shadows: more than " + std::to_string(kMostNodes * kNodeLamps) + " lamps that cast");
   if (scene::scene3_steps(d) > kMoments)
@@ -371,7 +375,7 @@ std::vector<NodeRef> add(GraphBuilder& b, const scene::FrameDescription& d, Node
     std::memcpy(values.data() + sizeof f.lamp, &f.mask, 4);
     std::memcpy(values.data() + sizeof f.lamp + 4, &f.lamps, 4);
     std::vector<Value> params{Value::of(hash_of(values.data(), values.size())), Value::of(through.empty() ? ir::Hash{} : hash_of(through.data(), through.size() * 4)),
-                              Value::u32(first), Value::u32(step), Value::boolean(whole), Value::boolean(kept)};
+                              Value::u32(first), Value::u32(step), Value::boolean(whole), Value::boolean(kept), Value::f32(opacity)};
     if (!taken) {
       out.push_back(b.add(kLampSharesKind, std::move(params), {{Input::of(surfaces)}, asked}));
       continue;
@@ -391,13 +395,13 @@ std::vector<NodeRef> add(GraphBuilder& b, const scene::FrameDescription& d, Node
 }
 }  // namespace
 
-std::vector<NodeRef> add_shares(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, std::span<const NodeRef> scenes, U step, bool whole, bool kept) {
-  return add(b, d, surfaces, scenes, step, whole, kept, nullptr);
+std::vector<NodeRef> add_shares(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, std::span<const NodeRef> scenes, U step, bool whole, bool kept, float opacity) {
+  return add(b, d, surfaces, scenes, step, whole, kept, opacity, nullptr);
 }
 std::vector<NodeRef> add_shares_from_first(GraphBuilder& b, const scene::FrameDescription& d, NodeRef surfaces, U step, NodeRef first,
                                            std::span<const NodeRef> shares, U from, std::span<const NodeRef> scenes) {
   const Taken taken{first, shares, from};
-  return add(b, d, surfaces, scenes, step, true, false, &taken);
+  return add(b, d, surfaces, scenes, step, true, false, 1, &taken);
 }
 
 void register_shadows(Registry& r) {
@@ -420,6 +424,7 @@ void register_shadows(Registry& r) {
   param("lamps", ParamType::Hash), param("through", ParamType::Hash), param("first", ParamType::U32), param("step", ParamType::U32);
   param("whole", ParamType::Bool), param("kept", ParamType::Bool);
   k.params.back().shape = true;
+  param("opacity", ParamType::F32);
   k.output = as_port(0);  // as large as the surfaces
   // Its records lie where the surfaces' product has its own, which another making of the same surfaces may order in
   // another way: the two are read together, so this one is not kept for a frame that would make the surfaces again.

@@ -92,7 +92,6 @@ struct Alike {
 };
 template <class F>
 Alike alike(const std::vector<scene::Draw3>& draws, const std::function<std::size_t(const ir::Hash&)>& bytes, F&& takes) {
-  static const double kTogether = std::getenv("TOGETHER") ? std::atof(std::getenv("TOGETHER")) * 1048576 : double(rays::kTogether);
   // Whether a group ends with this mesh: a chance as large as its part of a whole group, thrown by its own hash.
   const auto ends = [&](const ir::Hash& mesh, std::size_t size) {
     std::uint32_t thrown;
@@ -110,7 +109,7 @@ Alike alike(const std::vector<scene::Draw3>& draws, const std::function<std::siz
     const scene::Draw3& draw = draws[i];
     if (draw.kind != scene::Draw3::Kind::Mesh || draw.translucent || draw.model.empty() || !takes(i)) continue;
     const std::size_t size = bytes ? bytes(draw.mesh) : 0;
-    if (double(size) > kTogether / 4) continue;
+    if (size > kTogether / 4) continue;
     std::uint64_t words[sizeof(scene::Mat4) / 8], hash = draw.model.size();
     std::memcpy(words, draw.model.data(), sizeof words);
     for (const std::uint64_t w : words) hash = std::rotl((hash ^ w) * 0x9E3779B97F4A7C15ull, 29);

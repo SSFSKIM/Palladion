@@ -156,11 +156,8 @@ void csFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lan
                     if (!faces(f->lamp[j], spot)) continue;
                     Asked o = {};
                     ask(g.scene, g.glass, f, j, spot, pointFor(f, j, spot, k0), f->mask, o);
-                    if (o.sent <= 0.0) {  // nearly all of the lamp is under the horizon: whether the rest arrives is not known
-                        low[j] = 0.0, high[j] = 1.0;
-                        continue;
-                    }
-                    light[j] = o.arrived / o.sent;
+                    // Nearly all of the lamp may be under the horizon: until other rays tell, its rest arrives.
+                    if (o.sent > 0.0) light[j] = o.arrived / o.sent;
                     width[j] = o.width;
                     low[j] = min(low[j], light[j]), high[j] = max(high[j], light[j]);
                 }
