@@ -134,7 +134,9 @@ struct HevcRepeats::Impl {
 
     // The last encoded picture, whose repeats wait for the next one.
     struct Held {
-        std::shared_ptr<const Configuration> configuration;
+        std::shared_ptr<const Configuration> configuration;  // null while nothing repeats it
+        uint32_t pps = 0;
+        bool reference = false;  // later pictures can refer to it
         uint32_t repeats = 0;
         Order order;
         uint8_t temporalId = 0;
@@ -521,9 +523,22 @@ struct HevcRepeats::Impl {
             if (!isSubLayerNonReference(h.type)) encoderCounter.anchor = order.encoder;
             if (!isSubLayerNonReference(h.type) || reference) ourCounter.anchor = order.ours;
         }
-        held = {std::move(configuration), repeats, order, h.temporalId, delimiter, s.pictureBuffer};
+        held = {std::move(configuration), h.ppsId, reference || !isSubLayerNonReference(h.type), repeats, order, h.temporalId, delimiter, s.pictureBuffer};
         opened = true;
         return emit(false);
+    }
+
+    bool more(uint32_t repeats) {
+        if (!open || !opened) return fail(HevcRefusal::CallOrder, "repeats of no picture");
+        if (!repeats) return true;
+        const uint64_t all = uint64_t(held.repeats) + repeats;
+        if (const uint64_t most = part.longestRun ? *part.longestRun : uint64_t(kMaxOrderDistance); all > most)
+            return fail(HevcRefusal::RunTooLong, "a run of " + std::to_string(all) + " repeats, where " + std::to_string(most) + " is the most");
+        // Its header went out as one that nothing refers to.
+        if (!held.reference) return fail(HevcRefusal::MissingReference, "repeats of a picture that was written as no reference");
+        if (!held.configuration && !(held.configuration = configurationOf(*pps[held.pps]))) return false;
+        held.repeats = uint32_t(all);
+        return true;
     }
 
     bool beginPart(const HevcRepeatPart& p) {
@@ -594,6 +609,9 @@ bool HevcRepeats::beginPart(const HevcRepeatPart& p) {
 }
 bool HevcRepeats::frame(std::span<const uint8_t> annexB, uint32_t repeats) {
     return impl_->guarded([&] { return impl_->frame(annexB, repeats); });
+}
+bool HevcRepeats::more(uint32_t repeats) {
+    return impl_->guarded([&] { return impl_->more(repeats); });
 }
 bool HevcRepeats::endPart() {
     return impl_->guarded([&] { return impl_->endPart(); });

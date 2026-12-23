@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """2D pictures nobody chose, judged against the exact-area reference (C9 M3).
 
-    python3 tests/reference/geometry/check.py fixed  [--renderer mirror|gpu] [--out DIR]
+    python3 tests/reference/geometry/check.py fixed  [--renderer mirror|gpu|loop] [--out DIR]
     python3 tests/reference/geometry/check.py search --seeds A-B [--families LIST] [--renderer ...] [--out DIR]
     python3 tests/reference/geometry/check.py show   CASE [--out DIR]
     python3 tests/reference/geometry/check.py reduce CASE [--out DIR]
 
 A CASE is `family:seed` (cases.py) or a JSON file. Each case is one frame of a package built from
-the SDK's nodes. `gpu` renders the package with `palladion render`; `mirror` takes the frame's
+the SDK's nodes. `gpu` renders the package with `palladion render`; `loop` draws it through the frame
+loop (C12, PALLADION_FRAME_PATH=loop) into a lossless `palladion master`, on Mesa's CPU driver too
+(PALLADION_GPU_ADAPTER=llvmpipe VK_DRIVER_FILES=$PALLADION_LAVAPIPE_ICD); `mirror` takes the frame's
 display list from the engine's exporter (pld-overlay-pdl) and draws it with Tier 0's CPU path
 (pld-tier0), which needs no GPU. The reference is pld-exact of the same exported list, except in the
 families of cases.OWN_OUTLINE: the exporter expands strokes with the renderer's own stroker, so there
@@ -141,7 +143,7 @@ def frame(args):
         reference = Path(f'{stem}.own.pdl')
         reference.write_bytes(own_pdl(case['draws'][0]))
     run([BIN / 'pld-exact', reference, '--out', f'{stem}.ref', '--coverage', '--threads', 1])
-    if renderer == 'gpu':
+    if renderer != 'mirror':
         cand = np.fromfile(drawn, np.uint8).reshape(H, W, 4) / 255
     else:
         run([BIN / 'pld-tier0', 'render', f'{stem}.pdl', '--out', f'{stem}.cand', '--threads', 1, '--mode', mode])
@@ -240,9 +242,14 @@ def judge(case, ref, cov, cand, edges):
         if case['family'] == 'stroke' and case['draws'][0]['stroke']['width'] < THIN_STROKE[0]:
             largest = THIN_STROKE[1]
         # A curve is drawn as chords, so a wholly covered or empty pixel it passes close to may lose or take
-        # a little; and where two curves run closer than that, the chords can change sides. Straight
-        # edges, those of a stroke included, have no such excuse.
-        check('inside and outside', code_error, 1, whole & ~near(edges[0], CURVE_BAND_PX))
+        # a little; and where two curves run closer than that, the chords can change sides. So with the outline
+        # of a stroked curve, which the exporter and the renderer each cut into chords of their own: there a
+        # pixel is excused beside a straight edge too, but only where the covered area ends, since such an
+        # outline also has edges all through its inside. Other straight edges have no such excuse.
+        excused = near(edges[0], CURVE_BAND_PX)
+        if any(d['stroke'] and any(len(s) > 2 for c in d['contours'] for s in c['segs']) for d in case['draws']):
+            excused |= near(edges[1], CURVE_BAND_PX) & ~shrink(cov > 1 - 1e-6) & ~shrink(cov < 1e-6)
+        check('inside and outside', code_error, 1, whole & ~excused)
         check('coverage of a pixel', error, largest)
         edge = (cov > 0) & (cov < 1)
         value = float(np.sqrt((error[edge]**2).mean())) if edge.any() else 0.0
@@ -272,20 +279,36 @@ def rendered(out, count):
     return files
 
 
+def decoded(video, count):
+    """The files of the frames of a lossless video, which has `count`."""
+    install = os.environ.get('PALLADION_INSTALL')
+    raw = video.with_suffix('.rgba')
+    run([Path(install) / 'bin' / 'ffmpeg' if install else 'ffmpeg', '-v', 'error', '-i', video, '-map', '0:v:0', '-f', 'rawvideo',
+         '-pix_fmt', 'rgba', raw])
+    data = raw.read_bytes()
+    if len(data) != count * W * H * 4:
+        raise CommandFailed(f'{video.name} has {len(data) / (W * H * 4):g} frames of {W}x{H}, not {count}')
+    files = [video.with_name(f'loop-{k}.rgba') for k in range(count)]
+    for k, f in enumerate(files):
+        f.write_bytes(data[k * W * H * 4:(k + 1) * W * H * 4])
+    return files
+
+
 class Runner:
     def __init__(self, renderer, mode, jobs):
         self.renderer, self.mode = renderer, mode
         self.pool = ProcessPoolExecutor(jobs)
         self.work = Path(tempfile.mkdtemp(prefix='pld-geometry-'))
         self.runtime = Path(tempfile.mkdtemp(prefix='pldrt-', dir='/tmp'))
-        self.env = {**validation_env(), 'PALLADION_RUNTIME_DIR': str(self.runtime)}
+        self.env = {**validation_env(), 'PALLADION_RUNTIME_DIR': str(self.runtime),
+                    'PALLADION_FRAME_PATH': 'loop' if renderer == 'loop' else ''}
         self.packages = hashlib.sha256()
 
     def __enter__(self):
         return self
 
     def __exit__(self, *_):
-        if self.renderer == 'gpu':
+        if self.renderer != 'mirror':
             subprocess.run([str(BIN / 'palladion'), 'daemon', 'stop'], env=self.env, capture_output=True)
         self.pool.shutdown()
         for d in (self.work, self.runtime):
@@ -304,6 +327,10 @@ class Runner:
                 run([BIN / 'palladion', 'render', package, '--size', f'{W}x{H}', '--frames', f'0-{len(group) - 1}',
                      '--no-reuse', '--no-cache', '--out', work / 'gpu'], self.env)
                 drawn = rendered(work / 'gpu', len(group))
+            elif self.renderer == 'loop':
+                run([BIN / 'palladion', 'master', package, '--preset', 'preview', '--size', f'{W}x{H}', '--sink', 'readback',
+                     '--no-cache', '--out', work / 'loop.mkv'], self.env)
+                drawn = decoded(work / 'loop.mkv', len(group))
             items = [(batch[i], k, package, self.renderer, drawn[k], self.mode, keep is not None) for k, i in enumerate(group)]
             for i, (r, images) in zip(group, self.pool.map(frame, items)):
                 out[i] = r
@@ -472,7 +499,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('command', choices=['fixed', 'search', 'show', 'reduce'])
     ap.add_argument('names', nargs='*')
-    ap.add_argument('--renderer', choices=['mirror', 'gpu'], default='mirror')
+    ap.add_argument('--renderer', choices=['mirror', 'gpu', 'loop'], default='mirror')
     ap.add_argument('--mode', default='hybrid64', help='the mirror\'s mode; `analytic` conflates, to see the checks fail')
     ap.add_argument('--seeds', default='0-63')
     ap.add_argument('--families', default='')

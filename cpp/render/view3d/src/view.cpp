@@ -43,10 +43,21 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
         if (auto* shapes = lease.shapes()) return prepare_view(*source, s, resources, *shapes);
         return prepare_view(*source, s, resources);
       }()) {
-  meshes_.reserve(view3d.meshes.size());
   const auto& draws = source->scene3->draws;
+  meshes_.resize(draws.size());
+  std::vector<ir::Hash> named;
+  named.reserve(draws.size());
   for (std::size_t i = 0; i < draws.size(); ++i)
-    meshes_.push_back(draws[i].kind == scene::Draw3::Kind::Mesh ? acquire_mesh(store, view3d.meshes[i], resources) : ResidentMesh{});
+    if (draws[i].kind == scene::Draw3::Kind::Mesh) named.push_back(view3d.meshes[i]);
+  if (named.empty()) return;
+  std::ranges::sort(named);
+  named.erase(std::ranges::unique(named).begin(), named.end());
+  residents_ = resident_meshes(store, named, resources);
+  for (std::size_t i = 0; i < draws.size(); ++i) {
+    if (draws[i].kind != scene::Draw3::Kind::Mesh) continue;
+    const std::uint32_t place = residents_->place(std::ranges::lower_bound(named, view3d.meshes[i]) - named.begin());
+    meshes_[i] = {packed_mesh(residents_->layout(place)), place};
+  }
 }
 
 regions::Footprint footprint(std::shared_ptr<const FrameData> data) {
@@ -92,7 +103,7 @@ regions::Footprint footprint(std::shared_ptr<const FrameData> data) {
     const std::size_t meshes = view.meshes.size();
     if (draw >= view.draw_count) return false;
     // Where a formula puts its surface is known on the GPU alone.
-    if (draw < meshes && !data->mesh(draw).entry) return false;
+    if (draw < meshes && data->source->scene3->draws[draw].kind != scene::Draw3::Kind::Mesh) return false;
     const auto& box = draw < meshes ? data->mesh(draw).bounds : cards[draw - meshes];
     if (draw >= meshes && box.lo[0] > box.hi[0]) return true;  // no glyph is drawn
     std::array<scene::Mat4, 16> clips;
@@ -499,6 +510,8 @@ Judgement judge_samples(U, std::span<const std::span<const std::byte>> words) {
     j.exceeded("invalid opaque sample report", 0, 1);
   else if (r.samples.overflowed(gpu::BumpForm::Guarded))
     j.overflowed(0, r.samples.demand(gpu::BumpForm::Guarded) / 16);
+  else
+    j.needed(0, r.samples.demand(gpu::BumpForm::Guarded) / 16);
   return j;
 }
 
@@ -514,17 +527,22 @@ Judgement judge_pools(bool requested, bool apple, std::span<const std::span<cons
   }
   constexpr auto form = gpu::BumpForm::Guarded;
   if (r.nodes.overflowed(form)) j.overflowed(0, r.nodes.demand(form) / 8);
+  else j.needed(0, r.nodes.demand(form) / 8);
   // A partial list can introduce or remove sample differences in either
   // counting mode. Its edge demand is not a lower bound for a retry.
   if (!r.nodes.overflowed(form) && r.samples.overflowed(form))
     j.overflowed(1, r.samples.demand(form) / 16);
+  else if (!r.nodes.overflowed(form)) j.needed(1, r.samples.demand(form) / 16);
   // Only a request-counting raster knows the final classes on an
   // incomplete fill. A granted-only fill can misclassify any pixel.
   if (!requested && r.nodes.overflowed(form)) return j;
   if (r.lists.overflowed(form)) j.overflowed(kListRole, r.lists.demand(form) / 2);
   for (U i = 0; i < 4; ++i) {
     const auto& q = r.queues[i];
-    if (!q.overflowed(form)) continue;
+    if (!q.overflowed(form)) {
+      j.needed(2 + i, q.demand(form) / 2);
+      continue;
+    }
     // At zero grant the guarded counter still counts every requested
     // word. Only an Apple queue deferred for the target can grow from zero.
     const bool can_grow = q.capacity || (apple && tail::rates(apple).groups_within(PoolLimits::ceiling_ps(apple), i));
@@ -552,6 +570,8 @@ bool draw_meshes(RecordContext& c, gpu::PassEncoder& e, gpu::Pipeline* pipeline,
     use[i] = same == i ? first++ : use[same];
   }
   const U k = c.nodes.front()->params[2].u;
+  std::vector<gpu::Pin> pins;
+  if (f.residents()) pins = f.residents()->pin(c);
   for (U draw : draws) {
     push.draw = draw;
     push.double_sided = v.double_sided[draw];
@@ -562,7 +582,7 @@ bool draw_meshes(RecordContext& c, gpu::PassEncoder& e, gpu::Pipeline* pipeline,
       push.indices = streams + s->layout.index_offset(step);
     } else {
       const auto& mesh = f.mesh(draw);
-      const auto pin = mesh.entry->pin(c);
+      const gpu::Pin& pin = pins[mesh.place];
       if (!pin.ok()) return false;
       push.vertices = pin.address;
       push.indices = pin.address + mesh.index_offset;
@@ -816,6 +836,11 @@ void record(RecordContext& c, gpu::Pipeline* pipeline) {
 
 }  // namespace raster_step
 
+// Its groups take four tickets where it sorts in parallel (tail_fours.slang), which the arguments must know.
+static gpu::ComputePipelineDesc arguments_pipeline(TailSort sort) {
+  return {shaders::tail_args(), sort == TailSort::Parallel ? "csFoursArgs" : "csTailArgs", "view3d.arguments"};
+}
+
 static gpu::ComputePipelineDesc tail32_pipeline(TailSort sort) {
   if (sort == TailSort::Parallel) return {shaders::view_tail_parallel32(), "csTail", "view3d.tail.parallel32"};
   return {shaders::view_tail_32(), "csTail", "view3d.tail0"};
@@ -867,7 +892,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
     x.pipelines.push_back(p);
   }
   x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[3], "csPixels", "view3d.resolve"});
-  x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[4], "csTailArgs", "view3d.arguments"});
+  x.pipelines.push_back(arguments_pipeline(device_tail_sort(cls)));
   x.pipelines.push_back(tail32);
   for (U k = 1; k < 4; ++k)
     x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[5 + k], "csTail", "view3d.tail" + std::to_string(k)});
@@ -931,6 +956,7 @@ void register_other_tail32(graph::Registry& r, CountLinks counts) {
     const auto it = std::ranges::find(modules, pipeline.module);
     if (it == modules.end()) throw std::logic_error("missing view3d tail module");
     pipeline = tail32_pipeline(sort);
+    member.exec.pipelines.at(MakeArguments) = arguments_pipeline(sort);
     *it = pipeline.module;
     std::string error;
     if (!r.add_implementation(std::move(member), &error)) throw std::logic_error(error);

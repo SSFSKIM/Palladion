@@ -1,7 +1,10 @@
 // The forms that read a view's raster (raster_outputs.h) on a GPU: for every output kind, at extents that take every
 // kernel of it, whole and cut, each writes the bytes that the view, the composite and the output kind write one after
 // another on the same device.
+#include <deque>
+
 #include "palladion/gpu/testkit.h"
+#include "palladion/graph/check/reuse.h"
 #include "raster_frames.h"
 
 namespace palladion::render::view3d::raster_test {
@@ -91,6 +94,52 @@ TEST(RasterOutputsGpu, EveryFormWritesTheBytesOfThePassesItReplaces) {
           shown += std::set<std::uint8_t>(p.chain.begin(), p.chain.end()).size() > 32;
         }
     EXPECT_GE(shown, 24u);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// The forms take the place of a stored view, which another frame may read. So the frame must have the same bytes whether
+// the view came from the store, in any state, or was drawn again, or was never made (reuse.h lists the runs).
+TEST(RasterOutputsGpu, AFrameHasOnePictureWhereverItsViewCameFrom) {
+  PLD_GPU_OPEN(dev, tk::options());
+  std::printf("[outputs] device %s\n", tk::validationTag(*dev).c_str());
+  namespace reuse = graph::check::reuse;
+  const Meshes meshes;
+  TestStore store(*dev);
+  for (const bool linear : {false, true}) {
+    if (linear && dev->deviceClass() != gpu::DeviceClass::VulkanCore) continue;
+    const auto reg = registry(linear);
+    std::string why;
+    const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
+    ASSERT_TRUE(pl) << why;
+    const Ask size{.width = 130, .height = 74};
+    std::deque<Frame> frames;
+    reuse::Bench bench{.device = dev.get(), .registry = reg, .pipelines = pl, .kernels = true};
+    bench.preset = [&](const reuse::Tuning& extra, std::string*) {
+      std::optional<ResolvedPreset> out;
+      preset_of(*dev, *reg, size, extra, out);
+      if (out)
+        for (Frame& f : frames) learn_edges(*dev, size, *out, f.capacities);
+      return out;
+    };
+    std::vector<reuse::Case> cases;
+    for (const FusedOutput form : loop::kFusedOutputs) {
+      if (form == (linear ? FusedOutput::Planes : FusedOutput::Linear)) continue;
+      const auto subject = [&](float camera) {
+        Ask ask = size;
+        ask.form = form;
+        Frame& f = frames.emplace_back();
+        build_frame(*dev, reg, describe(meshes, {.overlay = true, .camera = camera}, ask.width, ask.height), meshes, store, ask, f);
+        return reuse::Subject{std::string(loop::name(form)) + (camera ? " elsewhere" : ""), f.built.graph ? &*f.built.graph : nullptr,
+                              f.data ? f.data->context() : nullptr, {}, &f.capacities};
+      };
+      cases.push_back({raster_output_id(form, dev->deviceClass()), subject(0), subject(.2f)});
+      ASSERT_FALSE(HasFatalFailure());
+    }
+    const reuse::Compared c = reuse::compare_forms(bench, cases);
+    for (const auto& f : c.failures) ADD_FAILURE() << f;
+    for (const auto& l : c.lines) std::printf("[outputs] %s\n", l.c_str());
+    EXPECT_GT(c.read, 0u);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

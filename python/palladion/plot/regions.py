@@ -70,9 +70,9 @@ class _AtBase(X._Eval):
     """An expression's value with every read at its base value (the value authored for
     the property it reads, itself evaluated so) and time at the scene's start."""
 
-    def __init__(self, who: str) -> None:
+    def __init__(self, who: str, held=None) -> None:
         super().__init__()
-        self.who = who
+        self.who, self.other = who, held
         self.reading: set = set()
         self.held: list = []
 
@@ -96,7 +96,7 @@ class _AtBase(X._Eval):
         p = _prop_named(target.node, target.property)
         if _IN_CALL and (call := CALL.get()) is not None:  # in a baked call, an unserved value: its refusal
             call.refuse_unserved(target.node, p.name)
-        v = target.node.current(p.name)  # the frame's, in a baked call
+        v = target.node.current(p.name) if self.other is None else self.other(target.node, p.name)  # the frame's, in a baked call
         if isinstance(v, FromCurrent):
             raise ValueError(f"{self.who}: {target!r} has no base value (FROM_CURRENT)")
         c = v if p.components == 1 else v[target.component]
@@ -110,9 +110,10 @@ class _AtBase(X._Eval):
             self.reading.discard(target)
 
 
-def at_base(values, who: str) -> np.ndarray:
-    """`values` (numbers and expressions, any shape) with every read at its base value."""
-    ev = _AtBase(who)
+def at_base(values, who: str, held=None) -> np.ndarray:
+    """`values` (numbers and expressions, any shape) with every read at its base value, or at the
+    one `held(node, property)` gives."""
+    ev = _AtBase(who, held)
     a = np.asarray(values, dtype=object)
     with np.errstate(all="ignore"):
         out = [float(ev.value(v, None)) if isinstance(v, Expr) else float(v) for v in a.reshape(-1)]

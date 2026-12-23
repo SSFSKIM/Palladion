@@ -288,7 +288,7 @@ def test_a_signal_reaches_the_run_and_a_caller_that_dies_takes_it_along(bench):
 def test_at_writes_that_frame_before_the_sheet(bench):
     script = bench.script("at", DOT)
     code, _, said = bench.run(PALLADION, "preview", script, "--at", "0.2")
-    if "no vulkan device" in said and not os.environ.get("PALLADION_REQUIRE_GPU"):
+    if ("no vulkan device" in said or "no metal device" in said) and not os.environ.get("PALLADION_REQUIRE_GPU"):
         pytest.skip("no GPU on this host")
     out = script.with_name("scene.out")
     report = json.loads((out / "report.json").read_text())

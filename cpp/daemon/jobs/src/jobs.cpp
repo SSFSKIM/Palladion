@@ -156,7 +156,8 @@ std::string preset_name(const W::RenderSettings* s) {
 
 std::string overlay_name(const W::RenderSettings* s) { return s && s->overlay() ? s->overlay()->str() : ""; }
 
-// A 2D function that the request's renderer does not have. And #360: an output of another aspect than the package's frame is refused from the request alone,
+// A 2D function that the request's renderer does not have. And #360: an output of another aspect than the package's frame is
+// refused from the request alone,
 // before the device is opened, a renderer is made or anything is written (an old manifest stays).
 // The delegate decides (output_matches_frame), and its render_frames holds callers that do not
 // come through here to the same check. An unknown preset is resolve_builtin's to refuse.

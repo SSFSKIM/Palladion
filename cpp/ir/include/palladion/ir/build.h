@@ -36,6 +36,7 @@
 namespace palladion::eval {
 class StepCallout;  // step_bake.h: the builder the step stage calls for external StepClips
 struct ExternalOutcome;
+struct ReadGraph;  // reads.h
 }  // namespace palladion::eval
 
 namespace palladion::ir {
@@ -90,6 +91,10 @@ class PackageBuild {
   /// box; C3 AD9): written by validate_stage, checked by bake_stage once the package is laid
   /// out and typeset, which keeps only those it could not check yet (a glyph not yet bound). Empty, the bake stage does no such work.
   std::vector<std::uint32_t> deferred_choices;
+
+  /// The read graph validate_stage made, which resolve_stage takes: no stage between them changes what it is made of
+  /// (the nodes, tracks, reads and expressions). A build under the self-check makes it again and compares.
+  std::shared_ptr<eval::ReadGraph> read_order;
 
   /// Whether the layout stage (jobs::layout_stage) has placed the scene: set by that stage when it
   /// succeeds, whether or not it found anything to place; a test that writes Baked.layout by hand

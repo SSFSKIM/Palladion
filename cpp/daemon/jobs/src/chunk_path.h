@@ -42,10 +42,11 @@ struct ChunkCounts {
 struct ChunkOrder {
   std::span<ChunkFile> files;  // at least one
   bool cache = true, cache_write = false;
-  // Called on draw()'s thread for each file, in order and once it is whole. The backend had reported no error by then.
-  // The file stays good whatever comes after it.
+  // Called on draw()'s thread for each file once it is whole, in any order, but the first before make_room is asked. The
+  // backend had reported no error by then, and the file stays good whatever comes after it.
   std::function<void(std::size_t)> whole;
-  // Asked after a whole file: whether to make room for another job, which ends the draw there.
+  // Asked after a whole file: whether to make room for another job, which ends the draw there. What is whole then may have
+  // a gap before it; the same request again finds those files, and makes the rest.
   std::function<bool()> make_room;
 };
 

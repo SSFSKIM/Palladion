@@ -13,6 +13,7 @@
 #include "frame_keys.h"
 #include "palladion/daemon/ipc/frame_path.h"
 #include "palladion/render/coverage2d/frame_data.h"
+#include "palladion/render/coverage2d/outline.h"
 
 namespace palladion::daemon::jobs::detail {
 namespace {
@@ -55,6 +56,56 @@ std::string pipelines_folder([[maybe_unused]] const std::filesystem::path& cache
 #endif
 }
 
+// The last video's encoders, with their rings of surfaces.
+void drop_encoders([[maybe_unused]] LoopGpu& g) {
+#ifdef PLD_LOOP_ENCODER
+  for (auto& encoder : g.encoders) encoder.reset();
+#endif
+}
+
+// Has the engine and the device give back what nothing needs. False where a job does not let go of what it holds.
+bool empty(LoopGpu& g) {
+  if (g.engine) {
+    if (!g.engine->settle(kSettles)) return false;  // the last request's frames hold what they read until then
+    g.engine->letGoIdle();
+    if (!g.engine->settle(kSettles)) return false;
+  }
+  // Idle memory goes at once only for a lowered limit (gpu.h, Release).
+  const std::array<gpu::Budget*, 3> budgets{&g.device->frameBudget(), &g.device->derivedBudget(), &g.device->residentBudget()};
+  std::array<std::uint64_t, 3> limits;
+  for (std::size_t i = 0; i < budgets.size(); ++i) limits[i] = budgets[i]->limit(), budgets[i]->setLimit(1);
+  // The device's own thread may have the frees in hand: until they are done the memory is not another's to take.
+  const auto until = std::chrono::steady_clock::now() + 1s;
+  while (g.device->reclaim(), g.device->outstanding().pendingFrees && std::chrono::steady_clock::now() < until)
+    std::this_thread::sleep_for(1ms);
+  for (std::size_t i = 0; i < budgets.size(); ++i) budgets[i]->setLimit(limits[i]);
+  return true;
+}
+
+// After the time in which a device trims itself (gpu.h, Release), an engine that nobody asked gives all it can back. Until
+// then an edit's frame finds its meshes, products and memory, which saves it some 40 ms. A thread of its own, which the
+// process's end does not wait for.
+void rest(LoopGpu& g) {
+  const std::chrono::milliseconds kIdle(gpu::defaultReclaimIdleMs(g.device->deviceClass()));
+  for (auto next = kIdle;;) {
+    std::this_thread::sleep_for(next);
+    next = kIdle;
+    const std::unique_lock l(g.requests, std::try_to_lock);
+    if (!l || g.last_request == std::chrono::steady_clock::time_point{}) continue;
+    const auto since = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - g.last_request);
+    if (since < kIdle) {
+      next = kIdle - since;
+      continue;
+    }
+    drop_encoders(g);
+    if (!empty(g)) continue;
+    g.last_request = {};
+    std::fprintf(stderr, "palladiond: no request for %lld s: the frame loop gives its idle device memory back, and keeps %.1f MB "
+                         "of outlines and paths\n", (long long)(kIdle / 1s),
+                 double(g.overlay.outlines->bytes() + g.overlay.paths->bytes()) / 1e6);
+  }
+}
+
 LoopGpu& loop_state() {
   static LoopGpu& g = *new LoopGpu;
   return g;
@@ -76,6 +127,8 @@ LoopGpu& loop_gpu(const std::filesystem::path& cache_root) {
   if (const std::string mb = setting("PALLADION_LOOP_FRAMES_MB"); !mb.empty())
     o.budgets.frame = std::max<std::uint64_t>(1, std::strtoull(mb.c_str(), nullptr, 10)) << 20;
   o.pipelineCache = pipelines_folder(cache_root);
+  // In bytes; also for the checks (cpp/media/tests/loop_check.py): a package whose meshes do not fit.
+  o.budgets.resident = std::strtoull(setting("PALLADION_RESIDENT_LIMIT").c_str(), nullptr, 10);
   std::string why;
   std::unique_ptr<gpu::Device> device = gpu::Device::create(o, &why);
   if (!device) throw LoopRefusal("the frame loop has no device on this host: " + why);
@@ -88,6 +141,7 @@ LoopGpu& loop_gpu(const std::filesystem::path& cache_root) {
     throw JobError("the device reported " + std::to_string(device->errorCount()) + " error(s) while it was created");
   g.device = std::move(device);
   g.kept_in = o.pipelineCache;
+  std::thread([&g = g] { rest(g); }).detach();
   return g;
 }
 
@@ -165,13 +219,60 @@ Drawing::Pipelines pipelines_for(LoopGpu& g, Drawing& by, const std::shared_ptr<
 
 }  // namespace
 
+Running::~Running() {
+  if (last_) {
+    bool well = true, learned = true;
+    for (loop::JobId id = first_; id <= last_; ++id) {
+      const bool ended = engine.wait(id, 0ms);
+      if (!ended) engine.cancel(id);
+      well &= ended && engine.failure(id) == loop::Failure::None;
+    }
+    // Of a job that ended well nothing is left that could fail. Any other may have frames on the device yet, whose errors
+    // would be the next request's.
+    if (!well) settle();
+    for (loop::JobId id = first_; id <= last_; ++id) {
+      const loop::Failure failure = engine.failure(id);
+      learned &= failure != loop::Failure::Impossible && failure != loop::Failure::Instantiation;
+    }
+    engine.requestEnded(learned);
+  }
+  by_.g.held = nullptr;
+}
+
+loop::JobId Running::add(loop::EngineJob job) {
+  const bool guarded = job.spec.cls == loop::Class::Master;
+  job.spec.id = last_ = ++by_.g.last_job;
+  if (!first_) first_ = last_, faults_ = engine.faults();
+  for (const auto& s : job.spec.streams) by_.g.positions += s.positions;
+  by_.g.held = guarded ? by_.job : nullptr;
+  bool paused = false;
+  engine.read([&](const loop::Core& c) { paused = c.loadPaused(); });
+  if (guarded && paused) std::fprintf(stderr, "palladiond: %s waits: the host's load is above PALLADION_LOAD_CEILING=%s\n",
+                                      by_.job, setting("PALLADION_LOAD_CEILING").c_str());
+  engine.add(std::move(job));
+  return last_;
+}
+
+void Running::wait() {
+  while (!engine.wait(last_, 1h)) {}
+}
+
 void Running::settle() {
-  if (!engine.settle(kSettles)) end_daemon(q_, "the frame loop did not settle after a job; the daemon ends");
+  if (!engine.settle(kSettles)) end_daemon(by_.q, "the frame loop did not settle after a job; the daemon ends");
+}
+
+void Running::refuse_failure(loop::JobId id) const {
+  if (!id) id = last_;
+  const loop::Failure failure = engine.failure(id);
+  if (failure == loop::Failure::None) return;
+  if ((failure == loop::Failure::Impossible || failure == loop::Failure::Instantiation) && engine.faults() == faults_)
+    throw LoopRefusal(engine.failureText(id));
+  throw JobError(engine.failureText(id));
 }
 
 LoopRequest::LoopRequest(const JobRequest& request, const char* name, const dl::PackageFrames& package,
                          const W::RenderSettings* settings, Laps* laps)
-    : q(request), job(name), g(loop_gpu(q.roots.cache)), drawing(drawing_of(g, overlay_of(settings))), package_(package),
+    : q(request), job(name), g(loop_gpu(q.roots.cache)), alone(g.requests), drawing(drawing_of(g, overlay_of(settings))), package_(package),
       settings_(settings), laps_(laps), errors_(g.device->errorCount()) {
   preset = preset_on(*drawing.plain);
   if (const std::string overlay = overlay_of(settings); preset->group("engine.overlay2d") != overlay)
@@ -213,15 +314,6 @@ LoopRequest::Making LoopRequest::make() {
   Making out;
   out.pipelines = pipelines.get();  // throws what the compile threw
   lap("pipelines");
-  out.store = std::make_shared<source::PreloadedStore>(*g.device);
-  try {
-    out.store->load(*from.scene);
-    out.engine.core.residentLimit = out.store->seal();
-  } catch (const std::runtime_error& e) {
-    if (out.store->failed()) throw;
-    throw LoopRefusal(e.what());
-  }
-  lap("meshes");
   out.registry = drawing.plain, out.preset = preset;
   if (preset->table.settings->expr_evaluator == schema::ExprEvaluator::Kernel && !from.formulas->surfaces().empty()) {
     const auto start = std::chrono::steady_clock::now();
@@ -232,15 +324,44 @@ LoopRequest::Making LoopRequest::make() {
                  seconds_since(start));
     lap("formulas");
   }
-  out.engine.poolThreads = loop::defaultPoolThreads(loop::usableCpus());
-  out.window = loop::defaultWindow(out.engine.poolThreads, 1);
-  out.engine.onLoadGuard = [name = std::string(job)](bool held, double load) {
-    std::fprintf(stderr, held ? "palladiond: %s waits: the host's load is %.1f, above PALLADION_LOAD_CEILING=%s\n"
-                              : "palladiond: %s goes on: the host's load is %.1f (PALLADION_LOAD_CEILING=%s)\n",
-                 name.c_str(), load, setting("PALLADION_LOAD_CEILING").c_str());
-  };
   return out;
 }
+
+loop::Engine& LoopRequest::engine() {
+  // The engine remembers a little of every position it ever had: another in its place now and then costs less than that.
+  constexpr std::uint64_t kPositions = 200'000;
+  if (g.engine && g.positions > kPositions) {
+    let_go();
+    g.engine.reset();
+  }
+  if (g.engine) return *g.engine;
+  loop::EngineOptions o;
+  o.poolThreads = loop::defaultPoolThreads(loop::usableCpus());
+  o.onLoadGuard = [&g = g](bool held, double load) {
+    if (const char* name = g.held)
+      std::fprintf(stderr, held ? "palladiond: %s waits: the host's load is %.1f, above PALLADION_LOAD_CEILING=%s\n"
+                                : "palladiond: %s goes on: the host's load is %.1f (PALLADION_LOAD_CEILING=%s)\n",
+                   name, load, setting("PALLADION_LOAD_CEILING").c_str());
+  };
+  g.positions = 0;
+  g.engine = std::make_unique<loop::Engine>(*g.device, std::move(o));
+  return *g.engine;
+}
+
+bool LoopRequest::let_go() {
+  if (!empty(g)) end_daemon(q, "the frame loop did not settle; the daemon ends");
+  return std::exchange(g.last_request, {}) != std::chrono::steady_clock::time_point{};
+}
+
+LoopRequest::~LoopRequest() {
+  bool keeps = g.engine != nullptr;
+#ifdef PLD_LOOP_ENCODER
+  keeps |= g.encoders[0] != nullptr;
+#endif
+  if (keeps) g.last_request = std::chrono::steady_clock::now();
+}
+
+std::uint32_t LoopRequest::window() { return loop::defaultWindow(loop::defaultPoolThreads(loop::usableCpus()), 1); }
 
 loop::EngineJob LoopRequest::job_of(const Making& by, std::shared_ptr<source::PackageSource> from,
                                     std::shared_ptr<loop::Sink> sink, loop::Class cls) const {
@@ -250,7 +371,7 @@ loop::EngineJob LoopRequest::job_of(const Making& by, std::shared_ptr<source::Pa
   out.pipelines = by.pipelines;
   out.renderEpoch = render_epoch;
   out.spec.cls = cls;
-  out.spec.window = std::min(by.window, from->positions());
+  out.spec.window = std::min(window(), from->positions());
   out.spec.streams.push_back({from->positions(), 0});
   out.source = std::move(from);
   out.sinks.push_back(std::move(sink));
@@ -261,14 +382,6 @@ void LoopRequest::refuse_on_errors() const {
   if (const std::uint32_t n = errors())
     throw JobError(std::string(job) + ": the GPU backend reported " + std::to_string(n) +
                    " error(s) during this job (see palladiond's log), so its frames are not trusted");
-}
-
-void LoopRequest::refuse_failure(const Making& by, loop::Engine& engine, loop::JobId id) const {
-  const loop::Failure failure = engine.failure(id);
-  if (failure == loop::Failure::None) return;
-  if ((failure == loop::Failure::Impossible || failure == loop::Failure::Instantiation) && !engine.faulted() && !by.store->failed())
-    throw LoopRefusal(engine.failureText(id));
-  throw JobError(engine.failureText(id));
 }
 
 std::string LoopRequest::in_job(const std::runtime_error& e) const {
@@ -283,19 +396,10 @@ void LoopRequest::refuse(const std::runtime_error& e) const {
 
 void drop_loop_memory() {
   LoopGpu& g = loop_state();
-  if (!g.device) return;
-#ifdef PLD_LOOP_ENCODER
-  g.encoder.reset();  // and its ring of surfaces
-#endif
-  // Idle memory goes at once only for a lowered limit (gpu.h, Release).
-  const std::array<gpu::Budget*, 3> budgets{&g.device->frameBudget(), &g.device->derivedBudget(), &g.device->residentBudget()};
-  std::array<std::uint64_t, 3> limits;
-  for (std::size_t i = 0; i < budgets.size(); ++i) limits[i] = budgets[i]->limit(), budgets[i]->setLimit(1);
-  // The device's own thread may have the frees in hand: until they are done the memory is not another renderer's to take.
-  const auto until = std::chrono::steady_clock::now() + 1s;
-  while (g.device->reclaim(), g.device->outstanding().pendingFrees && std::chrono::steady_clock::now() < until)
-    std::this_thread::sleep_for(1ms);
-  for (std::size_t i = 0; i < budgets.size(); ++i) budgets[i]->setLimit(limits[i]);
+  const std::lock_guard l(g.requests);
+  if (g.last_request == std::chrono::steady_clock::time_point{}) return;
+  drop_encoders(g);
+  if (empty(g)) g.last_request = {};
 }
 
 }  // namespace palladion::daemon::jobs::detail

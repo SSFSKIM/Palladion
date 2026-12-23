@@ -139,8 +139,9 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
     return result;
   }
   const auto frame = runs_[pos].first;
+  result->name = "scene frame " + std::to_string(frame);
   auto refuse = [&](const std::string& why) {
-    result->refusal = "scene frame " + std::to_string(frame) + ": " + why;
+    result->refusal = result->name + ": " + why;
     return result;
   };
   if (frame < 0 || frame >= workers_->scene->duration()) return refuse("outside package duration");
@@ -183,12 +184,13 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
       if (node.kind->id == "engine.view3d" && !data.view)
         data.view = std::make_shared<const view3d::FrameData>(description, settings, resources, *store_);
     }
+    if (data.view) result->residents = data.view->residents();
     // A held overlay folds with half the general fold's record per pixel. Without bounds a moving view folds whole.
     const auto bounds = data.view && bounds_ == ViewBounds::Swept ? view3d::footprint(data.view) : regions::Footprint{};
     result->context = std::make_shared<const regions::FrameContext>(description, settings, std::move(resources),
                                                                    std::move(data), bounds, true);
   } catch (const std::exception& e) {
-    // acquire_mesh names the content. Add its package draw(s) to the
+    // The mesh's loader names the content. Add its package draw(s) to the
     // diagnostic only; never use diagnostic text to decide what to run.
     std::string why = e.what();
     const auto& draws = description->scene3->draws;

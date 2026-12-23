@@ -110,7 +110,7 @@ import palladion.gpu.bump;
     ]:
         resolve = replace(resolve, before, after)
     emit("view_resolve", "#define VIEW_RESOLVE\n" + resolve)
-    for name in ("tail_order", "tail_route", "tail_enqueue", "resolve_pixel", "resolve_store",
+    for name in ("tail_order", "fours_order", "tail_route", "tail_enqueue", "resolve_pixel", "resolve_store",
                  "pixels", "lists", "samples"):
         emit(name, (here / f"{name}.slang").read_text())
     shallow = resolve[:resolve.index("// A 32-lane group")] + '#include "pixels.slang"\n'
@@ -123,7 +123,7 @@ import palladion.gpu.bump;
     tail = (here / "tail.slang").read_text()
     for limit in (32, 128, 512, 4096):
         emit(f"view_tail_{limit}", f"#define TAIL_LIMIT {limit}u\n" + tail)
-    emit("view_tail_parallel32", "#define TAIL_LIMIT 32u\n#define TAIL_PARALLEL32\n" + tail)
+    emit("view_tail_parallel32", (here / "tail_fours.slang").read_text())
 
 
 if __name__ == "__main__":
