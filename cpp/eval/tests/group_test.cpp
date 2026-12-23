@@ -231,6 +231,27 @@ TEST(Groups, AClipAndAMaskMayFollowTheBoxOfTheirGroup) {
   }
 }
 
+// A group whose content only a picture shows keeps that content's box; the picture painted in its place has none.
+TEST(Groups, ASourceCountsInItsGroupsBoxAndAWholePictureDoesNot) {
+  Package s;
+  const auto g = s.group();
+  const auto ink = part(s, square(s, g), S::Part::Source);
+  s.base(ink, P::Translation, constant({5, 0, 0}));
+  s.base(s.whole_picture(g, s.soft_picture(ink, {1, 1})), P::Translation, constant({-20, 0, 0}));
+  auto r = std::make_unique<S::ReadT>();
+  r->node = g;
+  r->channel = S::ReadChannel::PointsBox;
+  s.pkg->composition->reads.push_back(std::move(r));
+  const auto follower = square(s, 0);
+  s.base(follower, P::Translation, expr({s.b.read(0).id, s.b.constant(0).id, s.b.constant(0).id}));
+  s.t().root = s.frames(1);
+  const auto b = build(s);
+  ASSERT_TRUE(b);
+  const auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  EXPECT_EQ(e->evaluate(0).nodes[follower].world[12], 4);  // the ink's lowest x
+}
+
 TEST(Groups, WhatCannotBeIsRefusedByName) {
   struct Case {
     const char* name;
