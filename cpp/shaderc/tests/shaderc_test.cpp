@@ -36,7 +36,7 @@ struct Grade : IFrameEffect {
         const float v = saturate(1.0 - p.amount * dot(at.position, at.position) * 0.02);
         const float4 t = p.paper.SampleLevel(p.smp, at.position, 0.0);
         float3 c = pow(max(colour.rgb, 0.0) * v + 0.001, p.gamma) * cell(at.position);
-        for (int k = 0; k < p.kinds[1]; ++k) c = mul(p.turn, c) + p.ink * random(seed, k, int3(at.pixel, 0));
+        for (int k = 0; k < min(p.kinds[1], 16); ++k) c = mul(p.turn, c) + p.ink * random(seed, k, int3(at.pixel, 0));
         return float4(c * t.rgb, colour.a);
     }
 };
@@ -223,6 +223,86 @@ TEST(Shaderc, AShaderReadsOnlyWhatItWasGiven) {
             "");
 }
 
+TEST(Shaderc, EveryLoopIsCountedToALimit) {
+  const auto loop = [](const std::string& body, const std::string& fields = "int n; float x;") { return effect("float4 r = c; bool more = true; float t = 0.0;\n" + body + "\n return r;", fields); };
+  // What a filter, a march and a sum are written as.
+  const std::string fine[] = {
+      "for (int k = 0; k < 8; ++k) r += c * k;",
+      "const int n = min(int(p.x / at.step), 20);\n for (int k = -n; k <= n; ++k) r += c * k;",
+      "for (int i = 0; i < 200 && more; ++i) { t += abs(sin(t * p.x)); more = t < 100.0; r *= 0.99; }",
+      "for (int i = 0; i < 200; ++i) { if (t > 100.0) break; if (r.x < 0.5) { t += 1.0; continue; } t += length(r.xy); }",
+      "for (int i = 0; more; ++i) { if (i >= min(p.n, 64)) break; r = r * 0.9 + c; more = r.x < 3.0; }",
+      "int i = 0; while (i < 10) { r *= 0.9; i += 3; }",
+      "int i = 10; do { r *= 0.9; } while (--i > 0);",
+      "for (uint i = 10u; i > 0u; --i) r *= 0.9;",
+      "for (int i = 0; i != 12; i += 3) r *= 0.9;",
+      "for (float s = 0.0; s < 1.0; s += 0.05) r += c * s;",
+      "for (; t < 10.0; t += max(r.x, 0.01)) r = r * 0.9 + c;",
+      "for (int i = 0; i < 8; ++i) for (int j = i; j >= 0; --j) for (int k = 0; k <= i + j; ++k) r += c * k;",
+      "for (int i = 0; i < 6; ++i) { if (r.x > 0.5) return r; r = r * 0.9 + c; }",
+      "for (int y = 0; y < 3; ++y) { for (int i = 0; i < 9; ++i) { if (r.y * i > 4.0) { more = false; break; } r += c; } if (!more) break; }",
+      "for (int i = 0; i < clamp(p.n, 1, 64); ++i) r *= 0.9;",
+      "for (int i = 0; i < int(clamp(r.x, 0.0, 1.0) * 32.0); ++i) r.y *= 0.9;",
+      "for (int i = 0; i < (p.n & 15); ++i) r *= 0.9;",
+      "for (int i = 0; i < at.extent.y / 8; ++i) r = r * 0.9 + c;",
+  };
+  for (const std::string& s : fine) EXPECT_EQ(compiled_says(loop(s)), "") << s;
+  EXPECT_EQ(compiled_says(loop("for (int i = 0; i < p.n; ++i) r *= 0.9;", "[Range(1, 64)] int n;")), "");
+  EXPECT_EQ(compiled_says(loop("const int n = int(ceil(p.x * 3.0));\n for (int i = -n; i <= n; ++i) r *= 0.9;", "[Range(0.0, 9.5)] float x;")), "");
+  // A limit handed to a function: the greatest of what its callers give.
+  const std::string sum = "float sum(float x, int n) { float s = 0.0; for (int i = 0; i < n; ++i) s = s * x + 1.0; return s; }\n";
+  EXPECT_EQ(compiled_says(effect("return c * sum(p.x, 3) * sum(c.x, 60);", "float x; int n;", sum)), "");
+  EXPECT_TRUE(compiled_says(effect("return c * sum(p.x, 3) * sum(c.x, p.n);", "float x; int n;", sum)).starts_with("look.slang:2: goes round a loop more than"));
+  // What may not end.
+  const auto refused = [&](const std::string& body, const std::string& what, std::uint32_t line = 6) {
+    const std::string s = compiled_says(loop(body));
+    EXPECT_TRUE(s.starts_with("look.slang:" + std::to_string(line) + ": ")) << body << "\n" << s;
+    EXPECT_NE(s.find(what), s.npos) << body << "\n" << s;
+  };
+  const std::string uncounted = "a loop that nothing counts", unlimited = "give what it counts to a greatest value";
+  refused("for (int i = 0; i < 8; ++i) for (int j = 0; j < 8; ++j) if (r.x * j > 2.0) i = 0; else r = r * 0.9 + c;", uncounted);
+  refused("for (int i = 0; i < 8; i += p.n) r = r * 0.9 + c;", uncounted);
+  refused("int m = 4; for (int i = 0; i < m; ++i) { r = r * 0.9 + c; if (r.x > 0.5) ++m; }", unlimited);
+  refused("uint i = uint(p.n); do { r = r * 0.9 + c; } while (i-- > 0u);", unlimited);
+  refused("for (int i = 0; i < 8; ++i) { if (r.x > 0.5) { --i; r.x -= 0.1; } r = r * 0.9 + c; }", uncounted);
+  refused("while (more) { r *= 0.9; more = r.x > 0.1; }", uncounted);
+  refused("while (t < 100.0) t += r.x * p.x;\n r *= t;", uncounted);
+  refused("for (int i = 0; i < 8;) { r = r * 0.9 + c; if (r.x > 0.5) ++i; }", uncounted);
+  refused("for (int i = 0; i < 8 || more; ++i) { r = r * 0.9 + c; more = r.x > 0.5; }", uncounted);
+  refused("for (int i = 0; i < 8; ++i) { r = r * 0.9 + c; if (r.x > 0.5) i = 0; }", uncounted);
+  refused("for (float s = 1.0; s < 100.0; s *= 1.1) r *= 0.9;", uncounted);
+  refused("r *= 0.9;\n for (int i = 0; i < p.n; ++i) r *= 0.9;", unlimited, 7);
+  refused("for (int i = 0; i < int(r.x); ++i) r.y *= 0.9;", unlimited);
+  refused("for (int i = 0; i <= 2147483647; ++i) r = r * 0.9 + c;", unlimited);
+  refused("for (int i = p.n; i < 8; ++i) r = r * 0.9 + c;", unlimited);
+  refused("for (uint i = 9u; i >= 0u; --i) r = r * 0.9 + c;", "a loop");
+  refused("if (p.x > 3.0) { for (uint i = 9u; i >= 0u; --i) r = r * 0.9 + c; }", "a loop");
+  refused("for (int i = 0; i != 10; i += 3) r = r * 0.9 + c;", unlimited);
+  refused("for (float s = 0.0; s < 1000000.0; s += 0.001) r = r * 0.9 + c;", unlimited);
+  // Counts that multiply.
+  const std::string many = compiled_says(loop("for (int i = 0; i < 1000; ++i)\n  for (int j = 0; j < 1000; ++j)\n   r = r * 0.9 + c * i;"));
+  EXPECT_TRUE(many.starts_with("look.slang:8: takes up to ")) << many;
+  EXPECT_NE(many.find("a frame may take seconds"), many.npos) << many;
+  refused("for (int i = 0; i < 100000; ++i)\n  for (int j = 0; j < 100000; ++j)\n   r = r * 0.9 + c * i;", "and may take 1e+09", 8);
+}
+
+TEST(Shaderc, WhatAPixelTakesIsCounted) {
+  const auto counted = [](const std::string& body) {
+    const auto r = client().ask(compile("import palladion.shader;\nstruct E : IFrameFilter {\n struct Params { float x; };\n static float4 eval(Params p, FramePoint at, FrameIn f, uint seed) {\n" + body + "\n }\n};\n", "E"));
+    EXPECT_EQ(said(r->compiled->messages), "") << body;
+    return std::array<std::uint64_t, 2>{r->compiled->operations, r->compiled->texture_reads};
+  };
+  const auto none = counted("return float4(p.x);"), one = counted("return f.load(int2(0));");
+  EXPECT_EQ(none[1], 0u);
+  EXPECT_EQ(one[1], 1u);
+  EXPECT_EQ(counted("float4 s = 0.0; for (int k = -7; k <= 7; ++k) s += f.load(int2(k, 0)); return s;")[1], 15u);
+  EXPECT_EQ(counted("float4 s = 0.0; for (int y = 0; y < 5; ++y) for (int x = y; x < 9; ++x) s += f.load(int2(x, y)); return s;")[1], 45u);  // as if each began at the least
+  EXPECT_EQ(counted("float4 s = 0.0; int k = 4; do { s += f.load(int2(k, 0)); } while (--k > 0); return s;")[1], 4u);
+  const std::uint64_t sum = counted("float v = p.x; for (int k = 0; k < 100; ++k) v = v * v + p.x; return float4(v);")[0] - none[0];
+  EXPECT_GE(sum, 200u);
+  EXPECT_LE(sum, 800u);
+}
+
 TEST(Shaderc, AShaderIsRunBeforeAGpuSeesIt) {
   // Part 3.
   int which = 0;
@@ -243,7 +323,7 @@ TEST(Shaderc, AShaderIsRunBeforeAGpuSeesIt) {
   const std::string low = checked_says(effect("return float4(c.rgb * log(p.x), c.a);", "[Range(0.0, 1.0)] float x;"), {bits(0.5f)});
   found(low, "the logarithm of 0", 5);
   EXPECT_NE(low.find("with x = 0"), low.npos) << low;
-  found(checked_says(effect("float4 r = c;\n for (int k = 0; k != 1000000000; ++k) r = r * 0.5 + c * p.x;\n return r;")), "did not end within", 6);
+  found(checked_says(effect("float4 r = c;\n for (int k = 0; k < 1000000; ++k) r = r * 0.5 + c * p.x;\n return r;")), "did not end within", 6);
   found(checked_says(effect("float w[4] = { 0.0, 1.0, 2.0, 3.0 };\n return c * w[at.pixel.x / 8];")), "of an array of 4", 6);
   found(checked_says(effect("return c * float(uint(at.position.x) & 1u);")), "into a uint, which cannot hold it", 5);
   found(checked_says(effect("return float4(c.rgb, c.a * 1.5);")), "returns an alpha of 1.5; it is 0 to 1", 3);
@@ -269,7 +349,7 @@ TEST(Shaderc, AFilterReadsNoFurtherThanItSays) {
   // Part 5.
   const std::string text =
       "import palladion.shader;\nstruct E : IFrameFilter {\n struct Params { float x; };\n static float4 eval(Params p, FramePoint at, FrameIn f, uint seed) {\n"
-      "  float4 s = 0.0; const int n = int(p.x / at.step);\n  for (int k = -n; k <= n; ++k) s += f.load(int2(k, 0));\n  return s / float(2 * n + 1);\n }\n};\n";
+      "  float4 s = 0.0; const int n = min(int(p.x / at.step), 64);\n  for (int k = -n; k <= n; ++k) s += f.load(int2(k, 0));\n  return s / float(2 * n + 1);\n }\n};\n";
   EXPECT_EQ(checked_says(text, {bits(0.25f)}, 12), "");  // a quarter of a unit of 8 is 11.25 pixels of 360
   const std::string s = checked_says(text, {bits(0.25f)}, 6);
   EXPECT_NE(s.find("reads a pixel 11 away, and its reach there is 6"), s.npos) << s;
@@ -297,7 +377,7 @@ TEST(Shaderc, TheRunIsTheArithmeticOfTheShader) {
   Fault why;
   const auto m = parse(code, why);
   ASSERT_TRUE(m);
-  const Given given{18, 18, {}};
+  const Given given{18, 18, {}, {}};
   Runner runner(*m, given);
   std::vector<std::uint32_t> push = {0, 0, 16, 16, 16, 16, 0, 0};
   for (int k = 1; k <= 9; ++k) push.push_back(bits(float(k)));

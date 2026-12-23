@@ -40,7 +40,7 @@ struct Grade : IFrameEffect {
 struct Smear : IFrameFilter {
     struct Params { float radius; };
     static float4 eval(Params p, FramePoint at, FrameIn frame, uint seed) {
-        const int n = int(p.radius / at.step);
+        const int n = min(int(p.radius / at.step), 64);
         float4 s = 0.0;
         for (int k = -n; k <= n; ++k) s += frame.load(int2(k, 0));
         return s / float(2 * n + 1);
@@ -106,6 +106,8 @@ TEST(ShaderStage, AScenesShadersAreCompiledIntoItsPackage) {
   EXPECT_EQ(paper.type_name()->str(), "Paper");
   EXPECT_EQ(smear.point(), At::FrameFilter);
   EXPECT_EQ(paper.source()->index(), smear.source()->index());  // one text
+  EXPECT_GT(paper.operations(), 0u);
+  EXPECT_GT(smear.texture_reads(), 1u);  // each loop at its limit
   std::set<std::string> codes;
   for (const auto* b : *pkg.baked()->shaders())
     for (const auto* code : *b->codes()) {

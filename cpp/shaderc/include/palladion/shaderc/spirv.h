@@ -68,6 +68,15 @@ std::optional<Module> parse(std::span<const std::uint32_t> words, Fault& error, 
 struct Given {
   std::uint32_t handles_from = 0, handles_to = 0;
   std::vector<std::string> engine_files;  // beside the wrapper made for the shader
+  /// A leaf of the pushed block that is a number of this kind between these, whatever the scene gives.
+  struct Held {
+    std::uint32_t leaf = 0;
+    Type::Kind kind = Type::Float;
+    bool is_signed = false;
+    double low = 0, high = 0;
+  };
+  std::vector<Held> held;
+  static constexpr double kMostExtent = 32768;  // of a texture or a picture on any device, in texels
 
   bool is_engines(const std::string& file) const {
     return file.empty() || file.ends_with("pld_wrapper.slang") || std::find(engine_files.begin(), engine_files.end(), file) != engine_files.end();
@@ -78,6 +87,21 @@ struct Given {
 /// handles there; nothing else that differs from one place it runs to another, nothing of a neighbouring pixel, no memory
 /// it shares, no bits of a handle, and no value that was never set.
 std::vector<Fault> scan(const Module& module, const Given& given);
+
+/// What one pixel or texel can take at most, each loop going round as often as its text allows. Every loop has to be counted
+/// by a step in one direction towards a limit with a greatest value, whatever the shader is given and reads: such a shader
+/// ends. Of a module that scan() found nothing in.
+struct Work {
+  /// A loop's most rounds, and one pixel's operations above which its author is advised, and above which it is refused. At
+  /// 1920 x 1080 the first is around a second a frame on an L4, the second minutes.
+  static constexpr double kMostRounds = 1 << 20, kAdvised = 2.5e6, kMost = 1e9;
+  static constexpr double kReadAsOperations = 32;
+
+  std::uint64_t operations = 0;  // on one number, in additions
+  std::uint64_t reads = 0;       // of a texel, or of the few a sampler joins
+  std::vector<Fault> faults, advice;
+};
+Work work(const Module& module, const Given& given);
 
 /// The words to ship: without names, lines and files, and with no product and sum contracted into one rounding.
 std::vector<std::uint32_t> shipped(const Module& module);

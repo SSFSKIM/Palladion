@@ -38,6 +38,8 @@ table Compiled {
   codes:[Code];     // none where a message is an error
   line:uint;        // where the first file declares the type; 0 where it does not say
   examined:[ubyte]; // the SPIR-V that was read, with its lines, for Check: its values are pushed, whatever `codes` do
+  operations:ulong; // the most one pixel or texel can take (BakedShader)
+  texture_reads:ulong;
 }
 
 /// What a shader is tried on.

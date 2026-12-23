@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <map>
@@ -290,36 +291,26 @@ class Job {
     return all;
   }
 
+  static constexpr SlangInt kShipped = 0, kMetal = 1, kPlain = 2;  // the session's targets
   std::string emit(slang::IComponentType* program, SlangInt target) {
     ComPtr<slang::IBlob> code, d;
     program->getEntryPointCode(0, target, code.writeRef(), d.writeRef());
     take(d);
-    if (!code && out_->messages.empty()) say(target ? "gives no Metal code" : "gives no SPIR-V");
+    if (!code && out_->messages.empty()) say(target == kMetal ? "gives no Metal code" : "gives no SPIR-V");
     return blob_text(code);
   }
 
-  std::string metal_text(slang::IComponentType* program) {
-    auto before = std::exchange(out_->messages, {});
-    std::string text = emit(program, 1);
-    if (!out_->messages.empty() && out_->messages[0]->error) text.clear();
-    out_->messages = std::move(before);
-    return text;
-  }
-
-  void code() {
-    const Block block = block_of(out_->fields);
-    const auto pushed = linked(false);
-    const auto shipping = !block.far ? pushed : linked(true);
-    if (!pushed || !shipping) return;
-    out_->kernel = kernel_name(point_, format_);
-    // Metal's text beside the SPIR-V, in a child: the compiler is one thread's.
-    int fd[2] = {-1, -1};
-    pid_t metal = -1;
-    if (q_.metal && ::pipe(fd) == 0) {
-      metal = ::fork();
-      if (metal == 0) {
+  /// The code for one target, made in a child beside this process's own: the compiler is one thread's. Its messages stay
+  /// there, as the SPIR-V made here has the same.
+  class Beside {
+   public:
+    Beside(Job& job, slang::IComponentType* program, SlangInt target) : job_(job), program_(program), target_(target) {
+      int fd[2];
+      if (::pipe(fd)) return;
+      child_ = ::fork();
+      if (child_ == 0) {
         ::close(fd[0]);
-        const std::string text = metal_text(shipping);
+        const std::string text = quietly();
         for (std::size_t k = 0; k < text.size();) {
           const ssize_t n = ::write(fd[1], text.data() + k, text.size() - k);
           if (n <= 0) ::_exit(1);
@@ -328,19 +319,80 @@ class Job {
         ::_exit(0);
       }
       ::close(fd[1]);
-      if (metal < 0) ::close(fd[0]);
+      if (child_ < 0) ::close(fd[0]);
+      else from_ = fd[0];
     }
-    const std::string spirv = emit(pushed, 0);
-    std::vector<std::uint32_t> words(spirv.size() / 4);
-    std::memcpy(words.data(), spirv.data(), words.size() * 4);
+    ~Beside() { get(); }
+    Beside(const Beside&) = delete;
+
+    /// Empty where there is none.
+    const std::string& get() {
+      if (std::exchange(done_, true)) return text_;
+      if (child_ < 0) return text_ = quietly();  // the machine makes no more processes
+      char some[1 << 16];
+      for (ssize_t n; (n = ::read(from_, some, sizeof some)) > 0;) text_.append(some, std::size_t(n));
+      ::close(from_);
+      int status = 0;
+      ::waitpid(child_, &status, 0);
+      if (status) text_.clear();
+      return text_;
+    }
+
+   private:
+    std::string quietly() {
+      auto before = std::exchange(job_.out_->messages, {});
+      std::string text = job_.emit(program_, target_);
+      if (std::any_of(job_.out_->messages.begin(), job_.out_->messages.end(), [](const auto& m) { return m->error; })) text.clear();
+      job_.out_->messages = std::move(before);
+      return text;
+    }
+
+    Job& job_;
+    slang::IComponentType* program_;
+    SlangInt target_;
+    pid_t child_ = -1;
+    int from_ = -1;
+    bool done_ = false;
+    std::string text_;
+  };
+
+  static std::vector<std::uint32_t> words_of(const std::string& bytes) {
+    std::vector<std::uint32_t> words(bytes.size() / 4);
+    std::memcpy(words.data(), bytes.data(), words.size() * 4);
+    return words;
+  }
+
+  void code() {
+    const Block block = block_of(out_->fields);
+    const auto pushed = linked(false);
+    const auto shipping = !block.far ? pushed : linked(true);
+    if (!pushed || !shipping) return;
+    out_->kernel = kernel_name(point_, format_);
+    std::optional<Beside> metal;
+    if (q_.metal) metal.emplace(*this, shipping, kMetal);
+    Beside plain(*this, pushed, kPlain);
+    const std::string spirv = emit(pushed, kShipped);
+    const std::vector<std::uint32_t> words = words_of(spirv);
     Fault why;
     std::optional<Module> m;
     if (!words.empty()) {
       m = parse(words, why);
       if (!m) fault(why);
     }
-    if (m)
-      for (const Fault& f : scan(*m, given(block))) fault(f);
+    if (m) {
+      const Given with = given(block);
+      const std::vector<Fault> faults = scan(*m, with);
+      for (const Fault& f : faults) fault(f);
+      const auto loops = faults.empty() ? parse(words_of(plain.get()), why, true) : std::nullopt;
+      if (loops) {
+        const Work all = work(*loops, with);
+        for (const Fault& f : all.faults) fault(f);
+        for (const Fault& f : all.advice) fault(f, false);
+        out_->operations = all.operations, out_->texture_reads = all.reads;
+      } else if (faults.empty()) {
+        fault(why);
+      }
+    }
     const auto push = [&](bool metal_code, std::string_view code) {
       auto c = std::make_unique<wire::CodeT>();
       c->metal = metal_code;
@@ -351,26 +403,13 @@ class Job {
     if (m) {
       out_->examined.assign(spirv.begin(), spirv.end());
       if (block.far) {
-        const std::string far = emit(shipping, 0);
-        words.resize(far.size() / 4);
-        std::memcpy(words.data(), far.data(), words.size() * 4);
-        if (auto p = parse_any(words)) push(false, as_bytes(shipped(*p)));
+        if (auto p = parse_any(words_of(emit(shipping, kShipped)))) push(false, as_bytes(shipped(*p)));
       } else {
         push(false, as_bytes(shipped(*m)));
       }
     }
-    if (metal > 0) {
-      std::string text;
-      char some[1 << 16];
-      for (ssize_t n; (n = ::read(fd[0], some, sizeof some)) > 0;) text.append(some, std::size_t(n));
-      ::close(fd[0]);
-      int status = 0;
-      ::waitpid(metal, &status, 0);
-      if (status) text.clear();
-      if (text.empty()) say(kNoMetal);
-      else push(true, "#pragma METAL fp contract(off)\n" + text);
-    } else if (q_.metal) {  // the machine makes no more processes
-      if (const std::string text = metal_text(shipping); text.empty()) say(kNoMetal);
+    if (metal) {
+      if (const std::string& text = metal->get(); text.empty()) say(kNoMetal);
       else push(true, "#pragma METAL fp contract(off)\n" + text);
     }
   }
@@ -383,19 +422,26 @@ class Job {
     return m;
   }
 
-  void fault(const Fault& f) {
-    if (f.at.file.empty()) say(f.what);
-    else say(f.what, f.at.file, f.at.line);
+  void fault(const Fault& f, bool error = true) {
+    if (f.at.file.empty()) say(f.what, {}, 0, error);
+    else say(f.what, f.at.file, f.at.line, error);
   }
 
- public:
-  static Given given(const Block& b) {
-    Given g{b.handles_from(), b.leaves(), {}};  // with the output and the frame
+  Given given(const Block& b) const {
+    Given g{b.handles_from(), b.leaves(), {}, {}};  // with the output and the frame
     for (const EngineModule& m : modules()) g.engine_files.emplace_back(m.path);
+    // The wrapper's words but the seed are pixels.
+    for (std::uint32_t k = 0; k < kWrapperWords; ++k)
+      if (k != 6) g.held.push_back({k, Type::Int, false, 0, Given::kMostExtent});
+    std::uint32_t at = kWrapperWords;
+    for (const auto& f : out_->fields) {
+      if (f->type > kBool) continue;
+      for (std::uint32_t k = 0; k < std::uint32_t(f->size) * f->elements; ++k, ++at)
+        if (f->ranged) g.held.push_back({at, f->type == kFloat ? Type::Float : Type::Int, f->type == kInt, f->type == kFloat ? f->low : std::floor(f->low), f->type == kFloat ? f->high : std::ceil(f->high)});
+    }
     return g;
   }
 
- private:
   static constexpr const char* kNoMetal = "does not compile for Metal, and does for Vulkan";
   static constexpr const char* kSlope = "takes a derivative (ddx, Sample), and neighbouring pixels are not together where it runs; what a pixel covers is passed in, for SampleGrad or resolved()";
 
@@ -484,14 +530,21 @@ Compiler::Compiler() : files_(std::make_unique<Files>()) {
   std::vector<slang::CompilerOptionEntry> options = {on(O::Optimization, SLANG_OPTIMIZATION_LEVEL_HIGH), on(O::VulkanUseEntryPointName, 1),
                                                      on(O::DebugInformation, SLANG_DEBUG_INFO_LEVEL_MINIMAL), on(O::EnableMachineReadableDiagnostics, 1),
                                                      on(O::LineDirectiveMode, SLANG_LINE_DIRECTIVE_MODE_NONE), never_set};
-  slang::TargetDesc targets[2] = {};
+  // The third is for work() alone: what makes SPIR-V small drops a loop without an end and all after it, and in Metal's text
+  // that loop stands.
+  slang::CompilerOptionEntry plain = on(O::Optimization, SLANG_OPTIMIZATION_LEVEL_NONE);
+  slang::TargetDesc targets[3] = {};
+  targets[2].format = SLANG_SPIRV;
+  targets[2].profile = global_->findProfile("spirv_1_5");
+  targets[2].compilerOptionEntries = &plain;
+  targets[2].compilerOptionEntryCount = 1;
   targets[0].format = SLANG_SPIRV;
   targets[0].profile = global_->findProfile("spirv_1_5");
   targets[1].format = SLANG_METAL;
   const char* here = "";
   slang::SessionDesc d = {};
   d.targets = targets;
-  d.targetCount = 2;
+  d.targetCount = 3;
   d.searchPaths = &here;
   d.searchPathCount = 1;
   d.fileSystem = files_.get();

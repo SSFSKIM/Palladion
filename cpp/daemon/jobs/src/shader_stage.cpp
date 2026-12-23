@@ -174,6 +174,8 @@ bool ShaderStage::write(ir::PackageBuild& build, ir::Diagnostics& d) {
       r.source = std::make_unique<S::ResourceRef>(x.source);
       r.type_name = x.type;
       r.point = S::ShaderPoint(c.point);
+      r.operations = c.operations;
+      r.texture_reads = c.texture_reads;
       for (const auto& f : c.fields) {
         auto& o = *r.fields.emplace_back(std::make_unique<S::ShaderFieldT>());
         o.name = f->name, o.type = S::ShaderFieldType(f->type), o.size = f->size, o.elements = f->elements, o.color = f->color;
