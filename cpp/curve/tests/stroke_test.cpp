@@ -268,18 +268,45 @@ TEST(Stroke, AMiterBetweenACurveAndALineUsesTheTrueTangent) {
 
 namespace {
 
+// An outline of lines and quadratics as lines, sixteen for a quadratic.
+Path unbent(const Path& p) {
+  Path out;
+  const Point* q = p.points().data();
+  Point at{};
+  for (Verb v : p.verbs()) {
+    if (v == Verb::Close) out.close();
+    else if (v == Verb::Move) out.move_to(at = *q++);
+    else if (v == Verb::Line) out.line_to(at = *q++);
+    else {
+      EXPECT_EQ(v, Verb::Quad);
+      for (int k = 1; k <= 16; ++k) {
+        const double t = k / 16.0, u = 1 - t, a = u * u, b = 2 * u * t, c = t * t;
+        out.line_to({float(a * at.x + b * q[0].x + c * q[1].x), float(a * at.y + b * q[0].y + c * q[1].y)});
+      }
+      at = q[1], q += 2;
+    }
+  }
+  return out;
+}
+
 // The butt-capped stroke of curve c, r wide each side, at tolerance tol, against the true one:
 // every vertex is finite; the outline's edges stay within tol of the true stroke; every point
 // farther than tol from it is outside; and every point on a normal within r - tol of the curve
 // is inside unless it lies within tol of the true stroke's edge (near the cusp of an inner
 // offset, or at a cusp of the curve, the true stroke is thinner than that around its normals).
+void expect_true_stroke(const Curve& c, double r, float tol, const std::string& what, bool curves);
 void expect_true_stroke(const Curve& c, double r, float tol, const std::string& what) {
+  for (bool curves : {false, true}) expect_true_stroke(c, r, tol, what + (curves ? ", with curves" : ""), curves);
+}
+void expect_true_stroke(const Curve& c, double r, float tol, const std::string& what, bool curves) {
   const double e = tol * 1.01;
   Path p;
   p.move_to(c.q[0]);
   if (c.q.size() == 3) p.quad_to(c.q[1], c.q[2]);
   else p.cubic_to(c.q[1], c.q[2], c.q[3]);
-  Path s = stroke(p, style(float(2 * r), Cap::Butt, Join::Miter), tol);
+  const uint32_t open = 0;
+  Path s = curves ? unbent(stroke_outline(p, {&open, 1}, 0, style(float(2 * r), Cap::Butt, Join::Miter), tol))
+                  : stroke(p, style(float(2 * r), Cap::Butt, Join::Miter), tol);
   const TrueStroke truth(c, r);
   const auto& pts = s.points();
   ASSERT_FALSE(pts.empty()) << what;
@@ -866,7 +893,7 @@ TEST(StrokeOutline, EndsMeetByTheirDistanceNotByWhereTheGridLies) {
   const uint32_t yes = 1, no = 0;
   const float step = 1.0f / 256;
   auto ring = [](float x, float gap) { return line({{x, 0}, {x + 64, 0}, {x + 64, 64}, {x, 64}, {x + gap, gap}}); };
-  auto out = [&](const Path& p, uint32_t bit, float closing) { return stroke_outline(p, {&bit, 1}, closing, st, 1e-3f); };
+  auto out = [&](const Path& p, uint32_t bit, float closing) { return stroke_outline(p, {&bit, 1}, closing, st, 1e-3f, false); };
   // A gap of 1/1024 px across a boundary of Cairo's grid, and one inside a step: the same outline, moved.
   for (float x : {0.0f, 1.0f / 512 - 1.0f / 2048, 0.125f}) {
     const Path met = line({{x, 0}, {x + 64, 0}, {x + 64, 64}, {x, 64}}, true);
@@ -931,9 +958,77 @@ TEST(Stroke, ATurnThatTakesTooManySegmentsIsRefused) {
   EXPECT_THROW(stroke(p, style(1e14f, Cap::Butt, Join::Miter), 1), std::length_error);
 }
 
-// The bits of the outlines, as the first version of the stroker made them: what draws one outline
-// on two machines or keeps one across versions compares them so.
-TEST(StrokeOutline, TheBitsOfACorpusStay) {
+TEST(StrokeOutline, ItsQuadraticsLieOnTheTrueOffsets) {
+  // Curves of every size and bend, under strokes from thin to wide. Where a whole side is quadratics,
+  // each of their points must lie by the true offset: within a fifth of the tolerance, but for what
+  // measuring only a step's middle can overlook.
+  Lcg next{5};
+  const double tol = 0.05;
+  int fitted = 0;
+  size_t quads = 0;
+  for (int k = 0; k < 1500; ++k) {
+    const double size = std::pow(10, next(0, 2.7)), r = std::pow(10, next(-0.5, 1.7));
+    Curve c;
+    double along = next(0, 2 * kPi), x = 0, y = 0;
+    c.q.push_back({0, 0});
+    for (int i = k % 3 ? 3 : 2; i; --i) {
+      along += next(-1.2, 1.2);
+      const double leg = size * next(0.1, 1);
+      x += leg * std::cos(along), y += leg * std::sin(along);
+      c.q.push_back({float(x), float(y)});
+    }
+    Path p;
+    p.move_to(c.q[0]);
+    if (c.q.size() == 3) p.quad_to(c.q[1], c.q[2]);
+    else p.cubic_to(c.q[1], c.q[2], c.q[3]);
+    const uint32_t open = 0;
+    const Path s = stroke_outline(p, {&open, 1}, 0, style(float(2 * r), Cap::Butt, Join::Miter), float(tol));
+    const auto lines = std::ranges::count(s.verbs(), Verb::Line);
+    if (lines != 1) continue;  // more than the cap between the sides
+    ++fitted, quads += s.verbs().size() - 3;
+    constexpr int kSamples = 2000;
+    std::vector<double> ox, oy;
+    for (double side : {1.0, -1.0})
+      for (int i = 0; i <= kSamples; ++i) {
+        double px, py, tx, ty;
+        c.at(double(i) / kSamples, px, py, tx, ty);
+        ox.push_back(px - side * r * ty), oy.push_back(py + side * r * tx);
+      }
+    const auto by = [&](int side, double px, double py) {
+      double best = 1e30;
+      for (int i = side * (kSamples + 1), end = i + kSamples; i < end; ++i) {
+        const double ax = px - ox[size_t(i)], ay = py - oy[size_t(i)];
+        const double dx = ox[size_t(i) + 1] - ox[size_t(i)], dy = oy[size_t(i) + 1] - oy[size_t(i)], l = dx * dx + dy * dy;
+        const double h = l > 0 ? std::clamp((ax * dx + ay * dy) / l, 0.0, 1.0) : 0;
+        best = std::min(best, (ax - h * dx) * (ax - h * dx) + (ay - h * dy) * (ay - h * dy));
+      }
+      return std::sqrt(best);
+    };
+    const Point* q = s.points().data();
+    Point at = *q++;
+    int side = 0;
+    double most = 0;
+    for (Verb v : s.verbs()) {
+      if (v == Verb::Line) at = *q++, side = 1;
+      if (v != Verb::Quad) continue;
+      for (int j = 1; j <= 4; ++j) {
+        const double t = j / 4.0, u = 1 - t;
+        most = std::max(most, by(side, u * u * at.x + 2 * u * t * q[0].x + t * t * q[1].x, u * u * at.y + 2 * u * t * q[0].y + t * t * q[1].y));
+      }
+      at = q[1], q += 2;
+    }
+    EXPECT_LE(most, 0.4 * tol) << k;
+  }
+  EXPECT_GT(fitted, 750);
+  EXPECT_LT(quads, size_t(fitted) * 40);
+}
+
+// The bits of the outlines, those of lines as the first version of the stroker made them: what
+// draws one outline on two machines or keeps one across versions compares them so.
+class StrokeBits : public testing::TestWithParam<bool> {};
+INSTANTIATE_TEST_SUITE_P(StrokeOutline, StrokeBits, testing::Bool());
+TEST_P(StrokeBits, OfACorpusStay) {
+  const bool curves = GetParam();
   uint64_t seed = 1, digest = 0xcbf29ce484222325u;
   const auto next = [&](uint32_t n) {
     seed = seed * 6364136223846793005u + 1442695040888963407u;
@@ -969,12 +1064,12 @@ TEST(StrokeOutline, TheBitsOfACorpusStay) {
     }
     const StrokeStyle st{next(40) ? scale * std::ldexp(1 + float(next(8)) / 8, int(next(9)) - 5) : 0, Cap(next(3)), Join(next(3)), float(next(12)) / 2};
     const float tolerance = std::ldexp(scale, -int(next(8)) - 1), closing = next(2) ? unit : unit / 256;
-    const Path out = stroke_outline(p, {&closed, 1}, closing, st, tolerance);
+    const Path out = stroke_outline(p, {&closed, 1}, closing, st, tolerance, curves);
     for (Verb v : out.verbs()) take(uint32_t(v));
     for (Point q : out.points()) take(std::bit_cast<uint32_t>(q.x)), take(std::bit_cast<uint32_t>(q.y));
     outlines += !out.empty(), vertices += out.points().size();
   }
   EXPECT_EQ(outlines, 35231u);
-  EXPECT_EQ(vertices, 11107773u);
-  EXPECT_EQ(digest, 6525383892522557012u);
+  EXPECT_EQ(vertices, curves ? 10632018u : 11107773u);
+  EXPECT_EQ(digest, curves ? 11505336489056258465u : 6525383892522557012u);
 }
