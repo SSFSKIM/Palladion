@@ -410,6 +410,156 @@ TEST(Record, APinRacingADropIsNotRecorded) {
     EXPECT_TRUE(held.expired()) << "the dropped recording holds the range";
 }
 
+// ---- Groups of ranges -----------------------------------------------------------------------------------------------
+
+struct Ranges {
+    std::vector<std::shared_ptr<ResidentRange>> all;
+    Ranges(Device& d, uint32_t n, bool publish = true) {
+        for (uint32_t i = 0; i < n; ++i) {
+            all.push_back(d.allocate(d.residentBudget(), 256, "range " + std::to_string(i)));
+            if (publish) EXPECT_TRUE(all.back()->publish());
+        }
+    }
+};
+std::shared_ptr<Recording> one_pass(Fixture& f) {
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    auto r = f.record(f.admit(), b.build(), {}, false);
+    EXPECT_EQ(r->state(), RecordingState::Recording);
+    return r;
+}
+
+TEST(Group, IsOfByteRangesOfItsDeviceWithMemory) {
+    Fixture f, other;
+    Ranges r(f.d(), 2), theirs(other.d(), 1);
+    std::string why;
+    const auto refused = [&](std::vector<std::shared_ptr<ResidentRange>> of) {
+        why.clear();
+        return f.d().group(of, &why) ? std::string("made") : why;
+    };
+    EXPECT_NE(refused({}).find("names none"), std::string::npos) << why;
+    EXPECT_NE(refused({r.all[0], nullptr}).find("null"), std::string::npos) << why;
+    EXPECT_NE(refused({r.all[0], theirs.all[0]}).find("another device's"), std::string::npos) << why;
+    auto texture = f.d().allocateTexture(f.d().residentBudget(), {Format::R8Unorm, 16, 16, 1, 1, 1, kTexSampled}, "t");
+    EXPECT_NE(refused({texture}).find("'t' is a texture"), std::string::npos) << why;
+    auto g = f.d().group(std::vector{r.all[1], r.all[0], r.all[1]}, &why);
+    ASSERT_TRUE(g) << why;
+    EXPECT_EQ(g->size(), 3u);
+    auto rec = one_pass(f);
+    const auto at = rec->pin(g);
+    ASSERT_EQ(at.size(), 3u);
+    EXPECT_EQ(at[0], rec->pin(r.all[1]).address);
+    EXPECT_EQ(at[1], rec->pin(r.all[0]).address);
+    EXPECT_EQ(at[2], at[0]);
+    auto elsewhere = one_pass(other);
+    EXPECT_TRUE(elsewhere->pin(g).empty());
+    EXPECT_NE(elsewhere->refusal().find("another device's"), std::string::npos) << elsewhere->refusal();
+}
+
+// What is retired is pinned by no recording after, whether the group was found published before or not; the memory stays
+// for the recordings that have it and for the group, and goes with the last of them.
+TEST(Group, ARetiredRangeIsRefusedByNameAndGoesWithItsLastHolder) {
+    Fixture f;
+    Ranges r(f.d(), 3);
+    const auto used = f.d().residentBudget().used();
+    auto g = f.d().group(r.all);
+    auto first = one_pass(f);
+    ASSERT_EQ(first->pin(g).size(), 3u);
+    r.all[1]->retire();
+    auto second = one_pass(f);
+    EXPECT_TRUE(second->pin(g).empty());
+    EXPECT_NE(second->refusal().find("range 'range 1' cannot be pinned: it is retired"), std::string::npos) << second->refusal();
+    r.all.clear();
+    second->drop();
+    EXPECT_EQ(f.d().residentBudget().used(), used) << "the group and the first recording have them";
+    g.reset();
+    EXPECT_EQ(f.d().residentBudget().used(), used) << "the first recording has the group";
+    first->drop();
+    first.reset(), second.reset();
+    f.t->device().reclaim();
+    EXPECT_LT(f.d().residentBudget().used(), used);
+}
+
+// A range that another thread retires while a pin reads the group's: that pin may have it, as one made a moment earlier
+// would, and the next is refused.
+TEST(Group, ARetirementWhileTheRangesAreReadIsSeenByTheNextPin) {
+    Fixture f;
+    Ranges r(f.d(), 2);
+    auto g = f.d().group(r.all);
+    auto rec = one_pass(f);
+    auto& core = detail::coreOf(f.d());
+    core.armPark(detail::Core::ParkPoint::GroupCheck);
+    size_t got = 0;
+    std::thread pinner([&] { got = rec->pin(g).size(); });
+    const bool parked = core.waitParked(detail::Core::ParkPoint::GroupCheck, 5000);
+    if (parked) r.all[0]->retire();
+    core.releasePark(detail::Core::ParkPoint::GroupCheck);
+    pinner.join();
+    ASSERT_TRUE(parked);
+    EXPECT_EQ(got, 2u);
+    auto next = one_pass(f);
+    EXPECT_TRUE(next->pin(g).empty()) << "the group is taken for published after a range of it was retired";
+}
+
+TEST(Group, APinRacingADropIsNotRecorded) {
+    Fixture f;
+    Ranges r(f.d(), 2);
+    auto g = f.d().group(r.all);
+    auto rec = one_pass(f);
+    auto& core = detail::coreOf(f.d());
+    core.armPark(detail::Core::ParkPoint::Pin);
+    size_t got = 1;
+    std::thread pinner([&] { got = rec->pin(g).size(); });
+    const bool parked = core.waitParked(detail::Core::ParkPoint::Pin, 5000);
+    if (parked) rec->drop();
+    core.releasePark(detail::Core::ParkPoint::Pin);
+    pinner.join();
+    ASSERT_TRUE(parked);
+    EXPECT_EQ(got, 0u) << "a pin was recorded on a dropped recording";
+    std::weak_ptr<ResidentGroup> held = g;
+    g.reset();
+    EXPECT_TRUE(held.expired()) << "the dropped recording holds the group";
+}
+
+// A range that is not published yet is asked for at every pin, and its recording waits for its copy as for one pinned by
+// itself; with none left the group is found published.
+TEST(Group, AnUploadingRangeIsPinnedAndAnAllocatedOneRefused) {
+    Fixture f;
+    Ranges r(f.d(), 2, false);
+    ASSERT_TRUE(r.all[0]->publish());
+    auto g = f.d().group(r.all);
+    auto early = one_pass(f);
+    EXPECT_TRUE(early->pin(g).empty());
+    EXPECT_NE(early->refusal().find("'range 1' cannot be pinned: it is neither uploading nor published"), std::string::npos) << early->refusal();
+    ASSERT_TRUE(f.d().stage(r.all[1])->commit());
+    ASSERT_EQ(r.all[1]->state(), RangeState::Uploading);
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    const PassGraph graph = b.build();
+    for (int k = 0; k < 2; ++k) {
+        auto rec = f.record(f.admit(), graph, {}, false);
+        ASSERT_EQ(rec->pin(g).size(), 2u) << rec->refusal();
+        ASSERT_TRUE(Fixture::recordAll(*rec, graph));
+        const Serial s = f.submitAll(rec);
+        ASSERT_TRUE(s) << rec->refusal();
+        EXPECT_LE(r.all[1]->uploadSerial(), s);
+        f.t->complete(s);
+        EXPECT_EQ(r.all[1]->state(), RangeState::Published);
+    }
+}
+
+// However many passes pin a group, a recording keeps it once.
+TEST(Group, IsKeptOnceByARecording) {
+    Fixture f;
+    Ranges r(f.d(), 2);
+    auto g = f.d().group(r.all);
+    auto rec = one_pass(f);
+    ASSERT_EQ(rec->pin(g).size(), 2u);
+    const long holders = g.use_count();
+    for (int k = 0; k < 5; ++k) ASSERT_EQ(rec->pin(g).size(), 2u);
+    EXPECT_EQ(g.use_count(), holders);
+}
+
 TEST(Record, RefusesAGraphThatBreaksARuleNamingIt) {
     Fixture f;
     auto frame = f.admit();
