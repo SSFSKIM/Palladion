@@ -262,7 +262,9 @@ TEST(Turns, AfterAHangUpAShortGrace) {
 // Editors who never stop: the master still gets a turn each time it has waited for `bound`.
 TEST(Turns, AChunkIsNotHeldUpForEver) {
   Queue q({.quiet = kNever, .grace = kNever, .bound = 200ms});
+  const auto began = pd::SteadyClock::now();
   q.do_at_once(kMaster, "chunk", "a1");
+  const auto owed = pd::SteadyClock::now() - began;  // what a1 waited for a thread, which a2 is still owed
   q.ask(kEditor, "edit", "e1");
   q.wait_started("e1");
   q.end("a2");
@@ -278,7 +280,7 @@ TEST(Turns, AChunkIsNotHeldUpForEver) {
     running = next;
   }
   q.end(running);
-  EXPECT_GE(q.started_at("a2") - asked, 200ms);
+  EXPECT_GE(q.started_at("a2") - asked, 200ms - owed);
 }
 
 // An editor who never pauses, with work that needs no device: a master's chunks, one after another on one connection,
