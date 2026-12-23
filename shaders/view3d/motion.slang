@@ -116,8 +116,9 @@ void route(uint2 xy, bool ours, uint i, uint tile) {
         g.seen[1] = 1u;
         g.seen[2] = 1u;
         g.seen[4u + n] = tile;
-        // The report's word for a list past the walk's limit: just before its queues (view.cpp's Report).
-        if (groupLong != 0u) *((uint*)g.queues - 1) = 1u;
+        // The report's word for a list past the walk's limit: just before its queues (view.cpp's Report). The address is
+        // worked out as a number: an L4's driver goes elsewhere for a pointer with a negative index.
+        if (groupLong != 0u) *(uint*)(uint64_t(g.queues) - 4ull) = 1u;
     }
     GroupMemoryBarrierWithGroupSync();
     if (links == 0u || work == 5u) return;

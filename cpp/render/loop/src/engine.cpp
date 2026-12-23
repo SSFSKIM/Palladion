@@ -2491,7 +2491,7 @@ void Engine::execPool(const Effect& e) {
         d.text = desc->name;
         std::vector<Key> wants, over;
         if (refusal.empty()) {
-          const auto shared = sharedKeys(*desc, preset.get(), epoch);
+          const auto shared = sharedKeys(*desc, desc->preset ? desc->preset.get() : preset.get(), epoch);
           for (const auto& [key, above] : shared) wants.push_back(keyOf(key));
           for (const auto& [key, above] : shared) over.push_back(above < wants.size() ? wants[above] : 0);
         }
@@ -2715,7 +2715,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
         c.canonical = ds.canonical.get();
         c.plan = ds.plan.get();
         c.registry = j.job.registry;
-        c.preset = j.job.preset.get();
+        c.preset = ds.preset ? ds.preset.get() : j.job.preset.get();
         c.resolver = rt->resolver.get();
         rt->chooser = std::make_unique<ViewsChooser>(severalSteps(c));
         c.chooser = rt->chooser.get();

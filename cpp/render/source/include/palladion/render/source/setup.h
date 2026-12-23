@@ -44,6 +44,10 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass, c
 std::shared_ptr<const graph::RegistrySnapshot> add_kernels(const graph::RegistrySnapshot&,
                                                            std::shared_ptr<const exprnodes::Package> formulas);
 
+// The registry with the node that a source with TodayRoots::two_views asks for (Parts::two_views). What the two have in
+// common they share, their compiled pipelines too.
+std::shared_ptr<const graph::RegistrySnapshot> add_two_views(const graph::RegistrySnapshot&);
+
 // The registry of a film with passages: with the node that mixes finished pictures (loop/mix.h). It is no part of
 // make_registry's, so what has no passage is drawn from the same registry, under the same preset key, as before there were
 // any; a film's own frames are named by those, whatever its job is drawn with.

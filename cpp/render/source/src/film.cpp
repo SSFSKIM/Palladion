@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "palladion/render/loop/mix.h"
+#include "palladion/render/regions/context.h"
 #include "planned.h"
 
 namespace palladion::render::source {
@@ -89,7 +90,7 @@ FilmSource::Opened FilmSource::open(std::size_t shot) const {
   const auto source = [&](const std::vector<std::int64_t>& frames, Positions positions, std::span<const ir::Hash> keys) {
     return frames.empty() ? nullptr
                           : std::make_shared<PackageSource>(workers, frames, with_.registry, with_.preset, with_.store, with_.roots,
-                                                            ViewBounds::Whole, positions, keys, kept, plans_);
+                                                            ViewBounds::Whole, positions, keys, kept, plans_, with_.flat);
   };
   return {source(s.frames, Positions::Runs, s.keys), source(asked_[shot], Positions::Frames, {})};
 }
@@ -139,6 +140,7 @@ std::shared_ptr<loop::Described> FilmSource::mixed(const Passage& p, std::uint32
   graph::GraphBuilder b(*with_.registry);
   std::array<graph::Input, 2> pictures{graph::Input::absent(), graph::Input::absent()};
   std::vector<std::shared_ptr<const loop::ResidentSet>> residents;
+  std::array<bool, 2> flat{};  // by context: nothing of it is in 3D
   for (const int side : {0, 1}) {
     const std::optional<Mix::Frame>& shown = side ? m.second : m.first;
     if (!shown) continue;
@@ -149,6 +151,7 @@ std::shared_ptr<loop::Described> FilmSource::mixed(const Passage& p, std::uint32
       continue;  // the second is described all the same: its shot is let go of after its last frame
     }
     pictures[side] = graph::Input::of(b.graft(*frame->graph, std::uint32_t(out->contexts.size())));
+    flat[out->contexts.size()] = frame->preset != nullptr;
     out->contexts.push_back(frame->contexts.at(0));
     residents.push_back(frame->residents);
   }
@@ -165,7 +168,14 @@ std::shared_ptr<loop::Described> FilmSource::mixed(const Passage& p, std::uint32
                                    {{pictures[0]}, {pictures[1]}});
   b.picture(mix);
   graph::add_roots(b, mix, with_.roots);
-  out->refusal = plan_into(*out, b.build(), *plans_, *with_.preset, *with_.registry);
+  // One preset for both pictures. A flat one beside one in 3D is still through the shutter, as it is in a job of steps.
+  const std::size_t shown = out->contexts.size();
+  if (with_.flat && std::size_t(std::ranges::count(flat, true)) == shown) out->preset = with_.flat;
+  for (std::size_t i = 0; i < shown && !out->preset; ++i)
+    if (const regions::FrameContext& c = *out->contexts[i]; flat[i])
+      out->contexts[i] = std::make_shared<const regions::FrameContext>(c.description, *with_.preset->table.settings, c.resources,
+                                                                       c.producers, regions::Footprint{}, true);
+  out->refusal = plan_into(*out, b.build(), *plans_, out->preset ? *out->preset : *with_.preset, *with_.registry);
   if (!out->refusal.empty()) out->refusal = out->name + ": " + out->refusal;
   return out;
 }

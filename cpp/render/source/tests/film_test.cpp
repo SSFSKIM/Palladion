@@ -89,7 +89,7 @@ class FilmTest : public ::testing::Test {
     ir::Diagnostics said;
     for (std::int64_t f = first; f < end; ++f) {
       s.frames.push_back(f);
-      s.keys.push_back(scene::sections_digest(*workers.describe(f, eval::Shutter::of(*with.preset->table.settings), said)));
+      s.keys.push_back(scene::sections_digest(*workers.describe(f, {eval::Shutter::of(*with.preset->table.settings)}, said)));
     }
     s.open = [scene] { return std::make_shared<SceneWorkers>(scene); };
     return s;
@@ -342,6 +342,37 @@ TEST_F(FilmTest, ADissolveIsTwoShotsPicturesUnderAMix) {
     EXPECT_EQ(got->residents->size(), 3u);
     if (read) EXPECT_EQ(got->residents, read) << "one set for every frame of the dissolve";
     read = got->residents;
+  }
+}
+
+// Where the shutter is for frames with something in 3D alone (Blur::only_3d): a passage of flat shots is drawn as they are,
+// and a flat picture beside one in 3D is described at the frame's start still, and drawn by the one preset they share.
+TEST_F(FilmTest, AFlatPictureTakesTheShutterOfTheOneBesideIt) {
+  FilmSource::With w = mixing();
+  const auto under = [&](std::uint32_t steps) {
+    schema::PresetT p = graph::builtin_preset("preview", *w.registry).value();
+    p.settings->output_width = 64, p.settings->output_height = 36, p.settings->shutter_steps = steps;
+    return std::make_shared<const graph::ResolvedPreset>(graph::resolve_preset(p, *w.registry, cls, gpu::trace::factsFor(cls)).value());
+  };
+  w.preset = under(8), w.flat = under(1);
+  const Shot flat = shot("flat", flat_shot(13, 14), 0, 0), solid = shot("solid", shot_scene(3, 13, 14), 0, 0);
+  const auto mix = [](std::uint32_t a, std::optional<std::uint32_t> b) {
+    return Mix{Mix::Frame{a, 5}, b ? std::optional(Mix::Frame{*b, 6}) : std::nullopt, {}, 1, 3};
+  };
+  FilmSource film({flat, solid}, w, {{2, {mix(0, {}), mix(0, 0), mix(0, 1), mix(1, 0), mix(1, {})}}});
+  for (std::uint32_t pos = 0; pos < 5; ++pos) {
+    SCOPED_TRACE(pos);
+    const auto d = film.describe(0, pos);
+    ASSERT_TRUE(d->refusal.empty()) << d->refusal;
+    EXPECT_EQ(d->preset, pos < 2 ? w.flat : nullptr);
+    const std::uint32_t steps = pos < 2 ? 1 : 8;
+    EXPECT_EQ(d->plan->context.shutter_steps, steps);
+    for (const auto& c : d->contexts) {
+      EXPECT_EQ(c->settings.shutter_steps, steps);
+      EXPECT_EQ(c->steps(), steps);
+      if (!has_3d(*c->description)) EXPECT_EQ(c->description->overlay.size(), 1u);
+      else EXPECT_EQ(scene::scene3_steps(*c->description), 8u);
+    }
   }
 }
 

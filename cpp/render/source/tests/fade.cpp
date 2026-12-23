@@ -107,7 +107,7 @@ class Program {
     loop::Engine engine(device_, options);
     loop::EngineJob job = f.passages.empty() ? plain_ : mixing_;
     const auto film = std::make_shared<source::FilmSource>(
-        f.shots, source::FilmSource::With{job.registry, job.preset, engine.residents(), {{graph::OutputKind::Rgba8}, false, false}}, f.passages);
+        f.shots, source::FilmSource::With{.registry = job.registry, .preset = job.preset, .store = engine.residents()}, f.passages);
     media::LoopRawSinkOptions raw;
     raw.format = format_;
     raw.deliver = [&](U, std::span<const std::uint8_t> bytes) {

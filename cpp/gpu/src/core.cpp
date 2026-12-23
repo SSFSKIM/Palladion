@@ -4110,7 +4110,8 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
 
 void FrameImpl::unhold(Block* b, bool own) {
     if (--b->holders > 0) {
-        // The frame's own hold is left on a stream region: outgrown, it is room for the growth for a graph that waits.
+        // A recording lets go of a stream region. The frame may hold it alone now, and one that a waiting graph
+        // outgrows is then room in that graph's dry run (placeAt).
         if (waitForGraph && b->kind == MemKind::Stream) dev_->m_.changed();
         return;
     }
