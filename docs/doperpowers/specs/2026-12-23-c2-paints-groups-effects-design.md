@@ -18,6 +18,7 @@ That last point is affordable for a measured reason. On the four reference films
 - [x] (2026-12-22) Architectural review, once. It kept the architecture and corrected isolation and folding, narrow blurs, content of several colours, `plus` over 3D, and what each child closes on.
 - [x] (2026-12-23) `B`'s study on the CPU (`perf/tools/softeffects/README.md`, #777). The method holds on 1,314 blurs of real files. It changed how a kept picture is read, where the narrow method begins, which width decides, and settled the average of several colours.
 - [x] (2026-12-23) `G`: groups, clips, masks and group blends in the reference, on the CPU and in kernels of their own on both backends. The front passes fold and draw them too, so a step with groups no longer goes to the CPU for its size (`g-dispatch.md`, *Groups in the front passes*). What building it changed in section 1 is marked there.
+- [x] (2026-12-23) `B`: blurred pictures and images as paint, on the CPU and in the kernels, their words in the resident store (#876). The four pictures of acceptance 1 take 2.31, 2.66, 1.39 and 1.96 ms of the L4 at 1080p, and 5.65, 7.15, 3.65 and 4.92 ms at 4K. About half is colouring. What was tried to make that cheaper is at the end of section 3.
 
 ## Acceptance
 
@@ -162,6 +163,8 @@ A paint maps a pixel's centre to a coordinate, and the coordinate to a colour.
 - **A tile wholly inside a gradient** is no longer one value. Such tiles have a list of their own: every pixel stored, no coverage read. A sky over a whole 4K frame should cost at most 0.45 ms on the L4.
 - **A gradient on a stroke** is the same paint on the stroke's outline.
 - **Later, on the same record:** grain and the conic gradient. Grain is a function of the place in the object's space and a seed, and by default not of time. Grain that changes every frame makes every row of every frame different, so nothing can be held, repeated or encoded in strips; it would be available by name.
+
+**Tried and dropped: a tile's smooth draws together** (branch `c2/smooth-runs`). Draws that cover a tile and hardly bend over it were drawn at 4 × 4 of its pixels as one run, and every pixel took the cubic through those: 44 to 77% of the draws of three of the four pictures, within 2⁻¹¹. Colouring at 4K went from 4.34 to 3.75 ms for the cell, 1.79 to 1.45 for the lesson, 2.08 to 1.85 for `Anime_Girl.svg` and 2.96 to 2.87 for the landscape, and at 1080p a first form gained nothing. That is a tenth of a frame at best, for a second way to draw every paint, which the CPU has to follow bit by bit. Mixing in binary32 instead of 2⁻²⁴ gave 6% of colouring on two pictures and lost 11% on one. Letting one lane of a subgroup read a draw's row for the others took 50 to 85% longer, since a broadcast costs more than the read. So colouring falls with the number of draws that reach a pixel, not with cheaper draws: kept layers are the way to less.
 
 Values are kept at more than 8 bits up to the output, so whether a dark gradient shows bands is decided there: a dither and 10-bit output are measured beside this work (`C12` design, 4.14, item 2).
 
