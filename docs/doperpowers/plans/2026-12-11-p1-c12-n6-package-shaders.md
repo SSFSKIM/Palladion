@@ -20,7 +20,8 @@ Two things decide whether that is true for an author. **The rules they must know
 - [x] (2026-12-23) M2, the engine's side, on the same branch: the compiler's process, the scan, the run and the build stage.
 - [x] (2026-12-23) M2, the author's side: the Python names (below). Reviewed in two halves; all eighteen findings but one taken (the report when a check runs out of steps is left out: an author can do nothing with it). Its example is `python/palladion/shader/tests/look`, which moves to `examples/` and into `docs/authoring.md` with M3, since nothing draws an effect before that.
 - [x] (2026-12-23) No shader that may not end is built (rule 1), the most a pixel can take is counted, and the textures of a shader with many values are pushed. Reviewed; the findings were in the bound of an `A or B`, in arrays read past their end or unset, and in floats that are none or infinite, and are closed.
-- [ ] M3: written on `c12/n6-draw`; its tests, C5's textures on both backends, the example and the section in `docs/authoring.md` are to come.
+- [x] (2026-12-23) M3 on `c12/n6-draw`: drawn by the frame loop on an L4, on lavapipe and on an M2 Pro. Each picture equals what the checker reads in the same code, within one step of a half (2/256 where a texture is filtered), and is the same drawn whole and in parts. C5's textures and samplers pass on all three. Example `examples/print`, and "A look of your own" in `docs/authoring.md`.
+- [ ] Left of M3: whether a neighbour's frames stall while a package's pipelines are made (below), and values read from memory timed against pushed ones. Both need a quiet L4.
 - [ ] M4 to M6.
 
 ## Measured so far
@@ -38,6 +39,11 @@ Two things decide whether that is true for an author. **The rules they must know
 | The driver's pipeline from new SPIR-V: the vignette / a blur / 18 octaves of noise with a grade | 18 / 19 / 130 ms, medians of 14 | palladion-l4, driver 615.71.10, its disk cache off |
 | Metal's front end from new text, as the layer had it / as Metal 3.0 | 600 to 770 / 60 to 80 ms | mini, M2 Pro, busy |
 | Metal's pipeline from that library | 18 / 25 / 38 ms | same |
+
+| The 8 s film of `examples/print` at 1080p and 30 a second, encoded, whole job: without / with its shaders | 0.19 / 0.47 s, so about 1.2 ms a frame | an L4 beside palladion-l4, load 30, not quiet |
+| The film without shaders, 12 times, while another request draws with shaders the daemon knows / with six it has never seen, one after another | at most 0.22 / 0.33 s; alone at most 0.19 | same |
+
+A video beside new shaders took up to 0.1 s longer, which is about what the driver takes for their pipelines. The compile runs on the request's own thread, so what is shared is the driver or the processor; the machine was busy, so which one is still open.
 
 One target takes about 0.1 s warm on that machine and both by `slangc` 0.84 s. For a light effect, from an edited file to a pipeline, that makes 0.12 s where Vulkan draws and 0.2 s on a Mac; what is left is mostly Slang's front end.
 
@@ -161,6 +167,7 @@ The number and the form are agreed with palladion-architecture-design, whose the
 - **The picture they write is binary16** (`package.picture.v1`), rounded by the form's own function; the output kinds read it beside the composite's own.
 - **Pictures of files are resident textures** in the loop's one store, asked for with the frame's meshes since a frame reads one set. The smaller copies are made by one library (`cpp/render/pictures`) for surfaces and shaders alike. The samplers are the layer's fixed eighteen; `squares` is nearest where enlarged.
 - **`Baked.generator` enters the render epoch of a package's jobs** where it has shaders, all of them: finer than that saves nothing, since another generator comes with another engine build, which changes the epoch anyway.
+- **A lost GPU names the author's shaders**: the daemon writes into its log what it draws with, and a client whose daemon went away reads there whether the GPU was lost and with which shaders.
 - **The checker's comparison with the GPU, and the cost on that machine, wait for M4**, whose probe needs the same small target. No picture waits for them. That a backend draws what the checker's run gives is a test of the engine's, on every host.
 
 **M4. Specialised forms.** The frame effect inside the encode, the choice of rule 4, and its record. *Done when* both forms give the same bytes on every device class, and the chosen one is the faster of the two on the L4 and the mini for a light effect and for one that needs many registers.
