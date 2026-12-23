@@ -4,7 +4,7 @@
 // run it alone on the machine, with the clocks held (tools/measure
 // --hold-clocks), without validation (PALLADION_GPU_NO_VALIDATION=1).
 //
-//   pld-n5-compose-times LAPS PACKAGES|- [CAPTURE...|knot:POINTS[xCOPIES]...|paint:NAME|FILE.draws|FILE.blurs...]
+//   pld-n5-compose-times LAPS PACKAGES|- [CAPTURE...|knot:POINTS[xCOPIES]...|paint:NAME|FILE.draws|FILE.blurs|FILE.wire...]
 //
 // A knot is a line of POINTS turning about inside 40 pixels, so all of it is in
 // a few tiles: the front passes' slowest kernel. COPIES of it are apart.
@@ -27,6 +27,7 @@
 #include "palladion/gpu/testkit.h"
 #include "paint_scenes.h"
 #include "video_frames.h"
+#include "wire_file.h"
 
 using namespace palladion::render::coverage2d;
 namespace graph = palladion::graph;
@@ -173,6 +174,12 @@ int main(int argc, char** argv) try {
       for (const auto size : kSizes)
         measure(file.substr(file.rfind('/') + 1), palladion::render::coverage2d::testing::blurs_frame(blurs, int(size.width), int(size.height)), size,
                 [](const palladion::ir::Hash&) { return std::span<const uint8_t>{}; }, 1);
+      continue;
+    }
+    if (file.ends_with(".wire")) {
+      const auto wire = palladion::render::coverage2d::testing::read_wire(file);
+      for (const auto size : kSizes)
+        measure(file.substr(file.rfind('/') + 1), wire.frame, {uint32_t(wire.width(int(size.height))), size.height}, wire.resources(), 1);
       continue;
     }
     const corpus::Corpus input(file);
