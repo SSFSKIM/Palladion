@@ -51,8 +51,8 @@ class Readout(Owner):
     ends with a space there is a space, and where it does not, the parts touch.
 
     A number that follows a value states how far it goes, `value_range=(low, high)`: the line keeps
-    the room of its widest value and is placed by that room. A number keeps its left edge, and what
-    comes after it moves only where the count of its digits changes. `readout[0]`, `readout[1]`, ...
+    the room of its widest value and is placed by that room. Its digits have one width, so the number
+    and what comes after it move only where the count of its digits changes. `readout[0]`, `readout[1]`, ...
     are the parts, each animated by itself; to change a value animate the tracker it reads.
 
     The strings are as large as the first number, equation or text given with them, or of

@@ -12,7 +12,7 @@ import palladion as P
 from palladion.animation.tests.conftest import pld_ir  # noqa: F401
 from palladion.animation.tests.test_transform_owned_build import _run
 from palladion.ir.diagnostics import DiagnosticError
-from palladion.layout.rooms import changing
+from palladion.layout.rooms import changing, set_evenly
 from palladion.layout.tests.test_group_items import centre, handed
 from palladion.layout.tests.test_item_animations import drawn, films, same_picture  # noqa: F401
 from palladion.layout.tests.test_number_items import measured, read  # noqa: F401
@@ -71,6 +71,12 @@ def laid_out(r, items):
     return P.Flex(items[0], P.Flex(*items[1:], direction="column", gap=.1), gap=.3, align=align)
 
 
+def alone(m):
+    """An item outside any layout, its numbers' digits of one width as a layout sets them."""
+    set_evenly(m)
+    return m
+
+
 def leaf_slots(box) -> np.ndarray:
     """The slot of each item that is no layout itself, where the scene has it."""
     slots = box.base_slots()
@@ -119,7 +125,7 @@ def test_everything_drawn_at_any_value_is_in_a_slot_and_where_it_is_read(seed, f
     box.scale(size).rotate(turn).shift((.4, -.3, 0))
     _, w, free = made()
     for m, x in zip(free, items, strict=True):
-        m.scale(size).rotate(turn).move_to(centre(x))
+        alone(m).scale(size).rotate(turn).move_to(centre(x))
     same_picture(films(sweep(v), box), films(sweep(w), *free))
 
 
@@ -178,7 +184,7 @@ def pair(make, r=None):
 
     v, w = P.ValueTracker(5.), P.ValueTracker(5.)
     box = P.Flex(*items(v), direction="column", gap=.3).shift((-1.5, .3, 0))
-    free = P.VGroup(*[m.move_to(centre(x)) for m, x in zip(items(w), box, strict=True)])
+    free = P.VGroup(*[alone(m).move_to(centre(x)) for m, x in zip(items(w), box, strict=True)])
     return (box, v), (free, w)
 
 
@@ -319,7 +325,7 @@ def test_the_layout_moves_after_a_readout_in_it_was_transformed(films) -> None: 
 @changing_items
 def test_it_leaves_the_flow_and_joins_again(make, films) -> None:  # noqa: F811
     v, w = P.ValueTracker(5.), P.ValueTracker(5.)
-    item, words, free = make(v).shift((1, 2, 0)), P.Text("words"), make(w).shift((1, 2, 0))
+    item, words, free = make(v).shift((1, 2, 0)), P.Text("words"), alone(make(w).shift((1, 2, 0)))
     row = P.Flex(item, words, gap=.2)
     laid, at, middle = leaf_slots(row), (read(item), read(words)), centre(P.Flex(P.Text("words"))[0])
     row.layout(item, in_flow=False)
@@ -357,7 +363,7 @@ def test_a_changing_number_added_to_an_item_gives_it_a_room() -> None:
     g.add(n)
     after = leaf_slots(row)
     assert after[0][2] - after[0][0] > before[0][2] - before[0][0] + .5
-    assert read(n)[0] - read(g[1])[2] == pytest.approx(.3, abs=1e-6)
+    assert read(n)[0] - read(g[1])[2] == pytest.approx(.3, abs=.01)  # as near as a 5 is to the edge of its slot
     g.remove(n)
     np.testing.assert_allclose(leaf_slots(row), before, atol=1e-6)
 

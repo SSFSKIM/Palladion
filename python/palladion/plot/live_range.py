@@ -26,8 +26,11 @@ class LiveRange:
     move several axes together. low and high are expressions, never Python numbers.
 
     The axis chooses round numbers for what it shows. A stop may give its step, as an
-    ordinary range does, and then every stop does: LiveRange((0, 8, 2), (3, 6, 1)). The
-    numbers are written as `numbers=` says, by a function of the value too:
+    ordinary range does, and then every stop does: LiveRange((0, 8, 2), (3, 6, 1)). The steps
+    are counted where an ordinary range counts them, from 0 where it holds 0 and else from its
+    low end: (1, 9, 2), (1, 5, 1) shows 1 3 5 7 9, then 1 2 3 4 5. Where the stops have no such
+    grid in common, as (1, 9, 2), (2, 10, 2), they are counted from 0: 2 4 6 8. The numbers
+    are written as `numbers=` says, by a function of the value too:
     numbers=(P.multiples_of(P.PI, r"\\pi"), True).
     """
 
@@ -150,7 +153,7 @@ class _Given:
     FADE = .1  # of a move
     GRID = np.linspace(0, 1, 97)
 
-    def __init__(self, view):
+    def __init__(self, view, numbers):
         self.view, first = view, view.given[0]
         given = [Fraction(s / first).limit_denominator(1000) for s in view.given]
         if any(abs(float(r) * first - s) > 1e-9 * s for r, s in zip(given, view.given)):
@@ -163,6 +166,21 @@ class _Given:
         self.size = {m: float(r) * first for m, r in zip(self.levels, rungs)}
         self.at = [int(r / part) for r in given]  # the level of each stop
         self.part = Fraction(repr(first)) * part  # exact in decimals, as the author wrote them
+        self.origin = self._origin(numbers)
+
+    def _origin(self, numbers) -> Fraction:
+        """The value the steps are counted from: one that each stop's would be counted from were it a range
+        that stays (`_fit.Plan._stepped`), as numbers in multiples of a unit can write it; else 0."""
+        steps = [Fraction(repr(s)) for s in self.view.given]
+        bases = [Fraction(0) if a <= 0 <= b else Fraction(repr(a)) for a, b in self.view.stops]
+        turns = min(1000, math.lcm(*self.at) // self.at[0])  # of the first step, until all meet again
+        for v in (Fraction(0), *bases, *(bases[0] + k * steps[0] for k in range(1, turns))):
+            if not all(_whole(float((v - base) / step)) for base, step in zip(bases, steps)):
+                continue
+            if isinstance(numbers, multiples_of) and not _whole(float(v) / numbers.unit, 64 if numbers.fractions else 1000):
+                continue
+            return v
+        return Fraction(0)
 
     def values(self) -> dict:
         """Each value drawn on the route: `(size, level, k)`, of its coarsest level."""
@@ -173,12 +191,12 @@ class _Given:
                 on = self._stands(i, m)
                 if m > max(self.at[i:i + 2]) or not on.any():
                     continue
-                first = math.ceil(lo[on].min() / self.size[m] - 1e-9)
-                last = math.floor(hi[on].max() / self.size[m] + 1e-9)
+                first = math.ceil((lo[on].min() - float(self.origin)) / self.size[m] - 1e-9)
+                last = math.floor((hi[on].max() - float(self.origin)) / self.size[m] + 1e-9)
                 _few(self.view.stops, last - first, len(out))
                 for k in range(first * m, last * m + 1, m):
                     level = next(n for n in self.levels if k % n == 0)
-                    out[float(self.part * k)] = self.size[level], level, k
+                    out[float(self.origin + self.part * k)] = self.size[level], level, k
         return out
 
     def _stands(self, i: int, m: int, length: float = 0., room=None) -> np.ndarray:
@@ -219,7 +237,7 @@ class _Given:
         return out
 
     def strength(self, M, on: dict, k: int):
-        """How much of the `k`-th part is drawn: all that the finest level drawn holds, evenly
+        """How much of the `k`-th part from the origin is drawn: all that the finest level drawn holds, evenly
         spaced. Where that level does not hold the last one's, one goes before the other comes."""
         visible = float(k % self.levels[0] == 0)
         for last, m in zip(self.levels, self.levels[1:]):
@@ -230,6 +248,11 @@ class _Given:
             else:
                 visible = M.maximum(visible, on[m] if last % m == 0 else M.maximum(0., 2 * on[m] - 1))
         return visible
+
+
+def _whole(v: float, parts: int = 1) -> bool:
+    """Whether `v` is a whole number, or one over at most `parts`."""
+    return abs(v - Fraction(v).limit_denominator(parts)) < 1e-9 * max(1., abs(v))
 
 
 def _between(fine: Fraction, coarse: Fraction) -> list[Fraction]:
@@ -267,7 +290,7 @@ class _RollingPlan(_fit.Plan):
         self.chosen = False
         self._steps = iter(())
         self.ticks, self.ticked = [], []
-        self.given = _Given(view) if view.given else None
+        self.given = _Given(view, numbers) if view.given else None
         self.nested, rungs = False, _decimals
         if isinstance(numbers, multiples_of):
             rungs, self.nested = _multiples(numbers, view.stops)

@@ -138,6 +138,14 @@ def _changing(stack: list, below) -> list:
     return out
 
 
+def set_evenly(item) -> None:
+    """Gives the digits of each number in `item` that changes one width, so that nothing in its room moves
+    but with the count of its digits (`DecimalNumber._set_evenly`)."""
+    for h in changing(item):
+        if not getattr(h, "KEEPS_ROOM", False) and h.value_range is not None:  # a `Readout` has set its own
+            h._set_evenly()
+
+
 def needs_room(item) -> bool:
     """Whether `item` changes and says how far: a number without a `value_range` has no room to
     keep, and is refused as it is measured (`DecimalNumber._check_layout_item`)."""
@@ -259,4 +267,5 @@ def outside_of(owner) -> list | None:
     return out
 
 
-__all__ = ["Line", "NumberRoom", "Room", "changing", "corners", "needs_room", "numbers", "outside_of", "room_of", "same", "state_of"]
+__all__ = ["Line", "NumberRoom", "Room", "changing", "corners", "needs_room", "numbers", "outside_of", "room_of", "same",
+           "set_evenly", "state_of"]

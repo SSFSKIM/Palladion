@@ -647,15 +647,13 @@ def _box(mob) -> np.ndarray:
 
 def _grown(number) -> np.ndarray:
     """The box of the widest value a number can show: it grows away from the edge it keeps."""
-    from .columns import _growth, _reading
+    from .columns import _growths
 
     box = _box(number)
     for k in (0, 1):
-        more, (own, sign) = _growth(number, k), _reading(number, k)
-        edge = number.edge_to_fix[own] * sign
-        before = 0.0 if edge < 0 else 1.0 if edge > 0 else 0.5
-        box[k] -= before * more
-        box[k + 2] += (1.0 - before) * more
+        before, after = _growths(number, k)
+        box[k] -= before
+        box[k + 2] += after
     return box
 
 
@@ -798,6 +796,7 @@ def place(area, mob, align, breaks):
     site = call_site()
     undo: list = []  # what puts back the placement before this one, if this one is refused
     try:
+        undo += [put_back for n in _live_numbers(mob) if (put_back := n._set_evenly()) is not None]
         _check_numbers(mob, site)
         if isinstance(mob, Typeset):
             misfit, nudge = _fit(area, _One(mob, area, undo, breaks), site)

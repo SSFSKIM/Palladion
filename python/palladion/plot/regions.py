@@ -149,16 +149,11 @@ class MovingRegion(Mobject):
     def _settle_form(self, compiler) -> None:
         """The vertices the edge of an area needs to be the curve drawn, at every value the clips take it
         to. Its box for placement stays that of the vertices it was made with."""
-        from palladion.layout.ink import Unread
-
         from ._area_edge import MITER
 
         if self._edges is None or not isinstance(self.node, ExprPath) or len(self.node.points) != 2 * len(self._vertices):
             return
-        try:
-            points = self._edges.settled(compiler)
-        except (Unread, NotImplementedError):  # it follows what only the engine knows
-            return
+        points = self._edges.settled(compiler)
         if points is not None:
             self.node.verbs = np.array([PathVerb.MoveTo] + [PathVerb.LineTo] * (len(points) - 1) + [PathVerb.Close], dtype=np.uint8)
             self.node.points = tuple(X.lift(c) for p in points for c in p[:2])

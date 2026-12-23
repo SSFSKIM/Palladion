@@ -16,6 +16,7 @@ from palladion.animation.tests.conftest import pld_ir  # noqa: F401
 from palladion.animation.tests.test_transform_owned_build import _run
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.layout.fitting import _grown
+from palladion.layout.rooms import set_evenly
 from palladion.layout.tests.test_number_items import measured, read  # noqa: F401
 from palladion.runner.tests.test_runner import needs_daemon, runtime  # noqa: F401
 
@@ -45,6 +46,7 @@ CHANGING = {"number": number, "readout": readout, "group": named, "group in a gr
 def still(m):
     """The same object with a rectangle where each number and each readout in it has its room."""
     if isinstance(m, (P.Readout, P.DecimalNumber)):
+        set_evenly(m)
         x0, y0, x1, y1 = read(m) if isinstance(m, P.Readout) else _grown(m)
         return P.Rectangle(width=x1 - x0, height=y1 - y0).move_to(((x0 + x1) / 2, (y0 + y1) / 2, 0))
     return P.VGroup(*map(still, m)) if type(m) is P.VGroup else m
