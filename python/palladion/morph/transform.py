@@ -357,25 +357,35 @@ class Transform(Morphing):
         where nothing else places it; where an item shows it (`FadeIn(b)`, a replacement
         into it) or `scene.add` holds it, presence puts it on the scene and this leaves it,
         so the target never has two parents and stays the author's."""
-        from palladion.timeline.animation import Animation
-
         nodes = self._target.nodes
         tops = list({id(t): t for t in map(_top, nodes) if t.parent is None and t.type_name != "Scene"}.values())
         if not tops:
             return
-        shown = set()  # the tops of what an item puts on screen: presence adds those to the scene
+        shown = _shown(compiler)
+        hidden = self._hidden()
+        for top in tops:
+            if not any(it is not self for it in shown.get(id(top), ())):
+                hidden.node.add(top)
+
+
+def _shown(compiler) -> dict:
+    """The top nodes of what the timeline's items put on screen, by id, each with the items that
+    do: presence adds those to the scene. Read once a compile, when every plan is made."""
+    from palladion.timeline.animation import Animation
+
+    out = compiler.__dict__.get("_shown_tops")
+    if out is None:
+        out = compiler.__dict__["_shown_tops"] = {}
         for it in compiler.items:
-            if it is self or not isinstance(it, Animation) or getattr(it, "animations", None):
+            if not isinstance(it, Animation) or getattr(it, "animations", None):
                 continue
             # what each shows is read as that item reads it: a handle stands for what an earlier
             # transform left of it (the lens), and a replacement is the compile's one frozen answer
             on = [*it.introduces(), *(h for h, _ in it.introduces_at_end()),
                   *(h for h, _ in compiler.replacements.of(it))]
-            shown.update(id(_top(n)) for h in on if isinstance(h, Mobject) for n in compiler.lens.at(it, h).nodes)
-        hidden = self._hidden()
-        for top in tops:
-            if id(top) not in shown:
-                hidden.node.add(top)
+            for top in {id(_top(n)) for h in on if isinstance(h, Mobject) for n in compiler.lens.at(it, h).nodes}:
+                out.setdefault(top, []).append(it)
+    return out
 
 
 class _FadedCopy:
