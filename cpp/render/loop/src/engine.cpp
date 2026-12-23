@@ -1669,7 +1669,9 @@ bool Engine::keeps(const AttRt& a, Key key, const graph::ProductRequest& r, bool
   JobRt::Picks& picks = j.picks[{a.stream, a.pos}];
   const auto pick = picks.keep.find(key);
   const auto indexed = keptIndex_.find(key);
-  const auto before = indexed == keptIndex_.end() ? keptBefore_.end() : indexed->second;
+  static const bool linear = std::getenv("UNSEEN_LINEAR");
+  const auto before = linear ? std::ranges::find(keptBefore_, key, &std::pair<Key, Where>::first)
+                             : indexed == keptIndex_.end() ? keptBefore_.end() : indexed->second;
   const bool again = before != keptBefore_.end() && before->second != at;
   if (again && pick == picks.keep.end()) {
     const auto& [job, stream, pos] = before->second;
