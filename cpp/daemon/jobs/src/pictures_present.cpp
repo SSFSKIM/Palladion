@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
+#include <mutex>
 
 #include "palladion/ir/keys.h"
 #include "palladion/render/delegate/frame_bound.h"
@@ -35,7 +36,10 @@ class PresentPictures final : public PicturePath {
     return out;
   }
 
-  void ready(ir::Diagnostics& d) override { delegate_ = &delegate_for(g_, preset_, d); }
+  void ready(ir::Diagnostics& d) override {
+    if (!alone_.owns_lock()) alone_.lock();
+    delegate_ = &delegate_for(g_, preset_, d);
+  }
 
   render::tier0::ThreadPool& threads() override { return delegate_->workers(); }
 
@@ -100,6 +104,7 @@ class PresentPictures final : public PicturePath {
   const std::uint32_t errors_;
   const rhi::ResolvedPreset preset_;
   PictureMaker m_;
+  std::unique_lock<std::mutex> alone_{g_.use, std::defer_lock};
   dl::RenderDelegate* delegate_ = nullptr;
 };
 
