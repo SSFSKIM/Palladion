@@ -123,7 +123,7 @@ Hash draw3_leaf(const Draw3& d, Bytes* preimage) {
     e.u8(255).count(d.maps).f32(d.cut);
     for (const SurfaceMap& m : d.maps) {
       e.u8(std::uint8_t(m.kind)).hash(m.image).u8(std::uint8_t(m.wrap_u)).u8(std::uint8_t(m.wrap_v)).u8(m.uv_set);
-      e.present(m.pixelated).present(m.alpha).f32(m.strength).count(m.to_image).raw(m.to_image.data(), sizeof(Affine2) * m.to_image.size());
+      e.present(m.pixelated).present(m.alpha).f32(m.strength).raw(m.to_image.data(), sizeof(Affine2));
     }
   }
   return e.done();

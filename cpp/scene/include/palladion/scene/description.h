@@ -215,11 +215,11 @@ struct ValueColor {
   float share = 1;
 };
 
-/// An image on a surface (package.fbs SurfaceMap): where on the image a point of the surface is, per shutter step.
+/// An image on a surface (package.fbs SurfaceMap), and where on it a point of the surface is.
 struct SurfaceMap {
   schema::SurfaceMapKind kind = schema::SurfaceMapKind::Color;
   Hash image;
-  std::vector<Affine2> to_image;  // u, v to the image's unit square, its first row along y = 0
+  Affine2 to_image{};  // u, v to the image's unit square, its first row along y = 0; at the shutter's opening, as a material
   schema::Spread wrap_u = schema::Spread::Pad, wrap_v = schema::Spread::Pad;
   bool pixelated = false, alpha = false;
   std::uint8_t uv_set = 0;

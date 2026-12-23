@@ -516,7 +516,6 @@ class Writer {
     std::vector<std::vector<float>> slices;
   };
   std::vector<Kernel3> kernels3_;
-  std::vector<std::pair<std::uint32_t, std::size_t>> mapped3_;  // the draws with images on them: the node, and which it is
   std::vector<CameraStep> camera_steps_;
   float exposure_ = 0;
   std::vector<std::shared_ptr<const ShaderCall>> effects_;  // at the frame's instant
