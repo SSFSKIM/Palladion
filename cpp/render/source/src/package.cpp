@@ -8,7 +8,6 @@
 #include <utility>
 
 #include "palladion/eval/scene.h"
-#include "palladion/graph/key.h"
 #include "palladion/graph/preset.h"
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/coverage2d/node.h"
@@ -16,6 +15,7 @@
 #include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/view.h"
+#include "planned.h"
 
 namespace palladion::render::source {
 
@@ -140,19 +140,13 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
   }
   auto roots = roots_;
   roots.two_views = roots.two_views && view3d::shutter_draws(*description, settings.output_width, settings.output_height);
-  auto built = graph::build_today(*description, *registry_, roots);
-  if (!built.graph) {
-    std::string why = "graph construction failed";
-    for (const auto& error : built.errors) why += "\n" + error.to_string();
+  if (const std::string why = plan_into(*result, graph::build_today(*description, *registry_, roots), *plans_, *preset_, *registry_);
+      !why.empty())
     return refuse(why);
-  }
-  auto shaped = plans_->get(*built.graph, *preset_, *registry_);
-  result->fault = !shaped.plan;  // every refusal of the lowering is a defect (graph/plan.h, Lowered)
-  if (!shaped.plan) return refuse("graph lowering failed: " + shaped.error);
 
   regions::ResourceFn resources = resources_of(workers_->scene);
   regions::Producers data;
-  const auto& nodes = built.graph->nodes();
+  const auto& nodes = result->graph->nodes();
   const bool in_3d = std::ranges::any_of(
       nodes, [](const auto& n) { return view3d::reads_view(n.kind->id); });
   const auto light = in_3d ? coverage2d::LightSteps::Cpu : coverage2d::LightSteps::Gpu;
@@ -190,12 +184,6 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
                     !dynamic_cast<const std::runtime_error*>(&e);
     return refuse("frame preparation failed: " + why);
   }
-  result->graph = std::make_shared<const graph::Graph>(std::move(*built.graph));
-  result->canonical = std::move(shaped.canonical);
-  result->plan = std::move(shaped.plan);
-  // The loop's 64-bit record join field, never used for cache identity.
-  const auto key = graph::frame_key(*result->graph);
-  for (unsigned i = 0; i < 8; ++i) result->frameKey |= std::uint64_t(key.bytes[i]) << (8 * i);
   return result;
 }
 

@@ -44,6 +44,11 @@ std::shared_ptr<const graph::RegistrySnapshot> make_registry(gpu::DeviceClass, c
 std::shared_ptr<const graph::RegistrySnapshot> add_kernels(const graph::RegistrySnapshot&,
                                                            std::shared_ptr<const exprnodes::Package> formulas);
 
+// The registry of a film with passages: with the node that mixes finished pictures (loop/mix.h). It is no part of
+// make_registry's, so what has no passage is drawn from the same registry, under the same preset key, as before there were
+// any; a film's own frames are named by those, whatever its job is drawn with.
+std::shared_ptr<const graph::RegistrySnapshot> add_mix(const graph::RegistrySnapshot&);
+
 // A built-in preset on a device; `change` edits it first (its size, a program's own settings). The three below throw
 // std::runtime_error, by name, for what the device or the registry refuses.
 std::shared_ptr<const graph::ResolvedPreset> make_preset(std::string_view name, const graph::RegistrySnapshot&,
