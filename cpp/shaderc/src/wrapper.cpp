@@ -27,7 +27,7 @@ Block block_of(const std::vector<std::unique_ptr<wire::FieldT>>& fields) {
   Block b;
   for (const auto& f : fields) {
     if (numbers(f->type)) b.words += std::uint32_t(f->size) * f->elements;
-    else ++b.handles;
+    else ++b.handles, b.textures += f->type != kSampler;
   }
   b.words += b.words & 1;  // a handle lies on 8 bytes
   b.far = 4 * b.words + 8 * b.handles > kMostPushedBytes;
@@ -41,15 +41,16 @@ const char* kernel_name(Point p, Format f) {
 std::string wrapper(const Kernel& k, const std::vector<std::unique_ptr<wire::FieldT>>& fields, bool far) {
   static const char* const texels[] = {"float", "float2", "float4", "float", "float2", "float4", "uint", "uint2", "uint4"};
   const Block b = block_of(fields);
-  std::string values, fill;
+  std::string values, pushed, fill;
   if (b.words) values += "uint pldWords[" + std::to_string(b.words) + "]; ";
   const std::string from = far ? "pldPush.pldValues->" : "pldPush.";
   std::uint32_t at = 0, handle = 0;
   for (const auto& f : fields) {
     if (!numbers(f->type)) {
       const std::string h = "pldHandle" + std::to_string(handle++);
-      values += std::string(handle_type(f->type)) + " " + h + "; ";
-      fill += "    p." + f->name + " = " + from + h + ";\n";
+      const bool beside = far && f->type != kSampler;
+      (beside ? pushed : values) += std::string(handle_type(f->type)) + " " + h + "; ";
+      fill += "    p." + f->name + " = " + (beside ? "pldPush." : from) + h + ";\n";
       continue;
     }
     // m[element] is a matrix's row or an array's entry, and [a][row] an entry's row: one after another either way. Only the
@@ -68,7 +69,7 @@ std::string wrapper(const Kernel& k, const std::vector<std::unique_ptr<wire::Fie
        "void pldSet<T : __BuiltinType, let R : int, let C : int>(inout matrix<T, R, C> m, int k, vector<T, C> v) { m[k] = v; }\n"
        "void pldSet<T : __BuiltinType, let N : int, let R : int, let C : int>(inout matrix<T, R, C>[N] a, int k, vector<T, C> v) { a[k / R][k % R] = v; }\n";
   if (far) s += "struct PldValues { " + values + "};\n";
-  s += "struct PldPush { uint2 origin; uint2 extent; uint2 size; uint seed; uint reach; " + (far ? "PldValues* pldValues; " : values) +
+  s += "struct PldPush { uint2 origin; uint2 extent; uint2 size; uint seed; uint reach; " + (far ? "PldValues* pldValues; " + pushed : values) +
        "DescriptorHandle<RWTexture2D<" + texel + ">> output; Tex2D input; };\n"
        "[[vk::push_constant]] ConstantBuffer<PldPush> pldPush;\n"
        "[shader(\"compute\")] [numthreads(8, 8, 1)]\n"
