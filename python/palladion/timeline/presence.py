@@ -65,6 +65,10 @@ class OffScreenWarning(UserWarning):
     """An animation takes away or changes an object that is not on screen, so nothing is seen."""
 
 
+class ApartWarning(UserWarning):
+    """A morph draws in one place what came on at different times, with something else between."""
+
+
 class PartOrderWarning(UserWarning):
     """A part of an object drawn as one has a `z_index` that would pass something outside the object."""
 
@@ -236,6 +240,9 @@ class _Placement:
     move: str | tuple | None = None
     owner: Node | None = None  # whose paint band it borrows, and whether it is in the foreground
     front: bool = False
+    # `(the handle, its nodes)` of what it draws together, or (None, the nodes) of what it fades into the place of,
+    # where that is several of the scene's
+    family: tuple = ()
 
     @property
     def order(self) -> int:
@@ -408,6 +415,7 @@ class PresenceMixin:
         a scene the model decides is drawn by it (`_model_presence`); a stop, and every scene
         on `listpresence.TREE`, is drawn by the tree's presence throughout."""
         from palladion.mobject.handle import family_nodes, shown_base
+        from palladion.morph.morphing import Morphing
 
         from . import listpresence
 
@@ -496,10 +504,13 @@ class PresenceMixin:
                     self._verdict_at(id(slot) in self.present, changes_of.get(id(slot), []), ("in", self.item_of[id(iv)], which, order)) if stays
                     else on_screen(slot, ("out", *instant))):
                 slot = None
+            of_several = {id(top_of(n)): top_of(n) for n in src} if stays or which == "start" and isinstance(
+                item, Morphing) else {}
             for top in self._nodes_at(item, h):
                 if top.parent is None or top.parent is self.core.root:
                     if slot is not None or not on_screen(top, ("in", *instant)):
                         placements.append(_Placement(top, _Event(0.0, iv, which, item, order), slot, inner))
+                        placements[-1].family = (None if stays else source, of_several) if len(of_several) > 1 else ()
                 skip: set[int] = set()
                 for n in _subtree(top):  # introducing a node introduces what it owns
                     if id(n) in skip:
@@ -1370,7 +1381,7 @@ class PresenceMixin:
 
         def carry(drawn: Node, n: Node) -> None:
             now = {}  # what it draws, and each owner that is drawn or hidden with it
-            while n is not None and n is not self.core.root:
+            while n is not None and n is not self.core.root and n.type_name != "MorphPoints":  # which no author hides
                 if id(n) in source:
                     carry(*source.pop(id(n)))
                 now[id(n)] = _authored_visible(n)
@@ -1439,7 +1450,7 @@ class PresenceMixin:
         # what comes on by itself, having a place already or been told one
         again = {nid for nid, seq in places.items() if any(p.move is not None for p in seq) or len(seq) > 1 and any(
             p.source is None and p.edge is not None for p in seq)} if not self._manim_clock() else set()
-        if again or fronts:
+        if again or fronts or any(p.family for p in placements) and not self._manim_clock():
             for nid, of in (changes or {}).items():
                 events += [(_Event(0.0, self.intervals[id(item)], edge, item, order), kind, nid)
                            for kind, item, edge, order in of]
@@ -1508,6 +1519,33 @@ class PresenceMixin:
                 zs[id(n)] = v
                 inherited.append((edge, n, v))
 
+        def refuse_apart(p: _Placement, its: list) -> None:
+            """Refuses a morph that draws in one place `its`, which lie in several. Where they only came on at
+            different times it says so: from there on the morph lies where the first of them did."""
+            from palladion.morph.morphing import apart
+
+            item, (handle, tops), bands = p.edge.item, p.family, []
+            for v in (z_of(q.node) for q in its):
+                if all(v is not b and (isinstance(v, Expr) or isinstance(b, Expr) or v != b) for b in bands):
+                    bands.append(v)
+            if len(bands) > 1:
+                raise apart(item, handle, bands=bands)
+            own = {id(n) for n in item.subjects()} | tops.keys()
+            at = [stack.index(q) for q in its]
+            for q in stack[min(at, default=0):max(at, default=0)]:
+                if id(q.node) in here and id(q.node) not in own and writes[id(q.node)][-1] is q and level(q) == level(its[0]):
+                    e = apart(item, handle, between=q.node)
+                    if any(x.move is not None or id(x.node) in z_said for x in (q, *its)) or any(
+                            q.node is n for n in item._between):
+                        raise e
+                    import warnings
+
+                    told = self.__dict__.setdefault("_apart_told", set())
+                    if id(item) not in told:
+                        told.add(id(item))
+                        warnings.warn_explicit(ApartWarning(str(e)), ApartWarning, *_site(item))
+                    return
+
         batch = None  # the last move to the back: its item's others go above it
         for group in self._in_time(events):
             over.update({nid: above(nid) for nid in [x for _, kind, x in group if kind == "out"]
@@ -1529,6 +1567,13 @@ class PresenceMixin:
                     (fg.add if on else fg.discard)(id(n))
                 else:
                     p, n = what, what.node
+                    if p.family and not self._manim_clock():
+                        its = [writes[k][-1] for k in p.family[1] if k in writes and (
+                            k in here or any(kind == "out" and x == k for _, kind, x in group))]
+                        if p.family[0] is not None:
+                            refuse_apart(p, its)
+                        elif its:  # over the highest of them
+                            p.source = max(its, key=lambda q: (level(q)[0] or 0., stack.index(q))).node
                     seq = writes.get(id(p.source), ()) if p.source is not None else ()
                     prior = seq[-1] if seq else None
                     p.owner = None if prior is None else prior.owner

@@ -10,6 +10,7 @@ import pytest
 import palladion as P
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.three_d import ParametricSurface
+from palladion.timeline.presence import ApartWarning, PartOrderWarning
 
 from .golden import Evaluated, Owned, look, paint_key
 
@@ -247,10 +248,41 @@ def test_a_z_index_after_a_transform_that_drew_several_parts_together(pld_ir, tm
         scene(lambda s, g: g[0].set_z_index(1)).to_wire()
 
 
+def test_a_morph_draws_together_only_what_lies_together_when_it_starts(pld_ir, tmp_path):
+    def scene(*say, make=P.Transform):
+        s = P.Scene(fps=10)
+        a, b, c = P.Square(1).shift(P.LEFT), P.Square(1.1).shift(P.RIGHT), P.Square(4)
+        s.add(*(dict(a=a, b=b, c=c)[k] for k in say[0]))
+        for line in say[1:]:
+            s.wait(.1)
+            line(s, a, b, c)
+        s.play(make(P.VGroup(a, b), P.VGroup(P.Circle(.6).shift(P.LEFT), P.Circle(.6).shift(P.RIGHT)), run_time=.2))
+        s.wait(.2)
+        return s
+
+    def order(s) -> list:
+        ev = film(pld_ir, tmp_path, s)
+        return [round(float(box[2] - box[0]), 1) for box, _ in look(ev, -2)]
+
+    front, small, big = lambda s, a, b, c: a.set_order("front"), [1.2, 1.2], [4.]
+    assert order(scene("abc")) == small + big and order(scene("acb", front)) == big + small
+    assert order(scene("acb", lambda s, a, b, c: s.remove(c))) == small
+    assert order(scene("abc", lambda s, a, b, c: a.set_z_index(3), lambda s, a, b, c: b.set_z_index(3))) == big + small
+    for make in (P.FadeTransform, P.TransformMatchingShapes):  # the highest of what it takes the place of
+        assert order(scene("abc", front, make=make)) == big + small
+    for apart, why in ((("acb",), "between them"), (("abc", front), "between them"),
+                       (("acb", lambda s, a, b, c: s.remove(c), lambda s, a, b, c: s.add(c)), "between them"),
+                       (("abc", lambda s, a, b, c: a.set_z_index(3)), "2 z_index bands")):
+        for make in (P.Transform, P.ReplacementTransform):
+            with pytest.raises(NotImplementedError, match=why):
+                scene(*apart, make=make).to_wire()
+    s = scene("b", lambda s, a, b, c: s.play(P.FadeIn(c, run_time=.1)), lambda s, a, b, c: s.play(P.FadeIn(a, run_time=.1)))
+    with pytest.warns(ApartWarning, match="between them"):
+        s.to_wire()
+
+
 @pytest.mark.parametrize("late", [False, True])
 def test_a_z_index_of_a_part_that_would_pass_what_is_outside_is_said(late):
-    from palladion.timeline.presence import PartOrderWarning
-
     def said(say):
         s = P.Scene(fps=10)
         ax = P.Axes(x_range=(-2, 2), y_range=(-1, 1), x_length=4, y_length=2)

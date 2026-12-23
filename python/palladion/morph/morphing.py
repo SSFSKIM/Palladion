@@ -157,6 +157,7 @@ class Morphing(ManimAnimation):
         self._points: Mobject | None = None  # the hidden group of the points' nodes, where an end is a point
         self._ghosts: dict = {}  # a point's node, by the handle it is the point of (None: an animation's group)
         self._between: list = []  # objects of the members' band between them in the scene's order (`_one_band`)
+        self._bands: list = []
         self._read: dict = {}  # end node (its paint: (node, prop)) -> the number `changes` read for it (`_check_as`)
         self._compiler, self._held_at = None, None  # the compile asking, and the item that plays this (`_plan_as`)
         self._marked: list[Mobject] = []  # a read-only handle on each pair's node, which keeps its node's mark
@@ -301,12 +302,10 @@ class Morphing(ManimAnimation):
             read_only(h, owner=self._owner(), why=self._why())
 
     def _one_band(self, replaced: list) -> None:
-        """Refuses a replaced family drawn by scene objects (the root's children, or nodes
-        on no parent yet) in different `z_index` bands: the drawn group node paints in one
-        band among the scene's objects, so members on either side of another object's band
-        would both move to one side of it. Inside an owner the band orders the owner's
-        children only, and each pair's node keeps its member's."""
-        self._between = []
+        """The `z_index` bands of a replaced family drawn by scene objects (the root's children, or nodes
+        on no parent yet), and what is drawn between them, for `_check_adjacent`. Inside an owner the band
+        orders the owner's children only, and each pair's node keeps its member's."""
+        self._between, self._bands = [], []
         tops, seen = [], set()
         for n in replaced:
             while n.parent is not None and not _is_root(n.parent):  # up to a child of the root
@@ -320,13 +319,7 @@ class Morphing(ManimAnimation):
             if not any(z is b or (isinstance(z, (int, float)) and isinstance(b, (int, float)) and z == b)
                        for b in bands):
                 bands.append(z)
-        if len(bands) > 1:
-            raise NotImplementedError(
-                f"{type(self).__name__} at {self.site[0]}:{self.site[1]}: {self._replaced()!r} draws its members in "
-                f"{len(bands)} z_index bands ({', '.join(str(b) for b in bands)}), and the morph's drawn node paints "
-                "in one band among the scene's objects, so members on either side of another object would both move "
-                "to one side of it: morph each band separately (one morph per band's members, in an AnimationGroup), "
-                "or give the members one z_index")
+        self._bands = bands
         roots = {id(n.parent): n.parent for n in tops if n.parent is not None and _is_root(n.parent)}
         if len(tops) > 1 and len(roots) == 1:  # members of the scene: drawn next to each other?
             order = list(next(iter(roots.values())).children)
@@ -336,20 +329,17 @@ class Morphing(ManimAnimation):
                              if id(n) not in ids and _same_band(n, bands[0])]
 
     def _check_adjacent(self, compiler, item) -> None:
-        """Refuses an object of the members' band drawn between them in the paint order when
-        `item` starts (`_one_band` lists the candidates): the morph's drawn node paints in
-        one slot, which would move the later members below it. Not an object `item` acts
-        on itself (a part a matching fades), nor one an animation before it took off screen
-        and none brought back."""
+        """On Manim's clock, whether `item` draws together what lies apart when it starts (`apart`; else presence
+        tells, `_Presence._refuse_apart`): not an object `item` acts on itself (a part a matching fades), nor one
+        an animation before it took off screen and none brought back."""
+        if len(self._bands) < 2 and not self._between or not compiler._manim_clock():
+            return
+        if len(self._bands) > 1:
+            raise apart(item, self._replaced(), bands=self._bands)
         own = {id(n) for n in item.subjects()}
         between = [n for n in self._between if id(n) not in own and not _taken_off(compiler, item, n)]
         if between:
-            raise NotImplementedError(
-                f"{type(item).__name__} at {item.site[0]}:{item.site[1]}: {self._replaced()!r} draws its members "
-                f"with {between[0].key or type(between[0]).__name__} between them in the paint order, and the "
-                "morph's drawn node paints in one slot, which would move the later members below it: morph each "
-                "run of adjacent members separately (one morph per run, in an AnimationGroup), or add the members "
-                "next to each other")
+            raise apart(item, self._replaced(), between=between[0])
 
     def _refuse_no_points(self, bare: list):
         """SUBJECT_GEOMETRY_UNAVAILABLE at the author's line for the ends of a pair
@@ -1212,6 +1202,24 @@ def _equal_when_it_starts(compiler, item, pr: _Pair) -> bool:
 
     s, t = held(pr.source), held(pr.target)
     return s is not None and t is not None and tuple(map(float, s)) == tuple(map(float, t))
+
+
+def apart(item, family, *, bands=(), between=None):
+    """The refusal of a morph that would draw in one place the members of `family`, which lie in several
+    `z_index` `bands` or have `between` between them: those on either side of another object would both move to
+    one side of it."""
+    where = f"{type(item).__name__} at {item.site[0]}:{item.site[1]}: {family!r} draws its members"
+    if bands:
+        return NotImplementedError(
+            f"{where} in {len(bands)} z_index bands ({', '.join(map(str, bands))}), and the morph's drawn node paints "
+            "in one band among the scene's objects, so members on either side of another object would both move "
+            "to one side of it: morph each band separately (one morph per band's members, in an AnimationGroup), "
+            "or give the members one z_index")
+    return NotImplementedError(
+        f"{where} with {between.key or type(between).__name__} between them in the paint order, and the "
+        "morph's drawn node paints in one slot, which would move the later members below it: morph each "
+        "run of adjacent members separately (one morph per run, in an AnimationGroup), or bring the members "
+        "next to each other (`scene.bring_to_front(x)`)")
 
 
 def _taken_off(compiler, item, node) -> bool:
