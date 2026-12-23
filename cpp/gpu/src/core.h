@@ -79,7 +79,8 @@ inline uint64_t sizeClass(uint64_t bytes) {
 
 // Submits and frees at the driver, which takes one of them at a time (on an L4 a submit beside a 128 MB free took as long
 // as the free, 1.8 ms against 23 us). Between two frees every submit that is waiting or under way goes first, so a submit
-// waits behind one free at most. A submit costs two increments here.
+// waits behind one free at most, unless the frees have a backlog (DeviceImpl::freeNow). A submit costs two increments
+// here.
 struct SubmitGate {
     std::atomic<uint64_t> entered{0}, left{0}, yields{0};
     std::atomic<uint32_t> waiting{0};
