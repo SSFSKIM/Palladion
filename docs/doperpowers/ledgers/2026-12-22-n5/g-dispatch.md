@@ -948,7 +948,35 @@ run them, and pay nothing.
   failed: 3") with the general correctly rounded division in it. The kernel
   uses the form without denormals, which its operands never are.
 
-FIGURES
+**Of 880 illustrations** (50 from Wikimedia Commons, 830 emoji, as
+`pld-n5-illustrations` reads them at 1080p), 191 hold a group that clips or
+sets draws apart, and 33 have 12,000 points or more. Of those 33, 19 hold such
+a group, so all 19 went to the CPU's records. Now every one of the 880 is the
+front passes' but two, for their number of draws or segments in one tile, and
+in none does laying out the input cost the CPU more than the coverage did. At
+4K two are refused as well: one for its draws in a tile, one for its slot.
+
+The dearest with groups, at 1080p. CPU: one thread's milliseconds for a picture
+with nothing kept, on `palladion-cpu`. GPU: least of 11 on a third L4 host,
+shared and with free clocks, milliseconds.
+
+| | CPU, records | CPU, front | GPU, records | GPU, front | of that the four passes |
+|---|---|---|---|---|---|
+| Human tooth | 56.5 | 8.1 | 0.37 | 2.32 | 1.48 |
+| Reverse genetics | 52.8 | 4.1 | 0.20 | 1.46 | 0.30 |
+| Mercury | 50.1 | 2.8 | 0.39 | 1.40 | 0.69 |
+| Subduction | 48.6 | 2.7 | 0.36 | 3.60 | 0.84 |
+| College of Arms | 43.1 | 2.3 | 0.18 | 1.42 | 0.17 |
+| Culex, life cycle | 40.0 | 5.0 | 0.59 | 1.97 | 0.37 |
+
+Where few large shapes fill the frame (`paint:groups` above: 41 draws) the
+CPU's coverage is cheap and the front passes ask the GPU for 1.03 ms at 1080p
+where the records member asks for 0.52.
+
+The three new kernels add 1.2 s to a cold compile of 38 s on one thread; the
+levels' kernels are the records member's and are compiled once.
+
+FILM
 ## What gets admitted
 
 Before the resolver, even for a hit, read a small immutable summary of the

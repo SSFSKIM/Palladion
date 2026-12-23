@@ -20,6 +20,14 @@ bool take(uint index, uint n, out uint base) {
   InterlockedOr(gCtr[K_ERROR+5],1u);
   return false;
 }
+// Whether a pass failed. One lane asks for its group: these passes can fail while they run, and no lane may leave the
+// others at a barrier.
+groupshared bool sRefused;
+bool refused(uint lid) {
+  if (lid == 0u) sRefused = failed();
+  GroupMemoryBarrierWithGroupSync();
+  return sRefused;
+}
 uint cover_at(uint part) { return cU(C_COVER+part); }
 
 // ---------------------------------------------------------------- folding
@@ -297,7 +305,7 @@ void put_steps(uint tile, uint first, Folding f) {
 void foldTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
   const uint tile = group.x;
   if (tile == 0u && lid < V_FIRST) g.cover[lid] = lid < 3u*V_ARGS && lid%3u != 0u ? 1u : 0u;  // the composite's dispatches, before any has a tile
-  if (failed()) return;
+  if (refused(lid)) return;
   const uint taken = gWork[at(R_TCNT,1u,tile,0u)];
   if ((taken&G2_FLAT) != 0u) return;
   const uint n = taken&0xffffu, first = gWork[at(R_TOFF,1u,tile,0u)];
@@ -445,7 +453,7 @@ Sampled sample(uint pp, uint base, uint count, int w, uint rule, int2 origin) {
 [shader("compute")]
 [numthreads(64,1,1)]
 void coverDraws(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
-  if (failed()) return;
+  if (refused(lid)) return;
   const uint slot = 64u*group.y+group.x;
   if (slot >= gCtr[found(B_COVERS)]) return;
   const uint c = at(R_COVERS,G2_COVER_WORDS,slot,0u), what = gWork[c], tile = what&0xffffu, rule = (what>>30)&1u;
@@ -603,7 +611,7 @@ struct Layers {
 [shader("compute")]
 [numthreads(64,1,1)]
 void layTiles(uint3 group : SV_GroupID, uint lid : SV_GroupIndex) {
-  if (failed()) return;
+  if (refused(lid)) return;
   const uint h = at(R_HELD,G2_HELD_WORDS,group.x,0u), tile = gWork[h], what = gWork[h+2u], n = what&0xffffu, layers = gWork[h+3u]&0xffffu;
   const uint steps = regOff(R_STEPS)+gWork[h+1u];
   const bool sampled = (what&H_SAMPLED) != 0u, block = layers >= (sampled ? 1u : 2u);
