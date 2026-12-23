@@ -18,7 +18,8 @@ TEST(ViewGroup, WithoutAViewGroupTheSnapshotsAreUnchanged) {
   // absent scene map's included (ir/hash.h), so every key moves once with the member, as with any
   // member added to the snapshot (trunk's: 0ac0798c5c43f1ea1454bb8a9e2794b38f50e30e134033f6068a531653c8373f);
   // pinned as of the last member added, blend (schema 40). The package's bytes hold the schema version, which moves at the
-  // slot: printed, compared by hand.
+  // slot: printed, compared by hand. Schema 41 moved both once: a frame without light
+  // holds no environment, and the view holds its look.
   Package s;
   const std::uint32_t group = s.group();
   s.base(group, S::PropertyId::Translation, constant({0.25, -0.125, 0}));
@@ -31,8 +32,8 @@ TEST(ViewGroup, WithoutAViewGroupTheSnapshotsAreUnchanged) {
   const std::string snapshots = ir::blake3(all.snapshots).hex(), keys = ir::blake3(all.keys).hex();
   std::printf("view-group-less digests: snapshots %s, keys %s (package %s, schema version %u)\n", snapshots.c_str(),
               keys.c_str(), ir::blake3(b->file).hex().c_str(), b->container->package()->schema_version());
-  EXPECT_EQ(snapshots, "30b3e9be58ecfea69b83359af5d96b3066ad693870da4799d5fb1d2036816e5e");
-  EXPECT_EQ(keys, "1242bedf9b552aa8e63b0f9327eb33bac71f054f1d83b61557da5727c13e0444");
+  EXPECT_EQ(snapshots, "a818fe16580bfab7003c17ede2d4a003131f36fc379d167181ec4d9108da9c8e");
+  EXPECT_EQ(keys, "48a2bb55d85f38dacde5d400c5a3576c622489f911c572d301a9dbaac51838b8");
 }
 
 }  // namespace

@@ -157,6 +157,7 @@ Draw3 mesh_draw() {
   d.translucent = true;
   d.domain = S::RadiometricDomain::SceneReferred;
   d.double_sided = true;
+  d.casts_shadows = true;
   d.entity = 3;
   return d;
 }
