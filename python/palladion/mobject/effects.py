@@ -203,7 +203,7 @@ def _made(source, kind: str, spec=None, share: int = 0, like: tuple | None = Non
         n.casts = kind
     cast = Cast(kind, (first,), lengths, offset, share, fixed, cut)
     if spec is not None:
-        for n, prop, v in _values(cast, replace(spec, **{name: 0.0 for name in (("opacity",) if kind == "shadow" else ("strength", "white"))})):
+        for n, prop, v in _values(cast, replace(spec, **{name: 0.0 for name in (("opacity", "strength") if kind == "shadow" else ("strength", "white"))})):
             setattr(n, prop, v if len(v) > 1 else v[0])
     return cast
 
@@ -502,7 +502,7 @@ def _specs(kind: str, given, changes: dict, now: tuple, like: tuple) -> tuple:
         first, rest = now[0], []
         new = replace(first, **changes)
         for s, was in zip(now[1:], like[1:], strict=True):  # each in the proportion it has to the first
-            of = {"offset": _turned, "color": lambda a, b, c: c, "strength": lambda a, b, c: c}
+            of = {"offset": _turned, "color": lambda a, b, c: c}
             rest.append(replace(s, **{name: of.get(name, _in_proportion)(getattr(like[0], name), getattr(was, name),
                                                                          getattr(new, name)) for name in changes}))
         return (new, *rest), like
@@ -660,8 +660,9 @@ def say(h, kind: str, given, changes: dict, later: bool, whole: bool = False) ->
         specs, like_these = _specs(kind, given, changes, now, like_these)
         have, new = list(casts.get(kind, ())), []
         whole = whole or given is not None or not now or not changes  # else what is not said stays as an animation left it
+        white = next((s for s in specs if kind == "glow" and (is_expr(s.white) or s.white)), specs[0] if specs else None)
         for spec in specs:
-            for share in (0,) if kind == "shadow" else (0, 1, _WHITE):
+            for share in (0,) if kind == "shadow" else (0, 1, _WHITE) if spec is white else (0, 1):  # an object is white once
                 like = next((c for c in have if c.fixed == _fixed(spec, share) and c.share == share), None)
                 if share == _WHITE and like is None and not is_expr(spec.white) and spec.white == 0:
                     continue
@@ -682,8 +683,11 @@ def say(h, kind: str, given, changes: dict, later: bool, whole: bool = False) ->
                 out += _values(like, spec, None if fresh or whole else changes)
         for old in have if later else ():  # it fades where it is
             new.append(old)
-            out += [(old.draws[0], "fill_opacity", (0.0,))] if kind == "shadow" else \
-                [(old.lengths, "value", (0.0 if old.share == _WHITE else next(s.size for s in now if _fixed(s) == old.fixed), 0.0))]
+            size = 0.0 if old.share == _WHITE else next((s.size for s in now if _fixed(s) == old.fixed), None)
+            if kind == "shadow":
+                out.append((old.draws[0], "fill_opacity", (0.0,)))
+            elif size is not None:  # else it went before
+                out.append((old.lengths, "value", (size, 0.0)))
         new.sort(key=lambda c: (1, 0, 2)[c.share])  # the wide light first
         said_now, new = (specs, like_these), tuple(new)
     h.__dict__["_casts"] = {**casts, kind: new}

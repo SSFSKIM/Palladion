@@ -71,6 +71,31 @@ def test_a_neon_tubes_middle_is_nearly_white() -> None:
         P.Glow(white=2)
 
 
+def test_a_shadow_that_comes_with_a_strength_that_follows_stays() -> None:
+    scene, a, t = P.Scene(), card(), P.ValueTracker(1)
+    scene.add(a, t)
+    scene.play(a.animate.set_shadow(P.Shadow(strength=t.value)))
+    assert [c.draws[0].base("fill_opacity") for c in casts(a, "shadow")] == [0, 0]
+    scene.play(t.animate.set_value(2))
+    assert scene.to_wire()
+
+
+def test_glows_of_a_list_keep_their_proportions_and_whiten_once() -> None:
+    a = P.Circle(1, glow=[P.Glow(strength=2), P.Glow(color=P.RED, strength=.5, white=.5)]).set_glow(strength=1)
+    whites = lambda: [c.lengths.base("value")[1] for c in casts(a, "glow") if c.share == 2]  # noqa: E731
+    assert [s.strength for s in a._said_casts["glow"][0]] == [1, .25] and whites() == [.5]
+    a.set_glow(white=.8)
+    assert whites() == [.8]
+
+
+def test_a_glow_changes_its_kind_again_and_again() -> None:
+    scene, a = P.Scene(), P.Circle(1, glow=True)
+    scene.add(a)
+    for given in (P.RED, False, P.Glow(mix="linear"), P.BLUE):
+        scene.play(a.animate.set_glow(given))
+    assert scene.to_wire()
+
+
 def test_an_animation_brings_one_and_takes_it_away() -> None:
     scene = P.Scene()
     a, b = card(), card(glow=True)
