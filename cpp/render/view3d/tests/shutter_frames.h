@@ -89,7 +89,7 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
     const auto box = [&](scene::Vec3 at, scene::Vec3 half, scene::Vec4 colour, float right = 0, float up = 0, bool glass = false) {
       scene::Draw3 d;
       d.mesh = meshes.cube;
-      for (float t : times) d.model.push_back({half[0], 0, 0, 0, 0, half[1], 0, 0, 0, 0, half[2], 0, at[0] + right * t, at[1] + up * t, at[2], 1});
+      for (float t : times) d.model.push_back(scene::Mat4{half[0], 0, 0, 0, 0, half[1], 0, 0, 0, 0, half[2], 0, at[0] + right * t, at[1] + up * t, at[2], 1});
       if (right == 0 && up == 0) d.model.resize(1);
       d.domain = schema::RadiometricDomain::DisplayReferred;
       d.material = {colour, 0, .45f, {}};
