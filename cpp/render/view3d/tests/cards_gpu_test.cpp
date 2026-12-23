@@ -185,8 +185,8 @@ TEST(CardsGpu, APictureIsAsNearTheExactFrameAsThePathsAre) {
                                 {"under glass", {.glass = true}},
                                 {"many", {.cards = 90, .width = 250, .height = 141}},
                                 {"turned", {.turned = true}},
-                                {"a pile", {.cards = 4, .pile = 14}},
-                                {"a pile under glass", {.cards = 0, .glass = true, .pile = 9}}}) {
+                                {"a pile", {.which = Shot::Drawn, .cards = 4, .pile = 14}},
+                                {"a pile under glass", {.which = Shot::Kept, .cards = 0, .glass = true, .pile = 9}}}) {
     SCOPED_TRACE(name);
     const auto desc = describe(meshes, s);
     std::vector<std::uint8_t> fine, paths, pictures, unordered;
@@ -194,7 +194,8 @@ TEST(CardsGpu, APictureIsAsNearTheExactFrameAsThePathsAre) {
     ASSERT_NO_FATAL_FAILURE(draw(desc, {.width = s.width * kFine, .height = s.height * kFine}, fine));
     ASSERT_NO_FATAL_FAILURE(draw(desc, {.width = s.width, .height = s.height}, paths));
     ASSERT_NO_FATAL_FAILURE(draw(desc, {.width = s.width, .height = s.height, .cards = Ask::Cards::Pictures}, pictures));
-    EXPECT_EQ(draw.ran.contains("engine.cards2d") || std::ranges::any_of(draw.ran, [](const auto& i) { return i.starts_with("coverage2d"); }), true);
+    EXPECT_EQ(draw.ran.contains("coverage2d.layer"), s.which != Shot::Drawn);
+    EXPECT_EQ(draw.ran.contains("coverage2d.cards"), s.which != Shot::Kept && !s.turned);
     ASSERT_NO_FATAL_FAILURE(draw(desc, {.width = s.width, .height = s.height, .cards = Ask::Cards::PicturesUnordered}, unordered));
     std::vector<Exact> exact(paths.size());
     for (U y = 0; y < s.height; ++y)
@@ -226,8 +227,9 @@ TEST(CardsGpu, APictureIsAsNearTheExactFrameAsThePathsAre) {
         }
       }
     }
-    EXPECT_LE(now.rms, today.rms * 1.1 + .1);
-    EXPECT_LE(now.most, today.most + 10);
+    // Lines thinner than a pixel, of which a kept picture knows the place to a cell, are what it has more of.
+    EXPECT_LE(now.rms, today.rms + (s.which == Shot::Drawn ? .15 : 1.2));
+    EXPECT_LE(now.most, today.most + 8);
     EXPECT_LE(ways.most, 1);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
