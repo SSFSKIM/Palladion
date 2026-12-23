@@ -33,7 +33,8 @@ Operations on filled shapes whose results are curves, and SVG import, for the 2D
   compares the pictures. `compare/check.sh` runs it and the reading above on the illustration set and resvg's
   suite (the job `svg-import`; run it as `svg-import-identity`, which also compares the hosts' bytes); `known.tsv` lists the files that differ, with reasons. It does the same with the lowered form
   (`refused.txt`, `known-lowered.tsv`).
-  Its `pld-svg-pictures` holds the pictures of packages (`pld-n5-package` of `cpp/render/coverage2d`) against `resvg`'s.
+  `compare/check-package.sh` (the job `svg-package`) draws the same files as packages, on the CPU, and holds them against
+  `resvg`'s pictures; `known-package.tsv` lists those that differ.
 - `tests/package.py`: one SVG from the file to the pixels of its package (the ctest `pld_vector_package_test`).
 - `tests/fixtures/results.tsv`: results that `cpp/curve/tests/shape_ops_test.cpp` trims, dashes, morphs
   and strokes. After a change that means to alter them, rewrite it with
