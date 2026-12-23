@@ -2788,7 +2788,7 @@ Graph frame_cross(const RegistrySnapshot& r, const std::array<std::uint32_t, 3>&
   for (std::uint32_t p = 0; p < 3; ++p)
     for (std::uint32_t k = 0; k < n[p]; ++k)
       in[p].push_back(Input::of(b.add("engine.view3d", {Value::of(section("view")), Value::of(section("scene" + std::to_string(p))), Value::u32(k)}, {{}})));
-  const NodeRef fold = b.add("rv.fold2", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(std::array<float, 2>{64, 64})}, in);
+  const NodeRef fold = b.add("rv.fold2", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(std::array<float, 2>{64, 64}), Value::u32(0)}, in);
   b.picture(fold);
   b.root(RootKind::Output, b.add("engine.out.rgba8", {}, {{Input::of(fold)}}));
   return built(b.build());
