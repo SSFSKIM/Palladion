@@ -70,6 +70,9 @@ Cells blurred(Cells cells, std::span<const Tap> along, std::span<const Tap> acro
 // The box of all a content shows, in its own space (y up): x0, y0, x1, y1. Nullopt: nothing.
 std::optional<std::array<double, 4>> content_box(const scene::PictureContent& content, const CpuResources& resources);
 
+// The pixels that the blurred picture of `draw` can show in, x0, y0, x1, y1, of its content alone; nullopt: none.
+std::optional<std::array<double, 4>> picture_box(const scene::Draw2& draw, const scene::Affine2d& px, const CpuResources& resources);
+
 // A draw painted by a blurred picture, as paint_of's others. `px` takes the draw's geometry to pixels, y down. Where the
 // picture shows nothing, or no part of it is in the frame, the paint is clear.
 Paint paint_picture(const scene::Draw2& draw, const scene::Affine2d& px, int width, int height, const CpuResources& resources,

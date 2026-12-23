@@ -460,6 +460,16 @@ std::shared_ptr<const Cells> SoftStore::get(const CellsJob& job, const CpuResour
   return entry->cells;
 }
 
+std::optional<Box> picture_box(const scene::Draw2& d, const Affine2d& px, const CpuResources& resources) {
+  const scene::SoftPicture& soft = *d.picture->soft;
+  const auto box = content_box(*soft.content, resources);
+  if (!box) return std::nullopt;
+  // The kept picture's taps, the cell its window is rounded out by and the spline's reach are kSoftReach together; a
+  // narrow one's taps reach three widths, rounded up, and its slanted line a pixel more.
+  static_assert(ir::kSoftTaps + 1 + 1.5 <= ir::kSoftReach * ir::kSoftCells);
+  return widened(mapped(after(px, d.picture->place), widened(*box, ir::kSoftReach * soft.sigma[0], ir::kSoftReach * soft.sigma[1])), 4, 4);
+}
+
 Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int height, const CpuResources& resources,
                     SoftStore& store, std::vector<PlacedPicture>& pictures) {
   for (const float v : {d.color[0], d.color[1], d.color[2], d.color[3], d.opacity})

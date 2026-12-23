@@ -114,6 +114,13 @@ TEST(CoverageCpu, GradientsAndBlendsAreTheModels) {
     for (const auto* d : from.draws) {
       const auto map = to_pixels(*d, from.header, px, scene.width, scene.height);
       draws.push_back(d->picture ? paint_picture(*d, map, scene.width, scene.height, {}, soft, seen) : paint_of(*d, map, scene.width, scene.height, placed));
+      if (draws.back().kind() == PAINT_PICTURE) {
+        const auto& at = seen[draws.back().gradient].reach;
+        const auto box = picture_box(*d, map, {});
+        ASSERT_TRUE(box);
+        for (size_t k = 0; k < 2; ++k)
+          EXPECT_TRUE(at[k] >= at[k + 2] || ((*box)[k] <= at[k] && at[k + 2] <= (*box)[k + 2])) << at[k] << " " << at[k + 2] << " " << (*box)[k] << " " << (*box)[k + 2];
+      }
       auto& b = bare.emplace_back(*d);
       if (d->geometry.kind == GeometryRef::Kind::Whole) {
         scene::Path32 path;

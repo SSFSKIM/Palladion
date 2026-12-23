@@ -8,6 +8,7 @@
 #include <stdexcept>
 
 #include "palladion/render/coverage2d/key.h"
+#include "palladion/render/coverage2d/soft.h"
 #include "palladion/scene/compose.h"
 #include "path_input.h"
 
@@ -82,12 +83,16 @@ std::array<uint64_t, 2> digest(const scene::Draw2& draw, const std::optional<sce
 }
 
 // The rows of pixels that a draw can reach, first and last, from its control points; everywhere where that is not finite.
-std::array<double, 2> reach(const scene::Draw2& d, const std::optional<scene::OverlayHeader>& header, float px, int height,
+std::array<double, 2> reach(const scene::Draw2& d, const std::optional<scene::OverlayHeader>& header, float px, int width, int height,
                             const CpuResources& resources) {
   scene::Affine2d m;
   if (d.place == scene::Place::InView && header) m = scene::composed_affine(header->transform, d.placement);
   else std::ranges::copy(d.transform, m.begin());
-  if (d.geometry.kind == scene::GeometryRef::Kind::Whole) return {0, double(height)};
+  if (d.geometry.kind == scene::GeometryRef::Kind::Whole) {
+    const auto box = picture_box(d, to_pixels(d, header, px, width, height), resources);
+    if (!box) return {1, 0};
+    return std::isfinite((*box)[1]) && std::isfinite((*box)[3]) ? std::array{(*box)[1], (*box)[3]} : std::array<double, 2>{0, double(height)};
+  }
   const double b = -px * m[1], c = -px * m[3], at = .5 * height - px * m[5];
   std::array<double, 4> lows, highs, fars{};  // four points at once
   lows.fill(INFINITY), highs.fill(-INFINITY);
@@ -158,7 +163,7 @@ std::vector<std::array<uint64_t, 2>> row_hashes(const scene::FrameDescription& f
     }
     const bool clip = !open.empty() && open.back().group->clipped && open.back().group->first == i;
     if ((!(d->color[3] * d->opacity > 0) && !clip) || !scene::composed_shows(*d, s.header)) continue;
-    const auto [low, high] = reach(*d, s.header, px, height, resources);
+    const auto [low, high] = reach(*d, s.header, px, width, height, resources);
     if (low > high || high < 0 || low >= height) continue;
     auto id = digest(*d, s.header, scratch);
     if (!open.empty())
