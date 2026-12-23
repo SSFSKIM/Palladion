@@ -43,13 +43,13 @@ class ImagePaint(Paint):
     or `X.time()`, and `.animate.set_fill(P.ImagePaint(same, offset=(1, 0)))` moves it.
 
     `across=` a group lays one picture over all of it: give each shape the same paint. `at=`, a point of the scene, is where
-    its middle lies. `spread` is what lies past its edges: "repeat", "reflect" (a photograph of paper has no seam then) or
-    "pad", its outermost pixels; or two of them, across and up.
+    its middle lies. `spread` is what lies past its edges: "repeat" for one that has a size, "reflect" (a photograph of
+    paper has no seam then) or "pad", its outermost pixels; or two of them, across and up.
     `color=` paints in one colour where the picture is opaque, or dark in one without transparency: a brush, a stamp.
     `pixelated=True` keeps its pixels square."""
 
     def __init__(self, image, *, width=None, height=None, repeat=None, offset=(0, 0), angle=0, at=None, across=None,
-                 spread="repeat", color=None, pixelated: bool = False):
+                 spread=None, color=None, pixelated: bool = False):
         from palladion.mobject.picture import _decoded, _pixels
 
         named = isinstance(image, (str, bytes, os.PathLike))
@@ -76,6 +76,8 @@ class ImagePaint(Paint):
             raise ValueError("repeat=(a, b) stretches a picture to its shape, which cannot turn it too: give width=, or one "
                              "number for repeat")
         self.at, self.across = None if at is None else tuple(float(v) for v in _vector(at, "at")), across
+        if spread is None:  # one that covers its shape has no other side to show at its edge
+            spread = "reflect" if self.sized == "cover" and repeat is None else "repeat"
         self.spread = (spread, spread) if isinstance(spread, str) else tuple(spread)
         if len(self.spread) != 2 or not set(self.spread) <= set(SPREADS):
             raise ValueError(f"spread is one of {', '.join(map(repr, SPREADS))}, or two of them, not {spread!r}")

@@ -36,7 +36,8 @@ def test_it_covers_its_shape_in_its_own_proportions() -> None:
     paint = P.ImagePaint(picture())
     ball = P.Circle(1, fill_color=paint, fill_opacity=1).shift(P.RIGHT).scale(2)
     assert np.allclose(corners(ball), [[-3, -2], [5, -2], [-3, 2]])  # twice as wide as high, about the middle
-    assert ball.get_fill_color() == paint and ball.node.fill_paint.node.wrap == (fb.Spread.Repeat,) * 2
+    assert ball.get_fill_color() == paint and ball.node.fill_paint.node.wrap == (fb.Spread.Reflect,) * 2
+    assert P.ImagePaint(picture(), width=2).spread == ("repeat", "repeat")
     tall = P.Rectangle(width=1, height=3, stroke_color=P.ImagePaint(picture(), repeat=2))
     assert np.allclose(corners(tall, "stroke"), [[-1.5, -.75], [1.5, -.75], [-1.5, .75]])
     assert np.allclose(corners(P.Rectangle(width=1, height=3, fill_color=P.ImagePaint(picture(), repeat=(2, 3)))), [[-.25, -.5], [.25, -.5], [-.25, .5]])
@@ -118,12 +119,50 @@ def test_numbers_that_follow_the_time() -> None:
     scene.play(sea.animate.shift(P.UP))
     assert sea.get_fill_color().sized == "units"
     scene.to_wire()
+    turn = P.ValueTracker(0)
+    for first, then in ((.2 * X.time(), .5), (0, turn.value), (turn.value, turn.value)):
+        scene, s = P.Scene(), P.Square(fill_color=P.ImagePaint(picture(), width=1, angle=first), fill_opacity=1)
+        scene.add(s)
+        scene.play(s.animate.set_fill(P.ImagePaint(picture(), width=2, offset=(1, 0), angle=then)))
+        scene.to_wire()
+
+
+def test_it_lies_on_a_shape_that_a_layout_or_a_value_places() -> None:
+    def card(**kw):
+        return P.Rectangle(width=2, height=1, fill_color=P.ImagePaint(picture(), **kw), fill_opacity=1)
+
+    row = P.Flex(card(), card(width=1))
+    lone, dot = card(), P.Dot()
+    lone.always.next_to(dot, P.RIGHT)
+    turning = card(width=1)
+    turning.node.angle = .2 * X.time()
+    scene = P.Scene()
+    scene.add(row, dot, lone, turning)
+    scene.play(dot.animate.shift(P.UP))
+    scene.to_wire()
+    for c in (row[0], lone):
+        middle = c.node.points.reshape(-1, 2)[:-1].mean(0)
+        assert np.allclose(corners(c) - middle, [[-1, -.5], [1, -.5], [-1, .5]], atol=1e-6)
+    with pytest.raises(NotImplementedError, match="leave them out"):
+        scene = P.Scene()
+        scene.add(P.Flex(card(at=P.ORIGIN)))
+        scene.to_wire()
+
+
+def test_indicate_leaves_it_its_colours() -> None:
+    a, b = P.Square(fill_color=P.ImagePaint(picture()), fill_opacity=1), P.Circle()
+    scene = P.Scene()
+    scene.add(P.VGroup(a, b))
+    scene.play(P.Indicate(P.VGroup(a, b)))
+    scene.play(P.Indicate(a, color=P.RED))
+    scene.play(P.GrowFromCenter(P.Square(fill_color=P.ImagePaint(picture())), point_color=P.RED))
+    scene.to_wire()
 
 
 def test_what_does_not_turn_into_a_picture_says_so() -> None:
     a, b = P.ImagePaint(picture()), P.ImagePaint(picture(3, 3))
     s = P.Square(fill_color=a, fill_opacity=1)
-    for wrong in (b, P.ImagePaint(picture(), width=2), P.ImagePaint(picture(), spread="reflect"), P.RED, P.LinearGradient(P.RED, P.BLUE)):
+    for wrong in (b, P.ImagePaint(picture(), width=2), P.ImagePaint(picture(), spread="pad"), P.RED, P.LinearGradient(P.RED, P.BLUE)):
         with pytest.raises(NotImplementedError, match="fade in a copy"):
             s.animate.set_fill(wrong)
     with pytest.raises(NotImplementedError, match="fade in a copy"):

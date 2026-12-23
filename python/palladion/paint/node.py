@@ -74,9 +74,10 @@ _PLACED = ("gradient placed in the scene (start and end, at, across)",
            "give it one that lies in its own box (direction, center)")
 
 
-def _scene_from_local(node, what: str = _PLACED[0], instead: str = _PLACED[1]) -> tuple:
+def _scene_from_local(node, what: str = _PLACED[0], instead: str = _PLACED[1], placed: bool = True) -> tuple:
     """The map from the coordinates `node` is drawn in to the scene's (or to those of the card it lies on), as six
-    numbers, where its owners stand before the timeline."""
+    numbers, where its owners stand before the timeline. Not `placed`: only how they turn and scale it, and what follows a
+    value does neither."""
     from palladion.ir import schema_fb as fb
     from palladion.mobject.frame import linear_of
     from palladion.mobject.membership import _is_root
@@ -88,9 +89,12 @@ def _scene_from_local(node, what: str = _PLACED[0], instead: str = _PLACED[1]) -
 
     m, n = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0), node
     while n is not None and not _is_root(n):
-        if n.parent is not None and n.parent.KIND in (fb.NodeKind.FlexContainer, fb.NodeKind.GridContainer):
+        if placed and n.parent is not None and n.parent.KIND in (fb.NodeKind.FlexContainer, fb.NodeKind.GridContainer):
             raise NotImplementedError(f"a {what} on {_named(node)}, which a layout places: {instead}")
-        L, t = linear_of(n), n.base("translation")
+        if not placed and any(isinstance(v, Expr) for p in ("rotation", "angle", "scale") for v in _base(n, p)):
+            n = n.parent
+            continue
+        L, t = linear_of(n), n.base("translation") if placed else (0.0, 0.0)
         if number(L[2, 0]) or number(L[2, 1]):
             break
         m = _through(tuple(map(number, (L[0, 0], L[1, 0], L[0, 1], L[1, 1], t[0], t[1]))), m)
@@ -128,7 +132,7 @@ class InScene:
     _says = _PLACED
 
     def __call__(self, node) -> tuple:
-        place = _inverse(_scene_from_local(self.base or node, *self._says))
+        place = _inverse(_scene_from_local(self.base or node, *self._says, placed=self._placed()))
         if self.moved is not None:
             place = _through(place, self.moved)
         return _through(place, self.frame(node, place))
@@ -136,6 +140,10 @@ class InScene:
     def frame(self, node, place) -> tuple:
         """The map from what the paint counts in to the scene; `place` is the one from the scene to `node`'s own."""
         return (1.0, 0.0, 0.0, 1.0, 0.0, 0.0) if self.across is None else _box_of(self.across)
+
+    def _placed(self) -> bool:
+        """Whether it counts where in the scene the shape stands."""
+        return True
 
     def _like(self, across, moved=None, base=None) -> InScene:
         return InScene(across, moved, base)
@@ -147,7 +155,7 @@ class InScene:
         if self.base is None:
             return self._like(self.across and memo.get(id(self.across), self.across), self.moved)
         try:
-            moved = _through(_scene_from_local(node), _inverse(_scene_from_local(self.base)))
+            moved = _through(_scene_from_local(node, placed=self._placed()), _inverse(_scene_from_local(self.base, placed=self._placed())))
         except (NotImplementedError, ValueError):  # it follows a value, or has no size: as it stands
             return self._like(self.across, self.moved)
         return self._like(self.across, moved if self.moved is None else _through(moved, self.moved))
@@ -189,7 +197,7 @@ class Sheet(InScene):
     """Where an author's picture lies: about the middle of its shape, of `across` or `at` a point, its numbers counted in
     units or, by `sized`, in the width that covers that box or in the box's own two sides."""
 
-    _says = "picture", "a picture is laid where its shape stands before the timeline"
+    _says = "picture with at= or across=", "leave them out, and it lies about the middle of its shape"
 
     def __init__(self, paint: ImagePaint, moved=None, base=None, across=None):
         super().__init__(paint.across if across is None else across, moved, base)
@@ -208,6 +216,9 @@ class Sheet(InScene):
         if not (w > 0 and h > 0):
             raise ValueError(f"a picture that covers {_named(node)}, which has no width or no height: say width= or height=")
         return (2 * w, 0.0, 0.0, 2 * h, x, y)
+
+    def _placed(self) -> bool:
+        return self.paint.at is not None or self.across is not None
 
     def _like(self, across, moved=None, base=None) -> Sheet:
         return Sheet(self.paint, moved, base, across)
@@ -434,7 +445,8 @@ def turning(node, part: str, paint, r_of):
     if not (isinstance(paint, ImagePaint) and _pictured(use)):
         return None
     n = use.node
-    if not n.clips("angle") and n.base("angle") == paint.angle:
+    (own,) = _base(n, "angle")
+    if not (n.clips("angle") or isinstance(own, Expr) or isinstance(paint.angle, Expr)) and own == paint.angle:
         return None
     (a0,), s0 = _at_start(n, "angle"), _at_start(n, "scale")
 

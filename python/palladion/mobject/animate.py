@@ -1742,8 +1742,11 @@ class _View:
             # this one draws, if the timeline plays this one first (`_own_paint_read_before`)
             real.__dict__["_own_cleared"] = frozenset((*real.__dict__.get("_own_cleared", ()), name))
         value = _paint_color(value, real, self.sheen_direction) if name.endswith("color") else _one_value(value, name)
-        if name.endswith("color") and self._paints() and (
-                isinstance(value, Paint) or isinstance(_gradients.given(real.node, _gradients.part_of(name)), ImagePaint)):
+        pictured = name.endswith("color") and self._paints() and isinstance(
+            _gradients.given(real.node, _gradients.part_of(name)), ImagePaint)
+        if pictured and getattr(self._vs.builder, "_keeps_pictures", False):
+            return
+        if name.endswith("color") and self._paints() and (isinstance(value, Paint) or pictured):
             _gradients.expect(real.node, _gradients.part_of(name), value, self._vs.builder._made_seq)
         if self._paints() or (self._material() and name in MATERIAL_PAINT):
             self._paint[name] = value * STROKE_WIDTH_UNIT if name == "stroke_width" else value
