@@ -12,9 +12,6 @@
 //       `passes`: the GPU time of each pass, with a pair of timestamps round every one, in program order.
 //
 // STEPS is the shutter's: 1, 8, or 8v for eight steps from two views (view3d/shutter.h). One JSON object on standard output.
-#include <malloc.h>
-#include <sys/resource.h>
-
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -34,6 +31,7 @@
 #include "palladion/gpu/trace.h"
 #include "palladion/graph/key.h"
 #include "palladion/ir/container.h"
+#include "palladion/media/loop_sinks.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
 #include "palladion/render/view3d/shutter.h"
@@ -167,6 +165,49 @@ void cpu(const Given& g, const std::shared_ptr<const scene::OpenedScene>& scene,
   require(engine.settle(std::chrono::seconds(30)), "the engine did not settle");
 }
 
+// The times of a job's deliveries, in milliseconds: a job begins one frame at a time and each thread of the pool makes a
+// scene of its own, so what a long video costs a frame is read past its first third.
+struct Deliveries {
+  Clock::time_point begun;
+  std::vector<double> at;
+  void tick() { at.push_back(ms(Clock::now() - begun)); }
+  double steady() const {
+    const std::size_t from = at.size() / 3;
+    return at.size() < 6 ? at.back() / double(at.size()) : (at.back() - at[from]) / double(at.size() - 1 - from);
+  }
+};
+
+// An encoder's surfaces without the encoder, as source::rate's: each is let go as its frame is committed.
+class Stays final : public loop::Sink {
+ public:
+  Stays(gpu::Device& d, const media::VideoFormat& f, U ring, Deliveries& times) : times_(times) {
+    gpu::PlaneDesc plane;
+    plane.kind = gpu::SlotKind::Bytes;
+    plane.bytes = loop::linear_surface_bytes(f.width, f.height);
+    for (U i = 0; i < ring; ++i) {
+      auto x = gpu::exportableSurface(d, {plane}, "debris ring");
+      require(x.surface != nullptr, "no surface: " + x.what);
+      surfaces_.push_back(std::move(x.surface));
+    }
+  }
+  U ring() const override { return U(surfaces_.size()); }
+  std::shared_ptr<gpu::Surface> surface(U i) override { return surfaces_.at(i); }
+  void onRelease(std::function<void(U)> wake) override { wake_ = std::move(wake); }
+  void commit(const loop::Output& o) override {
+    times_.tick(), ++done_;
+    surfaces_.at(U(o.surface))->released();
+    if (wake_) wake_(U(o.surface));
+  }
+  bool drain() override { return false; }
+  U finish() override { return done_; }
+
+ private:
+  Deliveries& times_;
+  std::vector<std::shared_ptr<gpu::Surface>> surfaces_;
+  std::function<void(U)> wake_;
+  U done_ = 0;
+};
+
 // Every frame described before the clock starts.
 class Held final : public loop::JobSource {
  public:
@@ -211,6 +252,7 @@ void drawn(const Given& g, const std::shared_ptr<const scene::OpenedScene>& scen
   loop::Engine engine(*device, options);
   threads.engine_made(engine.poolThreads());
   const media::VideoFormat format{g.width, g.height, {30, 1}};
+  const bool stays = device->facts().backend != gpu::Backend::Metal;  // DeviceSink's surfaces are Vulkan's: elsewhere the host reads them
   const U window = g.window ? g.window : loop::defaultWindow(engine.poolThreads(), 1);
   source::rate::Used used;
   const auto run = [&](U id, U n, bool measured) {
@@ -222,16 +264,24 @@ void drawn(const Given& g, const std::shared_ptr<const scene::OpenedScene>& scen
     job.spec.streams.push_back({n, 0});
     std::shared_ptr<loop::JobSource> from = std::make_shared<source::PackageSource>(
         workers, std::move(frames), base.registry, base.preset, engine.residents(),
-        graph::TodayRoots{{graph::OutputKind::Surface}, false, false, g.two_views}, source::ViewBounds::Whole, source::Positions::Frames);
+        graph::TodayRoots{{stays ? graph::OutputKind::Surface : graph::OutputKind::Rgba8}, false, false, g.two_views}, source::ViewBounds::Whole,
+        source::Positions::Frames);
     if (g.mode == "held") from = std::make_shared<Held>(from, n);
     job.source = from;
-    auto capture = std::make_unique<source::rate::Capture>(n, 16, 16, false);
-    job.sinks.push_back(std::make_shared<source::rate::DeviceSink>(*device, format, window + 4, *capture));
+    Deliveries delivered;
+    if (stays) {
+      job.sinks.push_back(std::make_shared<Stays>(*device, format, window + 4, delivered));
+    } else {
+      media::LoopRawSinkOptions raw;
+      raw.format = format, raw.deliver = [&](U, std::span<const std::uint8_t>) { return delivered.tick(), true; };
+      job.sinks.push_back(media::createLoopRawSink(raw, &why));
+      require(job.sinks.back() != nullptr, why);
+    }
     from.reset();
     const auto records = engine.recordTimes();
     if (measured) used.start(), times.clear();
     if (measured && spent) spent->clear();
-    const auto t0 = Clock::now();
+    const auto t0 = delivered.begun = Clock::now();
     engine.add(std::move(job));
     const bool ended = engine.wait(id, std::chrono::seconds(900));
     const double wall = ms(Clock::now() - t0);
@@ -246,7 +296,9 @@ void drawn(const Given& g, const std::shared_ptr<const scene::OpenedScene>& scen
     const auto now = engine.recordTimes();
     times.finish();
     row.add("frames", n), row.add("pool", engine.poolThreads()), row.add("window", window);
-    row.add("frame_ms", wall / n), row.add("gpu_busy", double(times.busy()) / 1e6 / wall), row.add("gpu_ms", double(times.busy()) / 1e6 / n);
+    require(delivered.at.size() == n, "a frame is missing");
+    row.add("frame_ms", delivered.steady()), row.add("first_ms", delivered.at.front()), row.add("whole_ms", wall / n);
+    row.add("gpu_busy", double(times.busy()) / 1e6 / wall), row.add("gpu_ms", double(times.busy()) / 1e6 / n);
     row.add("write_ms", double(now.writeNs - records.writeNs) / 1e6 / n), row.add("place_ms", double(now.placeNs - records.placeNs) / 1e6 / n);
     row.add("encode_ms", double(now.encodeNs - records.encodeNs) / 1e6 / n), row.add("units", double(now.units - records.units) / n);
   };
