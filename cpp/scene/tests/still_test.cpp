@@ -208,7 +208,7 @@ TEST(SceneStill, AViewGroupMovesWhatStandsUnderIt) {
 TEST(SceneStill, AMaskThatIsShownHidesItsGroup) {
   Package s;
   Spans span{s, {}};
-  const auto picture = s.group();
+  const auto space = s.group(), picture = s.group(space);
   const auto shape = s.path(picture, unit_square());
   styled(s, shape);
   const auto mask = s.group(picture);
@@ -222,7 +222,7 @@ TEST(SceneStill, AMaskThatIsShownHidesItsGroup) {
   from(mask, 10), from(hole, 15);
   const Opened o = opened(s, span);
   ASSERT_TRUE(o.scene);
-  EXPECT_EQ(stretches(o.find({shape, hole}, picture)), (std::vector<Stretch>{{0, 10}, {10, 15}, {15, kFrames}}));
+  EXPECT_EQ(stretches(o.find({shape, hole}, space)), (std::vector<Stretch>{{0, 10}, {10, 15}, {15, kFrames}}));
 }
 
 TEST(SceneStill, WhatIsHiddenDoesNotMove) {
