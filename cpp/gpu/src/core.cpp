@@ -1274,6 +1274,7 @@ public:
     std::byte* cpu() override { return alloc.cpu; }
     Location location() const override { return {alloc.buffer, 0}; }
     TableIndex index() const override;
+    uint64_t handle() const override;
     bool publish() override;
     void retire() override;
     Serial uploadSerial() const override { return uploadSerial_.load(std::memory_order_acquire); }
@@ -2047,6 +2048,7 @@ public:
     uint64_t budgetUnderruns_ = 0;  // credits past what a budget had charged (BudgetImpl::credit), under the lock
     size_t recordingsAlive_ = 0;    // recordings made and not yet destroyed (a closing device's check), under the lock
     uint64_t tableAddress() const override { return backend_->tableAddress(); }
+    uint64_t samplerHandle(const SamplerDesc& s) const override { return backend_->samplerHandle(s); }
     ValidationState validationState() const override { return backend_->validationState(); }
 
     void backendFinished(Serial, std::span<const Incident> errors, uint64_t gpuStartNs, uint64_t gpuEndNs,
@@ -4522,6 +4524,8 @@ TableIndex RangeImpl::index() const {
     DeviceLock l(dev_->m_);
     return texture_ && state_ == RangeState::Published ? index_ : kNoTableIndex;
 }
+
+uint64_t RangeImpl::handle() const { return texture_ && alloc.texture ? dev_->backend_->textureHandle(alloc.texture, false) : 0; }
 
 bool RangeImpl::publish() {
     DeviceLock l(dev_->m_);

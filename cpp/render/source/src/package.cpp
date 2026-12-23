@@ -14,6 +14,7 @@
 #include "palladion/render/coverage2d/node.h"
 #include "palladion/render/exprnodes/frame_data.h"
 #include "palladion/render/overlay2d/frame_data.h"
+#include "palladion/render/package/node.h"
 #include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/view.h"
 
@@ -25,16 +26,23 @@ static regions::ResourceFn resources_of(std::shared_ptr<const scene::OpenedScene
   };
 }
 
-std::shared_ptr<const exprnodes::Package> formulas_of(const std::shared_ptr<const scene::OpenedScene>& scene) {
+Brought brought_by(const std::shared_ptr<const scene::OpenedScene>& scene) {
   if (!scene) throw std::invalid_argument("scene workers require an opened scene");
   std::vector<exprnodes::SurfaceKey> keys;
   for (auto& f : scene->formulas()) keys.push_back({f.kernel, std::move(f.outputs)});
-  return exprnodes::Package::open(resources_of(scene), std::move(keys));
+  return {exprnodes::Package::open(resources_of(scene), std::move(keys)), package::Package::open(scene->container())};
 }
 
-SceneWorkers::SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened,
-                           std::shared_ptr<const exprnodes::Package> lowered)
-    : scene(std::move(opened)), formulas(lowered ? std::move(lowered) : formulas_of(scene)) {}
+Brought join(std::span<const Brought> all) {
+  if (all.size() == 1) return all[0];
+  std::vector<std::shared_ptr<const exprnodes::Package>> formulas;
+  std::vector<std::shared_ptr<const package::Package>> shaders;
+  for (const Brought& b : all) formulas.push_back(b.formulas), shaders.push_back(b.shaders);
+  return {exprnodes::Package::join(formulas), package::Package::join(shaders)};
+}
+
+SceneWorkers::SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened, Brought made)
+    : scene(std::move(opened)), brought(made.formulas ? std::move(made) : brought_by(scene)) {}
 
 bool has_3d(const scene::FrameDescription& d) { return d.scene3 && (!d.scene3->draws.empty() || !d.scene3->cards.empty()); }
 
@@ -151,7 +159,7 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
       [&](ir::Diagnostics& diagnostics) {
         return workers_->describe(frame, {eval::Shutter::of(maker_.settings()), maker_.flat()}, diagnostics);
       },
-      resources_of(workers_->scene), workers_->formulas);
+      resources_of(workers_->scene), workers_->brought);
 }
 
 FrameMaker::FrameMaker(std::shared_ptr<const graph::RegistrySnapshot> registry,
@@ -171,7 +179,7 @@ FrameMaker::FrameMaker(std::shared_ptr<const graph::RegistrySnapshot> registry,
 
 std::shared_ptr<loop::Described> FrameMaker::make(
     std::string name, const std::function<std::shared_ptr<const scene::FrameDescription>(ir::Diagnostics&)>& describe,
-    regions::ResourceFn resources, const std::shared_ptr<const exprnodes::Package>& formulas) const {
+    regions::ResourceFn resources, const Brought& brought) const {
   auto result = std::make_shared<loop::Described>();
   result->name = std::move(name);
   auto refuse = [&](const std::string& why) {
@@ -210,6 +218,12 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       nodes, [](const auto& n) { return view3d::reads_view(n.kind->id); });
   const auto light = in_3d ? coverage2d::LightSteps::Cpu : coverage2d::LightSteps::Gpu;
   try {
+    // A frame reads one set of what the store holds, so its shaders' pictures are asked for with its meshes.
+    const auto& shaders = brought.shaders;
+    std::vector<loop::ResidentRequest> also;
+    if (!description->effects.empty() && shaders) also = package::pictures(*description, *shaders, resources);
+    std::size_t asked = 0;
+    for (const auto& r : also) asked += r.contents.size();
     for (const auto& node : nodes) {
       // Empty until the node's own preparation: a section already published is never built
       // (N5's may still have the input of its front passes laid out, which says which member would draw it).
@@ -220,12 +234,15 @@ std::shared_ptr<loop::Described> FrameMaker::make(
           data.overlay = overlay2d::FrameData::make(*description);
       }
       if (node.kind->id == graph::kExprSurface && !data.expressions)
-        data.expressions = exprnodes::FrameData::make(*description, formulas);
+        data.expressions = exprnodes::FrameData::make(*description, brought.formulas);
       if (view3d::reads_view(node.kind->id) && !data.view)
-        data.view = std::make_shared<const view3d::FrameData>(description, settings, resources, *store_);
+        data.view = std::make_shared<const view3d::FrameData>(description, settings, resources, *store_, also);
       if (node.kind->id == view3d::kShutter) data.shutter = std::make_shared<const view3d::ShutterData>(data.view);
     }
     if (data.view) result->residents = data.view->residents();
+    else if (asked) result->residents = store_->request(also);
+    if (!description->effects.empty())
+      data.shaders = std::make_shared<const package::FrameData>(*description, shaders, result->residents, asked ? result->residents->size() - asked : 0, *store_);
     // A held overlay folds with half the general fold's record per pixel. Without bounds a moving view folds whole.
     const auto bounds = data.view && bounds_ == ViewBounds::Swept ? view3d::footprint(data.view) : regions::Footprint{};
     result->context = std::make_shared<const regions::FrameContext>(description, settings, std::move(resources),
