@@ -107,13 +107,16 @@ pld_test(pld_daemon_jobs_test SOURCES tests/jobs_test.cpp DEPS pld_daemon_jobs p
 target_include_directories(pld_daemon_jobs_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests"
   "${CMAKE_CURRENT_SOURCE_DIR}/src")  # frame_files.h
 pld_test(pld_daemon_jobs_gpu_test SOURCES tests/jobs_gpu_test.cpp tests/cache_jobs_gpu_test.cpp
-  DEPS pld_daemon_jobs pld_ir_build pld_typeset pld_media LABELS gpu)
+  DEPS pld_daemon_jobs pld_ir_build pld_typeset pld_media pld_package_source pld_loop_outputs LABELS gpu)
 target_include_directories(pld_daemon_jobs_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests"
   "${CMAKE_SOURCE_DIR}/cpp/render/delegate/tests" "${CMAKE_CURRENT_SOURCE_DIR}/src")  # encode_seam.h
 # The picture jobs on the frame loop's path: the tests of what a job leaves, whichever renderer drew it.
 add_test(NAME pld_daemon_jobs_loop_test COMMAND pld_daemon_jobs_gpu_test
   "--gtest_filter=JobsGpu.AnInterrupted*:JobsGpu.ASheet*:JobsGpu.AnOutputLarger*:CacheJobsGpu.AFrameKeySeen*:CacheJobsGpu.KeysRows*")
-set_tests_properties(pld_daemon_jobs_loop_test PROPERTIES LABELS gpu ENVIRONMENT "PALLADION_FRAME_PATH=loop")
+# In a process of its own: it changes the loop's nodes (src/loop_seam.h).
+add_test(NAME pld_daemon_jobs_loop_fault_test COMMAND pld_daemon_jobs_gpu_test "--gtest_filter=JobsGpu.ANodeThatThrows*")
+set_tests_properties(pld_daemon_jobs_loop_test pld_daemon_jobs_loop_fault_test
+  PROPERTIES LABELS gpu ENVIRONMENT "PALLADION_FRAME_PATH=loop")
 # cmake/gpu_test_guard.cpp's additions to every GPU test binary (#342), checked without a GPU: a binary
 # that links the guard as the gpu-labelled ones do, with the load guard's variables cleared (it is
 # not a GPU program, so the machine's load limits do not apply to it).

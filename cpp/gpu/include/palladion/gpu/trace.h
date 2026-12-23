@@ -50,7 +50,9 @@ public:
     ~TraceDevice();
     // A device of `cls`, reporting `facts` (factsFor(cls) when not given), under `options` (its budgets included).
     static std::unique_ptr<TraceDevice> create(DeviceClass cls, const DeviceOptions& options = {});
-    static std::unique_ptr<TraceDevice> create(DeviceClass cls, const DeviceFacts& facts, const DeviceOptions& options);
+    // `systemBudget`: what the system lets the process hold as the device opens (memoryBudget below; none: not told).
+    static std::unique_ptr<TraceDevice> create(DeviceClass cls, const DeviceFacts& facts, const DeviceOptions& options,
+                                               std::optional<uint64_t> systemBudget = {});
 
     // A device of `cls` whose submissions complete on their own, cleanly and in order, on a thread of the device's,
     // each at the earliest `latencyUs` after it was made (so that a submission made soon after another finds it in
