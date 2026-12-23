@@ -664,7 +664,7 @@ TEST(CurveTrim, EachShutterStepsCutIsThatInstantsAlone) {
   Reveal r;
   auto e = evaluator(*r.built);
   for (std::int64_t f : {7, 30, 59}) {
-    const std::vector<std::int64_t> times = e->step_times(f, 8);
+    const std::vector<std::int64_t> times = e->step_times(f, {8});
     std::vector<EvaluatedScene> scenes;
     impl_of(*e).evaluate_steps(times, scenes);
     ASSERT_EQ(scenes.size(), times.size());
@@ -805,14 +805,14 @@ TEST(CurveTrim, AWholeSamplingThatDoesNotResolveIsCutBySamplingTheVisibleRange) 
   auto e = evaluator(*built);
   for (std::int64_t f : {1, 30, 59}) {
     ir::Diagnostics d;
-    EXPECT_TRUE(e->snapshot(f, 1, d)) << f << ": " << messages(d);
+    EXPECT_TRUE(e->snapshot(f, {1}, d)) << f << ": " << messages(d);
     const auto p = path_at(*e, plot, f);
     EXPECT_TRUE(p->complete);
     EXPECT_GT(p->verbs.size(), 2u);
   }
   Trimmed whole([](Package&, E t) { return std::pair{t, floor(t * 2048.0) / 2048.0}; }, 0, 1, 0, 1);
   ir::Diagnostics d;
-  EXPECT_FALSE(whole.e->snapshot(0, 1, d));
+  EXPECT_FALSE(whole.e->snapshot(0, {1}, d));
   EXPECT_NE(messages(d).find("PLOT_UNRESOLVED"), std::string::npos) << messages(d);
 }
 
@@ -860,7 +860,7 @@ TEST(CurveTrim, APartialTrimUnderAWarpIsRefusedWhereItDraws) {
   for (std::int64_t f : {5, 10, 15, 20}) {
     for (std::uint32_t steps : {1u, 2u}) {
       ir::Diagnostics d;
-      EXPECT_FALSE(e->snapshot(f, steps, d)) << f;
+      EXPECT_FALSE(e->snapshot(f, {steps}, d)) << f;
       EXPECT_EQ(codes(d), std::vector<std::string>(steps, "PLOT_TRIM_UNDER_WARP")) << f << ": " << messages(d);
       EXPECT_NE(messages(d).find("node " + std::to_string(partial.plot)), std::string::npos) << messages(d);
     }
@@ -893,11 +893,11 @@ TEST(CurveTrim, AHeldCurvesRefusalIsNamedAtEveryStepItIsReplayed) {
   auto e = evaluator(*built);
   ASSERT_TRUE(e);
   ir::Diagnostics d;
-  EXPECT_FALSE(e->snapshot(20, 8, d));
+  EXPECT_FALSE(e->snapshot(20, {8}, d));
   EXPECT_EQ(codes(d), std::vector<std::string>(8, "PLOT_TRIM_UNDER_WARP")) << messages(d);
   // Each replay names its own step's time, in step order: a replay stamped with step 0's time
   // would name one time eight times.
-  const std::vector<std::int64_t> times = e->step_times(20, 8);
+  const std::vector<std::int64_t> times = e->step_times(20, {8});
   ASSERT_EQ(d.items().size(), times.size());
   for (std::size_t k = 0; k < times.size(); ++k)
     EXPECT_NE(d.items()[k].message.find("t = " + std::to_string(times[k]) + " Flicks"), std::string::npos)

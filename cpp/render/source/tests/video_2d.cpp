@@ -27,10 +27,10 @@
 #include "palladion/media/loop_encoder.h"
 #endif
 #include "palladion/media/loop_sinks.h"
+#include "palladion/render/loop/outputs.h"
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/coverage2d/rows.h"
 #include "palladion/render/overlay2d/frame_data.h"
-#include "palladion/render/source/meshes.h"
 #include "palladion/render/source/package.h"
 #include "palladion/render/source/setup.h"
 #include "pixels.h"
@@ -162,7 +162,7 @@ loop::EngineJob prepare(gpu::Device& d, const media::VideoFormat& format, const 
     settings.output_width = format.width;
     settings.output_height = format.height;
     settings.shutter_steps = shutter_steps();
-    require(settings.samples_3d == 4 && settings.view_transform == "AgX" && settings.output_transform == "sRGB",
+    require(settings.samples_3d == 4 && settings.view_transform == "AgX film" && settings.output_transform == "sRGB",
             "expected 4x AgX to sRGB");
     if (passes) rate::time_nodes(preset);
   }, parts);
@@ -175,12 +175,9 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
   const std::string mode = passes ? "profile" : asked;
   const bool verify = mode == "verify", profile = mode == "profile";
   const loop::EngineJob base = prepare(device, format, build, overlay, passes);
-  auto store = std::make_shared<source::PreloadedStore>(device);
-  store->load(*scene);
   auto workers = std::make_shared<source::SceneWorkers>(scene);
 
   loop::EngineOptions options;
-  options.core.residentLimit = store->seal();
   options.poolThreads = pool;
   options.core.tq = std::uint64_t(queueMs) * 1'000'000;
   options.mastersAhead = ahead;
@@ -209,7 +206,7 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
     std::iota(frames.begin(), frames.end(), 0);
     // The warm-up draws every frame: its runs could be fewer than a job holds at once.
     const auto packaged = std::make_shared<source::PackageSource>(
-        workers, std::move(frames), base.registry, base.preset, store,
+        workers, std::move(frames), base.registry, base.preset, engine.residents(),
         graph::TodayRoots{{graph::OutputKind::Rgba8}, false, false}, source::ViewBounds::Whole,
         measured ? positions : source::Positions::Frames, keys.first(keys.empty() ? 0 : n), rows_asked());
     job.spec.streams.push_back({packaged->positions(), 0});
@@ -287,19 +284,19 @@ void run(gpu::Device& device, const std::shared_ptr<const scene::OpenedScene>& s
                  times ? times->busy() : 0, after.retries - before.retries, extra);
 }
 
+constexpr U kEncoderDepth = 16;  // today's sink's: what the encoder may hold beside the job's window
+
 // The same video into a finished file, through the loop's own encoder: no frame passes through the CPU.
 void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::shared_ptr<const scene::OpenedScene>& scene,
             [[maybe_unused]] const media::VideoFormat& format, [[maybe_unused]] U count,
             [[maybe_unused]] const std::filesystem::path& output, [[maybe_unused]] const std::string& mode,
             [[maybe_unused]] const ir::Hash& build, [[maybe_unused]] U pool, [[maybe_unused]] U window,
             [[maybe_unused]] U queueMs, [[maybe_unused]] U ahead, [[maybe_unused]] const std::string& overlay,
-            [[maybe_unused]] source::Positions positions, [[maybe_unused]] std::span<const ir::Hash> keys, [[maybe_unused]] bool cold, [[maybe_unused]] bool two) {
+            [[maybe_unused]] source::Positions positions, [[maybe_unused]] std::span<const ir::Hash> keys, [[maybe_unused]] bool cold, [[maybe_unused]] bool two, [[maybe_unused]] bool strips) {
 #ifdef PLD_LOOP_ENCODER
-  constexpr U kEncoderDepth = 16;  // today's sink's: what the encoder may hold beside the job's window
   const auto movie = rate::movie_of(output), warming = rate::warm_of(output);
   for (const auto& path : {movie, warming}) require(!std::filesystem::exists(path), path.string() + " already exists");
   const loop::EngineJob base = prepare(device, format, build, overlay, false);
-  auto store = std::make_shared<source::PreloadedStore>(device);
   auto workers = std::make_shared<source::SceneWorkers>(scene);
 
   rate::Encoded clock;
@@ -307,6 +304,7 @@ void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::sh
   media::LoopEncoderOptions session;
   session.format = format;
   session.ring = window + kEncoderDepth;
+  session.strips = strips;
   // The process's own, as a daemon keeps it: a cold video opens a session and no more.
   session.host = rate::Encoded::span(clock.open, [&] { return media::createLoopEncoderHost(device, &why); });
   require(session.host != nullptr, why);
@@ -332,20 +330,20 @@ void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::sh
   std::uint32_t retries = 0, drawn = 0;
   {
     loop::EngineOptions options;
-    options.core.residentLimit = store->seal();
     options.poolThreads = pool;
     options.core.tq = std::uint64_t(queueMs) * 1'000'000;
     options.mastersAhead = ahead;
     rate::LoopThreads threads;
     loop::Engine engine(device, options);
     threads.engine_made(engine.poolThreads());
+    const auto surface = format.bits == 10 ? graph::OutputKind::Surface10 : graph::OutputKind::Surface;
     const auto source_of = [&](U first, U n) {
       std::vector<std::int64_t> frames(n);
       std::iota(frames.begin(), frames.end(), first);
       return std::make_shared<source::PackageSource>(
-          workers, std::move(frames), base.registry, base.preset, store,
-          graph::TodayRoots{{graph::OutputKind::Surface}, false, false}, source::ViewBounds::Whole, positions,
-          keys.empty() ? keys : keys.subspan(first, n), rows_asked());
+          workers, std::move(frames), base.registry, base.preset, engine.residents(),
+          graph::TodayRoots{{surface}, false, false}, source::ViewBounds::Whole, positions,
+          keys.empty() ? keys : keys.subspan(first, n), strips ? source::Rows::Hashed : rows_asked());
     };
     // One job for each encoder, on a segment each with as many pictures to draw, cut between two runs of equal frames.
     const auto submit = [&](U id, U n, const std::filesystem::path& path, bool measured) {
@@ -402,6 +400,8 @@ void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::sh
         require(sinks[i]->failure().empty(), sinks[i]->failure());
         if (!measured) continue;
         const media::LoopEncoderStats s = sinks[i]->stats();
+        stats.equal += s.equal, stats.inStrips += s.inStrips, stats.strips += s.strips;
+        if (stats.stripsRefused.empty()) stats.stripsRefused = s.stripsRefused;
         stats.coded += s.coded, stats.bitstreamBytes += s.bitstreamBytes, stats.slotsNs += s.slotsNs;
         stats.submitNs += s.submitNs, stats.submitCpuNs += s.submitCpuNs, stats.collectCpuNs += s.collectCpuNs;
         collector = std::max(collector, s.collectCpuNs);
@@ -445,7 +445,7 @@ void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::sh
                format.height, drawn, stats.bitstreamBytes},
               ",\"overlay\":\"" + overlay + "\",\"workers\":" + std::to_string(pool) + ",\"slots\":" + std::to_string(window) + ",\"ring\":" +
                   std::to_string(session.ring) + ",\"queue_ms\":" + std::to_string(queueMs) + ",\"ahead\":" + std::to_string(ahead) + ",\"retries\":" +
-                  std::to_string(retries) + ",\"start_ns\":" + std::to_string(starts) + ",\"sessions\":" + std::to_string(two ? 2 : 1) + ",\"held_bytes\":" +
+                  std::to_string(retries) + ",\"start_ns\":" + std::to_string(starts) + ",\"bits\":" + std::to_string(format.bits) + ",\"sessions\":" + std::to_string(two ? 2 : 1) + ",\"held_bytes\":" +
                   std::to_string(held) + ",\"cold\":" + (cold ? "true" : "false") +
                   ",\"opening\":{\"surfaces_ns\":" + std::to_string(opening.surfacesNs) + ",\"host_ns\":" +
                   std::to_string(opening.hostNs) + ",\"session_ns\":" + std::to_string(opening.sessionNs) + ",\"slots_ns\":" +
@@ -454,7 +454,9 @@ void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::sh
                   std::to_string(stats.submitNs) + ",\"submit_cpu_ns\":" + std::to_string(stats.submitCpuNs) +
                   ",\"collect_cpu_ns\":" + std::to_string(stats.collectCpuNs) + ",\"collector_cpu_ns\":" + std::to_string(collector) + ",\"wait_ns\":" + std::to_string(stats.waitNs) + ",\"write_ns\":" +
                   std::to_string(stats.writeNs) + ",\"most_queued\":" + std::to_string(stats.mostQueued) +
-                  ",\"coded\":" + std::to_string(stats.coded) + ",\"repeats_refused\":" +
+                  ",\"coded\":" + std::to_string(stats.coded) + ",\"equal\":" + std::to_string(stats.equal) + ",\"in_strips\":" +
+                  std::to_string(stats.inStrips) + ",\"strips\":" + std::to_string(stats.strips) + ",\"strips_refused\":" +
+                  (stats.stripsRefused.empty() ? "false" : "true") + ",\"repeats_refused\":" +
                   (stats.repeatsRefused.empty() ? "false" : "true") + "}" + used.json());
 #else
   throw std::runtime_error("this build has no encoder for the frame loop");
@@ -465,15 +467,18 @@ void encode([[maybe_unused]] gpu::Device& device, [[maybe_unused]] const std::sh
 int main(int argc, char** argv) try {
   const std::string mode = argc >= 7 ? argv[6] : "", executor = argc >= 8 ? argv[7] : "";
   const std::string overlay = argc >= 14 ? argv[12] : "";
-  const std::string_view how = argc >= 14 ? argv[13] : "";
+  std::string_view how = argc >= 14 ? argv[13] : "";
+  const U bits = how.ends_with("-10") ? 10 : 8;
+  if (bits == 10) how.remove_suffix(3);
   const bool encoding = mode == "encode" || mode == "encode-verify", validated = mode == "verify" || mode == "encode-verify";
-  require((executor == "hardware" || executor == "cpu") &&
-              (how == "frames" || how == "runs" || (encoding && (how == "cold" || how == "two" || how == "cold-two"))) &&
+  require((executor == "hardware" || executor == "cpu") && (encoding || bits == 8) &&
+              (how == "frames" || how == "runs" || (encoding && (how == "cold" || how == "two" || how == "cold-two" || how == "strips" || how == "cold-strips"))) &&
               (argc == 14 || (argc == 15 && mode == "verify")) &&
               (encoding || mode == "verify" || mode == "rate" || mode == "profile" || mode == "passes"),
           "usage: pld-source-2d PACKAGE OUTPUT COUNT WIDTH HEIGHT MODE hardware|cpu POOL_THREADS WINDOW QUEUE_MS AHEAD "
           "tier0|coverage2d|coverage2d.front|coverage2d.records HOW [write:FD|compare:FD], where MODE is verify, rate, profile or passes and HOW "
-          "frames or runs, or MODE is encode or encode-verify and HOW those or cold, two or cold-two");
+          "frames or runs, or MODE is encode or encode-verify and HOW those or cold, two, cold-two, strips or cold-strips, with "
+          "-10 behind it for samples of 10 bits");
   std::optional<rate::Pixels> pixels;
   if (argc == 15) pixels.emplace(argv[14]);
   // A finished file draws a run of equal frames once and the writer repeats it, unless every frame is asked for.
@@ -485,7 +490,7 @@ int main(int argc, char** argv) try {
   for (const auto& item : diag.items()) std::cerr << item.to_json() << '\n';
   require(scene && !diag.has_errors() && !scene->package_hash().is_zero(), "expected a built package");
   const auto& grid = scene->evaluator().grid();
-  const media::VideoFormat format{number(argv[4]), number(argv[5]), {U(grid.num()), U(grid.den())}};
+  const media::VideoFormat format{number(argv[4]), number(argv[5]), {U(grid.num()), U(grid.den())}, bits};
   const U count = number(argv[3]);
   require(media::validate(format).empty() && count <= scene->duration(), "invalid video settings");
   // The frames' keys, as the daemon has them before it draws: from another opened scene, so that the timed one is new to
@@ -493,7 +498,7 @@ int main(int argc, char** argv) try {
   std::vector<ir::Hash> keys;
   if (positions == source::Positions::Runs) {
     source::SceneWorkers planning(scene::OpenedScene::open_file(argv[1], diag));
-    keys = source::digests(planning, 0, count, shutter_steps());
+    keys = source::digests(planning, 0, count, {shutter_steps()});
   }
   std::string why;
   const auto build = ir::blake3(ir::read_file(argv[0], why).value());
@@ -501,6 +506,10 @@ int main(int argc, char** argv) try {
   options.validation = validated;
   options.submissionTiming = mode == "profile" || mode == "passes";
   if (executor == "cpu") options.adapter = "llvmpipe";
+  // Room for the rings by name: the default is a share of what other processes leave of the device's memory.
+  if (encoding)
+    options.budgets.surface = (how.ends_with("two") ? 2ull : 1ull) * (window + kEncoderDepth) *
+                              (loop::linear_surface_bytes(format.width, format.height, format.bits) + (1u << 20));
   rate::name_this_thread("gpu layer");
   auto d = gpu::Device::create(options, &why);
   rate::name_this_thread("main");
@@ -514,7 +523,7 @@ int main(int argc, char** argv) try {
   try {
     if (encoding)
       encode(*d, scene, format, count, argv[2], mode, build, pool, window, queueMs, ahead, overlay, positions, keys, how.starts_with("cold"),
-             how.ends_with("two"));
+             how.ends_with("two"), how.ends_with("strips"));
     else run(*d, scene, format, count, argv[2], mode, build, pool, window, queueMs, ahead, overlay, positions, keys, pixels ? &*pixels : nullptr);
     d->wait(d->mark());
     require(!d->errorCount(), "GPU errors after teardown");

@@ -7,6 +7,8 @@
 #include <random>
 #include <utility>
 
+#include "paint_scenes.h"
+
 namespace palladion::render::coverage2d {
 namespace {
 using namespace scene;
@@ -36,12 +38,12 @@ struct Picture {
   std::vector<Y5> pixels;
 };
 Picture draw(std::vector<Draw2> draws, std::shared_ptr<CpuReuse> reuse = nullptr, std::span<const uint32_t> rest = kRest,
-             std::optional<OverlayHeader> header = std::nullopt) {
+             std::optional<OverlayHeader> header = std::nullopt, std::optional<Vec3> base = std::nullopt) {
   DescriptionBuilder db;
   View view;
   view.frame_size = {kWidth, kHeight};
   db.view(view);
-  db.overlay_step(std::move(draws), header);
+  db.overlay_step(std::move(draws), header, base);
   CpuExecutor worker;
   const auto description = db.finish();
   CpuFrame frame(description, kWidth, kHeight, {}, .05f, Keys::Write, std::move(reuse));
@@ -83,6 +85,85 @@ TEST(CoverageRows, ChangeWithEveryKindOfPaintAndOrder) {
   EXPECT_EQ(differ(a.rows, draw({back, faint}).rows), glass_rows);
   EXPECT_EQ(differ(a.rows, draw({glass, back}).rows), glass_rows);
   EXPECT_EQ(differ(a.rows, draw({back, other}).rows), std::vector<int>{});  // who drew it is no pixel's
+}
+
+TEST(CoverageRows, ChangeWithEachPartOfAGradientAndWithABlend) {
+  const auto back = box(-90, -70, 90, 70), glass = box(-40, -30, 40, 40, .5f);
+  auto lit = glass;
+  Gradient g;
+  g.stops = make_stop_list({{0, {1, 0, 0, 1}}, {.5f, {0, 1, 0, .5f}}, {1, {0, 0, 1, 1}}}, schema::Interpolation::Encoded, false);
+  g.from = {-20, 0}, g.to = {25, 3}, g.to_radius = 30;
+  lit.paint = PaintKind::Radial, lit.color = {0, 0, 0, 1};
+  const auto with = [&](auto&& edit) {
+    auto d = lit;
+    auto own = g;
+    edit(d, own);
+    d.gradient = std::make_shared<Gradient>(own);
+    return draw({back, d});
+  };
+  const auto none = [](auto&, auto&) {};
+  const auto glass_rows = std::vector<int>{2, 3, 4, 5, 6};
+  const auto a = with(none);
+  const auto same = with(none), other_id = with([](auto& d, auto&) { d.entity = 12; });
+  for (const auto* b : {&same, &other_id}) {
+    EXPECT_EQ(differ(a.rows, b->rows), std::vector<int>{});
+    EXPECT_EQ(differ(a.reached, b->reached), std::vector<int>{});
+  }
+  const auto named = [&](const char* what, auto&& edit) {
+    const auto b = with(edit);
+    EXPECT_EQ(differ(a.rows, b.rows), glass_rows) << what;
+    EXPECT_EQ(differ(a.reached, b.reached), glass_rows) << what;
+  };
+  named("a colour", [](auto&, Gradient& o) {
+    auto stops = o.stops->stops;
+    stops[1].color[0] = .25f;
+    o.stops = make_stop_list(std::move(stops), schema::Interpolation::Encoded, false);
+  });
+  named("how they mix", [](auto&, Gradient& o) { o.stops = make_stop_list(o.stops->stops, schema::Interpolation::OkLab, false); });
+  named("the spread", [](auto&, Gradient& o) { o.spread = schema::Spread::Reflect; });
+  named("the map", [](auto&, Gradient& o) { o.place[4] = 1; });
+  named("a circle", [](auto&, Gradient& o) { o.to_radius = 31; });
+  named("the opacity", [](Draw2& d, auto&) { d.opacity = .51f; });
+  named("the kind", [](Draw2& d, Gradient& o) { d.paint = PaintKind::Linear, o.to_radius = 0; });
+  named("a blend", [](Draw2& d, auto&) { d.blend = schema::BlendMode::Screen; });
+  // What the step lies on shows everywhere.
+  std::vector<int> all(kRows);
+  for (int r = 0; r < kRows; ++r) all[size_t(r)] = r;
+  const auto dark = draw({glass}, nullptr, kRest, {}, Vec3{0, 0, 0}), light = draw({glass}, nullptr, kRest, {}, Vec3{1, 1, 1});
+  EXPECT_EQ(differ(dark.rows, light.rows), all);
+  EXPECT_EQ(differ(dark.reached, light.reached), all);
+  EXPECT_EQ(differ(dark.rows, draw({glass}).rows), all);
+}
+
+TEST(CoverageRows, NeverMissAChangedPixelOfPaints) {
+  testing::PaintScenes make(5);
+  std::mt19937 random(8);
+  std::vector<Draw2> draws;
+  const auto any = [&] {
+    auto d = make.draw(random() % 3 ? 20 : 90, true);
+    d.transform[5] *= .7f;
+    return d;
+  };
+  for (int i = 0; i < 10; ++i) draws.push_back(any());
+  const auto reuse = std::make_shared<CpuReuse>();
+  const auto shoot = [&] { return draw(draws, reuse, kRest, {}, Vec3{.1f, .2f, .3f}); };
+  auto last = shoot();
+  int changed = 0, held = 0;
+  for (int k = 0; k < 100; ++k) {
+    auto& d = draws[random() % draws.size()];
+    if (const auto now = any(); random() % 2) d = now;
+    else d.paint = now.paint, d.gradient = now.gradient, d.color = now.color, d.blend = now.blend;
+    const auto next = shoot();
+    for (int r = 0; r < kRows; ++r) {
+      const bool differs = pixels_differ(last, next, r), listed = last.rows[size_t(r)] != next.rows[size_t(r)];
+      EXPECT_FALSE(differs && !listed) << k << ", row " << r;
+      EXPECT_FALSE(differs && last.reached[size_t(r)] == next.reached[size_t(r)]) << k << ", row " << r << ", from the draws";
+      changed += differs, held += !listed;
+    }
+    last = next;
+  }
+  EXPECT_GT(changed, 200);
+  EXPECT_GT(held, 100);
 }
 
 TEST(CoverageRows, ChangeWithAPictureOfWholeTilesOnly) {

@@ -20,6 +20,7 @@
 #include <tuple>
 #include <type_traits>
 
+#include "palladion/graph/key.h"
 #include "support.h"
 
 namespace palladion::graph {
@@ -97,10 +98,11 @@ TEST(Instances, ValidOverEveryTuningFieldsSweepAndRunThroughTheTraceBackend) {
           const ResolvedPreset pr = w.preset({{field->name, v}}, c.steps);
           const Planned p = plan_of(g, pr, w.r);
           ASSERT_TRUE(p.plan) << c.name << " " << field->name << "=" << v << ": " << p.error;
-          for (Answer a : {Answer::Keep, Answer::Publish}) {
+          for (const auto& [a, own] : {std::pair(Answer::Keep, true), std::pair(Answer::Publish, true), std::pair(Answer::Publish, false)}) {
             const std::string where = std::string(c.name) + ", " + field->name + "=" + std::to_string(v) + ", " +
-                                      name(a) + (cls == DeviceClass::AppleTile ? ", apple_tile" : ", vulkan_core");
+                                      name(a) + (own ? "" : " hosted") + (cls == DeviceClass::AppleTile ? ", apple_tile" : ", vulkan_core");
             FixedResolver res(w.td->device(), a);
+            res.own_unit = [own = own](const ProductRequest&) { return own; };
             InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
             if (c.surface) ctx.surfaces = w.td->surfaces(gpu::Format::RGBA8Unorm, w.width, w.height, 1);
             const Instantiated in = instantiate(ctx);
@@ -113,6 +115,13 @@ TEST(Instances, ValidOverEveryTuningFieldsSweepAndRunThroughTheTraceBackend) {
             }
             ASSERT_TRUE(in.instance) << where << ": " << in.error;
             for (const Unit& u : in.instance->units) EXPECT_EQ(gpu::validate(u.graph, u.labels), "") << where;
+            if (!own) {
+              EXPECT_EQ(in.instance->units.size(), 1u) << where;
+              std::uint32_t published = 0;
+              for (const ProductAnswer& x : in.instance->answers) published += x.asked && x.answer == Answer::Publish;
+              EXPECT_EQ(in.instance->units[0].products.size(), published) << where;
+              EXPECT_EQ(check_unit(in.instance->units[0], cls), "") << where;
+            }
             Runner run(*w.td);
             std::string e;
             const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
@@ -124,7 +133,7 @@ TEST(Instances, ValidOverEveryTuningFieldsSweepAndRunThroughTheTraceBackend) {
           }
         }
     }
-  EXPECT_GT(runs, 600u);
+  EXPECT_GT(runs, 900u);
   for (const auto& [name, m] : moves)
     std::printf("list cuts on apple_tile, %s: %zu instances, %zu list starts and %zu judged starts moved to a run's "
                 "end, %zu refused\n",
@@ -7055,6 +7064,222 @@ void check_late_match(bool under) {
 
 TEST(FusedRetry, AChainOpenOnlyOnALaterRetryIsNotTakenAndTheCarriedIdsAreRead) { check_late_match(false); }
 TEST(FusedRetry, AChainOverNodesNoAttemptLoweredHoldsTheIdsItReadsThroughACarriedLink) { check_late_match(true); }
+
+
+// ---- What the frame's unit hosts (Resolution::own_unit) -----------------------------------------------------------
+
+/// t.fill, the shared tint, the shared pool, t.encode: the tint and the pool answered `tint` and `pool`, each published
+/// from a unit of its own where `tint_own`, `pool_own`.
+struct TwoShared {
+  World w;
+  ResolvedPreset pr = w.preset();
+  Graph g = chain(*w.snapshot(), {{"t.tint_shared", tint(0.2f)}, {"t.pool_shared", seed(3)}});
+  Planned p = plan_of(g, pr, w.r);
+  FixedResolver res{w.td->device(), Answer::Publish};
+  bool tint_own = true, pool_own = true;
+  InstanceContext ctx;
+  TwoShared() {
+    if (!p.plan) return;
+    ctx = w.context(g, p.canonical, *p.plan, pr, res);
+    res.own_unit = [this](const ProductRequest& r) { return r.key == key("t.tint_shared") ? tint_own : pool_own; };
+  }
+  std::uint32_t q(const std::string& kind) const { return *p.plan->nodes[node_of(p, kind)].main; }
+  ir::Hash key(const std::string& kind) const {
+    const PlanProduct& x = p.plan->products[q(kind)];
+    return product_key(g.nodes()[p.canonical.graph_node[x.node]].hash, x.port, pr.key, ctx.render_epoch,
+                       stored_layout(x.form, pr.tuning("slot_bytes_limit").value_or(0)));
+  }
+};
+
+// The frame's unit comes after every producer's, so a product a producer reads is not one it can host: refused by name,
+// untyped, as the resolver's answer out of contract. The other way round it can: the producer is done first.
+TEST(HostedProducts, OneAProducerReadsIsRefusedByNameAndOneThatReadsAProducersIsNot) {
+  TwoShared f;
+  ASSERT_TRUE(f.p.plan) << f.p.error;
+  const std::uint32_t tinted = f.q("t.tint_shared"), pooled = f.q("t.pool_shared");
+  f.tint_own = false;
+  const Instantiated in = instantiate(f.ctx);
+  EXPECT_FALSE(in.instance);
+  EXPECT_FALSE(in.refusal) << "no unit or node of the plan is at fault";
+  for (const std::string& part : {"product " + std::to_string(tinted) + " of ", std::string("t.tint_shared"),
+                                 std::string("published it with no unit of its own"),
+                                 "the unit of product " + std::to_string(pooled) + " of ", std::string("t.pool_shared"),
+                                 std::string("comes before the frame's unit")})
+    EXPECT_NE(in.error.find(part), std::string::npos) << part << ": " << in.error;
+
+  std::swap(f.tint_own, f.pool_own);
+  const Instantiated other = instantiate(f.ctx);
+  ASSERT_TRUE(other.instance) << other.error;
+  ASSERT_EQ(other.instance->units.size(), 2u);
+  EXPECT_EQ(other.instance->units[0].products, std::vector<std::uint32_t>{tinted});
+  EXPECT_EQ(other.instance->units[0].product, std::optional(tinted));
+  EXPECT_EQ(other.instance->units[1].products, std::vector<std::uint32_t>{pooled});
+  EXPECT_FALSE(other.instance->units[1].product);
+  EXPECT_EQ(other.instance->units[1].after, std::vector<std::uint32_t>{0});
+  EXPECT_EQ(other.instance->answers[tinted].unit, std::optional<std::uint32_t>(0));
+  EXPECT_EQ(other.instance->answers[pooled].unit, std::optional<std::uint32_t>(1));
+  Runner run(*f.w.td);
+  run.pipelined = true;
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(*other.instance, f.ctx, &e);
+  ASSERT_EQ(out.size(), 2u) << e;
+  EXPECT_EQ(all_completed(out), "");
+  for (const std::uint32_t q : {tinted, pooled}) EXPECT_EQ(other.instance->answers[q].product->state(), gpu::ProductState::Complete);
+}
+
+// In a retry whose frame's unit completed there is no unit left to host a product: the resolver's answer is refused.
+TEST(HostedProducts, OneInARetryWhoseFrameCompletedIsRefusedByName) {
+  TwoShared f;
+  ASSERT_TRUE(f.p.plan) << f.p.error;
+  const Instantiated in = instantiate(f.ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  ASSERT_EQ(in.instance->units.size(), 3u);
+  // The pool's unit failed and the frame completed, by hand: the layer fails a frame that read what failed.
+  std::vector<UnitOutcome> out;
+  for (const Unit& u : in.instance->units) out.emplace_back(u.graph.segments.size(), SegmentOutcome{true, Outcome::Completed, {}});
+  const std::uint32_t pooled = f.q("t.pool_shared");
+  const std::uint32_t failed = *in.instance->answers[pooled].unit;
+  out[failed].back().outcome = Outcome::Failed;
+  const Instantiated same = retry(*in.instance, out, f.ctx);
+  ASSERT_TRUE(same.instance) << same.error;
+  EXPECT_FALSE(same.instance->units.empty());
+  for (const Unit& u : same.instance->units) EXPECT_EQ(u.kind, Unit::Kind::Producer) << "the frame's unit is done";
+  f.pool_own = false;
+  const Instantiated rt = retry(*in.instance, out, f.ctx);
+  EXPECT_FALSE(rt.instance);
+  EXPECT_FALSE(rt.refusal);
+  for (const std::string& part : {"product " + std::to_string(pooled) + " of ", std::string("t.pool_shared"),
+                                 std::string("the frame's unit, which would write it, completed in an earlier attempt")})
+    EXPECT_NE(rt.error.find(part), std::string::npos) << part << ": " << rt.error;
+}
+
+// A hosting unit is one segment however many judged points it holds, and its verdict holds sixteen capacities: a unit
+// whose hosted products can report more is refused, and the refusal says the unit is one segment because it hosts.
+// Units of their own have a verdict each.
+TEST(HostedProducts, MoreCapacitiesThanAVerdictHoldsAreRefusedSayingTheUnitHosts) {
+  World w;
+  std::vector<std::pair<std::string, Params>> mids;
+  for (std::uint32_t k = 0; k <= kMaxCapacitiesPerSegment; ++k) {
+    NodeKind kind = *w.snapshot()->kind("t.pool_shared");
+    Implementation i = *w.snapshot()->implementation("t.pool_shared", "t.pool_shared");
+    kind.id = i.kind = i.id = "t.pool_shared." + std::to_string(k);
+    ASSERT_TRUE(w.r.add_kind(kind));
+    add(w.r, i);
+    line(w.r, kind.id, {kind.id});
+    mids.push_back({kind.id, seed(k)});
+  }
+  const ResolvedPreset pr = w.preset();
+  for (const std::size_t pools : {kMaxCapacitiesPerSegment, kMaxCapacitiesPerSegment + 1}) {
+    SCOPED_TRACE(pools);
+    const Graph g = chain(*w.snapshot(), {mids.begin(), mids.begin() + std::ptrdiff_t(pools)});
+    const Planned p = plan_of(g, pr, w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    FixedResolver res(w.td->device(), Answer::Publish);
+    const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+    const Instantiated separate = instantiate(ctx);
+    ASSERT_TRUE(separate.instance) << separate.error;
+    EXPECT_EQ(separate.instance->units.size(), pools + 1);
+    res.own_unit = [](const ProductRequest&) { return false; };
+    const Instantiated in = instantiate(ctx);
+    if (pools <= kMaxCapacitiesPerSegment) {
+      ASSERT_TRUE(in.instance) << in.error;
+      ASSERT_EQ(in.instance->units.size(), 1u);
+      const Unit& u = in.instance->units[0];
+      EXPECT_EQ(u.graph.segments.size(), 1u);
+      EXPECT_EQ(u.judged.size(), pools);
+      EXPECT_EQ(check_unit(u, w.cls), "");
+      continue;
+    }
+    EXPECT_FALSE(in.instance);
+    EXPECT_FALSE(in.refusal) << "the resolver's answer, not a defect: with units of their own the frame is made";
+    for (const std::string part : {"L5.readback", "can report 17 capacities", "the unit hosts products, so it is one segment"})
+      EXPECT_NE(in.error.find(part), std::string::npos) << part << ": " << in.error;
+  }
+}
+
+// A reader may update an input it is handed in place, which a kept product allows. One published is every reader's: the
+// reader is refused whether the product has a unit of its own or the frame's unit hosts it.
+TEST(HostedProducts, AReaderThatWritesItsInputIsRefusedWhereTheInputIsPublished) {
+  ExecOptions o;
+  o.fusions = false;
+  o.replace = [](const std::string& k) -> std::optional<Implementation> {
+    if (k != "t.offset") return std::nullopt;
+    return impl(k, k, "", {"t.rgba16", "", {}}, [](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.passes = {pass("update", gpu::PassKind::Compute,
+                       {use(SlotRef::input(0), gpu::Access::ReadWrite, kC), use(SlotRef::output(), gpu::Access::Write, kC)})};
+      return f;
+    });
+  };
+  World w(false, DeviceClass::VulkanCore, o);
+  const ResolvedPreset pr = w.preset();
+  const Graph g = chain(*w.snapshot(), {{"t.tint_shared", tint(0.2f)}, {"t.offset", amount(0.5f)}});
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  const Instantiated kept = instantiate(ctx);
+  ASSERT_TRUE(kept.instance) << kept.error;
+  res.answer = Answer::Publish;
+  const Instantiated separate = instantiate(ctx);
+  EXPECT_FALSE(separate.instance);
+  EXPECT_NE(separate.error.find("is a product read here and has a writing use"), std::string::npos) << separate.error;
+  res.own_unit = [](const ProductRequest&) { return false; };
+  const Instantiated hosted = instantiate(ctx);
+  EXPECT_FALSE(hosted.instance);
+  ASSERT_TRUE(hosted.refusal) << hosted.error;
+  EXPECT_EQ(hosted.refusal->kind, Refusal::Kind::Defect);
+  EXPECT_EQ(hosted.refusal->node, node_of(p, "t.offset"));
+  for (const std::string part : {"t.offset", "writes its input", "t.tint_shared", "which this unit publishes"})
+    EXPECT_NE(hosted.error.find(part), std::string::npos) << part << ": " << hosted.error;
+}
+
+// A frame that hosts a product and writes an encoder surface overflows once: its verdict comes after the surface's last
+// write, in the one segment there is, and rejects it, so the surface is not given; the retry writes the product and the
+// same surface again.
+TEST(HostedProducts, ARejectedFramesSurfaceIsNotGivenAndItsRetryWritesBoth) {
+  World w;
+  const ResolvedPreset pr = w.preset();
+  GraphBuilder b(*w.snapshot());
+  const NodeRef pool = b.add("t.pool_shared", seed(1), {{Input::of(b.add("t.fill", den1()))}});
+  b.picture(pool);
+  b.root(RootKind::Output, b.add("t.encode_surface", {}, {{Input::of(pool)}}));
+  const Graph g = built(b.build());
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Publish);
+  res.own_unit = [](const ProductRequest&) { return false; };
+  InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  ctx.surfaces = w.td->surfaces(gpu::Format::RGBA8Unorm, w.width, w.height, 1);
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  ASSERT_EQ(in.instance->units.size(), 1u);
+  const Unit& u = in.instance->units[0];
+  const std::uint32_t q = *p.plan->nodes[node_of(p, "t.pool_shared")].main;
+  EXPECT_EQ(u.products, std::vector<std::uint32_t>{q});
+  EXPECT_EQ(u.graph.segments.size(), 1u);
+  EXPECT_EQ(check_unit(u, w.cls), "");
+  ASSERT_EQ(u.judged.size(), 1u);
+  Runner run(*w.td);
+  run.before = [&](std::uint32_t, std::uint32_t, gpu::Recording& rec) { run.words(rec, u.judged[0].readbacks[0], over(1024, 1)); };
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+  ASSERT_EQ(out.size(), 1u) << e;
+  EXPECT_TRUE(out[0][0].verdict.retry && out[0][0].verdict.reject);
+  EXPECT_FALSE(ctx.surfaces[0]->give());
+  EXPECT_EQ(in.instance->answers[q].product->state(), gpu::ProductState::Failed);
+  const Instantiated rt = retry(*in.instance, out, ctx);
+  ASSERT_TRUE(rt.instance) << rt.error;
+  ASSERT_EQ(rt.instance->units.size(), 1u);
+  EXPECT_EQ(rt.instance->units[0].products, u.products);
+  EXPECT_TRUE(carried(rt.instance->units[0]).empty());
+  run.before = nullptr;
+  const std::vector<UnitOutcome> again = run.run(*rt.instance, ctx, &e);
+  ASSERT_EQ(again.size(), 1u) << e;
+  EXPECT_EQ(all_completed(again), "");
+  EXPECT_TRUE(ctx.surfaces[0]->give());
+  EXPECT_EQ(rt.instance->answers[q].product->state(), gpu::ProductState::Complete);
+}
 
 }  // namespace
 }  // namespace palladion::graph

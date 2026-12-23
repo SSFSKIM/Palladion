@@ -30,6 +30,7 @@ from palladion.ir import schema_fb as fb
 from palladion.ir.builder import builder
 from palladion.ir.diagnostics import DiagnosticError
 
+from . import lighting
 from . import nodes as N
 from . import timing as T
 from .invocation import scene_script
@@ -99,7 +100,8 @@ class Scene:
     """A scene: a root group, its timing, cues and blobs."""
 
     def __init__(self, fps=60, *, background=(0.0, 0.0, 0.0), frame_height: float = 8.0,
-                 aspect=Fraction(16, 9), key: str | None = None, _register: bool = True):
+                 aspect=Fraction(16, 9), key: str | None = None, default_lights: bool = True,
+                 _register: bool = True):
         rate = Fraction(*fps) if isinstance(fps, tuple) else Fraction(fps)
         if not 1 <= rate <= 1000:
             raise ValueError(f"the frame rate is between 1 and 1000 fps, got {rate}")
@@ -110,6 +112,8 @@ class Scene:
             raise TypeError("Scene.background: the background is one constant colour for the scene (FD9)")
         self.background = bg
         self.frame_size = (float(frame_height) * float(aspect), float(frame_height))
+        self.default_lights = bool(default_lights)  # `lighting.default_lamps` where no Light is stated
+        self._default_lamps: list[N.Light] | None = None  # once settled (`settle_default_lamps`)
         self.root = N.Group(key=key, type_name="Scene")
         self.timeline: T.Interval | None = None
         self._intervals: list[T.Interval] = []
@@ -390,12 +394,24 @@ class Scene:
             raise ValueError(f"{what} rate returns one value, the shaped progress, not {len(outputs)}")
         return outputs[0]
 
+    # -- default lamps -----------------------------------------------------------
+    def _lamps_to_write(self, order=None) -> list[N.Light]:
+        """The lamps the wire adds to those stated: as settled, else by the whole tree (`order`, where it was walked)."""
+        if self._default_lamps is not None or not self.default_lights:
+            return self._default_lamps or []
+        return lighting.default_lamps(lighting.preorder(self.root) if order is None else order)
+
+    def settle_default_lamps(self) -> None:
+        """Decides them on the tree as it stands: called before a compile of one frame takes the rest out of it."""
+        self._default_lamps = self._lamps_to_write()
+
     # -- transactions ------------------------------------------------------------
     # The scene's own state a compile may change, restored by `compiling()`; the rest
     # of its attributes are fixed at construction (tests enumerate both).
     _RESTORED = ("timeline", "background", "frame_size", "_intervals", "_grouped", "_constraints", "_cues",
-                 "_blobs", "_narrations", "_generated", "_layout_poses", "_view_group")
-    _FIXED = ("_frame", "_frame_rate", "root", "_compiling", "_saved", "_broken")
+                 "_blobs", "_narrations", "_generated", "_layout_poses", "_view_group",
+                 "_default_lamps")
+    _FIXED = ("_frame", "_frame_rate", "root", "default_lights", "_compiling", "_saved", "_broken")
 
     @contextlib.contextmanager
     def compiling(self, also=()):
@@ -594,11 +610,12 @@ class Scene:
             setattr(self, name, v)
 
     # -- output ------------------------------------------------------------------
-    def to_wire(self) -> bytes:
-        """The wire container for `pld-ir`."""
+    def to_wire(self, *, at=None) -> bytes:
+        """The wire container for `pld-ir`. `at`: seconds (a `Fraction`), for the wire of the frame on
+        screen then and no other (`core/reach.py`)."""
         if self._broken:
             raise RuntimeError(f"the scene is unusable: {self._broken}")
-        return _Emitter(self).emit()
+        return _Emitter(self, at).emit()
 
     def intervals(self) -> tuple[T.Interval, ...]:
         """The scene's intervals in wire order: element i is interval i of the timing table
@@ -795,10 +812,14 @@ WRITTEN_CHECKS: list = []
 
 
 class _Emitter:
-    def __init__(self, scene: Scene):
-        self.s = scene
+    def __init__(self, scene: Scene, at=None):
+        self.s, self.at = scene, at
+        self.only = None  # what the frame `at` needs (`core/reach.py`), where the wire is that frame's alone
         self.b = builder(1 << 20)
         self.b.ForceDefaults(True)
+        # The compiled writer's own way with a property of numbers, None for any other: what `property` does
+        # with one, its sharing included.
+        self._constant = getattr(self.b, "ConstantProperty", None)
         self.graph = Graph()
         self.resources: list[bytes] = []
         self._resource_index: dict[bytes, int] = {}
@@ -861,11 +882,7 @@ class _Emitter:
         return fb.Value.ExprRef, self.expr_ref(tuple(lift(x) for x in v))
 
     def expr_ref(self, exprs) -> int:
-        b = self.b
-        vec = b.CreateNumpyVector(np.asarray([self.expr_index(e) for e in exprs], dtype=np.uint32))
-        fb.ExprRefStart(b)
-        fb.ExprRefAddOutputs(b, vec)
-        return fb.ExprRefEnd(b)
+        return self.graph.write_ref(self.b, exprs)
 
     @staticmethod
     def _flat_resource(start, fields, end) -> bytes:
@@ -1009,8 +1026,11 @@ class _Emitter:
                 fb.ParametricSurfaceAddVSamples(b, n.samples[1])
                 st, src = fb.SurfaceSource.ParametricSurface, fb.ParametricSurfaceEnd(b)
             else:
-                data = self._flat_resource(fb.MeshDataStart, [(fb.MeshDataAddPositions, n.mesh[0]),
-                                                              (fb.MeshDataAddIndices, n.mesh[1])], fb.MeshDataEnd)
+                positions, indices, normals = n.mesh
+                fields = [(fb.MeshDataAddPositions, positions), (fb.MeshDataAddIndices, indices)]
+                if normals.size:  # none: no field, so a flat mesh's bytes are what they were before it
+                    fields.append((fb.MeshDataAddNormals, normals))
+                data = self._flat_resource(fb.MeshDataStart, fields, fb.MeshDataEnd)
                 r = self.resource(data)
                 fb.MeshResourceStart(b)
                 fb.MeshResourceAddData(b, fb.CreateResourceRef(b, r))
@@ -1239,6 +1259,8 @@ class _Emitter:
         return fb.AvoidEnd(b)
 
     def property(self, pid: int, v) -> int:
+        if self._constant is not None and (off := self._constant(pid, v, fb.Value.Constant)) is not None:
+            return off
         key = None
         if not isinstance(v, N.FromCurrent) and all(isinstance(x, float) for x in v):
             key = ("prop", pid, struct.pack(f"<{len(v)}d", *v))  # exact bits: -0.0 is not 0.0
@@ -1335,8 +1357,11 @@ class _Emitter:
 
     def vector(self, start, offsets: list[int]) -> int:
         start(self.b, len(offsets))
-        for o in reversed(offsets):
-            self.b.PrependUOffsetTRelative(o)
+        if self._constant is not None:
+            self.b.PrependUOffsetTRelatives(offsets)  # the last first, as below
+        else:
+            for o in reversed(offsets):
+                self.b.PrependUOffsetTRelative(o)
         return self.b.EndVector()
 
     def anchor_index(self, p: T.TimePoint, c: T.Constraint) -> int:
@@ -1354,19 +1379,26 @@ class _Emitter:
         """The wire: the one place one is written. Every check of `WIRE_CHECKS` passes over
         the scene first, and every check of `WRITTEN_CHECKS` over the bytes written before
         they are returned. What a `WIRE_CHECKS` check returns only disarms what it armed: it
-        is called once the wire is written or not, each one whatever another raises."""
+        is called once the wire is written or not, each one whatever another raises. The wire
+        of one frame alone (`at`) leaves the checks of its bytes, which only refuse, to the whole
+        scene's."""
         with contextlib.ExitStack() as stack:
             for check in WIRE_CHECKS:
                 done = check(self.s)
                 if done is not None:
                     stack.callback(done)
+            if self.at is not None:
+                from .reach import of_frame
+
+                self.only = of_frame(self.s, self.at)
+                return self._emit()
             wire = self._emit()
             for check in WRITTEN_CHECKS:
                 check(self.s, wire, self.node_index)
             return wire
 
     def _emit(self) -> bytes:
-        s, b = self.s, self.b
+        s, b, only = self.s, self.b, self.only
         stack = [(s.root, -1)]
         order: list[tuple[N.Node, int]] = []
         while stack:  # preorder: parents before children, children in order
@@ -1374,13 +1406,16 @@ class _Emitter:
             self.node_index[id(n)] = len(order)
             idx = len(order)
             order.append((n, parent))
-            stack.extend((c, idx) for c in reversed(n.children))
-        self.nodes = [n for n, _ in order]
+            stack.extend((c, idx) for c in reversed(n.children if only is None else only.children(n)))
+        for lamp in s._lamps_to_write(order if only is None else None):
+            self.node_index[id(lamp)] = len(order)
+            order.append((lamp, 0))
+        self.nodes = [n for n, _ in order]  # holds the lamps too, so that no other object takes one's id
         # The tracks, grouped before the nodes are written: a StepTrail names its holder's track by
         # its index among them (sorted by node, then property). Written after the nodes, as before.
         tracks: dict[tuple[int, int], list[N.Clip]] = {}
         for n, _ in order:
-            for c in n._clips:
+            for c in n._clips if only is None else only.written(n):
                 tracks.setdefault((self.node_index[id(n)], c.prop.pid), []).append(c)
         self.tracks = tracks
         self.track_index = {k: i for i, k in enumerate(sorted(tracks))}
@@ -1408,7 +1443,7 @@ class _Emitter:
         self.step_order = {id(c): ranks[id(c.updater)] for clips in tracks.values() for c in clips
                            if c.kind == "step"}
         track_offsets = [self.track(ni, pid, clips) for (ni, pid), clips in sorted(tracks.items())]
-        pose_offsets = [self.layout_pose(p) for p in s._layout_poses]
+        pose_offsets = [self.layout_pose(p) for p in (s._layout_poses if only is None else only.poses())]
 
         timing = self.timing()
         cue_offsets = []
@@ -1690,11 +1725,10 @@ class _Emitter:
 
     def expr_graph(self) -> int:
         b = self.b
-        for e in self.graph.nodes:
-            if e.op in (fb.ExprOp.LoopIndex, fb.ExprOp.LoopState) and e.owner is not None:
-                raise SceneInvalid("a loop variable is used outside its loop (kept by the body and used after it): "
-                                   "use `k` and the state only inside the body, and use what `loop(...)` returns "
-                                   "after it", self._holder_site(e))
+        if self.graph.unbound is not None:
+            raise SceneInvalid("a loop variable is used outside its loop (kept by the body and used after it): "
+                               "use `k` and the state only inside the body, and use what `loop(...)` returns "
+                               "after it", self._holder_site(self.graph.unbound))
         # A Sampled node's table is a resource of the package (K1.h): the same bytes as an
         # equal table's, or a SampledCurve's over the same samples, so stored once.
         tables = {t: self.resource(t.resource_bytes()) for t in self.graph.tables}

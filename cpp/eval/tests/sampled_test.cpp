@@ -66,7 +66,7 @@ TEST(SampledPackage, SampledAndTracedCurvesEvaluateWithNoPython) {
   // Every frame's snapshot is in its one encoding, the curves inline.
   for (std::int64_t frame = 0; frame < 50; ++frame)
     for (std::uint32_t steps : {1u, 2u}) {
-      auto snap = e->snapshot(frame, steps, d);
+      auto snap = e->snapshot(frame, {steps}, d);
       ASSERT_TRUE(snap) << frame;
       EXPECT_TRUE(ir::validate_snapshot(*snap, steps).items().empty());
       const auto& draws = *flatbuffers::GetRoot<S::FrameSnapshot>(snap->data())->overlay()->steps()->Get(0)->draws();

@@ -35,7 +35,8 @@ std::string streamSettings(rhi::Backend backend, const HardwareSinkOptions& o) {
     if (backend == rhi::Backend::Metal)
         std::snprintf(b, sizeof b, "hevc videotoolbox quality=%.6g keyframes=%u rate=%s", o.quality, gop, o.format.rate.str().c_str());
     else
-        std::snprintf(b, sizeof b, "hevc nvenc qp=%u keyframes=%u rate=%s", o.qp, gop, o.format.rate.str().c_str());
+        std::snprintf(b, sizeof b, "hevc nvenc%s qp=%u keyframes=%u rate=%s", o.format.bits == 10 ? " main10" : "", o.qp, gop,
+                      o.format.rate.str().c_str());
     return b;
 }
 
@@ -46,7 +47,8 @@ std::string streamSettings(const ReadbackSinkOptions& o) {
 }
 
 std::unique_ptr<FrameSink> createHardwareSink(rhi::Device& dev, const HardwareSinkOptions& o, std::string* error) {
-    if (std::string why = validate(o.format); !why.empty()) {
+    if (std::string why = dev.caps().backend == rhi::Backend::Vulkan ? validate(o.format) : validateEightBits(o.format);
+        !why.empty()) {
         if (error) *error = why;
         return nullptr;
     }

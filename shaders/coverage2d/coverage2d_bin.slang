@@ -515,7 +515,7 @@ void binRows(uint3 tid : SV_DispatchThreadID) {
   const uint g = tid.x+pc.first;
   const bool live = g < actual(B_ROWS);
   const int TX = cI(C_TX);
-  uint d = 0u, xb = 0u, ptb = 0u, rule = 0u;
+  uint d = 0u, xb = 0u, ptb = 0u, rule = 0u, solid = 1u;
   int tx0 = 0, ty0 = 0, bw = 0, r = 0;
   if (live) {
     d = draw_of(g, 6u);
@@ -525,7 +525,9 @@ void binRows(uint3 tid : SV_DispatchThreadID) {
     bw = int(gWork[xb + 2u]);
     r = int(g - gWork[xb + 6u]);
     ptb = gWork[xb + 5u] + uint(r * bw);
-    rule = gDraws[d * G2_DRAW_WORDS + 10u] & 1u;
+    const uint flags = gDraws[d * G2_DRAW_WORDS + 10u];
+    rule = flags & 1u;
+    if ((flags & G2_GRADIENT) != 0u) solid = 0x10001u;  // no tile of it has one value
   }
   if (!live) return;
   largest(3,B_WIDTH,uint(bw));
@@ -551,7 +553,7 @@ void binRows(uint3 tid : SV_DispatchThreadID) {
       gWork[pw + 1u] = 0u;
       gWork[pw + 2u] = uint(acc);
       if (counts[k] > 0u || cover(int64_t(acc), rule)) {
-        InterlockedAdd(gWork[tiles+uint(c0+k)], counts[k] > 0u ? 0x10001u : 1u);  // of them edged: the high half
+        InterlockedAdd(gWork[tiles+uint(c0+k)], counts[k] > 0u ? 0x10001u : solid);  // of them edged, or a gradient: the high half
       }
       peak = max(peak,counts[k]);
       segs += counts[k];

@@ -28,6 +28,7 @@ from types import FunctionType, MappingProxyType
 
 import numpy as np
 
+from palladion.core import meshes
 from palladion.core.properties import UNSET
 from palladion.core.timing import site_of
 from palladion.expr import Expr, Op, call_site, lift, param, read, trace
@@ -1455,7 +1456,13 @@ class Surface(Node):
     what Manim's `Surface(resolution=)` and the SDK's `ParametricSurface(resolution=)`
     count), or a mesh (positions n x 3, indices m x 3) as a resource. `resolution=` is
     taken as `samples=` with a warning (SURFACE_RESOLUTION_KEYWORD): that name counts faces
-    everywhere else."""
+    everywhere else.
+
+    A function's surface is shaded by the derivatives of its function. A mesh is shaded flat, a
+    normal for each triangle, unless it brings `normals=` (one for each position, as an imported
+    model has them) or `smooth=`: the sharpest crease, in radians, to shade as round, True for 30
+    degrees; sharper ones stay edges. A mesh keeps its shape: what should bend or grow over time is a
+    function that reads time() or a tracker."""
 
     KIND = fb.NodeKind.Surface
     base_color = Prop(P.BaseColor, 3)
@@ -1464,7 +1471,8 @@ class Surface(Node):
     emission = Prop(P.Emission, 3)
 
     def __init__(self, fn: Callable | None = None, *children: Node, u_range=(0.0, 1.0), v_range=(0.0, 1.0),
-                 samples=None, positions=None, indices=None, double_sided: bool = False, resolution=None, **kw):
+                 samples=None, positions=None, indices=None, normals=None, smooth=None, double_sided: bool = False,
+                 resolution=None, **kw):
         if resolution is not None:
             if samples is not None:
                 raise TypeError("Surface: give samples= (grid vertices along u and v) alone; resolution= is its "
@@ -1474,6 +1482,9 @@ class Surface(Node):
         super().__init__(*children, **kw)
         self.double_sided = bool(double_sided)
         if fn is not None:
+            if normals is not None or smooth is not None or positions is not None or indices is not None:
+                raise TypeError("Surface: normals= and smooth= belong to a mesh (positions=, indices=); a function's "
+                                "surface is shaded by its derivatives, and is one or the other")
             self.components = trace(fn, 2)
             if len(self.components) != 3:
                 raise ValueError("a surface has 3 components")
@@ -1482,8 +1493,19 @@ class Surface(Node):
             self.samples = surface_counts((32, 32) if samples is None else samples, 2, "samples")
             self.mesh = None
         else:
-            self.mesh = (_array(positions, np.float64, "positions").reshape(-1),
-                         _array(indices, np.uint32, "indices").reshape(-1))
+            if positions is None or indices is None:
+                raise TypeError("Surface: a function fn(u, v), or a mesh as positions= and indices=")
+            if normals is not None and smooth:
+                raise TypeError("Surface: normals= are the normals, and smooth= has them computed: give one")
+            points = meshes.numbers(positions, "positions", 3, "x, y, z for each position")
+            corners = meshes.triangles(indices, len(points))
+            angle = meshes.crease_angle(smooth)
+            n = np.zeros(0)  # none: flat
+            if normals is not None:
+                n = meshes.author_normals(normals, points, corners)
+            elif angle is not None:
+                points, corners, n, _ = meshes.smoothed(points, corners, angle)
+            self.mesh = (points.reshape(-1), corners.reshape(-1), n.reshape(-1))
 
     @property
     def resolution(self) -> tuple[int, int]:

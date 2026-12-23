@@ -1,12 +1,14 @@
 // What the jobs that make frames share (jobs.cpp, chunks.cpp): the daemon's device and renderers, a request read and
 // refused, the replies' common parts, and the hand-over of delivered frames to a video sink. Private to this library.
 #pragma once
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
@@ -23,6 +25,7 @@
 #include "palladion/media/sink.h"
 #include "palladion/media/video.h"
 #include "palladion/render/delegate/delegate.h"
+#include "opened_packages.h"
 
 namespace palladion::daemon::jobs::detail {
 
@@ -33,6 +36,7 @@ namespace fs = std::filesystem;
 // ------------------------------------------------------------------ the daemon's GPU
 
 struct Gpu {
+  std::mutex use;  // held while its renderers draw, or go: the frame loop's requests may run beside it
   std::atomic<std::uint32_t> errors{0};
   std::unique_ptr<rhi::Device> device;
   // Renderers by preset key, the most recently used first: each holds its compiled pipelines,
@@ -44,14 +48,31 @@ struct Gpu {
   std::vector<std::pair<std::string, std::unique_ptr<dl::RenderDelegate>>> delegates;
 };
 
+// What the frame loop does not draw, by its device, the preset, the sink or the scene: nothing failed, and the present
+// renderer may draw it. Anything else that a loop's job throws is a failure, which no other renderer covers up.
+struct LoopRefusal : JobError {
+  explicit LoopRefusal(const std::string& why, std::uint32_t of = 0, bool bits = false) : JobError(why), package(of), of_bits(bits) {}
+  LoopRefusal(const std::string&, bool) = delete;  // it would be taken for the package
+  std::uint32_t package;  // of the request's packages, the one whose frames it is about; the first where it is about none
+  bool of_bits;           // no encoder for a stream of 10 bits, by either renderer: one of 8 may do
+};
+
 /// The present renderer's device, created by the first job that needs it. JobError in a daemon of the frame loop alone,
-/// whose device is chunks_loop.cpp's.
+/// whose device is loop_request.cpp's.
 Gpu& gpu();
-/// Lets go of the memory the present renderer keeps between jobs, for the frame loop's device beside it. False where it
-/// keeps none.
+/// Lets go of the memory the present renderer keeps between jobs, for the frame loop's device beside it, once it draws
+/// nothing. False where it keeps none.
 bool drop_present_renderers();
-/// The other way round (chunks_loop.cpp): before the present renderer draws.
+/// The other way round (loop_request.cpp): before the present renderer draws. Waits for a picture that the loop draws; while
+/// it makes a video it keeps all.
 void drop_loop_memory();
+/// Whether the loop draws the pictures: while it makes a video, and for a moment after. The present renderer would have
+/// them wait for a part of the video, or empty the loop's memory. From any thread, as the next two.
+bool loop_draws_pictures();
+/// The queue's answer for the videos' jobs: Now while the loop makes one, ahead of whose frames it draws pictures, and Soon
+/// where the next one is expected to be the loop's.
+Beside loop_beside();
+void loop_makes_videos(bool);  // who made the last one, or began to: the expectation. At first what the platform's default is.
 std::uint32_t backend_errors(Gpu& g);
 /// Whether the backend reported an error since `before`; then every renderer is dropped (jobs.cpp says why).
 bool drop_renderers_on_backend_errors(Gpu& g, std::uint32_t before);
@@ -60,8 +81,16 @@ void refuse_on_backend_errors(Gpu& g, std::uint32_t before, const char* job);
 
 std::string preset_name(const W::RenderSettings* s);
 std::string overlay_name(const W::RenderSettings* s);  // as asked for: empty where it was not
-void require_drawable(const W::RenderSettings* s, const dl::PackageFrames& pkg, bool by_loop = false);
+void require_drawable(const W::RenderSettings* s, const std::array<double, 2>& frame_size, bool by_loop = false);
+inline void require_drawable(const W::RenderSettings* s, const dl::PackageFrames& pkg, bool by_loop = false) {
+  require_drawable(s, pkg.frame_size(), by_loop);
+}
+/// The request's shutter written into a preset's settings (eval::choose_shutter), for the resolvers of both renderers.
+void set_shutter(schema::PresetSettingsT& settings, const W::RenderSettings* s);
+/// The same of the look, where the request names one.
+void set_look(schema::PresetSettingsT& settings, const W::RenderSettings* s);
 rhi::ResolvedPreset resolve_preset(Gpu& g, const W::RenderSettings* s);
+/// The caller holds Gpu::use, for as long as it draws.
 dl::RenderDelegate& delegate_for(Gpu& g, rhi::ResolvedPreset preset, ir::Diagnostics& d);
 std::string device_name(const rhi::Device& dev);
 
@@ -89,14 +118,31 @@ JobReply reply_of(flatbuffers::FlatBufferBuilder& fbb, flatbuffers::Offset<T> ro
   return r;
 }
 
+/// As `write`, for a job that runs beside others of its kind (Lane::Processor): where two requests name one path, the
+/// file of the one that arrived last stays, whichever ends first. Of the other nothing is written, as if it had been
+/// replaced at once.
+void write_in_order(const JobRequest& q, const fs::path& path, std::span<const std::uint8_t> bytes);
+
 double seconds_since(std::chrono::steady_clock::time_point t0);
+/// Where a job's time went, part after part, for the daemon's log.
+class Laps {
+ public:
+  /// Ends a part: what passed since the one before it, or since this was made.
+  void operator()(const char* part);
+  const std::string& text() const { return text_; }  // "package 1.2, picture 3.4"; in ms
+
+ private:
+  std::chrono::steady_clock::time_point last_ = std::chrono::steady_clock::now();
+  std::string text_;
+};
 ir::Hash build_id(const JobRequest& q);
 
 bool same_package(const flatbuffers::String* want, const ir::Hash& have, ir::Diagnostics& d);
 // The package of a render-side request, or the outcome that says why there is none.
 template <class R>
 std::unique_ptr<dl::PackageFrames> open_package(const JobRequest& q, const R& r, ir::Diagnostics& d) {
-  std::unique_ptr<dl::PackageFrames> pkg = dl::PackageFrames::open(resolve(q, r.package(), "package"), d);
+  std::unique_ptr<dl::PackageFrames> pkg =
+      dl::PackageFrames::open(opened_packages().open(resolve(q, r.package(), "package"), d), d);
   if (pkg && !same_package(r.package_hash(), pkg->container().package_hash, d)) return nullptr;
   return pkg;
 }
@@ -111,6 +157,9 @@ void require_frames(const dl::PackageFrames& pkg, const char* job);
 
 /// The format of the video a package makes at the settings' output size. JobError when no stream can carry it.
 media::VideoFormat video_format(const dl::PackageFrames& pkg, const schema::PresetSettingsT& preset, const char* job);
+media::VideoFormat video_format(std::array<std::int64_t, 2> rate, const schema::PresetSettingsT& preset, const char* job);
+/// Frames a second as the package has it, {num, den}, whatever it is; 0 and 0 where it has none.
+std::array<std::int64_t, 2> rate_of(const dl::PackageFrames& pkg);
 
 /// Hands the frames dl::render_frames delivers to a video sink, one submission each; a frame served from the cache is
 /// uploaded first.

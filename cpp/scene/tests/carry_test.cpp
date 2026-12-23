@@ -59,7 +59,7 @@ std::vector<Frame> run(const Built& b, std::uint32_t steps, const std::vector<st
   for (std::int64_t f : frames) {
     const WorkerCounts before = w.counts();
     ir::Diagnostics x;
-    const auto desc = w.describe(f, steps, x);
+    const auto desc = w.describe(f, {steps}, x);
     const WorkerCounts now = w.counts();
     Frame r;
     r.frame = f;
@@ -108,7 +108,7 @@ std::pair<eval::Mat4, eval::Bounds> evaluated(const Built& b, std::uint32_t n, s
   ir::Diagnostics d;
   auto e = eval::SceneEvaluator::create(*b.container, d);
   EXPECT_TRUE(e) << messages(d);
-  const eval::EvaluatedScene sc = eval::impl_of(*e).evaluate(e->step_times(f, 1)[0]);
+  const eval::EvaluatedScene sc = eval::impl_of(*e).evaluate(e->step_times(f, {1})[0]);
   return {sc.nodes[n].world, sc.nodes[n].local_bounds};
 }
 
@@ -159,7 +159,7 @@ bool placement_differs(const Edge& e) {
   ir::Diagnostics d;
   auto ev = eval::SceneEvaluator::create(*e.built->container, d);
   if (!ev) return false;
-  eval::EvaluatedScene sc = eval::impl_of(*ev).evaluate(ev->step_times(0, 1)[0]);
+  eval::EvaluatedScene sc = eval::impl_of(*ev).evaluate(ev->step_times(0, {1})[0]);
   const eval::Mat4 placement = eval::impl_of(*ev).relative(sc, e.square, e.view, eval::Activation{});
   const eval::Mat4 composed = eval::multiply(g, placement);
   return std::memcmp(composed.data(), w.data(), sizeof w) != 0;
@@ -287,7 +287,7 @@ TEST(SceneCarry, AStepTakesTheStepBeforesRecordOnlyWhereItHoldsAtItsInstant) {
   int below = 0, mixed = 0;
   for (std::int64_t f = 0; f < 20; ++f) {
     Worker w(o);
-    const auto desc = w.describe(f, 8, d);
+    const auto desc = w.describe(f, {8}, d);
     ASSERT_TRUE(desc) << messages(d);
     if (desc->overlay.size() < 8) continue;  // a held frame: one step
     std::vector<bool> own;
@@ -336,7 +336,7 @@ TEST(SceneCarry, AStepWithNoVaryingDrawSlotStillCountsTheListItKeeps) {
   const auto o = OpenedScene::open(b->file, d);
   ASSERT_TRUE(o) << messages(d);
   Worker w(o);
-  for (std::int64_t f = 0; f < 4; ++f) ASSERT_TRUE(w.describe(f, 8, d)) << messages(d);
+  for (std::int64_t f = 0; f < 4; ++f) ASSERT_TRUE(w.describe(f, {8}, d)) << messages(d);
   const Worker::StateParts p = w.state_parts();
   EXPECT_EQ(p.draw_slots, 0u);
   EXPECT_EQ(p.step_scenes, 1u);
@@ -625,7 +625,7 @@ TEST(SceneCarry, TheListsOtherRowsUnderAPanningViewGroup) {
       Worker w(o);
       for (std::int64_t f = 0; f < 12; ++f) {
         ir::Diagnostics x;
-        ASSERT_TRUE(w.describe(f, steps, x)) << name << ": " << messages(x);
+        ASSERT_TRUE(w.describe(f, {steps}, x)) << name << ": " << messages(x);
       }
       const WorkerCounts& c = w.counts();
       // Which test decided: the pan's stretches certify the plot's neighbours; a draw own by range is
@@ -729,8 +729,8 @@ TEST(SceneCarry, ADashThatOverflowsIsRefusedWhereTheGroupsStrokeScaleShowsIt) {
   EXPECT_EQ(o->counts().carry, OpenCounts::Carry::On);
   Worker w(o);
   ir::Diagnostics x;
-  EXPECT_TRUE(w.describe(1, 1, x)) << messages(x);
-  EXPECT_FALSE(w.describe(6, 1, x));
+  EXPECT_TRUE(w.describe(1, {1}, x)) << messages(x);
+  EXPECT_FALSE(w.describe(6, {1}, x));
   EXPECT_NE(messages(x).find("PLOT_UNRESOLVED"), std::string::npos) << messages(x);
 }
 
@@ -873,7 +873,7 @@ TEST(SceneCarry, AnAncestorMovesThenTheCameraThenThePathAloneInOrderAndInReverse
     Worker forward(o), backward(o);  // describe() compares each frame with the oracle (self-check)
     for (std::int64_t f = 0; f < 13; ++f) {
       ir::Diagnostics x;
-      const auto one = forward.describe(f, steps, x), two = backward.describe(12 - f, steps, x);
+      const auto one = forward.describe(f, {steps}, x), two = backward.describe(12 - f, {steps}, x);
       ASSERT_TRUE(one && two) << messages(x);
     }
   }
@@ -922,14 +922,14 @@ TEST(SceneCarry, AnUnknownReadTurnsTheDecisionOffAndThePackageRunsAsBefore) {
   EXPECT_EQ(off->counts().owned_under_group, off->counts().under_group);
   EXPECT_EQ(off->counts().inexact_nodes, 0u);
   // Its reader varies at every instant, so no frame holds and each is a run of one, the last six of the package too.
-  EXPECT_LT(on->runs(0, on->duration(), 1).size(), std::size_t(on->duration()));
-  EXPECT_FALSE(off->holds_between(0, 1, 1));
-  EXPECT_EQ(off->runs(0, off->duration(), 1).size(), std::size_t(off->duration()));
+  EXPECT_LT(on->runs(0, on->duration(), {1}).size(), std::size_t(on->duration()));
+  EXPECT_FALSE(off->holds_between(0, 1, {1}));
+  EXPECT_EQ(off->runs(0, off->duration(), {1}).size(), std::size_t(off->duration()));
   Worker w(off);
   for (std::int64_t f = 0; f < off->duration(); ++f)
     for (std::uint32_t steps : {1u, 8u}) {
       ir::Diagnostics x;
-      EXPECT_TRUE(w.describe(f, steps, x)) << messages(x);
+      EXPECT_TRUE(w.describe(f, {steps}, x)) << messages(x);
     }
 }
 
@@ -1030,7 +1030,7 @@ TEST(SceneCarry, WorkersTakeTheirFirstFrameAtOnceAndASharedRecordIsNeverWritten)
     for (int k = 0; k < kWorkers; ++k)
       threads.emplace_back([&, k] {
         ir::Diagnostics x;
-        first[std::size_t(k)] = workers[std::size_t(k)].describe(k, 8, x);
+        first[std::size_t(k)] = workers[std::size_t(k)].describe(k, {8}, x);
       });
     for (std::thread& t : threads) t.join();
   }
@@ -1045,7 +1045,7 @@ TEST(SceneCarry, WorkersTakeTheirFirstFrameAtOnceAndASharedRecordIsNeverWritten)
       threads.emplace_back([&, k] {
         for (std::int64_t f = 0; f < 12; ++f) {
           ir::Diagnostics x;
-          EXPECT_TRUE(workers[std::size_t(k)].describe((f + k) % 12, 8, x));
+          EXPECT_TRUE(workers[std::size_t(k)].describe((f + k) % 12, {8}, x));
         }
       });
     for (std::thread& t : threads) t.join();
@@ -1094,7 +1094,7 @@ TEST(SceneCarry, ADeepZoomRealizesOnlyTheRecordsItDrawsPlain) {
   ASSERT_EQ(o->counts().inexact_nodes, 300u);
   Worker w(o);
   ir::Diagnostics x;
-  ASSERT_TRUE(w.describe(0, 1, x)) << messages(x);
+  ASSERT_TRUE(w.describe(0, {1}, x)) << messages(x);
   const WorkerCounts& c = w.counts();
   ASSERT_GT(c.exact_written, 150u);  // most of them past the switch
   ASSERT_LT(c.exact_written, 300u);  // and some drawn plain
@@ -1105,7 +1105,7 @@ TEST(SceneCarry, ADeepZoomRealizesOnlyTheRecordsItDrawsPlain) {
   EXPECT_EQ(o->realized().draws.size(), 2 * (300 - c.exact_written));
   EXPECT_GT(c.run_nodes_appended, 0u);
   // At the last frame every node is drawn plain, its records realized then.
-  ASSERT_TRUE(w.describe(11, 1, x)) << messages(x);
+  ASSERT_TRUE(w.describe(11, {1}, x)) << messages(x);
   EXPECT_EQ(o->realized().draws.size(), 600u);
 }
 
@@ -1164,7 +1164,7 @@ TEST(SceneCarry, WorkersRealizeADeepRunsRecordsLateAtOnceFromWhatIsPublished) {
   at_once([&](int k) {
     for (std::int64_t f = 0; f < 3; ++f) {
       ir::Diagnostics x;
-      EXPECT_TRUE(workers[std::size_t(k)].describe(f, 8, x)) << messages(x);
+      EXPECT_TRUE(workers[std::size_t(k)].describe(f, {8}, x)) << messages(x);
     }
   });
   const std::size_t deep = o->realized().draws.size();
@@ -1172,7 +1172,7 @@ TEST(SceneCarry, WorkersRealizeADeepRunsRecordsLateAtOnceFromWhatIsPublished) {
   std::vector<std::shared_ptr<const FrameDescription>> late(kWorkers);
   at_once([&](int k) {
     ir::Diagnostics x;
-    late[std::size_t(k)] = workers[std::size_t(k)].describe(11, 8, x);
+    late[std::size_t(k)] = workers[std::size_t(k)].describe(11, {8}, x);
   });
   const RealizedSlots before = o->realized();
   ASSERT_EQ(before.draws.size(), 600u);
@@ -1188,7 +1188,7 @@ TEST(SceneCarry, WorkersRealizeADeepRunsRecordsLateAtOnceFromWhatIsPublished) {
   at_once([&](int k) {
     for (std::int64_t f = 0; f < 12; ++f) {
       ir::Diagnostics x;
-      EXPECT_TRUE(workers[std::size_t(k)].describe((f + k) % 12, 8, x));
+      EXPECT_TRUE(workers[std::size_t(k)].describe((f + k) % 12, {8}, x));
     }
   });
   const RealizedSlots after = o->realized();
@@ -1256,7 +1256,7 @@ TEST(SceneCarry, AStrokedDeepZoomDrawsEveryStrokeKindFromItsExactValues) {
   ASSERT_EQ(o->counts().carry, OpenCounts::Carry::On) << o->counts().carry_why;
   Worker w(o);
   ir::Diagnostics x;
-  ASSERT_TRUE(w.describe(0, 8, x)) << messages(x);
+  ASSERT_TRUE(w.describe(0, {8}, x)) << messages(x);
   EXPECT_GT(w.counts().exact_written, 0u);
 }
 
@@ -1271,7 +1271,7 @@ TEST(SceneCarry, TheExactStrokeReadersGiveWhatTheStrokeFunctionsGiveOnAWholeCopy
   auto e = eval::SceneEvaluator::create(*b->container, d);
   ASSERT_TRUE(e) << messages(d);
   const eval::SceneEvaluator::Impl& impl = eval::impl_of(*e);
-  const eval::EvaluatedScene sc = impl.evaluate(e->step_times(3, 1)[0]);
+  const eval::EvaluatedScene sc = impl.evaluate(e->step_times(3, {1})[0]);
   auto bits = [](double v) { return std::bit_cast<std::uint64_t>(v); };
   std::size_t strokes = 0;
   for (std::uint32_t i = 0; i < sc.nodes.size(); ++i) {

@@ -1,0 +1,50 @@
+# Shots nobody here has seen
+
+**Registered 2026-12-23, before a topic was drawn or a line written.** The
+[speed aims by subject](../../docs/doperpowers/specs/2026-12-11-below-package-design.md)
+are judged on these, not on the [library](library/README.md): the renderer
+was tuned on some of its shots, and work on others goes on. This is the rule
+of [Phase 1's acceptance](../../docs/doperpowers/specs/2026-12-05-phase1-studio-visual-core.md),
+"What counts as evidence".
+
+**A set:** four shots of mathematics, four of science, four of 3D with
+light, and one illustrated film of three or four shots. 30 to 60 seconds
+each, 60 fps, silent. The first set reads the forty-seventh landing; another
+is made each time someone says that an aim is met.
+
+**Topics.** Ordered by a hash of the frozen tree's commit
+([`unseen.py`](unseen.py)), so nobody can know or choose them before. Mathematics
+and science come from the [155 development chapters](panel/masters.md), by name
+only, without those the library uses; 3D and the film from the lists in the
+script, one topic each from mathematics, an object, an interior and the
+outdoors.
+
+**Writers.** A fresh agent for each, with the [authoring guide](../../docs/authoring.md),
+the SDK's docstrings and the topic. It chooses what to show, how many parts it
+has and how it moves, looks at its pictures as any author would, and stops when
+it would publish it. It is told nothing of speed, of aims, of this page or of
+what was measured before, and reads neither `perf/` nor the specifications.
+When its shot is done it is asked for the change that a viewer would most
+likely want.
+
+**Who knows.** Until the reading is out, nobody who works on the renderer
+or the SDK hears the topics. A writer's question about the SDK is answered from the guide, or
+goes down as something the guide lacks.
+
+**The reading.** On the frozen tree, an NVIDIA L4, the second video of a warm
+daemon, median of two:
+
+- seconds from the built package to the finished 1080p60 file, and scaled to
+  five minutes; the same at 4K;
+- how many of its frames are distinct pictures;
+- the whole command, from nothing and after the writer's change;
+- for flat shots, the picture against [the exact area](renderer-quality.md).
+
+Each family's figure is the sum of its shots' seconds over the sum of their
+frames, beside the same figure of the library's shots. No shot is left out or
+replaced: one that can't be built, is refused, or is drawn by the old renderer
+or the CPU stays in the table as that. Four shots tell a large miss from a hit,
+not one within a tenth.
+
+**Afterwards** they join the library as development shots and close nothing
+again.

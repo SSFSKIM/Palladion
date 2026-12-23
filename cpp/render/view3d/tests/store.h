@@ -1,55 +1,75 @@
-// Single-client recording fixture. Real ranges and pins; no loop scheduler,
-// cross-job publication, eviction policy or claim about concurrent use.
+// Single-client recording fixture. Real ranges and pins, loaded at the request; no loop scheduler, eviction policy or claim
+// about concurrent use.
 #pragma once
+#include <algorithm>
 #include <map>
-#include <tuple>
+#include <stdexcept>
+#include <unordered_map>
+
 #include "palladion/render/loop/residency.h"
 
 namespace palladion::render::view3d {
 
 class TestStore final : public loop::ResidentStore {
-  struct Entry final : loop::ResidentEntry {
-    loop::ResidentKey id;
-    std::uint64_t serial;
+  struct Entry {
+    loop::ResidentKey key;
     loop::ResidentLayout layout;
     std::shared_ptr<gpu::ResidentRange> range;
-    const loop::ResidentKey& key() const override { return id; }
-    std::uint64_t generation() const override { return serial; }
-    std::span<const std::byte> metadata() const override { return layout.metadata; }
-    gpu::Pin pin(const graph::RecordContext& c) const override { return c.pin(range); }
+  };
+  struct Set final : loop::ResidentSet {
+    std::vector<std::shared_ptr<const Entry>> entries;
+    std::vector<std::uint32_t> places;
+    std::size_t size() const override { return entries.size(); }
+    std::uint32_t place(std::size_t i) const override { return places.at(i); }
+    const loop::ResidentKey& key(std::uint32_t p) const override { return entries.at(p)->key; }
+    const loop::ResidentLayout& layout(std::uint32_t p) const override { return entries.at(p)->layout; }
+    std::vector<gpu::Pin> pin(const graph::RecordContext& c) const override {
+      std::vector<gpu::Pin> out;
+      for (const auto& e : entries) out.push_back(c.pin(e->range));
+      return out;
+    }
   };
 
  public:
   explicit TestStore(gpu::Device& d) : device_(d) {}
-  loop::ResidentAnswer request(const loop::ResidentRequest& req) override {
-    const auto key = std::tuple(req.key.content, req.key.layout, req.key.version);
-    if (auto it = entries_.find(key); it != entries_.end()) return {it->second, {}};
-    auto e = std::make_shared<Entry>();
-    e->id = req.key;
-    e->serial = ++generation_;
-    e->layout = req.measure();
-    e->range = device_.allocate(device_.residentBudget(), e->layout.bytes, req.label);
-    if (e->range->state() == gpu::RangeState::Refused) return {{}, req.label + ": " + e->range->refusal()};
-    if (auto* dst = e->range->cpu()) {
-      req.write({dst, e->layout.bytes});
-      if (!e->range->publish()) return {{}, req.label + ": publish failed"};
-    } else {
-      auto staging = device_.stage(e->range);
-      if (staging->bytes().size() != e->layout.bytes) return {{}, req.label + ": staging failed"};
-      req.write(staging->bytes());
-      if (!staging->commit()) return {{}, req.label + ": commit failed"};
+  std::shared_ptr<const loop::ResidentSet> request(const loop::ResidentRequest& req) override {
+    auto set = std::make_shared<Set>();
+    for (const ir::Hash& id : req.contents) {
+      const auto e = entry({id, req.layout, req.version, req.usage}, *req.loader);
+      const auto at = std::ranges::find(set->entries, e);
+      set->places.push_back(std::uint32_t(at - set->entries.begin()));
+      if (at == set->entries.end()) set->entries.push_back(e);
     }
-    entries_.emplace(key, e);
-    return {e, {}};
+    return set;
   }
-  static const auto& range(const loop::ResidentEntry& entry) { return dynamic_cast<const Entry&>(entry).range; }
-  void clear() { entries_.clear(); }
-  void trim_unused() { std::erase_if(entries_, [](const auto& p) { return p.second.use_count() == 1; }); }
+  static const auto& range(const loop::ResidentSet& set, std::uint32_t place = 0) {
+    return dynamic_cast<const Set&>(set).entries.at(place)->range;
+  }
+
+  void clear() { entries_.clear(); }  // a frame's set and a recording's pins keep theirs
 
  private:
+  std::shared_ptr<const Entry> entry(const loop::ResidentKey& key, const loop::ResidentLoader& loader) {
+    auto& e = entries_[key];
+    if (e) return e;
+    const std::string label = loader.name(key.content);
+    const auto fail = [&](const std::string& why) { throw std::runtime_error(label + ": " + why); };
+    auto made = std::make_shared<Entry>(Entry{key, loader.measure(key.content), nullptr});
+    made->range = device_.allocate(device_.residentBudget(), made->layout.bytes, label);
+    if (made->range->state() == gpu::RangeState::Refused) fail(made->range->refusal());
+    if (auto* dst = made->range->cpu()) {
+      loader.write(key.content, made->layout, {dst, made->layout.bytes});
+      if (!made->range->publish()) fail("publish failed");
+    } else {
+      auto staging = device_.stage(made->range);
+      if (staging->bytes().size() != made->layout.bytes) fail("staging failed");
+      loader.write(key.content, made->layout, staging->bytes());
+      if (!staging->commit()) fail("commit failed");
+    }
+    return e = made;
+  }
   gpu::Device& device_;
-  std::uint64_t generation_ = 0;
-  std::map<std::tuple<ir::Hash, std::string, std::uint32_t>, std::shared_ptr<Entry>> entries_;
+  std::unordered_map<loop::ResidentKey, std::shared_ptr<const Entry>, loop::ResidentKeyHash> entries_;
 };
 
 }  // namespace palladion::render::view3d

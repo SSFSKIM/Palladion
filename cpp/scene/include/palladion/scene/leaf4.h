@@ -47,8 +47,11 @@ inline constexpr std::size_t kChunkBytes = 1024;
 /// One record's encoding at `out`; its length (at most kRecordMax).
 using RecordEncoder = std::function<std::size_t(std::size_t record, std::uint8_t* out)>;
 
+/// A record's paint kind, with its blend mode in the high four bits (none for Normal).
+inline std::uint8_t paint_byte(const Draw2& d) { return std::uint8_t(unsigned(d.paint) | unsigned(d.blend) << 4); }
+
 /// A Draw2's encoding (hashes.h draw2_encoding's bytes) by direct stores at `out`, which holds
-/// kRecordMax bytes; its length (at most 119).
+/// kRecordMax bytes; its length (at most 248).
 std::size_t encode_draw2(const Draw2& d, std::uint8_t* out);
 
 /// The number of leaves of a list of `records`.

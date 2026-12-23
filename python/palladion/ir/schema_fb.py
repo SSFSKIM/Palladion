@@ -37,6 +37,34 @@ class LineCap(object):
     Square = 2
 
 
+# What a gradient does past its two ends.
+class Spread(object):
+    Pad = 0
+    Reflect = 1
+    Repeat = 2
+
+
+# The space in which a gradient's colours are interpolated between two stops: the sRGB-encoded values, the linear
+# light they stand for, or OKLab.
+class Interpolation(object):
+    Encoded = 0
+    Linear = 1
+    OkLab = 2
+
+
+# How a 2D draw meets what lies below it, in sRGB-encoded values: over it (Normal); its light added, the alpha below
+# kept (Plus); or the W3C compositing document's mode of that name. A step's sum saturates at white.
+class BlendMode(object):
+    Normal = 0
+    Plus = 1
+    Screen = 2
+    Multiply = 3
+    Darken = 4
+    Lighten = 5
+    Overlay = 6
+    SoftLight = 7
+
+
 # How a node's colour values are interpreted (root I4).
 class RadiometricDomain(object):
     Inherit = 0
@@ -139,6 +167,9 @@ class PropertyId(object):
     Geometry = 29
     Choice = 30
     PaintRank = 31
+    StopOffset = 32
+    GradientFrom = 33
+    GradientTo = 34
 
 
 # What a Read reads of a node (C3 AD6), at the instant being evaluated.
@@ -223,6 +254,12 @@ class TrimMode(object):
     # came first.
     Proportion = 0
     ArcLength = 1
+
+
+# What a definition's own coordinates are to its user.
+class PaintUnit(object):
+    User = 0
+    Box = 1
 
 
 class TexEngine(object):
@@ -317,6 +354,10 @@ class NodeKind(object):
     AudioStemNode = 16
     Tracker = 17
     Glyph = 18
+    GradientStop = 19
+    StopList = 20
+    LinearGradient = 21
+    RadialGradient = 22
 
 
 # How 2D content sits in the frame. Inherit takes the parent's; a root that
@@ -419,10 +460,12 @@ class Geometry2D(object):
     InlinePath = 2
 
 
-# Paints are an extensible union: gradients (C2) are appended members.
+# Paints are an extensible union.
 class Paint2D(object):
     NONE = 0
     SolidPaint = 1
+    LinearPaint = 2
+    RadialPaint = 3
 
 
 class Backend(object):
@@ -2389,6 +2432,279 @@ def DashEnd(builder):
 
 
 
+# A colour of a gradient at a place (StopOffset, FillColor, Opacity). Its parent is a StopList.
+class GradientStop(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = GradientStop()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsGradientStop(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def GradientStopBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # GradientStop
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+def GradientStopStart(builder):
+    builder.StartObject(0)
+
+def GradientStopEnd(builder):
+    return builder.EndObject()
+
+
+
+# The colours of a gradient: its GradientStop children, in node order. An offset is clamped to [0, 1] and then to
+# the one before it, as SVG has it; two at one place are a hard edge. Several gradients may use one list.
+class StopList(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = StopList()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsStopList(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def StopListBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # StopList
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+def StopListStart(builder):
+    builder.StartObject(0)
+
+def StopListEnd(builder):
+    return builder.EndObject()
+
+
+
+# Definitions: a StopList, its stops, a LinearGradient and a RadialGradient are nodes, so that they have a key,
+# properties and tracks, and they paint nothing of their own. Whatever holds them, only what uses them sees them: they
+# have no geometry, box, slot in a layout or place in the paint order, and no transform, opacity or visibility
+# above them reaches them. `stops` is the index of a StopList, the gradient's own or another's; 0xFFFFFFFF for none.
+class LinearGradient(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = LinearGradient()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsLinearGradient(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def LinearGradientBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # LinearGradient
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # LinearGradient
+    def Stops(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # LinearGradient
+    def Spread(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # LinearGradient
+    def Interpolation(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # LinearGradient
+    def Premultiplied(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+def LinearGradientStart(builder):
+    builder.StartObject(4)
+
+def LinearGradientAddStops(builder, stops):
+    builder.PrependUint32Slot(0, stops, 4294967295)
+
+def LinearGradientAddSpread(builder, spread):
+    builder.PrependUint8Slot(1, spread, 0)
+
+def LinearGradientAddInterpolation(builder, interpolation):
+    builder.PrependUint8Slot(2, interpolation, 0)
+
+def LinearGradientAddPremultiplied(builder, premultiplied):
+    builder.PrependBoolSlot(3, premultiplied, 0)
+
+def LinearGradientEnd(builder):
+    return builder.EndObject()
+
+
+
+# Coordinate t lies on the circle whose centre and radius are GradientFrom's and GradientTo's mixed by t; where
+# several do, the largest t with a radius that is not negative; where none does, nothing is painted.
+class RadialGradient(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = RadialGradient()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsRadialGradient(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def RadialGradientBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # RadialGradient
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # RadialGradient
+    def Stops(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # RadialGradient
+    def Spread(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # RadialGradient
+    def Interpolation(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # RadialGradient
+    def Premultiplied(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+def RadialGradientStart(builder):
+    builder.StartObject(4)
+
+def RadialGradientAddStops(builder, stops):
+    builder.PrependUint32Slot(0, stops, 4294967295)
+
+def RadialGradientAddSpread(builder, spread):
+    builder.PrependUint8Slot(1, spread, 0)
+
+def RadialGradientAddInterpolation(builder, interpolation):
+    builder.PrependUint8Slot(2, interpolation, 0)
+
+def RadialGradientAddPremultiplied(builder, premultiplied):
+    builder.PrependBoolSlot(3, premultiplied, 0)
+
+def RadialGradientEnd(builder):
+    return builder.EndObject()
+
+
+
+# A use of a definition: `place` takes its coordinates on, before `unit` does (absent: as they are).
+class PaintUse(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = PaintUse()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsPaintUse(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def PaintUseBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # PaintUse
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # PaintUse
+    def Node(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # PaintUse
+    def Place(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Affine2d()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # PaintUse
+    def Unit(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+def PaintUseStart(builder):
+    builder.StartObject(3)
+
+def PaintUseAddNode(builder, node):
+    builder.PrependUint32Slot(0, node, 0)
+
+def PaintUseAddPlace(builder, place):
+    builder.PrependStructSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(place), 0)
+
+def PaintUseAddUnit(builder, unit):
+    builder.PrependUint8Slot(2, unit, 0)
+
+def PaintUseEnd(builder):
+    return builder.EndObject()
+
+
+
 # A 2D path. The order on a path (C3 AD8): the source's points, then warps (Warp
 # clips on Geometry); the dash pattern is laid along the whole path, and the trim
 # cuts what it leaves. Absent `dash` draws the path whole.
@@ -2478,8 +2794,31 @@ class Path2D(object):
             return obj
         return None
 
+    # A gradient in place of FillColor, or of StrokeColor; FillOpacity and StrokeOpacity still apply. As SVG has it, a
+    # gradient of one stop, one whose ends are the same point, or a radial one whose end radius is 0 paints its last
+    # colour, and one with no stop, or in a Box without width or height, paints nothing.
+    # Path2D
+    def FillPaint(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = PaintUse()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Path2D
+    def StrokePaint(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = PaintUse()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def Path2DStart(builder):
-    builder.StartObject(8)
+    builder.StartObject(10)
 
 def Path2DAddSourceType(builder, sourceType):
     builder.PrependUint8Slot(0, sourceType, 0)
@@ -2504,6 +2843,12 @@ def Path2DAddTrimMode(builder, trimMode):
 
 def Path2DAddDash(builder, dash):
     builder.PrependUOffsetTRelativeSlot(7, flatbuffers.number_types.UOffsetTFlags.py_type(dash), 0)
+
+def Path2DAddFillPaint(builder, fillPaint):
+    builder.PrependUOffsetTRelativeSlot(8, flatbuffers.number_types.UOffsetTFlags.py_type(fillPaint), 0)
+
+def Path2DAddStrokePaint(builder, strokePaint):
+    builder.PrependUOffsetTRelativeSlot(9, flatbuffers.number_types.UOffsetTFlags.py_type(strokePaint), 0)
 
 def Path2DEnd(builder):
     return builder.EndObject()
@@ -4364,8 +4709,18 @@ class Node(object):
             return obj
         return None
 
+    # How what the node draws meets what lies below it. Refused by name (BLEND_UNSUPPORTED) where it would need a
+    # group's picture: on a node that draws through others, and on one that can show a fill and a stroke at once;
+    # and any but Normal and Plus in a scene that has 3D content.
+    # Node
+    def Blend(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(30))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
 def NodeStart(builder):
-    builder.StartObject(13)
+    builder.StartObject(14)
 
 def NodeAddId(builder, id):
     builder.PrependUint64Slot(0, id, 0)
@@ -4408,6 +4763,9 @@ def NodeAddLayoutItem(builder, layoutItem):
 
 def NodeAddAvoid(builder, avoid):
     builder.PrependUOffsetTRelativeSlot(12, flatbuffers.number_types.UOffsetTFlags.py_type(avoid), 0)
+
+def NodeAddBlend(builder, blend):
+    builder.PrependUint8Slot(13, blend, 0)
 
 def NodeEnd(builder):
     return builder.EndObject()
@@ -9741,6 +10099,329 @@ def SolidPaintEnd(builder):
 
 
 
+# A gradient's colours by place (scene/description.h StopList): sRGB-encoded with straight alpha, a colour a place.
+class GradientStops(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = GradientStops()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsGradientStops(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def GradientStopsBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # GradientStops
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # GradientStops
+    def Places(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # GradientStops
+    def PlacesAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Float32Flags, o)
+        return 0
+
+    # GradientStops
+    def PlacesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # GradientStops
+    def PlacesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        return o == 0
+
+    # GradientStops
+    def Colors(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 16
+            obj = Vec4f()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # GradientStops
+    def ColorsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # GradientStops
+    def ColorsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        return o == 0
+
+    # GradientStops
+    def Interpolation(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # GradientStops
+    def Premultiplied(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+def GradientStopsStart(builder):
+    builder.StartObject(4)
+
+def GradientStopsAddPlaces(builder, places):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(places), 0)
+
+def GradientStopsStartPlacesVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def GradientStopsAddColors(builder, colors):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(colors), 0)
+
+def GradientStopsStartColorsVector(builder, numElems):
+    return builder.StartVector(16, numElems, 4)
+
+def GradientStopsAddInterpolation(builder, interpolation):
+    builder.PrependUint8Slot(2, interpolation, 0)
+
+def GradientStopsAddPremultiplied(builder, premultiplied):
+    builder.PrependBoolSlot(3, premultiplied, 0)
+
+def GradientStopsEnd(builder):
+    return builder.EndObject()
+
+
+
+# Where a gradient lies: coordinate 0 at `from`, 1 at `to`, circles of these radii for a radial one (0 for a
+# linear); `place` takes its coordinates to the path's local ones. `alpha` multiplies its colours'.
+class GradientPaint(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = GradientPaint()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsGradientPaint(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def GradientPaintBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # GradientPaint
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # GradientPaint
+    def Stops(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = GradientStops()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # GradientPaint
+    def Spread(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # GradientPaint
+    def Place(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Affine2d()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # GradientPaint
+    def From(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Vec2()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # GradientPaint
+    def To(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Vec2()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # GradientPaint
+    def FromRadius(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # GradientPaint
+    def ToRadius(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # GradientPaint
+    def Alpha(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
+        return 0.0
+
+def GradientPaintStart(builder):
+    builder.StartObject(8)
+
+def GradientPaintAddStops(builder, stops):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(stops), 0)
+
+def GradientPaintAddSpread(builder, spread):
+    builder.PrependUint8Slot(1, spread, 0)
+
+def GradientPaintAddPlace(builder, place):
+    builder.PrependStructSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(place), 0)
+
+def GradientPaintAddFrom(builder, from_):
+    builder.PrependStructSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(from_), 0)
+
+def GradientPaintAddTo(builder, to):
+    builder.PrependStructSlot(4, flatbuffers.number_types.UOffsetTFlags.py_type(to), 0)
+
+def GradientPaintAddFromRadius(builder, fromRadius):
+    builder.PrependFloat64Slot(5, fromRadius, 0.0)
+
+def GradientPaintAddToRadius(builder, toRadius):
+    builder.PrependFloat64Slot(6, toRadius, 0.0)
+
+def GradientPaintAddAlpha(builder, alpha):
+    builder.PrependFloat32Slot(7, alpha, 0.0)
+
+def GradientPaintEnd(builder):
+    return builder.EndObject()
+
+
+
+class LinearPaint(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = LinearPaint()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsLinearPaint(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def LinearPaintBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # LinearPaint
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # LinearPaint
+    def Gradient(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = GradientPaint()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+def LinearPaintStart(builder):
+    builder.StartObject(1)
+
+def LinearPaintAddGradient(builder, gradient):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(gradient), 0)
+
+def LinearPaintEnd(builder):
+    return builder.EndObject()
+
+
+
+class RadialPaint(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = RadialPaint()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsRadialPaint(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def RadialPaintBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # RadialPaint
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # RadialPaint
+    def Gradient(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = GradientPaint()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+def RadialPaintStart(builder):
+    builder.StartObject(1)
+
+def RadialPaintAddGradient(builder, gradient):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(gradient), 0)
+
+def RadialPaintEnd(builder):
+    return builder.EndObject()
+
+
+
 # A stroke, expanded to a fill by Tier 0; `width` in frame units after the transform.
 class Stroke(object):
     __slots__ = ['_tab']
@@ -9926,8 +10607,16 @@ class Draw2D(object):
             return obj
         return None
 
+    # Never Normal, which is absent.
+    # Draw2D
+    def Blend(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return None
+
 def Draw2DStart(builder):
-    builder.StartObject(10)
+    builder.StartObject(11)
 
 def Draw2DAddEntity(builder, entity):
     builder.PrependUint32Slot(0, entity, 0)
@@ -9958,6 +10647,9 @@ def Draw2DAddOpacity(builder, opacity):
 
 def Draw2DAddSceneMap(builder, sceneMap):
     builder.PrependStructSlot(9, flatbuffers.number_types.UOffsetTFlags.py_type(sceneMap), 0)
+
+def Draw2DAddBlend(builder, blend):
+    builder.PrependUint8Slot(10, blend, None)
 
 def Draw2DEnd(builder):
     return builder.EndObject()
@@ -10211,6 +10903,8 @@ def Tier1SectionEnd(builder):
 
 
 
+# `base`, the sRGB-encoded background, is present exactly when the frame has no 3D draw and no card and a draw of any
+# of its steps blends otherwise than normally: the draws then lie on it.
 class OverlayStep(object):
     __slots__ = ['_tab']
 
@@ -10257,14 +10951,27 @@ class OverlayStep(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
         return o == 0
 
+    # OverlayStep
+    def Base(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Vec3f()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def OverlayStepStart(builder):
-    builder.StartObject(1)
+    builder.StartObject(2)
 
 def OverlayStepAddDraws(builder, draws):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(draws), 0)
 
 def OverlayStepStartDrawsVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
+
+def OverlayStepAddBase(builder, base):
+    builder.PrependStructSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(base), 0)
 
 def OverlayStepEnd(builder):
     return builder.EndObject()
@@ -10480,8 +11187,15 @@ class PresetSettings(object):
             return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
         return 0
 
+    # PresetSettings
+    def ShutterAngle(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 360
+
 def PresetSettingsStart(builder):
-    builder.StartObject(8)
+    builder.StartObject(9)
 
 def PresetSettingsAddOutputWidth(builder, outputWidth):
     builder.PrependUint32Slot(0, outputWidth, 0)
@@ -10506,6 +11220,9 @@ def PresetSettingsAddExprEvaluator(builder, exprEvaluator):
 
 def PresetSettingsAddTier0Mode(builder, tier0Mode):
     builder.PrependUint8Slot(7, tier0Mode, 0)
+
+def PresetSettingsAddShutterAngle(builder, shutterAngle):
+    builder.PrependUint32Slot(8, shutterAngle, 360)
 
 def PresetSettingsEnd(builder):
     return builder.EndObject()

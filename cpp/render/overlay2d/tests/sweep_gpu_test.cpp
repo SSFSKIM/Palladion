@@ -45,7 +45,8 @@
 #include "calibrate_fit.h"
 #include "calibrate_plan.h"
 #include "check_corpus.h"
-#include "frame_admit.h"  // graph/check: HeldOthers
+#include "frame_admit.h"  // graph/check: HeldOthers, the room-waits line
+#include "harness.h"      // graph/check: timed_waits
 #include "plan_charge.h"
 #include "palladion/graph/check/calibrate.h"
 #include "palladion/graph/check/calibrate_io.h"
@@ -276,16 +277,17 @@ check::RunExecution attempt(gpu::Device& dev, Rig& r, const std::string& name, c
   return x;
 }
 
-/// One execution, taken whole (N3's take.h): an attempt whose filler waited for room is void and re-taken, said on a
-/// line, and a failed one is the execution's error by name.
+/// One execution, taken whole and never again (N3's take.h): a failed one is the execution's error by name, and so is
+/// one whose filler waited for room, on a device that runs without validation (harness.h, timed_waits).
 check::RunExecution execute(gpu::Device& dev, Rig& r, const std::string& name, const check::KeepAwake* awake = nullptr,
                             std::optional<std::size_t>* committed = nullptr) {
   check::Taken<check::RunExecution> t = check::take<check::RunExecution>(name, [&](std::uint64_t& waits) {
-    check::RunExecution x = attempt(dev, r, name, awake, committed, waits);
+    std::uint64_t waited = 0;
+    check::RunExecution x = attempt(dev, r, name, awake, committed, waited);
+    waits = check::timed_waits(dev, waited);
     if (!x.error.empty()) return check::Measured<check::RunExecution>::failed(x.error);
     return check::Measured<check::RunExecution>::ok(std::move(x));
   });
-  if (t.voided) std::printf("%s: %u execution(s) voided (the filler waited for room), re-taken\n", name.c_str(), t.voided);
   if (t.value) return std::move(*t.value);
   check::RunExecution failed;
   failed.error = t.error;
@@ -473,7 +475,7 @@ void sweep(bool timed) {
           check::take<check::SubmissionArm>("the submission pair", [&](std::uint64_t& waits) {
             std::string e;
             const check::SubmissionArm arm = awake->submission_arm(separate, e);
-            waits = arm.waits;
+            waits = check::timed_waits(*d, arm.waits);
             if (!e.empty()) return check::Measured<check::SubmissionArm>::failed(e);
             return check::Measured<check::SubmissionArm>::ok(arm);
           });
@@ -510,7 +512,10 @@ void sweep(bool timed) {
           const check::SweepPoint p = check::measure_point(
               *d, once, hs.cpu.extent, hs.cpu.chunks, 0,
               check::PointShape{hs.shape, false, check::RunGranularity::Pass, row_run(wr, hs.row)});
-          if (!p.median_ps) return std::nullopt;
+          if (!p.median_ps) {
+            std::printf("%s: no median: %s\n", wname.c_str(), p.refusal.c_str());
+            return std::nullopt;
+          }
           return double(*p.median_ps);
         },
         [&](std::uint32_t r, const WarmUp& s) {
@@ -1001,6 +1006,7 @@ void sweep(bool timed) {
               d->facts().timestamps ? "true" : "false", setup_s, executions_s, warm_rounds,
               warm_settled ? "true" : "false", warm_up_s, since(start));
   std::fflush(stdout);
+  std::printf("%s\n", check::roomWaitsLine(check::takeRoomWaits(*d)).c_str());
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
@@ -1120,6 +1126,7 @@ void judge(bool timed) {
               (unsigned long long)breaches, judged ? "true" : "false", opt(kOverlay2dBracketNs).c_str(),
               awake ? "true" : "false", (unsigned long long)max_commits, since(start));
   std::fflush(stdout);
+  std::printf("%s\n", check::roomWaitsLine(check::takeRoomWaits(*d)).c_str());
   EXPECT_TRUE(tk::noErrors(*d));
 }
 

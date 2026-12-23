@@ -71,11 +71,16 @@ requirements and never relaxes a plan.
     what the loop refuses, which `--json`'s `renderer` and `loop_refused`, standard error and
     a line with `FRAME_LOOP_REFUSED` in the daemon's log all say; on a Mac the present
     renderer. `present`: the present renderer. `loop`: the loop alone, whose refusal is an
-    error. Every other command draws with the present renderer. One daemon serves unset and
+    error, and `render`, `sheet`, `frame` and `keys` draw through it too, while `pick`, `encode`
+    and `render --entity` are refused there so far. Every other command draws with the present
+    renderer where the variable isn't `loop`, but for a preview, a frame or a sheet asked for
+    while the loop makes a video: the loop draws it beside that, and its render key is the
+    loop's. One daemon serves unset and
     `present`; `loop` has its own, by its socket's name, and `palladion daemon status` and
     `stop` reach it only with the variable set. `PALLADION_2D` picks the loop's 2D function:
     `coverage2d` (N5's, also when unset) or `tier0` (today's). `PALLADION_LOOP_FRAMES_MB`
-    caps the GPU memory the loop's frames may take. `PALLADION_GPU_ADAPTER` picks its device
+    caps the GPU memory the loop's frames may take, and `PALLADION_LOOP_RINGS_MB` that of its
+    encoders' surfaces. `PALLADION_GPU_ADAPTER` picks its device
     by a part of the name; Mesa's CPU driver is taken only so (`llvmpipe`, with
     `VK_DRIVER_FILES=$PALLADION_LAVAPIPE_ICD`).
 - Release `ctest` runs with `PALLADION_SELF_CHECK=1` (the test preset sets it; debug and

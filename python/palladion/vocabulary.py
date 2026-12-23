@@ -38,6 +38,8 @@ from palladion.branch import *  # noqa: F401,F403
 from palladion.branch import __all__ as _branch
 from palladion.table import *  # noqa: F401,F403
 from palladion.table import __all__ as _table
+from palladion.film import *  # noqa: F401,F403
+from palladion.film import __all__ as _film
 from palladion.compat import *  # noqa: F401,F403,E402 (last: the idioms)
 from palladion.compat import __all__ as _compat
 

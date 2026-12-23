@@ -42,25 +42,27 @@ void pause_hook(StoreStage stage, const std::filesystem::path& entry) {
 void register_builtin_jobs(JobRegistry& registry, bool test_jobs) {
   register_measure_job(registry);
 
-  // Stops the daemon once its reply is sent. The queue is serial, so it runs after the
-  // jobs ahead of it; the connections of jobs queued behind it are closed, and their
+  // Stops the daemon once its reply is sent. Lane::Alone, so it runs after the jobs ahead of
+  // it in every lane, patient ones aside; the connections of the jobs still queued are closed, and their
   // clients find the daemon gone and start it again. Never replayed: a client that loses
   // the daemon while it runs has what it asked for.
   registry.add("shutdown", Replay::No, any_payload, [](const JobRequest&) {
     JobReply reply;
     reply.shutdown = true;
     return reply;
-  });
+  }, Calls::No, Patient::No, Lane::Alone);
 
   if (!test_jobs) return;
 
   // Answers with its own payload and resources.
-  registry.add("test.echo", Replay::Yes, any_payload, [](const JobRequest& q) {
+  const auto echo = [](const JobRequest& q) {
     JobReply reply;
     reply.payload.assign(q.payload.begin(), q.payload.end());
     reply.resources.assign(q.resources.begin(), q.resources.end());
     return reply;
-  });
+  };
+  registry.add("test.echo", Replay::Yes, any_payload, echo);
+  registry.add("test.processor.echo", Replay::Yes, any_payload, echo, Calls::No, Patient::No, Lane::Processor);
 
   // Creates "<path>.started", then runs until the file its payload names exists: a long
   // job a test ends when it chooses. test.hold_once is the same job, not replayable.
@@ -73,6 +75,26 @@ void register_builtin_jobs(JobRegistry& registry, bool test_jobs) {
   };
   registry.add("test.hold", Replay::Yes, any_payload, hold);
   registry.add("test.hold_once", Replay::No, any_payload, hold);
+  registry.add("test.processor.hold", Replay::Yes, any_payload, hold, Calls::No, Patient::No, Lane::Processor);
+  // Answers at once and holds the worker afterwards.
+  registry.add("test.hold_after", Replay::No, any_payload, [hold](const JobRequest& q) {
+    JobReply reply;
+    reply.after = [hold, path = Bytes(q.payload.begin(), q.payload.end()), roots = q.roots] {
+      hold(JobRequest{"test.hold_after", roots, path, {}, {}});
+      throw JobError("test.hold_after was released");
+    };
+    return reply;
+  });
+
+  // A piece of a long work that gives way, as a master's chunk: adds a line to the file its payload names, then runs
+  // until another job waits or "<path>.release" exists.
+  registry.add("test.patient", Replay::Yes, any_payload, [](const JobRequest& q) {
+    const std::filesystem::path log(std::string(q.payload.begin(), q.payload.end()));
+    std::ofstream(log, std::ios::app).put('\n');
+    while ((*q.waiting)() == Waiting::Nobody && !std::filesystem::exists(log.native() + ".release"))
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    return JobReply{};
+  }, Calls::No, Patient::Yes);
 
 #if defined(__APPLE__)
   // Reaches Metal's shader compiler service over XPC, as building a renderer does. A
@@ -124,9 +146,16 @@ void register_builtin_jobs(JobRegistry& registry, bool test_jobs) {
 
   // Never returns: a hang only the client's deadline ends. Replay::Yes, so a test can see
   // a replayed job die with its second daemon too.
-  registry.add("test.hang", Replay::Yes, any_payload, [](const JobRequest&) -> JobReply {
+  const auto hang = [](const JobRequest&) -> JobReply {
     for (;;) std::this_thread::sleep_for(std::chrono::hours(1));
-  });
+  };
+  registry.add("test.hang", Replay::Yes, any_payload, hang);
+  registry.add("test.processor.hang", Replay::Yes, any_payload, hang, Calls::No, Patient::No, Lane::Processor);
+  // Says so itself (JobRequest::hung), as a build does whose typesetting does not end.
+  registry.add("test.processor.hung", Replay::Yes, any_payload, [hang](const JobRequest& q) -> JobReply {
+    (*q.hung)("test.processor.hung does not end");
+    return hang(q);
+  }, Calls::No, Patient::No, Lane::Processor);
 }
 
 }  // namespace palladion::daemon

@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <map>
 #include <queue>
@@ -13,6 +15,7 @@
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/properties.h"
 #include "palladion/eval/time.h"
+#include "palladion/ir/self_check.h"
 #include "equal_steps.h"
 #include "node_marks.h"
 #include "scene_impl.h"
@@ -72,13 +75,14 @@ ClipGraph::ClipGraph(const S::ScenePackage& pkg, const Graph& graph, ReadGraph s
   geometry_track_.assign(node_count, -1);
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::int32_t> preds;
   for (const Predecessor& p : predecessors) preds[{p.track, p.clip}] = p.predecessor;
+  const std::vector<char> reading = reading_nodes(graph);
   // The reads an expression reaches, live or captured (out of range left to validation).
   auto split = [&](const std::vector<std::uint32_t>& roots, std::vector<std::uint32_t>* live,
                    std::vector<std::uint32_t>* captured) {
     std::vector<std::uint32_t> in_range;
     for (std::uint32_t o : roots)
       if (o < graph.nodes.size()) in_range.push_back(o);
-    for (std::uint32_t r : reads_of(graph, in_range)) {
+    for (std::uint32_t r : reads_of(graph, in_range, reading)) {
       if (!reads || r >= reads->size()) continue;
       if (!reads->Get(r)->captured())
         live->push_back(r);
@@ -500,25 +504,31 @@ bool ClipGraph::check(const S::ScenePackage& pkg, ir::Diagnostics& d) const {
 }
 
 bool check_captures(const S::ScenePackage& pkg, std::span<const S::SolvedInterval> solved,
-                    std::span<const Predecessor> predecessors, ir::Diagnostics& diagnostics) {
+                    std::span<const Predecessor> predecessors, ir::Diagnostics& diagnostics,
+                    std::optional<ReadGraph> order) {
   const S::Composition* comp = pkg.composition();
   if (comp == nullptr) return true;
   bool any = comp->reads() && comp->reads()->size();
   if (const auto* tracks = comp->tracks())
     for (const S::Track* t : *tracks) any = any || t->property() == S::PropertyId::Geometry;
   if (!any) return true;
-  // The reads as the validation stage checks them (a direct caller may not have run it).
   const Graph graph = from_schema(comp->expr());
-  std::string error;
-  const std::vector<NodeFacts> facts = validate(graph, error);
-  if (facts.empty() && !graph.nodes.empty()) {
-    diagnostics.add(ir::code("PACKAGE_INVALID"), error);
-    return false;
+  if (!order) {
+    // The reads as the validation stage checks them (a direct caller may not have run it).
+    std::string error;
+    const std::vector<NodeFacts> facts = validate(graph, error);
+    if (facts.empty() && !graph.nodes.empty()) {
+      diagnostics.add(ir::code("PACKAGE_INVALID"), error);
+      return false;
+    }
+    if (!facts_through_reads(pkg, graph, facts, diagnostics)) return false;
+    order = read_graph(pkg, graph, diagnostics);
+    if (!order) return false;
+  } else if (ir::self_check() && read_graph(pkg, graph, diagnostics) != order) {
+    std::fprintf(stderr, "palladion: the read graph handed to the captures' check is not this composition's\n");
+    std::abort();
   }
-  if (!facts_through_reads(pkg, graph, facts, diagnostics)) return false;
-  auto steps = read_graph(pkg, graph, diagnostics);
-  if (!steps) return false;
-  const ClipGraph clips(pkg, graph, std::move(*steps), solved, predecessors);
+  const ClipGraph clips(pkg, graph, std::move(*order), solved, predecessors);
   return clips.check(pkg, diagnostics);
 }
 

@@ -141,8 +141,12 @@ struct ReadSource {
 /// For any read by what it names (in range: read_entry_invalid).
 std::vector<ReadSource> read_sources(const schema::Composition& composition, const ReadAt& read);
 
-/// The Read leaves an expression reaches, by Composition.reads index (sorted, unique).
-std::vector<std::uint32_t> reads_of(const Graph& graph, std::span<const std::uint32_t> roots);
+/// The Read leaves an expression reaches, by Composition.reads index (sorted, unique). With `reading`, reading_nodes of
+/// the graph, only what holds one is walked: for a caller that asks of every expression of a package.
+std::vector<std::uint32_t> reads_of(const Graph& graph, std::span<const std::uint32_t> roots,
+                                    std::span<const char> reading = {});
+/// Per node of the graph, whether it is a Read or reaches one.
+std::vector<char> reading_nodes(const Graph& graph);
 
 /// The binding time of a ProgressClip's value over its span, for the static path
 /// (K1.e): Time when its expression (`outputs`, on a property of `components`)
@@ -155,12 +159,26 @@ bool progress_clip_varies(const schema::ScenePackage& package, const Graph& grap
 
 /// A step of evaluation at an instant (the header).
 struct EvalStep {
-  enum class Kind : std::uint8_t { Property, Transform, Paint, Geometry };
+  /// Gradient: the gradients a node's fill and stroke use (scene.h NodePaints), which follow their definitions'
+  /// properties and the node's geometry; nothing waits for it. Evaluation drops it on a node that uses none.
+  enum class Kind : std::uint8_t { Property, Transform, Paint, Geometry, Gradient };
   Kind kind = Kind::Property;
   std::uint32_t node = 0;
   schema::PropertyId property = schema::PropertyId::Translation;  // Kind::Property only
   /// The live reads its expressions read: their values are taken before it runs.
   std::vector<std::uint32_t> reads;
+  bool operator==(const EvalStep&) const = default;
+};
+
+/// Lists of steps in one table, for the thousands of steps of a scene.
+struct StepLists {
+  std::vector<std::uint32_t> starts, steps;  // list i is steps[starts[i]] up to steps[starts[i + 1]]
+  std::size_t size() const { return starts.empty() ? 0 : starts.size() - 1; }
+  bool empty() const { return size() == 0; }
+  std::span<const std::uint32_t> operator[](std::size_t i) const {
+    return {steps.data() + starts[i], steps.data() + starts[i + 1]};
+  }
+  bool operator==(const StepLists&) const = default;
 };
 
 struct ReadGraph {
@@ -173,7 +191,7 @@ struct ReadGraph {
   /// position by step_index. Empty when the package has no read, no Geometry
   /// track, no Morph path and no external StepClip (the steps then run node by node,
   /// and nothing runs part of a scene: captures.h).
-  std::vector<std::vector<std::uint32_t>> waits;
+  StepLists waits;
   std::vector<std::vector<std::uint32_t>> read_steps;
   std::vector<std::uint32_t> position;
   /// Per node, whether its geometry step does not wait for its transform step: a node
@@ -192,6 +210,7 @@ struct ReadGraph {
   /// so it waits for its geometry step's waits but its transform step (whose world holds the
   /// camera), and for warp_waits. Empty when no node is.
   std::vector<char> capture_in_view;
+  bool operator==(const ReadGraph&) const = default;
 };
 
 /// A node a read reaches, and the frame its ancestors stop at: those strictly below
@@ -232,6 +251,27 @@ void read_targets(const schema::Composition& comp, const schema::Read& read,
 
 /// A step's index in node-major order: per node, its properties by id, then its
 /// transform, paint and geometry (`property` counts for Kind::Property only).
+/// What a node's Gradient step reads of the gradient it uses, and of each stop of that one's list.
+inline constexpr schema::PropertyId kGradientProps[] = {schema::PropertyId::GradientFrom, schema::PropertyId::GradientTo};
+inline constexpr schema::PropertyId kStopProps[] = {schema::PropertyId::StopOffset, schema::PropertyId::FillColor,
+                                                    schema::PropertyId::Opacity};
+/// A node that only what uses it sees (package.fbs LinearGradient).
+inline bool is_definition(schema::NodeKind k) {
+  return k == schema::NodeKind::GradientStop || k == schema::NodeKind::StopList || k == schema::NodeKind::LinearGradient ||
+         k == schema::NodeKind::RadialGradient;
+}
+/// Whether a node paints with a definition (package.fbs PaintUse).
+inline bool uses_paint(const schema::Node& n) {
+  const schema::Path2D* path = n.kind_as_Path2D();
+  return path && (path->fill_paint() || path->stroke_paint());
+}
+/// The StopList of a gradient node; 0xFFFFFFFF for none, and for any other node.
+inline std::uint32_t stops_of(const schema::Node& n) {
+  if (const auto* g = n.kind_as_LinearGradient()) return g->stops();
+  if (const auto* g = n.kind_as_RadialGradient()) return g->stops();
+  return 0xFFFFFFFFu;
+}
+
 std::size_t step_index(std::uint32_t node, EvalStep::Kind kind, schema::PropertyId property = {});
 /// Why a read of `node` on `channel` (`property`, `component`, in `frame`) is malformed, or
 /// nothing: the rule each Composition.reads entry is held to, and a read first met at the

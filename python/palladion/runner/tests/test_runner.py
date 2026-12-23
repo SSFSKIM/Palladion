@@ -5,9 +5,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
+import subprocess
 from fractions import Fraction
 from pathlib import Path
+from types import SimpleNamespace
 
 import flatbuffers
 import pytest
@@ -30,9 +33,22 @@ def test_the_2d_function_asked_for_is_in_the_request(monkeypatch):
     for value in ("", "coverage2d"):
         monkeypatch.setenv("PALLADION_2D", value)
         b = flatbuffers.Builder(64)
-        b.Finish(runner.Runner._settings(None, b, "preview", (64, 36)))
+        b.Finish(runner.Runner._settings(SimpleNamespace(shutter=(90, 0), look=""), b, "preview", (64, 36)))
         settings = runner.J.RenderSettings.GetRootAs(bytes(b.Output()), 0)
-        assert (settings.Overlay().decode(), settings.Preset(), settings.Height()) == (value, b"preview", 36)
+        assert (settings.Overlay().decode(), settings.Preset(), settings.Height(), settings.ShutterAngle()) == (value, b"preview", 36, 90)
+
+
+def test_the_look_asked_for_is_in_the_request():
+    for flags, look in (([], ""), (["--look", "vivid"], "vivid")):
+        b = flatbuffers.Builder(64)
+        run = runner.Runner(Path(), "", Path(), look=runner.main_flags(flags).look or "")
+        b.Finish(run._settings(b, "preview", (64, 36)))
+        assert runner.J.RenderSettings.GetRootAs(bytes(b.Output()), 0).Look().decode() == look
+
+
+def test_the_looks_are_the_engines():
+    header = (Path(__file__).parents[4] / "cpp/ir/include/palladion/ir/look.h").read_text()
+    assert tuple(re.findall(r'Look\{"(\w+)"', header)) == runner.LOOKS
 
 
 def test_flags():
@@ -53,6 +69,21 @@ def test_a_time_that_is_none_is_a_usage_error(at, capsys):
     with pytest.raises(SystemExit) as e:
         runner.main_flags([f"--at={at}"])
     assert e.value.code == runner.EXIT_USAGE and "--at" in capsys.readouterr().err
+
+
+def test_the_shutter_is_carried_as_it_was_given():
+    for argv, given in (([], (0, 0)), (["--shutter-angle", "180"], (180, 0)), (["--shutter-steps", "1"], (0, 1)),
+                        (["--shutter-angle", "360", "--shutter-steps", "8"], (360, 8))):
+        f = runner.main_flags(argv)
+        assert (f.shutter_angle, f.shutter_steps) == given
+
+
+@pytest.mark.parametrize("flag, value", [("--shutter-angle", "0"), ("--shutter-angle", "361"), ("--shutter-angle", "90.5"),
+                                         ("--shutter-steps", "0"), ("--shutter-steps", "9"), ("--shutter-steps", "")])
+def test_a_shutter_that_cannot_be_drawn_is_a_usage_error(flag, value, capsys):
+    with pytest.raises(SystemExit) as e:
+        runner.main_flags([flag, value])
+    assert e.value.code == runner.EXIT_USAGE and flag in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("size", ["0x360", "640x0", "4294967296x360", f"{1 << 20}x360", "640x+360", "640",
@@ -219,6 +250,26 @@ def test_a_scene_that_requests_nothing_builds_with_python_alone(tmp_path, runtim
     p = subprocess.run([sys.executable, "-I", str(root / "examples" / "walking_skeleton" / "scene.py"), "--build",
                         "--out", str(tmp_path / "out")], env=env, capture_output=True, text=True)
     assert p.returncode == 0, p.stderr[-2000:]
+
+
+def test_no_connection_of_the_runs_is_open_while_its_master_is_made(tmp_path, monkeypatch):
+    """The daemon holds masters up for a client that may still be editing."""
+    class Client:
+        build_id, daemon, roots, open = "b", tmp_path / "palladiond", runner.Roots(blobs=tmp_path, project=tmp_path), True
+
+        def close(self):
+            self.open = False
+
+    run, measuring = (runner.Runner(out=tmp_path, stem="scene", project=tmp_path) for _ in range(2))
+    run.client, measuring.client = Client(), Client()
+    monkeypatch.setattr(runner, "_measuring", measuring)
+
+    def master(cmd, **_):
+        assert cmd[1] == "master" and not run.client.open and not measuring.client.open
+        return subprocess.CompletedProcess(cmd, 0, stdout='{"ok": true, "encode": {}, "master": {}}')
+
+    monkeypatch.setattr(runner.subprocess, "run", master)
+    assert run.encode(tmp_path / "p.pldn", tmp_path / "v.mp4", "master-1080p", (0, 0), narrated=False)
 
 
 def test_a_failed_job_is_a_job_error_not_an_unreachable_daemon(tmp_path, monkeypatch):

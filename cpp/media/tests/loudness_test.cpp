@@ -69,7 +69,7 @@ TEST(Limiter, HoldsTheTruePeakAndMovesNothing) {
     std::vector<float> s = bursts(5, 2);
     const std::vector<float> dry = s;
     const double ceiling = std::pow(10, -1 / 20.0), gain = 8;
-    const double lowest = limit(s, 2, gain, ceiling);
+    const double lowest = limit(s, 2, gain, ceiling, peaks(s, 2));
     EXPECT_LT(lowest, 0.9);
     EXPECT_LE(measure(s, 2).truePeak, ceiling * 1.012) << "within 0.1 dB";
     double most = 0;
@@ -85,7 +85,7 @@ TEST(Limiter, HoldsTheTruePeakAndMovesNothing) {
 TEST(Limiter, LeavesAMixUnderTheCeilingAlone) {
     std::vector<float> s = bursts(2, 1);
     const std::vector<float> dry = s;
-    EXPECT_EQ(limit(s, 1, 1, 10), 1);
+    EXPECT_EQ(limit(s, 1, 1, 10, peaks(s, 1)), 1);
     EXPECT_EQ(s, dry);
 }
 
@@ -94,8 +94,8 @@ TEST(Limiter, LeavesAMixUnderTheCeilingAlone) {
 TEST(Limiter, StretchesLeaveNoTrace) {
     std::vector<float> whole = bursts(25, 2);
     std::vector<float> later(whole.begin() + long(6 * kMixRate * 2), whole.end());
-    limit(whole, 2, 8, 0.89);
-    limit(later, 2, 8, 0.89);
+    limit(whole, 2, 8, 0.89, peaks(whole, 2));
+    limit(later, 2, 8, 0.89, peaks(later, 2));
     float most = 0;
     for (size_t i = kMixRate * 2; i < later.size(); ++i) most = std::max(most, std::fabs(later[i] - whole[i + 6 * kMixRate * 2]));
     EXPECT_LT(most, 1e-6f);

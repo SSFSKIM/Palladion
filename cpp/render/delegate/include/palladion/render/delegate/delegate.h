@@ -3,7 +3,7 @@
 //
 // - PackageFrames is the package side. It opens a .pldn, evaluates it with K1.d's
 //   SceneEvaluator and hands out, per frame, the FrameSnapshot (root I3: a pure function of
-//   the package, the time and the preset's shutter steps) and the bytes of every resource
+//   the package, the time and the preset's shutter) and the bytes of every resource
 //   that snapshot names by hash.
 // - RenderDelegate is the render side. It reads exactly what FD6 lets a delegate read: the
 //   snapshot, the resolved preset it was made with, resources and blobs by the hashes the
@@ -34,6 +34,7 @@
 #include <string_view>
 #include <vector>
 
+#include "palladion/eval/opened_package.h"
 #include "palladion/eval/scene.h"
 #include "palladion/ir/container.h"
 #include "palladion/ir/diagnostics.h"
@@ -59,12 +60,13 @@ std::uint32_t max_texture_dimension(const rhi::Caps& device);
 
 /// A built-in preset (K2.c's builtinPreset: "preview", "master-1080p", "master-4k") resolved
 /// for `device`, its output size replaced by `width` x `height` when both are non-zero (the
-/// size enters the preset key). Nothing, with the reason in `error`, for an unknown name, an
-/// output side of 0 or above max_texture_dimension(device), or a preset the device cannot
-/// resolve.
+/// size enters the preset key), and its settings edited by `change`. Nothing, with the reason in
+/// `error`, for an unknown name, an output side of 0 or above max_texture_dimension(device), or a
+/// preset the device cannot resolve.
 std::optional<rhi::ResolvedPreset> resolve_builtin(std::string_view name, const rhi::Caps& device,
                                                    std::uint32_t width = 0, std::uint32_t height = 0,
-                                                   std::string* error = nullptr);
+                                                   std::string* error = nullptr,
+                                                   const std::function<void(schema::PresetSettingsT&)>& change = {});
 
 /// The output size resolve_builtin gives preset `name` (the preset's own, or `width` x `height`
 /// when both are non-zero), without a device; nothing for an unknown name. Whether a device can
@@ -101,16 +103,24 @@ class PackageFrames {
   /// evaluator's codes) and returns nothing on error.
   static std::unique_ptr<PackageFrames> open(std::vector<std::uint8_t> bytes, ir::Diagnostics& diagnostics);
   static std::unique_ptr<PackageFrames> open(const std::filesystem::path& path, ir::Diagnostics& diagnostics);
+  /// The same of a package opened before.
+  static std::unique_ptr<PackageFrames> open(std::shared_ptr<const eval::OpenedPackage> package,
+                                             ir::Diagnostics& diagnostics);
+  /// The package may be kept by others: what its evaluator holds for more frames goes with this.
+  ~PackageFrames();
+  PackageFrames(const PackageFrames&) = delete;
+  PackageFrames& operator=(const PackageFrames&) = delete;
 
-  const ir::Container& container() const { return container_; }
+  const std::shared_ptr<const eval::OpenedPackage>& package() const { return package_; }
+  const ir::Container& container() const { return package_->container(); }
   const eval::SceneEvaluator& evaluator() const { return *evaluator_; }
   /// The scene's frames, 0 to frame_count() - 1.
   std::int64_t frame_count() const;
   /// The 2D frame's width and height in units (Composition.frame_size); 0 x 0 when unset.
   std::array<double, 2> frame_size() const;
 
-  /// The serialized FrameSnapshot of `frame` under `shutter_steps` (SceneEvaluator::snapshot).
-  std::optional<std::vector<std::uint8_t>> snapshot(std::int64_t frame, std::uint32_t shutter_steps,
+  /// The serialized FrameSnapshot of `frame` under `shutter` (SceneEvaluator::snapshot).
+  std::optional<std::vector<std::uint8_t>> snapshot(std::int64_t frame, const eval::Shutter& shutter,
                                                     ir::Diagnostics& diagnostics) const;
   /// Bytes by hash: a resource of the package or a kernel the evaluator derived. Empty for
   /// any other hash. Valid while this object lives.
@@ -119,9 +129,8 @@ class PackageFrames {
 
  private:
   PackageFrames() = default;
-  std::vector<std::uint8_t> bytes_;
-  ir::Container container_;
-  std::optional<eval::SceneEvaluator> evaluator_;
+  std::shared_ptr<const eval::OpenedPackage> package_;
+  const eval::SceneEvaluator* evaluator_ = nullptr;  // the package's
 };
 
 // ------------------------------------------------------------------ the render side
@@ -135,7 +144,7 @@ class RenderDelegate {
 
   const rhi::ResolvedPreset& preset() const { return preset_; }
   rhi::Device& device() { return device_; }
-  std::uint32_t shutter_steps() const;
+  eval::Shutter shutter() const;
   std::uint32_t slots() const;
   tier0::ThreadPool& workers() { return renderer_->workers(); }  // frame.h
 
@@ -187,9 +196,11 @@ class FrameResult {
   const frame::FrameOutput* output = nullptr;
   /// The frame's pixels (and entity ids with RenderOptions::entity). A frame on the GPU is read
   /// back on the first call, which blocks; a frame from the cache is already on the CPU.
-  const frame::CpuFrame& pixels() const { return fetch_(); }
+  const frame::CpuFrame& pixels() const { return *fetch_(); }
+  /// The same, to keep past the callback.
+  std::shared_ptr<const frame::CpuFrame> shared_pixels() const { return fetch_(); }
 
-  std::function<const frame::CpuFrame&()> fetch_;
+  std::function<const std::shared_ptr<frame::CpuFrame>&()> fetch_;
 };
 
 struct RenderStats {

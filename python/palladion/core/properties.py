@@ -14,7 +14,8 @@ P = fb.PropertyId
 # clip planes at 0.1 and 1000 m, exposure 0 EV; a tracker at 0, no stroke scaling, a
 # path's whole visible range, no dash offset, a morph at its source. Geometry has no
 # components: only a warp clip writes it (C3 AD8). A glyph draws its own item, choice 0
-# (C3 AD9). A paint rank of 0: node order decides.
+# (C3 AD9). A paint rank of 0: node order decides. A stop at 0, and a gradient along the
+# first unit of x, its circles without radius.
 UNSET: dict[int, tuple[float, ...]] = {
     P.Translation: (0.0, 0.0, 0.0),
     P.Rotation: (0.0, 0.0, 0.0, 1.0),
@@ -48,6 +49,9 @@ UNSET: dict[int, tuple[float, ...]] = {
     P.Geometry: (),
     P.Choice: (0.0,),
     P.PaintRank: (0.0,),
+    P.StopOffset: (0.0,),
+    P.GradientFrom: (0.0, 0.0, 0.0),
+    P.GradientTo: (1.0, 0.0, 0.0),
 }
 
 # The discrete properties (C3 AD13): a step clip's samples of them are held for the

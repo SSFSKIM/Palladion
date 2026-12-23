@@ -61,6 +61,7 @@ public:
 std::shared_ptr<LoopEncoderHost> createLoopEncoderHost(gpu::Device&, std::string* error = nullptr);
 
 struct LoopEncoderOptions {
+    // With 10 bits the stream is HEVC Main 10, and its frames come from engine.out.surface10 in place of engine.out.surface.
     VideoFormat format;
     // Frames between key frames (0: two seconds), counted as shown. A run is one encoded picture, so a key frame waits for
     // the first one that starts at least this far from the last.
@@ -69,6 +70,8 @@ struct LoopEncoderOptions {
     double quality = 0.9;           // VideoToolbox's kVTCompressionPropertyKey_Quality, in speed-priority mode
     uint32_t qp = 20;               // NVENC's constant QP, at preset P1
     uint32_t ring = 16;             // surfaces
+    // A frame that shows what the frame before it does is a repeat of its picture and is not encoded: the later ones of a
+    // run, and a commit whose rows are those of the commit before (Output::rows).
     // Off: every frame of a run is encoded, one after another from the run's one surface, which is slow for a long run.
     bool repeats = true;
     // Encode only the strips of a picture whose rows changed, in the parts of a stream where that is worth it
@@ -93,9 +96,13 @@ public:
     virtual ~LoopEncoder() = default;  // after every sink of it, and before the device
     // Waits until the session is open. Empty, or why it is not: every stream of this encoder then fails with that text.
     virtual std::string opened() = 0;
+    // Waits for nothing: a refusal known by now, of the session or of the strips' sessions. Another encoder may be luckier.
+    virtual std::string refused() const = 0;
     virtual LoopEncoderOpening opening() const = 0;
     virtual const VideoFormat& format() const = 0;
     virtual uint32_t ring() const = 0;
+    // Whether it encodes strips: only then is what is in a picture's rows (Output::rows) worth a source's time.
+    virtual bool takesRows() const = 0;
 };
 // Null, with the reason in *error, where the device hands no surface to an encoder or the ring's do not fit. What the
 // host's encoder refuses is known only at opened(): ask there before choosing between this and another sink. (VideoToolbox
@@ -106,6 +113,7 @@ std::shared_ptr<LoopEncoder> createLoopEncoder(gpu::Device&, const LoopEncoderOp
 struct LoopEncoderStats {
     uint64_t frames = 0;          // pictures written, repeats included
     uint64_t coded = 0;           // of them, the encoder's own
+    uint64_t equal = 0;           // commits that were not encoded because they show what the one before does
     std::string repeatsRefused;   // why the writer takes none of this session's streams: every frame was encoded instead
     uint64_t bitstreamBytes = 0;
     uint64_t openWaitNs = 0;      // the first commit, waiting for the encoder to open
@@ -119,7 +127,7 @@ struct LoopEncoderStats {
     uint64_t inStrips = 0;        // of `coded`, those made of strips
     uint64_t strips = 0;          // the strips encoded for them
     std::string stripsRefused;    // why the strips' sessions could not be had: the stream is one of whole pictures
-    uint64_t stripsOpenNs = 0;    // opening those sessions, on a thread of its own
+    uint64_t stripsOpenNs = 0;    // opening those sessions, behind the first one on the encoder's opening thread
     uint64_t stripsWaitNs = 0;    // the commit that first needed them, waiting
 };
 
@@ -128,7 +136,7 @@ public:
     virtual LoopEncoderStats stats() const = 0;
 };
 
-// One MP4 file (HEVC Main, 8-bit, 4:2:0, kVideoTags) from segments of its time, which several sinks write side by side,
+// One MP4 file (HEVC Main, 8-bit, or Main 10, 4:2:0, kVideoTags) from segments of its time, which several sinks write side by side,
 // each through an encoder of its own: at 1080p one session is one engine's speed and a card can have two, while one 4K
 // session already uses both. The caller cuts wherever it likes, since every sink's stream starts with a key frame and
 // refers to nothing before it: the segments' bitstreams joined in order are one stream. The muxer takes them in that

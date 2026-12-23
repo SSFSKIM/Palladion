@@ -473,7 +473,7 @@ int main(int argc, char** argv) {
           Estimate e{*row};
           for (std::int64_t f = first; f < end; ++f) {
             ir::Diagnostics fd;
-            const auto d = worker.describe(f, n, fd);
+            const auto d = worker.describe(f, {n}, fd);
             if (!d) continue;
             e.frame(*d, n, width, height, resources, int(wi), mode, builder, cache, "frame " + std::to_string(f));
           }
@@ -543,7 +543,7 @@ int main(int argc, char** argv) {
       const auto t0 = std::chrono::steady_clock::now();
       for (std::int64_t f = first; f < end; f += every) {
         ir::Diagnostics fd;
-        const auto d = worker.describe(f, n, fd);
+        const auto d = worker.describe(f, {n}, fd);
         if (!d) {
           ++refused_frames;
           continue;

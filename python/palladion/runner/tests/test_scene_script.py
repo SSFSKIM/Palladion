@@ -79,7 +79,7 @@ class Measurement:
     ok, ink = True, (0.0, -0.25, 1.0, 0.75)
 
 class FakeClient:
-    made = 0
+    made, build_id = 0, "a fake"
     def __init__(self, roots, report):
         FakeClient.made += 1
         self.roots = roots
