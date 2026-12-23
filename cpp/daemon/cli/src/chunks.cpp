@@ -333,12 +333,17 @@ std::optional<std::vector<Picture>> pictures_of(Client& client, const PictureOpt
     }
     return std::nullopt;
   };
+  // The same where no job was refused its bits, so that no daemon has said it.
+  const auto too_few = [&](const std::string& why) {
+    std::fprintf(stderr, "palladion: TEN_BITS_REFUSED: this video's samples have 8 bits: %s\n", why.c_str());
+    return give_up(why);
+  };
   for (std::size_t i = 0; i < shots.size(); ++i) {
     if (!of_shot(i, [&] { return plan(i, renderer); })) return std::nullopt;
     if (!shoots[i]) continue;
     const Picture& p = shoots[i]->p;
     const Picture& first = (*std::ranges::find_if(shoots, [](const auto& s) { return s != nullptr; }))->p;
-    if (p.bits != first.bits) return give_up("shot \"" + shots[i].name + "\" and those before it do not get the same bits");
+    if (p.bits != first.bits) return too_few("shot \"" + shots[i].name + "\" and those before it do not get the same bits");
     if (p.width == first.width && p.height == first.height && p.rate.str() == first.rate.str()) continue;
     std::fprintf(stderr, "palladion: shot \"%s\" is %ux%u at %s, and the shots before it are %ux%u at %s\n", shots[i].name.c_str(),
                  p.width, p.height, p.rate.str().c_str(), first.width, first.height, first.rate.str().c_str());
@@ -372,7 +377,7 @@ std::optional<std::vector<Picture>> pictures_of(Client& client, const PictureOpt
       p.loop_refused = asked.refused;
       add_costs(p, had);
       p.diagnostics.insert(p.diagnostics.begin(), had.diagnostics.begin(), had.diagnostics.end());
-      if (shallower) return give_up("the present renderer's stream has 8 bits here, and the frame loop refuses: " + asked.refused);
+      if (shallower) return too_few("the present renderer's stream has 8 bits here, and the frame loop refuses: " + asked.refused);
     }
   }
   // It takes one package a job.

@@ -357,7 +357,7 @@ class LoopChunks final : public ChunkPath {
     by_.engine();
     if (!open_encoder(&why)) {  // where the engine's idle memory has the room it needs
       by_.let_go();
-      if (!open_encoder(&why)) throw LoopRefusal("no hardware sink on this device: " + why, a_.bits == 10);
+      if (!open_encoder(&why)) throw LoopRefusal("no hardware sink on this device: " + why, 0, a_.bits == 10);
     }
     std::deque<Share> shares;  // at one place, for the sinks' callbacks
     const std::size_t cut = two(order.files) ? middle(order.files) : order.files.size();
