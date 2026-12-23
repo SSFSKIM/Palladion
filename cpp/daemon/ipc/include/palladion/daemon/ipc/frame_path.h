@@ -5,6 +5,9 @@
 //   present    the present one                                                      the present one
 //   loop       the loop, and what it refuses fails                                  render and keys by the loop, the rest refused
 //
+// Where it is unset, a package that holds what the present renderer cannot draw (jobs' frame_keys.h, loop_only: a gradient,
+// a group that shows as one, ...) is the loop's on a Mac too, and so are its render and keys on both platforms.
+//
 // The daemon of the first two rows is one, and opens each of the two devices when a request needs it. "loop" has a daemon
 // of its own, with the loop's device alone: the socket's name carries it. python/palladion/client/client.py reads the
 // variable by the same rule.

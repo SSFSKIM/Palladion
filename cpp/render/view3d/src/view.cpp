@@ -73,7 +73,7 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
 }
 
 bool reads_view(std::string_view kind) {
-  return kind == "engine.view3d" || kind == kShutter || kind == kSurfaces || kind == kLit;
+  return kind == "engine.view3d" || kind == kShutter || kind == kSurfaces || kind == kLit || kind == kWideSurfaces || kind == kWideLit;
 }
 
 TriangleIds number_triangles(std::span<const std::pair<std::uint32_t, std::uint32_t>> triangles, std::size_t draws) {
@@ -434,11 +434,15 @@ bool opaque_fits(const FitContext& c) {
   return c.within(counts);
 }
 
+// The step that lights a view: its own, but for lit.h's kWideLit, which says.
+U light_of(const Node& view) { return view.params[view.kind && view.kind->id == kWideLit ? 3 : 2].u; }
+
 // Why the view's node is not the one that this frame's data was prepared for, or "".
 std::string mismatch(const SizeContext& c, const FrameData& f) {
   const auto& p = c.nodes.front()->params;
+  const U margin = raster_step::target_of(f, c.width, c.height).margin;
   if (p[0].hash == f.source->view->hash && p[1].hash == f.source->scene3->hash && p[2].u < f.view3d.steps.size() &&
-      f.width == c.width && f.height == c.height)
+      light_of(*c.nodes.front()) < f.view3d.steps.size() && c.width >= f.width && c.width == f.width + 2 * margin && c.height == f.height + 2 * margin)
     return c.nodes.front()->inputs.at(kSurfacePort).size() == f.view3d.surfaces.size()
                ? "" : "the view's list of surfaces does not match the prepared description";
   return "view does not match the prepared description, step or preset";
@@ -600,25 +604,19 @@ void prepare_step(const CpuContext& c, bool apple, bool lists, bool lit, TileRes
   }
   // N2 keeps both capacities in bump headers, freeing size.z. Only
   // the strided entry reads it; ordinary step records stay byte-identical.
-  const auto& step = v.steps[k];
+  raster_step::upload(c.frame, k, raster_step::target_of(f, c.width, c.height), c.stream[Step], c.stream[Draws]);
   const U limit = group_limit(c.sizes);
-  if (limit < (step.size[0] + 7) / 8 || limit < step.size[1]) {
-    auto limited = step;
-    limited.size[2] = limit;
-    put(Step, std::span(&limited, 1));
-  } else {
-    put(Step, std::span(&step, 1));
-  }
+  if (limit < (c.width + 7) / 8 || limit < c.height) std::memcpy(c.stream[Step].data() + offsetof(StepUniforms, size) + 2 * sizeof(U), &limit, sizeof limit);
+  const U light = light_of(*c.nodes.front());
+  if (light != k) raster_step::light_at(c.frame, light, c.stream[Step]);
   if (const auto tiles = listed_tiles(c.frame, choice); !tiles.empty()) {
     const auto to = c.stream[Step].subspan(sizeof(StepUniforms), listed_bytes(tiles.size()));
     std::memcpy(to.data(), tiles.data(), tiles.size_bytes());
     std::memset(to.data() + tiles.size_bytes(), 0xff, to.size() - tiles.size_bytes());
     written += to.size();
   }
-  const auto records = std::as_bytes(std::span(v.records).subspan(std::size_t(k) * v.record_count, v.record_count));
-  put(Draws, records);
-  if (!apple) put_chunks(f, k, c.stream[Draws].data() + records.size()), written += f.triangle_ids().chunks * sizeof(abi::Chunk);
-  if (lit) lit_step::put(f, k, c.stream[Draws].data() + numbered_records(f)), written += lit_step::bytes(f);
+  if (!apple) put_chunks(f, k, c.stream[Draws].data() + v.record_count * sizeof(DrawRecord)), written += f.triangle_ids().chunks * sizeof(abi::Chunk);
+  if (lit) lit_step::put(f, k, light, c.width, c.stream[Draws].data() + numbered_records(f)), written += lit_step::bytes(f);
   put(Glyphs, std::span(v.glyphs));
   put(Curves, std::span(v.curves));
   put(Words, std::span(v.words));
@@ -935,8 +933,10 @@ Sizes sizes(const SizeContext& c) {
 
 void upload(const CpuContext& c) {
   const auto& f = frame(c.frame);
-  upload(c.frame, c.nodes.front()->params[2].u, {f.width, f.height, 0}, c.stream[0], c.stream[1]);
+  upload(c.frame, c.nodes.front()->params[2].u, target_of(f, c.width, c.height), c.stream[0], c.stream[1]);
 }
+
+Target target_of(const FrameData& f, U width, U height) { return {width, height, (width - f.width) / 2}; }
 
 void light_at(const void* context, U light, std::span<std::byte> uniforms) {
   const StepUniforms& from = frame(context).view3d.steps[light];
@@ -1233,7 +1233,7 @@ Judgement judge(U views, std::span<const std::byte> report) {
   return all;
 }
 
-// The arguments of a page whose first class sorts four lists to a group (tail_fours.slang), as VulkanCore does.
+// The arguments for tail_fours.slang's groups in the first two classes, as VulkanCore has them.
 std::vector<std::shared_ptr<const gpu::ShaderModule>> modules() {
   return {shaders::view_glass_build(), shaders::view_glass_card_build(), shaders::tail_args(), shaders::view_glass_tail_32(),
           shaders::view_glass_tail_128(), shaders::view_glass_tail_512(), shaders::view_glass_tail_4096(), shaders::view_glass_lists()};
@@ -1305,21 +1305,16 @@ void declare_queues(gpu::PassEncoder& e, U use, U view, const Sizes& s) {
 struct Resolve {
   Bytes step, draws, heads, nodes, report;
   U first_row, width;
-  Bytes overlay, overlay_tiles;
-  U extent, flags;
-  float range;
-  U pad;
-  Bytes raster, light, display, near, sharp_ow, sharp_s;
+  Bytes layer;
 };
 static_assert(sizeof(Resolve) == shaders::push::view_glass_lists::gScene::size && sizeof(Resolve) <= gpu::kPushBytes);
 
-void record_resolve(RecordContext& c, gpu::PassEncoder& e, std::span<gpu::Pipeline* const> pipelines, U view, Bytes pixels, const Layer& l) {
+void record_resolve(RecordContext& c, gpu::PassEncoder& e, std::span<gpu::Pipeline* const> pipelines, U view, Bytes pixels, Bytes layer) {
   const auto q = pages(c.sizes);
   const auto page = q.page(c.repetition);
   const auto addr = [&](U i) { return e.address(c.uses[i][0]); };
   const Resolve push{addr(1), addr(2), addr(3), addr(4), addr(5) + view * sizeof(Header) + kReport, page.count,
-                     page.count ? U(tail::scratch_words(pixels) + 2 * page.first) : 0, l.overlay, l.overlay_tiles, l.extent, l.flags, l.range, 0,
-                     l.raster, l.light, l.display, l.near, l.sharp_ow, l.sharp_s};
+                     page.count ? U(tail::scratch_words(pixels) + 2 * page.first) : 0, layer};
   e.dispatchIndirect(pipelines[3 + page.bucket], &push, sizeof push, c.uses[0][0], Bytes(c.repetition) * 12);
 }
 
@@ -1334,6 +1329,11 @@ static gpu::ComputePipelineDesc tail32_pipeline(TailSort sort, bool shaded) {
   if (sort == TailSort::Parallel)
     return {shaded ? shaders::view_shaded_tail_parallel32() : shaders::view_tail_parallel32(), "csTail", "view3d.tail.parallel32"};
   return {shaded ? shaders::view_shaded_tail_32() : shaders::view_tail_32(), "csTail", "view3d.tail0"};
+}
+static gpu::ComputePipelineDesc tail128_pipeline(TailSort sort, bool shaded) {
+  if (sort == TailSort::Parallel)
+    return {shaded ? shaders::view_shaded_tail_parallel128() : shaders::view_tail_parallel128(), "csTail", "view3d.tail.parallel128"};
+  return {shaded ? shaders::view_shaded_tail_128() : shaders::view_tail_128(), "csTail", "view3d.tail1"};
 }
 
 static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStorage storage, CountLinks counts,
@@ -1358,11 +1358,11 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   exprnodes::ensure_streams_form(r);
   i.forms = {graph::kY10, graph::kIds, {std::vector<std::string>{exprnodes::kForm}}};
   if (lit) i.forms.inputs.insert(i.forms.inputs.end(), {{kSurfacesForm}, {kLampSharesForm}});
-  const auto tail32 = tail32_pipeline(device_tail_sort(cls), shaded);
+  const auto tail32 = tail32_pipeline(device_tail_sort(cls), shaded), tail128 = tail128_pipeline(device_tail_sort(cls), shaded);
   auto& x = i.exec;
   x.modules = {shaded ? shaders::view_ids() : shaders::view_opaque(), metal ? shaders::view_count_build_metal() : shaders::view_count_build(),
                metal ? shaders::view_count_card_build_metal() : shaders::view_count_card_build(), lit ? shaders::view_lit() : shaded ? shaders::view_shade() : shaders::view_shallow(),
-               shaders::tail_args(), tail32.module, shaded ? shaders::view_shaded_tail_128() : shaders::view_tail_128(),
+               shaders::tail_args(), tail32.module, tail128.module,
                shaded ? shaders::view_shaded_tail_512() : shaders::view_tail_512(),
                shaded ? shaders::view_shaded_tail_4096() : shaders::view_tail_4096()};
   const bool requested = counts == CountLinks::Requested;
@@ -1386,7 +1386,8 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
   x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[3], "csPixels", "view3d.resolve"});
   x.pipelines.push_back(arguments_pipeline(device_tail_sort(cls)));
   x.pipelines.push_back(tail32);
-  for (U k = 1; k < 4; ++k)
+  x.pipelines.push_back(tail128);
+  for (U k = 2; k < 4; ++k)
     x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[5 + k], "csTail", "view3d.tail" + std::to_string(k)});
   // The folds are contracted as they were; shading is not, for a form that shades by itself (raster_outputs.h).
   if (shaded) x.modules.push_back(shaders::view_shaded_lists());
@@ -1444,9 +1445,17 @@ void register_view3d(graph::Registry& r, ViewStorage storage, CountLinks counts,
 
 void register_lit(graph::Registry& r, ViewStorage storage, TileResolve tiles) {
   register_variant(r, gpu::DeviceClass::VulkanCore, storage, CountLinks::Granted, tiles, true);
+  // What draws a picture without transparent things draws the opaque part of any.
+  auto wide = *r.implementation(kLit, "lit.surfaces.opaque");
+  wide.kind = kWideLit, wide.id = "lit.surfaces.wide", wide.group.clear();
+  wide.forms.ids.clear();
+  wide.exec.fits = nullptr;
+  std::string error;
+  if (!r.add_implementation(std::move(wide), &error) || !r.prefer(kWideLit, gpu::DeviceClass::VulkanCore, {"lit.surfaces.wide"}, &error))
+    throw std::logic_error("register_lit: " + error);
 }
 
-void register_other_tail32(graph::Registry& r, CountLinks counts) {
+void register_other_tail_sort(graph::Registry& r, CountLinks counts) {
   for (auto cls : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) {
     const auto* own = r.implementation("engine.view3d", view_implementation(cls, counts));
     if (!own) throw std::logic_error("the other tail sort needs the matching view3d lists");
@@ -1454,13 +1463,16 @@ void register_other_tail32(graph::Registry& r, CountLinks counts) {
     const auto sort = device_tail_sort(cls) == TailSort::Parallel ? TailSort::Serial : TailSort::Parallel;
     member.group = own->group_id();
     member.id = tail_implementation(cls, counts, sort);
-    auto& pipeline = std::get<gpu::ComputePipelineDesc>(member.exec.pipelines.at(FirstTail));
     auto& modules = member.exec.modules;
-    const auto it = std::ranges::find(modules, pipeline.module);
-    if (it == modules.end()) throw std::logic_error("missing view3d tail module");
-    pipeline = tail32_pipeline(sort, shades(cls));
+    U at = FirstTail;
+    for (const auto& other : {tail32_pipeline(sort, shades(cls)), tail128_pipeline(sort, shades(cls))}) {
+      auto& pipeline = std::get<gpu::ComputePipelineDesc>(member.exec.pipelines.at(at++));
+      const auto it = std::ranges::find(modules, pipeline.module);
+      if (it == modules.end()) throw std::logic_error("missing view3d tail module");
+      *it = other.module;
+      pipeline = other;
+    }
     member.exec.pipelines.at(MakeArguments) = arguments_pipeline(sort);
-    *it = pipeline.module;
     std::string error;
     if (!r.add_implementation(std::move(member), &error)) throw std::logic_error(error);
   }

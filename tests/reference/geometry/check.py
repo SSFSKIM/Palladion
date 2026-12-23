@@ -243,11 +243,13 @@ def judge(case, ref, cov, cand, edges):
             largest = THIN_STROKE[1]
         # A curve is drawn as chords, so a wholly covered or empty pixel it passes close to may lose or take
         # a little; and where two curves run closer than that, the chords can change sides. So with the outline
-        # of a stroked curve, which the exporter and the renderer each cut into chords of their own: there a
-        # pixel is excused beside a straight edge too, but only where the covered area ends, since such an
-        # outline also has edges all through its inside. Other straight edges have no such excuse.
+        # of a stroke that bends (its path, a round cap or a round join), which the exporter cuts into chords
+        # and the renderer draws as curves of its own: there a pixel is excused beside a straight edge too,
+        # but only where the covered area ends, since such an outline also has edges all through its inside.
+        # Other straight edges have no such excuse.
         excused = near(edges[0], CURVE_BAND_PX)
-        if any(d['stroke'] and any(len(s) > 2 for c in d['contours'] for s in c['segs']) for d in case['draws']):
+        if any(d['stroke'] and ('round' in (d['stroke']['cap'], d['stroke']['join'])
+                                or any(len(s) > 2 for c in d['contours'] for s in c['segs'])) for d in case['draws']):
             excused |= near(edges[1], CURVE_BAND_PX) & ~shrink(cov > 1 - 1e-6) & ~shrink(cov < 1e-6)
         check('inside and outside', code_error, 1, whole & ~excused)
         check('coverage of a pixel', error, largest)
@@ -328,7 +330,7 @@ class Runner:
                      '--no-reuse', '--no-cache', '--out', work / 'gpu'], self.env)
                 drawn = rendered(work / 'gpu', len(group))
             elif self.renderer == 'loop':
-                run([BIN / 'palladion', 'master', package, '--preset', 'preview', '--size', f'{W}x{H}', '--sink', 'readback',
+                run([BIN / 'palladion', 'master', package, '--preset', 'preview', '--size', f'{W}x{H}', '--sink', 'readback', '--shutter-steps', '1',
                      '--no-cache', '--out', work / 'loop.mkv'], self.env)
                 drawn = decoded(work / 'loop.mkv', len(group))
             items = [(batch[i], k, package, self.renderer, drawn[k], self.mode, keep is not None) for k, i in enumerate(group)]

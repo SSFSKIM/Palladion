@@ -835,6 +835,7 @@ struct CpuContext {
   /// Per own slot: its stream region (empty for any other slot, a pass's table included: that is its recording's).
   std::span<const std::span<std::byte>> stream;
   const void* frame = nullptr;
+  std::uint32_t width = 0, height = 0;  // as SizeContext's
 };
 
 /// A pointwise implementation's function, usable inside a fused form: the Slang function and its output's rounding.
@@ -985,7 +986,8 @@ class Pipelines {
   /// and of each fused form that runs on the class. What `base` made for the same registered item (the Implementation
   /// or FusedForm object, which a snapshot made from another shares by pointer) is shared; only the rest is created, so
   /// an item registered again under the same kind and id, whatever its modules, entries or render state, gets pipelines
-  /// of its own. The set holds the items it was warmed from. It takes no lock of N3's (the layer's computePipeline and
+  /// of its own. A pipeline that several of the items to create declare alike (one module, entry, state and label) is
+  /// created once and theirs together. The set holds the items it was warmed from. It takes no lock of N3's (the layer's computePipeline and
   /// renderPipeline take the device's lock only to raise a refusal). Null, with `error` naming the implementation and
   /// its pipeline, when the device refuses one, or when `base` was warmed on another device.
   /// `threads`, the caller's among them, create the pipelines side by side: a driver that has none of them cached can
@@ -1007,7 +1009,7 @@ class Pipelines {
   const std::vector<gpu::Pipeline*>* of(const Implementation& i) const;
   const std::vector<gpu::Pipeline*>* of(const FusedForm& f) const;
   std::size_t size() const { return held_; }        // pipelines held
-  std::size_t created() const { return created_; }  // of them, made by this set (the rest shared from `base`)
+  std::size_t created() const { return created_; }  // made by this set (the rest shared from `base`, or between items)
   const gpu::Device* device() const { return device_; }
 
  private:

@@ -11,8 +11,8 @@ while it runs, and the next one starts as it ends. Every waiter leaves a ticket 
   slots/queue/stretch     since when the other projects' CI has been held off without a break
 
 Places. A landing's jobs come first, then arrival order; nothing that runs is interrupted. An untimed
-job of at most SHORT_MIN takes the next gap instead of waiting hours behind long ones, one such job
-to a gap (SHORT_GAP_S), so it costs those in line at most SHORT_MIN each time. A ticket
+job of at most SHORT_MIN takes the next gap instead of waiting hours behind long ones. Such jobs
+follow one another there until they have run for SHORT_RUN_S together; then a long one has its turn. A ticket
 is flocked by its waiter from before it can be seen, so one whose process is gone is recognised and
 removed by whoever looks next (a suspended one is passed over until it looks again), and a waiter keeps its place for as long as its process lives on the
 machine: a gate node runs detached there, so neither a dropped link nor a sleeping driver costs it.
@@ -55,7 +55,8 @@ POLL_S = 2.0
 FIRST_POLL_S = 0.25  # the first in line's: a gate from before the queue takes no ticket and looks every 3 s
 STALL_S = 60  # a waiter that has not looked for this long is suspended: others go past it
 SHORT_MIN = 2  # an untimed job with a limit up to this is short ...
-SHORT_GAP_S = 60  # ... and goes first, unless another short one ended this recently: then it is a long one's turn
+SHORT_RUN_S = 600  # ... and goes first, until those before it in this gap have run for this long together:
+SHORT_GAP_S = 60  # then it is a long one's turn, for this long after the last of them
 KEEP_S = 60  # how long a landing keeps the machine between two of its jobs
 TURN_LOOK_S = 180  # a CI turn with no job seen by then is over: nothing was waiting
 TURN_GAP_S = 90  # nor is one between two of its jobs: the next follows within seconds, or a minute for a guest
@@ -128,17 +129,18 @@ def lines_in_force(announce_file: str, now: float) -> list[str]:
 
 class Who:
     """What a waiter says of itself: its run, its job, how long the job may take, whether the run is
-    a landing's, whether it is timed, and when it first asked (kept when it must queue again)."""
+    a landing's, whether it is timed, and when it first asked (kept when it must queue again).
+    `ahead_h` lines it up as if it had asked that much earlier: a deadline's, by arrangement."""
 
     def __init__(self, run: str, job: str, limit_min: float, landing: bool = False, arrived: float | None = None,
-                 timed: bool = False):
-        self.run, self.job, self.limit_min, self.landing = run, job, limit_min, landing
+                 timed: bool = False, ahead_h: float = 0):
+        self.run, self.job, self.limit_min, self.landing, self.ahead_h = run, job, limit_min, landing, ahead_h
         self.short = not timed and not landing and 0 < limit_min <= SHORT_MIN
         self.arrived = time.time() if arrived is None else arrived
 
     def said(self) -> dict:
         return {"run": self.run, "job": self.job, "limit_min": self.limit_min, "landing": self.landing,
-                "arrived": self.arrived, "pid": os.getpid()}
+                "arrived": self.arrived, "ahead_h": self.ahead_h, "pid": os.getpid()}
 
 
 class Slot:
@@ -186,9 +188,11 @@ class Queue:
     @contextlib.contextmanager
     def ticket(self, who: Who, first: bool = False):
         """A place in line. `first` puts it ahead of every other but a landing's: a short job's, whose
-        name then sorts so for every waiter, those that know no short jobs included."""
-        name = (f"{0 if who.landing else 1}-{0 if first else int(who.arrived * 1000):015d}-{os.getpid()}-"
-                f"{secrets.token_hex(4)}")
+        name then sorts so for every waiter, those that know no short jobs included. Its number is in
+        seconds and the others' in milliseconds, so it is the smaller, and the earlier short job's
+        smaller still."""
+        at = who.arrived - 3600 * who.ahead_h
+        name = f"{0 if who.landing else 1}-{int(at if first else at * 1000):015d}-{os.getpid()}-{secrets.token_hex(4)}"
         tmp = self.q / f".{name}.tmp"
         with open(tmp, "w") as f:
             fcntl.flock(f, fcntl.LOCK_EX)  # before it has its name: a ticket seen unlocked is a dead one
@@ -228,8 +232,21 @@ class Queue:
         return sorted(out, key=lambda n: (not kept or read_json(self.q / n).get("run") != kept, n))
 
     def goes_first(self, who: Who) -> bool:
-        """Whether a short job takes the next gap: not when another one has just had one."""
-        return who.short and not 0 <= self.now() - float(read_json(self.q / "short").get("end", 0)) < SHORT_GAP_S
+        """Whether a short job takes the next gap: not when short ones have just used one up."""
+        return who.short and self.short_used() < SHORT_RUN_S
+
+    def short_used(self) -> float:
+        """How long short jobs have run in this gap, in seconds."""
+        return self.used_by(self.now())
+
+    def used_by(self, t: float) -> float:
+        """The same for a job that took its slot at `t`: 0 when none had ended for SHORT_GAP_S by then.
+        On several slots another may have ended since, and theirs add up. An older checkout's entry
+        says no `used` and counts as the whole gap, as it takes it to be. A landing's job of over
+        SHORT_GAP_S gives them a new gap too; landings are too rare for that to hold a long job up."""
+        st = read_json(self.q / "short")
+        end = float(st.get("end", 0))
+        return float(st.get("used", SHORT_RUN_S)) if end <= self.now() and t - end < SHORT_GAP_S else 0
 
     def kept(self) -> str:
         """The landing the machine is kept for just now, between two of its jobs, or ""."""
@@ -253,10 +270,13 @@ class Queue:
         return None
 
     def left(self, s: Slot) -> None:
+        ran = read_json(self.q / f"running-{s.i}")
         with contextlib.suppress(FileNotFoundError):
             (self.q / f"running-{s.i}").unlink()
         if s.who.short:
-            write_json(self.q / "short", {"end": self.now()})
+            now = self.now()  # what it waited in its slot for the other CI is no time of its own
+            write_json(self.q / "short", {"end": now, "used": self.used_by(float(ran.get("since", now)))
+                                          + now - float(ran.get("began", now))})
         if s.who.landing and self.slots == 1 and self.announce_file and not s.run_over:
             write_json(self.q / "landing", {"run": s.who.run, "until": self.now() + KEEP_S})
         if self.turn:
@@ -413,7 +433,7 @@ def clock(t) -> str:
 
 def describe(r: dict) -> str:
     return (f"{r.get('job')} of {'landing ' if r.get('landing') else ''}{r.get('run')} "
-            f"(limit {float(r.get('limit_min') or 0):.0f} min)")
+            f"(limit {float(r.get('limit_min') or 0):.0f} min{', moved up' if r.get('ahead_h') else ''})")
 
 
 def state(r: dict) -> str:
@@ -451,7 +471,7 @@ def cmd_run(a, q: Queue) -> int:
     def say(s: str) -> None:
         with contextlib.suppress(OSError, ValueError):  # a caller that is gone must not cut the cleanup short
             print(f"queue: {s}", file=sys.stderr, flush=True)
-    who = Who(a.name, "a command", a.limit, a.landing, timed=a.alone)
+    who = Who(a.name, "a command", a.limit, a.landing, timed=a.alone, ahead_h=a.ahead)
     stopped = []
 
     def stop(n, _):
@@ -542,6 +562,9 @@ def main(argv: list[str]) -> int:
     r.add_argument("--alone", action="store_true", help="a measured run: first wait for the CI jobs already running")
     r.add_argument("--alone-wait", type=float, default=45, metavar="MIN", help="how long --alone waits for them")
     r.add_argument("--landing", action="store_true", help="only for a Palladion landing's own check: ahead of the rest")
+    r.add_argument("--ahead", type=float, default=0, metavar="HOURS",
+                   help="for a deadline, by arrangement with whoever looks after the queue: line up as if it had "
+                        "come this much earlier (at most 24)")
     r.add_argument("command", nargs=argparse.REMAINDER, metavar="-- COMMAND")
     a = ap.parse_args(argv)
     q = Queue(Path(os.path.expanduser(a.slots_dir)), a.slots, a.announce or None,
@@ -553,6 +576,8 @@ def main(argv: list[str]) -> int:
         a.command = a.command[1:]
     if not a.command:
         ap.error("run: no command (run --name ... --limit MIN -- <command>)")
+    if not 0 <= a.ahead <= 24:
+        ap.error("run: --ahead is 0 to 24 hours")
     return cmd_run(a, q)
 
 

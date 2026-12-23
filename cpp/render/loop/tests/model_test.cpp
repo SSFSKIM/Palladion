@@ -194,7 +194,7 @@ void coverageBudget(WorldConfig& w) {
       {"joint/three-jobs", {0, 1'000}},
       {"joint/ticket-in-turn", {0, 1'000}},
       {"lead/edit-in-placement-turn", {0, 1'000}},
-      {"lent-master-over-backlog", {0, 1'000}},
+      {"lent-master-over-backlog", {200'000, 1'000}},
       {"non-winner-own-reclaim", {0, 1'000}},
       {"pack-quarantine-retry", {400'000, 0}},
       {"parked-holder/pooled", {0, 1'000}},
@@ -203,6 +203,8 @@ void coverageBudget(WorldConfig& w) {
       {"producer-parks-under-waiting-winner", {0, 1'000}},
       {"queued-x-stage-y/early-room-retired", {0, 3'000}},
       {"resident/anothers", {0, 1'000}},
+      {"resident/undescribed/room", {100'000, 0}},
+      {"revoked-under-a-lease", {0, 1'000}},
       {"shared-claim-two-classes/takeover", {0, 1'000}},
       {"two-rejections-in-a-pack", {0, 1'000}},
       {"winner-on-producer-waiting-on-claim", {0, 3'000}},
@@ -336,7 +338,11 @@ TEST(Model, ThreePositionsInAWindowOfTwoUnderOneFrameOfBudget) {
 // S4 revokes it (Phase::Eligible is revocable), which answers #455's caller contract (a frame holding memory and waiting
 // on no ticket is ended by its owner without any waiting frame progressing). Held instead, the winner waits on bytes a
 // revocable holder keeps: the cover check names it before the stall becomes a progress failure.
-TEST(Mutant, EligibleHeld) { expectRed(threePositionsBudget1(), Mutation::EligibleHeld, "cover"); }
+TEST(Mutant, EligibleHeld) {
+  WorldConfig w = threePositionsBudget1();
+  w.core.leaveRoomAhead = false;  // a later frame finishes first
+  expectRed(w, Mutation::EligibleHeld, "cover");
+}
 
 // The checker's cycle rule, on its own: a world with no job whose one action flips a bit, so its only run goes round two
 // states for ever. Red as progress ("a run returns to a state it passed"), whatever mutants the suite holds.
@@ -647,24 +653,8 @@ TEST(NamedCase, ParkInPrepareAndAfterGrant) {
   EXPECT_GT(r.witness.freshAfterRevoke, 0u);
   EXPECT_GT(r.witness.revokedWhilePreparing, 0u);
   EXPECT_GT(r.witness.revokedAfterGrant, 0u);
-  // S4's cover, condition 4: a lost position passes on the room its own ask in flight will take, which the winner's
-  // forecast already counts once (the exclusion); counting it again as held would have deferred it.
-  if (!coverageRun()) EXPECT_GT(r.witness.coverExclusionPasses, 0u);
 }
 TEST(Mutant, RetryAfterEligible) { expectRed(parks(), Mutation::RetryAfterEligible, "retired instance:"); }
-// The same world counting the excluded ask twice: the pass the exclusion makes defers instead (0 by construction: the
-// counter is the pass the rule makes and this read refuses; not evidence on its own, the clean run's count above is).
-TEST(Mutant, CoverAsksCountedTwice) {
-  if (coverageRun()) GTEST_SKIP() << "mutants are the release run's";
-  WorldConfig m = parks();
-  m.core.mutation = Mutation::CoverAsksCountedTwice;
-  m.name += "/cover-asks-counted-twice";
-  const Result r = explore(m);
-  ASSERT_TRUE(r.ok) << r.violation;
-  std::printf("[mutant] %-48s -> witness: exclusion passes %llu, cover deferrals %llu\n", m.name.c_str(),
-              (unsigned long long)r.witness.coverExclusionPasses, (unsigned long long)r.witness.coverDeferrals);
-  EXPECT_EQ(r.witness.coverExclusionPasses, 0u);
-}
 TEST(NamedCase, ParksWhenEffectsDoNotReadTheMark) {
   WorldConfig w = parks();
   w.name += "/no-mark-read";
@@ -1017,6 +1007,7 @@ WorldConfig winnerOnAdmittedProducer() {
   w.jobs.push_back(j);
   w.products[kK] = UnitPlan{1, 1, 1};
   w.products[kK + 1] = UnitPlan{1, 1, 1};
+  w.core.leaveRoomAhead = false;  // positions 1 and 2 hold memory first
   return w;
 }
 // winner-on-admitted-producer (the plan defect found in M1's review, ruled 2026-12-14: S3's claim row): the head reads
@@ -1404,6 +1395,7 @@ WorldConfig winnerOnTwoNeighbours() {
   w.jobs.push_back(j);
   w.products[kK] = UnitPlan{1, 1, 1};
   w.products[kK + 1] = UnitPlan{1, 1, 1};
+  w.core.leaveRoomAhead = false;  // the neighbours are admitted first
   return w;
 }
 TEST(NamedCase, WinnerOnTwoNeighbours) {
@@ -1514,6 +1506,7 @@ void reportRework(const char* what, const Result& r) {
 // and at submission (B17: the class check after every step), every head committing in its turn.
 WorldConfig twoClasses(bool editLate) {
   WorldConfig w = world(editLate ? "two-classes/edit-arrives" : "two-classes", 1);
+  w.core.leaveRoomAhead = editLate;  // jobs that start together: the classes' own rules order their asks
   w.jobs.push_back(job(1, 2));
   w.jobs.push_back(editJob(2, 1, 1, editLate));
   return w;
@@ -1528,7 +1521,13 @@ TEST(Classes, EditBeforeMasterUnderOneFrame) {
     if (late) EXPECT_GT(r.witness.lateJobs, 0u);
     // Both master positions lost to the edit, their asks in flight at once: each counts the other's as held only until
     // its answer, which is an event at which every deferral is judged again, so neither holds the other (S4's cover).
-    if (late && !coverageRun()) EXPECT_GE(r.witness.coverLostAsksTogether, 2u);
+    // The second asks beside the first only where it leaves it no room.
+    if (late && !coverageRun()) {
+      w.core.leaveRoomAhead = false;
+      const Result beside = explore(longWorld(w));
+      ASSERT_TRUE(beside.ok) << beside.violation;
+      EXPECT_GE(beside.witness.coverLostAsksTogether, 2u);
+    }
     // A stale pass answered Wait: 0 by construction under the rule (its read counts the asks in flight, so the pass the
     // frames-held-only read would make defers instead); not evidence on its own. The pre-fix read reaches one here.
     if (!late) EXPECT_EQ(r.witness.staleWaited, 0u);
@@ -1761,6 +1760,7 @@ WorldConfig siblingThreeJobsKeepClean() {
   WorldConfig w = world("winner-reads-submitted-sibling/three-jobs/keep-clean", 7);
   w.core.keepCleanPackSegments = true;
   w.core.tq = 100;  // credit orders nothing here: the walk orders the submissions
+  w.core.leaveRoomAhead = false;  // so does it the frames' asks
   w.jobs.push_back(job(3, 1));  // older
   JobPlan j = job(1, 2);
   j.positions[0].reads = {kK, kK + 1};
@@ -2257,6 +2257,81 @@ TEST(Credit, PoolLendsLargerChunk) {
     EXPECT_GT(r.witness.poolFallbacks, 0u);
   }
 }
+// resized: frames that find their sizes outgrown when their turn for memory comes, and are made again: alone, and where
+// one publishes what another reads.
+WorldConfig resizedInTurn(bool product) {
+  WorldConfig w = world(product ? "resized/product" : "resized", 2);
+  w.resizes = 2;
+  JobPlan j = job(1, 3, 1, 0, 3);
+  if (product) {
+    j.positions[0].reads = j.positions[1].reads = {kK};
+    j.positions.pop_back();
+    j.spec.streams[0].positions = 2;
+    w.products[kK] = UnitPlan{};
+  }
+  w.jobs.push_back(j);
+  return w;
+}
+TEST(Credit, ResizedInTurn) {
+  for (bool product : {false, true}) {
+    const Result r = run(resizedInTurn(product));
+    ASSERT_TRUE(r.ok) << r.violation;
+    expectComplete(r);
+    EXPECT_GT(r.witness.resizes, 0u);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  }
+}
+TEST(Mutant, ResizedEveryAsk) { expectRed(resizedInTurn(false), Mutation::ResizedEveryAsk, "turn"); }
+// waits-ahead: a frame ahead waits for a product that one behind it makes, which is not held back for it.
+WorldConfig waitsAhead() {
+  WorldConfig w = world("waits-ahead", 2);
+  JobPlan j = job(1, 3, 1, 0, 3);
+  j.positions[1].reads = j.positions[2].reads = {kK};
+  w.products[kK] = UnitPlan{};
+  w.jobs.push_back(j);
+  return w;
+}
+TEST(Credit, WaitsAhead) {
+  const Result r = run(waitsAhead());
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+}
+TEST(Mutant, LaterFrameFirst) { expectRed(resizedInTurn(false), Mutation::LaterFrameFirst, "turn"); }
+// revoked-under-a-lease: the holders of the whole budget are still being prepared when the frame ahead of them waits for
+// room, more of it than was foreseen. One of them covers it, and gives its frame back only once its work on the CPU ends.
+// The others stay.
+WorldConfig revokedUnderALease() {
+  WorldConfig w = world("revoked-under-a-lease", 3);
+  JobPlan j = job(1, 3, 1, 0, 3);
+  j.positions[0].frame.bytes = 2;
+  w.jobs.push_back(j);
+  return w;
+}
+TEST(Credit, RevokedUnderALease) {
+  const Result r = run(revokedUnderALease());
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_GT(r.witness.revocations, 0u);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  // S4's cover, condition 4: a lost position passes on the room its own ask in flight will take, which the winner's
+  // forecast already counts once (the exclusion); counting it again as held would have deferred it.
+  if (!coverageRun()) EXPECT_GT(r.witness.coverExclusionPasses, 0u);
+}
+// The same world counting the excluded ask twice: the pass the exclusion makes defers instead (0 by construction: the
+// counter is the pass the rule makes and this read refuses; not evidence on its own, the clean run's count above is).
+TEST(Mutant, CoverAsksCountedTwice) {
+  if (coverageRun()) GTEST_SKIP() << "mutants are the release run's";
+  WorldConfig m = revokedUnderALease();
+  m.core.mutation = Mutation::CoverAsksCountedTwice;
+  m.name += "/cover-asks-counted-twice";
+  const Result r = explore(m);
+  ASSERT_TRUE(r.ok) << r.violation;
+  std::printf("[mutant] %-48s -> witness: exclusion passes %llu, cover deferrals %llu\n", m.name.c_str(),
+              (unsigned long long)r.witness.coverExclusionPasses, (unsigned long long)r.witness.coverDeferrals);
+  EXPECT_EQ(r.witness.coverExclusionPasses, 0u);
+}
+TEST(Mutant, FallbackBesideDead) { expectRed(revokedUnderALease(), Mutation::FallbackBesideDead, "return"); }
 TEST(Mutant, NoPoolFallback) { expectRed(poolLendsLargerChunk(false), Mutation::NoPoolFallback, "return: stranded frame ticket"); }
 
 // bind-past-part-charges-chunk (the coordinator's ruling on point 2; N2's exactness condition): a frame is charged past
@@ -4774,6 +4849,16 @@ WorldConfig setsAhead() {
   w.jobs = {needs(job(1, 3, 1, 0, 3), {{kA}, {RangeNeed{2, 4}}, {RangeNeed{3, 1}}})};
   return w;
 }
+// The second position is described at any point: what the later ones take is neither the room its set turns out to need
+// nor a set it reads.
+WorldConfig setsUndescribed(bool room) {
+  WorldConfig w = resident(room ? "undescribed/room" : "undescribed/full", room ? 4 : 2);
+  w.jobs = {needs(job(1, 3, 1, 0, 3), room ? Sets{{kA}, {kB}, {kC}} : Sets{{kA}, {kA}, {kB}})};
+  w.jobs[0].positions[1].describedLate = true;
+  w.loadsAtMost = room ? 3 : 2;
+  w.noWaste = true;
+  return w;
+}
 // Two sets with a range in common: only the other goes.
 WorldConfig setsShare() {
   WorldConfig w = resident("shared", 4);
@@ -4884,6 +4969,8 @@ TEST(Resident, Worlds) {
   for (const auto& [w, ends] : std::vector<std::pair<WorldConfig, std::set<std::string>>>{
            {setsAlternate(), {"none;"}},
            {setsAhead(), {"none;"}},
+           {setsUndescribed(false), {"none;"}},
+           {setsUndescribed(true), {"none;"}},
            {setsShare(), {"none;"}},
            {editTakesRoom(false), {"none;none;"}},
            {editTakesRoom(true), {"none;none;"}},
@@ -4926,6 +5013,9 @@ TEST(Resident, EvictNearerSet) { expectRed(setsAhead(), Mutation::EvictNearerSet
 TEST(Resident, PinBesideShortWinner) { expectRed(editTakesRoom(false), Mutation::PinBesideShortWinner, "progress"); }
 TEST(Resident, HalfSetLoaded) { expectRed(setsAhead(), Mutation::HalfSetLoaded, "room: the budget refused"); }
 TEST(Resident, WinnerMissingUncounted) { expectRed(setsAhead(), Mutation::WinnerMissingUncounted, "evict: a load took"); }
+TEST(Resident, UndescribedAheadUncounted) {
+  for (const bool room : {false, true}) expectRed(setsUndescribed(room), Mutation::UndescribedAheadUncounted, "resident: ");
+}
 TEST(Resident, LoadBesideRefused) { expectRed(anothersMemory(), Mutation::LoadBesideRefused, "progress"); }
 TEST(Resident, RefusedLoaderKeeps) { expectRed(loserRefusedHalfway(), Mutation::RefusedLoaderKeeps, "wait-hold (ii)"); }
 TEST(Resident, UnpinAtDeath) { expectRed(endsInLoad("cancel"), Mutation::UnpinAtDeath, "lease: a range retired"); }

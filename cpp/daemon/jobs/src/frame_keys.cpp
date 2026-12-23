@@ -82,14 +82,14 @@ std::shared_ptr<const scene::OpenedScene> opened_scene(const PackageFile& file) 
 }
 
 Shown shown_by(const scene::FrameDescription& d) {
-  return {scene::sections_digest(d), !d.scene3->draws.empty() || !d.scene3->cards.empty()};
+  return {scene::sections_digest(d), render::source::has_3d(d)};
 }
 
 // Shared out among threads in blocks, since a shot's frames cost many times another's; a worker describes a frame by what
 // changed since its last one, so a block's first frame costs the most: about four blocks for each thread, and none under 8
 // frames. A sheet's lie far apart: each is a block of its own.
 std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const scene::OpenedScene>& scene,
-                                                  std::span<const std::int64_t> frames, const eval::Shutter& shutter,
+                                                  std::span<const std::int64_t> frames, const render::source::Blur& blur,
                                                   ir::Diagnostics& d) {
   const std::size_t threads = std::max(1u, std::thread::hardware_concurrency());
   const bool apart = !frames.empty() && std::size_t(frames.back() - frames.front()) >= 2 * frames.size();
@@ -100,14 +100,16 @@ std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const sc
   std::vector<ir::Diagnostics> said(n);
   std::atomic<std::size_t> next{0};
   std::atomic<bool> failed{false};
+  // Of frames that need not all be under it, the shutter proves what the frame's start alone would.
+  const eval::Shutter shutter = blur.only_3d && !scene->draws_3d() ? eval::Shutter{} : blur.shutter;
   const auto describe = [&](std::size_t t) {
     try {
-      scene::Worker worker(scene, {.memo_entries = 1024, .memo_bytes = std::size_t(8) << 20});
+      render::source::Describer worker(scene, {.memo_entries = 1024, .memo_bytes = std::size_t(8) << 20});
       for (std::size_t first; !failed && (first = next.fetch_add(block)) < frames.size();)
         for (std::size_t i = first; i < std::min(first + block, frames.size()) && !failed; ++i) {
           if (i > first && scene->holds_between(frames[i - 1], frames[i], shutter))
             out[i] = out[i - 1];
-          else if (const auto description = worker.describe(frames[i], shutter, said[t]))
+          else if (const auto description = worker.describe(frames[i], blur, said[t]))
             out[i] = shown_by(*description);
           else
             failed = true;
@@ -147,14 +149,14 @@ Facts& facts() {
 struct Plans {
   struct Kept {
     ir::Hash package;
-    eval::Shutter shutter;
+    render::source::Blur blur;
     PackagePlan plan;
     std::size_t frames() const { return plan->keys.size() + kFormulaFrames * plan->formulas->surfaces().size(); }
   };
   std::mutex m;
   std::vector<Kept> kept;  // the last used first
-  PackagePlan find(const ir::Hash& package, const eval::Shutter& shutter) {
-    const auto it = std::ranges::find_if(kept, [&](const Kept& k) { return k.package == package && k.shutter == shutter; });
+  PackagePlan find(const ir::Hash& package, const render::source::Blur& blur) {
+    const auto it = std::ranges::find_if(kept, [&](const Kept& k) { return k.package == package && k.blur == blur; });
     if (it == kept.end()) return nullptr;
     std::rotate(kept.begin(), it, it + 1);
     return kept.front().plan;
@@ -166,20 +168,20 @@ Plans& plans() {
 }
 
 PackagePlan plan_of(const ir::Hash& package, const std::function<std::shared_ptr<const scene::OpenedScene>()>& open,
-                    const eval::Shutter& shutter, ir::Diagnostics& d) {
-  if (PackagePlan plan = planned(package, shutter)) return plan;
+                    const render::source::Blur& blur, ir::Diagnostics& d) {
+  if (PackagePlan plan = planned(package, blur)) return plan;
   const std::shared_ptr<const scene::OpenedScene> scene = open();
   std::vector<std::int64_t> frames(std::size_t(scene->duration()));
   std::iota(frames.begin(), frames.end(), std::int64_t(0));
-  const std::optional<std::vector<Shown>> shown = describe_frames(scene, frames, shutter, d);
+  const std::optional<std::vector<Shown>> shown = describe_frames(scene, frames, blur, d);
   if (!shown) return nullptr;
   auto plan = std::make_shared<PlannedFrames>();
   for (const Shown& s : *shown) plan->keys.push_back(s.key);
   plan->formulas = render::source::formulas_of(scene);
   Plans& p = plans();
   std::lock_guard lock(p.m);
-  if (PackagePlan other = p.find(package, shutter)) return other;
-  p.kept.insert(p.kept.begin(), {package, shutter, std::move(plan)});
+  if (PackagePlan other = p.find(package, blur)) return other;
+  p.kept.insert(p.kept.begin(), {package, blur, std::move(plan)});
   std::size_t remembered = 0;
   std::erase_if(p.kept, [&](const Plans::Kept& k) { return (remembered += k.frames()) > kFramesKept && k.package != package; });
   return p.kept.front().plan;
@@ -202,8 +204,38 @@ std::vector<std::int64_t> beats_of(const schema::ScenePackage& p) {
 
 }  // namespace
 
+std::string loop_only(const schema::ScenePackage& package) {
+  const auto* nodes = package.composition() ? package.composition()->nodes() : nullptr;
+  const auto it = [&](std::uint32_t i, const std::string& does) {
+    const schema::Node& n = *nodes->Get(i);
+    return "node " + std::to_string(i) + (n.key() ? " ('" + n.key()->str().substr(0, 60) + "')" : "") + does +
+           ", which only the frame loop draws";
+  };
+  const std::string fades = " fades what it holds as one picture";
+  const auto is_one = [](const schema::Property& p) {  // and makes no group (ir::isolates)
+    const auto* c = p.value_as_Constant();
+    return c && c->values() && c->values()->size() == 1 && c->values()->Get(0) == 1;
+  };
+  for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i) {
+    const schema::Node& n = *nodes->Get(i);
+    if (n.blend() != schema::BlendMode::Normal) return it(i, std::string(" blends by ") + schema::EnumNameBlendMode(n.blend()));
+    if (n.part() != schema::Part::Content || n.isolate()) return it(i, " is of a group that shows as one picture");
+    if (const auto* p = n.kind_as_Path2D(); p && (p->fill_paint() || p->stroke_paint()))
+      return it(i, " is painted by a gradient or a picture");
+    if (n.properties())
+      for (const schema::Property* p : *n.properties())
+        if (p->id() == schema::PropertyId::LayerOpacity && !is_one(*p)) return it(i, fades);
+  }
+  if (const auto* tracks = nodes ? package.composition()->tracks() : nullptr)
+    for (const schema::Track* t : *tracks)
+      if (t->property() == schema::PropertyId::LayerOpacity && t->node() < nodes->size()) return it(t->node(), fades);
+  return {};
+}
+
 PackageFacts facts_of(const dl::PackageFrames& package) {
-  const PackageFacts out{package.frame_count(), package.frame_size(), rate_of(package), beats_of(*package.container().package())};
+  const schema::ScenePackage& scene = *package.container().package();
+  const PackageFacts out{package.frame_count(), package.frame_size(),          rate_of(package), beats_of(scene),
+                         loop_only(scene),      package.evaluator().draws_3d()};
   const ir::Hash hash = package.container().package_hash;
   Facts& f = facts();
   std::lock_guard lock(f.m);
@@ -220,18 +252,18 @@ std::optional<PackageFacts> facts_of(const ir::Hash& package) {
   return it == f.kept.end() ? std::nullopt : std::optional(it->second);
 }
 
-PackagePlan planned(const ir::Hash& package, const eval::Shutter& shutter) {
+PackagePlan planned(const ir::Hash& package, const render::source::Blur& blur) {
   Plans& p = plans();
   std::lock_guard lock(p.m);
-  return p.find(package, shutter);
+  return p.find(package, blur);
 }
 
-PackagePlan plan_of(const dl::PackageFrames& package, const eval::Shutter& shutter, ir::Diagnostics& d) {
-  return plan_of(package.container().package_hash, [&] { return opened_scene(package); }, shutter, d);
+PackagePlan plan_of(const dl::PackageFrames& package, const render::source::Blur& blur, ir::Diagnostics& d) {
+  return plan_of(package.container().package_hash, [&] { return opened_scene(package); }, blur, d);
 }
 
-PackagePlan plan_of(const PackageFile& file, const eval::Shutter& shutter, ir::Diagnostics& d) {
-  return plan_of(file.hash, [&] { return opened_scene(file); }, shutter, d);
+PackagePlan plan_of(const PackageFile& file, const render::source::Blur& blur, ir::Diagnostics& d) {
+  return plan_of(file.hash, [&] { return opened_scene(file); }, blur, d);
 }
 
 }  // namespace palladion::daemon::jobs::detail

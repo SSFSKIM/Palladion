@@ -938,7 +938,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   } else {
     register_view3d(r, storage, counts);
   }
-  if (cycle.tail != tail_control::Trial::Off) register_other_tail32(r, counts);
+  if (cycle.tail != tail_control::Trial::Off) register_other_tail_sort(r, counts);
   if (arithmetic == Arithmetic::Default) {
     regions::testing::default_contraction(r);
   } else {
