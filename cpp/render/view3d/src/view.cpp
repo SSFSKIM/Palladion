@@ -551,7 +551,7 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, bool lit, TileResolve 
   const auto& f = *data;
   const auto& v = f.view3d;
   s.error = mismatch(c, f);
-  if (s.error.empty()) s.error = lit ? lit_step::refusal(c, f) : directed_light(*f.source->scene3);
+  if (s.error.empty()) s.error = lit ? lit_step::refusal(c, f) : lit_step::needed(f);
   if (!s.error.empty()) return s;
   const Bytes pixels = Bytes(c.width) * c.height;
   const Bytes edges = edge_records(c, lists);
@@ -1393,6 +1393,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
     x.modules[1] = metal ? shaders::view_requested_build_metal() : shaders::view_requested_build();
     x.modules[2] = metal ? shaders::view_requested_card_build_metal() : shaders::view_requested_card_build();
   }
+  if (lit) x.modules[1] = shaders::view_lit_build(), x.modules[2] = shaders::view_lit_card_build();
   auto p = shaded ? id_step::pipeline("view3d.opaque") : raster_step::pipeline("view3d.opaque");
   if (!shaded) p.colors.push_back({gpu::Format::R32Uint});
   x.pipelines.push_back(p);

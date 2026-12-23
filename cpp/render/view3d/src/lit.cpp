@@ -26,6 +26,10 @@ std::vector<U> casting_lamps(const scene::Scene3& s) {
   return out;
 }
 
+bool has_panel(const scene::Scene3& s) {
+  return std::ranges::any_of(s.lamps, [](const scene::Lamp& l) { return l.kind == schema::LightKind::Rectangle; });
+}
+
 U shares_where(const scene::Scene3& s) {
   U out = 0, at = 0;
   for (const U lamp : casting_lamps(s)) out |= ++at << 4 * lamp;
@@ -37,11 +41,11 @@ namespace {
 // lit.slang's.
 struct Lit {
   Bytes camera = 0;
-  U lamps = 0, occluded = 0;
+  U lamps = 0, kinds = 0;
   float depth[2]{};
   Surfaces surfaces;
   LampShares shares;
-  Bytes around_rest = 0, around_first = 0;  // an address, a handle
+  Bytes around_rest = 0, around_first = 0;  // an address, a handle; 0: all of it arrives
 };
 static_assert(sizeof(Lit) == kHeadWords * sizeof(Bytes));
 }  // namespace
@@ -65,9 +69,17 @@ std::string refusal(const SizeContext& c, const FrameData& f) {
   return "a lit view has " + std::to_string(have) + " products of its lamps' shares, not " + std::to_string(want) + " of at most " + std::to_string(kMostNodes);
 }
 
+std::string needed(const FrameData& f) {
+  return has_panel(*f.source->scene3) ? "tier1.lamps: a Rectangle light is drawn where shadows are, by engine.lit3d alone" : directed_light(*f.source->scene3);
+}
+
+namespace {
+bool lobes(const FrameData& f) { return has_panel(*f.source->scene3) || !f.view3d.around.empty(); }
+}  // namespace
+
 Bytes bytes(const FrameData& f) {
-  return sizeof(SurfaceCamera) + f.view3d.lights * sizeof(light::LampRecord) +
-         (f.view3d.around.empty() ? 0 : sizeof(AroundLight) + light::lobe_table().size_bytes());
+  return sizeof(SurfaceCamera) + f.view3d.lights * sizeof(light::LampRecord) + (f.view3d.around.empty() ? 0 : sizeof(AroundLight)) +
+         (lobes(f) ? light::lobe_table().size_bytes() : 0);
 }
 
 void put(const FrameData& f, U k, std::byte* to) {
@@ -75,18 +87,21 @@ void put(const FrameData& f, U k, std::byte* to) {
   const SurfaceCamera camera = surface_camera(cameras[std::min<std::size_t>(k, cameras.size() - 1)], f.width, f.height);
   std::memcpy(to, &camera, sizeof camera);
   to += sizeof camera;
-  // The step's own light, exposed as the step has it, with the width that the scene gives the lamp.
+  // The step's own light, exposed as the step has it, with the size that the scene gives the lamp.
   const StepUniforms& step = f.view3d.steps.at(k);
   for (U l = 0; l < f.view3d.lights; ++l) {
     const auto& d = step.lightDir[l];
     const auto& e = step.lightE[l];
-    const auto lamp = light::directional({d[0], d[1], d[2]}, {e[0], e[1], e[2]}, 1, f.source->scene3->lamps[l].angular_size, 1);
+    const scene::Lamp& of = f.source->scene3->lamps[l];
+    const light::LampRecord lamp =
+        of.kind == schema::LightKind::Rectangle
+            ? light::rectangle(of.value.at(std::min(k, f.view3d.steps3d - 1)).place, of.width, of.height, of.two_sided, {e[0], e[1], e[2]}, 1, 1)
+            : light::directional({d[0], d[1], d[2]}, {e[0], e[1], e[2]}, 1, of.angular_size, 1);
     std::memcpy(to, &lamp, sizeof lamp);
     to += sizeof lamp;
   }
-  if (f.view3d.around.empty()) return;
-  std::memcpy(to, &f.view3d.around.at(k), sizeof(AroundLight));
-  std::memcpy(to + sizeof(AroundLight), light::lobe_table().data(), light::lobe_table().size_bytes());
+  if (!f.view3d.around.empty()) std::memcpy(to, &f.view3d.around.at(k), sizeof(AroundLight)), to += sizeof(AroundLight);
+  if (const auto table = light::lobe_table(); lobes(f)) std::memcpy(to, table.data(), table.size_bytes());
 }
 
 std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const FrameData& f, Bytes camera) {
@@ -96,6 +111,8 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
   };
   Lit lit;
   lit.camera = camera, lit.lamps = f.view3d.lights;
+  if (has_panel(*f.source->scene3)) lit.kinds |= 1u << light::kRectangle;
+  if (!f.view3d.around.empty()) lit.kinds |= 1u << light::kSky;
   const auto& cameras = f.source->view->steps;
   const auto& eye = cameras[std::min<std::size_t>(c.nodes.front()->params[2].u, cameras.size() - 1)];
   std::ranges::copy(raster_depth(eye), lit.depth);
@@ -111,7 +128,7 @@ std::vector<Bytes> head(const RecordContext& c, const gpu::PassEncoder& e, const
     lit.shares.part[k] = {e.address(rest), e.handle(use(Shares, k, LampSharesLight))};
   }
   if (!c.nodes.front()->inputs.at(AllRound).empty())
-    lit.occluded = 1, lit.around_rest = e.address(use(AllRound, 0, AroundRest)), lit.around_first = e.handle(use(AllRound, 0, AroundLightPart));
+    lit.around_rest = e.address(use(AllRound, 0, AroundRest)), lit.around_first = e.handle(use(AllRound, 0, AroundLightPart));
   std::vector<Bytes> words(kHeadWords);
   std::memcpy(words.data(), &lit, sizeof lit);
   return words;

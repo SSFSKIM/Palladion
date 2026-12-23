@@ -505,7 +505,7 @@ void register_rays(Registry& r) {
     i.kind = kMeshRays, i.id = "mesh_rays";
     i.forms = {kPartForm, "", {}};
     i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) { return mesh::plan(false); };
-    i.exec.plan_published = [](std::span<const NodeShape> s, const PlanContext&) { return mesh::plan(s[0].param("count")->u == 1 || std::getenv("PLD_TRY")); };
+    i.exec.plan_published = [](std::span<const NodeShape> s, const PlanContext&) { return mesh::plan(s[0].param("count")->u == 1); };
     i.exec.sizes = mesh::sizes, i.exec.outputs = mesh::outputs, i.exec.record = mesh::record, i.exec.judge = mesh::judge;
     add(r, std::move(i));
   }

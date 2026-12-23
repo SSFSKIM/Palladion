@@ -104,6 +104,32 @@ TEST(Casters, WhatLiesAlikeIsOneStructure) {
   EXPECT_NE(turned->parts[0].meshes, c->parts[0].meshes);
 }
 
+// A group is about as large as it should be, a large mesh is none's, and what comes or goes changes its own group alone.
+TEST(Casters, GroupsAreCutWhereTheirMeshesSay) {
+  std::vector<scene::Draw3> draws;
+  for (U k = 0; k < 400; ++k) {
+    draws.push_back(draw(1, {at(0)}));
+    draws.back().mesh = ir::blake3({reinterpret_cast<const std::uint8_t*>(&k), 4});
+  }
+  draws[7].mesh = named(77);
+  Casters::Choice choice;
+  choice.bytes = [](const ir::Hash& h) { return h == named(77) ? kTogether / 3 : kTogether / 50; };
+  const auto groups = [&](const std::vector<scene::Draw3>& d) {
+    std::set<ir::Hash> out;
+    for (const auto& p : Casters::of(frame(d), 1, kMoments, choice)->parts) out.insert(p.meshes);
+    return out;
+  };
+  const auto all = groups(draws);
+  EXPECT_GE(all.size(), 5u);
+  EXPECT_LE(all.size(), 16u);
+  EXPECT_TRUE(all.contains(named(77)));
+  draws.erase(draws.begin() + 200);
+  const auto less = groups(draws);
+  std::size_t kept = 0;
+  for (const auto& h : less) kept += all.contains(h);
+  EXPECT_GE(kept + 2, all.size());
+}
+
 TEST(Casters, MomentsShowTheStepTheirMiddleFallsIn) {
   EXPECT_EQ(moment_steps(1), std::vector<U>{0});
   EXPECT_EQ(moment_steps(4), (std::vector<U>{0, 1, 2, 3}));

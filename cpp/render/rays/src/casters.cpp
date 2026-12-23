@@ -91,16 +91,25 @@ struct Alike {
   std::vector<std::uint8_t> follows;
 };
 template <class F>
-Alike alike(const std::vector<scene::Draw3>& draws, F&& takes) {
+Alike alike(const std::vector<scene::Draw3>& draws, const std::function<std::size_t(const ir::Hash&)>& bytes, F&& takes) {
+  // Whether a group ends with this mesh: a chance as large as its part of a whole group, thrown by its own hash.
+  const auto ends = [&](const ir::Hash& mesh, std::size_t size) {
+    std::uint32_t thrown;
+    std::memcpy(&thrown, mesh.bytes.data() + 8, 4);
+    return double(thrown) < 4294967296.0 * double(size) / double(kTogether);
+  };
   struct Seen {
     std::uint64_t hash = 0;
     std::uint32_t last = Alike::kNone;
+    bool full = false;  // what comes next begins another group
   };
   Alike out{std::vector(draws.size(), Alike::kNone), std::vector<std::uint8_t>(draws.size())};
   std::vector<Seen> table(std::bit_ceil(2 * draws.size() + 2));
   for (std::uint32_t i = 0; i < draws.size(); ++i) {
     const scene::Draw3& draw = draws[i];
     if (draw.kind != scene::Draw3::Kind::Mesh || draw.translucent || draw.model.empty() || !takes(i)) continue;
+    const std::size_t size = bytes ? bytes(draw.mesh) : 0;
+    if (size > kTogether / 4) continue;
     std::uint64_t words[sizeof(scene::Mat4) / 8], hash = draw.model.size();
     std::memcpy(words, draw.model.data(), sizeof words);
     for (const std::uint64_t w : words) hash = std::rotl((hash ^ w) * 0x9E3779B97F4A7C15ull, 29);
@@ -110,9 +119,9 @@ Alike alike(const std::vector<scene::Draw3>& draws, F&& takes) {
         if (s.hash != hash) continue;
         const auto& other = draws[s.last].model;
         if (other.size() != draw.model.size() || std::memcmp(other.data(), draw.model.data(), other.size() * sizeof(scene::Mat4)) != 0) continue;
-        out.next[s.last] = i, out.follows[i] = 1;
+        if (!s.full) out.next[s.last] = i, out.follows[i] = 1;
       }
-      s = {hash, i};
+      s = {hash, i, ends(draw.mesh, size)};
       break;
     }
   }
@@ -156,7 +165,7 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
   out->moments = moments;
   std::array<std::unordered_map<ir::Hash, std::uint32_t, HashOfHash>, 2> meshes;  // of what is opaque or not: a mesh's structure
   const auto takes = [&](std::uint32_t i) { return blocks(draws[i], choice.blockers) && (choice.only.empty() || choice.only[i]); };
-  const Alike same = alike(draws, takes);
+  const Alike same = alike(draws, choice.bytes, takes);
   std::size_t moving = 0;
   for (const scene::Draw3& draw : draws) moving += blocks(draw, choice.blockers) && draw.model.size() > 1;
   out->placed.reserve(draws.size() + moving * (moment_steps(steps, moments).size() - 1));

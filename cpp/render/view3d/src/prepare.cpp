@@ -187,17 +187,11 @@ StepUniforms lighting(const scene::Scene3& s, const scene::View& view, uint32_t 
   u.size[1] = height;
   u.band[1] = uint32_t(s.lamps.size());
   for (size_t c = 0; c < 3; ++c) {
-    // What cards and glass, which have no light of their own from all round, take the same from every side: what a wall in
-    // the open gets.
-    const auto& sky = s.sky.at(step);
-    double even = sky.overhead[c];
-    if (!same_all_round(sky)) even = .2123 * sky.overhead[c] + .2877 * sky.horizon[c] + .5 * sky.ground[c];
-    if (const double fill = s.fill.at(step)[c]; fill != 0) even += fill;
-    u.env[c] = float(even * exposure);
+    u.env[c] = float(double(s.sky.at(step).overhead[c]) * exposure);  // lit.h has what differs by side
     u.background[c] = round_half(float(srgb_decode(view.background[c])));
   }
   for (size_t l = 0; l < s.lamps.size(); ++l) {
-    const auto& light = s.lamps[l].value.at(step);
+    const auto& light = s.lamps[l].value.at(step);  // of a rectangle, which lit.h's node alone draws, the power and no direction
     normalized(u.lightDir[l], light.direction[0], light.direction[1], light.direction[2]);
     for (size_t c = 0; c < 3; ++c) u.lightE[l][c] = float(double(light.color[c]) * light.strength * exposure);
   }
@@ -461,8 +455,6 @@ PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSe
                      const ResourceFn& resources, SlugCache& shapes) {
   const auto& s = *desc.scene3;
   if (s.lamps.size() > kMaxLights) throw std::invalid_argument("tier1.lamps: more than 8 lamps");
-  for (const auto& l : s.lamps)
-    if (l.kind != schema::LightKind::Directional) throw std::invalid_argument("tier1.lamps: a Rectangle light is not drawn yet");
   // The high 16 bits of a fragment key are the draw; 0xFFFFFFFF means no draw.
   if (s.draws.size() + s.cards.size() > 65535) throw std::invalid_argument("tier1: more than 65535 mesh and card draws");
   const auto width = settings.output_width, height = settings.output_height;
