@@ -400,7 +400,15 @@ class Preparer {
   ir::Diagnostics& d_;
   const S::Composition* comp_ = nullptr;
   const std::vector<NodeFacts>& facts_ = e_.facts;
-  std::map<std::pair<std::uint32_t, std::vector<std::uint32_t>>, std::shared_ptr<const Program>> programs_;  // by parameters and outputs
+  using ProgramKey = std::pair<std::uint32_t, std::vector<std::uint32_t>>;  // parameters and outputs
+  struct ProgramKeyHash {
+    std::size_t operator()(const ProgramKey& k) const {
+      std::uint64_t h = k.first;
+      for (const std::uint32_t o : k.second) h = (h ^ o) * 0x9E3779B97F4A7C15u, h ^= h >> 32;
+      return std::size_t(h);
+    }
+  };
+  std::unordered_map<ProgramKey, std::shared_ptr<const Program>, ProgramKeyHash> programs_;
   std::optional<std::vector<NodeFacts>> through_;  // facts_ with reads' binding times (facts_through_reads)
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::int32_t> resolved_;  // (track, clip) -> predecessor
   std::map<std::pair<std::uint32_t, std::uint32_t>, const S::BakedTrackData*> bakes_;

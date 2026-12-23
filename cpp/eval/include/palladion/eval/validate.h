@@ -37,6 +37,7 @@
 #include <vector>
 
 #include "palladion/eval/expr_graph.h"
+#include "palladion/eval/reads.h"
 #include "palladion/ir/container.h"
 #include "palladion/ir/diagnostics.h"
 
