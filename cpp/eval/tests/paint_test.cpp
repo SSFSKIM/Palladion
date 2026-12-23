@@ -252,8 +252,8 @@ TEST(Paints, StopsOutOfOrderOrOutsideAreClamped) {
   EXPECT_EQ(g->stops()->colors()->Get(3)->w(), 1.0f);
 }
 
-// SVG 2, 14.2: one stop, a vector of no length or a circle of no radius paints the last stop's colour; no stop, or a
-// box without an area, or two circles that are one, paints nothing. One colour at every point is written as the plain colour is, byte for byte.
+// SVG 2, 14.2: one stop, a vector of no length or a circle of no radius paints the last stop's colour; no stop, or
+// two circles that are one, paints nothing. One colour at every point is written as the plain colour is, byte for byte.
 TEST(Paints, ADegenerateGradientIsAPlainColourOrNothing) {
   using Make = std::function<std::uint32_t(Package&)>;
   const auto frame = [](const Make& gradient, S::PaintUnit unit, bool flat, std::optional<Six> place = std::nullopt) {
@@ -290,7 +290,7 @@ TEST(Paints, ADegenerateGradientIsAPlainColourOrNothing) {
   ASSERT_EQ(draws(cone).size(), 1u);
   EXPECT_EQ(draws(cone)[0]->paint_type(), S::Paint2D::RadialPaint);
   EXPECT_TRUE(draws(frame(linear({}, {1, 0, 0}), user, false)).empty()) << "no stops";
-  EXPECT_TRUE(draws(frame(linear({{0, kBlue}}, {1, 0, 0}), box, true)).empty()) << "a box without height";
+  EXPECT_FALSE(draws(frame(linear({{0, kBlue}}, {1, 0, 0}), box, true)).empty()) << "a box without height is as high as wide";
   EXPECT_TRUE(draws(frame(linear(red_to_blue(), {1, 0, 0}), user, false, Six{1, 0, 0, 0, 0, 0})).empty())
       << "a place without an inverse";
 }

@@ -147,6 +147,11 @@ def one_of(cls: type) -> N.Node:
                                            follows_view=True, ratios=(2, 5)),
         N.StepTrail: lambda: N.StepTrail(Tracker(), keep=3, resolver=lambda fps: 2),
         TraceNode: lambda: TraceNode([], []),
+        N.GradientStop: lambda: N.GradientStop(), N.StopList: lambda: N.StopList(),
+        N.LinearGradient: lambda: N.LinearGradient(), N.RadialGradient: lambda: N.RadialGradient(),
+        N.SoftPicture: lambda: N.SoftPicture(Path(*SQUARE)),
+        N.WholePicture: lambda: N.WholePicture(N.SoftPicture(Path(*SQUARE))),
+        N.ImagePaint: lambda: N.ImagePaint(np.zeros((2, 3, 4), np.uint8)),
     }
     assert cls in makers, f"{cls.__name__}: add it here, and check compiling() restores what it holds"
     return makers[cls]()
@@ -155,7 +160,7 @@ def one_of(cls: type) -> N.Node:
 # Values a compile replaces rather than changes in place; an interval is the scene's
 # (its list is restored) and a node another of the tree's.
 IMMUTABLE = (str, int, float, bool, type(None), tuple, frozenset, E.Expr, np.ndarray, N.TextStyle, N.Dash,
-             N.FromCurrent, T.Interval,
+             N.PaintUse, N.FromCurrent, T.Interval,
              types.FunctionType, functools.partial)  # a StepTrail's resolver: called as the scene is written
 
 
