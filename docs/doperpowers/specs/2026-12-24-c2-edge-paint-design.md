@@ -103,6 +103,12 @@ The edge paint and `render-research`'s textured lines read the same *piece of a 
 
 Pieces that share an end bit for bit share its numbers too, so both give the same value on the line between them. A list's entry has the first piece, their count, the line, and the winding at the cell's middle, which outlines alone use.
 
+So that the CPU and a GPU pass can fill the same words (agreed with `render-research`):
+
+- the half floats are rounded to nearest even by one named function, since `f32tof16` may round either way by driver;
+- cutting a curve into pieces depends only on the curve, its widths and the tolerance, in single IEEE operations;
+- a list has no order. The Gaussian's share and the mean width are therefore sums of integers, and of two pieces equally near the one earlier in its line is the nearest.
+
 ## What it asks of others
 
 - **The shape of the record in the package:** numbers on `PathData`'s points (and on what makes paths: a morph's two sides, the drawings bent by marks), an edge paint as a node, and a picture's `along`. The schema's number is given at the merge.
