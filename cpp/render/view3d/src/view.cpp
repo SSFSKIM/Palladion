@@ -283,7 +283,8 @@ std::vector<U> surface_uses(const RecordContext& c, U first, U port = kSurfacePo
 }
 
 // Whether the view reads pictures of cards; engine.lit3d's ports are others.
-bool reads_pictures(const NodeShape& view, bool lit) { return !lit && view.inputs.size() > kPicturePort && !view.inputs[kPicturePort].empty(); }
+template <typename View>  // a NodeShape or a Node
+bool reads_pictures(const View& view, bool lit) { return !lit && view.inputs.size() > kPicturePort && !view.inputs[kPicturePort].empty(); }
 
 Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool lists, bool lit) {
   constexpr U color = gpu::kTexColorTarget | gpu::kTexSampled;
@@ -770,9 +771,10 @@ enum Pipeline : U { OpaqueMesh, BuildMesh, BuildCards, ResolveLists, MakeArgumen
 enum class Threads : U { Samples, Pixels };
 constexpr Threads threads_of(bool apple, bool lists) { return apple && !lists ? Threads::Samples : Threads::Pixels; }
 
-U distinct_inputs(const NodeShape& view, U port) {
+U distinct_inputs(const RecordContext& c, U port) {
+  const auto& list = c.nodes.front()->inputs.at(port);
   U n = 0;
-  for (U e = 0; e < view.inputs.at(port).size(); ++e) n += view.inputs[port][e].first_same == e;
+  for (std::size_t i = 0; i < list.size(); ++i) n += std::none_of(list.begin(), list.begin() + std::ptrdiff_t(i), [&](const auto& x) { return x.node == list[i].node; });
   return n;
 }
 
@@ -942,7 +944,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
   if (pictures) {
     // The use of the addresses, and of the runs beside it.
     const U shaded_use = build ? kBuildUses : U(c.uses.size()) - 1;
-    const U runs = build ? kBuildUses + 1 + distinct_inputs(*c.nodes.front(), kSurfacePort) : shaded_use - 1;
+    const U runs = build ? kBuildUses + 1 + distinct_inputs(c, kSurfacePort) : shaded_use - 1;
     push.vertices = addr(runs);
     push.glyphs = addr(1) + numbered_records(f) - picture_bytes(f);
     push.draw = build ? U(f.pictures->tiles) : 0;
@@ -1195,7 +1197,7 @@ void record_addresses(RecordContext& c, gpu::Pipeline* pipeline, bool lit, bool 
     }
   for (const U use : surface_uses(c, 3)) put(addr(use));
   if (pictures) {
-    for (const U use : surface_uses(c, 3 + distinct_inputs(*c.nodes.front(), kSurfacePort), kPicturePort)) put(addr(use));
+    for (const U use : surface_uses(c, 3 + distinct_inputs(c, kSurfacePort), kPicturePort)) put(addr(use));
     for (int k = 0; k < 2; ++k) put(6), put(0);  // six vertices, no run yet
   }
   send();
