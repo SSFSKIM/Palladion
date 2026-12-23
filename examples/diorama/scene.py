@@ -22,7 +22,7 @@ import palladion  # noqa: E402
 from palladion import Dot, Mobject, Scene, Text, Wait  # noqa: E402
 from palladion.core import Group, Light, ParametricCurve  # noqa: E402
 from palladion.expr import cos, mod, sin, time  # noqa: E402
-from solid import (TAU, Orbit, ball, box, facing, join, lathe, lattice, linear, moved, polygons, rounded_union, solid,  # noqa: E402
+from solid import (TAU, Orbit, ball, box, facing, join, lathe, lattice, linear, moved, polygons, rounded_union, solid, stretched,  # noqa: E402
                    tube, turn_z)
 
 LENGTH = 10.0
@@ -39,7 +39,7 @@ sun.color, sun.illuminance = (1.0, 0.95, 0.86), 3.0
 ambient = Light(kind="environment", key="ambient")  # becomes a sky, warm low and blue high, and the scene's fill
 ambient.color, ambient.illuminance = (0.78, 0.88, 1.0), 0.42
 
-# ---------------------------------------------------------------- materials
+# ---------------------------------------------------------------- materials, and the creases of what is made of them
 PAINT = {name: dict(colour=c, roughness=r) for name, c, r in (
     ("grass", "#7cc255", .8), ("meadow", "#a5cf5e", .8), ("sand", "#efd59a", .8), ("rock", "#8f8ea6", .75), ("snow", "#f4f8ff", .6),
     ("soil", "#8a5a3c", .85), ("clay", "#c07a4b", .85), ("aquifer", "#3f8fc4", .5), ("bedrock", "#5b566f", .8), ("stone", "#7e7890", .8),
@@ -47,11 +47,13 @@ PAINT = {name: dict(colour=c, roughness=r) for name, c, r in (
     ("cream", "#fbeede", .6), ("white", "#ffffff", .4), ("mustard", "#f3b63f", .5), ("coral", "#ef6a53", .5), ("teal", "#27798c", .5),
     ("concrete", "#d5d2cf", .7), ("road", "#6a6d80", .8), ("line", "#fff3d0", .7), ("pipe", "#28b7e6", .3), ("cloud", "#ffffff", .9),
     ("table", "#f3b79a", .9))}
+for name, crease in dict(trunk=50, pine=45, pipe=50, white=40, concrete=40, wood=50).items():  # over the step between two sides
+    PAINT[name]["crease"] = crease
 PAINT["window"] = dict(colour="#ffd27a", roughness=.4, emission=tuple(1.1 * c for c in linear("#ffc766")))
 PAINT["water"] = dict(colour="#2fa6c9", roughness=.15, opacity=.78)  # becomes water that tints by its depth and reflects
 PAINT["river"] = dict(colour="#2fa6c9", roughness=.15, opacity=.85)
-PAINT["fall"] = dict(colour="#dff4fa", roughness=.4, opacity=.9)
-PAINT["rain"] = dict(colour="#7fd0f0", roughness=.3, opacity=.6)
+PAINT["fall"] = dict(colour="#dff4fa", roughness=.4, opacity=.9, crease=60)
+PAINT["rain"] = dict(colour="#7fd0f0", roughness=.3, opacity=.6, crease=50)
 
 parts = defaultdict(list)  # what stands still, by material: each is one mesh in the end
 taken = []  # (x, y, radius) where no tree may stand
@@ -74,7 +76,7 @@ for _ in range(46):  # stones showing in the cut faces
     z = rng.uniform(-1.55, 0.15)
     r = rng.uniform(0.05, 0.13) * (1.25 if z < -1 else 0.8)
     if z < top - 0.35:
-        put("stone", moved(ball(r, 12, (rng.uniform(0.8, 1.4), rng.uniform(0.8, 1.4), rng.uniform(0.6, 0.9))), (x, y, z)))
+        put("stone", moved(stretched(ball(r, 12), (rng.uniform(0.8, 1.4), rng.uniform(0.8, 1.4), rng.uniform(0.6, 0.9))), (x, y, z)))
 put("table", (np.array([(-400, -400, I.FLOOR), (400, -400, I.FLOOR), (400, 400, I.FLOOR), (-400, 400, I.FLOOR)]), np.array([(0, 1, 2), (0, 2, 3)])))
 
 sea = I.water((I.Z < I.SEA) & (I.seaward(I.X, I.Y) > -1.0), I.SEA)
@@ -184,8 +186,8 @@ for k, (x, y, size, start) in enumerate(((4.15, 3.55, 1.0, 0.35), (3.05, 4.25, 0
     z = land(x, y) - 0.04
     taken.append((x, y, 0.35))
     hub = np.array([x, y, z + 1.75 * size]) + WIND * 0.08 * size
-    put("white", moved(lathe([(0.05 * size, 0), (0.028 * size, 1.75 * size)], 18), (x, y, z)), moved(ball(0.062 * size, 16), hub - WIND * 0.06 * size))
-    blades = [moved(ball(0.045 * size, 14), WIND * 0.015 * size)]
+    put("white", moved(lathe([(0.05 * size, 0), (0.028 * size, 1.75 * size)], 18), (x, y, z)), moved(ball(0.062 * size, 16)[:2], hub - WIND * 0.06 * size))
+    blades = [moved(ball(0.045 * size, 14)[:2], WIND * 0.015 * size)]
     for b in range(3):
         a = start + b * TAU / 3
         length = math.cos(a) * SIDE + math.sin(a) * np.array([0, 0, 1])
@@ -263,7 +265,7 @@ def grow(count=176):
             put("trunk", moved(lathe([(0.026 * size, 0), (0.02 * size, 0.2 * size)], 8), at - np.array([0, 0, 0.03])))
             leaf, i = "orange leaf" if u[i] < 0.30 else "green leaf", i + 1
             for dx, dy, dz, r in ((0, 0, 0.27, 0.125), (0.07, 0.03, 0.22, 0.085), (-0.06, 0.05, 0.235, 0.08), (0.01, -0.07, 0.21, 0.08)):
-                put(leaf, moved(ball(r * size, 16, (1, 1, 0.92)), turn_z(turn) @ np.array([dx, dy, dz]) * size + at))
+                put(leaf, moved(stretched(ball(r * size, 16), (1, 1, 0.92)), turn_z(turn) @ np.array([dx, dy, dz]) * size + at))
 
 
 grow()
@@ -282,8 +284,8 @@ PUFFS = ((0, 0, .06, .50), (.52, .05, -.02, .38), (-.55, -.02, -.03, .40), (.95,
 SQUASH = np.array([1.05, 1, 0.86])
 sky = []
 for k, (x, y, z, size) in enumerate(((-2.35, 1.35, 4.55, 1.0), (0.75, 3.2, 4.15, 0.74), (3.6, -0.9, 4.0, 0.62))):
-    p, tr = rounded_union([(np.array([px, py * 1.2, pz]) * size / SQUASH, r * size) for px, py, pz, r in PUFFS], 0.045 * size + 0.008, 0.045 * size)
-    cloud = solid((p * SQUASH, tr), key=f"cloud{k}", **PAINT["cloud"])
+    puffs = rounded_union([(np.array([px, py * 1.2, pz]) * size / SQUASH, r * size) for px, py, pz, r in PUFFS], 0.045 * size + 0.008, 0.045 * size)
+    cloud = solid(stretched(puffs, SQUASH), key=f"cloud{k}", **PAINT["cloud"])
     drift = 0.03 + 0.008 * k
     cloud.translation = (x + drift * t, y - 0.35 * drift * t, z)
     sky.append(cloud)

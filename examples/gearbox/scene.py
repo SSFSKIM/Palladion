@@ -85,39 +85,47 @@ def round_outline(radius, n=160):
 
 def plate(outline, hole, front, back, bevel=0.006, steps=3):
     """A part cut from sheet: an outline (radius, angle) and a round or toothed hole with one point
-    for each of the outline's, or None; from depth `front` to `back` (y), with rounded edges."""
-    flat = lambda p: np.column_stack([p[:, 0] * np.cos(p[:, 1]), p[:, 0] * np.sin(p[:, 1])])  # noqa: E731
-
-    def inset(p, by):
-        """The outline moved inwards (to its left) by `by`, corners kept."""
-        e = np.roll(p, -1, 0) - p
-        n = np.stack([-e[:, 1], e[:, 0]], 1) / np.linalg.norm(e, axis=1)[:, None]
-        m = n + np.roll(n, 1, 0)
-        return p + by * m / np.maximum((m * m).sum(1, keepdims=True) / 2, 0.5)
-
-    q = np.linspace(0, math.pi / 2, steps + 1)
-    profile = [(bevel * (1 - math.sin(a)), front + bevel * (1 - math.cos(a))) for a in q]
-    profile += [(bevel * (1 - math.sin(a)), back - bevel * (1 - math.cos(a))) for a in q[::-1]]
+    for each of the outline's, or None; from depth `front` to `back` (y), with rounded edges. Its
+    normals are exact, so the flat faces are shaded flat right up to the rounded edge."""
     n = len(outline)
+    k, k1 = np.arange(n), (np.arange(n) + 1) % n
+    q = np.linspace(0, math.pi / 2, steps + 1)
+    profile = [(math.sin(a), -math.cos(a), front + bevel) for a in q] + [(math.sin(a), math.cos(a), back - bevel) for a in q[::-1]]
 
-    def wall(p, side):
-        rings = [np.column_stack([r[:, 0], np.full(n, y), r[:, 1]]) for r, y in ((inset(p, side * by), y) for by, y in profile)]
-        k, k1 = np.arange(n), (np.arange(n) + 1) % n
-        t = np.vstack([np.vstack([np.stack([j * n + k, j * n + k1, (j + 1) * n + k1], 1), np.stack([j * n + k, (j + 1) * n + k1, (j + 1) * n + k], 1)])
-                       for j in range(len(rings) - 1)])
-        return np.vstack(rings), t if side < 0 else t[:, ::-1]
+    def wall(outline, side):
+        """The rim (`side` 1) or the hole (-1), and its two edges in the flat faces."""
+        p = np.column_stack([outline[:, 0] * np.cos(outline[:, 1]), outline[:, 0] * np.sin(outline[:, 1])])
+        e = p[k1] - p
+        n0 = side * np.stack([e[:, 1], -e[:, 0]], 1) / np.linalg.norm(e, axis=1)[:, None]  # out of the metal, for each edge
+        n1 = np.roll(n0, 1, 0)
+        corner = n0 + n1
+        corner = corner / np.maximum((corner * corner).sum(1, keepdims=True) / 2, 0.5)
+        corners = np.repeat(corner, 2, 0)[np.r_[1:2 * n, 0]]  # an edge's two ends: its point, and the next
+        soft = (n0 * n1).sum(1) > math.cos(math.radians(30))  # an arc or a flank, not the corner of a tooth
+        lean = [np.where(soft[i][:, None], (n0 + n1)[i], n0) for i in (k, k1)]  # shaded round over the first, sharp at the second
+        lean = np.stack(lean, 1).reshape(-1, 2)
+        lean /= np.linalg.norm(lean, axis=1)[:, None]
+        at = np.repeat(p, 2, 0)[np.r_[1:2 * n, 0]]
+        rings, normals = [], []
+        for out, along, y in profile:
+            xz = at - bevel * (1 - out) * corners
+            rings.append(np.column_stack([xz[:, 0], np.full(2 * n, y + bevel * along), xz[:, 1]]))
+            normals.append(np.column_stack([out * lean[:, 0], np.full(2 * n, along), out * lean[:, 1]]))
+        j = np.arange(len(profile) - 1)[:, None] * 2 * n + 2 * k
+        a, b, c, d = j, j + 1, j + 1 + 2 * n, j + 2 * n
+        t = np.vstack([np.stack([a, c, b], -1).reshape(-1, 3), np.stack([a, d, c], -1).reshape(-1, 3)])
+        return (np.vstack(rings), t if side > 0 else t[:, ::-1], np.vstack(normals)), rings[0][::2], rings[-1][::2]
 
-    outer = wall(flat(outline), 1)
-    last, k, k1 = (len(profile) - 1) * n, np.arange(n), (np.arange(n) + 1) % n
+    def flat(points, triangles, y):
+        return points, triangles, np.tile((0.0, y, 0.0), (len(points), 1))
+
+    rim, near, far = wall(outline, 1)
     if hole is None:
-        centre = np.array([[0, front, 0], [0, back, 0]])
-        m = len(outer[0])
-        return np.vstack([outer[0], centre]), np.vstack([outer[1], np.stack([np.full(n, m), k, k1], 1), np.stack([np.full(n, m + 1), last + k1, last + k], 1)])
-    inner = wall(flat(hole), -1)
-    p, t = join(outer, inner)
-    m = len(outer[0])
-    faces = [np.stack([k, k1, m + k1], 1), np.stack([k, m + k1, m + k], 1), np.stack([last + k, m + last + k1, last + k1], 1), np.stack([last + k, m + last + k, m + last + k1], 1)]
-    return p, np.vstack([t, *faces])
+        fan = np.stack([np.full(n, n), k, k1], 1)
+        return join(rim, flat(np.vstack([near, (0, front, 0)]), fan, -1), flat(np.vstack([far, (0, back, 0)]), fan[:, ::-1], 1))
+    bore, near_in, far_in = wall(hole, -1)
+    ring = np.vstack([np.stack([k, k1, n + k1], 1), np.stack([k, n + k1, n + k], 1)])
+    return join(rim, bore, flat(np.vstack([near, near_in]), ring, -1), flat(np.vstack([far, far_in]), ring[:, ::-1], 1))
 
 
 def bored(outline, radius):
@@ -185,11 +193,12 @@ still = [
     solid(bezel, key="bezel", **CHROME),
     solid(join(*bolts, *loose), key="bolts", **BOLT),
     solid(join(*washers), key="washers", **CHROME),
-    solid(join(*posts, moved(spare, (3.0, -0.15, DESK + 0.121), turn_z(0.3))), key="brass", **BRASS),
+    solid(join(*posts), key="posts", **BRASS),
+    solid(moved(spare, (3.0, -0.15, DESK + 0.121), turn_z(0.3)), key="spare", **BRASS),
     solid(join(*gaskets), key="gaskets", colour="#23252b", roughness=0.7),
     solid(backdrop, key="desk", colour="#9b928a", roughness=0.6),
     solid(turned([(RING_R + r, h) for r, h in ((0.16, 0), (0.185, 0.012), (0.19, 0.03), (0.185, 0.048), (0.16, 0.06))], 192, (0, -0.40, 0)),
-          key="cover", **GLASS),
+          key="cover", crease=20, **GLASS),
 ]
 
 
@@ -220,7 +229,8 @@ for k in range(3):
     centre = (CENTRES * cos(now), 0, CENTRES * sin(now))
     hub = turned([(0.44, 0), (0.44, 0.012), (0.40, 0.02), (0.28, 0.02), (0.25, 0)], 96, (0, -0.12, 0))
     pin = turned([(0.168, -0.02), (0.168, 0.05), (0.15, 0.066), (0.075, 0.066), (0.06, 0.05)], 48, (0, -0.12, 0))
-    moving += [turning(solid(join(plate(outline, bored(outline, 0.17), -0.12, 0.25), hub), key=f"planet{k}", **PALE_STEEL), PLANET_TURNS, centre),
+    moving += [turning(solid(plate(outline, bored(outline, 0.17), -0.12, 0.25), key=f"planet{k}", **PALE_STEEL), PLANET_TURNS, centre),
+               turning(solid(hub, key=f"hub{k}", **PALE_STEEL), PLANET_TURNS, centre),
                turning(solid(pin, key=f"axle{k}", **(CORAL if k == 0 else CHROME)), CARRIER_TURNS, centre)]
 
 # ---------------------------------------------------------------- words

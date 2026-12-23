@@ -137,7 +137,8 @@ _CELLS = lattice(GRID, GRID, closed=False)[:, ::-1]  # facing up
 
 
 def zones():
-    """The surface of the land cut into five colours along smooth lines: {name: shape}."""
+    """The surface of the land cut into five colours along smooth lines: {name: shape}. Its normals
+    are the land's own slope, so that no line of light runs along a border between two colours."""
     gx, gy = np.gradient(Z, X[:, GRID // 2], axis=0), np.gradient(Z, Y[GRID // 2], axis=1)
     slope, n = np.hypot(gx, gy), hills(X * 1.7, Y * 1.7, 4)
     fields = {  # each is positive where its colour lies; an earlier one covers a later one
@@ -146,10 +147,10 @@ def zones():
         "sand": np.maximum(np.minimum(SEA + 0.13 + 0.10 * (n - 0.5) - Z, (seaward(X, Y) + 1.1) * 0.3),
                            np.minimum(LAKE + 0.055 - Z, (1.47 - lakeward(X, Y)) * 0.3)),
         "meadow": n + 0.08 * np.sin(X * 1.3 + Y) - 0.55}
-    corners = np.stack([X, Y, Z, *fields.values()], -1).reshape(-1, 3 + len(fields))
+    corners = np.stack([X, Y, Z, -gx, -gy, np.ones_like(Z), *fields.values()], -1).reshape(-1, 6 + len(fields))
     rest, out = corners[_CELLS], {}
     for k, name in enumerate(fields):
-        inside, rest = _cut(rest, 3 + k)
+        inside, rest = _cut(rest, 6 + k)
         out[name] = _welded(inside)
     out["grass"] = _welded(rest)
     return out
@@ -172,11 +173,11 @@ def _cut(t, k):
 
 def _welded(t):
     """Triangles of loose corners as points and indices, corners within 10 micro-units as one."""
-    p = t[:, :, :3].reshape(-1, 3)
+    p, normals = t[:, :, :3].reshape(-1, 3), t[:, :, 3:6].reshape(-1, 3)
     grid = np.round((p + 8) * 1e5).astype(np.int64)
     _, first, index = np.unique(grid @ np.array([1 << 42, 1 << 21, 1]), return_index=True, return_inverse=True)
     f = index.reshape(-1, 3)
-    return p[first], f[(f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 0] != f[:, 2])]
+    return p[first], f[(f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 0] != f[:, 2])], normals[first]
 
 
 RIM = np.concatenate([np.stack(np.broadcast_arrays(*ij), 1) for ij in (
@@ -192,9 +193,11 @@ def strata():
     wave = lambda k, a: a * (noise(s * 0.9 + 40 * k, s * 0 + k * 3.3) - 0.5) * 2 * fade  # noqa: E731
     levels = [top, top - 0.085 - np.abs(wave(1, 0.03)), np.minimum(top - 0.2, -0.18 + wave(2, 0.16) + 0.45 * np.maximum(top - 0.8, 0)),
               np.minimum(top - 0.28, -0.72 + wave(3, 0.12)), np.minimum(top - 0.36, -1.12 + wave(4, 0.10)), np.full(m, FLOOR)]
+    along = np.roll(EDGE, -1, 0) - np.roll(EDGE, 1, 0)
+    outwards = np.tile(np.column_stack([along[:, 1], -along[:, 0], np.zeros(m)]), (2, 1))
     out = {}
     for name, a, b in zip(("grass", "soil", "clay", "aquifer", "bedrock"), levels, levels[1:]):
-        out[name] = np.vstack([np.column_stack([EDGE[:, :2], b]), np.column_stack([EDGE[:, :2], a])]), lattice(2, m)
+        out[name] = np.vstack([np.column_stack([EDGE[:, :2], b]), np.column_stack([EDGE[:, :2], a])]), lattice(2, m), outwards
     return out
 
 

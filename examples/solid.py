@@ -1,7 +1,8 @@
 """Solids and a camera for the 3D examples: plain numpy, no modelling program.
 
 A shape is `(points, triangles)`, an n x 3 and an m x 3 array, its triangles counter-clockwise
-seen from outside. The makers below return one; `join` and `moved` put shapes together; `solid`
+seen from outside; one whose maker knows its form exactly has a third array, a normal for each
+point. The makers below return one; `join`, `moved` and `stretched` put shapes together; `solid`
 makes the Surface that draws one. `Orbit` is a camera that turns round a point and says where a
 point of the scene lands on the screen, so that a label can follow it.
 """
@@ -22,12 +23,14 @@ def linear(colour: str) -> tuple:
     return tuple(np.where(c > 0.04045, ((c + 0.055) / 1.055) ** 2.4, c / 12.92))
 
 
-def solid(shape, colour: str, key: str, *, metalness=0.0, roughness=0.6, opacity=None, emission=None, ink=False):
-    """The Surface of a shape in one material. `ink`: an unlit colour, as 2D content has."""
-    points, triangles = shape
-    # Shading normals go here when `Surface` takes them; until then a mesh is drawn with facets.
-    s = Surface(positions=points, indices=triangles, double_sided=True, key=key, domain="display" if ink else "inherit")
-    s.base_color = linear(colour)
+def solid(shape, colour, key: str, *, crease=30, metalness=0.0, roughness=0.6, opacity=None, emission=None, ink=False):
+    """The Surface of a shape in one material, its colour as '#rrggbb' or as linear reflectance. A shape without normals of its own is shaded round
+    over edges of up to `crease` degrees and sharp over the others: more than the step between two
+    sides of its roundest part, less than its bluntest edge. `ink`: an unlit colour, as 2D content has."""
+    points, triangles, *normals = shape
+    shading = dict(normals=normals[0]) if normals else dict() if ink else dict(smooth=math.radians(crease))
+    s = Surface(positions=points, indices=triangles, **shading, double_sided=True, key=key, domain="display" if ink else "inherit")
+    s.base_color = linear(colour) if isinstance(colour, str) else colour
     if opacity is not None:
         s.opacity = opacity
     if not ink:
@@ -40,8 +43,10 @@ def solid(shape, colour: str, key: str, *, metalness=0.0, roughness=0.6, opacity
 # ---------------------------------------------------------------- putting shapes together
 
 def join(*shapes):
-    first = np.cumsum([0] + [len(p) for p, _ in shapes])
-    return np.vstack([p for p, _ in shapes]), np.vstack([t + n for (_, t), n in zip(shapes, first)])
+    """The shapes as one; all of them have normals, or none."""
+    points, triangles, *normals = zip(*shapes, strict=True)
+    first = np.cumsum([0] + [len(p) for p in points])
+    return np.vstack(points), np.vstack([t + n for t, n in zip(triangles, first)]), *map(np.vstack, normals)
 
 
 def polygons(points, faces):
@@ -58,8 +63,14 @@ TO_VIEWER = np.array([[1.0, 0, 0], [0, 0, -1], [0, 1, 0]])  # what stands along 
 
 
 def moved(shape, at=(0, 0, 0), turn=None):
-    points, triangles = shape
-    return (points if turn is None else points @ np.asarray(turn).T) + np.asarray(at, float), triangles
+    points, triangles, *normals = shape
+    turn = np.eye(3) if turn is None else np.asarray(turn)
+    return points @ turn.T + np.asarray(at, float), triangles, *(n @ turn.T for n in normals)
+
+
+def stretched(shape, by):
+    points, triangles, *normals = shape
+    return points * by, triangles, *(n / by for n in normals)  # what is stretched along an axis leans less along it
 
 
 def lattice(rows: int, columns: int, closed=True):
@@ -87,10 +98,10 @@ def lathe(profile, sides=24, start=0.0):
     return np.vstack([p, ends]), t[area > 1e-12]
 
 
-def ball(radius=1.0, sides=24, stretch=(1, 1, 1)):
+def ball(radius=1.0, sides=24):
     a = np.linspace(-math.pi / 2, math.pi / 2, sides // 2 + 1)
     points, triangles = lathe(np.column_stack([radius * np.abs(np.cos(a)).round(12), radius * np.sin(a)]), sides)
-    return points * stretch, triangles
+    return points, triangles, points / radius
 
 
 CUBE = np.array([(x, y, z) for z in (0, 1) for y in (-0.5, 0.5) for x in (-0.5, 0.5)])
@@ -110,11 +121,11 @@ def soft_box(x, y, z, radius, steps=4):
     sy = np.repeat([1, 1, -1, -1], steps + 1)
     sz = np.repeat([-1, 1], steps + 1)
     B, A = np.meshgrid(b, a, indexing="ij")
-    p = np.stack([radius * np.cos(B) * np.cos(A) + sx * (x / 2 - radius), radius * np.cos(B) * np.sin(A) + sy * (y / 2 - radius),
-                  radius * np.sin(B) + sz[:, None] * (z / 2 - radius)], -1)
+    n = np.stack([np.cos(B) * np.cos(A), np.cos(B) * np.sin(A), np.sin(B)], -1)
+    p = radius * n + np.stack(np.broadcast_arrays(sx * (x / 2 - radius), sy * (y / 2 - radius), sz[:, None] * (z / 2 - radius)), -1)
     rows, columns = B.shape
     lid = np.array([[0, columns // 2, columns // 4], [0, 3 * columns // 4, columns // 2]])  # the poles are open squares
-    return p.reshape(-1, 3), np.vstack([lattice(rows, columns), lid, lid[:, ::-1] + (rows - 1) * columns])
+    return p.reshape(-1, 3), np.vstack([lattice(rows, columns), lid, lid[:, ::-1] + (rows - 1) * columns]), n.reshape(-1, 3)
 
 
 def tube(line, radius, sides=16):
@@ -185,7 +196,11 @@ def rounded_union(balls, step, blend):
         q = np.stack([cell[tuple((at - s).T)] for s in (du + dv, dv, 0 * du, du)], 1)
         q[f[tuple(at.T)] >= 0] = q[f[tuple(at.T)] >= 0][:, ::-1]
         triangles += [q[:, [0, 1, 2]], q[:, [0, 2, 3]]]
-    return points, np.vstack(triangles)
+    away = points[:, None] - c
+    far = np.linalg.norm(away, axis=-1)
+    share = np.exp((r - far) / blend)  # the field's slope: each ball's own, by how near its surface is
+    normals = (away * (share / far)[..., None]).sum(1)
+    return points, np.vstack(triangles), normals
 
 
 # ---------------------------------------------------------------- camera and lamps

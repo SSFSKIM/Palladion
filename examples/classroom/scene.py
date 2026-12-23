@@ -10,15 +10,19 @@ import gzip
 import json
 import math
 import sys
+from collections import defaultdict
 from pathlib import Path
+
+import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "python"), str(ROOT / "examples")]
 
 import palladion  # noqa: E402
 from palladion import Mobject, Scene, Wait  # noqa: E402
-from palladion.core import Camera, Light, Surface  # noqa: E402
+from palladion.core import Camera, Light  # noqa: E402
 from palladion.expr import cos, sin, time  # noqa: E402
+from solid import join, solid  # noqa: E402
 
 LENGTH = 10.0
 
@@ -31,13 +35,19 @@ sun.color, sun.illuminance = (1.0, 0.92, 0.79), 2.6
 ambient = Light(kind="environment", key="ambient")  # becomes the sky, and a warm fill darkened where things are close
 ambient.color, ambient.illuminance = (0.70, 0.84, 1.0), 0.52
 
-# ---------------------------------------------------------------- the room
-METAL = {"ChairStainlessBSDF", "ChairFrameBSDF", "WindowFrameBSDF"}
+# ---------------------------------------------------------------- the room, a mesh for each material
+METAL = {"ChairStainless", "ChairFrame", "WindowFrame"}
+# The sharpest crease to shade as round, in degrees: the tubes have eight sides, and so 45 between two
+# of them. With these the shading is within a degree or so of the original's.
+CREASE = {"ChairFrame": 50, "ChairStainless": 50, "Rubber": 50, "ChairWood": 50, "Desk": 20, "FlagRed": 60, "FlagWhite": 60}
+shapes, colour = defaultdict(list), {}
 for mesh in json.loads(gzip.decompress((ROOT / "perf/c11/library/classroom/geometry.json.gz").read_bytes())):
-    s = Surface(positions=mesh["positions"], indices=mesh["indices"], double_sided=True, key=mesh["name"])
-    s.base_color = mesh["color"]
-    s.metalness, s.roughness = (0.8, 0.32) if mesh["material"] in METAL else (0.0, 0.68)
-    scene.add(Mobject(s))
+    name = "Desk" if mesh["name"] == "ChairWood_0005" else mesh["material"].removesuffix("BSDF")
+    shapes[name].append((np.array(mesh["positions"]), np.array(mesh["indices"])))
+    colour[name] = mesh["color"]
+for name, parts in shapes.items():
+    metalness, roughness = (0.8, 0.32) if name in METAL else (0.0, 0.68)
+    scene.add(Mobject(solid(join(*parts), colour[name], name, crease=CREASE.get(name, 20), metalness=metalness, roughness=roughness)))
 
 # ---------------------------------------------------------------- the camera: a third of the way to the blackboard, slowing to a stop
 p = time() / LENGTH
