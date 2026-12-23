@@ -68,6 +68,19 @@ inline Seen check_streams(const CpuStep& step) {
   for (size_t i = 0; i < draws.size(); ++i) {
     const uint32_t* p = paints.data() + PAINT_WORDS * i;
     hold(p[PAINT_ENTITY] == draws[i].entity && p[PAINT_WHAT] == draws[i].what, "a paint differs");
+    if (draws[i].kind() == PAINT_PICTURE) {
+      const auto& picture = draws.pictures[draws[i].gradient];
+      const uint32_t* w = paints.data() + p[0];
+      hold(p[0] % 4 == 0 && p[3] == 1u << 24, "a picture's row differs");
+      const auto cells = [&](const std::shared_ptr<const Cells>& c, size_t at) {
+        if (!c) return hold(w[at] == 0, "a picture that is not there");
+        hold(w[at] % 4 == 0 && w[at + 1] == c->width && w[at + 2] == c->height && w[at + 3] == c->pitch(), "a picture's extent differs");
+        hold(std::ranges::equal(std::span(paints).subspan(w[at], c->words.size()), c->words), "a picture's cells differ");
+      };
+      cells(picture.kept, PICTURE_KEPT), cells(picture.narrow, PICTURE_NARROW);
+      hold(std::equal(w + PICTURE_CORNER, w + PICTURE_WORDS, picture.place.begin() + PICTURE_CORNER), "a picture's place differs");
+      continue;
+    }
     if (draws[i].kind() != PAINT_SOLID) {
       const auto& g = draws.gradients[draws[i].gradient];
       hold(std::ranges::equal(std::span(paints).subspan(p[0], PLACE_WORDS), g.place), "a gradient's place differs");

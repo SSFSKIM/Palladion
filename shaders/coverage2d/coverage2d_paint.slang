@@ -207,6 +207,98 @@ uint4 gradientAt(uint* table, uint4 v, uint what, uint2 pixel) {
     return before ? list.color(0u) : list.at(i, q);
 }
 
+// The cells of a picture: the first one's word, the width, the height, words a row.
+struct Cells {
+    uint* table;
+    uint4 at;
+    bool colour;
+
+    uint4 cell(int x, int y) {  // one past the edge is nothing; an alpha alone is in w
+        if (uint(x) >= at.y || uint(y) >= at.z) return uint4(0u);
+        uint* row = table + at.x + uint(y) * at.w;
+        if (colour) {
+            const uint2 c = *(uint2*)(row + 2u * uint(x));
+            return uint4(c.x & 0xFFFFu, c.x >> 16, c.y & 0xFFFFu, c.y >> 16);
+        }
+        return uint4(0u, 0u, 0u, (row[uint(x) >> 1] >> ((uint(x) & 1u) << 4)) & 0xFFFFu);
+    }
+    // paint.cpp's `spline`.
+    uint4 spline(int64_t u, int64_t v, int3 spread) {
+        const int64_t x = (u >> 32) - 1l, y = (v >> 32) - 1l;
+        if (x <= -3l || y <= -3l || x >= int64_t(at.y) || y >= int64_t(at.z)) return uint4(0u);
+        const uint a = uint(u >> 17) & 32767u, b = 32768u - a, e = uint(v >> 17) & 32767u, f = 32768u - e;
+        const uint p0 = (b * b + 32768u) >> 16, p2 = (a * a + 32768u) >> 16, p1 = 32768u - p0 - p2;
+        const int h0 = int((((f * f + 32768u) >> 16) + 1u) >> 1), h2 = int((((e * e + 32768u) >> 16) + 1u) >> 1);
+        int4 along[3], slope[3];
+        int4 sum = int4(0);
+        [ForceUnroll] for (int m = 0; m < 3; ++m) {
+            const uint4 c0 = cell(int(x), int(y) + m), c1 = cell(int(x) + 1, int(y) + m), c2 = cell(int(x) + 2, int(y) + m);
+            along[m] = int4((p0 * c0 + p1 * c1 + p2 * c2 + 16384u) >> 15);
+            slope[m] = (-int(b) * int4(c0 - c1) + int(a) * int4(c2 - c1) + 16384) >> 15;
+            sum += (m == 0 ? h0 : m == 1 ? 16384 - h0 - h2 : h2) * (along[m] + ((spread.x * int4(c0 - 2u * c1 + c2) + 8192) >> 14));
+        }
+        const int4 across = ((-int(f) >> 1) * (slope[0] - slope[1]) + (int(e) >> 1) * (slope[2] - slope[1]) + 8192) >> 14;
+        sum += spread.y * (along[0] - 2 * along[1] + along[2]) + spread.z * across;
+        const uint4 r = uint4(max(sum, 0));
+        return min((r + (r >> 16) + 32u) >> 6, kOne);
+    }
+};
+
+// From linear light to encoded, premultiplied; what a colour has beyond its alpha is light added to it.
+uint codeOf(uint* encode, uint v) {
+    const bool fine = v < ENCODE_FINE;
+    const uint i = fine ? v >> 2 : ENCODE_FINE / 4u + ((v - ENCODE_FINE) >> 6), part = fine ? v & 3u : v & 63u;
+    return encode[i] + (fine ? ((encode[i + 1u] - encode[i]) * part + 2u) >> 2 : ((encode[i + 1u] - encode[i]) * part + 32u) >> 6);
+}
+uint4 toEncoded(uint* encode, uint4 c) {
+    const uint a = c.w, less = max(a >> 9, 1u);
+    [loop] for (uint k = 0u; k < 3u; ++k) {
+        const uint of = k == 0u ? c.x : k == 1u ? c.y : c.z, in_ = min(of, a), over_ = of - in_;
+        uint r = 0u;
+        if (in_ != 0u) r = mulFixed(codeOf(encode, min(((in_ << 7) + (a >> 10)) / less, 65536u)), a);
+        if (over_ != 0u) r = min(r + codeOf(encode, (over_ + 128u) >> 8), kOne);
+        if (k == 0u) c.x = r;
+        else if (k == 1u) c.y = r;
+        else c.z = r;
+    }
+    return c;
+}
+
+// A blurred picture as the draw's paint, whose tint and opacity are in the place.
+uint4 pictureAt(uint* table, uint first, uint2 pixel) {
+    const Place place = { (uint4*)(table + first) };
+    const uint4 head = place.w[0];
+    const uint flags = head.x, share = head.z;
+    const bool colour = (flags & PICTURE_COLOUR) != 0u;
+    uint4 kept = uint4(0u), narrow = uint4(0u);
+    const Cells wide = { table, place.w[PICTURE_KEPT / 4u], colour }, own = { table, place.w[PICTURE_NARROW / 4u], colour };
+    if (share != 0u && wide.at.x != 0u) {
+        const int64_t2 p = int64_t2(2u * pixel + 1u);
+        const uint reads = head.y;
+        const int64_t du = word64(place.pair(PICTURE_STEP)), dv = word64(place.pair(PICTURE_STEP + 2));
+        int64_t u = place.times(place.pair(PICTURE_U), p.x) + place.times(place.pair(PICTURE_U + 2), p.y) + word64(place.pair(PICTURE_U + 4)) - ((du * int64_t(reads - 1u)) >> 1);
+        int64_t v = place.times(place.pair(PICTURE_V), p.x) + place.times(place.pair(PICTURE_V + 2), p.y) + word64(place.pair(PICTURE_V + 4)) - ((dv * int64_t(reads - 1u)) >> 1);
+        const int3 spread = int3(place.w[PICTURE_SPREAD / 4u].xyz);
+        [loop] for (uint k = 0u; k < reads; ++k) {
+            kept += wide.spline(u, v, spread);
+            u += du;
+            v += dv;
+        }
+        if (reads > 1u) kept = (kept + reads / 2u) / reads;
+    }
+    if (share < kOne && own.at.x != 0u) {
+        const int2 at = int2(pixel) - int2(place.pair(PICTURE_CORNER));
+        const uint4 c = own.cell(at.x, at.y);
+        narrow = (c << 8) + (c >> 8) + (c >> 15);
+    }
+    uint4 c = share == kOne ? kept : share == 0u ? narrow : mulFixed4(kept, share) + mulFixed4(narrow, kOne - share);
+    if ((flags & PICTURE_LINEAR) != 0u) c = toEncoded(table + head.w, c);
+    if ((flags & PICTURE_INVERSE) != 0u) c.w = kOne - c.w;
+    if (!colour) c = uint4(c.w);
+    const uint4 tint = place.w[PICTURE_TINT / 4u];
+    return uint4(mulFixed(c.x, tint.x), mulFixed(c.y, tint.y), mulFixed(c.z, tint.z), mulFixed(c.w, tint.w));
+}
+
 uint4 blend(uint mode, uint4 d, uint4 s) {
     if (mode == BLEND_NORMAL) {
         if (s.w == kOne) return s;
@@ -256,7 +348,8 @@ Drawn drawn(uint* table, uint4 v, float keep, uint what, uint2 pixel) {
     r.keep = keep;
     r.mode = PAINT_BLEND(what);
     if ((what & 15u) != PAINT_SOLID) {
-        r.color = gradientAt(table, v, what, pixel);
+        if ((what & 15u) == PAINT_PICTURE) r.color = pictureAt(table, v.x, pixel);
+        else r.color = gradientAt(table, v, what, pixel);
         if (v.w != kOne) r.color = mulFixed4(r.color, v.w);
     }
     if ((what & 255u) != 0u) r.keep = r.mode == BLEND_PLUS ? 1.0f : float(kOne - r.color.w) * asfloat(0x33800000u);

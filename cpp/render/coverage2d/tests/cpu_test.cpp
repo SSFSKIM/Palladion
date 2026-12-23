@@ -1,4 +1,5 @@
 #include "palladion/render/coverage2d/cpu.h"
+#include "palladion/render/coverage2d/soft.h"
 
 #include <flatbuffers/flatbuffers.h>
 #include <gtest/gtest.h>
@@ -100,18 +101,27 @@ TEST(CoverageCpu, ViewStrokeEvenOddDeepAndEmptyReuseOneWorker) {
 
 // The scalar model, given the same paints by draw, on lists that carry no colour of their own.
 TEST(CoverageCpu, GradientsAndBlendsAreTheModels) {
-  size_t gradients = 0, inside = 0, based = 0;
+  size_t gradients = 0, inside = 0, based = 0, pictures = 0;
+  SoftStore soft;
   for (const auto& scene : testing::PaintScenes::all()) {
     SCOPED_TRACE(scene.name);
     const auto& from = *scene.frame->overlay.at(0);
     std::vector<Draw2> bare;
     std::vector<Paint> draws;
     std::vector<PlacedGradient> placed;
+    std::vector<PlacedPicture> seen;
     const float px = float(scene.width) / scene.frame->view->frame_size[0];
     for (const auto* d : from.draws) {
-      draws.push_back(paint_of(*d, to_pixels(*d, from.header, px, scene.width, scene.height), scene.width, scene.height, placed));
+      const auto map = to_pixels(*d, from.header, px, scene.width, scene.height);
+      draws.push_back(d->picture ? paint_picture(*d, map, scene.width, scene.height, {}, soft, seen) : paint_of(*d, map, scene.width, scene.height, placed));
       auto& b = bare.emplace_back(*d);
-      b.gradient = nullptr, b.paint = PaintKind::Solid, b.blend = schema::BlendMode::Normal, b.color = {0, 0, 0, d->color[3]};
+      if (d->geometry.kind == GeometryRef::Kind::Whole) {
+        scene::Path32 path;
+        if (draws.back().kind() == PAINT_PICTURE) path = whole_path(seen[draws.back().gradient]);
+        for (auto& p : path.points) p = {p[0] - .5f * float(scene.width), .5f * float(scene.height) - p[1]};
+        b.geometry = GeometryRef::generated(make_path32(std::move(path.verbs), std::move(path.points))), b.transform = {1, 0, 0, 1, 0, 0};
+      }
+      b.picture = nullptr, b.gradient = nullptr, b.paint = PaintKind::Solid, b.blend = schema::BlendMode::Normal, b.color = {0, 0, 0, d->color[3]};
     }
     DescriptionBuilder db;
     db.view(*scene.frame->view);
@@ -123,7 +133,7 @@ TEST(CoverageCpu, GradientsAndBlendsAreTheModels) {
     testing::n5_lists(*plain, scene.width, scene.height, {}, .05f, lists, maps);
     t0::ThreadPool pool(1);
     Output expected;
-    const Paints paints(draws, placed, from.base ? std::optional(base_colour(*from.base)) : std::nullopt);
+    const Paints paints(draws, placed, from.base ? std::optional(base_colour(*from.base)) : std::nullopt, nullptr, seen);
     Model(pool).render(lists.steps.at(0), expected, {}, .05f, maps.at(0), &paints);
 
     CpuExecutor worker(2);
@@ -138,8 +148,9 @@ TEST(CoverageCpu, GradientsAndBlendsAreTheModels) {
     ASSERT_EQ(result.pixels, expected.pixels);
     ASSERT_EQ(result.entity, expected.entity);
     ASSERT_NO_THROW(testing::check_streams(step));
-    gradients += step.paints().gradients.size(), based += from.base.has_value();
+    gradients += step.paints().gradients.size(), based += from.base.has_value(), pictures += seen.size();
   }
+  EXPECT_GT(pictures, 60u);
   EXPECT_GT(gradients, 100u);
   EXPECT_GT(inside, 100u);
   EXPECT_GT(based, 5u);

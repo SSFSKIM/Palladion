@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "palladion/scene/description.h"
+#include "palladion/scene/pictures.h"
 
 namespace palladion::render::coverage2d::testing {
 
@@ -71,12 +72,32 @@ class PaintScenes {
     if (blends && pick(2)) d.blend = schema::BlendMode(1 + pick(7));
     return d;
   }
-  // `three`: as over a 3D scene, plus alone and no base.
-  PaintScene scene(std::string name, int width, int height, int draws, bool blends, bool three = false) {
+  // Paints `d` with a blurred picture of a few draws, now and then with one inside: from far below a pixel to a third of
+  // the frame, round, oblong or along one axis alone, in either light, its own colours, a tint or an inverse, turned,
+  // sheared and squeezed.
+  void soften(scene::Draw2& d, float half_width, int deep = 0) {
+    std::vector<scene::Draw2> content;
+    for (int i = 0, n = 1 + int(pick(3)); i < n; ++i) {
+      content.push_back(draw(half_width * .6f, deep == 0));
+      if (deep < 2 && !pick(4)) soften(content.back(), half_width * .5f, deep + 1);
+    }
+    const bool tinted = pick(2), inverse = tinted && !pick(4);
+    const double sigma = half_width * std::exp2(-9 * unit()), other = !pick(4) ? 0 : pick(2) ? sigma : sigma * std::exp2(signed_(5));
+    const auto soft = scene::make_soft_picture(scene::make_picture_content(std::move(content)), {sigma, other},
+                                               pick(2) ? schema::Interpolation::Linear : schema::Interpolation::Encoded, tinted);
+    const double turn = pick(2) ? unit() * 6 : 0, squeeze = pick(3) ? .5 + unit() : unit() * .02;
+    if (!inverse && !pick(3)) d.geometry = scene::GeometryRef::whole(), d.stroke.reset();
+    d.gradient = nullptr;
+    scene::paint_with(d, soft, {std::cos(turn), std::sin(turn), -squeeze * std::sin(turn), squeeze * std::cos(turn), signed_(half_width) * .3, signed_(half_width) * .3},
+                      tinted ? std::optional(colour(pick(2))) : std::nullopt, pick(2) ? 1.f : float(unit()), inverse);
+  }
+  // `three`: as over a 3D scene, plus alone and no base. `soft`: two draws of three are painted by blurred pictures.
+  PaintScene scene(std::string name, int width, int height, int draws, bool blends, bool three = false, bool soft = false) {
     std::vector<scene::Draw2> all;
     bool any = false;
     for (int i = 0; i < draws; ++i) {
       all.push_back(draw(.5f * float(width), blends));
+      if (soft && pick(3)) soften(all.back(), .5f * float(width));
       auto& b = all.back().blend;
       if (three && b != schema::BlendMode::Normal) b = schema::BlendMode::Plus;
       any |= b != schema::BlendMode::Normal;
@@ -141,6 +162,8 @@ class PaintScenes {
     for (uint32_t i = 0; i < 24; ++i)
       out.push_back(PaintScenes(i + 1).scene("paints " + std::to_string(i), 90 + 7 * int(i), 70 + 3 * int(i), i % 4 == 3 ? 60 : 9, i % 3 != 0, i % 3 == 1));
     out.push_back(PaintScenes(99).scene("paints, deep", 60, 50, 400, true));
+    for (uint32_t i = 0; i < 16; ++i)
+      out.push_back(PaintScenes(200 + i).scene("soft " + std::to_string(i), 100 + 9 * int(i), 80 + 5 * int(i), i % 4 == 3 ? 24 : 6, i % 3 != 0, i % 3 == 1, true));
     // Alone over the whole frame, and nothing but a blend above an empty rest.
     for (const auto kind : {scene::PaintKind::Linear, scene::PaintKind::Radial}) {
       scene::Draw2 d;
