@@ -20,7 +20,13 @@ list(APPEND _sources "${_old}/half16.slang" "${_old}/../common/palladion/msaa.sl
 set(_exact "${_gen}/view_opaque_resolve.slang" "${_gen}/view_opaque_shade.slang" "${_gen}/view_shade.slang")
 set(_poison "${_gen}/view_poison.slang")
 set(_poison_shade "${_gen}/view_poison_shade.slang")
+# What the kernels of pld_view3d_fused_shaders include: named, or a build that changes it compiles them only the next time.
+set(_shared "")
+foreach(name scene_types shade shading half16)
+  list(APPEND _shared "${_gen}/${name}.slang")
+endforeach()
 add_custom_command(OUTPUT ${_modules} ${_exact} "${_poison}" "${_poison_shade}"
+  BYPRODUCTS ${_shared}
   COMMAND "${PLD_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/bind.py" "${_old}" "${_gen}"
   DEPENDS ${_sources} bind.py raster.slang resolve.slang tail.slang tail_order.slang tail_fours.slang fours_order.slang pixels.slang lists.slang samples.slang resolve_pixel.slang
           tail_route.slang request_count.slang tail_enqueue.slang resolve_store.slang ids.slang shade.slang motion.slang draw_code.slang
