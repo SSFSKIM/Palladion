@@ -898,9 +898,12 @@ using UnitOutcome = std::vector<SegmentOutcome>;
 /// have overflowed; none when every segment completed and fit.
 std::optional<std::uint32_t> cutoff(const UnitOutcome& outcome);
 
-/// What a unit that continues a frame (a retry's) needs the frame to grow by before it is recorded: its reservation's
-/// total (the device's need, InstanceContext::device) less what the frame has free. The frame still holds what the previous recording kept (carried or not) when
-/// the new graph binds, and the retry may size a pool larger, so N4 grows the frame by this (Frame::grow) first.
+/// What a unit that continues a frame (a retry's) needs the frame to grow by before it is prepared and recorded: the
+/// frame's shortfall for the unit's graph (Frame::shortfall), its stream regions included. The frame still holds what the
+/// previous recording kept (carried or not) and its stream regions, the retry may size a pool larger, and it may make what
+/// the attempt before it read, so N4 grows the frame by this (Frame::grow, for the frame as a whole) first; prepare and the
+/// record then charge nothing more. Not the unit's reservation less what the frame has free: bytes free in one kind of
+/// memory hold no slot of another.
 std::uint64_t growth(const Unit& unit, const gpu::Frame& frame);
 
 /// The frame's next instance: each unit with a cutoff is instantiated again on the same frame (Unit::continues), with
