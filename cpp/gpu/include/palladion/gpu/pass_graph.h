@@ -82,8 +82,10 @@ enum Stage : uint32_t {
     kStageCopy = 1u << 5,      // copies and fills
     kStageIndirect = 1u << 6,  // the arguments of an indirect draw or dispatch
     kStageTile = 1u << 7,      // Metal: a tile kernel of a native pass
-    // Reserved for Phase 2 and unused in Phase 1: bits 8 to 10 for mesh, object and acceleration-structure build
-    // stages. A graph that names them is refused (rule 8).
+    // Bits 8 and 9 are reserved for the mesh and object stages: a graph that names them is refused (rule 8).
+    // Everything a Build pass does with acceleration structures: builds, refits, compacting copies, and their reads of
+    // vertices, indices, transforms and instance records. A compacted size is written at kStageCopy.
+    kStageStructure = 1u << 10,
     // An indexed draw's fetch of its indices (gpu.h, PassEncoder::drawIndexed), which no shader stage's declaration
     // covers (on Vulkan it runs at INDEX_INPUT, logically before the vertex shader). Not yet a stage of a use: a graph
     // that names it is refused by name (rule 8) until an indexed draw may read its indices from a slot
@@ -106,7 +108,9 @@ enum class Access : uint8_t { Read, Write, ReadWrite };
 // slot: a recording reaches it through pins (gpu.h), and no pass graph orders it.
 enum class Ownership : uint8_t { FrameLocal, SharedDerived, EncoderSurface };
 
-enum class SlotKind : uint8_t { Bytes, Texture };  // value 2 is reserved for an acceleration structure
+// Structure: memory that holds acceleration structures (gpu.h, "Rays"), of SlotDecl::bytes. The device chooses its
+// layout, so no pass addresses, copies or fills it. A device not opened for rays refuses a graph that has one.
+enum class SlotKind : uint8_t { Bytes, Texture, Structure };
 
 // Where a frame-local byte slot lives.
 enum class Memory : uint8_t {
@@ -129,7 +133,7 @@ struct SlotDecl {
     bool kept = false;
     // SharedDerived: this graph's passes write the product (it is its one producer). Otherwise read-only here.
     bool produced = false;
-    uint64_t bytes = 0;   // Bytes: the slot's size; for a slot the GPU fills, its capacity
+    uint64_t bytes = 0;   // Bytes, Structure: the slot's size; for a slot the GPU fills, its capacity
     TextureDesc texture;  // Texture: format, extent, sample count, usage (kTexTransient: lives within one pass)
     friend bool operator==(const SlotDecl&, const SlotDecl&) = default;
 };
@@ -148,6 +152,7 @@ enum class PassKind : uint8_t {
     Native,      // recorded with the backend's own API through the native seam
     HandOff,     // ends the graph's use of the encoder surfaces it names (gpu.h, encoder surfaces)
     Timestamp,   // one GPU timestamp, read by its pass index; it orders the queue, so it is part of the shape
+    BuildStructures,  // a Build pass: builds, refits and compacting copies of acceleration structures (gpu.h, "Rays")
 };
 
 enum PassFlags : uint32_t {
@@ -157,6 +162,9 @@ enum PassFlags : uint32_t {
     // range it reads is named at the draw by its pin. What orders the read is the range's upload, which reaches the
     // index stage because the range was allocated ResidentUsage::Index (gpu.h, Device::allocate).
     kPassIndexPinned = 1u << 1,
+    // A Build pass that reads vertices, indices or transforms from resident ranges its recording pinned. It is ordered
+    // after their uploads by this flag alone: a range needs no usage of its own to be built from.
+    kPassBuildPinned = 1u << 2,
 };
 
 struct PassDecl {
@@ -228,6 +236,9 @@ Hash128 shapeOf(const PassGraph&);
 //     is a Read of a byte slot. A HandOff pass's uses are encoder-surface slots, each a Read with no stage bit; every
 //     other use has a stage bit. A Timestamp pass has no use. No use names kStageIndex (its slot source is not built),
 //     and only a Render pass is flagged kPassIndexPinned.
+//     kStageStructure appears in Build passes only, and only a Build pass is flagged kPassBuildPinned. A Build pass's
+//     use is at kStageStructure, or a Write of a byte slot at kStageCopy (compacted sizes). A Structure slot is used in
+//     a Build pass, or as a Read at kStageCompute alone.
 //  9. A pass flagged kPassNoAddress has no use of a Bytes slot.
 // 10. A texture slot whose usage has kTexTransient is frame-local, neither kept nor carried, and used by exactly one
 //     Render or Native pass, as a Write.
@@ -242,7 +253,7 @@ bool nativeIsRender(const PassGraph&, uint32_t pass);
 // How a pass is recorded into encoders on a device class. The derivation decides its encoder boundaries with this
 // function, so ask it rather than copy it: a copy is not kept in step. Within a list (a command buffer: every list
 // starts with no encoder open), on AppleTile:
-//  - SharesCompute (Compute, Copy, Fill): joins the compute encoder open before it when that one was opened by a
+//  - SharesCompute (Compute, Copy, Fill, Build): joins the compute encoder open before it when that one was opened by a
 //    SharesCompute pass, and opens one otherwise;
 //  - OwnCompute (a Native pass with no rasterised use) and OwnRender (a Render pass, or a Native pass with one,
 //    nativeIsRender): an encoder of its own, which no later pass joins;

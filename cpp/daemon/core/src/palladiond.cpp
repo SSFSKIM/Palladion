@@ -265,6 +265,7 @@ int main(int argc, char** argv) {
   try {
     register_builtin_jobs(registry, test_jobs);
     run_registrars(registry);
+    if (test_jobs) registry.beside_the_first_job(nullptr);  // the many daemons of the server's tests draw nothing
   } catch (const std::exception& e) {
     std::fprintf(stderr, "palladiond: registering jobs: %s\n", e.what());
     return 1;
