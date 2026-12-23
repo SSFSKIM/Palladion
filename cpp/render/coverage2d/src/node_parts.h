@@ -66,7 +66,9 @@ uint64_t write_layer_table(const graph::RecordContext&, const gpu::PassEncoder&)
 
 // `folds`: the one for steps with groups or paints, else for steps of solid draws.
 graph::Implementation front_member(const Options&, bool folds);
-// What their passes work on.
+// For steps of kept layers alone.
+graph::Implementation stack_member();
+// What the front passes work on.
 std::vector<graph::Count> front_counts(const bin::Upload&);
 // The same of engine.layer2d.
 graph::Implementation layer_member(const Options&, bool folds);

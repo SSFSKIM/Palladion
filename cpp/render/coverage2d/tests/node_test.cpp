@@ -4,6 +4,7 @@
 #include <map>
 #include <set>
 
+#include "kept_scenes.h"
 #include "node_fixture.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/gpu/trace.h"
@@ -349,11 +350,12 @@ TEST(CoverageNode, ARetryDrawsAndSendsNothingAgain) {
 TEST(CoverageNode, TheFrontPassesDrawWhatFitsThem) {
   const auto reg = registry(fronted());
   const auto members = reg->members(kKind, kGroup);
-  ASSERT_EQ(members.size(), 3u);
-  EXPECT_EQ(members[0]->id, kFront);
-  EXPECT_EQ(members[1]->id, kFrontGroups);
+  ASSERT_EQ(members.size(), 4u);
+  EXPECT_EQ(members[0]->id, kStack);
+  EXPECT_EQ(members[1]->id, kFront);
+  EXPECT_EQ(members[2]->id, kFrontGroups);
   for (const auto* m : members) EXPECT_EQ(m->forms, members[0]->forms);
-  for (const auto& module : members[1]->exec.modules) EXPECT_TRUE(module->noContract) << module->id;
+  for (const auto& module : members[2]->exec.modules) EXPECT_TRUE(module->noContract) << module->id;
   const scene::Draw2 one = square(9, {1, 0, 0, 1, 0, 0}, {1, 1, 1, 1}, 1);
   const Frame shallow = frame({{one}}), deep = frame({std::vector<scene::Draw2>(G2_MAX_ENT + 1, one)});
   for (const DeviceClass c : kClasses)
@@ -401,6 +403,46 @@ TEST(CoverageNode, TheFrontPassesDrawWhatFitsThem) {
   const auto in = graph::instantiate(f.ic);
   EXPECT_FALSE(in.instance);
   EXPECT_NE(in.error.find("P6 entries"), std::string::npos) << in.error;
+}
+
+// A step that shows kept layers alone, one normally over another, has a pass of its own; what shows nothing is not in it.
+TEST(CoverageNode, KeptLayersAloneHaveAPassOfTheirOwn) {
+  testing::KeptScenes make(3);
+  const auto ground = make.content(200, 2, true, false), small = make.content(20, 2, false, false);
+  using K = testing::KeptScenes;
+  const auto layer = [](const K::Content& c, double x, uint32_t entity) { return K::layer(c, K::even(1, 0, false, x, 0), 1, entity); };
+  const scene::Draw2 one = square(9, {1, 0, 0, 1, 0, 0}, {1, 1, 1, 1}, 9);
+  auto clear = one;
+  clear.opacity = 0;
+  auto light = layer(small, 3, 3);
+  light.blend = schema::BlendMode::Plus;
+  const std::vector<scene::Draw2> alone{layer(ground, 0, 1), layer(small, 5.5, 2), clear, layer(small, 4000, 4)};
+  auto with = [&](scene::Draw2 d) {
+    auto all = alone;
+    all.push_back(d);
+    return all;
+  };
+  const auto stack = [&](const Frame& d) {
+    auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
+    NodeFrame f(*dev, registry(fronted()), d, nothing(), {160, 96});
+    EXPECT_TRUE(f.error.empty()) << f.error;
+    const auto in = graph::instantiate(f.ic);
+    EXPECT_TRUE(in.instance) << in.error;
+    if (!in.instance) return false;
+    const LayerStack* s = f.data->find_stack(d->overlay[0]->hash);
+    EXPECT_TRUE(s);
+    const bool own = !node_passes(in.instance->units.at(0), kStackPass).empty();
+    EXPECT_EQ(own, s && s->refusal.empty());
+    if (own) EXPECT_EQ(s->layers, 2u), EXPECT_FALSE(f.fronted(*in.instance));
+    const auto r = record_unit(f, *in.instance, 0);
+    EXPECT_TRUE(r.error.empty()) << r.error;
+    if (r.frame) r.frame->release();
+    return own;
+  };
+  EXPECT_TRUE(stack(K::frame(alone, 160, 96)));
+  EXPECT_FALSE(stack(K::frame(with(one), 160, 96)));
+  EXPECT_FALSE(stack(K::frame(with(light), 160, 96)));
+  EXPECT_FALSE(stack(K::frame(alone, 160, 96, {{.first = 0, .last = 2, .opacity = .5f}})));
 }
 
 // Of what the front passes could draw, the CPU keeps the steps of few points, unless the frame leaves those to the GPU.

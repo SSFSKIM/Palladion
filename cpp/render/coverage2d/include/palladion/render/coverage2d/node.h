@@ -4,7 +4,8 @@
 // names the empty and the flat tiles, where today's is motion.overlay.v1; its
 // ids are ids.v1. No preset names the group; tests prefer it.
 //
-// Three members, which give the same pixels, ids and records. kFront (G.2) draws
+// Four members, which give the same pixels and ids, and all but kStack the same records. kStack takes the steps that show
+// kept layers alone (layer_view.h, stack.cpp), and no other. kFront (G.2) draws
 // a step wholly on the GPU, from the draws' paths (front.cpp): one it can prove
 // the size of, if the frame leaves its light steps to the GPU (LightSteps,
 // frame_data.h) or the step has CostRow::front_from path points. kFrontGroups
@@ -43,9 +44,11 @@ namespace palladion::render::coverage2d {
 inline constexpr char kKind[] = "engine.overlay2d";
 inline constexpr char kFront[] = "coverage2d.front";
 inline constexpr char kFrontGroups[] = "coverage2d.front.groups";
+inline constexpr char kStack[] = "coverage2d.stack";
 inline constexpr char kRecords[] = "coverage2d.records";
 
 inline constexpr char kComposePass[] = "coverage2d.compose";
+inline constexpr char kStackPass[] = "coverage2d.stack";
 inline constexpr char kPlacesPass[] = "coverage2d.places";  // before it, the pictures' places (coverage2d_places.slang)
 
 // The work counts of `sizes`: the pass's axis, then what its loops do.
@@ -91,7 +94,7 @@ std::span<const CostRow> cost_rows();
 
 // Production takes the defaults.
 struct Options {
-  // Both: the front passes for the steps that fit them, else the CPU's records.
+  // Both: kept layers alone by their own pass, the front passes for the steps that fit them, else the CPU's records.
   enum class Members { Both, Front, Records };
   Members members = Members::Both;
   // Test-only: in place of the row's; 0: whatever they can prove. A Front

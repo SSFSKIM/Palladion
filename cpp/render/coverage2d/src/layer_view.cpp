@@ -240,8 +240,9 @@ StepLayers step_layers(const scene::FrameDescription& frame, size_t step, int wi
     const PartRange in{int64_t(std::floor(seen[0] / kPart)), int64_t(std::floor(seen[1] / kPart)), int64_t(std::floor(seen[2] / kPart)), int64_t(std::floor(seen[3] / kPart))};
     std::vector<std::array<int32_t, 2>> shown;
     const Box at = widened(mapped(m, *box), 2, 2);
-    const std::array<int, 4> reach{int(std::clamp(std::floor(at[0]), 0., double(width))), int(std::clamp(std::floor(at[1]), 0., double(height))),
-                                   int(std::clamp(std::ceil(at[2]), 0., double(width))), int(std::clamp(std::ceil(at[3]), 0., double(height)))};
+    // Whole tiles of the frame, at whose edges nothing shows: so a tile that shows it is covered by it alone.
+    const auto whole = [](double v, bool up, int size) { return kTile * int(std::clamp(up ? std::ceil(v / kTile) : std::floor(v / kTile), 0., std::ceil(double(size) / kTile))); };
+    const std::array<int, 4> reach{whole(at[0], false, width), whole(at[1], false, height), whole(at[2], true, width), whole(at[3], true, height)};
     try {
       if (reach[0] < reach[2] && reach[1] < reach[3]) shown = layer_parts(*box, k, in);
     } catch (const std::invalid_argument&) {

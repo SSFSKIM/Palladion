@@ -16,6 +16,7 @@
 #include <mutex>
 #include <optional>
 #include <span>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -75,6 +76,15 @@ StepLayers step_layers(const scene::FrameDescription& frame, size_t step, int wi
 // Of every step; null: none reads a layer. And their contents, once each.
 std::shared_ptr<const std::vector<StepLayers>> frame_layers(const scene::FrameDescription& frame, int width, int height, const CpuResources& resources,
                                                             const std::shared_ptr<LayerCells>& cells);
+// A step that shows kept layers alone, one normally over another, as the pass that draws nothing else takes it
+// (coverage2d_stack.slang): `words` are the rows of its `layers`, the front one last, then the base's, then their places.
+struct LayerStack {
+  std::string refusal;  // why the step is not such a one
+  std::vector<uint32_t> words;
+  uint32_t layers = 0, base = 0;  // `base`: 1 + its row; 0: none
+  bool turned = false;            // one of them is
+};
+LayerStack layer_stack(const scene::OverlayStep& step, const StepLayers& layers);
 std::vector<std::shared_ptr<const scene::PictureContent>> contents_of(std::span<const StepLayers> steps);
 
 }  // namespace palladion::render::coverage2d
