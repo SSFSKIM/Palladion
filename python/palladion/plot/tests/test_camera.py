@@ -16,7 +16,7 @@ from palladion import timeline as TL
 from palladion.compat.idioms import IdiomError
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import ValueTracker
-from palladion.plot.camera import CameraFrame, FrameAnimation, camera_of
+from palladion.plot.camera import CameraFrame, FrameAnimation
 from palladion.theme import constants as C
 from palladion.timeline import view as V
 from palladion.timeline.animation import Animation
@@ -62,7 +62,7 @@ Frame = type("FrameAnimation", (_Direct,), {})
 # -- the handle ------------------------------------------------------------------------------
 def test_scene_camera_is_one_handle() -> None:
     s = TL.Scene()
-    assert s.camera is s.camera and s.camera is camera_of(s)
+    assert s.camera is s.camera and s.camera.frame is s.camera.frame
     assert isinstance(s.camera.frame, CameraFrame)
 
 
