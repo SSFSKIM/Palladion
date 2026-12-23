@@ -125,6 +125,33 @@ Draw2 in_view_draw() {
   return d;
 }
 
+/// The whole of a blurred picture with a group and a draw of its own.
+Draw2 picture_draw() {
+  Draw2 inside = generated_draw();
+  inside.place = Place::Direct;
+  inside.scene_map.reset();
+  auto content = std::make_shared<PictureContent>();
+  content->draws = {resource_draw(), inside};
+  content->groups = {{.first = 0, .last = 2, .opacity = 0.5f}};
+  content->hash = picture_content_hash(*content);
+  auto soft = std::make_shared<SoftPicture>();
+  soft->content = content;
+  soft->sigma = {1.0 / 7, 0.3};
+  soft->light = S::Interpolation::Linear;
+  soft->hash = soft_picture_hash(*soft);
+  auto use = std::make_shared<PictureUse>();
+  use->soft = soft;
+  use->place = {1.0 / 3, 0.1, -0.1, 0.7, 11, -1e-9};
+  Draw2 d = in_view_draw();
+  d.geometry = GeometryRef::whole();
+  d.stroke.reset();
+  d.width_in_view = 0;
+  d.paint = PaintKind::Picture;
+  d.color = {0, 0, 0, 0.625f};
+  d.picture = use;
+  return d;
+}
+
 /// A stroke in view painted by a radial gradient, blending by SoftLight (7), every number of it its own.
 Draw2 gradient_draw() {
   Draw2 d = in_view_draw();
@@ -182,7 +209,7 @@ View view() {
 }
 
 struct World {
-  Draw2 a = resource_draw(), b = generated_draw(), c = in_view_draw(), g = gradient_draw();
+  Draw2 a = resource_draw(), b = generated_draw(), c = in_view_draw(), g = gradient_draw(), p = picture_draw();
   Draw3 m = mesh_draw(), k = kernel_draw();
   Card card;
   View v = view();
@@ -225,6 +252,23 @@ Pre stop_list_pre(const StopList& l) {
   return p;
 }
 
+Hash list_of(std::span<const Draw2> draws);
+
+Pre picture_content_pre(const PictureContent& c) {
+  Pre p("palladion.scene.picture-content.v1");
+  p.u64(c.groups.size());
+  for (const DrawGroup& g : c.groups)
+    p.u32(g.first).u32(g.last).u32(g.mask_first).u8(std::uint8_t(g.mask)).u8(g.clipped).u8(g.isolate).u8(std::uint8_t(g.blend)).f32(g.opacity);
+  p.hash(list_of(c.draws));
+  return p;
+}
+
+Pre soft_picture_pre(const SoftPicture& s) {
+  Pre p("palladion.scene.soft-picture.v1");
+  p.hash(ir::blake3(picture_content_pre(*s.content).bytes())).f64(s.sigma[0]).f64(s.sigma[1]).u8(std::uint8_t(s.light)).u8(s.alpha);
+  return p;
+}
+
 Pre draw2_pre(const Draw2& d) {
   Pre p("palladion.scene.draw2.v2");
   p.u8(std::uint8_t(d.geometry.kind)).hash(d.geometry.hash).u8(std::uint8_t(d.place));
@@ -251,6 +295,12 @@ Pre draw2_pre(const Draw2& d) {
     p.hash(ir::blake3(stop_list_pre(*g.stops).bytes())).u8(std::uint8_t(g.spread));
     for (double v : g.place) p.f64(v);
     p.f64(g.from[0]).f64(g.from[1]).f64(g.to[0]).f64(g.to[1]).f64(g.from_radius).f64(g.to_radius);
+  }
+  if (d.picture) {  // blurred 1, tinted 2, inverse 4, pixelated 8
+    const PictureUse& u = *d.picture;
+    p.hash(u.soft ? ir::blake3(soft_picture_pre(*u.soft).bytes()) : u.image);
+    p.u8(std::uint8_t((u.soft ? 1 : 0) + 2 * u.tinted + 4 * u.inverse + 8 * u.pixelated));
+    for (double v : u.place) p.f64(v);
   }
   return p;
 }
@@ -337,6 +387,10 @@ std::vector<Hash> numbered(std::size_t n) {
   return out;
 }
 
+Hash list_of(std::span<const Draw2> draws) {
+  return ir::blake3(leaves_pre("palladion.scene.draw2-list.v1", q_leaves({draws.begin(), draws.end()})).bytes());
+}
+
 Pre card_pre(const Card& c) {
   Pre p("palladion.scene.card.v1");
   p.u64(c.plane.size());
@@ -385,6 +439,10 @@ std::map<std::string, Computed> computed(const World& w, std::map<std::string, B
   put("draw2-v2-own", draw2_pre(w.b), [&](Bytes* b) { return draw2_hash(w.b, b); });
   put("draw2-v2-in-view", draw2_pre(w.c), [&](Bytes* b) { return draw2_hash(w.c, b); });
   put("draw2-v2-gradient", draw2_pre(w.g), [&](Bytes* b) { return draw2_hash(w.g, b); });
+  put("draw2-v2-picture", draw2_pre(w.p), [&](Bytes* b) { return draw2_hash(w.p, b); });
+  put("soft-picture", soft_picture_pre(*w.p.picture->soft), [&](Bytes* b) { return soft_picture_hash(*w.p.picture->soft, b); });
+  put("picture-content", picture_content_pre(*w.p.picture->soft->content),
+      [&](Bytes* b) { return picture_content_hash(*w.p.picture->soft->content, b); });
   put("stop-list", stop_list_pre(*w.g.gradient->stops), [&](Bytes* b) { return stop_list_hash(*w.g.gradient->stops, b); });
   put("draw3-mesh", draw3_pre(w.m), [&](Bytes* b) { return draw3_leaf(w.m, b); });
   put("draw3-kernel", draw3_pre(w.k), [&](Bytes* b) { return draw3_leaf(w.k, b); });
@@ -471,7 +529,7 @@ TEST(SceneHashes, EachPreimageIsTheContractsAndHashesToItsHash) {
   Draw2 a = w.a;
   a.entity = 12345;
   EXPECT_EQ(draw2_hash(a), draw2_hash(w.a));
-  for (const Draw2* d : {&w.a, &w.b, &w.c, &w.g}) {
+  for (const Draw2* d : {&w.a, &w.b, &w.c, &w.g, &w.p}) {
     std::uint8_t buf[kRecordMax];
     const std::size_t n = encode_draw2(*d, buf);
     EXPECT_EQ(hex(Bytes(buf, buf + n)), hex(encoding(*d)));

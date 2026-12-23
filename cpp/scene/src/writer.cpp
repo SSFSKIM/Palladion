@@ -152,6 +152,11 @@ bool finite_draws(std::span<const Draw2> draws) {
         for (const float x : {s.place, s.color[0], s.color[1], s.color[2], s.color[3]})
           if (!(x >= 0 && x <= 1)) return false;
     }
+    if (d.picture) {
+      const PictureUse& u = *d.picture;
+      if (!std::all_of(u.place.begin(), u.place.end(), within)) return false;
+      if (u.soft && (!within(u.soft->sigma[0]) || !within(u.soft->sigma[1]) || !finite_draws(u.soft->content->draws))) return false;
+    }
     if (d.place == Place::InView) {
       if (!std::all_of(d.placement.begin(), d.placement.end(), within)) return false;
       if (d.stroke && !within(d.width_in_view)) return false;

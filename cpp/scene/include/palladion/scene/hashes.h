@@ -38,6 +38,8 @@ using Bytes = std::vector<std::uint8_t>;
 inline constexpr std::string_view kPath32Domain = "palladion.scene.path32.v1";
 inline constexpr std::string_view kDraw2Domain = "palladion.scene.draw2.v2";
 inline constexpr std::string_view kStopListDomain = "palladion.scene.stop-list.v1";
+inline constexpr std::string_view kPictureContentDomain = "palladion.scene.picture-content.v1";
+inline constexpr std::string_view kSoftPictureDomain = "palladion.scene.soft-picture.v1";
 inline constexpr std::string_view kDraw3Domain = "palladion.scene.draw3.v1";
 inline constexpr std::string_view kCardContentDomain = "palladion.scene.card-content.v3";
 inline constexpr std::string_view kCardDomain = "palladion.scene.card.v1";
@@ -98,11 +100,15 @@ Hash path32_hash(std::span<const std::uint8_t> verbs, std::span<const Vec2> poin
 /// (direct) f32x6 transform, for 1 (in view) f64x6 placement, for 2 (own) f32x6 transform and
 /// f32x6 scene_map; then u8 fill_rule, opt(width, u8 join, u8 cap, f32 miter_limit), the width an
 /// f32 for places 0 and 2 and for place 1 the width in view as an f64; u8 paint kind, f32x4
-/// color, f32 opacity. Written part by part by the Encoder: the definition the direct-store
+/// color, f32 opacity; under a picture then its hash, u8 picture_byte (leaf4.h) and f64x6 place. Written part by part by the Encoder: the definition the direct-store
 /// encoder (leaf4.h encode_draw2) is held to.
 Bytes draw2_encoding(const Draw2& d);
 /// A list of stops: its interpolation, whether premultiplied, and each stop's place and colour.
 Hash stop_list_hash(const StopList& l, Bytes* preimage = nullptr);
+/// A content: its groups as a step has them, and its draws' list. A blurred picture: its content's hash, sigma, light and
+/// whether it is its alpha alone.
+Hash picture_content_hash(const PictureContent& c, Bytes* preimage = nullptr);
+Hash soft_picture_hash(const SoftPicture& p, Bytes* preimage = nullptr);
 /// The hash of one draw, H("palladion.scene.draw2.v2", its encoding): made when asked, stored
 /// nowhere. The geometry's hash is taken as stored.
 Hash draw2_hash(const Draw2& d, Bytes* preimage = nullptr);

@@ -1,0 +1,30 @@
+// Blurred pictures (description.h SoftPicture) in their normal form: contents that show the same are one picture.
+#pragma once
+#include <memory>
+#include <optional>
+#include <vector>
+
+#include "palladion/scene/description.h"
+
+namespace palladion::scene {
+
+/// A PictureContent with its hash.
+std::shared_ptr<const PictureContent> make_picture_content(std::vector<Draw2> draws, std::vector<DrawGroup> groups = {});
+
+/// A blurred picture, and the colour it is painted in where it is its alpha alone: every colour of its content, if that
+/// has one only (then the picture times that colour is the same as the blurred content, at a quarter of the bytes, and a
+/// change of colour makes no new picture).
+struct SoftPaint {
+  std::shared_ptr<const SoftPicture> picture;
+  std::optional<Vec3> colour;
+};
+/// `content` blurred by `sigma` in `light`. `tinted`: only its alpha will be read.
+SoftPaint make_soft_picture(std::shared_ptr<const PictureContent> content, std::array<double, 2> sigma,
+                            schema::Interpolation light, bool tinted);
+
+/// Paints `d` with it: in `tint` where there is one (its alpha counts), else in the picture's own colours, times
+/// `alpha`. `inverse` needs a tint. `place` takes the content's space to d's geometry.
+void paint_with(Draw2& d, const SoftPaint& paint, const Affine2d& place, const std::optional<Vec4>& tint, float alpha = 1,
+                bool inverse = false);
+
+}  // namespace palladion::scene
