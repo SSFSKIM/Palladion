@@ -469,6 +469,11 @@ std::shared_ptr<const EvaluatedPath> apply_curve_ops(const PathOpsPrep& ops, con
       if (to < from) to = from;  // two ends inside one chord whose nearest points cross
       const curve::Span span{from, to};
       result = compute(ops, path, spline, sa, sb, offset, &span);
+      if (!result->complete && ta == tb) {  // one point shows nothing of how the curve runs
+        auto point = std::make_shared<EvaluatedPath>(*result);
+        point->complete = true, point->loose = {};
+        result = std::move(point);
+      }
     }
   }
   if (ops.cache) {

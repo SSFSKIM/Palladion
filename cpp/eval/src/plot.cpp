@@ -188,9 +188,13 @@ double near(const Sample& a, const Sample& b, const Sample& q) {
 
 /// The farthest the curve between a and b can be from the chord ab, of finite ends, by the
 /// enclosures of x and y over that range (above sample_curve): infinite where they bound nothing.
-/// The first bound at or below `enough` is returned, else the least.
-double farthest(const Sample& a, const Sample& b, const IntervalDual (&enclosure)[2], double enough) {
-  double least = std::numeric_limits<double>::infinity();
+/// The first bound at or below `enough` is returned, else the least; or, where `kCertify`, any above
+/// `enough`: a bound is then left as soon as it is seen to be (`above`, by more than its rounding).
+template <bool kCertify>
+[[gnu::always_inline]] inline double farthest(const Sample& a, const Sample& b, const IntervalDual (&enclosure)[2], double enough) {
+  constexpr double kUnbounded = std::numeric_limits<double>::infinity();
+  const double above = enough * (1 + 1e-9);
+  double least = kUnbounded;
   const double h = std::max(a.t, b.t) - std::min(a.t, b.t);
   bool jumps = false;
   for (const IntervalDual& e : enclosure) {
@@ -205,12 +209,16 @@ double farthest(const Sample& a, const Sample& b, const IntervalDual (&enclosure
   const Interval &bx = enclosure[0].v, &by = enclosure[1].v;
   if (std::isfinite(bx.lo) && std::isfinite(bx.hi) && std::isfinite(by.lo) && std::isfinite(by.hi)) {
     least = 0;
-    for (double x : {bx.lo, bx.hi})
-      for (double y : {by.lo, by.hi}) {
-        const double ex = x - p.xy[0], ey = y - p.xy[1];
-        const double along = length > 0 ? std::clamp((ex * cx + ey * cy) / (length * length), 0.0, 1.0) : 0.0;
-        least = std::max(least, std::hypot(ex - along * cx, ey - along * cy));
+    for (int corner = 0; corner < 4; ++corner) {
+      const double ex = (corner & 2 ? bx.hi : bx.lo) - p.xy[0], ey = (corner & 1 ? by.hi : by.lo) - p.xy[1];
+      const double along = length > 0 ? std::clamp((ex * cx + ey * cy) / (length * length), 0.0, 1.0) : 0.0;
+      const double fx = ex - along * cx, fy = ey - along * cy;
+      if (kCertify && std::max(std::abs(fx), std::abs(fy)) > above) {
+        least = kUnbounded;
+        break;
       }
+      least = std::max(least, std::hypot(fx, fy));
+    }
     if (least <= enough) return least;
   }
   if (jumps) return least;  // the box alone holds a curve that jumps
@@ -220,14 +228,14 @@ double farthest(const Sample& a, const Sample& b, const IntervalDual (&enclosure
     if (e.d.empty() || e.d.may_be_nan) return least;
   const Interval &dx = enclosure[0].d, &dy = enclosure[1].d;
   // The mean-value bound, where the derivative's enclosure is finite.
-  double mean_value = std::numeric_limits<double>::infinity();
+  double mean_value = kUnbounded;
   const bool bounded = std::isfinite(dx.lo) && std::isfinite(dx.hi) && std::isfinite(dy.lo) && std::isfinite(dy.hi);
   if (bounded && length > 0) {
     const double ux = cx / length, uy = cy / length;
     const double across = tent(sum(scaled(dx, -uy), scaled(dy, ux)), h);
     const Interval speed = sum(scaled(dx, ux), scaled(dy, uy));
     const double along = speed.lo >= 0 ? 0 : tent(Interval::of(speed.lo - length / h, speed.hi - length / h), h);
-    mean_value = std::hypot(across, along);
+    mean_value = along == 0 ? across : std::hypot(across, along);
   } else if (bounded) {
     mean_value = std::hypot(tent(dx, h), tent(dy, h));
   }
@@ -235,8 +243,8 @@ double farthest(const Sample& a, const Sample& b, const IntervalDual (&enclosure
   least = std::min(least, mean_value);
   auto monotone = [](const Interval& d) { return d.lo >= 0 || d.hi <= 0; };
   if (monotone(dx) && monotone(dy)) {
-    const double w = std::abs(cx), v = std::abs(cy);
-    least = std::min(least, w == 0 || v == 0 ? 0 : w * v / std::hypot(w, v));
+    const double w = std::abs(cx), v = std::abs(cy);  // w v / hypot(w, v) is at least min(w, v) / sqrt(2)
+    if (!kCertify || std::min(w, v) * 0.7 <= above) least = std::min(least, w == 0 || v == 0 ? 0 : w * v / std::hypot(w, v));
   }
   return least;
 }
@@ -379,7 +387,8 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
     for (std::size_t i = 0; i < t.size(); ++i) to[i] = {t[i], {xy[i], xy[t.size() + i]}};
   };
   std::vector<Sample> middles;
-  std::vector<Vertex> kept;
+  std::vector<Sample> kept;
+  std::vector<Vertex> line;  // a piece's, where some of it is loose
   std::vector<Segment> level, next, loose;
   std::vector<std::uint32_t> asked_at;
   std::vector<std::uint8_t> holds;
@@ -430,12 +439,12 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
       if (drawn) {
         const IntervalDual e[2] = {enclosures[next], enclosures[lines + next]};
         ++next;
-        most = farthest(a, b, e, tolerance);
+        most = farthest<false>(a, b, e, tolerance);
         // A pole may lie between the two: a line across it would look like the graph.
         pole = !std::isfinite(most) && (e[0].v.may_jump || e[1].v.may_jump);
         if (seen && finite(*seen)) off = pole ? std::min(apart(a, *seen), apart(*seen, b)) : near(a, b, *seen);
       }
-      kept.push_back({b, pole, true});
+      line.push_back({b, pole, true});
       if (most <= tolerance) return;
       resolved = false;
       unresolved(std::min(a.t, b.t), std::max(a.t, b.t), most, off);
@@ -518,7 +527,7 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
       holds.assign(level.size(), 0);
       for (std::size_t j = 0; j < asked_at.size(); ++j) {
         const Segment& s = level[asked_at[j]];
-        holds[asked_at[j]] = farthest(s.a, s.b, {enclosures[j], enclosures[from.size() + j]}, tolerance) <= tolerance;
+        holds[asked_at[j]] = farthest<true>(s.a, s.b, {enclosures[j], enclosures[from.size() + j]}, tolerance) <= tolerance;
       }
       next.clear();
       for (std::size_t i = 0; i < level.size(); ++i) {
@@ -529,21 +538,31 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
           next.push_back({m, s.b});
           continue;
         }
-        if (holds[i]) kept.push_back({s.b});
+        if (holds[i]) kept.push_back(s.b);
         else loose.push_back(s);
       }
       std::swap(level, next);
     }
-    if (!loose.empty() && !draw_loose()) budget = std::max(budget / 2, kLeastBudget);
-    std::sort(kept.begin(), kept.end(),
-              [&](const Vertex& a, const Vertex& b) { return descending ? b.at.t < a.at.t : a.at.t < b.at.t; });
+    const auto before = [&](const Sample& a, const Sample& b) { return descending ? b.t < a.t : a.t < b.t; };
+    std::sort(kept.begin(), kept.end(), before);
+    if (loose.empty()) {
+      for (const Sample& s : kept) put(s);
+      continue;
+    }
+    std::sort(loose.begin(), loose.end(), [&](const Segment& a, const Segment& b) { return before(a.a, b.a); });
+    line.clear();
+    if (!draw_loose()) budget = std::max(budget / 2, kLeastBudget);
+    const auto drawn = std::ptrdiff_t(line.size());
+    for (const Sample& s : kept) line.push_back({s});
+    std::inplace_merge(line.begin(), line.begin() + drawn, line.end(),
+                       [&](const Vertex& a, const Vertex& b) { return before(a.at, b.at); });
     // Where the curve is off by many such strips, one more is nothing to it; where it is off by less, each
     // point counts.
-    if (!loose.empty() && out.loose.bound > 8 * kStrip * tolerance) {
-      thin(kept, kStrip * tolerance);
+    if (out.loose.bound > 8 * kStrip * tolerance) {
+      thin(line, kStrip * tolerance);
       thinned = true;
     }
-    for (const Vertex& v : kept) {
+    for (const Vertex& v : line) {
       if (v.apart) writer.lift();
       put(v.at);
     }
