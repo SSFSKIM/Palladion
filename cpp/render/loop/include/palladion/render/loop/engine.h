@@ -167,6 +167,8 @@ struct EngineOptions {
   // Config::firstAlone: a wide window doesn't delay a job's first frame. Off for tests whose positions begin together.
   bool narrowStart = true;
   // Config::mastersAhead: the other master submissions that may be outstanding when one is granted, whatever T_q says.
+  // Config::editQuietNs stays 0: a minute of it after each edit cost a master beside an author 5% and more, and the
+  // authors' pictures came no sooner.
   std::uint32_t mastersAhead = 1;
   // Nonzero: the pool takes its tasks in an order drawn from this seed (a schedule test's shuffle), not FIFO.
   std::uint64_t shuffleSeed = 0;
