@@ -128,6 +128,7 @@ uint64_t textureBytes(const TextureDesc& t) {
         case Format::RG16Unorm:
         case Format::RG16Float:
         case Format::RGBA8Unorm:
+        case Format::RGBA8UnormSrgb:
         case Format::BGRA8Unorm:
         case Format::R32Uint:
         case Format::R32Float:
@@ -135,6 +136,7 @@ uint64_t textureBytes(const TextureDesc& t) {
         case Format::RGBA16Float:
         case Format::RG32Uint:
         case Format::RG32Float: texel = 8; break;
+        case Format::RGBA32Uint:
         case Format::RGBA32Float: texel = 16; break;
     }
     uint64_t bytes = 0, w = t.width, h = t.height;
@@ -152,6 +154,7 @@ const char* formatName(Format f) {
         case Format::R8Unorm: return "R8Unorm";
         case Format::RG8Unorm: return "RG8Unorm";
         case Format::RGBA8Unorm: return "RGBA8Unorm";
+        case Format::RGBA8UnormSrgb: return "RGBA8UnormSrgb";
         case Format::BGRA8Unorm: return "BGRA8Unorm";
         case Format::R16Unorm: return "R16Unorm";
         case Format::RG16Unorm: return "RG16Unorm";
@@ -160,6 +163,7 @@ const char* formatName(Format f) {
         case Format::RGBA16Float: return "RGBA16Float";
         case Format::R32Uint: return "R32Uint";
         case Format::RG32Uint: return "RG32Uint";
+        case Format::RGBA32Uint: return "RGBA32Uint";
         case Format::R32Float: return "R32Float";
         case Format::RG32Float: return "RG32Float";
         case Format::RGBA32Float: return "RGBA32Float";
@@ -208,8 +212,14 @@ std::string msaaRefusal(const DeviceFacts& f, const TextureDesc& d) {
     return asked + ": DeviceFacts::msaa." + fact + " lacks " + std::to_string(d.samples) + "x";
 }
 
+std::string rayRefusal(const DeviceFacts& f) {
+    if (f.rays.enabled) return {};
+    return f.rays.supported ? "the device was not opened for rays (DeviceOptions::rays)"
+                            : "the device has no ray queries (DeviceFacts::rays.supported)";
+}
+
 uint64_t slotBytes(const SlotDecl& s, DeviceClass c) {
-    if (s.kind == SlotKind::Bytes) return s.bytes;
+    if (s.kind != SlotKind::Texture) return s.bytes;
     if ((s.texture.usage & kTexTransient) && c == DeviceClass::AppleTile) return 0;
     return textureBytes(s.texture);
 }

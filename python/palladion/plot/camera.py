@@ -70,14 +70,6 @@ from palladion.timeline.animation import Animation
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
 
-def camera_of(scene) -> Camera:
-    """The scene's 2D camera (`scene.camera`), made on first call."""
-    c = scene.__dict__.get("_camera_handle")
-    if c is None:
-        c = scene._camera_handle = Camera(scene)
-    return c
-
-
 def _is_expr(v) -> bool:
     return isinstance(v, X.Expr)
 
@@ -669,6 +661,21 @@ class Camera:
     def frame_center(self, point) -> None:
         self.frame.move_to(point)
 
+    def add_effects(self, *effects) -> Camera:
+        """Does each `ShaderEffect` to the whole picture, in the order they are added: before the first play from the
+        first frame on, after one from that moment. One put back on after a play takes its old place."""
+        from palladion.shader.effects import turn
+
+        turn(self._scene, effects, True)
+        return self
+
+    def remove_effects(self, *effects) -> Camera:
+        """Leaves each out from here on, as `add_effects` puts it in."""
+        from palladion.shader.effects import turn
+
+        turn(self._scene, effects, False)
+        return self
+
     def auto_zoom(self, mobjects, margin: float = 0, only_mobjects_in_frame: bool = False, animate: bool = True):
         """Manim's: the frame centred on the mobjects' box and sized to it (plus `margin`) along
         the side that fills it first; `animate=False` places the frame, else the animation."""
@@ -698,4 +705,4 @@ class Camera:
         return target.set(height=h + margin)
 
 
-__all__ = ["Camera", "CameraFrame", "FrameAnimation", "camera_of"]
+__all__ = ["Camera", "CameraFrame", "FrameAnimation"]

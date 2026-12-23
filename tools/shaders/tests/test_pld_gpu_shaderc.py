@@ -106,6 +106,38 @@ def test_entries_threads_and_the_metal_buffer_of_each_pushed_block(tmp_path):
     assert sets and all(n.startswith("__slang_resource_heap") and s == "0" for n, s in sets)
 
 
+RAYS = """
+struct AskPush { uint* out; DescriptorHandle<RaytracingAccelerationStructure> scene; };
+[[vk::push_constant]] ConstantBuffer<AskPush> gAsk;
+struct OtherPush { uint* d; uint k; };
+[[vk::push_constant]] ConstantBuffer<OtherPush> gOther;
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csAsk(uint3 t : SV_DispatchThreadID) {
+    RayDesc r;
+    r.Origin = float3(t);
+    r.TMin = 0;
+    r.Direction = float3(0, 0, 1);
+    r.TMax = 1;
+    RayQuery<RAY_FLAG_NONE> q;
+    q.TraceRayInline(gAsk.scene, RAY_FLAG_NONE, 0xFF, r);
+    while (q.Proceed()) {}
+    gAsk.out[t.x] = q.CommittedStatus();
+}
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csOther(uint3 t : SV_DispatchThreadID) { gOther.d[t.x] = gOther.k; }
+"""
+
+
+def test_a_structures_handle_is_an_address_and_moves_the_metal_buffers_after_it(tmp_path):
+    out, cpp = gpu_compile(tmp_path, RAYS)
+    assert entries_of(cpp) == [("csAsk", "Compute", (64, 1, 1), 0, 0b101, 16),
+                               ("csOther", "Compute", (64, 1, 1), 2, 0b101, 16)]
+    spv = dis(out / "mod.spv")
+    assert "OpConvertUToAccelerationStructureKHR" in spv and "DescriptorSet" not in spv
+
+
 def test_render_entries_have_stages_and_one_pushed_block(tmp_path):
     _, cpp = gpu_compile(tmp_path, DRAW, name="draw")
     assert entries_of(cpp) == [("vsMain", "Vertex", (1, 1, 1), 0, 1, 32), ("fsMain", "Fragment", (1, 1, 1), 0, 1, 32)]

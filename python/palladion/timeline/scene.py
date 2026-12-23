@@ -86,7 +86,8 @@ class Scene:
 
     def __init__(self, fps=60, *, background=None, frame_height: float | None = None, aspect=None,
                  key: str | None = None, plane_lines: str = "lattice", frame_clock: str | None = None,
-                 default_lights: bool = True, look: str | None = None, fill_light: float | None = None):
+                 default_lights: bool = True, look: str | None = None, fill_light: float | None = None,
+                 camera=None):
         """`background`, `frame_height` and `aspect` not given are the current theme's
         (in the default theme BLACK, 8.0 and 16:9). The frame is the theme's, which
         placement reads (`to_edge`, ...): a frame given here must be the theme's, and
@@ -101,7 +102,7 @@ class Scene:
         lamp, or `default_lights=False`, leaves the light to you. `look` is how the light of its
         3D content becomes colour: "film" (contrast), "vivid" (surface colours nearly as written) or
         "soft"; not given, its film's, else "film". `fill_light=0` leaves out the even light that a scene
-        with a lamp gets (none does yet)."""
+        with a lamp gets (none does yet). `camera` is a `Camera` to see it by; without one it has its own."""
         if plane_lines not in _PLANE_LINES:
             raise ValueError(f"Scene(plane_lines={plane_lines!r}): plane_lines is one of "
                              f"{', '.join(repr(v) for v in _PLANE_LINES)}")
@@ -134,6 +135,13 @@ class Scene:
         aspect = theme_aspect
         self.core = CoreScene(fps, background=color(background), frame_height=frame_height, aspect=aspect,
                               key=key, default_lights=default_lights, look=look, fill_light=fill_light)
+        from palladion.three_d.camera import Camera, default_pose
+
+        self.core.default_camera = default_pose
+        if camera is not None:
+            if not isinstance(camera, Camera):
+                raise TypeError(f"Scene(camera={camera!r}): a Camera, as Camera(look_at=..., azimuth=...)")
+            self._camera_handle = camera._give(self)
         self._pixel_aspect = theme_aspect  # the frame's pixel aspect, reduced: a generated asset's default
         self._timeline: Item | None = None
         self.narrations: list = _ScoreList()
@@ -171,8 +179,8 @@ class Scene:
 
     @property
     def camera(self):
-        """Manim's `self.camera`: the 2D camera; its `frame` is the author's handle (V7, `plot/camera.py`)."""
-        from palladion.plot.camera import camera_of
+        """What the scene is seen by (`three_d/camera.py`): its `frame` is the 2D view, Manim's (`plot/camera.py`)."""
+        from palladion.three_d.camera import camera_of
         return camera_of(self)
 
     @property
@@ -373,7 +381,7 @@ class Scene:
             stack.extend(getattr(it, "items", ()))
             stack.extend(getattr(it, "animations", ()))
         _take_tree(item)
-        take(list(self._handles), item)  # what is on screen plays too: an edit after this is the timeline's
+        take([*self._handles, *self._effect_handles()], item)  # what is on screen plays too: an edit after this is the timeline's
         if self._script is None:
             self._script = ScriptState(self)
         if plain_reads.HOOK[0] is not self._script:  # this scene's script takes over: another's is dropped, named
@@ -586,6 +594,9 @@ class Scene:
         if _IN_CALL and (call := _stepping.CALL.get()) is not None:
             call.refuse_scene_edit(method, mobjects)
         _guard_score(f"Scene.{method}")
+        from palladion.shader.effects import refuse_as_object
+
+        refuse_as_object(f"scene.{method}", mobjects)
         if not self._plays or plain_reads._OFF:
             return
         first = self._plays[0]._play_site
@@ -647,6 +658,10 @@ class Scene:
         self._beside = None
         self._placed = settle(self._handles, root=self.core.root, placed=self._placed, also=self._timeline_handles(),
                               what=what, reached=reached)
+
+    def _effect_handles(self) -> list:
+        """The effects of the camera, on or not at the script's line, and the textures they read."""
+        return [h for at in self.__dict__.get("_effects", {}).values() for h in at.effect._with_textures()]
 
     def _timeline_handles(self) -> list:
         """What the timeline's items animate, and the groups given to animation groups
@@ -1017,6 +1032,9 @@ class Scene:
         from palladion.mobject.handle import settling
         from palladion.mobject.membership import reachable
 
+        camera = self.__dict__.get("_camera_handle")
+        if camera is not None and camera._posed and not any(m is camera for m in self._handles):
+            self._handles.append(camera)  # there from the first frame, as the scene's own camera is
         with settling():
             if "palladion.tex.external" in sys.modules:
                 from palladion.tex.external import prepare
@@ -1047,6 +1065,9 @@ class Scene:
             handles = _emitted(list(self._handles) + self._timeline_handles())
             for m in handles:
                 m._hand_over()
+            for m in handles:
+                if (seen := getattr(m, "_seen_by", None)) is not None:  # words that face the camera
+                    seen(camera if camera is not None and camera._posed else None)
             from .lens import prepare_items
 
             prepare_items(self._timeline_items())

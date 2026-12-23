@@ -62,13 +62,13 @@ std::string refusal(const SizeContext& c, const FrameData& f) {
 
 Bytes bytes(const FrameData& f) { return sizeof(SurfaceCamera) + f.view3d.lights * sizeof(light::LampRecord); }
 
-void put(const FrameData& f, U k, std::byte* to) {
+void put(const FrameData& f, U k, U light, U width, std::byte* to) {
   const auto& cameras = f.source->view->steps;
-  const SurfaceCamera camera = surface_camera(cameras[std::min<std::size_t>(k, cameras.size() - 1)], f.width, f.height);
+  const SurfaceCamera camera = surface_camera(cameras[std::min<std::size_t>(k, cameras.size() - 1)], f.width, f.height, (width - f.width) / 2);
   std::memcpy(to, &camera, sizeof camera);
   to += sizeof camera;
   // The step's own light, exposed as the step has it, with the width that the scene gives the lamp.
-  const StepUniforms& step = f.view3d.steps.at(k);
+  const StepUniforms& step = f.view3d.steps.at(light);
   for (U l = 0; l < f.view3d.lights; ++l) {
     const auto& d = step.lightDir[l];
     const auto& e = step.lightE[l];
@@ -125,7 +125,17 @@ void register_lit_kind(Registry& r) {
   k.inputs = {view->inputs.at(0), seen, shares};
   k.params = view->params, k.output = view->output;
   k.ids = view->ids, k.reuse = view->reuse;
+  NodeKind wide = k;
   require(r.add_kind(std::move(k), &error));
+  const NodeKind* surfaces = r.kind(kWideSurfaces);
+  wide.id = kWideLit;
+  wide.stage = surfaces->stage, wide.conversion = surfaces->conversion;
+  wide.output = as_port(lit_step::Seen);
+  ParamDecl lit_as;
+  lit_as.name = "light", lit_as.type = ParamType::U32;
+  wide.params.push_back(lit_as);
+  wide.ids = false, wide.reuse = surfaces->reuse;
+  require(r.add_kind(std::move(wide), &error));
 }
 
 }  // namespace palladion::render::view3d

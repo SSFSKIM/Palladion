@@ -11,6 +11,7 @@
 // The nodes reach it through the opened scene (FrameData::package, made with the frame's context), never through the
 // frame's description: a frame's data holds only what changes per frame (its leaves).
 #pragma once
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -36,12 +37,12 @@ struct SurfaceKey {
 /// One surface, lowered.
 struct Surface {
   SurfaceKey key;
-  ir::Hash outputs_hash;  // kind.h's outputs_hash(key.outputs), the node's `outputs` parameter
   std::uint32_t leaf_count = 0;
   std::shared_ptr<const expr::Lowered> lowered;
   std::vector<std::uint32_t> tape;       // Tape: the tape's words (tape.h); empty with `tape_error`
   std::vector<std::uint32_t> constants;  // Kernel: the hoisted constants' f32 bits, in Lowered::constants order
   ir::Hash structure;                    // Lowered::structure
+  std::uint32_t kernel = 0;              // its index in Package::structures()
   std::uint64_t operations = 0;          // Kernel: operations a sample (operations_of), the evaluate pass's cost count
   std::uint64_t tape_operations = 0;     // Tape: tape instructions a sample runs (tape_operations)
   std::string error;                     // the lowering refused it (then nothing above but the key is set)
@@ -57,15 +58,27 @@ class Package {
                                              std::vector<SurfaceKey> keys);
   /// The surfaces of all of them, each once: what one registry takes for a job over several packages.
   static std::shared_ptr<const Package> join(std::span<const std::shared_ptr<const Package>> packages);
-  /// The surface the node's (kernel, outputs) parameters name, or null.
-  const Surface* find(const ir::Hash& kernel, const ir::Hash& outputs) const;
+  /// The surface of a draw's kernel and ordered outputs, or null.
+  const Surface* find(const ir::Hash& kernel, std::span<const std::uint32_t> outputs) const;
   const std::vector<Surface>& surfaces() const { return surfaces_; }
   /// Distinct structures, in first-use order (the Kernel evaluator's kernels).
   const std::vector<ir::Hash>& structures() const { return structures_; }
 
  private:
   std::vector<Surface> surfaces_;
-  std::map<std::pair<ir::Hash, ir::Hash>, std::size_t> index_;
+  // Asked for every surface of every frame: by the key's own parts, so that asking copies nothing.
+  struct Before {
+    using is_transparent = void;
+    using Parts = std::pair<const ir::Hash&, std::span<const std::uint32_t>>;
+    static Parts parts(const SurfaceKey& k) { return {k.kernel, k.outputs}; }
+    static const Parts& parts(const Parts& p) { return p; }
+    bool operator()(const auto& a, const auto& b) const {
+      const auto &x = parts(a), &y = parts(b);
+      if (const auto c = x.first <=> y.first; c != 0) return c < 0;
+      return std::ranges::lexicographical_compare(x.second, y.second);
+    }
+  };
+  std::map<SurfaceKey, std::size_t, Before> index_;
   std::vector<ir::Hash> structures_;
 };
 

@@ -343,6 +343,15 @@ class Engine::FixedCapacities final : public graph::CapacityTable {
   Sized at() const { return at_; }
   bool older() const { return older_; }  // whether an earlier request made anything that was read larger
   bool may_shrink() const { return spared_ || older_; }
+  // Whether frames have since shown a need that half the room to spare doesn't hold, or that a first frame's guess
+  // doesn't. The other half is for what this one needs beyond them. Read once its walk has ended.
+  bool outgrown() const {
+    return std::ranges::any_of(read_, [&](const auto& r) {
+      const auto& [id, was] = r;
+      const auto now = at_.own ? of_.own(id) : of_.get(id);
+      return now && (!was || *now > *was + (at_.bare ? 0 : *was / 200 * spare_ + *was % 200 * spare_ / 200));
+    });
+  }
   void shrink() {
     if (spared_) at_.bare = true, spared_ = false;
     else use_own();
@@ -483,6 +492,7 @@ struct Engine::AttRt {
   };
   std::unique_ptr<Replacement> replacement;
   std::vector<std::shared_ptr<const graph::Instance>> rounds;
+  std::shared_ptr<const FixedCapacities> sizes;  // what the first round's instance was sized with
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::shared_ptr<UnitTrack>> tracks;  // (round, unit)
   std::map<std::pair<std::uint32_t, std::uint32_t>, FrameId> frames;                    // (round, unit)
   std::set<FrameId> noLoan;  // of those, the ones admitted without a loan
@@ -1040,10 +1050,10 @@ bool Engine::reclaimFreed(const gpu::Reclaimed& r) {
   return r.freed() > 0;
 }
 
-// The growth seam: what a continuing unit asks its frame to grow by, judged on the graph (graph::growth; N2's
-// Frame::shortfall when its row lands, with Frame::grow(graph)). The placement token's span opens here, at the dry run;
-// today the core's order alone keeps it (one unit per frame, a retry round's placement after the previous round's),
-// which the model checks ("placement"), so the engine counts a contention at the placement call rather than waiting.
+// The growth seam: what a continuing unit asks its frame to grow by, judged on the graph (graph::growth, which counts
+// the stream regions the frame lacks, too). The placement token's span opens here, at the dry run; today the core's
+// order alone keeps it (one unit per frame, a retry round's placement after the previous round's), which the model
+// checks ("placement"), so the engine counts a contention at the placement call rather than waiting.
 std::uint64_t Engine::growthFor(const graph::Unit& unit, gpu::Frame& frame) { return graph::growth(unit, frame); }
 
 void Engine::learnCapacity(const graph::CapacityId& id, std::uint64_t demand) { capacities_->learn(id, demand); }
@@ -1562,10 +1572,15 @@ void Engine::dispatch(Effect e) {
         const auto att = atts_.find(e.att);
         const auto job = jobs_.find(e.job || att == atts_.end() ? e.job : att->second->job);
         first = job != jobs_.end() && job->second->job.spec.cls == Class::Edit;
+        if (att != atts_.end()) e.stream = att->second->stream, e.pos = att->second->pos;  // not every effect names them
       }
       {
         std::lock_guard l(pM_);
-        pq_[first ? 0 : 1].push_back(std::move(e));
+        std::deque<Effect>& q = pq_[first ? 0 : 1];
+        const auto at = e.kind == Effect::Kind::Submit ? q.end() : std::ranges::find_if(q, [&](const Effect& o) {
+          return o.kind != Effect::Kind::Submit && o.stream == e.stream && o.pos > e.pos;
+        });
+        q.insert(at, std::move(e));
       }
       pCv_.notify_one();
       return;
@@ -1689,10 +1704,10 @@ bool Engine::keeps(const AttRt& a, Key key, const graph::ProductRequest& r, bool
   JobRt& j = *jobs_.at(a.job);
   JobRt::Picks& picks = j.picks[{a.stream, a.pos}];
   const auto pick = picks.keep.find(key);
-  const auto before = std::ranges::find(keptBefore_, key, &std::pair<Key, Where>::first);
-  const bool again = before != keptBefore_.end() && before->second != at;
+  const auto before = keptAt_.find(key);
+  const bool again = before != keptAt_.end() && before->second->second != at;
   if (again && pick == picks.keep.end()) {
-    const auto& [job, stream, pos] = before->second;
+    const auto& [job, stream, pos] = before->second->second;
     ++(jobs_.at(job)->described.contains({stream, pos}) ? j.keptAsks.live : j.keptAsks.gone);
   }
   bool keep = false;
@@ -1708,15 +1723,18 @@ bool Engine::keeps(const AttRt& a, Key key, const graph::ProductRequest& r, bool
   }
   picks.keep[key] = keep;
   if (keep) {
-    if (before != keptBefore_.end()) keptBefore_.erase(before);
-    keptBefore_.emplace_back(key, at);
+    if (before != keptAt_.end()) keptBefore_.erase(before->second);
+    keptAt_[key] = keptBefore_.emplace(keptBefore_.end(), key, at);
     trimKept();
   }
   return keep;
 }
 
 void Engine::trimKept() {
-  while (keptBefore_.size() > std::max(kKeptBefore, 2 * wants_.size())) keptBefore_.pop_front();
+  while (keptBefore_.size() > std::max(kKeptBefore, 2 * wants_.size())) {
+    keptAt_.erase(keptBefore_.front().first);
+    keptBefore_.pop_front();
+  }
 }
 
 void Engine::dropWants(JobRt& j, const Where& at) {
@@ -2074,14 +2092,26 @@ void Engine::execSched(const Effect& e) {
     }
     case Effect::Kind::Admit: {
       gpu::Reservation res;
+      std::shared_ptr<const FixedCapacities> sizes;
       const auto unitKey = std::make_tuple(e.att, e.round, e.unit);
       {
         std::lock_guard l(eM_);
         auto it = atts_.find(e.att);
         if (it == atts_.end() || e.round >= it->second->rounds.size()) return;
+        if (e.mayOutgrow) sizes = it->second->sizes;
         res = it->second->rounds[e.round]->units[e.unit].reservation;
         // A re-ask after a Wait presents that refusal's lineage (a replay with noLoan has another shape: an arrival).
         if (auto lin = admitLineage_.find(unitKey); lin != admitLineage_.end()) res.retryOf = lin->second;
+      }
+      // Its sizes were read when the window reached it, which can be a whole window of frames ago.
+      if (sizes && sizes->outgrown()) {
+        Event o;
+        o.kind = Event::Kind::Admitted;
+        o.req = e.req;
+        o.att = e.att;
+        o.outgrown = true;
+        post(o);
+        return;
       }
       // A replay after an unwind its sibling's refusal caused takes no loan (Reservation::noLoan; the core's mark).
       res.noLoan = e.noLoan;
@@ -2434,7 +2464,7 @@ void Engine::execPool(const Effect& e) {
         d.text = desc->name;
         std::vector<Key> wants;
         if (refusal.empty())
-          for (const ir::Hash& key : sharedKeys(*desc, preset.get(), epoch)) wants.push_back(keyOf(key));
+          for (const ir::Hash& key : sharedKeys(*desc, desc->preset ? desc->preset.get() : preset.get(), epoch)) wants.push_back(keyOf(key));
         {
           std::lock_guard l(eM_);
           if (!in.job->ended) {
@@ -2655,7 +2685,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
         c.canonical = ds.canonical.get();
         c.plan = ds.plan.get();
         c.registry = j.job.registry;
-        c.preset = j.job.preset.get();
+        c.preset = ds.preset ? ds.preset.get() : j.job.preset.get();
         c.resolver = rt->resolver.get();
         rt->chooser = std::make_unique<ViewsChooser>(severalSteps(c));
         c.chooser = rt->chooser.get();
@@ -2759,7 +2789,8 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
     if (e.lastAsk) of = {.own = true, .bare = true};  // a refusal of this one ends the job
     sized = of;
   }
-  FixedCapacities fixed(*capacities_, options_.capacityMargin, sized);
+  const auto sizes = std::make_shared<FixedCapacities>(*capacities_, options_.capacityMargin, sized);
+  FixedCapacities& fixed = *sizes;
   ctx.capacities = &fixed;
   {
     Builders& own = builders();
@@ -2843,6 +2874,7 @@ gpu::RoomTicket Engine::buildInstance(const Effect& e, bool retry, Event& d) {
         a.rounds.push_back(inst);
       } else {
         a.rounds.assign(1, inst);  // a fresh instantiation (a re-resolution starts it again)
+        a.sizes = sizes;
         a.tracks.clear();
         a.frames.clear();
       }

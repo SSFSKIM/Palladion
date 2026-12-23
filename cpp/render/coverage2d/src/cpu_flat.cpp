@@ -30,6 +30,23 @@ Point eval(const Point* q, int npts, float t) {
   return {a * q[0].x + b * q[1].x + c * q[2].x + d * q[3].x, a * q[0].y + b * q[1].y + c * q[2].y + d * q[3].y};
 }
 
+// The end of chord i of k. A chord between two points of a curve lies on its inner side, so chords between points of it
+// alone would leave a shape's edge too far in, everywhere. The inner ends are therefore moved out against the curve's
+// second difference, by what makes the area between the curve and the chords beside them nothing: two thirds of how far a
+// chord is from its curve and more, as the first and the last point stay; of two or three chords all of it, and a rest
+// remains. The weights of the control points stay positive, so that the end lies in their hull, and a chord is a sum of
+// their differences with weights that are positive too (bin.cpp's bounds stand on both).
+Point chord_end(const Point* q, int npts, int i, int k) {
+  const float t = float(i) / float(k), n = float(k);
+  const Point p = eval(q, npts, t);
+  const float c = 1.f / (k < 4 ? (4.f * n) * n : (6.f * n) * (n - 1.f));
+  const Point a{(q[0].x - 2.f * q[1].x) + q[2].x, (q[0].y - 2.f * q[1].y) + q[2].y};
+  if (npts == 3) return {p.x - c * a.x, p.y - c * a.y};
+  const Point b{(q[1].x - 2.f * q[2].x) + q[3].x, (q[1].y - 2.f * q[2].y) + q[3].y};
+  const float w = 3.f * c, s = 1.f - t;
+  return {p.x - w * (s * a.x + t * b.x), p.y - w * (s * a.y + t * b.y)};
+}
+
 bool less(Point a, Point b) { return a.x < b.x || (a.x == b.x && a.y < b.y); }
 // Halves first, so points near float's limit do not overflow; for normal floats this equals
 // 0.5 * (a + b) exactly (halving is exact, and the sum is rounded once either way).
@@ -59,7 +76,7 @@ void emit(const Point* q, int npts, float tol, const Bounds* view, int depth, st
     if (out.size() + size_t(n) > kMaxCurveSegments)
       throw std::length_error("curve: more than 2^22 segments within the tolerance");
     int k = int(n);
-    for (int i = 1; i < k; ++i) out.push_back(eval(q, npts, float(i) / float(k)));
+    for (int i = 1; i < k; ++i) out.push_back(chord_end(q, npts, i, k));
     out.push_back(q[npts - 1]);  // the curve's own endpoint, never evaluated
     return;
   }

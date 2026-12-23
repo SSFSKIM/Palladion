@@ -76,7 +76,7 @@ class LastScene {
  public:
   using Workers = std::shared_ptr<source::SceneWorkers>;
   Workers get(std::uint32_t package, const ChunkPackage& from,
-              const std::shared_ptr<const render::exprnodes::Package>& formulas) {
+              const source::Brought& brought) {
     std::promise<Workers> opened;
     std::shared_future<Workers> scene;
     bool here = false;
@@ -86,7 +86,7 @@ class LastScene {
       scene = scene_;
     }
     if (here) try {
-        opened.set_value(std::make_shared<source::SceneWorkers>(opened_scene(from.file), formulas));
+        opened.set_value(std::make_shared<source::SceneWorkers>(opened_scene(from.file), brought));
       } catch (...) {
         opened.set_exception(std::current_exception());
       }
@@ -101,7 +101,9 @@ class LastScene {
 
 class LoopChunks final : public ChunkPath {
  public:
-  explicit LoopChunks(const ChunkAsk& a) : a_(a), by_(a.q, a.job, a.settings, LoopRequest::For::Video), g_(by_.g) {
+  explicit LoopChunks(const ChunkAsk& a)
+      : a_(a), by_(a.q, a.job, a.settings, LoopRequest::For::Video, nullptr,
+                   std::ranges::any_of(a.packages, [](const ChunkPackage& p) { return p.facts.draws_3d; })), g_(by_.g) {
     m_.format = video_format(a.packages[0].facts.rate, *by_.preset->table.settings, a.job);
     m_.format.bits = a.bits;
     m_.stream = a.sink == "hardware" ? hardware_stream() : readback_stream();
@@ -113,7 +115,7 @@ class LoopChunks final : public ChunkPath {
     m_.colour_config = render::frame::colour_configuration_hash();
     m_.backend = gpu::backendName(g_.device->facts().backend);
     m_.device = by_.device;
-    m_.shutter = by_.shutter;
+    m_.blur = by_.blur;
     by_.warm();  // a plan's, beside the frames' keys
 #ifdef PLD_LOOP_ENCODER
     std::string later;  // a draw asks again, and says why there is none
@@ -180,7 +182,7 @@ class LoopChunks final : public ChunkPath {
     media::LoopEncoderOptions o;
     o.format = m_.format;
     o.ring = std::max(LoopRequest::window() + kEncoderDepth, kStripsRing);
-    o.strips = true;  // of a 4K picture; a smaller one stays whole
+    o.strips = true;  // from 1080p up; a smaller picture stays whole
     o.host = g_.host;
     return o;
   }
@@ -256,8 +258,8 @@ class LoopChunks final : public ChunkPath {
         source::Shot s;
         if (a_.packages.size() > 1) s.name = of.file.path.string();
         s.duration = of.facts.frames;
-        s.open = [scenes = scenes_, package = f.package, of, formulas = order.plans[f.package]->formulas] {
-          return scenes->get(package, of, formulas);
+        s.open = [scenes = scenes_, package = f.package, of, brought = order.plans[f.package]->brought] {
+          return scenes->get(package, of, brought);
         };
         shots.push_back(std::move(s));
         out.packages.push_back(f.package);
@@ -267,8 +269,8 @@ class LoopChunks final : public ChunkPath {
       s.keys.insert(s.keys.end(), f.keys.begin(), f.keys.end());
     }
     source::FilmSource::With with;
-    with.registry = by.registry, with.preset = by.preset, with.store = engine.residents();
-    with.roots = {{kind}, false, false};
+    with.registry = by.registry, with.preset = by.preset, with.flat = by.flat, with.store = engine.residents();
+    with.roots = {{kind}, false, false, by_.drawing.two_views};
     with.kept = g_.overlay;
     out.source = std::make_shared<source::FilmSource>(std::move(shots), std::move(with));
     // Where each file's frames came from: a run of equal frames is drawn at its first.
@@ -281,16 +283,16 @@ class LoopChunks final : public ChunkPath {
     return out;
   }
 
-  // The formulas of every package that files are made of, for the one registry a job has.
-  static std::shared_ptr<const render::exprnodes::Package> formulas_of(const ChunkOrder& order) {
-    std::vector<std::shared_ptr<const render::exprnodes::Package>> all;
+  // What every package that files are made of brings, for the one registry a job has.
+  static source::Brought brought_by(const ChunkOrder& order) {
+    std::vector<source::Brought> all;
     for (const PackagePlan& p : order.plans)
-      if (p) all.push_back(p->formulas);
-    return all.size() == 1 ? all[0] : render::exprnodes::Package::join(all);
+      if (p) all.push_back(p->brought);
+    return source::join(all);
   }
 
   void drawn(const ChunkOrder& order, ChunkCounts& out) {
-    const LoopRequest::Making by = by_.make(formulas_of(order));
+    const LoopRequest::Making by = by_.make(brought_by(order));
     if (a_.sink == "hardware") hardware(order, by, out);
     else readback(order, by, out);
   }

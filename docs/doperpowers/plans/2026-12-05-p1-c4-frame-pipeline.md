@@ -96,3 +96,4 @@ For `M0`'s judgement to count as evidence of the built engine, one more shot, no
 ## Progress
 
 - 2026-12-23: the list above, from the code and the gate's jobs. The aim raised by the owner; the camera's page agreed after three drafts; `M0`'s prototype draws stand-ins (layers, a leaning floor, a traced well, shutter, lens, finish); `M1` under way on `c4/fixtures-on-loop`. Nothing is built in the engine.
+- 2026-12-23, later: `M0` drawn from `cinematic-2d`'s layers, whole and with each part left out; what it showed is in the camera's page, the source in `spikes/c4-camera`. It goes to the owner in `cinematic-2d`'s set, with the question whether to build all four. `M1` is done but for its run on Metal, which waits for the mini; an independent review found nothing to fix.

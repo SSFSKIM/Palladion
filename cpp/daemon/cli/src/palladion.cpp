@@ -27,8 +27,9 @@
 //
 // BLUR is [--shutter-angle DEGREES] [--shutter-steps N]. --shutter-angle draws motion blur of that shutter length, 1 to
 // 360 degrees: 180 is a film camera's, 360 the whole frame. --shutter-steps, 1 to 8, asks for plain steps instead, for
-// whoever wants a certain number of them: over the angle, or over 180 degrees with none given. Neither, or one step, is
-// no blur.
+// whoever wants a certain number of them: over the angle, or over 180 degrees with none given. One step is no blur. With
+// neither, master and chunks of a finished preset (master-1080p, master-4k) draw the frames that have 3D in them with 180
+// degrees, what lies over the 3D included, where the frame loop draws them on Linux. All else is sharp.
 //
 // render writes raw frames to DIR/frames/ and DIR/frames.json (default <package>.render/).
 // Each entry of frames.json names its frame, file, frame_key, render_key and BLAKE3 (with "same_as" for a
@@ -61,6 +62,8 @@
 // (ipc/frame_path.h). --cache-write asks for the present one, whose frame cache it fills.
 // frame, sheet and storyboard go by that rule too, and leave the present renderer's keys and cache to render and keys: on
 // Linux the render_key that frame prints is the loop's, and keys gives the same with PALLADION_FRAME_PATH=loop alone.
+// A package with something that only the loop draws (a gradient, a group that shows as one, ...) is the loop's in all of
+// these with the variable unset, on a Mac too.
 // chunks is a worker's half of master: it encodes into DIR the chunks of the video that start in
 // frames A to B - 1 (default: all), so ranges that meet cover every chunk once wherever they are
 // cut, and prints {"chunks", "made", "frames", "drawn", "seconds", "package_hash", "renderer", "bits"}. It keeps no
@@ -158,7 +161,8 @@ const char* kUsageText =
     "       palladion daemon start|stop|status [--wait SECONDS]\n"
     "LOOK:  [--look film|vivid|soft] how 3D light becomes colour (default: each scene's own); flat 2D colours are the same in all\n"
     "BLUR:  [--shutter-angle DEGREES] motion blur of that shutter length, 1 to 360 (360: the whole frame)\n"
-    "       [--shutter-steps N] plain steps, 1 to 8, for a certain number of them (over 180 degrees without an angle)\n";
+    "       [--shutter-steps N] plain steps, 1 to 8, for a certain number of them (over 180 degrees without an angle);\n"
+    "       1: no blur. With neither, frames with 3D have 180 degrees in a video of a master preset on Linux, and nothing else has any\n";
 
 struct Usage : std::runtime_error {
   using std::runtime_error::runtime_error;
@@ -398,7 +402,8 @@ int render(cli::Client& c, const Args& a) {
   const std::vector<std::int64_t> frames = a.frames.empty() ? std::vector<std::int64_t>{} : frame_list(a.frames);
   flatbuffers::FlatBufferBuilder b;
   b.Finish(W::CreateRenderRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(), settings(b, a),
-                                        out.c_str(), &frames, a.reuse, a.entity, package_hash(a).c_str(), a.cache));
+                                        out.c_str(), &frames, a.reuse, a.entity, package_hash(a).c_str(), a.cache,
+                                        palladion::daemon::ipc::renderer_from_env().c_str()));
   const cli::Reply reply = c.call("render", bytes(b));
   const auto* r = reply_as<W::RenderReply>(reply);
   const bool ok = print_outcome(r->outcome());
@@ -445,7 +450,7 @@ int keys(cli::Client& c, const Args& a) {
                              : W::CreateFrameDescriptor(b, 0, b.CreateString(d.anchor),  // its length: a NUL is kept
                                                         d.end ? W::FrameEdge::End : W::FrameEdge::Start, d.offset));
   b.Finish(W::CreateKeysRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(), settings(b, a),
-                                      &frames, package_hash(a).c_str()));
+                                      &frames, package_hash(a).c_str(), palladion::daemon::ipc::renderer_from_env().c_str()));
   const cli::Reply reply = c.call("keys", bytes(b));
   const auto* r = reply_as<W::KeysReply>(reply);
   if (!print_outcome(r->outcome())) return kError;

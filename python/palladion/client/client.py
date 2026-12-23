@@ -743,6 +743,7 @@ def decode_measure(payload: bytes) -> list[Measurement]:
 # (Welcome, Queued, Started, Result: a few KiB), so a peer still sending past it is not
 # answering the stop.
 _LAST_READ = 64 << 10
+_DRAWS_WITH = "palladiond: drawing with the package's shaders "  # cpp/daemon/jobs/src/loop_request.cpp
 
 
 def _above_stdio(fd: int) -> int:
@@ -991,6 +992,19 @@ class Client:
             return self._log_path().read_text(errors="replace")[-2000:].strip()
         except OSError:
             return "(no log)"
+
+    def _lost_the_gpu(self) -> str:
+        """Where the daemon that just went away wrote that its GPU was lost: that, and the shaders of the
+        author's that it drew with, which may have asked too much of it."""
+        drew = lost = ""
+        for line in self._log_tail().splitlines():
+            if ": serving build " in line:
+                drew = lost = ""
+            if line.startswith(_DRAWS_WITH):
+                drew = f" while it drew with the shaders {line[len(_DRAWS_WITH):]}"
+            if line.startswith("[gpu] device lost: "):
+                lost = line
+        return f"; it lost the GPU{drew} ({lost})" if lost else ""
 
     def _handshake(self, sock: socket.socket) -> bool | None:
         """True when connected; False when the daemon vanished mid-handshake; None when
@@ -1244,10 +1258,11 @@ class Client:
                                 "sending it again")
                     continue
                 died_running.append(dead)
+                lost = self._lost_the_gpu()
                 if (len(died_running) == 1 and self.replay and job in self.replayable and not e.withdrawn
                         and not e.turned):
                     self.report(f"palladiond pid {dead} went away while running job {job}, which may have executed; "
-                                "the job is replayable, so running it again")
+                                f"the job is replayable, so running it again{lost}")
                     continue
                 self.connect()  # the daemon others need; its start is reported
                 if len(died_running) > 1:
@@ -1260,7 +1275,7 @@ class Client:
                     why = "this client does not replay jobs"
                 else:
                     why = "the job is not replayable"
-                raise DaemonDied(f"palladiond pid {dead} went away while running job {job}; not run again: {why}; "
+                raise DaemonDied(f"palladiond pid {dead} went away while running job {job}{lost}; not run again: {why}; "
                                  f"see {self._log_path()}") from None
 
     def _await(self, job: str, request: int, deadline: float | None, queue_timeout: float | None,

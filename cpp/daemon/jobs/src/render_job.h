@@ -57,6 +57,12 @@ struct LoopRefusal : JobError {
   bool of_bits;           // no encoder for a stream of 10 bits, by either renderer: one of 8 may do
 };
 
+/// The other way round, where nobody named a renderer: the package is the loop's (frame_keys.h's loop_only). Thrown before
+/// the present renderer draws a frame of it.
+struct LoopOnly : JobError {
+  using JobError::JobError;
+};
+
 /// The present renderer's device, created by the first job that needs it. JobError in a daemon of the frame loop alone,
 /// whose device is loop_request.cpp's.
 Gpu& gpu();
@@ -72,6 +78,10 @@ bool loop_draws_pictures();
 /// The queue's answer for the videos' jobs: Now while the loop makes one, ahead of whose frames it draws pictures, and Soon
 /// where the next one is expected to be the loop's.
 Beside loop_beside();
+/// A new daemon's first job: opens the loop's device beside it, with the registry and the pipelines that a preview draws with,
+/// where this daemon's pictures are the loop's. A request that draws meanwhile waits for what is under way. What fails is
+/// dropped, and the first request that draws meets it again.
+void open_ahead(const std::filesystem::path& cache_root, std::string_view build_id);
 void loop_makes_videos(bool);  // who made the last one, or began to: the expectation. At first what the platform's default is.
 std::uint32_t backend_errors(Gpu& g);
 /// Whether the backend reported an error since `before`; then every renderer is dropped (jobs.cpp says why).
@@ -80,6 +90,9 @@ bool drop_renderers_on_backend_errors(Gpu& g, std::uint32_t before);
 void refuse_on_backend_errors(Gpu& g, std::uint32_t before, const char* job);
 
 std::string preset_name(const W::RenderSettings* s);
+/// Whether the preset is a finished video's, and not a quick look's. Where the request does not say, a finished video's
+/// samples have 10 bits, and its frames of 3D motion blur (owner's rulings, 2026-12-22).
+bool finished(const W::RenderSettings* s);
 std::string overlay_name(const W::RenderSettings* s);  // as asked for: empty where it was not
 void require_drawable(const W::RenderSettings* s, const std::array<double, 2>& frame_size, bool by_loop = false);
 inline void require_drawable(const W::RenderSettings* s, const dl::PackageFrames& pkg, bool by_loop = false) {
