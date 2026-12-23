@@ -1,0 +1,149 @@
+"""Solids made from a flat outline: closed, their faces outwards, their volumes the formula's, their edges where they
+should be, and what cannot be made refused by name."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+
+import palladion as P
+from palladion.ir.diagnostics import DiagnosticError
+from palladion.three_d import outlines
+
+
+def solid(m):
+    """Its points in the scene, triangles and normals, all its parts together."""
+    parts = [s for s in m.get_family() if s.node is not None and not s.node.children]
+    points, triangles, normals, first = [], [], [], 0
+    for s in parts:
+        p, t, n = (np.asarray(a).reshape(-1, 3) for a in s.node.mesh)
+        q = np.array(s._point_groups(False)[0][0], float)
+        if s.node.parent is not None:
+            from palladion.mobject.frame import quaternion_matrix
+            R = quaternion_matrix(s.node.parent.rotation)
+            q, n = q @ R.T + np.array(s.node.parent.translation, float), n @ R.T
+        points.append(q), triangles.append(t.astype(int) + first), normals.append(n)
+        first += len(q)
+    return np.vstack(points), np.vstack(triangles), np.vstack(normals)
+
+
+def volume(m) -> float:
+    p, t, _ = solid(m)
+    a, b, c = (p[t[:, k]] for k in range(3))
+    return float((np.cross(a, b) * c).sum() / 6)
+
+
+def check(m) -> None:
+    """Every edge lies between two triangles that run it opposite ways, and every normal looks the way its triangles do."""
+    p, t, n = solid(m)
+    _, weld = np.unique((p / 1e-7).round(), axis=0, return_inverse=True)
+    w = weld.reshape(-1)[t]
+    w = w[(w[:, 0] != w[:, 1]) & (w[:, 1] != w[:, 2]) & (w[:, 2] != w[:, 0])]
+    edges = np.vstack([w[:, [0, 1]], w[:, [1, 2]], w[:, [2, 0]]])
+    k = edges.max() + 1
+    there, back = np.sort(edges[:, 0] * k + edges[:, 1]), np.sort(edges[:, 1] * k + edges[:, 0])
+    np.testing.assert_array_equal(there, back)
+    np.testing.assert_allclose(np.linalg.norm(n, axis=1), 1, atol=1e-6)
+    a, b, c = (p[t[:, j]] for j in range(3))
+    face = np.cross(b - a, c - a)
+    assert ((face[:, None] * n[t]).sum(-1) > -1e-9).all()
+
+
+GEAR = [(r * math.cos(a), r * math.sin(a)) for k in range(12) for r, a in
+        ((1, k * math.pi / 6 - .16), (1.25, k * math.pi / 6 - .1), (1.25, k * math.pi / 6 + .1), (1, k * math.pi / 6 + .16))]
+
+
+@pytest.mark.parametrize("outline, area", [
+    (lambda: P.Square(2), 4), (lambda: P.Circle(1), math.pi), (lambda: P.Annulus(.5, 1), math.pi * .75),
+    (lambda: [(0, 0), (3, 0), (3, 1), (1, 1), (1, 2), (0, 2)], 4), (lambda: P.Star(5), None), (lambda: GEAR, None),
+    (lambda: [(0, 0), (0, 2), (2, 0)], 2)], ids=["square", "circle", "ring", "L", "star", "gear", "clockwise"])
+@pytest.mark.parametrize("bevel", [0, .04])
+def test_an_outline_drawn_up(outline, area, bevel) -> None:
+    m = P.Extrusion(outline(), .5, bevel)
+    check(m)
+    if area is None:
+        area = abs(outlines.area(np.asarray(outline().get_vertices() if hasattr(outline(), "get_vertices") else GEAR, float)))
+    if not bevel:
+        assert volume(m) == pytest.approx(area * .5, rel=2e-3)
+    else:
+        assert area * .5 * .85 < volume(m) < area * .5
+    assert m.get_bottom()[1] == pytest.approx(solid(m)[0][:, 1].min(), abs=1e-6)
+    z = solid(m)[0][:, 2]
+    assert (z.min(), z.max()) == pytest.approx((0, .5))
+
+
+def test_it_stands_where_the_outline_is_and_in_its_colour() -> None:
+    m = P.Extrusion(P.Square(1, color=P.RED, fill_opacity=1).shift((3, 1, 2)), 2)
+    np.testing.assert_allclose(np.array(m.get_center(), float), (3, 1, 3), atol=1e-9)
+    assert m.get_color() == P.Cube(color=P.RED).get_color()
+
+
+def test_shapes_side_by_side_and_one_within_the_hole_of_another() -> None:
+    m = P.Extrusion(P.VGroup(P.Annulus(1, 2), P.Circle(.5), P.Square(1).shift((4, 0, 0))), 1)
+    check(m)
+    assert volume(m) == pytest.approx(math.pi * 3 + math.pi / 4 + 1, rel=2e-3)
+
+
+def test_a_depth_that_follows_a_value_stretches_it_up_from_its_plane() -> None:
+    t = P.ValueTracker(2)
+    m = P.Extrusion(P.Square(1), t.value)
+    from palladion.layout.ink import _Over  # noqa: F401  its numbers are the engine's; here its place is what is asked
+    assert [float(c) for c in m.node.translation] == [0, 0, 0]
+    assert float(np.asarray(m.node.mesh[0]).reshape(-1, 3)[:, 2].max()) == 1
+
+
+@pytest.mark.parametrize("make, said", [
+    (lambda: P.Extrusion([(0, 0), (1, 1), (1, 0), (0, 1)], 1), "cross.*a solid of each"),
+    (lambda: P.Extrusion([(0, 0), (1, 1), (2, 2)], 1), "no area"),
+    (lambda: P.Extrusion(P.Square(), 1, bevel=.6), "half its depth"),
+    (lambda: P.Extrusion(GEAR, 1, bevel=.3), "rounded by more than about 0.1"),
+    (lambda: P.Extrusion(P.Text("A"), 1), "letters"),
+    (lambda: P.Extrusion(P.Square(), P.ValueTracker(1).value, bevel=.1), "stretch the rounding"),
+    (lambda: P.Extrusion(P.Square().rotate(1, axis=P.UP), 1), "differ in z"),
+    (lambda: P.Extrusion(P.FunctionGraph(lambda x: x * P.ValueTracker(1).value), 1), "follow a value"),
+    (lambda: P.SolidOfRevolution(P.Circle(1), axis=P.UP), "both sides of the axis"),
+    (lambda: P.SolidOfRevolution(P.Circle(1).shift(2 * P.RIGHT), axis=P.UP, angle=7), "whole turn"),
+    (lambda: P.SolidOfRevolution(P.Square(), axis=(0, 1, 1)), "turn the solid")],
+    ids=["a bow tie", "a line", "a deep bevel", "a wide bevel", "letters", "a live depth", "a tilted one", "a live graph", "both sides",
+         "too far", "a slanted axis"])
+def test_what_cannot_be_made_is_refused(make, said) -> None:
+    with pytest.raises(DiagnosticError, match=said):
+        make()
+
+
+HALF = [(0, -1), (1, 0), (0, 1)]  # a double cone
+
+
+@pytest.mark.parametrize("make, want", [
+    (lambda a: P.SolidOfRevolution(HALF, angle=a), 2 * math.pi / 3),
+    (lambda a: P.SolidOfRevolution(P.Circle(.5).shift(2 * P.RIGHT), axis=P.UP, angle=a), 2 * math.pi**2 * 2 * .25),
+    (lambda a: P.SolidOfRevolution(P.Annulus(.2, .5).shift(2 * P.LEFT), axis=P.UP, angle=a), 2 * math.pi**2 * 2 * .21),
+    (lambda a: P.SolidOfRevolution([(0, 1), (2, 1)], axis=P.RIGHT, angle=a), 2 * math.pi),
+    (lambda a: P.SolidOfRevolution([(1, 3), (3, 3)], axis=P.RIGHT, angle=a, about_point=(0, 2, 0)), 2 * math.pi),
+    (lambda a: P.SolidOfRevolution(P.Arc(1, -P.PI / 2, P.PI), axis=P.UP, angle=a), 4 * math.pi / 3)],
+    ids=["a lathe", "a ring", "a hollow ring", "a line about x", "beside the origin", "a ball"])
+@pytest.mark.parametrize("angle", [P.TAU, 2.])
+def test_a_profile_turned(make, want, angle) -> None:
+    m = make(angle)
+    check(m)
+    assert volume(m) == pytest.approx(want * angle / P.TAU, rel=4e-3)
+
+
+def test_the_volume_under_a_graph() -> None:
+    graph = P.FunctionGraph(lambda x: 2 + np.sin(3 * x), x_range=(-1, 2))
+    m = P.SolidOfRevolution(graph, axis=P.RIGHT)
+    check(m)
+    x = np.linspace(-1, 2, 100001)
+    assert volume(m) == pytest.approx(math.pi * np.trapezoid((2 + np.sin(3 * x))**2, x), rel=2e-3)
+    assert len(m[0].node.mesh[0]) // 3 < 80_000
+
+
+def test_the_profile_turns_out_of_where_it_is_drawn() -> None:
+    line = P.Line((1, 1, 0), (3, 2, 0))
+    p = solid(P.SolidOfRevolution(line, axis=P.RIGHT, angle=1.))[0]
+    for corner in ((1, 1, 0), (3, 2, 0), (1, 0, 0), (3, 0, 0)):
+        assert np.linalg.norm(p - corner, axis=1).min() < 1e-9
+    turned = np.array((3, 2 * math.cos(1), 2 * math.sin(1)))
+    assert np.linalg.norm(p - turned, axis=1).min() < 1e-9

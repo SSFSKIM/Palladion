@@ -41,7 +41,9 @@ def _subject(kind: str, up: bool = False):
     elif kind == "grid":
         s, shown = Grid(Square(), Circle(), columns=2, column_gap=0.5), []
     else:
-        s = ParametricSurface(lambda u, v: (u, v, 0.0), u_range=(-1, 1), v_range=(-1, 1), resolution=(4, 4))
+        up_and_down = palladion.time() if kind == "wave" else 1.0
+        s = ParametricSurface(lambda u, v: (u, v, u * v * up_and_down), u_range=(-1, 1), v_range=(-1, 1),
+                              resolution=(4, 4))
         shown = _camera()
     if up:
         s.shift(2 * UP)
@@ -161,12 +163,16 @@ def test_a_warp_of_a_subject_with_no_points_of_its_own_is_refused_at_its_line_an
 @pytest.mark.parametrize("name", ["FadeTransform", "FadeTransformPieces"])
 def test_a_fade_transform_of_a_subject_whose_box_python_cannot_read_is_refused_at_its_line_and_its_form_builds(
         name, kind, pld_ir, tmp_path) -> None:
-    """A surface's box is the build's, and a laid-out row's is the layout's, which no measure
-    of this run answers: Python raised a bare TypeError reading it. Refused at the author's
-    line, naming the form that builds: the two faded by a shift given as numbers. The pieces
-    of a row are its items, each read where the animation starts, so they need no measure."""
+    """A laid-out row's box is the layout's, which no measure of this run answers, and a surface
+    that changes shape has no one box: Python raised a bare TypeError reading it. Refused at the
+    author's line, naming the form that builds: the two faded by a shift given as numbers. The pieces
+    of a row are its items, each read where the animation starts, so they need no measure; a surface
+    that stands still is measured by its points."""
     cls = getattr(palladion, name)
-    if name == "FadeTransformPieces" and kind != "surface":
+    if kind == "surface":
+        _builds(_played(kind, lambda a, b: cls(a, b)), pld_ir, tmp_path)
+        kind = "wave"
+    elif name == "FadeTransformPieces":
         return _builds(_played(kind, lambda a, b: cls(a, b)), pld_ir, tmp_path)
     line = _here() + 1
     message = _refused(_played(kind, lambda a, b: cls(a, b)), "SUBJECT_GEOMETRY_UNAVAILABLE", line)

@@ -11,7 +11,7 @@ import math
 import numpy as np
 import pytest
 
-from palladion import (UP, Circumscribe, CyclicReplace, Flash, FocusOn, Indicate, Rotate, Rotating, SpinInFromNothing,
+from palladion import (UP, Circumscribe, CyclicReplace, Flash, FocusOn, Indicate, Rotate, SpinInFromNothing,
                        Swap, Wiggle)
 from palladion.ir import schema_fb as fb
 from palladion.rate import smooth, there_and_back, wiggle
@@ -194,15 +194,6 @@ def _member_scene(make, *, owner=None, pose=None):
     s.add(box)
     s.timeline = make(a, b, box)
     return s
-
-
-@pytest.mark.parametrize("make", [lambda a, b, box: Rotate(a, 1.0, axis=UP),
-                                  lambda a, b, box: Rotating(a, 1.0, axis=C.RIGHT)],
-                         ids=["Rotate", "Rotating"])
-def test_a_turn_of_a_member_out_of_the_plane_is_refused(make) -> None:
-    with pytest.raises(NotImplementedError, match=r"turns <.*> out of the plane, drawn inside Owned: .*the compile "
-                                                  r"does not weigh that for a turn out of the plane yet"):
-        _member_scene(make).to_wire()
 
 
 @pytest.mark.parametrize("make", [lambda a, b, box: Wiggle(a), lambda a, b, box: SpinInFromNothing(a)],

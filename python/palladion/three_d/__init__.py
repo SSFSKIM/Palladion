@@ -2,8 +2,8 @@
 
 from .camera import Camera
 from .mesh import Mesh
-from .solids import Arrow3D, Box, Cone, Cube, Cylinder, Dot3D, Line3D, Prism, Sphere, Torus
+from .solids import Arrow3D, Box, Cone, Cube, Cylinder, Dot3D, Extrusion, Line3D, Prism, SolidOfRevolution, Sphere, Torus
 from .surface import ParametricSurface
 
-__all__ = ["Camera", "Mesh", "ParametricSurface", "Sphere", "Dot3D", "Box", "Cube", "Prism", "Cylinder", "Cone", "Torus", "Line3D",
+__all__ = ["Camera", "Mesh", "ParametricSurface", "Sphere", "Dot3D", "Box", "Cube", "Prism", "Cylinder", "Cone", "Torus", "Line3D", "Extrusion", "SolidOfRevolution",
            "Arrow3D"]

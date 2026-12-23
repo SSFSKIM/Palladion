@@ -1110,12 +1110,12 @@ def test_a_views_refusal_names_the_updaters_call(emitting):
     sq = Square(0.5)
 
     def tilt(m, dt):
-        m.rotate(dt, axis=C.UP)
+        m.apply_matrix([[1, dt], [0, 1]])
 
     sq.add_updater(tilt)
     with pytest.raises(NotImplementedError) as e:
         scene(sq, timeline=Sequential(Wait(0.5))).to_wire()
-    assert str(e.value).startswith("the updater tilt calls rotate at test_updater_emit.py:")
+    assert str(e.value).startswith("the updater tilt calls apply_matrix at test_updater_emit.py:")
     assert ".animate" not in str(e.value)
 
 

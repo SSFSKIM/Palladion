@@ -43,10 +43,11 @@ class Frame:
     and a uniform scale, for a turn about OUT where every owner above is turned only
     about OUT and scaled evenly in its plane (checked on the bases by `member_frame`; the
     compile refuses a clip that breaks it beside or before the turn, `Change.from_scene`),
-    and for a turn about another axis only where nothing above turns at all and every scale is
-    even (`_only_laid_out` on the bases, `uncollapsed` for the clips)."""
+    and for a turn about another axis, whose axis `spin.changes` takes in with the point, where
+    every scale above is even (`spin.even` on the bases, `Change.rigid` for the clips)."""
 
     def __init__(self, read=None):
+        self.read = read  # as `spin.changes` takes it
         self.W, self._t = (None, None) if read is None else read
 
     def vector(self, v) -> list:
@@ -79,25 +80,16 @@ def member_frame(node, captured: bool, what: str, subject, **checks):
 def _framed(node, handle, what: str, turns: bool, tilts: bool) -> Frame:
     """The frame of `node` (`member_frame`, captured when the animation starts), where a
     direct form's map can be written there; refused as the kernel refuses a member's
-    `.animate`, and beyond it where the compile cannot weigh the map yet (a turn out of
-    the plane, but of an item of upright containers) or this package cannot prove it keeps
-    a member on an in-world card."""
+    `.animate`, and beyond it where this package cannot prove it keeps a member on an
+    in-world card."""
     from palladion.mobject.embed import _card_above, _draws_flat
 
-    read = member_frame(node, True, what, handle, turns=turns)
+    read = member_frame(node, True, what, handle, turns=turns, spins=tilts)
     if read is None:
         return ROOT
     framed = _FRAMING.get()
     if framed is not None:
-        framed.append((node, handle, tilts))
-    if tilts and not _only_laid_out(node):
-        raise NotImplementedError(
-            f"{what} turns {handle!r} out of the plane, drawn inside {node.parent.type_name}: through the owner's "
-            "transform the turn is taken into the owner's coordinates as they stand when it starts, which holds only "
-            "while nothing stretches the owner unevenly, even in depth alone, before or beside it, and the compile "
-            "does not weigh that for a turn out of the plane yet: no form here turns a member out of the plane; "
-            "turn the owner, or turn the member before the timeline; an item of a Flex or Grid that is not turned "
-            "itself does turn")
+        framed.append((node, handle))
     card = _card_above(node)
     if card is not None and _draws_flat(node):
         raise NotImplementedError(f"{what} moves {handle!r}, drawn on the in-world plane of "
@@ -110,26 +102,9 @@ def _framed(node, handle, what: str, turns: bool, tilts: bool) -> Frame:
     return Frame(read)
 
 
-def _only_laid_out(node) -> bool:
-    """Whether nothing above `node` but layout containers draws it, none turned or stretched as
-    authored: a turn about any axis of the scene is then the same turn in its coordinates."""
-    from palladion.mobject.membership import _OWNER, _is_root
-    from palladion.mobject.values import fold, is_expr
-
-    n = node.parent
-    while n is not None and not _is_root(n):
-        turn = [fold(c) for c in (*n.current("rotation")[:3], n.current("angle"))]
-        size = [fold(c) for c in n.current("scale")]
-        if not getattr(getattr(n, _OWNER, None), "LAYS_OUT", False) or any(map(is_expr, (*turn, *size))) \
-                or any(turn) or not size[0] == size[1] == size[2] > 0:
-            return False
-        n = n.parent
-    return True
-
-
 @contextlib.contextmanager
 def framing():
-    """Collects `(node, handle, tilts)` of each member framed inside an owner while an
+    """Collects `(node, handle)` of each member framed inside an owner while an
     animation is set up at the hand-over (`HandOver._prepare`)."""
     framed: list = []
     token = _FRAMING.set(framed)
@@ -151,16 +126,10 @@ def uncollapsed(anim, compiler) -> None:
 
     what = type(anim).__name__
     where = f" at {anim.site[0]}:{anim.site[1]}" if anim.site is not None else ""
-    for node, handle, tilts in anim.__dict__.get("_framed", ()):
+    for node, handle in anim.__dict__.get("_framed", ()):
         n = node.parent
         while n is not None and not _is_root(n):
             inside = f"{n.type_name} {n.key or ''}".rstrip()
-            for w in (w for prop in ("angle", "rotation", "scale") for w in compiler.writers(n, prop)) if tilts else ():
-                if w is not anim and not compiler.before(anim, w):
-                    raise NotImplementedError(
-                        f"{what}{where} turns {handle!r} out of the plane inside {inside}, which {type(w).__name__} "
-                        "turns or sizes before it or beside it: the turn is written in the container's coordinates "
-                        "as authored. Turn the item first, or turn the container whole")
             held = compiler.held(n, "scale", at=anim)
             if held is not None and any(c == 0 for c in held):
                 raise NotImplementedError(
@@ -323,28 +292,6 @@ def about(M, cur, centre, factor=1.0) -> tuple:
     return tuple(out)
 
 
-def compose(q, cur) -> tuple:
-    """The quaternion `q ⊗ cur` (x, y, z, w): the turn `cur`, then `q`."""
-    qx, qy, qz, qw = q
-    cx, cy, cz, cw = cur
-
-    def dot(*pairs):
-        acc = 0.0
-        for a, b in pairs:
-            if not (_zero(a) or _zero(b)):
-                acc = add(acc, a * b)
-        return acc
-
-    return (dot((qw, cx), (qx, cw), (qy, cz), (_neg(qz), cy)),
-            dot((qw, cy), (qy, cw), (qz, cx), (_neg(qx), cz)),
-            dot((qw, cz), (qz, cw), (qx, cy), (_neg(qy), cx)),
-            dot((qw, cw), (_neg(qx), cx), (_neg(qy), cy), (_neg(qz), cz)))
-
-
-def _neg(v):
-    return 0.0 if _zero(v) else -1.0 * v
-
-
 def _zero(v) -> bool:
     return isinstance(v, (int, float)) and v == 0
 
@@ -353,5 +300,4 @@ def _one(v) -> bool:
     return isinstance(v, (int, float)) and v == 1
 
 
-__all__ = ["Frame", "ROOT", "own_scale", "scales_by_parts", "placed", "drawn", "captured_point", "turn_matrix", "about",
-           "compose"]
+__all__ = ["Frame", "ROOT", "own_scale", "scales_by_parts", "placed", "drawn", "captured_point", "turn_matrix", "about"]

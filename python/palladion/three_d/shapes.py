@@ -162,3 +162,115 @@ def rounded_box(x: float, y: float, z: float, bevel: float, steps: int):
     top = (len(b) - 1) * len(a)
     triangles = np.vstack([lattice(len(b), len(a)), lid[:, ::-1], lid + top])
     return Shape(points, _solid_triangles(points, triangles), normals.reshape(-1, 3))
+
+
+def _arc(steps: int) -> tuple[np.ndarray, np.ndarray]:
+    """Cosines and sines of a quarter turn in `steps`, its ends exact."""
+    a = np.linspace(0, math.pi / 2, steps + 1)
+    c, s = np.cos(a), np.sin(a)
+    c[-1], s[0], c[0], s[-1] = 0, 0, 1, 1
+    return c, s
+
+
+def _fill(loops: list, what: str):
+    from . import outlines
+
+    found = outlines.triangles(loops)
+    if not outlines.covers(loops, found):
+        raise ValueError(f"{what} touches or crosses itself")
+    return found
+
+
+def _strip(columns: np.ndarray, rows: int, width: int) -> np.ndarray:
+    """The triangles between pairs of columns (k x 2) of a sheet of `rows` x `width` points, outside on the right of the
+    columns' order as the next row lies above."""
+    i = (np.arange(rows - 1) * width)[:, None]
+    a, b = (i + columns[:, 0]).ravel(), (i + columns[:, 1]).ravel()
+    return np.stack([a, b, b + width, a, b + width, a + width], -1).reshape(-1, 3)
+
+
+def extruded(pieces: list, height: float, bevel: float, steps: int) -> Shape:
+    """`outlines.nested` pieces drawn up along z, from 0 to `height`, the edges of both ends rounded by `bevel`."""
+    from . import outlines
+
+    if bevel:
+        c, s = _arc(steps)  # from the wall to the flat end
+        rows = [*((bevel * (1 - a), bevel * (1 - b), a, -b) for a, b in zip(c[::-1], s[::-1])),
+                *((bevel * (1 - a), height - bevel * (1 - b), a, b) for a, b in zip(c, s))]
+    else:
+        rows = [(0.0, 0.0, 1.0, 0.0), (0.0, height, 1.0, 0.0)]
+    parts = []
+    for piece in pieces:
+        ends = [outlines.inset(line, bevel) if bevel else line.points for line in piece]
+        found = _fill(ends, "it")
+        flat = np.vstack(ends)
+        for z, up in ((0.0, -1.0), (height, 1.0)):
+            parts.append((np.column_stack([flat, np.full(len(flat), z)]), found if up > 0 else found[:, ::-1],
+                          np.tile((0.0, 0.0, up), (len(flat), 1))))
+        for line in piece:
+            smooth = line.smooth()
+            out = lambda t: np.stack([t[:, 1], -t[:, 0]], 1)  # noqa: E731
+            arrive, leave = out(line.arrive), out(line.leave)
+            both = arrive + leave
+            both /= np.linalg.norm(both, axis=1, keepdims=True).clip(1e-12)
+            # A corner stands twice, once for the side that comes and once for the one that goes.
+            twice = np.where(smooth, 1, 2)
+            at = np.repeat(np.arange(len(smooth)), twice)
+            comes = np.cumsum(twice) - twice
+            goes = comes + twice - 1
+            normal = np.empty((len(at), 2))
+            normal[comes] = np.where(smooth[:, None], both, arrive)
+            normal[goes] = np.where(smooth[:, None], both, leave)
+            points, normals = [], []
+            for by, z, a, up in rows:
+                q = (outlines.inset(line, by) if by else line.points)[at]
+                points.append(np.column_stack([q, np.full(len(q), z)]))
+                normals.append(np.column_stack([a * normal, np.full(len(q), up)]))
+            pairs = np.stack([goes, np.roll(comes, -1)], 1)
+            parts.append((np.vstack(points), _strip(pairs, len(rows), len(at)), np.vstack(normals)))
+    return Shape(*join(*parts))
+
+
+def revolved(line, holes: list, angle: float, n: int) -> Shape:
+    """A closed profile of (distance from z, height), material on its left, with the holes in it, turned about z by
+    `angle` from the x axis, `n` steps to a whole turn."""
+    whole = abs(angle - TAU) < 1e-9
+    k = n if whole else max(1, math.ceil(n * angle / TAU - 1e-9))
+    a = np.arange(k + 1) * angle / k
+    cos, sin = _ring(n) if whole else (np.cos(a), np.sin(a))
+    parts = []
+    for one in (line, *holes):
+        smooth = one.smooth()
+        on = np.abs(one.points[:, 0]) <= 1e-9
+        out = lambda t: np.stack([t[:, 1], -t[:, 0]], 1)  # noqa: E731
+        arrive, leave = out(one.arrive), out(one.leave)
+        both = arrive + leave
+        both /= np.linalg.norm(both, axis=1, keepdims=True).clip(1e-12)
+        smooth = smooth & ~on  # on the axis the two sides are the axis itself and the surface
+        first, second = np.where(smooth[:, None], both, arrive), np.where(smooth[:, None], both, leave)
+        m = len(on)
+        # Each side of the profile is a band of its own rows; a band along the axis has no width.
+        band = np.nonzero(~(on & np.roll(on, -1)))[0]
+        r = np.abs(np.stack([one.points[band], one.points[(band + 1) % m]], 1))[..., 0]
+        z = np.stack([one.points[band], one.points[(band + 1) % m]], 1)[..., 1]
+        nr = np.stack([second[band], first[(band + 1) % m]], 1)
+        P = np.stack([r[..., None] * cos, r[..., None] * sin, np.repeat(z[..., None], len(cos), -1)], -1)
+        N = np.stack([nr[..., 0, None] * cos, nr[..., 0, None] * sin, np.repeat(nr[..., 1, None], len(cos), -1)], -1)
+        start = np.arange(len(band)) * 2 * len(cos)
+        T = (lattice(2, len(cos))[None] + start[:, None, None]).reshape(-1, 3)
+        P = P.reshape(-1, 3)
+        parts.append((P, _solid_triangles(P, T), N.reshape(-1, 3)))
+    if not whole:
+        parts += [cut(line, holes, 0.0), cut(line, holes, angle)]
+    return Shape(*join(*parts))
+
+
+def cut(line, holes: list, angle: float, facing: float | None = None):
+    """The flat face of the profile that stands at `angle` round z: the start's looks back, the end's on."""
+    loops = [line.points, *(h.points for h in holes)]
+    found, q = _fill(loops, "it"), np.vstack(loops)
+    c, s = math.cos(angle), math.sin(angle)
+    points = np.column_stack([q[:, 0] * c, q[:, 0] * s, q[:, 1]])
+    back = facing is None and angle == 0.0 or facing is not None and facing < 0
+    normal = (s, -c, 0.0) if back else (-s, c, 0.0)
+    return points, found if back else found[:, ::-1], np.tile(normal, (len(q), 1))

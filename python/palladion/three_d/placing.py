@@ -9,11 +9,12 @@ them and reads the box through them."""
 from __future__ import annotations
 
 import math
+from typing import NamedTuple
 
 import numpy as np
 
 from palladion import expr as X
-from palladion.mobject.frame import Frame, add, affine_vector, authored, map_rows, matmul3, matrix_quaternion, mul
+from palladion.mobject.frame import Frame, add, affine_vector, authored, map_rows, matmul3, matrix_quaternion, mul, multiplied
 from palladion.mobject.values import fold, is_expr
 
 _TOL = 1e-12
@@ -26,23 +27,6 @@ def is_live(*values) -> bool:
 def numbers(node) -> bool:
     """Whether the node's turn and size are numbers, as the kernel's Frame needs them."""
     return not is_live(*node.current("rotation"), node.current("angle"), *node.current("scale"))
-
-
-def multiplied(a, b) -> list:
-    """The quaternion of turning by `b` and then by `a`."""
-    ax, ay, az, aw = a
-    bx, by, bz, bw = b
-
-    def total(*terms):
-        out = 0.0
-        for sign, p, q in terms:
-            out = add(out, mul(sign, mul(p, q)))
-        return out
-
-    return [total((1., aw, bx), (1., ax, bw), (1., ay, bz), (-1., az, by)),
-            total((1., aw, by), (-1., ax, bz), (1., ay, bw), (1., az, bx)),
-            total((1., aw, bz), (1., ax, by), (-1., ay, bx), (1., az, bw)),
-            total((1., aw, bw), (-1., ax, bx), (-1., ay, by), (-1., az, bz))]
 
 
 def matrix(q) -> np.ndarray:
@@ -119,38 +103,74 @@ def edit_live(node, L, about) -> None:
     node.rotation, node.angle, node.scale = tuple(q), 0.0, tuple(size)
 
 
-def live_box(node, points: np.ndarray, form=None) -> tuple[list, list]:
-    """The least and the greatest of x, y and z that an object reaches under a transform that holds expressions. `form`
-    says its hull exactly: `(z, disc, ball)` for each part of it, a disc of that radius across the axis at that height,
-    thickened by a ball. Without one it is the box of its points, which says nothing exact once it is turned."""
+class Hull(NamedTuple):
+    """What a solid's outline is made of, exactly: discs across its axis, `(z, radius, ball)` each, thickened by a ball;
+    or a box of these half sides, thickened by a ball."""
+
+    discs: tuple = ()
+    half: tuple | None = None
+    ball: float = 0.0
+
+
+def live_box(node, points: np.ndarray, hull: Hull | None = None) -> tuple[list, list]:
+    """The least and the greatest of x, y and z that an object reaches under a transform that holds expressions."""
     q, size, place = _state(node)
     turned = is_live(*q) or not q[3] or any(q[:3])
     M = matmul3(matrix(q) if turned else np.identity(3), np.diag(np.array(size, dtype=object)))
-    if form is None and turned and not _is_box(points):
+    if hull is None and turned:
         raise TypeError(f"{node.type_name}: its turn or its size follows a value, so where its edges are is known only as "
                         "the scene plays: read it by `.live`, as `mesh.live.get_center()`")
+    return box_under(M, place, hull or Hull(half=None), points)
+
+
+def box_under(M, place, hull: Hull, points=None) -> tuple[list, list]:
+    """The box of what `hull` says (or, where it says nothing, of `points`, under a map that turns nothing) under
+    `x -> M x + place`."""
     low, high = [], []
+    lo, hi = (points.min(0), points.max(0)) if not hull.discs and hull.half is None else (None, None)
+    half = hull.half if lo is None else tuple(float(c) for c in (hi - lo) / 2)
     for i in range(3):
         row = M[i]
-        if form is None:
-            lo, hi = points.min(0), points.max(0)
+        if half is not None:
             middle, reach = place[i], 0.0
             for j in range(3):
-                middle = add(middle, mul(row[j], float(lo[j] + hi[j]) / 2))
-                reach = add(reach, mul(abs(row[j]), float(hi[j] - lo[j]) / 2))
+                if lo is not None:
+                    middle = add(middle, mul(row[j], float(lo[j] + hi[j]) / 2))
+                reach = add(reach, mul(abs(row[j]), half[j]))
+            if hull.ball:
+                reach = add(reach, mul(hull.ball, _root(add(add(mul(row[0], row[0]), mul(row[1], row[1])),
+                                                            mul(row[2], row[2])))))
             low.append(add(middle, mul(-1.0, reach)))
             high.append(add(middle, reach))
             continue
         across = add(mul(row[0], row[0]), mul(row[1], row[1]))
         disc, ball = _root(across), _root(add(across, mul(row[2], row[2])))
-        ends = [(add(place[i], mul(row[2], z)), add(mul(d, disc), mul(b, ball))) for z, d, b in form]
+        ends = [(add(place[i], mul(row[2], z)), add(mul(d, disc), mul(b, ball))) for z, d, b in hull.discs]
         low.append(_least([add(m, mul(-1.0, r)) for m, r in ends], X.minimum))
         high.append(_least([add(m, r) for m, r in ends], X.maximum))
     return low, high
 
 
-def _is_box(points: np.ndarray) -> bool:
-    return bool(((points == points.min(0)) | (points == points.max(0))).all())
+def turned_box(handle, ops, captured: bool):
+    """The box of a solid, or of an object made of solids alone, as an `.animate` chain that turns has it so far (`ops`),
+    from where it stands when the animation starts; None for anything else."""
+    parts = [m for m in handle.get_family() if m.node is not None and not m.node.children]
+    if not parts or any(getattr(m, "_HULL", None) is None for m in parts):
+        return None
+    low = high = None
+    for m in parts:
+        cell = lambda row, col, n=m.node: n.read_world(4 * col + row, captured=captured)  # noqa: E731
+        M = np.array([[cell(i, j) for j in range(3)] for i in range(3)], dtype=object)
+        place = [cell(i, 3) for i in range(3)]
+        for op in ops:
+            if op[0] == "shift":
+                place = [add(a, b) for a, b in zip(place, op[1], strict=True)]
+            else:
+                M, place = matmul3(op[1], M), affine_vector(op[1], place, op[2])
+        lo, hi = box_under(M, place, m._HULL)
+        low = lo if low is None else [_least([a, b], X.minimum) for a, b in zip(low, lo)]
+        high = hi if high is None else [_least([a, b], X.maximum) for a, b in zip(high, hi)]
+    return low, high
 
 
 def _root(v):
@@ -164,11 +184,11 @@ def _least(values: list, of):
     return fold(out)
 
 
-def map_points(node, points: np.ndarray, form=None) -> list:
+def map_points(node, points: np.ndarray, hull: Hull | None = None) -> list:
     """The mesh's points in the coordinates its node is drawn in; under a live turn or size, two corners of its box."""
     if numbers(node):
         return Frame(node).map_groups([(points, (None, None, None))])
-    return [(np.array(live_box(node, points, form), dtype=object), (None, None, None))]
+    return [(np.array(live_box(node, points, hull), dtype=object), (None, None, None))]
 
 
 def edit(node, L, about, v) -> None:
