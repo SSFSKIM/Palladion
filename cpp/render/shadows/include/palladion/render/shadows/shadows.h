@@ -54,9 +54,8 @@ std::string group_of(const Rays&);  // "shared_rays.4.16"
 /// Adds the nodes of a frame that casts(), for the view at 3D step `step`; or, where nothing but lamps changes in the
 /// shutter and one view shows all of it, with `whole`: each lamp then casts from where it is at each moment. In order,
 /// kNodeLamps casting lamps each: engine.lit3d's list. `scenes`: rays::Scenes' nodes, of those there are and in that order.
-/// `opacity`: the most of any of these surfaces, where
-/// they are what is translucent (0 to 1): a thin veil asks fewer rays. Throws std::invalid_argument where that cannot be
-/// drawn.
+/// `opacity`: the most of any of these surfaces, where they are what is translucent (0 to 1): a thin veil asks fewer rays.
+/// Throws std::invalid_argument where that cannot be drawn.
 std::vector<graph::NodeRef> add_shares(graph::GraphBuilder&, const scene::FrameDescription&, graph::NodeRef surfaces,
                                        std::span<const graph::NodeRef> scenes, std::uint32_t step, bool whole, float opacity = 1);
 
