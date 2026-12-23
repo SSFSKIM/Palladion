@@ -16,6 +16,19 @@ All five hold on the Apple M1 Max (Metal 4) and on the Linux reference machine (
 
 **What counts as evidence (binding; the owner, 2026-12-23).** An acceptance scene is a sample of the work and never its target. A scene, video or file that was looked at, tuned on or fixed for while the work was built is a regression test and closes nothing. Whether a part is done is judged on new ones, first used once the part is built and frozen. If a new one makes the engine or the SDK change, it becomes a regression test too, and another new one takes its place. How many a part needs, and who writes them, its own plan says before the part is frozen; whoever builds the part does not see them earlier. This holds for every child here. `C3`'s twelve unseen lessons and `C11`'s split already work so. It governs samples of open-ended work (videos, looks, speed), not properties checked over a whole input space or against a formula (`A3`'s fixtures, random cases, a public suite).
 
+**New is not enough: the samples together stand for the goal (binding; the owner, 2026-12-23).** Phase 1's goal is that agents author and revise narrated videos mixing mathematics, 2D illustration, 3D and generated cuts. This table names the new sample that stands for each part. An empty cell means the part is unproven, and Phase 1's closing report says so. A kind of video that is not listed is unchecked, not covered. The rows are a first draft: the children fill them in, and Phase 1's steward keeps them.
+
+| Part of the goal | New sample | Still empty |
+|---|---|---|
+| Mathematics | `C3`'s twelve unseen lessons, across eight areas | – |
+| 2D illustration | – | a film in another style than `raindrop`, with gradients and soft effects |
+| 3D | the 3D light design's item 10, for light | imported models; many objects |
+| Generated cuts in a mixed video | – | one beyond `A1` (c) |
+| Revising a finished video | the revisions of `C3`'s lessons | a large revision of an illustrated or mixed film |
+| Subjects and styles beyond the owner's lessons | – | `A1`'s added video |
+
+`A1`'s added video is chosen to fill the most empty cells: for example a subject outside the owner's lessons that mixes illustration, 3D and a generated cut, and is then revised once in earnest.
+
 1. **A1 — Three real videos.** Agents author, from briefs:
    - (a) a narrated mathematics video of at least 8 minutes with real synthesized speech;
    - (b) a Kurzgesagt-style illustrated explainer of at least 3 minutes;
@@ -207,6 +220,7 @@ Dated rulings by the owner.
 | The look of 3D colour | the owner, to the advisor's session, on three curves: "Film contrast", with "i feel like vivid is great too; can we allow options?". So a video picks one of three named looks (film, vivid, soft), film by default; flat 2D colours are the same in all | 2026-12-22 |
 | How a 3D mathematics scene looks by default | the owner, to the advisor's session: "Clean on black": lit, coloured by height, on black, with no floor, staging or glow unless the author asks | 2026-12-22 |
 | Finished videos have 10 bits of colour | the owner, to the advisor's session, on dark skies and glows in both: "Yes, 10 bits". Finished presets only; quick looks stay at 8. A job that has 10 bits from the default and meets what the 10-bit path refuses falls back to 8 with a note | 2026-12-22 |
+| The samples together represent the goal | the owner, to the progress-explainer session: "표를 만들기" ("Make the table"): each part of the goal is given the new sample that stands for it, and an empty cell is recorded as unproven. Text: Parent-Level Acceptance | 2026-12-23 |
 | Acceptance scenes are samples, not targets | the owner, to the progress-explainer session, after asking whether the work was overfitting to its acceptance: "전체에 적용" ("Apply to all"), to this rule: scenes seen or fixed for during development serve as regression tests only; completion is judged on new scenes first used when the work is built; one that forces an engine change becomes a regression test and is replaced. For all of Phase 1, 3D light, the speed aims and `A1`'s videos named. Text: Parent-Level Acceptance, "What counts as evidence" | 2026-12-23 |
 | Speed aims by subject | the owner, to the progress-explainer session, asked whether to set them so, after asking what holds for illustration, animation and 3D beside mathematics: "네, 이렇게" ("Yes, like this"). A finished five-minute 1080p60 file on an L4: 2D mathematics 6 s (the advisor session's aim until now) and 3D with light and motion blur 60 to 90 s (the 3D light design's); science animation 10 s and heavy illustration 30 s, both new. Aims and not gates (`P1-D8`), read again once gradients and 3D light are on `main`. Where each stands: `docs/doperpowers/specs/2026-12-11-below-package-design.md`, section 5, "Aims by subject" | 2026-12-23 |
 | Native mathematics under revision (`C3`) | The owner: "We only have to care about what would be written after." On the recommendation to change the authoring semantics, keep the evaluator and judge new native scenes under revision: "yes I agree with your verdict". This supersedes the CE obligations marked above, the translation-only clock and grid switch, and the twelve-then-337 build requirement. Keep familiar vocabulary, the look, persistent `Transform`, the named-channel rule, bake isolation and the independent colour, layout and mathematical checks. The earlier videos remain briefs, references and benchmark material. | 2026-12-20 |
