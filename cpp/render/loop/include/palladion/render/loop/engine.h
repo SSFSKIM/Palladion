@@ -183,7 +183,7 @@ struct EngineOptions {
   bool publishAll = false;
   // An edit's frame writes what it publishes in its own unit (graph::Resolution::own_unit), so its views share scratch
   // with it and with each other; false: each has a unit of its own, and scratch of its own.
-  bool hostProducts = false;
+  bool hostProducts = true;
   // Tests only: resident ranges are written through staging copies, as where the device maps no resident memory.
   bool stageResident = false;
   // The percent more than an earlier frame needed that a later one asks for (0: none), so that one which needs a little
