@@ -84,6 +84,19 @@ Ranked by what a viewer sees. Costs are GPU milliseconds a frame on an L4, 1080p
 
 Changing drawings cost the CPU and the package, not the GPU: two seconds of Syene make a package of 119 MB, because every changed drawing is stored whole. That, rather than drawing speed, is the first thing a longer cinematic scene runs into. C2's rigs work is building the remedy (2026-12-24; its first scene, a head turning through five traced drawings for five seconds, makes a package of 1.3 MB by its author's count, and the Syene shot is still to be measured on it): a bent drawing is one constant matrix with only its marks' places changing per frame, and a held or looped drawing is stored once and chosen by a number per frame. Drawings that are new on every frame are still stored one by one.
 
+Where the 6.2 million points of those two seconds of Syene are:
+
+| | Points |
+|---|---|
+| Looping and swaying layers, every drawing stored whole | 4.8 M |
+| The same, each different shape stored once | 4.2 M |
+| The same, each outline stored once and only its places changing | about 1.2 M |
+| Ground, projected again on every frame because the camera moves | 1.0 M |
+| The ground as two drawings lying on the plane | 0.1 M |
+| Well, drawn again on every frame | 0.4 M |
+
+So storing a loop once saves little in a short shot; bending saves the most, and a flat drawing placed in depth removes the ground's share. Nearly every segment is a straight piece, because the recorder traced pictures: an author's drawing in curves holds far fewer points, and 119 MB is a worst case.
+
 The same scene gave a rule for bending: a drawing must leave out the marks it does not show. In profile the far eye stands behind the near one, and a mark there pulled the near eye wide.
 
 ## How much can be drawn once and only read again
