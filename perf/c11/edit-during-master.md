@@ -2,8 +2,8 @@
 
 **While an eleven-minute film is made, an edit's picture now takes 0.5 to 0.8 s. It
 took 2.2 to 15.** Beside the heaviest shot of the library it takes 0.5 to 0.8 s in
-place of 9.0 to 34. The slowest of 124 edits took 1.5 s, and each costs the video at
-most 0.6 s.
+place of 9.0 to 34. The slowest of 124 edits took 1.5 s. Each costs the video 0.3 to
+0.8 s on average.
 
 An author or an agent rarely waits for a finished video before going on. The
 daemon ran one job at a time, so an edit's picture had to wait for the
@@ -22,24 +22,25 @@ flat one (`raindrop`) and [eleven minutes of eleven shots](film.md).
 
 | Master of | Edited scene | Picture, no master | Beside it, before | **Beside it, now** | Master alone → beside edits, before | **Now** | Lost an edit |
 |---|---|---:|---:|---:|---:|---:|---:|
-| projectile | `vertex_form` | 0.15 | 2.2 (2.3) | 0.42 (0.46) | 2.5 → – | 1.68 → 2.2 | 0.47 |
-| projectile | `illustration` | 0.33 | 2.3 (2.3) | 0.48 (0.53) | 2.5 → – | 1.72 → 2.2 | 0.49 |
-| projectile | `classroom` | 0.29 | 2.3 (2.3) | 0.64 (0.70) | 2.5 → 2.7 | 1.66 → 2.1 | 0.47 |
-| projectile | `vertex_form` and `classroom` | 0.29 | 2.6 (3.5) | 0.54 (1.21) | 2.5 → 2.7 | 1.69 → 2.3 | 0.41 |
-| raindrop | `vertex_form` | 0.14 | 34 (35) | 0.49 (1.06) | 16.3 → 37 | 4.0 → 3.6 | 0.04 |
-| raindrop | `illustration` | 0.23 | 9.2 (11.5) | 0.53 (1.22) | 16.3 → 38 | 4.0 → 4.7 | 0.50 |
-| raindrop | `classroom` | 0.29 | 9.0 (12.3) | 0.85 (1.28) | 16.3 → 40 | 3.8 → 4.6 | 0.63 |
-| raindrop | `vertex_form` and `classroom` | 0.21 | 9.8 (38) | 0.72 (1.32) | 16.3 → 38 | 4.1 → 4.7 | 0.37 |
-| film | `vertex_form` | 0.13 | 15.1 (16.5) | 0.45 (0.88) | 21 → 79 | 14.2 → 15.1 | 0.25 |
-| film | `illustration` | 0.23 | 2.2 (3.9) | 0.47 (1.11) | 21 → 45 | 13.6 → 15.2 | 0.42 |
-| film | `classroom` | 0.29 | 2.4 (4.3) | 0.71 (1.50) | 21 → 37 | 14.3 → 15.9 | 0.40 |
-| film | `vertex_form` and `classroom` | 0.22 | 6.7 (27) | 0.77 (1.43) | 21 → >124 | 14.2 → 16.3 | 0.29 |
+| projectile | `vertex_form` | 0.15 | 2.2 (2.3) | 0.42 (0.46) | 2.7 → – | 1.61 → 2.2 | 0.54 (0.72) |
+| projectile | `illustration` | 0.33 | 2.3 (2.3) | 0.48 (0.53) | 2.6 → – | 1.59 → 2.2 | 0.62 (0.76) |
+| projectile | `classroom` | 0.29 | 2.3 (2.3) | 0.64 (0.70) | 2.6 → 2.7 | 1.57 → 2.1 | 0.56 (0.61) |
+| projectile | `vertex_form` and `classroom` | 0.29 | 2.6 (3.5) | 0.54 (1.21) | 2.8 → 2.7 | 1.66 → 2.3 | 0.43 (0.82) |
+| raindrop | `vertex_form` | 0.14 | 34 (35) | 0.49 (1.06) | 16.3 → 37 | 3.6 → 3.6 | 0.43 (1.16) |
+| raindrop | `illustration` | 0.23 | 9.2 (11.5) | 0.53 (1.22) | 16.3 → 38 | 3.6 → 4.7 | 0.85 (1.35) |
+| raindrop | `classroom` | 0.29 | 9.0 (12.3) | 0.85 (1.28) | 16.3 → 40 | 3.7 → 4.6 | 0.73 (1.27) |
+| raindrop | `vertex_form` and `classroom` | 0.21 | 9.8 (38) | 0.72 (1.32) | 16.3 → 38 | 3.7 → 4.7 | 0.55 (1.14) |
+| film | `vertex_form` | 0.13 | 15.1 (16.5) | 0.45 (0.88) | 21 → 79 | 13.9 → 15.1 | 0.32 (0.33) |
+| film | `illustration` | 0.23 | 2.2 (3.9) | 0.47 (1.11) | 21 → 45 | 13.4 → 15.2 | 0.46 (0.58) |
+| film | `classroom` | 0.29 | 2.4 (4.3) | 0.71 (1.50) | 21 → 37 | 14.1 → 15.9 | 0.45 (0.56) |
+| film | `vertex_form` and `classroom` | 0.22 | 6.7 (27) | 0.77 (1.43) | 21 → >93 | 14.3 → 16.3 | 0.28 (0.36) |
 
 Seconds, medians, the slowest edit in brackets. The master beside edits counts
-only masters edited beside from start to end; where none ended, `>` marks
-how long it had been at work, and a dash means that no edit fell inside one.
-*Lost an edit* is what such a master took over its time alone, divided by
-the edits made in it, now.
+only masters edited beside from start to end. Where none ended before the authors
+stopped, `>` marks how long it had been at work by then; a dash means that no edit
+fell inside one. *Lost an edit* is what such a master takes now over its time alone,
+divided by the edits made in it: the average, and in brackets the master that lost
+most.
 
 ## What was wrong, and what changed
 
@@ -60,9 +61,10 @@ the others weren't taken apart.
   and `raindrop`'s four: the frame loop ended to let one picture be drawn, and was set
   up again. It now stays.
 
-**Two authors no longer stop the long film.** Its master takes 16.3 s, 14.2 alone;
-before, it had not ended after 124. With the first form of the new queue it hadn't
-after 99: let in after ten seconds of waiting, it gave way again after one chunk. A
+**Two authors no longer stop the long film.** Its master takes 16.3 s, 14.3 alone.
+Before, it was still at work when they stopped after 93 s, and took 124 in all. With
+the first form of the new queue it took 99 in all: let in after ten seconds of
+waiting, it gave way again after one chunk. A
 master now gets a turn as long as it was held up. While authors keep the GPU busy
 without a gap, which three seconds of looking don't, it still gets only about a chunk
 every ten seconds.
@@ -72,8 +74,13 @@ every ten seconds.
 - An edit every three seconds is quicker than an agent works, so a real
   master loses less.
 - One host (NVIDIA L4, 16 CPUs), 2026-12-22 and 23, one sitting for each daemon.
-  *Before* is `d320ac95e`, the forty-sixth landing's tree; *now* is the
-  forty-seventh's branch with the new queue (`c332496c7`). The processors were shared.
+  *Before* is the daemon of `d320ac95e`, the forty-sixth landing's tree, driven by the
+  commands of `2015d63ca`; *now* is the forty-seventh's branch with the new queue
+  (`c332496c7`), daemon and commands. The processors were shared.
+- The two sittings differ in method. *Before* timed a master alone three times for each
+  film and stopped its authors after 90 s; *now* did so for each row, and
+  stops them after 150. The script now also checks which renderer drew each master;
+  in these rows nothing recorded it.
 - The preview's frame is drawn by the renderer before, as an author's is
   today.
 - Two authors at most, and no build of a second film.

@@ -10,20 +10,30 @@ PAGE = study.RECORD.with_suffix(".md").read_text()
 
 def test_a_master_is_charged_only_where_edits_ran_all_through_it():
     s = study.summary(dict(alone=[2., 2.2, 9.], idle=[.2, .3, .4], during=[1., 5., 2.],
-                           masters=[dict(seconds=5.2, edits=2, whole=True), dict(seconds=3.2, edits=2, whole=True),
-                                    dict(seconds=30., edits=1, whole=False), dict(seconds=2., edits=0, whole=True)]))
+                           masters=[dict(seconds=5.2, edits=2, whole=True, beside=5.2), dict(seconds=3.2, edits=2, whole=True, beside=3.2),
+                                    dict(seconds=30., edits=1, whole=False, beside=3.), dict(seconds=2.2, edits=0, whole=True, beside=2.2)]))
     assert (s["idle"], s["during"], s["worst"], s["master"], s["beside"]) == (.3, 2., 5., 2.2, 4.2)
-    assert s["lost"] == pytest.approx(1.)
+    assert s["lost"] == pytest.approx(1.) and s["most"] == pytest.approx(1.5)
     assert not s["starved"] and study.summary(dict(alone=[2.], idle=[1.], during=[1.], masters=[]))["lost"] is None
 
 
 def test_a_master_that_never_ends_beside_its_editors_is_not_a_blank():
     cell = dict(renderer="loop", film="film", editors=["vertex_form"], alone=[20.], idle=[.2], during=[.5],
-                masters=[dict(seconds=99., edits=48, whole=False)])
+                masters=[dict(seconds=99., edits=48, whole=False, beside=70.)])
     s = study.summary(cell)
-    assert s["starved"] and s["beside"] == 99. and s["lost"] is None
+    assert s["starved"] and s["beside"] == 70. and s["lost"] is None
     row, = study.table(dict(before=dict(cells=[cell]), now=dict(cells=[cell])))
-    assert "| 20 → >99 | 20 → >99 | – |" in row
+    assert "| 20 → >70 | 20 → >70 | – (–) |" in row
+
+
+def test_a_master_that_outlasts_its_editors_counts_only_their_time():
+    edits = [dict(start=s, picture=.5) for s in (2., 9.5)]
+    took = lambda start, end, **k: dict(start=start, end=end, **k)
+    record = dict(tree="t", commit="c", gpu="g", cpus=1, preset="p", look_s=3., cells=[dict(
+        renderer="loop", film="film", editors=["vertex_form"], cold=took(0, 9), alone=[took(0, 2)], idle=edits, during=edits,
+        masters=[took(1., 6., edits=1, whole=True), took(6., 30., edits=1, whole=False)])])
+    packed, = study.pack(now=record)["now"]["cells"]
+    assert [m["beside"] for m in packed["masters"]] == [5., 4.] and packed["alone"] == [2]
 
 
 def test_the_page_holds_the_records_tables():
@@ -43,6 +53,8 @@ def test_what_the_page_says_beside_the_table():
     assert max(s["worst"] for s in cells["now"].values()) <= 1.5 and "The slowest of 124 edits took 1.5 s" in said
     assert sum(s["edits"] for s in cells["now"].values()) == 124
     lost = [s["lost"] for s in cells["now"].values()]
-    assert max(lost) < .65 and "at most 0.6 s" in said
+    assert "Each costs the video {:.1f} to {:.1f} s on average".format(min(lost), max(lost)) in said
     two = cells["now"]["film", 2, "vertex_form"], cells["before"]["film", 2, "vertex_form"]
-    assert two[1]["starved"] and "Its master takes {:.1f} s, {:.1f} alone; before, it had not ended after {:.0f}".format(two[0]["beside"], two[0]["master"], two[1]["beside"]) in said
+    ended = max(m["seconds"] for c in RECORD["before"]["cells"] if c["film"] == "film" and len(c["editors"]) == 2 for m in c["masters"])
+    assert two[1]["starved"] and "Its master takes {:.1f} s, {:.1f} alone. Before, it was still at work when they stopped after {:.0f} s, and took {:.0f} in all".format(
+        two[0]["beside"], two[0]["master"], two[1]["beside"], ended) in said
