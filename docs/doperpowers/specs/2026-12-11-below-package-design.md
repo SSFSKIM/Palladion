@@ -563,6 +563,21 @@ The rows are the figures `NA4` retakes on the implementation. `N5` retakes the 2
 
 For 2D, rendering goes 3.3 to 7 times faster with today's algorithms and bits when each frame is copied to the CPU, and 5.3 to 9.6 times when the consumer takes it on the GPU. A finished file gains less than the render does. On the L4 the renderer and the encoders end about level, so both have to change for the file to gain. On the mini the one video engine bounds the file, and the only render-side gain that reaches it is the frames never sent to the encoder.
 
+### Aims by subject (the owner, 2026-12-23)
+
+Seconds from a built package to a finished 1080p file, for five minutes at 60 frames a second (18,000 frames), on an L4 with the daemon running. They are aims and not gates (`P1-D8`). The two new ones came from the progress-explainer session and no child has costed them yet: a child that finds one out of reach, or too easy, says so with a measurement.
+
+| Subject | Aim | The forty-sixth's tree | Today's renderer | Shots measured |
+|---|---:|---:|---:|---|
+| 2D mathematics | 6 s | 13 (4K: 25) | 37 | `tangent`, `four_shapes`, `worked`, `linearity`, `formula`, `row_swap`, `recap`, `unit_circle`, `area_scale`, `mvt`, `gears` |
+| Science animation (physics, chemistry; in most shots nearly every frame differs) | 10 s (new) | 19 (4K: 34) | 67 | `physics`, `squeeze`, `flask`, `standing_wave`, `tetrahedron`, `experiment`, `projectile`, `thin_film`, `impulse` |
+| Illustration, a heavy film | 30 s (new) | 161 (4K: 174) | 1,172 | `raindrop`; the lighter `illustration` takes 29 (4K: 48) |
+| 3D with light and motion blur | 60 s under one sun, 90 s under three large lamps | not built | – | [the 3D light design](2026-12-23-c5-3d-light-design.md), acceptance 5. Without either, `classroom`, `expr_surface`, `volume` and `discs` take 18 (4K: 43), and `cube_shell`, all glass, 34 (4K: 121) |
+
+- *How the figures are made:* wall time of `palladion master`, the second video of a daemon, medians of two, summed over a row's shots and scaled by their frames (`final-46-4a750bf80` and `final-46-rain-012510bdd` in the gate's runs, 2026-12-22). The shots are short, so each carries its own start and end. The eleven-minute film came to 17 on the same scale, measured on an earlier head.
+- *What holds each back:* mathematics nears the encoders, and repeated frames are what takes it below them. The slower science shots and illustration wait for the CPU that prepares each new picture, while one encoder session would carry about 1,850 different pictures a second, some 10 s for the five minutes.
+- *When they are read again:* all four, once `C2`'s gradients and `C5`'s first light are on `main`, since both change what a frame costs. Until then the two new aims are worked on beside 2D's picture quality.
+
 ## 6. What this reopens
 
 | Contract | Owner | What changes |
