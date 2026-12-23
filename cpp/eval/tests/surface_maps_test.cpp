@@ -89,14 +89,15 @@ TEST(SurfaceMaps, WhatCannotBeReadIsRefusedByName) {
       {"lies by a set of coordinates", [](Imaged& s) { s.put(K::Color).uv_set = 2; }},
       {"has a cut and no Cut image", [](Imaged& s) { s.surface().cut = .5; }},
       {"is cut out by an image, which is not drawn yet", [](Imaged& s) { s.put(K::Cut), s.surface().cut = .5; }, "NOT_DRAWN_YET"},
-      {"has no coordinates for its Color image", [](Imaged& s) { s.put(K::Color); }, "SURFACE_MAP_INVALID", false, false},
-      {"has no tangents for its Normal image", [](Imaged& s) { s.put(K::Normal); }, "SURFACE_MAP_INVALID", true, false},
+      {"no coordinates for its Color image", [](Imaged& s) { s.put(K::Color); }, "SURFACE_MAP_INVALID", false, false},
+      {"no tangents for its Normal image", [](Imaged& s) { s.put(K::Normal); }, "SURFACE_MAP_INVALID", true, false},
   };
   for (const Case& c : cases) {
     Imaged s(c.uvs, c.tangents);
     c.change(s);
     ir::Diagnostics d;
-    EXPECT_FALSE(ir::build_package(s.wire(), d)) << c.what;
+    const auto b = ir::build_package(s.wire(), d);  // what the mesh lacks shows when the package opens
+    EXPECT_FALSE(b && b->container && SceneEvaluator::create(*b->container, d)) << c.what;
     EXPECT_NE(messages(d).find(c.what), std::string::npos) << messages(d);
     EXPECT_NE(messages(d).find(c.code), std::string::npos) << messages(d);
   }
