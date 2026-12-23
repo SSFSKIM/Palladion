@@ -87,7 +87,9 @@ struct Difference {
       int64_t* row = v.data()+y*w;
       int64_t run = 0;
       for (size_t x=0; x<w; ++x) row[x] = run += row[x];
-      if (y) for (size_t x=0; x<w; ++x) row[x] += row[x-w];
+      if (!y) continue;
+      const int64_t* over = row-w;
+      for (size_t x=0; x<w; ++x) row[x] += over[x];
     }
   }
   U at(int x,int y) const { return sat(Wide(v[size_t(y)*size_t(stride)+size_t(x)])); }
