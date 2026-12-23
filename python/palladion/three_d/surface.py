@@ -28,15 +28,15 @@ class ParametricSurface(SurfaceHandle):
     list of (colour, value) pairs. `color_range=(low, high)` is what its ends mean; not given, the build
     takes the range that all but 3% of the surface lies below, and above, over the whole scene, so that colours stay
     put while the surface moves. State it where colours are to be read as numbers: a longer scene can have another range.
-    Both sides are drawn unless `double_sided=False`."""
+    Both sides are drawn unless `double_sided=False`. `casts_shadows=False`: it throws no shadow."""
 
     def __init__(self, fn, *, u_range=(0, 1), v_range=(0, 1), resolution=32, color=None, color_by=None, palette=None,
                  color_range=None, metalness: float = 0.0, roughness: float = 0.5, double_sided: bool = True,
-                 key: str | None = None):
+                 casts_shadows: bool = True, key: str | None = None):
         nu, nv = surface_counts(resolution, 1, "resolution",
                                 written=f"{type(self).__name__}(..., resolution={resolution!r})")
-        node = Surface(fn, u_range=u_range, v_range=v_range, samples=(nu + 1, nv + 1), double_sided=double_sided, key=key,
-                       type_name="ParametricSurface")
+        node = Surface(fn, u_range=u_range, v_range=v_range, samples=(nu + 1, nv + 1), double_sided=double_sided,
+                       casts_shadows=casts_shadows, key=key, type_name="ParametricSurface")
         surface_color(node, type(self).__name__, color=color, default="height", color_by=color_by, palette=palette,
                       color_range=color_range)
         node.metalness = metalness

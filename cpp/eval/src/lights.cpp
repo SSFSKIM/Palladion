@@ -62,7 +62,7 @@ bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     if (kind == K::Directional) {
       if (!(l->angular_size() >= 0 && l->angular_size() <= std::numbers::pi)) wrong("LIGHT_INVALID", "is a sun whose angular_size is not from 0 to pi radians");
     } else if (l->angular_size() != ir::kSunAngularSize) {
-      wrong("LIGHT_INVALID", "states an angle, which a Directional light has and " + name + " has not");
+      wrong("LIGHT_INVALID", "states an angular_size, which a Directional light has and " + name + " has not");
     }
     if (kind == K::Rectangle) {
       if (!(l->width() > 0 && l->height() > 0) || !std::isfinite(l->width()) || !std::isfinite(l->height()))

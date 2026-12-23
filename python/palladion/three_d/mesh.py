@@ -16,9 +16,10 @@ class Mesh(SurfaceHandle):
     `color_by="height"` (or "x", "y") with `palette` and `color_range` colours it by value, as `ParametricSurface`."""
 
     def __init__(self, vertices, faces, *, normals=None, crease: float | None = None, color=None, color_by=None, palette=None,
-                 color_range=None, metalness: float = 0.0, roughness: float = 0.5, double_sided: bool = False, key: str | None = None):
+                 color_range=None, metalness: float = 0.0, roughness: float = 0.5, double_sided: bool = False,
+                 casts_shadows: bool = True, key: str | None = None):
         node = Surface(positions=vertices, indices=faces, normals=normals, crease=crease, double_sided=double_sided,
-                       key=key, type_name="Mesh")
+                       casts_shadows=casts_shadows, key=key, type_name="Mesh")
         surface_color(node, type(self).__name__, color=color, default=BLUE, color_by=color_by, palette=palette,
                       color_range=color_range)
         node.metalness = metalness
