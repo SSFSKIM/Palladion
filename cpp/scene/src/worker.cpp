@@ -339,11 +339,30 @@ struct Worker::State {
 
   bool time_steps = false;
   bool stretch_bound = true;
+  bool formulas = true;
   bool memo_gate = true;
+  eval::FormulaTable table;             // the formulas' values at the instants expected
+  std::vector<std::int64_t> expected;   // those instants
+
+  /// Tells the table the instants asked next. The scene's first frames asked one instant at a time do not
+  /// pay for finding its formulas.
+  void expect(std::vector<std::int64_t> times) {
+    expected = std::move(times);
+    if (!formulas || expected.empty()) return;
+    if (!table.used()) {
+      if (expected.size() < 2 && o.alone.load(std::memory_order_relaxed) < 8) {
+        o.alone.fetch_add(1, std::memory_order_relaxed);
+        return;
+      }
+      table.use(o.formulas());
+    }
+    table.expect(expected);
+  }
 
   State(std::shared_ptr<const OpenedScene> s, const WorkerOptions& options)
       : scene(std::move(s)), o(scene->impl()), scratch(o.varies->scratch()), resident_view(o),
-        time_steps(options.time_steps), stretch_bound(options.stretch_bound), memo_gate(options.memo_gate) {
+        time_steps(options.time_steps), stretch_bound(options.stretch_bound), formulas(options.formulas),
+        memo_gate(options.memo_gate) {
     memos.geometry.bound(options.memo_entries, options.memo_bytes);
     memos.narrow.bound(options.memo_entries, options.memo_bytes);
     memos.cut.bound(options.memo_entries, options.memo_bytes);
@@ -361,12 +380,23 @@ struct Worker::State {
     const std::uint32_t i = step.node;
     const std::int32_t g = o.geometry_slot[i];
     if (step.kind == eval::EvalStep::Kind::Geometry && g >= 0) {
-      if (!memos.geometry.on() || !through_memo(s, t, std::size_t(g))) {
+      // The table's points first: they cost less than the memo's key, so no memo is asked and none keeps them. The
+      // path is left unkeyed as one the gate ran past is (through_memo), so the narrowing keeps it once it holds; the
+      // table's bits are the interpreter's (formulas.h), so its key names the same path by either route. The memo's
+      // gate then covers what the table does not hold.
+      if (table.holds_path(s, t)) {
+        o.e->run_step(sc, s, t, {}, &table);
+        clock.identity[std::size_t(g)] = {};
+        if (memos.geometry.on()) {
+          clock.unkeyed_step[std::size_t(g)] = s + 1;
+          clock.unkeyed_at[std::size_t(g)] = clock.advance;
+        }
+      } else if (!memos.geometry.on() || !through_memo(s, t, std::size_t(g))) {
         o.e->run_step(sc, s, t, {});
         clock.identity[std::size_t(g)] = {};
       }
     } else {
-      o.e->run_step(sc, s, t, {});
+      o.e->run_step(sc, s, t, {}, &table);
     }
     // A rank's step moves its node in the paint order and nothing a record or a local holds (D6):
     // no field of a Draw2 reads ZIndex or PaintRank, which only the paint order reads
@@ -396,6 +426,7 @@ struct Worker::State {
   /// The geometry step of slot g through the memo, unless its gate is shut (Gate): false then, and the step is the
   /// caller's to run.
   bool through_memo(std::uint32_t s, std::int64_t t, std::size_t g) {
+    clock.unkeyed_step[g] = 0;
     if (!memo_gate) {
       geometry(s, t, g);
       return true;
@@ -408,7 +439,6 @@ struct Worker::State {
       clock.unkeyed_at[g] = clock.advance;
       return false;
     }
-    clock.unkeyed_step[g] = 0;
     if (geometry(s, t, g)) {
       gate = {};
     } else if (++gate.misses >= kMissRun) {
@@ -577,6 +607,16 @@ WorkerCounts Worker::counts() const {
   return c;
 }
 
+void Worker::expect(std::span<const std::int64_t> frames, const eval::Shutter& shutter) {
+  const eval::SceneEvaluator& ev = *s_->o.evaluator;
+  std::vector<std::int64_t> times;
+  if (shutter.fault().empty())
+    for (std::int64_t f : frames)
+      if (ev.grid().frame_in_range(f))
+        for (std::int64_t t : ev.step_times(f, shutter)) times.push_back(t);
+  s_->expect(std::move(times));
+}
+
 void Worker::empty_memos() {
   s_->memos.geometry.clear();
   s_->memos.narrow.clear();
@@ -611,7 +651,8 @@ Worker::StateParts Worker::state_parts() const {
   // The state itself, its scenes' slots, and the resident view's own tables (its time, reads and
   // framed products, which the view keeps apart from the published scene).
   out.fixed = sizeof(State) - sizeof(Leaf4Hasher) + s_->leaves.bytes() + s_->kept.capacity() * sizeof(detail::Kept) +
-              s_->inline_guess.capacity() * sizeof(std::uint32_t);
+              s_->inline_guess.capacity() * sizeof(std::uint32_t) + s_->table.bytes() +
+              s_->expected.capacity() * sizeof(std::int64_t);
   const EvaluatedScene& shell = s_->resident_view.shell;
   out.fixed += sizeof(Scene) + shell.reads.capacity() * sizeof(double) + shell.has_read.capacity() +
                shell.in_frame.size() * (sizeof(eval::Mat4) + 32);
@@ -720,6 +761,8 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, con
     std::vector<detail::Kept*> kept;
     if (s.kept.size() < m) s.kept.resize(m);
     for (std::size_t k = 0; k < m; ++k) kept.push_back(varies ? &s.kept_at(k) : &s.none);
+    if (std::find(s.expected.begin(), s.expected.end(), times[0]) == s.expected.end())
+      s.expect({times.begin(), times.begin() + std::ptrdiff_t(m)});
     s.plan(std::span<const std::int64_t>(times).first(m));
     std::vector<EvaluatedScene> full;  // under the self-check: each step's full evaluation
     Stale stale;                       // and what presence leaves stale at the frame
