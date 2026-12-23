@@ -248,6 +248,8 @@ struct Card {
   std::vector<Mat4> plane;  // per shutter step
   schema::RadiometricDomain domain = schema::RadiometricDomain::DisplayReferred;
   std::shared_ptr<const CardContent> content;
+  /// Its content stands still around this frame for long enough that a picture of it, made once, is worth keeping.
+  bool still = false;
   std::uint32_t entity = 0;
   Hash leaf;
 };

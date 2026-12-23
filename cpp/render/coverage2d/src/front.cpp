@@ -16,8 +16,6 @@
 // (bin_layout.h, "Groups").
 //
 // engine.layer2d (layer.h) has the same two: they draw a part of a layer into scratch, and one pass more packs it.
-#include <cstdio>
-#include <cstdlib>
 #include <algorithm>
 #include <cstring>
 #include <iterator>
