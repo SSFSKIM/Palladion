@@ -342,11 +342,36 @@ struct OverlayStep {
   Hash hash;
 };
 
+struct FrameDescription;
+
+/// A view of what stands still about a frame, made for the light from all round: a frame whose only content is the still
+/// scene-referred surfaces as the scene's camera sees them at one instant, with no light, no colour and no exposure.
+/// Frames near one another share it.
+struct KeyView {
+  std::shared_ptr<const FrameDescription> seen;
+  Vec3 origin{};  // where the frame's own origin lies in it
+  bool operator==(const KeyView&) const = default;
+};
+
+/// What a frame that a sky, an environment or a fill lights says of that light beside its colours: how much of it arrives
+/// is found in the key views and carried over. Which they are follows from the whole scene (cpp/scene's around.h), never
+/// from the frames asked for.
+struct Around {
+  /// One; or the one before the frame and the one after, where they differ.
+  std::vector<KeyView> keys;
+  float weight = 0;  // how far the frame stands from the first to the second
+  std::vector<std::uint8_t> still;  // by draw of the 3D section: it is in the key views; what moves is not
+  float reach = 0;  // metres: what stands further off takes nothing of a fill
+  Hash hash;
+};
+
 struct FrameDescription {
   std::shared_ptr<const View> view;
   std::shared_ptr<const Scene3> scene3;
   /// One, or the preset's shutter steps when their hashes differ.
   std::vector<std::shared_ptr<const OverlayStep>> overlay;
+  /// Null where nothing scene-referred is lit from all round.
+  std::shared_ptr<const Around> around;
   /// sections_digest over the above.
   Hash digest;
   /// What the producer pins beyond the sections (the opened scene).

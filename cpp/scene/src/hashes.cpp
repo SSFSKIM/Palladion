@@ -218,4 +218,18 @@ Hash sections_digest(const Hash& view, const Hash& scene3, std::span<const Hash>
   return e.done();
 }
 
+Hash around_hash(const Around& a, Bytes* preimage) {
+  Encoder e(kAroundDomain, preimage);
+  e.count(a.keys);
+  for (const KeyView& k : a.keys) e.hash(k.seen->digest).f32s(k.origin);
+  e.f32(a.weight).count(a.still).raw(a.still.data(), a.still.size()).f32(a.reach);
+  return e.done();
+}
+
+Hash digest_with(const Hash& sections, const Around& a, Bytes* preimage) {
+  Encoder e(kLitAroundDomain, preimage);
+  e.hash(sections).hash(a.hash);
+  return e.done();
+}
+
 }  // namespace palladion::scene
