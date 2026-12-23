@@ -61,10 +61,11 @@ void expect_mesh(const Loaded& mesh, const std::vector<float>& vertices, const s
 TEST(View3dMesh, TheRequestCanBeLoadedLongAfterItWasMade) {
   struct Probe final : loop::ResidentStore {
     std::vector<loop::ResidentRequest> asked;
-    std::shared_ptr<const loop::ResidentSet> request(const loop::ResidentRequest& r) override {
-      asked.push_back(r);
+    std::shared_ptr<const loop::ResidentSet> request(std::span<const loop::ResidentRequest> r) override {
+      asked.assign(r.begin(), r.end());
       return nullptr;
     }
+    std::uint64_t sampler(const gpu::SamplerDesc&) const override { return 0; }
   } store;
   auto bytes = std::make_shared<const Bytes>(mesh({-1,0,0, 0,2,0, 0,0,3, 100,100,100}, {0,1,2}));
   const std::weak_ptr<const Bytes> life = bytes;

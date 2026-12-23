@@ -164,6 +164,8 @@ class OpenedScene {
   /// The scene's length in frames (SceneEvaluator::duration).
   std::int64_t duration() const;
   const ir::Hash& package_hash() const;
+  /// The package's, for what is in it and no part of a frame's description (its shaders' code).
+  const ir::Container& container() const;
   const OpenStages& stages() const;
   const OpenCounts& counts() const;
   /// About what this holds in memory, its package among it whoever else shares that. For a bound, not a measure: the heap
