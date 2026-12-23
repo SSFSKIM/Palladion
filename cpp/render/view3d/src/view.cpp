@@ -848,7 +848,8 @@ void upload(const void* context, U k, const Target& t, std::span<std::byte> unif
     step.size[0] = t.width, step.size[1] = t.height;
     std::memcpy(uniforms.data(), &step, sizeof step);
     // A card's depth plane and its glyphs' maps are of pixels, from an anchor that moves with the frame (card.h).
-    for (std::size_t i = v.draw_count; i < v.record_count; ++i) {
+    const std::size_t maps = v.draw_count + f.source->scene3->cards.size() + v.glyphs.size();  // after them, colours by value
+    for (std::size_t i = v.draw_count; i < maps; ++i) {
       constexpr std::size_t kAnchor = offsetof(DrawRecord, mvp) + 10 * sizeof(float);
       U anchor;
       std::memcpy(&anchor, to.data() + i * sizeof(DrawRecord) + kAnchor, sizeof anchor);

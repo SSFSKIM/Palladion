@@ -50,8 +50,8 @@ TEST(ShutterGpu, WhatStandsStillIsAsInAFrameOfOneStep) {
     for (bool display : {false, true}) {
       SCOPED_TRACE(::testing::Message() << "overlay " << overlay << " display " << display);
       Drawer& draw = display ? tiled : plain;
-      const auto two = draw({.display = display, .overlay = overlay}, true);
-      const auto held = draw({.only = 2, .display = display, .overlay = overlay});
+      const auto two = draw({.display = display, .overlay = overlay, .valued = true}, true);
+      const auto held = draw({.only = 2, .display = display, .overlay = overlay, .valued = true});
       // Left of the crossing cube and its reach: a third of the frame.
       std::size_t differ = 0;
       std::set<std::uint8_t> values;

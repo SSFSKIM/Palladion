@@ -21,6 +21,7 @@ struct Shutter {
   bool covered = false;   // a small still cube that the crossing one, going twice as far, hides in both views, not at its ends
   bool covered_shape = false;  // a small surface there that changes its shape and moves
   bool ortho = false;     // an orthographic camera with a long range, whose `pan` goes sideways: all of it moves alike
+  bool valued = false;    // two still draws coloured by value, a lit cube by its height and a display-referred one by x
   bool dims = false;      // another light, from the front, that goes out over the shutter and changes its colour
   bool close = false;     // a slow wall, and right behind it a fast cube
 };
@@ -77,6 +78,18 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
   put(meshes.fan, [](float) { return P{-2.9f, .9f, .6f, 1.4f, .2f}; }, {.95f, .85f, .1f, 1}, !s.display);
   put(meshes.cube, [&](float t) { return P{1.2f + 1.1f * t, -.4f + .5f * t, .8f, .7f, .3f + s.turn * t}; }, {.2f, .7f, .4f, 1});
   put(meshes.cube, [](float t) { return P{7.6f - 1.8f * t, 2.3f, 0, .6f, .9f}; }, {.4f, .5f, .9f, 1});
+  if (s.valued)
+    for (const bool lit : {true, false}) {
+      scene::Draw3 d;
+      d.mesh = meshes.cube;
+      d.model = {{.5f, .2f, 0, 0, -.2f, .5f, .3f, 0, .1f, -.3f, .5f, 0, lit ? -5.f : -4.4f, lit ? 1.6f : -2.6f, .4f, 1}};
+      d.domain = lit ? schema::RadiometricDomain::SceneReferred : schema::RadiometricDomain::DisplayReferred;
+      d.material = {{0, 0, 0, 1}, .1f, .45f, {}};
+      d.color_by = scene::ValueColor{lit ? schema::SurfaceValue::Y : schema::SurfaceValue::X, -1, .7f,
+                                     scene::make_stop_list({{0, {.9f, .1f, .1f, 1}}, {.4f, {.1f, .8f, .2f, 1}}, {1, {.2f, .3f, 1, 1}}},
+                                                           schema::Interpolation::Linear, false)};
+      b.draw3(d);
+    }
   if (s.covered) put(meshes.cube, [](float) { return P{2.86f, .15f, -1.2f, .2f, .3f}; }, {.95f, .1f, .8f, 1});
   if (s.close) {
     put(meshes.cube, [](float t) { return P{1.5f + .1f * t, -1.8f, 2.f, .8f, 0}; }, {.9f, .9f, .9f, 1});
