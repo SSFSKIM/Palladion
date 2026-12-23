@@ -255,14 +255,15 @@ def layers(found: list[Turn]) -> list[Layer]:
             else:
                 free.append((j, ends))
         moving = [t for t in found[1:] if t.end > t.start]
-        if len(out) <= LAYERS or max(t.end - t.start for t in moving) <= LEAST:
+        if len(out) <= LAYERS or max((t.end - t.start for t in moving), default=0.) <= LEAST:
             return [Layer([j for j, _ in layer], [(end + found[j].start) / 2 for (_, end), (j, _) in zip(layer, layer[1:])])
                     for layer in out]
         close = [(b.start + b.end - a.start - a.end, k) for k, (a, b) in enumerate(zip(found, found[1:]))
                  if a.end > a.start > -math.inf and b.end > b.start and b.end - a.start <= JOINED]
         if close:
-            k = min(close)[1]
-            found[k + 1].start = found.pop(k).start
+            _, k = min(close)
+            first = found.pop(k)
+            found[k].start = first.start
             continue
         for t in moving:
             middle, half = (t.start + t.end) / 2, (t.end - t.start) * .35

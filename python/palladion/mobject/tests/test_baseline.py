@@ -98,7 +98,7 @@ def test_an_updater_keeps_the_line(tmp_path, pld_ir):  # noqa: F811
         assert np.isclose(*(float.fromhex(ev.node(k, f)["world"][13]) for k in ("n", "gap")), atol=1e-6)
 
 
-def test_a_row_of_words_and_drawings_beside_each_other(release):
+def test_a_row_of_words_and_drawings_beside_each_other():
     square, line = P.Square(.3), P.Line(P.ORIGIN, .5 * P.RIGHT)
     P.VGroup(square, line, P.Text("gap"), P.Dot(), P.Dot(), P.Text("up")).arrange(P.RIGHT, align="baseline")
     assert square.get_center()[1] == pytest.approx(line.get_center()[1])
