@@ -216,6 +216,12 @@ class AnimationBuilder(Animation):
         if "_order" in vars(replay):
             self._order = replay._order
 
+    def _fills_anew(self) -> bool:
+        """Whether an object the chain gives an opacity has a fill where it was recorded as having none, or the
+        other way round: a `Transform` before it says, once its members are paired."""
+        return any(v.__dict__["_unfilled"] == fills(v._real, self._made_seq) for v in self._views.views.values()
+                   if "_unfilled" in v.__dict__ and "fill_opacity" not in v._paint)
+
     def _check(self, compiler) -> None:
         """A line's ends (`put_start_and_end_on`, `set_angle`) are read from its own points
         under its node's transform captured at the start: refused where a writer of the

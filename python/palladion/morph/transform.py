@@ -26,15 +26,14 @@ def _wears_its_fill(item) -> None:
     from palladion.mobject.making_order import SEQ
 
     source, filled = item.mobject, fills(item.target_mobject)
-    if filled and source._made_filled() and not source.__dict__.get("_fill_said"):
-        return  # nothing it has said, or is made with, says otherwise
     try:
         back = float(item.alpha(1.0)) == 0
     except Exception:  # noqa: BLE001 - a rate that gives no number here: not known to come back
         back = False
     if not back:
         vars(item)["_fill_line"] = line = next(SEQ)
-        say_fill(source, line, filled)
+        if not filled or not source._made_filled() or source.__dict__.get("_fill_said"):
+            say_fill(source, line, filled)  # what it has said, or is made with, may say otherwise
 
 
 class ReplacementTransform(Morphing):
@@ -145,6 +144,16 @@ class Transform(Morphing):
     def _families(self, tree):
         self._aligned = tree(self.mobject)
         return self._pair_ends(self._aligned, tree(self.target_mobject))
+
+    def _plan_as(self, compiler, item) -> None:
+        """Each member that draws has a fill from here on where what it goes to has one."""
+        from palladion.mobject.animate import fills, say_fill
+
+        super()._plan_as(compiler, item)
+        if (line := vars(self).get("_fill_line")) is not None:
+            for pair in self._shape.pairs:
+                if pair.own and pair.target.handle is not None:
+                    say_fill(pair.source.handle, line, fills(pair.target.handle, line))
 
     def _pair_ends(self, source, target):
         return align(source, target, type(self).__name__)

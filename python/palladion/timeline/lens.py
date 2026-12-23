@@ -2,7 +2,11 @@
 
 A replacement edits an owner's list: after `ReplacementTransform(p, t)`, a listed `VGroup(p, r)` stands for `t` and `r`.
 Keep the edits keyed by identity, not by drawable node: an object can be in two lists when only one of them is edited.
-Nothing here changes an authored handle. (What a `Transform` makes of an object stays that object's: `shapes.py`.)
+While it runs `t` is already in `p`'s place, so `p` itself stands for `t`, and so does its slot in a list; an action of
+`p` or of the list that begins meanwhile acts on `t`. Nothing here changes an authored handle.
+
+What a `Transform` makes of an object stays that object's (`shapes.py`). Two things of it are known only here: whether
+each of its members has a fill now, and what draws an object that drew nothing before.
 """
 
 from __future__ import annotations
@@ -45,9 +49,29 @@ class Lens:
         self._restore: list[tuple] = []
         self._bound: list[tuple] = []
         self._origins: dict[int, tuple] = {}
+        self._replacing: dict[int, list] = {}  # handle id -> the replacements of it
+        for it in compiler.items:
+            if _replaces(it) and getattr(it, "_between", None) is None:
+                self._replacing.setdefault(id(it.mobject), []).append(it)
 
     def _origin(self, h):
         return self._origins[id(h)][1] if id(h) in self._origins else h
+
+    def _in_place(self, item, h):
+        """What stands in the place of `h` as `item` begins: the target of a replacement of it that runs then."""
+        seen = set()
+        while (play := next((r for r in self._replacing.get(id(h), ()) if self._runs(r, item)), None)) is not None:
+            if id(play) in seen:
+                break
+            seen.add(id(play))
+            h = play.target_mobject
+        return h
+
+    def _runs(self, play, item) -> bool:
+        """Whether `item` begins while `play`, another one, runs."""
+        shapes = self.compiler.shapes
+        return not (play is item or self.compiler._holds(play, item) or self.compiler._holds(item, play)
+                    or shapes.began(item, play) or shapes.over(play, item))
 
     def at(self, item, handle, *, kind="start"):
         """Resolve lists and members separately: another collection still holds its original identity."""
@@ -57,7 +81,7 @@ class Lens:
         via, answers, seen = {}, {}, set()
 
         def resolve(h):
-            origin = self._origin(h)
+            origin = self._in_place(item, self._origin(h))
             key = id(origin)
             if key in answers:
                 return answers[key]
@@ -74,6 +98,7 @@ class Lens:
                         "Name a VGroup of the replacement target and the remaining members instead.")
                 children = held.members
                 via.update((id(e.item), e.item) for e in held.edges)
+            children = (*children, *self.compiler.shapes.drawn_for(item, origin))
             now = tuple(resolve(k) for k in children)
             if len(old) == len(now) and all(a is b for a, b in zip(old, now)):
                 view = origin
@@ -111,6 +136,8 @@ class Lens:
         old = vars(item).copy()
         self._restore.append((item, old))
 
+        for h in _operands(item):
+            self.compiler.shapes.settle(item, h)
         views = {id(h): self.view(item, h) for h in _operands(item)}
         changed = any(id(v) != key for key, v in views.items())
         if not _can_prepare(item):
@@ -126,9 +153,9 @@ class Lens:
             check(views[id(item.mobject)])
         with settling():
             replay = getattr(item, "_replay_views", None)
+            if replay is not None and (changed or item._fills_anew()):
+                replay(views)
             if changed:
-                if replay is not None:
-                    replay(views)
                 operands = {k: v for k, v in old.items() if id(v) in views and views[id(v)] is not v}
                 self._bound.append((item, operands, old["mobjects"]))
                 # Stage compile-local views, never author new operands on a played item.
@@ -304,6 +331,12 @@ def can_project_slots(item):
     return _can_prepare(item) and not isinstance(item, Morphing)
 
 
+def _replaces(item) -> bool:
+    from palladion.morph.transform import ReplacementTransform
+
+    return isinstance(item, ReplacementTransform)
+
+
 def slot_sources(root, replaced):
     """Only an enclosing collection can address a changed slot. Naming
     the original member directly still names that member."""
@@ -334,19 +367,16 @@ def at_script_cut(item, slots):
 
 
 def prepare_items(items):
-    """Every item's set-up at the hand-over, but that of an item whose object holds what a replacement takes out: that
-    one's is made where the timeline is known (`Lens.prepare`)."""
-    from palladion.morph.transform import ReplacementTransform
-
+    """Every item's set-up at the hand-over, but that of an item whose object is or holds what a replacement takes out,
+    or what a `Transform` changes: that one's is made where the timeline is known (`Lens.prepare`)."""
     from .animation import Animation
 
-    # A named member stays itself. Only an enclosing collection may
-    # instead address a slot changed by a replacement.
-    replaced = {id(it.mobject) for it in items if isinstance(it, ReplacementTransform)}
+    changed = {id(it.mobject) for it in items if _replaces(it)}
+    changed.update(id(m) for it in items if it._reshapes is not None for m in _family(it._reshapes))
     for item in items:
         item.__dict__.pop("_deferred", None)
-        if replaced and isinstance(item, Animation) and can_project_slots(item) and any(
-                next(slot_sources(h, replaced), None) is not None for h in _operands(item)):
+        if changed and isinstance(item, Animation) and can_project_slots(item) and any(
+                id(m) in changed for h in _operands(item) for m in _family(h)):
             item._deferred = True
             item.__dict__.pop("_prepared", None)
             item.__dict__.pop("_framed", None)
