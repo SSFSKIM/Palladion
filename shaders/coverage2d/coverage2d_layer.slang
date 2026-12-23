@@ -79,6 +79,12 @@ float4 layerOf(LayerSpot spot) {
         const uint4 ends = ((uint4*)w)[0];
         uint* cells = w + 4;
         const uint4 turned = place[LAYER_TURNED / 4];
+#ifdef LAYER_READ_ALONE
+        if (r < 1.5f) {  // a card drawn for its frame: its cells are the frame's pixels (drawn_cards.h)
+            const int2 own = int2(q) + LAYER_BORDER;
+            v = layerBytes(cells[own.y * LAYER_PITCH + own.x]);
+        } else
+#endif
         if (turned.x == 0u) {
             const float2 v_ = asfloat(grid.zw);
             const LayerTaps x = LayerTaps(q.x - 0.5f * r, r, head.w), y = LayerTaps(q.y - 0.5f * v_.x, v_.x, v_.y);

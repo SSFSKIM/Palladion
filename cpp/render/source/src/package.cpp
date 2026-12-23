@@ -162,15 +162,17 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
   }
   std::shared_ptr<const view3d::CardPictures> pictures;
   std::vector<graph::Params> card_parts;
+  std::optional<graph::Params> drawn;
   static const bool kCards = std::getenv("PALLADION_CARD_PICTURES") != nullptr;  // a trial
   try {
     if (kCards && layers_ && !roots.lit && !roots.ids)
-      pictures = view3d::card_pictures(*description, settings.output_width, settings.output_height, resources, layers_->cells());
+      pictures = view3d::card_pictures(*description, settings.output_width, settings.output_height, resources, layers_->cells(), paths_, soft_);
     if (pictures) std::ranges::transform(pictures->layers.names, std::back_inserter(card_parts), coverage2d::layer_params);
+    if (pictures && pictures->drawn) drawn = pictures->drawn->params();
   } catch (const std::exception& e) {
     return refuse(std::string("frame preparation failed: ") + e.what());
   }
-  auto built = graph::build_today(*description, *registry_, roots, read, card_parts);
+  auto built = graph::build_today(*description, *registry_, roots, read, card_parts, drawn ? &*drawn : nullptr);
   if (!built.graph) {
     std::string why = "graph construction failed";
     for (const auto& error : built.errors) why += "\n" + error.to_string();
@@ -202,6 +204,7 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
         if (pictures) all.push_back(pictures->layers);
         data.layers = coverage2d::LayerData::make(coverage2d::contents_of(all), layers_, paths_, soft_);
       }
+      if (node.kind->id == coverage2d::kCardsKind) data.drawn = pictures->drawn;
       if (node.kind->id == graph::kExprSurface && !data.expressions)
         data.expressions = exprnodes::FrameData::make(*description, workers_->formulas);
       if (view3d::reads_view(node.kind->id) && !data.view)

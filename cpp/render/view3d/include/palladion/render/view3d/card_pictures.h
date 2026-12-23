@@ -6,6 +6,7 @@
 #include <memory>
 #include <vector>
 
+#include "palladion/render/coverage2d/drawn_cards.h"
 #include "palladion/render/coverage2d/layer_view.h"
 #include "palladion/scene/description.h"
 
@@ -24,6 +25,7 @@ struct CardPictures {
     std::shared_ptr<const coverage2d::LayerView> view;
     std::array<float, 4> plane{};           // a place in cells, from the first part's corner, on the plane: times the first two, plus the others
     std::array<double, 6> pixels{};         // the same place to the frame's pixels
+    bool drawn = false;                     // for this frame
     std::uint32_t table = 0;                // the first word of its place (LayerView::table) in `words`
     std::vector<Shown> shown;
   };
@@ -34,6 +36,8 @@ struct CardPictures {
   bool ordered = true;
   std::uint32_t spare = 0;                  // trial: words of bits beyond those needed
   std::vector<std::uint32_t> words;         // the places, one after another
+  std::shared_ptr<const coverage2d::DrawnCards> drawn;  // those drawn for this frame alone, whose products follow the kept parts'; or null
+  std::size_t products() const { return layers.names.size() + (drawn ? drawn->cards().size() : 0); }
   coverage2d::StepLayers layers;            // the names, in the order of the view's list of pictures, and the contents
   std::uint64_t tiles = 0;                  // of all that is shown
   std::vector<bool> pictured;               // by the scene's cards
@@ -43,6 +47,7 @@ struct CardPictures {
 // Those of the frame's cards that lie parallel to the picture and are of display-referred light, for a view of one step.
 // Null: none.
 std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&, std::uint32_t width, std::uint32_t height,
-                                                  const coverage2d::CpuResources&, const std::shared_ptr<coverage2d::LayerCells>&);
+                                                  const coverage2d::CpuResources&, const std::shared_ptr<coverage2d::LayerCells>&,
+                                                  std::shared_ptr<coverage2d::bin::PathStore> = {}, std::shared_ptr<coverage2d::SoftStore> = {});
 
 }  // namespace palladion::render::view3d

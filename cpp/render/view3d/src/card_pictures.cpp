@@ -4,13 +4,15 @@
 #include <bit>
 #include <cmath>
 #include <cstdlib>
+#include <string>
 
 #include "palladion/render/view3d/prepare.h"
 
 namespace palladion::render::view3d {
 
 std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription& d, std::uint32_t width, std::uint32_t height,
-                                                  const coverage2d::CpuResources& resources, const std::shared_ptr<coverage2d::LayerCells>& cells) {
+                                                  const coverage2d::CpuResources& resources, const std::shared_ptr<coverage2d::LayerCells>& cells,
+                                                  std::shared_ptr<coverage2d::bin::PathStore> paths, std::shared_ptr<coverage2d::SoftStore> soft) {
   if (!d.scene3 || d.scene3->cards.empty() || scene::scene3_steps(d) != 1) return nullptr;
   auto out = std::make_shared<CardPictures>();
   out->pictured.resize(d.scene3->cards.size());
@@ -24,6 +26,10 @@ std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&
   out->ordered = !(walk & 1), out->spare = walk & 2 ? 3 : 0;
   if (out->ordered) std::ranges::sort(order);  // depth is greatest near by
   else std::ranges::reverse(order);
+  // Trial: which cards change, until the package says so.
+  static const std::string list = std::getenv("CARD_DRAWN") ? "," + std::string(std::getenv("CARD_DRAWN")) + "," : "";
+  const auto changes = [&](std::uint32_t c) { return list.find("," + std::to_string(c) + ",") != std::string::npos; };
+  std::vector<coverage2d::DrawnCard> drawn;
   for (const auto& [depth, not_card] : order) {
     if (out->cards.size() == CardPictures::kMost) break;
     const std::uint32_t c = ~not_card;
@@ -36,10 +42,33 @@ std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&
                              (m[12] / w * .5 + .5) * width, (.5 - m[13] / w * .5) * height};
     auto content = std::make_shared<scene::PictureContent>();
     content->draws = card.content->draws, content->hash = card.content->hash;
+    CardPictures::Card o;
+    o.card = c;
+    if (changes(c) && std::fabs(to[1]) + std::fabs(to[2]) == 0) {
+      const auto box = cells->box(*content, resources);
+      const coverage2d::LayerPlace at = box ? coverage2d::drawn_place(*box, to, int(width), int(height)) : coverage2d::LayerPlace{};
+      auto view = std::make_shared<coverage2d::LayerView>(at.across ? 1 : 0);
+      if (at.across) {
+        const double x0 = double(at.x) * LAYER_TILE, y0 = double(at.y) * LAYER_TILE;
+        const auto put = [&](std::size_t k, double v) { view->place[k] = std::bit_cast<std::uint32_t>(float(v)); };
+        put(LAYER_TURN, 1), put(LAYER_TURN + 3, 1), put(LAYER_FROM, .5 - x0), put(LAYER_FROM + 1, .5 - y0);
+        put(LAYER_WIDE, 1), put(LAYER_PER, 1), put(LAYER_REACH, 1), put(LAYER_REACH + 1, 1), put(LAYER_AXES, 1);
+        view->place[LAYER_ACROSS] = view->place[LAYER_ACROSS + 1] = 1;
+        view->parts[0].at = at, view->parts[0].product = std::uint32_t(drawn.size());  // the kept ones' go before them, below
+        o.plane = {float(1 / to[0]), float(1 / to[3]), float((x0 - to[4]) / to[0]), float((y0 - to[5]) / to[3])};
+        o.pixels = {1, 0, 0, 1, x0, y0};
+        o.shown.push_back({std::uint32_t(drawn.size()), 0, 0, at.across, at.down, at.across, 0, 0});
+        out->tiles += at.tiles();
+        drawn.push_back({content, to, at});
+      }
+      o.view = view, o.drawn = true;
+      out->pictured[c] = true;
+      out->cards.push_back(std::move(o));
+      continue;
+    }
     auto view = out->layers.lay(content, to, 1, int(width), int(height), resources, cells);
     if (!view) continue;
-    CardPictures::Card o;
-    o.card = c, o.view = view;
+    o.view = view;
     if (!view->parts.empty()) {
       const double kx = view->cells[0], ky = view->cells[1];
       constexpr double kPart = LAYER_TILE * LAYER_PART;
@@ -66,13 +95,20 @@ std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&
         o.shown.push_back(s), out->tiles += std::uint64_t(s.x1 - s.x0) * (s.y1 - s.y0);
       }
     }
-    while (out->words.size() % 4) out->words.push_back(0);  // the place is read by fours
-    o.table = std::uint32_t(out->words.size());
-    const auto table = view->table();
-    out->words.insert(out->words.end(), table.begin(), table.end());
     out->pictured[c] = true;
     out->cards.push_back(std::move(o));
   }
+  for (CardPictures::Card& o : out->cards) {
+    while (out->words.size() % 4) out->words.push_back(0);  // the place is read by fours
+    o.table = std::uint32_t(out->words.size());
+    auto table = o.view->table();
+    if (o.drawn && !o.shown.empty()) {
+      const auto kept = std::uint32_t(out->layers.names.size());
+      table[LAYER_PLACE_WORDS + PART_PRODUCT] += kept, o.shown[0].product += kept;
+    }
+    out->words.insert(out->words.end(), table.begin(), table.end());
+  }
+  if (!drawn.empty()) out->drawn = std::make_shared<coverage2d::DrawnCards>(std::move(drawn), resources, std::move(paths), std::move(soft));
   return out->cards.empty() ? nullptr : out;
 }
 

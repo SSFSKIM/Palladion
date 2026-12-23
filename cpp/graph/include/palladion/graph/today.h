@@ -69,8 +69,10 @@ Params expr_surface_params(const scene::Kernel& k);
 
 /// Today's graph of a description, with the roots asked for. `layers`: by overlay step, the engine.layer2d nodes that it
 /// reads, in the order that its paints name them (coverage2d::step_layers gives both); none: no kept layer is read.
-/// `pictures`: the same of the pictures of cards that the 3D view of a description of one 3D step reads.
+/// `pictures`: the same of the pictures of cards that the 3D view of a description of one 3D step reads, and `drawn` the
+/// parameters of the engine.cards2d that draws the rest of them, which comes after.
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots = {},
-                        std::span<const std::vector<Params>> layers = {}, std::span<const Params> pictures = {});
+                        std::span<const std::vector<Params>> layers = {}, std::span<const Params> pictures = {},
+                        const Params* drawn = nullptr);
 
 }  // namespace palladion::graph

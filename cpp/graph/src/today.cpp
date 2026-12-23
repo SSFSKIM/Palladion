@@ -118,7 +118,7 @@ Params expr_surface_params(const scene::Kernel& k) {
 }
 
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots,
-                        std::span<const std::vector<Params>> layers, std::span<const Params> pictures) {
+                        std::span<const std::vector<Params>> layers, std::span<const Params> pictures, const Params* drawn) {
   GraphBuilder b(registry);
   const scene::View& view = *d.view;
   const scene::Scene3& s3 = *d.scene3;
@@ -139,6 +139,7 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
       surfaces.push_back(Input::of(b.add(kExprSurface, expr_surface_params(draw.kernel))));
   std::vector<Input> cards;
   for (const Params& p : pictures) cards.push_back(Input::of(b.add("engine.layer2d", p)));
+  if (drawn) cards.push_back(Input::of(b.add("engine.cards2d", *drawn)));
   const bool pair = roots.two_views && !roots.ids && steps3 >= 4 && steps3 % 4 == 0 && d.overlay.size() <= 1;
   if (has3d && !pair)
     for (std::size_t k = 0; k < steps3; ++k) {

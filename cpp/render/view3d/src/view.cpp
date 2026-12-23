@@ -494,7 +494,7 @@ U bin_words(const FrameData& f) { return f.pictures->tiles ? U(f.pictures->cards
 U bin_stride(const FrameData& f) { return std::max(1u, bin_words(f) + (bin_words(f) > 1)); }
 Bytes bin_bytes(const FrameData& f) { return Bytes((f.width + 7) / abi::kBin) * ((f.height + 7) / abi::kBin) * bin_stride(f) * sizeof(U); }
 Bytes runs_offset(const FrameData& f) { return (bin_bytes(f) + 15) & ~Bytes(15); }
-Bytes args_offset(const FrameData& f) { return sizeof(abi::Shaded) + (own_addresses(f) + f.pictures->layers.names.size()) * sizeof(Bytes); }
+Bytes args_offset(const FrameData& f) { return sizeof(abi::Shaded) + (own_addresses(f) + f.pictures->products()) * sizeof(Bytes); }
 Bytes address_bytes(const FrameData& f) {
   return f.pictures ? args_offset(f) + abi::kCardDraws : sizeof(abi::Shaded) + own_addresses(f) * sizeof(Bytes);
 }
@@ -530,7 +530,7 @@ void put_chunks(const FrameData& f, U step, std::byte* to) {
   for (const auto& c : f.pictures->cards) {
     abi::CardPicture p{{c.plane[0], c.plane[1], c.plane[2], c.plane[3]}, draws + c.card, ids.first[draws + c.card],
                        cards * U(sizeof p / 4) + c.table, U(own_addresses(f)), {}, {float(c.pixels[4]), float(c.pixels[5])},
-                       U(own_addresses(f) + f.pictures->layers.names.size()), 0};
+                       U(own_addresses(f) + f.pictures->products()), 0};
     for (int k = 0; k < 4; ++k) p.across[k] = float(c.pixels[std::size_t(k)]);
     std::memcpy(to, &p, sizeof p), to += sizeof p;
   }
@@ -1229,7 +1229,11 @@ void record_addresses(RecordContext& c, gpu::Pipeline* pipeline, bool lit, bool 
     }
   for (const U use : surface_uses(c, 3)) put(addr(use));
   if (pictures) {
-    for (const U use : surface_uses(c, 3 + distinct_inputs(c, kSurfacePort), kPicturePort)) put(addr(use));
+    const auto use = surface_uses(c, 3 + distinct_inputs(c, kSurfacePort), kPicturePort);
+    const std::size_t kept = f.pictures->layers.names.size();
+    for (std::size_t i = 0; i < kept; ++i) put(addr(use[i]));
+    if (f.pictures->drawn)
+      for (const auto& own : f.pictures->drawn->laid().cards) put(addr(use[kept]) + own.first);
     put(6), put(0), put(0), put(bin_words(f) | Bytes(f.pictures->ordered) << 32);  // six vertices, no run yet; the bins' address comes with them
   }
   send();
