@@ -1015,8 +1015,9 @@ FlatValue composite_solids(Record entries, const Paints& paints) {
 
 namespace {
 
-// Walks a record's pixels in paint order and hands each to `sink(x, y, walk, split)`; an empty tile's only where the
-// step lies on a base. This also checks that a stored record is sufficient: no flatten, winding, cut or classification
+// Walks a record's pixels in paint order and hands them to `sink(x, y, same, walk, split)`: the pixels x + k of the row
+// y whose bit k is set in `same`, which all have the walk's value; an empty tile's only where the step lies on a base.
+// Pixels of a row without an edge that the same draws of one colour each cover are walked once. This also checks that a stored record is sufficient: no flatten, winding, cut or classification
 // here. With `split`, a pixel that one edge meets is walked as two fragments, the samples of kInside inside it and the
 // others outside, which weigh by the edge's coverage (`split` of the sink, 2^-16) and not by their count.
 constexpr uint64_t kInside = 0xffffffffu;
@@ -1040,23 +1041,26 @@ void walk_record(Coverage coverage, const Paints& paints, bool split, Sink&& sin
   std::vector<Cursor> list;
   for (size_t tile = 0; tile < coverage.index.size(); ++tile) {
     auto words = canonical(coverage.tile(tile));
+    const int left = int(tile % cols) * 16, top = int(tile / cols) * 16;
+    const uint32_t in_frame = (1u << std::min(16, w - left)) - 1;
     if (words.empty()) {
       walk.start(false, paints.base);
       if (paints.base)
-        for (int y = int(tile / cols) * 16; y < std::min(int(tile / cols) * 16 + 16, h); ++y)
-          for (int x = int(tile % cols) * 16; x < std::min(int(tile % cols) * 16 + 16, w); ++x) sink(x, y, walk, 65536u);
+        for (int y = top; y < std::min(top + 16, h); ++y) sink(left, y, in_frame, walk, 65536u);
       continue;
     }
     const auto* cx = words[1] & kHasComplex ? words.data() + 2 : nullptr;
     const auto* entry = words.data() + (cx ? 10 : 2);
     const auto* read = entry + words[0];
     list.assign(words[0], {});
+    bool even = true;  // each draw has one colour
     for (auto& cmd : list) {
       const uint32_t e = cmd.entry = *entry++;
       if (e >= kBorder) continue;
       if ((e & kIndexMask) >= paints.size()) throw std::invalid_argument("coverage2d: draw index");
       const Paint& paint = paints[e & kIndexMask];
       const bool opaque = paint.opaque();
+      even &= paint.kind() == PAINT_SOLID;
       if ((paint.plain() && paint.color[3] == 0) || (!(e & kEdged) && bool(e & kOpaqueSolid) != opaque))
         throw std::invalid_argument("coverage2d: stale visibility or opaque cut");
       if (e & kEdged) {
@@ -1069,8 +1073,22 @@ void walk_record(Coverage coverage, const Paints& paints, bool split, Sink&& sin
         }
       }
     }
+    uint32_t done = 0;  // of this row
     for (int q = 0; q < 256; ++q) {
-      const int x = int(tile % cols) * 16 + q%16, y = int(tile / cols) * 16 + q/16;
+      const int x = left + q%16, y = top + q/16;
+      if (q%16 == 0) done = 0;
+      if (done >> (q%16) & 1) continue;
+      uint32_t same = 1u << (q%16);
+      if (even) {
+        uint32_t alike = 0xffff, met = 0;
+        for (const Cursor& c : list) {
+          if (!c.rows) continue;
+          const uint32_t row = c.rows[q/16];
+          alike &= row >> (q%16) & 1 ? row : ~row, met |= row >> 16;
+        }
+        if (!(met & same)) same = alike & ~met & 0xffff;
+      }
+      done |= same;
       const bool complex = cx && ((cx[q/32] >> (q%32)) & 1);
       const bool two = split && !complex && std::ranges::any_of(list, [&](const Cursor& c) { return c.rows && c.rows[q/16] >> (16 + q%16) & 1; });
       uint32_t inside = 65536;
@@ -1094,7 +1112,7 @@ void walk_record(Coverage coverage, const Paints& paints, bool split, Sink&& sin
         } else if (complex || two) walk.samples(paint, ~0ull);
         else walk.area(paint, 65536, 15);
       }
-      if (x < w && y < h) sink(x, y, walk, two ? inside : 65536u);
+      if (y < h && (same &= in_frame)) sink(left, y, same, walk, two ? inside : 65536u);
     }
   }
 }
@@ -1105,10 +1123,13 @@ Overlay replay(Coverage coverage, const Paints& paints) {
   Overlay out;
   if (coverage.width > 0 && coverage.height > 0) out.pixels.resize(size_t(coverage.width) * size_t(coverage.height));
   out.entity.resize(out.pixels.size());
-  walk_record(coverage, paints, false, [&](int x, int y, const PixelWalk& walk, uint32_t) {
-    const size_t pixel = size_t(y) * size_t(coverage.width) + size_t(x);
-    out.pixels[pixel] = pack(walk.color(), walk.keep());
-    out.entity[pixel] = walk.entity();
+  walk_record(coverage, paints, false, [&](int x, int y, uint32_t same, const PixelWalk& walk, uint32_t) {
+    const Y5 value = pack(walk.color(), walk.keep());
+    for (; same; same &= same - 1) {
+      const size_t pixel = size_t(y) * size_t(coverage.width) + size_t(x + std::countr_zero(same));
+      out.pixels[pixel] = value;
+      out.entity[pixel] = walk.entity();
+    }
   });
   return out;
 }
@@ -1119,7 +1140,7 @@ Cells cells_of(Coverage coverage, const Paints& paints, const CellMean& how) {
   out.words.resize(size_t(out.pitch()) * out.height);
   const auto sixteen = [](uint32_t v) { return uint32_t((uint64_t(v) * 65535 + (1u << 23)) >> 24); };
   const bool linear = how.colour && how.linear;
-  walk_record(coverage, paints, linear, [&](int x, int y, const PixelWalk& walk, uint32_t inside) {
+  walk_record(coverage, paints, linear, [&](int left, int y, uint32_t same, const PixelWalk& walk, uint32_t inside) {
     C4 c;
     if (!linear) {
       c = walk.color();
@@ -1143,8 +1164,12 @@ Cells cells_of(Coverage coverage, const Paints& paints, const CellMean& how) {
       }
     }
     uint32_t* row = out.words.data() + size_t(y) * out.pitch();
-    if (!out.colour) row[x / 2] |= c[3] << (16 * (x & 1));
-    else row[2 * x] = c[0] | c[1] << 16, row[2 * x + 1] = c[2] | c[3] << 16;
+    if (!(c[0] | c[1] | c[2] | c[3])) return;
+    for (; same; same &= same - 1) {
+      const int x = left + std::countr_zero(same);
+      if (!out.colour) row[x / 2] |= c[3] << (16 * (x & 1));
+      else row[2 * x] = c[0] | c[1] << 16, row[2 * x + 1] = c[2] | c[3] << 16;
+    }
   });
   return out;
 }

@@ -1,5 +1,9 @@
 #include "palladion/render/coverage2d/soft.h"
 
+#if defined(__x86_64__)
+#include <immintrin.h>
+#endif
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -138,6 +142,98 @@ void put64(std::array<uint32_t, PICTURE_WORDS>& w, size_t at, double v) {
   w[at] = uint32_t(bits), w[at + 1] = uint32_t(bits >> 32);
 }
 
+// One row of a pass: out[i] is the mean of from[k][i] by the weights, two by two in a word of `pairs`. Both are cells
+// less 32768, so that the products are of signed sixteen bits: a pass's weights add up to one.
+using RowPass = void (*)(const int16_t* const* from, const uint32_t* pairs, size_t taps, size_t n, int16_t* out);
+void row_plain(const int16_t* const* from, const uint32_t* pairs, size_t taps, size_t n, int16_t* out) {
+  constexpr size_t kAtOnce = 64;
+  for (size_t i = 0; i < n; i += kAtOnce) {
+    const size_t m = std::min(kAtOnce, n - i);
+    int32_t sums[kAtOnce];
+    std::fill_n(sums, kAtOnce, 32768);
+    for (size_t k = 0; k < taps; ++k) {
+      const int16_t w = int16_t(pairs[k / 2] >> (16 * (k & 1)));
+      const int16_t* at = from[k] + i;
+      for (size_t j = 0; j < m; ++j) sums[j] += int32_t(at[j]) * w;
+    }
+    for (size_t j = 0; j < m; ++j) out[i + j] = int16_t(sums[j] >> 16);
+  }
+}
+#if defined(__x86_64__)
+template <size_t Rows>  // sixteen values each
+__attribute__((target("avx2"))) inline void columns_avx2(const int16_t* const* from, const uint32_t* pairs, size_t taps, size_t i, int16_t* out) {
+  __m256i low[Rows], high[Rows];
+  for (size_t r = 0; r < Rows; ++r) low[r] = high[r] = _mm256_set1_epi32(32768);
+  for (size_t k = 0; k < taps; k += 2) {
+    const __m256i w = _mm256_set1_epi32(int(pairs[k / 2]));
+    for (size_t r = 0; r < Rows; ++r) {
+      const __m256i a = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(from[k] + i + 16 * r));
+      const __m256i b = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(from[k + 1] + i + 16 * r));
+      low[r] = _mm256_add_epi32(low[r], _mm256_madd_epi16(_mm256_unpacklo_epi16(a, b), w));
+      high[r] = _mm256_add_epi32(high[r], _mm256_madd_epi16(_mm256_unpackhi_epi16(a, b), w));
+    }
+  }
+  for (size_t r = 0; r < Rows; ++r) {
+    const __m256i mean = _mm256_packs_epi32(_mm256_srai_epi32(low[r], 16), _mm256_srai_epi32(high[r], 16));
+    _mm256_storeu_si256(reinterpret_cast<__m256i*>(out + i + 16 * r), mean);
+  }
+}
+__attribute__((target("avx2"))) void row_avx2(const int16_t* const* from, const uint32_t* pairs, size_t taps, size_t n, int16_t* out) {
+  size_t i = 0;
+  for (; i + 48 <= n; i += 48) columns_avx2<3>(from, pairs, taps, i, out);
+  for (; i < n; i += 16) columns_avx2<1>(from, pairs, taps, i, out);
+}
+#endif
+RowPass row_pass() {
+#if defined(__x86_64__)
+  static const bool avx2 = __builtin_cpu_supports("avx2");
+  if (avx2) return row_avx2;
+#endif
+  return row_plain;
+}
+
+// A pass's cells less 32768, by channels, with zeros around them: `beside` channels on each side of a row, and one more
+// row. Of each row, from its first channel that may not be zero to its last. Kept by its thread from picture to picture.
+struct Around {
+  static constexpr int64_t kOver = 16;  // how far a row's pass may read and write past its end
+  int64_t beside = 0, wide = 0, rows = 0;
+  std::vector<int16_t> space;
+  std::vector<std::array<int64_t, 2>> filled;
+  void start(int64_t width, int64_t height, int64_t reach) {
+    beside = reach, wide = reach + width + std::max(reach, kOver) + kOver, rows = height;
+    space.assign(size_t(wide * (height + 1)), int16_t(-32768));
+    filled.assign(size_t(height), {0, 0});
+  }
+  int16_t* row(int64_t y) { return space.data() + (y >= 0 && y < rows ? y : rows) * wide + beside; }
+};
+
+// One pass over `from`, whose surround covers its reach, each row to the place that `to(y, first)` gives for
+// its channels from `first` on, with kOver to spare; then `made(y, first, last)`.
+template <class To, class Made>
+void run_pass(Around& from, int64_t width, int64_t each, std::span<const Tap> taps, To&& to, Made&& made) {
+  std::vector<Tap> parts;  // of weights below 2^15, an even count
+  for (Tap t : taps) {
+    for (; t.weight > 32767; t.weight -= 32767) parts.push_back({t.x, t.y, 32767});
+    parts.push_back(t);
+  }
+  if (parts.size() & 1) parts.push_back({0, 0, 0});
+  std::vector<uint32_t> pairs(parts.size() / 2);
+  for (size_t k = 0; k < parts.size(); ++k) pairs[k / 2] |= parts[k].weight << (16 * (k & 1));
+  std::vector<const int16_t*> rows(parts.size());
+  const RowPass pass = row_pass();
+  for (int64_t y = 0; y < from.rows; ++y) {
+    int64_t first = width, last = 0;
+    for (const Tap& t : taps)
+      if (const int64_t v = y + t.y; v >= 0 && v < from.rows && from.filled[size_t(v)][0] < from.filled[size_t(v)][1])
+        first = std::min(first, from.filled[size_t(v)][0] - t.x * each), last = std::max(last, from.filled[size_t(v)][1] - t.x * each);
+    first = std::max<int64_t>(first, 0), last = std::min(last, width);
+    if (first >= last) continue;
+    for (size_t k = 0; k < parts.size(); ++k) rows[k] = from.row(y + parts[k].y) + parts[k].x * each + first;
+    pass(rows.data(), pairs.data(), rows.size(), size_t(last - first), to(y, first));
+    made(y, first, last);
+  }
+}
+
 }  // namespace
 
 void SoftTimes::reset() { spent = {}; }
@@ -193,30 +289,45 @@ ir::Hash CellsJob::name() const {
   return e.done();
 }
 
-Cells blurred(const Cells& from, std::span<const Tap> taps) {
-  if (taps.empty()) return from;
+Cells blurred(Cells cells, std::span<const Tap> along, std::span<const Tap> across) {
+  if (along.empty()) std::swap(along, across);
+  if (along.empty()) return cells;
   const Spend spend(2);
-  Cells to;
-  to.width = from.width, to.height = from.height, to.colour = from.colour;
-  to.words.resize(from.words.size());
   // By halves of the words: a colour's are two pairs of channels a cell, an alpha's are cells.
-  const int64_t W = from.width, H = from.height, each = from.colour ? 4 : 1, row = int64_t(from.pitch()) * 2;
   static_assert(std::endian::native == std::endian::little);
-  const auto* in = reinterpret_cast<const uint16_t*>(from.words.data());
-  auto* out = reinterpret_cast<uint16_t*>(to.words.data());
-  std::vector<uint32_t> sums(size_t(W * each));
+  const int64_t each = cells.colour ? 4 : 1, W = cells.width * each, H = cells.height, row = int64_t(cells.pitch()) * 2;
+  auto* own = reinterpret_cast<uint16_t*>(cells.words.data());
+  thread_local Around first, second;
+  thread_local std::vector<int16_t> line;
+  first.start(W, H, reach_of(along, false) * each);
   for (int64_t y = 0; y < H; ++y) {
-    std::ranges::fill(sums, 32768u);
-    for (const Tap& t : taps) {
-      if (y + t.y < 0 || y + t.y >= H) continue;
-      const uint16_t* at = in + (y + t.y) * row;
-      const int64_t first = std::max<int64_t>(0, -t.x), last = std::min(W, W - t.x);
-      const uint32_t w = t.weight;
-      for (int64_t i = first * each; i < last * each; ++i) sums[size_t(i)] += w * at[i + t.x * each];
-    }
-    for (int64_t i = 0; i < W * each; ++i) out[y * row + i] = uint16_t(sums[size_t(i)] >> 16);
+    const uint16_t* at = own + y * row;
+    int64_t a = 0, b = W;
+    while (a < b && !at[a]) ++a;
+    while (b > a && !at[b - 1]) --b;
+    first.filled[size_t(y)] = {a, b};
+    int16_t* copy = first.row(y);
+    for (int64_t i = a; i < b; ++i) copy[i] = int16_t(at[i] ^ 0x8000);
   }
-  return to;
+  Around* last = &first;
+  if (!across.empty()) {
+    second.start(W, H, reach_of(across, false) * each);
+    run_pass(first, W, each, along, [&](int64_t y, int64_t a) { return second.row(y) + a; },
+             [&](int64_t y, int64_t a, int64_t b) {
+               second.filled[size_t(y)] = {a, b};
+               std::fill_n(second.row(y) + b, Around::kOver, int16_t(-32768));
+             });
+    last = &second, along = across;
+  }
+  line.resize(size_t(W + Around::kOver));
+  std::ranges::fill(cells.words, 0u);
+  run_pass(*last, W, each, along, [&](int64_t, int64_t) { return line.data(); },
+           [&](int64_t y, int64_t a, int64_t b) {
+             for (int64_t i = a; i < b; ++i) own[y * row + i] = uint16_t(line[size_t(i - a)] ^ 0x8000);
+           });
+  for (Around* a : {&first, &second})
+    if (a->space.capacity() > size_t(1) << 24) a->space = {};
+  return cells;
 }
 
 struct SoftStore::Impl {
@@ -330,7 +441,7 @@ std::shared_ptr<const Cells> SoftStore::get(const CellsJob& job, const CpuResour
     entry = it->second;
   }
   std::call_once(entry->once, [&] {
-    auto cells = std::make_shared<Cells>(blurred(blurred(draw_cells(job, resources, *this), job.along), job.across));
+    auto cells = std::make_shared<Cells>(blurred(draw_cells(job, resources, *this), job.along, job.across));
     cells->name = name;
     entry->cells = std::move(cells);
     ++s.made;
