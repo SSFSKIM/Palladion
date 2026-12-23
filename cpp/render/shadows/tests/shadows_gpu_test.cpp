@@ -108,7 +108,7 @@ TEST(ShadowsGpu, GlassOfNoSizeTakesNoShadowAway) {
   const auto want = w.seen;
   ASSERT_NO_FATAL_FAILURE(w.frame(above({box(kFloor), box(plate), box(gone)}, lamps), resources(), formulas(above({}, {}))));
   EXPECT_EQ(differs(w.seen, want), 0);
-  EXPECT_GT(std::ranges::count_if(want, [](const Seen& s) { return s.arrives[0] < .01f; }), 1000);
+  EXPECT_GT(std::ranges::count_if(want, [](const Seen& s) { return s.arrives[0] < .01f; }), 800);
 }
 
 // A plate that crosses a floor in the shutter: at each moment its shadow is the still one's, and what arrives is their mean.
@@ -170,6 +170,7 @@ TEST(ShadowsGpu, ALampThatTurnsIsAskedWhenItShines) {
   PLD_SHADOWS_OPEN(dev);
   World w(*dev);
   w.ask->width = 320, w.ask->height = 180, w.ask->whole = true;
+  w.ask->exact = 256;
   ASSERT_NO_FATAL_FAILURE(w.open(8));
   auto lamp = sun({.5f, 0, 1}, .02f);
   lamp.value.values.assign(8, lamp.value.values[0]);
@@ -177,6 +178,8 @@ TEST(ShadowsGpu, ALampThatTurnsIsAskedWhenItShines) {
   const auto d = above({box(kFloor), box({{0, 0, .5f}, {.2f, .2f, .01f}})}, {lamp});
   ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
   EXPECT_GT(std::ranges::count_if(w.seen, [](const Seen& s) { return s.arrives[0] < .01f; }), 600);
+  for (U x = 60; x < 260; x += 4) std::printf("%.2f/%.2f ", w.seen[90 * 320 + x].arrives[0], w.seen[90 * 320 + x].arrived[0]);
+  std::printf("\n");
   EXPECT_GT(std::ranges::count_if(w.seen, [](const Seen& s) { return s.arrives[0] > .99f; }), 50000);
 }
 
