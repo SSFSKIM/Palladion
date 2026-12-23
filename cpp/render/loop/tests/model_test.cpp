@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <deque>
 #include <map>
 #include <set>
 #include <string>
@@ -203,6 +204,7 @@ void coverageBudget(WorldConfig& w) {
       {"producer-parks-under-waiting-winner", {0, 1'000}},
       {"queued-x-stage-y/early-room-retired", {0, 3'000}},
       {"resident/anothers", {0, 1'000}},
+      {"resident/undescribed/room", {100'000, 0}},
       {"shared-claim-two-classes/takeover", {0, 1'000}},
       {"two-rejections-in-a-pack", {0, 1'000}},
       {"winner-on-producer-waiting-on-claim", {0, 3'000}},
@@ -4774,6 +4776,16 @@ WorldConfig setsAhead() {
   w.jobs = {needs(job(1, 3, 1, 0, 3), {{kA}, {RangeNeed{2, 4}}, {RangeNeed{3, 1}}})};
   return w;
 }
+// The second position is described at any point: what the later ones take is neither the room its set turns out to need
+// nor a set it reads.
+WorldConfig setsUndescribed(bool room) {
+  WorldConfig w = resident(room ? "undescribed/room" : "undescribed/full", room ? 4 : 2);
+  w.jobs = {needs(job(1, 3, 1, 0, 3), room ? Sets{{kA}, {kB}, {kC}} : Sets{{kA}, {kA}, {kB}})};
+  w.jobs[0].positions[1].describedLate = true;
+  w.loadsAtMost = room ? 3 : 2;
+  w.noWaste = true;
+  return w;
+}
 // Two sets with a range in common: only the other goes.
 WorldConfig setsShare() {
   WorldConfig w = resident("shared", 4);
@@ -4884,6 +4896,8 @@ TEST(Resident, Worlds) {
   for (const auto& [w, ends] : std::vector<std::pair<WorldConfig, std::set<std::string>>>{
            {setsAlternate(), {"none;"}},
            {setsAhead(), {"none;"}},
+           {setsUndescribed(false), {"none;"}},
+           {setsUndescribed(true), {"none;"}},
            {setsShare(), {"none;"}},
            {editTakesRoom(false), {"none;none;"}},
            {editTakesRoom(true), {"none;none;"}},
@@ -4926,6 +4940,9 @@ TEST(Resident, EvictNearerSet) { expectRed(setsAhead(), Mutation::EvictNearerSet
 TEST(Resident, PinBesideShortWinner) { expectRed(editTakesRoom(false), Mutation::PinBesideShortWinner, "progress"); }
 TEST(Resident, HalfSetLoaded) { expectRed(setsAhead(), Mutation::HalfSetLoaded, "room: the budget refused"); }
 TEST(Resident, WinnerMissingUncounted) { expectRed(setsAhead(), Mutation::WinnerMissingUncounted, "evict: a load took"); }
+TEST(Resident, UndescribedAheadUncounted) {
+  for (const bool room : {false, true}) expectRed(setsUndescribed(room), Mutation::UndescribedAheadUncounted, "resident: ");
+}
 TEST(Resident, LoadBesideRefused) { expectRed(anothersMemory(), Mutation::LoadBesideRefused, "progress"); }
 TEST(Resident, RefusedLoaderKeeps) { expectRed(loserRefusedHalfway(), Mutation::RefusedLoaderKeeps, "wait-hold (ii)"); }
 TEST(Resident, UnpinAtDeath) { expectRed(endsInLoad("cancel"), Mutation::UnpinAtDeath, "lease: a range retired"); }
@@ -4935,6 +4952,45 @@ TEST(Resident, FailedRangeStays) { expectRed(copyFails(Settlement::Final, true),
 TEST(Resident, JudgeBeforeEvicting) {
   expectRed(refusedBesideIdle("load"), Mutation::JudgeBeforeEvicting, "return: ");
   expectRed(refusedBesideIdle("frame"), Mutation::JudgeBeforeEvicting, "return: ");
+}
+
+// How a set is shared out among Loads: a task ends at the bytes or the time its ranges' writes take, whichever comes
+// first, and a range that is longer alone goes alone.
+TEST(Resident, TasksEndAtBytesOrTime) {
+  using Tasks = std::vector<std::vector<RangeId>>;
+  const auto tasksOf = [](std::vector<RangeNeed> needs, std::uint64_t loadBytes, std::uint64_t loadNs) {
+    Config c;
+    c.frameLimit = c.residentLimit = 1000;
+    c.loadBytes = loadBytes, c.loadNs = loadNs;
+    Core core(c);
+    Tasks tasks;
+    std::deque<Event> events(1);
+    events[0].kind = Event::Kind::AddJob;
+    events[0].spec.id = 1;
+    events[0].spec.window = 1;
+    events[0].spec.streams.push_back(StreamSpec{1, 0});
+    while (!events.empty()) {
+      std::vector<Effect> out;
+      core.step(events.front(), out);
+      events.pop_front();
+      for (const Effect& x : out) {
+        if (x.kind == Effect::Kind::Load) tasks.push_back(x.ranges);
+        if (x.kind != Effect::Kind::Describe) continue;
+        Event& d = events.emplace_back();
+        d.kind = Event::Kind::Described;
+        d.stream = x.stream, d.pos = x.pos, d.job = x.job;
+        d.set = std::make_shared<RangeSet>(RangeSet{1, needs, ""});
+      }
+    }
+    return tasks;
+  };
+  const auto need = [](RangeId id, std::uint64_t bytes, std::uint64_t ns) { return RangeNeed{id, bytes, false, 0, ns}; };
+  const std::vector<RangeNeed> mixed = {need(1, 4, 0), need(2, 4, 10), need(3, 4, 10), need(4, 1, 30),
+                                        need(5, 1, 0), need(6, 9, 0),  need(7, 1, 0)};
+  EXPECT_EQ(tasksOf(mixed, 8, 20), (Tasks{{1, 2}, {3}, {4}, {5}, {6}, {7}}));
+  EXPECT_EQ(tasksOf(mixed, 0, 20), (Tasks{{1, 2, 3}, {4}, {5, 6, 7}}));
+  EXPECT_EQ(tasksOf(mixed, 8, 0), (Tasks{{1, 2}, {3, 4, 5}, {6}, {7}}));
+  EXPECT_EQ(tasksOf(mixed, 0, 0), (Tasks{{1, 2, 3, 4, 5, 6, 7}}));
 }
 
 // What the core holds of its past: a claim leaves with its last name, its key's next generation is a new one, and a

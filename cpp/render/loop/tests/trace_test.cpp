@@ -1484,6 +1484,7 @@ TEST(TraceLoop, EachThreadLeasesItsOwnBuilders) {
   constexpr std::uint32_t kPositions = 6;
   Rig r(/*jitterUs=*/100, /*shuffle=*/3, /*threads=*/2, 0, {}, false, {}, log.options());
   r.source = std::make_shared<LeasingSource>(log, std::make_shared<TodaySource>(r.g, r.canonical, r.plan));
+  r.reopen([](EngineOptions& o) { o.poolThreads = 2, o.narrowStart = false; });  // the two wait for each other at the start
   r.start(kPositions, 3);
   ASSERT_EQ(r.end(), Failure::None) << r.failureText();
   ASSERT_TRUE(r.engine->settle(10s));
@@ -1678,6 +1679,22 @@ struct Refusals {
   }
 };
 
+// Describes the later positions once the first has claimed what they share, so that it makes it.
+struct HeadClaimsFirst final : JobSource {
+  Rig& r;
+  std::shared_ptr<JobSource> rest;
+  explicit HeadClaimsFirst(Rig& rig) : r(rig), rest(std::make_shared<TodaySource>(rig.g, rig.canonical, rig.plan)) {}
+  std::shared_ptr<const Described> describe(std::uint32_t s, std::uint32_t pos) override {
+    const auto claimed = [&] {
+      bool on = false;
+      r.engine->read([&](const Core& c) { on = !c.claims().empty(); });
+      return on;
+    };
+    for (int i = 0; pos && i < 5000 && !claimed(); ++i) std::this_thread::sleep_for(1ms);
+    return rest->describe(s, pos);
+  }
+};
+
 TEST(TraceLoop, ARefusedPreparationIsMadeAgain) {
   Refusals::Drawn plain;
   for (const std::uint32_t times : {0u, 1u}) {
@@ -1685,13 +1702,20 @@ TEST(TraceLoop, ARefusedPreparationIsMadeAgain) {
     Refusals f;
     Rig r;
     f.open(r, kJob, times);
+    r.source = std::make_shared<HeadClaimsFirst>(r);
     r.start(2, 2);
     ASSERT_EQ(r.end(), Failure::None) << r.failureText();
     checkCommitted(r, 2);
     ASSERT_EQ(f.refused.size(), times);
     f.check(r);
     EXPECT_EQ(f.produced, 2u);  // the view and the overlay, each made once for both positions
-    r.engine->read([&](const Core& c) { EXPECT_EQ(counters(c).cold, times); });
+    // Refused once and no more. An attempt may start again beside that: after the refusal both positions claim the products
+    // again, and the second gives them up to the head. What was submitted (above, below) tells that none is made twice.
+    r.engine->read([&](const Core& c) {
+      std::uint32_t refused = 0;
+      for (const auto& [id, a] : c.attemptRecords()) refused += a.cause == Cause::RefusedBeforeRecord;
+      EXPECT_EQ(refused, times);
+    });
     if (times) EXPECT_EQ(f.drawn, plain);
     else plain = f.drawn;
     checkLetGo(r);
@@ -5128,6 +5152,39 @@ TEST(ResidentStore, SetsTakeTurnsInAHalfBudget) {
   }
 }
 
+// Position 1 is described last, once a later one has written its set (or a time has passed in which it would have): what it
+// turns out to read is there once, and nobody was revoked for its room.
+TEST(ResidentStore, ALaterFrameLeavesRoomForOneBeingDescribed) {
+  struct Case {
+    const char* name;
+    std::uint64_t sets;  // that the budget holds
+    std::array<std::uint64_t, 4> reads;
+    std::uint64_t loads;
+  };
+  for (const Case& c : {Case{"free room", 2, {1, 2, 3, 4}, 4}, Case{"a full budget", 1, {1, 1, 2, 2}, 2}}) {
+    SCOPED_TRACE(c.name);
+    Reading reading;
+    std::promise<void> later;
+    std::once_flag once;
+    reading.loader->onWrite = [&](Made m) {
+      if (m.id >= 3 || (c.sets == 1 && m.id == 2)) std::call_once(once, [&] { later.set_value(); });
+    };
+    Rig r(0, 0, 3, 0, {}, false, budgetsOf(0, c.sets << 16), reading.options());
+    r.reopen([](EngineOptions&) {});
+    const auto sink = reading.add(r, 1, Class::Master, 4, 4, [&](std::uint32_t pos) {
+      if (pos == 1) later.get_future().wait_for(300ms);
+      return std::vector<Made>{{c.reads[pos], 1 << 16}};
+    });
+    ASSERT_TRUE(r.engine->wait(1, 30s));
+    ASSERT_EQ(r.engine->failure(1), Failure::None) << r.engine->failureText(1);
+    EXPECT_EQ(sink->committed().size(), 4u);
+    const CoreCounters n = countersOf(r);
+    EXPECT_EQ(n.rangeLoads, c.loads);
+    EXPECT_EQ(n.revocations, 0u);
+    EXPECT_EQ(n.rangesUnused, 0u);
+  }
+}
+
 // Frames that share nothing, more of them in the window than the budget holds: a set that found no room is looked at again
 // when some may have come, not at every step, so what choosing the ranges to give up costs a frame stays a few times the
 // frame's own contents.
@@ -5250,6 +5307,28 @@ TEST(ResidentStore, AJoinedSetNamesTheClientsContent) {
   EXPECT_NE(large.find("test.made second content 9 of 2097152 bytes, test.made content 1 of 512 bytes"), std::string::npos) << large;
   bytes = 512;
   EXPECT_EQ(run(3), "");
+}
+
+// Four small contents that each take long to write go to four threads: none returns before all of them write.
+TEST(ResidentStore, SlowWritesShareTheThreads) {
+  Reading reading;
+  reading.loader->writeNs = 2'000'000;
+  std::mutex m;
+  std::condition_variable cv;
+  std::set<std::thread::id> threads;
+  bool together = true;
+  reading.loader->onWrite = [&](Made) {
+    std::unique_lock l(m);
+    threads.insert(std::this_thread::get_id());
+    cv.notify_all();
+    if (!cv.wait_for(l, 10s, [&] { return threads.size() >= 4 || !together; })) together = false, cv.notify_all();
+  };
+  Rig r(0, 0, /*threads=*/4, 0, {}, false, {}, reading.options());
+  reading.add(r, 1, Class::Master, 2, 1, [](std::uint32_t) { return contentsFrom(1, 4); });
+  ASSERT_TRUE(r.engine->wait(1, 60s));
+  EXPECT_EQ(r.engine->failure(1), Failure::None) << r.engine->failureText(1);
+  EXPECT_TRUE(together) << threads.size() << " threads wrote";
+  EXPECT_EQ(countersOf(r).loadTasks, 4u);
 }
 
 // What a frame costs, whatever its scene holds: a set that is there is one count to the core, and one lookup to the

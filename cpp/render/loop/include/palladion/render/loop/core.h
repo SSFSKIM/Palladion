@@ -263,6 +263,7 @@ enum class Mutation : std::uint8_t {
   HalfSetLoaded,             // a load starts though its whole set does not fit                              -> progress
   LoadBesideRefused,         // ... or though the budget refused the winner's load, which has asked again       -> progress
   WinnerMissingUncounted,    // ... though the room it takes is what a set ahead still misses                 -> evict
+  UndescribedAheadUncounted, // ... or one a position ahead, whose set nobody knows yet, may need               -> resident
   RefusedLoaderKeeps,        // a loser whose load the device refused keeps its set pinned                   -> wait-hold (ii)
   UnpinAtDeath,              // a dead attempt's set is let go while its work is on the device                -> lease
   PinSetUntilCommit,         // ... a finished one's only at its commit                                      -> progress
@@ -456,6 +457,7 @@ struct RangeNeed {
   std::uint64_t bytes = 0;     // what the resident budget is charged for it
   bool staged = false;         // its memory is not mapped: a staging copy of `bytes`, charged until the copy completes
   std::uint64_t estimate = 0;  // that copy's estimated GPU time, ns
+  std::uint64_t writeNs = 0;   // how long its loader says it writes, beyond copying the bytes
 };
 // All that one frame needs resident. It is loaded, pinned and waited for as one, so a frame costs the same whatever the
 // scene's size. Two frames that need the same ranges name the same set.
@@ -828,8 +830,12 @@ const char* name(EditDependency);
 struct Config {
   std::uint64_t frameLimit = 0;     // the frame budget's limit (S4's view of it)
   std::uint64_t residentLimit = 0;  // the resident budget's
-  // What one Load asks for at most, unless its first range alone is more (0: no limit): a set loads on several threads.
+  // What one Load asks for at most, in bytes and in RangeNeed::writeNs, whichever ends it first, unless its first range
+  // alone is more (0: no limit): a set loads on several threads. It also bounds an edit's wait behind a master's loads
+  // (a cut that decodes its pictures): the pool takes an edit's work first and keeps a thread for it while one runs, so
+  // only an edit that comes while every thread loads waits, and then for one of these.
   std::uint64_t loadBytes = 8u << 20;
+  std::uint64_t loadNs = 2'000'000;
   std::uint64_t reportedBudget = 0;  // device's report at open: diagnostic only, not a hard limit
   std::uint64_t tq = 4'000'000;
   std::uint32_t packMax = 1;        // units per submission (S3: off by default)
@@ -1376,6 +1382,7 @@ class Core {
   std::uint64_t roomNeed(const Set& s) const;
   void roomChanged();
   std::uint64_t claimed(const Attempt& a, const Set& s) const;  // what other sets still miss and come before it
+  std::uint64_t undescribedAhead(const Attempt& a) const;       // positions of its stream before it whose sets nobody knows yet
   void askLoads(Attempt& a, const Set& s);
   void commitStaged(Attempt& a, const Set& s);
   // Ranges no pinned set holds, those of the sets needed last first, until `bytes` of them: given up. `behind`: only

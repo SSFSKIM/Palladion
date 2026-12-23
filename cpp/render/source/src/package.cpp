@@ -65,6 +65,17 @@ OverlayStores OverlayStores::make() {
           std::make_shared<coverage2d::SoftStore>(), std::make_shared<coverage2d::LayerStore>()};
 }
 
+std::size_t OverlayStores::bytes() const { return outlines->bytes() + paths->bytes() + soft->bytes() + soft->images().bytes(); }
+
+// The resident bytes that the pictures of a frame may take beside its 3D: half of what that leaves, so that there is room
+// for the staging of a copy, and beside one shot's for the next's. Without room they go with the frame.
+static std::uint64_t room_beside(const loop::ResidentSet* view, std::uint64_t limit) {
+  std::uint64_t taken = 0, largest = 0;
+  for (std::uint32_t i = 0; view && i < view->size(); ++i) taken += view->layout(i).bytes, largest = std::max(largest, view->layout(i).bytes);
+  const std::uint64_t left = limit > taken ? limit - taken : 0;
+  return std::min({left / 2, left > largest ? left - largest : 0, std::uint64_t{1} << 30});
+}
+
 // A frame before the scene or past its end is refused by name when it is described, so it joins no other.
 static bool follows(std::int64_t a, std::int64_t b, std::int64_t duration) { return a >= 0 && b == a + 1 && b < duration; }
 
@@ -175,12 +186,14 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
       nodes, [](const auto& n) { return view3d::reads_view(n.kind->id); });
   const auto light = in_3d ? coverage2d::LightSteps::Cpu : coverage2d::LightSteps::Gpu;
   try {
+    if (in_3d) data.view = std::make_shared<const view3d::FrameData>(description, settings, resources, *store_);
     for (const auto& node : nodes) {
       // Empty until the node's own preparation: a section already published is never built
       // (N5's may still have the input of its front passes laid out, which says which member would draw it).
       if (node.kind->id == "engine.overlay2d" && !data.overlay && !data.coverage) {
         if (outlines_) {
-          const coverage2d::KeepPictures keep{*store_, *pictures_, int(settings.output_width), int(settings.output_height), resources};
+          const coverage2d::KeepPictures keep{*store_, *pictures_, int(settings.output_width), int(settings.output_height), resources,
+                                             room_beside(data.view ? data.view->residents().get() : nullptr, store_->limit())};
           data.coverage = coverage2d::FrameData::make(description, outlines_, reuse_, paths_, light, soft_, &keep, layers);
         } else {
           data.overlay = overlay2d::FrameData::make(*description);
@@ -189,8 +202,6 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
       if (node.kind->id == coverage2d::kLayerKind && !data.layers) data.layers = coverage2d::LayerData::make(coverage2d::contents_of(*layers), layers_, paths_, soft_);
       if (node.kind->id == graph::kExprSurface && !data.expressions)
         data.expressions = exprnodes::FrameData::make(*description, workers_->formulas);
-      if (view3d::reads_view(node.kind->id) && !data.view)
-        data.view = std::make_shared<const view3d::FrameData>(description, settings, resources, *store_);
       if (node.kind->id == view3d::kShutter) data.shutter = std::make_shared<const view3d::ShutterData>(data.view);
     }
     // Each reads its own set, and the loop the two as one.

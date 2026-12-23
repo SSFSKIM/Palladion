@@ -173,7 +173,7 @@ struct KernelInfo {
   ir::Hash hash;
   std::array<std::uint32_t, 3> outputs{};  // x, y, z in the kernel's graph
   /// The kernel's Time and Read leaves in node order: kTimeLeaf, or kReadLeaf | the
-  /// read's index (C3 AD6).
+  /// read's index in the scene (C3 AD6); in the kernel its index is its place here.
   std::vector<std::uint32_t> leaves;
   std::uint32_t u_samples = 0, v_samples = 0;
   std::array<double, 4> domain{};  // u_min, u_max, v_min, v_max
@@ -217,6 +217,7 @@ struct NodePrep {
   NodeGeometry geometry;
   Bounds local_bounds;
   const S::PathData* path_data = nullptr;  // a PathResource's points, for box reads
+  const S::MeshData* mesh = nullptr;       // a mesh Surface's, for box reads
   // A ParametricCurve: sampled at evaluation, at the tolerance its world transform
   // gives (scene.cpp). One that does not vary with time keeps its samplings, one
   // per tolerance, in `samplings`.

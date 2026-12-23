@@ -97,8 +97,8 @@ void rest(LoopGpu& g) {
     if (!empty(g)) continue;
     g.last_request = {};
     std::fprintf(stderr, "palladiond: no request for %lld s: the frame loop gives its idle device memory back, and keeps %.1f MB "
-                         "of outlines and paths\n", (long long)(kIdle / 1s),
-                 double(g.overlay.outlines->bytes() + g.overlay.paths->bytes()) / 1e6);
+                         "of outlines, paths and pictures\n", (long long)(kIdle / 1s),
+                 double(g.overlay.bytes()) / 1e6);
   }
 }
 
@@ -189,16 +189,26 @@ Drawing::Pipelines pipelines_for(LoopGpu& g, Drawing& by, const std::shared_ptr<
   if (const auto it = by.pipelines.find(groups);
       it != by.pipelines.end() && (it->second.wait_for(0s) != std::future_status::ready || made_by(it->second)))
     return it->second;
-  std::shared_ptr<const graph::Pipelines> base;  // another preset's, for what both use
-  for (const auto& [_, other] : by.pipelines)
-    if (!base) base = made_by(other);
-  return by.pipelines[groups] = std::async(std::launch::async, [&g, plain = by.plain, preset, base] {
+  // Another preset's, for what both use. One that is under way is waited for: most of a preset's pipelines are the others' too.
+  std::shared_ptr<const graph::Pipelines> base;
+  Drawing::Pipelines under_way;
+  for (const auto& [_, other] : by.pipelines) {
+    if (other.wait_for(0s) != std::future_status::ready) under_way = other;
+    else if (!base) base = made_by(other);
+  }
+  if (base) under_way = {};
+  return by.pipelines[groups] = std::async(std::launch::async, [&g, plain = by.plain, preset, base, under_way]() mutable {
     const auto start = std::chrono::steady_clock::now();
+    if (under_way.valid()) try {
+        base = under_way.get();
+      } catch (const std::exception&) {  // which is its own request's to meet
+      }
     const std::uint64_t before = g.device->errorCount();
     try {
       auto made = source::warm_pipelines(*plain, *preset, *g.device, base.get());
-      std::fprintf(stderr, "palladiond: the frame loop's %zu pipelines were ready in %.2f s, %zu of them made\n", made->size(),
-                   seconds_since(start), made->created());
+      std::fprintf(stderr, "palladiond: the frame loop's %zu pipelines were ready in %.2f s, %zu of them made: %s, formulas by %s\n",
+                   made->size(), seconds_since(start), made->created(), std::string(preset->group("engine.overlay2d")).c_str(),
+                   schema::EnumNameExprEvaluator(preset->table.settings->expr_evaluator));
       tell_errors(*g.device, before);
       if (!g.kept_in.empty() && !g.device->savePipelines())
         std::fprintf(stderr, "palladiond: the pipelines could not be kept in %s\n", g.kept_in.c_str());
@@ -340,9 +350,18 @@ void Running::refuse_failure(loop::JobId id) const {
   throw JobError(engine.failureText(id));
 }
 
+namespace {
+template <class T>
+T& timed(Laps* laps, const char* part, T& made) {
+  if (laps) (*laps)(part);
+  return made;
+}
+}  // namespace
+
 LoopRequest::LoopRequest(const JobRequest& request, const char* name, const W::RenderSettings* settings, For what, Laps* laps)
-    : q(request), job(name), g(loop_gpu(q.roots.cache)), in(g.presence, what), drawing(drawing_of(g, overlay_of(settings))),
-      settings_(settings), laps_(laps), errors_(g.device->errorCount()) {
+    : q(request), job(name), g(timed(laps, "device", loop_gpu(q.roots.cache))), in(g.presence, what),
+      drawing(timed(laps, "registry", drawing_of(g, overlay_of(settings)))), settings_(settings), laps_(laps),
+      errors_(g.device->errorCount()) {
   preset = preset_on(*drawing.plain);
   if (const std::string overlay = overlay_of(settings); preset->group("engine.overlay2d") != overlay)
     throw LoopRefusal("preset " + preset_name(settings) + " does not draw with the 2D function " + overlay);
@@ -368,6 +387,19 @@ std::shared_ptr<const graph::ResolvedPreset> LoopRequest::preset_on(const graph:
   } catch (const std::runtime_error& e) {
     throw LoopRefusal("preset " + named + ": " + e.what());
   }
+}
+
+void open_ahead(const std::filesystem::path& cache_root, std::string_view build_id) {
+  if (ipc::frame_path_from_env() != ipc::FramePath::Loop && (!ipc::kLoopByDefault || ipc::renderer_from_env() == "present")) return;
+  end_at_once();  // the daemon may end while a driver's library is still being opened
+  std::thread([roots = Roots{.cache = cache_root}, id = std::string(build_id)] {
+    try {
+      const JobRequest q{"the first job", roots, {}, {}, id};
+      LoopRequest(q, "the first job", nullptr, LoopRequest::For::Pictures).warm();
+    } catch (const std::exception&) {
+    }
+    end_at_once(false);  // a device that is open has said so for itself
+  }).detach();
 }
 
 void LoopRequest::warm() { pipelines_for(g, drawing, preset); }

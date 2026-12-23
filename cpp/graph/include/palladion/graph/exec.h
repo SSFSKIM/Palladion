@@ -833,6 +833,7 @@ struct CpuContext {
   /// Per own slot: its stream region (empty for any other slot, a pass's table included: that is its recording's).
   std::span<const std::span<std::byte>> stream;
   const void* frame = nullptr;
+  std::uint32_t width = 0, height = 0;  // as SizeContext's
 };
 
 /// A pointwise implementation's function, usable inside a fused form: the Slang function and its output's rounding.
