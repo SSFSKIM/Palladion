@@ -17,25 +17,24 @@
 // The product is the same bytes wherever and beside whatever it is made: it reads this frame alone, and no answer hangs on
 // the order of threads. The records of `rest` lie where the surfaces' own do, which is any order; read them by the index.
 #pragma once
-#include <array>
 #include <cstdint>
 #include <vector>
 
 #include "palladion/graph/graph.h"
 #include "palladion/graph/registry.h"
+#include "palladion/render/view3d/lit.h"
 #include "palladion/scene/description.h"
 
 namespace palladion::render::shadows {
 
 inline constexpr char kLampSharesKind[] = "engine.lamp_shares";
-/// light  R32Uint  a pixel's first surface: 10 bits a lamp; all light where it shows nothing
-/// rest   words    the other surfaces', by Surface::index
-inline constexpr char kLampSharesForm[] = "lamp_shares.v1";
-inline constexpr std::uint32_t kNodeLamps = 3, kMostNodes = 3;
+/// The product's form, and what its reader takes of it, are view3d/lit.h's.
+using view3d::casting_lamps, view3d::kLampSharesForm, view3d::kMostNodes, view3d::kNodeLamps;
 
-/// The lamps of a frame that cast and give light, by their places in Scene3::lamps, ascending.
-std::vector<std::uint32_t> casting_lamps(const scene::Scene3&);
-/// Whether anything of a frame is in shadow: a lamp casts and a surface does.
+/// Whether a frame is drawn with shadows, which is a matter of its lamps alone: one has casts_shadows, and a surface is
+/// there to be lit. Whether anything is in its light does not count, or the picture would change as the first thing comes.
+bool shadowed(const scene::FrameDescription&);
+/// Whether anything of a frame is in shadow: a lamp that casts gives light, and a surface casts.
 bool casts(const scene::FrameDescription&);
 
 /// What a preset says of the rays: of each surface for each lamp, that it shares with neighbours (2 or 4), and where it
@@ -49,22 +48,11 @@ std::string refusal(const Rays&);
 
 /// Adds the nodes of a frame that casts(), for the view at 3D step `step`; or, where nothing but lamps changes in the
 /// shutter and one view shows all of it, with `whole`: each lamp then casts from where it is at each moment. In order,
-/// kNodeLamps casting lamps each.
+/// kNodeLamps casting lamps each: engine.lit3d's list. Throws std::invalid_argument where that cannot be drawn.
 std::vector<graph::NodeRef> add_shares(graph::GraphBuilder&, const scene::FrameDescription&, graph::NodeRef surfaces,
                                        graph::NodeRef scene, std::uint32_t step, bool whole, const Rays&);
 
-/// arrives.slang's LampShares, for the shading: `where` from the frame, the rest from its pass.
-struct LampShares {
-  std::uint32_t where = 0, room = 0;
-  struct Part {
-    std::uint64_t rest = 0, first = 0;  // an address, a handle
-  };
-  std::array<Part, kMostNodes> part;
-};
-static_assert(sizeof(LampShares) == 56);
-std::uint32_t where(const scene::Scene3&);
-
-/// The kind, its form and its implementations. After view3d::register_surfaces_kind and rays::register_rays.
+/// The kind and its implementations. After view3d::register_lit_kind and rays::register_rays.
 void register_shadows(graph::Registry&);
 
 }  // namespace palladion::render::shadows

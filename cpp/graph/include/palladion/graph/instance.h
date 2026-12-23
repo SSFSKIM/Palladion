@@ -38,6 +38,19 @@
 //     (Resolution::own_unit), has a recording of its own (a Producer unit) on a frame of its own, holding the
 //     publishing node and every ancestor whose product is neither published nor read; it comes before every unit that
 //     reads the product (units are listed in admission order, producers first). The frame's own work is the last unit.
+//     Which products the resolver permits (Resolution::own_unit) the frame's unit hosts is chosen once, from the
+//     answers and before anything is sized. A permitted product has a unit of its own by any of these rules, applied
+//     until none finds another; Instance::reports then names the product and the rule:
+//       - the frame's unit completed in an earlier attempt (retry): no unit is left to write it;
+//       - the instance reads a product that is not trusted (Resolution::trusted): nothing is hosted. A frame that hosts
+//         so waits for no other frame, and no circle of waits closes through it: with q made from p, frame A hosting p,
+//         frame B giving q a unit of its own that reads A's p, and A then told to read q, each would wait for the other;
+//       - a unit of its own reads it: that unit comes before the frame's;
+//       - the works of the frame's unit, kept products', ids' and shadow productions' included, can report more than
+//         kMaxCapacitiesPerSegment capacities: nothing is hosted, since a unit that hosts is one judged segment.
+//     A retry chooses again by the same rules, over its own answers. Either choice is safe: the one segment of a unit
+//     that hosted is rejected whole, its products with it, so a retry carries nothing of what it wrote and makes them
+//     anew in products the resolver gives it. What that unit carried from an attempt before stays the frame unit's.
 //     Inside a unit the passes take a deterministic topological order of their slots' dependencies: work that no judged
 //     point precedes first (so the segments a retry would carry come
 //     before a segment that can be judged to have overflowed), then (with stream_steps) ready unjudged Step accumulations, then
@@ -56,9 +69,10 @@
 //     InstanceContext::time_each_dispatch, a timestamp before and after each dispatch instead, and with the test-only
 //     InstanceContext::time_each_pass, before and after each pass template's consecutive dispatches. With the
 //     test-only InstanceContext::empty_bracket, two timestamps with nothing between open each unit.
-//     A segment ends after the last write of each judged point's readbacks and its closing timestamp if adjacent,
-//     no later than a Producer unit's product's last write and each Readback root's last write, so each of those
-//     lies in its unit's last segment; a frame's unit that hosts products is one segment, so one verdict carries every
+//     A segment ends after the last write of each judged point's readbacks and its closing timestamp if adjacent, and
+//     after the hand-offs that follow there (a surface goes to its encoder with what wrote it), no later than a
+//     Producer unit's product's last write and each Readback root's last write, so each of those lies in its unit's
+//     last segment; a frame's unit that hosts products is one segment, so one verdict carries every
 //     demand; lists follow `lists_per_frame` inside segments. On apple_tile no list starts
 //     inside a run of consecutive render passes on the same colour and depth targets: a list start inside one moves to
 //     the run's end, and so does a segment's end (the run's later passes then run before the verdict), refused by name
@@ -182,11 +196,14 @@ struct Resolution {
   /// instance to host it: the frame's unit writes it into the store and reads it there, so the frame's works share
   /// scratch with its producer's. Another frame that reads it then waits for the whole of this one. Whatever it is, the
   /// product is a published one to everything but its unit: no match elides it, it is neither recycled nor granted a
-  /// region, and no run of regional nodes goes through it. An instance refuses, by name, one it cannot host: a product a
-  /// producer unit of its own reads (that unit comes before the frame's); any in a retry whose frame unit completed; and
-  /// any of a frame whose judged works, kept ones included, can report more capacities than one verdict holds
-  /// (kMaxCapacitiesPerSegment), since a unit that hosts is one judged segment.
+  /// region, and no run of regional nodes goes through it. It is a permission: the instance decides, once, which of
+  /// these the frame's unit writes, and any may still be given a unit of its own (L4 has the rules). Unit::products is
+  /// the only record of what it hosts.
   bool own_unit = true;
+  /// Read: whether the product was trusted when this was answered: every submission that wrote it is final and clean. It
+  /// never goes back. An instance hosts (own_unit) only if every product it reads from the store was; false is always
+  /// safe and costs only the hosting. Not read on Publish and Keep.
+  bool trusted = false;
 };
 
 /// Read it, produce it here and publish it, or produce it here and keep it; with single flight, the store's budget and
@@ -260,6 +277,9 @@ class LocalResolver final : public Resolver {
   std::function<Answer(const ProductRequest&)> policy;
   /// Resolution::own_unit of what it publishes; empty: every product has a unit of its own.
   std::function<bool(const ProductRequest&)> own_unit;
+  /// Test-only: where it says false, a Read is answered not trusted (Resolution::trusted). Empty, or true: trusted once
+  /// the product is complete, as it is here: its verdict was given before it settled.
+  std::function<bool(const ProductRequest&)> trusted;
   std::shared_ptr<gpu::Product> find(const ir::Hash& key) const;
   /// Every key asked, in order (a test's record of what was asked again).
   const std::vector<ir::Hash>& asked() const { return asked_; }
@@ -702,8 +722,7 @@ struct ProductAnswer {
   bool offset_read = false;  // a port with an offset reaches it (ProductRequest::offset_read)
   ir::Hash key;
   std::shared_ptr<gpu::Product> product;
-  std::optional<std::uint32_t> unit;  // Publish: the unit that writes it, its own or, hosted, the frame's
-  bool hosted = false;                // Publish: the frame's unit writes it (Resolution::own_unit)
+  std::optional<std::uint32_t> unit;  // Publish: the unit that writes it, its own or the frame's (Instance::hosts)
 };
 
 struct Instance {
@@ -723,10 +742,11 @@ struct Instance {
   };
   std::vector<Settled> settled;
   std::vector<CapacityId> capacities;
-  /// What the bound on one dispatch reports and does not refuse, one line each: a render pass, or a pass on a class other
-  /// than apple_tile, with no estimate; and each pass over dispatch_ns at the finest cut its axis allows, below its
-  /// class's hard ceiling (hard_dispatch_ns), named "over-bound chunk: kind, node, implementation, pass: units a chunk,
-  /// estimate, dispatch_ns".
+  /// What it reports and does not refuse, one line each. Of the choice of what to host (L4): each product the resolver
+  /// permits the frame's unit to write that has a unit of its own, and the rule that decided. Of the bound on one
+  /// dispatch: a render pass, or a pass on a class other than apple_tile, with no estimate; and each pass over
+  /// dispatch_ns at the finest cut its axis allows, below its class's hard ceiling (hard_dispatch_ns), named
+  /// "over-bound chunk: kind, node, implementation, pass: units a chunk, estimate, dispatch_ns".
   std::vector<std::string> reports;
   /// The over-bound chunks its units emit: each chunk (each record call of a pass site), per repetition, of a pass over
   /// dispatch_ns at its finest chunk (PassCut::over) whose own single dispatch is over dispatch_ns; set at lowering.
@@ -744,6 +764,8 @@ struct Instance {
   /// run.
   /// Letting go of a Recording handle ends nothing (the layer keeps no pipeline alive).
   std::shared_ptr<const RegistrySnapshot> registry;
+  /// Whether the frame's unit writes product `q` of the plan into the store (Resolution::own_unit), read off the units.
+  bool hosts(std::uint32_t q) const;
   std::string print() const;
 };
 
@@ -755,8 +777,7 @@ struct Instantiated {
   /// The refusal's type, by which the loop routes it; none on success, and on a refusal of none of the kinds (the
   /// caller's own wiring: a context lacking a field or mismatched with its plan, pipelines not warmed for it, the
   /// resolver's or chooser's answer out of contract (a Read whose split does not describe its product, a product to
-  /// publish into other than the request's, one published with no unit of its own that the frame's cannot host), a root
-  /// with no surface bound; a frame past the slot key's room).
+  /// publish into other than the request's), a root with no surface bound; a frame past the slot key's room).
   std::optional<Refusal> refusal;
 };
 

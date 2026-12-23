@@ -135,12 +135,20 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   for (const scene::Draw3& draw : s3.draws)
     if (draw.kind == scene::Draw3::Kind::Kernel && draw.kernel.u_samples && draw.kernel.v_samples)
       surfaces.push_back(Input::of(b.add(kExprSurface, expr_surface_params(draw.kernel))));
-  const bool pair = roots.two_views && !roots.ids && steps3 >= 4 && steps3 % 4 == 0 && d.overlay.size() <= 1;
+  const bool pair = roots.two_views && !roots.ids && steps3 >= 4 && steps3 % 4 == 0 && d.overlay.size() <= 1 && !roots.lit;
   if (has3d && !pair)
-    for (std::size_t k = 0; k < steps3; ++k)
-      v3[k] = b.add("engine.view3d",
-                    {Value::of(view.hash), Value::of(s3.hash), Value::u32(std::uint32_t(lamps_alone ? light : steps3 == 1 ? 0 : k))},
-                    {surfaces});
+    for (std::size_t k = 0; k < steps3; ++k) {
+      const Params what{Value::of(view.hash), Value::of(s3.hash), Value::u32(std::uint32_t(lamps_alone ? light : steps3 == 1 ? 0 : k))};
+      if (!roots.lit) {
+        v3[k] = b.add("engine.view3d", what, {surfaces});
+        continue;
+      }
+      const NodeRef seen = b.add("engine.surfaces", what, {surfaces});
+      std::vector<Input> shares;
+      if (roots.shares)
+        for (const NodeRef n : roots.shares(b, seen, steps3 == 1 ? 0 : std::uint32_t(k), lamps_alone)) shares.push_back(Input::of(n));
+      v3[k] = b.add("engine.lit3d", what, {surfaces, {Input::of(seen)}, std::move(shares)});
+    }
 
   // The overlay: one node per step with draws (equal hashes become one node).
   std::vector<std::optional<NodeRef>> ov(d.overlay.size());

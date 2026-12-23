@@ -41,14 +41,9 @@ bool translucent_caster(const scene::Draw3& d) {
 
 }  // namespace
 
-std::vector<std::uint32_t> casting_lamps(const scene::Scene3& s) {
-  std::vector<std::uint32_t> out;
-  for (std::uint32_t k = 0; k < s.lamps.size(); ++k) {
-    const scene::Lamp& l = s.lamps[k];
-    const bool shines = std::ranges::any_of(l.value.values, [](const auto& v) { return !ir::same_light(v, scene::LampValue{}); });
-    if (l.casts_shadows && shines && (l.kind == schema::LightKind::Directional || l.kind == schema::LightKind::Rectangle)) out.push_back(k);
-  }
-  return out;
+bool shadowed(const scene::FrameDescription& d) {
+  return d.scene3 && std::ranges::any_of(d.scene3->lamps, [](const scene::Lamp& l) { return l.casts_shadows; }) &&
+         std::ranges::any_of(d.scene3->draws, [](const scene::Draw3& w) { return w.domain == schema::RadiometricDomain::SceneReferred; });
 }
 
 bool casts(const scene::FrameDescription& d) {
@@ -63,14 +58,11 @@ std::string refusal(const Rays& r) {
   return "";
 }
 
-std::uint32_t where(const scene::Scene3& s) {
-  std::uint32_t out = 0, at = 0;
-  for (const std::uint32_t lamp : casting_lamps(s)) out |= ++at << 4 * lamp;
-  return out;
-}
-
 CastLamp cast_lamp(const scene::Lamp& l, std::size_t step) {
-  const auto& v = l.value.at(step);
+  // One that is out at a step is nowhere then: where it is at the first that it shines at.
+  const auto dark = [](const scene::LampValue& v) { return ir::same_light(v, scene::LampValue{}); };
+  const auto lit = std::ranges::find_if_not(l.value.values, dark);
+  const scene::LampValue& v = dark(l.value.at(step)) && lit != l.value.values.end() ? *lit : l.value.at(step);
   CastLamp out{};
   D3 x, y, away;
   if (l.kind == schema::LightKind::Directional) {

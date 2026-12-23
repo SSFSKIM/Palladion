@@ -1,0 +1,328 @@
+// engine.lit3d on a GPU: with all light arriving, against engine.view3d's picture of the same frame; and with shares that
+// the test knows, against the sum of the lamps' own light times them.
+#include <array>
+#include <cmath>
+#include <numbers>
+
+#include "palladion/gpu/testkit.h"
+#include "palladion/render/view3d/lit.h"
+#include "palladion/render/view3d/surfaces.h"
+#include "palladion/shaders/pld_view3d_control_shaders.h"
+#include "raster_frames.h"
+
+namespace palladion::render::view3d::raster_test {
+namespace {
+namespace tk = gpu::testkit;
+constexpr char kShares[] = "check.shares", kRead[] = "check.read_view", kWords[] = "check.view_words";
+constexpr U kPattern = 0, kNone = 15, kLamp = 16;  // csShares'
+
+struct Pixel {
+  float samples[4][8], surface[4], depth, count;
+};
+static_assert(sizeof(Pixel) == 38 * 4);
+struct SharesPush {
+  A rest;
+  U size[2], room, which;
+  A light;
+};
+static_assert(sizeof(SharesPush) == check::push::control::gShares::size);
+struct ViewPush {
+  A words, store, rest;
+  U size[2];
+  A k, s, more, ow, light, edge, depth;
+};
+static_assert(sizeof(ViewPush) == check::push::control::gView::size);
+
+void register_ends(Registry& r) {
+  using enum gpu::Access;
+  constexpr U cs = gpu::kStageCompute, copy = gpu::kStageCopy;
+  std::string why;
+  Raster raster;
+  raster.grid = Grid::frame();
+  {
+    NodeKind k;
+    k.id = kShares;
+    k.stage = Stage::Data;
+    PortDecl in;
+    in.name = "surfaces";
+    k.inputs = {in};
+    ParamDecl which;
+    which.name = "which", which.type = ParamType::U32;
+    k.params = {which};
+    k.output = fixed({Domain::Data, Structure::PerPixel, Coverage::None, raster});
+    ASSERT_TRUE(r.add_kind(std::move(k), &why)) << why;
+    Implementation i;
+    i.kind = kShares, i.id = "shares";
+    i.classes = {gpu::DeviceClass::VulkanCore};
+    i.forms = {kLampSharesForm, "", {{kSurfacesForm}}};
+    i.exec.modules = {check::control()};
+    i.exec.pipelines = {gpu::ComputePipelineDesc{i.exec.modules[0], "csShares", "check.shares"},
+                        gpu::ComputePipelineDesc{i.exec.modules[0], "csSharesRest", "check.shares.rest"}};
+    i.exec.plan = [](std::span<const NodeShape>, const PlanContext& pc) {
+      Fragment f;
+      PassTemplate p;
+      p.name = "shares", p.cost = loop::test::fixture_cost(pc);
+      p.cost->dispatches = 2;
+      p.uses = {{SlotRef::output(Port::Main, LampSharesLight), Write, cs}, {SlotRef::output(Port::Main, LampSharesRest), Write, cs},
+                {SlotRef::input(0, 0, SurfacesK), Read, cs}};
+      f.passes = {p};
+      return f;
+    };
+    i.exec.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{0, A(c.width) * c.height * 12}}; };
+    i.exec.record = [](RecordContext& c) {
+      auto* e = c.open();
+      if (!e) return;
+      const U room = c.width * c.height * 3;
+      const SharesPush push{e->address(c.uses[1][0]), {c.width, c.height}, room, c.nodes[0]->params[0].u, e->handle(c.uses[0][0])};
+      e->dispatch(c.pipelines[0], &push, sizeof push, (c.width + 7) / 8, (c.height + 7) / 8);
+      e->dispatch(c.pipelines[1], &push, sizeof push, (room + 63) / 64);
+      e->end();
+    };
+    ASSERT_TRUE(r.add_implementation(std::move(i), &why)) << why;
+    ASSERT_TRUE(r.prefer(kShares, gpu::DeviceClass::VulkanCore, {"shares"}, &why)) << why;
+  }
+  NodeKind k;
+  k.id = kRead;
+  k.stage = Stage::Frame;
+  k.conversion = Conversion::Composite;
+  PortDecl seen;
+  seen.name = "surfaces";
+  k.inputs = {r.kind("engine.composite")->inputs.at(0), seen};
+  k.inputs[0].list = false, k.inputs[0].optional = false;
+  k.output = fixed({Domain::DisplayLinear, Structure::PerPixel, Coverage::None, raster});
+  ASSERT_TRUE(r.add_kind(std::move(k), &why)) << why;
+  Component words;
+  words.name = "words", words.kind = gpu::SlotKind::Bytes, words.record_bytes = 4, words.memory = gpu::Memory::Readback;
+  ASSERT_TRUE(r.add_form({kWords, {words}, ""}, &why)) << why;
+  Implementation i;
+  i.kind = kRead, i.id = "read";
+  i.classes = {gpu::DeviceClass::VulkanCore};
+  i.forms = {kWords, "", {{kY10}, {kSurfacesForm}}};
+  i.exec.modules = {check::control()};
+  i.exec.pipelines = {gpu::ComputePipelineDesc{i.exec.modules[0], "csView", "check.view"}};
+  i.exec.plan = [](std::span<const NodeShape>, const PlanContext& pc) {
+    Fragment f;
+    f.slots = {{"words"}};
+    PassTemplate p, q;
+    p.name = "read", p.cost = loop::test::fixture_cost(pc);
+    p.uses = {{SlotRef::own(0), Write, cs}};
+    for (const U component : {SurfacesK, SurfacesS, SurfacesMore, SurfacesRest}) p.uses.push_back({SlotRef::input(1, 0, component), Read, cs});
+    for (U component = 0; component < 5; ++component) p.uses.push_back({SlotRef::input(0, 0, component), Read, cs});
+    q.name = "back", q.kind = gpu::PassKind::Copy;
+    q.uses = {{SlotRef::own(0), Read, copy}, {SlotRef::output(), Write, copy}};
+    f.passes = {p, q};
+    return f;
+  };
+  i.exec.outputs = [](const SizeContext& c) { return std::vector<std::vector<A>>{{A(c.width) * c.height * sizeof(Pixel)}}; };
+  i.exec.sizes = [](const SizeContext& c) {
+    Sizes s;
+    s.slots = {A(c.width) * c.height * sizeof(Pixel)};
+    return s;
+  };
+  i.exec.record = [](RecordContext& c) {
+    if (c.template_index) {
+      c.list.copy(c.pass, 0, 0, c.sizes.slots[0]);
+      return;
+    }
+    auto* e = c.open();
+    if (!e) return;
+    const auto h = [&](U use) { return e->handle(c.uses[use][0]); };
+    const ViewPush push{e->address(c.uses[0][0]), e->address(c.uses[9][0]), e->address(c.uses[4][0]), {c.width, c.height}, h(1), h(2), h(3), h(5), h(6), h(7), h(8)};
+    e->dispatch(c.pipelines[0], &push, sizeof push, (c.width + 7) / 8, (c.height + 7) / 8);
+    e->end();
+  };
+  ASSERT_TRUE(r.add_implementation(std::move(i), &why)) << why;
+  ASSERT_TRUE(r.prefer(kRead, gpu::DeviceClass::VulkanCore, {"read"}, &why)) << why;
+}
+
+struct Case {
+  U width = 128, height = 72;
+  A dispatch_ns = 0;
+  bool lit = true;
+  std::optional<U> shares;  // csShares' `which`
+};
+
+struct Reader {
+  gpu::Device& d;
+  std::shared_ptr<const RegistrySnapshot> reg;
+  std::shared_ptr<const Pipelines> pl;
+  TestStore store;
+  std::multiset<std::string> ran;
+  explicit Reader(gpu::Device& device) : d(device), store(device) {
+    Registry r;
+    register_today_kinds(r);
+    exprnodes::register_kind(r);
+    exprnodes::register_tape(r);
+    register_engine_forms(r);
+    register_graph_tuning(r);
+    register_view3d(r);
+    register_surfaces_kind(r);
+    register_surfaces(r);
+    register_lit_kind(r);
+    register_lit(r);
+    register_ends(r);
+    std::string why;
+    reg = r.freeze(&why);
+    EXPECT_TRUE(reg) << why;
+    pl = Pipelines::warm(*reg, d, nullptr, &why);
+    EXPECT_TRUE(pl) << why;
+  }
+  void operator()(const std::shared_ptr<const scene::FrameDescription>& desc, const Meshes& meshes, const Case& ask, std::vector<Pixel>& out) {
+    Frame f;
+    std::shared_ptr<const schema::PresetSettingsT> settings;
+    ASSERT_NO_FATAL_FAILURE(preset_of(d, *reg, {.width = ask.width, .height = ask.height, .dispatch_ns = ask.dispatch_ns}, {}, f.preset, &settings));
+    GraphBuilder b(*reg);
+    std::vector<Input> formulas, shares;
+    for (const auto& draw : desc->scene3->draws)
+      if (draw.kind == scene::Draw3::Kind::Kernel) formulas.push_back(Input::of(b.add(kExprSurface, expr_surface_params(draw.kernel))));
+    const Params view{Value::of(desc->view->hash), Value::of(desc->scene3->hash), Value::u32(0)};
+    const auto found = b.add(kSurfaces, view, {formulas});
+    if (ask.shares) shares.push_back(Input::of(b.add(kShares, {Value::u32(*ask.shares)}, {{Input::of(found)}})));
+    const auto drawn = ask.lit ? b.add(kLit, view, {formulas, {Input::of(found)}, shares}) : b.add("engine.view3d", view, {formulas});
+    b.picture(b.add(kRead, {}, {{Input::of(drawn)}, {Input::of(found)}}));
+    f.built = b.build();
+    ASSERT_TRUE(f.built.graph) << f.built.errors.at(0).message;
+    f.canon = canonical(*f.built.graph);
+    f.lowered = lower(f.canon.shape, *f.preset, *reg);
+    ASSERT_TRUE(f.lowered.plan) << f.lowered.error;
+    const ResourceFn resources = [&meshes](const ir::Hash& h) { return meshes(h); };
+    regions::Producers producers;
+    producers.view = std::make_shared<const FrameData>(desc, *settings, resources, store);
+    producers.expressions = exprnodes::FrameData::make(*desc, exprnodes::Package::open(resources, exprnodes::surfaces_of({&desc, 1})));
+    f.data = std::make_shared<const regions::FrameContext>(desc, *settings, resources, producers);
+    for (U attempts = 1;; ++attempts) {
+      ASSERT_LE(attempts, 4u) << "drawn again with what it asked for, and that was too small";
+      f.resolver = std::make_unique<LocalResolver>(d, d.derivedBudget());
+      f.resolver->policy = [](const ProductRequest&) { return Answer::Keep; };
+      f.ctx = {};
+      f.ctx.graph = &*f.built.graph, f.ctx.canonical = &f.canon, f.ctx.plan = f.lowered.plan.get();
+      f.ctx.registry = reg, f.ctx.preset = &*f.preset, f.ctx.resolver = f.resolver.get(), f.ctx.capacities = &f.capacities;
+      f.ctx.pipelines = pl, f.ctx.device = &d, f.ctx.frame = f.data->context();
+      f.inst = instantiate(f.ctx);
+      ASSERT_TRUE(f.inst.instance) << f.inst.error;
+      std::vector<std::uint8_t> bytes;
+      std::vector<std::pair<std::string, A>> demands;
+      ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, bytes, nullptr, &demands));
+      if (!demands.empty()) {
+        const std::string view3d = view_implementation(d.deviceClass(), CountLinks::Granted);
+        for (const auto& [role, demand] : demands)
+          for (const auto& [kind, id] : {std::pair<std::string, std::string>{kSurfaces, "surfaces.ids"}, {kLit, "lit.surfaces"}, {kLit, "lit.surfaces.opaque"},
+                                         {"engine.view3d", view3d}, {"engine.view3d", view3d + ".opaque"}})
+            f.capacities.learn({kind, id, role, f.preset->key}, demand);
+        continue;
+      }
+      ran = f.ran();
+      ASSERT_EQ(bytes.size(), std::size_t(ask.width) * ask.height * sizeof(Pixel));
+      out.resize(std::size_t(ask.width) * ask.height);
+      std::memcpy(out.data(), bytes.data(), bytes.size());
+      return;
+    }
+  }
+};
+
+// What csShares gives the surface at a place of the light texture or of the list, of lamp `lamp`.
+double share(U at, U lamp) { return double((at * (37 + 10 * lamp) + 101 * lamp) % 1024) / 1023; }
+
+const std::array<std::tuple<const char*, Scene, Case>, 5> kCases{{{"opaque", {}, {}},
+                                                                  {"hills", {.hills = true}, {.width = 250, .height = 141}},
+                                                                  {"cut", {.hills = true, .camera = .3f}, {.dispatch_ns = 300'000}},
+                                                                  {"formula", {.formula = true}, {}},
+                                                                  {"glass", {.translucent = true, .hills = true}, {.width = 200, .height = 112}}}};
+
+TEST(LitGpu, WithAllLightArrivingItIsTheViewWithoutShadow) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Reader read(*dev);
+  for (const auto& [name, scene, ask] : kCases) {
+    SCOPED_TRACE(name);
+    std::vector<Pixel> today, lit;
+    const auto desc = describe(meshes, scene, ask.width, ask.height);
+    Case plain = ask;
+    plain.lit = false;
+    ASSERT_NO_FATAL_FAILURE(read(desc, meshes, plain, today));
+    ASSERT_NO_FATAL_FAILURE(read(desc, meshes, ask, lit));
+    EXPECT_EQ(read.ran.count(scene.translucent ? "lit.surfaces" : "lit.surfaces.opaque"), 1u);
+    U compared = 0, wrong = 0, edges = 0, far = 0, depths = 0;
+    double most = 0;
+    for (std::size_t i = 0; i < lit.size(); ++i) {
+      const Pixel &a = today[i], &b = lit[i];
+      // Whole pixels of one triangle: today's is shaded at the centre, which is their surface's point too. At an edge the
+      // two take light at places up to a pixel apart, and of small triangles on one surface today's takes one each, some
+      // of them past their own edge; there the two must be alike in most places.
+      bool whole = b.count < 2;
+      for (U j = 1; j < 4; ++j) whole &= b.surface[j] == b.surface[0] && std::ranges::equal(a.samples[j], a.samples[0]);
+      for (U j = 0; j < 4; ++j) {
+        double off = 0, size = 1e-3;
+        for (U c = 0; c < 7; ++c) off = std::max(off, std::abs(double(a.samples[j][c]) - b.samples[j][c])), size = std::max(size, std::abs(double(a.samples[j][c])));
+        if (whole) {
+          ++compared, most = std::max(most, off / size);
+          // A sun with a width sets over that width, so where it is about to, a hundredth of its light is left.
+          if (off > .02 * size + .04 && ++wrong <= 6)
+            ADD_FAILURE() << "pixel " << i % ask.width << "," << i / ask.width << " sample " << j << ": " << b.samples[j][0] << " " << b.samples[j][4] << " " << b.samples[j][5]
+                          << " for " << a.samples[j][0] << " " << a.samples[j][4] << " " << a.samples[j][5];
+        } else {
+          ++edges, far += off > .25 * size;
+        }
+      }
+      if (a.depth > 0) depths += std::abs(a.depth - b.depth) > .02 * a.depth;
+      else EXPECT_EQ(b.depth, 0);
+    }
+    std::printf("[lit] %s: %u samples compared, largest difference %.4f; %u at edges, %u of them far off, %u depths\n", name, compared, most, edges, far, depths);
+    EXPECT_EQ(wrong, 0u);
+    EXPECT_GT(compared, ask.width * ask.height);
+    EXPECT_GT(edges, 1000u);
+    EXPECT_LT(far, edges / 8);
+    EXPECT_LT(depths, lit.size() / 50);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+TEST(LitGpu, EachLampIsTakenByItsShareAtEachSurface) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Reader read(*dev);
+  for (const auto& [name, scene, ask] : kCases) {
+    if (scene.translucent) continue;  // what lies over it keeps its own light
+    SCOPED_TRACE(name);
+    const auto desc = describe(meshes, scene, ask.width, ask.height);
+    std::vector<Pixel> none, lamps[2], got;
+    const auto draw = [&](U which, std::vector<Pixel>& out) {
+      Case c = ask;
+      c.shares = which;
+      read(desc, meshes, c, out);
+    };
+    ASSERT_NO_FATAL_FAILURE(draw(kNone, none));
+    ASSERT_NO_FATAL_FAILURE(draw(kLamp, lamps[0]));
+    ASSERT_NO_FATAL_FAILURE(draw(kLamp + 1, lamps[1]));
+    ASSERT_NO_FATAL_FAILURE(draw(kPattern, got));
+    U checked = 0, listed = 0, dimmed = 0, wrong = 0;
+    for (std::size_t i = 0; i < got.size(); ++i)
+      for (U j = 0; j < 4; ++j) {
+        const float surface = got[i].surface[j];
+        // The list's order is any: each frame has its own, so a sample is known by what it shows without lamps.
+        ASSERT_EQ(surface > 0, none[i].surface[j] > 0);
+        const U at = surface > 1 ? U(surface) - 2 + 5 : U(i);
+        ++checked, listed += surface > 1;
+        for (U c = 0; c < 7; ++c) {
+          const double base = none[i].samples[j][c];
+          const double a = lamps[0][i].samples[j][c] - base, b = lamps[1][i].samples[j][c] - base;
+          const double want = surface > 0 ? base + a * share(at, 0) + b * share(at, 1) : base;
+          dimmed += a + b > .01 && want < .9 * (base + a + b);
+          const double fine = 2e-3 * (std::abs(base) + std::abs(a) + std::abs(b)) + 1e-6;
+          if (std::abs(want - got[i].samples[j][c]) > fine && ++wrong <= 6)
+            ADD_FAILURE() << "pixel " << i % ask.width << "," << i / ask.width << " sample " << j << " part " << c << ": " << got[i].samples[j][c] << " for " << want
+                          << " (" << base << " + " << a << " + " << b << ")";
+        }
+      }
+    std::printf("[lit] %s: %u samples, %u of a surface in the list, %u dimmed parts, %u wrong\n", name, checked, listed, dimmed, wrong);
+    EXPECT_EQ(wrong, 0u);
+    EXPECT_GT(listed, 500u);
+    EXPECT_GT(dimmed, 2000u);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+}  // namespace
+}  // namespace palladion::render::view3d::raster_test

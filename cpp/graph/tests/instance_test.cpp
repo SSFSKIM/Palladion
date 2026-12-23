@@ -2319,6 +2319,79 @@ TEST(Stage7, UnderTimeEachDispatchTheHandOffFollowsTheLastWritersBracket) {
   EXPECT_EQ(check_unit(u, w.cls), "");
 }
 
+/// t.encode_surface judged on words it writes beside the surface, with a pass after it: one compute pass, or a run of three
+/// render passes on one target, whose first writes the words and whose last the surface.
+Implementation judged_surface(bool run) {
+  Implementation i = impl("t.encode_surface", "t.encode_surface", "", {"t.surface8", "", {}}, [run](std::span<const NodeShape>, const PlanContext&) {
+    using gpu::Access;
+    enum Slot : std::uint32_t { Words, Mid, Tail, Target };
+    const std::uint32_t ct = gpu::kStageColorTarget, fr = gpu::kStageFragment, at = run ? fr : kC;
+    Fragment f;
+    f.slots = {bytes("words", gpu::Memory::Readback), bytes("mid"), bytes("tail"), texture("target", gpu::Format::RGBA8Unorm, gpu::kTexColorTarget)};
+    const UseTemplate input = use(SlotRef::input(0), Access::Read, at), words = use(SlotRef::own(Words), Access::Write, at),
+                      surface = use(SlotRef::output(), Access::Write, at), mid = use(SlotRef::own(Mid), Access::Write, at);
+    if (run)
+      f.passes = {pass("draw_a", gpu::PassKind::Render, {input, words, use(SlotRef::own(Target), Access::Write, ct)}),
+                  pass("draw_b", gpu::PassKind::Render, {use(SlotRef::own(Target), Access::ReadWrite, ct)}),
+                  pass("draw_c", gpu::PassKind::Render, {surface, mid, use(SlotRef::own(Target), Access::ReadWrite, ct)})};
+    else
+      f.passes = {pass("write", gpu::PassKind::Compute, {input, words, surface, mid})}, f.slots.pop_back();
+    f.passes.push_back(pass("tail", gpu::PassKind::Compute, {use(SlotRef::own(Mid), Access::Read, kC), use(SlotRef::own(Tail), Access::Write, kC)}));
+    f.judged = {{"words", {Words}}};
+    return f;
+  });
+  i.exec.sizes = [run](const SizeContext&) {
+    Sizes s;
+    s.slots = {16, 16, 16};
+    if (run) s.slots.push_back(0);
+    return s;
+  };
+  i.exec.judge = [](std::uint32_t, std::span<const std::span<const std::byte>>) { return Judgement{}; };
+  return i;
+}
+
+// A judged writer's segment takes its surface's hand-off along, so the hand-off is no submission of its own and doesn't
+// wait for the next; also where a tile GPU moves the segment's end to the end of a run whose last pass is the writer.
+TEST(Stage7, AJudgedWritersHandOffIsInItsSegment) {
+  for (const DeviceClass cls : {DeviceClass::AppleTile, DeviceClass::VulkanCore})
+    for (const bool run : {false, true})
+      for (const std::uint64_t timed : {0, 1}) {
+        SCOPED_TRACE(std::string(gpu::className(cls)) + (run ? " a run" : " one pass") + (timed ? " timed" : ""));
+        ExecOptions o;
+        o.replace = [run](const std::string& k) { return k == "t.encode_surface" ? std::optional(judged_surface(run)) : std::nullopt; };
+        World w(false, cls, o);
+        const ResolvedPreset pr = w.preset({{"timed", timed}});
+        GraphBuilder b(*w.snapshot());
+        const NodeRef f = b.add("t.fill", den1());
+        b.picture(f);
+        b.root(RootKind::Output, b.add("t.encode_surface", {}, {{Input::of(f)}}));
+        const Graph g = built(b.build());
+        const Planned p = plan_of(g, pr, w.r);
+        ASSERT_TRUE(p.plan) << p.error;
+        FixedResolver res(w.td->device(), Answer::Keep);
+        InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+        ctx.surfaces = w.td->surfaces(gpu::Format::RGBA8Unorm, w.width, w.height, 1);
+        const Instantiated in = instantiate(ctx);
+        ASSERT_TRUE(in.instance) << in.error;
+        const Unit& u = in.instance->units.back();
+        const auto segment_of = [&](std::int64_t pass) {
+          std::int64_t s = -1;
+          for (const auto& seg : u.graph.segments) s += u.graph.lists[seg.firstList].firstPass <= pass;
+          return s;
+        };
+        const std::int64_t writer = pass_at(u, run ? "draw_c" : "write"), tail = pass_at(u, "tail"), hand = pass_at(u, "handoff");
+        ASSERT_TRUE(writer >= 0 && tail > writer && hand == writer + 1) << in.instance->print();
+        EXPECT_EQ(u.graph.segments.size(), 2u) << in.instance->print();
+        EXPECT_EQ(segment_of(hand), segment_of(writer)) << in.instance->print();
+        // Elsewhere than on a tile GPU the segment ends inside the run, before the surface's writer.
+        const bool inside = run && cls == DeviceClass::VulkanCore;
+        EXPECT_EQ(segment_of(writer), inside ? 1 : 0) << in.instance->print();
+        EXPECT_EQ(segment_of(tail), 1) << in.instance->print();
+        EXPECT_EQ(u.moved_judged, run && !inside ? 1u : 0u);
+        EXPECT_EQ(check_unit(u, cls), "");
+      }
+}
+
 // A surface's plane is bound whole, so a byte component slot_bytes_limit would cut into parts is refused by name: every
 // part would be given the same plane from its start. At the limit exactly it is one part, and is bound.
 TEST(Stage7, ASurfaceFormsByteComponentThatWouldBeCutIntoPartsIsRefusedByName) {
@@ -2531,6 +2604,18 @@ TEST(Reads, TheLocalResolverNeverReadsWhatNobodyProducedOrIsProducing) {
   ASSERT_TRUE(third.instance) << third.error;
   for (std::int32_t f : {0, 1}) EXPECT_EQ(tint_answer(*third.instance, *p.plan, f).answer, Answer::Read) << f;
   run.release();
+  // Complete, it is read as trusted, unless a test says it is not; the hook is asked of nothing else.
+  for (const bool says : {true, false}) {
+    res.trusted = says ? std::function<bool(const ProductRequest&)>{} : [](const ProductRequest&) { return false; };
+    for (std::int32_t f : {0, 1}) {
+      ProductRequest again;
+      again.key = tint_answer(*third.instance, *p.plan, f).key;
+      ASSERT_EQ(res.find(again.key)->state(), gpu::ProductState::Complete) << f;
+      const Resolution read = res.resolve(again);
+      EXPECT_EQ(read.answer, Answer::Read) << f;
+      EXPECT_EQ(read.trusted, says) << f;
+    }
+  }
 }
 
 TEST(Reads, AReadOfAProductNothingProducedIsRefusedByNameBeforeRecording) {
@@ -7105,21 +7190,24 @@ struct TwoShared {
   }
 };
 
-// The frame's unit comes after every producer's, so a product a producer reads is not one it can host: refused by name,
-// untyped, as the resolver's answer out of contract. The other way round it can: the producer is done first.
-TEST(HostedProducts, OneAProducerReadsIsRefusedByNameAndOneThatReadsAProducersIsNot) {
+// The frame's unit comes after every producer's, so a product a producer reads has a unit of its own, whatever the
+// resolver permits. The other way round it is hosted: the producer is done first.
+TEST(HostedProducts, OneAProducerReadsHasAUnitOfItsOwnAndOneThatReadsAProducersIsHosted) {
   TwoShared f;
   ASSERT_TRUE(f.p.plan) << f.p.error;
   const std::uint32_t tinted = f.q("t.tint_shared"), pooled = f.q("t.pool_shared");
   f.tint_own = false;
   const Instantiated in = instantiate(f.ctx);
-  EXPECT_FALSE(in.instance);
-  EXPECT_FALSE(in.refusal) << "no unit or node of the plan is at fault";
-  for (const std::string& part : {"product " + std::to_string(tinted) + " of ", std::string("t.tint_shared"),
-                                 std::string("published it with no unit of its own"),
-                                 "the unit of product " + std::to_string(pooled) + " of ", std::string("t.pool_shared"),
-                                 std::string("comes before the frame's unit")})
-    EXPECT_NE(in.error.find(part), std::string::npos) << part << ": " << in.error;
+  ASSERT_TRUE(in.instance) << in.error;
+  ASSERT_EQ(in.instance->units.size(), 3u);
+  EXPECT_TRUE(in.instance->units.back().products.empty());
+  EXPECT_FALSE(in.instance->hosts(tinted));
+  ASSERT_EQ(in.instance->reports.size(), 1u);
+  EXPECT_EQ(in.instance->reports[0], "hosting: product " + std::to_string(tinted) + " of node " +
+                                         std::to_string(node_of(f.p, "t.tint_shared")) +
+                                         " (t.tint_shared), permitted in the frame's unit, has a unit of its own: the unit of product " +
+                                         std::to_string(pooled) + " of node " + std::to_string(node_of(f.p, "t.pool_shared")) +
+                                         " (t.pool_shared) reads it");
 
   std::swap(f.tint_own, f.pool_own);
   const Instantiated other = instantiate(f.ctx);
@@ -7132,6 +7220,8 @@ TEST(HostedProducts, OneAProducerReadsIsRefusedByNameAndOneThatReadsAProducersIs
   EXPECT_EQ(other.instance->units[1].after, std::vector<std::uint32_t>{0});
   EXPECT_EQ(other.instance->answers[tinted].unit, std::optional<std::uint32_t>(0));
   EXPECT_EQ(other.instance->answers[pooled].unit, std::optional<std::uint32_t>(1));
+  EXPECT_TRUE(other.instance->hosts(pooled) && !other.instance->hosts(tinted));
+  EXPECT_TRUE(other.instance->reports.empty());
   Runner run(*f.w.td);
   run.pipelined = true;
   std::string e;
@@ -7141,8 +7231,9 @@ TEST(HostedProducts, OneAProducerReadsIsRefusedByNameAndOneThatReadsAProducersIs
   for (const std::uint32_t q : {tinted, pooled}) EXPECT_EQ(other.instance->answers[q].product->state(), gpu::ProductState::Complete);
 }
 
-// In a retry whose frame's unit completed there is no unit left to host a product: the resolver's answer is refused.
-TEST(HostedProducts, OneInARetryWhoseFrameCompletedIsRefusedByName) {
+// In a retry whose frame's unit completed there is no unit left to host a product: it has its own, the instance the
+// resolver's asking for one gives.
+TEST(HostedProducts, OneInARetryWhoseFrameCompletedHasAUnitOfItsOwn) {
   TwoShared f;
   ASSERT_TRUE(f.p.plan) << f.p.error;
   const Instantiated in = instantiate(f.ctx);
@@ -7160,17 +7251,20 @@ TEST(HostedProducts, OneInARetryWhoseFrameCompletedIsRefusedByName) {
   for (const Unit& u : same.instance->units) EXPECT_EQ(u.kind, Unit::Kind::Producer) << "the frame's unit is done";
   f.pool_own = false;
   const Instantiated rt = retry(*in.instance, out, f.ctx);
-  EXPECT_FALSE(rt.instance);
-  EXPECT_FALSE(rt.refusal);
-  for (const std::string& part : {"product " + std::to_string(pooled) + " of ", std::string("t.pool_shared"),
-                                 std::string("the frame's unit, which would write it, completed in an earlier attempt")})
-    EXPECT_NE(rt.error.find(part), std::string::npos) << part << ": " << rt.error;
+  ASSERT_TRUE(rt.instance) << rt.error;
+  ASSERT_EQ(rt.instance->reports.size(), 1u);
+  EXPECT_NE(rt.instance->reports[0].find("t.pool_shared), permitted in the frame's unit, has a unit of its own: the frame's unit completed in an earlier attempt"),
+            std::string::npos)
+      << rt.instance->reports[0];
+  EXPECT_FALSE(rt.instance->hosts(pooled));
+  Instance quiet = *rt.instance;
+  quiet.reports.clear();
+  EXPECT_EQ(quiet.print(), same.instance->print());
 }
 
-// A hosting unit is one segment however many judged points it holds, and its verdict holds sixteen capacities: a unit
-// whose hosted products can report more is refused, and the refusal says the unit is one segment because it hosts.
-// Units of their own have a verdict each.
-TEST(HostedProducts, MoreCapacitiesThanAVerdictHoldsAreRefusedSayingTheUnitHosts) {
+// A hosting unit is one segment however many judged points it holds, and its verdict holds sixteen capacities: a frame
+// whose works can report more has a unit for each product, with a verdict each.
+TEST(HostedProducts, MoreCapacitiesThanAVerdictHoldsAreInUnitsOfTheirOwn) {
   World w;
   std::vector<std::pair<std::string, Params>> mids;
   for (std::uint32_t k = 0; k <= kMaxCapacitiesPerSegment; ++k) {
@@ -7204,10 +7298,10 @@ TEST(HostedProducts, MoreCapacitiesThanAVerdictHoldsAreRefusedSayingTheUnitHosts
       EXPECT_EQ(check_unit(u, w.cls), "");
       continue;
     }
-    EXPECT_FALSE(in.instance);
-    EXPECT_FALSE(in.refusal) << "the resolver's answer, not a defect: with units of their own the frame is made";
-    for (const std::string part : {"L5.readback", "can report 17 capacities", "the unit hosts products, so it is one segment"})
-      EXPECT_NE(in.error.find(part), std::string::npos) << part << ": " << in.error;
+    ASSERT_TRUE(in.instance) << in.error;
+    EXPECT_EQ(in.instance->units.size(), pools + 1);
+    EXPECT_EQ(in.instance->reports.size(), pools);
+    for (const std::string& r : in.instance->reports) EXPECT_NE(r.find("could report 17 capacities"), std::string::npos) << r;
   }
 }
 

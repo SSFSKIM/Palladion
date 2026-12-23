@@ -25,6 +25,7 @@
 #include "palladion/render/exprnodes/node.h"
 #include "palladion/render/rays/rays.h"
 #include "palladion/render/regions/context.h"
+#include "palladion/render/view3d/lit.h"
 #include "palladion/render/view3d/surfaces.h"
 #include "palladion/shaders/pld_shadows_check_shaders.h"
 #include "scratch.h"
@@ -196,6 +197,7 @@ struct World {
     register_graph_tuning(r);
     view3d::register_surfaces_kind(r);
     view3d::register_surfaces(r);
+    view3d::register_lit_kind(r);
     rays::register_rays(r);
     register_shadows(r);
     ASSERT_NO_FATAL_FAILURE(register_check(r, ask));

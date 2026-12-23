@@ -124,6 +124,7 @@ LoopGpu& loop_gpu(const std::filesystem::path& cache_root) {
   if (const std::string mb = setting("PALLADION_LOOP_FRAMES_MB"); !mb.empty())
     o.budgets.frame = std::max<std::uint64_t>(1, std::strtoull(mb.c_str(), nullptr, 10)) << 20;
   o.pipelineCache = pipelines_folder(cache_root);
+  o.rays = source::kShadows || setting("PALLADION_SHADOWS") == "1";
   // In bytes; also for the checks (cpp/media/tests/loop_check.py): a package whose meshes do not fit.
   o.budgets.resident = std::strtoull(setting("PALLADION_RESIDENT_LIMIT").c_str(), nullptr, 10);
   std::string why;
@@ -158,6 +159,8 @@ Drawing& drawing_of(LoopGpu& g, const std::string& overlay) {
                    render::coverage2d::kGroup + "\" is N5's, which unset is too, and \"" + ipc::kTodaysOverlay + "\" today's");
   source::Parts parts;
   parts.overlay = overlay;
+  parts.rays = g.device->facts().rays.enabled;
+  if (setting("PALLADION_SHADOWS") == "1") parts.lit = true;  // until what ships draws them (source::kShadows)
   if (loop_parts_edit()) loop_parts_edit()(parts);
   Drawing d;
   d.registry = source::make_registry(g.device->deviceClass(), parts);

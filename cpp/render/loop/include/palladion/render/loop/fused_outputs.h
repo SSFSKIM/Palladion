@@ -55,7 +55,8 @@ struct alignas(16) FusedBytes {
   std::uint64_t bytes, tables, samples, overlay;
   FusedRows rows;
   std::uint64_t overlay_tiles;
-  std::uint32_t extent, chunk, stride, flags, records, pad;
+  std::uint32_t extent, chunk, flags, records;  // above the composite's flags, the words from one luma row to the next
+  std::uint64_t cells;
   std::uint64_t ow, s, edge;
 };
 struct alignas(16) FusedPlanes {

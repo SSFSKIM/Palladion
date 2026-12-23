@@ -132,6 +132,7 @@ class Scene:
         self._broken: str | None = None  # why a failed compiling() left the scene unusable
         self._narrations: list[tuple] = []  # digest, leaf, duration, key, text, words, cue_grade (`narration`)
         self._generated: list[tuple] = []  # key, leaf, duration, file, interpolated, first, last (`generated_clip`)
+        self._sounds: list[tuple] = []  # digest, interval, at_end, offset, delay, gain_db, name (`sound`)
         self._layout_poses: list[N.LayoutPose] = []
         self._view_group: N.Node | None = None
         if _register:  # a private measurement wire is never a script to report or materialize
@@ -197,6 +198,20 @@ class Scene:
         self._intervals.append(iv)
         self._narrations.append((bytes.fromhex(sha256), iv, duration, key, text, tuple(words), cue_grade))
         return iv
+
+    def sound(self, sha256: str, interval: T.Interval, *, size: int = 0, at_end: bool = False, offset_flicks: int = 0,
+              delay_flicks: int = 0, gain_db: float = 0., name: str = "") -> None:
+        """A sound effect on the timeline (package.fbs `SoundClip`): its event is the solved start of
+        `interval`, or its end with `at_end`, plus `offset_flicks`, and the blob plays from `delay_flicks` after
+        that. It reads the timeline and is no part of it. A blob the scene names already keeps its role."""
+        for flicks in (offset_flicks, delay_flicks):
+            if isinstance(flicks, bool) or not isinstance(flicks, int):
+                raise TypeError(f"a sound's offset and delay are whole numbers of Flicks, not {flicks!r}")
+        if not -100 <= gain_db <= 40:
+            raise ValueError(f"a sound's gain is from -100 to 40 dB, got {gain_db!r}")
+        held = self._blobs.get(bytes.fromhex(sha256)) if _DIGEST.match(str(sha256)) else None
+        self.blob(sha256, size=size, role="sound" if held is None else "")
+        self._sounds.append((bytes.fromhex(sha256), interval, at_end, offset_flicks, delay_flicks, float(gain_db), name))
 
     def generated_clip(self, key: str, interval: T.Interval, *, duration_flicks: int, sha256: str | None = None,
                        size: int = 0, media: ClipMedia | None = None,
@@ -426,7 +441,7 @@ class Scene:
     # The scene's own state a compile may change, restored by `compiling()`; the rest
     # of its attributes are fixed at construction (tests enumerate both).
     _RESTORED = ("timeline", "background", "frame_size", "_intervals", "_grouped", "_constraints", "_cues",
-                 "_blobs", "_narrations", "_generated", "_layout_poses", "_view_group",
+                 "_blobs", "_narrations", "_generated", "_sounds", "_layout_poses", "_view_group",
                  "_default_lamps", "_fills")
     _FIXED = ("_frame", "_frame_rate", "root", "default_lights", "look", "fill_light", "_compiling", "_saved", "_broken")
 
@@ -1587,6 +1602,22 @@ class _Emitter:
             fb.GeneratedClipAddLast(b, _NONE if last is None else digests.index(last))
             generated.append(fb.GeneratedClipEnd(b))
 
+        sounds = []
+        for digest, iv, at_end, offset, delay, gain_db, name in s._sounds:
+            if id(iv) not in self.interval_index:
+                raise ValueError(f"sound {name!r}: its interval is not one of this scene's")
+            n_off = self.string(name) if name else None
+            fb.SoundClipStart(b)
+            fb.SoundClipAddBlob(b, digests.index(digest))
+            fb.SoundClipAddInterval(b, self.interval_index[id(iv)])
+            fb.SoundClipAddAtEnd(b, at_end)
+            fb.SoundClipAddOffset(b, offset)
+            fb.SoundClipAddDelay(b, delay)
+            fb.SoundClipAddGainDb(b, gain_db)
+            if n_off is not None:
+                fb.SoundClipAddName(b, n_off)
+            sounds.append(fb.SoundClipEnd(b))
+
         expr = self.expr_graph()  # after every value has been indexed
         reads = []
         for r in self.graph.reads:
@@ -1621,6 +1652,7 @@ class _Emitter:
         clips_vec = self.vector(fb.CompositionStartNarrationsVector, clip_offsets) if clip_offsets else None
         poses_vec = self.vector(fb.CompositionStartLayoutPosesVector, pose_offsets) if pose_offsets else None
         generated_vec = self.vector(fb.CompositionStartGeneratedVector, generated) if generated else None
+        sounds_vec = self.vector(fb.CompositionStartSoundsVector, sounds) if sounds else None
         fb.CompositionStart(b)
         fb.CompositionAddNodes(b, nodes_vec)
         fb.CompositionAddExpr(b, expr)
@@ -1636,6 +1668,8 @@ class _Emitter:
             fb.CompositionAddLayoutPoses(b, poses_vec)
         if generated_vec is not None:
             fb.CompositionAddGenerated(b, generated_vec)
+        if sounds_vec is not None:
+            fb.CompositionAddSounds(b, sounds_vec)
         if s._view_group is not None:  # none: no field, as before the member
             fb.CompositionAddViewGroup(b, view_group)
         if s.look not in (None, "film"):  # which a wire that states none reads as

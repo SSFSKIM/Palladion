@@ -18,7 +18,7 @@ using A = std::uint64_t;
 using enum gpu::Access;
 
 enum : U { kLamps, kThrough, kFirst, kStep, kWhole, kShared, kOwn };  // parameters
-enum : U { kLight, kRest };                                          // the product's components
+constexpr U kLight = view3d::LampSharesLight, kRest = view3d::LampSharesRest;
 
 // shared_rays.slang's.
 struct Push {
@@ -230,6 +230,9 @@ std::vector<NodeRef> add_shares(GraphBuilder& b, const scene::FrameDescription& 
                                 const Rays& rays) {
   if (const std::string why = refusal(rays); !why.empty()) throw std::invalid_argument(why);
   const std::vector<U> lamps = casting_lamps(*d.scene3);
+  if (lamps.size() > kMostNodes * kNodeLamps) throw std::invalid_argument("shadows: more than " + std::to_string(kMostNodes * kNodeLamps) + " lamps that cast");
+  if (scene::scene3_steps(d) > kMoments)
+    throw std::invalid_argument("shadows: a shutter of " + std::to_string(scene::scene3_steps(d)) + " plain steps, past the " + std::to_string(kMoments) + " moments that rays tell apart");
   const std::vector<float> through = lets_through(*d.scene3);
   std::vector<NodeRef> out;
   for (U first = 0; first < lamps.size(); first += kNodeLamps) {
@@ -252,12 +255,6 @@ std::vector<NodeRef> add_shares(GraphBuilder& b, const scene::FrameDescription& 
 void register_shadows(Registry& r) {
   std::string error;
   const auto require = [&](bool ok) { if (!ok) throw std::logic_error("register_shadows: " + error); };
-  Component light;
-  light.name = "light", light.format = gpu::Format::R32Uint, light.usage = gpu::kTexSampled | gpu::kTexStorage | gpu::kTexCopySrc;
-  Component rest;
-  rest.name = "rest", rest.kind = gpu::SlotKind::Bytes, rest.record_bytes = 4, rest.defined_by = "light";
-  require(r.add_form({kLampSharesForm, {light, rest}, "", false}, &error));
-
   NodeKind k;
   k.id = kLampSharesKind;
   k.stage = Stage::Data;

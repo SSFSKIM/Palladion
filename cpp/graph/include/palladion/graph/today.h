@@ -27,6 +27,7 @@
 // form, so on today's content the frame key's equal classes match ir::frame_key's in both directions.
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <set>
 
@@ -56,6 +57,13 @@ struct TodayRoots {
   /// (view3d::shutter_draws). Where only the light changes, under an overlay that holds still, one engine.view3d is
   /// enough: under the steps' mean light, or the middle step's where a lamp turns or moves.
   bool two_views = false;
+  /// The 3D views are engine.lit3d's, which can be in shadow (cpp/render/view3d/lit.h), each over an engine.surfaces of its
+  /// own; not those of engine.shutter.
+  bool lit = false;
+  /// Where `lit`: adds, for the view over `surfaces`, an engine.surfaces, the nodes that say how much of each lamp arrives
+  /// there (cpp/render/shadows), in the order engine.lit3d reads them. The view is that of a step of the 3D section, or
+  /// `whole`: of all of them at once, where only lamps change. None: everything arrives.
+  std::function<std::vector<NodeRef>(GraphBuilder&, NodeRef surfaces, std::uint32_t step, bool whole)> shares{};
 };
 
 /// The parameters of a surface's engine.expr_surface node, in the order cpp/render/exprnodes' kind.h declares.

@@ -20,7 +20,7 @@ struct Find {
 [[vk::push_constant]] ConstantBuffer<Find> g;
 
 struct Found {
-    float3 at, normal, flat;  // sums over its samples, and `flat` and `normal` of length one each
+    float3 at, normal, flat;  // sums over its samples, of unit normals
     uint samples, first, draw;
 };
 
@@ -57,7 +57,7 @@ float2 middle(uint samples) {
     return sum / float(max(countbits(samples), 1u));
 }
 
-// Samples of one draw are on one surface where their normals are within 25 degrees and their planes within 1.5 pixels.
+// Triangles of one draw are on one surface where their normals are within 25 degrees and their planes within 1.5 pixels.
 static const float kAlike = 0.9, kNear = 1.5;
 // Where parts pass through one another the middle of what the samples see may lie inside one of them. A surface whose
 // samples are further apart than this, in pixels along its normal, has its point at the sample nearest the middle.
@@ -85,40 +85,38 @@ void find(int2 p) {
         return;
     }
 
-    // Each triangle is read once, for all of its samples.
-    float3 at[4], normal[4], flat[4];
-    uint draw[4];
-    uint todo = covered, lit = 0;
+    // Each triangle is read once, for all of its samples, which stay together.
+    float3 at[4], flat[4];
+    Found found[4];
+    uint count = 0, todo = covered, lit = 0;
     while (todo != 0u) {
         const uint which = id[firstbitlow(todo)];
         const Chunk chunk = chunkOf(g.shaded, which);
         const Seen v = seenOf(which, chunk);
+        Found t;
+        t.at = 0.0, t.normal = 0.0, t.flat = 0.0, t.samples = 0u;
+        t.first = firstbitlow(todo), t.draw = chunk.draw;
         [ForceUnroll] for (uint s = 0; s < 4; ++s)
             if (id[s] == which) {
                 const float3 w = v.t.shares(float2(p) + kSurfaceSamples[s]);
-                at[s] = worldPoint(v.d, v.t.point(w)), normal[s] = normalOf(v, w), flat[s] = v.flat, draw[s] = chunk.draw;
-                todo &= ~(1u << s);
-                if (litDraw(v.d)) lit |= 1u << s;
+                at[s] = worldPoint(v.d, v.t.point(w)), flat[s] = v.flat;
+                t.at += at[s], t.normal += normalOf(v, w), t.flat += v.flat;
+                t.samples |= 1u << s;
             }
-    }
-    Found found[4];
-    uint count = 0;
-    for (uint s = 0; s < 4; ++s) {
-        if (id[s] == 0u) continue;
+        todo &= ~t.samples;
+        if (litDraw(v.d)) lit |= t.samples;
+        const float3 mean = t.at / float(countbits(t.samples)), normal = normalize(t.normal);
+        const float near = kNear * camera->pixel * (camera->perspective != 0.0 ? depthAt(mean) : 1.0);
         uint k = 0;
-        for (; k < count; ++k) {
-            const float n = float(countbits(found[k].samples));
-            const float pixel = camera->pixel * (camera->perspective != 0.0 ? depthAt(at[s]) : 1.0);
-            if (found[k].draw == draw[s] && dot(normalize(found[k].normal), normal[s]) > kAlike &&
-                abs(dot(at[s] - found[k].at / n, normalize(found[k].flat))) < kNear * pixel) break;
-        }
+        for (; k < count; ++k)
+            if (found[k].draw == t.draw && dot(normalize(found[k].normal), normal) > kAlike &&
+                abs(dot(mean - found[k].at / float(countbits(found[k].samples)), normalize(found[k].flat))) < near) break;
         if (k == count) {
-            found[k].at = 0.0, found[k].normal = 0.0, found[k].flat = 0.0, found[k].samples = 0u;
-            found[k].first = s, found[k].draw = draw[s];
-            ++count;
+            found[count++] = t;
+            continue;
         }
-        found[k].at += at[s], found[k].normal += normal[s], found[k].flat += flat[s];
-        found[k].samples |= 1u << s;
+        found[k].at += t.at, found[k].normal += t.normal, found[k].flat += t.flat;
+        found[k].samples |= t.samples;
     }
 
     uint rest = 0;
