@@ -188,9 +188,17 @@ class Frame:
 
     def map_groups(self, groups):
         """Point groups in the node's coordinates, mapped to its parent's."""
-        out = []
+        out, still = [], None
         for a, off in groups:
             mapped = map_rows(a, self.M)
+            if off[0] is None and off[1] is None and off[2] is None:  # its place is the node's alone, split once
+                if still is None:
+                    parts = [split_constant(v) for v in self.t]
+                    still = tuple([e for e, _ in parts]), [(i, c) for i, (_, c) in enumerate(parts) if c != 0]
+                for i, c in still[1]:
+                    add_column(mapped, i, c)
+                out.append((mapped, still[0]))
+                continue
             exprs = []
             for i in range(3):
                 v = self.t[i]

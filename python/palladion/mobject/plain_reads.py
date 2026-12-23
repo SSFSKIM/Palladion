@@ -337,6 +337,11 @@ def for_decision(value):
 def _recorded(name: str, fn, *, record: bool = True):
     @functools.wraps(fn)
     def read(self, *args, **kwargs):
+        if HOOK[0] is None and "_guard_plain_read" not in self.__dict__:  # no play form: the read, noted
+            out = fn(self, *args, **kwargs)
+            if record:
+                note(self, name, args, kwargs, out, 2)
+            return out
         outermost = _ASKED[0] is None and HOOK[0] is not None and not _OFF
         if outermost:
             _ASKED[0] = self, name, sys._getframe(1)

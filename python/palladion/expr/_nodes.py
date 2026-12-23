@@ -6,16 +6,18 @@ made beside this very file (it carries the file's SHA-256), else this module, wi
 (`report()`). $PALLADION_EXPR_NODES overrides the choice: `python`, or `compiled`, which refuses to run without it.
 
 Both have `Node`, the base class of `Expr`, with the operators whose operands are numbers; the functions `const`, `lift`,
-`f64`, `boolean`, `unary`, `binary` and `compare`; `pairwise`, `folded` and `reads_in`, over whole lists; `Graph`, the base
-class of `palladion.expr.Graph`; and `setup`, called with `Expr` once it is made. What needs numpy or the author's file
-stays in `palladion.expr`, for both: `slow_lift` and `slow_operator` below.
+`f64`, `boolean`, `unary`, `binary` and `compare`; `pairwise`, `folded`, `reads_in` and `packed`, over whole lists; `Graph`,
+the base class of `palladion.expr.Graph`; and `setup`, called with `Expr` once it is made. What needs numpy or the
+author's file stays in `palladion.expr`, for both: `slow_lift` and `slow_operator` below.
 """
 
 from __future__ import annotations
 
+import array
 import hashlib
 import importlib.machinery
 import importlib.util
+import itertools
 import math
 import operator
 import os
@@ -266,6 +268,23 @@ def reads_in(roots: list) -> list:
                 out.append(e.owner)
             stack.extend(e.args)
     return out
+
+
+def packed(rows: list, width: int):
+    """(a list of numbers, or of lists and tuples of `width` of them, as bytes in a row, whether all are ints, whether they
+    came in rows): 64-bit ints if all are, else doubles. None for anything numpy should look at: another sequence, a row
+    of another length, a value that is not exactly a float or an int of 64 bits."""
+    if type(rows) is not list or not rows or width < 1:
+        return None
+    in_rows = type(rows[0]) in (list, tuple)
+    if in_rows and not all([type(r) in (list, tuple) and len(r) == width for r in rows]):
+        return None
+    values = list(itertools.chain.from_iterable(rows)) if in_rows else rows
+    kinds = set(map(type, values))
+    if not kinds <= {int, float} or int in kinds and not all([-2**63 <= v < 2**63 for v in values if type(v) is int]):
+        return None
+    ints = float not in kinds
+    return bytearray(array.array("q" if ints else "d", values).tobytes()), ints, in_rows
 
 
 class Graph:

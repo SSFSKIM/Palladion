@@ -37,7 +37,7 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.core.nodes import _Path2D
-from palladion.theme.colors import BLACK, Color, _computed, _live, linear_to_srgb, srgb_to_linear
+from palladion.theme.colors import BLACK, Color, ManimColor, _computed, _live, linear_to_srgb, srgb_to_linear
 from palladion.theme.colors import color as _color
 
 from . import manim_math as mm
@@ -55,6 +55,7 @@ _SHOWING = False  # inside `set_opacity`: the fill's opacity is for what has a f
 
 
 STROKE_WIDTH_UNIT = 0.01
+_SHEEN = np.array((-1.0, 1.0, 0.0))
 
 STYLE_KEYWORDS = ("color", "fill_color", "fill_opacity", "stroke_color", "stroke_width", "stroke_opacity")
 
@@ -78,6 +79,8 @@ def apply_style(node, *, color=None, fill_color=None, fill_opacity=None, stroke_
 
 
 def _paint_color(c) -> Color:
+    if type(c) is ManimColor:
+        return c
     if _live(c):
         return _color(c)
     if isinstance(c, (list, tuple)) and c and not isinstance(c, Color) and not isinstance(c[0], (int, float)):
@@ -126,6 +129,20 @@ def _pending(what: str, who: str):
     raise NotImplementedError(f"{what} is not in the package yet ({who})")
 
 
+_SETTERS = "set_color", "set_fill", "set_stroke", "_set_paint", "_paints", "_say_fill", "_fills"
+_OWN_SETTERS: dict = {}  # by class: `_own_setters`
+
+
+def _own_setters(cls) -> bool:
+    """Whether a path's class sets its paint its own way (`_first_paint`)."""
+    known = _OWN_SETTERS.get(cls)
+    if known is None:
+        from .vmobject import VMobject
+
+        known = _OWN_SETTERS[cls] = any(getattr(cls, n) is not getattr(VMobject, n) for n in _SETTERS)
+    return known
+
+
 def undrawn_field(handle, prop):
     """Storage for a script-visible paint which has no clip."""
     if prop.startswith("background_stroke_"):
@@ -140,7 +157,7 @@ class StyleMixin:
                        "stroke_width": 0.0 if self._material() else t.stroke_width,
                        "stroke_opacity": t.stroke_opacity}
         self._z_index = 0
-        self.sheen_direction = np.array((-1.0, 1.0, 0.0))
+        self.sheen_direction = _SHEEN.copy()
         # Manim's background stroke: kept so styles match and round-trip; one of width
         # other than 0 is not drawn by the package yet.
         self._background = {"color": BLACK, "width": 0.0, "opacity": 1.0}
@@ -252,6 +269,27 @@ class StyleMixin:
 
     def _stroked(self) -> bool:
         return not _is_zero(authored(self.node, "stroke_width")[0])
+
+    def _first_paint(self, color, fill_color, fill_opacity, stroke_color, stroke_width, stroke_opacity) -> None:
+        """`set_color(color)`, `set_fill(fill_color, fill_opacity)` and `set_stroke(stroke_color, stroke_width,
+        stroke_opacity)` of a shape in the making: alone, on a node nobody has seen, so that nothing is to be
+        refused or told. Where its class sets its paint its own way, those three."""
+        if (_IN_CALL or _SHOWING or fill_opacity is None or stroke_width is None or stroke_opacity is None
+                or _own_setters(type(self))):
+            self.set_color(color, family=False)
+            self.set_fill(fill_color, fill_opacity, family=False)
+            self.set_stroke(stroke_color, stroke_width, stroke_opacity, family=False)
+            return
+        node = self.node
+        node.fill_color = node.stroke_color = _paint_color(color)
+        if fill_color is not None:
+            node.fill_color = _paint_color(fill_color)
+        node.fill_opacity = fill_opacity = _one_value(fill_opacity, "fill_opacity")
+        self._say_fill(not _is_zero(fill_opacity))
+        if stroke_color is not None:
+            node.stroke_color = _paint_color(stroke_color)
+        node.stroke_width = _one_value(stroke_width, "stroke_width") * STROKE_WIDTH_UNIT
+        node.stroke_opacity = _one_value(stroke_opacity, "stroke_opacity")
 
     # -- setters ---------------------------------------------------------------------------
     def set_fill(self, color=None, opacity=None, family: bool = True):

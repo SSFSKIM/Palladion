@@ -200,7 +200,26 @@ def fails(*given): raise LookupError(str(given))
 said.append([refused(f) for f in (lambda: X.pairwise(Op.Add, [1.0], [], None, False), lambda: X.pairwise(Op.Div, [1.0], [1.0], None, False),
              lambda: X.pairwise(Op.Sub, [1.0], [1.0], None, True), lambda: X.pairwise(Op.Add, [1.0, 2], [1.0, 3], fails, True),
              lambda: X.folded([1.0, None], fails), lambda: X.reads_in([a, 1.0]))])
-print(json.dumps([X._nodes.report()["nodes"], short, said]))
+def numpys(rows, width):  # what `packed` may answer for, as numpy reads it
+    try: a = np.asarray(rows)
+    except (ValueError, OverflowError): return None
+    if a.dtype not in (np.int64, np.float64) or a.size == 0: return None
+    return (a.dtype == np.int64, a.shape, a.tobytes())
+big, taken = 2**63, 0
+for rows in ([1.0, -0.0, float("nan")], [1, 2, -big, big - 1], [1, 2.5, 2**53 + 1], [[1, 2], [3, 4]], [(1.0, 2), [3, 4.0]], [[1, 2, 3]],
+             [], [[]], [big], [big, 1.0], [-big - 1], [True, False], [1, True], [1.0, True], ["1"], [None], [1.0, None], [[1, 2], [3]],
+             [[1, 2], 3], [1, [2, 3]], [1j], [np.float64(1.0), 2.0], [np.arange(2), [1, 2]], [[[1, 2]]], (1.0, 2.0), np.ones(2), [t]):
+    for width in (0, 1, 2, 3):
+        got = X.packed(rows, width)
+        said.append(got and [got[0].hex(), got[1], got[2]])
+        if got:
+            data, ints, in_rows = got
+            assert type(data) is bytearray
+            shape = (len(rows), width) if in_rows else (len(rows),)
+            assert (ints, shape, bytes(data)) == numpys(rows, width), (rows, width)
+            taken += 1
+assert taken == 3 * 3 + 2 + 1, taken
+print(json.dumps([X._nodes.report()["nodes"], short, said[:-108], said[-108:]]))
 """
 
 
@@ -214,7 +233,7 @@ def test_whole_lists_are_what_their_pairs_are():
         assert p.returncode == 0, p.stderr
         got.append(json.loads(p.stdout))
         assert got[-1].pop(0) == which
-    short, said = got[0]
+    short, said, _ = got[0]
     assert min(short) > 100 and said[-2] == [[], [], ["a"], ["a"], ["a", "b"], ["b"]]
     assert [name for name, _ in said[-1]] == ["ValueError"] * 3 + ["LookupError"] * 2 + ["TypeError"]
     assert got[0] == got[1]

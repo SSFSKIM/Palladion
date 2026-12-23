@@ -7,6 +7,7 @@
 //                          compiled wire writer (cpp/pywire) as records
 //   const, lift, f64, boolean, unary, binary, compare    the module's functions of those names
 //   pairwise, folded, reads_in    whole lists of numbers and nodes at once
+//   packed                 a list of numbers, or of rows of them, as bytes
 //   setup(cls, ops, types, slow_lift, slow_operator)    called once, with the class Expr
 //   made_beside            SHA-256 of the _nodes.py this was built beside
 //
@@ -516,6 +517,56 @@ PyObject* py_reads_in(PyObject* m, PyObject* roots) {
   return out;
 }
 
+/// The number `o` as a double and, where it is an int, as one; false for what is neither a float nor an int of 64 bits.
+bool plain_number(PyObject* o, double& v, long long& i, bool& whole) {
+  if (PyFloat_CheckExact(o)) return v = PyFloat_AS_DOUBLE(o), whole = false, true;
+  if (!PyLong_CheckExact(o)) return false;
+  int over = 0;
+  i = PyLong_AsLongLongAndOverflow(o, &over);
+  return v = static_cast<double>(i), over == 0;
+}
+
+/// packed(rows, width) -> (the numbers as bytes, whether they are ints, whether they came in rows), or None
+PyObject* py_packed(PyObject*, PyObject* const* a, Py_ssize_t n) {
+  if (!counted<2>(n)) return nullptr;
+  const Py_ssize_t width = PyLong_AsSsize_t(a[1]);
+  if (width == -1 && PyErr_Occurred()) return nullptr;
+  if (!PyList_CheckExact(a[0]) || PyList_GET_SIZE(a[0]) == 0 || width < 1) Py_RETURN_NONE;
+  // Nothing below runs Python: the lists stay as they are.
+  PyObject* const* rows = PySequence_Fast_ITEMS(a[0]);
+  const Py_ssize_t count = PyList_GET_SIZE(a[0]);
+  const auto is_row = [](PyObject* o) { return PyList_CheckExact(o) || PyTuple_CheckExact(o); };
+  const bool in_rows = is_row(rows[0]);
+  if (count > PY_SSIZE_T_MAX / 8 / width) Py_RETURN_NONE;
+  PyObject* out = PyByteArray_FromStringAndSize(nullptr, (in_rows ? count * width : count) * 8);
+  if (!out) return nullptr;
+  char* to = PyByteArray_AS_STRING(out);
+  const auto pack = [&](bool ints) {  // as ints while all are; as doubles from the start again once one is not
+    char* at = to;
+    for (Py_ssize_t r = 0; r < count; ++r) {
+      if (in_rows && (!is_row(rows[r]) || PySequence_Fast_GET_SIZE(rows[r]) != width)) return -1;
+      PyObject* const* items = in_rows ? PySequence_Fast_ITEMS(rows[r]) : rows + r;
+      for (Py_ssize_t k = 0; k < (in_rows ? width : 1); ++k, at += 8) {
+        double v = 0;
+        long long i = 0;
+        bool whole = true;
+        if (!plain_number(items[k], v, i, whole)) return -1;
+        if (ints && !whole) return 0;
+        ints ? std::memcpy(at, &i, 8) : std::memcpy(at, &v, 8);
+      }
+    }
+    return 1;
+  };
+  int done = pack(true);
+  const bool ints = done == 1;
+  if (done == 0) done = pack(false);
+  if (done < 0) {
+    Py_DECREF(out);
+    Py_RETURN_NONE;
+  }
+  return Py_BuildValue("(NOO)", out, ints ? Py_True : Py_False, in_rows ? Py_True : Py_False);
+}
+
 // ------------------------------------------------------------------ the class
 
 PyObject* node_new(PyTypeObject* cls, PyObject* args, PyObject* kw) {
@@ -977,6 +1028,7 @@ PyMethodDef functions[] = {{"setup", setup, METH_VARARGS, nullptr},
                            {"pairwise", fast(py_pairwise), METH_FASTCALL, nullptr},
                            {"folded", fast(py_folded), METH_FASTCALL, nullptr},
                            {"reads_in", py_reads_in, METH_O, nullptr},
+                           {"packed", fast(py_packed), METH_FASTCALL, nullptr},
                            {nullptr, nullptr, 0, nullptr}};
 
 int executed(PyObject* m) {

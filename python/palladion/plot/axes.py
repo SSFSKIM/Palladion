@@ -487,10 +487,18 @@ class Axes(Owner, CoordinateSystem):
         expression among the coordinates, or axes an expression moved, give points that
         follow it."""
         coords = _bind_coordinates(coords, (x, y, z))
-        if contains_expr(coords) or self._moved_by_expr():
+        ends = None if self._live_ranges else {id(a): a._ends_of_numbers() for a in self.axes if isinstance(a, NumberLine)}
+        still = ends is not None and len(ends) == len(self.axes) and None not in ends.values()
+        if contains_expr(coords) or not still and self._moved_by_expr():
             return self._coords_to_point_expr(coords)
+
+        def on(axis, number):
+            if still and (between := ends.get(id(axis))) is not None:
+                return axis._point_between(number, *between)
+            return axis.number_to_point(number)
+
         coords = np.asarray(coords)
-        origin = self.x_axis.number_to_point(self._crosses_at(0, self.x_axis))
+        origin = on(self.x_axis, self._crosses_at(0, self.x_axis))
         are_coordinates_transposed = False
         if coords.ndim == 3:
             coords = coords[0]
@@ -501,10 +509,10 @@ class Axes(Owner, CoordinateSystem):
                 are_coordinates_transposed = True
         elif coords.ndim == 2 and coords.shape[0] == 1:
             coords = coords[0]
-        points = self.x_axis.number_to_point(coords[0])
+        points = on(self.x_axis, coords[0])
         other_axes = self.axes.submobjects[1:]
         for axis, nums in zip(other_axes, coords[1:], strict=False):
-            points += axis.number_to_point(nums) - origin
+            points += on(axis, nums) - origin
         if are_coordinates_transposed or points.ndim == 1:
             return points
         return points.T

@@ -51,7 +51,7 @@ def test_a_second_handle_on_a_read_only_node_is_refused_naming_the_owner() -> No
     (lambda a, by: handle.take([a], by), "BASE_EDIT_AFTER_TIMELINE"),
 ])
 def test_one_mark_on_a_node_is_enough(monkeypatch, mark, code) -> None:
-    """The guard looks no further where no node is marked at all."""
+    """The guard looks no further where that node never was marked."""
     a = Square()
     monkeypatch.setattr(handle, "_TAKEN_NODES", weakref.WeakKeyDictionary())
     monkeypatch.setattr(handle, "_READ_ONLY_NODES", weakref.WeakKeyDictionary())

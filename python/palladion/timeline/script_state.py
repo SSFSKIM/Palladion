@@ -1726,9 +1726,7 @@ class ScriptState:
                     copy_memo[id(h)] = there
                 return view if there is None else there
         from palladion.core.nodes import AVOIDS
-        from palladion.mobject.copying import _handles
         from palladion.mobject.handle import MEMBERSHIP
-        from palladion.mobject.membership import reachable
 
         # What a read of `h` answers changes only with a play (its marks and shadows), a
         # change of some family's members or an avoidance stated: kept per handle until then
@@ -1744,6 +1742,9 @@ class ScriptState:
                 return h
             if kept[2] == "shadow":
                 return self.memo[id(h)]
+        from palladion.mobject.copying import _handles
+        from palladion.mobject.membership import reachable
+
         try:
             # A source that wears its target answers from it; its own members say nothing of it.
             family = _handles(h) if copy_memo is not None else [h] if id(h) in self.worn else reachable([h])
@@ -2000,10 +2001,12 @@ def _placed_why(h, x) -> str:
 def _carries_updater(h):
     """The updater in force on `h` attached on the handle, once a play has run with `h` on
     the scene (its base taken by a play), else None."""
+    log = h.__dict__.get("_updaters")
+    if not log:
+        return None
     from palladion.mobject.handle import is_taken
 
-    log = h.__dict__.get("_updaters")
-    if not log or not is_taken(h):
+    if not is_taken(h):
         return None
     on: dict[int, object] = {}
     for event, _own in log:

@@ -10,9 +10,10 @@ import pytest
 
 import palladion as P
 from palladion import expr as X
-from palladion.core import nodes
-from palladion.mobject import VGroup, VMobject, frame, values, vmobject
+from palladion.core import meshes, nodes
+from palladion.mobject import VGroup, VMobject, frame, style, values, vmobject
 from palladion.mobject.collection import projection
+from palladion.theme import colors
 
 T, Q = X.time(), X.param(0)
 SPECIAL = [0.0, -0.0, 1.0, -1.0, 2.5, np.inf, np.nan]
@@ -209,6 +210,166 @@ def test_given_points_come_into_the_paths_frame_as_each_alone(seed) -> None:
         except Exception as e:
             said.append((type(e), str(e)))
     assert said[0] == said[1]
+
+
+# -- a node's values, and arrays of them ----------------------------------------------------
+
+class Whole(int):
+    pass
+
+
+@pytest.mark.parametrize("components, values", [
+    (1, [1.0, -0.0, np.nan, 2, True, np.float64(2.0), Whole(2), (1.0,), (1,), [1.0], (1.0, 2.0), (), X.const(2.0), T, "1", None, len]),
+    (3, [(1.0, -0.0, np.nan), (1, 2.0, 3), (1, True, 0), (Whole(1), 0, 0), (1.0, 2.0), 2.0, (2.0,), [1.0, 2, 3], np.ones(3),
+         nodes.Components((1.0, 2.0, 3.0)), nodes.Components((T, 0.0, 0.0)), (T, 1, X.const(2.0)), (10**400, 0, 0), ("a", 0, 0),
+         values.point((1, 2, 3)), nodes.FROM_CURRENT]),
+])
+def test_a_property_takes_a_value_as_coerce_does(components, values) -> None:
+    prop = {1: nodes.Group.angle, 3: nodes.Group.scale}[components]
+
+    def way(f):
+        try:
+            return f()
+        except Exception as e:
+            return type(e), str(e)
+
+    for v in values:
+        node = nodes.Group()
+
+        def give(node=node, v=v):
+            prop.__set__(node, v)
+            return node.stored(prop.name)
+
+        got, want = way(give), way(lambda v=v: nodes.coerce(v, components, f"Group.{prop.name}"))
+        assert type(got) is type(want), v
+        assert got is want if want is nodes.FROM_CURRENT else [(type(x), repr(x)) for x in got] == [(type(x), repr(x)) for x in want], v
+
+
+LISTS = [[(0, 1, 2), (2, 1, 3)], [[0, 1, 2], [2.0, 1, 3]], [0, 1, 2, 2, 1, 3], [0.5, -0.0, 1.0], [(0, 1), (2, 3), (4, 5)], [], [()], [[]],
+         [True, False, True], [(0, 1, 2), (1, 2)], [2**63, 0, 1], [2**64, 0, 1], [T, 0, 1], ["a", "b", "c"], [None] * 3, [1j, 0, 0],
+         ((0, 1, 2), (2, 1, 3)), np.arange(6).reshape(2, 3), np.arange(3, dtype=np.uint8), 5, [np.arange(3), (1, 2, 3)],
+         np.arange(6).astype("m8[s]"), np.arange(6).astype("M8[s]")]
+
+
+@pytest.mark.filterwarnings("ignore::DeprecationWarning", "ignore::numpy.exceptions.ComplexWarning")
+@pytest.mark.parametrize("read", [
+    lambda v: meshes.numbers(v, "x", 3, "of three"), lambda v: meshes.triangles(v, 4), lambda v: nodes._array(v, np.float32, "x"),
+], ids=["numbers", "triangles", "an array"])
+def test_a_list_of_numbers_is_read_as_numpy_reads_it(monkeypatch, read) -> None:
+    def way(v):
+        try:
+            a = read(v)
+            return a.dtype, a.shape, a.tobytes(), a.flags.writeable, a.flags.c_contiguous
+        except Exception as e:
+            return type(e), str(e)
+
+    got = [way(v) for v in LISTS]
+    with monkeypatch.context() as patch:
+        patch.setattr(meshes, "packed", lambda rows, width: None)
+        assert got == [way(v) for v in LISTS]
+    assert sum(len(g) > 2 for g in got) >= 3
+
+
+@pytest.mark.parametrize("value, kept", [
+    ([True, True], True), (np.ones(2, dtype=np.uint8), True), (np.ones(2, dtype=np.float16), True), ([], True), (np.ones(2, "m8[s]"), True), ([T, 0.0], False),
+    (["a"], False), ([None], False), (np.zeros(2, "M8[s]"), False), (np.zeros(2, "V4"), False)])
+def test_a_stored_array_is_of_numbers_and_bools(value, kept) -> None:
+    if kept:
+        got = nodes._array(value, np.float32, "x")
+        assert got.dtype == np.float32 and got.tolist() == [1.0] * len(value)
+    else:
+        with pytest.raises(TypeError, match="x: a numeric array"):
+            nodes._array(value, np.float32, "x")
+
+
+def test_a_colour_is_live_where_a_part_of_it_is_an_expression() -> None:
+    live = colors.color((T, 0.0, 1.0))
+    assert [colors._live(v) for v in (live, (T, 0.0, 1.0), [0.0, 1.0, T], np.array([0.0, T, 1.0]))] == [True] * 4
+    assert not any(colors._live(v) for v in (P.RED, colors.Color((0.0, 0.0, 1.0)), "RED", "abc", (0.0, 1.0, 0.0), (T, T), T, None, 3))
+
+
+# -- the paint a path is made with -----------------------------------------------------------
+
+COLORS = [None, P.RED, "#00ff80", "BLUE", (0.1, 0.2, 0.3), [1, 0, 0], T, (T, 0.0, 1.0), X.where(T > 1, P.RED, P.BLUE), [P.RED, P.BLUE], "no colour",
+          (300.0, 0, 0), iter([P.RED]), np.array([.1, .2, .3])]
+NUMBERS = [None, 0, 0.0, 1, .25, T, X.const(0.0), 2.0, "1", [1.0], (0.5, 0.5)]
+
+
+def made(cls, how, monkeypatch, quick: bool):
+    how = {k: (iter([P.RED]) if hasattr(v, "__next__") else v) for k, v in how.items()}
+    with monkeypatch.context() as patch:
+        if not quick:
+            patch.setattr(style, "_own_setters", lambda cls: True)
+        try:
+            m = cls(**how)
+        except Exception as e:
+            return type(e), str(e)
+    kept = {k: v for k, v in m.__dict__.items() if "fill" in k or "stroke" in k or k in ("_background", "sheen_direction")}
+    return {k: [x if isinstance(x, X.Expr) else (type(x), repr(x)) for x in v] for k, v in m.node.stated_properties().items()}, repr(kept)
+
+
+@pytest.mark.parametrize("cls", [VMobject, P.Square, P.Dot, P.Line, P.Annulus])
+def test_a_path_is_made_with_the_paint_its_setters_give(monkeypatch, cls) -> None:
+    ways = [{k: v} for k in ("color", "fill_color", "stroke_color") for v in COLORS]
+    ways += [{k: v} for k in ("fill_opacity", "stroke_width", "stroke_opacity") for v in NUMBERS]
+    ways += [{"color": a, "fill_color": b, "stroke_color": c, "fill_opacity": d} for (a, b, c), d in
+             zip(itertools.product([None, P.RED, "nothing"], repeat=3), itertools.cycle([0, .5, T, "x"]), strict=False)]
+    refused = 0
+    for how in ways:
+        got = made(cls, how, monkeypatch, True)
+        assert got == made(cls, how, monkeypatch, False), how
+        refused += isinstance(got[0], type)
+    assert 5 < refused < len(ways) / 2
+
+
+@pytest.mark.parametrize("name", style._SETTERS)
+def test_a_class_that_sets_its_paint_its_own_way_is_asked(name) -> None:
+    asked = []
+
+    def own(self, *args, **kwargs):
+        asked.append(name)
+        return getattr(VMobject, name)(self, *args, **kwargs)
+
+    type("Own", (P.Square,), {name: own})()
+    assert asked or name == "_fills"  # which a shape in the making has nothing to ask of
+
+
+def test_paint_a_theme_does_not_state_is_left_alone(monkeypatch) -> None:
+    def told(m) -> dict:
+        m._first_paint(P.RED, None, None, None, None, None)
+        return m.node.stated_properties()
+
+    got = told(P.Square())
+    monkeypatch.setattr(style, "_own_setters", lambda cls: True)
+    assert got == told(P.Square())
+
+
+def test_each_paths_sheen_is_its_own() -> None:
+    a = P.Square()
+    a.sheen_direction[0] = 5.0
+    assert P.Square().sheen_direction.tolist() == [-1.0, 1.0, 0.0]
+
+
+# -- where a node's groups are drawn --------------------------------------------------------
+
+@pytest.mark.parametrize("place", [(0.0, -0.0, 0.0), (1.5, 0.0, -2.0), (T, 1.0, 0.0), (T * 2 + 1.5, Q - 3, X.const(2.0))])
+def test_groups_are_placed_as_each_alone(place) -> None:
+    node = nodes.Group()
+    node.translation, node.angle, node.scale = place, .7, (2.0, -1.0, 1.0)
+    f, rng = frame.Frame(node), np.random.default_rng(1)
+    groups = [(points_of(rng, 4, varying), offs) for varying in (False, True)
+              for offs in ((None, None, None), (T, None, None), (None, None, None), (None, None, Q))]
+    groups = [(np.where(np.vectorize(lambda v: isinstance(v, X.Expr) or np.isfinite(v), otypes=[bool])(a), a, 1.0), o) for a, o in groups]
+    groups = [(a.astype(float) if not any(isinstance(v, X.Expr) for v in a.reshape(-1)) else a, o) for a, o in groups]
+    for (a, off), (b, given) in zip(f.map_groups(groups), groups, strict=True):
+        want = rows_by_the_loop(b, f.M, None) if b.dtype == object else b @ f.M.T
+        for i in range(3):  # the place, and what of the offset the transform brings there
+            v = f.t[i]
+            for j in range(3):
+                if given[j] is not None and f.M[i, j] != 0:
+                    v = frame.add(v, f.M[i, j] * given[j])
+            e, c = values.split_constant(v)
+            assert off[i] is e and all(map(same, a[:, i], [frame.add(x, c) for x in want[:, i]] if c else want[:, i]))
 
 
 # -- members that join at the end -----------------------------------------------------------

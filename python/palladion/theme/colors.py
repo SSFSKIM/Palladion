@@ -98,10 +98,13 @@ class LiveColor(tuple):
 
 def _live(value) -> bool:
     """Whether `value` is three components of which one is an expression."""
+    if isinstance(value, LiveColor):
+        return True
+    if isinstance(value, (ManimColor, str)) or not isinstance(value, (tuple, list, np.ndarray)) or len(value) != 3:
+        return False
     from palladion.expr import Expr
 
-    return isinstance(value, LiveColor) or (isinstance(value, (tuple, list, np.ndarray)) and len(value) == 3
-                                            and any(isinstance(c, Expr) for c in value))
+    return any(isinstance(c, Expr) for c in value)
 
 
 def color(value) -> ManimColor:

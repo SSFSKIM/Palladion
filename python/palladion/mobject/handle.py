@@ -813,12 +813,16 @@ def take(handles, item) -> None:
 # mark lives while any of them does (its item holds it) and never keeps a node or a dead
 # scene alive, as `_READ_ONLY_NODES`.
 _TAKEN_NODES: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+# The ids of the nodes that were ever marked, here or as read-only. A node whose id is not among them has no mark;
+# one whose id is may be another, made where a marked one died: the marks themselves say.
+_MARKED_NODES: set[int] = set()
 
 
 def _register_taker(h) -> None:
     """Records `h` as a taker of its node, after the live ones; a taker's record goes when
     the taker does (its weak reference's callback), so the list holds only live takers."""
     node = h.node
+    _MARKED_NODES.add(id(node))
     refs = _TAKEN_NODES.get(node)
     if refs is None:
         refs = _TAKEN_NODES[node] = []
@@ -884,6 +888,7 @@ def read_only(handle, *, owner, why: str) -> None:
         seen.add(id(h))
         h._read_only = (owner, why)
         if h.node is not None:
+            _MARKED_NODES.add(id(h.node))
             _READ_ONLY_NODES[h.node] = weakref.ref(h)
         stack.extend(h._taken_with())
         if not h.__dict__.get("_lazy"):
@@ -951,8 +956,8 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
         return
     held = handle.__dict__
     if "_taken_by" not in held and "_read_only" not in held and (
-            (node := held.get("node")) is None or not (_TAKEN_NODES.data or _READ_ONLY_NODES.data)):
-        ro = taken = None  # as `_marked` finds, with no node marked
+            (node := held.get("node")) is None or id(node) not in _MARKED_NODES):
+        ro = taken = None  # as `_marked` finds of a node that never was
     else:
         ro, taken = _marked(handle, "_read_only", read_only_node), _marked(handle, "_taken_by", _taken_node)
     if ro is None and taken is None:

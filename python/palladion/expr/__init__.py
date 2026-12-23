@@ -386,7 +386,7 @@ def _operator(op: int, a, b):
 _NODES.setup(Expr, Op, Type, _lift, _operator)
 const, lift, _f64, _bool = _NODES.const, _NODES.lift, _NODES.f64, _NODES.boolean
 _unary, _binary, _compare = _NODES.unary, _NODES.binary, _NODES.compare
-pairwise, folded, reads_in = _NODES.pairwise, _NODES.folded, _NODES.reads_in  # whole lists (`_nodes`)
+pairwise, folded, reads_in, packed = _NODES.pairwise, _NODES.folded, _NODES.reads_in, _NODES.packed  # whole lists (`_nodes`)
 
 
 def holds(e, *ops) -> bool:

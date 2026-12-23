@@ -258,9 +258,8 @@ class VMobject(VectorFamily, Mobject):
         fill_opacity = theme.fill_opacity if fill_opacity is None else fill_opacity
         stroke_opacity = theme.stroke_opacity if stroke_opacity is None else stroke_opacity
         stroke_width = theme.stroke_width if stroke_width is None else stroke_width
-        self.set_color(theme.color if color is None else color, family=False)
-        self.set_fill(fill_color, fill_opacity, family=False)
-        self.set_stroke(stroke_color, stroke_width, stroke_opacity, family=False)
+        self._first_paint(theme.color if color is None else color, fill_color, fill_opacity, stroke_color, stroke_width,
+                          stroke_opacity)
         if z_index:
             self.z_index = z_index
         self.generate_points()

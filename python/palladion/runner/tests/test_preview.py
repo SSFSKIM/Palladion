@@ -162,6 +162,41 @@ def test_the_spare_runs_a_script_as_a_fresh_python_does(bench, name):
     assert bench.in_spare(lambda: (*bench.preview(script, "--preset", "preview", cwd=script.parent), package(script))) == fresh
 
 
+LOADED = """import ast, importlib, sys, types
+import palladion, palladion.runner as R
+R.preload(), R._schema()
+spare = ast.parse(open(R.__file__.replace("__init__", "spare")).read())
+for name in ast.literal_eval(next(s.value for s in spare.body if isinstance(s, ast.Assign) and s.targets[0].id == "EXTRAS")):
+    importlib.import_module(name)
+had, script = set(sys.modules), sys.argv.pop(1)
+main = sys.modules["__main__"] = types.ModuleType("__main__")
+main.__file__ = script
+try:
+    exec(compile(open(script).read(), script, "exec"), main.__dict__)
+finally:
+    print([m for m in sys.modules if m not in had and m.startswith("palladion")])
+"""
+
+
+def test_the_spare_has_loaded_what_a_scene_of_plays_imports(bench):
+    """`EXTRAS`: a module that is missing there is read from disk in every run."""
+    script = bench.script("plays", BASE + """def build():
+    s = Scene(fps=30)
+    title, dot, x = Text("title").to_edge(UP), Dot(key="dot"), ValueTracker(0.)
+    s.play(Write(title), Create(dot))
+    s.play(dot.animate.shift(RIGHT), x.animate.set_value(2.))
+    row = VGroup(Square(), Circle(), Arrow(LEFT, RIGHT)).arrange(RIGHT).next_to(dot, DOWN)
+    s.play(LaggedStart(*[FadeIn(m) for m in row]), run_time=1)
+    ax = Axes(x_range=(0, 3), y_range=(0, 3))
+    s.play(FadeOut(row), Create(ax), Create(ax.plot(lambda t: t)), Transform(dot, Square().shift(LEFT)))
+    s.wait(.5)
+    return s
+""" + RUN)
+    (script.parent / "loaded.py").write_text(LOADED)
+    code, out, said = bench.run("python3", script.parent / "loaded.py", script, "--build", cwd=script.parent)
+    assert (code, out.splitlines()[-1:]) == (0, ["[]"]), said
+
+
 @pytest.mark.parametrize("spelled", ["scene.py", "./scene.py", "../process/scene.py", "link.py"])
 def test_the_script_is_named_as_the_caller_named_it(bench, spelled):
     script = bench.script("process", SCRIPTS["process"])

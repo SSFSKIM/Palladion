@@ -60,6 +60,7 @@ from palladion.mobject import stepping as _stepping
 from palladion.mobject.stepping import CALL
 from palladion.mobject.owner import Owner
 from palladion.mobject.placement import Placement
+from palladion.mobject.plain_reads import HOOK
 from palladion.mobject.vmobject import VMobject
 from palladion.theme.constants import DEFAULT_ARROW_TIP_LENGTH, DOWN, LEFT, MED_SMALL_BUFF, ORIGIN, OUT, RIGHT, UP
 from palladion.theme.default import current_theme
@@ -495,6 +496,21 @@ class NumberLine(Line):
                 kept[i] = value.copy()
         return value
 
+    def _ends_of_numbers(self):
+        """The placed start and end, where both are kept for the line as it stands: one look at it in place of one
+        for each read of each. None where they are not, or a read of them is to be answered otherwise."""
+        if (not _ON[0] or _IN_CALL or HOOK[0] is not None or "_guard_plain_read" in self.__dict__ or is_view(self)
+                or self._range_view is not None or type(self).number_to_point is not NumberLine.number_to_point):
+            return None
+        kept = _ENDS.get(self)
+        if kept is None or kept[1] is None or kept[2] is None:
+            return None
+        state = _placement_state(self)  # None, too, where its class reads its ends its own way
+        if state is None or not _same_state(kept[0], state):
+            return None
+        HITS[0] += 2
+        return kept[1], kept[2]
+
     _range_view = None
 
     def _follow(self, plan, fit):
@@ -531,12 +547,16 @@ class NumberLine(Line):
             # Manim's shape, a row per number, each converted alone.
             return expr_batch([list(self.number_to_point(n if isinstance(n, Expr) else float(n)))
                                for n in np.asarray(number, dtype=object).reshape(-1)])
+        return self._point_between(number, self.get_start(), self.get_end())
+
+    def _point_between(self, number, start, end):
+        """`number_to_point` of numbers, on the line from `start` to `end`."""
         number = np.asarray(number)
         scalar = number.ndim == 0
         number = self.scaling.inverse_function(number)
         alphas = (number - self.x_range[0]) / (self.x_range[1] - self.x_range[0] + self._over)
         alphas = float(alphas) if scalar else np.vstack(alphas)
-        return interpolate(self.get_start(), self.get_end(), alphas)
+        return interpolate(start, end, alphas)
 
     def _visibility(self, alpha):
         # Endpoint marks stay solid; fade over a tenth of a scene unit just beyond.

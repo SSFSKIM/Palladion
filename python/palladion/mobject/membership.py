@@ -180,8 +180,6 @@ def is_item_group(owner) -> bool:
 def item_group(handle):
     """The group a layout container made over `handle`, an item of it drawn with several nodes
     (`Owner.LAYS_OUT`), whose place in the layout is the item's; None for anything else."""
-    from .owner import LayoutOwner
-
     for ref in list(handle._parents.values()):
         o = ref()
         if is_item_group(o) and any(m is handle for m in o._submobjects):

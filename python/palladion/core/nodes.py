@@ -54,6 +54,7 @@ hint only, so an access in a thread outside the call still takes the full `_STEP
 _PROP_NAMES: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 _PROPS: dict[tuple[type, str], Prop] = {}  # `Node._prop`'s answers
 _LINEAR = P.Rotation, P.Angle, P.Scale
+_NUMBERS = frozenset((float, int))
 _PLACED = P.Translation, P.Rotation, P.Angle, P.Scale
 
 
@@ -118,7 +119,13 @@ class Prop:
     def __set__(self, node, value):
         if _ANY and (call := _STEPPING.get()) is not None:
             call.reached(node, self.name, "writes")
-        node._props[self.pid] = coerce(value, self.components, f"{type(node).__name__}.{self.name}")
+        kind = type(value)  # the usual ones here, as `coerce` has them
+        if kind is float and self.components == 1:
+            node._props[self.pid] = (value,)
+        elif isinstance(value, tuple) and len(value) == self.components and _NUMBERS.issuperset(map(type, value)):
+            node._props[self.pid] = tuple([float(v) for v in value])
+        else:
+            node._props[self.pid] = coerce(value, self.components, f"{type(node).__name__}.{self.name}")
 
 
 class Components(tuple):
@@ -1602,8 +1609,8 @@ class Light(Node):
 
 
 def _array(values, dtype, what: str) -> np.ndarray:
-    a = np.asarray(values)
-    if a.dtype == object or not (np.issubdtype(a.dtype, np.number) or a.dtype == np.bool_):
+    a = meshes.as_array(values, 2)
+    if a.dtype.kind not in "iufcmb":  # numbers (of time, too) and bools
         raise TypeError(f"{what}: a numeric array (the package stores numbers, never objects)")
     return np.ascontiguousarray(a, dtype=dtype)
 
