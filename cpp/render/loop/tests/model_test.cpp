@@ -337,7 +337,11 @@ TEST(Model, ThreePositionsInAWindowOfTwoUnderOneFrameOfBudget) {
 // S4 revokes it (Phase::Eligible is revocable), which answers #455's caller contract (a frame holding memory and waiting
 // on no ticket is ended by its owner without any waiting frame progressing). Held instead, the winner waits on bytes a
 // revocable holder keeps: the cover check names it before the stall becomes a progress failure.
-TEST(Mutant, EligibleHeld) { expectRed(threePositionsBudget1(), Mutation::EligibleHeld, "cover"); }
+TEST(Mutant, EligibleHeld) {
+  WorldConfig w = threePositionsBudget1();
+  w.core.leaveRoomAhead = false;  // a later frame finishes first
+  expectRed(w, Mutation::EligibleHeld, "cover");
+}
 
 // The checker's cycle rule, on its own: a world with no job whose one action flips a bit, so its only run goes round two
 // states for ever. Red as progress ("a run returns to a state it passed"), whatever mutants the suite holds.
@@ -1002,6 +1006,7 @@ WorldConfig winnerOnAdmittedProducer() {
   w.jobs.push_back(j);
   w.products[kK] = UnitPlan{1, 1, 1};
   w.products[kK + 1] = UnitPlan{1, 1, 1};
+  w.core.leaveRoomAhead = false;  // positions 1 and 2 hold memory first
   return w;
 }
 // winner-on-admitted-producer (the plan defect found in M1's review, ruled 2026-12-14: S3's claim row): the head reads
@@ -1389,6 +1394,7 @@ WorldConfig winnerOnTwoNeighbours() {
   w.jobs.push_back(j);
   w.products[kK] = UnitPlan{1, 1, 1};
   w.products[kK + 1] = UnitPlan{1, 1, 1};
+  w.core.leaveRoomAhead = false;  // the neighbours are admitted first
   return w;
 }
 TEST(NamedCase, WinnerOnTwoNeighbours) {
@@ -1499,6 +1505,7 @@ void reportRework(const char* what, const Result& r) {
 // and at submission (B17: the class check after every step), every head committing in its turn.
 WorldConfig twoClasses(bool editLate) {
   WorldConfig w = world(editLate ? "two-classes/edit-arrives" : "two-classes", 1);
+  w.core.leaveRoomAhead = editLate;  // jobs that start together: the classes' own rules order their asks
   w.jobs.push_back(job(1, 2));
   w.jobs.push_back(editJob(2, 1, 1, editLate));
   return w;
@@ -1513,7 +1520,13 @@ TEST(Classes, EditBeforeMasterUnderOneFrame) {
     if (late) EXPECT_GT(r.witness.lateJobs, 0u);
     // Both master positions lost to the edit, their asks in flight at once: each counts the other's as held only until
     // its answer, which is an event at which every deferral is judged again, so neither holds the other (S4's cover).
-    if (late && !coverageRun()) EXPECT_GE(r.witness.coverLostAsksTogether, 2u);
+    // The second asks beside the first only where it leaves it no room.
+    if (late && !coverageRun()) {
+      w.core.leaveRoomAhead = false;
+      const Result beside = explore(longWorld(w));
+      ASSERT_TRUE(beside.ok) << beside.violation;
+      EXPECT_GE(beside.witness.coverLostAsksTogether, 2u);
+    }
     // A stale pass answered Wait: 0 by construction under the rule (its read counts the asks in flight, so the pass the
     // frames-held-only read would make defers instead); not evidence on its own. The pre-fix read reaches one here.
     if (!late) EXPECT_EQ(r.witness.staleWaited, 0u);
@@ -1746,6 +1759,7 @@ WorldConfig siblingThreeJobsKeepClean() {
   WorldConfig w = world("winner-reads-submitted-sibling/three-jobs/keep-clean", 7);
   w.core.keepCleanPackSegments = true;
   w.core.tq = 100;  // credit orders nothing here: the walk orders the submissions
+  w.core.leaveRoomAhead = false;  // so does it the frames' asks
   w.jobs.push_back(job(3, 1));  // older
   JobPlan j = job(1, 2);
   j.positions[0].reads = {kK, kK + 1};
@@ -2267,7 +2281,22 @@ TEST(Credit, ResizedInTurn) {
   }
 }
 TEST(Mutant, ResizedEveryAsk) { expectRed(resizedInTurn(false), Mutation::ResizedEveryAsk, "turn"); }
-TEST(Mutant, OvertakenWhileResized) { expectRed(resizedInTurn(false), Mutation::OvertakenWhileResized, "turn"); }
+// waits-ahead: a frame ahead waits for a product that one behind it makes, which is not held back for it.
+WorldConfig waitsAhead() {
+  WorldConfig w = world("waits-ahead", 2);
+  JobPlan j = job(1, 3, 1, 0, 3);
+  j.positions[1].reads = j.positions[2].reads = {kK};
+  w.products[kK] = UnitPlan{};
+  w.jobs.push_back(j);
+  return w;
+}
+TEST(Credit, WaitsAhead) {
+  const Result r = run(waitsAhead());
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectComplete(r);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+}
+TEST(Mutant, LaterFrameFirst) { expectRed(resizedInTurn(false), Mutation::LaterFrameFirst, "turn"); }
 // revoked-under-a-lease: the holders of the whole budget are still being prepared when the frame ahead of them waits for
 // room, more of it than was foreseen. One of them covers it, and gives its frame back only once its work on the CPU ends.
 // The others stay.

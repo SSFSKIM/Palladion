@@ -197,7 +197,7 @@ const char* name(Mutation m) {
     case Mutation::RetryLostToEarlierRound: return "retry-lost-to-earlier-round";
     case Mutation::CopyLostToRejection: return "copy-lost-to-rejection";
     case Mutation::ResizedEveryAsk: return "resized-every-ask";
-    case Mutation::OvertakenWhileResized: return "overtaken-while-resized";
+    case Mutation::LaterFrameFirst: return "later-frame-first";
     case Mutation::FallbackBesideDead: return "fallback-beside-dead";
     case Mutation::PackedAgain: return "packed-again";
   }
@@ -2344,6 +2344,36 @@ Core::WinnerWait Core::winnerWait() const {
   return w;
 }
 
+// Whether the room `a` would take is needed by frames ahead of it that are still being described or made: work on the CPU
+// that ends by itself, and they then wait for `a` or revoke it. One that waits for something, a claim or a product's
+// room, holds nobody back: `a` may be what ends that wait. Nor does one whose size nothing has shown yet. What has been
+// asked for and not answered counts as taken: the answer may be that a frame ahead is to be made again.
+bool Core::neededAhead(const Attempt& a) const {
+  if (!config_.leaveRoomAhead || config_.mutation == Mutation::LaterFrameFirst) return false;
+  std::uint64_t ahead = 0;
+  bool asked = false;  // a frame ahead has its first ask out
+  const auto of = [](const Stream& st, const Position& p) { return std::max(p.learned, st.lastRound); };
+  for (AttemptId id : priority()) {
+    if (id == a.id) break;
+    const Attempt* o = attempt(id);
+    if (o->death == Death::None && o->phase == Phase::Instantiating && !o->productWait && (o->rounds.empty() || o->resized))
+      ahead += of(streams_[o->stream], streams_[o->stream].positions[o->pos]);
+    asked |= !o->rounds.empty() && o->rounds.back().units.front().wait == Unit::Wait::Admit;
+  }
+  const Stream& st = streams_[a.stream];
+  for (std::uint32_t p = st.head; p < a.pos; ++p)
+    if (const Position& q = st.positions[p]; q.describing && !q.current) ahead += of(st, q);
+  if (!ahead && !asked) return false;
+  std::uint64_t taken = heldBytes();
+  for (const Unit& u : a.rounds.back().units)
+    if (!u.admitted) taken += u.spec.bytes;
+  for (const auto& [id, o] : attempts_)
+    if (id != a.id && !o.rounds.empty())
+      for (const Unit& u : o.rounds.back().units)
+        if (u.wait == Unit::Wait::Admit) taken += u.spec.bytes;  // asked for, its answer on its way
+  return taken + ahead > config_.frameLimit;
+}
+
 bool Core::mayTake(const Attempt& a, Take t, std::uint64_t bytes) const {
   const WinnerWait w = winnerWait();
   switch (t) {
@@ -2355,19 +2385,15 @@ bool Core::mayTake(const Attempt& a, Take t, std::uint64_t bytes) const {
              !lead_.heldOut.contains({a.stream, a.pos});
     case Take::Admit: {
       if (w.deviceRetry && config_.mutation != Mutation::AdmitInProductTurn) return false;
-      // Head of the line: while an attempt ahead of this one waits for room, it asks for none. Nor while one is made
-      // again in its turn, which is work on the CPU that ends by itself, unless its walk waits for a product's room.
+      // Head of the line: while an attempt ahead of this one waits for room, it asks for none.
       for (AttemptId id : priority()) {
         if (id == a.id) break;
         const Attempt* o = attempt(id);
-        if (o->resized && o->phase == Phase::Instantiating && !o->productWait &&
-            config_.mutation != Mutation::OvertakenWhileResized)
-          return false;
         if (!o->rounds.empty() &&
             std::ranges::any_of(o->rounds.back().units, [](const Unit& u) { return u.wait == Unit::Wait::Room; }))
           return false;
       }
-      return true;
+      return !neededAhead(a);
     }
     case Take::Grow: {  // only the winner waits to grow
       const std::uint64_t held = heldBytes();
@@ -5637,6 +5663,11 @@ std::uint32_t Core::committed(JobId id, std::uint32_t stream) const {
 bool Core::attemptDead(AttemptId id) const {
   const Attempt* a = attempt(id);
   return !a || a->death != Death::None;
+}
+
+std::uint64_t Core::lastRound(AttemptId id) const {
+  const Attempt* a = attempt(id);
+  return a ? streams_[a->stream].lastRound : 0;
 }
 
 Phase Core::phase(AttemptId id) const {

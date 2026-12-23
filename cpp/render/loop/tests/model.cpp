@@ -2748,15 +2748,35 @@ void World::apply(Core& core, const Action& a) {
         violation = "return: a position was revoked for memory that a free on its way back may give";
       if (frameComes && counters(core).poolFallbacks != fallbacksBefore)
         violation = "return: the pool fallback revoked positions while a dead attempt's frame was on its way back";
-      for (const Effect& x : out)
-        if (x.kind == Effect::Kind::Admit)
-          for (AttemptId o : remade) {
-            if (core.attemptDead(o) || core.phase(o) != Phase::Instantiating) continue;
-            const Core::PositionKey ahead = positionOf(core, o), asks = positionOf(core, x.att);
-            const bool waits = std::ranges::any_of(tickets, [&](const auto& t) { return t.second.att == o; });
-            if (!waits && std::get<0>(ahead) == std::get<0>(asks) && ahead < asks)
-              violation = "turn: a later frame asks for memory while the one ahead is made again at new sizes";
-          }
+      // S4: a later frame leaves the room that one still being made ahead of it is known to need.
+      // What a frame already released holds comes back by itself, so it counts as free. A charge that grew at a bind
+      // counts from where the core reads it.
+      std::uint64_t inUse = frameUsed;
+      for (const auto& [id, f] : frames)
+        if (f.released) inUse -= f.bytes;
+      inUse = std::min(inUse, core.heldBytes());
+      for (const Effect& x : out) {
+        if (!cfg.core.leaveRoomAhead) break;
+        if (x.kind != Effect::Kind::Admit || x.att == core.winnerAttempt() || !core.lastRound(x.att)) continue;
+        const Core::PositionKey asks = positionOf(core, x.att);
+        std::uint64_t ahead = 0;
+        for (const auto& [o, r] : core.attemptRecords()) {
+          const Core::PositionKey at = pk(r.job, r.stream, r.pos);
+          if (std::get<0>(at) != std::get<0>(asks) || std::get<1>(at) != std::get<1>(asks) || !(at < asks) || core.attemptDead(o) ||
+              core.phase(o) != Phase::Instantiating || std::ranges::any_of(tickets, [&](const auto& t) { return t.second.att == o; }) ||
+              std::ranges::any_of(frames, [&](const auto& f) { return f.second.att == o && !f.second.released; }))
+            continue;
+          ahead += std::min(positionPlan(r.job, r.pos).frame.bytes, core.lastRound(o));  // at most what the core foresees
+        }
+        for (const Effect& y : out) {
+          if (y.req == x.req) break;
+          if (y.kind == Effect::Kind::Admit && y.mayOutgrow && positionOf(core, y.att) < asks && std::get<0>(positionOf(core, y.att)) == std::get<0>(asks) &&
+              std::get<1>(positionOf(core, y.att)) == std::get<1>(asks))
+            ahead += y.value;
+        }
+        if (ahead && inUse + x.value + ahead > cfg.core.frameLimit)
+          violation = "turn: a later frame asks for the memory that one still being made ahead of it needs";
+      }
       if (e.kind == Event::Kind::Described) described.insert(core.keyOf(e.stream, e.pos));
       loadChecks(core, out);
       if (e.kind == Event::Kind::SerialFinal && violation.empty())  // a count that moved withholds trust from good work too

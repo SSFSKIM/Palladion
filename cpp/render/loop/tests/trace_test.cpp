@@ -3157,8 +3157,8 @@ TEST(TraceLoop, ALearnedSizeIsAskedForWithRoomToSpare) {
 }
 
 // A shot whose frames need more and more, with a window far wider than its memory: a frame is sized long before it gets
-// memory, when far less was known. In its turn it is made again at what frames have needed since, so few are drawn twice.
-// The first is: it had only a guess. Where nothing more was needed, no instance is made again.
+// memory, when far less was known. In its turn it is made again at what frames have needed since, so none is drawn twice
+// but the first, which had only a guess. Where nothing more was needed, no instance is made again.
 TEST(TraceLoop, AFrameIsSizedWhenItsTurnForMemoryComes) {
   constexpr std::uint32_t kPositions = 30;
   const auto run = [&](double rise, std::uint64_t memory, std::uint32_t window = 12) {
@@ -3201,7 +3201,7 @@ TEST(TraceLoop, AFrameIsSizedWhenItsTurnForMemoryComes) {
     std::printf("[trace] a need that climbs by %.1f%% a frame, window %u, room for all: drawn twice%s\n", 100 * (rise - 1), window, at.c_str());
   }
   const auto rising = run(1.012, 3 * charge);  // two of them, since the last needs 1.4 times the first's
-  EXPECT_LE(redrawn(*rising).size(), 4u);  // and one that takes its memory before the frames ahead of it are ready
+  EXPECT_EQ(redrawn(*rising), first);
   EXPECT_GT(resizes(*rising), 0u);
 }
 

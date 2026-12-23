@@ -297,7 +297,7 @@ enum class Mutation : std::uint8_t {
   RetryLostToEarlierRound,   // a retry is judged by the submission its own rejection ended, too         -> lost
   CopyLostToRejection,       // a rejection fails the copies its submission carried                      -> lost
   ResizedEveryAsk,           // an instance may be made again at each ask, not once a turn                    -> turn
-  OvertakenWhileResized,     // later frames ask for memory while the one ahead is made again                -> turn
+  LaterFrameFirst,           // a later frame asks for memory that one still being made ahead of it needs    -> turn
   FallbackBesideDead,        // the pool fallback doesn't wait for the frame of an attempt already revoked    -> return
   PackedAgain,               // a position that lost its work to another's rejection is packed again     -> progress
 };
@@ -864,6 +864,11 @@ struct Config {
   // hid, so a scene whose sizes nobody has learned loses one frame to them and not a window of them. On in the engine;
   // off in the model's worlds that need several positions to start together.
   bool firstAlone = false;
+  // A later frame asks for no memory that a frame still being made ahead of it is known to need (Core::neededAhead). Off
+  // in the model's worlds that reach their case only without the rule: a later frame that holds such memory first. In the
+  // engine it still does where an edit comes after it, or nothing has shown the size of the one ahead, or that one waits
+  // for a claim.
+  bool leaveRoomAhead = true;
   // Beyond T_q: master work is also granted while at most this many other master submissions are outstanding, whatever
   // the estimates, so the GPU finds the next frame waiting when one ends. Off while an edit job is live and for
   // `editQuietNs` after the last one ended (the core reads time only from its events). 0: T_q alone.
@@ -962,6 +967,7 @@ class Core {
   const Counted<std::map<Key, Claim>>& claims() const { return claims_; }
   const Ledger& ledger() const { return ledger_; }
   bool attemptDead(AttemptId) const;
+  std::uint64_t lastRound(AttemptId) const;  // what the last frame made of its stream asked for (0: none yet)
   Phase phase(AttemptId) const;
   std::uint64_t holdCharged(AttemptId a) const {  // what its kept holds are counted at, their frame released
     const auto it = holds_.find(a);
@@ -1338,6 +1344,7 @@ class Core {
   };
   WinnerWait winnerWait() const;
   enum class Take : std::uint8_t { Walk, Product, Range, Admit, Grow };
+  bool neededAhead(const Attempt& a) const;
   bool mayTake(const Attempt& a, Take t, std::uint64_t bytes = 0) const;  // `a` is not the winner
   bool coverMet(const Attempt& a) const {
     return coverMet(a, config_.mutation != Mutation::CoverReadsHeldOnly, config_.mutation != Mutation::CoverAsksCountedTwice);
