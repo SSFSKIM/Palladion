@@ -113,6 +113,42 @@ TEST(LooseCurves, OnlyThePartThatDoesNotResolveIsLoose) {
   EXPECT_LE(worst, kTolerance);
 }
 
+TEST(LooseCurves, AStripThinnerThanTheToleranceIsDrawnByItsEnds) {
+  // The same in cubics: what no cubic certifies lies so near 0 that the two farthest points of each side are
+  // the curve there, to within the tolerance.
+  const Curve c = sampled([](E t) { return sin(1.0 / t); }, -1, 1, kTolerance, CurveForm::Cubics);
+  EXPECT_TRUE(c.path.complete) << c.path.loose.bound;
+  double low = 1, high = -1, nearest = 1;
+  for (std::size_t k = 0, at = 0; k < c.params.size(); ++k) {
+    at += c.path.verbs[k] == std::uint8_t(V::CubicTo) ? 3 : 1;
+    if (std::abs(c.params[k]) > kTolerance) continue;
+    nearest = std::min(nearest, std::abs(c.params[k]));
+    low = std::min(low, c.path.points[2 * at - 1]), high = std::max(high, c.path.points[2 * at - 1]);
+  }
+  EXPECT_LT(nearest, 0x1p-30);
+  EXPECT_LT(low, -0.999);
+  EXPECT_GT(high, 0.999);
+  EXPECT_LT(c.path.verbs.size(), 1u << 18);
+}
+
+TEST(LooseCurves, AShortRangeThatRunsFarIsSaid) {
+  // Round a circle without end as t goes to 0: what is drawn of the last turns is chords across it, in a
+  // range of parameters that is next to nothing.
+  Builder b;
+  const E t = b.param(0);
+  std::string error;
+  const std::uint32_t outputs[2] = {cos(1.0 / t).id, sin(1.0 / t).id};
+  auto p = Program::compile(b.graph, outputs, 1, error);
+  ASSERT_TRUE(p) << error;
+  for (const CurveForm form : {CurveForm::Lines, CurveForm::Cubics}) {
+    const EvaluatedPath path = sample_curve(*p, 0, 1, 0, {}, kTolerance, nullptr, {}, form);
+    EXPECT_FALSE(path.complete);
+    EXPECT_GT(path.loose.bound, 0.5);
+    EXPECT_GT(path.loose.seen, 0.5);
+    EXPECT_LT(path.loose.t1, 0.02);
+  }
+}
+
 TEST(LooseCurves, ALogarithmsPoleIsNothingToSay) {
   // It goes down without end at one parameter, beside which every frame would be said to be off by any
   // distance: as at any other pole, what is left out there is narrower than a break.

@@ -101,6 +101,7 @@ constexpr std::size_t kManyPieces = 1u << 16;     // such segments of a curve wi
 constexpr int kCurveDepth = 60;                   // bisections of a segment at most: deeper than a pole needs
 constexpr std::size_t kCurveBudget = 1u << 17;    // segment visits per piece before the last round
 constexpr std::size_t kLeastBudget = 1u << 10;    // of a piece after others that stayed unresolved
+constexpr double kThin = 6;                      // tolerances: a strip that nobody sees is one, a tenth of such a pixel (draw_loose)
 constexpr double kStrip = 16;                     // tolerances: a quarter of a pixel, of 1080 lines (thin)
 
 /// How far g strays from 0 over an interval of length h where g is 0 at both ends
@@ -483,12 +484,52 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
   // one more point of the curve, at another share of each: on the grid of the bisections alone, or at one
   // share throughout, an oscillation whose period divides the step is drawn as a line that looks like a
   // graph, or at a height that is not its own. How far the curve may be from what is drawn comes from the
-  // enclosures; how far it is seen to be, from the middle of each longer half. Nothing is said of one as
-  // narrow as a break: the curve goes off beside a pole there (log |t| at 0). Whether that point was all
-  // they needed.
+  // enclosures; how far it is seen to be, from the middle of each longer half. Of a stretch of them, one
+  // beside the other, the enclosures also bound the whole: where they lie in a strip (sin(1/t) beside 0) the
+  // curve is as near what is drawn as the strip is wide and as they reach beyond it along the strip. In a strip
+  // as thin as a line its two farthest points are drawn for all of it. Nothing is said of a stretch as narrow
+  // as a break: the curve goes off beside a pole there (log |t| at 0). Whether what is drawn is all certified.
   const double narrowest = std::abs(t1 - t0) * 0x1p-32;  // plot_breaks' resolution
+  struct Stretch {
+    std::size_t first = 0;  // of its vertices in `line`
+    double t0 = std::numeric_limits<double>::infinity(), t1 = -t0;  // what nothing certifies of it
+    double most = 0, seen = 0;
+    bool whole = true;  // every part is drawn
+    double lo[2], hi[2], least[2], greatest[2];  // its enclosures' box, and its vertices'
+    void begin(const Sample& a, std::size_t at) {
+      *this = Stretch{at};
+      for (int k = 0; k < 2; ++k) least[k] = greatest[k] = lo[k] = hi[k] = a.xy[k];
+    }
+  };
   auto draw_loose = [&] {
     bool resolved = true;
+    Stretch stretch;
+    const auto settle = [&] {
+      Stretch& s = stretch;
+      if (!(s.t0 <= s.t1)) return;
+      double bound = s.most;
+      if (s.whole)
+        for (int k = 0; k < 2; ++k) {
+          const int along = 1 - k;
+          const double beyond = std::max(s.least[along] - s.lo[along], s.hi[along] - s.greatest[along]);
+          const double strip = std::hypot(s.hi[k] - s.lo[k], beyond);
+          if (!(strip < bound)) continue;
+          bound = strip;
+          if (strip > kThin * tolerance) continue;
+          const auto from = line.begin() + std::ptrdiff_t(s.first), last = line.end() - 1;
+          const auto [low, high] = std::minmax_element(from, line.end(), [along](const Vertex& a, const Vertex& b) {
+            return a.at.xy[along] < b.at.xy[along];
+          });
+          const Vertex kept[3] = {{std::min(low, high)->at}, {std::max(low, high)->at}, {last->at}};
+          line.erase(from, line.end());
+          for (const Vertex& v : kept)
+            if (line.size() == s.first || line.back().at.t != v.at.t) line.push_back(v);
+          break;
+        }
+      if (bound <= tolerance || s.t1 - s.t0 <= narrowest) return;
+      resolved = false;
+      unresolved(s.t0, s.t1, bound, std::min(s.seen, bound));
+    };
     const std::size_t n = loose.size();
     ts.resize(2 * n);
     const auto share = [](std::size_t i) {
@@ -517,6 +558,10 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
     if (lines > 0) curve.enclose(from, to, enclosures.data());
     std::size_t next = 0;
     halves([&](const Sample& a, const Sample& b, bool drawn, const Sample* seen) {
+      if (line.empty() || line.back().at.t != a.t) {
+        if (!line.empty()) settle();
+        stretch.begin(a, line.size());
+      }
       double most = std::numeric_limits<double>::infinity(), off = 0;
       bool pole = false;
       if (drawn) {
@@ -526,12 +571,19 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
         // A pole may lie between the two: a line across it would look like the graph.
         pole = !std::isfinite(most) && (e[0].v.may_jump || e[1].v.may_jump);
         if (seen && finite(*seen)) off = pole ? std::min(apart(a, *seen), apart(*seen, b)) : near(a, b, *seen);
+        for (int k = 0; k < 2; ++k) {
+          stretch.whole = stretch.whole && !e[k].v.empty() && !e[k].v.may_be_nan;
+          stretch.lo[k] = std::min(stretch.lo[k], e[k].v.lo), stretch.hi[k] = std::max(stretch.hi[k], e[k].v.hi);
+          stretch.least[k] = std::min(stretch.least[k], b.xy[k]), stretch.greatest[k] = std::max(stretch.greatest[k], b.xy[k]);
+        }
       }
       line.push_back({b, pole, true});
-      if (most <= tolerance || std::abs(b.t - a.t) <= narrowest) return;
-      resolved = false;
-      unresolved(std::min(a.t, b.t), std::max(a.t, b.t), most, off);
+      stretch.whole = stretch.whole && drawn && !pole;
+      if (most <= tolerance) return;
+      stretch.t0 = std::min({stretch.t0, a.t, b.t}), stretch.t1 = std::max({stretch.t1, a.t, b.t});
+      stretch.most = std::max(stretch.most, most), stretch.seen = std::max(stretch.seen, off);
     });
+    if (!line.empty()) settle();
     return resolved;
   };
   // What a break left out that is wider than the search was to make it: as far as the curve goes on
@@ -681,7 +733,7 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
     }
   };
   bool thinned = false;
-  std::size_t budget = kCurveBudget;
+  std::size_t budget = form == CurveForm::Cubics ? kCurveBudget / 4 : kCurveBudget;  // a visit answers for up to 8 of them
   for (std::size_t k = 0; k < breaks.pieces.size(); ++k) {
     const PlotPiece& piece = breaks.pieces[descending ? breaks.pieces.size() - 1 - k : k];
     if (!(piece.t0 < piece.t1)) {

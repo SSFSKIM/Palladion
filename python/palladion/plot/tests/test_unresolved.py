@@ -1,6 +1,6 @@
 """Curves the engine's sampling does not resolve: the film goes on, and the author is told which curve, on
-which line, at which frames and how far off (PLOT_APPROXIMATE). What takes such a curve's points says so
-too, or refuses."""
+which line, at which frames and how far off (PLOT_APPROXIMATE). One with no point at a frame is drawn as
+nothing there, which is said too (PLOT_EMPTY). What takes such a curve's points says so too, or refuses."""
 
 from __future__ import annotations
 
@@ -30,7 +30,6 @@ def scene(*things) -> P.Scene:
 
 @pytest.mark.parametrize("name, f", [
     ("an oscillation", lambda x: np.sin(5e6 * x)),
-    ("without end at 0", lambda x: np.sin(1 / x)),
     ("jumps", lambda x: np.floor(2e5 * x) - 2 * np.floor(1e5 * x)),
     ("poles", lambda x: np.tan(3e5 * x)),
 ])
@@ -47,13 +46,38 @@ def test_an_unresolved_curve_is_drawn_and_named_with_its_line(name, f, pld_ir_bu
     assert d["measured"] > 20, d  # px of a 1080-line picture
 
 
-def test_a_curve_with_no_point_to_draw_is_an_error(pld_ir_build) -> None:
-    # Below the axis' numbers everywhere, which its intervals cannot tell.
+def test_what_is_drawn_as_it_looks_is_not_said(pld_ir_build) -> None:
+    # sin(1/x) turns without end beside 0, all of it in a strip thinner than any line; log|x| goes down without end.
     ax = P.Axes((-1, 1), (-2, 2))
-    assert pld_ir_build(scene(ax, ax.plot(lambda x: np.sqrt(1e6 * x - 1e6 * x - 1e-3)))).returncode == 0
+    assert pld_ir_build(scene(ax, ax.plot(lambda x: np.sin(1 / x)), ax.plot(lambda x: np.log(np.abs(x))))).returncode == 0
     got = pld_ir_build.snapshot(0)
+    assert got.returncode == 0 and said(got) == [], got.stderr
+
+
+@pytest.mark.parametrize("f", [lambda x: np.log(-1 - x**2),
+                               lambda x: np.sqrt(1e6 * x - 1e6 * x - 1e-3)])  # which its intervals cannot tell
+def test_a_curve_with_no_point_is_drawn_as_nothing_and_named(f, pld_ir_build) -> None:
+    ax = P.Axes((-1, 1), (-2, 2))
+    line = inspect.currentframe().f_lineno + 1
+    graph = ax.plot(f)
+    assert pld_ir_build(scene(ax, graph)).returncode == 0
+    got = pld_ir_build.snapshot(0)
+    assert got.returncode == 0, got.stderr
+    (d,) = said(got)
+    assert (d["code"], d["severity"], d["line"]) == ("PLOT_EMPTY", "warning", line)
+    assert "has no point at frame 0, so nothing of it is drawn there" in d["message"]
+
+
+def test_a_morph_to_a_curve_with_no_point_is_refused_by_name(pld_ir_build) -> None:
+    ax = P.Axes((-1, 1), (-2, 2))
+    s = P.Scene(fps=10)
+    graph = ax.plot(lambda x: x)
+    s.add(ax, graph)
+    s.play(P.Transform(graph, ax.plot(lambda x: np.log(-1 - x**2), key="none")))
+    got = pld_ir_build(s)
     assert got.returncode == 1
-    assert [d["code"] for d in said(got)] == ["PLOT_UNRESOLVED"]
+    (d,) = [d for d in said(got) if d["severity"] == "error"]
+    assert d["code"] == "PLOT_UNRESOLVED" and "none" in d["message"] and "no point" in d["message"]
 
 
 def test_a_morph_of_an_unresolved_curve_is_refused_by_name(pld_ir_build) -> None:
@@ -106,6 +130,31 @@ def test_an_edge_that_looks_like_its_curve_says_nothing(f) -> None:
     # sin(1/x) leaves its curve only in the last thousandth of a unit beside 0, which nobody sees.
     ax = P.Axes((-1, 1), (-2, 2))
     assert told(lambda: ax.get_area(ax.plot(f))) == []
+
+
+@needs_daemon
+def test_a_secants_slope_at_step_0_does_not_end_the_film(tmp_path, runtime) -> None:  # noqa: F811
+    path = tmp_path / "scene.py"
+    path.write_text("""import numpy as np
+import palladion as P
+s = P.Scene(fps=10)
+ax = P.Axes((-1, 1), (-2, 2))
+h = P.ValueTracker(1.)
+f = lambda x: x**2
+secant = ax.plot(lambda x: f(.5) + (f(.5 + h.value) - f(.5)) / h.value * (x - .5))
+s.add(h, ax, secant)
+s.play(h.animate.set_value(0.), run_time=1)
+s.wait(.5)
+s.play(h.animate.set_value(1.), run_time=.5)
+P.run(s)
+""")
+    p = subprocess.run([sys.executable, str(path), "--out", str(tmp_path / "out")], cwd=tmp_path, capture_output=True, text=True)
+    assert p.returncode == 0, p.stderr
+    report = json.loads((tmp_path / "out" / "scene.lint.json").read_text())
+    (d,) = report["diagnostics"]
+    assert (d["code"], d["line"]) == ("PLOT_EMPTY", 7)
+    assert "frames 10 to 15," in d["message"], d
+    assert p.stderr.count("warning PLOT_EMPTY") == 1
 
 
 @needs_daemon
