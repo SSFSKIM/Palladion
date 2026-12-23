@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cstring>
 #include <iterator>
+#include <tuple>
 
 #include "node_parts.h"
 #include "palladion/graph/forms.h"
@@ -36,7 +37,7 @@ static_assert(sizeof(bin::Push) == BinLayout::size && offsetof(bin::Push, count)
 using FineLayout = bin::shaders::push::coverage2d_fine::g;
 static_assert(sizeof(bin::FinePush) == FineLayout::size && offsetof(bin::FinePush, ids) == FineLayout::offset::ids &&
               offsetof(bin::FinePush, cover) == FineLayout::offset::cover);
-static_assert(bin::shaders::push::coverage2d_groups::g::size == FineLayout::size);
+static_assert(bin::shaders::push::coverage2d_fold::g::size == FineLayout::size);
 
 enum Role : U { Constants, Draws, Paths, Work, Report, Found, Cover, Places, Pixels, Tiles, Ids };
 constexpr U kOwn = Places + 1;  // slots of the member's own, by role
@@ -49,7 +50,7 @@ struct Operand {
 };
 enum Kernel : U { BinDraws, BinPrep, BinCurves, BinCount, BinRows, BinScan, BinPlace, Records, FineOne, FineBatch, FineAny, FlatIds, kKernels,
                   // The further ones of steps that fold.
-                  FoldGroups = kKernels, CoverDraws, LayTiles, Edged, EdgedComplex, Few, FewComplex, Many, ManyComplex, PicturePlaces, kAllKernels };
+                  FoldTiles = kKernels, FoldDeep, CoverDraws, CoverDeep, LayTiles, Edged, EdgedComplex, Few, FewComplex, Many, ManyComplex, PicturePlaces, kAllKernels };
 struct Stage {
   const char* name;
   Kernel kernel;
@@ -61,7 +62,7 @@ constexpr char kDrawGroups[] = "draw_groups", kVerbGroups[] = "verb_groups", kCh
                kRowGroups[] = "row_groups", kPlaceGroups[] = "place_groups";
 constexpr char kFrontDraws[] = "draws", kPathTiles[] = "path_tiles", kSegments[] = "segments", kFrontTiles[] = "frame_tiles";
 
-constexpr bool of_folds(Kernel k) { return k >= FoldGroups; }
+constexpr bool of_folds(Kernel k) { return k >= FoldTiles; }
 const std::vector<Stage>& stages(bool folds) {
   using enum gpu::Access;
   constexpr U both = gpu::kStageCompute | gpu::kStageIndirect;
@@ -74,7 +75,8 @@ const std::vector<Stage>& stages(bool folds) {
       {"coverage2d.rows", BinRows, {{Constants, Read}, {Draws, Read}, {Work, ReadWrite}, {Report, ReadWrite}}, kRowGroups},
       {"coverage2d.offsets", BinScan, {{Constants, Read}, {Work, ReadWrite}, {Report, ReadWrite}}},
       {"coverage2d.place", BinPlace, {{Constants, Read}, {Draws, Read}, {Paths, Read}, {Work, ReadWrite}, {Report, ReadWrite}}, kPlaceGroups},
-      {"coverage2d.fold", FoldGroups, {{Constants, Read}, {Draws, Read}, {Work, ReadWrite}, {Report, ReadWrite}, {Cover, Write}}},
+      {"coverage2d.fold", FoldTiles, {{Constants, Read}, {Draws, Read}, {Work, ReadWrite}, {Report, ReadWrite}, {Cover, Write}}},
+      {"coverage2d.fold_deep", FoldDeep, {{Constants, Read}, {Draws, Read}, {Work, ReadWrite}, {Report, ReadWrite}}},
       {"coverage2d.records", Records, {{Constants, Read}, {Draws, Read}, {Work, Read}, {Report, Read}, {Tiles, Write}}},
       // Each of the three draws the tiles the one before left it, by a count
       // that one wrote.
@@ -82,6 +84,7 @@ const std::vector<Stage>& stages(bool folds) {
       {"coverage2d.batches", FineBatch, {{Constants, Read}, {Draws, Read}, {Work, Read, both}, {Report, ReadWrite}, {Pixels, ReadWrite}, {Ids, ReadWrite}}},
       {"coverage2d.any", FineAny, {{Constants, Read}, {Draws, Read}, {Work, Read}, {Report, Read, both}, {Pixels, ReadWrite}, {Ids, ReadWrite}}},
       {"coverage2d.cover", CoverDraws, {{Constants, Read}, {Draws, Read}, {Work, Read, both}, {Report, ReadWrite}, {Cover, ReadWrite}}},
+      {"coverage2d.cover_deep", CoverDeep, {{Constants, Read}, {Draws, Read}, {Work, Read, both}, {Report, ReadWrite}, {Cover, ReadWrite}}},
       {"coverage2d.lay", LayTiles, {{Constants, Read}, {Work, Read, both}, {Report, ReadWrite}, {Cover, ReadWrite}}},
       {"coverage2d.levels", Edged, {{Draws, Read}, {Cover, Read, both}, {Places, Read}, {Pixels, ReadWrite}, {Tiles, ReadWrite}, {Ids, ReadWrite}}},
       {"coverage2d.flat_ids", FlatIds, {{Constants, Read}, {Draws, Read}, {Work, Read}, {Report, Read}, {Ids, ReadWrite}}},
@@ -120,8 +123,10 @@ Cost price(Kernel k, gpu::DeviceClass device_class) {
     case FineBatch: return cost(16'000, 0, {});
     case FineAny: return cost(16'000, 0, {});
     case FlatIds: return cost(4'000, 0, {{kFrontTiles, 28'000}});
-    case FoldGroups: return cost(4'000, 0, {{kFrontTiles, 10'000}});
-    case CoverDraws: return cost(8'000, 0, {{kFrontTiles, 5'000}, {kSegments, 3'000}});
+    case FoldTiles: return cost(4'000, 0, {{kFrontTiles, 10'000}});
+    case FoldDeep: return cost(4'000, 0, {{kFrontTiles, 1'000}});
+    case CoverDraws:
+    case CoverDeep: return cost(8'000, 0, {{kFrontTiles, 5'000}, {kSegments, 3'000}});
     case LayTiles: return cost(8'000, 0, {{kFrontTiles, 10'000}});
     case Edged: {
       Cost c = cost(16'000, 0, {{kFrontTiles, 60'000}});
@@ -317,9 +322,11 @@ void record(RecordContext& c, const Options& o) {
       case FineOne: e->dispatchIndirect(pipeline, &p, sizeof p, use[Report], 4 * K_ARGS); break;
       case FineBatch: e->dispatchIndirect(pipeline, &p, sizeof p, use[Work], 4ull * u.constants[C_REG + 2 * R_DENSE]); break;
       case FineAny: e->dispatchIndirect(pipeline, &p, sizeof p, use[Report], 4 * K_HARD); break;
-      case FoldGroups:
+      case FoldTiles:
       case FlatIds: e->dispatch(pipeline, &p, sizeof p, tiles); break;
+      case FoldDeep: e->dispatch(pipeline, &p, sizeof p, (tiles + 31) / 32); break;
       case CoverDraws: e->dispatchIndirect(pipeline, &p, sizeof p, use[Work], 4ull * u.constants[C_REG + 2 * R_ARGS]); break;
+      case CoverDeep: e->dispatchIndirect(pipeline, &p, sizeof p, use[Work], 4ull * u.constants[C_REG + 2 * R_ARGS] + 24); break;
       case LayTiles: e->dispatchIndirect(pipeline, &p, sizeof p, use[Work], 4ull * u.constants[C_REG + 2 * R_ARGS] + 12); break;
       default: e->dispatch(pipeline, &p, sizeof p, (tiles + 63) / 64);
     }
@@ -370,10 +377,16 @@ uint64_t front_from(const Options& o) {
 namespace {
 // The kernels that steps that fold have more.
 void add_folds(Implementation& i, const Options& o) {
-  const auto groups = bin::shaders::coverage2d_groups(), levels = paint_kernels(o);
-  i.exec.modules.insert(i.exec.modules.end(), {groups, levels});
-  for (const char* e : {"foldTiles", "coverDraws", "layTiles"})
-    i.exec.pipelines.push_back(gpu::ComputePipelineDesc{groups, e, "coverage2d." + std::string(e)});
+  using namespace bin::shaders;
+  const auto levels = paint_kernels(o);
+  const std::tuple<std::shared_ptr<const gpu::ShaderModule>, const char*, const char*> kernels[] = {
+      {coverage2d_fold(), "foldTiles", "fold"}, {coverage2d_fold_deep(), "foldDeep", "fold_deep"}, {coverage2d_cover(), "coverDraws", "cover"},
+      {coverage2d_cover_deep(), "coverDraws", "cover_deep"}, {coverage2d_lay(), "layTiles", "lay"}};
+  for (const auto& [module, entry, name] : kernels) {
+    i.exec.modules.push_back(module);
+    i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, "coverage2d." + std::string(name)});
+  }
+  i.exec.modules.push_back(levels);
   // As the records member names them, which has them made already.
   for (const std::string e : {"coverage_edged_ids.paint", "coverage_complex_ids.paint", "coverage_few", "coverage_few_complex", "coverage_many", "coverage_many_complex"})
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{levels, e.substr(0, e.find('.')), "coverage2d." + e});
