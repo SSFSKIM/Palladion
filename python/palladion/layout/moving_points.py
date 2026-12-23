@@ -75,9 +75,10 @@ class _Move:
 
 class _Route:
     """What a value does in the film: the number it starts at, and its moves in turn. `known` says whether
-    their order is. `made` are those there are: it may read other values on its way (`b.animate.set_value(a.value)`)."""
+    their order is. `made` are those there are: it may read other values on its way (`b.animate.set_value(a.value)`).
+    `count` is how many of its clips are looked at."""
 
-    def __init__(self, compiler, reads: Reads, key, made: dict):
+    def __init__(self, compiler, reads: Reads, key, made: dict, count: int | None = None):
         node, prop, k = key
         n = getattr(type(node), prop).components
 
@@ -90,26 +91,28 @@ class _Route:
 
         now = [number(_base(node, prop, j)) for j in range(n)]
         self.first, self.clips, self.moves = now[k], [], []
-        for clip in node.clips(prop):
+        for clip in node.clips(prop)[:count]:
             if clip.additive or clip.kind not in ("tween", "progress"):
                 raise Unread("the value it follows is moved by steps, which are not known before the scene plays")
             item = reads._items.get(id(clip.interval))
             start, end = frame_of(compiler, item, "start"), frame_of(compiler, item, "end")
+            then = reads.at_start(node, prop, now, clip, start)  # what the clip reads as it starts
             if clip.kind == "tween":
                 rate = PARTS if clip.rate is None else reads.over([clip.rate], PARTS).reshape(-1, len(PARTS))[0]
-                starts = now if not isinstance(clip.start, tuple) else [number(v) for v in clip.start[:n]]
-                ways = [a + rate * (number(b) - a) for a, b in zip(starts, clip.end[:n])]
+                starts = now if not isinstance(clip.start, tuple) else [number(v) for v in then(clip.start[:n])]
+                ways = [a + rate * (number(b) - a) for a, b in zip(starts, then(clip.end[:n]))]
             else:
+                exprs = then(clip.expr[:n])
                 starts = np.array(now).reshape(n, 1, 1)
                 held = {(id(node), prop, j): starts[j] for j in range(n)}
-                for other in reads.followed(clip.expr[:n]):
+                for other in reads.followed(exprs):
                     if (name := (id(other[0]), other[1], other[2])) not in held:
                         its = _route(compiler, reads, other, made)
                         if not its.known or math.isnan(start + end):
                             raise Unread("a value it follows moves to where another value is then, at a time that is not known "
                                          "before the scene plays")
                         held[name] = np.array([[its.at(f) for f in start + (end - start) * PARTS]])
-                ways = [reads.over([e], PARTS[None, :], starts, held).reshape(-1, len(PARTS))[0] for e in clip.expr[:n]]
+                ways = [reads.over([e], PARTS[None, :], starts, held).reshape(-1, len(PARTS))[0] for e in exprs]
             now = [float(way[-1]) for way in ways]
             self.clips.append((start, end, ways[k]))
             self.moves += _legs(ways[k], start, end)
@@ -119,8 +122,16 @@ class _Route:
     def at(self, frame: float) -> float:
         now = self.first
         for start, end, way in self.clips:
-            if frame > start:
+            if frame > start or frame >= end:
                 now = float(way[-1] if frame >= end else np.interp((frame - start) / (end - start), PARTS, way))
+        return now
+
+    def along(self, frames: np.ndarray) -> np.ndarray:
+        """`at` of each of `frames`."""
+        now = np.full(len(frames), self.first)
+        for start, end, way in self.clips:
+            on = (frames > start) | (frames >= end)
+            now[on] = np.where(frames[on] >= end, way[-1], np.interp((frames[on] - start) / max(end - start, 1e-9), PARTS, way))
         return now
 
     def stops(self, spans) -> list[float]:
@@ -142,11 +153,11 @@ class _Route:
         return out
 
 
-def _route(compiler, reads: Reads, key, made: dict) -> _Route:
-    name = id(key[0]), key[1], key[2]
+def _route(compiler, reads: Reads, key, made: dict, count: int | None = None) -> _Route:
+    name = id(key[0]), key[1], key[2], len(key[0].clips(key[1])) if count is None else count
     if name not in made:
         made[name] = None  # being made
-        made[name] = _Route(compiler, reads, key, made)
+        made[name] = _Route(compiler, reads, key, made, count)
     if made[name] is None:
         raise Unread("a value it follows is worked out from itself")
     return made[name]

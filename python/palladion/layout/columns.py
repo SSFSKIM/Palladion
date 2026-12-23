@@ -43,6 +43,7 @@ from palladion.theme.constants import DOWN, LEFT, RIGHT, UP
 
 from .areas import Area
 from .ink import Reads, Unread
+from .turns import during, layers, share, turns
 
 LEADERS = "moved", "always", "never"
 _PLACING = "translation", "rotation", "angle", "scale"
@@ -118,11 +119,12 @@ class LabelColumn(KeyedGroup):
 
     The labels follow their marks at every instant and never jump: move the marks, not the
     column. (`P.VGroup(plot, *marks, column).animate.shift(...)`, one shift of all the marks
-    and the whole column, works too, and takes the area along.) They keep one order: the
-    marks' own when the column, or its first `column[mark]`, is first shown; the given order,
-    first on top (or leftmost), for marks that coincide there, and for all of them where a
-    mark's place then cannot be read. Marks that change places later keep their labels where
-    they are, and the leaders cross.
+    and the whole column, works too, and takes the area along.) They stand in their marks'
+    order: where two marks change places, so do their labels, passing each other in half a
+    second. Marks at one level have the order they come to when they part, and the given one,
+    first on top (or leftmost), where they never do. Where the way of a mark is not known before
+    the film is drawn (an updater moves it, a morph makes it another thing), the labels keep the
+    order they were first shown in.
 
     `gap` is the least space between two labels. `leaders` is `"moved"`, `"always"` or `"never"`.
     With `"moved"` a column has all of them or none: they fade in as some label comes to stand
@@ -434,15 +436,20 @@ class _Plan:
         out = out + self.buff
         return fold(out if self.within is None else X.maximum(out, self._lane()[0] + gone))
 
-    def _wire(self, taken_along=False) -> None:
+    def _wire(self, taken_along=False, found=()) -> None:
         """What the stores hold, for the order and the reads the column has now;
-        `taken_along` where a shift takes the area along."""
+        `taken_along` where a shift takes the area along, `found` its orders where it has several (`_turns`)."""
         gone = [self._gone.read("value", i) for i in range(2)] if taken_along else (0., 0.)  # outward, along
         for t, m in zip(self._marks, self.marks):
             t.value = m.reads
         self._line.value = (self._edge([t.read("value", 1) for t in self._marks], gone[0]),
                             self._need([t.read("value", 0) for t in self._marks],
                                        [self._places[k // 2].read("value", k % 2) for k in range(len(self.marks))]))
+        if len(found) > 1:
+            places = self._places_in_turn(found, self.low + gone[1])
+            for j, t in enumerate(self._places):
+                t.value = (*places[2 * j:2 * j + 2], 0.)[:2]
+            return
         offsets, _ = stacked([self.sizes[k] for k in self.order], self.gap)
         low, sums = self.low + gone[1], [0.]
         for j, t in enumerate(self._sums):
@@ -457,6 +464,34 @@ class _Plan:
             places[k] = y
         for j, t in enumerate(self._places):
             t.value = (*places[2 * j:2 * j + 2], 0.)[:2]
+
+    def _places_in_turn(self, found, low) -> list:
+        """The labels' places where they change order: those in each order, by how much of it there is at the
+        instant. What each layer of orders needs is stored, as `_wire` does for the one."""
+        levels, places = [t.read("value", 0) for t in self._marks], [0.] * len(self.marks)
+
+        def store(values) -> list:
+            out = []
+            for j in range(0, len(values), 2):
+                t = Tracker(label="places")
+                t.value = (*values[j:j + 2], 0.)[:2]
+                out += [t.read("value", i) for i in range(len(values[j:j + 2]))]
+            return out
+
+        for layer in layers(found):
+            orders = [found[j].order for j in layer.turns]
+            stacks = [stacked([self.sizes[k] for k in order], self.gap)[0] for order in orders]
+            offsets = [during(list(v), layer.times) for v in zip(*stacks)]
+            above = store([during([levels[order[i]] for order in orders], layer.times) - o - low
+                           for i, o in enumerate(offsets)])
+            sums = [0.]
+            for v in above:
+                sums += store([sums[-1] + v])
+            at, (much,) = store(apart_live(sums, offsets, low, self.slack)), store([during([share(found, j) for j in layer.turns],
+                                                                                          layer.times)])
+            for k in range(len(places)):
+                places[k] = places[k] + much * during([at[order.index(k)] for order in orders], layer.times)
+        return places
 
     def _leader(self, k, style, child_key, reach, level, edge, place, need):
         if self.leaders == "never":
@@ -505,12 +540,29 @@ class _Plan:
         self._check_lane([m.reads[1] for m in self.marks], who)
         if self.fixed:
             return
-        self.order = self._ordered(self._levels_shown(compiler, held))
+        found = self._turns(compiler, reads, held)
+        self.order = found[0].order if found else self._ordered(self._levels_shown(compiler, held))
         shifts = self._shifts(compiler, held) if self.within is not None else []
         compiler.core.enroll(*self._marks, *self._sums, self._line, *self._places, self._gone)
-        self._wire(bool(shifts))
+        self._wire(bool(shifts), found)
         for item, by in shifts:
             self._take_along(compiler, item, by)
+
+    def _turns(self, compiler, reads, held) -> list:
+        """The order the labels are first shown in and each that their marks come to after it, with when the
+        labels go over to it (`turns`); none where the marks stand still, or where they go is not known here."""
+        from .curve_labels import _joined, _on_screen
+
+        if any(_reshaped(h, reads) for m in self.marks if m.reads is m.live and isinstance(m.mark, Mobject)
+               for h in m.mark.get_family()) or any(
+                _replaced(compiler, e.owner) for m in self.marks for v in m.reads if is_expr(v) for e in X.leaves(v)
+                if e.op == X.Op.Read):
+            return []
+        spans = _joined([span for h in held for span in _on_screen(compiler, h)])
+        try:
+            return turns(self, compiler, reads, spans, self._ordered(None))
+        except (DiagnosticError, NotImplementedError, TypeError, Unread, ValueError):
+            return []
 
     def _levels_shown(self, compiler, held) -> list | tuple | None:
         """The marks' levels when the labels first show, where they are known."""
