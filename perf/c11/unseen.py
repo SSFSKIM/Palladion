@@ -88,12 +88,12 @@ GPU = dict(gpu="utilization.gpu", encoder="utilization.encoder", watts="power.dr
 def ticks():
     """Processor seconds since the machine started: idle ones, and those of each process of this build and each of its threads, {(process,): s, (process, thread): s}."""
     second, busy = os.sysconf("SC_CLK_TCK"), {}
-    worked = lambda stat: sum(map(int, stat.read_text().rsplit(")", 1)[1].split()[11:13]))/second
+    spent = lambda stat: sum(map(int, stat.read_text().rsplit(")", 1)[1].split()[11:13]))/second
     for process in Path("/proc").iterdir():
         try:
             if process.name.isdigit() and Path(os.readlink(process/"exe")).parent == suite.BIN:
-                busy[process.name,] = worked(process/"stat")  # with its threads that ended
-                busy.update({(process.name, thread.name): worked(thread/"stat") for thread in (process/"task").iterdir()})
+                busy[process.name,] = spent(process/"stat")  # with its threads that ended
+                busy.update({(process.name, thread.name): spent(thread/"stat") for thread in (process/"task").iterdir()})
         except OSError:  # it ended, or is another user's
             continue
     return sum(map(int, Path("/proc/stat").read_text().split("\n", 1)[0].split()[4:6]))/second, busy
