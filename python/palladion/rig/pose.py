@@ -57,12 +57,21 @@ class Controls:
                 out.update({(name, k): _number(name, x) for k, x in v.items()})
                 continue
             self._known(name)
-            bones = [j for j in self.skeleton.own[name] if self.skeleton.parent[j]]
+            bones = [j for j in self.skeleton.find(name) if self.skeleton.parent[j]]
             if "turn" in v:
                 out.update({(j, "swing"): _number(name, v["turn"]) / len(bones) for j in bones})
             if "stretch" in v:
                 out.update({(j, "stretch"): _number(name, v["stretch"]) for j in bones})
         return Pose(out, self)
+
+    def named(self, name: str) -> tuple[str, ...]:
+        """The joints and parts a name stands for, any name a pose may say."""
+        if name in self.whole:
+            return tuple(self.drawings)
+        if name in self.pairs or name in self.drawings:
+            return self.pairs.get(name, (name,))
+        self._known(name)
+        return self.skeleton.find(name)
 
     def _expression(self, whole: str, v) -> dict:
         names, out = self.whole[whole], {}
@@ -75,7 +84,7 @@ class Controls:
         return {c: v + self.value_at_rest(c) for c, v in out.items()}
 
     def _known(self, name: str) -> None:
-        if name not in self.skeleton.chains:
+        if name not in self.skeleton.chains and name not in self.skeleton.rest:
             try:
                 self.skeleton.find(name)
             except KeyError as e:
@@ -144,7 +153,7 @@ class Pose(_Mapping):
         """What it says of these joints, chains and parts."""
         keep: set = set()
         for n in names:
-            keep |= {n} if n in self.of.drawings else set(self.of.skeleton.find(n))
+            keep |= set(self.of.named(n))
         return Pose({c: v for c, v in self._says.items() if c[0] in keep}, self.of)
 
     def mirrored(self) -> "Pose":
@@ -224,8 +233,8 @@ class Way:
 def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str, float] = 0.06) -> dict:
     """Each control's `Way` through the poses at their seconds, from `start`, which says at 0 all that the keys speak of. A
     control goes through the poses that name it. What stands further out on a limb comes later, by `overlap` seconds a joint:
-    a wave runs through the arm, and the act ends when its last joint has come. As a dict `overlap` names chains, joints and
-    parts, `{"mouth": .06}` for a mouth that follows the eyes. A pose at 0 is how the act begins, whole."""
+    a wave runs through the arm, and the act ends when its last joint has come. As a dict `overlap` names chains, for so
+    much a joint, and joints and parts, for how much later they are: `{"mouth": .06}` for a mouth that follows the eyes. A pose at 0 is how the act begins, whole."""
     if not keys:
         raise ValueError("an act has at least one pose at a moment")
     moments = sorted(keys)
@@ -235,16 +244,18 @@ def act(keys: Mapping[float, Pose], start: Pose, *, overlap: float | Mapping[str
     for p in keys.values():
         start._same(p)
     late = depth(of.skeleton)
+    if isinstance(overlap, _Mapping):  # a chain's says how much later each joint is, any other name's how much later it is itself
+        chains = {n: v for n, v in overlap.items() if n in of.skeleton.chains}
+        alone = {part: v for n, v in overlap.items() if n not in chains for part in of.named(n)}
     out = {}
     for c in dict.fromkeys(c for t in moments for c in keys[t]):
         x, y = [0.0], [start.get(c, of.value_at_rest(c))]
         behind = 0.0
-        if c[0] in late:
-            chain, k = late[c[0]]
-            by = overlap.get(chain, overlap.get(c[0], 0.0)) if isinstance(overlap, _Mapping) else overlap
-            behind = k * by
-        elif isinstance(overlap, _Mapping):
-            behind = overlap.get(c[0], 0.0)
+        chain, k = late.get(c[0], ("", 0))
+        if isinstance(overlap, _Mapping):
+            behind = alone.get(c[0], k * chains.get(chain, 0.0))
+        else:
+            behind = k * overlap
         for t in moments:
             if c in keys[t]:
                 if t == 0:

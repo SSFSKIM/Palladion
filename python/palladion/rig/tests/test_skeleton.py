@@ -236,3 +236,9 @@ def test_a_joint_shifts_on_what_carries_it() -> None:
     p = s.solve({"chest": math.pi / 2}, shift={"left shoulder": (.1, .2), "right shoulder": (.1, .2)}, m=np)
     was = s.solve({"chest": math.pi / 2}, m=np)
     assert np.allclose(at(p["left hand"]) - at(was["left hand"]), (-.2, .1)) and np.allclose(at(p["right hand"]) - at(was["right hand"]), (-.2, -.1))
+
+
+def test_a_chain_that_moves_nothing_of_its_own_is_named() -> None:
+    of = Controls(Skeleton({"a": (0, 0), "b": (0, 1), "c": (0, 2)}, {"back": "a b c", "low": "a b"}))
+    with pytest.raises(ValueError, match="'low' moves nothing of its own: its joints are 'back's|its joints are 'back''s"):
+        of.pose({"low": .5})

@@ -27,7 +27,7 @@ from palladion.ir import schema_fb as fb
 
 from .bend import Marks
 from .form import Alike, Form, Turn, _none
-from .skeleton import SIDES
+from .skeleton import SIDES, _list
 
 _V = fb.PathVerb
 
@@ -258,6 +258,21 @@ class Face:
     def __init__(self, form: Form, *, eyes: Mapping[str, Sequence], brows: Mapping[str, Sequence], mouth: Sequence, ink: Ink = Ink(),
                  shapes: Mapping[str, Mapping[str, dict]] | None = None):
         self.form, self.ink, more = form, ink, shapes or {}
+        if odd := set(more) - {"eyes", "brows", "mouth"}:
+            raise ValueError(f'shapes: a face has "eyes", "brows" and a "mouth", not {sorted(odd)[0]!r}')
+        for what, given, count in (("eyes", eyes, 8), ("brows", brows, 5)):
+            if set(given) != set(SIDES):
+                raise ValueError(f'{what}: one for the "left" side and one for the "right", not {_list(given)}')
+            for side, places in given.items():
+                if len(places) != count:
+                    raise ValueError(f"{what}: the {side} one has {len(places)} places and not {count}, " + (
+                        "five over the upper lid and three along the lower" if count == 8 else "from its outer end to its inner one"))
+                x = form.front(places)[:, 0]
+                if (x[4] > x[0]) != (side == "right"):
+                    raise ValueError(f"{what}: the {side} one goes from its inner end to its outer one, or the sides are changed: a face's own right "
+                                     "side is on the left of the drawing, and an eye's and a brow's outer end comes first")
+        if len(mouth) < 3 or form.front(mouth)[0, 0] > form.front(mouth)[-1, 0]:
+            raise ValueError("mouth: three places or more, from the corner on the left of the drawing to the one on its right")
         self.pieces: list[Piece] = []
         self._size: dict[str, np.ndarray] = {}
         self._shrink: dict[str, dict] = {}
@@ -372,17 +387,25 @@ class Face:
                 half = self._size[part]
                 size = 1.0 + sum((w[n] * (k - 1.0) for n, k in self._shrink[part].items() if k != 1 and n in w), 0.0)
                 out[f"{part} look"] = self.iris(part).values((look[0] * .46 * float(half[0]), look[1] * .30 * float(half[1])), size, frame)
-                # The lids go with the look, and a blink over all they do.
-                w["low"] = w.get("low", 0.0) + .55 * m.maximum(0.0 - look[1], 0.0)
-                w["wide"] = w.get("wide", 0.0) + .35 * m.maximum(0.0 + look[1], 0.0)
-                # An act goes a little past its poses, and lids that meet can't.
-                shut = m.maximum(sum((w[n] for n in self._closed if n in w), 0.0), 1.0)
-                w = {n: v * (1.0 - blink) / shut for n, v in w.items() if not _none(v)} | {n: 0.0 for n, v in w.items() if _none(v)}
-                w["shut"] = w["shut"] + blink
+                w = self._lids(w, look[1], blink, m)
             elif part == "mouth":  # nor lips
                 w = {n: v if _none(v) or n not in self._open else m.maximum(v, 0.0) for n, v in w.items()}
             out[part] = draws.values(w, frame)
         return out
+
+    def _lids(self, w: dict, up, blink, m) -> dict:
+        """The lids go with the look, and a blink over all they do. Lids that meet go no farther, whatever a pose adds up to or an act
+        goes past: the closed shapes are together 1 at most, and the open ones share what those leave."""
+        w["low"] = w.get("low", 0.0) + .55 * m.maximum(0.0 - up, 0.0)
+        w["wide"] = w.get("wide", 0.0) + .35 * m.maximum(0.0 + up, 0.0)
+        w = {n: v for n, v in w.items() if not _none(v)}
+        shut = sum((m.maximum(v, 0.0) for n, v in w.items() if n in self._closed), 0.0)
+        left = 1.15 * (1.0 - m.minimum(shut, 1.0))
+        most = {True: m.maximum(shut, 1.0), False: m.maximum(sum((m.maximum(v, 0.0) for n, v in w.items() if n not in self._closed), 0.0) / m.maximum(left, 1e-9), 1.0)}
+        w = dict.fromkeys((n for n in next(p.draws for p in self.pieces if p.part.endswith("eye") and isinstance(p.draws, Alike)).names[1:]), 0.0) | {
+            n: v * (1.0 - blink) / most[n in self._closed] for n, v in w.items()}
+        w["shut"] = w["shut"] + blink
+        return w
 
     def iris(self, part: str) -> Iris:
         return next(p.draws for p in self.pieces if p.part == part and isinstance(p.draws, Iris))

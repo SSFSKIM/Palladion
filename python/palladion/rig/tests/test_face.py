@@ -13,7 +13,7 @@ from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fi
 from palladion.rig.bend import once
 from palladion.rig.face import BROWS, EXPRESSIONS, EYES, MOUTHS, Face
 from palladion.rig.form import Alike, Form, Turn
-from palladion.rig.pose import Controls, mix
+from palladion.rig.pose import Controls, act, mix
 from palladion.rig.skeleton import Placed
 from palladion.rig.skin import Added, Between, Later, OnJoint, Pull
 from palladion.rig.tests.test_drawings import evaluated, number
@@ -87,11 +87,26 @@ def test_no_mixture_folds_and_a_blink_closes_over_everything() -> None:
     for name in EXPRESSIONS:
         for p, q in f.drawn(f.values(of.pose({"face": name}), blink=1.0, look=(.8, -.7), m=np)):
             assert not p.name.endswith("white") or np.abs(opening(q)).max() < 1e-9, name
+    for says in ({"face": "crying"}, {"face": "laughing"}, {"face": {"crying": 1, "sleepy": .5}}, {"face": "sad"}, {"eyes": {"shut": 1.2, "wide": .6}}):
+        for up in (-1.0, 1.0):
+            for p, q in f.drawn(f.values(of.pose(says), look=(0, up), m=np)):
+                assert not p.name.endswith("white") or (opening(q).min() > -.012 and (says == {"face": "sad"} or opening(q).max() < 1e-9)), (says, up)
     for shapes in (EYES, MOUTHS):  # what is closed is closed for any character
         for n, s in shapes.items():
             assert n not in ("shut", "glad") or s["upper"][1:4] == s["lower"]
     assert f.jaw(of.pose({"face": "laughing"})) > f.jaw(of.pose({"face": "surprised"})) > 0 == f.jaw(of.pose({"face": "sad"}))
     assert len(BROWS) >= 8
+
+
+def test_features_the_wrong_way_round_are_named() -> None:
+    good = dict(eyes={"right": FORM.seen(EYE), "left": FORM.seen(EYE * MIRROR)}, brows={"right": FORM.seen(BROW), "left": FORM.seen(BROW * MIRROR)},
+                mouth=FORM.seen([(-.22, -.44), (0, -.47), (.22, -.44)]))
+    for given, words in (({"mouth": good["mouth"][::-1]}, "mouth: three places or more, from the corner on the left"), ({"mouth": good["mouth"][:1]}, "mouth: three"),
+                         ({"eyes": {"right": good["eyes"]["left"], "left": good["eyes"]["right"]}}, "eyes: the right one goes from its inner"),
+                         ({"eyes": {"right": good["eyes"]["right"][:7], "left": good["eyes"]["left"]}}, "eyes: the right one has 7 places and not 8"),
+                         ({"brows": {"right": good["brows"]["right"]}}, "brows: one for the \"left\" side"), ({"shapes": {"mouths": {}}}, "not 'mouths'")):
+        with pytest.raises(ValueError, match=words):
+            Face(FORM, **{**good, **given})
 
 
 def test_an_expression_is_a_pose() -> None:
@@ -102,6 +117,11 @@ def test_an_expression_is_a_pose() -> None:
     over = of.pose({"face": "happy", "mouth": "press", "left eye": "glad"})
     assert over["mouth", ("drawing", "press")] == 1 and over["left eye", ("drawing", "glad")] == 1 and over["right eye", ("drawing", "smile")] == .7
     assert of.pose({"face": "winking"}).mirrored()["right eye", ("drawing", "glad")] == 1
+    assert {c[0] for c in happy.only("eyes")} == {"right eye", "left eye"} and happy.only("face") == happy
+    ways = act({1.0: happy}, of.rest, overlap={"eyes": .3, "mouth": .1})
+    assert [ways[p, ("drawing", d)].times[-1] for p, d in (("left eye", "smile"), ("mouth", "grin"), ("left brow", "glad"))] == [1.3, 1.1, 1.0]
+    with pytest.raises(KeyError, match="brwos"):
+        act({1.0: happy}, of.rest, overlap={"brwos": .3})
     for says, words in (({"face": "hapy"}, "knows no 'hapy'"), ({"eyes": "closed"}, "no drawing 'closed'"), ({"brwos": "up"}, "brwos")):
         with pytest.raises(KeyError, match=words):
             of.pose(says)

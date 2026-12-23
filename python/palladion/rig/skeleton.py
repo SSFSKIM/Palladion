@@ -50,7 +50,7 @@ class Reach:
     to: Sequence
     weight: object = 1.0
     bend: object = None
-    soft: float = .06
+    soft: object = .06
     stretch: float = 0.0
     turn: object = None
     cut: float = -.75 * math.pi
@@ -203,6 +203,9 @@ class Skeleton:
         if name in self.rest:
             return (name,)
         if name in self.own:
+            if not self.own[name]:
+                has = next(c for c in self.chains if self.chains[name][-1] in self.own[c])
+                raise ValueError(f"the chain {name!r} moves nothing of its own: its joints are {has!r}'s, which was named before it")
             return self.own[name]
         import difflib
 
@@ -295,7 +298,7 @@ class Skeleton:
         full = l1 + l2
         vx, vy = r.to[0] - at[0], r.to[1] - at[1]
         d = m.sqrt(vx * vx + vy * vy + 1e-18)
-        soft = max(r.soft, 1e-6) * full
+        soft = (max(r.soft, 1e-6) if _plain(r.soft) else m.maximum(r.soft, 1e-6)) * full
         near = m.where(d <= full - soft, d, full - soft * m.exp((full - soft - m.maximum(d, full - soft)) / soft))
         near = m.maximum(near, abs(l1 - l2) + 1e-6 * full)
         if r.stretch:

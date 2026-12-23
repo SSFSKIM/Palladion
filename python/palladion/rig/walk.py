@@ -309,25 +309,26 @@ class _Part:
 
         out["x"] = x = self._along(self.falls, self.falls[0] + a.x, self.falls[-1] + b.x, q)
         turned = self.way * g.twist * rest * to_fro(.04)
+        # A leg on the ground keeps a little from straight, so that no knee snaps. Standing as drawn it is the drawing, straight legs
+        # and all, and there is no slack; the feet are held all the while.
+        slack = (_smooth(q / .3) if a.drawn else 1.0 + 0 * q) * (_smooth((self.end - q) / .4) if b.drawn else 1.0)
         hips = [stood(a.hips[i], b.hips[i]) for i in (0, 1)]
         tops, feet = [], []
         for side, (hip, _, foot) in enumerate(walk.legs):
             fx, fy, pitch, air = self._foot(side, q)
             feet.append((fx, fy, pitch))
             hip, foot = walk.of.rest[hip], walk.of.rest[foot]
-            reach = (1 - SOFT) * walk._long(side) - .001 * L
+            reach = (1 - SOFT * slack) * walk._long(side) - .001 * L * slack
             across = foot[0] + fx - (hip[0] + x + (-1 if side == 0 else 1) * walk.hips * L * turned)
             top = foot[1] + fy + np.sqrt(np.maximum(reach * reach - across * across, (.3 * reach) ** 2)) - (hip[1] - root[1]) - hips[side]
             tops.append(top + .5 * L * _smooth(air / .3))
         ground = self._along(self.heights, a.y, b.y, q) if walk.ground is not None else np.zeros_like(q)
         stand = root[1] + ground - manner * L * (g.crouch + g.bounce * (1 + np.cos(2 * math.pi * (q - g.low))) / 2)
-        ease = .012 * L * np.maximum(manner, .02)
+        ease = .012 * L * np.maximum(manner, .02) * np.maximum(slack, 1e-9)
         least = np.minimum.reduce([stand, *tops])
         y = least - ease * np.log(sum(np.exp(-(t - least) / ease) for t in (stand, *tops)))
-        # Standing as drawn it is the drawing, straight legs and all: the reach takes over before a foot has moved, and gives
-        # back once both have closed.
-        out["held"] = held = (_smooth(q / .05) if a.drawn else 1.0 + 0 * q) * (_smooth((self.closed + .1 - q) / .1) if b.drawn else 1.0)
-        out["y"] = ground + held * (y - root[1] - ground)
+        out["slack"] = slack
+        out["y"] = y - root[1]
         for i, name in enumerate(SIDES):
             go, stop = _smooth(q / .3), _smooth((self.closed + .1 - q) / .3)  # and the knees go to the side it walks to
             out[f"{name} knee"] = np.where(q < self.closed / 2, a.knees[i] + (w - a.knees[i]) * go, b.knees[i] + (w - b.knees[i]) * stop) if n else \
@@ -364,13 +365,13 @@ class Walk:
     `stand`: how it stands before and after; None is as it was drawn. `begins`: how it stands before, if otherwise.
 
     `legs`, `arms` and `back` name the chains when they are not the ones that hang lowest, the other pair and the one from the
-    root. `facing`: the side the figure looks to, 1 or -1, when it isn't the way it goes; a figure drawn from the side looks to
+    root. `facing`: the side the figure looks to, "left" or "right", when it isn't the way it goes; a figure drawn from the side looks to
     that side, and walks backwards to the other."""
 
     def __init__(self, of: Skeleton, by: float | None = None, gait: Gait | str | Sequence[Gait | str] = USUAL, *,
                  falls: Sequence[float] | None = None, stand: Stance | None = None, begins: Stance | None | type(...) = ...,
                  ground: Callable[[float], float] | None = None, sole: Sole | None = None, first: str | None = None,
-                 legs: str | None = None, arms: str | None = None, back: str | None = None, facing: int | None = None):
+                 legs: str | None = None, arms: str | None = None, back: str | None = None, facing: str | None = None):
         self.of, self.ground = of, ground
         self._limbs(legs, arms, back)
         self.leg = min(self._long(side) for side in (0, 1))
@@ -379,7 +380,7 @@ class Walk:
         self._go(by, gait, falls, first, facing, stand)
 
     def then(self, by: float | None = None, gait: Gait | str | Sequence[Gait | str] = USUAL, *, falls: Sequence[float] | None = None,
-             stand: Stance | None | type(...) = ..., first: str | None = None, facing: int | None = None) -> "Walk":
+             stand: Stance | None | type(...) = ..., first: str | None = None, facing: str | None = None) -> "Walk":
         """This walk, and once it stands another one from there; `falls` are counted from there too."""
         out = self._more()
         out._go(by, gait, falls, first, facing, self.stance if stand is ... else stand)
@@ -413,6 +414,14 @@ class Walk:
                 if g not in GAITS:
                     raise ValueError(f"no way of walking is called {g!r}; there are {_list(GAITS)}")
                 gaits[i] = GAITS[g]
+        if not gaits:
+            raise ValueError("gait: one, or one a step, and there is none")
+        if not (ends is None or isinstance(ends, Stance)):
+            raise ValueError(f"stand: a `Stance`, or None for the figure as it was drawn, not {ends!r}")
+        if facing not in (None, *SIDES):
+            raise ValueError(f'facing: a figure looks to the "left" or to the "right", not {facing!r}')
+        if by is not None and not math.isfinite(by):
+            raise ValueError(f"a walk goes a distance that is a number, not {by!r}")
         if first not in (None, *SIDES):
             raise ValueError(f"first: a figure begins with its left foot or its right one, not {first!r}")
         if (by is None) == (falls is None):
@@ -429,7 +438,10 @@ class Walk:
             gaits *= len(falls) - 1
         if len(gaits) != len(falls) - 1:
             raise ValueError(f"{len(gaits)} gaits for {len(falls) - 1} steps: give one, or one a step")
-        facing = facing or self.of.profile or (1 if falls[-1] >= 0 else -1)
+        for k, (far, g) in enumerate(zip(np.abs(np.diff(falls)), gaits)):
+            if g.double >= 0 and far > 1.8 * self.leg:
+                raise ValueError(f"step {k + 1} goes {far:g} far, and with both feet on the ground these legs reach {1.8 * self.leg:.3g}: more steps, or a run")
+        facing = {None: 0, "right": 1, "left": -1}[facing] or self.of.profile or (1 if falls[-1] >= 0 else -1)
         if self.parts:
             start, a = float(self.parts[-1].falls[-1]), self.parts[-1].b
         else:
@@ -563,6 +575,9 @@ class Walk:
         """The steps taken at each second of `at`, at the gaits' pace, when each part begins at its second of `begins`."""
         if len(begins) != len(self.parts):
             raise ValueError(f"{len(begins)} beginnings for {len(self.parts)} parts of a walk: it says when each begins")
+        for k, (p, start, then) in enumerate(zip(self.parts, begins, begins[1:])):
+            if then < start + (long := self.seconds(k)) - 1e-9:
+                raise ValueError(f"part {k + 2} of the walk begins at {then:g} s, before part {k + 1}, begun at {start:g} s, has come to rest at {start + long:.3g} s")
         at, q = np.asarray(at, float), 0.0
         for p, stop, start in zip(self.parts, self.stops, begins):
             along = np.linspace(0, p.end, round(p.end * ROWS) + 1)
@@ -594,8 +609,8 @@ class Walk:
             turn[spine[-1]] = turn.get(spine[-1], 0.0) + row["head"] - .8 * row["lean"] - .9 * row["curve"]
         for name, (hip, _, foot) in zip(SIDES, self.legs):
             x, y = s.rest[foot]
-            reaches.append(Reach(foot, (x + row[f"{name} foot x"], y + row[f"{name} foot y"]), weight=row["held"], bend=row[f"{name} knee"],
-                                 soft=SOFT, turn=row[f"{name} foot turn"] * s.side[foot], cut=-math.pi))
+            reaches.append(Reach(foot, (x + row[f"{name} foot x"], y + row[f"{name} foot y"]), bend=row[f"{name} knee"],
+                                 soft=SOFT * row["slack"], turn=row[f"{name} foot turn"] * s.side[foot], cut=-math.pi))
             if self.hips:
                 shift[hip] = ((-1 if name == "left" else 1) * s.side[hip] * HIPS * self.leg * row["twist"], row[f"{name} hip"])
         out = Moves(turn, swing, {}, shift, tuple(reaches), (row["x"], row["y"]))
@@ -603,5 +618,5 @@ class Walk:
             out = out + breathing(s, alive, row["still"], back=self.back, arms=self.arm_chains, m=m)
             # The hips are never still either, over feet that are.
             drift = m.sin(.9 * alive) + .6 * m.sin(1.7 * alive + 1.3)
-            out = out + Moves(at=(.004 * self.leg * drift * row["still"] * row["held"], 0.0))
+            out = out + Moves(at=(.004 * self.leg * drift * row["still"] * row["slack"], 0.0))
         return out
