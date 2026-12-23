@@ -34,8 +34,8 @@
 #ifndef HORIZON
 #define HORIZON 1
 #endif
-#ifndef WG  // a side of the groups of the passes over the whole picture
-#define WG 8
+#ifndef FG  // a side of the groups of the first rays
+#define FG 8
 #endif
 #ifndef UP
 #define UP 4
@@ -83,7 +83,7 @@ void csPack(uint3 i : SV_DispatchThreadID) {
     for (uint k = 0; k < n; ++k) { uint3 q = uint3(i.xy, k); float4 p = tP[q], s = tN[q]; uint tri = asuint(p.w) - 1; outK[q] = uint2(asuint(-dot(p.xyz - P.eye.xyz, P.rz.xyz)), oct(tG[q].xyz, 14) | n << 28); outS[q] = uint2(oct(s.xyz, 11) | uint(s.w + .5) << 22 | G[F[tri * 3]] << 26, tri); }
 }
 // The same straight from the triangles' numbers, as an engine would.
-[shader("compute")][numthreads(WG, WG, 1)]
+[shader("compute")][numthreads(8, 8, 1)]
 void csKeys(uint3 i : SV_DispatchThreadID) {
     if (any(i.xy >= P.size)) return; float4 pos[4]; float3 geo[4], shn[4]; float cov[4]; uint tri[4], mask[4]; uint n; surfaces(i.xy, n, pos, geo, shn, cov, tri, mask); if (n == 0) { outK[uint3(i.xy, 0)] = 0; return; }
     for (uint k = 0; k < n; ++k) { uint3 q = uint3(i.xy, k); outK[q] = uint2(asuint(-dot(pos[k].xyz / cov[k] - P.eye.xyz, P.rz.xyz)), oct(normalize(geo[k]), 14) | n << 28); outS[q] = uint2(oct(shn[k], 11) | mask[k] << 22 | G[F[tri[k] * 3]] << 26, tri[k]); }
@@ -159,13 +159,17 @@ uint2 tileOf(uint3 id, uint3 group, uint3 lane) {
     return id.xy;
 #endif
 }
-groupshared uint seen[WG * WG / 16];
+groupshared uint seen[FG * FG / 16];
 groupshared float3 gLo[64], gHi[64], gWide[64], gMet[64];
 
 // The first ray of every pixel; neighbours' first rays go to different quarters of a lamp.
-[shader("compute")][numthreads(WG, WG, 1)]
+[shader("compute")][numthreads(FG, FG, 1)]
 void csFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at : SV_GroupIndex) {
-    uint2 i = id.xy; if (at < WG * WG / 16) seen[at] = 0; GroupMemoryBarrierWithGroupSync(); uint bits = 0;
+    
+#if FG == 16
+    lane.xy = uint2(at & 7, at >> 3 & 7) + 8 * uint2(at >> 6 & 1, at >> 7); id.xy = group.xy * 16 + lane.xy;  // 8 x 8 after 8 x 8: threads that run together stand together
+#endif
+    uint2 i = id.xy; if (at < FG * FG / 16) seen[at] = 0; GroupMemoryBarrierWithGroupSync(); uint bits = 0;
     if (all(i < P.size)) {
         uint2 a = tK[uint3(i, 0)]; uint n = a.y >> 28, sh = share(i);
         for (uint k = 0; k < n; ++k) {
@@ -174,8 +178,8 @@ void csFirst(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lan
             outV[uint3(i, k)] = float4(o, 0); outD[uint3(i, k)] = e;
         }
     }
-    uint q = (lane.x >> 2) + (lane.y >> 2) * (WG / 4); if (bits != 0) InterlockedOr(seen[q], bits); GroupMemoryBarrierWithGroupSync();
-    if (at < WG * WG / 16) { uint2 b = group.xy * (WG / 4) + uint2(at % (WG / 4), at / (WG / 4)); if (all(b < (P.size + 3) / 4)) { outB[b] = seen[at]; outW[b] = 0; } }
+    uint q = (lane.x >> 2) + (lane.y >> 2) * (FG / 4); if (bits != 0) InterlockedOr(seen[q], bits); GroupMemoryBarrierWithGroupSync();
+    if (at < FG * FG / 16) { uint2 b = group.xy * (FG / 4) + uint2(at % (FG / 4), at / (FG / 4)); if (all(b < (P.size + 3) / 4)) { outB[b] = seen[at]; outW[b] = 0; } }
 }
 // All of a pixel's rays to the sky.
 [shader("compute")][numthreads(8, 8, 1)]
@@ -285,7 +289,7 @@ void csGather(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 la
 #endif
 Texture2DArray<float4> oldA; RWTexture2DArray<float4> outA;  // the sky's light goes along
 Texture2DArray<uint2> oldK; Texture2DArray<float4> oldV; float4 was, wrx, wry, wrz; uint wasMoment;
-[shader("compute")][numthreads(WG, WG, 1)]
+[shader("compute")][numthreads(8, 8, 1)]
 void csAgain(uint3 i : SV_DispatchThreadID) {
     uint2 a = tK[uint3(i.xy, 0)]; uint n = a.y >> 28; if (any(i.xy >= P.size)) return;
     for (uint k = 0; k < n; ++k) {
@@ -318,7 +322,7 @@ void csCoarse(uint3 i : SV_DispatchThreadID) {
 }
 // Up to every pixel and surface: the four coarse ones about it that lie on its plane. Those that find none, and those at a contact, are listed. Here P.size is the picture's.
 Texture2DArray<uint2> loK; Texture2DArray<float4> loV;
-[shader("compute")][numthreads(WG, WG, 1)]
+[shader("compute")][numthreads(8, 8, 1)]
 void csUp(uint3 i : SV_DispatchThreadID) {
     if (any(i.xy >= P.size)) return; uint2 a = tK[uint3(i.xy, 0)]; uint n = a.y >> 28; int2 size = int2(P.size / UP); float2 u = (float2(i.xy) + .5) / UP - .5; int2 b = int2(floor(u)); float2 f = u - b;
     for (uint k = 0; k < n; ++k) {

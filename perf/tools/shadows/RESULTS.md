@@ -57,3 +57,20 @@ One line of pixels from 60 frames on end, across the classroom's stripes of ligh
 ## Rays left out where first rays agree
 
 The way beside itself with every ray in every tile: a change between frames of more than one 8-bit code at 66 pixels in a million with the wires, 8 with the blinds, 144 in the diorama; the 99.99th of 100 is 0.7, 0.2 and 1.7 codes. The worst single pixels are 12, 37 and 71 codes: lone pixels between leaves, one frame each. Tile borders change as little as the insides.
+
+## The sky, moving
+
+The sky's light alone beside 2,048 rays, the lamps' shadows the same in all: OKLab times 100, error mean and 99th, crawl mean and 99.9th.
+
+| | error | crawl |
+|---|---|---|
+| classroom 1080p, 4 rays in 2 x 2 | 0.45, 3.8 | 0.19, 3.8 |
+| 4 rays, every pixel | 0.31, 2.6 | 0.15, 2.7 |
+| 4 rays in 4 x 4, no contacts | 0.88, 7.2 | 0.34, 9.3 |
+| exact, other rays | 0.05, 0.3 | 0.04, 0.4 |
+| classroom 4K, 4 rays in 4 x 4 | 0.47, 4.0 | 0.05, 1.3 |
+| the same, no contacts | 0.67, 6.0 | 0.07, 2.0 |
+| diorama 1080p, 4 rays in 2 x 2 | 0.18, 2.7 | 0.04, 2.8 |
+| 4 rays, every pixel | 0.13, 1.9 | 0.03, 2.3 |
+
+The 1080p classroom runs over 90 frames, the 4K one over its first 40, where the camera starts slowly: their crawl is not to be compared.

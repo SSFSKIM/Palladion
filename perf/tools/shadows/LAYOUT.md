@@ -45,7 +45,7 @@ Times are ms on a quiet L4 (the best tenth of 40 frames), one view, 2 rays a pix
 | second view from the first | 0.26 | 0.89 | 0.26 | 0.76 |
 | structure, rigid movers at 8 moments | none | none | 0.13 | 0.13 |
 
-Groups of 16 x 16 pixels in place of 8 x 8 were tried on the keys, the first rays, the second view and the way up from the coarse sky: 3 to 8 % slower on each, at both sizes, so all stay at 8 x 8. The pixels of these passes cost very different amounts and the groups keep little memory, which may be why.
+Groups of 16 x 16 pixels in place of 8 x 8 were tried. The first rays, the one pass here over the whole picture with shared memory and a barrier, were 7 to 8 % slower with them in the classroom and no faster in the gearbox, with the threads row by row in the classroom and with 8 x 8 after 8 x 8 in both scenes. All passes stay at 8 x 8.
 
 Own rays may be 32 instead of 16: the thinnest stripes of light on a floor, a pixel wide, then lose nearly all of their dashes (0.81 codes of error there against 1.25). It adds 0.45 ms at 1080p and 0.76 at 4K in the classroom, 0.64 and 1.35 in the gearbox, once a blurred frame.
 
@@ -108,7 +108,33 @@ The last two rows are the L4 running out of cache, and the reason it should use 
 
 ## The sky
 
-The light of the sky, and the reach-limited light that fills corners, come from one set of rays over the half sphere by the cosine: 4 a pixel, shared and filtered as above with passes 5 to 8, a hit's distance standing for the width. Error of the sky's share: 0.5 % of full in the classroom, 0.7 % in the diorama. It cannot skip tiles, so it is dear: 3.4 ms at 1080p and 12.7 at 4K for the classroom with 4 rays, half of it filter passes that the lamps' light could share. The second view of a blurred frame takes it with the lamps' light in the same pass.
+The light of the sky, and the reach-limited light that fills corners, come from one set of rays over the half sphere by the cosine, shared and filtered as above, a hit's distance standing for the width. Asked at every pixel (4 rays) that costs 3.4 ms at 1080p and 12.7 at 4K for the classroom. The settled form asks coarsely:
+
+1. **Coarse picture**: one pixel in 2 x 2 at 1080p, in 4 x 4 at 4K, takes the surface of one of its middle pixels: the nearest and the farthest in turn, like a chessboard, so that both sides of an edge have one near by. It keeps which pixel that was, and asks from there.
+2. **4 rays** each, then passes 5 to 8 on the coarse picture, 16 own rays where a coarse pixel is alone. In o.z it keeps the share of hits nearer than 2 coarse pixels.
+3. **Up**: every surface of the picture takes the up to 4 coarse pixels on its plane.
+4. **Own rays**, 16, where it found none, or where over a quarter of the hits were that near: contacts.
+
+The second view of a blurred frame takes the sky with the lamps' light in the same pass: 0.13 ms more at 1080p, 0.33 at 4K.
+
+Quiet L4, ms. "Blurred" is the sky's whole price in a blurred frame; "all light" adds one sun and the second view:
+
+| | sky | blurred | all light | error of the sky's share, of the fill's |
+|---|---|---|---|---|
+| classroom 1080p, 2 x 2 | 1.42 | 1.55 | 2.91 | 0.7 %, 1.6 % |
+| classroom 4K, 4 x 4 | 3.01 | 3.35 | 7.02 | 0.7 %, 1.6 % |
+| diorama 1080p, 2 x 2 | 0.86 | 0.96 | 2.06 | 0.9 %, 0.6 % |
+| diorama 4K, 4 x 4 | 1.77 | 2.0 | 4.61 | 0.9 %, 0.5 % |
+
+The aim was 0.6 and 2.5 ms for a blurred frame. The classroom misses it. What was left out:
+
+- 4 x 4 at 1080p: 0.89 ms (0.59 with fewer own rays). Ragged contacts and broken black gaps that crawl.
+- 4 x 4 at 4K with 8 coarse own rays and none for contacts: 2.05 ms, 2.4 blurred, inside the aim. Rows of dots in narrow gaps, dashes on thin lines.
+- 2 rays in 2 x 2: 0.85 ms at 1080p. Streaks near contacts.
+- 8 rays in place of 4: the error hardly moves, so the places are too far apart, not the rays too few.
+- Short rays at every pixel (20 cm) and a coarse part for the rest: 2.9 ms at 1080p, 8.1 at 4K, and no better: the short part has edges of its own and needs the whole filter.
+- Kept maps of directions for the sky's own light with short rays for the fill: not built as one. The maps alone cost 1.7 ms at 1080p, more than this whole form, and rays cut at the fill's reach save only a quarter of the rays' time.
+- One filter for the sky and the lamps: not built. On the coarse picture the sky's filter is 0.13 ms at 1080p and as much at 4K; there is little left to join.
 
 Without rays: 64 kept maps of 1024 x 1024, one a direction, evenly over the upper half sphere, 4 read a pixel and shared (134 MB). Filter what arrives and what could arrive apart, then divide. Error of the sky's share: 1.0 % in the classroom, where the light comes through windows, 0.9 % in the diorama. Everything must be drawn into them, also what is marked as casting no shadow, or the light comes in through the walls. **They cannot give the reach-limited part**: a map keeps what is nearest the sky, which indoors is the ceiling.
 

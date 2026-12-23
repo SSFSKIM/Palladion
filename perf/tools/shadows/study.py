@@ -5,7 +5,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import scenes
 from scenes import ROOT, Scene
 HERE = os.path.dirname(os.path.abspath(__file__)); U, TU, FM = spy.BufferUsage, spy.TextureUsage, spy.Format
-WG = int(os.environ.get('GROUP', 8)); REF = 8  # moments the geometry is known at; a map layer has its own beside them
+FG = int(os.environ.get('GROUP', 8)); REF = 8  # moments the geometry is known at; a map layer has its own beside them
 
 
 def pattern(n, seed=1):
@@ -353,7 +353,7 @@ class Study:
         """The chosen way (fast.slang), its light in s.f['V']. old: another view's, whose light this one takes where it finds its surfaces there."""
         k = W.k; z = (s.w, s.h); tn = ((s.w + 7) // 8, (s.h + 7) // 8); cap = tn[0] * tn[1]; mo = dict(moment=s.vm); tlas = s.tlasA if sky else s.tlas
         if not hasattr(s, 'f'): s.f = s.fastroom()
-        f = s.f; D = dict(WG=WG, SAMPLES=k['n'], HORIZON=k.get('horizon', 1), ALL=k.get('all', 0), ALONG=k.get('along', 1), LEAST=k.get('least', .8), CALM=k.get('calm', 16), SHORT=k.get('short', 0), PART=k.get('part', 0), NEAREST=k.get('nearest', 1), SKY=int(sky), KEEN=k.get('keen', .5), LAMPS=2 if sky else s.nl, OWN=k.get('own', 16), GLASS=int(s.glassA > 0), GLASSALPHA=s.glassA); K = lambda n, **x: s.kernel('fast', n, **D, **x); T = lambda o: (f['args'], o); keys = dict(tK=f['K'], tS=f['S'])
+        f = s.f; D = dict(FG=FG, SAMPLES=k['n'], HORIZON=k.get('horizon', 1), ALL=k.get('all', 0), ALONG=k.get('along', 1), LEAST=k.get('least', .8), CALM=k.get('calm', 16), SHORT=k.get('short', 0), PART=k.get('part', 0), NEAREST=k.get('nearest', 1), SKY=int(sky), KEEN=k.get('keen', .5), LAMPS=2 if sky else s.nl, OWN=k.get('own', 16), GLASS=int(s.glassA > 0), GLASSALPHA=s.glassA); K = lambda n, **x: s.kernel('fast', n, **D, **x); T = lambda o: (f['args'], o); keys = dict(tK=f['K'], tS=f['S'])
         s.go(e, K('csZero'), (1,), args=f['args'])
         if old:
             c, m = old['cam'], old['moment']; ty = math.tan(c[4] / 2); v4 = lambda v, q=0.: [*map(float, v), float(q)]
@@ -371,7 +371,7 @@ class Study:
     def skycoarse(s, e, W, low, full):
         """The sky and the fill asked at one pixel in B x B (room `low`), brought to every pixel of room `full`, whose K and S are there; the light in full['V']."""
         k = W.k; B = k['coarse']; w, h = s.w // B, s.h // B; tn = ((w + 7) // 8, (h + 7) // 8); cap = tn[0] * tn[1]; mo = dict(moment=s.vm); lo = {**mo, 'size': [w, h]}
-        D = dict(WG=WG, SAMPLES=k['n'], SKY=1, SHORT=k.get('short', 0), KEEN=k.get('keen', 1.), LAMPS=2, LEAST=k.get('least', .8), OWN=k.get('own', 16), CONTACT=k.get('contact', .25), NEARPX=k.get('near', 2.)); two = 'nearn' in k; L = lambda n, **x: s.kernel('fast', n, COARSE=B, PART=2 if two else 0, **{**D, 'OWN': k.get('lowown', k.get('own', 16))}, **x); H = lambda n, **x: s.kernel('fast', n, UP=B, **{'PART': 0, **D, **x}); T = lambda r, o: (r['args'], o); keys = dict(tK=low['K'], tS=low['S']); hi = dict(tK=full['K'], tS=full['S'])
+        D = dict(FG=FG, SAMPLES=k['n'], SKY=1, SHORT=k.get('short', 0), KEEN=k.get('keen', 1.), LAMPS=2, LEAST=k.get('least', .8), OWN=k.get('own', 16), CONTACT=k.get('contact', .25), NEARPX=k.get('near', 2.)); two = 'nearn' in k; L = lambda n, **x: s.kernel('fast', n, COARSE=B, PART=2 if two else 0, **{**D, 'OWN': k.get('lowown', k.get('own', 16))}, **x); H = lambda n, **x: s.kernel('fast', n, UP=B, **{'PART': 0, **D, **x}); T = lambda r, o: (r['args'], o); keys = dict(tK=low['K'], tS=low['S']); hi = dict(tK=full['K'], tS=full['S'])
         s.go(e, L('csCoarse'), (w, h), lo, hiK=full['K'], hiS=full['S'], outK=low['K'], outS=low['S'])
         s.go(e, L('csZero'), (1,), args=low['args']); s.go(e, L('csSkyAll'), (w, h), lo, tlas=s.tlasA, pat=W.pat, outV=low['V'], outW=low['W'], **keys); s.go(e, L('csEdges'), tn, lo, inW=low['W'], args=low['args'], list=low['list'])
         if k.get('alone', 1): s.go(e, L('csAlone', TILED=1), T(low, 0), {**lo, 'n': 0}, inV=low['V'], inW=low['W'], tiles=low['list'], args=low['args'], own=low['own'], **keys); s.go(e, L('csOwnArgs'), (1,), args=low['args']); s.go(e, L('csOwn'), T(low, 48), lo, tlas=s.tlasA, pat=W.pat, args=low['args'], owns=low['own'], outV=low['V'], **keys)
