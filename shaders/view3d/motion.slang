@@ -185,14 +185,14 @@ void csGlassMotion(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i 
     GroupMemoryBarrierWithGroupSync();
     if (ours) {
         const float2 near = layer.near.Load(int3(xy, 0));
+        if (near.y != 0.0) InterlockedOr(sharedGlass, 1u);  // the edge of something solid before glass has a code and no layer
         float2 motion;
-        if (near.y != 0.0) {
+        if (near.x > 0.0) {
             const DrawMotion d = layer.draws[drawOf(near.y)];
             const float4 p = float4(float2(xy) + 0.5, depthOf(near.x, layer.range), 1.0);
             if (changes(d)) motion = shapeMotion(layer.shapes, int2(xy), near.y);
             else motion = clamp((shift(d.to, p) - shift(d.from, p)) * layer.scale, -8192.0, 8192.0);
             layer.motion.Store(xy, motion);
-            InterlockedOr(sharedGlass, 1u);
         } else motion = layer.solid.Load(int3(xy, 0));
         sharedMotion[i] = packed(motion);
     }

@@ -416,6 +416,8 @@ streams as a time estimate.
 
 [Eleven of the library's shots as one narrated scene](film.md): what a
 frame costs once its shot stands inside eleven minutes of others.
+[A five-minute film, finished again after an edit](film-edit.md), in place
+and in files of its shots, as an author works.
 [Forty-three shots with the new renderer and the one before](renderer-transfer.md),
 at 1080p and 4K: whether its lead holds on shots nobody tuned it on.
 [Its pictures against the exact area](renderer-quality.md), before and
@@ -423,6 +425,8 @@ after encoding.
 [Thirteen shots by new authors](unseen-1.md): what the aims by subject come to on
 scenes that nobody here had seen, and what each author waits for.
 [How they are drawn, written and read](unseen.md).
+[Where a scene script's seconds go](script_time.py) before anything is drawn;
+[the first reading](../../docs/doperpowers/ledgers/2026-12-23-script-and-build-time.md).
 
 ## Edits during a master
 

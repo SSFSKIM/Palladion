@@ -114,13 +114,27 @@ def run(which, script, out, env, size, change=lambda: None):
         for part, name in (("expression_nodes", "nodes"), ("wire_writer", "writer")):  # Python's own are several times slower
             require(own[part][name] == "compiled", f"timed without the build's compiled {name}: {own[part].get('reason')}")
         build = next(j for j in own["jobs"] if j["job"] == "build")
-        scenes[s["name"]] = dict(over=after(there.st_mtime_ns), script=own["builder_seconds"], build=build["job_seconds"])
+        scenes[s["name"]] = dict(over=after(there.st_mtime_ns), compiled=own["builder_seconds"], build=build["job_seconds"])
     jobs = {j["job"]: j for j in report["jobs"]}
     return dict(whole=round(whole, 3), scenes=scenes, film_file=after((out/"film.film.json").stat().st_mtime_ns),
                 video_written=after(video.st_mtime_ns), video_named=after(video.st_ctime_ns), ahead=report.get("ahead"),
                 master=dict(plan=jobs["encode"]["plan_seconds"], job=jobs["encode"]["job_seconds"], join=jobs["master"]["join_seconds"],
                             sound=jobs["master"]["mix_seconds"], sound_kept=jobs["master"]["sound_kept"],
                             **{k: jobs["encode"][k] for k in ("frames", "rendered", "chunks", "chunks_made")}))
+
+
+def gone(runtime, wait=15):
+    """Waits for the ready process that `palladion preview` leaves for the next edit: it ends by itself once its daemon has."""
+    def ours():
+        for p in Path("/proc").glob("[0-9]*/environ"):
+            try:
+                if f"PALLADION_RUNTIME_DIR={runtime}".encode() in p.read_bytes().split(b"\0") and int(p.parent.name) != os.getpid():
+                    yield p.parent.name
+            except OSError:
+                pass  # another user's, or over already
+    until = time.monotonic() + wait
+    while any(ours()) and time.monotonic() < until:
+        time.sleep(.2)
 
 
 def sitting(directory, size, commands):
@@ -148,32 +162,64 @@ def sitting(directory, size, commands):
                     print(which, kind, name, row["whole"], json.dumps(row["master"]), row["ahead"], flush=True)
         finally:
             executor.stop_private(suite.BIN/"palladion", env)
+            gone(runtime)
     record["complete"] = True
     (directory/"sitting.json").write_text(json.dumps(record, indent=1) + "\n")
 
 
-def told(rows, command, kind):
+def told(sittings, command, kind):
     """Medians over an edit's shots, in seconds after it was saved: its own scene over, the last scene over, the video written and
     named, the command over."""
-    rows = [r for r in rows if (r["command"], r["kind"]) == (command, kind)]
-    if kind == "unchanged":
-        rows = rows[1:]  # the first makes what the later ones go by
-    take = lambda f: round(median(map(f, rows)), 2)
+    rows = []
+    for sitting in sittings:
+        mine = [r for r in sitting["rows"] if (r["command"], r["kind"]) == (command, kind)]
+        rows += mine[1:] if kind == "unchanged" else mine  # the first makes what the later ones go by
+    take = lambda f: median(map(f, rows))
     return dict(edits=len(rows), own=take(lambda r: r["scenes"][r["edited"]]["over"]) if rows[0]["edited"] else None,
                 scenes=take(lambda r: max(s["over"] for s in r["scenes"].values())), written=take(lambda r: r["video_written"]),
-                named=take(lambda r: r["video_named"]), whole=take(lambda r: r["whole"]), slowest=round(max(r["whole"] for r in rows), 2))
+                named=take(lambda r: r["video_named"]), whole=take(lambda r: r["whole"]), slowest=max(r["whole"] for r in rows),
+                sound=take(lambda r: r["master"]["sound"]), missed=sum(bool(r["ahead"]) and not r["ahead"]["used"] for r in rows))
+
+
+# film-edit.json's sittings as film-edit.md shows them: {landing: {size: [sitting, ...]}}.
+RECORD = Path(__file__).with_name("film-edit.json")
+SAYS = dict(picture="one shot's picture", longer="one shot a second longer", words="one line in other words", unchanged="nothing")
+
+
+def tables(record):
+    """The page's, as lines."""
+    out = []
+    for size, title in zip(film.PRESETS, ("1080p", "4K"), strict=True):
+        columns = [(landing, c) for landing in record for c in COMMANDS]
+        out += ["", f"| Seconds, {title}, median (slowest) | " + " | ".join(f"{l}, `{'python3' if c == 'python' else 'palladion preview'}`" for l, c in columns) + " |",
+                "|---"+"|---:"*len(columns)+"|"]
+        for kind, label in SAYS.items():
+            cells = [told(record[landing][size], c, kind) for landing, c in columns]
+            out.append(f"| {label} | " + " | ".join(f"{t['whole']:.2f} ({t['slowest']:.2f})" for t in cells) + " |")
+    last = list(record)[-1]
+    kinds = list(SAYS)
+    found = [told(record[last]["1920x1080"], "preview", k) for k in kinds]
+    out += ["", f"| Seconds after the edit, {last}, 1080p, `palladion preview` | " + " | ".join(SAYS[k] for k in kinds) + " |", "|---"+"|---:"*len(kinds)+"|"]
+    for key, label in dict(own="the edited shot is built", scenes="every shot is built", written="the new video is written", named="and has its name", whole="the command is over").items():
+        out.append(f"| {label} | " + " | ".join("–" if t[key] is None else f"{t[key]:.2f}" for t in found) + " |")
+    return out[1:]
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("directory", type=Path)
+    parser.add_argument("directory", type=Path, nargs="?", help="where a sitting goes; without it, the page's tables")
+    parser.add_argument("--pack", nargs=2, action="append", metavar=("LANDING", "DIRECTORY"), help="write the record anew from these sittings")
     parser.add_argument("--size", choices=film.PRESETS, default="1920x1080")
     parser.add_argument("--command", nargs="+", choices=COMMANDS, default=list(COMMANDS))
     args = parser.parse_args()
-    if (args.directory/"sitting.json").exists():
-        rows = json.loads((args.directory/"sitting.json").read_text())["rows"]
-        for command in dict.fromkeys(r["command"] for r in rows):
-            for kind in ("unchanged", *EDITS):
-                print(command, kind, told(rows, command, kind))
-    else:
+    if args.pack:
+        record = {}
+        for landing, directory in args.pack:
+            taken = json.loads((Path(directory)/"sitting.json").read_text())
+            require(taken["complete"], f"{directory} is not complete")
+            record.setdefault(landing, {}).setdefault(taken["size"], []).append(taken)
+        RECORD.write_text(json.dumps(record, separators=(",", ":")) + "\n")
+    if args.directory:
         sitting(args.directory.resolve(), args.size, args.command)
+    else:
+        print("\n".join(tables(json.loads(RECORD.read_text()))))
