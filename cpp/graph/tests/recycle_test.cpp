@@ -49,6 +49,8 @@ constexpr gpu::Access R = gpu::Access::Read, W = gpu::Access::Write, RW = gpu::A
 //                     "fold.k" reading it, the first pass reading the second port's element 0 after it; not regional.
 //                     With Options::cross, of three ports: the passes it names, none waiting on another, and one
 //                     summing what they wrote.
+//   rv.link.k         (Options::links) stage 6 pointwise over a display picture, of a shared kind each.
+//   rv.join           (with them) pointwise over two.
 /// One record call of an rv.view, as its callback saw it: the view's step parameter, its template, and the context's
 /// rectangles.
 struct Seen {
@@ -80,6 +82,8 @@ struct Options {
   bool fuse = false;         // registers rv.fuse, a fused form of the fold and the rv.post after it
   std::uint32_t fuse_batch = 0;  // rv.fuse reads this many views a pass (0: the generic form, one pass of them all)
   Reads fuse_reads;          // the fused forms' own Executable::input_region
+  std::uint32_t links = 0;   // registers rv.link.0 and on, this many (linked)
+  bool links_judged = false; // each writes a report its judge reads, for a capacity of its own
   bool fuse_second = false;  // registers rv.fuse2: a view and the rv.fold2 that reads it as its second port
 };
 
@@ -327,6 +331,54 @@ void register_world(Registry& r, const Options& o) {
     i.exec.regional = regional;
     add(r, std::move(i));
     line(r, id, {id});
+  }
+  for (std::uint32_t k = 0; k < o.links; ++k) {
+    const std::string id = "rv.link." + std::to_string(k);
+    NodeKind n = pointwise_kind(id);
+    n.reuse = Reuse::Shared;
+    r.add_kind(std::move(n));
+    Implementation i = impl(id, id, "", {"t.picture", "", {{}}}, [judged = o.links_judged](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      std::vector<UseTemplate> u{use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)};
+      if (judged) {
+        f.slots = {bytes("report", gpu::Memory::Readback)};
+        u.push_back(use(SlotRef::own(0), W, kC));
+        f.judged = {{"room", {0}}};
+        f.capacities = {"room"};
+      }
+      PassTemplate p = pass("main", gpu::PassKind::Compute, std::move(u));
+      p.cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
+      f.passes = {std::move(p)};
+      return f;
+    });
+    i.exec.sizes = [](const SizeContext& c) {
+      Sizes z;
+      z.slots.assign(c.fragment.slots.size(), 16);
+      return z;
+    };
+    i.exec.judge = [](std::uint32_t, std::span<const std::span<const std::byte>> words) {
+      Judgement j;
+      std::uint32_t demand = 0;
+      if (words[0].size() >= 4) std::memcpy(&demand, words[0].data(), 4);
+      if (demand) j.overflowed(0, demand);
+      return j;
+    };
+    add(r, std::move(i));
+    line(r, id, {id});
+  }
+  if (o.links) {
+    NodeKind n = pointwise_kind("rv.join");
+    n.inputs = {port("a", display()), port("b", display())};
+    r.add_kind(std::move(n));
+    add(r, impl("rv.join", "rv.join", "", {"t.picture", "", {{}, {}}}, [](std::span<const NodeShape>, const PlanContext&) {
+          Fragment f;
+          PassTemplate p = pass("main", gpu::PassKind::Compute,
+                                {use(SlotRef::input(0), R, kC), use(SlotRef::input(1), R, kC), use(SlotRef::output(), W, kC)});
+          p.cost = Cost{Cost::Fs::fs(1'000'000'000), {}, {}};
+          f.passes = {std::move(p)};
+          return f;
+        }));
+    line(r, "rv.join", {"rv.join"});
   }
   if (o.fuse)
     fused(r, "rv.fuse", {{"engine.composite", o.accumulate ? "rv.fold.acc" : "rv.fold"}, {"rv.post", "rv.post"}}, true, nullptr,
@@ -3175,6 +3227,7 @@ TEST(Hosted, EveryUnitNamesTheProductsItWrites) {
   for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
     SCOPED_TRACE(gpu::className(cls));
     EXPECT_TRUE(Resolution{}.own_unit);
+    EXPECT_FALSE(Resolution{}.trusted);
     RWorld w(cls, Options{});
     const std::set<std::uint32_t> some{1, 4};
     const auto separate = make_how(w, Shape{}, How::Separate, some), hosted = make_how(w, Shape{}, How::Hosted, some);
@@ -3195,7 +3248,7 @@ TEST(Hosted, EveryUnitNamesTheProductsItWrites) {
       EXPECT_EQ(u.products, std::vector<std::uint32_t>{*u.product});
       EXPECT_EQ(written_products(u), std::set<std::uint32_t>{*u.product});
       EXPECT_EQ(a.answers[*u.product].unit, std::optional<std::uint32_t>(ui));
-      EXPECT_FALSE(a.answers[*u.product].hosted);
+      EXPECT_FALSE(a.hosts(*u.product));
     }
     EXPECT_EQ(a.print().find("hosts"), std::string::npos);
     ASSERT_EQ(b.units.size(), 1u);
@@ -3206,7 +3259,7 @@ TEST(Hosted, EveryUnitNamesTheProductsItWrites) {
     EXPECT_TRUE(u.after.empty());
     for (const std::uint32_t q : products) {
       EXPECT_EQ(b.answers[q].unit, std::optional<std::uint32_t>(0));
-      EXPECT_TRUE(b.answers[q].hosted);
+      EXPECT_TRUE(b.hosts(q));
       EXPECT_EQ(b.answers[q].key, a.answers[q].key);
     }
     EXPECT_NE(b.print().find("unit 0 frame hosts products " + std::to_string(products[0]) + " " + std::to_string(products[1])),
@@ -3586,6 +3639,442 @@ TEST(Hosted, ARejectedFramesProductsAreNeverRead) {
     EXPECT_TRUE(later.instance->units[0].products.empty());
     run.release();
   }
+}
+
+
+// ---- Which products the frame's unit hosts (instance.h, L4) ---------------------------------------------------------
+
+/// The fold of `steps` views > (`post`: rv.post >) rv.link.0 > ... > the last link > rv.sep, or, `join`, rv.join over the last two links; and
+/// the encode. Every link and view is of a shared kind; the fold is not.
+Graph linked(const RegistrySnapshot& r, std::uint32_t links, bool join = false, std::uint32_t steps = 2, bool ids = false, bool post = false) {
+  const auto section = [](const std::string& s) {
+    return ir::blake3({reinterpret_cast<const std::uint8_t*>(s.data()), s.size()});
+  };
+  GraphBuilder b(r);
+  std::vector<Input> views, overlays(steps, Input::absent());
+  for (std::uint32_t k = 0; k < steps; ++k)
+    views.push_back(Input::of(b.add("engine.view3d", {Value::of(section("view")), Value::of(section("scene3")), Value::u32(k)}, {{}})));
+  const NodeRef fold = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(std::array<float, 2>{64, 64})},
+                             {views, overlays});
+  std::vector<NodeRef> at{post ? b.add("rv.post", {Value::f32(1.0f)}, {{Input::of(fold)}}) : fold};
+  for (std::uint32_t k = 0; k < links; ++k)
+    at.push_back(b.add("rv.link." + std::to_string(k), {Value::f32(1.0f + float(k))}, {{Input::of(at.back())}}));
+  const NodeRef last = join ? b.add("rv.join", {Value::f32(0.5f)}, {{Input::of(at[links - 1])}, {Input::of(at[links])}})
+                            : b.add("rv.sep", {Value::f32(0.5f)}, {{Input::of(at.back())}});
+  b.picture(last);
+  b.root(RootKind::Output, b.add("engine.out.rgba8", {}, {{Input::of(last)}}));
+  if (ids) b.root(RootKind::Ids, fold);
+  return built(b.build());
+}
+
+/// What the resolver answers for a kind; for a kind not named, Keep.
+struct Wish {
+  Answer answer = Answer::Keep;
+  bool own_unit = false;
+  bool trusted = true;
+};
+using Wishes = std::map<std::string, Wish>;
+const Wish kPermitted{Answer::Publish, false}, kOwnUnit{Answer::Publish, true}, kReadTrusted{Answer::Read, false, true},
+    kReadUntrusted{Answer::Read, false, false};
+
+std::string kind_of(const Made& m, const ProductRequest& r) {
+  return m.planned.plan->nodes[std::stoul(r.label.substr(r.label.find('@') + 1))].shape.kind;
+}
+Instantiated answered(Made& m, const Wishes& wishes) {
+  const auto of = [&m, wishes](const ProductRequest& r) {
+    const auto it = wishes.find(kind_of(m, r));
+    return it == wishes.end() ? Wish{} : it->second;
+  };
+  m.resolver->by = [of](const ProductRequest& r) { return of(r).answer; };
+  m.resolver->own_unit = [of](const ProductRequest& r) { return of(r).own_unit; };
+  m.resolver->trusted = [of](const ProductRequest& r) { return of(r).trusted; };
+  return instantiate(m.ctx);
+}
+
+std::string link(std::uint32_t k) { return "rv.link." + std::to_string(k); }
+std::uint32_t product_of(const Made& m, const std::string& kind) {
+  const Plan& p = *m.planned.plan;
+  for (std::uint32_t v = 0; v < p.nodes.size(); ++v)
+    if (p.nodes[v].shape.kind == kind) return *p.nodes[v].main;
+  ADD_FAILURE() << "no node of kind " << kind;
+  return 0;
+}
+
+/// Each unit's products by their kinds, "a | b c": what the frame's own hosts comes last.
+std::string units_of(const Made& m, const Instance& in) {
+  std::string out;
+  for (const Unit& u : in.units) {
+    if (&u != &in.units[0]) out += " | ";
+    for (std::size_t k = 0; k < u.products.size(); ++k)
+      out += (k ? " " : "") + m.planned.plan->nodes[m.planned.plan->products[u.products[k]].node].shape.kind;
+    EXPECT_EQ(u.products.size() == 1 && u.kind == Unit::Kind::Producer, u.product.has_value());
+  }
+  return out;
+}
+
+/// Why the product was not hosted (Instance::reports), or "".
+std::string apart_for(const Instance& in, std::uint32_t q) {
+  const std::string head = "hosting: product " + std::to_string(q) + " of ", mid = " has a unit of its own: ";
+  std::string out;
+  for (const std::string& r : in.reports) {
+    if (r.rfind(head, 0) != 0) continue;
+    EXPECT_EQ(out, "") << "told twice: " << r;
+    const std::size_t at = r.find(mid);
+    EXPECT_NE(at, std::string::npos) << r;
+    out = r.substr(at + mid.size());
+  }
+  return out;
+}
+
+/// What a frame leaves: its picture's words, and those of each product it published by its key and component.
+struct Left {
+  Words picture;
+  std::map<std::pair<ir::Hash, std::uint32_t>, Words> stored;
+};
+void leave(const Instance& in, const Model& model, Left& out) {
+  if (!model.result.empty()) out.picture = model.result;
+  for (const ProductAnswer& a : in.answers)
+    if (a.asked && a.answer == Answer::Publish)
+      for (std::uint32_t k = 0; k < a.product->components(); ++k)
+        if (const auto it = model.store.find({a.product.get(), k}); it != model.store.end()) out.stored[{a.key, k}] = it->second;
+}
+
+/// Runs the instance on the trace device and in the model, every unit of it completing.
+Left run_through(RWorld& w, const Made& m, const Instance& in, Model& model) {
+  for (std::uint32_t ui = 0; ui < in.units.size(); ++ui) {
+    const Unit& u = in.units[ui];
+    EXPECT_EQ(gpu::validate(u.graph, u.labels), "");
+    EXPECT_EQ(check_unit(u, w.cls), "");
+    if (u.kind == Unit::Kind::Frame && !u.products.empty()) EXPECT_EQ(u.graph.segments.size(), 1u);
+    model.execute(in, ui);
+  }
+  Left out;
+  leave(in, model, out);
+  Runner run(*w.td);
+  run.pipelined = in.units.size() > 1;
+  std::string e;
+  const std::vector<UnitOutcome> done = run.run(in, m.ctx, &e);
+  EXPECT_FALSE(done.empty()) << e;
+  for (const UnitOutcome& o : done) EXPECT_FALSE(cutoff(o));
+  run.release();
+  return out;
+}
+
+const gpu::DeviceClass kBoth[] = {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile};
+
+// A product one of the instance's own units reads has a unit of its own, for that unit comes before the frame's; and
+// then so has what that one reads, down the chain, while what no such unit reads stays hosted. Whatever the split, the
+// frame's picture, what it publishes and the keys are the same.
+TEST(HostingChoice, WhatASeparateUnitNeedsHasAUnitToo) {
+  for (const DeviceClass cls : kBoth) {
+    SCOPED_TRACE(gpu::className(cls));
+    Options o;
+    o.links = 5;
+    RWorld w(cls, o);
+    const auto m = make_of(w, linked(*w.snap, 5), 2, {});
+    ASSERT_TRUE(m->planned.plan);
+    Wishes all;
+    for (std::uint32_t k = 0; k < 5; ++k) all[link(k)] = kPermitted;
+    struct Row {
+      int own;  // the link the resolver gives a unit of its own; -1 none, -2 every one kept
+      std::string units;
+    };
+    Left want;
+    for (const Row& row : {Row{-2, ""}, Row{-1, "rv.link.0 rv.link.1 rv.link.2 rv.link.3 rv.link.4"},
+                           Row{4, "rv.link.0 | rv.link.1 | rv.link.2 | rv.link.3 | rv.link.4 | "},
+                           Row{2, "rv.link.0 | rv.link.1 | rv.link.2 | rv.link.3 rv.link.4"},
+                           Row{0, "rv.link.0 | rv.link.1 rv.link.2 rv.link.3 rv.link.4"}}) {
+      SCOPED_TRACE("own unit: " + std::to_string(row.own));
+      const auto n = make_of(w, linked(*w.snap, 5), 2, {});  // a store of its own
+      Wishes wishes = row.own == -2 ? Wishes{} : all;
+      if (row.own >= 0) wishes[link(row.own)] = kOwnUnit;
+      const Instantiated in = answered(*n, wishes);
+      ASSERT_TRUE(in.instance) << in.error;
+      EXPECT_EQ(units_of(*n, *in.instance), row.units);
+      for (int k = 0; k < 5; ++k) {
+        const std::uint32_t q = product_of(*n, link(k));
+        EXPECT_EQ(in.instance->hosts(q), row.own != -2 && k > row.own);
+        EXPECT_EQ(apart_for(*in.instance, q),
+                  k < row.own ? "the unit of product " + std::to_string(product_of(*n, link(k + 1))) + " of node " +
+                                    std::to_string(n->planned.plan->products[product_of(*n, link(k + 1))].node) + " (" + link(k + 1) + ") reads it"
+                              : "");
+      }
+      EXPECT_EQ(in.instance->reports.size(), std::size_t(std::max(row.own, 0)));
+      Model model;
+      const Left left = run_through(w, *n, *in.instance, model);
+      ASSERT_FALSE(left.picture.empty());
+      if (row.own == -2) want.picture = left.picture;
+      if (row.own == -1) want.stored = left.stored;
+      EXPECT_EQ(left.picture, want.picture);
+      EXPECT_EQ(left.stored, want.stored);
+      EXPECT_EQ(left.stored.size(), row.own == -2 ? 0u : 5u);
+    }
+  }
+}
+
+// q is made from p. Frame A is told to publish p; frame B, described then, to read it and publish q; and A, going on, to
+// read q. Were p in A's frame unit and q in a unit of B's, each would wait for the other. Neither product is trusted when
+// it is read, so neither frame hosts: p's unit, then q's, then the two frames, with the words a frame alone gives. A
+// frame that reads p once it is trusted hosts q.
+TEST(HostingChoice, TwoFramesThatReadEachOthersProductsHostNeither) {
+  for (const DeviceClass cls : kBoth) {
+    SCOPED_TRACE(gpu::className(cls));
+    Options o;
+    o.links = 2;
+    RWorld w(cls, o);
+    const auto alone = make_of(w, linked(*w.snap, 2, true), 2, {});
+    const Instantiated one = answered(*alone, {{link(0), kPermitted}, {link(1), kPermitted}});
+    ASSERT_TRUE(one.instance) << one.error;
+    EXPECT_EQ(units_of(*alone, *one.instance), "rv.link.0 rv.link.1");
+    Model by_itself;
+    const Left want = run_through(w, *alone, *one.instance, by_itself);
+
+    const auto m = make_of(w, linked(*w.snap, 2, true), 2, {});
+    Instantiated b;
+    bool in_b = false;
+    m->resolver->by = [&](const ProductRequest& r) {
+      const bool p = kind_of(*m, r) == link(0);
+      if (kind_of(*m, r) != link(0) && kind_of(*m, r) != link(1)) return Answer::Keep;
+      if (in_b) return p ? Answer::Read : Answer::Publish;
+      if (p) return Answer::Publish;
+      in_b = true;
+      b = instantiate(m->ctx);
+      in_b = false;
+      return Answer::Read;
+    };
+    m->resolver->own_unit = [](const ProductRequest&) { return false; };
+    const Instantiated a = instantiate(m->ctx);
+    ASSERT_TRUE(a.instance) << a.error;
+    ASSERT_TRUE(b.instance) << b.error;
+    EXPECT_EQ(units_of(*m, *a.instance), "rv.link.0 | ");
+    EXPECT_EQ(units_of(*m, *b.instance), "rv.link.1 | ");
+    const std::uint32_t p = product_of(*m, link(0)), q = product_of(*m, link(1));
+    const auto untrusted = [&](std::uint32_t x) {
+      const std::uint32_t v = m->planned.plan->products[x].node;
+      return "the instance reads product " + std::to_string(x) + " of node " + std::to_string(v) + " (" +
+             m->planned.plan->nodes[v].shape.kind + "), which is not trusted yet (Resolution::trusted)";
+    };
+    EXPECT_EQ(apart_for(*a.instance, p), untrusted(q));
+    EXPECT_EQ(apart_for(*b.instance, q), untrusted(p));
+    // The one order there is: a unit at a time.
+    Model model;
+    Left left_a, left_b;
+    const auto step = [&](const Instance& in, std::uint32_t ui) {
+      Instance only = in;
+      only.units = {in.units[ui]};
+      EXPECT_EQ(check_reads(only, 0), "");
+      model.execute(only, 0);
+      Runner run(*w.td);
+      std::string e;
+      EXPECT_FALSE(run.run(only, m->ctx, &e).empty()) << e;
+      run.release();
+    };
+    step(*a.instance, 0), step(*b.instance, 0);
+    step(*a.instance, 1), leave(*a.instance, model, left_a);
+    step(*b.instance, 1), leave(*b.instance, model, left_b);
+    EXPECT_EQ(left_a.picture, want.picture);
+    EXPECT_EQ(left_b.picture, want.picture);
+    left_a.stored.merge(left_b.stored);
+    EXPECT_EQ(left_a.stored, want.stored);
+
+    const auto late = make_of(w, linked(*w.snap, 2, true), 2, {});
+    Model after;
+    const Instantiated first = answered(*late, {{link(0), kPermitted}});
+    ASSERT_TRUE(first.instance) << first.error;
+    run_through(w, *late, *first.instance, after);
+    for (const bool trusted : {false, true}) {
+      const Instantiated reads = answered(*late, {{link(0), trusted ? kReadTrusted : kReadUntrusted}, {link(1), kPermitted}});
+      ASSERT_TRUE(reads.instance) << reads.error;
+      EXPECT_EQ(units_of(*late, *reads.instance), trusted ? "rv.link.1" : "rv.link.1 | ");
+      if (trusted) EXPECT_EQ(run_through(w, *late, *reads.instance, after).picture, want.picture);
+    }
+  }
+}
+
+// One verdict holds sixteen capacities, and a unit that hosts has one. A frame whose own works could report more hosts
+// nothing, whichever of them are published: a kept one's capacity counts, and so does one of a view drawn again for its
+// ids alone. At sixteen everything is hosted.
+TEST(HostingChoice, AFrameOfMoreCapacitiesThanAVerdictHoldsHostsNothing) {
+  constexpr std::uint32_t kMost = kMaxCapacitiesPerSegment;
+  const std::string why = "the frame's unit, one segment where it hosts, could report " + std::to_string(kMost + 1) +
+                          " capacities, past the " + std::to_string(kMost) + " a verdict holds (kMaxCapacitiesPerSegment)";
+  for (const DeviceClass cls : kBoth) {
+    SCOPED_TRACE(gpu::className(cls));
+    Options o;
+    o.links = kMost + 1, o.links_judged = true, o.fuse = true;
+    RWorld w(cls, o);
+    for (const std::uint32_t links : {kMost, kMost + 1})
+      for (const bool one_kept : {false, true}) {
+        SCOPED_TRACE(std::to_string(links) + " links" + (one_kept ? ", one kept" : ""));
+        Wishes wishes, own;
+        for (std::uint32_t k = one_kept; k < links; ++k) wishes[link(k)] = kPermitted, own[link(k)] = kOwnUnit;
+        const auto frame = [&] { return linked(*w.snap, links, false, 2, false, true); };  // a match under them
+        const auto m = make_of(w, frame(), 2, {}), s = make_of(w, frame(), 2, {});
+        const Instantiated in = answered(*m, wishes), separate = answered(*s, own);
+        ASSERT_TRUE(in.instance) << in.error;
+        ASSERT_TRUE(separate.instance) << separate.error;
+        const bool fits = links == kMost;
+        const Instance& I = *in.instance;
+        ASSERT_EQ(I.units.size(), fits ? 1 : wishes.size() + 1);
+        EXPECT_EQ(I.chains.size(), 1u);
+        EXPECT_EQ(I.units.back().products.size(), fits ? wishes.size() : 0u);
+        for (const auto& [kind, wish] : wishes) EXPECT_EQ(apart_for(I, product_of(*m, kind)), fits ? "" : why) << kind;
+        if (!fits) {  // the very instance separate units give, but for what it reports
+          Instance quiet = I;
+          EXPECT_EQ(quiet.reports.size(), wishes.size());
+          quiet.reports.clear();
+          EXPECT_EQ(quiet.print(), separate.instance->print());
+          EXPECT_EQ(quiet.capacities, separate.instance->capacities);
+          EXPECT_EQ(quiet.settled, separate.instance->settled);
+          EXPECT_EQ(quiet.works.size(), separate.instance->works.size());
+        }
+        Model a, b;
+        const Left left = run_through(w, *m, I, a), want = run_through(w, *s, *separate.instance, b);
+        EXPECT_EQ(left.picture, want.picture);
+        EXPECT_EQ(left.stored, want.stored);
+        EXPECT_EQ(left.stored.size(), wishes.size());
+      }
+    // Sixteen links and the views read: the frame draws a view only for its ids, which adds the views' capacity.
+    Options v = o;
+    v.judged = true;
+    RWorld x(cls, v);
+    for (const bool ids : {false, true}) {
+      const auto m = make_of(x, linked(*x.snap, kMost, false, 2, ids), 2, {});
+      Wishes wishes{{"engine.view3d", kReadTrusted}};
+      for (std::uint32_t k = 0; k < kMost; ++k) wishes[link(k)] = kPermitted;
+      const Instantiated in = answered(*m, wishes);
+      ASSERT_TRUE(in.instance) << in.error;
+      EXPECT_EQ(in.instance->units.size(), ids ? kMost + 1 : 1u);
+      EXPECT_EQ(apart_for(*in.instance, product_of(*m, link(0))), ids ? why : "");
+    }
+  }
+}
+
+// A retry chooses again. Eight hosted views, one of which overflows and all of which are rejected; meanwhile another
+// frame made the first of them. Where the retry reads it trusted it hosts the seven, and where it does not, each has a
+// unit of its own, on a frame of its own. The picture is that of a frame that fitted at once.
+TEST(HostingChoice, ARetryHostsOnlyByWhatItReads) {
+  for (const DeviceClass cls : kBoth)
+    for (const bool trusted : {false, true}) {
+      SCOPED_TRACE(std::string(gpu::className(cls)) + (trusted ? ", trusted" : ", not trusted"));
+      Options o;
+      o.judged = true;
+      RWorld w(cls, o);
+      const auto kept = make_how(w, Shape{}, How::Kept, {});
+      ASSERT_TRUE(kept->in.instance) << kept->in.error;
+      Model once;
+      once.execute(*kept->in.instance, 0);
+      const auto m = make_how(w, Shape{}, How::Hosted, kEveryView);
+      ASSERT_TRUE(m->in.instance) << m->in.error;
+      const std::uint32_t first = *products_of(*m->planned.plan, 8, {0}).begin();
+      const ir::Hash key = m->in.instance->answers[first].key;
+      Model model;
+      const auto hosting = m->resolver->by;
+      const auto permits = m->resolver->own_unit;
+      bool nested = false;
+      Instantiated other;
+      m->resolver->by = [&](const ProductRequest& r) {
+        if (nested) return r.key == key ? Answer::Publish : Answer::Keep;
+        if (r.key != key) return hosting(r);
+        if (!other.instance) {
+          nested = true;
+          other = instantiate(m->ctx);
+          nested = false;
+          EXPECT_TRUE(other.instance) << other.error;
+          if (other.instance) run_through(w, *m, *other.instance, model);
+        }
+        return Answer::Read;
+      };
+      m->resolver->trusted = [&](const ProductRequest&) { return trusted; };
+      const Attempts a = until_it_fits(w, *m, {0, 0, 0, 500, 0, 0, 0, 0}, &model);
+      EXPECT_TRUE(a.fits);
+      ASSERT_EQ(a.retries, 1u);
+      const Instance& I = *a.made[0].instance;
+      ASSERT_EQ(I.units.size(), trusted ? 1u : 8u);
+      EXPECT_EQ(I.units.back().products, trusted ? products_of(*m->planned.plan, 8, {1, 2, 3, 4, 5, 6, 7}) : std::vector<std::uint32_t>{});
+      for (const Unit& u : I.units) {
+        EXPECT_EQ(u.continues, u.kind == Unit::Kind::Frame ? std::optional<std::uint32_t>(0) : std::nullopt);
+        for (const gpu::SlotDecl& d : u.graph.slots) EXPECT_FALSE(d.carried);
+      }
+      EXPECT_EQ(apart_for(I, products_of(*m->planned.plan, 8, {3})[0]).find("which is not trusted yet") != std::string::npos, !trusted);
+      EXPECT_EQ(model.result, once.result);
+    }
+}
+
+// A retry's units carry each its own, so a unit made by the choice may come to nodes the frame's did not, and leave some
+// it did. After a frame that kept everything and carries the first link, the second has a unit of its own (the third's
+// reads it), which draws the first again and is the first to ask for the views. After a unit of the second link's own,
+// which carries the first link, the frame's walk asks for the views under it, and then no unit comes to them: they were
+// promised, so each is made. Either way every published product has a unit and the picture is the same.
+TEST(HostingChoice, ARetrysUnitsComeToWhatTheirCarriesLeave) {
+  for (const DeviceClass cls : kBoth)
+    for (const bool separate : {false, true}) {
+      SCOPED_TRACE(std::string(gpu::className(cls)) + (separate ? ", from its own unit" : ", from the frame's"));
+      Options o;
+      o.links = 3, o.links_judged = true;  // the views are recycled, so no attempt leaves one to carry
+      RWorld w(cls, o);
+      const auto alone = make_of(w, linked(*w.snap, 3, true), 2, {});
+      ASSERT_TRUE(alone->in.instance) << alone->in.error;
+      Model once;
+      const Left want = run_through(w, *alone, *alone->in.instance, once);
+      const auto m = make_of(w, linked(*w.snap, 3, true), 2, {});
+      const Instantiated one = answered(*m, separate ? Wishes{{link(1), kOwnUnit}} : Wishes{});
+      ASSERT_TRUE(one.instance) << one.error;
+      const Instance& I = *one.instance;
+      ASSERT_EQ(I.units.size(), separate ? 2u : 1u);
+      // The second link overflows, in the segment after the first link's.
+      Runner run(*w.td);
+      run.pipelined = true;
+      std::optional<std::uint32_t> cut;
+      run.before = [&](std::uint32_t ui, std::uint32_t seg, gpu::Recording& rec) {
+        if (ui) return;
+        for (const JudgedSegment& j : I.units[0].judged)
+          if (j.segment == seg && I.works[j.work].implementation == link(1)) {
+            cut = seg;
+            run.words(rec, j.readbacks[0], gpu::BumpCounterWords{5, 0, 0, 0});
+          }
+      };
+      std::string e;
+      const std::vector<UnitOutcome> out = run.run(I, m->ctx, &e);
+      ASSERT_FALSE(out.empty()) << e;
+      ASSERT_TRUE(cut);
+      EXPECT_GT(*cut, 0u);
+      Model model;
+      model.execute(I, 0, *cut + 1);
+      const auto carried_words = model.frame;
+      const Wishes wishes{{link(1), kPermitted}, {link(2), kOwnUnit}, {"engine.view3d", kPermitted}};
+      const auto of = [&](const ProductRequest& r) {
+        const auto it = wishes.find(kind_of(*m, r));
+        return it == wishes.end() ? Wish{} : it->second;
+      };
+      m->resolver->by = [&](const ProductRequest& r) { return of(r).answer; };
+      m->resolver->own_unit = [&](const ProductRequest& r) { return of(r).own_unit; };
+      m->resolver->asked.clear();
+      const Instantiated rt = retry(I, out, m->ctx);
+      ASSERT_TRUE(rt.instance) << rt.error;
+      EXPECT_EQ(units_of(*m, *rt.instance), "engine.view3d | engine.view3d | rv.link.1 | rv.link.2 | ");
+      std::set<ir::Hash> asked;
+      for (const ProductRequest& r : m->resolver->asked) EXPECT_TRUE(asked.insert(r.key).second) << r.label << " asked twice";
+      EXPECT_EQ(asked.size(), 4u);
+      for (const ProductAnswer& a : rt.instance->answers)
+        if (a.asked && a.answer == Answer::Publish) EXPECT_TRUE(a.unit);
+      std::uint32_t untouched = 0;
+      for (const std::string& r : rt.instance->reports) untouched += r.find("the frame's unit does not come to it") != std::string::npos;
+      EXPECT_EQ(untouched, separate ? 2u : 0u);
+      for (std::uint32_t ui = 0; ui < rt.instance->units.size(); ++ui) {
+        const Unit& u = rt.instance->units[ui];
+        EXPECT_EQ(check_unit(u, cls), "");
+        EXPECT_EQ(u.continues.has_value(), u.kind == Unit::Kind::Frame || (separate && u.product == product_of(*m, link(1))));
+        if (u.continues == std::optional<std::uint32_t>(0)) model.frame = carried_words;
+        model.execute(*rt.instance, ui);
+      }
+      EXPECT_EQ(model.result, want.picture);
+      run.before = nullptr;
+      const std::vector<UnitOutcome> done = run.run(*rt.instance, m->ctx, &e);
+      ASSERT_FALSE(done.empty()) << e;
+      for (const UnitOutcome& x : done) EXPECT_FALSE(cutoff(x));
+      run.release();
+    }
 }
 
 }  // namespace
