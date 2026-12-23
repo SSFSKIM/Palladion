@@ -194,7 +194,6 @@ struct World {
     register_graph_tuning(r);
     view3d::register_surfaces_kind(r);
     view3d::register_surfaces(r);
-    (void)r.prefer(view3d::kSurfaces, gpu::DeviceClass::VulkanCore, {"surfaces.ids"});  // until register_surfaces does
     rays::register_rays(r);
     register_shadows(r);
     ASSERT_NO_FATAL_FAILURE(register_check(r, ask));

@@ -257,7 +257,7 @@ void register_shadows(Registry& r) {
 
   NodeKind k;
   k.id = kLampSharesKind;
-  k.stage = Stage::Sample;
+  k.stage = Stage::Data;
   PortDecl surfaces;
   surfaces.name = "surfaces";
   PortDecl scene;
