@@ -17,7 +17,11 @@ std::optional<Program> Program::compile(const Graph& graph, std::span<const std:
   // The live subgraph: what the outputs reach, in source order. Its cost is its own size, not the
   // graph's: creating an evaluator compiles every expression of the package from the one graph.
   NodeMarks live(src.size());
-  std::vector<std::uint32_t> stack, from_live;
+  // Kept across calls: an evaluator compiles tens of thousands of expressions.
+  thread_local std::vector<std::uint32_t> stack, from_live;
+  stack.clear();
+  from_live.clear();
+  std::size_t operands = 0;
   for (std::uint32_t o : outputs) {
     if (o >= src.size()) {
       error = "output " + std::to_string(o) + " is not a node of the graph";
@@ -37,7 +41,7 @@ std::optional<Program> Program::compile(const Graph& graph, std::span<const std:
         error = e;
         return std::nullopt;
       }
-    for (std::uint32_t o : src[x].operands()) stack.push_back(o);
+    for (std::uint32_t o : src[x].operands()) stack.push_back(o), ++operands;
   }
   std::sort(from_live.begin(), from_live.end());
   for (std::uint32_t k = 0; k < from_live.size(); ++k) live.value(from_live[k]) = k;
@@ -71,6 +75,9 @@ std::optional<Program> Program::compile(const Graph& graph, std::span<const std:
   Program p;
   p.param_count_ = param_count;
   p.nodes_.reserve(from_live.size());
+  p.top_.reserve(from_live.size());
+  p.operands_.reserve(operands);
+  p.outputs_.reserve(outputs.size());
   for (std::uint32_t i = 0; i < from_live.size(); ++i) {
     const ExprNode& n = src[from_live[i]];
     const NodeFacts& fact = checked ? facts[from_live[i]] : own[i];

@@ -5,18 +5,28 @@
 #include "glass_pixel.slang"
 #else
 #ifdef VIEW_IDS
+#ifdef VIEW_LIT
+#include "lit.slang"
+static float litDepth;  // of the pixel in hand
+#endif
 // The words of a pixel's opaque samples, shaded: what every pixel stores before any list of it is folded.
 void opaqueSamples(int2 p, out uint4 words[4], out uint front) {
+    float4 c[4];
+#ifdef VIEW_LIT
+    uint draw;
+    litSamples(gRes.shaded, p, gScene.step[0].background.rgb, c, draw, litDepth);
+    front = draw != 0u ? (draw - 1u) << 16 : kNoDraw;
+#else
     uint id[4];
     [ForceUnroll] for (uint s = 0; s < 4; ++s) id[s] = loadMS(gRes.opaqueDraw, p, int(s));
-    float4 c[4];
     sampleColours(id, p, gScene.step[0].background.rgb, c);
+    front = id[0] != 0u ? drawOf(gRes.shaded, id[0]) << 16 : kNoDraw;
+#endif
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {
         const bool lit = c[s].a > 0.5;
         const float3 o = lit ? float3(0) : c[s].rgb, l = lit ? c[s].rgb : float3(0);
         words[s] = uint4(packHalf2(o.r, o.g), packHalf2(o.b, c[s].a), packHalf2(l.r, l.g), packHalf2(l.b, 0.0));
     }
-    front = id[0] != 0u ? drawOf(gRes.shaded, id[0]) << 16 : kNoDraw;
 }
 // A sample's stack ended by what the pixel has stored: its opaque surface or the background, as endStack ends it. The
 // front stays unnamed where no layer is: its entity is stored already.
@@ -72,6 +82,10 @@ void storePixel(uint4 words[4], int2 p, uint front, bool again = false) {
     gRes.outEdge.Store(p, edge);
     if (gRes.entities != nullptr && !(again && front == kNoDraw))
         gRes.outEntity.Store(p, front != kNoDraw ? gRes.entities[entitySlot(front)] : 0u);
+#ifdef VIEW_LIT
+    if (!again) gRes.outDepth.Store(p, litDepth);
+#else
     if (!again) gRes.outDepth.Store(p, loadMS(gRes.opaqueDepth, p, 0));
+#endif
 }
 #endif
