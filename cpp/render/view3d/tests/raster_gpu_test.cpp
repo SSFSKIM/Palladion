@@ -112,7 +112,8 @@ TEST(RasterOutputsGpu, AFrameHasOnePictureWhereverItsViewCameFrom) {
     std::string why;
     const auto pl = Pipelines::warm(*reg, *dev, nullptr, &why);
     ASSERT_TRUE(pl) << why;
-    const Ask size{.width = 130, .height = 74};
+    // The linear plane's rows without padding at either depth: nobody writes it, and here every byte is compared.
+    const Ask size{.width = one_plane ? 256u : 130u, .height = 74};
     std::deque<Frame> frames;
     reuse::Bench bench{.device = dev.get(), .registry = reg, .pipelines = pl, .kernels = true};
     bench.preset = [&](const reuse::Tuning& extra, std::string*) {
