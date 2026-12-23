@@ -211,10 +211,9 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Op
                                            : SlotRef::output(Port::Ids),
                         x.access, x.stages});
     }
-    if (s.kernel == Edged && layers) read_products(p, U(f.slots.size()), layers);
+    if (s.kernel == Edged && layers) read_layers(f, p, layers);
     f.passes.push_back(std::move(p));
   }
-  if (layers) plan_products(f, layers);
   PassTemplate p;
   p.name = kReportPass;
   p.kind = gpu::PassKind::Copy;
@@ -349,7 +348,7 @@ Sizes sizes(const SizeContext& c) {
       s.error = "coverage2d: the step was not laid out at the node's size";
     if (!s.error.empty()) return s;
     front_sizes(front->upload, s);
-    if (const size_t layers = c.nodes.front()->inputs.at(0).size()) s.slots.push_back(products_bytes(layers));
+    if (const size_t layers = c.nodes.front()->inputs.at(0).size()) s.slots.push_back(layer_table_bytes(layers));
     const uint64_t limit = c.slot_bytes_limit ? c.slot_bytes_limit : UINT64_MAX;
     const uint64_t largest = std::max(std::ranges::max(s.slots), regions::overlay_pixel_bytes(c.width, c.height));
     if (largest > limit)
@@ -389,8 +388,7 @@ void composite(gpu::PassEncoder& e, const RecordContext& c, const Drawing& d, co
   p.places = e.address(use[Places]);
   const bool ids = c.tmpl.uses.size() > 5 && c.tmpl.uses[5].slot == SlotRef::output(Port::Ids);
   if (ids) p.ids = e.handle(use[Ids]);
-  if (!d.layer)
-    if (const auto at = own_use(c, kOwn)) p.products = e.address(*at);
+  p.products = write_layer_table(c, e);
   p.width = d.width, p.height = d.height;
   p.count = UINT32_MAX, p.columns = 1;
   p.points = point_samples();
@@ -429,7 +427,6 @@ void record(RecordContext& c, const Options& o) {
     c.list.copy(c.pass, 0, 0, 4 * LAYER_REPORT_WORDS);
     return;
   }
-  if (c.tmpl.name == kProductsPass) return record_products(c);
   const Drawing d = drawing(c.frame, c.nodes, c.width, c.height);
   if (c.tmpl.name == kLayerPack) return record_pack(c, d);
   const Upload& u = d.upload;
@@ -566,9 +563,6 @@ Implementation front(Implementation i, const Options& o, bool folds, bool layer)
   if (layer) {
     i.exec.modules.push_back(bin::shaders::coverage2d_pack());
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{bin::shaders::coverage2d_pack(), "packLayer", "coverage2d.packLayer"});
-  } else {
-    i.exec.modules.push_back(shaders::coverage2d_products());
-    i.exec.pipelines.push_back(products_pipeline());
   }
   i.exec.plan = [o, folds, layer](auto shapes, const PlanContext& pc) { return plan(shapes, pc, o, folds, layer); };
   if (layer) i.exec.fits = [folds](const FitContext& c) { return fits_layer(c, folds); }, i.exec.sizes = layer_sizes, i.exec.outputs = layer_outputs;

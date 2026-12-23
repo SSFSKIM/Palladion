@@ -33,14 +33,6 @@ static_assert(layout::g::size == sizeof(ComposePush) && layout::g::offset::found
               layout::g::offset::one == offsetof(ComposePush, one) && layout::g::offset::places == offsetof(ComposePush, places) &&
               layout::g::offset::products == offsetof(ComposePush, products));
 static_assert(shaders::push::coverage2d_places::g::size == sizeof(PlacesPush));
-constexpr uint32_t kProductsAtOnce = 13;
-struct ProductsPush {
-  uint64_t out = 0;
-  uint32_t first = 0, count = 0;
-  uint64_t at[kProductsAtOnce] = {};
-};
-static_assert(sizeof(ProductsPush) == shaders::push::coverage2d_products::g::size);
-using gpu::PassEncoder;
 static_assert(kMostLevels == 16);  // coverage2d_levels.slang's kMostBelow
 
 constexpr uint32_t kPipelines = 6;       // of plain steps
@@ -94,10 +86,7 @@ Fragment plan_records(std::span<const NodeShape> shapes, const PlanContext& pc, 
     p.uses.push_back({SlotRef::own(uint32_t(f.slots.size())), Write, gpu::kStageCompute});
     f.slots.push_back({"found", gpu::SlotKind::Bytes, gpu::Memory::Readback});
   }
-  if (const uint32_t layers = layers_of(shapes.front())) {
-    plan_products(f, layers);
-    read_products(p, uint32_t(f.slots.size()) - 1, layers);
-  }
+  if (const uint32_t layers = layers_of(shapes.front())) read_layers(f, p, layers);
   f.passes.push_back(std::move(p));
   return f;
 }
@@ -156,7 +145,7 @@ Sizes sizes_records(const SizeContext& c, const Options& o) {
     for (const size_t bytes : {n.tiles, n.words, n.paints}) s.slots.push_back(std::max<uint64_t>(bytes, 4));
     s.slots.push_back(places_bytes(l.paints));
     if (o.found) s.slots.push_back(tiles * kFoundWords * 4);
-    if (const size_t layers = c.nodes.front()->inputs.at(0).size()) s.slots.push_back(products_bytes(layers));
+    if (const size_t layers = c.nodes.front()->inputs.at(0).size()) s.slots.push_back(layer_table_bytes(layers));
     const ListWork &e = l.edged_work, &x = l.complex_work;
     s.counts = {{kTiles, tiles + edged + complex, 1},
                 {kEdgedTiles, edged, std::min(edged, 1u)},
@@ -189,7 +178,6 @@ void record_prefill(RecordContext& c, const Options& o) {
 
 void record_records(RecordContext& c, const Options& o) {
   if (c.tmpl.name == kPrefillPass) return record_prefill(c, o);
-  if (c.tmpl.name == kProductsPass) return record_products(c);
   const TileLists& l = drawn(c.frame, c.nodes).step.lists;
   if (c.tmpl.name == kPlacesPass)
     return record_places(c, l.paints, 4 * l.places, c.pipelines[kPipelines + kPaintPipelines + kLevelPipelines]);
@@ -207,7 +195,7 @@ void record_records(RecordContext& c, const Options& o) {
   p.records = e->address(c.uses[kUseMain][regions::OverlayTiles]);
   if (ids) p.ids = e->handle(c.uses[next++][0]);
   if (o.found) p.found = e->address(c.uses[next][0]);
-  if (const size_t layers = c.nodes.front()->inputs.at(0).size(); layers) p.products = e->address(*own_use(c, uint32_t(c.sizes.slots.size()) - 1));
+  p.products = write_layer_table(c, *e);
   p.width = c.width, p.height = c.height;
   p.values = l.values.first;
   p.empties = l.empty.count, p.flats = l.flat.count, p.edged = l.edged.first;
@@ -248,43 +236,20 @@ std::shared_ptr<const gpu::ShaderModule> parts::paint_kernels(const Options& o) 
   return o.paint_module ? o.paint_module : shaders::coverage2d_compose_paint();
 }
 uint32_t parts::layers_of(const NodeShape& s) { return s.inputs.empty() ? 0 : uint32_t(s.inputs[0].size()); }
-void parts::plan_products(Fragment& f, uint32_t layers) {
-  const uint32_t slot = uint32_t(f.slots.size());
-  f.slots.push_back({"products"});
-  f.slots[slot].lifetime_local = true;
-  PassTemplate p;
-  p.name = kProductsPass;
-  Cost c;
-  c.fixed = Cost::Fs::fs(1'000'000'000);
-  c.dispatches = (layers + kProductsAtOnce - 1) / kProductsAtOnce;
-  p.cost = c;
-  p.uses.push_back({SlotRef::own(slot), gpu::Access::Write, gpu::kStageCompute});
-  for (uint32_t k = 0; k < layers; ++k) p.uses.push_back({SlotRef::input(0, int32_t(k)), gpu::Access::Read, gpu::kStageCompute});
-  f.passes.insert(f.passes.begin(), std::move(p));
-}
-void parts::read_products(PassTemplate& p, uint32_t slot, uint32_t layers) {
-  p.uses.push_back({SlotRef::own(slot), gpu::Access::Read, gpu::kStageCompute});
+void parts::read_layers(Fragment& f, PassTemplate& p, uint32_t layers) {
+  p.table = uint32_t(f.slots.size());
+  f.slots.push_back({"layers", gpu::SlotKind::Bytes, gpu::Memory::Stream});
+  p.uses.push_back({SlotRef::own(*p.table), gpu::Access::Read, gpu::kStageCompute});
   for (uint32_t k = 0; k < layers; ++k) p.uses.push_back({SlotRef::input(0, int32_t(k)), gpu::Access::Read, gpu::kStageCompute});
 }
-uint64_t parts::products_bytes(size_t layers) { return 8 * uint64_t(layers); }
-gpu::ComputePipelineDesc parts::products_pipeline() { return {shaders::coverage2d_products(), "coverage_products", "coverage2d.coverage_products"}; }
-void parts::record_products(RecordContext& c) {
-  PassEncoder* e = c.open();
-  if (!e) return;
-  ProductsPush p;
-  p.out = e->address(c.uses[0][0]);
-  const uint32_t all = uint32_t(c.uses.size()) - 1;
-  for (; p.first < all; p.first += p.count) {
-    p.count = std::min(kProductsAtOnce, all - p.first);
-    for (uint32_t k = 0; k < p.count; ++k) p.at[k] = e->address(c.uses[1 + p.first + k][0]);
-    e->dispatch(c.pipelines.back(), &p, sizeof p, 1);
+uint64_t parts::layer_table_bytes(size_t layers) { return 8 * uint64_t(layers); }
+uint64_t parts::write_layer_table(const RecordContext& c, const gpu::PassEncoder& e) {
+  const TableRow row = c.table(e);
+  for (size_t k = 0, n = row.bytes.size() / 8, first = c.uses.size() - n; k < n; ++k) {  // they are its last uses
+    const uint64_t at = e.address(c.uses[first + k][0]);
+    std::memcpy(row.bytes.data() + 8 * k, &at, 8);
   }
-  e->end();
-}
-std::optional<uint32_t> parts::own_use(const RecordContext& c, uint32_t slot) {
-  for (size_t k = 0; k < c.tmpl.uses.size(); ++k)
-    if (c.tmpl.uses[k].slot == SlotRef::own(slot)) return c.uses[k][0];
-  return std::nullopt;
+  return row.address;
 }
 gpu::ComputePipelineDesc parts::places_kernel(std::vector<std::shared_ptr<const gpu::ShaderModule>>& modules) {
   modules.push_back(shaders::coverage2d_places());
@@ -365,8 +330,6 @@ void register_coverage2d(Registry& r, const Options& o) {
     i.exec.modules.push_back(o.prefill);
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{o.prefill, "prefill_ids", "coverage2d.prefill_ids"});
   }
-  i.exec.modules.push_back(shaders::coverage2d_products());
-  i.exec.pipelines.push_back(products_pipeline());
   i.exec.plan = [o](auto shapes, const PlanContext& pc) { return plan_records(shapes, pc, o); };
   i.exec.sizes = [o](const SizeContext& c) { return sizes_records(c, o); };
   i.exec.cpu = cpu_records;

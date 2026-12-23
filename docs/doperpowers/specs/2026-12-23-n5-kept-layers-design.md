@@ -96,7 +96,7 @@ A frame drawn alone, in a shard or in a preview takes the same path to the same 
 - **Cells along x and along y are counted apart**, each by the ladder, so a layer that is squashed or stretched has 2 to 2.83 cells a pixel both ways. A turned layer has the same number along both.
 - **Nodes.** `engine.layer2d` (the content's hash, the two numbers of cells, the part) makes a part. `engine.overlay2d` has a list port `layers`, in `step_layers`' order; the caller of `build_today` fills it. The front member and the records member read them the same way.
 - **Paint.** `PAINT_LAYER`, one draw a layer. Its place lies among the paint table's words: what the cell's coordinates gain by a pixel along x and y, where pixel 0 lies, and the parts in view, each with its first tile, its size and its place in the port.
-- **Addresses.** One small pass before the others writes the products' addresses into scratch. N3's `PassTemplate::table` is to replace it.
+- **Addresses.** The products' addresses exist only while a pass is recorded, and are too many to push. The pass that composites writes them into its own table (N3's `PassTemplate::table`).
 - **Tiles that hold layers alone** are a list of their own, whose kernel goes from the front and stops at the first opaque one. Laid that way in binary32, a pixel is not bit for bit what the other tiles' order gives, so the CPU does the same for the same tiles (`lay_front_first`), and where a group or another draw is in a tile a layer is one more paint.
 - **The CPU** packs its own cells into the same words, so frames of both are compared word for word (`layers_test.cpp`, `pld-n5-compose`). `pld-n5-layer-frames` runs whole frames with their products kept as a render keeps them.
 

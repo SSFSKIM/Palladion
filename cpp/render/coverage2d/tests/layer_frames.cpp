@@ -22,6 +22,7 @@
 
 using namespace palladion;
 using namespace render::coverage2d;
+namespace cut = render::coverage2d::testing;
 
 namespace {
 double now_us() { return std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
@@ -41,10 +42,10 @@ int main(int argc, char** argv) try {
   std::vector<int> frames;
   for (std::istringstream in(argv[4]); in;)
     if (std::string f; std::getline(in, f, ',')) frames.push_back(std::stoi(f));
-  std::vector<testing::Layer> layers;
+  std::vector<cut::Layer> layers;
   std::vector<std::shared_ptr<const scene::PictureContent>> contents;
   for (int a = 5; a < argc; ++a) {
-    layers.push_back(testing::read_layer(argv[a]));
+    layers.push_back(cut::read_layer(argv[a]));
     contents.push_back(scene::make_picture_content(layers.back().draws, layers.back().groups));
   }
   const int W = layers[0].wire.width(H);
@@ -66,7 +67,7 @@ int main(int argc, char** argv) try {
         const double a = 20 * std::numbers::pi / 180 * std::sin(2 * std::numbers::pi * (t + double(k) / n)), r = .25 * size[1];
         m = {std::cos(a), std::sin(a), -std::sin(a), std::cos(a), -std::sin(a) * r, -(1 - std::cos(a)) * r};
       }
-      draws.push_back(testing::KeptScenes::layer(contents[k], m, 1, uint32_t(k + 1)));
+      draws.push_back(cut::KeptScenes::layer(contents[k], m, 1, uint32_t(k + 1)));
     }
     scene::DescriptionBuilder db;
     db.view(*layers[0].wire.frame->view);
