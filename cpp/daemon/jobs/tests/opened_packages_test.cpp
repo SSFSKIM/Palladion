@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <barrier>
 #include <filesystem>
 #include <string>
 #include <thread>
@@ -150,6 +151,7 @@ TEST_F(OpenedPackagesTest, KeepsTheLastFewWithinItsBytes) {
 TEST_F(OpenedPackagesTest, SeveralAuthorsDoNotPushOutEachOthersPackages) {
   constexpr int kAuthors = 4;
   OpenedPackages opened;
+  std::barrier together(kAuthors);
   std::vector<std::thread> authors;
   for (int a = 0; a < kAuthors; ++a)
     authors.emplace_back([&, a] {
@@ -159,10 +161,12 @@ TEST_F(OpenedPackagesTest, SeveralAuthorsDoNotPushOutEachOthersPackages) {
         opened.built(picture);
         const auto of = file("picture" + std::to_string(a), picture);
         opened.built(whole);
+        together.arrive_and_wait();  // everyone's builds are over before anyone's frame
         const auto p = opened.open(of, d);
         EXPECT_TRUE(p && p->evaluator(d) && std::ranges::equal(p->container().file, picture));
         const auto w = opened.open(file("whole" + std::to_string(a), whole), d);
         EXPECT_TRUE(w && w->evaluator(d));
+        together.arrive_and_wait();
       }
     });
   for (std::thread& t : authors) t.join();
