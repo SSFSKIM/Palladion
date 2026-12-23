@@ -583,7 +583,12 @@ bool draw_meshes(RecordContext& c, gpu::PassEncoder& e, gpu::Pipeline* pipeline,
   }
   std::vector<gpu::Pin> pins;
   if (f.residents()) pins = f.residents()->pin(c);
-  for (U draw : draws) {
+  for (std::size_t at = 0, end; at < draws.size(); at = end) {
+    const U draw = draws[at];
+    // TRIAL: draws in a row, of one mesh, are its copies: one call, which draws them in their order.
+    for (end = at + 1; end < draws.size() && draws[end] == draws[end - 1] + 1 && !v.surface(draw) && !v.surface(draws[end]) &&
+                       v.double_sided[draws[end]] == v.double_sided[draw] && f.mesh(draws[end]).place == f.mesh(draw).place;)
+      ++end;
     push.draw = draw;
     push.double_sided = v.double_sided[draw];
     if (const auto* s = v.surface(draw)) {
@@ -599,7 +604,7 @@ bool draw_meshes(RecordContext& c, gpu::PassEncoder& e, gpu::Pipeline* pipeline,
       push.indices = pin.address + mesh.index_offset;
     }
     const U indices = f.index_count(draw);
-    e.draw(pipeline, &push, sizeof push, indices);
+    e.draw(pipeline, &push, sizeof push, indices, U(end - at));
     count_draw(indices);
   }
   return true;

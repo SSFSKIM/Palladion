@@ -379,7 +379,9 @@ PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSe
   const auto& s = *desc.scene3;
   if (s.lights.size() > kMaxLights) throw std::invalid_argument("tier1.lights: more than 8 directional lights");
   // The high 16 bits of a fragment key are the draw; 0xFFFFFFFF means no draw.
-  if (s.draws.size() + s.cards.size() > 65535) throw std::invalid_argument("tier1: more than 65535 mesh and card draws");
+  // TRIAL: an opaque draw's number has 32 bits, so opaque fields may be larger.
+  const bool lists = !s.cards.empty() || std::ranges::any_of(s.draws, [](const auto& d) { return d.translucent; });
+  if (lists && s.draws.size() + s.cards.size() > 65535) throw std::invalid_argument("tier1: more than 65535 mesh and card draws");
   const auto width = settings.output_width, height = settings.output_height;
   if (!width || !height) throw std::invalid_argument("view3d: empty output extent");
   if (!s.cards.empty() && (width > 65536 || height > 65536)) throw std::invalid_argument("view3d: card anchor exceeds 16 bits");

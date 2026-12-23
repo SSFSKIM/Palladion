@@ -58,8 +58,8 @@ import palladion.gpu.bump;
     for name in ("raster", "resolve"):
         emit(name, (here / f"{name}.slang").read_text())
 
-    geom = replace(read("geometry"), "VSOut vsMesh(VSIn i, uint draw : SV_VulkanInstanceID) {", """VSOut vsMesh(uint vid : SV_VertexID) {
-    uint draw = gScene.draw;
+    geom = replace(read("geometry"), "VSOut vsMesh(VSIn i, uint draw : SV_VulkanInstanceID) {", """VSOut vsMesh(uint vid : SV_VertexID, uint copy : SV_InstanceID) {
+    uint draw = gScene.draw + copy;
     uint base = gScene.indices[vid] * 6u;
     VSIn i;
     i.pos = float3(gScene.vertices[base], gScene.vertices[base + 1], gScene.vertices[base + 2]);
