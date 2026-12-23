@@ -1084,7 +1084,8 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     extents.push_back(summary.last);
   }
   const GroupTable groups = groups_of(s.groups,places);
-  u.folds = !groups.groups.empty() || !plain;
+  // The CPU's records tell such a step from one of solid draws by the same rule (Paints::plain).
+  u.folds = !plain || std::ranges::any_of(s.groups,[](const scene::DrawGroup& g) { return g.clipped || g.isolated(); });
   const U nd = U(u.draws.size());
   if (u.folds) add_paints(groups,paints);
   u.rows = u.folds ? U(paints.size()) : nd;
