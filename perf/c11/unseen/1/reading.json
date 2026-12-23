@@ -1,0 +1,940 @@
+{
+ "cpus": 16,
+ "gpu": "NVIDIA L4, 615.71.10, [Requested functionality has been deprecated]",
+ "set": "1",
+ "shots": {
+  "accumulation": {
+   "family": "mathematics",
+   "topic": "calcab-u6c01-accumulation"
+  },
+  "fourier": {
+   "family": "mathematics",
+   "topic": "linalg-u7c01-fourier"
+  },
+  "vector_spaces": {
+   "family": "mathematics",
+   "topic": "linalg-u2c01-vector-spaces"
+  },
+  "ivt": {
+   "family": "mathematics",
+   "topic": "calcab-u1c08-ivt"
+  },
+  "orbits": {
+   "family": "science",
+   "topic": "ap1-u2c06-circular-motion-orbits"
+  },
+  "kirchhoff": {
+   "family": "science",
+   "topic": "ap2-u11c03-kirchhoff-rules"
+  },
+  "forces": {
+   "family": "science",
+   "topic": "apchem-u3c01-intermolecular-forces"
+  },
+  "rotation": {
+   "family": "science",
+   "topic": "ap1-u5c01-rotational-kinematics"
+  },
+  "saddle": {
+   "family": "3D with light",
+   "topic": "why a saddle is not a peak"
+  },
+  "hub_gear": {
+   "family": "3D with light",
+   "topic": "a bicycle's hub gear"
+  },
+  "reading_room": {
+   "family": "3D with light",
+   "topic": "a reading room at night"
+  },
+  "container_port": {
+   "family": "3D with light",
+   "topic": "a container port"
+  },
+  "cats": {
+   "family": "illustrated film",
+   "topic": "why cats land on their feet"
+  }
+ },
+ "complete": true,
+ "sizes": {
+  "1920x1080": {
+   "accumulation": {
+    "nothing": {
+     "wall_s": 5.798831260995939,
+     "plan_s": 0.350641,
+     "draw_s": 2.235649,
+     "join_s": 0.0137511,
+     "rendered": 2705,
+     "kept": 0
+    },
+    "masters": [
+     {
+      "seconds": 2.251,
+      "fps": 60.0,
+      "frames": 3187,
+      "rendered": 2705,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 2.235,
+      "fps": 60.0,
+      "frames": 3187,
+      "rendered": 2705,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ],
+    "eight_bits": {
+     "seconds": 2.146,
+     "fps": 60.0,
+     "frames": 3187,
+     "rendered": 2705,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "changed": {
+     "wall_s": 4.504207933001453,
+     "plan_s": 0.318049,
+     "draw_s": 0.9601310000000001,
+     "join_s": 0.01493,
+     "rendered": 1308,
+     "kept": 1677
+    }
+   },
+   "fourier": {
+    "nothing": {
+     "wall_s": 11.238543472019956,
+     "plan_s": 6.36491,
+     "draw_s": 3.6060999999999996,
+     "join_s": 0.0188066,
+     "rendered": 2489,
+     "kept": 0
+    },
+    "masters": [
+     {
+      "seconds": 3.65,
+      "fps": 60.0,
+      "frames": 3057,
+      "rendered": 2489,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 3.667,
+      "fps": 60.0,
+      "frames": 3057,
+      "rendered": 2489,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ],
+    "eight_bits": {
+     "seconds": 3.666,
+     "fps": 60.0,
+     "frames": 3057,
+     "rendered": 2489,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "changed": {
+     "wall_s": 7.676201315014623,
+     "plan_s": 3.81746,
+     "draw_s": 2.5746299999999995,
+     "join_s": 0.0207756,
+     "rendered": 2489,
+     "kept": 0
+    }
+   },
+   "vector_spaces": {
+    "nothing": {
+     "wall_s": 3.638426346995402,
+     "plan_s": 0.175942,
+     "draw_s": 1.6779279999999999,
+     "join_s": 0.0187741,
+     "rendered": 2926,
+     "kept": 0
+    },
+    "masters": [
+     {
+      "seconds": 1.7,
+      "fps": 60.0,
+      "frames": 3432,
+      "rendered": 2926,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 1.709,
+      "fps": 60.0,
+      "frames": 3432,
+      "rendered": 2926,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ],
+    "eight_bits": {
+     "seconds": 1.648,
+     "fps": 60.0,
+     "frames": 3432,
+     "rendered": 2926,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "changed": {
+     "wall_s": 2.677332007995574,
+     "plan_s": 0.234534,
+     "draw_s": 0.661631,
+     "join_s": 0.0178889,
+     "rendered": 775,
+     "kept": 2733
+    }
+   },
+   "ivt": {
+    "failed": "out failed: error PLOT_UNRESOLVED: frame 675, node 198: its curve was not resolved within the sampling limits at t = 7938000000 Flicks (Narrow the curve's parameter range, or plot a smoother function (an oscillation's envelope, a staircase as a few explicit pieces).)\nerror PLOT_UNRESOLVED: frame 675, node 199: its curve was not resolved within the sampling limits at t = 7938000000 Flicks (Narrow the curve's parameter range, or plot a smoother function (an oscillation's envelope, a staircase as a few explicit pieces).)\nerror PLOT_UNRESOLVED: frame 1158, node 31: its curve was not resolved within the sampling limits at t = 13618080000 Flicks (Narrow the curve's parameter range, or plot a smoother function (an oscillation's envelope, a staircase as a few explicit pieces).)\nerror PLOT_UNRESOLVED: frame 1158, node 32: its curve was not resolved within the sampling limits at t = 13618080000 Flicks (Narrow the curve's parameter range, or plot a smoother function (an oscillation's envelope, a staircase as a few explicit pieces).)\npalladion: failed: /home/ubuntu/.local/share/palladion-c11-unseen/1080.2/1920x1080/ivt/out\n"
+   },
+   "orbits": {
+    "nothing": {
+     "wall_s": 11.300496298004873,
+     "plan_s": 2.88488,
+     "draw_s": 5.404319999999999,
+     "join_s": 0.0260605,
+     "rendered": 3238,
+     "kept": 0
+    },
+    "masters": [
+     {
+      "seconds": 5.531,
+      "fps": 60.0,
+      "frames": 3238,
+      "rendered": 3238,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 5.564,
+      "fps": 60.0,
+      "frames": 3238,
+      "rendered": 3238,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ],
+    "eight_bits": {
+     "seconds": 5.58,
+     "fps": 60.0,
+     "frames": 3238,
+     "rendered": 3238,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "changed": {
+     "wall_s": 11.664272957015783,
+     "plan_s": 3.08529,
+     "draw_s": 5.47644,
+     "join_s": 0.0337058,
+     "rendered": 3238,
+     "kept": 0
+    }
+   },
+   "kirchhoff": {
+    "nothing": {
+     "wall_s": 57.82726394801284,
+     "plan_s": 0.373187,
+     "draw_s": 55.798213,
+     "join_s": 0.0535665,
+     "rendered": 3391,
+     "kept": 0
+    },
+    "masters": [
+     {
+      "seconds": 40.392,
+      "fps": 60.0,
+      "frames": 3477,
+      "rendered": 3391,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 40.697,
+      "fps": 60.0,
+      "frames": 3477,
+      "rendered": 3391,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ],
+    "eight_bits": {
+     "seconds": 39.99,
+     "fps": 60.0,
+     "frames": 3477,
+     "rendered": 3391,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "changed": {
+     "wall_s": 17.92828940099571,
+     "plan_s": 0.382494,
+     "draw_s": 15.970106,
+     "join_s": 0.0603794,
+     "rendered": 1208,
+     "kept": 2269
+    }
+   },
+   "forces": {
+    "nothing": {
+     "wall_s": 40.7104985039914,
+     "plan_s": 0.35244,
+     "draw_s": 8.50938,
+     "join_s": 0.156041,
+     "rendered": 3359,
+     "kept": 0
+    },
+    "masters": [
+     {
+      "seconds": 8.51,
+      "fps": 60.0,
+      "frames": 3359,
+      "rendered": 3359,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 8.479,
+      "fps": 60.0,
+      "frames": 3359,
+      "rendered": 3359,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ],
+    "eight_bits": {
+     "seconds": 8.772,
+     "fps": 60.0,
+     "frames": 3359,
+     "rendered": 3359,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "changed": {
+     "wall_s": 42.158924638992175,
+     "plan_s": 0.411109,
+     "draw_s": 9.026441,
+     "join_s": 0.189286,
+     "rendered": 3437,
+     "kept": 156
+    }
+   },
+   "rotation": {
+    "nothing": {
+     "wall_s": 4.875779891008278,
+     "plan_s": 0.405085,
+     "draw_s": 1.8760350000000001,
+     "join_s": 0.0179412,
+     "rendered": 2469,
+     "kept": 0
+    },
+    "masters": [
+     {
+      "seconds": 1.825,
+      "fps": 60.0,
+      "frames": 2961,
+      "rendered": 2469,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 1.8,
+      "fps": 60.0,
+      "frames": 2961,
+      "rendered": 2469,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ],
+    "eight_bits": {
+     "seconds": 1.816,
+     "fps": 60.0,
+     "frames": 2961,
+     "rendered": 2469,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "changed": {
+     "wall_s": 4.905940561991883,
+     "plan_s": 0.473039,
+     "draw_s": 1.800021,
+     "join_s": 0.0203298,
+     "rendered": 2469,
+     "kept": 0
+    }
+   },
+   "saddle": {
+    "nothing": {
+     "wall_s": 36.940579381014686,
+     "plan_s": 2.30532,
+     "draw_s": 17.31998,
+     "join_s": 0.0470578,
+     "rendered": 3480,
+     "kept": 0
+    },
+    "masters": [
+     {
+      "seconds": 15.37,
+      "fps": 60.0,
+      "frames": 3480,
+      "rendered": 3480,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 15.108,
+      "fps": 60.0,
+      "frames": 3480,
+      "rendered": 3480,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ],
+    "eight_bits": {
+     "seconds": 15.018,
+     "fps": 60.0,
+     "frames": 3480,
+     "rendered": 3480,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "changed": {
+     "wall_s": 35.715480298007606,
+     "plan_s": 2.40827,
+     "draw_s": 15.500829999999999,
+     "join_s": 0.0563071,
+     "rendered": 3600,
+     "kept": 0
+    }
+   },
+   "hub_gear": {
+    "nothing": {
+     "wall_s": 17.10278368400759,
+     "plan_s": 0.372179,
+     "draw_s": 12.837721,
+     "join_s": 0.153715,
+     "rendered": 3258,
+     "kept": 0
+    },
+    "masters": [
+     {
+      "seconds": 12.549,
+      "fps": 60.0,
+      "frames": 3258,
+      "rendered": 3258,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 12.271,
+      "fps": 60.0,
+      "frames": 3258,
+      "rendered": 3258,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ],
+    "eight_bits": {
+     "seconds": 11.894,
+     "fps": 60.0,
+     "frames": 3258,
+     "rendered": 3258,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "changed": {
+     "wall_s": 16.801828651019605,
+     "plan_s": 0.427352,
+     "draw_s": 12.268348,
+     "join_s": 0.183836,
+     "rendered": 3408,
+     "kept": 0
+    }
+   },
+   "reading_room": {
+    "nothing": {
+     "wall_s": 54.14307622300112,
+     "plan_s": 0.746639,
+     "draw_s": 36.297961,
+     "join_s": 0.122277,
+     "rendered": 3360,
+     "kept": 0
+    },
+    "masters": [
+     {
+      "seconds": 35.18,
+      "fps": 60.0,
+      "frames": 3360,
+      "rendered": 3360,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 35.006,
+      "fps": 60.0,
+      "frames": 3360,
+      "rendered": 3360,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ],
+    "eight_bits": {
+     "seconds": 34.906,
+     "fps": 60.0,
+     "frames": 3360,
+     "rendered": 3360,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "changed": {
+     "wall_s": 52.997328199999174,
+     "plan_s": 1.2223,
+     "draw_s": 30.266099999999998,
+     "join_s": 0.145937,
+     "rendered": 2880,
+     "kept": 480
+    }
+   },
+   "container_port": {
+    "nothing": {
+     "wall_s": 113.27951760301949,
+     "plan_s": 1.31099,
+     "draw_s": 63.112010000000005,
+     "join_s": 0.166366,
+     "rendered": 3420,
+     "kept": 0
+    },
+    "masters": [
+     {
+      "seconds": 53.527,
+      "fps": 60.0,
+      "frames": 3420,
+      "rendered": 3420,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 54.107,
+      "fps": 60.0,
+      "frames": 3420,
+      "rendered": 3420,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ],
+    "eight_bits": {
+     "seconds": 53.754,
+     "fps": 60.0,
+     "frames": 3420,
+     "rendered": 3420,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "changed": {
+     "wall_s": 107.14843121601734,
+     "plan_s": 1.36646,
+     "draw_s": 56.78883999999999,
+     "join_s": 0.204901,
+     "rendered": 3600,
+     "kept": 0
+    }
+   },
+   "cats": {
+    "nothing": {
+     "wall_s": 112.99844203499379,
+     "plan_s": 0.646862,
+     "draw_s": 110.648138,
+     "join_s": 0.0586994,
+     "rendered": 4386,
+     "kept": 0
+    },
+    "masters": [
+     {
+      "seconds": 115.506,
+      "fps": 60.0,
+      "frames": 4386,
+      "rendered": 4386,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 107.634,
+      "fps": 60.0,
+      "frames": 4386,
+      "rendered": 4386,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ],
+    "eight_bits": {
+     "seconds": 107.512,
+     "fps": 60.0,
+     "frames": 4386,
+     "rendered": 4386,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "changed": {
+     "wall_s": 4.075251073983964,
+     "plan_s": 0.125814,
+     "draw_s": 2.229556,
+     "join_s": 0.0741637,
+     "rendered": 624,
+     "kept": 4386
+    }
+   }
+  },
+  "3840x2160": {
+   "accumulation": {
+    "first": {
+     "seconds": 5.994,
+     "fps": 60.0,
+     "frames": 3187,
+     "rendered": 2705,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "masters": [
+     {
+      "seconds": 5.262,
+      "fps": 60.0,
+      "frames": 3187,
+      "rendered": 2705,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 5.288,
+      "fps": 60.0,
+      "frames": 3187,
+      "rendered": 2705,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ]
+   },
+   "fourier": {
+    "first": {
+     "seconds": 12.828,
+     "fps": 60.0,
+     "frames": 3057,
+     "rendered": 2489,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "masters": [
+     {
+      "seconds": 6.569,
+      "fps": 60.0,
+      "frames": 3057,
+      "rendered": 2489,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 6.538,
+      "fps": 60.0,
+      "frames": 3057,
+      "rendered": 2489,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ]
+   },
+   "vector_spaces": {
+    "first": {
+     "seconds": 5.603,
+     "fps": 60.0,
+     "frames": 3432,
+     "rendered": 2926,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "masters": [
+     {
+      "seconds": 5.367,
+      "fps": 60.0,
+      "frames": 3432,
+      "rendered": 2926,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 5.364,
+      "fps": 60.0,
+      "frames": 3432,
+      "rendered": 2926,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ]
+   },
+   "ivt": {
+    "failed": "no video: error PLOT_UNRESOLVED: frame 675, node 198: its curve was not resolved within the sampling limits at t = 7938000000 Flicks (Narrow the curve's parameter range, or plot a smoother function (an oscillation's envelope, a staircase as a few explicit pieces).)\nerror PLOT_UNRESOLVED: frame 675, node 199: its curve was not resolved within the sampling limits at t = 7938000000 Flicks (Narrow the curve's parameter range, or plot a smoother function (an oscillation's envelope, a staircase as a few explicit pieces).)\nerror PLOT_UNRESOLVED: frame 1158, node 31: its curve was not resolved within the sampling limits at t = 13618080000 Flicks (Narrow the curve's parameter range, or plot a smoother function (an oscillation's envelope, a staircase as a few explicit pieces).)\nerror PLOT_UNRESOLVED: frame 1158, node 32: its curve was not resolved within the sampling limits at t = 13618080000 Flicks (Narrow the curve's parameter range, or plot a smoother function (an oscillation's envelope, a staircase as a few explicit pieces).)\n"
+   },
+   "orbits": {
+    "first": {
+     "seconds": 16.806,
+     "fps": 60.0,
+     "frames": 3238,
+     "rendered": 3238,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "masters": [
+     {
+      "seconds": 14.057,
+      "fps": 60.0,
+      "frames": 3238,
+      "rendered": 3238,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 13.96,
+      "fps": 60.0,
+      "frames": 3238,
+      "rendered": 3238,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ]
+   },
+   "kirchhoff": {
+    "first": {
+     "seconds": 39.782,
+     "fps": 60.0,
+     "frames": 3477,
+     "rendered": 3391,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "masters": [
+     {
+      "seconds": 38.818,
+      "fps": 60.0,
+      "frames": 3477,
+      "rendered": 3391,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 39.253,
+      "fps": 60.0,
+      "frames": 3477,
+      "rendered": 3391,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ]
+   },
+   "forces": {
+    "first": {
+     "seconds": 19.717,
+     "fps": 60.0,
+     "frames": 3359,
+     "rendered": 3359,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "masters": [
+     {
+      "seconds": 19.032,
+      "fps": 60.0,
+      "frames": 3359,
+      "rendered": 3359,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 18.898,
+      "fps": 60.0,
+      "frames": 3359,
+      "rendered": 3359,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ]
+   },
+   "rotation": {
+    "first": {
+     "seconds": 5.905,
+     "fps": 60.0,
+     "frames": 2961,
+     "rendered": 2468,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "masters": [
+     {
+      "seconds": 5.358,
+      "fps": 60.0,
+      "frames": 2961,
+      "rendered": 2468,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 5.359,
+      "fps": 60.0,
+      "frames": 2961,
+      "rendered": 2468,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ]
+   },
+   "saddle": {
+    "first": {
+     "seconds": 43.733,
+     "fps": 60.0,
+     "frames": 3480,
+     "rendered": 3480,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "masters": [
+     {
+      "seconds": 37.747,
+      "fps": 60.0,
+      "frames": 3480,
+      "rendered": 3480,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 37.524,
+      "fps": 60.0,
+      "frames": 3480,
+      "rendered": 3480,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ]
+   },
+   "hub_gear": {
+    "first": {
+     "seconds": 38.827,
+     "fps": 60.0,
+     "frames": 3258,
+     "rendered": 3258,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "masters": [
+     {
+      "seconds": 35.365,
+      "fps": 60.0,
+      "frames": 3258,
+      "rendered": 3258,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 35.325,
+      "fps": 60.0,
+      "frames": 3258,
+      "rendered": 3258,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ]
+   },
+   "reading_room": {
+    "first": {
+     "seconds": 113.676,
+     "fps": 60.0,
+     "frames": 3360,
+     "rendered": 3360,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "masters": [
+     {
+      "seconds": 111.148,
+      "fps": 60.0,
+      "frames": 3360,
+      "rendered": 3360,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 111.125,
+      "fps": 60.0,
+      "frames": 3360,
+      "rendered": 3360,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ]
+   },
+   "container_port": {
+    "first": {
+     "seconds": 37.701,
+     "fps": 60.0,
+     "frames": 3420,
+     "rendered": 3420,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "masters": [
+     {
+      "seconds": 35.309,
+      "fps": 60.0,
+      "frames": 3420,
+      "rendered": 3420,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 35.266,
+      "fps": 60.0,
+      "frames": 3420,
+      "rendered": 3420,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ]
+   },
+   "cats": {
+    "first": {
+     "seconds": 466.532,
+     "fps": 60.0,
+     "frames": 4386,
+     "rendered": 4386,
+     "renderer": "loop",
+     "loop_refused": null
+    },
+    "masters": [
+     {
+      "seconds": 462.772,
+      "fps": 60.0,
+      "frames": 4386,
+      "rendered": 4386,
+      "renderer": "loop",
+      "loop_refused": null
+     },
+     {
+      "seconds": 462.827,
+      "fps": 60.0,
+      "frames": 4386,
+      "rendered": 4386,
+      "renderer": "loop",
+      "loop_refused": null
+     }
+    ]
+   }
+  }
+ },
+ "commits": {
+  "1920x1080": "53e7be9fa045e4fe212e4153cd2e8a753b459d56",
+  "3840x2160": "53e7be9fa045e4fe212e4153cd2e8a753b459d56"
+ }
+}

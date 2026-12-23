@@ -158,13 +158,14 @@ def against(task):
             return dict(frame=at, height=h, refused=Path(e.cmd[0]).name)
 
 
-def pictures(directory, jobs):
+def pictures(directory, jobs, names=None):
     """Six moments of each package at each size, drawn as renderer_quality.py draws them."""
     from . import renderer_quality as quality
     record, tasks = json.loads((directory/"reading.json").read_text()), []
+    names = names or list(record["shots"])
     for size, rows in record["sizes"].items():
         for name, row in rows.items():
-            if len(row.get("masters", ())) == 2:
+            if name in names and len(row.get("masters", ())) == 2:
                 for i, (package, first, end, start) in enumerate(parts(directory/size/name/"written", row["masters"][0]["frames"])):
                     tasks += [(name, (directory/size/name, package, first+m, start+m, row["masters"][0]["fps"], int(size.split("x")[1])))
                               for m in quality.moments(f"{name}/{i}", end-first)]
@@ -172,8 +173,8 @@ def pictures(directory, jobs):
         done = list(zip((n for n, _ in tasks), pool.map(against, [t for _, t in tasks])))
     size = min(record["sizes"])
     rows = [dict(shot=n, rows=[r for m, r in done if m == n],
-                 package_bytes=sum(p.stat().st_size for p in (directory/size/n/"written").rglob("*") if p.is_file())) for n in record["shots"]]
-    (directory/"pictures.json").write_text(json.dumps(rows, sort_keys=True) + "\n")
+                 package_bytes=sum(p.stat().st_size for p in (directory/size/n/"written").rglob("*") if p.is_file())) for n in names]
+    (directory/f"pictures-{names[0]}.json").write_text(json.dumps(rows, sort_keys=True) + "\n")
 
 
 def accuracy(record, pictures, size):
@@ -213,10 +214,10 @@ def pack(which, directories):
     record["commits"] = {size: r["commit"] for r in found for size in r["sizes"]}
     del record["commit"]
     (SETS/which/"reading.json").write_text(json.dumps(record, indent=1) + "\n")
-    seen = [json.loads((d/"pictures.json").read_text()) for d in directories if (d/"pictures.json").exists()]
+    seen = [json.loads(p.read_text()) for d in directories for p in sorted(d.glob("pictures-*.json"))]
     if seen:
         rows = [dict(shot=n, rows=[r for part in seen for s in part if s["shot"] == n for r in s["rows"]],
-                     package_bytes=max(s["package_bytes"] for part in seen for s in part if s["shot"] == n)) for n in record["shots"]]
+                     package_bytes=max((s["package_bytes"] for part in seen for s in part if s["shot"] == n), default=0)) for n in record["shots"]]
         (SETS/which/"pictures.json").write_text(json.dumps(rows, sort_keys=True, separators=(",", ":")) + "\n")
 
 
@@ -286,6 +287,7 @@ if __name__ == "__main__":
     p = sub.add_parser("pictures", help="untimed: a reading's flat pictures against the exact area")
     p.add_argument("directory", type=Path)
     p.add_argument("--jobs", type=int, default=6)
+    p.add_argument("--shots", nargs="+", help="only these, where a reading's files are on two machines")
     p = sub.add_parser("pack", help="readings of one tree as the set's record")
     p.add_argument("set")
     p.add_argument("directories", type=Path, nargs="+")
@@ -298,7 +300,7 @@ if __name__ == "__main__":
     elif args.command == "read":
         read(args.set, args.directory.resolve(), args.sizes, args.shots)
     elif args.command == "pictures":
-        pictures(args.directory.resolve(), args.jobs)
+        pictures(args.directory.resolve(), args.jobs, args.shots)
     elif args.command == "pack":
         pack(args.set, args.directories)
     else:
