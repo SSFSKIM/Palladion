@@ -36,17 +36,18 @@ of Python to its exit, with the video, its sound and its captions in place.
 
 | Seconds, 4K | old renderer, one scene | 46th landing | 47th | 47th, a list of shots |
 |---|---:|---:|---:|---:|
-| from nothing | 266.4 | 42.8 | 20.7 | 24.4 |
-| one shot's picture edited, median of the eleven | 50.0 | 14.2 | 9.1 | 6.0 |
-| the quickest of them | 43.7 | 13.3 | 8.7 | 5.2 |
-| the slowest | 71.6 | 17.5 | 10.7 | 13.1 |
-| one shot a second longer | – | – | – | 8.7 |
-| one line spoken in other words | – | – | – | 8.4 |
-| nothing changed | 40.1 | 10.7 | 8.2 | 4.9 |
+| from nothing | 266.4 | 42.8 | 29.8 | 24.4 |
+| one shot's picture edited, median of the eleven | 50.0 | 14.2 | 10.6 | 6.0 |
+| the quickest of them | 43.7 | 13.3 | 10.1 | 5.1 |
+| the slowest | 71.6 | 17.5 | 13.1 | 9.3 |
+| one shot a second longer | – | – | 13.0 | 8.7 |
+| one line spoken in other words | – | – | 12.5 | 8.4 |
+| nothing changed | 40.1 | 10.7 | 9.2 | 4.7 |
 
 [Record](film-files.json), and the commit of each sitting in it: an NVIDIA L4
-host with 16 CPUs, hardware HEVC, a warm daemon, one take of each row,
-2026-12-22 and 23. The old renderer's are from before the forty-sixth landing. The
+host with 16 CPUs, hardware HEVC, a warm daemon, 2026-12-22 and 23. One take of
+each row; the list's at 4K, taken while others built programs on the host, are the
+quickest of three. The old renderer's are from before the forty-sixth landing. The
 47th's are from its branch, not from the landing itself.
 
 - **The list saves 5 s,** at every edit and from nothing. 3.8 of them are time that no
