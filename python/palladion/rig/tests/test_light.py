@@ -81,6 +81,15 @@ def test_the_kept_numbers_give_the_border_back():
     assert abs(most - .015) < 1e-9
 
 
+def test_what_is_read_changes_as_its_slope_says():
+    l = lights([disc(150, 100, 60)], BOX, softness=.1)
+    x, y, e = np.array([.4, .9, 1.7, 2.2]), np.array([.3, 1.1, 1.4, .6]), 1e-5
+    d, gx, gy, s = l.read(x, y)
+    assert np.allclose((l.read(x + e, y)[0] - l.read(x - e, y)[0]) / (2 * e), gx, atol=1e-6)
+    assert np.allclose((l.read(x, y + e)[0] - l.read(x, y - e)[0]) / (2 * e), gy, atol=1e-6)
+    assert np.allclose(s, .1) and np.allclose(l.read([-5, 0], [1, 1])[0], l.read([0, 0], [1, 1])[0])
+
+
 def test_an_offset_lets_the_light_swell():
     l = lights([disc(150, 100, 50)], BOX, softness=.02)
     areas = [seen(l, (1,), offset=o).sum() for o in (0, -.1, .1)]

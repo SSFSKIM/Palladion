@@ -188,15 +188,22 @@ def distances(share: np.ndarray, own: np.ndarray | None = None, softness=1.0, bl
     return window * unstep(_blurred(c * w, sigma) / _blurred(w, sigma))
 
 
-def _basis(n: int, cells: int, at=None) -> np.ndarray:
-    """Quadratic B-splines, one a cell of [0, n), read at the pixels' centres; past an end the last cell goes on."""
-    x = (np.arange(n) + .5 if at is None else np.asarray(at, float)) * cells / n
-    x = np.clip(x, -.5, cells + .5)
-    t = np.abs(x[:, None] - (np.arange(-1, cells + 1) + .5))
-    b = np.where(t < .5, .75 - t * t, np.where(t < 1.5, .5 * (1.5 - t) ** 2, 0))
-    b[:, 1] += b[:, 0]
-    b[:, -2] += b[:, -1]
-    return b[:, 1:-1]
+def _nine(n: int, x: np.ndarray):
+    """The three cells of n around each place x (in cells, 0 to n), what each counts for, and how that changes along x; past
+    an end the last cell goes on."""
+    x = np.clip(x, 0, n)
+    i = np.minimum(np.floor(x), n - 1)
+    u = x - i
+    cells = np.clip(i[:, None].astype(int) + (-1, 0, 1), 0, n - 1)
+    return cells, np.stack([(1 - u) ** 2 / 2, .75 - (u - .5) ** 2, u * u / 2], 1), np.stack([u - 1, 1 - 2 * u, u], 1)
+
+
+def _fit(n: int, cells: int) -> np.ndarray:
+    """What takes n pixels' values to the coefficients of the quadratic B-spline nearest them, one a cell."""
+    at, share, _ = _nine(cells, (np.arange(n) + .5) * cells / n)
+    b = np.zeros((n, cells))
+    np.add.at(b, (np.arange(n)[:, None], at), share)
+    return np.linalg.pinv(b)
 
 
 @dataclass(frozen=True)
@@ -221,11 +228,11 @@ class Lights:
         """At the points (x, y), for each place of the lamp: distance, its slope along x and along y, and softness."""
         (x0, y0, x1, y1), (_, h, w) = self.box, self.distance.shape
         c, r = (np.asarray(x, float) - x0) / (x1 - x0) * w, (y1 - np.asarray(y, float)) / (y1 - y0) * h
-        e = 1e-4
-        bx, by, dx, dy = _basis(w, w, c), _basis(h, h, r), _basis(w, w, c + e) - _basis(w, w, c - e), _basis(h, h, r + e) - _basis(h, h, r - e)
-        f = lambda v, a, b: np.einsum("pr,krc,pc->kp", a, v, b, optimize=True)  # noqa: E731
-        d = self.distance
-        return f(d, by, bx), f(d, by, dx) * w / (2 * e * (x1 - x0)), -f(d, dy, bx) * h / (2 * e * (y1 - y0)), f(self.softness, by, bx)
+        i, a, da = _nine(h, r)
+        j, b, db = _nine(w, c)
+        near, soft = (v[:, i[:, :, None], j[:, None, :]] for v in (self.distance, self.softness))
+        f = lambda v, p, q: np.einsum("kprc,pr,pc->kp", v, p, q, optimize=True)  # noqa: E731
+        return f(near, a, b), f(near, a, db) * w / (x1 - x0), -f(near, da, b) * h / (y1 - y0), f(soft, a, b)
 
     def depth(self, x, y, weights, *, offset: float = 0.0, softness: float = 0.0) -> np.ndarray:
         """How deep in the border each point (x, y) lies, with the lamp's places so mixed: the paint's t."""
@@ -264,7 +271,7 @@ def lights(shares: Sequence[np.ndarray], box: Sequence[float], *, own: np.ndarra
     a, b, c, d = max(ys[0] - edge, 0), min(ys[-1] + 1 + edge, h), max(xs[0] - edge, 0), min(xs[-1] + 1 + edge, w)
     cut, (rows, columns) = (slice(a, b), slice(c, d)), (b - a, d - c)
     down, across = max(3, int(np.ceil(rows / cell))), max(3, int(np.ceil(columns / cell)))
-    fit = np.linalg.pinv(_basis(rows, down)), np.linalg.pinv(_basis(columns, across)).T
+    fit = _fit(rows, down), _fit(columns, across).T
     mine, far, near = own[cut], [], []
     for share, soft in zip(shares, each):
         share = share[cut]
