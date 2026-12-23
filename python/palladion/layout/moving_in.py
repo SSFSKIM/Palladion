@@ -15,7 +15,7 @@ import numpy as np
 from palladion import expr as X
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.animate import PLACED_AGAIN
-from palladion.mobject.copying import UNSEEN
+from palladion.mobject.copying import shadowing
 from palladion.mobject.frame import add, linear_of
 from palladion.mobject.membership import scene_affine, scene_linear
 from palladion.mobject.typeset import Typeset
@@ -81,11 +81,8 @@ def _boxes(parts) -> list:
 
 def _settle(real, before: list, area, align, breaks) -> Placed:
     """Places a copy as it stands now, after the chain's calls so far, and tells the motion there."""
-    token = UNSEEN.set(True)
-    try:
+    with shadowing():
         copy = real.copy()
-    finally:
-        UNSEEN.reset(token)
     # Of a container what it holds: its own box is the area's width, which nothing draws.
     family, drawn = copy.get_family(), [p for p in pieces(copy) if not isinstance(p, _Container)]
     then = _boxes(drawn)

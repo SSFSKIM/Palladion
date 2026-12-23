@@ -50,7 +50,6 @@ from palladion.mobject import manim_math as mm
 from palladion.mobject.handle import Mobject
 from palladion.mobject.handle import family_nodes
 from palladion.mobject.membership import members_now, owner_of
-from palladion.mobject.slots import to_slot
 
 from . import members as _members
 from . import reach as _reach
@@ -398,7 +397,7 @@ def adopt(container, calls):
     for kwargs, checked in writes:
         kwargs.update(checked)
     # An item out of the flow on the base that a pose puts in it has the slot of that pose from the start.
-    slots = [to_slot(x) for x, on in known.values() if on and any(x is h for h in items)
+    slots = [container._slotted(x, True) for x, on in known.values() if on and any(x is h for h in items)
              and not flowing(container._item_node(x))]
     slots = [undo for undo in slots if undo is not None]
 

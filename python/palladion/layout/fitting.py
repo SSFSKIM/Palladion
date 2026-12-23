@@ -391,6 +391,7 @@ class _Stack:
             raise ValueError(f"place({self.name}): a turned or stretched container cannot take the area's width: "
                              "place it first, then turn it")
         self.subject = f"the size of {self.name} in its area"
+        mob._refit()
         mob._guard(self.subject)
         measure.solve(mob, self.subject)  # what the layout refuses is refused before anything changes
         if mob.node.width is None or mob.__dict__.get("_area_width"):
@@ -668,23 +669,28 @@ def _kept_room(mob) -> np.ndarray:
     return np.concatenate([boxes[:, :2].min(axis=0), boxes[:, 2:].max(axis=0)])
 
 
-def _check_numbers(mob, site, who: str | None = None) -> None:
+def check_start(number, who: str) -> None:
+    """Refuses a number whose value at the start only the build knows."""
+    if number._start_value(number.get_value()) is None:  # `.live` of something: no box of it is a number
+        raise ValueError(
+            f"{who}: {label(number)} follows what another object draws (`.live`), so how wide "
+            "it starts is not known here. Write the line as P.Readout(\"words \", P.DecimalNumber(value, "
+            "value_range=(low, high)), \" words\"), which keeps the room of the widest value and stands still")
+
+
+def _check_numbers(mob, site, who: str | None = None, is_live=_is_live) -> None:
     """Refuses a number that would grow over what stands beside it in `mob`, and says of one
     that gives no range that no room is kept for it."""
     from .ink import pieces
 
-    live = [h for h in mob.get_family() if _is_live(h)]
+    live = [h for h in mob.get_family() if is_live(h)]
     if not live:
         return
     for n in live:
-        if n._start_value(n.get_value()) is None:  # `.live` of something: no box of it is a number
-            raise ValueError(
-                f"{who or f'place({label(mob)})'}: {label(n)} follows what another object draws (`.live`), so how wide "
-                "it starts is not known here. Write the line as P.Readout(\"words \", P.DecimalNumber(value, "
-                "value_range=(low, high)), \" words\"), which keeps the room of the widest value and stands still")
+        check_start(n, who or f"place({label(mob)})")
     parts = pieces(mob)
     for n in parts:
-        if not _is_live(n):
+        if not is_live(n):
             continue
         if n.value_range is None:
             _warn(site, f"{label(n)} changes, and room is kept only for the value it starts at: say how far it goes, "
@@ -694,7 +700,7 @@ def _check_numbers(mob, site, who: str | None = None) -> None:
         for other in parts:
             if other is n:
                 continue
-            box = _grown(other) if _is_live(other) and other.value_range is not None else _box(other)
+            box = _grown(other) if is_live(other) and other.value_range is not None else _box(other)
             if _overlap(most, box) and not _overlap(now, _box(other)):
                 raise ValueError(
                     f"{who or f'place({label(mob)})'}: {label(n)} is {now[2] - now[0]:.2f} wide and grows to {most[2] - most[0]:.2f} "

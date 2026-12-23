@@ -10,8 +10,8 @@ the corresponding copies.
 
 from __future__ import annotations
 
+import contextlib
 import weakref
-from contextvars import ContextVar
 
 import numpy as np
 
@@ -22,11 +22,6 @@ from .stepping import CALL
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
-
-
-# Set while a copy is made that nothing draws, to be read and thrown away: a number that follows a value
-# lends itself to it (`DecimalNumber._copy_refusal`).
-UNSEEN: ContextVar = ContextVar("palladion_unseen_copy", default=False)
 
 
 def copy_node(node: Node, memo: dict) -> Node:
@@ -78,6 +73,18 @@ def _copy_value(v, memo: dict):
     return v
 
 
+SHADOW = [0]  # > 0 while a copy is made that nothing draws, to be read and thrown away: a copy no author has
+
+
+@contextlib.contextmanager
+def shadowing():
+    SHADOW[0] += 1
+    try:
+        yield
+    finally:
+        SHADOW[0] -= 1
+
+
 def copy_handle(handle, memo: dict):
     _prepare(handle, memo)
     return _copy_handle(handle, memo)
@@ -89,6 +96,9 @@ def _prepare(handle, memo: dict, family=None):
         call.refuse_copy(handle)
     if family is None:
         family = _handles(handle)
+    for h in family:
+        if (keep := getattr(h, "keep_room", None)) is not None:
+            keep()  # the room of an item that changes, as its copy is laid out in it
     if memo:
         _share_declarations(family, memo)
     _copy_top_nodes(family, memo)
@@ -201,7 +211,7 @@ def copy_placed(handle, memo: dict | None = None, *, family=None):
                 if item:  # an item again, in the copy of its container
                     copy_slot(back, orig, shifted(orig))
             continue
-        if o is None or id(o) in memo:
+        if o is None or id(o) in memo or id(orig) not in memo:  # not in it: a part of what a Transform replaced
             continue
         A, b = scene_affine(orig)
         item, new_item = isinstance(o, LayoutOwner), memo[id(orig)]

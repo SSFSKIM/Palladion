@@ -424,29 +424,38 @@ class _ShadowUnavailable(Exception):
     """A handle cannot stand in an independent snapshot of this play."""
 
 
-@contextlib.contextmanager
-def _unseen():
-    """Copies made here are read, never drawn: a number that follows a value lends itself to one."""
-    from palladion.mobject.copying import UNSEEN
+def _following(h, *, whole: bool = False) -> list:
+    """The numbers in `h` that follow a value, whose box a shadow gives at the value they start with: those
+    the box of `h` goes by (a `Readout` and a layout are rooms, which no value changes), or `whole`, all."""
+    from palladion.mobject.owner import LayoutOwner
+    from palladion.tex.numbers import DecimalNumber
 
-    token = UNSEEN.set(True)
-    try:
-        yield
-    finally:
-        UNSEEN.reset(token)
+    out, stack, seen = [], [h], set()
+    while stack:
+        x = stack.pop()
+        if id(x) in seen:
+            continue
+        seen.add(id(x))
+        if isinstance(x, DecimalNumber) and x.value_tracker is not None:
+            out.append(x)
+        elif whole or not (isinstance(x, LayoutOwner) or getattr(x, "KEEPS_ROOM", False) and not getattr(x, "LAYS_OUT", False)):
+            stack.extend(x._placed_members())
+    return out
 
 
-def _shadow_family(h):
-    # Check before copying any member into the shared memo. Catching
-    # _copied() afterwards could leave a partial answer for another play.
+def _shadow_family(h) -> list:
+    """What a shadow of `h` copies. A number that follows a value has declared its digits by then: its
+    shadow shares the stores that place them, which the number itself makes."""
     from palladion.mobject.copying import _handles
 
-    family = _handles(h)
-    for member in family:
-        refusal = getattr(type(member), "_copy_refusal", None)
-        if refusal is not None and (why := refusal(member)):
-            raise _ShadowUnavailable(why)
-    return family
+    if numbers := _following(h, whole=True):
+        for x in numbers:
+            x._declare()
+    return _handles(h)
+
+
+def _no_shadow(numbers) -> _ShadowUnavailable:
+    return _ShadowUnavailable(numbers[0]._copy_refusal())
 
 
 class ScriptState:
@@ -469,6 +478,9 @@ class ScriptState:
         # id(layout container) -> why an item's is not. Its other items keep their slots, so
         # only a read of the container itself is refused for it.
         self.item_unknown: dict[int, _Unknown] = {}
+        # id(a number that follows a value) -> why its box is not known: a play moved it, and its shadow
+        # shows the value it starts with (`_following`). The rest of what the play moved is known.
+        self.following: dict[int, _Unknown] = {}
         self.updated: dict[int, int] = {}  # id(real) -> the play an `AddUpdater` attached it at
         self.replaced: dict[int, _Unknown] = {}  # datasets invalidated by a drawing replacement
         self.worn: dict[int, int] = {}  # id(source) whose shadow is a copy of its target -> the play that made it one
@@ -485,11 +497,11 @@ class ScriptState:
         got = self.memo.get(id(h))
         if got is not None and _is_handle(got):
             return got
-        from palladion.mobject.copying import copy_placed
+        from palladion.mobject.copying import copy_placed, shadowing
         from palladion.mobject.plain_reads import Off
 
         top = _top(h)
-        with Off(), _unseen():  # a copy reads what the objects hold, never the script's state
+        with Off(), shadowing():  # a copy reads what the objects hold, never the script's state
             family = _shadow_family(top)
             # A selection can hold just one child of a transformed owner.
             # Keep that owner's frame: lowered writes are child-local, not
@@ -1388,10 +1400,15 @@ class ScriptState:
             family = reachable([h])
         except ValueError:
             family = []
-        for _, mark in self._marks(family):
+        for mark in [*(m for _, m in self._marks(family)), *(m for _, m in self._followed(h))]:
             return (f"an earlier play left unknown (the {_written(mark.item)} at "
                     f"{_where(getattr(mark.item, 'site', None))}), and its end is not known here either")
         return ""
+
+    def _followed(self, h, *, whole: bool = False) -> list:
+        """The numbers a play moved that a read of `h` goes by (`whole`: one of more than its box), each with why."""
+        return [(x, self.following[id(x)]) for x in _following(h, whole=whole) if id(x) in self.following] if \
+            self.following else []
 
     def _marked(self, h, *, whole, operand=False) -> bool:
         """Whole-pose readers need every field. A cut checks its own inputs."""
@@ -1401,7 +1418,7 @@ class ScriptState:
             family = reachable([h])
         except ValueError:
             return True
-        if any(whole or mark.fields is None for _, mark in self._marks(family)):
+        if any(whole or mark.fields is None for _, mark in self._marks(family)) or self._followed(h):
             return True
         for x in _contributors(family):
             if operand and (id(x) in self.updated or _carries_updater(x) is not None):
@@ -1421,7 +1438,13 @@ class ScriptState:
                 self.mark_unknown(d.subject, leaf.item, f"reads {target!r}, and {_placed_why(target, placed)}",
                                   reads=_PLACING)
             return
+        if (numbers := _following(d.subject)) and not _only_shifts(leaf.item):  # the edit goes by a box that changes
+            raise _no_shadow(numbers)
         self.touch(d.subject)
+        for x in _following(d.subject, whole=True):
+            self.following[id(x)] = _Unknown(leaf.item, f"has no independent snapshot at the script's line "
+                                                        f"({x._copy_refusal()})")
+            self.pinned.append(x)
         if d.kind == _POINTS_MOVED:
             return _Moved(self, d.subject, leaf.item)
         try:
@@ -1481,7 +1504,9 @@ class ScriptState:
         source, target = item.mobjects[0], item.target_mobject
         with Off():
             at_start = self.state(target)
-            worn = copy_placed(at_start, {}, family=_shadow_family(at_start))
+            if numbers := _following(at_start, whole=True):
+                raise _no_shadow(numbers)
+            worn = copy_placed(at_start, {})
         mark = _Unknown(item, f"leaves {source!r} wearing {target!r}'s points, whose members and owners are not as "
                               f"they were: read {target!r}")
         for real in reachable([source])[1:]:
@@ -1551,7 +1576,10 @@ class ScriptState:
         items = self._items_apart(h) if copy_memo is None and self.item_unknown and _category(name) == "box" else None
         if items:
             return self._made_for_read(h, _handles(h), {}, base=items)
-        partly = False  # a mark that leaves this read answered: the answer is not kept for another read
+        partly = bool(followed := self._followed(h, whole=True))  # a mark that leaves this read answered: the
+        if followed and _category(name) != "paint":  # answer is not kept for another read
+            for x, mark in followed if _category(name) != "box" else self._followed(h):
+                _refuse_unknown(h, name, x, mark)
         placed = taken = False
         whole = False  # a read a placement leaves answered, of an object it moves as a whole
         for x, mark in self._marks(family):
@@ -1588,7 +1616,7 @@ class ScriptState:
                 _refuse_placed(h, name, x)
             whole = True
         if copy_memo is not None:
-            return self._made_for_read(h, family, copy_memo, unseen=False)
+            return self._made_for_read(h, family, copy_memo, authored=True)
         got = self.memo.get(id(h))
         if got is not None and _is_handle(got):
             if not partly:
@@ -1658,16 +1686,16 @@ class ScriptState:
         except TypeError:  # a handle no weak reference reaches: asked again each read
             pass
 
-    def _made_for_read(self, h, family, memo, *, base=(), unseen: bool = True):
-        """A fresh graph for a whole copy or a read spanning several poses (`unseen`: read and thrown
-        away); `base`: the ids of the handles that stand in it as they do before the timeline."""
-        from palladion.mobject.copying import copy_at_poses
+    def _made_for_read(self, h, family, memo, *, base=(), authored=False):
+        """A fresh graph for a whole copy (`authored`) or a read spanning several poses; `base`: the ids of
+        the handles that stand in it as they do before the timeline."""
+        from palladion.mobject.copying import copy_at_poses, shadowing
         from palladion.mobject.plain_reads import Off
 
-        with Off(), _unseen() if unseen else contextlib.nullcontext():
+        with Off(), contextlib.nullcontext() if authored or _following(h) else shadowing():
             poses = {k: v for k, v in self.memo.items() if (k[-1] if type(k) is tuple else k) not in base} if base else \
                 self.memo
-            return copy_at_poses(h, family, poses, memo)
+            return copy_at_poses(h, family if authored else _shadow_family(h), poses, memo)
 
 
 class _Moved:

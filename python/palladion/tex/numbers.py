@@ -34,10 +34,11 @@ reads the number it made (`VGroup(label, number).move_to(p)` does not follow the
 against a `.live` view or a point that varies), follow the value. Where Python cannot evaluate
 the start (another node's geometry), the value is laid out about the
 origin at every frame and its box reads follow the value. A read of one slot, a turn or
-scale of one, a selection by TeX or term, `font_size`, a copy, a layout container's
-placement (in its flow, or beneath a group item in it: at a static read of its tree and at
-the hand-over, since the build would lay out every glyph the slots can show) and a
-background rectangle are refused by name.
+scale of one, a selection by TeX or term, `font_size`, a copy, and a background rectangle
+are refused by name. A layout container gives it the room of its widest value, in its flow or
+beneath a group item in it (`layout/rooms.py`), and refuses one that states no `value_range`,
+at a static read of its tree and at the hand-over: the build would lay out every glyph the
+slots can show.
 
 Named differences from Manim 0.20.1:
 - a number keeps its turn and stretch across value changes: the new value is laid out
@@ -87,10 +88,8 @@ from palladion.expr import Expr, Type, call_site
 from palladion.glyphs.typeset import _restore, _snapshot
 from palladion.mobject.placement import OWN_READS_LIVE
 from palladion.mobject.collection import VGroup
-from palladion.mobject.copying import UNSEEN
 from palladion.mobject.frame import frame_of
 from palladion.mobject.handle import is_taken, is_view, settling, take_with
-from palladion.mobject.membership import owner_of
 from palladion.mobject.tracker import ValueTracker
 from palladion.theme.constants import DEFAULT_FONT_SIZE, LEFT, RIGHT
 
@@ -481,7 +480,9 @@ class DecimalNumber(SingleStringMathTex):
         return super().select_term(term, occurrence)
 
     def _copy_refusal(self) -> str | None:
-        if self.__dict__.get("_follow") is not None and not UNSEEN.get():
+        from palladion.mobject.copying import SHADOW
+
+        if self.__dict__.get("_follow") is not None and not SHADOW[0]:
             return (f"{type(self).__name__} following {self._describe()}: a copy would follow the same value tracker, "
                     "so an animation of the original's value would move the copy's digits too")
         return None
@@ -504,21 +505,15 @@ class DecimalNumber(SingleStringMathTex):
         return super()._ink_box()
 
     def _unplaceable(self, container: str) -> NotImplementedError:
-        """The refusal of a following number as a layout item of `container` (named)."""
-        if getattr(owner_of(self), "KEEPS_ROOM", False):
-            return NotImplementedError(
-                f"a Readout whose number changes cannot be an item of {container}: the build lays items out before it "
-                "knows any value. Put the line in an area of the page, `page.area(\"note\").place(line)`, or stack it "
-                "with what it goes with, `VGroup(first, line).arrange(DOWN)`")
+        """The refusal of a following number that says no range as a layout item of `container` (named)."""
         return NotImplementedError(
-            f"{type(self).__name__} following {self._describe()}: it follows a value, so its ink changes with the "
-            f"value, and {container} would lay it out (as an item, or inside a group item) as one box over every "
-            "character it can show, not the box of the value shown: a layout cannot place it at build. Place it "
-            "by the container instead with next_to or move_to, which follow the value (`number.next_to(row, "
-            "RIGHT)`), or take the item holding it out of the flow (`row.layout(item, in_flow=False)`); in an area of the "
-            "page, place a group, `area.place(VGroup(words, number).arrange(RIGHT))`, which keeps room for the widest "
-            "value of its `value_range`; a number "
-            "of one value (`DecimalNumber(3.25)`) is an item like any other")
+            f"{type(self).__name__} following {self._describe()}: it follows a value, and {container} is laid out before "
+            "any value is known, so it cannot know the room the number needs. Say how far it goes, "
+            "`P.DecimalNumber(value, value_range=(low, high))`, and the layout keeps the room of its widest value "
+            "(`P.Readout(\"words \", number, \" words\")` is a whole line that stands still). Or place the number by the "
+            "container with next_to, which follows the value (`number.next_to(row, RIGHT)`), what holds it out of the "
+            "flow (`row.layout(item, in_flow=False)`). A number of one value (`DecimalNumber(3.25)`) is an item like any "
+            "other")
 
     def _check_layout_item(self, container) -> None:
         if self.__dict__.get("_follow") is not None:
@@ -688,6 +683,14 @@ class DecimalNumber(SingleStringMathTex):
         self._declare()
         first = next(i for i, (role, _) in enumerate(self._shown(float(self.number))) if role == "digit")
         return min(float(a[:, 1].min()) for a, _ in self._glyphs[first]._local_groups())
+
+    def _line_base(self) -> float:
+        """The height the digits of a following number stand on at its value as it stands now, in its
+        own coordinates."""
+        from palladion.plot.regions import at_base
+
+        self._declare()
+        return float(at_base(next(p.y for p in self._follow.layout.placed if p.role == "digit"), "DecimalNumber"))
 
     def _keep_room(self) -> tuple:
         """Sets a following number so that at every value its left edge is at x = 0 and its digits
