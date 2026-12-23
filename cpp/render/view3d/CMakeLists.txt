@@ -32,7 +32,9 @@ pld_test(pld_view3d_glass_gpu_test SOURCES tests/glass_gpu_test.cpp DEPS ${_rast
 pld_test(pld_view3d_surfaces_gpu_test SOURCES tests/surfaces_gpu_test.cpp DEPS ${_raster_deps} pld_view3d_control_shaders LABELS gpu)
 # The view shaded from them, by known shares of the lamps' light (lit.h).
 pld_test(pld_view3d_lit_gpu_test SOURCES tests/lit_gpu_test.cpp DEPS ${_raster_deps} pld_view3d_control_shaders LABELS gpu)
-foreach(test pld_view3d_lit_gpu_test pld_view3d_surfaces_gpu_test pld_view3d_raster_test pld_view3d_raster_gpu_test pld_view3d_shutter_test pld_view3d_shutter_gpu_test pld_view3d_glass_gpu_test)
+# Images on surfaces, by every path that shades one.
+pld_test(pld_view3d_images_gpu_test SOURCES tests/images_gpu_test.cpp DEPS ${_raster_deps} LABELS gpu)
+foreach(test pld_view3d_images_gpu_test pld_view3d_lit_gpu_test pld_view3d_surfaces_gpu_test pld_view3d_raster_test pld_view3d_raster_gpu_test pld_view3d_shutter_test pld_view3d_shutter_gpu_test pld_view3d_glass_gpu_test)
   target_include_directories(${test} PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render/loop/tests")
 endforeach()
 set_tests_properties(pld_view3d_raster_gpu_test pld_view3d_shutter_gpu_test PROPERTIES TIMEOUT 600)

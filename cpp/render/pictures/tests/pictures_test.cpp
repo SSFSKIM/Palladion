@@ -52,6 +52,19 @@ TEST(Pictures, NumbersAreMeansOfNumbers) {
   EXPECT_EQ(copies(Kind::Numbers, 2, 1, {0, 100, 255, 0, 255, 101, 255, 0}), (Bytes{128, 101, 255, 0}));
 }
 
+TEST(Pictures, ANormalMapsTexelsAreUnitAndItsCopiesAsShortAsTheyDiffer) {
+  // Half as long as a unit vector, and one that leans as far the other way: their mean is upright, and short.
+  const Bytes two{166, 128, 179, 9, 51, 128, 230, 9};
+  Bytes all(gpu::textureBytes(render::pictures::texture(Kind::Normals, 2, 1)));
+  render::pictures::write(Kind::Normals, 2, 1, two, std::as_writable_bytes(std::span(all)));
+  EXPECT_NEAR(all[0], 204, 1);
+  EXPECT_NEAR(all[2], 230, 1);
+  EXPECT_NEAR(all[4], 51, 1);
+  EXPECT_NEAR(all[8], 128, 1);
+  EXPECT_NEAR(all[10], 230, 1);
+  EXPECT_EQ(all[3], 9);
+}
+
 TEST(Pictures, ATexelAcrossAnEdgeCountsByItsShare) {
   // Three into one, five into two: of five, each takes two and half of the middle.
   Bytes five;
