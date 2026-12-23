@@ -1,6 +1,6 @@
 # Characters that move: five scripts
 
-What an author writes, agreed before it is built. Child of `C2`'s Rigs and Themes in `2026-12-05-phase1-studio-visual-core.md`; names with `C3-Manim-Advisor`.
+What an author writes, agreed with `C3-Manim-Advisor` on 2026-12-23, before it is built. Child of `C2`'s Rigs and Themes in `2026-12-05-phase1-studio-visual-core.md`.
 
 ## 1. A girl drawn in code waves
 
@@ -31,8 +31,10 @@ scene.add(girl)
 scene.play(P.Act(girl, {.5: UP, .8: OUT, 1.1: UP, 1.4: OUT, 2.1: girl.rest}))
 ```
 
-- `on=` a joint, and the part turns with it. `on=` a chain, and it bends along it: a sleeve with its folds as well as a plain limb.
+- `on=` a joint, and the part turns with it. `on=` a chain, and it bends along it: a sleeve with its folds as well as a plain limb. What is added later lies on top.
+- Left and right are hers. She faces us, so the joints typed at positive x are her left ones, and `sides=` makes the right ones from them.
 - `P.Act` goes through its poses at those seconds without stopping at each. The hand comes a little after the elbow, and the elbow after the shoulder: `overlap=.06`, or `0`.
+- A key of `P.Act` may be a spoken word: `{voice.cue("hello"): UP, voice.cue("bye") + .3: girl.rest}`.
 - A pose names only what it moves, so another play can move the other arm. `P.mix(UP, OUT, .3)`, `UP.mirrored()`, `UP.only("right arm")`, `girl.get_pose()` are poses too.
 - One joint: `girl["right elbow"].animate.rotate(40*P.DEGREES)`. `girl.animate.set_pose(UP)` is the plain move to one pose.
 
@@ -57,17 +59,17 @@ art = P.SVGMobject("art/fox.svg", height=3)
 fox = P.Rig(art, joints=art["joints"],                       # a layer of dots, named in the drawing
             chains={"back": "hips chest head", "tail": "hips t1 t2 t3 t4", "ear": "head ear1 ear2"},
             parts={"back": ["body", "chest-fur"], "tail": "tail", "ear": "ear", "head": "head"},
-            loose={"tail": P.Spring(frequency=1.6, damping=.25), "ear": P.Spring(frequency=5, damping=.4)})
+            loose={"tail": P.Spring(frequency=1.6, damping_ratio=.25), "ear": P.Spring(frequency=5, damping_ratio=.4)})
 
+fox.set(frames_held=2)                                        # drawn on twos; the camera stays on ones
 scene.play(P.Act(fox, {.3: CROUCH, .55: LEAP, 1.0: LAND, 1.2: SQUASH, 1.6: fox.rest}),
            fox.animate(run_time=.7, path_arc=-P.PI/2).shift(4*P.RIGHT).at(.3))
 scene.wait(1)                                                 # the tail goes on swinging, and settles
-fox.set(frames_held=2)                                        # drawn on twos
-flag = P.Dot(P.Spring(frequency=2, damping=.3).follow(x.value))   # the same spring, for anything
+flag = P.Dot(P.Spring(frequency=2, damping_ratio=.3).follow(x.value))   # the same spring, for anything
 ```
 
 - The parts stay where they are in the file's tree. `parts=` may be left out where parts and chains have one name.
-- `SQUASH = fox.pose({"back": P.Stretch(.7)})` makes the back shorter and as much wider.
+- `SQUASH = fox.pose({"back": {"stretch": .7}})` makes the back shorter and as much wider.
 
 ## 4. A face, a hand and a head that turns
 
@@ -77,7 +79,7 @@ mouth = P.Drawings({"smile": smile, "oh": oh, "sad": sad})
 hand = P.Drawings({"open": open_hand, "point": pointing, "fist": fist})
 
 scene.play(head.animate.set(turn=.8), mouth.animate.set(oh=.6))      # between the drawings
-scene.play(P.Swap(hand, "fist").at(.4))                              # another drawing, from one frame to the next
+scene.play(hand.animate(run_time=0).set(drawing="fist").at(.4))      # another drawing, from one frame to the next
 girl["right elbow"].correct({110*P.DEGREES: sharp_elbow})            # her own drawing of the bent elbow
 ```
 
@@ -95,5 +97,8 @@ coat = P.Limb(width=(.85, .75, .3), color="coat", stroke_color="ink", stroke_wid
 card = P.RoundedRectangle(corner_radius="corner", fill_color=P.LinearGradient("sky"))
 scene.play(scene.animate.set_theme(NIGHT), run_time=4)               # dusk falls over everything that names a token
 ```
+
+- An unknown token stops at its line and names the nearest tokens and colours. A theme can't name a token as a colour is named. `P.token("line") * 2` is for arithmetic.
+- `P.Theme` is the class there is, with more tokens. `set_theme` changes what is made afterwards; `scene.animate.set_theme` what is there.
 
 `palladion preview scene.py --theme NIGHT` draws the whole scene in the other.
