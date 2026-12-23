@@ -126,4 +126,64 @@ std::vector<float> lets_through(const scene::Scene3& s) {
   return out;
 }
 
+namespace {
+
+// The inverse of the matrix whose columns these are, by rows; false where it has none.
+bool inverted(const D3 (&c)[3], D3 (&rows)[3]) {
+  const D3 n = cross(c[1], c[2]);
+  const double volume = c[0][0] * n[0] + c[0][1] * n[1] + c[0][2] * n[2];
+  if (!(std::abs(volume) > 0) || !std::isfinite(1 / volume)) return false;
+  for (int k = 0; k < 3; ++k) {
+    rows[k] = cross(c[(k + 1) % 3], c[(k + 2) % 3]);
+    for (double& x : rows[k]) x /= volume;
+  }
+  return true;
+}
+const scene::Mat4& at_step(const scene::Draw3& d, std::uint32_t step) { return d.model[std::min<std::size_t>(step, d.model.size() - 1)]; }
+bool moves(const scene::Draw3& d, std::uint32_t step, std::uint32_t from) {
+  return d.model.size() > 1 && std::memcmp(&at_step(d, step), &at_step(d, from), sizeof(scene::Mat4)) != 0;
+}
+
+}  // namespace
+
+bool moved(const scene::Scene3& s, std::uint32_t step, std::uint32_t from) {
+  return std::ranges::any_of(s.draws, [&](const scene::Draw3& d) { return moves(d, step, from); });
+}
+
+void put_was(const view3d::SurfaceCamera& first, const scene::Scene3& s, std::uint32_t step, std::uint32_t from,
+             std::span<const std::uint32_t> chunks, std::byte* to) {
+  Was w{};
+  w.camera = first;
+  const auto three = [](const float (&v)[3]) { return D3{v[0], v[1], v[2]}; };
+  const D3 columns[3]{three(first.across), three(first.down), three(first.ahead)};
+  D3 rows[3];
+  if (!inverted(columns, rows)) throw std::invalid_argument("shadows: a view without a volume");
+  for (int r = 0; r < 3; ++r) {
+    double less = 0;
+    for (int k = 0; k < 3; ++k) w.place[r][k] = float(rows[r][k]), less += rows[r][k] * first.origin[k];
+    w.place[r][3] = float(-less);
+  }
+  w.moves = moved(s, step, from), w.draws = w.moves ? std::uint32_t(s.draws.size()) : 0;
+  std::memcpy(to, &w, sizeof w), to += sizeof w;
+  if (!w.moves) return;
+  for (const scene::Draw3& d : s.draws) {
+    float carry[3][4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}};  // one that has no way back asks for itself
+    if (moves(d, step, from)) {
+      const scene::Mat4 &now = at_step(d, step), &was = at_step(d, from);
+      const D3 of[3]{{now[0], now[1], now[2]}, {now[4], now[5], now[6]}, {now[8], now[9], now[10]}};
+      if (D3 back[3]; inverted(of, back))
+        for (int r = 0; r < 3; ++r) {
+          double less = was[12 + r];
+          for (int k = 0; k < 3; ++k) {
+            const double x = double(was[r]) * back[0][k] + double(was[4 + r]) * back[1][k] + double(was[8 + r]) * back[2][k];
+            carry[r][k] = float(x), less -= x * now[12 + k];
+          }
+          carry[r][3] = float(less);
+        }
+    }
+    std::memcpy(to, carry, sizeof carry), to += sizeof carry;
+  }
+  std::memcpy(to, chunks.data(), chunks.size_bytes());
+}
+
 }  // namespace palladion::render::shadows

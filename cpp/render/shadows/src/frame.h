@@ -2,6 +2,7 @@
 #pragma once
 #include <cstdint>
 #include <cstddef>
+#include <span>
 #include <vector>
 
 #include "palladion/render/rays/rays.h"
@@ -46,5 +47,17 @@ void put_points(std::uint32_t shared, Frame&);
 void put_glass(const rays::FrameData*, Frame&);
 /// By draw, what a translucent caster lets through; empty where none is.
 std::vector<float> lets_through(const scene::Scene3&);
+
+/// from_first.slang's: where the first view of a shutter had what the second shows. Then, where some draw moves between
+/// their steps, twelve floats a draw, and view3d::chunk_draws.
+struct Was {
+  float place[3][4];
+  view3d::SurfaceCamera camera;
+  std::uint32_t moves, draws, pad[2];
+};
+static_assert(sizeof(Was) == 48 + 64 + 16);
+bool moved(const scene::Scene3&, std::uint32_t step, std::uint32_t from);
+void put_was(const view3d::SurfaceCamera& first, const scene::Scene3&, std::uint32_t step, std::uint32_t from,
+             std::span<const std::uint32_t> chunks, std::byte* to);
 
 }  // namespace palladion::render::shadows

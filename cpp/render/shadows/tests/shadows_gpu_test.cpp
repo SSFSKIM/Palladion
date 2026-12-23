@@ -178,5 +178,35 @@ TEST(ShadowsGpu, AHeapIsNearWhatManyRaysFind) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// The second view of a shutter, of a camera and things that move between the two: it is as near as the first, and few of its
+// surfaces ask for themselves.
+TEST(ShadowsGpu, ASecondViewTakesTheFirstOnesLight) {
+  PLD_SHADOWS_OPEN(dev);
+  World w(*dev);
+  w.ask->width = 960, w.ask->height = 540, w.ask->exact = 256, w.ask->whole = true, w.ask->step = 3;
+  ASSERT_NO_FATAL_FAILURE(w.open(4));
+  auto d = std::make_shared<scene::FrameDescription>(*heap(11, 4));
+  auto view = std::make_shared<scene::View>(*d->view);
+  view->steps.resize(4, view->steps.at(0));
+  for (U k = 0; k < 4; ++k) view->steps[k].view_from_world[12] += .013f * float(k), view->steps[k].view_from_world[13] -= .007f * float(k);
+  view->hash.bytes[0] ^= 1;
+  d->view = view;
+  std::array<double, 2> mean{}, asked{};
+  for (const bool second : {false, true}) {
+    w.ask->from = second ? std::optional<U>(0) : std::nullopt;
+    ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+    U far = 0;
+    for (const Seen& s : w.seen)
+      for (U j = 0; j < 3; ++j) mean[second] += std::abs(s.arrives[j] - s.arrived[j]) / 3 / double(w.seen.size()), far += std::abs(s.arrives[j] - s.arrived[j]) > .25;
+    for (const auto& [name, words] : w.reports)
+      if (name.starts_with("shared_rays") && words.size() > 7) asked[second] = second && asked[1] > 0 ? std::min<double>(asked[1], words[3]) : words[3];
+    std::printf("[shadows] %s view: %.4f off, %u of %zu by a quarter, %.0f surfaces ask for themselves\n", second ? "second" : "first", mean[second], far, 3 * w.seen.size(), asked[second]);
+    EXPECT_LT(far, 3 * w.seen.size() / 1000);
+  }
+  EXPECT_LT(mean[1], 1.5 * mean[0]);
+  EXPECT_LT(asked[1], asked[0]);
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 }  // namespace
 }  // namespace palladion::render::shadows::test

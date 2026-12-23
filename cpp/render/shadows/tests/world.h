@@ -64,6 +64,7 @@ struct Ask {
   U step = 0;
   bool whole = false;
   Rays rays = kRays[0];
+  std::optional<U> from;  // the step of a first view, asked whole, that this one takes its light from
   bool kept = false;  // compare by what the first node asked with, as another kernel's rays would
 };
 
@@ -217,7 +218,7 @@ struct World {
     p->settings->output_width = ask->width, p->settings->output_height = ask->height;
     p->settings->samples_3d = 4;
     for (auto& line : p->class_preferences)
-      if (line->node == kLampSharesKind) line->implementations = {group_of(ask->rays)};
+      if (line->node == kLampSharesKind || line->node == kLampSharesFromFirst) line->implementations = {group_of(ask->rays)};
     settings = std::make_shared<const schema::PresetSettingsT>(*p->settings);
     preset = resolve_preset(*p, *registry, d.deviceClass(), d.facts(), &why);
     ASSERT_TRUE(preset) << why;
@@ -235,12 +236,18 @@ struct World {
     std::vector<Input> products;
     for (const auto& draw : desc->scene3->draws)
       if (draw.kind == scene::Draw3::Kind::Kernel) products.push_back(Input::of(b.add(kExprSurface, expr_surface_params(draw.kernel))));
-    const auto surfaces = b.add(view3d::kSurfaces, {Value::of(desc->view->hash), Value::of(desc->scene3->hash), Value::u32(ask->step)}, {products});
+    const auto seen_at = [&](U step) {
+      return b.add(view3d::kSurfaces, {Value::of(desc->view->hash), Value::of(desc->scene3->hash), Value::u32(step)}, {products});
+    };
+    const auto surfaces = seen_at(ask->step);
     std::vector<NodeRef> scenes;
     std::vector<Input> asked;
     for (const auto& c : casters) scenes.push_back(rays::add_scene(b, *c)), asked.push_back(Input::of(scenes.back()));
     std::vector<Input> shares;
-    for (const NodeRef n : add_shares(b, *desc, surfaces, scenes, ask->step, ask->whole, ask->kept)) shares.push_back(Input::of(n));
+    const auto was = ask->from ? seen_at(*ask->from) : surfaces;
+    auto made = add_shares(b, *desc, was, scenes, ask->from.value_or(ask->step), ask->whole || ask->from, ask->kept);
+    if (ask->from) made = add_shares_from_first(b, *desc, surfaces, ask->step, was, made, *ask->from, scenes);
+    for (const NodeRef n : made) shares.push_back(Input::of(n));
     b.picture(b.add(kCheck, {Value::u32(0)}, {{Input::of(surfaces)}, asked, shares}));
     auto built = b.build();
     ASSERT_TRUE(built.graph) << built.errors.at(0).to_string();

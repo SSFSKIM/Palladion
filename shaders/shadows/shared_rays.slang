@@ -396,6 +396,7 @@ void csOwn(uint3 id : SV_DispatchThreadID) {
         for (uint t = 0; t < f->own; ++t) ask(g.scene, g.glass, f, j, spot, f->point[table][(16u * set + t) & (64u * f->rays - 1u)], f->mask, o);
         light[j] = o.sent > 0.0 ? o.arrived / o.sent : 1.0;
     }
+    if (g.spare == nullptr) return keepLight(p, s.index, packLight(light));  // a second view's (from_first.slang)
     keepLight(p, s.index, packLight(light, goes));
     const uint asked = what >> 2 & 7u;
     if (s.index == kFirstSurface) write(g.width, p, asked);

@@ -57,6 +57,7 @@ TEST(Package, LampShares) {
   w.ask->step = number(7, 0);
   w.ask->rays = {number(8, 4), number(9, 16)};
   w.ask->exact = look ? number(10, 1024) : 0, w.ask->read = look;
+  if (const char* from = std::getenv("FROM")) w.ask->from = U(std::atoi(from)), w.ask->whole = true;  // the light of a first view at that step
   ASSERT_NO_FATAL_FAILURE(w.open(number(6, 1)));
   Opened o;
   ASSERT_NO_FATAL_FAILURE(opened(w, args.at(1), o));
