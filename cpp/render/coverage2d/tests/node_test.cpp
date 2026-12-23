@@ -403,8 +403,8 @@ TEST(CoverageNode, TheFrontPassesDrawWhatFitsThem) {
   EXPECT_NE(in.error.find("P6 entries"), std::string::npos) << in.error;
 }
 
-// Of what the front passes could draw, the CPU keeps what is cheap there.
-TEST(CoverageNode, AStepOfFewPointsIsTheCpus) {
+// Of what the front passes could draw, the CPU keeps the steps of few points, unless the frame leaves those to the GPU.
+TEST(CoverageNode, AStepOfFewPointsIsTheCpusWhereTheFrameSaysSo) {
   const scene::Draw2 one = square(9, {1, 0, 0, 1, 0, 0}, {1, 1, 1, 1}, 1);
   scene::Draw2 clear = one;
   clear.opacity = 0;
@@ -428,6 +428,14 @@ TEST(CoverageNode, AStepOfFewPointsIsTheCpus) {
   const auto in = graph::instantiate(f.ic);
   ASSERT_TRUE(in.instance) << in.error;
   EXPECT_FALSE(f.fronted(*in.instance));
+  // Of a step that draws nothing the front passes have nothing to draw either way.
+  for (const auto& [d, front] : {std::pair{few, true}, {enough, true}, {frame({{clear}}), false}}) {
+    NodeFrame g(*dev, registry(Options{}), d, nothing(), {160, 96}, 1, {}, nullptr, {}, true, LightSteps::Gpu);
+    ASSERT_TRUE(g.error.empty()) << g.error;
+    const auto at = graph::instantiate(g.ic);
+    ASSERT_TRUE(at.instance) << at.error;
+    EXPECT_EQ(g.fronted(*at.instance), front);
+  }
 }
 
 TEST(CoverageNode, ABrokenPromiseIsNamed) {

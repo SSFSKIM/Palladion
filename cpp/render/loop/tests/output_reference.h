@@ -20,6 +20,11 @@
 //           row (the coordinator's ruling, S16). Readback layout: luma rows `width` bytes apart (the even width), then
 //           the interleaved CbCr rows, in whole 4-byte words, the tail zero. Surface: an R8 luma plane of the even
 //           extent and an RG8 CbCr plane of half of it.
+//   P010    The same matrix and layout in 10 bits (item 4.6: 876 luma codes from 64, 896 chroma codes about 512, clamped
+//           to 0..1023), each sample at the top of 16 bits, on R'G'B' unrounded: the encoding by chords of it, 32 of
+//           equal length between each power of two and the next from 2^-9 to 1, each one's slope and value at 0 from
+//           binary64 rounded to binary32, evaluated in binary32 as x * slope + value on x limited to [0, 1] (NaN 0). The
+//           encoding is linear below 0.0031308, and so are the chords there and what lies below them.
 #pragma once
 #include <cstdint>
 #include <vector>
@@ -46,6 +51,12 @@ enum class SumOrder { Columns, Rows };
 
 /// engine.out.nv12's bytes (in Columns order).
 std::vector<std::uint8_t> nv12(const Picture& p);
+
+/// The sRGB encoding engine.out.surface10 takes of a display-linear channel.
+float srgb_value(float linear);
+/// engine.out.surface10's rows of the even width without padding: luma, then CbCr pairs. Its linear plane's in Columns
+/// order, its two planes' in Rows order.
+std::vector<std::uint16_t> p010(const Picture& p, SumOrder order = SumOrder::Columns);
 
 /// engine.out.surface's planes (in Rows order): luma, then CbCr pairs.
 struct Planes {

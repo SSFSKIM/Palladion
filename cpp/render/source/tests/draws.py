@@ -61,7 +61,7 @@ def verdict(row):
     return "" if share <= ALLOWED else f"differs: {share:.2e} of the pixels by 17 or more, worst in frame {off['worst_frame']}"
 
 
-def draw(name, package, count, width, height, steps, out):
+def draw(name, package, count, width, height, steps, overlay, out):
     """Both renderers side by side, joined by a pipe."""
     ends = os.pipe()
     env = rate.environment(True, out)
@@ -71,7 +71,7 @@ def draw(name, package, count, width, height, steps, out):
         "today": [video.BUILD / "bin/pld-source-legacy", package, result["today"], "0", str(count), str(width), str(height),
                   str(steps), "verify", "draw", f"write:{ends[1]}"],
         "loop": [video.BUILD / "bin/pld-source-2d", package, result["loop"], str(count), str(width), str(height), "verify",
-                 "hardware", "4", "8", str(rate.QUEUE_MS), "1", "frames", f"compare:{ends[0]}"]}
+                 "hardware", "4", "8", str(rate.QUEUE_MS), "1", overlay, "frames", f"compare:{ends[0]}"]}
     env["PLD_SHUTTER_STEPS"] = str(steps)
     running = {}
     for which, end in (("today", ends[1]), ("loop", ends[0])):
@@ -101,6 +101,7 @@ def main():
     parser.add_argument("--size", default="640x360")
     parser.add_argument("--steps", type=int, nargs="+", default=[1])
     parser.add_argument("--frames", type=int, help="only the first frames of each")
+    parser.add_argument("--overlay", default="tier0", help="the loop's 2D function: today's, or coverage2d")
     args = parser.parse_args()
     out = args.output.resolve()
     out.mkdir(parents=True)
@@ -119,7 +120,7 @@ def main():
         count = min(frames_of(package), args.frames or 1 << 30)
         report[name] = {"frames": count, "steps": {}}
         for steps in args.steps:
-            row, why = draw(name, package, count, width, height, steps, out)
+            row, why = draw(name, package, count, width, height, steps, args.overlay, out)
             off = (row or {}).get("difference")
             report[name]["steps"][steps] = dict(drawn=not why, why=why, difference=off)
             print(f"{name}, {count} frames, {steps} step{'s' * (steps > 1)}: {why or 'drawn'}; {json.dumps(off)}", flush=True)

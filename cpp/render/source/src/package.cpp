@@ -1,5 +1,6 @@
 #include "palladion/render/source/package.h"
 
+#include <algorithm>
 #include <bit>
 #include <optional>
 #include <stdexcept>
@@ -14,6 +15,7 @@
 #include "palladion/render/coverage2d/rows.h"
 #include "palladion/render/exprnodes/frame_data.h"
 #include "palladion/render/overlay2d/frame_data.h"
+#include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/view.h"
 
 namespace palladion::render::source {
@@ -24,15 +26,16 @@ static regions::ResourceFn resources_of(std::shared_ptr<const scene::OpenedScene
   };
 }
 
-static std::shared_ptr<const exprnodes::Package> lower_formulas(const std::shared_ptr<const scene::OpenedScene>& scene) {
+std::shared_ptr<const exprnodes::Package> formulas_of(const std::shared_ptr<const scene::OpenedScene>& scene) {
   if (!scene) throw std::invalid_argument("scene workers require an opened scene");
   std::vector<exprnodes::SurfaceKey> keys;
   for (auto& f : scene->formulas()) keys.push_back({f.kernel, std::move(f.outputs)});
   return exprnodes::Package::open(resources_of(scene), std::move(keys));
 }
 
-SceneWorkers::SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened)
-    : scene(std::move(opened)), formulas(lower_formulas(scene)) {}
+SceneWorkers::SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened,
+                           std::shared_ptr<const exprnodes::Package> lowered)
+    : scene(std::move(opened)), formulas(lowered ? std::move(lowered) : formulas_of(scene)) {}
 
 std::shared_ptr<const scene::FrameDescription> SceneWorkers::describe(std::int64_t frame, const eval::Shutter& shutter,
                                                                      ir::Diagnostics& diagnostics) {
@@ -58,14 +61,29 @@ OverlayStores OverlayStores::make() {
   return {std::make_shared<coverage2d::OutlineStore>(), std::make_shared<coverage2d::bin::PathStore>()};
 }
 
+// A frame before the scene or past its end is refused by name when it is described, so it joins no other.
+static bool follows(std::int64_t a, std::int64_t b, std::int64_t duration) { return a >= 0 && b == a + 1 && b < duration; }
+
+std::vector<scene::OpenedScene::Run> PackageSource::runs_of(std::span<const std::int64_t> frames, std::span<const ir::Hash> keys,
+                                                            std::int64_t duration) {
+  if (keys.size() != frames.size()) throw std::invalid_argument("package source: one key for each frame");
+  std::vector<scene::OpenedScene::Run> out;
+  for (std::size_t at = 0, end; at < frames.size(); at = end) {
+    for (end = at + 1; end < frames.size() && follows(frames[end - 1], frames[end], duration) && keys[end] == keys[at];) ++end;
+    out.push_back({frames[at], std::int64_t(end - at)});
+  }
+  return out;
+}
+
 PackageSource::PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<std::int64_t> frames,
                              std::shared_ptr<const graph::RegistrySnapshot> registry,
                              std::shared_ptr<const graph::ResolvedPreset> preset,
                              std::shared_ptr<loop::ResidentStore> store, graph::TodayRoots roots, ViewBounds bounds,
                              Positions positions, std::span<const ir::Hash> keys, Rows rows,
-                             OverlayStores kept)
+                             OverlayStores kept, std::shared_ptr<graph::PlanMemo> plans)
     : workers_(std::move(workers)), registry_(std::move(registry)), preset_(std::move(preset)),
-      store_(std::move(store)), roots_(std::move(roots)), bounds_(bounds), rows_(rows) {
+      store_(std::move(store)), roots_(std::move(roots)), bounds_(bounds), rows_(rows),
+      plans_(plans ? std::move(plans) : std::make_shared<graph::PlanMemo>()) {
   if (!workers_ || !registry_ || !preset_ || !preset_->table.settings || !store_)
     throw std::invalid_argument("package source requires an opened scene, registry, preset settings and resident store");
   if (preset_->group("engine.overlay2d") == coverage2d::kGroup) {
@@ -74,17 +92,17 @@ PackageSource::PackageSource(std::shared_ptr<SceneWorkers> workers, std::vector<
     reuse_ = std::make_shared<coverage2d::CpuReuse>();
   }
   if (!keys.empty() && keys.size() != frames.size()) throw std::invalid_argument("package source: one key for each frame");
-  // A frame before the scene or past its end is refused by name when it is described, so it joins no other.
-  const auto follows = [&](std::int64_t a, std::int64_t b) { return a >= 0 && b == a + 1 && b < workers_->scene->duration(); };
+  const std::int64_t duration = workers_->scene->duration();
+  if (positions == Positions::Runs && !keys.empty() && !roots_.ids) {
+    runs_ = runs_of(frames, keys, duration);
+    return;
+  }
   for (std::size_t at = 0; at < frames.size();) {
     std::size_t end = at + 1;
     if (positions == Positions::Frames) {
       runs_.push_back({frames[at], 1});
-    } else if (!keys.empty() && !roots_.ids) {
-      while (end < frames.size() && follows(frames[end - 1], frames[end]) && keys[end] == keys[at]) ++end;
-      runs_.push_back({frames[at], std::int64_t(end - at)});
     } else {
-      while (end < frames.size() && follows(frames[end - 1], frames[end])) ++end;
+      while (end < frames.size() && follows(frames[end - 1], frames[end], duration)) ++end;
       const auto runs = workers_->scene->runs(frames[at], frames[end - 1] + 1, eval::Shutter::of(*preset_->table.settings));
       runs_.insert(runs_.end(), runs.begin(), runs.end());
     }
@@ -157,32 +175,39 @@ std::shared_ptr<const loop::Described> PackageSource::describe(std::uint32_t str
     for (const auto& item : diagnostics.items()) why += "\n" + item.to_json();
     return refuse(why);
   }
-  auto built = graph::build_today(*description, *registry_, roots_);
+  auto roots = roots_;
+  roots.two_views = roots.two_views && view3d::shutter_draws(*description, settings.output_width, settings.output_height);
+  auto built = graph::build_today(*description, *registry_, roots);
   if (!built.graph) {
     std::string why = "graph construction failed";
     for (const auto& error : built.errors) why += "\n" + error.to_string();
     return refuse(why);
   }
-  auto shaped = plans_.get(*built.graph, *preset_, *registry_);
+  auto shaped = plans_->get(*built.graph, *preset_, *registry_);
   result->fault = !shaped.plan;  // every refusal of the lowering is a defect (graph/plan.h, Lowered)
   if (!shaped.plan) return refuse("graph lowering failed: " + shaped.error);
 
   regions::ResourceFn resources = resources_of(workers_->scene);
   regions::Producers data;
+  const auto& nodes = built.graph->nodes();
+  const bool in_3d = std::ranges::any_of(
+      nodes, [](const auto& n) { return n.kind->id == "engine.view3d" || n.kind->id == view3d::kShutter; });
+  const auto light = in_3d || rows_ != Rows::None ? coverage2d::LightSteps::Cpu : coverage2d::LightSteps::Gpu;
   try {
-    for (const auto& node : built.graph->nodes()) {
+    for (const auto& node : nodes) {
       // Empty until the node's own preparation: a section already published is never built
       // (N5's may still have the input of its front passes laid out, which says which member would draw it).
       if (node.kind->id == "engine.overlay2d" && !data.overlay && !data.coverage) {
         if (outlines_)
-          data.coverage = coverage2d::FrameData::make(description, outlines_, reuse_, paths_);
+          data.coverage = coverage2d::FrameData::make(description, outlines_, reuse_, paths_, light);
         else
           data.overlay = overlay2d::FrameData::make(*description);
       }
       if (node.kind->id == graph::kExprSurface && !data.expressions)
         data.expressions = exprnodes::FrameData::make(*description, workers_->formulas);
-      if (node.kind->id == "engine.view3d" && !data.view)
+      if ((node.kind->id == "engine.view3d" || node.kind->id == view3d::kShutter) && !data.view)
         data.view = std::make_shared<const view3d::FrameData>(description, settings, resources, *store_);
+      if (node.kind->id == view3d::kShutter) data.shutter = std::make_shared<const view3d::ShutterData>(data.view);
     }
     if (data.view) result->residents = data.view->residents();
     // A held overlay folds with half the general fold's record per pixel. Without bounds a moving view folds whole.

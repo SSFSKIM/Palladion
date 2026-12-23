@@ -84,8 +84,15 @@ class RenderSettings(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 0
 
+    # RenderSettings
+    def Look(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
 def RenderSettingsStart(builder):
-    builder.StartObject(6)
+    builder.StartObject(7)
 
 def RenderSettingsAddPreset(builder, preset):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(preset), 0)
@@ -104,6 +111,9 @@ def RenderSettingsAddShutterAngle(builder, shutterAngle):
 
 def RenderSettingsAddShutterSteps(builder, shutterSteps):
     builder.PrependUint32Slot(5, shutterSteps, 0)
+
+def RenderSettingsAddLook(builder, look):
+    builder.PrependUOffsetTRelativeSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(look), 0)
 
 def RenderSettingsEnd(builder):
     return builder.EndObject()
@@ -754,6 +764,111 @@ def RenderReplyEnd(builder):
 
 
 
+class SheetPart(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = SheetPart()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsSheetPart(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    # SheetPart
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # SheetPart
+    def Package(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # SheetPart
+    def PackageHash(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # SheetPart
+    def Frames(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 8))
+        return 0
+
+    # SheetPart
+    def FramesAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Int64Flags, o)
+        return 0
+
+    # SheetPart
+    def FramesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # SheetPart
+    def FramesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        return o == 0
+
+    # SheetPart
+    def Labels(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.String(a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return ""
+
+    # SheetPart
+    def LabelsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # SheetPart
+    def LabelsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        return o == 0
+
+def SheetPartStart(builder):
+    builder.StartObject(4)
+
+def SheetPartAddPackage(builder, package):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(package), 0)
+
+def SheetPartAddPackageHash(builder, packageHash):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(packageHash), 0)
+
+def SheetPartAddFrames(builder, frames):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(frames), 0)
+
+def SheetPartStartFramesVector(builder, numElems):
+    return builder.StartVector(8, numElems, 8)
+
+def SheetPartAddLabels(builder, labels):
+    builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(labels), 0)
+
+def SheetPartStartLabelsVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def SheetPartEnd(builder):
+    return builder.EndObject()
+
+
+
 class SheetRequest(object):
     __slots__ = ['_tab']
 
@@ -893,8 +1008,32 @@ class SheetRequest(object):
             return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
         return -1
 
+    # SheetRequest
+    def Parts(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(32))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = SheetPart()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # SheetRequest
+    def PartsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(32))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # SheetRequest
+    def PartsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(32))
+        return o == 0
+
 def SheetRequestStart(builder):
-    builder.StartObject(14)
+    builder.StartObject(15)
 
 def SheetRequestAddJobsSchema(builder, jobsSchema):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(jobsSchema), 0)
@@ -940,6 +1079,12 @@ def SheetRequestAddFirstFrame(builder, firstFrame):
 
 def SheetRequestAddLastFrame(builder, lastFrame):
     builder.PrependInt64Slot(13, lastFrame, -1)
+
+def SheetRequestAddParts(builder, parts):
+    builder.PrependUOffsetTRelativeSlot(14, flatbuffers.number_types.UOffsetTFlags.py_type(parts), 0)
+
+def SheetRequestStartPartsVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
 
 def SheetRequestEnd(builder):
     return builder.EndObject()
@@ -1269,8 +1414,15 @@ class KeysRequest(object):
             return self._tab.String(o + self._tab.Pos)
         return None
 
+    # KeysRequest
+    def Renderer(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
 def KeysRequestStart(builder):
-    builder.StartObject(5)
+    builder.StartObject(6)
 
 def KeysRequestAddJobsSchema(builder, jobsSchema):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(jobsSchema), 0)
@@ -1289,6 +1441,9 @@ def KeysRequestStartFramesVector(builder, numElems):
 
 def KeysRequestAddPackageHash(builder, packageHash):
     builder.PrependUOffsetTRelativeSlot(4, flatbuffers.number_types.UOffsetTFlags.py_type(packageHash), 0)
+
+def KeysRequestAddRenderer(builder, renderer):
+    builder.PrependUOffsetTRelativeSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(renderer), 0)
 
 def KeysRequestEnd(builder):
     return builder.EndObject()
@@ -2962,8 +3117,15 @@ class FrameReply(object):
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
         return 0.0
 
+    # FrameReply
+    def Renderer(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(32))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
 def FrameReplyStart(builder):
-    builder.StartObject(14)
+    builder.StartObject(15)
 
 def FrameReplyAddOutcome(builder, outcome):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(outcome), 0)
@@ -3006,6 +3168,9 @@ def FrameReplyAddBackendErrors(builder, backendErrors):
 
 def FrameReplyAddJobSeconds(builder, jobSeconds):
     builder.PrependFloat64Slot(13, jobSeconds, 0.0)
+
+def FrameReplyAddRenderer(builder, renderer):
+    builder.PrependUOffsetTRelativeSlot(14, flatbuffers.number_types.UOffsetTFlags.py_type(renderer), 0)
 
 def FrameReplyEnd(builder):
     return builder.EndObject()
@@ -3626,8 +3791,15 @@ class ChunkSpec(object):
             return self._tab.String(o + self._tab.Pos)
         return None
 
+    # ChunkSpec
+    def Package(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
 def ChunkSpecStart(builder):
-    builder.StartObject(3)
+    builder.StartObject(4)
 
 def ChunkSpecAddFirst(builder, first):
     builder.PrependInt64Slot(0, first, 0)
@@ -3637,6 +3809,9 @@ def ChunkSpecAddCount(builder, count):
 
 def ChunkSpecAddKey(builder, key):
     builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(key), 0)
+
+def ChunkSpecAddPackage(builder, package):
+    builder.PrependUint32Slot(3, package, 0)
 
 def ChunkSpecEnd(builder):
     return builder.EndObject()
@@ -3727,8 +3902,15 @@ class ChunkPlanRequest(object):
             return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
         return 0
 
+    # ChunkPlanRequest
+    def Bits(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
 def ChunkPlanRequestStart(builder):
-    builder.StartObject(9)
+    builder.StartObject(10)
 
 def ChunkPlanRequestAddJobsSchema(builder, jobsSchema):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(jobsSchema), 0)
@@ -3756,6 +3938,9 @@ def ChunkPlanRequestAddFirst(builder, first):
 
 def ChunkPlanRequestAddEnd(builder, end):
     builder.PrependInt64Slot(8, end, 0)
+
+def ChunkPlanRequestAddBits(builder, bits):
+    builder.PrependUint8Slot(9, bits, 0)
 
 def ChunkPlanRequestEnd(builder):
     return builder.EndObject()
@@ -3932,8 +4117,15 @@ class ChunkPlanReply(object):
             return self._tab.String(o + self._tab.Pos)
         return None
 
+    # ChunkPlanReply
+    def Bits(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(36))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
 def ChunkPlanReplyStart(builder):
-    builder.StartObject(16)
+    builder.StartObject(17)
 
 def ChunkPlanReplyAddOutcome(builder, outcome):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(outcome), 0)
@@ -3989,7 +4181,56 @@ def ChunkPlanReplyAddRenderer(builder, renderer):
 def ChunkPlanReplyAddRefused(builder, refused):
     builder.PrependUOffsetTRelativeSlot(15, flatbuffers.number_types.UOffsetTFlags.py_type(refused), 0)
 
+def ChunkPlanReplyAddBits(builder, bits):
+    builder.PrependUint8Slot(16, bits, 0)
+
 def ChunkPlanReplyEnd(builder):
+    return builder.EndObject()
+
+
+
+class PackageRef(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = PackageRef()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsPackageRef(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    # PackageRef
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # PackageRef
+    def Path(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # PackageRef
+    def Hash(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+def PackageRefStart(builder):
+    builder.StartObject(2)
+
+def PackageRefAddPath(builder, path):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(path), 0)
+
+def PackageRefAddHash(builder, hash):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(hash), 0)
+
+def PackageRefEnd(builder):
     return builder.EndObject()
 
 
@@ -4116,8 +4357,39 @@ class ChunkEncodeRequest(object):
             return self._tab.String(o + self._tab.Pos)
         return None
 
+    # ChunkEncodeRequest
+    def Packages(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(28))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = PackageRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # ChunkEncodeRequest
+    def PackagesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(28))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # ChunkEncodeRequest
+    def PackagesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(28))
+        return o == 0
+
+    # ChunkEncodeRequest
+    def Bits(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(30))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
 def ChunkEncodeRequestStart(builder):
-    builder.StartObject(12)
+    builder.StartObject(14)
 
 def ChunkEncodeRequestAddJobsSchema(builder, jobsSchema):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(jobsSchema), 0)
@@ -4157,6 +4429,15 @@ def ChunkEncodeRequestAddCacheWrite(builder, cacheWrite):
 
 def ChunkEncodeRequestAddRenderer(builder, renderer):
     builder.PrependUOffsetTRelativeSlot(11, flatbuffers.number_types.UOffsetTFlags.py_type(renderer), 0)
+
+def ChunkEncodeRequestAddPackages(builder, packages):
+    builder.PrependUOffsetTRelativeSlot(12, flatbuffers.number_types.UOffsetTFlags.py_type(packages), 0)
+
+def ChunkEncodeRequestStartPackagesVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def ChunkEncodeRequestAddBits(builder, bits):
+    builder.PrependUint8Slot(13, bits, 0)
 
 def ChunkEncodeRequestEnd(builder):
     return builder.EndObject()
@@ -4392,8 +4673,22 @@ class ChunkEncodeReply(object):
             return self._tab.String(o + self._tab.Pos)
         return None
 
+    # ChunkEncodeReply
+    def RefusedPackage(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(36))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # ChunkEncodeReply
+    def RefusedBits(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(38))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def ChunkEncodeReplyStart(builder):
-    builder.StartObject(16)
+    builder.StartObject(18)
 
 def ChunkEncodeReplyAddOutcome(builder, outcome):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(outcome), 0)
@@ -4445,6 +4740,12 @@ def ChunkEncodeReplyAddJobSeconds(builder, jobSeconds):
 
 def ChunkEncodeReplyAddRefused(builder, refused):
     builder.PrependUOffsetTRelativeSlot(15, flatbuffers.number_types.UOffsetTFlags.py_type(refused), 0)
+
+def ChunkEncodeReplyAddRefusedPackage(builder, refusedPackage):
+    builder.PrependUint32Slot(16, refusedPackage, 0)
+
+def ChunkEncodeReplyAddRefusedBits(builder, refusedBits):
+    builder.PrependBoolSlot(17, refusedBits, 0)
 
 def ChunkEncodeReplyEnd(builder):
     return builder.EndObject()

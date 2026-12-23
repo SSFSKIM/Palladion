@@ -25,7 +25,7 @@ FrameData::~FrameData() = default;
 
 std::shared_ptr<const FrameData> FrameData::make(std::shared_ptr<const scene::FrameDescription> frame,
                                                  std::shared_ptr<OutlineStore> outlines, std::shared_ptr<CpuReuse> reuse,
-                                                 std::shared_ptr<bin::PathStore> paths) {
+                                                 std::shared_ptr<bin::PathStore> paths, LightSteps light) {
   if (!frame) throw std::invalid_argument("coverage2d: missing frame");
   std::shared_ptr<FrameData> out(new FrameData);
   for (uint32_t k = 0; k < frame->overlay.size(); ++k) {
@@ -38,6 +38,7 @@ std::shared_ptr<const FrameData> FrameData::make(std::shared_ptr<const scene::Fr
   out->frame_ = std::move(frame);
   out->outlines_ = std::move(outlines);
   out->reuse_ = std::move(reuse);
+  out->light_ = light;
   out->paths_ = std::move(paths);
   return out;
 }

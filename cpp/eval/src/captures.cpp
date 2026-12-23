@@ -75,13 +75,14 @@ ClipGraph::ClipGraph(const S::ScenePackage& pkg, const Graph& graph, ReadGraph s
   geometry_track_.assign(node_count, -1);
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::int32_t> preds;
   for (const Predecessor& p : predecessors) preds[{p.track, p.clip}] = p.predecessor;
+  const std::vector<char> reading = reading_nodes(graph);
   // The reads an expression reaches, live or captured (out of range left to validation).
   auto split = [&](const std::vector<std::uint32_t>& roots, std::vector<std::uint32_t>* live,
                    std::vector<std::uint32_t>* captured) {
     std::vector<std::uint32_t> in_range;
     for (std::uint32_t o : roots)
       if (o < graph.nodes.size()) in_range.push_back(o);
-    for (std::uint32_t r : reads_of(graph, in_range)) {
+    for (std::uint32_t r : reads_of(graph, in_range, reading)) {
       if (!reads || r >= reads->size()) continue;
       if (!reads->Get(r)->captured())
         live->push_back(r);
