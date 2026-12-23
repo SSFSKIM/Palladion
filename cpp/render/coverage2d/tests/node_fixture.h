@@ -295,7 +295,7 @@ struct NodeFrame {
 struct Pixels {
   uint32_t width = 0, height = 0, steps = 0;
   std::vector<uint32_t> y5;   // four words a pixel, step after step
-  std::vector<uint32_t> records;  // and a tile, of N5's: motion.overlay.v2's; none where a step is kept layers alone
+  std::vector<uint32_t> records;  // and a tile, of N5's: motion.overlay.v2's; none where a step reads kept layers
   std::vector<uint32_t> ids;  // of the first step
   std::vector<std::vector<uint32_t>> found;  // the check build's, a slot each
   uint64_t layer_words = 0;  // a kept layer took more words than its first size had: this many, and the frame is to be run again
@@ -446,7 +446,7 @@ inline Pixels run(NodeFrame& f, const graph::Instance& in, std::string& error, s
     else error = "no time for " + u.labels.passes[open + 1];
     open = UINT32_MAX;
   }
-  // The pass of kept layers alone says more of a tile than the CPU's records do; the pixels above were read by its own.
+  // The pass of kept layers says more of a tile than the CPU's records do; the pixels above were read by its own.
   if (stack) p.records.clear();
   release();
   // The thread that delivers a completion may hold the recording a little longer, and a test closes its device next.

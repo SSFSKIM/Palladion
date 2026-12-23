@@ -99,13 +99,12 @@ std::vector<bool> PictureHistory::standing(const std::vector<std::pair<Draw, ir:
 
 struct FrameData::Slot {
   ir::Hash hash;
-  std::once_flag once, finish, front_once, stack_once;
-  std::atomic<bool> ready{false}, front_ready{false}, stack_ready{false};
+  std::once_flag once, finish, front_once;
+  std::atomic<bool> ready{false}, front_ready{false};
   std::atomic<size_t> bytes{0};
   StepData data;
   Overlay pixels;
   FrontData front;
-  LayerStack stack;
 };
 
 FrameData::FrameData() = default;
@@ -227,27 +226,9 @@ const FrontData* FrameData::front(const ir::Hash& step, const regions::FrameCont
   return &s->front;
 }
 
-const LayerStack* FrameData::stack(const ir::Hash& step, const regions::FrameContext& context) const {
-  Slot* s = slot(step);
-  if (!s) return nullptr;
-  if (context.description != frame_) throw std::invalid_argument("coverage2d: another frame's context");
-  std::call_once(s->stack_once, [&] {
-    try {
-      if (layers_) s->stack = layer_stack(*frame_->overlay[s->data.step], (*layers_)[s->data.step]);
-      else s->stack.refusal = "a step that reads no kept layer";
-    } catch (const std::exception& e) {
-      s->stack = {};
-      s->stack.refusal = *e.what() ? e.what() : "coverage2d: a step of kept layers could not be laid out";
-    }
-    s->bytes += s->stack.words.capacity() * 4;
-    s->stack_ready.store(true, std::memory_order_release);
-  });
-  return &s->stack;
-}
-
-const LayerStack* FrameData::find_stack(const ir::Hash& step) const {
+const LayerStack* FrameData::stack(const ir::Hash& step) const {
   const Slot* s = slot(step);
-  return s && s->stack_ready.load(std::memory_order_acquire) ? &s->stack : nullptr;
+  return s && layers_ ? (*layers_)[s->data.step].stack.get() : nullptr;
 }
 
 uint64_t FrameData::points(const ir::Hash& step, const regions::FrameContext& context) const {

@@ -405,44 +405,52 @@ TEST(CoverageNode, TheFrontPassesDrawWhatFitsThem) {
   EXPECT_NE(in.error.find("P6 entries"), std::string::npos) << in.error;
 }
 
-// A step that shows kept layers alone, one normally over another, has a pass of its own; what shows nothing is not in it.
-TEST(CoverageNode, KeptLayersAloneHaveAPassOfTheirOwn) {
+// The kept layers under and over all else of a step are laid by one pass, which is all of it where there is nothing else.
+// What shows nothing is not in it; nor are those under a draw that blends by what lies below it.
+TEST(CoverageNode, KeptLayersUnderAndOverAllElseHaveAPassOfTheirOwn) {
   testing::KeptScenes make(3);
   const auto ground = make.content(200, 2, true, false), small = make.content(20, 2, false, false);
   using K = testing::KeptScenes;
   const auto layer = [](const K::Content& c, double x, uint32_t entity) { return K::layer(c, K::even(1, 0, false, x, 0), 1, entity); };
   const scene::Draw2 one = square(9, {1, 0, 0, 1, 0, 0}, {1, 1, 1, 1}, 9);
-  auto clear = one;
+  auto clear = one, shade = one, light = layer(small, 3, 3);
   clear.opacity = 0;
-  auto light = layer(small, 3, 3);
+  shade.blend = schema::BlendMode::Multiply;
   light.blend = schema::BlendMode::Plus;
   const std::vector<scene::Draw2> alone{layer(ground, 0, 1), layer(small, 5.5, 2), clear, layer(small, 4000, 4)};
-  auto with = [&](scene::Draw2 d) {
+  const auto with = [&](scene::Draw2 d) {
     auto all = alone;
-    all.push_back(d);
+    all.push_back(d), all.push_back(layer(small, -5, 5));
     return all;
   };
-  const auto stack = [&](const Frame& d) {
+  struct Found {
+    uint32_t layers = 0, under = 0;
+    size_t others = 0;
+    bool own = false;  // drawn by the member of such layers alone
+    bool operator==(const Found&) const = default;
+  };
+  const auto found = [&](const Frame& d) {
     auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
     NodeFrame f(*dev, registry(fronted()), d, nothing(), {160, 96});
     EXPECT_TRUE(f.error.empty()) << f.error;
     const auto in = graph::instantiate(f.ic);
     EXPECT_TRUE(in.instance) << in.error;
-    if (!in.instance) return false;
-    const LayerStack* s = f.data->find_stack(d->overlay[0]->hash);
-    EXPECT_TRUE(s);
-    const bool own = !node_passes(in.instance->units.at(0), kStackPass).empty();
-    EXPECT_EQ(own, s && s->refusal.empty());
-    EXPECT_EQ(s ? s->layers : 0u, own ? 2u : 0u);
+    if (!in.instance) return Found{};
     const auto r = record_unit(f, *in.instance, 0);
     EXPECT_TRUE(r.error.empty()) << r.error;
     if (r.frame) r.frame->release();
-    return own;
+    EXPECT_EQ(node_passes(in.instance->units.at(0), kStackPass).size(), 1u);
+    const LayerStack* s = f.data->stack(d->overlay[0]->hash);
+    const bool own = node_passes(in.instance->units[0]).size() == 1;
+    return s ? Found{uint32_t(s->paints.size()), s->under, s->rest->draws.size(), own} : Found{0, 0, d->overlay[0]->draws.size(), own};
   };
-  EXPECT_TRUE(stack(K::frame(alone, 160, 96)));
-  EXPECT_FALSE(stack(K::frame(with(one), 160, 96)));
-  EXPECT_FALSE(stack(K::frame(with(light), 160, 96)));
-  EXPECT_FALSE(stack(K::frame(alone, 160, 96, {{.first = 0, .last = 2, .opacity = .5f}})));
+  EXPECT_EQ(found(K::frame(alone, 160, 96)), (Found{2, 2, 0, true}));
+  EXPECT_EQ(found(K::frame(with(one), 160, 96)), (Found{3, 2, 1, false}));
+  EXPECT_EQ(found(K::frame(with(light), 160, 96)), (Found{3, 2, 1, false}));
+  EXPECT_EQ(found(K::frame(with(shade), 160, 96)), (Found{1, 0, 5, false}));
+  EXPECT_EQ(found(K::frame(alone, 160, 96, {{.first = 0, .last = 2, .opacity = .5f}})), (Found{0, 0, 4, false}));
+  // One set apart is as one draw; a multiplied one inside it needs nothing of what is below the group.
+  EXPECT_EQ(found(K::frame(with(shade), 160, 96, {{.first = 3, .last = 5, .opacity = .5f}})), (Found{3, 2, 2, false}));
 }
 
 // Of what the front passes could draw, the CPU keeps the steps of few points, unless the frame leaves those to the GPU.

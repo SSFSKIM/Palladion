@@ -113,7 +113,7 @@ struct Options {
   std::shared_ptr<const gpu::ShaderModule> prefill;
   uint32_t prefill_pattern = 0;
   struct Dispatched {
-    std::string_view list;  // "records", "flat ids", "edged", "few", "many", "complex", "few complex", "many complex" or "layers"
+    std::string_view list;  // "records", "flat ids", "edged", "few", "many", "complex", "few complex" or "many complex"
     uint32_t each = 1;      // tiles a group
     uint32_t index = 0;     // of the pass in the graph
     graph::Chunk chunk;

@@ -442,13 +442,14 @@ void step(PixelWalk& walk, uint32_t border, const GroupTable& groups) {
   }
 }
 
+}  // namespace
+
 Y5 pack(const C4& c, const std::array<float, 4>& t) {
   auto pair = [](float a, float b) { return uint32_t(half_bits(a)) | (uint32_t(half_bits(b)) << 16); };
   return {pair(float(c[0])*0x1p-24f, float(c[1])*0x1p-24f),
           pair(float(c[2])*0x1p-24f, float(c[3])*0x1p-24f),
           pair(1.f - t[0], 1.f - t[1]), pair(1.f - t[2], 1.f - t[3])};
 }
-}  // namespace
 
 void Model::render(const t0::DisplayList& dl, Output& out, std::span<const uint8_t> demand, float tolerance,
                    std::span<const LastMap> maps, const Paints* paints, Folding folding) {
@@ -1136,47 +1137,6 @@ void walk_record(Coverage coverage, const Paints& paints, bool split, Sink&& sin
 
 }  // namespace
 
-bool layers_alone(Record tile, const Paints& paints) {
-  if (tile.empty() || !tile[0] || tile[1] & kHasComplex) return false;
-  return std::ranges::all_of(tile.subspan(2, tile[0]), [&](uint32_t entry) {
-    return entry < kBorder && !(entry & kEdged) && (paints[entry & kIndexMask].what & 255u) == PAINT_LAYER;
-  });
-}
-
-namespace {
-uint32_t fixed(float v) { return (std::bit_cast<uint32_t>(v + 1.f) - 0x3f800000u) << 1; }  // [0, 1] to 2^-24
-// As coverage_layers composites such a tile (coverage2d_levels.slang): in binary32 from the front, up to the first that
-// lets nothing through.
-void lay_front_first(Coverage coverage, size_t t, const Paints& paints, Overlay& out) {
-  const Record tile = coverage.tile(t);
-  const size_t across = size_t(coverage.width + 15) / 16, W = size_t(coverage.width), H = size_t(coverage.height);
-  for (size_t y = t / across * 16; y < std::min(t / across * 16 + 16, H); ++y)
-    for (size_t x = t % across * 16; x < std::min(t % across * 16 + 16, W); ++x) {
-      std::array<float, 3> color{};
-      float left = 1;
-      uint32_t entity = PixelWalk::kNobody;
-      for (size_t j = tile[0]; j != 0 && left > 0;) {
-        const Paint& p = paints[tile[2 + --j] & kIndexMask];
-        const auto v = paints.pictures[p.gradient].layer->at(int(x), int(y));
-        const float alpha = v[3] * p.color[3];
-        if (alpha == 0) continue;
-        if (entity == PixelWalk::kNobody) entity = p.entity;
-        for (size_t k = 0; k < 3; ++k) color[k] += left * (v[p.what & PICTURE_COLOUR ? k : 3] * p.color[k]);
-        left *= 1.f - alpha;
-      }
-      if (paints.base && left > 0) {
-        for (size_t k = 0; k < 3; ++k) color[k] += left * (float((*paints.base)[k]) * 0x1p-24f);
-        left = 0;
-      }
-      C4 c;
-      for (size_t k = 0; k < 3; ++k) c[k] = fixed(std::clamp(color[k], 0.f, 1.f));
-      c[3] = fixed(1.f - left);
-      out.pixels[y * W + x] = pack(c, {left, left, left, left});
-      out.entity[y * W + x] = entity == PixelWalk::kNobody ? 0 : entity;
-    }
-}
-}  // namespace
-
 Overlay replay(Coverage coverage, const Paints& paints) {
   Overlay out;
   if (coverage.width > 0 && coverage.height > 0) out.pixels.resize(size_t(coverage.width) * size_t(coverage.height));
@@ -1189,8 +1149,6 @@ Overlay replay(Coverage coverage, const Paints& paints) {
       out.entity[pixel] = walk.entity();
     }
   });
-  for (size_t t = 0; t < coverage.index.size(); ++t)
-    if (layers_alone(coverage.tile(t), paints)) lay_front_first(coverage, t, paints, out);
   return out;
 }
 

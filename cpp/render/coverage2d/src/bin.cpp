@@ -730,7 +730,7 @@ struct Summary {
       c[C_COVER+which] = at;
       add(at,words,"P5 cover offsets");
     };
-    part(V_LISTS,times(2*(V_VALUES+2),frame.size()));
+    part(V_LISTS,times(2*(V_VALUES+1),frame.size()));
     part(V_RAW,times(G2_RAW_WORDS,b.covers));
     part(V_PIXELS,times(3,b.pixels));
     part(V_HEADS,b.heads);
@@ -944,7 +944,7 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
   const int tiles = ((width+15)/16)*((height+15)/16);
   if (tiles > G2_BLOCK*G2_MAX_BLOCKS) throw Refused{"P4 scan"};
   if (tiles > 65535) throw Refused{"P6 groups"};  // indirect, one group per nonempty tile
-  const auto& s = *frame.overlay.at(step);
+  const auto& s = layers && layers->stack ? *layers->stack->rest : *frame.overlay.at(step);
   if (s.draws.size() > size_t(kIndexMask)+1) throw Refused{"P0 draw index"};
   Upload u;
   const float px = float(width)/frame.view->frame_size[0];

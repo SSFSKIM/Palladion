@@ -7,6 +7,7 @@
 #include <map>
 #include <stdexcept>
 
+#include "layer_stack.h"
 #include "maps.h"
 #include "palladion/render/coverage2d/transfer.h"
 #include "palladion/render/tier0/strips.h"
@@ -282,6 +283,7 @@ StepLayers step_layers(const scene::FrameDescription& frame, size_t step, int wi
     }
     out.views.push_back({d, std::move(view)});
   }
+  out.stack = layer_stack(frame.overlay[step], out);
   return out;
 }
 
