@@ -6,6 +6,8 @@
 //!
 //!     pld-vector svg [--fonts DIR] [--write DIR] [--parts] [--lower] FILE|DIR...
 //!     pld-vector package [--fonts DIR] [--fit] OUT FILE|DIR...
+//!     pld-vector trace [--colors N|#RRGGBB,...] [--lines yes|no] [--tolerance PIXELS] [--ground #RRGGBB]
+//!                      [--labels FILE] [--part NAME=X,Y,W,H|NAME=#RRGGBB]... PICTURE OUT.svg
 //!
 //! prints the result's path data on one line (an empty line for an empty shape). A negative distance
 //! shrinks. `fillet` says on stderr which corners got a smaller radius. `svg` prints a file as imported: its
@@ -14,7 +16,8 @@
 //! the same paths, and goes on past one that can't be read. With `--lower` it prints what the renderer's terms
 //! can't say of a file and what they say otherwise, and writes the file in those terms alone, unless something
 //! is refused. With `--parts` what the file hides is listed too; it is never written. `package` writes files into the directory OUT as scenes of one second, on white in a frame of 16 to 9,
-//! for `pld-ir build`, and prints what isn't in them; with `--fit` the frame has the picture's own shape.
+//! for `pld-ir build`, and prints what isn't in them; with `--fit` the frame has the picture's own shape. `trace`
+//! writes a picture as shapes.
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -22,12 +25,15 @@ use kurbo::BezPath;
 use palladion_vector::shape::{FillRule, Join, Op, Region, combine, corners, fillet, offset};
 use palladion_vector::svg::nodes::Stage;
 use palladion_vector::svg::{Color, Fonts, import, import_parts};
+use palladion_vector::trace::{self, Colors, Where};
 
 const USAGE: &str = "usage: pld-vector union|intersect|subtract|xor [--evenodd] PATH PATH...
        pld-vector offset DISTANCE [--bevel|--miter LIMIT] [--evenodd] PATH
        pld-vector fillet RADIUS [--evenodd] PATH
        pld-vector svg [--fonts DIR] [--write DIR] [--parts] [--lower] FILE|DIR...
-       pld-vector package [--fonts DIR] [--fit] OUT FILE|DIR...";
+       pld-vector package [--fonts DIR] [--fit] OUT FILE|DIR...
+       pld-vector trace [--colors N|#RRGGBB,...] [--lines yes|no] [--tolerance PIXELS] [--ground #RRGGBB]
+                        [--labels FILE] [--part NAME=X,Y,W,H|NAME=#RRGGBB]... PICTURE OUT.svg";
 
 /// Every font file in a directory, in the order of their names.
 fn fonts(dir: &str) -> Result<Fonts, String> {
@@ -112,6 +118,47 @@ fn package(mut args: &[String]) -> Result<String, String> {
     })
 }
 
+fn color(text: &str) -> Result<[u8; 3], String> {
+    let v = text.strip_prefix('#').filter(|t| t.len() == 6).and_then(|t| u32::from_str_radix(t, 16).ok());
+    v.map(|v| [(v >> 16) as u8, (v >> 8) as u8, v as u8]).ok_or_else(|| format!("{text:?} is no colour as #RRGGBB"))
+}
+
+fn traced(mut args: &[String]) -> Result<String, String> {
+    let read = |file: &String| std::fs::read(file).map_err(|e| format!("{file}: {e}"));
+    let mut options = trace::Options::default();
+    let mut labels = None;
+    while let [flag, value, rest @ ..] = args {
+        match flag.as_str() {
+            "--colors" if value.starts_with('#') => {
+                options.colors = Colors::These(value.split(',').map(color).collect::<Result<_, _>>()?);
+            }
+            "--colors" => options.colors = Colors::Most(value.parse().map_err(|_| USAGE)?),
+            "--lines" => options.lines = Some(value == "yes"),
+            "--tolerance" => options.tolerance = value.parse().map_err(|_| USAGE)?,
+            "--ground" => options.ground = Some(color(value)?),
+            "--labels" => labels = Some(read(value)?),
+            "--part" => {
+                let (name, at) = value.split_once('=').ok_or(USAGE)?;
+                let at = if at.starts_with('#') {
+                    Where::Color(color(at)?)
+                } else {
+                    let n: Result<Vec<f64>, _> = at.split(',').map(str::parse).collect();
+                    Where::Box(n.ok().and_then(|n| n.try_into().ok()).ok_or(USAGE)?)
+                };
+                options.parts.push((name.to_string(), at));
+            }
+            _ => break,
+        }
+        args = rest;
+    }
+    let [picture, out] = args else { return Err(USAGE.into()) };
+    options.labels = labels.as_deref();
+    let svg = trace::trace(&read(picture)?, &options).map_err(|e| format!("{picture}: {e}"))?;
+    put(Path::new(out), svg.as_bytes())?;
+    let points = svg.matches(' ').count();
+    Ok(format!("{out}: {} shapes, {} bytes, {points} words", svg.matches("<path").count(), svg.len()))
+}
+
 fn put(to: &Path, data: &[u8]) -> Result<(), String> {
     let made = std::fs::create_dir_all(to.parent().unwrap_or(to));
     made.and_then(|_| std::fs::write(to, data)).map_err(|e| format!("{}: {e}", to.display()))
@@ -155,6 +202,7 @@ fn run(args: &[String]) -> Result<String, String> {
     match name.as_str() {
         "svg" => return svg(rest),
         "package" => return package(rest),
+        "trace" => return traced(rest),
         _ => {}
     }
     let mut rest = rest.iter();
