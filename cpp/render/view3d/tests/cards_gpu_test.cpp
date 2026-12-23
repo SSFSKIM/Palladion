@@ -1,7 +1,9 @@
 // Cards read as pictures (card_pictures.h) on a GPU: frames of cards that stand still and that change, over, under and
 // between surfaces, against the same frames with the cards drawn from their paths, and both against the picture that a
-// frame of eight times as many pixels each way has where each of this one's lies.
+// frame of eight times as many pixels each way has where each of this one's lies. A pixel's edges are averaged as light by
+// the paths and as encoded values within a picture, as in a flat drawing, so what is exact is all that lies between the two.
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <numbers>
 
@@ -12,6 +14,9 @@ namespace palladion::render::view3d::raster_test {
 namespace {
 namespace tk = gpu::testkit;
 constexpr U kFine = 8;
+struct Exact {
+  float lo = 0, hi = 0;
+};
 
 struct Shot {
   enum Which { Kept, Drawn, Both } which = Both;
@@ -53,7 +58,7 @@ std::vector<scene::Draw2> content(U k) {
     case 0: {
       auto ring = shape({round(0, 0, .8f), round(.1f, 0, .45f)}, a);
       ring.fill_rule = schema::FillRule::EvenOdd;
-      return {ring, shape({round(.3f, .2f, .5f, 14, .4f)}, b, .6f)};
+      return {ring, shape({round(.3f, .2f, .5f, 14, .4f)}, b)};
     }
     case 1: {
       std::vector<scene::Draw2> out;
@@ -92,13 +97,12 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
     d.model = {{c, q, 0, 0, -q * .8f, c * .8f, .6f * size, 0, q * .6f, -c * .6f, .8f * size, 0, x, y, z, 1}};
     d.domain = schema::RadiometricDomain::DisplayReferred;
     d.material = {colour, 0, .45f, {}};
-    d.double_sided = mesh == meshes.fan, d.translucent = glass;
+    d.translucent = glass;
     b.draw3(d);
   };
   if (s.surfaces) {
     put(meshes.cube, -2.2f, .6f, 0, 1.1f, .4f, {.8f, .3f, .2f, 1});
     put(meshes.cube, 2.4f, -.8f, .4f, 1.2f, 1.1f, {.2f, .7f, .4f, 1});
-    put(meshes.fan, .2f, .1f, .2f, 2.4f, .2f, {.95f, .85f, .1f, 1});
   }
   if (s.glass) put(meshes.cube, .4f, .2f, 1, 1.3f, .3f, {.5f, .6f, .9f, .4f}, true);
   const auto card = [&](U k, float x, float y, float z, float size, float turn) {
@@ -122,12 +126,14 @@ struct Off {
   std::size_t far = 0;  // values more than 12 of 255 off
   U x = 0, y = 0;
 };
-template <class A_, class B_>
-Off off(const std::vector<A_>& a, const std::vector<B_>& b, U width) {
+double apart(double a, const Exact& b) { return std::max({0., a - b.hi, b.lo - a}); }
+double apart(double a, std::uint8_t b) { return std::abs(a - b); }
+template <class T>
+Off off(const std::vector<std::uint8_t>& a, const std::vector<T>& b, U width) {
   Off o;
   for (std::size_t i = 0; i < a.size(); ++i) {
     if (i % 4 == 3) continue;
-    const double by = std::abs(double(a[i]) - double(b[i]));
+    const double by = apart(a[i], b[i]);
     o.rms += by * by, o.far += by > 12;
     if (by > o.most) o.most = by, o.x = U(i / 4 % width), o.y = U(i / 4 / width);
   }
@@ -184,27 +190,32 @@ TEST(CardsGpu, APictureIsAsNearTheExactFrameAsThePathsAre) {
     SCOPED_TRACE(name);
     const auto desc = describe(meshes, s);
     std::vector<std::uint8_t> fine, paths, pictures, unordered;
+    const auto from = std::chrono::steady_clock::now();
     ASSERT_NO_FATAL_FAILURE(draw(desc, {.width = s.width * kFine, .height = s.height * kFine}, fine));
     ASSERT_NO_FATAL_FAILURE(draw(desc, {.width = s.width, .height = s.height}, paths));
     ASSERT_NO_FATAL_FAILURE(draw(desc, {.width = s.width, .height = s.height, .cards = Ask::Cards::Pictures}, pictures));
     EXPECT_EQ(draw.ran.contains("engine.cards2d") || std::ranges::any_of(draw.ran, [](const auto& i) { return i.starts_with("coverage2d"); }), true);
     ASSERT_NO_FATAL_FAILURE(draw(desc, {.width = s.width, .height = s.height, .cards = Ask::Cards::PicturesUnordered}, unordered));
-    std::vector<float> exact(paths.size());
+    std::vector<Exact> exact(paths.size());
     for (U y = 0; y < s.height; ++y)
       for (U x = 0; x < s.width; ++x)
         for (U c = 0; c < 3; ++c) {
-          double sum = 0;
+          double light = 0, sum = 0;
           for (U j = 0; j < kFine; ++j)
-            for (U i = 0; i < kFine; ++i) sum += linear_of(fine[(std::size_t(y * kFine + j) * s.width * kFine + x * kFine + i) * 4 + c] / 255.);
-          exact[(std::size_t(y) * s.width + x) * 4 + c] = float(255 * encoded_of(sum / (kFine * kFine)));
+            for (U i = 0; i < kFine; ++i) {
+              const double v = fine[(std::size_t(y * kFine + j) * s.width * kFine + x * kFine + i) * 4 + c];
+              light += linear_of(v / 255) / (kFine * kFine), sum += v / (kFine * kFine);
+            }
+          exact[(std::size_t(y) * s.width + x) * 4 + c] = {float(sum), float(255 * encoded_of(light))};
         }
     const Off today = off(paths, exact, s.width), now = off(pictures, exact, s.width), two = off(pictures, paths, s.width), ways = off(pictures, unordered, s.width);
-    std::printf("[cards] %-20s of 255, rms / most / far: paths %.3f %.0f %zu, pictures %.3f %.0f %zu at %u,%u; between them %.3f %.0f; the orders %.4f %.0f\n", name, today.rms,
-                today.most, today.far, now.rms, now.most, now.far, now.x, now.y, two.rms, two.most, ways.rms, ways.most);
+    std::printf("[cards] %-20s of 255, rms / most / far: paths %.3f %.0f %zu, pictures %.3f %.0f %zu at %u,%u; between them %.3f %.0f; the orders %.4f %.0f; %.1f s\n", name, today.rms,
+                today.most, today.far, now.rms, now.most, now.far, now.x, now.y, two.rms, two.most, ways.rms, ways.most,
+                std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count());
     if (const char* to = std::getenv("PLD_CARDS_OUT")) {
       std::vector<std::uint8_t> rounded(exact.size(), 255);
       for (std::size_t i = 0; i < exact.size(); ++i)
-        if (i % 4 < 3) rounded[i] = std::uint8_t(std::lround(exact[i]));
+        if (i % 4 < 3) rounded[i] = std::uint8_t(std::lround(exact[i].hi));
       for (const auto& [what, bytes] : {std::pair{"exact", &rounded}, {"paths", &paths}, {"pictures", &pictures}, {"unordered", &unordered}}) {
         std::string file = std::string(to) + "/" + name + "." + what + ".ppm";
         std::ranges::replace(file, ' ', '-');

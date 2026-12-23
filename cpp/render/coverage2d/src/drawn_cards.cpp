@@ -1,6 +1,7 @@
 #include "palladion/render/coverage2d/drawn_cards.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <stdexcept>
 
@@ -36,7 +37,7 @@ graph::Params DrawnCards::params() const {
     for (const double v : c.to) put(v);
     put(c.place);
   }
-  return {graph::Value::of(ir::blake3({all.data(), all.size()}))};
+  return {graph::Value::of(ir::blake3({all.data(), all.size()})), graph::Value::u32(uint32_t(std::bit_ceil(cards_.size())))};
 }
 
 const DrawnCards::Laid& DrawnCards::laid() const {
@@ -74,6 +75,8 @@ void register_cards2d(graph::Registry& r, const Options& options) {
   ParamDecl p;
   p.name = "cards", p.type = ParamType::Hash;
   k.params = {p};
+  p.name = kCardsRoom, p.type = ParamType::U32, p.shape = true;
+  k.params.push_back(p);
   k.output = fixed(ProductType{Domain::Data, Structure::Records, graph::Coverage::None, {}});
   k.reuse = Reuse::Frame;
   require(r.add_kind(std::move(k), &error));

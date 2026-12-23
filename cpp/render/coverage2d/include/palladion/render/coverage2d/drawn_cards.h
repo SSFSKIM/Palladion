@@ -20,6 +20,8 @@
 namespace palladion::render::coverage2d {
 
 inline constexpr char kCardsKind[] = "engine.cards2d";
+// Its parameter that the plan reads: how many cards each pass has dispatches for at most, a power of two.
+inline constexpr char kCardsRoom[] = "room";
 
 struct DrawnCard {
   std::shared_ptr<const scene::PictureContent> content;
@@ -44,7 +46,7 @@ class DrawnCards {
   DrawnCards(std::vector<DrawnCard> cards, CpuResources resources, std::shared_ptr<bin::PathStore> paths, std::shared_ptr<SoftStore> soft)
       : cards_(std::move(cards)), resources_(std::move(resources)), paths_(std::move(paths)), soft_(std::move(soft)) {}
   const std::vector<DrawnCard>& cards() const { return cards_; }
-  graph::Params params() const;  // the node's: a hash of all that it draws
+  graph::Params params() const;  // the node's: a hash of all that it draws, and kCardsRoom
   const Laid& laid() const;      // laid out for the passes when first asked. Any thread
  private:
   std::vector<DrawnCard> cards_;

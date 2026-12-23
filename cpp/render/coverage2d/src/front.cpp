@@ -229,6 +229,9 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Op
   f.judged = {{"front passes", {Found}}};
   if (layer) plan_pack(f, pc, folds);
   else add_stack(f, shapes.front());
+  if (what == What::Cards)
+    for (PassTemplate& each : f.passes)
+      if (each.cost) each.cost->dispatches *= shapes.front().param(kCardsRoom)->u;
   return f;
 }
 
