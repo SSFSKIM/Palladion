@@ -4,6 +4,7 @@ objects (`figure`, `drawn`, `acting`)."""
 from __future__ import annotations
 
 import functools
+from typing import Mapping
 
 import numpy as np
 
@@ -51,10 +52,19 @@ def is_scene(node) -> bool:
     return _is_root(node) or node.type_name == VIEW_TYPE and node.parent is not None and _is_root(node.parent)
 
 
-def as_it_begins(value) -> float:
-    """What an expression is as the film begins."""
+def as_it_begins(value, instead: Mapping | None = None) -> float:
+    """What an expression is as the film begins, or would be with other numbers `instead` of what some of its reads give, or of the
+    "time"."""
+    ev = _reader()("a place", None)
+    ev.instead = instead or {}
     with np.errstate(all="ignore"):
-        return float(_reader()("a place", None).value(value, None))
+        return float(ev.value(value, None))
+
+
+def as_left(value, state) -> float:
+    """What an expression is where the plays of a script, by the `state` of it, left what it reads."""
+    with np.errstate(all="ignore"):
+        return float(_reader()("a place", state).value(value, None))
 
 
 @functools.cache
@@ -69,7 +79,16 @@ def _reader():
             super().__init__(what, state._left_at if state is not None else None, None if state is None else state._when)
             self.state = state
 
+        instead: Mapping = {}
+
+        def value(self, e, frame):
+            if self.state is None and e.op in (X.Op.Time, X.SINCE):  # nothing has begun yet
+                return np.float64(self.instead.get("time", 0.0))
+            return super().value(e, frame)
+
         def _read(self, target, frame):
+            if target in self.instead:
+                return np.float64(self.instead[target])
             if target.channel == "property" and "_at_rest" in target.node.__dict__:
                 return np.float64(target.node._at_rest[target.component])
             if target.channel == "property":

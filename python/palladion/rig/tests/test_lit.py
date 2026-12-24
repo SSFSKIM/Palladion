@@ -297,3 +297,16 @@ def test_a_limb_is_painted_with_a_smaller_brush_than_the_body() -> None:
         assert size[limb] < size["body"] and reach[limb] / reach["body"] == pytest.approx((size[limb] / size["body"]) ** .5, rel=.25)
         assert max(whole[limb].image()[0].shape) <= 270 * size[limb] + 1
         assert max(small[limb].image()[0].shape) == pytest.approx(270 * .2 * size[limb], abs=1)
+
+
+def test_what_grows_on_a_figure_is_lit_as_what_it_grows_to() -> None:
+    v, lamp, D = P.ValueTracker(0), P.Lamp((2, 2)), P.DEGREES
+    arm = Rig(joints={"a": (0, 1), "b": (0, 0), "c": (0, -1)}, chains={"arm": "a b c"}).add(P.Rectangle(width=.4, height=2, fill_opacity=1), on="arm")
+    hat = P.Circle(.3, fill_opacity=1).shift(P.UP).scale(v.value)
+    arm.add(hat, on="a").scale(2).set_light(lamp)
+    body = hat.node.lit.body
+    assert np.allclose(body.grid.size, .6 * 136 / 128) and body.scale == pytest.approx(2)
+    s = P.Scene(fps=10)
+    s.add(arm)
+    s.play(v.animate.set_value(1), P.Act(arm, {1: {"b": 40 * D}}))
+    assert as_written(lambda: len(paints(arm)), scene=s) == 2

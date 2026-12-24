@@ -6,6 +6,8 @@ import numpy as np
 import pytest
 
 import palladion as P
+from palladion import expr as X
+from palladion import light as module
 from palladion.core import nodes as N
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
@@ -86,11 +88,12 @@ def test_brush_marks_run_along_the_outlines_each_of_one_tone() -> None:
     assert np.median([np.abs(along[m]).mean() / np.abs(over[m]).mean() for m in marks]) > 1.8  # longer than wide, along the outline
 
 
-def pictures(*roots) -> list:
+def pictures(*roots, made: bool = True) -> list:
     """The pictures of brush marks that the light of what is lit has, one of each."""
     out = {}
     for m in (m for h in roots for m in h.get_family() if m.node is not None and m.node.__dict__.get("lit") is not None):
-        _made(m.node)
+        if made:
+            _made(m.node)
         out |= {id(c.pixels): c.pixels for c in m.node.children if isinstance(c, N.ImagePaint)}
     return list(out.values())
 
@@ -141,6 +144,58 @@ def test_a_form_said_by_hand_follows_what_it_names() -> None:
     scene.add(face, eye)
     scene.play(eye.animate.shift(P.UP))
     assert scene.to_wire()
+
+
+def test_a_tiny_shape_has_a_small_picture_of_few_marks() -> None:
+    """Of two pixels it had more marks than any other, the smaller it was."""
+    lamp = P.Lamp((0, 0))
+    for r in (1e-3, 1e-4, 1e-6):
+        one, = pictures(P.Circle(1, fill_opacity=1).scale(r).set_light(lamp))
+        assert 16 <= max(one.shape) < 20
+
+
+def seen_as(play, make, light: bool = True) -> list[int]:
+    """How large the pictures of marks are in the package of a film that begins with what is made and lit."""
+    s, h, out = P.Scene(), make(), []
+    if light:
+        h.set_light(P.Lamp((2, 2)))
+    s.add(h)
+    play(s, h)
+    with pytest.MonkeyPatch.context() as at:
+        settle = module.settle
+        at.setattr(module, "settle", lambda *a: (settle(*a), out.extend(max(p.shape) for p in pictures(h, made=False))))
+        for how in ({}, {"at": 0}):  # one frame has the picture that the film has
+            s.to_wire(**how)
+    assert len(out) == 2 and out[0] == out[1]
+    return out[0]
+
+
+def test_a_picture_of_marks_is_as_fine_as_the_film_shows_it() -> None:
+    still, small, v = lambda s, h: s.wait(1), lambda: P.Circle(.1, fill_opacity=1), P.ValueTracker(1)  # noqa: E731
+    first = seen_as(still, small)
+    assert 50 < first < 60
+    for play in (lambda s, h: s.play(h.animate.scale(4)), lambda s, h: (s.play(h.animate.scale(4)), s.play(P.FadeOut(h))),
+                 lambda s, h: (s.play(s.camera.frame.animate.scale(.25)), s.play(s.camera.frame.animate.scale(4)))):
+        assert seen_as(play, small) == pytest.approx(4 * first, abs=2)
+    assert seen_as(still, lambda: small().set_light(P.Lamp((2, 2))).scale(4), light=False) == pytest.approx(4 * first, abs=2)
+    assert seen_as(lambda s, h: s.play(v.animate.set_value(4)), lambda: small().scale(v.value)) == pytest.approx(4 * first, abs=2)
+    assert seen_as(lambda s, h: s.play(h.animate.scale(100)), small) < 700
+
+
+@pytest.mark.parametrize("grown, each_in_its_place", [
+    (lambda v: v, True), (lambda v: v + .01, True), (lambda v: v / 3, True), (lambda v: X.minimum(P.time() / 2, 1), True), (lambda v: X.sin(np.pi * v), False)])
+def test_what_grows_out_of_nothing_is_lit_as_what_it_grows_to(grown, each_in_its_place) -> None:
+    def two():
+        return P.VGroup(bar(), P.Circle(.5, fill_opacity=1).shift(2 * P.LEFT))
+
+    lamp = P.Lamp((2, 2))
+    whole, grows = two().set_light(lamp), two().scale(grown(P.ValueTracker(0).value)).set_light(lamp)
+    scene = P.Scene()
+    scene.add(grows)
+    assert len(written(scene)[fb.NodeKind.FormPaint]) == 2
+    if each_in_its_place:
+        assert np.allclose(grows[0].node.lit.body.grid.size, whole[0].node.lit.body.grid.size)
+        assert [max(p.shape) for p in pictures(grows)] == [max(p.shape) for p in pictures(whole)]
 
 
 def test_each_colour_of_a_body_is_of_a_stuff_of_its_own() -> None:

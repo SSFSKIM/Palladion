@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import weakref
 from dataclasses import replace
+from typing import Callable
 
 import numpy as np
 
@@ -91,19 +92,21 @@ _PLACED = ("gradient placed in the scene (start and end, at, across)",
            "give it one that lies in its own box (direction, center)")
 
 
-def _scene_from_local(node, what: str = _PLACED[0], instead: str = _PLACED[1], placed: bool = True) -> tuple:
+def _scene_from_local(node, what: str = _PLACED[0], instead: str = _PLACED[1], placed: bool = True, number: Callable | None = None) -> tuple:
     """The map from the coordinates `node` is drawn in to the scene's (or to those of the card it lies on), as six
     numbers, where its owners stand before the timeline: what follows a value, as that begins. Not `placed`: only how they turn
-    and scale it, and what follows a value does neither."""
+    and scale it, and what follows a value does neither. `number`: how that is read, if not as it begins."""
     from palladion.ir import schema_fb as fb
     from palladion.mobject.frame import linear_of
     from palladion.rig.reads import as_it_begins, is_scene
+
+    read = number or as_it_begins
 
     def number(v) -> float:
         if not isinstance(v, Expr):
             return float(v)
         try:
-            return as_it_begins(v)
+            return read(v)
         except (NotImplementedError, ValueError) as e:
             raise NotImplementedError(f"a {what} on {_named(node)}, whose place follows what is not known before the film ({e}): "
                                       f"{instead}") from None

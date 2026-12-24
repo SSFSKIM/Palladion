@@ -103,7 +103,7 @@ class Carried(Owner):
         M, t = np.array([[c, -s, 0], [s, c, 0], [0, 0, 1.0]]), np.array([*self._at(x, y), 0.0])
         out = []
         for pts, off in groups:
-            if any(o is not None for o in off):
+            if any(o is not None for o in off) or np.asarray(pts).dtype == object:  # it goes by a value of its own besides
                 return super()._member_groups(member, groups)
             out.append((np.asarray(pts, float) @ M.T + t, NONE3))
         return out
@@ -181,8 +181,9 @@ def outline_of(path: VMobject) -> tuple[np.ndarray, np.ndarray]:
     return np.asarray(path.node.verbs), np.asarray(path.node.points, float).reshape(-1, 2)
 
 
-def map_of(part: Mobject, top, own: bool = True) -> tuple[np.ndarray, np.ndarray]:
-    """From a part's own coordinates to those of the owner `top` it is in; not `own`: from those of what holds it."""
+def map_of(part: Mobject, top, own: bool = True, number: Callable | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """From a part's own coordinates to those of the owner `top` it is in; not `own`: from those of what holds it. `number`: how the
+    values are read that a part has of its own."""
     from palladion.mobject.frame import Frame
 
     groups, h = [(_PROBE.copy(), NONE3)], part
@@ -194,8 +195,11 @@ def map_of(part: Mobject, top, own: bool = True) -> tuple[np.ndarray, np.ndarray
     A, b = _affine(a, off)
     numbers = [fold(v) for v in (*np.asarray(A)[:2, :2].flat, *b[:2])]
     if any(isinstance(v, X.Expr) for v in numbers):  # placed by a figure that goes by a value, it stands still on that (`as_it_goes`)
+        given = numbers
         numbers, *others = otherwise(numbers, leaves_of(numbers), f"where {part!r} lies")
-        if any(np.abs(v - numbers).max() > 1e-6 * (1 + np.abs(numbers).max()) for v in others):
+        if goes := any(np.abs(v - numbers).max() > 1e-6 * (1 + np.abs(numbers).max()) for v in others):
+            numbers = given if number is None else [number(v) if isinstance(v, X.Expr) else v for v in given]
+        if goes and number is None:
             raise TypeError(f"{part!r} goes by a value of its own, and what bends lies still on its figure: put it on a joint, which carries it whole, "
                             "or bend it by marks that go by the value, `figure[\"hem\"].shift(...)`")
     numbers = np.array(numbers, float)
