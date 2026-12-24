@@ -74,7 +74,7 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
     for (std::size_t k = 0; k < 3; ++k) m[12 + k] = float(c.at[k]);
     d.model = {m};
     d.domain = kShown;
-    d.material = {c.colour, 0, .5f, {}};
+    d.material = {c.colour, 0, 0, {}};
     d.translucent = c.colour[3] < 1;
     b.draw3(d);
   }

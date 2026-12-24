@@ -63,22 +63,19 @@ void doubled(graph::Executable& x, Twin&& own, std::span<const std::array<Module
     x.pipelines.push_back(std::move(p));
   }
 }
-template <class Twin>
-void halved(graph::Executable& x, Twin&& own) {
-  x.pipelines.resize(x.pipelines.size() / 2);
-  std::vector<Module> kept;
-  for (const auto& m : x.modules)
-    if (std::ranges::none_of(x.modules, [&](const auto& plain) { return own(plain) == m; })) kept.push_back(m);
-  x.modules = std::move(kept);
-}
 }  // namespace
 
 void with_images(graph::Executable& x, std::span<const std::array<Module, 2>> more) { doubled(x, of, more, ".images"); }
 
 void with_air(graph::Executable& x, std::span<const std::array<Module, 2>> more) { doubled(x, in_air, more, ".air"); }
 
-void without_images(graph::Executable& x) { halved(x, of); }
-void without_air(graph::Executable& x) { halved(x, in_air); }
+void without_images(graph::Executable& x) {
+  x.pipelines.resize(x.pipelines.size() / 2);
+  std::vector<Module> kept;
+  for (const auto& m : x.modules)
+    if (std::ranges::none_of(x.modules, [&](const auto& plain) { return of(plain) == m; })) kept.push_back(m);
+  x.modules = std::move(kept);
+}
 
 Pipelines of_frame(const graph::RecordContext& c, bool images) {
   const std::size_t own = c.pipelines.size() / 2;

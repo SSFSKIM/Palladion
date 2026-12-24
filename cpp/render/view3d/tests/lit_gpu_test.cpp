@@ -215,6 +215,7 @@ struct Reader {
         const std::string view3d = view_implementation(d.deviceClass(), CountLinks::Granted);
         for (const auto& [role, demand] : demands)
           for (const auto& [kind, id] : {std::pair<std::string, std::string>{kSurfaces, "surfaces.ids"}, {kWideSurfaces, "surfaces.ids"}, {kWideLit, "lit.surfaces.wide"}, {kLit, "lit.surfaces"}, {kLit, "lit.surfaces.opaque"},
+                                         {kLit, "lit.surfaces.air"}, {kLit, "lit.surfaces.opaque.air"}, {kWideLit, "lit.surfaces.wide.air"}, {"engine.view3d", view3d + ".air"}, {"engine.view3d", view3d + ".opaque.air"},
                                          {"engine.view3d", view3d}, {"engine.view3d", view3d + ".opaque"}})
             f.capacities.learn({kind, id, role, f.preset->key}, demand);
         continue;
@@ -268,7 +269,7 @@ TEST(LitGpu, WithAllLightArrivingItIsTheViewWithoutShadow) {
     large.lit = false;
     ASSERT_NO_FATAL_FAILURE(read(describe(meshes, plain, large.width, large.height), meshes, large, today));
     ASSERT_NO_FATAL_FAILURE(read(desc, meshes, ask, lit));
-    EXPECT_EQ(read.ran.count(ask.margin ? "lit.surfaces.wide" : scene.translucent ? "lit.surfaces" : "lit.surfaces.opaque"), 1u);
+    EXPECT_EQ(read.ran.count(std::string(ask.margin ? "lit.surfaces.wide" : scene.translucent ? "lit.surfaces" : "lit.surfaces.opaque") + (scene.air ? ".air" : "")), 1u);
     ASSERT_EQ(lit.size(), today.size());
     const U across = ask.width + 2 * ask.margin;
     // Seen from its side a pixel spans several of an image's texels, and the least difference in its place tells.

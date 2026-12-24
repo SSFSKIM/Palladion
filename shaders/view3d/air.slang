@@ -246,6 +246,6 @@ void samplesInAir<S : AirSamples>(AirHead* air, float2 place, float s[4], inout 
 // Of a tile: how often what lies in its air passes by its own width while the shutter is open, and one over that width, px.
 float2 airPace(AirHead* air, uint tile) {
     const uint v = airBits(air)[airWords(air) * air->across * air->down + tile];
-    return float2(f16tof32(v & 0xffffu), f16tof32(v >> 16u));
+    return unpackHalf2(v);
 }
 #endif

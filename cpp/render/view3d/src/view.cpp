@@ -358,7 +358,7 @@ std::vector<U> surface_uses(const RecordContext& c, U first, U port = kSurfacePo
 template <typename View>  // a NodeShape or a Node
 bool reads_pictures(const View& view, bool lit) { return !lit && view.inputs.size() > kPicturePort && !view.inputs[kPicturePort].empty(); }
 
-Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool lists, bool lit) {
+Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool lists, bool lit, bool airy) {
   constexpr U color = gpu::kTexColorTarget | gpu::kTexSampled;
   const bool apple = pc.device_class == gpu::DeviceClass::AppleTile;
   const U extent = gpu::kTexDepthTarget | (apple ? U(gpu::kTexTransient) : 0u);
@@ -429,8 +429,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
   const U pixel = pixel_fs(apple);
   auto& resolve = f.passes[Resolve];
   resolve.cut = CutAxis{"rows", 1, std::nullopt};
-  // Of a frame whose air holds something, the tiles with it and those without.
-  resolve.cost = Cost{fixed, {}, {{"pixels", Price::fs(pixel)}}, shades(pc.device_class) ? 2u : 1u};
+  resolve.cost = Cost{fixed, {}, {{"pixels", Price::fs(pixel)}}, airy ? 2u : 1u};  // the tiles with something in their air, and the others
   f.passes[Arguments].cut = CutAxis{"pages", 1, std::nullopt};
   // Provisional: the M2 Pro 4K × 64 pressure run (984a28be2) took
   // 9.959 us for 22 pages, above the generic dispatch overhead.
@@ -543,6 +542,8 @@ std::span<const U> listed_tiles(const void* context, TileResolve choice) {
 // The list ends in tiles outside every view, to a whole row of csTiles' groups.
 constexpr Bytes listed_bytes(std::size_t tiles) { return tiles ? (tiles + abi::kTilesPerRow - 1) * sizeof(U) : 0; }
 
+// Frames whose air holds something have members of their own, the others' with the kernels that ask it beside the plain ones.
+bool has_air(const FitContext& c) { return !frame(c.frame).source->scene3->densities.empty(); }
 bool opaque_fits(const FitContext& c) {
   if (!raster_step::fits(c)) return false;
   if (frame(c.frame).pictures) return c.within("cards read as pictures", 1, 0);
@@ -692,7 +693,7 @@ bool has_films(const Fragment& fragment, const FrameData& f) {
   return !f.pictures && !f.view3d.films.empty() && std::ranges::none_of(fragment.passes, named);
 }
 
-Sizes sizes(const SizeContext& c, bool apple, bool lists, bool lit, TileResolve choice) {
+Sizes sizes(const SizeContext& c, bool apple, bool lists, bool lit, TileResolve choice, bool airy) {
   Sizes s;
   const FrameData* data;
   try {
@@ -722,7 +723,7 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, bool lit, TileResolve 
   }
   const Bytes report = lists ? sizeof(Report) : sizeof(SampleReport);
   const Bytes air = air_of(f, c.width, c.height);
-  if (air && apple) {
+  if (air && (apple || !airy)) {
     s.error = "light and mist in the air are not drawn yet by what draws this view";
     return s;
   }
@@ -1728,10 +1729,10 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
     x.pipelines.push_back(id_step::addresses_pipeline());
   }
   std::string error;
-  auto add = [&](Implementation member, bool lists) {
+  auto add = [&](Implementation member, bool lists, bool airy) {
     auto& exec = member.exec;
-    exec.plan = [storage, lists, lit](std::span<const NodeShape> nodes, const PlanContext& pc) {
-      auto f = plan(nodes, pc, lists, lit);
+    exec.plan = [storage, lists, lit, airy](std::span<const NodeShape> nodes, const PlanContext& pc) {
+      auto f = plan(nodes, pc, lists, lit, airy);
       // The edge bump header is separate; only this view indexes its records.
       f.recyclable = storage == ViewStorage::Recyclable;
       return f;
@@ -1739,7 +1740,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
     exec.outputs = [lists](const SizeContext& c) {
       return std::vector<std::vector<Bytes>>{{0, 0, 0, 0, edge_records(c, lists) * 64}, {0}};
     };
-    exec.sizes = [metal, lists, lit, tiles](const SizeContext& c) { return sizes(c, metal, lists, lit, tiles); };
+    exec.sizes = [metal, lists, lit, tiles, airy](const SizeContext& c) { return sizes(c, metal, lists, lit, tiles, airy); };
     exec.cpu = [metal, lists, lit, tiles](const CpuContext& c) { prepare_step(c, metal, lists, lit, tiles); };
     const auto threads = threads_of(metal, lists);
     exec.record = [requested, lists, shaded, lit, tiles, threads](RecordContext& c) { record(c, requested, lists, shaded, lit, tiles, threads); };
@@ -1750,7 +1751,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
     } else {
       member.group = member.id;
       member.id += ".opaque";
-      exec.fits = opaque_fits;
+      exec.fits = [airy](const FitContext& c) { return has_air(c) == airy ? opaque_fits(c) : c.within("light or mist in the air", 1, 0); };
       exec.judge = judge_samples;
       const auto resolve = lit ? shaders::view_opaque_lit() : shaded ? shaders::view_opaque_shade() : shaders::view_opaque_resolve();
       exec.modules = {x.modules[0], resolve};  // the raster too where it is not drawn, so that the pipelines keep their places
@@ -1760,12 +1761,18 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
           gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csTilePixels" : "csTiles", "view3d.resolve.opaque.tiles"}, x.pipelines[CutMesh]};
       if (shaded) exec.modules.push_back(shaders::addresses()), exec.pipelines.push_back(id_step::addresses_pipeline());
     }
-    images_step::with_air(exec);
+    if (airy) {
+      member.group = i.id;
+      member.id += ".air";
+      if (lists) exec.fits = [](const FitContext& c) { return c.within("a frame with nothing in its air", !has_air(c), 0); };
+      images_step::with_air(exec);
+    }
     images_step::with_images(exec);
     if (!r.add_implementation(std::move(member), &error)) throw std::logic_error(error);
   };
-  add(i, false);
-  add(i, true);
+  add(i, false, false);
+  if (shaded) add(i, false, true), add(i, true, true);
+  add(i, true, false);
   if (!r.prefer(i.kind, cls, {i.id}, &error)) throw std::logic_error(error);
 }
 
@@ -1777,12 +1784,17 @@ void register_view3d(graph::Registry& r, ViewStorage storage, CountLinks counts,
 void register_lit(graph::Registry& r, ViewStorage storage, TileResolve tiles) {
   register_variant(r, gpu::DeviceClass::VulkanCore, storage, CountLinks::Granted, tiles, true);
   // What draws a picture without transparent things draws the opaque part of any.
-  auto wide = *r.implementation(kLit, "lit.surfaces.opaque");
-  wide.kind = kWideLit, wide.id = "lit.surfaces.wide", wide.group.clear();
-  wide.forms.ids.clear();
-  wide.exec.fits = nullptr;
   std::string error;
-  if (!r.add_implementation(std::move(wide), &error) || !r.prefer(kWideLit, gpu::DeviceClass::VulkanCore, {"lit.surfaces.wide"}, &error))
+  bool added = true;
+  for (const bool airy : {true, false}) {
+    auto wide = *r.implementation(kLit, airy ? "lit.surfaces.opaque.air" : "lit.surfaces.opaque");
+    wide.kind = kWideLit, wide.id = airy ? "lit.surfaces.wide.air" : "lit.surfaces.wide", wide.group = "lit.surfaces.wide";
+    wide.forms.ids.clear();
+    wide.exec.fits = nullptr;
+    if (airy) wide.exec.fits = [](const FitContext& c) { return c.within("a frame with nothing in its air", !has_air(c), 0); };
+    added = added && r.add_implementation(std::move(wide), &error);
+  }
+  if (!added || !r.prefer(kWideLit, gpu::DeviceClass::VulkanCore, {"lit.surfaces.wide"}, &error))
     throw std::logic_error("register_lit: " + error);
 }
 
@@ -1794,7 +1806,7 @@ void register_other_tail_sort(graph::Registry& r, CountLinks counts) {
     const auto sort = device_tail_sort(cls) == TailSort::Parallel ? TailSort::Serial : TailSort::Parallel;
     member.group = own->group_id();
     member.id = tail_implementation(cls, counts, sort);
-    images_step::without_images(member.exec), images_step::without_air(member.exec);
+    images_step::without_images(member.exec);
     auto& modules = member.exec.modules;
     U at = FirstTail;
     for (const auto& other : {tail32_pipeline(sort, shades(cls)), tail128_pipeline(sort, shades(cls))}) {
@@ -1805,7 +1817,7 @@ void register_other_tail_sort(graph::Registry& r, CountLinks counts) {
       pipeline = other;
     }
     member.exec.pipelines.at(MakeArguments) = arguments_pipeline(sort);
-    images_step::with_air(member.exec), images_step::with_images(member.exec);
+    images_step::with_images(member.exec);
     std::string error;
     if (!r.add_implementation(std::move(member), &error)) throw std::logic_error(error);
   }

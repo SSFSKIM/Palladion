@@ -17,7 +17,6 @@ void with_images(graph::Executable&, std::span<const std::array<std::shared_ptr<
 void with_air(graph::Executable&, std::span<const std::array<std::shared_ptr<const gpu::ShaderModule>, 2>> more = {});
 /// Without what with_images added of this library's.
 void without_images(graph::Executable&);
-void without_air(graph::Executable&);
 
 using Pipelines = std::span<gpu::Pipeline* const>;
 /// Those for a kernel that shades a frame's surfaces: with images where any has one.
