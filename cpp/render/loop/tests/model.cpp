@@ -181,6 +181,7 @@ void World::absorb(std::vector<Effect>& out) {
           d.pos = e.pos;
           d.job = e.job;
           d.set = setOf(positionPlan(e.job, e.pos)), d.shape = positionPlan(e.job, e.pos).shape;
+          d.wants = wantsOf(positionPlan(e.job, e.pos));
           post(d);
           break;
         }
@@ -272,16 +273,17 @@ World::NeedKey World::ownerOf(AttemptId att, std::uint32_t unit, JobId* job) con
 
 // L4's rules (graph/instance.h): what reads a product that is not trusted hosts nothing, so a frame that others wait for
 // waits for no claim; and a product that a unit of its own reads has one too.
-bool World::mayHost(const Core& core, const Inst& inst) const {
+bool World::mayHost(const Core& core, AttemptId att, const Inst& inst) const {
   return std::ranges::all_of(inst.reads, [&](const Generation& g) {
     const auto c = core.claims().find(g.first);
     return inst.makes(g.first) ||
-           (c != core.claims().end() && c->second.gen == g.second && c->second.state == ClaimState::Trusted);
+           (c != core.claims().end() && c->second.gen == g.second &&
+            (c->second.state == ClaimState::Trusted || core.madeAhead(att, g.first)));
   });
 }
 
-bool World::host(const Core& core, Inst& inst, const PositionPlan::Hosting& h) const {
-  if (inst.units.size() < 2 || h.unit.bytes > cfg.core.frameLimit || !mayHost(core, inst)) return false;
+bool World::host(const Core& core, AttemptId att, Inst& inst, const PositionPlan::Hosting& h) const {
+  if (inst.units.size() < 2 || h.unit.bytes > cfg.core.frameLimit || !mayHost(core, att, inst)) return false;
   std::set<Key> own = h.own;
   for (bool grew = true; grew;) {
     grew = false;
@@ -300,6 +302,24 @@ bool World::host(const Core& core, Inst& inst, const PositionPlan::Hosting& h) c
   out.add(h.unit, std::move(frame));
   inst = std::move(out);
   return true;
+}
+
+// What unit `u` binds and does not write: the frame's unit, all that its frame reads but a root beside it; a producer's,
+// the inputs of its product (unitReads).
+std::vector<World::Generation> World::unitReads(const Core& core, AttemptId att, const Inst& inst, std::uint32_t u) const {
+  std::vector<Generation> reads;
+  const std::vector<Generation>& writes = inst.units[u].writes;
+  const auto& at = core.attemptRecords().at(att);
+  const std::vector<Key>& beside = positionPlan(at.job, at.pos).beside;
+  for (const Generation& g : inst.reads) {
+    const bool binds = u + 1 == inst.plans.size() ? !std::ranges::count(beside, g.first)
+                                                  : cfg.unitReads && std::ranges::any_of(writes, [&](const Generation& w) {
+                                                      const auto in = cfg.productInputs.find(w.first);
+                                                      return in != cfg.productInputs.end() && std::ranges::count(in->second, g.first);
+                                                    });
+    if (binds && !std::ranges::count(writes, g)) reads.push_back(g);
+  }
+  return reads;
 }
 
 void World::ownUnits(Inst& inst) const {
@@ -1568,6 +1588,7 @@ void World::execPool(Core& core, const Effect& e) {
       d.pos = e.pos;
       d.job = e.job;
       d.set = setOf(positionPlan(e.job, e.pos)), d.shape = positionPlan(e.job, e.pos).shape;
+      d.wants = wantsOf(positionPlan(e.job, e.pos));
       post(d);
       break;
     }
@@ -1646,6 +1667,9 @@ void World::execPool(Core& core, const Effect& e) {
       else notLastAsks.insert(e.att);
       const PositionPlan& pp = positionPlan(e.job, e.pos);
       if (e.kind == Effect::Kind::Instantiate) d.enough = pp.enough;
+      if (cfg.walksAtMost && e.kind == Effect::Kind::Instantiate && !cfg.splitProducts &&
+          ++walked[positionOf(core, e.att)] > cfg.walksAtMost && violation.empty())
+        violation = "walks: position " + std::to_string(e.pos) + " is instantiated again and again";
       Inst inst;
       ProductWalk state;
       state.epoch = e.req;
@@ -1716,7 +1740,7 @@ void World::execPool(Core& core, const Effect& e) {
         if (!resume) {
           // The engine's list of what the position may read is Described's: all it draws, also what is under a product.
           std::vector<Key> all = pp.reads;
-          all.insert(all.end(), pp.passedBy.begin(), pp.passedBy.end());
+          all.insert(all.end(), pp.alsoWants.begin(), pp.alsoWants.end());
           for (std::size_t i = 0; i < all.size(); ++i)
             if (const auto in = cfg.productInputs.find(all[i]); in != cfg.productInputs.end())
               for (const Key k : in->second)
@@ -1749,6 +1773,7 @@ void World::execPool(Core& core, const Effect& e) {
               walk.insert(keep ? walk.begin() + i + 1 : walk.end(), children->second.begin(), children->second.end());
           };
           if (keeps(key)) {
+            core.keptOwn(e.att, key);
             inputs(true);
             continue;
           }
@@ -1761,6 +1786,14 @@ void World::execPool(Core& core, const Effect& e) {
             ++witness_.readAhead;
           } else step = ask(key);
           const auto gen = step.gen;
+          if (cfg.makersInOrder && step.answer == Resolved::Read && violation.empty()) {
+            const Claim& c = core.claims().at(key);
+            const auto of = core.attemptRecords().find(c.producer);
+            if (c.state <= ClaimState::Bound && of != core.attemptRecords().end() && of->second.job == e.job &&
+                of->second.stream == core.attemptRecords().at(e.att).stream && of->second.pos > e.pos)
+              violation = "order: position " + std::to_string(e.pos) + " waits for product " + std::to_string(key) +
+                          ", which the later position " + std::to_string(of->second.pos) + " is to make";
+          }
           if (!step.pin) {
             inputs(true);
             continue;
@@ -1789,8 +1822,18 @@ void World::execPool(Core& core, const Effect& e) {
           p.overflow = false;
         };
         teach(fp);
+        if (cfg.unitReads) {  // what a product is made of was asked for after it, and is made before it
+          std::ranges::reverse(inst.plans), std::ranges::reverse(inst.units), std::ranges::reverse(inst.continues);
+        }
         inst.add(fp, {});
-        if (pp.hosting && !e.lastAsk && host(core, inst, *pp.hosting)) {
+        if (pp.hosting && !e.lastAsk && host(core, e.att, inst, *pp.hosting)) {
+          for (const Generation& g : inst.reads)
+            if (const Claim& c = core.claims().at(g.first); c.producer != e.att && c.state != ClaimState::Trusted) {
+              ++witness_.hostedAhead;
+              if (const AttemptRecord& by = core.attemptRecords().at(c.producer);
+                  by.job != e.job || by.stream != e.stream || by.pos >= e.pos)
+                violation = "hosting: position " + std::to_string(e.pos) + " hosts, and waits for what is not an earlier frame's";
+            }
           UnitPlan& hp = inst.plans.back();
           teach(hp);
           ++witness_.hostings;
@@ -1871,7 +1914,7 @@ void World::execPool(Core& core, const Effect& e) {
           inst.external.push_back(external);
         }
         if (!inst.units.empty() && !inst.units.back().producer && !inst.units.back().writes.empty()) {
-          if (mayHost(core, inst)) ++witness_.hostedAgain;
+          if (mayHost(core, e.att, inst)) ++witness_.hostedAgain;
           else ownUnits(inst), ++witness_.hostsNothingAgain;
         }
         roundsOf[e.att] = round + 1;
@@ -1883,6 +1926,11 @@ void World::execPool(Core& core, const Effect& e) {
         s.estimate = inst.plans[u].estimate;
         s.producer = inst.units[u].producer;
         for (const Generation& g : inst.units[u].writes) s.publishes.push_back(g.first);
+        s.unjudged = !inst.plans[u].judged;
+        for (std::uint32_t before = 0; before < u; ++before)
+          if (std::ranges::any_of(unitReads(core, e.att, inst, u),
+                                  [&](const Generation& g) { return std::ranges::count(inst.units[before].writes, g) > 0; }))
+            s.after.push_back(before);
         s.continues = inst.continues[u];
         d.units.push_back(s);
       }
@@ -2070,6 +2118,28 @@ void World::execPool(Core& core, const Effect& e) {
           break;
         }
       }
+      // The layer looks at what a recording reads before it places anything (gpu.h, ProductState): of a product that has
+      // failed there is no producer to wait for, and nothing is counted.
+      if (e.unit < inst.plans.size())
+        if (const auto reads = unitReads(core, e.att, inst, e.unit); std::ranges::any_of(reads, [&](const Generation& g) {
+              const auto p = products.find(g);
+              if (p == products.end() || p->second.state != Product::State::Failed) return false;
+              if (const auto k = std::ranges::find(inst.reads, g) - inst.reads.begin(); !inst.external[std::size_t(k)])
+                violation = cfg.passOpen != WorldConfig::PassOpen::None ? "product: reader kept the rejected instance's failed binding"
+                                                                        : "product: a frame reads a product of its own that failed";
+              return true;
+            })) {
+          ++witness_.sourceLostAtRecord;
+          r.refusal = Refusal::SourceLost;
+          post(r);
+          Event d;
+          d.kind = Event::Kind::RecordingDone;
+          d.att = e.att;
+          d.unit = e.unit;
+          d.round = e.round;
+          post(d);
+          break;
+        }
       // A carried retry's growth was granted on the budget's room; its new arena is placed now, from the pool: with the
       // pool at its bound (idle chunks of other sizes and lent chunks counted), the placement is refused, uncounted, of
       // the physical kind (allocBlock's takeChunk).
@@ -2210,12 +2280,23 @@ void World::execPool(Core& core, const Effect& e) {
         p = Product{.bytes = p.bytes};
         p.state = Product::State::Producing;
       }
+      if (e.unit < inst.plans.size()) rec.reads = unitReads(core, e.att, inst, e.unit);
+      // S3: a reader in another instance binds a generation only once it is trusted (final and clean), or once its last
+      // write is submitted and nothing can end or repeat it any more but a fault.
+      for (const Generation& g : e.unit + 1 == inst.plans.size() ? inst.reads : rec.reads) {
+        const auto k = std::ranges::find(inst.reads, g) - inst.reads.begin();
+        if (std::size_t(k) >= inst.external.size() || !inst.external[std::size_t(k)]) continue;
+        const auto pit = products.find(g);
+        const bool there = pit != products.end() && pit->second.by;
+        if (there && pit->second.state == Product::State::Complete && !pit->second.tainted && subs[pit->second.by - 1].final) continue;
+        if (there && pit->second.early) {
+          ++witness_.earlyReads;
+          continue;
+        }
+        violation = "trust: a reader in another instance bound a generation before it was trusted";
+        break;
+      }
       if (e.unit + 1 == inst.plans.size()) {
-        rec.reads = inst.reads;
-        std::erase_if(rec.reads, [&](const Generation& g) { return std::ranges::count(rec.writes, g) > 0; });
-        const auto& at = core.attemptRecords().at(e.att);
-        if (const auto& beside = positionPlan(at.job, at.pos).beside; !beside.empty())
-          std::erase_if(rec.reads, [&](const Generation& g) { return std::ranges::count(beside, g.first) > 0; });
         if (cfg.derivedLimit)
           for (const auto& kg : rec.reads)
             if (!products.contains(kg) || products.at(kg).state == Product::State::Empty)
@@ -2224,16 +2305,6 @@ void World::execPool(Core& core, const Effect& e) {
           for (const auto& kg : rec.reads)
             if (!products.contains(kg) || products.at(kg).state != Product::State::Producing)
               violation = "product: reader kept the rejected instance's failed binding";
-        // S3: a reader in another instance binds a generation only once it is trusted (final and clean).
-        for (std::size_t k = 0; k < inst.reads.size(); ++k) {
-          if (k >= inst.external.size() || !inst.external[k]) continue;
-          auto pit = products.find(inst.reads[k]);
-          if (pit == products.end() || pit->second.state != Product::State::Complete || pit->second.tainted ||
-              !pit->second.by || !subs[pit->second.by - 1].final) {
-            violation = "trust: a reader in another instance bound a generation before it was trusted";
-            break;
-          }
-        }
       }
       if (e.value != kNone) {
         rec.surface = std::int32_t(e.value);
@@ -2363,6 +2434,43 @@ void World::execPool(Core& core, const Effect& e) {
       break;
     }
     default: break;
+  }
+}
+
+// The core has taken the event: what it has heard of a shot's units by now, and which products their readers may go
+// ahead behind.
+void World::goAhead(const Core& core, const Event& e) {
+  const auto shot = [&](AttemptId att) -> auto& {
+    const auto [job, stream, pos] = positionOf(core, att);
+    const auto& starts = jobPlan(job).spec.streams.at(stream).starts;
+    return held[{job, stream, std::uint32_t(std::ranges::upper_bound(starts, pos) - starts.begin())}];
+  };
+  const auto judged = [&](const Rec& r) {
+    return insts.contains(r.att) && r.unit < insts[r.att].plans.size() && insts[r.att].plans[r.unit].judged;
+  };
+  if (e.kind == Event::Kind::SegmentDone || e.kind == Event::Kind::RecordingDone) {
+    for (const Rec& r : recs) {
+      if (r.att != e.att || r.unit != e.unit || r.round != e.round || r.state == Rec::State::Refused || r.writes.empty() || !judged(r)) continue;
+      auto& [n, over] = shot(r.att);
+      if (e.reject) n = 0, over = true;
+      else if (e.kind == Event::Kind::RecordingDone && !r.failed) n = std::min(n + 1, over ? cfg.core.standsAfterOverflow : cfg.core.standsAfter);
+    }
+    return;
+  }
+  if (e.kind != Event::Kind::Submitted || !e.serial) return;
+  const auto trusted = [&](const Product& p) {
+    return p.state == Product::State::Complete && !p.tainted && p.by && subs[p.by - 1].final;
+  };
+  for (const Seg& sg : subs.at(e.serial - 1).segs) {
+    const Rec& r = recs[sg.rec];
+    if (sg.segment || r.writes.empty() || core.attemptDead(r.att)) continue;
+    const auto& [n, over] = shot(r.att);
+    const bool early = (!judged(r) || n >= (over ? cfg.core.standsAfterOverflow : cfg.core.standsAfter)) &&
+                       std::ranges::all_of(r.reads, [&](const Generation& g) {
+                         return products.contains(g) && (products.at(g).early || trusted(products.at(g)));
+                       });
+    if (early && std::ranges::any_of(r.reads, [&](const Generation& g) { return !trusted(products.at(g)); })) ++witness_.earlyOfEarly;
+    for (const Generation& g : r.writes) products[g].early = early;
   }
 }
 
@@ -2612,6 +2720,7 @@ void World::deliver(Core& core) {
           if (pit == products.end() || pit->second.state == Product::State::Failed) {
             o = Outcome::Invalidated;
             dependencyStopped = true;
+            ++witness_.dependencyStopped;
           }
         }
       // The layer does this only while the reader has a segment unsubmitted; the model does it at every dependency stop
@@ -2965,12 +3074,24 @@ void World::apply(Core& core, const Action& a) {
           violation = "turn: a later frame asks for the memory that one still being made ahead of it needs";
       }
       if (e.kind == Event::Kind::Described) described.insert(core.keyOf(e.stream, e.pos));
+      goAhead(core, e);
+      // Trust runs along the chain: none is given to what was made from a product not trusted yet.
+      for (const Effect& x : out)
+        if (x.kind == Effect::Kind::MarkTrust && !x.range)
+          for (const Rec& r : recs)
+            if (r.att == x.att && r.unit == x.unit && r.round == x.round)
+              for (const Generation& g : r.reads)
+                if (const auto c = core.claims().find(g.first); c == core.claims().end() || c->second.gen != g.second ||
+                                                                (c->second.producer != x.att && c->second.state != ClaimState::Trusted))
+                  violation = "trust: a product's trust was asked for ahead of what it was made from";
       loadChecks(core, out);
       if (e.kind == Event::Kind::SerialFinal && violation.empty())  // a count that moved withholds trust from good work too
         for (const Effect& x : out) {
           if (x.kind != Effect::Kind::Guard || !x.flag) continue;
           const AttemptRecord& r = core.attemptRecords().at(x.att);
           if (r.cause == Cause::LostSource) lostCheck(core, x.att);
+          if (r.cause == Cause::PackRejection && std::ranges::none_of(subs, [&](const Sub& s) { return s.rejected && s.atts.contains(x.att); }))
+            violation = "lost: attempt " + std::to_string(x.att) + " was rejected in no submission, and is taken for one that was";
           if (r.cause == Cause::PackRejection &&
               std::ranges::any_of(recs, [&](const Rec& c) { return c.att == x.att && c.overflow; }))
             untaught.insert(positionOf(core, x.att));
@@ -4100,6 +4221,8 @@ std::string World::check(const Core& core) const {
     for (const Key k : core.waitsOn(id))
       if (std::ranges::find(inst.reads, k, &Generation::first) == inst.reads.end())
         return "reads: attempt " + std::to_string(id) + " waits for key " + std::to_string(k) + ", which its instance doesn't read";
+  if (const auto left = core.unmadeClaims(); !left.empty())
+    return "claims: key " + std::to_string(left.front()) + " is held by an instance that doesn't make it";
   if (cfg.requireKeptRetry && counters(core).cold) return "device retry: judged final before a completed return's Room";
   if (errorCount != injected) return "no refusal: the layer counted an error no world injected";
   // A commit cannot be recalled once its check has run: a position whose commit won is delivered by an attempt that
@@ -4562,6 +4685,7 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
     w.push_back(e.units.size());
     for (const UnitSpec& u : e.units) {
       w.push_back(u.bytes << 8 ^ u.continues);
+      if (u.unjudged) w.push_back(0x4a00000000000000ull);
       if (!u.producer)
         for (const Key k : u.publishes) w.push_back(k ^ 0x4057100000000000ull);
     }
@@ -4687,6 +4811,11 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
   for (const auto& [r, b] : roomWaiters) R(r), w.push_back(b);
   w.push_back(0x7777);
   for (Req r : residentWaiters) R(r);
+  for (const auto& [at, n] : held)
+    if (n.first || n.second)
+      w.insert(w.end(), {0x7789, std::uint64_t(std::get<0>(at)) << 32 | std::uint64_t(std::get<1>(at)) << 16 | std::get<2>(at), n.first << 1 | std::uint64_t(n.second)});
+  if (cfg.walksAtMost)
+    for (const auto& [at, n] : walked) w.push_back(0x7788), w.push_back(std::get<0>(at) << 48 ^ std::uint64_t(std::get<1>(at)) << 32 ^ std::uint64_t(std::get<2>(at)) << 8 ^ n);
   for (Req r : resolving) w.push_back(0x7787), R(r);
   for (const auto& [req, keys] : asked) {
     w.push_back(0x7790);
@@ -4727,7 +4856,7 @@ void World::digest(std::vector<std::uint64_t>& w, std::vector<std::size_t>& reqA
     for (Req c : s.copies) R(c);
     for (AttemptId att : s.rejectedBy) w.push_back(0x77a3000000000000ull ^ att);
   }
-  for (const auto& [k, p] : products) w.insert(w.end(), {k.first, k.second, std::uint64_t(p.state) | p.tainted << 4, p.by, p.bytes});
+  for (const auto& [k, p] : products) w.insert(w.end(), {k.first, k.second, std::uint64_t(p.state) | p.tainted << 4 | p.early << 5, p.by, p.bytes});
   w.push_back(0x9999);
   for (const auto& ss : surfaces)
     for (const Surface& s : ss) w.insert(w.end(), {std::uint64_t(s.state), s.att, s.by});
@@ -4856,6 +4985,17 @@ const RangeNeed& World::needOf(RangeId id) const {
       for (const RangeNeed& n : pp.ranges)
         if (n.id == id) return n;
   std::abort();  // a load names what a plan does
+}
+
+std::vector<Key> World::wantsOf(const PositionPlan& pp) const {
+  if (!cfg.saysWants) return {};
+  std::vector<Key> wants = pp.reads;
+  wants.insert(wants.end(), pp.alsoWants.begin(), pp.alsoWants.end());
+  for (std::size_t i = 0; i < wants.size(); ++i)
+    if (const auto in = cfg.productInputs.find(wants[i]); in != cfg.productInputs.end())
+      for (const Key k : in->second)
+        if (!std::ranges::count(wants, k)) wants.push_back(k);
+  return wants;
 }
 
 std::shared_ptr<const RangeSet> World::setOf(const PositionPlan& pp) const {
