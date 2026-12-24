@@ -237,7 +237,8 @@ void csKinds(uint3 id : SV_DispatchThreadID) {
         if (alike(k, 0, tile)) code |= 1u << (16u + 2u * k);
         else plain = false;
         if (see && alike(k, 1, tile)) code |= 2u << (16u + 2u * k);
-        const float reach = longest[k] * 0.5 + 1.0;
+        const float4 time = g.views[k].time;
+        const float reach = longest[k] * max(time.x - time.y, time.z - time.x) / (time.z - time.y) + 1.0;
         if (any(float2(lo) < reach) || any(float2(hi) + reach > float2(g.p->size))) plain = false;
         // The instants lie `apart` px from each other, and closer where they are few, down to a px of a 1080p picture.
         const uint few = min(uint(ceil(longest[k] / g.p->close)), g.p->least);

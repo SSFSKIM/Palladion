@@ -440,6 +440,32 @@ TEST(JobsGpu, ATier1PackageRendersAndKnownPixelsPickTheirNodes) {
   expect_refused([&] { pick({0, 0, w, 0}); }, "outside the");
 }
 
+// The square moves a unit a frame: under a whole frame's blur its picture covers more of the row than it does at any instant.
+TEST(JobsGpu, APickIsOfTheFramesOpeningWhateverTheBlur) {
+  if (!have_device()) GTEST_SKIP();
+  Daemon daemon;
+  const fs::path pkg = daemon.dir / "scene.pldn";
+  const std::string hash = write_package(pkg, sliding_square(6));
+  std::vector<std::uint32_t> row;
+  for (std::uint32_t x = 0; x < 320; ++x) row.insert(row.end(), {x, 90});
+  auto pick = [&](std::uint32_t angle, std::uint32_t steps) {
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreatePickRequestDirect(
+        b, schema_id(), pkg.c_str(), W::CreateRenderSettingsDirect(b, "preview", 320, 180, nullptr, angle, steps), 3, &row,
+        hash.c_str()));
+    const auto* r = daemon.call<W::PickReply>("pick", b);
+    EXPECT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
+    std::vector<std::uint32_t> entities;
+    if (r->picked())
+      for (const W::Picked* p : *r->picked()) entities.push_back(p->entity());
+    return entities;
+  };
+  const auto sharp = pick(0, 0);
+  ASSERT_EQ(sharp.size(), 320u);
+  EXPECT_NE(std::count(sharp.begin(), sharp.end(), 0u), 320) << "the row crosses the square";
+  EXPECT_EQ(pick(360, 4), sharp);
+}
+
 // The render manifest's "tier1" (palladion frame's: whether the frame ran the 3D pass): on every line when no frame
 // can come from the cache, false for a 2D-only frame and true for one with Tier-1 content, and absent when the cache
 // could serve a frame, so the manifest stays fixed by the request.

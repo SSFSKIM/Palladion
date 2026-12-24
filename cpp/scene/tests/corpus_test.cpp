@@ -611,15 +611,15 @@ TEST(SceneCorpus, PicturesOfNodes) {
 }
 
 TEST(SceneCorpus, TrimAndDashIdentityAtOneShutterStepOnly) {
-  // TrimEnd from 1 (the identity: the resource by its hash) to 0.5 over a span starting at frame
-  // 10, so frame 10's first shutter step draws the resource and its later ones its cut: the frame
-  // goes out inline at every step (Impl::ops_on_resources).
+  // TrimEnd is 1 (the identity: the resource by its hash) up to a tenth into frame 10, and falls to 0.5
+  // over ten frames, so frame 10's first shutter step (a sixteenth into it) draws the resource and its
+  // later ones its cut: the frame goes out inline at every step (Impl::ops_on_resources).
   Package s;
   Spans span{s, {}};
   const auto r = s.path(0, eval::test::path_data({V::MoveTo, V::LineTo, V::CubicTo, V::Close},
                                                  {0, 0, 1.5, 0.25, 1.7, 1, 0.4, 1.3, -0.3, 0.9}));
   styled(s, r);
-  s.tween(r, P::TrimEnd, span(10, 10), constant({1}), constant({0.5}));
+  s.base(r, P::TrimEnd, expr({(1.0 - min(max(s.b.time() * 3.0 - 0.505, s.b.constant(0.0)), s.b.constant(0.5))).id}));
   S::PathResourceT res;
   res.data = std::make_unique<S::ResourceRef>(
       s.ref(eval::test::path_data({V::MoveTo, V::LineTo, V::QuadTo}, {-2, -1, 0, -1.5, 1, -1.6, 2, 0.5})));
@@ -2659,7 +2659,7 @@ TEST(SceneCorpus, PlotsWithNoPointAreDrawnAsNothingAndSaidAsProductionSaysThem) 
     }
     styled(s, s.curve(parent, x, log(-1.0 - x * x), 0, 1), 0.02, 0);
     if (!alone) {
-      const E h = floor(s.b.time() * 60.0 + 0.25) - 3.0;
+      const E h = floor(s.b.time() * 60.0 + 0.1) - 3.0;
       const auto secant = s.curve(parent, x, (sin(h + 1.0) - std::sin(1.0)) / h * x, 0, 1);
       styled(s, secant, 0.02, 0);
       s.tween(secant, P::Scale, span(0, 4), constant({1, 1, 1}), constant({3, 3, 1}));
