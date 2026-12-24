@@ -31,4 +31,13 @@ bool blends_with_ground(std::size_t draws, Mode&& mode, Each&& each) {
   return out;
 }
 
+/// The same of what lies on light, over which Plus is drawn as Normal is.
+template <class Mode, class Each>
+bool blends_with_light(std::size_t draws, Mode&& mode, Each&& each) {
+  const auto held = [](schema::BlendMode m) { return m == schema::BlendMode::Plus ? schema::BlendMode::Normal : m; };
+  return blends_with_ground(draws, [&](std::size_t i) { return held(mode(i)); }, [&](const auto& take) {
+    each([&](std::size_t first, std::size_t last, bool isolated, schema::BlendMode blend) { take(first, last, isolated, held(blend)); });
+  });
+}
+
 }  // namespace palladion::ir

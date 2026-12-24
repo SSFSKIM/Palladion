@@ -281,7 +281,7 @@ class Reached:
         if n.layout_item:
             self._read(_exprs(n.layout_item), ALL, ALL)
         for e in n.world:  # what the camera and the node were as it was laid out
-            at = self._frame(e.at)
+            at = self._frame(e.moment)
             self.need(n, at)
             self._see(at)
             self._see(self.at)

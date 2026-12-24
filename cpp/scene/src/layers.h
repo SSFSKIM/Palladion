@@ -11,6 +11,9 @@
 // stands (a lattice, a curve sampled by its size or cut to the view, one past K5.d's switch); a stroke whose width does not
 // grow with its space; what lies off the plane of a space that leans out of the frame's; and a draw that blends otherwise
 // than normally with what is below its layer.
+//
+// A layer that stands in the world (description.h SeenLayer) is one picture already, however it moves. It is kept where
+// all that it shows holds still in its own space, whenever it is blurred, smeared, or worth two reads.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -22,6 +25,7 @@
 #include <vector>
 
 #include "groups.h"
+#include "palladion/eval/world_layers.h"
 #include "palladion/scene/pictures.h"
 #include "program.h"
 #include "still.h"
@@ -33,6 +37,11 @@ namespace palladion::scene::detail {
 struct LayerTimes {
   explicit LayerTimes(const OpenedScene::Impl& o);
   std::vector<StillTimes> links, sizes;
+  /// Of a layer in the world, by Impl::layers: what it shows in its own space, and the size of that space (StillFinder).
+  struct World {
+    StillTimes content, size;
+  };
+  std::vector<World> world;
 };
 
 /// The pictures of a layer: more than one where its draws lie deep, for whoever draws one keeps a bounded list a tile.
@@ -82,11 +91,17 @@ class LayerRule {
   /// Draws [first, first + count) of a step are node's.
   struct Listed {
     std::uint32_t node = 0, first = 0, count = 0;
+    bool apart = false;  // laid down as no walk of the tree places it: drawn
   };
   /// `step` with its layers in place of their draws; null where it has none. `sc`: the scene at the step's instant.
   /// `check`: a picture that was found is made again and compared.
   std::shared_ptr<const OverlayStep> layered(const std::shared_ptr<const OverlayStep>& step, std::span<const Listed> listed,
                                              const Scene& sc, std::int64_t frame, bool check);
+  /// What the layer in the world `seen` of node `node` shows, `seen.content`, as pictures that are kept: one but where it
+  /// lies deep; null where it is to be drawn for the frame. `laid`: FrameLayers::Picture's. `listed`: which of its nodes
+  /// wrote which draws.
+  std::shared_ptr<const OverlayStep> kept_content(std::uint32_t node, const eval::LayerMap& laid, const SeenLayer& seen,
+                                                  std::span<const Listed> listed, const Scene& sc, std::int64_t frame, bool check);
 
  private:
   /// The frames about the one asked over which nothing changes, kept until a frame past them asks.
@@ -105,9 +120,23 @@ class LayerRule {
   Affine2d own_place(const Scene& sc, std::int32_t node) const;  // in its parent's space
   bool inside(std::int32_t node, std::uint32_t above) const;  // or that node
   eval::Mat4 relative(const Scene& sc, std::uint32_t node, std::uint32_t space) const;  // eval::kWorldFrame: the scene
-  std::shared_ptr<const LayerPictures> pictures(std::span<const Listed> nodes, std::uint32_t space, const OverlayStep& step, const Scene& sc, std::int64_t frame) const;
+  /// How the draws of a list become a picture's: a stroke's width is what the frame would show, over `size`.
+  struct Widths {
+    bool in_view = false;  // it is Draw2::width_in_view
+    double size = 1;
+  };
+  /// `alone`: `nodes` are all of the layer in the world `space`, whose own groups alone count.
+  std::shared_ptr<const LayerPictures> pictures(std::span<const Listed> nodes, std::uint32_t space, Widths widths, const OverlayStep& step, const Scene& sc, std::int64_t frame, bool alone) const;
+  /// Those that are held for `key`, else made (LayerRule::pictures's arguments).
+  std::shared_ptr<const LayerPictures> made_for(const SharedLayers::Key& key, std::span<const Listed> nodes, std::uint32_t space, Widths widths, const OverlayStep& step, const Scene& sc, std::int64_t frame, bool alone, bool check);
+  /// Whether nodes [first, end) of `all` blend with what is below them otherwise than normally.
+  bool blends(std::span<const Listed> nodes, const OverlayStep& step, std::int32_t stop) const;
   std::vector<DrawGroup> groups(const eval::GroupRuns& runs, const Scene& sc, std::int64_t frame) const;
-  std::int32_t outermost(std::uint32_t node) const;  // of the groups it lies in, in Impl::grouped; -1: none
+  /// Of the groups it lies in, in Impl::grouped, below `stop`; -1: none.
+  std::int32_t outermost(std::uint32_t node, std::int32_t stop = -1) const;
+  /// The innermost group that is no part of the picture of layer `node`: one above it, or itself where only its fade makes
+  /// it one.
+  std::int32_t outside(std::uint32_t node) const;
 
   const OpenedScene::Impl& o_;
   const EvalImpl& e_;
@@ -115,6 +144,7 @@ class LayerRule {
   SharedLayers& shared_;
   eval::Shutter shutter_;
   std::vector<Held> links_, sizes_;
+  std::vector<std::array<Held, 2>> world_;  // by LayerTimes::world: content, size
   // The runs of the step before, whose pictures need no search while they stay.
   struct Run {
     SharedLayers::Key key;

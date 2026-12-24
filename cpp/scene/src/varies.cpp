@@ -27,6 +27,7 @@
 #include <string>
 #include <unordered_map>
 
+#include "frame_layers.h"
 #include "program.h"
 
 namespace palladion::scene::detail {
@@ -47,7 +48,7 @@ constexpr std::uint64_t bits_of(std::span<const P> ids) {
 }
 constexpr std::uint64_t kTransformBits = bits_of(kTransformProps) | bit_of(P::Choice);
 constexpr std::uint64_t kPaintBits = bits_of(kPaintProps), kGeometryBits = bits_of(kGeometryProps);
-constexpr std::uint64_t kFadeBits = bit_of(P::Visible) | bit_of(P::Opacity);
+constexpr std::uint64_t kFadeBits = bit_of(P::Visible) | bit_of(P::Opacity) | bit_of(P::Brightness);
 
 /// validate's binding times over the graph, a read a leaf: what has a Time leaf of its own.
 struct OwnTime {
@@ -231,6 +232,11 @@ Varies::Varies(const EvalImpl& e, bool every_step, const Carry* carry, std::int6
     }
     switch (entry.channel) {
       case S::ReadChannel::Property:  // that property's step (and a morph style's progress)
+        break;
+      case S::ReadChannel::Seen:  // the steps of the eye and of the node's place; a layout is a constant
+        break;
+      case S::ReadChannel::PlaceIn:  // as World in a frame, of both nodes
+        for (const std::uint32_t n : {entry.node, entry.frame}) chain(std::int32_t(n), eval::layout_space(*e.pkg->composition(), n), d.placed);
         break;
       case S::ReadChannel::World:
         // In the world frame, the node's transform step. In a frame, the locals of the node and
@@ -615,14 +621,14 @@ bool Varies::step_varies(std::uint32_t slot, Span span, Scratch& sc, bool forced
       if (!C || !under_[i]) {
         out = out || (up >= 0 && sc.paint[std::size_t(up)]);
         sc.paint[at] = out;
-        // The Visible and Opacity part, which a node under the group inherits as a real change.
+        // The part of Visible, Opacity and Brightness, which a node under the group inherits as a real change.
         if (C)
           sc.paint_vo[at] = own || (props & kFadeBits) ||
                             (up >= 0 && sc.paint_vo[std::size_t(up)]);
         break;
       }
       // D19, under the group: the group's (or an ancestor's) StrokeScale alone is carried; its
-      // Visible and Opacity, and any paint property below the group, are real.
+      // Visible, Opacity and Brightness, and any paint property below the group, are real.
       const bool child = std::uint32_t(p.parent) == group_;
       out = out || (up >= 0 && (child ? sc.paint_vo[std::size_t(up)] : sc.paint[std::size_t(up)]));
       sc.paint[at] = out;
@@ -845,7 +851,7 @@ void Varies::runs(std::int64_t first, std::int64_t end, const eval::Shutter& shu
   for (std::int64_t f = first; f < end; ++f) {
     bool holds = !never && f > first && grid.frame_in_range(f - 1) && grid.frame_in_range(f);
     if (holds) {
-      const std::int64_t from = grid.frame_start(f - 1), to = eval::step_time(grid, f, shutter, shutter.steps - 1);
+      const std::int64_t from = grid.frame_start(f - 1), to = eval::last_instant(e_, f, shutter);
       if (!presence_) {
         while (at < changes_.size() && changes_[at].last <= from) ++at;
         holds = at == changes_.size() || changes_[at].first > to;

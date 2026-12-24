@@ -62,6 +62,7 @@ class Beside {
     std::uint32_t node = 0;
   };
 
+  Beside() = default;  // none
   template <class NodeAt>
   Beside(std::span<const Ordered> ordered, const NodeAt& at) {
     for (const Ordered& o : ordered) {

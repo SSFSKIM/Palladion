@@ -109,7 +109,7 @@ std::optional<std::vector<Shown>> describe_frames(const std::shared_ptr<const sc
   std::atomic<std::size_t> next{0};
   std::atomic<bool> failed{false};
   // Of frames that need not all be under it, the shutter proves what the frame's start alone would.
-  const eval::Shutter shutter = blur.only_3d && !scene->draws_3d() ? eval::Shutter{} : blur.shutter;
+  const eval::Shutter shutter = blur.only_3d && !scene->draws_3d() && !scene->has_world() ? eval::Shutter{} : blur.shutter;
   const auto describe = [&](std::size_t t) {
     try {
       render::source::Describer worker(scene, {.memo_entries = 1024, .memo_bytes = std::size_t(8) << 20});
@@ -219,7 +219,7 @@ std::string loop_only(const schema::ScenePackage& package) {
     return "node " + std::to_string(i) + (n.key() ? " ('" + n.key()->str().substr(0, 60) + "')" : "") + does +
            ", which only the frame loop draws";
   };
-  const std::string fades = " fades what it holds as one picture";
+  const std::string shines = " has a brightness", fades = " fades what it holds as one picture";
   const auto is_one = [](const schema::Property& p) {  // and makes no group (ir::isolates)
     const auto* c = p.value_as_Constant();
     return c && c->values() && c->values()->size() == 1 && c->values()->Get(0) == 1;
@@ -231,14 +231,20 @@ std::string loop_only(const schema::ScenePackage& package) {
     if (const auto* p = n.kind_as_Path2D(); p && (p->fill_paint() || p->stroke_paint()))
       return it(i, " is painted by a gradient or a picture");
     if (n.properties())
-      for (const schema::Property* p : *n.properties())
+      for (const schema::Property* p : *n.properties()) {
         if (p->id() == schema::PropertyId::LayerOpacity && !is_one(*p)) return it(i, fades);
+        if (p->id() == schema::PropertyId::Brightness && !is_one(*p)) return it(i, shines);
+      }
+    if (n.world() && n.world()->size()) return it(i, " stands before the camera in a way of its own");
   }
   if (nodes && package.composition()->effects() && package.composition()->effects()->size())
     return it(package.composition()->effects()->Get(0), " is a shader done to the frame");
   if (const auto* tracks = nodes ? package.composition()->tracks() : nullptr)
     for (const schema::Track* t : *tracks)
-      if (t->property() == schema::PropertyId::LayerOpacity && t->node() < nodes->size()) return it(t->node(), fades);
+      if (t->node() < nodes->size()) {
+        if (t->property() == schema::PropertyId::LayerOpacity) return it(t->node(), fades);
+        if (t->property() == schema::PropertyId::Brightness) return it(t->node(), shines);
+      }
   return {};
 }
 

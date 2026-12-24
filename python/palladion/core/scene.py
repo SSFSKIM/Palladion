@@ -1489,14 +1489,19 @@ class _Emitter:
         return fb.NodeEnd(b)
 
     def world(self, n: N.Node) -> int:
-        """The ways `n` stands before the camera."""
+        """Node `n`'s ways to stand before the camera (Node.world)."""
         b, out = self.b, []
         for e in n.world:
+            table = self.cue_index if e.moment.kind == fb.TimeAnchorKind.Cue else self.interval_index
+            if e.moment.kind != fb.TimeAnchorKind.SceneStart and id(e.moment.target) not in table:
+                raise SceneInvalid(f"{_named(n)} is laid out at a moment of another scene", n.site)
+            at = 0 if e.moment.kind == fb.TimeAnchorKind.SceneStart else table[id(e.moment.target)]
             fb.WorldLayerStart(b)
-            fb.WorldLayerAddStands(b, e.stands)
-            fb.WorldLayerAddLaidOutAt(b, fb.CreateTimeAnchor(b, e.at.kind, self.anchor_index(e.at, n)))
+            fb.WorldLayerAddStands(b, N.STANDS[e.stands])
+            fb.WorldLayerAddLaidOutAt(b, fb.CreateTimeAnchor(b, e.moment.kind, at))
             fb.WorldLayerAddAsSeen(b, e.as_seen)
-            fb.WorldLayerAddAnchor(b, fb.CreateVec2(b, *e.anchor))
+            if tuple(e.anchor) != (0, 0):
+                fb.WorldLayerAddAnchor(b, fb.CreateVec2(b, *map(float, e.anchor)))
             fb.WorldLayerAddShutter(b, fb.LayerShutter.Blurred if e.blurred else fb.LayerShutter.Sharp)
             out.append(fb.WorldLayerEnd(b))
         return self.vector(fb.NodeStartWorldVector, out)
@@ -1804,6 +1809,8 @@ class _Emitter:
         for r in self.graph.reads:
             if id(r.node) not in self.node_index:
                 raise SceneInvalid(self._absent(f"a read, {r!r},", r.node), self._holder_site(r))
+            if r.channel == "place_in" and id(r.frame) not in self.node_index:
+                raise SceneInvalid(self._absent(f"the part of a read, {r!r},", r.frame), self._holder_site(r))
             if r.frame is not None and id(r.frame) not in self.node_index:
                 # its parent, where the author made it so (the root and the camera's group are the scene's)
                 above = all(r.node.parent is not x for x in (None, self.s.root, self.s._view_group))

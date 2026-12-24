@@ -36,7 +36,7 @@ from . import at_line, in_frame
 from .tracker import ValueTracker
 from .values import fold, is_expr
 
-WORLD, FLAT, FIXED = fb.Stands.World, fb.Stands.Flat, fb.Stands.Fixed
+WORLD, FLAT, FIXED = "world", "flat", "fixed"  # core.nodes.STANDS
 _ANY = [False]  # whether an object of this process stands anywhere but flat: a scene of none pays nothing
 _OVER = 1e6  # a z_index over every author's: what is fixed to the frame stands over the picture
 _BLENDS = (fb.BlendMode.Normal, fb.BlendMode.Plus, fb.BlendMode.Multiply)
@@ -164,7 +164,7 @@ def make_flat(h):
 class Stand(_Say):
     """From here on `mobject` stands so, where and as large as it is seen at this moment."""
 
-    def __init__(self, mobject, stands: int, shutter: bool | None = None):
+    def __init__(self, mobject, stands: str, shutter: bool | None = None):
         super().__init__(mobject)
         self.stands, self.shutter = stands, shutter
         self.anchor = _middle(mobject)
@@ -173,7 +173,7 @@ class Stand(_Say):
         compiler.stood_at.append((self, interval))
 
 
-def _line(stands: int, method: str):
+def _line(stands: str, method: str):
     """The item of a line after a play, by the method it stands for."""
     def item(h, distance=None, seen_at=None, shutter=None, **leaning):
         from palladion.timeline.animation import Parallel
@@ -468,8 +468,8 @@ def _write(compiler, x: _Layer, moves: bool) -> None:
         if anchor is None and moves and stands == WORLD and _turns(compiler.s):
             _refuse(f"{_said(x.handle)} stands at a distance under a camera that turns, by its middle, and the script does not know "
                     "where that is: place it by numbers (`x.move_to((x, y, 0))`) before it is given the distance", x.site)
-        entries.append(WorldLayer(stands, at, as_seen, anchor or (0.0, 0.0),
-                                  stands == WORLD and (blurs if shutter is None else shutter)))
+        entries.append(WorldLayer(at, stands, as_seen, stands == WORLD and (blurs if shutter is None else shutter),
+                                  anchor or (0.0, 0.0)))
 
     if x.first is not None:
         shutter = x.first.shutter

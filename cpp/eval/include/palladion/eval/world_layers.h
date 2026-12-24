@@ -39,6 +39,9 @@ struct LayerMap {
 /// `a` after `b`; the affine of any `b`.
 std::array<double, 6> after(const std::array<double, 6>& a, const std::array<double, 6>& b);
 
+/// "in the world", "flat", "fixed": how a layer stands, in a message.
+const char* stands_name(schema::Stands s);
+
 /// The scene's camera at an instant. Made by of(), which refuses what no layer can be seen by.
 struct SeeingCamera {
   Vec3d at{}, right{1, 0, 0}, up{0, 0, 1}, ahead{0, 1, 0};  // the pose, in the world
@@ -95,6 +98,17 @@ LaidOut lay_out(schema::Stands stands, const std::optional<LayerMap>& before, co
 /// (Its direction, as the picture's own axes have it, and not as perspective leans it at the anchor: so a camera that
 /// begins to turn after it has moved shows no jump.)
 SeenAt seen_by(const LaidOut& l, const SeeingCamera& now, double distance);
+
+/// Where a layer's layout lies: its point (x, y) at `origin` + x `u` + y `v`, and `toward` is a unit ahead of it, to the
+/// viewer's side. Of a layer in the world in metres, on the plane it faced its layout's camera on, `distance` from it;
+/// of a flat one in the layout's units as the frame has it, of a fixed one in the frame's. No camera since is in it.
+struct LaidPlane {
+  Vec3d origin{}, u{1, 0, 0}, v{0, 1, 0}, toward{0, 0, 1};
+};
+LaidPlane laid_plane(const LaidOut& l, double distance);
+/// Point `at` of the layout on `lamp`, `height` before it, in the space that `own` lays into the layout on `part`: across,
+/// and towards the viewer by the square root of its area's scale. NaN in all where that space has no area.
+Vec3d place_between(const LaidPlane& lamp, const Vec2d& at, double height, const LaidPlane& part, const std::array<double, 6>& own);
 
 /// The diameter on the screen of the disc that the lens makes of a point `z` ahead of the eye, in the frame's units.
 double lens_disc(const SeeingCamera& now, double aperture, double focus, double z, double height);

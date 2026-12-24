@@ -449,6 +449,11 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
       continue;
     }
     if (p.sourced) continue;  // no frame paints it: what the pictures that show it need alone
+    if (p.layered) {  // how it stands, and what its picture shows, which its Content step follows
+      need[j] = present_[n];
+      if (opacity_of[j] >= 0) need[std::size_t(opacity_of[j])] = present_[n];
+      continue;
+    }
     if (step.kind == Kind::Property &&
         (step.property == P::ZIndex || step.property == P::PaintRank || step.property == P::Order))
       need[j] = placed(n);

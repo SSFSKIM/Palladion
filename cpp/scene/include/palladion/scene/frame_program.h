@@ -98,6 +98,7 @@ struct OpenCounts {
     BoxAboveGroup,   // a box read of a node that holds the group
     KindUnderGroup,  // a node under the group outside validation's allow-list
     UnknownChannel,  // a live read whose channel N1 has no rule for
+    Layers,          // a node has entries in Node.world: a camera's move changes more than a header
   } carry = Carry::NoViewGroup;
   std::string carry_why;
   bool camera_moves = false;         // the view group's transform or paint step can vary
@@ -185,6 +186,10 @@ class OpenedScene {
 
   /// Whether something of the scene may lie in the 3D pass, at whatever frame: a surface, or content on a plane in the world.
   bool draws_3d() const;
+  /// Whether a layer may stand in the world, at whatever frame; and whether one does at `frame`. What such a layer is
+  /// smeared by is the shutter, though the frame's overlay has one step.
+  bool has_world() const;
+  bool shows_world(std::int64_t frame) const;
 
   /// Whether frames `a` and `b` under `shutter` have the same description because nothing
   /// the frame program evaluates can vary from the first shutter step of the earlier to the last

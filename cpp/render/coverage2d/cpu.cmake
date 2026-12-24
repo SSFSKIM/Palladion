@@ -6,6 +6,10 @@ pld_library(pld_coverage2d_cpu SOURCES src/cpu.cpp src/fold.cpp src/cpu_flat.cpp
 pld_library(pld_coverage2d_frame SOURCES src/frame_data.cpp PUBLIC_DEPS pld_coverage2d_cpu pld_coverage2d_bin pld_render_context pld_loop_residency)
 pld_test(pld_coverage2d_cpu_test SOURCES tests/cpu_test.cpp tests/cpu_groups_test.cpp tests/soft_test.cpp tests/layers_test.cpp tests/image_test.cpp tests/outline_test.cpp tests/streams_test.cpp tests/frame_data_test.cpp
   DEPS pld_coverage2d_frame pld_render_tier0_overlay pld_motion_composite)
+# Layers in the world drawn plainly, for whoever judges the passes that draw them.
+pld_library(pld_coverage2d_world_reference SOURCES testing/world_reference.cpp PUBLIC_DEPS pld_coverage2d_cpu)
+target_include_directories(pld_coverage2d_world_reference PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/testing")
+pld_test(pld_coverage2d_world_reference_test SOURCES tests/world_reference_test.cpp DEPS pld_coverage2d_world_reference)
 # Groups from a package's nodes to pixels, with the evaluator tests' kit.
 pld_test(pld_coverage2d_package_test SOURCES tests/package_groups_test.cpp DEPS pld_coverage2d_cpu pld_scene pld_ir_build)
 target_include_directories(pld_coverage2d_package_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests" "${CMAKE_SOURCE_DIR}/cpp/eval/src")

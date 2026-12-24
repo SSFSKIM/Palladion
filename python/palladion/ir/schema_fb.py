@@ -249,6 +249,17 @@ class ReadChannel(object):
     # By the same arithmetic that draws a layer, so a focus on it blurs it by 0. It follows the camera's pose and lens,
     # the view group, WorldChoice and Distance, and neither focus nor aperture.
     Seen = 4
+    # The place of `node`'s origin, a lamp's, for the 2D node `frame`, a part that it lights: in the part's own space,
+    # whether the one is above the other or not. 0 and 1 across, through every transform between the two; 2 towards the
+    # viewer: how much nearer the lamp's layer stands than the part's, and before it the lamp's own Translation z with
+    # those of the nodes above it, up to below its layer or the view group, each in its parent's units. All three are in
+    # the part's units, of an uneven one the third in those of its area's square root.
+    #
+    # Two layers in the world stand on the planes that they were laid down on, at their Distances, wherever the camera has
+    # gone since: so this follows no camera, and a picture lit by it stays as it is while the camera moves. Two that
+    # are both flat, or both fixed, lie on one plane. Any other two have no place for one another (NaN; refused where that
+    # is so by the package, or in a frame that uses the read).
+    PlaceIn = 5
 
 
 class MorphRule(object):
@@ -1585,7 +1596,7 @@ class Read(object):
     # nothing at or above `frame`. A captured read takes that product at the clip's
     # start. 0xFFFFFFFF (the default) is the world, as without the field. Refused at
     # validation (PACKAGE_INVALID) on a Property read and when `frame` is not the node or
-    # an ancestor of it.
+    # an ancestor of it. Of a PlaceIn read it is the part, any node.
     # Read
     def Frame(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))

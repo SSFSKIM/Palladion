@@ -40,6 +40,9 @@ class GroupRuns {
     source_ = source;
     if (!e.group_of.empty()) stop_ = around(beside, source);
   }
+  /// Of a scene in which no node may stand beside another.
+  explicit GroupRuns(const SceneEvaluator::Impl& e) : GroupRuns(e, Beside{}) {}
+  GroupRuns(const SceneEvaluator::Impl& e, std::uint32_t source) : GroupRuns(e, Beside{}, source) {}
   GroupRuns(const GroupRuns&) = delete;  // up_ may point into it
   GroupRuns& operator=(const GroupRuns&) = delete;
 

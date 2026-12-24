@@ -423,6 +423,7 @@ const char* channel_name(S::ReadChannel c) {
     case S::ReadChannel::AnchorBox: return "anchor box";
     case S::ReadChannel::PointsBox: return "points box";
     case S::ReadChannel::Seen: return "place before the camera";
+    case S::ReadChannel::PlaceIn: return "place in another node's space";
   }
   return "unknown channel";
 }
@@ -1649,6 +1650,7 @@ bool RangeEvaluator::Impl::instant_read(std::uint32_t r, const At& at, ir::Diagn
       if (e.component >= 6) break;
       return instant_box(e.node, at, e.frame, d);
     case S::ReadChannel::Seen: return unsupported(d, e.node, "where a layer is seen, by the camera, is not enclosed");
+    case S::ReadChannel::PlaceIn: return unsupported(d, e.node, "where one layer stands for another is not enclosed");
   }
   return invalid(d, e.node, "read " + std::to_string(r) + " has a channel or component this file does not know");
 }
@@ -2113,6 +2115,7 @@ std::optional<Interval> RangeEvaluator::Impl::read_range(std::uint32_t r, std::i
       return bx->components[e.component];
     }
     case S::ReadChannel::Seen: return unsupported(d, e.node, "where a layer is seen, by the camera, is not enclosed"), std::nullopt;
+    case S::ReadChannel::PlaceIn: return unsupported(d, e.node, "where one layer stands for another is not enclosed"), std::nullopt;
   }
   return invalid(d, e.node, "read " + std::to_string(r) + " has a channel or component this file does not know"),
          std::nullopt;

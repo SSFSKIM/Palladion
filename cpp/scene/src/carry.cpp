@@ -62,6 +62,7 @@ Carry carry_of(const EvalImpl& e, const OpenOptions& options) {
   c.off = OpenCounts::Carry::On;
   if (options.every_step_varies) off(OpenCounts::Carry::EveryStep, "every step is treated as varying (D5's oracle mode)");
   if (options.carry_off) off(OpenCounts::Carry::Switched, "turned off by OpenOptions::carry_off");
+  if (!e.layers.empty()) off(OpenCounts::Carry::Layers, "node " + std::to_string(e.layers[0].node) + " stands before the camera in ways of its own");
   for (std::uint32_t i = 0; i < count; ++i)
     if (c.under[i] && !allowed_under_group(e.nodes[i]))
       off(OpenCounts::Carry::KindUnderGroup,
@@ -78,12 +79,14 @@ Carry carry_of(const EvalImpl& e, const OpenOptions& options) {
     const std::string at = "read " + std::to_string(r) + " (of node " + std::to_string(x.node) + ")";
     const bool test_unknown = options.unknown_read >= 0 && std::uint32_t(options.unknown_read) == r;
     const bool known = !test_unknown && (x.channel == C::Property || x.channel == C::World ||
-                                         x.channel == C::AnchorBox || x.channel == C::PointsBox);
+                                         x.channel == C::AnchorBox || x.channel == C::PointsBox || x.channel == C::Seen || x.channel == C::PlaceIn);
     if (!known) {
       off(OpenCounts::Carry::UnknownChannel, at + ": a channel N1 has no rule for");
       continue;
     }
-    if (x.channel == C::Property || x.node >= count) continue;
+    // A Seen read takes the group's own world, which is always exact, and a node's own properties; a PlaceIn read what
+    // lies below the group.
+    if (x.channel == C::Property || x.channel == C::Seen || x.channel == C::PlaceIn || x.node >= count) continue;
     const bool box = x.channel != C::World;
     if (box && above[x.node]) {
       off(OpenCounts::Carry::BoxAboveGroup, at + ": a box read of a node that holds the view group");
@@ -123,6 +126,7 @@ const char* carry_name(OpenCounts::Carry c) {
     case OpenCounts::Carry::BoxAboveGroup: return "box_above_group";
     case OpenCounts::Carry::KindUnderGroup: return "kind_under_group";
     case OpenCounts::Carry::UnknownChannel: return "unknown_channel";
+    case OpenCounts::Carry::Layers: return "layers";
   }
   return "unknown";
 }
