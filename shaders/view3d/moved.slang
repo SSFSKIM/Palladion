@@ -20,7 +20,8 @@ struct MovedPush {
     float2 depth;    // the raster's depth at a distance (view3d::raster_depth)
     uint perspective;
     uint layers;
-    [MayBeNull] uint* tiles;     // the tiles that the view is drawn in, x | y << 16 after eight words, or null: all of them
+    [MayBeNullIn("csMoved csMovedShapes")]
+    uint* tiles;     // the tiles that the view is drawn in, x | y << 16 after eight words, or null: all of them
     DescriptorHandle<Texture2D<uint2>> k;
     DescriptorHandle<Texture2D<uint2>> s;
     DescriptorHandle<Texture2D<uint>> more;

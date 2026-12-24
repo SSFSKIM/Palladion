@@ -4,7 +4,10 @@
 import palladion.gpu.push;
 struct FusedPlanesPush {
     float* tables;
-    [MayBeNull] uint4* samples;  // HAS_VIEW
+#ifndef FUSED_SHADED  // which finds its scene through it
+    [MayBeNull]
+#endif
+    uint4* samples;  // HAS_VIEW
     float4 yRow;
     float4 cbRow;
     float2 crRest;

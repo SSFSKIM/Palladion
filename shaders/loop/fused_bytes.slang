@@ -12,7 +12,10 @@ import palladion.gpu.push;
 struct FusedBytesPush {
     uint* bytes;      // the product
     float* tables;
-    [MayBeNull] uint4* samples;  // HAS_VIEW
+#ifndef FUSED_SHADED  // which finds its scene through it
+    [MayBeNull]
+#endif
+    uint4* samples;  // HAS_VIEW
     [MayBeNull] uint4* overlay;  // HAS_OVERLAY
     float4 yRow;
     float4 cbRow;

@@ -108,7 +108,8 @@ struct LookupPush {
     uint* queue;    // four words of arguments for each kind, then its tiles
     uint flags;
     uint which;     // the lists' kernels: layer * 2 + view; csSearch's: the kind of tile
-    [MayBeNull] OverlayRef* overlays;  // read where `flags` counts several
+    [MayBeNullIn("csStill csPlain csGeneral csGlass csPlainGlass csHidden csHiddenGlass")]
+    OverlayRef* overlays;  // read where `flags` counts several
     [MayBeNullIn("csStill csPlain csGeneral csGlass csPlainGlass csHidden csHiddenGlass")]  // read where it counts several
     uint* varied;   // the pixels where the steps' overlays differ, as the hidden ones are listed
     DescriptorHandle<RWTexture2D<float4>> picture;

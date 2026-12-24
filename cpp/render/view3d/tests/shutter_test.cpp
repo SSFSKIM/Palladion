@@ -45,30 +45,32 @@ TEST(Shutter, TakesTheFramesItDrawsAndLeavesTheOthersTheirSteps) {
 }
 
 // One block serves the lookup's kernels, and each pass fills in what its own reads: the shader tool finds out what that is, and
-// the layer refuses a null pointer there and nowhere else.
-TEST(Shutter, ANullListOfKindsIsRefusedToTheKernelsThatReadItAlone) {
+// the layer refuses a null pointer there and nowhere else. Those that count the overlays may go without their list.
+TEST(Shutter, ANullPointerIsRefusedToTheKernelsThatReadItAlone) {
   using Block = regions::shaders::push::shutter::g;
   const auto d = gpu::trace::TraceDevice::running(gpu::DeviceClass::VulkanCore);
   gpu::testing::Builder b;
   b.compute({{b.scratch(), gpu::Access::Write, gpu::kStageCompute}});
   const gpu::PassGraph graph = b.build();
-  for (const auto& [entry, reads] : {std::pair{"csSweep", true}, {"csKinds", true}, {"csPlain", true}, {"csGeneral", true}, {"csClear", false},
-                                     {"csAgain", false}, {"csLists", true}, {"csStill", false}}) {
-    SCOPED_TRACE(entry);
+  const std::pair kinds{"kinds", Block::offset::kinds}, overlays{"overlays", Block::offset::overlays};
+  for (const auto& [entry, field, reads] :
+       {std::tuple{"csSweep", kinds, true}, {"csKinds", kinds, true}, {"csPlain", kinds, true}, {"csGeneral", kinds, true}, {"csClear", kinds, false},
+        {"csAgain", kinds, false}, {"csLists", kinds, true}, {"csStill", kinds, false}, {"csOver", overlays, true}, {"csGeneral", overlays, false}}) {
+    SCOPED_TRACE(std::string(entry) + ", " + field.first);
     const auto pipeline = d->computePipeline({regions::shaders::shutter(), entry, entry});
     ASSERT_TRUE(pipeline);
     for (const bool null : {false, true}) {
       std::array<std::byte, Block::size> push;
       push.fill(std::byte{1});
-      if (null) std::memset(push.data() + Block::offset::kinds, 0, 8);
+      if (null) std::memset(push.data() + field.second, 0, 8);
       const auto frame = testing::serial_admit(*d, gpu::needOf(graph, gpu::DeviceClass::VulkanCore)).frame;
       ASSERT_TRUE(frame);
       const auto recording = d->record(frame, graph);
       auto* e = recording->list(0)->compute(0);
       ASSERT_TRUE(e) << recording->refusal();
       e->dispatch(pipeline.get(), push.data(), Block::size, 1);
-      EXPECT_EQ(recording->refusal(), null && reads ? "dispatch: pass 0: pipeline '" + std::string(entry) + "' is pushed a null pointer in kinds, at byte " +
-                                                          std::to_string(Block::offset::kinds) + ", which its entry reads"
+      EXPECT_EQ(recording->refusal(), null && reads ? "dispatch: pass 0: pipeline '" + std::string(entry) + "' is pushed a null pointer in " + field.first +
+                                                          ", at byte " + std::to_string(field.second) + ", which its entry reads"
                                                     : "");
       recording->drop();
       frame->release();

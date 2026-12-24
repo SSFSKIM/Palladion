@@ -1212,7 +1212,8 @@ def spirv_read_pointers(words: list[int]) -> dict[str, set[int]]:
                 elif inside(t, at):
                     held.setdefault(result, set()).add((t, at))
 
-        for op, ops in body:
+        # Twice: the head of a loop may name, in an OpPhi, what the loop holds further down.
+        for op, ops in body + body:
             if op in (OP_ACCESS_CHAIN, OP_IN_BOUNDS_ACCESS_CHAIN) and ops[2] in held:
                 held[ops[1]] = step(held[ops[2]], [constants.get(i) for i in ops[3:]])
             elif op == OP_LOAD and ops[2] in held:

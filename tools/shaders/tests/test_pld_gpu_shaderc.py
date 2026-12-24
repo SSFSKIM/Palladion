@@ -562,6 +562,11 @@ def spirv_of(tmp_path: Path, body: str) -> list[int]:
     # A function that no entry reaches.
     ("%f = OpFunction %void None %fn\n%m = OpLabel\n%v = OpLoad %P %g\n%d = OpCompositeExtract %p %v 2 1\nOpReturn\n"
      "OpFunctionEnd\n%main = OpFunction %void None %fn\n%l = OpLabel\nOpReturn\nOpFunctionEnd", set()),
+    # A nested struct carried round a loop, whose head names it before it is loaded.
+    ("%no = OpUndef %S\n%bool = OpTypeBool\n%yes = OpConstantTrue %bool\n%main = OpFunction %void None %fn\n%l = OpLabel\n"
+     "OpBranch %head\n%head = OpLabel\n%s = OpPhi %S %no %l %next %more\nOpLoopMerge %end %more None\n"
+     "OpBranchConditional %yes %more %end\n%more = OpLabel\n%a = OpAccessChain %toS %g %1\n%next = OpLoad %S %a\n"
+     "OpBranch %head\n%end = OpLabel\n%c = OpCompositeExtract %p %s 0\nOpReturn\nOpFunctionEnd", {8, 16}),
     # Loaded whole and never looked into.
     ("%main = OpFunction %void None %fn\n%l = OpLabel\n%v = OpLoad %P %g\nOpReturn\nOpFunctionEnd", set()),
 ])
