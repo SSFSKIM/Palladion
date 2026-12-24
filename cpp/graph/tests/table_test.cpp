@@ -247,9 +247,11 @@ TEST(Tables, ACallbackThatIsOnlySeenHasARowToWrite) {
   ctx.pipelines = set, ctx.device = &device;
   const Instantiated in = instantiate(ctx);
   const std::vector<gpu::Pipeline*> used = in.instance ? unmade(*in.instance, device) : std::vector<gpu::Pipeline*>{};
+  const auto* const early = set->of("t.tab", "t.tab");  // copied before the set can complete and answer with what is made
+  const std::vector<gpu::Pipeline*> tab = early ? *early : std::vector<gpu::Pipeline*>{};
   device.let_all();
   ASSERT_TRUE(in.instance) << in.error;
-  EXPECT_TRUE(std::ranges::any_of(used, [&](gpu::Pipeline* p) { return std::ranges::count(*set->of("t.tab", "t.tab"), p) > 0; }));
+  EXPECT_TRUE(std::ranges::any_of(used, [&](gpu::Pipeline* p) { return std::ranges::count(tab, p) > 0; }));
   ASSERT_EQ(w.log.rows.size(), 2u) << "one for each of its passes";
   for (const Written& r : w.log.rows) {
     EXPECT_EQ(r.bytes, kRow);
