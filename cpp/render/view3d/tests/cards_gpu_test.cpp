@@ -26,7 +26,7 @@ struct Shot {
   U pile = 0;         // cards over one another in one place, each letting some light through
   bool turned = false;  // in their own plane; those that change are then drawn from their paths
   U width = 192, height = 108;
-  enum Case { Usual, OnePlane, OutOfRange, Wide, Crowded, Leaning } what = Usual;  // of it alone, below
+  enum Case { Usual, OnePlane, OutOfRange, Wide, Crowded, Leaning, Away, Turning } what = Usual;  // of it alone, below
   double yaw = 0;      // of the camera, about the scene's middle, and of the cards with it
   bool ortho = false;
   U steps = 1;         // of the shutter, in which every third card stands and the others go
@@ -163,6 +163,18 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
       place(std::move(draws), 0, 0, 0, false);
       break;
     }
+    case Shot::Away:
+      for (const bool still : {false, true}) place(content(still ? 4 : 0), 60, 0, 0, still);
+      break;
+    case Shot::Turning: {  // a kept one of two scales that starts to turn: only while it is upright can it be read as a picture
+      std::vector<scene::Mat4> plane;
+      for (U i = s.instant < 0 ? 0 : U(s.instant); i < (s.instant < 0 ? s.steps : U(s.instant) + 1); ++i) {
+        const float t = std::max(0.f, float(i) / float(s.steps) - .5f), c = std::cos(.3f * t), q = std::sin(.3f * t);
+        plane.push_back({1.6f * c, 1.6f * q, 0, 0, -.7f * q, .7f * c, 0, 0, 0, 0, 1, 0, 0, 0, .5f, 1});
+      }
+      b.card(std::move(plane), schema::RadiometricDomain::DisplayReferred, content(3), 502, true);
+      break;
+    }
     case Shot::Crowded: {  // more in one tile than the front passes take
       std::vector<scene::Draw2> draws;
       for (U k = 0; k < 700; ++k) draws.push_back(shape({round(.02f * float(k % 25), .02f * float(k / 25), .03f, 6)}, {.9f, .3f + .001f * float(k), .3f, 1}, .3f));
@@ -242,7 +254,9 @@ TEST(CardsGpu, ABlurredPictureIsAsNearTheLongExposureAsThePathsAre) {
                                 {"among glass", {.glass = true, .way = 5.5f}},
                                 {"many", {.cards = 90, .width = 250, .height = 141, .way = 6}},
                                 {"a pile", {.which = Shot::Drawn, .cards = 4, .pile = 14, .way = 4.5f}},
-                                {"at rest beside one that goes", {.cards = 2, .pile = 1, .way = .01f}}}) {
+                                {"at rest beside one that goes", {.cards = 2, .pile = 1, .way = .01f}},
+                                {"none in view", {.cards = 0, .what = Shot::Away}},
+                                {"starting to turn", {.cards = 4, .what = Shot::Turning, .way = 3}}}) {
     SCOPED_TRACE(name);
     std::vector<std::uint8_t> paths, pictures, one;
     Shot few = s;
@@ -264,8 +278,8 @@ TEST(CardsGpu, ABlurredPictureIsAsNearTheLongExposureAsThePathsAre) {
     ASSERT_NO_FATAL_FAILURE(draw(desc, {.width = s.width, .height = s.height, .steps = 16, .two_views = true}, paths));
     ASSERT_NO_FATAL_FAILURE(draw(desc, {.width = s.width, .height = s.height, .steps = 16, .two_views = true, .cards = Ask::Cards::Pictures}, pictures));
     EXPECT_TRUE(draw.ran.contains("shutter.lookup"));
-    EXPECT_EQ(draw.ran.contains("coverage2d.layer"), s.which != Shot::Drawn);
-    EXPECT_EQ(draw.ran.contains("coverage2d.cards"), s.which != Shot::Kept);
+    EXPECT_EQ(draw.ran.contains("coverage2d.layer"), s.which != Shot::Drawn && s.what != Shot::Away);
+    EXPECT_EQ(draw.ran.contains("coverage2d.cards"), s.which != Shot::Kept && s.what != Shot::Away);
     const Off today = off(paths, exact[0], s.width), now = off(pictures, exact[1], s.width), two = off(pictures, paths, s.width);
     std::printf("[cards] %-20s of 255, rms / most / far: paths %.3f %.0f %zu, pictures %.3f %.0f %zu at %u,%u; between them %.3f %.0f\n", name, today.rms, today.most,
                 today.far, now.rms, now.most, now.far, now.x, now.y, two.rms, two.most);
