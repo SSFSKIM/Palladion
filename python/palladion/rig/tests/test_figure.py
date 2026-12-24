@@ -45,11 +45,11 @@ def place(frame: dict, key: str) -> np.ndarray:
     return np.array([float.fromhex(v) for v in frame[key]["properties"]["translation"][:2]])
 
 
-def watched(scene, *things) -> list[str]:
+def watched(scene, *things, of="") -> list[str]:
     """Dots of the scene that go where `things` are, by their keys."""
     out = []
     for i, t in enumerate(things):
-        d = P.Dot(key=f"at {t.name} {i}").move_to(t.live)
+        d = P.Dot(key=f"{of} at {t.name} {i}").move_to(t.live)
         scene.add(d)
         out.append(d.key)
     return out

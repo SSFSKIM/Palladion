@@ -2643,6 +2643,8 @@ class Compiler(PresenceMixin):
         transform cannot hold. A clip on a read-only handle's node by any item but its
         owner is refused here (`handle.read_only`)."""
         self._refuse_read_only(node, prop, by or (self.current,))
+        if "_follows" in node.__dict__ and prop in ("translation", "angle", "rotation", "scale"):
+            stepped.refuse_joint(node, (by or (self.current,))[0])
         self.leaf_writers.setdefault((id(node), prop), []).append(self.current)
         if not additive:
             self.absolute_writers.setdefault((id(node), prop), []).append(self.current)

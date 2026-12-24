@@ -14,9 +14,11 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.core import Group as GroupNode
-from palladion.mobject.copying import SHADOW
-from palladion.mobject.handle import Mobject, is_view, settling
+from palladion.mobject import stepping as _stepping
+from palladion.mobject.copying import SHADOW, _copy_value
+from palladion.mobject.handle import Mobject, _guard_edit, is_view, settling
 from palladion.mobject.layer import Layer
+from palladion.mobject.stepping import CALL, TRACING
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import as_point, fold
 
@@ -24,9 +26,16 @@ from .points import Place
 from .pose import Controls, Pose
 from .reads import Pair, all_captured, current_value, now, place_of, taken
 
+_IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
+_stepping.register(globals())
+
 
 class Posed(Layer):
     """A layer with named points (`_places`) and controls (`_controls`)."""
+
+    #: What it keeps of what has been said of it, by the names of its attributes: a copy made after a play takes these of it, and
+    #: their values as they then are.
+    _KEPT = ("trackers", "_said", "_hands", "_places")
 
     _TYPE = "Posed"
     _SETS_VALUES = True  # what an `.animate` of it says may be of its values alone
@@ -37,7 +46,9 @@ class Posed(Layer):
         self._controls = controls
         self._said: dict = {}  # a control's value, for those something has been said of
         self._places: dict[str, Place] = {}
-        self._hands: dict[str, tuple] = {}  # a point's reach: how much, and its goals (where, the share, a point's own value)
+        #: A point's reach: how much, and its goals, each a place of the scene that follows something or None, its share, and the
+        #: value that keeps a plain place.
+        self._hands: dict[str, tuple] = {}
 
     def _made(self, key) -> GroupNode:
         node = GroupNode(key=key, type_name=self._TYPE)
@@ -55,7 +66,7 @@ class Posed(Layer):
 
     def _bind(self) -> None:
         for j in self._places.values():
-            j._rig = j._parents[id(self)] = weakref.ref(self)
+            j._rig = j._parents[id(self)] = j.node._figure = weakref.ref(self)
 
     def _placed_members(self) -> list:
         return [*super()._placed_members(), *self.__dict__.get("_places", {}).values()]
@@ -68,6 +79,30 @@ class Posed(Layer):
             return
         self._bind()
         self._unsettled = True
+
+    def _copied_late(self, new: "Posed", memo: dict) -> None:
+        """`new` was copied from the account of the film that the plays before this line keep, begun at the first of them: what
+        has been said of this one since is this one's to tell. Its values are in `memo`, as they now are."""
+        for name in self._KEPT:
+            new.__dict__[name] = _copy_value(self.__dict__[name], memo)
+        new._copied()
+
+    def _before_edit(self, via: Mobject) -> None:
+        """Asked before a line changes anything of it (`via`, what the line names; a view of it in an `.animate` chain changes
+        nothing yet): after a play the line is a play of its own (`at_line`), and an updater can't make it."""
+        if is_view(via):
+            return
+        if TRACING.traces or _IN_CALL and CALL.get() is not None:
+            raise NotImplementedError(self._by_values(via))
+        _guard_edit(self._itself)
+
+    def _by_values(self, via: Mobject) -> str:
+        name = via.name if isinstance(via, Place) else None
+        of = f'figure["{name}"]' if name else "figure"
+        how = f"`{of}.set_angle(v)` with `v` a value that changes (`t.value`, `x.live.get_center()[0]`)" if name else \
+            "a joint's `set_angle(v)` with `v` a value that changes"
+        return (f"an updater can't pose {via!r}: a figure goes by its values, not frame by frame. Write {how}, let a hand "
+                "`reach(x.live.get_center())`, or play `P.Act`; what an updater moves (a tracker, a dot) can be that value")
 
     def _settle(self) -> None:
         """Everything of it follows what has been said so far."""
@@ -117,6 +152,7 @@ class Posed(Layer):
         """Goes to the pose; what it doesn't name stays. `girl.animate.set_pose(UP)` goes there over a time."""
         pose = pose if isinstance(pose, Pose) else self.pose(pose)
         self._mine(pose)
+        self._before_edit(self)
         said = self._all_said()
         for c, v in pose.items():
             if self._has(c) and (c in said or v != self._controls.value_at_rest(c)):
@@ -137,14 +173,22 @@ class Posed(Layer):
         got = self._said.get(control)
         if got is None:
             got = self._said[control] = self._own(ValueTracker(self._controls.value_at_rest(control)))
+            got.node._called = repr(self), " ".join(w for w in (control[0], control[1] if isinstance(control[1], str) else control[1][-1]))
             self._unsettled = True
         return got
 
+    def _seen(self, via: Mobject, t: ValueTracker) -> ValueTracker:
+        """A value of it as an edit by `via` writes it: in a chain, the chain's view of it."""
+        if not is_view(via):
+            return t
+        t.__dict__["_moves"] = True  # an animation moves it: an act's poses go by that (`acting.Act`)
+        return via._vs.view(t)
+
     def _edit(self, via: Mobject, control, how) -> None:
         """Sets a control to `how(its value)`; `via` is the handle the author named, or its view in a chain."""
-        t = self._value(control)
+        self._before_edit(via)
+        t = self._seen(via, self._value(control))
         if is_view(via):
-            t = via._vs.view(t)
             t.set_value(how(t.get_value()))
         else:
             t.set_value(how(fold(t.node.base("value")[0])) if not taken() else how(float(now([t.get_value()], "its value")[0])))
@@ -166,35 +210,39 @@ class Posed(Layer):
         """Raises where a point can't be put on another."""
 
     def _reach(self, via: Place, target) -> None:
+        self._before_edit(via)
         much, goals = self._hand(via.name)
-        seen = via._vs.view if is_view(via) else lambda t: t
         p = target.get_center() if isinstance(target, Mobject) else as_point(target, "reach")
-        share, at = self._own(ValueTracker(0.0)), None
+        share, there, at = self._own(ValueTracker(0.0)), None, None
         if any(isinstance(fold(v), X.Expr) and not all_captured(v) for v in p[:2]):  # it stays on what it has come to
-            there = self._inwards(p, captured=False)
+            there = tuple(p[:2])
         else:
-            at = self._own(Pair(*self._rest(via.name)))
-            seen(at).set_value(self._inwards(p, captured=is_view(via)))
-            there = at.node.read("value", 0), at.node.read("value", 1)
+            at = self._own(Pair())
+            self._seen(via, at).set_value(p)
         goals.append((there, share, at))
         self._unsettled = True
-        seen(share).set_value(1.0)
-        seen(much).set_value(1.0)
+        self._seen(via, share).set_value(1.0)
+        self._seen(via, much).set_value(1.0)
 
     def _release(self, via: Place) -> None:
+        self._before_edit(via)
         much, _ = self._hand(via.name)
-        (via._vs.view(much) if is_view(via) else much).set_value(0.0)
+        self._seen(via, much).set_value(0.0)
+
+    def _goals(self, name: str) -> list[tuple]:
+        """What a point reaches for, one goal after another: where, in its own coordinates as they stand on every frame, and
+        its share."""
+        return [(self._inwards(there or tuple(at.node.read("value", i) for i in (0, 1)), captured=False), share.node.read("value", 0))
+                for there, share, at in self._hands[name][1]]
 
     def _reached(self, name: str, at: Sequence) -> tuple:
         """A point that stands at `at`, on what it reaches for by how much it does."""
         if name not in self._hands:
             return tuple(at)
-        read = lambda t: t.node.read("value", 0)  # noqa: E731
-        much, goals = self._hands[name]
-        to = self._rest(name)
-        for there, share, _ in goals:  # each over those before it
-            to = tuple(a + (b - a) * read(share) for a, b in zip(to, there))
-        return tuple(a + (b - a) * read(much) for a, b in zip(at, to))
+        much, to = self._hands[name][0].node.read("value", 0), self._rest(name)
+        for there, share in self._goals(name):  # each over those before it
+            to = tuple(a + (b - a) * share for a, b in zip(to, there))
+        return tuple(a + (b - a) * much for a, b in zip(at, to))
 
     def _turned(self, name: str, captured: bool) -> tuple:
         """The cosine and the sine by which what a mark is on is turned: 1 and 0 where it is on nothing that turns."""
@@ -202,6 +250,7 @@ class Posed(Layer):
 
     def _shift_mark(self, via: Place, v) -> None:
         """Moves a mark by a way of the scene, told in what it is on as that is turned."""
+        self._before_edit(via)
         captured = is_view(via)
         dx, dy = (a - b for a, b in zip(self._inwards(v, captured), self._inwards((0.0, 0.0), captured)))
         self._settle()

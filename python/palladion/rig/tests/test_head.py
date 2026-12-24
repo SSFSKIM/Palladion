@@ -137,3 +137,30 @@ def test_a_drawn_face_gives_its_features_their_places(tmp_path, tool) -> None:  
     assert np.allclose(f["right brow"].get_center(), at["right-brow"], atol=.03) and f["right brow"].height == pytest.approx(high, abs=.03)  # its own drawing
     f.set("angry")
     assert f["right brow"].get_center()[1] < at["right-brow"][1] - .05
+
+
+def test_a_figure_has_a_face_in_its_poses(pld_ir, tmp_path) -> None:  # noqa: F811
+    from .test_figure import girl
+
+    g, s = girl(), P.Scene(fps=FPS)
+    at = np.array([0, 3.9, 0])
+    skull = P.Ellipse(width=1, height=1.3, fill_opacity=1, stroke_width=0)
+    f = P.Face(skull, **{"eyes": {k: ((x * .5, y * .5), (w * .5, h * .5)) for k, ((x, y), (w, h)) in PLACES["eyes"].items()},
+                         "brows": {k: [(x * .5, y * .5) for x, y in v] for k, v in PLACES["brows"].items()}, "mouth": [(x * .5, y * .5) for x, y in PLACES["mouth"]]},
+               neck=(0, -.5), collar=(0, -.62)).shift(at)
+    g.add(f, on="head")
+    assert g["face"] is f and np.allclose(f["mouth"].get_center(), at + (0, -.23, 0), atol=.02)
+    with pytest.raises(ValueError, match="'face' already"):
+        g.add(face(), on="head")
+    UP = g.pose({"face": {"happy": 1, "turn": .2}, "right shoulder": 60 * D})
+    assert ("mouth", ("drawing", "grin")) in UP and ("face", ("number", "turn")) in UP
+    s.add(g)
+    dots = watched(s, f["mouth"])
+    s.play(Act(g, {.5: UP, 1: UP | {"mouth": "oh", "head": 20 * D}}, push=0, overlap=0))
+    seen = f["mouth"].get_center()[:2]
+    assert g.get_pose()["mouth", ("drawing", "oh")] == pytest.approx(1) and f.get_pose()["mouth", ("drawing", "grin")] == pytest.approx(0)
+    assert seen[0] > .11  # turned, and bent over with the joint
+    low = min(skull.get_all_points()[:, 1]) if hasattr(skull, "get_all_points") else skull.points[:, 1].min()
+    assert low == pytest.approx(3.25, abs=.03)  # the foot of the drawing stays on the chest, the head's turn over it
+    out = values(s, tmp_path, pld_ir)
+    assert np.allclose(place(out[-1], dots[0]), seen, atol=1e-5)

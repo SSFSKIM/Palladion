@@ -25,7 +25,8 @@ from palladion.timeline.stepped import Stepped
 
 from .bend import TOLERANCE, Marks, bendables
 from .chain import Chain
-from .drawn import ALONE, Drawings
+from .drawn import Drawings
+from .head import Face
 from .loose import Stage, bone
 from .parts import Bent, Carried, Limb, bend, dots, map_of, outline_of, outlines, part_called
 from .points import Joint, Mark
@@ -76,7 +77,7 @@ class Rig(Posed):
         self._along_chain: dict[str, list] = {}  # the parts on each chain
         self._bending: list = []  # the paths it bends
         self._sets: dict[str, Drawings] = {}  # its parts that are several drawings, by what its poses call them
-        self._bends: dict[str, int | None] = {}
+        self._bends: dict[str, tuple] = {}  # the side an elbow or a knee goes to, where somebody has said it: whether, and which
         self._walks: list = []  # its walks as they were written (`acting.Walk`)
         self._sole, self._limbs = sole if sole is None or isinstance(sole, Sole) else Sole(*sole), None
         super().__init__(key=key, **layer)
@@ -94,6 +95,7 @@ class Rig(Posed):
 
     # -- what it is made of --------------------------------------------------------------
     _TYPE = "Rig"
+    _KEPT = (*Posed._KEPT, "_marks", "_steps", "_bends", "_late", "_breath")
 
     def _copied(self) -> None:
         super()._copied()
@@ -207,6 +209,8 @@ class Rig(Posed):
         for m in parts:
             if isinstance(m, Drawings):
                 self._poses_drawings(m, name or (on if isinstance(on, str) and on in self._places else None))
+            elif isinstance(m, Face):
+                self._poses_face(m, name or "face", on)
         if name is not None:
             self._drawn[name] = parts[0]
         return self
@@ -244,10 +248,26 @@ class Rig(Posed):
         if row is not None:
             c.rows[name] = row
 
+    def _poses_face(self, face: Face, name: str, on) -> None:
+        """A face is in the figure's poses: `{"face": {"happy": 1, "turn": .2}}`, and its features by their own names, `{"mouth": "oh"}`."""
+        c, own = self._controls, face._controls
+        if taken := {name, *own.drawings, *own.pairs} & {*c.drawings, *c.pairs, *c.whole, *self._places, *self.skeleton.chains}:
+            what = name if name in taken else sorted(taken)[0]
+            raise ValueError(f"the figure has {what!r} already: a pose would not say which it means" +
+                             ("; give this one another name, `add(..., name=...)`" if name in taken and len(taken) == 1 else ""))
+        whole, = own.whole
+        c.drawings |= own.drawings
+        c.pairs |= own.pairs
+        c.whole[name], c.parts[name], c.numbers[name] = own.whole[whole], own.parts[whole], own.numbers[whole]
+        self._sets |= dict.fromkeys((name, *own.drawings), face)
+        self._drawn[name] = face
+        if face._collar is not None and isinstance(on, str) and (up := self.skeleton.parent.get(on)):
+            face._stand_on(self._places[up], self._places[on])
+
     # The drawings of a part keep their own values.
     def _set_of(self, control) -> tuple:
         part = self._itself._sets.get(control[0]) if isinstance(control[1], tuple) else None
-        return part, (ALONE, control[1])
+        return part, None if part is None else (part._calls(control[0]), control[1])
 
     def _has(self, control) -> bool:
         part, own = self._set_of(control)
@@ -259,12 +279,13 @@ class Rig(Posed):
 
     def _all_said(self) -> dict:
         real = self._itself
-        return real._said | {(n, c[1]): t for n, part in real._sets.items() for c, t in part._said.items() if c[0] == ALONE}
+        return real._said | {(n, c[1]): t for n, part in real._sets.items() for c, t in part._said.items() if c[0] == part._calls(n)}
 
     def _whole_pose(self, says: dict) -> dict:
-        for n, part in self._sets.items():
-            if part._row is None and all((n, ("drawing", d)) in says for d in part.names[1:]):
-                says[n, ("drawing", part.names[0])] = 1.0 - sum(says[n, ("drawing", d)] for d in part.names[1:])
+        c = self._controls
+        for n in self._sets:
+            if n in c.drawings and n not in c.rows and all((n, ("drawing", d)) in says for d in c.drawings[n][1:]):
+                says[n, ("drawing", c.drawings[n][0])] = 1.0 - sum(says[n, ("drawing", d)] for d in c.drawings[n][1:])
         return says
 
     def _rest(self, name: str) -> tuple[float, float]:
@@ -418,13 +439,13 @@ class Rig(Posed):
         if self.alive and self._stands_alive() and self.limbs.back and self.limbs.arm_chains:
             out = out + answer(self.skeleton, out.turn, back=self.limbs.back, arms=self.limbs.arm_chains, much=self.alive, late=self._after)
         held = {r.end: r for r in out.reaches}
-        for end, (much, goals) in self._hands.items():
+        for end, (much, _) in self._hands.items():
             if end in self._marks:
                 continue
             to = self.skeleton.rest[end]
-            for there, share, _ in goals:  # each over those before it
-                to = tuple(a + (b - a) * read(share) for a, b in zip(to, there))
-            mine = Reach(end, to, weight=read(much), bend=self._bends.get(self._elbow(end), self._side(end)),
+            for there, share in self._goals(end):  # each over those before it
+                to = tuple(a + (b - a) * share for a, b in zip(to, there))
+            mine = Reach(end, to, weight=read(much), bend=self._side_said(end),
                          turn=0.0 if self._limbs is not None and any(end == leg[2] for leg in self._limbs.legs) else None)
             held[end] = mine if (walks := held.get(end)) is None else _both(walks, mine)
         return Moves(out.turn, out.swing, out.stretch, out.shift, tuple(held.values()), out.at)
@@ -471,6 +492,32 @@ class Rig(Posed):
             return None
         s = self.skeleton
         return hanging(s.side[end]) if not s.profile and any(end == a[2] for a in arms) else None
+
+    def _bend_to(self, via: Joint, side: int | None) -> None:
+        """Has the elbow or the knee `via` go to a side from this line on; None: the one it goes to by itself."""
+        end = next((n for n in self.skeleton.rest if self._elbow(n) == via.name), None)
+        if end is None:
+            raise ValueError(f"{via!r} is no elbow or knee: `bend` is the side the joint between two bones goes to")
+        self._before_edit(via)
+        itself = self._itself
+        if via.name not in itself._bends:
+            itself._bends[via.name] = self._own(ValueTracker(0.0)), self._own(ValueTracker(float(side or 1)))
+            itself._unsettled = True
+        said, to = itself._bends[via.name]
+        self._seen(via, said).set_value(float(side is not None))
+        if side is not None:
+            self._seen(via, to).set_value(float(side))
+
+    def _side_said(self, end: str):
+        """The side the elbow or the knee goes to, `Reach.bend`: what somebody has said, by how much it holds, over its own."""
+        own, got = self._side(end), self._bends.get(self._elbow(end))
+        if got is None:
+            return own
+        said, to = (t.node.read("value", 0) for t in got)
+        if callable(own):
+            return lambda x, y, m: (lambda v: v + (to - v) * said)(own(x, y, m))
+        own = self.skeleton.drawn_side(end)
+        return own + (to - own) * said
 
     def _elbow(self, end: str) -> str | None:
         """The joint that bends as `end` reaches."""

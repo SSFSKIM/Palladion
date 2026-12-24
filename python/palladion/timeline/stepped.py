@@ -11,6 +11,7 @@ import itertools
 
 from palladion.core import Tracker
 from palladion.core import nodes as N
+from palladion.ir.diagnostics import DiagnosticError
 
 _AFTER = 1e29  # after every updater's rank, before the trails' (`trails._FAR`)
 _MADE = itertools.count()
@@ -24,10 +25,40 @@ class Stepped:
         self.writes, self.hold, self.seq = writes, hold, next(_MADE)
 
 
+def refuse_joint(node, item) -> None:
+    """Refuses `item`, which would put a joint or a mark of a figure somewhere (`rig.points.Place`): its limb says where it is."""
+    name = node._follows
+    raise NotImplementedError(
+        f"{type(item).__name__} at {item.site[0]}:{item.site[1]} moves the figure's {name!r}, which goes where its limb takes it. Have it reach "
+        f"for something that moves: `d = P.Dot(fill_opacity=0).move_to(figure[{name!r}])`, `figure[{name!r}].reach(d.live.get_center())`, "
+        "then this animation of `d`; or turn the joints (`figure.animate.set_pose(...)`)")
+
+
+def clash(compiler) -> None:
+    """Refuses two plays that move one control of a figure at once, by the control's name."""
+    seen = {}
+    for n, _ in list(compiler.touched.values()):
+        called = n.__dict__.get("_called")
+        if called is None or id(n) in seen:
+            continue
+        seen[id(n)] = n
+        writers = compiler.writers(n, "value")
+        for i, b in enumerate(writers):
+            a = next((a for a in writers[:i] if not compiler.before(a, b) and not compiler.before(b, a)), None)
+            if a is not None:
+                (figure, control), (file, line) = called, a.site[:2]
+                raise DiagnosticError(
+                    "PROPERTY_CONFLICT", f"{type(a).__name__} at line {line} and {type(b).__name__} at line {b.site[1]} move {control!r} of "
+                    f"{figure} at the same time.", *b.site[:2],
+                    fix="put both in one act, `P.Act(figure, {.3: A | B})`, leave it out of one of the poses (`pose.only(\"right arm\")`), or "
+                    "begin the second when the first has ended.")
+
+
 def emit(compiler) -> None:
     core = compiler.core
     if core.timeline is None:
         return
+    clash(compiler)
     from .presence import _reads_in_scene
 
     dt = 1.0 / float(core.frame_rate)
