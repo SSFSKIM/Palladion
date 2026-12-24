@@ -315,6 +315,41 @@ class Integrity {
     check(at, f.hash, field_hash(f), "hash");
   }
 
+  void form(const std::string& path, const Draw2& d) {
+    const FormUse& f = *d.form;
+    const std::string at = path + ".form";
+    const auto finite = [](const auto& v) { return std::all_of(v.begin(), v.end(), [](double x) { return std::isfinite(x); }); };
+    if (d.color[0] != 0 || d.color[1] != 0 || d.color[2] != 0) fail(path + ".color", "a colour under a form");
+    if (!f.form) return fail(at + ".form", "absent");
+    if (!finite(f.place) || !finite(f.strokes_place) || !finite(std::array{f.stroke_reach, f.stroke_share, f.form->melt}))
+      fail(at, "holds a number that is not finite");
+    for (const float c : f.base)
+      if (!(c >= 0 && c <= 1)) fail(at + ".base", "a colour outside [0, 1]");
+    if (!(f.form->melt >= 0)) fail(at + ".form.melt", "is below 0");
+    if (!(f.stroke_reach >= 0 && f.stroke_share >= 0 && f.stroke_share <= 1)) fail(at + ".stroke_reach", "is below 0, or a share outside [0, 1]");
+    for (std::size_t k = 0; k < f.form->pieces.size(); ++k) {
+      const FormPiece& p = f.form->pieces[k];
+      const std::string in = at + ".form.pieces[" + std::to_string(k) + "]";
+      if (p.shape > FormPiece::Shape::Picture) fail(in + ".shape", "is no shape");
+      if (!finite(p.from) || !finite(p.to) || !finite(p.place) || !finite(std::array{p.flat, p.width, p.height, p.low, p.high})) fail(in, "holds a number that is not finite");
+      if (!(p.from[3] >= 0) || (p.shape == FormPiece::Shape::Capsule && !(p.to[3] >= 0))) fail(in, "a radius below 0");
+      if (!(p.flat > 0)) fail(in + ".flat", "is not above 0");
+      if ((p.shape == FormPiece::Shape::Picture) == p.picture.is_zero()) fail(in + ".picture", "absent on a picture's, or present on another's");
+      if (p.channel > 3 || !(p.width > 0 && p.height > 0)) fail(in, "a channel past the fourth, or a space without an area");
+    }
+    for (std::size_t k = 0; k < f.lights.size(); ++k) {
+      const FormLight& l = f.lights[k];
+      const std::string in = at + ".lights[" + std::to_string(k) + "]";
+      if (!finite(l.lamp) || !finite(std::array{l.from, l.to, l.at, l.softness, l.gain, l.cut, l.reach, l.rim_from, l.rim_to, l.grain})) fail(in, "holds a number that is not finite");
+      if (!(l.from < l.to)) fail(in + ".to", "is not past `from`");
+      if (!(l.reach >= 0)) fail(in + ".reach", "is below 0");
+      if (!(l.rim_from < l.rim_to) && !(l.rim_from == 0 && l.rim_to == 0)) fail(in + ".rim_to", "is not past `rim_from`");
+      stop_list(in + ".stops", l.stops.get());
+    }
+    check(at + ".form", f.form->hash, form_hash(*f.form), "hash");
+    check(at, f.hash, form_use_hash(f), "hash");
+  }
+
   void rest(const std::string& path, const Draw2& d) {
     const Rest& r = *d.rest;
     const std::string at = path + ".rest";
@@ -426,7 +461,7 @@ class Integrity {
     } else {
       fail(path + ".geometry", "kind " + std::to_string(unsigned(g.kind)) + " is not a GeometryRef kind");
     }
-    if (d.paint > PaintKind::Field) fail(path + ".paint", "kind " + std::to_string(unsigned(d.paint)) + " is not a paint kind");
+    if (d.paint > PaintKind::Form) fail(path + ".paint", "kind " + std::to_string(unsigned(d.paint)) + " is not a paint kind");
     const bool graded = d.paint == PaintKind::Linear || d.paint == PaintKind::Radial;
     if (graded != bool(d.gradient))
       fail(path + ".gradient", d.gradient ? "present on a paint that is none" : "absent on a gradient's");
@@ -440,6 +475,10 @@ class Integrity {
       fail(path + ".field", d.field ? "present on a paint that is none" : "absent on a field's");
     else if (d.field)
       field(path, d);
+    if ((d.paint == PaintKind::Form) != bool(d.form))
+      fail(path + ".form", d.form ? "present on a paint that is none" : "absent on a form's");
+    else if (d.form)
+      form(path, d);
     if (d.rest) rest(path, d);
     if (d.blend > schema::BlendMode::MAX) fail(path + ".blend", "value " + std::to_string(unsigned(d.blend)) + " is not a blend mode");
     // The fields of its place and no other (description.h Draw2): what a place does not use holds
@@ -569,18 +608,18 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
   if (out.items().empty()) {  // else the snapshot would read what is absent or misnamed
     FrameDescription bare = d;  // a snapshot has no pictures yet: a colour of each one's own stands for it
     for (auto& step : bare.overlay) {
-      if (std::none_of(step->draws.begin(), step->draws.end(), [](const Draw2* x) { return x->picture || x->field || x->rest; })) continue;
+      if (std::none_of(step->draws.begin(), step->draws.end(), [](const Draw2* x) { return x->picture || x->field || x->form || x->rest; })) continue;
       auto block = std::make_shared<std::vector<Draw2>>();
       std::vector<const Draw2*> order;
       block->reserve(step->draws.size());
       for (const Draw2* x : step->draws) {
         Draw2& s = block->emplace_back(*x);
         order.push_back(&s);
-        if (!x->picture && !x->field && !x->rest) continue;
+        if (!x->picture && !x->field && !x->form && !x->rest) continue;
         const Hash own = draw2_hash(*x);
         s.paint = PaintKind::Solid;
         s.color = {float(own.bytes[0]) / 255, float(own.bytes[1]) / 255, float(own.bytes[2]) / 255, x->color[3]};
-        s.picture = nullptr, s.gradient = nullptr, s.field = nullptr, s.rest = nullptr;
+        s.picture = nullptr, s.gradient = nullptr, s.field = nullptr, s.form = nullptr, s.rest = nullptr;
         if (x->geometry.kind == GeometryRef::Kind::Whole) s.geometry = GeometryRef::generated(make_path32({}, {}));
       }
       auto stand = make_overlay_step(std::move(order), {std::shared_ptr<const void>(std::move(block))}, step->header);

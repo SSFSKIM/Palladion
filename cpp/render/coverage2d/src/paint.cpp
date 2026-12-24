@@ -16,17 +16,20 @@
 #include "palladion/render/tier0/fixed.h"
 #include "palladion/scene/compose.h"
 #include "palladion/scene/stop_colours.h"
+#include "form.h"
+#include "reads.h"
 
 namespace palladion::render::coverage2d {
 namespace {
 // The kernels read four words at a time.
 static_assert(PAINT_WORDS == 8 && PLACE_WORDS % 4 == 0 && PICTURE_WORDS % 4 == 0 && LIST_HEADER % 4 == 0 && LIST_MEAN % 4 == 0 && ENTRY_WORDS == 8 && ENTRY_PLACE == 0 &&
-              ENTRY_PER == 1 && ENTRY_COLOR == 2 && ENTRY_SUM == 4);
+              ENTRY_PER == 1 && ENTRY_COLOR == 2 && ENTRY_SUM == 4 && NET_HEADER % 4 == 0 && FORM_HEADER % 4 == 0 && PIECE_WORDS % 4 == 0 && LIGHT_WORDS % 4 == 0);
 constexpr std::array<uint32_t, PLACE_ADDRESSES> kAddresses PLACE_ADDRESS;
 static_assert(kAddresses[0] + 2 == PICTURE_FROM && kAddresses[0] + 2 == IMAGE_PITCH && kAddresses[1] + 2 == PICTURE_CORNER &&
               kAddresses[1] + 2 == IMAGE_COARSER && kAddresses[2] - 1 == PICTURE_SHARE && kAddresses[2] - 1 == IMAGE_PER);
 
 constexpr uint32_t kOne = tier0::kFixedOne;
+using namespace reads;
 using tier0::mul_fixed;
 
 // ------------------------------------------------------------------ colours between two stops
@@ -241,101 +244,6 @@ std::shared_ptr<const ColourList> make_list(const scene::StopList& stops, schema
 }
 
 // ------------------------------------------------------------------ a gradient at a pixel
-// In binary32 from here on, as pictures are read: each operation rounded by itself, in the order that is written here,
-// and none that a device may round otherwise (a division, a root).
-using F4 = std::array<float, 4>;
-
-float cell(uint32_t v) { return std::bit_cast<float>(v << 7 | 0x3f800000u) - 1.f; }  // of 2^16
-constexpr float kWhole = 0x1.0001p0f;  // a cell's 65535 to one
-uint32_t fixed(float v) { return (std::bit_cast<uint32_t>(v + 1.f) - 0x3f800000u) << 1; }  // [0, 1] to 2^-24
-
-float inverse(float v) {  // 1 / v
-  float y = std::bit_cast<float>(0x7ef311c7u - std::bit_cast<uint32_t>(v));
-  for (int i = 0; i < 3; ++i) y = y * (2.f - v * y);
-  return y;
-}
-float inverse_root(float v) {  // 1 / sqrt(v)
-  const float half = .5f * v;
-  float y = std::bit_cast<float>(0x5f3759dfu - (std::bit_cast<uint32_t>(v) >> 1));
-  for (int i = 0; i < 3; ++i) y = y * (1.5f - (half * y) * y);
-  return y;
-}
-
-struct List {
-  const uint32_t* w;
-  uint32_t n, bits;
-  struct Piece {
-    float from, per, to;
-    F4 c0, c1;
-    F4 at(float q) const {
-      const float f = (q - from) * per;
-      F4 r;
-      for (size_t k = 0; k < 4; ++k) r[k] = c0[k] + f * (c1[k] - c0[k]);
-      return r;
-    }
-  };
-  static F4 cells(uint32_t a, uint32_t b) { return {cell(a & 0xffffu), cell(a >> 16), cell(b & 0xffffu), cell(b >> 16)}; }
-  const uint32_t* entry(uint32_t i) const { return w + LIST_HEADER + (size_t(4) << bits) + size_t(i) * ENTRY_WORDS; }
-  F4 color(uint32_t i) const { return cells(entry(i)[ENTRY_COLOR], entry(i)[ENTRY_COLOR + 1]); }
-  float place(uint32_t i) const { return std::bit_cast<float>(entry(i)[ENTRY_PLACE]); }
-  uint32_t cell_at(float q) const { return std::min(uint32_t(q * float(1u << bits)), (1u << bits) - 1); }
-  // The last entry at or before q, in [0, 1], and the piece from it on.
-  uint32_t find(float q, Piece& p) const {
-    uint32_t i = entry(n)[cell_at(q)];
-    while (i + 1 < n && place(i + 1) <= q) ++i;
-    const uint32_t next = std::min(i + 1, n - 1);
-    p = {place(i), std::bit_cast<float>(entry(i)[ENTRY_PER]), place(next), color(i), color(next)};
-    return i;
-  }
-  // The integral of the colour from q0 to q1. Its parts are colours times lengths inside the range, but for whole pieces.
-  F4 sum(float q0, float q1) const {
-    Piece p, o;
-    const uint32_t i = find(q0, p), j = find(q1, o);
-    const F4 a = p.at(q0), b = o.at(q1);
-    F4 r;
-    if (i == j) {
-      for (size_t k = 0; k < 4; ++k) r[k] = (.5f * (a[k] + b[k])) * (q1 - q0);
-      return r;
-    }
-    for (size_t k = 0; k < 4; ++k) {
-      r[k] = (.5f * (a[k] + p.c1[k])) * (p.to - q0) + (.5f * (o.c0[k] + b[k])) * (q1 - o.from);
-      if (j != i + 1) r[k] = r[k] + (std::bit_cast<float>(entry(j)[ENTRY_SUM + k]) - std::bit_cast<float>(entry(i + 1)[ENTRY_SUM + k]));
-    }
-    return r;
-  }
-  // The mean over `extent` about t.
-  F4 mean(uint32_t spread, float t, float extent) const {
-    const auto whole = [&](size_t k) { return std::bit_cast<float>(w[LIST_MEAN + k]); };
-    if (spread == SPREAD_PAD) {
-      const float middle = std::clamp(t, -extent, 1.f + extent), a = middle - .5f * extent, b = a + extent;
-      const float lo = std::clamp(a, 0.f, 1.f), hi = std::clamp(b, 0.f, 1.f);
-      const float before = std::max(std::min(b, 0.f) - a, 0.f), after = std::max(b - std::max(a, 1.f), 0.f);
-      F4 s = sum(lo, hi);
-      const F4 first = color(0), last = color(n - 1);
-      const float per = inverse((before + (hi - lo)) + after);
-      for (size_t k = 0; k < 4; ++k) s[k] = ((before * first[k] + s[k]) + after * last[k]) * per;
-      return s;
-    }
-    if (extent >= 16.f) return {whole(0), whole(1), whole(2), whole(3)};
-    const float from = t - .5f * extent, base = std::floor(from), a = from - base, b = a + extent;
-    const bool odd = spread == SPREAD_REFLECT && base - 2.f * std::floor(.5f * base) != 0.f;
-    const auto part = [&](float q0, float q1, bool back) { return back ? sum(1.f - q1, 1.f - q0) : sum(q0, q1); };
-    if (b <= 1.f) {
-      F4 s = part(a, b, odd);
-      const float per = inverse(b - a);
-      for (float& c : s) c = c * per;
-      return s;
-    }
-    const float periods = std::floor(b), rest = b - periods, between = periods - 1.f;
-    const bool other = spread == SPREAD_REFLECT && periods - 2.f * std::floor(.5f * periods) != 0.f;
-    F4 s = part(a, 1.f, odd);
-    const F4 e = part(0.f, rest, odd != other);
-    const float per = inverse(((1.f - a) + rest) + between);
-    for (size_t k = 0; k < 4; ++k) s[k] = ((s[k] + e[k]) + between * whole(k)) * per;
-    return s;
-  }
-};
-
 C4 gradient_at(uint32_t what, const PlacedGradient& g, float opacity, float x, float y) {
   const auto real = [&](size_t at) { return std::bit_cast<float>(g.place[at]); };
   const auto form = [&](float a, float b, float c) { return (a * x + b * y) + c; };
@@ -567,7 +475,7 @@ Paint paint_of(const scene::Draw2& d, const scene::Affine2d& px, int width, int 
   if (d.blend > schema::BlendMode::MAX) throw std::invalid_argument("coverage2d: an unknown blend mode");
   const float a = c[3] * d.opacity;
   Paint p{{c[0] * a, c[1] * a, c[2] * a, a}, d.entity, uint32_t(d.blend) << 4};
-  if (d.picture || d.paint == scene::PaintKind::Picture || d.field || d.paint == scene::PaintKind::Field)
+  if (d.picture || d.paint == scene::PaintKind::Picture || d.field || d.paint == scene::PaintKind::Field || d.form || d.paint == scene::PaintKind::Form)
     throw std::invalid_argument("coverage2d: a picture or a field as paint is placed by paint_draw");
   if ((d.paint == scene::PaintKind::Solid) != !d.gradient) throw std::invalid_argument("coverage2d: a gradient's draw without one");
   if (!d.gradient || a == 0) return p;
@@ -748,35 +656,6 @@ std::array<float, 4> alphas(const PlacedPicture& p, uint32_t what, float x, floa
   return out;
 }
 
-// The list's colour at the depth t in an edge, a pixel covering `stretch` of t (coverage2d_edge.slang). The list's place is
-// t `per` + `start`; up to a stretch of `plain` of it a pixel shows the colour at its middle. `grain`: what moves t on the
-// border, less and less up to the edge's ends.
-struct EdgeEnds {
-  float per, start, plain;
-};
-F4 edge_colour(const List& list, const EdgeEnds& ends, float t, float stretch, float grain) {
-  if (t > -.5f && t < .5f) t = t + grain * (1.f - (4.f * t) * t);
-  const float at = t * ends.per + ends.start, extent = stretch * ends.per;
-  if (extent <= ends.plain || at >= 1.f + .5f * extent || at <= -(.5f * extent)) {
-    const float q = std::clamp(at, 0.f, 1.f);
-    const uint32_t i = list.cell_at(q);
-    const uint32_t* cell = list.w + LIST_HEADER + 4 * size_t(i);
-    if (cell[0] != CELL_NOT_PLAIN || cell[1] != 0) {
-      const F4 c0 = List::cells(cell[0], cell[1]), c1 = List::cells(cell[2], cell[3]);
-      const float f = q * float(1u << list.bits) - float(i);
-      F4 c;
-      for (size_t k = 0; k < 4; ++k) c[k] = c0[k] + f * (c1[k] - c0[k]);
-      return c;
-    }
-  }
-  return list.mean(SPREAD_PAD, at, std::max(extent, 0x1p-20f));
-}
-
-float length(float x, float y) {
-  const float square = (x * x + y * y) + 0x1p-60f;
-  return square * inverse_root(square);
-}
-
 // coverage2d_field.slang.
 C4 field_at(uint32_t what, std::span<const PlacedPicture> sets, std::span<const PlacedPicture> all, float opacity, const RestPlace& at_rest) {
   const auto [x, y, turn] = at_rest;
@@ -868,6 +747,7 @@ C4 colour_at(const Paint& p, const Paints& of, int px, int py) {
     return c;
   }
   if (p.kind() == PAINT_FIELD) return field_at(p.what, of.pictures.subspan(p.gradient), of.pictures, p.color[3], at_rest);
+  if (p.kind() == PAINT_FORM) return form_at(of.forms[p.gradient], of.pictures, p.what, p.color[3], px, py, at_rest);
   if (p.kind() == PAINT_IMAGE) return image_at(of.pictures[p.gradient], p.color, x, y);
   const auto gradients = of.gradients;
   if (p.kind() == PAINT_SOLID) {
@@ -997,6 +877,12 @@ PaintTable paint_table(const Paints& paints, size_t row_words, const ResidentPla
     }
     t.at.push_back({at, list});
   }
+  for (const PlacedForm& f : paints.forms) {
+    std::vector<uint32_t> words = f.words;
+    if (f.net) words[FORM_NET] = t.nets[f.net - 1];
+    for (size_t k = 0; k < f.lists.size(); ++k) words[words[FORM_LIGHTS] + k * LIGHT_WORDS + LIGHT_LIST] = listed(*f.lists[k]);
+    t.forms.push_back(put(words));
+  }
   std::unordered_map<ir::Hash, uint32_t, NameHash> known;
   for (const auto& p : paints.pictures) {
     auto& own = t.places.emplace_back(p.place);
@@ -1031,6 +917,9 @@ std::array<uint32_t, PAINT_WORDS> paint_row(const Paint& p, const Paints& of, co
   } else if (p.kind() == PAINT_FIELD) {
     r[3] = std::bit_cast<uint32_t>(p.color[3]);
     r[PAINT_AT] = t.lists[p.gradient], r[PAINT_MORE] = p.gradient * (PICTURE_WORDS / 4);
+  } else if (p.kind() == PAINT_FORM) {
+    r[3] = std::bit_cast<uint32_t>(p.color[3]);
+    r[PAINT_AT] = t.forms[p.gradient];
   } else {
     for (size_t k = 0; k < 4; ++k) r[k] = std::bit_cast<uint32_t>(k < 3 ? of.gradients[p.gradient].form[k] : p.color[3]);
     r[PAINT_AT] = t.at[p.gradient][1], r[PAINT_MORE] = t.at[p.gradient][0];

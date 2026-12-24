@@ -174,6 +174,10 @@ bool finite_draws(std::span<const Draw2> draws) {
       for (const FieldSet& s : f.sets)
         if (!within(s.weight)) return false;
     }
+    if (d.form) {
+      const FormUse& f = *d.form;
+      if (!std::all_of(f.place.begin(), f.place.end(), within) || !std::all_of(f.strokes_place.begin(), f.strokes_place.end(), within)) return false;
+    }
     if (d.rest && !std::all_of(d.rest->place.begin(), d.rest->place.end(), within)) return false;
     if (d.place == Place::InView) {
       if (!std::all_of(d.placement.begin(), d.placement.end(), within)) return false;
@@ -1559,6 +1563,7 @@ std::span<const Draw2> Writer::into_block() {
     if (d->gradient) d->gradient = b.make(Gradient(*d->gradient));
     if (d->picture) d->picture = b.make(PictureUse(*d->picture));
     if (d->field) d->field = b.make(FieldUse(*d->field));
+    if (d->form) d->form = b.make(FormUse(*d->form));
     if (d->rest) d->rest = b.make(Rest(*d->rest));
   }
   return {at, made_.size()};
@@ -1593,6 +1598,7 @@ void Writer::keep(Kept::Node& kn, const Kept::Node* before) {
     if (d.gradient) d.gradient = std::make_shared<const Gradient>(*d.gradient);
     if (d.picture) d.picture = std::make_shared<const PictureUse>(*d.picture);
     if (d.field) d.field = std::make_shared<const FieldUse>(*d.field);
+    if (d.form) d.form = std::make_shared<const FormUse>(*d.form);
     if (d.rest) d.rest = std::make_shared<const Rest>(*d.rest);
     if (!holds_nothing(d.geometry.path)) continue;
     if (d.geometry.path.get() != last) {

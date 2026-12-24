@@ -6,7 +6,7 @@
 // A row, by its paint. Solid: its premultiplied colour in 2^-24, and 1 - alpha as binary32. A gradient: the form T, its
 // opacity, its list's word, and in PAINT_MORE its reach if it is linear, or the word of its place. A blurred picture or an
 // image: its tint, and its place in fours of words. A field: its opacity, its list's word, and in PAINT_MORE its first set's
-// place in fours of words. What is not a word or said otherwise is binary32.
+// place in fours of words. A form: its opacity, and its record's word. What is not a word or said otherwise is binary32.
 #define PAINT_WORDS 8
 #define PAINT_KEEP 4    // solid
 #define PAINT_AT 4      // the others: the list, or a picture's place
@@ -19,6 +19,7 @@
 #define PAINT_PICTURE 3u
 #define PAINT_IMAGE 4u
 #define PAINT_FIELD 5u
+#define PAINT_FORM 6u
 #define PAINT_BLEND(what) (((what) >> 4) & 15u)
 #define PAINT_SPREAD(what) (((what) >> 8) & 3u)
 #define PAINT_OPAQUE 1024u
@@ -135,6 +136,65 @@
 #define FIELD_GRAIN 26     // whole: the place of the grain's image, in fours of words; 0: none
 #define FIELD_STRENGTH 27
 #define FIELD_TURN 28      // what the paint's x, then y, gain by a pixel along x, then along y
+
+// A form's record: the header; for each square cell of pixels where its pieces begin in the list and how many they are; the
+// list, in the form's order; the pieces; and the lights. Words from the record's start; binary32 unless said. The form's
+// space is that of its marks, y up.
+#define FORM_HEADER 36
+#define FORM_TURN 0       // what the form's x, then y, gain by a pixel along x, then along y
+#define FORM_FROM 4       // x and y at pixel 0
+#define FORM_MELT 6
+#define FORM_MELT_PER 7   // 1 / (2 FORM_MELT), or 0
+#define FORM_BASE 8       // the base, premultiplied
+#define FORM_BACK 12      // what a pixel's x, then y, gain by one along the form's x, then along its y
+#define FORM_WAY 16       // what the way to a stroke's middle, in pixels of the frame that its picture lies in, gains by red, then by green
+#define FORM_STROKES 20   // whole: 1 + the place of the strokes' image, in fours of words; 0: none
+#define FORM_NET 21       // whole
+#define FORM_SHARE 22     // of the normal at the stroke's middle
+#define FORM_FAR 23       // the longest way along either axis, in the output's pixels
+#define FORM_CORNER 24    // int: the first cell's first pixel
+#define FORM_COLUMNS 26
+#define FORM_ROWS 27
+#define FORM_LIST 28
+#define FORM_PIECES 29    // a whole four of words
+#define FORM_LIGHTS 30    // the same
+#define FORM_COUNT 31     // of lights
+#define FORM_SHIFT 32     // a cell is 1 << that many pixels wide
+// A piece.
+#define PIECE_WORDS 16
+#define PIECE_FROM 0      // the first mark: x, y, z, r. A picture: whole, its place in fours of words, -, the height of 0, and what 1 adds
+#define PIECE_BY 4        // the way to the second
+#define PIECE_ALONG 8     // that, over the square of its length along x and y: a place's share of the way; 0 of a ball
+#define PIECE_FLAT 10
+#define PIECE_SHAPE 11    // whole
+#define PIECE_IS_CAPSULE 0u
+#define PIECE_IS_SWELL 1u
+#define PIECE_IS_PICTURE 2u
+#define PIECE_ROUND 12    // how far, in shares, a capsule's height and radius are rounded about its ends
+#define PIECE_ROUND_PER 13  // 1 / twice that
+#define PIECE_SWELL_PER 14  // 1 / r^2 of a swell
+#define FORM_STEEP 2.25f    // a body's height falls no steeper than its flattening times this,
+#define FORM_STEEP_IN 5.0625f   // its square,
+#define FORM_STEEP_OUT 6.0625f  // that and one,
+#define FORM_STEEP_AT 2.46221445f  // and that one's root
+// A light.
+#define LIGHT_WORDS 16
+#define LIGHT_LAMP 0      // x, y, z
+#define LIGHT_AT 3
+#define LIGHT_SOFTNESS 4
+#define LIGHT_GRAIN 5
+#define LIGHT_GAIN 6
+#define LIGHT_CUT 7
+#define LIGHT_REACH_PER 8  // 1 / reach^2, 0 without one
+#define LIGHT_RIM 9
+#define LIGHT_RIM_PER 10   // 0: everywhere
+#define LIGHT_LIST 11      // whole, from the table's start
+#define LIGHT_PER 12       // the list's place is t LIGHT_PER + LIGHT_START
+#define LIGHT_START 13
+#define LIGHT_PLAIN 14     // as FIELD_PLAIN
+#define LIGHT_WHAT 15      // whole: the bits below | the list's bits << 8
+#define LIGHT_FAR 1u
+#define LIGHT_ADD 2u
 
 // The four positions of a pixel's 3D samples, from its middle.
 #define POINTS_X {-0.125f, 0.375f, -0.375f, 0.125f}

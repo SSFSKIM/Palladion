@@ -204,6 +204,54 @@ class PaintScenes {
     d.color = {0, 0, 0, pick(2) ? 1.f : float(unit())};
     d.gradient = nullptr, d.picture = nullptr, d.paint = scene::PaintKind::Field, d.field = scene::make_field(std::move(f));
   }
+  // Paints `d` with a form under lights: capsules in a chain, balls, swells and heights at rest, melted or not, small and large,
+  // lit from near and far, with and without strokes.
+  void form(scene::Draw2& d, float half_width) {
+    using Shape = scene::FormPiece::Shape;
+    const double size = half_width * std::exp2(signed_(1.5)), s = pick(2) ? 1 : size / 5, unit_ = size / s;
+    const auto mark = [&]() -> std::array<double, 4> { return {signed_(unit_), signed_(unit_), signed_(.4 * unit_), pick(12) ? unit_ * (.05 + .5 * unit()) : 0}; };
+    std::vector<scene::FormPiece> pieces;
+    auto last = mark();
+    for (int k = 0, n = 1 + int(pick(pick(4) ? 6 : 30)); k < n; ++k) {
+      scene::FormPiece p;
+      const uint32_t of = pick(8);
+      p.shape = of == 0 ? Shape::Swell : of == 1 && k < 3 ? Shape::Picture : Shape::Capsule;
+      p.from = pick(3) ? last : mark(), p.to = pick(4) ? mark() : p.from, p.flat = pick(2) ? 1 : .3 + unit();
+      last = p.to;
+      if (p.shape == Shape::Picture) {
+        constexpr std::array<uint8_t, 6> kChannels{1, 2, 2, 4, 3, 2};
+        const uint32_t picture = pick(6);
+        p.picture = scene_numbers(picture), p.channel = uint8_t(pick(kChannels[picture]));
+        p.width = 2 * unit_, p.height = p.width * (.5 + unit()), p.low = -.3 * unit_ * unit(), p.high = unit_ * unit();
+        p.place = {1, .1, -.1, 1, -unit_, -unit_};
+      }
+      pieces.push_back(p);
+    }
+    scene::FormUse f;
+    f.form = scene::make_form(pick(3) ? unit_ * .3 * unit() : 0, std::move(pieces));
+    const double turn = pick(2) ? unit() * 6 : 0, squeeze = pick(3) ? .6 + unit() : .05;
+    f.place = {s * std::cos(turn), s * std::sin(turn), -s * squeeze * std::sin(turn), s * squeeze * std::cos(turn), signed_(.5 * half_width), signed_(.5 * half_width)};
+    if (pick(4)) f.base = colour(pick(2));
+    for (int k = 0, n = pick(6) ? 1 + int(pick(6)) : 0; k < n; ++k) {
+      scene::FormLight l;
+      l.stops = !lists_.empty() && pick(2) ? lists_[pick(uint32_t(lists_.size()))] : lists_.emplace_back(list());
+      l.far = !pick(3), l.add = !pick(5);
+      l.lamp = l.far ? std::array{signed_(1), signed_(1), signed_(1)} : std::array{signed_(3 * unit_), signed_(3 * unit_), unit_ * 2 * unit()};
+      l.at = signed_(.8), l.softness = pick(3) ? .6 * unit() : 0;
+      if (pick(2)) l.reach = unit_ * 3 * unit(), l.gain = .5 + 2 * unit(), l.cut = .6 * unit();
+      if (!pick(4)) l.rim_from = .2 * unit(), l.rim_to = l.rim_from + .1 + .6 * unit();
+      if (pick(2)) l.grain = signed_(1);
+      if (!pick(3)) l.from = -1, l.to = .4 + unit();
+      f.lights.push_back(std::move(l));
+    }
+    if (pick(2)) {
+      f.strokes = scene_image(pick(8)), f.stroke_reach = half_width * .3 * unit(), f.stroke_share = unit();
+      const double g = std::exp2(signed_(2));
+      f.strokes_place = {g, 0, .2 * g, -g, signed_(half_width), signed_(half_width)};
+    }
+    d.color = {0, 0, 0, pick(2) ? 1.f : float(unit())};
+    d.gradient = nullptr, d.picture = nullptr, d.paint = scene::PaintKind::Form, d.form = scene::make_form_use(std::move(f));
+  }
   // Lays the paint of `d` on a net: whole, bent, folded over itself, squeezed flat, with corners that are nowhere, off the
   // frame, smaller than what it paints, or so fine that its triangles are below a pixel.
   void bend(scene::Draw2& d, float half_width) {
@@ -236,9 +284,9 @@ class PaintScenes {
   }
   // `three`: as over a 3D scene, plus alone and no base. `soft`: two draws of three are painted by blurred pictures;
   // `images`: by images, and some of those blurred; `fields`: by light between sets of distances; `nets`: two of three lie on
-  // a drawing at rest.
+  // a drawing at rest; `forms`: two of three by a form under lights.
   PaintScene scene(std::string name, int width, int height, int draws, bool blends, bool three = false, bool soft = false, bool images = false, bool fields = false,
-                   bool nets = false) {
+                   bool nets = false, bool forms = false) {
     std::vector<scene::Draw2> all;
     bool any = false;
     images_ = images;
@@ -247,6 +295,7 @@ class PaintScenes {
       if (soft && pick(3)) soften(all.back(), .5f * float(width));
       if (images && pick(3)) image(all.back(), .5f * float(width));
       if (fields && (nets ? !pick(3) : pick(3) > 0)) all.back().geometry.kind == scene::GeometryRef::Kind::Whole ? void() : field(all.back(), .5f * float(width));
+      if (forms && pick(3) && all.back().geometry.kind != scene::GeometryRef::Kind::Whole) form(all.back(), .5f * float(width));
       if (nets && pick(3)) bend(all.back(), .5f * float(width));
       auto& b = all.back().blend;
       if (three && b != schema::BlendMode::Normal) b = schema::BlendMode::Plus;
@@ -320,6 +369,8 @@ class PaintScenes {
       out.push_back(PaintScenes(400 + i).scene("fields " + std::to_string(i), 100 + 9 * int(i), 80 + 5 * int(i), i % 4 == 3 ? 24 : 6, i % 3 != 0, i % 3 == 1, false, false, true));
     for (uint32_t i = 0; i < 24; ++i)
       out.push_back(PaintScenes(500 + i).scene("at rest " + std::to_string(i), 100 + 9 * int(i), 80 + 5 * int(i), i % 4 == 3 ? 24 : 6, i % 3 != 0, i % 3 == 1, i % 3 == 0, i % 2, true, true));
+    for (uint32_t i = 0; i < 32; ++i)
+      out.push_back(PaintScenes(600 + i).scene("forms " + std::to_string(i), 100 + 7 * int(i), 80 + 4 * int(i), i % 4 == 3 ? 24 : 6, i % 3 != 0, i % 3 == 1, i % 8 == 5, false, false, i % 2, true));
     // Alone over the whole frame, and nothing but a blend above an empty rest.
     for (const auto kind : {scene::PaintKind::Linear, scene::PaintKind::Radial}) {
       scene::Draw2 d;

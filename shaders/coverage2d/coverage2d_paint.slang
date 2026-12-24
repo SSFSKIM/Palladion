@@ -98,6 +98,13 @@ struct List {
         bits = PAINT_BITS(row.what());
         spread = PAINT_SPREAD(row.what());
     }
+    // One without a period, by its first word.
+    __init(uint* words, uint bits_) {
+        w = (uint4*)words;
+        n = w[0].x;
+        bits = bits_;
+        spread = SPREAD_PAD;
+    }
     uint4 entry(uint i) { return w[LIST_HEADER / 4u + (1u << bits) + 2u * i]; }
     float4 integral(uint i) { return asfloat(w[LIST_HEADER / 4u + (1u << bits) + 2u * i + 1u]); }
     uint cellAt(float q) { return min(uint(q * float(1u << bits)), (1u << bits) - 1u); }
@@ -401,6 +408,7 @@ uint4 alphasAt(uint4* places, Row row, uint2 pixel, float2 p) {
 #include "coverage2d_rest.slang"
 #include "coverage2d_edge.slang"
 #include "coverage2d_field.slang"
+#include "coverage2d_form.slang"
 
 uint4 blend(uint mode, uint4 d, uint4 s) {
     if (mode == BLEND_NORMAL) {
@@ -455,6 +463,7 @@ Drawn drawnBy<let RARE : bool>(uint* table, uint4* places, Row row, uint2 pixel)
     if (RARE && (what & PAINT_BENT) != 0u) p = restAt(table + netOf(table, places, row, kind), pixel);
     if (kind == PAINT_PICTURE) r.color = pictureAt<RARE>(places, row, pixel, p.at);
     else if (RARE && kind == PAINT_FIELD) r.color = fieldAt(table, places, row, p);
+    else if (RARE && kind == PAINT_FORM) r.color = formAt(table, places, row, pixel, p);
     else if (RARE && kind == PAINT_IMAGE) r.color = imageAt(places + row.at(), asfloat(row.color), fineOf(p.at));
     else if (kind != PAINT_SOLID) r.color = gradientAt<RARE>(table, row, p.at);
     if ((what & 255u) != 0u) {

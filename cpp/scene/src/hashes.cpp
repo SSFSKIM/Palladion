@@ -53,6 +53,7 @@ void draw2_parts(Encoder& e, const Draw2& d) {
     e.hash(u.soft ? u.soft->hash : u.image).u8(picture_byte(u)).raw(u.place.data(), sizeof u.place);
   }
   if (d.field) e.hash(d.field->hash);
+  if (d.form) e.hash(d.form->hash);
   if (d.rest) e.hash(d.rest->hash);
 }
 

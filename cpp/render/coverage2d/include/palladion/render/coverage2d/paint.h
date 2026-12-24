@@ -10,6 +10,8 @@
 //    the paint is placed and read in a frame at rest, one pixel of which is about as large as the output's.
 //  * A field's is its list's at the depth t in the edge that its sets of distances give, as the mean over what t changes
 //    across the pixel.
+//  * A form's is that of its lights, laid over one another: each its list's at the depth t that the light on the form has
+//    there, the form being worked out at the pixel (coverage2d_form.slang).
 //  * A fragment is replaced by a colour that blends normally with an alpha of exactly one, else blended. The point
 //    alphas take the same alpha.
 //  * Blends are the W3C compositing document's, on premultiplied encoded values, for any alpha below; each result
@@ -158,8 +160,16 @@ class Nets {
   std::vector<std::tuple<ir::Hash, scene::Affine2d, uint32_t>> known_;
 };
 
+// A form under its lights (paint_layout.h), without the words of its net and lists.
+struct PlacedForm {
+  std::vector<uint32_t> words;
+  std::vector<std::shared_ptr<const ColourList>> lists;  // by light
+  uint32_t net = 0;                                      // 1 + its place among the nets
+};
+
 // What a step's draws are painted with.
 struct Placed {
+  std::vector<PlacedForm> forms;
   std::vector<PlacedGradient> gradients;
   std::vector<PlacedPicture> pictures;
   Nets nets;
@@ -169,7 +179,7 @@ struct Paint {
   std::array<float, 4> color{};  // solid: premultiplied, encoded. A gradient: its opacity in [3]. A picture: its tint
   uint32_t entity = 0;
   uint32_t what = PAINT_SOLID;   // PAINT_WHAT's word
-  uint32_t gradient = 0;         // of Paints::gradients, or of its pictures, images and fields' first sets among them
+  uint32_t gradient = 0;         // of Paints::gradients, or of its pictures, images and fields' first sets among them, or of its forms
   uint32_t net = 0;              // 1 + its place among Paints::nets, with PAINT_BENT
 
   uint32_t kind() const { return what & 15u; }
@@ -189,12 +199,13 @@ struct Paints {
   std::span<const PlacedGradient> gradients;
   std::span<const PlacedPicture> pictures{};
   std::span<const PlacedNet> nets{};
+  std::span<const PlacedForm> forms{};
   std::optional<C4> base;  // what the draws lie on, opaque; nothing where absent
   const GroupTable* groups = nullptr;
 
   Paints(std::span<const Paint> d, std::span<const PlacedGradient> g = {}, std::optional<C4> b = {}, const GroupTable* t = nullptr,
-         std::span<const PlacedPicture> p = {}, std::span<const PlacedNet> n = {})
-      : draws(d), gradients(g), pictures(p), nets(n), base(b), groups(t) {}
+         std::span<const PlacedPicture> p = {}, std::span<const PlacedNet> n = {}, std::span<const PlacedForm> f = {})
+      : draws(d), gradients(g), pictures(p), nets(n), forms(f), base(b), groups(t) {}
   Paints(const std::vector<Paint>& d) : draws(d) {}
   size_t size() const { return draws.size(); }
   const Paint* data() const { return draws.data(); }
@@ -244,7 +255,7 @@ using ResidentPlaces = std::unordered_map<ir::Hash, ResidentPlace, NameHash>;
 struct PaintTable {
   std::vector<uint32_t> words;
   std::vector<std::array<uint32_t, 2>> at;  // by gradient: its place, its list, from the table's start
-  std::vector<uint32_t> lists, nets;        // by picture: a field's list; by net: its words
+  std::vector<uint32_t> lists, nets, forms;  // by picture: a field's list; by net and by form: its words
 
   struct Source {
     std::shared_ptr<const PictureWords> of;

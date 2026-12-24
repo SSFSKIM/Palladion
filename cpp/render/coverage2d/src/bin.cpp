@@ -982,7 +982,7 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
     if (!scene::composed_shows(*d,s.header)) continue;
     U original = index++;
     const bool nothing = (d->color[3]*d->opacity == 0 && !clips) || at < hidden;
-    if (nothing && (d->picture || d->field)) continue;  // so that none is made for it
+    if (nothing && (d->picture || d->field || d->form)) continue;  // so that none is made for it
     const bool solid = d->paint == scene::PaintKind::Solid;
     if (!solid && !soft) soft = &own.emplace();
     const Paint paint = solid ? paint_of(*d,{},width,height,drawn.gradients)
@@ -1096,7 +1096,7 @@ Upload build(const scene::FrameDescription& frame, size_t step, int width, int h
   u.rows = u.folds ? U(paints.size()) : nd;
   const size_t rows = u.rows*size_t(G2_DRAW_WORDS)+(u.folds ? (u.rows+1)*size_t(PAINT_WORDS) : 0);
   PaintTable table;
-  const Paints placed({},drawn.gradients,{},nullptr,drawn.pictures,drawn.nets.placed);
+  const Paints placed({},drawn.gradients,{},nullptr,drawn.pictures,drawn.nets.placed,drawn.forms);
   if (!drawn.gradients.empty() || !drawn.pictures.empty()) {
     table = paint_table(placed,rows,resident);
   }

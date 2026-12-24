@@ -102,8 +102,9 @@ std::shared_ptr<const ImageCopy> pack(const Deep& d, const ir::Hash& name) {
 
 }  // namespace
 
-bool can_show(const scene::Draw2& d, const Affine2d& px, int width, int height, const CpuResources& resources) {
-  if (d.stroke) return true;
+std::optional<Box> shown_box(const scene::Draw2& d, const Affine2d& px, int width, int height, const CpuResources& resources) {
+  const Box all{0, 0, double(width - 1), double(height - 1)};
+  if (d.stroke) return all;
   Box b{INFINITY, INFINITY, -INFINITY, -INFINITY};
   const auto over = [&](double x, double y) {
     const double u = px[0] * x + px[2] * y + px[4], v = px[1] * x + px[3] * y + px[5];
@@ -113,8 +114,9 @@ bool can_show(const scene::Draw2& d, const Affine2d& px, int width, int height, 
     for (const auto& p : d.geometry.path->points) over(p[0], p[1]);
   } else if (const auto* data = resource_data(resources, d.geometry.hash); data && data->points()) {
     for (uint32_t k = 0; k + 1 < data->points()->size(); k += 2) over(double(data->points()->Get(k)), double(data->points()->Get(k + 1)));
-  } else return true;  // whose fault is found where it is drawn
-  return b[0] < width + 1 && b[1] < height + 1 && b[2] > -1 && b[3] > -1;
+  } else return all;  // whose fault is found where it is drawn
+  if (!(b[0] < width + 1 && b[1] < height + 1 && b[2] > -1 && b[3] > -1)) return std::nullopt;
+  return Box{std::clamp(b[0] - 1, 0., all[2]), std::clamp(b[1] - 1, 0., all[3]), std::clamp(b[2] + 1, 0., all[2]), std::clamp(b[3] + 1, 0., all[3])};
 }
 
 struct ImageStore::Impl {
@@ -244,7 +246,7 @@ Paint paint_image(const scene::Draw2& d, const Affine2d& px, int width, int heig
     p.color = {}, p.what = BLEND_PLUS << 4;
     return p;
   };
-  if (a == 0 || (!net && !can_show(d, px, width, height, resources))) return nothing();
+  if (a == 0 || (!net && !shown_box(d, px, width, height, resources))) return nothing();
   const Affine2d to_px = after(px, use.place);
   if (!inverse(to_px)) return nothing();
   const bool opaque = store.extent(use.image, resources).opaque;

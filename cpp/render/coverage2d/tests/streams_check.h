@@ -83,6 +83,20 @@ inline Seen check_streams(const CpuStep& step) {
       if (draws[i].net) bent(place[FIELD_NET]);
       continue;
     }
+    if (draws[i].kind() == PAINT_FORM) {
+      const auto& form = draws.forms[draws[i].gradient];
+      const auto words = std::span(paints).subspan(p[PAINT_AT], form.words.size());
+      hold(p[PAINT_AT] % 4 == 0 && p[3] == std::bit_cast<uint32_t>(draws[i].color[3]), "a form's row differs");
+      const uint32_t lights = form.words[FORM_LIGHTS];
+      for (uint32_t k = 0; k < words.size(); ++k)
+        hold(words[k] == form.words[k] || (k == FORM_NET && draws[i].net) || (k >= lights && (k - lights) % LIGHT_WORDS == LIGHT_LIST), "a form's record differs");
+      for (size_t k = 0; k < form.lists.size(); ++k) {
+        const auto& list = form.lists[k]->words;
+        hold(std::ranges::equal(std::span(paints).subspan(words[lights + k * LIGHT_WORDS + LIGHT_LIST], list.size()), list), "a form's list differs");
+      }
+      if (draws[i].net) bent(words[FORM_NET]);
+      continue;
+    }
     if (draws[i].kind() == PAINT_IMAGE || draws[i].kind() == PAINT_PICTURE) {
       const auto& picture = draws.pictures[draws[i].gradient];
       hold(p[PAINT_AT] == draws[i].gradient * (PICTURE_WORDS / 4) && tinted, "a picture's row differs");

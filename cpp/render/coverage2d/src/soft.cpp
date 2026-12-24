@@ -394,7 +394,13 @@ Cells draw_cells(const CellsJob& job, const CpuResources& resources, SoftStore& 
         return after({1, 0, 0, -1, 0, 0}, after({double(d.transform[0]), double(d.transform[1]), double(d.transform[2]), double(d.transform[3]), 0, 0}, place));
       };
       if (d.rest) d.rest = scene::make_rest(d.rest->net, d.rest->corners, carried(d.rest->place));
-      else if (d.field) {
+      if (d.form) {  // of which the net holds the pictures alone
+        scene::FormUse f = *d.form;
+        f.place = carried(f.place);
+        if (!d.rest) f.strokes_place = carried(f.strokes_place);
+        d.form = scene::make_form_use(std::move(f));
+      } else if (d.rest) {  // its place alone is carried
+      } else if (d.field) {
         scene::FieldUse f = *d.field;
         f.place = carried(f.place), f.grain_place = carried(f.grain_place);
         d.field = scene::make_field(std::move(f));
@@ -694,7 +700,7 @@ std::vector<DrawnPicture> pictures_of(const scene::FrameDescription& frame, size
     const auto& d = s.draws[at];
     for (; group < s.groups.size() && s.groups[group].first <= at; ++group)
       if (s.groups[group].opacity == 0) hidden = std::max(hidden, s.groups[group].last);
-    if ((!d->picture && !d->field) || at < hidden || !scene::composed_shows(*d, s.header)) continue;
+    if ((!d->picture && !d->field && !d->form) || at < hidden || !scene::composed_shows(*d, s.header)) continue;
     one = {};
     try {
       paint_draw(*d, to_pixels(*d, s.header, float(width) / frame.view->frame_size[0], width, height), width, height, resources, store, one, s.over_scene);

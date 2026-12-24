@@ -12,10 +12,10 @@ A form is a list of pieces between **marks**. A mark is a place, a height and a 
 
 - **A capsule** between two marks, a ball where both are one, with a flattening `f`. At a place, `c` is the nearest point of the line between the marks across the drawing's plane, `d` the distance to it, and `z` and `r` go straight along the line, rounded into the ends:
 
-      v = z + f sqrt(r^2 - d^2)              up to where that falls with 2.2 f, at d = .91 r
-      v = z + f (2.417 r - 2.2 d)            from there on: the same line straight on
+      v = z + f sqrt(r^2 - d^2)              up to where that falls with 2.25 f, at d = .91 r
+      v = z + f (2.462 r - 2.25 d)           from there on: the same line straight on
 
-  The rounding is a parabola as long as the larger radius (at most half the line) to both sides of an end. Without it the slope of a tapered or tilted capsule would jump at its ends, and light would step across the elbow. 2.2 is the clip's own slope outside a body; it decides the light on hems and sleeves' corners, so it is part of the meaning.
+  The rounding is a parabola as long as the larger radius (at most half the line) to both sides of an end. Without it the slope of a tapered or tilted capsule would jump at its ends, and light would step across the elbow. That slope is about the clip's own outside a body (2.2); it decides the light on hems and sleeves' corners, so it is part of the meaning.
 - **Melting** with what came before, `m` the form's width of it (0: the higher one counts):
 
       h = max(h, v) + max(m - |h - v|, 0)^2 / (4 m)
@@ -93,8 +93,7 @@ table FormLight {
   cut:double;
   rim_from:double; rim_to:double;              // 0, 0: everywhere
   grain:double;                                // of the strokes' blue
-  add:bool;
-  factor:PaintUse;                             // refused until it is drawn: a picture that is one more factor of the share
+  add:bool;                                    // later: a picture that is one more factor of the share
 }                                              // properties LightAt, LightSoftness, LightGain (times the lamp's)
 ```
 
