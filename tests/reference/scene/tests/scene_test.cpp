@@ -699,6 +699,16 @@ TEST(ExactScene, AFilmThatFadesInEndsAsAnOpaqueThing) {
       return Vec{0.5, 0.5, 0.5} * (t < 1.2 ? 1 - opacity * (1 - t / 2.4) : 1);
     });
     expect_everywhere(w, want, "opacity " + std::to_string(opacity), 0.05);
+    // A second one behind it, given first, takes of what the first lets through.
+    Body second = quad("second", {0.8, 0, 0}, {0, 1e5, 0}, {0, 0, 1e5});
+    second.opacity = 0.6;
+    w.bodies = {floor_of(p), second, wall};
+    const Vec both = p.under(v, [&](const Vec& l) {
+      const double t = l.x > 0 ? 0.5 / l.x : 1e300, u = l.x > 0 ? 0.8 / l.x : 1e300;
+      const auto gives = [](double at) { return at < 1.2 ? at / 2.4 : 1; };
+      return Vec{0.5, 0.5, 0.5} * (gives(t) * opacity + (1 - opacity) * (gives(u) * 0.6 + 0.4));
+    });
+    expect_everywhere(w, both, "two, opacity " + std::to_string(opacity), 0.05);
   }
 }
 

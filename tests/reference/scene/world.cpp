@@ -349,11 +349,19 @@ Stage::Around Stage::around(const Spot& s, const Vec& way) const {
     else if (o > 0 && b.casts_shadows) thin.push_back({m.at, o});
   });
   Around out;
-  out.sky = nearest < 1e299 ? 0 : 1, out.fill = nearest < reach ? nearest / (2 * reach) : 1;
+  std::erase_if(thin, [&](const auto& t) { return !(t.first < nearest); });
+  std::sort(thin.begin(), thin.end());
+  // What each thing met gives back of the fill by its distance, times what the ones before it let through.
+  const auto gives = [&](double at) { return at < reach ? at / (2 * reach) : 1; };
+  double through = 1;
+  out.fill = 0;
   for (const auto& [at, opacity] : thin) {
-    out.sky *= 1 - opacity;
-    if (at < std::min(nearest, reach)) out.fill *= 1 - opacity * (world_.fill.whole ? 1 : 1 - at / (2 * reach));  // as an opaque one's share
+    if (!world_.fill.whole) out.fill += gives(at) * opacity * through;
+    if (!world_.fill.whole || at < reach) through *= 1 - opacity;
   }
+  out.fill += gives(nearest) * through;
+  out.sky = nearest < 1e299 ? 0 : 1;
+  for (const auto& t : thin) out.sky *= 1 - t.second;
   return out;
 }
 
