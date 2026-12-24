@@ -323,13 +323,14 @@ class Shapes:
 
     # -- planning ------------------------------------------------------------------------------
     def beside(self, play) -> bool:
-        """Whether something of what `play` puts in another's place is in sight as it begins. As in Manim it stays where
-        it is then, and the other one goes there and leaves: that one draws the change."""
+        """Whether something of what `play` puts in another's place is in sight as it begins, or comes at once with it by
+        a replacement written before. As in Manim it stays where it is then, and the other one goes there and leaves:
+        that one draws the change."""
         got = self._aside.get(id(play))
         if got is None:
             c = self.compiler
             got = self._aside[id(play)] = getattr(play, "_changes_shape", False) and any(
-                self.stage.shows(play, n) for target, _ in c.replacements.of(play)
+                self.stage.shows(play, n) or self.stage.puts(play, n) for target, _ in c.replacements.of(play)
                 for top in c._nodes_at(play, target) for n in _subtree(top) if isinstance(n, N.DRAWS))
         return got
 
@@ -445,7 +446,9 @@ class Shapes:
                 raise ShapeOrder(
                     "MANIM_FORM_UNSUPPORTED",
                     f"{_said(play)} and {_said(item)} begin at once and both change the shape of {_name(pair.node)}: one "
-                    "outline goes one way. Start one of them later, or change a copy", *item.site[:2])
+                    "outline goes one way. Start one of them later, or change a copy" + (
+                        ": `ReplacementTransform(x.copy(), y)` goes there beside the other one, and leaves"
+                        if item._keeps_source() else ""), *item.site[:2])
         its.append(pair)
 
     @staticmethod
@@ -592,7 +595,8 @@ class Shapes:
             for n in {id(x): x for n in gone for x in _above(n) if id(x) not in kept and x is not c.core.root}.values():
                 for prop in n.property_names().values():
                     for w in c.writers(n, prop):
-                        if w is item or c._holds(w, item) or c._holds(item, w) or self.over(w, item) or self.over(item, w):
+                        if w is item or c._holds(w, item) or c._holds(item, w) or self.over(w, item) or self.over(item, w) \
+                                or getattr(w, "_changes_shape", False) and not self.began(w, item):  # it comes there in its turn
                             continue
                         raise DiagnosticError(
                             "MANIM_FORM_UNSUPPORTED",

@@ -164,6 +164,7 @@ class _Moved:
                 return np.array([[self.some((id(node), what, k, i)) for i in range(3)] for k in range(2)])
 
             a = b = corners("drawn")
+            self.shapes[id(node)] = a, b  # a cycle tells nothing
             exprs = list(N.outline_exprs(node))
             if exprs and _apart(*self.both(exprs)).any():
                 b = corners("redrawn")

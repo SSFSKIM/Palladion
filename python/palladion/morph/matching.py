@@ -532,7 +532,8 @@ class TransformMatchingShapes(ManimAnimation):
         return out
 
     def _plan(self, compiler) -> None:
-        self._shows = lambda node: compiler.shapes.stage.shows(self, node)
+        stage = compiler.shapes.stage
+        self._shows = lambda node: stage.shows(self, node) and not stage.puts(self, node, away=True)
         if self._ready()[0]:
             self._morph._plan_as(compiler, self)
         else:

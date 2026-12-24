@@ -528,6 +528,13 @@ class PresenceMixin:
                 out = [*out, *(swaps if name == "introduces_at_end" else (source for _, source in swaps))]
             return out
 
+        def comes_on(item) -> list:
+            """What a change of shape puts on as it begins, where it isn't there: what draws it."""
+            its = [*getattr(item, "_comes_on", tuple)()]
+            if getattr(item, "_changes_shape", False) and (swaps := self.replacements.of(item)) and self.shapes.beside(item):
+                its += [source for _, source in swaps]
+            return its
+
         def going(item, h) -> list:
             """The nodes that leave with `h` at the end of `item`: not those of what takes its place then."""
             out = self._nodes_at(item, h)
@@ -548,7 +555,7 @@ class PresenceMixin:
             for kind, edge, iv, order, hs in (
                     ("out", "start", start_iv, start_order, [source for _, source in swaps]),
                     ("in", "start", start_iv, start_order, [h for h, _ in swaps]),
-                    ("in", "start", start_iv, start_order, [*of(item, "introduces"), *getattr(item, "_comes_on", tuple)()]),
+                    ("in", "start", start_iv, start_order, [*of(item, "introduces"), *comes_on(item)]),
                     ("in", "end", end_iv, end_order, [h for h, _ in of(item, "introduces_at_end")]),
                     ("out", "end", end_iv, end_order, of(item, "removes"))):
                 # A family can declare one replacement per member, all taking
@@ -656,7 +663,7 @@ class PresenceMixin:
                         x = x.parent
                 remove(source, item, start_iv, start_order, "start")
                 introduce(h, item, start_iv, "start", start_order, source)
-            for h in getattr(item, "_comes_on", tuple)():  # what a change of shape puts on, where it isn't there yet
+            for h in comes_on(item):
                 for n in self._nodes_at(item, h):
                     if not here_at(top_of(n), (self.item_of[id(start_iv)], "start", start_order)) or top_of(n) is not n \
                             and id(n) in events and not events[id(n)].events[-1].value:
@@ -957,7 +964,7 @@ class PresenceMixin:
         instant shared by branches, phase then authored order (`as_written`: what ends, then the
         rest as authored, an instant edit no sooner than a start). Across branches
         compare their proved windows or the build's solved frames."""
-        (_, x, xe, xo), (_, y, ye, yo) = e, f
+        (kind, x, xe, xo), (other, y, ye, yo) = e, f
         if x is y:
             if xe == ye:
                 return -1 if xo < yo else 1 if xo > yo else 0
@@ -988,15 +995,16 @@ class PresenceMixin:
                     if wb[1] < wa[0]:
                         return 1
                 return 0
-        left, right = self._phase(iv, xe), self._phase(jv, ye)
+        left, right = self._phase(iv, xe, kind == "in"), self._phase(jv, ye, other == "in")
         left, right = ((left > 0, xo), (right > 0, yo)) if as_written else ((left, xo), (right, yo))
         return (left > right) - (left < right)
 
-    def _phase(self, iv, edge: str) -> int:
-        """Visibility and placement see one cut: releases, instant edits, starts."""
+    def _phase(self, iv, edge: str, comes: bool = False) -> int:
+        """Visibility and placement see one cut: releases, instant edits, starts, and of those what leaves as another
+        takes its place before what comes on: an object may leave its place and come into it again at once."""
         if id(iv) in self.instant_ivs:
             return 1
-        return 0 if edge == "end" else 2
+        return 0 if edge == "end" else 2 + comes
 
     def _instant_of(self, item: Item, edge: str) -> tuple:
         """The instant the tree places `item`'s `edge` at (`canonical`), cached."""
@@ -1619,7 +1627,7 @@ class PresenceMixin:
                       and (x.item is group or self._holds(group, x.item))]
             if inside:
                 return (1, max(inside), 1, ev.order)
-        return (self._phase(ev.interval, ev.which), ev.order, 0, 0)
+        return (self._phase(ev.interval, ev.which, bool(ev.value)), ev.order, 0, 0)
 
     def canonical(self, ev: _Event) -> tuple:
         """The instant the tree places `ev` at (`_canonical`), one name for the start and

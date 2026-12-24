@@ -11,6 +11,7 @@ from .animation import Animation
 class OnStage:
     def __init__(self, compiler):
         self.compiler, self.entries, self.seen = compiler, {}, set()  # node id -> [(item, its edge, on or off)]
+        self._starts = None  # the instant at which an item begins -> those that do, in the script's order
 
     def shows(self, item, node) -> bool:
         """Whether the scene shows `node` as `item` begins, by what the items that began before it put on and take off."""
@@ -23,6 +24,28 @@ class OnStage:
             if shapes.began(play, item) if edge == "start" else shapes.over(play, item):
                 on = put
         return on
+
+    def puts(self, item, node, *, away: bool = False) -> bool:
+        """Whether a replacement that begins at once with `item`, and is written before it, puts `node` in another's
+        place; `away`: whether one that does, wherever it is written, puts another in `node`'s."""
+        c = self.compiler
+        if self._starts is None:
+            self._starts = {}
+            for it in c.items:
+                if isinstance(it, Animation) and ((swaps := c.replacements.of(it)) or hasattr(it, "_comes_on")):
+                    its = [h for h, _ in swaps] or it._comes_on(), [h for _, h in swaps]
+                    self._starts.setdefault(self._start(it), []).append((it, its))
+        for play, its in self._starts.get(self._start(item), ()):
+            if play is item and not away:
+                break
+            if play is not item and any(x is node for whole in its[away] for h in whole.get_family()
+                                        if h.node is not None for x in _drawn(h.node)):
+                return True
+        return False
+
+    def _start(self, item):
+        c = self.compiler
+        return c._instant_of(c.item_of[id(c.shapes._interval(item))], "start")
 
     def _read(self, item) -> None:
         c, shapes = self.compiler, self.compiler.shapes
@@ -40,10 +63,16 @@ class OnStage:
                 try:
                     for h in handles if isinstance(handles, list) else handles():
                         for top in c._nodes_at(it, h):
-                            stack = [top]
-                            while stack:
-                                n = stack.pop()
+                            for n in _drawn(top):
                                 self.entries.setdefault(id(n), []).append((it, edge, put))
-                                stack.extend(n.children)
                 except (DiagnosticError, NotImplementedError):  # said where the item is asked for it
                     pass
+
+
+def _drawn(top) -> list:
+    """`top` and all it holds."""
+    out, stack = [], [top]
+    while stack:
+        out.append(n := stack.pop())
+        stack.extend(n.children)
+    return out
