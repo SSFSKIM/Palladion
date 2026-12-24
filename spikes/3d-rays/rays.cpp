@@ -412,7 +412,7 @@ struct Gpu {
 
 struct Push { Address scene = 0, list = 0, counts = 0; U step = 0, tiles = 0, a = 0, b = 0; Address mix = 0; };
 static_assert(sizeof(Push) == 48);
-struct Moves { U n; float v[8][4]; };
+struct Moves { U n; float way; float v[8][4]; };
 struct ViewData { Address near = 0, at = 0, moves = 0; U step = 0; float when = 0, from = 0, to = 1; U pad[2]{}; };
 static_assert(sizeof(ViewData) == 48);
 struct LookData { ViewData view[2]; Address under = 0, slot = 0; U views = 1, still = 0; float apart = 2.5f, close = 1; U least = 8, pad = 0; };
@@ -751,7 +751,8 @@ class Study {
     std::vector<std::vector<Clip>> path(slots);
     for (U s = 0; s < slots; ++s) for (U i = 0; i < kPath; ++i) path[s].push_back(pose(s, double(i) / (kPath - 1)));
     (void)when;
-    const auto put = [&](Moves& m, const std::array<float, 4>& v) {
+    const auto put = [&](Moves& m, const std::array<float, 4>& v, float way) {
+      m.way = std::max(m.way, way);  // before like ones are merged: what creeps by a px is blurred, too
       for (U k = 0; k < m.n; ++k) { bool same = true; for (int a = 0; a < 4; ++a) same = same && std::fabs(m.v[k][a] - v[a]) < 2; if (same) return; }
       if (m.n == 8) { ++dropped; return; }
       std::memcpy(m.v[m.n++], v.data(), 16);
@@ -780,7 +781,9 @@ class Study {
               }
             }
             const U before = own.n;
-            put(own, {way[0][0], way[0][1], way[kPath - 1][0], way[kPath - 1][1]});
+            float length = 0;
+            for (U i = 0; i + 1 < kPath; ++i) length += std::hypot(way[i + 1][0] - way[i][0], way[i + 1][1] - way[i][1]);
+            put(own, {way[0][0], way[0][1], way[kPath - 1][0], way[kPath - 1][1]}, length);
             if (own.n != before) ways.push_back(way);
           }
         for (U m = 0; m < own.n; ++m) {
@@ -797,7 +800,7 @@ class Study {
             }
           }
           std::sort(reached.begin(), reached.end()), reached.erase(std::unique(reached.begin(), reached.end()), reached.end());
-          for (const U r : reached) if (listed[r] != ~0u) put(moves[listed[r]], {own.v[m][0], own.v[m][1], own.v[m][2], own.v[m][3]});
+          for (const U r : reached) if (listed[r] != ~0u) put(moves[listed[r]], {own.v[m][0], own.v[m][1], own.v[m][2], own.v[m][3]}, own.way);
         }
       }
     return moves;

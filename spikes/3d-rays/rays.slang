@@ -18,7 +18,7 @@ struct Scene {
     uint moving, pad;  // whether the camera moves
 };
 // What the shutter is looked up in (csLook): one view or two, and the layer under the first.
-struct Moves { uint n; float4 v[8]; };  // how far a tile's surfaces are off, in px, as the shutter opens and as it closes
+struct Moves { uint n; float way; float4 v[8]; };  // how far a tile's surfaces are off, in px, as the shutter opens and as it closes; the longest way of any over all of it
 static const uint kColumns = 129u;       // the moments that a table of poses has: 0 to 128 of 128
 struct View {
     uint2* near;   // of its pixels: one more than the draw that is nearest there, and its depth
@@ -759,9 +759,9 @@ void csLook(uint3 g : SV_GroupID, uint3 l : SV_GroupThreadID) {
     if (any(xy >= uint2(S->width, S->height))) return;
     const float2 x = float2(xy) + 0.5;
     const uint views = p.m->views;
-    float way = 0.0;
     const Moves first = p.m->view[0].moves[g.x];
-    for (uint m = 0; m < first.n; ++m) way = max(way, max(distance(first.v[m].xy, first.v[m].zw), 2.0 * max(length(first.v[m].xy), length(first.v[m].zw)) * (views == 1u ? 1.0 : 0.67)));
+    float way = first.way;
+    if (views == 2u) way = max(way, p.m->view[1].moves[g.x].way);
     uint n = 1u;
     if (way > 0.05) {
         const uint want = max(uint(ceil(way / p.m->apart)), min(uint(ceil(way / p.m->close)), p.m->least));
