@@ -319,12 +319,18 @@ TEST(Absent, ARegionalNodesRunIsTheSame) {
     std::uint32_t bands = 0;
     same(kind, [](const Parts& w) { return chain(*w.snapshot(), {{"t.part", seed(1)}, {"t.part", seed(2)}}); },
          {{"band_bytes", 16'384}}, cls, {}, [&](const Instance& in) {
-           for (const RunSite& r : in.units.back().runs) bands = r.bands, EXPECT_EQ(r.works.size(), 2u);
+           for (const RunSite& r : in.units.back().runs) {
+             bands = r.bands;
+             EXPECT_EQ(r.works.size(), 2u);
+           }
          });
     EXPECT_GT(bands, 1u);
     bands = 0;
     same(kind, one, {{"dispatch_ns", 11'000}}, cls, {}, [&](const Instance& in) {
-      for (const RunSite& r : in.units.back().runs) bands = r.bands, EXPECT_EQ(r.run, RunSite::kAlone);
+      for (const RunSite& r : in.units.back().runs) {
+        bands = r.bands;
+        EXPECT_EQ(r.run, RunSite::kAlone);
+      }
     });
     EXPECT_GT(bands, 1u);
   }
