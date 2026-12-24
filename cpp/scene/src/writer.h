@@ -589,9 +589,7 @@ class Writer {
                      const Scene& sc, KeptPicture* kept, std::vector<Draw2>& out);
   const Scene* picture_scene_ = nullptr;  // the scene of the draws being written, which their pictures read
   std::map<ir::Hash, std::weak_ptr<const StopList>> stop_lists_;  // those of the draws written
-  /// The drawings at rest that they lie on: the nets, and each with its corners as an instant has them, which many draws of
-  /// it share.
-  std::map<const schema::RestPlaces*, std::shared_ptr<const RestNet>> nets_;
+  /// The drawings at rest that this frame's draws lie on, by the corners an instant gives them: many draws share one.
   std::map<const eval::EvaluatedPath*, std::pair<std::shared_ptr<const eval::EvaluatedPath>, std::shared_ptr<const Rest>>> rests_;
   template <class R>
   bool rebased_draws(const R& r, const eval::Mat4& transform, std::vector<Draw2>& out, std::size_t k,

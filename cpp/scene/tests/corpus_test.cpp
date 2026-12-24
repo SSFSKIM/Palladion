@@ -396,7 +396,18 @@ TEST(SceneCorpus, PaintsOnADrawingAtRest) {
           if (x->paint != PaintKind::Solid) out.push_back(*x);
       return out;
     };
-    if (name == "rest-zoomed") continue;
+    if (name == "rest-zoomed") {  // where the geometry is re-based, so is the net, and it lies where the shape does
+      bool rebased = false;
+      for (const Draw2& x : at(19)) {
+        ASSERT_TRUE(x.rest);
+        EXPECT_EQ(x.rest->place, (Affine2d{1, 0, 0, 1, 0, 0}));
+        if (x.place != Place::Own || x.rest->net->places[0][0] != -1) continue;
+        rebased = true;
+        EXPECT_NEAR(x.transform[1] * x.rest->corners[0][0] + x.transform[3] * x.rest->corners[0][1] + x.transform[5], -x.transform[3], 1e-3);
+      }
+      EXPECT_TRUE(rebased);
+      continue;
+    }
     const auto first = at(0), bend = at(5), none = at(9), other_paint = at(12), last = at(19);
     for (const auto* x : {&first, &bend, &other_paint, &last}) ASSERT_EQ(x->size(), 5u);  // the arm twice, the cuff, the wall, the head
     ASSERT_EQ(none.size(), 4u);

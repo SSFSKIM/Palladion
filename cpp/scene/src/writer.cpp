@@ -867,23 +867,19 @@ std::shared_ptr<const StopList> Writer::kept_list(std::shared_ptr<const StopList
   return list;
 }
 
-/// The drawing at rest that a paint lies on, its corners in the draw's geometry, re-based about `q0`.
+/// The drawing at rest that a paint lies on, its corners in the draw's geometry: re-based about `q0` before they are
+/// narrowed, as the geometry is.
 std::shared_ptr<const Rest> Writer::at_rest(const eval::EvaluatedPaint& g, const std::array<double, 2>* q0) {
+  const auto made = [&](const std::array<double, 2>& about) {
+    const std::vector<double>& xy = g.corners->points;
+    std::vector<Vec2> corners(xy.size() / 2);
+    for (std::size_t k = 0; k < corners.size(); ++k) corners[k] = {f32(xy[2 * k] - about[0]), f32(xy[2 * k + 1] - about[1])};
+    return make_rest(o_.nets.at(g.net), std::move(corners));
+  };
+  if (q0) return made(*q0);
   auto& [held, rest] = rests_[g.corners.get()];
-  if (!rest) {
-    auto& net = nets_[g.net];
-    const auto of = [](const auto& numbers) {
-      std::vector<Vec2> out(numbers.size() / 2);
-      for (std::size_t k = 0; k < out.size(); ++k) out[k] = {f32(numbers[2 * k]), f32(numbers[2 * k + 1])};
-      return out;
-    };
-    if (!net) net = make_rest_net(of(*g.net->places()), {g.net->triangles()->begin(), g.net->triangles()->end()});
-    rest = make_rest(net, of(g.corners->points));
-    held = g.corners;
-  }
-  std::shared_ptr<const Rest> out = q0 ? make_rest(rest->net, rest->corners, {1, 0, 0, 1, -(*q0)[0], -(*q0)[1]}) : rest;
-  if (rests_.size() > 256) rests_.clear();
-  return out;
+  if (!rest) rest = made({0, 0}), held = g.corners;
+  return rest;
 }
 
 /// What `d` paints with, a draw of node `n` with this colour property and alpha, and how it blends; false where its

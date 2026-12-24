@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -681,6 +682,8 @@ struct OpenedScene::Impl {
   /// a package without one.
   std::vector<std::int32_t> picture_slot;
   std::uint32_t picture_slots = 0;
+  /// The nets at rest of its RestMeshes, by what the package holds of each.
+  std::map<const schema::RestPlaces*, std::shared_ptr<const RestNet>> nets;
   /// Per node: its place among the nodes whose geometry step goes through the worker's memo (a
   /// source whose input list N1 states: D7), or -1.
   std::vector<std::int32_t> geometry_slot;
