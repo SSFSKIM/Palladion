@@ -4,6 +4,7 @@
 #include <utility>
 #include <vector>
 #include "palladion/render/regions/context.h"
+#include "palladion/render/view3d/abi.h"
 #include "palladion/render/view3d/card_pictures.h"
 #include "palladion/render/view3d/mesh.h"
 #include "palladion/render/view3d/prepare.h"
@@ -33,8 +34,9 @@ struct FrameData final {
   const std::shared_ptr<const CardPictures> pictures;  // null: every card is drawn from its paths
   const PreparedView view3d;
   // The meshes the frame reads, each once and in the order of their names, so that frames which draw the same ones in
-  // another order or number read the same set. Null: it reads none.
+  // another order or number read the same set; after them `also`, and then the images on its surfaces. Null: it reads none.
   const std::shared_ptr<const loop::ResidentSet>& residents() const { return residents_; }
+  std::size_t first_also() const { return first_also_; }  // of `also`'s contents, among residents()'s
   struct Mesh : PackedMesh {
     std::uint32_t place;  // in residents()
   };
@@ -44,11 +46,20 @@ struct FrameData final {
     return s ? s->indices() : mesh(draw).index_count;
   }
   const TriangleIds& triangle_ids() const { return ids_; }
+  // The images' part of a step's records that only the CPU work of a frame's attempt can write (residency.h, handle).
+  void put_images(std::span<std::byte> records) const;
 
  private:
   std::shared_ptr<const loop::ResidentSet> residents_;
+  std::size_t first_also_ = 0;
   std::vector<Mesh> meshes_;
   TriangleIds ids_;
+  std::vector<std::pair<std::uint32_t, abi::ImageHead>> heads_;  // by entry
+  struct Image {
+    std::uint32_t entry, place, bits;
+    std::uint64_t sampler;
+  };
+  std::vector<Image> images_;
 };
 
 // Optional bounds for restricted composition. Same draws, every shutter step.

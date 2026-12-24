@@ -27,8 +27,10 @@ namespace palladion::render::source {
 
 // Whether a frame shows light that a look takes to the screen.
 static bool shows_light(const scene::FrameDescription& d) {
-  const auto lit = [](const auto& x) { return x.domain == schema::RadiometricDomain::SceneReferred; };
-  return d.scene3 && (std::ranges::any_of(d.scene3->runs, [&](const auto& p) { return std::ranges::any_of(p.run->draws, lit); }) || std::ranges::any_of(d.scene3->cards, lit));
+  return d.scene3 && (std::ranges::any_of(d.scene3->runs, [](const auto& placed) { return placed.run->lit; }) ||
+                      std::ranges::any_of(d.scene3->cards, [](const scene::Card& c) {
+                        return c.domain == schema::RadiometricDomain::SceneReferred;
+                      }));
 }
 
 static regions::ResourceFn resources_of(std::shared_ptr<const scene::OpenedScene> scene) {
@@ -325,7 +327,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
       if (node.kind->id == view3d::kShutter) data.shutter = std::make_shared<const view3d::ShutterData>(data.view);
     }
     if (!description->effects.empty())
-      data.shaders = std::make_shared<const package::FrameData>(*description, shaders, first, asked ? first->size() - asked : 0, *store_);
+      data.shaders = std::make_shared<const package::FrameData>(*description, shaders, first, data.view ? data.view->first_also() : 0, *store_);
     const std::array both{first, data.coverage ? data.coverage->residents() : nullptr};
     result->residents = store_->join(both);
     // A held overlay folds with half the general fold's record per pixel. Without bounds a moving view folds whole.

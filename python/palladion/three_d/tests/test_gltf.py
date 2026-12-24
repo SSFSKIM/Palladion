@@ -11,7 +11,7 @@ import pytest
 from palladion.mobject.frame import quaternion_matrix
 from palladion.three_d import gltf
 
-from .gltf_maker import Maker
+from .gltf_maker import Maker, png
 
 TURN = np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]], float)  # glTF's axes to the scene's: y goes up, z comes to the front
 
@@ -152,6 +152,7 @@ def test_what_is_not_drawn_yet_is_said_by_name_and_left_out_when_asked():
     m = Maker()
     shiny = m.add("materials", name="lacquer", extensions={"KHR_materials_clearcoat": {"clearcoatFactor": 1}})
     wood = m.add("materials", name="wood", pbrMetallicRoughness={"baseColorTexture": {"index": 0}})
+    m.add("textures", extensions={"KHR_texture_basisu": {"source": 0}})
     m.add("nodes", name="lid", mesh=m.triangle(material=shiny))
     m.add("nodes", name="base", mesh=m.triangle(material=wood), camera=0)
     colored = m.triangle()
@@ -160,9 +161,55 @@ def test_what_is_not_drawn_yet_is_said_by_name_and_left_out_when_asked():
     m.add("nodes", name="wire", mesh=m.triangle(mode=1), extensions={"KHR_lights_punctual": {"light": 0}})
     m.add("animations", name="open", channels=[], samplers=[])
     found = read(m)
-    assert found.lacks == {"clearcoat": ["lacquer"], "textures": ["wood"], "vertex colors": ["flag"], "lines": ["wire"]}
+    assert found.lacks == {"clearcoat": ["lacquer"], "KTX2 textures": ["wood"], "vertex colors": ["flag"], "lines": ["wire"]}
     assert found.left == {"cameras": ["base"], "lights": ["wire"]} and found.motions == ("open",)
-    assert not read(m, without=("clearcoat", "textures", "vertex colors", "lines")).lacks
+    assert not read(m, without=("clearcoat", "KTX2 textures", "vertex colors", "lines")).lacks
+
+
+def test_a_materials_images_come_with_their_places_and_the_meshs_coordinates():
+    m = Maker()
+    red = np.zeros((2, 4, 4), np.uint8) + np.uint8([200, 100, 50, 128])
+    m.add("images", bufferView=m.view(png(red)), mimeType="image/png")
+    m.add("images", uri="data:image/png;base64," + base64.b64encode(png(red[:, :2])).decode())
+    m.add("samplers", wrapS=33071, wrapT=33648, magFilter=9728)
+    m.add("textures", source=0, sampler=0)
+    m.add("textures", source=1)
+    moved = {"KHR_texture_transform": {"offset": [.25, .5], "scale": [2, 4], "texCoord": 1}}
+    paint = m.add("materials", alphaMode="BLEND", normalTexture={"index": 1, "scale": .5}, emissiveFactor=[1, 1, 1],
+                  emissiveTexture={"index": 1, "texCoord": 1},
+                  pbrMetallicRoughness={"baseColorTexture": {"index": 0, "extensions": moved}, "metallicRoughnessTexture": {"index": 1}})
+    mesh = m.triangle(normals=[(0, 0, 1)] * 3, material=paint)
+    given = m.doc["meshes"][mesh]["primitives"][0]["attributes"]
+    given |= {"TEXCOORD_0": m.rows([(0, 0), (1, 0), (0, .75)]), "TEXCOORD_1": m.rows([(0, 1), (1, 1), (0, 0)]),
+              "TANGENT": m.rows([(0, 0, 1, -1)] * 3)}
+    m.add("nodes", mesh=mesh)
+    found = read(m)
+    assert not found.lacks
+    piece = found.parts[0].pieces[0]
+    color, rough, normal, light = piece.material.images
+    assert [i.kind for i in piece.material.images] == ["color", "metal_rough", "normal", "emission"]
+    assert (color.pixels == red).all() and rough.pixels.shape == (2, 2, 4) and rough.pixels is light.pixels
+    assert piece.material.uv_sets == (1, 0) and [i.uv_set for i in piece.material.images] == [0, 1, 1, 0]
+    assert color.alpha and color.pixelated and color.wrap == ("pad", "reflect") and rough.wrap == ("repeat", "repeat")
+    assert normal.strength == .5 and piece.material.emission == (1, 1, 1) and piece.material.metalness == 1
+    # The file's (u, v), v down from the image's top, is (0.25 + 2 u, 0.5 + 4 v) on it: its top left is at u -1/8, v -1/8.
+    a, b, c, d, x, y = color.place
+    at = lambda s, t: (a * s + c * t + x, b * s + d * t + y)  # noqa: E731
+    assert np.allclose(at(0, 1), (-.125, 1.125)) and np.allclose(at(1, 0), (.375, 1 - .125))
+    assert rough.place == (1, 0, 0, 1, 0, 0)
+    uvs, uvs2, tangents = piece.skin
+    assert np.allclose(uvs, [0, 0, 1, 0, 0, 1]) and np.allclose(uvs2, [0, 1, 1, 1, 0, .25])
+    assert np.allclose(tangents.reshape(-1, 4), (0, -1, 0, -1))  # z of the file, in the scene
+    # Three sets of coordinates are not drawn yet. An image cuts holes where its alpha times the material's is under the cutoff.
+    m.doc["materials"][0] |= {"alphaMode": "MASK", "emissiveTexture": {"index": 1, "texCoord": 2}}
+    m.doc["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"] = [1, 1, 1, .8]
+    got = read(m)
+    assert set(got.lacks) == {"a third set of texture coordinates"}
+    material = got.parts[0].pieces[0].material
+    assert np.isclose(material.cut, .5 / .8) and material.opacity == 1 and not any(i.alpha for i in material.images)
+    m.doc["materials"][0]["alphaCutoff"] = .9  # over all that the image can have: nothing of it is left
+    material = read(m).parts[0].pieces[0].material
+    assert material.cut == 0 and material.opacity == 0
 
 
 def test_without_its_images_a_material_has_no_metal_and_no_light_they_would_say_how_much():

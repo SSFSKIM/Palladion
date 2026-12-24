@@ -5,6 +5,7 @@
 //! and a scale; what else a map does is handed down and ends in the points of paths and the places of paints.
 //! A node that scales scales its strokes with it (StrokeScale), so a stroke's width is that of its own space.
 use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hasher as _};
 
 use kurbo::{Affine, BezPath, PathEl, Point, Rect, Shape as _, Vec2};
 
@@ -26,23 +27,25 @@ pub struct Stage {
 }
 
 /// An index into the nodes, or into the definitions, which follow them.
-type At = usize;
+pub(super) type At = usize;
 
-struct Made {
-    parent: Option<At>,
-    key: Option<String>,
-    type_name: String,
-    label: Option<String>,
-    part: &'static str,
-    kind: Is,
-    isolate: bool,
-    blend: Blend,
-    alpha: bool,
-    properties: Vec<(&'static str, Vec<f64>)>,
+pub(super) struct Made {
+    pub parent: Option<At>,
+    pub key: Option<String>,
+    pub type_name: String,
+    pub label: Option<String>,
+    /// The node of the document it has its name from.
+    pub of: Option<NodeId>,
+    pub part: &'static str,
+    pub kind: Is,
+    pub isolate: bool,
+    pub blend: Blend,
+    pub alpha: bool,
+    pub properties: Vec<(&'static str, Vec<f64>)>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
-enum Is {
+pub(super) enum Is {
     Group,
     Path(Form),
     StopList,
@@ -54,13 +57,13 @@ enum Is {
 }
 
 #[derive(Clone, PartialEq, Debug, Default)]
-struct Form {
+pub(super) struct Form {
     /// Absent for a whole blurred picture.
-    outline: Option<u32>,
-    even_odd: bool,
-    stroke: Option<(Cap, Join)>,
-    fill_paint: Option<(At, Affine)>,
-    stroke_paint: Option<(At, Affine)>,
+    pub outline: Option<u32>,
+    pub even_odd: bool,
+    pub stroke: Option<(Cap, Join)>,
+    pub fill_paint: Option<(At, Affine)>,
+    pub stroke_paint: Option<(At, Affine)>,
 }
 
 /// What one path shows: a fill, a stroke, or a fill below a stroke.
@@ -82,20 +85,34 @@ struct Under {
     within: Affine,
 }
 
-struct Out<'a> {
+/// What a path or an image refers to.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Data {
+    /// `PathData`'s verbs, and its points as x and y in turn.
+    Path { verbs: Vec<u8>, points: Vec<f64> },
+    /// Red, green, blue and straight alpha, rows from the top.
+    Image { width: u32, height: u32, pixels: Vec<u8> },
+}
+
+pub(super) struct Out<'a> {
     doc: &'a Document,
     /// The scene's units in one of the picture's.
     unit: f64,
-    nodes: Vec<Made>,
-    definitions: Vec<Made>,
-    resources: Vec<Vec<u8>>,
-    known: HashMap<Vec<u8>, u32>,
+    pub nodes: Vec<Made>,
+    pub definitions: Vec<Made>,
+    pub resources: Vec<Data>,
+    /// Those of each hash.
+    known: HashMap<u64, Vec<u32>>,
     defined: HashMap<(NodeId, String), At>,
     /// Of each stop list, whose it is.
     lists: Vec<(NodeId, Ramp, At)>,
     images: HashMap<(*const u8, usize), u32>,
+    /// Unpacked so far.
+    pixels: u64,
+    /// A picture was refused only for those before it.
+    pub limited: bool,
     keys: HashSet<(At, String)>,
-    refused: Vec<Remark>,
+    pub refused: Vec<Remark>,
 }
 
 impl Document {
@@ -104,31 +121,12 @@ impl Document {
     pub fn package(&self, lowered: &Lowered, stage: &Stage) -> (Vec<u8>, Vec<Remark>) {
         super::deep(|| {
             let [w, h] = lowered.size;
-            let mut out = Out {
-                doc: self,
-                unit: (stage.frame[0] / w).min(stage.frame[1] / h),
-                nodes: Vec::new(),
-                definitions: Vec::new(),
-                resources: Vec::new(),
-                known: HashMap::new(),
-                defined: HashMap::new(),
-                lists: Vec::new(),
-                images: HashMap::new(),
-                keys: HashSet::new(),
-                refused: Vec::new(),
-            };
+            let mut out = Out::new(self, (stage.frame[0] / w).min(stage.frame[1] / h));
             let scene = out.add(None, Is::Group, "Scene");
-            let art = out.add(Some(scene), Is::Group, "SVG");
-            // As a browser shows a file: nothing in it blends with what lies below it.
-            out.nodes[art].isolate = blends(&lowered.items);
-            let (edge, middle) = (Rect::new(0.0, 0.0, w, h), out.up(Affine::translate((-w / 2.0, -h / 2.0))));
-            if extent(&lowered.items).is_some_and(|all| !holds(edge, all)) {
-                let cut = Region::new(edge.to_path(0.1), FillRule::NonZero);
-                out.clip(art, "Edge", &cut, middle);
-            }
-            out.items(&lowered.items, Under { node: art, of: self.root, carry: middle, within: Affine::IDENTITY });
-            let package = out.finish(stage);
-            (wire::container(&package, &out.resources), std::mem::take(&mut out.refused))
+            out.art(Some(scene), lowered, Point::new(w / 2.0, h / 2.0));
+            let resources: Vec<Vec<u8>> = out.resources.iter().map(Data::encoded).collect();
+            let package = out.finish(stage, &resources);
+            (wire::container(&package, &resources), std::mem::take(&mut out.refused))
         })
     }
 }
@@ -158,7 +156,74 @@ fn pairs(d: &Draw, s: &Draw) -> bool {
         && d.outline == s.outline
 }
 
+impl Data {
+    fn encoded(&self) -> Vec<u8> {
+        let table = match self {
+            Data::Path { verbs, points } => {
+                Table::new("PathData", [("verbs", Val::Bytes(verbs.clone())), ("points", Val::F64s(points.clone()))])
+            }
+            Data::Image { width, height, pixels } => {
+                let (width, height) = (Val::U32(*width), Val::U32(*height));
+                Table::new("ImageData", [("width", width), ("height", height), ("pixels", Val::Bytes(pixels.clone()))])
+            }
+        };
+        wire::finish(&table, None)
+    }
+
+    fn hash(&self) -> u64 {
+        let mut h = DefaultHasher::new();
+        match self {
+            Data::Path { verbs, points } => {
+                h.write(verbs);
+                points.iter().for_each(|p| h.write_u64(p.to_bits()));
+            }
+            Data::Image { width, height, pixels } => {
+                h.write_u64(u64::from(*width) << 32 | u64::from(*height));
+                h.write(pixels);
+            }
+        }
+        h.finish()
+    }
+}
+
+/// Pixels of all of a file's pictures together, half as many again as the largest camera's: a small file may hold any
+/// number.
+const PIXELS: u64 = 1 << 28;
+
 impl<'a> Out<'a> {
+    pub fn new(doc: &'a Document, unit: f64) -> Self {
+        Out {
+            doc,
+            unit,
+            nodes: Vec::new(),
+            definitions: Vec::new(),
+            resources: Vec::new(),
+            known: HashMap::new(),
+            defined: HashMap::new(),
+            lists: Vec::new(),
+            images: HashMap::new(),
+            pixels: 0,
+            limited: false,
+            keys: HashSet::new(),
+            refused: Vec::new(),
+        }
+    }
+
+    /// The whole picture under `parent`, with `middle`, a point of the picture, at the origin.
+    pub fn art(&mut self, parent: Option<At>, lowered: &Lowered, middle: Point) -> At {
+        let [w, h] = lowered.size;
+        let art = self.add(parent, Is::Group, "SVG");
+        // As a browser shows a file: nothing in it blends with what lies below it.
+        self.nodes[art].isolate = blends(&lowered.items);
+        let (edge, middle) = (Rect::new(0.0, 0.0, w, h), self.up(Affine::translate(-middle.to_vec2())));
+        if extent(&lowered.items).is_some_and(|all| !holds(edge, all)) {
+            let cut = Region::new(edge.to_path(0.1), FillRule::NonZero);
+            self.clip(art, "Edge", &cut, middle);
+        }
+        self.items(&lowered.items, Under { node: art, of: self.doc.root, carry: middle, within: Affine::IDENTITY });
+        art
+    }
+
     fn add(&mut self, parent: Option<At>, kind: Is, type_name: &str) -> At {
         self.nodes.push(Made::new(parent, kind, type_name));
         self.nodes.len() - 1
@@ -168,6 +233,7 @@ impl<'a> Out<'a> {
     fn name(&mut self, at: At, of: NodeId, above: NodeId) {
         let parent = self.nodes[at].parent.unwrap_or(0);
         let Some(source) = self.doc.nodes[of].source.as_ref().filter(|_| of != above) else { return };
+        self.nodes[at].of = Some(of);
         self.nodes[at].type_name.clone_from(&source.element);
         self.nodes[at].label = source.label.clone().or_else(|| source.id.clone());
         if let Some(id) = source.id.clone().filter(|id| !id.is_empty()) {
@@ -208,13 +274,15 @@ impl<'a> Out<'a> {
         rest
     }
 
-    fn resource(&mut self, bytes: Vec<u8>) -> u32 {
-        let next = self.resources.len() as u32;
-        let at = *self.known.entry(bytes.clone()).or_insert(next);
-        if at == next {
-            self.resources.push(bytes);
+    fn resource(&mut self, data: Data) -> u32 {
+        let alike = self.known.entry(data.hash()).or_default();
+        if let Some(at) = alike.iter().find(|&&i| self.resources[i as usize] == data) {
+            return *at;
         }
-        at
+        let next = self.resources.len() as u32;
+        alike.push(next);
+        self.resources.push(data);
+        next
     }
 
     /// A path of the picture's space, as it is in the scene's under `m`.
@@ -235,8 +303,7 @@ impl<'a> Out<'a> {
                 PathEl::ClosePath => verb(4, &[]),
             }
         }
-        let data = Table::new("PathData", [("verbs", Val::Bytes(verbs)), ("points", Val::F64s(points))]);
-        self.resource(wire::finish(&data, None))
+        self.resource(Data::Path { verbs, points })
     }
 
     fn clip(&mut self, of: At, type_name: &str, region: &Region, m: Affine) {
@@ -307,6 +374,7 @@ impl<'a> Out<'a> {
                 let Some(node) = self.draw(piece, Under { carry: m, ..under }) else { return };
                 self.fade(node, g.opacity, piece.stroke.is_some());
                 self.nodes[node].blend = g.blend;
+                self.hide(node, g.hidden);
                 return;
             }
         }
@@ -315,6 +383,7 @@ impl<'a> Out<'a> {
         let rest = self.place(node, m);
         self.fade(node, g.opacity, !matches!(g.items[..], [Item::Draw(Draw { blend: Blend::Normal, .. })]));
         (self.nodes[node].blend, self.nodes[node].isolate) = (g.blend, g.isolate);
+        self.hide(node, g.hidden);
         if let Some(region) = &g.clip {
             self.clip(node, "Clip", region, rest);
         }
@@ -332,6 +401,12 @@ impl<'a> Out<'a> {
     fn fade(&mut self, at: At, opacity: f64, several: bool) {
         if opacity != 1.0 {
             self.set(at, if several { "LayerOpacity" } else { "Opacity" }, [opacity]);
+        }
+    }
+
+    fn hide(&mut self, at: At, hidden: bool) {
+        if hidden {
+            self.set(at, "Visible", [0.0]);
         }
     }
 
@@ -608,6 +683,7 @@ impl Out<'_> {
             return;
         };
         let name = format!("{id}{more}");
+        self.definitions[at].of = Some(of);
         self.definitions[at].label = Some(name.clone());
         if self.keys.insert((At::MAX, name.clone())) {
             self.definitions[at].key = Some(name);
@@ -629,15 +705,17 @@ impl Out<'_> {
         if let Some(at) = self.images.get(&file) {
             return Some(*at);
         }
-        let image = decode(p.media_type, &p.data)?;
-        let (width, height) = (Val::U32(image.width), Val::U32(image.height));
-        let fields = [("width", width), ("height", height), ("pixels", Val::Bytes(image.pixels))];
-        let at = self.resource(wire::finish(&Table::new("ImageData", fields), None));
+        let Some(image) = decode(p.media_type, &p.data, PIXELS - self.pixels) else {
+            self.limited |= self.pixels > 0;
+            return None;
+        };
+        self.pixels += u64::from(image.width) * u64::from(image.height);
+        let at = self.resource(Data::Image { width: image.width, height: image.height, pixels: image.pixels });
         self.images.insert(file, at);
         Some(at)
     }
 
-    fn finish(&mut self, stage: &Stage) -> Vec<u8> {
+    fn finish(&mut self, stage: &Stage, resources: &[Vec<u8>]) -> Vec<u8> {
         let holder = self.nodes.len();
         if !self.definitions.is_empty() {
             self.add(Some(0), Is::Group, "Definitions");
@@ -657,7 +735,7 @@ impl Out<'_> {
             ("frame_size", Val::Doubles(stage.frame.to_vec())),
         ]);
         let entry = |r: &Vec<u8>| [("hash", Val::NoHash), ("size", Val::U64(r.len() as u64))];
-        let entries = self.resources.iter().map(|r| Table::new("ResourceEntry", entry(r)));
+        let entries = resources.iter().map(|r| Table::new("ResourceEntry", entry(r)));
         let package = Table::new("ScenePackage", [
             ("schema_version", Val::U32(wire::version())),
             ("frame_rate", Val::Rational(stage.rate.into(), 1)),
@@ -678,6 +756,7 @@ impl Made {
             key: None,
             type_name: type_name.into(),
             label: None,
+            of: None,
             part: "Content",
             kind,
             isolate: false,
@@ -711,7 +790,7 @@ impl Made {
     }
 }
 
-fn mode(blend: Blend) -> &'static str {
+pub(super) fn mode(blend: Blend) -> &'static str {
     match blend {
         Blend::Normal => "Normal",
         Blend::PlusLighter => "Plus",
@@ -725,6 +804,31 @@ fn mode(blend: Blend) -> &'static str {
     }
 }
 
+pub(super) fn spread_name(spread: Spread) -> &'static str {
+    match spread {
+        Spread::Pad => "Pad",
+        Spread::Reflect => "Reflect",
+        Spread::Repeat => "Repeat",
+    }
+}
+
+pub(super) fn cap_name(cap: Cap) -> &'static str {
+    match cap {
+        Cap::Butt => "Butt",
+        Cap::Round => "Round",
+        Cap::Square => "Square",
+    }
+}
+
+/// And the miter's limit.
+pub(super) fn join_name(join: Join) -> (&'static str, f64) {
+    match join {
+        Join::Miter(limit) | Join::MiterClip(limit) => ("Miter", limit),
+        Join::Round => ("Round", 4.0),
+        Join::Bevel => ("Bevel", 4.0),
+    }
+}
+
 impl Is {
     fn table(&self, after: usize) -> Table {
         let at = |definition: At| Val::U32((definition + after) as u32);
@@ -734,12 +838,7 @@ impl Is {
             Is::StopList => Table::new("StopList", []),
             Is::Stop => Table::new("GradientStop", []),
             Is::Gradient { stops, circles, spread, linear } => {
-                let spread = match spread {
-                    Spread::Pad => "Pad",
-                    Spread::Reflect => "Reflect",
-                    Spread::Repeat => "Repeat",
-                };
-                let fields = [("stops", at(*stops)), ("spread", Val::Enum(spread)), ("interpolation", light(*linear))];
+                let fields = [("stops", at(*stops)), ("spread", Val::Enum(spread_name(*spread))), ("interpolation", light(*linear))];
                 Table::new(if *circles { "RadialGradient" } else { "LinearGradient" }, fields)
             }
             Is::Soft { source, tinted, inverse, linear } => Table::new("SoftPicture", [
@@ -759,16 +858,7 @@ impl Is {
                     fields.push(("source", Val::Union(Table::new("PathResource", [("data", Val::Resource(data))]))));
                 }
                 if let Some((cap, join)) = form.stroke {
-                    let cap = match cap {
-                        Cap::Butt => "Butt",
-                        Cap::Round => "Round",
-                        Cap::Square => "Square",
-                    };
-                    let (join, limit) = match join {
-                        Join::Miter(limit) | Join::MiterClip(limit) => ("Miter", limit),
-                        Join::Round => ("Round", 4.0),
-                        Join::Bevel => ("Bevel", 4.0),
-                    };
+                    let (cap, (join, limit)) = (cap_name(cap), join_name(join));
                     fields.extend([("cap", Val::Enum(cap)), ("join", Val::Enum(join)), ("miter_limit", Val::F64(limit))]);
                 }
                 for (name, paint) in [("fill_paint", form.fill_paint), ("stroke_paint", form.stroke_paint)] {

@@ -800,7 +800,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
   };
   const CardPictures* pictures = member.glass ? pictures_of(c.frame) : nullptr;
   const Cards cards = cards_of(member, overlays > 1);
-  const auto card_pipeline = [&](CardPipeline p) { return c.pipelines[overlays_pipeline(true) + 1 + p]; };
+  const auto card_pipeline = [&](CardPipeline p) { return c.pipelines[overlays_pipeline(true) + 3 + p]; };  // after those of what has cut-outs
   // The opaque tiles of the view's cards, with what is given of the push block.
   const auto draw_tiles = [&](CardPipeline which, U nearest = ~0u) -> raster_step::More {
     if (!pictures) return {};
@@ -812,7 +812,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     };
   };
   switch (pass) {
-    case Raster: return raster_step::record(c, c.pipelines[DrawView], part(view, steps).step, room, draw_tiles(DrawTiles));
+    case Raster: return raster_step::record(c, {c.pipelines[DrawView], c.pipelines[overlays_pipeline(member.glass) + 1]}, part(view, steps).step, room, draw_tiles(DrawTiles));
     case ClearBins: c.list.fill(c.pass, 0, card_step::bin_bytes(pictures->views[view], room.width, room.height), 0); return;
     case ClearHeads: return glass_step::record_clear(c);
     case InitPools: return glass_step::record_initialize(c);
@@ -845,7 +845,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     default: break;
   }
   if (pass == RasterUnder)
-    return raster_step::record_under(c, c.pipelines[DrawUnder], part(0, steps).step, room,
+    return raster_step::record_under(c, {c.pipelines[DrawUnder], c.pipelines[overlays_pipeline(member.glass) + 2]}, part(0, steps).step, room,
                                      {c.pipelines[DrawOpen], use(SlotRef::own(slot(0, Near))), use(SlotRef::own(Opened))},
                                      draw_tiles(DrawTilesUnder, use(SlotRef::own(slot(0, Near)))));
   auto* e = c.open();
@@ -1175,6 +1175,7 @@ void register_shutter(Registry& r, U most, bool under, bool cards) {
       };
     }
     x.pipelines.push_back(gpu::ComputePipelineDesc{lookup, "csOverlays", "shutter.csOverlays"});
+    x.pipelines.push_back(raster_step::cut(draw)), x.pipelines.push_back(raster_step::cut(again));
     const bool pictures = glass && cards;
     if (pictures) {
       const auto sort = shaders::sort_cards(), coded = shaders::view_card_coded(), below_cards = shaders::view_card_under(), layer = shaders::view_glass_cards();
