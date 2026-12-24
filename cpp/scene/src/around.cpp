@@ -238,7 +238,8 @@ std::shared_ptr<const FrameDescription> only_still(const FrameDescription& d, st
   View v;
   v.frame_size = d.view->frame_size;
   v.steps = d.view->steps;
-  for (CameraStep& c : v.steps) c.vertical_fov = float(2 * std::atan(kRim * std::tan(double(c.vertical_fov) / 2))), c.ortho_height = float(kRim * c.ortho_height);
+  for (CameraStep& c : v.steps) c.vertical_fov = float(2 * std::atan(kRim * std::tan(double(c.vertical_fov) / 2))), c.ortho_height = float(kRim * c.ortho_height),
+    c.shift = {float(c.shift[0] / kRim), float(c.shift[1] / kRim)}, c.aperture = c.focus = 0;
   b.view(std::move(v));
   b.origin(d.scene3->origin);
   d.scene3->each_draw([&](std::uint32_t i, const Draw3& seen) {

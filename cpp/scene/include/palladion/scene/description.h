@@ -493,17 +493,56 @@ struct Run3 {
 std::shared_ptr<const Run3> make_run3(BlockArray<Draw3> draws, BlockArray<Hash> leaves = {}, FrameBlock* block = nullptr,
                                       std::uint64_t serial = 0);
 
-/// An in-world card's content section: its 2D draws in paint order and their hash.
+using MaskKind = schema::MaskKind;
+
+/// A run of a step's draws, or of a card's, [first, last), that shows as one: its picture is faded, blended, clipped and masked whole. A
+/// clip is the first draw of its group, a fill whose paint shows nowhere. A mask is its last draws, from `mask_first` on
+/// (0 without a mask), whose alpha or luminance the group's picture is multiplied by.
+struct DrawGroup {
+  std::uint32_t first = 0, last = 0, mask_first = 0;
+  MaskKind mask = MaskKind::None;
+  bool clipped = false;
+  bool isolate = false;  // its draws blend among themselves alone, though nothing else sets it apart
+  schema::BlendMode blend = schema::BlendMode::Normal;
+  float opacity = 1;
+
+  /// Whether its draws meet nothing but one another before it is laid down. A clip alone does not do that.
+  bool isolated() const {
+    return ir::isolates(isolate, opacity, blend, mask);
+  }
+  bool operator==(const DrawGroup&) const = default;
+};
+
+/// What a card shows: its 2D draws in paint order, their groups, which a layer's alone has, and their hash.
 struct CardContent {
   std::vector<Draw2> draws;
+  std::vector<DrawGroup> groups;
   Hash hash;
 };
 
-/// An in-world card (InWorldCard).
+/// What a card has that is a layer on a plane (package.fbs WorldLayer.plane), beside what an in-world card has. It is laid
+/// down as light, as a SeenLayer is: its colour to linear, times `opacity` and `brightness`, by `blend`. planes.h says how it is
+/// seen, and how the frame's layers cover one another.
+struct CardLayer {
+  float opacity = 1, brightness = 1;  // over 0 and at most 1; at least 0
+  schema::BlendMode blend = schema::BlendMode::Normal;
+  /// Nearer to the eye than this none of it is shown, and all of it from twice that on; evenly between, by the distance of
+  /// each of its points. `opacity` doesn't hold that.
+  float nearest = 0;
+  std::uint32_t rank = 0;    // its place among the frame's layers in the world, in paint order, from 1
+  std::uint32_t ground = 0;  // the number of the plane it is on; all that lie on one plane share it, and SeenLayer names it
+  bool operator==(const CardLayer&) const = default;
+};
+
+/// An in-world card (InWorldCard), or a layer on a plane, whose content is taken at one instant, the middle of the shutter.
 struct Card {
-  std::vector<Mat4> plane;  // per shutter step
+  /// Per shutter step, from the content's (x, y, 0, 1) to the scene. Of a layer the last row need not be 0, 0, 0, 1: a place
+  /// where it gives nothing above 0 isn't shown. No such map takes the content to a line or a point; seen by the camera it
+  /// may, where the plane stands edge-on to the eye.
+  std::vector<Mat4> plane;
   schema::RadiometricDomain domain = schema::RadiometricDomain::DisplayReferred;
   std::shared_ptr<const CardContent> content;
+  std::optional<CardLayer> layer;
   /// Its content stands still for so many frames about this one that a picture of it, made once, is worth keeping. Said
   /// where the frame is described with kept layers (Worker::describe).
   bool still = false;
@@ -515,6 +554,11 @@ struct CameraStep {
   Mat4 view_from_world{};
   schema::Projection projection = schema::Projection::Perspective;
   float vertical_fov = 0, ortho_height = 0, near = 0, far = 0;
+  std::array<float, 2> shift{};  // by how much the lens moves the picture, to the right and up, in heights of the picture
+  float aperture = 0;            // the lens's diameter in units of the scene, of a Perspective camera; 0: none, and no focus
+  float focus = 0;               // how far ahead of the eye it focuses, along the axis; no nearer than `near`
+  /// Whether it has a lens of its own: what has none keeps the hash from before there was one.
+  bool lens() const { return shift[0] != 0 || shift[1] != 0 || aperture != 0; }
 };
 
 /// The view section (ViewSection).
@@ -596,26 +640,6 @@ struct OverlayHeader {
   Affine2d transform{};
   double stroke_scale = 1;
   bool operator==(const OverlayHeader&) const = default;
-};
-
-using MaskKind = schema::MaskKind;
-
-/// A run of a step's draws, [first, last), that shows as one: its picture is faded, blended, clipped and masked whole. A
-/// clip is the first draw of its group, a fill whose paint shows nowhere. A mask is its last draws, from `mask_first` on
-/// (0 without a mask), whose alpha or luminance the group's picture is multiplied by.
-struct DrawGroup {
-  std::uint32_t first = 0, last = 0, mask_first = 0;
-  MaskKind mask = MaskKind::None;
-  bool clipped = false;
-  bool isolate = false;  // its draws blend among themselves alone, though nothing else sets it apart
-  schema::BlendMode blend = schema::BlendMode::Normal;
-  float opacity = 1;
-
-  /// Whether its draws meet nothing but one another before it is laid down. A clip alone does not do that.
-  bool isolated() const {
-    return ir::isolates(isolate, opacity, blend, mask);
-  }
-  bool operator==(const DrawGroup&) const = default;
 };
 
 /// Draws that show as one picture, in a space of their own (y up) that no camera enters: each is Direct, its transform
@@ -735,17 +759,28 @@ std::vector<std::shared_ptr<const ShaderCall>> material_calls(const Scene3&);
 ///
 /// The picture is laid down as light: its colour to linear, times `opacity` and `brightness`, on what is behind it by
 /// `blend`, which is Normal, Plus or Multiply.
+///
+/// A layer on a plane fixed in the world is no picture of this kind but a card of the 3D section (CardLayer), seen by the
+/// frame's camera, which then stands where the layers' eye does.
 struct SeenLayer {
   std::shared_ptr<const OverlayStep> content;
   std::vector<OverlayHeader> seen;
   float z = 0, blur = 0;
   float opacity = 1, brightness = 1;  // over 0 and at most 1; at least 0
   schema::BlendMode blend = schema::BlendMode::Normal;
+  /// In a frame with a layer on a plane alone: its place among all of them in paint order, from 1; and the number of the
+  /// plane it stands on (CardLayer::ground), 0 for none that is shown.
+  /// There also how far off it is as the shutter opens and as it closes, with `z` in the middle on a parabola, as its maps go;
+  /// of one that is sharp both are `z`.
+  std::uint32_t rank = 0, ground = 0;
+  std::array<float, 2> ends{};
   std::uint32_t entity = 0;  // the layer's node; in no hash
   Hash hash;
 };
 /// A layer with its hash.
 SeenLayer make_seen_layer(SeenLayer l);
+/// A card's content with its hash.
+std::shared_ptr<const CardContent> make_card_content(std::vector<Draw2> draws, std::vector<DrawGroup> groups = {});
 
 struct FrameDescription {
   std::shared_ptr<const View> view;
@@ -824,6 +859,8 @@ class DescriptionBuilder {
   /// A card and its content, in paint order.
   void card(std::vector<Mat4> plane, schema::RadiometricDomain domain, std::vector<Draw2> content,
             std::uint32_t entity = 0, bool still = false);
+  /// The same with what else a card has given in `card`; a layer's content may have groups.
+  void card(Card card, std::vector<Draw2> content, std::vector<DrawGroup> groups = {});
   /// The next layer in the world, from the back, with a content made before (one may stand in many frames).
   void world_layer(SeenLayer l);
   /// The same with its content given: draws that are Direct, in paint order, and their groups.

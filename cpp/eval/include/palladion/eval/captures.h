@@ -35,7 +35,8 @@
 //
 // A layer's layout (package.fbs WorldLayer; world_layers.h) is one more computation of this kind, made once per entry:
 // from the camera that the frame of its moment shows (state 3 there) and, where it begins as seen, from the entry before
-// it and the node's Distance in that instant's left limit. A Seen or a PlaceIn read needs the layout of the entry in force. A layout's
+// it and the node's Distance in that instant's left limit. One that lies on a ground needs the ground's plane there: the
+// layouts of the ground's entries, and what turns and moves it. A Seen or a PlaceIn read needs the layout of the entry in force. A layout's
 // moment may lie later than the instant that asks, so with layers a cycle need not lie at one instant.
 #pragma once
 #include <algorithm>
@@ -60,7 +61,7 @@ namespace palladion::eval {
 
 /// A computation the evaluator makes once per clip (the header), or once per entry of a layer: then `track` is the
 /// layer's place in ClipGraph::layers and `clip` the entry's in its node's list. Before is the node's Distance in the left
-/// limit of the entry's moment.
+/// limit of the entry's moment, and the plane that the entry before it stands on there.
 struct Memo {
   enum class Kind : std::uint8_t { Start, End, Capture, Layout, Before };
   Kind kind = Kind::End;
@@ -175,8 +176,11 @@ class ClipGraph {
     struct Entry {
       std::int64_t moment = 0;  // the frame whose camera it is laid out for
       bool as_seen = false;
+      bool plane = false;        // on a plane, its own or its ground's
+      std::int32_t lies_on = -1;  // its ground, a place in layers()
     };
     std::vector<Entry> entries;
+    bool ground = false;  // something lies on it: where it gets another entry, its places are carried over
   };
 
   /// From a package whose expressions validated (`graph` its expressions, `steps`
@@ -286,6 +290,10 @@ class ClipGraph {
   void layouts_needed(std::span<const std::uint32_t> reads, const Leave& leave, const Memo& reader, std::vector<Memo>& needs) const;
   /// Every entry's layout is made from the scene the frame of its moment shows; what a layout needs of it.
   std::vector<std::uint32_t> layout_steps(const Memo& m) const;
+  /// The layouts by which entry `entry` of a layer is found on its plane in the state `leave` names, its own first; and,
+  /// where `steps` is given, the steps that say how the plane stands there.
+  void on_plane(std::uint32_t layer, std::uint32_t entry, const Leave& leave, const Memo& reader, std::vector<Memo>& needs,
+                std::vector<std::uint32_t>* steps) const;
   /// The entry of a layer that its WorldChoice picks in the state `leave` names, counted from 1, or 0 for plain flat; -1
   /// where that is no constant.
   std::int32_t choice_in(std::uint32_t layer, const Leave& leave, const Memo* reader) const;

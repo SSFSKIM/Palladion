@@ -9,47 +9,10 @@
 #include "compare.h"
 #include "layers.h"
 #include "palladion/ir/snapshot.h"
-#include "palladion/scene/compose.h"
 #include "world_scene.h"
 
 namespace palladion::scene::test {
 namespace {
-
-struct Opened {
-  std::unique_ptr<Built> built;
-  std::shared_ptr<const OpenedScene> scene;
-};
-Opened opened(World& w, std::int64_t frames) {
-  w.span.finish(frames);
-  Opened out;
-  out.built = build(w.s);
-  ir::Diagnostics d;
-  if (out.built) out.scene = OpenedScene::open(out.built->file, d);
-  EXPECT_TRUE(out.scene) << messages(d);
-  return out;
-}
-std::shared_ptr<const FrameDescription> described(const Opened& o, std::int64_t frame, std::uint32_t steps = 1, bool layers = false) {
-  if (!o.scene) return nullptr;
-  Worker w(o.scene);
-  ir::Diagnostics d;
-  auto out = w.describe(frame, {steps, steps > 1 ? 180u : 360u}, d, layers);
-  EXPECT_TRUE(out) << "frame " << frame << ": " << messages(d);
-  return out;
-}
-std::string refusal(const Opened& o, std::int64_t frame, std::uint32_t steps = 1) {
-  if (!o.scene) return "";
-  Worker w(o.scene);
-  ir::Diagnostics d;
-  EXPECT_FALSE(w.describe(frame, {steps}, d)) << frame;
-  return messages(d);
-}
-/// The step's draws as the frame shows them.
-std::vector<Draw2> composed(const OverlayStep& s) {
-  std::vector<Draw2> out;
-  for (const Draw2* d : s.draws)
-    if (auto c = composed_draw(*d, s.header)) out.push_back(*std::move(c));
-  return out;
-}
 
 TEST(SceneWorld, EachLiesWhereItsDistanceMovesIt) {
   World w;
@@ -148,6 +111,30 @@ TEST(SceneWorld, ALayerPassesBetweenItsWaysOnAFrame) {
   ASSERT_EQ(at.size(), 1u);
   EXPECT_NEAR(at[0].transform[4], -(12.0 / 20 * 4) * 2, 1e-6);
   EXPECT_EQ(after->overlay[0]->hash, later->overlay[0]->hash);
+}
+
+TEST(SceneWorld, ASolidIsSeenThroughTheCamerasLens) {
+  World w;
+  w.s.mesh(0);
+  w.s.base(w.camera, P::NearClip, constant({2}));
+  w.s.tween(w.camera, P::LensShift, w.span(0, 4), constant({0, 0}), constant({0, 4}));
+  w.s.tween(w.camera, P::Aperture, w.span(4, 4), constant({0}), constant({0.5}));
+  w.s.tween(w.camera, P::FocusDistance, w.span(4, 4), constant({4}), constant({0}));
+  w.span.finish(8);
+  const auto built = build(w.s);
+  ASSERT_TRUE(built);
+  expect_same("a lens", *built);
+  ir::Diagnostics d;
+  Opened o;
+  o.scene = OpenedScene::open(built->file, d);
+  const auto at = [&](std::int64_t f) { return described(o, f)->view->steps.at(0); };
+  EXPECT_FALSE(at(0).lens());
+  EXPECT_EQ(at(2).shift, (Vec2{0, 0.25f})) << "in heights of the picture, which is 8 units high";
+  EXPECT_EQ(at(2).aperture, 0);
+  EXPECT_EQ(at(2).focus, 0) << "without a lens there is none";
+  EXPECT_EQ(at(6).aperture, 0.25f);
+  EXPECT_EQ(at(6).focus, 2) << "no nearer than the near clip";
+  EXPECT_NE(described(o, 5)->view->hash, described(o, 6)->view->hash);
 }
 
 TEST(SceneWorld, TheLensAndTheNearFade) {

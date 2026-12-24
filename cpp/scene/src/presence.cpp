@@ -109,7 +109,7 @@ Spans frames_of(const Spans& t, const eval::FrameGrid& grid) {
 /// A Tween between two equal constants: from + (to - from) * r is `from` at every instant of its run (r is its linear
 /// progress there, finite; properties.cpp tween_value, any property but Rotation, which it blends and normalizes).
 bool constant_tween(const eval::ClipEval& c, const eval::TrackEval& tr) {
-  if (tr.property == P::Rotation || c.kind != S::ClipContent::Tween || c.from_current || c.reads || c.rate ||
+  if (eval::is_turn(tr.property) || c.kind != S::ClipContent::Tween || c.from_current || c.reads || c.rate ||
       c.from.program || c.to.program)
     return false;
   const std::uint32_t dims = tr.components;
@@ -255,7 +255,7 @@ void Varies::index_presence(const EvaluatedScene& resident, Parts3* parts) {
       const std::int32_t t = q.track[std::size_t(re.property)];
       // What the step makes of its source besides: a rotation normalized (scene.cpp run_step), a morph's style its
       // bake's at its progress (base_value_of): neither is enclosed here.
-      const bool made = re.property == P::Rotation || (q.morph && eval::is_morph_style(re.property));
+      const bool made = eval::is_turn(re.property) || (q.morph && eval::is_morph_style(re.property));
       if (st < 0 || !ever_flag_[std::size_t(st)])
         source[r] = Source::Constant;
       else if (made)

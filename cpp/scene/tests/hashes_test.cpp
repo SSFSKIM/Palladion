@@ -568,6 +568,10 @@ Pre view_pre(const View& v) {
   p.f32s(v.background).f32s(v.frame_size).f32(v.exposure_ev100).u64(v.steps.size());
   for (const CameraStep& c : v.steps)
     p.f32s(c.view_from_world).u8(std::uint8_t(c.projection)).f32(c.vertical_fov).f32(c.ortho_height).f32(c.near).f32(c.far);
+  bool lens = false;
+  for (const CameraStep& c : v.steps) lens = lens || c.shift[0] != 0 || c.shift[1] != 0 || c.aperture != 0;
+  if (lens)
+    for (const CameraStep& c : v.steps) p.f32(c.shift[0]).f32(c.shift[1]).f32(c.aperture).f32(c.focus);
   return p;
 }
 
@@ -660,7 +664,7 @@ std::map<std::string, Computed> computed(const World& w, std::map<std::string, B
     return list.done("palladion.scene.draw3-list.v2", b);
   });
   put("card-content-v3", leaves_pre("palladion.scene.card-content.v3", q_leaves({w.a, w.b})),
-      [&](Bytes* b) { return card_content_hash(w.card.content->draws, b); });
+      [&](Bytes* b) { return card_content_hash(w.card.content->draws, {}, b); });
   put("card", card_pre(w.card), [&](Bytes* b) { return card_leaf(w.card, b); });
   Card still = w.card;
   still.still = true;

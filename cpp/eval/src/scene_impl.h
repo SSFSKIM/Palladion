@@ -113,16 +113,34 @@ struct LayerPrep {
     bool as_seen = false, blurred = false;
     std::array<double, 2> anchor{};
     std::int64_t moment = 0;  // the frame whose camera it is laid out for
+    S::LayerPlane plane = S::LayerPlane::Upright;
+    std::int32_t on = -1;  // its ground, a place in Impl::layers
+    bool lies = false;     // on the ground's plane; else, with a ground, it stands on it
   };
   std::vector<Entry> entries;
+  bool ground = false;  // something lies on it
+};
+inline std::string distance_fault(double distance) {
+  return "its distance is " + std::to_string(distance) + "; what stands in the world stands above 0 from the camera";
+}
+/// How an entry on a plane stands at an instant: the plane, whose it is, and the layout's coordinates to it, nothing where the
+/// layout's eye was in it.
+struct OnPlane {
+  WorldPlane plane;
+  std::uint32_t whose = 0;
+  std::optional<Homography> place;
 };
 /// What the evaluator computes once per entry, when first asked (captures.h): how it is laid out, and what its node's
-/// Distance was just before.
+/// Distance and the plane of the entry before it were just before.
 struct LayoutMemo {
   std::once_flag laid_once, before_once;
   std::atomic<bool> made[2] = {false, false};  // Layout, Before
   LaidOut laid;
   double before = 0;
+  std::optional<OnPlane> plane_before;  // of the entry before it, where that is on one
+  std::string fault_before;             // why it is not there though it should be
+  std::uint32_t ground = 0;             // of one that lies: the entry that its ground had
+  std::optional<Homography> carried;    // of a ground: from the plane before to this one, each place to where it is seen
   std::string fault;  // why it is laid out nowhere, and `laid` is nothing; empty where it is
 };
 
@@ -1012,13 +1030,13 @@ struct SceneEvaluator::Impl {
   bool effects = false;
   /// A surface's material is a shader's, which none holds either.
   bool materials = false;
-  bool has_snapshots() const { return !pictures && !effects && !materials && !rows; }
+  bool has_snapshots() const { return !pictures && !effects && !materials && !rows && !planes; }
   /// The nodes with entries (package.fbs Node.world), and per entry how it is laid out (LayoutMemo), at entry_at[layer] on.
   /// `in_world`: an entry stands in the world, so the camera is asked for its pose and its lens.
   std::vector<LayerPrep> layers;
   std::vector<std::uint32_t> entry_at;
   mutable std::vector<std::shared_ptr<LayoutMemo>> layouts;
-  bool in_world = false;
+  bool in_world = false, planes = false;  // some entry stands in the world, and some on a plane there
   /// What a frame's layers are placed by (frame_layers.h): positions in ReadGraph::order.
   std::vector<std::uint32_t> layer_steps;
   double frame_distance = 20;  // package.fbs Camera.frame_distance
@@ -1026,6 +1044,10 @@ struct SceneEvaluator::Impl {
   const LayoutMemo& layout_of(std::uint32_t layer, std::uint32_t entry) const;
   void make_layout(std::uint32_t layer, std::uint32_t entry) const;
   void make_before(std::uint32_t layer, std::uint32_t entry) const;
+  /// An entry on a plane as it stands in `scene`; nothing, and `why`, where its ground is on none there.
+  std::optional<OnPlane> on_plane(std::uint32_t layer, std::uint32_t entry, const StepScene& scene, std::string& why) const;
+  /// The same of the ground of an entry that lies, by the entry in force of it, `entry`.
+  std::optional<OnPlane> under(const LayerPrep::Entry& lies, const StepScene& scene, std::uint32_t& entry, std::string& why) const;
   /// The camera of `scene` as layers are seen by it, the steps of ClipGraph::layout_steps having run there; nothing and
   /// `why` where it shows none.
   std::optional<SeeingCamera> seeing(const StepScene& scene, std::string& why) const;
@@ -1034,9 +1056,8 @@ struct SceneEvaluator::Impl {
   /// A PlaceIn read (package.fbs): the origin of `lamp` for `part`. NaN where the part has no size, or either's layer is laid
   /// out nowhere (check_layouts).
   std::array<double, 3> place_in(std::uint32_t lamp, std::uint32_t part, const StepScene& scene, const Activation& activation) const;
-  /// A Seen read: `node`'s map from the layout to the frame, and how far ahead of the eye it stands. NaN where the frame
-  /// could not show it.
-  std::array<double, 7> seen(std::uint32_t node, const StepScene& scene) const;
+  /// A Seen read (package.fbs). NaN where the frame could not show it.
+  std::array<double, 10> seen(std::uint32_t node, const StepScene& scene) const;
   /// Every layout made, refused by name where one is none, or begins as seen where the film shows another entry just before.
   bool check_layouts(ir::Diagnostics& diagnostics) const;
   /// The scene at `t` with the steps `from` (positions in ReadGraph::order) and all they wait for run there.

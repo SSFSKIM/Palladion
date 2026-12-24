@@ -73,7 +73,7 @@ Formulas::Formulas(const SceneEvaluator::Impl& e, std::span<const EvaluatedNode>
     std::sort(inputs.begin(), inputs.end());
     inputs.erase(std::unique(inputs.begin(), inputs.end()), inputs.end());
     // A rotation is made a unit quaternion after its value (run_step), so its reader takes it as an input.
-    wired_[s] = step.kind == EvalStep::Kind::Property && step.property != P::Rotation;
+    wired_[s] = step.kind == EvalStep::Kind::Property && !is_turn(step.property);
     set_of[s] = inputs;
     const std::uint32_t set = sets.try_emplace(inputs, std::uint32_t(sets.size())).first->second;
     const auto [at, fresh] = group_of.try_emplace({part_[s], set}, std::uint32_t(groups_.size()));

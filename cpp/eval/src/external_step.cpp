@@ -737,7 +737,7 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
         Piece& pc = pieces[call.due[q2]];
         const StepClipPlan& p = pc.plan->clip;
         const auto& values = e.step_samples[std::size_t(pc.clip->store)].values;
-        const bool mixed = !pc.clip->copies && p.property != S::PropertyId::Rotation;  // held: never mixed
+        const bool mixed = !pc.clip->copies && !is_turn(p.property);  // held: never mixed
         const std::int64_t j = req.due[q2].j;
         for (std::uint32_t c = 0; c < pc.dims; ++c) {
           const double v = reply.values[q2][c];

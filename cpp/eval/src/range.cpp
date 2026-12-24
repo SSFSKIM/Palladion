@@ -1795,6 +1795,10 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
       }
       break;
     }
+    case S::PropertyId::PlaneTurn:
+      known = true;
+      ok = (k < 0 && !base.v.program) || unsupported(d, node, "the turn of a layer's plane is enclosed only as a constant");
+      break;
     case S::PropertyId::Rotation:
       known = true;
       ok = k >= 0 ? unsupported(d, node, "a Rotation track is not enclosed (a turn in the plane animates Angle)")
@@ -2102,6 +2106,15 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
         unsupported(d, node, "a Rotation track is not enclosed (a turn in the plane animates Angle)");
       else if (base.v.program)
         unsupported(d, node, "a Rotation that is an expression is not enclosed");
+      else
+        out = points(unit_quaternion(base.v.values));
+      break;
+    }
+    case S::PropertyId::PlaneTurn: {
+      const Source& base = n.base[std::size_t(id)];
+      known = true;
+      if (n.track[std::size_t(id)] >= 0 || base.v.program)
+        unsupported(d, node, "the turn of a layer's plane is enclosed only as a constant");
       else
         out = points(unit_quaternion(base.v.values));
       break;

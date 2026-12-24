@@ -32,8 +32,20 @@ struct OnPlane {
   std::optional<std::uint32_t> on;
   bool lies = false;
 };
-OnPlane on_plane_of(const S::WorldLayer&) { return {}; }
-Turn turn_of(const eval::EvaluatedNode&) { return {0, 0, 0, 1}; }
+OnPlane on_plane_of(const S::WorldLayer& e) {
+  OnPlane out;
+  switch (e.plane()) {
+    case S::LayerPlane::Upright: break;
+    case S::LayerPlane::AsSeen: out.drawn = Drawn::AsSeen; break;
+    case S::LayerPlane::InPlan: out.drawn = Drawn::InPlan; break;
+  }
+  if (e.on() != 0xFFFFFFFFu) out.on = e.on(), out.lies = e.on_as() == S::OnLayer::Lies;
+  return out;
+}
+Turn turn_of(const eval::EvaluatedNode& n) {
+  const auto& q = n[S::PropertyId::PlaneTurn];
+  return {q[0], q[1], q[2], q[3]};
+}
 
 Nine nine(const Affine& m) { return {m[0], m[2], m[4], m[1], m[3], m[5], 0, 0, 1}; }
 Nine whole(const Seen& l) { return l.beyond ? product(nine(l.map), *l.beyond) : nine(l.map); }

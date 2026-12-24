@@ -24,13 +24,16 @@ struct PropertyInfo {
   bool discrete = false;
 };
 
+/// Whether a property is a turn, a quaternion: at unit length whatever gives it, mixed along the arc, added by composing.
+constexpr bool is_turn(schema::PropertyId id) { return id == schema::PropertyId::Rotation || id == schema::PropertyId::PlaneTurn; }
+
 /// The row of a property, or nothing for an id the schema does not define.
 const PropertyInfo* property_info(schema::PropertyId id);
 std::span<const PropertyInfo> properties();
 
 /// A Tween's value at progress `r` (outside [0, 1] under an easing that overshoots)
 /// from `from` to `to`, `components` entries of each: linear per component, except
-/// Rotation, a quaternion, which both ends normalize and which follows the shortest
+/// a turn (is_turn), a quaternion, which both ends normalize and which follows the shortest
 /// arc between them at a constant angular rate (slerp), at unit length. Scene
 /// evaluation and the bakes' predecessor values share this rule.
 void tween_value(schema::PropertyId id, std::span<const double> from, std::span<const double> to, double r,

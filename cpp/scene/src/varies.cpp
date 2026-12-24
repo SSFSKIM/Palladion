@@ -543,7 +543,7 @@ bool Varies::step_runs(const eval::ClipEval& ce, const eval::TrackEval& tr, Trac
   const auto* v = ce.baked ? ce.baked->values() : nullptr;
   const std::size_t dims = tr.components;
   if (!v || ce.baked->step() != F || dims == 0 || v->size() != std::size_t(n + 1) * dims) return false;
-  if (!ce.copies && tr.property == P::Rotation) return false;  // normalized between samples, copied at them
+  if (!ce.copies && eval::is_turn(tr.property)) return false;  // normalized between samples, copied at them
   const double* x = v->data();
   // Whether sample i's value and the next one's differ, or, where they are mixed, the frame between them is not one
   // value to the bit: from + (to - from) u is `from` for two equal samples unless that is -0.0.

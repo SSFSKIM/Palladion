@@ -12,6 +12,7 @@ namespace S = palladion::schema;
 using P = S::PropertyId;
 
 double held(double v) { return v > 0 ? std::min(v, 1.0) : 0; }
+constexpr std::size_t kMostPlanes = 1024;  // the cards that a frame reads as pictures (scene/description.h)
 
 }  // namespace
 
@@ -31,18 +32,38 @@ FrameLayers::FrameLayers(const SceneEvaluator::Impl& e, std::int64_t frame, cons
     Way way = Way::Plain;
     if (choice_[l] > 0) {
       const LayerPrep::Entry& entry = e.layers[l].entries[choice_[l] - 1];
-      way = entry.stands == S::Stands::World ? Way::World : entry.stands == S::Stands::Fixed || entry.as_seen ? Way::Flat : Way::Plain;
+      way = entry.plane != S::LayerPlane::Upright ? Way::Plane : entry.stands == S::Stands::World ? Way::World : entry.stands == S::Stands::Fixed || entry.as_seen ? Way::Flat : Way::Plain;
     }
     stands_.push_back(way);
     any_ = any_ || way != Way::Plain;
-    world_ = world_ || (way == Way::World && n.visible);
+    world_ = world_ || ((way == Way::World || way == Way::Plane) && n.visible);
+    planes_ = planes_ || (way == Way::Plane && n.visible);
   }
   if (world_ && shutter.steps > 1) {
     const std::int64_t length = e.grid.frame_start(frame + 1) - opens_;
     middle_ = opens_ + std::int64_t(__int128(shutter.angle) * length / 720);
     closes_ = last_instant(e, frame, shutter);
   }
-  if (world_) times_ = {middle_};
+  if (!world_) return;
+  moments_ = {middle_};
+  if (planes_ && shutter.steps > 1)
+    for (std::uint32_t l = 0; l < e.layers.size(); ++l)
+      if (stands_[l] == Way::Plane && sc.nodes[e.layers[l].node].visible && smeared(l)) moments_ = times_;
+  times_ = {middle_};
+}
+
+std::optional<std::uint32_t> FrameLayers::ground_of(std::uint32_t l) const {
+  while (stands_[l] == Way::Plane) {
+    const LayerPrep::Entry& entry = e_.layers[l].entries[choice_[l] - 1];
+    if (!entry.lies) return l;
+    l = std::uint32_t(entry.on);
+  }
+  return std::nullopt;
+}
+
+bool FrameLayers::smeared(std::uint32_t l) const {
+  const std::optional<std::uint32_t> g = ground_of(l);
+  return g && e_.layers[*g].entries[choice_[*g] - 1].blurred;
 }
 
 const EvaluatedScene& FrameLayers::at(std::int64_t t) {
@@ -71,6 +92,18 @@ void FrameLayers::fault(std::uint32_t node, std::string what) {
   if (std::find(faults_.begin(), faults_.end(), f) == faults_.end()) faults_.push_back(std::move(f));
 }
 
+FrameLayers::Own FrameLayers::own(std::uint32_t node, const EvaluatedScene& sc) const {
+  Own out;
+  Mat4 map = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  for (std::int32_t m = std::int32_t(node); m >= 0 && std::uint32_t(m) != e_.view_group; m = e_.nodes[std::size_t(m)].parent) {
+    const EvaluatedNode& n = sc.nodes[std::size_t(m)];
+    map = multiply(n.local, map);
+    if (std::uint32_t(m) != node) out.stroke *= n[P::StrokeScale][0];
+  }
+  out.map = affine2(map);
+  return out;
+}
+
 std::optional<SeenAt> FrameLayers::seen(std::uint32_t l, std::int64_t t) {
   const std::uint32_t node = e_.layers[l].node;
   const std::optional<SeeingCamera>& now = camera(t);
@@ -83,18 +116,14 @@ std::optional<SeenAt> FrameLayers::seen(std::uint32_t l, std::int64_t t) {
   const EvaluatedScene& sc = at(t);
   const double distance = sc.nodes[node][P::Distance][0];
   if (memo.laid.stands == S::Stands::World && !(distance > 0 && std::isfinite(distance))) {
-    fault(node, "its distance is " + std::to_string(distance) + "; what stands in the world stands above 0 from the camera");
+    fault(node, distance_fault(distance));
     return std::nullopt;
   }
   SeenAt out = seen_by(memo.laid, *now, distance);
   // The node's own place, and what lies between it and the view group, under the camera's map.
-  Mat4 own = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-  for (std::int32_t m = std::int32_t(node); m >= 0 && std::uint32_t(m) != e_.view_group; m = e_.nodes[std::size_t(m)].parent) {
-    const EvaluatedNode& n = sc.nodes[std::size_t(m)];
-    own = multiply(n.local, own);
-    if (std::uint32_t(m) != node) out.map.stroke *= n[P::StrokeScale][0];
-  }
-  out.map.affine = after(out.map.affine, affine2(own));
+  const Own o = own(node, sc);
+  out.map.stroke *= o.stroke;
+  out.map.affine = after(out.map.affine, o.map);
   const auto finite = [](double v) { return std::isfinite(v); };
   if (!std::all_of(out.map.affine.begin(), out.map.affine.end(), finite) || !finite(out.map.stroke) || !finite(out.z)) {
     fault(node, "its place before the camera is not finite");
@@ -112,13 +141,11 @@ std::optional<FrameLayers::Flat> FrameLayers::flat(std::uint32_t node, std::int6
   return Flat{s->map.affine, s->map.stroke, n.opacity, n.brightness};
 }
 
-std::vector<FrameLayers::Picture> FrameLayers::pictures() {
-  std::vector<Picture> out;
-  if (!world_) return out;
+std::vector<std::uint32_t> FrameLayers::shown() {
   const EvaluatedScene& sc = at(middle_);
   std::vector<std::uint32_t> shown;  // layers
   for (std::uint32_t l = 0; l < e_.layers.size(); ++l)
-    if (stands_[l] == Way::World && sc.nodes[e_.layers[l].node].visible) shown.push_back(l);
+    if ((stands_[l] == Way::World || stands_[l] == Way::Plane) && sc.nodes[e_.layers[l].node].visible) shown.push_back(l);
   // In paint order: by the keys of the two nodes that are siblings, each the one or the other or above it.
   const auto above = [&](std::uint32_t l) {
     std::vector<std::uint32_t> up;
@@ -136,8 +163,32 @@ std::vector<FrameLayers::Picture> FrameLayers::pictures() {
     const auto [x, y] = std::mismatch(chains[a].begin(), chains[a].end(), chains[b].begin(), chains[b].end());
     return x != chains[a].end() && y != chains[b].end() && key(*x) < key(*y);  // no layer lies above another
   });
+  if (planes_ && grounds_.empty()) {
+    grounds_.assign(e_.layers.size(), 0);
+    std::uint32_t n = 0;
+    for (std::uint32_t l : shown)
+      if (const std::optional<std::uint32_t> g = ground_of(l); g && !grounds_[*g]) grounds_[*g] = ++n;
+  }
+  return shown;
+}
+
+bool FrameLayers::lens_is_finite() {
+  // Said by the values: the disc's width is held to a number whatever they are.
+  const EvaluatedNode& eye = at(middle_).nodes[std::size_t(e_.camera)];
+  if (const double open = eye[P::Aperture][0]; std::isfinite(open) && (open <= 0 || std::isfinite(eye[P::FocusDistance][0]))) return true;
+  fault(std::uint32_t(e_.camera), "its aperture or its focus_distance is not finite");
+  return false;
+}
+
+std::vector<FrameLayers::Picture> FrameLayers::pictures() {
+  std::vector<Picture> out;
+  if (!world_) return out;
+  const EvaluatedScene& sc = at(middle_);
+  const std::vector<std::uint32_t> shown = this->shown();
   std::vector<StandingLayer> places;
-  for (std::uint32_t l : shown) {
+  for (std::uint32_t at = 0; at < shown.size(); ++at) {
+    const std::uint32_t l = shown[at];
+    if (stands_[l] != Way::World) continue;
     const LayerPrep::Entry& entry = e_.layers[l].entries[choice_[l] - 1];
     const std::uint32_t node = e_.layers[l].node;
     const EvaluatedNode& n = sc.nodes[node];
@@ -153,14 +204,14 @@ std::vector<FrameLayers::Picture> FrameLayers::pictures() {
     }
     if (!(p.opacity > 0)) continue;  // of what is too near too
     p.z = float(now->z);
+    if (!lens_is_finite()) continue;
     const EvaluatedNode& eye = sc.nodes[std::size_t(e_.camera)];
-    // Said by the values: the disc's width is held to a number whatever they are.
-    if (const double open = eye[P::Aperture][0]; !std::isfinite(open) || (open > 0 && !std::isfinite(eye[P::FocusDistance][0]))) {
-      fault(std::uint32_t(e_.camera), "its aperture or its focus_distance is not finite");
-      continue;
-    }
     p.blur = float(lens_disc(*camera(middle_), eye[P::Aperture][0], eye[P::FocusDistance][0], eye[P::NearClip][0], now->z,
                              e_.frame_size[1]));
+    if (planes_) {
+      p.rank = at + 1, p.ends = {p.z, p.z};
+      if (const std::optional<std::uint32_t> g = entry.on < 0 ? std::nullopt : ground_of(std::uint32_t(entry.on))) p.ground = grounds_[*g];
+    }
     p.seen = {now->map};
     std::uint32_t first = choice_[l] - 1;
     const std::vector<LayerPrep::Entry>& entries = e_.layers[l].entries;
@@ -171,6 +222,7 @@ std::vector<FrameLayers::Picture> FrameLayers::pictures() {
       const std::optional<SeenAt> first = seen(l, opens_), last = seen(l, closes_);
       if (!first || !last) continue;
       if (!(first->map == now->map && now->map == last->map)) p.seen = {first->map, now->map, last->map};
+      if (planes_) p.ends = {float(first->z), float(last->z)};
     }
     places.push_back(standing(e_.layout_of(l, choice_[l] - 1).laid, sc.nodes[node][P::Distance][0], now->z));
     out.push_back(std::move(p));
@@ -178,6 +230,121 @@ std::vector<FrameLayers::Picture> FrameLayers::pictures() {
   std::vector<Picture> ordered;
   for (std::uint32_t k : back_to_front(places)) ordered.push_back(std::move(out[k]));
   return ordered;
+}
+
+std::vector<FrameLayers::Plane> FrameLayers::planes() {
+  std::vector<Plane> out;
+  if (!planes_) return out;
+  const EvaluatedScene& mid = at(middle_);
+  const std::vector<std::uint32_t> shown = this->shown();
+  const auto finite = [](const auto& m) { return std::all_of(m.begin(), m.end(), [](double v) { return std::isfinite(v); }); };
+  std::size_t count = 0;
+  for (std::uint32_t rank = 0; rank < shown.size(); ++rank) {
+    const std::uint32_t l = shown[rank], node = e_.layers[l].node;
+    if (stands_[l] != Way::Plane) continue;
+    if (++count > kMostPlanes) {
+      fault(node, "it is the first of the layers on planes that this frame has no room for; it shows " + std::to_string(kMostPlanes));
+      break;
+    }
+    const EvaluatedNode& n = mid.nodes[node];
+    Plane p;
+    p.node = node, p.rank = rank + 1, p.ground = grounds_[*ground_of(l)];
+    p.opacity = float(held(n.opacity) * held(n[P::LayerOpacity][0]));
+    p.brightness = float(n.brightness);
+    if (!std::isfinite(p.brightness)) {
+      fault(node, "its brightness is not finite");
+      continue;
+    }
+    if (!(p.opacity > 0) || !lens_is_finite()) continue;
+    // Stretched as it is in the middle, where it is unevenly: the outlines of its strokes stay as wide all round.
+    const Own stands = own(node, mid);
+    const auto& a = stands.map;
+    const double size = std::hypot(a[0], a[1]), area = std::fabs(a[0] * a[3] - a[1] * a[2]);
+    const bool even = std::min(std::hypot(a[0] - a[3], a[1] + a[2]), std::hypot(a[0] + a[3], a[1] - a[2])) <= 1e-9 * size;
+    if (!finite(a) || !std::isfinite(stands.stroke)) {
+      fault(node, "its own transform is not finite");
+      continue;
+    }
+    if (!(area > 0)) continue;
+    std::array<double, 6> back{};
+    if (!even) {
+      const double by = 1 / (a[0] * a[3] - a[1] * a[2]);
+      back = {a[3] * by, -a[1] * by, -a[2] * by, a[0] * by, (a[2] * a[5] - a[3] * a[4]) * by, (a[1] * a[4] - a[0] * a[5]) * by};
+      p.stretch = a;
+    }
+    p.width = e_.layout_of(l, choice_[l] - 1).laid.plane->width * stands.stroke / (even ? size : 1);
+    const bool sharp = moments_.size() > 1 && !smeared(l);
+    std::optional<Mat4> held;  // of a sharp one: as it stands in the middle
+    bool whole = true;
+    const auto map_at = [&](std::int64_t t) -> std::optional<Mat4> {
+      const EvaluatedScene& sc = at(t);
+      std::string why;
+      const std::optional<OnPlane> on = e_.on_plane(l, choice_[l] - 1, StepScene(const_cast<EvaluatedScene&>(sc)), why);
+      if (!on) return fault(node, why), std::nullopt;
+      if (!on->place) return std::nullopt;
+      Homography h = after(*on->place, Homography::of(own(node, sc).map));
+      if (p.stretch) h = after(h, Homography::of(back));
+      if (!finite(h.m) || !finite(on->plane.origin) || !finite(on->plane.u) || !finite(on->plane.v))
+        return fault(node, "its place on its plane is not finite"), std::nullopt;
+      if (flattens(h)) return std::nullopt;
+      const auto& [o, u, v] = on->plane;
+      Mat4 m{};
+      for (std::size_t c = 0; c < 3; ++c) {
+        const std::size_t to = c == 2 ? 12 : 4 * c;
+        for (std::size_t k = 0; k < 3; ++k) m[to + k] = u[k] * h.m[3 * c] + v[k] * h.m[3 * c + 1] + o[k] * h.m[3 * c + 2];
+        m[to + 3] = h.m[3 * c + 2];
+      }
+      m[8] = u[1] * v[2] - u[2] * v[1], m[9] = u[2] * v[0] - u[0] * v[2], m[10] = u[0] * v[1] - u[1] * v[0];
+      return m;
+    };
+    if (sharp && !(held = map_at(middle_))) continue;
+    for (std::int64_t t : moments_) {
+      const std::optional<Mat4> m = sharp ? held : map_at(t);
+      whole = whole && m;
+      if (!whole) break;
+      if (!sharp) {
+        p.map.push_back(*m);
+        continue;
+      }
+      // Where the eye of this moment sees it as the middle's does.
+      if (!camera(middle_) || !camera(t)) break;
+      const Eye from = eye_of(*camera(middle_)), to = eye_of(*camera(t));
+      Mat4 moved = *m;
+      for (std::size_t c = 0; c < 16; c += 4) {
+        const double w = (*m)[c + 3];
+        const auto along = [&](const Vec3d& axis) {
+          double s = 0;
+          for (std::size_t k = 0; k < 3; ++k) s += axis[k] * ((*m)[c + k] - from.at[k] * w);
+          return s;
+        };
+        const double z = along(from.ahead);
+        const double x = (from.lens * along(from.right) + (from.shift[0] - to.shift[0]) * z) / to.lens;
+        const double y = (from.lens * along(from.up) + (from.shift[1] - to.shift[1]) * z) / to.lens;
+        for (std::size_t k = 0; k < 3; ++k) moved[c + k] = to.at[k] * w + to.right[k] * x + to.up[k] * y + to.ahead[k] * z;
+      }
+      p.map.push_back(moved);
+    }
+    if (whole && p.map.size() == moments_.size()) out.push_back(std::move(p));
+  }
+  return out;
+}
+
+std::vector<FrameLayers::Seer> FrameLayers::eyes() {
+  std::vector<Seer> out;
+  for (std::int64_t t : moments_) {
+    const std::optional<SeeingCamera>& c = camera(t);
+    if (!c) return {};
+    const Eye eye = eye_of(*c);
+    const EvaluatedNode& n = at(t).nodes[std::size_t(e_.camera)];
+    Seer s;
+    for (std::size_t k = 0; k < 3; ++k) s.pose[k] = eye.right[k], s.pose[4 + k] = eye.up[k], s.pose[8 + k] = -eye.ahead[k], s.pose[12 + k] = eye.at[k];
+    s.pose[15] = 1;
+    s.fov = n[P::VerticalFov][0], s.near = n[P::NearClip][0], s.far = n[P::FarClip][0];
+    s.lens = lens_of(S::Projection::Perspective, at(middle_).nodes[std::size_t(e_.camera)], e_.frame_size[1]);  // but for its shift
+    for (std::size_t k = 0; k < 2; ++k) s.lens.shift[k] = float(eye.shift[k] / e_.frame_size[1]) + 0.f;
+    out.push_back(s);
+  }
+  return out;
 }
 
 std::int64_t last_instant(const SceneEvaluator::Impl& e, std::int64_t frame, const Shutter& shutter) {

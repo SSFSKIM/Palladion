@@ -37,9 +37,12 @@
 # C2 read (schema 56): the box a re-based fill is cut and culled by reaches as far as its soft edge does (RebaseInput::soft,
 # which writer.cpp and view_forms.cpp give); a snapshot refuses an Edge and a gradient's grain by name.
 # N6 read (schema 58): a snapshot of a scene whose surface wears a shader is refused, as one with an effect is.
-frame_snapshot.cpp	9cd814e4f70e60ed87e1b398800d8353
+# C4 read (schema 60): the lens of a camera step (lens.h), which both writers take and compare alike;
+# a snapshot refuses a layer on a plane by name. A Seen or a PlaceIn read also waits for the turn of its layer's plane and
+# for the grounds that it lies on (layers_under), which varies.cpp has from the read graph.
+frame_snapshot.cpp	f2cb8132e25dfdc05d49892ff361dbe8
 static_path.cpp	8fb08cecbdc7de399834687a7e86beef
-read_dependencies	91141994ac665c0e703df85f0e8bd462
+read_dependencies	e80cfc9c23ac7db12efa54774ba2214e
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.
 progress_clip_varies	cc6e7060033d0c08750a2305370c3f0d
