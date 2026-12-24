@@ -72,6 +72,9 @@ class _Turn(Recorded):
         members = D.drawn(h, self.lag_ratio)
         return {"centre": centre, "nodes": D.placed(h, type(self).__name__, members, tilts=True)}
 
+    def _turns_in_space(self) -> list:
+        return [] if self._axis is None else self.mobjects[:1]
+
     def changes(self) -> list[Change]:
         made = self._ready()
         if self._axis is None:

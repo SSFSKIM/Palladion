@@ -59,6 +59,12 @@ static const float4 kNowhere = float4(2.0, 2.0, 2.0, 1.0);  // outside every vie
 // Of a draw's faces, whether its front ones are left out, 1, or its back ones, 2; 0 where both are drawn.
 uint culledFaces(Chunk c, Placed place) { return (c.places & kFlagDoubleSided) != 0u ? 0u : place.mirrored ? 1u : 2u; }
 
+// The draw of a number that the opaque raster holds, as shade.slang's drawOf says it: a card's picture has one too.
+uint drawn(uint id) {
+    const uint k = (id - 1u) >> gScene.bits, count = gScene.step->chunks;
+    return k < count ? gScene.chunks[k].draw : ((Chunk*)((uint*)gScene.draws + gScene.step->more))[k - count].draw;
+}
+
 // A null link is zero. Node 1 occupies words [0,8) in the pool.
 uint takeNode() {
     uint base = bumpTakeGuarded(gScene.counter, 8u);

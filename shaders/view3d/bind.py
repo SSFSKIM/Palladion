@@ -46,7 +46,8 @@ def generate(old, out):
     uint mirrored;               // 1: the view turns front faces round
     uint surfaces;               // how many draws are surfaces: a card's numbers follow them
     uint records;                // of `draws`; after them a bit for each draw: whether it is display-referred
-    uint2 pad;
+    uint chunks;                 // how many the surfaces' triangles have; the numbers after them are cards', of the pictures
+    uint more;                   // whose chunks are so many words after `draws`
 """)
 
     # The GPU tool's include path is shaders/gpu only. Keep the relative includes
@@ -262,7 +263,7 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
     if (od == 0u) return true;
     float zo = loadMS(gBuild.opaqueDepth, p, s);
 #ifdef VIEW_IDS
-    return zs > zo || (zs == zo && draw > gScene.chunks[(od - 1u) >> gScene.bits].draw);
+    return zs > zo || (zs == zo && draw > drawn(od));
 #else
     return zs > zo || (zs == zo && draw + 1u > od);
 #endif""")
