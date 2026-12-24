@@ -27,4 +27,4 @@
 # 47: images on surfaces: Surface.maps (SurfaceMap, SurfaceMapKind) and cut, a mesh's second u, v and its tangents, what
 #     lies past an ImagePaint's edges, and an ImagePaint's own Translation, Angle and Scale.
 version = 47
-fingerprint = "614db9117993df1dd596e431a74768a792939ccb3ad63a3ac3ab46bf268b10b1"
+fingerprint = "9938d0f8632c43d1cfcfb78b47ea88d109b6dcd68bba106854c18ae961a2373f"
