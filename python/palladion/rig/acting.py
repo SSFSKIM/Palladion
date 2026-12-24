@@ -1,18 +1,23 @@
-"""An act on the SDK: `P.Act(girl, {.5: UP, .8: OUT, 1.4: girl.rest})`."""
+"""Acts and walks on the SDK: `P.Act(girl, {.5: UP, .8: OUT, 1.4: girl.rest})`, `P.Walk(girl, to=door)`."""
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from typing import Mapping
 
 import numpy as np
 
 from palladion import expr as X
+from palladion.mobject.handle import Mobject
+from palladion.mobject.values import as_point
 from palladion.rate import linear
 from palladion.timeline.animation import Animation, Change
 
-from .figure import Rig
+from . import walk as G
+from .figure import Rig, current_value, now
 from .pose import Pose, act
+from .skeleton import _list
 
 #: Rows a second of what an act or a walk says: between two of them a hand is right to a twentieth of a pixel of a 4K frame.
 RATE = 240
@@ -78,4 +83,93 @@ class Act(Animation):
         return out
 
 
-__all__ = ["Act"]
+class Walk(Animation):
+    """Walks to a place, `to=` a point or an object, or `by=` a distance (below 0 to the left). A foot on the ground does not
+    slide, whatever the distance, the time or the ease. `mood`: a way of walking by name ("tired", "proud", "sneaky", "run", ...) or a
+    `Gait`; `stride=`, `bounce=`, `lean=`, `swing=` and any other number of a `Gait` change it, and `push` says the whole of it louder
+    (above 1) or quieter. `ground`: the ground's height at a place x of the figure's own space, or a function plotted there.
+
+    It takes the time its steps take, the arms' coming to rest included; `run_time` plays it in another. A walk is added to
+    the pose, so she walks and waves; while her feet are on the ground it is the walk that has her legs. One walk begins
+    where the one before it ended."""
+
+    _SETS_VALUES = True
+
+    def __init__(self, rig: Rig, to=None, *, by: float | None = None, mood: str | G.Gait = "usual", push: float = 1.0, stand=..., first: str | None = None,
+                 ground=None, facing: str | None = None, run_time=None, rate_func=linear, key: str | None = None, **gait):
+        if not isinstance(rig, Rig):
+            raise TypeError(f"a walk is a rig's, not a {type(rig).__name__}'s")
+        if (to is None) == (by is None):
+            raise ValueError("a walk goes `to` a place or `by` a distance: say one of them")
+        if isinstance(mood, str) and mood not in G.GAITS:
+            import difflib
+
+            near = difflib.get_close_matches(mood, G.GAITS, 3)
+            raise ValueError(f"no way of walking is called {mood!r}: " + (f"did you mean {_list(near)}?" if near else f"there are {_list(G.GAITS)}"))
+        how = G.GAITS[mood] if isinstance(mood, str) else mood
+        if odd := set(gait) - {f.name for f in dataclasses.fields(G.Gait)}:
+            raise TypeError(f"Walk({sorted(odd)[0]}=...): a walk takes {_list(f.name for f in dataclasses.fields(G.Gait))}")
+        how = (how if push == 1 else how.pushed(push)).but(**gait)
+        limbs, still = rig.limbs, rig.limbs.still()
+        row = {n: v for n, v in zip(rig._steps, now([current_value(t) for t in rig._steps.values()], "a walk").tolist())}
+        before = next((w for w in reversed(rig._walks) if w._ends_at(still | row)), None)
+        if by is None:
+            p = to.get_center() if isinstance(to, Mobject) else as_point(to, "Walk.to")
+            by = float(rig._inwards(p, captured=False)[0]) - rig.skeleton.rest[rig.skeleton.root][0] - (0.0 if before is None else before.far)
+        more = {} if stand is ... else {"stand": stand}
+        if before is None:
+            walk = G.Walk(rig.skeleton, by, how, sole=rig._sole, first=first, facing=facing, ground=ground, **more)
+        else:
+            walk = before._walk.then(by, how, first=first, facing=facing, **more)
+        self._walk, self._from, self._was = walk, walk.stops[-2], still | row
+        #: How far the figure is then from where it was drawn, along the ground.
+        self.far = float(walk.parts[-1].falls[-1])
+        self.steps, self.seconds = walk.parts[-1].steps, walk.seconds(len(walk.parts) - 1)
+        posed = rig.get_pose()
+        self._legs_posed = any(abs(posed[j, what]) > 1e-9 for leg in limbs.legs for j in leg for what in ("turn", "swing"))
+        self._work_out()
+        rig._walks.append(self)
+        for n in self._moving:
+            rig._step(n)
+        super().__init__(rig, run_time=self.seconds if run_time is None else run_time, rate_func=rate_func, key=key)
+        self.suspend_mobject_updating = False
+
+    def _work_out(self) -> None:
+        """The walk's numbers from its first step to its rest, evenly in time."""
+        part = self._walk.parts[-1]
+        along = np.linspace(0, part.end, round(part.end * G.ROWS) + 1)
+        t = np.linspace(0, self.seconds, math.ceil(self.seconds * RATE) + 1)
+        q = np.interp(t, part.seconds(along), along)
+        rows = self._walk.rows(self._from + q)
+        # The pose has her legs before the walk, and after it where she stands as she was drawn. Where it has them so too, the
+        # walk takes them over at once, the one standing just as the other; else within the first step and the last.
+        far = self._legs_posed
+        take, give = _smooth(q / .25) if far else q > 0, (_smooth((part.end - q) / .5) if far else q < part.end) if part.b.drawn else 1.0
+        rows["held"] = (self._was["held"] + (1 - self._was["held"]) * take) * give
+        self._rows = {n: v for n, v in rows.items() if np.ptp(v) > 1e-12 or abs(v[0] - self._was[n]) > 1e-12}
+        self._moving, self._table = tuple(self._rows), None
+        self._end = {n: float(v[-1]) for n, v in rows.items()}
+
+    def _ends_at(self, row: dict) -> bool:
+        return all(abs(row[n] - v) < 1e-6 for n, v in self._end.items())
+
+    def _handles(self) -> list:
+        rig = self.mobjects[0]
+        return [rig, *(rig._step(n) for n in self._moving)]
+
+    def changes(self) -> list[Change]:
+        rig, out = self.mobjects[0], []
+        if self._table is None:
+            self._table = X.SampledTable(0.0, 1.0, np.stack(list(self._rows.values()), axis=1))
+        for i, n in enumerate(self._moving):
+            out.append(Change(rig._step(n).node, "value", lambda p, cur, i=i: (X.sampled(self._table, self.alpha(p), i), 0.0),
+                              destination=(self._end[n], 0.0)))
+        return out
+
+
+def _smooth(u):
+    u = np.clip(u, 0, 1)
+    return u * u * (3 - 2 * u)
+
+
+__all__ = ["Act", "Walk"]

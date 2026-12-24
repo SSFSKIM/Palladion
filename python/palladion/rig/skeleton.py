@@ -37,8 +37,8 @@ class Placed(NamedTuple):
 class Reach:
     """The joint `end` goes to `to`, a point; `weight` 0 leaves the pose as it is and 1 is there. `bend` is the side the
     middle joint goes to, 1 left of the way from the first joint to the end and -1 right, or between them for a limb seen
-    turned about that way, its bones foreshortened, so that the side can change without a jump; left out, the side it has at
-    rest, and for a limb drawn straight outwards and down. Within the share `soft` of its length before straight the limb falls behind the point, so that the middle joint
+    turned about that way, its bones foreshortened, so that the side can change without a jump; a function `(x, y, m)` of that
+    way's direction, as `hanging` is; left out, the side it has at rest, and for a limb drawn straight outwards and down. Within the share `soft` of its length before straight the limb falls behind the point, so that the middle joint
     never snaps; of what it then misses, `stretch` is made up by longer bones (1: the end always arrives). `turn`: how far
     what hangs from the end is turned from its rest, whatever the limb does: a foot flat on the ground.
 
@@ -54,6 +54,17 @@ class Reach:
     stretch: float = 0.0
     turn: object = None
     cut: float = -.75 * math.pi
+
+
+def hanging(out: float) -> Callable:
+    """Where the elbow of somebody who faces us goes, for `Reach.bend`: outwards while the arm hangs, and down once it reaches
+    to the side or up. `out`: the sign of x that is outwards. In between the elbow comes towards us."""
+    def side(x, y, m):
+        # What lies left of the way (-y, x) against outwards and down, over some 30 degrees from the one side to the other.
+        v = 4.0 * (-y * (.5 * out) - .87 * x)
+        return v / m.sqrt(1 + v * v)
+
+    return side
 
 
 @dataclass(frozen=True)
@@ -310,6 +321,8 @@ class Skeleton:
         bend = r.bend
         if bend is None:
             bend = float(self.bends(r.end) or (1 if -out * math.sin(whole) - 1.3 * math.cos(whole) >= 0 else -1))
+        elif callable(bend):
+            bend = bend(vx / d, vy / d, m)
         across = bend * m.sqrt(m.maximum(l1 * l1 - along * along, 0.0))
         rest = near - along
         # The direction, counted from across from the cut: the limb's turn then goes on evenly wherever the point goes.

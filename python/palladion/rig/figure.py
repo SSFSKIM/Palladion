@@ -11,6 +11,7 @@ The expressions are made again when a new control or a new reach is spoken of (`
 
 from __future__ import annotations
 
+import functools
 import math
 import weakref
 from typing import Iterable, Mapping, Sequence
@@ -22,29 +23,78 @@ from palladion.core import Group as GroupNode
 from palladion.core import LinearPath, Path
 from palladion.core.linear import AT_REST, outline_columns
 from palladion.ir import schema_fb as fb
+from palladion.mobject.copying import SHADOW
 from palladion.mobject.handle import Mobject, is_view, settling
 from palladion.mobject.membership import _PROBE, _affine, owner_of
 from palladion.mobject.owner import Owner
 from palladion.mobject.tracker import ValueTracker
-from palladion.mobject.values import fold, point
+from palladion.mobject.values import as_point, fold, point
 from palladion.mobject.vmobject import VMobject
 from palladion.theme import constants as C
+from palladion.timeline.animation import Change
 
 from .bend import TOLERANCE, bendable
 from .chain import Chain, outline
 from .pose import Controls, Pose
-from .skeleton import Moves, Skeleton, _list
+from .skeleton import Moves, Reach, Skeleton, _list, hanging
+from .walk import Limbs, Sole
 
 _NONE3 = (None, None, None)
 
 
 def now(values, what: str) -> np.ndarray:
     """Expressions as numbers: at the line of the script that asks, else as the film begins."""
-    from palladion.plot.regions import at_base
-    from palladion.timeline.script_state import current
+    from palladion.ir.diagnostics import DiagnosticError
+    from palladion.timeline.script_state import CODE, _ValueUnknown, current
 
     state = current()
-    return at_base(values, what) if state is None else at_base(values, what, state._left_at, state._when)
+    ev = _reader()(what, state)
+    a = np.asarray(values, dtype=object)
+    try:
+        with np.errstate(all="ignore"):
+            out = [float(ev.value(v, None)) if isinstance(v, X.Expr) else float(v) for v in a.reshape(-1)]
+    except _ValueUnknown as e:
+        raise DiagnosticError(CODE, f"{what} is not known at this line of the script: {e}. `.live` reads it as the film has it",
+                              *X.call_site()) from None
+    return np.array(out, dtype=float).reshape(a.shape)
+
+
+@functools.cache
+def _reader():
+    from palladion.plot.regions import _AtBase  # which imports half the library
+
+    class Now(_AtBase):
+        """What an expression reads, as the plays before this line left it: values, joints, the place of a figure, and the box
+        of an object it follows."""
+
+        def __init__(self, what: str, state):
+            super().__init__(what, self._left if state is not None else None, None if state is None else state._when)
+            self.state = state
+
+        def _left(self, node, prop: str):
+            if node.type_name != "Joint":
+                return self.state._left_at(node, prop)
+            there = self.state.memo.get(id(node))  # a joint has nothing but its expressions, and they read what the plays left
+            return (node if there is None else there).current(prop)
+
+        def _read(self, target, frame):
+            if target.channel == "property":
+                return super()._read(target, frame)
+            from palladion.mobject.plain_reads import _box_component
+            from palladion.timeline.settled import _world
+
+            h = getattr(target, "group", None) or getattr(target.node, "_palladion_owner", None)
+            if h is None or target.frame is not None or target.channel not in ("world", "anchor_box", "points_box"):
+                return super()._read(target, frame)
+            if self.state is not None:
+                h = self.state.answer(h, "get_center") or h
+            v = _world(h, target.component) if target.channel == "world" else _box_component(h, target.channel, target.component)
+            if isinstance(v, X.Expr):
+                self.held.append(v)
+                return self.value(v, frame)
+            return np.float64(v)
+
+    return Now
 
 
 def _write(node, prop: str, value) -> None:
@@ -90,12 +140,19 @@ class Joint(Mobject):
 
     @property
     def rig(self) -> "Rig":
+        """The figure; of a copy that the script's account of the film keeps (`copying.shadowing`), still the figure itself."""
         return self._rig()
 
     # -- where it is ---------------------------------------------------------------------
+    def _stands(self) -> tuple[float, float, float]:
+        """Its place in the figure's coordinates and its turn, at this line of the script."""
+        rig = self.rig
+        rig._settle()
+        node = rig._joints[self.name].node
+        return tuple(now((*node.base("translation")[:2], node.base("angle")), f"where {self!r} is").tolist())
+
     def _point_groups(self, anchors: bool) -> list:
-        self.rig._settle()
-        x, y = now(self.node.base("translation")[:2], f"{self!r}")
+        x, y, _ = self._stands()
         return [(np.array([[x, y, 0.0]]), _NONE3)]
 
     def _has_own_points(self) -> bool:
@@ -103,8 +160,7 @@ class Joint(Mobject):
 
     def get_angle(self):
         """How far what hangs from it has turned from how it was drawn, counterclockwise."""
-        self.rig._settle()
-        return float(now([self.node.base("angle")], f"{self!r}")[0])
+        return self._stands()[2]
 
     # -- what is done to it --------------------------------------------------------------
     def rotate(self, angle, axis=C.OUT, about_point=None, about_edge=None, **kwargs):
@@ -121,6 +177,56 @@ class Joint(Mobject):
             raise TypeError(f"{self!r} turns about itself: set_angle(angle)")
         self.rig._edit(self, (self.name, "turn"), lambda v: angle)
         return self
+
+    # -- a hand or a foot that goes to a point ---------------------------------------------
+    def reach(self, target) -> "Joint":
+        """Puts the hand or the foot on `target`, a point or an object, and keeps it there; the elbow or the knee bends by
+        itself. `girl["right hand"].animate.reach(handle.live.get_center())` goes there over a time and then stays on the handle
+        wherever it goes. A plain point stays where it is in the scene, whatever the figure does. Out of reach, the limb goes
+        nearly straight towards it."""
+        self.rig._reach(self, target)
+        return self
+
+    def release(self) -> "Joint":
+        """Lets go: the limb is where the pose has it."""
+        self.rig._release(self)
+        return self
+
+    @property
+    def bend(self):
+        """The side an elbow or a knee goes to while its hand or foot reaches, 1 left of the way from the shoulder to the hand
+        and -1 right; None the side it was drawn on."""
+        return self.rig._bends.get(self.name)
+
+    @bend.setter
+    def bend(self, side) -> None:
+        rig = self.rig
+        if not any(rig._elbow(n) == self.name for n in rig.skeleton.rest):
+            raise ValueError(f"{self!r} is no elbow or knee: `bend` is the side the joint between two bones goes to")
+        if side is not None and side not in (-1, 1):
+            raise ValueError(f"bend: 1, -1 or None, not {side!r}")
+        if side is None:
+            rig._bends.pop(self.name, None)
+        else:
+            rig._bends[self.name] = float(side)
+        rig._unsettled = True
+
+    def _recorded(self, builder, changes: list) -> list:
+        """A chain that reaches: a point it is given in the scene is where it is as the chain begins. A hand that reaches for
+        nothing yet has its new goal at once, and goes there by how much it reaches; one that is on something goes over."""
+        got = self.rig._hands.get(self.name)
+        if got is None:
+            return changes
+        much, goals = got
+        shares, places = {id(share.node) for _, share, _ in goals}, {id(at.node) for *_, at in goals if at is not None}
+        for i, c in enumerate(changes):
+            if id(c.node) in shares:
+                on = much.node.read("value", 0, captured=True)
+                changes[i] = Change(c.node, c.prop, lambda p, cur, on=on: (X.where(on > 0.0, cur[0] + (1.0 - cur[0]) * builder.alpha(p), 1.0), 0.0),
+                                    destination=c.destination)
+            elif id(c.node) in places:
+                changes[i] = Change(c.node, c.prop, lambda p, cur, end=c.destination: end, destination=c.destination)
+        return changes
 
     def _refused(self, *_args, **_kwargs):
         raise TypeError(f"{self!r} goes where its limb takes it: turn it (`rotate`), pose the figure (`set_pose`), or let a hand "
@@ -147,8 +253,7 @@ class _OnJoint(Owner):
         node.angle = joint.node.read("angle")
 
     def _member_groups(self, member, groups: list) -> list:
-        x, y = now(self._joint.node.base("translation")[:2], "a part's place")
-        a = float(now([self._joint.node.base("angle")], "a part's turn")[0])
+        x, y, a = self._joint._stands()
         c, s = math.cos(a), math.sin(a)
         M, t = np.array([[c, -s, 0], [s, c, 0], [0, 0, 1.0]]), np.array([x, y, 0.0])
         out = []
@@ -191,17 +296,19 @@ def _curves(verbs, points):
 
 
 class Bent:
-    """What bends an outline: `way`, and the map from the outline's own coordinates to the figure's, in which the way is."""
+    """What bends an outline: a figure's chain, and the map from the outline's own coordinates to the figure's."""
 
-    def __init__(self, way, M: np.ndarray, t: np.ndarray):
-        self.way, self.M, self.t = way, M, t
+    def __init__(self, rig: "Rig", chain: str, M: np.ndarray, t: np.ndarray):
+        self.rig, self.chain, self.M, self.t = weakref.ref(rig), chain, M, t
 
     def posed(self, path: VMobject) -> np.ndarray:
         """The path's points in the figure's pose at this line, in the path's own coordinates."""
-        rows = path._pts
-        moves = now([v for v in path.node.terms[1][1]], repr(path)).reshape(-1, 2)
-        out = np.array(rows, dtype=float)
-        out[:, :2] += self.way.weights(rows[:, :2] @ self.M.T + self.t) @ moves
+        rig = self.rig()
+        rig._settle()
+        way, values = rig._columns[self.chain]
+        moves = now([v for t in values for v in t.node.base("value")], f"where {path!r} is").reshape(-1, 2)
+        out = np.array(path._pts, dtype=float)
+        out[:, :2] += way.weights(out[:, :2] @ self.M.T + self.t) @ moves @ np.linalg.inv(self.M).T
         return out
 
 
@@ -216,11 +323,16 @@ class Rig(Owner):
     mix and go to: `girl.animate.set_pose(UP)`, `P.Act(girl, {.5: UP, 1.2: girl.rest})`."""
 
     def __init__(self, *, joints: Mapping[str, Sequence[float]], chains: Mapping[str, str | Sequence[str]] | None = None,
-                 sides: Iterable[str] = (), profile: str | None = None, key: str | None = None):
+                 sides: Iterable[str] = (), profile: str | None = None, sole: Sole | None = None, key: str | None = None):
         self.skeleton = Skeleton(joints, chains, sides, profile=profile)
         self._controls = Controls(self.skeleton)
-        self._values: dict = {}  # a control's value, for those something has been said of
+        self._said: dict = {}  # a control's value, for those something has been said of
         self._columns: dict = {}  # a chain's way of bending, and the values its parts bend by
+        self._steps: dict[str, ValueTracker] = {}  # a walk's numbers, those that any walk of it has moved
+        self._hands: dict[str, tuple] = {}  # a hand's or a foot's reach: how much, and its goals (where, the share, a point's own value)
+        self._bends: dict[str, int | None] = {}
+        self._walks: list = []  # its walks as they were written (`acting.Walk`)
+        self._sole, self._limbs = sole, None
         self._joints: dict[str, Joint] = {}
         super().__init__(GroupNode(key=key, type_name="Rig"))
         for n in self.skeleton.order:
@@ -238,7 +350,15 @@ class Rig(Owner):
 
     def _copied(self) -> None:
         super()._copied()
+        if SHADOW[0]:  # it stands for the figure where the script is, and what it says is read from the figure's own values
+            for j in self._joints.values():
+                j._parents[id(self)] = weakref.ref(self)
+            return
         self._bind()
+        for m in self._submobjects:
+            for h in m.get_family():
+                if (b := h.__dict__.get("_bent")) is not None:
+                    h._bent = Bent(self, b.chain, b.M, b.t)
         self._unsettled = True
 
     def __getitem__(self, name):
@@ -279,7 +399,7 @@ class Rig(Owner):
         for m in parts:
             for h in m.get_family():
                 if h.node is not None and h._has_own_points() and not h._owns_members():
-                    self._bend(h, way, values)
+                    self._bend(h, on, way, values)
         return self
 
     def _joints_along(self, chain: str) -> tuple[str, ...]:
@@ -299,11 +419,16 @@ class Rig(Owner):
             got = self._columns[chain] = way, values
         return got
 
+    @property
+    def _itself(self) -> "Rig":
+        """The figure, of a view of it in an `.animate` chain: what it keeps is kept there."""
+        return self.__dict__.get("_real", self)
+
     def _own(self, value: ValueTracker) -> ValueTracker:
         self.trackers = (*self.trackers, value)
         return value
 
-    def _bend(self, path: VMobject, way, values: Sequence[ValueTracker]) -> None:
+    def _bend(self, path: VMobject, chain: str, way, values: Sequence[ValueTracker]) -> None:
         if type(path.node) is not Path or not isinstance(path, VMobject):
             raise TypeError(f"{path!r} can't bend along a chain: its outline is no plain path. Put it on a joint, which carries it whole")
         path._fold()
@@ -325,7 +450,7 @@ class Rig(Owner):
         node.terms = tuple(LinearPath._term(k, len(b.points), *term) for k, term in
                            enumerate([(outline_columns(local), AT_REST), (b.weights.astype(np.float32), pairs)]))
         node.pieces = node._cuts(b.pieces)
-        path._bent = Bent(way, M, t)
+        path._bent = Bent(self, chain, M, t)
 
     def _map_of(self, part) -> tuple[np.ndarray, np.ndarray]:
         """From a part's own coordinates to the figure's."""
@@ -354,9 +479,8 @@ class Rig(Owner):
         """The pose at this line, every control in numbers."""
         at = self._controls.value_at_rest
         out = {c: at(c) for c in self.rest}
-        if self._values:
-            out |= dict(zip(self._values, now([v.node.base("value")[0] if (s := _shadow(v)) is None else s for v in self._values.values()],
-                                              "the pose").tolist()))
+        if self._said:
+            out |= dict(zip(self._said, now([current_value(v) for v in self._said.values()], "the pose").tolist()))
         return Pose(out, self._controls)
 
     def set_pose(self, pose: Pose | Mapping) -> "Rig":
@@ -364,7 +488,7 @@ class Rig(Owner):
         pose = pose if isinstance(pose, Pose) else self.pose(pose)
         self._mine(pose)
         for c, v in pose.items():
-            if c in self._values or v != self._controls.value_at_rest(c):
+            if c in self._itself._said or v != self._controls.value_at_rest(c):
                 self._edit(self, c, lambda _, v=v: v)
         return self
 
@@ -374,9 +498,10 @@ class Rig(Owner):
 
     def _value(self, control) -> ValueTracker:
         """The value of a control, from the first time something is said of it."""
-        got = self._values.get(control)
+        self = self._itself
+        got = self._said.get(control)
         if got is None:
-            got = self._values[control] = self._own(ValueTracker(self._controls.value_at_rest(control)))
+            got = self._said[control] = self._own(ValueTracker(self._controls.value_at_rest(control)))
             self._unsettled = True
         return got
 
@@ -394,7 +519,7 @@ class Rig(Owner):
 
     def _settle(self) -> None:
         """The joints follow what has been said of the figure so far."""
-        real = self.__dict__.get("_real", self)
+        real = self._itself
         if not real._unsettled:
             return
         real._unsettled = False
@@ -413,11 +538,128 @@ class Rig(Owner):
             real.skeleton.placed(real._moves(), keep=keep)
 
     def _moves(self) -> Moves:
-        return Moves.said({c: v.node.read("value", 0) for c, v in self._values.items()})
+        """All that is said of the figure: its pose, a walk's numbers on it, and what its hands and feet reach for."""
+        read = lambda t, i=0: t.node.read("value", i)  # noqa: E731
+        out = Moves.said({c: read(v) for c, v in self._said.items()})
+        if self._steps:
+            limbs = self.limbs
+            out = out + limbs.said(limbs.still() | {n: read(v) for n, v in self._steps.items()})
+        held = {r.end: r for r in out.reaches}
+        for end, (much, goals) in self._hands.items():
+            to = self.skeleton.rest[end]
+            for there, share, _ in goals:  # each over those before it
+                to = tuple(a + (b - a) * read(share) for a, b in zip(to, there))
+            mine = Reach(end, to, weight=read(much), bend=self._bends.get(self._elbow(end), self._side(end)),
+                         turn=0.0 if self._limbs is not None and any(end == leg[2] for leg in self._limbs.legs) else None)
+            held[end] = mine if (walks := held.get(end)) is None else _both(walks, mine)
+        return Moves(out.turn, out.swing, out.stretch, out.shift, tuple(held.values()), out.at)
+
+    @property
+    def limbs(self) -> Limbs:
+        """Which of its chains are its legs, its arms and its back."""
+        if self._limbs is None:
+            self._limbs = Limbs(self.skeleton)
+        return self._limbs
+
+    def _step(self, name: str) -> ValueTracker:
+        got = self._steps.get(name)
+        if got is None:
+            got = self._steps[name] = self._own(ValueTracker(self.limbs.still()[name]))
+            self._unsettled = True
+        return got
+
+    # -- its hands and feet --------------------------------------------------------------
+    def _side(self, end: str):
+        """Where the elbow goes when nobody says: an arm's of a figure that faces us hangs, any other limb's stays on the side it
+        was drawn on."""
+        try:
+            arms = self.limbs.arms
+        except ValueError:
+            return None
+        s = self.skeleton
+        return hanging(s.side[end]) if not s.profile and any(end == a[2] for a in arms) else None
+
+    def _elbow(self, end: str) -> str | None:
+        """The joint that bends as `end` reaches."""
+        up = self.skeleton.parent.get(end)
+        return None if up is None or self.skeleton.parent[up] is None else up
+
+    def _hand(self, end: str) -> tuple:
+        got = self._hands.get(end)
+        if got is None:
+            Skeleton.solve(self.skeleton, reaches=[Reach(end, self.skeleton.rest[end])], m=np)  # which says why it can't
+            got = self._hands[end] = self._own(ValueTracker(0.0)), []
+            self._unsettled = True
+        return got
+
+    def _reach(self, via: Joint, target) -> None:
+        much, goals = self._hand(via.name)
+        seen = via._vs.view if is_view(via) else lambda t: t
+        p = target.get_center() if isinstance(target, Mobject) else as_point(target, "reach")
+        share, at = self._own(ValueTracker(0.0)), None
+        if any(isinstance(fold(v), X.Expr) and not _all_captured(v) for v in p[:2]):  # it stays on what it has come to
+            there = self._inwards(p, captured=False)
+        else:
+            at = self._own(_Pair(*self.skeleton.rest[via.name]))
+            seen(at).set_value(self._inwards(p, captured=is_view(via)))
+            there = at.node.read("value", 0), at.node.read("value", 1)
+        goals.append((there, share, at))
+        self._unsettled = True
+        seen(share).set_value(1.0)
+        seen(much).set_value(1.0)
+
+    def _release(self, via: Joint) -> None:
+        much, _ = self._hand(via.name)
+        (via._vs.view(much) if is_view(via) else much).set_value(0.0)
+
+    def _inwards(self, p, captured: bool) -> tuple:
+        """A point of the scene in the figure's coordinates: a plain one as the figure stands where it is said, or as the
+        animation that says it begins; one that follows something, on every frame."""
+        live = any(isinstance(fold(v), X.Expr) for v in p[:2])
+        if not (live or captured):
+            from palladion.mobject.membership import scene_affine
+
+            M, t = _place_of(self)
+            above = scene_affine(self)
+            if above is not None:
+                A, b = above
+                M, t = np.asarray(A, float)[:2, :2] @ M, np.asarray(A, float)[:2, :2] @ t + [float(v) for v in b[:2]]
+            return tuple(np.linalg.solve(M, np.asarray(p[:2], float) - t))
+        a, b, c, d, x, y = (self.node.read_world(i, captured=captured) for i in (0, 1, 4, 5, 12, 13))
+        dx, dy, det = p[0] - x, p[1] - y, a * d - b * c
+        return (d * dx - c * dy) / det, (a * dy - b * dx) / det
 
     def _hand_over(self) -> None:
         super()._hand_over()
         self._settle()
+
+
+def _both(walks: Reach, own: Reach) -> Reach:
+    """A foot that a walk holds on the ground and that somebody has reach for something: the one said last has it by how much it
+    reaches."""
+    much = 1 - (1 - walks.weight) * (1 - own.weight)
+    share = X.where(much > 1e-9, own.weight / X.maximum(much, 1e-9), 1.0)
+    mix = lambda a, b: a + (b - a) * share  # noqa: E731
+    return Reach(walks.end, tuple(mix(a, b) for a, b in zip(walks.to, own.to)), weight=much,
+                 bend=walks.bend if own.bend is None else mix(walks.bend, own.bend), soft=mix(walks.soft, own.soft),
+                 turn=walks.turn * (1 - share), cut=walks.cut)
+
+
+def _place_of(handle) -> tuple[np.ndarray, np.ndarray]:
+    """A handle's own transform at this line, in the plane."""
+    from palladion.mobject.frame import Frame
+    from palladion.timeline.script_state import current
+
+    state = current()
+    (a, off), = Frame((handle if state is None else state.state(handle)).node).map_groups([(_PROBE.copy(), _NONE3)])
+    A, b = _affine(a, off)
+    return np.asarray(A, float)[:2, :2], np.array([float(v) for v in b[:2]])
+
+
+def _all_captured(v) -> bool:
+    from palladion.timeline.presence import _read_targets
+
+    return all(t.captured for t in _read_targets([v]))
 
 
 def _taken(t: ValueTracker) -> bool:
@@ -426,11 +668,12 @@ def _taken(t: ValueTracker) -> bool:
     return current() is not None
 
 
-def _shadow(t):
+def current_value(t: ValueTracker):
+    """What a value is at this line, a number or what it follows."""
     from palladion.timeline.script_state import current
 
     state = current()
-    return None if state is None else state.state(t).node.base("value")[0]
+    return (t if state is None else state.state(t)).node.base("value")[0]
 
 
 __all__ = ["Rig", "Limb", "Joint"]

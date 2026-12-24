@@ -726,6 +726,8 @@ class AnimationBuilder(Animation):
                 if n is not own:
                     out.extend(c for c in v._paint_changes(self, index, count, n)
                                if (id(n), c.prop) not in written and c.prop in v._drawn_whole)
+        if (own := getattr(self.mobjects[0], "_recorded", None)) is not None:  # one that knows better how its values go
+            out = own(self, out)
         self._moved = moved(out)
         return out
 

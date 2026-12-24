@@ -94,7 +94,7 @@ class Cut:
             return record[key]
         if not t.captured:
             return None  # resolve live controls together, including those in captured boxes
-        h = self.handles.get(id(t.node))
+        h = self.handles.get(id(t.node)) or getattr(t.node, "_palladion_owner", None)  # an owner read for its place alone
         if h is None:
             raise _UNKNOWN
         start = self.state.state(h)
