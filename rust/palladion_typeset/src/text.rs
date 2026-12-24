@@ -1,12 +1,13 @@
-//! Plain text: set in a bundled family, optionally wrapped to a width; provenance is
-//! each glyph's byte range in the request's text.
+//! Plain text: set in a linked family or an author's own faces, optionally wrapped to a width;
+//! provenance is each glyph's byte range in the request's text.
 use kurbo::Affine;
 use typst::layout::{Frame, FrameItem, Point};
 use unicode_normalization::char::decompose_canonical;
 
+use crate::faces::{Family, Setting};
 use crate::frame::{self, Output};
 use crate::math::{MAX_SOURCE_BYTES, compile, page_setup};
-use crate::world::{self, EM_PT, TEXT_FAMILY};
+use crate::world::{self, EM_PT, MINUS, SANS, TEXT_FAMILY};
 use crate::{ErrorKind, NONE, TextRequest, TsError, Typeset};
 
 /// The form of a character Unicode decomposes as `<super>`, `<sub>` or `<fraction>`.
@@ -20,22 +21,24 @@ pub(crate) enum Script {
 /// A character `\text{}` sets from its decomposition (`script_char_in` for its face,
 /// Palladion Text).
 pub(crate) fn script_char(c: char) -> Option<(Script, &'static str)> {
-    script_char_in(c, TEXT_FAMILY)
+    script_char_in(c, &Setting::linked(TEXT_FAMILY))
 }
 
-/// A character text in `family` sets from its decomposition: its form and its base
+/// A character a text sets from its decomposition: its form and its base
 /// (for a fraction, numerator, U+2044 and denominator). The vulgar fractions ¼ ½ ¾ keep
 /// the face's own glyphs, and so does a letter or symbol in its own right (category Lo or
-/// So: ª º ™ ℠) that a face the family draws from covers (`world::covered`). Decomposing
+/// So: ª º ™ ℠) that a face the text draws from covers. Decomposing
 /// is the LaTeX faces' rule: another family draws every character it or a face it falls back
-/// to has, as Pango does, and decomposes only what none has.
-pub(crate) fn script_char_in(c: char, family: &str) -> Option<(Script, &'static str)> {
-    if matches!(c, '¼' | '½' | '¾') || (!world::is_latex_family(family) && world::covered(c, family)) {
-        return None;
-    }
+/// to has, as Pango does, and decomposes only what none has. An author's face decomposes what
+/// it lacks and has the base of: its own figure raised is of its design, a borrowed one isn't.
+fn script_char_in(c: char, setting: &Setting) -> Option<(Script, &'static str)> {
     let t = crate::script_chars_table::SCRIPT_CHARS;
     let (_, kind, base, keep) = t[t.binary_search_by_key(&c, |e| e.0).ok()?];
-    if keep && world::covered(c, family) {
+    let first = setting.first();
+    if matches!(first, Family::Own(..)) && !first.has(c) && base.chars().all(|b| b == '\u{2044}' || first.has(b)) {
+        return Some((kind, base));
+    }
+    if matches!(c, '¼' | '½' | '¾') || (keep || !setting.is_latex()) && setting.covers(c) {
         return None;
     }
     Some((kind, base))
@@ -97,11 +100,8 @@ struct Piece {
 
 /// The body that sets `text`: one string literal when no character is rewritten (the
 /// body text has always had), else literals between the calls that raise or lower the
-/// script characters' bases, with the pieces that map the document back to the source.
-fn body(text: &str, family: &str) -> (String, Option<Vec<Piece>>) {
-    if !text.chars().any(|c| script_char_in(c, family).is_some()) {
-        return (format!("#{}", literal(text)), None);
-    }
+/// script characters' bases; with the pieces that map the document back to the source.
+fn body(text: &str, setting: &Setting) -> (String, Vec<Piece>) {
     let mut out = String::new();
     let mut pieces = Vec::new();
     let lit = |out: &mut String, pieces: &mut Vec<Piece>, s: &str, src: (u32, u32), plain: bool| {
@@ -112,7 +112,7 @@ fn body(text: &str, family: &str) -> (String, Option<Vec<Piece>>) {
     };
     let mut run = 0;
     for (i, c) in text.char_indices() {
-        let Some((kind, base)) = script_char_in(c, family) else { continue };
+        let Some((kind, base)) = script_char_in(c, setting) else { continue };
         if run < i {
             lit(&mut out, &mut pieces, &text[run..i], (run as u32, i as u32), true);
         }
@@ -131,55 +131,48 @@ fn body(text: &str, family: &str) -> (String, Option<Vec<Piece>>) {
     if run < text.len() {
         lit(&mut out, &mut pieces, &text[run..], (run as u32, text.len() as u32), true);
     }
-    (out, Some(pieces))
+    (out, pieces)
 }
 
-/// The linked family a request is set in.
-fn family(t: &TextRequest) -> Result<&'static str, TsError> {
-    let Some(name) = t.family.filter(|f| !f.is_empty()) else { return Ok(TEXT_FAMILY) };
-    world::resolve(name).ok_or_else(|| {
-        let linked: Vec<&str> = world::families().collect();
-        TsError::new(ErrorKind::Invalid, format!("no bundled font family {name:?}; there are {}", linked.join(", ")))
-    })
+fn setting(t: &TextRequest) -> Result<Setting, TsError> {
+    Setting::parse(t.family.unwrap_or("")).map_err(|e| TsError::new(ErrorKind::Invalid, e))
 }
 
-/// Typst's `font` argument for `text` in `family`: a LaTeX family by its name (Typst's own
-/// fallback, among its world's two faces), another as the list of families it takes its
-/// characters from, and nothing past them.
+/// A letter of a script written from right to left.
+fn is_leftward(c: char) -> bool {
+    matches!(c, '\u{590}'..='\u{8ff}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{feff}' | '\u{10800}'..='\u{10fff}' | '\u{1e800}'..='\u{1efff}')
+        && c.is_alphabetic()
+}
+
+/// Typst's `font` argument for `text`: a LaTeX family by its name (Typst's own fallback, among
+/// its world's two faces), another setting as the list of families it takes its characters
+/// from, and nothing past them.
 ///
 /// Bold text takes operators and relations from Noto Sans Mono's bold before the maths face,
 /// which has one weight. Its arrows it doesn't, since they are small to fit a cell.
-fn fonts(family: &str, weight: u16, italic: bool, text: &str) -> String {
-    if world::is_latex_family(family) {
-        return format!("\"{family}\"");
+fn fonts(setting: &Setting, weight: u16, italic: bool, text: &str) -> String {
+    let first = setting.first().name();
+    if setting.is_latex() {
+        return format!("\"{first}\"");
     }
-    let mut list = vec![entry(family, italic, text)];
-    if family != SANS {
-        list.push(entry(SANS, italic, text));
-    }
+    let lends = |name: &'static str| (!setting.families.iter().any(|f| f.name() == name)).then_some(Family::Linked(name));
+    let entry = |f: &Family| entry(f, setting, italic, text);
+    let mut list: Vec<String> = setting.families.iter().map(entry).collect();
+    list.extend(lends(SANS).as_ref().map(entry));
     // 550 is where Typst goes from a family's 400 to its 700
     let mono = |c: &char| {
         (weight > 550 && ('\u{2200}'..='\u{22ff}').contains(c) || *c == MINUS)
             && world::own_glyph(*c, world::MONO_FAMILY)
-            && !draws(SANS, italic, *c)
+            && !Family::Linked(SANS).draws(*c, italic)
     };
     if let Some(class) = class(text.chars().filter(mono)) {
         list.push(format!("(name: \"{}\", covers: regex(\"[{class}]\"))", world::MONO_FAMILY));
     }
-    list.extend(world::FALLBACK.into_iter().filter(|f| ![family, SANS].contains(f)).map(|f| entry(f, italic, text)));
+    list.extend(world::FALLBACK.into_iter().filter(|f| *f != SANS).filter_map(lends).map(|f| entry(&f)));
     // Typst draws the empty box, which is how a character no face has is found out, only in a
     // family without `covers`
-    list.push(format!("\"{family}\""));
+    list.push(format!("\"{first}\""));
     format!("({}), fallback: false", list.join(", "))
-}
-
-const SANS: &str = world::FALLBACK[0];
-const MINUS: char = '\u{2212}';
-
-/// Whether `family` has a character, but for the minus sign of Noto Sans's two italics, which
-/// has the hyphen's outline there.
-fn draws(family: &str, italic: bool, c: char) -> bool {
-    world::own_glyph(c, family) && !(italic && c == MINUS && family == SANS)
 }
 
 /// A family in a font list. Shaping draws a character the family lacks from the characters
@@ -187,16 +180,16 @@ fn draws(family: &str, italic: bool, c: char) -> bool {
 /// it. Where another family of the list has the character whole, it is left to that one. Only
 /// characters `text` has are named, since Typst compiles the pattern with each document
 /// (about 0.3 ms).
-fn entry(family: &str, italic: bool, text: &str) -> String {
+fn entry(family: &Family, setting: &Setting, italic: bool, text: &str) -> String {
     let left_out = |c: char| {
         let mut parts = 0;
         decompose_canonical(c, |_| parts += 1);
-        let has = world::own_glyph(c, family);
-        !draws(family, italic, c) && (has || parts > 1 && world::covered(c, family))
+        !family.draws(c, italic) && (family.has(c) || parts > 1 && setting.covers(c))
     };
+    let name = family.name();
     match class(text.chars().filter(|&c| !c.is_ascii() && left_out(c))) {
-        Some(left) => format!("(name: \"{family}\", covers: regex(\"[^{left}]\"))"),
-        None => format!("\"{family}\""),
+        Some(left) => format!("(name: \"{name}\", covers: regex(\"[^{left}]\"))"),
+        None => format!("\"{name}\""),
     }
 }
 
@@ -207,20 +200,19 @@ fn class(chars: impl Iterator<Item = char>) -> Option<String> {
     (!class.is_empty()).then_some(class)
 }
 
-fn document(t: &TextRequest, wrap: Option<f64>) -> Result<(String, Option<Vec<Piece>>), TsError> {
+fn document(t: &TextRequest, setting: &Setting, wrap: Option<f64>) -> Result<(String, Vec<Piece>), TsError> {
     if t.text.len() > MAX_SOURCE_BYTES {
         return Err(TsError::new(
             ErrorKind::Limit,
             format!("text is {} bytes; the limit is {MAX_SOURCE_BYTES}", t.text.len()),
         ));
     }
-    let family = family(t)?;
     let weight = if t.weight == 0 { 400 } else { t.weight };
-    if !(100..=900).contains(&weight) {
-        return Err(TsError::new(ErrorKind::Invalid, format!("weight {weight} is outside 100-900")));
+    if !(1..=1000).contains(&weight) {
+        return Err(TsError::new(ErrorKind::Invalid, format!("weight {weight} is outside 1-1000")));
     }
     let style = if t.italic { "italic" } else { "normal" };
-    let (body, mut pieces) = body(t.text, family);
+    let (body, mut pieces) = body(t.text, setting);
     let wrap = match wrap {
         // zero is a layout's min-content measure: every break taken
         Some(w) if w.is_finite() && w >= 0.0 => Some(w),
@@ -242,19 +234,31 @@ fn document(t: &TextRequest, wrap: Option<f64>) -> Result<(String, Option<Vec<Pi
     // LaTeX ones states its top edge as its own cap height, so a line drawn wholly from a
     // face it borrows from is as tall, and the leading that makes the gap. The LaTeX faces
     // keep the document's.
-    let lines = match world::cap_height(family) {
-        Some(cap) if !world::is_latex_family(family) => {
-            format!("#set text(top-edge: {cap}em)\n#set par(leading: {}em)\n", MANIM_LINE_GAP - cap)
-        }
-        _ => String::new(),
-    };
+    let mut more = String::new();
+    if setting.line_height.is_some() || !setting.is_latex() {
+        let cap = setting.cap_height();
+        let height = setting.line_height.unwrap_or(MANIM_LINE_GAP);
+        more = format!("#set text(top-edge: {cap}em)\n#set par(leading: {}em)\n", height - cap);
+    }
+    if !setting.features.is_empty() {
+        let on: Vec<String> = setting.features.iter().map(|(tag, v)| format!("\"{tag}\": {v}")).collect();
+        more.push_str(&format!("#set text(features: ({}))\n", on.join(", ")));
+    }
+    if !setting.axes.is_empty() {
+        let at: Vec<String> = setting.axes.iter().map(|(tag, v)| format!("\"{tag}\": {v:?}")).collect();
+        more.push_str(&format!("#set text(variations: ({}))\n", at.join(", ")));
+    }
+    // its direction is that of its first letter, as Pango takes it and Unicode advises (UAX 9, P2)
+    if t.text.chars().find(|c| c.is_alphabetic()).is_some_and(is_leftward) {
+        more.push_str("#set text(dir: rtl)\n");
+    }
     let head = format!(
-        "{}#set smartquote(enabled: false)\n#set text(font: {}, weight: {weight}, style: \"{style}\")\n{lines}",
+        "{}#set smartquote(enabled: false)\n#set text(font: {}, weight: {weight}, style: \"{style}\")\n{more}",
         page_setup(),
-        fonts(family, weight, t.italic, t.text)
+        fonts(setting, weight, t.italic, t.text)
     );
     let at = head.len() + placed.find(&body).expect("the body is placed");
-    for p in pieces.iter_mut().flatten() {
+    for p in &mut pieces {
         p.doc = p.doc.start + at..p.doc.end + at;
     }
     Ok((format!("{head}{placed}\n"), pieces))
@@ -295,63 +299,54 @@ pub(crate) fn typeset(t: &TextRequest) -> Result<Typeset, TsError> {
 
 /// Typeset text at a wrap width in em (`None`: unwrapped).
 pub(crate) fn typeset_at(t: &TextRequest, wrap: Option<f64>) -> Result<Typeset, TsError> {
-    let (doc, pieces) = document(t, wrap)?;
-    let w = world::shared().text_world(family(t)?, doc);
+    let setting = setting(t)?;
+    let (doc, pieces) = document(t, &setting, wrap)?;
+    let leftward = t.text.chars().any(is_leftward);
+    let w = world::shared().text_world(&setting, doc);
     let doc = compile(&w)?;
     let page = &doc.pages()[0].frame;
     let mut first = None;
     let mut right = 0.0f64;
     metrics(page, Point::zero(), &mut first, &mut right);
-    if pieces.is_some() {
-        // a raised script's run is not the first line's baseline: the box or block that
-        // holds the text states that line's
-        let held = page.items().find_map(|(p, it)| if let FrameItem::Group(g) = it { Some((p, g)) } else { None });
-        if let Some((p, g)) = held.filter(|(_, g)| g.frame.has_baseline()) {
-            first = Some((p.y + g.frame.baseline()).to_pt());
+    // The highest run is not on the first line's baseline where it is a raised script, or a mark
+    // that its face stands over a letter or over another mark: the box or block that holds the text
+    // states that line's.
+    let held = page.items().find_map(|(p, it)| if let FrameItem::Group(g) = it { Some((p, g)) } else { None });
+    if let Some((p, g)) = held.filter(|(_, g)| g.frame.has_baseline()) {
+        let line = (p.y + g.frame.baseline()).to_pt();
+        if pieces.iter().any(|p| !p.plain) || first.is_none_or(|y| (y - line).abs() > 1e-6) {
+            first = Some(line);
         }
     }
     let base = first.unwrap_or(0.0);
     let origin = Point::new(typst::layout::Abs::zero(), typst::layout::Abs::pt(base));
     let mut raw = Vec::new();
-    frame::collect(page, Affine::IDENTITY, &Output { origin, em: EM_PT, tex: false }, &mut raw)?;
+    frame::collect(page, Affine::IDENTITY, &Output { origin, em: EM_PT, tex: false }, &mut raw).map_err(|e| match setting.files() {
+        // a face of the author's is named, since another file may have the character
+        Some(files) => TsError { message: e.message.replacen("no linked font", &format!("neither {files} nor a linked font"), 1), ..e },
+        None => e,
+    })?;
     let height = page.height().to_pt();
     let mut ts = Typeset::new(right / EM_PT, base / EM_PT, (height - base) / EM_PT);
-    if let Some(pieces) = pieces {
-        // a glyph's span names the literal it was set from, and its place in that text
-        let spans = crate::math::span_table(&w);
-        let by_doc: std::collections::HashMap<_, _> = pieces.iter().map(|p| (p.doc.clone(), p)).collect();
-        for item in raw {
-            let source = spans.get(&item.span).and_then(|r| by_doc.get(r)).map(|p| {
-                if p.plain {
-                    let s = p.src.0 + u32::from(item.span_off);
-                    (s, (s + item.text_range.len() as u32).min(p.src.1))
-                } else {
-                    p.src
-                }
-            });
-            ts.push(item, NONE, source);
-        }
-        return Ok(ts);
-    }
-    // Each text run is a contiguous slice of the source, in reading order.
-    let mut cursor = 0usize;
-    let mut run_start: Option<(u32, usize)> = None; // (run, its offset in the source)
-    let src = t.text;
-    for item in raw {
-        let text = item.run_text.clone();
-        let key = item.run_id;
-        let base = match run_start {
-            Some((k, b)) if k == key => Some(b),
-            _ => {
-                let found = src.get(cursor..).and_then(|rest| rest.find(&*text)).map(|p| cursor + p);
-                if let Some(b) = found {
-                    cursor = b + text.len();
-                }
-                run_start = found.map(|b| (key, b));
-                found
+    // a glyph's span names the literal it was set from, and its place in that text
+    let spans = crate::math::span_table(&w);
+    let by_doc: std::collections::HashMap<_, _> = pieces.iter().map(|p| (p.doc.clone(), p)).collect();
+    let mut placed: Vec<_> = raw.into_iter().map(|item| {
+        let source = spans.get(&item.span).and_then(|r| by_doc.get(r)).map(|p| {
+            if p.plain {
+                let s = p.src.0 + u32::from(item.span_off);
+                (s, (s + item.text_range.len() as u32).min(p.src.1))
+            } else {
+                p.src
             }
-        };
-        let source = base.map(|b| ((b + item.text_range.start) as u32, (b + item.text_range.end) as u32));
+        });
+        (item, source)
+    }).collect();
+    if leftward {
+        // in the order it is read, not the one its runs stand in from left to right
+        placed.sort_by_key(|(_, source)| source.map_or(u32::MAX, |s| s.0));
+    }
+    for (item, source) in placed {
         ts.push(item, NONE, source);
     }
     Ok(ts)
