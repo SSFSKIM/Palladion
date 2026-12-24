@@ -239,6 +239,7 @@ Fragment plan(std::span<const NodeShape> shapes, const PlanContext& pc, const Op
   p.uses = {{SlotRef::own(Report), gpu::Access::Read, stage}, {SlotRef::own(Found), gpu::Access::Write, stage}};
   f.passes.push_back(std::move(p));
   f.judged = {{"front passes", {Found}}};
+  f.abreast = what == What::Step;  // a shutter's steps; of layers the scratch of one serves the next (layer_sizes)
   if (layer) plan_pack(f, pc, folds);
   if (several)
     for (PassTemplate& each : f.passes) {

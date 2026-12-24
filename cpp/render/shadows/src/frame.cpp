@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <iterator>
 #include <numbers>
 #include <stdexcept>
 #include <string>
@@ -94,10 +95,10 @@ void put_lamps(const scene::FrameDescription& d, const Asked& a, Frame& f) {
   for (std::uint32_t m = 1; m < kMoments; ++m) f.turning |= std::memcmp(f.lamp[m], f.lamp[0], sizeof(CastLamp) * a.lamps.size()) != 0;
 }
 
-void put_points(std::uint32_t shared, Frame& f) {
-  const std::uint32_t(*from)[5] = shared == 2 ? kPoints2 : kPoints4;
+static_assert(std::size(kPoints4) == kPoints);
+void put_points(Frame& f) {
   for (std::uint32_t k = 0; k < kPoints; ++k) {
-    const std::uint32_t(&p)[5] = from[k % (64 * shared)];
+    const std::uint32_t(&p)[5] = kPoints4[k];
     const auto part = [&](int i) { return float(double(p[i]) / (1 << 24)); };
     CastPoint c{};
     c.lamp[0] = 2 * part(0) - 1, c.lamp[1] = 2 * part(1) - 1;
