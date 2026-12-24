@@ -152,6 +152,11 @@ struct Camera {
   double height = 1;  // of what it sees: at distance 1 in perspective, else in metres
   double near = 0, far = 1e300;
   double ev100 = 0;
+  // A perspective camera's lens: an even round disc about the eye, `aperture` across (0: a point), parallel to the
+  // picture, through which what is `focus` ahead, along the axis, is sharp. The picture is moved by `shift`, as shares of
+  // its height, to the right and up.
+  double aperture = 0, focus = 1;
+  std::array<double, 2> shift{};
   double exposure() const { return 1 / (1.2 * std::exp2(ev100)); }
 };
 

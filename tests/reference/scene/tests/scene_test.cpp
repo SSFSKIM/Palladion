@@ -817,6 +817,31 @@ TEST(ExactScene, AnOverlayThatChangesWithinTheShutter) {
               (over(pbr_neutral(glow), thin) + over(pbr_neutral(glow), thick) + over(pbr_neutral(dim), thin) + over(pbr_neutral(dim), thick)) * 0.25, "four runs", 0.01);
 }
 
+TEST(ExactScene, AThingOutOfFocus) {
+  // A half plane that shows its colour, seen through a lens: at x from its edge, as much of it as a chord cuts of the disc
+  // A K |z - s| / (z s) across. Before and behind the focus, and sharp in it; and the picture moved.
+  constexpr int n = 48;
+  for (const double z : {1.5, 2.0, 5.0})
+    for (const double shift : {0.0, 0.25}) {
+      World w;
+      w.camera.height = 0.005, w.camera.aperture = 0.3, w.camera.focus = 2, w.camera.near = 0.1, w.camera.shift = {shift, 0};
+      w.bodies = {quad("half", {-50, 0, -z}, {50, 0, 0}, {0, 50, 0})};
+      w.bodies[0].display_referred = true, w.bodies[0].color = {1, 1, 1};
+      const Stage stage(w, 1);
+      const Picture p = draw(stage, Look("none", ""), {.width = n, .height = 1, .threads = kThreads});
+      const double radius = 0.3 * 200 * std::fabs(z - 2) / (z * 2) / 2;  // in pixels, 200 of which are a metre at a metre
+      const auto left = [&](double x) {  // of the disc about x that lies left of 0
+        const double t = radius > 0 ? std::clamp(x / radius, -1.0, 1.0) : x < 0 ? -1 : 1;
+        return (std::acos(t) - t * std::sqrt(1 - t * t)) / kPi;
+      };
+      for (int i = 0; i < n; ++i) {
+        double want = 0;
+        for (int k = 0; k < 2000; ++k) want += left(i + (k + 0.5) / 2000 - n / 2.0 - shift) / 2000;
+        EXPECT_NEAR(double(p.value[std::size_t(i) * 3]) * 255, code(Vec{want, want, want}).x, 5 * double(p.error[std::size_t(i) * 3]) + 0.05) << z << ", " << i;
+      }
+    }
+}
+
 TEST(ExactScene, APixelOfPlaces) {
   // An upright edge at each sixteenth of a pixel: as many of the places as lie left of it, and each place once in a column
   // of its own among 4, 8, 16 and 64.

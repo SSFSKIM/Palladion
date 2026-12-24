@@ -599,10 +599,17 @@ void Stage::made_of(Spot& s, const Vec& n, const Vec& v, double metalness) const
 
 Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, const Search& search) const {
   const Camera& cam = world_.camera;
-  const double across = (2 * x - 1) * cam.height * aspect / 2, up = (1 - 2 * y) * cam.height / 2;
+  const double across = ((2 * x - 1) * aspect / 2 - cam.shift[0]) * cam.height, up = ((1 - 2 * y) / 2 - cam.shift[1]) * cam.height;
   // `along` advances by 1 in depth, so that distances on the ray are depths.
-  const Ray ray = cam.perspective ? Ray{cam.place.at, cam.place.direction({across, up, -1})}
+  Ray ray = cam.perspective ? Ray{cam.place.at, cam.place.direction({across, up, -1})}
                                   : Ray{cam.place.point({across, up, 0}), cam.place.direction({0, 0, -1})};
+  std::uint32_t pair = 2;
+  if (cam.perspective && cam.aperture > 0) {
+    const Pair p = point.pair(pair++);
+    const double r = std::sqrt(p.a) * cam.aperture / 2, turn = 2 * kPi * p.b, focus = std::max(cam.focus, cam.near);
+    const Vec off = cam.place.direction({r * std::cos(turn), r * std::sin(turn), 0});
+    ray = {ray.from + off, ray.along - off / focus};
+  }
   ++rays();
   // All that the ray meets as far as the nearest opaque thing, and then in order of depth. At one depth, as far as
   // rounding tells, the later node is on top.
@@ -648,7 +655,6 @@ Stage::Seen Stage::see(double x, double y, double aspect, const Point& point, co
   Seen out;
   double left = 1;
   const Vec v = -unit(ray.along);
-  std::uint32_t pair = 2;
   for (const Met& m : met) {
     double opacity = 1;
     bool display;
