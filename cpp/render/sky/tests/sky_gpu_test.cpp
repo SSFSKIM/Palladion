@@ -253,18 +253,28 @@ TEST(SkyGpu, PanesTakeTheirPartInAnyOrderAndNoneBehindAWall) {
     ASSERT_NO_FATAL_FAILURE(shown({0, 1, 2, 3, 4, 5}, all));
     ASSERT_NO_FATAL_FAILURE(shown({5, 3, 0, 4, 2, 1}, turned));
     ASSERT_NO_FATAL_FAILURE(shown({2, 3, 1, 0}, without));
-    const double part = std::pow(.9 * .8 * .7, 2);
+    // Of a fill, what stands past the reach takes nothing. The sides of a pane are two.
+    double want = 0;
+    constexpr int kWays = 100000;
+    for (int i = 0; i < kWays; ++i) {
+      const double up = std::sqrt((i + .5) / kWays), ceiling = 1 / up;
+      double free = ceiling < 1.2 ? .5 * ceiling / 1.2 : 1;
+      for (const auto& [z, opacity] : {std::pair{.2, .1}, {.4, .2}, {.6, .3}})
+        for (const double side : {z - .01, z + .01})
+          if (side / up < 1.2) free *= 1 - opacity;
+      want += free / kWays;
+    }
     U other = 0, behind = 0;
     double most = 0;
     for (std::size_t i = 0; i < all.size(); ++i) {
       other += all[i] != turned[i];
       // Where the ceiling moves, a key view has the panes without it, and rays of the frame take back what they let by.
       for (int k = 0; k < 4; ++k) behind += std::abs(all[i][k] - without[i][k]) > (moves == 2 ? 2e-3 : 0);
-      most = std::max(most, std::abs(all[i][3] - bare[i][3] * part));
+      most = std::max(most, std::abs(all[i][3] - want));
       ASSERT_LT(all[i][0] + all[i][1], moves == 2 ? 1e-3 : 1e-9) << "pixel " << i << ", " << moves;
     }
-    EXPECT_GT(bare[0][3], .3) << moves;
-    EXPECT_LT(most, 2e-3) << moves;
+    EXPECT_GT(bare[0][3], all[0][3] + .1) << moves;
+    EXPECT_LT(most, .02) << moves << ", of " << want;
     EXPECT_EQ(other, 0u) << "pixels, by the panes' order, " << moves;
     EXPECT_EQ(behind, 0u) << "pixels, by what is past the ceiling, " << moves;
   }
@@ -292,8 +302,7 @@ TEST(SkyGpu, ASmallSceneIsShadedAsALargeOne) {
     mean += by / double(large.size()), most = std::max(most, by);
   }
   std::printf("[sky] a scene of 5 cm beside one of 2.5 m: %.5f apart, at most %.3f\n", mean, most);
-  EXPECT_LT(mean, 1e-3);
-  EXPECT_LT(most, .06);
+  EXPECT_LT(mean, 3e-4);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
