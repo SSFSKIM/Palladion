@@ -6,6 +6,7 @@
 #include <limits>
 
 #include "field_rule.h"
+#include "palladion/eval/time.h"
 
 namespace palladion::eval {
 
@@ -61,6 +62,11 @@ std::optional<Sloped> over(const Sloped& a, const Sloped& b) {
 GridField::GridField(const S::SampledField& f, const PackageResources& resources) : rows_(f, resources), flow_(f.flow()) {
   for (const S::FieldAxis* a : *f.axes()) axes_.push_back({a->count(), a->past(), a->first(), a->step()});
   for (const S::Column* c : *f.columns()) columns_.push_back({c->kind(), c->width(), c->rate()});
+}
+
+std::shared_ptr<const GridField> grid_field(const S::SampledField& field, const PackageResources& resources) {
+  if (!field_well_formed(field) || !field_data_problem(field, resources).empty()) return nullptr;
+  return std::make_shared<const GridField>(field, resources);
 }
 
 std::uint32_t GridField::Axis::within(double i) const {

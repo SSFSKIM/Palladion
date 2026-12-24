@@ -35,6 +35,8 @@ std::string table_data_problem(const schema::Table& table, const PackageResource
 
 /// Every SampledField node by what it says of itself (FIELD_INVALID), as check_tables does.
 bool check_fields(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
+/// Whether one field's record is one that check_fields passes; its numbers are field_data_problem's.
+bool field_well_formed(const schema::SampledField& field);
 /// What is wrong with the resources of one, the first thing found; empty for none.
 std::string field_data_problem(const schema::SampledField& field, const PackageResources& resources);
 /// How many places its grid has: the product of its axes' counts.

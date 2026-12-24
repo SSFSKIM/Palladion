@@ -10,6 +10,7 @@
 #include <string_view>
 #include <type_traits>
 
+#include "palladion/eval/fields.h"
 #include "palladion/eval/time.h"
 
 namespace palladion::eval {
@@ -226,6 +227,52 @@ float half_value(std::uint16_t h) {
   return std::bit_cast<float>(sign | (e == 31 ? 255u : e + 112u) << 23 | f << 13);
 }
 
+namespace {
+/// Tells each way in which a field's record is not one that a grid can be read from.
+template <class Wrong>
+void each_field_problem(const S::SampledField& f, const Wrong& wrong) {
+  const std::uint32_t axes = size_of(f.axes());
+  if (axes < 1 || axes > 3) {
+    wrong("has " + std::to_string(axes) + " axes; a grid has 1 to 3");
+    return;
+  }
+  std::uint64_t whole = 1;
+  for (std::uint32_t a = 0; a < axes; ++a) {
+    const S::FieldAxis& x = *f.axes()->Get(a);
+    const std::string at = "has axis " + std::to_string(a) + " ";
+    if (x.count() == 0) wrong(at + "with no sample");
+    if (!std::isfinite(x.first()) || !std::isfinite(x.step()) || x.step() == 0)
+      wrong(at + "from " + std::to_string(x.first()) + " in steps of " + std::to_string(x.step()) + "; both are finite, and a step is not 0");
+    if (x.past() > S::Spread::MAX) wrong(at + "that goes on in an unknown way past its ends");
+    whole = std::min<std::uint64_t>(whole * x.count(), std::uint64_t(1) << 40);
+  }
+  if (whole > kMostPlaces) wrong("has " + std::to_string(whole) + " places; a grid has 2^30 at the most");
+  if (!size_of(f.columns())) wrong("has no column");
+  check_columns(f.columns(), f.samples(), f.sample_step(), wrong);
+  const S::Column* flow = f.flow() < size_of(f.columns()) ? f.columns()->Get(f.flow()) : nullptr;
+  if (f.flow() != kNone && (!flow || flow->source() != S::ColumnSource::Sampled || flow->kind() != S::ColumnKind::Number || flow->width() != axes))
+    wrong("has a flow, " + (flow ? column_name(*f.columns(), f.flow()) : "column " + std::to_string(f.flow())) + ", that is no sampled Number " + std::to_string(axes) +
+          " wide, as many as it has axes");
+  for (std::uint32_t c = 0; c < size_of(f.columns()); ++c) {
+    const S::Column& x = *f.columns()->Get(c);
+    const auto bad = [&](const std::string& what) { wrong("has " + column_name(*f.columns(), c) + ", " + what); };
+    if (x.source() == S::ColumnSource::Formula) bad("a formula, which a grid's columns are not: a surface or a shader works it out from the field");
+    if (x.kind() == S::ColumnKind::Place || x.kind() == S::ColumnKind::Turn)
+      bad("a " + std::string(S::EnumNameColumnKind(x.kind())) + "; a grid holds Numbers, Colors, Lights and Wholes");
+    if (x.rate() != kNone && f.flow() != kNone) bad("which has a rate beside the field's flow: it is followed along the one or the other");
+  }
+  for (std::uint32_t e = 0; e < size_of(f.samples()); ++e)
+    if (f.samples()->Get(e)->rows()) wrong("has samples[" + std::to_string(e) + "] of some places only; a grid's have every one");
+}
+
+}  // namespace
+
+bool field_well_formed(const S::SampledField& f) {
+  bool ok = true;
+  each_field_problem(f, [&](const std::string&) { ok = false; });
+  return ok;
+}
+
 bool check_fields(const S::ScenePackage& pkg, ir::Diagnostics& d) {
   const S::Composition* comp = pkg.composition();
   const auto* nodes = comp ? comp->nodes() : nullptr;
@@ -240,38 +287,7 @@ bool check_fields(const S::ScenePackage& pkg, ir::Diagnostics& d) {
       wrong("lies under a SampledField, which holds nothing");
     const S::SampledField* f = n.kind_as_SampledField();
     if (!f) continue;
-    const std::uint32_t axes = size_of(f->axes());
-    if (axes < 1 || axes > 3) {
-      wrong("has " + std::to_string(axes) + " axes; a grid has 1 to 3");
-      continue;
-    }
-    std::uint64_t whole = 1;
-    for (std::uint32_t a = 0; a < axes; ++a) {
-      const S::FieldAxis& x = *f->axes()->Get(a);
-      const std::string at = "has axis " + std::to_string(a) + " ";
-      if (x.count() == 0) wrong(at + "with no sample");
-      if (!std::isfinite(x.first()) || !std::isfinite(x.step()) || x.step() == 0)
-        wrong(at + "from " + std::to_string(x.first()) + " in steps of " + std::to_string(x.step()) + "; both are finite, and a step is not 0");
-      if (x.past() > S::Spread::MAX) wrong(at + "that goes on in an unknown way past its ends");
-      whole = std::min<std::uint64_t>(whole * x.count(), std::uint64_t(1) << 40);
-    }
-    if (whole > kMostPlaces) wrong("has " + std::to_string(whole) + " places; a grid has 2^30 at the most");
-    if (!size_of(f->columns())) wrong("has no column");
-    check_columns(f->columns(), f->samples(), f->sample_step(), wrong);
-    const S::Column* flow = f->flow() < size_of(f->columns()) ? f->columns()->Get(f->flow()) : nullptr;
-    if (f->flow() != kNone && (!flow || flow->source() != S::ColumnSource::Sampled || flow->kind() != S::ColumnKind::Number || flow->width() != axes))
-      wrong("has a flow, " + (flow ? column_name(*f->columns(), f->flow()) : "column " + std::to_string(f->flow())) + ", that is no sampled Number " + std::to_string(axes) +
-            " wide, as many as it has axes");
-    for (std::uint32_t c = 0; c < size_of(f->columns()); ++c) {
-      const S::Column& x = *f->columns()->Get(c);
-      const auto bad = [&](const std::string& what) { wrong("has " + column_name(*f->columns(), c) + ", " + what); };
-      if (x.source() == S::ColumnSource::Formula) bad("a formula, which a grid's columns are not: a surface or a shader works it out from the field");
-      if (x.kind() == S::ColumnKind::Place || x.kind() == S::ColumnKind::Turn)
-        bad("a " + std::string(S::EnumNameColumnKind(x.kind())) + "; a grid holds Numbers, Colors, Lights and Wholes");
-      if (x.rate() != kNone && f->flow() != kNone) bad("which has a rate beside the field's flow: it is followed along the one or the other");
-    }
-    for (std::uint32_t e = 0; e < size_of(f->samples()); ++e)
-      if (f->samples()->Get(e)->rows()) wrong("has samples[" + std::to_string(e) + "] of some places only; a grid's have every one");
+    each_field_problem(*f, wrong);
   }
   return ok;
 }
