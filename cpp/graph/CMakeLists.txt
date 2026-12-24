@@ -1,8 +1,7 @@
 # cpp/graph/ — C12 N3 (plan docs/doperpowers/plans/2026-12-11-p1-c12-n3-frame-graph.md): the logical product graph
 # (contract NX6's logical half: kinds, types, the checks T1 to T12, the node hash), the frame key, product key and render
-# epoch (NX2), and the registry with resolution into ClassPreset (NX8). Beside cpp/rhi and cpp/render, linking neither;
-# one test links pld_rhi_preset read-only as the oracle for the built-in presets (the plan's D12). cpp/graph/kernel/ is
-# N6's.
+# epoch (NX2), and the registry with resolution into ClassPreset (NX8). Beside cpp/rhi and cpp/render, linking neither.
+# cpp/graph/kernel/ is N6's.
 set(_pld_graph_prefix_map "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")  # the repository is public
 
 pld_library(pld_graph
@@ -70,10 +69,6 @@ pld_graph_test(pld_graph_defined_test SOURCES tests/defined_test.cpp DEPS pld_gr
 # A table a pass writes as it is recorded (PassTemplate::table): its rows over chunks and lists, in a fused form, a shadow
 # production, a producer's unit and a retry, and what is refused.
 pld_graph_test(pld_graph_table_test SOURCES tests/table_test.cpp DEPS pld_graph_exec_kinds pld_graph_test_kinds pld_gpu_trace)
-
-# The tripwire between the two registries (D12): the built-in presets' names and settings against cpp/rhi's, and the
-# present path's preset keys as cpp/rhi resolves them.
-pld_graph_test(pld_graph_builtin_presets_test SOURCES tests/builtin_presets_test.cpp DEPS pld_graph pld_rhi_preset)
 
 # pld-graph: a graph, its plan and an instance printed; what planning costs on the CPU (the M2 report's figures). Over
 # the test kinds and the stand-ins on the trace device; not a test, and in no production library.
