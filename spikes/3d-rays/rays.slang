@@ -698,10 +698,12 @@ float4 weights(float f) {
     const float b = 1.0 - f;
     return float4(-0.5 * f * b * b, 1.0 + f * f * (1.5 * f - 2.5), 1.0 + b * b * (1.5 * b - 2.5), -0.5 * b * f * f);
 }
-void readAt(uint k, float2 at, uint below, inout Sum sum) {
+void readAt(uint k, float2 at, uint below, inout Sum sum, uint draw = kNone, float seen = 0.0) {
     const float2 low = floor(at - 0.5), f = at - 0.5 - low;
     const float4 wx = weights(f.x), wy = weights(f.y);
-    float4 o = 0.0, l = 0.0, oLow = 1e30, oHigh = -1e30, lLow = 1e30, lHigh = -1e30;
+    float4 o = 0.0, l = 0.0, oLow = 1e30, oHigh = -1e30, lLow = 1e30, lHigh = -1e30, oIn = 0.0, lIn = 0.0;
+    float in_ = 0.0;
+    uint out_ = 0u;
     for (uint j = 0; j < 16u; ++j) {
         const uint x = j & 3u, y = j >> 2u;
         const uint2 on = uint2(clamp(int2(low) - 1 + int2(x, y), int2(0), int2(S->width, S->height) - 1));
@@ -710,16 +712,26 @@ void readAt(uint k, float2 at, uint below, inout Sum sum) {
         else if (below == kNone || p.m->view[0].near[pixelNo(int2(on))].x == below || p.m->under[pixelNo(int2(on))].x == kNone) a = outO[on], b = outL[on];
         else a = each[on], b = each[on + uint2(S->width, 0u)];
         const float w = wx[x] * wy[y];
+#ifdef BYTHING
+        // What lies behind something is read without the pixels of that.
+        if (below == kNone && draw != kNone) {
+            const uint2 near = p.m->view[k].near[pixelNo(int2(on))];
+            if (near.x != draw && near.x != 0u && asfloat(near.y) < 0.99 * seen && (draw == 0u || p.m->slot[near.x - 1u] != p.m->slot[draw - 1u])) { ++out_; continue; }
+            const float v = max(w, 0.0);
+            oIn += v * a, lIn += v * b, in_ += v;
+        }
+#endif
         o += w * a, l += w * b;
         if ((x == 1u || x == 2u) && (y == 1u || y == 2u)) oLow = min(oLow, a), oHigh = max(oHigh, a), lLow = min(lLow, b), lHigh = max(lHigh, b);
     }
+    if (out_ != 0u && in_ > 1e-3) { sum.o += oIn.rgb / in_, sum.l += lIn.rgb / in_, sum.a += lIn.a / in_; return; }
     sum.o += clamp(o, oLow, oHigh).rgb;
     l = clamp(l, lLow, lHigh);
     sum.l += l.rgb, sum.a += l.a;
 }
-struct Found { float2 at; float depth; bool any; uint draw; };
+struct Found { float2 at; float depth; bool any; uint draw; float seen; };  // seen: how deep it is in the view
 Found follow(uint k, uint2* from, float2 x, float2 q, float t) {
-    Found o = { q, 0.0, false, 0u };
+    Found o = { q, 0.0, false, 0u, 0.0 };
     for (uint i = 0; i < 4u; ++i) {
         const int2 on = int2(floor(q));
         if (any(on < 0) || any(on >= int2(S->width, S->height))) return o;
@@ -727,22 +739,35 @@ Found follow(uint k, uint2* from, float2 x, float2 q, float t) {
         if (near.x == kNone) return o;
         const float3 p = near.x == 0u ? float3(q, 1e30) : later(k, near.x - 1u, asfloat(near.y), q, t);
         const float2 off = x - p.xy;
-        if (all(abs(off) < 0.75)) { o.draw = near.x, o.at = q + off, o.depth = p.z, o.any = true; return o; }
+        if (all(abs(off) < 0.75)) { o.draw = near.x, o.at = q + off, o.depth = p.z, o.any = true, o.seen = near.x == 0u ? 1e30 : asfloat(near.y); return o; }
         q += off;
     }
     return o;
 }
-#ifdef BYTHING
+// The nearest of what a view shows at x at the moment t, from every start that its tile lists and from the last one's.
+Found anything(uint k, uint2* from, Moves mv, float2 x, float t, inout float2 last) {
+    const float when = p.m->view[k].when;
+    Found best = { x, 1e31, false, 0u, 0.0 };
+    for (uint m = 0; m <= mv.n; ++m) {
+        const float2 q = x - (m == mv.n ? last : t < when ? (when - t) / when * mv.v[m].xy : (t - when) / (1.0 - when) * mv.v[m].zw);
+        if (best.any && all(abs(q - best.at) < 0.75)) continue;
+        const Found f = follow(k, from, x, q, t);
+        if (f.any && f.depth < best.depth) best = f;
+    }
+    if (best.any) last = x - best.at;
+    return best;
+}
 // Each thing that the tile lists by its own motion: it is seen where the read there touches a pixel of its own, and the
 // nearest is what one sees. So what creeps past something by less than a pixel has its place, too.
-Found lookIn(uint k, uint2* from, Moves mv, float2 x, float t, inout float2 last) {
+Found things(uint k, uint2* from, Moves mv, float2 x, float t, inout float2 last) {
     const float when = p.m->view[k].when;
-    Found best = { x, 1e31, false, 0u };
+    Found best = { x, 1e31, false, 0u, 0.0 };
     for (uint m = 0; m < mv.n; ++m) {
         float2 d = t < when ? (when - t) / when * mv.v[m].xy : (t - when) / (1.0 - when) * mv.v[m].zw;
         const uint of = mv.of[m];
-        Found f = { x, 0.0, false, 0u };
-        for (uint i = 0; i < 4u; ++i) {
+        Found f = { x, 0.0, false, 0u, 0.0 };
+        float2 lastR = 0.0, lastStep = 0.0;
+        for (uint i = 0; i < 6u; ++i) {
             const float2 q = x - d, low = floor(q - 0.5);
             float2 to = 0.0;
             float off = 1e30;
@@ -755,32 +780,36 @@ Found lookIn(uint k, uint2* from, Moves mv, float2 x, float t, inout float2 last
                 const float2 at = clamp(q, float2(on), float2(on) + 1.0);
                 const float3 y = near.x == 0u ? float3(at, 1e30) : later(k, near.x - 1u, asfloat(near.y), at, t);
                 const float e = distance(y.xy - at, d);
-                if (e < off) off = e, to = y.xy - at, f.depth = y.z, f.draw = near.x;
+                if (e < off) off = e, to = y.xy - at, f.depth = y.z, f.draw = near.x, f.seen = near.x == 0u ? 1e30 : asfloat(near.y);
             }
-            if (off == 1e30) { f.any = false; break; }
-            f.any = true, d = to;
-            if (off < 0.05) break;
+            f.any = off < 0.75;  // else it leads nowhere: what turns fast has more starts
+            if (off == 1e30 || off < 0.05) { if (f.any) d = to; break; }
+            // The way changes with the place on what turns: the last two reads tell how fast (Broyden's step, as the engine's).
+            const float2 r = to - d;
+            float2 step = r;
+            if (i != 0u) {
+                const float2 y = r - lastR;
+                const float dy = -dot(lastStep, y), dd = dot(lastStep, lastStep);
+                if (dy > 0.1 * dd) step = r + (lastStep + y) * (dot(lastStep, r) / dy);
+                if (dot(step, step) > 16.0 * dot(r, r)) step = r;
+            }
+            lastR = r, lastStep = step;
+            d += step;
         }
         f.at = x - d;
         if (f.any && f.depth < best.depth) best = f;
     }
+    if (!best.any) return anything(k, from, mv, x, t, last);  // of what no pixel about here shows, such as what a mover covers whole
+    last = x - best.at;
     return best;
 }
-#else
-// The nearest of what a view shows at x at the moment t, from every start that its tile lists and from the last one's.
 Found lookIn(uint k, uint2* from, Moves mv, float2 x, float t, inout float2 last) {
-    const float when = p.m->view[k].when;
-    Found best = { x, 1e31, false, 0u };
-    for (uint m = 0; m <= mv.n; ++m) {
-        const float2 q = x - (m == mv.n ? last : t < when ? (when - t) / when * mv.v[m].xy : (t - when) / (1.0 - when) * mv.v[m].zw);
-        if (best.any && all(abs(q - best.at) < 0.75)) continue;
-        const Found f = follow(k, from, x, q, t);
-        if (f.any && f.depth < best.depth) best = f;
-    }
-    if (best.any) last = x - best.at;
-    return best;
-}
+#ifdef BYTHING
+    return things(k, from, mv, x, t, last);
+#else
+    return anything(k, from, mv, x, t, last);
 #endif
+}
 #ifndef UNDER
 #define UNDER 0
 #endif
@@ -818,7 +847,7 @@ void csLook(uint3 g : SV_GroupID, uint3 l : SV_GroupThreadID) {
         uint k = views == 2u && t > 0.5 ? 1u : 0u;
         Found f = lookIn(k, p.m->view[k].near, p.m->view[k].moves[g.x], x, t, last[k]);
         if (!f.any && views == 2u) k = 1u - k, f = lookIn(k, p.m->view[k].near, p.m->view[k].moves[g.x], x, t, last[k]);
-        if (f.any) { readAt(k, f.at, kNone, sum); continue; }
+        if (f.any) { readAt(k, f.at, kNone, sum, f.draw, f.seen); continue; }
         ++hidden;
 #if UNDER
         f = lookIn(0u, p.m->under, first, x, t, lastUnder);
