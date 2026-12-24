@@ -2,7 +2,8 @@
 
 An edit leaves nearly every text and equation of a scene as it was, and each one's size takes a
 round trip to the daemon, a few tenths of a millisecond: a tenth of a short run. The daemon's
-answer follows from the request and the daemon's build alone (its fonts are its own), and it
+answer follows from the request and the daemon's build alone (its fonts are its own, and a request
+names an author's by the digest of its bytes), and it
 already keeps answers by content; this keeps them on this side too, one file for each script.
 
 An answer is given back only for the same request, the same daemon build and the same SDK code

@@ -19,19 +19,19 @@ sizes and colours from their constructors (AD12).
 `MarkupText` and `Paragraph` that set text the same way) is set in when its own `font`
 is empty. Manim's is whatever the machine's Pango resolves an unnamed family to; the
 owner's videos were rendered where that is Noto Serif (Debian's fonts-noto-core), so
-that is the default, and translated scenes set their text as the videos do. A project
-that wants another face states it once,
-`set_theme(replace(current_theme(), font=...))`, before its texts are built; a text
-given `font=` keeps its own. Equations (`MathTex`, `Tex`) are not Pango's text: they
-keep the LaTeX faces whatever this is, `\text{}` included.
+that is the default, and translated scenes set their text as the videos do. A scene or a
+film that wants another face states it once, `set_theme(font="fonts/Recoleta.otf")` (what
+`Text` takes: `fonts.py`), before its texts are built; a text given `font=` keeps its own. Equations
+(`MathTex`, `Tex`) are not Pango's text: they keep the LaTeX faces whatever this is, `\text{}` included.
+Numbers (`DecimalNumber`, `Integer`, an axis's) are an equation's too, unless `number_font` gives them a face.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .colors import BLACK, WHITE, Color, color
-from .text import weights_of
+from .fonts import Font, font_of
 
 
 @dataclass(frozen=True)
@@ -47,12 +47,13 @@ class Theme:
     line_join: str = "miter"
     miter_limit: float = 10.0
     line_cap: str = "butt"
-    font: str = "Noto Serif"
+    font: str | Font = "Noto Serif"
+    number_font: str | Font | None = None
 
     def __post_init__(self) -> None:
-        if not isinstance(self.font, str) or not self.font:
-            raise ValueError(f"a theme's font is a family's name, not {self.font!r}")
-        weights_of(self.font)
+        for name in ("font", "number_font"):  # found and read here, so that what is wrong with it is said at this line
+            if (given := getattr(self, name)) is not None and not (font := font_of(given)).is_linked:
+                object.__setattr__(self, name, font)
         # An author's paint, checked and coerced as a style keyword is (`color()`): a number
         # tuple outside [0, 1] is refused here, not read back later as a computed colour.
         for name in ("background", "color"):
@@ -83,15 +84,23 @@ def current_theme() -> Theme:
     return _current
 
 
-def set_theme(theme: Theme) -> Theme:
+def set_theme(theme: Theme | None = None, **changes) -> Theme:
     """Makes `theme` the one placement, new paths and collections, and new scenes read;
-    returns the previous one. Objects already built keep what they took."""
+    returns the previous one. Objects already built keep what they took. Without a theme it
+    is the current one with what is named changed:
+
+        P.set_theme(font="fonts/Recoleta.otf", background="#101418")"""
     global _current
     from palladion.mobject.stepping import guard_score
 
     guard_score("set_theme")
+    if theme is None and changes:
+        theme = _current
     if not isinstance(theme, Theme):
-        raise TypeError(f"set_theme takes a Theme, not {type(theme).__name__}")
+        raise TypeError(f"set_theme takes a Theme, or what to change of the current one, font=\"sans-serif\", not "
+                        f"{type(theme).__name__}")
+    if changes:
+        theme = replace(theme, **changes)
     previous, _current = _current, theme
     return previous
 
