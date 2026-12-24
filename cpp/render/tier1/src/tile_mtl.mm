@@ -1,5 +1,5 @@
 // Tier 1's transparency variant `tile` (tier1.h; C1 FD8, FD10): S3's `tiler` (spike/s3 at 516e22b,
-// renderer/metal/tile_step_mtl4.mm; findings F3, F4) on the native seam of K2.c. One Metal 4 render
+// renderer/metal/tile_sort_mtl4.mm; findings F3, F4) on the native seam of K2.c. One Metal 4 render
 // pass per band holds the opaque geometry, the translucent fragments in per-sample lists kept in tile
 // memory, and a tile kernel that resolves every sample's list and the pixel into Y10; every 4x
 // attachment is memoryless, so no multisampled target is stored.
