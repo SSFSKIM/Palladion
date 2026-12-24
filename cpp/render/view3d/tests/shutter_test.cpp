@@ -55,7 +55,7 @@ TEST(Shutter, ANullPointerIsRefusedToTheKernelsThatReadItAlone) {
   const std::pair kinds{"kinds", Block::offset::kinds}, overlays{"overlays", Block::offset::overlays};
   for (const auto& [entry, field, reads] :
        {std::tuple{"csSweep", kinds, true}, {"csKinds", kinds, true}, {"csPlain", kinds, true}, {"csGeneral", kinds, true}, {"csClear", kinds, false},
-        {"csAgain", kinds, false}, {"csLists", kinds, true}, {"csStill", kinds, false}, {"csOver", overlays, true}, {"csGeneral", overlays, false}}) {
+        {"csAgain", kinds, false}, {"csLists", kinds, true}, {"csStill", kinds, true}, {"csCovered", kinds, false}, {"csOver", overlays, true}, {"csGeneral", overlays, false}}) {
     SCOPED_TRACE(std::string(entry) + ", " + field.first);
     const auto pipeline = d->computePipeline({regions::shaders::shutter(), entry, entry});
     ASSERT_TRUE(pipeline);

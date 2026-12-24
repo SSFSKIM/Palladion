@@ -572,3 +572,12 @@ def spirv_of(tmp_path: Path, body: str) -> list[int]:
 ])
 def test_what_a_loaded_struct_of_the_block_is_read_for(tmp_path, body, read):
     assert shaderc.spirv_read_pointers(spirv_of(tmp_path, body)) == {"main": read}
+
+
+def test_a_pointer_that_the_code_reads_where_the_reflection_has_none_is_refused(tmp_path, monkeypatch):
+    src = tmp_path / "mod.slang"
+    src.write_text(POINTERS)
+    held = shaderc.gpu_block_pointers
+    monkeypatch.setattr(shaderc, "gpu_block_pointers", lambda *a: [p for p in held(*a) if p["name"] != "far"])
+    with pytest.raises(shaderc.ShaderError, match=r"csFar reads pointers at bytes \[80\]"):
+        shaderc.compile_gpu_module(src, tmp_path / "out", "ns", [str(GPU_MODULES)], SLANGC, SPIRV_VAL, None, False)
