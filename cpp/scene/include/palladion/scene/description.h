@@ -695,7 +695,7 @@ struct FrameDescription {
   std::vector<SeenLayer> world;
   /// One, or the preset's shutter steps when their hashes differ.
   std::vector<std::shared_ptr<const OverlayStep>> overlay;
-  /// Null where nothing scene-referred is lit from all round.
+  /// Null where nothing scene-referred is lit from all round, or by a sky or an environment alone that casts no shadows.
   std::shared_ptr<const Around> around;
   /// What is done to the whole frame then, in order, at its first instant. One that changes nothing is not here.
   std::vector<std::shared_ptr<const ShaderCall>> effects;

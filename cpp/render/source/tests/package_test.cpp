@@ -501,6 +501,11 @@ TEST_F(PackageTest, TheLightFromAllRoundIsInTheGraphOfADeviceWithRays) {
       EXPECT_EQ(without, "");
       EXPECT_TRUE(there.contains("engine.view3d") && !there.contains("engine.lit3d"));
     }
+    if (kind == schema::LightKind::Fill) continue;
+    p.pkg->composition->nodes.back()->kind.AsLight()->casts_shadows = false;
+    const auto [open, plain] = graph_of(p, gpu::DeviceClass::VulkanCore, true);
+    EXPECT_EQ(open, "");
+    for (const char* one : {"engine.sky_light", "engine.key_light", "engine.sky_now", "engine.lit3d"}) EXPECT_FALSE(plain.contains(one)) << one;
   }
 }
 

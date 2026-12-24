@@ -852,6 +852,15 @@ TEST(LoopOnly, ALampThatCastsIsTheLoopsWhereItsDeviceTracesRays) {
     const auto round = [&](et::Package& p, S::LightT& l) { l.casts_shadows = false, p.light(0, kind); };
     EXPECT_NE(the_loops_alone(facts(round), device(true)).find("is light from all round"), std::string::npos);
     EXPECT_EQ(the_loops_alone(facts(round), device(false)), "");
+    if (kind == S::LightKind::Fill) continue;
+    // Which nothing darkens where it casts no shadows, but beside a fill.
+    for (const bool filled : {false, true}) {
+      const auto open = [&](et::Package& p, S::LightT& l) {
+        l.casts_shadows = false, p.pkg->composition->nodes[p.light(0, kind)]->kind.AsLight()->casts_shadows = false;
+        if (filled) p.light(0, S::LightKind::Fill);
+      };
+      EXPECT_EQ(the_loops_alone(facts(open), device(true)).empty(), !filled);
+    }
   }
   // What the loop alone draws anywhere stays its.
   const auto blends = [](et::Package& p, S::LightT&) { p.pkg->composition->nodes.back()->blend = S::BlendMode::Multiply; };

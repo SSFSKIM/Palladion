@@ -363,7 +363,9 @@ abi::Look& look_at(PreparedView& p, const scene::Scene3::Placed& run, size_t r, 
 }
 
 void write_records(PreparedView& p, const scene::Scene3& s, const scene::View& view, std::span<const uint32_t> slots, const Pictured& pictured,
-                   uint32_t width, uint32_t height, bool around) {
+                   uint32_t width, uint32_t height, bool darkened) {
+  // By a sky that differs by side a surface is shaded as by one that is darkened, of which all arrives.
+  const bool around = darkened || std::ranges::any_of(s.sky.values, [](const ir::SkyValue& v) { return v.overhead != v.ground || v.horizon != v.ground; });
   const double exposure = 1.0 / (1.2 * std::exp2(double(view.exposure_ev100)));
   const double aspect = double(width) / height;
   p.steps.reserve(p.steps3d);

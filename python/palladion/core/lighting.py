@@ -63,6 +63,9 @@ DEFAULT_FILL = False
 # Whether a sun or a rectangle that says nothing about shadows casts them. It turns on together with DEFAULT_FILL, which
 # lights what then lies in shadow; until then a lamp casts where it states `casts_shadows=True`.
 DEFAULT_SHADOWS = False
+# And whether a sky or an environment that says nothing about shadows does. It is judged by itself: a scene whose camera and
+# things move all the time pays for it in every frame.
+DEFAULT_SKY_SHADOWS = False
 
 
 def default_lamps(order: list[tuple[N.Node, int]], fill: float | None = None) -> list[N.Node]:
