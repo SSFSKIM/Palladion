@@ -110,7 +110,8 @@ TEST(Shutter, TheMiddlesPosesSayWhereEachPointIsThroughTheShutter) {
   const auto poses = prepare_poses(*b.finish(), 100, 100);
   ASSERT_EQ(poses.draws.size(), 3u);
   EXPECT_EQ(poses.draws[0].count, 29u);  // 120 degrees
-  EXPECT_EQ(poses.draws[1].count, 2u), EXPECT_EQ(poses.draws[2].count, 2u);
+  EXPECT_EQ(poses.draws[1].count, 2u);
+  EXPECT_EQ(poses.draws[2].count, 2u);
   const auto seen = [&](double t, const std::array<double, 3>& p) {  // x px, y px, depth
     const auto m = model(t);
     double q[3];
