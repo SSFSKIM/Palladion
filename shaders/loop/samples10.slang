@@ -82,7 +82,7 @@ float2 keptColour<let ACROSS : uint>(uint2 at) {
     return squareColours[8u * at.y + at.x];
 }
 // Where a block lies: in its group, and in the picture, whose first blocks and number of blocks each way these are.
-struct Place {
+struct SamplePlace {
     uint2 at;     // among the group's
     int2 first;   // the group's first block, in the picture
     int2 whole;   // the picture's
@@ -95,7 +95,7 @@ float2 lesser(float2 a, float2 b) { return select(a > 0.0, max(min(a, b), 0.0), 
 // Past the picture's edge a player has nothing but the edge's own. Past the square's, the change across this block's own two
 // pixels (`rise`, from the other to this one) goes on, but no faster than from the block before: exact on an even
 // gradient, so that no square shows in one, and nothing past an edge that lies whole within the block.
-float2 changeTo<let ACROSS : uint>(Place p, float2 own, int2 way, float2 rise) {
+float2 changeTo<let ACROSS : uint>(SamplePlace p, float2 own, int2 way, float2 rise) {
     const int2 at = int2(p.at), next = at + way;
     if (!p.holds(next)) return float2(0.0);
     if (all((next ^ at) < int(LUMA_SQUARE / 2u) && next >= 0)) return keptColour<ACROSS>(uint2(next)) - own;
@@ -106,7 +106,7 @@ float2 changeTo<let ACROSS : uint>(Place p, float2 own, int2 way, float2 rise) {
 // The luma samples of a 2x2 block, `v` its R'G'B' row by row. Two steps, each by what the brightness lacks. Brightness never
 // rises faster than luma (it is a mean of the three channels of the kind whose slope is at most 1, and 1 on grey), so no
 // step goes too far, and a pixel whose colour is spread to itself unchanged keeps its luma to the bit.
-uint4 luma10<let ACROSS : uint, S : IShown>(S shown, VideoRows m, float3 v[4], Place p) {
+uint4 luma10<let ACROSS : uint, S : IShown>(S shown, VideoRows m, float3 v[4], SamplePlace p) {
     const bool topLeft = shown.topLeft();
     const float2 own = keptColour<ACROSS>(p.at);
     float2 colour[4];
@@ -180,12 +180,12 @@ Block42 flat42(float3 v) {
 void keep42<let ACROSS : uint>(VideoRows m, Block42 b, uint2 place) {
     for (uint i = 0; i < 2; ++i) keepColour<ACROSS>(uint2(2u * place.x + i, place.y), colourOf(m, b.sum[i] * 0.25));
 }
-// After it, `first` and `whole` as Place has them: block t of row pair p, four luma words and two CbCr words, in rows `stride` words apart, the CbCr rows from word
+// After it, `first` and `whole` as SamplePlace has them: block t of row pair p, four luma words and two CbCr words, in rows `stride` words apart, the CbCr rows from word
 // `chroma`. Returns them: its top, bottom and CbCr ones.
 void write42<let ACROSS : uint, S : IShown>(S shown, VideoRows m, Block42 b, uint2 place, int2 first, int2 whole, uint* bytes,
                                             uint stride, uint chroma, uint p, uint t, out uint2 words[3]) {
     for (uint i = 0; i < 2; ++i) {
-        const Place at = { uint2(2u * place.x + i, place.y), first, whole };
+        const SamplePlace at = { uint2(2u * place.x + i, place.y), first, whole };
         const float3 v[4] = { b.v[2u * i], b.v[2u * i + 1u], b.v[2u * i + 4u], b.v[2u * i + 5u] };
         const uint4 s = luma10<ACROSS>(shown, m, v, at);
         words[0][i] = s[0] | (s[1] << 16);
@@ -234,7 +234,7 @@ Block22 flat22(float3 v) {
 float unorm16Value(uint stored) { return float(stored) * (1.0 / 65535.0); }
 float2 unorm16Pair(uint cc) { return float2(unorm16Value(cc & 0xffffu), unorm16Value(cc >> 16)); }
 // After the group's barrier, its colour being kept at `place.at` before it.
-void write22<S : IShown>(S shown, VideoRows m, Block22 b, Place place, RWTexture2D<float> luma,
+void write22<S : IShown>(S shown, VideoRows m, Block22 b, SamplePlace place, RWTexture2D<float> luma,
                          RWTexture2D<float2> chroma, uint2 block) {
     const uint4 s = luma10<8>(shown, m, b.v, place);
     for (uint k = 0; k < 4; ++k) luma[block * 2u + uint2(k & 1u, k >> 1u)] = unorm16Value(s[k]);

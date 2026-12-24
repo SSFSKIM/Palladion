@@ -49,7 +49,7 @@ void fusedPlanes10<P : IPicture, S : IShown>(P picture, S shown, uint2 t, uint2 
         keepColour<8>(place, colourOf(rows, b.sum * 0.25));
     }
     GroupMemoryBarrierWithGroupSync();
-    const Place at = { place, int2(block - place), int2(even() / 2u) };
+    const SamplePlace at = { place, int2(block - place), int2(even() / 2u) };
     if (mine) write22(shown, rows, b, at, g.luma, g.chroma, block);
 }
 [shader("compute")]

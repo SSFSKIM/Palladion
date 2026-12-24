@@ -226,7 +226,7 @@ void planes10<P : IPicture, S : IShown>(P picture, S shown, uint2 t, uint2 place
         keepColour<8>(place, colourOf(gPlanes.rows, b.sum * 0.25));
     }
     GroupMemoryBarrierWithGroupSync();
-    const Place at = { place, int2(block - place), int2(uint2(gPlanes.width, gPlanes.height) / 2u) };
+    const SamplePlace at = { place, int2(block - place), int2(uint2(gPlanes.width, gPlanes.height) / 2u) };
     if (mine) write22(shown, gPlanes.rows, b, at, gPlanes.luma, gPlanes.chroma, block);
 }
 [shader("compute")]

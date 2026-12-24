@@ -44,4 +44,4 @@
 # 53: a fill's lean (snapshot.fbs FillLight.lean) and a 3D draw that lets light through wherever it is (Draw.glass).
 # 54: the finish: FrameFinish with its ten properties (Bloom to Exposure), Composition.finish and a snapshot's finish.
 version = 54
-fingerprint = "e5f6ea711d14ca4e72bb5ed8ffec946d95dbf2aac114fe592c7e8b06cc95bb43"
+fingerprint = "b9a36b89255b81b84aac4b43410095ad654c8dfb43dd2c17eacdd3f9de26caea"
