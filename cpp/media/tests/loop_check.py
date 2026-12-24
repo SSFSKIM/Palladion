@@ -698,7 +698,9 @@ def main() -> int:
         bad = [ends(p)]
         # A Mac's system keeps a program's by itself, and the CPU's driver keeps none.
         keeps = sys.platform != "darwin" and "llvmpipe" not in log.read_text()
-        same = bool(kept) and (kept[0].stat().st_ino, kept[0].stat().st_mtime_ns) == (was.st_ino, was.st_mtime_ns)
+        now = kept[0].stat() if kept else None
+        same = bool(kept) and now.st_size == was.st_size  # it may write the same again: a driver doesn't always say what it found
+        size = f" ({was.st_size} bytes, then {now.st_size})" if kept and not same else ""
         if kept:  # (what is written then is this preset's alone, and the first daemon's had more)
             os.truncate(kept[0], was.st_size // 2)
         its, p, log = daemon("idle", PALLADION_DAEMON_IDLE_EXIT="3")
@@ -706,7 +708,7 @@ def main() -> int:
         bad.append(ends(p))
         hold(len(kept) == (sys.platform != "darwin") and (same or not keeps) and
              (not kept or kept[0].stat().st_size != was.st_size // 2) and "error" not in log.read_text(),
-             f"a second daemon's pipelines were ready in {found:.2f} s{', all found in the file of the first' * keeps}, and in "
+             f"a second daemon's pipelines were ready in {found:.2f} s{', all found in the file of the first' * keeps}{size}, and in "
              f"{ready(log):.2f} s from a file cut short, written whole again")
         during = True
         if encoder:  # the CPU takes longer over a chunk than `daemon stop` waits for one
@@ -720,7 +722,8 @@ def main() -> int:
             bad.append(ends(p))
             client.wait()  # it goes on with a daemon of its own
         hold(made and during and not any(bad) and not any("killed" in x.stdout + x.stderr for x in stopped),
-             f"the loop's daemon ends in order: told to after a master, idle after one{', told to during one' * encoder} ({bad})")
+             f"the loop's daemon ends in order: told to after a master, idle after one{', told to during one' * encoder} "
+             f"({bad}, drawn: {made}, stopped while it drew: {during}, {[(x.stdout + x.stderr).strip()[-120:] for x in stopped]})")
         measured.update(encoder=encoder, failed=failed, open=still_open)
         (a.out / "loop-check.json").write_text(json.dumps(measured, indent=2) + "\n")
     finally:
