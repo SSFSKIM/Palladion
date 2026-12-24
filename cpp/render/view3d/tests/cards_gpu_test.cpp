@@ -14,6 +14,7 @@ namespace palladion::render::view3d::raster_test {
 namespace {
 namespace tk = gpu::testkit;
 constexpr U kFine = 8;  // pixels each way
+constexpr U kInstants = 32;
 struct Exact {
   float lo = 0, hi = 0;
 };
@@ -31,6 +32,7 @@ struct Shot {
   U steps = 1;         // of the shutter, in which every third card stands and the others go
   float way = 0;       // so many px, each in its own direction
   bool dolly = false;  // and the camera comes nearer
+  int instant = -1;    // of the steps, this one alone
   U fine = kFine;
 };
 
@@ -96,8 +98,8 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
   v.background = {.13f, .27f, .41f};
   v.frame_size = {8.f * float(s.width) / float(s.height), 8.f};
   const float yc = float(std::cos(s.yaw)), ys = float(std::sin(s.yaw));
-  for (U k = 0; k < (s.dolly ? s.steps : 1); ++k)
-    v.steps.push_back({{yc, 0, ys, 0, 0, 1, 0, 0, -ys, 0, yc, 0, 0, 0, -9 + .25f * float(k) / float(s.steps), 1}, s.ortho ? schema::Projection::Orthographic : schema::Projection::Perspective, .9f, 8.f, .1f, 100.f});
+  for (U k = s.instant < 0 ? 0 : U(s.instant); k < (s.instant < 0 ? s.dolly ? s.steps : 1 : U(s.instant) + 1); ++k)
+    v.steps.push_back({{yc, 0, ys, 0, 0, 1, 0, 0, -ys, 0, yc, 0, 0, 0, -9 + .25f * (s.dolly ? float(k) / float(s.steps) : 0.f), 1}, s.ortho ? schema::Projection::Orthographic : schema::Projection::Perspective, .9f, 8.f, .1f, 100.f});
   // A place in front of the camera, in the scene.
   const auto faced = [&](float c, float q, float flip, float x, float y, float z) {
     return scene::Mat4{flip * c * yc, flip * q, -flip * c * ys, 0, -q * yc, c, q * ys, 0, ys, 0, yc, 0, x * yc + z * ys, y, z * yc - x * ys, 1};
@@ -122,8 +124,9 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
     const float c = size * std::cos(turn), q = size * std::sin(turn), flip = k % 7 == 3 ? -1.f : 1.f;
     std::vector<scene::Mat4> plane;
     const float unit = s.way * (9 - z) * .966f / float(s.height), at = 1.7f * float(k);  // a px there, .966 = 2 tan(.45)
-    for (U i = 0; i < (s.way > 0 && k % 3 ? s.steps : 1); ++i) {
-      const float t = float(i) / float(s.steps);
+    const bool goes = s.way > 0 && k % 3;
+    for (U i = s.instant < 0 ? 0 : U(s.instant); i < (s.instant < 0 ? goes ? s.steps : 1 : U(s.instant) + 1); ++i) {
+      const float t = goes ? float(i) / float(s.steps) : 0;
       plane.push_back(faced(c, q, flip, x + t * unit * std::cos(at), y + t * unit * std::sin(at), z));
     }
     b.card(std::move(plane), schema::RadiometricDomain::DisplayReferred, content(k), 100 + k,
@@ -225,7 +228,7 @@ struct Drawer {
   }
 };
 
-// A shutter's frame from two views: against the mean of 64 instants, each drawn from the paths.
+// A shutter's frame from two views: against the mean of as many frames of an instant.
 TEST(CardsGpu, ABlurredPictureIsAsNearTheLongExposureAsThePathsAre) {
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
@@ -241,21 +244,33 @@ TEST(CardsGpu, ABlurredPictureIsAsNearTheLongExposureAsThePathsAre) {
                                 {"a pile", {.which = Shot::Drawn, .cards = 4, .pile = 14, .way = 4.5f}},
                                 {"at rest beside one that goes", {.cards = 2, .pile = 1, .way = .01f}}}) {
     SCOPED_TRACE(name);
-    std::vector<std::uint8_t> exact, paths, pictures;
-    Shot longer = s, few = s;
-    longer.steps = 64, few.steps = 16;
+    std::vector<std::uint8_t> paths, pictures, one;
+    Shot few = s;
+    few.steps = 16;
     const auto desc = describe(meshes, few);
-    ASSERT_NO_FATAL_FAILURE(draw(describe(meshes, longer), {.width = s.width, .height = s.height, .steps = 64}, exact));
+    // Of each way to draw a card the mean of its own frames, since the two differ at the edges within one.
+    std::vector<std::uint8_t> exact[2];
+    for (const bool read : {false, true}) {
+      std::vector<double> light;
+      for (U k = 0; k < kInstants; ++k) {
+        Shot at = s;
+        at.steps = kInstants, at.instant = int(k);
+        ASSERT_NO_FATAL_FAILURE(draw(describe(meshes, at), {.width = s.width, .height = s.height, .cards = read ? Ask::Cards::Pictures : Ask::Cards::Paths}, one));
+        light.resize(one.size());
+        for (std::size_t i = 0; i < one.size(); ++i) light[i] += linear_of(one[i] / 255.) / kInstants;
+      }
+      for (const double l : light) exact[read].push_back(std::uint8_t(std::lround(255 * encoded_of(l))));
+    }
     ASSERT_NO_FATAL_FAILURE(draw(desc, {.width = s.width, .height = s.height, .steps = 16, .two_views = true}, paths));
     ASSERT_NO_FATAL_FAILURE(draw(desc, {.width = s.width, .height = s.height, .steps = 16, .two_views = true, .cards = Ask::Cards::Pictures}, pictures));
     EXPECT_TRUE(draw.ran.contains("shutter.lookup"));
     EXPECT_EQ(draw.ran.contains("coverage2d.layer"), s.which != Shot::Drawn);
     EXPECT_EQ(draw.ran.contains("coverage2d.cards"), s.which != Shot::Kept);
-    const Off today = off(paths, exact, s.width), now = off(pictures, exact, s.width), two = off(pictures, paths, s.width);
+    const Off today = off(paths, exact[0], s.width), now = off(pictures, exact[1], s.width), two = off(pictures, paths, s.width);
     std::printf("[cards] %-20s of 255, rms / most / far: paths %.3f %.0f %zu, pictures %.3f %.0f %zu at %u,%u; between them %.3f %.0f\n", name, today.rms, today.most,
                 today.far, now.rms, now.most, now.far, now.x, now.y, two.rms, two.most);
     if (const char* to = std::getenv("PLD_CARDS_OUT"))
-      for (const auto& [what, bytes] : {std::pair{"exact", &exact}, {"paths", &paths}, {"pictures", &pictures}}) {
+      for (const auto& [what, bytes] : {std::pair{"exact", &exact[1]}, {"exact-paths", &exact[0]}, {"paths", &paths}, {"pictures", &pictures}}) {
         std::string file = std::string(to) + "/blur-" + name + "." + what + ".ppm";
         std::ranges::replace(file, ' ', '-');
         if (FILE* f = std::fopen(file.c_str(), "wb")) {

@@ -661,15 +661,12 @@ Sizes sizes(const SizeContext& c, const Member& member) {
   if (pictures) {
     const Cards cards = cards_of(member, several);
     s.slots.resize(cards.base + kViews * kCardSlots), s.extents.resize(s.slots.size(), {0, 0});
-    Address shown = 0;
     for (U v = 0; v < kViews; ++v) {
       const auto& view = pictures->views[v];
       s.slots[cards(v, CardRecords)] = std::max<Address>(16, card_step::record_bytes(view));
       s.slots[cards(v, CardShaded)] = kShadedBytes + pictures->products() * sizeof(Address) + card_step::kDrawBytes;
       s.slots[cards(v, CardRuns)] = card_step::run_bytes(view, room.width, room.height);
-      shown = std::max(shown, view.tiles);
     }
-    s.counts.push_back({"card tiles", shown, std::nullopt});
   }
   for (U v = 0; v < kViews; ++v) {
     s.slots[slot(v, Uniforms)] = sizeof(StepUniforms);
@@ -715,6 +712,7 @@ Sizes sizes(const SizeContext& c, const Member& member) {
     Address corners = 0;
     for (U draw : changing) corners += f.producers.view->index_count(draw);
     s.counts.push_back({"changing", corners / 3, std::nullopt});
+    if (pictures) s.counts.push_back({"card tiles", std::max(pictures->views[0].tiles, pictures->views[1].tiles), std::nullopt});
   }
   if (c.slot_bytes_limit && std::ranges::max(s.slots) > c.slot_bytes_limit) s.error = "the shutter's lists exceed the contiguous byte limit";
   std::ranges::copy(raster_step::counts(c.frame, width, height), std::back_inserter(s.counts));
