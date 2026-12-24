@@ -2,9 +2,11 @@
 // their light and what they take of the light behind them, which the lookup puts over what it finds behind them at an
 // instant; the nearest one's depth and draw, from which its motion follows; and, in the view that a picture's still parts
 // are taken from, the whole pixel as a frame of one step has it: over what the shutter's one overlay lets through at each
-// sample, or where the steps have overlays of their own, over a whole pixel.
+// sample, or where the steps have overlays of their own, over a whole pixel, and in glass_samples.slang's list the samples of
+// those pixels where they differ.
 #include "draw_code.slang"
 #include "overlay_record.slang"
+#include "glass_samples.slang"
 static const uint GLASS_DISPLAY = 1u << 16, GLASS_SHARP = 1u << 17, GLASS_ONE = 1u << 18;
 static const float GLASS_NONE = -2.0;  // regions/shutter.slang's kNone
 
@@ -82,6 +84,7 @@ void storePixel(uint4 words[4], int2 p, uint front) {
     }
     float4 light = float4(0), display = float4(0), ow = float4(0), whole = float4(0);
     float3 sm = float3(0), wholeS = float3(0);
+    uint4 samples[4];
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {
         const float4 o = float4(unpackHalf2(words[s].x), unpackHalf2(words[s].y)), l = float4(unpackHalf2(words[s].z), unpackHalf2(words[s].w));
         display += 0.25 * o;
@@ -95,11 +98,13 @@ void storePixel(uint4 words[4], int2 p, uint front) {
             a.w += through;
         } else a.xyz += through * c.xyz;
         if (one) a.xyz = b;  // all of the rest is background
+        samples[s] = uint4(packHalf2(a.x, a.y), packHalf2(a.z, a.w), packHalf2(b.x, b.y), packHalf2(b.z, 0.0));
         ow += shares[s] * a;
         sm += shares[s] * b;
         whole += 0.25 * a;
         wholeS += 0.25 * b;
     }
+    if (sharp && g.samples != nullptr) putSamples(g.samples, uint2(extent + 2 * margin), uint2(p), samples);
     if (sharp) {
         g.sharpOw.Store(p, roundHalf4(ow));
         if (!one) g.sharpS.Store(p, float4(roundHalf3(sm), 0.0));

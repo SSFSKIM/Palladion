@@ -101,8 +101,8 @@ Drawn drawn(const void* frame, std::span<const Node* const> nodes) {
 uint64_t pixel_bytes(const StepData& step) {
   return std::max<uint64_t>(1, step.lists.stored_tiles()) * regions::kOverlayTile * regions::kOverlayTile * 16;
 }
-// Room for the tiles that are stored and no more: with an overlay for each of the shutter's steps, whole ones would be a
-// fifth of a frame's memory.
+// Room for the tiles that are stored and no more: a blurred frame has an overlay for each step of its shutter, and eight
+// whole ones were a fifth of its memory.
 std::vector<std::vector<uint64_t>> outputs_records(const SizeContext& c) {
   uint64_t pixels = regions::overlay_pixel_bytes(c.width, c.height);
   try {
@@ -193,7 +193,6 @@ void record_records(RecordContext& c, const Options& o) {
   p.paints = e->address(c.uses[kUsePaints][0]);
   p.pixels = e->address(c.uses[kUseMain][regions::OverlayPixels]);
   p.records = e->address(c.uses[kUseMain][regions::OverlayTiles]);
-  p.stored = p.tiles + 4ull * l.stored.first;
   if (ids) p.ids = e->handle(c.uses[next++][0]);
   if (o.found) p.found = e->address(c.uses[next][0]);
   p.width = c.width, p.height = c.height;

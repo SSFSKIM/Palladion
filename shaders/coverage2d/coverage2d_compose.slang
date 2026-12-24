@@ -18,8 +18,6 @@ struct Compose {
     uint* paints;    // the paint table
     uint4* pixels;   // the overlay's: a stored tile's 256 places are together (an opaque one's, by halves)
     uint4* records;  // the overlay's: one a tile
-    uint2* stored;   // of the tiles whose pixels are stored, 32 a pair: their bits, and how many come before them. Null: the
-                     // records are written already, and say where the pixels go
     uint* found;     // the check build: eight words a tile
     uint width;
     uint height;
@@ -29,7 +27,8 @@ struct Compose {
     uint values;     // first word of the flat tiles' values
     uint empties;    // tiles of the empty list, the first of the records' and the flat ids'
     uint flats;      // tiles of the flat list, which come next
-    uint edged;      // the edged list's first word: its tiles are the records' last
+    uint edged;      // the edged list's first word: its tiles are the records' last. 0 in the front passes, whose lists have
+                     // not counted them
     uint points;     // the four 3D positions' samples, a byte each
     uint columns;    // groups in a row of the dispatch
     uint base;       // 1 + the row that the draws lie on; 0: on nothing. With PAINTS, whose kernels write the ids or not as
@@ -76,11 +75,15 @@ void storeId(uint2 at, uint entity) {
 #endif
     g.ids.Store(p, entity);
 }
-// Where a stored tile's pixels go: the stored ones lie together, in order.
+// A producer may put a stored tile's pixels anywhere. These lie together, in
+// the tiles' order (streams.h, `stored`); the front passes' where all tiles in
+// order would put them.
 uint placeOf(uint tile) {
-    if (g.stored == nullptr) return g.records[tile].y;
-    const uint2 of = g.stored[tile / 32u];
-    return 256u * (of.y + countbits(of.x & ((1u << (tile & 31u)) - 1u)));
+    if (g.edged == 0u) return 256u * tile;
+    const uint tiles = columns() * ((g.height + 15u) / 16u);
+    // One index: a pointer less a uint is a pointer plus nearly 2^32.
+    const uint stored = g.edged - 2u * ((tiles + 31u) / 32u - tile / 32u);
+    return 256u * (g.tiles[stored + 1u] + countbits(g.tiles[stored] & ((1u << (tile & 31u)) - 1u)));
 }
 // Whether all of an edged tile is opaque, which its record says: it begins at the last draw that hides all below.
 bool opaqueTile(uint* record) {

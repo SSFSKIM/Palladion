@@ -13,6 +13,9 @@
 //   flat    a tile whose entries are all solids of one colour: number, index
 //           into `values`
 //   values  a FlatValue each; tiles in a row with the same entries share one
+//   stored  two words for 32 of the frame's tiles: a bit for each that is in
+//           one of the three lists after this one, whose pixels are stored,
+//           and how many there are before these 32
 //   edged   a tile with an edged entry, or wholly inside a gradient: number,
 //           its record's first word in `words`
 //   few     such a tile whose groups hold levels: two at most, so one below
@@ -22,9 +25,6 @@
 //           those of the three with a complex pixel, again: the same pair. The
 //           record's kHasComplex alone does not put a tile here, since two
 //           edged entries set it even where no pixel is complex.
-//
-//   stored  32 of the frame's tiles a pair: bits, set for those of edged, few
-//           and many, and how many are set before them. It begins at an even word
 //
 // Empty, flat, edged, few and many tiles together are all the frame's tiles,
 // once each; the last three lists are one after another.
@@ -63,7 +63,7 @@ struct ListWork {
 
 struct TileLists {
   uint32_t width = 0, height = 0, tiles_x = 0;
-  TileList empty, flat, values, edged, few, many, complex, few_complex, many_complex, stored;
+  TileList empty, flat, values, stored, edged, few, many, complex, few_complex, many_complex;
   ListWork edged_work, complex_work;  // of all three lists
   uint64_t level_entries = 0;         // more in tiles with levels: a tile's entries and batch entries, by its levels
   uint64_t most_level_entries = 0;    // of one tile

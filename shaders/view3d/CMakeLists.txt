@@ -33,7 +33,7 @@ add_custom_command(OUTPUT ${_modules} ${_exact} "${_poison}" "${_poison_shade}"
   COMMAND "${PLD_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/bind.py" "${_old}" "${_gen}"
   DEPENDS ${_sources} bind.py raster.slang resolve.slang tail.slang tail_order.slang tail_fours.slang fours_order.slang pixels.slang lists.slang samples.slang resolve_pixel.slang
           tail_route.slang request_count.slang tail_enqueue.slang resolve_store.slang ids.slang shade.slang corners.slang images.slang surface_image.slang surfaces.slang find_surfaces.slang lit.slang lamps_of.slang lit_through.slang motion.slang moves.slang moved.slang draw_code.slang
-          open.slang glass_pixel.slang shape.slang ../regions/distinct.slang ../regions/overlay_record.slang VERBATIM)
+          open.slang glass_pixel.slang glass_samples.slang shape.slang ../regions/distinct.slang ../regions/overlay_record.slang VERBATIM)
 # Match the production compiler's contraction policy; no graph fusion of these modules but the opaque raster, which a
 # form may run as it is (graph::FusedForm).
 pld_gpu_shader_library(pld_view3d_shaders NAMESPACE palladion::render::view3d::shaders SOURCES ${_modules} tail_args.slang

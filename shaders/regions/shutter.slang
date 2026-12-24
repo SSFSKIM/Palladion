@@ -27,6 +27,7 @@
 #include "compose_step.slang"
 #include "../common/palladion/msaa.slang"
 #include "distinct.slang"
+#include "../view3d/glass_samples.slang"
 
 static const uint kTile = 16u, kGiven = 64u, kKinds = 5u, kQueueHead = 4u * kKinds;
 static const float kStill = 0.02;  // px
@@ -60,7 +61,7 @@ struct ViewRef {
 #else
 struct ViewRef {
     float4 time;  // at, from, to
-    uint2 pad;
+    uint* samples;  // the first view's, with several overlays: view3d/glass_samples.slang's list
     DescriptorHandle<Texture2D<float4>> ow;
     DescriptorHandle<Texture2D<float4>> s;
     DescriptorHandle<Texture2D<float2>> motion0;  // of the solid surfaces
@@ -114,7 +115,7 @@ struct LookupPush {
 #ifdef GIVEN
 struct RefPush { uint4* to; uint2 pad; uint4 words[7]; };  // some of a record
 #else
-struct RefPush { uint4* to; uint2 first; uint4 a; uint4 b; uint4 c; uint4 d; uint4 e; uint4 time; };
+struct RefPush { uint4* to; uint2 first; uint4 a; uint4 b; uint4 c; uint4 d; uint4 e; uint4 time; uint2 samples; uint2 none; };
 #endif
 [[vk::push_constant]] ConstantBuffer<RefPush> ref;
 [shader("compute")]
@@ -124,7 +125,7 @@ void csRefs() {
     for (uint k = 0; k < 7u; ++k) ref.to[k] = ref.words[k];
 #else
     ref.to[0] = ref.time;
-    ref.to[1] = uint4(0u, 0u, ref.first);
+    ref.to[1] = uint4(ref.samples, ref.first);
     ref.to[2] = ref.a;
     ref.to[3] = ref.b;
     ref.to[4] = ref.c;
@@ -818,28 +819,33 @@ Samples samplesOf<let glass : bool>(uint2 xy) {
     return to;
 }
 #else
-// The first view's own pixel at each of its samples, as a frame of one step has it; but where the transparent layer is, the
-// mean of them at each, since a texel for each sample would be an eighth of a frame's memory. So where the edge of an
-// overlay that changes in the shutter crosses an edge that is seen through glass in the same pixel, the two do not know of
-// each other.
+// The first view's own pixel at each of its samples, as a frame of one step has it.
 struct Samples { float4 ow[4]; float3 s[4]; };
-// What glass_pixel.slang stores of a pixel.
+// What glass_pixel.slang stores of a pixel or a sample.
+void storedPixel(float4 a, float3 b, out float4 ow, out float3 s) {
+    ow = a;
+    s = b;
+    if ((g.flags & SHARP_ONE) == 0u) return;
+    s = ow.xyz;
+    ow.xyz = (1.0 - ow.w) * float3(g.tables[0], g.tables[1], g.tables[2]);
+}
 void storedPixel(ViewRef r, uint2 xy, out float4 ow, out float3 s) {
-    ow = r.sharpOw.Load(int3(xy, 0));
-    if ((g.flags & SHARP_ONE) != 0u) {
-        s = ow.xyz;
-        ow.xyz = (1.0 - ow.w) * float3(g.tables[0], g.tables[1], g.tables[2]);
-    } else s = r.sharpS.Load(int3(xy, 0)).xyz;
+    float3 b = float3(0);
+    if ((g.flags & SHARP_ONE) == 0u) b = r.sharpS.Load(int3(xy, 0)).xyz;
+    storedPixel(r.sharpOw.Load(int3(xy, 0)), b, ow, s);
 }
 Samples samplesOf<let glass : bool>(uint2 xy) {
     const ViewRef r = g.views[0];
     const bool whole = glass && listed(r, xy);
     float4 ow = float4(0);
     float3 s = float3(0);
+    uint4 own[4];
+    const bool apart = whole && getSamples(r.samples, g.p->size, xy, own);
     if (whole) storedPixel(r, xy, ow, s);
     Samples to;
     for (uint j = 0; j < 4u; ++j) {
-        if (whole) {
+        if (apart) storedPixel(float4(unpackHalf2(own[j].x), unpackHalf2(own[j].y)), float3(unpackHalf2(own[j].z), unpackHalf2(own[j].w).x), to.ow[j], to.s[j]);
+        else if (whole) {
             to.ow[j] = ow;
             to.s[j] = s;
         } else {

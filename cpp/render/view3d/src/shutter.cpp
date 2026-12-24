@@ -46,6 +46,7 @@ struct RefPush {
   Address to = 0;
   Address ow = 0, s = 0, motion = 0, glass_motion = 0, near = 0, glass_near = 0, glass = 0, display = 0, raster = 0, sharp_ow = 0, sharp_s = 0;
   float at = 0, from = 0, until = 0, none = 0;
+  Address samples = 0, more = 0;
 };
 static_assert(sizeof(RefPush) == regions::shaders::push::shutter::ref::size);
 static_assert(sizeof(OverlayPush) == regions::shaders::push::shutter::put::size);
@@ -61,7 +62,7 @@ constexpr U slot(U view, ViewSlot s) { return view * kViewSlots + s; }
 // glass_step's own slots. What a frame has nothing for is one pixel or tile large.
 enum GlassSlot : U { Light, Display, GlassNear, GlassMotion, kGlassSlots };
 constexpr U kShared = kViews * kGlassSlots;
-enum GlassShared : U { SharpOw = kShared, SharpS, Layers, Seen, Shapes, ShapeDepth, kGlassFirst };
+enum GlassShared : U { SharpOw = kShared, SharpS, Layers, Seen, Samples, Shapes, ShapeDepth, kGlassFirst };
 // With an overlay for each step, after all others: the pixels where they differ.
 struct Glass {
   U base;
@@ -71,7 +72,7 @@ struct Glass {
   U end() const { return base + kGlassFirst + glass_step::kSlots; }
 };
 Glass glass_of(bool under) { return {under ? U(kUnderSlots) : U(kSlots)}; }
-enum Pass : U { Raster, ClearHeads, InitPools, ClearSeen, ClearGlass, ClearDisplay, BuildGlass, ShapesOf, MotionOf, GlassArguments, GlassLayers, GlassResolve, ShapesOfGlass, MotionOfGlass, ReportGlass,
+enum Pass : U { Raster, ClearHeads, InitPools, ClearSeen, ClearSamples, ClearGlass, ClearDisplay, BuildGlass, ShapesOf, MotionOf, GlassArguments, GlassLayers, GlassResolve, ShapesOfGlass, MotionOfGlass, ReportGlass,
                 Views, ClearCounts, ClearOver, ClearKinds, ClearQueue, ClearOwn, Sweep, Clear, Again, Distinct,
                 // Which tiles the second view is drawn in, and nothing in the others.
                 ClearSecond, Need, ClearView, ClearViewS, Sort, ClearVaried, Shade, ShadeOver,
@@ -95,6 +96,7 @@ std::vector<Placed> order(const Member& m, bool overlays) {
     if (m.glass) {
       out.push_back({ClearHeads, v});
       if (v == 0) out.push_back({InitPools, v});
+      if (v == 0 && overlays) out.push_back({ClearSamples, v});
       for (Pass p : {ClearSeen, ClearGlass, ClearDisplay, BuildGlass, ShapesOf}) out.push_back({p, v});
     }
     out.push_back({MotionOf, v});
@@ -199,6 +201,7 @@ std::string name_of(Pass p, U view) {
     case ClearHeads: return of("glass.clear.heads");
     case InitPools: return "shutter.glass.pools";
     case ClearSeen: return of("glass.clear.tiles");
+    case ClearSamples: return of("glass.clear.samples");
     case ClearGlass: return of("glass.clear");
     case ClearDisplay: return of("glass.clear.display");
     case BuildGlass: return of("glass.build");
@@ -272,7 +275,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
     for (U v = 0; v < kViews; ++v)
       f.slots.insert(f.slots.end(), {texture("glass", gpu::Format::RGBA16Float, target), texture("glass.display", gpu::Format::RGBA16Float, target),
                                      texture("glass.near", gpu::Format::RG16Float, target), texture("glass.motion", gpu::Format::RG16Float)});
-    f.slots.insert(f.slots.end(), {texture("sharp.ow", gpu::Format::RGBA16Float), texture("sharp.s", gpu::Format::RGBA16Float), {"glass.layers"}, {"glass.tiles"},
+    f.slots.insert(f.slots.end(), {texture("sharp.ow", gpu::Format::RGBA16Float), texture("sharp.s", gpu::Format::RGBA16Float), {"glass.layers"}, {"glass.tiles"}, {"glass.samples"},
                                    {"shapes", Texture, Scratch, gpu::Format::RGBA16Float, gpu::kTexColorTarget | gpu::kTexSampled, 4},
                                    {"shapes.depth", Texture, Scratch, gpu::Format::Depth32Float, gpu::kTexDepthTarget, 4}});
     std::ranges::copy(glass_step::slots(), std::back_inserter(f.slots));
@@ -302,6 +305,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
     if (v) return;
     uses.push_back(own(slot(v, Color), Read, cs));
     if (glassy) for (GlassShared s : {SharpOw, SharpS}) uses.push_back(own(glass.shared(s), Read, cs));
+    if (glassy && several) uses.push_back(own(glass.shared(Samples), Read, cs));
   };
   const auto with = [&](Uses uses, bool views) {
     uses.push_back(own(Values, Read, cs));
@@ -328,7 +332,8 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
     p.uses.push_back(own(slot(v, Near), Read, cs));
     if (v) return;
     for (GlassShared s : {SharpOw, SharpS}) p.uses.push_back(own(glass.shared(s), sharp, cs));
-    if (!several) overlay_uses(p);
+    if (several) p.uses.push_back(own(glass.shared(Samples), ReadWrite, cs));
+    else overlay_uses(p);
   };
   const Uses layer{own(UnderOw, Read, cs), own(UnderS, Read, cs), own(UnderMotion, Read, cs), own(UnderNear, Read, cs)};
   const U layers = glassy ? 2 : 1;
@@ -343,6 +348,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
       case ClearHeads: return glass_step::clear(o);
       case InitPools: return glass_step::initialize(o);
       case ClearSeen: return fill(glass.shared(Seen));
+      case ClearSamples: return fill(glass.shared(Samples));
       case ClearView:
       case ClearViewS:
       case ClearGlass:
@@ -543,6 +549,8 @@ Sizes sizes(const SizeContext& c, const Member& member) {
     s.extents[glass.shared(Shapes)] = s.extents[glass.shared(ShapeDepth)] = changing.empty() ? none : whole;
     s.slots[glass.shared(Layers)] = kViews * kRef;
     s.slots[glass.shared(Seen)] = 16 + n * 4;
+    const Address pixels = Address(width) * height;
+    s.slots[glass.shared(Samples)] = any && several ? 16 * (1 + (pixels + 3) / 4 + 4 * (pixels / 8)) : 16;  // glass_samples.slang
     if (!glass_step::sizes(c, any ? room.width : 1, any ? room.height : 1, kViews, glass.own(0), s)) return s;
     Address corners = 0;
     for (U draw : changing) corners += f.producers.view->index_count(draw);
@@ -593,7 +601,8 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     case ClearHeads: return glass_step::record_clear(c);
     case InitPools: return glass_step::record_initialize(c);
     case ReportGlass: return glass_step::record_report(c);
-    case ClearSeen: c.list.fill(c.pass, 0, 16, 0); return;
+    case ClearSeen:
+    case ClearSamples: c.list.fill(c.pass, 0, 16, 0); return;
     case ShapesOf:
     case ShapesOfGlass: return record_shapes(c, c.pipelines[DrawShape], view, steps, width, height, pass == ShapesOfGlass);
     case ShapesUnder: return record_shapes(c, c.pipelines[DrawShape], 0, steps, width, height, false, 1);
@@ -670,6 +679,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
       if (!view) {
         p.sharp_ow = handle(glass.shared(SharpOw)), p.sharp_s = handle(glass.shared(SharpS));
         if (overlays < 2) p.ow = address(SlotRef::input(Overlay, 0, regions::OverlayPixels)), p.s = address(SlotRef::input(Overlay, 0, regions::OverlayTiles));
+        else p.samples = address(SlotRef::own(glass.shared(Samples)));
       }
       e->dispatch(c.pipelines[CsRefs], &p, sizeof p, 1);
     }
@@ -719,6 +729,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     }
     if (member.glass && !view) {
       p.sharp_ow = handle(glass.shared(SharpOw)), p.sharp_s = handle(glass.shared(SharpS));
+      if (overlays > 1) p.samples = address(SlotRef::own(glass.shared(Samples)));
     }
     p.at = q.at, p.from = q.begin, p.until = q.end;
     e->dispatch(c.pipelines[CsRefs], &p, sizeof p, 1);

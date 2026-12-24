@@ -146,6 +146,7 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
     emit("view_shape", (here / "shape.slang").read_text())
     emit("overlay_record", (here / "../regions/overlay_record.slang").read_text())
     emit("glass_pixel", (here / "glass_pixel.slang").read_text())
+    emit("glass_samples", (here / "glass_samples.slang").read_text())
     # SV_SampleIndex requires SampleRateShading for the entire SPIR-V module.
     # VulkanCore does not enable it. Keep the gated entries in Metal-only modules.
     build = replace(read("build"), "    int2 p =", """    if (culled(i.draw, front)) return;
