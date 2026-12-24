@@ -14,10 +14,7 @@
 #include "palladion/eval/shaders.h"
 #include "palladion/ir/container.h"
 #include "palladion/ir/shader_source.h"
-#include "palladion/scene/frame_program.h"
-#include "palladion/scene/hashes.h"
 #include "palladion/shaderc/client.h"
-#include "frame_keys.h"
 #include "saved_shaders.h"
 #include "scene_build.h"
 #include "shader_stage.h"
@@ -140,38 +137,6 @@ TEST(ShaderStage, AScenesShadersAreCompiledIntoItsPackage) {
   EXPECT_EQ(std::memcmp(made.generator()->bytes()->data(), palladion::shaderc::generator().data(), 32), 0);
   const auto module = c->resource(made.module_()->index());
   EXPECT_EQ(flatbuffers::GetRoot<S::ShaderSource>(module.data())->files()->Get(0)->text()->string_view(), palladion::shaderc::published_module());
-}
-
-// The text that is compiled round an author's (ShaderBuild.generator) is in the key of what it draws, and in no other's.
-TEST(ShaderStage, WhoWroteTheKernelsIsInTheKeysOfWhatTheyDraw) {
-  const auto keyed = [](int wears) {
-    Film f;
-    const std::uint32_t mesh = f.s.mesh(0);
-    f.s.light(0, S::LightKind::Directional);
-    f.s.camera();
-    f.s.t().root = f.s.frames(2);
-    if (wears == 2) {
-      f.grade = f.s.shader(At::FrameEffect, "Plain", "import palladion.shader;\nstruct Plain : IFrameEffect { struct Params { float x; }; static float4 eval(Params p, FramePoint at, float4 c, uint seed) { return c * p.x; } };");
-      f.s.shader_value(f.grade, "x", {0.5});
-      f.s.pkg->composition->effects = {f.grade};
-    } else if (wears == 1) {
-      const std::uint32_t stone = f.s.shader(At::SurfaceMaterial, "Stone", "import palladion.shader;\nstruct Stone : ISurfaceMaterial { struct Params { float x; }; static const uint reads = 0u; static Material eval(Params p, MaterialPoint at) { return metalRough(float3(p.x), 0.0, 0.5); } };");
-      f.s.shader_value(stone, "x", {0.5});
-      f.s.pkg->composition->nodes[mesh]->kind.AsSurface()->shader = stone;
-    }
-    ir::Diagnostics d;
-    auto built = build(f, d);
-    if (!built) return ADD_FAILURE() << said(d), false;
-    const auto scene = palladion::scene::OpenedScene::open(std::move(built->file), d);
-    if (!scene) return ADD_FAILURE() << said(d), false;
-    palladion::scene::Worker worker(scene);
-    const auto frame = worker.describe(0, {}, d);
-    if (!frame) return ADD_FAILURE() << said(d), false;
-    return jobs::detail::shown_by(*scene, *frame).key != palladion::scene::sections_digest(*frame);
-  };
-  EXPECT_FALSE(keyed(0));
-  EXPECT_TRUE(keyed(1));
-  EXPECT_TRUE(keyed(2));
 }
 
 TEST(ShaderStage, ABuildAsksNothingItHasAnswersFor) {

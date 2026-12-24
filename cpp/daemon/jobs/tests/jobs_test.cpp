@@ -26,6 +26,7 @@
 #include "mixed.h"
 #include "palladion/graph/key.h"
 #include "palladion/ir/keys.h"
+#include "palladion/scene/frame_program.h"
 
 namespace {
 
@@ -738,6 +739,40 @@ TEST(Jobs, AReusedFrameIsALinkOrItsOwnBytes) {
   EXPECT_EQ(read(daemon.dir / "000002.rgba"), bytes);
   EXPECT_FALSE(fs::equivalent(first, daemon.dir / "000002.rgba"));
   EXPECT_FALSE(fs::exists(daemon.dir / "000002.rgba.link.tmp"));
+}
+
+// The text that is compiled round an author's (ShaderBuild.generator) is in the key of what it draws, and in no other's.
+TEST(Keys, WhoWroteTheKernelsIsInTheKeysOfWhatTheyDraw) {
+  const auto keyed = [](int wears) {
+    et::Package s;
+    const std::uint32_t mesh = s.mesh(0);
+    s.light(0, S::LightKind::Directional);
+    s.camera();
+    s.t().root = s.frames(2);
+    if (wears == 2) {
+      const std::uint32_t grade = s.shader(S::ShaderPoint::FrameEffect, "Plain", "import palladion.shader;\nstruct Plain : IFrameEffect { struct Params { float x; }; static float4 eval(Params p, FramePoint at, float4 c, uint seed) { return c * p.x; } };");
+      s.shader_value(grade, "x", {0.5});
+      s.pkg->composition->effects = {grade};
+    } else if (wears == 1) {
+      const std::uint32_t stone = s.shader(S::ShaderPoint::SurfaceMaterial, "Stone", "import palladion.shader;\nstruct Stone : ISurfaceMaterial { struct Params { float x; }; static const uint reads = 0u; static Material eval(Params p, MaterialPoint at) { return metalRough(float3(p.x), 0.0, 0.5); } };");
+      s.shader_value(stone, "x", {0.5});
+      s.pkg->composition->nodes[mesh]->kind.AsSurface()->shader = stone;
+    }
+    ir::Diagnostics d;
+    palladion::daemon::jobs::BuildOptions o;
+    o.allow_undrawn = true;
+    auto built = palladion::daemon::jobs::build_package(s.wire(), d, o);
+    if (!built) return ADD_FAILURE() << et::messages(d), false;
+    const auto scene = palladion::scene::OpenedScene::open(std::move(built->file), d);
+    if (!scene) return ADD_FAILURE() << et::messages(d), false;
+    palladion::scene::Worker worker(scene);
+    const auto frame = worker.describe(0, {}, d);
+    if (!frame) return ADD_FAILURE() << et::messages(d), false;
+    return palladion::daemon::jobs::detail::shown_by(*scene, *frame).key != palladion::scene::sections_digest(*frame);
+  };
+  EXPECT_FALSE(keyed(0));
+  EXPECT_TRUE(keyed(1));
+  EXPECT_TRUE(keyed(2));
 }
 
 // What sends a package to the frame loop for its `render` and `keys` too: each kind of thing that it alone
