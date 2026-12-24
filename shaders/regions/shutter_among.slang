@@ -96,7 +96,7 @@ void partsOf(Found found, uint v, CardPlaces places, out Parts to) {
     }
     const uint low = places.of(lowest), high = lowest == highest ? low : places.of(highest);
     uint sheet = low;
-    if (front > 0.0) sheet = min(places.of(cardRankOf(cards, found.over == Over.Found ? found.seen : min(v, 1u), front)), low);
+    if (front > 0.0) sheet = min(places.of(cardRankOf(cards, found.over == Over.Found ? found.seen : min(v, 1u), front)), high);
     to.first = 2u;
     to.place[0] = sheet, to.place[1] = low, to.place[2] = high;
     to.of[0] = uint4(0u), to.of[1] = uint4(0u);
@@ -107,6 +107,8 @@ void partsOf(Found found, uint v, CardPlaces places, out Parts to) {
         to.of[2] = Part(c, d, 0.0).packed();
         return;
     }
+    // The layer may lie behind a card that the nearer thing at an edge is before. Then it is over the farther one alone.
+    const bool between = sheet > low;
     // Of more than two things about an edge those are one that the fewest cards lie between.
     Side sides[2] = {Side(), Side()};
     uint second = high;
@@ -133,25 +135,25 @@ void partsOf(Found found, uint v, CardPlaces places, out Parts to) {
             }
         }
         const float through = covered ? layer.through : 1.0;
-        if (covered) {
-            over += w * layer.ow, overS += w * layer.s;
-            most = max(most, layer.ow), mostS = max(mostS, layer.s);
-        }
         const uint one = ranks[j] & kRankMask, two = ranks[j] >> kRankBits & kRankMask;
         const uint placeOne = clamp(places.of(one), low, high), placeTwo = one == two ? placeOne : clamp(places.of(two), low, high);
         const uint k1 = placeOne - low < high - placeOne || low == high ? 0u : 1u, k2 = placeTwo - low < high - placeTwo || low == high ? 0u : 1u;
         if (about && k1 == 1u) second = min(second, placeOne);
         if (about && k2 == 1u) second = min(second, placeTwo);
-        float share = 0.0;
+        const float share = one != two ? 0.25 * float(ranks[j] >> 2u * kRankBits) : 0.0;
+        if (covered) {
+            const float under = between ? (k1 == 1u ? share : 0.0) + (k2 == 1u ? 1.0 - share : 0.0) : 1.0;
+            over += w * under * layer.ow, overS += w * under * layer.s;
+            if (under > 0.0) most = max(most, layer.ow), mostS = max(mostS, layer.s);
+        }
         if (one != two) {
             const float4 f = among.front.Load(on);
-            share = 0.25 * float(ranks[j] >> 2u * kRankBits);
             const float4 its = f.w > 0.0 ? float4(0, 0, 0, share) : float4(f.xyz, 0);
             const float3 itsS = f.w > 0.0 ? f.xyz : float3(0);
-            sides[k1].add(w, share, through, its, itsS, about);
+            sides[k1].add(w, share, between && k1 == 0u ? 1.0 : through, its, itsS, about);
             a = max(a - its, float4(0)), b = max(b - itsS, float3(0));
         }
-        sides[k2].add(w, 1.0 - share, through, a, b, about);
+        sides[k2].add(w, 1.0 - share, between && k2 == 0u ? 1.0 : through, a, b, about);
     }
     // The nearer one's part of the pixel, of what the layer lets through.
     float share = saturate(sides[0].goes / max(sides[0].goes + sides[1].goes, 1e-3));
@@ -159,6 +161,15 @@ void partsOf(Found found, uint v, CardPlaces places, out Parts to) {
     else if (!sides[0].about) share = 0.0;
     const float goes = saturate(sides[0].goes + sides[1].goes);
     to.place[2] = low == high ? high : second;
+    if (between) {
+        const float far = max(sides[1].share, 1e-3), its = saturate(sides[0].share / max(sides[0].share + sides[1].share, 1e-3));
+        share = sides[1].about ? sides[0].about ? its : 0.0 : 1.0;
+        to.first = 0u, to.place[0] = low, to.place[1] = min(sheet, second);
+        to.of[0] = Part(share * sides[0].colour(), share * sides[0].display(), 1.0 - share).packed();
+        to.of[1] = Part(clamp(over / far, float4(0), most), clamp(overS / far, float3(0), mostS), saturate(sides[1].goes / far)).packed();
+        to.of[2] = Part(sides[1].colour(), sides[1].display(), 0.0).packed();
+        return;
+    }
     if (share < 1.0) to.of[2] = Part(sides[1].colour(), sides[1].display(), 0.0).packed();
     if (share > 0.0) {
         to.first = 1u;
@@ -197,6 +208,7 @@ bool alongCards<let again : bool, L : ILight>(uint tile, uint2 xy, uint steps, i
     // the shutter. What the views show at up to eight instants is kept for all runs.
     uint looks = one ? instants(0u, tile) : 2u * max(instants(0u, tile), instants(1u, tile));
     looks = looks <= 1u ? 1u : (looks + steps - 1u) / steps * steps;
+    if (looks > 1u && looks < kMoments) looks = 2u << firstbithigh(looks - 1u);  // each for as many of the moments
     uint n = max(looks, steps > 1u ? steps : 1u);
     if (word.word != 0u) n = max(n, word.moments());
     if (n > kMoments) n = (n + kMoments - 1u) / kMoments * kMoments;

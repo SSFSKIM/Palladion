@@ -123,10 +123,10 @@ That pass asked every card anew for each of the lookup's instants, up to sixteen
 
 | ms a frame | paths | pictures before | pictures now | `shutter.picture`, before and now |
 |---|---|---|---|---|
-| `branch` | 18.0 | 11.1 | 3.6 | 6.2, 0.64 |
-| `echoed` | 16.8 | 8.7 | 3.0 | 3.9, 0.32 |
-| `trick` | 11.8 | 8.0 | 5.0 (the GPU's 2.2; the rest is the CPU's) | 3.1, 0.28 |
-| `drops` | 4.0 | 6.1 | 2.2 | 4.3, 0.44 |
+| `branch` | 18.0 | 11.1 | 3.1 | 6.2, 0.47 |
+| `echoed` | 16.8 | 8.7 | 3.0 | 3.9, 0.31 |
+| `trick` | 11.8 | 8.0 | 4.5 (the GPU's 2.2; the rest is the CPU's) | 3.1, 0.28 |
+| `drops` | 4.0 | 6.1 | 2.2 | 4.3, 0.42 |
 
 The kernel for tiles where nothing moves gave 0.3 to 0.4 of that by itself: 14% of `echoed`'s tiles are such, among cards. No shot is slower than from its paths any more. Next largest are the light of the cards that lie over everything (`shutter.cards.light`, 0.19 to 0.58) and the views' motion (0.13 to 0.29).
 

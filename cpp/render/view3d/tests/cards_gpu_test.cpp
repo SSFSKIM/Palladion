@@ -36,6 +36,7 @@ struct Shot {
   int instant = -1;    // of the steps, this one alone
   U fine = kFine;
   bool carried = false;  // solid things that go as a card between them does, one before it and one behind
+  bool pane = false;     // and glass behind that card
   bool overlay = false;  // another one in each eighth of the shutter
   double spins = 0;    // evenly, so far within the shutter, those cards that go
 };
@@ -133,6 +134,7 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
     };
     plate(-1.1f, .5f, .6f, .6f, {.95f, .9f, .8f, 1});
     plate(1.2f, -.4f, -.6f, 1.1f, {.95f, .5f, .1f, 1});
+    if (s.pane) put(meshes.cube, 0, 0, -.3f, 1.8f, .02f, {.2f, .9f, .5f, .5f}, true);
     for (U k : {2u, 0u}) {
       std::vector<scene::Mat4> plane;
       for (U i = s.instant < 0 ? 0 : U(s.instant); i < (s.instant < 0 ? s.steps : U(s.instant) + 1); ++i) plane.push_back(faced(1, 0, 1, (k ? 0 : 1.2f) + unit * (float(i) + .5f) / float(s.steps), 0, k ? 0 : .3f));
@@ -315,6 +317,7 @@ TEST(CardsGpu, ABlurredPictureIsAsNearTheLongExposureAsThePathsAre) {
                                 {"none in view", {.cards = 0, .what = Shot::Away}},
                                 {"past the camera", {.cards = 4, .surfaces = false, .what = Shot::Past, .way = 3}},
                                 {"with a solid", {.cards = 0, .surfaces = false, .way = 9, .carried = true}},
+                                {"with a solid, before glass", {.cards = 0, .surfaces = false, .way = 9, .carried = true, .pane = true}},
                                 {"under overlays", {.steps = 8, .way = 6, .overlay = true}},
                                 {"under overlays, at rest", {.steps = 8, .way = .001f, .overlay = true}},
                                 {"starting to turn", {.cards = 4, .what = Shot::Turning, .steps = 16, .way = 3}}}) {
