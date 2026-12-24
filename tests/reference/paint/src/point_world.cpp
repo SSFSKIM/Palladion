@@ -59,9 +59,6 @@ bool plus_in(const Picture& p, std::uint32_t group) {
   for (const Draw& d : p.draws) {
     if (d.group != group) continue;
     if (d.paint.source && plus_in(*d.paint.source, 0)) return true;
-    if (d.paint.form)
-      for (const auto& l : d.paint.form->lights)
-        if (l.add) return true;
   }
   for (std::uint32_t g = group + 1; g < p.groups.size(); ++g)
     if (p.groups[g].parent == group && plus_in(p, g)) return true;
@@ -244,7 +241,7 @@ std::array<double, 3> light_by_points(const World& w, int i, int j, int moments,
           there = moved(*l.picture, map);
         } else {
           for (const Draw& d : l.picture->draws)
-            if (d.paint.image && d.paint.kind != Paint::Kind::Linear && d.paint.kind != Paint::Kind::Radial)  // whose grain is read at points
+            if (((d.paint.image && !d.paint.pointwise) || (d.paint.base && d.paint.base->image)) && d.paint.kind != Paint::Kind::Linear && d.paint.kind != Paint::Kind::Radial)  // whose grain is read at points
               throw Refused("an image in a sharp layer that is stretched, by points");
         }
         Rgba v;

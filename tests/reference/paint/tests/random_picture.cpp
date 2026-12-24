@@ -330,7 +330,7 @@ Picture random_picture(std::uint64_t seed, const Wants& wants) {
       // Another picture, turned and scaled, blurred by half a pixel to a dozen of the frame's.
       Paint& p = d.paint;
       p.kind = Paint::Kind::Soft;
-      p.source = std::make_shared<const Picture>(random_picture(r.next(), {.strokes = true, .gradients = false, .groups = false, .images = wants.images, .lit = wants.lit, .edges = wants.edges}));
+      p.source = std::make_shared<const Picture>(random_picture(r.next(), {.strokes = true, .gradients = false, .groups = false, .images = wants.images, .lit = wants.lit, .edges = wants.edges, .based = wants.based}));
       const double turn = r.in(0, 6.3), k = std::exp(r.in(-0.5, 0.5)), blur = std::exp(r.in(std::log(0.5), std::log(12.0)));
       p.to_gradient = {k * std::cos(turn), k * std::sin(turn), -k * std::sin(turn), k * std::cos(turn), r.in(-3, 12), r.in(-3, 8)};
       p.sigma = {k * blur, k * blur * (r.one_in(2) ? 1 : r.in(0.5, 2))};
@@ -350,6 +350,26 @@ Picture random_picture(std::uint64_t seed, const Wants& wants) {
       for (auto& t : n.triangles)
         for (P2& q : t.now) q = {m[0] * q.x + m[2] * q.y + m[4], m[1] * q.x + m[3] * q.y + m[5]};
       p.net = std::make_shared<const Net>(std::move(n));
+    }
+    if (wants.based && d.paint.form) {
+      // A paint under the lights, on the same net or beside it.
+      auto made = std::make_shared<Paint::Form>(*d.paint.form);
+      Paint b = r.one_in(3) ? image(r) : r.one_in(3) ? field(r, f) : paint(r, f, true);
+      if (d.paint.net && b.kind != Paint::Kind::Solid && r.one_in(2)) {
+        if (b.field) b.to_gradient = d.paint.to_gradient;
+        else b.from_rest = std::exchange(b.to_gradient, d.paint.to_gradient);
+        b.net = d.paint.net;
+      }
+      if ((b.kind == Paint::Kind::Linear || b.kind == Paint::Kind::Radial) && r.one_in(4)) {
+        if (!b.net) b.from_rest = turned(r, 0.2);
+        b.image = grain(r), b.grain = strength(r), b.to_image = turned(r, 0.9);
+      }
+      const auto color = [&](double most) { return std::array<double, 3>{r.in(0, most), r.in(0, most), r.in(0, most)}; };
+      made->shade = color(1), made->shade_sheen = r.one_in(2) ? 0 : r.in(0, 0.3);
+      for (auto& l : made->lights)
+        if (!r.one_in(3)) l.on_base = true, l.factor = color(2), l.sheen = r.one_in(2) ? 0 : r.in(0, 0.3);
+      d.paint.base = std::make_shared<const Paint>(std::move(b));
+      d.paint.form = std::move(made);
     }
     if (wants.edges) {
       if (Paint& p = d.paint; (p.kind == Paint::Kind::Linear || p.kind == Paint::Kind::Radial) && r.one_in(2)) {

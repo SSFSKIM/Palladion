@@ -188,6 +188,77 @@ TEST(Lit, StrokesOnATriangleThatHadNoAreaAreNamed) {
   EXPECT_THROW(b.draw(), Refused);
 }
 
+// Two lights on a flat form over a paint of the three kinds: a laid one that takes the surface's colour, then an added one.
+TEST(Lit, LightOnAGradientAnImageAndAField) {
+  const auto light = [](double c) { return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4); };
+  const auto code = [](double v) { return v <= 0.0031308 ? 12.92 * v : 1.055 * std::pow(v, 1 / 2.4) - 0.055; };
+  for (const int kind : {0, 1, 2, 3, 4}) {  // a gradient, one that is clear in part, squares of an image, a field, a gradient at rest
+    Box b;
+    const auto n = [&](double v) { return b.s.b.constant(v).id; };
+    const auto paint = b.s.form_paint(b.s.form({n(0), n(0), n(0), n(0)}, {}), {1, 0, 1});  // no pieces: level all over
+    const auto lamp = b.s.form_lamp({0, 0, 1}, 0, S::FormLampKind::Far);
+    b.s.base(lamp, P::FillColor, constant({0.8, 0.8, 0.8}));
+    b.s.base(paint, P::Shade, constant({0.7, 0.7, 0.7}));
+    b.s.base(paint, P::Opacity, constant({0.9}));
+    const auto all = [&](double alpha) { return b.s.stop_list({{0, {0, 0, 0}, alpha}, {1, {0, 0, 0}, alpha}}); };  // whose black doesn't count
+    for (const bool add : {false, true}) {
+      auto& l = *b.s.pkg->composition->nodes[b.s.form_light(paint, lamp, all(add ? 0.25 : 0.5))]->kind.AsFormLight();
+      l.on_base = true, l.add = add, l.strength = 1.5, l.power = 2, l.sheen = 0.1;
+    }
+    auto& t = *b.s.pkg->composition->nodes[paint]->kind.AsFormPaint();
+    t.shade_sheen = 0.2;
+    t.base = std::make_unique<S::PaintUseT>();
+    const auto place = [&](Six m) { t.base->place = std::make_unique<S::Affine2d>(flatbuffers::span<const double, 6>(m)); };
+    if (kind == 2) {
+      t.base->node = b.s.image_paint(image_data(2, 1, {51, 0, 0, 255, 204, 0, 0, 255}));
+      b.s.pkg->composition->nodes[t.base->node]->kind.AsImagePaint()->pixelated = true;
+      place({2, 0, 0, 2, -1, -1});
+    } else if (kind == 3) {
+      t.base->node = b.s.field_paint(b.dark_to_light(), {2, 2});
+      b.s.field_set(t.base->node, slope(1, 0, -1), {-10, 10});  // x
+      b.s.base(t.base->node, P::FieldSoftness, constant({2}));
+      place({1, 0, 0, 1, -1, -1});
+    } else {
+      const auto stops = kind == 1 ? b.s.stop_list({{0, {0, 0, 0}, 0.2}, {1, {1, 1, 1}, 1}}) : b.dark_to_light();
+      t.base->node = b.s.gradient<S::LinearGradientT>(stops, {0, 0, 0}, {1, 0, 0});
+      place({2, 0, 0, 2, -1, 0});
+    }
+    if (kind == 4) {
+      // Black at the left and white at the right at rest, which is a quarter turned now: from the bottom up.
+      t.base->unit = S::PaintUnit::Rest;
+      b.s.lies_on(b.node, b.net({-1, -1, 1, -1, 1, 1, -1, 1}, {1, -1, 1, 1, -1, 1, -1, -1}, {0, 1, 2, 0, 2, 3}));
+    }
+    b.s.paint_with(b.node, true, paint, kind == 4 ? S::PaintUnit::Rest : S::PaintUnit::User);
+    const FlatFrame f = b.draw();
+    for (const auto [x, y] : {std::pair(-0.7, 0.1), std::pair(-0.45, -0.6), std::pair(0.2, 0.5), std::pair(0.6, -0.3)}) {
+      const At p = at(f, x, y);
+      const double own = kind == 2 ? (p.x < 0 ? 0.2 : 0.8) : ((kind == 4 ? p.y : p.x) + 1) / 2;
+      const double cover = 0.9 * (kind == 1 ? 0.2 + 0.8 * own : 1), c = light(own), bright = (kind == 2 ? 0.2126 : 1) * c;
+      const double s = std::pow(std::min(1.0, 20 * bright), 2);
+      const double shade = code(std::min(1.0, light(0.7) * (c + 0.2 * s))), lit = code(std::min(1.0, 1.5 * std::pow(light(0.8), 2) * (c + 0.1 * s)));
+      EXPECT_NEAR(p.v, cover * std::min(1.0, 0.5 * (shade + lit) + 0.25 * lit), 1.2e-3) << kind << " " << x << " " << y;
+    }
+  }
+}
+
+// Light that is added is held to what the paint covers once, after the last: one laid over it still sees what passed.
+TEST(Lit, AddedLightStaysWithinThePaint) {
+  Box b;
+  const auto n = [&](double v) { return b.s.b.constant(v).id; };
+  const auto paint = b.s.form_paint(b.s.form({n(0), n(0), n(0), n(0)}, {}), {0.6, 0.6, 0.6});
+  b.s.base(paint, P::Opacity, constant({0.5}));
+  const auto lamp = b.s.form_lamp({0, 0, 1}, 0, S::FormLampKind::Far);
+  const auto lay = [&](double c, double alpha, bool add) {
+    const auto l = b.s.form_light(paint, lamp, b.s.stop_list({{0, {c, c, c}, alpha}, {1, {c, c, c}, alpha}}));
+    b.s.pkg->composition->nodes[l]->kind.AsFormLight()->add = add;
+  };
+  lay(1, 0.9, true);
+  lay(0, 0.4, false);
+  b.s.paint_with(b.node, true, paint);
+  // 0.3 + 0.9 = 1.2 at the alpha 0.5; then 0.72 at 0.7.
+  EXPECT_NEAR(at(b.draw(), 0.3, 0.3).v, 0.7, 1e-6);
+}
+
 TEST(Lit, ABallUnderAFarLampAndANearOne) {
   const auto ball = [](Box& b) {
     S::FormPieceT piece;

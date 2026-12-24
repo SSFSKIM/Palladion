@@ -216,6 +216,9 @@ TEST(Agree, Images) { agree({.strokes = true, .gradients = false, .groups = fals
 TEST(Agree, OnNets) { agree({.strokes = true, .gradients = true, .groups = false, .images = true, .nets = true}, 900001, 30, 12); }
 TEST(Agree, Lit) { agree({.strokes = true, .gradients = false, .groups = false, .lit = true}, 1000001, 30, 12); }
 TEST(Agree, LitOnNets) { agree({.strokes = false, .gradients = false, .groups = false, .nets = true, .lit = true}, 1100001, 20, 12); }
+// Lights on a gradient, an image or a field.
+TEST(Agree, LitPaints) { agree({.strokes = true, .gradients = false, .groups = false, .lit = true, .based = true}, 1700001, 30, 12); }
+TEST(Agree, LitPaintsOnNets) { agree({.strokes = false, .gradients = false, .groups = false, .nets = true, .lit = true, .edges = true, .based = true}, 1800001, 20, 12); }
 // Fills that end softly, and grain in their edges and between their gradients' colours.
 TEST(Agree, Edges) { agree({.strokes = false, .gradients = false, .groups = false, .edges = true}, 1300001, 24, 12); }
 TEST(Agree, Grain) { agree({.strokes = false, .gradients = true, .groups = false, .images = true, .edges = true}, 1400001, 24, 12); }

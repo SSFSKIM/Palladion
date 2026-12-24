@@ -458,12 +458,13 @@ struct Maker {
       out->sets.push_back({numbers(i, s.picture), s.distance, s.softness == 255 ? -1 : int(s.softness), s.weight, s.low, s.high, s.softness_high});
     if (!f.grain.is_zero() && f.grain_strength != 0) {
       out->grain = f.grain_strength;
-      with_image(i, p, f.grain, f.grain_place);  // its outermost pixels go on, whatever the image says of its sides
+      p.wrap = {spread_of(f.grain_u), spread_of(f.grain_v)};
+      with_image(i, p, f.grain, f.grain_place);
     }
     p.field = std::move(out);
     return p;
   }
-  Paint formed(std::uint32_t i, const eval::EvaluatedPaint& used, Paint p) const {
+  Paint formed(std::uint32_t i, const eval::EvaluatedPaint& used, Paint p, S::PropertyId own, const Affine& m) {
     p.kind = Paint::Kind::Form;
     finite_or_refuse(i, {used.color[0], used.color[1], used.color[2], used.color[3]}, "a colour");
     p.color = used.color;
@@ -502,6 +503,8 @@ struct Maker {
       q.from = l.from, q.to = l.to, q.cut = l.cut, q.rim_from = l.rim_from, q.rim_to = l.rim_to, q.grain = l.grain;
       q.lamp = l.lamp;
       q.at = l.at, q.softness = l.softness, q.gain = l.gain, q.reach = l.reach;
+      q.on_base = l.on_base, q.factor = l.factor, q.sheen = l.sheen;
+      if (q.on_base) finite_or_refuse(i, {q.factor[0], q.factor[1], q.factor[2], q.sheen}, "a light's colour");
       out->lights.push_back(std::move(q));
     }
     if (!f.strokes.is_zero()) {
@@ -511,6 +514,16 @@ struct Maker {
           if (cross(t.rest[1] - t.rest[0], t.rest[2] - t.rest[0]) == 0) refuse(i, "strokes on a net with a triangle that had no area at rest");
       p.wrap = {spread_of(f.strokes_u), spread_of(f.strokes_v)};
       with_image(i, p, f.strokes, f.strokes_place);
+    }
+    if (f.base) {
+      finite_or_refuse(i, {f.shade[0], f.shade[1], f.shade[2], f.shade_sheen}, "a shade");
+      out->shade = f.shade, out->shade_sheen = f.shade_sheen;
+      auto under = *f.base;
+      if (f.base_at_rest) under.net = used.net, under.corners = used.corners;
+      auto made = paint(i, under, own, m);
+      if (!made) made.emplace();  // it is seen edge on, or is no paint: the lights have nothing to lie on
+      made->bright = 1;  // which the whole has
+      p.base = std::make_shared<const Paint>(std::move(*made));
     }
     p.form = std::move(out);
     return p;
@@ -563,7 +576,7 @@ struct Maker {
       case Kind::Radial: break;
       case Kind::Form:
         if (!lies()) return std::nullopt;
-        return formed(i, *used, std::move(p));
+        return formed(i, *used, std::move(p), own, m);
       case Kind::Field:
         if (!lies()) return std::nullopt;
         return fielded(i, *used, std::move(p));
@@ -958,18 +971,29 @@ struct Maker {
       d.paint.to_gradient = times(d.paint.to_gradient, *back);
       d.to_edge = times(d.to_edge, *back);
       d.paint.pointwise = d.paint.image != nullptr;  // a picture of a drawing is a function of the point
+      if (d.paint.base) {
+        Paint under = *d.paint.base;
+        under.to_gradient = times(under.to_gradient, *back);
+        under.pointwise = under.image != nullptr;
+        d.paint.base = std::make_shared<const Paint>(std::move(under));
+      }
       out.draws.push_back(std::move(d));
     }
   }
 
   // Whether in the source of an inverse picture the paint counts as opaque, and not as it shows; and the paint so.
-  static bool opaque_there(const std::optional<eval::EvaluatedPaint>* used) {
+  static bool opaque_there(const std::optional<eval::EvaluatedPaint>* used) { return !used || !*used || opaque_there(**used); }
+  static bool opaque_there(const eval::EvaluatedPaint& used) {
     using Kind = eval::EvaluatedPaint::Kind;
-    if (!used || !*used) return true;
-    const Kind kind = (*used)->kind;
-    return kind == Kind::Solid || kind == Kind::Linear || kind == Kind::Radial || kind == Kind::Image || (kind == Kind::Form && (*used)->color[3] > 0);
+    if (used.kind == Kind::Form) return used.color[3] > 0 && (!used.form->base || opaque_there(*used.form->base));  // by what its lights lie on
+    return used.kind == Kind::Solid || used.kind == Kind::Linear || used.kind == Kind::Radial || used.kind == Kind::Image;
   }
   static void make_opaque(Paint& p) {
+    if (p.base) {
+      Paint under = *p.base;
+      make_opaque(under);
+      p.base = std::make_shared<const Paint>(std::move(under));
+    }
     if (p.color[3] > 0) p.color[3] = 1;
     double least = 1, most = 0;
     for (const Paint::Stop& s : p.stops) least = std::min(least, std::clamp(s.color[3], 0.0, 1.0)), most = std::max(most, std::clamp(s.color[3], 0.0, 1.0));

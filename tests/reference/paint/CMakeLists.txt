@@ -10,7 +10,7 @@ pld_test(pld_reference_paint_test
 # The random pictures take most of the time: a family each, side by side.
 set_tests_properties(pld_reference_paint_test PROPERTIES ENVIRONMENT "GTEST_FILTER=-Agree.*:Blur.AnyPicture:World.Still:World.Moving:World.SoftEdges:Slant.Still:Slant.Moving:Slant.SoftEdges")
 foreach(family Agree.Fills Agree.Strokes Agree.Gradients Agree.Groups Agree.Images
-        Agree.OnNets Agree.Lit Agree.LitOnNets Agree.LitAndBlurred Agree.Edges Agree.Grain Agree.GrainOnNets Agree.BlurredEdges
+        Agree.OnNets Agree.Lit Agree.LitOnNets Agree.LitPaints Agree.LitPaintsOnNets Agree.LitAndBlurred Agree.Edges Agree.Grain Agree.GrainOnNets Agree.BlurredEdges
         Agree.BlurredImages Agree.Blurs Blur.AnyPicture World.Still World.Moving World.SoftEdges Slant.Still Slant.Moving Slant.SoftEdges)
   add_test(NAME pld_reference_paint_${family} COMMAND pld_reference_paint_test --gtest_filter=${family})
   set_tests_properties(pld_reference_paint_${family} PROPERTIES LABELS reference)

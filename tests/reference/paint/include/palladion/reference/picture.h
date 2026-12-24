@@ -122,7 +122,10 @@ struct Paint {
     bool keeps_width = true;
     bool operator==(const Field&) const = default;
   };
-  /// Light on a form (2026-12-24-c2-form-light-design.md, 1 and 2): `color`, and over it the lights.
+  /// Light on a form (2026-12-24-c2-form-light-design.md, 1, 2 and 6): `color`, or what `base` paints, and over it the
+  /// lights. With a base, b its colour at a point as light and s = min(1, 20 Y)^2 of b's luminance Y, that point has
+  /// shade (b + shade_sheen s) without a light, and a light `on_base` the colour factor (b + sheen s), both held to 1; it lies
+  /// on what is there as far as that covers. After the last light each colour is held to the alpha.
   struct Form {
     struct Piece {
       enum class Shape : std::uint8_t { Capsule, Swell, Picture };
@@ -142,16 +145,20 @@ struct Paint {
       std::vector<Stop> stops;
       Space space = Space::Encoded;
       bool premultiplied = false;
-      bool far = false, add = false;
+      bool far = false, add = false, on_base = false;
       double from = -0.5, to = 0.5, cut = 0, rim_from = 0, rim_to = 0, grain = 0;
       std::array<double, 3> lamp{};
       double at = 0, softness = 0, gain = 1, reach = 0;
+      std::array<double, 3> factor{1, 1, 1};  // as light
+      double sheen = 0;
       bool operator==(const Light&) const = default;
     };
     std::vector<Piece> pieces;  // those that are there; without one, or without a light, it is `color`
     double melt = 0;
     std::vector<Light> lights;
     double stroke_reach = 0, stroke_share = 0;  // of the image's red and green, along the axes of the drawing at rest
+    std::array<double, 3> shade{1, 1, 1};  // as light
+    double shade_sheen = 0;
     bool operator==(const Form&) const = default;
   };
   Kind kind = Kind::Solid;
@@ -169,6 +176,9 @@ struct Paint {
   std::array<double, 6> from_rest{1, 0, 0, 1, 0, 0};
   std::shared_ptr<const Field> field;
   std::shared_ptr<const Form> form;
+  // What a Form's lights lie on in place of `color`, whose alpha its own is multiplied by: a paint of this same picture's
+  // pixels, any but a Soft and a Form, which reads what it reads as it would by itself.
+  std::shared_ptr<const Paint> base;
   // A Linear's and a Radial's: how strongly `image`, all of whose alpha is 1, breaks up each way from one stop to the next, from
   // 0 to 1: at each point by g, the mean of its three colours, read smoothed. A share f of the way, after the spread, counts as 1/2 + (f - 1/2 + s (g - 1/2)) / (1 - s), kept in [0, 1]; for s = 1 as
   // the nearer of 0 and 1. `to_gradient` then leads to the drawing's coordinates and `from_rest` on, with a net or without,
@@ -240,7 +250,7 @@ struct SoftEdge {
   bool operator==(const SoftEdge& o) const {
     return std::tie(outline, softness, places, stops, space, premultiplied, from, to, grain, wrap, to_image) ==
                std::tie(o.outline, o.softness, o.places, o.stops, o.space, o.premultiplied, o.from, o.to, o.grain, o.wrap, o.to_image) &&
-           alike(image, o.image) && alike(net, o.net);
+           alike(image, o.image) && alike(net, o.net) && alike(base, o.base);
   }
 };
 

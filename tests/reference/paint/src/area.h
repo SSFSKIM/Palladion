@@ -285,7 +285,7 @@ struct Ready {
     shaders.reserve(picture.draws.size());
     draws_of.resize(picture.regions.size());
     for (std::uint32_t d = 0; d < picture.draws.size(); ++d) {
-      shaders.emplace_back(picture.draws[d], near, picture.above_white, like ? &like->shaders[d] : nullptr);
+      shaders.emplace_back(picture.draws[d], near, like ? &like->shaders[d] : nullptr);
       draws_of[picture.draws[d].region].push_back(d);
     }
   }

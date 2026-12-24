@@ -15,14 +15,15 @@ namespace palladion::reference::lit {
 struct Beside {
   double grain = 0.5;               // a Field's mean of three colours, a Form's blue
   std::array<double, 3> middle{};   // a Form's: the stroke's share of its middle's normal
+  Rgba base;                        // of the paint under its lights: its colour, or
+  double base_grain = 0.5;          // the grain that it takes itself
 };
 
 class Reader {
  public:
-  /// `above_white`: no sum of colours is held at white.
-  Reader(const Paint& paint, bool above_white);
-  /// Premultiplied and encoded, at a point of the drawing's coordinates now.
-  Rgba at(P2 p, const Beside& beside) const;
+  explicit Reader(const Paint& paint);
+  /// Premultiplied and encoded, at a point of the drawing's coordinates now. `base`: what a Form's paints there.
+  Rgba at(P2 p, const Beside& beside, const Rgba* base = nullptr) const;
   /// The image at a point of them; for the frame's pixel with its centre at (x, y), `m` leading from there to them.
   Beside beside(P2 p) const;
   Beside of_pixel(double x, double y, const std::array<double, 6>& m, int level) const;
@@ -58,7 +59,6 @@ class Reader {
   void states(P2 p, const Beside& beside, std::vector<State>& out) const;
 
   const Paint& paint_;
-  bool above_white_;
   std::optional<NetReader> net_;
   std::array<double, 6> back_{};       // from the paint's space to the drawing's
   std::vector<mix::Ramp> ramps_;       // a Field's one, or by light

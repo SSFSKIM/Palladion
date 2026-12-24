@@ -640,8 +640,11 @@ double height(const Paint::Form& f, P2 p, P2 rest) {
   return h;
 }
 
-Straight formed(const Paint& g, P2 p, bool pixels, double white) {
+Straight drawn_by(const Paint& g, P2 p, const std::function<double()>* random, bool pixels, int draws);
+Straight formed(const Paint& g, P2 p, const std::function<double()>* random, bool pixels, int draws) {
   const Paint::Form& f = *g.form;
+  const bool all = pixels;
+  pixels = pixels && !g.pointwise;
   const P2 user = through(g.to_gradient, p);
   // The normal at a place of the drawing, `t` being the triangle that says how it is bent, `lies` its place at rest: from
   // the heights beside it.
@@ -692,6 +695,16 @@ Straight formed(const Paint& g, P2 p, bool pixels, double white) {
   const double z = high(own, {0, 0});
   double alpha = clip(g.color[3]), c[3];
   for (int q = 0; q < 3; ++q) c[q] = clip(g.color[std::size_t(q)]) * alpha;
+  // Of a paint under the lights: its colour as light, and what gleams on it.
+  double b[3] = {0, 0, 0}, gleam = 0;
+  const auto of_base = [&](const std::array<double, 3>& by, double sheen, int k) { return encoded_of(clip(by[std::size_t(k)] * (b[k] + sheen * gleam))); };
+  if (g.base) {
+    const Straight under = drawn_by(*g.base, p, random, all, draws);
+    for (int q = 0; q < 3 && under.a > 0; ++q) b[q] = linear_of(clip(under.c[q]));
+    gleam = std::pow(clip((b[0] * 0.2126 + b[1] * 0.7152 + b[2] * 0.0722) / 0.05), 2);
+    alpha *= under.a;
+    for (int q = 0; q < 3; ++q) c[q] = of_base(f.shade, f.shade_sheen, q) * alpha;
+  }
   for (const auto& l : f.lights) {
     double q = 0, strength = l.gain;
     if (l.far) {
@@ -710,12 +723,24 @@ Straight formed(const Paint& g, P2 p, bool pixels, double white) {
     stops.premultiplied = l.premultiplied;
     const Straight s = between_stops(stops, (t - l.from) / (l.to - l.from));
     const double a = s.a * share;
-    for (int k = 0; k < 3; ++k) c[k] = l.add ? std::fmin(c[k] + s.c[k] * a, white) : c[k] + (s.c[k] - c[k]) * a;
-    if (!l.add) alpha += (1 - alpha) * a;
+    for (int k = 0; k < 3; ++k) {
+      const double now = l.on_base ? of_base(l.factor, l.sheen, k) * alpha : s.c[k];
+      c[k] += (l.add ? now : now - c[k]) * a;
+    }
+    if (!l.add && !l.on_base) alpha += (1 - alpha) * a;
   }
-  // Not a straight colour where light was added: its quotient by the alpha stands for it.
-  alpha = std::fmax(alpha, 1e-12);
-  return {{c[0] / alpha, c[1] / alpha, c[2] / alpha}, alpha};
+  if (alpha <= 0) return {{0, 0, 0}, 0};
+  return {{clip(c[0] / alpha), clip(c[1] / alpha), clip(c[2] / alpha)}, alpha};
+}
+
+// Any paint at a point of a picture, whose pixels are its own or not.
+Straight drawn_by(const Paint& g, P2 p, const std::function<double()>* random, bool pixels, int draws) {
+  const bool once = pixels && !g.pointwise;
+  if (g.kind == Paint::Kind::Soft) return drawn_from(g, p, random, draws);
+  if (g.kind == Paint::Kind::Image) return straight(g, imaged(g, to_own(g, once && !g.pixelated ? P2{std::floor(p.x) + 0.5, std::floor(p.y) + 0.5} : p), p, random, pixels));
+  if (g.kind == Paint::Kind::Field) return fielded(g, p, once);
+  if (g.kind == Paint::Kind::Form) return formed(g, p, random, pixels, draws);
+  return colour(g, p);
 }
 
 // ---- mixing -----------------------------------------------------------------------------------------
@@ -781,11 +806,7 @@ struct Painter {
         bool shows = in(d.region);
         for (std::uint32_t c : d.clips) shows = shows && in(c);
         if (!shows) continue;
-        Straight s = d.paint.kind == Paint::Kind::Soft    ? drawn_from(d.paint, p, random, draws)
-                           : d.paint.kind == Paint::Kind::Image ? straight(d.paint, imaged(d.paint, to_own(d.paint, pixels && !d.paint.pixelated && !d.paint.pointwise ? P2{std::floor(p.x) + 0.5, std::floor(p.y) + 0.5} : p), p, random, pixels))
-                           : d.paint.kind == Paint::Kind::Field ? fielded(d.paint, p, pixels && !d.paint.pointwise)
-                           : d.paint.kind == Paint::Kind::Form  ? formed(d.paint, p, pixels && !d.paint.pointwise, white)
-                                                                : colour(d.paint, p);
+        Straight s = drawn_by(d.paint, p, random, pixels, draws);
         if (d.edge) s = ends(*d.edge, through(d.to_edge, p), s);
         const double a = s.a * clip(d.alpha);
         const double c = a * d.paint.bright;

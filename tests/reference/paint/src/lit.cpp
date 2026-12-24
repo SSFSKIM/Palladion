@@ -59,7 +59,7 @@ Affine inverse(const Affine& m) {
 
 }  // namespace
 
-Reader::Reader(const Paint& paint, bool above_white) : paint_(paint), above_white_(above_white), back_(inverse(paint.from_rest)) {
+Reader::Reader(const Paint& paint) : paint_(paint), back_(inverse(paint.from_rest)) {
   if (paint.net) net_.emplace(*paint.net);
   const auto ramp = [&](const std::vector<Paint::Stop>& stops, Paint::Space space, bool premultiplied) {
     ramps_.emplace_back(stops, space, premultiplied);
@@ -240,28 +240,50 @@ void Reader::states(P2 p, const Beside& beside, std::vector<State>& out) const {
   }
 }
 
-Rgba Reader::at(P2 p, const Beside& beside) const {
+Rgba Reader::at(P2 p, const Beside& beside, const Rgba* under) const {
   thread_local std::vector<State> now;
   states(p, beside, now);
   if (paint_.kind == Paint::Kind::Field) {
     const auto [v, a] = ramps_[0].at(now[0].place);
     return {v[0] * a, v[1] * a, v[2] * a, a};
   }
-  const double base = held(paint_.color[3]);
-  Rgba c{held(paint_.color[0]) * base, held(paint_.color[1]) * base, held(paint_.color[2]) * base, base};
+  const Paint::Form& form = *paint_.form;
+  std::array<double, 3> own{held(paint_.color[0]), held(paint_.color[1]), held(paint_.color[2])};
+  double cover = held(paint_.color[3]), shine = 0;
+  const auto lit = [&](const std::array<double, 3>& factor, double sheen) {  // the base's colour as light, and what becomes of it
+    std::array<double, 3> v;
+    for (std::size_t q = 0; q < 3; ++q) v[q] = mix::encode(std::min(factor[q] * (own[q] + sheen * shine), 1.0));
+    return v;
+  };
+  Rgba c;
+  if (under != nullptr) {
+    const double k = under->a > 0 ? 1 / under->a : 0;
+    own = {mix::decode(held(under->r * k)), mix::decode(held(under->g * k)), mix::decode(held(under->b * k))};
+    const double y = std::min(20 * (0.2126 * own[0] + 0.7152 * own[1] + 0.0722 * own[2]), 1.0);
+    shine = y * y;
+    cover *= under->a;
+    const auto v = lit(form.shade, form.shade_sheen);
+    c = {v[0] * cover, v[1] * cover, v[2] * cover, cover};
+  } else {
+    c = {own[0] * cover, own[1] * cover, own[2] * cover, cover};
+  }
   for (std::size_t k = 0; k < now.size(); ++k) {
     const double share = held(now[k].strength) * held(now[k].rim);
     if (share == 0) continue;
-    const auto [v, alpha] = ramps_[k].at(now[k].place);
+    auto [v, alpha] = ramps_[k].at(now[k].place);
+    const Paint::Form::Light& l = form.lights[k];
     const double a = alpha * share;
-    if (paint_.form->lights[k].add) {
-      const double white = above_white_ ? INFINITY : 1;
-      c = {std::min(c.r + a * v[0], white), std::min(c.g + a * v[1], white), std::min(c.b + a * v[2], white), c.a};
+    if (l.on_base) {
+      v = lit(l.factor, l.sheen);
+      const double left = l.add ? 1 : 1 - a, on = a * c.a;
+      c = {on * v[0] + left * c.r, on * v[1] + left * c.g, on * v[2] + left * c.b, c.a};
+    } else if (l.add) {
+      c = {c.r + a * v[0], c.g + a * v[1], c.b + a * v[2], c.a};
     } else {
       c = {a * v[0] + (1 - a) * c.r, a * v[1] + (1 - a) * c.g, a * v[2] + (1 - a) * c.b, a + (1 - a) * c.a};
     }
   }
-  return c;
+  return {std::min(c.r, c.a), std::min(c.g, c.a), std::min(c.b, c.a), c.a};
 }
 
 // The outlines and axes of what is thin against the box and in it: none of a few points need fall on it.
