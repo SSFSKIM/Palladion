@@ -127,6 +127,9 @@ def install(cls: type, receiver: str) -> None:
             raise_idiom(r, IdiomError)
         if inherited is not None:
             return inherited(self, name)
+        own = getattr(type(self), name, None)
+        if isinstance(own, property):  # there, and its getter raised an AttributeError: its words are what is said
+            return own.__get__(self)
         raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}", name=name, obj=self)
 
     cls.__getattr__ = __getattr__

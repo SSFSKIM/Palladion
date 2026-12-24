@@ -893,6 +893,7 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
     case S::NodeKind::Edge:
     case S::NodeKind::EdgePlace:
     case S::NodeKind::Table:
+    case S::NodeKind::Copies:
     case S::NodeKind::Camera:
     case S::NodeKind::Light:
       p.geo = Geo::None;
@@ -1794,15 +1795,15 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
       }
       break;
     }
+    case S::PropertyId::PlaneTurn:
+      known = true;
+      ok = (k < 0 && !base.v.program) || unsupported(d, node, "the turn of a layer's plane is enclosed only as a constant");
+      break;
     case S::PropertyId::Rotation:
       known = true;
       ok = k >= 0 ? unsupported(d, node, "a Rotation track is not enclosed (a turn in the plane animates Angle)")
            : base.v.program ? unsupported(d, node, "a Rotation that is an expression is not enclosed")
                             : true;
-      break;
-    case S::PropertyId::PlaneTurn:
-      known = true;
-      ok = unsupported(d, node, "the turn of a layer's plane is not enclosed");
       break;
     case S::PropertyId::Geometry:
       known = true;
@@ -2109,10 +2110,15 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
         out = points(unit_quaternion(base.v.values));
       break;
     }
-    case S::PropertyId::PlaneTurn:
+    case S::PropertyId::PlaneTurn: {
+      const Source& base = n.base[std::size_t(id)];
       known = true;
-      unsupported(d, node, "the turn of a layer's plane is not enclosed");
+      if (n.track[std::size_t(id)] >= 0 || base.v.program)
+        unsupported(d, node, "the turn of a layer's plane is enclosed only as a constant");
+      else
+        out = points(unit_quaternion(base.v.values));
       break;
+    }
     case S::PropertyId::Geometry:
       known = true;
       unsupported(d, node, "Geometry has no value: only a WarpClip writes it");

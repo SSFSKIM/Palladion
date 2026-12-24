@@ -39,6 +39,17 @@ namespace palladion::scene {
 
 namespace {
 
+/// (<format> takes a float apart by functions that the plan's D12 has in neither list.)
+std::string two_digits(double x) {
+  char to[32];
+  std::snprintf(to, sizeof to, "%.2g", x);
+  return to;
+}
+/// The type of a call's shader, as its author named it.
+std::string shader_name(const OpenedScene::Impl& o, const ShaderCall& c) {
+  return o.e->pkg->baked()->shaders()->Get(c.shader)->type_name()->str();
+}
+
 using detail::EvaluatedScene;
 using detail::Scene;
 using P = schema::PropertyId;
@@ -314,7 +325,8 @@ std::string scene_difference(const Scene& a, std::size_t count, const EvaluatedS
     if (!stale.gradient[i]) {
       if (!x.paints != !y.paints) return at + "paints";
       if (x.paints && !(same_edge(x.paints->edge.get(), y.paints->edge.get()) && same_paint(x.paints->fill, y.paints->fill) && same_paint(x.paints->stroke, y.paints->stroke) &&
-                         std::ranges::equal(x.paints->maps, y.paints->maps, [](const auto& p, const auto& q) { return same_paint(p, q); })))
+                         std::ranges::equal(x.paints->maps, y.paints->maps, [](const auto& p, const auto& q) { return same_paint(p, q); }) &&
+                         std::ranges::equal(x.paints->shader, y.paints->shader, [&](const auto& p, const auto& q) { return bits(p, q); })))
         return at + "gradient";
     }
     if (geometry_stale) continue;
@@ -848,9 +860,10 @@ Worker::StateParts Worker::state_parts() const {
 
 namespace {
 
-/// Whether light from all round falls on anything of the frame.
+/// Whether light from all round falls on anything of the frame that things darken. All such light has a fill in it: of a sky or
+/// an environment what those things send on (eval's frame_light.h). One without arrives whole.
 bool lit_around(const Scene3& s) {
-  return (!s.sky.dark() || !s.fill.dark()) &&
+  return !s.fill.dark() &&
          std::ranges::any_of(s.runs, [](const Scene3::Placed& p) { return p.run->lit; });
 }
 
@@ -925,6 +938,7 @@ std::shared_ptr<const Around> Worker::State::around_of(const FrameDescription& d
     for (int k = 0; k < 3; ++k) {
       // Never smaller than it is.
       b.lo[k] = std::nextafter(float(held.min[k]), -INFINITY), b.hi[k] = std::nextafter(float(held.max[k]), INFINITY);
+      if (draw.copied) b.lo[k] = -INFINITY, b.hi[k] = INFINITY;  // how far its copies reach is known on the GPU alone
     }
     out->moving.push_back(b);
   });
@@ -1094,6 +1108,15 @@ std::shared_ptr<const FrameDescription> Worker::State::describe_in(State& s, std
           ok = ok && ir::finite_light(v) && (l.kind != schema::LightKind::Rectangle || ir::square_panel(v.place));
       for (const SkyValue& v : d->scene3->sky.values) ok = ok && ir::finite_light(v);
       for (const FillValue& v : d->scene3->fill.values) ok = ok && ir::finite_light(v);
+      for (const Scene3::Placed& p : d->scene3->runs)
+        for (std::size_t k = 0; p.run->shaded && k < p.run->draws.size(); ++k) {
+          const Draw3& x = p.run->draws[k];
+          if (!x.shader) continue;
+          ok = ok && x.shader->finite;
+          if (x.translucent)
+            own.add(ir::code("SHADER_INVALID"), "frame " + std::to_string(frame) + ": a surface with a shader's material (\"" + shader_name(o, *x.shader) + "\") lets light through there (its opacity is " +
+                                                     two_digits(x.material.base_color[3]) + "), and such a material is drawn on what is opaque alone yet: bring it in without a fade, by its size or its place");
+        }
       ok = ok && w.effects_finite() && w.overlay_finite() && w.cards_finite();  // every 2D record's, checked where it was written
       if (!ok && !o.e->has_snapshots()) {  // no snapshot holds them, to name the field
         own.add(ir::code("SNAPSHOT_INVALID"), "frame " + std::to_string(frame) + ": a transform, a gradient or a picture as paint (its place, its blur or what it shows) is not finite, or a shader's value or reach is no number");

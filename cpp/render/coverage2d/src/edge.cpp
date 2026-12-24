@@ -6,7 +6,7 @@
 #include <stdexcept>
 
 #include "edge.h"
-#include "maps.h"
+#include "palladion/render/coverage2d/maps.h"
 #include "palladion/curve/flatten.h"
 #include "palladion/render/coverage2d/image.h"
 #include "palladion/render/coverage2d/soft.h"
