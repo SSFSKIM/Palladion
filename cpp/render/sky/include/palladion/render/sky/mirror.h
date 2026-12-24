@@ -18,17 +18,16 @@ namespace palladion::render::sky {
 /// view's surfaces; its lamps' shares and the kSkyLight of the same; the structure of all that is in the way; and those of what throws a lamp's
 /// shadow, what is opaque and what is not, where there are.
 inline constexpr char kSkyMirror[] = "engine.sky_mirror";
-/// How many things a ray follows one after another, as long as they are polished. After the last the sky counts where it is
-/// open, and of a fill what the nearness of things leaves. 0: what stands in the way is black.
-inline constexpr std::uint32_t kMirrorSteps = 2;
-
-/// The rays that a surface sends, which its neighbours use too, and how many more where these leave it uncertain. The
-/// preset's choice, by the group that it names for kSkyMirror.
+/// The rays that a surface sends, which its neighbours use too, and how many more where these leave it uncertain. How many
+/// things a ray follows one after another at most, as long as they are polished and more than `least` thousandths of what the
+/// next one sends come to the eye; at the end the sky counts where it is open, and of a fill what the nearness of things leaves.
+/// No step: what stands in the way is black. The preset's choice, by the group that it names for kSkyMirror.
 struct MirrorQuality {
-  std::uint32_t first, own;
+  std::uint32_t first, own, steps, least;
 };
-inline constexpr MirrorQuality kMirrorQualities[] = {{1, 4}, {1, 0}, {1, 2}, {1, 8}, {1, 16}, {1, 32}, {2, 0}, {2, 4}, {2, 8}, {4, 0}, {4, 16}, {16, 0}, {64, 0}};
-std::string group_of(const MirrorQuality&);  // "1.4"
+inline constexpr MirrorQuality kMirrorQualities[] = {{1, 4, 4, 200}, {1, 4, 1, 0}, {1, 4, 2, 0}, {1, 4, 3, 0}, {1, 4, 4, 0}, {1, 4, 4, 100}, {1, 4, 4, 300}, {1, 4, 0, 0},
+                                                     {1, 0, 2, 0}, {1, 8, 2, 0}, {1, 16, 2, 0}, {2, 0, 2, 0}, {4, 0, 2, 0}, {16, 0, 2, 0}, {64, 0, 2, 0}, {64, 0, 8, 0}, {64, 0, 0, 0}, {16, 0, 8, 0}};
+std::string group_of(const MirrorQuality&);  // "1.4.4.200"
 
 /// After register_sky.
 void register_mirror(graph::Registry&);

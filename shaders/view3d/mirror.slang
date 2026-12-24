@@ -28,7 +28,8 @@ typedef DescriptorHandle<RaytracingAccelerationStructure> CastScene;
 // translucent; and what a hit is of.
 struct MirrorFrame {
     uint first, own;   // rays of a surface, and of one that is listed
-    uint steps;        // how many things after another are followed; 0: what stands in the way is black
+    uint steps;        // how many things after another are followed at most; 0: what stands in the way is black
+    float least;       // and only as long as this much of what the next one sends would be seen, coming in over as much again
     uint mask;         // the shutter's moments that the view shows
     uint room;         // records of the pixels' other surfaces
     uint list;         // surfaces that may be listed
@@ -39,7 +40,7 @@ struct MirrorFrame {
     uint takes;        // Takes; 0: nothing is translucent
     uint things;       // two words a draw: the number of its first triangle (shade.slang), and where, from here, the draws of a
                        // structure that begins with it are, the second first
-    uint pad0, pad1, pad2;
+    uint pad0, pad1;
 };
 // What a pass reads by address and handle, one row a pass; mirror.cpp's MirrorTable.
 struct MirrorTable {
@@ -395,11 +396,13 @@ bool shownAt(Met m, out Surface found, out int2 p) {
 float3 skyAlong(AroundLight c, float3 way) { return skyRadiance(way.z, c.overhead.rgb, c.horizon.rgb, c.ground.rgb); }
 float3 fillOf(AroundLight c, float3 normal) { return c.fill.rgb * max(1.0 + dot(c.lean.xyz, normal), 0.0); }
 
-// What a ray that `h` ends brings, with what that thing mirrors followed for as long as it meets polished things, no more than
-// `steps` of them. After the last a lobe finds the sky where that is open, and of a fill what the nearness of things leaves.
-float3 sentBy(Hit h, float3 from, float3 way, float wide, uint moment, inout Numbers u) {
+// What a ray that `h` ends brings, of which the asking surface mirrors `share`, with what that thing mirrors followed for as long
+// as the things it meets are polished and what comes by them would be seen, no more than `steps` of them. After the last a lobe
+// finds the sky where that is open, and of a fill what the nearness of things leaves.
+float3 sentBy(Hit h, float3 from, float3 way, float wide, float3 share, uint moment, inout Numbers u) {
     const AroundLight c = *sky();
     float3 light = 0.0, part = h.before;
+    const float first = max(share.r, max(share.g, share.b));
     for (uint step = 1u;; ++step) {
         const Met m = metAt(h, from, way, wide);
         Lobe lobe = lobeOf(m.s);
@@ -439,15 +442,16 @@ float3 sentBy(Hit h, float3 from, float3 way, float wide, uint moment, inout Num
             const Hit met = hitOf(m.from, to, moment, .3);
             light += round * lobe.matte * (skyAlong(c, to) * met.through + fill * met.fill);
         }
-        float3 share, to;
+        float3 to;
         float density;
         if (!wayOf(mirrorsOf(m.s, m.flat), m.s, u.next(), to, share, density)) return light;
         share *= lobe.bounces;
         const Hit next = hitOf(m.from, to, moment, m.s.width);
-        const float on = step < g.frame->steps && next.far < 1e6 ? polished(m.s, lobe) : 0.0;
+        const float3 left = round * share * next.before;
+        const float on = step < g.frame->steps && next.far < 1e6 ? polished(m.s, lobe) * saturate(first * max(left.r, max(left.g, left.b)) / g.frame->least - 1.0) : 0.0;
         light += round * share * (skyAlong(c, to) * next.through + fill * lerp(next.fill, next.through, on));
         if (on <= 0.0) return light;
-        part = round * share * (on * next.before);
+        part = left * on;
         wide = next.far * m.s.width, from = m.from, way = to, h = next;
     }
 }
@@ -483,7 +487,7 @@ Ray rayFor(Asking v, Mirrors m, AroundLight c, uint2 p, uint i) {
     }
     const float3 from = v.at + v.across * place.x + v.down * place.y;
     const Hit hit = hitOf(from, way, moment, v.s.width);
-    if (g.frame->steps != 0u && hit.far < 1e6) sent = sentBy(hit, from, way, hit.far * v.s.width, moment, u);
+    if (g.frame->steps != 0u && hit.far < 1e6) sent = sentBy(hit, from, way, hit.far * v.s.width, share, moment, u);
     o.way = octahedral(way, 16), o.far = f32tof16(min(hit.far, 6e4)) | f32tof16(hit.through) << 16;
     o.sent = sharedExponent(sent);
     return o;

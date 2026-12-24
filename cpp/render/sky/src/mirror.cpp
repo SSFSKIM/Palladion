@@ -25,16 +25,18 @@ using A = std::uint64_t;
 using enum gpu::Access;
 namespace id_step = view3d::id_step;
 
-enum Param : U { kView, kScene, kStep, kLight, kWhole, kThrough, kReach, kSteps };  // the first three are engine.view3d's, which id_step reads
+enum Param : U { kView, kScene, kStep, kLight, kWhole, kThrough, kReach };  // the first three are engine.view3d's, which id_step reads
 enum Port : U { Formulas, Seen, Shares, Round, Scene, Casters, Veils };
 enum Slot : U { StepRecord, Records, Addresses, Values, Own, Rays, Listed, More, Report, Table };
 enum Pass : U { WriteAddresses, Clear, First, Share, OwnRays, Join, Copy };
 
 // mirror.slang's.
 struct MirrorFrame {
-  U first, own, steps, mask, room, list;
+  U first, own, steps;
+  float least;
+  U mask, room, list;
   float reach;
-  U lit, lamps, kinds, casts, takes, things, pad[3];
+  U lit, lamps, kinds, casts, takes, things, pad[2];
 };
 static_assert(sizeof(MirrorFrame) == 64);
 struct MirrorTable {
@@ -146,7 +148,7 @@ void put(const CpuContext& c, const MirrorQuality& q) {
   const Places at = places(n, view);
   std::byte* to = c.stream[Values].data();
   MirrorFrame f{};
-  f.first = q.first, f.own = q.own, f.steps = n.params[kSteps].u;
+  f.first = q.first, f.own = q.own, f.steps = q.steps, f.least = std::max(q.least, 1u) / 1000.f;
   f.mask = moments_of(step, U(scene::scene3_steps(d)), n.params[kWhole].u != 0);
   f.reach = n.params[kReach].f[0];
   f.room = U(c.sizes.output_bytes[0][view3d::MirrorRest] / view3d::kMirrorBytes), f.list = U((c.sizes.slots[Own] - kOwnHead) / 8);
@@ -231,7 +233,7 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
 
 }  // namespace
 
-std::string group_of(const MirrorQuality& q) { return std::to_string(q.first) + "." + std::to_string(q.own); }
+std::string group_of(const MirrorQuality& q) { return std::to_string(q.first) + "." + std::to_string(q.own) + "." + std::to_string(q.steps) + "." + std::to_string(q.least); }
 
 std::optional<NodeRef> Lit::mirror(GraphBuilder& b, const std::vector<Input>& formulas, NodeRef surfaces, const std::vector<Input>& shares, NodeRef around, U step, U light, bool whole, std::array<std::optional<NodeRef>, 2> casters) {
   if (!all_at_) return std::nullopt;  // with nothing in the way the closed form is all
@@ -243,7 +245,7 @@ std::optional<NodeRef> Lit::mirror(GraphBuilder& b, const std::vector<Input>& fo
   });
   if (!some) return std::nullopt;
   const NodeRef node = b.add(kSkyMirror,
-               {Value::of(d_->view->hash), Value::of(d_->scene3->hash), Value::u32(step), Value::u32(light), Value::boolean(whole), Value::of(taken_by(*d_->scene3).hash), Value::f32(d_->around->reach), Value::u32(kMirrorSteps)},
+               {Value::of(d_->view->hash), Value::of(d_->scene3->hash), Value::u32(step), Value::u32(light), Value::boolean(whole), Value::of(taken_by(*d_->scene3).hash), Value::f32(d_->around->reach)},
                {formulas, {Input::of(surfaces)}, shares, {Input::of(around)}, {Input::of(*all_at_)}, casters[0] ? std::vector{Input::of(*casters[0])} : std::vector<Input>{}, casters[1] ? std::vector{Input::of(*casters[1])} : std::vector<Input>{}});
   mirrors_.push_back(node);
   return node;
@@ -263,7 +265,7 @@ void register_mirror(Registry& r) {
   casters = scene, veils = scene, casters.name = "casters", veils.name = "veils", casters.list = veils.list = true;
   k.inputs = {view->inputs.at(0), seen, shares, round, scene, casters, veils};
   k.params = view->params;
-  for (const auto& [name, type] : {std::pair{"light", ParamType::U32}, std::pair{"whole", ParamType::Bool}, std::pair{"through", ParamType::Hash}, std::pair{"reach", ParamType::F32}, std::pair{"steps", ParamType::U32}}) {
+  for (const auto& [name, type] : {std::pair{"light", ParamType::U32}, std::pair{"whole", ParamType::Bool}, std::pair{"through", ParamType::Hash}, std::pair{"reach", ParamType::F32}}) {
     ParamDecl p;
     p.name = name, p.type = type;
     k.params.push_back(p);
