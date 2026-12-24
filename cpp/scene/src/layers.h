@@ -37,6 +37,7 @@ namespace palladion::scene::detail {
 struct LayerTimes {
   explicit LayerTimes(const OpenedScene::Impl& o);
   std::vector<StillTimes> links, sizes;
+  std::vector<StillTimes> cards;  // when what each of Impl::card_roots shows changes, in its own space
   /// Of a layer in the world, by Impl::layers: what it shows in its own space, and the size of that space (StillFinder).
   struct World {
     StillTimes content, size;
@@ -88,6 +89,9 @@ class LayerRule {
   void under(const eval::Shutter& shutter);
   std::size_t bytes() const;
 
+  /// Card::still, of the k-th of Impl::card_roots.
+  bool still_card(std::size_t k, std::int64_t frame);
+
   /// Draws [first, first + count) of a step are node's.
   struct Listed {
     std::uint32_t node = 0, first = 0, count = 0;
@@ -131,7 +135,8 @@ class LayerRule {
   std::shared_ptr<const LayerPictures> made_for(const SharedLayers::Key& key, std::span<const Listed> nodes, std::uint32_t space, Widths widths, const OverlayStep& step, const Scene& sc, std::int64_t frame, bool alone, bool check);
   /// Whether nodes [first, end) of `all` blend with what is below them otherwise than normally.
   bool blends(std::span<const Listed> nodes, const OverlayStep& step, std::int32_t stop) const;
-  std::vector<DrawGroup> groups(const eval::GroupRuns& runs, const Scene& sc, std::int64_t frame) const;
+  /// `alone`: the node whose content holds them, -1 for the frame's.
+  std::vector<DrawGroup> groups(const eval::GroupRuns& runs, const Scene& sc, std::int64_t frame, std::int32_t alone = -1) const;
   /// Of the groups it lies in, in Impl::grouped, below `stop`; -1: none.
   std::int32_t outermost(std::uint32_t node, std::int32_t stop = -1) const;
   /// The innermost group that is no part of the picture of layer `node`: one above it, or itself where only its fade makes
@@ -143,7 +148,7 @@ class LayerRule {
   const LayerTimes& times_;
   SharedLayers& shared_;
   eval::Shutter shutter_;
-  std::vector<Held> links_, sizes_;
+  std::vector<Held> links_, sizes_, cards_;
   std::vector<std::array<Held, 2>> world_;  // by LayerTimes::world: content, size
   // The runs of the step before, whose pictures need no search while they stay.
   struct Run {

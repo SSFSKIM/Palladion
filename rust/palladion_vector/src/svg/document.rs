@@ -43,6 +43,17 @@ pub struct Node {
     /// themselves; in SVG a clip does too, so the import sets this on a clipped node that something in it
     /// blends.
     pub isolate: bool,
+    /// The file has it and doesn't show it. Only [`import_parts`](super::import_parts) keeps such a node.
+    pub hidden: Option<Hidden>,
+}
+
+/// How a file hides a node. The node says what it is once shown: neither its paths nor its opacity are hidden too.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Hidden {
+    /// `display: none`: the boxes of what holds it don't count it.
+    Absent,
+    /// `visibility: hidden` or an opacity of 0: they do.
+    Unseen,
 }
 
 pub use usvg::BlendMode as Blend;
@@ -411,7 +422,10 @@ fn bounds(nodes: &[Node], id: NodeId) -> Option<Rect> {
         Kind::Path(p) => (!p.outline.is_empty()).then(|| p.outline.bounding_box()),
         Kind::Text(t) => Some(t.bounds),
         Kind::Image(i) => Some(Rect::new(0.0, 0.0, i.size[0], i.size[1])),
-        _ => nodes[id].children.iter().filter_map(|&c| bounds_in_parent(nodes, c)).reduce(|a, b| a.union(b)),
+        _ => {
+            let counted = nodes[id].children.iter().filter(|&&c| nodes[c].hidden != Some(Hidden::Absent));
+            counted.filter_map(|&c| bounds_in_parent(nodes, c)).reduce(|a, b| a.union(b))
+        }
     }
 }
 
@@ -436,6 +450,7 @@ impl Node {
             opacity: 1.0,
             blend: Blend::Normal,
             isolate: false,
+            hidden: None,
         }
     }
 

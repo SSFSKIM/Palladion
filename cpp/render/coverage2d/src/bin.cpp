@@ -791,7 +791,7 @@ struct Summary {
       return std::max(1u,(n+63)/64);
     };
     b.groups = {groups(std::max({nd,nt,b.path_tiles}),"P0 groups"), 1, groups(b.verbs,"P2 groups"), groups(b.chords,"P2 groups"),
-                groups(b.rows,"P3 groups"), 1, groups(plus(b.chords,b.rows),"P5 groups")};
+                groups(b.rows,"P3 groups"), 1, groups(plus(b.chords,(b.path_tiles+G2_PLACE_TILES-1)/G2_PLACE_TILES),"P5 groups")};
     auto region = [&](U r,U n,U stride) {
       c[C_REG+2*r] = b.work_words;
       c[C_REG+2*r+1] = n;
@@ -803,7 +803,7 @@ struct Summary {
     region(R_ENT,b.path_tiles,G2_ENT_WORDS);
     region(R_TCNT,nt,1); region(R_TOFF,nt+1,1); region(R_TLIST,nt,1); region(R_DENSE,nt+3,1); region(R_CHORD,b.chords,G2_CHORD_WORDS);
     region(R_STEPS,b.step_words,1); region(R_HELD,b.held,G2_HELD_WORDS); region(R_COVERS,b.covers,G2_COVER_WORDS);
-    region(R_ARGS,out.folds ? 6 : 0,1);
+    region(R_ARGS,out.folds ? 9 : 0,1);
     if (b.work_words > kMostWorkWords) throw Refused{"P5 work"};
     b.report_words = K_HARD+3+nt;
     auto* p = c.data()+C_PROMISE;

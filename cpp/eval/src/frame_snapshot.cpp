@@ -496,7 +496,8 @@ class Realizer {
 
   /// What `top` and all below it draw at step `k`, in its own space, into `out`: from there on its Opacity and Brightness,
   /// its Visible and what is above it count for nothing, but its StrokeScale does. `from`: that space's place, and what
-  /// opacity, light and stroke scale go down from it. `drawn(i, count)`: node i has drawn the next `count`.
+  /// opacity, light and stroke scale go down from it. `drawn(i, m, opacity, count)`: node i, at m in top's space, has
+  /// drawn the next `count`; `opacity` is what reached it.
   struct Space {
     std::optional<std::array<double, 6>> map;  // nothing: the layer's own space
     double opacity = 1, light = 1, stroke = 1;
@@ -505,17 +506,18 @@ class Realizer {
   template <class Drawn>
   void content(std::size_t k, std::uint32_t top, const Space& from, std::vector<std::unique_ptr<S::Draw2DT>>& out, Drawn&& drawn) const {
     const auto visit = [&](const auto& self, std::uint32_t i, const Mat4& m, double opacity, double light, double scale) -> void {
+      const std::size_t before = out.size();
       if (prep(i).draws_2d()) {
-        const std::size_t before = out.size();
         EvaluatedNode n = steps_.node(k, i);
-        n.opacity = opacity, n.stroke_scale = scale;
+        n.opacity = n.within = opacity, n.stroke_scale = scale;
         Mat4 at = m;
         const std::array<double, 6> to = from.map ? after(*from.map, affine2(m)) : affine2(m);
         at[0] = to[0], at[1] = to[1], at[4] = to[2], at[5] = to[3], at[12] = to[4], at[13] = to[5];
         draws(n, i, times_[k], at, out);
         for (std::size_t d = before; d < out.size() && prep(i).part != S::Part::Clip; ++d) set_light(*out[d], from.lit ? light : clamp01(light));
-        drawn(i, m, std::uint32_t(out.size() - before));
       }
+      drawn(i, m, opacity, std::uint32_t(out.size() - before));
+      if (prep(i).fades) opacity = 1;  // its picture has it, and no draw of it
       std::vector<std::uint32_t> order;  // C3's Order (Node.order_by) takes effect here, as in the writer's content_walk
       for (std::uint32_t c : prep(i).children)
         if (prep(c).part != S::Part::Source && steps_.node(k, c)[S::PropertyId::Visible][0] != 0) order.push_back(c);
@@ -542,15 +544,18 @@ class Realizer {
     for (const FrameLayers::Picture& p : pictures) {
       auto l = std::make_unique<S::SeenLayerT>();
       GroupRuns runs(e_, p.node);
-      content(0, p.node, {.lit = true}, l->draws, [&](std::uint32_t i, const Mat4&, std::uint32_t count) {
+      std::vector<double> within(e_.grouped.size(), 1);  // by the group: what fades its picture in this one
+      content(0, p.node, {.lit = true}, l->draws, [&](std::uint32_t i, const Mat4&, double opacity, std::uint32_t count) {
         if (!e_.grouped.empty()) runs.add(e_.group_of[i], count);
+        if (prep(i).fades) within[std::size_t(e_.group_of[i])] = opacity;
         if (i != p.node) return;  // how the layer itself is laid down is said once, for its picture
         for (std::size_t d = l->draws.size() - count; d < l->draws.size(); ++d) l->draws[d]->blend = flatbuffers::nullopt;
       });
       if (l->draws.empty()) continue;
       if (!e_.grouped.empty())
         l->groups = runs.made([&](std::uint32_t i) -> const EvaluatedNode& { return steps_.node(0, i); },
-                              [&](std::uint32_t i) { return steps_.node(0, i)[S::PropertyId::Visible][0] != 0; });
+                              [&](std::uint32_t i) { return steps_.node(0, i)[S::PropertyId::Visible][0] != 0; },
+                              [&](std::uint32_t i) { return within[std::size_t(e_.group_of[i])]; });
       l->entity = prep(p.node).entity;
       for (const LayerMap& m : p.seen) l->seen.emplace_back(S::Affine2d(flatbuffers::span<const double, 6>(m.affine)), m.stroke);
       l->z = p.z, l->blur = p.blur, l->opacity = p.opacity, l->brightness = p.brightness, l->blend = prep(p.node).blend;
@@ -662,7 +667,7 @@ class Realizer {
       d->paint.Set(std::move(paint));
       set_blend(*d, prep(i));
       set_light(*d, clamp01(n.brightness));
-      d->opacity = f32(clamp01(n.opacity));
+      d->opacity = f32(clamp01(n.within));
       d->fill_rule = S::FillRule::NonZero;  // a stroke is filled non-zero (snapshot.fbs)
       d->stroke = std::make_unique<S::StrokeT>();
       d->stroke->width = f32(w);
@@ -800,7 +805,7 @@ class Realizer {
     const bool clip = prep(i).part == S::Part::Clip;  // its fill region alone, whatever its paint
     if (!clip && !opacity_shows(n.opacity)) return;
     if (prep(i).lattice) return lattice(n, i, out, scene);
-    const float opacity = clip ? 1.0f : f32(clamp01(n.opacity));
+    const float opacity = clip ? 1.0f : f32(clamp01(n.within));
     const bool fills = clip || fill_shows(n[S::PropertyId::FillOpacity][0]);
     const bool strokes = !clip && stroke_shows(stroke_width(n), n[S::PropertyId::StrokeOpacity][0]);
     if (!fills && !strokes) return;
@@ -925,7 +930,7 @@ class Realizer {
         const std::optional<FrameLayers::Flat> f = layers_.flat(top, times_[k]);
         if (!f) return;
         const Mat4 up = prep(top).in_view ? e_.relative(sc, top, e_.view_group, Activation{}) : Mat4{};
-        content(k, top, {f->map, f->opacity, f->brightness, f->stroke}, step.draws, [&](std::uint32_t i, const Mat4& m, std::uint32_t count) {
+        content(k, top, {f->map, f->opacity, f->brightness, f->stroke}, step.draws, [&](std::uint32_t i, const Mat4& m, double, std::uint32_t count) {
           for (std::size_t d = step.draws.size() - count; d < step.draws.size() && prep(i).in_view; ++d)
             step.draws[d]->scene_map = affine2f(affine2(multiply(up, m)));
           if (!e_.grouped.empty()) runs.add(e_.group_of[i], count);
@@ -940,7 +945,8 @@ class Realizer {
           runs.add(e_.group_of[i], std::uint32_t(step.draws.size() - before));
         }, apart);
         step.groups = runs.made([&](std::uint32_t i) -> const EvaluatedNode& { return steps_.node(k, i); },
-                                [&](std::uint32_t i) { return steps_.node(k, i).visible; });
+                                [&](std::uint32_t i) { return steps_.node(k, i).visible; },
+                                [&](std::uint32_t i) { return steps_.node(k, i).within; });
       }
       if (reference_ && steps() > 1) {
         flatbuffers::FlatBufferBuilder fbb;
@@ -1052,8 +1058,7 @@ class Realizer {
       std::vector<std::vector<float>> slices;
       for (const EvaluatedScene& sc : steps_.scenes) {  // each step's own time and reads
         std::vector<float> slice;
-        for (std::uint32_t leaf : k.leaves)
-          slice.push_back(f32(leaf == kTimeLeaf ? FrameGrid::seconds(sc.time) : sc.reads[leaf & ~kReadLeaf]));
+        for (double v : leaf_values(k, sc.time, sc.reads)) slice.push_back(f32(v));
         slices.push_back(std::move(slice));
       }
       const bool held = std::all_of(slices.begin(), slices.end(), [&](const std::vector<float>& s) {

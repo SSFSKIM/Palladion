@@ -73,5 +73,7 @@ std::vector<graph::Count> front_counts(const bin::Upload&);
 // The same of engine.layer2d.
 graph::Implementation layer_member(const Options&, bool folds);
 graph::Implementation packed_layer_member();
+// And of engine.cards2d (drawn_cards.h).
+graph::Implementation cards_member(const Options&);
 
 }  // namespace palladion::render::coverage2d::parts

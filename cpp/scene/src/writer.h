@@ -547,6 +547,7 @@ class Writer {
   struct Placed {  // a card's transform per step
     std::uint32_t node = 0;
     std::vector<Mat4> per_step;
+    bool still = false;  // Card::still, with FrameContext::layers
   };
   std::vector<Placed> cards3_;  // parallel to scene3_'s cards
   std::vector<CameraStep> camera_steps_;

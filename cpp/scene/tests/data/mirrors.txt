@@ -25,7 +25,7 @@ read_dependencies	91141994ac665c0e703df85f0e8bd462
 # for and which channels vary are the same.
 progress_clip_varies	cc6e7060033d0c08750a2305370c3f0d
 # C2 read (schema 42): a box read counts its group's content, no clip or mask of it; both regions take content_of.
-facts_through_reads	3007718338d95498b6e17a0c6cad8901
+facts_through_reads	96f52c4618a2869465d7f670be122c69
 # N1 D2 read (c12/n1-eval-open): read_graph orders its steps through earliest_ready_order, the heap's order exactly,
 # and walks only the roots that reach a read; every edge, every step's reads and the order are the same.
 read_graph	f3745929e10d75615ce068a8f4d14f4e
@@ -38,6 +38,8 @@ subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b
 # State::run), and one it does not runs as it did, so the memo's key and value stand; the narrowing keys a held path
 # by that same key once it holds (Writer::identity_of).
 # D2 read (#811, schema 40): both also give the box a gradient lies in, which the memo and the worker carry.
+# C5 read (schema 48): a value of a table has its table's times (facts_through_reads); only a column's formula reads one, and
+# no step evaluates that yet.
 run_geometry	b698ae2172d55e796616bcd3951994e6
 run_step's geometry case	5bc637ad3a3ace8c49d2ee3a082cc9d2
 warp	4f932bc16783ca59422dd96c69fcdee8

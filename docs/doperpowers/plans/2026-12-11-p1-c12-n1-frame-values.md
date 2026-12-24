@@ -303,7 +303,7 @@ Read by `N3`, `N4`, `N5`, `C2`, `C4` and `C5`. A change to one is an epoch chang
 | a `Draw3` | `H("palladion.scene.draw3.v2", …)`, zeros to whole 64-byte blocks; a mesh contributes its hash alone |
 | a run of 3D draws | `H("palladion.scene.run3.v1", vec(Draw3 hash))`: for whoever keeps what it makes of one; no section holds it |
 | a card's content | `L2("palladion.scene.card-content.v3", Q(its records in paint order))` |
-| a `Card` | `H("palladion.scene.card.v1", planes, domain, content)` |
+| a `Card` | `H("palladion.scene.card.v1", planes, domain, content)`, and `u8 1` after them where it is told still (kept layers) |
 | the view section | `H("palladion.scene.view.v1", …)` |
 | the 3D section | `H("palladion.scene.scene3.v3", lights, environment, origin, C("palladion.scene.draw3-list.v2", Draw3 hashes), L2("palladion.scene.card-list.v1", Card hashes))` |
 | an overlay step | `H("palladion.scene.overlay-step.v3", opt(header), list)`, `list = L2("palladion.scene.draw2-list.v1", Q(its records in paint order))`; both are exposed, so shutter steps that differ only by the camera have equal `list` |

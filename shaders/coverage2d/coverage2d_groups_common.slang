@@ -1,0 +1,35 @@
+// What the passes of a step with groups or paints share (coverage2d_fold.slang, coverage2d_cover.slang,
+// coverage2d_lay.slang): what its tiles' groups leave, and the coverage of the tiles that keep some, or show a draw that
+// isn't a solid of normal blending. bin_layout.h has the plan and every word; the rules are Fold's (src/fold.cpp) and
+// `grouped_coverage`'s (src/cpu.cpp), whose lists and values these equal. The records member's kernels composite what
+// comes out, so nothing here knows a colour.
+#pragma once
+#define PAINTS 1
+#define FOLDS 1
+#include "coverage2d_fine_common.slang"
+
+#define gCtr g.report
+uint regOff(uint r) { return cU(C_REG+2u*r); }
+uint found(uint index) { return K_PAIRS+2u*index+1u; }
+// The next `n` of a pool; true where they lie in it. Else the frame is refused.
+bool take(uint index, uint n, out uint base) {
+  InterlockedAdd(gCtr[found(index)],n,base);
+  if (base+n <= cU(C_PROMISE+index)) return true;
+  InterlockedOr(gCtr[K_ERROR+5],1u);
+  return false;
+}
+// Whether a pass failed. One lane asks for its group: these passes can fail while they run, and no lane may leave the
+// others at a barrier.
+groupshared bool sRefused;
+bool refused(uint lid) {
+  if (lid == 0u) sRefused = failed();
+  GroupMemoryBarrierWithGroupSync();
+  return sRefused;
+}
+uint cover_at(uint part) { return cU(C_COVER+part); }
+
+// A pixel's share of a path.
+struct Sampled {
+  uint area;  // as in a record: the area | the four points << 17
+  uint2 mask;
+};

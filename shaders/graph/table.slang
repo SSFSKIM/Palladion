@@ -12,7 +12,7 @@ struct RowHead {
 };
 struct PicturesPush {
     RowHead* head;
-    DescriptorHandle<Texture2D<float4>>* pictures;
+    uint64_t pictures;  // of the handles; an integer, since Metal allows no pointer to textures in a pushed block
     uint width;
     uint pad;
     DescriptorHandle<RWTexture2D<float4>> output;
@@ -26,6 +26,7 @@ void csPictures(uint3 t : SV_DispatchThreadID) {
     if (t.x >= head.texels) return;
     const uint2 at = uint2((head.first + t.x) % gPictures.width, (head.first + t.x) / gPictures.width);
     float4 v = float4(float(head.bias & 255u) * (1.0 / 256.0));
-    for (uint k = 0; k < head.pictures; ++k) v += gPictures.pictures[k].Load(int3(int2(at), 0));
+    DescriptorHandle<Texture2D<float4>>* pictures = (DescriptorHandle<Texture2D<float4>>*)gPictures.pictures;
+    for (uint k = 0; k < head.pictures; ++k) v += pictures[k].Load(int3(int2(at), 0));
     gPictures.output[at] = v;
 }

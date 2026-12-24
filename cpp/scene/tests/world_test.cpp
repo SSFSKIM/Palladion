@@ -377,6 +377,11 @@ TEST(SceneWorld, AnyTreeWithLayersIsTheEvaluatorsOwn) {
           if (!still) moving(groups.back());
           if (pick(3) == 0 && !still) s.tween(groups.back(), P::LayerOpacity, any(), constant({1}), constant({real(0, 1)}));
           if (pick(3) == 0) s.pkg->composition->nodes[w.square(groups.back(), 0, 0.7)]->part = S::Part::Clip;
+          if (pick(2)) {  // its opacity, and what reaches it from above, is its picture's
+            w.node(groups.back()).isolate = true;
+            if (pick(2)) s.base(groups.back(), P::Opacity, constant({real(0.2, 1)}));
+            if (pick(2)) w.node(w.square(groups.back(), 0, 0.5)).blend = S::BlendMode::Multiply;
+          }
           continue;
         }
         const auto d = w.square(parent, pick(2) ? 0.1 : 0);
