@@ -155,10 +155,8 @@ def _sum(body: bytes) -> str:
 
 
 def _place(given) -> Path:
-    """The drawing's file: one that is there, here or beside the script, as files are looked for, else a new one beside the
-    script."""
-    path = Path(os.fspath(given)).expanduser()
-    return path if path.is_absolute() or path.is_file() else Path(call_site()[0]).parent / path
+    """The drawing's file: one that is there, as files are looked for, else a new one beside the script."""
+    return _source(given) or Path(os.path.abspath(call_site()[0])).parent / Path(os.fspath(given)).expanduser()
 
 
 def _source(picture) -> Path | None:

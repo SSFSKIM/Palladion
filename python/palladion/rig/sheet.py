@@ -96,8 +96,9 @@ class Lying:
     verbs: np.ndarray | None
     points: np.ndarray | None
 
-def lying(path) -> Lying | None:
-    """How a path lies on the figure that moves it; None for one that is on none."""
+def lying(path, number: Callable | None = None) -> Lying | None:
+    """How a path lies on the figure that moves it; None for one that is on none. `number`: how the values are read that it has of its
+    own there, a hat's that grows."""
     from palladion.mobject.membership import owner_of
 
     from .drawn import One
@@ -121,7 +122,7 @@ def lying(path) -> Lying | None:
         body, sheet = by._lies(bent.how)
         points, M, t = np.asarray(node.terms[0][0], float), bent.M, bent.t
         return Lying(path, by, (id(by), body), tuple(ones), sheet, M, t, node.verbs, points @ M.T + t)
-    M, t = map_of(path, held or by)
+    M, t = map_of(path, held or by, number=number)
     if held is not None:  # where the joint stood as the figure was drawn
         turn = np.linalg.inv(held._Mi)
         M, t = turn @ M, turn @ t + np.array(by._rest(held._joint.name))

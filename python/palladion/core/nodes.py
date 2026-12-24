@@ -1321,6 +1321,10 @@ class FormLight(Node):
         super().__init__(stops, **kw)
         self.lamp, self.ends, self.cut, self.rim, self.grain, self.add_, self.mix = lamp, ends, cut, rim, grain, add, MIXES[mix]
 
+    def named(self) -> list[Node]:
+        """Its lamp and all its stops: one of no opacity is where the light ends."""
+        return [self.lamp, *(n for c in self.children if isinstance(c, StopList) for n in (c, *c.children))]
+
 
 class Edge(_Paint):
     """How a path's fill ends at its outline (package.fbs Edge): `soft` wide, by its EdgePlace children, its colours those of its

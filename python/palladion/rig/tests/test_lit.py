@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 from fractions import Fraction
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -12,6 +13,8 @@ import pytest
 import palladion as P
 from palladion.core import nodes as N
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
+from palladion.ir import container
+from palladion.ir import schema_fb as fb
 from palladion.rig import Drawings, Limb, Rig, sheet
 from palladion.rig.reads import now
 from palladion.rig.sheet import lying
@@ -198,6 +201,63 @@ def test_one_frame_of_a_lit_figure_is_the_films(pld_ir, tmp_path) -> None:  # no
         assert len(one) > 30 and all(n["geometry"] == whole[i]["geometry"] and n["world"] == whole[i]["world"] for i, n in one.items())
 
 
+def _figure():
+    g = girl().set_light(P.Lamp((2, 3)), P.Lamp(direction=(-1, .5, .3)))
+    return [g], lambda s: s.play(g.animate.set_pose({"left elbow": 1.2}))
+
+
+def _copy():
+    a = P.VGroup(P.Circle(1, fill_opacity=1), P.Square(.5, fill_opacity=1)).set_light(P.Lamp((2, 3)))
+    return [a], lambda s: (s.play(P.FadeIn(a.copy().shift(2 * P.RIGHT))), s.play(a.animate.scale(3)))
+
+
+def _grows():
+    v, a = P.ValueTracker(0), P.Circle(1, fill_opacity=1)
+    a.scale(v.value).set_light(P.Lamp((2, 3)))
+    return [a], lambda s: s.play(v.animate.set_value(2))
+
+
+@pytest.mark.parametrize("made", [_figure, _copy, _grows])
+def test_one_frame_of_what_is_lit_is_drawn_as_in_the_film(made, pld_ir, tmp_path) -> None:  # noqa: F811
+    things, play = made()
+    s = P.Scene(fps=10)
+    s.add(*things)
+    play(s)
+    whole, one = (fb.ScenePackage.GetRootAs(container.read(w).ir, 0).Composition() for w in (s.to_wire(), s.to_wire(at=Fraction(9, 10))))
+    stops = [sum(c.Nodes(k).KindType() == fb.NodeKind.GradientStop for k in range(c.NodesLength())) for c in (whole, one)]
+    assert stops[0] == stops[1] > 0  # those of no opacity too, where a light ends
+    keys = Path(pld_ir).parents[2] / "bin" / "pld-scene"
+    if not keys.exists():
+        pytest.skip("pld-scene is not built")
+    for k in (4, 9):
+        got = []
+        for at in ({}, {"at": Fraction(k, 10)}):
+            (tmp_path / "k.wire").write_bytes(s.to_wire(**at))
+            subprocess.run([pld_ir, "build", str(tmp_path / "k.wire"), "-o", str(tmp_path / "k.pldn")], check=True, capture_output=True)
+            got.append(subprocess.run([keys, "keys", str(tmp_path / "k.pldn"), "--frames", f"{k}:{k + 1}"], check=True, capture_output=True, text=True).stdout)
+        assert got[0].split()[1] == got[1].split()[1] != "refused"  # the hash of what is drawn
+
+
+@pytest.mark.parametrize("edit", [lambda m: m.rotate(.7), lambda m: m.flip(P.UP), lambda m: m.stretch(2, 0).rotate(.4).shift(.1 * P.UP),
+                                  lambda m: m.apply_matrix([[1, .3], [0, 1]])])
+def test_what_was_turned_after_it_was_lit_joins_a_figure(edit) -> None:
+    dots = {k: {"l": (-w, 0), "r": (w, 0), "t": (0, w)} for k, w in (("a", .5), ("b", 1.2))}
+    for how in ("bent by marks", "bent by a limb"):
+        m = edit(P.Ellipse(.5, 1.4, fill_opacity=1).set_light(P.Lamp((2, 2))))
+        by = P.Drawings({"a": m, "b": P.Circle(1.2, fill_opacity=1)}, marks=dots) if how == "bent by marks" else \
+            Rig(joints={"a": (0, 1), "b": (0, 0), "c": (0, -1)}, chains={"arm": "a b c"}).add(m, on="arm")
+        size, got = as_written(lambda: _corners(m.node), by)
+        there = edit(P.Rectangle(width=size[0], height=size[1])).get_vertices()[[2, 3, 1], :2]
+        assert np.allclose(got, np.array(there, float), atol=1e-6), how  # its form is turned with it
+
+
+def _corners(node) -> tuple:
+    """How large the picture is that a shape's form is, and where its lower left, lower right and upper left lie on the figure."""
+    (piece,) = next(c for c in node.children if isinstance(c, N.Form)).pieces
+    (a, b, c, d, e, f), (w, h) = piece.place, piece.size
+    return (w, h), [node.bent.M @ (a * x + c * y + e, b * x + d * y + f) + node.bent.t for x, y in ((0, 0), (w, 0), (0, h))]
+
+
 def test_the_features_of_a_lit_face_have_a_net_whatever_is_drawn_of_the_head(pld_ir, tmp_path) -> None:  # noqa: F811
     """No drawing of it, one that lies farther out, and one that doesn't show: the features' light goes by how the head is turned."""
     bare = lambda: P.Face(**PLACES, round=((0, 0), 2, 2.6))  # noqa: E731
@@ -237,3 +297,16 @@ def test_a_limb_is_painted_with_a_smaller_brush_than_the_body() -> None:
         assert size[limb] < size["body"] and reach[limb] / reach["body"] == pytest.approx((size[limb] / size["body"]) ** .5, rel=.25)
         assert max(whole[limb].image()[0].shape) <= 270 * size[limb] + 1
         assert max(small[limb].image()[0].shape) == pytest.approx(270 * .2 * size[limb], abs=1)
+
+
+def test_what_grows_on_a_figure_is_lit_as_what_it_grows_to() -> None:
+    v, lamp, D = P.ValueTracker(0), P.Lamp((2, 2)), P.DEGREES
+    arm = Rig(joints={"a": (0, 1), "b": (0, 0), "c": (0, -1)}, chains={"arm": "a b c"}).add(P.Rectangle(width=.4, height=2, fill_opacity=1), on="arm")
+    hat = P.Circle(.3, fill_opacity=1).shift(P.UP).scale(v.value)
+    arm.add(hat, on="a").scale(2).set_light(lamp)
+    body = hat.node.lit.body
+    assert np.allclose(body.grid.size, .6 * 136 / 128) and body.scale == pytest.approx(2)
+    s = P.Scene(fps=10)
+    s.add(arm)
+    s.play(v.animate.set_value(1), P.Act(arm, {1: {"b": 40 * D}}))
+    assert as_written(lambda: len(paints(arm)), scene=s) == 2

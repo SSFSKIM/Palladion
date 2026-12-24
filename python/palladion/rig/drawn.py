@@ -8,7 +8,6 @@ of them is a drawing too: the first one's paths are drawn, each at its own point
 
 from __future__ import annotations
 
-import glob
 import math
 import os
 import re
@@ -528,17 +527,17 @@ def _row(along, names: tuple):
 
 def _pictures(pattern, trace: bool, size: dict) -> list[Mobject]:
     """The pictures whose files are called so, in the order of the numbers in their names."""
+    from palladion import files
     from palladion.expr import call_site
     from palladion.mobject.picture import ImageMobject
     from palladion.mobject.trace import trace as traced
 
-    pattern = os.path.expanduser(os.fspath(pattern))
-    tried = [pattern] if os.path.isabs(pattern) else [pattern, os.path.join(os.path.dirname(call_site()[0]), pattern)]
-    files = next(filter(None, map(glob.glob, tried)), None)
-    if files is None:
-        raise FileNotFoundError(f"drawings: no file is called {pattern!r}" + (f", neither here nor beside the script ({tried[1]})" if len(tried) > 1 else ""))
-    files.sort(key=lambda f: [int(p) if p.isdigit() else p for p in re.split(r"(\d+)", os.path.basename(f))])
-    return [(traced if trace else ImageMobject)(f, **size) for f in files]
+    try:
+        them = files.all_found(pattern, call_site()[0])
+    except files.FileUnread as e:
+        raise FileNotFoundError(f"drawings: {e}. Put them beside the script, or in a directory there") from None
+    them.sort(key=lambda f: [int(p) if p.isdigit() else p for p in re.split(r"(\d+)", f.name)])
+    return [(traced if trace else ImageMobject)(str(f), **size) for f in them]
 
 
 def _marks(marks, given: Mapping) -> dict:
