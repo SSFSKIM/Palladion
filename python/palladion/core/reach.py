@@ -137,6 +137,7 @@ class Reached:
         self._todo: list = []
         self._starts: list = []  # clips that start from what their property was, still to follow
         self._poses: dict[int, list] = {}
+        self._eye = self._camera()
         for p in core._layout_poses:
             for n in (p.container, *(s[0] for s in p.sets)):
                 self._poses.setdefault(id(n), []).append(p)
@@ -145,13 +146,8 @@ class Reached:
         """Needs every node that may show at the frame, and the camera of its 3D content: the
         first, shown or not (cpp/eval/src/scene.cpp). How many show, and how many nodes and clips
         there are beside them, any of which may be left out."""
-        stack = [self.core.root]
-        while stack:
-            n = stack.pop()
-            if isinstance(n, N.Camera):
-                self.need(n, self.at)
-                break
-            stack.extend(n.children[::-1])
+        if self._eye is not None:
+            self.need(self._eye, self.at)
         stack, left, off, shown, spare, blends = [self.core.root], [], set(), 0, 0, []
         visible, opacity = N.Node.visible.pid, N.Node.opacity.pid
         while stack or left:
@@ -206,6 +202,28 @@ class Reached:
                         into.append(up)
             if alone and k >= len(on):
                 self.need(n, self.at)
+
+    def _camera(self) -> N.Camera | None:
+        stack = [self.core.root]
+        while stack:
+            n = stack.pop()
+            if isinstance(n, N.Camera):
+                return n
+            stack.extend(n.children[::-1])
+        return None
+
+    def _seen(self, t: int) -> None:
+        """What layers are seen by at frame `t`: the camera and the view group."""
+        for n in (self._eye, self.core._view_group):
+            if n is not None:
+                self.need(n, t)
+
+    def _moment(self, at: T.TimePoint) -> int:
+        """The frame of a point of the timing; of a cue, whose nearest one the build finds, every one."""
+        if at.target is None:
+            return 0
+        span = self.frames.get(id(at.target))  # none of a cue, and of another scene's, which the wire refuses
+        return ALL if span is None else span[at.kind - 1]
 
     def need(self, n: N.Node, t: int, inside: bool = False) -> None:
         """`n` at frame `t`; with `inside`, everything under it too (what a box covers)."""
@@ -306,6 +324,12 @@ class Reached:
             if n.parent is not None:  # the build takes both in its coordinates, each at its instant
                 self.need(n.parent, start)
                 self.need(n.parent, end)
+        for e in n.world:  # each is laid out for the camera of its moment, and may begin as the frame before showed it
+            t = self._moment(e.moment)
+            self._seen(t)
+            self.need(n, t)
+            if t > 0:
+                self.need(n, t - 1)
         if isinstance(n, N.StepTrail):
             self.need(n.holder, ALL)
         if isinstance(n, N.Surface):
@@ -366,6 +390,8 @@ class Reached:
         for r in walked.reads[met:]:
             at = captured if r.captured else t
             self.targets.append(r)
+            if r.channel == "seen":
+                self._seen(at)
             box = r.channel.endswith("_box")
             self.need(r.node, at, inside=box)
             if r.frame is not None:

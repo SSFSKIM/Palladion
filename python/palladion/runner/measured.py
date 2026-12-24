@@ -1,7 +1,7 @@
 """What a scene's runs asked the typesetter, kept under the cache root for its next run.
 
-An edit leaves nearly every text and equation of a scene as it was, and each one's size takes a
-round trip to the daemon, a few tenths of a millisecond: a tenth of a short run. The daemon's
+An edit leaves nearly every text, equation and layout of a scene as it was, and each one's size takes a
+round trip to the daemon, a few tenths of a millisecond, a layout's some milliseconds. The daemon's
 answer follows from the request and the daemon's build alone (its fonts are its own, and a request
 names an author's by the digest of its bytes), and it
 already keeps answers by content; this keeps them on this side too, one file for each script.
@@ -26,13 +26,13 @@ MOST = 4096  # answers a file keeps; with more, those the last run asked for
 @functools.cache
 def _code() -> bytes:
     """A digest of the Python between the daemon's reply and an answer."""
-    from palladion.client import client, wire_fb
+    from palladion.client import client, layout, wire_fb
     from palladion.glyphs import structure
 
     from . import measure
 
     h = hashlib.blake2b(digest_size=16)
-    for file in (wire_fb.__file__, client.__file__, structure.__file__, measure.__file__, __file__):
+    for file in (wire_fb.__file__, client.__file__, layout.__file__, structure.__file__, measure.__file__, __file__):
         h.update(hashlib.blake2b(Path(file).read_bytes()).digest())
     return h.digest()
 

@@ -11,6 +11,7 @@ use crate::outline::{self, GlyphKey, Path};
 use crate::phases::{Phase, timed};
 use crate::{ErrorKind, TsError};
 
+#[derive(Clone)]
 pub(crate) enum Ink {
     Glyph(GlyphKey, Arc<outline::Glyph>),
     /// A shape the layout synthesized: a fraction bar, a radical's vinculum, a stroke.
@@ -19,6 +20,7 @@ pub(crate) enum Ink {
     Assembly(Arc<Path>),
 }
 
+#[derive(Clone)]
 pub(crate) struct RawItem {
     pub ink: Ink,
     /// Outline (em, y up) -> output (em, y up, origin at `origin`).
@@ -34,6 +36,8 @@ pub(crate) struct RawItem {
     pub run_text: Arc<str>,
     /// For glyphs: the shaped advance (kerning included) in output em; 0 for shapes.
     pub advance: f64,
+    /// For glyphs: how high the baseline of their run is, in output em.
+    pub base: f64,
 }
 
 /// The output coordinate system: `origin` (page pt, y down) becomes (0, 0), 1 em = `em`
@@ -232,6 +236,7 @@ fn walk(frame: &Frame, ts: Affine, out_affine: &Affine, tex: bool, out: &mut Vec
                 let mut y = 0.0;
                 let paint = rgba(&t.fill);
                 let run_text: Arc<str> = t.text.as_str().into();
+                let base = (*out_affine * at).as_coeffs()[5];
                 for g in &t.glyphs {
                     let gx = x + g.x_offset.at(t.size).to_pt();
                     let gy = y - g.y_offset.at(t.size).to_pt();
@@ -262,6 +267,7 @@ fn walk(frame: &Frame, ts: Affine, out_affine: &Affine, tex: bool, out: &mut Vec
                         text_range: g.range(),
                         run_text: run_text.clone(),
                         advance: advance * a.hypot(b),
+                        base,
                     });
                 }
             }
@@ -311,6 +317,7 @@ fn push_shape(out: &mut Vec<RawItem>, path: Path, (e, f): (f64, f64), rgba: u32,
         text_range: 0..0,
         run_text: Arc::from(""),
         advance: 0.0,
+        base: 0.0,
     });
 }
 

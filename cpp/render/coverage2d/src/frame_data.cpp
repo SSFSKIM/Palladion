@@ -217,7 +217,8 @@ const StepData& FrameData::draw(Slot& own, const regions::FrameContext& context)
       if (const DrawnLayers::Picture* p = s->picture)
         s->alone = std::make_unique<const CpuFrame>(p->frame, int(p->width), int(p->height), context.resources, kCurveTolerance, Keys::Skip, nullptr,
                                                     outlines_, soft_.get(),
-                                                    p->layers ? std::shared_ptr<const std::vector<StepLayers>>(p->layers, &p->layers->read) : nullptr);
+                                                    p->layers ? std::shared_ptr<const std::vector<StepLayers>>(p->layers, &p->layers->read) : nullptr,
+                                                    pictures_->above());
       else std::call_once(once_, [&] {
         drawn_ = std::make_unique<const CpuFrame>(drawn(), int(context.settings.output_width), int(context.settings.output_height),
                                                   context.resources, kCurveTolerance, Keys::Write, reuse_, outlines_, soft_.get(),
@@ -270,7 +271,7 @@ const FrontData& FrameData::lay_out(Slot& own, const regions::FrameContext& cont
       const DrawnLayers::Picture* p = s->picture;
       u = bin::build(p ? *p->frame : *drawn(), s->front.step, int(p ? p->width : context.settings.output_width),
                      int(p ? p->height : context.settings.output_height), context.resources, kCurveTolerance, paths_.get(), true,
-                     soft_.get(), &resident_, p ? p->read() : read(s->front.step), p && pictures_->folds());
+                     soft_.get(), &resident_, p ? p->read() : read(s->front.step), p && pictures_->folds(), {}, p && pictures_->above());
     } catch (const std::exception& e) {
       u = {};
       u.refusal = *e.what() ? e.what() : "coverage2d: a step could not be laid out";
@@ -284,6 +285,12 @@ const FrontData& FrameData::lay_out(Slot& own, const regions::FrameContext& cont
 const FrameLayers::Step* FrameData::cut(const ir::Hash& step) const {
   for (size_t k = 0; layers_ && k < frame_->overlay.size(); ++k)
     if (layers_->steps[k].stack && frame_->overlay[k]->hash == step) return &layers_->steps[k];
+  return nullptr;
+}
+
+const StepLayers* FrameData::reads(const ir::Hash& step) const {
+  for (size_t k = 0; layers_ && k < layers_->read.size(); ++k)
+    if (layers_->drawn->overlay[k] && layers_->drawn->overlay[k]->hash == step) return &layers_->read[k];
   return nullptr;
 }
 

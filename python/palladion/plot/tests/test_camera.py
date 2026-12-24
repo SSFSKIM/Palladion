@@ -122,7 +122,7 @@ def test_a_frame_that_follows_a_value() -> None:
     t = ValueTracker(0.5)
     s = scene(before=lambda s: s.camera.frame.move_to((t.value, 0.0)).set(height=4),
               items=lambda s: [t.animate(run_time=1).set_value(2.0)])
-    assert "translation" in V._moved(V.view_group(s))
+    assert "translation" in V.moved(V.view_group(s))
     s.to_wire()
 
 
