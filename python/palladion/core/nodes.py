@@ -443,6 +443,8 @@ class Node:
     mask_kind = fb.MaskKind.Alpha
     # The attributes that name other nodes by a PaintUse or by themselves; a copy names the copies of those it copied.
     NAMES: tuple[str, ...] = ()
+    # Whether it holds expressions of its own that read nodes: it has `copied(made)`, which a copy is told what was copied by.
+    READS = False
     # Whether what brings its owner on leaves it off until something brings it on by itself (what an imported picture
     # hides). Its `visible` is 0 till then: the timeline's presence reads that as presence and not as the author's mask.
     waits = False
@@ -497,7 +499,7 @@ class Node:
         and a scene that copies nothing emits what it did before."""
         site = call_site()
         stack, out = [(self, None)], None
-        made, naming = {}, []
+        made, naming, readers = {}, [], []
         while stack:  # iterative: a deep tree copies without a frame per level
             n, parent = stack.pop()
             c = object.__new__(type(n))
@@ -514,6 +516,8 @@ class Node:
             made[id(n)] = c
             if c.NAMES:
                 naming.append(c)
+            if c.READS:
+                readers.append(c)
             stack.extend((ch, c) for ch in reversed(n.children))
         for c in naming:
             for name in c.NAMES:
@@ -526,6 +530,8 @@ class Node:
                                            for m in named))
                 elif named is not None and (new := made.get(id(named))) is not None:
                     setattr(c, name, new)
+        for c in readers:
+            c.copied(made)
         return out
 
     def named(self) -> list[Node]:
@@ -1766,11 +1772,13 @@ class Surface(Node):
 
     `maps`: the images on it (SurfaceMap), in the order of SURFACE_MAPS, each on an ImagePaint that is in the scene, as a
     child of the surface is. A mesh lies them by `uvs`, two numbers for each position, v upwards, or by `uvs2`; a normal's
-    image needs `tangents`, four numbers each (resources.fbs), which are worked out from the coordinates where none come."""
+    image needs `tangents`, four numbers each (resources.fbs), which are worked out from the coordinates where none come.
+    `cut`: beside a map "cut", the alpha under which there is a hole."""
 
     KIND = fb.NodeKind.Surface
     NAMES = ("maps",)
     maps: tuple[SurfaceMap, ...] = ()
+    cut = 0.0
     uvs = uvs2 = tangents = None  # of a mesh, flat arrays
     base_color = Prop(P.BaseColor, 3)
     metalness = Prop(P.Metalness, 1)

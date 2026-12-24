@@ -1,5 +1,7 @@
 # C3: the twelve narrated lessons
 
+> **On hold since 2026-12-24.** The owner on tests of whether agents can write with the SDK from its guide: "don't worry about it yet. We'll add agent skill for it later." No lesson is begun and no speech is bought until that skill exists; the commissions stay sealed as registered below.
+
 Registered 2026-12-23, before any script of them was written. This is the completion bar the owner approved on 2026-12-22 (C3 plan, "Completion bar for this wider goal"): twelve unseen narrated lessons across the ordinary areas of mathematics, each with a substantial revision, from the public guide alone, with no engine or SDK change and no manual repair of dependent animation, and films the owner judges good enough to publish.
 
 **Where the commissions come from.** An author who opened no repository, tool documentation or earlier lesson chose the topics inside the areas, wrote each commission as a teacher would, and at the same time wrote the change to be asked for afterwards. Topics used in earlier trials, examples and comparisons were excluded by name. Flat pictures only: 3D lessons wait for the 3D work.

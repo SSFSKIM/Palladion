@@ -23,6 +23,9 @@ table SampledFunction {
   domain_max:double (id: 1);
   dims:uint (id: 2);
   values:[double] (id: 3);
+  /// Its segments are straight and meet in corners (a folded strip, steps), and a surface over them is lit so. Without it
+  /// they stand for a smooth curve, and the surface is lit as one. The values are the same.
+  corners:bool (id: 4);
 }
 
 /// A triangle mesh in metres, counter-clockwise front faces.
@@ -45,6 +48,18 @@ table ImageData {
   width:uint (id: 0);
   height:uint (id: 1);
   pixels:[ubyte] (id: 2);
+}
+
+/// Values of a Column (package.fbs), row after row and in a row component after component: one of the two, the other empty.
+/// All are finite.
+table ColumnData {
+  singles:[float] (id: 0);
+  doubles:[double] (id: 1);
+}
+
+/// Rows of a Table, or the author's numbers of them (package.fbs Table.numbers, TableSamples.rows).
+table RowList {
+  rows:[uint] (id: 0);
 }
 
 /// A file of a shader's source. `path` is as an import finds it, with forward slashes (`noise/cells.slang` for

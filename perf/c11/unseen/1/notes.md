@@ -12,7 +12,7 @@ messages are quoted. Nothing here was checked against the code but what says so.
 | Gradients, of a fill or along a stroke | `accumulation` (160 strips), `orbits` (90 discs for a sky), `ivt`, `cats`, `vector_spaces` (14 polygons for a halo), `saddle` (shells) | Stacks of translucent shapes; the steps show close up |
 | A sans typeface | `orbits`, `vector_spaces`, `forces`, `hub_gear`, `rotation`, `cats` | The serif. `no bundled font family "Noto Sans"` doesn't say which there are; "Palladion Text" is named in one docstring |
 | A changing number in the text face | `accumulation`, `forces` (139 `Text`s for one temperature) | `DecimalNumber`: "digits set as text are not available yet" |
-| A table read inside a surface or a growing shape | `saddle`, `hub_gear`, `reading_room`, `container_port`, `cats`, `kirchhoff` | `EXPR_SAMPLED_IN_KERNEL`; a formula, or `Tracker.read` in between |
+| A table read inside a surface or a growing shape | `saddle`, `hub_gear`, `reading_room` met `EXPR_SAMPLED_IN_KERNEL`; `container_port`, `cats` and `kirchhoff` read in `sampled`'s docstring that it can't be | For a value over time (all but `kirchhoff`) a formula, or `Tracker.read` in between; `kirchhoff`'s walls, whose height follows the wire, are many small faces |
 | Outlines on cards in the scene | `cats` | "cards require solid fills": a larger shape behind |
 | The points where two moving curves meet | `ivt` | Tracked in NumPy into `SampledTable`s |
 | A mesh that bends | `reading_room` | One mesh a frame for a turning page |

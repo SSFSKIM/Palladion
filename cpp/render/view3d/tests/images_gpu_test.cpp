@@ -62,7 +62,7 @@ scene::SurfaceMap on(Kind kind, ir::Hash image) {
 scene::Draw3 sheet(ir::Hash mesh, bool lit = true) {
   scene::Draw3 d;
   d.mesh = mesh;
-  d.model = {{1.5f, 0, 0, 0, 0, 1.5f, 0, 0, 0, 0, 1.5f, 0, 0, 0, 0, 1}};
+  d.model = {scene::Mat4{1.5f, 0, 0, 0, 0, 1.5f, 0, 0, 0, 0, 1.5f, 0, 0, 0, 0, 1}};
   d.domain = lit ? schema::RadiometricDomain::SceneReferred : schema::RadiometricDomain::DisplayReferred;
   d.material = {{1, 1, 1, 1}, lit ? 1.f : 0.f, lit ? 1.f : 0.f, {}};
   d.double_sided = true;
@@ -80,7 +80,7 @@ std::shared_ptr<const scene::FrameDescription> show(std::vector<scene::Draw3> dr
   b.view(v);
   b.light({{.3f, .5f, 1}, {1, .9f, .8f}, 3});  // from in front
   b.environment({.35f * sky, .3f * sky, .4f * sky});
-  for (auto& d : draws) scene::seal(d), b.draw3(d);
+  for (auto& d : draws) b.draw3(d);
   return b.finish();
 }
 
@@ -266,8 +266,8 @@ TEST(ImagesGpu, ANormalLeansTheSurface) {
         SCOPED_TRACE(std::string(path.name) + " " + std::to_string(strength) + " turned " + std::to_string(turned));
         scene::Draw3 a = sheet(mesh);
         a.material = {{.9f, .5f, .3f, 1}, .3f, .4f, {}};
-        if (turned == 1) a.model[0][0] = -1.5f, a.model[0][10] = -1.5f;  // about y: seen from behind
-        if (turned == 2) a.model[0][0] = -1.5f;                          // mirrored
+        if (turned == 1) a.model[0].turn[0] = -1.5f, a.model[0].turn[10] = -1.5f;  // about y: seen from behind
+        if (turned == 2) a.model[0].turn[0] = -1.5f;                          // mirrored
         a.translucent = path.lists;
         scene::Draw3 b = a;
         b.mesh = s.square({x * strength, y * strength, z}, false);
@@ -305,8 +305,8 @@ TEST(ImagesGpu, ANormalLeansAStretchedSurfaceAsFarAndTurnsWithItsImage) {
       a.material = {{.9f, .5f, .3f, 1}, .3f, .4f, {}};
       a.translucent = path.lists;
       scene::Draw3 b = a;
-      a.model[0][0] = 2, a.model[0][5] = 1.1f, a.model[0][10] = .1f;
-      b.model[0][0] = 2, b.model[0][5] = 1.1f, b.model[0][10] = 1;
+      a.model[0].turn[0] = 2, a.model[0].turn[5] = 1.1f, a.model[0].turn[10] = .1f;
+      b.model[0].turn[0] = 2, b.model[0].turn[5] = 1.1f, b.model[0].turn[10] = 1;
       // The corners' normals are taken through the inverse of the stretch.
       b.mesh = s.square({lie.x * 2, lie.y * 1.1, z}, false);
       auto m = on(Kind::Normal, image);
@@ -314,6 +314,56 @@ TEST(ImagesGpu, ANormalLeansAStretchedSurfaceAsFarAndTurnsWithItsImage) {
       a.maps.push_back(m);
       EXPECT_LE(most(films.picture(s, {a}, path.how), films.picture(s, {b}, path.how)), 2);
     }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Holes: from near, what is left is what a mesh of that shape shows, and from far as many samples see it as its share.
+TEST(ImagesGpu, AnImageCutsHoles) {
+  PLD_GPU_OPEN(dev, tk::options());
+  Films films(*dev);
+  Sheets s;
+  const auto image = s.image(8, 4, [](U x, U) { return std::array<U, 4>{255, 255, 255, x < 4 ? 0u : 255u}; });
+  // One texel of four, and the sheet has eight texels a pixel.
+  const auto fine = s.image(64, 64, [](U x, U y) { return std::array<U, 4>{255, 255, 255, x % 2 == 0 && y % 2 == 0 ? 255u : 0u}; });
+  const auto mesh = s.square({0, 0, 1}, true);
+  for (const Path& path : paths(*dev)) {
+    SCOPED_TRACE(path.name);
+    scene::Draw3 a = sheet(mesh);
+    a.material = {{.9f, .5f, .3f, 1}, .3f, .4f, {}};
+    a.translucent = path.lists;
+    scene::Draw3 behind = sheet(mesh);
+    behind.model[0].at[2] = -1, behind.material.base_color = {.1f, .6f, .2f, 1};
+    scene::Draw3 half = a;
+    half.model[0].turn[0] = .75f, half.model[0].at[0] = .75f;
+    a.cut = .5f;
+    a.maps.push_back(on(Kind::Cut, image));
+    EXPECT_LE(most(films.picture(s, {a, behind}, path.how), films.picture(s, {half, behind}, path.how)), 1);
+
+    scene::Draw3 far = sheet(mesh, false);
+    far.translucent = path.lists;
+    far.cut = .5f;
+    auto m = on(Kind::Cut, fine);
+    m.to_image = {6, 0, 0, -6, 0, 0}, m.wrap_u = m.wrap_v = schema::Spread::Repeat;
+    far.maps.push_back(m);
+    scene::Draw3 black = sheet(mesh, false);
+    black.model[0].at[2] = -1, black.material.base_color = {0, 0, 0, 1};
+    const auto light = [&](std::vector<scene::Draw3> draws) {
+      const Bytes got = films.picture(s, std::move(draws), path.how);
+      double sum = 0;
+      for (std::size_t y = 12; y < 52 && !got.empty(); ++y)
+        for (std::size_t x = 28; x < 68; ++x) sum += linear_of(got[(y * kWidth + x) * 4] / 255.) / (40 * 40);
+      return sum;
+    };
+    EXPECT_NEAR(light({far, black}), .25, .02);
+    scene::Draw3 farther = far, third = far;  // each layer lets as much through of what is behind it
+    farther.model[0].at[2] = -.3f, third.model[0].at[2] = -.6f;
+    EXPECT_NEAR(light({far, farther, black}), 1 - .75 * .75, .03);
+    EXPECT_NEAR(light({far, farther, third, black}), 1 - .75 * .75 * .75, .03);
+    // Of two surfaces at one depth the later one is in front, whichever has holes.
+    scene::Draw3 over = behind;
+    over.model = a.model;
+    EXPECT_LE(most(films.picture(s, {a, over}, path.how), films.picture(s, {over}, path.how)), 1);
+  }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
@@ -327,7 +377,7 @@ TEST(ImagesGpu, AFormulasSurfaceHasItsOwnPlaces) {
   scene::Draw3 d;
   d.kind = scene::Draw3::Kind::Kernel;
   d.kernel = {s.ring, s.ring_outputs, 1, {.4f}, 65, 17, {0, 1, 0, 1}};
-  d.model = {{1.2f, 0, 0, 0, 0, 1.2f, 0, 0, 0, 0, 1.2f, 0, 0, 0, 0, 1}};
+  d.model = {scene::Mat4{1.2f, 0, 0, 0, 0, 1.2f, 0, 0, 0, 0, 1.2f, 0, 0, 0, 0, 1}};
   d.domain = schema::RadiometricDomain::DisplayReferred;
   d.material = {{1, 1, 1, 1}, 0, 0, {}};
   d.double_sided = true;

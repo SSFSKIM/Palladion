@@ -11,15 +11,16 @@ using namespace palladion::rhi;
 
 namespace {
 
-// The rows of the matrix in codes: kVideoTags' luma weights applied to sRGB-encoded R'G'B' in [0, 1].
+// The rows of the matrix in codes: the video's tags' luma weights applied to sRGB-encoded R'G'B' in [0, 1].
 struct Rows {
     float y[4], cb[4], cr[4];
     uint32_t size[4];
 };
 Rows rows(const VideoFormat& f, uint32_t pitch) {
-    const double kr = kVideoTags.kr, kb = kVideoTags.kb, kg = 1.0 - kr - kb;
-    const double ys = kVideoTags.fullRange ? 255.0 : 219.0, yo = kVideoTags.fullRange ? 0.0 : 16.0;
-    const double cs = kVideoTags.fullRange ? 255.0 : 224.0;
+    const ColourTags& tags = videoTags(f.output);
+    const double kr = tags.kr, kb = tags.kb, kg = 1.0 - kr - kb;
+    const double ys = tags.fullRange ? 255.0 : 219.0, yo = tags.fullRange ? 0.0 : 16.0;
+    const double cs = tags.fullRange ? 255.0 : 224.0;
     // Cb = (B' - Y') / (2 (1 - kb)), Cr = (R' - Y') / (2 (1 - kr)), each in [-1/2, 1/2].
     const double cb[3] = {-kr / (2 * (1 - kb)), -kg / (2 * (1 - kb)), 0.5};
     const double cr[3] = {0.5, -kg / (2 * (1 - kr)), -kb / (2 * (1 - kr))};

@@ -18,6 +18,7 @@
 #include "palladion/render/coverage2d/node.h"
 #include "palladion/render/exprnodes/node.h"
 #include "palladion/render/loop/engine.h"
+#include "palladion/render/loop/outputs.h"
 #include "palladion/render/loop/tally_view.h"
 #include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/overlay2d/node.h"
@@ -99,7 +100,8 @@ TEST_F(PackageTest, ArbitraryPositionsAndRepeatedFramesKeepTheirOwnValuesAndPins
 }
 
 // What the closed-form fixtures rest on (closedform.cpp): a frame given as a snapshot, with no package, is made as the
-// package's own frame is.
+// package's own frame is. A snapshot holds its 3D draws as the camera sees them and not where the camera stands
+// (Scene3::origin), so what it gives is another description of the same picture, under a key of its own.
 TEST_F(PackageTest, AFrameGivenAsASnapshotIsMadeAsThePackagesIs) {
   auto device = gpu::trace::TraceDevice::running(cls);
   loop::Engine engine(*device, {});
@@ -112,8 +114,12 @@ TEST_F(PackageTest, AFrameGivenAsASnapshotIsMadeAsThePackagesIs) {
                                 own->context->resources, workers->brought);
   ASSERT_TRUE(given->refusal.empty()) << given->refusal;
   EXPECT_EQ(given->name, "a snapshot");
-  EXPECT_EQ(given->frameKey, own->frameKey);
-  EXPECT_EQ(graph::frame_key(*given->graph), graph::frame_key(*own->graph));
+  EXPECT_EQ(scene::to_snapshot(*given->context->description), snapshot);
+  const auto same = maker.make("the package's description", [&](ir::Diagnostics&) { return own->context->description; },
+                               own->context->resources, workers->brought);
+  ASSERT_TRUE(same->refusal.empty()) << same->refusal;
+  EXPECT_EQ(same->frameKey, own->frameKey);
+  EXPECT_EQ(graph::frame_key(*same->graph), graph::frame_key(*own->graph));
   EXPECT_EQ(given->residents, own->residents);
   const auto broken = maker.make("half of one", [&](ir::Diagnostics& d) {
     return scene::describe_snapshot(std::span(snapshot).first(snapshot.size() / 2), d);
@@ -673,14 +679,28 @@ TEST_F(PackageTest, RefusesAResolvedOutputTransformTheEncoderCannotWrite) {
   auto device = gpu::trace::TraceDevice::running(cls);
   loop::Engine engine(*device, {});
   auto store = engine.residents();
-  auto input = graph::builtin_preset("preview", *registry).value();
-  input.settings->output_transform = "Rec.709";
-  auto resolved = graph::resolve_preset(input, *registry, cls, device->facts());
-  ASSERT_TRUE(resolved);
-  PackageSource source(workers, {0}, registry, std::make_shared<const graph::ResolvedPreset>(std::move(*resolved)),
-                       store);
-  auto frame = source.describe(0, 0);
-  EXPECT_TRUE(frame->refusal.contains("Rec.709")) << frame->refusal;
+  const auto refusal = [&](const char* output, graph::OutputKind kind, bool chosen = true, bool cache_write = false) {
+    auto input = graph::builtin_preset("preview", *registry).value();
+    input.settings->output_transform = output;
+    if (chosen) loop::choose_output(input);
+    auto resolved = graph::resolve_preset(input, *registry, cls, device->facts());
+    EXPECT_TRUE(resolved);
+    PackageSource source(workers, {0}, registry, std::make_shared<const graph::ResolvedPreset>(std::move(*resolved)), store,
+                         {{kind}, cache_write, false});
+    const auto frame = source.describe(0, 0);
+    if (!frame->refusal.empty()) EXPECT_TRUE(frame->refusal.contains(output)) << frame->refusal;
+    return frame->refusal;
+  };
+  using enum graph::OutputKind;
+  for (const char* output : {"Rec.709", "Display P3"}) {
+    EXPECT_EQ(refusal(output, Surface10), "");
+    for (const auto kind : {Rgba8, Nv12, Surface}) EXPECT_TRUE(refusal(output, kind).contains("only a video of 10 bits"));
+    EXPECT_TRUE(refusal(output, Surface10, true, true).contains("only a video of 10 bits"));
+    EXPECT_TRUE(refusal(output, Surface10, false).contains("names no output kind"));  // it would be drawn as sRGB
+  }
+  EXPECT_TRUE(refusal("PQ", Surface10).contains("light")) << "the scene has a lit mesh";
+  EXPECT_TRUE(refusal("HLG", Surface10).contains("Display P3")) << "the names there are";
+  EXPECT_EQ(refusal("sRGB", Surface10), "");
   EXPECT_EQ(device->residentBudget().used(), 0u);
 }
 

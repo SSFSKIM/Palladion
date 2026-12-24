@@ -1,4 +1,4 @@
-// The hashes of a step's paths, made together (path_hasher.h), are path32_hash's, whatever goes with whatever. This is
+// The hashes of a step's paths, made together (path_hasher.h), are path32_hash's, and a 3D draw's draw3_hash's, whatever goes with whatever. This is
 // also what holds the pinned BLAKE3's one-block routine and its many-input one, unkeyed, to the public hash
 // (blake3_many.h).
 #include <gtest/gtest.h>
@@ -65,6 +65,33 @@ TEST(PathHasher, AnyNumberOfPathsOfOneLengthAndTheHasherUsedAgain) {
       hasher.finish();
       for (std::size_t k = 0; k < n; ++k) ASSERT_EQ(got[k], paths[k].hash()) << points << " points, " << k << " of " << n;
     }
+}
+
+/// 3D draws of every number of steps that a chunk holds, and past it, among paths of as many blocks.
+TEST(PathHasher, DrawsAreTheirPublicHashesAmongPathsToo) {
+  detail::PathHasher hasher;
+  std::vector<Draw3> draws;
+  std::vector<Path> paths;
+  for (std::uint32_t k = 0; k < 300; ++k) {
+    Draw3& d = draws.emplace_back();
+    d.mesh.bytes[k % 32] = std::uint8_t(k);
+    d.model.resize(1 + k % 12);
+    for (Pose& p : d.model) p.at = {double(k), double(&p - d.model.data()), 1.0 / 3};
+    if (k % 5 == 0) d.kind = Draw3::Kind::Kernel, d.kernel.params.assign(k % 7, 0.5f), d.kernel.outputs = {1, 2, 3};
+    paths.emplace_back(k % 9, k % 120, k);
+  }
+  std::vector<Hash> got(draws.size()), beside(paths.size());
+  for (std::size_t k = 0; k < draws.size(); ++k) {
+    hasher.add(draws[k], &got[k]);
+    if (k % 3) hasher.add(paths[k].verbs, paths[k].points, &beside[k]);
+  }
+  hasher.finish();
+  for (std::size_t k = 0; k < draws.size(); ++k) {
+    ASSERT_EQ(got[k], draw3_hash(draws[k])) << k;
+    if (k % 3) ASSERT_EQ(beside[k], paths[k].hash()) << k;
+  }
+  const detail::PathHasher::Counts n = hasher.counts();
+  if (blake3_simd_degree() > 1) EXPECT_GT(n.together, 400u);
 }
 
 TEST(PathHasher, WhatIsDroppedIsNeitherMadeNorInTheWay) {

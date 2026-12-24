@@ -221,3 +221,29 @@ def test_a_file_of_a_kind_that_only_its_name_tells(tmp_path, monkeypatch, ending
     made = tmp_path / f"it2.{ending}"
     subprocess.run(["ffmpeg", "-v", "error", "-i", tmp_path / "it.png", made], check=True)
     assert P.ImagePaint(made.name).pixels.shape == (2, 4, 4)
+
+
+def test_an_image_with_holes():
+    leaf = picture()
+    leaf[0, 0, 3] = 0
+    fence = P.ParametricSurface(lambda u, v: (u, v, 0), color=P.ImagePaint(leaf, alpha_cutoff=.5), normal=P.ImagePaint(picture()))
+    node = fence.node
+    assert {m.kind for m in node.maps} == {"color", "cut", "normal"}
+    color, cut = (next(m for m in node.maps if m.kind == k) for k in ("color", "cut"))
+    assert node.cut == .5 and node.double_sided and not color.alpha and cut.paint.node is color.paint.node
+    scene = P.Scene()
+    scene.add(fence)
+    assert scene.to_wire()
+    fence.set_color(P.RED)  # its holes stay
+    assert {m.kind for m in node.maps} == {"cut", "normal"} and node.cut == .5
+    fence.set_color(P.ImagePaint(picture()))
+    assert {m.kind for m in node.maps} == {"color", "normal"} and node.cut == 0
+    # What is a hole gives no light to the mean.
+    assert np.allclose(mean_light(leaf, False, .5), mean_light(leaf, True))
+    for wrong in (0, 1.5):
+        with pytest.raises(ValueError, match="over 0"):
+            P.ImagePaint(leaf, alpha_cutoff=wrong)
+    with pytest.raises(ValueError, match="cuts holes in a 3D surface"):
+        P.Square(fill_color=P.ImagePaint(leaf, alpha_cutoff=.5))
+    with pytest.raises(DiagnosticError, match="holes are cut"):
+        P.Box(roughness=P.ImagePaint(leaf, alpha_cutoff=.5))

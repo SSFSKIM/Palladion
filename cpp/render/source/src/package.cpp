@@ -11,16 +11,24 @@
 #include "palladion/eval/scene.h"
 #include "palladion/graph/key.h"
 #include "palladion/graph/preset.h"
+#include "palladion/ir/output_transform.h"
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/coverage2d/node.h"
 #include "palladion/render/coverage2d/soft.h"
 #include "palladion/render/exprnodes/frame_data.h"
+#include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/package/node.h"
 #include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/view.h"
 
 namespace palladion::render::source {
+
+// Whether a frame shows light that a look takes to the screen.
+static bool shows_light(const scene::FrameDescription& d) {
+  return d.scene3 && (std::ranges::any_of(d.scene3->runs, [](const auto& placed) { return placed.run->lit; }) ||
+                      std::ranges::any_of(d.scene3->cards, [](const auto& c) { return c.domain == schema::RadiometricDomain::SceneReferred; }));
+}
 
 static regions::ResourceFn resources_of(std::shared_ptr<const scene::OpenedScene> scene) {
   return [scene = std::move(scene)](const ir::Hash& id) {
@@ -46,7 +54,7 @@ Brought join(std::span<const Brought> all) {
 SceneWorkers::SceneWorkers(std::shared_ptr<const scene::OpenedScene> opened, Brought made)
     : scene(std::move(opened)), brought(made.formulas ? std::move(made) : brought_by(scene)) {}
 
-bool has_3d(const scene::FrameDescription& d) { return d.scene3 && (!d.scene3->draws.empty() || !d.scene3->cards.empty()); }
+bool has_3d(const scene::FrameDescription& d) { return d.scene3 && (!d.scene3->runs.empty() || !d.scene3->cards.empty()); }
 
 Describer::Describer(std::shared_ptr<const scene::OpenedScene> scene, const scene::WorkerOptions& options)
     : scene_(std::move(scene)), worker_(scene_, options) {}
@@ -202,9 +210,20 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     result->refusal = result->name + ": " + why;
     return result;
   };
-  if (const std::string& transform = preset_->table.settings->output_transform; transform != "sRGB")
-    return refuse("FRAME_OUTPUT_TRANSFORM_UNAVAILABLE: output transform '" + transform +
-                  "'; the output kinds encode sRGB only");
+  const std::string& transform = preset_->table.settings->output_transform;
+  const auto no_output = [&](const std::string& why) {
+    return refuse("FRAME_OUTPUT_TRANSFORM_UNAVAILABLE: output transform '" + transform + "': " + why);
+  };
+  const auto output = ir::output_transform_of(transform);
+  if (!output) return no_output("there are " + std::string(ir::kOutputTransformNames));
+  if (*output != ir::OutputTransform::Srgb) {
+    // Only engine.out.surface10 encodes them, by the group that loop::choose_output names. Another would draw sRGB.
+    if (roots_.cache_write || roots_.outputs != std::set{graph::OutputKind::Surface10})
+      return no_output("only a video of 10 bits a sample has it");
+    if (const auto group = preset_->group(graph::output_kind_id(graph::OutputKind::Surface10));
+        group != loop::kWideSurface10Implementation && group != loop::kWideLinearSurface10Implementation)
+      return no_output("the preset names no output kind for it");
+  }
   ir::Diagnostics diagnostics;
   auto description = describe(diagnostics);
   if (!description || diagnostics.has_errors()) {
@@ -212,6 +231,7 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     for (const auto& item : diagnostics.items()) why += "\n" + item.to_json();
     return refuse(why);
   }
+  if (*output == ir::OutputTransform::Pq && shows_light(*description)) return no_output(std::string(ir::kNoPqSceneLight));
   if (flat_ && !has_3d(*description)) result->preset = flat_;
   const graph::ResolvedPreset& preset = result->preset ? *result->preset : *preset_;
   const auto& settings = *preset.table.settings;
@@ -276,10 +296,10 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     // The mesh's loader names the content. Add its package draw(s) to the
     // diagnostic only; never use diagnostic text to decide what to run.
     std::string why = e.what();
-    const auto& draws = description->scene3->draws;
-    for (std::size_t i = 0; i < draws.size(); ++i)
-      if (draws[i].kind == scene::Draw3::Kind::Mesh && why.contains(draws[i].mesh.hex()))
-        why += " (draw " + std::to_string(i) + ", entity " + std::to_string(draws[i].entity) + ")";
+    description->scene3->each_draw([&](std::uint32_t i, const scene::Draw3& draw) {
+      if (draw.kind == scene::Draw3::Kind::Mesh && why.contains(draw.mesh.hex()))
+        why += " (draw " + std::to_string(i) + ", entity " + std::to_string(draw.entity) + ")";
+    });
     // What the frame holds is refused by the first two and by std::runtime_error.
     result->fault = !dynamic_cast<const std::invalid_argument*>(&e) && !dynamic_cast<const std::length_error*>(&e) &&
                     !dynamic_cast<const std::runtime_error*>(&e);
