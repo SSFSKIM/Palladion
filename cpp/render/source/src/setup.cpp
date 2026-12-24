@@ -157,7 +157,11 @@ std::shared_ptr<const graph::ResolvedPreset> make_preset(std::string_view name, 
   }
   if (name == "preview" && device.deviceClass() == gpu::DeviceClass::AppleTile)
     for (auto& line : preset->class_preferences)
-      if (line->node == sky::kKeyLight || line->node == sky::kSkyNow) line->implementations = {sky::group_of(line->node == sky::kKeyLight ? sky::kQuickKeyQuality : sky::kQuickNowQuality)};
+      for (const auto& [node, group] : {std::pair<std::string_view, std::string>{sky::kKeyLight, sky::group_of(sky::kQuickKeyQuality)},
+                                        {sky::kSkyNow, sky::group_of(sky::kQuickNowQuality)},
+                                        {sky::kSkyLight, sky::group_of(sky::kQuickQuality)},
+                                        {shadows::kLampSharesKind, shadows::group_of(shadows::kQuickRays)}})
+        if (line->node == node) line->implementations = {group};
   if (change) change(*preset);
   loop::choose_output(*preset);
   std::string why;

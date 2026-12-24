@@ -65,13 +65,13 @@ inline constexpr char kSkyLight[] = "engine.sky_light";
 struct Quality {
   std::uint32_t lines, shared, own;
 };
-inline constexpr Quality kQualities[] = {{1080, 4, 16}, {1080, 4, 32}, {0, 4, 16}, {540, 4, 16}, {1080, 8, 64}, {1080, 2, 16}, {1080, 8, 256}, {1080, 16, 256}, {1080, 32, 256}, {270, 4, 16}, {270, 2, 8}, {270, 4, 8}, {1080, 2, 8}, {1080, 4, 8}};
+inline constexpr Quality kQualities[] = {{1080, 4, 16}, {1080, 4, 32}, {0, 4, 16}, {540, 4, 16}, {1080, 8, 64}, {1080, 2, 16}, {1080, 8, 256}, {1080, 16, 256}, {1080, 32, 256}, {270, 2, 8}, {1080, 2, 8}};
 /// A key view serves the many frames about it, and is worth more rays than what a frame asks for itself.
 inline constexpr Quality kKeyQuality = kQualities[6];
-/// The key views' of a Mac's quick look (the preset "preview"; finished files keep the other), and that of what moves in it. On an
-/// M2 Pro such a key view costs 60 to 70 ms, where 1080.4.16 costs 170 to 180. A quarter's costs 20 to 30, and leaves so much to
-/// the frames, which ask for all that it does not show, that each of them takes 10 to 15 ms longer.
-inline constexpr Quality kQuickKeyQuality = kQualities[3], kQuickNowQuality = kQualities[9];
+/// A Mac's quick look (the preset "preview"; finished files keep the others): the key views', what moves in it, and what its
+/// frames ask for themselves. On an M2 Pro such a key view costs 60 to 70 ms, where 1080.4.16 costs 170 to 180. A quarter's
+/// costs 20 to 30, and leaves so much to the frames, which ask for all that it does not show, that each takes 10 to 15 ms longer.
+inline constexpr Quality kQuickKeyQuality = kQualities[3], kQuickNowQuality = kQualities[9], kQuickQuality = kQualities[10];
 std::string group_of(const Quality&);  // "1080.4.16"
 /// What the frame's sides are divided by under a preset, by `kind`'s lines: kKeyLight's for the key views, kSkyNow's for what
 /// moves, which is asked about at every second pixel each way of such a view.

@@ -153,6 +153,7 @@ uint shareOf(uint2 p) {
 // The most rays of a pixel. A block's 64 points: each pixel's first two are of the first 32, which are even by themselves.
 static const uint kEach = 4u;
 uint pointOf(uint share, uint ray) { return 64u * (share >> 4) + 32u * (ray >> 1) + 2u * (share & 15u) + (ray & 1u); }
+// Of two or four rays: with one, every pixel's would be of the same half of the lamp (kRays).
 uint firstOf(uint share, uint rays) { return (share ^ share >> 2) & (rays - 1u); }
 
 // What a 4 x 4's first rays found of a lamp: the one share that all of them did, 0 to kSame - 1; that they differ; or that
