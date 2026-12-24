@@ -198,15 +198,17 @@ TEST(ShadowsGpu, LightGoesThroughHoles) {
 }
 
 // A plate that crosses a floor in the shutter: at each moment its shadow is the still one's, and what arrives is their mean.
+// So it is where the frame tells of two moments alone.
 TEST(ShadowsGpu, AMovingPlatesShadowIsDrawnOut) {
   PLD_SHADOWS_OPEN(dev);
   World w(*dev);
-  w.ask->width = 960, w.ask->height = 540, w.ask->whole = true, w.ask->step = 2;
+  w.ask->width = 960, w.ask->height = 540, w.ask->whole = true;
   ASSERT_NO_FATAL_FAILURE(w.open(8));
-  for (const float speed : {.05f, .4f, 1.6f}) {
+  for (const auto& [speed, steps] : std::initializer_list<std::pair<float, U>>{{.05f, 8}, {.4f, 8}, {1.6f, 8}, {.4f, 2}, {1.6f, 2}}) {
+    w.ask->step = steps / 4;
     Box plate{{-speed / 2, 0, 2}, {.15f, 8, 1e-4f}};
     plate.speed = speed;
-    const auto d = above({box(kFloor), box(plate, 8)}, {sun({0, 0, 1}, .03f)});
+    const auto d = above({box(kFloor), box(plate, steps)}, {sun({0, 0, 1}, .03f)});
     ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
     const double r = 2 * std::tan(.015);
     const Off o = off(w, [&](std::array<double, 2> at) {
@@ -218,7 +220,7 @@ TEST(ShadowsGpu, AMovingPlatesShadowIsDrawnOut) {
       }
       return sum / 8;
     });
-    std::printf("[shadows] a plate that goes %.2f m: %.4f off in the middle, %.3f at most, of %u, %u in part shadow\n", speed, o.mean, o.worst, o.pixels, o.half);
+    std::printf("[shadows] a plate that goes %.2f m, told at %u steps: %.4f off in the middle, %.3f at most, of %u, %u in part shadow\n", speed, steps, o.mean, o.worst, o.pixels, o.half);
     EXPECT_LT(o.mean, .012);
     EXPECT_LT(o.worst, .3);
   }
@@ -229,26 +231,29 @@ TEST(ShadowsGpu, AMovingPlatesShadowIsDrawnOut) {
 TEST(ShadowsGpu, ASurfaceMovesWithItsMoment) {
   PLD_SHADOWS_OPEN(dev);
   World w(*dev);
-  w.ask->width = 640, w.ask->height = 360, w.ask->whole = true, w.ask->step = 2;
+  w.ask->width = 640, w.ask->height = 360, w.ask->whole = true;
   ASSERT_NO_FATAL_FAILURE(w.open(8));
-  constexpr float kRise = .4f;
-  const float shown = kRise * 2.5f / 8;  // how far at the view's step
-  Box riser{{0, 0, .3f}, {.4f, .3f, .1f}}, floor = kFloor, plate{{.5f, .2f, 1.2f}, {.3f, .5f, .01f}};
-  const std::vector<scene::Lamp> lamps{sun({.6f, .1f, 1}, .03f)};
-  riser.rise = kRise;
-  auto d = above({box(floor), box(riser, 8), box(plate)}, lamps);
-  ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
-  const auto rises = w.seen;
-  riser.rise = 0, riser.at[2] += shown;
-  for (Box* b : {&floor, &plate}) b->rise = -kRise, b->at[2] += shown;
-  d = above({box(floor, 8), box(riser), box(plate, 8)}, lamps);
-  ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
-  EXPECT_LT(differs(rises, w.seen), .001);
-  // Its lit end, which nothing is over at any moment.
-  const Seen& lit = rises[180 * 640 + 320 - 60];
-  EXPECT_LT(lit.arrives[3], 19.9f);
-  EXPECT_GT(lit.arrives[0], .99f);
-  EXPECT_GT(std::ranges::count_if(rises, [](const Seen& s) { return s.arrives[0] > .1f && s.arrives[0] < .9f; }), 3000);
+  for (const U steps : {8u, 2u}) {
+    w.ask->step = steps / 4;
+    constexpr float kRise = .4f;
+    const float shown = kRise * (float(w.ask->step) + .5f) / float(steps);  // how far at the view's step
+    Box riser{{0, 0, .3f}, {.4f, .3f, .1f}}, floor = kFloor, plate{{.5f, .2f, 1.2f}, {.3f, .5f, .01f}};
+    const std::vector<scene::Lamp> lamps{sun({.6f, .1f, 1}, .03f)};
+    riser.rise = kRise;
+    auto d = above({box(floor), box(riser, steps), box(plate)}, lamps);
+    ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+    const auto rises = w.seen;
+    riser.rise = 0, riser.at[2] += shown;
+    for (Box* b : {&floor, &plate}) b->rise = -kRise, b->at[2] += shown;
+    d = above({box(floor, steps), box(riser), box(plate, steps)}, lamps);
+    ASSERT_NO_FATAL_FAILURE(w.frame(d, resources(), formulas(d)));
+    EXPECT_LT(differs(rises, w.seen), .001);
+    // Its lit end, which nothing is over at any moment.
+    const Seen& lit = rises[180 * 640 + 320 - 60];
+    EXPECT_LT(lit.arrives[3], 19.9f);
+    EXPECT_GT(lit.arrives[0], .99f);
+    EXPECT_GT(std::ranges::count_if(rises, [](const Seen& s) { return s.arrives[0] > .1f && s.arrives[0] < .9f; }), 3000);
+  }
 }
 
 // A surface that changes its shape has another at each moment, none of which is to shade the one that the view shows.

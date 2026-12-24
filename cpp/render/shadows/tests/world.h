@@ -243,7 +243,8 @@ struct World {
     ASSERT_TRUE(casts(*desc));
     rays::Casters::Choice choice;
     choice.bytes = [&](const ir::Hash& mesh) { return resources(mesh).size(); };
-    const auto found = rays::Scenes::of(desc, settings->shutter_steps, choice);
+    choice.between = ask->whole;
+    const auto found = rays::Scenes::of(desc, U(scene::scene3_steps(*desc)), choice);
     const auto casters = found.all();
     ASSERT_FALSE(casters.empty());
     GraphBuilder b(*registry);
