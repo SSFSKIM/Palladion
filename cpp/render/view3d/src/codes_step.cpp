@@ -63,7 +63,6 @@ PassTemplate pass(U first, SlotRef values, SlotRef queue, tile_step::Has has) {
 Push at_once(const Named& by, U first, Push p) {
   p.overlay = by.address(plane()), p.over = by.address(SlotRef::own(first + kCells));
   p.picture = p.varied = 0;
-  if (!p.overlay || !p.over) throw std::logic_error("shutter: a pass that writes samples names no place for them");
   return p;
 }
 

@@ -117,6 +117,7 @@ void StillFinder::follow(std::uint32_t slot) {
         for (std::uint32_t set : use.sets) take_properties(set, eval::kSetProps);
         for (std::uint32_t stop : use.stops) take_properties(stop, eval::kStopProps);
       });
+      if (p.edge) p.edge->each_value([&](std::uint32_t of, std::span<const P> ids) { take_properties(of, ids); });
       break;
     case Kind::Content: break;
   }

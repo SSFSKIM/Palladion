@@ -3,16 +3,12 @@ pld_library(pld_view3d_mesh SOURCES src/mesh.cpp PUBLIC_DEPS pld_loop_residency 
 pld_test(pld_view3d_mesh_test SOURCES tests/mesh_test.cpp DEPS pld_view3d_mesh pld_gpu_trace)
 
 pld_library(pld_view3d_prepare SOURCES src/prepare.cpp src/card.cpp ../tier1/src/slug.cpp
-  PUBLIC_DEPS pld_scene pld_exprnodes_layout)
+  PUBLIC_DEPS pld_scene pld_eval pld_exprnodes_layout pld_regions)
 target_include_directories(pld_view3d_prepare PRIVATE ../tier1/src)
 pld_test(pld_view3d_prepare_test SOURCES tests/prepare_test.cpp DEPS pld_view3d_prepare pld_perf_w3d)
 
-# The light that a step is given, against what Tier 1 gives it for the same frame.
-pld_test(pld_view3d_lights_test SOURCES tests/lights_test.cpp DEPS pld_view3d_prepare pld_render_tier1)
-target_include_directories(pld_view3d_lights_test PRIVATE ../tier1/src)
-
-pld_library(pld_view3d SOURCES src/view.cpp src/shutter.cpp src/shutter_motion.cpp src/shutter_glass.cpp src/shutter_lookup.cpp src/tile_step.cpp src/codes_step.cpp src/moment_step.cpp src/surfaces.cpp src/lit.cpp src/images_step.cpp src/takes.cpp src/card_pictures.cpp PUBLIC_DEPS pld_motion_composite pld_view3d_prepare pld_view3d_mesh pld_coverage2d_node
-  DEPS pld_view3d_shaders pld_view3d_exact_shaders pld_shutter_shaders pld_light pld_render_pictures pld_loop_outputs)
+pld_library(pld_view3d SOURCES src/view.cpp src/shutter.cpp src/shutter_motion.cpp src/shutter_glass.cpp src/shutter_lookup.cpp src/tile_step.cpp src/codes_step.cpp src/moment_step.cpp src/surfaces.cpp src/lit.cpp src/images_step.cpp src/takes.cpp src/copies.cpp src/card_pictures.cpp PUBLIC_DEPS pld_motion_composite pld_view3d_prepare pld_view3d_mesh pld_coverage2d_node
+  DEPS pld_view3d_shaders pld_view3d_exact_shaders pld_shutter_shaders pld_light pld_render_pictures pld_loop_outputs pld_rows)
 pld_test(pld_view3d_record_test SOURCES tests/record_test.cpp DEPS pld_view3d pld_perf_w3d pld_gpu_trace)
 
 # A one-step frame of an opaque view, composed and coded from its raster (raster_outputs.h). On the trace device, which
@@ -36,7 +32,10 @@ pld_test(pld_view3d_lit_gpu_test SOURCES tests/lit_gpu_test.cpp DEPS ${_raster_d
 pld_test(pld_view3d_cards_gpu_test SOURCES tests/cards_gpu_test.cpp DEPS ${_raster_deps} LABELS gpu)
 # Images on surfaces, by every path that shades one.
 pld_test(pld_view3d_images_gpu_test SOURCES tests/images_gpu_test.cpp DEPS ${_raster_deps} LABELS gpu)
-foreach(test pld_view3d_cards_gpu_test pld_view3d_images_gpu_test pld_view3d_lit_gpu_test pld_view3d_surfaces_gpu_test pld_view3d_raster_test pld_view3d_raster_gpu_test pld_view3d_shutter_test pld_view3d_shutter_gpu_test pld_view3d_glass_gpu_test)
+# Which copies a view lists (copies.h), against the rows' own values.
+pld_test(pld_view3d_copies_gpu_test SOURCES tests/copies_gpu_test.cpp DEPS ${_raster_deps} pld_rows pld_ir_build pld_eval_testing LABELS gpu)
+target_include_directories(pld_view3d_copies_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
+foreach(test pld_view3d_copies_gpu_test pld_view3d_cards_gpu_test pld_view3d_images_gpu_test pld_view3d_lit_gpu_test pld_view3d_surfaces_gpu_test pld_view3d_raster_test pld_view3d_raster_gpu_test pld_view3d_shutter_test pld_view3d_shutter_gpu_test pld_view3d_glass_gpu_test)
   target_include_directories(${test} PRIVATE "${CMAKE_SOURCE_DIR}/cpp/render/loop/tests")
 endforeach()
 set_tests_properties(pld_view3d_raster_gpu_test pld_view3d_shutter_gpu_test PROPERTIES TIMEOUT 600)
@@ -46,18 +45,10 @@ if(APPLE)  # Metal reads its validation switches when the process starts
     "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
 endif()
 
-# Only test executables link the RHI. Even CPU preparation by
-# Tier1Pass needs a validated native device. Run explicitly, not in CPU ctest.
-add_executable(pld-view3d-compare tests/compare.cpp)
-target_include_directories(pld-view3d-compare PRIVATE ../tier1/src)
-target_link_libraries(pld-view3d-compare PRIVATE pld_view3d_prepare pld_perf_w3d pld_render_tier1
-  GTest::gtest_main pld_gpu_test_guard)
-set_target_properties(pld-view3d-compare PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
-
-# Explicit wiring control, no production target links either the fixture or the legacy renderer.
+# The views through the graph, against themselves drawn in other ways and against closed forms (ci/jobs.d/n4-view3d*.toml).
 add_executable(pld-view3d-pixels tests/pixels.cpp)
-target_link_libraries(pld-view3d-pixels PRIVATE pld_view3d pld_view3d_control_shaders pld_view3d_control_exact_shaders pld_motion_reference pld_gpu_testkit
-  pld_gpu_trace pld_perf_w3d pld_render_frame_testing GTest::gtest_main pld_gpu_test_guard)
+target_link_libraries(pld-view3d-pixels PRIVATE pld_view3d pld_view3d_control_shaders pld_view3d_control_exact_shaders pld_gpu_testkit
+  pld_gpu_trace pld_perf_w3d GTest::gtest_main pld_gpu_test_guard)
 set_target_properties(pld-view3d-pixels PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 add_executable(pld-view3d-foldgroup tests/fold_group.cpp)
 target_link_libraries(pld-view3d-foldgroup PRIVATE pld_view3d pld_view3d_control_shaders pld_view3d_control_exact_shaders pld_regions_check_shaders

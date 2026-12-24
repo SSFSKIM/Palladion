@@ -137,6 +137,8 @@ struct ShutterOptions {
 /// The kind and its implementation. After regions::register_composite, whose picture and overlay forms it uses. On
 /// VulkanCore alone, until it has been timed on a Mac.
 void register_shutter(graph::Registry&, const ShutterOptions& = {});
+/// The most pixels past the picture's edges that a view of a moving shutter reaches.
+std::uint32_t most_margin(std::uint32_t height);
 /// The four other kinds and engine.surfaces.under.wide; after register_shutter, register_surfaces and
 /// register_lit. The same options.
 void register_shutter_lookup(graph::Registry&, const ShutterOptions& = {});

@@ -1,8 +1,8 @@
 #include "tile_step.h"
 
-#include <stdexcept>
 #include <string>
 
+#include "palladion/render/regions/composite.h"
 #include "palladion/shaders/pld_shutter_shaders.h"
 
 namespace palladion::render::view3d::tile_step {
@@ -32,6 +32,19 @@ std::vector<gpu::ComputePipelineDesc> pipelines() {
   std::vector<gpu::ComputePipelineDesc> out;
   for (const char* entry : kEntries) out.push_back({module(), entry, std::string("shutter.tiles.") + entry});
   return out;
+}
+
+Has with_overlays(Has has, std::span<const InputShape> overlays) {
+  has.laden = false;
+  for (const InputShape& o : overlays)
+    if (o.type) has.laden = true, has.bare = has.bare && o.form == regions::kOverlayTiled;
+  return has;
+}
+Has with_overlays(Has has, const Named& by, U port, U overlays) {
+  has.laden = false;
+  for (U k = 0; k < overlays; ++k)
+    if (by.overlay(port, k, regions::OverlayPixels)) has.laden = true, has.bare = has.bare && by.overlay(port, k, regions::OverlayTiles);
+  return has;
 }
 
 PassTemplate uses(Pass pass, const Where& at, U layers, bool kept) {
@@ -68,12 +81,7 @@ PassTemplate uses(Pass pass, const Where& at, U layers, bool kept) {
 void record(const Named& by, std::span<gpu::Pipeline* const> pipelines, Pass pass, const Where& at, const Run& run) {
   auto* pipeline = pipelines[U(pass)];
   const U groups = (run.tiles + 63) / 64;
-  // A buffer that a kernel reads is there, or the frame is refused: a null address would hang the device.
-  const auto of = [&](SlotRef s, Address from = 0) {
-    const Address a = by.address(s);
-    if (!a) throw std::logic_error("tile_step: " + std::string(kEntries[U(pass)]) + " reads a slot that " + by.c.tmpl.name + " doesn't name or that isn't there");
-    return a + from;
-  };
+  const auto of = [&](SlotRef s, Address from = 0) { return by.address(s) + from; };
   const auto may = [&](const std::optional<SlotRef>& s, Address from = 0) { return s ? of(*s, from) : 0; };
   const auto once = [&](const auto& p) { by.e->dispatch(pipeline, &p, sizeof p, groups); };
   const auto params = of(at.values);

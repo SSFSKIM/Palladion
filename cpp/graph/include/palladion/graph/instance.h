@@ -866,6 +866,11 @@ bool prepare(const Instance& instance, std::uint32_t unit, gpu::Frame& frame, co
 /// themselves use, each run once with a list that records nothing (one that throws there throws again when it records).
 /// Empty for a set that was complete.
 std::vector<gpu::Pipeline*> unmade(const Instance& instance, const gpu::Device& device);
+/// What the record callbacks of the instance would be refused for what they ask of their context (RecordContext::use),
+/// each with its pass's name, and what they throw: each is run once with a list that records nothing, so it needs no GPU,
+/// no admitted frame and no pipeline that is made. For a test that takes a kind over all its shapes; `record` refuses the
+/// same by itself. What the layer checks of a call (a dispatch's arguments, an attachment) isn't among it.
+std::vector<std::string> record_refusals(const Instance& instance, const gpu::Device& device);
 
 /// Records list `list` of the unit's recording: each pass by its implementation's record callback (or opened as
 /// declared), each hand-off and timestamp by the lowering. In the layer's threading model it is the Recording role:

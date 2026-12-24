@@ -318,7 +318,8 @@ std::shared_ptr<CardPictures> read_cards(const scene::FrameDescription& d, U wid
 
 std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription& d, U width, U height, const coverage2d::CpuResources& resources,
                                                   const std::shared_ptr<coverage2d::LayerCells>& cells, std::shared_ptr<coverage2d::bin::PathStore> paths,
-                                                  std::shared_ptr<coverage2d::SoftStore> soft, bool ordered, bool shutter, loop::ResidentStore* store) {
+                                                  std::shared_ptr<coverage2d::SoftStore> soft, bool ordered, bool shutter, loop::ResidentStore* store,
+                                                  const FormulaBox& about) {
   if (!d.scene3 || d.scene3->cards.empty() || (!shutter && scene::scene3_steps(d) != 1)) return nullptr;
   Barred barred;
   auto out = read_cards(d, width, height, resources, cells, paths.get(), soft.get(), ordered, shutter, barred);
@@ -329,10 +330,23 @@ std::shared_ptr<const CardPictures> card_pictures(const scene::FrameDescription&
     std::vector<Extent> sheet;
     std::vector<ir::Hash> meshes;
     std::vector<U> of_meshes;
+    // Where a surface given as a formula lies is known about, or it may lie anywhere.
+    const auto formula = [&](U draw, const scene::Draw3& t) {
+      Extent all{{INFINITY, INFINITY}, {-INFINITY, -INFINITY}, 1, 0};
+      for (const U step : steps) {
+        const auto box = about && t.kind == scene::Draw3::Kind::Kernel ? about(t.kernel, step) : std::nullopt;
+        if (!box) return void(sheet.emplace_back());
+        const auto& b = *box;
+        const Extent one = extent_of({{b[0], b[1], b[2]}, {b[3], b[4], b[5]}}, {step, step}, width, height, [&](U s) { return draw_clip(d, draw, width, height, s); });
+        for (std::size_t a = 0; a < 2; ++a) all.lo[a] = std::min(all.lo[a], one.lo[a]), all.hi[a] = std::max(all.hi[a], one.hi[a]);
+        all.far = std::min(all.far, one.far), all.near = std::max(all.near, one.near);
+      }
+      sheet.push_back(all);
+    };
     d.scene3->each_draw([&](U draw, const scene::Draw3& t) {
       if (!t.translucent) return;
       if (t.kind == scene::Draw3::Kind::Mesh && store) meshes.push_back(t.mesh), of_meshes.push_back(draw);
-      else sheet.emplace_back();  // where a surface given as a formula lies, only the device knows
+      else formula(draw, t);
     });
     if (!meshes.empty()) {
       const auto set = resident_meshes(*store, std::move(meshes), resources);

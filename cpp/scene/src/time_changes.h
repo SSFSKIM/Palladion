@@ -34,6 +34,9 @@ class TimeChanges {
   /// Of all of `outputs` together: in order of time and disjoint, into `out`; false where one changes at every instant.
   bool of(std::span<const std::uint32_t> outputs, std::vector<TimeChange>& out);
 
+  /// In order of time and disjoint.
+  static void join(std::vector<TimeChange>& changes);
+
  private:
   /// The value is the same at every instant from `from` to `to`, both in it.
   struct Hold {

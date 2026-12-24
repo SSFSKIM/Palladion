@@ -29,7 +29,8 @@ void put(U width, U height, U bits, std::span<std::byte> after_params);
 
 /// What a pass that writes samples uses more: for the first, `Write`.
 void add_uses(graph::PassTemplate&, U first, gpu::Access);
-/// The last pass, which reads the picture; its record.
+/// The last pass, which reads the picture; its record. It reads no overlay, so `laden` here is whether the node has any input
+/// for one, which may be absent: a list that then has no tile costs an empty dispatch.
 graph::PassTemplate pass(U first, graph::SlotRef values, graph::SlotRef queue, tile_step::Has);
 void record(const shutter_step::Named&, gpu::Pipeline*, U first, graph::SlotRef values, graph::SlotRef queue, tile_step::Has);
 /// The push of a kernel that writes samples at once, from the one that writes a picture.

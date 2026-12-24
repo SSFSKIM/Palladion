@@ -63,7 +63,7 @@ distinguish them. Do not rank across unmatched boots or binaries.
 
 Use separate validated 1080p30 L4 sittings, one step, hardware HEVC,
 four mirrored takes per arm, verification outside the timed clock, per
-the [revision protocol](../../README.md#one-paired-revision). Match
+the [revision protocol](../../trials.md#one-paired-revision). Match
 the frozen packages and confirm quiet use before collection. Different
 builds and boots from training are part of the transfer risk. A miss
 is not a regression attribution. A new SDK that changes packages needs
