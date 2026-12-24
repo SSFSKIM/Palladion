@@ -41,8 +41,9 @@
 //
 // What is stored (S3). A frame publishes a product only where another frame is known to want it: an edit job's, since
 // the next edit of the same frame reads it; a master job's when another described position not yet committed asks for
-// the same key, or a position kept that key not long ago. Everything else is kept: drawn into the frame's own slots,
-// where views are recycled and scratch is shared, and gone with the frame. What a position chose holds for its later
+// the same key, or a position kept that key not long ago. Not what lies under another stored product alone, wherever it is
+// wanted, unless it was last kept under a different one. Everything else is kept: drawn into the frame's own slots, where
+// views are recycled and scratch is shared, and gone with the frame. What a position chose holds for its later
 // attempts, so a replay has the units it had, unless the store has the key by then. A key the store holds or an attempt
 // is making is read, whatever the job. A product the store has no room for takes the place of those nothing pins,
 // before it is asked for and no more of them than it needs: first what no described position wants, then the rest, each
@@ -93,7 +94,8 @@ namespace palladion::render::loop {
 
 // What the demand pass makes of one position: its graph, plan and context.
 struct Described {
-  std::shared_ptr<const regions::FrameContext> context;
+  // The data of the graph's contexts (graph.h), the frame's own first, each with its own settings. None: no node reads any.
+  std::vector<std::shared_ptr<const regions::FrameContext>> contexts;
   std::shared_ptr<const graph::Graph> graph;
   std::shared_ptr<const graph::Canonical> canonical;
   std::shared_ptr<const graph::Plan> plan;
@@ -476,7 +478,8 @@ class Engine {
   Key keyOf(const ir::Hash& h);
   // Under eM_: whether the attempt keeps a product that is neither stored nor being made. `fits`: publishing it leaves
   // what the frame pins within the derived budget. A lone picture publishes: an author's next edit may change what is drawn
-  // over it alone. A frame of several does so where another wants the product, or asked for it before.
+  // over it alone. A frame of several does so where another wants the product, or asked for it before; but not where the
+  // product lies under one that it publishes and is wanted under that one alone, since who finds that reads nothing below.
   bool keeps(const AttRt& a, Key key, const graph::ProductRequest& r, bool fits);
   // Under eM_: whether the frame's unit may write a product the attempt publishes (EngineOptions::hostProducts).
   bool mayHost(const AttRt& a, Key key) const;
@@ -537,12 +540,21 @@ class Engine {
   std::map<std::pair<Key, std::uint64_t>, Stored> products_;
   std::uint64_t useClock_ = 0;
   std::uint64_t passedLooked_ = 0;
-  std::multimap<Key, Where> wants_;  // the products each described position not yet committed can ask for
+  struct Want {
+    Where at;
+    Key over = 0;  // the nearest product that every reader of this one there is under; 0: none
+  };
+  std::multimap<Key, Want> wants_;  // the products each described position not yet committed can ask for
   // Products kept of late and who kept them, oldest first: as many as this, or twice what the described positions can ask
   // for, whichever is more, so a product held across frames is found again when its next position asks. Not as long as a
   // shot: a second render of it would then publish every view.
   static constexpr std::size_t kKeptBefore = 64;
-  std::list<std::pair<Key, Where>> keptBefore_;
+  struct KeptBefore {
+    Key key = 0;
+    Where at;
+    Key over = 0;  // Want's, there
+  };
+  std::list<KeptBefore> keptBefore_;
   std::unordered_map<Key, decltype(keptBefore_)::iterator> keptAt_;  // each one's place there: every product of every frame is looked up
   // By a product's form, how the last ones of it did, with those a frame kept where they fitted. One that needs more than
   // was guessed for it is rejected with all that its unit writes, so the frame's unit hosts only forms whose last ones all
