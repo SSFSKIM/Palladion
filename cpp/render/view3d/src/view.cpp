@@ -707,8 +707,10 @@ bool draw_meshes(RecordContext& c, gpu::PassEncoder& e, gpu::Pipeline* pipeline,
     }
     const U indices = f.index_count(draw);
     // Trial (scratch/old-bytes): the raster's own culling (1 the front faces, 2 the back ones, as Vulkan has them).
-    static const bool cull = std::getenv("PLD_CULL") != nullptr;
-    e.draw(pipeline, &push, sizeof push, indices, 1u | (cull && !v.double_sided[draw] ? v.mirrored(k, draw) ? 1u << 30 : 2u << 30 : 0u));
+    // PLD_CULL=2 also culls what is declared two-sided: a wrong picture, whose time bounds what knowing closed meshes brings.
+    static const int cull = std::getenv("PLD_CULL") ? std::atoi(std::getenv("PLD_CULL")) : 0;
+    const bool one_side = cull == 2 || (cull && !v.double_sided[draw]);
+    e.draw(pipeline, &push, sizeof push, indices, 1u | (one_side ? v.mirrored(k, draw) ? 1u << 30 : 2u << 30 : 0u));
     count_draw(indices);
   }
   return true;
