@@ -167,7 +167,7 @@ class CopiesOnTheGpu : public ::testing::Test {
       double lo[3], hi[3];
     };
     using Kind = DrawList::Copied::Kind;
-    std::vector<Thing> things = {{meshes.fan, 0, nullptr, Kind::SeenThrough, {-1, -1, 0}, {1, 1, 0}},
+    std::vector<Thing> things = {{meshes.fan, 0, nullptr, Kind::Fading, {-1, -1, 0}, {1, 1, 0}},
                                  {meshes.cube, 0, nullptr, Kind::Opaque, {-1, -1, -1}, {1, 1, 1}},
                                  {meshes.cube, 2, nullptr, Kind::Holes, {-1, -1, -1}, {1, 1, 1}},
                                  {meshes.hills, 1, nullptr, Kind::Opaque, {-1, -1, -.14}, {1, 1, .14}}};
@@ -204,7 +204,7 @@ class CopiesOnTheGpu : public ::testing::Test {
       d.copied = copied;
       d.domain = schema::RadiometricDomain::SceneReferred;
       d.material = {{.4f, .5f, .6f, 1}, 0, .4f, {}};
-      d.translucent = t.kind == Kind::SeenThrough;
+      d.translucent = t.kind == Kind::Fading;
       if (t.kind == Kind::Holes) {
         scene::SurfaceMap m;
         m.kind = schema::SurfaceMapKind::Cut, m.image = meshes.pattern, m.to_image = {1, 0, 0, 1, 0, 0};

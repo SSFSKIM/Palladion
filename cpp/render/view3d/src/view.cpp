@@ -774,17 +774,17 @@ U group_limit(const Sizes& s) { return U(count_of(s, "group limit").total); }
 // As the raster is given them: with those that the last chunk of each draw lacks.
 Bytes triangles(const FrameData& f, ChunkRange r) { return Bytes(r.count) << f.triangle_ids().bits; }
 // What is drawn of the things that are copied (copies.h).
-enum class Copied { None, Solid, SeenThrough };
+enum class Copied : U { None = 0, Solid = 3, Fading = 4, Glass = 8, SeenThrough = Fading | Glass };  // a bit for each DrawList::Copied::Kind
+constexpr Copied operator|(Copied a, Copied b) { return Copied(U(a) | U(b)); }
+constexpr bool drawn(Copied which, DrawList::Copied::Kind kind) { return U(which) >> U(kind) & 1; }
 bool draws_copies(const FrameData& f, Copied which) {
-  using Kind = DrawList::Copied::Kind;
-  return which != Copied::None && std::ranges::any_of(f.view3d.list->copied, [&](const auto& c) { return (c.kind == Kind::SeenThrough) == (which == Copied::SeenThrough); });
+  return std::ranges::any_of(f.view3d.list->copied, [&](const auto& c) { return drawn(which, c.kind); });
 }
 // For a price: as many as the picture can well show, since how many it does show is known on the GPU alone.
 Bytes copied_triangles(const FrameData& f, Copied which) {
-  using Kind = DrawList::Copied::Kind;
   Bytes all = 0;
   for (const auto& c : f.view3d.list->copied)
-    if ((c.kind == Kind::SeenThrough) == (which == Copied::SeenThrough)) all += Bytes(c.rows) * (f.index_count(c.draw) / 3);
+    if (drawn(which, c.kind)) all += Bytes(c.rows) * (f.index_count(c.draw) / 3);
   return std::min(all, Bytes(f.width) * f.height);
 }
 
@@ -1158,8 +1158,8 @@ bool draw_chunks(RecordContext& c, gpu::PassEncoder& e, const raster_step::Pipel
   const Copies& all = Copies::of_frame(c.frame, f);
   const U product = c.uses[surface_uses(c, first).back()][0];
   push.chunks = view->copies - Bytes(f.chunk_count()) * sizeof(abi::Chunk);
-  for (const Kind kind : {Kind::Opaque, Kind::Holes, Kind::SeenThrough}) {
-    if (all.head.first_unit[U(kind)] == all.head.first_unit[U(kind) + 1] || (kind == Kind::SeenThrough) != (which == Copied::SeenThrough)) continue;
+  for (const Kind kind : {Kind::Opaque, Kind::Holes, Kind::Fading, Kind::Glass}) {
+    if (all.head.first_unit[U(kind)] == all.head.first_unit[U(kind) + 1] || !drawn(which, kind)) continue;
     const bool images = std::ranges::any_of(f.view3d.list->copied, [&](const auto& d) { return d.kind == kind && f.view3d.list->images(d.draw) != DrawList::Images::None; });
     push.first = (f.chunk_count() + all.head.first_chunk[U(kind)]) << push.bits;
     e.drawIndirect(kind == Kind::Holes ? pipelines.cut : images ? pipelines.images : pipelines.whole, &push, sizeof push, product, U(kind) * 16);
@@ -1659,7 +1659,7 @@ void record_addresses(RecordContext& c, gpu::Pipeline* pipeline, bool lit, bool 
   e->end();
 }
 
-static void draw(RecordContext& c, const raster_step::Pipelines& pipelines, std::initializer_list<ChunkRange> chunks, gpu::Pipeline* open, bool keep_depth, bool under) {
+static void draw(RecordContext& c, const raster_step::Pipelines& pipelines, std::initializer_list<ChunkRange> chunks, Copied which, gpu::Pipeline* open, bool keep_depth, bool under) {
   const auto& f = frame(c.frame);
   gpu::Attachment targets[] = {{.use = 2}, {.use = 3, .store = keep_depth}};
   if (open) targets[1].clearDepth = 1;  // the nearest there is: nothing is drawn but where a tile is opened
@@ -1676,13 +1676,14 @@ static void draw(RecordContext& c, const raster_step::Pipelines& pipelines, std:
   push.step = e->address(c.uses[0][0]);
   push.draws = e->address(c.uses[1][0]);
   if (under) push.opaque_depth = e->handle(c.uses.back()[0]);
-  if (draw_chunks(c, *e, pipelines, push, f, chunks, Copied::Solid, kStepUses, c.nodes.front()->params[2].u)) e->end();
+  if (draw_chunks(c, *e, pipelines, push, f, chunks, which, kStepUses, c.nodes.front()->params[2].u)) e->end();
 }
 
-void record(RecordContext& c, const raster_step::Pipelines& pipelines, ChunkRange over, bool keep_depth, gpu::Pipeline* open) {
-  draw(c, pipelines, {frame(c.frame).opaque(), over}, open, keep_depth, false);
+void record(RecordContext& c, const raster_step::Pipelines& pipelines, std::optional<bool> front, bool keep_depth, gpu::Pipeline* open) {
+  const auto& f = frame(c.frame);
+  draw(c, pipelines, {f.opaque(), front ? f.front(*front) : ChunkRange{}}, Copied::Solid | (!front ? Copied::None : *front ? Copied::Glass : Copied::Fading), open, keep_depth, false);
 }
-void record_under(RecordContext& c, const raster_step::Pipelines& pipelines, gpu::Pipeline* open) { draw(c, pipelines, {frame(c.frame).opaque()}, open, false, true); }
+void record_under(RecordContext& c, const raster_step::Pipelines& pipelines, gpu::Pipeline* open) { draw(c, pipelines, {frame(c.frame).opaque()}, Copied::Solid, open, false, true); }
 
 }  // namespace id_step
 

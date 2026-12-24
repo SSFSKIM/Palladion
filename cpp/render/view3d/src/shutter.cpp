@@ -951,8 +951,8 @@ void record_shapes(RecordContext& c, gpu::Pipeline* pipeline, gpu::Pipeline* cop
                          at + 4 * Address(all.head.chunks_at), row.address, at + all.places_of(p.step), at + all.places_of(p.from), at + all.places_of(p.to),
                          0, all.head.bits, p.scale, under, under == 1 ? nearest : 0, under == 2 ? nearest : 0};
     using Kind = DrawList::Copied::Kind;
-    for (const Kind kind : {Kind::Opaque, Kind::Holes, Kind::SeenThrough}) {
-      if ((kind == Kind::SeenThrough) != translucent || all.head.first_unit[U(kind)] == all.head.first_unit[U(kind) + 1]) continue;
+    for (const Kind kind : {Kind::Opaque, Kind::Holes, Kind::Fading, Kind::Glass}) {
+      if ((kind >= Kind::Fading) != translucent || all.head.first_unit[U(kind)] == all.head.first_unit[U(kind) + 1]) continue;
       push.first = all.head.first_chunk[U(kind)] << push.bits;
       e->drawIndirect(copies, &push, sizeof push, product, U(kind) * 16);
     }

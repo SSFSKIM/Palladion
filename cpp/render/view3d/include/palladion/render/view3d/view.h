@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <functional>
@@ -147,7 +148,10 @@ struct FrameData final {
   // The chunks of DrawList's parts. They are numbered whether or not the frame's graph has a node that looks for them, so
   // one that has it later finds the numbers as they are.
   ChunkRange opaque() const { return range(0, 1); }
-  ChunkRange front(bool glass) const { return range(1 + glass, 2 + glass); }  // engine.surfaces.front's
+  ChunkRange front(bool glass) const { return range(1 + glass, 2 + glass); }  // engine.surfaces.front's, and with them the
+  bool front_copies(bool glass) const {                                       // copies' of the class, where there are some
+    return std::ranges::any_of(view3d.list->copied, [&](const auto& c) { return c.kind == (glass ? DrawList::Copied::Kind::Glass : DrawList::Copied::Kind::Fading); });
+  }
   ChunkRange translucent() const { return range(1, 4); }
 
  private:

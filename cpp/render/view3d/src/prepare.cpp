@@ -795,7 +795,7 @@ DrawList DrawList::of(const scene::Scene3& s, uint32_t steps3d) {
     if (const uint32_t rows = rows_of(d)) {
       using Kind = Copied::Kind;
       l.rows_.resize(s.draw_count), l.rows_[i] = rows;
-      l.copied.push_back({i, rows, d.translucent ? Kind::SeenThrough : l.images(i) == Images::Holes ? Kind::Holes : Kind::Opaque});
+      l.copied.push_back({i, rows, d.translucent ? (d.glass ? Kind::Glass : Kind::Fading) : l.images(i) == Images::Holes ? Kind::Holes : Kind::Opaque});
     } else if (!d.copied && (!formula || l.surface(i))) {
       parts[size_t(l.parts_.back())].push_back(i);
     }

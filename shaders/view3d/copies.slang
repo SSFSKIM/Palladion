@@ -38,10 +38,11 @@ struct Head {
     uint draws, steps, units, bits;
     uint places, looksAt;     // the room for places a step; from which word on the looks of copies with their own are, by place
     uint2 size;
-    uint firstUnit[4];        // of each kind: opaque, with holes, seen through; and the end
-    uint firstChunk[4];
+    uint firstUnit[5];        // of each kind: opaque, with holes, fading, glass; and the end
+    uint firstChunk[5];
     float2 reach;             // how far past the frame's edge something is still asked for, times half its size
     uint chunksAt, placesAt;  // words from the start of the product
+    uint pad0, pad1;
 };
 struct Push {
     Draw* draws;
@@ -227,7 +228,7 @@ void copiesWrite(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
 void copiesArguments() {
     const Head head = *gPush.head;
     for (uint k = 0; k < 4; ++k) {
-        const uint chunks = k < 3 ? before()[2 * head.firstUnit[k + 1] + 1] - before()[2 * head.firstUnit[k] + 1] : 0;
+        const uint chunks = before()[2 * head.firstUnit[k + 1] + 1] - before()[2 * head.firstUnit[k] + 1];
         gPush.out[4 * k] = 3 * (chunks << head.bits), gPush.out[4 * k + 1] = 1, gPush.out[4 * k + 2] = 0, gPush.out[4 * k + 3] = 0;
     }
 }

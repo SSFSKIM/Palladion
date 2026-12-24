@@ -5,8 +5,8 @@
 //   Input `rows`: the products of engine.rows (rows.v1) that FrameData names, in Copies::works' order.
 //   Parameters, values: `view`, `scene3`, their hashes; `width`, `height`, and `margin`: the pixels past the picture's edges
 //   that something is still asked for.
-//   Output, form copies.v1, in bytes, by CopiesLayout: an indirect draw's four words for each of three kinds (opaque ones,
-//   those with holes, those seen through) and 16 bytes of no meaning; the chunks (shaders/view3d/shade.slang) of each kind
+//   Output, form copies.v1, in bytes, by CopiesLayout: an indirect draw's four words for each of four kinds (opaque ones,
+//   those with holes, those that fade, glass); the chunks (shaders/view3d/shade.slang) of each kind
 //   from chunk Copies::first_chunk on, each an abi::Chunk whose place is one of these; and for every step the place of every copy that is shown,
 //   an abi::Place; and, where copies have colours or a finish of their own, an abi::Look for each place.
 //
@@ -57,7 +57,7 @@ struct Copies {
   std::vector<Draw> draws;  // by kind and then as in the scene
   abi::CopyHead head;
   std::vector<abi::CopyStep> places;  // draw after draw, each at every step
-  std::uint32_t chunks() const { return head.first_chunk[3]; }  // the most there may be
+  std::uint32_t chunks() const { return head.first_chunk[4]; }  // the most there may be
   std::uint64_t bytes() const { return 4 * (std::uint64_t(head.places_at)) + std::uint64_t(steps) * head.places * sizeof(abi::Place) + (looks ? head.places * sizeof(abi::Look) : 0); }
   bool looks = false;  // whether some copies have their own
 };

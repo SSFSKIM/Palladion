@@ -136,7 +136,7 @@ struct DrawList {
   // The draws of things that are copied (scene::Copied), which are none of `order`'s: engine.copies finds their triangles
   // (copies.h). By their kind and then by their indices.
   struct Copied {
-    enum class Kind : std::uint32_t { Opaque, Holes, SeenThrough };
+    enum class Kind : std::uint32_t { Opaque, Holes, Fading, Glass };
     std::uint32_t draw, rows;  // of its table
     Kind kind;
     bool operator==(const Copied&) const = default;

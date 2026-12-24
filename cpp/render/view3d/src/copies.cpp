@@ -184,7 +184,7 @@ std::shared_ptr<const Copies> Copies::of(std::shared_ptr<const FrameData> view, 
     boxes.emplace_back(c.draw, mesh.bounds);
     out->draws.push_back(d);
   }
-  for (; kind < 3; ++kind) h.first_unit[kind + 1] = U(units), h.first_chunk[kind + 1] = U(chunks);
+  for (; kind < 4; ++kind) h.first_unit[kind + 1] = U(units), h.first_chunk[kind + 1] = U(chunks);
   h.draws = U(out->draws.size()), h.units = U(units), h.places = U(places);
   h.chunks_at = 16;
   const Bytes at = (h.chunks_at + chunks * (sizeof(abi::Chunk) / 4) + 3) & ~Bytes(3);
