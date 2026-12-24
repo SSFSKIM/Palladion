@@ -82,7 +82,6 @@ uint4 softEdgeAt(uint* table, uint4* places, uint* w, uint2 pixel, RestPlace at)
     share = clamp(share, 0.0f, 1.0f);
     const bool colours = (flags & EDGE_STOPS) != 0u;
     if (!colours && h3.x == 0u) return uint4(fixedOf(share));
-    if (!(share > 0.0f)) return uint4(0u);  // past the edge's end, whatever its last colour is
 
     float t = 0.5f * depthOf(share), stretch = 0.5f * per;
     if (h3.x != 0u) {
@@ -93,6 +92,7 @@ uint4 softEdgeAt(uint* table, uint4* places, uint* w, uint2 pixel, RestPlace at)
         stretch = stretch * over_;
     }
     if (!colours) return uint4(fixedOf(clamp(shareAt(2.0f * t), 0.0f, 1.0f)));
+    if (!(t < 0.5f)) return uint4(0u);  // past the edge's end, whatever its last colour is
     const float4 h4 = asfloat(head[4]);
     const EdgeEnds ends = { h4.x, h4.y, h4.z };
     const float4 of = edgeColour(List(table + h3.z, h3.w), ends, t, stretch, 0.0f);
