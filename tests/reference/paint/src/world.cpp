@@ -402,7 +402,7 @@ WorldImage draw_layers(const World& world, OverlayOptions options, const std::ui
               if (need[i] == 0) continue;
               Rgba c;
               if (l.slant) {
-                if (stances[l.index]) c = l.slant->mean(*stances[l.index], s, int(i), j, h[Cells], h[Points]);
+                if (stances[l.index]) c = l.slant->mean(*stances[l.index], s, int(i), j, h[Cells]);
               } else if (l.blurred < 1) {
                 c = (1 - l.blurred) * area::layer_light(sharp[i], l.plus);
               }
@@ -447,7 +447,7 @@ WorldImage draw_layers(const World& world, OverlayOptions options, const std::ui
   // A pixel's value is as if all three were halved once more than at `at`, by what each of them alone changes; its error is
   // the sum of those changes, each the largest in it and the pixels beside it: a change goes from too light to too dark
   // somewhere, and is 0 there without being right. What still changes too much is halved for good, for the pixels where any does.
-  const bool lens = std::any_of(layers.begin(), layers.end(), [](const Layer& l) { return l.blurred > 0 || l.slant; });
+  const bool lens = std::any_of(layers.begin(), layers.end(), [](const Layer& l) { return l.blurred > 0; });
   const std::array<bool, 3> counts{moves, true, lens};
   Halved at{0, 0, 0};
   std::vector<double> base = render(at);
@@ -496,7 +496,7 @@ WorldImage draw_layers(const World& world, OverlayOptions options, const std::ui
         out.error[v] = unsure[p] == 0 ? float(worst + (planes ? off[p] : 0)) : 255.0F;
       }
       out.level[p] = std::uint8_t(1 + *std::max_element(at.begin(), at.end()));
-      if (worst <= options.tolerance_codes || unsure[p] != 0) {
+      if (worst <= options.tolerance_codes - (planes ? std::min(off[p], options.tolerance_codes / 2) : 0) || unsure[p] != 0) {
         wanted[p] = 0;
         continue;
       }

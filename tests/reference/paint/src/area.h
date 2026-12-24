@@ -8,6 +8,7 @@
 #include <exception>
 #include <functional>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -339,6 +340,9 @@ struct Window {
     Nine back, forth;
   };
   const Through* through = nullptr;
+  // The edges in a cell from which on `unsure` is told of it in place of making it: smaller cells have fewer each, and
+  // the time goes with their number's cube.
+  std::size_t crowded = std::numeric_limits<std::size_t>::max();
   struct Level {
     std::vector<Outline> outlines;  // by region, in cells
   };
@@ -477,8 +481,9 @@ struct Window {
         continue;
       }
       w.circles.clear();
+      // Of an image on a plane a cell is one of many to a pixel: two points to each of its pixels do.
       if (const double periods = shader.seams(about->first, about->second, w.lines, w.circles); periods > 0)
-        w.detail.emplace_back(d, periods);
+        w.detail.emplace_back(d, through != nullptr && picture.draws[d].paint.kind == Paint::Kind::Image ? periods / 3 : periods);
       for (const auto& c : w.circles) {
         if (through != nullptr) {
           const auto point = [&](double a) {
@@ -592,7 +597,8 @@ struct Window {
   }
 
   // How finely a blurred picture is made that lies within the cells of another: at 64 cells to its sigma it is off by
-  // 0.003 codes at most, and a finer one would take the time of all its cells for each halving of the other's.
+  // 0.003 codes at most, at the 32 that a drawing on a plane takes by 0.01, and a finer one would take the time of all its
+  // cells for each halving of the other's.
   static constexpr int kFineInside = 3;
 
   // The integral over a trapezoid that the same draws cover, where some are images of squares: over each part of it that
@@ -687,7 +693,7 @@ struct Window {
     const double left = i, right = i + 1;
     const auto mix = [&](double x, double y) {
       const P2 p = place(x, y);
-      const Rgba v = w.mixer(w.covering, p.x, p.y, ground, pixels ? level : std::min(level, kFineInside));
+      const Rgba v = w.mixer(w.covering, p.x, p.y, ground, pixels ? level : through != nullptr ? 2 : std::min(level, kFineInside));
       return meant(v, means);
     };
     w.ys.assign({double(j), double(j + 1)});
@@ -834,6 +840,11 @@ struct Window {
             if (const auto about = box(i, j); about)
               std::erase_if(w.candidates, [&](std::uint32_t d) { return shaders[d].nothing(about->first, about->second); });
             add_seams(w, i, j, k);
+          }
+          if (w.cell.size() > crowded && unsure) {
+            plain = false;
+            unsure(i);
+            return;
           }
           out[i] = flat = pixel(w, i, j, k, ground);
           if (w.unresolved && unsure) unsure(i);

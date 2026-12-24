@@ -2,8 +2,8 @@
 // (docs/doperpowers/specs/2026-12-24-c4-leaning-layers-design.md, "The picture", 1 to 3).
 //
 // Its outlines are laid on the frame of one moment, where a plane's lines are lines, and its light is worked out there by
-// exact area on small cells. What a disc gathers about a point of any moment's frame is an ellipse there too, or what a
-// line leaves of two, and the pixel is the mean over the discs about points of it.
+// exact area on small cells. A pixel at any moment is their sum, each by how much of the pixel lies within the disc that
+// the lens makes of the cell's middle, in closed form.
 #pragma once
 #include <memory>
 #include <vector>
@@ -34,15 +34,14 @@ class Slant {
   bool moves() const { return moves_; }
   /// The pixels that a point of it goes by at most, in sight, over the shutter.
   double way() const { return way_; }
-  /// The mean over pixel (i, j) at moment `s`, standing so; the cells halved so many times, and the points' distance.
-  Rgba mean(const Stance& now, double s, int i, int j, int cells, int points) const;
+  /// The mean over pixel (i, j) at moment `s`, standing so, with cells halved so many times.
+  Rgba mean(const Stance& now, double s, int i, int j, int halved) const;
   /// Whether the drawing is in sight at all.
   bool seen() const { return !parts_.empty(); }
 
  private:
-  struct Sums;
+  struct Square;
   struct Part;
-  struct Spot;
   Plane plane_;
   bool moves_ = false;
   double way_ = 0;

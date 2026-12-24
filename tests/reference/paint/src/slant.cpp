@@ -11,7 +11,8 @@ using area::operator*;
 
 namespace {
 
-constexpr int kSide = 32;  // cells along a side of a tile
+constexpr int kSide = 32;    // cells along a side of a tile
+constexpr int kLargest = 3;  // the largest are 2^3 pixels wide
 
 template <std::size_t N>
 std::array<double, N> parabola(const std::array<std::array<double, N>, 3>& v, double s) {
@@ -19,7 +20,6 @@ std::array<double, N> parabola(const std::array<std::array<double, N>, 3>& v, do
   for (std::size_t k = 0; k < N; ++k) m[k] = v[0][k] * (1 - s) * (1 - 2 * s) + v[1][k] * 4 * s * (1 - s) + v[2][k] * s * (2 * s - 1);
   return m;
 }
-Nine shifted(P2 by) { return {1, 0, by.x, 0, 1, by.y, 0, 0, 1}; }
 
 }  // namespace
 
@@ -44,12 +44,10 @@ P2 Stance::source(P2 q, P2 w) const {
   return q - r * w;
 }
 
-// A tile of cells: each row's sums from the left, of the cells and of the cells times their middle's place in the tile.
-struct Slant::Sums {
-  static constexpr std::size_t kBytes = std::size_t(kSide) * (kSide + 1) * 8 * sizeof(double);
+struct Slant::Square {
+  static constexpr std::size_t kBytes = std::size_t(kSide) * kSide * sizeof(Rgba);
   std::once_flag once;
-  std::vector<double> v;  // kSide rows of kSide + 1 by eight; empty where all are `same`
-  Rgba same;
+  area::Tile drawn;
   std::atomic<std::uint64_t> used = 0;
 };
 
@@ -58,48 +56,11 @@ struct Slant::Part {
   Stance stance;
   std::int64_t serial = 0;  // no two share one
   std::unique_ptr<area::Cells> cells;  // a pixel's size at level 0
-  mutable area::Tiles<Sums> tiles;
+  mutable area::Tiles<Square> tiles;
 
-  std::shared_ptr<Sums> tile(int level, std::int64_t tx, std::int64_t ty) const {
-    return tiles.get({level, tx, ty}, [&](Sums& s) {
-      area::Tile drawn;
-      cells->draw(drawn, level, tx * kSide, ty * kSide, kSide);
-      s.same = drawn.same;
-      if (drawn.v.empty()) return;
-      s.v.assign(std::size_t(kSide) * (kSide + 1) * 8, 0);
-      for (std::size_t y = 0; y < std::size_t(kSide); ++y)
-        for (std::size_t x = 0; x < std::size_t(kSide); ++x) {
-          const Rgba& c = drawn.v[y * kSide + x];
-          const double q[4] = {c.r, c.g, c.b, c.a};
-          double* v = &s.v[(y * (kSide + 1) + x) * 8];
-          for (std::size_t k = 0; k < 4; ++k) v[8 + k] = v[k] + q[k], v[12 + k] = v[4 + k] + (double(x) + 0.5) * q[k];
-        }
-    });
+  std::shared_ptr<Square> tile(int level, std::int64_t tx, std::int64_t ty) const {
+    return tiles.get({level, tx, ty}, [&](Square& s) { cells->draw(s.drawn, level, tx * kSide, ty * kSide, kSide); });
   }
-};
-
-// What the lens gathers about a point of the frame, in the cells of a level, from the cell that `centre` lies in on.
-struct Slant::Spot {
-  // An ellipse of the plane of cells: its height's half, its width's half at the middle, how far that goes along x with y.
-  struct Ellipse {
-    double x = 0, y = 0, high = 0, wide = 0, lean = 0;
-    double side() const { return std::fabs(lean) * high + wide; }
-  };
-  // What counts at a point: `by` over the cube of `below`, on the side where `cut`, times `sign`, isn't below 0.
-  struct Lobe {
-    Ellipse e;
-    Row below{};
-    double by = 0, sign = 0;
-  };
-  P2 q;                      // the point, on the frame
-  P2 centre;                 // where it lies, in cells
-  bool point = false;        // so small that it is one cell's
-  bool apart = false;        // no ellipse holds it: by points of the lens
-  std::array<Lobe, 2> lobes;
-  int count = 0;
-  Row cut{};                 // of both lobes
-  Row far{}, near{};         // the distance is `far` over `near`
-  P2 low, high;
 };
 
 Slant::Slant(std::shared_ptr<const area::Ready> picture, const Plane& plane, int width, int height, bool plus) : plane_(plane) {
@@ -187,267 +148,171 @@ Slant::Slant(std::shared_ptr<const area::Ready> picture, const Plane& plane, int
     };
     static std::atomic<std::int64_t> serial{0};
     part->serial = ++serial;
-    // At a quarter of a pixel, level 2, a chord lies as near its curve as a flat drawing's, and an integral is as near.
-    part->cells = std::make_unique<area::Cells>(picture, P2{1, 1}, 16 * area::chord_tolerance(0), plus ? area::Means::LayerWithPlus : area::Means::Layer,
-                                                4, through, lay, 1.5 * large);
+    // At a quarter of a pixel a chord lies as near its curve as a flat drawing's, and an integral is as near.
+    constexpr double kLarge = 1 << kLargest;
+    part->cells = std::make_unique<area::Cells>(picture, P2{kLarge, kLarge}, area::chord_tolerance(0), plus ? area::Means::LayerWithPlus : area::Means::Layer, 0.25,
+                                                through, lay, 1.5 * large, kLargest + 2);
     parts_.push_back(std::move(part));
   }
   if (std::all_of(parts_.begin(), parts_.end(), [](const auto& p) { return p == nullptr; })) parts_.clear();
 }
 
-Rgba Slant::mean(const Stance& now, double s, int i, int j, int cells, int points) const {
+namespace {
+
+// What of a disc of radius r about (0, 0) lies where x and y are less than these: its area, and the integrals of x and y.
+struct Corner {
+  double area, x, y;
+};
+Corner corner(double x, double y, double r) {
+  x = std::clamp(x, -r, r), y = std::clamp(y, -r, r);
+  const double r2 = r * r, s = std::sqrt(r2 - x * x), t = std::sqrt(r2 - y * y);
+  const auto half = [&](double v) {  // the integral of sqrt(r^2 - v^2) from 0
+    return 0.5 * (v * std::sqrt(std::max(0.0, r2 - v * v)) + r2 * std::asin(std::clamp(v / r, -1.0, 1.0)));
+  };
+  // Rows within s of the middle end at x, those beyond it at the rim, or have nothing.
+  const double from = std::min(y, -s), to = std::clamp(y, -s, s), past = std::max(y, s);
+  Corner c;
+  c.area = x * (to + s) + half(to) - half(-s);
+  if (x > 0) c.area += 2 * (half(from) - half(-r)) + 2 * (half(past) - half(s));
+  const auto moment = [&](double at, double lo, double hi) { return 0.5 * ((at * at - r2) * (hi - lo) + (hi * hi * hi - lo * lo * lo) / 3); };
+  c.x = moment(x, -s, to);
+  c.y = moment(y, -t, std::clamp(x, -t, t));
+  return c;
+}
+
+// The integral over the pixel's square, whose middle lies at `d` from a point of the plane, of what each of its points has
+// of that point's light: 1 + (its way from there, in radii) . slope, over the disc's area.
+double share(P2 d, double r, P2 slope) {
+  const double ax = std::fabs(d.x), ay = std::fabs(d.y), r2 = r * r;
+  const double near_x = std::max(ax - 0.5, 0.0), near_y = std::max(ay - 0.5, 0.0);
+  if (near_x * near_x + near_y * near_y >= r2) return 0;
+  if ((ax + 0.5) * (ax + 0.5) + (ay + 0.5) * (ay + 0.5) <= r2) return (1 + (slope.x * d.x + slope.y * d.y) / r) / (std::numbers::pi * r2);
+  if (ax + r <= 0.5 && ay + r <= 0.5) return 1;
+  const Corner a = corner(d.x + 0.5, d.y + 0.5, r), b = corner(d.x - 0.5, d.y + 0.5, r), c = corner(d.x + 0.5, d.y - 0.5, r), e = corner(d.x - 0.5, d.y - 0.5, r);
+  const double area = a.area - b.area - c.area + e.area, x = a.x - b.x - c.x + e.x, y = a.y - b.y - c.y + e.y;
+  return std::max(0.0, area + (slope.x * x + slope.y * y) / r) / (std::numbers::pi * r2);
+}
+
+}  // namespace
+
+Rgba Slant::mean(const Stance& now, double s, int i, int j, int halved) const {
   if (parts_.empty()) return {};
   const Part* part = parts_[std::min(parts_.size() - 1, std::size_t(s * double(parts_.size())))].get();
   if (part == nullptr) return {};
   const P2 middle{i + 0.5, j + 0.5};
-  const double about = 2 * std::min(std::fabs(reference::at(now.radius, middle)), now.most);
-  const int coarse = about < 1.4 ? 2 : about < 12 ? 1 : 0, level = coarse + cells;
-  int n = (about < 2 ? 4 : about < 6 ? 2 : 1) << points;
-  if (about < 2) n = std::max(n, 1 << level);  // points as near as the cells: of what is sharp and still each is read once
-  if (level > 8) throw Refused("a layer on a plane that takes smaller cells than there are");
-  const double size = 1.0 / (1 << level);
-  const Nine to = product(part->stance.to, now.back);              // this moment's frame to the part's
+  const double steep = now.steep(), here = std::fabs(reference::at(now.radius, middle));
+  // Cells of a quarter of a pixel, or a sixteenth of a wider disc.
+  const int coarse = std::clamp(int(std::floor(std::log2(std::max(2 * std::min(here, now.most), 1e-9) / 16))), -2, kLargest);
+  const int level = kLargest - coarse + halved;
+  if (level >= area::Cells::kLevels) throw Refused("a layer on a plane that takes smaller cells than there are");
+  const double size = std::ldexp(1.0, coarse - halved);
+  const Nine to = product(part->stance.to, now.back);  // this moment's frame to the part's
   const auto from = inverse(to);
   if (!from) return {};
-  const double turned = [&] {  // the determinant's size, for the mean's weights: any factor will do, as long as it is one
-    const Nine& m = *from;
-    return std::fabs(m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]));
-  }();
-  const double steep = now.steep();
   const auto fades = plane_.fades;
-  const auto left_at = [&](double far, double near) {  // of its opacity, at the distance far / near
-    if (!(near > 0)) return near * far < 0 ? 0.0 : 1.0;
-    const double z = far / near;
+  const auto left_at = [&](double nearness) {  // of its opacity
+    if (!(nearness > 0)) return 0.0;
+    const double z = 1 / nearness;
     return z <= fades[0] ? 0.0 : z >= fades[1] ? 1.0 : (z - fades[0]) / (fades[1] - fades[0]);
   };
 
-  thread_local std::vector<Spot> spots;
-  spots.clear();
+  // The points whose light comes to the pixel lie in this box about it; and where that is among the cells.
+  const double reach = 0.5 + std::min((here + 0.71 * steep) / (1 - steep), now.most) + (moves_ ? size : 0);
   P2 low{INFINITY, INFINITY}, high{-INFINITY, -INFINITY};
-  for (int b = 0; b < n; ++b)
-    for (int a = 0; a < n; ++a) {
-      const P2 q{i + (a + 0.5) / n, j + (b + 0.5) / n};
-      Spot spot;
-      spot.q = q;
-      const double w = reference::at(row_of(to, 2), q);
-      const double near = reference::at(now.nearness, q);
-      double r = reference::at(now.radius, q);
-      Row g{now.radius[0], now.radius[1], 0};
-      if (r < 0) r = -r, g = {-g[0], -g[1], 0};
-      const double least = std::min(r / (1 + steep), now.most), largest = std::min(r / (1 - steep), now.most);
-      if (!(w * reference::at(row_of(to, 2), middle) > 0)) {
-        spot.apart = true;
-        spots.push_back(spot);
-        continue;
-      }
-      const P2 there = on(to, q);
-      spot.centre = (1 / size) * there;
-      if (!(std::fabs(spot.centre.x) < 1e12 && std::fabs(spot.centre.y) < 1e12)) continue;
-      // The part's cells, from `centre`, to this moment's frame, from `q`.
-      Nine back = product(product(shifted({-q.x, -q.y}), *from), product(shifted(there), {size, 0, 0, 0, size, 0, 0, 0, 1}));
-      if (back[8] < 0)
-        for (double& v : back) v = -v;
-      const Row x = row_of(back, 0), y = row_of(back, 1), one = row_of(back, 2);
-      spot.far = one;
-      for (std::size_t k = 0; k < 3; ++k) spot.near[k] = near * one[k] + now.nearness[0] * x[k] + now.nearness[1] * y[k];
-      Row along;  // the disc's radius, times `one`
-      for (std::size_t k = 0; k < 3; ++k) along[k] = r * one[k] + g[0] * x[k] + g[1] * y[k];
-      // x^2 + y^2 <= c^2, as an ellipse.
-      const auto add = [&](const Row& c, double by, const Row& below, double sign) {
-        const auto of = [&](std::size_t k, std::size_t l) { return x[k] * x[l] + y[k] * y[l] - c[k] * c[l]; };
-        const double aa = of(0, 0), ab = of(0, 1), bb = of(1, 1), ac = of(0, 2), bc = of(1, 2), cc = of(2, 2), det = aa * bb - ab * ab;
-        Spot::Lobe& l = spot.lobes[std::size_t(spot.count++)];
-        l.by = by, l.below = below, l.sign = sign;
-        if (!(aa > 0) || !(det > 0)) {
-          spot.apart = true;
-          return;
-        }
-        l.e.y = (ab * ac - aa * bc) / det;
-        l.e.x = (ab * bc - bb * ac) / det;
-        l.e.lean = -ab / aa;
-        const double h = (ac * ac - aa * cc) / det + l.e.y * l.e.y;
-        l.e.high = std::sqrt(std::max(h, 0.0));
-        l.e.wide = std::sqrt(det) / aa * l.e.high;
-      };
-      if (largest < now.most || steep == 0) {
-        add(steep == 0 ? Row{least * one[0], least * one[1], least * one[2]} : along, steep == 0 ? turned / (least * least) : r * turned,
-            steep == 0 ? one : along, 0);
-      } else {
-        const Row held{now.most * one[0], now.most * one[1], now.most * one[2]};
-        for (std::size_t k = 0; k < 3; ++k) spot.cut[k] = held[k] - along[k];
-        const bool whole = r - steep * now.most >= now.most;  // all of its disc is held
-        if (!whole) add(along, r * turned, along, 1);
-        add(held, turned / (now.most * now.most), one, whole ? 0 : -1);
-      }
-      spot.point = !(largest > 0);
-      double reach = 0;
-      for (int k = 0; k < spot.count; ++k) reach = std::max({reach, spot.lobes[std::size_t(k)].e.high, spot.lobes[std::size_t(k)].e.side()});
-      if (reach < 1e-3) spot.point = true, spot.apart = false;
-      if (spot.apart) {
-        spots.push_back(spot);
-        continue;
-      }
-      if (spot.point) {
-        spot.low = spot.high = spot.centre;
-      } else {
-        spot.low = {INFINITY, INFINITY}, spot.high = {-INFINITY, -INFINITY};
-        for (int k = 0; k < spot.count; ++k) {
-          const Spot::Ellipse& e = spot.lobes[std::size_t(k)].e;
-          const P2 c = spot.centre + P2{e.x, e.y};
-          spot.low = {std::min(spot.low.x, c.x - e.side()), std::min(spot.low.y, c.y - e.high)};
-          spot.high = {std::max(spot.high.x, c.x + e.side()), std::max(spot.high.y, c.y + e.high)};
-        }
-      }
-      low = {std::min(low.x, spot.low.x), std::min(low.y, spot.low.y)};
-      high = {std::max(high.x, spot.high.x), std::max(high.y, spot.high.y)};
-      spots.push_back(spot);
-    }
-
-  // The tiles about them, most often those about the pixel before.
+  double least = INFINITY, most = -INFINITY;
+  for (int k = 0; k < 4; ++k) {
+    const P2 p{middle.x + (k & 1 ? reach : -reach), middle.y + (k >> 1 ? reach : -reach)};
+    const double w = reference::at(row_of(to, 2), p);
+    least = std::min(least, w), most = std::max(most, w);
+    const P2 q = on(to, p);
+    low = {std::min(low.x, q.x / size), std::min(low.y, q.y / size)}, high = {std::max(high.x, q.x / size), std::max(high.y, q.y / size)};
+  }
   const auto tile_of = [](double v) { return std::int64_t(std::floor(v / kSide)); };
+  if (!(least * most > 0) || !((high.x - low.x) * (high.y - low.y) < 1e7)) {
+    // The part's own horizon runs through it: by points of the pixel and the lens, evenly spread over both.
+    const int many = 1024 << (2 * halved);
+    constexpr double kGolden = 1.1673039782614187;
+    Rgba sum;
+    for (int k = 0; k < many; ++k) {
+      double u[4], step = 1;
+      for (double& v : u) step /= kGolden, v = 0.5 + (k + 1.0) * step, v -= std::floor(v);
+      const double r = std::sqrt(u[2]), a = 2 * std::numbers::pi * u[3];
+      const P2 p = now.source({i + u[0], j + u[1]}, {r * std::cos(a), r * std::sin(a)});
+      const double f = left_at(reference::at(now.nearness, p));
+      const P2 c = (1 / size) * on(to, p);
+      if (f == 0 || !(std::fabs(c.x) < 1e12 && std::fabs(c.y) < 1e12)) continue;
+      const auto t = part->tile(level, tile_of(c.x), tile_of(c.y));
+      const std::size_t x = std::size_t(std::clamp(std::floor(c.x) - double(tile_of(c.x) * kSide), 0.0, kSide - 1.0));
+      const std::size_t y = std::size_t(std::clamp(std::floor(c.y) - double(tile_of(c.y) * kSide), 0.0, kSide - 1.0));
+      sum = sum + f * (t->drawn.v.empty() ? t->drawn.same : t->drawn.v[y * kSide + x]);
+    }
+    return (1.0 / many) * sum;
+  }
+
+  // The tiles there, most often those about the pixel before.
   struct Around {
     std::array<std::int64_t, 6> key{};
-    std::vector<std::shared_ptr<Sums>> held;
+    std::vector<std::shared_ptr<Square>> held;
     bool alike = true;
   };
   thread_local Around around;
-  std::int64_t x0 = 0, y0 = 0;
-  std::size_t across = 0;
-  if (low.x <= high.x) {
-    const std::int64_t x1 = tile_of(high.x), y1 = tile_of(high.y);
-    x0 = tile_of(low.x), y0 = tile_of(low.y);
-    across = std::size_t(x1 - x0 + 1);
-    if (!(double(x1 - x0) * double(y1 - y0) < 1e6)) throw Refused("a layer on a plane whose blur takes too many cells");
-    if (const std::array<std::int64_t, 6> key{part->serial, level, x0, x1, y0, y1}; around.key != key) {
-      around.key = {};
-      around.held.clear();
-      around.alike = true;
-      for (std::int64_t y = y0; y <= y1; ++y)
-        for (std::int64_t x = x0; x <= x1; ++x) {
-          around.held.push_back(part->tile(level, x, y));
-          around.alike = around.alike && around.held.back()->v.empty() && around.held.back()->same == around.held.front()->same;
-        }
-      around.key = key;
-    }
+  const std::int64_t x0 = tile_of(low.x), y0 = tile_of(low.y), x1 = tile_of(high.x), y1 = tile_of(high.y);
+  if (const std::array<std::int64_t, 6> key{part->serial, level, x0, x1, y0, y1}; around.key != key) {
+    around.key = {};
+    around.held.clear();
+    around.alike = true;
+    for (std::int64_t y = y0; y <= y1; ++y)
+      for (std::int64_t x = x0; x <= x1; ++x) {
+        around.held.push_back(part->tile(level, x, y));
+        const area::Tile &last = around.held.back()->drawn, &first = around.held.front()->drawn;
+        around.alike = around.alike && last.v.empty() && last.same == first.same;
+      }
+    around.key = key;
   }
-  const auto& held = around.held;
-  const auto read = [&](P2 p) {  // the cell that p lies in
-    const std::int64_t tx = tile_of(p.x), ty = tile_of(p.y);
-    const auto t = tx >= x0 && std::size_t(tx - x0) < across && ty >= y0 && std::size_t(ty - y0) * across < held.size() ? held[std::size_t(ty - y0) * across + std::size_t(tx - x0)]
-                                                                                                                          : part->tile(level, tx, ty);
-    if (t->v.empty()) return t->same;
-    const std::size_t cx = std::size_t(std::clamp(std::floor(p.x) - double(tx * kSide), 0.0, kSide - 1.0)), cy = std::size_t(std::clamp(std::floor(p.y) - double(ty * kSide), 0.0, kSide - 1.0));
-    const double* v = &t->v[(cy * (kSide + 1) + cx) * 8];
-    return Rgba{v[8] - v[0], v[9] - v[1], v[10] - v[2], v[11] - v[3]};
-  };
+  double nearest = -INFINITY;  // where it fades, if at all
+  for (int k = 0; k < 4; ++k) nearest = std::max(nearest, reference::at(now.nearness, {middle.x + (k & 1 ? reach : -reach), middle.y + (k >> 1 ? reach : -reach)}));
+  const bool fading = nearest * fades[1] > 1;
+  if (around.alike && (!fading || around.held.front()->drawn.same == Rgba{})) return around.held.front()->drawn.same;
 
-  Rgba total;
-  const double enough = 1e-3 / (1 << (2 * std::min(cells, 5)));  // what a weight may be off a straight line by, of itself
-  for (const Spot& spot : spots) {
-    if (spot.apart) {  // by points of the lens
-      const int many = 256 << (2 * std::min(points, 4));
-      Rgba sum;
-      for (int k = 0; k < many; ++k) {
-        const double r = std::sqrt((k + 0.5) / many), a = k * std::numbers::pi * (3 - std::sqrt(5.0));
-        const P2 p = now.source(spot.q, {r * std::cos(a), r * std::sin(a)});
-        const double near = reference::at(now.nearness, p);
-        if (!(near > 0)) continue;
-        if (const P2 c = (1 / size) * on(to, p); std::fabs(c.x) < 1e12 && std::fabs(c.y) < 1e12) sum = sum + left_at(1, near) * read(c);
-      }
-      total = total + (1.0 / many) * sum;
-      continue;
-    }
-    if (spot.point) {
-      total = total + left_at(spot.far[2], spot.near[2]) * read(spot.centre);
-      continue;
-    }
-    // Where the drawing fades near the lens, what counts at a point is less than its weight.
-    bool fading = false;
-    for (int k = 0; k < 4; ++k) {
-      const P2 c{(k & 1 ? spot.high.x : spot.low.x) - spot.centre.x, (k >> 1 ? spot.high.y : spot.low.y) - spot.centre.y};
-      fading = fading || left_at(reference::at(spot.far, c), reference::at(spot.near, c)) < 1;
-    }
-    if (around.alike && (!fading || held.front()->same == Rgba{})) {
-      total = total + held.front()->same;
-      continue;
-    }
-    double sum[4] = {}, weights = 0;
-    for (int which = 0; which < spot.count; ++which) {
-      const Spot::Lobe& l = spot.lobes[std::size_t(which)];
-      const auto weight = [&](double x, double y) {
-        const double v = reference::at(l.below, {x, y});
-        return l.by / (v * v * v);
-      };
-      // Between two places of a row, whose weights are these: by straight lines between weights.
-      const auto stretch = [&](auto&& self, std::int64_t row, double y, double height, double from, double f0, double to, double f1, int depth) -> void {
-        if (depth < 24 && to - from > 0.5) {
-          const double m = 0.5 * (from + to), w = weight(m, y);
-          const double part_of = fading ? left_at(reference::at(spot.far, {m, y}), reference::at(spot.near, {m, y})) : 1;
-          const double ends = fading ? left_at(reference::at(spot.far, {from, y}), reference::at(spot.near, {from, y})) +
-                                           left_at(reference::at(spot.far, {to, y}), reference::at(spot.near, {to, y}))
-                                     : 2;
-          if (std::fabs(w - 0.5 * (f0 + f1)) > enough * w || std::fabs(part_of - 0.5 * ends) > enough) {
-            self(self, row, y, height, from, f0, m, w, depth + 1);
-            self(self, row, y, height, m, w, to, f1, depth + 1);
-            return;
-          }
+  Rgba sum;
+  double weights = 0;
+  const bool same = !moves_;  // the part's frame is this one
+  const P2 slope{now.radius[0], now.radius[1]};
+  const double blunt = moves_ ? size * size / std::numbers::pi : 0;  // a cell that lies askew counts as a disc of its area
+  const auto first_x = std::int64_t(std::floor(low.x)), last_x = std::int64_t(std::floor(high.x));
+  const auto first_y = std::int64_t(std::floor(low.y)), last_y = std::int64_t(std::floor(high.y));
+  for (std::int64_t y = first_y; y <= last_y; ++y) {
+    const std::int64_t ty = std::int64_t(std::floor(double(y) / kSide));
+    for (std::int64_t tx = x0; tx <= x1; ++tx) {
+      const area::Tile& tile = around.held[std::size_t((ty - y0) * (x1 - x0 + 1) + tx - x0)]->drawn;
+      const Rgba* line = tile.v.empty() ? nullptr : &tile.v[std::size_t((y - ty * kSide) * kSide)];
+      for (std::int64_t x = std::max(first_x, tx * kSide); x <= std::min(last_x, tx * kSide + kSide - 1); ++x) {
+        P2 p{(double(x) + 0.5) * size, (double(y) + 0.5) * size};
+        double w = 1;
+        if (!same) {
+          const double by = 1 / reference::at(row_of(*from, 2), p);
+          p = {reference::at(row_of(*from, 0), p) * by, reference::at(row_of(*from, 1), p) * by};
+          w = std::fabs(by * by * by);  // times what is the same for all
         }
-        weights += height * 0.5 * (f0 + f1) * (to - from);
-        if (fading) {
-          f0 *= left_at(reference::at(spot.far, {from, y}), reference::at(spot.near, {from, y}));
-          f1 *= left_at(reference::at(spot.far, {to, y}), reference::at(spot.near, {to, y}));
-        }
-        if (f0 == 0 && f1 == 0) return;
-        const double slope = (f1 - f0) / (to - from) * height, start = from + spot.centre.x, stop = to + spot.centre.x;
-        const std::int64_t ty = std::int64_t(std::floor(double(row) / kSide));
-        const int line = int(row - ty * kSide);
-        for (std::int64_t t = tile_of(start); double(t) * kSide < stop; ++t) {
-          const Sums& tile = *held[std::size_t(ty - y0) * across + std::size_t(t - x0)];
-          const double origin = double(t) * kSide, a = std::max(start - origin, 0.0), b = std::min(stop - origin, double(kSide));
-          if (!(a < b)) continue;
-          const double base = height * f0 + slope * (origin - start);  // the weight at the tile's left side
-          if (tile.v.empty()) {
-            const double w = base * (b - a) + 0.5 * slope * (b * b - a * a);
-            sum[0] += w * tile.same.r, sum[1] += w * tile.same.g, sum[2] += w * tile.same.b, sum[3] += w * tile.same.a;
-            continue;
-          }
-          const double* v = &tile.v[std::size_t(line) * (kSide + 1) * 8];
-          const int ka = std::min(int(a), kSide - 1), kb = std::min(int(b), kSide - 1);
-          const double *va = v + ka * 8, *vb = v + kb * 8;
-          for (int q = 0; q < 4; ++q) {
-            const double ca = va[8 + q] - va[q], cb = vb[8 + q] - vb[q];
-            const double whole = vb[q] + (b - kb) * cb - va[q] - (a - ka) * ca;
-            const double turned = vb[4 + q] + 0.5 * (b * b - double(kb) * kb) * cb - va[4 + q] - 0.5 * (a * a - double(ka) * ka) * ca;
-            sum[q] += base * whole + slope * turned;
-          }
-        }
-      };
-      const auto quarter = [](double t) {  // the integral of sqrt(1 - t^2) from 0
-        t = std::clamp(t, -1.0, 1.0);
-        return 0.5 * (t * std::sqrt(1 - t * t) + std::asin(t));
-      };
-      const double cy = spot.centre.y + l.e.y, end = cy + l.e.high;
-      double top = cy - l.e.high, before = quarter(-1);
-      while (top < end) {
-        const double line = std::floor(top), bottom = std::min(line + 1, end);
-        const double upto = bottom == end ? quarter(1) : quarter((bottom - cy) / l.e.high);
-        const double half = l.e.wide * l.e.high * (upto - before) / (bottom - top);  // on average in this row
-        const double y = 0.5 * (top + bottom), x = l.e.x + l.e.lean * (y - cy), dy = y - spot.centre.y;
-        double from = x - half, to = x + half;
-        if (l.sign != 0) {  // what the line leaves of it
-          const double a = l.sign * spot.cut[0], c = l.sign * (spot.cut[1] * dy + spot.cut[2]);
-          if (a > 0) from = std::max(from, -c / a);
-          if (a < 0) to = std::min(to, -c / a);
-          if (a == 0 && c < 0) to = from;
-        }
-        if (from < to) stretch(stretch, std::int64_t(line), dy, bottom - top, from, weight(from, dy), to, weight(to, dy), 0);
-        top = bottom;
-        before = upto;
+        const P2 d = middle - p;
+        double r = reference::at(now.radius, p);
+        P2 g = slope;
+        if (r < 0) r = -r, g = {-g.x, -g.y};
+        if (r > now.most) r = now.most, g = {0, 0};
+        if (blunt > 0) r = std::sqrt(r * r + blunt);
+        if (r < 1e-6)
+          w = std::fabs(d.x) < 0.5 && std::fabs(d.y) < 0.5 ? w : 0;
+        else
+          w *= share(d, r, g);
+        if (w == 0) continue;
+        weights += w;
+        if (fading) w *= left_at(reference::at(now.nearness, p));
+        const Rgba& c = line == nullptr ? tile.same : line[x - tx * kSide];
+        sum.r += w * c.r, sum.g += w * c.g, sum.b += w * c.b, sum.a += w * c.a;
       }
     }
-    if (weights > 0) total = total + Rgba{sum[0] / weights, sum[1] / weights, sum[2] / weights, sum[3] / weights};
   }
-  return (1.0 / (n * n)) * total;
+  return weights > 0 ? (1 / weights) * sum : Rgba{};
 }
 
 }  // namespace palladion::reference
