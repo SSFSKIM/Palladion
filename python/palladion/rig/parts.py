@@ -21,7 +21,7 @@ from palladion.mobject.membership import _PROBE, _affine, owner_of
 from palladion.mobject.owner import Owner
 from palladion.mobject.vmobject import VMobject
 
-from .bend import Bendable
+from .bend import Bendable, widths_cut
 from .chain import Chain, outline
 from .reads import NONE3
 from .sheet import ANY
@@ -178,6 +178,8 @@ def bend(path: VMobject, by: Bent, shape: Bendable, columns: np.ndarray, values:
     if not np.array_equal(Mi, np.identity(2)):
         values = [(Mi[0, 0] * x + Mi[0, 1] * y, Mi[1, 0] * x + Mi[1, 1] * y) for x, y in values]
     if type(node) is Path:
+        if node.widths is not None:
+            node.widths = widths_cut(node.verbs, np.asarray(node.points, float).reshape(-1, 2), node.widths, shape.pieces)
         for name in ("verbs", "points"):
             node.__dict__.pop(name, None)
         node.__class__ = LinearPath

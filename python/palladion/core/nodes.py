@@ -1386,8 +1386,11 @@ class LinearPath(_Path2D):
     `pieces`, where the outline's curves were cut into shorter ones: how many each became, in drawing order, the pieces
     equal parts of the curve's parameter; what counts curves (a trim or a dash by proportion) counts the ones before."""
 
-    def __init__(self, verbs, terms, *children: Node, pieces: Sequence[int] | None = None, **kw):
+    widths: np.ndarray | None = None  # as a `Path`'s
+
+    def __init__(self, verbs, terms, *children: Node, pieces: Sequence[int] | None = None, widths=None, **kw):
         super().__init__(*children, **kw)
+        self.widths = None if widths is None else _array(widths, np.float32, "widths")
         self.verbs = _path_verbs(verbs)
         rows = _points_used(self.verbs)
         self.terms = tuple(_term(k, rows, *t) for k, t in enumerate(terms))

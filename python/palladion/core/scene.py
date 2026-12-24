@@ -988,10 +988,7 @@ class _Emitter:
             fb.PathResourceAddData(b, fb.CreateResourceRef(b, r))
             return fb.PathSource.PathResource, fb.PathResourceEnd(b)
         if isinstance(n, (N.Path, N.ExprPath)):
-            if getattr(n, "widths", None) is not None:
-                raise SceneInvalid(f"{_named(n)} has a stroke whose width changes along it and points that follow values, "
-                                   "which is not drawn yet: give it an even stroke, or points that are numbers", n.site)
-            data = self._flat_resource(fb.PathVerbsStart, [(fb.PathVerbsAddVerbs, n.verbs)], fb.PathVerbsEnd)
+            data = self._flat_resource(fb.PathVerbsStart, [(fb.PathVerbsAddVerbs, n.verbs), *self.widths_of(n)], fb.PathVerbsEnd)
             r = self.resource(data)
             points = self.expr_ref(n.points)
             fb.ExprPathStart(b)
@@ -1023,6 +1020,7 @@ class _Emitter:
             verbs = [(fb.PathVerbsAddVerbs, n.verbs)]
             if n.pieces is not None:
                 verbs.append((fb.PathVerbsAddPieces, n.pieces))
+            verbs += self.widths_of(n)
             r = self.resource(self._flat_resource(fb.PathVerbsStart, verbs, fb.PathVerbsEnd))
             terms = self.linear_terms(n.terms, fb.LinearPathStartTermsVector)
             fb.LinearPathStart(b)
@@ -1042,6 +1040,17 @@ class _Emitter:
             fb.PathSwitchAddAlternates(b, alternates)
             return fb.PathSource.PathSwitch, fb.PathSwitchEnd(b)
         return None
+
+    @staticmethod
+    def widths_of(n: N.Node) -> list:
+        """The widths of a stroke along an outline whose points move, as a field of its verbs' resource."""
+        widths = getattr(n, "widths", None)
+        if widths is None:
+            return []
+        points = N._points_used(n.verbs)
+        if len(widths) != points:
+            raise SceneInvalid(f"{_named(n)} has {len(widths)} widths for {points} points", n.site)
+        return [(fb.PathVerbsAddWidths, widths)]
 
     def linear_terms(self, terms, start) -> int:
         """The terms of a sum, as the vector that `start` begins."""

@@ -20,7 +20,7 @@ import numpy as np
 
 from palladion.core import Group, GradientStop, ImagePaint, LinearGradient, PaintUse, RadialGradient, SoftPicture, StopList, WholePicture
 from palladion.core import Path as PathNode
-from palladion.core.nodes import Prop
+from palladion.core.nodes import LinearPath, Prop
 from palladion.expr import call_site
 from palladion.ir import schema_fb as fb
 from palladion.paint import node as _gradients
@@ -76,7 +76,7 @@ class SVGShape(PaintedShape):
 
     def _lower_to_node(self) -> None:
         super()._lower_to_node()
-        if self._widths is None:
+        if self._widths is None or type(self.node) is LinearPath:  # one that bends has them at its own points
             return
         if len(self._widths) != len(self._pts):
             self._made_even()

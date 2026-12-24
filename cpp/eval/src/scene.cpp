@@ -1316,6 +1316,7 @@ bool Preparer::own_points(std::uint32_t i, const std::string& name, const P& pat
       const auto bytes = e_.container->resource(src.verbs()->index());
       x.verbs = path_verbs(bytes);
       x.pieces = path_pieces(bytes);
+      x.widths = path_widths(bytes);
       x.program = compile(x.points, 0, [&] { return name + "'s points"; }, std::int32_t(i));
       if (!x.program) return false;
       // A read's value only an instant gives, and time: realized per instant;

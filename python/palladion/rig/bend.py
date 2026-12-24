@@ -129,14 +129,15 @@ def once(values: Sequence[tuple], keep: Callable[[Tracker], object], key: str) -
 def cubics(verbs, points) -> list[tuple[np.ndarray, bool]]:
     """Each subpath as its cubics (n x 4 x 2) and whether it closes. A line and a quadratic become the cubic that is the
     same curve; the line a close draws, where the ends are apart, is written out."""
-    p, out, at = np.asarray(points, dtype=np.float64).reshape(-1, 2), [], 0
+    p, out, at = np.asarray(points, dtype=np.float64), [], 0
+    p = p if p.ndim == 2 else p.reshape(-1, 2)  # a width beside each point goes along (`widths_cut`)
     here = start = None
     curves: list = []
 
     def done(closed: bool) -> None:
         nonlocal curves
         if curves or here is not None:
-            out.append((np.array(curves, dtype=np.float64).reshape(-1, 4, 2) if curves else np.array([[start] * 4]), closed))
+            out.append((np.array(curves, dtype=np.float64).reshape(-1, 4, p.shape[1]) if curves else np.array([[start] * 4]), closed))
         curves = []
 
     def line(a, b):
@@ -227,6 +228,16 @@ def bendable(verbs, points, marks: Marks, *, reach: float | None = None, moves: 
     each of `moves` (marks x 2), which takes fewer pieces. A chain, and what goes from one way of bending to another, have
     no such distance and need `moves`."""
     return bendables([(verbs, points)], marks, reach=reach, moves=moves, tolerance=tolerance)[0]
+
+
+def widths_cut(verbs, points, widths, pieces: np.ndarray) -> np.ndarray:
+    """A stroke's widths at the points an outline has once each of its curves was cut into so many `pieces`."""
+    out, at = [], 0
+    for c, _ in cubics(verbs, np.column_stack([points, widths])):
+        cut = _cut(c, np.asarray(pieces[at:at + len(c)], int))
+        at += len(c)
+        out += [cut[:1, 0, 2], cut[:, 1:, 2].reshape(-1)]
+    return np.concatenate(out).astype(np.float32)
 
 
 def bendables(outlines: Sequence[tuple], marks: Marks, *, reach: float | None = None, moves: Sequence[np.ndarray] | None = None,
