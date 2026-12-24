@@ -240,6 +240,15 @@ Asked for on 2026-12-24 (palladion-architecture-design): C5-3d-content takes the
 - **The mirrored part** from smaller copies of the picture, one for each width of the lobe, times what the lobe finds open; polished metal by the rays along the mirrored lobe, which read the picture where they meet nothing.
 - The numbers and the smaller copies follow from the picture alone, so they stand in the build's part of the package, or are made as the picture is loaded if that is quick; a frame pays for reads alone.
 
+Settled on 2026-12-24 on C5-3d-content's proposal (the record is its format page's):
+
+- **Units.** A picture that is 1 everywhere, under an `Illuminance`, is the even environment of colour 1 under it, and the camera sees the very radiance that lights: a white matte surface under an even picture can't be told from the picture behind it. Pictures from different sources differ by orders of magnitude, so the import measures the light on an open level floor, suns included, and writes an `Illuminance` that makes it about 4 lux, what the clean set gives there; `strength` multiplies that. An author can ask for the file's own units.
+- **The spots stand in the sky's record**, not in the lamps': for each a direction and a half angle, its *cap*. The caps follow from the picture, so a sun that an author removes, dims or turns leaves its cap filled, and its light doesn't come back as light without a shadow.
+- **A cap is filled by the lesser** of the picture and the mean luminance of the ring round it (1 to 1.5 times the cap), each pixel scaled as a colour. Its lamp gives the integral of what that takes off: never negative, and sum and picture are equal. The lamp's `angular_size` is the disc of even brightness that spreads as widely as what was taken off, and is not the cap.
+- **One rule for what is reflected, whatever the roughness:** the picture with its caps filled, and the lamp's highlight as the sun in the mirror. Only the camera, and what it sees straight through, reads the whole picture. Then nothing changes where traced rays begin, the exact picture needs no knowledge of which lobes an engine traces, and a sun taken out of the light is gone from the mirrors as well.
+- **What counts as a spot** is told by its share of the light, not by brightness alone: a cap of at most 10 degrees half angle that holds more than about a tenth of the light on some surface. A studio's softboxes and a room's windows are wider, and stay in the picture. The number is to be tuned by pictures.
+- **Only the turn** of the node's transform counts; a mirror or a shear is refused. Several pictures add up as several environments do, so that one can be faded into another; a build may refuse the second until it is drawn.
+
 It comes after the mirrored rays, which it needs, and beside the local lamps.
 
 ## Contracts this touches
