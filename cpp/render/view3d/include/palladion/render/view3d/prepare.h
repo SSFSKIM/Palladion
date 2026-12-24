@@ -64,9 +64,11 @@ inline constexpr std::uint32_t kImagesARecord = 5, kImageKinds = 63;  // the kin
 inline std::uint8_t least_alpha(float cut) { return std::uint8_t(std::clamp(std::ceil(double(cut) * 255 - 1e-4), 1.0, 255.0)); }
 
 struct CardGlyph {
-  float xf[4];    // path to plane: a, b, c, d
+  // The quad: path coordinates and their transform to the plane, or for a small display mark
+  // plane coordinates and the identity. Pixels map to the path through loc[3]'s record alone.
+  float xf[4];    // a, b, c, d
   float xfe[4];   // e, f, 0, 0
-  float box[4];   // padded quad in path coordinates
+  float box[4];   // padded
   float band[4];  // index scale, offset, first y, band height
   float color[4];
   std::uint32_t loc[4];   // first curve, first word, band count, pixel map record

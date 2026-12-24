@@ -5,6 +5,9 @@
 #include <bit>
 #include <cmath>
 #include <cstddef>
+#include <limits>
+#include <optional>
+#include <vector>
 
 namespace palladion::render::view3d::detail {
 namespace {
@@ -184,6 +187,337 @@ CardGlyphMap card_glyph_map(const double mvp[16], const float xf[6], std::uint32
   const int bits = card_piece_bits(width, height);
   for (int r = 0; r < 3; ++r) m[size_t(r)] = plane_pieces(dd(A[r][0] * k), dd(A[r][1] * k), dd(A[r][2] * k), x0, y0, bits);
   return m;
+}
+
+namespace {
+
+// A rectangle of the card's plane, and what the vertex stage's path-to-plane transform can lose
+// there: the largest sum of magnitudes per coordinate, and of the terms a flushed subnormal scales.
+struct Region {
+  double lo[2]{INFINITY, INFINITY}, hi[2]{-INFINITY, -INFINITY}, size[2]{}, small = 0;
+
+  void add(const double l[2], const double h[2]) {
+    for (int k = 0; k < 2; ++k) lo[k] = std::min(lo[k], l[k]), hi[k] = std::max(hi[k], h[k]);
+  }
+  // A box in the plane itself, under the identity transform.
+  void add_plane(const double l[2], const double h[2]) {
+    add(l, h);
+    double sum = 2;
+    for (int k = 0; k < 2; ++k) {
+      const double m = std::max(std::abs(l[k]), std::abs(h[k]));
+      size[k] = std::max(size[k], m);
+      sum += m;
+    }
+    small = std::max(small, sum);
+  }
+  // The glyph's own quad through its own transform.
+  void add_quad(const CardGlyph& g) {
+    double l[2], h[2], mx = std::max(std::abs(double(g.box[0])), std::abs(double(g.box[2])));
+    const double my = std::max(std::abs(double(g.box[1])), std::abs(double(g.box[3])));
+    for (int k = 0; k < 2; ++k) {
+      const double a = g.xf[k], b = g.xf[k + 2], c = g.xfe[k];
+      l[k] = c + std::min(a * g.box[0], a * g.box[2]) + std::min(b * g.box[1], b * g.box[3]);
+      h[k] = c + std::max(a * g.box[0], a * g.box[2]) + std::max(b * g.box[1], b * g.box[3]);
+      size[k] = std::max(size[k], std::abs(a) * mx + std::abs(b) * my + std::abs(c));
+      small = std::max(small, 1 + mx + my + std::abs(a) + std::abs(b));
+    }
+    add(l, h);
+  }
+};
+
+// One step's inverse map of centred screen pixels to the card's plane,
+// common to its glyphs. A zero radius: no safe expansion was found.
+struct StepReach {
+  double inverse[3][2]{}, projection[4][3]{}, half_size[2], radius = 0;
+  bool flat = false;  // no area on screen, so nothing to reach: a scale of zero, or edge-on
+
+  StepReach(const std::array<double, 16>& clip, uint32_t width, uint32_t height);
+  bool pads(const double lo[2], const double hi[2], double out[4]) const;
+  bool path_pads(const CardGlyph&, const Outline&, const double lo[2], const double hi[2], double out[4]) const;
+  bool safe(const Region&) const;
+
+ private:
+  bool scale(const double lo[2], const double hi[2], double& out) const;
+};
+
+StepReach::StepReach(const std::array<double, 16>& clip, uint32_t width, uint32_t height)
+    : half_size{.5 * width, .5 * height} {
+  // N maps a plane point to (centred pixel x, centred pixel y, 1) times
+  // clip W. Only the slopes of N^-1 and its last constant are needed.
+  const double x = half_size[0], y = half_size[1];
+  const double a = x * clip[0], b = x * clip[4], c = x * clip[12];
+  const double d = -y * clip[1], e = -y * clip[5], f = -y * clip[13];
+  for (int j = 0; j < 4; ++j) {
+    projection[j][0] = clip[j];
+    projection[j][1] = clip[4 + j];
+    projection[j][2] = clip[12 + j];
+  }
+  const auto& w = projection[3];
+  const double det = a * (e * w[2] - f * w[1]) + b * (f * w[0] - d * w[2]) + c * (d * w[1] - e * w[0]);
+  flat = !det;
+  if (flat || !std::isfinite(det)) return;
+  inverse[0][0] = (e * w[2] - f * w[1]) / det;
+  inverse[0][1] = (c * w[1] - b * w[2]) / det;
+  inverse[1][0] = (f * w[0] - d * w[2]) / det;
+  inverse[1][1] = (a * w[2] - c * w[0]) / det;
+  inverse[2][0] = (d * w[1] - e * w[0]) / det;
+  inverse[2][1] = (b * w[0] - a * w[1]) / det;
+
+  // F is the inverse projection with denominator h and gradient g.
+  // The shader tests F(p) + DF(p)t, |t|_inf <= .5. This is exactly
+  // F(p + t*h(p)/(h(p)-g.t)). Bound its screen reach over the viewport,
+  // then add 3/8 for the furthest lane and 1/8 for rasterization slack.
+  const double gx = std::abs(inverse[2][0]), gy = std::abs(inverse[2][1]);
+  const double least = (a * e - b * d) / det - x * gx - y * gy;
+  const double change = .5 * (gx + gy);
+  if (least > change) radius = .5 * least / (least - change) + .5;
+}
+
+// For a plane point u = F(q), F(q+v) = (u + W*A*v)/(1 + W*g.v), with A
+// the first two inverse rows' slopes: a pad is this scale times slopes
+// less the edge's coordinate times g. A horizon in either the shape or
+// its expanded support invalidates the bound.
+bool StepReach::scale(const double lo[2], const double hi[2], double& out) const {
+  const auto& w = projection[3];
+  double max_w = w[2], min_w = w[2];
+  for (int k = 0; k < 2; ++k) {
+    max_w += std::max(w[k] * lo[k], w[k] * hi[k]);
+    min_w += std::min(w[k] * lo[k], w[k] * hi[k]);
+  }
+  const double reach = max_w * radius;
+  const double den = 1 - reach * (std::abs(inverse[2][0]) + std::abs(inverse[2][1]));
+  out = reach / den;
+  return radius > 0 && min_w > 0 && den > 0;
+}
+
+// Outward displacements of the rectangle's edges (lo x, y, hi x, y).
+// Subtract each edge before bounding: ink is already on its inside.
+bool StepReach::pads(const double lo[2], const double hi[2], double out[4]) const {
+  double s;
+  if (!scale(lo, hi, s)) return false;
+  const auto& g = inverse[2];
+  for (int k = 0; k < 2; ++k) {
+    out[k] = s * (std::abs(inverse[k][0] - lo[k] * g[0]) + std::abs(inverse[k][1] - lo[k] * g[1]));
+    out[k + 2] = s * (std::abs(inverse[k][0] - hi[k] * g[0]) + std::abs(inverse[k][1] - hi[k] * g[1]));
+  }
+  return true;
+}
+
+// The same displacement of the path's own bounds, in path axes: the
+// numerator slopes become G^-1 (A - translation*g).
+bool StepReach::path_pads(const CardGlyph& glyph, const Outline& path, const double lo[2], const double hi[2],
+                          double out[4]) const {
+  double s;
+  if (!scale(lo, hi, s)) return false;
+  const auto& g = inverse[2];
+  const double a = glyph.xf[0], b = glyph.xf[1], c = glyph.xf[2], d = glyph.xf[3];
+  const double det = a * d - b * c;
+  for (int k = 0; k < 2; ++k) {
+    const double r = (k ? -b : d) / det, t = (k ? a : -c) / det;
+    auto slope = [&](int axis) {
+      return r * (inverse[0][axis] - glyph.xfe[0] * g[axis]) + t * (inverse[1][axis] - glyph.xfe[1] * g[axis]);
+    };
+    const double dx = slope(0), dy = slope(1);
+    auto pad = [&](double edge) { return s * (std::abs(dx - edge * g[0]) + std::abs(dy - edge * g[1])); };
+    out[k] = pad(path.lo[k]);
+    out[k + 2] = pad(path.hi[k]);
+  }
+  return true;
+}
+
+// Every quad inside the region must survive cardVertex's float path-to-
+// plane transform and its float copy of the double projection. Use
+// magnitudes before cancellation at each stage. Eight epsilons cover
+// narrowing, two products and two adds; reserve a floor for subnormals
+// flushed to zero. Keep half the 1/8-pixel slack for rasterization and
+// require strict depth containment. Lateral viewport clipping alone is
+// fine. The tests are linear over the region, or bounded by its extremes.
+bool StepReach::safe(const Region& r) const {
+  constexpr double eps = std::numeric_limits<float>::epsilon();
+  constexpr double tiny = std::numeric_limits<float>::min();
+  constexpr double limit = .5 * std::numeric_limits<float>::max();
+  double far[2], delta[2];
+  for (int k = 0; k < 2; ++k) {
+    if (!(r.size[k] < limit)) return false;
+    far[k] = std::max(std::abs(r.lo[k]), std::abs(r.hi[k]));
+    delta[k] = 8 * (eps * r.size[k] + tiny * r.small);
+  }
+  auto least = [&](double a, double b, double c) {
+    return c + std::min(a * r.lo[0], a * r.hi[0]) + std::min(b * r.lo[1], b * r.hi[1]);
+  };
+  double error[4];
+  for (int j = 0; j < 4; ++j) {
+    const auto& row = projection[j];
+    const double a = std::abs(row[0]), b = std::abs(row[1]);
+    const double carried = a * delta[0] + b * delta[1];
+    const double size = a * far[0] + b * far[1] + std::abs(row[2]) + carried;
+    if (!(size < limit && a < limit && b < limit)) return false;
+    error[j] = carried + 8 * (eps * size + tiny * (1 + far[0] + far[1] + delta[0] + delta[1]));
+  }
+  const auto &z = projection[2], &w = projection[3];
+  const double min_w = least(w[0], w[1], w[2]), least_w = min_w - error[3];
+  if (!(least_w > 0 && least(z[0], z[1], z[2]) > error[2] &&
+        least(w[0] - z[0], w[1] - z[1], w[2] - z[2]) > error[2] + error[3])) return false;
+  for (int j = 0; j < 2; ++j) {
+    const auto& row = projection[j];
+    const double most = -std::min(least(row[0], row[1], row[2]), least(-row[0], -row[1], -row[2]));
+    if (!(half_size[j] * (error[j] + most / min_w * error[3]) < least_w / 16)) return false;
+  }
+  return true;
+}
+
+// The displacement, equal in both plane axes, that the glyph's own
+// padding absorbs in its path axes.
+double slack(const CardGlyph& g, const Outline& path) {
+  const double a = g.xf[0], b = g.xf[1], c = g.xf[2], d = g.xf[3], det = std::abs(a * d - b * c);
+  const double x = std::min(path.lo[0] - g.box[0], g.box[2] - path.hi[0]);
+  const double y = std::min(path.lo[1] - g.box[1], g.box[3] - path.hi[1]);
+  const double s = std::min(x * det / (std::abs(d) + std::abs(c)), y * det / (std::abs(b) + std::abs(a)));
+  return s > 0 ? s : 0;  // 0 for a degenerate transform's NaN
+}
+
+// The outline's bounds in the plane. The path's own box transforms to
+// them exactly without rotation or shear; otherwise it can be far too
+// large, so transform the controls.
+void plane_bounds(const CardGlyph& g, const Outline& path, double lo[2], double hi[2]) {
+  if (!g.xf[1] && !g.xf[2]) {
+    for (int k = 0; k < 2; ++k) {
+      const double u = g.xf[3 * k] * path.lo[k] + g.xfe[k], v = g.xf[3 * k] * path.hi[k] + g.xfe[k];
+      lo[k] = std::min(u, v), hi[k] = std::max(u, v);
+    }
+    return;
+  }
+  for (int k = 0; k < 2; ++k) lo[k] = INFINITY, hi[k] = -INFINITY;
+  for (size_t i = 0; i < path.curves.size(); i += 8)
+    for (size_t j = i; j < i + 6; j += 2)
+      for (int k = 0; k < 2; ++k) {
+        const double u = double(g.xf[k]) * path.curves[j] + double(g.xf[k + 2]) * path.curves[j + 1] + g.xfe[k];
+        lo[k] = std::min(lo[k], u), hi[k] = std::max(hi[k], u);
+      }
+}
+
+float outward(double v, bool up) {
+  const float f = float(v);
+  return (up ? f < v : f > v) ? std::nextafter(f, up ? INFINITY : -INFINITY) : f;
+}
+
+}  // namespace
+
+Outline outline_of(std::span<const float> curves) {
+  Outline o{curves, {INFINITY, INFINITY}, {-INFINITY, -INFINITY}};
+  for (size_t i = 0; i < curves.size(); i += 8)
+    for (size_t j = i; j < i + 6; ++j) {
+      o.lo[j % 2] = std::min(o.lo[j % 2], double(curves[j]));
+      o.hi[j % 2] = std::max(o.hi[j % 2], double(curves[j]));
+    }
+  return o;
+}
+
+void cover_card(std::span<CardGlyph> glyphs, std::span<const Outline* const> outlines,
+                std::span<const std::array<double, 16>> clips, uint32_t width, uint32_t height) {
+  std::vector<StepReach> steps;
+  steps.reserve(clips.size());
+  for (const auto& clip : clips) {
+    const StepReach step(clip, width, height);
+    if (step.flat) continue;
+    if (!(step.radius > 0)) return;
+    steps.push_back(step);
+  }
+  if (steps.empty()) return;
+  // Most cards end here, on one bound for all their glyphs per step.
+  Region quads;
+  double spare = INFINITY;
+  for (size_t i = 0; i < glyphs.size(); ++i) {
+    quads.add_quad(glyphs[i]);
+    spare = std::min(spare, slack(glyphs[i], *outlines[i]));
+  }
+  const auto all_safe = [&](const Region& r) { return std::ranges::all_of(steps, [&](auto& s) { return s.safe(r); }); };
+  const bool enough = std::ranges::all_of(steps, [&](const StepReach& s) {
+    double pad[4];
+    return s.pads(quads.lo, quads.hi, pad) && *std::max_element(pad, pad + 4) <= spare;
+  });
+  if (enough && all_safe(quads)) return;
+
+  // One box a glyph, for the furthest displacement at any step. A pixel of a step at which the card is far smaller than
+  // at another is many pixels there, without a limit as a card grows out of nothing in the shutter. Such a step goes
+  // without: it shows the least of the mark, and the box would cost the others the whole frame.
+  constexpr double kFar = 4;  // times the least displacement
+  using Box = std::array<double, 4>;  // lo x, y, hi x, y
+  std::vector<Box> each(steps.size());
+  const auto bound = [&](const double lo[2], const double hi[2], auto&& pads, double most[4]) -> std::optional<Box> {
+    Box least{INFINITY, INFINITY, INFINITY, INFINITY};
+    for (size_t k = 0; k < steps.size(); ++k) {
+      if (!pads(steps[k], each[k].data())) return std::nullopt;
+      for (int e = 0; e < 4; ++e) least[e] = std::min(least[e], each[k][e]);
+    }
+    bool any = false;
+    for (const auto& pad : each) {
+      bool far = false;
+      for (int e = 0; e < 4; ++e) far |= pad[e] > kFar * least[e];
+      if (far) continue;
+      any = true;
+      for (int e = 0; e < 4; ++e) most[e] = std::max(most[e], pad[e]);
+    }
+    if (!any) return std::nullopt;
+    const Box b{outward(lo[0] - most[0], false), outward(lo[1] - most[1], false),
+                outward(hi[0] + most[2], true), outward(hi[1] + most[3], true)};
+    if (!std::ranges::all_of(b, [](double v) { return std::isfinite(v); })) return std::nullopt;
+    return b;
+  };
+  const auto area = [](const Box& b) { return (b[2] - b[0]) * (b[3] - b[1]); };
+  const auto quad_safe = [&](const CardGlyph& g) {
+    Region own;
+    own.add_quad(g);
+    return all_safe(own);
+  };
+  std::vector<Box> boxes(glyphs.size(), Box{});  // in the plane; empty: leave the glyph
+  Region all;
+  for (size_t i = 0; i < glyphs.size(); ++i) {
+    auto& g = glyphs[i];
+    const auto& path = *outlines[i];
+    double lo[2], hi[2], most[4]{};
+    plane_bounds(g, path, lo, hi);
+    if (!(lo[0] < hi[0] && lo[1] < hi[1])) continue;
+    const auto plane = bound(lo, hi, [&](auto& s, double* pad) { return s.pads(lo, hi, pad); }, most);
+    if (!plane) continue;
+    if (*std::max_element(most, most + 4) <= slack(g, path) && quad_safe(g)) continue;
+    // Turned or sheared, a long mark can be thin in its path's axes and
+    // fill the viewport with empty launches in the plane's. Spend the
+    // tighter bound in those axes, and take the smaller box.
+    if (g.xf[1] || g.xf[2]) {
+      double need[4]{};
+      const auto own = bound(path.lo, path.hi, [&](auto& s, double* pad) { return s.path_pads(g, path, lo, hi, pad); }, need);
+      if (own) {
+        const auto& b = *own;
+        const bool room = g.box[0] <= b[0] && g.box[1] <= b[1] && g.box[2] >= b[2] && g.box[3] >= b[3];
+        if (room && quad_safe(g)) continue;
+        const double det = std::abs(double(g.xf[0]) * g.xf[3] - double(g.xf[1]) * g.xf[2]);
+        auto padded = g;
+        for (int e = 0; e < 4; ++e) padded.box[e] = float(b[e]);
+        if (det * area(b) < area(*plane) && quad_safe(padded)) {
+          g = padded;
+          continue;
+        }
+      }
+    }
+    const auto& box = *plane;
+    boxes[i] = box;
+    all.add_plane(box.data(), box.data() + 2);
+  }
+  const bool together = all_safe(all);
+  for (size_t i = 0; i < glyphs.size(); ++i) {
+    const auto& box = boxes[i];
+    if (!(box[0] < box[2])) continue;
+    if (!together) {
+      Region own;
+      own.add_plane(box.data(), box.data() + 2);
+      if (!all_safe(own)) continue;
+    }
+    auto& g = glyphs[i];
+    for (int e = 0; e < 4; ++e) g.box[e] = float(box[e]);
+    g.xf[0] = g.xf[3] = 1;
+    g.xf[1] = g.xf[2] = g.xfe[0] = g.xfe[1] = 0;
+  }
 }
 
 }  // namespace palladion::render::view3d::detail

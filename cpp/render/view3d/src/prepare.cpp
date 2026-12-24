@@ -514,6 +514,54 @@ PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSe
 
 }  // namespace
 
+void detail::cover_cards(PreparedView& p, const scene::FrameDescription& desc, const Pictured& pictured) {
+  if (p.glyphs.empty()) return;
+  // pack_cards appends each outline at its first use, so first uses are
+  // in order. Later instances can refer back.
+  std::vector<size_t> starts;
+  for (const auto& g : p.glyphs)
+    if (const size_t at = size_t(g.loc[0]) * 8; starts.empty() || at > starts.back()) starts.push_back(at);
+  std::vector<Outline> outlines;
+  for (size_t i = 0; i < starts.size(); ++i) {
+    const size_t end = i + 1 < starts.size() ? starts[i + 1] : p.curves.size();
+    outlines.push_back(outline_of(std::span(p.curves).subspan(starts[i], end - starts[i])));
+  }
+  const auto& size = p.steps.front().size;
+  const auto& cams = desc.view->steps;
+  std::vector<M4> views;
+  for (const auto& cam : cams) views.push_back(mul(projection(cam, double(size[0]) / size[1]), of(cam.view_from_world)));
+  std::vector<std::array<double, 16>> clips;
+  std::vector<const Outline*> used;
+  for (const auto& c : p.cards) {
+    const auto& card = desc.scene3->cards[c.draw - p.meshes.size()];
+    // A lit card interpolates world position and reads the handedness
+    // of the path transform, so it keeps its glyphs.
+    if (card.domain != schema::RadiometricDomain::DisplayReferred) continue;
+    clips.clear();
+    const double nearer = pictured ? pictured(uint32_t(c.draw - p.meshes.size())).nearer : 1;
+    for (uint32_t k = 0; k < std::max(views.size(), card.plane.size()); ++k) {
+      auto& clip = clips.emplace_back(mul(at_step(views, k), of(at_step(card.plane, k))).m);  // card_glyph_map's own matrix
+      for (size_t col = 0; col < 4; ++col) clip[4 * col + 2] *= nearer;  // and the depth of its record
+    }
+    const auto glyphs = std::span(p.glyphs).subspan(c.first_glyph, c.glyphs);
+    used.clear();
+    for (const auto& g : glyphs) {
+      const size_t at = size_t(g.loc[0]) * 8;
+      if (used.empty() || used.back()->curves.data() != p.curves.data() + at)
+        used.push_back(&outlines[size_t(std::ranges::lower_bound(starts, at) - starts.begin())]);
+      else
+        used.push_back(used.back());
+    }
+    cover_card(glyphs, used, clips, size[0], size[1]);
+  }
+}
+
+PreparedView detail::prepare_tier1(const scene::FrameDescription& desc, const schema::PresetSettingsT& settings,
+                                   const ResourceFn& resources) {
+  SlugCache shapes(0);
+  return prepare(desc, settings, resources, shapes, {});
+}
+
 namespace {
 // Of a flat object's matrix the inverse of the one that keeps its plane and gives it a thickness: what it says of the
 // points of the plane is the same.
@@ -634,7 +682,9 @@ ShapeCache::~ShapeCache() = default;
 PreparedView prepare_view(const scene::FrameDescription& desc, const schema::PresetSettingsT& settings, const ResourceFn& resources,
                           const Pictured& pictured) {
   SlugCache shapes(0);
-  return prepare(desc, settings, resources, shapes, pictured);
+  auto p = prepare(desc, settings, resources, shapes, pictured);
+  detail::cover_cards(p, desc, pictured);
+  return p;
 }
 
 PreparedView prepare_view(const scene::FrameDescription& desc, const schema::PresetSettingsT& settings,
@@ -643,7 +693,9 @@ PreparedView prepare_view(const scene::FrameDescription& desc, const schema::Pre
   // Retire the previous frame's cold entries here, even if that preparation threw.
   shapes.evict();
   shapes.next_frame();
-  return prepare(desc, settings, resources, shapes, pictured);
+  auto p = prepare(desc, settings, resources, shapes, pictured);
+  detail::cover_cards(p, desc, pictured);
+  return p;
 }
 
 // Depth is the camera's own: along its axis, of its units where the view scales.

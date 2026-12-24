@@ -7,7 +7,7 @@
 
 #include "internal.h"  // production Tier1Pass::Prepared, test only
 #include "palladion/perf/w3d.h"
-#include "palladion/render/view3d/prepare.h"
+#include "../src/card.h"  // the records before card support, which Tier 1 lacks
 #include "palladion/scene/bridge.h"
 
 namespace palladion::render::view3d {
@@ -40,7 +40,6 @@ TEST(View3dCompare, AllPreparedShaderRecordsAndEntitiesMatchTier1) {
   const ResourceFn resources = [&](const ir::Hash& hash) -> std::span<const std::uint8_t> {
     return workload.resources().at(hash);
   };
-  ShapeCache shapes;
   for (auto width : {1920u, 3840u}) {
     const auto height = width * 9 / 16;
     const auto preset = workload.preset(width, height);
@@ -55,7 +54,7 @@ TEST(View3dCompare, AllPreparedShaderRecordsAndEntitiesMatchTier1) {
       ir::Diagnostics diag;
       auto desc = scene::describe_snapshot(snapshot, diag);
       ASSERT_TRUE(desc);
-      const auto actual = prepare_view(*desc, settings, resources, shapes);
+      const auto actual = detail::prepare_tier1(*desc, settings, resources);
       ASSERT_EQ(expected->steps3d, 8u);
       ASSERT_EQ(expected->steps3d, actual.steps3d);
       ASSERT_EQ(expected->draw_count, actual.draw_count);

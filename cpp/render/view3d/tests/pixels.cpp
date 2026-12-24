@@ -19,6 +19,7 @@
 #include "palladion/gpu/testkit.h"
 #include "palladion/gpu/trace.h"
 #include "plane_proxy.h"
+#include "../src/card.h"
 #include "poison.h"
 #include "pressure_graph.h"
 #include "forecast.h"
@@ -348,7 +349,8 @@ void trace_inputs(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Ins
 
 // A private implementation identity: never publish a changed picture
 // under the ordinary view key. Only replace the quad in the CPU upload.
-void register_plane_trial(Registry& r) {
+// `quads`: Tier 1's own, in place of the prepared ones that cover small marks.
+void register_quads(Registry& r, const std::vector<CardGlyph>& quads) {
   exprnodes::ensure_streams_form(r);
   coverage2d::ensure_layer_form(r);
   Registry base = r;
@@ -356,19 +358,17 @@ void register_plane_trial(Registry& r) {
   for (const auto& item : base.implementations()) {
     if (item->kind != "engine.view3d" || item->id != item->group_id()) continue;
     auto copy = *item;
-    copy.id += ".plane";
-    copy.exec.cpu = [prepare = item->exec.cpu](const CpuContext& c) {
+    copy.id += ".tier1";
+    copy.exec.cpu = [prepare = item->exec.cpu, quads](const CpuContext& c) {
       prepare(c);
-      const auto& frame = regions::FrameContext::from(c.frame);
-      const auto& p = frame.producers.view->view3d;
-      auto glyphs = plane_trial::plane_boxes(p, frame.width(), frame.height());
+      const auto& p = regions::FrameContext::from(c.frame).producers.view->view3d;
       // Slot 2 is the stock glyph stream; check the whole source before
       // replacing it so a layout change cannot corrupt a different slot.
       const auto bytes = p.glyphs.size() * sizeof(CardGlyph);
-      if (!glyphs || c.stream.size() <= 2 || c.stream[2].size() != bytes ||
+      if (quads.size() != p.glyphs.size() || c.stream.size() <= 2 || c.stream[2].size() != bytes ||
           std::memcmp(c.stream[2].data(), p.glyphs.data(), bytes) != 0)
-        throw std::logic_error("unexpected affine card trial input");
-      std::memcpy(c.stream[2].data(), glyphs->data(), bytes);
+        throw std::logic_error("unexpected card glyph stream");
+      std::memcpy(c.stream[2].data(), quads.data(), bytes);
     };
     std::string error;
     ASSERT_TRUE(r.add_implementation(copy, &error)) << error;
@@ -496,7 +496,7 @@ struct Cycle {
   bool early_test = false, requested = false;
   bool capture_large = false;
   U group_limit = 0;
-  bool plane_proxy = false;
+  const std::vector<CardGlyph>* quads = nullptr;  // in place of the prepared ones
   bool restrict_views = false;
   bool poison = false, shrink = false;
   bool region_pair = false;
@@ -934,8 +934,8 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   } else if (control) {
     ASSERT_NE(trace, nullptr);
     ASSERT_NO_FATAL_FAILURE(testing::register_undeclared(r));
-  } else if (cycle.plane_proxy) {
-    ASSERT_NO_FATAL_FAILURE(register_plane_trial(r));
+  } else if (cycle.quads) {
+    ASSERT_NO_FATAL_FAILURE(register_quads(r, *cycle.quads));
   } else if (cycle.poison) {
     ASSERT_NO_FATAL_FAILURE(register_poison(r, cycle.shrink));
   } else if (cycle.audit) {
@@ -998,7 +998,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   LocalCapacityTable capacities;
   // A wiring test, not the overflow test. A non-fitting report fails this control.
   std::string impl = view_implementation(d.deviceClass(), counts);
-  if (cycle.plane_proxy) impl += ".plane";
+  if (cycle.quads) impl += ".tier1";
   if (cycle.poison) impl += ".poison";
   if (proxy != breakdown::Proxy::None) {
     // Copy the colour run's forecast to this private implementation.
@@ -1233,10 +1233,15 @@ void check_card_support(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   ShapeCache shapes;
   const auto desc = plane_trial::squares(width, height);
   ASSERT_FALSE(scene::validate_description(*desc, steps).has_errors());
-  for (bool proxy : {false, true}) {
+  schema::PresetSettingsT settings;
+  settings.output_width = width;
+  settings.output_height = height;
+  settings.shutter_steps = steps;
+  const auto tier1 = detail::prepare_tier1(*desc, settings, {}).glyphs;
+  for (bool covered : {false, true}) {
     Result result;
     ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, {}, cache, shapes, {}, result, Fold::Whole,
-                                      Arithmetic::Pinned, false, false, {.plane_proxy = proxy}));
+                                      Arithmetic::Pinned, false, false, {.quads = covered ? nullptr : &tier1}));
     if (trace) continue;
     constexpr U codes[] = {0, 69, 69, 96, 69};
     constexpr bool picked[] = {false, true, false, true, false};
@@ -1246,11 +1251,11 @@ void check_card_support(gpu::Device& d, gpu::trace::TraceDevice* trace) {
         const int x = int(i % width) - int(width / 2) + 8;
         if (x >= 0 && x <= 16 && x % 4 == 0) k = x / 4;
       }
-      const U code = k < 0 ? 0 : proxy ? 96 : codes[k];
-      const U id = k >= 0 && (proxy || picked[k]) ? 42u + U(k) : 0u;
+      const U code = k < 0 ? 0 : covered ? 96 : codes[k];
+      const U id = k >= 0 && (covered || picked[k]) ? 42u + U(k) : 0u;
       if (result.entity[i] != id || result.rgba8[4*i] != code || result.rgba8[4*i+1] != code ||
           result.rgba8[4*i+2] != code || result.rgba8[4*i+3] != 255)
-        FAIL() << "plane=" << proxy << " pixel=" << i << " code=" << U(result.rgba8[4*i])
+        FAIL() << "covered=" << covered << " pixel=" << i << " code=" << U(result.rgba8[4*i])
                << " expected=" << code << " ID=" << result.entity[i] << " expected=" << id;
     }
   }
