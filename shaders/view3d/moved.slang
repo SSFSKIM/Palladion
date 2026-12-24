@@ -25,7 +25,7 @@ struct MovedPush {
     DescriptorHandle<Texture2D<uint2>> k;
     DescriptorHandle<Texture2D<uint2>> s;
     DescriptorHandle<Texture2D<uint>> more;
-    DescriptorHandle<WTexture2D<uint2>> near;  // one over the distance, for an orthographic camera too; and one more than the draw, 0 for none
+    DescriptorHandle<WTexture2D<uint2>> near;  // one over the distance, for an orthographic camera too; and one more than thingOf, 0 for none
     DescriptorHandle<WTexture2D<float2>> motion;
     DescriptorHandle<Texture2DMS<float4>> shapes;  // shape.slang's, where some draw changes its shape
 };
@@ -50,8 +50,14 @@ float2 moved<let shapes : bool>(int2 xy) {
             }
         }
         const uint chunk = (triangle - 1u) >> (g.chunks[0] & 31u);
-        const uint draw = chunk < g.count ? g.chunks[1u + chunk] : g.copies[chunk - g.count].draw;
-        near = uint2(asuint(1.0 / max(away, 1e-6)), draw + 1u);
+        uint draw, thing;
+        if (chunk < g.count) {
+            thing = draw = g.chunks[1u + chunk];
+        } else {
+            const Chunk copy = g.copies[chunk - g.count];
+            draw = copy.draw, thing = thingOf(copy.draw, copy.place);
+        }
+        near = uint2(asuint(1.0 / max(away, 1e-6)), thing + 1u);
         const DrawMotion d = g.draws[draw];
         if (shapes && changes(d)) motion = shapeMotion(g.shapes, xy, drawCode(draw, false));
         else motion = motionOf(d, xy, g.depth.x + ((g.flags & 1u) != 0u ? g.depth.y / away : g.depth.y * away), g.scale);
