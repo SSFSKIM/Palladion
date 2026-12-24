@@ -197,61 +197,97 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
     for (int j = std::max(0, y - 1); j <= std::min(h - 1, y + 1); ++j)
       for (int i = std::max(0, x - 1); i <= std::min(w - 1, x + 1); ++i) f(at(i, j));
   };
-  std::vector<Bend> found(pixels);
+  const bool neighbours = stage.world().neighbours;
+  std::vector<Bend> found(pixels), found_mirrored(neighbours ? pixels : 0);
   rows(h, ask.threads, rays, [&](int y) {
     for (int x = 0; x < w; ++x) {
       if (!near_wanted(x, y)) continue;
       const Classes one;
       Round round(1);
-      if (ask.over.empty()) add(round, one, 0, x, y, 0, ask.least, {.learnt = &found[at(x, y)]});
+      const Stage::Search learn{.learnt = &found[at(x, y)], .learnt_mirrored = neighbours ? &found_mirrored[at(x, y)] : nullptr};
+      if (ask.over.empty()) add(round, one, 0, x, y, 0, ask.least, learn);
       else {
         const Classes classes = classes_of(x, y);
         Round many(classes.share.size());
-        add(many, classes, 0, x, y, 0, ask.least, {.learnt = &found[at(x, y)]});
+        add(many, classes, 0, x, y, 0, ask.least, learn);
       }
     }
   });
-  const auto bend_of = [&](int x, int y) {
+  const auto bend_of = [&](const std::vector<Bend>& learnt, int x, int y) {
     Bend b;
-    around(x, y, [&](std::size_t k) { b.add(found[k]); });
+    if (learnt.empty()) return b;
+    around(x, y, [&](std::size_t k) { b.add(learnt[k]); });
     b.make();
     return b;
   };
   // How many directions to look in from each point: as many more as they, and not the place in the pixel or the lamps,
   // are what makes the points differ, against what each costs in rays.
-  const double lamps = 1.5 * double(stage.world().lamps.size());
-  const double rays_else = 1 + lamps, rays_way = stage.world().neighbours ? 4 + lamps : 2;
-  const auto ways_of = [&](int x, int y, const Bend& bend) -> std::uint32_t {
+  const double rays_else = 1 + 1.5 * double(stage.world().lamps.size()), rays_way = 2;
+  struct Ways {
+    std::uint32_t even = 1, mirrored = 0;
+  };
+  const auto ways_of = [&](int x, int y, const Bend& bend, const Bend& mirrored) -> Ways {
+    Stage::Search::Parts parts;
+    const std::uint64_t rays_before = Stage::rays();
     double parted = 0, all = 0, mean = 0;
     std::uint32_t n = 0;
     const std::uint64_t pixel = mix(mix(ask.seed * 4 + 1) ^ at(x, y));
     for (std::uint32_t i = 0; i < ask.least * 4; ++i, ++n) {
       const Point point(pixel, i);
       const Pair p = point.pair(0);
-      const double l = luminance(instants[instant(point)]->see((x + p.a) / w, (y + p.b) / h, aspect, point, {.ways = 2, .bend = &bend, .parted = &parted}).light);
+      const double l = luminance(instants[instant(point)]->see((x + p.a) / w, (y + p.b) / h, aspect, point, {.ways = 2, .bend = &bend, .parted = &parted, .bend_mirrored = neighbours ? &mirrored : nullptr, .parts = &parts}).light);
       all += l * l, mean += l;
     }
-    parted /= n, mean /= n, all = std::max(0.0, all / n - mean * mean);  // `parted`: the variance of the two ways' mean
+    // `parted`: the variance of the two ways' mean.
+    parted /= n, mean /= n, all = std::max(0.0, all / n - mean * mean), parts.even /= n, parts.mirrored /= n;
+    if (neighbours) {
+      // The two numbers under which the rays times the variance come out least. A mirrored direction's rays are what the
+      // others leave of those counted. What the place in the pixel and the lamps make differ evens out far sooner than by
+      // chance, the points being even in them, and counts for a hundredth.
+      const double rest = 0.01 * std::max(all - parts.even - parts.mirrored, 0.02 * all);
+      const double rays_mirrored = 1 + std::max(1.0, (double(Stage::rays() - rays_before) / n - rays_else - 2) / 2);
+      Ways best;
+      double least = std::numeric_limits<double>::infinity();
+      for (std::uint32_t even = 1; even <= 16; even *= 2)
+        for (std::uint32_t mirrored = 1; mirrored <= 16; mirrored *= 2) {
+          const double cost = (rays_else + rays_way * even + rays_mirrored * mirrored) * (rest + 2 * parts.even / even + 2 * parts.mirrored / mirrored);
+          if (cost < least) least = cost, best = {even, mirrored};
+        }
+      return best;
+    }
     const double rest = std::max(all - parted, 0.02 * all);
-    if (!(parted > 0)) return 1;
+    if (!(parted > 0)) return {};
     const double best = std::sqrt(2 * parted / rest * rays_else / rays_way);
-    return best < 1.5 ? 1 : best < 3 ? 2 : best < 6 ? 4 : best < 12 ? 8 : 16;
+    return {best < 1.5 ? 1u : best < 3 ? 2u : best < 6 ? 4u : best < 12 ? 8u : 16u};
   };
-  std::vector<std::uint32_t> need(pixels, 0), ways(pixels, 1);
+  std::vector<std::uint32_t> need(pixels, 0);
+  std::vector<Ways> ways(pixels);
   rows(h, ask.threads, rays, [&](int y) {
     for (int x = 0; x < w; ++x) {
       if (!near_wanted(x, y)) continue;
-      const Bend bend = bend_of(x, y);
+      const Bend bend = bend_of(found, x, y), mirrored = bend_of(found_mirrored, x, y);
       const Classes classes = classes_of(x, y);
       const bool hidden = !ask.covered && std::all_of(classes.paint.begin(), classes.paint.end(), covers);
-      const std::uint32_t many = ways[at(x, y)] = hidden ? 1 : ways_of(x, y, bend);
+      const auto good = [&](const Round& r) { return largest(judged(r, classes, look).error) <= 0.7 * ask.tolerance; };
+      const auto look_in = [&](Round& r, const Ways& w, std::uint32_t from, std::uint32_t to) {
+        add(r, classes, 2, x, y, from, to, {.ways = w.even, .bend = &bend, .mirrored = w.mirrored, .bend_mirrored = neighbours ? &mirrored : nullptr});
+      };
+      if (neighbours && !hidden && classes.of.empty()) {
+        Round few(classes.share.size());
+        look_in(few, {}, 0, ask.least);
+        if (good(few)) {
+          need[at(x, y)] = std::min(2 * ask.least, ask.most);
+          continue;
+        }
+      }
+      const Ways many = ways[at(x, y)] = hidden ? Ways{} : ways_of(x, y, bend, mirrored);
       Round round(classes.share.size());
       std::uint32_t n = 0;
       // Where the overlay changes, every class has points in every batch.
       for (std::uint32_t next = classes.of.empty() ? ask.least : std::max(ask.least, std::uint32_t(std::bit_ceil(2 * instants.size())));; next *= 2) {
-        add(round, classes, 2, x, y, n, next, {.ways = many, .bend = &bend});
+        look_in(round, many, n, next);
         n = next;
-        if (n >= ask.most || largest(judged(round, classes, look).error) <= 0.7 * ask.tolerance) break;
+        if (n >= ask.most || good(round)) break;
       }
       // The first few to look good enough do so partly by luck, and more of the same cost little where they are few.
       need[at(x, y)] = n <= 16 * ask.least ? std::min(2 * n, ask.most) : n;
@@ -267,8 +303,9 @@ Picture draw_all(std::span<const Stage* const> instants, const Look& look, const
       n *= ask.times;
       const Classes classes = classes_of(x, y);
       Round round(classes.share.size());
-      const Bend bend = bend_of(x, y);
-      add(round, classes, 3, x, y, 0, n, {.ways = ways[at(x, y)], .bend = &bend});
+      const Bend bend = bend_of(found, x, y), mirrored = bend_of(found_mirrored, x, y);
+      const Ways& many = ways[at(x, y)];
+      add(round, classes, 3, x, y, 0, n, {.ways = many.even, .bend = &bend, .mirrored = many.mirrored, .bend_mirrored = neighbours ? &mirrored : nullptr});
       const Value v = judged(round, classes, look);
       Vec light, spread;
       double over_error = 0;

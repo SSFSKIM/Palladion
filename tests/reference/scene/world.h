@@ -222,6 +222,14 @@ class Stage {
     const Bend* bend = nullptr;  // where they go oftener
     Bend* learnt = nullptr;      // takes in where it was found, without a bend
     double* parted = nullptr;    // with two ways: adds the square of half the difference between what the two brought
+    // With World::neighbours the mirrored directions, which cost more, have a number of their own.
+    std::uint32_t mirrored = 0;  // 0: as many as `ways`
+    const Bend* bend_mirrored = nullptr;  // as `bend` and `learnt`, of the lobe's own directions
+    Bend* learnt_mirrored = nullptr;
+    struct Parts {
+      double even = 0, mirrored = 0;  // as `parted`, of each kind of direction
+    };
+    Parts* parts = nullptr;
   };
   /// Of the picture's point (x, y), both 0 to 1 from its top left corner, `aspect` its width over its height.
   Seen see(double x, double y, double aspect, const Point& point, const Search& search) const;

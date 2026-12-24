@@ -344,11 +344,12 @@ Stage::Around Stage::around(const Spot& s, const Vec& way) const {
   double nearest = std::numeric_limits<double>::infinity();
   thread_local std::vector<std::pair<double, double>> thin;  // see-through ones: how far off, how opaque
   thin.clear();
-  walk({s.at, way}, nearest, [&](const Meeting& m, double& r) {
+  // Past the fill's reach it matters only whether anything stands there, and that only for the sky.
+  walk({s.at, way}, skylit_ ? nearest : reach, [&](const Meeting& m, double& r) {
     const Body& b = world_.bodies[m.body];
     if (b.display_referred || own_grain(s, way, m)) return;
     const double o = opacity(b, m);
-    if (o >= 1) nearest = r = m.at;
+    if (o >= 1) nearest = std::min(nearest, m.at), r = filled_ ? std::min(m.at, reach) : 0;
     else if (o > 0 && b.casts_shadows) thin.push_back({m.at, o});
   });
   Around out;
@@ -544,18 +545,19 @@ Vec Stage::shade(const Spot& s, const Point& point, std::uint32_t k, const Searc
     const Around a = around(s, s.way(l));
     return (world_.sky.from(s.frame.out(l)) * a.sky + fill * a.fill) * s.shaded;
   };
+  const std::uint32_t mirrored = search.mirrored ? search.mirrored : search.ways;
   const auto arrives_mirrored = [&](const Vec& l, std::uint32_t pair, std::uint32_t j) {
     if (!others) return arrives(l);
     Vec met;
-    const double through = neighbours(s, s.way(l), point.part(j, search.ways), (pair + 64) << 10, met);
+    const double through = neighbours(s, s.way(l), point.part(j, pair == mirrored_pair ? mirrored : search.ways), (pair + 64) << 10, met);
     return (met + (world_.sky.from(s.frame.out(l)) + fill) * through) * s.shaded;
   };
   // Seen from under its shading normal the lobe's own directions miss most of the light, and the even ones share it.
   const bool odd = s.v.z < kLeastFacing;
-  Vec before;
-  for (std::uint32_t j = 0; j < search.ways; ++j) {
-    Vec found;
-    if ((largest(s.matte) > 0 && open_air) || odd) {
+  Vec before, before_mirrored;
+  for (std::uint32_t j = 0; j < std::max(search.ways, mirrored); ++j) {
+    Vec found, seen;
+    if (j < search.ways && ((largest(s.matte) > 0 && open_air) || odd)) {
       double density = 1;
       Pair p = point.pair(even_pair, j, search.ways);
       if (search.bend) p = (*search.bend)(p, density);
@@ -571,15 +573,24 @@ Vec Stage::shade(const Spot& s, const Point& point, std::uint32_t k, const Searc
       found += light / density;
       if (search.learnt) search.learnt->take(p, luminance(light));
     }
-    const Vec way = s.lobe().direction(s.from, point.pair(mirrored_pair, j, search.ways));
+    double bent = 1;
+    Pair p = point.pair(mirrored_pair, j, mirrored);
+    if (search.bend_mirrored) p = (*search.bend_mirrored)(p, bent);
+    const Vec way = j < mirrored ? s.lobe().direction(s.from, p) : Vec{};
     if (way.z > 0) {
       const double density = s.lobe().density(s.from, way);
       const Vec sent = s.mirrored(way) * ((odd ? share(density, way.z / kPi) : 1) / density);
-      if (largest(sent) > 0) found += sent * arrives_mirrored(way, mirrored_pair, j);
+      if (largest(sent) > 0) seen = sent * arrives_mirrored(way, mirrored_pair, j) / bent;
+      if (search.learnt_mirrored) search.learnt_mirrored->take(p, luminance(seen));
     }
-    out += found / search.ways;
+    if (mirrored != search.ways) out += found / search.ways + seen / mirrored;
+    else found += seen, out += found / search.ways;
     if (search.parted && j == 1) *search.parted += std::pow(luminance(found - before) / 2 * world_.camera.exposure(), 2);
-    before = found;
+    if (search.parts && j == 1) {
+      search.parts->mirrored += std::pow(luminance(seen - before_mirrored) / 2 * world_.camera.exposure(), 2);
+      search.parts->even += std::pow(luminance((found - seen) - (before - before_mirrored)) / 2 * world_.camera.exposure(), 2);
+    }
+    before = found, before_mirrored = seen;
   }
   return out;
 }
