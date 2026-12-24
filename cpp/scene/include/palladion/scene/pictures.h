@@ -32,4 +32,10 @@ void paint_with(Draw2& d, const SoftPaint& paint, const Affine2d& place, const s
 /// or turns by any and scales evenly. A draw of any other is drawn on the frame's own pixels.
 bool reads_kept(const Affine2d& to_frame);
 
+/// Whether a colour of what is drawn may pass white where no sum stops there, as in a layer in the world: a draw, or a group,
+/// that is added to what lies below it, or a brightness above 1, those of the blurred pictures that it shows included. Told from
+/// how it is drawn and not from where, so it may say yes of a picture whose colours all stay below.
+bool may_pass_white(const OverlayStep& step);
+bool may_pass_white(const PictureContent& content);
+
 }  // namespace palladion::scene

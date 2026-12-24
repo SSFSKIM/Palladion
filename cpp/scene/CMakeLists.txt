@@ -57,7 +57,7 @@ function(pld_scene_kit target)
 endfunction()
 pld_test(pld_scene_corpus_test SOURCES tests/corpus_test.cpp tests/reads_test.cpp tests/generators_test.cpp
   tests/opening_test.cpp tests/carry_test.cpp tests/pin_traffic_test.cpp tests/redraw_slot_scene_test.cpp
-  tests/linear_path_scene_test.cpp tests/presence_test.cpp tests/shutter_opening_test.cpp tests/frame_block_test.cpp tests/runs3_test.cpp tests/density_test.cpp tests/still_test.cpp tests/layers_test.cpp tests/time_changes_test.cpp tests/shaders_test.cpp tests/around_test.cpp
+  tests/linear_path_scene_test.cpp tests/presence_test.cpp tests/shutter_opening_test.cpp tests/frame_block_test.cpp tests/runs3_test.cpp tests/density_test.cpp tests/still_test.cpp tests/layers_test.cpp tests/world_test.cpp tests/time_changes_test.cpp tests/shaders_test.cpp tests/around_test.cpp
   DEPS pld_scene pld_scene_key_contract pld_ir_build)
 pld_scene_kit(pld_scene_corpus_test)
 
@@ -90,7 +90,8 @@ endif()
 # route ctest is run by (the release test preset sets the same); a Debug build has it on always.
 # Under the sanitizer a few costly cases run smaller or with the self-check on for one walk
 # (tests/corpus.h, kSanitized).
-set_tests_properties(pld_scene_corpus_test PROPERTIES ENVIRONMENT "PALLADION_SELF_CHECK=1")
+# Its bound is three times what a slow hosted runner took (more than 600 s, 163 on a build host).
+set_tests_properties(pld_scene_corpus_test PROPERTIES ENVIRONMENT "PALLADION_SELF_CHECK=1" TIMEOUT 1800)
 math(EXPR _pld_scene_sparse_last "${_pld_scene_sparse_shards} - 1")
 foreach(i RANGE ${_pld_scene_sparse_last})
   add_test(NAME pld_scene_sparse_test_shard_${i} COMMAND pld_scene_sparse_test --gtest_filter=*)

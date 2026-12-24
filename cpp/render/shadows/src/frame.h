@@ -48,7 +48,7 @@ struct Asked {
   bool whole = false;
 };
 void put_lamps(const scene::FrameDescription&, const Asked&, Frame&);
-void put_points(std::uint32_t shared, Frame&);
+void put_points(Frame&);
 /// Where what is translucent lies: of a frame's casters, by the CPU's data of them.
 void put_glass(const rays::FrameData*, Frame&);
 /// What the casters that light goes through take of it.

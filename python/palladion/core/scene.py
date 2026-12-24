@@ -1211,6 +1211,8 @@ class _Emitter:
         if isinstance(n, N.Camera):
             fb.CameraStart(b)
             fb.CameraAddProjection(b, n.projection)
+            if n.frame_distance != 20:
+                fb.CameraAddFrameDistance(b, float(n.frame_distance))
             return fb.NodeKind.Camera, fb.CameraEnd(b)
         if isinstance(n, N.Glyph):
             alternates = None
@@ -1518,6 +1520,7 @@ class _Emitter:
         prov = self.provenance(n.site)
         item = self.layout_table("LayoutItem", n.layout_item) if n.layout_item else None
         avoid = self.avoid(n) if n.avoid is not None else None
+        world = self.world(n) if n.world else None
         order_by = self.order_by(n) if n.order_by else None
         fb.NodeStart(b)
         fb.NodeAddId(b, 0)
@@ -1548,6 +1551,8 @@ class _Emitter:
             fb.NodeAddMaskKind(b, n.mask_kind)
         if order_by is not None:
             fb.NodeAddOrderBy(b, order_by)
+        if world is not None:
+            fb.NodeAddWorld(b, world)
         return fb.NodeEnd(b)
 
     def order_by(self, n: N.Node) -> int:
@@ -1559,6 +1564,24 @@ class _Emitter:
         for o, behind in reversed(n.order_by):
             fb.CreateOrderBy(self.b, self.node_index[id(o)], fb.OrderSide.Behind if behind else fb.OrderSide.InFront)
         return self.b.EndVector()
+
+    def world(self, n: N.Node) -> int:
+        """Node `n`'s ways to stand before the camera (Node.world)."""
+        b, out = self.b, []
+        for e in n.world:
+            table = self.cue_index if e.moment.kind == fb.TimeAnchorKind.Cue else self.interval_index
+            if e.moment.kind != fb.TimeAnchorKind.SceneStart and id(e.moment.target) not in table:
+                raise SceneInvalid(f"{_named(n)} is laid out at a moment of another scene", n.site)
+            at = 0 if e.moment.kind == fb.TimeAnchorKind.SceneStart else table[id(e.moment.target)]
+            fb.WorldLayerStart(b)
+            fb.WorldLayerAddStands(b, N.STANDS[e.stands])
+            fb.WorldLayerAddLaidOutAt(b, fb.CreateTimeAnchor(b, e.moment.kind, at))
+            fb.WorldLayerAddAsSeen(b, e.as_seen)
+            if tuple(e.anchor) != (0, 0):
+                fb.WorldLayerAddAnchor(b, fb.CreateVec2(b, *map(float, e.anchor)))
+            fb.WorldLayerAddShutter(b, fb.LayerShutter.Blurred if e.blurred else fb.LayerShutter.Sharp)
+            out.append(fb.WorldLayerEnd(b))
+        return self.vector(fb.NodeStartWorldVector, out)
 
     def avoid(self, n: N.Node) -> int:
         """Node `n`'s Avoid: its candidates, its obstacles by node index, its clearance."""
@@ -1854,6 +1877,8 @@ class _Emitter:
         for r in self.graph.reads:
             if id(r.node) not in self.node_index:
                 raise SceneInvalid(self._absent(f"a read, {r!r},", r.node), self._holder_site(r))
+            if r.channel == "place_in" and id(r.frame) not in self.node_index:
+                raise SceneInvalid(self._absent(f"the part of a read, {r!r},", r.frame), self._holder_site(r))
             if r.frame is not None and id(r.frame) not in self.node_index:
                 # its parent, where the author made it so (the root and the camera's group are the scene's)
                 above = all(r.node.parent is not x for x in (None, self.s.root, self.s._view_group))

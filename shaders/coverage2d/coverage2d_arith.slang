@@ -6,8 +6,8 @@
 
 static const uint kOne = 1u << 24;
 
-// a b / 2^24, rounded half up, for a, b <= 2^24. NVIDIA multiplies to 64 bits in one operation (a fifth of the compose
-// kernels' time, L4); elsewhere from 12-bit halves: no partial passes 2^26, so 32-bit products are enough.
+// a b / 2^24, rounded half up, for a <= 2^30, b <= 2^24. NVIDIA multiplies to 64 bits in one operation (a fifth of the compose
+// kernels' time, L4); elsewhere from 12-bit halves: no partial passes 2^31, so 32-bit products are enough.
 uint mulFixed(uint a, uint b) {
     __target_switch {
     case spirv: return uint((uint64_t(a) * uint64_t(b) + (uint64_t(1) << 23)) >> 24);
