@@ -242,7 +242,7 @@ TEST(Slots, NoPassOfTheShutterAsksForOneThatItDoesNotNameOrHave) {
   for (const bool under : {true, false})
     for (const Overlays& o : kOverlayShapes) {
       if (o.moving && !under) continue;  // that one takes a single overlay
-      const auto reg = registry(false, true, o.tiled, 64, under);
+      const auto reg = registry(false, true, o.tiled, {.under = under});
       std::string why;
       const auto pl = Pipelines::warm(*reg, *d, nullptr, &why);
       ASSERT_TRUE(pl) << why;
