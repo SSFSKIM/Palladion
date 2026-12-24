@@ -192,7 +192,7 @@ def _partners(start, end, triangle, face, points: int) -> np.ndarray:
     four = first[(size == 4) & (back == 2)]
     a, b, c, d = (order[four + k] for k in range(4))
     agree = lambda e, f: np.einsum("ij,ij->i", face[triangle[e]], face[triangle[f]])
-    crossed = agree(a, d) + agree(b, c) > agree(a, c) + agree(b, d)
+    crossed = agree(a, d) + agree(b, c) > agree(a, c) + agree(b, d) + 1e-9  # a tie is not left to rounding
     c, d = np.where(crossed, d, c), np.where(crossed, c, d)
     join(a, c)
     join(b, d)
@@ -239,18 +239,31 @@ def _places(points: np.ndarray, near: float) -> np.ndarray:
     return _joined(np.concatenate(one), np.concatenate(other), len(points))[given]
 
 
+def _refuse_flat():
+    refuse('Surface(normals="smooth"): no triangle of the mesh has an area, so none has a normal')
+
+
 def smoothed(positions: np.ndarray, tri: np.ndarray, angle: float) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Normals across every edge whose two triangles turn by at most `angle`: (positions, triangles, normals, source),
     `source` the given vertex each new one came from. Corners that smooth edges join share a normal, the
     mean of their faces' weighted by the corner's angle, which does not depend on how a flat face was cut; a sharper
     edge splits it, and one that has no pair (`_partners`). An edge joins two triangles that name the same vertices, or
-    else, where a seam gives vertices twice, that lie at the same places as nearly as 32 bits say."""
+    else, where a seam gives vertices twice, that lie at the same places as nearly as 32 bits say.
+
+    Compiled where the SDK's build is (cpp/pywire/src/smooth.cpp), the same in all but a normal's last bits; else here."""
+    if (compiled := builder.compiled("smooth_normals")) is not None:
+        made = compiled(np.ascontiguousarray(positions, np.float64), np.ascontiguousarray(tri, np.uint32), angle)
+        if made is None:
+            _refuse_flat()
+        p, t, n, source = made
+        return (np.frombuffer(p).reshape(-1, 3), np.frombuffer(t, np.uint32).reshape(-1, 3), np.frombuffer(n).reshape(-1, 3),
+                np.frombuffer(source, np.uint32))
     near = _near(positions)
     side = positions[np.roll(tri, -1, 1)] - positions[tri]
     tri = tri[(np.abs(side).max(2) > near).all(1)]  # one with two corners in one place is an edge
     face = _faces(positions, tri)
     if not face.any():
-        refuse('Surface(normals="smooth"): no triangle of the mesh has an area, so none has a normal')
+        _refuse_flat()
     count = 3 * len(tri)
     start, end = tri.reshape(-1), np.roll(tri, -1, 1).reshape(-1)
     of, flat = np.repeat(np.arange(len(tri)), 3), _unit(face)
@@ -296,6 +309,7 @@ def smoothed(positions: np.ndarray, tri: np.ndarray, angle: float) -> tuple[np.n
     wide[np.repeat(sliver, 3)] = 0
     total = np.zeros((count, 3))
     np.add.at(total, group, np.repeat(face, 3, 0) * wide[:, None])
+    total[np.abs(total).max(1) <= 1e-9 * np.bincount(group, wide, count)] = 0  # cancelled but for rounding
 
     # A new vertex for each group and vertex given, in the order the triangles first name them.
     given = tri.reshape(-1).astype(np.int64)
