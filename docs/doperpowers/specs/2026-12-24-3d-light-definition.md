@@ -92,6 +92,16 @@ As `C12-cards` states them (2026-12-24). A card's content is evaluated where the
 - *A display-referred card* gives its colour unlit, as display-linear light in `O`, in its order and depth as any surface.
 - Paths of one card tie in depth and lie in paint order.
 
+## Lines and points in space
+
+What is given as a line or a point (its record is being drafted by `C12-lines-3d`), never a mesh, however thin. Root `I4` states the rule, `C12-lines-3d`'s [study](../ledgers/2026-12-25-3d-picture-study-lines.md) its reason; what is marked *(reading)* is `C9`'s and waits for their yes. No picture is judged by it yet.
+
+- **At one instant and one place on the lens** a curve is a strip about its picture, `w` pixels wide where it is asked, by its own width and depth. It is drawn `max(w, 1)` pixels wide, and its light or its cover, whichever it gives, is multiplied by `min(w, 1)`. A point is a round disc, `max(d, 1)` across, multiplied by `min(d, 1)²` *(reading)*. So a thin thing's whole light is what it would be at its own width.
+- **The pixel is the output's.** An exact picture of lines therefore holds for one size, and a finer picture of them brought down to it isn't the same picture.
+- **A place on the widened strip stands for the place on the true one that is as far across it by share:** the edge for the edge, the middle for the middle *(reading)*. What is in the way of it, its depth, its haze and its colour are asked there. So a thread behind a wall's edge is hidden or open as the thread itself is, and nothing jumps where `w` passes 1.
+- **A curve counts once at a place,** whatever its pieces do at a joint. Where one curve crosses itself in the picture it counts at each depth, as two curves would *(reading)*.
+- **Then as everything else:** the light is averaged over the shutter and the lens at each place of the pixel, the look is applied there, and the pixel is the mean of its places. The thinning comes before the look, so a thread eight times as bright as white and a quarter of a pixel wide shows as twice white does. A curve with a share of the shutter of its own is averaged over that share, about the shutter's middle *(reading)*, while what hides it keeps the whole.
+
 ## The lens
 
 As `C4-frame-output` states it (2026-12-24, `c4/world-layers`; no picture is judged by it yet). A perspective camera's `Aperture` is the diameter of its lens in units, 0 for none; `FocusDistance` is how far ahead of the eye it is sharp, along the view's axis, and counts as the near clip where it is less.
