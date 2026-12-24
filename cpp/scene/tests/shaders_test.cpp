@@ -198,7 +198,7 @@ TEST(SceneShaders, ATextureIsTheFrameThatItsFootageStandsAt) {
   const auto screen = s.shader(At::FrameEffect, "Screen", "screen");
   s.shader_texture(screen, "photo", {}, video);
   s.pkg->composition->effects = {screen};
-  span.finish(12);
+  span.finish(40);
   const auto b = eval::test::build(s, [&](ir::PackageBuild& pb) {
     std::map<std::string, std::vector<S::ShaderFieldT>> fields;
     fields["Screen"] = {shader_field("photo", T::Texture)};
@@ -209,8 +209,8 @@ TEST(SceneShaders, ATextureIsTheFrameThatItsFootageStandsAt) {
   const auto& pkg = *b->container->package();
   const auto clip = *ir::footage_of(pkg, *pkg.composition()->nodes()->Get(video)->kind_as_Footage());
   const auto at = frames(*b);
-  ASSERT_EQ(at.size(), 12u);
-  for (std::int64_t f = 0; f < 12; ++f) {
+  ASSERT_EQ(at.size(), 40u);
+  for (std::int64_t f = 0; f < 40; ++f) {
     const ShaderCall& c = *at[std::size_t(f)]->effects.at(0);
     ASSERT_EQ(c.textures.size(), 1u);
     EXPECT_EQ(clip.frame_of(c.textures[0].image), 30 + f / 2) << f;
