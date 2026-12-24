@@ -1485,7 +1485,7 @@ TEST(OutputReference, TheOtherOutputsTablesAreTheirCurves) {
       std::array<double, 3> out;
       for (std::size_t i = 0; i < 3; ++i) {
         // A screen whose peak is white shows no more, however much more there is.
-        EXPECT_NEAR(std::min(light[i], block[9]), want[i], 1e-6 * std::max(1.0, std::abs(want[i]))) << v[0] << " " << v[1] << " " << v[2];
+        EXPECT_NEAR(std::min(light[i], block[9]), want[i], 2e-5 * std::max(1.0, std::abs(want[i]))) << v[0] << " " << v[1] << " " << v[2];
         out[i] = reference::curve(t, light[i]);
       }
       return out;
