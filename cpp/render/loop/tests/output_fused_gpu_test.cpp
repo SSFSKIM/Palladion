@@ -28,7 +28,7 @@ using A = std::uint64_t;
 struct ViewPush {
   A store;
   U width, height, records, pad;
-  A ow, s, edge, depth;
+  A ow, s, edge;
 };
 struct OverlayPush {
   A records;
@@ -102,9 +102,9 @@ std::shared_ptr<const RegistrySnapshot> registry(FusedOutput form, bool tiled) {
     if (linear(o) || planar(o)) f.chain.back().group = surface(kind_of(o)).id;
     EXPECT_TRUE(r.add_fused(std::move(f), &why)) << why;
   }
-  producer(r, "engine.view3d", kY10, "csView", [](RecordContext& c, gpu::PassEncoder* e) {
+  producer(r, "engine.view3d", kStoredView, "csView", [](RecordContext& c, gpu::PassEncoder* e) {
     const auto& u = c.uses[0];
-    const ViewPush p{e->address(u[4]), c.width, c.height, c.width * c.height, 0, e->handle(u[0]), e->handle(u[1]), e->handle(u[2]), e->handle(u[3])};
+    const ViewPush p{e->address(u[3]), c.width, c.height, c.width * c.height, 0, e->handle(u[0]), e->handle(u[1]), e->handle(u[2])};
     e->dispatch(c.pipelines[0], &p, sizeof p, (c.width + 7) / 8, (c.height + 7) / 8);
   });
   if (tiled) {

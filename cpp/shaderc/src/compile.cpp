@@ -238,7 +238,18 @@ class Job {
         }
       }
       const std::string of = full_name(t);
-      constexpr const char* kinds = "a field is float, int, uint, bool, a vector or matrix of them, an array of those, a Tex2D, a Tex2DUint or a Sampler";
+      constexpr const char* kinds = "a field is float, int, uint, bool, a vector or matrix of them, an array of those, a Tex2D, a Tex2DUint, a Sampler, or numbers on a grid: a Field1, Field2 or Field3";
+      if (std::smatch grid; std::regex_match(of, grid, std::regex("(?:shader\\.)?Field([123])<\\s*(float|vector<float,\\s*([234])>)\\s*>"))) {
+        f->type = std::uint8_t(kField1 + (grid[1].str()[0] - '1'));
+        f->size = std::uint8_t(grid[3].matched ? grid[3].str()[0] - '0' : 1);
+        if (elements > 1 || t != v->getType()) {
+          refuse("numbers on a grid are a field of their own, not an array's");
+          continue;
+        }
+        if (v->getUserAttributeCount()) refuse("[Color] and [Range] are not for numbers on a grid: a column of colours arrives as light by itself");
+        out_->fields.push_back(std::move(f));
+        continue;
+      }
       if (of == "DescriptorHandle<Texture2D<vector<float,4>>>" || of == "DescriptorHandle<Texture2D<uint>>" || of == "DescriptorHandle<SamplerState>") {
         f->type = of == "DescriptorHandle<SamplerState>" ? kSampler : of == "DescriptorHandle<Texture2D<uint>>" ? kTextureUint : kTexture;
         if (elements > 1) {

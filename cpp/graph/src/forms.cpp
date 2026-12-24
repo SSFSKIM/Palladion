@@ -21,6 +21,10 @@ void register_engine_forms(Registry& r) {
                tex("depth", gpu::Format::R32Float), store},
               "roundHalf",
               false});
+  r.add_form({kStoredView,
+              {tex("ow", gpu::Format::RGBA16Float), tex("s", gpu::Format::RGBA16Float), tex("edge", gpu::Format::R32Uint), store},
+              "roundHalf",
+              false});
   r.add_form({kIds, {tex("entity", gpu::Format::R32Uint)}, "", false});
 }
 
