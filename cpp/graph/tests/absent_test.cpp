@@ -120,10 +120,10 @@ std::unique_ptr<Made> make(const Parts& w, Graph g, const Tuning& tuning = {},
 }
 Graph one(const Parts& w) { return chain(*w.snapshot(), {{"t.part", seed(1)}}); }
 
-/// An instance's print less what the fragment's own numbering puts in it (a slot's key, a judged point's index) and the
-/// lines that name what is absent: its units, reservations, slots and their bytes, segments, lists, passes, uses and runs.
+/// An instance's print less what the fragment's own numbering puts in it (a slot's key, a judged point's index, a pass
+/// template's) and the lines that name what is absent: its units, reservations, slots and their bytes, segments, lists, passes, uses and runs.
 std::string shape(const Instance& in) {
-  static const std::regex numbering(" key \\d+| point \\d+"), absent("work \\d+ node \\d+ absent:[^\\n]*\\n");
+  static const std::regex numbering(" key \\d+| point \\d+|, pass \\d+"), absent("work \\d+ node \\d+ absent:[^\\n]*\\n");
   return std::regex_replace(std::regex_replace(in.print(), absent, ""), numbering, "");
 }
 
