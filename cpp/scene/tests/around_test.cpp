@@ -67,7 +67,6 @@ std::vector<std::shared_ptr<const FrameDescription>> all(const std::shared_ptr<c
   return out;
 }
 
-// Of a scene that rests, one key view, whatever else its frames show.
 TEST(SceneAround, ASkyThatCastsNoShadowsIsDarkenedOnlyBesideAFill) {
   for (const bool filled : {false, true}) {
     Room r;
@@ -82,6 +81,7 @@ TEST(SceneAround, ASkyThatCastsNoShadowsIsDarkenedOnlyBesideAFill) {
   }
 }
 
+// Of a scene that rests, one key view, whatever else its frames show.
 TEST(SceneAround, ARestIsLitOnce) {
   Room s;
   const auto o = s.open(200);

@@ -279,8 +279,8 @@ TEST(Lights, ASkyThatCastsNoShadowsIsWholeUnlessTheSceneHasAFill) {
       if (filled) continue;
       const S::SkyValue& sky = *t.sky()->values()->Get(0);
       EXPECT_EQ(of(sky.overhead()), (Floats{0.8f, 1.24f, 2}));
-      if (kind == K::Sky) EXPECT_EQ(of(sky.horizon()), (Floats{1.44f, 1.68f, 2})), EXPECT_EQ(of(sky.ground()), (Floats{0.2f, 0.4f, 0.6f}));
-      else EXPECT_EQ(of(sky.ground()), of(sky.overhead()));
+      EXPECT_EQ(of(sky.horizon()), (kind == K::Sky ? Floats{1.44f, 1.68f, 2} : Floats{0.8f, 1.24f, 2}));
+      EXPECT_EQ(of(sky.ground()), (kind == K::Sky ? Floats{0.2f, 0.4f, 0.6f} : Floats{0.8f, 1.24f, 2}));
     }
 }
 
