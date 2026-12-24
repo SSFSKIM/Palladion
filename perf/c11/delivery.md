@@ -77,7 +77,7 @@ test of the renderer against an independent visual reference.
 
 Earlier check 20261215-131122-c11-pilot-d427306-8465 stopped before
 rendering on the load left by the build. It contributes no time.
-Reproduce with the [collection commands](README.md#one-paired-revision)
+Reproduce with the [collection commands](trials.md#one-paired-revision)
 from those gate records. The collected observations digests, in order:
 
 - `c41a3e69d88c952f90e7cf722cc91e034189f5c090e141669215ebc79d57e555`

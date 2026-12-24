@@ -11,7 +11,7 @@ have made the same choices. [Full screen and limits](#what-transferred).
 This is a **development stress test** of two intentionally simple forecasts,
 not an independent production holdout. [Inputs](inputs.json) are an untimed
 Linux CPU check of every original and revision at `ff98fed29`:
-4,425 positions per version across the four [targeted shots](../confidence.md).
+4,425 positions per version across the four [targeted shots](#what-transferred).
 [Forecast](forecast.json) was frozen before the first validation on
 2026-12-16 (SHA-256 `ec5c0d69eb615b03045621a894c2f5cb542768432dd2e32c2c61e6eb712f4d8e`).
 Only recap and physics were initially booked. No averaging over missing
@@ -123,7 +123,7 @@ temporal summaries. The extracts preserve run IDs and hashes, not the
 original videos or the full gate records; they cannot recertify isolation
 or rerun the decoder.
 
-The first two shots plus the [prior campaign](../confidence.md) covered
+The first two shots plus the [prior campaign](../delivery.md) covered
 99.7 of 770.4 development seconds (12.9%) from four math and illustration
 originals. The [native 3D follow-up](#native-3d-follow-up-cube_shell)
 and [mixed scene](#mixed-scene-validation-and-two-rejected-timings)
@@ -208,7 +208,7 @@ It still cost 1.810–2.034 seconds extra across the two mirrored blocks,
 **30.9% more time** by the paired estimates. The original and edit
 read back 2.845 and 0.622 GB to write the cache, respectively.
 
-The [stage breakdown](../README.md#one-paired-revision) shows where
+The [stage breakdown](../trials.md#one-paired-revision) shows where
 to investigate. Each row is an arithmetic mean over four takes, seconds
 per file. Only these disjoint client intervals sum to file wall time
 (before rounding). The encode request includes rendering, cache work

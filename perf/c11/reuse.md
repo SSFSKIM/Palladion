@@ -7,7 +7,7 @@ redraw (state present, reuse disabled) answer different questions.
 
 ## Elapsed comparison
 
-Use [the ordinary plan and report](README.md#adding-a-producer). For
+Use [the ordinary plan and report](trials.md#adding-a-producer). For
 example, a case that supports both schedules can name these fields:
 
 ```json

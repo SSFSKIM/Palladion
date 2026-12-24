@@ -330,6 +330,18 @@ def families(record):
     return out
 
 
+def spread(record, size="1920x1080"):
+    """confidence.md's: how far a family's figure hangs on which shots are in it."""
+    out = ["| Seconds for five minutes | All its shots | Its quickest shot | Its slowest | Without any one of them |", "|---|---:|---:|---:|---:|"]
+    five = lambda rows: 18000*sum(mean(m["seconds"] for m in r["masters"]) for r in rows)/sum(r["masters"][0]["frames"] for r in rows)
+    for family in AIMS:
+        rows = [r for n, r in record["sizes"][size].items() if record["shots"][n]["family"] == family and five_minutes(r)]
+        if len(rows) > 1:
+            each, less = sorted(map(five_minutes, rows)), sorted(five([r for r in rows if r is not one]) for one in rows)
+            out.append(f"| {family}, {len(rows)} shots | {five(rows):.0f} | {each[0]:.0f} | {each[-1]:.0f} | {less[0]:.0f} to {less[-1]:.0f} |")
+    return out
+
+
 def held(record, family):
     """What a family's unseen shots would take at 1080p with as many repeated pictures as the library's, if a repeated one cost nothing."""
     s = score(record, "1920x1080")[family]

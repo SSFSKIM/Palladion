@@ -200,3 +200,17 @@ def test_the_forty_eighths_page_says_what_its_records_hold():
     assert all(max(m["seconds"] for m in r["masters"]) < 1.04*min(m["seconds"] for m in r["masters"]) for size in later["sizes"].values() for r in size.values())
     starts = [(unseen.script(judged["sizes"]["1920x1080"][n][k]), unseen.script(r[k])) for n, r in later["sizes"]["1920x1080"].items() if n != "ivt" for k in ("nothing", "changed")]
     assert all(b < 1.02*a for a, b in starts)
+
+
+def test_the_confidence_page_says_how_far_the_unseen_shots_spread():
+    first, later = (json.loads((unseen.SETS/"1"/f"{n}.json").read_text()) for n in ("reading", "reading-48"))
+    raw = unseen.SETS.with_name("confidence.md").read_text()
+    assert "\n".join(unseen.spread(later)) in raw
+    small = unseen.score(first, "1920x1080")
+    off = [small[f]["seconds"]/float(unseen.AIMS[f]["library"]) for f in ("mathematics", "science", "illustrated film")]
+    assert f"took {min(off):.0f} to {max(off):.0f} times what our library's shots" in " ".join(raw.split())
+    five = lambda size, n: unseen.five_minutes(later["sizes"][size][n])
+    larger = [five("3840x2160", n)/five("1920x1080", n) for n in later["shots"]]
+    assert f"{min(larger):.1f} to {max(larger):.1f} times among the thirteen" in raw
+    apart = sorted(p[-1]/p[0]-1 for p in first["passes"].values())
+    assert len(apart) == 12 and apart[-3] < .1 and f"{100*apart[-2]:.0f} and {apart[-1]:.0%} apart" in raw
