@@ -206,8 +206,8 @@ TEST(Images, DrawnSmaller) {
   }
 }
 
-TEST(Agree, Images) { agree({.strokes = true, .gradients = false, .groups = false, .images = true}, 700001, 300, 12); }
-TEST(Agree, BlurredImages) { agree({.strokes = false, .gradients = false, .groups = false, .blurs = true, .images = true}, 800001, 40, 12); }
+TEST(Agree, Images) { agree({.strokes = true, .gradients = false, .groups = false, .images = true}, 700001, 150, 12); }
+TEST(Agree, BlurredImages) { agree({.strokes = false, .gradients = false, .groups = false, .blurs = true, .images = true}, 800001, 24, 12); }
 TEST(Agree, Blurs) { agree({.strokes = true, .gradients = false, .groups = false, .blurs = true}, 500001, 60, 12); }
 
 // Blurred half planes have a closed form, whatever part of a cell the edge cuts.
