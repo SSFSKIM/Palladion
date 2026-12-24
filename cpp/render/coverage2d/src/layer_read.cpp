@@ -24,13 +24,13 @@ std::vector<uint32_t> LayerView::table() const {
 }
 
 namespace {
-// The mean over [a, a + r) of a line of cells, 1 < r <= 2, a >= -1: which cells it lies in, and of the last how much.
+// The mean over [a, a + r) of a line of cells, 1 < r < 3: which cells it lies in, and of the last how much.
 struct Span {
   int first, last;
   float s, e;  // where it begins in the first, and ends in the last
 };
 Span span_of(float a, float r) {
-  const float b = a + r, c0 = std::floor(a), c1 = std::min(std::floor(b), float(LAYER_TILE));
+  const float b = a + r, c0 = std::floor(a), c1 = std::min(std::floor(b), c0 + 3.f);
   return {int(c0), int(c1), a - c0, b - c1};
 }
 float over(float v);
@@ -52,7 +52,7 @@ Four mean_of(const Four* c, const Span& in, float per) {
   for (size_t i = 0; i < 4; ++i) {
     const float head = c[2][i] - held_to(c[0][i], c[1][i], c[2][i], c[3][i], c[4][i], in.s);
     const float tail = held_to(c[n][i], c[n + 1][i], c[n + 2][i], c[n + 3][i], c[n + 4][i], in.e);
-    out[i] = ((n > 1 ? head + c[3][i] : head) + tail) * per;
+    out[i] = ((n > 1 ? n > 2 ? (head + c[3][i]) + c[4][i] : head + c[3][i] : head) + tail) * per;
   }
   return out;
 }
@@ -107,11 +107,12 @@ std::array<float, 4> LayerView::at(int x, int y) const {
     const auto cell = [&](int cx, int cy, size_t i) { return float(w[4 + (cy + LAYER_BORDER) * LAYER_PITCH + cx + LAYER_BORDER] >> (8 * i) & 255); };
     const float r = real(LAYER_WIDE);
     if (!place[LAYER_TURNED]) {
+      const auto inside = [](int c) { return std::clamp(c, -LAYER_BORDER, LAYER_TILE + LAYER_BORDER - 1); };
       const Span u = span_of(qx - .5f * r, r), n = span_of(qy - .5f * real(LAYER_REACH), real(LAYER_REACH));
-      std::array<Four, 7> rows, row;
+      std::array<Four, 8> rows, row;
       for (int b = n.first - 2; b <= n.last + 2; ++b) {
         for (int a = u.first - 2; a <= u.last + 2; ++a)
-          for (size_t i = 0; i < 4; ++i) row[size_t(a - u.first + 2)][i] = cell(a, b, i);
+          for (size_t i = 0; i < 4; ++i) row[size_t(a - u.first + 2)][i] = cell(inside(a), inside(b), i);
         rows[size_t(b - n.first + 2)] = mean_of(row.data(), u, real(LAYER_PER));
       }
       v = mean_of(rows.data(), n, real(LAYER_REACH + 1));

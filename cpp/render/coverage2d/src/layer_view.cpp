@@ -16,9 +16,9 @@
 
 namespace palladion::render::coverage2d {
 
-float layer_cells(double rest, double zoom, bool turned) {
+float layer_cells(double rest, double zoom, bool fine) {
   if (!(rest > 0 && zoom > 0 && std::isfinite(rest) && std::isfinite(zoom))) throw std::invalid_argument("coverage2d: a layer without a size");
-  const int step = int(std::ceil(2 * std::log2(zoom) - 1e-6)) + (turned ? 2 : 1);  // the slack: a zoom of a step is that step
+  const int step = int(std::ceil(2 * std::log2(zoom) - 1e-6)) + (fine ? 2 : 1);  // the slack: a zoom of a step is that step
   return float(rest * std::ldexp(step & 1 ? 1.4142135623730951 : 1., step >> 1));
 }
 
@@ -249,7 +249,8 @@ Seen seen_content(const std::shared_ptr<const scene::PictureContent>& content, c
   const std::array<double, 2> size{even ? both : scale, even ? both : other};
   // Turned: more than .003 of a cell at a pixel's corner.
   const bool turned = std::min(std::fabs(m[0]), std::fabs(m[1])) > 1e-3 * scale;
-  const std::array<float, 2> k{layer_cells(rest, size[0] / rest, turned), layer_cells(rest, size[1] / rest, turned)};
+  const bool fine = turned || int64_t(width) * height <= kFineFrame;
+  const std::array<float, 2> k{layer_cells(rest, size[0] / rest, fine), layer_cells(rest, size[1] / rest, fine)};
   const Affine2d to_cells = after({k[0], 0, 0, -double(k[1]), 0, 0}, *back);  // a pixel's place in cells
   const Box seen = mapped(to_cells, {0, 0, double(width), double(height)});
   constexpr double kPart = LAYER_TILE * LAYER_PART;
@@ -286,7 +287,7 @@ Seen seen_content(const std::shared_ptr<const scene::PictureContent>& content, c
     const auto put = [&](size_t at, double v) { w[at] = std::bit_cast<uint32_t>(float(std::fabs(v) < 0x1p-60 ? 0 : v)); };
     const Affine2d& t = to_cells;
     const std::array<double, 2> across_{double(k[0]) / size[0], double(k[1]) / size[1]};
-    const std::array<double, 2> r{turned ? std::max(2., across_[0]) : std::min(2., across_[0]), turned ? std::max(2., across_[1]) : std::min(2., across_[1])};
+    const std::array<double, 2> r{turned ? std::max(2., across_[0]) : across_[0], turned ? std::max(2., across_[1]) : across_[1]};
     for (size_t i = 0; i < 2; ++i) {
       put(LAYER_TURN + i, t[i]), put(LAYER_TURN + 2 + i, t[i + 2]);
       put(LAYER_FROM + i, .5 * (t[i] + t[i + 2]) + t[i + 4] - double(range[i]) * kPart);

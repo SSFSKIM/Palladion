@@ -80,6 +80,22 @@ TEST(Layers, OneIsNearItsContentWhereverItLies) {
   EXPECT_LT(worst.mean, .05);
 }
 
+// A frame of more pixels reads fewer cells for each, of the same ladder.
+TEST(Layers, ALargeFrameTakesFewerCellsAPixel) {
+  for (const double zoom : {.3, .5, 1., 1.2, std::numbers::sqrt2, 2., 5.1}) {
+    const double fine = layer_cells(1, zoom) / zoom, few = layer_cells(1, zoom, false) / zoom;
+    EXPECT_GE(fine, 2 - 1e-5), EXPECT_LT(fine, 2.8285);
+    EXPECT_NEAR(few, fine / std::numbers::sqrt2, 1e-5);
+  }
+  KeptScenes make(5);
+  const auto c = make.content(90, 6, true, false);
+  const int W = 2880, H = 1620;
+  const auto frame = [&](bool kept) { return KeptScenes::frame({KeptScenes::layer(c, KeptScenes::even(1, 0, false, .37, 0), 1, 1, 1, kept)}, W, H); };
+  const Drawn got = draw(frame(true), W, H);
+  EXPECT_EQ(got.views, 1u);
+  EXPECT_LT(apart(got.overlay, draw(frame(false), W, H).overlay).rms, .5);
+}
+
 // Whose edges lie along its cells, and which slides by less than a cell a frame: no edge of it breathes.
 TEST(Layers, AnEdgeAlongTheCellsIsExactWhereverItLies) {
   std::vector<scene::Draw2> draws;
