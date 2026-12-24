@@ -307,6 +307,12 @@ class Item:
         animation decides from the rest of the timeline it decides in
         `Animation._plan(compiler)`, which the compile asks after this."""
 
+    def _said(self) -> list:
+        """What it says of its objects that is no value of progress, from the moment it starts:
+        `(what, object, value)`, where `what` is "z_index", "visible", "order" ("front", "back", "last": in
+        front if it is on screen already, or `("under", another)` and `("over", another)`) or "foreground" (whether it is in it)."""
+        return self.__dict__.get("_says", ())
+
     def _members_needed(self) -> list:
         """The handles this item needs drawn by their members in this export: an equation
         or text it reveals or lags glyph by glyph. The hand-over declares each, and every

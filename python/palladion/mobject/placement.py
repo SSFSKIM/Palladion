@@ -30,7 +30,7 @@ from palladion.theme import constants as C
 from palladion.theme.default import current_theme
 
 from . import manim_math as mm
-from . import plain_reads
+from . import at_line, plain_reads
 from .frame import Placed, add, affine_vector, inverse, less, mul, taken_in, turned
 from .membership import (item_group, item_group_above, keeps_shape, member_read, members_now, owner_of, reachable,
                          scene_affine, scene_linear, to_scene)
@@ -102,6 +102,7 @@ class Placement:
     def __init_subclass__(cls, **kwargs) -> None:
         super().__init_subclass__(**kwargs)
         plain_reads.install(cls)  # a subclass's own read is recorded as `Placement`'s are
+        at_line.install(cls)
 
     # -- what reads reduce ---------------------------------------------------------------
     def _plain_points(self) -> np.ndarray | None:
@@ -1127,6 +1128,7 @@ class Placement:
 
 
 plain_reads.install(Placement)
+at_line.install(Placement)
 
 
 def put(h) -> None:

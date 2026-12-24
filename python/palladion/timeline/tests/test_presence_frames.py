@@ -135,14 +135,17 @@ def test_a_fade_of_what_was_never_on_draws_nothing(pld_ir) -> None:
 
 
 # -- the copies a fade and a replacement draw ----------------------------------------------------
-def test_a_fade_copy_keeps_its_own_z_index(pld_ir) -> None:
-    """The copy of a target at z_index 0 draws below a source at z_index 2 all through."""
+@pytest.mark.parametrize("said", [False, True])
+def test_a_fade_copy_takes_its_sources_z_index_and_keeps_its_own(said, pld_ir) -> None:
+    """The target comes in over its source at z_index 2; one whose script gave it a z_index of 0 draws below."""
     s = TL.Scene(fps=FPS)
     a, b = P.Square(key="a").set_z_index(2), P.Circle(key="b")
+    if said:
+        b.set_z_index(0)
     s.add(a)
     s.timeline = TL.Sequential(P.FadeTransform(a, b, key="f"))
     got = keys(pld_ir, s, range(11))
-    assert all(got[f] == ["f.target.0", "a"] for f in range(1, 10)), got
+    assert all(got[f] == (["f.target.0", "a"] if said else ["a", "f.target.0"]) for f in range(1, 10)), got
     assert got[10] == ["b"]
 
 

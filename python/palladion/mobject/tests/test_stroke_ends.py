@@ -154,10 +154,12 @@ def test_they_hold_for_the_whole_film():
         limb.live.set_joint_type("round")
     s = P.Scene(fps=30)
     s.play(P.FadeIn(limb))
-    with pytest.raises(DiagnosticError, match=r"set_cap_style\(\.\.\.\) edits the base.*give cap_style= where"):
+    with pytest.raises(NotImplementedError, match=r"^set_cap_style\(\.\.\.\) gives <Line> another cap_style after a play: .*: give cap_style= where"):
         limb.set_cap_style("round")
-    with pytest.raises(DiagnosticError, match=r"`\.joint_type = \.\.\.` edits the base"):
+    with pytest.raises(NotImplementedError, match=r"another joint_type after a play: .*: give joint_type= where"):
         limb.joint_type = "round"
+    with pytest.raises(NotImplementedError, match=r"^match_style\(\.\.\.\) gives <Line> another cap_style after a play: .* give cap_style= where"):
+        limb.match_style(P.Line(cap_style="round"))
     s, other = P.Scene(fps=30), P.Line()
     s.add(other.add_updater(lambda m: m.set_cap_style("round")))
     s.play(P.Wait(1))
