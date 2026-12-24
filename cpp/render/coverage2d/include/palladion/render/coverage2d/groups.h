@@ -82,6 +82,7 @@ struct LevelEnd {
   float opacity;
   uint32_t blend;
   MaskKind mask;  // how its mask is read, where it has one in the tile
+  bool above;     // Paints::above
 };
 
 // A step's groups with what folding and the walk need of them. Groups come in
@@ -113,7 +114,7 @@ struct GroupTable {
   uint32_t paint_of(uint32_t draw, uint32_t taken) const { return taken ? paint[draw] + taken - 1 : draw; }
   uint32_t end_of(uint32_t group, uint32_t taken) const { return end[group] + taken; }
 };
-GroupTable group_table(std::span<const Group> groups, uint32_t draws);
+GroupTable group_table(std::span<const Group> groups, uint32_t draws, bool above = false);
 // Adds the further paints to those of the draws.
 void add_paints(const GroupTable& table, std::vector<Paint>& paints);
 

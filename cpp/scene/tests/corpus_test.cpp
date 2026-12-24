@@ -1815,9 +1815,10 @@ TEST(SceneCorpus, LampsASkyAndAFillThatMoveWithinTheShutter) {
   f.automatic = true;
   f.mean_color = std::make_unique<S::Vec3>(0.5, 0.4, 0.3);
   f.area = 12;
+  f.middle = std::make_unique<S::Vec3>(0.5, 0, 1), f.reach = 2;
   s.pkg->composition->look = S::Look::Vivid;
   span.finish(24);
-  auto built = build(s, {}, true);
+  auto built = build(s);
   ASSERT_TRUE(built);
   expect_same("lamps", *built);
 }
@@ -2690,7 +2691,7 @@ TEST(SceneCorpus, LightThatIsNotFiniteIsRefusedWithOneMessage) {
     s.mesh(0);
     light(s);
     span.finish(frames);
-    auto built = build(s, {}, true);
+    auto built = build(s);
     ASSERT_TRUE(built) << name;
     const auto results = expect_same(name, *built);
     ASSERT_FALSE(results.empty()) << name;
@@ -2735,7 +2736,7 @@ TEST(SceneCorpus, APaintWhoseColourIsNoNumberIsRefused) {
     const E t = s.b.time(), none = t / t;
     with(s, n, s.stop_list({{0, {1, 1, 0}}, {1, {1, 0, 0}, 0}}), {none.id, none.id, none.id});
     span.finish(3);
-    auto built = build(s, {}, true);
+    auto built = build(s);
     ASSERT_TRUE(built) << name;
     ir::Diagnostics d;
     const auto o = OpenedScene::open(built->file, d);

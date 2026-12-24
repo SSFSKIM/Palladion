@@ -43,7 +43,10 @@ class ValueTracker(Mobject):
         if _IN_CALL and (call := CALL.get()) is not None:  # a baked call: its own write first, else the source's
             return call.tracked(self)
         node = self.node
-        return tuple(node.read("value", i) for i in range(type(node).value.components))
+        reads = node.__dict__.get("_tracked")  # a scene asks for them thousands of times
+        if reads is None or reads[0].owner.node is not node:  # none yet, or those of the node this one is a copy of
+            reads = node._tracked = tuple([node.read("value", i) for i in range(type(node).value.components)])
+        return reads
 
     def _set_tracked(self, components: tuple) -> None:
         from .handle import _guard_edit

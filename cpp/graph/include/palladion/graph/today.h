@@ -124,9 +124,11 @@ Params package_params(const scene::ShaderCall& call, const ShaderPasses& passes)
 
 /// Whether a description's shutter is one that `two_views` looks up in two views, as far as the graph tells.
 bool looked_up(const scene::FrameDescription& d, const TodayRoots& roots);
-/// What an overlay step reads: its engine.layer2d nodes, in the order that its paints name them, and the runs that it is cut
+/// What an overlay step reads: its engine.layer2d nodes, in the order that its paints name them, or the engine.parts2d that
+/// make all of them for this frame alone (coverage2d::StepLayers::makers), and the runs that it is cut
 /// into, each a step of draws with layers of its own (coverage2d::layered_steps).
 struct LayeredStep {
+  bool alone = false;  // engine.parts2d
   std::vector<Params> layers;
   struct Run {
     ir::Hash step;
@@ -135,13 +137,33 @@ struct LayeredStep {
   std::vector<Run> runs;
 };
 
+/// What the layers in the world read (cpp/render/world2d, whose kinds these are): engine.world2d lays them down as light,
+/// behind all that is flat; engine.lens2d blurs a kept picture, and engine.lens2d.drawn one of those that the frame's
+/// engine.layers2d draws; engine.over2d lays the overlay on the world's picture.
+inline constexpr char kWorld2d[] = "engine.world2d", kLens2d[] = "engine.lens2d", kLens2dDrawn[] = "engine.lens2d.drawn", kOver2d[] = "engine.over2d";
+struct WorldInputs {
+  ir::Hash hash;               // of all the layers: where they lie, and how they are laid down
+  std::vector<Params> layers;  // the parts of kept pictures that are read as they are (engine.layer2d)
+  struct Copy {
+    Params params;
+    std::vector<Params> layers;  // what it is made from,
+    bool drawn = false;          // or it is a picture drawn for the frame
+  };
+  std::vector<Copy> copies;
+  std::optional<Params> drawn;  // of the engine.layers2d that draws those that change; and what they read
+  std::vector<Params> drawn_layers;
+};
+
 /// Today's graph of a description, with the roots asked for. What the package's shaders do to the frame comes after the
 /// composite, in the description's order, and the picture is the last one's. `layered`: by overlay step; none: no kept
 /// layer is read. `pictures`: the engine.layer2d nodes of the pictures of cards that the 3D view of a description of one
-/// 3D step reads, and `drawn` the parameters of the engine.cards2d that draws the rest of them, which comes after. Without
-/// `passes` every shader runs once, which changes no hash.
+/// 3D step reads, and `drawn` the parameters of the engine.cards2d that draws the rest of them, which comes after. `world`:
+/// of a description with layers in the world, which is refused without; its frame has no 3D, and one overlay for the whole
+/// shutter. Such a frame has no engine.composite: engine.world2d takes the background's place, and engine.over2d the
+/// composite's, where the overlay draws anything. Without `passes` every
+/// shader runs once, which changes no hash.
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots = {},
                         std::span<const LayeredStep> layered = {}, std::span<const Params> pictures = {},
-                        const Params* drawn = nullptr, const PassesOf& passes = {});
+                        const Params* drawn = nullptr, const PassesOf& passes = {}, const WorldInputs* world = nullptr);
 
 }  // namespace palladion::graph

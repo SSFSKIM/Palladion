@@ -31,6 +31,9 @@ struct Member {
   StreamsLayout layout;      // of its streams alone
   std::uint64_t offset = 0;  // the bytes before them in the product
   bool again = false;        // an earlier member of the group is the same surface: these are its streams
+  // It holds the number that the colour of the member before it follows (SurfaceValue::Formula), as its x, at the same
+  // places, and is no surface itself: only a surface with such a colour has it, and the two are a group.
+  bool value = false;
 };
 struct Group {
   std::vector<Member> members;  // in the draws' order
@@ -50,6 +53,13 @@ inline bool fits_layout(const scene::Kernel& k) {
 /// Whether the draw is a formula's with a grid: one without shows nothing, and nothing evaluates it.
 inline bool evaluated(const scene::Draw3& d) { return d.kind == scene::Draw3::Kind::Kernel && d.kernel.u_samples && d.kernel.v_samples; }
 
+/// Whether its colour follows a number that is one more output of its kernel.
+inline bool numbered(const scene::Draw3& d) { return evaluated(d) && d.color_by && d.color_by->value == schema::SurfaceValue::Formula; }
+/// What a member of a group evaluates of its draw's kernel.
+inline std::vector<std::uint32_t> outputs_of(const scene::Draw3& d, const Member& m) {
+  return m.value ? std::vector<std::uint32_t>(3, d.color_by->output) : d.kernel.outputs;
+}
+
 /// Whether the evaluation reads the same of both, bit for bit: copies of an object in several places do.
 inline bool same_surface(const scene::Kernel& a, const scene::Kernel& b) {
   return a.kernel == b.kernel && a.outputs == b.outputs && a.u_samples == b.u_samples && a.v_samples == b.v_samples &&
@@ -64,9 +74,16 @@ inline std::vector<Group> groups_of(const scene::Scene3& s) {
   std::size_t open[2] = {kNone, kNone};  // the group that still takes surfaces with leaves, and without
   std::unordered_multimap<std::size_t, std::pair<std::size_t, Member>> placed;  // the small ones, by what tells most apart
   const auto put = [&](std::uint32_t i, const scene::Kernel& k) {
-    Member m{i};
+    Member m;
+    m.draw = i;
     std::uint64_t bytes = 4;
     if (fits_layout(k)) m.layout = streams_layout(k.u_samples, k.v_samples, leaf_steps(k)), bytes = m.layout.bytes();
+    if (m.layout.count && numbered(s.draw(i))) {
+      Member number = m;
+      number.offset = bytes, number.value = true;
+      out.push_back({{m, number}, 2 * bytes});
+      return;
+    }
     if (!m.layout.count || bytes >= kAloneBytes) {
       out.push_back({{m}, bytes});
       return;
@@ -115,7 +132,7 @@ inline ir::Hash group_hash(const scene::Scene3& s, const Group& g) {
     put(k.kernel.bytes);
     const std::uint32_t counts[] = {std::uint32_t(k.outputs.size()), k.u_samples, k.v_samples, k.leaf_count, std::uint32_t(k.params.size())};
     put(counts);
-    put(k.outputs);
+    put(outputs_of(s.draw(m.draw), m));
     put(k.domain);
     put(k.params);
   }

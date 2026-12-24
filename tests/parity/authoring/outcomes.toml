@@ -73,79 +73,79 @@ text = "builds"
 
 
 [AddTextLetterByLetter]
-arrow = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+arrow = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-axes = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+axes = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-brace = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+brace = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-dashed = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+dashed = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-equation = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+equation = {builds = "pixels"}
 
-"flex layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+"flex layout" = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-graph = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+graph = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-"grid layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+"grid layout" = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-group = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+group = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-"group with text" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+"group with text" = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-letter = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+letter = "builds"
 
-number = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+number = "builds"
 
-part = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+part = "builds"
 
-shape = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+shape = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-surface = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+surface = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-table = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+table = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-text = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+text = {builds = "pixels"}
 
-"world group" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+"world group" = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
 
 [AddTextWordByWord]
-arrow = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+arrow = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-axes = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+axes = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-brace = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+brace = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-dashed = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+dashed = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-equation = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+equation = "builds"
 
-"flex layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+"flex layout" = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-graph = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+graph = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-"grid layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+"grid layout" = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-group = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+group = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-"group with text" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+"group with text" = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-letter = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+letter = "no-op"
 
-number = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+number = {gap = "V5", why = "a number is one word, which comes whole; the release shows its digits one by one", saw = "no effect"}
 
-part = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+part = "no-op"
 
-shape = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+shape = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-surface = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+surface = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-table = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+table = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-text = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+text = "no-op"
 
-"world group" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+"world group" = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
 
 [ApplyComplexFunction]
@@ -1479,41 +1479,41 @@ text = "builds"
 
 
 [RemoveTextLetterByLetter]
-arrow = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+arrow = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-axes = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+axes = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-brace = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+brace = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-dashed = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+dashed = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-equation = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+equation = "builds"
 
-"flex layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+"flex layout" = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-graph = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+graph = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-"grid layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+"grid layout" = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-group = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+group = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-"group with text" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+"group with text" = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-letter = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+letter = {gap = "V5", why = "one letter goes when the play ends", saw = "no effect"}
 
-number = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+number = "builds"
 
-part = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+part = "builds"
 
-shape = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+shape = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-surface = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+surface = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-table = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+table = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-text = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+text = "builds"
 
-"world group" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+"world group" = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
 
 [ReplacementTransform]
@@ -2239,41 +2239,41 @@ text = {manim = "AssertionError"}
 
 
 [TypeWithCursor]
-arrow = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+arrow = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-axes = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+axes = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-brace = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+brace = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-dashed = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+dashed = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-equation = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+equation = "builds"
 
-"flex layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+"flex layout" = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
 graph = {manim = "IndexError"}
 
-"grid layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+"grid layout" = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-group = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+group = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-"group with text" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+"group with text" = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
 letter = {manim = "IndexError"}
 
-number = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+number = "builds"
 
-part = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+part = "builds"
 
 shape = {manim = "IndexError"}
 
-surface = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+surface = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-table = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+table = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-text = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+text = "builds"
 
-"world group" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+"world group" = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
 
 [Uncreate]
@@ -2315,41 +2315,41 @@ text = "builds"
 
 
 [UntypeWithCursor]
-arrow = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+arrow = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-axes = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+axes = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-brace = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+brace = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-dashed = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+dashed = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-equation = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+equation = "builds"
 
-"flex layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+"flex layout" = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
 graph = {manim = "IndexError"}
 
-"grid layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+"grid layout" = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-group = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+group = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-"group with text" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+"group with text" = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
 letter = {manim = "IndexError"}
 
-number = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+number = "builds"
 
-part = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+part = "builds"
 
 shape = {manim = "IndexError"}
 
-surface = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+surface = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-table = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+table = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
-text = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+text = "builds"
 
-"world group" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+"world group" = {gap = "V5", why = "it types letters, and the subject draws something else: refused with what to write", saw = "NotImplementedError"}
 
 
 [Unwrite]

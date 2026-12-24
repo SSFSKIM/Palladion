@@ -18,6 +18,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "palladion/gpu/gpu.h"
@@ -36,6 +37,7 @@ namespace palladion::daemon::jobs::detail {
 // What the frames of one 2D function are drawn with, and of one form of motion blur: plain steps, or two views of what
 // moves in 3D with a lookup (render/view3d/shutter.h). Each has an epoch of its own, so their frames never share a key.
 struct Drawing {
+  using Name = std::tuple<std::string, bool, bool>;  // the function's, two_views, and whether with what draws layers in the world
   bool two_views = false;
   std::shared_ptr<const graph::RegistrySnapshot> registry;  // every scene's part, which names the frames' epoch
   std::shared_ptr<const graph::RegistrySnapshot> plain;     // with no formula's kernels: a scene's that has none
@@ -51,6 +53,7 @@ class Presence {
   void enter(bool video);
   void leave(bool video);
   std::uint32_t videos() const { return videos_; }
+  std::uint32_t pictures() const { return pictures_; }
   // Alone at once, or not at all: from outside, or from a request (`inside`), which stays in.
   bool try_alone(bool inside);
   // From outside: alone once those in it have left, or not at all where one of them makes a video.
@@ -71,6 +74,7 @@ class Presence {
   std::mutex m_;
   std::condition_variable cv_;
   std::uint32_t in_ = 0, wanted_ = 0;
+  std::atomic<std::uint32_t> pictures_{0};
   std::atomic<std::uint32_t> videos_{0};  // one that is out for a moment is one still
   bool alone_ = false;
 };
@@ -83,7 +87,7 @@ struct LoopGpu {
   std::atomic<const char*> held{nullptr};  // the job that the load guard may hold back, which the log then names
 
   std::mutex m;  // what is below: each of it is stable once made, but for a thread that is alone
-  std::map<std::pair<std::string, bool>, Drawing> drawings;  // by the function's name and two_views, each made when first asked for
+  std::map<Drawing::Name, Drawing> drawings;  // each made when first asked for
   std::mutex threads_use;
   std::unique_ptr<render::tier0::ThreadPool> threads;  // for a job's own work on a picture (picture_path.h), under the one above
   std::unique_ptr<render::loop::Engine> engine;
@@ -136,6 +140,7 @@ class LoopRequest {
     std::shared_ptr<const graph::ResolvedPreset> preset, flat;  // the latter as PackageSource has it
     std::shared_ptr<const graph::Pipelines> pipelines;
     ir::Hash epoch;  // the request's, or that of a package's shaders
+    render::source::Kept kept = render::source::Kept::None;  // `blur`'s
   };
   // `brought`: by every scene it draws (render/source's brought_by and join).
   Making make(const render::source::Brought& brought);
@@ -161,7 +166,7 @@ class LoopRequest {
 
  private:
   std::shared_ptr<const graph::ResolvedPreset> preset_on(const graph::RegistrySnapshot&, bool flat = false) const;
-  std::shared_ptr<const graph::Pipelines> pipelines() const;
+  std::shared_ptr<const graph::Pipelines> pipelines(bool world = false) const;
   Laps* const laps_;
   const bool draws_3d_;
   const std::uint64_t errors_;
@@ -177,6 +182,7 @@ class Running {
   explicit Running(LoopRequest& by) : engine(by.engine()), by_(by) {}
   ~Running();
   render::loop::JobId add(render::loop::EngineJob job);
+  void extend(render::loop::JobId, std::uint32_t had, render::loop::StreamMore);  // its first stream, which had so many positions
   void wait();    // until the last job has ended
   void settle();  // until nothing of any is left: ends the daemon where that does not come
   // Throws where this job did not end well, or the last one where none is named. A LoopRefusal where it asked for what the
