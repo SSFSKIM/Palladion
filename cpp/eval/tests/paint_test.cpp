@@ -330,13 +330,13 @@ TEST(Forms, LightsTakeTheSurfacesColour) {
   const auto light_of = [](double c) { return c <= .04045 ? c / 12.92 : std::pow((c + .055) / 1.055, 2.4); };
   const auto code_of = [](double v) { return v <= .0031308 ? 12.92 * v : 1.055 * std::pow(v, 1 / 2.4) - .055; };
   const std::array<double, 3> own{0.1, 0.3, 0.05}, lamp_colour{1, 0.8, 0.6}, shade{0.3, 0.25, 0.45};
-  for (const int kind : {0, 1, 2, 3}) {  // one colour, one that lets through, a gradient, the same under a light that is no number
+  for (const int kind : {0, 1, 2, 3}) {  // one colour, one that lets through, a gradient, the same with a mark that is no number
     Package s;
     const auto n = square(s, 0);
     const E zero = s.b.constant(0), one = s.b.constant(1);
     const auto lamp = s.form_lamp({1, 1, 1});
     s.base(lamp, P::FillColor, constant({lamp_colour[0], lamp_colour[1], lamp_colour[2]}));
-    const auto paint = s.form_paint(s.form({zero.id, zero.id, zero.id, one.id}, {S::FormPieceT{}}), own);
+    const auto paint = s.form_paint(s.form({(kind == 3 ? sqrt(s.b.time() - 1.0) : zero).id, zero.id, zero.id, one.id}, {S::FormPieceT{}}), own);
     s.base(paint, P::Shade, constant({shade[0], shade[1], shade[2]}));
     if (kind == 1) s.base(paint, P::Opacity, constant({0.5}));
     const auto light = s.form_light(paint, lamp, s.stop_list({{0, {1, 1, 1}, 0.75}, {1, {1, 1, 1}, 0}}));
@@ -344,7 +344,6 @@ TEST(Forms, LightsTakeTheSurfacesColour) {
     l.on_base = true, l.strength = 2, l.power = 1.5, l.sheen = 0.1;
     auto& p = *s.pkg->composition->nodes[paint]->kind.AsFormPaint();
     p.shade_sheen = 0.2;
-    if (kind == 3) s.base(light, P::LightAt, expr({sqrt(s.b.time() - 1.0).id}));
     if (kind >= 2) {
       p.base = std::make_unique<S::PaintUseT>();
       p.base->node = s.gradient<Linear>(s.stop_list(red_to_blue()), {0, 0, 0}, {1, 0, 0});
