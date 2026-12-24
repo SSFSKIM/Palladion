@@ -136,6 +136,43 @@ def test_a_typeset_morph_builds_through_the_daemon(case, release, pld_ir, tmp_pa
             assert ev.style(node, last)[:3] == pytest.approx((1.0, 1.0, 1.0))
 
 
+@pytest.mark.parametrize("back", [False, True])
+def test_a_number_that_follows_a_value_changes_from_and_into_what_it_shows(back, release, pld_ir, tmp_path) -> None:
+    """Its slots that show nothing (a sign, digits of larger numbers) come out of points, and go into points."""
+    from palladion import DecimalNumber, MathTex, ReplacementTransform, ValueTracker
+
+    v, word = ValueTracker(3.14), MathTex("ab")
+    number = DecimalNumber(v.value)
+    a, b = (word, number) if back else (number, word)
+    scene = Scene(fps=30)
+    scene.add(a, v)
+    scene.timeline = Sequential(Wait(1 / 30), ReplacementTransform(a, b), Wait(2 / 30))
+    ev = _run(scene, tmp_path, pld_ir)
+
+    def shown(frame) -> list:
+        return sorted(tuple(box[:4]) for box, _ in golden.look(ev, frame) if box[2] - box[0] > .01)
+
+    at, change = (31, 30) if back else (0, 1)
+    assert len(shown(at)) == (4 if not back else len(shown(at + 1)))
+    for box in shown(change):
+        assert min(np.abs(np.subtract(box, x)).max() for x in shown(at)) < .02
+
+
+def test_a_label_goes_to_where_a_number_that_follows_a_value_will_stand(release, pld_ir, tmp_path) -> None:
+    from palladion import DOWN, RIGHT, UP, DecimalNumber, MathTex, ReplacementTransform, Square, ValueTracker
+
+    v, word, label = ValueTracker(3.14), MathTex("ab"), Square(.2, key="label")
+    number = DecimalNumber(v.value).move_to((2, 1, 0))
+    scene = Scene(fps=30)
+    scene.add(word, v, label.shift(2 * DOWN))
+    scene.play(ReplacementTransform(word, number), label.animate.next_to(number, RIGHT))
+    scene.play(label.animate.shift(UP))
+    ev = _run(scene, tmp_path, pld_ir)
+    x = ev.prop("label", "translation", 30)[0]
+    digits = [box[2] for box, _ in golden.look(ev, 30) if box[2] - box[0] > .01 and box[2] < x - .11]
+    assert len(digits) == 4 and x - .1 - max(digits) == pytest.approx(.25, abs=1e-6)
+
+
 _AFTER_WRITE = golden.load("v5_transform_after_write_typeset")
 _COPIES = [c for c in _AFTER_WRITE if c["steps"][-1][2] == "TransformFromCopy"]
 _S08 = [c for c in _AFTER_WRITE if c["name"].startswith("S08")]

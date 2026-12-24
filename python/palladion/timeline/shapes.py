@@ -53,6 +53,7 @@ _SHARED = frozenset((*PAINT, "trim_start", "trim_end", "dash_offset", "geometry"
 _GOES_WITH = frozenset((*PLACING, "opacity"))  # and what is drawn beside a leaf has from the leaf that holds it
 _PAINTS = (N.LinearGradient, N.RadialGradient, N.StopList, N.GradientStop)  # what a leaf's gradient is made of, under it
 NOWHERE = 1e-9  # a way shorter than this is none
+_FAR = 1e9  # the edge of a box that has nothing in it
 
 
 class ShapeOrder(DiagnosticError, NotImplementedError):
@@ -462,12 +463,10 @@ class Shapes:
     @staticmethod
     def own(node) -> int | None:
         """The value of `choice` by which `node` shows what it draws by itself; None where that one follows a value."""
-        got = N.own_drawing(node)
-        if got is None:
-            base = node.base("choice")
-            if isinstance(base, (int, float)) and not node.clips("choice"):
-                return int(base)
-        return got
+        got, base = N.own_drawing(node), node.base("choice")
+        if isinstance(base, Expr):  # a digit's slot, which may show nothing
+            return None
+        return int(base) if got is None and not node.clips("choice") else got
 
     def drawing(self, node, item) -> int | None:
         """The value of `choice` by which `node` shows what it draws when `item` begins (None: whatever it holds)."""
@@ -616,10 +615,13 @@ class Shapes:
             if e.op != X.Op.Read or not r.captured or not r.channel.endswith("_box") or r.drawing is not None:
                 return None
             its = [n for n in _subtree(r.node) if isinstance(n, N.DRAWS)]
-            found = [next((s for s in self._on_its_way(by, during) for p in s[0].pairs if p.node is n), None) for n in its]
-            own = [(n, s) for n, s in zip(its, found, strict=True) if s is None or any(p.own and p.node is n for p in s[0].pairs)]
-            shapes = {id(s): s for _, s in own}
-            if len(shapes) != 1 or (one := own[0][1]) is None or any(self.own(n) is None for n, _ in own):
+            ways, own, shapes = self._on_its_way(by, during), [], {}
+            for n in its:
+                way = next((w for w in ways if n in w[0].hidden or any(p.node is n for p in w[0].pairs)), None)
+                if way is None or n in way[0].hidden or any(p.own and p.node is n for p in way[0].pairs):
+                    own.append(n)
+                    shapes[id(way)] = way
+            if len(shapes) != 1 or (one := next(iter(shapes.values()))) is None:
                 return None
             (shape, later), d = one, r.component % 3
             went = 0.0
@@ -630,8 +632,8 @@ class Shapes:
                 x, y = shape.apart
                 went = -(u * x - v * y) if d == 0 else -(u * y + v * x)
             pick = X.minimum if r.component < 3 else X.maximum
-            return reduce(pick, [n.read_box(r.channel.removesuffix("_box"), r.component, captured=True, frame=r.frame,
-                                            drawing=self.own(n)) for n, _ in own]) - went
+            which = r.channel.removesuffix("_box")
+            return reduce(pick, [_edge(n, which, r.component, True, self.own(n), r.frame) for n in own]) - went
 
         return tuple(X.replace_leaves(values, leaf)) if any(isinstance(v, Expr) for v in values) else values
 
@@ -1070,8 +1072,8 @@ class Shapes:
     def _middle(self, leaves, item, captured: bool) -> tuple:
         out = []
         for d in (0, 1):
-            lo, hi = (reduce(pick, [n.read_box("anchor", d + side, captured=captured, drawing=self.drawing(n, item))
-                                    for _, n in leaves]) for pick, side in ((X.minimum, 0), (X.maximum, 3)))
+            lo, hi = (reduce(pick, [_edge(n, "anchor", d + side, captured, self.drawing(n, item)) for _, n in leaves])
+                      for pick, side in ((X.minimum, 0), (X.maximum, 3)))
             out.append((lo + hi) * 0.5)
         return tuple(out)
 
@@ -1271,15 +1273,15 @@ class Shapes:
             for n in _subtree(r.node):
                 if not isinstance(n, N.DRAWS) or id(n) in others:
                     continue
-                bound = edge(n, r)
+                bound = itself(n, r)
                 for p in self._of.get(id(n), ()):
                     share = p.shape.at(p.shape.moving, p.index)
                     if p.beside is not None:
                         share = X.minimum(X.maximum(share if p.source.faded else 1.0 - share, 0.0), 1.0)
-                        near = edge(p.beside, r)
+                        near = itself(p.beside, r)
                         bound = X.where(share <= 0.0, near, X.where(share >= 1.0, bound, near * (1.0 - share) + bound * share))
                     elif not p.own:  # before it is there, what it comes out of
-                        bound = X.where(p.shape.moving > 0.0, bound, edge(p.leaves[-1], r))
+                        bound = X.where(p.shape.moving > 0.0, bound, itself(p.leaves[-1], r))
                 out.append(bound)
             return reduce(pick, out)
 
@@ -1292,6 +1294,10 @@ class Shapes:
             more = [n for k, n in parts.items() if k in reach and not any(x is y for x in _above(n) for y in carriers)
                     and (r.frame is None or any(x is r.frame for x in _above(n)))] if r.node is carriers[0] else []
             return others, more
+
+        def itself(n, r):
+            """The edge of `n`'s box, without what a change of shape draws beside it, which has one of its own."""
+            return alone(n, r) if any(id(x) in self._of for x in n.children) and self.own(n) is not None else edge(n, r)
 
         def alone(n, r):
             """The edge of the box of what `n` draws itself, whichever outline that is."""
@@ -1365,6 +1371,16 @@ def _comes_back(clip) -> bool:
     except (LookupError, TypeError, ValueError, AttributeError, ArithmeticError):  # it reads what no number stands for
         return False
     return all(abs(a - b) < NOWHERE for a, b in zip(end, cur))
+
+
+def _edge(n, which: str, i: int, captured: bool, k: int | None, frame=None):
+    """A side of the box of drawing `k` of `n`; None: of the one its `choice` picks, without what is drawn under `n`."""
+    if k is not None or not n.children:
+        return n.read_box(which, i, captured=captured, frame=frame, drawing=k)
+    shows, out = n.read("choice", captured=captured), _FAR if i < 3 else -_FAR  # a digit's slot
+    for k in range(isinstance(n, N.PathSwitch), len(n.alternates) + 1):
+        out = X.where(X.eq(shows, float(k)), n.read_box(which, i, captured=captured, frame=frame, drawing=k), out)
+    return out
 
 
 def _subtree(node) -> list:
