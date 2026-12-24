@@ -5,12 +5,14 @@ written out."""
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
 from palladion import (Add, AnimationGroup, Circle, Dot, FadeIn, FadeOut, FadeTransform, Indicate, LaggedStart,
                        ReplacementTransform, Square, Star, Succession, TransformFromCopy, TransformMatchingShapes,
-                       Triangle, VGroup)
+                       Triangle, VGroup, Wait)
 from palladion.animation.tests.golden import Evaluated
+from palladion.animation.tests.ink import ink
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.rate import smooth
 from palladion.timeline import Parallel, Scene, Sequential
@@ -26,24 +28,43 @@ def _refused(build, cls, code: str, match: str, item):
     return e
 
 
-def test_two_changes_into_one_object_at_once_name_the_two_forms_that_build() -> None:
+def test_a_copy_and_another_change_into_one_object_at_once_name_the_two_forms_that_build() -> None:
     from palladion.timeline.shapes import ShapeOrder
 
     def case(change, how: str):
         s = Scene(fps=30)
         a, b, t = Square(), Dot(), Star()
         s.add(a, b)
-        first, second = ReplacementTransform(a, t), change(b, t.copy() if how == "a copy" else t)
+        first, second = change(a, t), TransformFromCopy(b, t.copy() if how == "a copy" else t)
         s.timeline = Sequential(Sequential(first, second) if how == "later" else Parallel(first, second))
         return s, second
 
     for change in (ReplacementTransform, TransformFromCopy):
         s, item = case(change, "at once")
         _refused(s.to_wire, ShapeOrder, "MANIM_FORM_UNSUPPORTED",
-                 rf"ReplacementTransform at .* and {change.__name__} at .* begin at once and both change the shape of "
+                 rf"{change.__name__} at .* and TransformFromCopy at .* begin at once and both change the shape of "
                  r"Star.*Start one of them later, or change a copy", item)
         for how in ("later", "a copy"):
             case(change, how)[0].to_wire()
+
+
+def test_two_objects_become_one(pld_ir, tmp_path) -> None:
+    """`play(ReplacementTransform(a, t), ReplacementTransform(b, t))`: each goes its way to the star as
+    if the other had a star of its own, and at the end one star stands there."""
+    films = []
+    for name in ("one", "two"):
+        s = Scene(fps=30)
+        a, b, t = Square().shift((-3, 0, 0)), Dot().shift((3, 0, 0)), Star().shift((0, 2, 0))
+        s.add(a, b)
+        s.timeline = Sequential(Parallel(ReplacementTransform(a, t),
+                                         ReplacementTransform(b, t if name == "one" else t.copy())), Wait(0.5))
+        films.append(Evaluated(pld_ir.exe, s, tmp_path, name=name))
+    for f in range(46):
+        one, two = (ink(ev, f) for ev in films)
+        assert (len(one), len(two)) == ((2, 2) if f < 30 else (1, 2)), f
+        for (_, p, paint), (_, q, other) in zip(one, two):
+            np.testing.assert_allclose(p, q, atol=1e-9, err_msg=f"frame {f}")
+            np.testing.assert_allclose(paint, other, atol=1e-9, err_msg=f"frame {f}")
 
 
 def test_an_animation_of_an_object_never_on_screen_names_add_which_builds() -> None:
