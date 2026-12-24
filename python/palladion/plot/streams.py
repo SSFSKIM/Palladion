@@ -27,7 +27,8 @@ from palladion.timeline.animation import Change
 
 from ._values import varies
 
-_FAR = .25  # how far a point goes in one step at most: where the field is swift it is asked more often
+_TURN = .6  # how much of a speed changes in one step at most: where it changes more the steps are smaller
+_FINEST = 256  # how many times smaller at most
 _CLOSE = .003  # how near a line's curves lie to the way that was found
 _ONE_COLOR = .02  # of the colours' range: what a line has less of is one colour
 
@@ -69,18 +70,18 @@ class StreamLines(KeyedGroup):
             raise ValueError("StreamLines needs a colour at least, and a magnitude_range that rises")
         noise = y_range[2] / 2 if noise_factor is None else noise_factor
         places = np.array([(x, y) for _ in range(n_repeats) for x in xs for y in ys], dtype=float)
-        ways = _Ways(_Field(func), places + noise * (np.random.default_rng(0).random(places.shape) - .5), dt,
-                     math.ceil(virtual_time / (2 * dt)), (xs[0] - padding, xs[-1] + padding, ys[0] - padding, ys[-1] + padding))
+        starts = places + noise * (np.random.default_rng(0).random(places.shape) - .5)
+        box = xs[0] - padding, xs[-1] + padding, ys[0] - padding, ys[-1] + padding
         self._times: list[float] = []  # how long a point takes along each line, in seconds of the field
-        curves = ways.curves(max_anchors_per_line - 1)
-        for i in ways.lines.tolist():
-            its = slice(0, ways.counts[i] + 1)
-            values = np.hypot(*ways.speeds[i, its].T) if color_scheme is None else np.array(
-                [float(color_scheme(np.array([u, v, 0.0]))) for u, v in ways.speeds[i, its]])
+        for i, line, time in sorted(_lines(_Field(func), starts, 2 * dt, math.ceil(virtual_time / (2 * dt)), box, max_anchors_per_line - 1),
+                                    key=lambda found: found[0]):
+            curves, places, speeds = line
+            values = np.hypot(*speeds.T) if color_scheme is None else np.array(
+                [float(color_scheme(np.array([u, v, 0.0]))) for u, v in speeds])
             line = VMobject(stroke_width=stroke_width, stroke_opacity=opacity, key=self.child_key(f"line.{i}"))
-            line.set_anchors_and_handles(*curves[i])
-            line.set_stroke(color=_paint(ways.places[i, its], (values - low) / (high - low), colors))
-            self._times.append(float(ways.counts[i]) * ways.h)
+            line.set_anchors_and_handles(*curves)
+            line.set_stroke(color=_paint(places, (values - low) / (high - low), colors))
+            self._times.append(time)
             self.add(line)
         if not self._times:
             raise ValueError("StreamLines: the field is 0 at every place of the grid, so nothing moves")
@@ -116,27 +117,34 @@ class StreamLines(KeyedGroup):
         how = since, warm_up, flow_speed, time_width, rate_func
         if not at_line.plays(self, lambda: at_line._followed(self, "_flows", how, {}, False)):
             self._flows(*how)
-        self._flow = flow_speed, time_width
+        self._flow = how
         return self
 
-    def _flows(self, since, warm_up: bool, speed: float, width: float, rate) -> None:
-        now = X.time() if since is None else X.time(since=since)
-        for line, time, begins in zip(self._submobjects, self._times, np.random.default_rng(2).random(len(self._times)), strict=True):
-            turns = now * (speed / (time * (1 + width))) + float(-begins if warm_up else begins)
-            along = turns - X.floor(turns)
-            along = (along if rate is None else rate(along)) * (1 + width)
-            if warm_up:
-                along = X.where(turns < 0, 0.0, along)
-            line.node.trim_start = X.maximum(along - width, 0.0)
-            line.node.trim_end = X.minimum(along, 1.0)
+    def _flows(self, *how) -> None:
+        width = how[3]
+        for line, along in zip(self._submobjects, self._along(*how), strict=True):
+            along = along(_clock(how[0]))
+            line.node.trim_start, line.node.trim_end = X.maximum(along - width, 0.0), X.minimum(along, 1.0)
+
+    def _along(self, _, warm_up: bool, speed: float, width: float, rate) -> list:
+        """For each line, how far its sliver has come at a moment of the flow, in lengths of the line, of which it goes `1 + width`."""
+        def of(time: float, begins: float):
+            def along(now):
+                turns = now * (speed / (time * (1 + width))) + (-begins if warm_up else begins)
+                share = turns - X.floor(turns)
+                share = (share if rate is None else rate(share)) * (1 + width)
+                return X.where(turns < 0, 0.0, share) if warm_up else share
+            return along
+
+        return [of(*x) for x in zip(self._times, np.random.default_rng(2).random(len(self._times)).tolist(), strict=True)]
 
     def end_animation(self, **kwargs):
         """An animation that ends the flow: each sliver goes on to the end of its line, and then the line is drawn, as fast as the flow
         went and slower towards its end."""
         if self._flow is None:
             raise ValueError("end_animation() ends a flow, and start_animation() has not begun one")
-        flow, self._flow = self._flow, None
-        return _FlowEnds(self, *flow, **kwargs)
+        how, self._flow = self._flow, None
+        return _FlowEnds(self, how, **kwargs)
 
     def __repr__(self) -> str:
         return f"StreamLines({len(self._submobjects)} lines)"
@@ -153,45 +161,44 @@ _ONCE = {
 }
 
 
+def _clock(since):
+    """The seconds since the flow began."""
+    return X.time() if since is None else X.time(since=since)
+
+
 class _FlowEnds(ManimAnimation):
     """The end of a flow (`StreamLines.end_animation`)."""
 
-    _takes_over = True
     _NO_LAG = "each of its lines ends when its sliver has passed, one after another already"
 
-    def __init__(self, lines: StreamLines, speed: float, width: float, **kwargs):
-        self._speed, self._width = speed, width
-        slowest = max(lines._times)
-        self._whole = slowest * (1 + width + math.pi / 2) / speed
+    def __init__(self, lines: StreamLines, how: tuple, **kwargs):
+        self._how = how
+        _, _, speed, width, _ = how
+        self._whole = max(lines._times) * (1 + width + math.pi / 2) / speed
         super().__init__(lines, run_time=kwargs.pop("run_time", self._whole), suspend_mobject_updating=False, rate_func=_as_it_goes,
                          **kwargs)
 
     def _set_up(self) -> list:
-        return [(line.node, time) for line, time in zip(self.mobjects[0]._submobjects, self.mobjects[0]._times, strict=True)]
+        lines = self.mobjects[0]
+        return list(zip([m.node for m in lines._submobjects], lines._times, lines._along(*self._how), strict=True))
+
+    def _plan(self, compiler) -> None:
+        for change in self.changes():  # what they go by from here on: they are whole when it is over
+            compiler.bindings.say(self, change.node, change.prop, change.value(None, None))
 
     def changes(self) -> list[Change]:
-        w, out = self._width, []
-        for node, time in self._ready():
-            begun = [node.read(p, captured=True) for p in ("trim_start", "trim_end")]
-            # How far its sliver has come, in lengths of the line, of which it goes 1 + w; one that has not begun counts as past.
-            along = X.where(begun[1] >= 1.0, begun[0] + w, X.where(begun[1] <= 0.0, 1 + w, begun[1]))
-
-            def lengths(p, along=along, time=time):
-                """How far it goes on, and how far the line is drawn after that."""
-                gone = p * (self._whole * self._speed / time)
-                left = 1 + w - along
-                drawn = X.minimum(X.maximum(gone - left, 0.0), math.pi / 2)
-                return along + gone, X.sin(drawn), gone < left
-
-            def start(p, cur, lengths=lengths):
-                at, _, passing = lengths(p)
-                return (X.where(passing, X.maximum(at - w, 0.0), 0.0),)
-
-            def end(p, cur, lengths=lengths):
-                at, drawn, passing = lengths(p)
-                return (X.where(passing, X.minimum(at, 1.0), drawn),)
-
-            out += [Change(node, "trim_start", start), Change(node, "trim_end", end)]
+        since, _, speed, width, _ = self._how
+        gone = X.time(since=self)
+        found, gone = _clock(since) - gone, X.maximum(gone, 0.0) * (speed * self._whole / self.run_time)
+        out = []
+        for node, time, along in self._ready():
+            begun = along(found)  # how far its sliver was, and one that had not begun counts as past
+            begun = X.where(begun <= 0.0, 1 + width, begun)
+            lengths, left = gone / time, 1 + width - begun
+            at, passing = begun + lengths, lengths < left
+            drawn = X.sin(X.minimum(X.maximum(lengths - left, 0.0), math.pi / 2))
+            ends = (X.where(passing, X.maximum(at - width, 0.0), 0.0),), (X.where(passing, X.minimum(at, 1.0), drawn),)
+            out += [Change(node, prop, lambda p, cur, v=v: v) for prop, v in zip(("trim_start", "trim_end"), ends, strict=True)]
         return out
 
 
@@ -285,38 +292,53 @@ def _written_out(func):
     return whole
 
 
-class _Ways:
-    """The ways of points that start at `starts`: `places[i, k]` after `k * 2 * dt` seconds and `speeds[i, k]` there, for `counts[i]` steps
-    inside `box`. Fourth-order steps, which ask the field `dt` apart."""
+def _lines(field, starts: np.ndarray, h: float, count: int, box, most: int):
+    """Each line from `starts` that goes anywhere: its place among them, its curves, its places and the speeds there, and its time."""
+    left, finer = np.arange(len(starts)), 1
+    while len(left):
+        ways = _Ways(field, starts[left], h / finer, count * finer, box)
+        curves = ways.curves(most)
+        for i in ways.lines.tolist():
+            its = slice(0, ways.counts[i] + 1)
+            yield int(left[i]), (curves[i], ways.places[i, its], ways.speeds[i, its]), ways.times(i)
+        left, finer = left[ways.coarse] if finer < _FINEST else [], finer * 4
 
-    def __init__(self, field: _Field, starts: np.ndarray, dt: float, count: int, box):
-        self.h = h = 2 * dt
+
+class _Ways:
+    """The ways of points that start at `starts`: `places[i, k]` after `k * h` seconds and `speeds[i, k]` there, for `counts[i]` steps
+    inside `box`. Steps of the fourth order. `coarse` are those on which the field turned or changed too much in a step, whose way is
+    none: they are to be found in smaller ones."""
+
+    def __init__(self, field: _Field, starts: np.ndarray, h: float, count: int, box):
+        self.h = h
         n = len(starts)
         self.places, self.speeds = np.zeros((n, count + 1, 2)), np.zeros((n, count + 1, 2))
         self.counts = np.zeros(n, dtype=int)
         self.places[:, 0], self.speeds[:, 0] = starts, field(*starts.T)
         low, high = np.array(box[::2]), np.array(box[1::2])
+        coarse = np.zeros(n, dtype=bool)
         going = np.flatnonzero(np.isfinite(self.speeds[:, 0]).all(axis=1) & self.speeds[:, 0].any(axis=1))
         for k in range(count):
             if not len(going):
                 break
-            at, v = self.places[going, k], self.speeds[going, k]
-            parts = np.clip(np.ceil(np.hypot(*v.T) * h / _FAR), 1, 64)
-            stays = np.ones(len(going), dtype=bool)
-            for j in range(int(parts.max())):
-                now = np.flatnonzero(stays & (parts > j))
-                p, a, step = at[now], v[now], (h / parts[now])[:, None]
-                b = field(*(p + step / 2 * a).T)
-                c = field(*(p + step / 2 * b).T)
-                d = field(*(p + step * c).T)
-                at[now] = q = p + step / 6 * (a + 2 * b + 2 * c + d)
-                v[now] = u = field(*q.T)
-                stays[now] = np.isfinite(u).all(axis=1) & ((q >= low) & (q <= high)).all(axis=1)
+            at, a = self.places[going, k], self.speeds[going, k]
+            b = field(*(at + h / 2 * a).T)
+            c = field(*(at + h / 2 * b).T)
+            d = field(*(at + h * c).T)
+            at = at + h / 6 * (a + 2 * b + 2 * c + d)
+            v = field(*at.T)
+            much = np.maximum.reduce([np.hypot(*(x - a).T) for x in (b, c, d, v)]) > _TURN * np.hypot(*a.T)
+            coarse[going[much]] = True
+            stays = ~much & np.isfinite(v).all(axis=1) & np.isfinite(at).all(axis=1) & ((at >= low) & (at <= high)).all(axis=1)
             going = going[stays]
             self.places[going, k + 1], self.speeds[going, k + 1] = at[stays], v[stays]
             self.counts[going] = k + 1
-        moved = np.array([float(np.ptp(self.places[i, :c + 1], axis=0).max()) for i, c in enumerate(self.counts)])
-        self.lines = np.flatnonzero(moved > 1e-6)  # those that go anywhere
+        self.coarse = np.flatnonzero(coarse)
+        moved = np.array([float(np.ptp(self.places[i, :m + 1], axis=0).max()) for i, m in enumerate(self.counts)])
+        self.lines = np.flatnonzero((moved > 1e-6) & ~coarse)  # those that go anywhere
+
+    def times(self, i: int) -> float:
+        return float(self.counts[i]) * self.h
 
     def curves(self, most: int) -> dict[int, list[np.ndarray]]:
         """Of each line few cubic curves of equal times that lie `_CLOSE` to its way, `most` of them at most: their starts,
@@ -375,14 +397,13 @@ def _paint(places: np.ndarray, values: np.ndarray, colors: tuple):
     along = q @ slope
     reach = float(np.abs(along).max())
     t = (along / reach + 1) / 2
-    # What the colours are about each of a few knots: the mean of the values there, each weighed by how near it is.
+    # The colours at a few knots between which they run straight, least far from the values, and even where there are none.
     knots = np.linspace(t.min(), t.max(), 5)
-    near = np.maximum(1 - np.abs(t[None, :] - knots[:, None]) / (knots[1] - knots[0]), 0.0)
-    weight = near.sum(axis=1)
-    level = near @ values / np.where(weight > 0, weight, 1)
-    known = [k for k in range(5) if weight[k] > 0]
-    kept = [k for k in known if k in (known[0], known[-1]) or abs(
-        level[k] - np.interp(knots[k], knots[[known[0], known[-1]]], level[[known[0], known[-1]]])) > _ONE_COLOR]
+    hats = np.maximum(1 - np.abs(t[:, None] - knots[None, :]) / (knots[1] - knots[0]), 0.0)
+    even = .05 * (np.eye(5)[:-2] - 2 * np.eye(5)[1:-1] + np.eye(5)[2:])
+    level = np.clip(np.linalg.lstsq(np.concatenate([hats, even]), np.concatenate([values, np.zeros(3)]), rcond=None)[0], 0.0, 1.0)
+    straight = np.interp(knots, knots[[0, -1]], level[[0, -1]])
+    kept = [k for k in range(5) if k in (0, 4) or abs(level[k] - straight[k]) > _ONE_COLOR]
     return LinearGradient({float(knots[k]): _mixed(colors, float(level[k])) for k in kept},
                           direction=(float(slope[0] * reach), float(slope[1] * reach)), mix="srgb")
 
