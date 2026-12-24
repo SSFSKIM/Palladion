@@ -23,22 +23,23 @@ struct Drawer {
   }
   bool wide = false;  // two views by engine.shutter.lookup, and those of a step by engine.lit3d, which shades as theirs do
   bool two_moments = false;  // a frame of eight steps that is drawn from two views is described at two, and its overlays at eight
+  U width = kWidth, height = kHeight;
   std::vector<std::uint8_t> operator()(Shutter s, bool two_views = false) {
     std::vector<std::uint8_t> out;
     Frame f;
-    Ask ask{.width = kWidth, .height = kHeight, .steps = s.only < 0 ? s.steps : 1, .two_views = two_views, .wide = wide, .lit = wide};
+    Ask ask{.width = width, .height = height, .steps = s.only < 0 ? s.steps : 1, .two_views = two_views, .wide = wide, .lit = wide};
     if (s.deep || s.glass || s.edges || s.beside || s.shapes || s.covered_shape)  // more than a cold view's pools take
-      ask.pools = {{"nodes", A(kWidth) * kHeight * 16}, {"tail32", 60'000}, {"tail128", 60'000}, {"tail512", 20'000}, {"lists", A(kWidth) * kHeight}};
+      ask.pools = {{"nodes", A(width) * height * 16}, {"tail32", 60'000}, {"tail128", 60'000}, {"tail512", 20'000}, {"lists", A(width) * height}};
     if (two_views && two_moments && s.steps == 8) s.steps = 2, s.overlays = 8;
     [&] {
-      ASSERT_NO_FATAL_FAILURE(instantiate_frame(d, reg, pl, shutter_frame(meshes, s, kWidth, kHeight), meshes, store, ask, f));
+      ASSERT_NO_FATAL_FAILURE(instantiate_frame(d, reg, pl, shutter_frame(meshes, s, width, height), meshes, store, ask, f));
       if (wide) {
         ASSERT_EQ(f.ran().contains(s.shapes || s.covered_shape ? "shutter.given" : "shutter.given.rigid"), two_views && !s.dims);
       } else ASSERT_EQ(f.ran().contains(s.glass || s.edges || s.beside || s.cards || s.shapes || s.covered_shape || s.deep ? "shutter.lookup" : "shutter.lookup.opaque"), two_views && !s.dims);
       ASSERT_NO_FATAL_FAILURE(run(d, nullptr, f, out));
     }();
-    EXPECT_EQ(out.size(), std::size_t(kWidth) * kHeight * 4);
-    out.resize(std::size_t(kWidth) * kHeight * 4);
+    EXPECT_EQ(out.size(), std::size_t(width) * height * 4);
+    out.resize(std::size_t(width) * height * 4);
     return out;
   }
 };
@@ -183,6 +184,25 @@ TEST_P(ShutterGpu, AllThatGoesFarAsOneIsReadOverItsWholeWay) {
     EXPECT_LT(all, .2 * all8);
     EXPECT_LT(row, .2 * row8);
   }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Wires about as thin as a px are read at moments that lie closer: at 2.5 px from one to the next they show as a comb.
+TEST_P(ShutterGpu, WiresThatCrossThePictureLeaveNoComb) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  set(draw);
+  draw.width = 1920, draw.height = 1080;  // where a px is less than the usual way between two moments
+  const Shutter s{.wires = true};
+  const auto two = draw(s, true), eight = draw(s);
+  Shutter many = s;
+  many.steps = 64;
+  const auto exposure = draw(many);
+  const double ours = rms(two, exposure), steps = rms(eight, exposure);
+  std::printf("[shutter] wires: rms from 64 steps: two views %.3f, eight steps %.3f\n", ours, steps);
+  EXPECT_LT(ours, .2 * steps);
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 

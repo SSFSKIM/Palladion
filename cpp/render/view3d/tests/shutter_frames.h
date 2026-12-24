@@ -29,6 +29,7 @@ struct Shutter {
   bool close = false;     // a slow wall, and right behind it a fast cube
   bool edges = false;     // nothing but solid things that creep past panes: a dark pane over a bright ground, a bright one over a dark
   bool ground = false;    // nothing but a still wall that fills the picture, with small cubes on it
+  bool wires = false;     // nothing but upright and level wires, .8 to 2.2 px thick at 1080 rows, that cross a still wall slantwise
   bool beside = false;    // a bright wall that goes right, from behind a dark still pane to beside it, and bars before both that go up
 };
 
@@ -88,7 +89,7 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
         b.overlay_step({d});
       }
   };
-  if (s.edges || s.beside) {
+  if (s.edges || s.beside || s.wires) {
     // A box from its middle and half its sides, which goes up by `up` and right by `right` during the shutter.
     const auto box = [&](scene::Vec3 at, scene::Vec3 half, scene::Vec4 colour, float right = 0, float up = 0, bool glass = false) {
       scene::Draw3 d;
@@ -100,6 +101,16 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
       d.translucent = glass;
       b.draw3(d);
     };
+    if (s.wires) {
+      box({0, 0, -1}, {16, 10, .1f}, {.05f, .07f, .12f, 1});
+      for (int k = 0; k < 8; ++k) {
+        const float half = (.4f + .1f * float(k)) / 135;
+        box({-3, -3.1f + .7713f * float(k), .2f}, {2.5f, half, .001f}, {.95f, .85f, .5f, 1}, .13f, .37f);
+        box({1.1f + .7713f * float(k), 0, .1f}, {half, 3, .001f}, {.6f, .8f, .95f, 1}, .37f, .13f);
+      }
+      overlays();
+      return b.finish();
+    }
     if (s.beside) {
       box({.6f, 0, 0}, {2.4f, 3, .1f}, {.95f, .95f, .9f, 1}, .6f);
       box({-1.325f, 0, 1}, {2, 3, .05f}, {.05f, .1f, .3f, .85f}, 0, 0, true);  // to 351.6 px across, just before a tile's end
