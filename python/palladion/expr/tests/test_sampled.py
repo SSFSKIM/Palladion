@@ -111,3 +111,9 @@ def test_a_sampled_curve_stores_the_bytes_it_stored_before() -> None:
     for n in (SampledCurve(lambda x: x * x, (-2.0, 2.0), 81), SampledCurve(lambda x: (x, -x), (0.0, 1.0), 2),
               SampledCurve(math.sin, (0.0, 3.0), 1000)):
         assert E.sampled_function_bytes(n.x_range[0], n.x_range[1], n.values) == before(n)
+
+
+def test_corners_are_part_of_a_table() -> None:
+    smooth, folded = (E.SampledTable(0, 1, [0, 1, 0], corners=c) for c in (False, True))
+    assert smooth != folded and folded.corners and not smooth.corners
+    assert smooth.resource_bytes() == E.SampledTable(0, 1, [0, 1, 0]).resource_bytes() == E.sampled_function_bytes(0, 1, [0, 1, 0])

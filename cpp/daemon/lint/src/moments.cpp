@@ -213,9 +213,11 @@ std::vector<std::int64_t> settled_frames(const ir::Container& package, const eva
   const std::size_t tenths = instants.count();
   auto frame = [&](std::size_t k) { return k < tenths ? instants.frame(k) : instants.frames - 1; };
   const std::size_t samples = tenths + (instants.frame(tenths - 1) != instants.frames - 1);
-  std::vector<std::vector<std::uint64_t>> looks(samples);  // by instant, by node
-  each_look(*c, evaluator, samples, frame, false,
-            [&](std::size_t k, std::vector<std::uint64_t>&& seen) { looks[k] = std::move(seen); });
+  std::vector<std::vector<std::uint64_t>> looks(samples);  // by instant, by node; last, the picture with nothing in it
+  each_look(*c, evaluator, samples, frame, false, [&](std::size_t k, std::vector<std::uint64_t>&& seen) {
+    seen.push_back(std::none_of(seen.begin(), seen.end(), [](std::uint64_t h) { return h; }));
+    looks[k] = std::move(seen);
+  });
 
   // Each rest, as samples [first, last]. The frames between two samples are not looked at, so a rest
   // is known to hold from its first sample to its last, and its last sample is the frame taken.
@@ -225,7 +227,7 @@ std::vector<std::int64_t> settled_frames(const ir::Container& package, const eva
   const std::size_t least = instants.in(options.rest);
   std::vector<Rest> rests;
   std::vector<char> changed(samples);  // since the sample before
-  for (std::uint32_t i = 0; i < n; ++i)
+  for (std::uint32_t i = 0; i <= n; ++i)
     for (std::size_t k = 0; k < samples;) {
       std::size_t end = k + 1;
       while (end < samples && looks[end][i] == looks[k][i]) ++end;

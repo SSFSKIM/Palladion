@@ -427,13 +427,13 @@ int open_table(const Args& a) {
   std::printf(
       "{\"package\": \"%s\", \"nodes\": %u, \"steps\": %u, \"varying_steps\": %u, \"varying_nodes\": %u, "
       "\"resident_nodes\": %u, \"memo_nodes\": %u, \"paint_order_static\": %s, \"overlay_resident\": %s, "
-      "\"resident_scene_bytes\": %zu, \"held_bytes\": %zu, \"duration\": %lld,\n"
+      "\"objects3\": %u, \"parts3\": %u, \"resident_scene_bytes\": %zu, \"held_bytes\": %zu, \"duration\": %lld,\n"
       " \"production_ms\": {\"read\": %.3f, \"verify\": %.3f, \"create\": %.3f},\n"
       " \"n1_ms\": {\"read\": %.3f, \"verify\": %.3f, \"create\": %.3f, \"analysis\": %.3f, \"resident\": %.3f, "
       "\"records\": %.3f, \"presence\": %.3f}",
       path.c_str(), c.nodes, c.steps, c.varying_steps, c.varying_nodes, c.resident_nodes, c.memo_nodes,
-      c.paint_order_static ? "true" : "false", c.overlay_resident ? "true" : "false", c.resident_scene_bytes, opened->held_bytes(),
-      static_cast<long long>(opened->duration()), p_read, p_verify, p_create, s.read_ms,
+      c.paint_order_static ? "true" : "false", c.overlay_resident ? "true" : "false", c.objects3, c.parts3,
+      c.resident_scene_bytes, opened->held_bytes(), static_cast<long long>(opened->duration()), p_read, p_verify, p_create, s.read_ms,
       s.verify_ms, s.create_ms, s.analysis_ms, s.resident_ms, s.records_ms, s.presence_ms);
   std::printf(",\n %s", d19_json(c).c_str());
   scene::WorkerOptions worker_options;
@@ -2095,6 +2095,10 @@ static std::uint64_t read_whole(const scene::FrameDescription& d) {
       for (const std::uint8_t v : x->geometry.path->verbs) sum += v;
       for (const scene::Vec2& p : x->geometry.path->points) sum += std::uint64_t(p[0] > p[1]);
     }
+  d.scene3->each_draw([&](std::uint32_t number, const scene::Draw3& x) {
+    sum += x.mesh.bytes[0] + x.entity + number + std::uint64_t(x.material.metalness > 0);
+    for (const scene::Pose& p : x.model) sum += std::uint64_t(p.at[0] > p.at[1]);
+  });
   return sum;
 }
 
@@ -2211,6 +2215,8 @@ int describe_cmd(const Args& a) {
       c.records_kept += x.records_kept, c.records_moved += x.records_moved;
       c.blocks.held += x.blocks.held, c.blocks.held_bytes += x.blocks.held_bytes, c.blocks.made += x.blocks.made;
       c.blocks.spare += x.blocks.spare, c.blocks.spare_bytes += x.blocks.spare_bytes;
+      c.runs3_kept += x.runs3_kept, c.runs3_found += x.runs3_found, c.runs3_made += x.runs3_made;
+      c.runs3_written += x.runs3_written, c.draws3_written += x.draws3_written;
       c.memo_gated += x.memo_gated;
       c.geometry.hits += x.geometry.hits, c.geometry.misses += x.geometry.misses;
       c.narrow.hits += x.narrow.hits, c.narrow.misses += x.narrow.misses;
@@ -2223,7 +2229,8 @@ int describe_cmd(const Args& a) {
                 "\"advance_ms\": %.4f, \"varies_ms\": %.4f, "
                 "\"overlay_ms\": %.4f, \"overlay_hash_ms\": %.4f, \"steps_run\": %.1f, \"records_made\": %.1f, "
                 "\"records_kept\": %.1f, \"records_moved\": %.1f, \"blocks\": {\"made\": %llu, \"held\": [%zu, %zu], "
-                "\"spare\": [%zu, %zu]}, \"memo\": {\"geometry\": [%llu, %llu], \"gated\": %llu, \"narrow\": [%llu, %llu]}, "
+                "\"spare\": [%zu, %zu]}, \"runs3\": {\"objects\": %u, \"parts\": %u, \"kept\": %llu, \"found\": %llu, "
+                "\"made\": %llu, \"written\": %llu, \"draws_written\": %llu}, \"memo\": {\"geometry\": [%llu, %llu], \"gated\": %llu, \"narrow\": [%llu, %llu]}, "
                 "\"refused\": %llu}\n",
                 lanes, (long long)block, steps, (long long)n, wall, double(n) * 1e3 / wall, total / double(n),
                 std::accumulate(cpu.begin(), cpu.end(), 0.0) / double(n),
@@ -2234,8 +2241,10 @@ int describe_cmd(const Args& a) {
                 ms(c.advance_ns), ms(c.varies_ns), ms(c.overlay_ns), ms(c.overlay_hash_ns),
                 double(c.steps_run) / double(n), double(c.records_made) / double(n), double(c.records_kept) / double(n),
                 double(c.records_moved) / double(n), static_cast<unsigned long long>(c.blocks.made), c.blocks.held,
-                c.blocks.held_bytes, c.blocks.spare, c.blocks.spare_bytes,
-                static_cast<unsigned long long>(c.geometry.hits), static_cast<unsigned long long>(c.geometry.misses),
+                c.blocks.held_bytes, c.blocks.spare, c.blocks.spare_bytes, opened->counts().objects3, opened->counts().parts3,
+                static_cast<unsigned long long>(c.runs3_kept), static_cast<unsigned long long>(c.runs3_found),
+                static_cast<unsigned long long>(c.runs3_made), static_cast<unsigned long long>(c.runs3_written),
+                static_cast<unsigned long long>(c.draws3_written), static_cast<unsigned long long>(c.geometry.hits), static_cast<unsigned long long>(c.geometry.misses),
                 static_cast<unsigned long long>(c.memo_gated), static_cast<unsigned long long>(c.narrow.hits),
                 static_cast<unsigned long long>(c.narrow.misses), static_cast<unsigned long long>(refused.load()));
     std::fflush(stdout);
