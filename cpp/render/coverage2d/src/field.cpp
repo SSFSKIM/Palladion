@@ -6,7 +6,7 @@
 
 #include "edge.h"
 #include "form.h"
-#include "maps.h"
+#include "palladion/render/coverage2d/maps.h"
 #include "palladion/render/coverage2d/image.h"
 #include "palladion/render/coverage2d/soft.h"
 #include "palladion/scene/encoder.h"

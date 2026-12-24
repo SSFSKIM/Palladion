@@ -217,6 +217,19 @@ def test_what_stands_under_a_camera_or_a_tracker_is_drawn(tmp_path):
 def test_what_is_not_drawn_is_named(tmp_path):
     p = line([(-2, 0), (2, 0)], (1, 1, 1), .4, widths=(1., .5))
     assert "width varies" in refused(tmp_path, p)
+    # A fill's soft edge, on a path and on one that clips; grain between a gradient's colours.
+    soft = N.Edge()
+    soft.soft = .5
+    p = box(-1, -1, 1, 1)
+    p.add(soft)
+    p.edge = soft
+    assert "soft edge" in refused(tmp_path, p)
+    grain = N.ImagePaint(np.full((2, 2, 4), 255, np.uint8))
+    g = gradient((0, (0, 0, 0), 1), (1, (1, 1, 1), 1), ends=((-1, 0, 0), (1, 0, 0)))
+    g.add(grain)
+    g.grain = N.PaintUse(grain)
+    g.strength = .5
+    assert "gradient with grain" in refused(tmp_path, paint(box(-1, -1, 1, 1), g))
 
 
 def test_a_group_apart_fades_as_one_picture(tmp_path):

@@ -21,8 +21,8 @@
 #include "palladion/scene/compose.h"
 #include "palladion/scene/encoder.h"
 #include "palladion/scene/hashes.h"
+#include "palladion/render/coverage2d/maps.h"
 #include "palladion/scene/rest.h"
-#include "maps.h"
 #include "path_input.h"
 
 namespace palladion::render::coverage2d {

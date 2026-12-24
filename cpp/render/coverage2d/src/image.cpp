@@ -10,7 +10,7 @@
 #include <stdexcept>
 #include <unordered_map>
 
-#include "maps.h"
+#include "palladion/render/coverage2d/maps.h"
 #include "palladion/render/tier0/fixed.h"
 #include "palladion/scene/encoder.h"
 #include "path_input.h"
