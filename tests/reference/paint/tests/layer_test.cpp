@@ -311,6 +311,29 @@ TEST(Layers, SmearedOverTheShutterOrSeenInItsMiddle) {
   }
 }
 
+// A gradient under a form's shade, in a layer that the camera has come nearer to and passed by. (On a card a package can't have it.)
+TEST(Layers, WhatLiesUnderAFormsLightGoesWithIt) {
+  const auto lit = [](Package& s, std::uint32_t path) {
+    const auto n = [&](double v) { return s.b.constant(v).id; };
+    const auto paint = s.form_paint(s.form({n(0), n(0), n(0), n(1)}, {S::FormPieceT{}}), {1, 1, 1});
+    s.base(paint, P::Shade, constant({0.7, 0.7, 0.7}));
+    auto& t = *s.pkg->composition->nodes[paint]->kind.AsFormPaint();
+    t.base = std::make_unique<S::PaintUseT>();
+    t.base->node = s.gradient<S::LinearGradientT>(s.stop_list({{0, {0, 0, 0}}, {1, {1, 1, 1}}}), {-1, 0, 0}, {1, 0, 0});
+    s.paint_with(path, true, paint);
+  };
+  const auto shade = [](double x) { return encoded(decoded(0.7) * decoded((x + 1) / 2)); };  // x of the path's own
+  Film f;
+  lit(f.s, f.box(f.layer(10), 1, 0.5, 2, 1));
+  f.s.tween(f.camera, P::Translation, f.whole, constant({0, 0, 20}), constant({2, 0, 12}));
+  const FlatFrame at = f.draw(10);  // 6 before it now, and 1 to the side: a place x of the layout is seen at (10 x - 20) / 6
+  for (const double x : {-0.8, -0.3, 0.1, 0.7}) {
+    const int i = int(160 + kUnit * (1 + 2 * x) * 10 / 6 - kUnit * 20 / 6), j = int(90 - kUnit * 0.5 * 10 / 6);
+    const double own = (((i + 0.5 - 160 + kUnit * 20 / 6) / kUnit) * 6 / 10 - 1) / 2;
+    EXPECT_NEAR(double(at.rgb[std::size_t(j * 320 + i) * 3]), shade(own), 1e-4) << x;
+  }
+}
+
 TEST(Layers, WhatIsFlatLiesOnThem) {
   Film f;
   f.box(f.layer(10), 0, 0, 3, 3, 9);
