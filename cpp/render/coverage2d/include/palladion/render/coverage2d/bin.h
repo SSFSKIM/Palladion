@@ -136,10 +136,11 @@ struct Upload {
   std::string refusal;  // nonempty: no dispatch, including fused forms
   explicit operator bool() const { return refusal.empty(); }
 };
-// `lanes`: off, every curve is bounded by itself, so more closely. `layers`: the step's, where kept ones are read.
+// `lanes`: off, every curve is bounded by itself, so more closely. `layers`: the step's, where kept ones are read. `fold`:
+// it is laid out for the passes of steps that fold, whether or not it needs them.
 Upload build(const scene::FrameDescription&, size_t step, int width, int height, const CpuResources& = {},
-             float tolerance = .05f, PathStore* kept = nullptr, bool lanes = true, SoftStore* soft = nullptr,
-             const ResidentPlaces* resident = nullptr, const StepLayers* layers = nullptr);
+             float tolerance = kCurveTolerance, PathStore* kept = nullptr, bool lanes = true, SoftStore* soft = nullptr,
+             const ResidentPlaces* resident = nullptr, const StepLayers* layers = nullptr, bool fold = false);
 // The points of the step's drawn paths, a path once a draw: what drawing it
 // costs the CPU grows with them. Read from the description alone, so that a
 // frame gives one figure whatever was drawn before it. An unreadable path has none.

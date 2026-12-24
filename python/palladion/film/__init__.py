@@ -1,9 +1,10 @@
-"""A film: a list of scenes that the engine joins with cuts (the spec is
-docs/doperpowers/specs/2026-12-22-film-of-shots-design.md).
+"""A film: a list of scenes that the engine joins with cuts, or with the passages that stand between them (the
+spec is docs/doperpowers/specs/2026-12-22-film-of-shots-design.md).
 
     film = P.Film(
         P.Shot("shots/01_question.py"),
         P.Shot("shots/02_area.py", until=41.5),
+        P.Dissolve(.5),
         P.Shot("shots/03_formula.py", picture_from=0.8),
         music=P.Music("theme.mp3", gain_db=-18, fade_out=2),
     )
@@ -29,7 +30,7 @@ from palladion.expr import call_site
 from palladion.sound import sound_path
 from palladion.timeline.animation import _Anchor
 
-__all__ = ["Film", "Music", "Shot"]
+__all__ = ["Dissolve", "FadeThrough", "Film", "Music", "Shot"]
 
 NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]*")
 
@@ -43,8 +44,8 @@ class Shot:
     under the next shot, or starts under the one before. `name` is the scene's name, which the file's
     stem or the function's name gives otherwise.
 
-    `shot.start` and `shot.end` are the times in the film where its picture starts and ends, and
-    `shot.start + .5` is half a second later: where a `Music` may start or end."""
+    `shot.start` and `shot.end` are the times in the film where its picture starts and ends, its part of a
+    passage included, and `shot.start + .5` is half a second later: where a `Music` may start or end."""
 
     def __init__(self, source, /, *, scene: str | None = None, name: str | None = None, until=None, picture_from=None):
         self.site = call_site()
@@ -100,6 +101,53 @@ class ShotPoint(_Anchor):
         return self._said(f"{self.shot.name}.{self.which}")
 
 
+class Passage:
+    """What stands between two shots in a film's list where the one is to pass into the other."""
+
+    def __init__(self, run_time):
+        self.site = call_site()
+        if to_flicks(run_time) <= 0:  # TypeError for what is no time
+            raise ValueError(f"{type(self).__name__}(run_time={run_time!r}): a passage lasts longer than 0 seconds")
+        self.run_time = run_time
+
+
+class Dissolve(Passage):
+    """Between two shots of a film: for `run_time` seconds the end of the one and the start of the other are
+    both seen, the second ever more. The two overlap, so the film is shorter by that time. Speech and music
+    aren't faded."""
+
+    in_a_scene = ("Dissolve is a passage between two shots, for P.Film's list. In a scene, P.FadeTransform(a, b) makes one "
+                  "thing of another, and P.FadeOut(a), P.FadeIn(b) in one play lets the one go as the other comes")
+
+    def __repr__(self) -> str:
+        return f"Dissolve({self.run_time!r})"
+
+
+class FadeThrough(Passage):
+    """Between two shots of a film: the end of the one fades to `color` and the start of the other comes up from
+    it, half of `run_time` seconds each. First in the list the film comes up from the colour, and last it goes
+    down to it, for all of `run_time`. The film's length stays. Speech and music aren't faded."""
+
+    in_a_scene = ("FadeThrough is a passage between two shots, for P.Film's list. In a scene, P.FadeOut(a), P.FadeIn(b) in one "
+                  "play lets one thing go as another comes, and P.FadeOut(...) of all there is leaves the background")
+
+    def __init__(self, color, run_time):
+        from palladion.theme.colors import Color, LiveColor
+        from palladion.theme.colors import color as colour_of
+
+        try:
+            read = colour_of(color)
+        except (TypeError, ValueError) as e:
+            raise type(e)(f"FadeThrough(color={color!r}): {e}") from None
+        if isinstance(read, LiveColor):
+            raise TypeError("FadeThrough(color=...) is one colour, and this one follows a value")
+        self.color = Color([min(max(c, 0.), 1.) for c in read]).hex.lower()  # as the film file has it
+        super().__init__(run_time)
+
+    def __repr__(self) -> str:
+        return f"FadeThrough({self.color!r}, {self.run_time!r})"
+
+
 class Music:
     """A sound file that plays under the film, mixed with what the shots say.
 
@@ -129,15 +177,33 @@ class Music:
 
 
 class Film:
-    """`Film(shot, ...)`: the shots in order. Each is a `Shot`, or what `Shot` takes first. `music` is a
+    """`Film(shot, ...)`: the shots in order. Each is a `Shot`, or what `Shot` takes first. Between two there is a cut, or
+    the `Dissolve` or `FadeThrough` that stands there; a `FadeThrough` may be the list's first and last too. `music` is a
     `Music`, or what `Music` takes first, or a list of them. `look` is that of every scene that states none of its own
     (`Scene(look=)`)."""
 
     def __init__(self, *shots, music=None, look: str | None = None):
-        if not shots:
-            raise ValueError("Film(): a film has at least one shot")
         self.look = named_look(look)
-        self.shots = tuple(s if isinstance(s, Shot) else Shot(s) for s in shots)
+        listed: list[Shot] = []
+        self.passages: list[tuple[int, Passage]] = []  # each with the index of the shot before it, -1 at the start
+        for s in shots:
+            if isinstance(s, type) and issubclass(s, Passage):
+                raise TypeError(f"Film(... {s.__name__} ...): a passage has a length, as in P.Dissolve(.5) and "
+                                'P.FadeThrough("#000", 1)')
+            if not isinstance(s, Passage):
+                listed.append(s if isinstance(s, Shot) else Shot(s))
+                continue
+            if self.passages and self.passages[-1][0] == len(listed) - 1:
+                raise ValueError(f"Film(): {self.passages[-1][1]!r} and {s!r} stand side by side: between two shots there "
+                                 "is one passage")
+            self.passages.append((len(listed) - 1, s))
+        if not listed:
+            raise ValueError("Film(): a film has at least one shot")
+        for after, p in self.passages:
+            if isinstance(p, Dissolve) and after in (-1, len(listed) - 1):
+                raise ValueError(f"Film(): {p!r} stands at the film's {'start' if after < 0 else 'end'}, and a dissolve is of "
+                                 f"two shots: P.FadeThrough(\"#000\", {p.run_time!r}) there comes up from black or goes down to it")
+        self.shots = tuple(listed)
         given = music if isinstance(music, (list, tuple)) else () if music is None else (music,)
         self.music = tuple(m if isinstance(m, Music) else Music(m) for m in given)
         for m in self.music:

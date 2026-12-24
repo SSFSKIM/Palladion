@@ -5,6 +5,7 @@
 #include <set>
 
 #include "kept_scenes.h"
+#include "layers2d_fixture.h"
 #include "node_fixture.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/gpu/trace.h"
@@ -494,6 +495,48 @@ TEST(CoverageNode, AFrameReadsNoMoreThanItsShareOfMemory) {
   EXPECT_TRUE(read(16, store).empty());
 }
 
+// The pictures of the layers that change go through one node: by the front passes, or all by the CPU's records where they
+// refuse one of them. Kept pictures among their draws are its inputs, once each.
+TEST(CoverageNode, TheLayersThatChangeAreDrawnTogether) {
+  using coverage2d::testing::KeptScenes;
+  auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
+  test::PicturesWorld world(*dev, fronted());
+  const auto step = [](std::vector<scene::Draw2> draws) { return frame({std::move(draws)})->overlay[0]; };
+  const auto plain = step({square(9, {1, 0, 0, 1, 0, 0}, {1, 1, 1, 1}, 1)});
+  scene::Draw2 light = square(9, {1, 0, 0, 1, 0, 0}, {1, 1, 1, 1}, 1);
+  light.blend = schema::BlendMode::Plus;
+  const auto adds = step({light});
+  KeptScenes make(7);
+  const auto kept = make.content(60, 3, true, false);
+  std::vector<scene::Draw2> held{KeptScenes::layer(kept, KeptScenes::even(1, 0, false, 3, 0), 1, 1, .5f)};
+  const auto reads = KeptScenes::frame(std::move(held), 160, 96)->overlay[0];
+  const auto run = [&](std::vector<LayerPicture> list, bool cells = true) {
+    const auto store = std::make_shared<LayerStore>();
+    const auto drawn = DrawnLayers::make(list, coverage2d::testing::scene_images, cells ? store->cells() : nullptr);
+    auto got = test::run_pictures(world, drawn, coverage2d::testing::scene_images, store, false);
+    EXPECT_EQ(got.error, "");
+    return std::pair{drawn, got.member};
+  };
+  LayerCells cells;
+  EXPECT_EQ(cells.box(*plain, coverage2d::testing::scene_images), (std::array<double, 4>{-9, -9, 9, 9}));
+  EXPECT_EQ(cells.box(*step({}), coverage2d::testing::scene_images), std::nullopt);
+  EXPECT_EQ(run({{plain, 160, 96, 1}, {plain, 40, 500, 2}, {plain, 17, 16, 1}}).second, "coverage2d.layers");
+  const auto [mixed, member] = run({{plain, 160, 96, 1}, {adds, 33, 16, 1}, {plain, 16, 16, 1}});
+  EXPECT_EQ(member, "coverage2d.layers.groups");
+  EXPECT_EQ(mixed->tiles(), 60u + 3 + 1);
+  EXPECT_EQ(mixed->pictures()[2].tile, 63u);
+  const auto [twice, by] = run({{reads, 160, 96, 1}, {plain, 16, 16, 1}, {reads, 160, 96, 1}});
+  EXPECT_EQ(by, "coverage2d.layers.groups");
+  EXPECT_FALSE(twice->names().empty());
+  EXPECT_EQ(twice->pictures()[0].reads, twice->pictures()[2].reads);
+  EXPECT_EQ(twice->names().size(), twice->pictures()[0].reads.size());
+  EXPECT_TRUE(run({{reads, 160, 96, 1}}, false).first->names().empty());
+  std::vector<scene::Draw2> deep;  // more in a tile than the front passes take
+  for (uint32_t i = 0; i < 600; ++i) deep.push_back(square(9, {1, 0, 0, 1, .01f * float(i), 0}, {1, 1, 1, .01f}, i + 1));
+  EXPECT_EQ(run({{plain, 160, 96, 1}, {step(deep), 32, 32, 1}}).second, "coverage2d.layers.records");
+  EXPECT_THROW(DrawnLayers::make({{plain, 0, 16, 1}}, coverage2d::testing::scene_images, nullptr), std::invalid_argument);
+}
+
 // Of what the front passes could draw, the CPU keeps the steps of few points, unless the frame leaves those to the GPU.
 TEST(CoverageNode, AStepOfFewPointsIsTheCpusWhereTheFrameSaysSo) {
   const scene::Draw2 one = square(9, {1, 0, 0, 1, 0, 0}, {1, 1, 1, 1}, 1);
@@ -512,6 +555,17 @@ TEST(CoverageNode, AStepOfFewPointsIsTheCpusWhereTheFrameSaysSo) {
     ASSERT_TRUE(in.instance) << in.error;
     EXPECT_EQ(f.fronted(*in.instance), d == enough);
     EXPECT_EQ(f.data->find_front(d->overlay[0]->hash) != nullptr, d == enough);  // nor is its input laid out
+  }
+  // The steps of a blurred frame count together, equal ones once; one that draws nothing stays the CPU's.
+  scene::Draw2 moved = one;
+  moved.transform[4] += .5f;
+  for (const auto& [d, front] : {std::pair{frame({{one}, {moved}}), true}, {frame({{one}, {one}}), false}, {frame({{one}, {moved}, {clear}}), true}}) {
+    NodeFrame f(*dev, reg, d, nothing(), {160, 96}, uint32_t(d->overlay.size()));
+    ASSERT_TRUE(f.error.empty()) << f.error;
+    const auto in = graph::instantiate(f.ic);
+    ASSERT_TRUE(in.instance) << in.error;
+    EXPECT_EQ(f.data->find_front(d->overlay[0]->hash) != nullptr, front);
+    if (d->overlay.size() == 3) EXPECT_EQ(f.data->find_front(d->overlay[2]->hash), nullptr);
   }
   // As shipped, neither is enough.
   NodeFrame f(*dev, registry(Options{}), enough, nothing(), {160, 96});
@@ -581,6 +635,16 @@ TEST(CoverageNode, RefusalsAreNamed) {
     EXPECT_FALSE(in.instance);
     EXPECT_NE(in.error.find("binds at most 65536"), std::string::npos) << in.error;
   }
+}
+
+TEST(CoverageNode, SeveralOverlaysHaveRoomForTheirStoredTilesAlone) {
+  auto dev = gpu::trace::TraceDevice::running(DeviceClass::VulkanCore);
+  const auto at = [](float x) { return square(9, {1, 0, 0, 1, x, 0}, {1, 1, 1, 1}, 1); };
+  // What RefusalsAreNamed's single one is refused for: that would have to be drawn to know its size.
+  NodeFrame f(*dev, registry(), frame({{at(0)}, {at(0.5f)}}), nothing(), {160, 96}, 2, {{"slot_bytes_limit", 65536}});
+  ASSERT_TRUE(f.error.empty()) << f.error;
+  const auto in = graph::instantiate(f.ic);
+  EXPECT_TRUE(in.instance) << in.error;
 }
 
 TEST(CoverageNode, EveryLoopHasAPrice) {

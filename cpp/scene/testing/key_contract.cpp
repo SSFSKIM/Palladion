@@ -62,6 +62,7 @@ std::unique_ptr<S::Draw2DT> stroke(float tx, bool scene_map, std::uint32_t entit
   g.verbs = {std::uint8_t(S::PathVerb::MoveTo), std::uint8_t(S::PathVerb::LineTo), std::uint8_t(S::PathVerb::QuadTo),
              std::uint8_t(S::PathVerb::Close)};
   g.points = {S::Vec2f(-1.5f, 0.25f), S::Vec2f(2.75f, 1.125f), S::Vec2f(3.5f, -2), S::Vec2f(0.5f, -4.25f)};
+  g.widths = {0.5f, 1, 1.5f, 0.75f};
   d->geometry.Set(std::move(g));
   d->transform = affine(1, 0.5f, -0.25f, 1.75f, tx, 2.5f);
   d->fill_rule = S::FillRule::NonZero;  // a stroke holds NonZero

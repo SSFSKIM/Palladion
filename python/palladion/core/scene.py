@@ -980,13 +980,20 @@ class _Emitter:
         # A timeline can settle a Path to ExprPath's tuple of coordinates
         # once clips are known. Keep the node (its key, reads and tracks).
         if isinstance(n, N.Path) and not isinstance(n.points, tuple):
-            data = self._flat_resource(fb.PathDataStart, [(fb.PathDataAddVerbs, n.verbs),
-                                                          (fb.PathDataAddPoints, n.points)], fb.PathDataEnd)
+            fields = [(fb.PathDataAddVerbs, n.verbs), (fb.PathDataAddPoints, n.points)]
+            if n.widths is not None:
+                if 2 * len(n.widths) != len(n.points):
+                    raise SceneInvalid(f"{_named(n)} has {len(n.widths)} widths for {len(n.points) // 2} points", n.site)
+                fields.append((fb.PathDataAddWidths, n.widths))
+            data = self._flat_resource(fb.PathDataStart, fields, fb.PathDataEnd)
             r = self.resource(data)
             fb.PathResourceStart(b)
             fb.PathResourceAddData(b, fb.CreateResourceRef(b, r))
             return self.path2d(fb.PathSource.PathResource, fb.PathResourceEnd(b), n)
         if isinstance(n, (N.Path, N.ExprPath)):
+            if getattr(n, "widths", None) is not None:
+                raise SceneInvalid(f"{_named(n)} has a stroke whose width changes along it and points that follow values, "
+                                   "which is not drawn yet: give it an even stroke, or points that are numbers", n.site)
             data = self._flat_resource(fb.PathVerbsStart, [(fb.PathVerbsAddVerbs, n.verbs)], fb.PathVerbsEnd)
             r = self.resource(data)
             points = self.expr_ref(n.points)

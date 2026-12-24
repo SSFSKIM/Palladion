@@ -38,6 +38,11 @@ using eval::NodeGeometry;
 
 float f32(double v) { return static_cast<float>(v); }
 double clamp01(double v) { return v > 0 ? (v < 1 ? v : 1) : 0; }
+/// A colour as it is painted: a clip whose rate overshoots leaves 0 to 1, and is held there (a NaN stays one, and is refused).
+Vec4 held(const std::array<double, 4>& c, double alpha) {
+  const auto in = [](double v) { return f32(v >= 0 ? std::min(v, 1.0) : v < 0 ? 0.0 : v); };
+  return {in(c[0]), in(c[1]), in(c[2]), f32(alpha)};
+}
 double z_order(double z) { return std::isnan(z) ? 0.0 : z; }
 
 constexpr eval::Mat4 kIdentity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
@@ -100,7 +105,7 @@ std::optional<GeometryRef> generated(const S::InlinePathT& g) {
   std::vector<Vec2> points;
   points.reserve(g.points.size());
   for (const S::Vec2f& p : g.points) points.push_back({p.x(), p.y()});
-  return GeometryRef::generated(make_path32(g.verbs, points));
+  return GeometryRef::generated(make_path32(g.verbs, points, g.widths));
 }
 /// A narrowed InlinePath (frame_snapshot.cpp narrowed_path) as a generated Path32.
 std::optional<GeometryRef> generated(const eval::EvaluatedPath& path) { return generated(eval::narrowed_path(path)); }
@@ -768,9 +773,8 @@ void Writer::lattice(const R& r, std::vector<Draw2>& out, const Scene* scene, st
     d.place = placement_of(i, scene);
     d.transform = affine2f(rebased(eval::affine2(world), q0));
     if (to_scene) d.scene_map = affine2f(rebased(*to_scene, q0));
-    const auto& c = n[P::StrokeColor];
     d.paint = PaintKind::Solid;
-    d.color = {f32(c[0]), f32(c[1]), f32(c[2]), f32(clamp01(a))};
+    d.color = held(n[P::StrokeColor], clamp01(a));
     d.blend = prep(i).draw_blend();
     d.opacity = f32(clamp01(n.within));
     d.brightness = f32(clamp01(n.brightness));
@@ -805,8 +809,7 @@ bool Writer::painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color,
   const double light = !picture ? n.brightness : (*use)->tinted ? 1 : n.brightness * (*use)->brightness;
   d.brightness = f32(clamp01(light));
   if (!use || !*use) {
-    const auto& c = n[color];
-    d.color = {f32(c[0]), f32(c[1]), f32(c[2]), alpha};
+    d.color = held(n[color], alpha);
     return true;
   }
   using K = eval::EvaluatedPaint::Kind;
@@ -831,9 +834,8 @@ bool Writer::painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color,
     use->tinted = g.tinted;
     use->pixelated = g.pixelated;
     use->wrap_u = g.wrap_u, use->wrap_v = g.wrap_v;
-    const auto& c = n[color];
     d.paint = PaintKind::Picture;
-    d.color = g.tinted ? Vec4{f32(c[0]), f32(c[1]), f32(c[2]), alpha} : Vec4{0, 0, 0, alpha};
+    d.color = g.tinted ? held(n[color], alpha) : Vec4{0, 0, 0, alpha};
     d.picture = std::move(use);
     return true;
   }
@@ -862,7 +864,7 @@ void Writer::blurred(Draw2& d, const eval::EvaluatedPaint& g, const Affine2d& pl
   KeptPicture* kept = ctx_.oracle || ctx_.pictures.empty() ? nullptr : &ctx_.pictures[std::size_t(o_.picture_slot[g.source])];
   std::shared_ptr<const PictureContent> content = content_of(g.source, sc, kept);
   std::optional<Vec4> tint;
-  if (g.tinted) tint = {f32(color[0]), f32(color[1]), f32(color[2]), alpha};
+  if (g.tinted) tint = held(color, alpha);
   const float fade = g.tinted ? f32(g.alpha) : f32(alpha * g.alpha);
   if (!kept || kept->content != content) {  // the oracle's, or one with a curve that is not resolved
     paint_with(d, make_soft_picture(std::move(content), g.sigma, g.interpolation, g.tinted), place, tint, fade, g.inverse);
@@ -1630,7 +1632,7 @@ std::optional<GeometryRef> Writer::generated_at(std::size_t k, const S::InlinePa
   if (k >= scenes_.size() || !ctx_.blocks) return generated(path);
   if (path.verbs.empty()) return std::nullopt;
   Path32* p = place_path32(block(), path);
-  ctx_.paths->add(p->verbs, p->points, &p->hash);
+  ctx_.paths->add(p->verbs, p->points, &p->hash, p->widths);
   return GeometryRef::generated({std::shared_ptr<const Path32>(), p});  // holds nothing: it is the block's
 }
 

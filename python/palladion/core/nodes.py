@@ -1184,10 +1184,15 @@ class _Path2D(_Shape):
 
 class Path(_Path2D):
     """A static 2D path: verbs (PathVerb values) and points (n x 2, local units).
-    The arrays travel as a resource of the package, not inside the IR."""
+    The arrays travel as a resource of the package, not inside the IR. `widths` has
+    the stroke's width at each point, control points included, as a share of
+    stroke_width; between them it goes as the curve does."""
 
-    def __init__(self, verbs, points, *children: Node, **kw):
+    widths: np.ndarray | None = None
+
+    def __init__(self, verbs, points, *children: Node, widths=None, **kw):
         super().__init__(*children, **kw)
+        self.widths = None if widths is None else _array(widths, np.float32, "widths")
         self.verbs = _array(verbs, np.uint8, "verbs")
         self.points = _array(points, np.float64, "points").reshape(-1)
         if self.points.size % 2:

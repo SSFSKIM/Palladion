@@ -9,10 +9,11 @@ namespace palladion::scene {
 
 static_assert(sizeof(Vec2) == 8 && sizeof(Mat4) == 64, "points and matrices are hashed as stored");
 
-Hash path32_hash(std::span<const std::uint8_t> verbs, std::span<const Vec2> points, Bytes* preimage) {
+Hash path32_hash(std::span<const std::uint8_t> verbs, std::span<const Vec2> points, Bytes* preimage, std::span<const float> widths) {
   Encoder e(kPath32Domain, preimage);
   e.count(verbs).raw(verbs.data(), verbs.size());
   e.count(points).raw(points.data(), points.size() * sizeof(Vec2));
+  if (!widths.empty()) e.count(widths).raw(widths.data(), widths.size_bytes());
   return e.done();
 }
 

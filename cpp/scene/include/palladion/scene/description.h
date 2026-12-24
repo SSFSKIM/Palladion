@@ -59,16 +59,18 @@ using Mat4 = std::array<float, 16>;
 using Vec3d = std::array<double, 3>;
 
 /// Path data in local float32 coordinates: a generated output (a plot, a trimmed resource),
-/// named by `hash` (path32_hash of its verbs and points). Its arrays are vectors, on the heap or in
+/// named by `hash` (path32_hash of its verbs, points and widths). Its arrays are vectors, on the heap or in
 /// the block of the frame it was made for.
 struct Path32 {
   BlockArray<std::uint8_t> verbs;  // schema::PathVerb
   BlockArray<Vec2> points;
   Hash hash;
+  BlockArray<float> widths{};  // a stroke's at each point, as a share of its width (resources.fbs PathData), or none
 };
 
 /// A Path32 with its hash.
-std::shared_ptr<const Path32> make_path32(const std::vector<std::uint8_t>& verbs, const std::vector<Vec2>& points);
+std::shared_ptr<const Path32> make_path32(const std::vector<std::uint8_t>& verbs, const std::vector<Vec2>& points,
+                                          const std::vector<float>& widths = {});
 /// An inline path's in `block`, which holds all of it. Its hash is still to be made: the writer makes a step's together.
 Path32* place_path32(FrameBlock& block, const schema::InlinePathT& path);
 /// Whether `p` names something and holds nothing: what it names lives in a frame's block.

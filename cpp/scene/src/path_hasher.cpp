@@ -36,7 +36,12 @@ void PathHasher::staged(std::size_t length) {
   if (++staged_[blocks].count == together_) make(blocks);
 }
 
-void PathHasher::add(std::span<const std::uint8_t> verbs, std::span<const Vec2> points, Hash* out) {
+void PathHasher::add(std::span<const std::uint8_t> verbs, std::span<const Vec2> points, Hash* out, std::span<const float> widths) {
+  if (!widths.empty()) {
+    ++counts_.alone;
+    *out = path32_hash(verbs, points, nullptr, widths);
+    return;
+  }
   // path32_hash's parts: the domain, the verbs behind their count, the points behind theirs.
   const std::size_t length = kHead + 8 + verbs.size() + 8 + points.size_bytes();
   std::uint8_t* q = stage(length, out);

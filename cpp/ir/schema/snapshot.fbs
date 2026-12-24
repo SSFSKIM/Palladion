@@ -221,6 +221,7 @@ table PathGeometry { path:Hash256 (id: 0); }
 table InlinePath {
   verbs:[ubyte] (id: 0);
   points:[Vec2f] (id: 1);
+  widths:[float] (id: 2);  // PathData's
 }
 
 union Geometry2D { PathGeometry, InlinePath }

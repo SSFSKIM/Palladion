@@ -105,6 +105,24 @@ Drawn drawn(const void* frame, std::span<const Node* const> nodes) {
   return {data, hash, *s};
 }
 
+uint64_t pixel_bytes(const StepData& step) {
+  return std::max<uint64_t>(1, step.lists.stored_tiles()) * regions::kOverlayTile * regions::kOverlayTile * 16;
+}
+// Room for the tiles that are stored and no more, where a blurred frame has an overlay for each step of its shutter: eight
+// whole ones were a fifth of its memory. One overlay has room for all, since counting the stored tiles takes drawing the
+// step, and this is asked before it is known whether the picture is kept from an earlier frame.
+bool one_overlay(const regions::FrameContext& ctx) { return ctx.description->overlay.size() < 2; }
+std::vector<std::vector<uint64_t>> outputs_records(const SizeContext& c) {
+  uint64_t pixels = regions::overlay_pixel_bytes(c.width, c.height);
+  try {
+    const regions::FrameContext& ctx = regions::FrameContext::from(c.frame);
+    if (!one_overlay(ctx))
+      if (const StepData* step = frame_data(ctx).build(step_of(c.nodes), ctx); step && step->error.empty()) pixels = pixel_bytes(*step);
+  } catch (const std::exception&) {  // `sizes` says why
+  }
+  return {{pixels, regions::overlay_tile_bytes(c.width, c.height)}, {}};
+}
+
 template <class Fill>
 Sizes sizes(const SizeContext& c, Fill&& fill) {
   Sizes s;
@@ -119,7 +137,7 @@ Sizes sizes(const SizeContext& c, Fill&& fill) {
     if (s.error.empty() && step->lists.paints.places.size() > kMostPlaces) s.error = "coverage2d: more than " + std::to_string(kMostPlaces) + " pictures in a step";
     if (!s.error.empty()) return s;
     const uint64_t limit = c.slot_bytes_limit ? c.slot_bytes_limit : UINT64_MAX;
-    uint64_t largest = regions::overlay_pixel_bytes(c.width, c.height);
+    uint64_t largest = one_overlay(ctx) ? regions::overlay_pixel_bytes(c.width, c.height) : pixel_bytes(*step);
     for (const uint64_t n : s.slots) largest = std::max(largest, n);
     if (largest > limit)
       s.error = "coverage2d: a buffer of " + std::to_string(largest) + " bytes; the device binds at most " + std::to_string(limit);
@@ -129,34 +147,39 @@ Sizes sizes(const SizeContext& c, Fill&& fill) {
   return s;
 }
 
+uint64_t tiles_of(const TileLists& l) { return uint64_t(l.tiles_x) * ((l.height + kTile - 1) / kTile); }
+// Each tile is in one list of those that write its record, by whose counts the passes go on: empty if so.
+std::string lists_error(const TileLists& l) {
+  const uint64_t tiles = tiles_of(l), flat = uint64_t(l.empty.count) + l.flat.count, edged = uint64_t(l.edged.count) + l.few.count + l.many.count;
+  if (l.empty.first == 0 && flat + edged == tiles) return {};
+  return "coverage2d: the lists hold " + std::to_string(flat) + " + " + std::to_string(edged) + " of " + std::to_string(tiles) + " tiles";
+}
+std::vector<Count> list_counts(const TileLists& l) {
+  const uint32_t edged = l.edged.count + l.few.count + l.many.count, complex = l.complex.count + l.few_complex.count + l.many_complex.count;
+  const ListWork &e = l.edged_work, &x = l.complex_work;
+  return {{kTiles, tiles_of(l) + edged + complex, 1},
+          {kEdgedTiles, edged, std::min(edged, 1u)},
+          {kEdgedEntries, e.entries, e.worst.entries},
+          {kEdgedPayload, e.payload, e.worst.payload},
+          {kEdgedDepth, e.worst.entries, e.worst.entries, true},
+          {kComplexTiles, complex, std::min(complex, 1u)},
+          {kComplexEntries, x.batch_entries, x.worst.batch_entries},
+          {kComplexMasks, x.payload, x.worst.payload},
+          {kComplexDepth, x.worst.batch_entries, x.worst.batch_entries, true},
+          {kLevelEntries, l.level_entries, l.most_level_entries}};
+}
+
 Sizes sizes_records(const SizeContext& c, const Options& o) {
   return sizes(c, [&](const StepData& step, Sizes& s) {
     const TileLists& l = step.lists;
-    const uint64_t tiles = uint64_t(l.tiles_x) * ((l.height + kTile - 1) / kTile);
-    const uint64_t flat = uint64_t(l.empty.count) + l.flat.count;
-    const uint32_t edged = l.edged.count + l.few.count + l.many.count, complex = l.complex.count + l.few_complex.count + l.many_complex.count;
-    if (l.empty.first != 0 || flat + edged != tiles) {
-      s.error = "coverage2d: the lists hold " + std::to_string(flat) + " + " + std::to_string(edged) + " of " +
-                std::to_string(tiles) + " tiles";
-      return;
-    }
+    if (s.error = lists_error(l); !s.error.empty()) return;
     // A slot has at least one word.
     const StreamBytes n = stream_bytes(l, *step.drawn);
     for (const size_t bytes : {n.tiles, n.words, n.paints}) s.slots.push_back(std::max<uint64_t>(bytes, 4));
     s.slots.push_back(places_bytes(l.paints));
     if (o.found) s.slots.push_back(tiles * kFoundWords * 4);
     if (const size_t layers = c.nodes.front()->inputs.at(0).size()) s.slots.push_back(product_table_bytes(0, layers));
-    const ListWork &e = l.edged_work, &x = l.complex_work;
-    s.counts = {{kTiles, tiles + edged + complex, 1},
-                {kEdgedTiles, edged, std::min(edged, 1u)},
-                {kEdgedEntries, e.entries, e.worst.entries},
-                {kEdgedPayload, e.payload, e.worst.payload},
-                {kEdgedDepth, e.worst.entries, e.worst.entries, true},
-                {kComplexTiles, complex, std::min(complex, 1u)},
-                {kComplexEntries, x.batch_entries, x.worst.batch_entries},
-                {kComplexMasks, x.payload, x.worst.payload},
-                {kComplexDepth, x.worst.batch_entries, x.worst.batch_entries, true},
-                {kLevelEntries, l.level_entries, l.most_level_entries}};
+    s.counts = list_counts(l);
   });
 }
 
@@ -173,6 +196,42 @@ void record_prefill(RecordContext& c, const Options& o) {
     e->dispatch(c.pipelines[kPipelines + kPaintPipelines + kLevelPipelines + 1], &q, sizeof q, (c.width + 7) / 8, (c.height + 7) / 8);
     e->end();
   }
+}
+
+// Composites a step's or a picture's lists. `p` has the addresses and the size; `base`: the first of its units on the
+// pass's axis. Its last.
+uint64_t compose(gpu::PassEncoder& e, const RecordContext& c, const Options& o, const TileLists& l, ComposePush p, bool ids, uint64_t base) {
+  p.values = l.values.first;
+  p.empties = l.empty.count, p.flats = l.flat.count, p.edged = l.edged.first;
+  p.points = point_samples();
+  p.base = l.base | uint32_t(ids) << 31;
+  p.ends = l.ends;
+  // The chunk's part of [at, at + all): tiles `first` on of a list. No place
+  // is written twice, so nothing waits between the dispatches.
+  const uint32_t half = l.plain ? 0 : kPipelines, levels = kPipelines + kPaintPipelines;
+  const auto dispatch = [&](const char* name, uint32_t pipeline, uint32_t list, uint64_t at, uint64_t all, uint32_t each = 1) {
+    const uint64_t begin = std::max(c.chunk.begin, at), end = std::min(c.chunk.end, at + all);
+    if (begin >= end) return;
+    p.begin = uint32_t(begin - at), p.count = uint32_t(end - begin), p.list = list;
+    const uint32_t groups = (p.count - 1) / each + 1;
+    const uint32_t rows = (groups - 1) / 65535 + 1;  // as few, and as full, as they can be
+    p.columns = (groups - 1) / rows + 1;
+    if (o.observe) o.observe({name, each, c.pass, c.chunk, p, p.columns, rows});
+    e.dispatch(c.pipelines[pipeline], &p, sizeof p, p.columns, rows);
+  };
+  const uint64_t flat = uint64_t(l.empty.count) + l.flat.count, records = flat + l.edged.count + l.few.count + l.many.count;
+  uint64_t at = base + records;
+  dispatch("records", half, l.flat.first, base, records, 64);
+  if (ids) dispatch("flat ids", half + 1, l.flat.first, base, flat);
+  const auto drawn_list = [&](const char* name, uint32_t pipeline, const TileList& list) {
+    dispatch(name, pipeline, list.first, at, list.count);
+    at += list.count;
+  };
+  drawn_list("edged", l.plain ? 2 + ids : kPipelines + 2, l.edged);
+  drawn_list("few", levels, l.few), drawn_list("many", levels + 2, l.many);
+  drawn_list("complex", l.plain ? 4 + ids : kPipelines + 3, l.complex);
+  drawn_list("few complex", levels + 1, l.few_complex), drawn_list("many complex", levels + 3, l.many_complex);
+  return at;
 }
 
 void record_records(RecordContext& c, const Options& o) {
@@ -196,36 +255,111 @@ void record_records(RecordContext& c, const Options& o) {
   if (o.found) p.found = e->address(c.uses[next][0]);
   p.products = write_products(c, *e);
   p.width = c.width, p.height = c.height;
-  p.values = l.values.first;
-  p.empties = l.empty.count, p.flats = l.flat.count, p.edged = l.edged.first;
-  p.points = point_samples();
-  p.base = l.base | uint32_t(ids) << 31;
-  p.ends = l.ends;
-  // The chunk's part of [at, at + all): tiles `first` on of a list. No place
-  // is written twice, so nothing waits between the dispatches.
-  const uint32_t half = l.plain ? 0 : kPipelines, levels = kPipelines + kPaintPipelines;
-  const auto dispatch = [&](const char* name, uint32_t pipeline, uint32_t list, uint64_t at, uint64_t all, uint32_t each = 1) {
-    const uint64_t begin = std::max(c.chunk.begin, at), end = std::min(c.chunk.end, at + all);
-    if (begin >= end) return;
-    p.begin = uint32_t(begin - at), p.count = uint32_t(end - begin), p.list = list;
-    const uint32_t groups = (p.count - 1) / each + 1;
-    const uint32_t rows = (groups - 1) / 65535 + 1;  // as few, and as full, as they can be
-    p.columns = (groups - 1) / rows + 1;
-    if (o.observe) o.observe({name, each, c.pass, c.chunk, p, p.columns, rows});
-    e->dispatch(c.pipelines[pipeline], &p, sizeof p, p.columns, rows);
-  };
-  const uint64_t flat = uint64_t(l.empty.count) + l.flat.count;
-  uint64_t at = flat + l.edged.count + l.few.count + l.many.count;
-  dispatch("records", half, l.flat.first, 0, at, 64);
-  if (ids) dispatch("flat ids", half + 1, l.flat.first, 0, flat);
-  const auto drawn_list = [&](const char* name, uint32_t pipeline, const TileList& list) {
-    dispatch(name, pipeline, list.first, at, list.count);
-    at += list.count;
-  };
-  drawn_list("edged", l.plain ? 2 + ids : kPipelines + 2, l.edged);
-  drawn_list("few", levels, l.few), drawn_list("many", levels + 2, l.many);
-  drawn_list("complex", l.plain ? 4 + ids : kPipelines + 3, l.complex);
-  drawn_list("few complex", levels + 1, l.few_complex), drawn_list("many complex", levels + 3, l.many_complex);
+  compose(*e, c, o, l, p, ids, 0);
+  e->end();
+}
+
+
+// The pictures of the layers that change, drawn by the CPU as records: by picture, where its streams and its places begin.
+struct PictureStreams {
+  const StepData& step;
+  std::array<uint64_t, 4> at{};  // tiles, words, paints, places
+};
+std::vector<PictureStreams> picture_streams(const FrameData& data, std::array<uint64_t, 4>& all) {
+  std::vector<PictureStreams> out;
+  all = {};
+  for (size_t i = 0; i < data.pictures()->pictures().size(); ++i) {
+    const StepData* s = data.find_picture(i);
+    if (!s || !s->error.empty()) throw std::logic_error("coverage2d: a layer's picture that was not sized");
+    out.push_back({*s, all});
+    const StreamBytes n = stream_bytes(s->lists, *s->drawn);
+    const uint64_t own[] = {n.tiles, n.words, n.paints, places_bytes(s->lists.paints)};
+    for (size_t k = 0; k < 4; ++k) all[k] += (own[k] + 255) & ~uint64_t(255);
+  }
+  return out;
+}
+
+Fragment plan_pictures(std::span<const NodeShape> shapes, const PlanContext& pc, const Options& o) {
+  Fragment f = plan_records(shapes, pc, o);
+  const uint32_t room = shapes.front().param("room")->u;
+  for (PassTemplate& p : f.passes)
+    if (p.name == kPlacesPass) p.cost->dispatches += room;
+    else p.cost->dispatches *= room;
+  return f;
+}
+
+Sizes sizes_pictures(const SizeContext& c) {
+  Sizes s;
+  try {
+    const auto& ctx = regions::FrameContext::from(c.frame);
+    const FrameData& data = frame_data(ctx);
+    const DrawnLayers& all = drawn_layers(ctx);
+    size_t places = 0;
+    for (size_t i = 0; i < all.pictures().size() && s.error.empty(); ++i) {
+      const StepData& step = data.build_picture(i, ctx);
+      s.error = step.error.empty() ? lists_error(step.lists) : step.error;
+      if (!s.error.empty()) return s;
+      places += step.lists.paints.places.size();
+      const auto own = list_counts(step.lists);
+      if (s.counts.empty()) s.counts = own;
+      else
+        for (size_t k = 0; k < own.size(); ++k) {
+          Count& to = s.counts[k];
+          const bool most = own[k].name == kEdgedDepth || own[k].name == kComplexDepth;  // of one tile, and no sum
+          to.total = most ? std::max(to.total, own[k].total) : to.total + own[k].total;
+          to.worst = std::max(to.worst, own[k].worst);
+        }
+    }
+    if (places > kMostPlaces) s.error = "coverage2d: more than " + std::to_string(kMostPlaces) + " pictures in the layers";
+    if (!s.error.empty()) return s;
+    std::array<uint64_t, 4> bytes;
+    picture_streams(data, bytes);
+    for (const uint64_t n : bytes) s.slots.push_back(std::max<uint64_t>(n, 16));
+    if (!all.names().empty()) s.slots.push_back(picture_table_bytes(all));
+    const uint64_t limit = c.slot_bytes_limit ? c.slot_bytes_limit : UINT64_MAX;
+    if (const uint64_t largest = std::max(std::ranges::max(s.slots), all.tiles() * kTilePixels); largest > limit)
+      s.error = "coverage2d: a buffer of " + std::to_string(largest) + " bytes; the device binds at most " + std::to_string(limit);
+  } catch (const std::exception& e) {
+    s.error = *e.what() ? e.what() : "coverage2d: the layers' pictures could not be drawn";
+  }
+  return s;
+}
+
+void cpu_pictures(const CpuContext& c) {
+  std::array<uint64_t, 4> all;
+  for (const PictureStreams& p : picture_streams(frame_data(regions::FrameContext::from(c.frame)), all)) {
+    const auto to = [&](size_t k) { return c.stream[k].subspan(p.at[k]); };
+    write_streams(p.step.lists, *p.step.drawn, to(0), to(1), to(2));
+  }
+  count_stream(all[0] + all[1] + all[2]);
+}
+
+void record_pictures(RecordContext& c, const Options& o) {
+  const FrameData& data = frame_data(regions::FrameContext::from(c.frame));
+  const auto& pictures = data.pictures()->pictures();
+  std::array<uint64_t, 4> bytes;
+  const auto all = picture_streams(data, bytes);
+  if (c.tmpl.name == kPlacesPass) {
+    std::vector<PlacesOf> places;
+    for (const PictureStreams& s : all) places.push_back({&s.step.lists.paints, s.at[2] + 4 * s.step.lists.places, s.at[3]});
+    return record_places(c, places, c.pipelines[kPipelines + kPaintPipelines + kLevelPipelines], true);
+  }
+  gpu::PassEncoder* e = c.open();
+  if (!e) return;
+  const auto products = write_picture_products(c, *e, *data.pictures());
+  uint64_t base = 0;
+  for (size_t i = 0; i < all.size(); ++i) {
+    ComposePush p;
+    p.tiles = e->address(c.uses[kUseTiles][0]) + all[i].at[0];
+    p.words = e->address(c.uses[kUseWords][0]) + all[i].at[1];
+    p.paints = e->address(c.uses[kUsePaints][0]) + all[i].at[2];
+    p.places = e->address(c.uses[kUsePlaces][0]) + all[i].at[3];
+    p.pixels = e->address(c.uses[kUseMain][regions::OverlayPixels]) + kTilePixels * pictures[i].tile;
+    p.records = e->address(c.uses[kUseMain][regions::OverlayTiles]) + kTileRecord * pictures[i].tile;
+    p.products = products[i];
+    p.width = pictures[i].width, p.height = pictures[i].height;
+    base = compose(*e, c, o, all[i].step.lists, p, false, base);
+  }
   e->end();
 }
 
@@ -268,9 +402,38 @@ PassTemplate parts::places_pass(gpu::DeviceClass device_class, uint32_t paints, 
   p.uses = {{SlotRef::own(paints), gpu::Access::Read, gpu::kStageCompute}, {SlotRef::own(places), gpu::Access::Write, gpu::kStageCompute}};
   return p;
 }
+uint64_t parts::picture_table_bytes(const DrawnLayers& all) {
+  uint64_t n = 0;
+  for (const auto& p : all.pictures()) n += 8 * p.reads.size();
+  return std::max<uint64_t>(n, 8);
+}
+std::vector<uint64_t> parts::write_picture_products(const RecordContext& c, const gpu::PassEncoder& e, const DrawnLayers& all) {
+  std::vector<uint64_t> out(all.pictures().size());
+  if (all.names().empty()) return out;
+  const TableRow row = c.table(e);
+  const size_t first = c.uses.size() - all.names().size();  // they are its last uses
+  size_t k = 0;
+  for (size_t i = 0; i < out.size(); ++i) {
+    out[i] = row.address + 8 * k;
+    for (const uint32_t n : all.pictures()[i].reads) {
+      const uint64_t at = e.address(c.uses[first + n][0]);
+      std::memcpy(row.bytes.data() + 8 * k++, &at, 8);
+    }
+  }
+  return out;
+}
+const DrawnLayers& parts::drawn_layers(const regions::FrameContext& ctx) {
+  const auto& all = frame_data(ctx).pictures();
+  if (!all) throw std::invalid_argument("coverage2d: the frame has no pictures of layers");
+  return *all;
+}
 void parts::record_places(RecordContext& c, const PaintTable& table, uint64_t at, gpu::Pipeline* pipeline, bool residents) {
+  const PlacesOf one{&table, at, 0};
+  record_places(c, {&one, 1}, pipeline, residents);
+}
+void parts::record_places(RecordContext& c, std::span<const PlacesOf> all, gpu::Pipeline* pipeline, bool residents) {
   std::vector<uint64_t> resident;
-  if (table.places.empty()) {  // every pass is opened
+  if (std::ranges::all_of(all, [](const PlacesOf& p) { return p.table->places.empty(); })) {  // every pass is opened
     if (gpu::PassEncoder* e = c.open()) e->end();
     return;
   }
@@ -282,18 +445,21 @@ void parts::record_places(RecordContext& c, const PaintTable& table, uint64_t at
       }
   gpu::PassEncoder* e = c.open();
   if (!e) return;
-  PlacesPush p;
-  p.from = e->address(c.uses[0][0]) + at, p.to = e->address(c.uses[1][0]);
-  const uint64_t own = p.from + table.places.size() * sizeof table.places[0];
-  const auto send = [&] {
-    if (p.count) e->dispatch(pipeline, &p, sizeof p, 1);
-    p.first += p.count, p.count = 0;
-  };
-  for (size_t i = 0; i < table.places.size(); ++i) {
-    std::ranges::copy(table.addresses(i, own, resident), p.at.begin() + PLACE_ADDRESSES * p.count);
-    if (++p.count == 4) send();
+  for (const PlacesOf& of : all) {
+    const PaintTable& table = *of.table;
+    PlacesPush p;
+    p.from = e->address(c.uses[0][0]) + of.at, p.to = e->address(c.uses[1][0]) + of.to;
+    const uint64_t own = p.from + table.places.size() * sizeof table.places[0];
+    const auto send = [&] {
+      if (p.count) e->dispatch(pipeline, &p, sizeof p, 1);
+      p.first += p.count, p.count = 0;
+    };
+    for (size_t i = 0; i < table.places.size(); ++i) {
+      std::ranges::copy(table.addresses(i, own, resident), p.at.begin() + PLACE_ADDRESSES * p.count);
+      if (++p.count == 4) send();
+    }
+    send();
   }
-  send();
   e->end();
 }
 uint32_t parts::point_samples() {
@@ -303,20 +469,9 @@ uint32_t parts::point_samples() {
   return packed;
 }
 
-void register_coverage2d(Registry& r, const Options& o) {
-  if (!r.form(regions::kOverlayTiled)) throw std::logic_error("coverage2d: register the composite first, with its overlay forms");
-  if (o.found && !o.module) throw std::logic_error("coverage2d: the counts found need the check build");
-  ensure_layer_form(r);
+// The kernels that composite records.
+static void add_records(Implementation& i, const Options& o) {
   const auto module = o.module ? o.module : shaders::coverage2d_compose();
-  // First, so that it is the group's choice wherever it fits.
-  std::string error;
-  if (!r.add_implementation(stack_member(), &error)) throw std::logic_error(error);
-  if (o.members != Options::Members::Records)
-    for (const bool folds : {false, true})
-      if (!r.add_implementation(front_member(o, folds), &error)) throw std::logic_error(error);
-  if (o.members == Options::Members::Front) return;
-  Implementation i = member(kRecords);
-  i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
   const auto paints = paint_kernels(o);
   i.exec.modules = {module, paints};
   for (const char* e : {"coverage_records", "coverage_flat_ids", "coverage_edged", "coverage_edged_ids", "coverage_complex",
@@ -327,12 +482,47 @@ void register_coverage2d(Registry& r, const Options& o) {
   for (const char* e : {"coverage_few", "coverage_few_complex", "coverage_many", "coverage_many_complex"})
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{paints, e, "coverage2d." + std::string(e)});
   i.exec.pipelines.push_back(places_kernel(i.exec.modules));
+}
+
+Implementation parts::layers2d_records(const Options& o) {
+  Options plain = o;  // what the checks add is of engine.overlay2d
+  plain.prefill = nullptr, plain.found = false, plain.module = nullptr, plain.paint_module = nullptr;
+  Implementation i;
+  i.kind = kLayersKind;
+  i.id = "coverage2d.layers.records";
+  i.group = kGroup;
+  i.forms = {kLayersForm, "", {{kLayerForm}}};
+  i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
+  add_records(i, plain);
+  i.exec.plan = [plain](auto shapes, const PlanContext& pc) { return plan_pictures(shapes, pc, plain); };
+  i.exec.sizes = sizes_pictures;
+  i.exec.outputs = layers2d_outputs;
+  i.exec.cpu = cpu_pictures;
+  i.exec.record = [plain](RecordContext& c) { record_pictures(c, plain); };
+  return i;
+}
+
+void register_coverage2d(Registry& r, const Options& o) {
+  if (!r.form(regions::kOverlayTiled)) throw std::logic_error("coverage2d: register the composite first, with its overlay forms");
+  if (o.found && !o.module) throw std::logic_error("coverage2d: the counts found need the check build");
+  ensure_layer_form(r);
+  // First, so that it is the group's choice wherever it fits.
+  std::string error;
+  if (!r.add_implementation(stack_member(), &error)) throw std::logic_error(error);
+  if (o.members != Options::Members::Records)
+    for (const bool folds : {false, true})
+      if (!r.add_implementation(front_member(o, folds), &error)) throw std::logic_error(error);
+  if (o.members == Options::Members::Front) return;
+  Implementation i = member(kRecords);
+  i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
+  add_records(i, o);
   if (o.prefill) {
     i.exec.modules.push_back(o.prefill);
     i.exec.pipelines.push_back(gpu::ComputePipelineDesc{o.prefill, "prefill_ids", "coverage2d.prefill_ids"});
   }
   i.exec.plan = [o](auto shapes, const PlanContext& pc) { return plan_records(shapes, pc, o); };
   i.exec.sizes = [o](const SizeContext& c) { return sizes_records(c, o); };
+  i.exec.outputs = outputs_records;
   i.exec.cpu = cpu_records;
   i.exec.record = [o](RecordContext& c) { record_records(c, o); };
   if (!r.add_implementation(i, &error)) throw std::logic_error(error);

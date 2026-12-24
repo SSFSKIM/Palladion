@@ -3,7 +3,7 @@ pld_library(pld_coverage2d_outline SOURCES src/outline.cpp PUBLIC_DEPS pld_curve
 pld_library(pld_coverage2d_cpu SOURCES src/cpu.cpp src/fold.cpp src/cpu_flat.cpp src/cpu_lanes.cpp src/streams.cpp src/soft.cpp src/layer_view.cpp src/layer_stack.cpp
   PUBLIC_DEPS pld_coverage2d pld_coverage2d_outline pld_scene)
 # The overlay node's CPU half: a frame's steps, drawn once each, as streams.
-pld_library(pld_coverage2d_frame SOURCES src/frame_data.cpp PUBLIC_DEPS pld_coverage2d_cpu pld_coverage2d_bin pld_render_context pld_loop_residency)
+pld_library(pld_coverage2d_frame SOURCES src/frame_data.cpp src/drawn_layers.cpp PUBLIC_DEPS pld_coverage2d_cpu pld_coverage2d_bin pld_render_context pld_loop_residency)
 pld_test(pld_coverage2d_cpu_test SOURCES tests/cpu_test.cpp tests/cpu_groups_test.cpp tests/soft_test.cpp tests/layers_test.cpp tests/image_test.cpp tests/outline_test.cpp tests/streams_test.cpp tests/frame_data_test.cpp
   DEPS pld_coverage2d_frame pld_render_tier0_overlay pld_motion_composite)
 # Layers in the world drawn plainly, for whoever judges the passes that draw them.
@@ -35,6 +35,10 @@ set_target_properties(pld-n5-compose-times PROPERTIES RUNTIME_OUTPUT_DIRECTORY "
 add_executable(pld-n5-layer-make tests/layer_make.cpp)
 target_link_libraries(pld-n5-layer-make PRIVATE pld_coverage2d_node pld_gpu_testkit pld_scene pld_ir_build GTest::gtest)
 set_target_properties(pld-n5-layer-make PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+# The layers that change, by one node (engine.layers2d), timed.
+add_executable(pld-n5-layers-times tests/layers_times.cpp)
+target_link_libraries(pld-n5-layers-times PRIVATE pld_coverage2d_node pld_coverage2d_control_shaders pld_overlay2d pld_gpu_testkit pld_scene pld_ir_build GTest::gtest)
+set_target_properties(pld-n5-layers-times PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 # Whole frames that read kept layers, as a render has them: against the CPU's, against one drawn alone, and timed.
 add_executable(pld-n5-layer-frames tests/layer_frames.cpp)
 target_link_libraries(pld-n5-layer-frames PRIVATE pld_coverage2d_node pld_coverage2d_control_shaders pld_overlay2d pld_gpu_testkit pld_scene pld_ir_build GTest::gtest)

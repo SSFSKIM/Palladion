@@ -167,6 +167,22 @@ PathD warp_batch(const PathD& path, const BatchMap& map, bool smooth_handles) {
   };
   std::vector<Op> ops;
   std::vector<double> curves, lone;
+  // What each of its points carries, for a curve's four and a lone one, by the same raising.
+  const auto each = std::size_t(path.each());
+  std::vector<double> carried, alone;
+  const double *from = nullptr, *home = nullptr;  // of where it is, and of the subpath's start
+  auto carry_curve = [&](int degree, const double* to) {  // `to`: of the points after the first
+    for (int c = 0; c < 4; ++c)
+      for (std::size_t d = 0; d < each; ++d) {
+        const double a = from[d], b = to[d], e = to[std::size_t(degree - 1) * each + d];
+        carried.push_back(c == 0 ? a : c == 3 ? e
+                          : degree == 1 ? (c == 1 ? (a + a + e) / 3 : (a + e + e) / 3)
+                          : degree == 2 ? (c == 1 ? (a + b + b) / 3 : (b + b + e) / 3)
+                                        : to[std::size_t(c - 1) * each + d]);
+      }
+    from = to + std::size_t(degree - 1) * each;
+  };
+  std::vector<double> closing;
   double sx = 0, sy = 0, cx = 0, cy = 0;
   bool open = false;   // a subpath is open: a close ends it
   bool moved = false;  // its move is still owed (nothing drawn since)
@@ -182,13 +198,17 @@ PathD warp_batch(const PathD& path, const BatchMap& map, bool smooth_handles) {
     if (!moved) return;
     ops.push_back({Verb::Move, lone.size() / 2, true});
     lone.insert(lone.end(), {sx, sy});
+    if (each) alone.insert(alone.end(), home, home + each);
     moved = false;
   };
   for (std::uint8_t v : path.verbs) {
     const double* p = path.points.data() + k;
+    const double* q = path.numbers.data() + k / 2 * each;
+    if (each && Verb(v) != Verb::Move && Verb(v) != Verb::Close) carry_curve(verb_points(Verb(v)), q);
     switch (Verb(v)) {
       case Verb::Move:
         owed_move();
+        from = home = q;
         sx = cx = p[0], sy = cy = p[1];
         open = moved = true;
         k += 2;
@@ -210,8 +230,18 @@ PathD warp_batch(const PathD& path, const BatchMap& map, bool smooth_handles) {
         if (!open) break;
         owed_move();
         // The line a close draws is a curve of the path (Spline::of), so it is one here.
-        if (!close(sx, cx) || !close(sy, cy))
+        if (!close(sx, cx) || !close(sy, cy)) {
+          if (each) {
+            closing.assign(home, home + each);
+            if (path.carries & bit(Number::Along)) {
+              const auto at = std::size_t(path.place(Number::Along));
+              closing[at] = from[at] + std::sqrt((sx - cx) * (sx - cx) + (sy - cy) * (sy - cy));
+            }
+            carry_curve(1, closing.data());
+          }
           draw((cx + cx + sx) / 3, (cy + cy + sy) / 3, (cx + sx + sx) / 3, (cy + sy + sy) / 3, sx, sy);
+        }
+        from = home;
         ops.push_back({Verb::Close, 0, false});
         cx = sx, cy = sy;
         open = false;
@@ -234,7 +264,15 @@ PathD warp_batch(const PathD& path, const BatchMap& map, bool smooth_handles) {
     }
     smooth_subpath(curves, first, count, anchors, h1, h2);
   }
+  out.carries = path.carries;
   for (const Op& op : ops) {
+    if (each && op.verb == Verb::Move) {
+      const double* q = op.lone ? &alone[each * op.at] : &carried[4 * each * op.at];
+      out.numbers.insert(out.numbers.end(), q, q + each);
+    } else if (each && op.verb == Verb::Cubic) {
+      const double* q = &carried[4 * each * op.at];
+      out.numbers.insert(out.numbers.end(), q + each, q + 4 * each);
+    }
     out.verbs.push_back(std::uint8_t(op.verb));
     if (op.verb == Verb::Move) {
       const double* q = op.lone ? &lone[2 * op.at] : &curves[8 * op.at];

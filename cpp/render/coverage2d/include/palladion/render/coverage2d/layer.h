@@ -25,6 +25,12 @@ inline constexpr char kLayerKind[] = "engine.layer2d";
 inline constexpr char kLayerForm[] = "motion.layer2d.v1";
 inline constexpr char kLayerPack[] = "coverage2d.pack";
 
+// The pictures of the layers that change in a frame (drawn_layers.h), all of them by one node of that frame. Its form has
+// motion.overlay.v2's two components, one picture's tiles behind another's: a reader of a picture whose first tile is F
+// gives overlayRecord `pixels + 256 F`, `tiles + F` and the picture's own width.
+inline constexpr char kLayersKind[] = "engine.layers2d";
+inline constexpr char kLayersForm[] = "motion.layers2d.v1";
+
 graph::Params layer_params(const LayerName&);
 LayerName layer_name(std::span<const graph::Value>);
 // What the frame's graph reads (graph::build_today).
@@ -101,6 +107,11 @@ FrameReads read_layers(const scene::FrameDescription& frame, int width, int heig
 // The kind, its form and its members: the front passes of engine.overlay2d, for solid steps and for those that fold,
 // drawing into scratch, and the pass that packs it; and for a part that they refuse, the CPU, whose words are uploaded.
 void register_layer2d(graph::Registry& r, const Options& options = {});
+// engine.layers2d, its form and its members: the front passes, and for what they refuse, and where the device has none of
+// them, the CPU's records. The kept parts that the pictures read are its inputs (port `layers`), in the order of
+// DrawnLayers::names; `layers2d_params` are its parameters.
+void register_layers2d(graph::Registry& r, const Options& options = {});
+graph::Params layers2d_params(const DrawnLayers&);
 // kLayerForm, where the registry has it not yet: the overlay's members name it, whether or not the kind is there.
 void ensure_layer_form(graph::Registry& r);
 
