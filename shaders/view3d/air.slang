@@ -4,23 +4,20 @@
 // included, that is exact for any stack of them in any order, since what lies between two of them cancels out. So nothing
 // of the air has a place in the order of the surfaces, and none of their walks knows of it.
 //
-// The records come from air.cpp: a head, the layers, a row for each layer and moment, and for each tile a bit for each
-// layer. For a whole shutter (AIR_MOMENTS) a word for each tile follows: how much
-// what lies there changes (airPace).
+// The records come from air.cpp: a head, the layers, a row for each of them, and for each tile a bit for each of them.
 #pragma once
 #include "developed.slang"
 struct AirHead {
     uint layers, covering;  // those that cover come first
-    uint across;            // tiles in a row
-    uint moments;
+    uint across, down;      // tiles in a row, and rows
     float2 scale, first;    // a pixel's middle to -1..1 over the picture, y up
     float2 depth;           // the raster's depth at a distance d along the view: x + y / d, or x + y * d
     float2 half_;           // the picture's half sides at distance 1
     uint perspective;
     uint kinds;             // of the draws' records, two that stand for the air alone: of scene light, and of light as it is shown
-    uint down;              // rows of tiles
     uint look;              // developed.slang's, by which scene light is developed with a bare background; 0: by none
-    float3 behind; float pad0;     // the light that it develops to the background, or to the nearest that it can,
+    uint pad0;
+    float3 behind; float pad2;     // the light that it develops to the background, or to the nearest that it can,
     float3 shownBehind; float pad1; // and what it makes of that
 };
 struct AirLayer {
@@ -82,21 +79,6 @@ AirFragment throughFragment(Air a, float3 colour, bool display, float opacity) {
 float airDistance(AirHead* air, float z) {
     z = z > 0.0 ? min(z, 1.0) : 0.0;  // a sliver's edge can have a depth that is no number
     return air->perspective != 0u ? air->depth.y / (z - air->depth.x) : (z - air->depth.x) / air->depth.y;
-}
-
-// A row at the time t of the shutter, whose moments stand in the middle of its equal parts: linear between two of them, and
-// before the first and past the last.
-AirRow airRow(AirRow* rows, uint moments, float t) {
-#ifdef AIR_MOMENTS
-    if (moments > 1u) {
-        const float x = t * float(moments) - 0.5, low = clamp(floor(x), 0.0, float(moments) - 2.0), f = x - low;
-        AirRow a = rows[uint(low)];
-        const AirRow b = rows[uint(low) + 1u];
-        a.p = lerp(a.p, b.p, f), a.px = lerp(a.px, b.px, f), a.py = lerp(a.py, b.py, f), a.d = lerp(a.d, b.d, f);
-        return a;
-    }
-#endif
-    return rows[0];
 }
 
 // One layer on one line of sight: its sum from anywhere up to s is run(s), but for a constant.
@@ -238,7 +220,7 @@ uint airTile(AirHead* air, float2 place) {
     const uint2 at = min(uint2(max(place, 0.0)) / AIR_TILE, uint2(air->across, air->down) - 1u);
     return at.y * air->across + at.x;
 }
-uint* airBits(AirHead* air) { return (uint*)((AirRow*)((AirLayer*)(air + 1) + air->layers) + air->layers * air->moments); }
+uint* airBits(AirHead* air) { return (uint*)((AirRow*)((AirLayer*)(air + 1) + air->layers) + air->layers); }
 
 // What lies there in all.
 struct AirSum {
@@ -257,9 +239,9 @@ uint airOthers(uint* bits, uint covering, uint v, uint k) {
 // The air at a place of the picture, in px, up to the distance s along the view. Each layer there asks, at two places of
 // what is seen of it, how much of what covers lies before it; together those that cover take exactly what all of them
 // take. Nothing is kept from one to the next, so any number may lie in a tile.
-AirSum airSum(AirHead* air, float2 place, float s, float t = 0.0) {
+AirSum airSum(AirHead* air, float2 place, float s) {
     AirSum o;
-    const uint layers = air->layers, covering = air->covering, moments = air->moments, words = airWords(air);
+    const uint layers = air->layers, covering = air->covering, words = airWords(air);
     AirLayer* layer = (AirLayer*)(air + 1);
     AirRow* row = (AirRow*)(layer + layers);
     uint* bits = airBits(air) + words * airTile(air, place);
@@ -272,7 +254,7 @@ AirSum airSum(AirHead* air, float2 place, float s, float t = 0.0) {
             const uint k = 32u * w + firstbitlow(left);
             const AirLayer l = layer[k];
             const bool covers = (l.kind & AIR_COVERS) != 0u, shown = (l.kind & AIR_SHOWN) != 0u;
-            const AirRow line = airRow(row + k * moments, moments, t);
+            const AirRow line = row[k];
             bool asks = false;
             for (uint v = 0; v < coverWords; ++v) asks = asks || airOthers(bits, covering, v, k) != 0u;
             float amount, gone = 0.0;
@@ -296,7 +278,7 @@ AirSum airSum(AirHead* air, float2 place, float s, float t = 0.0) {
                 for (uint others = airOthers(bits, covering, v, k); others != 0u; others &= others - 1u) {
                     const uint j = 32u * v + firstbitlow(others);
                     AirRun c;
-                    if (!airRun(layer[j], airRow(row + j * moments, moments, t), q, s, half_, c)) continue;
+                    if (!airRun(layer[j], row[j], q, s, half_, c)) continue;
                     const float from = c.run(0.0);
                     before += clamp(float2(c.run(at.x), c.run(at.y)) - from, 0.0, c.run(s) - from);
                 }
@@ -333,7 +315,7 @@ Air airOver(AirSum a) {
     }
     return o;
 }
-Air airTo(AirHead* air, float2 place, float s, float t = 0.0) { return airOver(airSum(air, place, s, t)); }
+Air airTo(AirHead* air, float2 place, float s) { return airOver(airSum(air, place, s)); }
 // What is shown of a bare background, whose own light is taken for what the look develops to it: then a glow before it is
 // what the same glow is before a wall of that colour. What the look can't give of the background is carried along, so where
 // the air holds nothing the background is just itself.
@@ -350,7 +332,7 @@ float3 airBare(AirHead* air, AirSum a, float3 background) {
 // A pixel's four samples seen through the air. One answer serves those at about one distance `s`, though a mist's own light
 // before the farther of them is a little more.
 interface AirSamples { [mutating] void seen(uint those, AirSum a); }
-void samplesInAir<S : AirSamples>(AirHead* air, float2 place, float s[4], inout S samples, float t = 0.0) {
+void samplesInAir<S : AirSamples>(AirHead* air, float2 place, float s[4], inout S samples) {
     uint todo = 15u;
     while (todo != 0u) {
         const uint first = firstbitlow(todo);
@@ -358,21 +340,7 @@ void samplesInAir<S : AirSamples>(AirHead* air, float2 place, float s[4], inout 
         float sum = s[first];
         [ForceUnroll] for (uint i = 0; i < 4; ++i)
             if (i != first && (todo >> i & 1u) != 0u && abs(s[i] - s[first]) <= 0.02 * abs(s[first])) those |= 1u << i, sum += s[i];
-        samples.seen(those, airSum(air, place, sum / float(countbits(those)), t));
+        samples.seen(those, airSum(air, place, sum / float(countbits(those))));
         todo &= ~those;
     }
 }
-
-#ifdef AIR_MOMENTS
-bool airIn(AirHead* air, uint tile) {
-    const uint words = airWords(air);
-    uint any = 0u;
-    for (uint w = 0; w < words; ++w) any |= airBits(air)[words * tile + w];
-    return any != 0u;
-}
-// Of a tile: how often what lies in its air passes by its own width while the shutter is open, and one over that width, px.
-float2 airPace(AirHead* air, uint tile) {
-    const uint v = airBits(air)[airWords(air) * air->across * air->down + tile];
-    return unpackHalf2(v);
-}
-#endif

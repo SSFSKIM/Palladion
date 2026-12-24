@@ -1072,9 +1072,9 @@ void prepare_step(const CpuContext& c, bool lists, bool lit, TileResolve choice)
   const auto tiles = listed_tiles(c.frame, choice);
   if (const Bytes air = air_of(f, c.width, c.height)) {
     const auto picture = air_picture(f, c.width, c.height);
-    put_air(*f.source, picture, {&k, 1}, v.air_draws, v.air_look, behind.first(air));
+    put_air(*f.source, picture, k, v.air_draws, v.air_look, behind.first(air));
     behind = behind.subspan(air), written += air;
-    const auto split = air_tiles(*f.source, picture, {&k, 1}, tiles);
+    const auto split = air_tiles(*f.source, picture, k, tiles);
     list(split.some), list(split.none);
   } else {
     list(tiles);
@@ -1405,7 +1405,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
         };
         if (air) {
           const U k = c.nodes.front()->params[2].u;
-          const auto split = air_tiles(*f.source, air_picture(f, c.width, c.height), {&k, 1}, tiles);
+          const auto split = air_tiles(*f.source, air_picture(f, c.width, c.height), k, tiles);
           const Bytes first = air_of(f, c.width, c.height);
           draw(split.some, first, air, false);
           draw(split.none, first + listed_bytes(split.some.size()), 0, false);
