@@ -1,0 +1,42 @@
+// A package's 2D at an instant as a picture (picture.h): from the evaluator's values (SceneEvaluator::evaluate)
+// and the package's own tables, and by the definition page. What the page or this code doesn't cover is refused
+// by name (Refused).
+#pragma once
+#include <array>
+#include <cstdint>
+#include <vector>
+
+#include "palladion/eval/scene.h"
+#include "palladion/ir/container.h"
+#include "palladion/reference/picture.h"
+
+namespace palladion::reference {
+
+/// A frame without 3D. `scene` is `evaluator`'s of `package` at the instant. Refuses 3D.
+Picture picture_of(const ir::Container& package, const eval::SceneEvaluator& evaluator, const eval::EvaluatedScene& scene,
+                   int width, int height);
+
+/// The overlay of a frame with 3D: its Screen content alone. A mode other than Normal and Plus that would meet the 3D
+/// is refused; so is Screen content in scene light. Its background is the scene's, for whoever wants it.
+Picture screen_picture(const ir::Container& package, const eval::SceneEvaluator& evaluator, const eval::EvaluatedScene& scene,
+                       int width, int height);
+
+/// An in-world card and what is drawn on it, down to the cards that lie on it (each its own). `picture` is in the
+/// card's plane: x to the right, y down, `pixels_per_unit` pixels to a unit of the card's own coordinates, and local
+/// (0, 0) at `origin`; so local (X, Y, 0) is the picture's point origin + pixels_per_unit (X, -Y). Its size is that of
+/// `box` rounded up. Strokes are as wide in those units as they say.
+struct Card {
+  std::uint32_t node = 0;
+  bool display_referred = true;
+  eval::Mat4 world{};              // the card's coordinates to the world's
+  double pixels_per_unit = 1;
+  P2 origin;
+  Picture picture;                 // `at` gives its colour, premultiplied and encoded, and alpha
+  std::array<double, 4> box{};     // x and y of the lowest corner, then of the highest, of what it can cover: picture pixels
+};
+/// Every card that shows anything, in node order. Refuses by name what the 2D part refuses on it, what doesn't lie in
+/// its plane, and a card inside a group that fades, blends, clips or masks it as one with others.
+std::vector<Card> cards(const ir::Container& package, const eval::SceneEvaluator& evaluator, const eval::EvaluatedScene& scene,
+                        double pixels_per_unit);
+
+}  // namespace palladion::reference

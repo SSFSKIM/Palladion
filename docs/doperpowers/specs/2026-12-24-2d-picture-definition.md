@@ -30,6 +30,7 @@ A segment with a point that is not finite is left out and the rest is drawn. The
 - *When a subpath is closed* *(choice, Manim's)*: where it has a `Close`, or its first point `(x0, y0)` and last `(x1, y1)` satisfy `|x0 − x1| ≤ 1e-6 + 1e-5 |x1|` and the same in y, in scene units, which is before the scene's camera (`Composition.view_group`) places them. A closed one has a join where it meets itself and no caps. Its last point is taken to be its first where they lie within 1/256 pixel of each other; farther apart, a line joins them.
 - *Subpaths without length* (a closed one whose control points all lie within 1/256 pixel of its first counts as one)*:* open, a dot under round caps, a square along the axes under square ones, nothing under butt; closed, a dot under round caps and else nothing.
 - *A closed subpath that is one line out and back* has flat ends under `Miter` and `Bevel` and half discs under `Round`, whatever its caps.
+- *Lines whose width varies along them* *(choice)* (`PathData.widths`, from schema 49 on; `c2/line-widths` until it lands): each point of the path, control points included, has a share of the stroke's width, and between two points it goes as the curve does, with the same parameter. The line is the union of the circles along the centre line whose diameter is the width there. So its sides are the circles' common tangents and lean where the width grows. Joins stand on those sides; caps have the end's width, and a butt or a square one cuts straight across. A closed subpath whose width at its end is not that at its start has two caps there and no join. Where every share is 1 it is the stroke above.
 
 ## Paints
 
@@ -50,5 +51,5 @@ As root `I4` says, with its bound where `Plus` leaves more colour than alpha.
 
 ## Coming, each defined on its own page before it lands
 
-- Lines whose width varies along them: the union of the circles whose diameter at each point of the centre line is the width there (`2026-12-24-c2-edge-paint-design.md`, and `stroke.h` on `c2/line-widths`). Then the edge paint, on the same page.
+- A paint that knows how far it is from its shape's edge (`2026-12-24-c2-edge-paint-design.md`).
 - A paint read at a drawing's place at rest, and light mixed between the lamps' places: "What it means" in sections 1 and 2 of `2026-12-24-c2-rest-and-field-paint-design.md` (`c2/rest-light`).
