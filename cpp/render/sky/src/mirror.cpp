@@ -80,7 +80,7 @@ Fragment plan(std::span<const NodeShape> nodes, bool own) {
     first.uses.push_back({SlotRef::output(graph::Port::Main, part), Write, cs}), share.uses.push_back({SlotRef::output(graph::Port::Main, part), ReadWrite, cs});
     many.uses.push_back({SlotRef::output(graph::Port::Main, part), ReadWrite, cs});
   }
-  first.uses.push_back({SlotRef::own(Own), ReadWrite, cs}), first.uses.push_back({SlotRef::own(Rays), ReadWrite, cs});
+  first.uses.push_back({SlotRef::own(Own), ReadWrite, cs}), first.uses.push_back({SlotRef::own(Rays), Write, cs});
   share.uses.push_back({SlotRef::own(Own), ReadWrite, cs}), share.uses.push_back({SlotRef::own(Rays), Read, cs});
   many.uses.push_back({SlotRef::own(Own), Read, cs | gpu::kStageIndirect});
   f.passes = {id_step::addresses_pass(n, {StepRecord, Records, Addresses}), {"mirror.clear", gpu::PassKind::Fill, 0, Axis::None, {{SlotRef::own(Own), Write, copy}}, {}, {}}, std::move(first), std::move(share)};
