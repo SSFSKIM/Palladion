@@ -114,6 +114,15 @@ class _Logos:
         return out
 
 
+def as_written(source: str) -> str:
+    """A typeset source for a message: a logo in it by its name."""
+    for name, spelled in _LOGOS.items():
+        logo = re.escape(spelled.decode())
+        source = re.sub(rf"(?:(?<!\$)\${logo}\$|{logo})(?=([A-Za-z])?)",
+                        lambda m, name=name.decode(): f"\\{name}" + (" " if m[1] else ""), source)
+    return source
+
+
 @dataclass(frozen=True)
 class Span:
     start: int
@@ -238,4 +247,4 @@ class Source:
         return best
 
 
-__all__ = ["Source", "Span", "prepare_tex_strings", "split_double_braces"]
+__all__ = ["Source", "Span", "as_written", "prepare_tex_strings", "split_double_braces"]

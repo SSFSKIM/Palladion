@@ -270,3 +270,15 @@ def test_a_logo_is_drawn_in_words_within_mathematics_and_the_other_way_about(too
     top = [i.ink[3] for i in glyphs]
     assert top[1] == pytest.approx(top[0], abs=.03) and glyphs[1].ink[1] > glyphs[0].ink[1] + .1, "the A raised"
     assert glyphs[3].ink[1] < glyphs[2].ink[1] - .1, "the E lowered"
+
+
+def test_what_cannot_be_set_beside_a_logo_is_said_with_its_name(tool) -> None:
+    """The message showed what the logo is spelled as."""
+    from palladion.tex.source import Source, as_written
+
+    for tex in (r"$$\LaTeX$$", r"\underline{by \TeX}"):  # display mathematics and \underline are not set in a paragraph
+        with pytest.raises(ValueError) as said:
+            Tex(tex).select_tex(tex)[0]
+        assert repr(tex) in str(said.value) and "raisebox" not in str(said.value)
+    for tex in (r"\LaTeX.", r"$x \TeX$ and \LaTeX, \TeX", r"\LaTeX now"):
+        assert as_written(Source([tex], "", paragraph=True).source) == tex
