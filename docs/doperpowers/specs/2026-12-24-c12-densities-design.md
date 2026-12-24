@@ -64,20 +64,35 @@ The same work once stood in the lookup between two views, which now goes (commit
 
 *Settled 2026-12-25 with `C12-package-shaders`, the schema's owner and `Palladion-advisor`; nothing built yet.* What a formula can't sum (a cloud that holds up in a film, the gas of an explosion, [a function of the author's](2026-12-25-shader-in-space.md)) is walked through in steps, by a kernel of its own and before the view is resolved. The whole question is what that kernel leaves behind for those who ask.
 
-**It leaves the way the body fills up along each line of sight, and not one sum with one distance.** For each pixel, eight places along the ray, at equal shares of *cover and light together*, each counted as a part of its own end value, so that a body that only shines has places too. For each place: the distance, the cover so far, and the light so far. Then `D(s)` and `C(s)` are known at any distance, by a search among eight and a mix, and a marched body answers what a haze answers: to a solid's four samples, to panes, cards and labels, and to other layers that lie in it. So:
+**It leaves the way the body fills up along each line of sight, and not one sum with one distance.** For each pixel, eight places along the ray, where the line between their neighbours would miss the most, so that a body that only shines has places too. For each place: the distance, the cover so far, and the light so far. Then `D(s)` and `C(s)` are known at any distance, by a search among eight and a mix, and a marched body answers what a haze answers: to a solid's four samples, to panes, cards and labels, and to other layers that lie in it. So:
 
 - **Nothing jumps** when a pane, a plane or another cloud passes through a body. With one distance for the whole, it stands before the body in one frame and behind it in the next.
 - **No edges have to be laid back.** The kernel knows nothing of the solids, its answer has soft outlines, and each sample of the full picture asks it with its own depth. Half size costs no halo round a solid thing.
 - **One walk serves all ends,** so an author's function needs no form with several, and no `at`.
 - **What rests needs no second walk:** the answer depends on the body, the camera and the lamps alone.
 
-*How the eight are found.* The end value is known only at the end, so the walk keeps more places than eight as it goes (12, 16 or 24, to be measured: registers) and merges the least of the neighbours. The marching helper does that for authors too, by a variable of its module's own. Where nobody reported, a closed formula, the kernel asks for the whole first, then for eight pieces, then halves the piece that adds the most.
+*How the eight are found.* The walk has ten or twelve places in hand. With each step that brings something it takes one more in and lets that one go which is missed least: by how far the mix of its two neighbours is off at its distance, the light by its square root, since the eye sees dark differences first, times the root of how far apart those two are. The marching helper does that for authors too, by a variable of its module's own. Where nobody reported, a closed formula, the kernel asks for the whole first, then for eight pieces, then halves the piece that adds the most.
+
+*Between two places* a body is taken for an even mist: what it lets through falls as a power of the way, and its light grows with its cover.
+
+*Measured 2026-12-25* on 1,500 rays of five kinds, a thing at any distance inside, before black, grey and white, in codes of 255 (rms; and what 99 of 100 stay under):
+
+| | cloud | thin sheet in a haze | gap between two sheets | gas that shines | red, then blue |
+|---|---|---|---|---|---|
+| one place, as the first page had it | far over 40 | 65 | 62 | 52 | 43 |
+| 8 at equal shares, straight between | 7.9; 30 | 13; 53 | 12; 37 | 19; 84 | 7; 25 |
+| 8 by what is missed, 10 in hand, a mist between | 2.6; 12 | 2.7; 7 | 5.5; 24 | 4.9; 21 | 2.7; 8 |
+| the same, 12 in hand | 2.3; 11 | 2.7; 6 | 5.2; 24 | 4.0; 16 | 1.4; 5 |
+| 12 places, 16 in hand | 1.4; 6 | 2.5; 5 | 2.7; 8 | 2.4; 10 | .9; 4 |
+
+What lies behind the whole body, or the sky, gets the end value itself, which is exact. *Later, if things inside a body show it:* the walk is given the solids' depth, ends there and keeps a place there, which makes a solid inside exact too and leaves out what no one sees; nothing that is stored changes.
+
+*How it is stored:* a picture with the end values, RGBA16F, at the body's own size, which the sampler can mix; and 32 bytes a pixel for the eight places, their distances in 10 bits between the first and the last, the cover so far in 7 and the light so far, by its root, in 7, 7 and 6 as shares of the end's: this costs .1 of a code. The 32 bytes stand in a buffer, for the tiles of 8 x 8 alone that the body's box touches, which the processor knows and numbers. A thing before or in it asks the four nearest and mixes the answers; what lies behind it reads the picture once.
 
 *Sets.* All clouds of the engine are one walk and one set. Each body of an author's has its own set, and the reading joins them by distance, as it joins the air's layers.
 
-*Size.* An author's body is drawn at full size unless `detail=` says less, since a thread or a hard edge doesn't survive half; clouds at half. As halves the eight cost 82 MB at 1080p at full size and 21 at half, for each frame in flight, four times that at 4K. To be measured, whether the picture shows it: light with a shared exponent (8 bytes a place instead of 12 with cover and distance), distances between the body's near and far end in fewer bits, storage for the tiles of the box alone.
+*Size.* An author's body is drawn at full size unless `detail=` says less, since a thread or a hard edge doesn't survive half; clouds at half. That is 40 bytes a pixel of the body's own size: at half size 21 MB at 1080p and 83 at 4K for a body that fills the picture, for each frame in flight, and as much less as it is smaller. *Later:* only the tiles in which something stands before the body's far end need the eight, which the raster's depth can say.
 
-*Two cases to try before the form is fixed:* a thin bright sheet in a wide haze, and a gap between two sheets with a pane in it, through which no light may run.
 
 What it costs: the part of a body behind a wall is walked for nothing. A list of tiles that a solid shuts out, from the raster's depth, can leave that out later.
 
