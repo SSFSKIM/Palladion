@@ -127,12 +127,13 @@ Tiles tiles_of(const Box& b, const AirPicture& p) {
   const auto [y0, y1] = range(-b.hi[1], -b.lo[1], p.height);
   return x0 < x1 && y0 < y1 ? Tiles{x0, y0, x1, y1} : Tiles{};
 }
-Tiles tiles_of(const Density& a, const Map* at, std::span<const Sight> eyes, const AirPicture& p) {
+Tiles tiles_of(const Density& a, const Map* at, std::span<const Sight> eyes, const AirPicture& p, Box* where = nullptr) {
   Box box;
   if (a.kind == Density::Kind::Haze) box.whole();
   else
     for (std::size_t k = 0; k < eyes.size(); ++k)
       if (Map in; inverse(at[k], in)) ball_bounds(at[k], eyes[k], box);
+  if (where) *where = box;
   return tiles_of(box, p);
 }
 std::vector<Sight> sights(const scene::View& view, const AirPicture& p, std::span<const U> steps) {
@@ -140,18 +141,59 @@ std::vector<Sight> sights(const scene::View& view, const AirPicture& p, std::spa
   for (const U k : steps) out.push_back(sight(at_step(view.steps, k), p));
   return out;
 }
+// How often a layer passes by its own width on the picture while the shutter is open, and one over that width in px.
+struct Pace {
+  float passes = 0, narrow = 0;
+};
+Pace pace_of(const Density& a, std::span<const Map> at, std::span<const Sight> eyes, const AirPicture& p) {
+  const double high = p.height - 2. * p.margin, more = at.size() > 1 ? double(at.size()) / double(at.size() - 1) : 0;
+  if (a.kind == Density::Kind::Haze) return a.shape[0] > 0 ? Pace{at.size() > 1 ? 2.f : 0.f, float(10 / high)} : Pace{};
+  double width = high, way = 0;
+  Box before;
+  for (std::size_t k = 0; k < at.size(); ++k) {
+    Box now;
+    if (Map in; inverse(at[k], in)) ball_bounds(at[k], eyes[k], now);
+    if (!(now.lo[0] <= now.hi[0])) continue;
+    const double px[2] = {p.width / 2., p.height / 2.};
+    width = std::min({width, (now.hi[0] - now.lo[0]) * px[0], (now.hi[1] - now.lo[1]) * px[1]});
+    if (before.lo[0] <= before.hi[0]) {
+      double step = 0;
+      for (int c = 0; c < 2; ++c) step = std::max({step, std::fabs(now.lo[c] - before.lo[c]) * px[c], std::fabs(now.hi[c] - before.hi[c]) * px[c]});
+      way += step;
+    }
+    before = now;
+  }
+  // A Ball is about as wide as half of its side, a Halo's bright middle as its core.
+  const double narrow = 1 / std::max(width * (a.kind == Density::Kind::Ball ? .25 : std::max(.5 * a.shape[0], .02)), 1.);
+  // Something may turn where it is, or pass by the eye.
+  return {float(std::min(at.size() > 1 ? std::max(way * more * narrow, .1) : 0., 1000.)), float(narrow)};
+}
+std::uint16_t half_of(float v) {  // rounded up a little, and never to nothing
+  if (!(v > 0)) return 0;
+  int e;
+  const float m = std::frexp(std::clamp(v, 0x1p-14f, 60000.f), &e);  // m in [.5, 1)
+  const U bits = U(std::ceil((double(m) * 2 - 1) * 1024));
+  return std::uint16_t(((U(e - 1 + 15)) << 10) + bits);
+}
+bool same(const void* a, const void* b, std::size_t n) { return !std::memcmp(a, b, n); }
 }  // namespace
 
-std::uint64_t air_bytes(const scene::FrameDescription& d, const AirPicture& p, U moments) {
-  const auto n = d.scene3 ? std::uint64_t(d.scene3->densities.size()) : 0;
-  if (!n) return 0;
-  return (sizeof(abi::AirHead) + n * (sizeof(abi::AirLayer) + moments * sizeof(abi::AirRow)) + bit_words(*d.scene3, p) * sizeof(U) + 15) & ~std::uint64_t(15);
+bool air_moves(const scene::FrameDescription& d) {
+  const auto alike = [](const auto& all) { return std::ranges::all_of(all, [&](const auto& x) { return same(&x, &all.front(), sizeof x); }); };
+  if (!d.scene3 || d.scene3->densities.empty()) return false;
+  return !alike(d.view->steps) || !std::ranges::all_of(d.scene3->densities, [&](const Density& a) { return alike(a.pose); });
 }
 
-void put_air(const scene::FrameDescription& d, const AirPicture& p, std::span<const U> steps, U records, std::span<std::byte> to) {
+std::uint64_t air_bytes(const scene::FrameDescription& d, const AirPicture& p, U moments, bool paced) {
+  const auto n = d.scene3 ? std::uint64_t(d.scene3->densities.size()) : 0;
+  if (!n) return 0;
+  return (sizeof(abi::AirHead) + n * (sizeof(abi::AirLayer) + moments * sizeof(abi::AirRow)) + (bit_words(*d.scene3, p) + (paced ? tiles(p.width) * tiles(p.height) : 0)) * sizeof(U) + 15) & ~std::uint64_t(15);
+}
+
+void put_air(const scene::FrameDescription& d, const AirPicture& p, std::span<const U> steps, U records, std::span<std::byte> to, std::optional<U> reach) {
   if (!d.scene3 || d.scene3->densities.empty()) return;
   const scene::Scene3& s = *d.scene3;
-  if (to.size() < air_bytes(d, p, U(steps.size()))) throw std::invalid_argument("view3d: no room for the air");
+  if (to.size() < air_bytes(d, p, U(steps.size()), reach.has_value())) throw std::invalid_argument("view3d: no room for the air");
   const auto order = in_order(s);
   const U n = U(order.size()), across = tiles(p.width), down = tiles(p.height), words = (n + 31) / 32;
   const auto& cameras = d.view->steps;
@@ -160,7 +202,7 @@ void put_air(const scene::FrameDescription& d, const AirPicture& p, std::span<co
   const bool perspective = first.projection == schema::Projection::Perspective;
   const double half = std::tan(double(first.vertical_fov) / 2);
   abi::AirHead head{n, U(std::ranges::count_if(order, &Density::covers)), across, U(steps.size()),
-                    {float(2. / p.width), float(-2. / p.height)}, {-1, 1}, {depth[0], depth[1]}, {0, 0}, perspective, records, {}};
+                    {float(2. / p.width), float(-2. / p.height)}, {-1, 1}, {depth[0], depth[1]}, {0, 0}, perspective, records, down, 0};
   if (perspective) head.half[0] = float(half * p.width / (p.height - 2 * p.margin)), head.half[1] = float(half * p.height / (p.height - 2 * p.margin));
   std::byte* out = to.data();
   std::memcpy(out, &head, sizeof head), out += sizeof head;
@@ -177,11 +219,21 @@ void put_air(const scene::FrameDescription& d, const AirPicture& p, std::span<co
   const auto eyes = sights(*d.view, p, steps);
   std::vector<Map> maps(steps.size());
   std::vector<U> bits(std::size_t(words) * across * down);
+  std::vector<Pace> paces(reach ? across * down : 0);
   for (U i = 0; i < n; ++i) {
     const Density& a = *order[i];
+    for (std::size_t k = 0; k < steps.size(); ++k) maps[k] = placed(a, s.origin, steps[k]);
+    // A Ball's or a Halo's rows are stated at its own distance, where rounding matters least; behind the eye or at it, a
+    // little before it. One distance for all moments, between which a row is then linear.
+    double own = 1;
+    if (Map in; a.kind != Density::Kind::Haze && inverse(maps[steps.size() / 2], in)) {
+      const Sight& e = eyes[steps.size() / 2];
+      const V3 eye = in.turn(e.eye) + in.at, ahead = in.turn(e.ahead);
+      own = std::max(-dot(eye, ahead) / dot(ahead, ahead), .25 / std::sqrt(dot(ahead, ahead)));
+    }
     for (std::size_t k = 0; k < steps.size(); ++k) {
       const Sight& e = eyes[k];
-      const Map m = maps[k] = placed(a, s.origin, steps[k]);
+      const Map& m = maps[k];
       abi::AirRow r{};
       const auto put = [](float (&to)[3], const V3& v) { std::ranges::transform(v, to, [](double x) { return float(x); }); };
       if (a.kind == Density::Kind::Haze) {
@@ -194,10 +246,8 @@ void put_air(const scene::FrameDescription& d, const AirPicture& p, std::span<co
         }
       } else if (Map in; inverse(m, in)) {
         const V3 eye = in.turn(e.eye) + in.at, ahead = in.turn(e.ahead), x = in.turn(e.across), y = in.turn(e.up);
-        // The row is stated at the shape's own distance, where rounding matters least; behind the eye or at it, a little before it.
-        const double far = -dot(eye, ahead) / dot(ahead, ahead), size = 1 / std::sqrt(dot(ahead, ahead)), at = std::max(far, size / 4);
-        const double wide = e.perspective ? at : 1;
-        r.at = float(at), r.inv = e.perspective ? float(1 / at) : 0;
+        const double wide = e.perspective ? own : 1;
+        r.at = float(own), r.inv = e.perspective ? float(1 / own) : 0;
         put(r.p, eye + double(r.at) * ahead), put(r.d, ahead), put(r.px, wide * x), put(r.py, wide * y);
       } else {
         r.p[0] = 2;  // beside the unit ball, whatever the line of sight
@@ -207,8 +257,20 @@ void put_air(const scene::FrameDescription& d, const AirPicture& p, std::span<co
     const Tiles t = tiles_of(a, maps.data(), eyes, p);
     for (U y = t.y0; y < t.y1; ++y)
       for (U x = t.x0; x < t.x1; ++x) bits[std::size_t(words) * (y * across + x) + i / 32] |= 1u << (i % 32);
+    if (!reach || t.x0 == t.x1) continue;
+    const Pace pace = pace_of(a, maps, eyes, p);
+    const U beside = tiles(*reach);
+    for (U y = t.y0 - std::min(t.y0, beside); y < std::min(t.y1 + beside, down); ++y)
+      for (U x = t.x0 - std::min(t.x0, beside); x < std::min(t.x1 + beside, across); ++x) {
+        Pace& to = paces[y * across + x];
+        to.narrow = std::max(to.narrow, pace.narrow);
+        if (y >= t.y0 && y < t.y1 && x >= t.x0 && x < t.x1) to.passes = std::max(to.passes, pace.passes);
+      }
   }
-  std::memcpy(out, bits.data(), bits.size() * sizeof(U));
+  std::memcpy(out, bits.data(), bits.size() * sizeof(U)), out += bits.size() * sizeof(U);
+  std::vector<U> words_of(paces.size());
+  std::ranges::transform(paces, words_of.begin(), [](const Pace& a) { return U(half_of(a.passes)) | U(half_of(a.narrow)) << 16; });
+  if (reach) std::memcpy(out, words_of.data(), words_of.size() * sizeof(U));
 }
 
 AirTiles air_tiles(const scene::FrameDescription& d, const AirPicture& p, std::span<const U> steps, std::span<const U> among) {

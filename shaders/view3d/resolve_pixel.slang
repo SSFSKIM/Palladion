@@ -31,20 +31,10 @@ void opaqueSamples(int2 p, out uint4 words[4], out uint front) {
 #ifdef VIEW_AIR
 #include "air.slang"
 AirHead* viewAir() { return (AirHead*)(gScene.step + 1); }
-// A pixel's opaque samples, or the background's, seen through the air. One answer serves those at about one distance.
-void samplesInAir(int2 p, inout uint4 words[4]) {
-    AirHead* air = viewAir();
-    float s[4];
-    [ForceUnroll] for (uint i = 0; i < 4; ++i) s[i] = airDistance(air, loadMS(gRes.opaqueDepth, p, int(i)));
-    uint todo = 15u;
-    while (todo != 0u) {
-        const uint first = firstbitlow(todo);
-        uint those = 0u;
-        float sum = 0.0;
-        [ForceUnroll] for (uint i = 0; i < 4; ++i)
-            if ((todo >> i & 1u) != 0u && abs(s[i] - s[first]) <= 0.02 * abs(s[first])) those |= 1u << i, sum += s[i];
-        those |= 1u << first;
-        const Air a = airTo(air, uint2(p), sum / float(countbits(those)));
+// A pixel's opaque samples, or the background's, seen through the air. Every kernel that shades has them in halves.
+struct WordsInAir : AirSamples {
+    uint4 words[4];
+    [mutating] void seen(uint those, Air a) {
         [ForceUnroll] for (uint i = 0; i < 4; ++i) {
             if ((those >> i & 1u) == 0u) continue;
             const uint4 w = words[i];
@@ -53,8 +43,21 @@ void samplesInAir(int2 p, inout uint4 words[4]) {
             through(a, 1.0, o, l, weight);
             words[i] = uint4(packHalf2(o.r, o.g), packHalf2(o.b, weight), packHalf2(l.r, l.g), packHalf2(l.b, 0.0));
         }
-        todo &= ~those;
     }
+};
+void wordsInAir(int2 p, inout uint4 words[4]) {
+    AirHead* air = viewAir();
+    float s[4];
+    [ForceUnroll] for (uint i = 0; i < 4; ++i) {
+#ifdef VIEW_LIT
+        s[i] = litAlong[i] > 0.0 ? litAlong[i] : airDistance(air, 0.0);
+#else
+        s[i] = airDistance(air, loadMS(gRes.opaqueDepth, p, int(i)));
+#endif
+    }
+    WordsInAir those = {words};
+    samplesInAir(air, float2(p) + 0.5, s, those);
+    words = those.words;
 }
 #endif
 #ifdef VIEW_CARDS

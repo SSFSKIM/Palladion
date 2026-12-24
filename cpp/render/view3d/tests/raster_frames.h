@@ -152,6 +152,7 @@ struct Scene {
   U camera_step = 0, lamp_step = 0;  // what the first step shows
   bool images = false;  // on the rings, one for each thing that an image says of a surface
   U pile = 0;  // that many transparent cubes about one place, some of which let nothing through
+  bool air = false;  // a glow, a cloud and a mist, of scene light and as it is shown
 };
 
 /// Lit and display-referred draws over one another, some mirrored, behind and past the frame's edge, over a background
@@ -182,6 +183,17 @@ inline std::shared_ptr<const scene::FrameDescription> describe(const Meshes& mes
   }
   b.light({{1, .2f, -.4f}, {.3f, .5f, 1}, 40});  // far past white
   if (!scene.lamp_goes) b.environment({.05f, .06f, .08f});
+  if (scene.air) {
+    using enum scene::Density::Kind;
+    constexpr auto kShown = schema::RadiometricDomain::DisplayReferred, kLight = schema::RadiometricDomain::SceneReferred;
+    scene::Pose ball;
+    ball.turn = {2, 0, 0, 0, 0, 1.5f, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1};
+    ball.at = {.5, .3, -.5};
+    b.density({Halo, false, kLight, {2, 1.6f, .8f}, 1, {.1f, 0}, {ball}, {}});
+    ball.at = {-1.5, 0, 1};
+    b.density({Ball, true, kShown, {.8f, .8f, .8f}, 1.2f, {}, {ball}, {}});
+    b.density({Haze, true, kLight, {.4f, .5f, .7f}, .04f, {}, {{}}, {}});
+  }
   const auto put = [&](const ir::Hash& mesh, float x, float y, float z, float size, float turn, bool lit, scene::Vec4 colour,
                        float mirror = 1, bool translucent = false) {
     scene::Draw3 d;

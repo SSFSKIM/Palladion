@@ -21,7 +21,7 @@ float4 seeColour(VSOut i, bool front) {
 #ifdef VIEW_AIR
 #include "air.slang"
 AirHead* viewAir() { return (AirHead*)(gScene.step + 1); }
-Air airBefore(int2 p, DepthPlane dp) { return airTo(viewAir(), uint2(p), airDistance(viewAir(), depthAt(dp, float2(p) + 0.5))); }
+Air airBefore(int2 p, DepthPlane dp) { return airTo(viewAir(), float2(p) + 0.5, airDistance(viewAir(), depthAt(dp, float2(p) + 0.5))); }
 #endif
 // Keeps it for the samples m.
 void keepSeen(VSOut i, float4 seen, DepthPlane dp, uint m) {

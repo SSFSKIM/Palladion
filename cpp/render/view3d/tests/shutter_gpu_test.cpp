@@ -136,6 +136,41 @@ TEST(ShutterGpu, WhatMovesIsNearerALongExposureThanEightSteps) {
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
+// What lies in the air is seen before each surface where that is at an instant, and goes by at its own pace.
+TEST(ShutterGpu, TheAirIsWhereItIsAtEachInstant) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";
+  const Meshes meshes;
+  Drawer draw(*dev, meshes);
+  for (const Shutter& s : {Shutter{.air = 1}, {.air = 2}, {.way = 2, .display = true, .air = 2}, {.pan = true, .air = 1}, {.pan = true, .air = 2, .shown_air = true}, {.overlay = true, .air = 2},
+                           {.glass = true, .air = 1}, {.glass = true, .air = 2}, {.way = 2, .pan = true, .glass = true, .display_glass = true, .air = 2, .shown_air = true}, {.ortho = true, .air = 2}, {.way = 0, .air = 1}}) {
+    SCOPED_TRACE(::testing::Message() << "display " << s.display << " way " << s.way << " pan " << s.pan << " overlay " << s.overlay << " glass " << s.glass << s.display_glass
+                                      << " ortho " << s.ortho << " air " << s.air << s.shown_air);
+    const auto measured = [&](const Shutter& of) {
+      Shutter many = of;
+      many.steps = 64;
+      const auto two = draw(of, true), eight = draw(of), exposure = draw(many);
+      if (const char* to = std::getenv("PLD_AIR_OUT"); to && of.air)
+        for (const auto& [what, bytes] : {std::pair{"two", &two}, {"eight", &eight}, {"exposure", &exposure}}) {
+          const std::string file = std::string(to) + "/shutter-" + std::to_string(s.way) + std::to_string(s.pan) + std::to_string(s.glass) + std::to_string(s.overlay) + std::to_string(s.ortho) + std::to_string(s.air) + "." + what + ".ppm";
+          if (FILE* f = std::fopen(file.c_str(), "wb")) {
+            std::fprintf(f, "P6 %u %u 255\n", kWidth, kHeight);
+            for (std::size_t i = 0; i < bytes->size(); i += 4) std::fwrite(bytes->data() + i, 1, 3, f);
+            std::fclose(f);
+          }
+        }
+      return std::array{rms(two, exposure), rms(eight, exposure)};
+    };
+    Shutter clear = s;
+    clear.air = 0;
+    const auto [ours, steps] = measured(s);
+    const auto [bare, bare_steps] = measured(clear);
+    std::printf("[shutter] air: rms from 64 steps: two views %.3f, eight steps %.3f; without the air %.3f, %.3f\n", ours, steps, bare, bare_steps);
+    EXPECT_LE(ours, 1.1 * bare + .15);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
 // Each step's overlay lies over that step's own part of the light: where nothing else moves the picture is that of eight
 // plain steps, samples and all, and where something does it is nearer a long exposure under the same eight overlays.
 TEST(ShutterGpu, AnOverlayThatChangesLiesOverItsOwnPartOfTheShutter) {

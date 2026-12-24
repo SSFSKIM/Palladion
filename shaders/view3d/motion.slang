@@ -10,6 +10,9 @@
 #include "tail_enqueue.slang"
 #include "places.slang"
 import palladion.gpu.bump;
+#ifdef VIEW_AIR
+#include "air.slang"
+#endif
 
 // Where the draw's surface at p = (x px, y px, depth, 1) is at one end of the interval: (x + dot(dx, p), y + dot(dy, p))
 // / (1 + dot(dw, p)) with dx, dy as x' - x: all zero for one that stands still.
@@ -32,12 +35,12 @@ struct MotionPush {
     float scale;  // of the way between the two ends, where the later one is short of the interval's
     float tolerance;  // px between motions that count as one
     List* own;        // the tile's list, row after row; csUnder's: the tiles it resolves, a word each
-    uint* heads;      // csMotionGlass': the transparent surfaces' lists and their lengths, for `target` px, then the tickets
+    uint* heads;      // csMotionGlass': the transparent surfaces' lists and their lengths, for `target` px (the height in the high half), then the tickets
     BumpCounter* queues;  // of those lists, for the view's own kernels (resolve_store.slang, tail.slang)
     uint* seen;       // the tiles that have one: a dispatch's three words, one more, the tiles
-    uint2 target;
+    uint2* air;       // with VIEW_AIR what lies in the air at the view's instant (air.slang)
     float range;      // draw_code.slang's
-    uint pad;
+    uint target;
     DescriptorHandle<Texture2DMS<float4>> color;
     DescriptorHandle<Texture2DMS<float>> depth;
     DescriptorHandle<WTexture2D<float4>> ow;
@@ -53,18 +56,44 @@ float2 shift(End e, float4 p) {
     return (float2(dot(e.dx, p), dot(e.dy, p)) - p.xy * w) / max(1.0 + w, 1e-3);  // behind the camera there: far off
 }
 
+#ifdef VIEW_AIR
+struct SumInAir : AirSamples {
+    float4 c[4];
+    float4 ow;
+    float3 s;
+    [mutating] void seen(uint those, Air a) {
+        [ForceUnroll] for (uint i = 0; i < 4; ++i) {
+            if ((those >> i & 1u) == 0u) continue;
+            const bool lit = c[i].w > 0.0;
+            float3 shown = lit ? float3(0) : c[i].rgb, light = lit ? c[i].rgb : float3(0);
+            float weight = lit ? 1.0 : 0.0;
+            through(a, 1.0, shown, light, weight);
+            ow += float4(shown, weight), s += light;
+        }
+    }
+};
+#endif
 // What a pixel of the raster holds, and its motion.
 float2 resolve<let one : bool>(int2 xy) {
     float4 c[4];
     for (int k = 0; k < 4; ++k) c[k] = loadMS(g.color, xy, k);
     float4 ow = float4(0);
     float3 s = float3(0);
+#ifdef VIEW_AIR
+    AirHead* air = (AirHead*)g.air;
+    float along[4];
+    [ForceUnroll] for (int k = 0; k < 4; ++k) along[k] = airDistance(air, loadMS(g.depth, xy, k));
+    SumInAir sum = {c, ow, s};
+    samplesInAir(air, float2(xy) + 0.5, along, sum);
+    ow = sum.ow, s = sum.s;
+#else
     for (int k = 0; k < 4; ++k) {
         if (c[k].w > 0.0) {
             s += c[k].rgb;
             ow.w += 1.0;
         } else ow.rgb += c[k].rgb;
     }
+#endif
     float near = loadMS(g.depth, xy, 0), code = c[0].w;
     // Inside a surface one sample's depth stands for the four.
     if (any(float3(c[1].w, c[2].w, c[3].w) != code))
@@ -97,8 +126,9 @@ void route(uint2 xy, bool ours, uint i, uint tile) {
     if (i < 8u) listedRows[i] = 0u;
     if (i == 0u) { groupSeen = 0u; groupLong = 0u; }
     GroupMemoryBarrierWithGroupSync();
-    const uint pixel = xy.y * g.target.x + xy.x;
-    const uint cells = cellCount(uint2(g.target)), cell = cellOf(xy, g.target.x);
+    const uint2 target = uint2(g.target & 0xffffu, g.target >> 16u);
+    const uint pixel = xy.y * target.x + xy.x;
+    const uint cells = cellCount(target), cell = cellOf(xy, target.x);
     const uint links = ours ? g.heads[cells + cell] : 0u, work = tailClass(links);
     const bool listed = links != 0u && work == 0u;
     if (listed) InterlockedOr(listedRows[i / 32u], 1u << (i % 32u));

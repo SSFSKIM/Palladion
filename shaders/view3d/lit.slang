@@ -53,9 +53,15 @@ float4 surfaceLight(Lit* lit, Surface f, int2 p) {
 
 // The colours of a pixel's four samples; `background`, which is display-linear, where nothing opaque is. And of the
 // surface that the first of them sees, the draw, one more than its number, and the raster's depth: 0 where there is none.
+#ifdef VIEW_AIR
+static float litAlong[4];  // and how far along the view each sample's surface lies: 0 where there is none
+#endif
 void litSamples(Shaded* shaded, int2 p, float3 background, out float4 colour[4], out uint draw, out float depth) {
     Lit* lit = litOf(shaded);
     [ForceUnroll] for (uint s = 0; s < 4; ++s) colour[s] = float4(background, 0.0);
+#ifdef VIEW_AIR
+    [ForceUnroll] for (uint s = 0; s < 4; ++s) litAlong[s] = 0.0;
+#endif
     draw = 0u;
     depth = 0.0;
     const Surfaces surfaces = lit->surfaces;
@@ -64,7 +70,12 @@ void litSamples(Shaded* shaded, int2 p, float3 background, out float4 colour[4],
         const Surface f = surfaceAt(surfaces, p, k);
         const float4 c = surfaceLight(lit, f, p);
         [ForceUnroll] for (uint s = 0; s < 4; ++s)
-            if ((f.samples >> s & 1u) != 0u) colour[s] = c;
+            if ((f.samples >> s & 1u) != 0u) {
+                colour[s] = c;
+#ifdef VIEW_AIR
+                litAlong[s] = f.depth;
+#endif
+            }
         if ((f.samples & 1u) != 0u) {
             draw = drawOf(shaded, f.triangle) + 1u;
             depth = lit->depth.x + (lit->camera->perspective != 0.0 ? lit->depth.y / f.depth : lit->depth.y * f.depth);

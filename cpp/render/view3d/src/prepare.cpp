@@ -501,8 +501,9 @@ PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSe
   p.meshes.reserve(s.draw_count);
   p.entities.reserve(s.draw_count);
   p.double_sided.resize(p.draw_count, 1);
-  // A film before which the air shows light of the other kind is no longer light of one (see_through.slang).
-  const bool shown_air = std::ranges::any_of(s.densities, [](const scene::Density& a) { return a.domain == schema::RadiometricDomain::DisplayReferred; });
+  // A film before which the air shows light of the other kind is no longer light of one (see_through.slang); and
+  // engine.shutter blends films into the samples that it then sees through the air behind them.
+  const bool in_air = !s.densities.empty() && (p.steps3d > 1 || std::ranges::any_of(s.densities, [](const scene::Density& a) { return a.domain == schema::RadiometricDomain::DisplayReferred; }));
   s.each_draw([&](uint32_t i, const scene::Draw3& d) {
     const bool formula = d.kind == scene::Draw3::Kind::Kernel;
     bool still = d.model.size() == 1;
@@ -519,7 +520,7 @@ PreparedView prepare(const scene::FrameDescription& desc, const schema::PresetSe
     }
     (d.translucent ? p.translucent : p.opaque).push_back(i);
     if (!d.translucent) return;
-    const bool film = still && !shown_air && d.material.base_color[3] < kFilm && d.domain != schema::RadiometricDomain::DisplayReferred;
+    const bool film = still && !in_air && d.material.base_color[3] < kFilm && d.domain != schema::RadiometricDomain::DisplayReferred;
     (film ? p.films : p.listed).push_back(i);
   });
   for (const exprnodes::Group& group : exprnodes::groups_of(s)) {

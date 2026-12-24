@@ -17,12 +17,18 @@
 #include "../common/palladion/msaa.slang"
 #include "distinct.slang"
 
+#ifdef SHUTTER_AIR
+#define AIR_MOMENTS
+#include "../view3d/air.slang"
+#include "../view3d/kept_depth.slang"
+#endif
+
 static const uint kTile = 16u, kGiven = 64u, kLayers = 2u, kKinds = 4u, kQueueHead = 4u * kKinds;
 static const float kStill = 0.02;  // px
 
 struct ViewRef {
-    float4 time;  // at, from, to
-    uint2 pad;
+    float4 time;  // at, from, to; draw_code.slang's range
+    DescriptorHandle<Texture2DMS<float>> depth;  // the first view's raster
     DescriptorHandle<Texture2D<float4>> ow;
     DescriptorHandle<Texture2D<float4>> s;
     DescriptorHandle<Texture2D<float2>> motion0;  // of the solid surfaces
@@ -71,13 +77,13 @@ struct LookupPush {
 };
 [[vk::push_constant]] ConstantBuffer<LookupPush> g;
 
-struct RefPush { uint4* to; uint2 first; uint4 a; uint4 b; uint4 c; uint4 d; uint4 e; uint4 time; };
+struct RefPush { uint4* to; uint2 first; uint4 a; uint4 b; uint4 c; uint4 d; uint4 e; uint4 time; uint2 more; };
 [[vk::push_constant]] ConstantBuffer<RefPush> ref;
 [shader("compute")]
 [numthreads(1, 1, 1)]
 void csRefs() {
     ref.to[0] = ref.time;
-    ref.to[1] = uint4(0u, 0u, ref.first);
+    ref.to[1] = uint4(ref.more, ref.first);
     ref.to[2] = ref.a;
     ref.to[3] = ref.b;
     ref.to[4] = ref.c;
@@ -213,12 +219,31 @@ bool alike(uint view, uint layer, uint tile) {
 }
 static const uint kSees = 1u << 20u;
 static const uint STILL = 0u, PLAIN = 1u, GENERAL = 2u, GLASS = 3u;
+#ifdef SHUTTER_AIR
+// The frame's air over the whole shutter lies behind the parameters. Of a tile where what lies in it goes by, or where
+// surfaces go by before or behind it, five bits say how often in the shutter a pixel asks; such tiles have queues of their
+// own, behind the others'.
+AirHead* theAir() { return (AirHead*)(g.p + 1); }
+static const uint kAsks = 21u;
+uint asksOf(uint tile) { return g.kinds[tile] >> kAsks & 31u; }
+uint asksFor(uint tile, float longest) {
+    const float2 pace = airPace(theAir(), tile);
+    const float passes = pace.x + (longest < kStill ? 0.0 : longest * pace.y);
+    return passes > 0.0 ? clamp(uint(ceil(1.5 * passes)), 1u, 31u) : 0u;
+}
+#endif
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csKinds(uint3 id : SV_DispatchThreadID) {
     const uint tile = id.x;
+    uint* queue = g.queue;
+#ifdef SHUTTER_AIR
+    uint* queueInAir = queue + kQueueHead + kKinds * tileCount();
     if (tile == 0u)
-        for (uint k = 0; k < kKinds; ++k) { g.queue[4u * k + 1u] = 1u; g.queue[4u * k + 2u] = 1u; }
+        for (uint k = 0; k < kKinds; ++k) { queueInAir[4u * k + 1u] = 1u; queueInAir[4u * k + 2u] = 1u; }
+#endif
+    if (tile == 0u)
+        for (uint k = 0; k < kKinds; ++k) { queue[4u * k + 1u] = 1u; queue[4u * k + 2u] = 1u; }
     if (tile >= tileCount()) return;
     const int2 lo = int2(tile % g.p->tiles.x, tile / g.p->tiles.x) * int(kTile), hi = lo + int(kTile), margin = int2(g.p->margin);
     if (any(hi <= margin) || any(lo >= int2(g.p->size) - margin)) return;  // nothing of the picture
@@ -243,11 +268,16 @@ void csKinds(uint3 id : SV_DispatchThreadID) {
         const uint few = min(uint(ceil(longest[k] / g.p->close)), g.p->least);
         code |= clamp(uint(ceil(longest[k] / g.p->apart)), max(few, 1u), 255u) << (8u * k);
     }
+#ifdef SHUTTER_AIR
+    const uint asks = asksFor(tile, longest[0] + longest[1]);
+    code |= asks << kAsks;
+    if (asks != 0u) queue = queueInAir;
+#endif
     g.kinds[tile] = code;
     const uint kind = still && !see ? STILL : plain ? PLAIN : see ? GLASS : GENERAL;
     uint at;
-    InterlockedAdd(g.queue[4u * kind], 1u, at);
-    g.queue[kQueueHead + kind * tileCount() + at] = tile;
+    InterlockedAdd(queue[4u * kind], 1u, at);
+    queue[kQueueHead + kind * tileCount() + at] = tile;
 }
 
 // ---------------------------------------------------------------- the layer under the nearest surfaces
@@ -553,6 +583,114 @@ Hit place<let layer : uint, let again : bool>(uint k, uint tile, float2 at, floa
     return hit;
 }
 
+#ifdef SHUTTER_AIR
+// ---------------------------------------------------------------- the air
+// A view's light is what is seen through the air at the view's own instant. Where a surface has another place or time than
+// in the view, what the air had there is taken off again and what it has here is put on, for a run of instants that see one
+// surface: x becomes (x - C) D' / D + C' (air.slang). So what doesn't move against the air stays as the view has it, with
+// the air before each of its samples.
+//
+// What lightAt has found, for that: the solid surface's place in its view, and its nearness; the same of the transparent
+// layer, if that was found; how much of the light is the layer's, and how much of the solid light comes through it.
+struct Found { float2 at; float near; uint from; };
+static Found seenSolid, seenLayer;
+static bool seenLayered;
+static float4 seenAhead;
+static float3 seenAheadLight;
+static float seenComes;
+
+float distanceOf(ViewRef r, float near) { return airDistance(theAir(), near > 0.0 ? depthOf(near, r.time.w) : 0.0); }
+Air operator+(Air a, Air b) {
+    a.light += b.light, a.weight += b.weight, a.shown += b.shown, a.left += b.left, a.leftShown += b.leftShown, a.leftWeight += b.leftWeight;
+    return a;
+}
+// What has become nearly invisible in a view can't be had back from it.
+float ratio(float now, float was) { return min(now / max(was, 1e-4), 8.0); }
+void turned(Air was, Air now, float opacity, inout float4 ow, inout float3 s) {
+    ow.xyz = (ow.xyz - opacity * was.shown) * float3(ratio(now.leftShown.x, was.leftShown.x), ratio(now.leftShown.y, was.leftShown.y), ratio(now.leftShown.z, was.leftShown.z)) + opacity * now.shown;
+    ow.w = (ow.w - opacity * was.weight) * ratio(now.leftWeight, was.leftWeight) + opacity * now.weight;
+    s = (s - opacity * was.light) * ratio(now.left, was.left) + opacity * now.light;
+}
+// The light of a run of instants, and the sum of the runs before it.
+struct InAir {
+    uint asks;
+    float2 pixel;
+    float4 ow, ahead;
+    float3 s, aheadLight;
+    float comes, since;
+    Found solid, layer;  // sums, but for `from`
+    bool layered;
+    uint count;
+    [mutating] void begin(float t) {
+        ow = ahead = float4(0), s = aheadLight = float3(0), comes = 0.0, since = t, count = 0u;
+        solid = layer = { float2(0), 0.0, 0u };
+        layered = false;
+    }
+    bool ends(float t) {
+        if (count == 0u) return false;
+        const float n = float(count);
+        return (t - since) * float(asks) >= 1.0 || seenSolid.from != solid.from || abs(n * seenSolid.near - solid.near) > 0.02 * abs(solid.near) || seenLayered != layered ||
+               (layered && (seenLayer.from != layer.from || abs(n * seenLayer.near - layer.near) > 0.02 * abs(layer.near)));
+    }
+    [mutating] void add(float4 c, float3 d) {
+        ow += c, s += d, ahead += seenAhead, aheadLight += seenAheadLight, comes += seenComes;
+        solid.at += seenSolid.at, solid.near += seenSolid.near, solid.from = seenSolid.from;
+        layered = seenLayered;
+        if (layered) layer.at += seenLayer.at, layer.near += seenLayer.near, layer.from = seenLayer.from;
+        ++count;
+    }
+    // Since `since` and until t, into the sums.
+    [mutating] void end(float t, inout float4 sumOw, inout float3 sumS) {
+        const float n = float(count);
+        const uint times = max(uint(ceil((t - since) * float(asks) - 0.01)), 1u);
+        float4 behindOw = ow - ahead;
+        float3 behindS = s - aheadLight;
+        for (uint which = 0; which < (layered ? 2u : 1u); ++which) {
+            Found f = solid;
+            if (which == 1u) f = layer;
+            const ViewRef r = g.views[f.from];
+            const float along = distanceOf(r, f.near / n);
+            Air was = {}, now = {};
+            for (uint j = 0; j <= times; ++j) {
+                const Air a = airTo(theAir(), j == 0u ? f.at / n : pixel, along, j == 0u ? r.time.x : since + (t - since) * (float(j) - 0.5) / float(times));
+                if (j == 0u) was = a;
+                else now = now + a;
+            }
+            const float one = 1.0 / float(times);
+            now.light *= one, now.weight *= one, now.shown *= one, now.left *= one, now.leftShown *= one, now.leftWeight *= one;
+            if (which == 0u) turned(was, now, comes, behindOw, behindS);
+            else turned(was, now, n - comes, ahead, aheadLight);
+        }
+        sumOw += behindOw + ahead, sumS += behindS + aheadLight;
+        begin(t);
+    }
+};
+// A pixel that no surface moves at, as the first view has it, over a part of the shutter.
+void stillInAir<let glass : bool>(uint tile, uint2 xy, float from, float to, inout float4 ow, inout float3 s) {
+    InAir run;
+    run.asks = asksOf(tile), run.pixel = float2(xy) + 0.5;
+    if (run.asks == 0u) return;
+    run.begin(from);
+    const ViewRef r = g.views[0];
+    const int3 at = int3(xy, 0);
+    seenSolid = { run.pixel, r.near0.Load(at).x, 0u };
+    seenLayered = false, seenAhead = float4(0), seenAheadLight = float3(0), seenComes = 1.0;
+    if (glass) {
+        const float near = r.near1.Load(at).x;
+        if (near > 0.0) {
+            float4 display = float4(0);
+            if ((g.flags & DISPLAY_GLASS) != 0u) display = r.display.Load(at);
+            const Layer layer = layerOf(r.glass.Load(at), display);
+            seenLayer = { run.pixel, near, 0u };
+            seenLayered = true, seenAhead = layer.ow, seenAheadLight = layer.s, seenComes = layer.through;
+        }
+    }
+    run.add(ow, s);
+    ow = float4(0), s = float3(0);
+    run.end(to, ow, s);
+}
+#endif
+
 // Whether some transparent surface is display-referred, and whether nothing at all is, so that sharpOw holds radiance and
 // the coverage of what has it.
 static const uint DISPLAY_GLASS = 16u, SHARP_ONE = 32u;
@@ -567,6 +705,18 @@ uint4 overlayOf(uint k, uint2 out, uint width) {
 
 // The first view's own pixel at each of its samples, as a frame of one step has it.
 struct Samples { float4 ow[4]; float3 s[4]; };
+#ifdef SHUTTER_AIR
+extension Samples : AirSamples {
+    [mutating] void seen(uint those, Air a) {
+        for (uint j = 0; j < 4u; ++j)
+            if ((those >> j & 1u) != 0u) {
+                float3 shown = ow[j].xyz;
+                through(a, 1.0, shown, s[j], ow[j].w);
+                ow[j].xyz = shown;
+            }
+    }
+};
+#endif
 Samples samplesOf<let glass : bool>(uint2 xy) {
     const ViewRef r = g.views[0];
     const bool listed = glass && r.near1.Load(int3(xy, 0)).y != 0.0;
@@ -585,6 +735,13 @@ Samples samplesOf<let glass : bool>(uint2 xy) {
             to.s[j] = c.w > 0.0 ? c.xyz : float3(0);
         }
     }
+#ifdef SHUTTER_AIR
+    if (!listed) {
+        float along[4];
+        for (uint j = 0; j < 4u; ++j) along[j] = airDistance(theAir(), loadMS(r.depth, int2(xy), int(j)));
+        samplesInAir(theAir(), float2(xy) + 0.5, along, to, r.time.x);
+    }
+#endif
     return to;
 }
 // What an overlay lets through of them, as compose_step.slang's contribution has it.
@@ -668,6 +825,10 @@ void lightUnder(ViewRef r, float2 at, Over over, Layer layer, float near, out fl
         if (covered) {
             a = layer.through * a + layer.ow;
             b = layer.through * b + layer.s;
+#ifdef SHUTTER_AIR
+            const float w = weight(q, j);
+            seenAhead += w * layer.ow, seenAheadLight += w * layer.s, seenComes -= w * (1.0 - layer.through);
+#endif
         }
         add<true>(sum, q, j, a, b);
     }
@@ -678,9 +839,18 @@ bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, fl
     const ViewRef r = g.views[k];
     c = float4(0);
     d = float3(0);
+#ifdef SHUTTER_AIR
+    seenLayered = false, seenAhead = float4(0), seenAheadLight = float3(0), seenComes = 1.0;
+#endif
     if (kind == PLAIN) {
         moved = true;
         lightOf(r, at - past(r, t) * starts.here, c, d);
+#ifdef SHUTTER_AIR
+        seenSolid.at = at - past(r, t) * starts.here;
+        seenSolid.near = r.near0.Load(clamped(seenSolid.at)).x;
+        seenSolid.from = k;
+        apart(c, d);
+#endif
         return true;
     }
     uint from, fromGlass = k;
@@ -720,7 +890,15 @@ bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, fl
         if (v != from) continue;
         if (kind == GLASS) lightUnder(g.views[v], hit.at, over, layer, near, c, d);
         else lightOf(g.views[v], hit.at, c, d);
+#ifdef SHUTTER_AIR
+        seenSolid.near = g.views[v].near0.Load(clamped(hit.at)).x;
+#endif
     }
+#ifdef SHUTTER_AIR
+    seenSolid.at = hit.at, seenSolid.from = from;
+    if (over == Over.Found) seenLayer = { on.at, on.near, fromGlass }, seenLayered = true;
+    if (kind != GLASS) apart(c, d);
+#endif
     return true;
 }
 uint instants(uint k, uint tile) { return g.kinds[tile] >> (8u * k) & 0xffu; }
@@ -757,6 +935,22 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
             Starts starts = startsOf<kind>(k, tile, xy);
             float4 a = float4(0);
             float3 b = float3(0);
+#ifdef SHUTTER_AIR
+            InAir run;
+            run.asks = asksOf(tile), run.pixel = at;
+            run.begin(r.time.y);
+            for (uint i = 0; i <= n; ++i) {
+                float4 c = float4(0);
+                float3 d = float3(0);
+                const float t = r.time.y + share * float(i) / float(n);
+                if (i < n && !lightAt<kind, again>(k, tile, at, r.time.y + share * (float(i) + 0.5) / float(n), starts, moved, c, d)) hidden = true;
+                if (run.asks == 0u) a += c, b += d;
+                else {
+                    if (i == n || run.ends(t)) run.end(t, a, b);
+                    if (i < n) run.add(c, d);
+                }
+            }
+#else
             for (uint i = 0; i < n; ++i) {
                 float4 c;
                 float3 d;
@@ -764,6 +958,7 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
                 a += c;
                 b += d;
             }
+#endif
             ow += share / float(n) * a;
             s += share / float(n) * b;
         }
@@ -773,8 +968,15 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
         }
     }
     // Over the shutter's mean, which has no samples: at an overlay's edge they are kept apart only where nothing moved.
+#ifdef SHUTTER_AIR
+    if (!moved) {
+        sharp<kind == GLASS>(xy, ov, ow, s);
+        stillInAir<kind == GLASS>(tile, xy, 0.0, 1.0, ow, s);
+    }
+#else
     if (!moved) sharp<kind == GLASS>(xy, ov, ow, s);
     else if (kind != GLASS) apart(ow, s);
+#endif
     g.picture[out] = float4(closeRun(ow, float4(s, 1), ov), 1);
 }
 // The same where the overlay is another one at another step: the light of a step's part of the shutter under that step's
@@ -793,16 +995,32 @@ void shadeOver<let kind : uint, let again : bool>(uint tile, uint2 xy) {
             for (uint j = k * half; j < (k + 1u) * half; ++j) {
                 float4 a = float4(0);
                 float3 b = float3(0);
+#ifdef SHUTTER_AIR
+                InAir run;
+                run.asks = asksOf(tile), run.pixel = at;
+                run.begin(float(j) / float(steps));
+#endif
                 for (uint i = 0; i < n; ++i) {
                     float4 c;
                     float3 d;
                     if (!lightAt<kind, again>(k, tile, at, (float(j) + (float(i) + 0.5) / float(n)) / float(steps), starts, moved, c, d)) hidden = true;
+#ifdef SHUTTER_AIR
+                    if (run.asks != 0u) {
+                        const float t = (float(j) + float(i) / float(n)) / float(steps);
+                        if (run.ends(t)) run.end(t, a, b);
+                        run.add(c, d);
+                        if (i + 1u == n) run.end(float(j + 1u) / float(steps), a, b);
+                        continue;
+                    }
+#endif
                     a += c;
                     b += d;
                 }
                 ow[j] = a / float(n);
                 s[j] = b / float(n);
+#ifndef SHUTTER_AIR
                 if (kind != GLASS) apart(ow[j], s[j]);
+#endif
             }
         }
     if (!again && hidden) {
@@ -818,6 +1036,9 @@ void shadeOver<let kind : uint, let again : bool>(uint tile, uint2 xy) {
     for (uint j = 0; j < steps; ++j) {
         const OverlayRec ov = unpackOverlay(raw);
         if (!moved) under(still, ov, ow[j], s[j]);
+#ifdef SHUTTER_AIR
+        if (!moved) stillInAir<kind == GLASS>(tile, xy, float(j) / float(steps), float(j + 1u) / float(steps), ow[j], s[j]);
+#endif
         behind += ow[j];
         light += s[j];
         ++run;

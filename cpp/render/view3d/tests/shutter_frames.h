@@ -25,6 +25,8 @@ struct Shutter {
   bool dims = false;      // another light, from the front, that goes out over the shutter and changes its colour
   bool close = false;     // a slow wall, and right behind it a fast cube
   bool edges = false;     // nothing but solid things that creep past panes: a dark pane over a bright ground, a bright one over a dark
+  int air = 0;            // a glow with a bright middle, a cloud and two mists: 1, still; 2, the first two go by
+  bool shown_air = false;  // the glow and one mist are display-referred
   bool beside = false;    // a bright wall that goes right, from behind a dark still pane to beside it, and bars before both that go up
 };
 
@@ -185,6 +187,32 @@ inline std::shared_ptr<const scene::FrameDescription> shutter_frame(const Meshes
     };
     card([](float) { return -3.2f; });
     card([](float t) { return .6f + 1.2f * t; });
+  }
+  if (s.air) {
+    using enum scene::Density::Kind;
+    const auto air = [&](scene::Density::Kind kind, bool covers, scene::Vec3 colour, float amount, float a, auto&& at, scene::Vec3 size, bool shown = false) {
+      scene::Density d;
+      d.kind = kind, d.covers = covers, d.color = colour, d.amount = amount, d.shape = {a, 0};
+      d.domain = shown ? schema::RadiometricDomain::DisplayReferred : schema::RadiometricDomain::SceneReferred;
+      for (float t : times) {
+        const scene::Vec3 p = at(s.air == 2 ? t : 0.f);
+        scene::Pose q;
+        q.turn = {size[0], 0, 0, 0, 0, size[1], 0, 0, 0, 0, size[2], 0, 0, 0, 0, 1};
+        q.at = {p[0], p[1], p[2]};
+        d.pose.push_back(q);
+      }
+      if (s.air == 1) d.pose.resize(1);
+      b.density(d);
+    };
+    air(Halo, false, {1.2f, .9f, .5f}, 1, .15f, [](float t) { return scene::Vec3{1.f - 1.2f * t, .4f, 1.f}; }, {1.6f, 1.6f, 1.6f}, s.shown_air);
+    air(Ball, true, {.7f, .75f, .8f}, 1.4f, 0, [](float t) { return scene::Vec3{-1.8f + .8f * t, -.8f, 1.2f}; }, {1.5f, .9f, 1});
+    air(Haze, true, {.4f, .45f, .5f}, .03f, 0, [](float) { return scene::Vec3{}; }, {1, 1, 1}, s.shown_air);
+    scene::Density low;  // thickest at the ground
+    low.kind = Haze, low.covers = true, low.color = {.5f, .4f, .3f}, low.amount = .15f, low.shape = {.6f, 0};
+    scene::Pose up;
+    up.turn = {1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1}, up.at = {0, -2.2, 0};
+    low.pose = {up};
+    b.density(low);
   }
   overlays();
   return b.finish();

@@ -21,7 +21,8 @@ Module of(const Module& plain) {
       {view_count_build_metal(), view_count_build_metal_images()},
       {view_requested_build_metal(), view_requested_build_metal_images()},
       {view_shade(), view_shade_images()}, {view_shade_cards(), view_shade_cards_images()}, {view_opaque_shade(), view_opaque_shade_images()},
-      {view_see_air(), view_see_air_images()}, {view_shade_air(), view_shade_air_images()}, {view_shade_cards_air(), view_shade_cards_air_images()},
+      {view_see_air(), view_see_air_images()}, {view_glass_see_air(), view_glass_see_air_images()}, {view_shade_air(), view_shade_air_images()}, {view_shade_cards_air(), view_shade_cards_air_images()},
+      {view_lit_air(), view_lit_air_images()}, {view_opaque_lit_air(), view_opaque_lit_air_images()},
       {view_opaque_shade_air(), view_opaque_shade_air_images()},
       {view_lit(), view_lit_images()}, {view_opaque_lit(), view_opaque_lit_images()}, {view_shaded_lists(), view_shaded_lists_images()},
       {view_shaded_tail_32(), view_shaded_tail_32_images()}, {view_shaded_tail_128(), view_shaded_tail_128_images()},
@@ -31,33 +32,53 @@ Module of(const Module& plain) {
   const auto it = std::ranges::find(pairs, plain, [](const auto& p) { return p[0]; });
   return it == pairs.end() ? nullptr : (*it)[1];
 }
+Module in_air(const Module& plain) {
+  using namespace shaders;
+  static const auto pairs = std::to_array<std::array<Module, 2>>({
+      {view_see(), view_see_air()}, {view_cards(), view_cards_air()}, {view_shade(), view_shade_air()}, {view_shade_cards(), view_shade_cards_air()},
+      {view_opaque_shade(), view_opaque_shade_air()}, {view_lit(), view_lit_air()}, {view_opaque_lit(), view_opaque_lit_air()},
+      {view_motion(), view_motion_air()}, {view_glass_see(), view_glass_see_air()}, {view_glass_cards(), view_glass_cards_air()},
+      {view_glass_lists(), view_glass_lists_air()}, {view_glass_tail_32(), view_glass_tail_32_air()}, {view_glass_tail_128(), view_glass_tail_128_air()},
+      {view_glass_tail_512(), view_glass_tail_512_air()}, {view_glass_tail_4096(), view_glass_tail_4096_air()},
+  });
+  const auto it = std::ranges::find(pairs, plain, [](const auto& p) { return p[0]; });
+  return it == pairs.end() ? nullptr : (*it)[1];
+}
 
-}  // namespace
-
-void with_images(graph::Executable& x, std::span<const std::array<Module, 2>> more) {
+template <class Twin>
+void doubled(graph::Executable& x, Twin&& own, std::span<const std::array<Module, 2>> more, const char* name) {
   const auto twin = [&](const Module& m) {
     const auto it = std::ranges::find(more, m, [](const auto& p) { return p[0]; });
-    return it == more.end() ? of(m) : (*it)[1];
+    return it == more.end() ? own(m) : (*it)[1];
   };
   const std::size_t modules = x.modules.size(), pipelines = x.pipelines.size();
   for (std::size_t i = 0; i < modules; ++i)
-    if (auto m = twin(x.modules[i])) x.modules.push_back(std::move(m));
+    if (auto m = twin(x.modules[i]))
+      if (std::ranges::find(x.modules, m) == x.modules.end()) x.modules.push_back(std::move(m));
   for (std::size_t i = 0; i < pipelines; ++i) {
     auto p = x.pipelines[i];
     std::visit([&](auto& d) {
-      if (auto m = twin(d.module)) d.module = std::move(m), d.label += ".images";
+      if (auto m = twin(d.module)) d.module = std::move(m), d.label += name;
     }, p);
     x.pipelines.push_back(std::move(p));
   }
 }
-
-void without_images(graph::Executable& x) {
+template <class Twin>
+void halved(graph::Executable& x, Twin&& own) {
   x.pipelines.resize(x.pipelines.size() / 2);
   std::vector<Module> kept;
   for (const auto& m : x.modules)
-    if (std::ranges::none_of(x.modules, [&](const auto& plain) { return of(plain) == m; })) kept.push_back(m);
+    if (std::ranges::none_of(x.modules, [&](const auto& plain) { return own(plain) == m; })) kept.push_back(m);
   x.modules = std::move(kept);
 }
+}  // namespace
+
+void with_images(graph::Executable& x, std::span<const std::array<Module, 2>> more) { doubled(x, of, more, ".images"); }
+
+void with_air(graph::Executable& x, std::span<const std::array<Module, 2>> more) { doubled(x, in_air, more, ".air"); }
+
+void without_images(graph::Executable& x) { halved(x, of); }
+void without_air(graph::Executable& x) { halved(x, in_air); }
 
 Pipelines of_frame(const graph::RecordContext& c, bool images) {
   const std::size_t own = c.pipelines.size() / 2;

@@ -7,6 +7,21 @@
 #include "overlay_record.slang"
 static const uint GLASS_DISPLAY = 1u << 16, GLASS_SHARP = 1u << 17, GLASS_ONE = 1u << 18, GLASS_EACH = 1u << 19;
 static const float GLASS_NONE = -2.0;  // regions/shutter.slang's kNone
+#ifdef VIEW_AIR
+#include "air.slang"
+struct SolidInAir : AirSamples {
+    float4 ow[4];
+    float3 s[4];
+    [mutating] void seen(uint those, Air a) {
+        [ForceUnroll] for (uint i = 0; i < 4; ++i)
+            if ((those >> i & 1u) != 0u) {
+                float3 shown = ow[i].xyz;
+                through(a, 1.0, shown, s[i], ow[i].w);
+                ow[i].xyz = shown;
+            }
+    }
+};
+#endif
 
 // A sample's stack without what ends it: O.r O.g, O.b and what it takes, S.r S.g, S.b W.
 uint4 endSample(inout Acc acc, int2 p, uint s) {
@@ -26,20 +41,35 @@ void storePixel(uint4 words[4], int2 p, uint front) {
         const float total = q.x + q.y + q.z + q.w;
         if (total > 0.0) shares = q / total;
     }
+#ifdef VIEW_AIR
+    AirHead* air = (AirHead*)(gRes.step + 1);
+    SolidInAir solid;
+    float along[4];
+    [ForceUnroll] for (uint s = 0; s < 4; ++s) {
+        const float4 c = loadMS(g.raster, p, int(s));
+        solid.ow[s] = c.w > 0.0 ? float4(0, 0, 0, 1) : float4(c.xyz, 0), solid.s[s] = c.w > 0.0 ? c.xyz : float3(0);
+        along[s] = airDistance(air, loadMS(g.depth, p, int(s)));
+    }
+    samplesInAir(air, float2(p) + 0.5, along, solid);
+#endif
     float4 light = float4(0), display = float4(0), ow = float4(0), whole = float4(0);
     float3 sm = float3(0), wholeS = float3(0);
     [ForceUnroll] for (uint s = 0; s < 4; ++s) {
         const float4 o = float4(unpackHalf2(words[s].x), unpackHalf2(words[s].y)), l = float4(unpackHalf2(words[s].z), unpackHalf2(words[s].w));
         display += 0.25 * o;
         light += 0.25 * l;
-        const float4 c = loadMS(g.raster, p, int(s));
         const float through = 1.0 - o.w;
         float4 a = float4(o.xyz, l.w);
         float3 b = l.xyz;
+#ifdef VIEW_AIR
+        a += through * solid.ow[s], b += through * solid.s[s];
+#else
+        const float4 c = loadMS(g.raster, p, int(s));
         if (c.w > 0.0) {
             b += through * c.xyz;
             a.w += through;
         } else a.xyz += through * c.xyz;
+#endif
         if (one) a.xyz = b;  // all of the rest is background
         if (each) {
             const int2 at = 2 * p + int2(int(s & 1u), int(s >> 1u));

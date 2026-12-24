@@ -59,7 +59,7 @@ Flat flatAt(uint k, int2 p, FlatGround ground) {
 // Its light times alpha, display-linear, and its alpha.
 float4 flatLight(Flat f) { return cardLight(f.spot); }
 #ifdef VIEW_AIR
-Air flatAir(Flat f, int2 p) { return airTo(viewAir(), uint2(p), airDistance(viewAir(), f.z.x)); }
+Air flatAir(Flat f, int2 p) { return airTo(viewAir(), float2(p) + 0.5, airDistance(viewAir(), f.z.x)); }
 #endif
 
 struct FlatFold {

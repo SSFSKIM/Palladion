@@ -12,7 +12,7 @@ void resolvePixel(int2 p, bool alone = false) {
 #ifdef VIEW_IDS
     opaqueSamples(p, words, front);
 #ifdef VIEW_AIR
-    samplesInAir(p, words);
+    wordsInAir(p, words);
 #endif
 #ifdef VIEW_CARDS
     if (alone) flatsOver(p, words);

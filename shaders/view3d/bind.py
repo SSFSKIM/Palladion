@@ -9,7 +9,7 @@ import sys
 
 # The modules that shade surfaces, whose draws may have images. CMakeLists.txt and view3d's images_step.cpp list them too.
 SHADES = ["opaque", "coded", "under", "see", "glass_see", "shade", "shade_cards", "opaque_shade", "lit", "opaque_lit", "shaded_lists",
-          "count_build_metal", "requested_build_metal", "see_air", "shade_air", "shade_cards_air", "opaque_shade_air",
+          "count_build_metal", "requested_build_metal", "see_air", "shade_air", "shade_cards_air", "opaque_shade_air", "lit_air", "opaque_lit_air", "glass_see_air",
           *(f"shaded_tail_{size}" for size in ("32", "128", "512", "4096", "parallel32", "parallel128"))]
 
 
@@ -136,7 +136,8 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
     under = replace(coded, "    OpaqueOut o;", "    if (drawOf(gScene.nearest.Load(int3(int2(i.pos.xy), 0)).y) == gScene.draw) discard;\n    OpaqueOut o;")
     emit("view_under", "#define VIEW_UNDER\n" + under + '\n#include "draw_code.slang"\n')
     emit("view_open", (here / "open.slang").read_text())
-    emit("draw_code", (here / "draw_code.slang").read_text())
+    for name in ("draw_code", "kept_depth"):
+        emit(name, (here / f"{name}.slang").read_text())
     distinct = (here / "../regions/distinct.slang").read_text()
     emit("distinct", replace(distinct, '"../tier1/half16.slang"', '"half16.slang"'))
     emit("view_motion", (here / "motion.slang").read_text())
@@ -214,7 +215,7 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     // As see_through.slang's keepSeenInAir.
     AirHead* air = (AirHead*)(gScene.step + 1);
     const bool display = (gScene.draws[key >> 16].meta.x & kFlagDisplay) != 0u;
-    const AirFragment a = throughFragment(airTo(air, uint2(p), airDistance(air, z)), straight, display, h2f(alpha));
+    const AirFragment a = throughFragment(airTo(air, float2(p) + 0.5, airDistance(air, z)), straight, display, h2f(alpha));
     const uint less = packLess(a.opacity);
     const float behind = z - abs(z) * 0x1p-20;
     if (shareOf(less) > 0.0) keepFragment(p, uint4((air->kinds + (display ? 0u : 1u)) << 16 | less | m, asuint(behind), packSlopes(behind, dp.slope), packLight(a.other)));
@@ -261,8 +262,11 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     emit("view_shade_air", airy + shallow)
     emit("view_shade_cards_air", "#define VIEW_CARDS\n" + airy + shallow)
     emit("view_opaque_shade_air", "#define VIEW_OPAQUE_ONLY\n" + airy + shallow)
+    emit("view_lit_air", "#define VIEW_LIT\n" + airy + shallow)
+    emit("view_opaque_lit_air", "#define VIEW_LIT\n#define VIEW_OPAQUE_ONLY\n" + airy + shallow)
     emit("view_cards_air", "#define VIEW_AIR\n" + ids + cards)
     emit("view_see_air", "#define VIEW_AIR\n" + ids + (here / "see_through.slang").read_text())
+    emit("view_motion_air", "#define VIEW_AIR\n" + (here / "motion.slang").read_text())
     layout = here / "../../cpp/render/coverage2d/include/palladion/render/coverage2d/layer_layout.h"
     emit("layer_layout", layout.read_text())
     emit("coverage2d_layer", replace((here / "../coverage2d/coverage2d_layer.slang").read_text(),
@@ -294,6 +298,8 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     emit("view_glass_tail_32", "#define VIEW_GLASS\n#define VIEW_PLACES\n" + fours)
     emit("view_glass_tail_128", "#define VIEW_GLASS\n#define VIEW_PLACES\n" + middle)
     emit("view_glass_lists", "#define VIEW_GLASS\n#define VIEW_PLACES\n#define VIEW_RESOLVE\n" + replace(lists, '#include "pixels.slang"\n', '#include "resolve_pixel.slang"\n'))
+    for name in ("see", "cards", "lists", "tail_32", "tail_128", "tail_512", "tail_4096"):
+        emit(f"view_glass_{name}_air", "#define VIEW_AIR\n" + (out / f"view_glass_{name}.slang").read_text())
     # What shades, once more for the surfaces with images (images.slang).
     for name in SHADES:
         (out / f"view_{name}_images.slang").write_text("#define VIEW_IMAGES\n" + (out / f"view_{name}.slang").read_text())

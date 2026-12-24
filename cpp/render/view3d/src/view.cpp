@@ -430,7 +430,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, bool list
   auto& resolve = f.passes[Resolve];
   resolve.cut = CutAxis{"rows", 1, std::nullopt};
   // Of a frame whose air holds something, the tiles with it and those without.
-  resolve.cost = Cost{fixed, {}, {{"pixels", Price::fs(pixel)}}, shades(pc.device_class) && !lit ? 2u : 1u};
+  resolve.cost = Cost{fixed, {}, {{"pixels", Price::fs(pixel)}}, shades(pc.device_class) ? 2u : 1u};
   f.passes[Arguments].cut = CutAxis{"pages", 1, std::nullopt};
   // Provisional: the M2 Pro 4K × 64 pressure run (984a28be2) took
   // 9.959 us for 22 pages, above the generic dispatch overhead.
@@ -722,7 +722,7 @@ Sizes sizes(const SizeContext& c, bool apple, bool lists, bool lit, TileResolve 
   }
   const Bytes report = lists ? sizeof(Report) : sizeof(SampleReport);
   const Bytes air = air_of(f, c.width, c.height);
-  if (air && (apple || lit)) {
+  if (air && apple) {
     s.error = "light and mist in the air are not drawn yet by what draws this view";
     return s;
   }
@@ -900,10 +900,10 @@ bool draw_meshes(RecordContext& c, gpu::PassEncoder& e, const raster_step::Pipel
 }
 
 enum Pipeline : U { OpaqueMesh, BuildMesh, BuildCards, ResolveLists, MakeArguments, FirstTail, FoldLists = FirstTail + 4, LimitedResolve, ListedResolve, CutMesh, BlendFilms,
-                    AirMesh, AirFilms, AirCards, AirResolve,  // of a frame whose air holds something; the last as CardResolve
-                    SortTiles = AirResolve + 3, CardSurfaces, JoinLists, CardResolve,  // the last with its other two, as ResolveLists, LimitedResolve, ListedResolve
-                    AirJoinLists = CardResolve + 3, AirCardResolve,
-                    OpaqueCutMesh = 4, OpaqueAirResolve };
+                    SortTiles, CardSurfaces, JoinLists, CardResolve,  // the last with its other two, as ResolveLists, LimitedResolve, ListedResolve
+                    OpaqueCutMesh = 4 };
+// How far on in a frame's pipelines (images_step::of_frame) those lie that know what the air holds: 0 where it holds nothing.
+U in_air(const FrameData& f, std::span<gpu::Pipeline* const> pipelines) { return f.source->scene3->densities.empty() ? 0 : U(pipelines.size() / 2); }
 
 // The threads of a view's resolve: four a pixel, one a sample, for Apple's opaque member alone, where the other has not
 // been timed.
@@ -943,7 +943,7 @@ void join_cards(RecordContext& c) {
   abi::Resolve push{};
   push.step = addr(0), push.draws = addr(1), push.heads = addr(2), push.nodes = addr(3), push.report = addr(4) + offsetof(Report, samples);
   push.opaque_color = addr(5), push.opaque_draw = e->handle(c.uses[6][0]), push.opaque_depth = e->handle(c.uses[7][0]);
-  e->dispatch(c.pipelines[f.source->scene3->densities.empty() ? JoinLists : AirJoinLists], &push, sizeof push, (c.width + 7) / 8, (c.height + 7) / 8);
+  e->dispatch(c.pipelines[in_air(f, c.pipelines) + JoinLists], &push, sizeof push, (c.width + 7) / 8, (c.height + 7) / 8);
   e->end();
 }
 
@@ -995,8 +995,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
     return;
   }
   auto* counts = regions::CounterScope::current();
-  const bool airy = !f.source->scene3->densities.empty();
-  const U air_resolve = !lists ? OpaqueAirResolve : pictures ? AirCardResolve : AirResolve;
+  const U air = in_air(f, c.pipelines);
   if (pass == Resolve || pass == Tail) {
     const U counter = lists ? 4 : 2;
     const U output = counter + (lit && !lists ? 2 : 4);
@@ -1051,7 +1050,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
                                                                                           : std::span<const U>{};
       const auto box = regions::FrameContext::from(c.frame).middle_bounds();
       const bool ours = !tiles.empty() && regions::Rect{need.x, need.y, need.x + need.width, need.y + need.height} == box;
-      if (ours || (airy && !restricted && !limited && limit >= abi::kTilesPerRow)) {
+      if (ours || (air && !restricted && !limited && limit >= abi::kTilesPerRow)) {
         // Those of the chunk's rows; one that two chunks share is in both, and each resolves its own rows of it.
         const U across = (c.width + 7) / 8, listed = pictures ? CardResolve + 2u : lists ? U(ListedResolve) : 3u;
         push.width = U(c.chunk.begin) | U(c.chunk.end) << 16;
@@ -1065,12 +1064,12 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
           e->dispatch(c.pipelines[pipeline], &push, sizeof push, (threads == Threads::Pixels ? 1 : 8) * std::min(count, abi::kTilesPerRow),
                       (count + abi::kTilesPerRow - 1) / abi::kTilesPerRow);
         };
-        if (airy) {
+        if (air) {
           const U k = c.nodes.front()->params[2].u;
           const auto split = air_tiles(*f.source, air_picture(f, c.width, c.height), {&k, 1}, tiles);
-          const Bytes air = air_of(f, c.width, c.height);
-          draw(split.some, air, air_resolve + 2, false);
-          draw(split.none, air + listed_bytes(split.some.size()), listed, false);
+          const Bytes first = air_of(f, c.width, c.height);
+          draw(split.some, first, air + listed, false);
+          draw(split.none, first + listed_bytes(split.some.size()), listed, false);
         } else {
           draw(tiles, 0, listed, true);
         }
@@ -1079,7 +1078,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
       }
       if (counts && !none) counts->view_resolve_pixels += Bytes(x1 - x0) * 8 * (y1 - y0);
       if (threads == Threads::Pixels && !limited) push.width = std::min(8 * x1, c.width) | y1 << 16;
-      const U pipeline = airy ? air_resolve + limited : pictures ? U(CardResolve + limited) : lists ? U(limited ? LimitedResolve : ResolveLists) : (limited ? 2u : 1u);
+      const U pipeline = air + (pictures ? U(CardResolve + limited) : lists ? U(limited ? LimitedResolve : ResolveLists) : (limited ? 2u : 1u));
       e->dispatch(c.pipelines[pipeline], &push, sizeof push,
                   std::min(x1 - x0, limit), std::min((y1 - y0 + high - 1) / high, limit));
     }
@@ -1108,7 +1107,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
     e->end();
     return;
   }
-  const U mesh = films ? (airy ? AirFilms : BlendFilms) : airy ? AirMesh : BuildMesh;
+  const U mesh = air + (films ? BlendFilms : BuildMesh);
   if (!draw_meshes(c, *e, build ? images_step::of_draws(pipelines, mesh) : images_step::of_draws(pipelines, OpaqueMesh, lists ? CutMesh : OpaqueCutMesh), push, f,
                    films ? v.films : !build ? v.opaque : blended ? v.listed : v.translucent,
                    build ? kBuildUses + shaded - films : kOpaqueUses - shaded, c.nodes.front()->params[2].u)) return;
@@ -1117,7 +1116,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
     push.curves = addr(3);
     push.words = addr(4);
     push.draw = 0;
-    e->draw(c.pipelines[airy ? AirCards : BuildCards], &push, sizeof push, U(v.glyphs.size() * 6));
+    e->draw(c.pipelines[air + BuildCards], &push, sizeof push, U(v.glyphs.size() * 6));
     count_draw(U(v.glyphs.size() * 6));
   }
   if (pictures && opaque) {
@@ -1713,17 +1712,6 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
     film.colors = {{gpu::Format::RGBA16Float, true, gpu::BlendFactor::One, gpu::BlendFactor::OneMinusSrcAlpha}};
     x.pipelines.push_back(film);
   }
-  if (shaded && !lit) {
-    x.modules.push_back(shaders::view_see_air()), x.modules.push_back(shaders::view_cards_air());
-    for (const U from : {BuildMesh, BlendFilms, BuildCards}) {
-      auto q = std::get<gpu::RenderPipelineDesc>(x.pipelines[from]);
-      q.module = x.modules[x.modules.size() - (from == BuildCards ? 1 : 2)], q.label += ".air";
-      x.pipelines.push_back(std::move(q));
-    }
-    x.modules.push_back(shaders::view_shade_air());
-    for (const char* entry : {"csPixels", "csPixelsLimited", "csTilePixels"})
-      x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules.back(), entry, std::string("view3d.resolve.air.") + entry});
-  }
   if (shaded && !lit && cards) {
     const std::size_t first = x.modules.size();
     x.modules.insert(x.modules.end(), {shaders::sort_cards(), shaders::view_card_ids(), shaders::view_shade_cards()});
@@ -1734,10 +1722,6 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
     x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[first + 2], "csJoinCards", "view3d.join_cards"});
     for (const char* entry : {"csPixels", "csPixelsLimited", "csTilePixels"})
       x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules[first + 2], entry, std::string("view3d.resolve.cards.") + entry});
-    x.modules.push_back(shaders::view_shade_cards_air());
-    x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules.back(), "csJoinCards", "view3d.join_cards.air"});
-    for (const char* entry : {"csPixels", "csPixelsLimited", "csTilePixels"})
-      x.pipelines.push_back(gpu::ComputePipelineDesc{x.modules.back(), entry, std::string("view3d.resolve.cards.air.") + entry});
   }
   if (shaded) {
     x.modules.push_back(shaders::addresses());
@@ -1774,13 +1758,9 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
           gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csPixels" : "csResolve", "view3d.resolve.opaque"},
           gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csPixelsLimited" : "csLimited", "view3d.resolve.opaque.limited"},
           gpu::ComputePipelineDesc{resolve, threads == Threads::Pixels ? "csTilePixels" : "csTiles", "view3d.resolve.opaque.tiles"}, x.pipelines[CutMesh]};
-      if (shaded && !lit) {
-        exec.modules.push_back(shaders::view_opaque_shade_air());
-        for (const char* entry : {"csPixels", "csPixelsLimited", "csTilePixels"})
-          exec.pipelines.push_back(gpu::ComputePipelineDesc{exec.modules.back(), entry, std::string("view3d.resolve.opaque.air.") + entry});
-      }
       if (shaded) exec.modules.push_back(shaders::addresses()), exec.pipelines.push_back(id_step::addresses_pipeline());
     }
+    images_step::with_air(exec);
     images_step::with_images(exec);
     if (!r.add_implementation(std::move(member), &error)) throw std::logic_error(error);
   };
@@ -1814,7 +1794,7 @@ void register_other_tail_sort(graph::Registry& r, CountLinks counts) {
     const auto sort = device_tail_sort(cls) == TailSort::Parallel ? TailSort::Serial : TailSort::Parallel;
     member.group = own->group_id();
     member.id = tail_implementation(cls, counts, sort);
-    images_step::without_images(member.exec);
+    images_step::without_images(member.exec), images_step::without_air(member.exec);
     auto& modules = member.exec.modules;
     U at = FirstTail;
     for (const auto& other : {tail32_pipeline(sort, shades(cls)), tail128_pipeline(sort, shades(cls))}) {
@@ -1825,7 +1805,7 @@ void register_other_tail_sort(graph::Registry& r, CountLinks counts) {
       pipeline = other;
     }
     member.exec.pipelines.at(MakeArguments) = arguments_pipeline(sort);
-    images_step::with_images(member.exec);
+    images_step::with_air(member.exec), images_step::with_images(member.exec);
     std::string error;
     if (!r.add_implementation(std::move(member), &error)) throw std::logic_error(error);
   }
