@@ -147,7 +147,7 @@ Read from the profiles of the same run, at parts of 126:
 | from the frame before to that frame, delivered | 122 ms | 255 ms |
 
 So the store was never the problem: it has a limit, an eighth of the device, gives the oldest up first, and gives nothing up that a frame in work wants. The scratch was. Each part was a producer unit of its own, and units share none; most of the frame's 100 ms outside the layout went to the driver, for allocating it. Two things cure that, and one bounds the rest:
-- **A frame's own unit writes all the parts it makes** (`graph::Form::together`, which the frame loop heeds in a master too, where other products keep units of their own because other frames wait for them). Then the parts are made one after another in one pack of scratch.
+- **A frame's own unit writes all the parts it makes** (`graph::Form::together`, which the frame loop heeds in a master too, where other products keep units of their own because other frames wait for them). Then the parts are made one after another in one pack of scratch: 0.27 GB in place of 3.4 for the first four frames at 1080p (lavapipe, which counts as the L4 does), in one unit in place of 42.
 - **Scratch in powers of two,** since the graph shares only slots that are equal in bytes. All sizes together then take at most twice the largest.
 - **A frame reads at most 1.5 GB of layers** (`read_layers`). Where it would take more, the largest are drawn in the frame. That is a function of the package, the frame and its size, and it leaves half of a 24 GB card's store to the frame beside it.
 
