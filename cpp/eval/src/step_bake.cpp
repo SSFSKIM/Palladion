@@ -61,7 +61,8 @@ std::vector<std::vector<std::size_t>> batches_of(const SceneEvaluator::Impl& e, 
   std::vector<std::vector<char>> reach(n, std::vector<char>(n, 0));
   // What a run can take at any time: all that its reads wait for, whatever is in force, and what clips take once.
   const ClipGraph& graph = *e.clip_graph;
-  for (std::size_t a = 0; a < n; ++a) {
+  // A package that reads nothing has no order of waiting to walk (StepOrder): there no domain can reach another.
+  for (std::size_t a = 0; a < n && !graph.steps().position.empty(); ++a) {
     std::vector<char> seen(graph.steps().order.size(), 0);
     std::vector<std::uint32_t> stack;
     const auto take = [&](const std::vector<std::uint32_t>& reads) {
