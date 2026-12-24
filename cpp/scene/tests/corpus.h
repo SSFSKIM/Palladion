@@ -38,6 +38,12 @@ struct Spans {
     roots.push_back(from == 0 ? iv : s.seq({s.frames(from), iv}));
     return iv;
   }
+  /// Sets `node`'s choice at a frame.
+  void choose(std::uint32_t node, std::int64_t at, double choice) {
+    const std::uint32_t iv = s.frames(0);
+    roots.push_back(s.seq({s.frames(at), iv}));
+    s.tween(node, P::Choice, iv, constant({choice}), constant({choice}));
+  }
   void finish(std::int64_t total) {
     roots.push_back(s.frames(total));
     s.t().root = s.par(roots);

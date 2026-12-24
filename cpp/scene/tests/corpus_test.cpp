@@ -376,7 +376,7 @@ TEST(SceneCorpus, PaintsOnADrawingAtRest) {
     s.tween(cuff, P::Translation, span(10, 3), constant({0, 0, 0}), constant({2, 1, 0}));
     s.tween(shade, P::GradientTo, span(14, 2), constant({1, 0, 0}), constant({0.5, 0, 0}));
     s.base(head, P::Choice, constant({1}));
-    for (const auto& [from, choice] : {std::pair{4, 2}, std::pair{8, 0}, std::pair{11, 3}, std::pair{17, 1}}) s.tween(head, P::Choice, span(from, 0), constant({double(choice)}), constant({double(choice)}));
+    for (const auto& [from, choice] : {std::pair{4, 2}, std::pair{8, 0}, std::pair{11, 3}, std::pair{17, 1}}) span.choose(head, from, choice);
     span.finish(20);
     auto built = build(s);
     ASSERT_TRUE(built);

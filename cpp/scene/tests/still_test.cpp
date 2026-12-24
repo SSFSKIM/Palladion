@@ -268,7 +268,7 @@ TEST(SceneStill, APaintAtRestStandsWithItsNet) {
   second.fill_paint = std::make_unique<S::PaintUseT>();
   second.fill_paint->node = shade;
   s.base(head, P::Choice, constant({1}));
-  s.tween(head, P::Choice, span(20, 0), constant({2}), constant({2}));
+  span.choose(head, 20, 2);
   const Opened o = opened(s, span);
   ASSERT_TRUE(o.scene);
   EXPECT_EQ(stretches(o.find({follows}, root)), (std::vector<Stretch>{{0, 10}} + each(10, 15) + std::vector<Stretch>{{15, kFrames}}));
