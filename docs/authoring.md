@@ -455,6 +455,35 @@ P.run(scene)
 - **Layers in layers** are how a figure is built: a hand in an arm in a body. Turn the arm about its shoulder while the body walks. What you say of a part is in the scene's coordinates, whatever layer holds it; what joins or leaves a layer stays where it was drawn.
 - An object is in one layer. Use a `P.VGroup` for a handful of things to change together.
 
+### On twos, round and round, slower
+
+What a layer holds may keep time of its own. A walk that comes round, in twelve drawings, under a camera that goes on at every frame:
+
+```python
+import palladion as P
+from palladion import expr as X
+
+scene = P.Scene()
+swing = 25*P.DEGREES * X.sin(2*P.PI * X.time() / 1.2)
+body = P.RoundedRectangle(corner_radius=.3, width=.8, height=1.6, fill_color="#c65d3b", fill_opacity=1, stroke_width=0)
+legs = [P.Line(P.ORIGIN, 1.1*P.DOWN, stroke_width=16, color="#7d3520").shift(.8*P.DOWN).rotate(a, about_point=.8*P.DOWN) for a in (swing, -swing)]
+walker = P.Layer(*legs, body, loop=1.2, drawings=12).shift(4*P.LEFT)
+
+scene.play(P.FadeIn(walker), run_time=.5)
+friend = walker.copy().set(delay=.3).shift(1.6*P.LEFT)
+scene.play(P.FadeIn(friend), walker.animate(rate_func=P.linear, run_time=3).shift(6*P.RIGHT))
+friend.set(speed=.5)
+scene.play(walker.animate.set(speed=0))
+scene.wait(1)
+P.run(scene)
+```
+
+- **`frames_held=2`** draws a thing on twos, where it stands included, as drawn animation is: `walker.set(frames_held=2)`. A list of holds comes round, `frames_held=[2, 2, 4]`. A layer in it may go on ones: `walker["face"].set(frames_held=1)`.
+- **`loop=1.2`** begins again every 1.2 s, and `drawings=12` holds a round to twelve pictures. **`delay=.3`** is that much later, and `speed=.5` half as fast.
+- **`time=lambda t: ...`** is any other time in place of these, a function of the scene's seconds: `clouds.set(time=lambda t: 3*X.sin(t/3))` goes to and fro.
+- These go by what the layer *holds*. The layer itself is moved, faded and turned by the film as ever, so a walker that comes round walks on. A play that moves a part is in the layer's time: in a round, say it before the round is over.
+- After a play, `friend.set(speed=.5)` is from that line on, and nothing jumps; `walker.animate.set(speed=0)` slows it to a stop. A new `delay`, `loop` or `drawings` counts at once. What follows a part (`always`, `.live`) follows it where it is drawn.
+
 ### Artwork from an SVG file
 
 ```python
@@ -629,6 +658,7 @@ scene.play(look.animate.set(amount=.8))
 | take a drawn or painted picture apart and move its parts | `fox = P.trace("fox.png", height=4)`, `fox.select(inside=shape)`: [above](#a-drawn-picture-as-shapes) |
 | show a photograph or a painted picture | `P.ImageMobject("lake.jpg", width=16)`: [above](#a-picture-from-a-file) |
 | join, cut, grow or round shapes | `P.Union(a, b)`, `P.Difference(a, b)`, `P.Outset(a, .1)`, `a.round_corners(.2)`: [above](#shapes-from-shapes) |
+| draw on twos, repeat a walk, slow a thing down, let it go on later | `P.Layer(..., frames_held=2)`, `loop=1.2, drawings=12`, `speed=.5`, `delay=.4`: [above](#on-twos-round-and-round-slower) |
 | give the whole picture a look of your own | `scene.camera.add_effects(P.ShaderEffect("look.slang", "Vignette", amount=.8))`: [above](#a-look-of-your-own) |
 | **On screen** | |
 | lay one thing over another | `z_index=1` or `.set_z_index(-1)`; else what comes on later lies on top |

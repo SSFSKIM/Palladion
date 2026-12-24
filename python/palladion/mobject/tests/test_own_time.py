@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 from fractions import Fraction
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -327,7 +328,9 @@ def test_one_frame_alone_is_the_films(pld_ir) -> None:
 
     k = P.ValueTracker(0)
     arm = P.Square(.5, key="arm").shift(P.RIGHT)
-    s = scene(w := P.Layer(P.Dot(), arm, runner("in", frames_held=2), loop=1., drawings=5), k, late := runner("late", delay=k.value))
+    hand = P.Dot().shift(P.UP * X.time())
+    s = scene(w := P.Layer(hand, arm, runner("in", frames_held=2), loop=1., drawings=5), k, late := runner("late", delay=k.value))
+    s.add(P.Dot().shift(P.RIGHT * X.ago(hand.live.get_center()[1], .3)))
     s.play(arm.animate.rotate(1.), k.animate.set_value(.5))
     s.play(w.animate.shift(P.UP), late.animate.set(frames_held=3))
     w.set(speed=.5)
@@ -353,6 +356,43 @@ def test_a_layer_that_says_nothing_of_it_is_written_as_ever(pld_ir) -> None:
     inner = next(n for n in nodes if n.TypeName() == b"OwnTime")
     assert layer.ShownFrame() is not None and layer.OwnTime() is None and inner.OwnTime() is not None and inner.ShownFrame() is None
     assert not any(n.Label() in (b"loop", b"frames_held") for n in nodes)
+
+
+# -- a moment ago --------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("words", [{"loop": .7}, {"delay": .4}, {"speed": .5, "delay": -.3}, {"frames_held": 3}, {"loop": .8, "drawings": 4},
+                                   {"loop": .7, "frames_held": 2}, {"time": lambda t: X.sin(3 * t)}])
+def test_what_a_part_was_a_moment_ago_is_what_was_drawn(pld_ir, words) -> None:
+    """Of a part that plays and formulas move, by a reader outside; and in a layer of ones in it, if the outer is held."""
+    k = P.ValueTracker(0)
+    hand = P.Dot(key="w").shift(P.UP * k.value + P.RIGHT * X.time())
+    inner = P.Layer(hand, **{"frames_held": 1} if "frames_held" in words else {"speed": 2})
+    late = P.ValueTracker(X.ago(hand.live.get_center()[0], .3), key="late")
+    s = scene(k, late, P.Layer(inner, **words))
+    s.play(k.animate.set_value(1), hand.animate.shift(P.RIGHT), run_time=.6)
+    s.wait(1.4)
+    ev = Evaluated(pld_ir.exe, s, pld_ir.tmp)
+    drawn = [float(ev.points("w", f)[:, 0].mean()) for f in range(20)]
+    assert near([ev.prop("late", "value", f)[0] for f in range(20)], [drawn[max(f - 3, 0)] for f in range(20)]) and np.ptp(drawn) > .3
+
+
+def test_what_a_part_reads_of_a_moment_ago_is_by_its_own_time(pld_ir) -> None:
+    k = P.ValueTracker(0)
+    s = scene(k, P.Layer(P.Dot(key="w").shift(P.RIGHT * X.ago(k.value, .2)), loop=1.))
+    s.play(k.animate(rate_func=P.linear).set_value(1.), run_time=1)
+    s.wait(1)
+    assert near(places(pld_ir, s), np.maximum(T % 1 - .2, 0))
+
+
+def test_what_is_put_beside_a_part_goes_by_what_the_part_reads_in_its_time(pld_ir) -> None:
+    k = P.ValueTracker(0)
+    lead = P.Dot().shift(P.RIGHT * X.time())
+    w = P.Layer(lead, part := P.Dot(key="w").shift(P.RIGHT * (lead.live.get_center()[0] + k.value)), loop=.5)
+    beside = P.Dot(key="beside").move_to(part.get_center())
+    s = scene(k, w, beside)
+    s.play(k.animate(rate_func=P.linear).set_value(1.), run_time=1)
+    s.wait(1)
+    assert near(places(pld_ir, s), 2 * (T % .5)) and near(places(pld_ir, s, "beside"), 2 * (T % .5))
 
 
 # -- what is refused -----------------------------------------------------------------------------------------------------------
@@ -383,3 +423,12 @@ def test_words_are_a_layers_and_other_names_go_on_to_set() -> None:
     assert w.set(speed=2, height=3.) is w and w.speed == 2 and np.isclose(w.height, 3)
     w.set(drawing="open")
     assert w.drawing == "open"
+
+
+def test_the_guides_scene_is_written(monkeypatch) -> None:
+    guide = (Path(__file__).resolve().parents[4] / "docs/authoring.md").read_text()
+    block = guide.split("### On twos, round and round, slower")[1].split("```python\n")[1].split("```")[0]
+    films = []
+    monkeypatch.setattr(P, "run", films.append)
+    exec(compile(block, "guide", "exec"), {})
+    assert len(films) == 1 and films[0].to_wire()

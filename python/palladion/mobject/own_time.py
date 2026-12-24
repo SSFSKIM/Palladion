@@ -23,6 +23,7 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.core import Group, Tracker
+from palladion.core.nodes import ReadTarget
 from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.expr.containers import expressions, mapped
 from palladion.ir import schema_fb as fb
@@ -164,8 +165,8 @@ def shown(h) -> bool:
     return any(w != "frames_held" and v != WORDS[w] for w, v in h.__dict__.get("_said_time", {}).items())
 
 
-def seen(h, groups: list) -> list:
-    """`groups`, the points of a part of the layer `h` with their offsets, as a line of the script reads them: what in them goes
+def seen(h, part, groups: list) -> list:
+    """`groups`, the points of `part` of the layer `h` with their offsets, as a line of the script reads them: what in them goes
     by the time goes by the layer's own. (What a play has made of a part is refused where the script asks,
     `ScriptState.answer`.)"""
     from . import plain_reads
@@ -188,10 +189,11 @@ def seen(h, groups: list) -> list:
         raise NotImplementedError(f"where a part of {h!r} is follows the time, and the time {h!r} keeps for it changes in the film: "
                                   "read where it is drawn, `part.live.get_center()`, or say how it lies before the film")
     now, new = _now(h), {}
+    reader = X.read(ReadTarget(part.node, "property", Group.visible.pid, 0, False))  # what is read in them is as the part sees it
     for e in varying:
         if X.holds(e, X.Op.Read, X.AT, X.SINCE):
             X.moments_made = True
-            new[id(e)] = X.Expr(X.AT, e.type, (e, now), 0.0, 0, X.call_site())
+            new[id(e)] = X.Expr(X.AT, e.type, (e, now, reader), 0.0, 0, X.call_site())
         else:
             new[id(e)], = X.replace_leaves([e], lambda x: now if x.op == X.Op.Time else None)
     out = []
@@ -336,6 +338,7 @@ class _Film:
         follows one."""
         from palladion.timeline.moments import _When
 
+        self.moments.reader = word  # it changes in the time around the layer
         turn = self._turn(word)
         if turn is not None and (flicks < turn or flicks == turn and side == "left"):
             return self._value(_like(word), flicks, side)

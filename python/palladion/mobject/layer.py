@@ -191,7 +191,7 @@ class Layer(OwnTimeMixin, Owner):
         return not any(member is p for p in self._parts())
 
     def _member_groups(self, member, groups: list) -> list:
-        return super()._member_groups(member, seen(self, groups) if "_own_time" in self.__dict__ and self._boxed(member) else groups)
+        return super()._member_groups(member, seen(self, member, groups) if "_own_time" in self.__dict__ and self._boxed(member) else groups)
 
     def _copied(self) -> None:
         super()._copied()
