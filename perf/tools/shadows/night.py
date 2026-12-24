@@ -4,6 +4,7 @@ import numpy as np
 from scenes import ROOT, Sun, nrm, hexlin, move, rot, mul
 
 ON = lambda t: 1.
+STEADY = int(os.environ.get('STEADY', 1))  # rays by a lamp's full level (heed in many.slang)
 class Ball:
     """A lamp in a place: a ball of `radius` that sends `lumens` evenly to all sides, or into a cone about `axis` (its half angles, where the rim starts and where it ends)."""
     def __init__(s, at, lumens, color, radius, axis=(0, 0, -1.), cone=None, clear=0., level=ON):
@@ -19,7 +20,7 @@ def record(L, t, x, eps):
     """The kernels' 112 bytes of one lamp at time t. It has faded to nothing where a white surface facing it would show less than `eps` of the picture's white; nobody states a reach."""
     if L.sun: return [0, 0, 0, 1, *L.u, L.half[0], *L.v, L.half[1], *L.w, 0, 0, 0, 0, 0, *(L.E / 1.2), 0, 0, 0, 0, 1]
     if not hasattr(L, 'kind'): return [*L.at, 0, *L.u, L.half[0], *L.v, L.half[1], *L.w, 0, 0, 0, 0, 0, *L.E, 0, 0, 0, 0, 1]  # the first study's rectangles
-    q = float(L.level(t)); return [*L.at, L.kind, *L.u, L.half[0], *L.v, L.half[1], *L.w, 0, *L.rim, math.sqrt(L.most * q * x / (math.pi * eps)) if eps else 0, L.clear, *(L.E * q), 0, 0, 0, 0, q]
+    q = float(L.level(t)); return [*L.at, L.kind, *L.u, L.half[0], *L.v, L.half[1], *L.w, min(1, 8 * q) / q if q > 0 and STEADY else 0, *L.rim, math.sqrt(L.most * q * x / (math.pi * eps)) if eps else 0, L.clear, *(L.E * q), 0, 0, 0, 0, q]
 
 
 # ---- shapes: points and triangles

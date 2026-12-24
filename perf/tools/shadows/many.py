@@ -115,9 +115,14 @@ if __name__ == '__main__':
                     g = S.f['args'].to_numpy().view(np.uint32); print(f'  {h} {k["name"]:16} light {T[:-1].sum():.3f} shading {T[-1]:.3f} |', '  '.join(f'{n_[2:]} {x:.3f}' for n_, x in by.items() if x > .004), f'| own {g[9] / (w * h):.4f} a pixel, tiles {g[0] / (((w + 7) // 8) * ((h + 7) // 8)):.2f}', flush=True)
                 continue
             S.ambient(256); names = ['exact', 'again'] + [k['name'] for k in ways]; tex = {n: S.tex(FM.rgba32_float) for n in names}; fin = {n: S.tex(FM.rgba16_float) for n in names}; S.clear(*tex.values())
-            S.draw(dict(exact=0), tex['exact'], 4096); S.draw(dict(exact=5000), tex['again'], 4096); cmp_ = S.tex(FM.rgba32_float)
+            kept = {n: f'{ROOT}/try/{tag}-{t:g}-{n}' + ''.join(f'-{q}{os.environ[q]}' for q in ('EPS', 'EV', 'ONLY', 'START') if q in os.environ) + '.npy' for n in names[:2]}; keep = all(map(os.path.exists, kept.values())) and 'fresh' not in a
+            if not keep: S.draw(dict(exact=0), tex['exact'], 4096); S.draw(dict(exact=5000), tex['again'], 4096)
+            cmp_ = S.tex(FM.rgba32_float)
             for k in ways: S.draw(k, tex[k['name']]); T = S.f['tile'].to_numpy() if 'old' not in k and 'none' not in k else None; k['said'] = '' if T is None else 'contested lamps a tile: mean %.1f most %d, tiles with any %.2f, own %.4f a pixel' % ((lambda c: (c.mean(), c.max(), (c > 0).mean()))(np.unpackbits(np.ascontiguousarray(T[..., 2:]).view(np.uint8), axis=-1).sum(-1)) + (S.f['args'].to_numpy().view(np.uint32)[9] / (w * h),))
             e = S.d.create_command_encoder(); [S.go(e, S.kernel('picture', 'csEncode'), (w, h), tA=tex[n], outA=fin[n]) for n in names]; S.submit(e); S.d.wait_for_idle()
+            for n in names[:2]:  # the pictures by many rays are kept from run to run (`fresh`: draw them again)
+                if keep: fin[n] = S.d.create_texture(width=w, height=h, format=FM.rgba16_float, usage=TU.shader_resource, data=np.ascontiguousarray(np.load(kept[n])))
+                else: np.save(kept[n], fin[n].to_numpy())
             for n in names:
                 save(f'{ROOT}/try/{tag}-{t:g}-{n.replace(":", "_")}.png', fin[n].to_numpy()[..., :3])
                 if n != 'exact': d = compare(S, fin[n], fin['exact'], out=cmp_)[..., 0] * 100; print(f'  {n:24} error {d.mean():.3f}  99th {np.quantile(d, .99):.2f}  99.9th {np.quantile(d, .999):.2f}', *[k['said'] for k in ways if k['name'] == n], flush=True)

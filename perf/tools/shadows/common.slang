@@ -10,6 +10,7 @@ struct Lamp {               // sun: at = 0, half = tangent of its angular radius
     float4 E;               // w: near
     float4 z;               // x: far, y: the blockers' nearest z over the shot, z: farthest
     // A local lamp (many.slang), at.w 2: a ball of radius u.w = v.w, E its candela along w. fit: the cone's outer cosine and 1 / (inner - outer), 0 for none;
+    // w.w: what its full level is over its level now, for the choice of rays (0: 1);
     // the distance where it has faded to nothing (0: never); how far before its middle a ray to it ends, so that its own shade does not count. A local rectangle, at.w -1, has the last two as well. z.w: the level, for what glows with the lamp.
 };
 float rimOf(Lamp L, float c) { float q = saturate((c - L.fit.x) * L.fit.y); return L.fit.y > 0 ? q * q : 1; }  // c: the cosine between the axis and the way to the point
