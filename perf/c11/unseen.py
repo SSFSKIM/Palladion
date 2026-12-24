@@ -448,9 +448,15 @@ def again(judged, later, sharp):
         one = took(bare[name]) if name in bare and name != "orbits" else None
         out.append(f"| `{name}` | {cell(took(judged['sizes'][small][name]))} | **{cell(took(row))}** | {cell(one)} | {f'{took(row)/one:.1f} times' if one else '–'} | "
                    f"{cell(took(judged['sizes'][large][name]))} | {cell(took(later['sizes'][large][name]))} |")
-    out += ["", "| Whole command, s | from nothing | of it script and package | after the change | of it script and package |", "|---|---:|---:|---:|---:|"]
-    for name, row in later["sizes"][small].items():
-        pairs = [[f(r["sizes"][small][name].get(k)) for r in (judged, later)] for k in ("nothing", "changed") for f in (lambda r: r and r["wall_s"], script)]
+    return out + ["", *waits(judged, later)]
+
+
+def waits(before, now):
+    """What an author waits for: the whole command of each shot, one landing's value and then the next one's."""
+    small, cell = WHOLE[0], lambda v: "–" if v is None else f"{v:.1f}"
+    out = ["| Whole command, s | from nothing | of it script and package | after the change | of it script and package |", "|---|---:|---:|---:|---:|"]
+    for name, row in now["sizes"][small].items():
+        pairs = [[f(r["sizes"][small][name].get(k)) for r in (before, now)] for k in ("nothing", "changed") for f in (lambda r: r and r["wall_s"], script)]
         out.append(f"| `{name}` | " + " | ".join(f"{cell(a)} → {cell(b)}" for a, b in pairs) + " |")
     return out
 
@@ -555,7 +561,7 @@ if __name__ == "__main__":
         print(*again(judged, later, sharp), "", *loads(later), sep="\n")
     elif args.command == "landings":
         before, now, sharp = (json.loads((SETS/args.set/f"{n}.json").read_text()) for n in args.names)
-        print(*landings(before, now, sharp), "", *loads(now), sep="\n")
+        print(*landings(before, now, sharp), "", *waits(before, now), "", *loads(now), sep="\n")
     else:
         record, seen = json.loads((args.directory/"reading.json").read_text()), args.directory/"pictures.json"
         if len(record["sizes"]) == 2:
