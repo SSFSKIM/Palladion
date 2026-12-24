@@ -180,7 +180,8 @@ WorldConfig world(std::string name, std::uint64_t frameLimit) {
 // the default budget gets its budget raised, never the assertion dropped). The kinds these worlds miss below it come late
 // in a run and need somebody to be late for long (room, reclaim, a dropped schedule or recording, a discarded hold): the
 // depth-first budget reaches them only past its early branchings, up to a million transitions and more in, and even
-// walks rarely. Walks that keep one actor waiting (WorldConfig::starvedWalks) reach them in 1,000 or 3,000. Two worlds
+// walks rarely. Walks that keep one actor waiting (WorldConfig::starvedWalks) reach them in 1,000 or 3,000; a share takes
+// 1,000 of them in every world, the runs without mutants only where a world asks here. Two worlds
 // keep a depth-first budget, because even 6,000 of those walks miss the recording dropped after its attempt's end.
 // cover-same-stream has no line: its late kinds need three million from the start, so its coverage run also starts from
 // walks to them (coverLate).

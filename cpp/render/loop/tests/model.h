@@ -212,7 +212,7 @@ struct WorldConfig {
   std::uint64_t coverageStates = 0;
   std::uint32_t coverageWalks = 0;
   // ... and the walks in which one actor is kept waiting for long (model.cpp, walks): what a budget reaches only past
-  // its early branchings, they reach at the cost of a few thousand walks. None unless the world asks.
+  // its early branchings, they reach at the cost of a few thousand walks. Never fewer than starvedWalks().
   std::uint32_t starvedWalks = 0;
 };
 
@@ -343,6 +343,9 @@ bool mutantsRun();
 bool rankCheckRun();
 std::uint64_t coverageStates();
 std::uint32_t coverageWalks();
+// The walks of every world in which one actor is kept waiting: 1,000 in a share, and in the whole search from where a world
+// that didn't close was entered. None under PLD_LOOP_MODEL_COVERAGE=1, but for the worlds that ask.
+std::uint32_t starvedWalks();
 
 class World {
  public:
