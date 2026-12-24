@@ -10,8 +10,10 @@ import pytest
 import palladion as P
 from palladion import expr as X
 from palladion.ir import schema_fb as fb
+from palladion.mobject.svg import _file
 from palladion.paint import node as on
 from palladion.paint.images import corner, slid
+from palladion.three_d.tests.gltf_maker import png
 
 
 def picture(high: int = 2, wide: int = 4, alpha: int | None = None) -> np.ndarray:
@@ -205,3 +207,22 @@ def test_an_image_from_a_file_can_be_given_another_paint() -> None:
     assert photo.get_pixel_array().shape == (2, 4, 4)  # under any colour it is itself
     photo.set_fill(P.ImagePaint(picture(3, 3), width=1))
     assert photo.node.fill_paint.node.pixels.shape == (3, 3, 4)
+
+
+def test_every_picture_is_looked_for_in_the_same_places(tmp_path, monkeypatch) -> None:
+    """Beside the file that names it, beside the scene's script, and where the program runs, wherever the project ends."""
+    lib, main, run = (tmp_path / d for d in ("lib", "main", "run"))
+    each = [png(picture(alpha=255) + np.uint8(k)) for k in range(3)]
+    for d, data in zip((lib, main, run), each):
+        d.mkdir()
+        for name in ("own.png", f"{d.name}.png"):
+            (d / name).write_bytes(data)
+    monkeypatch.setattr("palladion.files.beside", lambda site: main / "scene.py")
+    monkeypatch.chdir(run)
+    said = {"P": P, "file": _file}  # what an `ImageMobject` and an `SVGMobject` read
+    exec(compile("def look(name): return P.ImagePaint(name).pixels, file(name)[1]", str(lib / "figures.py"), "exec"), said)
+    for name, k in (("own.png", 0), ("lib.png", 0), ("main.png", 1), ("run.png", 2), (run / "own.png", 2)):
+        pixels, data = said["look"](name)
+        assert data == each[k] and (pixels == picture(alpha=255) + np.uint8(k)).all(), name
+    with pytest.raises(FileNotFoundError, match="lib/no-such.png.*main/no-such.png.*run/no-such.png"):
+        said["look"]("no-such.png")

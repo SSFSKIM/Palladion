@@ -1,5 +1,5 @@
-"""The files a script names (a model, and what it names itself), by the rule for every one of them: root `I5`,
-`palladion_materializer.blobstore.resolve`."""
+"""The files a script names. One whose contents the package takes (a picture, a drawing) is `found`. One that the package names
+itself (a model and what that names, a typeface) is `kept`, by root `I5`, `palladion_materializer.blobstore.resolve`."""
 
 from __future__ import annotations
 
@@ -18,6 +18,17 @@ def beside(site: str) -> Path:
     from palladion.core.invocation import scene_script
 
     return scene_script() or Path(os.path.abspath(site))
+
+
+def found(name: str | os.PathLike, site: str) -> Path:
+    """The file that a line of `site` names, whose contents go into the package: a whole path as it is, another beside the file it is
+    named in, beside the scene's script, or where the program runs, the first that is there."""
+    path = Path(os.path.expanduser(os.fspath(name)))
+    tried = dict.fromkeys(Path(os.path.normpath(d / path)) for d in (Path(os.path.abspath(site)).parent, beside(site).parent, Path.cwd()))
+    for p in tried:
+        if p.is_file():
+            return p
+    raise FileUnread(f"there is no file {str(next(iter(tried)))!r}" + "".join(f", nor {str(p)!r}" for p in [*tried][1:]))
 
 
 def kept(name: str | os.PathLike, script: Path) -> Path:

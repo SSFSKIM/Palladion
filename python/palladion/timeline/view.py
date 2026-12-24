@@ -20,8 +20,9 @@ never moves emits the bytes it emitted before the group existed.
   an animation of its own, `follow`, a tween. So its zoom is one positive number for x and
   y by construction, and `frame_of` reads the frame back from the group's values. A scene
   has at most one.
-- **What hangs from it.** Every child of the scene's root, in order, but what is held in the
-  frame (`mob.fix_in_frame()`, `mobject/in_frame.py`): that stays a child of the root, after
+- **What hangs from it.** Every child of the scene's root, in order, but what is done to the
+  finished picture (`scene.camera.add_effects`, and the textures it reads), which stays a child of the
+  root, and what is held in the frame (`mob.fix_in_frame()`, `mobject/in_frame.py`): that stays one too, after
   the group, so the camera changes nothing of it and it is painted over the picture. With
   something held the group is put in for a still camera too: the held stand over the
   picture's `z_index` whether the camera moves or not.
@@ -71,7 +72,7 @@ import numpy as np
 
 from palladion import expr as X
 from palladion import rate as _rate
-from palladion.core import UNPLACED, Camera, ExprPath, Group, Node, Table
+from palladion.core import UNPLACED, Camera, ExprPath, Group, Node, Shader, Table
 from palladion.expr.containers import expressions as _exprs, mapped as _mapped
 from palladion.ir.schema_fb import ExprOp, PropertyId
 from palladion.mobject import in_frame as _in_frame
@@ -315,13 +316,14 @@ def emit(scene, compiler=None) -> None:
     cameras = [c for c in root.children if isinstance(c, Camera)] if any(n.world for n in _subtree(root)) else []
     _screen_only(root, changed, cameras=not cameras)
     g.stroke_scale = stroke_scale_of(g)
-    apart = {id(c) for c in (*fixed, *cameras)}
+    effects = [c for c in root.children if isinstance(c, Shader)]  # done to the picture, not in it
+    apart = {id(c) for c in (*fixed, *cameras, *effects)}
     content = [c for c in root.children if id(c) not in apart]
     for c in content:
         c.parent = g
     g.children[:] = content
     g.parent = root
-    root.children[:] = [g, *cameras, *fixed]
+    root.children[:] = [g, *cameras, *effects, *fixed]
     _choose_frames(root, g)
     scene.core.view_group = g  # the package's mark (`Composition.view_group`), rolled back with the compile
 

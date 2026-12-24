@@ -133,6 +133,53 @@ def test_a_mark_is_moved_and_comes_after(pld_ir, tmp_path) -> None:  # noqa: F81
     assert np.allclose(chin[-1], (.3, -1), atol=.05)
 
 
+def test_outlines_are_worked_out_once_when_something_reads_them(pld_ir, tmp_path, monkeypatch) -> None:  # noqa: F811
+    """However many marks a script moves, on a limb or off it; and what it moves after a play is bent again."""
+    times = []
+    bent = Drawings._bend
+    monkeypatch.setattr(Drawings, "_bend", lambda self, sheets: (times.append(self), bent(self, sheets)))
+    h, s, up = head(along="turn"), P.Scene(fps=20), P.ValueTracker(0)
+    for m in ("nose", "left", "chin"):
+        h[m].shift((0, up.value, 0))
+        h[m].get_center()
+    g = Rig(joints={"hips": (0, -2), "neck": (0, -1), "top": (0, 1.2)}, chains={"body": "hips neck top"}).add(h, on="body")
+    h["nose"].shift((.1, 0, 0))
+    assert np.allclose(h["front"][1].get_center()[:2], (.1, 0), atol=.02) and not times  # where it is needs no outline
+    others = [h.copy() for _ in range(3)]
+    assert times == [h] and all(np.array_equal(o["front"][1].node.terms[1][0], h["front"][1].node.terms[1][0]) for o in others)
+    s.add(g)
+    nose, = watched(s, h["nose"])
+    s.play(up.animate.set_value(.2), h.animate.set(turn=1))
+    assert times == [h]
+    h["right"].shift((.3, 0, 0))
+    h["left"].shift((.1, 0, 0))
+    s.wait(.1)
+    f = values(s, tmp_path, pld_ir)
+    assert times == [h, h] and np.allclose(place(f[-1], nose), (.9, .3), atol=1e-6)
+    # As one that is told all of it at once, bit for bit.
+    a, b = head(), head()
+    for m in ("nose", "chin"):
+        a[m].shift((.1, .2, 0))
+        a[m].get_center()
+        assert len(a["front"][0].node.points) == 10 + 2 * (m == "chin")  # a reader in between
+    b["nose"].shift((.1, .2, 0))
+    b["chin"].shift((.1, .2, 0))
+    for x, y in zip(a["front"].get_family(), b["front"].get_family()):
+        if getattr(x.node, "terms", None):
+            assert np.array_equal(x.node.verbs, y.node.verbs) and all(np.array_equal(m, n) for (m, _), (n, _) in zip(x.node.terms, y.node.terms))
+
+
+def test_a_part_of_drawings_that_bend_is_copied_with_its_outline() -> None:
+    for part in (lambda h: h["front"], lambda h: h["front"][0], lambda h: h["front"][1]):
+        h, s = head(along="turn"), P.Scene(fps=20)
+        h["nose"].shift((.1, 0, 0))
+        twin, own = part(h).copy(), part(h)  # nothing has read it before
+        assert twin.width == pytest.approx(own.width) and np.allclose(twin.get_center(), own.get_center())
+        s.add(h, twin.shift((3, 0, 0)))
+        s.play(h.animate.set(turn=1))
+        assert s.to_wire()
+
+
 def test_on_a_figure_drawings_are_in_its_poses(pld_ir, tmp_path) -> None:  # noqa: F811
     g, s = girl(), P.Scene(fps=FPS)
     m = mouth()

@@ -55,4 +55,4 @@
 # 60: a background that changes (Composition.background_of), a stroke's width at each point of an outline whose points
 #     move (PathVerbs.widths), and time of its own for a node and all below it (Node.shown_frame, Node.own_time).
 version = 60
-fingerprint = "f69eef6b269a181e0580c6ccc2b22a373afea0177e9ea11246b67b8cf2872666"
+fingerprint = "b5c185048e902c3b01ac9607dae37025ace8d1dd06617b4ced12ac821bde48fc"

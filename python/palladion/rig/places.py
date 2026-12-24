@@ -12,15 +12,24 @@ from typing import Callable, Mapping
 
 import numpy as np
 
+from palladion import expr as X
+
 #: How long after a moment a control that shows nothing then is where it is needed next, in seconds.
 AT_ONCE = 1e-4
 
 
 class Follow:
-    """A point that a hand goes to and stays on: two values that change."""
+    """A point that a hand goes to and stays on: two values that change. Poses that say the same values mean the same point."""
 
     def __init__(self, x, y):
         self.point = x, y
+        self._by = tuple(id(v) if isinstance(v, X.Expr) else float(v) for v in self.point)  # there is one object of an expression
+
+    def __eq__(self, other) -> bool:
+        return isinstance(other, Follow) and other._by == self._by
+
+    def __hash__(self) -> int:
+        return hash(self._by)
 
     def __repr__(self) -> str:
         return "a point that moves"
@@ -34,7 +43,6 @@ def is_place(what) -> bool:
 def told(name: str, at, by, own: Callable) -> dict:
     """The controls that a pose's `{"at": at, "by": by}` says of `name`; `own(point)`: whether a point is the posed figure's, which its poses
     know by its name."""
-    from palladion.expr import Expr
     from palladion.mobject.handle import Mobject
     from palladion.mobject.values import as_point, fold
 
@@ -42,7 +50,7 @@ def told(name: str, at, by, own: Callable) -> dict:
 
     def plain(v, what: str) -> list[float]:
         p = [fold(k) for k in as_point(v, what)[:2]]
-        if any(isinstance(k, Expr) for k in p):
+        if any(isinstance(k, X.Expr) for k in p):
             raise TypeError(f"{name!r}: `by` is how far beside it is, two plain numbers, not a value that changes")
         return [float(k) for k in p]
 
@@ -54,7 +62,7 @@ def told(name: str, at, by, own: Callable) -> dict:
             at = at.name if own(at) else at.live.get_center()
         if not isinstance(at, str):
             at = [fold(k) for k in (at.get_center() if isinstance(at, Mobject) else as_point(at, "at"))[:2]]
-            if not any(isinstance(k, Expr) for k in at):
+            if not any(isinstance(k, X.Expr) for k in at):
                 return {(name, "reach"): 1.0, (name, "at x"): float(at[0]) + dx, (name, "at y"): float(at[1]) + dy}
             at = Follow(*at)
     return {(name, "reach"): 1.0, (name, ("on", at)): 1.0, (name, ("by x", at)): dx, (name, ("by y", at)): dy}
@@ -93,6 +101,34 @@ def through(keys: Mapping[float, Mapping], start: Mapping) -> tuple[dict, dict, 
     return keys, start, jumps
 
 
+class Share:
+    """The way of how much a hand is on one of several points: `own`, of what `all` come to, each other point's and the plain place's
+    among them. Each goes from pose to pose by itself, and between two poses they would come to more or less than 1."""
+
+    def __init__(self, own, all):  # noqa: A002
+        self.own, self.all = own, all
+        self.times, self.values = own.times, own.values
+
+    def __call__(self, t):
+        return self.own(t) / sum(w(t) for w in self.all)
+
+
+def shared(ways: dict) -> dict:
+    """The ways of how much hands are on points, `{(name, ("on", point)): way}`, with what they come to made 1 wherever it is not."""
+    from .pose import Way, _slopes
+
+    out = dict(ways)
+    for name in dict.fromkeys(c[0] for c in ways):
+        them = {c: w for c, w in ways.items() if c[0] == name}
+        t = np.unique(np.concatenate([w.times for w in them.values()]))
+        rest = 1 - sum(w(t) for w in them.values())  # what the plain place has
+        them[None] = Way(t, rest, _slopes(t, rest))
+        fine = np.unique(np.concatenate([t[:-1] + np.diff(t) * u for u in np.linspace(0, 1, 17)]))
+        if len(fine) and np.abs(sum(w(fine) for w in them.values()) - 1).max() > 1e-9:
+            out.update({c: Share(w, tuple(them.values())) for c, w in them.items() if c is not None})
+    return out
+
+
 #: How far an arc goes from the straight way at most, as a share of that: from one side of the shoulder to the other a hand
 #: passes before the chest, and not over the head.
 SAG = .2
@@ -125,4 +161,4 @@ class Round:
         return self.about[which] + far * (np.sin(turn) if which else np.cos(turn))
 
 
-__all__ = ["Follow", "is_place", "through", "told"]
+__all__ = ["Follow", "is_place", "shared", "through", "told"]

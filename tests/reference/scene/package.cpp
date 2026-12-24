@@ -468,8 +468,8 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
   if (opening && opening != kept_->held_at) kept_->held = evaluator.evaluate(*opening), kept_->held_at = opening;
   const std::vector<eval::EvaluatedNode>& then = opening ? kept_->held.nodes : now.nodes;
   world.background = decode(vec(scene.background()));
-  if (scene.background_of() != eval::kWorldFrame) {
-    const auto& c = then[scene.background_of()][PropertyId::FillColor];
+  if (const std::uint32_t ground = scene.background_of(); ground < nodes.size()) {
+    const auto& c = then[ground][PropertyId::FillColor];
     world.background = decode({c[0], c[1], c[2]});
   }
   switch (scene.look()) {

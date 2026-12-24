@@ -162,8 +162,12 @@ def _place(given) -> Path:
 
 
 def _source(picture) -> Path | None:
-    path = Path(os.fspath(picture)).expanduser()
-    return next((p for p in (path, Path(call_site()[0]).parent / path) if p.is_file()), None)
+    from palladion import files
+
+    try:
+        return files.found(picture, call_site()[0])
+    except files.FileUnread:
+        return None
 
 
 def _beside(picture, crop) -> Path:

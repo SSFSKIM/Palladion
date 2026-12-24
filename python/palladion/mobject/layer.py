@@ -11,6 +11,7 @@ it, but are none of its `submobjects`, count in no box, and what paints the laye
 
 from __future__ import annotations
 
+import functools
 import weakref
 
 import numpy as np
@@ -293,13 +294,20 @@ class Layer(OwnTimeMixin, Owner):
             return None
         off = [add(a, -b) for a, b in zip(s, d, strict=True)]
         if S.dtype == object or D.dtype == object or any(is_expr(fold(v)) for v in off):
-            raise ValueError(f"{h!r} cannot be kept where it is drawn as it {'joins' if dst is self else 'leaves'} {self!r}, "
-                             "whose place, turn or size follows a value: change what the layer holds before it follows one")
+            S, D, off = self._as_it_goes(h, dst, (S, s), (D, d))
         size = np.linalg.svd(D, compute_uv=False)
         if not size[0] > 0 or size[-1] <= 1e-12 * size[0]:
             raise ValueError(f"{h!r} cannot join {dst!r}, which has no size: nothing maps into it")
         Di = np.linalg.inv(D)
+        if any(is_expr(v) for v in off):
+            return Di @ S, [functools.reduce(add, (mul(float(k), v) for k, v in zip(row, off))) for row in Di]
         return Di @ S, Di @ np.array(off, float)
+
+    def _as_it_goes(self, h, dst, src_side: tuple, dst_side: tuple) -> tuple:
+        """Asked for a member that comes or goes while what holds it goes by a value: the two sides' linear parts in numbers, and how far
+        the one lies from the other. A layer has no answer."""
+        raise ValueError(f"{h!r} cannot be kept where it is drawn as it {'joins' if dst is self else 'leaves'} {self!r}, "
+                         "whose place, turn or size follows a value: change what the layer holds before it follows one")
 
 
 def line_scale(owner):

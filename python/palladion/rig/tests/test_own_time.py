@@ -14,9 +14,11 @@ from palladion import expr as X
 from palladion.core.tests.test_order_and_skew import pld_ir  # noqa: F401  (a fixture)
 from palladion.rig import Limb
 
+from .test_drawn import head as drawn_head
 from .test_figure import girl
 from .test_head import face
 from .test_painted import leaning
+from .test_turnaround import view
 
 PLD_SCENE = Path(os.environ.get("PALLADION_PLD_SCENE") or Path(__file__).resolve().parents[4] / "build/release/bin/pld-scene")
 pytestmark = pytest.mark.skipif(not PLD_SCENE.exists(), reason="no pld-scene built")
@@ -59,6 +61,25 @@ def haired(s):
     return [f], lambda s: s.play(f.animate.shift(P.RIGHT), run_time=.5)
 
 
+def turned(s):
+    """A head of several sides goes round from one to the next after a point that a value outside moves, and its tuft is late on one
+    spring in all of them."""
+    x = P.ValueTracker(-3)
+    tuft = lambda: P.Triangle(fill_color=P.RED, fill_opacity=1, stroke_width=0).scale(.4).move_to((0, 1.5, 0))  # noqa: E731
+    h = P.Head(*(view(a).add(tuft(), over=1.3, loose=P.Spring(2.4, .3)) for a in (0, .8, 1.57)), alive=1)
+    h.look_at((x.value, 1, 0), head=.8)
+    return [h], lambda s: s.play(x.animate.set_value(6), h.animate.set("happy"), run_time=.5)
+
+
+def marked(s):
+    """Drawings bent by a mark, whose outlines nothing has read before the film is written: it goes by a value outside that an act takes
+    through numbers."""
+    up, h = P.ValueTracker(0), drawn_head(along="turn")
+    h["nose"].shift((.1, up.value, 0))
+    g = P.Rig(joints={"hips": (0, -2), "neck": (0, -1), "top": (0, 1.2)}, chains={"body": "hips neck top"}).add(h, on="body")
+    return [g], lambda s: s.play(P.Act(up, {.2: .3, .5: .1}), h.animate(run_time=.5).set(turn=1), g.animate(run_time=.5).set_pose({"neck": .4}))
+
+
 def film(made, words: dict, nested: bool) -> P.Scene:
     s = P.Scene(fps=FPS)
     things, play = made(s)
@@ -80,7 +101,7 @@ def described(pld_ir, tmp, s: P.Scene, at=None) -> list[str]:  # noqa: F811
     return [line.split()[1] for line in out.splitlines()]
 
 
-@pytest.mark.parametrize("made", [painted, lit, by_a_candle, haired])
+@pytest.mark.parametrize("made", [painted, lit, by_a_candle, haired, turned, marked])
 @pytest.mark.parametrize("words, shown", [
     ({"delay": .2}, lambda k: k - 2), ({"speed": .5}, lambda k: k / 2), ({"frames_held": 2}, lambda k: k - k % 2),
     ({"speed": .5, "delay": .4, "frames_held": 2}, lambda k: (k - k % 2 - 4) / 2)], ids=["late", "slow", "on twos", "all three"])

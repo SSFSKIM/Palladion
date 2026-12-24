@@ -94,19 +94,23 @@ _PLACED = ("gradient placed in the scene (start and end, at, across)",
 
 def _scene_from_local(node, what: str = _PLACED[0], instead: str = _PLACED[1], placed: bool = True) -> tuple:
     """The map from the coordinates `node` is drawn in to the scene's (or to those of the card it lies on), as six
-    numbers, where its owners stand before the timeline. Not `placed`: only how they turn and scale it, and what follows a
-    value does neither."""
+    numbers, where its owners stand before the timeline: what follows a value, as that begins. Not `placed`: only how they turn
+    and scale it, and what follows a value does neither."""
     from palladion.ir import schema_fb as fb
     from palladion.mobject.frame import linear_of
-    from palladion.mobject.membership import _is_root
+    from palladion.rig.reads import as_it_begins, is_scene
 
     def number(v) -> float:
-        if isinstance(v, Expr):
-            raise NotImplementedError(f"a {what} on {_named(node)}, whose place follows a value: {instead}")
-        return float(v)
+        if not isinstance(v, Expr):
+            return float(v)
+        try:
+            return as_it_begins(v)
+        except (NotImplementedError, ValueError) as e:
+            raise NotImplementedError(f"a {what} on {_named(node)}, whose place follows what is not known before the film ({e}): "
+                                      f"{instead}") from None
 
     m, n = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0), node
-    while n is not None and not _is_root(n):
+    while n is not None and not is_scene(n):
         if placed and n.parent is not None and n.parent.KIND in (fb.NodeKind.FlexContainer, fb.NodeKind.GridContainer):
             raise NotImplementedError(f"a {what} on {_named(node)}, which a layout places: {instead}")
         if not placed and any(isinstance(v, Expr) for p in ("rotation", "angle", "scale") for v in _base(n, p)):
@@ -128,10 +132,14 @@ def _box_of(other) -> tuple:
     """The box of an object, as a map from a gradient's -1 to 1."""
     from palladion.theme.constants import DL, UR
 
-    low, high = other.get_critical_point(DL), other.get_critical_point(UR)
-    if any(isinstance(v, Expr) for v in (*low[:2], *high[:2])):
-        raise NotImplementedError(f"a gradient across {other!r}, whose box follows a value: give it start and end (at and "
-                                  "radius for a radial one)")
+    from palladion.rig.reads import as_it_begins
+
+    ends = [other.get_critical_point(d)[:2] for d in (DL, UR)]
+    try:
+        low, high = ([as_it_begins(v) if isinstance(v, Expr) else v for v in end] for end in ends)
+    except (NotImplementedError, ValueError) as e:
+        raise NotImplementedError(f"a gradient across {other!r}, whose box follows what is not known before the film ({e}): give it "
+                                  "start and end (at and radius for a radial one)") from None
     w, h = (float(high[k] - low[k]) / 2 for k in (0, 1))
     if w <= 0 and h <= 0:
         raise ValueError(f"a gradient across {other!r}, which has no size")

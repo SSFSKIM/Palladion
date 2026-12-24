@@ -32,6 +32,9 @@ head, body = told.split("leg, LEG = piece(")
 exec(compile(head, "boy.py", "exec"))
 piece, dark = painted, shade
 body = body.replace('for gap in list(hair.select(".green")):\n    gap.set_opacity(0)\n', "").replace('fill_color="#db9355"', 'fill_color="#a8603a"').replace('background="#fbf5e6"', 'background="#d9d2bd"').replace("#f4d7b0", "#b99a78")
+body = body.replace("lid = P.", """for part in (arm, bare, hand, hair, belt):  # each darkens what of him it lies on
+    part.set_shadow(P.Shadow(atop=True, color="#2c1024", opacity=.5, blur=.06, offset=(-.05, -.07)))
+lid = P.""")
 exec(compile("leg, LEG = piece(" + body.split("if __name__")[0], "boy.py", "exec"))
 
 if __name__ == "__main__":

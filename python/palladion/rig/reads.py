@@ -9,7 +9,7 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.core import Tracker
-from palladion.mobject.membership import _PROBE, _affine
+from palladion.mobject.membership import _PROBE, _affine, _is_root
 from palladion.mobject.tracker import ValueTracker
 from palladion.mobject.values import fold, point
 
@@ -38,7 +38,23 @@ def now(values, what: str) -> np.ndarray:
     except _ValueUnknown as e:
         raise DiagnosticError(CODE, f"{what} is not known at this line of the script: {e}. `.live` reads it as the film has it",
                               *X.call_site()) from None
+    except RecursionError:
+        raise ValueError(f"{what} depends on itself: what it follows follows it in turn, as two hands do that are each put on the other. Put one where "
+                         "both are to be, `{\"at\": (x, y)}`, and the other on that one") from None
     return np.array(out, dtype=float).reshape(a.shape)
+
+
+def is_scene(node) -> bool:
+    """Whether what lies in a node has the scene's coordinates: its root's, and the 2D camera's view of it."""
+    from palladion.timeline.view import VIEW_TYPE
+
+    return _is_root(node) or node.type_name == VIEW_TYPE and node.parent is not None and _is_root(node.parent)
+
+
+def as_it_begins(value) -> float:
+    """What an expression is as the film begins."""
+    with np.errstate(all="ignore"):
+        return float(_reader()("a place", None).value(value, None))
 
 
 @functools.cache
@@ -62,7 +78,7 @@ def _reader():
             from palladion.timeline.settled import _world
 
             h = getattr(target, "group", None) or getattr(target.node, "_palladion_owner", None)
-            if h is None or target.frame is not None or target.channel not in ("world", "anchor_box", "points_box"):
+            if h is None or not (target.frame is None or is_scene(target.frame)) or target.channel not in ("world", "anchor_box", "points_box"):
                 return super()._read(target, frame)
             if self.state is not None:
                 h = self.state.answer(h, "get_center") or h
@@ -75,16 +91,21 @@ def _reader():
     return Now
 
 
+def both(node) -> tuple:
+    """A node, and what stands for it in the script's own account of the film where that has it."""
+    state = _script()
+    shadow = None if state is None else state.memo.get(id(node))
+    return (node,) if shadow is None else (node, shadow)
+
+
 def write(node, prop: str, value) -> None:
     """A property's new expression, on the node and on what stands for it in the script's own account of the film. A value or a
     joint that is written so is nothing but its expressions, whatever is played: `_follows` says that to those who ask what the
     plays left it at."""
-    setattr(node, prop, value)
     if isinstance(node, Tracker):
         node._follows = True
-    state = _script()
-    if state is not None and (shadow := state.memo.get(id(node))) is not None:
-        setattr(shadow, prop, value)
+    for n in both(node):
+        setattr(n, prop, value)
 
 
 def by_itself(value, at_rest: float) -> ValueTracker:
@@ -134,3 +155,20 @@ def current_value(t: ValueTracker):
     """What a value is at this line, a number or what it follows."""
     state = _script()
     return (t if state is None else state.state(t)).node.base("value")[0]
+
+
+def leaves_of(values) -> dict:
+    """What expressions read that changes, the time and the reads, each once and in their order: the keys of a dict."""
+    return dict.fromkeys(e for e in X.leaves(*(v for v in values if isinstance(v, X.Expr))) if e.has_time)
+
+
+def otherwise(values, leaves, what: str) -> list[np.ndarray]:
+    """Values as numbers at this line, and as they would be were `leaves`, which they read, anything else: rows that are alike are of values
+    that don't go by them."""
+    out, at = [now(values, what)], dict(zip(leaves, now(list(leaves), what).tolist()))
+    for by in (.013, -.029, .61, -1.37):
+        moved = {e: v + by * (1 + .3 * k) for k, (e, v) in enumerate(at.items())}
+        row = now(X.replace_leaves(values, moved.get), what)
+        if np.isfinite(row).all():
+            out.append(row)
+    return out

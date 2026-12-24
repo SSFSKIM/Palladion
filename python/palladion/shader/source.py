@@ -20,16 +20,16 @@ _TOKENS = re.compile(r'//[^\n]*|/\*.*?\*/|(?P<named>\b(?:import|__include|__expo
 _NAME = re.compile(r'(?:import|__include|include)\s*["<]?(?P<name>[^">\s]+)')
 
 
-def found(file, what: str, directory) -> Path:
-    """`file` as an author names it: from the directory of the script that names it."""
+def found(file, what: str, site: str) -> Path:
+    """`file` as an author names it at a line of the script `site` (`files.found`)."""
+    from palladion import files
+
     try:
-        path = Path(os.fspath(file)).expanduser()
+        return files.found(file, site)
     except TypeError:
         raise TypeError(f"{what} is a file's path, not {type(file).__name__}") from None
-    path = Path(os.path.normpath(directory / path))
-    if not path.is_file():
-        raise FileNotFoundError(f"{what}: there is no file {str(path)!r}")
-    return path
+    except files.FileUnread as e:
+        raise FileNotFoundError(f"{what}: {e}") from None
 
 
 def _asked(text: str) -> list[str]:
