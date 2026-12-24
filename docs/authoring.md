@@ -785,7 +785,7 @@ scene.play(look.animate.set(amount=.8))
 | let the letters go one after another | `P.FadeIn(text, lag_ratio=.1)`, `text.animate(lag_ratio=.1).set_color(P.RED)`; in a group, a text is one member |
 | bring something back as it was | `saved = mob.copy()` before it changes, then `P.Transform(mob, saved)`; `scene.camera.frame` too; its place and size alone: `home = mob.placement`, later `mob.animate.set(placement=home)` |
 | turn, or run along a path | `P.Rotating(mob, angle, about_point=p)`; `P.MoveAlongPath(dot, ax.plot(f))` |
-| move the view | `scene.camera.frame.animate.set(width=6).move_to(dot)`; following: `frame.move_to(dot.live.get_center())` before the first play; a cut: `frame.animate(run_time=0).set(width=4)`; a deep zoom, 1000 times at an even pace: `frame.animate(rate_func=lambda t: (1 - 1000**-t) / (1 - 1/1000)).set(width=14.2/1000)` |
+| move the view | `scene.camera.frame.animate.set(width=6).move_to(dot)`; following: `frame.move_to(dot.live.get_center())` before the first play; a cut: `frame.animate(run_time=0).set(width=4)` |
 | go round a 3D scene | `scene.camera.animate.orbit(60*P.DEGREES)`; for as long as it lasts: `scene.camera.azimuth = .1*X.time()` |
 | put the 3D camera at a place, or fly it | `scene.camera.at = (0, -10, 2)`; `scene.camera.animate.set(at=(4, -6, 3), look_at=clock)`; Manim's `gamma`: `scene.camera.roll = 10*P.DEGREES` |
 | hold a title or a counter still while the view moves | `title.to_corner(P.UL).fix_in_frame()`; after a play it holds from that line on, where it is seen, until `title.unfix_from_frame()`; axes hold what they draw too |

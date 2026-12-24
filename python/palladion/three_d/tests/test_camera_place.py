@@ -285,14 +285,6 @@ def test_what_reads_the_distance_halfway_has_the_new_middle(frames, placed):  # 
     assert at == pytest.approx(math.log(10), abs=1e-5) and y == pytest.approx(20 / 10, abs=1e-5)
 
 
-def test_the_guides_deep_zoom_of_the_flat_picture_goes_by_ratio(frames):  # noqa: F811
-    s = P.Scene(fps=10)
-    s.add(P.Dot())
-    s.play(s.camera.frame.animate(rate_func=lambda t: (1 - 1000**-t) / (1 - 1 / 1000)).set(width=P.config.frame_width / 1000))
-    s.wait(.1)
-    assert [f.flat[0][0] for f in frames(s, 0, 5, 10)] == pytest.approx([1, 1000**.5, 1000], rel=1e-4)
-
-
 def test_the_near_and_the_far_go_with_the_distance_unless_they_are_said():
     def clips(**camera):
         s = scene(**camera)
