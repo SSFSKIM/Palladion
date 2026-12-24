@@ -452,8 +452,8 @@ table LinearPath {
 
 /// An outline whose points go through one formula: `data`, a LinearData, holds a row for each point that `verbs` (a
 /// PathVerbs) consumes, and `map` gives the point from it, Param i being the row's column i (narrow entries widened
-/// first). Its outputs are x and y in local units, and with a third the stroke's width there as PathData.widths has it,
-/// a value below 0 or NaN counting as 0. So a drawing is laid along a curve or on a surface that moves, or a thousand
+/// first). Its outputs are x and y in local units, and with a third the stroke's width there, as a share of StrokeWidth
+/// from 0 to 1 (PathData.widths; clamped, NaN as 0). So a drawing is laid along a curve or on a surface that moves, or a thousand
 /// points turn as one, for one formula and their numbers.
 ///
 /// A point is what the formula gives for its row alone, in binary64. A curve's control points go through it as points

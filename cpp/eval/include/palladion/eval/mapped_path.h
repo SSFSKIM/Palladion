@@ -53,8 +53,8 @@ std::string mapped_path_refusal(const schema::MappedPath& path, std::uint32_t co
 MappedPathPrep prepare_mapped_path(const schema::MappedPath& path,
                                    const std::function<std::span<const std::uint8_t>(std::uint32_t)>& resource);
 
-/// The path at one instant, its live reads' values in `reads`. A width that is below 0 or NaN is 0; where all are 1 the
-/// path has none.
+/// The path at one instant, its live reads' values in `reads`. A width is held between 0 and 1, NaN
+/// as 0; where all are 1 the path has none.
 std::shared_ptr<const EvaluatedPath> realize_mapped_path(const MappedPathPrep& prep, double seconds,
                                                          std::span<const double> reads);
 

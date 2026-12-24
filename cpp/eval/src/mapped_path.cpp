@@ -130,13 +130,13 @@ std::shared_ptr<const EvaluatedPath> realize_mapped_path(const MappedPathPrep& p
   for (std::size_t i = 0; i < rows; ++i) {
     out->points[2 * i] = all[3 * i];
     out->points[2 * i + 1] = all[3 * i + 1];
-    plain = plain && all[3 * i + 2] == 1;
+    plain = plain && all[3 * i + 2] >= 1;
   }
   if (!plain) {
     out->widths.resize(rows);
     for (std::size_t i = 0; i < rows; ++i) {
       const double w = all[3 * i + 2];
-      out->widths[i] = w > 0 ? w : 0;
+      out->widths[i] = w > 0 ? std::min(w, 1.0) : 0;
     }
   }
   return out;
