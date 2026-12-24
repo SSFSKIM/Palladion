@@ -36,18 +36,18 @@ def sheet(key="sheet", **kw):
     return s
 
 
-def draw(tmp_path, *content, options=()):
+def draw(tmp_path, *content, options=(), size=(8, 4)):
     scene = Scene(fps=60, background=(0.0, 0.0, 0.0))
     scene.add(*(c if not isinstance(c, (Surface, Light, Camera)) else Mobject(c) for c in content))
     scene.timeline = Wait(1.0, key="length")
     wire, package, out = tmp_path / "a.wire", tmp_path / "a.pldn", tmp_path / "out"
     wire.write_bytes(scene.to_wire())
     subprocess.run([os.environ["PLD_IR"], "build", wire, "-o", package], check=True, capture_output=True)
-    run = subprocess.run([os.environ["PLD_EXACT_FRAME"], package, "--frame", "0", "--size", "8x4", "--threads", "2", "--out", out,
+    run = subprocess.run([os.environ["PLD_EXACT_FRAME"], package, "--frame", "0", "--size", "%dx%d" % size, "--threads", "2", "--out", out,
                           "--surface", "matte", "--look", "none", *options], capture_output=True, text=True)
     if run.returncode:
         return run, None, None
-    return run, np.fromfile(out / "picture.f32", "f4").reshape(4, 8, 3), json.loads((out / "record.json").read_text())
+    return run, np.fromfile(out / "picture.f32", "f4").reshape(size[1], size[0], 3), json.loads((out / "record.json").read_text())
 
 
 def encoded(x):
@@ -79,6 +79,44 @@ def test_colour_by_a_coordinate(tmp_path):
     assert np.allclose(picture, encoded(1 / math.pi), atol=1e-4)
 
 
+WIDE = (32, 18)
+
+
+def square(color=(1.0, 0.0, 0.0), opacity=1.0, key="square"):
+    s = Square(side_length=2.0, key=key)
+    s.set_fill(color, opacity=opacity)
+    s.set_stroke(width=0)
+    return s
+
+
+def test_an_overlay(tmp_path):
+    # In encoded values over the lit sheet, one square of 2 of the frame's 8 units: 4.5 of 18 pixels.
+    behind = encoded(0.5 * 2 / math.pi)
+    for shutter in ((), ("--shutter", "2")):
+        _, picture, record = draw(tmp_path, sheet(), square(opacity=0.5), sun(), camera(), size=WIDE, options=shutter)
+        assert np.allclose(picture[9, 16], [0.5 + 0.5 * behind, 0.5 * behind, 0.5 * behind], atol=1e-4)
+        assert np.allclose(picture[0, 0], behind, atol=1e-4)
+        edge = 0.5 * 0.25  # of the row that the square's rim crosses, a quarter
+        assert np.allclose(picture[6, 16], [edge + (1 - edge) * behind, (1 - edge) * behind, (1 - edge) * behind], atol=1e-4)
+        assert record["overlay"] and not record["left_out"].keys() - {"gloss"}
+    _, picture, _ = draw(tmp_path, sheet(), square(), sun(), camera(), size=WIDE)
+    assert np.allclose(picture[9, 16], [1, 0, 0], atol=1e-6)
+
+
+def test_cards(tmp_path):
+    # An unlit one and one of paper, a metre over the sheet, 2 metres of the 2 tan(fov / 2) * 2 that the camera sees there.
+    for lit in (False, True):
+        card = InWorld(square((0.8, 0.5, 0.3)), key="card", lit=lit)
+        card.translation = (0, 0, 1)
+        _, picture, record = draw(tmp_path, sheet(), card, sun(), camera(), size=WIDE)
+        color = np.array([0.8, 0.5, 0.3])
+        paper = encoded(((color + 0.055) / 1.055) ** 2.4 * 2 / math.pi)
+        assert np.allclose(picture[9, 16], paper if lit else color, atol=1e-4)
+        assert record["cards"] == 1 and 0 < record["card_chords_pixels"] <= 0.00013
+        # The sheet beside it, in no shadow.
+        assert np.allclose(picture[9, 0], encoded(0.5 * 2 / math.pi), atol=1e-4)
+
+
 IMAGE = np.full((2, 2, 4), 255, np.uint8)
 
 
@@ -89,9 +127,14 @@ def imaged():
     return s
 
 
+def blended(node, mode):
+    node.blend = mode
+    return node
+
+
 UNDRAWN = {
-    "overlay": lambda: [sheet(), Square(key="square")],
-    "card": lambda: [sheet(), InWorld(Square(key="square"), key="card")],
+    "overlay": lambda: [sheet(), blended(square(), "multiply")],
+    "card": lambda: [sheet(), blended(InWorld(square(), key="card"), "multiply")],
     "surface-map": lambda: [imaged()],
 }
 

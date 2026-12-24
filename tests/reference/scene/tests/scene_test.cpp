@@ -430,6 +430,70 @@ TEST(ExactScene, AStackOfGlass) {
   expect_code(one_code(w), w.background, "from behind");
 }
 
+/// One paint on each side of x = 0.
+struct Halves : Sheet {
+  Paint left, right;
+  Halves(Paint l, Paint r) : left(l), right(r) {}
+  Paint at(double x, double) const override { return x < 0 ? left : right; }
+};
+
+TEST(ExactScene, ACardIsPaper) {
+  // Of two encoded colours, the right one half there. Seen at x = ±0.01 from either side, lit by a sun on each.
+  const Vec left{0.8, 0.5, 0.3}, right{0.2, 0.6, 0.9};
+  Card card{.name = "card", .sheet = std::make_shared<Halves>(Paint{left, 1}, Paint{right * 0.5, 0.5}), .box = {-1, -1, 1, 1}};
+  World w;
+  w.background = {0.05, 0.02, 0.1};
+  w.cards = {card};
+  const Vec to = slanted(35), behind = Vec{to.x, to.y, -to.z};
+  w.lamps = {{.to = to, .lux = 1.5}, {.to = behind, .lux = 0.7}};
+  const auto paper = [&](const Vec& encoded, const Vec& v, double lux) {
+    const Paper p{decode(encoded), 0, 1};
+    // The lamp in the frame of the side that is seen, whose +z is towards the viewer.
+    return p.sent(p.answer(v), v, to) * lux;
+  };
+  for (const double side : {1.0, -1.0})
+    for (const double x : {-0.01, 0.01})
+      for (const bool mirrored : {false, true}) {
+        const Vec v = slanted(20);
+        w.camera = looking({v.x, v.y, v.z * side}, 1e-6);
+        w.camera.place.at += Vec{x, 0, 0};
+        w.cards[0].place.x = {mirrored ? -1.0 : 1.0, 0, 0};
+        const bool on_left = (x < 0) != mirrored;
+        const Vec lit = paper(on_left ? left : right, v, side > 0 ? 1.5 : 0.7);
+        expect_code(one_code(w), on_left ? lit : lit * 0.5 + w.background * 0.5, "a card, x " + std::to_string(x) + ", side " + std::to_string(side));
+      }
+  // Unlit, it is its colour as it is; and a pane before it goes over it.
+  w.cards[0].place = {}, w.cards[0].display_referred = true;
+  w.camera = looking({0, 0, 1}, 1e-6);
+  w.camera.place.at += Vec{0.01, 0, 0};
+  w.bodies = {pane(0.02, {0.5, 0.5, 0.5}, 0.25)};
+  w.lamps.clear();
+  expect_code(one_code(w, "vivid"), pbr_neutral({0.5, 0.5, 0.5}) * 0.25 + (decode(right) * 0.5 + w.background * 0.5) * 0.75, "an unlit card under a pane");
+  // Cards at one depth lie in their order.
+  w.bodies.clear();
+  w.cards = {card, card};
+  for (Card& c : w.cards) c.display_referred = true;
+  w.cards[0].sheet = std::make_shared<Halves>(Paint{left, 1}, Paint{left, 1});
+  expect_code(one_code(w), decode(right) * 0.5 + decode(left) * 0.5, "two cards at one depth");
+}
+
+TEST(ExactScene, ACardIsInNoLightsWay) {
+  World w;
+  Body floor = quad("floor", {}, {50, 0, 0}, {0, 50, 0});
+  floor.color = {0.5, 0.4, 0.3}, floor.roughness = 0.8;
+  w.bodies = {floor};
+  w.lamps = {{.to = slanted(35), .lux = 1}};
+  w.fill.radiance = {0.2, 0.2, 0.2}, w.sky.overhead = w.sky.horizon = {0.1, 0.1, 0.1};
+  w.camera = looking({0, 0, 1}, 1e-6);
+  const Vec bare = one_code(w).code;
+  // Over the camera, and so between the floor and all of them.
+  const Vec white{1, 1, 1};
+  w.cards = {{.name = "card", .sheet = std::make_shared<Halves>(Paint{white, 1}, Paint{white, 1}), .box = {-50, -50, 50, 50}}};
+  w.cards[0].place.at = {0, 0, 0.5};
+  const Vec under = one_code(w).code;
+  for (int k = 0; k < 3; ++k) EXPECT_NEAR(under[k], bare[k], 0.02);
+}
+
 TEST(ExactScene, LightThroughGlass) {
   // A pane between a floor and what lights it takes its opacity's share, once for each surface, and only where it stands
   // in the way and casts; of the fill it takes less the farther off it stands, and past the reach nothing.
