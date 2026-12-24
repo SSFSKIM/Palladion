@@ -62,6 +62,10 @@ enum ExprOp : ushort {
                      // the first sample at a <= domain_min, the last at a >= domain_max; else t = ((a - min) / (max - min))
                      // * (count - 1), i = min(floor(t), count - 2), f = t - i, and v[i] + f * (v[i+1] - v[i])
                      // clamped between v[i] and v[i+1], each step rounded in that order.
+  // A value of a table of rows (package.fbs Table).
+  Column = 41,       // `index`: an entry of Composition.column_reads. Without `a`, of the row that is being worked out (a
+                     // Column's formula) or that is copied. With `a`, of the row floor(a + 0.5): NaN where there is no such
+                     // row, or it is not there at that instant. It never mixes two rows
 }
 
 /// Tuple is a Loop's type: several values that only LoopResult reads.
@@ -76,7 +80,7 @@ table ExprNode {
   b:uint = 4294967295 (id: 3);
   c:uint = 4294967295 (id: 4);
   value:double (id: 5);   // Const only
-  index:uint (id: 6);     // Param, LoopState, Loop, LoopResult, Sampled (its component)
+  index:uint (id: 6);     // Param, LoopState, Loop, LoopResult, Sampled (its component), Read, Column
   args:[uint] (id: 7);    // Loop only
   resource:ResourceRef (id: 8);  // Sampled only: a SampledFunction resource; in a kernel an entry of its graph's `tables`
 }

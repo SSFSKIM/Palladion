@@ -186,6 +186,10 @@ pub(super) fn names(xml: &roxmltree::Document) -> Names {
                 label: label.and_then(text),
                 layer: n.attribute((INKSCAPE, "groupmode")) == Some("layer"),
                 line: line_at(&lines, n.range().start),
+                widths: n.attribute("data-widths").map(|v| {
+                    let all: Result<Vec<f32>, _> = v.split_whitespace().map(str::parse).collect();
+                    all.ok().filter(|all| all.iter().all(|w| (0.0..=f32::MAX).contains(w))).unwrap_or_default().into()
+                }),
             };
             (n.id().get(), source)
         })

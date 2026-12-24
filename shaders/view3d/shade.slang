@@ -19,7 +19,7 @@ struct Shaded {
     DrawRec* draws;
     Chunk* chunks;
     uint bits;
-    uint pad;
+    uint count;  // of the chunks
 };
 struct MeshWords { uint* words; };
 
@@ -28,6 +28,9 @@ uint drawOf(Shaded* v, uint id) { return v->chunks[(id - 1u) >> v->bits].draw; }
 
 #ifdef SHADED
 #include "shading.slang"
+#ifdef VIEW_CARDS
+#include "card_picture.slang"
+#endif
 #include "images.slang"
 float2 pictureSize() { return float2(SHADED->step[0].size.xy); }
 Corners cornersOf(uint id, Chunk chunk, DrawRec d) {
@@ -41,6 +44,12 @@ float3 worldNormal(DrawRec d, float3 n) { return (d.normal[0] * n.x + d.normal[1
 // Radiance with alpha 1, or display-linear light with alpha 0, rounded to halves as a target would keep them.
 float4 triangleColour(uint id, int2 p) {
     const Chunk chunk = chunkOf(SHADED, id);
+#ifdef VIEW_CARDS
+    if (chunk.mesh == kCardChunk) {  // an opaque tile, or a pixel beside one: its alpha is one but for rounding
+        const float4 c = cardPicture(SHADED, chunk.vertices, uint2(p));
+        return float4(roundHalf3(c.rgb / max(c.a, 1.0 / 65536.0)), 0.0);
+    }
+#endif
     DrawRec d = SHADED->draws[chunk.draw];
     const bool display = (d.meta.x & kFlagDisplay) != 0u;
     const bool images = hasImages(d);

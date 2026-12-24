@@ -10,6 +10,7 @@ from .nodes import (FROM_CURRENT, Avoid, Camera, ColorBy, Dash, Equation, ExprPa
 from .properties import LINEAR, PLACING, UNPLACED
 from .scene import Blob, Scene
 from .shaders import Shader, ShaderValue
+from .tables import Table
 from .timing import SCENE_START, Flicks, to_flicks
 
 __all__ = ["Scene", "Blob", "Node", "Group", "Path", "ParametricCurve", "SampledCurve", "Text", "Equation", "TextStyle",
@@ -18,4 +19,4 @@ __all__ = ["Scene", "Blob", "Node", "Group", "Path", "ParametricCurve", "Sampled
            "ExprPath", "LinearPath", "PathSwitch", "LatticeLines", "Morph", "Dash", "Glyph", "Tracker", "GridTrack", "LayoutPose", "Avoid", "Updater",
            "StepTrail", "ColorBy", "PaintUse", "GradientStop", "StopList", "LinearGradient", "RadialGradient", "SoftPicture",
            "WholePicture", "ImagePaint", "LINEAR", "PLACING", "UNPLACED",
-           "Shader", "ShaderValue"]
+           "Shader", "ShaderValue", "Table"]

@@ -32,6 +32,9 @@ C++ code holding a built package opens it once and asks any worker thread for an
 - [x] A frame describes only what is present at it: #745, forty-fifth landing (`d0a75893a`).
 - [x] (2026-12-22) `orderfile.sh check` passed on the `mini` (hold `20261222-154826-hold-c12-n1-presence-71682`): `links 6 layouts 6 warnings 6 keys same rc 0`. Six seeds put the hot functions at six layouts, none of them the release link's, and every link gives the release link's keys. `mini_links` stays `release` until a timed row on the `mini` wants the spread.
 - [ ] `pld-scene verify` prints a split with its count and does not fail on it: #751, for the forty-sixth.
+- [x] A frame's records in one block, and what a frame writes hashed side by side (`D20`): forty-eighth landing.
+- [x] 3D objects in runs that frames share (`D21`), and values played from tables (`D22`): #870, for the forty-ninth.
+- [x] (2026-12-24) What a frame costs to describe in new authors' shots (below), and the time's ramps, comparisons and choices (`D22`): #914, for the forty-ninth.
 
 ## Decisions
 
@@ -95,7 +98,7 @@ The frame program holds, per evaluation step, whether its value can differ betwe
 2. **A clip's class is `N1`'s.** Constant over its run: a `ProgressClip` for which `progress_clip_varies` is false on those facts. Stepped: a `StepClip` of a discrete property, which changes at a frame's start and holds inside a frame. Moving: every other clip.
 3. Over all time it gives the resident set: a node none of whose steps can vary is resident.
 4. Between a worker's previous instant and the next it gives the steps to run again.
-5. A value that a table plays over the time changes where the table's samples do (`D22`); there it changes at every instant.
+5. A value that reads the time through tables, clamps, comparisons and choices changes where it moves (`D22`); there it changes at every instant.
 
 Soundness: with every step treated as varying, the descriptions are the same bytes on every fixture.
 
@@ -260,15 +263,30 @@ A `Draw3` held its matrix relative to the camera's place, so a moving camera cha
 - **Refused:** a moving object as a run of its own (16,000 runs of one draw where still and moving ones alternate, each with a hash, an owner and a place in the reader's loop); the runs' hashes in the frame's hash, though simpler (an edit that moves a border would re-key every frame that shows its objects); `L2` over the draws, whose groups are by position (all 16,000 hashes read in every frame, or kept from the frame before).
 - **Kept possible:** a node that is a field of copies (columns of places) is one more kind of run.
 
-### D22: a value played from a table changes where its samples do
+### D22: a value that reads the time changes only where it moves
 
-An author who works a shot out frame by frame reads every value from a table at the scene's time (`X.sampled(table, X.time())`), and most of such a table repeats one sample. The rule took any value with a Time leaf as changing at every instant. In `saddle`, a shot by an author new to the library, 494 of 4,500 objects a frame stood in shared runs, though three of the land's four quarters move for 10 s of 58 and the fourth never does.
+The rule took any value with a Time leaf as changing at every instant. Authors write their timing as such values: a table over the scene's time (`X.sampled(table, X.time())`), a clamped ramp of it (`X.minimum(X.maximum((t - a) / rise, 0), 1)`), a comparison with it (`X.where(t < a, 0, 1)`). Most of the time each of these stands still. In `saddle`, a shot by an author new to the library, 494 of 4,500 objects a frame stood in shared runs, though three of the land's four quarters move for 10 s of 58 and the fourth never does. In `reading_room` 6% of the parts did, and 6,170 steps ran a frame.
 
-- **The rule** (`time_changes.h`). Over a stretch of equal samples the value is that sample, bit for bit, by the evaluator's own arithmetic: `v + f * 0`. Everywhere else it changes, the way from one sample to the next included, since a read interpolates. An expression changes where any of its operands does, and one that takes the time in another way changes at every instant, as before.
-- **A reader's clock is its own.** The time may reach the table through sums, differences, products and quotients with constants. Each rounds monotonely, so the instants at which a stretch begins and ends are found by a search that runs the reader's own arithmetic, to the Flick. One table with several clocks has an answer for each.
-- **Zeros of either sign are one sample inside the domain,** where the value is 0, and not at its two ends, where a sample is given as it is. Tables have them: a depth times 0 is -0.
-- **A stretch counts from 4 frames on,** and a value keeps its 256 longest, so a table that differs in every frame costs one interval.
-- A visibility that a table plays is still taken as shown at all times where presence asks (`#745`): its objects are looked at, and their records are not made again. What presence would gain is unmeasured.
+- **The rule** (`time_changes.h`) gives, for an expression, the stretches of time over which its value holds, bit for bit, by the evaluator's own arithmetic:
+  - **A table** holds where its samples are equal: `v + f * 0`. The way from one sample to the next is a change, since a read interpolates.
+  - **The lesser or larger of the time and a number** holds where the time is strictly beyond the number.
+  - **A comparison** holds on either side of one instant.
+  - **A choice** holds, within a stretch of its condition, where the branch it takes there holds.
+  - **Anything else** holds where all its operands do, and the time itself never does.
+- **A reader's clock is its own.** For a table, a clamp or a comparison, the time may come through sums, differences, products and quotients with constants, and through other clamps. Each rounds monotonely, so the end of a stretch is found by a search that runs the reader's own arithmetic, to the Flick. One table with several clocks has an answer for each.
+- **Zeros of either sign are one sample inside a table's domain,** where the value is 0, and not at its two ends, where a sample is given as it is. Tables have them: a depth times 0 is -0.
+- **A stretch counts from 4 frames on,** and a value keeps its 256 longest, so one that differs in every frame costs one interval.
+- **Not for a formula's surface whose record holds the time.** The GPU puts that time into the formula in binary32. A run that frames share would hold one frame's time, and a clamp or a comparison turns there at another instant than in binary64. What a formula reads of a table at one place for the whole surface is a value worked out here (`KernelInfo::values`, #906), and a surface that takes the time only so follows the rule. The others need a record of what the formula takes of the time in place of the time, as `Program::split` (`c3/curves`) gives for curves.
+- **Not followed:** `X.mod` and `X.floor` of the time (they count as changing at every instant), a product with a factor of 0 (`fade * flicker`, whose sign of zero may change), and a ramp or comparison of a tracker's value, which holds only where the tracker does. The last is the form 2D authors use most. What it would take is a step whose dependents rerun only if its value came out different; its gain is unmeasured.
+- A visibility of these forms is still taken as shown at all times where presence asks (`#745`): its objects are looked at, and their records are not made again. `c3/curves` finds an expression of the time by halving (04a92b63e), for what a 2D frame reads.
+
+### D23: when what some nodes draw stays as it is
+
+A picture of a card, or of a run of overlay draws that stand still, serves many frames if it is made once, and is a waste if it is made for one. Who chooses must know how long the content stands, for a list of nodes and the node in whose space they are drawn, and the choice must be the frame's own function.
+
+- **Followed, not compared** (`still.h`). The content's changes are those of every step its draws are computed from, found by `Varies`' rules followed downwards, once for a content. A frame's answer is then a search in a short list.
+- **The space's own place is no change,** nor is what is above it: a card that flies holds its content. What the content takes from the scene does count: a read of a place there, and a curve's scale, by which it is sampled.
+- **An answer looks a fixed number of frames to either side.** An edit farther off changes no word of a frame's key. All frames of a still stretch are told more than `reach` frames, or none is, so a choice by that length does not change within a stretch, and frames that were equal stay so.
 
 ## Contracts (`NX1`, `NX2`, `NX9`)
 
@@ -295,7 +313,7 @@ Read by `N3`, `N4`, `N5`, `C2`, `C4` and `C5`. A change to one is an epoch chang
 | a `Draw3` | `H("palladion.scene.draw3.v2", …)`, zeros to whole 64-byte blocks; a mesh contributes its hash alone |
 | a run of 3D draws | `H("palladion.scene.run3.v1", vec(Draw3 hash))`: for whoever keeps what it makes of one; no section holds it |
 | a card's content | `L2("palladion.scene.card-content.v3", Q(its records in paint order))` |
-| a `Card` | `H("palladion.scene.card.v1", planes, domain, content)` |
+| a `Card` | `H("palladion.scene.card.v1", planes, domain, content)`, and `u8 1` after them where it is told still (kept layers) |
 | the view section | `H("palladion.scene.view.v1", …)` |
 | the 3D section | `H("palladion.scene.scene3.v3", lights, environment, origin, C("palladion.scene.draw3-list.v2", Draw3 hashes), L2("palladion.scene.card-list.v1", Card hashes))` |
 | an overlay step | `H("palladion.scene.overlay-step.v3", opt(header), list)`, `list = L2("palladion.scene.draw2-list.v1", Q(its records in paint order))`; both are exposed, so shutter steps that differ only by the camera have equal `list` |
@@ -402,6 +420,24 @@ Ruled by `C12`'s writer, 2026-12-20, on `N1`'s finding. No emitter writes the ca
 - **Describing scenes whose groups move**, a candidate (below).
 - **The `kSanitized` line** (`c12/n1-tsan-sanitized`, kept on `origin`): the scene tests' sanitizer constant. It is held by `C12`'s writer. The TSan false positives it met, from the uninstrumented typeset pool, went to the Phase 1 writer's sequential-typeset row (#547, in the thirty-sixth).
 - Entry 16 of "For the composite's writer" (`cpp/ir`'s verifier) was fixed in `cpp/ir` (`kVerifierMaxTables`, the report's `M4` section). The known shortfalls above stand as logged.
+
+### What a frame costs to describe in new authors' shots
+
+Ten shots by authors new to the library (`perf/c11/unseen/1`), profiled one by one on the forty-eighth (2026-12-24). Processor time a frame, one worker, `palladion-eng1`; `reading_room` on `palladion-l4-spot2`; `orbits` and `fourier` over their heaviest stretches, by `c3/curves`' own rows. What an ordinary script pays for, and what became of it:
+
+| What a script does | Shot | Before, ms | Now, ms | By |
+|---|---|---:|---:|---|
+| Plays values from tables over the time | `saddle` | 2.19 | 0.34 | `D21`, `D22` |
+| The same, with 200 formula surfaces among thousands of reads, every one of which each surface converted | `container_port` | 1.55 | 0.42 | `D22`, a surface's own reads (#914) |
+| Writes moves as ramps and appearances as comparisons with the time | `reading_room` | 1.66 | 0.93 | `D22` (#914) |
+| Plays a curve's ends from tables under a zoom that never rests: 94% of the samplings gave the path of the frame before | `orbits` | 3.7 | 0.48 | the curve's values as its key (`c3/curves`) |
+| Draws curves that change in every frame | `fourier` | 11.7 | 0.65 | cubics (`c3/curves`) |
+
+A daemon's first video of a shot waits for the plan, which describes every frame before the first is drawn, so there it shows. A later video of `saddle` was no faster for a quarter of its describing: the GPU limits it. What is left:
+
+- **Asking every step whether it varies.** A worker asks it of all steps an epoch needs, in each frame: 0.30 of 0.93 ms in `reading_room`. An index by time of when each step changes next would leave only those that do.
+- **The bounds of a formula's surface**, by interval evaluation in each frame where it moves: 56% of what `container_port` still costs (a profile). No frame is drawn from them today; the self-check compares them, and a box read of the node takes them. The light from all round (`c12/n4-many-objects`) will take those of a surface that moves, so then they can be left out only in a scene without such a light.
+- **Steps after a tracker's ramp or comparison** (`D22`, not followed).
 
 ### Candidate: describing scenes whose groups move
 

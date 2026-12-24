@@ -60,16 +60,18 @@ using Mat4 = std::array<float, 16>;
 using Vec3d = std::array<double, 3>;
 
 /// Path data in local float32 coordinates: a generated output (a plot, a trimmed resource),
-/// named by `hash` (path32_hash of its verbs and points). Its arrays are vectors, on the heap or in
+/// named by `hash` (path32_hash of its verbs, points and widths). Its arrays are vectors, on the heap or in
 /// the block of the frame it was made for.
 struct Path32 {
   BlockArray<std::uint8_t> verbs;  // schema::PathVerb
   BlockArray<Vec2> points;
   Hash hash;
+  BlockArray<float> widths{};  // a stroke's at each point, as a share of its width (resources.fbs PathData), or none
 };
 
 /// A Path32 with its hash.
-std::shared_ptr<const Path32> make_path32(const std::vector<std::uint8_t>& verbs, const std::vector<Vec2>& points);
+std::shared_ptr<const Path32> make_path32(const std::vector<std::uint8_t>& verbs, const std::vector<Vec2>& points,
+                                          const std::vector<float>& widths = {});
 /// An inline path's in `block`, which holds all of it. Its hash is still to be made: the writer makes a step's together.
 Path32* place_path32(FrameBlock& block, const schema::InlinePathT& path);
 /// Whether `p` names something and holds nothing: what it names lives in a frame's block.
@@ -160,6 +162,11 @@ struct PictureUse {
   bool tinted = false;     // the draw's colour, times the picture's alpha; else the picture's own colours
   bool inverse = false;    // of a tinted one: one less the alpha
   bool pixelated = false;  // of an image: its pixels are squares, not smoothed
+  /// Of a blurred picture without a blur, not inverse: over 0 where its content holds for so long that its cells are worth
+  /// making once for all the frames that show it (render/coverage2d/layer_view.h); then it is the size that it rests at, of
+  /// one unit of its space in the frame's units. The same for as long as the content holds, so whoever sets it goes by the
+  /// package and the frame alone. 0: drawn on every frame's own pixels.
+  float kept = 0;
   schema::Spread wrap_u = schema::Spread::Pad, wrap_v = schema::Spread::Pad;  // of an image
 };
 
@@ -325,6 +332,9 @@ struct Card {
   std::vector<Mat4> plane;  // per shutter step
   schema::RadiometricDomain domain = schema::RadiometricDomain::DisplayReferred;
   std::shared_ptr<const CardContent> content;
+  /// Its content stands still for so many frames about this one that a picture of it, made once, is worth keeping. Said
+  /// where the frame is described with kept layers (Worker::describe).
+  bool still = false;
   std::uint32_t entity = 0;
   Hash leaf;
 };
@@ -570,7 +580,7 @@ class DescriptionBuilder {
   void origin(const Vec3d& at);
   /// A card and its content, in paint order.
   void card(std::vector<Mat4> plane, schema::RadiometricDomain domain, std::vector<Draw2> content,
-            std::uint32_t entity = 0);
+            std::uint32_t entity = 0, bool still = false);
   /// The next shutter step's overlay, in resolved paint order, with its header.
   /// `over_scene`: whatever 3D the frame has (OverlayStep::over_scene).
   void overlay_step(std::vector<Draw2> draws, std::optional<OverlayHeader> header = std::nullopt,
