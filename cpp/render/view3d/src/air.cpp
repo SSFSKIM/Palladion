@@ -233,12 +233,12 @@ U air_look(const scene::FrameDescription& d, std::string_view asked) {
 
 std::uint64_t air_bytes(const scene::FrameDescription& d, const AirPicture& p) {
   const auto n = d.scene3 ? std::uint64_t(d.scene3->densities.size()) : 0;
-  if (!has_air(d)) return 0;
+  if (!asks_air(d)) return 0;
   return (sizeof(abi::AirHead) + n * (sizeof(abi::AirLayer) + sizeof(abi::AirRow)) + bit_words(*d.scene3, p) * sizeof(U) + 15) & ~std::uint64_t(15);
 }
 
 void put_air(const scene::FrameDescription& d, const AirPicture& p, U step, U own, U look, std::span<std::byte> to) {
-  if (!has_air(d)) return;
+  if (!asks_air(d)) return;
   const scene::Scene3& s = *d.scene3;
   if (to.size() < air_bytes(d, p)) throw std::invalid_argument("view3d: no room for the air");
   const auto order = in_order(s);

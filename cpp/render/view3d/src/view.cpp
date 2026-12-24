@@ -434,7 +434,7 @@ TriangleIds number_triangles(std::span<const std::pair<std::uint32_t, std::uint3
 
 regions::Footprint footprint(std::shared_ptr<const FrameData> data) {
   if (!data) return {};
-  if (data->pictures || has_air(*data->source)) return [](std::size_t, regions::Region&) { return false; };
+  if (data->pictures || asks_air(*data->source)) return [](std::size_t, regions::Region&) { return false; };
   using F = std::numeric_limits<float>;
   const auto& view = data->view3d;
   const auto& scene = *data->source->scene3;
@@ -563,7 +563,7 @@ static_assert(sizeof(abi::Resolve) == ResolveBlock::size && sizeof(abi::Resolve)
 static_assert(offsetof(abi::Resolve, report) == ResolveBlock::offset::report);
 static_assert(offsetof(abi::Resolve, store) == ResolveBlock::offset::store);
 static_assert(offsetof(abi::Resolve, first_row) == ResolveBlock::offset::firstRow);
-static_assert(offsetof(abi::Resolve, width) == ResolveBlock::offset::width);
+static_assert(offsetof(abi::Resolve, width) == ResolveBlock::offset::width && offsetof(abi::Resolve, lines) == ResolveBlock::offset::lines);
 static_assert(offsetof(abi::Resolve, opaque_color) == ResolveBlock::offset::opaqueColor);
 static_assert(offsetof(abi::Resolve, entity) == ResolveBlock::offset::outEntity);
 static_assert(offsetof(abi::Resolve, opaque_depth) == ResolveBlock::offset::opaqueDepth);
@@ -880,9 +880,9 @@ constexpr Bytes listed_bytes(std::size_t tiles) { return tiles ? (tiles + abi::k
 bool has_air(const FitContext& c) {
   const auto* f = dynamic_cast<const regions::FrameContext*>(static_cast<const regions::CompositeFrame*>(c.frame));
   const auto* d = f ? f->description.get() : nullptr;  // bad input is diagnosed later
-  return d && has_air(*d);
+  return d && asks_air(*d);
 }
-bool has_lines(const FitContext& c) {
+bool with_lines(const FitContext& c) {
   const auto* f = dynamic_cast<const regions::FrameContext*>(static_cast<const regions::CompositeFrame*>(c.frame));
   return f && f->description && has_lines(*f->description);
 }
@@ -1023,7 +1023,7 @@ AirPicture air_picture(const FrameData& f, U width, U height) { return {width, h
 Bytes air_of(const FrameData& f, U width, U height) { return air_bytes(*f.source, air_picture(f, width, height)); }
 Bytes tile_bytes(const void* context, U width, U height, TileResolve choice) {
   const auto listed = listed_tiles(context, choice).size();
-  if (!has_air(*frame(context).source)) return listed_bytes(listed);
+  if (!asks_air(*frame(context).source)) return listed_bytes(listed);
   return listed_bytes(listed ? listed : std::size_t((width + 7) / 8) * ((height + 7) / 8)) + (abi::kTilesPerRow - 1) * sizeof(U);
 }
 
@@ -1337,7 +1337,7 @@ enum Pipeline : U { OpaqueMesh, BuildMesh, BuildCards, ResolveLists, MakeArgumen
 // How far on in a frame's pipelines (images_step::of_frame) those lie that know what the air holds: 0 where it holds nothing.
 // Their own, last: the lines' raster, and what joins them to lists, plain and where cards are read as pictures.
 enum LinePipeline : U { DrawLines, JoinPlain, JoinBesideCards, kLinePipelines };
-U in_air(const FrameData& f, std::span<gpu::Pipeline* const> pipelines) { return has_air(*f.source) ? U((pipelines.size() - kLinePipelines) / 2) : 0; }
+U in_air(const FrameData& f, std::span<gpu::Pipeline* const> pipelines) { return asks_air(*f.source) ? U((pipelines.size() - kLinePipelines) / 2) : 0; }
 // engine.lit3d's resolves once more, for a frame with light from all round: whole, limited, by tiles, before the last.
 constexpr U kAroundResolves = 3;
 
@@ -1515,10 +1515,10 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
     const U ticket = deep && page.count ? U(tail::scratch_words(shaded ? list_cells(c.width, c.height) : Bytes(c.width) * c.height) + 2 * page.first) : 0;
     abi::Resolve push{addr(0), addr(1), lists ? addr(2) : 0, lists ? addr(3) : 0, ids ? addr(output + 1) : 0,
                             addr(counter) + offset, e->address(y[3]), deep ? page.count : U(c.chunk.begin),
-                            deep ? ticket : c.width,
+                            deep ? ticket : c.width, 0,
                             shaded ? addr(counter + 1) + (lit ? lit_step::head_words(*c.nodes.front()) * sizeof(Bytes) : 0) : tex(counter + 1),
                             lit ? 0 : tex(counter + 2), e->handle(y[0]), e->handle(y[1]),
-                            e->handle(y[2]), ids ? tex(output + 2) : blended && !deep ? tex(film_use) : ~Bytes{0}, (pictures || (air && !lit)) && !deep ? tex(U(c.uses.size()) - 1) : 0, 0};
+                            e->handle(y[2]), ids ? tex(output + 2) : blended && !deep ? tex(film_use) : ~Bytes{0}, (pictures || (air && !lit)) && !deep ? tex(U(c.uses.size()) - 1) : 0};
     if (airy && lists && !deep && !(push.lines = put_lines(c, *e))) return;
     if (shaded) push = shaded_order(push);
     if (deep)
@@ -2317,7 +2317,7 @@ static void register_variant(graph::Registry& r, gpu::DeviceClass cls, ViewStora
       member.group = member.id;
       member.id += ".opaque";
       exec.fits = [airy](const FitContext& c) {
-        return has_air(c) != airy ? c.within("light or mist in the air", 1, 0) : has_lines(c) ? c.within("lines in space", 1, 0) : opaque_fits(c);
+        return has_air(c) != airy ? c.within("light or mist in the air", 1, 0) : with_lines(c) ? c.within("lines in space", 1, 0) : opaque_fits(c);
       };
       exec.judge = judge_samples;
       const auto resolve = materials ? shaders::view_opaque_lit_materials() : lit ? shaders::view_opaque_lit() : shaded ? shaders::view_opaque_shade() : shaders::view_opaque_resolve();
