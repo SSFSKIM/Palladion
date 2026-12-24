@@ -1,4 +1,4 @@
-// The cards of a frame with a shutter, read as pictures at any moment of it (cpp/render/view3d/src/card_moments.h has what
+// The cards of a frame with a shutter, read as pictures at any moment of it (cpp/render/view3d/src/moment_step.h has what
 // is made of them and in which order). No view of the frame has them: a card's place is known at every moment, so a pixel
 // asks the card itself. After half16.slang.
 //

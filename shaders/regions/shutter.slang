@@ -1371,7 +1371,7 @@ void shade<let kind : uint, let again : bool>(uint tile, uint2 xy) {
     float3 s = float3(0);
     const bool over = kCards && kind != AMONG_CARDS && (g.kinds[tile] & kOverCards) != 0u;
     if (kind == COVERED) {
-        g.picture[out] = float4(closeRun(float4(CardsOver(out).light(), 0), float4(s, 1), ov), 1);
+        g.picture[out] = roundHalf4(float4(closeRun(float4(CardsOver(out).light(), 0), float4(s, 1), ov), 1));
         return;
     }
     bool moved = kind == AMONG_CARDS && cardsMove(tile);
