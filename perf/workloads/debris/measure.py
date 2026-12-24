@@ -48,6 +48,11 @@ WARM = "copies:10,moving=1,seconds=1"
 OTHERS = .5  # processors that other programs may use beside a row
 
 
+def allowed(row: str) -> float:
+    """The same for one row: the GPU's own time of each pass, at clocks that are held, doesn't hear of a build beside it."""
+    return 1e3 if row == "passes" else OTHERS
+
+
 def plan(fields: list[str] = [], sizes: tuple = ("1080p",), steps: tuple = (SHARP, BLUR)) -> list[tuple]:
     """(row, field, options), in the order they are taken: what the first conclusions need comes first. Of `fields`
     alone, at `sizes` and with `steps`, where there are any."""
@@ -395,10 +400,10 @@ def one(row: str, spec: str, options: dict, out: Path) -> dict:
                 "move": middle(moves, "picture"), "edits": edits, "count": count, **d.held()}
 
 
-def quiet(seconds: float) -> float | None:
+def quiet(seconds: float, most: float) -> float | None:
     """What other programs use, once it is little; None if it is not within `seconds`."""
     waited = time.monotonic()
-    while (o := others(2)) > OTHERS:
+    while (o := others(2)) > most:
         if time.monotonic() - waited > seconds:
             return None
     return o
@@ -418,7 +423,7 @@ def inner(keys: list, out: Path, minutes: float) -> int:
     for n, (row, spec, options) in enumerate(keys):
         if n and time.monotonic() - begun > 60 * minutes or (out / "stop").exists():
             break
-        if quiet(20) is None:
+        if quiet(20, allowed(row)) is None:
             print("debris: other programs use the processors", file=sys.stderr)
             return 75
         since, live["value"] = (busy(), ours(), time.monotonic()), None
@@ -430,7 +435,7 @@ def inner(keys: list, out: Path, minutes: float) -> int:
             got = {"failed": str(e)[-2500:]}
         beside = live["value"] if live["value"] is not None else others(since=since)
         edge = subprocess.run([ROOT / "perf/tools/mark.sh", "--edge"], capture_output=True, text=True)
-        if beside > OTHERS or edge.returncode:
+        if beside > allowed(row) or edge.returncode:
             print(f"debris: beside {label((row, spec, options))}: {beside:.1f} processors; {edge.stderr.strip()}", file=sys.stderr)
             continue
         print("ROW " + json.dumps({**said, "others": round(beside, 2), **got}), flush=True)
@@ -489,7 +494,7 @@ def main() -> int:
                 package(o.out, spec)
                 if row == "master":
                     package(o.out, WARM)
-        quiet(1200)  # so that nobody waits at the lock while this waits for a build to end
+        quiet(1200, max(allowed(r) for r, *_ in left))  # so that nobody waits at the lock while this waits for a build to end
         got = take(left, o.out, o.minutes)
         tried = 0 if got else tried + 1
         without = 0 if got else without + 1
