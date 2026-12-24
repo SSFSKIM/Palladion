@@ -157,8 +157,8 @@ The mechanisms are general, and their priority and first defaults come from 33 s
 | Kind of moment | What carries it | Missing |
 |---|---|---|
 | Two figures who touch, or hand something over | One figure's part before or behind another's for a time; a hand that reaches another's mark | Little. Whether two figures share the heights that throw shadows is not said |
-| **Wind in leaves, grass, a flock** | A drawing and its bend, one by one | **No plan for many copies of one drawing,** each with its own place, phase and tint, as one thing to write and to draw. 3D has such a design (`2026-12-23-many-objects-3d.md`) |
-| **A crowd that acts** | Loops of drawings, as in shot 3 | The same, for a rig. The boy of `C2`'s rigs takes 0.61 ms a frame to describe on a loaded machine, so fifty of him would take about 30 (multiplied, not measured) |
+| **Wind in leaves, grass, a flock** | A table of rows and `Copies` of a child, 2D and 3D in one form: place, turn, size, tint, which child, paint order (`2026-12-24-table-of-rows.md`; the author's words are `P.Rows` and `P.Copies`) | A time of its own for each copy, so that they don't all move alike; who draws copies in 2D, and when |
+| **A crowd that acts** | Loops of drawings, as in shot 3 | The same, for a rig at many moments. The boy of `C2`'s rigs takes 0.61 ms a frame to describe on a loaded machine, so fifty of him would take about 30 (multiplied, not measured) |
 | **A cape, a curtain, a sail, a wide skirt** | Loose chains for strips; drawn keys | No plan for a sheet with folds in 2D |
 | **One character through many cuts** | The same rig again; a new angle is a new picture | Nothing keeps a design the same from picture to picture, or says where a character's drawings live between scenes |
 | Water, glass, heat, a reflection that ripples | Displacement is in `C2`'s acceptance | Set aside there as "a node of their own"; not designed yet |
@@ -169,7 +169,7 @@ The mechanisms are general, and their priority and first defaults come from 33 s
 | Animals | A walk's table with more feet; forms and bends as for people | Planned after face and hands |
 | Speech | | Later, by the owner's choice |
 
-**Most worth deciding early: many copies of one drawing.** It returns in two rows, most outdoor scenes need it, and it touches the package's schema, which is dear to change later. The others can be added behind what is being built.
+**Most worth deciding early: a copy's own time.** The first reading of this section said that many copies of one drawing had no plan in 2D. That was wrong: the table of rows, settled the same day, holds for 2D as it stands. What it lacks for wind, a flock or a crowd that acts is a time of its own for each copy, which touches the package's schema (`C3` proposes one field for it and for a layer that keeps its own time). Drawing copies in 2D has no owner yet. The other gaps can be closed behind what is being built.
 
 **Judging.** One held-out shot, with one in reserve, shows that the tools hold for another figure under another light. It can't show that they are general. That takes a set of short shots, each unlike the four, made from the documentation alone by sessions that built none of it.
 
