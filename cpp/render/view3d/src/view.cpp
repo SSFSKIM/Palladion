@@ -1207,6 +1207,13 @@ void sort_cards(RecordContext& c) {
   e->end();
 }
 
+// The block as the kernels that shade read it (resolve.slang under VIEW_IDS): `entity` lies before the other textures.
+abi::Resolve shaded_order(abi::Resolve r) {
+  const auto entity = r.entity;
+  r.entity = r.edge, r.edge = r.s, r.s = r.ow, r.ow = r.opaque_depth, r.opaque_depth = r.opaque_draw, r.opaque_draw = entity;
+  return r;
+}
+
 // The cards of the pixels that have a list join it.
 void join_cards(RecordContext& c) {
   const auto& f = frame(c.frame);
@@ -1217,6 +1224,7 @@ void join_cards(RecordContext& c) {
   abi::Resolve push{};
   push.step = addr(0), push.draws = addr(1), push.heads = addr(2), push.nodes = addr(3), push.report = addr(4) + offsetof(Report, samples);
   push.opaque_color = addr(5), push.opaque_draw = e->handle(c.uses[6][0]), push.opaque_depth = e->handle(c.uses[7][0]);
+  push = shaded_order(push);
   e->dispatch(c.pipelines[JoinLists], &push, sizeof push, (c.width + 7) / 8, (c.height + 7) / 8);
   e->end();
 }
@@ -1299,10 +1307,7 @@ void record(RecordContext& c, bool requested, bool lists, bool shaded, bool lit,
                             shaded ? addr(counter + 1) + (lit ? lit_step::head_words(*c.nodes.front()) * sizeof(Bytes) : 0) : tex(counter + 1),
                             lit ? 0 : tex(counter + 2), lit ? 0 : tex(counter + 3), e->handle(y[0]), e->handle(y[1]),
                             e->handle(y[2]), ids ? tex(output + 2) : blended && !deep ? tex(film_use) : ~Bytes{0}, e->handle(y[3])};
-    if (shaded) {  // ShadedBlock's order
-      const auto entity = push.entity;
-      push.entity = push.edge, push.edge = push.s, push.s = push.ow, push.ow = push.opaque_depth, push.opaque_depth = push.opaque_draw, push.opaque_draw = entity;
-    }
+    if (shaded) push = shaded_order(push);
     if (deep)
       e->dispatchIndirect(c.pipelines[FirstTail + page.bucket], &push, sizeof push,
                           c.uses.back().front(), Bytes(c.repetition) * 12);
