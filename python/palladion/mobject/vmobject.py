@@ -180,6 +180,10 @@ def _level(P, L, T, about) -> tuple:
 
 def straight(starts, ends, dtype=float) -> np.ndarray:
     """The curves that run straight from each of `starts` to its one of `ends`: four points each."""
+    if dtype == object and len(starts):  # all at once: an operation on a few values costs more than its values do
+        at = np.array(_THIRDS)[None, :, None]
+        rows = mm.interpolate(np.asarray(starts)[:, None].view(Vector), np.asarray(ends)[:, None].view(Vector), at)
+        return np.asarray(rows).reshape(-1, 3)
     points = np.empty((4 * len(starts), 3), dtype=dtype)
     for i, t in enumerate(_THIRDS):
         points[i::4] = mm.interpolate(starts, ends, t)
@@ -188,18 +192,25 @@ def straight(starts, ends, dtype=float) -> np.ndarray:
 
 def closed_corners(groups) -> np.ndarray | None:
     """The points of straight subpaths, each through a group's corners and back to its first, as `start_new_path` and
-    `add_points_as_corners` make them one by one; None unless every corner is three numbers."""
+    `add_points_as_corners` make them one by one; None unless every corner is three numbers or values."""
     try:
         arrays = [np.asarray(g) for g in groups]
     except ValueError:  # rows of unequal lengths
         return None
-    if not arrays or any(a.ndim != 2 or a.shape[0] == 0 or a.shape[1] != 3 or a.dtype.kind not in "iuf" for a in arrays):
+    if not arrays or any(a.ndim != 2 or a.shape[0] == 0 or a.shape[1] != 3 or a.dtype.kind not in "iufO" for a in arrays):
         return None
-    starts = np.concatenate([a.astype(float) for a in arrays])
+    values = any(a.dtype == object for a in arrays)
+    if values:
+        flat, _, plain = X.folded([v for a in arrays for v in a.astype(object).reshape(-1).tolist()], fold)
+        if not plain:
+            return None
+        starts = objects(flat).reshape(-1, 3)
+    else:
+        starts = np.concatenate([a.astype(float) for a in arrays])
     first = np.cumsum([0] + [len(a) for a in arrays])
     after = np.arange(1, len(starts) + 1)
     after[first[1:] - 1] = first[:-1]
-    return straight(starts, starts[after])
+    return straight(starts, starts[after], object if values else float)
 
 
 def _mixes_z(L) -> bool:
