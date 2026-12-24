@@ -54,7 +54,7 @@ def test_the_colours_are_the_painters() -> None:
     rgb = lambda h: tuple(int(h[k:k + 2], 16) / 255 for k in (1, 3, 5))  # noqa: E731
     his = {"#e8935f": ("#46263f", "#b23f1e", "#ea8a42", "#ffc684"), "#333f7b": ("#1d1946", "#40264f", "#63456f", "#a07078")}
     for flat, four in his.items():
-        got = F.colours(rgb(flat), rgb(F.LAMP), rgb(F.SHADE))
+        got = F.colours(rgb(flat), rgb("#ffcebe"), rgb(F.SHADE))
         for name, one in zip(("shade", "seam", "light", "hot"), four, strict=True):
             assert np.abs(np.subtract(got[name], rgb(one))).max() < .13, (flat, name)
     eye = F.colours(rgb("#2a1c22"), rgb(F.LAMP), rgb(F.SHADE))

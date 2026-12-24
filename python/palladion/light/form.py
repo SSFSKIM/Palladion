@@ -180,8 +180,9 @@ def strokes(grid: Grid, height: np.ndarray, pixels: int = 1024, seed: int = 1) -
 
 
 # -- colours -----------------------------------------------------------------------------------------------------------
-#: What a scene's lamp and the colour of its shade are unless said: the lamp's as the painter's palettes give it.
-LAMP, SHADE = "#ffcebe", "#463e73"
+#: What a lamp's colour and the colour of the shade are unless said. The painter's own palettes give this shade, and a lamp a
+#: little redder, "#ffcebe".
+LAMP, SHADE = "#ffd0a0", "#463e73"
 
 
 def _linear(c):
