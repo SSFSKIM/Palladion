@@ -24,8 +24,12 @@
 # C3 with C2: a picture is what a node's place holds, so one that stands beside another is in that one's groups and
 # pictures with the fades of those it leaves, LayerOpacity's and the Opacity of a group that fades as one (groups.h;
 # writer.cpp make_content; the graph's picture waits).
+# C2 read (schema 51, a node's own time): a trail and what holds over an interval go by the time of the node's domain
+# (static_path.cpp; varies.cpp and own_times.h ask it in that time); a trail that follows a node of another domain goes
+# by where this one sees that to be, a function of its own time, which the memo's key holds (run_geometry). A snapshot
+# takes a kernel's values and a lattice's from the scene its node sees, as the writer does (Impl::surface_values).
 frame_snapshot.cpp	00000000000000000000000000000000
-static_path.cpp	6719215c7b42dc4cde2d622b13708cbd
+static_path.cpp	3d1a1ca34205b2d88a0fa0f6f72e143f
 read_dependencies	88555a6e1f2b6186be1a965f3ca0149b
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.
