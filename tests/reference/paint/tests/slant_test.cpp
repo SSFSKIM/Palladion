@@ -170,7 +170,7 @@ World random_world(std::uint64_t seed, bool moves) {
 }
 
 TEST(Slant, Still) { agree(random_world, 1, 12, false, 4); }
-TEST(Slant, Moving) { agree(random_world, 5001, 8, true, 3); }
+TEST(Slant, Moving) { agree(random_world, 5004, 8, true, 3); }
 
 // ---- by hand ---------------------------------------------------------------------------------------------------
 

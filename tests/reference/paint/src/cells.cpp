@@ -75,7 +75,7 @@ void Cells::draw(Tile& tile, int level, std::int64_t cx, std::int64_t cy, int si
   for (const auto& [i, j] : unsure) {
     double left = 0;  // of it, what is still not sure
     tile.v[std::size_t(j) * std::size_t(side) + std::size_t(i)] = split(window, finer, i, j, 1, left);
-    if (left > 0.02) throw Refused("stripes or a blur too fine to be sure of, in a blurred picture");
+    if (left > 0.002) throw Refused("stripes or a blur too fine to be sure of, in a blurred picture");
   }
   if (std::all_of(tile.v.begin(), tile.v.end(), [&](const Rgba& c) { return c == tile.v.front(); })) {
     tile.same = tile.v.front();

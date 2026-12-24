@@ -138,6 +138,21 @@ TEST(Planes, TheirMaps) {
       close(on(product(there, *m), p), on(l.seen, p), 1e-7, "the layout");
       EXPECT_GT(at(row_of(there, 2), on(*m, p)), 0) << k;
     }
+    // What lies on it, laid out by the other camera when the plane had moved: in plan its place of the anchor's is the
+    // plane's own, and a step from there as long as it is drawn; as seen it is where that camera draws it.
+    standing::PlaneLayout on_it;
+    on_it.eye = now.mine;
+    on_it.anchor = {99, 99};  // which serves nothing here
+    const auto& g = on_it.eye.frame;
+    on_it.seen = {g[0], g[2], g[4], g[1], g[3], g[5], 0, 0, 1};
+    m = standing::onto_plane(on_it, standing::Drawn::InPlan, l, distance, {0, 0, 0, 1});
+    ASSERT_TRUE(m);
+    close(on(*m, l.anchor), {0, 0}, 1e-9, "the anchor");
+    const P2 step = on(*m, l.anchor + P2{1, 0}), size = on_it.eye.zoom * l.distance / l.eye.lens * P2{1, 0};
+    close(step, size, 1e-9 * (1 + size.x), "a step");
+    const standing::Turn other{q[1], q[2], -q[0], q[3]};
+    m = standing::onto_plane(on_it, standing::Drawn::AsSeen, l, distance, other);
+    if (m && at(row_of(*m, 2), p) > 1e-3) close(on(product(standing::plane_seen(l, on_it.eye, distance, other), *m), p), on(on_it.seen, p), 1e-6, "what lies on it");
     // The same point of the plane by hand: the anchor, and the two axes that the quaternion's matrix has.
     const auto [x, y, z, w] = q;
     const standing::V3 u{1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w)}, v{2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w)};

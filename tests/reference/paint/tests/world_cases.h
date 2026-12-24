@@ -94,6 +94,8 @@ inline void agree(const std::function<World(std::uint64_t, bool)>& random_world,
               const double error = slope * std::sqrt(std::max(0.0, squares[q] - sum[q] * sum[q]) / (batches - 1));
               const double by = slope * (is - sum[q]), bound = 6 * error + stated + 255.0 / (batches * moments * side * side) + 0.02;
               std::scoped_lock lock(mutex);
+              if (std::getenv("PALLADION_EXACT_SHOW") != nullptr)
+                std::printf("pixel %d,%d channel %zu: %.8g, off by %.4f codes, points' error %.4f, stated %.4f\n", p % 24, p / 24, q, is, by, error, stated);
               if (error > 0.02 && tries == 0) z2 += by * by / (error * error), ++n;
               if (std::fabs(by) > bound) {
                 off = true;
