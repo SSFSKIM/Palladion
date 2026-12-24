@@ -65,6 +65,7 @@ crowd = P.Copies(walker, P.Rows(place=spots, delay=lags, speed=paces))
 ```
 
 - `delay` and `speed` are read first: at the scene's `t` it is at `speed * (t - delay)`. `loop` brings that round, `drawings` holds a round to so many pictures, and `frames_held` counts frames of the film instead. `time=` stands for all of them and is refused beside them.
+- **A speed changed in the film goes on from where the thing is:** after a line at `t0` it is at `u0 + speed * (t - t0)`, where `u0` is what it showed then; nothing jumps. `walker.animate.set(speed=0)` slows it to a stop, by the sum of its speed over the time. A new `delay`, `loop` or `drawings` counts at once, since there the jump is what was asked for.
 - `delay` is the word an action has too (`.delay(.4)`), and means the same: this much later.
 - In `P.Rows` a copy may have a `delay` and a `speed` of its own; `loop` and `drawings` belong to what is copied. Fifty walkers in twelve drawings cost twelve outlines, so the guide shows `drawings=` first where it shows a crowd.
 
