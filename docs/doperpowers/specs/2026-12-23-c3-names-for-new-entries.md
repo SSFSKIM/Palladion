@@ -76,6 +76,8 @@ crowd = P.Copies(walker, P.Rows(place=spots, delay=lags, speed=paces))
 
 **Numbers on a grid** (2026-12-24; not built): `P.Field(heights, y=(-90, 90), x=(-180, 180))`, its axes in the array's own order, read as `relief(u, v)` in any formula; `P.Field.from_samples(24, dict(heat=t, velocity=v), ...)` over time. [The page](2026-12-24-sampled-field.md#what-a-script-says) has the rest.
 
+**Solids cut open** (2026-12-24; not built): `heart.cut_by(P.HalfSpace(P.RIGHT), cut_color="#a33a3a")`. What is given is the region that goes away, a half space or an ordinary box, ball or cylinder; it goes along with the body unless `goes_along=False`; `leave=` names parts that stay whole. [The page](2026-12-24-solids-cut-open.md#what-an-author-writes) has the rest.
+
 **One camera, and layers at a distance** (C4's page `2026-12-23-c4-one-camera-design.md`). `scene.camera` has `look_at`, `distance`, `azimuth`, `elevation`, `fov`, `focus`, `aperture` and `frame`; `P.Camera(...)` is another one, and `page.area("inset").place(P.View(camera))` shows the scene through it. `hills.at_distance(90)` lays a layer out and keeps its look; `figure.animate.move_to_distance(12)` moves it, and it grows. The word is `distance`, since Manim's `depth` is an extent along z. What has no distance is flat, so `hills.at_distance(None)` takes it out of the world again, where it is seen. A thing on the glass is `fix_in_frame()`.
 
 **Drawings on planes** (agreed with C4 on 2026-12-24; C4's page `2026-12-24-c4-leaning-layers-design.md`; not built). One rule: `at_distance` and `stand_on` never change what is seen; `lay_flat` and `lay_on` take a plan and put it there in true size; a card turns by Manim's `rotate`.

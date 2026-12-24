@@ -49,14 +49,29 @@ table Cutter { shape:CutterShape (id: 0); }      // a NodeKind
 - *Blur:* a cut face lies where the cutter is and ends where the body does, so in the 3D picture's table of poses it goes by its cutter's. A body under a moving cutter counts as a moving one for the light that is kept.
 - *What is kept* (shadows, key views, a room's light) has the cutters among its inputs.
 
-## What an author writes (names are `C3`'s to settle)
+## What an author writes
+
+The words are `C3`'s (2026-12-24).
 
 ```python
-cut = P.CutPlane(normal=P.RIGHT)                  # takes away what lies to the right
-heart.cut_by(cut, inside="#a33a3a")
-scene.play(cut.animate.shift(2 * P.LEFT), run_time=3)
-housing.cut_by(P.CutBox(size=3).move_to(corner))  # a quarter gone; the gears are no part of `housing` and stay whole
+heart.cut_by(P.HalfSpace(P.RIGHT), cut_color="#a33a3a")          # all to the right of its middle is gone
+scene.play(heart.animate.rotate(90 * P.DEGREES, axis=P.OUT))     # an opened heart turns, and stays opened
+
+plane = P.HalfSpace(P.RIGHT, at=6 * P.RIGHT)
+head.cut_by(plane, goes_along=False)
+scene.play(plane.animate.shift(12 * P.LEFT), run_time=5)         # sweeps through a head that may turn meanwhile
+
+motor.cut_by(P.Box(3, 3, 3).move_to(corner), leave=motor["gears"])
+
+other = heart.copy().cut_by(P.HalfSpace(P.LEFT))                 # the half that was taken away, to draw apart
 ```
+
+- **What is given is the region that goes away:** an ordinary `P.Box`, `P.Cube`, `P.Sphere` or `P.Cylinder`, or `P.HalfSpace(direction, at=)`, all that lies on that side. So nobody has to remember which side of a plane is kept. It isn't drawn, as a layer's `clip` isn't, and is moved, turned and sized like any object. Without `at=` a half space begins in the middle of what it cuts.
+- **It goes along with what it cuts,** as a clip goes with its layer: a body that was opened stays so when it turns. `goes_along=False` leaves it standing in the scene. A `P.VGroup` has no place of its own, so there it stands in the scene, and moves with the others if it is put into the group.
+- **`leave=`** names parts that stay whole. The SDK writes the cut on the others.
+- **`cut_color`** is the body's own, in the constructor, `.set(...)` and `.animate` too.
+- `x.cut_by(None)` makes it whole again. After a play the line acts at that moment.
+- `closed=True` or `False` says of a surface or a model's part whether it bounds a body, where the SDK's own answer is wrong.
 
 ## Judged by
 
