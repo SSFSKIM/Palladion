@@ -280,23 +280,40 @@ def test_a_mirrored_lamp_shines_at_the_point_too():
 
 def test_a_fill_without_a_colour_reads_the_surfaces_by_their_area():
     red, white = surface(), surface()
-    red.base_color, white.base_color = (1, 0, 0), (1, 1, 1)
+    red.base_color, white.base_color = (1, 0.25, 0.25), (1, 1, 1)
     red.scale = 2.0  # four times the area
     ink = surface(domain="display")
     ((t, _),) = written(red, Group(white), ink, Light(kind="fill"))
     assert t.Automatic() and t.Area() == pytest.approx(5)
     c = t.MeanColor()
-    assert (c.X(), c.Y(), c.Z()) == pytest.approx((1, 0.2, 0.2))
+    assert (c.X(), c.Y(), c.Z()) == pytest.approx((1, 0.4, 0.4))
     m = t.Middle()
     assert (m.X(), m.Y(), m.Z(), t.Reach()) == pytest.approx((1, 1, 0, math.sqrt(2)))  # of the larger, which holds the other
     ((t, _),) = written(surface(), Light(kind="fill", color=(1, 1, 1)))
     assert not t.Automatic() and t.MeanColor() is None
 
 
-@pytest.mark.parametrize("share, want", [(0.0, (1, 0, 0)), (0.25, (0.75, 0.25, 0.25)), (1.0, (0, 1, 1)), (3.0, (0, 1, 1))])
+def test_metal_sends_nothing_on_evenly_and_dark_things_as_much_as_a_grey():
+    def mean(*nodes):
+        ((t, _),) = written(*nodes, Light(kind="fill"))
+        return t.MeanColor().X(), t.MeanColor().Y(), t.MeanColor().Z()
+
+    def made(color, metalness=0.0):
+        s = surface()
+        s.base_color, s.metalness = color, metalness
+        return s
+
+    assert mean(made((1, 1, 1), 1.0)) == (0, 0, 0)
+    assert mean(made((1, 1, 1), 0.25)) == pytest.approx((0.75,) * 3)
+    assert mean(made((0.8, 0.8, 0.8)), made((1, 0.7, 0.3), 1.0)) == pytest.approx((0.4,) * 3)
+    assert mean(made((0, 0, 0))) == pytest.approx((0.35,) * 3)
+    assert mean(made((0.1, 0.1, 0.1)), made((1, 0.7, 0.3), 1.0)) == pytest.approx((0.175,) * 3)
+
+
+@pytest.mark.parametrize("share, want", [(0.0, (1, 0.5, 0.5)), (0.25, (0.75, 0.625, 0.625)), (1.0, (0, 1, 1)), (3.0, (0, 1, 1))])
 def test_a_colour_by_value_counts_by_its_share(share, want):
     sheet = surface(color_by=ColorBy("z", (((0.0, 1.0, 1.0), 0.0), ((0.0, 1.0, 1.0), 1.0))))
-    sheet.base_color, sheet.color_by_share = (1, 0, 0), share
+    sheet.base_color, sheet.color_by_share = (1, 0.5, 0.5), share
     ((t, _),) = written(sheet, Light(kind="fill"))
     c = t.MeanColor()
     assert (c.X(), c.Y(), c.Z()) == pytest.approx(want)

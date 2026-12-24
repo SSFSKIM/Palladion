@@ -100,13 +100,16 @@ bool check_lights(const S::ScenePackage& pkg, ir::Diagnostics& d) {
   return ok;
 }
 
-bool check_rectangles(const ir::Container& package, ir::Diagnostics& d) {
+bool check_lamps(const ir::Container& package, ir::Diagnostics& d) {
   const S::ScenePackage& pkg = *package.package();
-  std::vector<std::uint32_t> panels;
+  std::vector<std::uint32_t> panels, lamps;  // of all of them, more than may shine at once, or none
   each_node(pkg, [&](std::uint32_t i, const S::Node& n) {
-    if (const S::Light* l = n.kind_as_Light(); l && l->kind() == S::LightKind::Rectangle) panels.push_back(i);
+    const S::Light* l = n.kind_as_Light();
+    if (l && l->kind() == S::LightKind::Rectangle) panels.push_back(i);
+    if (l && (l->kind() == S::LightKind::Rectangle || l->kind() == S::LightKind::Directional)) lamps.push_back(i);
   });
-  if (panels.empty()) return true;
+  if (lamps.size() <= ir::kMostLamps) lamps.clear();
+  if (panels.empty() && lamps.empty()) return true;
   const auto evaluator = SceneEvaluator::create(package, d);
   if (!evaluator) return false;
   const SceneEvaluator::Impl& e = impl_of(*evaluator);
@@ -123,7 +126,7 @@ bool check_rectangles(const ir::Container& package, ir::Diagnostics& d) {
   });
   constexpr std::int64_t kInstants = 61;
   const std::int64_t frames = std::max<std::int64_t>(evaluator->duration(), 1), count = std::min(frames, kInstants);
-  for (std::int64_t k = 0; k < count && !panels.empty(); ++k) {
+  for (std::int64_t k = 0; k < count && !(panels.empty() && lamps.empty()); ++k) {
     const std::int64_t frame = count > 1 ? k * (frames - 1) / (count - 1) : 0;
     const EvaluatedScene scene = evaluator->evaluate(evaluator->grid().frame_start(frame));
     for (const std::uint32_t i : panels)
@@ -133,6 +136,26 @@ bool check_rectangles(const ir::Container& package, ir::Diagnostics& d) {
                    ", so that its sides are no longer at right angles; scale it on its own node, or its parents alike along every axis");
         return false;
       }
+    std::vector<std::uint32_t> shine;
+    for (const std::uint32_t i : lamps) {
+      const EvaluatedNode& n = scene.nodes[i];
+      const auto& color = n[S::PropertyId::LightColor];
+      const double much = n[e.nodes[i].light == S::LightKind::Directional ? S::PropertyId::Illuminance : S::PropertyId::Power][0];
+      if (n.visible && much != 0 && (color[0] != 0 || color[1] != 0 || color[2] != 0)) shine.push_back(i);
+    }
+    if (shine.size() > ir::kMostLamps) {
+      std::string all;
+      for (const std::uint32_t i : shine) {
+        const auto* key = pkg.composition()->nodes()->Get(i)->key();
+        all += (all.empty() ? "" : ", ") + (key && key->size() ? "\"" + key->str() + "\"" : "node " + std::to_string(i));
+      }
+      const std::string most = std::to_string(ir::kMostLamps);
+      refuse(d, ir::code("LIGHT_INVALID"), pkg, shine[ir::kMostLamps],
+             "is one of " + std::to_string(shine.size()) + " suns and rectangles that shine at frame " + std::to_string(frame) + " (" + all +
+                 "), and a frame has room for " + most + ", whether they cast shadows or not; make one rectangle, as large and with their power "
+                 "together, of those that stand side by side, as the panes of a window do, and leave out those whose light the others give");
+      return false;
+    }
   }
   return true;
 }

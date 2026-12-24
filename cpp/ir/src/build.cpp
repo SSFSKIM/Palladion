@@ -20,6 +20,7 @@
 #include "palladion/eval/trail.h"
 #include "palladion/eval/tracks.h"
 #include "palladion/eval/validate.h"
+#include "palladion/ir/light.h"
 #include "palladion/ir/node_id.h"
 #include "palladion/ir/reflect.h"
 
@@ -541,19 +542,21 @@ bool color_ranges(PackageBuild& build, Diagnostics& diagnostics) {
   return true;
 }
 
-/// Whether every Rectangle light keeps its sides at right angles (lights.h), on the package with every bake.
-bool rectangles(PackageBuild& build, Diagnostics& diagnostics) {
+/// Whether every Rectangle light keeps its sides at right angles and no more lamps shine at once than are drawn (lights.h), on
+/// the package with every bake.
+bool lamps(PackageBuild& build, Diagnostics& diagnostics) {
   const auto* nodes = build.view().composition()->nodes();
-  bool any = false;
+  std::uint32_t suns = 0, panels = 0;
   for (std::uint32_t i = 0; nodes && i < nodes->size(); ++i)
-    if (const auto* l = nodes->Get(i)->kind_as_Light()) any = any || l->kind() == schema::LightKind::Rectangle;
-  if (!any) return true;
+    if (const auto* l = nodes->Get(i)->kind_as_Light())
+      suns += l->kind() == schema::LightKind::Directional, panels += l->kind() == schema::LightKind::Rectangle;
+  if (!panels && suns <= kMostLamps) return true;
   const auto so_far = build.closed_so_far(diagnostics);
   if (!so_far) return false;
   std::optional<Container> package = parse_container(so_far->file, Verify::Structure, diagnostics);
   if (!package) return false;
   package->verified = Verify::Full;  // its hashes were computed from these bytes just now
-  return eval::check_rectangles(*package, diagnostics);
+  return eval::check_lamps(*package, diagnostics);
 }
 
 }  // namespace
@@ -570,7 +573,7 @@ bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads,
   if (!trail_bakes(build, diagnostics)) return false;
   if (!morph_bakes(build, diagnostics)) return false;
   if (!color_ranges(build, diagnostics)) return false;
-  if (!rectangles(build, diagnostics)) return false;
+  if (!lamps(build, diagnostics)) return false;
 
   // A glyph's constant choice that reads a world or a box, which validation could not evaluate
   // (C3 AD9): on the package laid out and typeset, with the bakes written.

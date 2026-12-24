@@ -6686,7 +6686,9 @@ class Light(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
-    # The surfaces as the composition starts: the mean of their BaseColor by area, and their area in square metres.
+    # The surfaces as the composition starts: the mean by area of what they send on evenly of the light on them, and their area
+    # in square metres. A surface sends on its BaseColor, and of what is metal nothing: it throws light back one way, as a
+    # mirror. The mean of the rest is not taken darker than a luminance of 0.35.
     # Light
     def MeanColor(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))

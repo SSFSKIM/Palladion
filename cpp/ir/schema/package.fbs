@@ -1091,7 +1091,9 @@ table Light {
   /// Fill: its light is what the composition's surfaces send on of what its suns and rectangles give at that instant,
   /// from the surfaces' constants below, times its Illuminance; its LightColor counts for nothing.
   automatic:bool (id: 6);
-  /// The surfaces as the composition starts: the mean of their BaseColor by area, and their area in square metres.
+  /// The surfaces as the composition starts: the mean by area of what they send on evenly of the light on them, and their area
+  /// in square metres. A surface sends on its BaseColor, and of what is metal nothing: it throws light back one way, as a
+  /// mirror. The mean of the rest is not taken darker than a luminance of 0.35.
   mean_color:Vec3 (id: 7);
   area:double (id: 8);
   /// The middle of the box about them in the world, and how far from it the farthest of their points is. Of what a rectangle

@@ -371,13 +371,19 @@ def _in_picture(at: np.ndarray, half: float, wide: bool) -> np.ndarray:
         return (at[:, 2] < 0) & (np.abs(at[:, 1]) <= tall) & (np.abs(at[:, 0]) <= tall * 16 / 9)
 
 
+# What the rest of a scene's surfaces sends on is not taken darker than this luminance: among dark things what no lamp reaches
+# would be black. It is chosen, on pictures.
+FILL_LEAST = 0.35
+
+
 def surfaces(order: list[tuple[N.Node, int]]) -> tuple[tuple[float, float, float], float, tuple[float, float, float], float]:
-    """What an automatic fill reads of the surfaces of `order`, as the scene starts and whether they show then or not: the
-    mean of their colours by area, in linear light, their area in square metres, the middle of the box about them and how far
+    """What an automatic fill reads of the surfaces of `order`, as the scene starts and whether they show then or not: what
+    they send on evenly of the light on them, the mean of their colours by area, in linear light, metal counting as black, for
+    it throws light back one way and lights nothing else evenly; their area in square metres, the middle of the box about them and how far
     from it the farthest of their points is. One whose size or colour the authored values do not give is left out; one whose
     place they do not give counts as if its groups stood at the world's middle."""
     start, places, domains = _Start(), [], []
-    total, light = 0.0, np.zeros(3)
+    total, dull, light = 0.0, 0.0, np.zeros(3)
     corners = []
     for n, parent in order:
         domain = n.domain or (domains[parent] if parent >= 0 else 0)
@@ -396,7 +402,7 @@ def surfaces(order: list[tuple[N.Node, int]]) -> tuple[tuple[float, float, float
         if place is None or not isinstance(n, N.Surface) or domain == fb.RadiometricDomain.DisplayReferred:
             continue
         try:
-            color = _mean_color(start, n)
+            color, matte = _mean_color(start, n), 1 - _metal(start, n)
             points, sides = (n.mesh[0].reshape(-1, 3), n.mesh[1].reshape(-1, 3)) if n.mesh is not None else _grid(n)
         except (_Unknown, RecursionError):
             continue
@@ -408,15 +414,20 @@ def surfaces(order: list[tuple[N.Node, int]]) -> tuple[tuple[float, float, float
         area = float(each[np.isfinite(each)].sum())
         if math.isfinite(area) and np.isfinite(color).all():
             total += area
-            light += area * color
+            dull += area * matte
+            light += area * matte * color
             if len(at := at[np.isfinite(at).all(axis=1)]):
                 corners.append(at)
-    mean = light / total if total > 0 else np.zeros(3)
+    mean = np.zeros(3)
+    if dull > 0:
+        mean = np.maximum(light, 0.0) / dull
+        bright = float(mean @ (0.2126, 0.7152, 0.0722))
+        mean = (mean * max(1.0, FILL_LEAST / bright) if bright > 0 else np.full(3, FILL_LEAST)) * (dull / total)
     middle, reach = np.zeros(3), 0.0
     if corners:
         middle = (np.min([at.min(axis=0) for at in corners], axis=0) + np.max([at.max(axis=0) for at in corners], axis=0)) / 2
         reach = max(float(np.sqrt(((at - middle) ** 2).sum(axis=1).max())) for at in corners)
-    return tuple(float(v) for v in np.maximum(mean, 0.0)), total, tuple(float(v) for v in middle), reach
+    return tuple(float(v) for v in mean), total, tuple(float(v) for v in middle), reach
 
 
 def mean_light(pixels: np.ndarray, alpha: bool, cut: float = 0.0) -> np.ndarray:
@@ -430,6 +441,15 @@ def mean_light(pixels: np.ndarray, alpha: bool, cut: float = 0.0) -> np.ndarray:
         bins = [np.bincount(pixels[..., k].reshape(-1), weight.reshape(-1), 256) for k in range(3)]
         return np.array([(light * b).sum() for b in bins]) / (255 * weight.size)
     return np.array([(light * np.bincount(pixels[..., k].reshape(-1), minlength=256)).sum() for k in range(3)]) / weight.size
+
+
+def _metal(start: _Start, n: N.Surface) -> float:
+    """How much of `n` is metal, from 0 to 1."""
+    metal = min(max(float(start.component(n, N.P.Metalness, 0)), 0.0), 1.0)
+    for m in n.maps:
+        if m.kind == "metal_rough":  # in its blue, a plain number
+            metal *= float(m.paint.node.pixels[..., 2].mean()) / 255
+    return metal
 
 
 def _mean_color(start: _Start, n: N.Surface) -> np.ndarray:

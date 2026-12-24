@@ -174,13 +174,11 @@ TEST(Lights, AnAutomaticFillFollowsTheLampsAndAStatedOneItsOwnColour) {
     const auto bytes = frame(*b);
     const Floats got = of(*root(bytes).tier1()->fill()->values()->Get(0));
     // A quarter of the sun's lux and the panel's lumens over the area, by the surfaces' colour, all round, of which kFillHue
-    // keeps its hue; a dark surface's colour counts as one of kFillLeast.
+    // keeps its hue.
     std::array<double, 3> want{1, 0.5, 0.25};
     if (automatic) {
       const auto luminance = [](const std::array<double, 3>& v) { return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]; };
       std::array<double, 3> sent{mean[0] * (2 + 3), mean[1] * (1 + 3), mean[2] * (0 + 3)};
-      if (const double bright = luminance(mean); bright < kFillLeast)
-        for (double& v : sent) v *= kFillLeast / bright;
       for (std::size_t k = 0; k < 3; ++k) want[k] = 2 / std::numbers::pi * std::lerp(luminance(sent), sent[k], kFillHue);
     }
     for (std::size_t k = 0; k < 3; ++k) EXPECT_FLOAT_EQ(got[k], float(want[k]));
@@ -311,6 +309,32 @@ TEST(Lights, APanelThatItsParentsShearIsRefusedAndOneThatTheyTurnIsNot) {
     }
     const std::string said = refusal(s);
     EXPECT_NE(said.find("shears at frame"), std::string::npos) << said;
+  }
+}
+
+TEST(Lights, MoreLampsThanAFrameHasRoomForAreRefusedByNameWhereTheyShineAtOnce) {
+  for (const bool at_once : {true, false}) {
+    Package s;
+    stage(s, 90);
+    const auto first = s.frames(30), then = s.frames(60);
+    panel(s, 0);  // which gives no light
+    for (std::uint32_t k = 0; k <= ir::kMostLamps; ++k) {
+      const bool last = k == ir::kMostLamps;
+      const auto n = k % 2 ? s.light() : panel(s, last && !at_once ? 0 : 100);
+      s.pkg->composition->nodes[n]->key = "lamp" + std::to_string(k);
+      light_of(s, n).casts_shadows = k < 3;
+      if (k % 2) s.base(n, P::Illuminance, constant({1}));
+      // The last begins to shine as the first goes out.
+      if (!at_once && (k == 0 || last)) s.tween(n, P::Power, then, constant({last ? 100. : 0.}), constant({last ? 100. : 0.}));
+    }
+    s.t().root = s.seq({first, then});
+    if (!at_once) {
+      EXPECT_TRUE(build(s));
+      continue;
+    }
+    const std::string said = refusal(s);
+    for (const char* what : {"is one of 9 suns and rectangles that shine at frame 0", "\"lamp0\", \"lamp1\"", "room for 8"})
+      EXPECT_NE(said.find(what), std::string::npos) << said;
   }
 }
 

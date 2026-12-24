@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "palladion/ir/light.h"
 #include "palladion/render/exprnodes/groups.h"
 #include "palladion/render/view3d/abi.h"
 #include "palladion/render/view3d/resources.h"
@@ -18,7 +19,7 @@
 
 namespace palladion::render::view3d {
 
-inline constexpr std::uint32_t kMaxLights = 8;
+inline constexpr std::uint32_t kMaxLights = ir::kMostLamps;
 inline constexpr std::uint32_t kFlagTranslucent = 1, kFlagDisplay = 2, kFlagGlass = 256, kFlagDoubleSided = 512;
 // Of a draw's flags beside a chunk's run (abi::kRunFrom), which has no first entry.
 inline constexpr std::uint32_t kFlagColoured = 1u << 10;
