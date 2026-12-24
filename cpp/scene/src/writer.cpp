@@ -352,8 +352,16 @@ void Writer::kernel_slice(const Scene& sc, std::uint32_t i, std::vector<float>& 
   for (double v : eval::leaf_values(prep(i).kernel, sc.time, sc.reads)) out.push_back(f32(v));
 }
 
+static void hold(eval::Bounds& box, const eval::Bounds& at) {
+  for (int k = 0; k < 3; ++k) box.min[k] = std::min(box.min[k], at.min[k]), box.max[k] = std::max(box.max[k], at.max[k]);
+}
+
 void Writer::sections_at(const Scene& sc) {
   for (std::uint32_t i : own3_) poses3_.push_back(pose(sc, i));
+  if (boxes_) {
+    boxes3_.resize(own3_.size());
+    for (std::size_t j = 0; j < own3_.size(); ++j) hold(boxes3_[j], node(sc, own3_[j]).local_bounds);
+  }
   for (Kernel3& kd : kernels3_) kernel_slice(sc, kd.node, kd.params);
   for (Placed& p : cards3_) p.per_step.push_back(mat4f(relative(world(at(sc, p.node), Reader::W9))));
   if (shows3_) {
@@ -3053,10 +3061,12 @@ const Stretch3* Writer::shared_run3(std::uint32_t x) {
   if (!o_.parts3.holds(x, t0, t1, from, to)) return nullptr;
   Shared3& all = ctx_.resident->shared3[x];
   std::shared_ptr<const Run3> run;
+  std::shared_ptr<const std::vector<Drawn3>> drawn3;
   {
     std::lock_guard lock(all.mutex);  // one worker makes it, and the others that come wait for it
     if (!all.last.covers(t0, t1)) {
       BlockArray<Draw3> draws;
+      std::vector<Drawn3> drawn;
       const Parts3::Part& p = o_.parts3.parts[x];
       draws.reserve(p.end - p.begin);
       const Scene& sc = *scenes_[0];
@@ -3067,18 +3077,20 @@ const Stretch3* Writer::shared_run3(std::uint32_t x) {
         if (!d) continue;
         d->model.push_back(pose(sc, i));
         if (d->kind == Draw3::Kind::Kernel) kernel_slice(sc, i, d->kernel.params);
+        if (boxes_) drawn.push_back({i, node(sc, i).local_bounds});
         draws.push_back(std::move(*d));
       }
       static std::atomic<std::uint64_t> serials{0};
-      all.last = {from, to, draws.empty() ? nullptr : make_run3(std::move(draws), {}, nullptr, ++serials)};
+      all.last = {from, to, draws.empty() ? nullptr : make_run3(std::move(draws), {}, nullptr, ++serials),
+                  boxes_ ? std::make_shared<const std::vector<Drawn3>>(std::move(drawn)) : nullptr};
       ++counts.runs3_made;
     } else {
       ++counts.runs3_found;
     }
-    run = all.last.run;
+    run = all.last.run, drawn3 = all.last.drawn;
   }
   // The worker's own hold on it, so that its frames count on a line no other worker writes (C12's rule).
-  held = {from, to, nullptr};
+  held = {from, to, nullptr, std::move(drawn3)};
   if (run) {
     const Run3* at = run.get();
     held.run = {std::make_shared<std::shared_ptr<const Run3>>(std::move(run)), at};
@@ -3092,6 +3104,10 @@ void Writer::tier1_opening(const Scene& s0) {
   // transforms in it, which `s0` may not have (Varies::opening_steps): it is taken at the first step (tier1_first).
   // Nothing of it changes in the frame.
   scene3_ = std::make_shared<Scene3>();
+  boxes_ = std::ranges::any_of(o_.lights, [&](std::uint32_t i) {
+    const S::LightKind kind = prep(i).light;
+    return kind != S::LightKind::Directional && kind != S::LightKind::Rectangle;
+  });
   Scene3& t = *scene3_;
   for (std::uint32_t x = 0; x < o_.parts3.parts.size(); ++x) {
     if (shares_run3(x)) {
@@ -3128,11 +3144,16 @@ void Writer::tier1_opening(const Scene& s0) {
 
 void Writer::tier1_first() {
   poses3_.clear();
+  boxes3_.clear();
+  drawn_.clear();
   for (Kernel3& kd : kernels3_) kd.params.clear();
   for (Placed& p : cards3_) p.per_step.clear();
   camera_steps_.clear();
   for (Run& r : runs3_)
-    if (r.part >= 0 && !r.shared) r.shared = shared_run3(std::uint32_t(r.part))->run;
+    if (r.part >= 0 && !r.shared) {
+      const Stretch3* held = shared_run3(std::uint32_t(r.part));
+      r.shared = held->run, r.drawn = held->drawn.get();
+    }
   shows3_ = !scene3_->cards.empty() || std::ranges::any_of(runs3_, &Run::shows);
   if (!shows3_) return;
   if (light_) light_->clear();
@@ -3174,6 +3195,12 @@ std::shared_ptr<const Scene3> Writer::tier1() {
   std::optional<PathHasher> local;
   PathHasher& hasher = ctx_.paths ? *ctx_.paths : local.emplace();
   std::erase_if(runs3_, [](const Run& r) { return !r.shows(); });  // after the kernels' places in it were used
+  if (boxes_) {
+    std::size_t j = 0;
+    for (const Run& r : runs3_)
+      if (r.shared) drawn_.insert(drawn_.end(), r.drawn->begin(), r.drawn->end());
+      else for (std::size_t k = 0; k < r.draws.size(); ++k, ++j) drawn_.push_back({own3_[j], boxes3_[j]});
+  }
   for (Run& r : runs3_) {
     if (r.shared) continue;
     r.leaves = BlockArray<Hash>(r.draws.size(), BlockAllocator<Hash>(memory));
@@ -3259,6 +3286,7 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
     d.maps.push_back({m.kind, m.paint->data, to_image(n.paints->maps[k].place), m.paint->wrap_u, m.paint->wrap_v, m.paint->pixelated, m.alpha, m.uv_set, m.strength});
     if (m.kind == S::SurfaceMapKind::Cut) d.cut = p.cut;
     d.translucent = d.translucent || m.alpha;
+    if (m.alpha) d.material.base_color[3] = f32(n.opacity);  // held to 0 .. 1 once the image's is multiplied in
   }
   d.domain = p.domain == S::RadiometricDomain::Inherit ? S::RadiometricDomain::SceneReferred : p.domain;
   if (d.domain == S::RadiometricDomain::DisplayReferred) {  // drawn unlit: these show nothing
@@ -3268,6 +3296,7 @@ std::optional<Draw3> Writer::draw3d(const Scene& sc, std::uint32_t i) {
   }
   d.double_sided = p.double_sided;
   d.casts_shadows = p.casts_shadows && d.domain == S::RadiometricDomain::SceneReferred;
+  d.glass = d.translucent && d.domain == S::RadiometricDomain::SceneReferred && e_.never_opaque(i);
   return d;
 }
 
