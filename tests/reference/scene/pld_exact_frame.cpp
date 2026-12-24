@@ -24,7 +24,7 @@ namespace {
 using reference::Refused;
 
 /// Rises with every change of a definition or of what is drawn.
-constexpr const char* kRenderer = "exact-3d 8";
+constexpr const char* kRenderer = "exact-3d 9";
 
 const char* kUsage =
     "usage: pld-exact-frame PACKAGE --frame N --size WxH --out DIR [options]\n"
@@ -52,6 +52,7 @@ const char* kUsage =
     "  --linear              also radiance.f32 and radiance_error.f32 (absolute): light before exposure and look\n"
     "  --fill-reach METRES   how far off a thing darkens the fill (1.2)\n"
     "  --fill-lean G         how far an automatic fill leans against the lamps (0.5; engines before c5/fill-way: 0)\n"
+    "  --sky-sent-on B       how much of a sky's mean is a fill (0.5; engines before c5/light-50: 0)\n"
     "  --fill-whole          see-through layers take their whole opacity of the fill, as engines did until 2026-12-24\n"
     "  --mirror neighbours   a mirrored direction brings the light of what stands there (sky: the sky's alone, and what\n"
     "                        stands there is black)\n"
@@ -106,7 +107,10 @@ int run(int argc, char** argv) {
     else if (a == "--threads") ask.threads = std::stoi(next());
     else if (a == "--fill-reach") choices.fill_reach = std::stod(next());
     else if (a == "--fill-lean") choices.fill_lean = std::stod(next());
-    else if (a == "--shutter") {
+    else if (a == "--sky-sent-on") {
+      choices.sky_sent_on = std::stod(next());
+      if (!(choices.sky_sent_on >= 0 && choices.sky_sent_on <= 1)) throw std::invalid_argument("--sky-sent-on takes 0 to 1");
+    } else if (a == "--shutter") {
       const std::string s = next();
       exact = s == "exact", steps = exact ? 0 : std::stoi(s);
       if (!exact && steps < 1) throw std::invalid_argument("--shutter takes a number of steps, or exact");
@@ -377,7 +381,7 @@ int run(int argc, char** argv) {
   else if (steps > 1) j.key("shutter").obj().kv("steps", steps).kv("angle", angle).end();
   else j.key("shutter").obj().kv("steps", 1).end();
   j.kv("look", view.name()).kv("held_at_opening", held || (!exact && steps <= 1)).kv("renderer", kRenderer);
-  j.kv("fill_reach", choices.fill_reach).kv("fill_lean", choices.fill_lean).kv("fill_whole", choices.fill_whole);
+  j.kv("fill_reach", choices.fill_reach).kv("fill_lean", choices.fill_lean).kv("fill_whole", choices.fill_whole).kv("sky_sent_on", choices.sky_sent_on);
   j.kv("mirror", neighbours ? "neighbours" : "sky").kv("mirror_steps", choices.mirror_steps);
   if (ask.places.empty()) j.kv("pixel", "whole");
   else j.kv("pixel", std::to_string(ask.places.size()) + " places");

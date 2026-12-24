@@ -706,9 +706,15 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
     world.bodies[at].shape = shape;
   }
   out.formulas = formulas.size();
-  if (automatic)
+  if (automatic) {
+    const Vec stated = world.fill.radiance;
     world.fill = automatic_fill(world.lamps, vec(automatic->mean_color()), automatic->area(), now.nodes[automatic_node][PropertyId::Illuminance][0],
                                 choices.fill_lean);
+    const double own = luminance(world.fill.radiance), all = own + luminance(stated);
+    world.fill.radiance += stated;
+    if (all > 0) world.fill.lean = world.fill.lean * (own / all);
+  }
+  send_on(world.sky, world.fill, choices.sky_sent_on);
   world.fill.reach = choices.fill_reach, world.fill.whole = choices.fill_whole, world.steps = choices.mirror_steps;
   return out;
 }

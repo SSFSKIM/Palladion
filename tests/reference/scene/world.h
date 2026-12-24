@@ -187,6 +187,10 @@ struct World {
 /// An automatic fill (package.fbs Light.automatic): its radiance and lean from the lamps that shine.
 Fill automatic_fill(const std::vector<Lamp>& lamps, const Vec& mean_color, double area, double illuminance, double lean);
 
+/// What a sky sends on: `share` of its mean over all directions goes from it to the fill. Of the fill only an automatic one
+/// leans, and the whole of it as much less as that is of its light.
+void send_on(Sky& sky, Fill& fill, double share);
+
 /// What several instants of a scene have in common: a tree for each shape that moves, and one of all that never does.
 class Trees {
  public:

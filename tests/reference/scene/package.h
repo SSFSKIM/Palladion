@@ -35,6 +35,7 @@ struct Choices {
   double fill_reach = 1.2;  // metres
   double fill_lean = 0.5;   // the light definition's g; engines before c5/fill-way have 0
   bool fill_whole = false;  // Fill::whole
+  double sky_sent_on = 0.5; // send_on's share; engines before c5/light-50 have 0
   int mirror_steps = 0;     // World::steps
   bool grid = false;        // a formula as the triangles its u_samples by v_samples make, not as itself
   int finer = 1;            // a formula's triangles this many times closer together than they need be

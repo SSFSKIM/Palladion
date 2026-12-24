@@ -712,6 +712,32 @@ TEST(ExactScene, AFilmThatFadesInEndsAsAnOpaqueThing) {
   }
 }
 
+TEST(ExactScene, WhatASkySendsOn) {
+  const Vec even{0.4, 0.5, 0.3}, up{0.6, 0.5, 0.4}, low{0.2, 0.4, 0.3}, ground{0.02, 0.1, 0.5}, white{1, 1, 1};
+  const auto same = [](const Vec& a, const Vec& b) { EXPECT_LT(largest(a - b) + largest(b - a), 1e-12) << a.x << " " << a.y << " " << a.z; };
+  Sky sky{up, low, ground};
+  Fill fill{.radiance = {0.1, 0.1, 0.1}, .lean = {0, 0, 0.5}};
+  send_on(sky, fill, 0);
+  same(sky.overhead, up), same(fill.radiance, {0.1, 0.1, 0.1}), same(fill.lean, {0, 0, 0.5});
+  send_on(sky, fill, 0.5);
+  const Vec sent{0.105, 0.1375, 0.2125};  // by hand: half of ((overhead + horizon) / 2 + ground) / 2
+  same(sky.overhead, up - sent), same(sky.horizon, low - sent), same(sky.ground, {0, 0, 0.2875});
+  same(fill.radiance, Vec{0.1, 0.1, 0.1} + sent);
+  same(fill.lean, {0, 0, 0.05 / (0.1 + luminance(sent))});
+  // An even sky in the open is what it was; in a closed white box it is the half that it sends on, less what stands near.
+  World w;
+  w.sky = {even, even, even};
+  send_on(w.sky, w.fill, 0.5);
+  w.bodies = {floor_of({white, 1, 0.4})};
+  w.camera = looking(slanted(20), 1e-6);
+  expect_everywhere(w, even, "in the open", 0.03);
+  w.bodies.push_back(quad("lid", {0, 0, 3}, {1e5, 0, 0}, {0, 1e5, 0}));  // so wide that no sky comes in past its edge
+  expect_everywhere(w, even * 0.5, "under a lid past the reach", 0.03);
+  w.bodies[1] = pane(0.6, {}, 1);
+  w.bodies[0].roughness = 0, w.camera = looking({0, 0, 1}, 1e-6);
+  expect_code(one_code(w), even * 0.5 * (0.6 / 2.4), "under a lid at half the reach", 0.2);
+}
+
 TEST(ExactScene, AGlowingRoomInWhatStandsInIt) {
   // Walls and a ceiling that glow alike, at different distances: a white metal shows them as they are at any width of its
   // lobe, and any other surface as much of them as it mirrors of an even light. The matte part has the fill alone.

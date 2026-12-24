@@ -30,6 +30,17 @@ Fill automatic_fill(const std::vector<Lamp>& lamps, const Vec& mean_color, doubl
   return {.radiance = kept * (illuminance / kPi), .lean = weights > 0 ? way * (lean / weights) : Vec{}};
 }
 
+void send_on(Sky& sky, Fill& fill, double share) {
+  const Vec sent = ((sky.overhead + sky.horizon) * 0.5 + sky.ground) * (0.5 * share);
+  for (Vec* part : {&sky.overhead, &sky.horizon, &sky.ground}) {
+    const Vec less = *part - sent;
+    *part = {std::max(less.x, 0.0), std::max(less.y, 0.0), std::max(less.z, 0.0)};
+  }
+  const double own = luminance(fill.radiance);
+  fill.radiance += sent;
+  if (const double all = luminance(fill.radiance); all > 0) fill.lean = fill.lean * (own / all);
+}
+
 namespace {
 // Björn Ottosson's OKLab, from linear light over sRGB's primaries.
 Vec to_oklab(const Vec& c) {
