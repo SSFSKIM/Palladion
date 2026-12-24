@@ -84,6 +84,7 @@ struct Options {
   Reads fuse_reads;          // the fused forms' own Executable::input_region
   std::uint32_t links = 0;   // registers rv.link.0 and on, this many (linked)
   bool links_judged = false; // each writes a report its judge reads, for a capacity of its own
+  bool whole = false;        // registers rv.whole, rv.post's kind but with a port that reads whole pictures (PortDecl::other_contexts)
   bool fuse_second = false;  // registers rv.fuse2: a view and the rv.fold2 that reads it as its second port
 };
 
@@ -380,6 +381,13 @@ void register_world(Registry& r, const Options& o) {
         }));
     line(r, "rv.join", {"rv.join"});
   }
+  if (o.whole) {
+    NodeKind n = pointwise_kind("rv.whole");
+    n.inputs[0].other_contexts = true;
+    r.add_kind(std::move(n));
+    add(r, impl("rv.whole", "rv.whole", "", {"t.picture", "", {{}}}, generic));
+    line(r, "rv.whole", {"rv.whole"});
+  }
   if (o.fuse)
     fused(r, "rv.fuse", {{"engine.composite", o.accumulate ? "rv.fold.acc" : "rv.fold"}, {"rv.post", "rv.post"}}, true, nullptr,
           false, false, [o](const std::string&, Executable& x) {
@@ -464,6 +472,29 @@ Graph frame2(const RegistrySnapshot& r, bool one = false) {
                             {one ? std::vector<Input>{a0} : std::vector<Input>{a0, a1}, {b0}});
   b.picture(fold);
   b.root(RootKind::Output, b.add("engine.out.rgba8", {}, {{Input::of(fold)}}));
+  return built(b.build());
+}
+
+/// A fold of `steps` views, all of context 1 (graph.h), under a node of the frame's own that reads it as a whole picture.
+/// `also`: each view is added in context 0 too, where nothing reads it, so that the one node they are is of context 0.
+Graph frame_of_two(const RegistrySnapshot& r, std::uint32_t steps, bool also) {
+  const auto section = [](const std::string& s) {
+    return ir::blake3({reinterpret_cast<const std::uint8_t*>(s.data()), s.size()});
+  };
+  GraphBuilder b(r);
+  std::vector<Input> views, overlays(steps, Input::absent());
+  const auto view = [&](std::uint32_t k, std::uint32_t context) {
+    return b.add("engine.view3d", {Value::of(section("view")), Value::of(section("scene3")), Value::u32(k)}, {{}}, {}, 0, context);
+  };
+  for (std::uint32_t k = 0; k < steps; ++k) {
+    if (also) view(k, 0);
+    views.push_back(Input::of(view(k, 1)));
+  }
+  const NodeRef fold = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(std::array<float, 2>{64, 64}), Value::u32(0)},
+                             {views, overlays}, {}, 0, 1);
+  const NodeRef whole = b.add("rv.whole", {Value::f32(1)}, {{Input::of(fold)}});
+  b.picture(whole);
+  b.root(RootKind::Output, b.add("engine.out.rgba8", {}, {{Input::of(whole)}}));
   return built(b.build());
 }
 
@@ -1541,6 +1572,27 @@ TEST(RecycleDeclined, AnExtraReaderKeepsEveryView) {
     EXPECT_EQ(held.size(), 40u);
     for (const auto& [s, n] : held) EXPECT_EQ(n, 1u) << u.labels.slots[s];
   }
+}
+
+// What a reader states it needs of a view is said from its own context's data, and an equal view may be kept as another
+// context's: such a group is declined, though every other condition holds. With views of the reader's context it is recycled.
+TEST(RecycleDeclined, AViewOfAnotherContextThanItsReaderKeepsItsStorage) {
+  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile})
+    for (const bool also : {false, true}) {
+      SCOPED_TRACE(std::string(gpu::className(cls)) + (also ? ", of context 0" : ", of the reader's"));
+      Options o;
+      o.whole = true;
+      RWorld w(cls, o);
+      const int other = 0;
+      const auto m = make_of(w, frame_of_two(*w.snap, 8, also), 8, {}, [&](InstanceContext& c) { c.contexts = {{.frame = &other}}; });
+      ASSERT_TRUE(m->in.instance) << m->in.error;
+      std::uint32_t views = 0;
+      std::string declined;
+      for (const Unit& u : m->in.instance->units) views += u.recycling.views, declined += u.recycling.declined;
+      EXPECT_EQ(views, also ? 0u : 8u) << declined;
+      if (also) EXPECT_NE(declined.find("it is of another context than its reader"), std::string::npos) << declined;
+      else EXPECT_EQ(declined, "");
+    }
 }
 
 // A reader that is a stage of a run of several (band_bytes joins the fold with the two rv.post nodes after it) cannot be

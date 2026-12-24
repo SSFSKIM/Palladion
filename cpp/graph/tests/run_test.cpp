@@ -1728,7 +1728,7 @@ std::vector<std::uint32_t> stamps_per_list(const Unit& u) {
 // timestamp pair of its own: its fill goes right before its opening stamp, in whichever list that stamp sits, so the
 // interval holds the dispatch alone (dispatch_times' rule: a stamp right before and right after each dispatch, in any
 // list), and no stamp changes lists: every list holds the stamps it holds with no fill, so a list at Vulkan's 64
-// queries a list (device_vk.cpp's kQueriesPerList) is never pushed past it.
+// queries a list (gpu.h, DeviceOptions::timestampsPerList) is never pushed past it.
 //   - two t.list, at 1 and 4 lists a frame;
 //   - t.list of 100 then 132 items at 2 lists: the second list starts at t.list#2's first chunk, whose opening stamp
 //     ends the first list;

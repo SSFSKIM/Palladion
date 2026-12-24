@@ -12,6 +12,10 @@
 - a scene's sound effects are on their samples: one begun before the cut to the picture it belongs to, and one that rings on
   over the next shot; one whose event is cut away, or lies after the scene's end, is not heard;
 - a held video gets its names at the word, and without it, or once its input ends after the word, nothing is left;
+- a passage between two shots is a part of its own, one worker's whole; the frames beside it are the shots' own, under the
+  keys they have alone; each of its frames is the mix of two; an edit makes only the passages again that it changes; a
+  generated clip's sound fades with its picture, and speech doesn't; one beside a shot that the loop refuses is refused with
+  the reason;
 - what a film cannot be is refused by the shot's name, and no file is left.
 
     python3 cpp/media/tests/film_check.py --out DIR [--preset preview] [--size 320x180]
@@ -35,7 +39,7 @@ from pathlib import Path
 
 import numpy as np
 from chunk_check import Bench, frame_md5, made
-from master_check import BIN, FLICKS, RATE, ROOT, clips, lag, out_of, pcm, tool, write_scene
+from master_check import BIN, FLICKS, RATE, ROOT, clips, lag, out_of, pcm, tool, write_clip_scene, write_scene
 
 FRAME = FLICKS // 60
 
@@ -57,6 +61,29 @@ def package_hash(package: Path) -> str:
     sys.path.insert(0, str(ROOT / "python"))
     from palladion.ir.container import read
     return read(package.read_bytes()).package_hash.hex()
+
+
+SHEET = """import json, sys
+from fractions import Fraction
+from pathlib import Path
+root, out, preset, size, parts = sys.argv[1:]
+sys.path.insert(0, root)
+from palladion.runner import Mixed, Runner
+def part(p):
+    if len(p) == 1:
+        return Path(p[0][0]), p[0][1], [p[0][2]], [p[0][3]]
+    return Mixed((Path(p[0][0]), *p[0][1:3]), (Path(p[1][0]), *p[1][1:3]), Fraction(1, 2)), p[0][3] + " > " + p[1][3]
+r = Runner(out=Path(out).parent, stem="sheet", project=Path(out).parent)
+r.sheet_of_parts([part(p) for p in json.loads(parts)], Path(out), preset, tuple(map(int, size.split("x"))))
+print(json.dumps(r.report["jobs"][-1]))
+"""
+
+
+def pixels(video: Path, size: str) -> np.ndarray:
+    """Its frames, 8 bits a channel, as [frame, y, x, rgb]: the middle of larger ones, for the host's memory."""
+    w, h = map(min, map(int, size.split("x")), (1920, 1080))
+    raw = out_of([tool("ffmpeg"), "-v", "error", "-i", video, "-map", "0:v:0", "-vf", f"crop={w}:{h}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]).stdout
+    return np.frombuffer(raw, np.uint8).reshape(-1, h, w, 3)
 
 
 def main() -> int:
@@ -83,9 +110,10 @@ def main() -> int:
         digest = package_hash(package)
         return {"name": name, "package": os.path.relpath(package, scratch), "package_hash": digest, "first": first, "end": end}
 
-    def film(name: str, shots: list[dict], music: list[dict] = (), **more) -> Path:
+    def film(name: str, shots: list[dict], music: list[dict] = (), passages: list[dict] = (), **more) -> Path:
         path = scratch / f"{name}.film.json"
-        path.write_text(json.dumps({"format": "palladion.film/1", "rate": [60, 1], "shots": shots, "music": list(music), **more}))
+        path.write_text(json.dumps({"format": "palladion.film/2", "rate": [60, 1], "shots": shots, "passages": list(passages),
+                                    "music": list(music), **more}))
         return path
 
     try:
@@ -263,6 +291,38 @@ def main() -> int:
                      told["encode"]["bits"] == bits and told["encode"]["jobs"] <= (4 if bits == 10 or preset == "preview" else 6) and has == {8: "yuv420p", 10: "yuv420p10le"}[bits],
                      f"in {mb} MB the loop refuses the shot between two others: drawn by {drawn} in {told['encode']['jobs']} jobs, in {bits} bits, and the video "
                      "is its chunks" + ("" if drawn[1] != drawn[0] else f" {tried}"))
+                if drawn != ["loop", "present", "loop"]:
+                    continue
+                # Beside a passage nobody else may draw it: refused, with the reason, whether the loop says so at once or as it draws.
+                shutil.rmtree(scratch / "tight", ignore_errors=True)
+                no = scratch / "no-mixed.mp4"
+                try:
+                    p = subprocess.run(bench.command(film("no-mixed", [dense, quiet, curved], passages=[
+                        {"after": 1, "kind": "dissolve", "frames": 20}]), no), env=tight, capture_output=True, text=True)
+                finally:
+                    subprocess.run([str(BIN / "palladion"), "daemon", "stop"], env=tight, capture_output=True)
+                hold(p.returncode == 1 and 'the dissolve from "quiet" to "curved"' in p.stderr and not no.exists() and
+                     ('the present renderer draws shot "curved": the frame loop refuses it' in p.stderr or
+                      '"curved" cannot be made: the frame loop refuses it' in p.stderr),
+                     f"with a dissolve into that shot the film is refused: {p.stderr.strip().splitlines()[-1][:300]}")
+                # And one elsewhere in the film leaves that shot to the present renderer, on the film's sheet too.
+                around = film("around", [dense, quiet, curved], passages=[{"after": 0, "kind": "dissolve", "frames": 20}])
+                cells = [[str(scratch / x["package"]), x["package_hash"], 50, x["name"]] for x in (dense, quiet, curved)]
+                for more in (18, 22, 24, 28, 32, 40, 48, 64):  # room for two pictures and their mix, and not for that shot
+                    shutil.rmtree(scratch / "tight", ignore_errors=True)
+                    tight["PALLADION_LOOP_FRAMES_MB"] = str(more)
+                    try:
+                        p = subprocess.run(bench.command(around, mixed), env=tight, capture_output=True, text=True)
+                        drawn = [s["renderer"] for s in json.loads(Path(f"{mixed}.json").read_text())["shots"]] if p.returncode == 0 else p.stderr[-300:]
+                        s = subprocess.run([sys.executable, "-c", SHEET, ROOT / "python", scratch / "around.png", preset, "1280x720",
+                                            json.dumps([cells[:1], cells[:2], cells[1:2], cells[2:]])], env=tight, capture_output=True, text=True)
+                    finally:
+                        subprocess.run([str(BIN / "palladion"), "daemon", "stop"], env=tight, capture_output=True)
+                    sheet = json.loads(s.stdout) if s.returncode == 0 else {}
+                    if p.returncode == 0 and (sheet or drawn[2] == "loop"):
+                        break
+                hold(drawn == ["loop", "loop", "present"] and sheet.get("ok") and sheet["renderer"] == "both",
+                     f"with one elsewhere, in {more} MB, the shots are drawn by {drawn}, and the sheet by {sheet.get('renderer') or s.stderr[-300:]}")
 
         # Sound effects, each a second of noise of its own, over shots that are silent.
         (scratch / "struck").mkdir()
@@ -296,14 +356,99 @@ def main() -> int:
         off = heard(scratch / "before.mkv", [(9600, 1)])
         hold(off < 1e-4, f"one that would begin before the cut goes with its event, which is after it (off by {off:.1e})")
 
+        # Passages. The shots are silent, so that what the pictures do is all there is.
+        dissolve = lambda after, n: {"after": after, "kind": "dissolve", "frames": n}  # noqa: E731
+        fade = lambda after, *n: {"after": after, "kind": "through", "color": "#204080", "frames": n}  # noqa: E731
+        four = [quiet, dense, quiet | {"name": "quiet-2"}]
+        between = [fade(-1, 0, 40), dissolve(0, 30), fade(1, 25, 20), fade(2, 50, 0)]
+        faded, out = film("faded", four, passages=between), scratch / "faded.mkv"
+        kept = lambda: {p.name for p in b.store().glob("*/*")}  # noqa: E731
+        had = kept()
+        _, listing, _ = b.master(faded, out, "--sink", "readback")
+        # Where each shot starts, and the frames of its own scene that it shows alone.
+        at, length = [0, 360, 810], 1200
+        alone = [(quiet, 40, 360, 30), (dense, 390, 785, 0), (four[2], 830, 1150, 30)]  # from, to, the scene's frame at `at`
+        passages = [(0, 40), (360, 30), (785, 45), (1150, 50)]
+        hold([(s["name"], s["at"]) for s in listing["shots"]] == [(s["name"], x) for s, x in zip(four, at, strict=True)] and
+             [(x["shots"], x["kind"], x["at"], x["frames"]) for x in listing["passages"]] ==
+             [(names, kind, *x) for names, kind, x in zip([["quiet"], ["quiet", "dense"], ["dense", "quiet-2"], ["quiet-2"]],
+                                                          ["through", "dissolve", "through", "through"], passages, strict=True)] and
+             [f["frame"] for f in listing["frames"]] == list(range(length)) and
+             {x for x, _ in passages} | {x for _, x, _, _ in alone} <= {c["first"] for c in listing["chunks"]},
+             f"{length} frames: the list has the shots, the passages by both shots' names, and each starts a chunk")
+        got, keys = frame_md5(out), [f["render_key"] for f in listing["frames"]]
+        lists = {n: [f["render_key"] for f in json.loads((scratch / f"{n}.mkv.json").read_text())["frames"]] for n in ("quiet", "dense")}
+        same = True
+        for (s, x, y, first), begins in zip(alone, at, strict=True):
+            n = named.get(s["name"], s["name"])
+            f = first + x - begins
+            same &= got[x:y] == own[n][f:f + y - x] and keys[x:y] == lists[n][f:f + y - x]
+        hold(same, "beside the passages the shots' frames are their own, byte for byte, under the keys they have alone")
+
+        seen, pic = pixels(out, a.size), {n: pixels(scratch / f"{n}.mkv", a.size) for n in ("quiet", "dense")}
+        colour, worst = np.array([0x20, 0x40, 0x80], np.float64), 0.0
+        for x, first, over, weight in [
+                *((k, pic["quiet"][30 + k], None, (40 - k) / 40) for k in range(40)),
+                *((360 + k, pic["quiet"][390 + k], pic["dense"][k], (k + 1) / 31) for k in range(30)),
+                *((785 + k, pic["dense"][425 + k], None, (k + 1) / 25) for k in range(25)),
+                *((810 + k, pic["quiet"][30 + k], None, (20 - k) / 21) for k in range(20)),
+                *((1150 + k, pic["quiet"][370 + k], None, (k + 1) / 50) for k in range(50))]:
+            want = first * (1 - weight) + (colour if over is None else over) * weight
+            worst = max(worst, float(np.abs(seen[x] - want).max()))
+        hold(worst <= 2, f"each frame of a passage is the mix of its two, in encoded values: off by {worst:.2f} of 255 at most")
+
+        mp4 = lambda name, shots, passages: b.master(film(name, shots, passages=passages), scratch / f"{name}.mp4")  # noqa: E731
+        _, before, _ = mp4("faded", four, between)
+        told, plain, _ = mp4("plain", four, [])
+        hold(all(c["key"] in had for c in plain["chunks"]) and told["encode"]["rendered"] == 0,
+             "the same shots with cuts are the parts there were")
+        _, again, _ = mp4("again", [quiet, edited | {"name": "dense"}, four[2]], between)
+        hold(made(again) and all(785 - 360 <= c["first"] < 830 for c in made(again)) and any(c["first"] == 785 for c in made(again)),
+             f"an edit to the end of a shot makes the passage there again, and not the one at its start: {[c['first'] for c in made(again)]}")
+        _, shorter, _ = mp4("shorter", four, [between[0], dissolve(0, 12), *between[2:]])
+        hold(made(shorter) and all(c["first"] < 785 + 18 for c in made(shorter)), "a shorter dissolve leaves what is past it alone")
+
+        dirs, told = [], []
+        for i, (x, y) in enumerate([(0, 372), (372, 800), (800, 1160), (1160, length)]):  # each within a passage
+            dirs += ["--chunks", str(scratch / f"half{i}")]
+            p = out_of([BIN / "palladion", "chunks", faded, "--preset", a.preset, "--size", a.size, "--no-cache", "--frame-range",
+                        f"{x}:{y}", "--out", scratch / f"half{i}"], env=env)
+            told.append(json.loads(p.stdout))
+        joined, theirs, _ = b.master(faded, scratch / "halves.mp4", "--no-cache", *dirs)
+        hold(joined["encode"]["chunks_made"] == 0 and [(c["first"], c["key"]) for c in theirs["chunks"]] ==
+             [(c["first"], c["key"]) for c in before["chunks"]] and sum(x["frames"] for x in told) == length and
+             told[0]["frames"] == 390 and told[3]["frames"] == 0,
+             f"workers cut inside a passage: the one with its first frame makes it whole: {[x['frames'] for x in told]}")
+
+        # A clip's sound of its own, two seconds of noise from 1.5 s on, is part of its picture.
+        take = pcm(write_clip_scene(scratch / "clip", scratch / "blobs"))[:2 * RATE]
+        clip = shot("clip", b.build(scratch / "clip"), 0, 180)  # cut at 3 s
+        heard = {}
+        for name, passages in (("clip-cut", []), ("clip-faded", [dissolve(0, 60)])):
+            b.master(film(name, [clip, quiet], passages=passages), scratch / f"{name}.mkv", "--sink", "readback")
+            heard[name] = pcm(scratch / f"{name}.mkv")[:3 * RATE]
+        level = lambda name, x: float(np.sqrt(np.mean(heard[name][round(x * RATE):round((x + .1) * RATE)] ** 2)))  # noqa: E731
+        scale = level("clip-faded", 1.6) / level("clip-cut", 1.6)  # the film's loudness is worked out from what is left
+        ratios = [level("clip-faded", x) / level("clip-cut", x) / scale for x in (2.2, 2.45, 2.7, 2.85)]
+        hold(len(take) == 2 * RATE and np.abs(np.array(ratios) - [.75, .5, .25, .1]).max() < 0.02,
+             f"a generated clip's sound falls with its picture under a dissolve: {[round(x, 3) for x in ratios]}")
+
         # What a film cannot be.
-        def refused(name: str, says: list[str], shots: list[dict], music: list[dict] = (), **more) -> None:
+        def refused(name: str, says: list[str], shots: list[dict], music: list[dict] = (), env: dict = env, **more) -> None:
             out = scratch / "no.mp4"
             p = subprocess.run(b.command(film("no", shots, music, **more), out), env=env, capture_output=True, text=True)
             hold(p.returncode == 1 and all(s in p.stderr for s in says) and not out.exists(),
                  f"{name}: refused, {p.stderr.strip().splitlines()[-1][:230] if p.stderr.strip() else p.returncode}")
 
         refused("two lines at once", ['shot "area"', 'shot "question"'], [seams | {"end": 600}, area])
+        under = [shot("question", packages["seams"], 0, lengths["seams"]), shot("area", packages["area"], 0, lengths["area"])]
+        refused("two lines under a dissolve", ['shot "area"', 'shot "question"', "until= and picture_from=", "a shorter dissolve"],
+                under, passages=[dissolve(0, 60)])
+        refused("a dissolve as long as its shot", ['"dense" shows 450 frames', "its passages take 450"], [dense, quiet], passages=[dissolve(0, 450)])
+        refused("two passages at one place", ["passage 2", "the same place"], [quiet, dense], passages=[dissolve(0, 9), fade(0, 9, 9)])
+        if "PALLADION_FRAME_PATH" not in os.environ:
+            refused("a passage and the present renderer", ['the dissolve from "quiet" to "dense" cannot be made', 'draws shot "quiet"', "PALLADION_FRAME_PATH=present asks for it"],
+                    [quiet, dense], passages=[dissolve(0, 30)], env=env | {"PALLADION_FRAME_PATH": "present"})
         refused("speech before the film", ['shot "area"', "before the film"], [area])
         refused("speech past the film's end", ['shot "question"', "the film ends"], [quiet, seams | {"end": 600}])
         refused("a cut past the scene's end", ['shot "quiet"', "420"], [quiet | {"end": 421}])
@@ -311,7 +456,7 @@ def main() -> int:
         refused("another package", ['shot "quiet"', "PACKAGE_CHANGED"], [quiet | {"package_hash": "ab" * 32}])
         refused("two shots of one name", ['"quiet"', "another shot"], [quiet, quiet])
         refused("a field of a later engine", ['"wipe"'], [quiet | {"wipe": 3}])
-        refused("a later format", ["palladion.film/2"], [quiet], format="palladion.film/2")
+        refused("another format", ["palladion.film/1"], [quiet], format="palladion.film/1")
         refused("music that is not there", ['music "theme"', "blob store"], [quiet], [tune | {"start": 0, "end": 100, "blob": "ab" * 32}])
         refused("music from after its file's end", ['music "theme"', "20 s", "past the end"], [quiet],
                 [tune | {"start": 0, "end": 100, "offset": [20, 1]}])

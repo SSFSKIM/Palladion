@@ -332,6 +332,16 @@ struct InstanceContext {
   /// extent is the preset's, as this frame's is). N4 supplies it (its worker describes the frames of its window; N1's
   /// description is random-access). Null: this frame's data for every node.
   std::function<const void*(std::int32_t offset)> frame_at;
+  /// The data of the frame's other contexts (graph.h), from context 1 on: what `frame` and `frame_at` are for context 0.
+  /// An instance whose plan has a node of a context, or of a context's neighbour, that is not here is refused by name.
+  struct Context {
+    const void* frame = nullptr;
+    std::function<const void*(std::int32_t offset)> frame_at;
+    /// The picture size it was described for; 0: the preset's. Another size than the preset's is refused so far, in one
+    /// place (Build::check_contexts), since every raster is the preset's.
+    std::uint32_t width = 0, height = 0;
+  };
+  std::vector<Context> contexts;
   std::vector<std::shared_ptr<gpu::Surface>> surfaces;  // per output root into a surface form, in the plan's root order
   /// The warmed pipelines the instance is recorded with, which it holds (Pipelines: whoever holds the instance keeps it
   /// until every recording made from it is done, an Owner's `wait` on its last serial returned or its onDone run). A
