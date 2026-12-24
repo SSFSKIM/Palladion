@@ -4,6 +4,7 @@
 #include <cmath>
 #include <map>
 #include <set>
+#include <tuple>
 
 #include "palladion/graph/key.h"
 #include "palladion/scene/encoder.h"
@@ -117,6 +118,8 @@ std::optional<std::uint32_t> producer(const Input& in) {
 
 // ---- The rules ------------------------------------------------------------------------------------------------
 
+std::string in_context(std::uint32_t c) { return c ? " of context " + std::to_string(c) : std::string(); }
+
 int coarseness(Structure s) { return int(s); }  // PerSample 0 < PerPixelPerStep 1 < PerPixel 2
 
 bool stage_holds(Stage s, const ProductType& t) {
@@ -212,9 +215,35 @@ std::vector<std::uint8_t> Graph::preimage(std::uint32_t node) const {
 // ---- Building -------------------------------------------------------------------------------------------------
 
 NodeRef GraphBuilder::add(std::string_view kind, Params params, std::vector<std::vector<Input>> inputs,
-                          std::string place, std::int32_t frame) {
-  added_.push_back({std::string(kind), std::move(params), std::move(inputs), std::move(place), frame});
+                          std::string place, std::int32_t frame, std::uint32_t context) {
+  if (const NodeKind* k = registry_->kind(kind))
+    while (inputs.size() < k->inputs.size() && k->inputs[inputs.size()].list) inputs.emplace_back();
+  added_.push_back({std::string(kind), std::move(params), std::move(inputs), std::move(place), frame, context});
   return {std::uint32_t(added_.size() - 1)};
+}
+
+NodeRef GraphBuilder::graft(const Graph& g, std::uint32_t context) {
+  const std::vector<Node>& nodes = g.nodes();
+  // Inputs come before their reader, so one walk back from the picture finds what it reads, and one forward adds it.
+  std::vector<std::uint8_t> read(g.picture_index() + 1, 0);
+  read.back() = 1;
+  for (std::uint32_t i = g.picture_index() + 1; i-- > 0;)
+    if (read[i])
+      for (const auto& port : nodes[i].inputs)
+        for (const Input& in : port)
+          if (const auto from = producer(in)) read[*from] = 1;
+  std::vector<NodeRef> added(read.size());
+  for (std::uint32_t i = 0; i < read.size(); ++i) {
+    if (!read[i]) continue;
+    const Node& n = nodes[i];
+    grafted_others_ |= n.frame != 0 || n.context != 0;
+    std::vector<std::vector<Input>> inputs = n.inputs;
+    for (auto& port : inputs)
+      for (Input& in : port)
+        if (producer(in)) in.node = added[in.node.index];
+    added[i] = add(n.kind->id, n.params, std::move(inputs), n.place, n.frame, context);
+  }
+  return added.back();
 }
 
 BuildResult GraphBuilder::build() const {
@@ -230,8 +259,9 @@ BuildResult GraphBuilder::build() const {
   };
 
   // Wiring: every node names a registered kind and matches its declaration; inputs read earlier nodes.
+  if (grafted_others_) wiring(std::nullopt, {}, "a grafted picture reads a node of another frame or context");
   std::vector<const NodeKind*> kinds(added_.size(), nullptr);
-  std::map<std::pair<std::string, std::int32_t>, std::uint32_t> places;  // (place, frame) -> the node
+  std::map<std::tuple<std::string, std::int32_t, std::uint32_t>, std::uint32_t> places;  // (place, frame, context) -> the node
   for (std::uint32_t i = 0; i < added_.size(); ++i) {
     const Added& a = added_[i];
     const NodeKind* k = registry_->kind(a.kind);
@@ -240,9 +270,9 @@ BuildResult GraphBuilder::build() const {
       continue;
     }
     kinds[i] = k;
-    if (!a.place.empty() && !places.emplace(std::pair(a.place, a.frame), i).second)
-      wiring(i, {}, "place '" + a.place + "' at frame " + std::to_string(a.frame) + " is taken by node " +
-                        std::to_string(places[{a.place, a.frame}]));
+    if (!a.place.empty() && !places.emplace(std::tuple(a.place, a.frame, a.context), i).second)
+      wiring(i, {}, "place '" + a.place + "' at frame " + std::to_string(a.frame) + in_context(a.context) +
+                        " is taken by node " + std::to_string(places[{a.place, a.frame, a.context}]));
     if (a.params.size() != k->params.size())
       wiring(i, {}, std::to_string(a.params.size()) + " parameters for " + std::to_string(k->params.size()) + " declared");
     else
@@ -270,6 +300,10 @@ BuildResult GraphBuilder::build() const {
           wiring(i, port.name, "reads node " + std::to_string(in.node.index) + " of frame " +
                                    std::to_string(added_[in.node.index].frame) + " as a node of its own frame " +
                                    std::to_string(a.frame));
+        if (from && *from < i && !port.other_contexts && added_[*from].context != a.context)
+          wiring(i, port.name, "reads node " + std::to_string(*from) + " of context " +
+                                   std::to_string(added_[*from].context) + " as a node of its own context " +
+                                   std::to_string(a.context) + ", and the port does not read whole pictures");
         if (in.from == Input::From::OtherFrame && !port.other_frames)
           wiring(i, port.name, "a port of this frame given another frame's product");
         if (in.from == Input::From::OtherFrame && in.offset == 0)
@@ -291,20 +325,22 @@ BuildResult GraphBuilder::build() const {
   }
   if (!picture_ || picture_->index >= added_.size()) wiring(std::nullopt, {}, "no picture node");
   else if (added_[picture_->index].frame != 0) wiring(picture_->index, {}, "the picture is a node of another frame");
+  else if (added_[picture_->index].context != 0) wiring(picture_->index, {}, "the picture is a node of another context");
   for (const Root& r : roots_)
     if (r.node >= added_.size()) wiring(std::nullopt, {}, "a root on node " + std::to_string(r.node) + ", which is not added");
     else if (added_[r.node].frame != 0) wiring(r.node, {}, "a root on a node of another frame");
+    else if (added_[r.node].context != 0) wiring(r.node, {}, "a root on a node of another context");
   if (!errors.empty()) return result;
 
-  // T10, over places: every node of one place is one vertex (a node of another frame is the same node when it comes
+  // T10, over the places of each context: every node of one place is one vertex (a node of another frame is the same node when it comes
   // from the same place), a node with no place a vertex of its own; an edge for each input of this frame, and for each
   // element of another frame to the vertex of its place, present or not.
   {
-    std::map<std::string, std::uint32_t> place_vertex;
+    std::map<std::pair<std::string, std::uint32_t>, std::uint32_t> place_vertex;
     std::vector<std::uint32_t> vertex_of(added_.size());
     std::vector<std::uint32_t> named;  // vertex -> an added node that is it (none for a place no node has)
-    const auto vertex_of_place = [&](const std::string& place, std::optional<std::uint32_t> node) {
-      auto [it, fresh] = place_vertex.emplace(place, std::uint32_t(named.size()));
+    const auto vertex_of_place = [&](const std::string& place, std::uint32_t context, std::optional<std::uint32_t> node) {
+      auto [it, fresh] = place_vertex.emplace(std::pair(place, context), std::uint32_t(named.size()));
       if (fresh) named.push_back(node.value_or(~0u));
       else if (node && named[it->second] == ~0u) named[it->second] = *node;
       return it->second;
@@ -314,7 +350,7 @@ BuildResult GraphBuilder::build() const {
         vertex_of[i] = std::uint32_t(named.size());
         named.push_back(i);
       } else {
-        vertex_of[i] = vertex_of_place(added_[i].place, i);
+        vertex_of[i] = vertex_of_place(added_[i].place, added_[i].context, i);
       }
     }
     std::vector<std::vector<std::uint32_t>> edges;
@@ -323,7 +359,7 @@ BuildResult GraphBuilder::build() const {
         for (const Input& in : port) {
           std::optional<std::uint32_t> to;
           if (in.from == Input::From::Node) to = vertex_of[in.node.index];
-          if (in.from == Input::From::OtherFrame) to = vertex_of_place(in.place, std::nullopt);
+          if (in.from == Input::From::OtherFrame) to = vertex_of_place(in.place, added_[i].context, std::nullopt);
           if (!to) continue;
           edges.resize(named.size());
           edges[vertex_of[i]].push_back(*to);
@@ -561,11 +597,11 @@ BuildResult GraphBuilder::build() const {
   std::vector<std::uint32_t> index(added_.size(), 0);  // added node -> graph node, for present nodes
   std::map<ir::Hash, std::uint32_t> by_hash;
   std::vector<std::uint32_t> first_added;  // graph node -> the first added node it is, for errors
-  std::set<std::string> read_places;      // places an element of another frame reads
+  std::set<std::pair<std::string, std::uint32_t>> read_places;  // places an element of another frame reads, by context
   for (const Added& a : added_)
     for (const auto& port : a.inputs)
       for (const Input& in : port)
-        if (in.from == Input::From::OtherFrame) read_places.insert(in.place);
+        if (in.from == Input::From::OtherFrame) read_places.emplace(in.place, a.context);
   for (std::uint32_t i = 0; i < added_.size(); ++i) {
     if (!present[i]) continue;
     const Added& a = added_[i];
@@ -576,7 +612,8 @@ BuildResult GraphBuilder::build() const {
     n.reach = n.kind->reach ? n.kind->reach(a.params) : 0;  // every parameter passed T12
     n.place = a.place;
     n.frame = a.frame;
-    n.place_read = !a.place.empty() && read_places.count(a.place);
+    n.context = a.context;
+    n.place_read = !a.place.empty() && read_places.count({a.place, a.context});
     for (const auto& port : a.inputs) {
       std::vector<Input> resolved;
       for (Input in : port) {
@@ -587,14 +624,14 @@ BuildResult GraphBuilder::build() const {
     }
     n.hash = hash_node(n, g.nodes_, nullptr);
     if (auto it = by_hash.find(n.hash); it != by_hash.end()) {
-      // One node: it holds the frame nearest the host (then the earlier one), and its place is read if either's is.
+      // One node: it holds the frame nearest the host (then the earlier one, then the lowest context), and its place is
+      // read if either's is. The two go together: data of another pair might not be there.
       index[i] = it->second;
       Node& kept = g.nodes_[it->second];
-      const auto nearer = [](std::int32_t x, std::int32_t y) {
-        const std::int64_t ax = x < 0 ? -std::int64_t(x) : x, ay = y < 0 ? -std::int64_t(y) : y;
-        return ax < ay || (ax == ay && x < y);
+      const auto far = [](const Node& x) {
+        return std::tuple(x.frame < 0 ? -std::int64_t(x.frame) : x.frame, x.frame, x.context);
       };
-      if (nearer(n.frame, kept.frame)) kept.frame = n.frame;
+      if (far(n) < far(kept)) kept.frame = n.frame, kept.context = n.context;
       kept.place_read |= n.place_read;
       continue;
     }
@@ -614,7 +651,14 @@ BuildResult GraphBuilder::build() const {
   }
   order.u64(g.roots_.size());
   for (const Root& r : g.roots_) order.u8(std::uint8_t(r.kind)).u32(r.node);
-  g.order_key_ = order.u32(g.picture_).done();
+  order.u32(g.picture_);
+  // Only where there are any, so that every other graph has the key it had.
+  if (const auto others = std::ranges::count_if(g.nodes_, [](const Node& n) { return n.context != 0; })) {
+    order.u64(std::uint64_t(others));
+    for (std::uint32_t i = 0; i < g.nodes_.size(); ++i)
+      if (g.nodes_[i].context) order.u32(i).u32(g.nodes_[i].context);
+  }
+  g.order_key_ = order.done();
   // The roots hang off the picture, so that the frame key (the picture's hash) covers every byte a root can carry: the
   // picture is display-linear per pixel; an output root is on a node of an output kind (stage 7, an output encode)
   // whose only input is the picture; a cache write is on such a node whose kind declares the frame cache's layout

@@ -31,6 +31,11 @@ struct Submission {
     uint64_t doneAtCommit = 0;   // the latest serial seen complete when it was committed
     std::vector<std::pair<double, double>> times;  // per commit: GPU start and end, host seconds (0: not reported)
     std::vector<uint32_t> stampCommits;            // per timestamp: the commit it ends
+    // Per commit, whether it is of structure builds (empty: none is), on Metal's older queue. Such a command buffer's
+    // start is when it begins to wait for its turn, some 50 us before the end of what it waits for (the mini's M2 Pro),
+    // so it says nothing here. Its wait does not run out silently either: the command buffer then ends in an error.
+    std::vector<uint8_t> built;
+    bool builds(size_t commit) const { return commit < built.size() && built[commit]; }
     bool complete = false;                         // its commit feedback is all in
 };
 
@@ -52,7 +57,8 @@ inline std::optional<std::vector<bool>> refused(const Submission& s, const std::
     if (!(lastEnd > 0 && lastEnd - s.committedAt < kQueuedWaitHolds))
         for (const Submission* x : later) {
             if (!x->complete) return std::nullopt;
-            for (const auto& t : x->times) after = t.first > 0 && after > 0 ? std::min(after, t.first) : 0.0;
+            for (size_t i = 0; i < x->times.size(); ++i)
+                if (const double start = x->times[i].first; !x->builds(i)) after = start > 0 && after > 0 ? std::min(after, start) : 0.0;
         }
     std::vector<bool> out;
     out.reserve(s.stampCommits.size());
@@ -64,10 +70,28 @@ inline std::optional<std::vector<bool>> refused(const Submission& s, const std::
             else broken = true;
         double laterStart = after;
         for (size_t j = size_t(k) + 1; j < n && !broken && laterStart > 0; ++j)
-            laterStart = s.times[j].first > 0 ? std::min(laterStart, s.times[j].first) : 0.0;
+            if (!s.builds(j)) laterStart = s.times[j].first > 0 ? std::min(laterStart, s.times[j].first) : 0.0;
         out.push_back(broken || laterStart <= 0 || laterStart < endSoFar);  // a start equal to an end is in order
     }
     return out;
 }
+
+// The turns that commits of structure builds take among the Metal 4 queue's (device_mtl.mm, Rays), which waits for each
+// build before it goes on. A wait that ran out, which it does no sooner than kQueuedWaitHolds after it was queued, lets a
+// commit start before the builds that it follows have ended, and nothing else says so.
+struct Turns {
+    double lastBuildEnd = 0;  // of what has completed
+
+    // Whether a submission's commits kept theirs; `built`, per commit. In the order of the submissions, each once.
+    bool kept(double committedAt, const std::vector<std::pair<double, double>>& times, const std::vector<uint8_t>& built) {
+        bool all = true;
+        for (size_t i = 0; i < times.size(); ++i) {
+            const auto [start, end] = times[i];
+            if (built[i]) lastBuildEnd = std::max(lastBuildEnd, end);
+            else if (start - committedAt >= kQueuedWaitHolds && start < lastBuildEnd) all = false;
+        }
+        return all;
+    }
+};
 
 }  // namespace palladion::gpu::detail::brackets

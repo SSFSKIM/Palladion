@@ -1,0 +1,11 @@
+# C7's lock fragment (C1 FD1; owner C7). Format: deps.lock's header.
+# FAAC is compiled from source by cpp/media (its Meson build is not used): one library, LGPL-2.1, no dependencies.
+[[dep]]
+name = "faac-src"
+version = "3.1.1"
+kind = "archive"
+url = "https://github.com/FreewareAdvancedAudio/faac/archive/refs/tags/faac-3.1.1.tar.gz"
+sha256 = "606daf51a3ac15b2a269bc5be2a04cd72e214c2de3864bc5d7dcdc3976083005"
+strip = 1
+prefix_path = false
+env = { PALLADION_FAAC_SOURCE_DIR = "{prefix}" }

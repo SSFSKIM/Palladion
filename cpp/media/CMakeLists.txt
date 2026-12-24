@@ -5,12 +5,33 @@
 # The split (the frame loop plan's R7, granted with conditions by the Phase 1 writer on 2026-12-14): the file and process
 # half is pld_media_io, which links no RHI and no GPU layer; pld_media links it publicly, so its consumers see what they
 # saw before. The frame loop's sinks (pld_loop_sinks, below) link pld_media_io and never pld_media.
-pld_library(pld_media_io SOURCES src/video.cpp src/process.cpp src/mux.cpp src/readback_args.cpp)
+pld_library(pld_media_io SOURCES src/video.cpp src/process.cpp src/mux.cpp src/readback_args.cpp
+  PUBLIC_DEPS pld_ir)
 target_compile_options(pld_media_io PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
+
+# FAAC (deps.d/c7.lock), compiled here from its sources as its documentation gives them, AAC-LC in two channels alone.
+if(NOT IS_DIRECTORY "${PALLADION_ENV_PALLADION_FAAC_SOURCE_DIR}")
+  message(FATAL_ERROR "The dependency install has no faac-src: run tools/bootstrap")
+endif()
+set(_faac "${PALLADION_ENV_PALLADION_FAAC_SOURCE_DIR}")
+set(_faac_sources)
+foreach(_f bitstream blockswitch channels cpu_compute faac filtbank frame huff2 huffdata quantize ratecontrol stereo tns util)
+  list(APPEND _faac_sources "${_faac}/libfaac/${_f}.c")
+endforeach()
+add_library(pld_faac STATIC ${_faac_sources} "${_faac}/common/fft.c" "${_faac}/common/sfb_tables.c")
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+  target_sources(pld_faac PRIVATE "${_faac}/libfaac/quantize_sse.c")
+  target_compile_definitions(pld_faac PRIVATE HAVE_SSE2 HAVE_IMMINTRIN_H)
+endif()
+target_include_directories(pld_faac SYSTEM PUBLIC "${_faac}/include" PRIVATE "${_faac}/common" "${_faac}/libfaac")
+target_compile_definitions(pld_faac PRIVATE COMMON_PREFIX=faac_ PACKAGE="faac" PACKAGE_VERSION="3.1.1" MAX_CHANNELS=2
+  FAAC_ENCODER_SBR=0 FAAC_ENCODER_PS=0 FAAC_ENCODER_DRC=0)
+target_compile_options(pld_faac PRIVATE -O3 -w "-fmacro-prefix-map=${_faac}/=")
+target_link_libraries(pld_faac PUBLIC m)
 
 # Final assembly (C7): encoded chunks joined, the narration mixed once, the captions. No device and no daemon: the
 # native command line links it.
-pld_library(pld_media_assembly SOURCES src/assembly.cpp src/captions.cpp src/loudness.cpp src/sound_work.cpp src/mp4.cpp PUBLIC_DEPS pld_media_io DEPS pld_hevc_repeats)
+pld_library(pld_media_assembly SOURCES src/aac.cpp src/assembly.cpp src/captions.cpp src/loudness.cpp src/sound_work.cpp src/mp4.cpp PUBLIC_DEPS pld_media_io DEPS pld_hevc_repeats pld_faac)
 target_compile_options(pld_media_assembly PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 
 # Media in (C7 D10): which frame of a locked clip is shown when, what its planes mean, and reading them. No device.
@@ -49,7 +70,8 @@ endif()
 
 # HEVC repeat pictures (C12 N4): a bitstream library alone, without a device, an encoder or a file. Its test decodes with
 # the pinned ffmpeg; pld-hevc-repeats rewrites a file, times the writer and counts its allocations.
-pld_library(pld_hevc_repeats SOURCES src/hevc_repeats.cpp src/hevc_skip.cpp src/hevc_strips.cpp src/hevc_syntax.cpp)
+pld_library(pld_hevc_repeats SOURCES src/hevc_messages.cpp src/hevc_repeats.cpp src/hevc_skip.cpp src/hevc_strips.cpp
+  src/hevc_syntax.cpp PUBLIC_DEPS pld_ir)
 target_compile_options(pld_hevc_repeats PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 pld_test(pld_hevc_repeats_test SOURCES tests/hevc_repeats_test.cpp DEPS pld_hevc_repeats)
 target_compile_definitions(pld_hevc_repeats_test PRIVATE

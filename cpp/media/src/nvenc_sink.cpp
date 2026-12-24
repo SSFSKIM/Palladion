@@ -5,6 +5,7 @@
 #include "convert.h"
 #include "output.h"
 #include "palladion/media/sink.h"
+#include "quantizer.h"
 
 #include <ffnvcodec/dynlink_loader.h>
 
@@ -222,7 +223,9 @@ private:
         c.gopLength = gop;
         c.frameIntervalP = 1;  // I and P only: frames leave in presentation order
         c.rcParams.rateControlMode = NV_ENC_PARAMS_RC_CONSTQP;
-        c.rcParams.constQP = {o_.qp, o_.qp, o_.qp};
+        const Quantizer q = quantizer(o_.qp, f);
+        c.rcParams.constQP = {q.qp, q.qp, q.qp};
+        c.rcParams.cbQPIndexOffset = c.rcParams.crQPIndexOffset = q.chroma;
         c.rcParams.enableLookahead = 0;
         auto& h = c.encodeCodecConfig.hevcConfig;
         h.idrPeriod = gop;
@@ -230,16 +233,17 @@ private:
         h.chromaFormatIDC = 1;
         h.inputBitDepth = NV_ENC_BIT_DEPTH_8;
         h.outputBitDepth = ten ? NV_ENC_BIT_DEPTH_10 : NV_ENC_BIT_DEPTH_8;
+        const ColourTags& tags = videoTags(f.output);
         auto& v = h.hevcVUIParameters;
         v.videoSignalTypePresentFlag = 1;
         v.videoFormat = NV_ENC_VUI_VIDEO_FORMAT_UNSPECIFIED;
-        v.videoFullRangeFlag = kVideoTags.fullRange ? 1 : 0;
+        v.videoFullRangeFlag = tags.fullRange ? 1 : 0;
         v.colourDescriptionPresentFlag = 1;
-        v.colourPrimaries = NV_ENC_VUI_COLOR_PRIMARIES(kVideoTags.primaries);
-        v.transferCharacteristics = NV_ENC_VUI_TRANSFER_CHARACTERISTIC(kVideoTags.transfer);
-        v.colourMatrix = NV_ENC_VUI_MATRIX_COEFFS(kVideoTags.matrix);
+        v.colourPrimaries = NV_ENC_VUI_COLOR_PRIMARIES(tags.primaries);
+        v.transferCharacteristics = NV_ENC_VUI_TRANSFER_CHARACTERISTIC(tags.transfer);
+        v.colourMatrix = NV_ENC_VUI_MATRIX_COEFFS(tags.matrix);
         v.chromaSampleLocationFlag = 1;
-        v.chromaSampleLocationTop = v.chromaSampleLocationBot = kVideoTags.chromaLocation;
+        v.chromaSampleLocationTop = v.chromaSampleLocationBot = tags.chromaLocation;
         NV_ENC_INITIALIZE_PARAMS ip{NV_ENC_INITIALIZE_PARAMS_VER};
         ip.encodeGUID = codec;
         ip.presetGUID = preset;

@@ -604,7 +604,16 @@ TEST(Kinds, ADeclarationThatIsNotWellFormedIsNotRegistered) {
   k.identity = NodeKind::Identity{[](std::span<const Value>) { return true; }, 0};
   EXPECT_FALSE(r.add_kind(k, &error)) << "an identity reading a list";
   EXPECT_NE(error.find("identity"), std::string::npos) << error;
+  k.inputs[0].list = false, k.inputs[0].other_contexts = true;
+  EXPECT_FALSE(r.add_kind(k, &error)) << "an identity reading a whole picture";
+  EXPECT_NE(error.find("identity"), std::string::npos) << error;
   k.identity.reset();
+  EXPECT_TRUE(well_formed(k, &error)) << error;
+  k.inputs[0].ids_reads = IdsRead::First;
+  EXPECT_FALSE(r.add_kind(k, &error)) << "whole pictures, and which elements' ids";
+  k.inputs[0].ids_reads = IdsRead::All, k.inputs[0].other_frames = true;
+  EXPECT_FALSE(r.add_kind(k, &error)) << "whole pictures, and other frames";
+  k.inputs[0].other_contexts = k.inputs[0].other_frames = false, k.inputs[0].list = true;
   k.scene_form = SceneForm::Radiance;
   EXPECT_FALSE(r.add_kind(k, &error)) << "a scene form outside stage 3";
 }

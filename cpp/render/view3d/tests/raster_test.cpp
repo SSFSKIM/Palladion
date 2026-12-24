@@ -1,4 +1,5 @@
 // Which frames the forms that read a view's raster take, and that their recordings hold, on the trace device.
+#include "palladion/render/pictures/pictures.h"
 #include "raster_frames.h"
 
 namespace palladion::render::view3d::raster_test {
@@ -39,12 +40,39 @@ TEST_P(RasterOutputs, AnOpaqueFrameOfOneStepIsOneWork) {
   for (FusedOutput o : loop::kFusedOutputs) {
     if (!runs(o)) continue;
     SCOPED_TRACE(loop::name(o));
-    EXPECT_EQ(ran({}, {.form = o}), (Ran{raster(o)}));
-    EXPECT_EQ(ran({.overlay = true}, {.form = o}), (Ran{raster(o), kOverlay}));
-    EXPECT_EQ(ran({.empty = true}, {.form = o}), (Ran{raster(o)}));
-    EXPECT_EQ(ran({.formula = true}, {.form = o}), (Ran{exprnodes::kTapeImplementation, raster(o)}));
-    EXPECT_EQ(ran({}, {.form = o, .width = 1366, .height = 11, .dispatch_ns = 20'000}), (Ran{raster(o)}));
+    const char* const output = outputs_of(o).front();
+    EXPECT_EQ(ran({}, {.form = o, .output = output}), (Ran{raster(o)}));
+    EXPECT_EQ(ran({.overlay = true}, {.form = o, .output = output}), (Ran{raster(o), kOverlay}));
+    EXPECT_EQ(ran({.empty = true}, {.form = o, .output = output}), (Ran{raster(o)}));
+    EXPECT_EQ(ran({.formula = true}, {.form = o, .output = output}), (Ran{exprnodes::kTapeImplementation, raster(o)}));
+    EXPECT_EQ(ran({}, {.form = o, .width = 1366, .height = 11, .dispatch_ns = 20'000, .output = output}), (Ran{raster(o)}));
   }
+}
+
+// A frame's shaders have their pictures from the set that its view reads: between the meshes and the surfaces' images.
+TEST_P(RasterOutputs, WhatIsAskedForBesideTheViewIsFoundBeforeTheImagesOnSurfaces) {
+  const ResourceFn resources = [&](const ir::Hash& h) { return meshes(h); };
+  std::optional<ResolvedPreset> preset;
+  std::shared_ptr<const schema::PresetSettingsT> settings;
+  ASSERT_NO_FATAL_FAILURE(preset_of(trace->device(), *registry(false), {}, {}, preset, &settings));
+  for (const auto& [name, of] : {std::pair{"meshes and images", Scene{.formula = true, .images = true}}, {"images alone", Scene{.empty = true, .formula = true, .images = true}}, {"meshes alone", Scene{}}}) {
+    SCOPED_TRACE(name);
+    const auto also = pictures::request(pictures::Kind::Numbers, {meshes.pattern}, resources);
+    const FrameData f(describe(meshes, of, settings->output_width, settings->output_height), *settings, resources, store, {also});
+    const auto& all = *f.residents();
+    const auto& key = all.key(all.place(f.first_also()));
+    EXPECT_EQ(key.content, meshes.pattern);
+    EXPECT_EQ(key.layout, also.layout);
+  }
+}
+
+// PQ's chroma reads the pixels before a block: a group that shades its own square has none, and two planes would compose
+// nine texels for each four.
+TEST_P(RasterOutputs, PqIsNotComposedWithItsView) {
+  EXPECT_EQ(ran({}, {.form = FusedOutput::PlanesWide, .output = "Rec.709"}), (Ran{raster(FusedOutput::PlanesWide)}));
+  EXPECT_EQ(ran({}, {.form = FusedOutput::PlanesWide, .output = "PQ"}), ran({}, {.form = FusedOutput::PlanesWide, .output = "PQ"}, false));
+  if (runs(FusedOutput::LinearWide))
+    EXPECT_EQ(ran({}, {.form = FusedOutput::LinearWide, .output = "PQ"}), (Ran{view() + ".opaque", loop::name(FusedOutput::LinearWide)}));
 }
 
 TEST_P(RasterOutputs, ItHoldsLessAndDrawsTheSameTriangles) {
@@ -135,7 +163,7 @@ TEST(RasterOutputsRegistry, EachFormStandsForTheOpaqueMemberOfItsPolicy) {
         EXPECT_EQ(f->chain[0].member, std::string(view_implementation(f->classes.at(0), counts)) + ".opaque");
         EXPECT_EQ(check_declared_costs(*snapshot, f->classes[0]), std::vector<std::string>{});
       }
-    EXPECT_EQ(found, 10u);  // the linear planes are Vulkan's alone
+    EXPECT_EQ(found, 13u);  // the linear planes are Vulkan's alone
   }
 }
 

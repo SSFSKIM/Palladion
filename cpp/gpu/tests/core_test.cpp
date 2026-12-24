@@ -12693,6 +12693,52 @@ TEST(FramePool, LittleLeftIsASixteenthOfTheHeapAndNoLessThanWhatTheSystemSays) {
     EXPECT_EQ(saidAt(said, "critical"), 2u) << "in the log: " << said;
 }
 
+// What an owner reckons new frames with (Budget::bound): the frame budget's limit, or less while the system leaves the
+// process little. The reclaim step that reads the budget says what it left, and a frame that waits is called with the
+// room there to see. The other budgets, and the frame budget's children, go by their limits.
+TEST(FramePool, AnOwnerReadsWhatNewFramesAreHeldTo) {
+    DeviceOptions o;
+    o.budgets.frame = 64 * MiB;
+    uint64_t seen = 0;  // before the device, whose end may call a waiter still registered
+    Fixture f(DeviceClass::VulkanCore, o);
+    Budget& frames = f.d().frameBudget();
+    Budget* child = frames.child("edits", 32 * MiB);
+    EXPECT_EQ(frames.bound(), 64 * MiB);
+    EXPECT_EQ(f.d().reclaim().frameBound, 64 * MiB);
+    auto open = f.admit(8 * MiB);
+    ASSERT_TRUE(open);
+    f.t->memoryBudget(f.t->budgetedBytes() - 1 * MiB);
+    EXPECT_EQ(frames.bound(), 64 * MiB) << "changed between two readings";
+    const Reclaimed fell = f.d().reclaim();
+    EXPECT_EQ(fell.frameBound, 7 * MiB);
+    EXPECT_EQ(frames.bound(), 7 * MiB);
+    EXPECT_EQ(frames.bound(), f.t->framePool().bound);
+    EXPECT_EQ(frames.limit(), 64 * MiB);
+    EXPECT_EQ(child->bound(), 32 * MiB);
+    EXPECT_EQ(f.d().residentBudget().bound(), f.d().residentBudget().limit());
+    // The room an owner reckons with the limit is not there: the frame waits, and is called as the bound rises.
+    Reservation r;
+    r.scratch = 8 * MiB;
+    const Admission waiting = f.d().admit(frames, r);
+    ASSERT_FALSE(waiting.frame);
+    ASSERT_TRUE(waiting.refused.waits()) << waiting.what;
+    ASSERT_TRUE(frames.whenRoom(waiting.refused.ticket(), [&] { seen = frames.bound(); }));
+    ASSERT_EQ(seen, 0u);
+    f.t->memoryBudget(f.t->budgetedBytes() + 16 * MiB);
+    const Reclaimed rose = f.d().reclaim();
+    EXPECT_EQ(rose.frameBound, 24 * MiB);
+    EXPECT_EQ(seen, 24 * MiB) << "called before the new bound could be read, or not at all";
+    EXPECT_TRUE(f.admit(8 * MiB));
+    // An owner's lower limit is the smaller then.
+    frames.setLimit(16 * MiB);
+    EXPECT_EQ(frames.bound(), 16 * MiB);
+    frames.setLimit(64 * MiB);
+    EXPECT_EQ(frames.bound(), 24 * MiB);
+    f.t->memoryBudget(1024 * MiB);
+    EXPECT_EQ(f.d().reclaim().frameBound, 64 * MiB);
+    EXPECT_EQ(frames.bound(), 64 * MiB);
+}
+
 // The system's budget (VK_EXT_memory_budget) as each reclaim step reads it. Once it is less than the process holds,
 // everything idle goes and new frames are held to what is left; more of it back, and the frame that waits is called;
 // enough for the limit, and the limit holds again. No frame in flight loses memory.
@@ -14454,6 +14500,91 @@ TEST(Frame, AStreamSlotBindsToTheFramesRegionOfItsKeyInEveryGraph) {
     ASSERT_EQ(bigger.size(), 1024u);
     EXPECT_NE(bigger.data(), region.data());
     EXPECT_EQ(f.t->bytes(*r1, s).data(), region.data());
+}
+
+// A slot written as it is recorded (SlotDecl::recorded): two rows of a table read by two passes, in a segment of its
+// own, then a pass in a second segment.
+PassGraph tableGraph(bool recorded, uint32_t& table, uint64_t bytes = 512) {
+    Builder g;
+    table = g.stream(bytes, 7);
+    g.slot(table).recorded = recorded;
+    const uint32_t out = g.scratch(256, 1);
+    g.compute({{table, R, kStageCompute}, {out, W, kStageCompute}});
+    g.compute({{table, R, kStageCompute}, {out, RW, kStageCompute}});
+    g.compute({{out, RW, kStageCompute}});
+    g.lists({0, 2}).segments({0, 1});
+    return g.build();
+}
+
+// A retry is recorded while a segment of the recording it replaces is still in flight, and writes other addresses: the
+// segment in flight reads its own. The control binds the frame's one region of the key, as a slot without the flag does:
+// the retry's bytes are then what the first one's GPU reads.
+TEST(Frame, WhatIsWrittenAsItIsRecordedIsItsRecordingsAlone) {
+    for (const bool recorded : {true, false}) {
+        SCOPED_TRACE(recorded ? "of its recording" : "control: the frame's region");
+        Fixture f;
+        auto frame = f.admit(8 * KiB, 2 * KiB);
+        uint32_t table = 0;
+        const PassGraph g = tableGraph(recorded, table);
+        const auto rows = [&](Recording& r, uint8_t value) {  // the first list's two passes, each writing its row
+            for (uint32_t p = 0; p < 2; ++p) {
+                PassEncoder* e = r.list(0)->compute(p);
+                ASSERT_TRUE(e) << r.refusal();
+                std::span<std::byte> all = e->stream(0);
+                EXPECT_EQ(all.empty(), !recorded);
+                if (!recorded) all = frame->stream(7, 512).bytes;
+                ASSERT_EQ(all.size(), 512u);
+                std::memset(all.data() + 256 * p, value + int(p), 256);
+                EXPECT_TRUE(e->stream(1).empty()) << "a scratch slot is no table";
+                e->end();
+                EXPECT_TRUE(e->stream(0).empty()) << "the pass has ended";
+            }
+            ASSERT_TRUE(r.list(0)->end());
+        };
+        if (!recorded) ASSERT_EQ(frame->stream(7, 512).bytes.size(), 512u);
+        auto first = f.d().record(frame, g);
+        ASSERT_EQ(first->state(), RecordingState::Recording) << first->refusal();
+        rows(*first, 0x11);
+        ASSERT_NE(f.submit(first, 0), 0u);
+        first->drop();  // the retry's cause; its segment 0 is on the GPU
+        auto retry = f.d().record(frame, g);
+        ASSERT_EQ(retry->state(), RecordingState::Recording) << retry->refusal();
+        rows(*retry, 0x22);
+        EXPECT_EQ(uint8_t(f.t->bytes(*first, table)[0]), recorded ? 0x11 : 0x22);
+        EXPECT_EQ(uint8_t(f.t->bytes(*first, table)[256]), recorded ? 0x12 : 0x23);
+        EXPECT_EQ(uint8_t(f.t->bytes(*retry, table)[256]), 0x23);
+        EXPECT_EQ(f.d().errorCount(), 0u);
+        f.t->completeAll();
+        retry->drop();
+        EXPECT_EQ(frame->used(), recorded ? 0u : 512u) << "a table goes back with its recording";
+    }
+}
+
+// The rules on the flag are met by every graph, one whose shape without it was recorded before included (validate's
+// answer is remembered by shape), and the poison fills the slot, whose contents are dead when it is bound.
+TEST(Frame, WhatIsWrittenAsItIsRecordedIsAStreamSlotAndPoisoned) {
+    DeviceOptions o;
+    o.poison = true, o.poisonPattern = 0xA5A5A5A5u;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto frame = f.admit(8 * KiB, 2 * KiB);
+    uint32_t table = 0;
+    auto r = f.d().record(frame, tableGraph(true, table));
+    uint32_t v = 0;
+    std::memcpy(&v, f.t->bytes(*r, table).data(), 4);
+    EXPECT_EQ(v, 0xA5A5A5A5u);
+    PassEncoder* e = r->list(0)->compute(0);
+    ASSERT_TRUE(e);
+    EXPECT_NE(e->address(0), 0u);
+    r->drop();
+    EXPECT_TRUE(e->stream(0).empty()) << "the recording has stopped";
+    Builder g;
+    const uint32_t s = g.scratch();
+    g.compute({{s, W, kStageCompute}});
+    EXPECT_NE(f.d().record(frame, g.build())->state(), RecordingState::Refused);
+    g.slot(s).recorded = true;
+    auto refused = f.d().record(frame, g.build());
+    EXPECT_EQ(refused->state(), RecordingState::Refused);
+    EXPECT_NE(refused->refusal().find("written as it is recorded"), std::string::npos) << refused->refusal();
 }
 
 TEST(Frame, AKeptSlotSurvivesItsGraphAndNothingElseDoes) {
@@ -16759,7 +16890,12 @@ TEST(Budget, AfterItsGrowthAGraphAndItsStreamRegionsChargeNothing) {
             Builder g;
             const uint32_t rb = g.readback(bytes());
             g.fill(rb);
-            for (uint32_t s = 0, n = pick(4); s < n; ++s) g.copy(g.stream(bytes(), 100 + s), rb);
+            for (uint32_t s = 0, n = pick(4); s < n; ++s) {
+                const uint32_t x = g.stream(bytes(), 100 + s);
+                // One in three is written as it is recorded: placed anew for this recording, whatever region its key has.
+                g.slot(x).recorded = !pick(3);
+                g.copy(x, rb);
+            }
             for (uint32_t s = 0, n = 1 + pick(4); s < n; ++s) {
                 const uint32_t x = g.scratch(bytes(), 1000 + pick(1u << 20) * 8 + s);
                 g.slot(x).kept = !pick(2);
@@ -16773,7 +16909,7 @@ TEST(Budget, AfterItsGrowthAGraphAndItsStreamRegionsChargeNothing) {
             ASSERT_EQ(frame->grow(now, {}), Grow::Granted);
             grown += more > 0;
             for (const SlotDecl& d : now.slots)
-                if (d.memory == Memory::Stream && d.kind == SlotKind::Bytes) {
+                if (d.memory == Memory::Stream && d.kind == SlotKind::Bytes && !d.recorded) {
                     moved += round > 0;
                     ASSERT_FALSE(frame->stream(d.key, d.bytes).bytes.empty());
                 }

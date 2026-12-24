@@ -246,7 +246,7 @@ fn a_stroke_that_no_width_can_say_is_an_outline() {
         <path id="squeezed" d="M10,10H50" fill="none" stroke="red" stroke-width="4" transform="scale(1 0.5)"/>
         <path id="dashed" d="M10,10H50" fill="none" stroke="red" stroke-width="4" stroke-dasharray="5 5"/>"#,
     );
-    let ink = |id| draw(&doc, &l, id).ink;
+    let ink = |id| draw(&doc, &l, id).ink.clone();
     assert!(matches!(ink("plain"), Ink::Stroke { width: 4.0, .. }));
     assert!(matches!((ink("squeezed"), ink("dashed")), (Ink::Fill(_), Ink::Fill(_))));
     assert_eq!(draw(&doc, &l, "dashed").outline.bounding_box().height(), 4.0);

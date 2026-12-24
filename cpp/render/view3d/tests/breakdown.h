@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "palladion/graph/instance.h"
+#include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/exprnodes/form.h"
 #include "palladion/render/view3d/view.h"
 
@@ -109,6 +110,7 @@ inline std::string suffix(Proxy p) { return p == Proxy::Pixel ? ".pixel" : ".emp
 
 inline void register_proxy(graph::Registry& r, Proxy proxy) {
   exprnodes::ensure_streams_form(r);
+  coverage2d::ensure_layer_form(r);
   graph::Registry source = r;
   register_view3d(source, ViewStorage::Recyclable);
   for (const auto& item : source.implementations()) {

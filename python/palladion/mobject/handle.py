@@ -53,6 +53,7 @@ from palladion.core.nodes import Morph, _Path2D
 
 from . import in_frame
 from . import manim_math as mm
+from .effects import EffectsMixin
 from .membership import linked
 from .placement import Placement
 from . import stepping as _stepping
@@ -63,7 +64,7 @@ _IN_CALL = False  # this module's hint that a stepped bake's call is active (`st
 _stepping.register(globals())
 
 
-class Mobject(Placement, StyleMixin):
+class Mobject(Placement, StyleMixin, EffectsMixin):
     """A handle standing for one node; `Mobject(node)` wraps a core node.
 
     A wrapped node's geometry is the build's: Python edits its transform (a shift
@@ -145,7 +146,7 @@ class Mobject(Placement, StyleMixin):
             call.refuse_edit(self, "visible")
         guard_family(self)  # a base edit: refused once the timeline has taken the family, before it changes
         if self.node is not None:
-            self.node.visible = base
+            self.node.visible, self.node.waits = base, False
         for m in self._submobjects if self.node is None else ():
             m.visible = value
         self._visible = value
@@ -477,6 +478,23 @@ class Mobject(Placement, StyleMixin):
 
     def _hand_over(self) -> None:
         """Settles, before the scene is compiled, what this handle left until needed."""
+
+    # A number of its node's that is neither paint nor place (a layer's opacity), through one pair of names whichever way
+    # it is read or set: as the script stands, in a view (`animate._View`), and in a baked call.
+    def _get_number(self, name: str):
+        if _IN_CALL and (call := CALL.get()) is not None:
+            return call.number(self, name)
+        return self.node.base(name)
+
+    def _set_number(self, name: str, value) -> None:
+        from .style import _one_value
+
+        value = _one_value(value, name)
+        if _IN_CALL and (call := CALL.get()) is not None:
+            call.set_number(self, name, value)
+            return
+        _guard_edit(self)
+        setattr(self.node, name, value)
 
     def _own_depths(self) -> np.ndarray:
         """The depths of the points this handle's node draws, in the node's coordinates
@@ -1050,7 +1068,7 @@ _NOT_RECORDED = {
 }
 # Manim's attribute forms (a property assignment): the call `.animate` records for it, as the
 # setter makes it (the setters of the paint's opacity and width reach the handle alone).
-_RECORDED_AS = {"color": "set_color(...)", "fill_color": "set_fill(...)", "stroke_color": "set_stroke(...)",
+_RECORDED_AS = {"setattr": "set(name=...)", "color": "set_color(...)", "fill_color": "set_fill(...)", "stroke_color": "set_stroke(...)",
                 "fill_opacity": "set_fill(opacity=..., family=False)",
                 "stroke_opacity": "set_stroke(opacity=..., family=False)",
                 "stroke_width": "set_stroke(width=..., family=False)",
@@ -1110,7 +1128,9 @@ def _without(members: list, mobjects) -> list:
 
 def _walk(m: Mobject, out: list) -> None:
     if m.node is not None:
+        out += m.__dict__.get("_laid_under", ())  # what is drawn beside it: a shadow, a blurred picture of it
         out.append(m.node)
+        out += m.__dict__.get("_laid_over", ())
     if not m._owns_members():
         for s in m._submobjects:
             _walk(s, out)
@@ -1137,5 +1157,11 @@ def family_nodes(mobjects, what: str) -> list[Node]:
     return kept[::-1]
 
 
-__all__ = ["Mobject", "family_nodes", "is_taken", "is_view", "read_only", "read_only_by", "read_only_node", "take", "take_with",
+def own_nodes(mobjects, what: str) -> list[Node]:
+    """`family_nodes` without what the objects cast (`effects`), which follows them by itself: what a map moves, and what
+    says how an object is ordered."""
+    return [n for n in family_nodes(mobjects, what) if n.casts is None]
+
+
+__all__ = ["Mobject", "family_nodes", "own_nodes", "is_taken", "is_view", "read_only", "read_only_by", "read_only_node", "take", "take_with",
            "settling"]

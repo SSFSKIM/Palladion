@@ -14,11 +14,11 @@ TEST(Submission, OldFootprintRestoredAndDistantDrawSkippedOnlyAfterInitializatio
   for (float x : {-.8f, -.7f, .8f}) {
     scene::Draw3 draw;
     draw.model.push_back(eye);
-    draw.model.back()[12] = x;
+    draw.model.back().at[0] = x;
     if (x == -.8f) {
       for (float k : {-.5f, -.6f}) {
         draw.model.push_back(eye);
-        draw.model.back()[12] = k;
+        draw.model.back().at[0] = k;
       }
     }
     b.draw3(draw);
@@ -29,8 +29,8 @@ TEST(Submission, OldFootprintRestoredAndDistantDrawSkippedOnlyAfterInitializatio
   s.output_width = s.output_height = 512;
   s.shutter_steps = 3;
   auto clip = [&](std::size_t i, U k) {
-    const auto& model = d->scene3->draws[i].model;
-    return model.at(model.size() == 1 ? 0 : k);
+    const auto& model = d->scene3->draw(U(i)).model;
+    return seen_from(model.at(model.size() == 1 ? 0 : k), {});
   };
   auto lookup = [&](const ir::Hash&) { return &mesh; };
   MeshSchedule motion(*d, s, lookup, clip, true);

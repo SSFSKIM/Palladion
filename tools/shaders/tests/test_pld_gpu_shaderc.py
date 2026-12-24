@@ -138,6 +138,17 @@ def test_a_structures_handle_is_an_address_and_moves_the_metal_buffers_after_it(
     assert "OpConvertUToAccelerationStructureKHR" in spv and "DescriptorSet" not in spv
 
 
+def test_a_ray_query_is_whole_in_metal(tmp_path):
+    """What Slang's Metal text lacks for one: RayDesc's definition, and the flag that ends a query at its first hit."""
+    out, _ = gpu_compile(tmp_path, RAYS)
+    text = (out / "mod.metal").read_text()
+    kind = re.search(r"thread (RayDesc\w*) ", text).group(1)
+    assert f"struct {kind}\n" in text
+    helper = text[text.index("_slang_ray_flags_to_intersection_params(uint flags)"):text.index("return params;")]
+    assert "if (flags & 0x04)" in helper and "params.accept_any_intersection(true);" in helper
+    assert shaderc.patch_ray_flags(text, "mod") == text  # already there: a later Slang's own is left alone
+
+
 def test_render_entries_have_stages_and_one_pushed_block(tmp_path):
     _, cpp = gpu_compile(tmp_path, DRAW, name="draw")
     assert entries_of(cpp) == [("vsMain", "Vertex", (1, 1, 1), 0, 1, 32), ("fsMain", "Fragment", (1, 1, 1), 0, 1, 32)]

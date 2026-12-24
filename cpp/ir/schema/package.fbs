@@ -34,7 +34,8 @@ enum PropertyId : ushort {
   Rotation = 1,       // 4: unit quaternion x, y, z, w
   Angle = 2,          // 1: radians about local +Z, after Rotation (2D rotation that may exceed a turn)
   Scale = 3,          // 3
-  Opacity = 4,        // 1: multiplies the subtree's alpha
+  Opacity = 4,        // 1: multiplies the subtree's alpha: of each draw in it, or of the picture of a group in it that
+                      // blends among itself alone (Node.isolate), which its own and what is above it then fades whole
   Visible = 5,        // 1: 0 hides the subtree, any other value shows it
   ZIndex = 6,         // 1: 2D paint order among siblings; ties go by PaintRank, then node order
   FillColor = 7,      // 3: sRGB-encoded, display-referred 2D colour
@@ -91,6 +92,8 @@ enum PropertyId : ushort {
                       // draw by itself and lets what they cover through. Inherited by nothing. Base 1, clamped to [0, 1].
   BlurSigma = 40,     // 2: of a SoftPicture, the standard deviations of its Gaussian along x and y of its source's own
                       // space. 0 blurs nothing along that axis; below 0 counts as 0.
+  ShaderElement = 41, // 4: of a ShaderValue, the numbers it gives; those past its `size` are not read
+  ShaderReach = 42,   // 1: of a Shader that is a FrameFilter, how far from a pixel it reads, in its `reach_unit`
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -500,11 +503,82 @@ table SoftPicture {
 }
 
 /// An image as a paint: it fills (0, 0) to (1, 1) of its own space upright, its first row along y = 1. PaintUse.place and
-/// unit act as on a gradient. Past its edge its outermost pixels go on.
+/// unit act as on a gradient. Before them its own Translation, turn about z (Angle) and Scale act, x and y alone, so that
+/// it slides, turns and grows as anything else does; the other transform properties are not read.
 table ImagePaint {
   data:ResourceRef (id: 0);  // an ImageData
   pixelated:bool (id: 1);    // its pixels are squares, not smoothed
   tinted:bool (id: 2);       // the user's own colour, times the image's alpha
+  /// What lies past its edges across and along: its outermost pixels (Pad), itself again, or itself mirrored.
+  wrap_u:Spread (id: 3);
+  wrap_v:Spread (id: 4);
+}
+
+/// Where the engine calls a shader of the package: each is an interface of the module authors import (palladion.shader,
+/// shaders/package/). A point the reader does not know is refused by name.
+enum ShaderPoint : ubyte {
+  DataTexel = 0,    // IDataTexel: it makes a texture, which other shaders read
+  FrameEffect = 1,  // IFrameEffect: the whole frame, each pixel from its own colour
+  FrameFilter = 2,  // IFrameFilter: the same from the pixels round it too, as far as its reach
+}
+
+/// What the texture of a DataTexel holds at each texel. Its Texel type is the one with as many components, of floats or
+/// of unsigned integers. A half is stored rounded to the nearest, ties to even.
+enum TexelFormat : ubyte { Half = 0, Half2 = 1, Half4 = 2, Float = 3, Float2 = 4, Float4 = 5, Uint = 6, Uint2 = 7, Uint4 = 8 }
+
+/// What a sampler gives past a texture's edge.
+enum TextureWrap : ubyte { Clamp = 0, Repeat = 1, Mirror = 2 }
+
+/// What a reach is measured in: the frame's units (Composition.frame_size), so that a film looks alike at every size it
+/// is drawn at, or pixels of whatever size is drawn.
+enum ReachUnit : ubyte { Frame = 0, Pixel = 1 }
+
+/// The texture a field of a shader's Params reads: an image, or what a DataTexel Shader node makes; one of the two.
+/// Whether an image holds colours or numbers is the field's own mark, so it is in the source.
+table ShaderTexture {
+  field:string (id: 0);
+  image:ResourceRef (id: 1);      // an ImageData
+  node:uint = 4294967295 (id: 2);
+}
+
+/// The sampler a field of a shader's Params holds.
+table ShaderSampler {
+  field:string (id: 0);
+  smooth:bool = true (id: 1);  // a mean of the texels round a point, not the nearest one
+  wrap_u:TextureWrap (id: 2);
+  wrap_v:TextureWrap (id: 3);
+}
+
+/// A shader the package brings with it, with the values it is called with: the type `type_name` of `source`. It is a
+/// definition as a gradient is: it draws nothing of its own, and only what names it uses it (Composition.effects; a field of
+/// another shader). Its ShaderValue children give the fields of the type's Params that are numbers.
+///
+/// Visible, its own alone: where it is 0 a FrameEffect or a FrameFilter is left out of the frame, as one that would change
+/// nothing should be, since every frame that holds it has a key of its own.
+///
+/// Its values are those at the frame's own instant, whatever the shutter.
+table Shader {
+  /// On the wire an effect may be a FrameEffect though its type is an IFrameFilter: the build reads the type.
+  point:ShaderPoint (id: 0);
+  source:ResourceRef (id: 1);  // a ShaderSource
+  type_name:string (id: 2);
+  textures:[ShaderTexture] (id: 3);  // by field, unique
+  samplers:[ShaderSampler] (id: 4);  // by field, unique
+  /// A DataTexel's texture: its format, and its size in texels; else unread and 0.
+  format:TexelFormat (id: 5);
+  width:uint (id: 6);
+  height:uint (id: 7);
+  reach_unit:ReachUnit (id: 8);  // ShaderReach's
+}
+
+/// The value of a field of a shader's Params, or of one element of a field that is a matrix or an array: `m[element]`, a
+/// row of a matrix; the rows of an array of matrices follow one another. A child of its Shader. ShaderElement holds it, in
+/// `size` numbers, 1 to 4, which is how many the field's type has. An integer takes the nearest, a bool whether it is
+/// not 0. A field marked as a colour takes the sRGB-encoded values, as every colour of a package but a material's is.
+table ShaderValue {
+  field:string (id: 0);
+  element:uint (id: 1);
+  size:ubyte = 1 (id: 2);
 }
 
 /// What a definition's own coordinates are to its user.
@@ -722,6 +796,24 @@ table SurfaceLines {
   width:double (id: 4);    // frame units, as StrokeWidth
 }
 
+/// What an image is on a surface. Color multiplies BaseColor, MetalRoughness Roughness by its green and Metalness by its
+/// blue, Emission multiplies Emission; all three are at 1 where the image alone should count. Color and Emission are
+/// colours; the others hold numbers. Normal leans the normal: 2 rgb - 1, along the tangent, across it (MeshData.tangents)
+/// and along the normal. Occlusion holds, in its red, the share of the light from all sides that arrives. Cut is an
+/// opacity, its alpha: the surface is there where that is at least Surface.cut.
+enum SurfaceMapKind : ubyte { Color = 0, MetalRoughness = 1, Normal = 2, Occlusion = 3, Emission = 4, Cut = 5 }
+
+/// An image on a surface: a paint in the plane of the surface's own coordinates, (u, v) with v upwards, so an ImagePaint
+/// whose place is not stated lies upright over (0, 0) to (1, 1). A ParametricSurface has u and v from 0 to 1 over its
+/// domain; a mesh those it brings. Its unit is User, and it is not tinted.
+table SurfaceMap {
+  kind:SurfaceMapKind (id: 0);
+  paint:PaintUse (id: 1);
+  uv_set:ubyte (id: 2);         // of a mesh: 0 for uvs, 1 for uvs2
+  strength:double = 1 (id: 3);  // of Normal, how far it leans; of Occlusion, how much of it counts. Else 1
+  alpha:bool (id: 4);           // of Color: its alpha is the surface's, times Opacity; else it is not read
+}
+
 /// A lit 3D surface; its material is its properties (BaseColor, Metalness, ...).
 table Surface {
   source:SurfaceSource (id: 1);
@@ -730,6 +822,8 @@ table Surface {
   lines:SurfaceLines (id: 4);
   /// Throws a shadow. Display-referred content neither throws nor takes one, whatever it says.
   casts_shadows:bool = true (id: 5);
+  maps:[SurfaceMap] (id: 6);          // by kind, one at most of each; a Color not beside color_by
+  cut:double (id: 7);                 // of a Cut map, over 0 and at most 1; else 0
 }
 
 enum Projection : ubyte { Perspective = 0, Orthographic = 1 }
@@ -796,6 +890,69 @@ table Light {
   area:double (id: 8);
 }
 
+/// How the values of two samples of a Column mix, x the earlier's, y the later's and w the way between them, and what
+/// they are to whoever reads them.
+enum ColumnKind : ubyte {
+  Number = 0,  // width 1 to 4: x + (y - x) w
+  Place = 1,   // width 2 or 3, in the coordinates of its user: as a Number
+  Turn = 2,    // width 4, a quaternion x, y, z, w, made of length 1 as it is read: y or -y, whichever has a dot product with x
+               // that is not negative, mixed as a Number and divided by its length
+  Color = 3,   // width 3 or 4, sRGB-encoded with straight alpha, as 2D colours are: as a Number, in the encoded values
+  Light = 4,   // width 3 or 4, linear light, as a material's colours are: as a Number; with an alpha, the colours times their
+               // alphas are mixed and divided by the mixed alpha, and where that is 0 it is x's colour
+  Whole = 5,   // width 1 to 4: x. Which of several shapes, whether it is shown, a category
+}
+enum ColumnSource : ubyte { Constant = 0, Sampled = 1, Formula = 2 }
+
+/// A value of each row of a Table.
+table Column {
+  name:string (id: 0);            // unique in its table, not empty
+  kind:ColumnKind (id: 1);
+  width:ubyte = 1 (id: 2);
+  source:ColumnSource (id: 3);
+  data:ResourceRef (id: 4);       // Constant: a ColumnData of rows * width values
+  formula:ExprRef (id: 5);        // Formula: `width` outputs, of Param 0 the row and Param 1 the author's number of it. It is
+                                  // worked out at each instant; its reads are not captured
+  /// Of a Sampled Number, Place or Turn: the Sampled Number column of this table that holds its change per second along the
+  /// samples, as wide as it is, a Turn's 3 wide, the angular velocity about the axes that the turn is given in. The mix is
+  /// then the cubic Hermite through the two values with these slopes (a Turn's is (velocity, 0) q / 2, y's with the sign that
+  /// y was given, and the result is divided by its length).
+  rate:uint = 4294967295 (id: 6);
+}
+
+/// Samples of a Table's Sampled columns that follow one another and have the same rows. The entries of a Table go on
+/// from one another; a new one begins where the rows change, and elsewhere as loading wants it, which changes no frame.
+table TableSamples {
+  rows:ResourceRef (id: 0);       // a RowList: the rows that are there, ascending; absent: all
+  values:[ResourceRef] (id: 1);   // a ColumnData for each Sampled column in their order: `count` samples one after another, each
+                                  // with a value for every row that is there
+  count:uint = 1 (id: 2);
+}
+
+/// Many of one kind under one record: `rows` rows, each with a value in every column. A definition, as a StopList is: it
+/// draws nothing, has no box, no place in the paint order, and no transform, opacity or visibility above it reaches it.
+/// Several users may name one, and each says what the columns are to it.
+///
+/// At s seconds along the samples, to the nearest flick, k is the last at or before s; before the first it is the first and
+/// after the last the last. The rows that are there are k's, and a row that is in k + 1 too has the two values mixed by the
+/// column's kind; one that is not keeps k's until the moment of k + 1, when it is gone. Without samples every row is there.
+table Table {
+  rows:uint (id: 0);              // 1 to 2^24: all that there ever are
+  numbers:ResourceRef (id: 1);    // a RowList: the author's number of each row, unique, below 2^24; absent: 0, 1, 2, ...
+  columns:[Column] (id: 2);
+  samples:[TableSamples] (id: 3); // with a Sampled column one at least
+  sample_step:long (id: 4);       // flicks from one sample to the next, over 0 where there are samples
+  sample_time:ExprRef (id: 5);    // one output: seconds along the samples, the first at 0; absent: the scene's time
+}
+
+/// What a Column leaf (expr.fbs) reads, a component of a column. A component of 0xFFFFFFFE is the row itself and one of
+/// 0xFFFFFFFF its author's number, of any column.
+table ColumnRead {
+  table:uint (id: 0);             // the node
+  column:uint (id: 1);
+  component:uint (id: 2);
+}
+
 // Reserved for Phases 2-5 (root I2): tagged slots, empty until their phase.
 table SubdivMesh {}
 table VolumeField {}
@@ -809,6 +966,7 @@ union NodeKind {
   Group, Path2D, Text, Equation, FlexContainer, GridContainer, Surface, Camera, Light,
   SubdivMesh, VolumeField, PointSplatCloud, ImplicitExpr, Sliced4D, SpaceDescriptor, AudioStemNode,
   Tracker, Glyph, GradientStop, StopList, LinearGradient, RadialGradient, SoftPicture, ImagePaint,
+  Shader, ShaderValue, Table,
 }
 
 /// How 2D content sits in the frame. Inherit takes the parent's; a root that
@@ -1317,6 +1475,10 @@ table Composition {
   look:Look (id: 12);
   /// The scene's sound effects, in the order the script adds them.
   sounds:[SoundClip] (id: 13);
+  /// What is done to the whole frame once it is drawn, in this order: Shader nodes, each a FrameEffect or a FrameFilter.
+  effects:[uint] (id: 14);
+  /// What the scene's Column leaves read, by their `index`.
+  column_reads:[ColumnRead] (id: 15);
 }
 
 /// A resource of the package. Its bytes live in the container; `hash` is their
@@ -1503,6 +1665,56 @@ table LayoutTravel {
 /// the surface's area, over the frames that show it, has a lower number and 3% a higher one.
 struct ColorRange { node:uint; low:double; high:double; }
 
+/// What a field of a shader's Params holds.
+enum ShaderFieldType : ubyte { Float = 0, Int = 1, Uint = 2, Bool = 3, Texture = 4, TextureUint = 5, Sampler = 6 }
+
+/// A field of a shader's Params, as the compiler read it.
+table ShaderField {
+  name:string (id: 0);
+  type:ShaderFieldType (id: 1);
+  size:ubyte = 1 (id: 2);    // numbers to an element
+  elements:uint = 1 (id: 3);  // the rows of a matrix, the entries of an array, or their product
+  color:bool (id: 4);        // [Color]
+  range:Vec2 (id: 5);        // [Range(low, high)]: a value is held to it
+  line:uint (id: 6, non_semantic);
+}
+
+enum ShaderTarget : ubyte { Spirv = 0, Metal = 1 }
+
+/// A shader's code inside one of the engine's kernels, named as the engine that builds it names it.
+table ShaderCode {
+  kernel:string (id: 0);
+  target:ShaderTarget (id: 1);
+  /// Of a kernel that holds more of the engine than calls the shader, what of the engine it was compiled with; it runs in
+  /// that engine alone. Absent for one that runs in any.
+  engine:Hash256 (id: 2);
+  code:ResourceRef (id: 3);  // a ShaderBinary
+}
+
+/// What the build makes of a shader's source, one for each source and type the scene's Shader nodes name, in the order
+/// of the first node that names it.
+table BakedShader {
+  source:ResourceRef (id: 0);
+  type_name:string (id: 1);
+  point:ShaderPoint (id: 2);
+  fields:[ShaderField] (id: 3);  // as Params declares them
+  reads:uint (id: 4);            // the type's `reads`, where its point has it
+  codes:[ShaderCode] (id: 5);    // by kernel, then target, then engine
+  /// The most one pixel or texel can take, each loop going round as often as the source allows: operations on one number,
+  /// in additions, and reads of a texture. What a frame's cost is planned with; no pixel depends on it.
+  operations:ulong (id: 6);
+  texture_reads:ulong (id: 7);
+}
+
+/// What compiled the package's shaders. `module` and `compiler` are in every frame key of a frame that a shader draws, as
+/// the module's functions decide its pixels. `generator` is what the engine wrote round each shader and the options it
+/// compiled with: a mistake there is mended by building again, so it is in the render key and in no frame key.
+table ShaderBuild {
+  module:ResourceRef (id: 0);  // a ShaderSource of one file: palladion.shader as the shaders were compiled against it
+  compiler:string (id: 1);
+  generator:Hash256 (id: 2);
+}
+
 /// What the build bakes (FD3): absent in the wire form.
 table Baked {
   solved:[SolvedInterval] (id: 0);   // parallel to Timing.intervals
@@ -1514,6 +1726,8 @@ table Baked {
   layout_travel:[LayoutTravel] (id: 6);  // by node, then start
   trails:[BakedTrail] (id: 7);           // by node, unique, as morphs
   color_ranges:[ColorRange] (id: 8);     // by node, unique
+  shaders:[BakedShader] (id: 9);
+  shader_build:ShaderBuild (id: 10);     // present where `shaders` is
 }
 
 table BuildInfo {

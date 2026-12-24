@@ -49,7 +49,7 @@ from __future__ import annotations
 
 import numbers
 
-from palladion.mobject.handle import family_nodes
+from palladion.mobject.handle import own_nodes
 from palladion.theme import constants as C
 from palladion.timeline.animation import Animation, Change
 
@@ -75,7 +75,7 @@ class SpringTo(HandOver, Animation):
         moves, each with its frame, and the centre read when the spring starts."""
         h = self.mobjects[0]
         where = "" if self.site is None else f" (the SpringTo at {self.site[0]}:{self.site[1]})"
-        if h.node is not None and len(family_nodes([h], "SpringTo")) == 1:
+        if h.node is not None and len(own_nodes([h], "SpringTo")) == 1:
             ((node, _, _, frame),) = D.placed(h, "SpringTo")
             if frame is not D.ROOT:
                 from palladion.mobject.vmobject import VMobject

@@ -1,0 +1,313 @@
+#include "shader_stage.h"
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cmath>
+#include <list>
+#include <map>
+#include <mutex>
+#include <set>
+#include <stdexcept>
+#include <tuple>
+
+#include "palladion/curve/shape_key.h"
+#include "palladion/eval/scene.h"
+#include "palladion/eval/shaders.h"
+#include "palladion/ir/container.h"
+#include "palladion/scene/shaders.h"
+
+namespace palladion::daemon::jobs::detail {
+namespace {
+
+namespace S = palladion::schema;
+namespace W = palladion::shaderc::wire;
+using Reply = std::shared_ptr<const W::ReplyT>;
+
+// The messages' numbers are the schema's (shaderc.fbs).
+static_assert(int(S::ShaderFieldType::Float) == 0 && int(S::ShaderFieldType::Bool) == 3 && int(S::ShaderFieldType::Texture) == 4 &&
+              int(S::ShaderFieldType::TextureUint) == 5 && int(S::ShaderFieldType::Sampler) == 6);
+static_assert(int(S::ShaderPoint::DataTexel) == 0 && int(S::ShaderPoint::FrameEffect) == 1 && int(S::ShaderPoint::FrameFilter) == 2);
+static_assert(int(S::TexelFormat::Half) == 0 && int(S::TexelFormat::Half4) == 2 && int(S::TexelFormat::Float) == 3 && int(S::TexelFormat::Uint) == 6 && int(S::TexelFormat::Uint4) == 8);
+
+std::atomic<std::uint64_t> g_asked{0};
+
+/// The compiler's answer to a request, kept while it is among the latest asked for.
+Reply ask(const W::RequestT& q) {
+  using Key = std::array<std::uint8_t, 32>;
+  static std::mutex m;
+  static std::list<std::pair<Key, Reply>> kept;  // the latest first
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(W::Request::Pack(b, &q));
+  const Key key = curve::sha256(std::span(b.GetBufferPointer(), b.GetSize()));
+  {
+    const std::lock_guard lock(m);
+    for (auto i = kept.begin(); i != kept.end(); ++i)
+      if (i->first == key) {
+        kept.splice(kept.begin(), kept, i);
+        return kept.front().second;
+      }
+  }
+  Reply r = shaderc::Client::shared().ask(q);
+  g_asked.fetch_add(1, std::memory_order_relaxed);
+  if (r->ended != W::Ended::Well) return r;  // a busy machine's fault, it may be
+  const std::lock_guard lock(m);
+  kept.emplace_front(key, r);
+  if (kept.size() > 256) kept.pop_back();
+  return r;
+}
+
+template <class T>
+std::vector<std::uint8_t> packed(const T& t) {
+  flatbuffers::FlatBufferBuilder b;
+  b.ForceDefaults(true);
+  b.Finish(T::TableType::Pack(b, &t));
+  return {b.GetBufferPointer(), b.GetBufferPointer() + b.GetSize()};
+}
+
+bool full(S::TexelFormat f) { return f >= S::TexelFormat::Float && f <= S::TexelFormat::Float4; }
+
+void say(ir::Diagnostics& d, const ir::DiagnosticCode& code, const S::Node& node, std::string text, const std::string& file = {}, std::uint32_t line = 0) {
+  ir::Diagnostic& x = d.add(code, std::move(text));
+  x.node_id = node.id();
+  x.file = file;
+  x.line = line;
+  if (const S::Provenance* p = node.provenance(); file.empty() && p) {
+    x.file = p->file() ? p->file()->str() : "";
+    x.line = p->line();
+  }
+}
+
+/// What went wrong with the compiler itself, if anything did.
+std::string trouble(const Reply& r, const std::string& type, const char* what) {
+  if (r->ended == W::Ended::Well) return {};
+  return "the shader compiler " + std::string(r->ended == W::Ended::OutOfTime ? "ran out of its time" : "crashed twice") + " as it " + what + " \"" + type + "\"";
+}
+
+}  // namespace
+
+std::uint64_t ShaderStage::asked() { return g_asked.load(std::memory_order_relaxed); }
+
+ShaderStage::ShaderStage(ir::PackageBuild& build) {
+  const S::Composition& comp = *build.view().composition();
+  std::set<std::tuple<ir::Hash, std::string, bool, bool>> had;
+  for (std::uint32_t i = 0; i < comp.nodes()->size(); ++i) {
+    const S::Shader* s = comp.nodes()->Get(i)->kind_as_Shader();
+    if (!s) continue;
+    const bool texel = s->point() == S::ShaderPoint::DataTexel;
+    const ir::Hash hash = ir::blake3(build.resource(s->source()->index()));  // two nodes may hold one text twice
+    if (!had.insert({hash, s->type_name()->str(), texel, texel && full(s->format())}).second) continue;
+    Source& x = sources_.emplace_back();
+    x.source = s->source()->index();
+    x.hash = hash;
+    x.type = s->type_name()->str();
+    x.texel = texel;
+    x.full = texel && full(s->format());
+    x.node = i;
+    auto q = std::make_shared<W::RequestT>();
+    q->compile = std::make_unique<W::CompileT>();
+    for (const S::ShaderFile* f : *flatbuffers::GetRoot<S::ShaderSource>(build.resource(x.source).data())->files()) {
+      q->compile->files.push_back(std::make_unique<W::FileT>());
+      q->compile->files.back()->path = f->path()->str();
+      q->compile->files.back()->text = f->text() ? f->text()->str() : "";
+    }
+    x.file = q->compile->files[0]->path;
+    q->compile->type_name = x.type;
+    q->compile->texel = x.texel;
+    q->compile->full = x.full;
+    q->compile->frame_height = comp.frame_size() ? comp.frame_size()->y() : 8;
+    q->compile->metal = true;
+    x.reply = std::async(std::launch::async, [q] { return ask(*q); });
+  }
+}
+
+ShaderStage::~ShaderStage() = default;
+
+bool ShaderStage::write(ir::PackageBuild& build, ir::Diagnostics& d) {
+  if (sources_.empty()) return true;
+  bool ok = true;
+  std::string version;
+  try {
+    for (Source& x : sources_) x.got = x.reply.get();
+    version = shaderc::Client::shared().version();
+  } catch (const std::runtime_error& e) {
+    say(d, ir::code("SHADER_COMPILER"), *build.view().composition()->nodes()->Get(sources_[0].node), e.what());
+    return false;
+  }
+  std::set<std::tuple<ir::Hash, std::string, std::uint32_t, std::string>> told;  // a file is compiled for each type of it
+  for (const Source& x : sources_) {
+    const S::Node& node = *build.view().composition()->nodes()->Get(x.node);
+    if (const std::string t = trouble(x.got, x.type, "compiled"); !t.empty()) {
+      say(d, ir::code("SHADER_COMPILER"), node, t);
+      ok = false;
+      continue;
+    }
+    for (const auto& m : x.got->compiled->messages) {
+      ok = ok && !m->error;
+      if (!told.emplace(x.hash, m->file, m->line, m->text).second) continue;
+      say(d, m->error ? ir::code("SHADER_SOURCE") : ir::code("SHADER_ADVICE"), node, m->text, m->file, m->line);
+    }
+  }
+  if (!ok) return false;
+
+  const auto binary = [&](const W::CodeT& c) {
+    S::ShaderBinaryT b;
+    b.entry = c.entry;
+    b.code = c.code;
+    return build.add_resource(packed(b));
+  };
+  S::ShaderSourceT module;
+  module.files.push_back(std::make_unique<S::ShaderFileT>());
+  module.files[0]->path = "palladion/shader.slang";
+  module.files[0]->text = std::string(shaderc::published_module());
+  auto made = std::make_unique<S::ShaderBuildT>();
+  made->module_ = std::make_unique<S::ResourceRef>(build.add_resource(packed(module)));
+  made->compiler = version;
+  made->generator = std::make_unique<S::Hash256>(flatbuffers::span<const std::uint8_t, 32>(shaderc::generator().data(), 32));
+
+  // A row for each source and type, in the order of the first node naming each; its codes by kernel, then target.
+  std::vector<std::unique_ptr<S::BakedShaderT>> rows;
+  std::map<std::pair<ir::Hash, std::string>, std::size_t> row_of;
+  for (const Source& x : sources_) {
+    const W::CompiledT& c = *x.got->compiled;
+    const auto [at, fresh] = row_of.try_emplace({x.hash, x.type}, rows.size());
+    if (fresh) {
+      auto& r = *rows.emplace_back(std::make_unique<S::BakedShaderT>());
+      r.source = std::make_unique<S::ResourceRef>(x.source);
+      r.type_name = x.type;
+      r.point = S::ShaderPoint(c.point);
+      r.operations = c.operations;
+      r.texture_reads = c.texture_reads;
+      for (const auto& f : c.fields) {
+        auto& o = *r.fields.emplace_back(std::make_unique<S::ShaderFieldT>());
+        o.name = f->name, o.type = S::ShaderFieldType(f->type), o.size = f->size, o.elements = f->elements, o.color = f->color;
+        if (f->ranged) o.range = std::make_unique<S::Vec2>(f->low, f->high);
+      }
+    }
+    for (const auto& code : c.codes) {
+      auto& o = *rows[at->second]->codes.emplace_back(std::make_unique<S::ShaderCodeT>());
+      o.kernel = c.kernel;
+      o.target = code->metal ? S::ShaderTarget::Metal : S::ShaderTarget::Spirv;
+      o.code = std::make_unique<S::ResourceRef>(binary(*code));
+    }
+  }
+  for (auto& r : rows)
+    std::stable_sort(r->codes.begin(), r->codes.end(), [](const auto& a, const auto& b) { return std::pair(a->kernel, a->target) < std::pair(b->kernel, b->target); });
+
+  S::ScenePackageT& pkg = build.object();
+  for (auto& node : pkg.composition->nodes) {
+    S::ShaderT* s = node->kind.AsShader();
+    if (!s) continue;
+    const ir::Hash hash = ir::blake3(build.resource(s->source->index()));
+    const auto x = std::find_if(sources_.begin(), sources_.end(), [&](const Source& y) {
+      return y.hash == hash && y.type == s->type_name && y.texel == (s->point == S::ShaderPoint::DataTexel) && y.full == (y.texel && full(s->format));
+    });
+    const W::CompiledT& c = *x->got->compiled;
+    s->source = std::make_unique<S::ResourceRef>(x->source);  // the one its row names
+    s->point = S::ShaderPoint(c.point);
+    if (x->texel) s->format = S::TexelFormat(c.format);
+    for (const auto& f : c.fields)
+      if (S::ShaderFieldType(f->type) == S::ShaderFieldType::Sampler && std::none_of(s->samplers.begin(), s->samplers.end(), [&](const auto& t) { return t->field == f->name; })) {
+        s->samplers.push_back(std::make_unique<S::ShaderSamplerT>());
+        s->samplers.back()->field = f->name;
+      }
+  }
+  if (!pkg.baked) pkg.baked = std::make_unique<S::BakedT>();
+  pkg.baked->shaders = std::move(rows);
+  pkg.baked->shader_build = std::move(made);
+  return true;
+}
+
+bool ShaderStage::check(const ir::BuiltPackage& built, ir::Diagnostics& d) const {
+  if (sources_.empty()) return true;
+  auto container = ir::parse_container(built.file, ir::Verify::Structure, d);
+  if (!container) return false;
+  const auto scene = eval::SceneEvaluator::create(*container, d);
+  if (!scene) return false;
+  const auto calls = scene::shader_calls(*scene, d);
+  if (!calls) return false;
+  const S::ScenePackage& pkg = *container->package();
+  const S::Composition& comp = *pkg.composition();
+  const double frame_height = comp.frame_size() ? comp.frame_size()->y() : 8, frame_width = comp.frame_size() ? comp.frame_size()->x() : frame_height * 16 / 9;
+  constexpr std::uint32_t kHeight = 360;
+  const std::uint32_t wide = std::clamp(2 * std::uint32_t(std::lround(kHeight * frame_width / frame_height / 2)), 2u, 4096u);
+
+  const auto row_of = [&](const scene::ShaderCall& c) -> const S::BakedShader& { return *pkg.baked()->shaders()->Get(c.shader); };
+  const auto source_of = [&](const scene::ShaderCall& c) {
+    return std::find_if(sources_.begin(), sources_.end(), [&](const Source& x) {
+      return x.type == row_of(c).type_name()->string_view() && x.texel == (c.point == S::ShaderPoint::DataTexel) && x.full == (x.texel && full(c.format)) &&
+             x.hash == container->resources[row_of(c).source()->index()].hash;
+    });
+  };
+  // The question of one call; what others give the same shader joins it.
+  const auto question = [&](auto&& self, const scene::ShaderCall& c) -> std::unique_ptr<W::CheckT> {
+    auto q = std::make_unique<W::CheckT>();
+    const auto x = source_of(c);
+    const W::CompiledT& code = *x->got->compiled;
+    q->examined = code.examined;
+    q->point = code.point;
+    q->type_name = x->type;
+    q->type_file = x->file;
+    q->type_line = code.line;
+    for (const auto& f : code.fields) q->fields.push_back(std::make_unique<W::FieldT>(*f));
+    const bool texel = c.point == S::ShaderPoint::DataTexel;
+    q->width = texel ? c.width : wide;
+    q->height = texel ? c.height : kHeight;
+    q->seed = c.seed;
+    q->format = std::uint8_t(c.format);
+    W::CheckValuesT& given = *q->scene.emplace_back(std::make_unique<W::CheckValuesT>());
+    for (const auto& t : c.textures) {
+      given.textures.push_back(std::make_unique<W::CheckTextureT>());
+      if (t.made) given.textures.back()->maker = self(self, *t.made);
+    }
+    for (const auto& s : c.samplers) {
+      given.samplers.push_back(std::make_unique<W::CheckSamplerT>());
+      given.samplers.back()->smooth = s.smooth, given.samplers.back()->wrap_u = std::uint8_t(s.u), given.samplers.back()->wrap_v = std::uint8_t(s.v);
+    }
+    given.words = scene::params_words(row_of(c), c);
+    given.reach = scene::reach_pixels(c, q->height, frame_height);
+    return q;
+  };
+  struct Asked {
+    std::size_t source;
+    std::future<Reply> reply;
+  };
+  std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t, S::TexelFormat>, std::pair<std::size_t, std::shared_ptr<W::RequestT>>> questions;
+  for (const auto& c : *calls) {
+    auto q = question(question, *c);
+    auto& [source, whole] = questions[{c->shader, c->width, c->height, c->format}];
+    if (!whole) {
+      whole = std::make_shared<W::RequestT>();
+      source = std::size_t(source_of(*c) - sources_.begin());
+      whole->check = std::move(q);
+    } else {
+      whole->check->scene.push_back(std::move(q->scene[0]));
+    }
+  }
+  std::vector<Asked> asked;
+  for (auto& [_, q] : questions) asked.push_back({q.first, std::async(std::launch::async, [r = q.second] { return ask(*r); })});
+  bool ok = true;
+  for (Asked& a : asked) {
+    const Source& x = sources_[a.source];
+    const S::Node& node = *comp.nodes()->Get(x.node);
+    Reply r;
+    try {
+      r = a.reply.get();
+    } catch (const std::runtime_error& e) {
+      say(d, ir::code("SHADER_COMPILER"), node, e.what());
+      return false;
+    }
+    if (const std::string t = trouble(r, x.type, "tried"); !t.empty()) {
+      say(d, ir::code("SHADER_COMPILER"), node, t);
+      ok = false;
+      continue;
+    }
+    for (const auto& m : r->checked->messages) {
+      say(d, ir::code("SHADER_SOURCE"), node, "\"" + x.type + "\" " + m->text, m->file, m->line);
+      ok = false;
+    }
+  }
+  return ok;
+}
+
+}  // namespace palladion::daemon::jobs::detail

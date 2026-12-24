@@ -24,6 +24,7 @@
 #include "palladion/scene/encoder.h"
 #include "palladion/scene/frame_program.h"
 #include "compare.h"
+#include "layers.h"
 #include "program.h"
 #include "readers.h"
 #include "writer.h"
@@ -211,7 +212,7 @@ bool same_paint(const std::optional<eval::EvaluatedPaint>& a, const std::optiona
          a->interpolation == b->interpolation && a->premultiplied == b->premultiplied && bits(a->place, b->place) &&
          bits(a->from, b->from) && bits(a->to, b->to) && a->source == b->source && bits(a->sigma, b->sigma) &&
          std::bit_cast<std::uint64_t>(a->alpha) == std::bit_cast<std::uint64_t>(b->alpha) && a->tinted == b->tinted &&
-         a->inverse == b->inverse && a->pixelated == b->pixelated && a->image == b->image && a->size == b->size;
+         a->inverse == b->inverse && a->pixelated == b->pixelated && a->image == b->image && a->size == b->size && a->wrap_u == b->wrap_u && a->wrap_v == b->wrap_v;
 }
 
 /// The first difference between a scene a worker ran steps in (`a`) and the scene evaluated in
@@ -241,11 +242,12 @@ std::string scene_difference(const Scene& a, std::size_t count, const EvaluatedS
         return at + "property " + std::to_string(k);
     if (!transform_stale && ((!exempt && !bits(x.world, y.world)) || !bits(x.local, y.local))) return at + "transform";
     if ((!paint_stale && x.visible != y.visible) ||
-        (!opacity_stale && (!same(x.opacity, y.opacity) || (!exempt && !same(x.stroke_scale, y.stroke_scale)))))
+        (!opacity_stale && (!same(x.opacity, y.opacity) || !same(x.within, y.within) || (!exempt && !same(x.stroke_scale, y.stroke_scale)))))
       return at + "paint";
     if (!stale.gradient[i]) {
       if (!x.paints != !y.paints) return at + "paints";
-      if (x.paints && !(same_paint(x.paints->fill, y.paints->fill) && same_paint(x.paints->stroke, y.paints->stroke)))
+      if (x.paints && !(same_paint(x.paints->fill, y.paints->fill) && same_paint(x.paints->stroke, y.paints->stroke) &&
+                         std::ranges::equal(x.paints->maps, y.paints->maps, [](const auto& p, const auto& q) { return same_paint(p, q); })))
         return at + "gradient";
     }
     if (geometry_stale) continue;
@@ -263,6 +265,7 @@ std::string scene_difference(const Scene& a, std::size_t count, const EvaluatedS
       return at + "trail";
     if (x.geometry.path && x.geometry.path != y.geometry.path &&
         (x.geometry.path->verbs != y.geometry.path->verbs || !bits(x.geometry.path->points, y.geometry.path->points) ||
+         !bits(x.geometry.path->widths, y.geometry.path->widths) ||
          x.geometry.path->complete != y.geometry.path->complete ||
          (!x.geometry.path->complete && x.geometry.path->refusal != y.geometry.path->refusal)))
       return at + "points";
@@ -332,6 +335,7 @@ struct Worker::State {
   std::vector<Gate> gates;
   Leaf4Hasher leaves;  // the Draw2 lists' leaves of four (D18), its accumulators kept across frames
   detail::PathHasher paths;  // the hashes of the paths written into a block (D20), its accumulators likewise
+  std::unique_ptr<detail::LayerRule> layers;  // at the first frame described with them
   detail::ResidentView resident_view;  // the resident scene, read through a view (D6)
   // This worker's hold on the generation of the resident slots it last read (detail::ResidentHold),
   // and that generation's epoch: weak, so emptied slots are freed once no frame or description pins
@@ -339,8 +343,8 @@ struct Worker::State {
   // reference, on this hold's own lines, and its description keeps it.
   std::weak_ptr<const detail::ResidentHold> hold;
   std::uint64_t epoch = ~std::uint64_t(0);
-  /// D20: this worker's blocks; its last frame's, whose records its next frame may keep (Writer::keep), held until
-  /// that frame is written; and that frame's serial.
+  /// D20: this worker's blocks; its last frame's, whose 2D records its next frame may keep (Writer::keep), held until
+  /// that frame is written, and null where it wrote none; and that frame's serial.
   std::shared_ptr<FrameBlocks> blocks = std::make_shared<FrameBlocks>();
   std::shared_ptr<FrameBlock> last_block;
   std::uint64_t block_serial = 0;
@@ -691,7 +695,7 @@ Worker::StateParts Worker::state_parts() const {
       out.kept_records += n.count;
       for (const Draw2& x : n.records())
         if (const Path32* p = x.geometry.path.get(); once(p))
-          out.record_paths += sizeof(Path32) + p->verbs.capacity() + p->points.capacity() * sizeof(Vec2);
+          out.record_paths += sizeof(Path32) + p->verbs.capacity() + p->points.capacity() * sizeof(Vec2) + p->widths.capacity() * sizeof(float);
     }
   };
   if (const EvaluatedScene* own = s_->own.get()) {  // the one scene: its own nodes only (D6)
@@ -701,7 +705,7 @@ Worker::StateParts Worker::state_parts() const {
                  own->in_frame.size() * (sizeof(eval::Mat4) + 32);
     for (const eval::EvaluatedNode& n : own->nodes)
       if (const eval::EvaluatedPath* p = n.geometry.path.get(); once(p))
-        out.node_paths += sizeof(eval::EvaluatedPath) + p->verbs.capacity() + p->points.capacity() * sizeof(double);
+        out.node_paths += sizeof(eval::EvaluatedPath) + p->verbs.capacity() + (p->points.capacity() + p->widths.capacity()) * sizeof(double);
   }
   const detail::Clock& c = s_->clock;
   out.slots += (c.changed_at.capacity() + c.moved_at.capacity() + c.local_at.capacity()) * sizeof(std::uint64_t) +
@@ -720,7 +724,9 @@ Worker::StateParts Worker::state_parts() const {
                x.transform_carried.capacity() + x.paint_carried.capacity() + x.paint_vo.capacity() + x.step.capacity() + x.read.capacity() + x.touched_reads.capacity() * sizeof(std::uint32_t) +
                (s_->rerun.capacity() + s_->fresh.capacity()) * sizeof(std::uint32_t) +
                s_->hops.capacity() * sizeof(State::Hop);
+  if (const auto h = s_->hold.lock()) out.fixed += h->held3.capacity() * sizeof(detail::Stretch3);
   for (const State::Hop& h : s_->hops) out.fixed += h.run.capacity() * sizeof(std::uint32_t);  // every hop kept, planned or not
+  if (s_->layers) out.fixed += s_->layers->bytes();
   out.owned_nodes = s_->o.owned.size();
   out.draw_slots = s_->o.draw_slots;
   return out;
@@ -748,12 +754,12 @@ std::shared_ptr<const FrameDescription> Worker::describe_oracle(std::int64_t fra
 }
 
 std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, const eval::Shutter& shutter,
-                                                         ir::Diagnostics& diagnostics) {
+                                                         ir::Diagnostics& diagnostics, bool layers) {
   State& s = *s_;
   const OpenedScene::Impl& o = s.o;
   const eval::SceneEvaluator& ev = *o.evaluator;
   ir::Diagnostics own;
-  std::shared_ptr<const FrameDescription> out;
+  std::shared_ptr<const FrameDescription> out, layered;
   std::vector<std::int64_t> times;
   const Scene& resident = *s.resident_view.view;
   // SceneEvaluator::snapshot's refusals before any evaluation, with its messages (D15).
@@ -809,6 +815,7 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, con
     ctx.frame = frame;
     ctx.steps = shutter.steps;
     ctx.resident = hold->generation.get();
+    ctx.held3 = hold->held3;
     ctx.resident_view = &resident;
     ctx.kept = kept;
     ctx.memos = &s.memos;
@@ -825,12 +832,15 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, con
     if (s.pictures.size() < o.picture_slots) s.pictures.resize(o.picture_slots);
     ctx.pictures = s.pictures;
     ctx.inline_guess = &s.inline_guess;
+    if (layers && !s.layers) s.layers = std::make_unique<detail::LayerRule>(o);
+    if (layers) s.layers->under(shutter), ctx.layers = s.layers.get();
     detail::Writer w(o, m, step, times, ctx);
-    // The frame's block is the worker's until its next frame, whatever comes of this one: its records may be in it.
+    // The frame's block is the worker's until its next frame, whatever comes of this one, where records are in it.
     struct Last {
       std::shared_ptr<FrameBlock>&last, &made;
-      ~Last() { last = std::move(made); }
-    } last{s.last_block, ctx.block};
+      const std::uint64_t &records, before = records;
+      ~Last() { last = records == before ? nullptr : std::move(made); }
+    } last{s.last_block, ctx.block, s.counts.records_made};
     auto d = w.run(std::move(hold));
     for (std::size_t u = 0; u < w.unresolved().size(); ++u) {
       const auto& [node, time] = w.unresolved()[u];
@@ -842,8 +852,12 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, con
       // check names it, with its message.
       bool ok = true;
       for (const CameraStep& c : d->view->steps) ok = ok && finite(c.view_from_world);
-      for (const Draw3& x : d->scene3->draws)
-        for (const Mat4& m4 : x.model) ok = ok && finite(m4);
+      double far = 0;  // the origin's largest coordinate: within float32 of every place in a run, which then is finite
+      for (const double x : d->scene3->origin) far = std::max(far, std::fabs(x));
+      for (const Scene3::Placed& p : d->scene3->runs)
+        if (!(p.run->reach + far < 0x1p126))
+          for (const Draw3& x : p.run->draws)
+            for (const Pose& place : x.model) ok = ok && finite(seen_from(place, d->scene3->origin));
       for (const Card& c : d->scene3->cards) {
         for (const Mat4& m4 : c.plane) ok = ok && finite(m4);
         for (const Draw2& x : c.content->draws) ok = ok && finite(x.transform);
@@ -853,9 +867,9 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, con
           ok = ok && ir::finite_light(v) && (l.kind != schema::LightKind::Rectangle || ir::square_panel(v.place));
       for (const SkyValue& v : d->scene3->sky.values) ok = ok && ir::finite_light(v);
       for (const Vec3& v : d->scene3->fill.values) ok = ok && ir::finite_light(v);
-      ok = ok && w.overlay_finite();  // every overlay record's, checked where it was written
-      if (!ok && o.e->pictures) {  // no snapshot holds them, to name the field
-        own.add(ir::code("SNAPSHOT_INVALID"), "frame " + std::to_string(frame) + ": a transform, a gradient or a picture as paint (its place, its blur or what it shows) is not finite");
+      ok = ok && w.effects_finite() && w.overlay_finite();  // every overlay record's, checked where it was written
+      if (!ok && !o.e->has_snapshots()) {  // no snapshot holds them, to name the field
+        own.add(ir::code("SNAPSHOT_INVALID"), "frame " + std::to_string(frame) + ": a transform, a gradient or a picture as paint (its place, its blur or what it shows) is not finite, or a shader's value or reach is no number");
       } else if (!ok) {
         const std::vector<std::uint8_t> bytes = to_snapshot(*d);
         const ir::Diagnostics invalid = ir::validate_snapshot(bytes, shutter.steps, ir::producer_snapshot_checks());
@@ -864,18 +878,19 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, con
       }
     }
     if (d && !own.has_errors()) out = std::move(d);
+    if (out && layers) layered = w.layered(out);
   }
   if (ir::self_check()) {
     // The oracle (D4): the opened scene's own evaluator, its bytes and its refusal.
-    // A package with pictures has no snapshots: the description's oracle alone.
-    const bool pictures = o.e->pictures;
+    // A package with pictures or shaders has no snapshots: the description's oracle alone.
+    const bool alone = !o.e->has_snapshots();
     ir::Diagnostics want_d;
-    const auto want = pictures ? std::nullopt : ev.snapshot(frame, shutter, want_d);
-    if (!pictures && (!want != !out || messages(want_d) != messages(own)))
+    const auto want = alone ? std::nullopt : ev.snapshot(frame, shutter, want_d);
+    if (!alone && (!want != !out || messages(want_d) != messages(own)))
       defect(frame, shutter.steps,
              std::string("refused ") + (out ? "by the snapshot only" : (want ? "by N1 only" : "by both, differently")) +
                  "\nN1:\n" + messages(own) + "snapshot:\n" + messages(want_d));
-    if (out && (want || pictures)) {
+    if (out && (want || alone)) {
       if (want) {
         // Against production: byte for byte, or after composing where a draw is in view (D18).
         const detail::Comparison c = detail::compare_with_production(*out, *want, shutter.steps, o.view_depth);
@@ -891,7 +906,7 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, con
     }
   }
   for (const ir::Diagnostic& x : own.items()) diagnostics.add(*x.code, x.message);
-  return out;
+  return layered ? layered : out;
 }
 
 }  // namespace palladion::scene

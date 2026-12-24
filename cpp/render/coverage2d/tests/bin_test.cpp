@@ -351,22 +351,21 @@ TEST(Bin, GroupsKeepWhatCanShow) {
   auto clear = a, nothing = a;
   clear.color[3] = 0;
   nothing.geometry = GeometryRef::generated(make_path32({}, {}));
-  // One that neither clips nor sets its draws apart is none, but the levels' kernels draw the step all the same.
+  // One that neither clips nor sets its draws apart is none.
   auto u = laid({a,a,a,a}, {{.first = 1, .last = 3}});
   ASSERT_TRUE(u) << u.refusal;
-  EXPECT_FALSE(u.grouped);
-  EXPECT_FALSE(u.plain);
+  EXPECT_FALSE(u.folds);
   EXPECT_EQ(u.bounds.cover_words, 0u);
   // Of opacity 0: nothing of it is laid out, nor of a group inside it.
   u = laid({a,a,a,a}, {{.first = 1, .last = 3, .opacity = 0}, {.first = 2, .last = 3, .opacity = .5f}});
   EXPECT_EQ(kept(u), (std::vector<uint32_t>{0,3}));
-  EXPECT_FALSE(u.grouped);
+  EXPECT_TRUE(u.folds);  // as the CPU's records say, though nothing is left to fold
   // A clip without a point hides its draws; one in a clear colour is a clip like any other.
   u = laid({a,nothing,a,a}, {{.first = 1, .last = 3, .clipped = true}});
   EXPECT_EQ(kept(u), (std::vector<uint32_t>{0,3}));
   u = laid({a,clear,a,a}, {{.first = 1, .last = 3, .clipped = true}});
   EXPECT_EQ(kept(u), all);
-  EXPECT_TRUE(u.grouped);
+  EXPECT_TRUE(u.folds);
   EXPECT_FALSE(u.draws[0].flags & G2_GROUPED);
   EXPECT_TRUE(u.draws[2].flags & G2_GROUPED);
   EXPECT_FALSE(u.draws[3].flags & G2_GROUPED);

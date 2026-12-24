@@ -41,6 +41,10 @@ struct Surface {
   std::shared_ptr<const expr::Lowered> lowered;
   std::vector<std::uint32_t> tape;       // Tape: the tape's words (tape.h); empty with `tape_error`
   std::vector<std::uint32_t> constants;  // Kernel: the hoisted constants' f32 bits, in Lowered::constants order
+  // What it reads of tables (expr/columns.h): the samples of each of Lowered::columns, one copy for all the package's
+  // surfaces, and the words of `tape` and of `constants` from which their headers are.
+  std::vector<std::shared_ptr<const std::vector<std::uint32_t>>> columns;
+  std::uint32_t tape_headers = 0, headers = 0;
   ir::Hash structure;                    // Lowered::structure
   std::uint32_t kernel = 0;              // its index in Package::structures()
   std::uint64_t operations = 0;          // Kernel: operations a sample (operations_of), the evaluate pass's cost count
@@ -51,8 +55,8 @@ struct Surface {
 
 class Package {
  public:
-  /// The surfaces of `keys`, each lowered once (two parameters: a surface's u and v); `resources` gives the ExprGraph
-  /// resource bytes by hash. A key whose resource is missing or is no ExprGraph, or that the lowering refuses, is kept
+  /// The surfaces of `keys`, each lowered once (two parameters: a surface's u and v); `resources` gives the bytes of the
+  /// ExprGraph resources, and of the tables that those name, by hash. A key whose resource is missing or is no ExprGraph, or that the lowering refuses, is kept
   /// with its error, so a node of it fails by name.
   static std::shared_ptr<const Package> open(const std::function<std::span<const std::uint8_t>(const ir::Hash&)>& resources,
                                              std::vector<SurfaceKey> keys);

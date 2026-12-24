@@ -7,6 +7,7 @@
 #include <set>
 
 #include "palladion/eval/expr_ops.h"
+#include "palladion/render/expr/columns.h"
 
 namespace palladion::render::expr {
 
@@ -85,6 +86,7 @@ struct Compiler {
           const std::uint32_t ops[3] = {n.a, n.b, n.c};
           for (int k = 0; k < 3; ++k)
             if (ops[k] != kNone) *regs[k] = operand(s, ops[k]);
+          if (n.op == ExprOp::Sampled) i.b = kColumnHeader * L.column_of[x];  // from the first header on
           i.dst = vreg[s][x] = fresh();
           emit(i);
         }
@@ -212,9 +214,11 @@ std::optional<Tape> compile_tape(const Lowered& L, std::string& error) {
     const std::uint32_t dst = i.op == TapeOp::Out ? static_cast<std::uint32_t>(i.dst)
                               : i.dst >= 0        ? static_cast<std::uint32_t>(phys[i.dst])
                                                   : 0;
+    const std::uint32_t b = i.b + (i.op == static_cast<TapeOp>(ExprOp::Sampled) ? t.headers() : 0);
     auto field = [&](int reg, std::uint32_t literal) { return reg >= 0 ? static_cast<std::uint32_t>(phys[reg]) : literal; };
-    t.words.insert(t.words.end(), {i.code | dst << 8, field(i.ra, i.a), field(i.rb, i.b), field(i.rc, i.c)});
+    t.words.insert(t.words.end(), {i.code | dst << 8, field(i.ra, i.a), field(i.rb, b), field(i.rc, i.c)});
   }
+  put_headers(t.words, L);
   // The interpreter does not zero its registers, which this guarantees.
   if (std::string why = tape_undefined_read(t.words); !why.empty()) {
     error = "internal: the tape compiler emitted " + why;
@@ -247,7 +251,7 @@ std::string tape_undefined_read(std::span<const std::uint32_t> tape) {
         break;
       default:
         if ((op < static_cast<std::uint32_t>(ExprOp::Add) || op > static_cast<std::uint32_t>(ExprOp::Select)) &&
-            op != static_cast<std::uint32_t>(ExprOp::Mod))
+            op != static_cast<std::uint32_t>(ExprOp::Mod) && op != static_cast<std::uint32_t>(ExprOp::Sampled))
           return "an unknown op " + std::to_string(op) + " at instruction " + std::to_string(pc);
         reads = eval::op_row(static_cast<eval::ExprOp>(op)).arity;
     }

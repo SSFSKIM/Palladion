@@ -2,7 +2,7 @@
 //! known to draw nothing, or reported.
 //!
 //! usvg leaves out what it doesn't know without a word, so this reads the file on its own. Only what can
-//! be drawn is held to it: a definition nothing refers to and a hidden element say nothing.
+//! be drawn is held to it: a definition nothing refers to says nothing, and a hidden element only where it is kept.
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use usvg::roxmltree::{self, Node, NodeType};
@@ -186,6 +186,10 @@ pub(super) fn names(xml: &roxmltree::Document) -> Names {
                 label: label.and_then(text),
                 layer: n.attribute((INKSCAPE, "groupmode")) == Some("layer"),
                 line: line_at(&lines, n.range().start),
+                widths: n.attribute("data-widths").map(|v| {
+                    let all: Result<Vec<f32>, _> = v.split_whitespace().map(str::parse).collect();
+                    all.ok().filter(|all| all.iter().all(|w| (0.0..=f32::MAX).contains(w))).unwrap_or_default().into()
+                }),
             };
             (n.id().get(), source)
         })
@@ -251,6 +255,7 @@ pub(super) fn style_texts(xml: &roxmltree::Document) -> Vec<(usize, String)> {
 pub(super) fn account<'a>(
     xml: &'a roxmltree::Document,
     styles: &'a [(usize, String)],
+    options: usvg::Options,
     reports: &'a mut Reports,
 ) {
     let mut account = Account {
@@ -260,7 +265,7 @@ pub(super) fn account<'a>(
         ids: HashMap::new(),
         sheets: styles.iter().map(|(_, text)| simplecss::StyleSheet::parse(text)).collect(),
         reports,
-        options: usvg::Options::default(),
+        options,
     };
     account.collect_references(styles);
     account.collect_ids();
@@ -393,7 +398,7 @@ impl<'a, 'input> Account<'a, 'input> {
             let last = |wanted: &str| declared.iter().rev().find(|d| d.name == wanted).map(|d| d.value.trim());
             // Drawn where it stands, or drawn where something refers to it.
             let referred = node.attribute("id").is_some_and(|id| self.referred.contains(id));
-            let hidden = last("display") == Some("none") || DEFINITIONS.contains(&name);
+            let hidden = last("display") == Some("none") && !self.options.keep_hidden || DEFINITIONS.contains(&name);
             let mut active = referred || (above && !hidden);
             if active && !usvg::passes_conditions(node, &self.options) {
                 let text = "not drawn: it asks for a language, a feature or an extension that isn't there";

@@ -137,6 +137,7 @@ class Client {
   int start();
   int spawn(int lock_fd, std::string& limit);
   std::string log_tail() const;
+  std::string lost_the_gpu() const;  // client.py's _lost_the_gpu
   fs::path log_path() const;
   int handshake(int fd);  // 1 connected, 0 the daemon vanished, -1 no answer in time
   std::string unresponsive(const std::string& what, double seconds) const;

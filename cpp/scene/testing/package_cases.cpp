@@ -235,6 +235,39 @@ void a_late_animation_on_a_constant_node(const KeyFn& key) {
   for (std::int64_t f : re) EXPECT_GE(f, 36) << "a frame before the late animation re-keyed";
 }
 
+void a_late_animation_among_3d_objects(const KeyFn& key) {
+  // Objects that stand still and that move by turns under a camera that travels; the edit moves one of the still ones over
+  // the last 4 frames, and puts another among them that shows only then: which objects go together in the engine's runs is
+  // another for the whole package, and no earlier frame has another key.
+  auto make = [](Package& s, bool edit) {
+    const auto camera = s.camera();
+    s.light();
+    const auto travel = s.frames(6), rest = s.frames(10), last = s.frames(4);
+    s.t().root = s.seq({travel, rest, last});
+    s.tween(camera, P::Translation, travel, constant({0, 0, 9}), constant({1, 0.5, 8}));
+    const auto rock = [&](double x) {
+      const auto m = s.mesh(0);
+      s.base(m, P::Translation, constant({x, x / 3, 0}));
+      return m;
+    };
+    for (int k = 0; k < 90; ++k) {
+      const auto m = rock(k * 0.1);
+      if (k >= 40 && k % 2) s.tween(m, P::Translation, travel, constant({0, 0, 0}), constant({k * 0.1, 1, 0}));
+      if (!edit || k != 10) continue;
+      s.tween(m, P::Translation, last, from_current(), constant({0, 2, 0}));
+      const auto late = rock(-1);
+      s.base(late, P::Visible, constant({0}));
+      s.tween(late, P::Visible, last, constant({1}), constant({1}));
+    }
+  };
+  Package base, edited;
+  make(base, false);
+  make(edited, true);
+  const auto re = judge("a late animation among 3D objects", base, edited, key);
+  EXPECT_NE(text(re), "none");
+  for (std::int64_t f : re) EXPECT_GE(f, 16) << "a frame before the late animation re-keyed";
+}
+
 void ranks_renumbered_without_reordering(const KeyFn& key) {
   auto make = [](Package& s, double scale) {
     const auto a = square(s, -0.1), b = square(s, 0), c = square(s, 0.1);
@@ -308,6 +341,7 @@ std::vector<KeyCase> package_key_cases() {
       {"AColourEdit", a_colour_edit},
       {"APositionEdit", a_position_edit},
       {"ALateAnimationOnAConstantNodeRekeysOnlyItsFrames", a_late_animation_on_a_constant_node},
+      {"ALateAnimationAmong3DObjectsRekeysOnlyItsFrames", a_late_animation_among_3d_objects},
       {"RanksRenumberedWithoutReorderingKeepTheirKeys", ranks_renumbered_without_reordering},
       {"AConstantPlotMadeToReadALateTracker", a_constant_plot_made_to_read_a_late_tracker},
       {"ResidentAndEveryStepVaryingGiveOneKey", resident_and_every_step_give_one_key},

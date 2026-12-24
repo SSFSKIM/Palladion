@@ -186,10 +186,10 @@ def placed(handle, what: str, members=None, *, turns: bool = False, tilts: bool 
     another of the family moves with it. Under a lag, `members` are what it goes over
     (`drawn`, asked at the hand-over), and each node is one of them, at its index; one text's
     letters move apart from the node that holds them."""
-    from palladion.mobject.handle import family_nodes
+    from palladion.mobject.handle import own_nodes
     from palladion.mobject.membership import _is_root
 
-    nodes = family_nodes([handle] if members is None or not is_typeset(handle) else members, what)
+    nodes = own_nodes([handle] if members is None or not is_typeset(handle) else members, what)
     ids = {id(n) for n in nodes}
     top = []
     for n in nodes:
