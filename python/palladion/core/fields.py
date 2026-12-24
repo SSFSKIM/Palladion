@@ -15,6 +15,7 @@ from palladion.ir import schema_fb as fb
 
 from . import tables
 from .nodes import Prop, Tracker
+from .timing import FLICKS_PER_SECOND
 
 PAST = {"edge": fb.Spread.Pad, "mirror": fb.Spread.Reflect, "repeat": fb.Spread.Repeat}
 
@@ -32,7 +33,7 @@ class Axis:
 
 @dataclass(frozen=True, eq=False)
 class FieldColumn:
-    """A column of a field, as a shader's field takes it."""
+    """A column of a field, as a shader's field takes it, and as a formula reads it (`at`)."""
 
     field: SampledField
     name: str
@@ -40,6 +41,24 @@ class FieldColumn:
     @property
     def index(self) -> int:
         return next(i for i, c in enumerate(self.field.columns) if c.name == self.name)
+
+    @property
+    def width(self) -> int:
+        return self.field.columns[self.index].width
+
+    def at(self, *place, component: int = 0, moment=None) -> X.Expr:
+        """A component of the column at a place, a number or an expression for each axis in its units, for a formula: mixed
+        between the grid's places and between its samples. `moment`: seconds along the samples; left out, the field's own
+        `value`, so that it slows down or stands still where that does."""
+        field, axes = self.field, len(self.field.axes)
+        if len(place) != axes:
+            raise ValueError(f"a place in {field.type_name} is {axes} number{'s' * (axes > 1)}, one for each axis, not {len(place)}")
+        if not 0 <= component < self.width:
+            raise ValueError(f"component {component} of the column {self.name!r}, which is {self.width} wide")
+        if moment is None:
+            moment = field.read("value") if field.step else 0.0
+        target = tables.ColumnTarget(field, self.index, int(component))
+        return X.Expr(X.Op.Field, X.Type.F64, (*map(X.lift, place), X.lift(moment)), 0.0, 0, target)
 
 
 class SampledField(tables.Table, Tracker):
@@ -105,6 +124,93 @@ class SampledField(tables.Table, Tracker):
         if all(c.name != name for c in self.columns):
             raise ValueError(f"the field has no column {name!r}: it has {', '.join(c.name for c in self.columns) or 'none'}")
         return FieldColumn(self, name)
+
+
+    def worked_out(self, target: tables.ColumnTarget, place: Sequence) -> float:
+        """What `FieldColumn.at` gives at numbers, the seconds last (cpp/eval/include/palladion/eval/fields.h GridField)."""
+        return float(self.values(target.column, place[:-1], float(place[-1]))[target.component])
+
+    def values(self, column: int, place, seconds: float = 0.0) -> np.ndarray:
+        """A column at places, an array of numbers for each axis, all of one shape or numbers: an array of that shape by the
+        column's width. A place or moment that is not a number gives none."""
+        c = self.columns[column]
+        q = np.broadcast_arrays(*(np.asarray(v, float) for v in place))
+        with np.errstate(all="ignore"):
+            q = [(v - a.first) / a.step for v, a in zip(q, self.axes, strict=True)]
+            odd = np.isnan(sum(q)) | math.isnan(seconds)
+            q = [np.where(np.isnan(v), 0.0, np.clip(v, -1e15, 1e15)) for v in q]
+            k, share = self._moment(0.0 if math.isnan(seconds) else seconds)
+            h = self.step / FLICKS_PER_SECOND
+            names = [x.name for x in self.columns]
+            if c.values is not None or share == 0 or c.kind == "whole":
+                v = self._mixed(c, k, q)
+            elif self.flow is not None:
+                flow = self.columns[names.index(self.flow)]
+                was, to = self._mixed(flow, k, q), self._mixed(flow, k + 1, q)
+                x = [v - was[..., a] * share * h / axis.step for a, (v, axis) in enumerate(zip(q, self.axes, strict=True))]
+                y = [v + to[..., a] * (1 - share) * h / axis.step for a, (v, axis) in enumerate(zip(q, self.axes, strict=True))]
+                v = _between(self._mixed(c, k, x), self._mixed(c, k + 1, y), share)
+            else:
+                v, to = self._mixed(c, k, q), self._mixed(c, k + 1, q)
+                if c.rate is None:
+                    v = _between(v, to, share)
+                else:
+                    rate = self.columns[names.index(c.rate)]
+                    a, b, w = self._mixed(rate, k, q), self._mixed(rate, k + 1, q), share
+                    v = v + ((to - v) * (w * w * (3 - 2 * w)) + w * (1 - w) * h * (a * (1 - w) - b * w))
+            if c.kind == "light" and c.width == 4:
+                v = np.concatenate([np.where(v[..., 3:] != 0, v[..., :3] / v[..., 3:], 0.0), v[..., 3:]], axis=-1)
+        return np.where(odd[..., None], np.nan, v)
+
+    def _moment(self, seconds: float) -> tuple[int, float]:
+        count = sum(s.count for s in self.samples)
+        flicks = round(min(max(seconds * FLICKS_PER_SECOND, 0.0), 2.0**62))
+        if not count or flicks <= 0:
+            return 0, 0.0
+        k, left = divmod(flicks, self.step)
+        return (count - 1, 0.0) if k >= count - 1 else (k, left / self.step)
+
+    def _mixed(self, c: tables.Column, k: int, q: list) -> np.ndarray:
+        a = c.values
+        if a is None:
+            for s in self.samples:
+                if k < s.count:
+                    a = s.values[c.name].reshape(s.count, self.rows, c.width)[k]
+                    break
+                k -= s.count
+        a = a.reshape(self.rows, c.width).astype(float)
+        if c.kind == "light" and c.width == 4:
+            a = np.concatenate([a[:, :3] * a[:, 3:], a[:, 3:]], axis=1)
+        whole = c.kind == "whole"
+        low = [np.floor(v + 0.5 if whole else v) for v in q]
+
+        def corner(n: int) -> np.ndarray:
+            row = 0
+            for i in reversed(range(len(self.axes))):
+                row = row * self.axes[i].count + _within(self.axes[i], low[i] + (n >> i & 1))
+            return a[row]
+
+        if whole:
+            return corner(0)
+        r = [corner(n) for n in range(1 << len(q))]
+        for v, at in zip(q, low, strict=True):
+            r = [_between(x, y, (v - at)[..., None]) for x, y in zip(r[::2], r[1::2], strict=True)]
+        return r[0]
+
+
+def _between(x, y, w):
+    return x + (y - x) * w
+
+
+def _within(axis: Axis, i: np.ndarray) -> np.ndarray:
+    """The samples that whole numbers stand for."""
+    n = axis.count
+    if axis.past == "edge":
+        return np.clip(i, 0, n - 1).astype(np.int64)
+    if axis.past == "repeat":
+        return np.mod(i, n).astype(np.int64)
+    r = np.mod(i, max(2 * (n - 1), 1))
+    return np.minimum(r, max(2 * (n - 1), 1) - r).astype(np.int64)
 
 
 def write(emitter, n: SampledField) -> tuple[int, int]:

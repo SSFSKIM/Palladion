@@ -1,5 +1,6 @@
 #include "palladion/eval/expr_graph.h"
 
+#include "palladion/eval/fields.h"
 #include "palladion/eval/resources.h"
 #include "node_marks.h"
 

@@ -1667,7 +1667,11 @@ bool Preparer::surface(std::uint32_t i, const S::ParametricSurface& s) {
 
   std::vector<std::uint32_t> renumbered, values;
   KernelInfo& k = p.kernel;
-  std::vector<std::uint8_t> bytes = serialize(extract(e_.graph, facts_, all, e_.container->resources, renumbered, k.leaves, values));
+  const Graph kernel = extract(e_.graph, facts_, all, e_.container->resources, renumbered, k.leaves, values);
+  if (std::ranges::any_of(kernel.nodes, [](const ExprNode& e) { return e.op == ExprOp::Field; }))
+    return unsupported(name + ": its formula reads a field at a place that differs over the surface, which is not drawn yet; "
+                              "read it at one place, or give the heights as a mesh", std::int32_t(i));
+  std::vector<std::uint8_t> bytes = serialize(kernel);
   if (!values.empty()) {
     k.values = compile(values, 0, [&] { return name + "'s surface, the tables it reads"; }, std::int32_t(i));
     if (!k.values) return false;
