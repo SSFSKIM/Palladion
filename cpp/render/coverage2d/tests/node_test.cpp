@@ -575,11 +575,11 @@ TEST(CoverageNode, RefusalsAreNamed) {
     EXPECT_FALSE(in.error.empty());
   }
   {
-    NodeFrame f(*dev, registry(), d, nothing(), {160, 96}, 1, {{"slot_bytes_limit", 65536}});
+    NodeFrame f(*dev, registry(), d, nothing(), {160, 96}, 1, {{"slot_bytes_limit", 4096}});
     ASSERT_TRUE(f.error.empty()) << f.error;
     const auto in = graph::instantiate(f.ic);
     EXPECT_FALSE(in.instance);
-    EXPECT_NE(in.error.find("binds at most 65536"), std::string::npos) << in.error;
+    EXPECT_NE(in.error.find("binds at most 4096"), std::string::npos) << in.error;
   }
 }
 
