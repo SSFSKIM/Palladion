@@ -157,6 +157,19 @@ What the author writes decides, and never what else is in the scene. `duration` 
 
 **What a film claims** (agreed with C8 on 2026-12-25; being built; [the page](2026-12-25-what-a-film-claims.md)). `source=` (a name, a `P.Source`, a list) and `unit=` where numbers and pictures come in; `scene.claim(sentence, "measured" | "computed" | "interpolated" | "staged" | "not established" | "left out", source=, model=, about=, value=, valid_for=, outside=, changed=, checked=)`; `scene.sources()` for the credits.
 
+**Maps and globes** (2026-12-25, for `C3-maps`, which builds them). `P.Globe` and `P.WorldMap` are one class; what is animated are its quantities, and there are no verbs beside them.
+
+```python
+earth = P.Globe(radius=3, look_at="Korea")
+scene.play(earth.animate.set(look_at="Brazil"), run_time=3)
+scene.play(earth.animate.set(projection="equal earth").place_in(page.area("map")), run_time=4)      # it unrolls
+world = P.WorldMap("equal earth", color_by=emissions, palette="viridis", color_range=(0, 20), ground=P.FieldPaint(t2m, palette="inferno"))
+```
+
+`zoom`, `tilt`, `roll`; `earth["Korea"]`, `earth["Asia"]`, `earth.point_at(P.Place("Seoul"))`, `P.Place(lat=, lon=)`, `earth.route(a, b, height=)`, `earth.label("Brazil")`, `region=`, `language=`, `borders_by="Korea"`, `borders="my.geojson"`. `P.FieldPaint(field, palette=, color_range=)` is the flat picture of a field and goes wherever a colour goes (C3, after the field).
+
+**Surfaces that answer light with colours of their own** (2026-12-25, for C12-package-shaders). `P.ShaderMaterial("bay.slang", "Wall", lamps=[sun], ...)`, and without Slang `P.PaintedMaterial("#c79db4", lamp=sun, shade="#463e73")`, where one colour is enough and the others follow from it as with `fox.set_light` on a drawing; by hand a list of two to eight colours, deepest shade first, with `edges=`, `softness=`, `fill=`, `grain=`. Shown as written, whatever the look.
+
 **The finish of the picture** (words agreed with C4 on 2026-12-24; being built by C4). They are the camera's, plain or animated, and the same words serve a whole film where `look` is given:
 
 ```python
