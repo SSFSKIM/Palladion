@@ -976,9 +976,10 @@ void csAskFresh(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint at
 // along to this tile and those about it, each ray counted by how likely either sort was to go its way (Veach's balance), which
 // takes nothing from what a way brings and adds nothing.
 static const uint kEven = 8u, kAlong = 40u;
-static const float kDark = .2;
+static const float kDark = .2, kKnown = .04;
 groupshared float2 groupGets[64];  // of the sky's light; and of the half sphere
 groupshared uint groupRaw[64];
+groupshared float3 groupFaces[64];
 // About a way an ellipse on the plane that touches the sphere there, along the ways beside it: a window's or a slit's part.
 struct Cone {
     float3 way, x, y;  // the ellipse's axes, each as long as one over its half axis
@@ -1035,10 +1036,10 @@ float3 spreadBy(float3 way, float3 other, float3x3 axes) {
     const float2 p = float2(dot(axes[0], other), dot(axes[1], other)) / max(dot(way, other), .1);
     return float3(p * p, p.x * p.y);
 }
-// A surface's light by `rays` of `points` and by those of `f` along `ways`, or the group's; `has`: what is known of it. Of the
-// group's, which thousands of rays looked for, a way that none of them comes near is left out: one of a few rays that finds it
-// would be a light spot in the dark.
-Found again<let Group : bool>(Spot spot, Found has, uint* ways, Along f, SkyPoint* points, uint first, uint rays) {
+// A surface's light by `rays` of `points` and by those of `f` along `ways`, or the group's; `has`: what is known of it. `known`:
+// thousands of rays have looked for the ways, and one that none of them comes near is left out: a ray that finds it would be a
+// light spot in the dark.
+Found again<let Group : bool>(Spot spot, Found has, uint* ways, bool known, Along f, SkyPoint* points, uint first, uint rays) {
     const float3x3 axes = openFrame(spot.normal);
     float3 out = 0.0, asked = 0.0;
     float free = 0.0, whole = 0.0;
@@ -1077,7 +1078,7 @@ Found again<let Group : bool>(Spot spot, Found has, uint* ways, Along f, SkyPoin
             const float2 e = float2(dot(way, c.x), dot(way, c.y));
             if (d > 0.0 && dot(e, e) <= 1.0002 * d * d) near += sqrt(dot(c.x, c.x) * dot(c.y, c.y)) / (d * d * d);
         }
-        if (Group && near == 0.0) continue;
+        if (known && near == 0.0) continue;
         const float likely = float(rays) * (2.0 * about.z + 1.0) / 12.5663706 + float(f.rays) * near / (3.14159265 * float(f.many));
         out += band * (past * about.z / 3.14159265 / likely), opens = plus(opens, says, past / likely);
     }
@@ -1095,7 +1096,10 @@ void csAskMore(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at
     Pixel x = {};
     if (all(id.xy < size())) x = pixelAt(p);
     Found has = {};
+    Spot spot = {};
     if (x.count != 0u) has = foundAt(workAt(p, kFirstSurface));
+    if (has.whole > 0.0) spot = spotOf(id.xy, surfaceIn(x, p, 0u));
+    groupFaces[at] = spot.normal;
     groupGets[at] = has.whole > 0.0 ? float2(openness(has).x, max(has.opens.a.x, 0.0) / kAllOpen) : float2(-1.0);
     // Seven of each of nine tiles.
     const int2 there = int2(group.xy) + int2(int(at / 7u % 3u) - 1, int(at / 21u) - 1);
@@ -1110,8 +1114,9 @@ void csAskMore(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at
     float2 sum = 0.0;
     float of = 0.0;
     uint many = 0u, before = 0u;
+    float3 faces = 0.0;
     [ForceUnroll] for (uint q = 0; q < 64u; ++q) {
-        if (groupGets[q].x >= 0.0) sum += groupGets[q], of += 1.0;
+        if (groupGets[q].x >= 0.0) sum += groupGets[q], of += 1.0, faces += groupFaces[q];
         before += q < at && groupRaw[q] != 0u ? 1u : 0u, many += groupRaw[q] != 0u ? 1u : 0u;
     }
     GroupMemoryBarrierWithGroupSync();
@@ -1151,7 +1156,9 @@ void csAskMore(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint at
     // Sixteen pixels' rays along the ways are one even set, and so are a tile's.
     const uint2 tile = id.xy >> 3;
     const Along f = along(tile.x * 0x9e3779b1u ^ tile.y * 0x85ebca77u, kAlong * shareOf(id.xy), kAlong, many);
-    keepFound(workAt(p, kFirstSurface), again<true>(spotOf(id.xy, surfaceIn(x, p, 0u)), has, nullptr, f,
+    // Surfaces that face elsewhere than those beside them have ways of their own, and in a place that gets more no ray is a spot.
+    const bool known = sum.x < kKnown * of && dot(faces, spot.normal) > .97 * of;
+    keepFound(workAt(p, kFirstSurface), again<true>(spot, has, nullptr, known, f,
               setOf(inFour(id.xy >> 2) + 5u & 15u), kEven * (inFour(id.xy) + 16u * ((id.x ^ id.y) >> 4 & 1u)), kEven));
 }
 
@@ -1320,7 +1327,7 @@ void own<let W : Ask>(uint id) {
         const Found has = foundAt(workAt(p, s.index));
         if (ways[0] != 0u && openness(has).x < kDark) {
             const uint half = g.frame->own / 2u;
-            Found o = again<false>(spotOf(px, s), (Found)0, ways, along(px.x * 0x9e3779b1u ^ px.y * 0x85ebca77u, 0u, half, ways[0]), setOf(inFour(px)), 0u, half);
+            Found o = again<false>(spotOf(px, s), (Found)0, ways, false, along(px.x * 0x9e3779b1u ^ px.y * 0x85ebca77u, 0u, half, ways[0]), setOf(inFour(px)), 0u, half);
             o.goes = goes;
             keepFound(workAt(p, s.index), o);
             return;
