@@ -2,7 +2,11 @@
 // read of them, and what a package or a frame with them is refused for.
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <numbers>
 
+#include "palladion/eval/reads.h"
+#include "palladion/eval/validate.h"
 #include "scene_build.h"
 
 namespace palladion::eval::test {
@@ -74,7 +78,11 @@ struct World {
   std::string refused() {
     s.t().root = s.par(roots);
     ir::Diagnostics d;
-    EXPECT_FALSE(ir::build_package(s.wire(), d));
+    const auto file = ir::build_package(s.wire(), d);
+    if (file) {  // what only the evaluated scene says is said as it is opened
+      const auto c = ir::parse_container(file->file, ir::Verify::Full, d);
+      EXPECT_TRUE(c && !SceneEvaluator::create(*c, d));
+    }
     return messages(d);
   }
 };
@@ -237,7 +245,7 @@ TEST(PlaceInRead, OfWhatDoesNotStandAlikeIsRefusedByName) {
     return s.e->snapshot(f, {}, d) ? "" : messages(d);
   };
   EXPECT_EQ(shown(3), "") << "not used yet";
-  EXPECT_NE(shown(5).find("one is flat and the other in the world"), std::string::npos) << shown(5);
+  EXPECT_NE(shown(5).find("one is flat and the other in the world"), std::string::npos) << "\"" << shown(5) << "\"";
   EXPECT_EQ(shown(9), "");
 }
 

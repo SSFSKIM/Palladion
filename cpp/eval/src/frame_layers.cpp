@@ -47,8 +47,8 @@ FrameLayers::FrameLayers(const SceneEvaluator::Impl& e, std::int64_t frame, cons
                                : step.kind == EvalStep::Kind::Geometry ? e.clip_graph->track_of(step.node, P::Geometry)
                                                                        : -1;
         t >= 0) {
-      std::vector<std::uint32_t> taken;  // by what is in force
-      e.clip_graph->in_force(std::uint32_t(t), {opens_, false, false, true}, nullptr, nullptr, taken, nullptr);
+      std::vector<std::uint32_t> taken;  // by what is in force; a ClipGraph counts in frames
+      e.clip_graph->in_force(std::uint32_t(t), {frame, false, false, true}, nullptr, nullptr, taken, nullptr);
       if (std::find(taken.begin(), taken.end(), use.read) == taken.end()) continue;
     }
     fault(step.node, "it asks for the place of node " + std::to_string(read.node()) + " in node " + std::to_string(read.frame()) + ", and of the two " + why +

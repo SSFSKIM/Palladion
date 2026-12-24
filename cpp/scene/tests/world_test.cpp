@@ -31,7 +31,7 @@ std::shared_ptr<const FrameDescription> described(const Opened& o, std::int64_t 
   if (!o.scene) return nullptr;
   Worker w(o.scene);
   ir::Diagnostics d;
-  auto out = w.describe(frame, {steps}, d, layers);
+  auto out = w.describe(frame, {steps, steps > 1 ? 180u : 360u}, d, layers);
   EXPECT_TRUE(out) << "frame " << frame << ": " << messages(d);
   return out;
 }
@@ -63,8 +63,9 @@ TEST(SceneWorld, EachLiesWhereItsDistanceMovesIt) {
     const double moved = std::min(1.0, double(f) / 10) * 2;
     ASSERT_EQ(d->world.size(), 2u) << f;
     // The farther first, whatever the tree says; each seen as far to the side as its depth says.
-    for (const auto& [k, depth] : {std::pair{0, 40.0}, {1, 10.0}}) {
-      const SeenLayer& l = d->world[std::size_t(k)];
+    for (std::size_t k = 0; k < 2; ++k) {
+      const double depth = k == 0 ? 40 : 10;
+      const SeenLayer& l = d->world[k];
       EXPECT_FLOAT_EQ(l.z, float(depth));
       ASSERT_EQ(l.seen.size(), 1u);
       EXPECT_NEAR(l.seen[0].transform[4], -moved * 20 / depth, 1e-12) << f;
@@ -92,7 +93,10 @@ TEST(SceneWorld, ItsContentHoldsWhateverTheCameraDoes) {
   EXPECT_EQ(a->world[0].content->hash, b->world[0].content->hash);
   EXPECT_FLOAT_EQ(a->world[0].opacity, 0.5f);
   EXPECT_FLOAT_EQ(a->world[0].brightness, 15.5f);
-  for (const Draw2* d : a->world[0].content->draws) EXPECT_EQ(d->opacity, 1), EXPECT_EQ(d->brightness, 1);
+  for (const Draw2* d : a->world[0].content->draws) {
+    EXPECT_EQ(d->opacity, 1);
+    EXPECT_EQ(d->brightness, 1);
+  }
   EXPECT_TRUE(a->overlay[0]->draws.empty());
 }
 
@@ -157,6 +161,27 @@ TEST(SceneWorld, TheLensAndTheNearFade) {
   EXPECT_FLOAT_EQ(d->world[0].blur, float(0.1 * 20 * 30 / (40 * 10)));
   EXPECT_EQ(d->world[1].blur, 0);
   EXPECT_FLOAT_EQ(d->world[2].opacity, 0.5f);
+}
+
+// A run of frames that are proven alike is alike, though such a frame reads its layers later than its shutter's last step.
+TEST(SceneWorld, FramesThatAreProvenAlikeAreAlike) {
+  World w;
+  const auto l = w.layer(10);
+  w.square(l);
+  w.square(w.view);
+  w.s.tween(w.camera, P::Translation, w.span(3, 4), constant({0, 0, 20}), constant({1, 0, 20}));
+  w.s.tween(w.camera, P::Translation, w.span(15, 4), constant({1, 0, 20}), constant({5, 0, 20}));
+  const Opened o = opened(w, 30);
+  if (!o.scene) return;
+  const eval::Shutter shutter{4, 180};
+  std::vector<ir::Hash> keys;
+  for (std::int64_t f = 0; f < 30; ++f) keys.push_back(described(o, f, 4)->digest);
+  std::size_t held = 0;
+  for (std::int64_t a = 0; a < 30; ++a)
+    for (std::int64_t b = a + 1; b < 30 && o.scene->holds_between(a, b, shutter); ++b, ++held) EXPECT_EQ(keys[std::size_t(a)], keys[std::size_t(b)]) << a << " " << b;
+  for (const OpenedScene::Run& r : o.scene->runs(0, 30, shutter))
+    for (std::int64_t f = r.first; f < r.first + r.length; ++f) EXPECT_EQ(keys[std::size_t(f)], keys[std::size_t(r.first)]) << f;
+  EXPECT_GT(held, 40u);
 }
 
 // ---- refusals of a frame, by name -------------------------------------------------------------------------------------
@@ -331,7 +356,8 @@ TEST(SceneWorld, AnyTreeWithLayersIsTheEvaluatorsOwn) {
     w.span.finish(kLength);
     const auto b = build(s);
     ASSERT_TRUE(b) << seed;
-    const auto got = expect_same("seed " + std::to_string(seed), *b);
+    // A layer that begins to be fixed while the camera rests is where the frame had it, by another record.
+    expect_same("seed " + std::to_string(seed), *b, true);
     ASSERT_FALSE(testing::Test::HasFailure()) << "seed " << seed;
     ir::Diagnostics d;
     const auto o = OpenedScene::open(b->file, d);
@@ -363,13 +389,16 @@ std::vector<bool> kept_in(const Opened& o, std::int64_t f, std::uint32_t steps =
       EXPECT_EQ(x.content->hash, y.content->hash);
       continue;
     }
-    std::vector<const Draw2*> inside;
+    std::vector<Draw2> inside;  // one of one colour is that colour, by the picture's alpha
     const Affine2d& m = x.seen[0].transform;
     for (const Draw2* d : x.content->draws)
-      for (const Draw2& c : d->picture->soft->content->draws) inside.push_back(&c);
+      for (const Draw2& c : d->picture->soft->content->draws) {
+        inside.push_back(c);
+        if (d->picture->tinted) inside.back().color = {d->color[0], d->color[1], d->color[2], c.color[3]};
+      }
     EXPECT_EQ(inside.size(), y.content->draws.size());
     for (std::size_t n = 0; n < std::min(inside.size(), y.content->draws.size()); ++n) {
-      const Draw2 &p = *inside[n], &q = *y.content->draws[n];
+      const Draw2 &p = inside[n], &q = *y.content->draws[n];
       EXPECT_EQ(p.geometry.hash, q.geometry.hash);
       EXPECT_EQ(p.transform, q.transform);
       EXPECT_EQ(p.color, q.color);
@@ -387,11 +416,11 @@ TEST(SceneWorld, WhatHoldsStillIsKeptWhileTheCameraMoves) {
   for (const std::uint32_t l : {blurred, sharp, busy}) w.square(l, 0.1);
   w.s.base(blurred, P::Scale, constant({3, 3, 1}));
   w.s.base(w.camera, P::Aperture, constant({0.1}));
-  w.s.base(w.camera, P::FocusDistance, constant({10}));
+  w.s.base(w.camera, P::FocusDistance, expr({read(w.s, sharp, C::Seen, 6).id}));
   const auto mover = w.square(busy, 0, 0.5);
   w.s.tween(mover, P::Translation, w.span(0, 60), constant({0, 0, 0}), constant({1, 0, 0}));
-  w.s.tween(w.camera, P::Translation, w.span(0, 60), constant({0, 0, 20}), constant({1, 0, 16}));
-  w.s.tween(w.view, P::Scale, w.span(0, 60), constant({1, 1, 1}), constant({1.5, 1.5, 1}));
+  w.s.tween(w.camera, P::Translation, w.span(0, 60), constant({0, 0, 20}), constant({1, 0, 18}));
+  w.s.tween(w.view, P::Scale, w.span(0, 60), constant({1, 1, 1}), constant({1.1, 1.1, 1}));
   w.s.tween(blurred, P::Opacity, w.span(20, 20), constant({1}), constant({0.2}));
   w.s.tween(blurred, P::Brightness, w.span(20, 20), constant({1}), constant({9}));
   const Opened o = opened(w, 60);

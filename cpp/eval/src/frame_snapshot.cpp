@@ -516,7 +516,7 @@ class Realizer {
         for (std::size_t d = before; d < out.size() && prep(i).part != S::Part::Clip; ++d) set_light(*out[d], from.lit ? light : clamp01(light));
         drawn(i, m, std::uint32_t(out.size() - before));
       }
-      std::vector<std::uint32_t> order;
+      std::vector<std::uint32_t> order;  // C3's Order (Node.order_by) takes effect here, as in the writer's content_walk
       for (std::uint32_t c : prep(i).children)
         if (prep(c).part != S::Part::Source && steps_.node(k, c)[S::PropertyId::Visible][0] != 0) order.push_back(c);
       const auto key = [&](std::uint32_t c) {

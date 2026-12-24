@@ -29,6 +29,7 @@ struct World {
     auto e = std::make_unique<S::WorldLayerT>();
     e->stands = stands;
     e->as_seen = as_seen;
+    e->shutter = S::LayerShutter::Blurred;
     e->laid_out_at = std::make_unique<S::TimeAnchor>(from ? start(*from) : scene_start());
     node(i).world.push_back(std::move(e));
     return *node(i).world.back();

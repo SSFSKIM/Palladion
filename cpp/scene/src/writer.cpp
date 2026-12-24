@@ -901,6 +901,8 @@ void Writer::content_walk(std::uint32_t source, const Passed& from, const Scene&
     const std::size_t before = out.size();
     content_draws(i, source, p, sc, kept, out);
     drawn(i, p, std::uint32_t(out.size() - before));
+    // C3's Order (Node.order_by), a node placed beside one of another parent, takes effect here: what comes into this
+    // content from elsewhere joins the list, with its map to `source`, and what leaves it is left out.
     std::vector<std::uint32_t> order;
     for (std::uint32_t c : prep(i).children)
       if (prep(c).part != S::Part::Source && node(sc, c)[P::Visible][0] != 0) order.push_back(c);
