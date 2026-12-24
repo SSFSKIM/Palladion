@@ -10,13 +10,13 @@ namespace palladion::scene {
 
 /// The columns of a matrix, then its translation.
 using CutterPlace = std::array<double, 12>;
-CutterPlace place_of(const Pose&);
+CutterPlace cutter_place(const Pose&);
 /// From a draw's own space to the cutter's at a shutter step; none where the cutter takes nothing then, or the draw is
 /// flattened to a point.
 std::optional<CutterPlace> into_cutter(const Cutter&, const Draw3&, std::size_t step);
 /// At one step, or at every step of a frame, what a pose or a place is there: one stands for all.
 template <class T>
-const auto& at_step(const T& all, std::size_t step) {
+const auto& step_of(const T& all, std::size_t step) {
   return all[all.size() == 1 ? 0 : step];
 }
 

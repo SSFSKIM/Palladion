@@ -11,7 +11,7 @@ double dot(const V& a, const V& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b
 V column(const Pose& p, std::size_t c) { return {double(p.turn[4 * c]), double(p.turn[4 * c + 1]), double(p.turn[4 * c + 2])}; }
 }  // namespace
 
-CutterPlace place_of(const Pose& p) {
+CutterPlace cutter_place(const Pose& p) {
   CutterPlace o;
   for (std::size_t c = 0; c < 3; ++c)
     for (std::size_t r = 0; r < 3; ++r) o[3 * c + r] = p.turn[4 * c + r];
@@ -21,7 +21,7 @@ CutterPlace place_of(const Pose& p) {
 
 std::optional<CutterPlace> into_cutter(const Cutter& cutter, const Draw3& draw, std::size_t step) {
   if (cutter.place.empty() || draw.model.empty()) return std::nullopt;
-  const Pose &of = at_step(cutter.place, step), &body = at_step(draw.model, step);
+  const Pose &of = step_of(cutter.place, step), &body = step_of(draw.model, step);
   const V x = column(of, 0), y = column(of, 1), z = column(of, 2);
   const V rows[3] = {cross(y, z), cross(z, x), cross(x, y)};
   const double volume = dot(rows[0], x), size = std::sqrt(dot(x, x) * dot(y, y) * dot(z, z));

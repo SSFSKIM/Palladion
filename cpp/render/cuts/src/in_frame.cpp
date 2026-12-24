@@ -384,7 +384,7 @@ struct Faced::Impl {
           if (!may_cross(cutter.shape, *into, body)) continue;
           Part& p = parts.emplace_back();
           p.solid = &body.solid, p.to_cutter = settled(*into, body);
-          p.volume = std::abs(body.solid.volume() * determinant(scene::place_of(scene::at_step(w.model, k))));
+          p.volume = std::abs(body.solid.volume() * determinant(scene::cutter_place(scene::step_of(w.model, k))));
           for (const U other : w.cut_by) {
             if (other == c) continue;
             if (const auto there = scene::into_cutter(s.cutters[other], w, k); there && may_meet(s.cutters[other].shape, *there, body))
@@ -424,8 +424,8 @@ struct Faced::Impl {
         } else {  // flattened to nothing at the steps of others
           face.model.resize(all > 1 && f.at.size() == all ? cutter.place.size() : steps);
           for (std::size_t k = 0; k < face.model.size(); ++k)
-            if (f.at.size() == all || std::ranges::binary_search(f.at, k)) face.model[k] = scene::at_step(cutter.place, k);
-            else face.model[k].at = scene::at_step(cutter.place, k).at;
+            if (f.at.size() == all || std::ranges::binary_search(f.at, k)) face.model[k] = scene::step_of(cutter.place, k);
+            else face.model[k].at = scene::step_of(cutter.place, k).at;
         }
         const scene::Vec3 c = colour(w, resources);
         face.material.base_color = {c[0], c[1], c[2], w.material.base_color[3]};

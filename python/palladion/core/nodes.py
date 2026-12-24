@@ -2065,6 +2065,9 @@ class Surface(Node):
     emission = Prop(P.Emission, 3)
     cut_color = Prop(P.CutColor, 3)  # linear, of its cut faces where it is a `body`
     body = False  # it bounds a body, whose cut faces are filled (package.fbs Surface.body)
+    # Whether it does, for one of which the package says so only where something cuts it (`says_body`): True, False, or what
+    # is asked then (`meshes.BoundsBody`).
+    closed: bool | Callable = False
     color_by_share = Prop(P.ColorByShare, 1)  # of its colour, what `color_by` gives; the rest is `base_color`
     trim_start = Prop(P.TrimStart, 1)
     trim_end = Prop(P.TrimEnd, 1)
@@ -2124,6 +2127,22 @@ class Surface(Node):
                 skin = [None if a is None else a[source] for a in skin]
             self.mesh = (points.reshape(-1), corners.reshape(-1), n.reshape(-1))
             self.uvs, self.uvs2, self.tangents, self.values, self.colors = (None if a is None else a.reshape(-1) for a in skin)
+
+    def bounds_body(self) -> bool:
+        """Whether it bounds a body: the face where it is cut is filled."""
+        return self.body or bool(self.closed() if callable(self.closed) else self.closed)
+
+    def says_body(self) -> bool:
+        """Whether the package says so: of what a Cutter acts on, and of what has a colour for its cut faces. The bytes of
+        a scene without either stay what they are, and nothing is asked of its meshes."""
+        if self.body:
+            return True
+        if not self.closed:
+            return False
+        n = self
+        while n is not None and not n.cut_by:
+            n = n.parent
+        return (n is not None or P.CutColor in self._props) and self.bounds_body()
 
     @property
     def resolution(self) -> tuple[int, int]:
@@ -2222,6 +2241,27 @@ class Cutter(Node):
             raise ValueError(f"Cutter({shape!r}): one of {', '.join(map(repr, self.SHAPES))}")
         super().__init__(*children, **kw)
         self.shape = self.SHAPES[shape]
+
+
+class CutterPlace(Group):
+    """Where a shape stands that cuts others and is not drawn itself: its Cutters lie below it. `mesh` is the shape's, from
+    which its object still tells its place and its size."""
+
+    mesh: tuple | None = None
+    color_by = None
+
+    @classmethod
+    def of(cls, node: Node) -> None:
+        """Makes this place of the node of a shape that was drawn: it keeps where it stands and what follows it."""
+        kept = {p.pid for p in (Node.translation, Node.rotation, Node.angle, Node.skew, Node.scale, Node.visible)}
+        node.__class__ = cls
+        node._props = {pid: v for pid, v in node._props.items() if pid in kept}
+        for name in _SURFACE_ALONE & vars(node).keys():
+            del vars(node)[name]
+
+
+_SURFACE_ALONE = frozenset(("maps", "cut", "whole", "uvs", "uvs2", "tangents", "values", "colors", "body", "closed", "double_sided",
+                            "color_by", "lines", "casts_shadows", "components", "samples", "u_range", "v_range"))
 
 
 # What an author calls each kind of light.

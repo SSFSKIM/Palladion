@@ -312,3 +312,61 @@ def smoothed(positions: np.ndarray, tri: np.ndarray, angle: float) -> tuple[np.n
     normal[lost] = face[seen[lost] // 3]
     normal[~normal.any(1)] = (0.0, 0.0, 1.0)  # of a sliver with nothing beside it, which shows nothing
     return positions[source], rank[name.reshape(-1)].astype(np.uint32).reshape(-1, 3), normal, source.astype(np.uint32)
+
+
+# -- whether a mesh bounds a body ---------------------------------------------------------------
+_MIX = np.uint64(0x9E3779B97F4A7C15), np.uint64(0xBF58476D1CE4E5B9), np.uint64(0x94D049BB133111EB)
+
+
+def _mixed(x: np.ndarray) -> np.ndarray:
+    """Each number of 64 bits as another that shows nothing of it (splitmix64)."""
+    x = (x ^ (x >> np.uint64(30))) * _MIX[1]
+    x = (x ^ (x >> np.uint64(27))) * _MIX[2]
+    return x ^ (x >> np.uint64(31))
+
+
+def closed(positions: np.ndarray, corners: np.ndarray) -> bool:
+    """Whether along every edge as many triangles run one way as the other, two corners in one place being one: then how
+    often the mesh winds round a point is a whole number everywhere. Shells that touch or stand in one another are asked
+    together.
+
+    Each edge is a number that shows nothing of it, counted up one way and down the other, and a sum of 0 over all of them
+    is what is asked: nothing is sorted, so a million triangles take a tenth of a second. An open mesh passes once in 2^64."""
+    p, t = positions.reshape(-1, 3), corners.reshape(-1, 3)
+    low = p.min(0)
+    size = float((p.max(0) - low).max())
+    if not size > 0:
+        return False
+    # Places a millionth of its size apart are one; the grid is set off so that round numbers fall in the middle of a cell.
+    cell = np.floor((p - low) * (1 / (size * 1.2345678e-6)) + 0.3141592).astype(np.int64).astype(np.uint64)
+    with np.errstate(over="ignore"):
+        at = _mixed(_mixed(_mixed(cell[:, 0] + _MIX[0]) + cell[:, 1]) + cell[:, 2])
+        a, b, c = (at[t[:, k]] for k in range(3))
+        total = np.uint64(0)
+        for x, y in ((a, b), (b, c), (c, a)):
+            total += _mixed(x * _MIX[0] + y).sum(dtype=np.uint64) - _mixed(y * _MIX[0] + x).sum(dtype=np.uint64)
+    return not int(total)
+
+
+def volume(positions: np.ndarray, corners: np.ndarray) -> float:
+    """The volume a closed mesh bounds, below zero where it faces inwards. 0 where it is less than rounding can tell."""
+    p = positions.reshape(-1, 3)
+    p = p - (p.min(0) + p.max(0)) / 2
+    a, b, c = (p[corners.reshape(-1, 3)[:, k]] for k in range(3))
+    six = float((a[:, 0] * (b[:, 1] * c[:, 2] - b[:, 2] * c[:, 1]) + a[:, 1] * (b[:, 2] * c[:, 0] - b[:, 0] * c[:, 2])
+                 + a[:, 2] * (b[:, 0] * c[:, 1] - b[:, 1] * c[:, 0])).sum())
+    return six / 6 if abs(six) > 1e-14 * float(np.abs(p).max()) ** 3 else 0.0
+
+
+class BoundsBody:
+    """Whether a mesh bounds a body (package.fbs Surface.body): it is closed, and its volume is above zero. Asked of it once,
+    when something first cuts it."""
+
+    def __init__(self, mesh: tuple):
+        self.mesh, self.known = mesh, None
+
+    def __call__(self) -> bool:
+        if self.known is None:
+            positions, corners = self.mesh[:2]
+            self.known, self.mesh = volume(positions, corners) > 0 and closed(positions, corners), None
+        return self.known

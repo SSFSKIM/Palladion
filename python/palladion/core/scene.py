@@ -1210,7 +1210,7 @@ class _Emitter:
                 fb.SurfaceAddMaps(b, maps)
                 if n.cut:
                     fb.SurfaceAddCut(b, n.cut)
-            if n.body:
+            if n.says_body():
                 fb.SurfaceAddBody(b, True)
             return fb.NodeKind.Surface, fb.SurfaceEnd(b)
         if isinstance(n, N.Cutter):

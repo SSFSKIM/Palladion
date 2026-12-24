@@ -387,7 +387,7 @@ class Sheet {
   static constexpr std::int64_t kRound = 8 * kGrid;  // the border's length, from the lower left corner counterclockwise
 
   static Point grid(double x, double y) {
-    return {std::clamp(std::llround(x * double(kGrid)), -kGrid, kGrid), std::clamp(std::llround(y * double(kGrid)), -kGrid, kGrid)};
+    return {std::clamp<std::int64_t>(std::llround(x * double(kGrid)), -kGrid, kGrid), std::clamp<std::int64_t>(std::llround(y * double(kGrid)), -kGrid, kGrid)};
   }
   static std::int64_t border(Point p) {
     if (p.y == -kGrid && p.x < kGrid) return p.x + kGrid;

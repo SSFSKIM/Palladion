@@ -117,7 +117,7 @@ scene::Pose turned(D3 axis, double angle, double size, D3 at) {
 /// What a cutter takes away, in the space of a body that stands at the world's middle.
 std::vector<Plane> planes_of(Shape shape, const scene::Pose& p) {
   std::vector<Plane> out;
-  const cuts::Affine back = cuts::inverse(scene::place_of(p));
+  const cuts::Affine back = cuts::inverse(scene::cutter_place(p));
   for (std::size_t r = shape == Shape::HalfSpace ? 2 : 0; r < 3; ++r) {
     const D3 n{back[r], back[3 + r], back[6 + r]};
     if (shape == Shape::HalfSpace) out.push_back({n, -back[9 + r]});
@@ -256,13 +256,13 @@ TEST(CutsGpu, ACutBodyIsAsOneCutBeforehand) {
           std::vector<U> at;
           for (const Corner& c : whole.corners) at.push_back(U(at.size())), points.insert(points.end(), {float(c.p[0]), float(c.p[1]), float(c.p[2])});
           const cuts::Solid solid(points, at);
-          const cuts::Part part{&solid, cuts::inverse(scene::place_of(place)), 1, {}};
+          const cuts::Part part{&solid, cuts::inverse(scene::cutter_place(place)), 1, {}};
           const cuts::Faces faces = cuts::faces(shape, {&part, 1});
           Shell lid;
           for (const U k : faces.triangles) {
             const auto &p = faces.points[k], &n = faces.normals[k];
-            const D3 to = cuts::mapped(scene::place_of(place), {p[0], p[1], p[2]});
-            const D3 end = cuts::mapped(scene::place_of(place), {p[0] + n[0], p[1] + n[1], p[2] + n[2]});
+            const D3 to = cuts::mapped(scene::cutter_place(place), {p[0], p[1], p[2]});
+            const D3 end = cuts::mapped(scene::cutter_place(place), {p[0] + n[0], p[1] + n[1], p[2] + n[2]});
             lid.corners.push_back({to, {end[0] - to[0], end[1] - to[1], end[2] - to[2]}});
           }
           scene::Draw3 face = body(s.keep(lid), {.8f, .1f, .1f}, path.lists);
