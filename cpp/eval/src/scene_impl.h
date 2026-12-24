@@ -22,6 +22,7 @@
 
 #include "palladion/curve/path.h"
 #include "palladion/eval/captures.h"
+#include "palladion/eval/world_layers.h"
 #include "palladion/eval/curve_clip.h"
 #include "palladion/eval/expr_graph.h"
 #include "palladion/eval/expr_path.h"
@@ -90,6 +91,27 @@ struct ClipMemo {
   // realization, made from the captures alone (fixed_warp).
   std::once_flag fixed_once;
   std::shared_ptr<const EvaluatedPath> warp_fixed;
+};
+
+/// A node with entries (package.fbs Node.world), at its place in ClipGraph::layers.
+struct LayerPrep {
+  std::uint32_t node = 0;
+  struct Entry {
+    S::Stands stands = S::Stands::World;
+    bool as_seen = false, blurred = false;
+    std::array<double, 2> anchor{};
+    std::int64_t moment = 0;  // the frame whose camera it is laid out for
+  };
+  std::vector<Entry> entries;
+};
+/// What the evaluator computes once per entry, when first asked (captures.h): how it is laid out, and what its node's
+/// Distance was just before.
+struct LayoutMemo {
+  std::once_flag laid_once, before_once;
+  std::atomic<bool> made[2] = {false, false};  // Layout, Before
+  LaidOut laid;
+  double before = 0;
+  std::string fault;  // why it is laid out nowhere, and `laid` is nothing; empty where it is
 };
 
 struct ClipEval;
@@ -382,6 +404,8 @@ struct NodePrep {
   /// A SoftPicture names it; it is a Source or lies under one, so no frame paints it; it is a path without a source,
   /// filled with a whole SoftPicture.
   bool pictured = false, sourced = false, whole = false;
+  bool layered = false;   // it has entries in Node.world (LayerPrep)
+  bool in_layer = false;  // it or a node above it has
   bool in_paint_box() const { return (fill_paint && fill_paint->box) || (stroke_paint && stroke_paint->box); }
   S::BlendMode blend = S::BlendMode::Normal;
   /// The groups (package.fbs Node.part, isolate, blend, mask_kind; groups.h). `picture`: what the node and its subtree
@@ -737,6 +761,31 @@ struct SceneEvaluator::Impl {
   /// The scene has effects (Composition.effects), which none holds either.
   bool effects = false;
   bool has_snapshots() const { return !pictures && !effects; }
+  /// The nodes with entries (package.fbs Node.world), and per entry how it is laid out (LayoutMemo), at entry_at[layer] on.
+  /// `in_world`: an entry stands in the world, so the camera is asked for its pose and its lens.
+  std::vector<LayerPrep> layers;
+  std::vector<std::uint32_t> entry_at;
+  mutable std::vector<std::shared_ptr<LayoutMemo>> layouts;
+  bool in_world = false;
+  /// What a frame's layers are placed by (frame_layers.h): positions in ReadGraph::order.
+  std::vector<std::uint32_t> layer_steps;
+  double frame_distance = 20;  // package.fbs Camera.frame_distance
+  /// How entry `entry` of layer `layer` is laid out; computed when first asked.
+  const LayoutMemo& layout_of(std::uint32_t layer, std::uint32_t entry) const;
+  void make_layout(std::uint32_t layer, std::uint32_t entry) const;
+  void make_before(std::uint32_t layer, std::uint32_t entry) const;
+  /// The camera of `scene` as layers are seen by it, the steps of ClipGraph::layout_steps having run there; nothing and
+  /// `why` where it shows none.
+  std::optional<SeeingCamera> seeing(const StepScene& scene, std::string& why) const;
+  /// A layer's entry in force by its WorldChoice: 0 for plain flat, k for the entry k - 1; nothing where it names none.
+  std::optional<std::uint32_t> choice_of(std::uint32_t layer, const EvaluatedNode& n) const;
+  /// A Seen read: `node`'s map from the layout to the frame, and how far ahead of the eye it stands. NaN where the frame
+  /// could not show it.
+  std::array<double, 7> seen(std::uint32_t node, const StepScene& scene) const;
+  /// Every layout made, refused by name where one is none, or begins as seen where the film shows another entry just before.
+  bool check_layouts(ir::Diagnostics& diagnostics) const;
+  /// The scene at `t` with the steps `from` (positions in ReadGraph::order) and all they wait for run there.
+  std::shared_ptr<const EvaluatedScene> steps_at(std::int64_t t, const Activation& activation, std::vector<std::uint32_t> from) const;
   // Scenes the computations of captures.h run their steps in, reused: a free one
   // has every node blank and no read taken.
   struct Scratch {
@@ -926,6 +975,10 @@ struct SceneEvaluator::Impl {
   /// its state (a shared one when `share` allows), and `take` on that scene.
   void in_state(const TrackEval& tr, const ClipEval& c, Memo::Kind kind, bool share,
                 const std::function<void(EvaluatedScene&, const Activation&)>& take) const;
+  /// The computations `plan` needs, made.
+  void ensure_needs(const ClipGraph::Plan& plan) const;
+  /// `take` on a scene in which the steps of `m`, a layer's computation, have run.
+  void at_moment(const Memo& m, const std::function<void(EvaluatedScene&)>& take) const;
   Memo memo_of(const TrackEval& tr, const ClipEval& c, Memo::Kind kind) const;
   /// Drops every value computed since creation that a node's layout origin can change: what each
   /// clip took once (ClipMemo), which walks have their needs made, and the instants' shared states;
@@ -1167,6 +1220,8 @@ inline std::uint64_t switched_draws(const SceneEvaluator& e) {
   return impl_of(e).rebase.switched.load(std::memory_order_relaxed);
 }
 
+/// What a Brightness multiplies light by.
+inline double light_value(double v) { return v < 0 ? 0.0 : v; }
 /// The 2D affine [a b c d e f] of a world matrix's x and y (z dropped).
 std::array<double, 6> affine2(const Mat4& m);
 Mat4 multiply(const Mat4& a, const Mat4& b);

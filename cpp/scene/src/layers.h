@@ -82,6 +82,7 @@ class LayerRule {
   /// Draws [first, first + count) of a step are node's.
   struct Listed {
     std::uint32_t node = 0, first = 0, count = 0;
+    bool apart = false;  // laid down as no walk of the tree places it: drawn
   };
   /// `step` with its layers in place of their draws; null where it has none. `sc`: the scene at the step's instant.
   /// `check`: a picture that was found is made again and compared.

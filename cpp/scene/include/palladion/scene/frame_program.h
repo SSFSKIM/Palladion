@@ -98,6 +98,7 @@ struct OpenCounts {
     BoxAboveGroup,   // a box read of a node that holds the group
     KindUnderGroup,  // a node under the group outside validation's allow-list
     UnknownChannel,  // a live read whose channel N1 has no rule for
+    Layers,          // a node has entries in Node.world: a camera's move changes more than a header
   } carry = Carry::NoViewGroup;
   std::string carry_why;
   bool camera_moves = false;         // the view group's transform or paint step can vary

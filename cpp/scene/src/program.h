@@ -52,7 +52,8 @@ struct Span {
 inline constexpr S::PropertyId kTransformProps[] = {S::PropertyId::Translation, S::PropertyId::Rotation,
                                                     S::PropertyId::Angle, S::PropertyId::Scale, S::PropertyId::Choice};
 inline constexpr S::PropertyId kPaintProps[] = {S::PropertyId::Visible, S::PropertyId::Opacity,
-                                                S::PropertyId::StrokeScale};
+                                                S::PropertyId::Brightness, S::PropertyId::StrokeScale};
+inline constexpr std::size_t kOwnPaintProps = 3;  // the first of them, which the view group's header does not carry
 inline constexpr S::PropertyId kGeometryProps[] = {S::PropertyId::TrimStart, S::PropertyId::TrimEnd,
                                                    S::PropertyId::DashOffset, S::PropertyId::MorphProgress,
                                                    S::PropertyId::Geometry, S::PropertyId::Choice};

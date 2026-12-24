@@ -95,7 +95,7 @@ struct ReadAt {
 };
 
 /// How many components a read channel has: a property's own count, 16 for a world
-/// transform, 6 for a box (min x, y, z, max x, y, z).
+/// transform, 6 for a box (min x, y, z, max x, y, z), 7 for how a layer is seen (its map, and how far ahead).
 std::uint32_t read_components(schema::ReadChannel channel, schema::PropertyId property);
 
 /// Graph facts with every Read leaf carrying the binding times of what it reads,
@@ -166,7 +166,7 @@ struct EvalStep {
   /// properties and the node's geometry; nothing but a Content step waits for it. Evaluation drops it on a node that uses
   /// none. One that uses a SoftPicture follows the Content step of its source too, and what places the source to it.
   /// Content: what the picture of a node and its subtree shows, in the node's own space. It computes nothing: it varies
-  /// where that does. Evaluation drops it on a node no SoftPicture names.
+  /// where that does. Evaluation drops it on a node that no SoftPicture names and that has no entries in Node.world.
   enum class Kind : std::uint8_t { Property, Transform, Paint, Geometry, Gradient, Content };
   Kind kind = Kind::Property;
   std::uint32_t node = 0;
@@ -199,7 +199,7 @@ struct ReadGraph {
   std::vector<std::vector<std::uint32_t>> reads_nodes;
   /// What each step of `order` waits for, and what each read (Composition.reads,
   /// captured ones included) waits for, as positions in `order`; and each step's
-  /// position by step_index. Empty when the package has no read, no Geometry
+  /// position by step_index. Empty when the package has no read, no layer in the world, no Geometry
   /// track, no Morph path and no external StepClip (the steps then run node by node,
   /// and nothing runs part of a scene: captures.h).
   StepLists waits;
@@ -273,6 +273,14 @@ inline bool is_definition(schema::NodeKind k) {
   return k == schema::NodeKind::GradientStop || k == schema::NodeKind::StopList || k == schema::NodeKind::LinearGradient ||
          k == schema::NodeKind::RadialGradient || k == schema::NodeKind::SoftPicture || k == schema::NodeKind::ImagePaint ||
          is_shader(k);
+}
+/// Whether a node stands before the camera in ways of its own (package.fbs Node.world): a layer.
+inline bool has_layers(const schema::Node& n) { return n.world() && n.world()->size() > 0; }
+/// The Camera node a frame is seen by, the first, or -1.
+inline std::int32_t first_camera(const schema::Composition& comp) {
+  for (std::uint32_t i = 0; comp.nodes() && i < comp.nodes()->size(); ++i)
+    if (comp.nodes()->Get(i)->kind_type() == schema::NodeKind::Camera) return std::int32_t(i);
+  return -1;
 }
 /// Whether a node counts in its parent's box and layout (package.fbs Part).
 inline bool takes_room(schema::Part part) { return part == schema::Part::Content || part == schema::Part::Source; }

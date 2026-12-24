@@ -873,8 +873,6 @@ bool check_layers(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     const std::int32_t up = nodes->Get(i)->parent();
     return up < std::int32_t(i) ? up : -1;
   };
-  for (std::uint32_t i = 0; i < count; ++i)  // until the evaluator reads them
-    if (has(i) || brightness[i]) refuse(ir::code("SCHEMA_MEMBER_UNIMPLEMENTED"), i, name(i) + " has entries in Node.world, or a brightness, which are not evaluated yet");
   const std::uint32_t view = comp->view_group();
   // Per node: on an in-world card; whether it shows as one with what is under it; the nearest node with entries at or
   // above it, and whether one of its entries stands in the world; whether it is in the view group.

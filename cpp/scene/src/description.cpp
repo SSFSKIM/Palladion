@@ -322,6 +322,14 @@ bool needs_base(const FrameDescription& d) {
   });
 }
 
+bool blends_with_light(const OverlayStep& s) {
+  return ir::blends_with_light(
+      s.draws.size(), [&](std::size_t i) { return s.draws[i]->blend; },
+      [&](const auto& take) {
+        for (const DrawGroup& g : s.groups) take(g.first, g.last, g.isolated(), g.blend);
+      });
+}
+
 // ---- validate_description ----------------------------------------------------------------------
 
 namespace {

@@ -33,7 +33,11 @@ constexpr S::PropertyId kLinearProps[] = {S::PropertyId::Rotation, S::PropertyId
 bool is_glyph(const S::Node& n) { return n.kind_type() == S::NodeKind::Glyph; }
 /// What its inherited paint state is made of (with its parent's).
 constexpr S::PropertyId kPaintProps[] = {S::PropertyId::Visible, S::PropertyId::Opacity,
-                                         S::PropertyId::StrokeScale};
+                                         S::PropertyId::StrokeScale, S::PropertyId::Brightness};
+/// What the eye is made of besides the camera's place and the view group's: all that says where a layer is seen, and not
+/// how sharp (package.fbs ReadChannel.Seen).
+constexpr S::PropertyId kEyeProps[] = {S::PropertyId::VerticalFov, S::PropertyId::LensShift};
+constexpr S::PropertyId kStandProps[] = {S::PropertyId::WorldChoice, S::PropertyId::Distance};
 /// The properties that can change a node's points (path operations, morph), with its
 /// world transform and its geometry's own expressions: what a box read depends on.
 constexpr S::PropertyId kGeometryProps[] = {S::PropertyId::TrimStart, S::PropertyId::TrimEnd,
@@ -59,6 +63,13 @@ bool is_morph(const S::Node& n) {
 bool is_curve(const S::Node& n) {
   const S::Path2D* path = n.kind_as_Path2D();
   return path && path->source_type() == S::PathSource::ParametricCurve;
+}
+/// Calls `eye` with the scene's camera where it has one, and `group` with its view group where it has one: what places the
+/// eye that a Seen read asks of, each with its ancestors.
+template <class F>
+void each_eye(const S::Composition& comp, F&& of) {
+  if (const std::int32_t camera = first_camera(comp); camera >= 0) of(std::uint32_t(camera));
+  if (comp.view_group() < comp.nodes()->size()) of(comp.view_group());
 }
 bool is_box(S::ReadChannel c) { return c == S::ReadChannel::AnchorBox || c == S::ReadChannel::PointsBox; }
 /// Whether `p` of node `n` is a morph's style: a value of its MorphProgress.
@@ -246,6 +257,11 @@ bool places(S::PropertyId p) {
 
 void read_targets(const S::Composition& comp, const S::Read& read, std::span<const std::vector<std::uint32_t>> children,
                   std::span<const std::uint32_t> frames, std::vector<ReadTarget>& out) {
+  if (read.channel() == S::ReadChannel::Seen) {
+    out.push_back({read.node(), read.node()});  // what it states of itself, and not where its parents place it
+    each_eye(comp, [&](std::uint32_t m) { out.push_back({m, kWorldFrame}); });
+    return;
+  }
   if (!is_box(read.channel())) {
     if (read.node() != read.frame()) out.push_back({read.node(), read.frame()});
     return;
@@ -278,6 +294,7 @@ std::optional<std::string> read_entry_invalid(const S::Composition& comp, std::u
   const std::uint32_t n = read_components(channel, property);
   if (component >= n) return "component " + std::to_string(component) + " of " + std::to_string(n);
   if (frame == kWorldFrame) return std::nullopt;
+  if (channel == S::ReadChannel::Seen) return "a Seen read names a frame; it answers in the frame's own coordinates";
   const std::string at =
       frame < nodes ? node_name(comp, frame) : "node " + std::to_string(frame) + ", which does not exist";
   if (channel == S::ReadChannel::Property)
@@ -322,6 +339,12 @@ std::vector<std::size_t> read_dependencies(const S::Composition& comp, std::uint
       else
         in_frame(node);
       break;
+    case S::ReadChannel::Seen:
+      each_eye(comp, [&](std::uint32_t m) { out.push_back(step_index(m, K::Transform)); });
+      if (const std::int32_t camera = first_camera(comp); camera >= 0)
+        for (S::PropertyId p : kEyeProps) out.push_back(step_index(std::uint32_t(camera), K::Property, p));
+      for (S::PropertyId p : kStandProps) out.push_back(step_index(node, K::Property, p));
+      break;
     default: {
       std::vector<std::uint32_t> sub;
       subtree(node, children, sub);
@@ -348,6 +371,7 @@ std::uint32_t read_components(S::ReadChannel channel, S::PropertyId property) {
     case S::ReadChannel::World: return 16;
     case S::ReadChannel::AnchorBox:
     case S::ReadChannel::PointsBox: return 6;
+    case S::ReadChannel::Seen: return 7;
     default: return 0;
   }
 }
@@ -433,6 +457,12 @@ void each_source(const S::Composition& comp, const ReadAt& e, std::span<const st
       return;
     case S::ReadChannel::World:
       of_world(e.node, e.frame);
+      return;
+    case S::ReadChannel::Seen:
+      each_eye(comp, [&](std::uint32_t m) { of_world(m, kWorldFrame); });
+      if (const std::int32_t camera = first_camera(comp); camera >= 0)
+        for (S::PropertyId p : kEyeProps) of_property(std::uint32_t(camera), p);
+      for (S::PropertyId p : kStandProps) of_property(e.node, p);
       return;
     default: {
       std::vector<std::uint32_t> sub;
@@ -659,7 +689,9 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
       for (std::uint32_t c = 0; tr->clips() && c < tr->clips()->size() && !external; ++c)
         if (const auto* st = tr->clips()->Get(c)->content_as_StepClip())
           external = st->source() != S::StepSource::Traced;
-  if ((reads == nullptr || reads->size() == 0) && !warps && !morphs && !gradients && !external) {  // node by node, as without reads
+  bool layers = false;  // a node with entries: its layout is made at its moment, from a part of the scene (captures.h)
+  for (std::uint32_t i = 0; i < count && !layers; ++i) layers = has_layers(*comp->nodes()->Get(i));
+  if ((reads == nullptr || reads->size() == 0) && !warps && !morphs && !gradients && !external && !layers) {  // node by node, as without reads
     out.order = std::move(natural);
     return out;
   }
@@ -690,7 +722,7 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
   found.reserve(steps);
   const auto waits_for = [&](std::size_t step, std::size_t dep) { found.emplace_back(std::uint32_t(step), std::uint32_t(dep)); };
   const auto children = content_of(*comp);
-  std::vector<std::vector<std::uint32_t>> all_children(gradients ? count : 0);
+  std::vector<std::vector<std::uint32_t>> all_children(gradients || layers ? count : 0);
   for (std::uint32_t i = 0; i < all_children.size(); ++i)
     if (const std::int32_t up = comp->nodes()->Get(i)->parent(); up >= 0) all_children[std::size_t(up)].push_back(i);
   auto prop = [](std::uint32_t node, S::PropertyId p) { return std::size_t(node) * kStepsPerNode + std::size_t(p); };
@@ -716,7 +748,7 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     constexpr S::PropertyId drawn[] = {S::PropertyId::StrokeScale,  S::PropertyId::FillColor,     S::PropertyId::FillOpacity,
                                        S::PropertyId::StrokeColor, S::PropertyId::StrokeOpacity, S::PropertyId::StrokeWidth};
     constexpr S::PropertyId below[] = {S::PropertyId::Opacity, S::PropertyId::Visible, S::PropertyId::LayerOpacity,
-                                       S::PropertyId::ZIndex, S::PropertyId::PaintRank};
+                                       S::PropertyId::ZIndex, S::PropertyId::PaintRank, S::PropertyId::Brightness};
     const std::size_t s = shown(source);
     std::vector<std::uint32_t> stack{source};
     while (!stack.empty()) {
@@ -730,6 +762,8 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
         if (comp->nodes()->Get(c)->part() != S::Part::Source) stack.push_back(c);
     }
   };
+  for (std::uint32_t i = 0; layers && i < count; ++i)
+    if (has_layers(*comp->nodes()->Get(i))) picture(i);
   std::vector<std::vector<std::size_t>> read_deps(read_count);
   // The nodes under a box read in a frame whose geometry steps need not wait for their
   // transforms: their points do not follow their current placement (not a curve; a
@@ -777,7 +811,8 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
           const auto up = [&](std::uint32_t m) { return comp->nodes()->Get(m)->parent(); };
           const std::int32_t common = common_above(i, source, up);
           for (std::int32_t m = std::int32_t(i); m != common; m = up(std::uint32_t(m))) wait_place(s, std::uint32_t(m));
-          constexpr S::PropertyId fades[] = {S::PropertyId::Opacity, S::PropertyId::Visible, S::PropertyId::LayerOpacity};
+          constexpr S::PropertyId fades[] = {S::PropertyId::Opacity, S::PropertyId::Visible, S::PropertyId::LayerOpacity,
+                                             S::PropertyId::Brightness};
           for (std::int32_t m = std::int32_t(source); m != common; m = up(std::uint32_t(m)))
             wait_place(s, std::uint32_t(m)), wait(s, std::uint32_t(m), fades);
         }
