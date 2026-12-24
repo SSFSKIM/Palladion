@@ -657,10 +657,11 @@ std::vector<std::shared_ptr<const loop::Described>> described(std::shared_ptr<co
                        Positions::Frames, {}, o.kept);
   std::vector<std::shared_ptr<const loop::Described>> out;
   for (std::uint32_t pos = 0; pos < count; ++pos) {
-    // A frame that holds a mesh needs the engine and the device to let go of it: each keeps them for as long.
+    // A frame that holds a mesh needs the engine and the device to let go of it, and its nodes' kinds are the registry's: each
+    // keeps them for as long.
     auto frame = source.describe(0, pos);
     const loop::Described* at = frame.get();
-    out.emplace_back(at, [engine, frame = std::move(frame)](const loop::Described*) mutable { frame.reset(); });
+    out.emplace_back(at, [engine, registry, frame = std::move(frame)](const loop::Described*) mutable { frame.reset(); });
     EXPECT_TRUE(out.back()->refusal.empty()) << out.back()->refusal;
   }
   return out;
@@ -691,11 +692,7 @@ TEST_F(PackageTest, IdsAloneAreTheFirstStepsOnly) {
   };
   const auto both = described(scene, {1}, {.steps = 4, .ids = true})[0], alone = described(scene, {1}, {.steps = 4, .ids = true, .picture = false})[0];
   ASSERT_EQ(both->contexts[0]->description->overlay.size(), 4u);
-  EXPECT_EQ(nodes(*both, "engine.overlay2d").size(), 4u) << [&] {
-    std::string all;
-    for (const auto& n : both->graph->nodes()) all += n.kind->id + " ";
-    return all;
-  }();
+  EXPECT_EQ(nodes(*both, "engine.overlay2d").size(), 4u);
   const auto overlay = nodes(*alone, "engine.overlay2d");
   ASSERT_EQ(overlay.size(), 1u);
   EXPECT_EQ(overlay[0]->params[0], graph::Value::of(alone->contexts[0]->description->overlay[0]->hash));
