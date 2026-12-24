@@ -127,19 +127,28 @@ blobs = "ci/blobs/k5.json"
 run = 'cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" gpu wmath judge'
 timeout = 45
 
-# M3, the expression nodes (D19, D21's expression half; cpp/render/exprnodes/check.sh): node-level identity of
-# engine.expr_surface with today's Prepass on the same device, surface by surface, under the Tape and Kernel evaluators,
-# over the fixtures (one frame of many surfaces among them) and every frame of examples/expr_surface at 1 and 8 shutter
-# steps. (a) validated over each entry's covering subset: identity, the forced cut to the finest chunk (through N3's
-# lowering, under a fixture row), the straddling cut, the fold past kFold groups (and its padding widened by a row), two
-# output orders in one package and reuse across frames, the negative controls A, F, I and S, the warm cost per structure;
-# then (b), only if (a) passed: identity and the forced cut over every frame, unvalidated. mac: metal, kosmickrisp; l4:
-# vulkan. Not on linux: today's Prepass, the reference, does not open on lavapipe (cpp/rhi requires 4x samples).
+# M3, the expression nodes (D19, D21's expression half; cpp/render/exprnodes/check.sh): engine.expr_surface, surface by
+# surface, under the Tape and Kernel evaluators, over the fixtures (one frame of many surfaces among them) and every frame
+# of examples/expr_surface at 1 and 8 shutter steps. (a) validated over each entry's covering subset: the streams against
+# their formulas in binary64 on the CPU, within reference.h's tolerances; the same bytes under the forced cut to the finest
+# chunk (through N3's lowering, under a fixture row), the straddling cut and the fold past kFold groups (and its padding
+# widened by a row); two output orders in one package and reuse across frames, the negative controls A, F, I and S, the
+# warm cost per structure; then (b), only if (a) passed: the formulas and the forced cut over every frame, unvalidated.
+# mac: metal, kosmickrisp; l4: vulkan; linux: the lock's lavapipe, single-threaded on the shared CPU host.
 [[job]]
 name = "n4-expr"
 hosts = ["mac", "l4"]
 needs = ["build"]
 run = 'cpp/render/exprnodes/check.sh "$PALLADION_ARTIFACTS"'
+timeout = 60
+
+[[job]]
+name = "n4-expr"
+hosts = ["linux"]
+needs = ["build"]
+run = '''tools/bootstrap --require-extra cpu-vulkan || exit $?
+export LP_NUM_THREADS=1
+cpp/render/exprnodes/check.sh "$PALLADION_ARTIFACTS"'''
 timeout = 60
 
 # The mini's two spans: (a) alone, then, only once its result has been read as passed at the same head, (b) alone.

@@ -1,8 +1,7 @@
-// The graphs of cpp/render/expr/tests/ as engine.expr_surface surfaces (D19's corpus beside expr_surface's frames): S5's
+// D19's corpus beside expr_surface's frames, as engine.expr_surface surfaces: S5's
 // reference expressions, the 200-term epicycle loop, one case per operation, the streams' surfaces (sphere, ripple,
 // hemisphere, an infinite derivative), the seam's fixtures (closed, reversed, polar, runtime-driven, near-closed, small,
 // large and long grids), two shutter steps of distinct leaves, reversed domains, and one graph read in two output orders.
-// Ported from cpp/render/expr/tests/gpu_test.cpp (the oracle's own tests), which stay as they are.
 #pragma once
 #include <cmath>
 #include <functional>
@@ -29,7 +28,7 @@ inline std::uint32_t leaf_count_of(const SurfaceCase& c) {
   return l ? l->leaf_count : 0;
 }
 
-/// Every leaf of step s holds `times[s]` (the oracle's tests give each leaf the case's time).
+/// Every leaf of step s holds `times[s]` (each leaf the case's time).
 inline std::vector<float> leaves_at(std::uint32_t leaf_count, const std::vector<float>& times) {
   std::vector<float> out;
   if (leaf_count == 0) return out;
@@ -214,7 +213,7 @@ inline std::vector<SurfaceCase> seam_surfaces() {
   return c;
 }
 
-/// Every surface of the oracle's tests as engine.expr_surface cases.
+/// Every surface of the corpus.
 inline std::vector<SurfaceCase> corpus_cases() {
   std::vector<SurfaceCase> out;
   for (pe::testing::ReferenceExpr& e : pe::testing::reference_expressions(true)) {
