@@ -237,6 +237,13 @@ bool same_form(const eval::EvaluatedPaint::Form* a, const eval::EvaluatedPaint::
          std::ranges::equal(a->lights, b->lights, [&](const auto& x, const auto& y) { return bits(of(x), of(y)) && bits(x.stops, y.stops); });
 }
 
+bool same_corners(const eval::EvaluatedPaint& a, const eval::EvaluatedPaint& b) {
+  if (a.net != b.net || !a.corners != !b.corners) return false;
+  if (a.corners == b.corners) return true;
+  const auto &x = a.corners->points, &y = b.corners->points;
+  return x.size() == y.size() && std::memcmp(x.data(), y.data(), x.size() * sizeof(double)) == 0;
+}
+
 bool same_paint(const std::optional<eval::EvaluatedPaint>& a, const std::optional<eval::EvaluatedPaint>& b) {
   if (!a || !b) return !a && !b;
   const auto bits = [](const auto& x, const auto& y) {
@@ -248,7 +255,7 @@ bool same_paint(const std::optional<eval::EvaluatedPaint>& a, const std::optiona
          bits(a->from, b->from) && bits(a->to, b->to) && a->source == b->source && bits(a->sigma, b->sigma) &&
          std::bit_cast<std::uint64_t>(a->alpha) == std::bit_cast<std::uint64_t>(b->alpha) && a->tinted == b->tinted &&
          a->inverse == b->inverse && a->pixelated == b->pixelated && a->image == b->image && a->size == b->size && a->wrap_u == b->wrap_u && a->wrap_v == b->wrap_v &&
-         same_field(a->field, b->field) && same_form(a->form.get(), b->form.get());
+         same_field(a->field, b->field) && same_form(a->form.get(), b->form.get()) && same_corners(*a, *b);
 }
 
 /// The first difference between a scene a worker ran steps in (`a`) and the scene evaluated in

@@ -40,6 +40,7 @@ bool allowed_under_group(const eval::NodePrep& p) {
     case S::NodeKind::FormLamp:
     case S::NodeKind::FormPaint:
     case S::NodeKind::FormLight:
+    case S::NodeKind::RestMesh:
     case S::NodeKind::Table:
     case S::NodeKind::FlexContainer:
     case S::NodeKind::GridContainer:

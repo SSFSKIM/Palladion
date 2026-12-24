@@ -606,6 +606,10 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   };
   std::vector<char> card(count, 0);
   std::optional<std::uint32_t> solid;  // the first node with 3D content
+  std::set<std::uint32_t> warped;
+  if (const auto* tracks = comp->tracks())
+    for (const schema::Track* tr : *tracks)
+      if (tr->property() == schema::PropertyId::Geometry && tr->clips() && tr->clips()->size()) warped.insert(tr->node());
   const auto draws = [&](std::uint32_t i) {
     return kind(i) == K::Path2D || kind(i) == K::Text || kind(i) == K::Equation || kind(i) == K::Glyph;
   };
@@ -737,7 +741,7 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     std::int64_t& lines = lattice[source] = -1;
     for (const std::uint32_t m : may_hold(source, below, ordered))
       if (const schema::Path2D* path = nodes->Get(m)->kind_as_Path2D()) {
-        for (const schema::PaintUse* use : {path->fill_paint(), path->stroke_paint()})
+        for (const schema::PaintUse* use : paint_uses(*nodes->Get(m)))
           if (const std::int64_t s = source_of(use); s >= 0) out.push_back(std::uint32_t(s));
         if (lines < 0 && path->source_type() == schema::PathSource::LatticeLines) lines = m;
       }
@@ -885,10 +889,30 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       else if (path->stroke_paint())
         refuse(ir::code("PAINT_INVALID"), i, name(i) + "'s stroke paint has no path to paint: the node has no source");
     }
-    for (const bool fill : {true, false}) {
-      const schema::PaintUse* use = !path ? nullptr : fill ? path->fill_paint() : path->stroke_paint();
-      if (!use) continue;
-      const std::string what = name(i) + "'s " + (fill ? "fill" : "stroke") + " paint";
+    if (up >= 0 && kind(std::uint32_t(up)) == K::RestMesh)
+      refuse(ir::code("PAINT_INVALID"), i, name(i) + " lies under a RestMesh, which holds nothing");
+    // What it paints with: its own, and what an alternate brings in place of it.
+    std::vector<std::pair<const schema::PaintUse*, std::string>> uses;
+    std::uint32_t drawing = 0;
+    if (path)
+      each_drawing(*path, [&](const auto& d) {
+        const std::uint32_t alternate = drawing++, net = d.rest() != kNone ? d.rest() : path->rest();
+        const auto whose = [&] { return name(i) + (alternate ? "'s alternate " + std::to_string(alternate) : "") + "'s "; };
+        if (d.fill_paint()) uses.push_back({d.fill_paint(), whose() + "fill paint"});
+        if (d.stroke_paint()) uses.push_back({d.stroke_paint(), whose() + "stroke paint"});
+        if (d.rest() != kNone && (net >= count || kind(net) != K::RestMesh))
+          refuse(ir::code("PAINT_INVALID"), i, whose() + "drawing at rest is " + named(net) + ", which is no RestMesh");
+        if (path->source_type() == schema::PathSource::PathSwitch && alternate == 0) return;  // it is drawn as its alternates are
+        const auto at_rest = [](const schema::PaintUse* own, const schema::PaintUse* paths) {
+          const schema::PaintUse* use = own ? own : paths;
+          return use && use->unit() == schema::PaintUnit::Rest;
+        };
+        if (!at_rest(d.fill_paint(), path->fill_paint()) && !at_rest(d.stroke_paint(), path->stroke_paint())) return;
+        if (net == kNone) refuse(ir::code("PAINT_INVALID"), i, whose() + "paint lies at rest, and it names no RestMesh");
+        if (warped.count(i))
+          refuse(ir::code("PAINT_UNSUPPORTED"), i, whose() + "paint lies at rest, and a WarpClip moves its points and not its net's");
+      });
+    for (const auto& [use, what] : uses) {
       const std::uint32_t of = use->node();
       const bool soft = of < count && kind(of) == K::SoftPicture, image = of < count && kind(of) == K::ImagePaint,
                  field = of < count && kind(of) == K::FieldPaint, form = of < count && kind(of) == K::FormPaint;
@@ -905,8 +929,8 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       const std::string a = soft ? " is a picture" : image ? " is an image" : field ? " is a field" : form ? " is a form's light" : " is a gradient";
       if (soft && use->unit() != schema::PaintUnit::User)
         refuse(ir::code("PAINT_INVALID"), i, what + a + ", which lies where its source lies, in no box; its unit is User");
-      if (form && use->unit() != schema::PaintUnit::User)
-        refuse(ir::code("PAINT_INVALID"), i, what + a + ", whose form has a place of its own, in no box; its unit is User");
+      if (form && use->unit() == schema::PaintUnit::Box)
+        refuse(ir::code("PAINT_INVALID"), i, what + a + ", whose form has a place of its own, in no box; its unit is User or Rest");
       if (card[i])
         refuse(ir::code("PAINT_UNSUPPORTED"), i, what + a + " on an in-world card, which is not drawn yet");
       else if (path->source_type() == schema::PathSource::LatticeLines)
@@ -2202,6 +2226,7 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       case schema::NodeKind::FormLamp:
       case schema::NodeKind::FormPaint:
       case schema::NodeKind::FormLight:
+      case schema::NodeKind::RestMesh:
       case schema::NodeKind::Table:
       case schema::NodeKind::FlexContainer:
       case schema::NodeKind::GridContainer:

@@ -887,6 +887,7 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
     case S::NodeKind::FormLamp:
     case S::NodeKind::FormPaint:
     case S::NodeKind::FormLight:
+    case S::NodeKind::RestMesh:
     case S::NodeKind::Table:
     case S::NodeKind::Camera:
     case S::NodeKind::Light:

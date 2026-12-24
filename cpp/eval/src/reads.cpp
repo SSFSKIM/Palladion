@@ -101,6 +101,8 @@ struct Roots {
         }
       } else if (const S::Form* f = n.kind_as_Form()) {
         append(g, f->values());
+      } else if (const S::RestMesh* net = n.kind_as_RestMesh(); net && net->terms()) {
+        for (const S::LinearTerm* t : *net->terms()) append(g, t->values());
       }
       if (!g.empty()) geometry[i] = std::move(g);
     }
@@ -877,6 +879,10 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
         for (std::uint32_t c : children[list])
           for (S::PropertyId p : kStopProps) waits_for(gradient(i), prop(c, p));
       }
+      if (const S::Path2D* path = comp->nodes()->Get(i)->kind_as_Path2D())
+        each_drawing(*path, [&](const auto& drawing) {
+          if (drawing.rest() < count) waits_for(gradient(i), geometry(drawing.rest()));
+        });
     }
     if (is_morph(*comp->nodes()->Get(i)))
       for (S::PropertyId p : kMorphStyleProps)

@@ -404,6 +404,7 @@ class Preparer {
   bool source(std::uint32_t i, const S::Path2D& path);
   template <class P>
   bool own_points(std::uint32_t i, const std::string& name, const P& path, SourcePrep& p);
+  bool sum(std::uint32_t i, const std::string& what, SourcePrep& p);
   bool surface(std::uint32_t i, const S::ParametricSurface& s);
   bool color_by(std::uint32_t i, const S::ColorBy& c);
   /// Node i's path resource as the source of its path operations (NodePrep::ops_source); a
@@ -736,6 +737,7 @@ bool Preparer::run() {
         e_.snapshot_nodes.insert(e_.snapshot_nodes.end(), use.stops.begin(), use.stops.end());
         e_.snapshot_nodes.insert(e_.snapshot_nodes.end(), use.sets.begin(), use.sets.end());
         if (use.form < count) e_.snapshot_nodes.push_back(use.form);
+        if (use.rest < count) e_.snapshot_nodes.push_back(use.rest);
         for (const auto& l : use.lights) {
           e_.snapshot_nodes.push_back(l.node), e_.snapshot_nodes.push_back(l.lamp);
           e_.snapshot_nodes.insert(e_.snapshot_nodes.end(), l.stops.begin(), l.stops.end());
@@ -831,6 +833,15 @@ bool Preparer::node(std::uint32_t i) {
       if (!x.per_instant) p.geometry.path = realize_expr_path(x, 0.0, {});
       return true;
     }
+    case S::NodeKind::RestMesh: {  // its corners now, as a LinearPath's points
+      const S::RestMesh& mesh = *n.kind_as_RestMesh();
+      const auto resource = [&](std::uint32_t r) { return e_.container->resource(r); };
+      if (auto why = rest_mesh_refusal(mesh, std::uint32_t(e_.container->resources.size()), resource); !why.empty())
+        return invalid(node_name(i) + ": " + why, std::int32_t(i));
+      p.net = flatbuffers::GetRoot<S::RestPlaces>(resource(mesh.mesh()->index()).data());
+      p.linear = prepare_rest_mesh(mesh, resource);
+      return sum(i, node_name(i) + "'s values", p);
+    }
     case S::NodeKind::Camera:
       p.projection = n.kind_as_Camera()->projection();
       return true;
@@ -867,12 +878,14 @@ bool Preparer::paints(std::uint32_t i) {
   const S::Surface* surface = comp_->nodes()->Get(i)->kind_as_Surface();
   if (!path && !(surface && surface->maps())) return true;
   bool ok = true;
-  const auto of = [&](const S::PaintUse* use) -> std::shared_ptr<const NodePrep::PaintPrep> {
+  // `rest`: the net of the drawing that paints with it.
+  const auto of = [&](const S::PaintUse* use, std::uint32_t rest = kNone) -> std::shared_ptr<const NodePrep::PaintPrep> {
     if (!use) return nullptr;
     const S::Node& def = *comp_->nodes()->Get(use->node());
     auto out = std::make_shared<NodePrep::PaintPrep>();
     out->node = use->node();
     out->box = use->unit() == S::PaintUnit::Box;
+    if (use->unit() == S::PaintUnit::Rest) out->rest = rest;
     if (const auto* m = use->place()) std::copy_n(m->m()->data(), 6, out->place.begin());
     const auto take = [&](const auto& g) {
       out->spread = g.spread();
@@ -930,6 +943,11 @@ bool Preparer::paints(std::uint32_t i) {
       for (const S::FormPiece* q : *comp_->nodes()->Get(g->form())->kind_as_Form()->pieces()) {
         EvaluatedPaint::FormPiece one{q->shape(), q->from(), q->to(), q->flat(), {}, q->channel(), {1, 0, 0, 1, 0, 0}, q->width(), q->height(), q->low(), q->high()};
         if (const auto* m = q->place()) std::copy_n(m->m()->data(), 6, one.place.begin());
+        if (out->rest != kNone) {  // the picture lies at rest, through the use's place too
+          const std::array<double, 6> a = out->place, m = one.place;
+          for (std::size_t k = 0; k < 6; k += 2)
+            for (std::size_t r = 0; r < 2; ++r) one.place[k + r] = a[r] * m[k] + a[2 + r] * m[k + 1] + (k == 4 ? a[4 + r] : 0);
+        }
         if (q->shape() == S::FormShape::Picture && !held(q->picture(), g->form(), &one.picture, [&](auto bytes) { return form_picture_problem(*q, bytes); }))
           return nullptr;
         pieces->push_back(one);
@@ -966,7 +984,7 @@ bool Preparer::paints(std::uint32_t i) {
       out->pixelated = g->pixelated();
       out->wrap_u = g->wrap_u(), out->wrap_v = g->wrap_v();
     }
-    e_.pictures = e_.pictures || out->soft || out->image || out->field || out->form != 0xFFFFFFFFu;
+    e_.pictures = e_.pictures || out->soft || out->image || out->field || out->form != kNone || out->rest != kNone;
     return out;
   };
   NodePrep& p = e_.nodes[i];
@@ -976,8 +994,18 @@ bool Preparer::paints(std::uint32_t i) {
       if (auto paint = of(m->paint())) p.maps.push_back({m->kind(), std::move(paint), m->uv_set(), m->alpha(), float(m->strength())});
     return ok;
   }
-  p.fill_paint = of(path->fill_paint());
-  p.stroke_paint = of(path->stroke_paint());
+  p.fill_paint = of(path->fill_paint(), path->rest());
+  p.stroke_paint = of(path->stroke_paint(), path->rest());
+  for (std::size_t k = 0; k < p.alternates.size(); ++k) {
+    const S::PathAlternate& alt = *path->source_as_PathSwitch()->alternates()->Get(std::uint32_t(k));
+    const std::uint32_t rest = alt.rest() != kNone ? alt.rest() : path->rest();
+    const auto its = [&](const S::PaintUse* own, const S::PaintUse* paths, const auto& prepared) {
+      if (own) return of(own, rest);
+      return paths && paths->unit() == S::PaintUnit::Rest && rest != path->rest() ? of(paths, rest) : prepared;
+    };
+    p.alternates[k].fill_paint = its(alt.fill_paint(), path->fill_paint(), p.fill_paint);
+    p.alternates[k].stroke_paint = its(alt.stroke_paint(), path->stroke_paint(), p.stroke_paint);
+  }
   p.whole = path->source_type() == S::PathSource::NONE;
   return ok;
 }
@@ -1305,22 +1333,26 @@ bool Preparer::own_points(std::uint32_t i, const std::string& name, const P& pat
       const auto resource = [&](std::uint32_t r) { return e_.container->resource(r); };
       if (auto why = linear_path_refusal(src, std::uint32_t(e_.container->resources.size()), resource); !why.empty())
         return invalid(name + ": " + why, std::int32_t(i));
-      LinearPathPrep& x = p.linear;
-      x = prepare_linear_path(src, resource);
-      x.program = compile(x.values, 0, [&] { return name + "'s values"; }, std::int32_t(i));
-      if (!x.program) return false;
-      x.per_instant = expr_path_varies(facts_, x.values) || reads(x.values);
-      p.linear_time = x.per_instant && timed(x.values);
+      p.linear = prepare_linear_path(src, resource);
+      if (!sum(i, name + "'s values", p)) return false;
       p.geometry.kind = NodeGeometry::Kind::Path;
-      if (!x.per_instant) {
-        p.geometry.path = realize_linear_path(x, 0.0, {});
-        p.local_bounds = path_bounds(*p.geometry.path);
-      }
+      if (p.geometry.path) p.local_bounds = path_bounds(*p.geometry.path);
       return true;
     }
     default:
       return invalid(name + ": a path source that has no points of its own", std::int32_t(i));
   }
+}
+
+/// The values of `p.linear` compiled, and its points where no instant changes them, into its geometry.
+bool Preparer::sum(std::uint32_t i, const std::string& what, SourcePrep& p) {
+  LinearPathPrep& x = p.linear;
+  x.program = compile(x.values, 0, [&] { return what; }, std::int32_t(i));
+  if (!x.program) return false;
+  x.per_instant = expr_path_varies(facts_, x.values) || reads(x.values);
+  p.linear_time = x.per_instant && timed(x.values);
+  if (!x.per_instant) p.geometry.path = realize_linear_path(x, 0.0, {});
+  return true;
 }
 
 /// A Path2D's source.
@@ -2688,10 +2720,14 @@ std::shared_ptr<const NodePaints> node_paints(const SceneEvaluator::Impl& e, std
                                               const StepScene& scene) {
   auto out = std::make_shared<NodePaints>();
   const auto of = [&](const NodePrep::PaintPrep& use) {
-    return use.soft ? picture_of(e, use, i, scene) : use.form != 0xFFFFFFFFu ? lit_form(e, use, i, scene) : gradient_of(use, n, scene);
+    EvaluatedPaint g = use.soft ? picture_of(e, use, i, scene) : use.form != 0xFFFFFFFFu ? lit_form(e, use, i, scene) : gradient_of(use, n, scene);
+    if (use.rest != 0xFFFFFFFFu && g.kind != EvaluatedPaint::Kind::None && g.kind != EvaluatedPaint::Kind::Solid)  // one colour lies alike everywhere
+      g.net = e.nodes[use.rest].net, g.corners = scene.node(use.rest).geometry.path;
+    return g;
   };
-  if (const auto& use = e.nodes[i].fill_paint) out->fill = of(*use);
-  if (const auto& use = e.nodes[i].stroke_paint) out->stroke = of(*use);
+  const SourcePrep& drawing = e.nodes[i].drawn(n);
+  if (const auto& use = drawing.fill_paint) out->fill = of(*use);
+  if (const auto& use = drawing.stroke_paint) out->stroke = of(*use);
   for (const NodePrep::MapPrep& m : e.nodes[i].maps) out->maps.push_back(of(*m.paint));
   return out;
 }
@@ -2791,6 +2827,11 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
   Bounds local_bounds = p.local_bounds;
   if (p.kind == S::NodeKind::Form) {  // its marks, which are no outline and have no box
     if (p.expr_path.per_instant) n.geometry.path = points ? *points : realize_expr_path(p.expr_path, seconds, scene.reads);
+    n.bounds = n.local_bounds = Bounds{};
+    return;
+  }
+  if (p.net) {  // nor are a net's corners
+    if (p.linear.per_instant) n.geometry.path = realize_linear_path(p.linear, seconds, scene.reads);
     n.bounds = n.local_bounds = Bounds{};
     return;
   }

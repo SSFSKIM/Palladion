@@ -1519,7 +1519,7 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
   }
   if (impl_->pictures) {
     diagnostics.add(ir::code("PAINT_UNSUPPORTED"),
-                    "a FrameSnapshot holds no SoftPicture, ImagePaint, FieldPaint or FormPaint; the frame program (cpp/scene) describes this package's frames");
+                    "a FrameSnapshot holds no SoftPicture, ImagePaint, FieldPaint, FormPaint or paint at rest; the frame program (cpp/scene) describes this package's frames");
     return std::nullopt;
   }
   if (impl_->effects) {

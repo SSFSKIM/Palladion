@@ -304,6 +304,11 @@ struct EvaluatedPaint {
   ir::Hash image;
   std::array<std::uint32_t, 2> size{};  // the image's, in pixels
   Field field;
+  /// Of one that lies on its user's drawing at rest: the net, in the package's resources, and x, y of each of its corners
+  /// now, in the user's coordinates. `place` then goes to the drawing at rest; so do a Form's strokes and the places of its
+  /// pictures, but not its own `place`, marks or lamps.
+  const schema::RestPlaces* net = nullptr;
+  std::shared_ptr<const EvaluatedPath> corners;
   schema::Spread wrap_u = schema::Spread::Pad, wrap_v = schema::Spread::Pad;  // past the image's edges
 };
 /// What a node's fill and stroke use, each absent where its own colour paints it, and what a surface's maps do, by kind.

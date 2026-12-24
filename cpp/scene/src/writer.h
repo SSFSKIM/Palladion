@@ -454,6 +454,7 @@ class Writer {
   /// The kernel's parameters of node i at scene `sc`, appended to `out`.
   void kernel_slice(const Scene& sc, std::uint32_t i, std::vector<float>& out) const;
   std::shared_ptr<const StopList> kept_list(std::shared_ptr<const StopList> list);
+  std::shared_ptr<const Rest> at_rest(const eval::EvaluatedPaint& g, const std::array<double, 2>* q0);
   std::optional<Card> card(std::uint32_t root);
   std::shared_ptr<const View> view(const Scene3& scene3) const;
   /// The overlay of scene k in paint order: resident records by reference to the generation's
@@ -588,6 +589,10 @@ class Writer {
                      const Scene& sc, KeptPicture* kept, std::vector<Draw2>& out);
   const Scene* picture_scene_ = nullptr;  // the scene of the draws being written, which their pictures read
   std::map<ir::Hash, std::weak_ptr<const StopList>> stop_lists_;  // those of the draws written
+  /// The drawings at rest that they lie on: the nets, and each with its corners as an instant has them, which many draws of
+  /// it share.
+  std::map<const schema::RestPlaces*, std::shared_ptr<const RestNet>> nets_;
+  std::map<const eval::EvaluatedPath*, std::pair<std::shared_ptr<const eval::EvaluatedPath>, std::shared_ptr<const Rest>>> rests_;
   template <class R>
   bool rebased_draws(const R& r, const eval::Mat4& transform, std::vector<Draw2>& out, std::size_t k,
                      std::optional<float> fill, std::optional<float> stroke, float width, float opacity,

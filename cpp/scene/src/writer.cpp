@@ -867,6 +867,25 @@ std::shared_ptr<const StopList> Writer::kept_list(std::shared_ptr<const StopList
   return list;
 }
 
+/// The drawing at rest that a paint lies on, its corners in the draw's geometry, re-based about `q0`.
+std::shared_ptr<const Rest> Writer::at_rest(const eval::EvaluatedPaint& g, const std::array<double, 2>* q0) {
+  auto& [held, rest] = rests_[g.corners.get()];
+  if (!rest) {
+    auto& net = nets_[g.net];
+    const auto of = [](const auto& numbers) {
+      std::vector<Vec2> out(numbers.size() / 2);
+      for (std::size_t k = 0; k < out.size(); ++k) out[k] = {f32(numbers[2 * k]), f32(numbers[2 * k + 1])};
+      return out;
+    };
+    if (!net) net = make_rest_net(of(*g.net->places()), {g.net->triangles()->begin(), g.net->triangles()->end()});
+    rest = make_rest(net, of(g.corners->points));
+    held = g.corners;
+  }
+  std::shared_ptr<const Rest> out = q0 ? make_rest(rest->net, rest->corners, {1, 0, 0, 1, -(*q0)[0], -(*q0)[1]}) : rest;
+  if (rests_.size() > 256) rests_.clear();
+  return out;
+}
+
 /// What `d` paints with, a draw of node `n` with this colour property and alpha, and how it blends; false where its
 /// gradient paints nothing. `q0`: the point its geometry is re-based about, as its maps are.
 bool Writer::painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color, float alpha,
@@ -889,6 +908,9 @@ bool Writer::painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color,
     d.color = {f32(g.color[0]), f32(g.color[1]), f32(g.color[2]), f32(g.color[3] * alpha)};
     return true;
   }
+  // At rest the paint's places stand, and the net is re-based in their stead.
+  const std::array<double, 2>* const posed = q0;
+  if (g.net) d.rest = at_rest(g, q0), q0 = nullptr;
   // An image's pixels, y down from its first corner, to its unit square, y up; then its place.
   const auto of_pixels = [](const Affine2d& m, const std::array<std::uint32_t, 2>& size) -> Affine2d {
     const double w = 1.0 / size[0], h = 1.0 / size[1];
@@ -948,8 +970,10 @@ bool Writer::painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color,
       f.strokes = from.strokes, f.strokes_place = of_pixels(from.strokes_place, from.strokes_size);
       f.strokes_u = from.strokes_u, f.strokes_v = from.strokes_v, f.stroke_reach = from.stroke_reach, f.stroke_share = from.stroke_share;
     }
-    if (q0)
-      for (std::size_t k = 0; k < 2; ++k) f.place[4 + k] -= (*q0)[k], f.strokes_place[4 + k] -= (*q0)[k];
+    for (std::size_t k = 0; k < 2; ++k) {
+      if (posed) f.place[4 + k] -= (*posed)[k];
+      if (q0) f.strokes_place[4 + k] -= (*q0)[k];
+    }
     d.paint = PaintKind::Form;
     d.color = {0, 0, 0, alpha};
     d.form = make_form_use(std::move(f));

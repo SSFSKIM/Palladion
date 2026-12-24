@@ -403,15 +403,34 @@ struct Package : Scene {
   S::LinearPathT linear(std::vector<std::uint8_t> verbs, const std::vector<Term>& terms) {
     S::LinearPathT l;
     l.verbs = std::make_unique<S::ResourceRef>(ref(std::move(verbs)));
+    l.terms = sum(terms);
+    return l;
+  }
+  std::vector<std::unique_ptr<S::LinearTermT>> sum(const std::vector<Term>& terms) {
+    std::vector<std::unique_ptr<S::LinearTermT>> out;
     for (const Term& t : terms) {
       auto x = std::make_unique<S::LinearTermT>();
       x->data = std::make_unique<S::ResourceRef>(ref(t.data));
       x->values = std::make_unique<S::ExprRefT>();
       for (const E& v : t.values) x->values->outputs.push_back(v.id);
-      l.terms.push_back(std::move(x));
+      out.push_back(std::move(x));
     }
-    return l;
+    return out;
   }
+  /// A net at rest (package.fbs RestMesh): x, y of each corner, three corners a triangle, and what gives the corners now.
+  std::uint32_t rest_mesh(std::vector<float> places, std::vector<std::uint32_t> triangles, const std::vector<Term>& terms, std::uint32_t parent = 0) {
+    S::RestPlacesT net;
+    net.places = std::move(places), net.triangles = std::move(triangles);
+    flatbuffers::FlatBufferBuilder fbb;
+    fbb.Finish(S::RestPlaces::Pack(fbb, &net));
+    S::RestMeshT m;
+    m.mesh = std::make_unique<S::ResourceRef>(ref({fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()}));
+    m.terms = sum(terms);
+    S::NodeKindUnion k;
+    k.Set(std::move(m));
+    return add(std::move(k), parent, "RestMesh");
+  }
+  void lies_on(std::uint32_t path, std::uint32_t net) { pkg->composition->nodes[path]->kind.AsPath2D()->rest = net; }
   std::uint32_t path2d(std::uint32_t parent, S::PathSourceUnion source, std::string type_name) {
     S::Path2DT p;
     p.source = std::move(source);

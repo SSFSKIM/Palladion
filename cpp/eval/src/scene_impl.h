@@ -199,6 +199,37 @@ std::vector<double> leaf_values(const KernelInfo& k, std::int64_t time, std::spa
 
 class FormulaTable;  // formulas.h
 
+/// The definition that a fill, a stroke or a surface's map uses (package.fbs PaintUse), and whether it lies in the node's box.
+struct PaintPrep {
+  std::uint32_t node = 0;            // the definition
+  bool soft = false, image = false, field = false;  // a SoftPicture, an ImagePaint, a FieldPaint; else a gradient
+  std::uint32_t source = 0;          // a SoftPicture's
+  std::int32_t common = -1;          // the nearest node above both, or the user where it holds the source; -1 for none
+  bool placed = false;               // it, its user, or a node above one of them, may be ordered by another
+  bool tinted = false, inverse = false, pixelated = false;
+  ir::Hash data;                     // an ImagePaint's
+  std::array<std::uint32_t, 2> size{};
+  std::vector<std::uint32_t> stops;  // its GradientStop nodes
+  EvaluatedPaint::Field light;       // a FieldPaint's, but for its weights, offset and softness
+  std::vector<std::uint32_t> sets;   // its FieldSet nodes, as `light` has them
+  /// A FormLight of a FormPaint, with what of it no instant changes.
+  struct LightPrep {
+    std::uint32_t node = 0, lamp = 0;
+    std::int32_t common = -1;  // the nearest node above the lamp and the user, or the one that holds the other; -1 for none
+    std::vector<std::uint32_t> stops;
+    EvaluatedPaint::FormLight light;
+  };
+  std::uint32_t form = 0xFFFFFFFFu;  // a FormPaint's Form
+  std::vector<LightPrep> lights;
+  EvaluatedPaint::Form lit;          // its pieces and its strokes
+  bool radial = false, box = false, premultiplied = false;
+  S::Spread spread = S::Spread::Pad;
+  S::Interpolation interpolation = S::Interpolation::Encoded;
+  std::array<double, 6> place{1, 0, 0, 1, 0, 0};
+  S::Spread wrap_u = S::Spread::Pad, wrap_v = S::Spread::Pad;  // an ImagePaint's
+  std::uint32_t rest = 0xFFFFFFFFu;  // the RestMesh it lies on, of one whose unit is Rest
+};
+
 /// A path's source, prepared: a node's own, or one of its PathSwitch's alternates.
 struct SourcePrep {
   // Geometry fixed for the evaluator, with its local bounds.
@@ -265,6 +296,8 @@ struct SourcePrep {
   /// what the node's step takes, and is keyed by, at an instant that draws it.
   std::vector<std::uint32_t> reads;
   bool own_time = false;
+  /// What its fill and stroke are painted with; an alternate's, where it brings none of its own, are the path's.
+  std::shared_ptr<const PaintPrep> fill_paint, stroke_paint;
 
   /// Its points are made anew at each instant.
   bool per_instant() const { return curve_varies || expr_path.per_instant || linear.per_instant; }
@@ -273,6 +306,7 @@ struct SourcePrep {
 };
 
 struct NodePrep : SourcePrep {
+  using PaintPrep = eval::PaintPrep;
   std::int32_t parent = -1;
   std::vector<std::uint32_t> children;  // in node order
   S::NodeKind kind = S::NodeKind::NONE;
@@ -420,36 +454,6 @@ struct NodePrep : SourcePrep {
   /// of the polyline at each instant (run_geometry), its local bounds the whole polyline's.
   std::shared_ptr<const TrailPrep> trail;
 
-  /// The definitions its fill and stroke use (package.fbs PaintUse), and whether one lies in the node's box.
-  struct PaintPrep {
-    std::uint32_t node = 0;            // the definition
-    bool soft = false, image = false, field = false;  // a SoftPicture, an ImagePaint, a FieldPaint; else a gradient
-    std::uint32_t source = 0;          // a SoftPicture's
-    std::int32_t common = -1;          // the nearest node above both, or the user where it holds the source; -1 for none
-    bool placed = false;               // it, its user, or a node above one of them, may be ordered by another
-    bool tinted = false, inverse = false, pixelated = false;
-    ir::Hash data;                     // an ImagePaint's
-    std::array<std::uint32_t, 2> size{};
-    std::vector<std::uint32_t> stops;  // its GradientStop nodes
-    EvaluatedPaint::Field light;       // a FieldPaint's, but for its weights, offset and softness
-    std::vector<std::uint32_t> sets;   // its FieldSet nodes, as `light` has them
-    /// A FormLight of a FormPaint, with what of it no instant changes.
-    struct LightPrep {
-      std::uint32_t node = 0, lamp = 0;
-      std::int32_t common = -1;  // the nearest node above the lamp and the user, or the one that holds the other; -1 for none
-      std::vector<std::uint32_t> stops;
-      EvaluatedPaint::FormLight light;
-    };
-    std::uint32_t form = 0xFFFFFFFFu;  // a FormPaint's Form
-    std::vector<LightPrep> lights;
-    EvaluatedPaint::Form lit;          // its pieces and its strokes
-    bool radial = false, box = false, premultiplied = false;
-    S::Spread spread = S::Spread::Pad;
-    S::Interpolation interpolation = S::Interpolation::Encoded;
-    std::array<double, 6> place{1, 0, 0, 1, 0, 0};
-    S::Spread wrap_u = S::Spread::Pad, wrap_v = S::Spread::Pad;  // an ImagePaint's
-  };
-  std::shared_ptr<const PaintPrep> fill_paint, stroke_paint;
   /// A Surface's images (package.fbs SurfaceMap), by kind.
   struct MapPrep {
     S::SurfaceMapKind kind = S::SurfaceMapKind::Color;
@@ -460,22 +464,42 @@ struct NodePrep : SourcePrep {
   };
   std::vector<MapPrep> maps;
   float cut = 0;
+  /// The net that a RestMesh has at rest, in its package's resources; its corners now are its geometry's points.
+  const S::RestPlaces* net = nullptr;
   /// What its fill or stroke takes from elsewhere in the scene, so that its Gradient step follows what it waits for (PictureWaits).
   bool paints_from_scene() const {
-    const auto from = [](const auto& use) { return use && (use->soft || use->form != 0xFFFFFFFFu); };
-    return from(fill_paint) || from(stroke_paint);
+    return any_paint([](const PaintPrep& use) { return use.soft || use.form != 0xFFFFFFFFu || use.rest != 0xFFFFFFFFu; });
   }
-  bool uses_paint() const { return fill_paint || stroke_paint || !maps.empty(); }
+  bool uses_paint() const {
+    return any_paint([](const PaintPrep&) { return true; });
+  }
+  /// Each of its own paints, and each that an alternate has in place of one.
   template <class F>
   void each_paint(F&& f) const {
     if (fill_paint) f(*fill_paint);
     if (stroke_paint) f(*stroke_paint);
+    for (const SourcePrep& a : alternates) {
+      if (a.fill_paint && a.fill_paint != fill_paint) f(*a.fill_paint);
+      if (a.stroke_paint && a.stroke_paint != stroke_paint) f(*a.stroke_paint);
+    }
     for (const MapPrep& m : maps) f(*m.paint);
+  }
+  template <class F>
+  bool any_paint(F&& f) const {
+    bool any = false;
+    each_paint([&](const PaintPrep& use) { any = any || f(use); });
+    return any;
+  }
+  /// Its alternates do not all paint alike, so what it paints with follows its Choice, as its geometry does.
+  bool repaints() const {
+    return std::any_of(alternates.begin(), alternates.end(), [&](const SourcePrep& a) { return a.fill_paint != fill_paint || a.stroke_paint != stroke_paint; });
   }
   /// A SoftPicture names it; it is a Source or lies under one, so no frame paints it; it is a path without a source,
   /// filled with a whole SoftPicture.
   bool pictured = false, sourced = false, whole = false;
-  bool in_paint_box() const { return (fill_paint && fill_paint->box) || (stroke_paint && stroke_paint->box); }
+  bool in_paint_box() const {
+    return any_paint([](const PaintPrep& use) { return use.box; });
+  }
   S::BlendMode blend = S::BlendMode::Normal;
   const Ordered* ordered = nullptr;  // in Impl::ordered, for a node with an order_by
   /// The groups (package.fbs Node.part, isolate, blend, mask_kind; groups.h). `picture`: what the node and its subtree
@@ -519,7 +543,7 @@ struct NodePrep : SourcePrep {
 /// properties of what it uses. `any(node, ids)`: whether one of these properties of that node does.
 template <class Any>
 bool gradient_follows(const NodePrep& p, bool geometry, Any&& any) {
-  bool follows = false;
+  bool follows = geometry && p.repaints();
   p.each_paint([&](const NodePrep::PaintPrep& use) {
     follows = follows || (use.box && geometry) ||
               any(use.node, use.image ? std::span<const S::PropertyId>(kImageProps) : std::span<const S::PropertyId>(kGradientProps)) ||
@@ -557,7 +581,7 @@ bool place_follows(const std::vector<NodePrep>& nodes, const Ordered& o, OrderVa
   return false;
 }
 
-/// What a Content step, or a Gradient step whose node paints with a SoftPicture or a FormPaint, waits for: the steps (places in
+/// What a Content step, or a Gradient step whose node paints with a SoftPicture, a FormPaint or at rest, waits for: the steps (places in
 /// Impl::order), and the nodes whose place a layout pose or a travel may move, which no step holds.
 struct PictureWaits {
   std::vector<std::uint32_t> steps, placed;
