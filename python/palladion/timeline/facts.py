@@ -109,6 +109,7 @@ class Facts:
         self.seen = set(self.pinned)  # what ever came on
         self.items: set = set()  # what joined a layout in the film
         self.holder: dict = {}  # id -> what took its place
+        self.taken: dict = {}  # as `holder`, of what the play at hand has done so far
         self.front = list(scene._foreground)
         self.told: set = set()  # what was given a z_index in the film
         self.unknown: dict = {}  # (fact, id) -> the two items that nothing puts in order
@@ -133,7 +134,9 @@ class Facts:
 
         self.known(h, "stage")
         if h.node is None and h._submobjects:
-            return any(map(self._there, h._submobjects))
+            slots = self.state._occupants
+            held = None if slots is None else slots.held.get(id(h))
+            return any(map(self._there, h._submobjects if held is None else held.members))
         if id(h) in self.here:
             return True
         h = self.holder.get(id(h)) or owner_of(h)  # what took its place, or what draws a part made since
@@ -163,6 +166,7 @@ class Facts:
 
     # -- a play --------------------------------------------------------------------------------
     def play(self, leaves, order) -> None:
+        self.taken = {}
         self._refuse_joins(leaves, order)
         said = [s for i, leaf in enumerate(leaves) for s in self._says(i, leaf, order)]
         said, rivals = self._in_time(said, order) if len(leaves) > 1 and len(said) > 1 else (said, {})
@@ -232,25 +236,45 @@ class Facts:
             say(1, self._forward, its, given if front else [], sets={**_all("foreground", its, front), _LISTED: None})
         joins, leaves = item._presence() if getattr(item, "_layout_calls", None) else ((), ())
         if getattr(item, "introducer", False):
-            its = _family(mobjects)
+            its = self._holds(mobjects)
             say(2, self._come, given, its, sets=_all("stage", {**its, **dict.fromkeys(map(id, given))}, True))
         elif type(item).__name__ == "TransformFromCopy":
             joins = [item.target_mobject]
         if joins:
             say(6, self._come, joins, _family(joins), sets=_all("stage", _family(joins), True), edge="end")
-        if gone := _family([*(given if getattr(item, "remover", False) else ()), *leaves]):
-            say(3, self._go, gone, sets=_all("stage", gone, False), edge="end")
+        if gone := self._holds([*(given if getattr(item, "remover", False) else ()), *leaves]):
+            say(3, self._go, gone, given, sets=_all("stage", gone, False), edge="end")
         return sorted(out, key=lambda s: s.turn[-1])
 
     # -- what is said ----------------------------------------------------------------------------
+    def _holds(self, handles) -> dict:
+        """`{id: handle}` of `handles` and what each holds as the play begins: what took a member's place, not that."""
+        out, slots = _family(handles), self.state._occupants
+        if slots is None or not self.holder:
+            return out
+        now = _family([v for h in handles if (v := slots.view(h)) is not h])
+        return {k: h for k, h in out.items() if h.node is None or k in now or any(h is x for x in handles)} | {
+            k: h for k, h in now.items() if h.node is not None} if now else out
+
+    def _by_now(self, family, given) -> dict:
+        """`family` with what this play has put in the place of a member, of what it was `given`."""
+        out, named = {}, set(map(id, given))
+        for k, h in family.items():
+            while id(h) in self.taken and id(h) not in named:
+                h = self.taken[id(h)]
+            out |= {k: h} if id(h) == k else _family([h])
+        return out
+
     def _come(self, given, family) -> None:
+        family = self._by_now(family, given) if self.taken else family
         self.pinned.update(family)
         self.pinned.update((id(h), h) for h in given)
         self.put.update(map(id, given))
         self.here |= family.keys()
         self.seen |= family.keys()
 
-    def _go(self, family) -> None:
+    def _go(self, family, given=()) -> None:
+        family = self._by_now(family, given) if self.taken else family
         self.pinned.update(family)
         self.put -= family.keys()
         self.here -= family.keys()
@@ -278,13 +302,13 @@ class Facts:
         if zs and swap.highest:
             zs.sort(key=lambda z: z if isinstance(z, (int, float)) else 0.0)
         swap.unknown, swap.z = unknown, zs[-1] if zs else None
-        self._go(_family([swap.old]))
+        self._go(self._holds([swap.old]), [swap.old])
 
     def _place(self, swap: _Taken) -> None:
         new, old = swap.new, swap.old
-        self._come([new], _family([new]))
+        self._come([new], self._holds([new]))
         self.pinned[id(old)] = old
-        self.holder[id(old)] = new
+        self.holder[id(old)] = self.taken[id(old)] = new
         self.front = [new if h is old else h for h in self.front]
         for m in _drawn(new) if swap.z is not None else ():
             if id(m) in self.told or m.node is not None and "_z_said" in vars(m.node) or not self._agree(own_z(m), 0):

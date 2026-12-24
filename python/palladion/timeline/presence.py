@@ -379,6 +379,7 @@ class PresenceMixin:
 
     def presence(self) -> None:
         """AD5's presence and paint slots (see the module's docstring)."""
+        from palladion.animation.remove import Remove
         from palladion.mobject.handle import family_nodes, shown_base
         from palladion.morph.morphing import Morphing
 
@@ -507,6 +508,8 @@ class PresenceMixin:
                 for n in _subtree(top):  # what an owner draws leaves with it: a later frame-only
                     add(n, _Event(0.0, iv, which, item, order))  # return of the owner brings none of it
                     removed.add(id(n))
+                if isinstance(item, Remove) and top_of(top) is top:  # Manim's `scene.remove`, from both its lists
+                    fronts.append((_Event(0.0, iv, which, item, order), top, False))
 
         def of(item, name: str) -> list:
             only = self.presence_methods.get(id(item))
@@ -693,7 +696,8 @@ class PresenceMixin:
         # A node is drawn where it is present and its authored `visible` holds (AD3): read
         # the authored value before presence writes anything.
         for n, steps in _by_node(self._shows_of_morphs(shows)):
-            self._write_said(n, "visible", steps, apart=id(n) in own)
+            if id(top_of(n)) in self.present or id(top_of(n)) in introduced:  # else it is never there to show
+                self._write_said(n, "visible", steps, apart=id(n) in own)
         authored = {nid: _authored_visible(nodes[nid]) for nid in own}
         targets: dict[int, tuple] = {}
         for nid in list(own):
@@ -1138,16 +1142,20 @@ class PresenceMixin:
         placements.sort(key=lambda p: p.order)
         written = list({id(p.node): None for p in placements})  # whose ranks are written, in the script's order
         fg = self.foreground()
+        if not fg and not any(on for *_, on in fronts):
+            fronts = ()
         stack = self._as_said([p for p in placements if p.edge is None])
         writes: dict[int, list[_Placement]] = {}
         for p in stack:
             p.front = id(p.node) in fg
             writes[id(p.node)] = [p]
         places: dict[int, list] = {}
+        first: dict[int, _Placement] = {}  # node id -> where it comes on, of what was sent somewhere before it did
         for p in placements:
             if (seq := places.setdefault(id(p.node), [])) == [] and p.edge is not None and p.source is None \
                     and p.move is None and (said := _order_said(p.node)):
                 p.move = "back" if said[1] == "back" else "top"  # where it comes on the first time
+                first[id(p.node)] = p
             seq.append(p)
         events = [(p.edge, p, None) for p in placements if p.edge is not None]
         events += [(e, "front", (n, on)) for e, n, on in fronts]
@@ -1279,6 +1287,10 @@ class PresenceMixin:
                         placements.append(p)
                         put(p)
                     (fg.add if on else fg.discard)(id(n))
+                    if on:  # one that is away comes on at the front, wherever it was sent before
+                        over.pop(id(n), None)
+                        if id(n) in first and first[id(n)] not in stack:
+                            first[id(n)].move = None
                 else:
                     p, n = what, what.node
                     if p.family:
@@ -1476,11 +1488,11 @@ class PresenceMixin:
         return self._phase(e.interval, e.which) == 0
 
     def _one_time(self, a: _Event, b: _Event) -> bool:
-        """Whether two ends, or two of what is no end, are at one time, neither before the other."""
+        """Whether two ends, or two of what is no end, are at one time: of ends, neither before the other."""
         x, y = self.item_of[id(a.interval)], self.item_of[id(b.interval)]
         if x is y or self._ends(a) != self._ends(b):
             return x is y and a.which == b.which
-        if self._before(x, y) or self._before(y, x):
+        if self._ends(a) and (self._before(x, y) or self._before(y, x)):
             return False
         instants = self.canonical(a), self.canonical(b)
         if instants[0] == instants[1]:
