@@ -16,12 +16,12 @@ constexpr std::size_t kHead = 8 + kPath32Domain.size();  // the domain behind it
 
 PathHasher::PathHasher() : together_(std::clamp<std::size_t>(blake3_simd_degree(), 1, kMost)) {}
 
-void PathHasher::add(std::span<const std::uint8_t> verbs, std::span<const Vec2> points, Hash* out) {
+void PathHasher::add(std::span<const std::uint8_t> verbs, std::span<const Vec2> points, Hash* out, std::span<const float> widths) {
   // path32_hash's parts: the domain, the verbs behind their count, the points behind theirs.
   const std::size_t length = kHead + 8 + verbs.size() + 8 + points.size_bytes();
-  if (length > kChunk || together_ < 2) {
+  if (length > kChunk || together_ < 2 || !widths.empty()) {
     ++counts_.alone;
-    *out = path32_hash(verbs, points);
+    *out = path32_hash(verbs, points, nullptr, widths);
     return;
   }
   const std::size_t blocks = (length + kBlock - 1) / kBlock;

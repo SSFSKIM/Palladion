@@ -99,7 +99,8 @@ Hash list2_hash(std::string_view domain, std::size_t count, LeafAt&& leaf, Bytes
 }
 
 /// H("palladion.scene.path32.v1", vec(u8 verb), vec(f32 x, f32 y)).
-Hash path32_hash(std::span<const std::uint8_t> verbs, std::span<const Vec2> points, Bytes* preimage = nullptr);
+Hash path32_hash(std::span<const std::uint8_t> verbs, std::span<const Vec2> points, Bytes* preimage = nullptr,
+                 std::span<const float> widths = {});  // which are in it only where there are any
 
 /// A Draw2's encoding (draw2.v2's parts, no domain): u8 kind, hash, u8 place, then for place 0
 /// (direct) f32x6 transform, for 1 (in view) f64x6 placement, for 2 (own) f32x6 transform and

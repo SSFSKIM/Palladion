@@ -317,7 +317,7 @@ bool same_draw(const S::Draw2DT& a, const S::Draw2DT& b) {
   }
   if (const auto* x = a.geometry.AsInlinePath()) {
     const auto* y = b.geometry.AsInlinePath();
-    if (!y || x->verbs != y->verbs || x->points.size() != y->points.size() ||
+    if (!y || x->verbs != y->verbs || x->points.size() != y->points.size() || x->widths != y->widths ||
         (!x->points.empty() && std::memcmp(x->points.data(), y->points.data(), x->points.size() * sizeof(S::Vec2f)) != 0))
       return false;
   }

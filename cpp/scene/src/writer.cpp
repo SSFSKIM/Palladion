@@ -99,7 +99,7 @@ std::optional<GeometryRef> generated(const S::InlinePathT& g) {
   std::vector<Vec2> points;
   points.reserve(g.points.size());
   for (const S::Vec2f& p : g.points) points.push_back({p.x(), p.y()});
-  return GeometryRef::generated(make_path32(g.verbs, points));
+  return GeometryRef::generated(make_path32(g.verbs, points, g.widths));
 }
 /// A narrowed InlinePath (frame_snapshot.cpp narrowed_path) as a generated Path32.
 std::optional<GeometryRef> generated(const eval::EvaluatedPath& path) { return generated(eval::narrowed_path(path)); }
@@ -1514,7 +1514,7 @@ std::optional<GeometryRef> Writer::generated_at(std::size_t k, const S::InlinePa
   if (k >= scenes_.size() || !ctx_.blocks) return generated(path);
   if (path.verbs.empty()) return std::nullopt;
   Path32* p = place_path32(block(), path);
-  ctx_.paths->add(p->verbs, p->points, &p->hash);
+  ctx_.paths->add(p->verbs, p->points, &p->hash, p->widths);
   return GeometryRef::generated({std::shared_ptr<const Path32>(), p});  // holds nothing: it is the block's
 }
 

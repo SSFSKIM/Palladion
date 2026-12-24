@@ -692,7 +692,7 @@ Worker::StateParts Worker::state_parts() const {
       out.kept_records += n.count;
       for (const Draw2& x : n.records())
         if (const Path32* p = x.geometry.path.get(); once(p))
-          out.record_paths += sizeof(Path32) + p->verbs.capacity() + p->points.capacity() * sizeof(Vec2);
+          out.record_paths += sizeof(Path32) + p->verbs.capacity() + p->points.capacity() * sizeof(Vec2) + p->widths.capacity() * sizeof(float);
     }
   };
   if (const EvaluatedScene* own = s_->own.get()) {  // the one scene: its own nodes only (D6)

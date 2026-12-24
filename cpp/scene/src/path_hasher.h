@@ -20,7 +20,7 @@ class PathHasher {
  public:
   PathHasher();
   /// Stages a path; *out is its hash after the next finish() at the latest.
-  void add(std::span<const std::uint8_t> verbs, std::span<const Vec2> points, Hash* out);
+  void add(std::span<const std::uint8_t> verbs, std::span<const Vec2> points, Hash* out, std::span<const float> widths = {});
   /// Makes the hashes of the paths still staged. Nothing is kept of them.
   void finish();
   /// Forgets the paths still staged, whose owner is gone (a frame that threw before its finish()).
