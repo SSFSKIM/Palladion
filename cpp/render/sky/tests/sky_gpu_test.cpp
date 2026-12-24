@@ -90,6 +90,30 @@ Arrives summed(V at, const std::function<double(V at, V way)>& met) {
   for (int k = 0; k < 4; ++k) out[k] = float(got[k] / (kSide * kSide));
   return out;
 }
+/// parts.slang's openFrame of a floor's normal, and opensAlong.
+Opens opens_at(V at, const std::function<double(V at, V way)>& met) {
+  constexpr V kFrom{.31021723, -.57039942, .76053256}, kAcross{.8784839, .47777195, 0}, kDown{-.36336112, .66811561, .6492998};
+  const auto turned = [&](const V& v) {
+    const double by = v[2] / (1 + kFrom[2]);
+    return V{v[0] - by * kFrom[0], v[1] - by * kFrom[1], v[2] - by * (kFrom[2] + 1)};
+  };
+  const V across = turned(kAcross), down = turned(kDown);
+  constexpr int kSide = 300;
+  double got[8]{};
+  for (int j = 0; j < kSide; ++j)
+    for (int i = 0; i < kSide; ++i) {
+      const double z = (i + .5) / kSide, t = 2 * M_PI * (j + .5) / kSide, r = std::sqrt(1 - z * z);
+      const V way{r * std::cos(t), r * std::sin(t), z};
+      if (!std::isinf(met(at, way))) continue;
+      const double x = way[0] * across[0] + way[1] * across[1], y = way[0] * down[0] + way[1] * down[1], k = std::sqrt(2 / M_PI), third = 5 * z * z - 1;
+      const double says[]{k / 2, k * std::sqrt(3) / 2 * x, k * std::sqrt(3) / 2 * y, k * std::sqrt(5) / 4 * (3 * z * z - 1), k * std::sqrt(15) / 4 * (x * x - y * y),
+                          k * std::sqrt(15) / 2 * x * y, k * std::sqrt(21. / 32) * x * third, k * std::sqrt(21. / 32) * y * third};
+      for (int c = 0; c < 8; ++c) got[c] += says[c];
+    }
+  Opens out;
+  for (int c = 0; c < 8; ++c) out[c] = float(got[c] * 2 * M_PI / (kSide * kSide));
+  return out;
+}
 /// The way to the first of the boxes.
 double nearest(const std::vector<Box>& boxes, V at, V way) {
   double best = INFINITY;
@@ -139,7 +163,10 @@ TEST(SkyGpu, AnOpenFloorGetsAllOfTheSky) {
     Box floor = kFloor;
     floor.moves = moves;
     std::vector<Arrives> got;
-    ASSERT_NO_FATAL_FAILURE(w(frame({floor}, from(10, 4), {from(10, 4)}), resources(), got));
+    std::vector<Opens> opens;
+    ASSERT_NO_FATAL_FAILURE(w(frame({floor}, from(10, 4), {from(10, 4)}), resources(), got, &opens));
+    for (const Opens& a : opens)
+      for (int c = 0; c < 8; ++c) ASSERT_NEAR(a[c], c ? 0 : 2.5066283, 1e-5) << moves << ", sum " << c;
     for (const Arrives& a : got) {
       ASSERT_NEAR(a[0], 2. / 3, 1e-3) << moves;
       ASSERT_NEAR(a[1], 1. / 3, 1e-3);
@@ -196,6 +223,56 @@ TEST(SkyGpu, WhatStandsInTheWayDarkensAsMuchAsItCovers) {
       EXPECT_LT(o.worst[2], 1e-6) << "the ground's light comes from below";
     }
   }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Where a floor is open beside a wall and under a roof, by the sums that key views hold; and in a room with no way out not at all.
+TEST(SkyGpu, WhereASurfaceIsOpen) {
+  PLD_SKY_OPEN(dev);
+  World w(*dev);
+  struct Case {
+    const char* name;
+    std::vector<Box> things;
+    float high, tall;
+  };
+  for (const Case& c : {Case{"a wall 2 m high", {{{-1.5f, 0, 1}, {.5f, 50, 1}}}, 10, 3}, Case{"a corner", {{{-1.5f, 0, 3}, {.5f, 50, 3}}, {{0, 1.6f, 3}, {50, .5f, 3}}}, 10, 3},
+                        Case{"a roof 1 m up", {{{-10, 0, 1.05f}, {10, 50, .05f}}}, .9f, 1.8f}, Case{"a lid", {{{0, 0, 1.05f}, {70, 70, .05f}}}, .9f, 1.8f}})
+    for (const int moves : {0, 1, 2}) {  // nothing, the things, all
+      std::vector<Box> boxes{kFloor};
+      boxes[0].moves = moves == 2;
+      for (Box b : c.things) b.moves = moves > 0, boxes.push_back(b);
+      const auto eye = from(c.high, c.tall);
+      std::vector<Arrives> got;
+      std::vector<Opens> opens;
+      ASSERT_NO_FATAL_FAILURE(w(frame(boxes, eye, moves == 2 ? std::vector<scene::View>{} : std::vector<scene::View>{eye}), resources(), got, &opens));
+      double mean[8]{}, bias[8]{}, worst = 0;
+      U pixels = 0;
+      for (U y = 3; y < w.height; y += 7)
+        for (U x = 3; x < w.width; x += 7) {
+          const double pixel = c.tall / w.height;
+          const V at{(x + .5 - w.width / 2.) * pixel, (w.height / 2. - y - .5) * pixel, 0};
+          if (std::ranges::any_of(c.things, [&](const Box& b) {
+                return b.at[2] - b.half[2] < c.high && std::abs(at[0] - b.at[0]) < b.half[0] + 2 * pixel && std::abs(at[1] - b.at[1]) < b.half[1] + 2 * pixel;
+              }))
+            continue;
+          const Opens e = opens_at(at, [&](V p, V way) { return nearest(c.things, p, way); });
+          for (int k = 0; k < 8; ++k) {
+            const double a = opens[std::size_t(y) * w.width + x][k] - e[k];
+            mean[k] += std::abs(a), bias[k] += a, worst = std::max(worst, std::abs(a));
+          }
+          ++pixels;
+        }
+      EXPECT_GT(pixels, 300u);
+      std::printf("[sky] open: %-16s %d moving, off by", c.name, moves);
+      for (int k = 0; k < 8; ++k) {
+        mean[k] /= pixels, bias[k] /= pixels;
+        std::printf(" %.3f (%+.3f)", mean[k], bias[k]);
+        EXPECT_LT(mean[k], .15) << c.name << ", " << moves << ", sum " << k;
+        EXPECT_LT(std::abs(bias[k]), .08) << c.name << ", " << moves << ", sum " << k;
+      }
+      std::printf(", at most %.2f\n", worst);
+      if (std::string(c.name) == "a lid") EXPECT_LT(worst, 1e-5);
+    }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
 
