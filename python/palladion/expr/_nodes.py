@@ -6,8 +6,8 @@ made beside this very file (it carries the file's SHA-256), else this module, wi
 (`report()`). $PALLADION_EXPR_NODES overrides the choice: `python`, or `compiled`, which refuses to run without it.
 
 Both have `Node`, the base class of `Expr`, with the operators whose operands are numbers; the functions `const`, `lift`,
-`f64`, `boolean`, `unary`, `binary` and `compare`; `pairwise`, `folded`, `reads_in`, `packed` and `evaluated`, over whole lists; `Graph`,
-the base class of `palladion.expr.Graph`; and `setup`, called with `Expr` once it is made. What needs numpy or the
+`f64`, `boolean`, `unary`, `binary` and `compare`; `pairwise`, `folded`, `reads_in`, `packed` and `evaluated`, over whole
+lists; `Graph`, the base class of `palladion.expr.Graph`; and `setup`, called with `Expr` once it is made. What needs numpy or the
 author's file stays in `palladion.expr`, for both: `slow_lift` and `slow_operator` below.
 """
 
