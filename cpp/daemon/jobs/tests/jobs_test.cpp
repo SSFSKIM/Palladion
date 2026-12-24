@@ -11,6 +11,7 @@
 #include <functional>
 #include <iterator>
 #include <map>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -639,8 +640,8 @@ TEST(Jobs, AReusedFrameIsALinkOrItsOwnBytes) {
   EXPECT_FALSE(fs::exists(daemon.dir / "000002.rgba.link.tmp"));
 }
 
-// What sends a package to the frame loop whatever the platform's default is: each kind of thing that it alone
-// draws, by the node that holds it. Nothing where there is none, or every scene of a Mac's would change its renderer.
+// What sends a package to the frame loop for its `render` and `keys` too: each kind of thing that it alone
+// draws, by the node that holds it. Nothing where there is none, or every scene's keys would change.
 TEST(LoopOnly, NamesWhatThePresentRendererDoesNotDraw) {
   const auto what = [](const std::function<void(et::Package&, std::uint32_t)>& change) {
     et::Package p;
@@ -660,6 +661,47 @@ TEST(LoopOnly, NamesWhatThePresentRendererDoesNotDraw) {
   EXPECT_NE(what([](et::Package& p, std::uint32_t i) { p.base(i, S::PropertyId::LayerOpacity, et::constant({0.5})); }), "");
   EXPECT_EQ(what([](et::Package& p, std::uint32_t i) { p.base(i, S::PropertyId::LayerOpacity, et::constant({1})); }), "");
   EXPECT_NE(what([](et::Package& p, std::uint32_t i) { p.paint_with(i, false, 0); }).find("is painted by"), std::string::npos);
+}
+
+// What a Mac's choice of the renderer that takes less time counts (sooner_by_present): the 3D that shows through, whoever
+// makes it so, against the surfaces that are given as formulas.
+TEST(Layers3D, CountsWhatShowsThroughAndWhatIsAFormula) {
+  using P = S::PropertyId;
+  const auto count = [](const std::function<void(et::Package&)>& fill) {
+    et::Package p;
+    fill(p);
+    p.pkg->composition->expr = palladion::eval::to_schema(p.b.graph);
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(S::ScenePackage::Pack(b, p.pkg.get()));
+    const auto n = palladion::daemon::jobs::detail::layers_3d(*flatbuffers::GetRoot<S::ScenePackage>(b.GetBufferPointer()));
+    return std::pair(n.see_through, n.formulas);
+  };
+  const auto formula = [](et::Package& p) { return p.surface(0, p.b.param(0), p.b.param(1), p.b.param(0)); };
+  const auto fades = [&](std::optional<double> from, double to) {
+    return count([&](et::Package& p) {
+      p.tween(p.mesh(0), P::Opacity, 0, from ? et::constant({*from}) : et::from_current(), et::constant({to}));
+    }).first;
+  };
+  using Two = std::pair<std::size_t, std::size_t>;
+  EXPECT_EQ(count([](et::Package&) {}), Two(0, 0));
+  EXPECT_EQ(count([&](et::Package& p) { p.mesh(0), formula(p), p.path(0, et::unit_square()); }), Two(0, 1)) << "solid, and flat";
+  EXPECT_EQ(count([&](et::Package& p) { p.base(p.mesh(0), P::Opacity, et::constant({1})); }), Two(0, 0));
+  EXPECT_EQ(count([&](et::Package& p) { p.base(formula(p), P::Opacity, et::constant({0.4})); }), Two(1, 1));
+  EXPECT_EQ(count([&](et::Package& p) {
+              const std::uint32_t outer = p.group();
+              p.base(outer, P::Opacity, et::constant({0.4}));
+              const std::uint32_t inner = p.group(outer);
+              p.mesh(inner), p.mesh(inner), p.path(inner, et::unit_square());
+            }), Two(2, 0)) << "what an ancestor makes see-through; a path that isn't on a card is not in 3D";
+  EXPECT_EQ(count([&](et::Package& p) {
+              const std::uint32_t card = p.group(0, S::Embedding::PlanarInWorld);
+              p.path(p.group(card), et::unit_square()), p.path(card, et::unit_square());
+            }), Two(2, 0)) << "what a card shows, and not the card";
+  EXPECT_EQ(fades(0, 1), 0u);
+  EXPECT_EQ(fades({}, 0), 0u);
+  EXPECT_EQ(fades({}, 0.4), 1u) << "it stays at 0.4";
+  EXPECT_EQ(fades(0.4, 1), 1u);
+  EXPECT_EQ(count([&](et::Package& p) { p.expr_clip(p.mesh(0), P::Opacity, 0, {p.b.param(0).id}); }), Two(1, 0)) << "a formula's opacity may be anything";
 }
 
 }  // namespace

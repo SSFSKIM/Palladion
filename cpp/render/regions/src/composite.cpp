@@ -595,13 +595,11 @@ CompositeFrame::CompositeFrame(const scene::FrameDescription& d, const schema::P
   }
   if (view_ > 0xff || steps_ > 0xffff) throw std::invalid_argument("view index or shutter steps exceed the composite push field");
   if (!view_ && d.scene3) {
-    const auto scene_draw = [](const scene::Draw3& draw) {
-      return draw.domain == schema::RadiometricDomain::SceneReferred;
-    };
+    const auto scene_draw = [](const scene::Scene3::Placed& placed) { return placed.run->lit; };
     const auto scene_card = [](const scene::Card& card) {
       return card.domain == schema::RadiometricDomain::SceneReferred && card.content && !card.content->draws.empty();
     };
-    if (std::ranges::any_of(d.scene3->draws, scene_draw) || std::ranges::any_of(d.scene3->cards, scene_card))
+    if (std::ranges::any_of(d.scene3->runs, scene_draw) || std::ranges::any_of(d.scene3->cards, scene_card))
       throw std::invalid_argument("unknown view transform: " + std::string(shown));
   }
   // With a held screen overlay every pixel has exactly one run, even with

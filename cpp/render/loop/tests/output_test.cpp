@@ -316,6 +316,7 @@ class CaptureEncoder final : public gpu::PassEncoder {
   std::uint64_t address(std::uint32_t use) const override { return 0x10000 + use; }
   std::uint64_t handle(std::uint32_t use) const override { return 0x20000 + use; }
   gpu::Location location(std::uint32_t) const override { return {}; }
+  std::span<std::byte> stream(std::uint32_t) const override { return {}; }
   void dispatch(gpu::Pipeline* pipeline, const void* push, std::uint32_t bytes, U x, U y, U z) override {
     Dispatch d;
     d.pipeline = pipeline;
@@ -331,6 +332,7 @@ class CaptureEncoder final : public gpu::PassEncoder {
   void bump(const gpu::BumpPool&) override {}
   void buildBottom(std::span<const gpu::BottomBuild>) override {}
   void buildTop(const gpu::TopBuild&) override {}
+  void references(std::span<const gpu::StructurePlace>, std::uint32_t, std::uint64_t) override {}
   void compactedSizes(std::span<const gpu::StructurePlace>, std::uint32_t, std::uint64_t) override {}
   void compact(const gpu::StructurePlace&, const gpu::StructurePlace&) override {}
   void* native() override { return nullptr; }

@@ -178,6 +178,10 @@ struct ProductRequest {
   /// Its place is read at an offset, so other frames' graphs likely read it too (a host node a neighbour reads).
   bool place_read = false;
   std::int32_t frame = 0;  // the frame of its node, as an offset from this frame
+  /// Of a form whose structures name its inputs' (Form::names_inputs): those inputs' products, as answered before it. A
+  /// stored one is an answer only if it was published with these very products, in this order; one that names others is
+  /// of no use to anybody and is replaced. Kept is always an answer.
+  std::vector<std::shared_ptr<gpu::Product>> names;
   /// Kept, it would be elided: a match that fits (Executable::fits) and that no answer so far rules out covers it, were
   /// every product not yet asked for kept too. Published, it is made by its node's own work and that match is not taken.
   bool elidable = false;
@@ -234,10 +238,12 @@ class FirstChooser final : public Chooser {
 
 /// A capacity's id: the kind, the implementation and the role, with the preset key, never the node, so what one frame
 /// needed serves the next, whose node has another hash, and never another output size. A fused form's kind is its
-/// links' kinds joined by '+', its implementation the fused form's id.
+/// links' kinds joined by '+', its implementation the fused form's id. `node` is the node's hash where the fragment
+/// says its capacities are the node's own (Fragment::node_capacities), and zero otherwise.
 struct CapacityId {
   std::string kind, implementation, role;
   ir::Hash preset;
+  ir::Hash node{};
   auto operator<=>(const CapacityId&) const = default;
 };
 
@@ -285,6 +291,7 @@ class LocalResolver final : public Resolver {
   struct Held {
     std::shared_ptr<gpu::Product> product;
     std::vector<std::uint32_t> split;
+    std::vector<std::weak_ptr<gpu::Product>> names;  // ProductRequest::names
   };
   gpu::Device* device_;
   gpu::Budget* budget_;
@@ -372,8 +379,8 @@ struct InstanceContext {
   ///     (Component::defined_by): a frame-local product's, not carried in; and a published product's in the unit that
   ///     writes it, where it is bytes or a texture whose own usage lets a pass clear it (gpu::kTexColorTarget).
   /// The layer's poison (gpu::DeviceOptions::poison) covers bytes, on the CPU: a frame-local slot when it is bound, so
-  /// its first lifetime alone, unless it is carried in or Stream (which the CPU writes); a published product's component
-  /// when its first producer binds it; and a surface's plane. It fills no texture; it only makes a target Write that
+  /// its first lifetime alone, unless it is carried in or a stream region (which the CPU writes; a pass's table is
+  /// none); a published product's component when its first producer binds it; and a surface's plane. It fills no texture; it only makes a target Write that
   /// discards clear to its pattern, a transient texture's included. Neither fills a surface's texture plane, nor a
   /// published product's texture but one named above; DeviceOptions::poison lists what else its own fill misses.
   /// A byte slot's fill is a Fill with lifetime_fill_pattern(lifetime_fill, the lifetime's index in the slot), of whole
@@ -383,6 +390,9 @@ struct InstanceContext {
   /// has a timestamp pair opening right before it (time_each_dispatch, `timed`), the fill goes before the opening stamp,
   /// so no interval holds one; and a cut Write's goes before its first chunk. Not at the gpu layer: a regional band's
   /// Write stays a Write, and poisoning every Write would wipe earlier bands' rows.
+  /// A pass's row of its table (PassTemplate::table) is filled as the pass opens, with lifetime_fill_pattern(
+  /// lifetime_fill, the row), before its record callback writes it: what the callback leaves out shows like a word no
+  /// pass wrote.
   std::uint32_t lifetime_fill = 0;
   /// Test-only: the over-count check. `record` counts the dispatches each record call of a pass with a Cost makes and
   /// fails the recording, naming the pass, when they are more than the Cost declares (Cost::dispatches), or, for a
@@ -494,7 +504,8 @@ struct Work {
   std::uint32_t width = 0, height = 0;   // its raster
   std::vector<std::uint32_t> capacities;  // per fragment capacity: its index in Instance::capacities
   bool warmed = false;                    // its pipelines were found in the instance's set
-  std::vector<gpu::Pipeline*> pipelines;  // its declared pipelines, from the set, in order
+  bool unmade = false;                    // ... and not all were made yet
+  std::vector<gpu::Pipeline*> pipelines;  // its declared pipelines, from the set, in order (Pipelines::of)
   /// Per fragment pass template, how the bound on one dispatch (dispatch_ns) cuts it, made when the work is sized.
   std::vector<PassCut> cuts;
 };
@@ -505,6 +516,7 @@ struct PassSite {
   std::uint32_t work = 0;
   std::uint32_t tmpl = 0, repetition = 0, count = 1;
   std::vector<std::vector<std::uint32_t>> uses;  // per template use: indices into the pass's run of uses
+  std::uint32_t row = 0;  // a pass with a table (PassTemplate::table): its row of the slot, in program order
   /// The rectangle of its work's output it computes (RecordContext::region): the whole raster, or inside a run a band
   /// of rows.
   Region region;
@@ -558,7 +570,7 @@ struct SlotSite {
   std::uint32_t index = 0;     // Product: the plan's product; Own: the work
   std::uint32_t component = 0, part = 0, parts = 1;  // Product: the piece; Own: the template in `component`
   std::int32_t last_segment = -1;  // the segment holding its last write here (-1: not written here)
-  std::uint64_t reserve = 0;       // a Stream slot: what the reservation holds for it
+  std::uint64_t reserve = 0;       // a Stream slot: what the reservation holds for it (a table: its bytes)
 };
 
 struct UsePart {
@@ -710,6 +722,7 @@ struct ProductAnswer {
   Answer answer = Answer::Keep;
   bool carried = false;      // a retry: kept by a unit of the previous instance and carried; answered keep, not asked
   bool held = false;         // a retry: a match an earlier attempt took elides it, and this one takes it; answered keep, not asked
+  bool names_private = false;  // its structures name one this frame keeps (Form::names_inputs); answered keep, not asked
   bool elided = false;       // kept, and a match the instance took covers it
   bool offset_read = false;  // a port with an offset reaches it (ProductRequest::offset_read)
   ir::Hash key;
@@ -803,11 +816,21 @@ struct PrepareOptions {
 };
 
 /// Checks L5.read, hands the frame's stream regions out for the unit's Stream slots (frame.stream) and runs its CPU
-/// work, except, in a retry's unit, a work whose every Stream slot is a region already written (Unit::written). Before recording, on the scheduler's side (the layer's Admitting role: frame.stream may grow a pool and wait
-/// for room); the unit's frame is admitted with its reservation. A refused stream region fails it, with the refusal in
-/// options.refused (a caller that waits for room retries the whole call).
+/// work, except, in a retry's unit, a work whose every Stream slot is a region already written (Unit::written). Before
+/// recording, on the scheduler's side (the layer's Admitting role: frame.stream may grow a pool and wait for room); the
+/// unit's frame is admitted with its reservation. A refused stream region fails it, with the refusal in options.refused
+/// (a caller that waits for room retries the whole call). A pass's table (PassTemplate::table) is no region of the
+/// frame's, and none of this touches it.
+/// Precondition: no recording of `frame` has a submitted segment that has not completed. This call may write again a
+/// region that such a segment still reads, and the layer does not make it wait.
 bool prepare(const Instance& instance, std::uint32_t unit, gpu::Frame& frame, const InstanceContext& ctx,
              std::string* error = nullptr, const PrepareOptions& options = {});
+
+/// The pipelines that recording the instance uses and that were not made when it was instantiated, each once: for
+/// Pipelines::first, so that they are all made at once and no thread that records waits. What the record callbacks
+/// themselves use, each run once with a list that records nothing (one that throws there throws again when it records).
+/// Empty for a set that was complete.
+std::vector<gpu::Pipeline*> unmade(const Instance& instance, const gpu::Device& device);
 
 /// Records list `list` of the unit's recording: each pass by its implementation's record callback (or opened as
 /// declared), each hand-off and timestamp by the lowering. In the layer's threading model it is the Recording role:
@@ -816,7 +839,8 @@ bool prepare(const Instance& instance, std::uint32_t unit, gpu::Frame& frame, co
 /// are Recording::list(list) and refusal(), the List's pass calls (compute, render, native, copy, fill, handOff,
 /// timestamp, end) and what record callbacks call on the PassEncoder they open (dispatch, draw, address, handle, bump,
 /// end); with the const Device only for its facts. It creates and frees nothing, takes no lock of N3's and asks for no
-/// stream memory. A pass whose implementation is not warmed (an instance with no set) is refused by name.
+/// stream memory. A pass whose implementation is not warmed (an instance with no set) is refused by name. One that uses
+/// a pipeline which is not made yet waits for it (Pipelines::await), and is refused with the reason where that failed.
 bool record_list(const Instance& instance, std::uint32_t unit, std::uint32_t list, gpu::Recording& recording,
                  const gpu::Device& device, const InstanceContext& ctx, std::string* error = nullptr);
 /// Every list of the unit's recording, in order, on this thread; then the recording's state.
