@@ -104,7 +104,7 @@ def package(lamp, path):
         light.color, light.power, light.translation = (1.0, 1.0, 1.0), PANEL["power"], PANEL["at"]
         light.rotation = (math.sin(PANEL["turn"] / 2), 0.0, 0.0, math.cos(PANEL["turn"] / 2))
     elif lamp == "sky":
-        light = Light(kind="sky", color=SKY["over"], horizon=SKY["horizon"], ground=SKY["ground"], key="lamp")
+        light = Light(kind="sky", color=SKY["over"], horizon=SKY["horizon"], ground=SKY["ground"], key="lamp", casts_shadows=True)
         light.illuminance = 1.0
     else:
         light = Light(kind="directional", angular_size=SUNS[lamp], key="lamp", casts_shadows=True)

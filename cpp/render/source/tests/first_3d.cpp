@@ -139,7 +139,7 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
     parts.outputs = [](graph::Registry& r) { loop::register_output_kinds(r), loop::register_fused_outputs(r); };
   if (const char* overlay = std::getenv("PLD_OVERLAY")) parts.overlay = overlay;  // as in tests/warm.cpp
   // No persistent cache. The witness binary embeds its shader pack and colour code.
-  loop::EngineJob job = source::make_job(d, build, "preview", [&](schema::PresetT& preset) {
+  const auto change = [&](schema::PresetT& preset) {
     auto& settings = *preset.settings;
     settings.output_width = format.width;
     settings.output_height = format.height;
@@ -147,7 +147,13 @@ void exercise(gpu::Device& d, const std::shared_ptr<const scene::OpenedScene>& s
     require(settings.samples_3d == 4 && settings.view_transform.empty() && settings.output_transform == "sRGB",
             "expected 4x AgX to sRGB");
     if (mode == "passes") source::rate::time_nodes(preset);
-  }, parts);
+  };
+  loop::EngineJob job = source::make_job(d, build, "preview", change, parts);
+  if (const auto shaders = source::brought_by(scene).shaders) {
+    job.registry = source::add_shaders(*job.registry, shaders);
+    job.preset = source::make_preset("preview", *job.registry, d, change);
+    job.pipelines = source::warm_pipelines(*job.registry, *job.preset, d, job.pipelines.get());
+  }
   std::string why;
   job.spec.id = 1;
   job.spec.streams.push_back({count, 0});

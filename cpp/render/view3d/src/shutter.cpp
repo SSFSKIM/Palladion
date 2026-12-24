@@ -1,4 +1,5 @@
 #include "palladion/render/view3d/shutter.h"
+#include "palladion/render/view3d/copies.h"
 
 #include <algorithm>
 #include <array>
@@ -53,6 +54,14 @@ struct ShapePush {
   Address nearest = 0, given = 0;
 };
 static_assert(sizeof(ShapePush) == shaders::push::view_shape::g::size);
+struct ShapeCopiesPush {
+  Address ends, chunks, meshes, now, from, to;
+  U first, bits;
+  float scale;
+  U under;
+  Address nearest = 0, given = 0;
+};
+static_assert(sizeof(ShapeCopiesPush) == shaders::push::view_shape_copies::g::size);
 
 // regions/shutter.slang's.
 constexpr Address kRef = 112;
@@ -77,7 +86,7 @@ constexpr U slot(U view, ViewSlot s) { return view * kViewSlots + s; }
 // motion of what changes its shape; then glass_step's own slots. What a frame has nothing for is one pixel or tile large.
 enum GlassSlot : U { Light, Display, GlassNear, GlassMotion, kGlassSlots };
 constexpr U kShared = kViews * kGlassSlots;
-enum GlassShared : U { SharpOw = kShared, SharpS, Layers, Seen, Samples, Shapes, ShapeDepth, Finished, kGlassFirst };
+enum GlassShared : U { SharpOw = kShared, SharpS, Layers, Seen, Samples, Shapes, ShapeDepth, ShapeMeshes, Finished, kGlassFirst };
 // With an overlay for each step, after all others: the pixels where they differ.
 struct Glass {
   U base;
@@ -150,7 +159,7 @@ enum Pipeline : U { DrawView, DrawCutView, DrawUnder, DrawCutUnder, DrawOpen, Cs
                     Kernels = Tiles + tile_step::kPipelines /* one for each kind, by the lights and then for bare tiles */,
                     CsHidden = Kernels + 4 * tile_step::kBoth, CsHiddenGlass, CsOver, CsOverGlass, kRest,
                     // Once more for one light; then the glass member's alone.
-                    CsMotionGlass = CsHidden + 2 * (kRest - CsHidden), CsMotionGlassOne, CsGlassMotion, CsFinish, CsFinishOne, DrawShape, GlassStep };
+                    CsMotionGlass = CsHidden + 2 * (kRest - CsHidden), CsMotionGlassOne, CsGlassMotion, CsFinish, CsFinishOne, DrawShape, DrawShapeCopies, GlassStep };
 constexpr const char* kPixelKernels[] = {"csHidden", "csHiddenGlass", "csOver", "csOverGlass"};
 constexpr U kPixels = std::size(kPixelKernels);
 static_assert(kPixels == kRest - CsHidden);
@@ -191,8 +200,8 @@ bool blends_films(const void* frame) {
   });
 }
 bool has_glass(const void* frame) {
-  const auto& v = regions::FrameContext::from(frame).producers.view->view3d;
-  return !v.list->translucent().empty() || !v.glyphs.empty();
+  const auto& f = *regions::FrameContext::from(frame).producers.view;
+  return !f.view3d.list->translucent().empty() || !f.view3d.glyphs.empty() || f.front_copies(false) || f.front_copies(true);
 }
 // draw_code.slang's: a normal half, as a float.
 float draw_code(U draw) { return std::ldexp(1.f + float(draw % 1024) / 1024, int(draw / 1024) - 14); }
@@ -377,7 +386,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
                                      texture("glass.near", gpu::Format::RG16Float, target), texture("glass.motion", gpu::Format::RG16Float)});
     f.slots.insert(f.slots.end(), {texture("sharp.ow", gpu::Format::RGBA16Float), texture("sharp.s", gpu::Format::RGBA16Float), {"glass.layers"}, {"glass.tiles"}, {"glass.samples"},
                                    {"shapes", Texture, Scratch, gpu::Format::RGBA16Float, gpu::kTexColorTarget | gpu::kTexSampled, 4},
-                                   {"shapes.depth", Texture, Scratch, gpu::Format::Depth32Float, gpu::kTexDepthTarget, 4}, {"finished"}});
+                                   {"shapes.depth", Texture, Scratch, gpu::Format::Depth32Float, gpu::kTexDepthTarget, 4}, {"shapes.meshes", Bytes, Stream}, {"finished"}});
     std::ranges::copy(glass_step::slots(), std::back_inserter(f.slots));
     f.capacities = glass_step::capacities();
     f.judged = {{"glass pools", {glass.own(0)(glass_step::Report)}}};
@@ -511,7 +520,7 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc, const Mem
       case ShapesUnder: {
         PassTemplate p{"", gpu::PassKind::Render, 0, Axis::None,
                        {own(glass.shared(Shapes), Write, gpu::kStageColorTarget), own(glass.shared(ShapeDepth), Write, gpu::kStageDepthTarget),
-                        own(slot(v, Motions), Read, gpu::kStageVertex)}, {}, {}};
+                        own(slot(v, Motions), Read, gpu::kStageVertex), own(glass.shared(ShapeMeshes), Read, gpu::kStageVertex)}, {}, {}, glass.shared(ShapeMeshes)};
         shape_uses(p, nodes.front());
         if (which == ShapesUnder) p.uses.push_back(own(slot(0, Near), Read, gpu::kStageFragment));
         p.cost = Cost{fixed, {}, {{"changing", Cost::Fs::fs(9'000'000)}}};
@@ -666,7 +675,7 @@ std::string mismatch(const SizeContext& c) {
   if (!steps_fit(p[Steps].u)) return "the shutter takes two steps, four or a multiple of it";
   if (const std::size_t n = c.nodes.front()->inputs[Overlay].size(); !overlays_fit(n))
     return "the shutter takes one overlay, or two, four or eight";
-  if (c.nodes.front()->inputs[Surfaces].size() != view->view3d.list->surface_groups) return "the shutter's surfaces do not match the prepared description";
+  if (c.nodes.front()->inputs[Surfaces].size() != view->view3d.list->products()) return "the shutter's surfaces do not match the prepared description";
   return "";
 }
 
@@ -733,6 +742,7 @@ Sizes sizes(const SizeContext& c, const Member& member) {
     s.extents[glass.shared(SharpS)] = any && !one ? whole : none;
     const auto& changing = f.producers.shutter->changing;
     s.extents[glass.shared(Shapes)] = s.extents[glass.shared(ShapeDepth)] = changing.empty() ? none : whole;
+    s.slots[glass.shared(ShapeMeshes)] = shape_meshes(*f.producers.view);
     s.slots[glass.shared(Layers)] = kViews * kRef;
     s.slots[glass.shared(Seen)] = 16 + n * 4;
     s.slots[glass.shared(Finished)] = regions::tile_list::bytes(1, U(n));
@@ -799,8 +809,8 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     case ClearSamples:
     case ClearFinished: c.list.fill(c.pass, 0, 16, 0); return;
     case ShapesOf:
-    case ShapesOfGlass: return record_shapes(c, c.pipelines[DrawShape], view, steps, width, height, pass == ShapesOfGlass);
-    case ShapesUnder: return record_shapes(c, c.pipelines[DrawShape], 0, steps, width, height, false, 1);
+    case ShapesOfGlass: return record_shapes(c, c.pipelines[DrawShape], c.pipelines[DrawShapeCopies], view, steps, width, height, pass == ShapesOfGlass);
+    case ShapesUnder: return record_shapes(c, c.pipelines[DrawShape], c.pipelines[DrawShapeCopies], 0, steps, width, height, false, 1);
     case BuildGlass:
       if (!glassy) {
         const gpu::Attachment extent{.use = 10, .discard = true, .store = false};
@@ -1104,8 +1114,8 @@ Executable executable(const Member& member) {
     for (const char* entry : kPixelKernels) kernel(module, entry, of);
   if (member.glass) {
     for (const char* entry : {"csMotionGlass", "csMotionGlassOne", "csGlassMotion", "csFinish", "csFinishOne"}) kernel(motion, entry);
-    x.pipelines.push_back(shape_pipeline());
-    x.modules.push_back(shaders::view_shape());
+    x.pipelines.push_back(shape_pipeline()), x.pipelines.push_back(shape_copies_pipeline());
+    x.modules.push_back(shaders::view_shape()), x.modules.push_back(shaders::view_shape_copies());
     if (x.pipelines.size() != GlassStep) throw std::logic_error("register_shutter: the pipelines' numbers");
     std::ranges::copy(glass_step::pipelines(), std::back_inserter(x.pipelines));
     std::ranges::copy(glass_step::modules(), std::back_inserter(x.modules));
@@ -1168,6 +1178,7 @@ bool display_glass(const void* frame) {
   });
 }
 bool changes(const scene::Draw3& d) {
+  if (d.copied) return scene::rows_move(d);
   if (d.kind != scene::Draw3::Kind::Kernel) return false;
   const auto& k = d.kernel;
   for (std::size_t i = k.leaf_count; i < k.params.size(); ++i)
@@ -1177,7 +1188,7 @@ bool changes(const scene::Draw3& d) {
 std::uint64_t changing_shapes(const scene::Scene3& s) {
   std::uint64_t n = 0;
   for (const auto& placed : s.runs)
-    if (placed.run->formula && placed.run->steps > 1) n += std::uint64_t(std::ranges::count_if(placed.run->draws, changes));
+    if ((placed.run->formula || placed.run->copied) && placed.run->steps > 1) n += std::uint64_t(std::ranges::count_if(placed.run->draws, changes));
   return n;
 }
 const scene::CameraStep& camera_of(const void* frame, U step) {
@@ -1209,10 +1220,10 @@ void put_motions(const ShutterData& s, U view, std::array<U, 2> extent, std::spa
   if (!motions.empty()) std::memcpy(to.data(), motions.data(), motions.size() * sizeof(DrawMotion));
   if (!ends.empty()) std::memcpy(to.data() + motions.size() * sizeof(DrawMotion), ends.data(), ends.size() * sizeof(DrawEnds));
 }
-void shape_uses(PassTemplate& p, const NodeShape& node) {
+void shape_uses(PassTemplate& p, const NodeShape& node, U stage) {
   const auto& surfaces = node.inputs[Surfaces];
   for (U e = 0; e < surfaces.size(); ++e)
-    if (surfaces[e].first_same == e) p.uses.push_back({SlotRef::input(Surfaces, std::int32_t(e)), Read, gpu::kStageVertex});
+    if (surfaces[e].first_same == e) p.uses.push_back({SlotRef::input(Surfaces, std::int32_t(e)), Read, stage});
 }
 gpu::RenderPipelineDesc shape_pipeline(bool ways) {
   auto p = raster_step::pipeline(ways ? "shutter.shape.ways" : "shutter.shape");
@@ -1220,7 +1231,20 @@ gpu::RenderPipelineDesc shape_pipeline(bool ways) {
   if (ways) p.colors = {{gpu::Format::RGBA16Float}, {gpu::Format::RGBA16Float}};
   return p;
 }
-void record_shapes(RecordContext& c, gpu::Pipeline* pipeline, U view, U steps, U width, U height, bool translucent, U under) {
+gpu::RenderPipelineDesc shape_copies_pipeline() {
+  auto p = shape_pipeline();
+  p.module = shaders::view_shape_copies(), p.label = "shutter.shape.copies";
+  return p;
+}
+Address shape_meshes(const FrameData& f) { return std::max<Address>(1, f.set->meshes.size()) * sizeof(abi::Mesh); }
+CopiedChunks copied_chunks(const RecordContext& c, const gpu::PassEncoder& e) {
+  const auto& view = *regions::FrameContext::from(c.frame).producers.view;
+  const auto& list = c.nodes.front()->inputs.at(Surfaces);
+  if (view.view3d.list->copied.empty()) return {};
+  const Address product = e.address(Named{c}.use(SlotRef::input(Surfaces, std::int32_t(list.size()) - 1)));
+  return {view.chunk_count(), product + 4 * Address(Copies::of_frame(c.frame, view).head.chunks_at)};
+}
+void record_shapes(RecordContext& c, gpu::Pipeline* pipeline, gpu::Pipeline* copies, U view, U steps, U width, U height, bool translucent, U under) {
   const auto& f = regions::FrameContext::from(c.frame);
   const auto& s = *f.producers.shutter;
   const auto& data = *f.producers.view;
@@ -1235,7 +1259,7 @@ void record_shapes(RecordContext& c, gpu::Pipeline* pipeline, U view, U steps, U
   const Address nearest = under ? e->handle(c.uses.back()[0]) : 0;
   for (std::size_t i = 0; any && i < s.changing.size(); ++i) {
     const U draw = s.changing[i];
-    if (f.description->scene3->draw(draw).translucent != translucent) continue;
+    if (f.description->scene3->draw(draw).translucent != translucent || f.description->scene3->draw(draw).copied) continue;
     const auto* surface = data.view3d.list->surface(draw);
     std::size_t same = 0;
     while (list[same].node != list[surface->group].node) ++same;
@@ -1248,6 +1272,30 @@ void record_shapes(RecordContext& c, gpu::Pipeline* pipeline, U view, U steps, U
                          data.view3d.double_sided(draw) ? 0u : 1u + mirrored, under, steps == 3 ? 1.f : steps == 2 ? .5f : 0.f, 0, under == 1 ? nearest : 0, under == 2 ? nearest : 0};
     e->draw(pipeline, &push, sizeof push, surface->indices());
   }
+  // All copies there are, those that stand still too, each where its place at the three steps says.
+  const auto moving = std::ranges::find_if(s.changing, [&](U draw) { return f.description->scene3->draw(draw).copied && f.description->scene3->draw(draw).translucent == translucent; });
+  if (moving != s.changing.end()) {
+    const TableRow row = c.table(*e);
+    std::span<const Address> kept;
+    if (row.bytes.empty() || (kept = data.residents()->pin(c)).size() != data.residents()->size()) return;  // the recording is refused
+    for (std::size_t i = 0; i < data.set->meshes.size(); ++i) {
+      const Address mesh = kept[data.residence->meshes[i]];
+      const abi::Mesh m{mesh, mesh + data.set->meshes[i].packed.index_offset};
+      std::memcpy(row.bytes.data() + i * sizeof m, &m, sizeof m);
+    }
+    const Copies& all = Copies::of_frame(c.frame, data);
+    const U product = Named{c}.use(SlotRef::input(Surfaces, std::int32_t(list.size()) - 1));
+    const Address at = e->address(product);
+    ShapeCopiesPush push{e->address(c.uses[2][0]) + s.motions[view].size() * sizeof(DrawMotion) + Address(moving - s.changing.begin()) * sizeof(DrawEnds),
+                         at + 4 * Address(all.head.chunks_at), row.address, at + all.places_of(p.step), at + all.places_of(p.from), at + all.places_of(p.to),
+                         0, all.head.bits, p.scale, under, under == 1 ? nearest : 0, under == 2 ? nearest : 0};
+    using Kind = DrawList::Copied::Kind;
+    for (const Kind kind : {Kind::Opaque, Kind::Holes, Kind::Fading, Kind::Glass}) {
+      if ((kind >= Kind::Fading) != translucent || all.head.first_unit[U(kind)] == all.head.first_unit[U(kind) + 1]) continue;
+      push.first = all.head.first_chunk[U(kind)] << push.bits;
+      e->drawIndirect(copies, &push, sizeof push, product, U(kind) * 16);
+    }
+  }
   e->end();
 }
 }  // namespace shutter_step
@@ -1258,6 +1306,7 @@ float depth_range(const scene::View& view, U step) {
   return c.near > 0 ? std::clamp((c.far - c.near) / c.near, 1.f, 1e4f) : 1e4f;
 }
 std::array<U, 2> shutter_steps(U steps) { return {part(0, steps).step, part(1, steps).step}; }
+std::uint32_t most_margin(std::uint32_t height) { return tiles((128 * height + 1079) / 1080) * kTile; }
 
 bool shutter_draws(const scene::FrameDescription& d, U width, U height) {
   if (!d.scene3 || !d.view || !width || !height || d.scene3->draw_count + d.scene3->cards.size() > kCodedDraws) return false;
@@ -1320,6 +1369,8 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide) : vie
       longest_of(box, v.card(p.step, card.draw).mvp, card.draw);
     }
   }
+  for (const auto& c : v.list->copied)  // where they stand the GPU alone knows
+    unknown |= changes(f.source->scene3->draw(c.draw)) || !still(motions[0][c.draw]) || !still(motions[1][c.draw]);
   // Two px more, for the reads between pixels.
   margin = std::min(most_margin(f.height), tiles(U(std::min(longest + 2, 65535.))) * kTile);
   if (unknown) margin = std::max(margin, usual_margin(f.height));
@@ -1334,6 +1385,9 @@ ShutterData::ShutterData(std::shared_ptr<const FrameData> data, bool wide) : vie
       }
   for (const auto& surface : v.list->surfaces)
     if (surface.layout.steps > 1 && changes(f.source->scene3->draw(surface.draw))) changing.push_back(surface.draw);
+  for (const auto& c : v.list->copied)
+    if (changes(f.source->scene3->draw(c.draw))) changing.push_back(c.draw);
+  std::ranges::sort(changing);
   for (U k = 0; k < views && !changing.empty(); ++k) {
     ends[k] = prepare_ends(*f.source, f.width, f.height, changing, own[k]);
     for (auto& m : ends[k])
@@ -1359,7 +1413,7 @@ void register_shutter(Registry& r, const ShutterOptions& with) {
   k.output = composite->output;
   require(r.add_kind(std::move(k), &error));
 
-  exprnodes::ensure_streams_form(r), regions::add_package_picture(r);
+  ensure_surface_forms(r), regions::add_package_picture(r);
   // Two members, the first for the frames without a transparent surface, a card or a surface that changes its shape
   // (graph::Executable::fits).
   for (const bool glass : {false, true}) {
@@ -1376,7 +1430,7 @@ void register_shutter(Registry& r, const ShutterOptions& with) {
       i.needs.push_back({"4x depth-only Depth32Float", [](const auto& f) { return (f.msaa.targetDepth32Float & 4) != 0; }});
       i.needs.push_back({"standard sample locations at 4x", [](const auto& f) { return f.msaa.standardSampleLocations; }});
     }
-    i.forms = {regions::kPackagePicture, "", {std::vector<std::string>{exprnodes::kForm}, {regions::kOverlay, regions::kOverlayTiled}, {coverage2d::kLayerForm}}};
+    i.forms = {regions::kPackagePicture, "", {surface_forms(), {regions::kOverlay, regions::kOverlayTiled}, {coverage2d::kLayerForm}}};
     i.exec = executable(member);
     require(r.add_implementation(std::move(i), &error));
   }
