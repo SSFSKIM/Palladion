@@ -462,5 +462,5 @@ def test_random_films_against_the_rule(seed, pld_ir, tmp_path):
         while events and events[0][0] <= f:
             _, _, _, what, *of = events.pop(0)
             getattr(done, what)(*of)
-        got = [k.removeprefix("to ").removesuffix(".morph") for k in seen(ev, f).replace("to ", "to_").split(" ") if k]
+        got = [k.removeprefix("to ") for k in seen(ev, f).replace("to ", "to_").split(" ") if k]
         assert [k.removeprefix("to_") for k in got] == done.lies, f"{f} {first} {script}"
