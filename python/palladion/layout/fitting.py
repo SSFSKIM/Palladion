@@ -32,6 +32,7 @@ from palladion.mobject.handle import Mobject, _guard_edit, is_view
 from palladion.mobject.membership import item_group, members_now, owner_of, reachable, scene_linear, to_scene
 from palladion.mobject.placement import put
 from palladion.mobject.plain_reads import placing
+from palladion.mobject.together import standing
 from palladion.mobject.typeset import Typeset
 from palladion.mobject.values import is_expr
 from palladion.theme.constants import DL, UR
@@ -630,7 +631,7 @@ def _has_type(mob) -> bool:
 def _against(area, side, mob) -> np.ndarray:
     """The shift that puts `mob` against `side` of the area."""
     with placing(mob):
-        at = np.array(mob.get_critical_point(side), dtype=float)
+        at = np.array(standing(mob, mob.get_critical_point(side)), dtype=float)
     return np.array([(area.x0 + area.x1 + side[0] * area.width) / 2 - at[0],
                      (area.y0 + area.y1 + side[1] * area.height) / 2 - at[1], 0.0])
 
@@ -653,9 +654,11 @@ def _at_widest(mob) -> str:
     return " at its widest" if _live_numbers(mob) else ""
 
 
-def _box(mob) -> np.ndarray:
+def _box(mob, whole=None) -> np.ndarray:
+    """Its left, bottom, right and top. A part of `whole` that follows another part of it is where its author put it."""
     with placing(mob):
-        return np.array([*mob.get_corner(DL)[:2], *mob.get_corner(UR)[:2]], dtype=float)
+        box = np.array([*mob.get_corner(DL)[:2], *mob.get_corner(UR)[:2]], dtype=object)
+        return standing(whole or mob, box).astype(float)
 
 
 def _grown(number) -> np.ndarray:
@@ -711,8 +714,8 @@ def _check_numbers(mob, site, who: str | None = None, is_live=_is_live) -> None:
         for other in parts:
             if other is n:
                 continue
-            box = _grown(other) if is_live(other) and other.value_range is not None else _box(other)
-            if _overlap(most, box) and not _overlap(now, _box(other)):
+            box = _grown(other) if is_live(other) and other.value_range is not None else _box(other, mob)
+            if _overlap(most, box) and not _overlap(now, _box(other, mob)):
                 raise ValueError(
                     f"{who or f'place({label(mob)})'}: {label(n)} is {now[2] - now[0]:.2f} wide and grows to {most[2] - most[0]:.2f} "
                     f"within its value_range={n.value_range}, over {label(other)} beside it. Put the number last in the "
@@ -850,7 +853,7 @@ def _fit_picture(area, mob, undo, site):
     """A shape or an image: made smaller, whole, until it is inside."""
     undo.append(partial(_scale_to, mob, mob.__dict__.get("_area_scale", 1.0)))
     _scale_to(mob, 1.0)
-    w, h = float(mob.width), float(mob.height)
+    w, h = standing(mob, np.array([mob.width, mob.height], dtype=object)).astype(float).tolist()
     if _over(w, h, area.width, area.height):
         k = min(room / size for room, size in ((area.width, w), (area.height, h)) if size > 0)
         _scale_to(mob, k)

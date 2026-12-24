@@ -38,6 +38,7 @@ from .membership import (item_group, item_group_above, keeps_shape, member_read,
 from . import stepping as _stepping
 from .slots import note_edit, note_shift
 from .stepping import CALL
+from .together import Followers, standing
 from .values import (Lin, Vector, as_point, constant, fold, is_expr, lin_mid, lin_reduce, lin_sub, pack, point,
                      settled, split_constant, static)
 from . import handle as _handle
@@ -532,11 +533,13 @@ class Placement:
             refuse_bent_glyph_edit(m)  # each before any moves
         for _, group in moved:
             group.offset(total)
+        along = Followers(carriers, [c for item, _ in moved for c in item._carriers()]) \
+            if call is None and not is_view(self) else None
         for m in carriers:
             if call is not None:  # journalled in the scene's coordinates, once per carrier
                 call.shift(m, total)
             else:
-                v = m._shift_in(total)
+                v = m._shift_in(total) if along is None else along.shift(m, m._shift_in(total))
                 note_edit(m, partial(m._shift_own, v), v)
         return self
 
@@ -544,8 +547,9 @@ class Placement:
         """A shift to a place worked out from where things stand (`next_to`, `move_to`, `arrange`,
         `to_corner`, ...). A layout it is given to later says where it stands instead, where a
         `shift` its author writes from then on stays, as an offset from the slot (`slots.to_slot`)."""
-        self.shift(v)
-        if not (_IN_CALL and CALL.get() is not None):
+        in_call = _IN_CALL and CALL.get() is not None
+        self.shift(v if in_call or _handle.is_view(self) else standing(self, v))
+        if not in_call:
             put(self)
         return self
 
@@ -579,6 +583,8 @@ class Placement:
             if about_edge is None:
                 about_edge = C.ORIGIN
             about_point = self.get_critical_point(about_edge)
+            if call is None and not _handle.is_view(self):
+                about_point = standing(self, about_point)
         about = as_point(about_point, "about_point")
         about = about.copy() if about.dtype != object else about
         L = None if linear is None else np.asanyarray(linear)  # a turn by a value keeps its angle (`frame.Turned`)
@@ -591,14 +597,23 @@ class Placement:
         for m in carriers:
             refuse_bent_glyph_edit(m)  # each before any moves
         # Mapped before any moves: in a layout, where a part stands changes as the ones before it do.
-        edits = None if call is not None or is_view(self) else [m._affine_in(func, L, about, local_pivot=local_pivot)
-                                                                for m in carriers]
+        edits = None
+        if call is None and not is_view(self):
+            along = Followers(carriers, L=np.identity(3) if L is None else L)
+            edits = []
+            for m in carriers:
+                func_, L_, about_, v = along.edit(m, func, about)
+                edits.append(m._affine_in(func_, L_ if L is not None else None, about_, local_pivot=local_pivot) if v is None
+                             else m._shift_in(v))
         for k, m in enumerate(carriers):
             if call is not None:  # journalled in the scene's coordinates, once per carrier
                 call.affine(m, func, L, about)
             else:
                 edit = edits[k] if edits is not None else m._affine_in(func, L, about, local_pivot=local_pivot)
-                note_edit(m, partial(m._affine_own, *edit), L=edit[1])
+                if isinstance(edit, tuple):
+                    note_edit(m, partial(m._affine_own, *edit), L=edit[1])
+                else:
+                    note_edit(m, partial(m._shift_own, edit), edit)
         return self
 
     @plain_scale
