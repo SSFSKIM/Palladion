@@ -1,6 +1,7 @@
 // What a job of the frame loop needs beside its source and its sinks, made one way for everything that draws: the
 // daemon and the programs that measure and compare it, so that what is timed is what ships.
 #pragma once
+#include <cstdlib>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -24,7 +25,7 @@ struct Parts {
   // ActiveTiles: the view's storage goes back tile by tile, and the folds read only what is there.
   regions::ViewReads reads = regions::ViewReads::Whole;
   // On Apple's GPUs a view's transparent layers in tile memory (view3d::Layers::TileMemory).
-  bool tile_layers = false;
+  bool tile_layers = std::getenv("PALLADION_TILE_LAYERS") != nullptr;  // scratch: a switch for both arms of a timed run
   // The node that a source with TodayRoots::two_views asks for (Vulkan alone).
   bool two_views = false;
   bool under = true;  // register_shutter's

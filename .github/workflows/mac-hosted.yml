@@ -36,18 +36,13 @@ jobs:
       - run: rustup toolchain install --profile minimal "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
       - run: tools/bootstrap
       - run: tools/env cmake --preset release
-      - run: tools/env ninja -k 0 -C build/release pld_gpu_battery pld_view3d_raster_gpu_test pld-view3d-pixels pld-first-3d
+      - run: tools/env ninja -k 0 -C build/release pld_gpu_battery pld_view3d_raster_gpu_test pld-view3d-pixels pld-first-3d palladion palladiond
       - run: |
           mkdir out
-          cp $(find build/release -type f -perm +111 \( -name pld_gpu_battery -o -name pld_view3d_raster_gpu_test -o -name pld-view3d-pixels -o -name pld-first-3d \)) out/
+          cp $(find build/release -type f -perm +111 \( -name pld_gpu_battery -o -name pld_view3d_raster_gpu_test -o -name pld-view3d-pixels -o -name pld-first-3d -o -name palladion -o -name palladiond \)) out/
           for f in out/*; do otool -L $f; otool -l $f | grep -A2 LC_RPATH; done
       - uses: actions/upload-artifact@v7
         with:
           name: tile-tests
           path: out
           retention-days: 3
-      - name: what this machine's virtual GPU says of the kernels (advisory)
-        run: |
-          export PALLADION_GPU_EXECUTOR=metal
-          tools/env out/pld_gpu_battery --gtest_filter="Tile.*" || true
-          tools/env out/pld_view3d_raster_gpu_test --gtest_filter="TransparentLayersGpu.*" || true
