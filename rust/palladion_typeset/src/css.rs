@@ -13,7 +13,7 @@ use taffy::style::{
 pub(crate) type TaffyStyle = taffy::Style;
 
 /// Split `a: b; c: d` into declarations, honouring quoted strings.
-fn declarations(css: &str) -> Result<Vec<(String, String)>, String> {
+pub(crate) fn declarations(css: &str) -> Result<Vec<(String, String)>, String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut quote: Option<char> = None;

@@ -29,8 +29,8 @@ def pld_ir_build(tmp_path: Path):
                               text=True)
 
     def snapshot(frame: int = 0) -> subprocess.CompletedProcess:
-        """The built package's snapshot at `frame` (after `build`): refused where a curve
-        is not resolved (PLOT_UNRESOLVED)."""
+        """The built package's snapshot at `frame` (after `build`): what it says of a curve
+        that is not resolved is on its stderr (PLOT_APPROXIMATE)."""
         return subprocess.run([exe, "snapshot", str(tmp_path / "scene.pldn"), "--frame", str(frame), "-o",
                                str(tmp_path / "frame.snap")], capture_output=True, text=True)
 

@@ -19,6 +19,7 @@ import marshal
 import threading
 from typing import NamedTuple
 
+from palladion import files
 from palladion.client import DaemonError, MeasureStatus, ProtocolError, measure_item
 from palladion.expr import call_site
 from palladion.mobject.typeset import TypesetMeasureError, TypesetRequest, _grid_batch
@@ -137,6 +138,7 @@ class DaemonMeasure:
                                         "with one matching client and daemon")
                 # The daemon ends a typesetting call after 60 s and says what it was setting: this
                 # is for a hang elsewhere, so it comes later.
+                files.hand(client, request.wire)
                 reply = client.call("layout_boxes", request.payload, (request.wire,), deadline=150)
             boxes, inks, errors = layout.decode(reply.payload, request.nodes)
         except (OSError, ProtocolError, DaemonError) as e:
@@ -175,12 +177,18 @@ class DaemonMeasure:
     @staticmethod
     def _checked(request, m):
         if not m.ok:
+            from palladion.tex.source import as_written
+
             raise DiagnosticError(CODES.get(m.status, "TYPESET_INVALID"),
-                                  f"{request.kind} {request.source!r}: {m.message}", *call_site())
+                                  f"{request.kind} {as_written(request.source)!r}: {m.message}", *call_site())
         return m
 
     def _send(self, request, items):
-        return self._through(request, lambda client: client.measure(items))
+        def ask(client):
+            files.hand(client, "".join(getattr(i, "font", None) or "" for i in items).encode())
+            return client.measure(items)
+
+        return self._through(request, ask)
 
     def _open(self, request):
         return self._through(request, lambda client: self._measured.open(client.build_id))

@@ -18,7 +18,7 @@ from collections.abc import Mapping
 
 import numpy as np
 
-from palladion.core import Equation, Text, Tracker
+from palladion.core import PLACING, Equation, Text, Tracker
 from palladion.expr import call_site
 from palladion.geometry.arc import Dot
 from palladion.ir.diagnostics import DiagnosticError
@@ -44,7 +44,7 @@ _AT = "start", "end", "crest"
 _SIDES = {tuple(v): name for v, name in ((UP, "P.UP"), (DOWN, "P.DOWN"), (LEFT, "P.LEFT"), (RIGHT, "P.RIGHT"))}
 _STILL = ("Give a still plot of the shape as the curve, {ax.plot(shape): label} or P.ParametricFunction(shape, ...): "
           "it need not be in the scene")
-_PLACING = "translation", "rotation", "angle", "scale", "geometry"
+_PLACING = *PLACING, "geometry"
 
 
 class CurveLabels(KeyedGroup):

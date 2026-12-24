@@ -34,10 +34,15 @@ TEXT = {("sign", MINUS): "-", ("sign", PLUS): "+", ("mark", ABOVE): ">", ("mark"
         "point": ".", "dots": r"\dots"}
 
 
+# In a number of an author's own face: figures of one width where the face has them, and each character by itself,
+# as a slot shows it, so none drawn into the next (a face for code draws `><` as one).
+FEATURES = {"tnum": 1, "liga": 0, "calt": 0, "kern": 0}
+
+
 def words(family: str) -> dict:
-    """What a text in the face `family` has for what is written otherwise in TeX. Noto Serif has no minus, and
-    the engine would borrow an equation's, a hairline beside its digits: its dash is as heavy as they are."""
-    minus = "\N{EN DASH}" if family.casefold() == "noto serif" else "\N{MINUS SIGN}"
+    """What a text in the face `family` has for what is written otherwise in TeX. Noto Serif has no minus: its
+    dash is as heavy as its digits, and the minus it would borrow is a sans's."""
+    minus = "\N{EN DASH}" if family == "Noto Serif" else "\N{MINUS SIGN}"
     return {"-": minus, r"\dots": "\N{HORIZONTAL ELLIPSIS}"}
 
 

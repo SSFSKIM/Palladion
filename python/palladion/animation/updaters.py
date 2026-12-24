@@ -350,6 +350,7 @@ from fractions import Fraction
 
 import numpy as np
 
+from palladion.core import LINEAR
 from palladion.expr import Expr, call_site
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.making_order import SEQ
@@ -3194,7 +3195,7 @@ def _reads_own(t: Trace, only: Write | None = None) -> bool:
             continue
         prop = w.node._prop(w.prop)
         n = prop.components
-        turned = {(id(w.node), w.node._prop(q).pid) for q in ("rotation", "scale", "angle")} & keys
+        turned = {(id(w.node), w.node._prop(q).pid) for q in LINEAR} & keys
         out = w.step(StepState(Components(tuple(param(1 + j) for j in range(n))), param(n + 2), param(n + 1),
                                param(0)))
         memo: dict = {}
@@ -3762,7 +3763,7 @@ _AXES = "xyz"
 
 
 def _component_names(w: Write, ks) -> str:
-    named = w.node._prop(w.prop).components == 3 and w.prop in ("translation", "scale")
+    named = w.node._prop(w.prop).components == 3 and w.prop in ("translation", "scale", "skew")
     return _and([_AXES[k] if named else str(k) for k in sorted(ks)])
 
 

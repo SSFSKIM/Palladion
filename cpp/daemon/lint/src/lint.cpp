@@ -17,6 +17,7 @@
 #include "ink.h"
 #include "jump.h"
 #include "palladion/daemon/lint/moments.h"
+#include "palladion/eval/loose_curves.h"
 #include "speech.h"
 #include "sweep.h"
 
@@ -334,6 +335,50 @@ std::string seconds(double v) {
   return b;
 }
 
+// Curves whose sampling ran out of its limits, at every frame: a film's own words for them, before it is made.
+class Unresolved {
+ public:
+  explicit Unresolved(const Elements& e, const S::Composition& c) : e_(e), box_read_(e.nodes.size()) {
+    auto mark = [&](auto&& self, std::uint32_t i) -> void {
+      if (std::exchange(box_read_[i], 1)) return;
+      for (const std::uint32_t x : e_.children[i]) self(self, x);
+    };
+    if (c.reads())
+      for (const S::Read* r : *c.reads())
+        if (r->channel() == S::ReadChannel::AnchorBox || r->channel() == S::ReadChannel::PointsBox) mark(mark, r->node());
+  }
+
+  void look(std::int64_t frame, const eval::EvaluatedScene& s) {
+    for (std::uint32_t i = 0; i < s.nodes.size(); ++i) {
+      const eval::EvaluatedNode& n = s.nodes[i];
+      if (n.geometry.kind != eval::NodeGeometry::Kind::Path || !n.geometry.path || n.geometry.path->complete) continue;
+      const eval::EvaluatedPath& path = *n.geometry.path;
+      const bool drawn = n.visible && eval::opacity_shows(n.opacity) &&
+                         (eval::fill_shows(n[P::FillOpacity][0]) || eval::stroke_shows(eval::stroke_width(n), n[P::StrokeOpacity][0]));
+      if (!drawn && !box_read_[i]) continue;
+      const std::lock_guard lock(mutex_);
+      if (path.drawable()) (drawn ? drawn_ : read_).add(frame, i, path.loose);
+      else if (drawn) refused_[i].try_emplace(frame, eval::IncompleteDraw::of(i, s.time, path));
+    }
+  }
+
+  void report(const S::Composition& c, const eval::FrameGrid& grid, ir::Diagnostics& diagnostics) const {
+    for (const auto& [node, frames] : refused_) {  // the first frame of each: the film ends at it
+      const auto& [frame, draw] = *frames.begin();
+      eval::settle_incomplete({&draw, 1}, frame, c, grid, diagnostics);
+    }
+    drawn_.report(c, grid, diagnostics);
+    read_.report(c, grid, diagnostics, "It is not drawn there, but its box is read, which is as far from the curve's own.");
+  }
+
+ private:
+  const Elements& e_;
+  std::vector<char> box_read_;  // by node: its box is part of one that something reads
+  std::mutex mutex_;
+  eval::LooseCurves drawn_, read_;
+  std::map<std::uint32_t, std::map<std::int64_t, eval::IncompleteDraw>> refused_;
+};
+
 // In a narrated scene, where the picture stands still and nobody speaks. The hold the film closes
 // on is meant. Told of the action before it, whose line, or the wait after it, is where to change it.
 void dead_air(const ir::Container& package, const eval::SceneEvaluator& evaluator, ir::Diagnostics& diagnostics) {
@@ -492,7 +537,11 @@ void lint(const ir::Container& package, const eval::SceneEvaluator& evaluator, i
     std::set<std::int64_t> frames;
   };
   std::map<std::pair<std::string, std::uint32_t>, Again> by_place;  // -> a line, or a node without one
-  for (const Jump& j : jumps(e, *c, evaluator, frame)) {
+  Unresolved unresolved(e, *c);
+  const std::vector<Jump> jumped =
+      jumps(e, *c, evaluator, frame, [&](std::int64_t f, const eval::EvaluatedScene& s) { unresolved.look(f, s); });
+  unresolved.report(*c, grid, diagnostics);
+  for (const Jump& j : jumped) {
     const std::string line = e.where(j.nodes.front());
     Again& a = by_place[{line, line.empty() ? j.nodes.front() : 0}];
     if (j.far > a.far) a.far = j.far, a.worst = j.at;

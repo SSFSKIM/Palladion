@@ -12,7 +12,9 @@ the clips take them to (`MovingRegion._settle_form`), and take one set of inputs
 input is a number, or where the bounds pass over each other a share of the way between them. A value
 that a function moves at every frame is played for them (`_Frames`). Where nobody can tell the values
 before the engine draws (a bound that is where another object stands, a spring), a bound is taken to be
-anywhere along the plot, and a curve gets as many vertices as an edge can have."""
+anywhere along the plot, and a curve gets as many vertices as an edge can have.
+
+An edge that runs out of vertices before it is near its curve, where that can be seen, says so (`Loose`)."""
 
 from __future__ import annotations
 
@@ -28,7 +30,7 @@ from palladion import expr as X
 from palladion.core import Tracker
 from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.expr import Expr
-from palladion.ir.diagnostics import DiagnosticError
+from palladion.ir.diagnostics import DiagnosticError, warn_at
 from palladion.ir.schema_fb import ExprOp as Op
 from palladion.layout.ink import Reads, Unread, _base, _Over, _source
 from palladion.timeline.moments import _Moments, _When
@@ -47,6 +49,47 @@ MITER = 2.           # the outline's miter limit then: where so many short sides
 TIME = 10.           # seconds that are looked at first of what follows the scene's clock; the rest of it comes after
 VALUES = 98, 57      # how many of the values an area follows are looked at, and then between them
 REST = 0             # and then where some have moved and others have not, as they rest between two plays
+
+
+class LooseEdgeWarning(UserWarning):
+    """PLOT_APPROXIMATE (a registered warning code, cpp/ir/diagnostics/) of an area's edge."""
+
+    def __init__(self, message: str):
+        self.code, self.text = "PLOT_APPROXIMATE", message
+        super().__init__(message)
+
+    def __str__(self) -> str:
+        return f"{self.code}: {self.text}"
+
+
+class Loose:
+    """The chords of an edge that are not near its curve and get no further vertices: how far off the
+    furthest is, between which shares of the edge they lie, and how much of it they are."""
+
+    def __init__(self):
+        self.off, self.wide, self.low, self.high = 0., 0., 1., 0.
+
+    def add(self, off, chords, points) -> None:
+        """`off`, one a chord; `points`: what they were looked at in, `(values, chords, points, 2)` a side."""
+        seen = np.isfinite(off) & (off > KEPT)
+        if not seen.any():
+            return
+        self.off = max(self.off, float(off[seen].max()))
+        self.low, self.high = min(self.low, float(chords[seen, 0].min())), max(self.high, float(chords[seen, 1].max()))
+        for p in points:  # the shorter way: of a ripple along a plot, across it and not up and down
+            with np.errstate(all="ignore"):
+                way = np.nansum(np.abs(np.diff(p[:, seen], axis=2)), axis=(1, 2))
+            self.wide = max(self.wide, float(way.min(axis=-1).max()))
+
+    def tell(self, site, between=None) -> None:
+        """Warns at `site` where an eye can see it. `between`: the input at a share of the edge."""
+        if self.wide <= KEPT or site is None:
+            return
+        where = "" if between is None else f" from x = {float(between(self.low)):.6g} to {float(between(self.high)):.6g}"
+        warn_at(LooseEdgeWarning(
+            f"the edge of this area is up to {self.off * 135:.0f} px from the curve it follows{where}, in a picture of 1080 lines: "
+            "the curve turns more often there than an edge has vertices. End x_range= before it, or fill what can be seen "
+            "of it (the ripple's envelope, between two curves)"), *site)
 
 
 def input_leaf() -> Expr:
@@ -110,6 +153,7 @@ class Edges:
     count: int
     scaling: object = None
     plotted: tuple = (0., 1.)
+    site: tuple | None = None  # the author's line, for what is said of it
 
     def __post_init__(self):
         self._spread = spread(self.scaling)
@@ -157,9 +201,10 @@ class Edges:
             def inputs(u, n):
                 return self._spread(*(values.of(e, n) for e in ends), u[None, :])
 
-        us = np.linspace(0., 1., START + 1)
+        us, loose = np.linspace(0., 1., START + 1), Loose()
         for n in (*VALUES, *looked[1:]) if values.moves else VALUES[:1]:
-            us = needed([(s, lambda u, s=s, n=n: values.points(s, inputs(u, n), n)) for s in read.sides], us, moving=values.moves)
+            us = needed([(s, lambda u, s=s, n=n: values.points(s, inputs(u, n), n)) for s in read.sides], us, loose, moving=values.moves)
+        loose.tell(self.site)
         us = us[1:-1]
         if not (rising or falling):
             xs = [self._spread(self.a, self.b, u) for u in us]
@@ -186,20 +231,23 @@ class Edges:
                    for s in self.sides)
 
 
-def needed(curves, us, *, moving: bool = False) -> np.ndarray:
+def needed(curves, us, loose: Loose, *, moving: bool = False) -> np.ndarray:
     """The shares `us` and those besides that `curves` need, each a `Side` and its points `(values, shares, 2)` at
-    shares, for the chords between to be as near as `FINE`."""
+    shares, for the chords between to be as near as `FINE`; those that stay further off go to `loose`."""
     least = 1. / MOST if moving else DEEPEST
     done, todo = [us], np.stack([us[:-1], us[1:]], axis=1)
     while len(todo):
         a, b = todo.T
         u = a[:, None] + (b - a)[:, None] * np.array([0., *INSIDE, 1.])
-        off = np.max([side.off(points(u.ravel()).reshape(-1, len(todo), len(INSIDE) + 2, 2)).max(axis=0)
-                      for side, points in curves], axis=0)
+        at = [points(u.ravel()).reshape(-1, len(todo), len(INSIDE) + 2, 2) for _, points in curves]
+        off = np.max([side.off(p).max(axis=0) for (side, _), p in zip(curves, at)], axis=0)
         far = off > FINE
         wide = b - a > least * 1.01
-        todo = todo[far & (wide | (np.count_nonzero(far & ~wide) <= CORNERS) & (b - a > DEEPEST))]
-        if not len(todo) or sum(map(len, done)) > 4 * MOST:
+        cut = far & (wide | (np.count_nonzero(far & ~wide) <= CORNERS) & (b - a > DEEPEST)) & (sum(map(len, done)) <= 4 * MOST)
+        if (left := far & ~cut).any():
+            loose.add(off[left], todo[left], [p[:, left] for p in at])
+        todo = todo[cut]
+        if not len(todo):
             break
         middle = todo.mean(axis=1)
         done.append(middle)
@@ -218,7 +266,9 @@ def _distance(q, a, way) -> np.ndarray:
 def refined(side: Side, a: float, b: float, between, drawn) -> list | None:
     """The points between the ends of an edge that stands still, where the polygon `drawn` leaves the
     curve; else None."""
-    us = needed([(side, lambda u: side.drawn(between(a, b, u))[None])], np.linspace(0., 1., START + 1))
+    loose = Loose()
+    us = needed([(side, lambda u: side.drawn(between(a, b, u))[None])], np.linspace(0., 1., START + 1), loose)
+    loose.tell(X.call_site(), lambda u: between(a, b, u))
     curve = side.drawn(between(a, b, us))
     drawn = np.array([p[:2] for p in drawn], dtype=float)
     if _apart(side, curve, drawn) <= KEPT and _apart(side, drawn, curve) <= KEPT:

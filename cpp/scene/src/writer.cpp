@@ -196,7 +196,7 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
   if (m > 1 && ctx_.inline_guess) guess = *ctx_.inline_guess;
   for (int pass = 0;; ++pass) {
     unresolved_.clear();
-    refusals_.clear();
+    incomplete_.clear();
     finite_ = true;
     steps_.clear();
     found.clear();
@@ -226,12 +226,11 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
       sections_at(*sc);
       ctx_.counts->sections_ns +=
           std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
-      if (k == 0) overlay_first_ = unresolved_.size();
+      gather(u, *sc);
+      if (k == 0) overlay_first_ = incomplete_.size();
+      const std::size_t v = unresolved_.size();
       overlay_at(k);
-      for (std::size_t x = u; x < unresolved_.size(); ++x) {
-        const auto& path = node(*sc, unresolved_[x].first).geometry.path;
-        refusals_.push_back(path && !path->complete ? path->refusal : eval::EvaluatedPath::Refusal::Unresolved);
-      }
+      gather(v, *sc);
     }
     std::sort(found.begin(), found.end());
     found.erase(std::unique(found.begin(), found.end()), found.end());
@@ -252,7 +251,8 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
   ctx_.counts->sections_ns +=
       std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
   d->overlay = overlay();
-  if (!unresolved_.empty()) return nullptr;
+  if (std::any_of(incomplete_.begin(), incomplete_.end(), [](const eval::IncompleteDraw& x) { return !x.drawn; }))
+    return nullptr;
   if (e_.blends && needs_base(*d))
     for (auto& s : d->overlay) s = with_base(std::move(s), d->view->background);
   std::vector<Hash> steps;
@@ -262,6 +262,24 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
   if (pin) d->pins.push_back(std::move(pin));
   if (ctx_.block) d->pins.push_back(ctx_.block);
   return d;
+}
+
+void Writer::gather(std::size_t from, const Scene& sc) {
+  for (std::size_t x = from; x < unresolved_.size(); ++x) {
+    const auto& [i, time] = unresolved_[x];
+    if (x > from && unresolved_[x - 1] == unresolved_[x]) continue;  // a fill and a stroke
+    const EvaluatedNode& n = node(sc, i);
+    const std::size_t none = incomplete_.size();
+    if (n.geometry.path && !n.geometry.path->complete) incomplete_.push_back(eval::IncompleteDraw::of(i, time, *n.geometry.path));
+    if (n.paints)
+      for (const auto* use : {&n.paints->fill, &n.paints->stroke})
+        if (*use && (*use)->kind == eval::EvaluatedPaint::Kind::Soft)
+          for (eval::IncompleteDraw y : content_of((*use)->source, sc, kept_picture((*use)->source))->loose) {
+            y.time = time;
+            incomplete_.push_back(y);
+          }
+    if (incomplete_.size() == none) incomplete_.push_back({.node = i, .time = time});
+  }
 }
 
 eval::Mat4 Writer::relative(const eval::Mat4& m) const {
@@ -831,7 +849,7 @@ bool Writer::painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color,
     Affine2d place = g.place;
     if (q0) place[4] -= (*q0)[0], place[5] -= (*q0)[1];
     if (g.kind == K::Soft) {
-      blurred(d, g, place, n[color], alpha, *picture_scene_);
+      blurred(d, i, g, place, n[color], alpha, *picture_scene_);
       return true;
     }
     // The image's pixels, y down from its first corner, to its unit square, y up; then its place.
@@ -867,14 +885,18 @@ bool Writer::painted(Draw2& d, const EvaluatedNode& n, std::uint32_t i, P color,
   return true;
 }
 
-void Writer::blurred(Draw2& d, const eval::EvaluatedPaint& g, const Affine2d& place, const std::array<double, 4>& color,
+void Writer::blurred(Draw2& d, std::uint32_t i, const eval::EvaluatedPaint& g, const Affine2d& place, const std::array<double, 4>& color,
                      float alpha, const Scene& sc) {
-  KeptPicture* kept = ctx_.oracle || ctx_.pictures.empty() ? nullptr : &ctx_.pictures[std::size_t(o_.picture_slot[g.source])];
+  KeptPicture* kept = kept_picture(g.source);
   std::shared_ptr<const PictureContent> content = content_of(g.source, sc, kept);
+  if (!content->loose.empty()) {
+    if (content_loose_) content_loose_->insert(content_loose_->end(), content->loose.begin(), content->loose.end());
+    else unresolved_.emplace_back(i, sc.time);
+  }
   std::optional<Vec4> tint;
   if (g.tinted) tint = {f32(color[0]), f32(color[1]), f32(color[2]), alpha};
   const float fade = g.tinted ? f32(g.alpha) : f32(alpha * g.alpha);
-  if (!kept || kept->content != content) {  // the oracle's, or one with a curve that is not resolved
+  if (!kept || kept->content != content) {  // the oracle's
     paint_with(d, make_soft_picture(std::move(content), g.sigma, g.interpolation, g.tinted), place, tint, fade, g.inverse);
     return;
   }
@@ -891,6 +913,10 @@ void Writer::blurred(Draw2& d, const eval::EvaluatedPaint& g, const Affine2d& pl
   paint_with(d, it->paint, place, tint, fade, g.inverse);
 }
 
+KeptPicture* Writer::kept_picture(std::uint32_t source) const {
+  return ctx_.oracle || ctx_.pictures.empty() ? nullptr : &ctx_.pictures[std::size_t(o_.picture_slot[source])];
+}
+
 std::shared_ptr<const PictureContent> Writer::content_of(std::uint32_t source, const Scene& sc, KeptPicture* kept) {
   if (!kept || !ctx_.clock) return make_content(source, sc, nullptr);
   // The resident scene's user is one whose picture never varies: no Content step of it runs, and any scene shows the same.
@@ -900,11 +926,10 @@ std::shared_ptr<const PictureContent> Writer::content_of(std::uint32_t source, c
     if (ctx_.check && make_content(source, sc, nullptr)->hash != kept->content->hash) memo_defect(ctx_, "picture", source);
     return kept->content;
   }
-  const std::size_t refused = unresolved_.size();
   auto made = make_content(source, sc, kept);
-  if (unresolved_.size() != refused) return made;
   kept->made_at = ctx_.clock->advance;
-  if (kept->content && kept->content->hash == made->hash) return kept->content;  // a step ran and changed nothing
+  if (kept->content && kept->content->hash == made->hash && kept->content->loose == made->loose)
+    return kept->content;  // a step ran and changed nothing
   kept->blurred.clear();
   kept->content = made;
   return made;
@@ -912,6 +937,11 @@ std::shared_ptr<const PictureContent> Writer::content_of(std::uint32_t source, c
 
 std::shared_ptr<const PictureContent> Writer::make_content(std::uint32_t source, const Scene& sc, KeptPicture* kept) {
   std::vector<Draw2> out;
+  std::vector<eval::IncompleteDraw> loose;
+  struct Within {  // a picture in it is made meanwhile, and gives this one what it has
+    std::vector<eval::IncompleteDraw>*&to, *before;
+    ~Within() { to = before; }
+  } within{content_loose_, std::exchange(content_loose_, &loose)};
   const auto at = [&](std::uint32_t i) -> const EvaluatedNode& { return node(sc, i); };
   const auto parent = [&](std::uint32_t i) { return prep(i).parent; };
   const eval::Beside beside(e_.ordered, at);
@@ -993,7 +1023,7 @@ std::shared_ptr<const PictureContent> Writer::make_content(std::uint32_t source,
   std::vector<DrawGroup> groups;
   if (!e_.grouped.empty())
     groups = listed(runs.made(at, [&](std::uint32_t i) { return at(i)[P::Visible][0] != 0; }));
-  return make_picture_content(std::move(out), std::move(groups));
+  return make_picture_content(std::move(out), std::move(groups), std::move(loose));
 }
 
 void Writer::content_draws(std::uint32_t i, std::uint32_t source, const eval::Mat4& m, double opacity, double scale,
@@ -1017,8 +1047,8 @@ void Writer::content_draws(std::uint32_t i, std::uint32_t source, const eval::Ma
       geometry = range->whole() ? std::optional(GeometryRef::resource(range->resource)) : generated(*eval::materialise_trail(*range));
   } else if (n.geometry.kind == NodeGeometry::Kind::Path && n.geometry.path) {
     if (!n.geometry.path->complete) {
-      unresolved_.emplace_back(i, sc.time);
-      return;
+      content_loose_->push_back(eval::IncompleteDraw::of(i, 0, *n.geometry.path));
+      if (!n.geometry.path->drawable()) return;
     }
     if (kept) {
       KeptPicture::Narrowed& held = kept->narrowed[i];
@@ -1056,9 +1086,8 @@ void Writer::draws(const R& r, std::int64_t time, std::vector<Draw2>& out, const
   const std::size_t drawn = out.size(), refused = unresolved_.size();
   picture_scene_ = scene;
   drawn_by(r, time, out, scene, k, frame, plain, known);
-  if (prep(r.i).part != S::Part::Clip || out.size() != drawn || unresolved_.size() != refused || form_only_ ||
-      (plain && plain->per_step))
-    return;
+  if (prep(r.i).part != S::Part::Clip || out.size() != drawn || form_only_ || (plain && plain->per_step)) return;
+  if (unresolved_.size() != refused && !r.n.geometry.path->drawable()) return;
   static const std::shared_ptr<const Path32> nothing = make_path32({}, {});
   Draw2 d;
   painted(d, r.n, r.i, P::FillColor, 1, nullptr);
@@ -1150,11 +1179,11 @@ void Writer::drawn_by(const R& r, std::int64_t time, std::vector<Draw2>& out, co
       plain->per_step = true;
       return;
     }
-    // Production refuses what it draws: its gate is the stroke at the width the world composes
+    // Production records what it draws: its gate is the stroke at the width the world composes
     // (Realizer::draws), the group's stroke scale included, where a draw in view's record is
     // decided without it. A kept record in view reads this again at each step (Kept::Node::by_width).
     if (fills || eval::stroke_shows(stroke_width(r, Reader::W6), alpha)) unresolved_.emplace_back(i, time);
-    return;
+    if (!n.geometry.path->drawable()) return;
   }
   // K5.d's re-based form (D18's eighth property): past its switch, decided from the node's world
   // as production composes it, the draw is written per step in today's form, own (rebased_draws).
@@ -1889,13 +1918,16 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
       // D19: the plain form, which reads no world; each step decides whether it is drawn so.
       made_.clear();
       PlainForm pf;
+      const std::size_t u = unresolved_.size();
       draws(at(sc, i), times_[k], made_, &sc, k, nullptr, &pf);
+      kn.unresolved = unresolved_.size() > u;  // a picture's: a path of its own that is not complete is drawn per step
+      unresolved_.resize(u);
       if (kept.plains.empty()) kept.plains.resize(kept.nodes.size());
       kept.plains[slot] = pf;
       kn.plain = true;
       if (const std::uint32_t g = o_.node_stretch[i]; g != OpenedScene::Impl::kNoStretch)
         node_stretches()[g].valid = false;  // stale: its maximum is made again with this q
-      kn.unresolved = kn.rebased = kn.by_width = kn.by_range = false;
+      kn.rebased = kn.by_width = kn.by_range = false;
       written(kn, cut);
       fresh = true;
     } else {
@@ -2647,12 +2679,11 @@ std::vector<std::shared_ptr<const OverlayStep>> Writer::overlay() {
       finite_ = false;
   // A held frame's one scene stands for every shutter step: the curves its draws read unresolved
   // are so at each step's time, as the reference path names them.
-  const std::size_t last = unresolved_.size();
+  const std::size_t last = incomplete_.size();
   for (std::size_t k = scenes_.size(); k < times_.size(); ++k)
     for (std::size_t u = first; u < last; ++u) {
-      const std::uint32_t node = unresolved_[u].first;
-      unresolved_.emplace_back(node, times_[k]);
-      refusals_.push_back(refusals_[u]);
+      incomplete_.push_back(incomplete_[u]);
+      incomplete_.back().time = times_[k];
     }
   return steps;
 }
