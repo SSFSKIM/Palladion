@@ -11,7 +11,7 @@ endif()
 target_compile_options(pld_reference_scene PUBLIC $<$<CXX_COMPILER_ID:Clang,AppleClang>:-Wno-missing-designated-field-initializers>)
 add_executable(pld-exact-frame pld_exact_frame.cpp)
 target_compile_options(pld-exact-frame PRIVATE -Wall -Wextra)
-target_link_libraries(pld-exact-frame PRIVATE pld_reference_scene pld_eval pld_reference)
+target_link_libraries(pld-exact-frame PRIVATE pld_reference_scene pld_reference_paint_scene pld_eval pld_reference)
 # The two looks' definition: data, read through OpenColorIO.
 target_compile_definitions(pld-exact-frame PRIVATE PALLADION_AGX_OCIO="${CMAKE_SOURCE_DIR}/cpp/render/frame/colour/agx.ocio")
 set_target_properties(pld-exact-frame PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

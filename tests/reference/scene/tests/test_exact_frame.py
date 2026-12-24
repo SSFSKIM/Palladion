@@ -12,7 +12,7 @@ import pytest
 
 from palladion import InWorld, Mobject, Scene, Square, Wait
 from palladion.core import Camera, ColorBy, ImagePaint, Light, PaintUse, Surface
-from palladion.core.nodes import SurfaceMap
+from palladion.core.nodes import SurfaceLines, SurfaceMap
 from palladion.ir import schema_fb as fb
 
 SHEET = dict(positions=[(-9, -9, 0), (9, -9, 0), (9, 9, 0), (-9, 9, 0)], indices=[(0, 1, 2), (0, 2, 3)])
@@ -148,32 +148,30 @@ def test_an_image_on_a_formula(tmp_path):
         assert np.allclose(picture[:, 16:], [0, encoded(1 / math.pi), 0], atol=1e-4)
 
 
-def painted():
-    image = pictured(np.full((2, 2, 4), 255))
-    s = square()
-    s.node.fill_paint = PaintUse(image)
-    return [s, Mobject(image)]
+def lined():
+    s = Surface(lambda u, v: (u, v, 0 * u), u_range=(-9, 9), v_range=(-9, 9), samples=3, key="formula", lines=SurfaceLines(3, 3))
+    s.base_color = (0.5, 0.5, 0.5)
+    return s
 
 
-def mixed():
-    card = InWorld(square(), key="card")
-    card.node.domain = fb.RadiometricDomain.SceneReferred
-    card.submobjects[0].node.domain = fb.RadiometricDomain.DisplayReferred
-    return card
+@pytest.mark.parametrize("kind", ["surface-lines", "overlay", "card"])
+def test_what_is_left_out_is_named(tmp_path, kind):
+    content = {
+        "surface-lines": lambda: [lined()],
+        "overlay": lambda: [sheet(), square()],
+        "card": lambda: [sheet(), InWorld(square(), key="card")],
+    }[kind]
+    run, _, _ = draw(tmp_path, *content(), sun(), camera(), size=WIDE)
+    assert run.returncode == (3 if kind == "surface-lines" else 0) and (kind + ": " in run.stderr) == (run.returncode == 3)
+    _, picture, record = draw(tmp_path, *content(), sun(), camera(), size=WIDE, options=("--leave-out", kind))
+    assert picture is not None and record["left_out"][kind] == 1 and record["cards"] == 0 and not record["overlay"]
 
 
-UNDRAWN = {
-    "overlay": lambda: [sheet(), *painted()],
-    "card": lambda: [sheet(), mixed()],
-}
-
-
-@pytest.mark.parametrize("kind", UNDRAWN)
-def test_what_is_not_drawn_is_named(tmp_path, kind):
-    run, _, _ = draw(tmp_path, *UNDRAWN[kind](), sun(), camera())
-    assert run.returncode == 3 and kind + ": " in run.stderr
-    _, picture, record = draw(tmp_path, *UNDRAWN[kind](), sun(), camera(), options=("--leave-out", kind))
-    assert picture is not None and record["left_out"][kind] == 1
+def test_a_frame_without_3d(tmp_path):
+    for options in ((), ("--shutter", "exact", "--instants", "2")):
+        _, picture, record = draw(tmp_path, square(opacity=0.5), size=WIDE, options=options)
+        assert np.allclose(picture[9, 16], [0.5, 0, 0], atol=1e-6) and np.allclose(picture[6, 16], [0.125, 0, 0], atol=1e-6)
+        assert record["flat"] and record["left_out"] == {"gloss": 0}
 
 
 def test_what_does_not_show_is_no_reason_to_refuse(tmp_path):

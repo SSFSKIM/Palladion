@@ -348,6 +348,28 @@ const std::map<std::string, std::string>& may_leave_out() {
   return kinds;
 }
 
+namespace {
+/// Of what draws in 2D.
+bool shows_ink(const eval::EvaluatedNode& e) {
+  return e.visible && e.geometry.kind != eval::NodeGeometry::Kind::None && eval::opacity_shows(e.opacity) &&
+         (e.paints || eval::fill_shows(e[PropertyId::FillOpacity][0]) || eval::stroke_shows(eval::stroke_width(e), e[PropertyId::StrokeOpacity][0]));
+}
+}  // namespace
+
+bool is_flat(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::span<const std::int64_t> times) {
+  const auto& nodes = *package.package()->composition()->nodes();
+  for (const std::int64_t t : times) {
+    const eval::EvaluatedScene now = evaluator.evaluate(t);
+    for (std::uint32_t i = 0; i < nodes.size(); ++i) {
+      const eval::EvaluatedNode& e = now.nodes[i];
+      if (nodes.Get(i)->kind_type() == schema::NodeKind::Surface ? e.visible && eval::opacity_shows(e.opacity)
+                                                                 : e.embedding != schema::Embedding::Screen && shows_ink(e))
+        return false;
+    }
+  }
+  return true;
+}
+
 struct Reader::Kept {
   std::map<ir::Hash, std::shared_ptr<const Image>> images;
   std::optional<eval::Graph> graph;
@@ -437,9 +459,7 @@ Reading Reader::at(std::int64_t flicks, std::optional<std::int64_t> opening) {
       case schema::NodeKind::Text:
       case schema::NodeKind::Equation:
       case schema::NodeKind::Glyph: {
-        if (e.geometry.kind == eval::NodeGeometry::Kind::None || !eval::opacity_shows(e.opacity)) break;
-        const bool inked = e.paints || eval::fill_shows(e[PropertyId::FillOpacity][0]) ||
-                           eval::stroke_shows(eval::stroke_width(e), e[PropertyId::StrokeOpacity][0]);
+        const bool inked = shows_ink(e);
         if (inked && e.embedding == schema::Embedding::Curve3D) refuse("curve-in-space");
         else if (inked) (e.embedding == schema::Embedding::Screen ? over : carded).push_back(name);
         break;

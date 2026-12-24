@@ -1,4 +1,5 @@
 // pld-exact-frame: the defined picture of a package's frame, drawn slowly, with its error stated.
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -177,16 +178,30 @@ int run(int argc, char** argv) {
       for (std::size_t k = 0; k < (std::equal(o.begin() + 1, o.end(), o.begin()) ? 1 : o.size()); ++k) with.over.push_back(o[k] ? o[k].get() : &nothing);
     return scene::draw(all.stages, view, with);
   };
-  const Instants all = stages_of(instants, choices);
+  const std::size_t pixels = std::size_t(ask.width) * std::size_t(ask.height);
+  if (!only.empty()) ask.only = read_raw_u8(only, ask.width, ask.height, 1).v;
+  // A frame without 3D has no points: it is drawn by exact area, all of it (its background is what the 3D leaves of it).
+  const bool flat = scene::is_flat(package->container(), *evaluator, times_of(instants));
+  reference::FlatFrame drawing;
+  const auto flat_of = [&](int many, const std::vector<std::uint8_t>& some) {
+    const auto start = std::chrono::steady_clock::now();
+    drawing = reference::draw_flat(package->container(), *evaluator, times_of(many), ask.width, ask.height, ask.tolerance, some.empty() ? nullptr : some.data(), ask.threads);
+    scene::Picture p{.width = ask.width, .height = ask.height, .value = drawing.rgb, .error = drawing.error};
+    for (std::size_t i = 0; i < pixels; ++i) p.samples.push_back(some.empty() || some[i]);
+    p.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    return p;
+  };
+  if (flat && linear) throw Refused("--linear, of a frame without 3D");
+  const Instants all = flat ? Instants{} : stages_of(instants, choices);
   scene::Reading reading = std::move(told);
   if (choices.grid && reading.formulas) reading.undrawn["formula-between-samples"];
   if (surface == "matte") reading.undrawn["gloss"];
   if (surface == "mirror") reading.undrawn["matte"];
-  const std::size_t pixels = std::size_t(ask.width) * std::size_t(ask.height);
-  if (!only.empty()) ask.only = read_raw_u8(only, ask.width, ask.height, 1).v;
-  const scene::Look view(look, PALLADION_AGX_OCIO);
+  const scene::Look view(flat ? "none" : look, PALLADION_AGX_OCIO);
   ask.covered = linear;
-  const scene::Picture picture = drawn_of(all, view, ask);
+  const scene::Picture picture = flat ? flat_of(instants, ask.only) : drawn_of(all, view, ask);
+  const int traced = drawing.traced;
+  const double traced_departure = drawing.traced_departure;
 
   // What more points do not better: every sixteenth pixel again with twice the instants, or a formula's triangles twice as
   // close. The two pictures' own errors are in the change too, so what they alone would make is stated beside it.
@@ -200,7 +215,7 @@ int run(int argc, char** argv) {
     some.only.assign(pixels, 0);
     std::size_t n = 0;
     for (std::size_t i = 0; i < pixels; ++i) some.only[i] = scene::mix(i ^ 0x51) % 16 == 0 && (ask.only.empty() || ask.only[i]);
-    const scene::Picture p = drawn_of(stages_of(many, with), view, some);
+    const scene::Picture p = flat ? flat_of(many, some.only) : drawn_of(stages_of(many, with), view, some);
     Change c{name};
     for (std::size_t i = 0; i < pixels * 3; ++i) {
       const double off = (double(p.value[i]) - picture.value[i]) * 255;
@@ -249,7 +264,7 @@ int run(int argc, char** argv) {
   if (exact) j.kv("shutter", "exact").kv("angle", angle).kv("instants", instants);
   else if (steps > 1) j.key("shutter").obj().kv("steps", steps).kv("angle", angle).end();
   else j.key("shutter").obj().kv("steps", 1).end();
-  j.kv("look", view.name()).kv("held_at_opening", held || all.stages.size() == 1).kv("renderer", kRenderer);
+  j.kv("look", view.name()).kv("held_at_opening", held || (!exact && steps <= 1)).kv("renderer", kRenderer);
   j.kv("fill_reach", choices.fill_reach).kv("fill_lean", choices.fill_lean).kv("fill_whole", choices.fill_whole);
   j.kv("seed", (unsigned long long)ask.seed).kv("tolerance", ask.tolerance).kv("samples_times", int(ask.times));
   j.key("samples").obj().kv("min", drawn ? int(fewest) : 0).kv("mean", drawn ? points / double(drawn) : 0).kv("max", int(highest)).end();
@@ -258,8 +273,9 @@ int run(int argc, char** argv) {
   for (const Change& c : changes) j.kv(c.name, c.rms).kv(c.name + "_largest", c.largest).kv(c.name + "_noise", c.noise);
   j.end();
   j.kv("formula_surfaces", reading.formulas).kv("formula_departure_pixels", reading.departure).kv("formula_finer", choices.finer);
-  j.kv("overlay", std::any_of(all.overlays.begin(), all.overlays.end(), [](const auto& p) { return p != nullptr; }));
-  j.kv("cards", all.stages[0]->world().cards.size()).kv("card_paths", choices.card_paths).kv("card_chords_pixels", reading.chords);
+  j.kv("flat", flat).kv("traced_curves", traced).kv("traced_departure_pixels", traced_departure);
+  j.kv("overlay", flat || std::any_of(all.overlays.begin(), all.overlays.end(), [](const auto& p) { return p != nullptr; }));
+  j.kv("cards", flat ? 0 : all.stages[0]->world().cards.size()).kv("card_paths", choices.card_paths).kv("card_chords_pixels", reading.chords);
   j.key("left_out").obj();
   for (const auto& [kind, nodes] : reading.undrawn) j.kv(kind, nodes.size());
   j.end();
@@ -267,7 +283,7 @@ int run(int argc, char** argv) {
   j.end();
   write_raw(out + "/record.json", j.text().data(), j.text().size());
   std::printf("%zu pixels in %.1f s, %.0f points each, %.1f million rays a second; %zu above %g codes\n", drawn, picture.seconds,
-              drawn ? points / double(drawn) : 0, double(picture.rays) / picture.seconds / 1e6, above, ask.tolerance);
+              drawn ? points / double(drawn) : 0, double(picture.rays) / std::max(picture.seconds, 1e-9) / 1e6, above, ask.tolerance);
   if (broken) throw std::runtime_error(std::to_string(broken) + " pixels are no numbers");
   return 0;
 }

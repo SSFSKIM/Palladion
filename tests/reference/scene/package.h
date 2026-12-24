@@ -43,6 +43,10 @@ struct Choices {
   bool card_paths = false;
 };
 
+/// Whether nothing of a frame is 3D at any of its instants: then it is a picture (palladion/reference/flat_frame.h), and
+/// needs no camera.
+bool is_flat(const ir::Container& package, const eval::SceneEvaluator& evaluator, std::span<const std::int64_t> times);
+
 /// Reads the instants of a frame, and gives them the shapes they have in common.
 class Reader {
  public:
