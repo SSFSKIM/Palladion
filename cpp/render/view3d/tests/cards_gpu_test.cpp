@@ -26,7 +26,7 @@ struct Shot {
   U pile = 0;         // cards over one another in one place, each letting some light through
   bool turned = false;  // in their own plane; those that change are then drawn from their paths
   U width = 192, height = 108;
-  enum Case { Usual, OnePlane, OutOfRange, Wide, Crowded, Leaning, Away, Turning, Pane } what = Usual;  // of it alone, below
+  enum Case { Usual, OnePlane, OutOfRange, Wide, Crowded, Leaning, Away, Past, Turning, Pane } what = Usual;  // of it alone, below
   double yaw = 0;      // of the camera, about the scene's middle, and of the cards with it
   bool ortho = false;
   U steps = 1;         // of the shutter, in which every third card stands and the others go
@@ -210,6 +210,13 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
         b.card(std::move(plane), schema::RadiometricDomain::DisplayReferred, content(still ? 4 : 0), 503, still);
       }
       break;
+    case Shot::Past: {  // it flies by the camera: seen at a quarter and at three, and behind it at the end
+      std::vector<scene::Mat4> plane;
+      for (U i = s.instant < 0 ? 0 : U(s.instant); i < (s.instant < 0 ? s.steps : U(s.instant) + 1); ++i)
+        plane.push_back(faced(.3f, 0, 1, .5f, .3f, 4 + 5.6f * (float(i) + .5f) / float(s.steps)));
+      b.card(std::move(plane), schema::RadiometricDomain::DisplayReferred, content(3), 503, false);
+      break;
+    }
     case Shot::Turning: {  // a kept one of two scales that starts to turn: only while it is upright can it be read as a picture
       std::vector<scene::Mat4> plane;
       for (U i = s.instant < 0 ? 0 : U(s.instant); i < (s.instant < 0 ? s.steps : U(s.instant) + 1); ++i) {
@@ -306,6 +313,7 @@ TEST(CardsGpu, ABlurredPictureIsAsNearTheLongExposureAsThePathsAre) {
                                 {"a pile", {.which = Shot::Drawn, .cards = 4, .pile = 14, .way = 4.5f}},
                                 {"at rest beside one that goes", {.cards = 2, .pile = 1, .way = .01f}},
                                 {"none in view", {.cards = 0, .what = Shot::Away}},
+                                {"past the camera", {.cards = 4, .surfaces = false, .what = Shot::Past, .way = 3}},
                                 {"with a solid", {.cards = 0, .surfaces = false, .way = 9, .carried = true}},
                                 {"under overlays", {.steps = 8, .way = 6, .overlay = true}},
                                 {"under overlays, at rest", {.steps = 8, .way = .001f, .overlay = true}},
@@ -361,7 +369,8 @@ TEST(CardsGpu, ABlurredPictureIsAsNearTheLongExposureAsThePathsAre) {
         }
       }
     // Beside glass that they go through cards are drawn from their paths, and an instant's frame reads them as pictures.
-    EXPECT_LE(now.rms, today.rms + (s.glass ? .6 : .1));
+    // Before the pane a line thinner than a pixel lies in a picture that each instant reads at another part of a cell.
+    EXPECT_LE(now.rms, today.rms + (s.glass ? .6 : s.what == Shot::Pane ? .2 : .1));
     EXPECT_LE(now.most, today.most + 20);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
