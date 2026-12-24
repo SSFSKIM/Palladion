@@ -27,6 +27,7 @@ from palladion.mobject.animate import Always, _Views
 from palladion.mobject.copying import read_in_copy
 from palladion.mobject.handle import Mobject, is_view
 from palladion.mobject.plain_reads import Base
+from palladion.theme.colors import Color
 from palladion.timeline.animation import Item
 
 from .updaters import _GONE, _LOG, _MADE, _MUTABLE, _PENDING, UpdaterRefused, _attached_now, _author, _author_object, _contents, _copyable
@@ -35,7 +36,8 @@ from .updaters import _events, _global_names
 FUNCTIONS = types.FunctionType, types.MethodType, functools.partial
 _LINKS = frozenset(("_parents", "_submobjects", "_members_view", _LOG, _MADE, _PENDING))
 _DONE = (str, int, float, type(None), Mobject, Node, Expr, np.ndarray)  # what `copying.rebind_reads` and the copy itself saw to
-_ATOMS = (str, bytes, int, float, complex, type(None), type, types.ModuleType, np.generic, range, slice)
+_ATOMS = (str, bytes, int, float, complex, type(None), Color, type, types.ModuleType, np.generic, range, slice)
+_EMPTY = frozenset((dict, list, tuple, set, frozenset))
 _ORIGIN: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()  # a copy's function -> the one it was made of
 
 
@@ -231,7 +233,8 @@ def rebind_functions(memo: dict, values: list) -> None:
     rebound = Rebound(memo)
     for h in {id(h): h for k, h in memo.items() if isinstance(h, Mobject) and k != id(h)}.values():
         d = vars(h)
-        d.update({k: new for k, v in d.items() if k not in _LINKS and not isinstance(v, _DONE) and (new := rebound(v)) is not v})
+        d.update({k: new for k, v in d.items() if not isinstance(v, _DONE) and k not in _LINKS and not (type(v) in _EMPTY and not v)
+                  and (new := rebound(v)) is not v})
         if _LOG not in d:
             continue
         d[_LOG] = [(replace(e, fn=rebound(e.fn), top=rebound(e.top)), None) for e in _events(h)]

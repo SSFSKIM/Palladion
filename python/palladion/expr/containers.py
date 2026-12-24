@@ -5,16 +5,21 @@ import numpy as np
 from palladion import expr as X
 
 
+PLAIN = frozenset((int, float, bool, str, bytes, type(None)))  # what holds none, told by its type alone
+
+
 def expressions(v, out: list) -> list:
     """The expressions in `v`, through tuples, lists, sets that don't change, dicts and object arrays."""
     if isinstance(v, X.Expr):
         out.append(v)
     elif isinstance(v, (tuple, list, frozenset)):
         for x in v:
-            expressions(x, out)
+            if type(x) not in PLAIN:
+                expressions(x, out)
     elif isinstance(v, dict):
         for x in v.values():
-            expressions(x, out)
+            if type(x) not in PLAIN:
+                expressions(x, out)
     elif isinstance(v, np.ndarray) and v.dtype == object:
         for x in v.flat:
             expressions(x, out)
