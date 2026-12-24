@@ -1232,29 +1232,41 @@ class _View:
 
         if (solid := turned_box(self._real, ops, self._vs.captured)) is not None:
             return [Lin.of(x) for x in solid[0]], [Lin.of(x) for x in solid[1]]
-        local = getattr(self._real, "_local_points", None)
-        if local is None:
+        paths = self._paths_drawn()
+        if paths is None:
             raise NotImplementedError(
                 f"{_caller_name()} after a turn in one `.animate` chain reads the box of {self._real!r} turned, and "
                 "its geometry is the build's (not points Python holds): that needs the engine's read of a node's "
                 "bounds under an affine map at the capture, which is not in the package yet; write the turn as an "
                 "animation of its own before this one (a Succession)")
-        node = self._real.node
         c = self._vs.captured
-        W = [[node.read_world(4 * col + row, captured=c) for col in range(4)] for row in range(3)]
         pts = []
-        for p in np.asarray(local(which == "anchor"), dtype=float):
-            x = [add(add(add(W[i][0] * p[0] if p[0] else 0.0, W[i][1] * p[1] if p[1] else 0.0), 0.0), W[i][3])
-                 for i in range(3)]  # the path is planar in its node: z is the node's
-            for op in ops:
-                if op[0] == "shift":
-                    x = [add(x[d], op[1][d]) for d in range(3)]
-                else:
-                    x = affine_vector(op[1], x, op[2])
-            pts.append(x)
+        for path in paths:
+            W = [[path.node.read_world(4 * col + row, captured=c) for col in range(4)] for row in range(3)]
+            for p in np.asarray(path._local_points(which == "anchor"), dtype=float):
+                x = [add(add(add(W[i][0] * p[0] if p[0] else 0.0, W[i][1] * p[1] if p[1] else 0.0), 0.0), W[i][3])
+                     for i in range(3)]  # the path is planar in its node: z is the node's
+                for op in ops:
+                    if op[0] == "shift":
+                        x = [add(x[d], op[1][d]) for d in range(3)]
+                    else:
+                        x = affine_vector(op[1], x, op[2])
+                pts.append(x)
         lo = [lin_reduce([Lin.of(q[d]) for q in pts], True) for d in range(3)]
         hi = [lin_reduce([Lin.of(q[d]) for q in pts], False) for d in range(3)]
         return lo, hi
+
+    def _paths_drawn(self) -> list | None:
+        """The paths of all that the node draws; None where the points of some are the build's."""
+        from palladion.core.nodes import Group as CoreGroup
+        from palladion.timeline.presence import _subtree
+
+        real = self._real
+        if getattr(real, "_local_points", None) is not None:
+            return [real]
+        paths = {id(m.node): m for m in real.get_family() if m.node is not None and getattr(m, "_local_points", None) is not None}
+        drawn = [n for n in _subtree(real.node) if type(n) is not CoreGroup]
+        return [paths[id(n)] for n in drawn] if drawn and all(id(n) in paths for n in drawn) else None
 
     def _boxes(self, which: str) -> list:
         carriers = self._carriers()

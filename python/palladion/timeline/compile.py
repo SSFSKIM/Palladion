@@ -696,7 +696,8 @@ class Compiler(PresenceMixin):
         self.moves.make_one(self)  # the clips of a place that overlap, before anything reads them
         self._updaters("_emit_updaters")
         self._check_clocked()
-        self.stands.check()
+        if self.only is None:
+            self.stands.check()
         self._hooks("_check")
         if "lens" in self.__dict__:
             # Presence needs authored operands. Resolve holds first, while

@@ -57,6 +57,7 @@ class _Record:
 
     _box = _V._box
     _turned_box = _V._turned_box
+    _paths_drawn = _V._paths_drawn
     _owner_views = _V._owner_views
     _shift_own = _V._shift_own
     _affine_own = _V._affine_own

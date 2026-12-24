@@ -34,7 +34,6 @@ class OneFrame:
         self.compiler, self.at = compiler, at  # a Fraction
         for name in CHECKS:
             setattr(compiler, name, _left)
-        compiler.stands.check = _left
 
     def reads(self) -> list:
         """The read targets of what the frame reaches (`PresenceMixin.trackers`)."""
