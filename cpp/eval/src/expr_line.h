@@ -61,7 +61,7 @@ class LineProgram {
   /// The outputs and their derivatives at each t: `points`' numbers, then the derivatives laid out alike.
   void knots(std::span<const double> t, double* out);
 
-  /// The parameters inside (lo, hi) at which a table (Sampled) read along the line has a knot, ascending: where the
+  /// The parameters inside (lo, hi) at which a table (Sampled, Field) read along the line has a knot, ascending: where the
   /// outputs may have a corner. Of a table read at anything but a + b Param 0, or with more knots there than
   /// kMostKnots, none is given.
   std::vector<double> knots_between(double lo, double hi) const;
@@ -77,10 +77,9 @@ class LineProgram {
   struct Op {
     ExprOp op;
     std::uint8_t count;
-    std::uint32_t index;
+    OpContext context;
     std::int32_t out;
-    Ref in[3];
-    const SampledTable* table;
+    Ref in[kMostOperands];
   };
   struct Constant {
     double value;

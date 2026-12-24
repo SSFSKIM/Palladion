@@ -15,6 +15,7 @@
 #include <limits>
 
 #include "expr_line.h"
+#include "field_rule.h"
 
 namespace palladion::eval {
 
@@ -146,6 +147,49 @@ bool sampled_terms(Range x, const Interval& slope, const SampledTable& table, Te
   return from - cell > 1e-9 * cells && cell + 1 - to > 1e-9 * cells;
 }
 
+/// A value's Taylor coefficients, each within a range: what field_rule.h asks of a number.
+struct Taylor {
+  Range c[5] = {kZero, kZero, kZero, kZero, kZero};
+  static Taylor of(double v) { return {{{v, v}, kZero, kZero, kZero, kZero}}; }
+};
+template <class F>
+Taylor each(F f) {
+  Taylor r;
+  for (int k = 0; k < 5; ++k) r.c[k] = f(k);
+  return r;
+}
+Taylor operator+(const Taylor& a, const Taylor& b) { return each([&](int k) { return a.c[k] + b.c[k]; }); }
+Taylor operator-(const Taylor& a, const Taylor& b) { return each([&](int k) { return a.c[k] - b.c[k]; }); }
+Taylor operator+(Taylor a, double b) { return a.c[0] = a.c[0] + Range{b, b}, a; }
+Taylor operator-(Taylor a, double b) { return a.c[0] = a.c[0] - Range{b, b}, a; }
+Taylor operator*(const Taylor& a, double b) { return each([&](int k) { return b * a.c[k]; }); }
+Taylor operator/(const Taylor& a, double b) { return a * (1 / b); }
+Taylor operator*(const Taylor& a, const Taylor& b) {
+  return each([&](int k) {
+    Range r = kZero;
+    for (int j = 0; j <= k; ++j) r = r + a.c[j] * b.c[k - j];
+    return r;
+  });
+}
+/// None where it may touch a border.
+std::optional<double> cell(const Taylor& a) {
+  const double at = std::floor(a.c[0].lo), near = 1e-9 * std::max(1.0, std::abs(a.c[0].lo));
+  const bool still = a.c[0].lo == a.c[0].hi;
+  return still || (a.c[0].lo - at > near && at + 1 - a.c[0].hi > near) ? std::optional(at) : std::nullopt;
+}
+const Taylor& held(const Taylor& a) { return a; }  // one that far has no cell
+std::optional<Taylor> over(const Taylor& a, const Taylor& b) {
+  if (!(b.c[0].lo > 0 || b.c[0].hi < 0)) return {};
+  const Range once{1 / b.c[0].hi, 1 / b.c[0].lo};
+  Taylor r;
+  for (int k = 0; k < 5; ++k) {
+    Range v = a.c[k];
+    for (int j = 1; j <= k; ++j) v = v - b.c[j] * r.c[k - j];
+    r.c[k] = v * once;
+  }
+  return r;
+}
+
 }  // namespace
 
 void LineProgram::raise_op(const Op& op, std::size_t n) {
@@ -159,8 +203,8 @@ void LineProgram::raise_op(const Op& op, std::size_t n) {
     int top;
     Range at(int k, std::size_t i) const { return {lo[k][i], hi[k][i]}; }
   };
-  double fixed[3][2][kLanes];
-  Series x[3];
+  double fixed[kMostOperands][2][kLanes];
+  Series x[kMostOperands];
   for (int k = 0; k < op.count; ++k) {
     Series& s = x[k];
     std::fill_n(s.lo, 5, kNone), std::fill_n(s.hi, 5, kNone);
@@ -341,9 +385,34 @@ void LineProgram::raise_op(const Op& op, std::size_t n) {
     case ExprOp::Sampled:
       return compose(x[0], [&](std::size_t i, Terms& t) {
         const IntervalDual a{Interval::of(x[0].lo[0][i], x[0].hi[0][i]), Interval::point(1)};
-        const OpContext ctx{0, op.index, -1, op.table};
-        return sampled_terms(x[0].at(0, i), op_row(ExprOp::Sampled).interval_derivative(&a, {}, ctx), *op.table, t);
+        const OpContext& ctx = op.context;
+        return sampled_terms(x[0].at(0, i), op_row(ExprOp::Sampled).interval_derivative(&a, {}, ctx), *ctx.table, t);
       });
+    case ExprOp::Field: {  // a polynomial in the cell that all of the box lies in, at a moment that stands still
+      const GridField& field = *op.context.field->field;
+      const std::uint32_t column = op.context.field->column, axes = field.axes();
+      const Series& moment = x[axes];
+      inherit();
+      for (std::size_t i = 0; i < n; ++i) {
+        std::array<Taylor, 3> q{};
+        bool known = !rough[i] && !marked(i) && moment.top == 0 && moment.lo[0][i] == moment.hi[0][i];
+        for (std::uint32_t a = 0; known && a < axes; ++a) {
+          for (int c = 0; c <= x[a].top; ++c) q[a].c[c] = x[a].at(c, i);
+          q[a] = (q[a] - field.axis(a).first) / field.axis(a).step;
+          known = std::isfinite(q[a].c[0].lo) && std::isfinite(q[a].c[0].hi) && std::fabs(q[a].c[0].lo) < 1e15;
+        }
+        std::optional<std::array<Taylor, 4>> v;
+        if (known) {
+          const RowTable::Moment at = field.rows().after(moment.lo[0][i]);
+          const Taylor w = Taylor::of(at.share);
+          v = FieldRule<Taylor>{field}.at(column, q, at.k, field.moves(column) && at.share != 0 ? &w : nullptr);
+        }
+        rough[i] = !v;
+        for (int c = 2; c <= 4; ++c) set(c, i, v ? (*v)[op.context.field->component].c[c] : kZero);
+      }
+      settle();
+      return;
+    }
     // Piecewise: the piece that holds over the whole box, its ends not corners.
     case ExprOp::Abs:
       inherit();
@@ -442,9 +511,9 @@ void LineProgram::jets(std::span<const double> lo, std::span<const double> hi, J
 
 void LineProgram::knot_op(const Op& op, std::size_t n) {
   double *v = values_.data() + std::size_t(op.out) * kLanes, *d = slopes_.data() + std::size_t(op.out) * kLanes;
-  double fixed[3][kLanes];
+  double fixed[kMostOperands][kLanes];
   static constexpr double kNone[kLanes] = {};
-  const double *x[3], *dx[3];
+  const double *x[kMostOperands], *dx[kMostOperands];
   for (int k = 0; k < op.count; ++k) {
     if (op.in[k] >= 0) {
       x[k] = values_.data() + std::size_t(op.in[k]) * kLanes, dx[k] = slopes_.data() + std::size_t(op.in[k]) * kLanes;
@@ -474,9 +543,9 @@ void LineProgram::knot_op(const Op& op, std::size_t n) {
     default: break;
   }
   const DerivativeRule rule = op_row(op.op).derivative;
-  const OpContext ctx{0, op.index, -1, op.table};
+  const OpContext& ctx = op.context;
   for (std::size_t i = 0; i < n; ++i) {
-    Dual a[3];
+    Dual a[kMostOperands];
     for (int k = 0; k < op.count; ++k) a[k].v = x[k][i], a[k].d[0] = dx[k][i];
     const Dual r = rule(a, ctx);
     v[i] = r.v, d[i] = r.d[0];
