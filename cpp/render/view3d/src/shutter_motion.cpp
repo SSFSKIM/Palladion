@@ -245,7 +245,7 @@ void record(RecordContext& c, bool shapes) {
   if (!e) return;
   const Named by{c, e};
   const Part q = part(view, steps);
-  const Address lists = by.address(out(ViewLists)), own = lists + 2 * kLists * Address(n) * kList;
+  const Address lists = by.if_named(out(ViewLists)), own = lists ? lists + 2 * kLists * Address(n) * kList : 0;
   if (pass == Move) {
     const auto seen = [&](U component) { return SlotRef::input(Seen, 0, component); };
     const auto& eye = camera_of(c.frame, q.step);
@@ -287,8 +287,9 @@ void record(RecordContext& c, bool shapes) {
   }
   Push p;
   p.flags = kUnder | c.nodes.front()->params[Overlays].u << 16;
-  p.params = by.address(SlotRef::own(Values)), p.views = by.address(SlotRef::own(Refs)), p.counts = by.address(SlotRef::own(Counts));
-  p.given = by.address(out(ViewTiles)), p.lists = lists, p.kinds = by.address(out(ViewKinds)), p.queue = by.address(out(ViewQueue));
+  p.params = by.address(SlotRef::own(Values)), p.views = by.address(SlotRef::own(Refs));
+  p.counts = by.if_named(SlotRef::own(Counts)), p.given = by.if_named(out(ViewTiles));
+  p.lists = lists, p.kinds = by.if_named(out(ViewKinds)), p.queue = by.if_named(out(ViewQueue));
   switch (pass) {
     case Search:
       for (U k : {tile_step::kGeneral, tile_step::kGlass}) {

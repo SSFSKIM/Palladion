@@ -36,6 +36,17 @@ std::uint64_t mix(std::uint64_t h, const eval::EvaluatedPaint& g) {
                              std::uint64_t(g.wrap_u) << 3 | std::uint64_t(g.wrap_v) << 5);
   for (const std::uint8_t b : g.image.bytes) h = mix(h, std::uint64_t(b));
   for (const auto& stop : g.stops) h = mix(h, stop.place), all(stop.color);
+  h = mix(h, g.grain.strength);
+  return h;
+}
+
+std::uint64_t mix(std::uint64_t h, const eval::EvaluatedEdge& e) {
+  h = mix(mix(mix(h, e.softness), e.grain.strength), std::uint64_t(e.places.size()));
+  for (const auto& p : e.places) h = mix(mix(mix(h, p.at[0]), p.at[1]), p.share);
+  for (const auto& stop : e.stops) {
+    h = mix(h, stop.place);
+    for (double v : stop.color) h = mix(h, v);
+  }
   return h;
 }
 
@@ -59,6 +70,7 @@ std::uint64_t look(const eval::EvaluatedNode& n) {
   if (n.paints) {
     for (const auto* g : {&n.paints->fill, &n.paints->stroke}) h = *g ? mix(h, **g) : mix(h, std::uint64_t(0));
     for (const eval::EvaluatedPaint& image : n.paints->maps) h = mix(h, image);
+    if (n.paints->edge) h = mix(h, *n.paints->edge);
   }
   if (n.geometry.path) {
     for (double v : n.geometry.path->points) h = mix(h, v);

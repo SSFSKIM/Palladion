@@ -292,8 +292,8 @@ void record(RecordContext& c, const Member& member) {
     const OverlayPush between{refs + (kViews + 1) * kGivenRef + kOverlays * kOverlayRef, c.device.samplerHandle({})};
     e->dispatch(c.pipelines[CsOverlays], &between, sizeof between, 1);
     for (U k = 0; k < overlays; ++k) {
-      const OverlayPush p{refs + (kViews + 1) * kGivenRef + k * kOverlayRef, by.address(SlotRef::input(Overlay, std::int32_t(k), regions::OverlayPixels)),
-                          by.address(SlotRef::input(Overlay, std::int32_t(k), regions::OverlayTiles))};
+      const OverlayPush p{refs + (kViews + 1) * kGivenRef + k * kOverlayRef, by.overlay(Overlay, k, regions::OverlayPixels),
+                          by.overlay(Overlay, k, regions::OverlayTiles)};
       e->dispatch(c.pipelines[CsOverlays], &p, sizeof p, 1);
     }
     e->end();
@@ -318,8 +318,8 @@ void record(RecordContext& c, const Member& member) {
   if (asked.glass) p.flags |= kKept | (display_glass(c.frame) ? kDisplayGlass : 0);
   if (asked.several) p.varied = by.address(SlotRef::own(Varied));
   else {
-    p.overlay = by.address(SlotRef::input(Overlay, 0, regions::OverlayPixels));
-    p.over = by.address(SlotRef::input(Overlay, 0, regions::OverlayTiles));
+    p.overlay = by.overlay(Overlay, 0, regions::OverlayPixels);
+    p.over = by.overlay(Overlay, 0, regions::OverlayTiles);
   }
   p.picture = by.handle(member.bits ? SlotRef::own(codes + codes_step::kPicture) : SlotRef::output());
   const bool one = one_light(c.frame);

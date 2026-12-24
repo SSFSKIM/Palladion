@@ -480,6 +480,9 @@ bool property_on_wrong_kind(const schema::Node& n, schema::PropertyId id) {
     case schema::PropertyId::FocusDistance:
     case schema::PropertyId::Aperture:
     case schema::PropertyId::LensShift: return kind != schema::NodeKind::Camera;
+    case schema::PropertyId::EdgeSoftness: return kind != schema::NodeKind::Edge && kind != schema::NodeKind::EdgePlace;
+    case schema::PropertyId::Grain:
+      return kind != schema::NodeKind::Edge && kind != schema::NodeKind::LinearGradient && kind != schema::NodeKind::RadialGradient;
     default: return false;
   }
 }
@@ -544,6 +547,11 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
              : id == P::LightGain ? " is a FormLamp's or a FormLight's"
                                   : " is a FormLight's",
              "");
+      continue;
+    }
+    if (id == P::EdgeSoftness || id == P::Grain) {
+      refuse(i, "node " + std::to_string(i) + " (" + kind_name(i) + "): " + std::string(property_info(id)->name),
+             id == P::EdgeSoftness ? " is an Edge's or an EdgePlace's" : " is an Edge's, a LinearGradient's or a RadialGradient's", "");
       continue;
     }
     if (id == P::ShaderElement || id == P::ShaderReach) {
@@ -920,6 +928,20 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       if (f->grain()) check_image(i, f->grain(), "'s grain");
     }
     check_form(i, up);
+    const bool place = kind(i) == K::EdgePlace, in_edge = up >= 0 && kind(std::uint32_t(up)) == K::Edge;
+    if (place && !in_edge) refuse(ir::code("PAINT_INVALID"), i, name(i) + " lies under no Edge");
+    if (in_edge && !place && kind(i) != K::StopList)
+      refuse(ir::code("PAINT_INVALID"), i, name(i) + " lies under an Edge, which holds its EdgePlaces and a StopList alone");
+    if (up >= 0 && kind(std::uint32_t(up)) == K::EdgePlace)
+      refuse(ir::code("PAINT_INVALID"), i, name(i) + " lies under an EdgePlace, which holds nothing");
+    if (const schema::Edge* e = n.kind_as_Edge()) {
+      if (!(e->from() < e->to()) || !std::isfinite(e->to() - e->from()))
+        refuse(ir::code("PAINT_INVALID"), i, name(i) + " has `from` not below `to`, or an end that is not finite");
+      if (e->grain()) check_image(i, e->grain(), "'s grain");
+    }
+    const schema::LinearGradient* linear = n.kind_as_LinearGradient();
+    const schema::RadialGradient* radial = n.kind_as_RadialGradient();
+    if (const schema::PaintUse* grain = linear ? linear->grain() : radial ? radial->grain() : nullptr) check_image(i, grain, "'s grain");
     const schema::Path2D* path = n.kind_as_Path2D();
     if (path && path->source_type() == schema::PathSource::NONE) {
       const schema::PaintUse* use = path->fill_paint();
@@ -929,6 +951,18 @@ bool check_paints(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
                name(i) + " is a Path2D with no source; only one whose fill is a SoftPicture that is not inverse has none");
       else if (path->stroke_paint())
         refuse(ir::code("PAINT_INVALID"), i, name(i) + "'s stroke paint has no path to paint: the node has no source");
+    }
+    if (path && path->edge() != kNone) {
+      const std::string what = name(i) + "'s edge";
+      if (path->edge() >= count || kind(path->edge()) != K::Edge)
+        refuse(ir::code("PAINT_INVALID"), i, what + " is " + named(path->edge()) + ", which is no Edge");
+      if (path->source_type() == schema::PathSource::NONE)
+        refuse(ir::code("PAINT_INVALID"), i, what + " has no outline to lie on: the node has no source");
+      if (n.part() == schema::Part::Clip)
+        refuse(ir::code("PAINT_UNSUPPORTED"), i, what + " is a clip's, which shows what is inside it or not; a mask can be soft");
+      if (card[i]) refuse(ir::code("PAINT_UNSUPPORTED"), i, what + " on an in-world card is not drawn yet");
+      if (path->source_type() == schema::PathSource::LatticeLines)
+        refuse(ir::code("PAINT_UNSUPPORTED"), i, what + " on LatticeLines, whose lines have no fill");
     }
     if (up >= 0 && kind(std::uint32_t(up)) == K::RestMesh)
       refuse(ir::code("PAINT_INVALID"), i, name(i) + " lies under a RestMesh, which holds nothing");
@@ -2517,6 +2551,8 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       case schema::NodeKind::FormPaint:
       case schema::NodeKind::FormLight:
       case schema::NodeKind::RestMesh:
+      case schema::NodeKind::Edge:
+      case schema::NodeKind::EdgePlace:
       case schema::NodeKind::Table:
       case schema::NodeKind::FlexContainer:
       case schema::NodeKind::GridContainer:

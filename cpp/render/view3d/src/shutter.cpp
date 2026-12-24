@@ -789,7 +789,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
   switch (pass) {
     case Raster: {
       const raster_step::Pipelines draws = images_step::of_draws(c.pipelines, DrawView, DrawCutView);
-      if (view) return raster_step::record_under(c, draws, part(view, steps).step, room, {c.pipelines[DrawOpen], raster_step::kAll, Named{c}.use(SlotRef::own(Second))});
+      if (view) return raster_step::record_under(c, draws, part(view, steps).step, room, {c.pipelines[DrawOpen], raster_step::kAll, c.use(SlotRef::own(Second))});
       return raster_step::record(c, draws, part(view, steps).step, room);
     }
     case ClearHeads: return glass_step::record_clear(c);
@@ -842,14 +842,16 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     }
     default: break;
   }
-  const auto use = [&](SlotRef s) { return Named{c}.use(s); };
+  // Slots are asked for by their names: one that a pass doesn't name, or that isn't there, fails the recording.
+  const auto use = [&](SlotRef s) { return c.use(s); };
   if (pass == RasterUnder)
     return raster_step::record_under(c, images_step::of_draws(c.pipelines, DrawUnder, DrawCutUnder), part(0, steps).step, room,
                                      {c.pipelines[DrawOpen], use(SlotRef::own(slot(0, Near))), use(SlotRef::own(Opened))});
   auto* e = c.open();
   if (!e) return;
-  const auto address = [&](SlotRef s) { const U u = use(s); return u == ~0u ? 0 : e->address(u); };
-  const auto handle = [&](U s) { return e->handle(use(SlotRef::own(s))); };
+  const auto address = [&](SlotRef s) { return c.address(*e, s); };
+  const auto handle = [&](U s) { return c.handle(*e, SlotRef::own(s)); };
+  const auto overlay = [&](U k, U component) { return Named{c, e}.overlay(Overlay, k, component); };
   const float range = depth_range(c.frame, part(view, steps).step);
   if (pass == CardAddresses) {
     std::vector<Address> slots, products;
@@ -943,7 +945,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
                 std::bit_cast<float>(c.height << 16 | c.width), std::bit_cast<float>(flags), range};
       if (!view) {
         p.sharp_ow = handle(glass.shared(SharpOw)), p.sharp_s = handle(glass.shared(SharpS));
-        if (overlays < 2) p.ow = address(SlotRef::input(Overlay, 0, regions::OverlayPixels)), p.s = address(SlotRef::input(Overlay, 0, regions::OverlayTiles));
+        if (overlays < 2) p.ow = overlay(0, regions::OverlayPixels), p.s = overlay(0, regions::OverlayTiles);
         else p.samples = address(SlotRef::own(glass.shared(Samples)));
       }
       e->dispatch(c.pipelines[CsRefs], &p, sizeof p, 1);
@@ -1014,7 +1016,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     if (pictures && !view) put_cards(0, address(SlotRef::own(cards + moment_step::Ref)), handle(slot(view, Depth)));
     for (U k = 0; !view && k < overlays; ++k) {
       const OverlayPush p{address(SlotRef::own(Refs)) + (kViews + 1) * kRef + k * kOverlayRef,
-                          address(SlotRef::input(Overlay, std::int32_t(k), regions::OverlayPixels)), address(SlotRef::input(Overlay, std::int32_t(k), regions::OverlayTiles))};
+                          overlay(k, regions::OverlayPixels), overlay(k, regions::OverlayTiles)};
       e->dispatch(c.pipelines[CsOverlays], &p, sizeof p, 1);
     }
     e->end();
@@ -1046,9 +1048,8 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
   for (const auto& [s, to] : {std::pair{Tables, &p.tables}, {Values, &p.params}, {Refs, &p.views}, {Lists, &p.lists}, {Kinds, &p.kinds}, {Queue, &p.queue}}) *to = address(SlotRef::own(s));
   p.overlays = p.views + overlay_refs;
   if (overlays == 1) {
-    p.overlay = address(SlotRef::input(Overlay, 0, regions::OverlayPixels));
-    p.over = address(SlotRef::input(Overlay, 0, regions::OverlayTiles));
-  } else if (pass != ShadeHidden) p.varied = address(SlotRef::own(varied_slot(member)));
+    p.overlay = overlay(0, regions::OverlayPixels), p.over = overlay(0, regions::OverlayTiles);
+  } else if (overlays > 1 && pass != ShadeHidden) p.varied = address(SlotRef::own(varied_slot(member)));
   p.picture = e->handle(use(member.bits ? SlotRef::own(codes + codes_step::kPicture) : SlotRef::output()));
   if (under) p.counts = address(SlotRef::own(Hidden));
   if (under && pass != ShadeHidden) p.given = address(SlotRef::own(Opened));
@@ -1238,7 +1239,7 @@ void record_shapes(RecordContext& c, gpu::Pipeline* pipeline, U view, U steps, U
     const auto* surface = data.view3d.list->surface(draw);
     std::size_t same = 0;
     while (list[same].node != list[surface->group].node) ++same;
-    const Address streams = e->address(Named{c}.use(SlotRef::input(Surfaces, std::int32_t(same))));
+    const Address streams = e->address(c.use(SlotRef::input(Surfaces, std::int32_t(same))));
     const auto& models = f.description->scene3->draw(draw).model;
     const bool mirrored = ClipOf(*f.description, data.width, data.height, p.step).mirrors(models[models.size() == 1 ? 0 : p.step]);
     const ShapePush push{e->address(c.uses[targets.size()][0]) + s.motions[view].size() * sizeof(DrawMotion) + i * sizeof(DrawEnds),

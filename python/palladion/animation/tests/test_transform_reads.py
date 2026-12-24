@@ -43,6 +43,17 @@ def test_prebuilt_consumers_require_a_replacement_target(effect):
     make(True).to_wire()
 
 
+def test_a_method_of_its_class_is_refused_where_it_shows_another_object():
+    class Pair(P.VGroup):
+        def part(self, by):
+            self[0].shift(P.LEFT * by)
+            return self
+
+    x, b = Pair(P.Square(), P.Square()), Pair(P.Circle(), P.Circle(), P.Circle())
+    with pytest.raises(NotImplementedError, match=r"TRANSFORM_CONSUMER: `.animate.part\(...\)` at .*ReplacementTransform.*other.animate.part"):
+        scene(x, timeline=P.Sequential(Transform(x, b), x.animate.part(1))).to_wire()
+
+
 def test_unordered_constructor_read_identifies_the_two_items():
     x, b = P.Circle(), P.Square()
     with pytest.raises(NotImplementedError, match="TRANSFORM_ORDER.*Sequential.*Flash first"):

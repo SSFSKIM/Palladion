@@ -17,9 +17,9 @@
 //                   chroma sums in another order; what a row holds past the picture's width is unspecified.
 //   loop.p010-surface.v1  engine.out.surface10's: loop.nv12-surface.v1's planes with a 10-bit sample in the high bits of
 //                   16 (R16Unorm, RG16Unorm). Its samples come from the picture's own values and not from an 8-bit
-//                   code of them.
-//   loop.p010-linear.v1  the same samples in one linear plane, as loop.nv12-linear.v1 lays it out with rows twice as long,
-//                   summed in that form's order; on vulkan_core only and preferred there.
+//                   code of them, and its chroma is sharpened for the player that spreads it (shaders/loop/samples10.slang).
+//   loop.p010-linear.v1  the same samples in one linear plane, as loop.nv12-linear.v1 lays it out with rows twice as long;
+//                   on vulkan_core only and preferred there.
 //
 // engine.out.surface10 has a second identity group on each class, ".wide", for the outputs beside sRGB (palladion/ir/
 // output_transform.h): the same forms, whose samples one kernel makes for all of them, from the output's block (output_block)
@@ -93,16 +93,24 @@ std::uint32_t surface_pitch(std::uint32_t width, std::uint32_t bits = 8);
 std::uint64_t linear_surface_bytes(std::uint32_t width, std::uint32_t height, std::uint32_t bits = 8);
 
 /// What the pass that writes a linear plane says of it (shaders/loop/row_cells.slang): one 64-bit hash for each cell of
-/// the even extent, row-major, in an own Readback slot that its judged point names. A cell has one writer, a work group, so
-/// it has the shape of the pass's groups and lies in one band of kRowBand rows, and a chunk starts at a cell's top. Two
+/// the even extent, row-major, in an own Readback slot that its judged point names. A cell has one writer, a work group,
+/// which covers one cell or several whole ones. It lies in one band of kRowBand rows, and a chunk starts at a cell's top. Two
 /// pictures of one extent with the same hash in a cell have the same samples there, whichever pass wrote them.
 struct RowCells {
   const char* point;
   std::uint32_t width, height;
-  constexpr std::uint32_t pairs() const { return height / 2; }  // of rows: the finest chunk of a pass that writes them
+  constexpr std::uint32_t pairs() const { return height / 2; }  // of rows; a pass's finest chunk is finest_pairs
 };
 inline constexpr RowCells kWideCells{"row cells", 128, 4}, kSquareCells{"row cells of squares", 16, 16};
 inline constexpr RowCells kRowCells[] = {kWideCells, kSquareCells};
+/// A chroma sample of 10 bits is sharpened by those about it, within its own square of so many px (shaders/loop/samples10.slang):
+/// a pass that writes them starts its chunks at a square's first row, so that no sample depends on where they are cut.
+inline constexpr std::uint32_t kChromaSquare = 16;
+/// The finest chunk, in row pairs, of a pass that writes samples of `bits`, and `cells` with them where it tells its rows.
+constexpr std::uint32_t finest_pairs(std::uint32_t bits, const RowCells* cells) {
+  const std::uint32_t own = cells ? cells->pairs() : 1;
+  return bits == 10 && own < kChromaSquare / 2 ? kChromaSquare / 2 : own;
+}
 std::uint64_t row_cells_bytes(const RowCells& of, std::uint32_t width, std::uint32_t height);
 /// The slot, and the judge of the point over it, which asks for nothing.
 graph::SlotTemplate row_cells_slot(const RowCells& of);
@@ -136,7 +144,7 @@ void choose_output(schema::PresetT& preset);
 
 /// Each kind's pass's declared Cost on a class (what its fragment declares).
 graph::Cost output_cost(graph::OutputKind k, gpu::DeviceClass c);
-graph::Cost linear_surface_cost();  // of either depth, on vulkan_core, their one class; for sRGB
+graph::Cost linear_surface_cost(std::uint32_t bits);  // on vulkan_core, their one class; for sRGB
 /// engine.out.surface10's for the outputs beside sRGB, its one linear plane or its two.
 graph::Cost wide_surface_cost(bool one_plane, gpu::DeviceClass c);
 
@@ -167,7 +175,8 @@ struct alignas(16) Planes {
 Rows video_rows_block(std::uint32_t bits = 8, ir::OutputTransform output = ir::OutputTransform::Srgb);
 /// The threads of one group of each kernel (x, y).
 inline constexpr std::uint32_t kRgba8Group[2] = {8, 8};
-inline constexpr std::uint32_t kWideGroup[2] = {32, 2};  // csRgba32, csPack32, csPack10 and csPackWide
+inline constexpr std::uint32_t kWideGroup[2] = {32, 2};    // csRgba32 and csPack32
+inline constexpr std::uint32_t kWideGroup10[2] = {32, 8};  // csPack10 and csPackWide: eight squares
 inline constexpr std::uint32_t kNv12Group[2] = {64, 1};
 inline constexpr std::uint32_t kPlanesGroup[2] = {8, 8};
 }  // namespace abi
