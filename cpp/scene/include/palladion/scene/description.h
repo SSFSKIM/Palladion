@@ -385,7 +385,7 @@ struct Scene3 {
   std::vector<Lamp> lamps;
   Within<SkyValue> sky;  // dark where there is none, as the fill
   Within<Vec3> fill;
-  /// The view-relative world's origin in the world: the camera's place at the frame's instant. The view, the
+  /// The view-relative world's origin in the world: the camera's place at the first shutter step. The view, the
   /// lamps and the cards are in that world as they are; a draw is seen from here (seen_from). Zero in a
   /// frame without a draw.
   Vec3d origin{};

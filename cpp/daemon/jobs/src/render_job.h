@@ -107,7 +107,8 @@ void set_shutter(schema::PresetSettingsT& settings, const W::RenderSettings* s);
 void set_look(schema::PresetSettingsT& settings, const W::RenderSettings* s);
 /// The same of the output.
 void set_output(schema::PresetSettingsT& settings, const W::RenderSettings* s);
-rhi::ResolvedPreset resolve_preset(Gpu& g, const W::RenderSettings* s);
+/// `opening`: with one step, whatever shutter the request has.
+rhi::ResolvedPreset resolve_preset(Gpu& g, const W::RenderSettings* s, bool opening = false);
 /// The caller holds Gpu::use, for as long as it draws.
 dl::RenderDelegate& delegate_for(Gpu& g, rhi::ResolvedPreset preset, ir::Diagnostics& d);
 std::string device_name(const rhi::Device& dev);

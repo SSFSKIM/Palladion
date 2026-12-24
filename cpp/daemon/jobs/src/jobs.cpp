@@ -219,12 +219,15 @@ ir::OutputTransform output_name(const W::RenderSettings* s) {
 void set_output(schema::PresetSettingsT& settings, const W::RenderSettings* s) { settings.output_transform = ir::name(output_name(s)); }
 
 // The request's preset resolved against this device, before any renderer is made for it.
-rhi::ResolvedPreset resolve_preset(Gpu& g, const W::RenderSettings* s) {
+rhi::ResolvedPreset resolve_preset(Gpu& g, const W::RenderSettings* s, bool opening) {
   const std::string name = preset_name(s);
   const std::uint32_t w = s ? s->width() : 0, h = s ? s->height() : 0;
   std::string error;
   std::optional<rhi::ResolvedPreset> preset = dl::resolve_builtin(
-      name, g.device->caps(), w, h, &error, [&](schema::PresetSettingsT& p) { set_shutter(p, s), set_look(p, s); });
+      name, g.device->caps(), w, h, &error, [&](schema::PresetSettingsT& p) {
+        set_shutter(p, s), set_look(p, s);
+        if (opening) eval::choose_shutter(p, 1, 0);
+      });
   if (!preset) throw JobError("preset " + name + ": " + error);
   return std::move(*preset);
 }
@@ -1463,7 +1466,8 @@ JobReply pick_job(const JobRequest& q) {
   Gpu& g = gpu();
   const std::lock_guard alone(g.use);
   const std::uint32_t errors = backend_errors(g);
-  dl::RenderDelegate& delegate = delegate_for(g, resolve_preset(g, r.settings()), d);
+  // Whatever blur is asked for: what drew a pixel is of one instant, the frame's opening, where no step of a blur stands.
+  dl::RenderDelegate& delegate = delegate_for(g, resolve_preset(g, r.settings(), true), d);
   const auto& settings = *delegate.preset().table.settings;
   const std::uint32_t width = settings.output_width, height = settings.output_height;
   std::vector<std::uint64_t> pixels;

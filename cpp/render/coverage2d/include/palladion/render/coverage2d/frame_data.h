@@ -4,7 +4,7 @@
 // node builds from `sizes` and reads in its CPU work and record.
 //
 // One entry per distinct overlay step, by the step's hash, drawn from the
-// first step that has it, so the ids are the opening step's (an entity
+// first step that has it, so the ids are the earliest step's (an entity
 // enters no hash). An entry is made once, whoever asks, and kept through
 // retries: the streams' contents, or why there are none.
 #pragma once

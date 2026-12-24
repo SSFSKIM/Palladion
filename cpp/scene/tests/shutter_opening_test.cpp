@@ -98,6 +98,7 @@ TEST(SceneOpening, WhatIsInThe3DPassIsTheSameUnderAnyShutter) {
   const auto cam = s.camera();
   s.base(cam, P::Translation, constant({0, 0, 9}));
   const auto fading = s.mesh(0);
+  s.base(fading, P::Opacity, constant({0}));
   s.tween(fading, P::Opacity, span(3, 2), constant({0}), constant({1}));
   s.tween(fading, P::Opacity, span(7, 2), constant({1}), constant({0}));
   const auto card = s.group(0, S::Embedding::PlanarInWorld);

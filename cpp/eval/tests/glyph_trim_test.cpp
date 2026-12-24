@@ -547,8 +547,8 @@ TEST(GlyphTrim, AClosedSubpathDrawsTheSamePixelsByResourceAndInline) {
       }
   }
   // A stroked square (butt caps, mitre joins; its seam at (-1, -1)) and a glyph of two closed
-  // subpaths, each un-created from frame 3: frame 3's first step is at exactly [0, 1] and its
-  // second cut, so the frame draws both inline; frame 2 draws them by hash.
+  // subpaths, each un-created from frame 3, from a little past its end: frame 3's first step still has
+  // all of it and its second is cut, so the frame draws both inline; frame 2 draws them by hash.
   Package s;
   const auto iv = s.frames(10);
   s.t().root = s.seq({s.frames(3), iv, s.frames(2)});
@@ -557,7 +557,7 @@ TEST(GlyphTrim, AClosedSubpathDrawsTheSamePixelsByResourceAndInline) {
   styled(s, sq);
   set(s, sq, P::StrokeWidth, {0.2});
   set(s, h.glyphs[2], P::StrokeWidth, {0.2});
-  for (std::uint32_t n : {sq, h.glyphs[2]}) s.tween(n, P::TrimEnd, iv, constant({1}), constant({0}));
+  for (std::uint32_t n : {sq, h.glyphs[2]}) s.tween(n, P::TrimEnd, iv, constant({1.05}), constant({0}));
   auto b = build_typeset(s, [&](ir::PackageBuild& pb) { h.typeset(pb); });
   ASSERT_TRUE(b);
   auto e = evaluator(*b);

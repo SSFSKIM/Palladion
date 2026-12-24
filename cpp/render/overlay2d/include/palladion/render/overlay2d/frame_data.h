@@ -6,7 +6,7 @@
 // One entry per distinct overlay section of the description, keyed by the section's hash and built
 // from the FIRST overlay step with that hash (entities enter no hash: the strips for hash H carry
 // the entities of the first step with hash H, and the composite reads ids from element 0 only, so
-// the opening ids are always the opening step's). An entry is built once: owned, immutable strips
+// the opening ids are always the first step's). An entry is built once: owned, immutable strips
 // (never spans into a builder's reusable scratch), or a failure kept by name, never a partial
 // result. The builder is the executing worker's (regions::WorkerLease); with no lease a builder made
 // for that call builds it, which is correct, slower and counted.
