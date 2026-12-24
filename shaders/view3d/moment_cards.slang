@@ -3,7 +3,8 @@
 // asks the card itself. After half16.slang.
 //
 // Cards are numbered from the nearest to the farthest, one order for the whole shutter. What a view shows at a pixel is
-// placed among them by a *rank*: how many of them lie before it.
+// placed among them by a *rank*: how many of them lie before it. Two are kept of a pixel, 11 bits each, the nearer thing's
+// first, and then how many of its samples have that one; where that isn't all four, their part of its light is kept too.
 #pragma once
 #include "card_cells.slang"
 #include "draw_code.slang"
@@ -32,10 +33,6 @@ struct Cards {
     uint count, words;
     float2 range;   // draw_code.slang's, of the two views
     uint pad0, pad1;
-    // By view, the third the first one's without its nearest surfaces: the two ranks of what a pixel shows, 11 bits each, the
-    // nearer first, and how many of its samples have that one; and, where that isn't all four, their part of its light.
-    DescriptorHandle<Texture2D<uint>> ranks[3];
-    DescriptorHandle<Texture2D<float4>> front[2];
     DescriptorHandle<Texture2DMS<float>> depth;  // the first view's samples, while the picture is made
     uint stride() { return words > 1u ? words + 1u : words; }
 };

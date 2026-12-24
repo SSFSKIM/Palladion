@@ -39,6 +39,10 @@ struct ViewRef {
     DescriptorHandle<Texture2DMS<float4>> raster;
     DescriptorHandle<Texture2D<float4>> sharpOw;
     DescriptorHandle<Texture2D<float4>> sharpS;
+    // Where the views' things lie among the frame's cards (view3d/moment_cards.slang): a pixel's ranks, and the light of its
+    // nearer thing where it has two, which the layer under the nearest surfaces does without.
+    DescriptorHandle<Texture2D<uint>> ranks;
+    DescriptorHandle<Texture2D<float4>> front;
 };
 struct Params {
     uint2 size, tiles;  // of a view, its margin included
@@ -75,7 +79,7 @@ struct LookupPush {
 };
 [[vk::push_constant]] ConstantBuffer<LookupPush> g;
 
-struct RefPush { uint4* to; uint2 first; uint4 a; uint4 b; uint4 c; uint4 d; uint4 e; uint4 time; };
+struct RefPush { uint4* to; uint2 first; uint4 a; uint4 b; uint4 c; uint4 d; uint4 e; uint4 f; uint4 time; };
 [[vk::push_constant]] ConstantBuffer<RefPush> ref;
 [shader("compute")]
 [numthreads(1, 1, 1)]
@@ -87,6 +91,7 @@ void csRefs() {
     ref.to[4] = ref.c;
     ref.to[5] = ref.d;
     ref.to[6] = ref.e;
+    ref.to[7] = ref.f;
 }
 
 struct OverlayPush { OverlayRef* to; uint4* pixels; uint4* tiles; };
@@ -824,13 +829,12 @@ void cardsBefore(CardsTo cards, uint rank, float share, bool covered, uint glass
 void lightAmong(uint v, uint2 xy, uint tile, float t, float2 at, Over over, Layer layer, float near, out float4 c, out float3 d) {
     const ViewRef r = g.views[v];
     Cards* all_ = cardsOf();
-    const DescriptorHandle<Texture2D<uint>> ranks = all_->ranks[v];
     const Cubic q = cubicAt(at);
     if (over == Over.Own)
         for (uint j = 0; j < 4u; ++j) near = max(near, r.near0.Load(texel(q, 5u + (j & 1u) + 4u * (j >> 1u))).x);
     CardsTo cards = CardsTo();
     for (uint j = 0; j < 16u; ++j) {
-        const uint two = ranks.Load(texel(q, j));
+        const uint two = r.ranks.Load(texel(q, j));
         cards.ask(two & kRankMask), cards.ask(two >> kRankBits & kRankMask);
     }
     float front = over == Over.Found ? near : 0.0;
@@ -863,10 +867,10 @@ void lightAmong(uint v, uint2 xy, uint tile, float t, float2 at, Over over, Laye
                 layer = layerOf(r.glass.Load(on), display);
             }
         }
-        const uint two = ranks.Load(on), first = two & kRankMask, second = two >> kRankBits & kRankMask;
+        const uint two = r.ranks.Load(on), first = two & kRankMask, second = two >> kRankBits & kRankMask;
         if (first == second) cardsBefore(cards, first, 1.0, covered, glass, layer, a, b);
         else {
-            const float4 f = all_->front[min(v, 1u)].Load(on);
+            const float4 f = r.front.Load(on);
             const float share = 0.25 * float(two >> 2u * kRankBits);
             float4 near4 = f.w > 0.0 ? float4(0, 0, 0, share) : float4(f.xyz, 0);
             float3 near3 = f.w > 0.0 ? f.xyz : float3(0);
