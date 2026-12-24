@@ -268,7 +268,7 @@ WorldImage draw_layers(const World& world, OverlayOptions options, const std::ui
       l.slant = std::make_unique<Slant>(l.ready, plane, width, height, l.plus);
       if (!l.slant->seen()) continue;
       l.moves = l.slant->moves();
-      if (l.moves) l.moments = std::max(2, int(std::ceil(l.slant->way() / 0.5)));
+      l.moments = l.slant->moments();
       planes = true;
       layers.push_back(std::move(l));
       continue;

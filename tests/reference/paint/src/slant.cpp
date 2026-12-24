@@ -68,7 +68,7 @@ Slant::Slant(std::shared_ptr<const area::Ready> picture, const Plane& plane, int
   if (!(plane.focus > 0) || !(plane.lens >= 0)) throw Refused("a layer on a plane before a lens that is none");
   if (!(plane.fades[0] > 0 && plane.fades[1] >= plane.fades[0])) throw Refused("a layer on a plane that nothing hides where it reaches the eye");
   // Points of the frame, and past its edges as far as a disc reaches, at which it is looked at.
-  constexpr int kGrid = 16;
+  constexpr int kGrid = 20;
   const double past = std::isfinite(plane.most) ? 0.5 * plane.most : 0;
   std::vector<P2> grid;
   for (int b = 0; b <= kGrid; ++b)
@@ -81,16 +81,17 @@ Slant::Slant(std::shared_ptr<const area::Ready> picture, const Plane& plane, int
   int count = 1;
   if (moves_) {
     constexpr int steps = 32;
-    // How far what is in sight goes.
+    // How far what is seen goes, in steps of half a pixel, or of a sixth of a wide disc.
     std::vector<std::optional<Stance>> at;
     for (int k = 0; k <= steps; ++k) at.push_back(Stance::at(plane, double(k) / steps));
     for (P2 p : grid)
-      for (int k = 0; k < steps; ++k) {
+      for (int k = 0; k < steps && p.x >= 0 && p.y >= 0 && p.x <= width && p.y <= height; ++k) {
         if (!at[std::size_t(k)] || !at[std::size_t(k) + 1] || !in_sight(*at[std::size_t(k)], p)) continue;
         const P2 u = on(at[std::size_t(k)]->back, p);
         if (reference::at(row_of(at[std::size_t(k) + 1]->to, 2), u) <= nearest) continue;
         const P2 q = on(at[std::size_t(k) + 1]->to, u);
-        way_ = std::max(way_, steps * std::hypot(q.x - p.x, q.y - p.y));
+        const double disc = 2 * std::min(std::fabs(reference::at(at[std::size_t(k)]->radius, p)), at[std::size_t(k)]->most);
+        steps_ = std::max(steps_, steps * std::hypot(q.x - p.x, q.y - p.y) / std::max(0.5, disc / 6));
       }
     // The parts of the shutter that one moment's frame serves: in each no size in sight, nor distance, is far from its.
     constexpr int most = 64;

@@ -32,8 +32,8 @@ class Slant {
   /// `width`, `height`: the frame's.
   Slant(std::shared_ptr<const area::Ready> picture, const Plane& plane, int width, int height, bool plus);
   bool moves() const { return moves_; }
-  /// The pixels that a point of it goes by at most, in sight, over the shutter.
-  double way() const { return way_; }
+  /// How many moments the shutter takes at first, for what moves fastest in the frame.
+  int moments() const { return moves_ ? std::max(2, int(std::ceil(std::min(steps_, 4096.0)))) : 1; }
   /// The mean over pixel (i, j) at moment `s`, standing so, with cells halved so many times.
   Rgba mean(const Stance& now, double s, int i, int j, int halved) const;
   /// Whether the drawing is in sight at all.
@@ -44,7 +44,7 @@ class Slant {
   struct Part;
   Plane plane_;
   bool moves_ = false;
-  double way_ = 0;
+  double steps_ = 0;
   std::vector<std::shared_ptr<Part>> parts_;  // of the shutter, equally long
 };
 
