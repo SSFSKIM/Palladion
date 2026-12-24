@@ -389,7 +389,9 @@ def _reached(reads, captured: bool = False) -> tuple:
         if r.channel in _BOXES:
             for m in _tree(r.node):
                 take(m, _TRANSFORM + _SHAPE)
-                stack.extend(_reads(N.outline_exprs(m)))
+                if (id(m), "outline") not in seen:
+                    seen.add((id(m), "outline"))
+                    stack.extend(_reads(N.outline_exprs(m)))
     return list(out.values()), met, list(rows.values())
 
 
