@@ -175,8 +175,29 @@ double longest_motion(const regions::Box& box, const float (&mvp)[16], const Dra
     const double w = dot(e[2]);
     return std::array{(dot(e[0]) - x * w) / std::max(1 + w, 1e-3), (dot(e[1]) - y * w) / std::max(1 + w, 1e-3)};
   };
-  constexpr int kFaces[6][4] = {{0, 1, 3, 2}, {4, 5, 7, 6}, {0, 1, 5, 4}, {2, 3, 7, 6}, {0, 2, 6, 4}, {1, 3, 7, 5}};
   double longest = 0;
+  const auto take = [&](const Point& p) {
+    const double x = (p[0] / p[3] * .5 + .5) * width, y = (.5 - p[1] / p[3] * .5) * height, z = p[2] / p[3];
+    const auto a = shift(motion.end[0], x, y, z), b = shift(motion.end[1], x, y, z);
+    longest = std::max({longest, std::fabs(b[0] - a[0]) * scale, std::fabs(b[1] - a[1]) * scale});
+  };
+  // Nearly every box is wholly in the picture or wholly beside it: nothing is cut then.
+  const auto sides = [&](const Point& p) {
+    return std::array{p[3] - p[2], p[3] - 1e-6, across * p[3] - p[0], across * p[3] + p[0], down * p[3] - p[1], down * p[3] + p[1]};
+  };
+  unsigned all = 63, any = 0;  // the sides that every corner is outside of, and those that one is
+  for (const Point& p : corner) {
+    const auto s = sides(p);
+    unsigned out = 0;
+    for (unsigned k = 0; k < s.size(); ++k) out |= unsigned(!(s[k] >= 0)) << k;
+    all &= out, any |= out;
+  }
+  if (all) return 0;
+  if (!any) {
+    for (const Point& p : corner) take(p);
+    return longest;
+  }
+  constexpr int kFaces[6][4] = {{0, 1, 3, 2}, {4, 5, 7, 6}, {0, 1, 5, 4}, {2, 3, 7, 6}, {0, 2, 6, 4}, {1, 3, 7, 5}};
   for (const auto& f : kFaces) {
     Face face{corner[f[0]], corner[f[1]], corner[f[2]], corner[f[3]]};
     cut(face, [](const Point& p) { return p[3] - p[2]; });  // the near plane
@@ -185,11 +206,7 @@ double longest_motion(const regions::Box& box, const float (&mvp)[16], const Dra
     cut(face, [&](const Point& p) { return across * p[3] + p[0]; });
     cut(face, [&](const Point& p) { return down * p[3] - p[1]; });
     cut(face, [&](const Point& p) { return down * p[3] + p[1]; });
-    for (const Point& p : face) {
-      const double x = (p[0] / p[3] * .5 + .5) * width, y = (.5 - p[1] / p[3] * .5) * height, z = p[2] / p[3];
-      const auto a = shift(motion.end[0], x, y, z), b = shift(motion.end[1], x, y, z);
-      longest = std::max({longest, std::fabs(b[0] - a[0]) * scale, std::fabs(b[1] - a[1]) * scale});
-    }
+    for (const Point& p : face) take(p);
   }
   return longest;
 }
