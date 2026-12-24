@@ -28,7 +28,8 @@ struct Compose {
     uint values;     // first word of the flat tiles' values
     uint empties;    // tiles of the empty list, the first of the records' and the flat ids'
     uint flats;      // tiles of the flat list, which come next
-    uint edged;      // the edged list's first word: its tiles are the records' last
+    uint edged;      // the edged list's first word: its tiles are the records' last. 0 in the front passes, whose lists have
+                     // not counted them
     uint points;     // the four 3D positions' samples, a byte each
     uint columns;    // groups in a row of the dispatch
     uint base;       // 1 + the row that the draws lie on; 0: on nothing. With PAINTS, whose kernels write the ids or not as
@@ -76,9 +77,15 @@ void storeId(uint2 at, uint entity) {
 #endif
     g.ids.Store(p, entity);
 }
-// A producer may put a stored tile's pixels anywhere; these are where all
-// tiles in order would put them.
-uint placeOf(uint tile) { return 256u * tile; }
+// A producer may put a stored tile's pixels anywhere. These lie together, in
+// the tiles' order (streams.h, `stored`); the front passes' where all tiles in
+// order would put them.
+uint placeOf(uint tile) {
+    if (g.edged == 0u) return 256u * tile;
+    const uint tiles = columns() * ((g.height + 15u) / 16u);
+    let stored = g.tiles + g.edged - 2u * ((tiles + 31u) / 32u - tile / 32u);
+    return 256u * (stored[1] + countbits(stored[0] & ((1u << (tile & 31u)) - 1u)));
+}
 // Whether all of an edged tile is opaque, which its record says: it begins at the last draw that hides all below.
 bool opaqueTile(uint* record) {
     return PAINTS != 0 && (based() || (record[(record[1] & 1u) != 0u ? 10u : 2u] >> 30) == 1u);
