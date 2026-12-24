@@ -303,16 +303,18 @@ def say_all_closed(surfaces: list, value) -> None:
         n = held[0].node
         if len(held) < len(n.skin.beside(n)):  # a part of them, each for itself
             continue
-        rest = [h for h in held if not (value and h.node.alone())]
+        rest = [h for h in held if not h.node.alone()]
         if len(rest) < 2 and value:
             continue
         said = Skin(n.skin.turns, value)
         for h in held:
             h.node.skin = said
+            if not value:
+                h.node.closed = False
         if value and not said.bodies(n):
             _warn_not_closed(f"{', '.join(map(repr, rest[:3]))}{' and more' if len(rest) > 3 else ''}, together closed=True",
                              "together they face inwards or bound no volume, so there is no body where they are cut")
-        done = {id(h) for h in (rest if value else ())}
+        done = {id(h) for h in (rest if value else held)}
         surfaces = [h for h in surfaces if id(h) not in done]
     for h in surfaces:
         if not (value and h.node.alone()):

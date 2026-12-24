@@ -597,7 +597,9 @@ def test_a_model_with_a_hole_is_a_body_when_the_author_says_so(built, skins) -> 
     assert built(one.cut_by(P.HalfSpace(P.UP))).body("thing")
     whole = skins(red=(CUBE, CUBE_FACES[:5]), blue=(CUBE, CUBE_FACES[5:]))
     whole.closed = False
-    assert alone(built(whole.cut_by(P.HalfSpace(P.UP))), parts)
+    again = whole.copy()
+    again.closed = True
+    assert alone(built(whole.cut_by(P.HalfSpace(P.UP))), parts) and together(built(again.cut_by(P.HalfSpace(P.UP))), parts)
     inwards = skins(red=(CUBE, CUBE_FACES[:5, ::-1]), blue=(CUBE, CUBE_FACES[5:, ::-1]))
     assert not inwards.closed and alone(built(inwards.cut_by(P.HalfSpace(P.UP))), parts)
 
