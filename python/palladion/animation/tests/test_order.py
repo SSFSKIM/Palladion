@@ -8,7 +8,6 @@ import warnings
 import pytest
 
 import palladion as P
-from palladion.ir.diagnostics import DiagnosticError
 from palladion.three_d import ParametricSurface
 from palladion.timeline.presence import PartOrderWarning
 
@@ -68,12 +67,12 @@ def test_what_replaced_it_counts_as_what_lay_over_it(pld_ir, tmp_path):
     a, b, c, new = (shape(k) for k in ("a", "b", "c", "new"))
     s.add(a, b)
     s.play(P.FadeOut(a))
-    s.play(P.ReplacementTransform(b, new, key="morph"))
+    s.play(P.ReplacementTransform(b, new))
     s.play(P.FadeIn(c))
     s.play(P.FadeIn(a))
     s.wait(.2)
     ev = film(pld_ir, tmp_path, s)
-    assert seen(ev, 15) == "morph.morph" and seen(ev, 41) == "a new c"
+    assert seen(ev, 15) == "new" and seen(ev, 41) == "a new c"
 
 
 @pytest.mark.parametrize("change", [P.FadeTransform, P.TransformMatchingShapes])
@@ -250,11 +249,11 @@ def test_what_takes_a_place_has_its_z_index(pld_ir, tmp_path):
     d.set_z_index(-1)
     s.add(a, c)
     s.play(a.animate(run_time=0).set_z_index(2))
-    s.play(P.ReplacementTransform(a, b, key="m"))
-    s.play(P.ReplacementTransform(b, d, key="n"))
+    s.play(P.ReplacementTransform(a, b))
+    s.play(P.ReplacementTransform(b, d))
     s.wait(.2)
     ev = film(pld_ir, tmp_path, s)
-    assert [seen(ev, f) for f in (5, 12, 21)] == ["c m.morph", "c n.morph", "d c"]  # d has said its own
+    assert [seen(ev, f) for f in (5, 12, 21)] == ["c b", "c d", "d c"]  # d has said its own, for when it is there
 
 
 def test_a_z_index_of_what_replaced_a_part(pld_ir, tmp_path):
@@ -272,7 +271,7 @@ def test_a_z_index_of_what_replaced_a_part(pld_ir, tmp_path):
     assert [w.index(3.) > w.index(6.) for w in wide] == [False, True, False]
 
 
-def test_a_z_index_after_a_transform_that_drew_several_parts_together(pld_ir, tmp_path):
+def test_a_z_index_after_a_transform_of_several_parts(pld_ir, tmp_path):
     def scene(say):
         s = P.Scene(fps=10)
         g = P.VGroup(P.Square(.5).shift(P.LEFT), P.Square(.5).shift(P.RIGHT))
@@ -282,12 +281,11 @@ def test_a_z_index_after_a_transform_that_drew_several_parts_together(pld_ir, tm
         s.wait(.2)
         return s
 
-    for say in (lambda s, g: g.set_z_index(1), lambda s, g: s.bring_to_front(g)):
+    for say, after in ((lambda s, g: g.set_z_index(1), [4., .4, .4]), (lambda s, g: s.bring_to_front(g), [4., .4, .4]),
+                       (lambda s, g: g[0].set_z_index(1), [.4, 4., .4])):
         ev = film(pld_ir, tmp_path, scene(say))
-        wide = [[round(float(box[2] - box[0]), 1) for box, _ in look(ev, f)] for f in (1, 3)]
-        assert wide == [[.4, .4, 4.], [4., .4, .4]] or wide == [[.5, .5, 4.], [4., .4, .4]]
-    with pytest.raises(DiagnosticError, match="ReplacementTransform there"):
-        scene(lambda s, g: g[0].set_z_index(1)).to_wire()
+        during, then = ([round(float(box[2] - box[0]), 1) for box, _ in look(ev, f)] for f in (1, 3))
+        assert during in ([.4, .4, 4.], [.5, .5, 4.]) and then == after
 
 
 def test_each_part_of_a_change_of_shape_stays_where_it_lies(pld_ir, tmp_path):

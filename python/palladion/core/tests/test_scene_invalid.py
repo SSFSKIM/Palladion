@@ -12,7 +12,8 @@ import pathlib
 import pytest
 
 from palladion import expr as E
-from palladion.core import Flex, Group, Morph, Path, Scene, StepTrail, Tracker, Updater
+from palladion.core import Flex, Group, Path, Scene, StepTrail, Tracker, Updater
+from palladion.core.nodes import Captured, OutlineEnd, draw
 from palladion.core.scene import SCENE_INVALID, SceneInvalid
 from palladion.core.tests.layout_stage import assert_built
 from palladion.ir import schema_fb as fb
@@ -66,9 +67,16 @@ def _refused(s: Scene, site, match: str) -> str:
     return str(e)
 
 
-def _morph_scene(remedy: str | None):
+def _drawn(source, during) -> Path:
+    """A square that draws, over `during`, an outline from what `source` draws to its own."""
+    n = Path(*SQUARE)
+    n.choice = draw(n, Captured(OutlineEnd(source), OutlineEnd(n, 1), during, (1.0, 0.0, 0.0, 0.0)))
+    return n
+
+
+def _change_scene(remedy: str | None):
     s, other = Scene(), Scene()
-    src, tgt = Path(*LINE), Path(*SQUARE)
+    src = Path(*LINE)
     iv = s.beat(1)
     s.timeline = iv
     if remedy == "other":
@@ -81,39 +89,36 @@ def _morph_scene(remedy: str | None):
     if remedy == "added":  # the form as worded: the node added, hidden
         src.visible = 0.0
         s.add(src)
-    m = Morph(src, tgt, during=iv)
-    s.add(m, tgt)
-    return s, m
+    s.add(n := _drawn(src, iv))
+    return s, n
 
 
-def test_a_morph_from_a_node_not_on_the_scene_names_adding_it_hidden_which_builds(builds) -> None:
-    s, m = _morph_scene(None)
-    _refused(s, m.site, r"Morph's source is Path, which is not on this scene: add it, `scene\.add\(node\)` \(node "
-                        r"being Path\), with `node\.visible = 0\.0` where it should not be drawn")
-    builds(_morph_scene("added")[0])
+def test_a_change_of_shape_from_a_node_not_on_the_scene_names_adding_it_hidden_which_builds(builds) -> None:
+    s, n = _change_scene(None)
+    _refused(s, n.site, r"Path's change of shape's source is Path, which is not on this scene: add it, "
+                        r"`scene\.add\(node\)` \(node being Path\), with `node\.visible = 0\.0` where it should not be drawn")
+    builds(_change_scene("added")[0])
 
 
-def test_a_morph_from_a_node_of_another_scene_names_a_copy_which_builds(builds) -> None:
-    s, m = _morph_scene("other")
-    _refused(s, m.site, r"Morph's source is Path, which is on another scene: .* a copy made for this scene, "
-                        r"`node\.copy\(\)`, added with `scene\.add\(\.\.\.\)`")
-    builds(_morph_scene("copy")[0])
+def test_a_change_of_shape_from_a_node_of_another_scene_names_a_copy_which_builds(builds) -> None:
+    s, n = _change_scene("other")
+    _refused(s, n.site, r"Path's change of shape's source is Path, which is on another scene: .* a copy made for this "
+                        r"scene, `node\.copy\(\)`, added with `scene\.add\(\.\.\.\)`")
+    builds(_change_scene("copy")[0])
 
 
 @pytest.mark.parametrize("during", ["none", "other"])
-def test_a_morph_during_no_interval_of_the_scene_names_one_which_builds(during, builds) -> None:
+def test_a_change_of_shape_during_no_interval_of_the_scene_is_refused_and_during_one_builds(during, builds) -> None:
     def case(remedy: bool):
         s = Scene()
-        src, tgt = Path(*LINE), Path(*SQUARE)
         iv = s.beat(1)
         s.timeline = iv
-        m = Morph(src, tgt, during=iv if remedy else (None if during == "none" else Scene().beat(1)))
-        s.add(src, m, tgt)
-        return s, m
+        s.add(src := Path(*LINE), n := _drawn(src, iv if remedy else (None if during == "none" else Scene().beat(1))))
+        return s, n
 
-    s, m = case(False)
-    which = "no interval" if during == "none" else "an interval of another scene"
-    _refused(s, m.site, f"Morph runs during {which}: give it `during=` an interval of this scene")
+    s, n = case(False)
+    _refused(s, n.site, "Path's change of shape runs during "
+                        + ("no interval" if during == "none" else "an interval of another scene"))
     builds(case(True)[0])
 
 
