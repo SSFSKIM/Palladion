@@ -62,14 +62,14 @@ def _newest(directory: Path) -> float:
 
 
 def _parts(text: str) -> tuple[dict[str, str], str]:
-    """A file's functions and classes by name, and the rest of its statements but for the film's list."""
+    """A file's functions and classes by name, and the rest of its statements but for the film's list and passages."""
     lines, named, rest = text.splitlines(keepends=True), {}, []
     for node in ast.parse(text).body:
         first = min([node.lineno, *(d.lineno for d in getattr(node, "decorator_list", ()))])
         part = "".join(lines[first - 1:node.end_lineno])
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             named[node.name] = part
-        elif "Film(" not in part and not part.startswith("if __name__"):
+        elif not re.search(r"\b(Film|Dissolve|FadeThrough)\(", part) and not part.startswith("if __name__"):
             rest.append(part)
     return named, "".join(rest)
 

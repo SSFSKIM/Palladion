@@ -49,7 +49,7 @@ TEST(Shutter, AFlatObjectsMotionIsThatOfItsPlane) {
   d.mesh = meshes.cube;
   const float c = std::sqrt(.5f);
   // The projection of space onto the plane x + y = 0, z free, then shifted.
-  for (float x : {0.f, .5f, 1.f}) d.model.push_back({.5f, -.5f, 0, 0, -.5f, .5f, 0, 0, 0, 0, 1, 0, x, 0, 0, 1});
+  for (float x : {0.f, .5f, 1.f}) d.model.push_back(scene::Mat4{.5f, -.5f, 0, 0, -.5f, .5f, 0, 0, 0, 0, 1, 0, x, 0, 0, 1});
   d.material = {{c, c, c, 1}, 0, .5f, {}};
   b.draw3(d);
   const auto motion = prepare_motion(*b.finish(), 100, 100, 1, 0, 2);

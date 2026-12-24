@@ -34,7 +34,7 @@ impl Raise {
     }
 
     fn items(&mut self, items: &[Item]) -> Vec<NodeId> {
-        items.iter().map(|i| self.item(i)).collect()
+        shows(items).map(|i| self.item(i)).collect()
     }
 
     fn item(&mut self, item: &Item) -> NodeId {
@@ -76,10 +76,11 @@ impl Raise {
             Ground::Pixels(p) => return self.pixels(d, p),
             Ground::Soft(s) => return self.soft(d, s),
         };
-        let mut node = match d.ink {
-            Ink::Fill(rule) => self.path(d.outline.clone(), rule, paint),
-            Ink::Stroke { width, cap, join } => {
-                let stroke = Stroke { paint, opacity: 1.0, width, dash: Vec::new(), dash_offset: 0.0, cap, join };
+        let mut node = match &d.ink {
+            &Ink::Fill(rule) => self.path(d.outline.clone(), rule, paint),
+            Ink::Stroke { width, cap, join, widths } => {
+                let (width, cap, join, widths) = (*width, *cap, *join, widths.clone());
+                let stroke = Stroke { paint, opacity: 1.0, width, dash: Vec::new(), dash_offset: 0.0, cap, join, widths };
                 let mut node = self.path(d.outline.clone(), FillRule::NonZero, paint);
                 let Kind::Path(p) = &mut node.kind else { unreachable!() };
                 (p.fill, p.stroke) = (None, Some(stroke));

@@ -661,6 +661,7 @@ class Build {
       return fail("the instance's warmed pipelines were warmed on another device than the one it is sized for");
     if (ctx_.device && ctx_.device->deviceClass() != P.context.device_class)
       return fail("the instance's device is of another class than its plan's");
+    if (std::string e = check_contexts(); !e.empty()) return fail(e);
     I_.demands = carry_ ? carry_->demands : ctx_.demands;  // a retry's from its carry; a fresh one's as given
     I_.registry = ctx_.registry;
     checked_ = std::ranges::any_of(ctx_.registry->implementations(), [](const auto& x) { return bool(x->exec.fits); });
@@ -742,18 +743,37 @@ class Build {
     return "node " + std::to_string(i) + " (" + ctx_.plan->nodes[i].shape.kind + ")";
   }
 
-  /// The data of the frame a node of offset `offset` belongs to: this frame's, or a neighbour's as N4 describes it.
-  const void* frame_of(std::int32_t offset) {
-    if (offset == 0 || !ctx_.frame_at) return ctx_.frame;
-    auto it = frames_.find(offset);
-    if (it != frames_.end()) return it->second;
-    return frames_.emplace(offset, ctx_.frame_at(offset)).first->second;
+  /// Every context that a node is of has data, and its pictures are of the frame's size.
+  std::string check_contexts() {
+    for (std::uint32_t i = 0; i < ctx_.plan->nodes.size(); ++i) {
+      const PlanNode& n = ctx_.plan->nodes[i];
+      if (!n.context) continue;
+      const std::string of = who(i) + " is of context " + std::to_string(n.context);
+      if (n.context > ctx_.contexts.size() || !ctx_.contexts[n.context - 1].frame)
+        return refuse(Refusal::Kind::Defect, i, of + ", which the instance is given no data of");
+      const InstanceContext::Context& c = ctx_.contexts[n.context - 1];
+      if (n.frame && !c.frame_at)
+        return refuse(Refusal::Kind::Defect, i, of + " and frame " + std::to_string(n.frame) + ", and it gives no neighbour's data");
+      if ((c.width && c.width != width_) || (c.height && c.height != height_))
+        return refuse(Refusal::Kind::Defect, i, of + ", whose pictures are " + std::to_string(c.width) + "x" + std::to_string(c.height) +
+                          " in a frame of " + std::to_string(width_) + "x" + std::to_string(height_) + ": not drawn so far");
+    }
+    return {};
+  }
+
+  /// The data of the frame and the context a node belongs to: this frame's, or a neighbour's as N4 describes it.
+  const void* frame_of(std::uint32_t node) {
+    const PlanNode& n = ctx_.plan->nodes[node];
+    const auto& at = n.context ? ctx_.contexts[n.context - 1].frame_at : ctx_.frame_at;
+    if (n.frame == 0 || !at) return n.context ? ctx_.contexts[n.context - 1].frame : ctx_.frame;
+    const auto [it, fresh] = frames_.try_emplace({n.frame, n.context}, nullptr);
+    if (fresh) it->second = at(n.frame);
+    return it->second;
   }
   const void* data_of(std::uint32_t node) {
-    const std::int32_t offset = ctx_.plan->nodes[node].frame;
-    if (offset == 0 && ctx_.node_frame)
+    if (ctx_.plan->nodes[node].frame == 0 && ctx_.node_frame)
       if (const void* own = ctx_.node_frame(gnode(node)->hash)) return own;
-    return frame_of(offset);
+    return frame_of(node);
   }
 
   /// A node's raster: its grid over the preset's output size, every frame's extent, or its explicit extent.
@@ -1068,6 +1088,7 @@ class Build {
     if (p) {
       w.pipelines = *p;
       w.warmed = true;
+      w.unmade = beside_ && !Pipelines::fill(w.pipelines);
       return {};
     }
     if (!w.exec->record) return {};
@@ -1290,7 +1311,6 @@ class Build {
     if (drafted_[i]) return {};
     drafted_[i] = 1;
     if (std::string e = choose(i); !e.empty()) return e;
-    const PlanNode& pn = ctx_.plan->nodes[i];
     for (std::uint32_t c = 0; c < match_check_.size(); ++c) {
       const std::vector<std::uint32_t>& links = ctx_.plan->chains[c].nodes;
       if (!match_check_[c] || std::find(links.begin(), links.end(), i) == links.end()) continue;
@@ -2530,6 +2550,8 @@ class Build {
       else if (pp.reads != 1 || found != 1) why = "it has " + std::to_string(pp.reads) + " readers, not one";
       else if (pp.root) why = "it is a root";
       else if (pp.offset_read || pp.place_read) why = "it is read at an offset, by other frames";
+      else if (pp.context_read) why = "it is read as a whole picture, which its reader's frame says nothing of";
+      else if (P.nodes[std::get<0>(readers.front())].context != P.nodes[pp.node].context) why = "it is of another context than its reader";
       else if (ans.asked && ans.answer != Answer::Keep) why = std::string("it is stored shared (") + name(ans.answer) + ")";
       else if (carried_anywhere(q)) why = "a retry carries it";
       else if (!whole_pieces(q)) why = "it is in parts";
@@ -4027,6 +4049,9 @@ class Build {
   }
 
   const InstanceContext& ctx_;
+  // Read once, before any of its lists: a set that completes meanwhile may have given stand-ins, and one that was complete
+  // gives none.
+  const bool beside_ = ctx_.pipelines && !ctx_.pipelines->complete();
   const Carry* carry_;
   Instance I_;
   gpu::DeviceClass cls_ = gpu::DeviceClass::VulkanCore;
@@ -4036,7 +4061,7 @@ class Build {
   std::optional<Refusal> refusal_;  // the first typed refusal (refuse), which ends the run
   bool timed_ = false, no_reuse_ = false, caps_on_ = true;
   std::uint32_t width_ = 0, height_ = 0;  // the preset's output size: every frame's extent
-  std::map<std::int32_t, const void*> frames_;
+  std::map<std::pair<std::int32_t, std::uint32_t>, const void*> frames_;  // by frame and context
   std::map<std::string_view, const std::vector<std::string>*> runnable_;
   std::vector<Draft> draft_;             // per node: its own work, unsized (where drafted_)
   std::vector<std::uint8_t> drafted_;    // per node: picked, drafted and its products laid out
@@ -4758,6 +4783,92 @@ class CheckedList final : public gpu::List {
 
 }  // namespace detail
 
+namespace {
+
+/// Records nothing, and keeps the stand-ins that a pass uses. Each address and handle is one that no slot has.
+class SeeingEncoder final : public gpu::PassEncoder {
+ public:
+  explicit SeeingEncoder(std::vector<gpu::Pipeline*>& seen) : seen_(seen) {}
+  std::uint64_t address(std::uint32_t) const override { return 1u << 16; }
+  std::uint64_t handle(std::uint32_t) const override { return 1; }
+  gpu::Location location(std::uint32_t) const override { return {}; }
+  std::span<std::byte> stream(std::uint32_t) const override { return {}; }  // a table's row is the context's to give
+  void dispatch(gpu::Pipeline* p, const void*, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t) override { see(p); }
+  void dispatchIndirect(gpu::Pipeline* p, const void*, std::uint32_t, std::uint32_t, std::uint64_t) override { see(p); }
+  void draw(gpu::Pipeline* p, const void*, std::uint32_t, std::uint32_t, std::uint32_t) override { see(p); }
+  void drawIndirect(gpu::Pipeline* p, const void*, std::uint32_t, std::uint32_t, std::uint64_t) override { see(p); }
+  void drawIndexed(gpu::Pipeline* p, const void*, std::uint32_t, const gpu::IndexSource&, std::uint32_t, std::uint32_t) override {
+    see(p);
+  }
+  void bump(const gpu::BumpPool&) override {}
+  void buildBottom(std::span<const gpu::BottomBuild>) override {}
+  void buildTop(const gpu::TopBuild&) override {}
+  void references(std::span<const gpu::StructurePlace>, std::uint32_t, std::uint64_t) override {}
+  void compactedSizes(std::span<const gpu::StructurePlace>, std::uint32_t, std::uint64_t) override {}
+  void compact(const gpu::StructurePlace&, const gpu::StructurePlace&) override {}
+  void* native() override { return nullptr; }  // as on the trace device
+  void end() override {}
+
+ private:
+  // The layer needs one even for a dispatch of nothing.
+  void see(gpu::Pipeline* p) {
+    if (Pipelines::stands_in(p) && std::ranges::find(seen_, p) == seen_.end()) seen_.push_back(p);
+  }
+  std::vector<gpu::Pipeline*>& seen_;
+};
+
+class SeeingList final : public gpu::List {
+ public:
+  explicit SeeingList(std::vector<gpu::Pipeline*>& seen) : encoder_(seen) {}
+  gpu::PassEncoder* compute(std::uint32_t) override { return &encoder_; }
+  gpu::PassEncoder* render(std::uint32_t, std::span<const gpu::Attachment>, gpu::RenderArea) override { return &encoder_; }
+  gpu::PassEncoder* native(std::uint32_t, gpu::NativeSafety) override { return &encoder_; }
+  gpu::PassEncoder* build(std::uint32_t) override { return &encoder_; }
+  bool copy(std::uint32_t, std::uint64_t, std::uint64_t, std::uint64_t, std::uint32_t, std::uint32_t) override { return true; }
+  bool fill(std::uint32_t, std::uint64_t, std::uint64_t, std::uint32_t) override { return true; }
+  bool handOff(std::uint32_t) override { return true; }
+  bool timestamp(std::uint32_t) override { return true; }
+  bool end() override { return true; }
+
+ private:
+  SeeingEncoder encoder_;
+};
+
+/// What pass `p` of the unit, a work's, hands its record callback; without a recording, to see what it uses.
+RecordContext context_of(const Unit& u, std::uint32_t p, const Work& work, std::span<gpu::Pipeline* const> pipelines,
+                         gpu::List& list, const gpu::Device& device, gpu::Recording* rec) {
+  const PassSite& site = u.passes[p];
+  return {list,           device,         pipelines,       u.graph,     p,
+          work.fragment->passes[site.tmpl], site.tmpl,     site.repetition, site.count, site.uses,
+          work.nodes,     work.sizes,     work.width,      work.height, work.frame,
+          rec ? RecordingReach(*rec) : RecordingReach::none_needed(),
+          site.region,    site.chunk,     site.needed,     site.row};
+}
+
+/// Adds the stand-ins among `pipelines` that the pass uses to `seen`.
+void see_pass(const Unit& u, std::uint32_t p, const Work& work, std::span<gpu::Pipeline* const> pipelines,
+              const gpu::Device& device, std::vector<gpu::Pipeline*>& seen) {
+  SeeingList list(seen);
+  RecordContext rc = context_of(u, p, work, pipelines, list, device, nullptr);
+  try {
+    work.exec->record(rc);
+  } catch (...) {  // and again when it records, where it is told
+  }
+}
+
+}  // namespace
+
+std::vector<gpu::Pipeline*> unmade(const Instance& inst, const gpu::Device& device) {
+  std::vector<gpu::Pipeline*> seen;
+  for (const Unit& u : inst.units)
+    for (std::uint32_t p = 0; p < u.passes.size(); ++p) {
+      if (u.passes[p].kind != PassSite::Kind::Work) continue;
+      const Work& work = inst.works[u.passes[p].work];
+      if (work.unmade && work.exec->record) see_pass(u, p, work, work.pipelines, device, seen);
+    }
+  return seen;
+}
+
 bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::Recording& rec, const gpu::Device& device,
                  const InstanceContext& ctx, std::string* error) {
   return record_list(inst, ui, l, rec, device, ctx, error, nullptr);
@@ -4816,14 +4927,21 @@ bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::R
       // counting, so a unit that needs neither check records straight into the layer's list.
       std::optional<CountingList> counting;
       if (ctx.count_dispatches && pt.cost) counting.emplace(handed);
-      RecordContext rc{counting ? static_cast<gpu::List&>(*counting) : handed,
-                       device,          work.pipelines, g,          p,          pt,         site.tmpl,
-                       site.repetition, site.count,     site.uses,  work.nodes, work.sizes, work.width,
-                       work.height,     work.frame,     RecordingReach(rec)};
-      rc.region = site.region;
-      rc.chunk = site.chunk;
-      rc.needed = site.needed;
-      rc.row = site.row;
+      std::span<gpu::Pipeline* const> pipelines = work.pipelines;
+      std::vector<gpu::Pipeline*> now;
+      if (work.unmade) {
+        now = work.pipelines;
+        if (!Pipelines::fill(now)) {
+          std::vector<gpu::Pipeline*> used;
+          see_pass(u, p, work, now, device, used);
+          if (const std::string refused = inst.pipelines->await(used); !refused.empty()) return fail(pass_name(u, p) + ": " + refused);
+          Pipelines::fill(now);
+          for (gpu::Pipeline*& x : now)
+            if (Pipelines::stands_in(x)) x = nullptr;  // none that the pass uses; the layer refuses a null one by name
+        }
+        pipelines = now;
+      }
+      RecordContext rc = context_of(u, p, work, pipelines, counting ? static_cast<gpu::List&>(*counting) : handed, device, &rec);
       if (checked) checked->reach = &rc.recording, checked->context = &rc;
       work.exec->record(rc);
       if (!rc.refusal().empty()) {
@@ -4875,6 +4993,11 @@ bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::R
 
 gpu::Pin RecordContext::pin(const std::shared_ptr<gpu::ResidentRange>& range) const {
   // Only a context `record` made reaches a recording (both of record_list's do); one made without it refuses by name.
+  if (recording.pretends_) {
+    gpu::Pin any;
+    any.address = 1u << 16, any.index = 0;
+    return any;
+  }
   if (!recording.recording_) {
     if (recording.refusal_.empty())
       recording.refusal_ = "pin of resident range '" + (range ? range->label() : std::string("(none)")) +

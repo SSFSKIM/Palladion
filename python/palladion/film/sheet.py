@@ -23,13 +23,33 @@ def label(name: str, frame: int, rate: Fraction) -> str:
     return f"{frame_at_or_after(frame, rate)} s  {name}"
 
 
-def pages(shots: list[tuple[str, int, int]], rate: Fraction) -> list[list[tuple[int, list[int], list[str]]]]:
+def mixed_label(names: list[str], mix, rate: Fraction) -> str:
+    """Under a passage's picture (run.py's `Mix`): the time in each of its two shots, or in the one, and the colour."""
+    second = mix.over if isinstance(mix.over, str) else label(names[mix.over[0]], mix.over[1], rate)
+    return f"{label(names[mix.shot], mix.frame, rate)} > {second}"
+
+
+def pages(shots: list[tuple[str, int, int]], rate: Fraction, middles: dict = {}) -> list[list[tuple]]:
     """For each page, `(shot's index, frames, labels)` in order. `shots` are `(scene's name, first,
-    end)`: as many pictures of each, from the middles of equal parts of what it shows."""
+    end)`: as many pictures of each, from the middles of equal parts of what it shows. `middles` has a passage's own
+    picture by the index of the shot before it, -1 for none: `(it, [None], None)` stands there."""
     count = min(6, max(1, PAGE // len(shots)))
-    parts = []
-    for i, (name, first, end) in enumerate(shots):
-        n = min(count, end - first)
-        frames = [first + (2 * k + 1) * (end - first) // (2 * n) for k in range(n)]
-        parts.append((i, frames, [label(name, f, rate) for f in frames]))
-    return [parts[at:at + PAGE // count] for at in range(0, len(parts), PAGE // count)]
+    out, room = [[]], PAGE
+
+    def put(cells: int, part: tuple) -> None:
+        nonlocal room
+        if cells > room:
+            out.append([])
+            room = PAGE
+        out[-1].append(part)
+        room -= cells
+
+    for i in range(-1, len(shots)):
+        if i >= 0:
+            name, first, end = shots[i]
+            n = min(count, end - first)
+            frames = [first + (2 * k + 1) * (end - first) // (2 * n) for k in range(n)]
+            put(count, (i, frames, [label(name, f, rate) for f in frames]))
+        if i in middles:
+            put(1, (middles[i], [None], None))
+    return out

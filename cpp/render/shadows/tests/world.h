@@ -75,8 +75,8 @@ struct Ask {
 };
 
 inline Variant variant(const Ask& ask, const scene::FrameDescription& d, std::size_t scenes) {
-  const auto& draws = d.scene3->draws;
-  const bool opaque = std::ranges::any_of(draws, [](const auto& w) { return rays::Casters::blocks(w, false) && !w.translucent && !scene::has_holes(w); });
+  bool opaque = false;
+  d.scene3->each_draw([&](U, const scene::Draw3& w) { opaque |= rays::Casters::blocks(w, false) && !w.translucent && !scene::has_holes(w); });
   return {scenes == 2 || !opaque ? taken_by(*d.scene3) : view3d::Takes{}, ask.whole ? movers(d, ask.step) : Movers{}};
 }
 
@@ -128,7 +128,7 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
   i.exec.outputs = [bytes](const SizeContext& c) { return std::vector<std::vector<A>>{{bytes(c.width, c.height)}}; };
   i.exec.sizes = [bytes, ask](const SizeContext& c) {
     const auto& f = regions::FrameContext::from(c.frame);
-    const A draws = f.description->scene3->draws.size(), chunks = view3d::chunk_draws(*f.producers.view).size();
+    const A draws = f.description->scene3->draw_count, chunks = view3d::chunk_draws(*f.producers.view).size();
     const Variant v = variant(*ask, *f.description, c.nodes[0]->inputs.at(1).size());
     Sizes s;
     s.slots = {sizeof(Frame) + after_bytes(v.taken, v.m, chunks), sizeof(Looks) + 16 * draws + 4 * chunks, bytes(c.width, c.height)};
@@ -152,7 +152,7 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
     const auto& fill = d.scene3->fill.at(ask->step).color;
     const auto& sky = d.scene3->sky.at(ask->step).overhead;
     for (int k = 0; k < 3; ++k) l.fill[k] = float((fill[k] + sky[k]) * exposure), l.behind[k] = d.view->background[k];
-    l.exact = ask->exact, l.draws = U(d.scene3->draws.size());
+    l.exact = ask->exact, l.draws = d.scene3->draw_count;
     for (std::size_t j = 0; j < lamps.size() && j < 8; ++j) {
       const auto& lamp = d.scene3->lamps[lamps[j]];
       const auto& v = lamp.value.at(ask->step);
@@ -161,7 +161,7 @@ inline void register_check(Registry& r, std::shared_ptr<const Ask> ask) {
     }
     std::byte* to = c.stream[1].data();
     std::memcpy(to, &l, sizeof l), to += sizeof l;
-    for (const auto& w : d.scene3->draws) std::memcpy(to, w.material.base_color.data(), 16), to += 16;
+    d.scene3->each_draw([&](U, const scene::Draw3& w) { std::memcpy(to, w.material.base_color.data(), 16), to += 16; });
     std::memcpy(to, chunks.data(), chunks.size() * 4);
   };
   i.exec.record = [ask](RecordContext& c) {

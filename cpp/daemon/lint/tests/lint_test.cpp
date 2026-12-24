@@ -465,9 +465,9 @@ TEST(Lint, AnAxissNamePastTheEdgeIsNoNumeral) {
 
 TEST(Lint, ALabelThatDipsPastTheEdgeAndComesBackIsCut) {
   // From inside to `far`, and back or gone; the ink is 1.8 wide and the frame ends at 7.11.
-  auto dips = [](double far, bool back) {
+  auto dips = [](double far, bool back, int going = 30) {
     et::Package p;
-    const std::uint32_t t = text(p, 5, 0), out = p.frames(30), home = p.frames(30), after = p.frames(60);
+    const std::uint32_t t = text(p, 5, 0), out = p.frames(going), home = p.frames(going), after = p.frames(60);
     p.t().root = p.seq({p.frames(30), out, home, after});
     p.tween(t, P::Translation, out, constant({5, 0, 0}), constant({far, 0, 0}));
     p.tween(t, P::Translation, home, constant({far, 0, 0}), constant({back ? 5.0 : 2 * far - 5, 0, 0}));
@@ -476,6 +476,41 @@ TEST(Lint, ALabelThatDipsPastTheEdgeAndComesBackIsCut) {
   EXPECT_EQ(dips(7, true), "TEXT_PAST_FRAME");
   EXPECT_EQ(dips(7, false), "");
   EXPECT_EQ(dips(6.2, true), "");
+  EXPECT_EQ(dips(6.35, true, 100), "");                 // under half of its last letter
+  EXPECT_EQ(dips(6.45, true, 100), "TEXT_PAST_FRAME");  // most of it, and little of the text
+}
+
+TEST(Lint, NumbersAlongALineThatRunsOutOfTheFrameAreNoLoss) {
+  const auto labels = [](const std::vector<double>& places, const std::string& says, bool grouped = true, double end = 40,
+                         const char* in = "VGroup") {
+    et::Package p;
+    p.t().root = p.seq({p.frames(60)});
+    line(p, -5, -0.5, end, -0.5);
+    const std::uint32_t row = p.group(), other = p.group();
+    p.pkg->composition->nodes[row]->type_name = in;
+    std::vector<et::HandEquation> all;
+    for (const double x : places) {
+      all.push_back(et::three_items(p, false));
+      S::NodeT& n = *p.pkg->composition->nodes[all.back().node];
+      n.kind.AsEquation()->source = says;
+      n.parent = std::int32_t(grouped || x < 7 ? row : other);
+      n.provenance = et::at_line(77);
+      p.base(all.back().node, P::Translation, constant({x, 0, 0}));
+      p.base(all.back().node, P::Scale, constant({0.2, 0.2, 1}));
+    }
+    auto built = et::build_typeset(p, [&](ir::PackageBuild& pb) { for (const auto& h : all) h.typeset(pb); });
+    if (!built) return std::string("does not build");
+    auto e = et::evaluator(*built);
+    ir::Diagnostics d;
+    lint::lint(*built->container, *e, d);
+    return codes(d);
+  };
+  EXPECT_EQ(labels({-4, 0, 4, 20, 30}, "123"), "");
+  EXPECT_EQ(labels({0, 4, 20}, "123"), "OFF_FRAME");           // two are no row
+  EXPECT_EQ(labels({-4, 0, 4, 20}, "abc"), "OFF_FRAME");       // a word is lost
+  EXPECT_EQ(labels({-4, 0, 4, 20}, "123", false), "OFF_FRAME");  // another group's
+  EXPECT_EQ(labels({-4, 0, 4, 20}, "123", true, 5), "OFF_FRAME");  // the line ends in the frame
+  EXPECT_EQ(labels({-4, 0, 4, 20}, "123", true, 40, "Table"), "OFF_FRAME");
 }
 
 TEST(Lint, ATextThatFadesOrGrowsAsItGoesIsNotCut) {
@@ -894,6 +929,20 @@ TEST(Moments, APictureStandingStillIsLookedAtOnce) {
   shape(p, 0, 0, 1, 1);
   p.t().root = p.seq({p.frames(480 * kSecond)});
   EXPECT_EQ(settled(p), (std::vector<std::int64_t>{480 * kSecond - 1}));
+}
+
+TEST(Moments, AnEmptyPictureIsLookedAtWhereItLasts) {
+  for (const int length : {30, 120}) {
+    et::Package p;  // one leaves, and the next comes after a while of nothing
+    const std::uint32_t a = shape(p, 0, 0, 1, 1), b = shape(p, 0, 0, 2, 2);
+    const std::uint32_t first = p.frames(120), none = p.frames(length), second = p.frames(120);
+    p.t().root = p.seq({first, none, second});
+    p.tween(a, P::Visible, none, constant({0}), constant({0}));
+    p.tween(a, P::Visible, second, constant({0}), constant({0}));
+    p.base(b, P::Visible, constant({0}));
+    p.tween(b, P::Visible, second, constant({1}), constant({1}));
+    EXPECT_EQ(settled(p), length < 60 ? (std::vector<std::int64_t>{114, 269}) : (std::vector<std::int64_t>{114, 234, 359}));
+  }
 }
 
 TEST(Moments, WhatAPanelCoversIsSeenBeforeIt) {

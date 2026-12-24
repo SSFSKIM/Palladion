@@ -40,12 +40,12 @@ void onto_disc(float (&p)[2]) {
 
 bool shadowed(const scene::FrameDescription& d) {
   return d.scene3 && std::ranges::any_of(d.scene3->lamps, [](const scene::Lamp& l) { return l.casts_shadows; }) &&
-         std::ranges::any_of(d.scene3->draws, [](const scene::Draw3& w) { return w.domain == schema::RadiometricDomain::SceneReferred; });
+         std::ranges::any_of(d.scene3->runs, [](const scene::Scene3::Placed& p) { return p.run->lit; });
 }
 
 bool casts(const scene::FrameDescription& d) {
-  return d.scene3 && !casting_lamps(*d.scene3).empty() && std::ranges::any_of(d.scene3->draws, [](const scene::Draw3& w) {
-    return w.casts_shadows && w.domain == schema::RadiometricDomain::SceneReferred;
+  return d.scene3 && !casting_lamps(*d.scene3).empty() && std::ranges::any_of(d.scene3->runs, [](const scene::Scene3::Placed& p) {
+    return p.run->casts && std::ranges::any_of(p.run->draws, [](const scene::Draw3& w) { return w.casts_shadows && w.domain == schema::RadiometricDomain::SceneReferred; });
   });
 }
 
@@ -132,9 +132,9 @@ bool inverted(const D3 (&c)[3], D3 (&rows)[3]) {
   }
   return true;
 }
-const scene::Mat4& at_step(const scene::Draw3& d, std::uint32_t step) { return d.model[std::min<std::size_t>(step, d.model.size() - 1)]; }
+const scene::Pose& at_step(const scene::Draw3& d, std::uint32_t step) { return d.model[std::min<std::size_t>(step, d.model.size() - 1)]; }
 bool moves(const scene::Draw3& d, std::uint32_t step, std::uint32_t from) {
-  return d.model.size() > 1 && std::memcmp(&at_step(d, step), &at_step(d, from), sizeof(scene::Mat4)) != 0;
+  return d.model.size() > 1 && !(at_step(d, step) == at_step(d, from));
 }
 
 // Three rows that take a point of a draw from where it is by `now` to where it is by `was`; that leave it, where there is no
@@ -159,16 +159,16 @@ constexpr std::size_t aligned(std::size_t bytes) { return (bytes + 15) / 16 * 16
 Movers movers(const scene::FrameDescription& d, std::uint32_t step) {
   Movers out;
   const std::vector<std::uint32_t> shown = rays::moment_steps(std::uint32_t(scene::scene3_steps(d)));
-  const auto& draws = d.scene3->draws;
-  for (std::uint32_t i = 0; i < draws.size(); ++i) {
-    const scene::Draw3& w = draws[i];
-    if (w.domain != schema::RadiometricDomain::SceneReferred) continue;
-    const bool by_place = std::ranges::any_of(shown, [&](std::uint32_t s) { return moves(w, s, step); });
-    const bool by_shape = w.kind == scene::Draw3::Kind::Kernel && w.kernel.params.size() > w.kernel.leaf_count;
-    if (by_shape) out.shapes.push_back(i);
-    else if (by_place) out.draws.push_back(i);
-    out.any |= by_place || by_shape;
-  }
+  for (const auto& [run, first] : d.scene3->runs)
+    for (std::uint32_t k = 0; run->steps > 1 && k < run->draws.size(); ++k) {
+      const scene::Draw3& w = run->draws[k];
+      if (w.domain != schema::RadiometricDomain::SceneReferred) continue;
+      const bool by_place = std::ranges::any_of(shown, [&](std::uint32_t s) { return moves(w, s, step); });
+      const bool by_shape = w.kind == scene::Draw3::Kind::Kernel && w.kernel.params.size() > w.kernel.leaf_count;
+      if (by_shape) out.shapes.push_back(first + k);
+      else if (by_place) out.draws.push_back(first + k);
+      out.any |= by_place || by_shape;
+    }
   return out;
 }
 
@@ -189,14 +189,14 @@ std::size_t put_after(const scene::FrameDescription& d, const view3d::FrameData*
     if (std::abs(double(rays::moment_step(k, steps)) - step) < std::abs(double(rays::moment_step(shown, steps)) - step)) shown = k;
   const std::uint32_t head[4]{std::uint32_t(m.draws.size()), shown};
   std::memcpy(to, head, sizeof head), to += sizeof head;
-  std::vector<std::uint32_t> place(d.scene3->draws.size());
+  std::vector<std::uint32_t> place(d.scene3->draw_count);
   for (const std::uint32_t i : m.shapes) place[i] = 1u << 31;
   for (std::uint32_t mover = 0; mover < m.draws.size(); ++mover) {
-    const scene::Draw3& w = d.scene3->draws[m.draws[mover]];
+    const scene::Draw3& w = d.scene3->draw(m.draws[mover]);
     place[m.draws[mover]] = mover + 1;
     for (std::uint32_t k = 0; k < kMoments; ++k) {
       float rows[3][4];
-      carry(at_step(w, step), at_step(w, rays::moment_step(k, steps)), rows);
+      carry(seen_from(at_step(w, step), d.scene3->origin), seen_from(at_step(w, rays::moment_step(k, steps)), d.scene3->origin), rows);
       std::memcpy(to, rows, sizeof rows), to += sizeof rows;
     }
   }
@@ -207,15 +207,17 @@ std::size_t put_after(const scene::FrameDescription& d, const view3d::FrameData*
 }
 
 bool moved(const scene::Scene3& s, std::uint32_t step, std::uint32_t from) {
-  return std::ranges::any_of(s.draws, [&](const scene::Draw3& d) { return moves(d, step, from); });
+  return std::ranges::any_of(s.runs, [&](const scene::Scene3::Placed& p) {
+    return p.run->steps > 1 && std::ranges::any_of(p.run->draws, [&](const scene::Draw3& d) { return moves(d, step, from); });
+  });
 }
 
 void put_carries(const scene::Scene3& s, std::uint32_t step, std::uint32_t from, std::byte* to) {
-  for (const scene::Draw3& d : s.draws) {
+  s.each_draw([&](std::uint32_t, const scene::Draw3& d) {
     float rows[3][4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}};  // one that has no way back asks for itself
-    if (moves(d, step, from)) carry(at_step(d, step), at_step(d, from), rows);
+    if (moves(d, step, from)) carry(seen_from(at_step(d, step), s.origin), seen_from(at_step(d, from), s.origin), rows);
     std::memcpy(to, rows, sizeof rows), to += sizeof rows;
-  }
+  });
 }
 
 void put_was(const view3d::SurfaceCamera& first, const scene::Scene3& s, std::uint32_t step, std::uint32_t from,
@@ -231,10 +233,10 @@ void put_was(const view3d::SurfaceCamera& first, const scene::Scene3& s, std::ui
     for (int k = 0; k < 3; ++k) w.place[r][k] = float(rows[r][k]), less += rows[r][k] * first.origin[k];
     w.place[r][3] = float(-less);
   }
-  w.moves = moved(s, step, from), w.draws = w.moves ? std::uint32_t(s.draws.size()) : 0;
+  w.moves = moved(s, step, from), w.draws = w.moves ? s.draw_count : 0;
   std::memcpy(to, &w, sizeof w), to += sizeof w;
   if (!w.moves) return;
-  put_carries(s, step, from, to), to += 48 * s.draws.size();
+  put_carries(s, step, from, to), to += 48 * s.draw_count;
   std::memcpy(to, chunks.data(), chunks.size_bytes());
 }
 

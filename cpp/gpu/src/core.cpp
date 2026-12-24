@@ -2860,7 +2860,9 @@ public:
         TextureDesc desc;
         uint64_t texture = 0;
     };
-    static constexpr size_t kKeptPerChunk = 32;  // the oldest beyond it is retired
+    // The oldest beyond it is retired. A blurred 3D frame has 30 to 60 textures in a chunk, which frames of three or four
+    // layouts take in turn: with fewer kept than two layouts have, each frame makes most of its images anew.
+    static constexpr size_t kKeptPerChunk = 256;
     uint64_t takeImage(uint64_t chunk, uint64_t offset, const TextureDesc& d);
     void keepImage(uint64_t chunk, uint64_t offset, const TextureDesc& d, uint64_t texture);
     void retireImagesOf(uint64_t chunk, std::vector<Retired>& out);
@@ -9256,6 +9258,8 @@ StructureSizes DeviceImpl::structureSizes(const StructureDesc& d) const {
             if (!t.vertices || !t.triangles) why = "a set of no triangles, or of no vertices";
             else if (t.stride < 12 || t.stride % 4) why = "a stride of " + std::to_string(t.stride) + ": at least 12, a multiple of 4";
             else if (!t.indexed && uint64_t(t.triangles) * 3 > t.vertices) why = "fewer vertices than its triangles have, and no indices";
+            else if (t.transformed && !rays.setTransforms)
+                why = "a set of triangles with a transform of its own, which this device does not take (RayFacts::setTransforms)";
         }
         if (why.empty() && n > rays.maxTriangles)
             why = std::to_string(n) + " triangles, more than the device's " + std::to_string(rays.maxTriangles);

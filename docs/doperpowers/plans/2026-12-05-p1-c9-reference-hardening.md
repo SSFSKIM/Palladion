@@ -70,6 +70,7 @@ By hand, recorded here, repeated when the renderer changes and at `C9`'s close:
 
 ## Progress
 
+- [ ] (2026-12-24) **The exact renderer for whole scenes, ahead of the rest of this plan** (the owner's order; root `I4`, reference strategy 9). Its design, builders and progress are in [a plan of its own](2026-12-24-p1-c9-exact-renderer.md).
 - **M1: done 2026-12-22** (item 5 waits for the importers). Clean search after the last fix: `package` 24 CPU-hours, `typeset` 8, `pldn` and `ipc` 4 each. `package`'s corpus reaches 74% of the lines of the IR, the evaluator, the build stages and the curve library; what it never reaches is the external step, whose values come from the builder's Python, and the stroker, which only a renderer calls.
 - **M2: done 2026-12-22.** In #716. The hang and the damaged caches pass on Linux; order, kills and damage on Metal and on the L4. The order check takes 43 s on either and joins premerge.
 - **M3: done 2026-12-22.** In #716. The fixed list (252 cases, 20 s at most, in premerge) and the five closed-form fixtures pass on both backends, and every pixel agrees between them within 1 code. About 85,000 random cases on the CPU mirror show no wrong picture.

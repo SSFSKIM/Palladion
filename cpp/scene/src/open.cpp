@@ -174,16 +174,18 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
   o.stages.resident_ms = ms_since(t);
 
   t = Clock::now();
-  o.varies->index_presence(o.resident);
-  o.stages.presence_ms = ms_since(t);
-
-  t = Clock::now();
   const std::size_t count = e.nodes.size();
   for (std::uint32_t i = 0; i < count; ++i) {
     const eval::NodePrep& p = e.nodes[i];
-    if (p.kind == schema::NodeKind::Surface || p.card == std::int32_t(i)) o.tier1_nodes.push_back(i);
+    if (p.kind == schema::NodeKind::Surface) o.parts3.nodes.push_back(i);
+    if (p.card == std::int32_t(i)) o.card_roots.push_back(i);
     if (p.kind == schema::NodeKind::Light) o.lights.push_back(i);
   }
+  o.parts3.part(o.varies->nodes_varying());
+  o.varies->index_presence(o.resident, &o.parts3);
+  o.stages.presence_ms = ms_since(t);
+
+  t = Clock::now();
   // The paint order (D6): a node whose ZIndex or PaintRank step can vary is a mover; every other
   // node's rank is the resident scene's at every instant.
   std::int32_t view_transform = -1;  // the view group's transform step
@@ -570,7 +572,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
     }
   detail::check_place(o.place, o.owned.size());
   o.resident.in_frame.clear();  // the scene maps' framed products: published empty (D6)
-  o.resident_set = std::make_shared<detail::Resident>(count, o.run_starts.empty() ? 0 : o.run_starts.size() - 1);
+  o.resident_set = o.empty_generation();
   o.stages.records_ms = ms_since(t);
 
   o.around = std::make_shared<const detail::AroundCache>();
@@ -582,6 +584,8 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::shared_ptr<const eval:
   o.counts.paint_order_static = o.order_static;
   o.counts.overlay_resident = o.overlay_resident;
   o.counts.memo_nodes = o.geometry_slots;
+  o.counts.objects3 = std::uint32_t(o.parts3.nodes.size());
+  o.counts.parts3 = std::uint32_t(o.parts3.parts.size());
   o.counts.resident_scene_bytes = scene_bytes(o.resident);
   o.counts.carry = carry.off;
   o.counts.carry_why = carry.why;
@@ -636,8 +640,7 @@ SlotCounts OpenedScene::slot_counts() const {
 }
 
 void OpenedScene::empty_slots() const {
-  const std::size_t runs = impl_->run_starts.empty() ? 0 : impl_->run_starts.size() - 1;
-  auto fresh = std::make_shared<detail::Resident>(impl_->e->nodes.size(), runs);
+  auto fresh = impl_->empty_generation();
   // Freed outside the lock, when no frame or description holds them: the old generation and the
   // workers' holds on it (a worker holds its own weakly, so one that never describes again keeps
   // nothing alive).
@@ -658,6 +661,7 @@ std::shared_ptr<const detail::ResidentHold> OpenedScene::Impl::hold(std::shared_
   std::lock_guard lock(resident_mutex);
   epoch = resident_epoch.load(std::memory_order_relaxed);
   h->generation = resident_set;
+  h->held3.resize(parts3.parts.size());
   resident_holds.push_back(h);
   return h;
 }

@@ -237,6 +237,14 @@ std::vector<OpCase> op_cases() {
            return std::vector<E>{s[0] + s[1] * (k + 1.0), s[1] * x};
          })[0];
        }},
+      // Finely sampled, so that the smooth slope that the GPU gives is its segment's within the tolerance.
+      {"Sampled", -2.5, 2.5,
+       [](pe::Builder& b, E x) {
+         auto t = std::make_shared<pe::SampledTable>();
+         t->domain_min = -2, t->domain_max = 2, t->dims = 2;
+         for (int k = 0; k <= 4000; ++k) t->values.insert(t->values.end(), {0.0, std::sin(-2 + k / 1000.0)});
+         return b.sampled(t, 0, x, 1);
+       }},
   };
   return c;
 }
@@ -282,7 +290,7 @@ TEST_P(Evaluators, EveryOperationWithinTolerance) {
              std::string("{\"evaluator\":\"") + name(GetParam()) + "\",\"op\":\"" + c.id + "\",\"result\":" + r.json() + "}");
   }
   for (const pe::OpRow& row : pe::op_table())
-    if (row.op != pe::ExprOp::Time && !(row.flags & pe::kResource))
+    if (row.op != pe::ExprOp::Time)
       EXPECT_TRUE(covered[row.op]) << "no GPU case uses " << row.name;
 }
 

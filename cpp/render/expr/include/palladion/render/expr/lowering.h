@@ -21,6 +21,7 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -46,14 +47,15 @@ enum class TapeOp : std::uint8_t {
   Const = 0,       // dst = f32 bits in a
   Leaf = 1,        // dst = leaves[leafBase + a] (Time and Read)
   Param = 2,       // dst = parameter a, tangent a seeded with 1
-  // 3 .. 33 and 39 (Mod): the ExprOp with that id, operands in registers a, b, c.
+  // 3 .. 33, 39 (Mod) and 40 (Sampled): the ExprOp with that id, operands in registers a, b, c.
+  // Sampled: its argument in register a, its column's header (columns.h) at word b of the tape.
   LoopIndex = 34,  // dst = float(counter[a])
   LoopBegin = 36,  // counter[b] = 0; if a (trip count) is 0, jump to c
   Mov = 60,        // dst = register a, every channel
   LoopEnd = 61,    // ++counter[a]; if counter[a] < c, jump to b
   Out = 62,        // output dst (0, 1, 2 = x, y, z) = register a
   None = 255,      // the op needs no instruction (its value is a register already held), or has no
-                   // GPU form at all (a CpuOnly row)
+                   // form in a surface's kernel (a CpuOnly row)
 };
 
 /// How an op appears in SPIR-V.
@@ -63,7 +65,7 @@ enum class SpirvForm : std::uint8_t {
   Glsl,       // one GLSL.std.450 extended instruction, `spirv` its number
   Composite,  // a short sequence of instructions (the row's `note` says which)
   Control,    // structured control flow or a variable (loops)
-  CpuOnly,    // no GPU form: `lower` refuses a graph whose live part holds it (`note` says why)
+  CpuOnly,    // no form in a surface's kernel: `lower` refuses a graph whose live part holds it (`note` says why)
 };
 
 struct LowerRow {
@@ -99,6 +101,14 @@ struct Scope {
   std::vector<std::uint8_t> state_tangents;
 };
 
+/// What a Sampled node reads: one component of a table. It is data, as a constant is: surfaces that differ only in their
+/// tables, in how many samples those have or in the component that they read share a kernel (columns.h has the words).
+struct Column {
+  std::shared_ptr<const eval::SampledTable> table;
+  std::uint32_t component = 0;
+  std::uint32_t domain = 0;  // the first column of the same table, whose samples lie at the same places
+};
+
 struct Lowered {
   eval::Graph graph;
   std::array<std::uint32_t, 3> outputs{};  // x, y, z
@@ -112,6 +122,8 @@ struct Lowered {
   /// operands a, b, c as 0, 1, 2 and args[j] as 3 + j; an output's as (kNone, output).
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> const_uses;
   std::vector<float> constants;            // f32 values per use (a Bool constant is 0 or 1)
+  std::vector<Column> columns;             // one per live Sampled node, in node order
+  std::vector<std::uint32_t> column_of;    // per graph node: a Sampled node's index in `columns`; else kNone
   std::uint32_t max_depth = 0;             // deepest loop nesting
   ir::Hash structure;                      // the structure key
 
@@ -126,8 +138,8 @@ struct Lowered {
 
 /// Lowers what `outputs` (three graph nodes, the position x, y, z) reach, with `params`
 /// domain parameters (1 or 2). Fails, naming the node, on an invalid graph, an output
-/// that is not F64 or depends on a loop variable outside its loop, or a Param at or
-/// above `params`.
+/// that is not F64 or depends on a loop variable outside its loop, a Param at or
+/// above `params`, or a Sampled node whose table is not bound or has more than 2^24 samples.
 std::optional<Lowered> lower(const eval::Graph& graph, std::span<const std::uint32_t> outputs, std::uint32_t params,
                              std::string& error);
 

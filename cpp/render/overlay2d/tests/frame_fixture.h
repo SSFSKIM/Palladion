@@ -46,7 +46,7 @@ inline std::shared_ptr<const graph::RegistrySnapshot> registry(const Options& o 
 /// to lower to; the frame context keeps `d` itself.
 inline std::shared_ptr<const scene::FrameDescription> overlay_only(const std::shared_ptr<const scene::FrameDescription>& d) {
   const scene::Scene3& s3 = *d->scene3;
-  if (s3.draws.empty() && s3.cards.empty() && !scene::lit(s3)) return d;
+  if (s3.runs.empty() && s3.cards.empty() && !scene::lit(s3)) return d;
   auto p = std::make_shared<scene::FrameDescription>(*d);
   auto empty = std::make_shared<scene::Scene3>();
   empty->hash = scene::scene3_hash(*empty);

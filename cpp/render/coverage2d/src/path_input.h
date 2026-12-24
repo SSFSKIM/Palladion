@@ -17,6 +17,8 @@ inline void check_verbs(const scene::Path32& path) {
   }
   if (unknown || count != path.points.size() || (!path.verbs.empty() && path.verbs.front() != uint8_t(curve::Verb::Move)))
     throw std::invalid_argument("coverage2d: invalid path");
+  if (!path.widths.empty() && path.widths.size() != path.points.size())
+    throw std::invalid_argument("coverage2d: a path with another number of widths than points");
 }
 
 // The rules of curve::Path::from, on the borrowed arrays.
@@ -59,6 +61,7 @@ inline scene::Path32 resource_path(const CpuResources& resources, const ir::Hash
       result.points.push_back({x, y});
     }
   }
+  if (auto* widths = p->widths()) result.widths.assign(widths->begin(), widths->end());
   check_verbs(result);
   return result;
 }

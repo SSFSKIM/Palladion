@@ -101,6 +101,11 @@ pub struct Options {
     /// The maximum nesting allowed while parsing. If this limit is exceeded,
     /// the parser will return an error.
     pub max_depth: u32,
+
+    /// Keeps elements with `display: none` as groups that say so ([`Group::is_hidden`](crate::Group::is_hidden)).
+    ///
+    /// Default: false
+    pub keep_hidden: bool,
 }
 
 impl Default for Options {
@@ -118,6 +123,7 @@ impl Default for Options {
             default_size: Size::from_wh(100.0, 100.0).unwrap(),
             style_sheet: None,
             max_depth: DEFAULT_MAX_DEPTH,
+            keep_hidden: false,
         }
     }
 }

@@ -145,6 +145,13 @@ TEST(Rays, ADeviceWithoutThemOrNotOpenedForThemRefusesByName) {
         }
 }
 
+TEST(Rays, ASetsOwnTransformIsRefusedWhereTheDeviceTakesNone) {
+    const StructureDesc moved{.triangles = {{.vertices = 8, .triangles = 10, .stride = 24, .transformed = true}}};
+    EXPECT_EQ(Fixture(DeviceClass::VulkanCore).d().structureSizes(moved).refusal, "");
+    const std::string why = Fixture(DeviceClass::AppleTile).d().structureSizes(moved).refusal;
+    EXPECT_NE(why.find("RayFacts::setTransforms"), std::string::npos) << why;
+}
+
 TEST(Rays, AMisuseIsRefusedByName) {
     struct Case {
         const char* says;

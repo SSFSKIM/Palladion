@@ -71,7 +71,7 @@ struct Meshes {
       for (U c : {60 + i * 47 % 180, 60 + i * 101 % 180, 128 + i % 128, 255u}) px.push_back(std::uint8_t(c));
     flatbuffers::FlatBufferBuilder fb;
     fb.Finish(schema::CreateImageDataDirect(fb, 16, 16, &px));
-    pattern = keep(fb);
+    keep(pattern, fb);
   }
   std::span<const std::uint8_t> operator()(const ir::Hash& h) const { return bytes.at(h); }
 
@@ -79,13 +79,13 @@ struct Meshes {
   ir::Hash add(const std::vector<double>& p, const std::vector<double>& n, const std::vector<U>& at) {
     flatbuffers::FlatBufferBuilder fb;
     fb.Finish(schema::CreateMeshDataDirect(fb, &p, n.empty() ? nullptr : &n, nullptr, &at));
-    return keep(fb);
-  }
-  ir::Hash keep(const flatbuffers::FlatBufferBuilder& fb) {
-    const std::span<const std::uint8_t> b(fb.GetBufferPointer(), fb.GetSize());
-    const auto h = ir::blake3(b);
-    bytes[h].assign(b.begin(), b.end());
+    ir::Hash h;
+    keep(h, fb);
     return h;
+  }
+  void keep(ir::Hash& h, const flatbuffers::FlatBufferBuilder& fb) {
+    const std::span<const std::uint8_t> b(fb.GetBufferPointer(), fb.GetSize());
+    bytes[h = ir::blake3(b)].assign(b.begin(), b.end());
   }
 };
 
