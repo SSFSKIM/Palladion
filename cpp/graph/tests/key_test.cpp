@@ -6,8 +6,10 @@
 
 #include <flatbuffers/flatbuffers.h>
 
+#include <algorithm>
 #include <cstring>
 #include <map>
+#include <optional>
 #include <set>
 
 #include "palladion/graph/key.h"
@@ -43,11 +45,39 @@ void register_surface_kind(Registry& r) {
   if (!r.add_kind(std::move(surface), &error)) throw std::logic_error(error);
 }
 
+// The kinds of cpp/render/world2d, likewise: their ports and what of them is hashed.
+void register_world_kinds(Registry& r) {
+  const ProductType picture{Domain::DisplayLinear, Structure::PerPixel, Coverage::None, Raster{}};
+  const auto parameter = [](const char* name, ParamType type, std::uint8_t count = 1) {
+    ParamDecl p;
+    p.name = name, p.type = type, p.count = count;
+    return p;
+  };
+  const auto port = [](const char* name, Domain domain, Structure structure, Coverage coverage, bool list) {
+    PortDecl p;
+    p.name = name, p.domain = domain, p.structure = structure, p.coverage = coverage, p.list = p.optional = list;
+    return p;
+  };
+  NodeKind world;
+  world.id = kWorld2d, world.stage = Stage::Frame, world.conversion = Conversion::Composite;
+  for (const char* name : {"layers", "copies", "drawn"}) world.inputs.push_back(port(name, Domain::Data, Structure::Records, Coverage::None, true));
+  world.params = {parameter("layers", ParamType::Hash), parameter("background", ParamType::F32, 3), parameter("frame_size", ParamType::F32, 2)};
+  world.output = fixed(picture), world.reuse = Reuse::Shared;
+  NodeKind over;
+  over.id = kOver2d, over.stage = Stage::Frame, over.conversion = Conversion::Composite;
+  over.inputs = {port("world", Domain::DisplayLinear, Structure::PerPixel, Coverage::None, false),
+                 port("overlay", Domain::SrgbEncoded, Structure::PerPixel, Coverage::Overlay, false)};
+  over.output = fixed(picture);
+  std::string error;
+  if (!r.add_kind(std::move(world), &error) || !r.add_kind(std::move(over), &error)) throw std::logic_error(error);
+}
+
 const RegistrySnapshot& registry() {
   static const std::shared_ptr<const RegistrySnapshot> r = [] {
     Registry x;
     register_today_kinds(x);
     register_surface_kind(x);
+    register_world_kinds(x);
     register_test_kinds(x);
     return x.freeze();
   }();
@@ -66,8 +96,18 @@ Graph today(const scene::FrameDescription& d, const TodayRoots& roots = {}) {
   return r.graph ? std::move(*r.graph) : Graph{};
 }
 
+// What render/world2d says of a frame's layers, as far as a key goes: theirs, in order.
+std::optional<WorldInputs> world_of(const scene::FrameDescription& d) {
+  if (d.world.empty()) return std::nullopt;
+  scene::Encoder e("test.world");
+  e.count(d.world);
+  for (const auto& l : d.world) e.hash(l.hash);
+  return WorldInputs{.hash = e.done(), .layers = {}, .copies = {}, .drawn = std::nullopt, .drawn_layers = {}};
+}
+
 ir::Hash key_of(const scene::FrameDescription& d) {
-  const BuildResult r = build_today(d, registry());
+  const auto world = world_of(d);
+  const BuildResult r = build_today(d, registry(), {}, {}, {}, nullptr, world ? &*world : nullptr);
   if (!r.graph) {
     ADD_FAILURE() << all(r);
     return {};
@@ -108,6 +148,24 @@ Bytes blank(float bg, float width) {
   s.overlay = std::make_unique<S::OverlaySectionT>();
   s.overlay->steps.push_back(std::make_unique<S::OverlayStepT>());
   return pack(s);
+}
+
+TEST(TodaysGraph, LayersInTheWorldTakeTheBackgroundsPlace) {
+  const auto d = describe(scene::testing::world_snapshot());
+  ASSERT_TRUE(d);
+  const auto count = [](const Graph& g, std::string_view kind) { return std::ranges::count_if(g.nodes(), [&](const Node& n) { return n.kind->id == kind; }); };
+  EXPECT_FALSE(build_today(*d, registry()).graph) << "nobody says what they read";
+  auto world = world_of(*d);
+  const Graph over = [&] { auto r = build_today(*d, registry(), {}, {}, {}, nullptr, &*world); EXPECT_TRUE(r.graph) << all(r); return r.graph ? std::move(*r.graph) : Graph{}; }();
+  EXPECT_EQ(count(over, kWorld2d), 1);
+  EXPECT_EQ(count(over, kOver2d), 1);
+  EXPECT_EQ(count(over, "engine.composite"), 0);
+  scene::FrameDescription bare = *d;
+  bare.overlay.clear();
+  const auto alone = build_today(bare, registry(), {}, {}, {}, nullptr, &*world);
+  ASSERT_TRUE(alone.graph) << all(alone);
+  EXPECT_EQ(count(*alone.graph, kWorld2d), 1);
+  EXPECT_EQ(count(*alone.graph, kOver2d), 0) << "nothing flat, nothing to lay over";
 }
 
 TEST(TodaysGraph, FrameKeyClassesMatchIrFrameKeysInBothDirections) {

@@ -7,7 +7,7 @@
 //    where the lens blurs it widely.
 //  * Blurred by a disc of 0.7 pixels or more, it is read from a copy of its picture, blurred by a disc of that width
 //    (engine.lens2d). The copy is in the layer's own units, so it holds while the layer moves across, and its cells are a
-//    twelfth of a wide disc. Up to 1.4 pixels the picture itself passes over into it.
+//    twelfth of a wide disc. From there to 1.4 pixels the picture itself passes over into it, evenly.
 //  * What else spreads light in a copy, its cells and how they are read, is counted into its disc; what it spreads there
 //    stands for the pixel's own square.
 #pragma once

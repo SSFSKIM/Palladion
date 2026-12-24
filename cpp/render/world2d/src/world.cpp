@@ -80,21 +80,37 @@ const scene::Draw2* kept_picture(const scene::OverlayStep& c) {
   if (d.geometry.kind != scene::GeometryRef::Kind::Whole || d.place != scene::Place::Direct || d.stroke || d.blend != schema::BlendMode::Normal) return nullptr;
   return d.color[3] * d.opacity == 1 && d.brightness == 1 ? &d : nullptr;
 }
-/// What a picture's colours can be beyond their alpha: whether draws add light, and how much more than white one is.
+/// What a picture's colours can be beyond their alpha: whether something in there blends by Plus, at any depth but in a
+/// mask, and how much more than white the brightest draw is.
 struct Beyond {
   bool adding = false;
   double brightness = 1;
   float most() const { return float(1.055 * std::pow(std::max(brightness, 1.), 1 / 2.4) - .055); }
 };
-void look(Beyond& b, const scene::Draw2& d, double over = 1) {
-  b.adding = b.adding || d.blend == schema::BlendMode::Plus;
-  b.brightness = std::max(b.brightness, over * double(d.brightness));
-  if (d.picture && d.picture->soft && d.picture->soft->content)
-    for (const auto& in : d.picture->soft->content->draws) look(b, in, over * double(d.brightness));
+std::vector<const scene::Draw2*> each(const std::vector<scene::Draw2>& draws) {
+  std::vector<const scene::Draw2*> all;
+  for (const auto& d : draws) all.push_back(&d);
+  return all;
+}
+void look(Beyond& b, std::span<const scene::Draw2* const> draws, std::span<const scene::DrawGroup> groups, double over = 1) {
+  const auto masks = [&](std::size_t i) {
+    return std::ranges::any_of(groups, [&](const scene::DrawGroup& g) { return g.mask != schema::MaskKind::None && i >= g.mask_first && i < g.last; });
+  };
+  for (const auto& g : groups) b.adding = b.adding || (g.blend == schema::BlendMode::Plus && !masks(g.first));
+  for (std::size_t i = 0; i < draws.size(); ++i) {
+    const scene::Draw2& d = *draws[i];
+    const auto* in = d.picture && d.picture->soft ? d.picture->soft->content.get() : nullptr;
+    const bool lit = d.brightness > 1;
+    if (!in && !lit && (b.adding || d.blend != schema::BlendMode::Plus)) continue;
+    if (masks(i)) continue;
+    b.adding = b.adding || d.blend == schema::BlendMode::Plus;
+    b.brightness = std::max(b.brightness, over * double(d.brightness));
+    if (in) look(b, each(in->draws), in->groups, over * double(d.brightness));
+  }
 }
 Beyond beyond(const scene::PictureContent& c) {
   Beyond b;
-  for (const auto& d : c.draws) look(b, d);
+  look(b, each(c.draws), c.groups);
   return b;
 }
 
@@ -188,7 +204,7 @@ std::uint32_t Maker::copy(const CopyName& name, const Source& of, const LayerPla
 /// `disc`: px. `looks`: the part of the plane of pixels that the frame sees while the shutter is open.
 void Maker::copies(const Source& of, double disc, const Box& looks) {
   auto& w = records.back();
-  const double d = std::max(disc, kAllDisc), square = d * d;
+  const double square = disc * disc;
   // What cells and their spline spread, 5/12 of their square, is taken from the disc, which must keep most of its own; what
   // they spread stands for the pixel's own square.
   std::array<double, 2> wide;  // of a cell of the copy, units
@@ -197,7 +213,7 @@ void Maker::copies(const Source& of, double disc, const Box& looks) {
   // some of the making, but a wide disc's edge is sharp enough to show two as a rim. What of the numbers is rounding is left
   // out, so that a pan makes no new copies.
   const auto held = [](double v) { return std::exp2(std::round(1024 * std::log2(v)) / 1024); };
-  const double fine = coarse * std::min(std::sqrt((.25 * square + 4. / 3) / (20. / 3)), std::max(1., d / 12));
+  const double fine = coarse * std::min(std::sqrt((.25 * square + 4. / 3) / (20. / 3)), std::max(1., disc / 12));
   for (std::size_t i = 0; i < 2; ++i) {
     // The picture's cells: near its own at rest, so that light is averaged and not its code.
     const double cell = fine / of.scale[i];
@@ -210,7 +226,7 @@ void Maker::copies(const Source& of, double disc, const Box& looks) {
   }
   const Affine2d to_copy = after({1 / wide[0], 0, 0, -1 / wide[1], 0, 0}, of.back);
   const auto in = range_of(widened(mapped(to_copy, looks), 2, 2), double(COPY_PART) * COPY_TILE);
-  const double sharp = disc >= kAllDisc ? 0 : 1 - (disc * disc - kNoDisc * kNoDisc) / (kAllDisc * kAllDisc - kNoDisc * kNoDisc);
+  const double sharp = 1 - std::clamp((disc - kNoDisc) / (kAllDisc - kNoDisc), 0., 1.);
   w[WORLD_SHARE] = bits(sharp);
   w[WORLD_GRAIN] = bits(sharp > 0 ? 1 : std::max(1., .25 * disc));
   if (!in) return;
@@ -344,7 +360,7 @@ void Maker::layer(const scene::SeenLayer& l) {
 void Maker::draw(const scene::SeenLayer& l, const Affine2d& m, double stroke, double disc, const Box& looks) {
   auto& w = records.back();
   Source of;
-  for (const scene::Draw2* d : l.content->draws) look(of.more, *d);
+  look(of.more, l.content->draws, l.content->groups);
   if (of.more.adding) w[WORLD_FLAGS] |= WORLD_IS_ADDING;
   w[WORLD_MOST] = bits(double(of.more.most()));
   // What of it the frame can see, through the lens and over the shutter.

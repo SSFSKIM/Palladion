@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cmath>
 #include <numbers>
+#include <span>
 #include <stdexcept>
 #include <thread>
 
@@ -31,6 +32,24 @@ struct Cells {
   int width = 0, height = 0;
   std::vector<Light> at;
 };
+/// Whether something of these blends by Plus, at any depth but in a mask.
+bool adding(std::span<const scene::Draw2* const> draws, const std::vector<scene::DrawGroup>& groups) {
+  std::vector<bool> masks(draws.size());
+  for (const scene::DrawGroup& g : groups)
+    if (g.mask != schema::MaskKind::None) std::fill(masks.begin() + g.mask_first, masks.begin() + g.last, true);
+  for (const scene::DrawGroup& g : groups)
+    if (g.blend == schema::BlendMode::Plus && !masks[g.first]) return true;
+  for (std::size_t i = 0; i < draws.size(); ++i) {
+    if (masks[i]) continue;
+    if (draws[i]->blend == schema::BlendMode::Plus) return true;
+    if (!draws[i]->picture || !draws[i]->picture->soft) continue;
+    const scene::PictureContent& in = *draws[i]->picture->soft->content;
+    std::vector<const scene::Draw2*> own;
+    for (const scene::Draw2& d : in.draws) own.push_back(&d);
+    if (adding(own, in.groups)) return true;
+  }
+  return false;
+}
 Cells drawn(const scene::SeenLayer& l, const scene::OverlayHeader& map, const scene::View& view, int width, int height, int margin,
             int cells, const CpuResources& resources) {
   // The 2D function takes no colour above white, so all are drawn darker by the brightest one's factor, and the picture is
@@ -72,15 +91,20 @@ Cells drawn(const scene::SeenLayer& l, const scene::OverlayHeader& map, const sc
   const CpuFrame picture(std::move(frame), out.width, out.height, resources, 0.05f / float(cells), Keys::Skip);
   const Overlay shown = picture.sizes(0, one).finish();
   out.at.reserve(shown.pixels.size());
+  // Where a draw adds, what a colour has beyond its alpha is light that was added, and no colour above white.
+  const bool adds = adding(l.content->draws, l.content->groups);
   const auto half = [](std::uint32_t word, int which) { return from_half(std::uint16_t(word >> (16 * which))); };
   for (const Y5& p : shown.pixels) {
     const float alpha = half(p[1], 1);
     Light v{};
-    if (alpha > 0) {
-      const std::array<float, 3> colour{half(p[0], 0), half(p[0], 1), half(p[1], 0)};
-      for (std::size_t k = 0; k < 3; ++k) v[k] = double(decode(colour[k] * most / alpha)) * alpha * l.brightness * l.opacity;
-      v[3] = double(alpha) * l.opacity;
+    const std::array<float, 3> colour{half(p[0], 0), half(p[0], 1), half(p[1], 0)};
+    for (std::size_t k = 0; k < 3; ++k) {
+      const float c = colour[k] * most, in = adds ? std::min(c, alpha) : c;
+      double light = alpha > 0 ? double(decode(in / alpha)) * alpha : 0;
+      if (adds) light += double(decode(c)) - double(decode(in));
+      v[k] = light * l.brightness * l.opacity;
     }
+    v[3] = double(alpha) * l.opacity;
     out.at.push_back(v);
   }
   return out;
@@ -151,12 +175,16 @@ std::vector<Light> pixels(const Cells& in, int width, int height, int margin, in
 }
 
 std::vector<Light> shown(const scene::SeenLayer& l, double u, const scene::View& view, int width, int height, const CpuResources& resources, int cells) {
-  const double across = double(l.blur) * width / view.frame_size[0];  // in pixels
-  if (!(across > 0)) cells = 1;
-  const int margin = across > 0 ? int(std::ceil(across / 2)) + 1 : 0;
-  Cells c = drawn(l, map_at(l.seen, u), view, width, height, margin, cells, resources);
-  if (across > 0) c = spread(c, across * cells);
-  return pixels(c, width, height, margin, cells);
+  const double across = double(l.blur) * width / view.frame_size[0], blurred = std::clamp(across / 0.7 - 1, 0.0, 1.0);  // in pixels; its share
+  std::vector<Light> out;
+  if (blurred < 1) out = pixels(drawn(l, map_at(l.seen, u), view, width, height, 0, 1, resources), width, height, 0, 1);
+  if (!(blurred > 0)) return out;
+  const int margin = int(std::ceil(across / 2)) + 1;
+  const std::vector<Light> lens = pixels(spread(drawn(l, map_at(l.seen, u), view, width, height, margin, cells, resources), across * cells), width, height, margin, cells);
+  if (blurred == 1) return lens;
+  for (std::size_t p = 0; p < out.size(); ++p)
+    for (std::size_t k = 0; k < 4; ++k) out[p][k] += blurred * (lens[p][k] - out[p][k]);
+  return out;
 }
 
 }  // namespace

@@ -47,8 +47,9 @@ Brought brought_by(const std::shared_ptr<const scene::OpenedScene>& scene);
 Brought join(std::span<const Brought> all);
 
 // What a frame is described under: the shutter, or, `only_3d`, the frame's start alone where nothing lies in the 3D pass
-// there and no layer in the world. Then 2D stays sharp but for what lies over 3D that may be blurred. `layers`: what stands still in a space that
-// moves is a kept picture (scene::Worker::describe), as the frames of a preset are that keeps_layers.
+// there and no layer in the world. Then 2D stays sharp but for what lies over 3D that may be blurred. `layers`: what stands
+// still in a space that moves is a kept picture (scene::Worker::describe), as the frames of a preset are that keeps_layers;
+// those of a scene that may have layers in the world have them always (add_world).
 struct Blur {
   eval::Shutter shutter;
   bool only_3d = false;

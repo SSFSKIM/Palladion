@@ -5,8 +5,9 @@
 //
 // At one instant a layer is its content laid down by its map: a pixel holds a colour and an alpha, blended in encoded
 // values as any overlay is. Its light is the colour decoded, times the layer's brightness; its alpha is times the layer's
-// opacity. Where the lens blurs it, that is said of cells finer than a pixel, and each point of the picture is the mean over
-// a disc around it. The layers then lie on one another as light: from the front, each adds its own through what those
+// opacity; where something in it adds light, what a colour has beyond its alpha is that light. Where the lens blurs it, that is
+// said of cells finer than a pixel, and each point of the picture is the mean over a disc around it; a disc of 0.7 to 1.4 pixels
+// across is mixed with the sharp picture. The layers then lie on one another as light: from the front, each adds its own through what those
 // before it let through, and the background is behind them all.
 //
 // Over an open shutter that whole picture is made at each of many instants and averaged, so what a layer hides at an instant

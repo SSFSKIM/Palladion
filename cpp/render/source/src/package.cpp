@@ -81,22 +81,23 @@ std::shared_ptr<const scene::FrameDescription> Describer::describe(std::int64_t 
 }
 
 std::shared_ptr<const scene::FrameDescription> Describer::under(std::int64_t frame, const Blur& blur, ir::Diagnostics& diagnostics) {
-  if (!blur.only_3d) return worker_.describe(frame, blur.shutter, diagnostics, blur.layers);
+  const bool layers = blur.layers || scene_->has_world();
+  if (!blur.only_3d) return worker_.describe(frame, blur.shutter, diagnostics, layers);
   // What lies in the 3D pass is read at the frame's start under any shutter, so both descriptions answer alike.
   if (!scene_->draws_3d())
-    return worker_.describe(frame, scene_->shows_world(frame) ? blur.shutter : eval::Shutter{}, diagnostics, blur.layers);
+    return worker_.describe(frame, scene_->shows_world(frame) ? blur.shutter : eval::Shutter{}, diagnostics, layers);
   if (!flat_) {
     ir::Diagnostics later;  // what is wrong at a later step than the first is nothing to a frame that has the first alone
-    auto out = worker_.describe(frame, blur.shutter, later, blur.layers);
+    auto out = worker_.describe(frame, blur.shutter, later, layers);
     if (out && has_3d(*out)) {
       for (const ir::Diagnostic& i : later.items()) diagnostics.add(*i.code, i.message);
       return out;
     }
   }
-  auto out = worker_.describe(frame, {}, diagnostics, blur.layers);
+  auto out = worker_.describe(frame, {}, diagnostics, layers);
   flat_ = out && !has_3d(*out);
   if (!out || flat_) return out;
-  return worker_.describe(frame, blur.shutter, diagnostics, blur.layers);
+  return worker_.describe(frame, blur.shutter, diagnostics, layers);
 }
 
 std::shared_ptr<const scene::FrameDescription> SceneWorkers::describe(std::int64_t frame, const Blur& blur,

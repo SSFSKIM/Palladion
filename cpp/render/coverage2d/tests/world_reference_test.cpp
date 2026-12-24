@@ -4,6 +4,7 @@
 
 #include <cmath>
 #include <numbers>
+#include <optional>
 
 #include "palladion/render/coverage2d/transfer.h"
 #include "world_reference.h"
@@ -27,17 +28,23 @@ struct Layer {
   std::vector<Affine2d> maps = {{1, 0, 0, 1, 0, 0}};
   schema::BlendMode blend = schema::BlendMode::Normal;
   float shines = 1;  // the draw's own
+  std::optional<Draw2> more;  // and one on it
 };
-SeenLayer seen(const Layer& l) {
-  auto draws = std::make_shared<std::vector<Draw2>>(1);
-  Draw2& d = draws->front();
-  d.geometry = GeometryRef::generated(l.path);
+Draw2 a_draw(std::shared_ptr<const Path32> path, const Vec4& color, float shines = 1, schema::BlendMode blend = schema::BlendMode::Normal) {
+  Draw2 d;
+  d.geometry = GeometryRef::generated(std::move(path));
   d.transform = {1, 0, 0, 1, 0, 0};
-  d.color = l.color;
-  d.opacity = 1;
-  d.brightness = l.shines;
+  d.color = color, d.opacity = 1, d.brightness = shines, d.blend = blend;
+  return d;
+}
+SeenLayer seen(const Layer& l) {
+  auto draws = std::make_shared<std::vector<Draw2>>();
+  draws->push_back(a_draw(l.path, l.color, l.shines));
+  if (l.more) draws->push_back(*l.more);
+  std::vector<const Draw2*> order;
+  for (const Draw2& d : *draws) order.push_back(&d);
   SeenLayer out;
-  out.content = make_overlay_step({&d}, {draws}, std::nullopt);
+  out.content = make_overlay_step(std::move(order), {draws}, std::nullopt);
   for (const Affine2d& m : l.maps) out.seen.push_back({m, 1});
   out.z = 10, out.blur = float(l.blur), out.opacity = float(l.opacity), out.brightness = float(l.brightness), out.blend = l.blend;
   return make_seen_layer(std::move(out));
@@ -144,6 +151,33 @@ TEST(WorldReference, LayersLieOnOneAnotherAsLight) {
   }
   const auto p = drawn({{.path = whole, .color = {1, 0.5f, 0, 1}, .shines = 9}});  // a lamp inside a layer
   EXPECT_NEAR(p.at(9, 9)[0], 9, 0.02);
+}
+
+TEST(WorldReference, ASmallDiscIsMixedWithTheSharpPicture) {
+  // Black over half of a pixel of white: half of white's code there where the picture is sharp, half of its light through the
+  // lens. One passes over into the other from 0.7 pixels to twice that.
+  const double sharp = decode(0.5f);
+  for (const double across : {0.0, 0.7, 0.875, 1.05, 1.4, 3.0}) {
+    const auto p = drawn({{.path = box(-200, -200, 200, 200), .blur = across, .more = a_draw(box(-200, -200, 0.5, 200), {0, 0, 0, 1})}});
+    EXPECT_NEAR(p.at(48, 48)[0], sharp + std::clamp(across / 0.7 - 1, 0.0, 1.0) * (0.5 - sharp), 2e-3) << across;
+  }
+}
+
+TEST(WorldReference, WhatADrawAddsInALayerIsLight) {
+  const auto whole = box(-200, -200, 200, 200);
+  {
+    // A glow alone covers nothing and shows by its light.
+    const auto p = drawn({{.path = whole, .color = {0, 0, 0, 0}, .opacity = 0.5, .brightness = 3, .more = a_draw(whole, {0.5f, 0.2f, 0, 1}, 1, schema::BlendMode::Plus)}});
+    EXPECT_NEAR(p.at(9, 9)[0], 1.5 * decode(0.5f) + grey(), 1e-3);
+    EXPECT_NEAR(p.at(9, 9)[1], 1.5 * decode(0.2f) + grey(), 1e-3);
+    EXPECT_NEAR(p.at(9, 9)[2], grey(), 1e-9);
+  }
+  {
+    // On half a cover of red: up to the cover it is that cover's colour, and the rest is light.
+    const auto p = drawn({{.path = whole, .color = {0.6f, 0, 0, 0.5f}, .more = a_draw(whole, {0.4f, 0.4f, 0, 1}, 1, schema::BlendMode::Plus)}});
+    EXPECT_NEAR(p.at(9, 9)[0], 0.5 + decode(0.7f) - decode(0.5f) + 0.5 * grey(), 1e-3);
+    EXPECT_NEAR(p.at(9, 9)[1], 0.5 * decode(0.8f) + 0.5 * grey(), 1e-3);
+  }
 }
 
 TEST(WorldReference, ALayersMapCarriesItsStrokesByTheirOwnScale) {

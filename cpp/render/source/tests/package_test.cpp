@@ -461,9 +461,8 @@ TEST_F(PackageTest, AScenesKernelsJoinTheRegistryUnderOnePreset) {
 }
 
 // A scene that reads its clock could change at any frame, so the scene proves none equal; the caller's keys may.
-// Until its passes are here, a frame with a layer in the world is refused by name, and none is drawn without it; those
-// around it are described as ever.
-TEST_F(PackageTest, AFrameWithALayerInTheWorldIsRefusedByName) {
+// The frames of a scene that hold a layer in the world have it in their descriptions, and those around them none.
+TEST_F(PackageTest, AFrameIsDescribedWithItsLayersInTheWorld) {
   using eval::test::constant;
   using P = schema::PropertyId;
   eval::test::Package p;
@@ -491,9 +490,10 @@ TEST_F(PackageTest, AFrameWithALayerInTheWorldIsRefusedByName) {
   EXPECT_TRUE(scene->shows_world(5));
   Describer describer(scene);
   const Blur blur{.shutter = {8, 180}, .only_3d = true};
-  EXPECT_TRUE(describer.describe(4, blur, diag)) << eval::test::messages(diag);
-  EXPECT_FALSE(describer.describe(5, blur, diag));
-  EXPECT_NE(eval::test::messages(diag).find("a layer stands in the world, which no pass draws yet"), std::string::npos) << eval::test::messages(diag);
+  const auto before = describer.describe(4, blur, diag), with = describer.describe(5, blur, diag);
+  ASSERT_TRUE(before && with) << eval::test::messages(diag);
+  EXPECT_EQ(before->world.size(), 0u);
+  EXPECT_EQ(with->world.size(), 1u);
 }
 
 TEST_F(PackageTest, TheCallersKeysJoinWhatTheSceneCannotProve) {
