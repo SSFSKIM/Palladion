@@ -53,14 +53,15 @@ A rare paint: record, list of pieces by cells of 16 pixels, and the lights, in t
 
 If the kernel's registers grow, forms get a kernel of their own; tiles are already sorted by what they hold.
 
-## 4. Next on the same forms: shadows and contacts
+## 4. Later on the same forms: the shadow of part on part
 
-A head's hard shadow on the sleeve, and the soft dark where one part lies on another, need the heights of the whole figure, each part inside its own outline. Two ways are timed before one is fixed: the line from a place to the lamp against a picture of the figure's heights at half size, drawn by this same 2D engine from the same parts in paint order; and the same line against the pieces themselves, which has no steps but doesn't know the outlines. What holds for either:
+`cinematic-2d` drew the shot without it (2026-12-24): 1.9 % of the picture changes, on the chest under the beard, the sleeve and the far shoulder. It gives depth where the lamp is lifted, and comes after edges and strokes; until then an author lays such a shadow as a drawn shape on the part. The dark at contacts changed 0.1 % and is dropped.
+
+It needs the heights of the whole figure, each part inside its own outline. Two ways are timed before one is fixed: the line from a place to the lamp against a picture of the figure's heights at half size, drawn by this same 2D engine from the same parts in paint order; and the same line against the pieces themselves, which has no steps but doesn't know the outlines. What holds for either:
 
 - Where two parts share a pixel its height is one of theirs, never a mean of both. A mean would stand up as a wall along every outline.
 - Its lengths are the figure's, not pixels, so 1080p and 4K show the same shadow.
-- A shadow is a factor of a light's share, by the light's `shadowed` from 0 to 1, and is read half the way to the stroke's middle, so its edge is painted too.
-- The dark at contacts is no light's share. It darkens the shade itself, with a colour of its own. It is a third kind of lamp, whose `q` is how far the figure stands over the place, and lights name it like the others.
+- It is a factor of a light's share, by the light's `shadowed` from 0 to 1, and is read half the way to the stroke's middle, so its edge is painted too.
 
 ## 5. The package
 
@@ -78,7 +79,7 @@ table FormPiece {
 }
 
 /// Where light comes from, for the forms of a drawing. A definition; `LampPlace` is in its parent's coordinates.
-enum FormLampKind : ubyte { Near = 0, Far = 1 }             // Contact, later
+enum FormLampKind : ubyte { Near = 0, Far = 1 }
 table FormLamp { kind:FormLampKind; }                       // properties LampPlace (x, y, z), LampGain, LampReach (0: no fall-off)
 
 table FormPaint {                              // children: FormLight, in their order. Property Color: the base
@@ -105,8 +106,8 @@ First build, sections 1 to 3:
 
 - The CPU and both GPUs agree on every pixel, bit for bit, in the 2D function's battery: capsules, balls, swells and pictures, melted and not, with and without strokes, bent by a net, near and far lamps, rims, added light, seen large and small.
 - The height, slope and curvature at a pixel are those of the page's formulas, against a direct evaluation and its differences; the lists by cells change nothing.
-- The scholar's body and head, without shadows, contacts and hands, beside `s2_light.py` with the same left out: the same shapes of light, with their three borders within a few pixels, looked at.
+- The scholar, without the shadow of part on part and the dark at contacts, beside `s2_light.py` with the same left out: the same shapes of light, with their three borders within a few pixels, looked at.
 - A figure of 40 pixels shows no flicker while the lamp moves.
 - Measured on the L4: one figure of a quarter of the frame, and the full shot of three near and three far, at 1080p and 4K; frames without forms cost what they do now.
 
-Then, with section 4 and the hands: the scholar's shot itself, beside the owner's film, and each of its clips that leave one thing out; and another figure under another lamp.
+Then the scholar's shot itself, beside the owner's film, and each of its clips that leave one thing out; and another figure under another lamp, a shot that nobody who builds this has seen.
