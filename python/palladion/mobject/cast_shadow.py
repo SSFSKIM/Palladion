@@ -1,0 +1,94 @@
+"""A shadow that an object throws on what stands behind it, or on the ground (C2).
+
+It is the object's own picture in one colour, blurred, on two paths that hold nothing else: a crisp one and a wide one,
+added to each other. The engine carries the picture from where the object is and what fades it (package.fbs SoftPicture), so
+whatever the object does the shadow does. What turns the object into its shadow is an affine map of the scene, `M`: larger
+about the lamp, or flat along the ground. The picture's own turn, size and shift, in the coordinates of a path that is
+itself turned, make any such map: the path's turn `U` gives `U R S U^-1 = M`."""
+
+from __future__ import annotations
+
+import numpy as np
+
+from palladion import expr as X
+from palladion.core import SoftPicture
+from palladion.ir import schema_fb as fb
+
+from . import effects
+from .handle import Mobject
+from .layer import Layer
+from .svg import SVGShape
+from .tracker import ValueTracker
+from .values import fold, is_expr
+
+# The crisp picture and the wide one: how much of the shadow each is, and how wide its blur is as a share of the wide one's
+# (the owner's shot of the scholar at his shelves).
+_TWO = ((.45, 1.0), (.55, .3))
+
+
+def _point(what: str, v) -> tuple:
+    if isinstance(v, Mobject):
+        v = v.live.get_center()
+    try:
+        x, y = (fold(c) for c in tuple(v)[:2])
+    except (TypeError, ValueError):
+        raise TypeError(f"{what} is an object or a point, not {v!r}") from None
+    return x, y
+
+
+class CastShadow(Layer):
+    """The shadow `mobject` throws, for you to add between it and what the shadow falls on.
+
+    `P.CastShadow(man, lamp)` falls on a wall behind him: his outline, `size` times as large, seen from `lamp`, an object or a
+    point. `P.CastShadow(girl, ground=-2.5)` lies on the ground from that height on: `lean` to the right for each unit she is
+    high, and `length` units up the picture for each, or down where that is negative.
+
+    Both follow the object, the lamp and the ground at every instant. `size`, `lean`, `length` and `blur` are trackers:
+    `shadow.size.animate.set_value(1.6)`. `offset` pushes it by itself. `clip=` holds it to a shape, as a layer's does."""
+
+    def __init__(self, mobject, lamp=None, *, ground=None, size=1.36, lean=.6, length=.35, blur=.16, offset=(0, 0),
+                 color="#000000", opacity=.5, clip=None, blend: str = "normal", z_index: float = 0, key: str | None = None):
+        if not isinstance(mobject, Mobject):
+            raise TypeError(f"a shadow is of an object, not {mobject!r}")
+        if (lamp is None) == (ground is None):
+            raise ValueError("a cast shadow falls away from a lamp, `P.CastShadow(man, lamp)`, or along the ground, "
+                             "`P.CastShadow(man, ground=y)`: say one of the two")
+        effects._refuse(mobject, "shadow")
+        source = mobject.node
+        nodes = [effects._node(SoftPicture(source, tinted=True), fb.BlendMode.Plus) for _ in _TWO]
+        parts = []
+        for node, (share, _) in zip(nodes, _TWO, strict=True):
+            node.add(node.fill_paint.node)
+            node.fill_opacity = share
+            parts.append(SVGShape(node, np.zeros((0, 3)), ()))
+        super().__init__(*parts, opacity=opacity, clip=clip, blend=blend, z_index=z_index, key=key)
+        for p in parts:
+            p.set_fill(color)
+        x0, y0 = (fold(v) for v in tuple(offset)[:2])
+        self.blur = ValueTracker(effects._number("a shadow's blur", blur))
+        if lamp is not None:
+            x, y = _point("a lamp", lamp)
+            self.size = ValueTracker(effects._number("a shadow's size", size))
+            k = self.size.value
+            self._lay(nodes, 0.0, 0.0, (k, k), (x * (1 - k) + x0, y * (1 - k) + y0), (abs(k), abs(k)))
+            return
+        g = _point("the ground", ground)[1] if isinstance(ground, Mobject) else effects._number("the ground", ground, None)
+        self.lean = ValueTracker(effects._number("a shadow's lean", lean, None))
+        self.length = ValueTracker(effects._number("a shadow's length", length, None))
+        a, h = self.lean.value, self.length.value
+        # M = [[1, a], [0, h]] = R(q) diag(s, t) R(p).
+        q0, r0 = X.sqrt((1 + h) * (1 + h) + a * a) / 2, X.sqrt((1 - h) * (1 - h) + a * a) / 2
+        one, two = X.arctan2(a, 1 - h), X.arctan2(-a, 1 + h)
+        p = (two - one) / 2
+        c, s = X.cos(p), X.sin(p)
+        tx, ty = x0 - a * g, g * (1 - h) + y0
+        self._lay(nodes, -p, two, (q0 + r0, q0 - r0), (c * tx - s * ty, s * tx + c * ty), (1.0, X.sqrt(a * a + h * h)))
+
+    def _lay(self, nodes, turn, own, size, shift, grown) -> None:
+        source = nodes[0].fill_paint.node.source
+        wide = [self.blur.value / (X.maximum(abs(source.read("scale", k)), effects._LEAST) * X.maximum(grown[k], .1)) for k in (0, 1)]
+        for node, (_, share) in zip(nodes, _TWO, strict=True):
+            paint = node.fill_paint.node
+            node.angle = turn
+            paint.angle, paint.scale, paint.translation = own, (*size, 1.0), (*shift, 0.0)
+            paint.blur_sigma = tuple(share * w for w in wide)

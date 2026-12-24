@@ -44,7 +44,7 @@ uint rgba8Word<P : IPicture>(P picture, uint2 xy) {
 
 // ---- The conversion (shaders/media/convert.slang's codes) -----------------------------------------------------------
 
-// The matrix's rows in codes, as Converter's rows() makes them (kVideoTags: BT.709, limited range): a code is the row
+// The matrix's rows in codes, as Converter's rows() makes them (videoTags: BT.709, limited range): a code is the row
 // applied to R'G'B' (rowOf), rounded and clamped to 0..255.
 struct VideoRows {
     float4 yRow;
@@ -187,9 +187,8 @@ void p010Block<P : IPicture>(P picture, uint2 source, VideoRows m, uint* bytes, 
     }
 }
 
-// p010Block where its eight texels have the one display-linear value.
-void p010Flat(float3 linear, VideoRows m, uint* bytes, uint stride, uint chroma, uint p, uint t, out uint2 words[3]) {
-    const float3 v = float3(srgbValue(linear.x), srgbValue(linear.y), srgbValue(linear.z));
+// p010Block where its eight texels have the one encoded value.
+void p010Flat(float3 v, VideoRows m, uint* bytes, uint stride, uint chroma, uint p, uint t, out uint2 words[3]) {
     const uint y = luma10(m, v) * 0x00010001u, cc = chroma10(m, (v + v) + (v + v));
     words[0] = words[1] = uint2(y);
     words[2] = uint2(cc);
@@ -246,10 +245,76 @@ void planes10Block<P : IPicture>(P picture, uint2 source, VideoRows m, RWTexture
     chroma[block] = unorm16Pair(chroma10(m, sum));
 }
 
-// planes10Block where its four texels have the one display-linear value.
-void planes10Flat(float3 linear, VideoRows m, RWTexture2D<float> luma, RWTexture2D<float2> chroma, uint2 block) {
-    const float3 v = float3(srgbValue(linear.x), srgbValue(linear.y), srgbValue(linear.z));
+// planes10Block where its four texels have the one encoded value.
+void planes10Flat(float3 v, VideoRows m, RWTexture2D<float> luma, RWTexture2D<float2> chroma, uint2 block) {
     const float y = unorm16Value(luma10(m, v));
     for (uint k = 0; k < 4; ++k) luma[block * 2u + uint2(k & 1u, k >> 1u)] = y;
     chroma[block] = unorm16Pair(chroma10(m, ((v + v) + v) + v));
+}
+
+// ---- The outputs beside sRGB, in 10 bits ------------------------------------------------------------------------------
+
+// What the last step does for the output that a video asked for, as the host wrote it (outputs.h, output_block): words from
+// `first` on, the matrix from the picture's primaries to the output's row by row, the largest value the curve takes, the
+// number (bits >> 18) of its first segment and how many there are, and whether chroma sits at the top left; then a slope and
+// a value at 0 for each segment. So one kernel makes all of them.
+struct OutputBlock {
+    float* words;
+    uint first;
+    float at(uint i) { return words[first + i]; }
+};
+static const uint OUTPUT_SEGMENTS = 16u;  // where they begin
+
+// A channel the matrix can take: 65504 in the place of what is past it, an infinity among them, and 0 of a NaN.
+float finite(float x) { return abs(x) <= 65504.0 ? x : x > 0.0 ? 65504.0 : x < 0.0 ? -65504.0 : 0.0; }
+// The transfer curve by srgbValue's rule: a product and a sum on the segment that holds the value.
+float curveValue(OutputBlock o, float x) {
+    const float v = x > 0.0 ? min(x, o.at(9u)) : 0.0;
+    const int at = int(asuint(v) >> 18) - asint(o.at(10u));
+    const uint i = OUTPUT_SEGMENTS + 2u * uint(clamp(at, 0, asint(o.at(11u)) - 1));
+    return v * o.at(i) + o.at(i + 1u);
+}
+float3 outputValue(OutputBlock o, float3 lin) {
+    const float3 c = float3(finite(lin.x), finite(lin.y), finite(lin.z));
+    float3 v;
+    [ForceUnroll]
+    for (uint i = 0; i < 3; ++i) v[i] = curveValue(o, (c.x * o.at(3u * i) + c.y * o.at(3u * i + 1u)) + c.z * o.at(3u * i + 2u));
+    return v;
+}
+bool sitedTopLeft(OutputBlock o) { return asuint(o.at(12u)) != 0u; }
+
+// The sum, over 4, of the values about column i of the middle one of three rows, weighted 1 2 1 each way: chroma at the
+// place of a 2x2 block's top left sample. In this order: across each row (left + right) + 2 middle, then the rows likewise.
+float3 across(float3 left, float3 middle, float3 right) { return (left + right) + 2.0 * middle; }
+float3 sited(float3 above, float3 middle, float3 below) { return ((above + below) + 2.0 * middle) * 0.25; }
+
+// p010Block with chroma sited there: a block's eight texels, and the column and the row before it.
+void p010Sited<P : IPicture>(P picture, uint2 source, VideoRows m, uint* bytes, uint stride, uint chroma, uint p, uint t,
+                             out uint2 words[3]) {
+    float3 v[3][5];
+    for (uint j = 0; j < 3; ++j)
+        for (uint i = 0; i < 5; ++i) v[j][i] = paddedEncoded(picture, source, max(t * 4u + i, 1u) - 1u, max(p * 2u + j, 1u) - 1u);
+    for (uint i = 0; i < 2; ++i) {
+        const uint c = 2u * i, at = t * 2u + i;
+        float3 rows[3];
+        for (uint j = 0; j < 3; ++j) rows[j] = across(v[j][c], v[j][c + 1u], v[j][c + 2u]);
+        words[0][i] = luma10(m, v[1][c + 1u]) | (luma10(m, v[1][c + 2u]) << 16);
+        words[1][i] = luma10(m, v[2][c + 1u]) | (luma10(m, v[2][c + 2u]) << 16);
+        words[2][i] = chroma10(m, sited(rows[0], rows[1], rows[2]));
+        bytes[2u * p * stride + at] = words[0][i];
+        bytes[(2u * p + 1u) * stride + at] = words[1][i];
+        bytes[chroma + p * stride + at] = words[2][i];
+    }
+}
+// The same samples for a 2x2 block of two planes.
+void planes10Sited<P : IPicture>(P picture, uint2 source, VideoRows m, RWTexture2D<float> luma, RWTexture2D<float2> chroma,
+                                 uint2 block) {
+    float3 rows[3];
+    for (uint j = 0; j < 3; ++j) {
+        float3 v[3];
+        for (uint i = 0; i < 3; ++i) v[i] = paddedEncoded(picture, source, max(block.x * 2u + i, 1u) - 1u, max(block.y * 2u + j, 1u) - 1u);
+        rows[j] = across(v[0], v[1], v[2]);
+        for (uint i = 1; i < 3 && j > 0u; ++i) luma[block * 2u + uint2(i, j) - 1u] = unorm16Value(luma10(m, v[i]));
+    }
+    chroma[block] = unorm16Pair(chroma10(m, sited(rows[0], rows[1], rows[2])));
 }

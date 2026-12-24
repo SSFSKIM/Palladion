@@ -323,12 +323,14 @@ def surfaces(order: list[tuple[N.Node, int]]) -> tuple[tuple[float, float, float
     return tuple(float(v) for v in np.maximum(mean, 0.0)), total
 
 
-def mean_light(pixels: np.ndarray, alpha: bool) -> np.ndarray:
-    """The mean colour of an image in linear light, each pixel by its alpha where that counts."""
+def mean_light(pixels: np.ndarray, alpha: bool, cut: float = 0.0) -> np.ndarray:
+    """The mean colour of an image in linear light, each pixel by its alpha where that counts; none where a `cut` has a hole."""
     codes = np.arange(256) / 255
     light = np.where(codes <= 0.04045, codes / 12.92, ((codes + 0.055) / 1.055) ** 2.4)
     weight = pixels[..., 3].astype(np.uint32)
-    if alpha:
+    if cut:
+        weight = np.where(weight >= cut * 255 - 1e-4, 255, 0)
+    if alpha or cut:
         bins = [np.bincount(pixels[..., k].reshape(-1), weight.reshape(-1), 256) for k in range(3)]
         return np.array([(light * b).sum() for b in bins]) / (255 * weight.size)
     return np.array([(light * np.bincount(pixels[..., k].reshape(-1), minlength=256)).sum() for k in range(3)]) / weight.size
@@ -341,7 +343,7 @@ def _mean_color(start: _Start, n: N.Surface) -> np.ndarray:
         mean = mean + (1 - share) * np.array([float(start.component(n, N.P.BaseColor, k)) for k in range(3)])
         for m in n.maps:
             if m.kind == "color":
-                mean = mean * mean_light(m.paint.node.pixels, m.alpha)
+                mean = mean * mean_light(m.paint.node.pixels, m.alpha, n.cut)
     if share > 0:
         stops = np.array([c for c, _ in n.color_by.stops])
         mean = mean + share * np.where(stops <= 0.04045, stops / 12.92, ((stops + 0.055) / 1.055) ** 2.4).mean(axis=0)

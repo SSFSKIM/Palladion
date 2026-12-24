@@ -20,6 +20,7 @@
 #include "palladion/eval/glyph_nodes.h"
 #include "palladion/eval/lights.h"
 #include "palladion/eval/shaders.h"
+#include "palladion/eval/tables.h"
 #include "palladion/eval/morph_bake.h"
 #include "palladion/eval/path_ops.h"
 #include "palladion/eval/properties.h"
@@ -79,6 +80,7 @@ struct Context {
   const std::string* sink = nullptr;  // "Table.field" of the enclosing baked sink, if any
   std::uint32_t params = 0;  // the domain parameters an ExprRef here may read
   std::uint32_t components = 0;  // inside a Track: its property's component count
+  bool of_row = false;    // a Column's formula: a Column leaf may stand here
   bool captures = false;  // a ProgressClip's value, a WarpClip's map or a StepClip's step: a captured read may stand here
 
   /// "field.field[item].field<Member>"
@@ -115,7 +117,7 @@ class WalkPlan {
     std::vector<const Table*> members;           // Union: by type; null for one that leads to no expression
     std::optional<std::uint32_t> params;         // the parameters this field defines
     bool with_components = false;                // and the property's components
-    bool captures = false;
+    bool of_row = false, captures = false;
     std::string sink;
   };
   struct Table {
@@ -220,6 +222,7 @@ class WalkPlan {
       // Progress, then the current value's components (C3 AD7), and elapsed seconds (C3 AD13).
       if (t.name == "ProgressClip" && field == "value") out.params = 2, out.with_components = out.captures = true;
       if (t.name == "WarpClip" && field == "map") out.params = 3, out.captures = true;  // progress, x, y
+      if (t.name == "Column" && field == "formula") out.params = 2, out.of_row = true;  // the row, its author's number
       // Progress, the previous sample's components, elapsed seconds, the frame period (C3 AD13).
       if (t.name == "StepClip" && field == "step") out.params = 3, out.with_components = out.captures = true;
       t.fields.push_back(std::move(out));
@@ -267,6 +270,7 @@ void walk(const WalkPlan::Table& o, const flatbuffers::Table& t, Context ctx, co
     if (!c.sink && !f.sink.empty()) c.sink = &f.sink;
     if (f.params) c.params = *f.params + (f.with_components ? ctx.components : 0);
     c.captures = c.captures || f.captures;
+    c.of_row = f.of_row;
     switch (f.kind) {
       case WalkPlan::Field::Kind::Table: walk(*f.table, *held, c, visit); break;
       case WalkPlan::Field::Kind::Tables: {
@@ -1736,6 +1740,7 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       case schema::NodeKind::ImagePaint:
       case schema::NodeKind::Shader:
       case schema::NodeKind::ShaderValue:
+      case schema::NodeKind::Table:
       case schema::NodeKind::FlexContainer:
       case schema::NodeKind::GridContainer:
         break;
@@ -2230,6 +2235,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   members = check_maps(pkg, diagnostics) && members;
   members = check_lights(pkg, diagnostics) && members;
   members = check_shaders(pkg, diagnostics) && members;
+  members = check_tables(pkg, diagnostics) && members;
   members = check_path_ops(pkg, diagnostics) && members;
   members = check_morphs(pkg, diagnostics) && members;
   members = check_trails(pkg, diagnostics) && members;  // C3 V7 (trail.h)
@@ -2250,6 +2256,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
     diagnostics.add(ir::code("PACKAGE_INVALID"), error);
     return false;
   }
+  if (!check_column_reads(pkg, graph, diagnostics)) return false;
   // Binding times through reads (reads.h), and the order they need: a cycle of
   // reads is EXPR_READ_CYCLE.
   auto through = facts_through_reads(pkg, graph, to.facts, diagnostics);
@@ -2273,6 +2280,17 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
       holds_capture[i] = h;
     }
   }
+  // The same of a value of a table: 1 where it names its row, 2 where it is of the row that is worked out there.
+  std::vector<char> holds_column;
+  if (comp->column_reads() && comp->column_reads()->size()) {
+    holds_column.assign(graph.nodes.size(), 0);
+    for (std::uint32_t i = 0; i < graph.nodes.size(); ++i) {
+      const ExprNode& n = graph.nodes[i];
+      char h = n.op != ExprOp::Column ? 0 : n.a == kNone ? 2 : 1;
+      for (std::uint32_t o : n.operands()) h |= holds_column[o];
+      holds_column[i] = h;
+    }
+  }
   const auto visit = [&](std::span<const std::uint32_t> outputs, const Context& ctx) {
     auto invalid = [&](const std::string& what) {
       ir::Diagnostic& d = diagnostics.add(ir::code("PACKAGE_INVALID"), ctx.path() + ": " + what);
@@ -2291,6 +2309,17 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
             return invalid("expression node " + std::to_string(o) + " holds Composition.reads[" + std::to_string(r) +
                            "], a captured read, which is taken at a clip's start: valid only in a ProgressClip's "
                            "value, a WarpClip's map or a StepClip's step");
+      }
+    if (!holds_column.empty() && !ctx.of_row)
+      for (std::uint32_t o : outputs) {
+        if (!holds_column[o]) continue;
+        const bool none = holds_column[o] & 2;
+        ir::Diagnostic& d = diagnostics.add(none ? ir::code("TABLE_INVALID") : ir::code("NOT_DRAWN_YET"),
+                                            ctx.path() + (none ? " reads a table's column of the row that is worked out, and none is here: name the row"
+                                                               : " reads a row of a table, which only a formula of a table's column does yet"));
+        locate(d, pkg, ctx);
+        ok = false;
+        return;
       }
     for (std::uint32_t o : outputs) {
       const NodeFacts& f = facts[o];

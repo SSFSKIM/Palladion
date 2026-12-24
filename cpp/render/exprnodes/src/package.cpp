@@ -1,10 +1,10 @@
 #include "palladion/render/exprnodes/package.h"
 
-#include <bit>
 #include <set>
 
 #include "palladion/eval/expr_graph.h"
 #include "palladion/ir/schema.h"
+#include "palladion/render/expr/columns.h"
 #include "palladion/render/expr/tape.h"
 
 namespace palladion::render::exprnodes {
@@ -22,6 +22,8 @@ std::uint64_t operations_of(const expr::Lowered& l) {
   for (std::size_t s = 0; s < l.scopes.size(); ++s) {
     const expr::Scope& sc = l.scopes[s];
     std::uint64_t per = sc.nodes.size();
+    for (std::uint32_t x : sc.nodes)
+      if (l.graph.nodes[x].op == eval::ExprOp::Sampled) per += 16;  // its place in the table, four samples and two mixes
     if (sc.loop != eval::kNone && sc.parent != eval::kNone) {
       times[s] = sat_mul(times[sc.parent], l.graph.nodes[sc.loop].index);
       per = sat_add(per, l.graph.nodes[sc.loop].args.size() / 2 + 1);  // the state moves and the loop's control
@@ -67,6 +69,8 @@ std::shared_ptr<const Package> Package::open(
   auto p = std::make_shared<Package>();
   std::map<ir::Hash, std::shared_ptr<const eval::Graph>> graphs;
   std::map<ir::Hash, std::uint32_t> structures;
+  eval::TablesByContent tables;
+  std::map<std::pair<const eval::SampledTable*, std::uint32_t>, std::shared_ptr<const std::vector<std::uint32_t>>> columns;
   for (SurfaceKey& k : keys) {
     Surface s;
     if (p->index_.contains(k)) continue;
@@ -76,9 +80,7 @@ std::shared_ptr<const Package> Package::open(
       const std::span<const std::uint8_t> bytes = resources ? resources(s.key.kernel) : std::span<const std::uint8_t>();
       std::shared_ptr<const eval::Graph> graph;
       if (!bytes.empty()) {
-        flatbuffers::Verifier v(bytes.data(), bytes.size());
-        if (v.VerifyBuffer<schema::ExprGraph>(nullptr))
-          graph = std::make_shared<const eval::Graph>(eval::from_schema(flatbuffers::GetRoot<schema::ExprGraph>(bytes.data())));
+        if (auto read = eval::kernel_graph(bytes, resources, tables)) graph = std::make_shared<const eval::Graph>(std::move(*read));
       }
       g = graphs.emplace(s.key.kernel, graph).first;
     }
@@ -95,9 +97,15 @@ std::shared_ptr<const Package> Package::open(
         s.leaf_count = l->leaf_count;
         s.structure = l->structure;
         s.operations = operations_of(*l);
-        for (float c : l->constants) s.constants.push_back(std::bit_cast<std::uint32_t>(c));
+        s.constants = expr::constant_words(*l), s.headers = std::uint32_t(l->constants.size());
+        for (const expr::Column& c : l->columns) {
+          auto& samples = columns[{c.table.get(), c.component}];
+          if (!samples) samples = std::make_shared<const std::vector<std::uint32_t>>(expr::samples_of(c));
+          s.columns.push_back(samples);
+        }
         std::string terr;
         if (auto t = expr::compile_tape(*l, terr)) {
+          s.tape_headers = t->headers();
           s.tape = std::move(t->words);
           s.tape_operations = tape_operations(s.tape);
         } else s.tape_error = "engine.expr_surface: " + terr;
@@ -138,12 +146,15 @@ std::vector<SurfaceKey> surfaces_of(std::span<const std::shared_ptr<const scene:
   std::set<SurfaceKey> seen;
   for (const auto& d : frames) {
     if (!d || !d->scene3) continue;
-    for (const scene::Draw3& draw : d->scene3->draws) {
-      if (draw.kind != scene::Draw3::Kind::Kernel) continue;
-      const scene::Kernel& k = draw.kernel;
-      if (std::uint64_t(k.u_samples) * k.v_samples == 0) continue;
-      SurfaceKey key{k.kernel, k.outputs};
-      if (seen.insert(key).second) out.push_back(std::move(key));
+    for (const auto& placed : d->scene3->runs) {
+      if (!placed.run->formula) continue;
+      for (const scene::Draw3& draw : placed.run->draws) {
+        if (draw.kind != scene::Draw3::Kind::Kernel) continue;
+        const scene::Kernel& k = draw.kernel;
+        if (std::uint64_t(k.u_samples) * k.v_samples == 0) continue;
+        SurfaceKey key{k.kernel, k.outputs};
+        if (seen.insert(key).second) out.push_back(std::move(key));
+      }
     }
   }
   return out;

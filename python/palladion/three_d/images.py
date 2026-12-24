@@ -63,13 +63,19 @@ def lay(node, what: str, image: ImagePaint, kind: str, *, closes=(False, False),
         paint = _node(image, what, pixels, closes)
         paint._from = image
         node.add(paint)
-    alpha = kind == "color" and bool((pixels[..., 3] != 255).any())
+    alpha = kind == "color" and image.alpha_cutoff is None and bool((pixels[..., 3] != 255).any())
+    if image.alpha_cutoff is not None and kind != "color":
+        _refuse(f"{what}({kind}={image!r}): the holes are cut by the image of its colour", "Give alpha_cutoff= to the image in color=.")
     strength = image.strength if kind in ("normal", "occlusion") else 1.0
     if not (0 <= strength < float("inf")) or kind == "occlusion" and strength > 1:
         _refuse(f"{what}({kind}={image!r}): a strength of {strength:g}", "A normal's is 0 or more, an occlusion's from 0 to 1.")
     node.maps = tuple(sorted([m for m in node.maps if m.kind != kind] + [SurfaceMap(kind, PaintUse(paint), uv_set, strength, alpha)],
                              key=lambda m: SURFACE_MAPS[m.kind]))
-    if alpha:
+    if kind == "color":
+        node.maps, node.cut = tuple(m for m in node.maps if m.kind != "cut"), 0.0
+        if image.alpha_cutoff is not None:
+            node.maps, node.cut = (*node.maps, SurfaceMap("cut", PaintUse(paint), uv_set)), image.alpha_cutoff
+    if alpha or image.alpha_cutoff is not None:
         node.double_sided = True
 
 
