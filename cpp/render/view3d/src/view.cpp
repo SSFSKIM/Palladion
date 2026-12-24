@@ -543,7 +543,10 @@ std::span<const U> listed_tiles(const void* context, TileResolve choice) {
 constexpr Bytes listed_bytes(std::size_t tiles) { return tiles ? (tiles + abi::kTilesPerRow - 1) * sizeof(U) : 0; }
 
 // Frames whose air holds something have members of their own, the others' with the kernels that ask it beside the plain ones.
-bool has_air(const FitContext& c) { return !frame(c.frame).source->scene3->densities.empty(); }
+bool has_air(const FitContext& c) {
+  const auto& d = regions::FrameContext::from(c.frame).description;  // bad input is diagnosed later
+  return d && d->scene3 && !d->scene3->densities.empty();
+}
 bool opaque_fits(const FitContext& c) {
   if (!raster_step::fits(c)) return false;
   if (frame(c.frame).pictures) return c.within("cards read as pictures", 1, 0);

@@ -43,6 +43,18 @@ double rms(const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& 
   return std::sqrt(sum / double(a.size()));
 }
 
+TEST(ShutterGpu, DISABLED_EachPipeline) {
+  PLD_GPU_OPEN(dev, tk::options());
+  const auto reg = registry(false, true, false, 64, true);
+  for (const char* id : {"shutter.lookup", "shutter.lookup.opaque"})
+    for (const auto& p : reg->implementation(kShutter, id)->exec.pipelines)
+      std::visit([&](const auto& d) {
+        std::printf("%s %s\n", id, d.label.c_str()), std::fflush(stdout);
+        if constexpr (std::is_same_v<std::decay_t<decltype(d)>, gpu::ComputePipelineDesc>) dev->computePipeline(d);
+        else dev->renderPipeline(d);
+      }, p);
+}
+
 TEST(ShutterGpu, WhatStandsStillIsAsInAFrameOfOneStep) {
   PLD_GPU_OPEN(dev, tk::options());
   if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "registered for VulkanCore alone";

@@ -750,8 +750,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
     case ClearOver: c.list.fill(c.pass, 0, c.sizes.slots[Over], 0); return;
     case ClearKinds: c.list.fill(c.pass, 0, c.sizes.slots[Kinds], 0); return;
     case ClearQueue:
-      c.list.fill(c.pass, 0, 16 * kKinds, 0);
-      if (airy(c.frame)) c.list.fill(c.pass, c.sizes.slots[Queue] / 2, 16 * kKinds, 0);
+      c.list.fill(c.pass, 0, (airy(c.frame) ? 2 : 1) * 16 * kKinds, 0);
       return;
     case ClearOpened: c.list.fill(c.pass, 0, 32, 0); return;
     case ClearHidden:
@@ -903,12 +902,14 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
         e->dispatchIndirect(c.pipelines[(glassy ? CsOverGlass : CsOver) + (one ? CsOne : 0)], &p, sizeof p, use(SlotRef::own(varied_slot(member))), 0);
         break;
       }
-      for (U k = 0; k < (glassy ? kShades : kShades - 1); ++k)
-        e->dispatchIndirect(all[CsStill + k + (one ? CsOne : 0)], &p, sizeof p, use(SlotRef::own(Queue)), 16 * k);
-      if (!air) break;
-      p.queue += c.sizes.slots[Queue] / 2;
-      for (U k = 0; k < (glassy ? kShades : kShades - 1); ++k)
-        e->dispatchIndirect(c.pipelines[CsStill + k + (one ? CsOne : 0)], &p, sizeof p, use(SlotRef::own(Queue)), c.sizes.slots[Queue] / 2 + 16 * k);
+      // With air, twice as many arguments stand before the tiles, and the tiles that ask the air after the others.
+      if (air) p.queue += 16 * kKinds;
+      for (const bool asks : {false, true}) {
+        if (asks && !air) break;
+        if (asks) p.queue += Address(4) * kKinds * n;
+        for (U k = 0; k < (glassy ? kShades : kShades - 1); ++k)
+          e->dispatchIndirect(all[(asks ? air : 0) + CsStill + k + (one ? CsOne : 0)], &p, sizeof p, use(SlotRef::own(Queue)), 16 * (k + (asks ? kKinds : 0)));
+      }
       break;
     default: break;
   }

@@ -222,7 +222,8 @@ static const uint STILL = 0u, PLAIN = 1u, GENERAL = 2u, GLASS = 3u;
 #ifdef SHUTTER_AIR
 // The frame's air over the whole shutter lies behind the parameters. Of a tile where what lies in it goes by, or where
 // surfaces go by before or behind it, five bits say how often in the shutter a pixel asks; such tiles have queues of their
-// own, behind the others'.
+// own: first all arguments, then all tiles, each of the others' and then theirs. A picture's kernel gets the queue from
+// kQueueHead before its tiles.
 AirHead* theAir() { return (AirHead*)(g.p + 1); }
 static const uint kAsks = 21u;
 uint asksOf(uint tile) { return g.kinds[tile] >> kAsks & 31u; }
@@ -236,14 +237,13 @@ uint asksFor(uint tile, float longest) {
 [numthreads(64, 1, 1)]
 void csKinds(uint3 id : SV_DispatchThreadID) {
     const uint tile = id.x;
-    uint* queue = g.queue;
 #ifdef SHUTTER_AIR
-    uint* queueInAir = queue + kQueueHead + kKinds * tileCount();
-    if (tile == 0u)
-        for (uint k = 0; k < kKinds; ++k) { queueInAir[4u * k + 1u] = 1u; queueInAir[4u * k + 2u] = 1u; }
+    const uint kQueues = 2u * kKinds;
+#else
+    const uint kQueues = kKinds;
 #endif
     if (tile == 0u)
-        for (uint k = 0; k < kKinds; ++k) { queue[4u * k + 1u] = 1u; queue[4u * k + 2u] = 1u; }
+        for (uint k = 0; k < kQueues; ++k) { g.queue[4u * k + 1u] = 1u; g.queue[4u * k + 2u] = 1u; }
     if (tile >= tileCount()) return;
     const int2 lo = int2(tile % g.p->tiles.x, tile / g.p->tiles.x) * int(kTile), hi = lo + int(kTile), margin = int2(g.p->margin);
     if (any(hi <= margin) || any(lo >= int2(g.p->size) - margin)) return;  // nothing of the picture
@@ -271,13 +271,15 @@ void csKinds(uint3 id : SV_DispatchThreadID) {
 #ifdef SHUTTER_AIR
     const uint asks = asksFor(tile, longest[0] + longest[1]);
     code |= asks << kAsks;
-    if (asks != 0u) queue = queueInAir;
 #endif
     g.kinds[tile] = code;
-    const uint kind = still && !see ? STILL : plain ? PLAIN : see ? GLASS : GENERAL;
+    uint kind = still && !see ? STILL : plain ? PLAIN : see ? GLASS : GENERAL;
+#ifdef SHUTTER_AIR
+    if (asks != 0u) kind += kKinds;
+#endif
     uint at;
-    InterlockedAdd(queue[4u * kind], 1u, at);
-    queue[kQueueHead + kind * tileCount() + at] = tile;
+    InterlockedAdd(g.queue[4u * kind], 1u, at);
+    g.queue[4u * kQueues + kind * tileCount() + at] = tile;
 }
 
 // ---------------------------------------------------------------- the layer under the nearest surfaces

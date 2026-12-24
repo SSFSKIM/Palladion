@@ -61,10 +61,10 @@ std::shared_ptr<const scene::FrameDescription> describe(const Meshes& meshes, co
   scene::View v;
   v.background = kBackground;
   v.frame_size = {8.f * float(s.width) / float(s.height), 8.f};
-  v.look = schema::Look::Vivid;
+  if (std::ranges::any_of(s.air, [](const auto& a) { return a.domain == kScene; })) v.look = schema::Look::Vivid;
   v.exposure_ev100 = float(-std::log2(1.2));  // a radiance of one is one
   v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -float(kEye), 1}, s.ortho ? schema::Projection::Orthographic : schema::Projection::Perspective,
-                     float(kFov), float(kOrtho), .1f, float(kFar)});
+                     s.ortho ? 0 : float(kFov), s.ortho ? float(kOrtho) : 0, .1f, float(kFar)});
   b.view(v);
   for (const Cube& c : s.cubes) {
     scene::Draw3 d;
