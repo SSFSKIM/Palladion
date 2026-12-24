@@ -353,7 +353,22 @@ PlaneStrips plane_strips(const scene::PictureContent& content, const PlaneMap& m
       if (!(part > 0)) continue;
       const double there = std::sqrt(std::max(from, .5) * to);
       const int level = std::clamp(int(std::ceil(std::log2(2 * deep / (there * there * depth)))), 0, kLevels);
-      covered[size_t(k)][size_t(level)] += part / (to - from) * std::min(1., broad * there / lateral / wide);
+      double share = part / (to - from) * std::min(1., broad * there / lateral / wide);
+      if (nearest <= from && farthest >= to) {  // it goes through all of these rows, maybe aslant: so much of some of them
+        share = 0;
+        for (const double row : {.125, .375, .625, .875}) {
+          const double d = out.side * (from + row * (to - from));
+          double in = 0, until = 1;
+          for (size_t a = 0; a < 2; ++a) {
+            const double p = back[over][a] / down + left[a] / d, q = (right[a] - left[a]) / d;
+            const double u = (b[a] - p) / q, v = (b[2 + a] - p) / q;
+            if (q != 0) in = std::max(in, std::min(u, v)), until = std::min(until, std::max(u, v));
+            else if (p < b[a] || p > b[2 + a]) until = 0;
+          }
+          share += .25 * std::max(0., until - in);
+        }
+      }
+      covered[size_t(k)][size_t(level)] += share;
     }
   }
   constexpr double kEnough = .15;
