@@ -14,7 +14,7 @@ import palladion.gpu.bump;
 struct MotionPush {
     DrawMotion* draws;
     uint2 size;
-    float scale;  // of the way between the two ends, where the later one is short of the interval's
+    float scale;  // of the way between the two ends, which are inside the interval's
     float tolerance;  // px between motions that count as one
     List* own;        // the tile's list, row after row; csUnder's: the tiles it resolves, a word each
     uint* heads;      // csMotionGlass': the transparent surfaces' lists and their lengths, for `target` px, then the tickets

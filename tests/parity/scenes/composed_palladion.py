@@ -364,8 +364,5 @@ SCENES = {f.__name__: f for f in (
 # has no name to check yet, so its scene is never reported owed: V10 reads those again by
 # hand at each rerun. Nothing is written around a missing name.
 WAITS = {
-    "ShortMemberInAPlay": ("Scene(frame_clock)",),
-    "FractionalPlayAndWaits": ("Scene(frame_clock)", "<V5.M5: a time-step updater and its zero step>"),
     "ElapsedTimeUpdaters": ("<V5.M5: a time-step updater>",),
-    "TimeStepAcrossPlays": ("Scene(frame_clock)", "<V5.M5: a time-step updater and its zero step>"),
 }

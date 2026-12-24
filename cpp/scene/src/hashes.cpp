@@ -34,7 +34,7 @@ void draw2_parts(Encoder& e, const Draw2& d) {
       e.f32s(d.transform);
       break;
   }
-  e.u8(std::uint8_t(d.fill_rule));
+  e.u8(rule_byte(d));
   e.present(d.stroke.has_value());
   if (d.stroke) {
     if (d.place == Place::InView)
@@ -55,6 +55,9 @@ void draw2_parts(Encoder& e, const Draw2& d) {
     e.hash(u.soft ? u.soft->hash : u.image).u8(picture_byte(u)).raw(u.place.data(), sizeof u.place);
     if (u.kept != 0) e.f32(u.kept);
   }
+  if (d.field) e.hash(d.field->hash);
+  if (d.form) e.hash(d.form->hash);
+  if (d.rest) e.hash(d.rest->hash);
 }
 
 void groups_parts(Encoder& e, std::span<const DrawGroup> groups) {

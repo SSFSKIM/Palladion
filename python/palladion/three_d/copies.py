@@ -7,13 +7,13 @@ import numpy as np
 from palladion.core import Copies as CopiesNode
 from palladion.core import Group
 from palladion.expr import call_site
+from palladion.mobject.frame import add
 from palladion.mobject.handle import Mobject, is_view
 from palladion.mobject.membership import to_scene
 from palladion.mobject.owner import Owner
 from palladion.mobject.values import point
 from palladion.rows import Row, Rows, of_a_row
 
-from .placing import add
 
 _WORDS = {"place": ({"place"}, (3,), "a point a row"), "turn": ({"turn"}, (4,), "an angle about z, or quaternion(angle, axis)"),
           "size": ({"number"}, (1, 3), "one number a row, or one along each axis"),

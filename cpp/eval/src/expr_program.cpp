@@ -144,6 +144,75 @@ std::optional<Program> Program::compile(const Graph& graph, std::span<const std:
 
 // ------------------------------------------------------------------ evaluation
 
+Program::Split Program::split() const {
+  Split out{*this, *this};
+  // What reads a parameter, itself or through its operands (a loop's include its updates).
+  std::vector<char> varies(nodes_.size(), 0);
+  for (std::uint32_t i = 0; i < nodes_.size(); ++i) {
+    const Node& n = nodes_[i];
+    varies[i] = n.op == ExprOp::Param;
+    for (std::uint32_t k = 0; k < n.count; ++k) varies[i] |= varies[operands_[n.first + k]];
+  }
+  // From the outputs down to the first nodes on each way that read none, outside every loop.
+  std::vector<char> in_line(nodes_.size(), 0), in_instant(nodes_.size(), 0);
+  std::vector<std::uint32_t> stack(outputs_.begin(), outputs_.end()), ends;
+  while (!stack.empty()) {
+    const std::uint32_t x = stack.back();
+    stack.pop_back();
+    if (in_line[x]) continue;
+    in_line[x] = 1;
+    const Node& n = nodes_[x];
+    if (n.free || varies[x]) stack.insert(stack.end(), operands_.begin() + n.first, operands_.begin() + n.first + n.count);
+    else if (n.op != ExprOp::Const) ends.push_back(x);
+  }
+  std::sort(ends.begin(), ends.end());
+  for (std::uint32_t j = 0; j < ends.size(); ++j) {
+    Node& n = out.line.nodes_[ends[j]];
+    n.op = ExprOp::Read, n.index = j, n.count = 0, n.table = nullptr;
+  }
+  stack = ends;
+  while (!stack.empty()) {
+    const std::uint32_t x = stack.back();
+    stack.pop_back();
+    if (in_instant[x]) continue;
+    in_instant[x] = 1;
+    const Node& n = nodes_[x];
+    stack.insert(stack.end(), operands_.begin() + n.first, operands_.begin() + n.first + n.count);
+  }
+  out.instant.outputs_ = std::move(ends);
+  out.instant.param_count_ = 0;
+  out.line.keep(in_line);
+  out.instant.keep(in_instant);
+  return out;
+}
+
+void Program::keep(std::span<const char> kept) {
+  std::vector<std::uint32_t> at(nodes_.size(), kNone), operands;
+  std::vector<std::vector<std::uint32_t>> bodies;
+  std::vector<Node> nodes;
+  for (std::uint32_t i = 0; i < nodes_.size(); ++i) {
+    if (!kept[i]) continue;
+    at[i] = std::uint32_t(nodes.size());
+    Node n = nodes_[i];
+    const std::uint32_t first = std::uint32_t(operands.size());
+    for (std::uint32_t k = 0; k < n.count; ++k) operands.push_back(at[operands_[n.first + k]]);
+    n.first = first;
+    if (n.op == ExprOp::Loop) {
+      bodies.push_back(std::move(bodies_[n.body]));
+      n.body = std::uint32_t(bodies.size() - 1);
+    }
+    nodes.push_back(n);
+  }
+  const auto move_to = [&](std::vector<std::uint32_t>& list) {
+    std::erase_if(list, [&](std::uint32_t i) { return at[i] == kNone; });
+    for (std::uint32_t& i : list) i = at[i];
+  };
+  move_to(top_), move_to(outputs_);
+  for (std::vector<std::uint32_t>& body : bodies) move_to(body);
+  nodes_ = std::move(nodes), operands_ = std::move(operands), bodies_ = std::move(bodies);
+  loops_ = std::uint32_t(bodies_.size());
+}
+
 namespace {
 
 struct ValueD {

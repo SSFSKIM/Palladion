@@ -8,6 +8,7 @@
 #include <cstring>
 
 #include "palladion/graph/exec.h"
+#include "palladion/graph/today.h"
 #include "palladion/render/regions/context.h"
 #include "palladion/render/view3d/raster_step.h"
 #include "palladion/render/view3d/shutter.h"
@@ -123,16 +124,20 @@ bool display_glass(const void* frame);
 bool changes(const scene::Draw3&);
 std::uint64_t changing_shapes(const scene::Scene3&);  // how many do
 
-// A view in the middle of its half of the shutter. Step s opens at s / steps, so the shutter's end lies one past the last
-// step: what moves goes on for that long as it went since the middle.
+// A view's half of the shutter. Step s stands at (s + 1/2) / steps, so with a multiple of four of them none is in the
+// middle of a half: the first view takes the one after it and the second the one before, as far from the shutter's middle
+// (graph::view_step).
+// The half's first and last steps are half a step inside its ends: what moves goes on to them as it went between the two.
 struct Part {
   U step, from, to;
   float scale, at, begin, end;
+  // The longer of its ways from its instant to its half's ends, of the whole half.
+  float reach() const { return std::max(at - begin, end - at) / (end - begin); }
 };
 inline Part part(U view, U steps) {
-  const U half = steps / 2;
-  return {view * half + half / 2, view * half, view ? steps - 1 : half, view ? float(half) / float(half - 1) : 1.f,
-          float(2 * view + 1) / 4, float(view) / 2, float(view + 1) / 2};
+  const U half = steps / 2, step = graph::view_step(view, steps);
+  return {step, view * half, view * half + half - 1, float(half) / float(half - 1),
+          (float(step) + .5f) / float(steps), float(view) / 2, float(view + 1) / 2};
 }
 // A step's camera; and what draw_code.slang's depths of it are made with: of a range that begins at the eye, as fine as
 // one 10,000 times as long as it is far away.

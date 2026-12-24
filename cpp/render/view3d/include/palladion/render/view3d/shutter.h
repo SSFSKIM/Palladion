@@ -6,7 +6,7 @@
 //                    engine.view3d; the steps that the description has. It reads the scene's surfaces given as a formula
 //                    and one overlay that holds through the shutter, or none, or one for each step.
 //
-// The two views are the node's own: it draws each in the middle of its half of the shutter, with a margin round the frame
+// The two views are the node's own: it draws each in the middle of its half of the shutter, or a sixteenth beside it where eight steps are described, with a margin round the frame
 // for what comes into it, and beside the light keeps each pixel's motion and depth. The first view sorts the frame's tiles:
 //
 //   - Nothing that a tile can show within the shutter moves by an eighth of a pixel: it is the first view's, its samples
@@ -22,7 +22,7 @@
 // behind a cube that passes, the first view is drawn once more, in their tiles alone, without each pixel's nearest object.
 // One case stays wrong: what comes out from behind something still and shows only before the first view's instant or after
 // the second's, where both have the background. No pixel there knows of it, and that much of it, at most as wide as a
-// quarter of its motion, is missing for one frame.
+// quarter of its motion (5/16 where the frame is described at eight steps), is missing for one frame.
 //
 // An overlay that moves or changes has as many steps as the description, and at a pixel where they differ each lies over the
 // light looked up for its own part of the shutter, steps in a row that are alike as one run (regions/compose_step.slang's

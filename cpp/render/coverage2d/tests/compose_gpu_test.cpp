@@ -23,6 +23,7 @@
 #include "draws_file.h"
 #include "groups_fixture.h"
 #include "kept_scenes.h"
+#include "layers2d_fixture.h"
 #include "node_fixture.h"
 #include "paint_scenes.h"
 #include "palladion/gpu/testkit.h"
@@ -438,6 +439,58 @@ TEST(CoverageCompose, TheResidentPicturesGiveTheSameBytes) {
     EXPECT_GT(diff.frames, 20u);
     EXPECT_GT(ranges, 20u);
     EXPECT_EQ(diff.all(), 0u) << diff.first;
+  }
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
+// Many pictures of many sizes by one node, each as the CPU draws it alone: by the front passes, where they take all of the
+// pictures, and by the CPU's records.
+TEST(CoverageCompose, TheLayersPicturesAreTheCpus) {
+  PLD_GPU_OPEN(d, tk::options());
+  PLD_GPU_COMPARES_KERNEL_BYTES(*d);
+  std::vector<Input> all = made();
+  std::erase_if(all, [](const Input& in) { return in.steps != 1 || in.frame->overlay.size() != 1 || !in.frame->overlay[0] || in.size.width > 1920; });
+  for (const bool front : {true, false}) {
+    test::PicturesWorld world(*d, front ? fronted() : records());
+    std::map<std::string, size_t> by;
+    size_t pictures = 0, parts = 0, wrong = 0;
+    std::string first;
+    for (size_t at = 0; at < all.size(); at += 7) {
+      const std::span<const Input> some = std::span(all).subspan(at, std::min<size_t>(7, all.size() - at));
+      std::vector<LayerPicture> list;
+      for (const Input& in : some) list.push_back({in.frame->overlay[0], in.size.width, in.size.height, float(in.size.width) / in.frame->view->frame_size[0]});
+      const regions::ResourceFn any = [&](const ir::Hash& h) {
+        for (const Input& in : some)
+          try {
+            if (const auto found = in.resources(h); !found.empty()) return found;
+          } catch (const std::exception&) {
+          }
+        return std::span<const uint8_t>{};
+      };
+      const auto store = std::make_shared<LayerStore>();
+      const auto drawn = DrawnLayers::make(list, any, store->cells());
+      const auto got = test::run_pictures(world, drawn, any, store);
+      ASSERT_EQ(got.error, "") << some[0].name;
+      ++by[got.member], parts += drawn->names().size();
+      for (size_t i = 0; i < list.size(); ++i, ++pictures) {
+        const auto have = got.picture(drawn->pictures()[i]);
+        ASSERT_EQ(have.size(), got.want[i].size());
+        const auto* a = reinterpret_cast<const uint32_t*>(have.data());
+        const auto* b = reinterpret_cast<const uint32_t*>(got.want[i].data());
+        size_t off = 0;
+        for (size_t k = 0; k < 4 * have.size(); ++k) off += !rounds_alike(a[k], b[k]);
+        if (off && first.empty()) first = some[i].name + ": " + std::to_string(off) + " words";
+        wrong += off;
+      }
+    }
+    std::printf("{\"arm\": \"layers2d %s\", \"pictures\": %zu, \"layer_parts\": %zu, \"words\": %zu", front ? "front" : "records", pictures, parts, wrong);
+    for (const auto& [name, n] : by) std::printf(", \"%s\": %zu", name.c_str(), n);
+    std::printf("}\n");
+    EXPECT_EQ(wrong, 0u) << first;
+    EXPECT_GT(pictures, 60u);
+    EXPECT_GT(parts, 0u);
+    EXPECT_GT(by["coverage2d.layers.records"], 0u);
+    if (front && d->deviceClass() == gpu::DeviceClass::VulkanCore) EXPECT_GT(by["coverage2d.layers.groups"], 10u);
   }
   EXPECT_TRUE(tk::noErrors(*d));
 }

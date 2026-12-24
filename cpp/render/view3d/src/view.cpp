@@ -226,11 +226,15 @@ std::shared_ptr<const Residence> DrawSets::of(const scene::Scene3& s, std::uint3
   std::vector<std::uint64_t> serials;
   serials.reserve(s.runs.size());
   for (const auto& p : s.runs) serials.push_back(still(*p.run));
-  // What a second frame reads goes to the device: the chunks, and the runs that both have.
-  bool asks = false;
-  for (std::size_t r = 0; found && r < serials.size() && !asks; ++r)
-    asks = serials[r] && serials[r] == found->serials[r] && (found->residence->runs.empty() || found->residence->runs[r].serial != serials[r]);
-  asks |= found && found->residence->chunks == Residence::kNowhere && !found->residence->set->chunks.empty();
+  // What a second frame reads goes to the device, the chunks and the runs that both have, once that is worth a set of its own.
+  std::uint64_t unkept = 0;
+  if (found) {
+    if (found->residence->chunks == Residence::kNowhere) unkept += found->residence->set->chunks.size() * sizeof(abi::Chunk);
+    for (std::size_t r = 0; r < serials.size(); ++r)
+      if (serials[r] && serials[r] == found->serials[r] && (found->residence->runs.empty() || found->residence->runs[r].serial != serials[r]))
+        unkept += s.runs[r].run->draws.size() * (sizeof(abi::Look) + sizeof(abi::Place));
+  }
+  const bool asks = unkept >= kWorthKeeping;
   if (found && !asks && found == kept.back() && found->serials == serials) return found->residence;
 
   auto now = std::make_shared<Kept>();
