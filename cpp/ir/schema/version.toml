@@ -54,4 +54,4 @@
 #     A formula reads one (ExprOp.Field).
 # 60: footage: Footage, ImagePaint.footage, a shader's texture that is one, SampleTime of it.
 version = 60
-fingerprint = "6c8709a0c491704582a24a99b2149a9eb888c762a5d27fcfef538ede2dbd3df9"
+fingerprint = "663509df37fa862082e00699c4327f51d2c37756285070ee51525df658f3da4d"

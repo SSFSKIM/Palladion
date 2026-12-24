@@ -95,7 +95,7 @@ pld_test(pld_media_assembly_test SOURCES tests/captions_test.cpp tests/loudness_
 target_compile_definitions(pld_media_assembly_test PRIVATE
   PLD_HEVC_REPEATS_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/hevc_repeats")
 
-pld_test(pld_media_clip_test SOURCES tests/clip_test.cpp tests/conform_test.cpp tests/placed_clip_test.cpp
+pld_test(pld_media_clip_test SOURCES tests/clip_test.cpp tests/conform_test.cpp tests/placed_clip_test.cpp tests/footage_test.cpp
   DEPS pld_media_clip)
 target_compile_definitions(pld_media_clip_test PRIVATE PLD_MEDIA_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
 

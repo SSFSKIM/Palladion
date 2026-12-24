@@ -237,6 +237,31 @@ struct Package : Scene {
     k.Set(std::move(p));
     return add(std::move(k), parent, "ImagePaint");
   }
+  /// A Footage of a file of 120 frames at 30 a second, 64 by 36, and an ImagePaint that shows node `of`.
+  std::uint32_t footage(std::uint32_t parent = 0, std::function<void(S::FootageT&)> with = {}) {
+    S::FootageT f;
+    f.file = std::make_unique<S::ClipFileT>();
+    f.file->blob = std::uint32_t(pkg->blobs.size());
+    f.file->frames = 120, f.file->rate = std::make_unique<S::Rational>(30, 1), f.file->width = 64, f.file->height = 36;
+    f.file->primaries = 1, f.file->transfer = 1, f.file->matrix = 1;
+    std::array<std::uint8_t, 32> bytes;
+    bytes.fill(std::uint8_t(pkg->blobs.size() + 1));
+    auto blob = std::make_unique<S::BlobT>();
+    blob->digest = std::make_unique<S::BlobDigest>(S::BlobHashAlgorithm::Sha256, flatbuffers::span<const std::uint8_t, 32>(bytes));
+    blob->role = "footage";
+    pkg->blobs.push_back(std::move(blob));
+    if (with) with(f);
+    S::NodeKindUnion k;
+    k.Set(std::move(f));
+    return add(std::move(k), parent, "Footage");
+  }
+  std::uint32_t video_paint(std::uint32_t of, std::uint32_t parent = 0) {
+    S::ImagePaintT p;
+    p.footage = of;
+    S::NodeKindUnion k;
+    k.Set(std::move(p));
+    return add(std::move(k), parent, "ImagePaint");
+  }
   /// A FieldPaint of `stops`, `size` wide and high, and a FieldSet of it (package.fbs).
   std::uint32_t field_paint(std::uint32_t stops, std::array<double, 2> size, std::uint32_t parent = 0) {
     S::FieldPaintT p;

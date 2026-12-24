@@ -868,10 +868,12 @@ bool Preparer::node(std::uint32_t i) {
       return invalid(node_name(i) + ": it has no file to show, or a clip without a time", std::int32_t(i));
     made->clip = *clip;
     made->own_clock = clip->clip != nullptr;
-    for (std::uint32_t k = 0; k < size_of(n.properties()); ++k) made->own_clock = made->own_clock && n.properties()->Get(k)->id() != S::PropertyId::SampleTime;
+    if (n.properties())
+      for (const S::Property* x : *n.properties()) made->own_clock = made->own_clock && x->id() != S::PropertyId::SampleTime;
     if (made->own_clock) {
       made->from = e_.grid.frame_start(clip->first), made->until = e_.grid.frame_start(clip->first + std::max<std::int64_t>(clip->cadence.slot, 1));
       p.base.set(std::size_t(S::PropertyId::SampleTime)).time = true;
+      e_.active[std::size_t(S::PropertyId::SampleTime)] = true;  // stated nowhere, and it moves
     }
     p.footage = std::move(made);
   }
