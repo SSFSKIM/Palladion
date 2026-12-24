@@ -35,10 +35,17 @@ Bytes places_at(const CardPictures& p) { return (depths_at(p) + p.cards.size() *
 std::vector<graph::SlotTemplate> slots() {
   const auto texture = [](const char* role, gpu::Format format) { return graph::SlotTemplate{role, gpu::SlotKind::Texture, gpu::Memory::Scratch, format, gpu::kTexSampled | gpu::kTexStorage}; };
   std::vector<graph::SlotTemplate> out{{"cards", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"cards.addresses"}, {"cards.bins"}, {"cards.tiles"}, {"cards.light"}, {"cards.spans"}};
-  for (int v = 0; v < 2; ++v) out.push_back(texture("cards.ranks", gpu::Format::R32Uint)), out.push_back(texture("cards.front", gpu::Format::RGBA16Float));
+  for (int v = 0; v < 2; ++v) {
+    out.push_back(texture("cards.ranks", gpu::Format::R32Uint));
+    if (v) out.back().usage |= gpu::kTexColorTarget;  // cleared as one: the second view is drawn in some tiles
+    out.push_back(texture("cards.front", gpu::Format::RGBA16Float));
+  }
   out.push_back(texture("cards.ranks.under", gpu::Format::R32Uint));
+  out.push_back({"cards.table", gpu::SlotKind::Bytes, gpu::Memory::Stream});
   return out;
 }
+
+U rank_of_nothing(const CardPictures& p) { return U(p.cards.size()) << 11 | U(p.cards.size()); }  // moment_cards.slang's kRankBits
 
 Bytes bin_bytes(const CardPictures& p, const Shape& s) {
   const U n = words(p);
@@ -49,6 +56,7 @@ void sizes(const CardPictures& p, const Shape& s, U base, graph::Sizes& to) {
   to.slots.resize(base + kSlots), to.extents.resize(base + kSlots, {0, 0});
   to.slots[base + Stream] = places_at(p) + p.words.size() * sizeof(U);
   to.slots[base + Ref] = kRefBytes + p.products() * sizeof(Bytes);
+  to.slots[base + Table] = to.slots[base + Ref];
   to.slots[base + Bins] = bin_bytes(p, s);
   to.slots[base + Tiles] = Bytes(2 * s.tiles() + 4) * sizeof(U);
   to.slots[base + Light] = Bytes(s.width) * s.height * 16;
@@ -86,16 +94,15 @@ std::vector<gpu::ComputePipelineDesc> pipelines() {
   return out;
 }
 
-void record_addresses(gpu::PassEncoder& e, gpu::Pipeline* pipeline, const CardPictures& p, const Shape& s, std::span<const Bytes> at, std::span<const Bytes> products, std::span<const float> range) {
+void record_addresses(gpu::PassEncoder& e, gpu::Pipeline* pipeline, const graph::TableRow& row, const CardPictures& p, const Shape& s, std::span<const Bytes> at, std::span<const Bytes> products, std::span<const float> range) {
   std::vector<Bytes> all{at[Stream], at[Ref] + kRefBytes, at[Stream] + places_at(p), at[Stream] + depths_at(p), at[Bins], at[Tiles], at[Light], at[Spans]};
   const auto pair = [&](U a, U b) { all.push_back(a | Bytes(b) << 32); };
   pair(s.width, s.height), pair(U(p.cards.size()), words(p)), pair(std::bit_cast<U>(range[0]), std::bit_cast<U>(range[1])), pair(0, 0);
   all.insert(all.end(), products.begin(), products.end());
-  for (std::size_t first = 0; first < all.size(); first += abi::kAddresses) {
-    abi::Addresses push{at[Ref], U(first), U(std::min<std::size_t>(abi::kAddresses, all.size() - first)), {}};
-    std::copy_n(all.begin() + std::ptrdiff_t(first), push.count, push.at);
-    e.dispatch(pipeline, &push, sizeof push, 1);
-  }
+  if (row.bytes.empty()) return;  // the recording has stopped
+  std::memcpy(row.bytes.data(), all.data(), all.size() * sizeof(Bytes));
+  const abi::Addresses push{row.address, at[Ref], U(all.size()), 0};
+  e.dispatch(pipeline, &push, sizeof push, (push.words + abi::kAddressWords - 1) / abi::kAddressWords);
 }
 
 void record_bins(gpu::PassEncoder& e, gpu::Pipeline* pipeline, const CardPictures& p, Bytes ref) {
