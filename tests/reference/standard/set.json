@@ -87,6 +87,24 @@
   },
   "paint_paper": {
    "script": "tests/reference/standard/scenes/paper.py"
+  },
+  "target_landscape": {
+   "script": "tests/reference/standard/scenes/svg.py",
+   "env": {
+    "SVG": "~/.local/share/palladion-illustration-target/svg/1-landscape-target.svg"
+   }
+  },
+  "target_cell": {
+   "script": "tests/reference/standard/scenes/svg.py",
+   "env": {
+    "SVG": "~/.local/share/palladion-illustration-target/svg/2-cell-target.svg"
+   }
+  },
+  "target_calculus": {
+   "script": "tests/reference/standard/scenes/svg.py",
+   "env": {
+    "SVG": "~/.local/share/palladion-illustration-target/svg/3-calculus-target.svg"
+   }
   }
  }
 }

@@ -57,7 +57,7 @@ def scene(name, about, out, sizes, tool, env, fill):
         row = json.loads(record.read_text())
     else:
         directory.mkdir(parents=True, exist_ok=True)
-        done = subprocess.run([sys.executable, *(("-c", FILLED) if fill else ()), ROOT / about["script"], "--build", "--out", directory / "build"], env=env, cwd=ROOT,
+        done = subprocess.run([sys.executable, *(("-c", FILLED) if fill else ()), ROOT / about["script"], "--build", "--out", directory / "build"], env=env | about.get("env", {}), cwd=ROOT,
                               capture_output=True, text=True)
         row = {"script": about["script"]}
         if done.returncode:
