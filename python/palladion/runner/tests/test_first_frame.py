@@ -27,8 +27,8 @@ from palladion import *
 s = Scene(fps=10)
 a = Square()
 s.add(a)
-s.play(a.animate.shift(RIGHT))
 """
+PLAY = "s.play(a.animate.shift(RIGHT))\n"
 TAIL = "s.wait(1)\npalladion.run(s)\n"
 
 
@@ -38,9 +38,9 @@ def run(monkeypatch, tmp_path):
     rt = Path(tempfile.mkdtemp(prefix="pldff-", dir="/tmp"))
     monkeypatch.setenv("PALLADION_RUNTIME_DIR", str(rt))
 
-    def go(body: str, *args, script: str = ""):
+    def go(body: str, *args, script: str = "", before: str = ""):  # `before`: what comes before the first play
         out = tmp_path / ("at" if args else "plain")
-        (tmp_path / "scene.py").write_text(script or HEAD + body + TAIL)
+        (tmp_path / "scene.py").write_text(script or HEAD + before + PLAY + body + TAIL)
         p = subprocess.run([sys.executable, str(RUN), str(tmp_path / "scene.py"), "--build", "--out", str(out), *args],
                            capture_output=True, text=True,
                            env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[3])})
@@ -68,6 +68,41 @@ def test_the_copy_draws_the_frame_and_the_package_is_the_same(run) -> None:
     assert [j["job"] for j in report["jobs"]] == ["build", "frame"]  # as where the whole scene's was drawn
     plain = run("")
     assert plain[0] == 0 and "first_frame" not in plain[1] and plain[5] == package
+
+
+def test_the_frame_is_drawn_while_the_script_runs(run) -> None:
+    """The script goes on only once its frame is there; the frame before the last play's is the script's end's."""
+    waits = """import os, time
+from pathlib import Path
+picture = Path(sys.argv[sys.argv.index("--out") + 1]) / "scene.frame.png"
+end = time.monotonic() + 60
+while not picture.exists() and time.monotonic() < end:
+    time.sleep(.01)
+print("there" if picture.exists() else "not there")
+"""
+    status, report, drawn, said, printed, package = run(waits + "a.set_color(RED)\ns.play(FadeOut(a))\n", *AT)
+    assert status == 0 and printed == "there\n", said
+    assert [who for who, _ in drawn] == ["False"] and said.count("palladion: frame") == 1
+    assert report["first_frame"]["plays"] == 1 and report["first_frame"]["same"] is True
+    assert run("a.set_color(RED)\ns.play(FadeOut(a))\n")[5] == package
+
+
+def test_a_frame_that_the_rest_of_the_script_changes_is_drawn_again(run) -> None:
+    status, report, drawn, said, *_ = run("Scene.wait(s, 1); a.node.opacity = .5\n", *AT)
+    assert status == 0, said
+    assert [who for who, _ in drawn] == ["False", "True"] and drawn[0][1] != drawn[1][1]
+    assert report["first_frame"]["same"] is False and "the script goes on to change this frame" in said
+
+
+@pytest.mark.parametrize("before", [
+    "Scene()\n",  # which of them is run is not known yet
+    "Film = None\n",  # `--at` may be the film's time
+    "s.play(Wait(run_time=(0, None)))\n",  # what is played later may say how long this lasts
+])
+def test_a_script_that_has_to_end_first(run, before) -> None:
+    status, report, drawn, said, *_ = run("", *AT, before=before)
+    assert status == 0 and "plays" not in report["first_frame"] and report["first_frame"]["same"] is True, said
+    assert [who for who, _ in drawn] == ["False"]
 
 
 CORE = """import palladion
@@ -110,17 +145,18 @@ random.seed(3)
 s.play(a.animate(rate_func=rate).shift(UP))
 b = Dot(); fade = FadeIn(b); b.shift(UP); s.play(fade)
 """
-    at, plain = run(body, *AT), run(body)
+    at, plain = run(body, "--at", "1.5"), run(body)
     assert at[0] == plain[0] == 0, at[3]
+    assert at[1]["first_frame"]["plays"] == 2
     assert at[5] == plain[5] and at[4] == plain[4]
-    assert [x for x in at[3].splitlines() if x != "palladion: frame 5"] == plain[3].splitlines()
+    assert [x for x in at[3].splitlines() if not x.startswith("palladion: ")] == plain[3].splitlines()
     assert at[1].get("builder_diagnostics") == plain[1].get("builder_diagnostics")
 
 
 def test_a_first_picture_that_was_not_the_frame_is_replaced(run) -> None:
-    status, report, drawn, said, *_ = run("""real = Scene.to_wire
-Scene.to_wire = lambda self, *, at=None, **k: real(self, at=at and at + 1, **k)
-""", *AT)
+    status, report, drawn, said, *_ = run("", *AT, before="""real = Scene.to_wire
+Scene.to_wire = lambda self, *, at=None, **k: real(self, at=at and at + .3, **k)
+""")
     assert status == 0 and [who for who, _ in drawn] == ["False", "True"] and drawn[0][1] != drawn[1][1]
     assert report["first_frame"]["same"] is False and "drawing it again" in said
 
@@ -131,38 +167,38 @@ Scene.to_wire = lambda self, *, at=None, **k: real(self, at=at and at + 1, **k)
     ("import time; time.sleep(60)", "it was stopped"),
 ])
 def test_a_frame_the_copy_cannot_give_is_the_whole_builds(run, wrong, why) -> None:
-    status, report, drawn, said, *_ = run(f"""real = Scene.to_wire
+    status, report, drawn, said, *_ = run("", *AT, before=f"""real = Scene.to_wire
 def to_wire(self, *, at=None, **k):
     if at is not None:
         {wrong}
     return real(self, **k)
 Scene.to_wire = to_wire
-""", *AT)
+""")
     assert status == 0 and [who for who, _ in drawn] == ["True"], said
     assert report["first_frame"]["none"].startswith(why) and "only here" not in said
 
 
 def test_a_script_with_threads_is_not_copied(run) -> None:
-    status, report, drawn, *_ = run("""import threading
+    status, report, drawn, *_ = run("", *AT, before="""import threading
 threading.Thread(target=threading.Event().wait, daemon=True).start()
-""", *AT)
+""")
     assert status == 0 and [who for who, _ in drawn] == ["True"]
     assert report["first_frame"] == {"jobs": [], "none": "the script has threads"}
 
 
 def test_a_script_that_ignores_its_children(run) -> None:
-    status, report, drawn, said, *_ = run("import signal\nsignal.signal(signal.SIGCHLD, signal.SIG_IGN)\n", *AT)
+    status, report, drawn, said, *_ = run("", *AT, before="import signal\nsignal.signal(signal.SIGCHLD, signal.SIG_IGN)\n")
     assert status == 0 and [who for who, _ in drawn] == ["False"], (said, report["first_frame"])
     assert report["first_frame"]["same"] is True
 
 
 def test_a_script_with_many_files_open(run) -> None:
     """Whichever of the two draws it: the client itself does not take a socket above 1024."""
-    status, _, drawn, said, *_ = run("""import resource
+    status, _, drawn, said, *_ = run("", *AT, before="""import resource
 soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
 resource.setrlimit(resource.RLIMIT_NOFILE, (min(hard, 4096) if hard > 0 else 4096, hard))
 held = [open("/dev/null") for _ in range(1100)]
-""", *AT)
+""")
     assert status == 0 and len(drawn) == 1, said
 
 
@@ -175,7 +211,7 @@ def to_wire(self, *, at=None, **k):
         time.sleep(60)
     os.kill(os.getpid(), signal.SIGKILL)
 Scene.to_wire = to_wire
-""", *AT)
+""")
     assert status == -9 and not drawn and time.monotonic() - t0 < 30  # the pipe of its stderr closed: it is gone
 
 
