@@ -160,7 +160,8 @@ TEST(Lights, AnAutomaticFillFollowsTheLampsAndAStatedOneItsOwnColour) {
     Package s;
     stage(s);
     const auto sun = s.light(), n = s.light(0, K::Fill);
-    panel(s, 60);
+    const bool sided = mean[0] == 0.5;  // else the panel shines both ways, and is of none
+    light_of(s, panel(s, 60)).two_sided = !sided;
     s.base(sun, P::LightColor, constant({1, 0.5, 0}));
     s.base(sun, P::Illuminance, constant({8}));
     s.base(n, P::LightColor, constant({0.5, 0.25, 0.125}));
@@ -183,6 +184,14 @@ TEST(Lights, AnAutomaticFillFollowsTheLampsAndAStatedOneItsOwnColour) {
       for (std::size_t k = 0; k < 3; ++k) want[k] = 2 / std::numbers::pi * std::lerp(luminance(sent), sent[k], kFillHue);
     }
     for (std::size_t k = 0; k < 3; ++k) EXPECT_FLOAT_EQ(got[k], float(want[k]));
+    // More of it goes the way that the lamps' light does, by their share of all the light: 1.1404 of the sun, 3 of the panel.
+    const auto* lean = root(bytes).tier1()->fill()->lean();
+    ASSERT_EQ(lean != nullptr, automatic);
+    if (!automatic) continue;
+    const Floats way = of(*lean->Get(0));
+    EXPECT_EQ(way[0], 0);
+    EXPECT_EQ(way[1], 0);
+    EXPECT_FLOAT_EQ(way[2], float(-kFillLean * (sided ? 1 : 1.1404 / 4.1404)));
   }
 }
 

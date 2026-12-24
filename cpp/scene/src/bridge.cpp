@@ -246,11 +246,13 @@ class Reader {
     return r;
   }
 
-  std::optional<Within<Vec3>> fill(const S::FillLight& f) {
-    Within<Vec3> r;
+  std::optional<Within<FillValue>> fill(const S::FillLight& f) {
+    Within<FillValue> r;
     r.values.clear();
     if (f.values())
-      for (const S::Vec3f* v : *f.values()) r.values.push_back(vec(*v));
+      for (const S::Vec3f* v : *f.values()) r.values.push_back({vec(*v), {}});
+    if (const auto* lean = f.lean(); lean && lean->size() == r.values.size())  // else the validation refuses it
+      for (flatbuffers::uoffset_t i = 0; i < lean->size(); ++i) r.values[i].lean = vec(*lean->Get(i));
     if (!within(r, f.steps(), "tier1.fill")) return std::nullopt;
     return r;
   }
@@ -535,7 +537,9 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
     }
     if (!t->fill.dark()) {
       s.tier1->fill = std::make_unique<S::FillLightT>();
-      for (const Vec3& v : t->fill.values) s.tier1->fill->values.push_back(*vec3f(v));
+      for (const FillValue& v : t->fill.values) s.tier1->fill->values.push_back(*vec3f(v.color));
+      if (std::ranges::any_of(t->fill.values, [](const FillValue& v) { return v.lean != Vec3{}; }))
+        for (const FillValue& v : t->fill.values) s.tier1->fill->lean.push_back(*vec3f(v.lean));
       s.tier1->fill->steps = t->fill.steps;
     }
     for (const Draw3& r : t->draws) {

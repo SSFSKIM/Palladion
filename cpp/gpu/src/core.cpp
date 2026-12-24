@@ -1278,6 +1278,7 @@ public:
     Location location() const override { return {alloc.buffer, 0}; }
     TableIndex index() const override;
     uint64_t handle() const override;
+    uint64_t address() const override { return texture_ ? 0 : alloc.address; }
     bool publish() override;
     void retire() override;
     Serial uploadSerial() const override { return uploadSerial_.load(std::memory_order_acquire); }

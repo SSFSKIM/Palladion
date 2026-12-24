@@ -76,6 +76,9 @@ bool instance_transform(const scene::Mat4& m, float (&out)[12]) {
   return true;
 }
 
+// Whether a ray that meets it ends there, so that the device alone can cross it.
+bool solid(const scene::Draw3& d) { return !d.translucent && !scene::has_holes(d); }
+
 struct HashOfHash {
   std::size_t operator()(const ir::Hash& h) const {
     std::size_t out;
@@ -108,7 +111,7 @@ Alike alike(const std::vector<scene::Draw3>& draws, const std::function<std::siz
   std::vector<Seen> table(std::bit_ceil(2 * draws.size() + 2));
   for (std::uint32_t i = 0; i < draws.size(); ++i) {
     const scene::Draw3& draw = draws[i];
-    if (draw.kind != scene::Draw3::Kind::Mesh || draw.translucent || draw.model.empty() || !takes(i)) continue;
+    if (draw.kind != scene::Draw3::Kind::Mesh || !solid(draw) || draw.model.empty() || !takes(i)) continue;
     const std::size_t size = bytes ? bytes(draw.mesh) : 0;
     if (size > kTogether / 4) continue;
     std::uint64_t words[sizeof(scene::Mat4) / 8], hash = draw.model.size();
@@ -167,7 +170,7 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
   std::array<std::unordered_map<ir::Hash, std::uint32_t, HashOfHash>, 2> meshes;  // of what is opaque or not: a mesh's structure
   const auto takes = [&](std::uint32_t i) {
     return blocks(draws[i], choice.blockers) && (choice.only.empty() || choice.only[i]) &&
-           (choice.kind == Kind::Both || draws[i].translucent == (choice.kind == Kind::Translucent));
+           (choice.kind == Kind::Both || solid(draws[i]) == (choice.kind == Kind::Opaque));
   };
   const Alike same = alike(draws, choice.bytes, takes);
   std::size_t moving = 0;
@@ -182,7 +185,7 @@ std::shared_ptr<const Casters> Casters::of(std::shared_ptr<const scene::FrameDes
       for (std::size_t at = 0; at < sizeof draw; at += 64) __builtin_prefetch(reinterpret_cast<const char*>(&draws[i + 8]) + at);
     }
     if (!takes(i) || draw.model.empty() || same.follows[i]) continue;
-    const bool mesh = draw.kind == scene::Draw3::Kind::Mesh, opaque = !draw.translucent;
+    const bool mesh = draw.kind == scene::Draw3::Kind::Mesh, opaque = solid(draw);
     if (!mesh && (draw.kernel.u_samples < 2 || draw.kernel.v_samples < 2)) continue;  // no triangle
     const std::uint32_t of_leaves = mesh ? 1 : std::max(1u, leaf_steps(draw.kernel));
     std::vector<std::uint32_t> at;  // a surface's steps, in the order of its structures

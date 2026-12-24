@@ -177,7 +177,7 @@ void DescriptionBuilder::sky(Within<SkyValue> s) { scene3_->sky = std::move(s); 
 
 void DescriptionBuilder::environment(const Vec3& e) { scene3_->sky = {{{e, e, e}}, {}}; }
 
-void DescriptionBuilder::fill(Within<Vec3> f) { scene3_->fill = std::move(f); }
+void DescriptionBuilder::fill(Within<FillValue> f) { scene3_->fill = std::move(f); }
 
 void DescriptionBuilder::draw3(Draw3 d) {
   seal(d);

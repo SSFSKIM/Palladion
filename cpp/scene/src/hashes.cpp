@@ -191,7 +191,8 @@ Hash light_step_hash(const Scene3& s, std::size_t step, Bytes* preimage) {
     e.f32s(v.direction).f32s(v.place).f32s(v.color).f32(v.strength);
   }
   const SkyValue& sky = s.sky.at(step);
-  e.f32s(sky.overhead).f32s(sky.horizon).f32s(sky.ground).f32s(s.fill.at(step));
+  e.f32s(sky.overhead).f32s(sky.horizon).f32s(sky.ground).f32s(s.fill.at(step).color);
+  if (s.fill.at(step).lean != Vec3{}) e.f32s(s.fill.at(step).lean);
   return e.done();
 }
 
