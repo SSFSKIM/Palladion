@@ -55,3 +55,20 @@ def pushframe():
     s=P.Scene(); q=P.Square().at_distance(10); s.add(q); s.play(s.camera.frame.animate.scale(.5).move_to(q)); return s
 
 names=['still', 'nolayer', 'aperture_nolayer', 'group', 'nested', 'replaced', 'morph', 'brace', 'follows_apart', 'late', 'seen_at', 'seen_sec', 'flat_line', 'copy', 'flex', 'flexw', 'point', 'label', 'move_flat', 'move_early', 'anim_at', 'dot', 'follow', 'alwaysd', 'lens', 'tl', 'pushframe']
+def copy_fixed():
+    s=P.Scene(); q=P.Square(); s.add(q); s.play(P.Wait()); q.fix_in_frame(); c=q.copy(); s.play(P.FadeIn(c), s.camera.frame.animate.scale(.5)); return s
+def copy_flat():
+    s=P.Scene(); q=P.Square(); s.add(q); s.play(P.Wait()); q.fix_in_frame(); c=q.copy().make_flat(); s.play(P.FadeIn(c), s.camera.frame.animate.scale(.5)); return s
+def zoomed_label():
+    s=P.Scene(); q=P.Square().at_distance(30); d=P.Dot(); d.always.move_to(s.camera.project(q)); s.add(q,d); s.play(s.camera.frame.animate.scale(.5).shift(P.RIGHT), s.camera.animate.travel(2, aside=1).orbit(.2)); return s
+def orbitlayer():
+    s=P.Scene(); q=P.VGroup(P.Square(),P.Dot()).move_to(P.RIGHT*3).at_distance(30); s.add(q); s.play(s.camera.animate.orbit(.2)); return s
+def film_fov():
+    from palladion.three_d.camera import Camera
+    s=P.Scene(camera=P.Camera(fov=45*P.DEGREES)); q=P.Square().at_distance(12); s.add(q); s.play(s.camera.animate.travel(3)); return s
+def fade_move():
+    s=P.Scene(); q=P.Square().at_distance(12); s.add(q); s.play(P.FadeOut(q, shift=P.UP)); s.play(P.FadeIn(q)); return s
+def moments():
+    s=P.Scene(); q=P.Square(); s.add(q); q.at_distance(12); s.play(s.camera.animate.travel(3)); q.make_flat(); s.play(s.camera.animate.travel(3)); q.at_distance(30); s.play(s.camera.animate.travel(3)); q.fix_in_frame(); s.play(s.camera.frame.animate.scale(.5)); return s
+def morph2():
+    s=P.Scene(); a=P.Circle().at_distance(10); s.add(a); s.play(P.Transform(a,P.Square().shift(P.RIGHT))); s.play(P.Indicate(a)); s.play(s.camera.animate.travel(2)); return s

@@ -43,6 +43,7 @@ def fix(handle) -> None:
     _guard_edit(handle)
     if handle.__dict__.get("_stands") is not None:
         handle._stands = None
+    handle.__dict__.pop("_copy_of", None)
     if handle.node is None:  # a group: what joins it later is held with it (`membership.link`)
         handle.__dict__[_MARK] = True
         for m in handle.submobjects:

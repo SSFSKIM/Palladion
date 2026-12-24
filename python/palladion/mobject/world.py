@@ -38,6 +38,7 @@ from .values import fold, is_expr
 
 WORLD, FLAT, FIXED = "world", "flat", "fixed"  # core.nodes.STANDS
 _ANY = [False]  # whether an object of this process stands anywhere but flat: a scene of none pays nothing
+_SOON = 1e-4  # seconds: less than a frame
 _OVER = 1e6  # a z_index over every author's: what is fixed to the frame stands over the picture
 _BLENDS = (fb.BlendMode.Normal, fb.BlendMode.Plus, fb.BlendMode.Multiply)
 # What a node may change and still hold its place and its shape.
@@ -118,6 +119,7 @@ def at_distance(h, distance, seen_at=None, shutter=None, bottom=None, top=None):
     if seen_at is None and (state := at_line.script()) is not None:  # made after a play: laid out for the camera there
         seen_at = state._scene()._plays[-1].end
     h._stands = Standing(seen_at, shutter, call_site())
+    _forget(h)
     if h.__dict__.get("_distance") is None:
         h._distance = ValueTracker(distance)
     else:
@@ -141,7 +143,7 @@ def move_to_distance(h, distance):
         h._vs.view(tracker).set_value(v)
         return h
     at_line.stop(h)
-    if not at_line.is_shadow(h) and at_line.script() is None:
+    if not is_expr(v) and not at_line.is_shadow(h) and at_line.script() is None:
         raise ValueError(f"move_to_distance({distance!r}) before the first play: from the first frame on an object stands where it "
                          f"is laid out. Write x.at_distance({distance!r}) for that place, or move it by a play: "
                          f"`scene.play(x.animate.move_to_distance({distance!r}))`")
@@ -158,7 +160,30 @@ def make_flat(h):
     guard_family(h)
     in_frame.release(h)
     h._stands = None
+    _forget(h)
     return h
+
+
+def _forget(h) -> None:
+    """What `h` was a copy of says nothing any more of how it stands."""
+    for name in ("_restood", "_as_it_was", "_copy_of"):
+        h.__dict__.pop(name, None)
+
+
+def copied(handle, memo: dict) -> None:
+    """After an author's copy of `handle` at a line after a play: the copy stands as the original does there. It is laid out
+    at the same moment, at the distance the original has at that moment, and has its own from this line on."""
+    if not _ANY[0] or (state := at_line.script()) is None:
+        return
+    for m in handle.get_family():
+        new = memo.get(id(m))
+        if new is None or new is m:
+            continue
+        if "_restood" in m.__dict__:
+            _forget(new)
+            new._stands, new._copy_of = None, (repr(m), call_site())
+        elif (tracker := m.__dict__.get("_distance")) is not None and new.__dict__.get("_distance") is not tracker:
+            new._as_it_was = tracker, state._scene()._plays[-1].end
 
 
 class Stand(_Say):
@@ -178,7 +203,7 @@ def _line(stands: str, method: str):
     def item(h, distance=None, seen_at=None, shutter=None, **leaning):
         from palladion.timeline.animation import Parallel
 
-        _ANY[0] = True
+        _ANY[0] = h.__dict__["_restood"] = True
         if stands != WORLD:
             return Stand(h, stands)
         distance = _distance(distance, f"{method}(...)")
@@ -316,6 +341,7 @@ def place(compiler) -> None:
         return
     root = scene.core.root
     by_node = _belonging(compiler, layers, root)
+    _refuse_lost(_handles(compiler), by_node, root)
     world = [x for x in layers if x.first is not None or any(s.stands == WORLD for s, _ in x.steps)]
     if world:
         _refuse_3d(root, world[0])
@@ -328,9 +354,13 @@ def place(compiler) -> None:
     _see(compiler, {id(x.node): x for x in layers if x.node is not None and x.node.world}, camera)
 
 
+def _handles(compiler) -> list:
+    return compiler.__dict__.get("_reached") or compiler._declaring_handles()
+
+
 def _layers(compiler) -> list:
-    handles, out, by = compiler.__dict__.get("_reached") or compiler._declaring_handles(), [], {}
-    for h in handles:
+    out, by = [], {}
+    for h in _handles(compiler):
         if h.__dict__.get("_stands") is not None and id(h) not in by:
             out.append(by.setdefault(id(h), _Layer(h)))
     for item, interval in compiler.stood_at:
@@ -406,6 +436,17 @@ def _about(top: Node, of: dict):
         if isinstance(n, Morph) and (x := _layer_of(n.source, of)) is not None:
             return x
     return None
+
+
+def _refuse_lost(handles: list, of: dict, root: Node) -> None:
+    from .handle import family_nodes
+
+    for h in handles:
+        if (made := h.__dict__.get("_copy_of")) is not None and any(
+                _attached(n, root) and _layer_of(n, of) is None for n in family_nodes([h], "at_distance")):
+            _refuse(f"{_said(h)} is a copy of {made[0]}, whose place before the camera a line after a play had changed, and does not "
+                    "take that place over. Say where the copy stands: copy.at_distance(20), copy.fix_in_frame() or "
+                    "copy.make_flat()", made[1])
 
 
 def _refuse_3d(root: Node, x: _Layer) -> None:
@@ -499,8 +540,10 @@ def _write(compiler, x: _Layer, moves: bool) -> None:
         node.tween("world_choice", to=float(k), start=float(now), during=interval, site=site)
         now = k
     if x.tracker is not None:
-        value = x.tracker.base
-        node.distance = value if _still(value) and not x.tracker.node.clips() else x.tracker.node.read("value")
+        node.distance = _value(x.tracker)
+        was, line = x.handle.__dict__.get("_as_it_was", (None, None))
+        if was is not None and is_expr(_value(was)):  # a copy's: the original's, up to the line that made it
+            node.distance = X.where(X.time(since=line) < -_SOON, _value(was), node.base("distance"))
     if node not in x.nodes:  # it stands among the others where the first of its parts does
         top = x.nodes[0]
         fixed = [k for k, e in enumerate(entries, 1) if e.stands == FIXED]
@@ -511,6 +554,12 @@ def _write(compiler, x: _Layer, moves: bool) -> None:
         node.z_index = z
         node.paint_rank = top.base("paint_rank") if not top.clips("paint_rank") else top.read("paint_rank")
     core.enroll(node)
+
+
+def _value(tracker):
+    """What a tracker holds: a number where nothing changes it."""
+    value = tracker.base
+    return value if _still(value) and not tracker.node.clips() else tracker.node.read("value")
 
 
 def _any_of(conditions: list):
