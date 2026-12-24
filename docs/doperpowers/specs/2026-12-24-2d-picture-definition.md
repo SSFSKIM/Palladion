@@ -14,10 +14,13 @@ In a frame without 3D the background is the lowest drawing where any draw blends
 - `Opacity` multiplies down the tree and acts on every draw by itself. A draw's alpha is its paint's, times `FillOpacity` or `StrokeOpacity`, times that product, each held to 0 to 1.
 - *A group shows as one picture* where it has a `LayerOpacity` that can differ from 1, a blend mode, a mask or `isolate`: what is inside is composited alone, on nothing, then multiplied by its clip, its mask and its `LayerOpacity`, then laid on what is below by its blend mode. A clip alone does not isolate: it only narrows each draw inside it. A clip is the fill region of its path, sharp at every point. A mask is itself a group: composited alone, on nothing, and read at each point as its alpha, or as the luminance of its premultiplied encoded colour, 0.2126 R + 0.7152 G + 0.0722 B. Light without alpha that `Plus` leaves in a group's picture is kept when the group is laid down.
 - *Blending* is the W3C compositing document's formula for the mode, in encoded values. `Plus` adds colour and leaves the alpha below as it is. Every step's sum is held at white.
+- *Where `Plus` has left more colour than alpha,* W3C's straight colours don't exist, so these are the forms (`C2-shapes-svg`'s, W3C's exactly wherever no colour exceeds its alpha). With `cs`, `cb` premultiplied and `as`, `ab` the alphas, the sum is `(1 − ab) cs + (1 − as) cb + T`, where `T` is: Multiply `cs cb`; Screen `cs ab + cb as − min(cs cb, cb as)`; Darken `min(cs ab, cb as)`; Lighten `max(cs ab, cb as)`; Overlay and SoftLight `as ab B(cb/ab, cs/as)` with both quotients held to 0 to 1, and nothing where either alpha is 0.
 
-## Points that are not finite
+## Points
 
-After a path's numbers are narrowed to 32 bits, a segment with a point that is not finite is left out and the rest is drawn. The pen goes to the left-out segment's end where that is finite, and the next segment starts a new run there; where it is not, the next finite segment only places the pen. A fill closes each run by itself. A `Close` after a gap draws the line back to the subpath's start where that is known, and the first run, which began there, is joined on behind it; after a move that is not finite the start is unknown and a `Close` draws nothing.
+A path's points are the evaluator's, narrowed to 32 bits; whether two of them coincide is judged on those.
+
+A segment with a point that is not finite is left out and the rest is drawn. The pen goes to the left-out segment's end where that is finite, and the next segment starts a new run there; where it is not, the next finite segment only places the pen. A fill closes each run by itself. A `Close` after a gap draws the line back to the subpath's start where that is known, and the first run, which began there, is joined on behind it; after a move that is not finite the start is unknown and a `Close` draws nothing.
 
 ## Strokes
 
