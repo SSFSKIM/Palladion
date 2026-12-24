@@ -14,7 +14,7 @@ from palladion import expr as X
 from palladion.ir import schema_fb as fb
 
 from . import tables
-from .nodes import Prop
+from .nodes import Prop, Tracker
 
 PAST = {"edge": fb.Spread.Pad, "mirror": fb.Spread.Reflect, "repeat": fb.Spread.Repeat}
 
@@ -42,14 +42,15 @@ class FieldColumn:
         return next(i for i, c in enumerate(self.field.columns) if c.name == self.name)
 
 
-class SampledField(tables.Table):
+class SampledField(tables.Table, Tracker):
     """`axes`: 1 to 3, x first, along which the values follow one another: an array of a column is z by y by x (by its width),
     and one of samples has the count of them before that. `step`: flicks from one sample to the next. `time`: seconds along
-    the samples, which may be animated and read; left out, the scene's time. `flow`: the name of the sampled column that says
+    the samples, a number or an expression; left out, the scene's time. It is the node's `value`, as a tracker's, which may be
+    animated and read. `flow`: the name of the sampled column that says
     how fast the stuff moves along each axis, in its units a second."""
 
     KIND = fb.NodeKind.SampledField
-    time = Prop(fb.PropertyId.SampleTime, 1)
+    value = Prop(fb.PropertyId.SampleTime, 1)  # seconds along the samples
 
     def __init__(self, *axes: Axis, step: int = 0, time=None, flow: str | None = None, **kw):
         if not 1 <= len(axes) <= 3:
@@ -60,7 +61,7 @@ class SampledField(tables.Table):
         super().__init__(math.prod(a.count for a in axes), step=step, **kw)
         self.axes, self.flow = tuple(axes), flow
         if step:
-            self.time = X.time() if time is None else time
+            self.value = X.time() if time is None else time
 
     @property
     def shape(self) -> tuple[int, ...]:
@@ -76,8 +77,9 @@ class SampledField(tables.Table):
         return []
 
     def _flat(self, values, width: int | None, count: int, what: str) -> np.ndarray:
-        a, lead = np.asarray(values), () if count == 0 else (count,)
-        own = (*lead, *self.shape)
+        a, own = np.asarray(values), self.shape
+        if count > 1 or (count and a.ndim > len(own) and a.shape[:-1] != own):
+            own = (count, *own)
         if a.shape == own:
             a = a[..., None]
         if a.shape[:-1] != own or (width is not None and a.shape[-1] != width):
@@ -93,7 +95,8 @@ class SampledField(tables.Table):
         raise TypeError("a grid's columns are arrays; a formula reads the field, and is not in it")
 
     def sample(self, values: Mapping[str, Sequence], *, count: int = 1) -> None:
-        """The next `count` samples of every sampled column, by name, each an array of `count` grids."""
+        """The next `count` samples of every sampled column, by name, each an array of `count` grids; of one, the grid
+        itself will do."""
         widths = {c.name: c.width for c in self.columns}
         super().sample({k: self._flat(v, widths.get(k), count, f"column {k!r}") for k, v in values.items()}, count=count)
 
