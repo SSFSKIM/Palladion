@@ -42,6 +42,7 @@ from fractions import Fraction
 from functools import cached_property, cmp_to_key
 
 from palladion import expr as X
+from palladion.claims import nodes_of
 from palladion.core import FROM_CURRENT, Node, Shader
 from palladion.core.nodes import ExprPath, FromCurrent, Path, Prop, deferring
 from palladion.core.properties import LINEAR, PLACING, linear_part, unit_quaternion

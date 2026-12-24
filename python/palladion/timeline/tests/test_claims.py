@@ -55,6 +55,14 @@ def test_a_sentence_with_its_grounds_and_what_shows_it() -> None:
     assert held(s) == held(s)  # a second wire of the scene has them once too
 
 
+def test_a_group_is_what_it_holds() -> None:
+    s, lines = P.Scene(), P.VGroup(P.Line(), P.VGroup(P.Circle(), P.Square()))
+    s.claim("They lie here.", "staged", about=lines)
+    s.add(lines)
+    s.wait(1)
+    assert held(s)[0]["About"] == [("Line", None), ("Circle", None), ("Square", None)]
+
+
 def test_data_and_pictures_say_where_they_are_from() -> None:
     s = P.Scene()
     red = np.full((2, 2, 3), 255, np.uint8)

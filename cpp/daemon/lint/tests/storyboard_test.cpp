@@ -356,6 +356,22 @@ TEST(Storyboard, WhatTheFilmClaimsIsListedByWhatShowsItTheOpenFirst) {
   EXPECT_EQ(md.substr(0, md.find("\n## Claims")), without.substr(0, without.find("\n## Findings")));
 }
 
+TEST(Storyboard, ThingsOfWhichTheSameIsClaimedAreListedTogether) {
+  et::Package p;
+  auto one = std::make_unique<S::ClaimT>();
+  one->says = "They lie here.", one->grounds = S::Grounds::Staged;
+  for (int k = 0; k < 5; ++k) {
+    const std::uint32_t n = panel(p, k - 2, 0, .5, .5);
+    p.pkg->composition->nodes[n]->key = "p" + std::to_string(k);
+    one->about.push_back(std::make_unique<S::ClaimSubjectT>()), one->about.back()->node = n;
+  }
+  p.pkg->composition->claims.push_back(std::move(one));
+  p.t().root = p.frames(2 * kSecond);
+  const std::string md = markdown(p);
+  EXPECT_TRUE(has(md, " and 2 more\n\nCells: 1.\n\n1. Staged: \"They lie here.\"\n\n## Findings")) << md;
+  EXPECT_TRUE(has(md, "\"p2\"") && !has(md.substr(md.find("## Claims")), "\"p3\"")) << md;
+}
+
 TEST(Storyboard, TheWordsBesideThePicturesAndTheWordAnActionIsPinnedTo) {
   for (const bool measured : {true, false}) {
     et::Package p;
