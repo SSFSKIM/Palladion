@@ -24,9 +24,10 @@ class RowFormula {
   /// Of a program whose Params are the columns of a row.
   explicit RowFormula(std::shared_ptr<const Program> program);
   ~RowFormula();
-  /// The outputs of each of `rows` rows at an instant, interleaved, into `out` (rows * output_count()).
+  /// The outputs of each of `rows` rows at an instant, interleaved, into `out` (rows * output_count()); with `which`, of
+  /// those rows alone, in its order.
   void run(const LinearColumns& columns, std::size_t rows, double seconds, std::span<const double> reads,
-           std::span<double> out) const;
+           std::span<double> out, const std::vector<std::uint32_t>* which = nullptr) const;
 
  private:
   struct Impl;
@@ -42,6 +43,10 @@ struct MappedPathPrep {
   std::vector<std::uint32_t> map;            // outputs: x, y, and the width's share where there are three
   std::shared_ptr<const Program> program;    // `map` compiled, with a parameter a column
   std::shared_ptr<const RowFormula> formula;  // the same for all rows
+  // What says which rows are there, likewise; without one all are.
+  std::vector<std::uint32_t> keep;
+  std::shared_ptr<const Program> keep_program;
+  std::shared_ptr<const RowFormula> keep_formula;
   bool per_instant = false;                  // made at each instant, not once
 };
 

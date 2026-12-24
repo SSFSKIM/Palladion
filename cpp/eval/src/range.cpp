@@ -1044,8 +1044,8 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
           std::string error;
           auto program = Program::compile(graph, m.map, m.columns.columns, error);
           if (!program) return refused(ir::code("PACKAGE_INVALID"), "its MappedPath: " + error);
-          if (!v.live.empty() || expr_path_varies(facts, m.map))
-            return refused(ir::code("LAYOUT_UNSUPPORTED"), "the points of a MappedPath whose map changes are not enclosed");
+          if (!m.keep.empty() || !v.live.empty() || expr_path_varies(facts, m.map))
+            return refused(ir::code("LAYOUT_UNSUPPORTED"), "the points of a MappedPath that changes are not enclosed");
           m.program = std::make_shared<const Program>(std::move(*program));
           m.formula = std::make_shared<const RowFormula>(m.program);
           if (const auto* w = flatbuffers::GetRoot<S::PathVerbs>(bytes(src.verbs()->index()).data())->verbs())

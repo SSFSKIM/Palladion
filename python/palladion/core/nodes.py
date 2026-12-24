@@ -1459,9 +1459,12 @@ class MappedPath(_Path2D):
     """A 2D path whose points go through one formula (package.fbs MappedPath): `data` has a row for each point the verbs
     take and any number of columns, and `map(*columns)` gives the point from them, `(x, y)` or `(x, y, share)`, share
     the stroke's width there. It is traced once, on numbers that stand for a row: `lambda u, v: (u, X.sin(u + a.value))`.
-    A tuple of expressions of `param(0)`, `param(1)`, ... does too. A float32 `data` is stored as such."""
+    A tuple of expressions of `param(0)`, `param(1)`, ... does too. A float32 `data` is stored as such.
 
-    def __init__(self, verbs, data, map, *children: Node, **kw):
+    `keep(*columns)`, one number likewise, says which rows are there at each moment: those where it is above 0. The
+    others are left out of the outline, which is then of lines alone, and cost nothing."""
+
+    def __init__(self, verbs, data, map, *children: Node, keep=None, **kw):
         super().__init__(*children, **kw)
         self.verbs = _path_verbs(verbs)
         rows = _points_used(self.verbs)
@@ -1471,15 +1474,19 @@ class MappedPath(_Path2D):
             raise ValueError(f"data has shape {m.shape}; it has one row for each of the path's {rows} points")
         if not np.all(np.isfinite(m)):
             raise ValueError("data holds a number that is not finite")
-        out = tuple(map(*(param(i) for i in range(m.shape[1])))) if callable(map) else tuple(map)
+        columns = tuple(param(i) for i in range(m.shape[1]))
+        out = tuple(map(*columns)) if callable(map) else tuple(map)
         if len(out) not in (2, 3):
             raise ValueError(f"the map gives {len(out)} numbers: it gives x and y, or x, y and the stroke's width there")
         self.map = tuple(lift(c) for c in out)
+        self.keep = None if keep is None else lift(keep(*columns) if callable(keep) else keep)
+        if self.keep is not None and np.isin(self.verbs, (fb.PathVerb.QuadTo, fb.PathVerb.CubicTo)).any():
+            raise ValueError("keep leaves points out, and between those that stay the path is straight: give it lines alone")
 
     @property
     def points(self) -> tuple[Expr, ...]:
         """The expressions its points are computed from."""
-        return self.map
+        return self.map if self.keep is None else (*self.map, self.keep)
 
 
 class PathSwitch(_Path2D):

@@ -224,7 +224,8 @@ class WalkPlan {
       if (t.name == "ExprClip" && field == "value") out.params = 1;  // clip-local time
       // Progress, then the current value's components (C3 AD7), and elapsed seconds (C3 AD13).
       if (t.name == "ProgressClip" && field == "value") out.params = 2, out.with_components = out.captures = true;
-      if (t.name == "MappedPath" && field == "map") out.params = 1u << 16;  // the columns of its data, which counts them
+      if (t.name == "MappedPath" && (field == "map" || field == "keep")) 
+        out.params = 1u << 16;  // the columns of its data, which counts them
       if (t.name == "WarpClip" && field == "map") out.params = 3, out.captures = true;  // progress, x, y
       if (t.name == "Column" && field == "formula") out.params = 2, out.of_row = true;  // the row, its author's number
       if (t.name == "Property" && field == "value") out.of_property = true;

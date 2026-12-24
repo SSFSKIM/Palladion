@@ -1516,8 +1516,15 @@ bool Preparer::own_points(std::uint32_t i, const std::string& name, const P& pat
       x.program = compile(x.map, x.columns.columns, [&] { return name + "'s map"; }, std::int32_t(i));
       if (!x.program) return false;
       x.formula = std::make_shared<const RowFormula>(x.program);
-      x.per_instant = expr_path_varies(facts_, x.map) || reads(x.map);
-      p.mapped_time = x.per_instant && timed(x.map);
+      if (!x.keep.empty()) {
+        x.keep_program = compile(x.keep, x.columns.columns, [&] { return name + "'s keep"; }, std::int32_t(i));
+        if (!x.keep_program) return false;
+        x.keep_formula = std::make_shared<const RowFormula>(x.keep_program);
+      }
+      std::vector<std::uint32_t> both = x.map;
+      both.insert(both.end(), x.keep.begin(), x.keep.end());
+      x.per_instant = expr_path_varies(facts_, both) || reads(both);
+      p.mapped_time = x.per_instant && timed(both);
       p.geometry.kind = NodeGeometry::Kind::Path;
       if (!x.per_instant) {
         p.geometry.path = realize_mapped_path(x, 0.0, {});
@@ -1569,6 +1576,7 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
         std::vector<std::uint32_t> roots = x.linear.values;
         roots.insert(roots.end(), x.expr_path.points.begin(), x.expr_path.points.end());
         roots.insert(roots.end(), x.mapped.map.begin(), x.mapped.map.end());
+        roots.insert(roots.end(), x.mapped.keep.begin(), x.mapped.keep.end());
         if (const auto* c = alt.source_as_ParametricCurve()) roots.insert(roots.end(), {c->x(), c->y()});
         x.reads = reads_of(e_.graph, roots);
         x.own_time = own_time(roots);

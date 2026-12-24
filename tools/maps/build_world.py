@@ -12,8 +12,8 @@ What is kept, and why so:
   when it is asked for.
 - **Border lines, not outlines.** Each line between two pieces, or between one and the sea, is there once. So neighbours
   can't part when they are made simpler, and a border is drawn once.
-- **Detail as a number at each point:** the largest error, as an angle seen from the Earth's middle, at which the point can
-  be left out (Douglas and Peucker). A coarser outline is the same points with fewer of them.
+- **Detail as a number at each point:** the largest error, in radii of the Earth, at which the point can't be left out
+  (Douglas and Peucker). A coarser outline is the same points with fewer of them.
 - The cuts that the source makes at 180 degrees and at the south pole are gone, so a map may be cut anywhere.
 """
 
@@ -36,7 +36,7 @@ FILES = {
     "ne_10m_populated_places": "9b8e3de09048ef00dfc70357dbb9fa324493f214b5e0ae4daf1aa79a8d10116b",
 }
 UNIT = 1e-4                  # degrees: 11 m
-FINEST = 3.7e-5              # radians: what a point must matter to be kept, 240 m
+FINEST = 3.7e-5              # radii: what a point must matter to be kept, 240 m
 STEP = 1.09                  # a point's detail is FINEST * STEP ** code
 TURN = round(360 / UNIT)
 WORLDS = ("AR", "BD", "BR", "CN", "DE", "EG", "ES", "FR", "GB", "GR", "ID", "IL", "IN", "IT", "JP", "KO", "MA", "NL", "NP",
@@ -72,13 +72,25 @@ def key(p) -> tuple[int, int]:
     return (int(p[0]) % TURN, int(p[1]))
 
 
+def denser(a: np.ndarray) -> np.ndarray:
+    """No two neighbours farther apart than what bends by less than FINEST on the ball: a border along a parallel is a
+    curve there, and its two ends alone don't say so."""
+    d = np.diff(a, axis=0)
+    n = np.maximum(1, np.ceil(np.hypot(*d.T) * (UNIT * np.pi / 180) / np.sqrt(8 * FINEST))).astype(int)
+    if n.max(initial=1) == 1:
+        return a
+    at = np.repeat(np.arange(len(n)), n)
+    share = np.concatenate([np.arange(k) / k for k in n])
+    return np.concatenate([np.round(a[at] + d[at] * share[:, None]).astype(a.dtype), a[-1:]])
+
+
 def detail(a: np.ndarray) -> np.ndarray:
-    """For each point of a line, the largest error at which it is still needed; infinite at its ends. A closed one is
-    held at its point farthest from the first, too."""
+    """For each point of a line, the largest error at which it is still needed, how far it lies from the straight way
+    between its neighbours in the coarser line, in space: the ball's own bend counts as any other. Infinite at the ends."""
     out = np.zeros(len(a))
     out[[0, -1]] = np.inf
-    d = a * (UNIT * np.pi / 180)
-    p = np.stack([d[:, 0] * np.cos(d[:, 1].mean() if np.ptp(d[:, 1]) < .02 else d[:, 1]), d[:, 1]], axis=1)
+    x, y = (a * (UNIT * np.pi / 180)).T
+    p = np.stack([np.cos(y) * np.cos(x), np.cos(y) * np.sin(x), np.sin(y)], axis=1)
     stack = [(0, len(a) - 1, np.inf)]
     while stack:
         i, j, limit = stack.pop()
@@ -87,7 +99,7 @@ def detail(a: np.ndarray) -> np.ndarray:
         q, r, s = p[i + 1:j], p[i], p[j] - p[i]
         n = float(s @ s)
         t = np.clip((q - r) @ s / n, 0, 1) if n > 0 else np.zeros(len(q))
-        e = np.hypot(*(q - r - t[:, None] * s).T)
+        e = np.linalg.norm(q - r - t[:, None] * s, axis=1)
         k = int(e.argmax())
         out[i + 1 + k] = m = min(float(e[k]), limit)
         stack += [(i, i + 1 + k, m), (i + 1 + k, j, m)]
@@ -156,7 +168,7 @@ def pack(lines: list[np.ndarray], closed_too: bool = True) -> dict[str, np.ndarr
     """Points one line after another: the first of each as it is, the others by their step from the one before; how many
     each line has; and each point's detail."""
     steps, codes, counts, firsts = [], [], [], []
-    for p in lines:
+    for p in map(denser, lines):
         d = detail(p)
         keep = d >= FINEST
         p, d = p[keep], d[keep]

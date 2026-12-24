@@ -2718,14 +2718,19 @@ def LinearPathEnd(builder):
 
 # An outline whose points go through one formula: `data`, a LinearData, holds a row for each point that `verbs` (a
 # PathVerbs) consumes, and `map` gives the point from it, Param i being the row's column i (narrow entries widened
-# first). Its outputs are x and y in local units, and with a third the stroke's width there as PathData.widths has it,
-# a value below 0 or NaN counting as 0. So a drawing is laid along a curve or on a surface that moves, or a thousand
+# first). Its outputs are x and y in local units, and with a third the stroke's width there, as a share of StrokeWidth
+# from 0 to 1 (PathData.widths; clamped, NaN as 0). So a drawing is laid along a curve or on a surface that moves, or a thousand
 # points turn as one, for one formula and their numbers.
 #
 # A point is what the formula gives for its row alone, in binary64. A curve's control points go through it as points
 # do: whoever writes the data makes it dense enough for what the formula bends. The map may read time and other nodes
 # live; a captured read is refused. A point that is not finite, trims, dashes and warps: as for an ExprPath. Refused:
 # two or three outputs not given, a Param past the columns, another number of rows than the verbs consume points.
+#
+# `keep`, one output of the same Params, says which rows are there at an instant: one where it is not above 0 is left
+# out as if the data had none, and `map` is not worked out for it. A subpath begins at its first row that is there, and
+# one without any is none. So an outline has as many points as its size on the screen asks for, and none out of sight.
+# Beside it the verbs are MoveTo, LineTo and Close, in one piece each; anything else is refused.
 class MappedPath(object):
     __slots__ = ['_tab']
 
@@ -2778,8 +2783,18 @@ class MappedPath(object):
             return obj
         return None
 
+    # MappedPath
+    def Keep(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = ExprRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def MappedPathStart(builder):
-    builder.StartObject(3)
+    builder.StartObject(4)
 
 def MappedPathAddVerbs(builder, verbs):
     builder.PrependStructSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(verbs), 0)
@@ -2789,6 +2804,9 @@ def MappedPathAddData(builder, data):
 
 def MappedPathAddMap(builder, map):
     builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(map), 0)
+
+def MappedPathAddKeep(builder, keep):
+    builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(keep), 0)
 
 def MappedPathEnd(builder):
     return builder.EndObject()

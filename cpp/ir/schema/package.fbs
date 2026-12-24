@@ -460,10 +460,16 @@ table LinearPath {
 /// do: whoever writes the data makes it dense enough for what the formula bends. The map may read time and other nodes
 /// live; a captured read is refused. A point that is not finite, trims, dashes and warps: as for an ExprPath. Refused:
 /// two or three outputs not given, a Param past the columns, another number of rows than the verbs consume points.
+///
+/// `keep`, one output of the same Params, says which rows are there at an instant: one where it is not above 0 is left
+/// out as if the data had none, and `map` is not worked out for it. A subpath begins at its first row that is there, and
+/// one without any is none. So an outline has as many points as its size on the screen asks for, and none out of sight.
+/// Beside it the verbs are MoveTo, LineTo and Close, in one piece each; anything else is refused.
 table MappedPath {
   verbs:ResourceRef (id: 0);
   data:ResourceRef (id: 1);
   map:ExprRef (id: 2);
+  keep:ExprRef (id: 3);
 }
 
 /// One of several sources of a path in one node. The node's Choice property selects alternates[k - 1] at an instant

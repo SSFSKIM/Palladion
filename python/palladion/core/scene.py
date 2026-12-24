@@ -1045,10 +1045,13 @@ class _Emitter:
                                      (fb.LinearDataAddNarrow if n.data.dtype == np.float32 else fb.LinearDataAddWide,
                                       n.data.T.reshape(-1))], fb.LinearDataEnd))
             ref = self.expr_ref(n.map)
+            keep = None if n.keep is None else self.expr_ref((n.keep,))
             fb.MappedPathStart(b)
             fb.MappedPathAddVerbs(b, fb.CreateResourceRef(b, r))
             fb.MappedPathAddData(b, fb.CreateResourceRef(b, data))
             fb.MappedPathAddMap(b, ref)
+            if keep is not None:
+                fb.MappedPathAddKeep(b, keep)
             return fb.PathSource.MappedPath, fb.MappedPathEnd(b)
         if isinstance(n, N.PathSwitch):
             alternates = []

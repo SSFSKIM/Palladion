@@ -97,6 +97,64 @@ TEST(MappedPath, WhatHoldsStillIsMadeOnce) {
   EXPECT_EQ(a.nodes[n].geometry.path->points, (std::vector<double>{3, 3, 8, 4}));
 }
 
+TEST(MappedPath, WhatIsNotKeptIsLeftOut) {
+  std::mt19937_64 rng(5);
+  Package s;
+  s.t().root = s.frames(40);
+  // Rings and lines of 1 to 30 points; a row stays while its third number is above the time's.
+  std::vector<V> verbs;
+  std::vector<double> x, y, much;
+  while (x.size() < 700) {
+    const std::size_t n = 1 + rng() % 30;
+    for (std::size_t i = 0; i < n; ++i) {
+      verbs.push_back(i ? V::LineTo : V::MoveTo);
+      x.push_back(double(rng() % 1000)), y.push_back(double(rng() % 1000)), much.push_back(double(rng() % 100) / 100);
+    }
+    if (rng() % 2) verbs.push_back(V::Close);
+  }
+  const std::size_t rows = x.size();
+  std::vector<double> data = x;
+  data.insert(data.end(), y.begin(), y.end());
+  data.insert(data.end(), much.begin(), much.end());
+  using O = ExprOp;
+  const E u = s.b.param(0), v = s.b.param(1), w = s.b.param(2), t = s.b.time();
+  const auto n = s.mapped_path(0, path_verbs(verbs), linear_data(std::uint32_t(rows), data),
+                               {s.b.op(O::Mul, u, s.b.op(O::Cos, t)), s.b.op(O::Add, v, t), s.b.op(O::Div, u, s.b.constant(1000))},
+                               {s.b.op(O::Sub, w, s.b.op(O::Mul, t, s.b.constant(2)))});
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto e = evaluator(*built);
+  std::size_t least = rows;
+  for (int f = 0; f < 40; ++f) {
+    const auto path = e->evaluate(f * s.frame).nodes[n].geometry.path;
+    ASSERT_TRUE(path);
+    const double at = FrameGrid::seconds(f * s.frame);
+    std::vector<std::uint8_t> want;
+    std::vector<double> points, widths;
+    std::size_t row = 0;
+    bool begun = false;
+    for (const V k : verbs) {
+      if (k == V::Close) {
+        if (begun) want.push_back(std::uint8_t(k));
+        continue;
+      }
+      begun = begun && k != V::MoveTo;
+      if (much[row] - at * 2 > 0) {
+        want.push_back(std::uint8_t(begun ? V::LineTo : V::MoveTo));
+        begun = true;
+        points.push_back(x[row] * std::cos(at)), points.push_back(y[row] + at), widths.push_back(x[row] / 1000);
+      }
+      ++row;
+    }
+    EXPECT_EQ(path->verbs, want) << f;
+    ASSERT_EQ(path->points.size(), points.size());
+    for (std::size_t i = 0; i < points.size(); ++i) EXPECT_NEAR(path->points[i], points[i], 1e-9);
+    if (!points.empty()) EXPECT_EQ(path->widths, widths);
+    least = std::min(least, points.size() / 2);
+  }
+  EXPECT_EQ(least, 0u);
+}
+
 TEST(MappedPath, OneOfASwitchsSources) {
   Package s;
   const auto now = s.frames(0);
