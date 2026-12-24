@@ -117,6 +117,24 @@ struct Carry {
   }
 };
 
+// Whether any edge of the regions may run in a box. Level ones are not in the lists: one that crosses the box shows in how
+// the region winds along the box's left side.
+bool crossed(const std::vector<std::vector<Edge>>& regions, P2 low, P2 high) {
+  Carry left;
+  for (const auto& edges : regions) {
+    left.steps.clear();
+    for (const Edge& e : edges) {
+      if (e.yb <= low.y || e.ya >= high.y || std::min(e.xa, e.xb) >= high.x) continue;
+      if (std::max(e.xa, e.xb) > low.x) return true;
+      left.add(std::max(e.ya, low.y), std::min(e.yb, high.y), e.dir);
+    }
+    left.settle();
+    for (const auto& [y, by] : left.steps)
+      if (y > low.y && y < high.y) return true;
+  }
+  return false;
+}
+
 struct Trapezoid {
   double y0, y1;          // its band
   double l0, l1, r0, r1;  // its left and right side at y0 and y1
@@ -253,8 +271,9 @@ double encoded(double v) { return v <= 0.0031308 ? 12.92 * v : 1.055 * std::pow(
 // Premultiplied encoded colour as premultiplied light, and back.
 Rgba as_light(const Rgba& c) {
   if (c.a <= 0 && c.r <= 0 && c.g <= 0 && c.b <= 0) return {};
-  if (std::max({c.r, c.g, c.b}) > c.a * (1 + 1e-9)) throw Refused("a blur in linear light over light that Plus laid without alpha");
-  const auto one = [&](double v) { return c.a * decoded(std::min(v / c.a, 1.0)); };
+  if (std::max({c.r, c.g, c.b}) > c.a + 1e-9) throw Refused("a blur in linear light over light that Plus laid without alpha");
+  if (!(c.a > 0)) return {};  // what a blur's cubic leaves about nothing
+  const auto one = [&](double v) { return c.a * decoded(std::clamp(v / c.a, 0.0, 1.0)); };
   return {one(c.r), one(c.g), one(c.b), c.a};
 }
 Rgba from_light(const Rgba& c) {
@@ -311,8 +330,8 @@ struct Overlay::Impl {
     std::vector<double> ys, crossings;
     std::vector<std::uint32_t> candidates, covering;
     std::map<std::uint32_t, int> wind;
-    double periods = 0;       // of the finest stripes in the pixel, where no seams name them
-    bool unresolved = false;  // a pixel had stripes too fine to be sure of
+    double periods = 0;       // of the finest detail in the pixel, where no seams name it
+    bool unresolved = false;  // a pixel had detail too fine to be sure of
     std::vector<mix::Shader::Line> lines;
     std::vector<mix::Shader::Circle> circles;
   };
@@ -751,7 +770,8 @@ constexpr std::size_t kKept = 3000;   // tiles; one is half a megabyte
 
 struct Tile {
   std::once_flag once;
-  std::vector<Rgba> v;  // kSide x kSide; empty where all are nothing
+  std::vector<Rgba> v;  // kSide x kSide; empty where all are `same`
+  Rgba same;
   std::atomic<std::uint64_t> used = 0;
 };
 
@@ -761,6 +781,7 @@ struct Field::Impl {
   std::shared_ptr<const Ready> ready;
   std::array<double, 2> sigma;
   bool light;
+  bool plain;            // each of the source's draws has one colour
   std::uint64_t serial;  // no two fields share one
   struct Edges {
     std::once_flag once;
@@ -773,13 +794,19 @@ struct Field::Impl {
 
   static int cells(int level) { return 8 << level; }  // a sigma
 
-  void make(Tile& tile, int level, std::int64_t tx, std::int64_t ty) const {
+  // The source's edges at a level.
+  const std::vector<std::vector<Edge>>& edges_at(int level) const {
     Edges& e = edges[std::size_t(level)];
     std::call_once(e.once, [&] {
       e.of.resize(ready->picture.regions.size());
       const double near = 2e-4 * std::pow(0.25, level) * std::min(sigma[0], sigma[1]);
       for (std::size_t r = 0; r < e.of.size(); ++r) e.of[r] = outline::edges(ready->picture.regions[r], near, std::nullopt);
     });
+    return e.of;
+  }
+
+  void make(Tile& tile, int level, std::int64_t tx, std::int64_t ty) const {
+    const auto& source = edges_at(level);
     const int per = cells(level), reach = int(std::ceil(kReach * per)), side = kSide + 2 * reach;
     OverlayOptions options;
     options.threads = 1;
@@ -790,9 +817,9 @@ struct Field::Impl {
     window.corner = {double(tx * kTile - 1 - reach) * window.cell_size.x, double(ty * kTile - 1 - reach) * window.cell_size.y};
     window.light = light;
     auto made = std::make_unique<Overlay::Impl::Level>();
-    made->outlines.resize(e.of.size());
-    for (std::size_t r = 0; r < e.of.size(); ++r) {
-      for (Edge q : e.of[r]) {
+    made->outlines.resize(source.size());
+    for (std::size_t r = 0; r < source.size(); ++r) {
+      for (Edge q : source[r]) {
         q.xa = (q.xa - window.corner.x) / window.cell_size.x;
         q.xb = (q.xb - window.corner.x) / window.cell_size.x;
         q.ya = (q.ya - window.corner.y) / window.cell_size.y;
@@ -803,6 +830,12 @@ struct Field::Impl {
       made->outlines[r].index(side);
     }
     window.levels[level] = std::move(made);
+    Overlay::Impl::Work work(window);
+    if (plain && !crossed(source, window.corner, window.place(side, side))) {  // all of it is alike
+      window.width = 1;
+      window.row(work, level, 0, false, nullptr, &tile.same);
+      return;
+    }
 
     std::vector<double> weight(std::size_t(2 * reach + 1));
     double sum = 0;
@@ -815,10 +848,9 @@ struct Field::Impl {
     // Row by row: along x into kSide columns, and each row's share into the rows it reaches.
     std::vector<Rgba> out(std::size_t(kSide) * kSide), line(static_cast<std::size_t>(side)), across(kSide);
     bool any = false;
-    Overlay::Impl::Work work(window);
     for (int j = 0; j < side; ++j) {
       window.row(work, level, j, false, nullptr, line.data(),
-                 [](int) { throw Refused("stripes too fine to be sure of, in a blurred picture"); });
+                 [](int) { throw Refused("stripes or a blur too fine to be sure of, in a blurred picture"); });
       if (std::all_of(line.begin(), line.end(), [](const Rgba& v) { return v == Rgba{}; })) continue;
       any = true;
       for (int i = 0; i < kSide; ++i) {
@@ -881,9 +913,19 @@ Field::Field(std::shared_ptr<const Picture> source, std::array<double, 2> sigma,
   impl_->ready = std::make_shared<const Ready>(*source);
   impl_->sigma = sigma;
   impl_->light = light;
+  impl_->plain = std::all_of(impl_->ready->shaders.begin(), impl_->ready->shaders.end(), [](const mix::Shader& s) { return s.constant(); });
   impl_->serial = ++serial;
 }
 Field::~Field() = default;
+
+double Field::sigmas(P2 low, P2 high) const {
+  const auto& s = impl_->sigma;
+  const double most = std::max((high.x - low.x) / s[0], (high.y - low.y) / s[1]);
+  if (!(most > 2) || !impl_->plain) return most;
+  // Farther than this from every edge the blurred picture is as its source.
+  const P2 reach{(kReach + 1) * s[0], (kReach + 1) * s[1]};
+  return crossed(impl_->edges_at(0), low - reach, high + reach) ? most : 0;
+}
 
 Rgba Field::at(P2 p, int level) const {
   const Impl& m = *impl_;
@@ -896,7 +938,7 @@ Rgba Field::at(P2 p, int level) const {
   const auto down = [](std::int64_t a) { return a >= 0 ? a / kTile : -((-a + kTile - 1) / kTile); };
   const std::int64_t tx = down(i), ty = down(j);
   const auto tile = m.tile(level, tx, ty);
-  if (tile->v.empty()) return {};
+  if (tile->v.empty()) return m.light ? from_light(tile->same) : tile->same;
   // Lagrange's cubic through cells -1, 0, 1 and 2.
   const auto cubic = [](double t) {
     return std::array<double, 4>{-t * (t - 1) * (t - 2) / 6, (t + 1) * (t - 1) * (t - 2) / 2, -(t + 1) * t * (t - 2) / 2,

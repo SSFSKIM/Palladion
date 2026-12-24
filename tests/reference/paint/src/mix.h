@@ -25,7 +25,8 @@ class Shader {
     P2 centre;  // in the gradient's coordinates
     double radius;
   };
-  /// Returns how many periods of a repeated gradient cross it, where they are too many to name; else 0.
+  /// Returns how many periods of a repeated gradient cross it, where they are too many to name, or how many tenfold sigmas
+  /// of a blur, where it is wider than two; else 0. A fifth of one hides nothing from a few points.
   double seams(P2 lo, P2 hi, std::vector<Line>& lines, std::vector<Circle>& circles) const;
   /// The gradient's coordinates to pixels (of a Radial with a seam).
   P2 to_pixels(P2 g) const;

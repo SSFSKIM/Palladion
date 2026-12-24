@@ -13,6 +13,7 @@ import pytest
 
 from palladion.core import Scene
 from palladion.core import nodes as N
+from palladion.expr import cos, sin
 from palladion.ir import schema_fb as fb
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -295,6 +296,52 @@ def test_the_lines_of_a_lattice_under_a_camera(tmp_path):
     close(row[130], ink)
     close(row[136], GROUND)  # past the range there are none
     close(row[142], GROUND)
+
+
+def test_a_lattice_pressed_flat_is_named(tmp_path):
+    plane = N.LatticeLines(step=(1., 1.), first=(-2, -2), last=(2, 2), domain_min=(-2., -2.), domain_max=(2., 2.))
+    plane.stroke_color, plane.stroke_opacity, plane.stroke_width = (1, 1, 1), 1., .4
+    plane.scale = (1., 0., 1.)
+    assert "pressed flat" in refused(tmp_path, plane)
+    gone = N.LatticeLines(step=(1., 1.), first=(-2, -2), last=(2, 2), domain_min=(-2., -2.), domain_max=(2., 2.))
+    gone.stroke_color, gone.stroke_opacity, gone.stroke_width = (1, 1, 1), 1., .4
+    gone.scale = (0., 0., 1.)
+    close(at(drawn(tmp_path, gone), 0, 0), GROUND)
+
+
+def test_the_record_holds_traced_curves_wherever_they_are(tmp_path):
+    def disc():
+        p = N.ParametricCurve(lambda t: (cos(t), sin(t)), (0., 2 * math.pi))
+        p.fill_color, p.fill_opacity, p.stroke_opacity = (1, 0, 0), 1., 0.
+        return p
+
+    def told(*nodes):
+        drawn(tmp_path, *nodes)
+        record = json.loads((tmp_path / "out/record.json").read_text())
+        return record["traced_curves"], record["traced_departure_pixels"] / (H / 2**16)
+
+    cut = disc()
+    cut.group_part = fb.Part.Clip
+    close(told(N.Group(box(-2, -2, 2, 2), cut)), (1, 1))
+    lamp = disc()
+    lamp.group_part, lamp.scale = fb.Part.Source, (.5, .5, 1.)
+    soft = N.SoftPicture(lamp)
+    seen = box(-2, -2, 2, 2)
+    seen.add(soft)
+    seen.fill_paint, seen.scale = N.PaintUse(soft, (3., 0., 0., 3., 0., 0.)), (2., 2., 1.)
+    close(told(lamp, seen), (1, 3))  # shown three times as large as where it lies
+
+
+def test_a_sharp_picture_that_has_no_size_yet_is_nothing(tmp_path):
+    lamp = box(-1, -1, 1, 1, (1, 0, 0))
+    lamp.group_part = fb.Part.Source
+    soft = N.SoftPicture(lamp)
+    seen = box(-2, -2, 2, 2, (0, 0, 0))
+    seen.add(soft)
+    seen.fill_paint = N.PaintUse(soft)
+    grows = N.Group(lamp, seen)
+    grows.scale = (0., 0., 1.)
+    close(at(drawn(tmp_path, grows), 0, 0), GROUND)
 
 
 def on_cards(frame, x, y, per_unit=37):

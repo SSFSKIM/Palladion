@@ -18,6 +18,9 @@ class Field {
   ~Field();
   /// Premultiplied and encoded, at a point of the source's coordinates. Thread-safe.
   Rgba at(P2 p, int level) const;
+  /// How many sigmas a box of the source's coordinates is wide or high, the more of the two; 0 where it is seen to have
+  /// one colour.
+  double sigmas(P2 low, P2 high) const;
 
  private:
   struct Impl;

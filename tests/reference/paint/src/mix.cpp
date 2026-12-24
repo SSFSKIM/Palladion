@@ -194,7 +194,16 @@ bool Shader::places(double lo, double hi, std::vector<double>& out) const {
 }
 
 double Shader::seams(P2 low, P2 high, std::vector<Line>& lines, std::vector<Circle>& circles) const {
-  if (constant_ || field_) return 0;
+  if (constant_) return 0;
+  if (field_) {
+    // An edge spread by a small part of the rectangle can lie between a few points: parts of two sigmas find it.
+    const auto& m = draw_->paint.to_gradient;
+    const P2 middle{0.5 * (low.x + high.x), 0.5 * (low.y + high.y)}, half{0.5 * (high.x - low.x), 0.5 * (high.y - low.y)};
+    const P2 c{m[0] * middle.x + m[2] * middle.y + m[4], m[1] * middle.x + m[3] * middle.y + m[5]};
+    const P2 h{std::fabs(m[0]) * half.x + std::fabs(m[2]) * half.y, std::fabs(m[1]) * half.x + std::fabs(m[3]) * half.y};
+    const double across = field_->sigmas(c - h, c + h);
+    return across > 2 ? across / 10 : 0;
+  }
   const Paint& p = draw_->paint;
   std::vector<double> at;
   if (p.kind == Paint::Kind::Linear) {

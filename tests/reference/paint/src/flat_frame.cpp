@@ -28,10 +28,12 @@ FlatFrame draw_flat(const ir::Container& package, const eval::SceneEvaluator& ev
   if (instants.empty()) throw Refused("a frame of no instant");
   std::vector<Picture> pictures;
   int traced = 0;
+  double farthest = 0;
   std::vector<int> times;
   for (std::int64_t t : instants) {
     Picture p = picture_of(package, evaluator, evaluator.evaluate(t), width, height);
     traced = std::max(traced, int(p.traced.size()));
+    farthest = std::max(farthest, p.traced_times);
     const auto same = std::find(pictures.begin(), pictures.end(), p);
     if (same != pictures.end()) {
       ++times[std::size_t(same - pictures.begin())];
@@ -46,7 +48,7 @@ FlatFrame draw_flat(const ir::Container& package, const eval::SceneEvaluator& ev
   out.height = height;
   out.instants = int(pictures.size());
   out.traced = traced;
-  out.traced_departure = traced > 0 ? height * 0x1p-16 : 0;
+  out.traced_departure = farthest * height * 0x1p-16;
   std::vector<double> light(pixels * 3, 0), off(pixels * 3, 0);
   OverlayOptions options;
   options.tolerance_codes = tolerance_codes;

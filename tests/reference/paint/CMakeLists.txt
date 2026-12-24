@@ -7,6 +7,12 @@ pld_library(pld_reference_paint_points SOURCES src/point_picture.cpp PUBLIC_DEPS
 pld_test(pld_reference_paint_test
   SOURCES tests/random_picture.cpp tests/agree_test.cpp
   DEPS pld_reference_paint_points LABELS reference)
+# The random pictures take a minute or two each family: side by side.
+set_tests_properties(pld_reference_paint_test PROPERTIES ENVIRONMENT "GTEST_FILTER=-Agree.*:Blur.AnyPicture")
+foreach(family Agree.Fills Agree.Strokes Agree.Gradients Agree.Groups Agree.Blurs Blur.AnyPicture)
+  add_test(NAME pld_reference_paint_${family} COMMAND pld_reference_paint_test --gtest_filter=${family})
+  set_tests_properties(pld_reference_paint_${family} PROPERTIES LABELS reference)
+endforeach()
 target_include_directories(pld_reference_paint_test PRIVATE src)  # soft.h: a blurred picture by itself
 
 # From a package. The evaluator's headers alone: nothing of cpp/curve, whose strokes the engine draws.

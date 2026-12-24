@@ -183,6 +183,67 @@ TEST(Blur, AnEdge) {
     }
 }
 
+// A bar of the source between two places, blurred by far less than a pixel, in the pixel at (2, 2): right, or known not to be.
+TEST(Blur, FarFinerThanAPixel) {
+  const auto cdf = [](double z) { return 0.5 * std::erfc(-z / std::sqrt(2.0)); };
+  const auto mean = [&](double edge, double sigma) {  // of what lies right of an edge, over [2, 3]
+    const auto integral = [&](double x) {
+      const double z = (x - edge) / sigma;
+      return sigma * (z * cdf(z) + std::exp(-0.5 * z * z) / std::sqrt(2 * 3.14159265358979323846));
+    };
+    return integral(3) - integral(2);
+  };
+  for (int k = 0; k < 32; ++k) {
+      const double sigma = std::array{0.2, 0.05, 0.01, 0.003}[std::size_t(k % 4)];
+      const auto [a, b] = std::array<std::pair<double, double>, 4>{{{2.05, 50.0}, {2.16, 2.21}, {2.95, 50.0}, {-50.0, 2.5}}}[std::size_t(k / 4 % 4)];
+      const bool level = k >= 16;
+      auto source = std::make_shared<Picture>();
+      if (level)
+        source->regions.push_back({{{{-50, a}, {{1, {P2{-50, b}}}, {1, {P2{50, b}}}, {1, {P2{50, a}}}}}}});
+      else
+        source->regions.push_back({{{{a, -50}, {{1, {P2{b, -50}}}, {1, {P2{b, 50}}}, {1, {P2{a, 50}}}}}}});
+      Draw white;
+      white.paint.color = {1, 1, 1, 1};
+      source->draws.push_back(white);
+      Picture f;
+      f.width = f.height = 5;
+      f.regions.push_back({{{{-9, -9}, {{1, {P2{9, -9}}}, {1, {P2{9, 9}}}, {1, {P2{-9, 9}}}}}}});
+      Draw d;
+      d.paint.kind = Paint::Kind::Soft;
+      d.paint.source = source;
+      d.paint.sigma = {level ? 4 * sigma : sigma, level ? sigma : 4 * sigma};
+      f.draws.push_back(d);
+      std::vector<std::uint8_t> only(25, 0);
+      only[2 * 5 + 2] = 1;
+      const OverlayImage image = Overlay(f).draw(Ground::Nothing, only.data());
+      const std::size_t at = (2 * 5 + 2) * 4 + 3;
+      EXPECT_LE(255 * std::fabs(image.rgba[at] - (mean(a, sigma) - mean(b, sigma))), double(image.error[at]) + 0.1) << sigma << " " << a << " " << level;
+      EXPECT_EQ(image.error[at] > 0.25F, sigma < 0.005) << sigma << " " << a << " " << level;
+    }
+}
+
+// Two colours far apart, blurred and blurred again in linear light: a cubic's rounding is no light without alpha.
+TEST(Blur, InLightOverAnother) {
+  const auto square = [](double x) { return Region{{{{x, 0}, {{1, {P2{x + 1, 0}}}, {1, {P2{x + 1, 1}}}, {1, {P2{x, 1}}}}}}}; };
+  auto source = std::make_shared<Picture>();
+  source->regions = {square(0), square(4.2)};
+  for (std::uint32_t k = 0; k < 2; ++k) {
+    Draw d;
+    d.region = k;
+    d.paint.color = {double(k), 0, 0, 1};
+    source->draws.push_back(d);
+  }
+  auto once = std::make_shared<Picture>();
+  once->regions.push_back({{{{-9, -9}, {{1, {P2{19, -9}}}, {1, {P2{19, 9}}}, {1, {P2{-9, 9}}}}}}});
+  Draw d;
+  d.paint.kind = Paint::Kind::Soft;
+  d.paint.source = source;
+  d.paint.sigma = {0.4, 0.4};
+  once->draws.push_back(d);
+  const soft::Field field(once, {0.5, 0.5}, true);
+  EXPECT_NEAR(field.at({4.7, 0.5}, 1).r, field.at({4.7, 0.5}, 2).r, 1e-3);
+}
+
 // Any picture, against the mean of its points where the Gaussian draws them: a grid of its quantiles, jittered.
 double quantile(double u) {
   double a = -9, b = 9;

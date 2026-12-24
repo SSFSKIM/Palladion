@@ -24,6 +24,11 @@ std::optional<Affine> inverse(const Affine& m) {
   const P2 o = on(l, {m[4], m[5]});
   return Affine{l[0], l[1], l[2], l[3], -o.x, -o.y};
 }
+// The most and the least that a matrix's linear part stretches a length by.
+std::pair<double, double> stretches(const Affine& m) {
+  const double p = std::hypot(m[0] + m[3], m[1] - m[2]), q = std::hypot(m[0] - m[3], m[1] + m[2]);
+  return {0.5 * (p + q), 0.5 * std::fabs(p - q)};
+}
 // What a matrix does to a point of the drawing's plane; z orders nothing.
 Affine flat(const eval::Mat4& m) { return {m[0], m[1], m[4], m[5], m[12], m[13]}; }
 
@@ -330,7 +335,7 @@ struct Maker {
   }
 
   // The paint of a fill or a stroke; nothing where it paints nothing.
-  std::optional<Paint> paint(std::uint32_t i, const std::optional<eval::EvaluatedPaint>& used, S::PropertyId own, const Affine& m) const {
+  std::optional<Paint> paint(std::uint32_t i, const std::optional<eval::EvaluatedPaint>& used, S::PropertyId own, const Affine& m) {
     Paint p;
     if (!used || used->tinted) {
       const auto& v = scene.nodes[i][own];
@@ -391,7 +396,10 @@ struct Maker {
     const double fw = c.frame_size()->x(), fh = c.frame_size()->y();
     const double bx = 0.5 * fw + fh / 8, by = 0.5 * fh + fh / 8;
     const auto back = inverse(to_frame);
-    if (!back) return {};
+    if (!back) {
+      if (std::all_of(to_frame.begin(), to_frame.begin() + 4, [](double v) { return v == 0; })) return {};  // it is a point
+      refuse(i, "a lattice pressed flat");
+    }
     // The box in the lattice's own units q, along the family and across it.
     double lo[2] = {INFINITY, INFINITY}, hi[2] = {-INFINITY, -INFINITY};
     for (int k = 0; k < 4; ++k) {
@@ -454,7 +462,7 @@ struct Maker {
 
   void lattice(std::uint32_t i, const S::Path2D& p, double alpha, std::uint32_t group, const std::vector<std::uint32_t>& clips) {
     const S::LatticeLines& l = *p.source_as_LatticeLines();
-    if (of == Of::Card || of == Of::Soft) refuse(i, "a lattice on a card or in a blurred picture");
+    if (of == Of::Card || of == Of::Soft) refuse(i, "a lattice on a card or in a picture of a drawing");
     double z = 1;
     if (c.view_group() != kNone) {
       const eval::Mat4& v = scene.nodes[c.view_group()].world;
@@ -533,16 +541,26 @@ struct Maker {
     return v;
   }
 
+  // Node i is chords of a traced curve, as near to it as the scene asks where the node lies.
+  void traced(std::uint32_t i) {
+    const double times = of == Of::Soft ? 1 / stretches(flat(scene.nodes[card].world)).second : 1;
+    if (!std::isfinite(times)) refuse(i, "a traced curve in a picture of a drawing that is pressed flat");
+    out.traced.push_back(i);
+    out.traced_times = std::max(out.traced_times, times);
+  }
+
   // The picture of `used`'s source in the source's own space; `m` takes the user's coordinates to this picture's.
-  std::shared_ptr<const Picture> source_of(const eval::EvaluatedPaint& used, const Affine& m) const {
+  std::shared_ptr<const Picture> source_of(const eval::EvaluatedPaint& used, const Affine& m) {
     Maker inner{package, evaluator, scene, c, {}, {1, 0, 0, 1, 0, 0}, 1, {}, {}, Of::Soft, used.source, near};
     const Affine a = times(m, used.place);
     inner.near = near / std::sqrt(std::fabs(a[0] * a[3] - a[1] * a[2]));
     inner.begin();
     inner.subtree(used.source, 0, {});
+    out.traced.insert(out.traced.end(), inner.out.traced.begin(), inner.out.traced.end());
+    out.traced_times = std::max(out.traced_times, stretches(a).first / unit * inner.out.traced_times);
     return std::make_shared<const Picture>(std::move(inner.out));
   }
-  std::optional<Paint> blurred(std::uint32_t i, const eval::EvaluatedPaint& used, S::PropertyId own, const Affine& m) const {
+  std::optional<Paint> blurred(std::uint32_t i, const eval::EvaluatedPaint& used, S::PropertyId own, const Affine& m) {
     if (of == Of::Card) refuse(i, "a blurred picture on a card");
     finite_or_refuse(i, {used.sigma[0], used.sigma[1], used.alpha}, "a blur");
     if (!(used.sigma[0] > 0 && used.sigma[1] > 0)) refuse(i, "painted with a picture that is blurred along one axis or none");
@@ -568,8 +586,10 @@ struct Maker {
              double alpha, std::uint32_t group, std::vector<std::uint32_t> clips, bool whole) {
     if (of == Of::Card) refuse(i, "a blurred picture on a card");
     if (used.inverse) refuse(i, "painted with one less a picture that is not blurred");
-    const Picture inner = *source_of(used, m);
     const Affine a = times(m, used.place);
+    const auto back = inverse(a);
+    if (!back) return;
+    const Picture inner = *source_of(used, m);
     // A turn, a mirror and one scale leave a stroke a stroke.
     const double size = std::sqrt(std::fabs(a[0] * a[3] - a[1] * a[2]));
     const bool alike = std::fabs(a[0] * a[2] + a[1] * a[3]) <= 1e-9 * size * size &&
@@ -600,13 +620,12 @@ struct Maker {
       }
       out.regions.push_back(std::move(r));
     }
-    const auto back = inverse(a);
     for (Draw d : inner.draws) {
       d.region += regions;
       d.group += groups;
       for (std::uint32_t& q : d.clips) q += regions;
       d.clips.insert(d.clips.end(), clips.begin(), clips.end());
-      d.paint.to_gradient = times(d.paint.to_gradient, back.value());
+      d.paint.to_gradient = times(d.paint.to_gradient, *back);
       out.draws.push_back(std::move(d));
     }
   }
@@ -633,14 +652,14 @@ struct Maker {
     if (!mine(i)) return;
     if (of == Of::Card ? lit(i) != lit(card) : lit(i))
       refuse(i, of == Of::Card ? "a drawing in another light than its card" : "a drawing on the screen in scene light");
+    const Affine m = times(frame, placed(i));
+    for (double v : m)
+      if (!std::isfinite(v)) refuse(i, "a transform that is not finite");
     if (lattice_node) {
       if (stroke > 0 && n[S::PropertyId::StrokeWidth][0] > 0) lattice(i, *p, stroke, group, clips);
       return;
     }
-    const Affine m = times(frame, placed(i));
-    for (double v : m)
-      if (!std::isfinite(v)) refuse(i, "a transform that is not finite");
-    if (p && p->source_type() == S::PathSource::ParametricCurve) out.traced.push_back(i);
+    if (p && p->source_type() == S::PathSource::ParametricCurve) traced(i);
     const std::vector<Run> runs = whole ? std::vector<Run>{} : path(i);
     if (runs.empty() && !whole) return;
     const auto add = [&](std::uint32_t region, const std::optional<eval::EvaluatedPaint>* used, S::PropertyId own, double alpha) {
@@ -726,6 +745,7 @@ struct Maker {
       if (p->source_type() == S::PathSource::LatticeLines) refuse(*clip, "a lattice as a clip");
       const Affine m = times(frame, placed(*clip));
       finite_or_refuse(*clip, {m[0], m[1], m[2], m[3], m[4], m[5]}, "a clip's transform");
+      if (p->source_type() == S::PathSource::ParametricCurve) traced(*clip);
       clips.push_back(fill_region(path(*clip), m, p->fill_rule() == S::FillRule::EvenOdd));
     }
     const std::size_t before = out.draws.size();

@@ -142,48 +142,56 @@ int main(int argc, char** argv) {
     double z2 = 0, worst = 0;
     long n = 0;
     int failed = 0;
+    std::exception_ptr stopped;
     std::vector<std::thread> pool;
     for (int t = 0; t < threads; ++t)
       pool.emplace_back([&] {
-        for (int k; (k = next.fetch_add(1)) < pixels;) {
-          std::mt19937_64 r(seed * 1000003ull + std::uint64_t(k));
-          std::uniform_real_distribution<double> unit(0, 1);
-          const std::size_t p = chosen[std::size_t(k)];
-          const int i = int(p % std::size_t(width)), j = int(p / std::size_t(width));
-          const Picture here = near(f, i, j);
-          const std::function<double()> random = [&] { return unit(r); };
-          double sum[3] = {}, squares[3] = {};
-          for (int b = 0; b < 16; ++b) {
-            double part[3] = {};
-            for (int s = 0; s < 256; ++s) {
-              const double x = i + (s % 16 + unit(r)) / 16, y = j + (double(s / 16) + unit(r)) / 16;
-              const Rgba v = at_point(here, {x, y}, true, &random);
-              part[0] += v.r / 256;
-              part[1] += v.g / 256;
-              part[2] += v.b / 256;
+        try {
+          for (int k; (k = next.fetch_add(1)) < pixels;) {
+            std::mt19937_64 r(seed * 1000003ull + std::uint64_t(k));
+            std::uniform_real_distribution<double> unit(0, 1);
+            const std::size_t p = chosen[std::size_t(k)];
+            const int i = int(p % std::size_t(width)), j = int(p / std::size_t(width));
+            const Picture here = near(f, i, j);
+            const std::function<double()> random = [&] { return unit(r); };
+            double sum[3] = {}, squares[3] = {};
+            for (int b = 0; b < 16; ++b) {
+              double part[3] = {};
+              for (int s = 0; s < 256; ++s) {
+                const double x = i + (s % 16 + unit(r)) / 16, y = j + (double(s / 16) + unit(r)) / 16;
+                const Rgba v = at_point(here, {x, y}, true, &random);
+                part[0] += v.r / 256;
+                part[1] += v.g / 256;
+                part[2] += v.b / 256;
+              }
+              for (int q = 0; q < 3; ++q) {
+                sum[q] += part[q] / 16;
+                squares[q] += part[q] * part[q] / 16;
+              }
             }
-            for (int q = 0; q < 3; ++q) {
-              sum[q] += part[q] / 16;
-              squares[q] += part[q] * part[q] / 16;
+            std::scoped_lock lock(mutex);
+            for (std::size_t q = 0; q < 3; ++q) {
+              const double error = 255 * std::sqrt(std::max(0.0, squares[q] - sum[q] * sum[q]) / 15);
+              const double off = 255 * (image.rgba[p * 4 + q] - sum[q]);
+              const double bound = 6 * error + double(image.error[p * 4 + q]) + 255.0 / 4096;
+              if (error > 0.02) {
+                z2 += off * off / (error * error);
+                ++n;
+              }
+              worst = std::max(worst, std::fabs(off) / bound);
+              if (std::fabs(off) > bound && failed++ < 10)
+                std::printf("pixel %d,%d channel %zu: area %.6f, points %.6f, off by %.3f codes (points' error %.3f, stated %.3f)\n", i, j,
+                            q, image.rgba[p * 4 + q], sum[q], off, error, double(image.error[p * 4 + q]));
             }
           }
+        } catch (...) {
           std::scoped_lock lock(mutex);
-          for (std::size_t q = 0; q < 3; ++q) {
-            const double error = 255 * std::sqrt(std::max(0.0, squares[q] - sum[q] * sum[q]) / 15);
-            const double off = 255 * (image.rgba[p * 4 + q] - sum[q]);
-            const double bound = 6 * error + double(image.error[p * 4 + q]) + 255.0 / 4096;
-            if (error > 0.02) {
-              z2 += off * off / (error * error);
-              ++n;
-            }
-            worst = std::max(worst, std::fabs(off) / bound);
-            if (std::fabs(off) > bound && failed++ < 10)
-              std::printf("pixel %d,%d channel %zu: area %.6f, points %.6f, off by %.3f codes (points' error %.3f, stated %.3f)\n", i, j,
-                          q, image.rgba[p * 4 + q], sum[q], off, error, double(image.error[p * 4 + q]));
-          }
+          stopped = std::current_exception();
+          next = pixels;
         }
       });
     for (auto& t : pool) t.join();
+    if (stopped) std::rethrow_exception(stopped);
     std::printf("%d pixels of %zu regions, %zu draws: spread %.3f over %ld values (1.07 expected), worst %.2f of the bound, %d failed\n",
                 pixels, f.regions.size(), f.draws.size(), n > 0 ? std::sqrt(z2 / double(n)) : 0, n, worst, failed);
     return failed > 0 ? 1 : 0;
