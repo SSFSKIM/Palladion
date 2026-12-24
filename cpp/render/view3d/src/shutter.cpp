@@ -147,8 +147,8 @@ std::vector<Placed> order(const Member& m, bool overlays, bool cards) {
 }
 
 enum Pipeline : U { DrawView, DrawCutView, DrawUnder, DrawCutUnder, DrawOpen, CsMotion, CsMotionOne, CsUnder, CsUnderOne, CsRefs, CsOverlays, Tiles,
-                    Pictures = Tiles + tile_step::kPipelines /* one for each kind, by the lights and then for bare tiles */,
-                    CsHidden = Pictures + 4 * tile_step::kBoth, CsHiddenGlass, CsOver, CsOverGlass, kRest,
+                    Kernels = Tiles + tile_step::kPipelines /* one for each kind, by the lights and then for bare tiles */,
+                    CsHidden = Kernels + 4 * tile_step::kBoth, CsHiddenGlass, CsOver, CsOverGlass, kRest,
                     // Once more for one light; then the glass member's alone.
                     CsMotionGlass = CsHidden + 2 * (kRest - CsHidden), CsMotionGlassOne, CsGlassMotion, CsFinish, CsFinishOne, DrawShape, GlassStep };
 constexpr const char* kPixelKernels[] = {"csHidden", "csHiddenGlass", "csOver", "csOverGlass"};
@@ -1068,7 +1068,7 @@ void record(RecordContext& c, const Member& member, std::span<const Placed> orde
         Push& q = codes_too ? coded : p;
         q.which = bare ? tile_step::kKinds + k : k;
         auto* kernel = k >= tile_step::kBoth ? card_pipeline(CsCovered + k - tile_step::kCovered)
-                                             : c.pipelines[codes_too ? codes_pipelines(member) + codes_step::pipeline(k, one) : Pictures + tile_step::picture(k, one, bare)];
+                                             : c.pipelines[codes_too ? codes_pipelines(member) + codes_step::pipeline(k, one) : Kernels + tile_step::picture(k, one, bare)];
         e->dispatchIndirect(kernel, &q, sizeof q, use(SlotRef::own(Queue)), regions::tile_list::arguments(q.which));
       }
   }
