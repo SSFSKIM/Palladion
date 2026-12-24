@@ -108,4 +108,17 @@ std::shared_ptr<const FrameDescription> laid_flat(std::shared_ptr<const FrameDes
   return out;
 }
 
+std::shared_ptr<const FrameDescription> without_light(std::shared_ptr<const FrameDescription> d) {
+  if (!d || (!d->around && !(d->scene3 && lit(*d->scene3)))) return d;
+  auto out = std::make_shared<FrameDescription>(*d);
+  out->around = nullptr;
+  auto dark = std::make_shared<Scene3>(*d->scene3);  // its draws' runs are shared
+  dark->lamps.clear();
+  dark->sky = {}, dark->fill = {};
+  dark->hash = scene3_hash(*dark);
+  out->scene3 = std::move(dark);
+  seal(*out);
+  return out;
+}
+
 }  // namespace palladion::scene

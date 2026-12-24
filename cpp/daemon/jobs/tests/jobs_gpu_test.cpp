@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <map>
 #include <set>
@@ -530,6 +531,51 @@ TEST(JobsGpu, APickFindsWhatStandsInTheWorldWhereTheCameraSeesIt) {
   EXPECT_NE(before[0], before[1]);
   EXPECT_EQ(before[2], 0u);
   EXPECT_EQ(after, before);
+}
+
+// A triangle that a rectangle lights, which no pass but the lit view's draws light of, and which casts a shadow.
+std::vector<std::uint8_t> lit_by_a_panel() {
+  using P = S::PropertyId;
+  et::Package p;
+  p.t().root = p.frames(2);
+  const auto camera = p.camera(), mesh = p.mesh(0), panel = p.light(0, S::LightKind::Rectangle);
+  p.base(camera, P::VerticalFov, et::constant({2 * std::atan(4.0 / 20)}));
+  p.base(camera, P::Translation, et::constant({0, 0, 20}));
+  p.base(mesh, P::Scale, et::constant({3, 3, 1}));
+  p.base(panel, P::Translation, et::constant({0, 0, 5}));
+  p.base(panel, P::Power, et::constant({900}));
+  ir::Diagnostics d;
+  std::optional<ir::BuiltPackage> built = ir::build_package(p.wire(), d);
+  if (!built) throw std::runtime_error("the test package does not build: " + et::messages(d));
+  return std::move(built->file);
+}
+
+TEST(JobsGpu, WhoseAPixelIsNeedsNoLight) {
+  if (!have_device()) GTEST_SKIP();
+  Daemon daemon;
+  const fs::path pkg = daemon.dir / "scene.pldn", out = daemon.dir / "render";
+  const std::string hash = write_package(pkg, lit_by_a_panel());
+  const std::vector<std::uint32_t> at{360, 140, 280, 220};  // in the triangle, and beside it
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(W::CreatePickRequestDirect(b, schema_id(), pkg.c_str(), W::CreateRenderSettingsDirect(b, "preview", 640, 360), 0, &at, hash.c_str(), "loop"));
+  const auto* r = daemon.call<W::PickReply>("pick", b);
+  ASSERT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
+  ASSERT_EQ(r->picked()->size(), 2u);
+  const std::uint32_t triangle = r->picked()->Get(0)->entity();
+  EXPECT_NE(triangle, 0u);
+  EXPECT_EQ(r->picked()->Get(1)->entity(), 0u);
+  flatbuffers::FlatBufferBuilder q;
+  const std::vector<std::int64_t> frames{0};
+  q.Finish(W::CreateRenderRequestDirect(q, schema_id(), pkg.c_str(), W::CreateRenderSettingsDirect(q, "preview", 640, 360), out.c_str(), &frames,
+                                        true, true, hash.c_str()));
+  const auto* whole = daemon.call<W::RenderReply>("render", q);
+  ASSERT_TRUE(whole->outcome()->ok()) << diagnostics(whole->outcome());
+  std::ifstream f(out / "frames" / "000000.entity", std::ios::binary);
+  const std::string ids(std::istreambuf_iterator<char>(f), {});
+  ASSERT_EQ(ids.size(), 640u * 360 * 4);
+  std::uint32_t id = 0;
+  std::memcpy(&id, ids.data() + 4 * (640 * 140 + 360), 4);
+  EXPECT_EQ(id, triangle);
 }
 
 // Two equal squares at one place: the first shows for two frames, then the second for two.
