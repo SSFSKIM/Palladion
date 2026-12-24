@@ -122,6 +122,9 @@ struct Form {
   ///   - a retry carries no private one over from the attempt before it, and makes it again.
   /// Of a form whose every component is a Structure (Registry::add_form).
   bool names_inputs = false;
+  // A frame that makes such products makes many, each with much scratch: the scheduler lets its own unit write them
+  // (Resolution::own_unit), so that they share it, also where other frames wait for them. No key or plan has this.
+  bool together = false;
   bool operator==(const Form&) const = default;
 };
 

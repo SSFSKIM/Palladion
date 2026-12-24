@@ -27,6 +27,7 @@
 #include "palladion/scene/encoder.h"
 #include "palladion/scene/hashes.h"
 #include "compare.h"
+#include "layers.h"
 
 namespace palladion::scene::detail {
 
@@ -143,6 +144,8 @@ ir::Hash resource_identity(const ir::Hash& resource) {
   return Encoder("palladion.scene.memo.resource-points.v1").hash(resource).done();
 }
 
+}  // namespace
+
 std::vector<DrawGroup> listed(const std::vector<S::DrawGroup>& groups) {
   std::vector<DrawGroup> out;
   out.reserve(groups.size());
@@ -150,9 +153,6 @@ std::vector<DrawGroup> listed(const std::vector<S::DrawGroup>& groups) {
     out.push_back({g.first(), g.last(), g.mask_first(), g.mask(), g.clipped(), g.isolate(), g.blend(), g.opacity()});
   return out;
 }
-
-}  // namespace
-
 
 bool finite_draws(std::span<const Draw2> draws) {
   constexpr double kReach = 0x1p64;
@@ -208,6 +208,7 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
     refusals_.clear();
     finite_ = true;
     steps_.clear();
+    layered_.clear();
     found.clear();
     for (std::size_t k = 0; k < m; ++k) {
       const Scene* sc = step_(k);
@@ -239,6 +240,7 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
           std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
       if (k == 0) overlay_first_ = unresolved_.size();
       overlay_at(k);
+      if (ctx_.layers) layer(k);
       for (std::size_t x = u; x < unresolved_.size(); ++x) {
         const auto& path = node(*sc, unresolved_[x].first).geometry.path;
         refusals_.push_back(path && !path->complete ? path->refusal : eval::EvaluatedPath::Refusal::Unresolved);
@@ -2657,6 +2659,53 @@ void Writer::overlay_at(std::size_t k) {
   }
 }
 
+void Writer::layer(std::size_t k) {
+  layered_.push_back(nullptr);
+  if (o_.overlay_resident || !scene3_ || !scene3_->runs.empty() || !runs3_.empty() || !scene3_->cards.empty()) return;  // nothing moves, or 3D, over which none is read
+  std::vector<LayerRule::Listed> nodes;
+  std::uint32_t at = 0;
+  for (const Kept::Piece& p : ctx_.kept[k]->pieces) {
+    if (!(p.id & Kept::kRunPiece)) {
+      nodes.push_back({std::uint32_t(p.id & ~Kept::kExactPiece), at, p.size});
+    } else {
+      const std::size_t run = std::size_t(p.id & ~Kept::kRunPiece);
+      const std::vector<std::uint32_t>& ends = ctx_.resident->runs[run].get()->ends;
+      std::size_t n = std::size_t(std::upper_bound(ends.begin(), ends.end(), p.start) - ends.begin());
+      for (std::uint32_t d = p.start; d < p.start + p.size; ++n) {
+        const std::uint32_t to = std::min(ends[n], p.start + p.size);
+        if (to > d) nodes.push_back({o_.run_nodes[o_.run_starts[run] + n], at + d - p.start, to - d});
+        d = to;
+      }
+    }
+    at += p.size;
+  }
+  layered_.back() = ctx_.layers->layered(steps_.back(), nodes, *scenes_[k], ctx_.frame, ctx_.check);
+}
+
+std::shared_ptr<const FrameDescription> Writer::layered(const std::shared_ptr<const FrameDescription>& d) const {
+  const bool still = std::ranges::any_of(cards3_, &Placed::still);
+  if (!still && std::ranges::none_of(layered_, [](const auto& s) { return bool(s); })) return nullptr;
+  auto out = std::make_shared<FrameDescription>(*d);
+  if (still) {
+    auto s = std::make_shared<Scene3>(*d->scene3);
+    for (std::size_t c = 0; c < cards3_.size(); ++c)
+      if (cards3_[c].still) s->cards[c].still = true, s->cards[c].leaf = card_leaf(s->cards[c]);
+    s->hash = scene3_hash(*s);
+    out->scene3 = std::move(s);
+  }
+  for (std::size_t k = 0; k < layered_.size(); ++k) {
+    const auto& before = d->overlay[std::min(k, d->overlay.size() - 1)];
+    if (k == out->overlay.size()) out->overlay.push_back(before);
+    if (!layered_[k]) continue;
+    out->overlay[k] = before->base ? with_base(layered_[k], *before->base) : layered_[k];
+  }
+  if (std::ranges::all_of(out->overlay, [&](const auto& s) { return s->hash == out->overlay[0]->hash; })) out->overlay.resize(1);
+  std::vector<Hash> steps;
+  for (const auto& s : out->overlay) steps.push_back(s->hash);
+  out->digest = sections_digest(out->view->hash, out->scene3->hash, steps, nullptr, out->view->look, out->effects);
+  return out;
+}
+
 std::vector<std::shared_ptr<const OverlayStep>> Writer::overlay() {
   std::vector<std::shared_ptr<const OverlayStep>> steps = std::move(steps_);
   const std::size_t first = overlay_first_;
@@ -2766,10 +2815,11 @@ void Writer::tier1_first() {
     }
     if (!draws.empty()) runs3_.push_back({nullptr, std::move(draws)});
   }
-  for (std::uint32_t i : o_.card_roots) {
+  for (std::size_t k = 0; k < o_.card_roots.size(); ++k) {
+    const std::uint32_t i = o_.card_roots[k];
     if (!node(s0, i).visible) continue;
     if (auto c = card(i)) {
-      cards3_.push_back({i, {}});
+      cards3_.push_back({i, {}, ctx_.layers && ctx_.layers->still_card(k, ctx_.frame)});
       t.cards.push_back(std::move(*c));
     }
   }

@@ -175,6 +175,7 @@ class GraphBuilder {
   /// comes from, so another frame's graph can read it (T10); unique per frame in a graph when given. `frame` is the
   /// frame whose values it holds, as an offset from the host frame: 0 for the host's nodes (the picture and the roots
   /// are), the reader's frame plus the element's offset for another frame's node and its own inputs.
+  /// List ports after the last one given are empty.
   NodeRef add(std::string_view kind, Params params, std::vector<std::vector<Input>> inputs = {}, std::string place = {},
               std::int32_t frame = 0);
   void picture(NodeRef n) { picture_ = n; }

@@ -28,12 +28,17 @@ struct Parts {
   bool under = true;  // register_shutter's
   // And those that one with TodayRoots::lit asks for (Vulkan alone).
   bool lit = false;
+  // And those that one with TodayRoots::cards asks for (Vulkan alone, with "coverage2d" and its layers).
+  bool cards = false;
   // In place of the folds, and of the output kinds with their fused forms.
   std::function<void(graph::Registry&)> folds, outputs;
   // Who draws the overlay: today's nodes, or N5's 2D function where it is asked for by name, "coverage2d". Then its group
   // is in the registry, and "preview" and the masters of that registry name it. By a member's name, "coverage2d.front" or
   // "coverage2d.records", that member alone, the first wherever it fits. Any other name throws std::runtime_error.
   std::string overlay = "tier0";
+  // Whether "coverage2d" keeps pictures of what stands still in a space that moves (Vulkan alone). Off until
+  // the owner's preview of one picture doesn't pay for it (docs/doperpowers/specs/2026-12-23-n5-kept-layers-design.md).
+  bool layers = false;
 };
 
 // Every node, form and output a package's frames use on a device class, frozen. Of the surfaces given as a formula, only

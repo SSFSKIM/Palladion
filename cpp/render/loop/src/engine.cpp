@@ -1587,11 +1587,15 @@ bool Engine::mayHost(const AttRt& a, Key key) const {
   }
   const JobRt& j = *jobs_.at(a.job);
   const auto picks = j.picks.find({a.stream, a.pos});
-  if (j.job.spec.cls != Class::Edit || picks == j.picks.end() || picks->second.apart) return false;
+  if (picks == j.picks.end() || picks->second.apart) return false;
   const auto form = picks->second.forms.find(key);
   if (form == picks->second.forms.end()) return false;
+  const graph::Form* made = j.job.registry ? j.job.registry->form(form->second) : nullptr;
+  const bool together = made && made->together;
+  if (j.job.spec.cls != Class::Edit && !together) return false;
   const auto f = fits_.find(form->second);
-  return f != fits_.end() && f->second.inARow >= (f->second.overflowed ? kFitsAfterOverflow : 1);
+  if (f == fits_.end()) return together;  // its parts one by one would each take scratch to learn what one retry does
+  return f->second.inARow >= (f->second.overflowed ? kFitsAfterOverflow : 1);
 }
 
 void Engine::readCharge(Event& e) {

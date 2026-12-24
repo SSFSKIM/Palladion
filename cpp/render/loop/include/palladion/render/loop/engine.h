@@ -190,7 +190,9 @@ struct EngineOptions {
   // Every product is published, whatever else wants it.
   bool publishAll = false;
   // An edit's frame writes what it publishes in its own unit (graph::Resolution::own_unit), so its views share scratch
-  // with it and with each other; false: each has a unit of its own, and scratch of its own.
+  // with it and with each other; false: each has a unit of its own, and scratch of its own. A master's
+  // frame does so with the products of which it makes many (graph::Form::together); its others are read by frames that
+  // would then wait for the whole of it.
   bool hostProducts = true;
   // Tests only: resident ranges are written through staging copies, as where the device maps no resident memory.
   bool stageResident = false;

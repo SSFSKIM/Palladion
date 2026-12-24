@@ -1988,6 +1988,7 @@ struct HostRig {
   std::mutex m;
   std::map<JobId, std::vector<Made>> made;
   std::atomic<bool> overflow{false};
+  bool together = false;  // every form of the jobs' is (graph::Form::together)
   Rig r;
   explicit HostRig(bool publishAll = true) {
     r.reopen([this, publishAll](EngineOptions& o) {
@@ -2013,6 +2014,8 @@ struct HostRig {
     auto sink = std::make_shared<TestSink>(0, Consumer::Eager);
     EngineJob j = jobAt(r, id, cls, 64, 1, 1, sink);
     j.renderEpoch = ir::blake3({reinterpret_cast<const std::uint8_t*>(&epoch), sizeof epoch});
+    if (together)
+      for (const graph::PlanProduct& p : r.plan->products) const_cast<graph::Form*>(j.registry->form(p.form))->together = true;
     r.engine->add(std::move(j));
   }
   std::vector<Made> run(JobId id, std::uint64_t epoch, Class cls = Class::Edit) {
@@ -2061,6 +2064,30 @@ TEST(TraceLoop, AnEditsFrameWritesItsProductsItself) {
   while (id < 100 && !h.run(id, id).back().hosted) ++id;
   EXPECT_LT(id, 100u);
   EXPECT_GT(id, 7u);
+}
+
+// Of products that a frame makes many of, a master's frame writes its own too, and the first does, whose sizes nobody
+// knows. Another frame that wants them waits for that one and draws none.
+TEST(TraceLoop, AMastersFrameWritesWhatItMakesManyOf) {
+  HostRig h;
+  h.together = true;
+  const auto first = h.run(1, 1, Class::Master);
+  ASSERT_EQ(first.size(), 1u);
+  EXPECT_GE(first[0].hosted, 2u);
+  EXPECT_EQ(first[0].producers, 0u);
+  const auto again = h.run(2, 1, Class::Master);
+  EXPECT_EQ(again.back().hosted + again.back().producers, 0u);
+  h.add(3, 3, Class::Master), h.add(4, 3, Class::Master);
+  const auto a = h.end(3).back(), b = h.end(4).back();
+  EXPECT_EQ(a.hosted + b.hosted, first[0].hosted);
+  EXPECT_EQ(a.producers + b.producers, 0u);
+
+  // One overflow, and each has a unit of its own until enough of them have fitted.
+  h.overflow = true;
+  const auto over = h.run(5, 5, Class::Master);
+  ASSERT_EQ(over.size(), 2u);
+  EXPECT_EQ(over[1].hosted, first[0].hosted);
+  EXPECT_EQ(h.run(6, 6, Class::Master).back().hosted, 0u);
 }
 
 // A master whose camera moves stores none of its products. They fitted the frame they were made in, so an edit's first

@@ -13,6 +13,8 @@
 #include <stdexcept>
 
 #include "palladion/ir/soft_reach.h"
+#include "palladion/render/coverage2d/layer_read.h"
+#include "palladion/render/coverage2d/layer_view.h"
 #include "palladion/render/coverage2d/outline.h"
 #include "palladion/render/tier0/fixed.h"
 #include "palladion/render/tier0/strips.h"
@@ -361,7 +363,7 @@ size_t SoftStore::bytes() const {
   return impl_->held;
 }
 
-Cells draw_cells(const CellsJob& job, const CpuResources& resources, SoftStore& inner) {
+std::shared_ptr<const scene::FrameDescription> cells_frame(const CellsJob& job, const CpuResources& resources) {
   // The content as a step in view, whose camera is the map to cells. A stroke is a fill of its outline there, which is
   // made in the content's own space, so that the map bends it with the rest of the picture.
   const double stretch = widths(job.to[0], job.to[1], job.to[2], job.to[3])[0];
@@ -407,6 +409,10 @@ Cells draw_cells(const CellsJob& job, const CpuResources& resources, SoftStore& 
   view.frame_size = {float(job.width), float(job.height)};
   b.view(std::move(view));
   b.overlay_step(std::move(draws), header, std::nullopt, job.content->groups, job.mean.points);
+  return b.finish();
+}
+
+Cells draw_cells(const CellsJob& job, const CpuResources& resources, SoftStore& inner) {
   SoftStore::Impl& s = *inner.impl_;
   std::unique_ptr<CpuExecutor> executor;
   {
@@ -414,7 +420,7 @@ Cells draw_cells(const CellsJob& job, const CpuResources& resources, SoftStore& 
     if (!s.idle.empty()) executor = std::move(s.idle.back()), s.idle.pop_back();
   }
   if (!executor) executor = std::make_unique<CpuExecutor>();
-  const CpuFrame frame(b.finish(), int(job.width), int(job.height), resources, tier0::kFlattenTolerance, Keys::Skip, nullptr, nullptr, &inner);
+  const CpuFrame frame(cells_frame(job, resources), int(job.width), int(job.height), resources, tier0::kFlattenTolerance, Keys::Skip, nullptr, nullptr, &inner);
   const CpuStep& step = [&]() -> const CpuStep& {
     const Spend spend(0);
     return frame.sizes(0, *executor);
@@ -523,10 +529,28 @@ std::optional<Box> picture_box(const scene::Draw2& d, const Affine2d& px, const 
   return widened(mapped(after(px, d.picture->place), widened(*box, ir::kSoftReach * soft.sigma[0], ir::kSoftReach * soft.sigma[1])), 4, 4);
 }
 
-Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int height, const CpuResources& resources,
-                    SoftStore& store, std::vector<PlacedPicture>& pictures, bool points) {
+namespace {
+void in_range(const scene::Draw2& d) {
   for (const float v : {d.color[0], d.color[1], d.color[2], d.color[3], d.opacity})
     if (!(v >= 0 && v <= 1)) throw std::invalid_argument("coverage2d: color or opacity outside [0, 1]");
+}
+}  // namespace
+
+Paint paint_layer(const scene::Draw2& d, std::shared_ptr<const LayerView> layer, std::vector<PlacedPicture>& pictures) {
+  in_range(d);
+  const scene::PictureUse& use = *d.picture;
+  const float a = d.color[3] * d.opacity;
+  Paint p{{0, 0, 0, a}, d.entity, uint32_t(d.blend) << 4 | PAINT_LAYER | PAINT_RARE | (use.soft->alpha ? 0 : PICTURE_COLOUR)};
+  for (size_t k = 0; k < 3; ++k) p.color[k] = use.tinted ? d.color[k] * a : a;
+  p.gradient = uint32_t(pictures.size());
+  PlacedPicture& at = pictures.emplace_back();
+  at.reach = layer->reach, at.layer = std::move(layer);
+  return p;
+}
+
+Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int height, const CpuResources& resources,
+                    SoftStore& store, std::vector<PlacedPicture>& pictures, bool points, std::shared_ptr<const LayerView> layer) {
+  in_range(d);
   if (d.blend > schema::BlendMode::MAX) throw std::invalid_argument("coverage2d: an unknown blend mode");
   if (!d.picture || d.paint != scene::PaintKind::Picture) throw std::invalid_argument("coverage2d: a picture's draw without one");
   const scene::PictureUse& use = *d.picture;
@@ -544,6 +568,10 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
     return p;
   };
   if (a == 0) return nothing();
+  if (layer) {
+    if (!layer->shows()) return nothing();
+    return paint_layer(d, std::move(layer), pictures);
+  }
   const auto box = store.box(*soft.content, resources);
   if (!box) return everywhere();
   const Affine2d m = after(px, use.place);  // the picture's space to pixels
@@ -670,7 +698,7 @@ Paint paint_picture(const scene::Draw2& d, const Affine2d& px, int width, int he
 }
 
 std::vector<DrawnPicture> pictures_of(const scene::FrameDescription& frame, size_t step, int width, int height,
-                                      const CpuResources& resources, SoftStore& store) {
+                                      const CpuResources& resources, SoftStore& store, const StepLayers* layers) {
   std::vector<DrawnPicture> out;
   if (!frame.view || !frame.overlay.at(step)) return out;
   const scene::OverlayStep& s = *frame.overlay[step];
@@ -681,7 +709,7 @@ std::vector<DrawnPicture> pictures_of(const scene::FrameDescription& frame, size
     const auto& d = s.draws[at];
     for (; group < s.groups.size() && s.groups[group].first <= at; ++group)
       if (s.groups[group].opacity == 0) hidden = std::max(hidden, s.groups[group].last);
-    if (!d->picture || at < hidden || !scene::composed_shows(*d, s.header)) continue;
+    if (!d->picture || at < hidden || !scene::composed_shows(*d, s.header) || (layers && layers->of(*d))) continue;
     one.clear();
     try {
       paint_picture(*d, to_pixels(*d, s.header, float(width) / frame.view->frame_size[0], width, height), width, height, resources, store, one, s.over_scene);
