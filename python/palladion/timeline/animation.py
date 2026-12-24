@@ -307,6 +307,12 @@ class Item:
         animation decides from the rest of the timeline it decides in
         `Animation._plan(compiler)`, which the compile asks after this."""
 
+    def _said(self) -> list:
+        """What it says of its objects that is no value of progress, from the moment it starts:
+        `(what, object, value)`, where `what` is "z_index", "visible", "order" ("front", "back", "last": in
+        front if it is on screen already, or `("under", another)` and `("over", another)`) or "foreground" (whether it is in it)."""
+        return self.__dict__.get("_says", ())
+
     def _members_needed(self) -> list:
         """The handles this item needs drawn by their members in this export: an equation
         or text it reveals or lags glyph by glyph. The hand-over declares each, and every
@@ -469,6 +475,15 @@ class Change:
     adds: bool = False
     # The writer (an animation) whose moves of this node stand still from this change's start, as far as they have come.
     stops: object = None
+    # A turn written on `rotation` that is about OUT, of a node that lies untilted in untilted owners: it leaves the node
+    # untilted, so what a tilt would refuse may come after it.
+    level: bool = False
+
+    def of(self, value: Callable) -> Change:
+        """This change with another `value`: `dataclasses.replace`, for one of every member."""
+        new = object.__new__(type(self))
+        new.__dict__.update(self.__dict__, value=value)
+        return new
 
 
 TRANSFORM = frozenset(PLACING)
@@ -922,11 +937,12 @@ def held(item) -> list:
     return out
 
 
-def played_again(item, seen: set | None = None):
+def played_again(item, seen: set | None = None, *, played: bool = True):
     """`item`, with a copy in the place of whatever in it has a place on the timeline already: an animation played a second
-    time plays again. One held to a moment of the scene can't."""
+    time plays again. One held to a moment of the scene can't. `played` False: of a tree given as a whole, where what
+    another scene played, which is given up for this one, has no place yet."""
     seen = set() if seen is None else seen
-    if "_play_site" in item.__dict__ or id(item) in seen:
+    if played and "_play_site" in item.__dict__ or id(item) in seen:
         if getattr(item, "placed_twice", None) is not None:  # a generated video, which says so itself
             return item
         new = item.copy()
@@ -943,7 +959,7 @@ def played_again(item, seen: set | None = None):
     for name in _SCORE_LISTS:
         values = item.__dict__.get(name)
         for k, it in enumerate(values if isinstance(values, list) else ()):
-            if isinstance(it, Item) and (new := played_again(it, seen)) is not it:
+            if isinstance(it, Item) and (new := played_again(it, seen, played=played)) is not it:
                 list.__setitem__(values, k, new)
     return item
 

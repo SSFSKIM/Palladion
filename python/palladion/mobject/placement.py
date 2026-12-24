@@ -30,7 +30,7 @@ from palladion.theme import constants as C
 from palladion.theme.default import current_theme
 
 from . import manim_math as mm
-from . import plain_reads
+from . import at_line, plain_reads
 from .frame import Placed, add, affine_vector, inverse, less, mul, taken_in, turned
 from .membership import (item_group, item_group_above, keeps_shape, member_read, members_now, owner_of, reachable,
                          scene_affine, scene_linear, to_scene)
@@ -102,8 +102,14 @@ class Placement:
     def __init_subclass__(cls, **kwargs) -> None:
         super().__init_subclass__(**kwargs)
         plain_reads.install(cls)  # a subclass's own read is recorded as `Placement`'s are
+        at_line.install(cls)
 
     # -- what reads reduce ---------------------------------------------------------------
+    def _plain_points(self) -> np.ndarray | None:
+        """The points of a path of numbers that is alone, all that a read of it reduces, else None: a path's
+        (`VMobject`) to say."""
+        return None
+
     def _has_own_points(self) -> bool:
         return bool(self._carries() and any(len(a) for a, _ in self._point_groups(False)))
 
@@ -119,6 +125,8 @@ class Placement:
 
     def _geometry_family(self, skip: frozenset = frozenset()) -> list:
         kids, skip = self._geo_kids(skip)
+        if not kids:
+            return [self]
         return mm.remove_list_redundancies([self] + [m for s in kids for m in s._geometry_family(skip)])
 
     def _carriers(self, reads: bool = False, anchors: bool = True) -> list:
@@ -273,6 +281,10 @@ class Placement:
 
     def get_critical_point(self, direction):
         direction = _direction(direction)
+        if (own := self._plain_points()) is not None:
+            if len(own) > 1:
+                own = own[mm.anchor_rows(len(own))]
+            return point([_plain_extremum(own[:, d], direction[d]) for d in range(3)]) if len(own) else np.zeros(3)
         boxes, carriers = self._view_boxes()
         if boxes is not None:
             return point([_box_extremum(boxes, d, direction[d]).value() for d in range(3)]) if boxes \
@@ -399,6 +411,8 @@ class Placement:
         return self._reduced(reduce_func in (min, np.min), dim).value()
 
     def length_over_dim(self, dim: int):
+        if (own := self._plain_points()) is not None:
+            return float(own[:, dim].max()) - float(own[:, dim].min()) if len(own) else 0.0
         return lin_sub(self._reduced(False, dim), self._reduced(True, dim)).value()
 
     @property
@@ -1114,6 +1128,7 @@ class Placement:
 
 
 plain_reads.install(Placement)
+at_line.install(Placement)
 
 
 def put(h) -> None:
@@ -1343,6 +1358,15 @@ def _box_extremum(boxes, dim: int, key) -> Lin:
     if key > 0:
         return lin_reduce([hi[dim] for _, hi in boxes], False)
     return lin_mid(lin_reduce([lo[dim] for lo, _ in boxes], True), lin_reduce([hi[dim] for _, hi in boxes], False))
+
+
+def _plain_extremum(column: np.ndarray, key) -> float:
+    """`_extremum` of one group of numbers."""
+    if key < 0:
+        return float(np.minimum.reduce(column))
+    if key == 0:
+        return (float(np.minimum.reduce(column)) + float(np.maximum.reduce(column))) / 2
+    return float(np.maximum.reduce(column))
 
 
 def _extremum(groups, dim: int, key) -> Lin:

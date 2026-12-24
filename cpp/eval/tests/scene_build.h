@@ -69,6 +69,13 @@ inline std::vector<std::uint8_t> unit_square() {
   return path_data({V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::Close}, {-1, -1, 1, -1, 1, 1, -1, 1});
 }
 
+/// An ImageData resource: four bytes a pixel, rows from the top.
+inline std::vector<std::uint8_t> image_data(std::uint32_t width, std::uint32_t height, const std::vector<std::uint8_t>& pixels) {
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.ForceDefaults(true);
+  return finish(fbb, S::CreateImageDataDirect(fbb, width, height, &pixels));
+}
+
 inline std::vector<std::uint8_t> sampled_function(double lo, double hi, std::uint32_t dims,
                                                   const std::vector<double>& v) {
   flatbuffers::FlatBufferBuilder fbb;
@@ -160,6 +167,36 @@ struct Package : Scene {
     const std::uint32_t i = add(std::move(k), parent, "Gradient");
     base(i, S::PropertyId::GradientFrom, constant({from[0], from[1], from[2]}));
     base(i, S::PropertyId::GradientTo, constant({to[0], to[1], to[2]}));
+    return i;
+  }
+  /// The blurred picture of node `source` (package.fbs SoftPicture).
+  std::uint32_t soft_picture(std::uint32_t source, std::array<double, 2> sigma, bool tinted = false, bool inverse = false,
+                             std::uint32_t parent = 0) {
+    S::SoftPictureT p;
+    p.source = source;
+    p.tinted = tinted;
+    p.inverse = inverse;
+    S::NodeKindUnion k;
+    k.Set(std::move(p));
+    const std::uint32_t i = add(std::move(k), parent, "SoftPicture");
+    base(i, S::PropertyId::BlurSigma, constant({sigma[0], sigma[1]}));
+    return i;
+  }
+  std::uint32_t image_paint(std::vector<std::uint8_t> image, bool tinted = false, std::uint32_t parent = 0) {
+    S::ImagePaintT p;
+    p.data = std::make_unique<S::ResourceRef>(ref(std::move(image)));
+    p.tinted = tinted;
+    S::NodeKindUnion k;
+    k.Set(std::move(p));
+    return add(std::move(k), parent, "ImagePaint");
+  }
+  /// A path without a source, filled with a whole SoftPicture.
+  std::uint32_t whole_picture(std::uint32_t parent, std::uint32_t picture, double alpha = 1) {
+    S::NodeKindUnion k;
+    k.Set(S::Path2DT{});
+    const std::uint32_t i = add(std::move(k), parent, "Picture");
+    base(i, S::PropertyId::FillOpacity, constant({alpha}));
+    paint_with(i, true, picture);
     return i;
   }
   void paint_with(std::uint32_t node, bool fill, std::uint32_t gradient, S::PaintUnit unit = S::PaintUnit::User,
@@ -345,13 +382,13 @@ inline std::string messages(const ir::Diagnostics& d) {
 }
 
 /// Builds through K1's stages, then `later` (standing in for a later child's stage,
-/// such as K9's layout); fails the test on any diagnostic.
-inline std::unique_ptr<Built> build(Package& p, const std::function<void(ir::PackageBuild&)>& later = {}) {
+/// such as K9's layout); fails the test on any diagnostic. `undrawn`: with what no renderer draws yet.
+inline std::unique_ptr<Built> build(Package& p, const std::function<void(ir::PackageBuild&)>& later = {}, bool undrawn = false) {
   ir::Diagnostics d;
   const std::vector<std::uint8_t> wire = p.wire();
   std::optional<ir::BuiltPackage> built;
   if (!later) {
-    built = ir::build_package(wire, d);
+    built = ir::build_package(wire, d, {.allow_undrawn = undrawn});
   } else if (auto pb = ir::PackageBuild::from_wire(wire, d);
              pb && ir::validate_stage(*pb, d) && ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d) &&
              ir::bake_stage(*pb, d) && ir::entity_stage(*pb, d)) {

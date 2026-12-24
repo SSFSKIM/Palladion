@@ -202,10 +202,8 @@ def test_animation_arguments_come_once_before_the_methods() -> None:
 @pytest.mark.parametrize("write, match", [
     (lambda sq: sq.animate.get_start(), "reads the points"),
     (lambda sq: sq.animate.apply_function(lambda p: p), "a map of the points.*ApplyPointwiseFunction"),
-    (lambda sq: sq.animate.set_z_index(2), "z_index"),
     (lambda sq: sq.animate.rotate(0.5).stretch(2, 0, about_point=C.ORIGIN), "shear"),
-], ids=["a point read", "a function of the points",
-        "z_index", "a stretch after a turn"])
+], ids=["a point read", "a function of the points", "a stretch after a turn"])
 def test_what_is_not_a_value_of_progress_is_refused_at_the_authors_line(write, match) -> None:
     sq = square()
     with pytest.raises((NotImplementedError, TypeError), match=match):
@@ -250,30 +248,27 @@ def test_a_scale_after_a_turn_is_about_the_centre_of_the_turned_anchors(make) ->
     np.testing.assert_allclose(pl.points(sq, 60), ref, atol=1e-12)
 
 
-def test_animated_membership_of_a_plain_collection_names_add_and_fadein() -> None:
+def test_animated_membership_of_a_plain_collection_names_the_line_and_the_fades() -> None:
     g = M.VGroup(square())
-    with pytest.raises(TypeError, match=r"Add\(x\).*FadeIn\(x\)"):
+    with pytest.raises(TypeError, match=r"`x\.add\(\.\.\.\)` on a line between two plays.*`FadeIn\(y\)`"):
         g.animate.add(square())
-    with pytest.raises(TypeError, match=r"FadeOut\(x\)"):
+    with pytest.raises(TypeError, match=r"`x\.remove\(y\)` on a line between two plays.*`FadeOut\(y\)`"):
         g.animate.remove(g[0])
 
 
 def test_animated_removal_from_a_collection_names_a_remedy_that_builds() -> None:
-    """The first remedy `.animate.remove(x)`'s refusal words, applied as worded, builds."""
-    import re
-
+    """The remedies `.animate.remove(y)`'s refusal words, applied as worded, build."""
     from palladion.animation import FadeOut
 
-    x, y = square(), square(at=(2.0, 0.0))
-    g = M.VGroup(x, y)
-    with pytest.raises(TypeError) as e:
-        g.animate.remove(x)
-    remedy = re.search(r"`(FadeOut\(x[^`]*)`", str(e.value)).group(1)
-    assert remedy == "FadeOut(x, run_time=0)"
-    s = TL.Scene(fps=30)
-    s.add(g)
-    s.timeline = TL.Sequential(TL.Wait(1), eval(remedy))
-    s.to_wire()
+    for remedy in (lambda s, x, y: x.remove(y), lambda s, x, y: s.play(FadeOut(y))):
+        y = square()
+        x = M.VGroup(y, square(at=(2.0, 0.0)))
+        s = TL.Scene(fps=30)
+        s.add(x)
+        s.wait(1)
+        remedy(s, x, y)
+        s.wait(1)
+        s.to_wire()
 
 
 def test_a_base_edit_after_the_timeline_names_the_animate_form() -> None:
@@ -1437,12 +1432,12 @@ def test_a_read_of_a_tracker_on_another_scene_is_refused() -> None:
     assert t.node.parent is s1.root
 
 
-def test_animate_set_visible_is_refused_before_it_writes_the_node() -> None:
+def test_animate_set_visible_holds_from_the_frame_the_chain_starts_in() -> None:
     sq = square()
-    base = sq.node.visible
-    with pytest.raises(NotImplementedError, match="FadeOut"):
-        sq.animate.set(visible=False)
-    assert sq.node.visible == base and sq.visible is True
+    pl = played([sq], sq.animate.shift(C.RIGHT), sq.animate.set(visible=False).shift(C.RIGHT))
+    assert sq.visible is True  # the base is what it was
+    (hides,) = pl.model.clips(pl.index(sq), P.Visible)
+    assert hides.start == hides.end == (0.0,)
 
 
 def test_a_members_box_read_after_its_owners_move_in_the_chain_is_where_the_move_left_it() -> None:

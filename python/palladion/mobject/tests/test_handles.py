@@ -353,7 +353,7 @@ def test_visible_is_authored_on_a_node_and_distributed_by_a_collection() -> None
     g.visible = shown
     assert g.visible is shown and a.visible is shown and b.visible is shown
     assert isinstance(b.node.visible, X.Expr)
-    with pytest.raises(TypeError, match="bool or a boolean expression"):
+    with pytest.raises(TypeError, match="a bool or a value it follows"):
         a.visible = 0.5
 
 
@@ -416,6 +416,7 @@ def test_surface_paint_is_its_materials_and_undrawn_paint_is_refused() -> None:
     from palladion.core import Camera
     from palladion.mobject import Group
     from palladion.theme.colors import BLUE, RED, srgb_to_linear
+    from palladion.theme.colors import BLUE
     from palladion.three_d import ParametricSurface
 
     s = ParametricSurface(lambda u, v: (u, v, 0), color=BLUE)
@@ -465,6 +466,7 @@ def test_a_copy_copies_arrays_nested_in_its_nodes_fields() -> None:
 
 def test_a_closed_stroke_width_of_zero_on_a_surface_is_zero() -> None:
     from palladion import expr as X
+    from palladion.theme.colors import BLUE
     from palladion.three_d import ParametricSurface
 
     s = ParametricSurface(lambda u, v: (u, v, 0))
@@ -526,9 +528,10 @@ def test_a_python_read_during_the_compile_reads_the_authored_base_of_a_clipped_n
             s.timeline = Sequential(edit(m), r)
             s.to_wire()
             assert np.allclose(r.got[0], before[0]) and r.got[1:] == before[1:]
+    from palladion.theme.colors import BLUE
     from palladion.three_d import ParametricSurface
 
-    surface = ParametricSurface(lambda u, v: (u, v, 0))
+    surface = ParametricSurface(lambda u, v: (u, v, 0), color=BLUE)
     surface.set_fill(opacity=0.6)
     before = (surface.get_fill_color(), surface.get_fill_opacity())
     s = Scene(fps=30)

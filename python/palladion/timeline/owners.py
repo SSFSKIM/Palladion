@@ -302,9 +302,9 @@ class Owners:
 def write_slot(slots, entries, source, target, animation):
     """Structural edits are independent of visibility and transient selections."""
     for h in entries:
-        if id(h) not in slots.get_mobject_family_members():
+        if not slots.holds(h):
             slots.add(h)
-    if id(source) not in slots.get_mobject_family_members():
+    if not slots.holds(source):
         slots.mobjects.append(source)
     slots.replace(source, target, animation)
 
@@ -348,8 +348,7 @@ def _selection_shell(h, aliases):
         if companion.node is None and id(companion) not in aliases:
             _selection_shell(companion, aliases)
     data = vars(result)
-    data.update(mapped(vars(h), {}, aliases.copy()))
-    data.pop("_members_view", None)
+    data.update(mapped({k: v for k, v in vars(h).items() if k != "_members_view"}, {}, aliases.copy()))
     data.pop("_slot_owner", None)
     data["_parents"] = {}
     return result
@@ -359,14 +358,18 @@ class SequentialSlots:
     """The compile's structural writes at cuts ordered by the script itself.
     No step through frames, no search through lists of Python parents."""
 
-    def __init__(self, manim, state):
+    def __init__(self, manim, state, changes=()):
         graph = SL.SceneList(manim.mobjects, manim.foreground, members=_members_now)
         self.owners = Owners(graph)
         self.held = {}
         self.views = {}
         self.state = state
+        self.changes: list = []  # each change so far, to make them again
+        for item, entries in changes:
+            self.change(item, entries)
 
     def change(self, item, entries):
+        self.changes.append((item, list(entries)))
         graph = self.owners.scene_list
         n = len(graph.writes)
         write_slot(graph, entries, item.mobject, item.target_mobject, None)
@@ -454,7 +457,8 @@ def table(compiler) -> Owners:
     marks: dict = {}
     stopped = None
     try:
-        SL.run(sl, plays, fps=float(scene.frame_rate), marks=marks, name=_desc, guard=True, solved=solved)
+        SL.run(sl, plays, fps=float(scene.frame_rate), marks=marks, name=_desc, guard=True, solved=solved,
+               check_order=compiler.only is None)  # it only refuses: for one frame, the whole compile's
     except (SL.ManimRaises, SL.Unmodelled) as e:
         stopped = e
     if not sl.writes or isinstance(stopped, SL.Unmodelled):

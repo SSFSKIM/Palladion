@@ -108,7 +108,7 @@ std::unique_ptr<S::MaterialT> material(float alpha) {
 
 }  // namespace
 
-std::vector<std::uint8_t> rich_snapshot() {
+std::vector<std::uint8_t> rich_snapshot(bool usual_light) {
   S::FrameSnapshotT s;
   s.view = std::make_unique<S::ViewSectionT>();
   s.view->background = std::make_unique<S::Vec3f>(0.125f, 0.25f, 0.375f);
@@ -126,12 +126,34 @@ std::vector<std::uint8_t> rich_snapshot() {
   }
 
   s.tier1 = std::make_unique<S::Tier1SectionT>();
-  auto light = std::make_unique<S::DirectionalLightT>();
-  light->direction = std::make_unique<S::Vec3f>(0.0f, 0.6f, 0.8f);
-  light->color = std::make_unique<S::Vec3f>(1.0f, 0.875f, 0.75f);
-  light->illuminance = 1000.0f;
-  s.tier1->lights.push_back(std::move(light));
-  s.tier1->environment = std::make_unique<S::Vec3f>(0.015625f, 0.03125f, 0.0625f);
+  s.view->look = S::Look::Soft;
+  s.tier1->lamps.push_back(ir::still_sun({0.0f, 0.6f, 0.8f}, {1.0f, 0.875f, 0.75f}, 1000.0f));
+  s.tier1->sky = ir::even_sky({0.015625f, 0.03125f, 0.0625f});
+  if (!usual_light) {  // a sun that moves, a panel, a sky by height and a fill that dims
+    auto later = std::make_unique<S::LampValueT>();
+    later->direction = std::make_unique<S::Vec3f>(0.0f, 0.8f, 0.6f);
+    later->color = std::make_unique<S::Vec3f>(1.0f, 0.875f, 0.75f);
+    later->strength = 750.0f;
+    s.tier1->lamps[0]->values.push_back(std::move(later));
+    s.tier1->lamps[0]->steps = {0, 1};
+    auto panel = std::make_unique<S::LampT>();
+    panel->kind = S::LightKind::Rectangle;
+    panel->width = 3, panel->height = 1.5f;
+    panel->two_sided = true;
+    auto held = std::make_unique<S::LampValueT>();
+    held->direction = std::make_unique<S::Vec3f>();
+    held->place = std::make_unique<S::Mat4f>(translation(2, 4));
+    held->color = std::make_unique<S::Vec3f>(0.5f, 0.625f, 1.0f);
+    held->strength = 800.0f;
+    panel->values.push_back(std::move(held));
+    s.tier1->lamps.push_back(std::move(panel));
+    s.tier1->sky->values = {S::SkyValue({0.125f, 0.25f, 0.5f}, {0.5f, 0.5f, 0.625f}, {0.0625f, 0.03125f, 0.015625f}),
+                            S::SkyValue({0.25f, 0.25f, 0.5f}, {0.5f, 0.5f, 0.625f}, {0.0625f, 0.03125f, 0.015625f})};
+    s.tier1->sky->steps = {0, 1};
+    s.tier1->fill = std::make_unique<S::FillLightT>();
+    s.tier1->fill->values = {S::Vec3f(0.0625f, 0.125f, 0.25f), S::Vec3f(0.03125f, 0.0625f, 0.125f)};
+    s.tier1->fill->steps = {0, 1};
+  }
 
   auto mesh = std::make_unique<S::Tier1DrawT>();
   mesh->entity = 11;
@@ -158,6 +180,15 @@ std::vector<std::uint8_t> rich_snapshot() {
   kernel->geometry.Set(std::move(kg));
   kernel->model = {translation(-3)};
   kernel->material = material(1.0f);
+  kernel->material->color_by = std::make_unique<S::ValueColorT>();
+  kernel->material->color_by->value = S::SurfaceValue::X;
+  kernel->material->color_by->low = -0.5f;
+  kernel->material->color_by->high = 1.5f;
+  kernel->material->color_by->share = 0.625f;
+  kernel->material->color_by->stops = std::make_unique<S::GradientStopsT>();
+  kernel->material->color_by->stops->places = {0.25f, 0.75f};
+  kernel->material->color_by->stops->colors = {S::Vec4f(0.125f, 0.25f, 0.5f, 1.0f), S::Vec4f(0.75f, 0.625f, 0.375f, 1.0f)};
+  kernel->material->color_by->stops->interpolation = S::Interpolation::OkLab;
   kernel->translucent = false;
   kernel->domain = S::RadiometricDomain::SceneReferred;
   kernel->double_sided = false;
@@ -202,13 +233,14 @@ std::vector<std::uint8_t> blended_snapshot() {
   c->projection = S::Projection::Perspective;
   s.view->steps.push_back(std::move(c));
   s.tier1 = std::make_unique<S::Tier1SectionT>();
-  s.tier1->environment = std::make_unique<S::Vec3f>(0.0f, 0.0f, 0.0f);
   s.overlay = std::make_unique<S::OverlaySectionT>();
   s.overlay->steps.push_back(std::make_unique<S::OverlayStepT>());
   S::OverlayStepT& step = *s.overlay->steps[0];
   step.draws.push_back(fill(97, 0, false, 21));
   step.draws.push_back(fill(98, 1, false, 22));
   step.draws[1]->blend = S::BlendMode::Multiply;
+  for (const std::uint32_t k : {99u, 100u, 101u}) step.draws.push_back(fill(k, 0, false, k - 76));  // a clip, content, a mask
+  step.groups.emplace_back(2, 5, 4, S::MaskKind::Luminance, true, true, S::BlendMode::Screen, 0.25f);
   step.base = std::make_unique<S::Vec3f>(0.125f, 0.25f, 0.375f);
   return packed(s);
 }
@@ -305,6 +337,12 @@ std::set<std::string> reachable_fields() {
   return all;
 }
 
+bool names_a_light(const std::string& field) {
+  static const std::set<std::string> fields = {"palladion.schema.Lamp.kind", "palladion.schema.Lamp.steps",
+                                               "palladion.schema.SkyLight.steps", "palladion.schema.FillLight.steps"};
+  return fields.count(field) != 0;
+}
+
 bool non_semantic(const std::string& field) {
   const reflection::Object& o = ir::object(field.substr(0, field.rfind('.')));
   const std::string name = field.substr(field.rfind('.') + 1);
@@ -344,6 +382,8 @@ void every_semantic_field_changes_the_key(const KeyFn& key) {
       if (!at.path.starts_with(under)) continue;
       std::vector<std::uint8_t> changed = bytes;
       changed[at.offset] ^= 0x01;
+      // A light of another kind has other fields, and a step names a value that is there: such a change is refused.
+      if (ir::Diagnostics why; names_a_light(at.field) && !describe_snapshot(changed, why)) continue;
       const auto d = describe(changed);
       ASSERT_TRUE(d) << at.path;
       if (non_semantic(at.field)) {
@@ -356,6 +396,7 @@ void every_semantic_field_changes_the_key(const KeyFn& key) {
     }
   };
   each_byte(rich_snapshot(), 2, "snapshot");
+  each_byte(rich_snapshot(true), 2, "snapshot.tier1");  // light as it was before the lamps' kinds, which has bytes of its own
   each_byte(blended_snapshot(), 1, "snapshot.overlay");  // without 3D no camera is seen, and a key may leave it out
   // The two hold every field the schema reaches, so each was changed above: a field added
   // to snapshot.fbs fails here until one of them, and so the description, holds it.
@@ -368,7 +409,7 @@ void every_semantic_field_changes_the_key(const KeyFn& key) {
                                         "palladion.schema.Tier1Draw.entity"}));
 
   EXPECT_GT(semantic, 1000u);
-  EXPECT_EQ(entity, 4u * 13u);  // thirteen entity ids of four bytes
+  EXPECT_EQ(entity, 4u * (16u + 5u));  // entity ids of four bytes: sixteen, and the 3D section's again
 }
 
 Draw2 solid(std::uint8_t path, float tx, std::uint32_t entity = 0) {

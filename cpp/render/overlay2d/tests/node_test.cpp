@@ -321,7 +321,7 @@ TEST(Overlay2dNode, TheCutReachesTheDispatchCalls) {
 // call that N3 counted at exactly 1 (its Cost::dispatches) and that handed the encoder one dispatch, whose range decodes
 // (the simple groups, then the complex groups of its pushed lists) to exactly its PassSite::chunk; the chunks are the
 // cut asked for, k groups each but the last, built here from k; and every tile of both lists is covered once. Under the
-// Separate comparison arm (declared 2, Provisional as M3's separate form, N3's rule not binding it) the straddling chunk
+// Separate comparison arm (declared 2, Provisional, N3's rule not binding it) the straddling chunk
 // records two dispatches and every other chunk one.
 TEST(Overlay2dNode, EveryChunkIsOneDispatchOverItsSiteChunkAndAStraddlingChunkTooUnderTheCheck) {
   PathStore res;
@@ -850,7 +850,7 @@ TEST(Overlay2dNode, EveryFixtureInstantiatesThroughTheCaptureAMixedFrameIncluded
     auto dev = gpu::trace::TraceDevice::running(c);
     const auto reg = registry({}, register_capture);
     for (const Fixture& f : fixtures(res)) {
-      mixed |= !f.d->scene3->lights.empty();
+      mixed |= !f.d->scene3->lamps.empty();
       FrameSetup s(*dev, reg, f.d, std::cref(res), true, Answer::Keep, f.steps);
       ASSERT_TRUE(s.error.empty()) << f.name << ": " << s.error;
       const Instantiated in = instantiate(s.ic);

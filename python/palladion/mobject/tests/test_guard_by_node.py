@@ -12,9 +12,9 @@ import weakref
 import numpy as np
 import pytest
 
-from palladion import RED, RIGHT, UP, Circle, FadeIn, FadeOut, Group, ReplacementTransform, Square
+from palladion import RED, RIGHT, UP, Circle, Do, FadeIn, FadeOut, Group, ReplacementTransform, Square
 from palladion.ir.diagnostics import DiagnosticError
-from palladion.mobject import Mobject, RecordedBoxes, using_measure_provider
+from palladion.mobject import Mobject, RecordedBoxes, handle, using_measure_provider
 from palladion.timeline import Scene, Sequential, Wait
 
 
@@ -44,6 +44,21 @@ def test_a_second_handle_on_a_read_only_node_is_refused_naming_the_owner() -> No
         s.to_wire()
     assert (e.value.file, e.value.line) == writer.site
     morph.live.get_center()  # the remedy the message names: others read it
+
+
+@pytest.mark.parametrize(("mark", "code"), [
+    (lambda a, by: handle.read_only(a, owner=by, why="it is drawn"), "READ_ONLY_HANDLE"),
+    (lambda a, by: handle.take([a], by), "BASE_EDIT_AFTER_TIMELINE"),
+])
+def test_one_mark_on_a_node_is_enough(monkeypatch, mark, code) -> None:
+    """The guard looks no further where that node never was marked."""
+    a = Square()
+    monkeypatch.setattr(handle, "_TAKEN_NODES", weakref.WeakKeyDictionary())
+    monkeypatch.setattr(handle, "_READ_ONLY_NODES", weakref.WeakKeyDictionary())
+    Mobject(a.node).shift(UP)
+    mark(a, Wait(1))
+    with pytest.raises(DiagnosticError, match=code):
+        Mobject(a.node).shift(RIGHT)
 
 
 def test_a_handle_on_a_morphs_pair_node_is_refused() -> None:
@@ -216,14 +231,13 @@ def taken_square():
 
 def test_a_property_assignment_names_a_remedy_that_builds() -> None:
     """Manim's attribute forms are refused as their methods are, each naming a remedy the
-    author can write: the method `.animate` records, an animation of presence for
-    `visible`, and the base before the timeline where nothing records a change."""
+    author can write: the method `.animate` records, and a `Do` for what changes at once."""
     h, s, first = taken_square()
     with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE") as e:
         Mobject(h.node).visible = False
-    assert "`.visible = ...`" in str(e.value) and "`FadeOut(mob)`" in str(e.value)
-    assert "animate.visible" not in str(e.value)
-    s.timeline = Sequential(first, FadeOut(h))
+    assert "`.visible = ...`" in str(e.value) and "`Do(mob.set, visible=...)`" in str(e.value)
+    assert "animate.visible" not in str(e.value).split(" Fix: ")[0]
+    s.timeline = Sequential(first, Do(h.set, visible=False))
     s.to_wire()
 
     h, s, first = taken_square()
@@ -237,7 +251,9 @@ def test_a_property_assignment_names_a_remedy_that_builds() -> None:
     with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE") as e:
         h.z_index = 2
     body = str(e.value).split(" Fix: ")[0]  # the code's generic fix line follows the message's own
-    assert "set it before the first animation of it is made" in body and "animate" not in body
+    assert "`Do(mob.set_z_index, ...)`" in body and "edit it before the first animation of it is made" in body
+    s.timeline = Sequential(first, Do(h.set_z_index, 2))
+    _clean(s)
 
     h = Square()  # the remedy both name for the start: the base, before the timeline
     h.visible, h.z_index = False, 2
@@ -285,32 +301,20 @@ def test_a_paint_property_remedy_builds_as_worded() -> None:
         s.to_wire()
 
 
-@pytest.mark.parametrize("introduce", ["FadeIn", "Add"])
-def test_the_visible_remedy_shows_an_object_that_appears_later(introduce, pld_ir, tmp_path) -> None:
-    """An object in the initial `scene.add` (through a group) is on screen from the
-    start; hiding it there is refused, naming the remedy: leave it out of the initial
-    add and introduce it where it comes on. As worded, it is off screen before its
-    introduction and on screen after."""
-    from palladion import Add, VGroup
+def test_the_visible_remedy_shows_an_object_at_its_moment(pld_ir, tmp_path) -> None:
+    from palladion import VGroup
     from palladion.animation.tests import golden
 
-    late, other = Square(), Square()
+    late, other = Square(key="late"), Square()
     s = Scene(fps=10)
     s.add(VGroup(late, other))
-    late.visible = False  # hidden in the base, meant to come on with its introduction: it never does
-    s.timeline = Sequential(Wait(1), FadeIn(late) if introduce == "FadeIn" else Add(late), Wait(1))
-    with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE") as e:
+    late.visible = False
+    s.timeline = Sequential(Wait(1), Do(late.set, visible=True), Wait(1))
+    with pytest.raises(DiagnosticError, match=r"BASE_EDIT_AFTER_TIMELINE.*`Do\(mob\.set, visible=\.\.\.\)`"):
         late.visible = True
-    body = str(e.value).split(" Fix: ")[0]
-    assert "leave it out of the scene's initial `scene.add`" in body and f"`{introduce}(mob)`" in body
-
-    late, other = Square(), Square()
-    late.node.key = "late"
-    s = Scene(fps=10)
-    s.add(other)  # the remedy: not in the initial add, introduced where it comes on
-    s.timeline = Sequential(Wait(1), FadeIn(late) if introduce == "FadeIn" else Add(late), Wait(1))
     ev = golden.Evaluated(pld_ir.exe, s, tmp_path)
-    assert not ev.visible("late", 0) and not ev.visible("late", 5) and ev.visible("late", 19)
+    assert [ev.visible("late", f) for f in (0, 9, 10, 19)] == [False, False, True, True]
+
 
 def test_a_dead_taker_leaves_no_record() -> None:
     from palladion.mobject import handle as H
@@ -400,3 +404,10 @@ def test_a_one_pair_morphs_drawn_handle_kept_alone_stays_read_only() -> None:
     with pytest.raises(DiagnosticError, match="READ_ONLY_HANDLE"):
         drawn.shift(RIGHT)
     assert tuple(drawn.node.translation) == before
+
+
+def test_the_owner_of_a_read_only_node_is_found_once_it_is_marked() -> None:
+    a, b = Square(), Square()
+    assert handle.read_only_node(a.node) is None
+    handle.read_only(a, owner=Wait(1), why="it is drawn")
+    assert handle.read_only_node(a.node) is a and handle.read_only_node(b.node) is None

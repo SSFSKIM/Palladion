@@ -1,13 +1,15 @@
 // The two members that make a node's place and its drawing order free of Manim's shapes (package.fbs Skew, Order and
 // Node.order_by): a transform of any linear map, against matrix products, and a drawing order beside a named node,
-// against a sort written from the rule (order_scene.h); and what is refused by name.
+// against a sort written from the rule (order_scene.h), alone and among layers; and what is refused by name.
 #include <gtest/gtest.h>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <functional>
 #include <random>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "../src/scene_impl.h"
@@ -154,6 +156,70 @@ TEST(Order, RandomTreesAreDrawnAsTheRuleSortsThem) {
   EXPECT_GT(drawn, 10000u);
 }
 
+std::string words(const OrderScene::Group& g) {
+  std::string out = std::to_string(g.first) + "-" + std::to_string(g.last);
+  if (g.clipped) out += " clip";
+  if (g.mask != S::MaskKind::None) out += std::string(" ") + S::EnumNameMaskKind(g.mask) + "@" + std::to_string(g.mask_first);
+  if (g.isolate) out += " isolate";
+  if (g.blend != S::BlendMode::Normal) out += std::string(" ") + S::EnumNameBlendMode(g.blend);
+  if (g.opacity != 1) out += " " + std::to_string(g.opacity);
+  return out;
+}
+/// The groups of a step in words; the blend mode of one draw is that of a run of it alone.
+std::vector<std::string> layers(const S::OverlayStep& step) {
+  std::vector<OrderScene::Group> all;
+  if (const auto* groups = step.groups())
+    for (const S::DrawGroup* g : *groups)
+      all.push_back({g->first(), g->last(), g->mask_first(), g->mask(), g->clipped(), g->isolate(), g->blend(), g->opacity()});
+  for (std::uint32_t k = 0; step.draws() && k < step.draws()->size(); ++k)
+    if (const auto mode = step.draws()->Get(k)->blend(); mode && *mode != S::BlendMode::Normal) {
+      OrderScene::Group g;
+      g.first = k, g.last = k + 1, g.blend = *mode;
+      all.push_back(g);
+    }
+  std::stable_sort(all.begin(), all.end(), [](const auto& a, const auto& b) {
+    return std::tuple(a.first, ~a.last) < std::tuple(b.first, ~b.last);
+  });
+  std::vector<std::string> out;
+  for (const auto& g : all) out.push_back(words(g));
+  return out;
+}
+
+/// The same trees with layers: what each node that shows as one is a run of, what cuts it, and how it lies on what is
+/// below it. A node beside another is in that one's layers, and takes along the fades of those it leaves.
+TEST(Order, RandomLayersHoldWhatTheirPlacesDo) {
+  std::size_t left = 0, joined = 0, cut = 0;
+  for (std::uint32_t seed = 1; seed <= 400; ++seed) {
+    OrderScene o = order_scene(seed, 8 + seed % 40, 8, seed % 4 == 0, false, true);
+    const auto b = build(*o.package);
+    ASSERT_TRUE(b) << "seed " << seed;
+    const auto e = evaluator(*b);
+    ASSERT_TRUE(e) << "seed " << seed;
+    for (std::int64_t f = 0; f < o.frames; ++f) {
+      const std::vector<std::uint32_t> want = o.drawn(std::size_t(f));
+      const auto bytes = snapshot_of(*e, f, 2);
+      ASSERT_EQ(messages(ir::validate_snapshot(bytes, 2)), "") << "seed " << seed << " frame " << f;
+      const S::OverlayStep& step = *root(bytes).overlay()->steps()->Get(0);
+      std::vector<std::uint32_t> got, entities;
+      if (step.draws())
+        for (const S::Draw2D* x : *step.draws()) got.push_back(x->entity());
+      for (std::uint32_t i : want) entities.push_back(e->entity(i));
+      ASSERT_EQ(got, entities) << "seed " << seed << " frame " << f;
+      std::vector<std::string> runs;
+      for (const OrderScene::Group& g : o.groups(want, std::size_t(f))) {
+        runs.push_back(words(g));
+        left += g.left;
+        cut += g.clipped || g.mask != S::MaskKind::None;
+        for (std::uint32_t k = g.first; k < g.last; ++k) joined += !o.holds(g.node, want[k]);
+      }
+      ASSERT_EQ(layers(step), runs) << "seed " << seed << " frame " << f;
+    }
+  }
+  EXPECT_GT(left, 200u);
+  EXPECT_GT(joined, 200u);
+  EXPECT_GT(cut, 500u);
+}
+
 /// Which lists are refused: exactly those that make a circle, each node followed to its parent and to all it lists,
 /// or name a node that holds the one that lists it.
 TEST(Order, RandomListsAreRefusedExactlyWhereNoOrderCouldBe) {
@@ -272,6 +338,59 @@ TEST(Order, OnlyTwoDimensionalContentOfThePictureHasAPlace) {
   has(refusal([&](Package& s, auto a, auto) { by(s, a, s.camera()); }), "draws nothing");
   has(refusal([&](Package& s, auto a, auto) { s.pkg->composition->nodes[a]->embedding = S::Embedding::PlanarInWorld; }),
       "is ordered by another object and is drawn in the 3D world");
+}
+
+/// A layer that acts on all it holds as one picture is not left by one of them; one that only fades or isolates is.
+TEST(Order, WhatActsOnALayerAsOneKeepsWhatItHolds) {
+  using Set = std::function<void(Package&, std::uint32_t, std::uint32_t)>;  // the layer, and the node named
+  const auto among = [](const Set& set, bool inside = false) {
+    Package s;
+    const auto g = s.group(), a = s.path(g, unit_square());
+    const auto b = s.path(inside ? g : 0, unit_square());
+    s.pkg->composition->nodes[a]->order_by.emplace_back(b, S::OrderSide::InFront);
+    set(s, g, b);
+    s.t().root = s.frames(4);
+    ir::Diagnostics d;
+    return ir::build_package(s.wire(), d) ? "" : messages(d);
+  };
+  const auto child = [](S::Part p) -> Set {
+    return [p](Package& s, std::uint32_t g, std::uint32_t) {
+      const auto n = s.path(g, unit_square());
+      s.pkg->composition->nodes[n]->part = p;
+      if (p == S::Part::Mask) s.pkg->composition->nodes[g]->mask_kind = S::MaskKind::Alpha;
+    };
+  };
+  const Set blends = [](Package& s, std::uint32_t g, std::uint32_t) {
+    s.pkg->composition->nodes[g]->blend = S::BlendMode::Multiply;
+  };
+  const Set source = [](Package& s, std::uint32_t g, std::uint32_t) {
+    s.pkg->composition->nodes[g]->part = S::Part::Source;
+  };
+  const auto has = [](const std::string& text, const std::string& what) {
+    EXPECT_NE(text.find("ORDER_INVALID"), std::string::npos) << text;
+    EXPECT_NE(text.find(what), std::string::npos) << text;
+  };
+  has(among(child(S::Part::Clip)), "whose clip can't follow it there");
+  has(among(child(S::Part::Mask)), "whose mask can't follow it there");
+  has(among(blends), "which blends by Multiply as one picture");
+  has(among(source), "which is shown by the pictures of it alone");
+  EXPECT_EQ(among(child(S::Part::Source)), "");
+  for (const Set& set : {child(S::Part::Clip), child(S::Part::Mask), blends, source}) EXPECT_EQ(among(set, true), "");
+  EXPECT_EQ(among([](Package& s, std::uint32_t g, std::uint32_t) {
+              s.base(g, P::LayerOpacity, constant({0.5}));
+              s.pkg->composition->nodes[g]->isolate = true;
+            }),
+            "");
+  // A clip, a mask and a source are no place among what is painted.
+  const auto named = [&](S::Part p) {
+    return among([p](Package& s, std::uint32_t g, std::uint32_t b) {
+      s.pkg->composition->nodes[b]->part = p;
+      if (p == S::Part::Mask) s.pkg->composition->nodes[g]->mask_kind = S::MaskKind::Alpha;
+    }, true);
+  };
+  has(named(S::Part::Clip), "is its group's clip");
+  has(named(S::Part::Mask), "is its group's mask");
+  has(named(S::Part::Source), "is shown by the pictures of it alone");
 }
 
 /// The circle a refusal names is one an author can follow.

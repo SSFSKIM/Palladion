@@ -57,6 +57,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from palladion.timeline.regroup import as_then
+
 from . import entropy, fill_spans, running
 from .schedule import BODY_RESUME, CALL_UPDATER
 from .updaters import UpdaterRefused, _where, made_at_the_line, pending_calls
@@ -709,7 +711,8 @@ class Builder:
         if not whole:
             self.frame_calls.extend(fn for fn, _ in steps)
         key = self._key(frame, place, frame if at is None else at)
-        with _context(self.source, lambda: _updater_name(who[0]), handle, watch, self.carried, whole, key) as call:
+        with as_then([fn for fn, _ in steps], watch.carried), \
+                _context(self.source, lambda: _updater_name(who[0]), handle, watch, self.carried, whole, key) as call:
             for fn, dt in steps:
                 who[0] = fn
                 _STEP.fn = fn
@@ -773,7 +776,9 @@ class Builder:
         that name) and `at` (the loop's: "", the place naming the Do; by default `frame`) key
         its entropy stream, as a step's."""
         key = self._key(frame, place if place is not None else ("do", _callable_name(item.fn)), frame if at is None else at)
-        with _context(self.source, item._text, None, self.watch or _Watch(()), self.carried, key=key) as call:
+        watch = self.watch or _Watch(())
+        with as_then([item.fn], watch.carried), \
+                _context(self.source, item._text, None, watch, self.carried, key=key) as call:
             _CALL.base = sys._getframe()
             try:
                 item.fn(*item.args, **item.kwargs)

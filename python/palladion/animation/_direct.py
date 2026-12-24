@@ -198,7 +198,9 @@ def placed(handle, what: str, members=None, *, turns: bool = False, tilts: bool 
         while p is not None and not _is_root(p) and id(p) not in ids:
             p = p.parent
         if p is None or _is_root(p):  # no other node of the family draws it
-            top.append((n, _framed(n, handle, what, turns, tilts)))
+            # Axes in space move by their lines alone: what the camera places beside them is drawn with them, not moved.
+            apart = getattr(getattr(n, "_palladion_owner", None), "_moves_by", None)
+            top += [(m, _framed(m, handle, what, turns, tilts)) for m in ([n] if apart is None else [a.node for a in apart()])]
     if members is None:
         return [(n, 0, 1, f) for n, f in top]
     index = {id(m.node): i for i, m in enumerate(members) if m.node is not None}

@@ -51,8 +51,9 @@ from palladion.compat import idioms
 from palladion.core import Node
 from palladion.core.nodes import Morph, _Path2D
 
-from . import in_frame
+from . import at_line, in_frame
 from . import manim_math as mm
+from .membership import linked
 from .placement import Placement
 from . import stepping as _stepping
 from .stepping import CALL
@@ -60,6 +61,13 @@ from .style import STROKE_FORMS, StyleMixin, _is_zero
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
+
+
+def shown_base(value):
+    """`Mobject.visible`'s value as the node's property has it."""
+    from palladion.expr import Expr, where
+
+    return where(value, 1., 0.) if isinstance(value, Expr) else float(value)
 
 
 class Mobject(Placement, StyleMixin):
@@ -126,30 +134,36 @@ class Mobject(Placement, StyleMixin):
         call, the frame's (`stepping.CALL`)."""
         if _IN_CALL and (call := CALL.get()) is not None:
             return call.visible(self)
-        return self.__dict__.get("_visible", True)
+        from .style import drawn
+
+        if self.node is None and (parts := drawn(self)):
+            return next((v for m in parts if (v := m.visible) is not True), True)
+        return at_line.now(self).__dict__.get("_visible", True)
 
     @visible.setter
     def visible(self, value) -> None:
-        """Sets the node's authored Visible base (0 hides its subtree, which keeps its
-        box); a collection sets each member's. A node is drawn where it is present and
-        its `visible` holds: combining the two is the compile's (M3's live presence)."""
-        from palladion.expr import Expr, Type, where
+        """Whether it is drawn while it is on screen (0 hides its subtree, which keeps its box): a bool, or a
+        value it follows, shown while that holds or is not 0. A collection sets each member's."""
+        from palladion.expr import Expr, Type, logical_not
 
-        if isinstance(value, Expr) and value.type == Type.Bool:
-            base = where(value, 1.0, 0.0)
+        from .style import drawn
+
+        if isinstance(value, Expr):
+            value = value if value.type == Type.Bool else logical_not(value == 0.)
         elif isinstance(value, (bool, np.bool_)):
             value = bool(value)
-            base = 1.0 if value else 0.0
         else:
-            raise TypeError(f"visible is a bool or a boolean expression, not {type(value).__name__}")
+            raise TypeError(f"visible is a bool or a value it follows, not {type(value).__name__}")
         if _IN_CALL and (call := CALL.get()) is not None:  # a change of presence is not a value a bake records
             call.refuse_edit(self, "visible")
-        guard_family(self)  # a base edit: refused once the timeline has taken the family, before it changes
-        if self.node is not None:
-            self.node.visible = base
-        for m in self._submobjects if self.node is None else ():
-            m.visible = value
-        self._visible = value
+        guard_family(self)  # before it changes any of the family
+        for m in drawn(self):
+            m._put_visible(value)
+        if self.node is None:
+            self._visible = value  # an empty one's
+
+    def _put_visible(self, value) -> None:
+        self._visible, self.node.visible = value, shown_base(value)
 
     # -- the four primitives (Z4) ------------------------------------------------------
     def _point_groups(self, anchors: bool) -> list:
@@ -224,6 +238,7 @@ class Mobject(Placement, StyleMixin):
             call.refuse_members(self, self._submobjects, members)
         _guard_edit(self, membership=True)
         MEMBERSHIP[0] += 1  # before and after: a read in between keys on neither count
+        note_change(self)
         if _EMITTING[0]:
             raise RuntimeError(f"internal: the members of {self!r} changed while the timeline's clips were being "
                                "written; members (an equation's glyphs) are declared before emission starts, at "
@@ -335,7 +350,12 @@ class Mobject(Placement, StyleMixin):
         if not (parts := self._own_values(mobjects)) and mobjects:
             return self
         self._assert_valid_submobjects(parts)
-        self._member_op(("add", parts), mm.list_update(self._submobjects, mm.remove_list_redundancies(list(parts))))
+        old, new = self._submobjects, mm.remove_list_redundancies(list(parts))
+        if linked(self, old) and not any([id(self) in m._parents for m in new]):  # none is a member yet
+            members = [*old, *new]
+        else:
+            members = mm.list_update(old, new)
+        self._member_op(("add", parts), members)
         return self
 
     def insert(self, index: int, mobject) -> None:
@@ -412,6 +432,8 @@ class Mobject(Placement, StyleMixin):
         return Group
 
     def get_family(self, recurse: bool = True) -> list:
+        if not self._submobjects:
+            return [self]
         return mm.remove_list_redundancies([self] + [m for s in self._submobjects for m in s.get_family()])
 
     def family_members_with_points(self) -> list:
@@ -549,39 +571,44 @@ class Mobject(Placement, StyleMixin):
     # -- Manim's updaters: step clips, V5's emitter (`animation/updaters.py`) ----------------
     def add_updater(self, update_function, index=None, call_updater=False):
         """Manim's `add_updater`: `update_function(m)` or `update_function(m, dt)` steps what
-        it writes once a frame from the scene's start (a call on the handle is an edit
-        before time runs; during the scene, `AddUpdater`). Returns this handle."""
+        it writes once a frame, from the scene's start or, on a line after a play, from there.
+        Returns this handle."""
         from palladion.animation import updaters
 
-        _refuse_updater_after_play(self, "add_updater", "AddUpdater(mob, fn)")
+        at_line.stop(self)
+        _refuse_updater_after_play(self, "add_updater")
         return updaters.add_updater(self, update_function, index, call_updater)
 
     def remove_updater(self, update_function):
-        """Manim's `remove_updater`, at the scene's start. Returns this handle."""
+        """Manim's `remove_updater`, at the scene's start or at its line after a play. Returns this handle."""
         from palladion.animation import updaters
 
-        _refuse_updater_after_play(self, "remove_updater", "RemoveUpdater(mob, fn)")
+        at_line.stop(self)
+        _refuse_updater_after_play(self, "remove_updater")
         return updaters.remove_updater(self, update_function)
 
     def clear_updaters(self, recursive=True):
-        """Manim's `clear_updaters`, at the scene's start. Returns this handle."""
+        """Manim's `clear_updaters`, at the scene's start or at its line after a play. Returns this handle."""
         from palladion.animation import updaters
 
-        _refuse_updater_after_play(self, "clear_updaters", "ClearUpdaters(mob)")
+        at_line.stop(self)
+        _refuse_updater_after_play(self, "clear_updaters")
         return updaters.clear_updaters(self, recursive)
 
     def suspend_updating(self, recursive=True):
-        """Manim's `suspend_updating`, at the scene's start. Returns this handle."""
+        """Manim's `suspend_updating`, at the scene's start or at its line after a play. Returns this handle."""
         from palladion.animation import updaters
 
-        _refuse_updater_after_play(self, "suspend_updating", "SuspendUpdating(mob)")
+        at_line.stop(self)
+        _refuse_updater_after_play(self, "suspend_updating")
         return updaters.suspend_updating(self, recursive)
 
     def resume_updating(self, recursive=True):
-        """Manim's `resume_updating`, at the scene's start. Returns this handle."""
+        """Manim's `resume_updating`, at the scene's start or at its line after a play. Returns this handle."""
         from palladion.animation import updaters
 
-        _refuse_updater_after_play(self, "resume_updating", "ResumeUpdating(mob)")
+        at_line.stop(self)
+        _refuse_updater_after_play(self, "resume_updating")
         return updaters.resume_updating(self, recursive)
 
     # -- Manim's `Mobject.set_default` (ported from Manim CE 0.20.1, `mobject/mobject.py`;
@@ -644,6 +671,13 @@ class Mobject(Placement, StyleMixin):
     def deepcopy(self) -> Mobject:
         return self.copy()
 
+    def become(self, mobject, match_height: bool = False, match_width: bool = False, match_depth: bool = False,
+               match_center: bool = False, stretch: bool = False) -> Mobject:
+        """After a play, takes `mobject`'s shape, paint and place at that line, as `Transform(self,
+        mobject.copy(), run_time=0)` does; `mobject` stays what it is."""
+        at_line.stop(self)
+        idioms.idiom("Mobject", "become")
+
     def __copy__(self):
         # A second Python wrapper sharing a drawable is not an independent handle.
         return self.copy()
@@ -653,26 +687,18 @@ class Mobject(Placement, StyleMixin):
         return plain_reads.deepcopy_at_line(self, memo)
 
 
-def _refuse_updater_after_play(handle, method: str, item: str) -> None:
-    """In the play form, an updater call on a handle a play drew or touched: on the handle it
-    takes effect from the scene's start, where Manim's takes effect at the line; the item of
-    the same name does, played there (BASE_EDIT_AFTER_TIMELINE)."""
+def _refuse_updater_after_play(handle, method: str) -> None:
+    """An updater call on a handle a play took, once the script is over: a call at a line of the script happens
+    there (`at_line`)."""
     if _QUIET[0] or (_IN_CALL and CALL.get() is not None):
         return
     for m in handle.get_family():
         taken = _marked(m, "_taken_by", _taken_node)
         played = taken.__dict__["_taken_by"].__dict__.get("_play_site") if taken is not None else None
-        if played is None:
-            continue
-        from palladion.expr import call_site
-        from palladion.ir.diagnostics import DiagnosticError
+        if played is not None:
+            from palladion.expr import call_site
 
-        file, line = call_site()
-        at = f"{played[0].rsplit('/', 1)[-1]}:{played[1]}" if played[1] > 0 else "an earlier line"
-        raise DiagnosticError(
-            "BASE_EDIT_AFTER_TIMELINE",
-            f"{method}(...) on {handle!r} after the play at {at} drew it: on the handle it takes effect from the "
-            f"scene's start, where Manim's takes effect at this line. Write `s.play({item})` here.", file, line)
+            _refuse_after_script(handle, f"{method}(...)", played, *call_site())
 
 
 def _no_updaters(compiler, handles) -> None:
@@ -706,9 +732,10 @@ class _Members(list):
         self._handle = handle
 
     def _edit(self, change):
-        new = list(self)
-        result = change(new)
-        self._handle.submobjects = new  # raises before anything changes; else updates this list
+        with at_line.regrouping(self._handle):
+            new = list(self)
+            result = change(new)
+            self._handle.submobjects = new  # raises before anything changes; else updates this list
         return result
 
     def __setitem__(self, index, value) -> None:
@@ -762,6 +789,17 @@ class _Members(list):
 # refuses a read); a layout item group's `_parents` (an object's parents, not its family: a reader
 # keys the chain of owners above from the state itself, never from this count).
 MEMBERSHIP = [0]
+# The handles whose members changed since the list was begun, by id: what a scene asks to know that what it
+# holds is as it left it (`timeline.scene._Beside`). A full list is dropped for a new one, and whoever kept
+# the old one no longer knows.
+CHANGED: list = [[]]
+
+
+def note_change(handle) -> None:
+    if len(CHANGED[0]) >= 4096:
+        CHANGED[0] = []
+    CHANGED[0].append(id(handle))
+
 
 # -- the timeline takes a handle's base (AD2, BASE_EDIT_AFTER_TIMELINE) ---------------------
 _QUIET = [0]  # > 0 while the SDK itself settles a base (the hand-over, a typeset node's centring)
@@ -820,12 +858,16 @@ def take(handles, item) -> None:
 # mark lives while any of them does (its item holds it) and never keeps a node or a dead
 # scene alive, as `_READ_ONLY_NODES`.
 _TAKEN_NODES: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+# The ids of the nodes that were ever marked, here or as read-only. A node whose id is not among them has no mark;
+# one whose id is may be another, made where a marked one died: the marks themselves say.
+_MARKED_NODES: set[int] = set()
 
 
 def _register_taker(h) -> None:
     """Records `h` as a taker of its node, after the live ones; a taker's record goes when
     the taker does (its weak reference's callback), so the list holds only live takers."""
     node = h.node
+    _MARKED_NODES.add(id(node))
     refs = _TAKEN_NODES.get(node)
     if refs is None:
         refs = _TAKEN_NODES[node] = []
@@ -891,6 +933,7 @@ def read_only(handle, *, owner, why: str) -> None:
         seen.add(id(h))
         h._read_only = (owner, why)
         if h.node is not None:
+            _MARKED_NODES.add(id(h.node))
             _READ_ONLY_NODES[h.node] = weakref.ref(h)
         stack.extend(h._taken_with())
         if not h.__dict__.get("_lazy"):
@@ -909,6 +952,8 @@ def read_only_by(handle):
 
 def read_only_node(node):
     """The read-only handle whose family holds `node` (`read_only`), else None."""
+    if id(node) not in _MARKED_NODES:
+        return None
     ref = _READ_ONLY_NODES.get(node)
     h = ref() if ref is not None else None
     return h if h is not None and "_read_only" in h.__dict__ else None
@@ -956,7 +1001,13 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
         call.refuse_edit(handle, "the members" if membership else f"the base ({_authored_method()})")
     if _QUIET[0]:
         return
-    ro, taken = _marked(handle, "_read_only", read_only_node), _marked(handle, "_taken_by", _taken_node)
+    at_line.stop(handle)
+    held = handle.__dict__
+    if "_taken_by" not in held and "_read_only" not in held and (
+            (node := held.get("node")) is None or id(node) not in _MARKED_NODES):
+        ro = taken = None  # as `_marked` finds of a node that never was
+    else:
+        ro, taken = _marked(handle, "_read_only", read_only_node), _marked(handle, "_taken_by", _taken_node)
     if ro is None and taken is None:
         _record_named(handle, membership)
         return
@@ -973,6 +1024,7 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
     what = f"`.{method} = ...`" if prop else f"{method}(...)"
     if ro is not None:
         refuse_read_only(ro, what)
+    at_line.stop()
     item = taken.__dict__["_taken_by"]
     from palladion.expr import call_site
     from palladion.ir.diagnostics import DiagnosticError
@@ -980,7 +1032,10 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
     file, line = call_site()
     played = item.__dict__.get("_play_site")
     if played is not None:  # the play form: the scene's plays took it (`Scene.play`)
-        _refuse_after_play(handle, what, method, members, prop, played, file, line)
+        if at_line.script() is not None:
+            how = _NOT_RECORDED.get(method, "no line after a play makes this edit: make it before the first play")
+            raise DiagnosticError("BASE_EDIT_AFTER_TIMELINE", f"{what} of {handle!r}, which the film holds: {how}", file, line)
+        _refuse_after_script(handle, what, played, file, line)
     where = f" at {item.site[0]}:{item.site[1]}" if item.site[1] > 0 else ""
     if members:
         how = ("change its members before the first animation of it is made; to bring a member on screen at a "
@@ -992,38 +1047,34 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
         how = f"set `mob.{method}` before the first animation of it is made"
     else:
         form = _RECORDED_AS.get(method, f"{method}(...)")
-        how = (f"to change it at that point of the timeline, write `mob.animate.{form}` there, or "
-               f"`mob.animate(run_time=0).{form}` to change it at once; to change it from the start, edit "
-               "it before the first animation of it is made")
+        over = "" if method in ("visible", "z_index", "set_z_index", "set_order") else \
+            f", or `mob.animate.{form}` to change it over a time"
+        how = (f"to change it at a moment of that timeline, write `{at_once(form)}` there{over}; to change it from the "
+               "start, edit it before the first animation of it is made")
     raise DiagnosticError(
         "BASE_EDIT_AFTER_TIMELINE",
-        f"{what} edits the base of {handle!r} after the timeline took it (the {type(item).__name__}{where}): "
-        f"it would change the object from the first frame. {how[0].upper()}{how[1:]}.", file, line)
+        f"{what} edits the base of {handle!r} after the timeline took it (the {type(item).__name__}{where}). In a script that sets "
+        "`scene.timeline`, a line is no moment of the film (one between two `scene.play` calls is), so the edit would "
+        f"change the object from the first frame. {how[0].upper()}{how[1:]}.", file, line)
 
 
-def _refuse_after_play(handle, what: str, method: str, members: bool, prop: bool, played, file, line) -> None:
-    """BASE_EDIT_AFTER_TIMELINE in the play form: an edit, after a play, of an object a play
-    drew or touched would change it from the first frame, where Manim changes it at the line.
-    The remedy is the zero-length play of the same edit, where `.animate` records it."""
+def at_once(form: str) -> str:
+    """The item that makes the change `form` (`set_fill(...)`) at its place in a timeline."""
+    name, given = form.split("(", 1)
+    return f"mob.animate(run_time=0).{form}" if name == "place_in" else f"Do(mob.{name}, {given}"
+
+
+def _refuse_after_script(handle, what: str, played, file, line) -> None:
+    """BASE_EDIT_AFTER_TIMELINE of what a play took: a line after a play changes it there (`at_line`), and the
+    script has none after it hands its film over."""
     from palladion.ir.diagnostics import DiagnosticError
 
     at = f"{played[0].rsplit('/', 1)[-1]}:{played[1]}" if played[1] > 0 else "an earlier line"
-    if members:
-        how = ("change its members before the first play; to bring an object on screen at this line, write "
-               "`s.play(Add(x))` here")
-    elif method in _NOT_RECORDED:
-        how = _NOT_RECORDED[method].replace("before the timeline names it", "before the first play")
-    elif prop and method not in _RECORDED_AS:
-        how = f"set `mob.{method}` before the first play"
-    else:
-        form = _RECORDED_AS.get(method, f"{method}(...)")
-        how = (f"to change it at this line at once, as Manim does, write `s.play(mob.animate(run_time=0).{form})` "
-               f"here (`s.play(mob.animate.{form})` tweens it over a second)")
     raise DiagnosticError(
         "BASE_EDIT_AFTER_TIMELINE",
-        f"{what} edits the base of {handle!r} after the play at {at} drew it: the base is where every play starts "
-        f"from, so the edit would change the object from the first frame, where Manim changes it at this line. "
-        f"{how[0].upper()}{how[1:]}.", file, line)
+        f"{what} changes {handle!r}, which the film holds since the play at {at}, after the script handed that film over "
+        "(`P.run`, `to_wire`, or the plays of another scene): the change is at no moment of it. Make it before that, at "
+        "the line of the script where it is to happen.", file, line)
 
 
 # Base edits `.animate` does not record (its view refuses them): the remedy each names.
@@ -1031,23 +1082,18 @@ _STROKE_FORM = ("how a stroke is drawn at its ends and corners holds for the who
                 "or call set_{0}(...) before the first animation of it is made")
 _NOT_RECORDED = {
     **{f"{call}{name}": _STROKE_FORM.format(name) for name in STROKE_FORMS for call in ("", "set_")},
-    "visible": ("visible is the authored base for the whole scene, not a change at a point of it: leave it True; "
-                "for an object that appears later, leave it out of the scene's initial `scene.add` (and out of any "
-                "group added there) and introduce it where it comes on with `FadeIn(mob)` or `Add(mob)`; for one that "
-                "goes, write `FadeOut(mob)` there; to change it from the start, set `mob.visible` before the first "
-                "animation of it is made"),
-    "z_index": "z_index is not interpolated: set it before the first animation of it is made",
-    "set_z_index": "z_index is not interpolated: set it before the first animation of it is made",
-    "fix_in_frame": ("an object is held in the frame for the whole scene: call fix_in_frame() where the object is "
-                     "made, before the first animation of it is made"),
+    "set_blend": "a blend mode does not change during the scene: set it before the first animation of it is made",
+    "fix_in_frame": ("an object is held in the frame for the whole scene: call fix_in_frame() where the object is made, "
+                     "before it is animated or shown by a play"),
     "avoid": ("avoidance is stated for the whole scene, not at a point of it: give `avoid(label, ...)` every candidate "
-              "the label may take, and its obstacles, before the timeline names it, and to move it to another "
-              "candidate at a point of the timeline, write `Rechoose(label)` there, which takes the first candidate "
-              "clear for the interval that follows"),
+              "the label may take, and its obstacles, before the first animation of it, and to move it to another candidate at a "
+              "point of the film, play `Rechoose(label)` there, which takes the first candidate clear for the interval "
+              "that follows"),
 }
 # Manim's attribute forms (a property assignment): the call `.animate` records for it, as the
 # setter makes it (the setters of the paint's opacity and width reach the handle alone).
-_RECORDED_AS = {"color": "set_color(...)", "fill_color": "set_fill(...)", "stroke_color": "set_stroke(...)",
+_RECORDED_AS = {"visible": "set(visible=...)", "z_index": "set_z_index(...)", "color": "set_color(...)",
+                "fill_color": "set_fill(...)", "stroke_color": "set_stroke(...)",
                 "fill_opacity": "set_fill(opacity=..., family=False)",
                 "stroke_opacity": "set_stroke(opacity=..., family=False)",
                 "stroke_width": "set_stroke(width=..., family=False)",

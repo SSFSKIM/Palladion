@@ -29,9 +29,6 @@
  "own0081": {
   "refused": "NotImplementedError"
  },
- "own0108": {
-  "rejected": true
- },
  "own0164": {
   "refused": "ModelStopped"
  },

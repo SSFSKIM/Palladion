@@ -6,6 +6,7 @@ from __future__ import annotations
 import re
 import warnings
 from collections import Counter
+from fractions import Fraction
 
 import numpy as np
 import pytest
@@ -336,7 +337,7 @@ def test_an_animation_that_shows_by_opacity_after_an_updater_gave_a_fill(tmp_pat
     def show(f):
         return P.ShowIncreasingSubsets(P.VGroup(f.r, f.d))
 
-    with pytest.raises(NotImplementedError, match=r"Say first what its fill is.*run_time=0\).set_fill"):
+    with pytest.raises(NotImplementedError, match=r"Say first what its fill is, on a line before this play"):
         Followed(*before, show).s.to_wire()
     f = Followed(*before, lambda f: f.r.animate(run_time=0).set_fill(opacity=.6), show)
     assert f.last(tmp_path, pld_ir) == (1, 1)
@@ -376,6 +377,21 @@ def test_a_play_of_a_paint_that_follows_a_value_says_it_goes_back(kind):
         live(make, play).to_wire()
     line = play.__code__.co_firstlineno
     assert [(w.filename, line <= w.lineno <= line + 1) for w in got if w.category is PaintComesBackWarning] == [(__file__, True)]
+
+
+def test_only_the_whole_film_says_that_a_paint_goes_back():
+    """One frame's compile (`Scene.to_wire(at=...)`) leaves what only warns to the whole one, beside which it runs."""
+    from palladion.timeline.compile import PaintComesBackWarning
+
+    def said(**how) -> int:
+        make, play, _ = LIVE["opacity"]
+        s = live(make, play)
+        with warnings.catch_warnings(record=True) as got:
+            warnings.simplefilter("always")
+            s.to_wire(**how)
+        return sum(w.category is PaintComesBackWarning for w in got)
+
+    assert [said(), said(last=True), said(at=0), said(at=Fraction(1, 2), last=True)] == [1, 1, 0, 0]
 
 
 def test_a_change_of_no_time_to_a_paint_that_follows_a_value_says_it_never_shows():

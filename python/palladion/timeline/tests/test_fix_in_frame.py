@@ -306,7 +306,7 @@ def test_when_it_is_said():
     with pytest.raises(NotImplementedError, match="held in the frame for the whole scene"):
         held.animate.fix_in_frame()
     s.play(P.FadeIn(held))
-    with pytest.raises(Exception, match="held in the frame for the whole scene: call fix_in_frame"):
+    with pytest.raises(Exception, match="held in the frame for the whole scene\\. Write `mob.fix_in_frame\\(\\)` where the object is made"):
         held.fix_in_frame()
 
 
@@ -326,5 +326,5 @@ def test_over_a_3d_scene_it_is_flat_as_it_was():
     mesh.key = "mesh"
     s.core.root.add(mesh)
     s.add(plate().fix_in_frame())
-    drawn = [t for t in tops(s) if "default_light" not in t]  # lamps of a scene that states none draw nothing
+    drawn = [t for t in tops(s) if "default_" not in t]  # the lamps and the camera of a scene that states none
     assert drawn[-1] == "plate" and V.VIEW_TYPE not in drawn

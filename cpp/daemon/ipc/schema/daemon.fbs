@@ -16,6 +16,7 @@ table Hello {
   build_id: string;  // the engine build id the client expects, 64 lowercase hex digits
   protocol: string;  // SHA-256 of this file and measure.fbs, 64 lowercase hex digits
   client: string;    // free text for the daemon's log (program and pid)
+  no_edit: bool;     // nobody waits for a picture of what it asks for: no master gives way to it
 }
 
 // The daemon's answer when the build and the protocol match.

@@ -25,8 +25,10 @@ equals for moves, scales and stretches. Differences, named:
 - Reads that need the points themselves (`get_start`, `point_from_proportion`, a
   boundary point) and a read after a turn in the same chain are refused: the engine
   reads boxes, and the box of a turned shape is not the turn of its box. So are edits
-  of control points (a warp's, AD8), `z_index`, and a change of a collection's
-  members, which is not a value of progress (`Add`, `FadeIn`, `FadeOut`).
+  of control points (a warp's, AD8), and a change of a collection's members, which is
+  not a value of progress (`Add`, `FadeIn`, `FadeOut`).
+- `set_z_index`, `set_order` and `visible` are no values of progress either: they hold
+  from the frame the chain starts in, and the rest of it takes its time.
 - `lag_ratio` starts the letters of one text one after another, and the members of a
   collection, a text among them whole, where Manim counts every letter of it (`lag.py`).
 - `put_start_and_end_on` and `Line.set_angle` read the line's two ends themselves (its
@@ -63,11 +65,15 @@ from palladion.core import PLACING
 from palladion.core.nodes import ReadTarget
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import PropertyId
+from palladion.paint import node as _gradients
+from palladion.paint.gradients import Gradient
 from palladion.theme import constants as C
 from palladion.theme.colors import _computed, srgb_to_linear
 from palladion.theme.colors import color as _color
 from palladion.timeline.animation import Animation, Change, _length
 
+from . import at_line
+from .at_line import IN_PLACE
 from .frame import add, affine_vector
 from . import constant_points as CP
 from . import manim_math as mm
@@ -422,7 +428,7 @@ class AnimationBuilder(Animation):
         return self
 
     def __getattr__(self, name: str):
-        if name.startswith("_") or "_views" not in self.__dict__:
+        if name.startswith("_") and name not in IN_PLACE or "_views" not in self.__dict__:
             raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}", name=name, obj=self)
         real = self.mobjects[0]
         if "_read_only" in real.__dict__ and callable(getattr(type(real), name, None)):  # a method, not a probe
@@ -671,6 +677,13 @@ class AnimationBuilder(Animation):
     def _groupable(self) -> bool:
         return not self._layout_calls
 
+    def _said(self) -> list:
+        return [(what, v._real, value) for v in self._views.views.values()
+                for what, value in v.__dict__.get("_says", {}).items()]
+
+    def _writes_own_clips(self) -> bool:
+        return bool(self._said())  # what it says has a moment of its own, also in a lagged group
+
     def emit(self, compiler, interval) -> None:
         if self._layout_calls:
             self.mobjects[0]._layout_pose(list(self._layout_calls), interval=interval, rate_func=self.rate_func,
@@ -776,13 +789,12 @@ def _declares_on_demand(real) -> bool:
 
 
 def _membership(real, name: str, via: str = ".animate") -> Exception:
+    line = "before the first play" if real._owns_members() else "on a line between two plays"
+    how = f"write `x.{name}({'y' if name == 'remove' else '...'})` {line}"
     if name in ("add", "insert", "add_to_back", "add_background_rectangle"):
-        how = "introduce the new member with `Add(x)` (at once) or `FadeIn(x)`, after adding it to the collection " \
-              "before the timeline"
+        how += ", or bring the new object on with `FadeIn(y)`"
     elif name == "remove":
-        how = "take it off screen with `FadeOut(x, run_time=0)` (at once) or `FadeOut(x)`"
-    else:
-        how = "set the order before the first animation of the collection is made"
+        how += ", or take it off screen with `FadeOut(y)`"
     return TypeError(f"`{via}.{name}(...)` on {real!r} changes its members, which is not a value that moves: {how}"
                      " (a layout container animates its members' slots; a plain collection has none)")
 
@@ -805,9 +817,17 @@ class RoleBox(ReadTarget):
 
     role: object = None
     attachment: bool = False
+    epoch: int = 0  # how often the script had changed the role's members (`timeline.regroup`) when it was read
+    then: object = None  # the instant whose finding it is (`timeline.mapped._Before`), where that is not now
 
     def _key(self):
-        return (*super()._key(), id(self.role), self.attachment)
+        return (*super()._key(), id(self.role), self.attachment, self.epoch, id(self.then))
+
+    @property
+    def group(self):
+        """The role, with the members it had when it was read."""
+        stood = vars(self.role).get("_stood", ())
+        return stood[self.epoch] if self.epoch < len(stood) else self.role
 
 
 class _Views:
@@ -901,11 +921,16 @@ class _Views:
         """The view's attributes from the real handle's `d`, each handle in them as its
         view (named, nested and keyed members, `self.icon`, VDict's), but those unchanged
         since `made` (what the view last copied)."""
-        family = _family_ids(real)
+        family, mine = None, v.__dict__
         for k, val in d.items():
-            if k not in VIEW_BOOKKEEPING and (k not in made or made[k] is not val):
-                v.__dict__[k] = val if type(val) in _HOLDS_NOTHING else self._rebound(val, None if not k.startswith("_") else family)
-        v.__dict__["_made_from"] = dict(real.__dict__)
+            if type(val) in _HOLDS_NOTHING:
+                if mine.get(k, v) is not val and k not in VIEW_BOOKKEEPING and (k not in made or made[k] is not val):
+                    mine[k] = val
+            elif k not in VIEW_BOOKKEEPING and (k not in made or made[k] is not val):
+                if family is None and k.startswith("_"):
+                    family = _family_ids(real)
+                mine[k] = self._rebound(val, family if k.startswith("_") else None)
+        mine["_made_from"] = dict(real.__dict__)
 
     def _catch_up(self, v) -> None:
         """A view of a handle whose members are declared on demand, after the real one
@@ -1146,6 +1171,7 @@ class _View:
         if self._turned:
             return self._turned_box(which, ops)
         c = self._vs.captured
+        role = self._real if role is None else role
 
         def edge(d):
             # Running views can serve a concrete edge instead of a read.
@@ -1153,8 +1179,8 @@ class _View:
             value = node.read_box(which, d, captured=c)
             if not c and is_expr(value) and value.op == X.Op.Read:
                 value = X.read(RoleBox(node, which + "_box", PropertyId.Translation, d, False,
-                                       role=self._real if role is None else role,
-                                       attachment=getattr(self._vs, "attachment", False)))
+                                       role=role, attachment=getattr(self._vs, "attachment", False),
+                                       epoch=len(vars(role).get("_stood", ()))))
             return Lin.of(value)
 
         lo = [edge(d) for d in range(3)]
@@ -1673,8 +1699,11 @@ class _View:
         if self.__dict__["_on_demand"]:
             self._resolve_for_view()
         if self._has_own_points() and self._paints():
-            target = [float(c) for c in _paint_color(color)]
+            target = [float(c) for c in _color(color)]
             node = self._real.node
+            if any(_gradients.paint_of(node, part) is not None for part in _gradients.PARTS):
+                raise NotImplementedError(f"`.animate.fade_to` on {self._real!r}, which is painted with a gradient: say "
+                                          "what it becomes, `.animate.set_fill(P.LinearGradient(...))` or a colour")
 
             def now(name, i):
                 if name in self._paint:
@@ -1724,7 +1753,7 @@ class _View:
             # numbers: a value that varies (a read, a parameter, time) is refused, as the value it would store.
             from .handle import settling
 
-            value = _paint_color(value) if name.endswith("color") else _one_value(value, name)
+            value = _paint_color(value, real) if name.endswith("color") else _one_value(value, name)
             if not _constant(value):
                 raise NotImplementedError(
                     f"`.animate` sets the {name} of {real!r} alone (`family=False`) to a value that is not "
@@ -1741,7 +1770,9 @@ class _View:
         if _keeps_own_paint(real) and _drop_own(real, name):  # and the real one's: a later chain reads what
             # this one draws, if the timeline plays this one first (`_own_paint_read_before`)
             real.__dict__["_own_cleared"] = frozenset((*real.__dict__.get("_own_cleared", ()), name))
-        value = _paint_color(value) if name.endswith("color") else _one_value(value, name)
+        value = _paint_color(value, real, self.sheen_direction) if name.endswith("color") else _one_value(value, name)
+        if isinstance(value, Gradient) and self._paints():
+            _gradients.expect(real.node, _gradients.part_of(name), value, self._vs.builder._made_seq)
         if self._paints() or (self._material() and name in MATERIAL_PAINT):
             self._paint[name] = value * STROKE_WIDTH_UNIT if name == "stroke_width" else value
             own = real.node
@@ -1771,23 +1802,37 @@ class _View:
                                   "the other way")
 
     @property
+    def become(self):
+        raise AttributeError("become")  # Manim's, whose row says what to write (`compat.idioms`)
+
+    # What is no value of progress: it holds from the frame the chain starts in (`AnimationBuilder._said`).
+    def _say(self, what: str, value) -> None:
+        self.__dict__.setdefault("_says", {})[what] = value
+
+    @property
     def z_index(self):
-        return self._real.z_index  # the handle's getter: its node's, when it has one
+        return self.__dict__.get("_says", {}).get("z_index", self._real.z_index)
 
     @z_index.setter
     def z_index(self, value) -> None:
-        raise NotImplementedError("`.animate.set_z_index(...)`: z_index is not interpolated (Manim sets it at once); "
-                                  "set it before the first animation of the object is made")
+        self.set_z_index(value)
 
     @property
     def visible(self):
-        return self._real.visible
+        return self.__dict__.get("_says", {}).get("visible", self._real.visible)
 
     @visible.setter
     def visible(self, value) -> None:
-        raise NotImplementedError(f"`.animate` sets visible on {self._real!r}: a change of presence is not a value "
-                                  "of progress; write it as an animation of presence (FadeOut / FadeIn, or a "
-                                  "Remove / Add of the object), or set visible before the timeline")
+        Mobject.visible.fset(self, value)
+
+    def _put_z_index(self, value) -> None:
+        self._say("z_index", value)
+
+    def _put_visible(self, value) -> None:
+        self._say("visible", value)
+
+    def _put_order(self, order: str) -> None:
+        self._say("order", order)
 
     # A tracker's value (tracker.py): read when the animation starts, a target recorded.
     def _get_tracked(self) -> tuple:
@@ -1809,8 +1854,13 @@ class _View:
 
         if self._ops:
             out.extend(_placement_changes(self, node, r_of))
-        return out + _toward_changes(builder, index, count, node, [*self._paint_targets(), *self._values.items()],
-                                     points=("value",))
+        out += _toward_changes(builder, index, count, node, [*self._paint_targets(), *self._values.items()],
+                               points=("value",))
+        for name, paint in self._paint.items():  # and the colours of its gradient, where it has one
+            if name.endswith("color") and not self._material():
+                for stop, prop, target in _gradients.targets(node, _gradients.part_of(name), paint):
+                    out += _toward_changes(builder, index, count, stop, [(prop, tuple(map(fold, target)))])
+        return out
 
     def _paint_targets(self) -> list[tuple]:
         """Each recorded paint as `(node property, target components)`: a surface's fill
@@ -1818,11 +1868,13 @@ class _View:
         material = self._material()
         out = []
         for name, v in self._paint.items():
+            if isinstance(v, Gradient):
+                v = _gradients.middle(v)
             target = tuple(fold(c) for c in v) if name.endswith("color") else (fold(v),)
             if material:
                 name = MATERIAL_PAINT[name]
                 if name == "base_color":
-                    if getattr(self.node, "color_by", None) is not None:  # its colours give way to the one
+                    if self.node.color_by is not None:  # its colours give way to the one
                         out.append(("color_by_share", (0.0,)))
                     target = tuple(srgb_to_linear(target))
             out.append((name, target))
@@ -1874,8 +1926,7 @@ def refuse_filled_since(compiler, item, handles, what: str, *, chain: bool = Fal
                 f"{_line_of(met[-1][-1])} has given it as it is. " + (
                     f"To change that fill too, say both, in a chain of {of} alone: {both}; to leave it, "
                     "`.animate.set_stroke(opacity=...)`" if chain else
-                    "Say first what its fill is, in a play before this one: "
-                    "`scene.play(shape.animate(run_time=0).set_fill(opacity=...))`"))
+                    "Say first what its fill is, on a line before this play: `shape.set_fill(opacity=...)`"))
         if held is not None and held[0] > 0:
             raise NotImplementedError(
                 f"{what} of {h!r} was written while it had no fill, and it has one, of opacity {held[0]:g}, when this "
@@ -2299,6 +2350,8 @@ class Always:
         views = _Views(captured=False)
 
         def update(*args, **kwargs):
+            if at_line.plays(self._handle, lambda: at_line.always_item(self._handle, name, args, kwargs)):
+                return self
             token = OWN_READS_LIVE.set(True)  # a box that follows a value is read at each instant here
             try:
                 method(*[views.viewed(a) for a in args], **{k: views.viewed(v) for k, v in kwargs.items()})
@@ -2307,6 +2360,7 @@ class Always:
             return self._handle
 
         update.__code__ = update.__code__.replace(co_name=name)  # read as the author's method (`_caller_name`)
+        update._always = self._handle, name
         return update
 
 

@@ -81,6 +81,8 @@ struct PackageResources {
 /// whose resource is not stays unbound, and a program refuses it). Every evaluator of
 /// a package builds its graph here, so none meets a Sampled node without its table.
 Graph package_graph(const schema::ScenePackage& package, const PackageResources& resources);
+/// Binds the tables of from_schema's graph of a package's Composition.expr: package_graph's second half.
+void bind_tables(Graph& graph, const PackageResources& resources);
 /// The schema object of a graph, for packing into a package or a kernel resource.
 std::unique_ptr<schema::ExprGraphT> to_schema(const Graph& graph);
 /// A graph as a FlatBuffers buffer whose root is ExprGraph (the kernel-resource form).
@@ -100,6 +102,9 @@ struct NodeFacts {
 /// every loop whose body holds them, a trip count below 2^24 so f32 counts it
 /// exactly). On failure `error` names the first offending node and the result is empty.
 std::vector<NodeFacts> validate(const Graph& graph, std::string& error);
+/// What validate says of a graph it passed before its tables were bound (bind_tables): a Sampled node that reads a
+/// component its table does not have, the first one named. Empty when there is none. The facts are the same.
+std::string sampled_error(const Graph& graph);
 
 /// The node's own shape, checked before anything follows its operands: a known op;
 /// a loop's operands in `args` (m initial values, m updates) and none in a, b, c;

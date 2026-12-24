@@ -8,7 +8,7 @@ import pytest
 import palladion
 from palladion.animation.tests.conftest import pld_ir  # noqa: F401 (fixture)
 from palladion.compat import regen
-from palladion.compat.idioms import top_level
+from palladion.compat.idioms import rows_at, top_level
 from palladion.compat.missing import MISSING
 from palladion.compat.table import ROWS
 from palladion.ir.diagnostics import DiagnosticError
@@ -71,8 +71,8 @@ def test_the_diagnosed_methods_of_ad3():
     _raises(lambda: palladion.always_redraw(lambda: sq), "tracker.value")
     _raises(lambda: sq.generate_target(), "mob.animate")
     _raises(lambda: sq.save_state(), "mob.animate")
-    _raises(lambda: sq.become(VMobject()), "build `dst` in `mob`'s place",
-            "`ReplacementTransform(mob, dst, run_time=0)`")
+    _raises(lambda: sq.become(VMobject()), "Before the first play, make the shape `mob` is to have",
+            "write `Do(mob.become, other)`")
     assert isinstance(palladion.Transform(sq, VMobject()), palladion.morph.Transform)  # the persistent morph
 
 
@@ -240,18 +240,18 @@ def test_restore_of_what_names_its_own_text_raises_that_text() -> None:
 
 
 def test_become_names_a_remedy_that_is_not_become_and_each_remedy_builds():
-    """`become`'s rows name what to write instead, never `become` itself, and each remedy,
-    applied as worded, builds: `dst` in `mob`'s place before the timeline, and on the timeline
-    `ReplacementTransform(mob, dst, ...)`, after which a later item names `dst`."""
-    from palladion import FadeOut, ReplacementTransform, Sequential, Square
+    """`become`'s rows name what to write instead, and each remedy, applied as worded, builds: `dst` in `mob`'s
+    place before the first play, `mob.become(other)` after one, `Do(mob.become, other)` in a timeline, and for a
+    chain `ReplacementTransform(mob, dst, ...)`, after which a later item names `dst`."""
+    from palladion import Do, FadeOut, ReplacementTransform, Sequential, Square, Wait
     from palladion import rate as R
 
     mob, other = Square(), Square().shift((2, 0, 0))
-    _raises(lambda: mob.become(other), "ReplacementTransform(mob, dst, run_time=0)", "other.copy()")
+    _raises(lambda: mob.become(other), "`mob.become(other)` is as Manim's", "`Do(mob.become, other)`", "other.copy()")
     _raises(lambda: mob.animate.become(other), "`ReplacementTransform(mob, dst, run_time=..., rate_func=...)` where "
             "the chain was", "`dst = other.copy().shift(RIGHT)`")
     for r in ROWS:
-        if r.name == "become":
+        if r.name == "become" and r.receiver == "animate":
             assert "become" not in r.form, r
         elif r.name in ("restore", "save_state", "match_points", "generate_target"):
             assert "become" not in r.form, r  # the shared rows lose only the become clause
@@ -259,6 +259,19 @@ def test_become_names_a_remedy_that_is_not_become_and_each_remedy_builds():
     dst = other
     s.add(dst)
     s.timeline = Sequential(FadeOut(dst))
+    s.to_wire()
+    mob, other = Square(), Square().shift((2, 0, 0))  # after a play, and as an item
+    s = Scene()
+    s.add(mob)
+    s.wait(1)
+    mob.become(other)
+    assert mob.get_center()[0] == 2
+    s.wait(1)
+    s.to_wire()
+    mob = Square()
+    s = Scene()
+    s.add(mob)
+    s.timeline = Sequential(Wait(1), Do(mob.become, other), Wait(1))
     s.to_wire()
     mob, other = Square(), Square().shift((2, 0, 0))  # the chain's form: its later calls on `dst` first
     dst = other.copy().shift((1, 0, 0))
@@ -356,6 +369,12 @@ def test_manims_arguments_of_a_text_name_the_form_here(name, form):
         palladion.Text("abc", **{name: {}})
     with pytest.raises(TypeError, match="no colour=$"):
         palladion.Text("abc", colour="red")
+
+
+def test_the_rows_of_a_receiver_are_the_askers_own():
+    want = {r.name: r for r in ROWS if (r.receiver, r.check) == ("Mobject", "raise")}
+    rows_at("Mobject").clear()
+    assert rows_at("Mobject") == want and want
 
 
 # -- arguments of Manim's frame clock, gone from the SDK ---------------------------------------

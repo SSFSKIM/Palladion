@@ -146,6 +146,10 @@ def _copy_handle(handle, memo: dict):
         link(new)
     for m in new.__dict__.get("_submobjects", ()):
         m._parents[id(new)] = weakref.ref(new)
+    if new.node is not None and handle.node is not new.node:
+        from palladion.paint.node import copied
+
+        copied(handle.node, new.node, memo, SHADOW[0] > 0)
     if new.node is not None and new._owns_members():
         from .membership import register_owner
 
@@ -337,9 +341,9 @@ def rebind_reads(memo: dict) -> None:
             copy_world_reads(r.node, node, memo)
             proved.add(id(node))
         if isinstance(r, RoleBox):
-            role = role_of(r.role)
-            if role is not r.role:
-                return X.read(replace(r, node=node, frame=frame, role=role))
+            role = role_of(r.group)
+            if role is not r.group:
+                return X.read(replace(r, node=node, frame=frame, role=role, epoch=len(vars(role).get("_stood", ()))))
         if node is not r.node or frame is not r.frame:
             return X.read(replace(r, node=node, frame=frame))
         return None

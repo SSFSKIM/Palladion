@@ -280,6 +280,7 @@ class Cut:
 
     def _writes(self):
         from palladion.animation.movement import MoveAlongPath
+        from palladion.paint.node import nodes_of
 
         from .compile import resumes_binding
         from .script_state import _contributors
@@ -298,8 +299,9 @@ class Cut:
                 item._path_moves, item._as_built = False, None
             chain = getattr(item, "target", None)
 
-        family = reachable(item._handles())
+        family = reachable([*item._handles(), *([t] if (t := vars(item).get("tracker")) is not None else ())])
         self.handles = {id(h.node): h for h in _contributors(family) if h.node is not None}
+        inner = {id(n): h for h in self.handles.values() for n in nodes_of(h.node)}
         if chain is not None:
             for v in chain._views.views.values():
                 h = v._real
@@ -309,8 +311,16 @@ class Cut:
                     record, key = undrawn_field(v, prop)
                     yield h, prop, tuple(map(self._number, _components(record[key]))), True
         for change in item.changes():
+            if id(change.node) in inner:  # a colour of a shape's gradient
+                if resumes_binding(change.node, change.prop):
+                    continue  # it follows a value, which comes back at the end
+                h, shadow = inner[id(change.node)], self.state.inner(inner[id(change.node)], change.node)
+                start = _components(shadow.base(change.prop))
+                to = change.destination if change.destination is not None else change.value(1., start)
+                yield h, (change.node, change.prop), tuple(map(self._number, to)), False
+                continue
             h = self.handles[id(change.node)]
-            if resumes_binding(change.node, change.prop):
+            if resumes_binding(self.state.state(h).node, change.prop):
                 held = self.held.get(id(change.node), False)
                 if held or not maps(item, change.prop):
                     continue  # the live value comes back at the end

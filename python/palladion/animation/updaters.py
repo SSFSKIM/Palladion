@@ -4,10 +4,11 @@ A Manim updater, `fn(m)` or `fn(m, dt)`, attached to a handle, becomes V1's step
 (`Node.step`) on the properties it writes: the build iterates each once a frame and bakes
 it. Where it is attached on the timeline (C3's ruling):
 
-- **On the handle, the scene's start.** Manim's names on the handle (`add_updater`,
-  `remove_updater`, `clear_updaters`, `suspend_updating`, `resume_updating`) are edits of
-  the object before time runs, wherever the script writes them, applied in the script's
-  order: Manim's list as it stands before the first play. A removal there undoes only an
+- **On the handle, before the first play: the scene's start.** Manim's names on the handle
+  (`add_updater`, `remove_updater`, `clear_updaters`, `suspend_updating`, `resume_updating`)
+  are edits of the object before time runs, applied in the script's order: Manim's list as it
+  stands before the first play. On a line after a play each is the item of its name below,
+  played there (`mobject.at_line`). A removal before the first play undoes only an
   attachment made there. A schedule edit made by an updater that `resume_updating` calls at
   the line is refused there (clause 3): Manim honours it partway through the resume's calls. An
   updater under an ancestor left suspended on its own
@@ -712,10 +713,10 @@ def _refuse_in_step(handle, method: str) -> None:
 
 
 def add_updater(handle, update_function, index=None, call_updater=False):
-    """Manim's `Mobject.add_updater` on the handle: an edit of the object before time runs,
-    wherever the script writes it, so `update_function(m)` or `update_function(m, dt)` runs
-    on `handle` every frame from the scene's start until a removal, as step clips (this
-    module's docstring; during the scene, `AddUpdater`). `index` places it among the
+    """Manim's `Mobject.add_updater` on the handle before the first play: an edit of the object
+    before time runs, so `update_function(m)` or `update_function(m, dt)` runs on `handle`
+    every frame from the scene's start until a removal, as step clips (this module's
+    docstring; during the scene, `AddUpdater`). `index` places it among the
     handle's updaters (Manim's list order, the order they run in); `call_updater` runs it
     once now, with a zero step, as a base edit. Returns `handle`."""
     _refuse_in_step(handle, "add_updater")
@@ -1161,6 +1162,7 @@ def _refuse_unviewed(cap, real, name: str, val, site) -> None:
 
 def _family_views():
     from palladion.mobject.animate import _Views
+    from palladion.timeline.regroup import then
 
     class Family(_Views):
         """One family of views of one trace: the argument's, or the captured names'."""
@@ -1178,6 +1180,11 @@ def _family_views():
         def says_fill(self, real, filled: bool, *, shown: bool) -> None:
             if not shown:
                 self.gives[id(real.node)] = filled
+
+        def view(self, handle):
+            fn = self.current if self.capture is None else self.capture.current
+            goes_by = then(fn) if fn is not None else None
+            return super().view(goes_by[id(handle)][1] if goes_by and id(handle) in goes_by else handle)
 
         def _held_handle(self, h) -> None:
             """The real handle behind `h` (itself, or the handle a view of any family is
