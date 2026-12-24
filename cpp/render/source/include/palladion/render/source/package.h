@@ -104,7 +104,7 @@ struct OverlayStores {
 // closed-form fixture's (tests/closedform.cpp). Any thread.
 class FrameMaker final {
  public:
-  // The registry, the preset and the store as PackageSource takes them; the others as there too.
+  // As PackageSource takes them, `flat` too: what it draws a frame with nothing in the 3D pass by.
   FrameMaker(std::shared_ptr<const graph::RegistrySnapshot> registry, std::shared_ptr<const graph::ResolvedPreset> preset,
              std::shared_ptr<loop::ResidentStore> store, graph::TodayRoots roots, ViewBounds bounds = ViewBounds::Whole,
              OverlayStores kept = {}, std::shared_ptr<graph::PlanMemo> plans = {},

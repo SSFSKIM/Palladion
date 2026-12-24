@@ -130,7 +130,7 @@ With clocks that fell below their hold at times, a zoom took 0.46 to 0.70 and tu
 | a whole frame, mean, the making in it | 2.25 | 2.44 | 1.71 |
 | making, over all 600 | 0 | 416 | 206 |
 | the longest frame | 7 | 146 | 43 |
-| memory taken from the driver, GB | 0.28 | 6.2 | 3.8 |
+| memory taken from the driver over the run, GB (at 126 tiles none of it given back) | 0.28 | 6.2 | 3.8 |
 
 At 4K with parts of 126: the overlay 2.1 at the median, a frame 4.6, 5.7 in the mean. The machine was shared, so single frames can be longer than they need. Pixels against the frames drawn anew, over 300 frames: 0.08 % differ by 5 codes of 255 or more, the most by 30.
 
@@ -142,6 +142,8 @@ At 4K with parts of 126: the overlay 2.1 at the median, a frame 4.6, 5.7 in the 
 | The host's count of the tiles that need room is 1.7 times what they take (1.0 to 4.0 by layer) | what makes it large: edges under opaque draws, and blurs that turn out smooth. The pack's own count comes back with the frame, so a layer that is made again after an eviction can ask for just that |
 | 9 cells of a spline at 1.5 cells a pixel, on a picture sharpened once (`cinematic-2d`'s test) | the same table; it would nearly halve memory and reads |
 | A zoom makes the layers again at each step of √2: `orbits` zooms 1 : 28 in 600 frames, about ten times | smaller parts, so that only what a frame sees is made; and leaving out what an opaque draw hides |
+| How much device memory layers may hold | a budget of their own, and the sizes that a zoom left behind given back (the advisor's, 2026-12-24): off by default until it is bounded and what is held is measured at 1080p and 4K |
+| What one picture alone pays (a preview, 0.1 s) | timed alone; it makes the parts that it sees, and could make only the cells that it sees, all layers in one run. Drawn anew it would be another picture than the video's frame, by a few codes at edges |
 | Many layers made in one run of the passes | worth doing if first frames prove slow: the whole frame at that size takes 7 ms in one run, 14 in fourteen |
 | Layers under a draw that multiplies or screens, as a film's shadows do | the other draws' overlay would have to hold a factor by channel, not one; until then those layers are binned, as before |
 

@@ -244,8 +244,9 @@ struct NodeFrame {
     settings = *p->settings;
     preset = graph::resolve_preset(*p, *reg, device.deviceClass(), device.facts(), &error);
     if (!preset) return;
-    std::shared_ptr<const FrameLayers> layers;  // where the class makes any, else they are drawn as others are
-    if (preset->group(kLayerKind) == kGroup) layers = frame_layers(*d, int(size.width), int(size.height), paths, kept->cells());
+    FrameReads reads;  // where the class makes any, else they are drawn as others are
+    if (preset->group(kLayerKind) == kGroup) reads = read_layers(*d, int(size.width), int(size.height), paths, kept);
+    const auto& layers = reads.layers;
     std::vector<graph::LayeredStep> read;
     PictureHistory history;
     std::optional<KeepPictures> keep;
@@ -254,7 +255,7 @@ struct NodeFrame {
     if (layers) {
       read = layered_steps(*layers), parts = layers->parts();
       if (std::ranges::any_of(layers->steps, [](const auto& s) { return s.stack != nullptr; })) ids = false;  // such a step has none
-      producers.layers = LayerData::make(layers->contents, kept);
+      producers.layers = reads.data;
     }
     data = FrameData::make(d, nullptr, nullptr, nullptr, light, nullptr, keep ? &*keep : nullptr, layers);
     if (preset->group(kKind) == kGroup) producers.coverage = data;

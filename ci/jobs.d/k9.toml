@@ -56,7 +56,7 @@ timeout = 20
 # every line of examples/SUPPORTED (a scene with no artifacts fails). Which frames: every frame
 # of the kept render, matched by id, its decoded bytes checked against the SHA-256 recorded on
 # the mini. `xbackend-3d` excepts an isolated pixel from "none beyond 8 codes" (no in-image
-# neighbour differs by more than 1 code; pld-compare names each one). The report lists every failing frame with pld-compare's three figures (pixels beyond
+# neighbour beyond 8 too; pld-compare names each one). The report lists every failing frame with pld-compare's three figures (pixels beyond
 # one code, the largest code difference, entity ids differing) and each scene's carried bytes; a
 # scene whose carrier is missing or incomplete fails.
 # In `premerge` again since K6.g: foundation_seams' frame 1695 had failed all three xbackend-3d

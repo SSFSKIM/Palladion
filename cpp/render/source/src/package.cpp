@@ -11,17 +11,25 @@
 #include "palladion/eval/scene.h"
 #include "palladion/graph/key.h"
 #include "palladion/graph/preset.h"
+#include "palladion/ir/output_transform.h"
 #include "palladion/render/coverage2d/frame_data.h"
 #include "palladion/render/coverage2d/layer.h"
 #include "palladion/render/coverage2d/node.h"
 #include "palladion/render/coverage2d/soft.h"
 #include "palladion/render/exprnodes/frame_data.h"
+#include "palladion/render/loop/outputs.h"
 #include "palladion/render/overlay2d/frame_data.h"
 #include "palladion/render/package/node.h"
 #include "palladion/render/view3d/shutter.h"
 #include "palladion/render/view3d/view.h"
 
 namespace palladion::render::source {
+
+// Whether a frame shows light that a look takes to the screen.
+static bool shows_light(const scene::FrameDescription& d) {
+  const auto lit = [](const auto& x) { return x.domain == schema::RadiometricDomain::SceneReferred; };
+  return d.scene3 && (std::ranges::any_of(d.scene3->runs, [&](const auto& p) { return std::ranges::any_of(p.run->draws, lit); }) || std::ranges::any_of(d.scene3->cards, lit));
+}
 
 static regions::ResourceFn resources_of(std::shared_ptr<const scene::OpenedScene> scene) {
   return [scene = std::move(scene)](const ir::Hash& id) {
@@ -209,9 +217,20 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     result->refusal = result->name + ": " + why;
     return result;
   };
-  if (const std::string& transform = preset_->table.settings->output_transform; transform != "sRGB")
-    return refuse("FRAME_OUTPUT_TRANSFORM_UNAVAILABLE: output transform '" + transform +
-                  "'; the output kinds encode sRGB only");
+  const std::string& transform = preset_->table.settings->output_transform;
+  const auto no_output = [&](const std::string& why) {
+    return refuse("FRAME_OUTPUT_TRANSFORM_UNAVAILABLE: output transform '" + transform + "': " + why);
+  };
+  const auto output = ir::output_transform_of(transform);
+  if (!output) return no_output("there are " + std::string(ir::kOutputTransformNames));
+  if (*output != ir::OutputTransform::Srgb) {
+    // Only engine.out.surface10 encodes them, by the group that loop::choose_output names. Another would draw sRGB.
+    if (roots_.cache_write || roots_.outputs != std::set{graph::OutputKind::Surface10})
+      return no_output("only a video of 10 bits a sample has it");
+    if (const auto group = preset_->group(graph::output_kind_id(graph::OutputKind::Surface10));
+        group != loop::kWideSurface10Implementation && group != loop::kWideLinearSurface10Implementation)
+      return no_output("the preset names no output kind for it");
+  }
   ir::Diagnostics diagnostics;
   auto description = describe(diagnostics);
   if (!description || diagnostics.has_errors()) {
@@ -219,17 +238,18 @@ std::shared_ptr<loop::Described> FrameMaker::make(
     for (const auto& item : diagnostics.items()) why += "\n" + item.to_json();
     return refuse(why);
   }
+  if (*output == ir::OutputTransform::Pq && shows_light(*description)) return no_output(std::string(ir::kNoPqSceneLight));
   if (flat_ && !has_3d(*description)) result->preset = flat_;
   const graph::ResolvedPreset& preset = result->preset ? *result->preset : *preset_;
   const auto& settings = *preset.table.settings;
   auto roots = roots_;
   roots.two_views = roots.two_views && !preset_->group(view3d::kShutter).empty() &&
                     view3d::shutter_draws(*description, settings.output_width, settings.output_height);
-  std::shared_ptr<const coverage2d::FrameLayers> layers;  // null: no step reads any
+  coverage2d::FrameReads kept;  // null: no step reads any
   std::vector<graph::LayeredStep> read;
   try {
-    if (layers_) layers = coverage2d::frame_layers(*description, int(settings.output_width), int(settings.output_height), resources, layers_->cells());
-    if (layers) read = coverage2d::layered_steps(*layers);
+    if (layers_) kept = coverage2d::read_layers(*description, int(settings.output_width), int(settings.output_height), resources, layers_, paths_, soft_);
+    if (kept.layers) read = coverage2d::layered_steps(*kept.layers);
   } catch (const std::exception& e) {
     return refuse(std::string("frame preparation failed: ") + e.what());
   }
@@ -281,15 +301,18 @@ std::shared_ptr<loop::Described> FrameMaker::make(
         if (outlines_) {
           const coverage2d::KeepPictures keep{*store_, *pictures_, int(settings.output_width), int(settings.output_height), resources,
                                               room_beside(first.get(), store_->limit())};
-          data.coverage = coverage2d::FrameData::make(description, outlines_, reuse_, paths_, light, soft_, &keep, layers);
+          data.coverage = coverage2d::FrameData::make(description, outlines_, reuse_, paths_, light, soft_, &keep, kept.layers);
         } else {
           data.overlay = overlay2d::FrameData::make(*description);
         }
       }
       if (node.kind->id == coverage2d::kLayerKind && !data.layers) {
-        auto all = layers ? layers->contents : std::vector<std::shared_ptr<const scene::PictureContent>>{};
-        if (pictures) all.insert(all.end(), pictures->contents.begin(), pictures->contents.end());
-        data.layers = coverage2d::LayerData::make(std::move(all), layers_, paths_, soft_);
+        data.layers = kept.data;
+        if (pictures) {
+          auto all = pictures->contents;
+          if (kept.layers) all.insert(all.end(), kept.layers->contents.begin(), kept.layers->contents.end());
+          data.layers = coverage2d::LayerData::make(std::move(all), layers_, paths_, soft_);
+        }
       }
       if (node.kind->id == coverage2d::kCardsKind) data.drawn = pictures->drawn;
       if (node.kind->id == graph::kExprSurface && !data.expressions)

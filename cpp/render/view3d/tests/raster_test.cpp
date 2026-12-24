@@ -39,12 +39,22 @@ TEST_P(RasterOutputs, AnOpaqueFrameOfOneStepIsOneWork) {
   for (FusedOutput o : loop::kFusedOutputs) {
     if (!runs(o)) continue;
     SCOPED_TRACE(loop::name(o));
-    EXPECT_EQ(ran({}, {.form = o}), (Ran{raster(o)}));
-    EXPECT_EQ(ran({.overlay = true}, {.form = o}), (Ran{raster(o), kOverlay}));
-    EXPECT_EQ(ran({.empty = true}, {.form = o}), (Ran{raster(o)}));
-    EXPECT_EQ(ran({.formula = true}, {.form = o}), (Ran{exprnodes::kTapeImplementation, raster(o)}));
-    EXPECT_EQ(ran({}, {.form = o, .width = 1366, .height = 11, .dispatch_ns = 20'000}), (Ran{raster(o)}));
+    const char* const output = outputs_of(o).front();
+    EXPECT_EQ(ran({}, {.form = o, .output = output}), (Ran{raster(o)}));
+    EXPECT_EQ(ran({.overlay = true}, {.form = o, .output = output}), (Ran{raster(o), kOverlay}));
+    EXPECT_EQ(ran({.empty = true}, {.form = o, .output = output}), (Ran{raster(o)}));
+    EXPECT_EQ(ran({.formula = true}, {.form = o, .output = output}), (Ran{exprnodes::kTapeImplementation, raster(o)}));
+    EXPECT_EQ(ran({}, {.form = o, .width = 1366, .height = 11, .dispatch_ns = 20'000, .output = output}), (Ran{raster(o)}));
   }
+}
+
+// PQ's chroma reads the pixels before a block: a group that shades its own square has none, and two planes would compose
+// nine texels for each four.
+TEST_P(RasterOutputs, PqIsNotComposedWithItsView) {
+  EXPECT_EQ(ran({}, {.form = FusedOutput::PlanesWide, .output = "Rec.709"}), (Ran{raster(FusedOutput::PlanesWide)}));
+  EXPECT_EQ(ran({}, {.form = FusedOutput::PlanesWide, .output = "PQ"}), ran({}, {.form = FusedOutput::PlanesWide, .output = "PQ"}, false));
+  if (runs(FusedOutput::LinearWide))
+    EXPECT_EQ(ran({}, {.form = FusedOutput::LinearWide, .output = "PQ"}), (Ran{view() + ".opaque", loop::name(FusedOutput::LinearWide)}));
 }
 
 TEST_P(RasterOutputs, ItHoldsLessAndDrawsTheSameTriangles) {
@@ -135,7 +145,7 @@ TEST(RasterOutputsRegistry, EachFormStandsForTheOpaqueMemberOfItsPolicy) {
         EXPECT_EQ(f->chain[0].member, std::string(view_implementation(f->classes.at(0), counts)) + ".opaque");
         EXPECT_EQ(check_declared_costs(*snapshot, f->classes[0]), std::vector<std::string>{});
       }
-    EXPECT_EQ(found, 10u);  // the linear planes are Vulkan's alone
+    EXPECT_EQ(found, 13u);  // the linear planes are Vulkan's alone
   }
 }
 
