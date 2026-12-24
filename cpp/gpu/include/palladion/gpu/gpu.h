@@ -160,12 +160,14 @@ struct DeviceOptions {
     //    discarding target Write: a compute pass that writes part of a storage texture is not caught.
     bool poison = false;
     uint32_t poisonPattern = 0xDEADBEEFu;
-    // Guard: a shader's access past the end of what it was given is an error counted against its submission, with the
-    // address and the shader's place, and the access is not made. Each byte slot, stream region, resident range and
-    // product component is a buffer of its own and of its exact size, with a gap after it, and the validation layer
+    // Guard: a shader's access past the end of what it was given is an error, with the address and the shader's place,
+    // and the access is not made. The layer reads its reports once the work has run, so the error counts against every
+    // submission in flight then: keep one in flight to find whose it was. Each byte slot, stream region, resident range
+    // and product component is a buffer of its own and of its exact size, with a gap after it, and the validation layer
     // checks every address a shader reads, writes or does an atomic at against the buffers there are. For tests: a
-    // submission takes from twice to a hundred times as long, and each slot takes its memory twice. Vulkan with
-    // `validation` on alone; any other device asked for it does not open. Not seen:
+    // submission takes from twice to a hundred times as long, and what is placed in a frame's memory keeps a buffer
+    // beside it until the frame finishes, which no budget counts. Vulkan alone, with `validation` on and a layer that has
+    // the checks (src/guard_layer.h); any other device asked for it does not open. Not seen:
     //  - an access that lands in another live buffer: a wrong offset inside the range, one far enough past the end (the
     //    gap is 64 KiB) or before the start, or another slot's address;
     //  - a slot used in its frame after its last pass: its buffer lives until the frame finishes, though its place in the

@@ -208,5 +208,33 @@ TEST(Guard, AFragmentsReadAndAnAtomicAreCheckedToo) {
     EXPECT_NE(reports(4, 11), "") << "an atomic past the end";
 }
 
+// An owner that waits for room records into the same frame again and again. What a refused recording placed goes with it.
+TEST(Guard, AFrameRefusedAgainAndAgainGathersNoBuffers) {
+    PLD_GUARD_OPEN(d);
+    Builder small, large;
+    small.compute({{small.scratch(kWhole), W, kStageCompute}});
+    const uint32_t A = large.scratch(kWhole), B = large.scratch(uint64_t(1) << 20);
+    large.compute({{A, W, kStageCompute}, {B, W, kStageCompute}});
+    const PassGraph fits = small.build(), doesNot = large.build();
+    auto f = testkit::admit(*d, fits);
+    ASSERT_TRUE(f);
+    const size_t buffers = size_t(testkit::DriverClass::Buffer);
+    const auto held = [&] {
+        d->reclaim();
+        const testkit::DriverCounts c = testkit::driverCounts();
+        int64_t n = 0;
+        for (size_t r = 0; r < testkit::kRoles; ++r) n += int64_t(c.madeOf[buffers][r]) - int64_t(c.releasedOf[buffers][r]);
+        return n;
+    };
+    ASSERT_EQ(d->record(f, doesNot)->state(), RecordingState::Refused);
+    const uint64_t made = testkit::driverCounts().madeOnFramePath(testkit::DriverClass::Buffer);
+    const int64_t first = held();
+    for (int i = 0; i < 20; ++i) ASSERT_EQ(d->record(f, doesNot)->state(), RecordingState::Refused);
+    EXPECT_GE(testkit::driverCounts().madeOnFramePath(testkit::DriverClass::Buffer), made + 20)
+        << "no recording placed its first slot: the case shows nothing";
+    EXPECT_EQ(held(), first);
+    f->release();
+}
+
 }  // namespace
 }  // namespace palladion::gpu::battery

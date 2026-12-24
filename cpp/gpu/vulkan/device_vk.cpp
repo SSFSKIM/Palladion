@@ -38,6 +38,7 @@
 //    against what is in scope (Core::raise).
 #include "../src/backends.h"
 #include "../src/cache_file.h"
+#include "../src/guard_layer.h"
 #include "../src/pools.h"
 #include "../src/structures.h"
 #include "../src/watchdog.h"
@@ -879,7 +880,9 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     std::vector<VkLayerProperties> layers(n);
     vkEnumerateInstanceLayerProperties(&n, layers.data());
     bool haveValidation = false;
-    for (auto& l : layers) haveValidation |= std::strcmp(l.layerName, "VK_LAYER_KHRONOS_validation") == 0;
+    uint32_t layerVersion = 0;
+    for (auto& l : layers)
+        if (std::strcmp(l.layerName, "VK_LAYER_KHRONOS_validation") == 0) haveValidation = true, layerVersion = l.specVersion;
     if (opt.validation && !haveValidation) return fail("validation asked for, and VK_LAYER_KHRONOS_validation is not found");
     // The guard is the layer's: it checks each address a shader uses against the buffers there are.
     if (opt.guard && !opt.validation) return fail("DeviceOptions::guard needs DeviceOptions::validation on Vulkan: the layer makes the checks");
@@ -900,6 +903,14 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
         iext.push_back(VK_EXT_LAYER_SETTINGS_EXTENSION_NAME);  // the layer's own: carries its settings (below)
     }
     const bool debugUtils = hasInstanceExt(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+    if (guard) {
+        vkEnumerateInstanceExtensionProperties("VK_LAYER_KHRONOS_validation", &n, nullptr);
+        std::vector<VkExtensionProperties> own(n);
+        vkEnumerateInstanceExtensionProperties("VK_LAYER_KHRONOS_validation", &n, own.data());
+        const bool settings = std::ranges::any_of(
+            own, [](const auto& x) { return std::strcmp(x.extensionName, VK_EXT_LAYER_SETTINGS_EXTENSION_NAME) == 0; });
+        if (const std::string why = guardLayerRefusal(layerVersion, settings, debugUtils); !why.empty()) return fail(why);
+    }
     if (debugUtils) iext.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
     VkInstanceCreateFlags iflags = 0;
     if (hasInstanceExt(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME)) {
@@ -1282,6 +1293,11 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     dci.ppEnabledExtensionNames = dext.data();
     if (const VkResult r = vkCreateDevice(phys, &dci, nullptr, &dev); r != VK_SUCCESS)
         return fail("vkCreateDevice failed (" + std::to_string(int(r)) + ")");
+    if (guard) {  // a layer that cannot check on this device says so as it is made, and checks nothing from then on
+        std::lock_guard<std::mutex> l(m);
+        for (const Message& x : early)
+            if (x.idName == "UNASSIGNED-GPU-Assisted-Validation") return fail("DeviceOptions::guard: " + x.text);
+    }
     vkGetDeviceQueue(dev, family, 0, &queue);
     if (exportFacts_.surfaces) {
         getMemoryFd = reinterpret_cast<PFN_vkGetMemoryFdKHR>(vkGetDeviceProcAddr(dev, "vkGetMemoryFdKHR"));

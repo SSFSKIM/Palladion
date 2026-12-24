@@ -4155,6 +4155,14 @@ void FrameImpl::unhold(Block* b, bool own) {
         return;
     }
     if (!own) roomChanged();  // a usable block returned to the frame (not a recording's own unwind)
+    // Nothing was recorded against an unwound placement: its own buffer (the guard's) goes now, or an owner that records
+    // into one frame again and again while it waits for room would gather them.
+    if (own)
+        if (auto it = std::ranges::find(guarded, b->buffer, [](const auto& g) { return g.second.buffer; });
+            it != guarded.end()) {
+            dev_->retire({it->second});
+            guarded.erase(it);
+        }
     // Kept placed where it sits, for a later frame's slot of its place and description (a chunk's images go when the
     // reclaim step frees the chunk).
     if (b->texture) dev_->keepImage(b->arena >= 0 ? arenas[size_t(b->arena)].alloc.id : 0, b->offset, b->desc, b->texture);

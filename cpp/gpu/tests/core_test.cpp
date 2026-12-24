@@ -10,6 +10,7 @@
 #include "palladion/gpu/trace.h"
 
 #include "../src/core.h"
+#include "../src/guard_layer.h"
 #include "../src/lineage.h"
 #include "../src/watchdog.h"
 #include "builder.h"
@@ -3244,6 +3245,17 @@ TEST(Device, OneThatCannotGuardDoesNotOpenWithTheGuardAskedFor) {
     o.guard = true;
     for (DeviceClass c : {DeviceClass::VulkanCore, DeviceClass::AppleTile})
         EXPECT_EQ(TraceDevice::create(c, o), nullptr) << "opened, with no guard";
+}
+
+TEST(Device, TheGuardIsRefusedOfALayerThatWouldIgnoreItByTheVersionFoundAndTheOneNeeded) {
+    using detail::guardLayerRefusal, detail::layerVersion;
+    EXPECT_EQ(guardLayerRefusal(detail::kGuardLayer, true, true), "");
+    EXPECT_EQ(guardLayerRefusal(layerVersion(1, 5, 0), true, true), "");
+    const std::string old = guardLayerRefusal(layerVersion(1, 3, 280), true, true);
+    EXPECT_NE(old.find("1.3.280"), std::string::npos) << old;
+    EXPECT_NE(old.find("1.4.363"), std::string::npos) << old;
+    EXPECT_NE(guardLayerRefusal(detail::kGuardLayer, false, true).find("VK_EXT_layer_settings"), std::string::npos);
+    EXPECT_NE(guardLayerRefusal(detail::kGuardLayer, true, false).find("VK_EXT_debug_utils"), std::string::npos);
 }
 
 // What an owner lets go of is never freed on the thread that lets it go, at an idle point or not (gpu.h, "Release"): it
