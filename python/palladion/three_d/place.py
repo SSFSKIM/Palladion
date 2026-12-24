@@ -31,6 +31,11 @@ def ratio(f, *of):
     return fold(f(*of))
 
 
+def wrapped(angle):
+    """The angle within half a turn of 0 that is the same way."""
+    return ratio(X.arctan2, ratio(X.sin, angle), ratio(X.cos, angle)) if is_expr(angle) or angle else 0.0
+
+
 def dot(a, b):
     return add(add(mul(a[0], b[0]), mul(a[1], b[1])), mul(a[2], b[2]))
 
@@ -55,7 +60,7 @@ def _by_which_side(elevation):
 def lean(up, azimuth, elevation):
     """How far the picture is rolled, for the azimuth `up` to be the one that says which way is up in it."""
     off = sub(up, azimuth)
-    return mul(mul(-1.0, _by_which_side(elevation)), ratio(X.arctan2, ratio(X.sin, off), ratio(X.cos, off)))
+    return mul(mul(-1.0, _by_which_side(elevation)), wrapped(off))
 
 
 def up_at(azimuth, elevation, home):
@@ -81,10 +86,11 @@ def over_the_top(v: np.ndarray, home: float, first: float | None = None, last: f
         return None
     own = np.unwrap(np.arctan2(v[:, 1], v[:, 0]))
     ways = v / np.linalg.norm(v, axis=1)[:, None]
-    step = 2 * np.arcsin(np.clip(np.linalg.norm(np.diff(ways, axis=0), axis=1) / 2, 0, 1)) + 1e-4  # and a little for the time it stays
+    chord = np.linalg.norm(np.diff(ways, axis=0), axis=1)
+    step = 2 * np.arcsin(np.clip(chord / 2, 0, 1)) + 1e-4  # how far the view turns, and a little for the time it stays
     near = np.clip((steep - _CLOSE) / (_ABOVE - _CLOSE), 0, 1)
     near = near * near * (3 - 2 * near)
-    upright = np.minimum((level / np.maximum(np.abs(v[:, 2]), 1e-300)) ** 2, 1e4) * (1 - near)
+    upright = (level / np.maximum(np.abs(v[:, 2]), level / 100)) ** 2 * (1 - near)
     # `home` is an angle: the turn of it that is nearest to where the way comes in, or goes out, of being above.
     def nearest(angle, by):
         return angle + math.tau * round((by - angle) / math.tau)
@@ -178,7 +184,8 @@ def over_time(values, times: np.ndarray, moved: set) -> np.ndarray | None:
         elif e.op == Op.Sampled:
             t, x = e.owner, at(e.args[0])
             out = np.interp(x, np.linspace(t.domain_min, t.domain_max, len(t.values)), t.values[:, e.index])
-        elif e.op == Op.Read and e.owner.channel == "property" and isinstance(e.owner.node, Tracker) and id(e.owner.node) not in moved:
+        elif e.op == Op.Read and e.owner.channel == "property" and isinstance(e.owner.node, Tracker) and (
+                id(e.owner.node) not in moved):
             memo[id(e)] = e, math.nan  # should it read itself
             out = at(e.owner.node.base("value")[e.owner.component])
         elif e.op in _OVER:
@@ -196,4 +203,4 @@ def over_time(values, times: np.ndarray, moved: set) -> np.ndarray | None:
     return out if np.isfinite(out).all() else None
 
 
-__all__ = ["between_turns", "lean", "over_the_top", "over_time", "quaternion", "seen_by_turn", "seen_from", "sub", "up_at"]
+__all__ = ["between_turns", "lean", "over_the_top", "over_time", "quaternion", "seen_by_turn", "seen_from", "sub", "up_at", "wrapped"]
