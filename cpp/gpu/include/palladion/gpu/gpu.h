@@ -288,6 +288,7 @@ enum class LayerRule : int64_t {
     FeedbackLate = 9,            // Metal: a submission's commit feedback did not arrive within its bound
     TimestampsUnwritten = 10,    // a submission's timestamps were not all written
     Injected = 11,               // a test's injection with no native code
+    TurnLost = 12,               // Metal: a submission's acceleration structure builds ran out of their order
 };
 const char* incidentScopeName(IncidentScope);
 const char* incidentSourceName(IncidentSource);
@@ -1554,6 +1555,10 @@ public:
     // structure's object is RefusalKind::Physical and counts none.
     virtual void buildBottom(std::span<const BottomBuild>) = 0;
     virtual void buildTop(const TopBuild&) = 0;
+    // What an InstanceRecord names each of `from` by, bottom-level structures the pass Reads: 8 bytes each, in order,
+    // from `offset` (a multiple of 8) of `use`, a Read of a Stream slot written as it is recorded (SlotDecl::recorded),
+    // before this call returns.
+    virtual void references(std::span<const StructurePlace> from, uint32_t use, uint64_t offset) = 0;
     // The bytes each of `from`, built with StructureDesc::compact, takes once compacted: a uint64 each, in order, from
     // `offset` (a multiple of 8) of `use`, a Write of a byte slot at kStageCopy (a Readback slot, normally). At most
     // kCompactedSizesPerList in one list.
@@ -1683,7 +1688,8 @@ struct IndexSource {
 //    or named by an instance; a ReadWrite where they are refitted in place;
 //  - a build's scratch: a Write of a frame-local Scratch slot;
 //  - vertices, indices and transforms: a Read of a byte slot (none in Readback memory or an encoder's surface), or the pass is flagged kPassBuildPinned and names pins;
-//  - instance records: a Read of a Stream slot, which buildTop fills;
+//  - instance records: a Read of a Stream slot written as it is recorded (SlotDecl::recorded), which buildTop fills, or
+//    of any slot that passes of the graph filled (InstanceRecord);
 //  - compacted sizes: a Write of a byte slot at kStageCopy; every other use is at kStageStructure.
 // A Compute pass that asks rays Reads the top-level structure's slot at kStageCompute and, beside it, every slot that
 // holds a bottom-level structure the top-level one names: the query reads those too, and nothing but the declaration
@@ -1707,8 +1713,8 @@ struct IndexSource {
 // memory can feed them. So memory passes from one use to another by kind and size as it does without rays. Every such
 // buffer starts at a multiple of structureAlign, and so does every slot and component in it.
 //
-// On Metal, when it is built: a structure is an object placed in a heap, not a range of a buffer, which is why it is
-// named by place and never by address, why its alignment is a fact, and why no pass copies or fills it.
+// On Metal a structure is an object placed in a heap, not a range of a buffer, which is why it is named by place and
+// never by address, why its alignment is a fact, and why no pass copies or fills it.
 
 // Why a device with these facts has no rays, by name (empty where it has them): for a pass that states its need of them
 // as its preset is resolved, and the text of every refusal above.
@@ -1720,7 +1726,8 @@ struct TriangleDesc {
     uint32_t triangles = 0;
     uint32_t stride = 12;    // bytes from a vertex to the next, a multiple of 4; its position is its first three floats
     bool indexed = true;     // three uint32 indices a triangle; else its vertices in order
-    bool transformed = false;  // its positions go through a transform of its own as it is built (TriangleData::transform)
+    // Its positions go through a transform of its own as it is built (TriangleData::transform): RayFacts::setTransforms.
+    bool transformed = false;
     bool opaque = true;      // false: every query sees the triangle as a candidate, and says itself whether it is hit
     bool operator==(const TriangleDesc&) const = default;
 };
@@ -1792,16 +1799,37 @@ struct Instance {
     Opacity opacity = Opacity::AsBuilt;
     StructurePlace structure;  // a bottom-level one, of an earlier pass or graph: a Read use of this pass
 };
+// An instance as a Vulkan device's build reads it (VkAccelerationStructureInstanceKHR). Metal reads the same in a
+// layout of its own, the transform by its columns, RayFacts::instanceBytes each. A graph whose own passes write the records
+// (some thousands are sooner written by a kernel than one by one here) sizes them by that, and its kernel writes them
+// through palladion.gpu.rays (shaders/gpu/palladion/gpu/rays.slang), which knows both.
+struct InstanceRecord {
+    float transform[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};  // Instance::transform
+    uint32_t index = 0;      // Instance::index, and the mask in its upper 8 bits
+    uint32_t flags = 0;      // in its upper 8 bits: instanceFlags
+    uint64_t structure = 0;  // what PassEncoder::references writes
+};
+static_assert(sizeof(InstanceRecord) == 64);
+// The upper 8 bits of an InstanceRecord's `flags`: both sides of a triangle are always hit.
+constexpr uint32_t instanceFlags(Instance::Opacity o) {
+    return 1u | (o == Instance::Opacity::Opaque ? 4u : 0u) | (o == Instance::Opacity::NonOpaque ? 8u : 0u);
+}
 struct TopBuild {
     const StructureDesc* desc = nullptr;
     uint32_t into = 0;  // a use: the whole slot is its own
     uint32_t scratch = 0;
     uint64_t scratchOffset = 0;
-    // Where the layer writes the instances' records, before this call returns: a Stream slot, DeviceFacts::rays
+    // Where the layer writes the instances' records, before this call returns: a Stream slot written as it is recorded
+    // (SlotDecl::recorded; any other is the frame's, which another recording's passes may be reading), DeviceFacts::rays
     // .instanceBytes each from an offset that is a multiple of 16.
     uint32_t records = 0;
     uint64_t recordsOffset = 0;
     std::span<const Instance> instances;  // at most desc->instances; none is a structure no ray meets
+    // In place of `instances`: `count` records (InstanceRecord) that an earlier pass of the graph wrote, in any memory a pass may
+    // read, whose structures are all among `named`. The layer sees no record: one that names another is the caller's
+    // breach, with no defined result.
+    uint32_t count = 0;
+    std::span<const StructurePlace> named;  // each a Read use of this pass
 };
 
 // The event of one completed segment, inside Recording::onSegment. A segment's verdict is given when its hook returns,

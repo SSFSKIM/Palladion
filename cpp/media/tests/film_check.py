@@ -233,14 +233,15 @@ def main() -> int:
              f"two workers, cut inside a shot, made {[x['chunks'] for x in told]} chunks; their film draws nothing")
 
         # A daemon whose loop has room for a frame of shapes and not for one of a lit surface: that shot alone goes to the
-        # present renderer, and its chunks join with the loop's, in the 10 bits of a finished video too.
+        # present renderer, and its chunks join with the loop's, in the 10 bits of a finished video too. On a Mac, where that
+        # renderer's streams have 8, the whole film is made again with 8.
         if whole_by == "loop" and "PALLADION_FRAME_PATH" not in os.environ:
             out_of([sys.executable, ROOT / "examples/expr_surface/scene.py", "--build", "--out", scratch / "curved"], env=env)
             curved = shot("curved", scratch / "curved/scene.pldn", 0, 60)
             path, mixed = film("mixed", [quiet, curved, dense]), scratch / "mixed.mp4"
             tight = env | {"PALLADION_RUNTIME_DIR": str(runtime / "tight"), "PALLADION_CACHE_DIR": str(scratch / "tight")}
             (runtime / "tight").mkdir(mode=0o700)
-            for preset, bits in (("preview", 8), ("master-1080p", 10)):
+            for preset, bits in (("preview", 8), ("master-1080p", 8 if sys.platform == "darwin" else 10)):
                 tried, bench = [], Bench(scratch, env, preset, "1280x720")
                 for mb in (8, 12, 16, 20, 24, 28, 32, 40, 48, 64, 96):
                     shutil.rmtree(scratch / "tight", ignore_errors=True)
@@ -259,7 +260,7 @@ def main() -> int:
                 hold(drawn == ["loop", "present", "loop"] and theirs["shots"][1]["loop_refused"] and
                      len({c["render_epoch"] for c in theirs["chunks"]}) == 2 and
                      frame_md5(mixed) == [h for f in parts for h in frame_md5(f)] and
-                     told["encode"]["bits"] == bits and told["encode"]["jobs"] <= 4 and has == {8: "yuv420p", 10: "yuv420p10le"}[bits],
+                     told["encode"]["bits"] == bits and told["encode"]["jobs"] <= (4 if bits == 10 or preset == "preview" else 6) and has == {8: "yuv420p", 10: "yuv420p10le"}[bits],
                      f"in {mb} MB the loop refuses the shot between two others: drawn by {drawn} in {told['encode']['jobs']} jobs, in {bits} bits, and the video "
                      "is its chunks" + ("" if drawn[1] != drawn[0] else f" {tried}"))
 

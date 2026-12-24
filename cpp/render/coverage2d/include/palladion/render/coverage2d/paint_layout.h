@@ -17,11 +17,12 @@
 #define PAINT_RADIAL 2u
 #define PAINT_PICTURE 3u
 #define PAINT_IMAGE 4u
+#define PAINT_LAYER 5u  // a kept layer, whose place is layer_layout.h's
 #define PAINT_BLEND(what) (((what) >> 4) & 15u)
 #define PAINT_SPREAD(what) (((what) >> 8) & 3u)
 #define PAINT_OPAQUE 1024u
 // Its colour takes what few draws need: a gradient a pixel's mean or no colour somewhere, a blurred picture several
-// reads or four alphas, an image. A kernel that knew how would hold registers for it at every pixel and draw all others slowly, so tiles
+// reads or four alphas, an image, a kept layer. A kernel that knew how would hold registers for it at every pixel and draw all others slowly, so tiles
 // with such a paint are drawn by a kernel of their own.
 #define PAINT_RARE 2048u
 #define PAINT_BITS(what) (((what) >> 12) & 15u)  // a gradient's list has 1 << that many cells
@@ -100,8 +101,8 @@
 #define POINTS_Y {-0.375f, -0.125f, 0.125f, 0.375f}
 
 // An image's. Its copies are each half as wide and high as the one before, rounded up: a pixel a word, premultiplied,
-// encoded, eight bits a channel from red up, with IMAGE_BEFORE pixels of its edge repeated before it and IMAGE_AFTER past
-// it along both axes. It is read from two copies that follow each other, the finer and the coarser. f32: a binary32.
+// encoded, eight bits a channel from red up, with IMAGE_BEFORE pixels of what lies before it and IMAGE_AFTER of what lies
+// past it along both axes. It is read from two copies that follow each other, the finer and the coarser. f32: a binary32.
 #define IMAGE_BEFORE 2
 #define IMAGE_AFTER 3
 #define IMAGE_PITCH 2      // the finer copy's words a row, and
@@ -111,6 +112,9 @@
 #define IMAGE_INVERSE 2u   // one less that
 #define IMAGE_SQUARE 4u    // its pixels keep their edges
 #define IMAGE_OPAQUE 8u    // it has no alpha below one
+#define IMAGE_WRAP_U(flags) (((flags) >> 4) & 3u)  // what lies past its sides, a schema::Spread
+#define IMAGE_WRAP_V(flags) (((flags) >> 6) & 3u)
+#define IMAGE_REFLECT 1u
 #define IMAGE_BITS(flags) ((flags) >> 8)  // below a pixel of the finer copy in its coordinates, 16 to 30
 #define IMAGE_TURN 4       // int: what u, then v, gain by a pixel along x, then along y
 #define IMAGE_FROM 8       // int64: u and v at pixel 0's first read

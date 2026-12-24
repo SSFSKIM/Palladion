@@ -21,6 +21,9 @@ Operations on filled shapes whose results are curves, and SVG import, for the 2D
   `Document::lower()` puts it in the terms of the renderer's 2D function (`lower.rs`): fills and strokes in a colour, a
   gradient, a file's pixels or a blurred picture, and groups that fade, clip, mask and blend. Filters are evaluated by
   what they mean; what can't be said is refused by name. `raise.rs` makes a document of it again, for pictures.
+  `import_parts` keeps what the file hides, as nodes that say so (`Node::hidden`); what is seen is lowered as without them.
+  `parts.rs` gives the picture as an author's program takes it: the nodes of a package without a scene, sized and centred
+  by what is drawn, each with its element, as JSON beside plain numbers.
   `Document::package()` writes the lowered form as a scene package that `pld-ir build` finishes (`nodes.rs`): the tree
   with the file's ids as keys, in the scene's units, y up; shadows as pictures of what casts them; every picture file
   decoded. `wire.rs` writes the tables, by the names in `cpp/ir/schema`, whose text it reads for ids and types.
@@ -42,4 +45,7 @@ Operations on filled shapes whose results are curves, and SVG import, for the 2D
   and strokes. After a change that means to alter them, rewrite it with
   `PLD_VECTOR_REWRITE=1 cargo test --release --test fixtures`.
 
-Not in the SDK: its entries, and the C interface an animated operation needs, wait for `C12`.
+C++ calls the shape operations and `parts.rs` through `rust/palladion_typeset` (`src/vector.rs`,
+`include/palladion_vector.h`), whose library holds this crate, since a program links one Rust static library. The
+daemon's jobs `import_svg` and `shape` and the tool `pld-measure --job` are made of them (`cpp/daemon/core/src/vector.cpp`),
+and `python/palladion/client/vector.py` reads their answers. An operation that is animated waits for `C12`.

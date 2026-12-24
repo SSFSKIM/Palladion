@@ -21,7 +21,7 @@ All five hold on the Apple M1 Max (Metal 4) and on the Linux reference machine (
 | Part of the goal | New sample named | Still empty | Who brings it |
 |---|---|---|---|
 | Mathematics | `C3`'s twelve unseen lessons, across eight areas | – | `C3` |
-| 2D animation | 30 illustrations from sources not used before, for import alone (`C2`'s plan); a short silent film on a drawn topic (`C11`'s unseen set); a short shot with an acting character (`C2`'s rigs) | a narrated film in another style than `raindrop`, with gradients and soft effects | `C10`'s `M2b` |
+| 2D animation | 30 illustrations from sources not used before, for import alone (`C2`'s plan); a short silent film on a drawn topic (`C11`'s unseen set); a short shot with an acting character, which judges the rigs and light from a form alike and is handed over when both are frozen (`C2`) | a narrated film in another style than `raindrop`, with gradients and soft effects | `C10`'s `M2b` |
 | 3D | the 3D light design's item 10; four 3D shots of `C11`'s unseen set | a scene of imported models; a scene of thousands of objects | `C5`, in its plan for the rest of its work |
 | Generated cuts in a mixed video | – | one beyond `A1` (c) | `C10`'s `M2b` |
 | Narration, sound and captions | `C3`'s lessons, for narration | a film with music and effects, heard as well as measured | `C7` with `C10`'s `M2b` |
