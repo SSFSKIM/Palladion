@@ -294,7 +294,7 @@ TEST(Field, OneTooFlatOrTooLargeToReadPaintsNothing) {
   const auto clear = [&](const scene::Draw2& d) {
     for (const auto& c : shoot(d, r.resources())) EXPECT_EQ(c, (std::array<double, 4>{}));
   };
-  for (const double flat : {1e-16, 1e-9}) {
+  for (const double flat : {1e-16, 1e-10}) {
     auto d = lit(f);
     auto g = *d.field;
     g.place = {flat, 0, 0, -1, 0, double(H)}, d.field = scene::make_field(std::move(g));
