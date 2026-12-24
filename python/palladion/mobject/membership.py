@@ -243,7 +243,7 @@ def item_group_above(handle):
             stack += members_now(h)
             continue
         o = owner_of(h)
-        while o is not None and not o.LAYS_OUT:
+        while o is not None and not getattr(o, "LAYS_OUT", False):
             o = owner_of(o)
         if o is None or isinstance(o, LayoutOwner) or (found is not None and found is not o):
             return None

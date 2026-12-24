@@ -8,8 +8,9 @@ import sys
 
 
 # The modules that shade surfaces, whose draws may have images. CMakeLists.txt and view3d's images_step.cpp list them too.
-SHADES = ["opaque", "coded", "under", "glass_build", "shade", "shade_cards", "opaque_shade", "lit", "opaque_lit", "shaded_lists",
-          *(f"{form}build{end}" for form in ("count_", "requested_") for end in ("", "_metal")),
+SHADES = ["opaque", "coded", "under", "see", "glass_see", "shade", "shade_cards", "opaque_shade", "shaded_lists",
+          "lit", "opaque_lit", "lit_around", "opaque_lit_around", "lit_see",
+          "count_build_metal", "requested_build_metal",
           *(f"shaded_tail_{size}" for size in ("32", "128", "512", "4096", "parallel32", "parallel128"))]
 
 
@@ -35,10 +36,25 @@ def generate(old, out):
     def emit(name, text):
         (out / f"{name}.slang").write_text(text.replace("gScene.step.", "gScene.step[0]."))
 
+    # What a step has more here: a draw's place and its look are in the scene and not in the view (places.slang).
+    def with_scene(text):
+        return replace(text, "    uint4 band;                  // x: first row of the band; y: lights\n", """    uint4 band;                  // x: first row of the band; y: lights
+    float4 toClip[4];            // from the step's origin to clip
+    float3 originHigh;           // that origin in the scene, as a place has its translation
+    float exposure;              // of what a surface gives off
+    float3 originLow;
+    uint mirrored;               // 1: the view turns front faces round
+    uint surfaces;               // how many draws are surfaces: a card's numbers follow them
+    uint records;                // of `draws`; after them a bit for each draw: whether it is display-referred
+    uint chunks;                 // how many the surfaces' triangles have; the numbers after them are cards', of the pictures
+    uint more;                   // whose chunks are so many words after `draws`
+""")
+
     # The GPU tool's include path is shaders/gpu only. Keep the relative includes
     # local to this directory; use the same sources for the depth and half helpers.
     (out / "palladion").mkdir(exist_ok=True)
     emit("palladion/msaa", (old / "../common/palladion/msaa.slang").read_text())
+    emit("palladion/mirrored", (old / "../common/palladion/mirrored.slang").read_text())
     emit("half16", (old / "half16.slang").read_text())
     for name in ("depth", "card_map"):
         emit("tier1_" + name, read(name))
@@ -53,62 +69,111 @@ def generate(old, out):
     card = read("card")
     glyph = card[card.index("struct CardGlyph {"):card.index("struct CardParams {")]
     card = section(card, "struct CardGlyph {", "ParameterBlock<CardParams> gCard;")
-    emit("tier1_card", replace(card, "cardVertex(vid);", "cardVertex(gScene.draw + vid);"))
+    emit("tier1_card", replace(card, "cardVertex(vid);", "cardVertex(gScene.first + vid);"))
     bindings = """
 import palladion.gpu.bump;
 #ifdef VIEW_RESOLVE
 #include "resolve.slang"
 #else
 """ + glyph + '#include "raster.slang"\n#endif\n'
-    emit("tier1_scene", section(read("scene"), "struct SceneParams {", "ParameterBlock<SceneParams> gScene;", bindings))
+    bindings += """
+DrawRec cardOf(uint draw) { return gScene.draws[draw - gScene.step[0].surfaces + 1u]; }  // of a card's number; 0 is nobody's record
+bool displayReferred(uint draw) { return (((uint*)(gScene.draws + gScene.step[0].records))[draw >> 5] >> (draw & 31u) & 1u) != 0u; }
+// The entity-table slot of a fragment key (draw << 16 | sub-element).
+uint entitySlot(uint key) {
+    const uint draw = key >> 16;
+    return draw < gScene.step[0].surfaces ? draw : cardOf(draw).look.meta.z + (key & 0xFFFFu);
+}
+"""
+    emit("tier1_scene", with_scene(section(read("scene"), "struct SceneParams {", "look.meta.z + (key & 0xFFFFu); }", bindings)))
     # A kernel of another library that shades from triangle numbers (shade.slang) has the records, and its own push block.
     scene = read("scene")
-    emit("scene_types", "#pragma once\n" + scene[scene.index("static const uint kFlagTranslucent"):scene.index("struct SceneParams {")])
-    for name in ("raster", "resolve", "shade"):
+    emit("scene_types", "#pragma once\n" + with_scene(scene[scene.index("static const uint kFlagTranslucent"):scene.index("struct SceneParams {")]))
+    for name in ("raster", "resolve", "shade", "places"):
         emit(name, (here / f"{name}.slang").read_text())
 
-    geom = replace(read("geometry"), "VSOut vsMesh(VSIn i, uint draw : SV_VulkanInstanceID) {", """VSOut vsMesh(uint vid : SV_VertexID) {
-    uint draw = gScene.draw;
-    uint base = gScene.indices[vid] * 6u;
-    VSIn i;
-    i.pos = float3(gScene.vertices[base], gScene.vertices[base + 1], gScene.vertices[base + 2]);
-    i.nrm = float3(gScene.vertices[base + 3], gScene.vertices[base + 4], gScene.vertices[base + 5]);""")
-    # A fragment knows its draw from the pushed block, and carries its triangle instead: what the images on it need.
-    geom = replace(geom, "    nointerpolation uint draw : DRAWIDX;", "    nointerpolation uint triangle : TRIANGLE;  // of the draw's")
-    geom = replace(geom, "    o.draw = draw;", "    o.triangle = vid / 3u;")
+    geom = section(read("geometry"), "VSOut vsMesh(VSIn i, uint draw : SV_VulkanInstanceID) {", "\n}\n", """VSOut vsMesh(uint vid : SV_VertexID) {
+    const RasterCorner corner = rasterCorner(vid);
+    VSOut o = {};
+    o.pos = o.clip = kNowhere;
+    o.draw = corner.chunk.draw;
+    o.triangle = corner.triangle;
+    if (corner.at == nullptr) return o;
+    const float3 pos = float3(corner.at[0], corner.at[1], corner.at[2]);
+    const Placed place = corner.placed();
+    o.world = place.point(pos);
+    o.pos = o.clip = clipAt(gScene.step, o.world);
+    o.nrm = place.normal(float3(corner.at[3], corner.at[4], corner.at[5]));
+    o.faces = culledFaces(corner.chunk, place) | (place.mirrored ? kFacesMirrored : 0u);
+    if ((corner.chunk.looks & kFlagColoured) != 0u) {
+        const Look d = lookOf(gScene.runs, corner.chunk.looks, corner.chunk.draw, gScene.step);
+        o.value = dot(d.base.rgb, pos) + d.params.y;  // before the model, which may flatten it
+    }
+    return o;
+}
+""")
+    # A fragment carries its triangle too: one less than its number.
+    geom = replace(geom, "    nointerpolation uint draw : DRAWIDX;", """    nointerpolation uint draw : DRAWIDX;
+    nointerpolation uint triangle : TRIANGLE;
+    nointerpolation uint faces : FACES;  // culledFaces, and:""")
+    geom = replace(geom, "struct VSOut {", "static const uint kFacesMirrored = 4u;\nstruct VSOut {")
     geom = replace(geom, '#include "tier1_scene.slang"', '#include "tier1_scene.slang"\n#include "images.slang"')
-    geom = replace(geom, "// A fragment's premultiplied colour:", """// What the images on the draw make of its record and of the normal at a fragment.
-void wearAt(inout DrawRec d, inout VSOut i) {
-    if (!hasImages(d)) return;
-    uint* at = gScene.indices + 3u * i.triangle;
-    const Corners t = cornersAt((uint*)gScene.vertices, uint3(at[0], at[1], at[2]), d);
+    geom = replace(geom, "// A fragment's premultiplied colour:", """// Where a triangle's corners are, and a number that it keeps however many are drawn before it.
+Corners cornersIn(uint triangle, Chunk chunk, Placed place, out uint own) {
+    const Mesh mesh = gScene.meshes[chunk.mesh];
+    const uint first = chunk.indices + 3u * (triangle & ((1u << gScene.bits) - 1u));
+    own = first / 3u;
+    return cornersAt(mesh.vertices, uint3(mesh.indices[first], mesh.indices[first + 1], mesh.indices[first + 2]), place, gScene.step);
+}
+Chunk chunkAt(uint triangle) { return gScene.chunks[triangle >> gScene.bits]; }
+Look lookAt(VSOut i) {
+    const Chunk chunk = chunkAt(i.triangle);
+    Look d = lookOf(gScene.runs, chunk.looks, chunk.draw, gScene.step);
+    d.meta.y = (i.faces & kFacesMirrored) != 0u ? 1u : 0u;
+    return d;
+}
+// Whether a face is one of those that are left out (raster.slang's culledFaces).
+bool culled(uint faces, bool front) { return (faces & (front ? 1u : 2u)) != 0u; }
+// What the images on the draw make of its look and of the normal at a fragment.
+void wearAt(inout Look d, inout VSOut i) {
+    if (!hasImages(d.meta.x)) return;
+    const Chunk chunk = chunkAt(i.triangle);
+    const Placed place = placeOf(gScene.runs, chunk.places, chunk.place, gScene.step);
+    uint own;
+    const Corners t = cornersIn(i.triangle, chunk, place, own);
     float3 n;
-    if (wearImages(d, gScene.draws, t, floor(i.pos.xy) + 0.5, float2(gScene.step.size.xy), n)) i.nrm = n;
+    if (wearImages(d, place, gScene.draws, t, floor(i.pos.xy) + 0.5, float2(gScene.step.size.xy), n)) i.nrm = n;
 }
 
 // Which of a pixel's samples see this triangle, of a draw that an image cuts holes into.
 uint coverAt(uint triangle, float4 pos) {
-    const DrawRec d = gScene.draws[gScene.draw];
-    uint* at = gScene.indices + 3u * triangle;
-    return cutCover(d, gScene.draws, cornersAt((uint*)gScene.vertices, uint3(at[0], at[1], at[2]), d), uint2(pos.xy), float2(gScene.step.size.xy), gScene.draw, triangle);
+    const Chunk chunk = chunkAt(triangle);
+    const Placed place = placeOf(gScene.runs, chunk.places, chunk.place, gScene.step);
+    uint own;
+    const Corners t = cornersIn(triangle, chunk, place, own);
+    return cutCover(lookOf(gScene.runs, chunk.looks, chunk.draw, gScene.step), gScene.draws, t, uint2(pos.xy), float2(gScene.step.size.xy), chunk.place, own);
 }
 
 // A fragment's premultiplied colour:""")
-    geom = replace(geom, """    float alpha = d.base.a;
-    d.base.rgb = surfaceColour(d, i.value);
-""", """    d.base.rgb = surfaceColour(d, i.value);
-    wearAt(d, i);
-    float alpha = d.base.a;
-""")
-    emit("tier1_geometry", geom.replace("i.draw", "gScene.draw"))
+    geom = replace(geom, "    Look d = lookOf(i.draw);", "    Look d = lookAt(i);")
+    worn = ("    d.base.rgb = surfaceColour(d, i.value);\n", "    d.base.rgb = surfaceColour(d, i.value);\n    wearAt(d, i);\n")
+    geom = replace(geom, *worn)
+    # A view of engine.lit3d lights what is transparent as it lights the rest.
+    emit("tier1_geometry", replace(geom, "// A surface's own colour at a point:", '''#ifdef VIEW_LIT_THROUGH
+#include "lit_through.slang"
+#endif
+
+// A surface's own colour at a point:'''))
     # The one shading model, for kernels: from its first function to where fragments begin.
-    model = geom[geom.index("[ForceInline]\nfloat ggxD"):geom.index("// What the images on the draw")]
-    emit("shading", "#pragma once\n" + model.replace("gScene.step.", "SHADED->step[0].").replace("gScene.draws[", "SHADED->draws["))
+    model = geom[geom.index("[ForceInline]\nfloat ggxD"):geom.index("// Where a triangle's corners are")]
+    emit("shading", "#pragma once\n#include \"palladion/mirrored.slang\"\n" + model.replace("gScene.step.", "SHADED->step[0].").replace("gScene.draws[", "SHADED->draws["))
     emit("view_ids", (here / "ids.slang").read_text())
-    for name in ("surfaces", "find_surfaces", "lit", "corners", "images"):
+    emit("view_ids_under", "#define VIEW_IDS\n#define VIEW_UNDER\n" + (here / "ids.slang").read_text())
+    for name in ("surfaces", "find_surfaces", "lit", "lamps_of", "lit_through", "corners", "images", "surface_image"):
         emit(name, (here / f"{name}.slang").read_text())
-    opaque = replace(read("opaque"), "    d.base.rgb = surfaceColour(d, i.value);\n", "    d.base.rgb = surfaceColour(d, i.value);\n    wearAt(d, i);\n")
-    opaque = opaque.replace("i.draw", "gScene.draw") + """
+    opaque = replace(read("opaque"), "    Look d = lookOf(i.draw);", "    Look d = lookAt(i);")
+    opaque = replace(opaque, *worn)
+    opaque += """
 struct CutOut {
     float4 color : SV_Target0;
     uint draw : SV_Target1;
@@ -125,48 +190,51 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
     return o;
 }
 """
-    emit("view_opaque", replace(opaque, "    OpaqueOut o;", "    if (culled(gScene.draw, front)) discard;\n    OpaqueOut o;"))
+    emit("view_opaque", replace(opaque, "    OpaqueOut o;", "    if (culled(i.faces, front)) discard;\n    OpaqueOut o;"))
     # The views of engine.shutter: one target, the draw's number in its alpha.
-    coded = replace(opaque, "    OpaqueOut o;", "    if (culled(gScene.draw, front)) discard;\n    OpaqueOut o;")
+    coded = replace(opaque, "    OpaqueOut o;", "    if (culled(i.faces, front)) discard;\n    OpaqueOut o;")
     coded = replace(coded, "    uint draw : SV_Target1;     // r32uint\n", "")
     coded = replace(replace(coded, "    uint draw : SV_Target1;\n", ""), "    o.draw = c.draw;\n", "")
-    coded = replace(coded, "    o.draw = gScene.draw + 1u;\n", "    o.color.a = drawCode(gScene.draw, (d.meta.x & kFlagDisplay) != 0);\n")
+    coded = replace(coded, "    o.draw = i.draw + 1u;\n", "    o.color.a = drawCode(i.draw, (d.meta.x & kFlagDisplay) != 0);\n")
     emit("view_coded", coded + '\n#include "draw_code.slang"\n')
     # The surfaces under each pixel's nearest one.
-    under = replace(coded, "    OpaqueOut o;", "    if (drawOf(gScene.nearest.Load(int3(int2(i.pos.xy), 0)).y) == gScene.draw) discard;\n    OpaqueOut o;")
+    under = replace(coded, "    OpaqueOut o;", "    if (drawOf(gScene.nearest.Load(int3(int2(i.pos.xy), 0)).y) == i.draw) discard;\n    OpaqueOut o;")
     emit("view_under", "#define VIEW_UNDER\n" + under + '\n#include "draw_code.slang"\n')
     emit("view_open", (here / "open.slang").read_text())
     emit("draw_code", (here / "draw_code.slang").read_text())
     distinct = (here / "../regions/distinct.slang").read_text()
     emit("distinct", replace(distinct, '"../tier1/half16.slang"', '"half16.slang"'))
+    emit("moves", (here / "moves.slang").read_text())
     emit("view_motion", (here / "motion.slang").read_text())
+    emit("view_moved", (here / "moved.slang").read_text())
     emit("view_shape", (here / "shape.slang").read_text())
     emit("overlay_record", (here / "../regions/overlay_record.slang").read_text())
     emit("glass_pixel", (here / "glass_pixel.slang").read_text())
+    emit("glass_samples", (here / "glass_samples.slang").read_text())
     # SV_SampleIndex requires SampleRateShading for the entire SPIR-V module.
     # VulkanCore does not enable it. Keep the gated entries in Metal-only modules.
-    build = replace(read("build"), "    int2 p =", """    if (culled(i.draw, front)) return;
-    if (isCut(gScene.draws[i.draw])) coverage &= coverAt(i.triangle, i.pos);
-    int2 p =""").replace("i.draw", "gScene.draw")
+    build = replace(read("build"), "    int2 p =", """    if (culled(i.faces, front)) return;
+    if (isCut(chunkAt(i.triangle).looks)) coverage &= coverAt(i.triangle, i.pos);
+    int2 p =""")
     cards = read("card_build")
-    def variants(name, text, ids=""):
+    def variants(name, text):
         emit(f"view_{name}", text)
-        emit(f"view_count_{name}", ids + "#define VIEW_COUNT_LINKS\n" + text)
-        emit(f"view_requested_{name}", ids + "#define VIEW_REQUESTED_LINKS\n" + text)
+        emit(f"view_count_{name}", "#define VIEW_COUNT_LINKS\n" + text)
+        emit(f"view_requested_{name}", "#define VIEW_REQUESTED_LINKS\n" + text)
 
     # VulkanCore's opaque raster holds triangle numbers (ids.slang), Metal's colours and draw numbers.
-    ids = "#define VIEW_IDS\n"
+    ids = "#define VIEW_IDS\n#define VIEW_PLACES\n"
     variants("build_metal", build)
     variants("card_build_metal", cards)
-    mesh_gate = build.index('    [shader("fragment")] void fsBuildGated')
-    build = build[:mesh_gate].rstrip().removesuffix(chr(92)).rstrip() + "\n" + build[build.index("T1_BUILD(,"):]
     cards = cards[:cards.index("// Metal: the node")]
-    if "SV_SampleIndex" in build or "SV_SampleIndex" in cards:
+    if "SV_SampleIndex" in cards:
         raise ValueError("sample-rate entry in a VulkanCore module")
-    variants("build", build, ids)
-    variants("card_build", cards, ids)
-    emit("view_glass_build", "#define VIEW_GLASS\n#define VIEW_COUNT_LINKS\n" + build)
-    emit("view_glass_card_build", "#define VIEW_GLASS\n#define VIEW_COUNT_LINKS\n" + cards)
+    see = (here / "see_through.slang").read_text()
+    for name in ("fragments", "place_build", "seen"):
+        emit(name, (here / f"{name}.slang").read_text())
+    for name, defines in (("", ids), ("lit_", ids + "#define VIEW_LIT_THROUGH\n"), ("glass_", "#define VIEW_GLASS\n#define VIEW_PLACES\n")):
+        emit(f"view_{name}see", defines + see)
+        emit(f"view_{name}cards", defines + cards)
 
     abuf = section(read("abuf"), "// Per-pixel nodes", "ParameterBlock<BuildParams> gBuild;")
     abuf = section(abuf, "// A node index", "// Appends", "// Appends")
@@ -193,11 +261,22 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
     if (od == 0u) return true;
     float zo = loadMS(gBuild.opaqueDepth, p, s);
 #ifdef VIEW_IDS
-    return zs > zo || (zs == zo && draw > drawOf(gScene.shaded, od));
+    return zs > zo || (zs == zo && draw > drawn(od));
 #else
     return zs > zo || (zs == zo && draw + 1u > od);
 #endif""")
-    emit("tier1_abuf", replace(abuf, "uint b = idx * 8;", "uint b = (idx - 1u) * 8u;"))
+    abuf = replace(abuf, "uint b = idx * 8;", "uint b = (idx - 1u) * 8u;")
+    # VulkanCore keeps a fragment in four words, a card's with its element and opacity where a surface's has slopes.
+    at = abuf.index("// Appends the node of a fragment")
+    emit("tier1_abuf", abuf[:at] + """#ifdef VIEW_PLACES
+#include "place_build.slang"
+void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
+    const uint alpha = f2h(c.a);
+    if (alpha == 0u) return;
+    keepFragment(p, uint4((key & 0xffff0000u) | kCard | m, asuint(depthAt(dp, float2(p) + 0.5)), (key & 0xffffu) | alpha << 16, packLight(c.rgb / h2f(alpha))));
+}
+#else
+""" + abuf[at:] + "#endif\n")
 
     resolve = section(read("resolve"), "struct ResolveParams {", "ParameterBlock<ResolveParams> gRes;")
     for before, after in [
@@ -211,7 +290,7 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
         # on a device struct member isn't available on the Metal target.
         ("gRes.counters[0].add(1)", "bumpTakeGuarded((BumpCounter*)gRes.report, 16u)"),
         ("if (idx < gScene.step.size.w) {", "if (!bumpRefused(idx)) {\n            idx /= 16u;"),
-        ("gRes.outEntity.Store", "if (gRes.entities != nullptr) gRes.outEntity.Store"),
+        ("gRes.outEntity.Store", "if (gRes.entities != nullptr) ENTITY.Store"),
     ]:
         resolve = replace(resolve, before, after)
     emit("view_resolve", "#define VIEW_RESOLVE\n" + resolve)
@@ -232,7 +311,8 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
     emit("layer_layout", layout.read_text())
     emit("coverage2d_layer", replace((here / "../coverage2d/coverage2d_layer.slang").read_text(),
                                      '"../../cpp/render/coverage2d/include/palladion/render/coverage2d/layer_layout.h"', '"layer_layout.slang"'))
-    emit("card_picture", (here / "card_picture.slang").read_text())
+    for name in ("card_cells", "card_picture", "moment_cards", "card_moments"):
+        emit(name, (here / f"{name}.slang").read_text())
     emit("flat_walk", (here / "flat_walk.slang").read_text())
     emit("sort_cards", (here / "sort_cards.slang").read_text())
     tiles = (here / "card_tiles.slang").read_text()
@@ -240,6 +320,9 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
     # The same two over a view's surfaces and lamps' light (lit.slang).
     emit("view_lit", ids + "#define VIEW_LIT\n#define VIEW_RESOLVE\n" + shallow)
     emit("view_opaque_lit", ids + "#define VIEW_LIT\n#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow)
+    # And with light from all round, which reads the table of lobes: apart, so that a frame without it pays nothing.
+    emit("view_lit_around", ids + "#define VIEW_LIT\n#define VIEW_AROUND\n#define VIEW_RESOLVE\n" + shallow)
+    emit("view_opaque_lit_around", ids + "#define VIEW_LIT\n#define VIEW_AROUND\n#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow)
     emit("view_opaque_resolve", "#define VIEW_RESOLVE\n#define VIEW_OPAQUE_ONLY\n" + shallow + '#include "samples.slang"\n')
     emit("view_poison", "#define VIEW_RESOLVE\n#define VIEW_POISON_EXTERIOR\n" + lists)
     emit("view_poison_shade", ids + "#define VIEW_RESOLVE\n#define VIEW_POISON_EXTERIOR\n" + shallow)
@@ -253,12 +336,14 @@ CutOut fsCut(VSOut i, bool front : SV_IsFrontFace) {
     emit("view_shaded_tail_parallel128", ids + middle)
     emit("view_tail_parallel32", fours)
     emit("view_shaded_tail_parallel32", ids + fours)
-    # The same lists of a view of engine.shutter: only what a pixel keeps differs.
-    for limit in (512, 4096):
-        emit(f"view_glass_tail_{limit}", f"#define VIEW_GLASS\n#define TAIL_LIMIT {limit}u\n" + tail)
-    emit("view_glass_tail_32", "#define VIEW_GLASS\n" + fours)
-    emit("view_glass_tail_128", "#define VIEW_GLASS\n" + middle)
-    emit("view_glass_lists", "#define VIEW_GLASS\n#define VIEW_RESOLVE\n" + replace(lists, '#include "pixels.slang"\n', '#include "resolve_pixel.slang"\n'))
+    # The same lists of a view of engine.shutter, and of one that engine.shutter.glass is given: only what a pixel keeps
+    # differs.
+    for name, glass in (("glass", "#define VIEW_GLASS\n#define VIEW_PLACES\n"), ("given", "#define VIEW_GLASS\n#define VIEW_GIVEN\n#define VIEW_PLACES\n")):
+        for limit in (512, 4096):
+            emit(f"view_{name}_tail_{limit}", glass + f"#define TAIL_LIMIT {limit}u\n" + tail)
+        emit(f"view_{name}_tail_32", glass + fours)
+        emit(f"view_{name}_tail_128", glass + middle)
+        emit(f"view_{name}_lists", glass + "#define VIEW_RESOLVE\n" + replace(lists, '#include "pixels.slang"\n', '#include "resolve_pixel.slang"\n'))
     # What shades, once more for the surfaces with images (images.slang).
     for name in SHADES:
         (out / f"view_{name}_images.slang").write_text("#define VIEW_IMAGES\n" + (out / f"view_{name}.slang").read_text())

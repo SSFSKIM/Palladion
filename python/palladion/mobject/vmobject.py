@@ -82,7 +82,7 @@ from .placement import _stack
 from . import stepping as _stepping
 from .stepping import CALL
 from .vector import VectorFamily
-from .values import Static, Vector, as_point, fold, is_expr, objects, pack, point, split_constant, static
+from .values import Static, Vector, all_numbers, as_point, fold, is_expr, objects, pack, point, split_constant, static
 
 _IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
 _stepping.register(globals())
@@ -184,6 +184,10 @@ def _level(P, L, T, about) -> tuple:
 
 def straight(starts, ends, dtype=float) -> np.ndarray:
     """The curves that run straight from each of `starts` to its one of `ends`: four points each."""
+    if dtype == object and len(starts):  # all at once: an operation on a few values costs more than its values do
+        at = np.array(_THIRDS)[None, :, None]
+        rows = mm.interpolate(np.asarray(starts)[:, None].view(Vector), np.asarray(ends)[:, None].view(Vector), at)
+        return np.asarray(rows).reshape(-1, 3)
     points = np.empty((4 * len(starts), 3), dtype=dtype)
     for i, t in enumerate(_THIRDS):
         points[i::4] = mm.interpolate(starts, ends, t)
@@ -192,18 +196,25 @@ def straight(starts, ends, dtype=float) -> np.ndarray:
 
 def closed_corners(groups) -> np.ndarray | None:
     """The points of straight subpaths, each through a group's corners and back to its first, as `start_new_path` and
-    `add_points_as_corners` make them one by one; None unless every corner is three numbers."""
+    `add_points_as_corners` make them one by one; None unless every corner is three numbers or values."""
     try:
         arrays = [np.asarray(g) for g in groups]
     except ValueError:  # rows of unequal lengths
         return None
-    if not arrays or any(a.ndim != 2 or a.shape[0] == 0 or a.shape[1] != 3 or a.dtype.kind not in "iuf" for a in arrays):
+    if not arrays or any(a.ndim != 2 or a.shape[0] == 0 or a.shape[1] != 3 or a.dtype.kind not in "iufO" for a in arrays):
         return None
-    starts = np.concatenate([a.astype(float) for a in arrays])
+    values = any(a.dtype == object for a in arrays)
+    if values:
+        flat, _, plain = X.folded([v for a in arrays for v in a.astype(object).reshape(-1).tolist()], fold)
+        if not plain:
+            return None
+        starts = objects(flat).reshape(-1, 3)
+    else:
+        starts = np.concatenate([a.astype(float) for a in arrays])
     first = np.cumsum([0] + [len(a) for a in arrays])
     after = np.arange(1, len(starts) + 1)
     after[first[1:] - 1] = first[:-1]
-    return straight(starts, starts[after])
+    return straight(starts, starts[after], object if values else float)
 
 
 def _mixes_z(L) -> bool:
@@ -739,6 +750,9 @@ class VMobject(VectorFamily, Mobject):
         """The subpaths Cairo is told, as (start, end) index pairs of whole curves: a curve
         continues the last where its first point is the last's end (2D, `_same`). Whether a
         stroked subpath closes is the engine's, in scene units (C3 AD4)."""
+        if P.dtype == object and all_numbers(P):  # of a path whose place alone follows a value
+            numbers = P.astype(float)
+            P = numbers if np.isfinite(numbers).all() else P
         return _subpaths(P, self._breaks, self.tolerance_for_point_equality, self._alias)
 
     def _learned(self, new: np.ndarray, mixes_z: bool) -> tuple[set, set]:
@@ -749,7 +763,7 @@ class VMobject(VectorFamily, Mobject):
         rule could decide (not two numbers, not one object) are the aliases it gives, under
         the structure's rule and, for a subpath's ends, under the smoother's."""
         P = self._pts
-        if len(P) < 4 or np.asarray(new).dtype != object:  # numbers are decided afresh where they land
+        if len(P) < 4 or np.asarray(new).dtype != object or all_numbers(new):  # decided afresh where they land
             return set(), set()
         spans, drawn = self._subpath_spans(), self._structure(P)
         P, new = P.tolist(), np.asarray(new).tolist()
@@ -820,8 +834,12 @@ class VMobject(VectorFamily, Mobject):
     def _takes_points(self) -> bool:
         """Whether a constructor may give this path its points as numbers all at once, for the edits that make them:
         nothing but the points is there yet to be edited, and no edit is the class's own."""
-        return self._pts.dtype != object and not self._submobjects and self.node.parent is None \
-            and self.node.is_unplaced() and not _own_way(type(self), _EDITED_BY)
+        return self._pts.dtype != object and self._is_new()
+
+    def _is_new(self) -> bool:
+        """`_takes_points` of a path whose place, size or points may follow a value too."""
+        return not self._submobjects and self.node.parent is None and self.node.is_unplaced() \
+            and not _own_way(type(self), _EDITED_BY)
 
     def _put_at_once(self, curr_start, start, size, angle, axis) -> bool:
         if _IN_CALL or not self._takes_points() or _own_way(type(self), _PUT_BY):

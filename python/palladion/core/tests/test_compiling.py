@@ -21,6 +21,7 @@ from palladion.core.shaders import Shader, ShaderValue
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
 from palladion.mobject.own_time import Word
+from palladion.mobject.world import Glass
 from palladion.timeline.trails import TraceNode
 
 V = fb.PathVerb
@@ -161,7 +162,7 @@ def one_of(cls: type) -> N.Node:
         LatticeLines: lambda: LatticeLines(first=(-2, -1), last=(2, 1), domain_min=(-3, -2), domain_max=(3, 2),
                                            follows_view=True, ratios=(2, 5)),
         N.StepTrail: lambda: N.StepTrail(Tracker(), keep=3, resolver=lambda fps: 2),
-        TraceNode: lambda: TraceNode([], []),
+        TraceNode: lambda: TraceNode([], []), Glass: lambda: Glass(),
         N.GradientStop: lambda: N.GradientStop(), N.StopList: lambda: N.StopList(),
         N.LinearGradient: lambda: N.LinearGradient(), N.RadialGradient: lambda: N.RadialGradient(),
         N.SoftPicture: lambda: N.SoftPicture(Path(*SQUARE)),
@@ -170,6 +171,7 @@ def one_of(cls: type) -> N.Node:
         N.Form: lambda: N.Form([N.FormPiece("capsule", (0, 0))], [(0, 0, 0, 1)]), N.FormLamp: lambda: N.FormLamp(),
         N.RestMesh: lambda: N.RestMesh([(0, 0), (1, 0), (0, 1)], [(0, 1, 2)], [(np.eye(3), [(1, 0), (0, 1), (E.time(), 0)])]),
         N.FormPaint: lambda: N.FormPaint(N.Form([N.FormPiece("swell", (0, 0))], [(0, 0, 0, 1)])),
+        N.Edge: lambda: N.Edge(N.EdgePlace()), N.EdgePlace: lambda: N.EdgePlace(),
         N.FormLight: lambda: N.FormLight(N.FormLamp(), N.StopList()),
         Table: lambda: a_table(),
         Word: lambda: Word(Group(), "speed"),

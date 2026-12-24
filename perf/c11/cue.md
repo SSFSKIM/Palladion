@@ -122,7 +122,7 @@ writes on both calls. With no new draws the second call cannot
 demonstrate writes by its readbacks, so it does not enter this plan.
 No other workload changes policy.
 
-As in the [revision pilot](README.md#one-paired-revision), check the
+As in the [revision pilot](trials.md#one-paired-revision), check the
 same packages, ordered device keys and decoded output for each version
 across arms. Keep per-file identities, stage counters, decoded quality
 against each version's staged NV12 and one separate original through

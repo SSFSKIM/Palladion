@@ -184,13 +184,13 @@ struct DrawName {
     // Every field by name: one added to either struct stops the build here
     // until it is in the name or known not to matter.
     [[maybe_unused]] const auto& [geometry, place, transform, scene_map, placement, fill_rule, stroke, width_in_view,
-                                  paint, color, opacity, gradient, picture, field, form, rest, blend, entity] = d;
+                                  paint, color, opacity, brightness, gradient, picture, field, form, edge, rest, blend, entity] = d;
     std::byte* at = reinterpret_cast<std::byte*>(words.data());
     auto put = [&](const auto& v) { std::memcpy(at, &v, sizeof v), at += sizeof v; };
-    // The whole of a picture reaches as far as that does.
-    put(geometry.kind == scene::GeometryRef::Kind::Whole ? scene::draw2_hash(d).bytes : geometry.hash.bytes);
+    // The whole of a picture reaches as far as that does, and a soft edge past its shape.
+    put(geometry.kind == scene::GeometryRef::Kind::Whole || edge ? scene::draw2_hash(d).bytes : geometry.hash.bytes);
     uint64_t bits = uint64_t(geometry.kind) | uint64_t(place) << 8 | uint64_t(fill_rule) << 16 |
-                    uint64_t(scene_map.has_value()) << 24 | uint64_t(stroke.has_value()) << 25;
+                    uint64_t(scene_map.has_value()) << 24 | uint64_t(stroke.has_value()) << 25 | uint64_t(edge != nullptr) << 26;
     std::array<float, 2> own{};
     if (stroke) {
       const auto& [width, join, cap, miter_limit] = *stroke;
@@ -1315,7 +1315,7 @@ struct CpuExecutor::Impl {
 
   void build(const scene::OverlayStep& step, int W, int H, float fw, float tolerance,
              const CpuResources& resources, const CpuReuse::Held* from, CpuReuse::Held* keep, bool check,
-             OutlineStore* store, SoftStore* soft, const StepLayers* layers, CpuStep& out, CpuProfile* profile) {
+             OutlineStore* store, SoftStore* soft, const StepLayers* layers, bool above, CpuStep& out, CpuProfile* profile) {
     Clock::time_point start;
     if (profile) start = Clock::now();
     if (W <= 0 || H <= 0 || W > kGridLimit || H > kGridLimit ||
@@ -1382,7 +1382,7 @@ struct CpuExecutor::Impl {
           if (const auto* was = from->find(now.name, next)) now.again = true, now.kept = was->kept;
         held = now.kept != nullptr;
       }
-      const bool whole = ref.kind == scene::GeometryRef::Kind::Whole;  // its path comes with its paint
+      const bool whole = ref.kind == scene::GeometryRef::Kind::Whole || d->edge;  // its path comes with its paint
       if (clear || whole || (held && !check)) path = nullptr;
       else if (ref.kind == scene::GeometryRef::Kind::Resource) {
         auto [it, inserted] = decoded.try_emplace(ref.hash);
@@ -1393,11 +1393,12 @@ struct CpuExecutor::Impl {
       inputs.push_back({d, path});
     }
     const size_t ND = inputs.size();
-    out.groups_ = group_table(groups, uint32_t(ND));  // checks how many paints there are
+    out.groups_ = group_table(groups, uint32_t(ND), above);  // checks how many paints there are
     if (draws.size() < ND) draws.resize(ND);
     if (heads.size() < ND) heads.resize(ND);
     out.paints_.resize(ND);
-    out.base_ = step.base ? std::optional(base_colour(*step.base)) : std::nullopt;
+    out.above_ = above;
+    out.base_ = step.base ? std::optional(base_colour(*step.base, above)) : std::nullopt;
     std::deque<scene::Path32> wholes;
     std::unique_ptr<SoftStore> own;
     size_t outer = 0, hidden = 0;  // draws before `hidden` lie in a group that lets nothing through
@@ -1405,14 +1406,15 @@ struct CpuExecutor::Impl {
       for (; outer < groups.size() && groups[outer].first <= i; ++outer)
         if (groups[outer].opacity == 0) hidden = std::max<size_t>(hidden, groups[outer].last);
       const auto& d = *inputs[i].draw;
-      if (d.paint == scene::PaintKind::Solid) continue;
+      if (d.paint == scene::PaintKind::Solid && !d.edge) continue;
       const auto px = to_pixels(d, step.header, scale, W, H);
       if (!soft && !own) own = std::make_unique<SoftStore>();
-      if (i < hidden && !d.gradient) out.paints_[i] = {{}, d.entity, BLEND_PLUS << 4};  // it paints nothing, and no picture is made for it
+      if (i < hidden && scene::needs_pictures(d)) out.paints_[i] = {{}, d.entity, BLEND_PLUS << 4};  // it paints nothing, and no picture is made for it
       else out.paints_[i] = paint_draw(d, px, W, H, resources, soft ? *soft : *own, out.placed_, step.over_scene, layers ? layers->of(d) : nullptr);
-      if (d.geometry.kind != scene::GeometryRef::Kind::Whole) continue;
+      light_paint(out.paints_[i], out.placed_.gradients, d.brightness, above);
+      if (d.geometry.kind != scene::GeometryRef::Kind::Whole && !d.edge) continue;
       auto& path = wholes.emplace_back();  // whole pixels, so it has no edge that shows
-      if (out.paints_[i].whole()) path = whole_path(out.placed_.pictures[out.paints_[i].gradient]);
+      if (out.paints_[i].whole()) path = whole_path(out.paints_[i].reach(out.placed_));
       inputs[i].path = &path;
     }
     const int grain = ND >= size_t(pool.size()) * 64 ? 8 : 1;
@@ -1423,7 +1425,7 @@ struct CpuExecutor::Impl {
         auto& w = draws[i];
         const auto& d = *inputs[i].draw;
         const auto* p = inputs[i].path;
-        if (d.paint == scene::PaintKind::Solid) out.paints_[i] = paint_of(d, {}, W, H, out.placed_.gradients);
+        if (d.paint == scene::PaintKind::Solid && !d.edge) out.paints_[i] = paint_of(d, {}, W, H, out.placed_.gradients), light_paint(out.paints_[i], out.placed_.gradients, d.brightness, above);
         w.visible = false;
         w.opaque = out.paints_[i].opaque();
         auto& s = scratch[tid];
@@ -1432,7 +1434,7 @@ struct CpuExecutor::Impl {
           const Binned& b = *mine->kept;
           w.visible = b.visible, w.ty0 = b.ty0, w.ty1 = b.ty1;
           heads[i] = {b.ents, b.ent_row, b.pseg, b.ty0,
-                      uint8_t(!d.stroke && d.fill_rule == schema::FillRule::EvenOdd), w.opaque};
+                      uint8_t(!d.stroke && !d.edge && d.fill_rule == schema::FillRule::EvenOdd), w.opaque};
           s.entries += b.ent_count;
         };
         if (mine && mine->kept && !check) {
@@ -1442,12 +1444,12 @@ struct CpuExecutor::Impl {
         }
         if (!p) continue;
         // plan_stroke and build_outline check a stroke's path.
-        if ((!d.stroke || p->verbs.empty()) && d.geometry.kind == scene::GeometryRef::Kind::Generated) check_path(*p);
+        if ((!d.stroke || p->verbs.empty()) && (d.edge || d.geometry.kind == scene::GeometryRef::Kind::Generated)) check_path(*p);
         if (p->verbs.empty()) {
           if (mine && mine->kept && mine->kept->visible) throw std::logic_error("coverage2d: a reused draw differs");
           continue;
         }
-        w.rule = !d.stroke && d.fill_rule == schema::FillRule::EvenOdd;
+        w.rule = !d.stroke && !d.edge && d.fill_rule == schema::FillRule::EvenOdd;
         if (d.stroke) {
           plan_stroke(d, step.header, *p, scale, W, H, tolerance, s.plan);
           ++s.strokes;
@@ -1459,7 +1461,7 @@ struct CpuExecutor::Impl {
             ++s.built;
             geometry(build_outline(s.plan.key, *p), s.plan.to_px, w, grid, TX, TY, tolerance, s);
           }
-        } else if (d.geometry.kind == scene::GeometryRef::Kind::Whole) geometry(*p, LastMap{}, w, grid, TX, TY, tolerance, s);
+        } else if (d.edge || d.geometry.kind == scene::GeometryRef::Kind::Whole) geometry(*p, LastMap{}, w, grid, TX, TY, tolerance, s);
         else geometry(*p, fill_map(d, step.header, scale, W, H), w, grid, TX, TY, tolerance, s);
         if (mine && mine->again) {
           auto made = std::make_shared<const Binned>(w);
@@ -1475,7 +1477,7 @@ struct CpuExecutor::Impl {
     });
     add_paints(out.groups_, out.paints_);
     nonlinear = std::ranges::any_of(out.paints_, [](const Paint& p) { return !linear_blend(p.blend()); }) ||
-                std::ranges::any_of(groups, [](const Group& g) { return g.mask == MaskKind::Luminance || !linear_blend(g.blend); });
+                std::ranges::any_of(out.groups_.groups, [](const Group& g) { return g.mask == MaskKind::Luminance || !linear_blend(g.blend); });
     if (profile) {
       profile->geometry_ns = nanos(start);
       profile->strokes = profile->outlines_built = 0;
@@ -1734,6 +1736,7 @@ struct CpuFrame::Impl {
   int width, height;
   float tolerance;
   Keys keys;
+  bool above = false;
   CpuResources resources;
   std::shared_ptr<CpuReuse> reuse;
   std::shared_ptr<OutlineStore> outlines;
@@ -1746,7 +1749,7 @@ struct CpuFrame::Impl {
 CpuFrame::CpuFrame(std::shared_ptr<const scene::FrameDescription> f, int width, int height,
                    CpuResources resources, float tolerance, Keys keys,
                    std::shared_ptr<CpuReuse> reuse, std::shared_ptr<OutlineStore> outlines, SoftStore* soft,
-                   std::shared_ptr<const std::vector<StepLayers>> layers)
+                   std::shared_ptr<const std::vector<StepLayers>> layers, bool above)
     : impl_(std::make_unique<Impl>()) {
   if (!f || !f->view) throw std::invalid_argument("coverage2d: missing frame or view");
   impl_->steps = std::make_unique<Impl::Slot[]>(f->overlay.size());
@@ -1756,7 +1759,8 @@ CpuFrame::CpuFrame(std::shared_ptr<const scene::FrameDescription> f, int width, 
   impl_->tolerance = tolerance;
   impl_->keys = keys;
   impl_->resources = std::move(resources);
-  if (keys == Keys::Write) impl_->reuse = std::move(reuse);
+  impl_->above = above;
+  if (keys == Keys::Write && !above) impl_->reuse = std::move(reuse);
   impl_->outlines = std::move(outlines);
   impl_->soft = soft;
   impl_->layers = std::move(layers);
@@ -1777,7 +1781,7 @@ const CpuStep& CpuFrame::sizes(size_t step, CpuExecutor& worker, CpuProfile* pro
     if (f.reuse) turn = f.reuse->begin(), keep = std::make_shared<CpuReuse::Held>();
     worker.impl_->build(*overlay, f.width, f.height, f.frame->view->frame_size[0], f.tolerance, f.resources,
                         turn.from.get(), keep.get(), f.reuse && f.reuse->mode_ == CpuReuse::Mode::Check,
-                        f.outlines.get(), f.soft, f.layers ? &f.layers->at(step) : nullptr, *value, profile);
+                        f.outlines.get(), f.soft, f.layers ? &f.layers->at(step) : nullptr, f.above, *value, profile);
     if (keep) {
       keep->step = value;
       keep->index();

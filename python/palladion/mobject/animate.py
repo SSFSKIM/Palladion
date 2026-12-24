@@ -208,6 +208,12 @@ class AnimationBuilder(Animation):
             return arg
 
         real = operand(self.mobject)
+        for name, _, _ in self._calls:  # a method of its class, whose parts by name an earlier morph has made others
+            if not hasattr(type(real), name) and hasattr(type(self.mobject), name):
+                raise NotImplementedError(
+                    f"TRANSFORM_CONSUMER: `.animate.{name}(...)` at {self.site[0]}:{self.site[1]}, of {self.mobject!r}, which "
+                    f"an earlier play has left showing another object: that is no {type(self.mobject).__name__}, and has no "
+                    f"{name}. Use ReplacementTransform(mob, other) for the earlier play, and other.animate.{name}(...) here.")
         replay = AnimationBuilder(real)(lag_ratio=self.lag_ratio)
         vars(replay)["_made_seq"] = self._made_seq  # the author's line, where `fills` answers
         token = PLACED_AGAIN.set(tuple(self.__dict__.get("_placed_in", ())))
@@ -445,7 +451,7 @@ class AnimationBuilder(Animation):
         return self
 
     def __getattr__(self, name: str):
-        if name.startswith("_") and name not in IN_PLACE or "_views" not in self.__dict__:
+        if name.startswith("_") and name not in IN_PLACE and name != "_paint_each" or "_views" not in self.__dict__:
             raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}", name=name, obj=self)
         real = self.mobjects[0]
         if "_read_only" in real.__dict__ and callable(getattr(type(real), name, None)):  # a method, not a probe
@@ -638,13 +644,9 @@ class AnimationBuilder(Animation):
         members its posed calls name, for the whole scene (V8). Done once it succeeds; a
         hook that fails leaves the container's members as they were, and is asked again
         next time. What it brought in is structure, not presence: those handles are on
-        screen from the pose (`_presence`), not from frame 0, unless the scene already
-        had them on screen (`on_scene`, ids of the handles `scene.add` put there). It is
-        judged node by node, and a handle that draws nothing of its own never hides a
-        member that was on screen: a new collection with no node is never structure, and
-        a new grouping owner (a layout's item group) is structure, its whole subtree off
-        until the pose as one item, only when nothing it holds was on screen; otherwise
-        each member it holds has its own presence."""
+        screen from the pose (`_presence`), not from frame 0. What the scene has on screen
+        (`on_scene`, ids of the handles `scene.add` put there) is refused: it would stand in
+        its slot from the first frame."""
         if not self._layout_calls or self._adopted is not None:
             return
         from .membership import reachable
@@ -657,23 +659,15 @@ class AnimationBuilder(Animation):
             real._set_members(members)
             raise
         seen = {id(h) for h in before}
-        holds_on: dict[int, bool] = {}
-
-        def grouping(h) -> bool:
-            return h._owns_members() and not h.RIGID
-
-        def any_on(h) -> bool:  # whether a handle at or below `h` that draws was on screen, memoized
-            got = holds_on.get(id(h))
-            if got is None:
-                holds_on[id(h)] = False  # a cycle adds nothing
-                got = holds_on[id(h)] = (h.node is not None and not grouping(h) and id(h) in on_scene) or \
-                    any(any_on(m) for m in h._placed_members())
-            return got
-
-        self._adopted = [h for h in reachable([real]) if id(h) not in seen and id(h) not in on_scene
-                         and h.node is not None and not (grouping(h) and any_on(h))]
+        self._adopted = [h for h in reachable([real]) if id(h) not in seen and h.node is not None]
         self._members_before = members
         self._layout_undo = undo  # this adoption's own undo of what it wrote on the items, or None
+        if shown := next((h for h in self._presence()[0] if id(h) not in seen and any(
+                m.node is not None and id(m) in on_scene for m in reachable([h]))), None):
+            from palladion.timeline.facts import refuse_join
+
+            self._unadopt()
+            refuse_join(real, shown, self)
 
     def _unadopt(self) -> None:
         """Undoes this hand-over's adoption (the compile after it failed): the container's

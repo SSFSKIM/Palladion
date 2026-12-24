@@ -139,7 +139,7 @@ def room(lit: bool = True, elevation: float = 12):
     s = P.Scene(fps=FPS, background=NIGHT)
     s.camera.set(look_at=(0, 0, 0), distance=16, azimuth=-90 * P.DEGREES, elevation=elevation * P.DEGREES, fov=36 * P.DEGREES)
     if lit:
-        sun = Light(kind="directional", color="#fff2dc", key="sun")
+        sun = Light(kind="directional", color="#fff2dc", key="sun", casts_shadows=True)
         sun.rotation = (.36, .28, 0., math.sqrt(1 - .36**2 - .28**2))
         sun.illuminance = 3.2
         sky = Light(kind="environment", color="#8fb0e8", key="sky")
@@ -271,7 +271,7 @@ def suns(n: int, moving: bool):
     hall(s)
     start, pace = phases(n)
     for i in range(n):
-        lamp = Light(kind="directional", color=COLOURS[i % len(COLOURS)], key=f"sun{i}")
+        lamp = Light(kind="directional", color=COLOURS[i % len(COLOURS)], key=f"sun{i}", casts_shadows=True)
         round_, down = 2 * math.pi * i / n + .5, .5 + .25 * math.sin(3 * i)
         a = round_ / 2 + (swing(True, start[i], pace[i], .3) if moving else 0)
         sin, cos = (X.sin(a), X.cos(a)) if moving else (math.sin(a), math.cos(a))
@@ -290,7 +290,7 @@ def panels(n: int, moving: bool):
     start, pace = phases(n)
     across = math.ceil(math.sqrt(n * 1.5))
     for i in range(n):
-        lamp = Light(kind="rectangle", size=(6 / across, 3 / across), color=COLOURS[i % len(COLOURS)], key=f"panel{i}")
+        lamp = Light(kind="rectangle", size=(6 / across, 3 / across), color=COLOURS[i % len(COLOURS)], key=f"panel{i}", casts_shadows=True)
         lamp.translation = (-9 + 18 * (i % across + .5) / across, -3 + 11 * (i // across + .5) / math.ceil(n / across), 3.4)
         lamp.power = (1 + swing(True, start[i], pace[i], .5) if moving else 1.0) * 5000.0 / n
         s.add(P.Mobject(lamp))

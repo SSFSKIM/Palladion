@@ -8,7 +8,9 @@ property's clips, the one that runs there, else the last that ended and holds, a
 starts from; every read of an expression at the instant it is taken (a captured one at its
 clip's start); a morph's source and target at its two ends. What depends on every frame before
 it (a step, a spring, a trail, a layout with its poses) is taken whole. A clip that has ended is
-written as its end (`DeferredClip.ended`).
+written as its end (`DeferredClip.ended`). Some things the engine decides once for the whole scene,
+by what a node ever does or holds (whether a curve is ever filled, whether anything in a group ever
+blends): of those the frame takes as much as decides them the same way (`_whole`, `_mixing`).
 
 A node with time of its own, and all below it, is needed at the instants of that time that the frame shows (package.fbs
 `Node.own_time`); so is what they read, and what is read of them. Where those are not known by a look at the two
@@ -32,6 +34,8 @@ from .tables import Table
 ALL = -1  # as an instant: every one of the timeline
 _BEFORE = -2  # any frame before the scene's first: nothing has begun
 _MANY = 16  # more frames of a thing's own time than this for one of the scene's, and it is needed at all of them
+_LAID = (N.fb.BlendMode.Normal, N.fb.BlendMode.Plus)  # what blends so shows the same in a group that isolates and out of it
+_CUTS = (N.fb.Part.Clip, N.fb.Part.Mask)  # these act on their group where they have faded too, and no fade above reaches them
 
 
 def interval_frames(core, solved: Callable, known: Callable = lambda: None) -> tuple[dict, int]:
@@ -154,6 +158,7 @@ class Reached:
         self._carried: dict[tuple, tuple] = {}
         self._instants: dict[int, set] = {}  # id(node) -> the frames of its own time it was asked for
         self._poses: dict[int, list] = {}
+        self._eye = self._camera()
         for p in core._layout_poses:
             for n in (p.container, *(s[0] for s in p.sets)):
                 self._poses.setdefault(id(n), []).append(p)
@@ -162,45 +167,93 @@ class Reached:
         """Needs every node that may show at the frame, and the camera of its 3D content: the
         first, shown or not (cpp/eval/src/scene.cpp). How many show, and how many nodes and clips
         there are beside them, any of which may be left out."""
-        stack = [self.core.root]
-        while stack:
-            n = stack.pop()
-            if isinstance(n, N.Camera):
-                for t in self._drawn(n):
-                    self.need(n, t)
-                break
-            stack.extend(n.children[::-1])
-        stack, left, off, shown, spare = [self.core.root], [], set(), 0, 0
+        if self._eye is not None:
+            for t in self._drawn(self._eye):
+                self.need(self._eye, t)
+        stack, left, off, shown, spare, blends = [self.core.root], [], set(), 0, 0, []
         visible, opacity = N.Node.visible.pid, N.Node.opacity.pid
-        while stack:
-            n = stack.pop()
-            if n.keeps_time():  # whether it shows is asked of its own time: none of it is left out
-                sub = self._under(n)
-                shown += len(sub)
-                for m in sub:
-                    self._todo.extend((m, t, False) for t in self._drawn(m))
-                continue
-            if n._clips or visible in n._props or opacity in n._props:  # else it shows, as nearly all do
-                if n is not self.core.root and self._hidden(n):
-                    left.append(n)
+        while stack or left:
+            if stack:
+                n = stack.pop()
+                if n.keeps_time():  # whether it shows is asked of its own time: none of it is left out
+                    sub = self._under(n)
+                    shown += len(sub)
+                    for m in sub:
+                        self._todo.extend((m, t, False) for t in self._drawn(m))
                     continue
-                spare += len(n._clips)
-            shown += 1
-            self._todo.append((n, self.at, False))
-            stack.extend(n.children)
-        while left:
+                if n._clips or visible in n._props or opacity in n._props:  # else it shows, as nearly all do
+                    if n is not self.core.root and self._hidden(n):
+                        left.append(n)
+                        continue
+                    spare += len(n._clips)
+                shown += 1
+                self._todo.append((n, self.at, False))
+                stack.extend(n.children)
+                continue
             n = left.pop()
             # Opacity dims no light. One with time of its own may be lit by it whatever the scene's says.
             lit = id(n) not in off and (bool(self._domains(n)) or not self._bounds.zero(n, N.Node.visible))
-            if lit and isinstance(n, N.Light):
+            if lit and (isinstance(n, N.Light) or n.group_part in _CUTS):
                 shown += 1
                 self._todo.extend((n, t, False) for t in self._drawn(n))
             else:
                 spare += 1 + len(n._clips)
+            if n.blend not in _LAID:
+                blends.append(n)
             if not lit:
                 off.update(map(id, n.children))
-            left.extend(n.children)
+            for c in n.children:
+                (stack if lit and c.group_part in _CUTS else left).append(c)
+        if blends:
+            self._mixing(blends)
         return shown, spare
+
+    def _mixing(self, off: list) -> None:
+        """Needs, of what blends and is `off`, one for each group that isolates for it alone: a group does so only where
+        something in it may ever blend, on or off (`mixes`, cpp/eval/src/scene.cpp `Preparer::groups`, followed here)."""
+        shown, mixed, fade = {id(n): n for n, *_ in self._todo}, set(), N.Node.layer_opacity.pid
+        on = [n for n in shown.values() if n.blend not in _LAID]
+        for k, n in enumerate((*on, *off)):
+            into, alone = [n], False
+            while into:
+                x = into.pop()
+                beside = [o for o, _ in x.order_by]
+                for o in beside:
+                    beside.extend(h for h, _ in o.order_by if h not in beside)
+                for up in (x.parent, *(o.parent for o in beside)):
+                    if up is None or id(up) in mixed:
+                        continue
+                    mixed.add(id(up))
+                    faded = up._props.get(fade, (1.,))[0]
+                    isolates = self.isolated(up) or isinstance(faded, Expr) or faded != 1
+                    alone = alone or id(up) in shown and (isolates or bool(up.order_by))  # or leaves one that does
+                    if not isolates:
+                        into.append(up)
+            if alone and k >= len(on):
+                for t in self._drawn(n):
+                    self.need(n, t)
+
+    def _camera(self) -> N.Camera | None:
+        stack = [self.core.root]
+        while stack:
+            n = stack.pop()
+            if isinstance(n, N.Camera):
+                return n
+            stack.extend(n.children[::-1])
+        return None
+
+    def _sight(self, reader: N.Node | None, t: int) -> None:
+        """What layers are seen by, as a reader at frame `t` of its own time has it: the camera and the view group."""
+        for n in (self._eye, self.core._view_group):
+            if n is not None:
+                self._need_seen(reader, n, t)
+
+    def _moment(self, at: T.TimePoint) -> int:
+        """The frame of a point of the timing; of a cue, whose nearest one the build finds, every one."""
+        if at.target is None:
+            return 0
+        span = self.frames.get(id(at.target))  # none of a cue, and of another scene's, which the wire refuses
+        return ALL if span is None else span[at.kind - 1]
 
     def need(self, n: N.Node, t: int, inside: bool = False) -> None:
         """`n` at frame `t` of its own time; with `inside`, everything under it too (what a box covers)."""
@@ -408,10 +461,30 @@ class Reached:
             if n.parent is not None:  # the build takes both in its coordinates, each at its instant
                 self._need_seen(n, n.parent, start)
                 self._need_seen(n, n.parent, end)
+        for e in n.world:  # each is laid out for the camera of its moment, and may begin as the frame before showed it
+            t = self._moment(e.moment)
+            self._sight(n, t)
+            self.need(n, t)
+            if t > 0:
+                self.need(n, t - 1)
         if isinstance(n, N.StepTrail):
             self.need(n.holder, ALL)
-        if isinstance(n, N.Surface) and n.color_by is not None and n.color_by.range is None:
-            self.need(n, ALL)  # the build finds the range over every frame that shows it
+        if isinstance(n, N.Surface):
+            if n.color_by is not None and n.color_by.range is None:
+                self.need(n, ALL)  # the build finds the range over every frame that shows it
+            up = n
+            while up is not None:  # one that is never opaque is glass (`never_opaque`, cpp/eval/src/captures.cpp)
+                base = up._props.get(N.Node.opacity.pid, (1.,))[0]
+                if not isinstance(base, Expr) and base < 1:
+                    self._ever(up, N.Node.opacity, every=True)
+                up = up.parent
+        if isinstance(n, (N.ParametricCurve, N.SampledCurve, N.PathSwitch)):  # in lines or in arcs, cut to the view or not
+            self._ever(n, N._Shape.geometry, N._Shape.fill_opacity)
+        if n.blend != N.fb.BlendMode.Normal and isinstance(n, (N._Path2D, N.Glyph)):  # its one draw blends, or a group
+            self._ever(n, N._Shape.fill_opacity, N._Shape.stroke_opacity, N._Shape.stroke_width)
+            for c in [c for c in n.children if isinstance(c, (N.Group, N._Shape, N._Container))][:1]:
+                for t in self._drawn(c):
+                    self.need(c, t)
         if isinstance(n, (N._Container, *self.traced)):
             for c in n.children:
                 self.need(c, ALL, inside=True)
@@ -429,6 +502,14 @@ class Reached:
         for p in self._poses.get(id(n), ()):
             self.need(p.container, ALL, inside=True)
             self._read(n, _exprs(p.rate, [members for _, _, members in p.sets]), ALL, ALL)
+
+    def _ever(self, n: N.Node, *props: N.Prop, every: bool = False) -> None:
+        """One clip of each property that has any, or `every` one: the engine asks whether it ever changes, or what it
+        ever is, and what follows from that holds in every frame."""
+        for prop in props:
+            clips = self._track(n).get(prop.pid, ())
+            for *_, c in clips if every else clips[:1]:
+                self._clip(n, c, True, ALL, ALL)
 
     def _read(self, n: N.Node | None, exprs, t: int, captured: int) -> None:
         """What `exprs`, of `n`, read at frame `t` of its own time, and at `captured` what they capture."""
@@ -450,6 +531,8 @@ class Reached:
         for r in walked.reads[met:]:
             at = captured if r.captured else t
             self.targets.append(r)
+            if r.channel == "seen":
+                self._sight(n, at)
             box = r.channel.endswith("_box")
             self._need_seen(n, r.node, at, inside=box)
             if r.frame is not None:
@@ -528,5 +611,5 @@ class Reached:
 
     def _hidden(self, n: N.Node) -> bool:
         """Whether `n` is certainly off all through the frame, or drawn with no opacity, and all under
-        it with it (but for a light, which has none)."""
+        it with it (but for a light, which has none, and what cuts a group)."""
         return self._bounds.zero(n, N.Node.visible) or self._bounds.zero(n, N.Node.opacity)

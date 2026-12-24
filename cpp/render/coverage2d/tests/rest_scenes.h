@@ -64,7 +64,7 @@ inline std::vector<std::array<double, 4>> shoot(const scene::Draw2& d, const Cpu
   Placed placed;
   SoftStore store;
   const Paint p = paint_draw(d, {1, 0, 0, 1, 0, 0}, W, H, resources, store, placed);
-  const Paints paints({}, placed.gradients, {}, nullptr, placed.pictures, placed.nets.placed, placed.forms);
+  const Paints paints({}, placed.gradients, {}, nullptr, placed.pictures, placed.nets.placed, placed.forms, placed.edges);
   std::vector<std::array<double, 4>> out;
   for (int y = 0; y < H; ++y)
     for (int x = 0; x < W; ++x) {

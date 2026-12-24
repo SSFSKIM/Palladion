@@ -42,8 +42,6 @@ struct Sheets : Meshes {
   ir::Hash plain(U r, U g, U b, U a = 255) {
     return image(4, 4, [=](U, U) { return std::array<U, 4>{r, g, b, a}; });
   }
-
- private:
   ir::Hash keep(const flatbuffers::FlatBufferBuilder& fb) {
     const std::span<const std::uint8_t> b(fb.GetBufferPointer(), fb.GetSize());
     const auto h = ir::blake3(b);
@@ -70,7 +68,7 @@ scene::Draw3 sheet(ir::Hash mesh, bool lit = true) {
   return d;
 }
 
-std::shared_ptr<const scene::FrameDescription> show(std::vector<scene::Draw3> draws, U steps = 1, float sky = 1) {
+std::shared_ptr<const scene::FrameDescription> show(std::vector<scene::Draw3> draws, U steps = 1, float sky = 1, float sun = 1) {
   scene::DescriptionBuilder b;
   scene::View v;
   v.background = {.13f, .27f, .41f};
@@ -78,7 +76,7 @@ std::shared_ptr<const scene::FrameDescription> show(std::vector<scene::Draw3> dr
   // 4 units high at the squares' depth, so a pixel is 1 / 16.
   for (U k = 0; k < steps; ++k) v.steps.push_back({{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -1e-4f * float(k), 0, -4, 1}, schema::Projection::Orthographic, 1, 4, .1f, 100.f});
   b.view(v);
-  b.light({{.3f, .5f, 1}, {1, .9f, .8f}, 3});  // from in front
+  b.light({{.3f, .5f, 1}, {1, .9f, .8f}, 3 * sun});  // from in front
   b.environment({.35f * sky, .3f * sky, .4f * sky});
   for (auto& d : draws) b.draw3(d);
   return b.finish();
@@ -94,7 +92,7 @@ class Films {
   struct How {
     bool fused = false, two_views = false;
     U steps = 1;
-    float sky = 1;
+    float sky = 1, sun = 1;
   };
   Bytes picture(const Meshes& meshes, std::vector<scene::Draw3> draws, How how) {
     Frame f;
@@ -105,7 +103,7 @@ class Films {
     // More than a first view of so few pixels is given, so that a surface in the lists is whole at once.
     ask.pools = {{"nodes", A(kWidth) * kHeight * 16}, {"tail32", 60'000}, {"lists", A(kWidth) * kHeight}};
     [&] {
-      ASSERT_NO_FATAL_FAILURE(instantiate_frame(dev_, reg_, pl_, show(std::move(draws), how.steps, how.sky), meshes, store_, ask, f));
+      ASSERT_NO_FATAL_FAILURE(instantiate_frame(dev_, reg_, pl_, show(std::move(draws), how.steps, how.sky, how.sun), meshes, store_, ask, f));
       ASSERT_NO_FATAL_FAILURE(run(dev_, nullptr, f, out));
     }();
     EXPECT_EQ(out.size(), kWidth * kHeight * 4u);
@@ -182,8 +180,10 @@ TEST(ImagesGpu, AColourIsTheImageAtEachPlace) {
                   want += (k & 1 ? fx : 1 - fx) * (k & 2 ? fy : 1 - fy) * linear_of(texel(wrapped(wrap, i + (k & 1)), wrapped(wrap, j + (k >> 1)), c) / 255.);
                 want = encoded(want);
               }
-              const double have = got[(std::size_t(y) * kWidth + std::size_t(x)) * 4 + std::size_t(c)] / 255., code = .75 / 255;
-              // Half a code, and in linear light the filter's weights, of 8 bits each way.
+              const double have = got[(std::size_t(y) * kWidth + std::size_t(x)) * 4 + std::size_t(c)] / 255.;
+              // Half a code, and in linear light the filter's weights, of 8 bits each way. What is see-through keeps its colour's
+              // root in nine bits: up to a quarter more, which with a driver's own rounding can show the next code.
+              const double code = (path.lists ? 1.25 : .75) / 255;
               const double room = squares ? 0 : 1 / 256.;
               worst += have > encoded(linear_of(want) + room) + code || have < encoded(std::max(linear_of(want) - room, 0.)) - code;
             }
@@ -247,6 +247,92 @@ TEST(ImagesGpu, EachKindIsAsTheMaterialWithItsNumbers) {
     const Bytes with = films.picture(s, {a}, path.how);
     EXPECT_LE(most(with, films.picture(s, {b}, dim)), 1);
     EXPECT_GT(most(with, films.picture(s, {b}, path.how)), 4) << "the image does not show";
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Numbers past their range, as a tween that overshoots makes them, are held to it: after an image's are multiplied in. But
+// not the colour of a lit surface that is no metal, which may be stated so.
+TEST(ImagesGpu, WhatPassesItsRangeIsHeld) {
+  PLD_GPU_OPEN(dev, tk::options());
+  Films films(*dev);
+  Sheets s;
+  const auto bare = s.square({0, 0, 1}, false), mesh = s.square({0, 0, 1}, true);
+  auto alpha = on(Kind::Color, s.plain(188, 188, 188, 102));
+  alpha.alpha = true;
+  const float grey = float(linear_of(188 / 255.));  // a half, near enough
+  struct Row {
+    const char* name;
+    std::vector<scene::SurfaceMap> maps;
+    scene::Material past, held;
+    bool lit = true, clear = false;
+  };
+  const std::vector<Row> rows = {
+      {"over", {}, {{1, .5f, .9f, 1}, .4f, 1.7f, {.1f, 0, .2f}}, {{1, .5f, .9f, 1}, .4f, 1, {.1f, 0, .2f}}},
+      {"a metal over", {}, {{1.4f, .5f, 1.1f, 1}, 1, .4f, {}}, {{1, .5f, 1, 1}, 1, .4f, {}}},
+      {"metal over, the rest under", {}, {{.6f, -.3f, .5f, 1}, 1.6f, .5f, {-.3f, .1f, 0}}, {{.6f, 0, .5f, 1}, 1, .5f, {0, .1f, 0}}},
+      {"metal and roughness under", {}, {{.6f, .3f, .5f, 1}, -.8f, -.6f, {}}, {{.6f, .3f, .5f, 1}, 0, 0, {}}},
+      {"unlit", {}, {{1.4f, -.3f, .5f, 1}, 0, 0, {}}, {{1, 0, .5f, 1}, 0, 0, {}}, false},
+      {"times an image",
+       {alpha, on(Kind::MetalRoughness, s.plain(0, 128, 51))},
+       {{1.5f, 1.9f, .5f, 1.75f}, 2, 1.5f, {}},
+       {{1.5f * grey, 1.9f * grey, .5f * grey, .7f}, .4f, 1.5f * 128 / 255, {}},
+       true,
+       true}};
+  for (const Path& path : paths(*dev))
+    for (const Row& row : rows) {
+      SCOPED_TRACE(std::string(path.name) + " " + row.name);
+      scene::Draw3 a = sheet(row.maps.empty() ? bare : mesh, row.lit), b = sheet(bare, row.lit);
+      a.material = row.past, a.maps = row.maps, b.material = row.held;
+      a.translucent = b.translucent = row.clear || path.lists;
+      EXPECT_LE(most(films.picture(s, {a}, path.how), films.picture(s, {b}, path.how)), row.maps.empty() ? 0 : 1);
+    }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// An author may state colours brighter than one under light that is as much fainter, so that nothing of it is mirrored: what
+// they send on is what was meant.
+TEST(ImagesGpu, AColourAboveOneIsLitAsItIsStated) {
+  PLD_GPU_OPEN(dev, tk::options());
+  Films films(*dev);
+  Sheets s;
+  const auto bare = s.square({0, 0, 1}, false), mesh = s.square({0, 0, 1}, true);
+  const auto half = on(Kind::Color, s.plain(188, 188, 188, 255));
+  const float grey = float(linear_of(188 / 255.));
+  for (const Path& path : paths(*dev))
+    for (const bool image : {false, true}) {
+      SCOPED_TRACE(std::string(path.name) + (image ? " with an image" : ""));
+      scene::Draw3 a = sheet(image ? mesh : bare), b = sheet(bare);
+      const float by = 60 / (image ? grey : 1);
+      a.material = {{.6f * by, .3f * by, .2f * by, 1}, 0, 1, {}}, b.material = {{.6f, .3f, .2f, 1}, 0, 1, {}};
+      if (image) a.maps.push_back(half);
+      a.translucent = b.translucent = path.lists;
+      Films::How faint = path.how;
+      faint.sky = faint.sun = 1 / 60.f;
+      const Bytes stated = films.picture(s, {a}, faint), meant = films.picture(s, {b}, path.how);
+      EXPECT_LE(most(stated, meant), 12);  // what the bright light mirrors, 4% of it, the faint one has not
+      EXPECT_GT(most(stated, films.picture(s, {b}, faint)), 60);
+    }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// And one with less of a colour than none, richer than the screen's own: the two halves of a colour's light add to it.
+TEST(ImagesGpu, AColourBelowNoneTakesFromWhatIsMirrored) {
+  PLD_GPU_OPEN(dev, tk::options());
+  Films films(*dev);
+  Sheets s;
+  const auto bare = s.square({0, 0, 1}, false);
+  for (const Path& path : paths(*dev)) {
+    if (path.lists) continue;  // what is seen through keeps no light below none
+    SCOPED_TRACE(path.name);
+    const auto red = [&](float base) {
+      scene::Draw3 d = sheet(bare);
+      d.material = {{base, .3f, .3f, 1}, 0, 1, {}};
+      const Bytes p = films.picture(s, {d}, path.how);
+      return linear_of(p[(kHeight / 2 * kWidth + kWidth / 2) * 4] / 255.);
+    };
+    const double none = red(0), less = red(-.01f), more = red(.01f);
+    EXPECT_GT(none - less, .4 * (more - none)) << less << " " << none << " " << more;
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }
@@ -400,6 +486,179 @@ TEST(ImagesGpu, AFormulasSurfaceHasItsOwnPlaces) {
       }
     EXPECT_GT(upper, 300u);
     EXPECT_GT(lower, 300u);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// Colours at a mesh's vertices are mixed between them in linear light, and multiply what else colours it; an opacity there
+// counts where the surface is not wholly opaque. Smooth and flat meshes hold them alike.
+TEST(ImagesGpu, VerticesHaveColoursOfTheirOwn) {
+  PLD_GPU_OPEN(dev, tk::options());
+  Films films(*dev);
+  Sheets s;
+  const std::vector<double> p{-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0}, n{0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1};
+  const std::vector<U> at{0, 1, 2, 0, 2, 3};
+  const std::vector<float> three{1, 0, .2f, 0, .8f, .2f, 0, .8f, .2f, 1, 0, .2f}, four{1, 0, .2f, .25f, 0, .8f, .2f, .75f, 0, .8f, .2f, .75f, 1, 0, .2f, .25f};
+  for (const Path& path : paths(*dev))
+    for (const bool flat : {false, true})
+      for (const bool faint : {false, true}) {
+        if (faint && !path.lists) continue;
+        SCOPED_TRACE(std::string(path.name) + (flat ? ", flat" : "") + (faint ? ", faint" : ""));
+        flatbuffers::FlatBufferBuilder fb;
+        fb.Finish(schema::CreateMeshDataDirect(fb, &p, flat ? nullptr : &n, nullptr, &at, nullptr, faint ? &four : &three));
+        scene::Draw3 d = sheet(s.keep(fb), false);
+        d.vertex_colors = true, d.translucent = path.lists;
+        d.material.base_color = {1, .5f, 1, 1};
+        const Bytes got = films.picture(s, {d}, path.how);
+        ASSERT_FALSE(got.empty());
+        int worst = 0;
+        for (int y = 9; y < 55; ++y)
+          for (int x = 25; x < 71; ++x) {
+            const double u = (x + .5 - 24) / 48, colour[3] = {1 - u, .5 * .8 * u, .2}, behind[3] = {.13, .27, .41}, a = faint ? .25 + .5 * u : 1;
+            for (int c = 0; c < 3; ++c) {
+              // What is transparent lies over the background in linear light here.
+              const double want = encoded(colour[c] * a + linear_of(behind[c]) * (1 - a)) * 255;
+              worst = std::max(worst, int(std::abs(want - got[(std::size_t(y) * kWidth + std::size_t(x)) * 4 + std::size_t(c)])));
+            }
+          }
+        EXPECT_LE(worst, 1);
+      }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// A number at each vertex, and one that a formula gives at each place, colour a surface as its x does where they are its x:
+// under lines, moving or not.
+TEST(ImagesGpu, ANumberOfItsOwnColoursASurface) {
+  PLD_GPU_OPEN(dev, tk::options());
+  Films films(*dev);
+  Sheets s;
+  const auto stops = scene::make_stop_list({{0, {.9f, .1f, .1f, 1}}, {.4f, {.1f, .8f, .2f, 1}}, {1, {.2f, .3f, 1, 1}}}, schema::Interpolation::OkLab, false);
+  const std::vector<double> p{-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0}, n{0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1}, x{-1, 1, 1, -1};
+  const std::vector<U> at{0, 1, 2, 0, 2, 3};
+  flatbuffers::FlatBufferBuilder fb;
+  fb.Finish(schema::CreateMeshDataDirect(fb, &p, &n, nullptr, &at, &x));
+  scene::Draw3 mesh = sheet(s.keep(fb)), ring;
+  ring.kind = scene::Draw3::Kind::Kernel;
+  ring.kernel = {s.ring, s.ring_outputs, 1, {.4f}, 65, 17, {0, 1, 0, 1}};
+  ring.model = {scene::Mat4{1.2f, 0, 0, 0, 0, 1.2f, 0, 0, 0, 0, 1.2f, 0, 0, 0, 0, 1}};
+  ring.domain = schema::RadiometricDomain::SceneReferred;
+  ring.material = {{1, 1, 1, 1}, 0, .5f, {}};
+  ring.double_sided = true;
+  for (const Path& path : paths(*dev))
+    for (const bool formula : {false, true})
+      for (const bool lined : {false, true}) {
+        SCOPED_TRACE(std::string(path.name) + (formula ? ", formula" : ", mesh") + (lined ? ", lines" : ""));
+        scene::Draw3 a = formula ? ring : mesh, b;
+        a.translucent = path.lists;
+        a.color_by = scene::ValueColor{schema::SurfaceValue::X, -.8f, .9f, stops};
+        a.material.base_color = {0, 0, 0, 1};
+        if (lined && formula) a.lines = scene::SurfaceLines{12, 6, {1, 1, 1, .6f}, .1f};
+        if (formula && path.how.steps > 1) {
+          a.kernel.params.clear();
+          for (U k = 0; k < path.how.steps; ++k) a.kernel.params.push_back(.4f + .1f * float(k));
+        }
+        b = a;
+        b.color_by->value = formula ? schema::SurfaceValue::Formula : schema::SurfaceValue::Vertex;
+        if (formula) b.color_by->output = s.ring_outputs[0];
+        const Bytes want = films.picture(s, {a}, path.how), got = films.picture(s, {b}, path.how);
+        // But where a pixel's centre lies past the edge of the triangle it sees: a number is taken at the edge there.
+        EXPECT_LE(most(got, want), formula ? 8 : 1);
+        std::size_t off = 0;
+        for (std::size_t i = 0; i < want.size() && i < got.size(); ++i) off += std::abs(int(got[i]) - int(want[i])) > 1;
+        EXPECT_LT(off, want.size() / 200);
+        b.color_by->low = 0;
+        EXPECT_GT(most(films.picture(s, {b}, path.how), want), 8) << "the number does not show";
+      }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+/// How much of the pixel from `x` to x + 1 the lines have that lie `apart` from each other from `first` on, `width` wide.
+double lines_over(double x, double first, double apart, int count, double width) {
+  double covered = 0;
+  for (int k = 0; k < count; ++k) {
+    const double at = first + k * apart;
+    covered += std::max(0., std::min(x + 1, at + width / 2) - std::max(x, at - width / 2));
+  }
+  return covered;
+}
+
+// Lines on a surface: as wide in the picture as stated whatever the surface's scale, each pixel having what of it lies on
+// them; over an image and beside its holes; and gone where they come closer than they could be told apart.
+TEST(ImagesGpu, LinesAreAsWideAsStatedAndFadeWhereTheyCrowd) {
+  PLD_GPU_OPEN(dev, tk::options());
+  Films films(*dev);
+  Sheets s;
+  const auto mesh = s.square({0, 0, 1}, true);
+  const auto holes = s.image(8, 4, [](U x, U) { return std::array<U, 4>{255, 255, 255, x < 4 ? 0u : 255u}; });
+  for (const Path& path : paths(*dev))
+    for (const double width : {.6, 1.2, 2.6})
+      for (const double narrow : {1., .5})
+        for (const bool cut : {false, true}) {
+          if (16 * narrow < 6 * width) continue;  // they fade there
+          SCOPED_TRACE(std::string(path.name) + " " + std::to_string(width) + " px, " + std::to_string(narrow) + (cut ? ", cut" : ""));
+          scene::Draw3 d = sheet(mesh, false);
+          d.material.base_color = {.8f, .5f, .2f, 1};
+          d.model[0].turn[0] *= float(narrow);
+          d.translucent = path.lists;
+          d.lines = scene::SurfaceLines{4, 3, {0, 0, 1, .75f}, float(width / 8)};  // 8 px a frame unit
+          if (cut) d.cut = .5f, d.maps.push_back(on(Kind::Cut, holes));
+          const Bytes got = films.picture(s, {d}, path.how);
+          ASSERT_FALSE(got.empty());
+          const double wide = 48 * narrow, left = 48 - wide / 2;
+          int worst = 0;
+          for (int y = 9; y < 55; ++y)
+            for (int x = int(cut ? 49 : left + 1); x < int(left + wide - 1); ++x) {
+              const double u = lines_over(x, left, wide / 3, 4, width), v = lines_over(y, 8, 24, 3, width), on_lines = (u + v - u * v) * .75;
+              const double base[3] = {.8, .5, .2}, line[3] = {0, 0, 1};
+              for (int c = 0; c < 3; ++c) {
+                const double want = encoded(base[c] * (1 - on_lines) + line[c] * on_lines) * 255;
+                worst = std::max(worst, int(std::abs(want - got[(std::size_t(y) * kWidth + std::size_t(x)) * 4 + std::size_t(c)])));
+              }
+            }
+          EXPECT_LE(worst, 1);
+        }
+  for (const Path& path : paths(*dev)) {
+    SCOPED_TRACE(path.name);
+    scene::Draw3 d = sheet(mesh, false), bare = d;
+    d.translucent = bare.translucent = path.lists;
+    d.lines = scene::SurfaceLines{40, 31, {0, 0, 0, 1}, .125f};  // under 2 px apart
+    EXPECT_EQ(most(films.picture(s, {d}, path.how), films.picture(s, {bare}, path.how)), 0);
+  }
+  EXPECT_TRUE(tk::noErrors(*dev));
+}
+
+// On a surface that moves within the shutter a line is spread over its way, as a long exposure has it, and not seen twice.
+TEST(ImagesGpu, LinesOnAMovingSurfaceAreSpreadOverTheirWay) {
+  PLD_GPU_OPEN(dev, tk::options());
+  if (dev->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "two views are registered for VulkanCore alone";
+  Films films(*dev);
+  Sheets s;
+  const auto mesh = s.square({0, 0, 1}, true);
+  for (const double way : {1., 6.}) {
+    SCOPED_TRACE(way);
+    scene::Draw3 d = sheet(mesh, false);
+    d.lines = scene::SurfaceLines{4, 0, {0, 0, 0, 1}, .25f};
+    const auto from = d.model[0];
+    const U steps = 8;
+    d.model.clear();
+    std::vector<double> light(std::size_t(kWidth) * kHeight);
+    for (U k = 0; k < steps; ++k) {
+      auto m = from;
+      m.at[0] = way / 16 * k / steps;
+      d.model.push_back(m);
+      scene::Draw3 one = d;
+      one.model = {m};
+      const Bytes still = films.picture(s, {one}, {});
+      ASSERT_FALSE(still.empty());
+      for (std::size_t i = 0; i < light.size(); ++i) light[i] += linear_of(still[i * 4] / 255.) / steps;
+    }
+    const Bytes got = films.picture(s, {d}, {.two_views = true, .steps = steps});
+    ASSERT_FALSE(got.empty());
+    double worst = 0;
+    for (std::size_t y = 12; y < 52; ++y)
+      for (std::size_t x = 32; x < 64; ++x) worst = std::max(worst, std::abs(linear_of(got[(y * kWidth + x) * 4] / 255.) - light[y * kWidth + x]));
+    std::printf("[images] lines on a surface that moves %.0f px: at most %.3f from the exposure\n", way, worst);
+    EXPECT_LE(worst, .1);
   }
   EXPECT_TRUE(tk::noErrors(*dev));
 }

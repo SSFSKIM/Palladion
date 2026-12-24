@@ -182,7 +182,8 @@ def _nets(by) -> dict:
 
 
 def settle(core, made: dict) -> None:
-    """Has the gradients and pictures on what a figure bends lie on it as it was drawn, as the package is written."""
+    """Has the gradients, the pictures and the grain of the edges of what a figure bends lie on it as it was drawn, as the package
+    is written."""
     if not ANY[0]:
         return
     stack = [core.root]
@@ -191,6 +192,8 @@ def settle(core, made: dict) -> None:
         stack.extend(node.children)
         if node.__dict__.get("bent") is None:
             continue
+        if node.rest is None and node.edge is not None and node.edge.grain is not None:
+            node.rest = at_rest(core, node, made)
         for part in ("fill_paint", "stroke_paint"):
             use = getattr(node, part)
             if use is None or use.unit == "rest" or not isinstance(use.node, (LinearGradient, RadialGradient, ImagePaint)):

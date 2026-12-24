@@ -167,7 +167,7 @@ const char* kUsageText =
     "LOOK:  [--look film|vivid|soft] how 3D light becomes colour (default: each scene's own); flat 2D colours are the same in all\n"
     "BLUR:  [--shutter-angle DEGREES] motion blur of that shutter length, 1 to 360 (360: the whole frame)\n"
     "       [--shutter-steps N] plain steps, 1 to 8, for a certain number of them (over 180 degrees without an angle);\n"
-    "       1: no blur. With neither, frames with 3D have 180 degrees in a video of a master preset on Linux, and nothing else has any\n";
+    "       1: no blur. With neither, frames with 3D or a layer in the world have 180 degrees in a video of a master preset on Linux, no others\n";
 
 struct Usage : std::runtime_error {
   using std::runtime_error::runtime_error;

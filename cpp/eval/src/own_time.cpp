@@ -50,9 +50,10 @@ bool points_still(const SceneEvaluator::Impl& e, std::uint32_t i) {
   return !p.source_timed() && !(p.surface && p.surface_time) && !p.trail && still(e, i, kPointProps);
 }
 
-/// Calls `take(node)` for each node that the value of a read is made of and that can differ from one time to another.
+/// Calls `take(node)` for each node that the value of read `read` is made of and that can differ from one time to another.
 template <class F>
-void each_moving(const SceneEvaluator::Impl& e, const SceneEvaluator::Impl::ReadEntry& r, F&& take) {
+void each_moving(const SceneEvaluator::Impl& e, std::uint32_t read, F&& take) {
+  const SceneEvaluator::Impl::ReadEntry& r = e.read_entries[read];
   const auto up_from = [&](std::int32_t m, std::uint32_t frame) {
     for (; m >= 0 && std::uint32_t(m) != frame; m = e.nodes[std::size_t(m)].parent)
       if (!placed_still(e, std::uint32_t(m))) take(std::uint32_t(m));
@@ -64,6 +65,25 @@ void each_moving(const SceneEvaluator::Impl& e, const SceneEvaluator::Impl::Read
       return;
     }
     case S::ReadChannel::World: up_from(std::int32_t(r.node), r.frame); return;
+    case S::ReadChannel::Seen:
+    case S::ReadChannel::PlaceIn: {
+      // How a layer is laid out is the same at all times (captures.h): what differs is what places the eye or the two nodes,
+      // and the values, of the steps that the read waits for.
+      const S::Composition& comp = *e.pkg->composition();
+      if (r.channel == S::ReadChannel::Seen) {
+        if (e.camera >= 0) up_from(e.camera, kWorldFrame);
+        if (e.view_group != kWorldFrame) up_from(std::int32_t(e.view_group), kWorldFrame);
+      } else {
+        for (const std::uint32_t n : {r.node, r.frame}) up_from(std::int32_t(n), layout_space(comp, n));
+      }
+      const ReadGraph& steps = e.clip_graph->steps();
+      for (const std::uint32_t q : steps.read_steps[read]) {
+        const EvalStep& step = steps.order[q];
+        const P id[] = {step.property};
+        if (step.kind == EvalStep::Kind::Property && !still(e, step.node, id)) take(step.node);
+      }
+      return;
+    }
     default: {
       bool curve = false;
       std::vector<std::uint32_t> sub{r.node};
@@ -95,6 +115,18 @@ void each_moving(const SceneEvaluator::Impl& e, std::uint32_t user, const PaintP
         if (!placed_still(e, node)) take(node);
       });
 }
+/// And of what the edge of path `node` does.
+template <class F>
+void each_moving_edge(const SceneEvaluator::Impl& e, std::uint32_t node, F&& take) {
+  each_edge_taken(
+      e.nodes[node],
+      [&](std::uint32_t of, std::span<const P> ids) {
+        if (!still(e, of, ids)) take(of);
+      },
+      [&](std::uint32_t net) {
+        if (!points_still(e, net)) take(net);
+      });
+}
 
 }  // namespace
 
@@ -111,6 +143,7 @@ bool same_at_all_times(const SceneEvaluator::Impl& e, std::uint32_t source, std:
       paints = paints && !use.soft;
       each_moving(e, below[k], use, [&](std::uint32_t) { paints = false; });
     });
+    if (p.edge) each_moving_edge(e, below[k], [&](std::uint32_t) { paints = false; });
     if (!paints) return false;
     below.insert(below.end(), p.children.begin(), p.children.end());
   }
@@ -207,12 +240,12 @@ bool SceneEvaluator::Impl::prepare_domains(
   for (const EvalStep& step : order) {
     const std::uint32_t b = domain_of[step.node];
     for (const std::uint32_t r : step.reads) {
-      if (further_in(b, [&](auto&& take) { each_moving(*this, read_entries[r], take); })) {
+      if (further_in(b, [&](auto&& take) { each_moving(*this, r, take); })) {
         if (domains[b].further_in.empty()) domains[b].further_in.assign(read_entries.size(), 0);
         domains[b].further_in[r] = 1;
       }
       if (b == 0) continue;
-      const std::uint32_t c = seen(b, [&](auto&& take) { each_moving(*this, read_entries[r], take); });
+      const std::uint32_t c = seen(b, [&](auto&& take) { each_moving(*this, r, take); });
       if (c == kHere) continue;
       if (domains[b].seen_from.empty()) domains[b].seen_from.assign(read_entries.size(), kHere);
       domains[b].seen_from[r] = c;
@@ -257,12 +290,21 @@ bool SceneEvaluator::Impl::prepare_domains(
     set(p.stroke_paint);
     for (SourcePrep& a : p.alternates) set(a.fill_paint), set(a.stroke_paint);
     for (NodePrep::MapPrep& m : p.maps) set(m.paint);
+    if (p.edge) {
+      const auto each = [&](auto&& take) { each_moving_edge(*this, i, take); };
+      const std::uint32_t c = b == 0 ? kHere : seen(b, each);
+      if (const bool in = further_in(b, each); c != kHere || in) {
+        auto other = std::make_shared<EdgePrep>(*p.edge);
+        other->seen_from = c, other->further_in = in;
+        p.edge = std::move(other);
+      }
+    }
   }
   // What a node's Gradient step waits for and has at its own time alone, in a view (node_paints): the step does not follow
   // it, and a frame need not run it. All that its other paints take and its own geometry is followed as ever.
   for (std::uint32_t i = 0; i < nodes.size(); ++i) {
     NodePrep& p = nodes[i];
-    if (!p.any_paint([](const PaintPrep& use) { return use.seen_from != kHere; })) continue;
+    if (!p.takes_outside()) continue;
     const bool soft = p.any_paint([](const PaintPrep& use) { return use.soft; });
     const auto step = [&](std::uint32_t node, EvalStep::Kind kind, P id = {}) {
       return order_of[clip_graph->steps().position[step_index(node, kind, id)]];
@@ -280,6 +322,15 @@ bool SceneEvaluator::Impl::prepare_domains(
             values(node, kTransformProps), values(node, kChoice);
           });
     });
+    if (p.edge) {
+      std::vector<std::int32_t>& to = p.edge->seen_from != kHere ? apart : followed;
+      each_edge_taken(
+          p,
+          [&](std::uint32_t node, std::span<const P> ids) {
+            for (const P id : ids) to.push_back(step(node, EvalStep::Kind::Property, id));
+          },
+          [&](std::uint32_t node) { to.push_back(step(node, EvalStep::Kind::Geometry)); });
+    }
     for (const std::int32_t s : apart)
       if (s >= 0 && std::find(followed.begin(), followed.end(), s) == followed.end()) p.apart.push_back(std::uint32_t(s));
     std::sort(p.apart.begin(), p.apart.end());
@@ -363,11 +414,7 @@ void SceneEvaluator::Impl::shell_of(const EvaluatedScene& from, EvaluatedScene& 
 bool SceneEvaluator::Impl::sees_outside(const EvalStep& step) const {
   if (domains.empty() || domain_of[step.node] == 0) return false;
   const TimeDomain& d = domains[domain_of[step.node]];
-  if (step.kind == EvalStep::Kind::Gradient) {
-    bool out = false;
-    nodes[step.node].each_paint([&](const NodePrep::PaintPrep& use) { out = out || use.seen_from != kHere; });
-    return out;
-  }
+  if (step.kind == EvalStep::Kind::Gradient) return nodes[step.node].takes_outside();
   if (step.kind == EvalStep::Kind::Geometry)
     if (const auto& trail = nodes[step.node].trail)
       if (domain_of[tracks[trail->track].node] != domain_of[step.node]) return true;
@@ -520,6 +567,14 @@ bool SceneEvaluator::Impl::memos_hold(ir::Diagnostics& d) const {
   if (domains.empty()) return true;
   const std::lock_guard lock(own_memos);
   if (!circular) return true;
+  if (circular->of_layer()) {
+    const std::uint32_t node = layers[circular->track].node;
+    refuse(*this, d, ir::code("EXPR_READ_CYCLE"), node,
+           node_name(*this, node) + "'s entry " + std::to_string(circular->clip + 1) +
+               " is laid out by a camera or at a distance that depends on that same layout, by way of a node that shows another time")
+        .time_start = grid.frame_start(layers[circular->track].entries[circular->clip].moment);
+    return false;
+  }
   const TrackEval& tr = tracks[circular->track];
   const PropertyInfo* info = property_info(tr.property);
   refuse(*this, d, ir::code("EXPR_READ_CYCLE"), tr.node,
@@ -548,10 +603,15 @@ bool SceneEvaluator::own_times_hold(ir::Diagnostics& d) const {
   std::vector<std::vector<std::uint32_t>> to(count), from(count);
   for (std::uint32_t q = 0; q < count; ++q) {
     to[q].assign(steps.waits[q].begin(), steps.waits[q].end());
+    const auto laid_out = [&](std::uint32_t r) {
+      const std::vector<std::uint32_t> under = graph.layouts_under(r);
+      to[q].insert(to[q].end(), under.begin(), under.end());
+    };
     const auto take = [&](const std::vector<std::uint32_t>& reads) {
-      for (const std::uint32_t r : reads) to[q].insert(to[q].end(), steps.read_steps[r].begin(), steps.read_steps[r].end());
+      for (const std::uint32_t r : reads) to[q].insert(to[q].end(), steps.read_steps[r].begin(), steps.read_steps[r].end()), laid_out(r);
     };
     const EvalStep& step = steps.order[q];
+    for (const std::uint32_t r : step.reads) laid_out(r);
     if (const std::int32_t t = step.kind == EvalStep::Kind::Property ? graph.track_of(step.node, step.property) : -1; t >= 0)
       for (const ClipGraph::Clip& c : graph.tracks()[std::size_t(t)].clips) take(c.captured);
     for (std::uint32_t x = e.domain_of[step.node]; x != 0; x = e.domains[x].parent)

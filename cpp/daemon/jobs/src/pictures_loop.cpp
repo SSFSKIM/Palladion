@@ -71,6 +71,8 @@ class LoopPictures final : public PicturePath {
   // The daemon of the loop alone has no other renderer: it says who has.
   [[noreturn]] void refuse_elsewhere(const std::string& why) const {
     const bool alone = mixed_.empty() && ipc::frame_path_from_env() == ipc::FramePath::Loop;
+    if (!alone && mixed_.empty() && by_.g.device->facts().rays.enabled && !lamp_that_casts(*packages_[0].package->container().package()).empty())
+      throw JobError(why + "; the present renderer would leave out the shadows of its lights, so it draws it only by name");
     LoopRefusal said(why + (alone ? "; without PALLADION_FRAME_PATH=loop the present renderer draws it" : ""));
     said.of_mixed = !mixed_.empty();
     throw said;
@@ -140,7 +142,7 @@ class LoopPictures final : public PicturePath {
     if (mixed_.empty()) {
       auto s = std::make_shared<source::PackageSource>(scene(), std::move(frames), by.registry, by.preset, store, roots,
                                                        source::ViewBounds::Whole, source::Positions::Frames,
-                                                       std::span<const ir::Hash>{}, by_.g.overlay);
+                                                       std::span<const ir::Hash>{}, by_.g.overlay, nullptr, by.flat, by.kept);
       const std::uint32_t positions = s->positions();
       return {std::move(s), positions};
     }
@@ -157,7 +159,7 @@ class LoopPictures final : public PicturePath {
         }
         return it->second;
       }));
-    source::FilmSource::With with{.registry = by.registry, .preset = by.preset, .flat = by.flat, .store = store, .roots = roots, .kept = by_.g.overlay};
+    source::FilmSource::With with{.registry = by.registry, .preset = by.preset, .flat = by.flat, .store = store, .roots = roots, .kept = by_.g.overlay, .whose = by.kept};
     auto s = std::make_shared<source::FilmSource>(std::move(shots), std::move(with), std::vector{std::move(all)});
     const std::uint32_t positions = s->positions();
     return {std::move(s), positions};

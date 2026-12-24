@@ -1149,7 +1149,7 @@ class _Emitter:
             return n.KIND, self.layout_table(n.TABLE, members)
         if isinstance(n, N.Surface):
             if n.mesh is None:
-                idx = [self.expr_index(e) for e in n.components]
+                idx = [self.expr_index(e) for e in n.components[:3]]
                 fb.ParametricSurfaceStart(b)
                 for add, v in zip((fb.ParametricSurfaceAddX, fb.ParametricSurfaceAddY, fb.ParametricSurfaceAddZ), idx):
                     add(b, v)
@@ -1164,9 +1164,11 @@ class _Emitter:
                 # What images lie by, where there are some: the same mesh without any keeps its bytes.
                 by_normal = [m for m in n.maps if m.kind == "normal"]
                 skin = (n.uvs, n.uvs2, n.tangents if by_normal else None) if n.maps else (None, None, None)
+                skin += (n.values if n.color_by is not None and n.color_by.value == "vertex" else None,
+                         None if n.colors is None else n.colors.astype(np.float32))
                 made = bool(by_normal and n.tangents is None and (n.uvs, n.uvs2)[by_normal[0].uv_set] is not None)
                 # of arrays that the scene's nodes keep alive
-                shared = (*map(id, n.mesh), *(a is not None and id(a) for a in skin), made and by_normal[0].uv_set + 1)
+                shared = (*map(id, n.mesh), *(a is not None and id(a) for a in (*skin[:4], n.colors)), made and by_normal[0].uv_set + 1)
                 r = self._mesh_index.get(shared)
                 if r is None:
                     positions, indices, normals = n.mesh
@@ -1175,14 +1177,15 @@ class _Emitter:
                     fields = [(fb.MeshDataAddPositions, positions), (fb.MeshDataAddIndices, indices)]
                     if normals.size:  # none: no field, so a flat mesh's bytes are what they were before it
                         fields.append((fb.MeshDataAddNormals, normals))
-                    fields += [(add, a) for add, a in zip((fb.MeshDataAddUvs, fb.MeshDataAddUvs2, fb.MeshDataAddTangents), skin,
-                                                          strict=True) if a is not None]
+                    fields += [(add, a) for add, a in zip((fb.MeshDataAddUvs, fb.MeshDataAddUvs2, fb.MeshDataAddTangents,
+                                                           fb.MeshDataAddValues, fb.MeshDataAddColors), skin, strict=True)
+                               if a is not None]
                     r = self._mesh_index[shared] = self.resource(self._flat_resource(fb.MeshDataStart, fields,
                                                                                      fb.MeshDataEnd))
                 fb.MeshResourceStart(b)
                 fb.MeshResourceAddData(b, fb.CreateResourceRef(b, r))
                 st, src = fb.SurfaceSource.MeshResource, fb.MeshResourceEnd(b)
-            by = self.color_by(n.color_by) if n.color_by is not None else None
+            by = self.color_by(n) if n.color_by is not None else None
             maps = None
             if n.maps:
                 each = []
@@ -1226,6 +1229,8 @@ class _Emitter:
         if isinstance(n, N.Camera):
             fb.CameraStart(b)
             fb.CameraAddProjection(b, n.projection)
+            if n.frame_distance != 20:
+                fb.CameraAddFrameDistance(b, float(n.frame_distance))
             return fb.NodeKind.Camera, fb.CameraEnd(b)
         if isinstance(n, N.Glyph):
             alternates = None
@@ -1270,8 +1275,10 @@ class _Emitter:
                 fb.LightAddAutomatic(b, True)
                 fb.LightAddMeanColor(b, fb.CreateVec3(b, *surfaces[0]))
                 fb.LightAddArea(b, surfaces[1])
+                fb.LightAddMiddle(b, fb.CreateVec3(b, *surfaces[2]))
+                fb.LightAddReach(b, surfaces[3])
             return fb.NodeKind.Light, fb.LightEnd(b)
-        if isinstance(n, (N.Form, N.FormLamp, N.FormPaint, N.FormLight)):
+        if isinstance(n, (N.Form, N.FormLamp, N.FormPaint, N.FormLight, N.Edge, N.EdgePlace)):
             return forms.write(self, n)
         if isinstance(n, N.RestMesh):
             r = self.resource(self._flat_resource(fb.RestPlacesStart, [
@@ -1294,16 +1301,15 @@ class _Emitter:
         fb.GroupStart(b)
         return fb.NodeKind.Group, fb.GroupEnd(b)
 
-    def color_by(self, c: N.ColorBy) -> int:
-        b = self.b
-        formula = self.expr_index(c.value) if isinstance(c.value, Expr) else None
+    def color_by(self, n: N.Surface) -> int:
+        b, c = self.b, n.color_by
+        formula = self.expr_index(n.components[3]) if c.value == "formula" else None
         fb.ColorByStartPaletteVector(b, len(c.stops))
         for (red, green, blue), place in reversed(c.stops):
             fb.CreatePaletteStop(b, place, red, green, blue)
         palette = b.EndVector()
         fb.ColorByStart(b)
-        fb.ColorByAddValue(b, fb.SurfaceValue.Formula if formula is not None else
-                           {"x": fb.SurfaceValue.X, "y": fb.SurfaceValue.Y, "z": fb.SurfaceValue.Z}[c.value])
+        fb.ColorByAddValue(b, getattr(fb.SurfaceValue, c.value.capitalize()))
         if formula is not None:
             fb.ColorByAddFormula(b, formula)
         fb.ColorByAddPalette(b, palette)
@@ -1362,6 +1368,7 @@ class _Emitter:
             dash = fb.DashEnd(b)
         paints = [self.paint_use(n, use) for use in (n.fill_paint, n.stroke_paint)]
         rest = None if n.rest is None else self.named(n, n.rest, "lies at rest on")
+        edge = None if n.edge is None else self.named(n, n.edge, "has the edge")
         fb.Path2DStart(b)
         fb.Path2DAddSourceType(b, source_type)
         if source:
@@ -1378,6 +1385,8 @@ class _Emitter:
                 add(b, use)
         if rest is not None:
             fb.Path2DAddRest(b, rest)
+        if edge is not None:
+            fb.Path2DAddEdge(b, edge)
         return fb.NodeKind.Path2D, fb.Path2DEnd(b)
 
     def paint_use(self, n: N.Node, use: N.PaintUse | None) -> int | None:
@@ -1404,7 +1413,10 @@ class _Emitter:
             name = type(n).__name__
             stops = n.stop_list()
             stops = None if stops is None else self.named(n, stops, "takes its colours from")
+            grain = self.paint_use(n, n.grain)
             getattr(fb, f"{name}Start")(b)
+            if grain is not None:
+                getattr(fb, f"{name}AddGrain")(b, grain)
             if stops is not None:
                 getattr(fb, f"{name}AddStops")(b, stops)
             getattr(fb, f"{name}AddSpread")(b, n.spread)
@@ -1531,6 +1543,7 @@ class _Emitter:
         prov = self.provenance(n.site)
         item = self.layout_table("LayoutItem", n.layout_item) if n.layout_item else None
         avoid = self.avoid(n) if n.avoid is not None else None
+        world = self.world(n) if n.world else None
         order_by = self.order_by(n) if n.order_by else None
         shown, own = (None if e is None else self.expr_ref([e]) for e in (n.shown_frame, n.own_time))
         fb.NodeStart(b)
@@ -1562,6 +1575,8 @@ class _Emitter:
             fb.NodeAddMaskKind(b, n.mask_kind)
         if order_by is not None:
             fb.NodeAddOrderBy(b, order_by)
+        if world is not None:
+            fb.NodeAddWorld(b, world)
         if shown is not None:
             fb.NodeAddShownFrame(b, shown)
         if own is not None:
@@ -1577,6 +1592,24 @@ class _Emitter:
         for o, behind in reversed(n.order_by):
             fb.CreateOrderBy(self.b, self.node_index[id(o)], fb.OrderSide.Behind if behind else fb.OrderSide.InFront)
         return self.b.EndVector()
+
+    def world(self, n: N.Node) -> int:
+        """Node `n`'s ways to stand before the camera (Node.world)."""
+        b, out = self.b, []
+        for e in n.world:
+            table = self.cue_index if e.moment.kind == fb.TimeAnchorKind.Cue else self.interval_index
+            if e.moment.kind != fb.TimeAnchorKind.SceneStart and id(e.moment.target) not in table:
+                raise SceneInvalid(f"{_named(n)} is laid out at a moment of another scene", n.site)
+            at = 0 if e.moment.kind == fb.TimeAnchorKind.SceneStart else table[id(e.moment.target)]
+            fb.WorldLayerStart(b)
+            fb.WorldLayerAddStands(b, N.STANDS[e.stands])
+            fb.WorldLayerAddLaidOutAt(b, fb.CreateTimeAnchor(b, e.moment.kind, at))
+            fb.WorldLayerAddAsSeen(b, e.as_seen)
+            if tuple(e.anchor) != (0, 0):
+                fb.WorldLayerAddAnchor(b, fb.CreateVec2(b, *map(float, e.anchor)))
+            fb.WorldLayerAddShutter(b, fb.LayerShutter.Blurred if e.blurred else fb.LayerShutter.Sharp)
+            out.append(fb.WorldLayerEnd(b))
+        return self.vector(fb.NodeStartWorldVector, out)
 
     def avoid(self, n: N.Node) -> int:
         """Node `n`'s Avoid: its candidates, its obstacles by node index, its clearance."""
@@ -1702,13 +1735,14 @@ class _Emitter:
                 self.b.PrependUOffsetTRelative(o)
         return self.b.EndVector()
 
-    def anchor_index(self, p: T.TimePoint, c: T.Constraint) -> int:
+    def anchor_index(self, p: T.TimePoint, c: T.Constraint | N.Node) -> int:
         if p.kind == 0:
             return 0
         table = self.cue_index if p.kind == 3 else self.interval_index
         if id(p.target) not in table:
             what = "cue" if p.kind == 3 else "interval"
-            raise SceneInvalid(f"a constraint names {'a' if p.kind == 3 else 'an'} {what} of another scene: name "
+            who = "a constraint" if isinstance(c, T.Constraint) else _named(c)
+            raise SceneInvalid(f"{who} names {'a' if p.kind == 3 else 'an'} {what} of another scene: name "
                                f"this scene's (`scene.{'cue' if p.kind == 3 else 'beat'}(...)`)", c.site)
         return table[id(p.target)]
 
@@ -1873,6 +1907,8 @@ class _Emitter:
         for r in self.graph.reads:
             if id(r.node) not in self.node_index:
                 raise SceneInvalid(self._absent(f"a read, {r!r},", r.node), self._holder_site(r))
+            if r.channel == "place_in" and id(r.frame) not in self.node_index:
+                raise SceneInvalid(self._absent(f"the part of a read, {r!r},", r.frame), self._holder_site(r))
             if r.frame is not None and id(r.frame) not in self.node_index:
                 # its parent, where the author made it so (the root and the camera's group are the scene's)
                 above = all(r.node.parent is not x for x in (None, self.s.root, self.s._view_group))

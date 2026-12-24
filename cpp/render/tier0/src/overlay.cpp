@@ -87,6 +87,8 @@ void overlay_lists(const S::FrameSnapshot& snap, int width, int height, const Pa
   if (!view || !view->frame_size()) fail("view.frame_size", "absent");
   const float fw = view->frame_size()->x();
   if (!(std::isfinite(fw) && fw > 0)) fail("view.frame_size", "width must be positive and finite");
+  if (snap.world() && snap.world()->layers() && snap.world()->layers()->size())
+    fail("world", "holds layers in the world, which only the frame loop draws");
   const S::OverlaySection* ov = snap.overlay();
   if (!ov || !ov->steps() || ov->steps()->size() == 0) fail("overlay.steps", "absent or empty");
 

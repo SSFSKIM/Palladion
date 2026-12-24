@@ -9,6 +9,16 @@ Frag fragmentAt(uint at, uint s) {
     return f;
 }
 
+#ifdef VIEW_PLACES
+void takeFragment(uint start, uint i, uint count) {
+    const uint at = start + i;
+    groupOrder[at] = i < count ? i + 1 : 0;
+    if (i >= count) return;
+    const Seen f = seenAt(groupNode[at]);
+    for (uint s = 0; s < 4; ++s) groupDepth[4 * at + s] = asuint(sampleDepthAt(f.z, f.slope, s));
+    groupId[at] = f.id, groupRg[at] = f.rg, groupBa[at] = f.ba, groupNode[at] = f.mask;
+}
+#else
 // Fragment i of the pixel from its node, whose place in the group then holds the coverage; or none, past the end.
 void takeFragment(uint start, uint i, uint count) {
     const uint at = start + i;
@@ -23,6 +33,7 @@ void takeFragment(uint start, uint i, uint count) {
     groupBa[at] = gRes.nodes[b + 6];
     groupNode[at] = gRes.nodes[b + 7];
 }
+#endif
 
 // One compare-exchange of a bitonic network, for sample s. Insert a zero bit at `step` in the pair's number: no two
 // threads touch the same place.

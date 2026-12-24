@@ -358,10 +358,11 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
     const bool box = re.channel == S::ReadChannel::AnchorBox || re.channel == S::ReadChannel::PointsBox;
     bool ok = true;
     ir::Diagnostics why;
-    if (!reaches_no_later_bake(evaluator, at.node, re.node, box, why)) {
+    for (const std::uint32_t n : nodes_read(comp, re.node, re.channel, re.frame))
+      ok = reaches_no_later_bake(evaluator, at.node, n, box, why) && ok;
+    if (!ok) {
       for (const ir::Diagnostic& x : why.items())
         at_clip(d, *x.code, comp, at, as + read_name(r) + " reaches a bake made after the step stage: " + x.message);
-      ok = false;
     } else if (const auto trail = trails.of(ra)) {
       at_clip(d, ir::code("BAKE_INPUT_UNAVAILABLE"), comp, at,
               as + read_name(r) + " can take the geometry of the StepTrail " + node_name(comp, *trail) +
@@ -445,8 +446,7 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
       const Memo m = todo.back();
       todo.pop_back();
       if (!seen.insert({m.track, m.clip, int(m.kind)}).second) continue;
-      const ClipGraph::Clip& c = graph.clip(m.track, m.clip);
-      if ((m.kind == Memo::Kind::End ? c.end : c.start) != k) continue;
+      if (graph.instant(m) != k) continue;
       const ClipGraph::Plan p = graph.plan(m);
       if (p.walk)
         for (std::uint32_t pos : *p.walk->steps) {
@@ -641,6 +641,10 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
             std::optional<std::string> why =
                 read_entry_invalid(comp, key.node, key.channel, key.property, key.component, key.frame);
             if (!why && key.node == beats[0]->plan->clip.node) why = "it reads the heartbeat";
+            if (!why && key.channel == S::ReadChannel::Seen)
+              why = "it asks how a layer is seen (Seen), which a step answers only for a read that the package declares";
+            if (!why && key.channel == S::ReadChannel::PlaceIn)
+              why = "it asks for the place of one node in another (PlaceIn), which a step answers only for a read that the package declares";
             if (!why)  // the rules validate_expressions holds a declared read to (validate.h)
               switch (read_rule(comp, key.node, key.channel, key.property, key.frame)) {
                 case ReadRule::Fine: break;

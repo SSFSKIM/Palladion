@@ -10,7 +10,7 @@ using Counts = std::array<U, 4>;
 
 // One start per ticket queue, following two pixel planes. On a very
 // small raster allow at least one large-class group to use those words.
-inline constexpr std::uint64_t key_words = 5 * 4096;
+inline constexpr std::uint64_t key_words = 8 * 4096;
 inline std::uint64_t scratch_words(std::uint64_t pixels) { return std::max(2 * pixels, key_words); }
 
 struct Rates {
@@ -48,7 +48,8 @@ inline U initial(const Rates& cost, Time bound, U limit, std::uint64_t pixels, U
 
 // The tickets of lists of at most eight links, eight pixels to a group, in a queue and pages of their own.
 inline constexpr U lists_a_group = 8;
-inline std::uint64_t initial_lists(std::uint64_t pixels) { return 1 + (pixels - 1) / 8; }
+// First as many as a quarter of the pixels: a train behind glass covers a fifth at every size of the picture.
+inline std::uint64_t initial_lists(std::uint64_t pixels) { return 1 + (pixels - 1) / 4; }
 
 // All offsets and counts are tickets, NOT bump words. The caller checks
 // the combined ticket store fits 32-bit word addressing before recording.

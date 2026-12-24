@@ -24,7 +24,8 @@
 //
 // STEPS is the shutter's: 1, 8, 8v for eight steps from two views (view3d/shutter.h), or `film`, what a finished video has
 // of itself (cpp/daemon/jobs/src/loop_request.cpp, blur_of): 8v for a frame with 3D in it, and 1 for one without. One JSON
-// object on standard output.
+// object on standard output. With CARDS in the environment the cards are read as pictures (view3d/card_pictures.h), and
+// their layers kept; DUMP names a file that gets the frames' RGBA.
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -100,12 +101,18 @@ struct Row {
   void print() { std::cout << out.str() << "}" << std::endl; }
 };
 
+bool cards_read() { return std::getenv("CARDS") != nullptr; }
 struct Given {
   std::string mode, package;
   U first = 0, count = 0, width = 0, height = 0, steps = 1;
   bool two_views = false, film = false;
   U pool = 0, window = 0;
 };
+graph::TodayRoots roots_of(const Given& g, graph::OutputKind output) {
+  graph::TodayRoots roots{{output}, false, false, g.two_views};
+  roots.cards = cards_read();
+  return roots;
+}
 
 // The device and what is made once for it: a job's registry, preset and pipelines as the daemon makes them for a master
 // (cpp/daemon/jobs/src/loop_request.cpp).
@@ -124,7 +131,8 @@ class Jobs {
     auto& base = bases_[g.two_views];
     if (!base) {
       source::Parts parts;
-      parts.overlay = "coverage2d", parts.two_views = g.two_views;
+      parts.overlay = "coverage2d", parts.two_views = g.two_views, parts.layers = parts.cards = cards_read();
+      parts.rays = device_.facts().rays.enabled;
       base = source::make_registry(device_.deviceClass(), parts);
     }
     Made made;
@@ -178,7 +186,7 @@ void frames_made(const Given& g, const Scene& scene, Row& row) {
   const source::SceneWorkers workers(scene);
   const auto made = jobs.of(g, workers.brought, false, false);
   loop::Engine engine(*device, {});
-  const source::FrameMaker maker(made.job.registry, made.job.preset, engine.residents(), graph::TodayRoots{{graph::OutputKind::Surface}, false, false, g.two_views},
+  const source::FrameMaker maker(made.job.registry, made.job.preset, engine.residents(), roots_of(g, graph::OutputKind::Surface),
                                  source::ViewBounds::Whole, {}, {}, made.flat);
   const auto blur = blur_of(g, *made.job.preset->table.settings);
   const regions::ResourceFn resources = [scene](const ir::Hash& id) { return scene->evaluator().resource(id).value_or(std::span<const std::uint8_t>{}); };
@@ -243,7 +251,7 @@ void cpu(const Given& g, const Scene& scene, Row& row) {
     require(bool(shaped.plan), shaped.error);
     require(!graph::frame_key(*built.graph).is_zero(), "no key");
     const auto t2 = Clock::now();
-    { const auto p = view3d::prepare_view(*d, settings, resources, shapes); records_mb = double(p.records.size() * sizeof(p.records[0])) / 1e6, recorded = double(p.opaque.size() + p.translucent.size()); }
+    { const auto p = view3d::prepare_view(*d, settings, resources, shapes); records_mb = double(p.records.size() * sizeof(p.records[0]) + p.places.size() * sizeof(p.places[0]) + p.looks.size() * sizeof(p.looks[0])) / 1e6, recorded = double(p.list->order.size()); }
     const auto t3 = Clock::now();
     const auto data = std::make_shared<const view3d::FrameData>(d, settings, resources, *engine.residents());
     const auto t4 = Clock::now();
@@ -387,7 +395,8 @@ void drawn(const Given& g, const std::string& mode, gpu::Device& device, Jobs& j
   loop::Engine engine(device, options);
   threads.engine_made(engine.poolThreads());
   const media::VideoFormat format{g.width, g.height, {30, 1}};
-  const bool stays = device.facts().backend != gpu::Backend::Metal;  // DeviceSink's surfaces are Vulkan's: elsewhere the host reads them
+  const char* dump = std::getenv("DUMP");
+  const bool stays = !dump && device.facts().backend != gpu::Backend::Metal;  // DeviceSink's surfaces are Vulkan's: elsewhere the host reads them
   const U window = g.window ? g.window : passes ? 2 : loop::defaultWindow(engine.poolThreads(), 1);
   source::rate::Used used;
   std::atomic<std::uint64_t> describing{0};
@@ -402,7 +411,7 @@ void drawn(const Given& g, const std::string& mode, gpu::Device& device, Jobs& j
     job.spec.streams.push_back({n, 0});
     std::shared_ptr<loop::JobSource> from = std::make_shared<source::PackageSource>(
         workers, std::move(frames), base.registry, base.preset, engine.residents(),
-        graph::TodayRoots{{stays ? graph::OutputKind::Surface : graph::OutputKind::Rgba8}, false, false, g.two_views}, source::ViewBounds::Whole,
+        roots_of(g, stays ? graph::OutputKind::Surface : graph::OutputKind::Rgba8), source::ViewBounds::Whole,
         source::Positions::Frames, std::span<const ir::Hash>{}, source::OverlayStores{}, std::shared_ptr<graph::PlanMemo>{}, made.flat);
     if (mode == "held") from = std::make_shared<Held>(from, n);
     else from = std::make_shared<Timed>(from, describing);
@@ -414,7 +423,10 @@ void drawn(const Given& g, const std::string& mode, gpu::Device& device, Jobs& j
       job.sinks.push_back(std::make_shared<Stays>(device, format, window + 4, delivered));
     } else {
       media::LoopRawSinkOptions raw;
-      raw.format = format, raw.deliver = [&](U, std::span<const std::uint8_t>) { return delivered.tick(), true; };
+      raw.format = format, raw.deliver = [&, measured](U, std::span<const std::uint8_t> bytes) {
+        if (dump && measured) std::ofstream(dump, std::ios::binary | std::ios::app).write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+        return delivered.tick(), true;
+      };
       job.sinks.push_back(media::createLoopRawSink(raw, &why));
       require(job.sinks.back() != nullptr, why);
     }
@@ -513,6 +525,7 @@ int main(int argc, char** argv) try {
     if (device) return;
     gpu::DeviceOptions o;
     o.submissionTiming = true, o.timestampsPerList = 4096;
+    o.rays = true;  // where it has them, as the daemon's: without, a scene is drawn without its shadows
     if (const char* kept = std::getenv("PALLADION_STAGES_PIPELINES")) o.pipelineCache = kept;
     if (const char* adapter = std::getenv("PALLADION_GPU_ADAPTER")) o.adapter = adapter;
     std::string why;

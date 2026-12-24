@@ -17,6 +17,7 @@
 # Source, which neither walk paints. A snapshot holds no picture: the description's oracle alone holds the writer to one.
 # N1 D2 read (c12/n1-path-lanes): narrowed_path writes into a path it is given, whose vectors it empties first; what it
 # writes is the same.
+# C5 read: a 3D draw says that it is never opaque (glass), and an automatic fill its lean; writer.cpp says both alike.
 # C2 read (schema 50): a snapshot refuses a FieldPaint by name; the description's oracle alone holds the writer to one.
 # C3 (schema 50; N1's read of it is owed): the paint order is eval's one walk (paint_order.h), which the writer's full
 # walk calls too and its kept one is checked against; a paint step waits for the parents of the nodes its own may be
@@ -29,18 +30,26 @@
 # N1 D2 read (c12/n4-centred-steps): a frame's first step no longer stands at its start. What a frame has once (its 3D
 # draws, materials, cards and what the cards show) is written of its opening, evaluated apart where that differs
 # (worker.cpp State::open, varies.cpp opening_steps); each step's values, the origin and the exposure come from the steps.
-# C2 read (schema 53): a view's background is the fill colour of the node Composition.background_of names, as the frame's first
+# C4 read (schema 54): a draw's brightness beside its opacity (static_path.cpp, writer.cpp painted); the layers of
+# Node.world, whose instants, maps and order both writers take from cpp/eval/src/frame_layers.h, and what they show
+# (writer.cpp content_walk, world_layers, apart_draws). What a Seen or a PlaceIn read waits for: varies.cpp has both.
+# C2 read (schema 56): the box a re-based fill is cut and culled by reaches as far as its soft edge does (RebaseInput::soft,
+# which writer.cpp and view_forms.cpp give); a snapshot refuses an Edge and a gradient's grain by name.
+# C2 read (schema 57): a view's background is the fill colour of the node Composition.background_of names, as the frame's first
 # step has it, in writer.cpp's view too.
-# C2 read (schema 53, a node's own time): a trail and what holds over an interval go by the time of the node's domain
+# C2 read (schema 57, a node's own time): a trail and what holds over an interval go by the time of the node's domain
 # (static_path.cpp; varies.cpp and own_times.h ask it in that time); a trail that follows a node of another domain goes
 # by where this one sees that to be, a function of its own time, which the memo's key holds (run_geometry). A snapshot
 # takes a kernel's values and a lattice's from the scene its node sees, as the writer does (Impl::surface_values).
-# C2 read (schema 53): the frame's opening is a scene of its own, so its domains are worked out for it (static_path.cpp run_again;
+# C2 read (schema 57): the frame's opening is a scene of its own, so its domains are worked out for it (static_path.cpp run_again;
 # worker.cpp run_all); what a paint has of the scene outside its user's domain is no part of what its step follows
 # (PictureWaits, once own_time.cpp has been through them, which varies.cpp and still.cpp share).
-frame_snapshot.cpp	8be2ba18acf7074b8551329bd1498116
-static_path.cpp	73cb87c14f3812d0389d816882e54ce7
-read_dependencies	88555a6e1f2b6186be1a965f3ca0149b
+# C2 read (schema 57): how a layer is laid out is found at its own time (captures.cpp), and where a frame shows it, with the frame's
+# camera and what lies above it, at the frame's instant (frame_layers.cpp). A path's edge goes by its user's time as its
+# paints do (EdgePrep::seen_from: node_paints; presence.cpp, still.cpp and varies.cpp follow neither then).
+frame_snapshot.cpp	d9c7991372d3bd5f5209072155c1bc65
+static_path.cpp	56ca6e4f321018e3fa28370f102ba195
+read_dependencies	91141994ac665c0e703df85f0e8bd462
 # The 47th: the read graph and what varies are flat lists, with #811's gradient steps in them; what a step waits
 # for and which channels vary are the same.
 progress_clip_varies	cc6e7060033d0c08750a2305370c3f0d
@@ -54,7 +63,9 @@ facts_through_reads	96f52c4618a2869465d7f670be122c69
 # varies.cpp and still.cpp as a SoftPicture's.
 # C2 read (schema 50): a paint at rest waits for its net's corners, by the same way, and one of a switch whose alternates
 # paint unlike each other follows its geometry step, which follows its Choice (NodePrep::repaints).
-read_graph	3753c50ece11f78102790debf422d3eb
+# C2 read (schema 56): a path's edge waits for its Edge's numbers, its places and its stops (gradient_follows, still.cpp and
+# presence take the same through EdgePrep::each_value).
+read_graph	45c2987510eac4fbf0cc4892091623da
 point_frames	9627fd6f8811129b3784611e7effeac3
 subtree_box(EvaluatedScene)	1a33b383abfb847ead869417addcf422
 subtree_box(StepScene)	fb6c19dfc26c26fb87a05bdbcd939e1b

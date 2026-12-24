@@ -29,7 +29,7 @@
 
 namespace palladion::render::source::rate {
 
-inline constexpr std::uint32_t kRing = 16;  // frames a run keeps, as in the legacy program
+inline constexpr std::uint32_t kRing = 16;  // frames a run keeps
 inline constexpr std::uint32_t kLongEnds = 500;  // frames compared at each end of the long job
 
 // An encoder's surfaces without the encoder: each is let go as its frame is committed.
@@ -455,7 +455,8 @@ inline void run(gpu::Device& device, loop::EngineJob base, const std::shared_ptr
     std::vector<std::int64_t> frames(n);
     std::iota(frames.begin(), frames.end(), std::int64_t(start));
     return std::make_shared<PackageSource>(workers, std::move(frames), base.registry, base.preset, engine.residents(),
-        graph::TodayRoots{{surface ? graph::OutputKind::Surface : graph::OutputKind::Rgba8}, false, false, arm.ends_with("views2") || arm.ends_with("views2-"), arm.ends_with("lit")}, arm == "regions" ? ViewBounds::Swept : ViewBounds::Whole,
+        graph::TodayRoots{{surface ? graph::OutputKind::Surface : graph::OutputKind::Rgba8}, false, false, arm.ends_with("2") || arm.ends_with("views2-"), arm.ends_with("lit"),
+                          {arm.ends_with("given2") ? 1u : 0u, 1}}, arm == "regions" ? ViewBounds::Swept : ViewBounds::Whole,
         Positions::Frames);
   };
   {

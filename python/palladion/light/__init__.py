@@ -148,11 +148,8 @@ class Form:
             key = (id(at) if isinstance(at, Mobject) else tuple(map(fold, tuple(at)[:2])), radius, height)
             if key not in of:
                 of[key] = len(marks)
-                if isinstance(at, Mobject):  # where it now is, seen from the shape as that now lies
-                    x, y = (fold(v) for v in tuple(at.live.get_center())[:2])
-                    a, b, c, d, u, v = (node.read_world(k) for k in (0, 1, 4, 5, 12, 13))
-                    x, y, area = x - u, y - v, a * d - b * c
-                    marks.append(((d * x - c * y) / area, (a * y - b * x) / area, height * size, radius * size))
+                if isinstance(at, Mobject):
+                    marks.append((*_paint._seen(node, at), height * size, radius * size))
                 else:
                     x, y = key[0]
                     marks.append((inner[0] * x + inner[2] * y + inner[4], inner[1] * x + inner[3] * y + inner[5], height * size, radius * size))

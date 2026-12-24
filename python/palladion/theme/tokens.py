@@ -357,7 +357,7 @@ def settle(scene, compiler) -> None:
 def _settle_reads(scene, compiler) -> None:
     from palladion.core import Tracker
     from palladion import expr as X
-    from palladion.timeline.view import _replace_reads
+    from palladion.timeline.view import replace_reads
 
     writing, known = Writing(scene._tokens), {}
     if (trackers := writing.trackers()) and scene.timeline is not None:
@@ -374,7 +374,7 @@ def _settle_reads(scene, compiler) -> None:
         to = known[id(node)]
         return to if isinstance(to, Expr) else None if to is node else X.read(replace(e.owner, node=to))
 
-    _replace_reads(scene.core.root, leaf, numbers=True)
+    replace_reads(scene.core.root, leaf, numbers=True)
 
 
 def _without_spare(root) -> None:

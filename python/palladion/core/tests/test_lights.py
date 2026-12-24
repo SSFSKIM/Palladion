@@ -52,7 +52,7 @@ def constants(node) -> dict:
 
 def test_each_kind_is_written_with_what_it_states():
     sun, panel, sky, fill = (
-        Light(angular_size=0.0, casts_shadows=False), Light(kind="rectangle", size=(3, 2), two_sided=True),
+        Light(angular_size=0.0, casts_shadows=False), Light(kind="rectangle", size=(3, 2), two_sided=True, casts_shadows=True),
         Light(kind="sky", color=(0, 0, 1)), Light(kind="fill", color=(1, 1, 1)))
     panel.power = 1200
     got = written(surface(), sun, panel, sky, fill)
@@ -65,7 +65,16 @@ def test_each_kind_is_written_with_what_it_states():
     assert not d.Automatic()
 
 
-def test_what_is_not_stated_is_not_in_the_wire_and_reads_as_the_schemas_own():
+def test_a_lamp_casts_where_it_says_so_and_else_as_the_default_has_it(monkeypatch):
+    casts = lambda **kw: written(surface(), Light(**kw))[0][0].CastsShadows()
+    for kind in dict(kind="directional"), dict(kind="rectangle", size=(1, 1)):
+        for default in False, True:
+            monkeypatch.setattr(lighting, "DEFAULT_SHADOWS", default)
+            assert [casts(**kind), casts(**kind, casts_shadows=True), casts(**kind, casts_shadows=False)] == [default, True, False]
+
+
+def test_what_is_not_stated_is_not_in_the_wire_and_reads_as_the_schemas_own(monkeypatch):
+    monkeypatch.setattr(lighting, "DEFAULT_SHADOWS", True)  # the schema's own
     for kind in ("directional", "environment"):
         (t, _), = written(surface(), Light(kind=kind))
         assert not any(t._tab.Offset(at) for at in range(6, 22, 2))  # no field after the kind
@@ -82,7 +91,8 @@ def test_what_is_not_stated_is_not_in_the_wire_and_reads_as_the_schemas_own():
     (dict(kind="sky", two_sided=True), "of a rectangle light"), (dict(angular_size=4), "pi radians"),
     (dict(kind="fill", angular_size=0.1), "of a directional light"), (dict(horizon=(1, 1, 1)), "of a sky light"),
     (dict(kind="environment", ground=(1, 1, 1)), "of a sky light"),
-    (dict(kind="sky", casts_shadows=False), "of a directional or rectangle light")])
+    (dict(kind="sky", casts_shadows=False), "of a directional or rectangle light"),
+    (dict(kind="fill", casts_shadows=True), "of a directional or rectangle light")])
 def test_a_light_of_no_such_kind_or_with_anothers_member_is_refused(kw, what):
     with pytest.raises((TypeError, ValueError), match=what):
         Light(**kw)
@@ -270,24 +280,51 @@ def test_a_mirrored_lamp_shines_at_the_point_too():
 
 def test_a_fill_without_a_colour_reads_the_surfaces_by_their_area():
     red, white = surface(), surface()
-    red.base_color, white.base_color = (1, 0, 0), (1, 1, 1)
+    red.base_color, white.base_color = (1, 0.25, 0.25), (1, 1, 1)
     red.scale = 2.0  # four times the area
     ink = surface(domain="display")
     ((t, _),) = written(red, Group(white), ink, Light(kind="fill"))
     assert t.Automatic() and t.Area() == pytest.approx(5)
     c = t.MeanColor()
-    assert (c.X(), c.Y(), c.Z()) == pytest.approx((1, 0.2, 0.2))
+    assert (c.X(), c.Y(), c.Z()) == pytest.approx((1, 0.4, 0.4))
+    m = t.Middle()
+    assert (m.X(), m.Y(), m.Z(), t.Reach()) == pytest.approx((1, 1, 0, math.sqrt(2)))  # of the larger, which holds the other
     ((t, _),) = written(surface(), Light(kind="fill", color=(1, 1, 1)))
     assert not t.Automatic() and t.MeanColor() is None
 
 
-@pytest.mark.parametrize("share, want", [(0.0, (1, 0, 0)), (0.25, (0.75, 0.25, 0.25)), (1.0, (0, 1, 1)), (3.0, (0, 1, 1))])
+def test_metal_sends_nothing_on_evenly_and_dark_things_as_much_as_a_grey():
+    def mean(*nodes):
+        ((t, _),) = written(*nodes, Light(kind="fill"))
+        return t.MeanColor().X(), t.MeanColor().Y(), t.MeanColor().Z()
+
+    def made(color, metalness=0.0):
+        s = surface()
+        s.base_color, s.metalness = color, metalness
+        return s
+
+    assert mean(made((1, 1, 1), 1.0)) == (0, 0, 0)
+    assert mean(made((1, 1, 1), 0.25)) == pytest.approx((0.75,) * 3)
+    assert mean(made((0.8, 0.8, 0.8)), made((1, 0.7, 0.3), 1.0)) == pytest.approx((0.4,) * 3)
+    assert mean(made((0, 0, 0))) == pytest.approx((0.35,) * 3)
+    assert mean(made((0.1, 0.1, 0.1)), made((1, 0.7, 0.3), 1.0)) == pytest.approx((0.175,) * 3)
+
+
+@pytest.mark.parametrize("share, want", [(0.0, (1, 0.5, 0.5)), (0.25, (0.75, 0.625, 0.625)), (1.0, (0, 1, 1)), (3.0, (0, 1, 1))])
 def test_a_colour_by_value_counts_by_its_share(share, want):
     sheet = surface(color_by=ColorBy("z", (((0.0, 1.0, 1.0), 0.0), ((0.0, 1.0, 1.0), 1.0))))
-    sheet.base_color, sheet.color_by_share = (1, 0, 0), share
+    sheet.base_color, sheet.color_by_share = (1, 0.5, 0.5), share
     ((t, _),) = written(sheet, Light(kind="fill"))
     c = t.MeanColor()
     assert (c.X(), c.Y(), c.Z()) == pytest.approx(want)
+
+
+def test_a_colour_stated_past_its_range_sends_on_no_more_than_falls_on_it():
+    sheet = surface()
+    sheet.base_color = (60, 0.5, -0.1)
+    ((t, _),) = written(sheet, Light(kind="fill"))
+    c = t.MeanColor()
+    assert (c.X(), c.Y(), c.Z()) == (1, 0.5, 0)
 
 
 def test_a_frame_alone_reads_the_surfaces_of_the_whole_scene():

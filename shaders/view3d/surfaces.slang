@@ -22,6 +22,7 @@ struct Surface {
     float3 normal;  // the shading normal, both towards the camera, of unit length
     float2 place;   // of the point, in the pixel
     uint samples;   // which of the four are on it
+    uint seen;      // those whose places are on its plane: all of them, or the one where the point is
     bool lit;       // not one that has its light already (display-referred), which asks for none
     uint triangle;  // its number (shade.slang), at the point or at the first sample: with that, the draw
     uint index;     // in `rest`; kFirstSurface for a pixel's first
@@ -75,6 +76,7 @@ Surface unpackSurface(uint2 k, uint2 s, uint index) {
     [ForceUnroll] for (uint i = 0; i < 4; ++i)
         if (at != 0u ? i == at - 1u : (o.samples >> i & 1u) != 0u) sum += kSurfaceSamples[i];
     o.place = sum / float(at != 0u ? 1u : max(countbits(o.samples), 1u));
+    o.seen = at != 0u ? 1u << (at - 1u) : o.samples;
     o.triangle = s.y;
     o.index = index;
     return o;
@@ -96,5 +98,55 @@ float3 surfacePoint(SurfaceCamera* c, int2 p, Surface s) {
     const float3 aside = c->across * at.x + c->down * at.y;
     return c->origin + c->ahead * s.depth + aside * (c->perspective != 0.0 ? s.depth : 1.0);
 }
+
+// Where a surface's rays may start, from its point, in pixels: between the places of the pixel's samples that see it, and
+// no further. What lies past them may be behind another wall, or in it: where wall and ceiling meet a ray from there starts
+// outside of the room.
+struct Within {
+    float2 corner[4];  // the samples in their turn round the middle, 0 1 3 2; one that sees something else is its neighbour
+    float2 at(float2 pixel) {  // of a place in the pixel, from its middle
+        const float2 t = saturate(pixel + .5);
+        return lerp(lerp(corner[0], corner[1], t.x), lerp(corner[2], corner[3], t.x), t.y);
+    }
+};
+Within within(Surface s) {
+    Within o;
+    [ForceUnroll] for (uint k = 0; k < 4; ++k) {
+        const uint j = (s.seen >> k & 1u) != 0u ? k : (s.seen >> (k ^ 1u) & 1u) != 0u ? k ^ 1u : (s.seen >> (k ^ 2u) & 1u) != 0u ? k ^ 2u : k ^ 3u;
+        o.corner[k] = kSurfaceSamples[j] - s.place;
+    }
+    return o;
+}
+// From a point of a surface to `off` above its plane, towards the camera: `way` is the line of sight to it. Between the two
+// is nothing, since the point is seen; along the normal there may be another wall. A line that lies in the plane, nearly, is
+// left as `sides` leaves it.
+float3 lifted(float3 way, float3 flat, float off) {
+    const float3 back = -way / length(way);
+    const float up = dot(back, flat), by = off / max(up, .06);
+    return back * by + flat * max(off - by * up, 0.0);
+}
 // A pixel's side at the surface's distance.
 float surfacePixel(SurfaceCamera* c, Surface s) { return c->perspective != 0.0 ? c->pixel * s.depth : c->pixel; }
+
+// Whose draw a triangle is, however a kernel knows it.
+interface IDrawOf { uint draw(uint triangle); }
+struct ChunkDraws : IDrawOf {  // by view3d::chunk_draws' words
+    uint* chunks;
+    uint draw(uint triangle) { return chunks[1u + ((triangle - 1u) >> chunks[0])]; }
+}
+// Which of a pixel's surfaces in engine.surfaces.front a transparent fragment is on: one of `draw` that covers `samples`
+// there and is at `at` in the scene's space. False for a fragment behind another transparent surface at all its samples,
+// or as far behind one of its own draw that the light there may be another.
+bool frontSurface<D : IDrawOf>(Surfaces front, SurfaceCamera* camera, D draws, int2 p, uint draw, uint samples, float3 at, out Surface found) {
+    static const float kSame = 4.0;  // pixels off its plane: triangles within 1.5 of each other are one surface
+    found = {};
+    float best = kSame;
+    const uint count = surfaceCount(front, p);
+    for (uint k = 0; k < count; ++k) {
+        const Surface s = surfaceAt(front, p, k);
+        if ((s.samples & samples) == 0u || draws.draw(s.triangle) != draw) continue;
+        const float off = abs(dot(at - surfacePoint(camera, p, s), s.flat)) / surfacePixel(camera, s);
+        if (off < best) best = off, found = s;
+    }
+    return best < kSame;
+}

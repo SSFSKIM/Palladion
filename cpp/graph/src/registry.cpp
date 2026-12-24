@@ -86,6 +86,7 @@ class Item {
     for (std::size_t k = 0; k < f.components.size(); ++k)
       if (const std::string& by = f.components[k].defined_by; !by.empty()) u32(std::uint32_t(k)).text(by);
     if (f.names_inputs) u32(~0u).text("names inputs");
+    if (f.lies_as_inputs) u32(~0u).text("lies as inputs");
     return *this;
   }
   Item& raster(const Raster& r) {
@@ -456,6 +457,9 @@ void register_graph_tuning(Registry& r) {
   r.add_tuning({"no_reuse", constant(0), {0, 1}});
   r.add_tuning({"stream_steps", constant(0), {0, 1}});
   r.add_tuning({"timed", constant(0), {0, 1}});
+  // L4: the scratch that works ordered abreast (Fragment::abreast) may hold together; 0 orders none so. Of a step of 2D
+  // drawing it is 1 to 10 MB, and where it is much more the waits that are saved are little beside the work.
+  r.add_tuning({"abreast_bytes", constant(std::uint64_t(64) << 20), {0, std::uint64_t(1) << 20, std::uint64_t(64) << 20}});
   r.add_tuning({"lists_per_frame", constant(1), {1, 2, 3, 4}});
   r.add_tuning({"slot_bytes_limit", [](const gpu::DeviceFacts& f, gpu::DeviceClass) { return f.limits.maxSlotBytes; },
                 {std::uint64_t(1) << 16, std::uint64_t(1) << 20, std::uint64_t(1) << 24}});

@@ -47,7 +47,10 @@
 //    encoder, which is why passes that alternate render and compute cost more barriers on Metal than on Vulkan.
 //  - Inside a graph, by the obligation model cpp/rhi reached at K2.d: a declared write adds to a slot's obligations
 //    and never replaces them; a read needs the writes not yet made visible to its stages; a write needs every earlier
-//    write and read; completion never makes a write visible to a later reader. The result is a function of the graph's
+//    write and read; completion never makes a write visible to a later reader. A barrier is over all memory, so a
+//    use has none of its own where one recorded since the slot was last used (on Metal, in the same encoder) already
+//    does what it needs, but for a copy or a fill on Vulkan: chains whose passes are recorded side by side (the first of each, then the second of each)
+//    wait once for all. The result is a function of the graph's
 //    shape (shapeOf) and the device's class, memoised by them: a graph of a shape seen before costs one lookup.
 //  - Across graphs, each by one rule:
 //    - a frame-local slot that is not carried: nothing (its memory is its own, and what used it before has completed);
@@ -160,7 +163,22 @@ struct DeviceOptions {
     //    discarding target Write: a compute pass that writes part of a storage texture is not caught.
     bool poison = false;
     uint32_t poisonPattern = 0xDEADBEEFu;
-    // Guard: on a CPU Vulkan driver every slot and range is host memory with an unreadable page on each side (M4).
+    // Guard: a shader's access past the end of what it was given is an error, with the address and the shader's place,
+    // and the access is not made. The layer reads its reports once the work has run, so the error counts against every
+    // submission in flight then: keep one in flight to find whose it was. Each byte slot, stream region, resident range
+    // and product component is a buffer of its own and of its exact size, with a gap after it, and the validation layer
+    // checks every address a shader reads, writes or does an atomic at against the buffers there are. For tests: a
+    // submission takes from twice to a hundred times as long, and what is placed in a frame's memory keeps a buffer
+    // beside it until the frame finishes, which no budget counts. Vulkan alone, with `validation` on and a layer that has
+    // the checks (src/guard_layer.h); any other device asked for it does not open. On a GPU the layer keeps 512 files open
+    // for a device: the device raises the process's soft limit on open files for them, and does not open where the hard
+    // one is too low. Not seen:
+    //  - an access that lands in another live buffer: a wrong offset inside the range, one far enough past the end (the
+    //    gap is 64 KiB) or before the start, or another slot's address;
+    //  - a slot used in its frame after its last pass: its buffer lives until the frame finishes, though its place in the
+    //    frame's memory is another's by then;
+    //  - textures, whose access is by index, and samplers;
+    //  - an exportable surface's plane past its end, where its memory has no gap.
     bool guard = false;
     // Acceleration structures and ray queries (Rays, below): asked for at open, since a device opened for them enables
     // more of its driver. DeviceFacts::rays says whether it has them; one that has not opens all the same, and refuses
@@ -692,12 +710,26 @@ public:
     virtual TableIndex index() const = 0;  // a table entry's index once published (kNoTableIndex before, or for bytes)
     // A texture's DescriptorHandle, as Pin::handle gives it, from its allocation on (0 for bytes and where refused). For
     // an owner that writes a recording's stream before it records: what reads the handle there reads it under a pin the
-    // same recording takes.
+    // same recording takes, of the range or of a group that names it. Once the last holder of a texture has gone, its
+    // handle may be another's.
     virtual uint64_t handle() const = 0;
+    // Likewise the address of a range of bytes, as Pin::address gives it (0 for a texture and where refused).
+    virtual uint64_t address() const = 0;
     // A mapped write is complete: Allocated -> Published.
     virtual bool publish() = 0;
-    // The owner is done with it: no new pin; its memory goes when the last pin is released.
+    // The owner is done with it: no new pin; its memory and its charge go when the last pin is released and no handle of
+    // its owner's or of a ResidentGroup that names it is left.
     virtual void retire() = 0;
+};
+
+// Resident ranges of one device, of bytes or textures, one at least, that recordings pin together (Device::group), in an
+// order that never changes. It holds them as an owner's handles do: a range retired keeps its memory and its charge while a group names it,
+// though no pin of it is taken again, and one whose owner dropped every handle without retiring it can still be pinned
+// through the group. So whoever retires a range lets go of the groups that name it.
+class ResidentGroup {
+public:
+    virtual ~ResidentGroup() = default;
+    virtual uint32_t size() const = 0;
 };
 
 // Mapped staging memory for one resident range's copy. Empty bytes(): refused (refused()), and the range stays as it
@@ -1930,6 +1962,13 @@ public:
     // Pins a resident range this recording's passes read, and returns its address and handle. A pin of a range that
     // is not Uploading or Published is refused: the recording becomes Refused at once, naming the range.
     virtual Pin pin(const std::shared_ptr<ResidentRange>&) = 0;
+    // The same of every range of a group, at once, and returns in its order what a shader reads each by, a texture's handle
+    // or the address of bytes: the group's own and valid as long as it is; none where one of them would be refused, which
+    // it names. Those are good for this recording alone, as a Pin's are. Its cost does not grow with the group while
+    // no range of the device has been retired since every one of the group was last found Published, and a recording keeps
+    // a group once, however many of its passes pin it. It gives no Pin: a pass that asks for one, for an indexed draw or a
+    // build, pins the range by itself.
+    virtual std::span<const uint64_t> pin(const std::shared_ptr<ResidentGroup>&) = 0;
     // Called at the completion of each submitted segment, in segment order, on the completion thread. The segment is
     // settled when it returns, not before: a graph that carries a Readback slot this segment last wrote, and writes it,
     // is not submitted from inside the hook (nor by a thread the hook hands it to before returning) but after the hook
@@ -2233,6 +2272,9 @@ public:
                                                     ResidentUsage usage) = 0;
     virtual std::shared_ptr<ResidentRange> allocateTexture(Budget&, const TextureDesc&, std::string label,
                                                            Lineage retryOf = {}) = 0;
+    // A group of ranges of this device, of bytes and textures alike, each of which was given its memory; one may come more
+    // than once. Null, with why, for anything else.
+    virtual std::shared_ptr<ResidentGroup> group(std::span<const std::shared_ptr<ResidentRange>>, std::string* why = nullptr) = 0;
     // Mapped staging memory for a range's copy (counted against the resident budget until the copy completes). A
     // texture's: its levels from the largest, each its layers, rows from the top without padding (textureBytes).
     virtual std::unique_ptr<Staged> stage(const std::shared_ptr<ResidentRange>&, Lineage retryOf = {}) = 0;
