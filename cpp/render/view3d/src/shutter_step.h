@@ -18,20 +18,15 @@ using U = std::uint32_t;
 using Address = std::uint64_t;
 
 inline constexpr U kViews = 2;
-inline constexpr U kTile = 16, kMost = 8, kGiven = 64, kKinds = 5, kLists = 2 * 2;  // lists a tile: of layer and view, near and far
+inline constexpr U kTile = 16, kMost = 8, kGiven = 64, kLists = 2 * 2;  // lists a tile: of layer and view, near and far
 // MotionLists: `kLists` lists a tile, then `kOwn` lists of a tile's own.
 inline constexpr Address kOwn = 2 * kViews;
-inline constexpr U kGeneral = 2, kGlass = 3;  // the kinds of tile that search
 inline constexpr Address kList = 8 + 4 * kMost;
 inline constexpr U kOverlays = 8;  // the most that a shutter has
 constexpr bool overlays_fit(std::size_t n) { return n < 3 || n == 4 || n == kOverlays; }
 // Two: the frame is described at its views' own instants (scene/moments.h).
 constexpr bool steps_fit(U n) { return n == 2 || (n && n % 4 == 0); }
 inline constexpr Address kOverlayRef = 16;
-// The picture's kernels, twice, for tiles with an overlay and without: a kind's, and one for what one view is enough for.
-inline constexpr const char* kPictures[] = {"csStill", "csPlain", "csGeneral", "csGlass", "csPlainGlass", "csAlong"};
-inline constexpr U kShades = std::size(kPictures), kAlong = 5;
-inline bool has_kernel(U picture, bool glass) { return glass || picture < kGlass || picture == kAlong; }
 inline constexpr Address kRefsEnd = kOverlays * kOverlayRef + 16;  // after the views': the overlays, then the filter between texels
 struct Params {
   U width, height, tiles_across, tiles_down;
@@ -40,10 +35,11 @@ struct Params {
   float close, far;
   float range[2];
   float depth[4];
+  float time[2][4];
 };
-static_assert(sizeof(Params) == 80);
+static_assert(sizeof(Params) == 112);
 struct Push {
-  Address tables = 0, params = 0, views = 0, own = 0, counts = 0, over = 0, given = 0, lists = 0, kinds = 0, overlay = 0, queue = 0;
+  Address tables = 0, params = 0, views = 0, counts = 0, over = 0, given = 0, lists = 0, kinds = 0, overlay = 0, queue = 0;
   U flags = 0, which = 0;
   Address overlays = 0, varied = 0;
   Address picture = 0;

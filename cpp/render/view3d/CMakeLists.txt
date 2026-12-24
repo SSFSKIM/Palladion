@@ -11,7 +11,7 @@ pld_test(pld_view3d_prepare_test SOURCES tests/prepare_test.cpp DEPS pld_view3d_
 pld_test(pld_view3d_lights_test SOURCES tests/lights_test.cpp DEPS pld_view3d_prepare pld_render_tier1)
 target_include_directories(pld_view3d_lights_test PRIVATE ../tier1/src)
 
-pld_library(pld_view3d SOURCES src/view.cpp src/shutter.cpp src/shutter_motion.cpp src/shutter_glass.cpp src/shutter_lookup.cpp src/surfaces.cpp src/lit.cpp src/images_step.cpp src/takes.cpp src/card_pictures.cpp PUBLIC_DEPS pld_motion_composite pld_view3d_prepare pld_view3d_mesh pld_coverage2d_node
+pld_library(pld_view3d SOURCES src/view.cpp src/shutter.cpp src/shutter_motion.cpp src/shutter_glass.cpp src/shutter_lookup.cpp src/tile_step.cpp src/surfaces.cpp src/lit.cpp src/images_step.cpp src/takes.cpp src/card_pictures.cpp PUBLIC_DEPS pld_motion_composite pld_view3d_prepare pld_view3d_mesh pld_coverage2d_node
   DEPS pld_view3d_shaders pld_view3d_exact_shaders pld_shutter_shaders pld_light pld_render_pictures)
 pld_test(pld_view3d_record_test SOURCES tests/record_test.cpp DEPS pld_view3d pld_perf_w3d pld_gpu_trace)
 
@@ -69,5 +69,8 @@ add_test(NAME pld_view3d_check_script_test COMMAND bash "${CMAKE_CURRENT_SOURCE_
 add_test(NAME pld_view3d_trace_test COMMAND pld-view3d-pixels
   "--gtest_filter=ViewControlTrace.*" --gtest_fail_if_no_test_selected)
 
+# The sorted tiles of a blurred frame, by the text of their kernels.
+pld_test(pld_view3d_tile_class_test SOURCES tests/tile_class_test.cpp DEPS pld_view3d)
+target_include_directories(pld_view3d_tile_class_test PRIVATE "${CMAKE_SOURCE_DIR}/shaders/regions" "${CMAKE_SOURCE_DIR}/shaders/common")
 pld_test(pld_view3d_tail_test SOURCES tests/tail_test.cpp)
 target_include_directories(pld_view3d_tail_test PRIVATE "${CMAKE_SOURCE_DIR}/shaders/view3d")

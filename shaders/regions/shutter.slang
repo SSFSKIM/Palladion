@@ -1,24 +1,12 @@
 // Motion blur from two views of a frame: each pixel's light at several instants of the shutter is looked up in the view
 // nearest in time, at the place the surface seen there comes from (perf/tools/motionblur/motion_blur.cpp has the method,
 // and its names are used here). The views have a margin round the picture, for what comes in during the shutter: all
-// places and tiles are a view's, and only the picture and the overlay are without it. Reads through the hardware's filter
-// would save 8% of Classroom 90 at 4K on L4 (tried: at most 0.4 codes away); the layer has no samplers, and this is not
-// worth them.
+// places and tiles are a view's, and only the picture and the overlay are without it.
 //
 //   csRefs    stores one view's textures where the later kernels find them (a push cannot hold two views')
-//   csSweep   gives the distinct motions of a tile's own pixels, which view3d/motion.slang listed, to the tiles they reach
-//   csClear, csAgain   for the tiles that more reach than fit: all of them once more, into a table where the longest wins a
-//             place, then the later tile, so that what is kept does not depend on the order in which they arrive
-//   csLists   the distinct ones of those a tile was given
-//   csNeed    before the second view is drawn: which tiles the first one is enough for through the whole shutter, since nothing
-//             there moves or all of it moves alike, and which tiles of the second view the others will read
-//   csKinds   sorts the tiles: nothing moves, all of it alike, several motions, those with a transparent layer, those with one
-//             that moves as all else does
-//   csSplit   the tiles of each kind again, those that no overlay has anything in apart, and of the plain ones those that one
-//             view is enough for
-//   csAlong   the picture of those: no moments, but one read for each column of texels that the way crosses
-//   csStill, csPlain, csGeneral, csGlass, csPlainGlass   the picture, tone-mapped. With BARE they have no code for an overlay:
-//             only having it makes a kernel 1.4 to 1.9 times slower where there is none (measured on L4)
+//   csStill, csAlong, csAlongGlass, csPlain, csGeneral, csGlass   the picture, tone-mapped: a kernel for each kind of tile
+//             (tile_class.slang), from the lists that shutter_tiles.slang's kernels have made. csAlong has no moments, but one read
+//             for each column of texels that the way crosses. With BARE they have no code for an overlay
 //   csOver, csOverGlass   the pixels under an overlay that is another one at another step: each step's over its own light
 //   csSearch, csCount, csOpen   (MOTION, engine.shutter.motion's and engine.shutter.need's) which tiles want what lies under the nearest surfaces, before
 //             any light is asked for, and their list
@@ -30,10 +18,11 @@
 #endif
 #include "compose_step.slang"
 #include "../common/palladion/msaa.slang"
-#include "distinct.slang"
+#include "shutter_push.slang"
+#include "tile_class.slang"
+#include "../common/palladion/tile_list.slang"
 #include "../view3d/glass_samples.slang"
 
-static const uint kTile = 16u, kGiven = 64u, kKinds = 5u, kQueueHead = 4u * kKinds;
 static const float kStill = 0.02;  // px
 
 #ifdef GIVEN
@@ -81,35 +70,19 @@ struct ViewRef {
     DescriptorHandle<Texture2D<float4>> sharpS;
 };
 #endif
-struct Params {
-    uint2 size, tiles;  // of a view, its margin included
-    float apart, tolerance;
-    uint most, least;
-    uint views, glass;
-    uint fits;    // of the motions that reach a tile: at most kGiven, fewer in a test
-    uint margin;  // px on each side, in whole tiles
-    float close;  // px between a view's instants where they are few
-    float far;    // what makes a kept depth (view3d/draw_code.slang) of the first view one over the distance, times something
-    float range[2];   // with given views: draw_code.slang's, of each
-    float4 depth;     // and what makes its raster's depth of a distance (view3d::raster_depth)
-};
-// An overlay of one step (overlay_record.slang), or nulls.
-struct OverlayRef { uint4* pixels; uint4* tiles; };
 struct LookupPush {
     float* tables;
     Params* p;
     ViewRef* views;
-    List* own;      // [layer][view][tile]
-    uint* counts;   // [layer][view][near, far][tile]
-    uint* over;     // csClear's and csAgain's arguments, of one view: no groups while every tile's motions fit; where the picture is
-                    // written, a tiled overlay's tiles (overlay_record.slang)
-    uint* given;    // the same with kGiven each
-    List* lists;    // the same
+    uint* counts;   // the hidden pixels (list()); csCount's sums
+    uint* over;     // a tiled overlay's tiles (overlay_record.slang)
+    uint* given;    // the tiles where what lies under the nearest surfaces is drawn: a draw's four words, a dispatch's, the tiles (x | y << 16)
+    List* lists;    // [layer][view][near, far][tile]
     uint* kinds;    // [tile]
     uint4* overlay; // the shutter's one overlay, or null; with several, `overlays`
-    uint* queue;    // four words of arguments for each kind, then its tiles
+    uint* queue;    // the tiles by what draws them: tile_list.slang's
     uint flags;
-    uint which;     // the lists' kernels: layer * 2 + view; csSearch's: the kind of tile
+    uint which;     // the list (listOf)
     OverlayRef* overlays;
     uint* varied;   // the pixels where the steps' overlays differ, as the hidden ones are listed
     DescriptorHandle<RWTexture2D<float4>> picture;
@@ -150,302 +123,11 @@ void csOverlays() {
 uint tileCount() { return g.p->tiles.x * g.p->tiles.y; }
 uint slotOf(uint view, uint layer, uint whole, uint tile) { return ((layer * 2u + view) * 2u + whole) * tileCount() + tile; }
 
-// A tile's word, beside csKinds' codes: that the transparent layer reaches it; and csNeed's: the first view is enough, and
-// shows all of it moving alike, or nothing that moves; the second one is drawn there.
-static const uint kSees = 1u << 20u, kOne = 1u << 21u, kHeld = 1u << 22u, kSecond = 1u << 23u;
-
-// Motions that count as one mostly share a place.
-uint placeOf(uint v) {
-    const int2 cell = int2(floor(unpacked(v) / max(g.p->tolerance, 0.25)));
-    const uint h = uint(cell.x) * 0x9e3779b1u ^ uint(cell.y) * 0x85ebca77u;
-    return (h ^ h >> 15u) % kGiven;
-}
-// Its length in px, then its place in its tile's list: 2^20 hold an 8K picture's tiles, kMost each. Never zero.
-uint keyOf(uint v, uint tile, uint m) { return (min(uint(length(unpacked(v))), 4094u) << 20u | tile * kMost + m) + 1u; }
-void sweep<let again : bool>(uint3 id) {
-    if (!again && id.x == 0u) {
-        g.over[1] = 1u;
-        g.over[2] = 1u;
-    }
-    const uint2 tiles = g.p->tiles;
-    const uint tile = id.x, count = tiles.x * tiles.y;
-    if (tile >= count) return;
-    const uint view = g.which % 2u, layer = g.which / 2u;
-    const float4 time = g.views[view].time;
-    const List own = g.own[g.which * count + tile];
-    const float2 at = float2(tile % tiles.x, tile / tiles.x);
-    for (uint whole = 0; whole < 2u; ++whole) {
-        const float f0 = ((whole != 0u ? 0.0 : time.y) - time.x) / (time.z - time.y);
-        const float f1 = ((whole != 0u ? 1.0 : time.z) - time.x) / (time.z - time.y);
-        for (uint m = 0; m < min(own.n & 0xffu, kMost); ++m) {
-            const float2 d = unpacked(own.v[m]) / float(kTile);
-            const int steps = 1 + int(min((f1 - f0) * max(abs(d.x), abs(d.y)), 500.0));
-            int last = -1;
-            for (int i = 0; i <= steps; ++i) {
-                const float2 p = at + d * (f0 + (f1 - f0) * float(i) / float(steps));
-                const int2 lo = int2(floor(p + 0.01)), hi = int2(floor(p + 0.99));
-                for (int y = lo.y; y <= hi.y; ++y)
-                    for (int x = lo.x; x <= hi.x; ++x) {
-                        const int u = y * int(tiles.x) + x;
-                        if (any(int2(x, y) < 0) || any(int2(x, y) >= int2(tiles)) || u == last) continue;
-                        last = u;
-                        const uint slot = slotOf(view, layer, whole, uint(u));
-                        if (again) {
-                            if (g.counts[slot] > g.p->fits) InterlockedMax(g.given[slot * kGiven + placeOf(own.v[m])], keyOf(own.v[m], tile, m));
-                            continue;
-                        }
-                        uint place;
-                        InterlockedAdd(g.counts[slot], 1u, place);
-                        if (place < g.p->fits) g.given[slot * kGiven + place] = own.v[m];
-                        else InterlockedMax(g.over[0], (count + 63u) / 64u);
-                        // Whether the transparent layer reaches a tile at all is kept beside the shutter's list.
-                        if (whole != 0u && (own.n >> 31u) != 0u) InterlockedOr(g.kinds[u], kSees);
-                    }
-            }
-        }
-    }
-}
-
-[shader("compute")]
-[numthreads(64, 1, 1)]
-void csSweep(uint3 id : SV_DispatchThreadID) { sweep<false>(id); }
-[shader("compute")]
-[numthreads(64, 1, 1)]
-void csAgain(uint3 id : SV_DispatchThreadID) { sweep<true>(id); }
-[shader("compute")]
-[numthreads(64, 1, 1)]
-void csClear(uint3 id : SV_DispatchThreadID) {
-    if (id.x >= tileCount()) return;
-    for (uint whole = 0; whole < 2u; ++whole) {
-        const uint slot = slotOf(g.which % 2u, g.which / 2u, whole, id.x);
-        if (g.counts[slot] > g.p->fits)
-            for (uint i = 0; i < kGiven; ++i) g.given[slot * kGiven + i] = 0u;
-    }
-}
-
-// One thread a list: most lists are given one motion or none, and few have many, so a group of threads for each would mostly
-// wait. What it takes: the longest, then each time the one farthest from those taken; of equal ones the largest code, so the
-// order in which they arrived does not matter (distinct.slang's rule).
-uint givenTo(uint slot, uint i, uint n) {  // ~0u: none (no two halves are that)
-    const uint at = g.given[slot * kGiven + i];
-    if (n <= g.p->fits) return at;
-    if (at == 0u) return ~0u;
-    const uint from = (at - 1u) & 0xfffffu;
-    return g.own[g.which * tileCount() + from / kMost].v[from % kMost];
-}
-[shader("compute")]
-[numthreads(64, 1, 1)]
-void csLists(uint3 id : SV_DispatchThreadID) {
-    const uint tile = id.x % tileCount(), whole = id.x / tileCount();
-    if (whole > 1u) return;
-    const uint slot = slotOf(g.which % 2u, g.which / 2u, whole, tile), n = g.counts[slot];
-    // The second view's lists are asked only where that is read.
-    const bool asked = g.which % 2u == 0u || (g.kinds[tile] & (kOne | kHeld)) == 0u;
-    if (n < 2u || !asked) {
-        const uint only = g.given[slot * kGiven];
-        g.lists[slot].n = asked ? n : 0u;
-        g.lists[slot].longest = asked && n != 0u ? length(unpacked(only)) : 0.0;
-        g.lists[slot].v[0] = only;
-        return;
-    }
-    const uint count = n > g.p->fits ? kGiven : n;
-    uint taken[kMost], have = 0u;
-    for (; have < g.p->most; ++have) {
-        float best = -1.0;
-        uint code = 0u;
-        for (uint i = 0; i < count; ++i) {
-            const uint one = givenTo(slot, i, n);
-            if (one == ~0u) continue;
-            const float2 v = unpacked(one);
-            float value = have == 0u ? length(v) : 1e30;
-            for (uint k = 0; k < have; ++k) value = min(value, between(v, unpacked(taken[k])));
-            if (value > best || (value == best && one > code)) best = value, code = one;
-        }
-        if (have == 0u) g.lists[slot].longest = best;
-        else if (best <= g.p->tolerance) break;
-        taken[have] = code;
-        g.lists[slot].v[have] = code;
-    }
-    g.lists[slot].n = have;
-}
-
-// ---------------------------------------------------------------- the kinds of tile
-// Whether every surface that a tile's reads can meet has the one motion it lists. A tile that a moving object fills lists
-// that alone, since a neighbour that stands still never reaches it, and yet its reads run past the object.
-bool alike(uint view, uint layer, uint tile) {
-    const List near = g.lists[slotOf(view, layer, 0, tile)];
-    if (near.n != 1u) return false;
-    const float4 time = g.views[view].time;
-    const float2 v = unpacked(near.v[0]);
-    const uint2 tiles = g.p->tiles;
-    const float2 at = float2(tile % tiles.x, tile / tiles.x), d = -v / float(kTile);
-    const float f0 = (time.y - time.x) / (time.z - time.y), f1 = (time.z - time.x) / (time.z - time.y);
-    const int steps = 1 + int(min((f1 - f0) * max(abs(d.x), abs(d.y)), 500.0));
-    for (int i = 0; i <= steps; ++i) {
-        const float2 p = at + d * (f0 + (f1 - f0) * float(i) / float(steps));
-        const int2 lo = max(int2(floor(p + 0.01)), int2(0)), hi = min(int2(floor(p + 0.99)), int2(tiles) - 1);
-        for (int y = lo.y; y <= hi.y; ++y)
-            for (int x = lo.x; x <= hi.x; ++x) {
-                const uint from = (layer * 2u + view) * tileCount() + uint(y) * tiles.x + uint(x);
-                const uint n = min(g.own[from].n & 0xffu, kMost);
-                for (uint m = 0; m < n; ++m)
-                    if (between(unpacked(g.own[from].v[m]), v) > g.p->tolerance) return false;
-            }
-    }
-    return true;
-}
-
-// ---------------------------------------------------------------- where the first view is enough
-// A tile of the picture whose reads at every moment of the shutter meet nothing in the first view that moves by more than
-// kHolds px is copied from there, and one where all they meet has one motion, to kAlike px, is looked up in it alone. (As a
-// tile that lists one motion mostly is in both: g.p->tolerance is of half the shutter, and these are of all of it.) The
-// others read the second view as well, and the tiles of it that they can reach are drawn.
-static const float kHolds = 0.125, kAlike = 1.0;
-struct Met { float2 low, high; float most; bool out; };
-// How far a surface with the motion `v` of a view, at `time` as ViewRef has it, goes from there: the tiles that show it at some time are visited, those
-// within `more` px as well.
-interface IVisit { [mutating] void at(uint2 tile); [mutating] void beyond(); }
-void along<V : IVisit>(float3 time, uint tile, float2 v, float more, inout V visit) {
-    const uint2 tiles = g.p->tiles;
-    const float2 at = float2(tile % tiles.x, tile / tiles.x), d = -v / float(kTile);
-    const float f0 = -time.x / (time.z - time.y), f1 = (1.0 - time.x) / (time.z - time.y), wide = more / float(kTile);
-    const int steps = 1 + int(min((f1 - f0) * max(abs(d.x), abs(d.y)), 500.0));
-    for (int i = 0; i <= steps; ++i) {
-        const float2 p = at + d * (f0 + (f1 - f0) * float(i) / float(steps));
-        const int2 lo = int2(floor(p + 0.01 - wide)), hi = int2(floor(p + 0.99 + wide));
-        if (any(lo < 0) || any(hi >= int2(tiles))) visit.beyond();
-        const int2 a = max(lo, int2(0)), b = min(hi, int2(tiles) - 1);
-        for (int y = a.y; y <= b.y; ++y)
-            for (int x = a.x; x <= b.x; ++x) visit.at(uint2(x, y));
-    }
-}
-struct Meeting : IVisit {
-    Met met;
-    uint layer;
-    [mutating] void with(float2 v) {
-        met.low = min(met.low, v);
-        met.high = max(met.high, v);
-        met.most = max(met.most, length(v));
-    }
-    [mutating] void at(uint2 tile) {
-        const List own = g.own[layer * 2u * tileCount() + tile.y * g.p->tiles.x + tile.x];
-        for (uint m = 0; m < min(own.n & 0xffu, kMost); ++m) with(unpacked(own.v[m]));
-    }
-    [mutating] void beyond() { met.out = true; }
-};
-struct Opening : IVisit {
-    uint* to;  // a draw's four words, a dispatch's, the tiles
-    [mutating] void at(uint2 tile) {
-        const uint t = tile.y * g.p->tiles.x + tile.x;
-        uint had = g.kinds[t], n;
-        if ((had & kSecond) != 0u) return;
-        InterlockedOr(g.kinds[t], kSecond, had);
-        if ((had & kSecond) != 0u) return;
-        InterlockedAdd(to[1], 1u, n);
-        InterlockedAdd(to[4], 1u);
-#ifdef GIVEN
-        to[8u + n] = tile.x | tile.y << 16u;
-#else
-        to[8u + n] = t;
-#endif
-    }
-    [mutating] void beyond() {}
-};
-bool ofPicture(uint tile) {
-    const int2 lo = int2(tile % g.p->tiles.x, tile / g.p->tiles.x) * int(kTile), margin = int2(g.p->margin);
-    return all(lo + int(kTile) > margin) && all(lo < int2(g.p->size) - margin);
-}
-[shader("compute")]
-[numthreads(64, 1, 1)]
-void csNeed(uint3 id : SV_DispatchThreadID) {
-    const uint tile = id.x;
-    if (tile == 0u) {  // the rest of the list's head is zero
-        g.given[0] = 6u;
-        g.given[5] = 1u;
-        g.given[6] = 1u;
-    }
-    if (tile >= tileCount() || !ofPicture(tile)) return;
-    const uint layers = (g.kinds[tile] & kSees) != 0u ? 2u : 1u;
-    const float3 time = g.views[0].time.xyz;  // the second view stands as far from the shutter's end as this one from its start
-    Meeting meet;
-    meet.met = {float2(1e30), float2(-1e30), 0.0, false};
-    for (uint layer = 0; layer < layers; ++layer) {
-        meet.layer = layer;
-        const List all = g.lists[slotOf(0, layer, 1, tile)];
-        for (uint m = 0; m < min(all.n & 0xffu, kMost); ++m) {
-            meet.with(unpacked(all.v[m]));
-            along(time, tile, unpacked(all.v[m]), 0.0, meet);
-        }
-    }
-    // A view's motions are over half the shutter.
-    if (2.0 * meet.met.most < kHolds) InterlockedOr(g.kinds[tile], kHeld);
-    else if (!meet.met.out && 2.0 * distance(meet.met.low, meet.met.high) < kAlike) InterlockedOr(g.kinds[tile], kOne);
-    else {
-        Opening open = {g.given};
-        for (uint layer = 0; layer < layers; ++layer) {
-            const List all = g.lists[slotOf(0, layer, 1, tile)];
-            for (uint m = 0; m < min(all.n & 0xffu, kMost); ++m) along(1.0 - time.xzy, tile, unpacked(all.v[m]), g.p->tolerance + 2.0, open);
-        }
-    }
-}
-static const uint STILL = 0u, PLAIN = 1u, GENERAL = 2u, GLASS = 3u, PLAIN_GLASS = 4u;
-// The instants lie `apart` px from each other, and closer where they are few, down to a px of a 1080p picture.
-uint instantsOver(float way, uint least) { return max(uint(ceil(way / g.p->apart)), min(uint(ceil(way / g.p->close)), least)); }
-void enqueue(uint tile, uint kind, uint code) {
-    g.kinds[tile] = code;
-    uint at;
-    InterlockedAdd(g.queue[4u * kind], 1u, at);
-    g.queue[kQueueHead + kind * tileCount() + at] = tile;
-}
-[shader("compute")]
-[numthreads(64, 1, 1)]
-void csKinds(uint3 id : SV_DispatchThreadID) {
-    const uint tile = id.x;
-    if (tile == 0u)
-        for (uint k = 0; k < kKinds; ++k) { g.queue[4u * k + 1u] = 1u; g.queue[4u * k + 2u] = 1u; }
-    if (tile >= tileCount()) return;
-    if (!ofPicture(tile)) return;
-    const int2 lo = int2(tile % g.p->tiles.x, tile / g.p->tiles.x) * int(kTile), hi = lo + int(kTile);
-    const uint had = g.kinds[tile];
-    const bool see = (had & kSees) != 0u;
-    if ((had & (kOne | kHeld)) != 0u) {
-        uint kind = STILL, code = had & (kSees | kOne | kHeld | kSecond);
-        if ((had & kOne) != 0u) {
-            kind = see ? PLAIN_GLASS : PLAIN;
-            float longest = g.lists[slotOf(0, 0, 1, tile)].longest;
-            if (see) longest = max(longest, g.lists[slotOf(0, 1, 1, tile)].longest);
-            code |= clamp(instantsOver(2.0 * longest, 2u * g.p->least), 1u, 255u) | 3u << 16u;
-        }
-        enqueue(tile, kind, code);
-        return;
-    }
-    float longest[2] = {0.0, 0.0};
-    for (uint k = 0; k < g.p->views; ++k) {
-        longest[k] = g.lists[slotOf(k, 0, 0, tile)].longest;
-        if (see) longest[k] = max(longest[k], g.lists[slotOf(k, 1, 0, tile)].longest);
-    }
-    // Where nothing moves the picture is the first view's, so that a held shot stays as it is when something elsewhere
-    // begins to move.
-    const bool still = max(longest[0], longest[1]) < kStill;
-    uint code = had & (kSees | kSecond);
-    bool plain = !see;
-    for (uint k = 0; k < g.p->views && !still; ++k) {
-        if (alike(k, 0, tile)) code |= 1u << (16u + 2u * k);
-        else plain = false;
-        if (see && alike(k, 1, tile)) code |= 2u << (16u + 2u * k);
-        const float4 time = g.views[k].time;
-        const float reach = longest[k] * max(time.x - time.y, time.z - time.x) / (time.z - time.y) + 1.0;
-        if (any(float2(lo) < reach) || any(float2(hi) + reach > float2(g.p->size))) plain = false;
-        code |= clamp(instantsOver(longest[k], g.p->least), 1u, 255u) << (8u * k);
-    }
-    enqueue(tile, still && !see ? STILL : plain ? PLAIN : see ? GLASS : GENERAL, code);
-}
-
 // ---------------------------------------------------------------- the layer under the nearest surfaces
 // Where neither view shows what a place holds, the first view drawn without each pixel's nearest object may (view 2 of
 // g.views). The picture's kernels, with UNDER, leave the few pixels that want it to csHidden, and open the tiles that
 // each will read: only there is the layer drawn, between the two.
-static const uint UNDER = 8u, kOpened = 1u << 31u, kOpenHead = 8u, kHiddenHead = 4u;
+static const uint UNDER = 8u, kOpenHead = 8u, kHiddenHead = 4u;
 void open(int2 at) {
     const uint2 p = uint2(clamp(at, int2(0), int2(g.p->size) - 1)) / kTile;
     const uint tile = p.y * g.p->tiles.x + p.x;
@@ -462,7 +144,7 @@ void open(int2 at) {
     g.given[0] = 6u;
     g.given[5] = 1u;
     g.given[6] = 1u;
-    g.given[kOpenHead + n] = tile;
+    g.given[kOpenHead + n] = p.x | p.y << 16u;
 #endif
 }
 void openAround(float2 at) {
@@ -927,7 +609,7 @@ Starts startsOf<let kind : uint>(uint k, uint tile, uint2 xy) {
     Starts from;
     from.here = kind == PLAIN ? r.motion0.Load(int3(xy, 0)) : motionAt<0>(r, at);
     from.hereGlass = from.here;
-    if (kind == PLAIN_GLASS || (kind == GLASS && (g.kinds[tile] & kOne) != 0u)) from.here = motionAt<1>(r, at);
+    if (kind == ALONG_GLASS || (kind == GLASS && (g.kinds[tile] & kOne) != 0u)) from.here = motionAt<1>(r, at);
     from.own = kind == PLAIN ? 1u : g.lists[slot].n & 0xffu;
     from.ownGlass = kind == GLASS ? g.lists[slotGlass].n & 0xffu : 0u;
     if (kind != PLAIN) from.solid = motionsOf(slot, from.own);
@@ -989,11 +671,11 @@ bool lightAt<let kind : uint, let again : bool>(uint k, uint tile, float2 at, fl
     const ViewRef r = g.views[k];
     c = float4(0);
     d = float3(0);
-    if (kind == PLAIN || kind == PLAIN_GLASS || (g.kinds[tile] & kOne) != 0u) {
+    if (kind == PLAIN || kind == ALONG_GLASS || (g.kinds[tile] & kOne) != 0u) {
         moved = moved || any(abs(starts.here) > kStill);
         const float2 place = at - past(r, t) * starts.here;
         if (kind == GLASS) lightUnder(r, place, Over.Whole, {float4(0), float3(0), 1.0}, 0.0, c, d);
-        else lightOf<kind == PLAIN_GLASS>(r, place, c, d);
+        else lightOf<kind == ALONG_GLASS>(r, place, c, d);
         return true;
     }
     uint from, fromGlass = k;
@@ -1212,44 +894,12 @@ static const bool kAgain = true;  // the layer under the nearest surfaces is the
 #else
 static const bool kAgain = false;
 #endif
-// The picture's kernels take their tiles from csSplit's lists, one for each kind and one for ALONG, and, kPictures on, one for
-// the bare tiles of each; `which` is the list.
-static const uint ALONG = 5u, kPictures = 6u, kSplitHead = 8u * kPictures;
+// `which`: the tiles' list (tile_class.slang's listOf).
 void shadeTile<let kind : uint>(uint3 gid, uint3 lid) {
-    const uint tile = g.queue[kSplitHead + g.which * tileCount() + gid.x];
-    shade<kind, kAgain>(tile, uint2(tile % g.p->tiles.x, tile / g.p->tiles.x) * kTile + lid.xy);
+    const uint2 tile = tileOf(g.queue, g.which, gid.x);
+    shade<kind, kAgain>(tile.y * g.p->tiles.x + tile.x, tile * kTile + lid.xy);
 }
 #ifndef MOTION
-#ifndef BARE
-// Whether no overlay has anything in a tile at any step.
-bool bareAt(uint tile) {
-    const uint2 out = uint2(tile % g.p->tiles.x, tile / g.p->tiles.x) * kTile - g.p->margin;
-    const uint width = g.p->size.x - 2u * g.p->margin;
-    if (overlays() < 2u) return g.overlay == nullptr || (g.over != nullptr && all(overlayTile((uint4*)g.over, out, width) == 0u));
-    for (uint k = 0; k < overlays(); ++k) {
-        const OverlayRef r = g.overlays[k];
-        if (r.pixels != nullptr && (r.tiles == nullptr || any(overlayTile(r.tiles, out, width) != 0u))) return false;
-    }
-    return true;
-}
-[shader("compute")]
-[numthreads(64, 1, 1)]
-void csSplit(uint3 id : SV_DispatchThreadID) {
-    uint* to = g.given;
-    if (id.x == 0u)
-        for (uint k = 0; k < 2u * kPictures; ++k) { to[4u * k + 1u] = 1u; to[4u * k + 2u] = 1u; }
-    const uint n = tileCount();
-    if (id.x >= n) return;
-    for (uint k = 0; k < kKinds; ++k) {
-        if (id.x >= g.queue[4u * k]) continue;
-        const uint tile = g.queue[kQueueHead + k * n + id.x];
-        const uint list = (k == PLAIN && (g.kinds[tile] & kOne) != 0u ? ALONG : k) + (bareAt(tile) ? kPictures : 0u);
-        uint at;
-        InterlockedAdd(to[4u * list], 1u, at);
-        to[kSplitHead + list * n + at] = tile;
-    }
-}
-#endif
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void csStill(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { shadeTile<STILL>(gid, lid); }
@@ -1267,7 +917,7 @@ void csGeneral(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { shadeTile
 void csGlass(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { shadeTile<GLASS>(gid, lid); }
 [shader("compute")]
 [numthreads(16, 16, 1)]
-void csPlainGlass(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { shadeTile<PLAIN_GLASS>(gid, lid); }
+void csAlongGlass(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) { shadeTile<ALONG_GLASS>(gid, lid); }
 #ifndef BARE
 void shadeListed<let glass : bool, let again : bool>(uint* from, uint i) {
     if (i >= from[3]) return;
@@ -1305,8 +955,8 @@ void search(uint k, uint tile, float2 at, uint2 xy, uint n, float from, float sh
 [shader("compute")]
 [numthreads(16, 16, 1)]
 void csSearch(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
-    const uint tile = g.queue[kQueueHead + g.which * tileCount() + gid.x];
-    const uint2 xy = uint2(tile % g.p->tiles.x, tile / g.p->tiles.x) * kTile + lid.xy;
+    const uint2 place = tileOf(g.queue, g.which, gid.x), xy = place * kTile + lid.xy;
+    const uint tile = place.y * g.p->tiles.x + place.x;
     if (any(xy < g.p->margin) || any(xy >= g.p->size - g.p->margin)) return;
     const float2 at = float2(xy) + 0.5;
     for (uint k = 0; k < 2u; ++k) {

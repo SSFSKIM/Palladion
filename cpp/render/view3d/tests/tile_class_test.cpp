@@ -1,0 +1,86 @@
+// What a tile of a blurred frame is drawn by, and the lists it is filed in, from the very text that the kernels compile.
+#include <gtest/gtest.h>
+
+#include <cstdint>
+#include <set>
+#include <vector>
+
+#include "../src/tile_step.h"
+
+namespace {
+using uint = std::uint32_t;
+struct uint2 {
+  uint x, y;
+  uint2(uint x, uint y) : x(x), y(y) {}
+};
+void InterlockedAdd(uint& to, uint n, uint& before) { before = to, to += n; }
+#include "palladion/tile_list.slang"
+#include "tile_class.slang"
+
+namespace tile_step = palladion::render::view3d::tile_step;
+namespace tile_list = palladion::render::regions::tile_list;
+
+TEST(TileClass, OneViewIsEnoughWhereNothingMovesOrAllMovesAsOneInsideIt) {
+  EXPECT_EQ(enoughIn(0.f, 0.f, false), kHeld);
+  EXPECT_EQ(enoughIn(0.12f, 0.12f, true), kHeld);  // what stands still reads no farther than itself
+  EXPECT_EQ(enoughIn(40.f, 0.9f, false), kOne);
+  EXPECT_EQ(enoughIn(40.f, 0.9f, true), 0u);
+  EXPECT_EQ(enoughIn(40.f, 1.f, false), 0u);
+}
+
+TEST(TileClass, AKindFollowsFromTheWordAndFromBothViewsWhereOneIsNotEnough) {
+  for (const bool still : {false, true})
+    for (const bool alike : {false, true}) {  // not asked where one view is enough
+      EXPECT_EQ(kindOf(kHeld, still, alike), STILL);
+      EXPECT_EQ(kindOf(kHeld | kSees, still, alike), STILL);
+      EXPECT_EQ(kindOf(kOne, still, alike), ALONG);
+      EXPECT_EQ(kindOf(kOne | kSees | kSecond, still, alike), ALONG_GLASS);
+    }
+  EXPECT_EQ(kindOf(0, true, false), STILL);
+  EXPECT_EQ(kindOf(0, false, true), PLAIN);
+  EXPECT_EQ(kindOf(0, false, false), GENERAL);
+  EXPECT_EQ(kindOf(kSees, true, false), GLASS);  // a transparent layer is laid over the samples of what stands still
+  EXPECT_EQ(kindOf(kSees, false, false), GLASS);
+}
+
+TEST(TileClass, AWordHoldsAllOfItAtOnce) {
+  const uint marks = 0xffffu | 0xfu << 16 | kSees | kOne | kHeld | kSecond | kOpened;
+  for (uint kind = 0; kind < kKinds; ++kind) EXPECT_EQ(kindIn(marks | kind << kKindAt), kind);
+  EXPECT_EQ(marks >> kKindAt & 0xfu, 0u);
+}
+
+TEST(TileClass, TheListsAreThoseThatTheNodesDrawFrom) {
+  EXPECT_EQ(kKinds, tile_step::kKinds);
+  EXPECT_EQ(kTileLists, tile_step::kTileLists);
+  std::set<uint> lists;
+  for (uint kind = 0; kind < kKinds; ++kind) lists.insert({listOf(kind, false), listOf(kind, true)});
+  EXPECT_EQ(lists.size(), kTileLists);
+  EXPECT_EQ(*lists.rbegin(), kTileLists - 1);
+  for (const auto& [here, there] : {std::pair{STILL, tile_step::kStill}, {ALONG, tile_step::kAlong}, {ALONG_GLASS, tile_step::kAlongGlass},
+                                    {PLAIN, tile_step::kPlain}, {GENERAL, tile_step::kGeneral}, {GLASS, tile_step::kGlass}})
+    EXPECT_EQ(here, there);
+}
+
+TEST(TileList, EveryGroupOfAClassFindsItsTile) {
+  constexpr uint kClasses = 3, kRoom = 35, kGroups[] = {1, 4, 2};
+  std::vector<uint> list(tile_list::bytes(kClasses, kRoom) / 4);
+  for (uint t = 0; t < kRoom; ++t) {
+    if (t < kClasses) openTileList(list.data(), t, kClasses, kRoom);
+    fileTile(list.data(), t % 2 ? 0 : 2, kClasses, kRoom, {t % 7, t / 7}, kGroups[t % 2 ? 0 : 2]);
+  }
+  std::vector<uint> seen(kRoom);
+  for (uint c = 0; c < kClasses; ++c) {
+    const uint* arguments = list.data() + tile_list::arguments(c) / 4;
+    EXPECT_EQ(arguments[1], 1u);
+    EXPECT_EQ(arguments[2], 1u);
+    for (uint g = 0; g < arguments[0]; ++g) {
+      const uint2 tile = tileOf(list.data(), c, g, kGroups[c]);
+      const uint t = tile.y * 7 + tile.x;
+      ASSERT_LT(t, kRoom);
+      EXPECT_EQ(t % 2 ? 0u : 2u, c);
+      ++seen[t];
+    }
+  }
+  for (uint t = 0; t < kRoom; ++t) EXPECT_EQ(seen[t], t % 2 ? 1u : 2u) << t;
+}
+}  // namespace

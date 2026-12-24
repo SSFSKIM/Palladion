@@ -22,7 +22,7 @@ struct MotionPush {
     uint* seen;       // the tiles that have one: a dispatch's three words, one more, the tiles
     uint target;      // its width and, 16 bits up, its height
     float range;      // draw_code.slang's
-    uint* tiles;      // the tiles that the view is drawn in, or null: all of them
+    uint* tiles;      // the tiles that the view is drawn in, x | y << 16, or null: all of them
     DescriptorHandle<Texture2DMS<float4>> color;
     DescriptorHandle<Texture2DMS<float>> depth;
     DescriptorHandle<WTexture2D<float4>> ow;
@@ -112,7 +112,7 @@ void tile<let one : bool, let glass : bool>(uint2 group, uint2 place, uint i) {
     const uint2 tiles = (g.size + 15u) / 16u;
     if (g.tiles != nullptr) {
         const uint listed = g.tiles[group.x];
-        group = uint2(listed % tiles.x, listed / tiles.x);
+        group = uint2(listed & 0xffffu, listed >> 16u);
     }
     const uint2 xy = group * 16u + place;
     const bool ours = all(xy < g.size);
@@ -194,8 +194,8 @@ void csGlassMotion(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID, uint i 
 
 // The layer under the nearest surfaces, in the tiles that it was drawn in; its motions are listed nowhere.
 void under<let one : bool>(uint group, uint2 place) {
-    const uint across = (g.size.x + 15u) / 16u, at = ((uint*)g.own)[group];
-    const uint2 xy = uint2(at % across, at / across) * 16u + place;
+    const uint at = ((uint*)g.own)[group];
+    const uint2 xy = uint2(at & 0xffffu, at >> 16u) * 16u + place;
     if (all(xy < g.size)) resolve<one>(int2(xy));
 }
 [shader("compute")]
