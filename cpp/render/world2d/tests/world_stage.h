@@ -8,7 +8,6 @@
 #include <cstring>
 #include <map>
 #include <memory>
-#include <set>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -113,12 +112,16 @@ class Stage {
   }
 
   void forget() { products->forget(), exact_products->forget(); }
-  /// All that the frames since the last such call didn't ask for.
+  /// All that no frame asked for between the last sixteen such calls: about what a render's store keeps.
   void forget_old() {
-    std::set<ir::Hash> now(products->asked().begin() + std::ptrdiff_t(seen_), products->asked().end());
-    for (const ir::Hash& key : asked_)
-      if (!now.contains(key)) products->forget(key);
-    asked_ = std::move(now), seen_ = products->asked().size();
+    const auto& asked = products->asked();
+    for (; seen_ < asked.size(); ++seen_) asked_[asked[seen_]] = turn_;
+    ++turn_;
+    std::erase_if(asked_, [&](const auto& a) {
+      if (a.second + 16 >= turn_) return false;
+      products->forget(a.first);
+      return true;
+    });
   }
   /// `apart`: each pass of the world's nodes has a time of its own.
   Picture draw(const Frame& d, int width, int height, bool by_instants = false, bool apart = false) {
@@ -178,8 +181,8 @@ class Stage {
   }
 
  private:
-  std::set<ir::Hash> asked_;
-  std::size_t seen_ = 0;
+  std::map<ir::Hash, std::size_t> asked_;  // by product, at which of forget_old's calls last
+  std::size_t seen_ = 0, turn_ = 0;
   std::unique_ptr<graph::LocalResolver> resolver() {
     auto r = std::make_unique<graph::LocalResolver>(*device, device->derivedBudget());
     r->policy = [this](const graph::ProductRequest& q) {
