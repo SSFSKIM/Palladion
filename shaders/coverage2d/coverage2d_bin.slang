@@ -597,6 +597,15 @@ void binRows(uint3 tid : SV_DispatchThreadID) {
   }
 }
 
+// Whether a tile is one of those that are drawn (C_WINDOW).
+bool drawn_tile(uint tile) {
+  const uint4 w = uint4(cU(C_WINDOW),cU(C_WINDOW+1u),cU(C_WINDOW+2u),cU(C_WINDOW+3u));
+  if (w.z == 0u) return true;
+  const uint TX = cU(C_TX);
+  const uint2 at_ = uint2(tile%TX,tile/TX);
+  return all(at_ >= w.xy) && all(at_ < w.zw);
+}
+
 // ---------------------------------------------------------------- P4
 [shader("compute")]
 [numthreads(G2_SCAN, 1, 1)]
@@ -614,7 +623,7 @@ void binScan(uint lid : SV_GroupIndex) {
     [ForceUnroll] for (uint k = 0u; k < G2_SCAN_LOADS; ++k) v[k] = gWork[counts+min(i0+k,n-1u)];
     bool flat[G2_SCAN_LOADS];
     [ForceUnroll] for (uint k = 0u; k < G2_SCAN_LOADS; ++k) {
-      if (i0 + k >= n) v[k] = 0u;
+      if (i0 + k >= n || !drawn_tile(i0 + k)) v[k] = 0u;
       flat[k] = v[k] <= G2_MAX_FLAT;
       v[k] &= 0xffffu;
     }
@@ -692,7 +701,7 @@ void binPlace(uint3 tid : SV_DispatchThreadID) {
     }
     draw[k] = d;
     tile[k] = corner+(t-base)/bw*TX+(t-base)%bw;
-    shows[k] = first+k < all && (counts[k] != 0u || cover(int64_t(winding[k]),rule));
+    shows[k] = first+k < all && (counts[k] != 0u || cover(int64_t(winding[k]),rule)) && drawn_tile(tile[k]);
   }
   [ForceUnroll] for (uint k = 0u; k < G2_PLACE_TILES; ++k) InterlockedAdd(gWork[taken+tile[k]],shows[k] ? 1u : 0u,slot[k]);
   [ForceUnroll] for (uint k = 0u; k < G2_PLACE_TILES; ++k) {

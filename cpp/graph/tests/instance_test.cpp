@@ -829,6 +829,7 @@ struct Tap {
       return lists_[i].get();
     }
     gpu::Pin pin(const std::shared_ptr<gpu::ResidentRange>& r) override { return in->pin(r); }
+    std::span<const std::uint64_t> pin(const std::shared_ptr<gpu::ResidentGroup>& g) override { return in->pin(g); }
     void onSegment(std::function<void(gpu::SegmentEvent&)> fn) override { in->onSegment(std::move(fn)); }
     void onDone(std::function<void(const gpu::Completion&)> fn) override { in->onDone(std::move(fn)); }
     std::span<const std::byte> readback(std::uint32_t s) const override { return in->readback(s); }
@@ -1250,6 +1251,52 @@ TEST(Abreast, AWorkThatWaitsOnItselfThroughARowIsInNone) {
   ASSERT_TRUE(in.instance) << in.error;
   EXPECT_EQ(check_unit(in.instance->units.back(), DeviceClass::VulkanCore), "");
   EXPECT_EQ(pool_passes(*in.instance, in.instance->units.back()).size(), 8u);
+}
+
+TEST(Abreast, AWorkWithNoReportThisFrameGoesWithTheOthers) {
+  ExecOptions o;
+  o.replace = [](const std::string& kind) -> std::optional<Implementation> {
+    if (kind != "t.pool") return std::nullopt;
+    Implementation i = impl(kind, kind, "", {"t.rgba16", "", {}}, [](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.slots = {bytes("own"), bytes("report", gpu::Memory::Readback)};
+      f.passes = {pass("draw", gpu::PassKind::Compute, {use(SlotRef::input(0), gpu::Access::Read, kC), use(SlotRef::own(0), gpu::Access::Write, kC),
+                                                        use(SlotRef::output(), gpu::Access::Write, kC)}),
+                  pass("report", gpu::PassKind::Compute, {use(SlotRef::own(0), gpu::Access::Read, kC), use(SlotRef::own(1), gpu::Access::Write, kC)})};
+      f.judged = {{"check", {1}}};
+      f.abreast = true;
+      return f;
+    });
+    i.exec.sizes = [](const SizeContext& c) {
+      Sizes s;
+      s.slots = {256, 256};
+      if (c.nodes[0]->params[0].u == 2) s.absent = {1};
+      return s;
+    };
+    return i;
+  };
+  World w(false, DeviceClass::VulkanCore, o);
+  GraphBuilder b(*w.snapshot());
+  const NodeRef f = b.add("t.fill", den1());
+  std::vector<Input> layers;
+  for (std::uint32_t k = 1; k <= 3; ++k) layers.push_back(Input::of(b.add("t.pool", seed(k), {{Input::of(f)}})));
+  const NodeRef s = b.add("t.stack", {}, {layers});
+  b.picture(s);
+  b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(s)}}));
+  const Graph g = built(b.build());
+  const ResolvedPreset pr = w.preset();
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const Instantiated in = instantiate(w.context(g, p.canonical, *p.plan, pr, res));
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units.back();
+  EXPECT_EQ(check_unit(u, DeviceClass::VulkanCore), "");
+  ASSERT_EQ(u.judged.size(), 2u) << in.instance->print();
+  EXPECT_EQ(u.judged[0].segment, u.judged[1].segment);
+  std::vector<std::uint32_t> order;
+  for (const PoolPass& x : pool_passes(*in.instance, u)) order.push_back(x.tmpl);
+  EXPECT_EQ(order, (std::vector<std::uint32_t>{0, 0, 0, 1, 1})) << in.instance->print();
 }
 
 // ---- L5's checks refuse ---------------------------------------------------------------------------------------
@@ -1968,6 +2015,42 @@ TEST(Verdict, AnOverflowPrivateToTheFrameCarriesOnlyWhatWasWrittenBeforeIt) {
   ASSERT_EQ(again.size(), 1u) << e;
   EXPECT_EQ(all_completed(again), "");
   EXPECT_EQ(run.frames[0], frame);
+}
+
+// Records that lie as an input's do are no use over an input made again in another order, so a retry makes them again.
+TEST(Verdict, ARetryCarriesNothingThatLiesAsItsInputsDo) {
+  ExecOptions o;
+  o.lies_as_inputs = true;
+  World w(false, DeviceClass::VulkanCore, o);
+  const ResolvedPreset pr = w.preset();
+  const Graph g = three_segments(*w.snapshot());
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units[0];
+  ASSERT_EQ(u.judged.size(), 2u);
+  const JudgedSegment& second = u.judged[1].segment == 1 ? u.judged[1] : u.judged[0];
+  Runner run(*w.td);
+  run.before = [&](std::uint32_t, std::uint32_t seg, gpu::Recording& rec) {
+    if (seg == 1) run.words(rec, second.readbacks[0], over(1024, 500));
+  };
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+  ASSERT_EQ(out.size(), 1u) << e;
+  ASSERT_EQ(cutoff(out[0]), std::optional<std::uint32_t>(1));
+  const Instantiated rt = retry(*in.instance, out, ctx);
+  ASSERT_TRUE(rt.instance) << rt.error;
+  const Unit& r = rt.instance->units[0];
+  EXPECT_EQ(carried(r), std::set<std::string>{});
+  for (const char* made : {"t.fill#", "t.tint#"})
+    EXPECT_TRUE(std::ranges::any_of(r.labels.passes, [&](const std::string& l) { return l.starts_with(made); })) << made;
+  run.before = nullptr;
+  const std::vector<UnitOutcome> again = run.run(*rt.instance, ctx, &e);
+  ASSERT_EQ(again.size(), 1u) << e;
+  EXPECT_EQ(all_completed(again), "");
 }
 
 // ---- A continued unit's CPU work ---------------------------------------------------------------------------------
