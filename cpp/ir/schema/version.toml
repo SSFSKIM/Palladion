@@ -46,4 +46,4 @@
 #     Brightness, FocusDistance, Aperture, LensShift; ReadChannel.Seen, PlaceIn), and a snapshot's
 #     world and Draw2D.brightness.
 version = 54
-fingerprint = "32b974af8e67bf16cff6f8c6ac15eda7f6d4e7348fd2be4ffc8e8d47be15e5d3"
+fingerprint = "e48b0ad411ec1d53ba2771521bde042adeb71c8202362f02f013a8c3f104fbba"

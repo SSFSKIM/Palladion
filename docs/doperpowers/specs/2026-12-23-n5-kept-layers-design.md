@@ -166,17 +166,24 @@ At 1080p the memory is cured. At 4K it is not: a frame's unit may write products
 
 Of the 98 ms at 1080p most were the processor's: laying out (that host needs about 2 ms a part) and the driver, which gives memory to an engine that has none yet. The parts are laid out on up to 8 threads since (6fdbef275: 114 parts of a 4K frame in 4.5 ms and not 28, on palladion-cpu).
 
-## One picture alone (2026-12-24)
+## One picture alone: `engine.parts2d` (2026-12-24)
 
-An author's preview, `orbits` where 27 parts are new, the L4 with its host in use, warm:
+An author's preview has 0.1 s. A scene that is being edited finds few of its parts made, and a picture alone reads 32 to 41 parts of `orbits` at 1080p, of whose tiles only 37 to 55% lie in the frame. Making them whole, each by a node of its own, cost more than the rest of the picture.
 
-| | drawn | layers |
-|---|---|---|
-| 1080p | 17 to 20 ms | 64 to 67 ms |
-| 4K | 15 to 21 ms | 108 to 270 ms |
-| an engine's first picture, 1080p and 4K | | 84 to 101, 253 to 262 ms |
+- **What it does:** a picture that is asked for alone makes what it reads of its kept layers itself: of each part only the window of tiles that some pixel reads, a tile more on each side, and many parts in one run of the front passes. The bytes that reach the picture are the shared part's, so **a preview is the film's frame to the last bit**, and nobody chooses between them.
+- **What it leaves:** its products are the frame's own and are not kept, so a second picture of the same frame makes them again. A picture among several (`FrameMaker::make`'s `alone` is false) reads shared parts as before.
+- **Bounds:** a node takes parts of up to 65,536 tiles of pixels (256 MB of scratch), lists of up to 128 MB a buffer, and 16,384 blurred pictures. Where all its products together would pass the layers' 1.5 GB, or a part is one that the front passes refuse, the frame reads shared parts.
+- **Shown** by `CoverageCompose.AFrameAloneIsTheSamePicture` on an L4: 211 frames, 663 parts by 49 nodes, no word differs.
 
-A preview has 0.1 s, and one of a scene that is being edited finds few of its parts made. **So layers stay off** until a picture alone pays little for them: by making only the cells that it reads, by leaving out what an opaque draw hides, or by many parts in one run of the passes, which `engine.layers2d` and `engine.cards2d` have shown to work.
+`orbits` where every part is new, an L4 with the machine to itself, engine warm, from the described frame to the finished one:
+
+| | own parts | shared parts | drawn without layers |
+|---|---|---|---|
+| 1080p | 19 to 24 ms | 38 to 42 ms | 7 to 10 ms |
+| 4K | 52 to 80 ms | 68 to 230 ms | 14 to 29 ms |
+| an engine's first picture, 4K | 125 ms | 205 ms | 25 ms |
+
+About 15 ms of the 1080p picture are the GPU's. **Later:** leave out what an opaque draw hides; and scratch that several nodes take in turn (690 to 830 MB a picture at 1080p).
 
 ## Layers that change: `engine.layers2d` (2026-12-24)
 

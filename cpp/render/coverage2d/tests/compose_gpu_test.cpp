@@ -296,7 +296,7 @@ bool rounds_alike(uint32_t a, uint32_t b) {
 }
 
 struct Differences {
-  uint64_t frames = 0, fronted = 0, stacked = 0, parts = 0, colour = 0, points = 0, records = 0, ids = 0;
+  uint64_t frames = 0, fronted = 0, stacked = 0, parts = 0, makers = 0, colour = 0, points = 0, records = 0, ids = 0;
   std::string first;
   uint64_t all() const { return colour + points + records + ids; }
 };
@@ -334,6 +334,7 @@ struct Arm {
   Tuning tuning;
   bool stepped = false;  // the stepped capture, which has no ids
   bool resident = false;  // the pictures lie in resident memory
+  bool alone = false;     // the frame makes what it reads of kept layers by itself
 };
 
 // One registry and its pipelines on a device, for many frames.
@@ -342,11 +343,11 @@ struct Bench {
   std::shared_ptr<const graph::RegistrySnapshot> reg;
   std::shared_ptr<const graph::Pipelines> pipelines;
   Tuning tuning;
-  bool stepped;
+  bool stepped, alone;
   std::string error;
   std::optional<view3d::TestStore> store;
 
-  Bench(gpu::Device& d, const Arm& arm) : device(d), reg(registry(arm.options, kGroup, arm.stepped)), tuning(arm.tuning), stepped(arm.stepped) {
+  Bench(gpu::Device& d, const Arm& arm) : device(d), reg(registry(arm.options, kGroup, arm.stepped)), tuning(arm.tuning), stepped(arm.stepped), alone(arm.alone) {
     if (arm.resident) store.emplace(device);
     pipelines = graph::Pipelines::warm(*reg, device, nullptr, &error);
   }
@@ -354,7 +355,7 @@ struct Bench {
   template <class F>
   void frame(const Input& in, F&& after) {
     ASSERT_TRUE(pipelines) << error;
-    NodeFrame f(device, reg, in.frame, in.resources, in.size, in.steps, tuning, nullptr, pipelines, !stepped, LightSteps::Cpu, store ? &*store : nullptr);
+    NodeFrame f(device, reg, in.frame, in.resources, in.size, in.steps, tuning, nullptr, pipelines, !stepped, LightSteps::Cpu, store ? &*store : nullptr, {}, alone);
     ASSERT_TRUE(f.error.empty()) << in.name << ": " << f.error;
     auto made = graph::instantiate(f.ic);
     ASSERT_TRUE(made.instance) << in.name << ": " << made.error;
@@ -372,8 +373,8 @@ struct Bench {
 };
 
 void say(const char* arm, const Differences& d, double seconds) {
-  std::printf("{\"arm\": \"%s\", \"frames\": %llu, \"fronted\": %llu, \"stacked\": %llu, \"layer_parts\": %llu, \"colour_words\": %llu, \"point_words\": %llu, \"record_words\": %llu, \"ids\": %llu, \"seconds\": %.1f}\n",
-              arm, (unsigned long long)d.frames, (unsigned long long)d.fronted, (unsigned long long)d.stacked, (unsigned long long)d.parts, (unsigned long long)d.colour, (unsigned long long)d.points,
+  std::printf("{\"arm\": \"%s\", \"frames\": %llu, \"fronted\": %llu, \"stacked\": %llu, \"layer_parts\": %llu, \"makers\": %llu, \"colour_words\": %llu, \"point_words\": %llu, \"record_words\": %llu, \"ids\": %llu, \"seconds\": %.1f}\n",
+              arm, (unsigned long long)d.frames, (unsigned long long)d.fronted, (unsigned long long)d.stacked, (unsigned long long)d.parts, (unsigned long long)d.makers, (unsigned long long)d.colour, (unsigned long long)d.points,
               (unsigned long long)d.records,
               (unsigned long long)d.ids, seconds);
   if (!d.first.empty()) std::printf("{\"arm\": \"%s\", \"first\": \"%s\"}\n", arm, d.first.c_str());
@@ -387,7 +388,7 @@ Differences against_cpu(gpu::Device& device, const char* name, const Arm& arm, b
   const auto one = [&](const Input& in) {
     bench.frame(in, [&](const NodeFrame& f, const graph::Instance& in_, const Pixels& got) {
       compare(in.name, got, finished(f), d);
-      d.fronted += f.fronted(in_), d.parts += f.parts;
+      d.fronted += f.fronted(in_), d.parts += f.parts, d.makers += f.makers;
       if (arm.options.members != Options::Members::Both || device.deviceClass() != gpu::DeviceClass::VulkanCore) return;
       for (const auto& step : in.frame->overlay)
         if (const FrontData* front = step ? f.data->find_front(step->hash) : nullptr)  // none for a step that draws nothing
@@ -416,6 +417,22 @@ TEST(CoverageCompose, TheFrontPassesGiveTheCpusPixelsAndIds) {
   const Differences diff = against_cpu(*d, "front", arm, true);
   EXPECT_EQ(diff.all(), 0u);
   EXPECT_EQ(diff.fronted != 0, d->deviceClass() == gpu::DeviceClass::VulkanCore);
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
+// A frame that nothing is drawn with makes what it reads of its kept layers by itself, and is the same picture.
+TEST(CoverageCompose, AFrameAloneIsTheSamePicture) {
+  PLD_GPU_OPEN(d, tk::options());
+  PLD_GPU_COMPARES_KERNEL_BYTES(*d);
+  if (d->deviceClass() != gpu::DeviceClass::VulkanCore) GTEST_SKIP() << "no kept layers here";
+  for (const Options& options : {fronted(), records()}) {
+    Arm arm;
+    arm.options = options, arm.alone = true;
+    const Differences diff = against_cpu(*d, "alone", arm, false);
+    EXPECT_EQ(diff.all(), 0u) << diff.first;
+    EXPECT_GT(diff.makers, 40u);
+    EXPECT_GT(diff.parts, 2 * diff.makers);
+  }
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
