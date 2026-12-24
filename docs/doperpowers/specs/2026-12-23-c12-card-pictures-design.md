@@ -1,6 +1,6 @@
 # Cards as pictures: drawn content standing in 3D
 
-> **Parent:** `C12` (`2026-12-11-below-package-design.md`), beside the kept layers of `N5` (`2026-12-23-n5-kept-layers-design.md`), whose picture it reads. Status: steps 1 and 2 are built and timed on an L4, switched off (`graph::TodayRoots::cards`), 2026-12-24. Owner: `C12-cards`.
+> **Parent:** `C12` (`2026-12-11-below-package-design.md`), beside the kept layers of `N5` (`2026-12-23-n5-kept-layers-design.md`), whose picture it reads. Status: steps 1, 2 and, of step 4, `engine.shutter` are built and timed on an L4, switched off (`graph::TodayRoots::cards`), 2026-12-24. Owner: `C12-cards`.
 
 ## What it is for
 
@@ -41,11 +41,20 @@ The resolve then reads the cards itself. At a pixel with nothing else see-throug
 - *More than cards:* whatever is flat and see-through can answer the same three questions at a pixel, which samples it is in, the depth of its plane, and its colour with alpha. `gpu-driven-rendering` adds flat surfaces so (in `reading_room` they are four fifths of the see-through layers); lists remain for what is curved.
 - *Colour without alpha:* light and glow have colour where alpha is 0 (#811). A tile is empty only if both are, the resolve and the lists keep a read of alpha 0 with colour, as does `engine.shutter`, and the read does not cut colour to alpha.
 - *Two cards that cross, and a card through a mesh,* are decided at each sample by depth, opaque against partly covered included.
-- *Cards in one plane* keep their order: a read is compared with an opaque card by the two planes' own depths, as entries are among themselves today, and opaque tiles of cards in one plane are set apart by their order.
+- *Cards in one plane* keep the scene's order, the later one in front, as their paths do. Which share a plane is said by the CPU: those whose depths differ by less than 2^-17 of themselves everywhere in view. It then moves each one's depth nearer by steps of 2^-20 of itself, in the matrix of the card's record, so that raster, tile lists and see-through lists all compare the same moved depths and rounding decides nothing.
+- *Which cards are pictures today:* those parallel to the picture (`w` changes by no more than 2e-6 of the in-plane scale over it, or under an orthographic camera the tilt is no more than 1e-5), with plain fills. One wholly outside the near and far planes is a picture that shows nothing. A card wider than the grid of parts is read by several records. What `engine.cards2d` cannot draw (folds, a layout the front passes refuse, more than 16 frames' worth of cells) stays with its paths, in the same frame as cards that are pictures.
 
 **6. A card that is lit** is shaded once a pixel, its picture as the surface's colour, by the function that lights surfaces. Today it is shaded once a path.
 
-**7. Motion blur.** `engine.shutter` draws two views, not one a step, so a card is read twice a pixel at any number of steps, and no more often for a slide. Its opaque part is a surface there with its own motion, where today everything see-through at a pixel moves with the nearest card. Only frames that the node refuses pay for every step. I estimate twice the card's share of a sharp frame; that is to be measured with the rest, and so is the rim: the entry at an edge and the surface beside it have the same motion, since they lie in one plane. Reading a slide once, with a filter stretched along it, would lose what is behind the edge at each instant, so it is not used.
+**7. Motion blur without views of the cards** (binding that a card is read at the shutter's moments; the passes provisional). `engine.shutter` draws two views and looks every instant up in them. A card's place is known exactly at every moment, so no view of it is needed: a pixel asks the cards at the moments themselves. It is the 3D picture's rule for layers. (First built with the cards drawn into both views, which laid them twice and then looked them up at every moment; step 4's table below has what that cost.)
+- *Its content is the frame's one.* A card that changes is drawn once for a frame, on the pixels of the first view: only its place moves within a shutter. Between those pixels it is read through Catmull and Rom's cubic, for a linear read there softens lines.
+- *Moments:* at (k + 0.5) / 8 of the shutter. A tile of 16 x 16 takes 1, 2, 4 or 8, by how many pixels its cards move, each standing for a whole run of the lookup's instants. Where cards go so far that eight places would show as eight copies, a tile takes up to 64; what they let through is still kept at eight moments. Cards that move are read with four linear reads, those at rest exactly.
+- *Order by rank.* The cards have one order through the shutter, the nearest first. What a view shows at a pixel is placed by its rank, the number of cards before it; at a pixel whose samples show two things, the nearer one's share, light and rank are kept beside the farther one's. So a solid that travels with a card stays on its side of the card, and a depth is compared once, in the view that measured it, and never between moments.
+- *One word for each tile:* no card, cards over all that the views can show there, cards that also hide it, or something that may lie before one of the cards. It is written after the views' motions, from the ranks that the tile's reads can meet, and drops the cards that lie behind a solid all over it. Cards over all: their mean light, and what they let through at each of the eight moments; the lookup multiplies its light by that moment by moment, before the mean, so that a solid's edge which travels with a card gets no fringe. Cards that hide all: no lookup. Among solids or glass: the lookup asks the cards at each instant. Under an overlay that changes within the shutter, which mixes in encoded values, the cards are asked by instant too.
+- *One sheet of glass.* The views' transparent surfaces, and cards that are drawn from paths, are one layer with one depth a pixel. A card that one of these may cut through or pass from front to back, and so be partly nearer and partly farther than the card, would need two layers, and is drawn from its paths as well. The things and the cards are compared by their boxes: their pixels meet, and their depths overlap. So a card inside a glass box, or with a pane standing through it, comes from its paths, and a card wholly before or behind the glass from its picture.
+- *Refused:* the frames that `engine.shutter` itself refuses, which are drawn step by step from paths.
+
+Reading a slide once, with a filter stretched along it, would lose what is behind the edge at each instant, so it is not used.
 
 **8. Focus.** A card out of focus is the same content with a blur in its name, on cells of a quarter to an eighth of the blur's radius, so the softer, the fewer cells and the cheaper to read. It is made on the GPU from the sharp picture's own words, averaged down and blurred along each axis, never from the paths again. A parallel card has one blur; a focus pull goes up a ladder of blurs and mixes the two nearest, a leaning card likewise along itself. Its soft rim is one entry a pixel, its opaque middle still a surface, and because it is blurred before it is laid down, what a sharp card hides stays hidden and what a soft one half covers shows through. Which card has which blur is `C4`'s to say, from its distance, the focus and the aperture. This is the second step; the first one reserves the place in the name.
 
@@ -80,6 +89,37 @@ The clocks dipped in 9 of 123 samples; an earlier run gave `branch` 1.17. Its pa
 `branch`, passes in µs: the resolve 926, the opaque raster 149, the changing cards 240 (`engine.cards2d`: 7 cards take one run of its passes, so 12 dispatches wait for nothing), output 102, sorting and joining 55, formula surfaces 21, lists 58. What is left above 1.6 is the resolve.
 
 `trick` is not the GPU's: it works 27% of the time. Its camera moves along the view, so its cards go up the ladder of sizes at different frames, and each new part is made behind the frames already in flight, while all its readers wait for it. A window of 6 frames gives 1.9 ms, one of 26 gives 3.1, and once no part is new both give 1.5. The frame loop should hand in what makes a product ahead of the frames that don't need it (`N4`); the flat kept layers of a zoom meet the same.
+
+**Step 4, with motion blur.** 1080p, 8 moments from two views, an L4 (`palladion-l4-spot2`), clocks free, 120 frames from frame 500 (`drops`: 400), before the 49th was merged in:
+
+| ms a frame, steady | paths | pictures | GPU |
+|---|---|---|---|
+| `branch` | 31.3 | 6.0 | 6.6 |
+| `echoed` | 29.1 | 5.35 | 5.7 |
+| `drops` | 9.0 | 3.9 | 4.3 |
+| `trick` | 20.6 | 10.1 | 5.3 |
+
+`branch`, passes in µs: the lookup of the picture 1547, the two views 626 and 663, their layers of cards about 633 each, their motion 393 each, the tiles' lists 107, output 98. So the cards are laid twice and then looked up at every moment.
+
+**What one more card costs.** Cards over the whole picture, one on another, all see-through, sharp, 1080p; the resolve's ms by their number:
+
+| cards | 1 | 2 | 4 | 8 | 16 | 32 |
+|---|---|---|---|---|---|---|
+| order known to the CPU | 0.32 | 0.44 | 0.69 | 1.20 | 2.37 | 5.16 |
+| order found at each pixel | 0.36 | 0.51 | 0.84 | 1.59 | 3.89 | 10.6 |
+
+Eight cards of one flat colour take 0.97 and 1.31, little less than eight full of drawing, so most of the cost is finding a card's record and tile, not reading its cells. With the depth in the record and not worked out at each pixel, 32 flat cards whose order is found at the pixel went from 15.1 to 9.4, and busy ones from 11.9 to 10.6.
+
+**In the 50th** (9f837ffedd, 2026-12-24, L4 `palladion-l4-spot` beside other jobs, so only good for a rough comparison; blurred frames described at two moments):
+
+| ms a frame | paths | pictures | `shutter.picture` of it |
+|---|---|---|---|
+| `branch` | 18.7 | 11.3 | 8.4 |
+| `echoed` | 21.0 | 9.5 | 4.0 |
+| `trick` | 13.3 | 11.7 | 4.4 |
+| `drops` | 4.5 | 7.6 | 4.3 |
+
+The cards are now read inside the picture's own pass, which a trial of this way had brought to about 3 ms for all of `branch`'s passes. Why it takes 8 now is not found yet (candidates: more tiles among cards than in the trial, more moments a tile), and `drops` is slower than from its paths. Until it is found the switch stays off.
 
 ## Risks, and what settles each
 

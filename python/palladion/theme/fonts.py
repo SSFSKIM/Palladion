@@ -143,15 +143,16 @@ class Font:
     def is_linked(self) -> bool:
         return not self.faces[0].digest
 
-    def with_features(self, tags: dict[str, int]) -> Font:
-        """This font with those of `tags` that all its faces have and that it states nothing of."""
-        more = {t: v for t, v in tags.items() if t not in dict(self.features) and all(t in f.features for f in self.faces)}
+    def with_features(self, tags: dict[str, int], *, over: bool = False) -> Font:
+        """This font with those of `tags` that all its faces have and that it states nothing of; with `over`, its
+        own places given up for them."""
+        more = {t: v for t, v in tags.items() if (over or t not in dict(self.features)) and all(t in f.features for f in self.faces)}
         if not more:
             return self
         new = object.__new__(Font)
         for name in ("family", "faces", "axes", "fallback"):
             setattr(new, name, getattr(self, name))
-        new.features = tuple(sorted([*self.features, *more.items()]))
+        new.features = tuple(sorted({**dict(self.features), **more}.items()))
         new._set()
         return new
 

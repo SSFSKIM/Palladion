@@ -100,6 +100,9 @@ def projection(original, children):
     # an original, which would change membership.follow on the next export.
     group = VGroup() if original._VECTOR else Group()
     group._submobjects = list(children)
+    kind = vars(original).get("_projected", type(original))
+    if hasattr(kind, "_correspond"):  # what a morph asks of its class (`morph.family`)
+        group._projected = kind
     return group
 
 

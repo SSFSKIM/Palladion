@@ -315,7 +315,8 @@ void buildWrite(int2 p, uint key, float4 c, DepthPlane dp, uint m) {
     emit("layer_layout", layout.read_text())
     emit("coverage2d_layer", replace((here / "../coverage2d/coverage2d_layer.slang").read_text(),
                                      '"../../cpp/render/coverage2d/include/palladion/render/coverage2d/layer_layout.h"', '"layer_layout.slang"'))
-    emit("card_picture", (here / "card_picture.slang").read_text())
+    for name in ("card_cells", "card_picture", "moment_cards", "card_moments"):
+        emit(name, (here / f"{name}.slang").read_text())
     emit("flat_walk", (here / "flat_walk.slang").read_text())
     emit("sort_cards", (here / "sort_cards.slang").read_text())
     tiles = (here / "card_tiles.slang").read_text()
