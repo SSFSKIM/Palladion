@@ -25,7 +25,7 @@ using namespace graph;
 using U = std::uint32_t;
 
 enum Port : U { View, Wide, Glass, Overlay, Motion };
-enum LitComponent : U { Ow, S, Edge, Depth, Store };  // graph::kY10's
+enum LitComponent : U { Ow, S, Edge, Store };  // graph::kStoredView's
 enum Own : U { Row, Sums, Away };
 // finish_light.slang's LightParams.
 struct Params {
@@ -58,7 +58,7 @@ Implementation implementation(bool two) {
   i.kind = kGlowLight;
   i.id = "view3d.glow";
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
-  i.forms = {loop::kGlowSource, "", {{kY10}, {kY10}, {two ? kGlassForm : kY10}, {regions::kOverlay, regions::kOverlayTiled}, {two ? kShutterForm : kY10}}};
+  i.forms = {loop::kGlowSource, "", {{kStoredView}, {kStoredView}, {two ? kGlassForm : kStoredView}, {regions::kOverlay, regions::kOverlayTiled}, {two ? kShutterForm : kStoredView}}};
   const auto module = loop::shaders::finish_light();
   i.exec.modules = {module};
   for (const char* entry : {"csGlowLight", "csGlowClear", "csGlowMoved", "csGlowCollect"}) i.exec.pipelines.push_back(gpu::ComputePipelineDesc{module, entry, std::string("view3d.glow.") + entry});
