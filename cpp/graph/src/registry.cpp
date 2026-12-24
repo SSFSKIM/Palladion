@@ -85,6 +85,7 @@ class Item {
     // What defines a component, only where one does, after everything else, so that a form with none keeps its item.
     for (std::size_t k = 0; k < f.components.size(); ++k)
       if (const std::string& by = f.components[k].defined_by; !by.empty()) u32(std::uint32_t(k)).text(by);
+    if (f.names_inputs) u32(~0u).text("names inputs");
     return *this;
   }
   Item& raster(const Raster& r) {
@@ -121,6 +122,7 @@ class Item {
     u8(e.pointwise.has_value());
     if (e.pointwise) text(e.pointwise->function).text(e.pointwise->rounding);
     u8(e.regional);  // a plan's runs follow it (L8)
+    if (e.plan_published) text("plan published");
     return *this;
   }
   std::vector<std::uint8_t> b;
@@ -261,6 +263,12 @@ bool Registry::add_form(Form f, std::string* error) {
   if (forms_.count(f.id)) return fail(error, "form '" + f.id + "' is registered already");
   if (f.components.empty()) return fail(error, "form '" + f.id + "' has no component");
   for (const Component& c : f.components) {
+    if (c.kind == gpu::SlotKind::Structure && (f.surface || c.record_bytes || c.memory != gpu::Memory::Scratch))
+      return fail(error, "form '" + f.id + "': structure component '" + c.name +
+                             "' in a surface, with a record size or in other memory than Scratch");
+    if (f.names_inputs && c.kind != gpu::SlotKind::Structure)
+      return fail(error, "form '" + f.id + "' says its structures name its inputs' (Form::names_inputs), and its component '" +
+                             c.name + "' is no structure");
     if (c.kind == gpu::SlotKind::Texture && c.format == gpu::Format::Undefined)
       return fail(error, "form '" + f.id + "': texture component '" + c.name + "' has no format");
     if (c.kind == gpu::SlotKind::Bytes && c.record_bytes == 0)

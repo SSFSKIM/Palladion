@@ -185,6 +185,50 @@ fn drawn_lines_become_strokes_along_their_middle() {
 }
 
 #[test]
+fn a_line_that_swells_says_how_wide_it_is_where() {
+    let wide = |x: f64| 1.0 + 7.0 * (1.0 - ((x - 150.0) / 130.0).powi(2)).max(0.0);
+    let brush = |x: f64, y: f64| {
+        let at = 60.0 + 10.0 * (x / 50.0).sin();
+        let on = (20.0..280.0).contains(&x) && (y - at).abs() < 0.5 * wide(x);
+        // Beside it, thinner and even, another.
+        if on || (y - 100.0).abs() < 1.5 && (20.0..280.0).contains(&x) { INK } else { CREAM }
+    };
+    let svg = trace(&png(300, 130, brush), &Options { lines: Some(true), ..Options::default() }).unwrap();
+    let said: Vec<&str> = svg.lines().filter(|l| l.contains("data-widths")).collect();
+    assert_eq!(said.len(), 1, "{svg}");
+    let shares = said[0].split_once("data-widths=\"").unwrap().1.split('"').next().unwrap();
+    let shares: Vec<f64> = shares.split(' ').map(|s| s.parse().unwrap()).collect();
+    let line = drawn(said[0]).remove(0);
+    let mut points = Vec::new();
+    for e in line.path.elements() {
+        match *e {
+            kurbo::PathEl::MoveTo(p) => points.push(p),
+            kurbo::PathEl::CurveTo(a, b, c) => points.extend([a, b, c]),
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(points.len(), shares.len());
+    for (p, share) in points.iter().zip(&shares).step_by(3) {
+        let (got, want) = (share * line.width.unwrap(), wide(p.x));
+        assert!((got - want).abs() < 0.9, "{p:?}: {got} is not {want}: {svg}");
+    }
+}
+
+#[test]
+fn a_line_along_a_dark_area_keeps_its_width() {
+    // From 120 to 180 it runs along the upper edge of something as dark, where nobody can say how wide it is.
+    let ink = |x: f64, y: f64| {
+        let on = (20.0..280.0).contains(&x) && (y - 60.0).abs() < 2.5;
+        if on || (120.0..180.0).contains(&x) && (60.0..100.0).contains(&y) { INK } else { CREAM }
+    };
+    let svg = trace(&png(300, 130, ink), &Options { lines: Some(true), ..Options::default() }).unwrap();
+    for l in svg.lines().filter(|l| l.contains("data-widths")) {
+        let shares = l.split_once("data-widths=\"").unwrap().1.split('"').next().unwrap();
+        assert!(shares.split(' ').all(|s| s.parse::<f64>().unwrap() < 1.3), "{l}");
+    }
+}
+
+#[test]
 fn a_dotted_line_is_drawn_through() {
     let cloth = |x: f64, y: f64| {
         let at = 100.0 + 12.0 * (x / 60.0).sin();

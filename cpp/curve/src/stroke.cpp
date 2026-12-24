@@ -7,6 +7,8 @@
 #include <cstdint>
 #include <cstring>
 #include <stdexcept>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "palladion/curve/flatten.h"
@@ -31,8 +33,8 @@ V2 v2(Point p) { return {p.x, p.y}; }
 // arriving at and leaving it (equal inside a curve but at a cusp; a line's direction along it);
 // offsets, caps and joins are built on them, never on chords. smooth: the join here is round
 // whatever the style (inside a curve, or where two pieces meet with one tangent). cusp: the curve
-// stops and turns back here (its tangents are opposite); the normals on either side lie on one
-// line, so the outline crosses straight through the vertex.
+// stops and turns back here (its tangents are opposite): the whole disc around the vertex is the
+// stroke's, as it is that of every curve near this one, which turns there within a tiny stretch.
 struct Vertex {
   V2 p, in, out;
   bool smooth, cusp;
@@ -41,14 +43,22 @@ struct Vertex {
   bool bent = false;
   Point control[2] = {};
 };
-struct Poly {
-  std::vector<Vertex> v;
+// A vertex of a line whose width varies: half the width there, and how fast that grows with the
+// distance, arriving and leaving.
+struct WideVertex : Vertex {
+  double r = 0, k_in = 0, k_out = 0;
+  V2 way_in, way_out;  // its tangents, where `in` and `out` are its sides' directions (Outline)
+};
+template <class X>
+struct PolyOf {
+  std::vector<X> v;
   bool closed = false;
   bool drawn = false;  // a verb other than a move occurred (a lone move draws nothing)
+  void add(const Vertex& of) { static_cast<Vertex&>(v.emplace_back()) = of; }
   void begin(V2 at) {
     v.clear();
     closed = drawn = false;
-    v.push_back({at, {}, {}, false, false});
+    add({at, {}, {}, false, false});
   }
   // A repeated point merges into the previous vertex: it keeps that vertex's arriving tangent
   // and takes the new one's leaving tangent.
@@ -60,9 +70,13 @@ struct Poly {
       last.out = tout;
       return;
     }
-    v.push_back({q, tin, tout, s, c});
+    add({q, tin, tout, s, c});
   }
 };
+using Poly = PolyOf<Vertex>;
+using WidePoly = PolyOf<WideVertex>;
+// A side that leans more than this is as good as gone: the circle at one end has the others in it.
+constexpr double kMostLean = 0.998;
 
 V2 unit(V2 a) { return a * (1.0 / std::sqrt(dot(a, a))); }
 
@@ -87,6 +101,7 @@ V2 end_tangent(const Point* cp, int n) {
 struct Sample {
   V2 p, t_in, t_out;
   bool cusp = false, tangent = true;
+  double at = 0;  // its parameter, where flatten() made it
 };
 
 // Flattening for a stroke. The centreline chords stay within `tol` (the uniform-step bound of
@@ -166,7 +181,7 @@ class CurveFlattener {
   void flatten(const Point* cp, int n, std::vector<Sample>& out) const {
     V2 q[4];
     for (int k = 0; k < n; ++k) q[k] = v2(cp[k]);
-    size_t first = out.size();
+    const size_t first = out.size();
     double at[3];
     int nc = cusps(q, n, at);
     V2 sub[3][4];
@@ -176,8 +191,11 @@ class CurveFlattener {
       if (i < nc) sub[i][n - 2] = sub[i][n - 1];
     }
     for (int i = 0; i <= nc; ++i) {
+      const size_t before = out.size();
       piece(sub[i], sub[i], n, 0, 1, 0, out);
       out.back().p = sub[i][n - 1];
+      const double t0 = i ? at[i - 1] : 0.0, t1 = i < nc ? at[i] : 1.0;
+      for (size_t k = before; k < out.size(); ++k) out[k].at = t0 + (t1 - t0) * out[k].at;
       if (i < nc) {  // the cusp
         Sample& c = out.back();
         Sample after = sample(sub[i + 1], n, 0);
@@ -381,13 +399,18 @@ class CurveFlattener {
       // outline joins round, the region its normals sweep about the point.
       Sample a = sample(w, n, t0), b = sample(w, n, t1);
       if (a.tangent && b.tangent) b.t_in = a.t_out;
+      b.at = t1;
       if (out.size() >= (size_t(1) << 22)) throw std::length_error("stroke: a curve needs more than 2^22 segments");
       out.push_back(b);
       return;
     }
     int m = k >= 1 && k <= kMaxCurveSteps ? int(k) : 1;
     if (out.size() + size_t(m) > (size_t(1) << 22)) throw std::length_error("stroke: a curve needs more than 2^22 segments");
-    for (int i = 1; i <= m; ++i) out.push_back(sample(w, n, i == m ? t1 : t0 + (t1 - t0) * (double(i) / m)));
+    for (int i = 1; i <= m; ++i) {
+      const double t = i == m ? t1 : t0 + (t1 - t0) * (double(i) / m);
+      out.push_back(sample(w, n, t));
+      out.back().at = t;
+    }
   }
 
   double tol_, cos_half_, cos_full_;
@@ -599,28 +622,177 @@ class Fitter {
   Fit f_;
 };
 
+// The curves of a line whose width varies, as vertices: those of CurveFlattener, and between them as
+// many more as hold both sides within the tolerance.
+class WideFlattener {
+ public:
+  // The curve's vertices after cp[0] to `to`, and the leaving slope of the one before. `half`: half
+  // the width at each of its control points.
+  static void curve(const Point* cp, int n, const double* half, double tol, std::vector<double>& at, std::vector<Sample>& samples,
+                    WidePoly& to) {
+    WideFlattener f(cp, n, half, tol, to);
+    samples.clear();
+    if (n == 2) {
+      f.k_ = f.slope(0, true);
+      to.v.back().k_out = f.k_;
+      f.put(f.q_[1], f.along_, f.along_, false, false, 1, f.k_, 0);
+      return;
+    }
+    const CurveFlattener flattener(std::max({half[0], half[1], half[2], n == 4 ? half[3] : 0}), tol);
+    V2 on[4];
+    at.clear();
+    if (flattener.parameters(cp, n, on, at)) {
+      for (double t : at) samples.push_back(CurveFlattener::sample(f.q_, n, t)), samples.back().at = t;
+    } else {
+      flattener.flatten(cp, n, samples);
+      samples.pop_back();
+    }
+    to.v.back().k_out = f.slope(0, true);
+    End a = f.end(0, to.v.back().p, to.v.back().out, true);
+    for (Sample& s : samples) {
+      if (!s.tangent) continue;
+      if (f.line_) CurveFlattener::snap(s, f.along_);
+      f.between(a, f.end(s.at, s.p, s.t_in, false), 0);
+      f.put(s.p, s.t_in, s.t_out, true, s.cusp, s.at, f.slope(s.at, false), f.slope(s.at, true));
+      a = f.end(s.at, s.p, s.t_out, true);
+    }
+    const V2 last = end_tangent(cp, n);
+    f.between(a, f.end(1, f.q_[n - 1], last, false), 0);
+    f.put(f.q_[n - 1], last, {}, false, false, 1, f.slope(1, false), 0);
+  }
+
+ private:
+  struct End {
+    double t;
+    V2 left, right;  // the sides' points there
+  };
+  WideFlattener(const Point* cp, int n, const double* half, double tol, WidePoly& to) : to_(to), tol_(tol), n_(n) {
+    for (int i = 0; i < n; ++i) q_[i] = v2(cp[i]), r_[i] = half[i];
+    line_ = CurveFlattener::straight(cp, n, along_);
+    for (int i = 1; i < n; ++i) reach_ = std::max(reach_, std::sqrt(dot(q_[i] - q_[i - 1], q_[i] - q_[i - 1])));
+  }
+  template <class T>
+  T value(const T* c, double t) const {
+    const double u = 1 - t;
+    if (n_ == 2) return c[0] * u + c[1] * t;
+    if (n_ == 3) return c[0] * (u * u) + c[1] * (2 * u * t) + c[2] * (t * t);
+    return c[0] * (u * u * u) + c[1] * (3 * u * u * t) + c[2] * (3 * u * t * t) + c[3] * (t * t * t);
+  }
+  // The derivative over the degree.
+  template <class T>
+  T change(const T* c, double t) const {
+    const double u = 1 - t;
+    if (n_ == 2) return c[1] - c[0];
+    if (n_ == 3) return (c[1] - c[0]) * u + (c[2] - c[1]) * t;
+    return (c[1] - c[0]) * (u * u) + (c[2] - c[1]) * (2 * u * t) + (c[3] - c[2]) * (t * t);
+  }
+  // How fast the half width grows with the distance at t; where the curve stops, over a short way
+  // after it (`leaving`) or before.
+  double slope(double t, bool leaving) const {
+    const V2 d = change(q_, t);
+    double way = std::sqrt(dot(d, d)), grows = change(r_, t);
+    if (!(way > 1e-6 * reach_)) {
+      const double to = std::clamp(t + (leaving ? 1e-3 : -1e-3), 0.0, 1.0);
+      const V2 e = value(q_, to) - value(q_, t);
+      way = std::sqrt(dot(e, e));
+      grows = (value(r_, to) - value(r_, t)) * (leaving ? 1 : -1);
+    }
+    if (grows == 0) return 0;
+    return std::clamp(grows / way, -kMostLean, kMostLean);
+  }
+  End end(double t, V2 p, V2 along, bool leaving) const {
+    const double r = std::max(value(r_, t), 0.0), k = slope(t, leaving), c = std::sqrt(1 - k * k);
+    const V2 back = p - along * (r * k), out = rot_ccw(along) * (r * c);
+    return {t, back + out, back - out};
+  }
+  // More vertices between two, while a side's middle, or at first its quarters, lies off its chord.
+  void between(const End& a, const End& b, int depth) {
+    const double t = 0.5 * (a.t + b.t);
+    if (depth >= 16 || !(t > a.t && t < b.t)) return;
+    const End m = inside(t);
+    bool off = misses(a, m, b);
+    if (!off && depth == 0) off = misses(a, inside(0.5 * (a.t + t)), b) || misses(a, inside(0.5 * (t + b.t)), b);
+    if (!off) return;
+    between(a, m, depth + 1);
+    const V2 d = change(q_, t);
+    if (const double l = std::sqrt(dot(d, d)); l > 1e-6 * reach_) {
+      V2 u = d * (1 / l);
+      if (line_) u = dot(u, along_) >= 0 ? along_ : along_ * -1.0;
+      const double k = slope(t, true);
+      put(value(q_, t), u, u, true, false, t, k, k);
+    }
+    between(m, b, depth + 1);
+  }
+  End inside(double t) const {
+    const V2 d = change(q_, t);
+    const double l = std::sqrt(dot(d, d));
+    return end(t, value(q_, t), l > 0 ? d * (1 / l) : V2{}, true);
+  }
+  bool misses(const End& a, const End& m, const End& b) const {
+    const auto off = [&](V2 from, V2 p, V2 to) {
+      const V2 d = to - from, e = p - from;
+      const double l = dot(d, d);
+      if (!(l > 0)) return dot(e, e) > tol_ * tol_;
+      const double x = std::clamp(dot(e, d) / l, 0.0, 1.0);
+      const V2 rest = e - d * x;
+      return dot(rest, rest) > tol_ * tol_;
+    };
+    return off(a.left, m.left, b.left) || off(a.right, m.right, b.right);
+  }
+  void put(V2 p, V2 in, V2 out, bool smooth, bool cusp, double t, double k_in, double k_out) {
+    if (to_.v.size() >= (size_t(1) << 22)) throw std::length_error("stroke: a curve needs more than 2^22 segments");
+    const size_t had = to_.v.size();
+    to_.push(p, smooth, in, out, cusp);
+    WideVertex& v = to_.v.back();
+    if (to_.v.size() > had) v.k_in = k_in, v.r = 0;
+    v.r = std::max(v.r, value(r_, t));
+    v.k_out = k_out;
+  }
+
+  WidePoly& to_;
+  double tol_, k_ = 0, reach_ = 0, r_[4] = {};
+  V2 q_[4], along_{};
+  int n_;
+  bool line_ = false;
+};
+
 // A closed or open subpath's outline from its centre line. Every contour winds one way: the left
 // offset forward, then back along the right one, which is the left offset of the line reversed.
+template <class X>
 class Outline {
+  static constexpr bool kWide = std::is_same_v<X, WideVertex>;
+
  public:
   // `curved`: 0, or how far a quadratic of an arc may miss it.
   Outline(const StrokeStyle& s, double tolerance, double curved, Contours& out)
       : r_(s.width * 0.5), tol_(tolerance), curved_(curved), join_(s.join), cap_(s.cap),
         limit2_(s.miter_limit < 1 ? 1.0 : double(s.miter_limit) * double(s.miter_limit)), out_(out) {}
 
-  void subpath(Poly& poly) {
-    std::vector<Vertex>& v = poly.v;
+  void subpath(PolyOf<X>& poly) {
+    std::vector<X>& v = poly.v;
     first_ = out_.points.size();
+    if constexpr (kWide) {
+      r_ = v[0].r;
+      // A flat end cuts the leaning sides where they pass the end.
+      if (!poly.closed && v.size() > 1 && cap_ != Cap::Round)
+        for (const bool last : {false, true}) {
+          X& e = last ? v.back() : v.front();
+          double& k = last ? e.k_in : e.k_out;
+          e.r /= std::max(std::sqrt(1 - k * k), 0.5);
+          k = 0;
+        }
+    }
     if (v.size() == 1) {
       if (poly.closed && cap_ != Cap::Round) return;  // Cairo: a closed point is a dot or nothing
-      return dot_(v[0].p);
+      return dot_(v[0].p, cap_);
     }
-    if (poly.closed && v.size() == 2 && !v[0].bent && !v[1].bent && turns_back(v[0].in, v[0].out) && turns_back(v[1].in, v[1].out))
+    if (!kWide && poly.closed && v.size() == 2 && !v[0].bent && !v[1].bent && turns_back(v[0].in, v[0].out) && turns_back(v[1].in, v[1].out))
       return there_and_back(poly);
     side(Walk<false>(poly));
     if (poly.closed) flush();
     side(Walk<true>(poly));
     flush();
+    if constexpr (kWide) engulfing(poly);
   }
 
  private:
@@ -628,18 +800,50 @@ class Outline {
   // closed one's with vertex 0 first still.
   template <bool Back>
   struct Walk {
-    explicit Walk(const Poly& p) : v(p.v.data()), n(p.v.size()), closed(p.closed) {}
-    Vertex operator[](size_t i) const {
-      if (!Back) return v[i];
-      const size_t k = closed ? (i ? n - i : 0) : n - 1 - i, after = k + 1 < n ? k + 1 : 0;
-      const Vertex& a = v[k];
-      const Vertex& step = v[after];  // from there to `a`, backwards
-      return {a.p, a.out * -1.0, a.in * -1.0, a.smooth, a.cusp, step.bent && (closed || after), {step.control[1], {}}};
+    explicit Walk(const PolyOf<X>& p) : v(p.v.data()), n(p.v.size()), closed(p.closed) {}
+    X operator[](size_t i) const {
+      if constexpr (kWide) {  // with the directions of its left side in place of its own
+        X a = Back ? v[closed ? (i ? n - i : 0) : n - 1 - i] : v[i];
+        if (Back) {
+          std::swap(a.in, a.out), std::swap(a.k_in, a.k_out);
+          a.in = a.in * -1.0, a.out = a.out * -1.0, a.k_in = -a.k_in, a.k_out = -a.k_out;
+        }
+        a.way_in = a.in, a.way_out = a.out;
+        a.in = leaning(a.in, a.k_in), a.out = leaning(a.out, a.k_out);
+        return a;
+      } else {
+        if (!Back) return v[i];
+        const size_t k = closed ? (i ? n - i : 0) : n - 1 - i, after = k + 1 < n ? k + 1 : 0;
+        const Vertex& a = v[k];
+        const Vertex& step = v[after];  // from there to `a`, backwards
+        return {a.p, a.out * -1.0, a.in * -1.0, a.smooth, a.cusp, step.bent && (closed || after), {step.control[1], {}}};
+      }
     }
-    const Vertex* v;
+    const X* v;
     size_t n;
     bool closed;
   };
+
+  // The direction of the left side of a line along t whose half width grows by k with the distance.
+  static V2 leaning(V2 t, double k) { return k == 0 ? t : t * std::sqrt(1 - k * k) + rot_ccw(t) * k; }
+
+  // Where a line widens faster than it goes on, one circle holds all before it and has no side to
+  // lean on: the largest of such a stretch, at its end, is drawn whole. So where it narrows as fast.
+  void engulfing(const PolyOf<X>& line) {
+    const std::vector<X>& v = line.v;
+    const auto held = [&](size_t i) {  // 1, -1: its circle holds those before it, after it
+      const X& a = v[i];
+      return a.k_in >= kMostLean || a.k_out >= kMostLean ? 1 : a.k_in <= -kMostLean || a.k_out <= -kMostLean ? -1 : 0;
+    };
+    const size_t n = v.size(), ends = line.closed || cap_ == Cap::Round ? 0 : 1;
+    for (size_t i = ends; i + ends < n; ++i) {
+      const int h = held(i);
+      const int before = i || line.closed ? held(i ? i - 1 : n - 1) : 0, after = i + 1 < n || line.closed ? held(i + 1 < n ? i + 1 : 0) : 0;
+      if (!((h > 0 && after <= 0) || (h <= 0 && before > 0) || (h < 0 && before >= 0) || (h >= 0 && after < 0))) continue;
+      r_ = v[i].r;
+      dot_(v[i].p, Cap::Round);
+    }
+  }
 
   // Whether the turn from tangent u to v at a vertex is a half turn whose join is a flat end within
   // the tolerance: reversing, tilted from exact reversal by at most what moves the end's offset
@@ -659,7 +863,7 @@ class Outline {
   // line's one contour with those ends as its caps, from the open line's own vertices and true
   // tangents (a straight curve's from its control points), so it is the open stroke of the same
   // segment under Butt or Round caps exactly.
-  void there_and_back(Poly& line) {
+  void there_and_back(PolyOf<X>& line) {
     line.closed = false;
     const Cap cap = cap_;
     cap_ = join_ == Join::Round ? Cap::Round : Cap::Butt;
@@ -697,6 +901,13 @@ class Outline {
   }
 
   V2 offset(V2 p, V2 t) const { return p + rot_ccw(t) * r_; }
+  V2 foot(const X& at, V2 t) const {
+    if constexpr (kWide) return at.p + rot_ccw(t) * at.r;
+    else return offset(at.p, t);
+  }
+  void here(const X& at) {
+    if constexpr (kWide) r_ = at.r;
+  }
   static bool same_dir(V2 a, V2 b) { return a.x == b.x && a.y == b.y; }
 
   // The left offset of a line with its joins, every point at a true normal; an open one
@@ -704,25 +915,34 @@ class Outline {
   template <bool Back>
   void side(const Walk<Back> walk) {
     const size_t n = walk.n;
-    Vertex a = walk[0];
+    X a = walk[0];
     if (walk.closed) {
-      emit(offset(a.p, a.in));
-      vertex(walk[n - 1], a, walk[1]);
-      const Vertex first = a;
+      emit(foot(a, a.in));
+      vertex(walk[n - 1], a, walk[1], Back);
+      const X first = a;
       for (size_t k = 1; k < n; ++k) {
-        const Vertex b = walk[k];
+        const X b = walk[k];
         step(a, b, true);
-        if (!same_dir(b.in, b.out)) vertex(a, b, k + 1 < n ? walk[k + 1] : first);
+        if (!same_dir(b.in, b.out)) vertex(a, b, k + 1 < n ? walk[k + 1] : first, Back);
         a = b;
       }
       step(a, first, false);
     } else {
-      emit(offset(a.p, a.out));
+      emit(foot(a, a.out));
       for (size_t k = 1; k < n; ++k) {
-        const Vertex b = walk[k];
+        const X b = walk[k];
         step(a, b, true);
-        if (k + 1 < n && !same_dir(b.in, b.out)) vertex(a, b, walk[k + 1]);
+        if (k + 1 < n && !same_dir(b.in, b.out)) vertex(a, b, walk[k + 1], Back);
         a = b;
+      }
+      here(a);
+      if constexpr (kWide) {
+        if (cap_ == Cap::Round) {  // past the end from one leaning side to the other
+          const V2 way = (Back ? walk.v[0].out * -1.0 : walk.v[n - 1].in), n0 = rot_ccw(a.in);
+          arc(a.p, n0, way);
+          emit(a.p + way * r_);
+          return arc(a.p, way, way * (2 * dot(n0, way)) - n0);
+        }
       }
       cap(a.p, a.in);
     }
@@ -736,8 +956,8 @@ class Outline {
   // clockwise (y up); then the walk a, X, b, a, X, b winds it as the rest. The test is on the
   // triangle itself, not the tangents, so a crossing that rounding puts near the feet is judged
   // by the geometry actually emitted.
-  void step(const Vertex& from, const Vertex& to, bool to_end) {
-    const V2 a = offset(from.p, from.out), b = offset(to.p, to.in);
+  void step(const X& from, const X& to, bool to_end) {
+    const V2 a = foot(from, from.out), b = foot(to, to.in);
     V2 x;
     if (to.bent) emit(v2(to.control[0]), true);
     else if (crossing(from.p, a, to.p, b, x) && cross(a - x, b - x) > 0) {
@@ -764,21 +984,56 @@ class Outline {
   // tangent; ends at that of its leaving one). Between two straight steps, whose true tangents are
   // their direction, it may be cut short (join()); elsewhere it turns on the
   // true tangents, round inside a curve.
-  void vertex(const Vertex& a, const Vertex& b, const Vertex& c) {
+  void vertex(const X& a, const X& b, const X& c, bool back) {
+    here(b);
     const V2 u = b.in, v = b.out;
     if (same_dir(u, v)) return;
     // A curve's tangent flipping in place (a cusp found as a stationary sample, or two samples
-    // of a straight curve that met in one point): the normals on both sides lie on one line.
+    // of a straight curve that met in one point): the normals on both sides lie on one line. One side
+    // goes round the whole disc, the other straight across.
     const bool flip = b.smooth && (b.cusp || same_dir(u, v * -1.0));
+    if (flip && !back) return round_and_on(b.p, rot_ccw(u), rot_ccw(v));
     const auto straight = [](const Vertex& s, const Vertex& e) {
       const V2 d = unit(e.p - s.p);
       return same_dir(s.out, d) && same_dir(e.in, d);
     };
     const auto length = [](V2 d) { return std::sqrt(dot(d, d)); };
+    if constexpr (kWide) {
+      // The side turns by the line's own turn and by how much more it leans, together up to a whole
+      // turn, of which their directions alone leave open which way it was.
+      const double turn = cross(b.way_in, b.way_out), more = b.k_out * std::sqrt(1 - b.k_in * b.k_in) - b.k_in * std::sqrt(1 - b.k_out * b.k_out);
+      const bool outer = turn < 0 || (turn == 0 && more < 0);
+      if (outer && more < 0 && cross(u, v) > 0 && !flip) return past_half(b.p, rot_ccw(u), rot_ccw(v), b.smooth || join_ == Join::Round);
+      if (turn > 0 && more > 0 && cross(u, v) < 0) {
+        emit(b.p);
+        return emit(b.p + rot_ccw(v) * r_);
+      }
+    }
     if (!b.smooth && straight(a, b) && straight(b, c))
       join(b.p, u, length(b.p - a.p), v, length(c.p - b.p), join_);
     else
       transition(b.p, u, v, flip ? Join::Bevel : b.smooth ? Join::Round : join_);
+  }
+
+  // Once around the vertex at p from normal nu, and on to nv the way that passes its front.
+  void round_and_on(V2 p, V2 nu, V2 nv) {
+    arc(p, nu, nu * -1.0);
+    emit(p - nu * r_);
+    arc(p, nu * -1.0, nu);
+    emit(p + nu * r_);
+    if (cross(nu, nv) > 0) return past_half(p, nu, nv, true);
+    arc(p, nu, nv);
+    emit(p + nv * r_);
+  }
+
+  // The outer side of a join that turns by more than half a turn, from normal nu to nv.
+  void past_half(V2 p, V2 nu, V2 nv, bool round) {
+    if (round) {
+      arc(p, nu, nu * -1.0);
+      emit(p - nu * r_);
+      arc(p, nu * -1.0, nv);
+    }
+    emit(p + nv * r_);
   }
 
   // The join at p from direction d0 to d1 between two segments of the given lengths, after the
@@ -826,10 +1081,10 @@ class Outline {
 
   // A dot winds as every other contour of the outline (clockwise with y up, as a segment's
   // left offset forward and right offset back does), so it never cancels an overlapping stroke.
-  void dot_(V2 p) {
-    if (cap_ == Cap::Square) {
+  void dot_(V2 p, Cap cap) {
+    if (cap == Cap::Square) {
       for (V2 q : {V2{-1, -1}, V2{-1, 1}, V2{1, 1}, V2{1, -1}}) emit(p + q * r_);
-    } else if (cap_ == Cap::Round) {
+    } else if (cap == Cap::Round) {
       V2 u[4] = {{1, 0}, {0, -1}, {-1, 0}, {0, 1}};
       for (int i = 0; i < 4; ++i) {
         emit(p + u[i] * r_);
@@ -877,6 +1132,7 @@ class Outline {
 // What a stroke needs besides its result, kept from one to the next.
 struct Scratch {
   Poly poly;
+  WidePoly wide;
   std::vector<Sample> samples;
   std::vector<double> at;
   std::vector<uint8_t> verbs;
@@ -884,32 +1140,42 @@ struct Scratch {
 };
 
 // Each subpath that draws, flattened and then outlined.
-template <class V>
-void outline(std::span<const V> verbs, const Point* pts, const StrokeStyle& style, float tolerance, bool curves,
-             Scratch& s, Contours& out) {
+template <class V, class X>
+void outline_as(std::span<const V> verbs, const Point* pts, const StrokeStyle& style, float tolerance, bool curves,
+                PolyOf<X>& poly, Scratch& s, Contours& out) {
+  constexpr bool kWide = std::is_same_v<X, WideVertex>;
   if (!std::isfinite(style.width) || style.width < 0) throw std::invalid_argument("stroke width must be finite and >= 0");
   if (!(tolerance > 0) || !std::isfinite(tolerance)) throw std::invalid_argument("stroke tolerance must be positive");
   if (style.width == 0) return;
   const CurveFlattener flattener(0.5 * double(style.width), 0.5 * double(tolerance));
   const double curved = curves ? kCurveTolerance * double(tolerance) : 0;
   Fitter fitter(0.5 * double(style.width), curved);
-  Outline to(style, 0.5 * double(tolerance), curved, out);
-  Poly& poly = s.poly;
+  Outline<X> to(style, 0.5 * double(tolerance), curved, out);
   Point start{}, cur{};
+  const float* widths = style.widths.data();  // of the points from here on
+  double r_start = 0, r_cur = 0;
+  const auto half = [&](float share) { return 0.5 * double(style.width) * double(share); };
   V2 t_in{}, t_first{};  // tangent arriving at the last vertex; leaving the first one
   bool has_in = false;
   auto begin = [&](Point p) {
     poly.begin(v2(p));
     start = cur = p;
     has_in = false;
+    if constexpr (kWide) poly.v.back().r = r_cur;
   };
-  auto piece = [&](const Point* cp, int n) {  // cp[0] == cur
+  auto piece = [&](const Point* cp, int n, const double* r) {  // cp[0] == cur; r: half the widths there
     const V2 ts = start_tangent(cp, n);
     if (ts.x == 0 && ts.y == 0) return;  // every point coincides: draws nothing
     if (has_in) poly.v.back().smooth = same_tangent(t_in, ts);
     else t_first = ts;
     poly.v.back().out = ts;
     t_in = n > 2 ? end_tangent(cp, n) : ts;
+    if constexpr (kWide) {
+      WideFlattener::curve(cp, n, r, 0.5 * double(tolerance), s.at, s.samples, poly);
+      has_in = true;
+      cur = cp[n - 1], r_cur = r[n - 1];
+      return;
+    } else {
     const bool bent = n > 2 && curves && fitter.fit(cp, n, ts, t_in, poly);
     if (n > 2 && !bent) {
       V2 on[4], along;
@@ -932,18 +1198,25 @@ void outline(std::span<const V> verbs, const Point* pts, const StrokeStyle& styl
     else poly.push(v2(cp[n - 1]), false, t_in, {});
     has_in = true;
     cur = cp[n - 1];
+    }
   };
   auto close = [&] {
     if (!(cur == start)) {
       const Point cp[2] = {cur, start};
-      piece(cp, 2);
+      const double r[2] = {r_cur, r_start};
+      piece(cp, 2, r);
     }
+    if constexpr (kWide)
+      if (std::fabs(r_cur - r_start) > 1e-3 * std::max(r_cur, r_start)) return;  // its width jumps there
     poly.closed = true;
     if (poly.v.size() > 1) {
+      double last_slope = 0;
+      if constexpr (kWide) last_slope = poly.v.back().k_in;
       poly.v[0].bent = poly.v.back().bent;
       std::ranges::copy(poly.v.back().control, poly.v[0].control);
       poly.v.pop_back();  // the start again
       poly.v[0].in = t_in;
+      if constexpr (kWide) poly.v[0].k_in = last_slope;
       poly.v[0].smooth = has_in && same_tangent(t_in, t_first);
     }
   };
@@ -954,6 +1227,7 @@ void outline(std::span<const V> verbs, const Point* pts, const StrokeStyle& styl
   for (V v : verbs) {
     if (Verb(v) == Verb::Move) {
       end();
+      if constexpr (kWide) r_start = r_cur = half(*widths++);
       begin(*pts++);
       begun = true;
       after_close = false;
@@ -961,6 +1235,7 @@ void outline(std::span<const V> verbs, const Point* pts, const StrokeStyle& styl
     }
     if (after_close) {  // SVG: drawing after a close starts a new subpath at the start point
       end();
+      r_cur = r_start;
       begin(start);
       after_close = false;
     }
@@ -972,10 +1247,22 @@ void outline(std::span<const V> verbs, const Point* pts, const StrokeStyle& styl
     }
     const int n = int(Verb(v)) + 1;
     Point cp[4] = {cur};
+    double r[4] = {r_cur};
     for (int k = 1; k < n; ++k) cp[k] = *pts++;
-    piece(cp, n);
+    if constexpr (kWide)
+      for (int k = 1; k < n; ++k) r[k] = half(*widths++);
+    piece(cp, n, r);
   }
   end();
+}
+template <class V>
+void outline(std::span<const V> verbs, size_t points, const Point* pts, const StrokeStyle& style, float tolerance, bool curves,
+             Scratch& s, Contours& out) {
+  if (style.widths.empty()) return outline_as<V, Vertex>(verbs, pts, style, tolerance, curves, s.poly, s, out);
+  if (style.widths.size() != points) throw std::invalid_argument("stroke: a width for each of the path's points, or none");
+  for (float w : style.widths)
+    if (!std::isfinite(w) || w < 0) throw std::invalid_argument("stroke: a width at a point must be finite and >= 0");
+  outline_as<V, WideVertex>(verbs, pts, style, tolerance, false, s.wide, s, out);
 }
 static_assert(int(Verb::Line) == 1 && int(Verb::Quad) == 2 && int(Verb::Cubic) == 3);  // points of each
 
@@ -1091,7 +1378,15 @@ void stroke_closing(std::span<const V> verbs, std::span<const Point> from, Close
   drawn_subpaths(verbs, [&](const SubpathClosure& c) {
     if (!closes(n++, c)) return;
     const bool met = from[c.last] == from[c.first];
-    const bool snap = !(met && (apart_only || c.controls == 0)) && near(from[c.last], from[c.first]);
+    // One whose points are all that near its first has no length: a dot or nothing (C9's page), not the miters of a
+    // figure too small to see.
+    bool whole = true, moved = false;
+    for (size_t k = c.first + 1; whole && k <= c.last; ++k) {
+      whole = near(from[k], from[c.first]);
+      moved |= !(from[k] == from[c.first]);
+    }
+    whole &= moved;
+    const bool snap = whole || (!(met && (apart_only || c.controls == 0)) && near(from[c.last], from[c.first]));
     if (c.has_close && !snap) return;  // already as it would be made
     if (same) {
       s.verbs.clear();
@@ -1104,14 +1399,14 @@ void stroke_closing(std::span<const V> verbs, std::span<const Point> from, Close
       // as near, so the curve arrives along the tangent Cairo sees and not along one from a
       // handle the move left behind.
       s.points[c.last] = from[c.first];
-      for (size_t k = c.last - c.controls; k < c.last; ++k)
+      for (size_t k = whole ? c.first + 1 : c.last - c.controls; k < c.last; ++k)
         if (near(from[k], from[c.first])) s.points[k] = from[c.first];
     }
     if (!c.has_close) s.verbs.push_back(uint8_t(Verb::Close));
   });
-  if (same) return outline(verbs, from.data(), style, tolerance, curves, s, out);
+  if (same) return outline(verbs, from.size(), from.data(), style, tolerance, curves, s, out);
   for (; copied < verbs.size(); ++copied) s.verbs.push_back(uint8_t(verbs[copied]));
-  outline(std::span<const uint8_t>(s.verbs), s.points.data(), style, tolerance, curves, s, out);
+  outline(std::span<const uint8_t>(s.verbs), s.points.size(), s.points.data(), style, tolerance, curves, s, out);
 }
 
 template <class V>
@@ -1200,7 +1495,7 @@ const Contours& Stroker::outline(std::span<const uint8_t> verbs, std::span<const
 Path stroke(const Path& path, const StrokeStyle& style, float tolerance) {
   Scratch scratch;
   Contours out;
-  outline(std::span(path.verbs()), path.points().data(), style, tolerance, false, scratch, out);
+  outline(std::span(path.verbs()), path.points().size(), path.points().data(), style, tolerance, false, scratch, out);
   return path_of(out);
 }
 

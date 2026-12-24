@@ -91,6 +91,13 @@ bool madeToFail(testing::LoopOpening o) {
     return true;
 }
 
+// At one Quality a stream of 10 bits is about twice as large as one of 8, for 10 dB more. One tenth lower it is a little
+// smaller than the 8-bit one and still nearer to its frames, in luma and in chroma, on each of the shots tried
+// (docs/doperpowers/plans/2026-12-24-c12-n4-encoder-quality.md). PQ, with fewer codes for the same colours, keeps its Quality.
+double qualityOf(const LoopEncoderOptions& o) {
+    const bool finer = o.format.bits == 10 && o.format.output != ir::OutputTransform::Pq;
+    return finer ? std::max(0.0, o.quality - 0.1) : o.quality;
+}
 uint32_t keyInterval(const LoopEncoderOptions& o) {
     return o.keyframeInterval ? o.keyframeInterval : std::max(1u, 2 * o.format.rate.num / o.format.rate.den);
 }
@@ -274,7 +281,7 @@ public:
             {kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse},
             {kVTCompressionPropertyKey_ExpectedFrameRate, (__bridge CFTypeRef) @(double(f.rate.num) / f.rate.den)},
             {kVTCompressionPropertyKey_MaxKeyFrameInterval, (__bridge CFTypeRef) @(interval)},
-            {kVTCompressionPropertyKey_Quality, (__bridge CFTypeRef) @(o.quality)},
+            {kVTCompressionPropertyKey_Quality, (__bridge CFTypeRef) @(qualityOf(o))},
             {kVTCompressionPropertyKey_ColorPrimaries, primaries_},
             {kVTCompressionPropertyKey_TransferFunction, transfer_},
             {kVTCompressionPropertyKey_YCbCrMatrix, matrix_},
@@ -1004,7 +1011,7 @@ std::string streamSettings(const LoopEncoderOptions& o) {
     size_t size = sizeof build;
     if (sysctlbyname("kern.osversion", build, &size, nullptr, 0)) std::snprintf(build, sizeof build, "?");
     char quality[32];
-    std::snprintf(quality, sizeof quality, "%.17g", o.quality);
+    std::snprintf(quality, sizeof quality, "%.17g", qualityOf(o));
     return std::string("loop/2 videotoolbox ") + build + " hevc speed quality " + quality + " key " +
            std::to_string(keyInterval(o)) + (o.format.bits == 10 ? " main10" : "") + outputSettings(o.format) + (o.repeats ? " repeats" : " every");
 }
