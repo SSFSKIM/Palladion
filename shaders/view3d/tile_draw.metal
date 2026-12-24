@@ -23,7 +23,7 @@ static inline TileOut tileAdd(TileIn at, float z, uint draw, uint3 layer, uint2 
     if (at.header.z == 0u) {
         o.first = words;
     } else if (const uint to = tileTake_0(p, kernelContext)) {
-        device uint* node = kernelContext->gScene_0->nodes_0 + (to - 1u);
+        device uint* node = kernelContext->gScene_0->nodes_0 + ulong(to - 1u) * 5u;
         node[0] = at.header.w, node[1] = words.x, node[2] = words.y, node[3] = words.z, node[4] = words.w;
         o.header.w = to;
     }

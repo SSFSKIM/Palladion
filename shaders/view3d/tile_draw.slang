@@ -100,14 +100,16 @@ export uint4 tileCard(uint glyph, int2 p, float4 xa, float4 xb, float4 ya, float
     return uint4(meta.x << 16 | meta.y, packHalf2(c.r, c.g), packHalf2(c.b, c.a), cardLayerKept(c) ? 15u : 0u);
 }
 
-// Where in the nodes a layer past a sample's first is put, one more than its first word; 0: there was no room, and the frame
-// is drawn again with more. The nodes are in kStripes parts with a counter each, 64 bytes apart, and a tile of 16 pixels
-// takes from one, its neighbours from others: with one counter every core waits for the others.
-static const uint kStripes = 64u;    // abi.h's
-static const uint kNodeWords = 5u;
+// Which node a layer past a sample's first is put in, one more than its number; 0: there was no room, and the frame is drawn
+// again with more. The nodes are in kStripes parts with a counter each, 64 bytes apart, and a tile of 16 pixels takes from
+// one, its neighbours from others: with one counter every core waits for the others. After the parts comes one with a
+// counter of its own that all tiles take from once their part is full, so that a few deep tiles do not make every part large.
+static const uint kStripes = 64u;  // tile.cpp's
 export uint tileTake(uint2 p) {
     const uint stripe = ((p.x >> 4) + (p.y >> 4) * 5u) % kStripes;
-    BumpCounter* counter = gScene.counter + 4u * stripe;
-    const uint base = bumpTakeGuarded(counter, kNodeWords);
-    return bumpRefused(base) ? 0u : stripe * counter->capacity + base + 1u;
+    BumpCounter* own = gScene.counter + 4u * stripe;
+    const uint node = bumpTakeGuarded(own, 1u);
+    if (!bumpRefused(node)) return stripe * own->capacity + node + 1u;
+    const uint more = bumpTakeGuarded(gScene.counter + 4u * kStripes, 1u);
+    return bumpRefused(more) ? 0u : kStripes * own->capacity + more + 1u;
 }

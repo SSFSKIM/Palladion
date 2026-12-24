@@ -13,6 +13,9 @@ namespace tile_step {
 /// The member of `like`'s group that draws the views with layers so, for AppleTile. `like`: the group's list member, whose
 /// kind, forms and further needs it has.
 graph::Implementation member(const graph::Implementation& like, ViewStorage storage);
+/// The fewest nodes that hold what the tiles of each part asked for, and let few of them ask twice: the counter that all
+/// share is the one every core waits for. At most four times what was asked for, however uneven.
+std::uint64_t nodes_needed(std::span<const std::uint64_t> asked);
 }  // namespace tile_step
 
 namespace parts {

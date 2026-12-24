@@ -20,15 +20,16 @@ static inline bool tileBefore(uint4 a, uint4 b) {
 // Triangles of one draw that meet at a sample are one layer.
 static inline bool tileSame(uint4 a, uint4 b) { return as_type<float>(a.x) == as_type<float>(b.x) && a.y == b.y; }
 
-// The nodes past a sample's first layer: five words each, the next and then a layer, reached by one more than their place.
+// The nodes past a sample's first layer: five words each, the next and then a layer, reached by one more than their number.
 struct TileNodes {
     device uint* words;
+    device uint* node(uint at) const { return words + ulong(at - 1u) * 5u; }
     uint4 layer(uint at) const {
-        device uint* n = words + at;  // past the link, which is at at - 1
-        return uint4(n[0], n[1], n[2], n[3]);
+        device uint* n = node(at);
+        return uint4(n[1], n[2], n[3], n[4]);
     }
-    uint next(uint at) const { return words[at - 1u]; }
-    void link(uint at, uint to) const { words[at - 1u] = to; }
+    uint next(uint at) const { return node(at)[0]; }
+    void link(uint at, uint to) const { node(at)[0] = to; }
 };
 
 // Two lists in order made one. A node belongs to one sample, and this kernel is the last to read it.

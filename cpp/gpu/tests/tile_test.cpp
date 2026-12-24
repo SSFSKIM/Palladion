@@ -169,6 +169,8 @@ TEST(Tile, AResolveGoesFromADepthTargetToOneOfItsExtentAndNowhereElse) {
     EXPECT_TRUE(has(why([](Pass& p) { p.atts[0].resolve = 3; }), "from a depth target's use"));
     EXPECT_TRUE(has(why([](Pass& p) { p.atts[2].resolve = 0; }), "which another attachment or resolve names"));
     EXPECT_TRUE(has(why([](Pass& p) { p.atts[2].resolve = kNoResolve; }), "use 3 is at a target stage and has no attachment"));
+    EXPECT_TRUE(has(why([](Pass& p) { p.atts[2].resolve = kNoResolve, p.atts.push_back(Attachment{.use = 3}); }),
+                    "use 3 is a second depth attachment"));
     EXPECT_TRUE(has(why([](Pass& p) { p.b.slot(p.depth).texture.width = 20; }), "another extent"));
     EXPECT_TRUE(has(why([](Pass& p) { p.b.slot(p.depth).texture.format = Format::R32Float; }), "Depth32Float"));
     DeviceFacts none = trace::factsFor(DeviceClass::AppleTile);

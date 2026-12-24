@@ -1,16 +1,16 @@
 // The view's member for Apple's GPUs that keeps the layers of its transparent surfaces and cards in tile memory
 // (shaders/view3d/tile_draw.slang, tile_fold.slang): one pass draws the solid surfaces and the layers into 32 bytes a sample
 // that no memory backs, and a kernel at its end orders and blends each sample's layers and stores what the list member
-// stores, the same bytes. A sample's second layer and those after it go to device memory, in kStripes parts; a part that
-// runs out condemns the frame, which is drawn again with more.
+// stores, the same bytes. A sample's second layer and those after it go to device memory (Split); where that runs out the
+// frame is drawn again with more. They take 80 bytes a pixel and layer to the list member's 32, so a view of very many
+// layers can pass the memory there is where the list member's would not.
 //
 // The pass's targets have no memory, so a GPU whose room for the pass's geometry runs out cannot write the tiles out and
-// load them again: the command is lost. So the member takes only a frame with at most kMostTriangles, and the list member
+// load them again: the command is lost. So the member takes only a frame with at most kMostGeometry, and the list member
 // has the others.
 #include <algorithm>
 #include <array>
 #include <cstring>
-#include <limits>
 #include <stdexcept>
 
 #include "palladion/graph/graph.h"
@@ -26,18 +26,19 @@ using U = std::uint32_t;
 using Bytes = std::uint64_t;
 using enum gpu::Access;
 
-// tile_draw.slang's: a counter for each part of the nodes, 64 bytes apart.
+// tile_draw.slang's: a counter for each part of the nodes, and one for the part all share, 64 bytes apart.
 constexpr U kStripes = 64, kNodeWords = 5;
 struct alignas(64) Stripe {
   gpu::BumpCounterWords nodes;
 };
 struct Report {
   std::array<Stripe, kStripes> stripes;
+  Stripe shared;
   gpu::BumpCounterWords samples;  // from here on resolve.slang's ResolveReport
   U layers, truncated;
 };
 constexpr Bytes kReport = offsetof(Report, layers) + 2 * sizeof(U);
-static_assert(sizeof(Stripe) == 64 && offsetof(Report, samples) == 64 * kStripes);
+static_assert(sizeof(Stripe) == 64 && offsetof(Report, shared) == 64 * kStripes && offsetof(Report, samples) == 64 * (kStripes + 1));
 
 using DrawBlock = shaders::push::view_tile_draw::gScene;
 using FoldBlock = shaders::push::view_tile_fold::gScene;
@@ -49,8 +50,18 @@ static_assert(sizeof(abi::Resolve) == FoldBlock::size && offsetof(abi::Resolve, 
 // A tile of 32 x 16 pixels holds these 128 bytes a pixel too (DeviceFacts::tile), and takes a kernel of 512 threads.
 constexpr U kTileWidth = 16, kTileHeight = 16;
 
+// What the vertices of a triangle hand on, for which the GPU keeps memory until the pass ends: tile_draw.slang's VSOut and
+// TileCardOut.
+constexpr Bytes kMeshTriangle = 3 * 16 * sizeof(float), kCardTriangle = 3 * 51 * sizeof(float);
 // Provisional, until the battery's Tile.HowManyTrianglesHold has run on the Mac whose GPU has the least room.
-constexpr Bytes kMostTriangles = 1u << 20;
+constexpr Bytes kMostGeometry = kMeshTriangle << 20;
+
+// How `nodes` nodes are parted: three quarters over the kStripes parts, the rest for the tiles whose own part is full.
+struct Split {
+  Bytes stripe, shared;
+  explicit Split(Bytes nodes) : stripe((nodes - nodes / 4) / kStripes), shared(nodes / 4) {}
+};
+constexpr Bytes kFewestNodes = 1024;
 
 enum Slot : U { Step, Draws, Glyphs, Curves, Words, Entities, Initial, Counters, Readback, Header, First, Depth, Nodes };
 enum Use : U { StepUse, DrawsUse, GlyphsUse, CurvesUse, WordsUse, CountersUse, NodesUse, HeaderUse, FirstUse, DepthUse, OutputUse, More };
@@ -93,15 +104,13 @@ Fragment plan(const NodeShape& view, ViewStorage storage) {
   return f;
 }
 
-Bytes all_triangles(const FrameData& f) {
-  const auto& v = f.view3d;
-  return parts::triangles(f, v.opaque) + parts::triangles(f, v.translucent) + 2 * v.glyphs.size();
-}
+Bytes mesh_triangles(const FrameData& f) { return parts::triangles(f, f.view3d.opaque) + parts::triangles(f, f.view3d.translucent); }
 
 bool fits(const FitContext& c) {
   try {
     const FrameData& f = parts::frame(c.frame);
-    return c.within("triangles in one pass over tile memory", all_triangles(f), kMostTriangles);
+    return c.within("bytes of geometry in one pass over tile memory",
+                    mesh_triangles(f) * kMeshTriangle + 2 * f.view3d.glyphs.size() * kCardTriangle, kMostGeometry);
   } catch (const std::invalid_argument&) {
     return c.within("missing or mismatched view", 1, 0);  // as raster_step::fits
   }
@@ -114,16 +123,15 @@ Sizes sizes(const SizeContext& c) {
     const auto& v = f.view3d;
     s.error = parts::mismatch(c, f);
     const Bytes pixels = Bytes(c.width) * c.height;
-    const Bytes nodes = c.learned[NodeRecords].value_or(pixels), edges = parts::edge_records(c, EdgeRecords);
+    const Bytes nodes = std::max(c.learned[NodeRecords].value_or(pixels), kFewestNodes), edges = parts::edge_records(c, EdgeRecords);
     if (nodes == kUnmeetableDemand) s.error = "transparency list exceeded its walk limit";
-    const Bytes stripe = nodes / kStripes + 1;
-    if (s.error.empty() && (!pixels || c.width > 65535 || c.height > 65535 || !parts::addressable(stripe * kStripes, kNodeWords) || !parts::addressable(edges, 16)))
+    if (s.error.empty() && (!pixels || c.width > 65535 || c.height > 65535 || !parts::addressable(nodes, 1) || !parts::addressable(edges, 16)))
       s.error = "view exceeds guarded pool addressing";
     if (!s.error.empty()) return s;
     s.slots = {sizeof(StepUniforms), v.record_count * sizeof(DrawRecord), v.glyphs.size() * sizeof(CardGlyph), v.curves.size() * sizeof(float),
                v.words.size() * sizeof(U), v.entities.size() * sizeof(U), kReport, kReport, kReport, 0, 0, 0,
-               stripe * kStripes * kNodeWords * sizeof(U)};
-    s.counts = {{"pixels", pixels, c.width}, {"triangles", all_triangles(f), std::nullopt}};
+               nodes * kNodeWords * sizeof(U)};
+    s.counts = {{"pixels", pixels, c.width}, {"triangles", mesh_triangles(f) + 2 * v.glyphs.size(), std::nullopt}};
     if (c.slot_bytes_limit && std::max(std::ranges::max(s.slots), edges * 64) > c.slot_bytes_limit)
       s.error = "view requires banding: a slot exceeds the contiguous byte limit";
   } catch (const std::invalid_argument& error) {
@@ -132,7 +140,7 @@ Sizes sizes(const SizeContext& c) {
   return s;
 }
 
-U stripe_words(const Sizes& s) { return U(s.slots[Nodes] / sizeof(U) / kStripes); }
+Split split_of(const Sizes& s) { return Split(s.slots[Nodes] / (kNodeWords * sizeof(U))); }
 U edge_words(const Sizes& s) { return U(s.output_bytes[0][3] / sizeof(U)); }
 
 void upload(const CpuContext& c) {
@@ -148,7 +156,9 @@ void upload(const CpuContext& c) {
     written += data.size_bytes();
   };
   Report report{};
-  for (Stripe& s : report.stripes) s.nodes.capacity = stripe_words(c.sizes);
+  const Split split = split_of(c.sizes);
+  for (Stripe& s : report.stripes) s.nodes.capacity = U(split.stripe);
+  report.shared.nodes.capacity = U(split.shared);
   report.samples.capacity = edge_words(c.sizes);
   put(Initial, std::as_bytes(std::span(&report, 1)).first(kReport));
   put(Glyphs, std::span(v.glyphs));
@@ -167,12 +177,10 @@ Judgement judge(U, std::span<const std::span<const std::byte>> words) {
     return j;
   }
   constexpr auto form = gpu::BumpForm::Guarded;
-  Bytes most = 0;
-  bool lost = false;
-  for (const Stripe& s : r.stripes) most = std::max(most, s.nodes.demand(form)), lost |= s.nodes.overflowed(form);
-  // Every part has as much room as the one that needs the most.
-  const Bytes nodes = most / kNodeWords * kStripes;
-  if (lost) {
+  std::array<Bytes, kStripes> asked;
+  for (U i = 0; i < kStripes; ++i) asked[i] = r.stripes[i].nodes.demand(form);
+  const Bytes nodes = nodes_needed(asked);
+  if (r.shared.nodes.overflowed(form)) {
     j.overflowed(NodeRecords, nodes);  // and pixels that miss layers say nothing of the edges
     return j;
   }
@@ -194,7 +202,9 @@ void record(RecordContext& c) {
   const gpu::Attachment targets[] = {{.use = HeaderUse, .store = false}, {.use = FirstUse, .discard = true, .store = false}, {.use = DepthUse, .store = false}};
   auto* e = c.list.render(c.pass, targets, whole || empty ? gpu::RenderArea{} : gpu::RenderArea{need.x, need.y, need.width, need.height});
   if (!e) return;
-  for (U s = 0; s < kStripes; ++s) e->bump({CountersUse, s * sizeof(Stripe), stripe_words(c.sizes), kNodeWords, 0, gpu::BumpForm::Guarded});
+  const Split split = split_of(c.sizes);
+  for (U s = 0; s <= kStripes; ++s)
+    e->bump({CountersUse, s * sizeof(Stripe), U(s < kStripes ? split.stripe : split.shared), 1, 0, gpu::BumpForm::Guarded});
   e->bump({CountersUse, offsetof(Report, samples), edge_words(c.sizes), 16, 0, gpu::BumpForm::Guarded});
   if (empty) return e->end();
   if (auto* counts = regions::CounterScope::current()) {
@@ -226,6 +236,24 @@ void record(RecordContext& c) {
 }
 
 }  // namespace
+
+Bytes nodes_needed(std::span<const Bytes> asked) {
+  Bytes all = 0;
+  for (const Bytes a : asked) all += a;
+  const auto holds = [&](Bytes nodes) {
+    const Split s(nodes);
+    Bytes over = 0;
+    for (const Bytes a : asked) over += a - std::min(a, s.stripe);
+    return over <= s.shared && (over <= all / 16 || nodes >= 4 * all);
+  };
+  Bytes low = kFewestNodes, high = std::max(low, 4 * all);  // which holds
+  while (low < high) {
+    const Bytes middle = low + (high - low) / 2;
+    if (holds(middle)) high = middle;
+    else low = middle + 1;
+  }
+  return low;
+}
 
 Implementation member(const Implementation& like, ViewStorage storage) {
   Implementation i;

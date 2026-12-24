@@ -26,21 +26,22 @@ static_assert(sizeof(TilePush) == push::tile::gTile::size && offsetof(TilePush, 
 const std::vector<Format> kTargets = {Format::RGBA32Uint, Format::RGBA32Uint};
 
 struct Kit {
-    std::shared_ptr<Pipeline> cover, many, fold, depth;
+    std::shared_ptr<Pipeline> cover, many, wide, lengthy, fold, depth;
 };
 std::optional<Kit> kit(Device& d) {
     Kernels k(d);
-    const auto draw = [&](const char* vs) {
+    const auto draw = [&](const char* vs, const char* fs = "fsTileAdd") {
         RenderPipelineDesc r;
-        r.module = shaders::tile(), r.vertex = vs, r.fragment = "fsTileAdd", r.samples = 4;
+        r.module = shaders::tile(), r.vertex = vs, r.fragment = fs, r.samples = 4;
         r.colors = {{kTargets[0]}, {kTargets[1]}};
         r.depth = Format::Depth32Float, r.depthCompare = CompareOp::GreaterEqual, r.depthWrite = true;
         r.label = std::string("tile.") + vs;
         return d.renderPipeline(r);
     };
-    Kit out{draw("vsTile"), draw("vsTileMany"), d.tilePipeline({shaders::tile(), "tkTileFold", kTargets, 4, "tile.fold"}),
+    Kit out{draw("vsTile"), draw("vsTileMany"), draw("vsTileManyWide", "fsTileAddWide"), draw("vsTileLong"),
+            d.tilePipeline({shaders::tile(), "tkTileFold", kTargets, 4, "tile.fold"}),
             k.compute(shaders::tile(), "csTileDepth")};
-    if (!out.cover || !out.many || !out.fold || !out.depth) {
+    if (!out.cover || !out.many || !out.wide || !out.lengthy || !out.fold || !out.depth) {
         ADD_FAILURE() << "a pipeline was refused";
         return std::nullopt;
     }
@@ -50,7 +51,7 @@ std::optional<Kit> kit(Device& d) {
 }
 
 struct Draw {
-    bool many = false;
+    std::shared_ptr<Pipeline> Kit::*with = &Kit::cover;
     uint32_t triangles = 1, value = 0;
     float z = 0;
 };
@@ -103,7 +104,7 @@ Folded fold(Device& d, const Kit& k, uint32_t w, uint32_t h, uint32_t tileWidth,
                             if (!probe) push.notes = e->address(5);
                             for (const Draw& x : draws) {
                                 push.value = x.value, push.z = x.z;
-                                e->draw((x.many ? k.many : k.cover).get(), &push, sizeof push, x.triangles * 3);
+                                e->draw((k.*x.with).get(), &push, sizeof push, x.triangles * 3);
                             }
                             push.dst = e->address(4);
                             e->tile(k.fold.get(), &push, sizeof push);
@@ -131,7 +132,7 @@ TEST(Tile, AKernelReadsEverySampleOfItsPassInTheOrderDrawn) {
     for (uint32_t tile : {16u, 32u}) {
         // Four samples at 0.25 (value 5); then behind it, so it changes nothing; then three samples nearer, twice.
         const Folded f = fold(*d, *k, w, h, tile,
-                              {{false, 1, 5, 0.25f}, {false, 1, 10, 0.125f}, {true, 2 * w * h, 7, 0.5f}});
+                              {{&Kit::cover, 1, 5, 0.25f}, {&Kit::cover, 1, 10, 0.125f}, {&Kit::many, 2 * w * h, 7, 0.5f}});
         ASSERT_EQ(f.pixels.size(), size_t(w) * h * 4) << tile;
         if (!testkit::runsKernels(*d)) continue;
         const uint32_t one = 5, three = (5 * 31 + 7) * 31 + 7;
@@ -150,32 +151,45 @@ TEST(Tile, AKernelReadsEverySampleOfItsPassInTheOrderDrawn) {
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 
-// How many triangles a pass whose targets live in tile memory alone can hold: such a pass is lost when the GPU's memory
-// for its geometry runs out before the end, for its tiles cannot be written out and read again. A run of its own
-// (PALLADION_GPU_TILE_PROBE=1): at 1080p, twice as many each time, until one is lost or its pixels are wrong. Its line
-// says the largest that held; the caller of such a pass bounds its triangles by it (cpp/render/view3d).
+// How much geometry a pass whose targets live in tile memory alone can hold: such a pass is lost when the GPU's memory for
+// its geometry runs out before the end, for its tiles cannot be written out and read again. A run of its own
+// (PALLADION_GPU_TILE_PROBE=1): vertices as the 3D view's meshes and its cards have them, each triangle in a tile, and
+// triangles that each lie in a whole row of tiles; twice as many each time, until one pass is lost or its pixels are wrong. A
+// line a case says the largest that held; the caller of such a pass bounds its geometry by them (cpp/render/view3d).
 TEST(Tile, HowManyTrianglesHold) {
     const char* v = std::getenv("PALLADION_GPU_TILE_PROBE");
     if (!v || std::string(v) != "1") GTEST_SKIP() << "a run of its own: PALLADION_GPU_TILE_PROBE=1";
-    PLD_GPU_OPEN(d, testkit::options());
-    if (!d->facts().tile.pixelBytes16x16) GTEST_SKIP() << "the device has no tile kernels (DeviceFacts::tile)";
-    const auto k = kit(*d);
-    ASSERT_TRUE(k);
-    constexpr uint32_t w = 1920, h = 1080;
-    uint64_t held = 0;
-    for (uint32_t n = 1u << 18; n <= 1u << 27; n *= 2) {
-        const Folded f = fold(*d, *k, w, h, 32, {{true, n, 7, 0.5f}}, true);
-        uint64_t wrong = 0;
-        for (uint32_t i = 0; i < w * h && f.pixels.size() == size_t(w) * h * 4; ++i)
-            wrong += f.pixels[size_t(i) * 4] != 3 * (n / (w * h) + (i < n % (w * h) ? 1 : 0));
-        const bool ok = f.pixels.size() == size_t(w) * h * 4 && f.outcome == Outcome::Completed && !wrong;
-        std::printf("[gpu-battery] %s: tile: %u triangles in one pass: %s, %llu pixels wrong\n",
-                    testkit::executor().c_str(), n, f.outcome == Outcome::Completed ? "done" : "lost", (unsigned long long)wrong);
-        std::fflush(stdout);
-        if (!ok) break;
-        held = n;
+    struct Case {
+        const char* what;
+        std::shared_ptr<Pipeline> Kit::*with;
+        uint32_t w, h, most;
+    };
+    const Case cases[] = {{"meshes' vertices, 1080p", &Kit::many, 1920, 1080, 1u << 26},
+                          {"cards' vertices, 1080p", &Kit::wide, 1920, 1080, 1u << 25},
+                          {"meshes' vertices, 2160p", &Kit::many, 3840, 2160, 1u << 26},
+                          {"a row of tiles each, 1080p", &Kit::lengthy, 1920, 1080, 1u << 20}};
+    for (const Case& c : cases) {
+        PLD_GPU_OPEN(d, testkit::options());  // one that has lost no pass
+        if (!d->facts().tile.pixelBytes16x16) GTEST_SKIP() << "the device has no tile kernels (DeviceFacts::tile)";
+        const auto k = kit(*d);
+        ASSERT_TRUE(k);
+        uint64_t held = 0;
+        for (uint32_t n = c.with == &Kit::lengthy ? 1u << 14 : 1u << 18; n <= c.most; n *= 2) {
+            const Folded f = fold(*d, *k, c.w, c.h, 16, {{c.with, n, 7, 0.5f}}, true);
+            const uint64_t pixels = uint64_t(c.w) * c.h;
+            uint64_t wrong = 0;
+            if (c.with != &Kit::lengthy && f.pixels.size() == pixels * 4)
+                for (uint64_t i = 0; i < pixels; ++i) wrong += f.pixels[i * 4] != 3 * (n / pixels + (i < n % pixels ? 1 : 0));
+            const bool done = f.outcome == Outcome::Completed && f.pixels.size() == pixels * 4;
+            std::printf("[gpu-battery] %s: tile: %s: %u triangles in one pass: %s, %llu pixels wrong\n",
+                        testkit::executor().c_str(), c.what, n, done ? "done" : "lost", (unsigned long long)wrong);
+            std::fflush(stdout);
+            if (!done || wrong) break;
+            held = n;
+        }
+        std::printf("[gpu-battery] %s: tile: %s: %llu triangles held\n", testkit::executor().c_str(), c.what,
+                    (unsigned long long)held);
     }
-    std::printf("[gpu-battery] %s: tile: %llu triangles held\n", testkit::executor().c_str(), (unsigned long long)held);
 }
 
 }  // namespace

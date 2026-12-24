@@ -2,9 +2,26 @@
 #include <metal_imageblocks>
 
 struct TileVaryings {
+    float4 clip [[user(CLIPPOS)]];
     float3 world [[user(WORLDPOS)]];
     float3 normal [[user(NORMAL)]];
     uint value [[user(VALUE), flat]];
+    uint triangle [[user(TRIANGLE), flat]];
+};
+struct TileWideVaryings {
+    float3 world [[user(WORLDPOS)]];
+    float3 normal [[user(NORMAL)]];
+    uint value [[user(VALUE), flat]];
+    float4 a [[user(WIDEA), flat]];
+    float4 b [[user(WIDEB), flat]];
+    float4 c [[user(WIDEC), flat]];
+    float4 d [[user(WIDED), flat]];
+    float4 e [[user(WIDEE), flat]];
+    float4 f [[user(WIDEF), flat]];
+    float4 g [[user(WIDEG), flat]];
+    float4 h [[user(WIDEH), flat]];
+    float4 i [[user(WIDEI), flat]];
+    float4 j [[user(WIDEJ), flat]];
 };
 struct TileIn {
     uint4 a [[color(0), raster_order_group(0)]];
@@ -23,15 +40,26 @@ static inline uint noteAt(TilePush_0 constant* gTile, uint layer, uint2 p, uint 
     return ((layer * gTile->height_0 + p.y) * gTile->width_0 + p.x) * 4u + s;
 }
 
-// a = {fragments, mixes, 0, 0}, b = {values, 0, 0, fragments}: both targets are read and written.
+// a = {fragments, mixes, 0, 0}, b = {values, 0, 0, fragments}: both targets are read and written. `all` is the sum of what
+// the vertex handed on, which never is the figure it is compared with, so all of it is read.
+static inline TileOut tileMixed(TileIn at, uint value, float all, uint2 p, uint s, TilePush_0 constant* gTile) {
+    TileOut o;
+    const uint one = all == 1e30f ? 2u : 1u;
+    o.a = uint4(at.a.x + one, tileMix_0(at.a.y, gTile->value_0), 0u, 0u);
+    o.b = uint4(at.b.x + value, 0u, 0u, at.b.w + one);
+    if (gTile->notes_0) gTile->notes_0[noteAt(gTile, value & 3u, p, s)] = value;
+    return o;
+}
 fragment TileOut fsTileAdd(TileVaryings in [[stage_in]], TileIn at, float4 p [[position]], uint s [[sample_id]],
                            TilePush_0 constant* gTile [[buffer(0)]]) {
-    TileOut o;
-    const uint one = uint(in.normal.z + in.world.z * 0.0f + 0.5f);
-    o.a = uint4(at.a.x + one, tileMix_0(at.a.y, gTile->value_0), 0u, 0u);
-    o.b = uint4(at.b.x + in.value, 0u, 0u, at.b.w + one);
-    if (gTile->notes_0) gTile->notes_0[noteAt(gTile, in.value & 3u, uint2(p.xy), s)] = in.value;
-    return o;
+    const float all = dot(in.clip, float4(1.0f)) + dot(in.world + in.normal, float3(1.0f)) + float(in.triangle);
+    return tileMixed(at, in.value, all, uint2(p.xy), s, gTile);
+}
+fragment TileOut fsTileAddWide(TileWideVaryings in [[stage_in]], TileIn at, float4 p [[position]], uint s [[sample_id]],
+                               TilePush_0 constant* gTile [[buffer(0)]]) {
+    const float4 wide = in.a + in.b * 2.0f + in.c * 3.0f + in.d * 4.0f + in.e * 5.0f + in.f * 6.0f + in.g * 7.0f + in.h * 8.0f +
+                        in.i * 9.0f + in.j * 10.0f;
+    return tileMixed(at, in.value, dot(wide, float4(1.0f)) + dot(in.world + in.normal, float3(1.0f)), uint2(p.xy), s, gTile);
 }
 
 kernel void tkTileFold(imageblock<TileBlock, imageblock_layout_implicit> block,

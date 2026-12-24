@@ -6064,12 +6064,16 @@ PassEncoder* ListImpl::render(uint32_t pass, std::span<const Attachment> atts, R
         const PassGraph& g = *rec->graph;
         const PassDecl& pd = g.passes[pass];
         std::vector<int> seen(pd.useCount, 0);
+        int depth = 0;
         for (const Attachment& x : a) {
             if (x.use >= pd.useCount) return "an attachment names use " + std::to_string(x.use) + ", which it has not";
             const UseDecl& u = g.uses[pd.firstUse + x.use];
             if (!(u.stages & (kStageColorTarget | kStageDepthTarget)))
                 return "an attachment names use " + std::to_string(x.use) + ", which is at no target stage";
             if (seen[x.use]++) return "two attachments name use " + std::to_string(x.use);
+            if ((u.stages & kStageDepthTarget) && depth++)
+                return "use " + std::to_string(x.use) + " is a second depth attachment (a resolve's target is named by "
+                       "the attachment it resolves)";
             if (u.access == Access::Write && x.load) return "an attachment loads where its use is a Write";
             // A resuming pass is the suspended one continued: its load and clear are the instance's, applied once.
             if (u.access != Access::Write && !x.load && !resumes)
