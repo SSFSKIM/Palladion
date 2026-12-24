@@ -112,7 +112,9 @@ uint4 partly(Drawn d, uint4 below, uint cov) {
 // where a path covers itself; and what covers little of a pixel in all, or leaves little of it free, is laid by areas, each
 // as if by chance over the others, which is off by less than half of the square of that little.
 uint coverOf(uint cov, uint places) {
-  return abs(int(cov)-int(places*1024u)) <= 4096 ? cov : places*1024u;
+  // As far as 64 places by chance would stray from it: three times their deviation, and one.
+  const float part = float(cov)*(1.0f/65536.0f), off = part-float(places)*(1.0f/64.0f);
+  return abs(off) <= 0.375f*sqrt(part*(1.0f-part))+1.0f/64.0f ? cov : places*1024u;
 }
 struct Uneven {
   uint sum;
