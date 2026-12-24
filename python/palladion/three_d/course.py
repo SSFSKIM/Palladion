@@ -76,15 +76,18 @@ def aimed(s: Pose, before=None) -> Pose:
                    lean=0.0 if up is azimuth else L.lean(up, azimuth, elevation))
 
 
-def righted(s: Pose, by: Pose) -> Pose:
-    """`s`, which goes round, with its elevation within a quarter turn: one that went on over the top is the other way round
-    and upside down. `by`: the same in numbers, where they are known."""
-    e = by.elevation
-    if is_expr(e) or abs(math.remainder(e, math.tau)) <= math.pi / 2:
-        return s if is_expr(e) else replace(s, elevation=add(s.elevation, math.remainder(e, math.tau) - e))
-    half = math.pi if math.remainder(e, math.tau) > 0 else -math.pi
-    turns = math.remainder(e, math.tau) - e
-    return replace(s, azimuth=add(s.azimuth, math.pi), elevation=L.sub(half, add(s.elevation, turns)), lean=add(s.lean, math.pi))
+def _counted_from(s: Pose, by: Pose):
+    """The azimuth from which that of its place is counted, of `s`, which goes round: its own, or half a turn on, where its
+    elevation went on over the top. `by`: the same in numbers, where they are known."""
+    over = not is_expr(by.elevation) and math.cos(by.elevation) < 0
+    return add(s.azimuth, math.pi) if over else s.azimuth
+
+
+def _rolled_from(a: Pose, b: Pose):
+    """How far the picture of `a` is rolled from that of `b`, which looks the same way."""
+    _, right, _ = camera_axes(a)
+    _, level, up = camera_axes(b)
+    return L.ratio(X.arctan2, mul(-1.0, L.dot(right, up)), L.dot(right, level))
 
 
 def turned(s: Pose, q) -> Pose:
@@ -151,9 +154,9 @@ class Course:
         if s.place is not None and round_it:
             there = {n: keep(getattr(s, n)) for n in _ANGLES}
             s, aim = replace(s, place=None, lean=keep(s.lean), home=keep(s.home), **there), False
+        n, back, before = s, s.back, s.azimuth
         if s.place is None and (m._to_place is not None or m._to_turn is not None):
-            s = righted(s, s if ways is None else ways[0])
-        n, back = s, s.back
+            before = _counted_from(s, s if ways is None else ways[0])
         if m._by:
             axes = camera_axes(s)
             way = [mul(own, sum_of(m._by, axes, k)) for k in range(3)]
@@ -186,14 +189,15 @@ class Course:
                 n = replace(n, **{name: go(getattr(n, name), ends[name])})
         if m._to_turn is not None:
             q = L.between_turns(L.quaternion(s.azimuth, s.elevation, add(s.roll, s.lean)), m._to_turn, own)
-            n = turned(replace(n, distance=keep(s.distance)), q)
+            n = turned(replace(n, distance=keep(s.distance), azimuth=before), q)
         elif n.place is not None and not n.turned and (looks or m._to_place is not None or aim):
-            still = aimed(replace(n, place=s.stands, target=s.target), s.azimuth)
-            n, first = aimed(n, s.azimuth), still.lean
+            still = aimed(replace(n, place=s.stands, target=s.target), before)
+            n, first = aimed(n, before), still.lean
             if ways is not None:
                 lean, up = self._leaning(m, own, running, ways, n)
                 n, first = replace(n, lean=lean), first if up is None else L.lean(up, still.azimuth, still.elevation)
-            more = L.wrapped(L.sub(s.lean, first))  # what it leans by for another reason than where it stands
+            # What it leans by for another reason than where it stands.
+            more = _rolled_from(s, replace(still, lean=first)) if s.mixed or s.place is None else L.wrapped(L.sub(s.lean, first))
             if is_expr(more) or more:
                 n = replace(n, lean=add(n.lean, mul(more, L.sub(1.0, own))))
         if ways is not None and n.place is not None:  # until it starts, what is the way before it
