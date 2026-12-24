@@ -88,7 +88,7 @@ void check(World& w, const Opened& o) {
     const Oracle oracle(d, o.resources, w.ask->streams, asked.steps);
     const auto met = oracle.ask(first);
     const auto take = [&](const std::vector<Ray>& r, const std::vector<Answer3>& a) {
-      const Compared c = compare(r, w.ask->hits, a);
+      const Compared c = compare(r, w.ask->hits, a, slack_of(w.d));
       all.rays += c.rays, all.met += c.met, all.glass += c.glass, all.at_edges += c.at_edges, all.wrong += c.wrong;
       if (wrong.empty() && c.wrong) wrong = "frame " + std::to_string(frame) + ": " + c.first;
     };

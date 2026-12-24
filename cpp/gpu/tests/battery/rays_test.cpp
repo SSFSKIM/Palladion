@@ -682,6 +682,62 @@ TEST(Rays, ACompactedStructureIsKeptOverFramesInFlight) {
 
 // ---- Refusals and faults --------------------------------------------------------------------------------------------
 
+// A Build pass is timed as any other: every timestamp beside one is given, and none is before the one ahead of it, also
+// where nothing at all lies between two of them.
+TEST(Rays, TimestampsBesideBuildsAreGivenInTheirOrder) {
+    PLD_GPU_OPEN(d, withRays());
+    PLD_NEEDS_RAYS(d);
+    if (!d->facts().timestamps) GTEST_SKIP() << "no timestamps";
+    const Mesh m = limb(40, 30);
+    auto range = upload(*d, m);
+    const Built b = describe(*d, {.triangles = {m.desc()}}), top = describeTop(*d, 1);
+    for (int run = 0; run < 8; ++run) {
+        Builder g;
+        const uint32_t own = g.structure(b.size.structure), t = g.structure(top.size.structure);
+        const uint32_t scratch = g.scratch(std::max(b.size.build, top.size.build)), records = g.recorded(d->facts().rays.instanceBytes);
+        std::vector<uint32_t> stamps{g.timestamp()};
+        const uint32_t pBuild = g.build({{own, W, kStageStructure}, {scratch, W, kStageStructure}}, kPassBuildPinned);
+        stamps.push_back(g.timestamp()), stamps.push_back(g.timestamp());
+        g.build({{t, W, kStageStructure}, {own, R, kStageStructure}, {scratch, W, kStageStructure}, {records, R, kStageStructure}});
+        stamps.push_back(g.timestamp());
+        const PassGraph graph = g.build();
+        auto f = testkit::admit(*d, graph);
+        ASSERT_TRUE(f);
+        Bindings bind;
+        bind.slots.resize(graph.slots.size());
+        auto r = d->record(f, graph, bind);
+        ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+        const Pin p = r->pin(range);
+        const Serial s = recordAndSubmit(*d, r, graph, 0, *f, [&](List& l, uint32_t pass, Frame&) {
+            if (graph.passes[pass].kind == PassKind::Timestamp) return l.timestamp(pass);
+            PassEncoder* e = l.build(pass);
+            if (!e) return false;
+            if (pass == pBuild) {
+                const TriangleData from[1] = {pinned(p, m)};
+                const BottomBuild one[1] = {{&b.desc, from, {0, 0, b.size.structure}, {}, 1, 0}};
+                e->buildBottom(one);
+            } else {
+                Instance in[1] = {placed(0, 0xFF, 1, 0, 0, 0, 0)};
+                in[0].structure = {1, 0, b.size.structure};
+                e->buildTop({&top.desc, 0, 2, 0, 3, 0, in});
+            }
+            e->end();
+            return true;
+        });
+        ASSERT_NE(s, 0u) << r->refusal();
+        ASSERT_EQ(outcomeSaying(*d, s, "a timed frame of builds"), Outcome::Completed);
+        f->release();
+        uint64_t last = 1;
+        for (uint32_t k : stamps) {
+            const uint64_t at = r->timestamp(k).value_or(0);
+            EXPECT_NE(at, kTimestampNotYet);
+            EXPECT_GE(at, last) << "run " << run << ", pass " << k;
+            last = at;
+        }
+    }
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
 TEST(Rays, ADeviceNotOpenedForThemRefusesByName) {
     PLD_GPU_OPEN(d, testkit::options());
     const DeviceFacts f = d->facts();
